@@ -63,6 +63,7 @@ script WarehousePresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Apply()
+		-- Applies the warehouse layout and keeps its header controls above the header background.
 		local view = _ExpeditionMaintenanceUILogic
 		local active = self:IsWarehouse()
 		if not active then self.PickerOpen = false end
@@ -91,6 +92,7 @@ script WarehousePresentationLogic extends Logic
 		view.EquipmentTabButton.Entity.Enable = false
 		view.GrowthItemsTabButton.Entity.Enable = false
 		self:Control("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(active and "ui.warehouse.title" or "ui.warehouse.maintenance")
+		self:ApplyHeader(active)
 		self:Control("WarehousePickerDim").Enable = active and self.PickerOpen
 		view.CharacterRail.Enable = active and self.PickerOpen or (not active and view.CurrentTab ~= "SPECIAL")
 		view.CharacterRail.UITransformComponent.anchoredPosition = active and Vector2(0,0) or Vector2(-640,-90)
@@ -108,12 +110,46 @@ script WarehousePresentationLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyHeader(boolean active)
+		-- Shares the shop/market title placement in warehouse mode and restores the maintenance title on exit.
+		local title = self:Control("Title")
+		local transform = title.UITransformComponent
+		transform.Pivot = active and Vector2(0, 1) or Vector2(0.5, 1)
+		transform.RectSize = active and Vector2(700, 128) or Vector2(720, 64)
+		transform.anchoredPosition = active and Vector2(-680, 0) or Vector2(0, -32)
+		title.TextGUIRendererComponent.HorizontalAlignment = active and TextHorizontalAlignmentOption.Left or TextHorizontalAlignmentOption.Center
+		if not active then return end
+
+		local header = self:Control("WarehouseHeader")
+		local back = _ExpeditionMaintenanceUILogic.CloseButton.Entity
+		_UILogic:SetSiblingIndex(header.UITransformComponent, 1000000)
+		_UILogic:SetSiblingIndex(transform, 1000000)
+		_UILogic:SetSiblingIndex(back.UITransformComponent, 1000000)
+		local home = self:Control("DismissHomeButton")
+		if isvalid(home) then _UILogic:SetSiblingIndex(home.UITransformComponent, 1000000) end
+		if self.PickerOpen then
+			_UILogic:SetSiblingIndex(self:Control("WarehousePickerDim").UITransformComponent, 1000000)
+			_UILogic:SetSiblingIndex(_ExpeditionMaintenanceUILogic.CharacterRail.UITransformComponent, 1000000)
+		end
+		local evidence = "title=" .. title.TextGUIRendererComponent.Text
+			.. " headerIndex=" .. tostring(_UILogic:GetSiblingIndex(header.UITransformComponent))
+			.. " titleIndex=" .. tostring(_UILogic:GetSiblingIndex(transform))
+			.. " backIndex=" .. tostring(_UILogic:GetSiblingIndex(back.UITransformComponent))
+		if self._T.headerEvidence ~= evidence then
+			self._T.headerEvidence = evidence
+			log("DE-WAREHOUSE HEADER " .. evidence)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderEquipmentDetail()
 		local view = _ExpeditionMaintenanceUILogic
 		local inventory = view.Snapshot ~= nil and view.Snapshot.inventory or {}
 		local item = inventory.items ~= nil and inventory.items[view.SelectedItemId] or nil
 		local root = self:Control("EquipmentTab/CurrentPanel")
 		local icon = root:GetChildByName("ItemIcon")
+		_ItemGradePresentationLogic:ApplyItemStripe(icon, item ~= nil and view.SelectedItemId or "", "EQUIPMENT",
+			item ~= nil and (item.equipmentLevel or item.minLevel or 1) or 0)
 		icon.Enable = item ~= nil
 		if item ~= nil then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(item)) end
 		local attackType = item ~= nil and item.slot == "WEAPON" and string.upper((item.bonuses or {}).attackType or "") or ""

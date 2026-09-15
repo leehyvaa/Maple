@@ -380,6 +380,10 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 
 마나석 3종의 `GrowthItemCatalogData` 창고 표시 행은 제거했다. `ResourceLedgerData` 등의 키와 탐험 카고·환산 규칙은 정산 호환을 위해 유지한다. `PlayerResourceMigrationSupportLogic`이 기존 지갑 잔액만 보상 없이 0으로 정리하므로 창고 행을 재생성하지 않는다.
 
+### 아이템 표시 등급 (2026-09-15)
+
+`GrowthItemCatalogData.csv`의 모든 행은 `visualGrade`에 COMMON/RARE/EPIC/LEGENDARY/ULTIMATE 중 하나를 지정하고 `visualGradeReason`에 획득 구간·희귀도 근거를 기록한다. 빈 값·오타는 카탈로그 로드 오류다. 상세 배정은 `Docs/GDD_Appendices/16_UI_Implementation_Spec.md`의 아이템 등급 테두리 표를 따른다. 스킬석 PREFIX 행의 값은 기본값이며 실제 스킬 등급이 우선한다. 장비는 템플릿 레벨 2단위, 마나석은 하급/중급/상급을 일반/희귀/영웅으로 `ItemGradePresentationLogic`에서 해석한다. 표시 등급 변경으로 능력치·드롭·가격·보관 위치는 바뀌지 않는다.
+
 ### 운영 관리 화면 문구
 
 운영 폼·오류·테스트 바로가기 문구는 `LocaleOperationsData.csv`의 `ui.p2.admin2.*`, 기존 탭 이름은 `ui.p2.admin.*`에서 편집한다. 정적 컨트롤 바인딩은 `LocalizedUIBindingData.csv`이며 `patch_operations_admin_ui.cjs`가 재등록한다. 운영 화면의 날짜 입력은 한국 시간이며 저장되는 일정 데이터와 명령 인자는 기존 Unix UTC 밀리초를 유지한다.

@@ -33,6 +33,7 @@ script GrowthItemCatalogLogic extends Logic
 			titleKey = dataSetHandle:GetCell(row, "titleKey") or "",
 			descriptionKey = dataSetHandle:GetCell(row, "descriptionKey") or "",
 			iconRuid = dataSetHandle:GetCell(row, "iconImageRuid") or "",
+			visualGrade = string.upper(dataSetHandle:GetCell(row, "visualGrade") or ""),
 			enabled = dataSetHandle:GetCell(row, "enabled") or ""
 		}
 	end
@@ -45,6 +46,8 @@ script GrowthItemCatalogLogic extends Logic
 		if entry.enabled ~= "true" and entry.enabled ~= "false" then
 			return false
 		end
+		local grades = { COMMON = true, RARE = true, EPIC = true, LEGENDARY = true, ULTIMATE = true }
+		if grades[entry.visualGrade] ~= true then return false end
 		if entry.matchMode ~= "EXACT" and entry.matchMode ~= "PREFIX" and entry.matchMode ~= "FALLBACK" then
 			return false
 		end

@@ -152,8 +152,11 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BindResourceIcon(Entity row, table data)
+		-- Resource, equipment and growth reward icons use the same grade as warehouse tiles.
 		local icon = row:GetChildByName("Icon", false)
 		if not isvalid(icon) then return end
+		_ItemGradePresentationLogic:ApplyItemStripe(icon,
+			data.kind ~= "SUPPLY" and (data.resourceId or data.templateId or "") or "", data.kind or "", 0)
 		icon.SpriteGUIRendererComponent.ImageRUID = DataRef("")
 		icon.Enable = false
 		local ruid = ""

@@ -1,0 +1,114 @@
+@Logic
+script ItemGradePresentationLogic extends Logic
+
+	method string GradeColorHex(string grade)
+		-- Shared five-grade palette for skill names and item-slot rear frames.
+		local key = string.upper(grade or "")
+		if key == "ULTIMATE" then return "#E2AA3B" end
+		if key == "LEGENDARY" then return "#9258D6" end
+		if key == "EPIC" then return "#3E7BC4" end
+		if key == "RARE" then return "#3FAE8A" end
+		return "#8B929C"
+	end
+
+	method string FrameColorHex(string grade)
+		-- Bright, neutral-base frame colors; skill text keeps its existing readable palette.
+		if grade == "ULTIMATE" then return "#FFD878" end
+		if grade == "LEGENDARY" then return "#C69AF4" end
+		if grade == "EPIC" then return "#79B6FA" end
+		if grade == "RARE" then return "#72D6AD" end
+		return "#BEBEBE"
+	end
+
+	method string LevelGrade(number level)
+		-- Equipment advances one visual grade for each two template levels.
+		local value = math.max(1, math.floor(level or 1))
+		if value >= 9 then return "ULTIMATE" end
+		if value >= 7 then return "LEGENDARY" end
+		if value >= 5 then return "EPIC" end
+		if value >= 3 then return "RARE" end
+		return "COMMON"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveGrade(string itemId, string kind, number equipmentLevel)
+		-- Resolve identity, never the viewer's dungeon or character level, so all screens agree.
+		local id = itemId or ""
+		if kind == "EQUIPMENT" then
+			if equipmentLevel > 0 then return self:LevelGrade(equipmentLevel) end
+			local equipment = _EquipmentCatalogLogic:Get(id)
+			return self:LevelGrade(equipment ~= nil and equipment.level or 1)
+		end
+		if id == "low_mana_stone" then return "COMMON" end
+		if id == "mid_mana_stone" then return "RARE" end
+		if id == "high_mana_stone" then return "EPIC" end
+		if string.sub(id, 1, 12) == "skill_stone." then
+			local skill = _SkillDefinitionCatalogLogic:GetSkill(string.sub(id, 13))
+			return skill ~= nil and skill.grade or "COMMON"
+		end
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		local entry = _GrowthItemCatalogLogic:Resolve(catalog, id)
+		return entry ~= nil and entry.visualGrade or "COMMON"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyStripe(Entity slot, string grade)
+		-- Outline an equal-size rear copy so sprite padding cannot widen one side of the border.
+		if not isvalid(slot) then return end
+		local stripe = slot.Parent:GetChildByName(slot.Name .. "GradeFrame", false)
+		if not isvalid(stripe) then return end
+		self._T.frames = self._T.frames or {}
+		self._T.frames[slot] = { frame = stripe, hasItem = grade ~= nil and grade ~= "" }
+		stripe.Enable = grade ~= nil and grade ~= ""
+		if not stripe.Enable then return end
+		stripe.SpriteGUIRendererComponent.OutlineColor = Color.FromHexCode(self:FrameColorHex(grade))
+		_UILogic:SetSiblingIndex(stripe.UITransformComponent, 1)
+		self._T.loggedGrades = self._T.loggedGrades or {}
+		if not self._T.loggedGrades[grade] then
+			self._T.loggedGrades[grade] = true
+			log("DE-ITEM GRADE_FRAME grade=" .. grade .. " hex=" .. self:FrameColorHex(grade)
+				.. " rearIndex=1 outlineWidth=2")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Rear siblings follow the animated slot's transform, opacity and recycled visibility.
+		for slot, entry in pairs(self._T.frames or {}) do
+			local frame = entry.frame
+			if not isvalid(slot) or not isvalid(frame) then
+				self._T.frames[slot] = nil
+			else
+				frame.Enable = entry.hasItem and slot.Enable
+				if frame.Enable then
+					local source = slot.UITransformComponent
+					local target = frame.UITransformComponent
+					target.anchoredPosition = source.anchoredPosition
+					target.UIScale = source.UIScale
+					target.UIRotation = source.UIRotation
+					target.RectSize = source.RectSize
+					local front = slot.SpriteGUIRendererComponent
+					local rear = frame.SpriteGUIRendererComponent
+					if slot.Name ~= "Icon" and slot.Name ~= "ItemIcon" and isvalid(front) then
+						rear.ImageRUID = front.ImageRUID
+						rear.Color = front.Color
+						rear.Type = front.Type
+						rear.PreserveSprite = front.PreserveSprite
+						rear.LocalPosition = front.LocalPosition
+						rear.LocalScale = front.LocalScale
+					end
+					frame.CanvasGroupComponent.GroupAlpha = isvalid(slot.CanvasGroupComponent)
+						and slot.CanvasGroupComponent.GroupAlpha or 1
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyItemStripe(Entity slot, string itemId, string kind, number equipmentLevel)
+		-- Empty/non-item displays clear their previous grade instead of retaining a recycled color.
+		local grade = (itemId or "") ~= "" and self:ResolveGrade(itemId, kind, equipmentLevel) or ""
+		self:ApplyStripe(slot, grade)
+	end
+
+end

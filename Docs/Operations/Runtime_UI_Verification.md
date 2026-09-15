@@ -23,6 +23,8 @@
 
 미등록 액션은 `DE-UI ROUTE_UNKNOWN` 경고만 남기고 조용히 무시된다.
 
+L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버튼의 이벤트를 통해 요청한다. `UIScreenHistoryLogic`이 직전 방문을 선택하고 등록된 `RESTORE_L_HISTORY` 액션을 호출한다. 이 액션을 대기 중인 방문 없이 직접 호출하면 아무 화면도 열지 않는다. 검증은 `TRANSITION_DONE action=RESTORE_L_HISTORY`와 후속 `DE-UI HISTORY_RESTORED location=... depth=...`를 모두 확인한 뒤 선택 상태를 읽는다. 로딩 중에는 화면 소유권이 먼저 바뀌고 선택 복원이 나중에 끝날 수 있다.
+
 ### 0.1 비동기 전환 완료 뒤 소유권을 판정한다
 
 현재 등록된 일반 Navigate 액션은 크기와 관계없이

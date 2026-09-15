@@ -1,0 +1,147 @@
+@Logic
+script UIScreenHistoryLogic extends Logic
+
+	property table Visits = nil
+	property table Pending = nil
+	property boolean Opening = false
+	property number RestoreRemaining = 0
+	property string Location = ""
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- History belongs to this client session, never to persistent game data.
+		self:Reset()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reset()
+		-- HOME is the only synthetic floor; every other entry must have been visited.
+		self.Visits = { { screen = "PRODUCT_HOME", location = "PRODUCT_HOME:HOME", state = { section = "HOME" } } }
+		self.Pending = nil
+		self.Location = "PRODUCT_HOME:HOME"
+		self.RestoreRemaining = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CaptureCurrent()
+		-- Checkpoint before session cleanup and internal L-page changes; never record loading pages.
+		if self.Pending ~= nil or self.Visits == nil then return end
+		local visit = _UIScreenHistoryStateLogic:Capture()
+		if visit == nil then return end
+		if visit.location == "PRODUCT_HOME:HOME" then
+			if self.Location ~= visit.location then self:Reset() end
+			return
+		end
+		if self.Location == visit.location then
+			self.Visits[#self.Visits] = visit
+		else
+			table.insert(self.Visits, visit)
+			self.Location = visit.location
+			log("DE-UI HISTORY_PUSH location=" .. visit.location .. " depth=" .. tostring(#self.Visits - 1))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeforeRoute(string action)
+		-- Route capture runs before the outgoing controller invalidates selections and callbacks.
+		if self.Opening or action == "RESTORE_L_HISTORY" then return end
+		if self.Pending ~= nil then
+			log("DE-UI HISTORY_INTERRUPTED action=" .. action)
+			self.Pending = nil
+		end
+		self:CaptureCurrent()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsRestoring()
+		-- Used by display adapters to suppress command-like automatic recovery while going back.
+		return self.Pending ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer Depth()
+		-- Return the number of visited L pages above HOME.
+		return math.max(0, #(self.Visits or {}) - 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Back()
+		-- Pop exactly one actual visit; do not infer a predecessor from the current screen.
+		if self.Pending ~= nil or not _UITransitionStatusLogic:IsIdle() then return end
+		self:CaptureCurrent()
+		local index = #self.Visits - 1
+		-- A not-yet-loaded incoming screen has no visit; Back cancels it to the last completed visit.
+		if _UIScreenStateLogic.CurrentScreen ~= self.Visits[#self.Visits].screen then index = #self.Visits end
+		if index < 1 then return end
+		self.Pending = { visit = self.Visits[index], index = index, opened = false }
+		self.RestoreRemaining = 15
+		log("DE-UI HISTORY_BACK from=" .. self.Location .. " to=" .. self.Pending.visit.location)
+		_UIScreenStateLogic:Navigate("RESTORE_L_HISTORY", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreRoute()
+		-- Only the registered Navigate action can activate a recorded screen.
+		local pending = self.Pending
+		if pending == nil or pending.opened then return end
+		pending.opened = true
+		self.Opening = true
+		local ok = pcall(function() _UIScreenHistoryStateLogic:OpenVisit(pending) end)
+		self.Opening = false
+		if not ok then
+			log_error("DE-UI HISTORY_OPEN_FAILED location=" .. pending.visit.location)
+			self.Pending = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Observe(number delta)
+		-- Commit only after route ownership and asynchronous data restoration both succeed.
+		if self.Visits == nil then return end
+		local pending = self.Pending
+		if pending ~= nil then
+			-- Render adapters may yield while loading portraits; never restore one visit twice.
+			if pending.applying then return end
+			self.RestoreRemaining -= delta
+			if pending.opened and _UITransitionStatusLogic:IsIdle()
+				and _UIScreenStateLogic.CurrentScreen == pending.visit.screen then
+				pending.applying = true
+				local ok, restored = pcall(function() return _UIScreenHistoryStateLogic:TryApply(pending) end)
+				pending.applying = false
+				if self.Pending ~= pending then return end
+				if not ok then
+					log_error("DE-UI HISTORY_APPLY_FAILED location=" .. pending.visit.location .. " reason=" .. tostring(restored))
+					self.Pending = nil
+					return
+				end
+				if restored and _UIScreenStateLogic.CurrentScreen == pending.visit.screen then
+					while #self.Visits > pending.index do table.remove(self.Visits) end
+					self.Location = pending.visit.location
+					self.Pending = nil
+					log("DE-UI HISTORY_RESTORED location=" .. self.Location .. " depth=" .. tostring(self:Depth()))
+					return
+				end
+			end
+			if self.RestoreRemaining <= 0 then
+				log_warning("DE-UI HISTORY_RESTORE_TIMEOUT location=" .. pending.visit.location)
+				self.Pending = nil
+			end
+			return
+		end
+		if not _UITransitionStatusLogic:IsIdle() then return end
+		local screen = _UIScreenStateLogic.CurrentScreen
+		-- Gameplay consumes the previous preparation flow. It must never be replayed by Back.
+		if screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" or screen == "NODE" or screen == "COMBAT" then
+			if self:Depth() > 0 then self:Reset() log("DE-UI HISTORY_GAMEPLAY_BOUNDARY") end
+			return
+		end
+		self:CaptureCurrent()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release client-only visit snapshots at world-session end.
+		self.Visits = nil
+		self.Pending = nil
+	end
+end

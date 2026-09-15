@@ -345,18 +345,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Back()
-		if _WarehouseItemDialogLogic:Back() then return end
-		if _WarehousePresentationLogic.PickerOpen then _WarehousePresentationLogic:ClosePicker(); return end
-		-- One top-left back control also leaves the nested custom growth editor first.
-		if self.CurrentTab == "GROWTH" and self.PolicyEditorMode ~= "PRESET" then
-			self:CloseCustomPolicyEditor()
-			return
-		end
-		self:Close()
+		-- Button and Escape share the common L visit history and local-popup policy.
+		_UIScreenDismissLogic:Back()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectTab(string tab)
+		-- Preserve the previous management or warehouse visit before changing its contents.
+		_UIScreenHistoryLogic:CaptureCurrent()
 		if tab ~= self.CurrentTab then
 			_ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()
 			_ExpeditionMaintenanceGridPresenterLogic:SupportResetEquipmentMotion()
@@ -970,6 +966,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenCustomPolicyEditor()
+		-- Custom growth editing is a nested L visit in the common history.
+		_UIScreenHistoryLogic:CaptureCurrent()
 		-- Delegates OpenCustomPolicyEditor while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportOpenCustomPolicyEditor("default")
 	end

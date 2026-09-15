@@ -116,7 +116,7 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void WireControls()
 		-- Connects the static controls; recycled candidate cells bind themselves on first use.
-		self.Handlers.back = self.BackButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.back = self.BackButton.Entity:ConnectEvent(ButtonClickEvent, function() _UIScreenDismissLogic:Back() end)
 		self.Handlers.start = self.StartButton.Entity:ConnectEvent(ButtonClickEvent, self.StartMatch)
 		self.Handlers.autoProgress = self.AutoProgressButton.Entity:ConnectEvent(ButtonClickEvent,
 			self.ToggleAutoProgress)
@@ -627,7 +627,7 @@ script LeagueEntryUILogic extends Logic
 			self.SessionActive = true
 			self.ScreenRoot.Enable = true
 		end
-		if league ~= nil and league.pendingMatchOpen == true then
+		if league ~= nil and league.pendingMatchOpen == true and not _UIScreenHistoryLogic:IsRestoring() then
 			local bridge = self:GetBridge()
 			if bridge ~= nil then
 				self.PendingActionId = "league-resume-" .. _UtilLogic:NewGuid()

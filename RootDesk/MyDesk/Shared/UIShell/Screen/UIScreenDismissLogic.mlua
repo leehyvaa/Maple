@@ -4,9 +4,7 @@ script UIScreenDismissLogic extends Logic
 	property table Entries = nil
 	property table Connections = nil
 	property number InputCooldown = 0
-	property table HomeTrail = nil
 	property table HomeEntries = nil
-	property string NavigationLocation = ""
 	property number HomeLookupDelay = 0
 
 	@ExecSpace("ClientOnly")
@@ -15,9 +13,7 @@ script UIScreenDismissLogic extends Logic
 		self.Entries = _UIScreenDismissCatalogLogic:GetEntries()
 		self.Connections = {}
 		self.InputCooldown = 0
-		self.HomeTrail = {}
 		self.HomeEntries = {}
-		self.NavigationLocation = ""
 		self.HomeLookupDelay = 0
 		-- Maker may restore authored entities as enabled on import; enforce the exploration exception.
 		for _, path in ipairs({ "/ui/ManualExplorationUI/ScreenRoot/Window/CloseButton",
@@ -85,7 +81,12 @@ script UIScreenDismissLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Back()
+		-- Shared input gates apply before either a local popup or the L visit stack is dismissed.
+		if self.InputCooldown > 0 or not _UITransitionStatusLogic:IsIdle() or _UIScreenHistoryLogic:IsRestoring() then return end
 		if _WarehouseItemDialogLogic:Back() then return end
+		if _UIScreenStateLogic.CurrentScreen == "MANAGEMENT" and _WarehousePresentationLogic.PickerOpen then
+			_WarehousePresentationLogic:ClosePicker() return
+		end
 		if (_UIScreenStateLogic.CurrentScreen == "LIFECYCLE" or _UIScreenStateLogic.CurrentScreen == "SCOUT")
 			and _FacilityClinicUILogic:CloseDialog() then return end
 		if _UIScreenStateLogic.CurrentScreen == "MINIGAME_TEST" or _UIScreenStateLogic.CurrentScreen == "MINIGAME_TEST_RUN" then
@@ -116,6 +117,19 @@ script UIScreenDismissLogic extends Logic
 			return
 		end
 		if source == "OUTSIDE" and entry.size == "L" and screen ~= "SCOUT" then return end
+		if entry.size == "L" and screen ~= "SCOUT" then
+			if _UIScreenHistoryLogic:IsRestoring() or _LeagueSettlementFlowLogic.PendingAckActionId ~= "" then return end
+			if entry.target ~= "" then
+				local target = _EntityService:GetEntityByPath(entry.target)
+				if not isvalid(target) or not target.EnabledInHierarchy or not target.ButtonComponent.Enable then return end
+			end
+			if screen == "DUNGEON_EXPEDITION" and string.sub(_ExpeditionDispatchUILogic.RequestPhase, 1, 8) == "COMMAND:" then return end
+			if screen == "LEAGUE_ENTRY" and _LeagueEntryUILogic.PendingActionId ~= "" then return end
+			if screen == "SHOP" and _ShopUILogic.PurchaseInFlight then return end
+			self.InputCooldown = 0.15
+			_UIScreenHistoryLogic:Back()
+			return
+		end
 		if entry.action == "" then
 			local target = _EntityService:GetEntityByPath(entry.target)
 			if not isvalid(target) or not target.EnabledInHierarchy then return end
@@ -147,20 +161,9 @@ script UIScreenDismissLogic extends Logic
 			end
 		elseif action == "ENCOUNTER_DISMISS" then
 			_ManualExplorationUILogic.EncounterRoot.Enable = false
-		elseif action == "LEAGUE_STAGE_BACK" then
-			local flow = _LeagueSettlementFlowLogic:GetCurrentSettlement()
-			if flow ~= nil and flow.settlement ~= nil then
-				_UIScreenStateLogic:Navigate("OPEN_LEAGUE_MATCH_SETTLEMENT", _HttpService:JSONEncode({settlement = flow.settlement}))
-			else
-				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
-			end
-		elseif action == "LEAGUE_BACK" then
-			-- Back leaves the settlement pending; only its explicit confirm action sends ACK.
-			if _LeagueSettlementFlowLogic.PendingAckActionId ~= "" then return end
-			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
-		elseif action == "RESULT_BACK" then
-			-- Returning must not implicitly claim an unclaimed reward.
-			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+		elseif action == "LEAGUE_STAGE_BACK" or action == "LEAGUE_BACK" or action == "RESULT_BACK" then
+			-- Legacy catalog keys share the common stack; only explicit confirmation sends ACK.
+			if _LeagueSettlementFlowLogic.PendingAckActionId == "" then _UIScreenHistoryLogic:Back() end
 		end
 	end
 
@@ -199,6 +202,7 @@ script UIScreenDismissLogic extends Logic
 			self.HomeLookupDelay = 0.2
 			self:ResolveHomeButtons()
 		end
+		_UIScreenHistoryLogic:Observe(delta)
 		self:UpdateHomeNavigation()
 	end
 
@@ -220,60 +224,18 @@ script UIScreenDismissLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string GetNavigationLocation()
-		-- Include nested full-screen steps without counting ordinary tabs or M/S dialogs.
-		local screen = _UIScreenStateLogic.CurrentScreen
-		if screen == "PRODUCT_HOME" then
-			return "PRODUCT_HOME:" .. _UIScreenStateLogic.CurrentProductSection
-		elseif screen == "DUNGEON_EXPEDITION" then
-			local step = _ExpeditionDispatchUILogic.CurrentStep
-			if step ~= "DUNGEON" and step ~= "MEMBERS" then step = "SQUADS" end
-			return screen .. ":" .. step
-		elseif screen == "MANAGEMENT" and _ExpeditionMaintenanceUILogic.CurrentTab == "GROWTH"
-			and _ExpeditionMaintenanceUILogic.PolicyEditorMode ~= "PRESET" then
-			return "MANAGEMENT:CUSTOM"
-		end
-		return screen
-	end
-
-	@ExecSpace("ClientOnly")
 	method void UpdateHomeNavigation()
-		-- Track completed L visits; returning to an existing step truncates its descendants.
-		if self.HomeEntries == nil then return end
-		local idle = _UITransitionStatusLogic:IsIdle()
-		local active = nil
-		if idle and _UIScreenStateLogic.CurrentScreen ~= "SCOUT" then
-			for _, entry in ipairs(self.HomeEntries) do
-				if self:IsActive(entry) then active = entry break end
-			end
-		end
-		if active ~= nil then
-			local location = self:GetNavigationLocation()
-			if location ~= self.NavigationLocation then
-				if location == "PRODUCT_HOME:HOME" then
-					self.HomeTrail = {}
-				else
-					local found = 0
-					for index, value in ipairs(self.HomeTrail) do
-						if value == location then found = index break end
-					end
-					if found > 0 then
-						while #self.HomeTrail > found do table.remove(self.HomeTrail) end
-					else table.insert(self.HomeTrail, location) end
-				end
-				self.NavigationLocation = location
-				log("DE-UI HOME_DEPTH location=" .. location .. " depth=" .. tostring(#self.HomeTrail))
-			end
-		end
-		local foreground = active ~= nil and self:GetActiveEntry() or nil
-		for _, entry in ipairs(self.HomeEntries) do
+		-- Home visibility and Back now use the same actual visit stack.
+		local idle = _UITransitionStatusLogic:IsIdle() and not _UIScreenHistoryLogic:IsRestoring()
+		local foreground = self:GetActiveEntry()
+		for _, entry in ipairs(self.HomeEntries or {}) do
 			if isvalid(entry.homeEntity) then
-				local visible = idle and active == entry and foreground == entry and #self.HomeTrail > 1
-				if entry.homeEntity.Enable ~= visible then entry.homeEntity.Enable = visible end
+				local visible = idle and foreground == entry and self:IsActive(entry)
+					and _UIScreenStateLogic.CurrentScreen ~= "SCOUT" and _UIScreenHistoryLogic:Depth() > 1
+				entry.homeEntity.Enable = visible
 				if visible and entry.target ~= "" then
 					local back = entry.targetEntity
-					local enabled = isvalid(back) and back.ButtonComponent ~= nil and back.ButtonComponent.Enable
-					if entry.homeEntity.ButtonComponent.Enable ~= enabled then entry.homeEntity.ButtonComponent.Enable = enabled end
+					entry.homeEntity.ButtonComponent.Enable = isvalid(back) and back.ButtonComponent ~= nil and back.ButtonComponent.Enable
 				end
 			end
 		end
@@ -282,12 +244,12 @@ script UIScreenDismissLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void GoHome(table entry)
 		-- Use the canonical HOME route so the previous screen releases its session and timers.
-		if self.InputCooldown > 0 or not _UITransitionStatusLogic:IsIdle() then return end
+		if self.InputCooldown > 0 or not _UITransitionStatusLogic:IsIdle() or _UIScreenHistoryLogic:IsRestoring() then return end
 		if not isvalid(entry.homeEntity) or not entry.homeEntity.EnabledInHierarchy then return end
 		if not entry.homeEntity.ButtonComponent.Enable or self:GetActiveEntry() ~= entry then return end
-		if #self.HomeTrail <= 1 or _LeagueSettlementFlowLogic.PendingAckActionId ~= "" then return end
+		if _UIScreenHistoryLogic:Depth() <= 1 or _LeagueSettlementFlowLogic.PendingAckActionId ~= "" then return end
 		self.InputCooldown = 0.15
-		log("DE-UI HOME_SHORTCUT from=" .. self.NavigationLocation .. " depth=" .. tostring(#self.HomeTrail))
+		log("DE-UI HOME_SHORTCUT from=" .. _UIScreenHistoryLogic.Location .. " depth=" .. tostring(_UIScreenHistoryLogic:Depth()))
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
@@ -306,8 +268,6 @@ script UIScreenDismissLogic extends Logic
 		self.Connections = nil
 		self.Entries = nil
 		self.HomeEntries = nil
-		self.HomeTrail = nil
-		self.NavigationLocation = ""
 	end
 
 end

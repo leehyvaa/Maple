@@ -21,9 +21,13 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportApplyInventoryCell(any viewIn, Entity entity, table row)
+		-- Bind item identity and grade together on the recycled inventory tile.
 		local view = viewIn
 		if not isvalid(entity) then return end
 		local icon = entity:GetChildByName("Icon", false)
+		_ItemGradePresentationLogic:ApplyItemStripe(icon,
+			row ~= nil and (row.resourceId or row.templateId or "") or "",
+			row ~= nil and row.kind or "", 0)
 		local label = entity:GetChildByName("Label", false)
 		local quantity = entity:GetChildByName("Quantity", false)
 		if row == nil then

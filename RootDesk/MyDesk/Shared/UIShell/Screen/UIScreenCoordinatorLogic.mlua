@@ -16,6 +16,8 @@ script UIScreenCoordinatorLogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterScreenActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
+		-- Register screen routes, including the common history restoration action.
+		handlers.RESTORE_L_HISTORY = function(payloadJson) _UIScreenHistoryLogic:RestoreRoute() end
 		self:SupportRegisterHubScreenHandlers(handlers)
 		self:SupportRegisterExplorationScreenHandlers(handlers)
 		self:SupportRegisterFeatureScreenHandlers(handlers)
@@ -267,6 +269,8 @@ script UIScreenCoordinatorLogic extends Logic
 			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))
 			return
 		end
+		_UIScreenHistoryLogic:BeforeRoute(action)
+		if action == "RESTORE_L_HISTORY" then routeFn(payloadJson) return end
 		_UIScreenOverlayOwnerLogic:AbandonIfInterrupted(action)
 		if self:PreservesExplorationSession(action) then
 			if not Environment:IsPublishedPlay() then

@@ -809,6 +809,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ConfirmCurrentStep()
+		-- Preserve the outgoing L step before a member-data request changes its loading phase.
+		_UIScreenHistoryLogic:CaptureCurrent()
 		-- Routes the shared confirmation control to dungeon review or the authoritative member save.
 		if self.CurrentStep == "DUNGEON" then
 			if self.RequestPhase ~= "IDLE" then return end
@@ -953,6 +955,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetStep(string step)
+		-- Capture the current completed step before changing the visible L page.
+		_UIScreenHistoryLogic:CaptureCurrent()
 		-- Updates client presentation state for set step.
 		if step == "MEMBERS" and self.CurrentStep ~= "MEMBERS" then self.MemberCascadePlayed = false end
 		if step ~= "MEMBERS" then self:CancelMemberCascade() end
@@ -1011,14 +1015,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Back()
-		-- Updates client presentation state for back.
-		if self.CurrentStep == "MEMBERS" then
-			self:SetStep("DUNGEON")
-		elseif self.CurrentStep == "DUNGEON" then
-			self:SetStep("SQUADS")
-		else
-			self:Close()
-		end
+		-- Button and Escape share the common L visit history and local-popup policy.
+		_UIScreenDismissLogic:Back()
 	end
 
 	@ExecSpace("ClientOnly")
