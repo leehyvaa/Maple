@@ -98,6 +98,12 @@ script PlayerResourceSupportLogic extends Logic
 		-- re-delivery, so they are never evicted by count or byte trim.
 		if type(operationId) ~= "string" then return false end
 		if string.sub(operationId, 1, 20) == "trusted-entitlement:" then return true end
+		-- Shared war claims remain replayable throughout the server-selected game week.
+		-- Keep their personal delivery receipt until that week is no longer requestable.
+		if string.sub(operationId, 1, 13) == "alliance-war:" then
+			local currentWarSuffix = ":W" .. tostring(_UtcSchedulePolicyLogic:GetGameWeekIndex(DateTime.UtcNow.Elapsed))
+			if string.sub(operationId, -#currentWarSuffix) == currentWarSuffix then return true end
+		end
 		local receipt = data ~= nil and data.appliedOps ~= nil and data.appliedOps[operationId] or nil
 		return type(receipt) == "table" and receipt.marketAckPending == true
 	end

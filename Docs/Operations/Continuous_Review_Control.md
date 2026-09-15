@@ -1,17 +1,19 @@
 # 연속 검토 제어 기록
 
-갱신: 2026-09-15 KST. 최신 사용자 요청은 Loop 중단 후 미커밋 변경 감사이며 완료했다. 원래 Contract는 보존한다.
+갱신: 2026-09-15 KST. 사용자의 연속 검토 재개 지시를 수행 중이며 Contract를 보존한다.
 
 ## 현재 작업
 
-- 최신 감사 ID UNSTAGED-REVIEW-20260915, 단계 **종결 / 게임4수정 유지·롤백0·테스트 설정1곳 보완**. 사용자가 Loop를 껐다고 확인했다.
-- branch feature/ui3, HEAD 6b92b8ca396dfda2e19f8cf47a29e220da0a47d0. 시작20파일을 보존하고 scout_instant_deadline_regression.py:31에 실제 NormalizeData 로딩을 추가했다.
-- 신규4파일16tests 통과 및 HEAD 결함 재현. 핵심45파일 최초41통과 + 보완후 스카우트2파일8tests 통과 = 최종43/45 확인. 전체재실행 아닌 관련재실행이며 나머지 결과 재사용.
-- 기존 HEAD 실패2파일: review2_request_lifecycle_regression.py(예외문자열 숨김), promotion_accelerator_deadline_regression.py(폐지 기능 기대). 게임 수정의 회귀와 구분한다.
-- Maker refresh build Error0/Warning16(기존동일). HEAD와동일한 monthly-support-contract.sprite의 LEA-3021 때문에 Play/native저장/실제접속 검증은 미완료. Maker는 edit 상태.
-- 근거·지문·제한: [감사 보고서](Reviews/2026-09-15/Unstaged_Change_Review_20260915.md), [증거](ReviewEvidence/2026-09-15/unstaged_change_review_20260915.json). 하위 에이전트 없음, 정체0.
-- 이전 Loop 위치는 FACT-OUTBOX-DRAIN-SET-BOUNDARY-20260914 / INPUT_REACHABILITY 종결이며 상세는 Status 보존. 원래 다음 조사 후보는 독립 Append 저장거절 후 로그인 hook/목표조회 호출자의 실패 전달·readiness 보존이다. 이번 감사에서 그 새 조사를 시작하지 않았다.
-- 완료 항목은 아래 이력을 유지한다. 감사결과의 새 실패/관련변경 없이 같은 문제를 다시 분석하거나 되돌리지 않는다.
+- 현재 ID `ENERGY-RECHARGE-CLOCK-20260915`: **기각·종결 / 기존fixture시계1시퀀스+신규5경계 / 엔진미검증**. 자연회복100·6분/1·소비10·초과에너지보존·100미만소비시계재개가현재기획과일치한다. 자동장비예약문제는Status의정책보류유지.
+- branch `feature/ui3`, HEAD `586f9cafd76a47c711dec1e42595803102bd21b6`, index 비어 있음. 이번 재개 시작 변경15개(13tracked+2untracked)를 인수했다. 이전 세션 시작0개와 구분한다. `/dungeonexplorers` = `C:\DungeonExplorers` 확인.
+- 최신 새 근거 2026-09-15 15:49 UTC / `595f6e`: 관련7SHA. `05fde6` 기존fixture27–41 원문시계검증+신규역행/일정0/105→95/소비시계유지/중복요청5 PASS. 독립bf72c2/9dd078에서현재계약·fixture실행근거부재확인. 이전취소/환불단위재실행없음.
+- 누적 최소수정: 목표 조회 readiness6행·로그인 Append전 Drain6행·현재주 연맹전 receipt pin6행·기부 차감 전 shared 지문 가드14행. 이번 재개는 게임 코드·회귀·기획 변경 없이 검증/종결 기록만 보완했다.
+- 미커밋15파일: 이전12개에 EndgameApplicationSupportLogic·GDD부록11·economy/alliance_donation_regression.py가 추가된 상태로 시작. 기부 문서/시험 등록도 이미 반영됨. 시작 변경·Contract·나머지 소스 보존, 상태 기록 외 신규 파일 없음.
+- 검증: 기존Maker용fixture의27–41행만Lua54에서실행하고실제Resource Component/Support/cache의추가5경계확인. JSON/카탈로그전달·시계입력대역이며Maker server_main·전체fixture·native저장/재접속/레벨업정산실행은아니다. 중간83d493은CSV열명준비오류로사례실행전중단,제품실패아님.
+- 변경 기준: ResourceComponent `c75ce4372ee151baf01283d6e139e066066c7b3b45c2879899d406d44f170308`, Support `90f22128a485bad757be8b53f73c6c6dea4014a10e76ed1afc52efbaf0e40e64`; 595f6e의7SHA·독립bf72c2/9dd078·공통저장/fixture d6b470. 게임/시험파일 수정 없음.
+- 다음 행동 하나: `GENERAL-SHOP-PURCHASE-RETRY-20260915 / COSMETIC`에서 활성오로라날개의영구소유 저장과영수증정리후재구매거절이차감을막는지확인한다. 595f6e 검색의cosmetic은기존byte압력fixture뿐이며소유구매검증아님. 완료기준은실제카탈로그/소유소비자·최소실패/재전송검증. 혼돈22·정원11·영수증수명정책은반복하지않는다.
+- 하위 에이전트 `/root/donation_guard_check`: 같은1명. 현재energy규칙/문서·기존fixture범위 독립읽기bf72c2/9dd078완료. 메시지→Status저장, 파일변경·시험 없음·남은행동없음. 정체0.
+- `UNSTAGED-REVIEW-20260915` 감사 종결과 이전 완료 항목을 보존한다. 근거는 Status 및 기존 [감사 보고서](Reviews/2026-09-15/Unstaged_Change_Review_20260915.md). 새 반례 없이 재실행하지 않는다.
 
 ## 이전 완료 항목
 
@@ -89,7 +91,7 @@
 - 다른 항목의 이력은 [연속 검토 상태](Continuous_Review_Status.md)에서 필요 부분만 확인한다. 이전 루프의 전체 미완료 목록을 이 파일에서 새로 확정하지 않는다.
 ## 지침 로드 기록
 
-최초 원문 로드 2026-09-13 T37/10942b. 2026-09-14 재개 `572a63`에서 아래 Foundation·scripting·verify·datastorage·Any 11개 SHA-256 동일 확인(msw-packages는 이번에 재사용하지 않음). Foundation은 사용자 재개 예외로 복원, AGENTS·scripting·verify·datastorage·Any 규칙 원문 확인. 신규 엔진 API·타입 변경 없음. 다음 재개도 해시 및 실제 변경 도메인으로 필요한 원문만 읽는다.
+최초 원문 로드 2026-09-13 T37/10942b. 2026-09-15 13:33 UTC 재개에서 아래 Foundation·scripting·verify·datastorage·Any 11개 SHA-256 동일 확인(00351c). Foundation은 사용자 재개 예외로 복원, AGENTS·scripting·verify·datastorage·Any 원문 확인. Entity.GetComponent·GlobalDataStorage.UpdateAndWait·UserDataStorage.TransactSetAndWait의 .d.mlua와 API p708/공식가이드 p692·p1073 관련 원문 확인. 새 API/타입 변경 없음. 다음 재개도 해시와 실제 도메인으로 필요한 원문만 읽는다.
 
 | 경로 | SHA-256 |
 |---|---|

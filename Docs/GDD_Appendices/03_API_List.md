@@ -221,7 +221,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 ### 임무·업적 및 원정대 프로필 요청
 
-- `RequestGetObjectives(requestId)`: 일일 점수·구간 보상·업적의 서버 진행도를 조회한다.
+- `RequestGetObjectives(requestId)`: 일일 점수·구간 보상·업적의 서버 진행도를 조회한다. 조회 중 출석 처리의 저장 장애로 계정 준비 상태가 해제되면 목표 스냅샷을 생성하지 않고 `LOAD_NOT_READY`를 반환한다.
 - `RequestClaimObjective(objectiveId, clientActionId)`: 수령 가능한 개별 보상을 한 번 지급한다. 일일임무 자체의 점수 적립에는 수령 요청이 필요 없다.
 - `RequestClaimAllObjectives(kind, clientActionId)`: 현재 탭의 수령 가능 항목을 검증하고 성공분을 한 번의 UoW로 저장한다. 개별 검증 실패는 부분 성공으로 반환하지만 최종 저장 실패는 전체 롤백·수령 0건이다.
 - `RequestGetExpeditionProfile(requestId)` / `RequestSetExpeditionProfile(...)`: 계정 이름·마크 조회와 변경이다.

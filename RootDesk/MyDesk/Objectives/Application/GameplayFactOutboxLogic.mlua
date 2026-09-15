@@ -169,6 +169,12 @@ script GameplayFactOutboxLogic extends Logic
 			self:Drain(owner)
 			return
 		end
+		-- Free pending capacity before adding today's fact; an append rejected for size cannot trigger the later drain.
+		self:Drain(owner)
+		if not isvalid(owner) then return end
+		---@type PlayerDBManagerComponent
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then return end
 		if self:Append(owner, loginId, "LOGIN", 1, _HttpService:JSONEncode({ occurredAtUtcMs = now })) then
 			self:Drain(owner)
 		end

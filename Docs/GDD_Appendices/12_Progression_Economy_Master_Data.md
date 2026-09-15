@@ -475,7 +475,7 @@ PRACTICE = 에너지 미소비
 - 계정당 최초 정상 탈출 후 희귀 스킬석 1개를 선택합니다.
 - 선택지는 `skill_minor_heal`(작은 치유), `skill_guard`(방어 태세), `skill_precise_shot`(정밀 사격)입니다.
 - 자동/수동 어느 모드로 달성해도 같으며, 연습 모드·비상 탈출·리타이어·타임아웃은 조건을 달성하지 않습니다.
-- 선택 완료 전에는 `pending_settlements`에 보관하고 중복 수령을 막기 위해 `reward_claims`에 계정 단위 고유 키를 기록합니다.
+- 선택 완료 전에는 `Resources.pendingRewards.firstNormalEscape`에 보관합니다. 수령 시 이 항목을 `CLAIMED`로 바꾸고 `Resources.rewardClaims.FIRST_NORMAL_ESCAPE`와 선택한 스킬 ID를 기록하며, 스킬석을 추가한 `Inventory`와 하나의 원자 저장으로 확정하여 계정 단위 중복 수령을 막습니다.
 
 ### 2.12 스킬 파편 교환
 

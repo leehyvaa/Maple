@@ -81,7 +81,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
 | [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
 | [bootstrap_load_retry_regression.py](storage/bootstrap_load_retry_regression.py) | 핵심 | 저장 데이터 로딩 재시도 |
-| [login_hook_failure_regression.py](storage/login_hook_failure_regression.py) | 핵심 | 로그인 중 실패 후 처리 중단 |
+| [login_hook_failure_regression.py](storage/login_hook_failure_regression.py) | 핵심 | 로그인 중 실패 후 처리 중단·출석 저장 장애 뒤 목표 조회 거절·출석 outbox 용량 복구 |
 | [persistence_architecture_regression.py](storage/persistence_architecture_regression.py) | 핵심 | 저장 경계와 요청 재시도 |
 | [review2_request_lifecycle_regression.py](storage/review2_request_lifecycle_regression.py) | 핵심 | 연결 종료와 대기 요청 정리 |
 | [security_hardening_regression.py](../security_hardening_regression.py) | 핵심 | 기존 보안 검사 |
@@ -91,6 +91,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
 | [catalog_integer_boundary_regression.py](economy/catalog_integer_boundary_regression.py) | 핵심 | 재화·카탈로그 숫자 범위 |
+| [alliance_war_claim_regression.py](economy/alliance_war_claim_regression.py) | 핵심 | 현재 주 연맹전 영수증의 건수·용량 정리 보호, 저장 실패·재로드·주 경계 재시도 |
+| [alliance_donation_regression.py](economy/alliance_donation_regression.py) | 핵심 | 완료 기부 영수증 정리 후 동일 요청의 재차감·변경 금액의 충돌을 각각 검증, 개인 차감·확정·보상과 공유 저장 실패·재로드 |
 | [campaign_revoke_regression.py](economy/campaign_revoke_regression.py) | 핵심 | 전체 우편 철회와 조회 실패 |
 | [engraving_refine_regression.py](economy/engraving_refine_regression.py) | 핵심 | 정제 보호 비용 중복 차감 |
 | [engraving_inheritance_regression.py](economy/engraving_inheritance_regression.py) | 핵심 | 각인 전승 비용·저장 실패 복원 및 재시도 |

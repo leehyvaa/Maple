@@ -70,9 +70,15 @@ script GameRequestBridgeObjectiveLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void GetObjectives(GameRequestBridgeComponent bridge, string userId, string requestId)
+		-- Recheck account readiness after attendance processing can wait on storage.
 		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetObjectives", userId, requestId, function()
 			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
 			_GameplayFactOutboxLogic:OnAccountLogin(bridge.Entity)
+			---@type PlayerDBManagerComponent
+			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+			if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded or not manager.RequestReady then
+				return { ok = false, code = "LOAD_NOT_READY", payloadJson = "{}", version = 2 }
+			end
 				local rows = _ObjectiveProgressLogic:BuildSnapshot(bridge.Entity)
 			local payloadJson = "{\"requestId\":" .. self:EncodeString(requestId) .. ",\"objectives\":" .. self:EncodeArray(rows) .. "}"
 			return { ok = true, code = "OK", payloadJson = payloadJson, version = 2 }
