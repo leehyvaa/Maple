@@ -90,16 +90,28 @@ script SkillSourceCatalogLogic extends Logic
 	end
 
 	method table GetFirstJobPresentation(string skillId)
-		-- Use only the source skill's caster/hit clips; passive skills have no invented effects.
 		local source = self:GetFirstJobUnique(skillId)
 		if source == nil then return nil end
-		local visual = { name = source.name, sourceKind = source.sourceKind,
-			casterRuid = "", hitRuid = "" }
+		return self:GetSourcePresentation(source.sourceSkillKey)
+	end
+
+	method table GetSourcePresentation(string sourceSkillKey)
+		-- Shared by combat and the read-only showcase; no combat definition is created here.
+		local source = self:Get(sourceSkillKey)
+		if source == nil then return nil end
+		local visual = { name = source.displayName, sourceKind = source.skillKind,
+			casterRuid = "", hitRuid = "", projectileRuid = "", casterOriginX = 0 }
 		for _, clip in ipairs(self:GetAnimations(source.sourceSkillKey)) do
 			if clip.relativePath == "effect" then visual.casterRuid = clip.animationRuid end
 			if clip.relativePath == "effect/0" and visual.casterRuid == "" then visual.casterRuid = clip.animationRuid end
 			if clip.relativePath == "hit/0" then visual.hitRuid = clip.animationRuid end
+			if source.sourceSkillId == "2001004" and clip.relativePath == "ball" then
+				visual.projectileRuid = clip.animationRuid
+			end
 		end
+		-- Lucky Seven's source frames use an off-image X pivot (~104-111px).
+		-- Native-size playback and an 80px origin correction keep the flash at the hand.
+		if source.sourceSkillId == "4001344" then visual.casterOriginX = 80 end
 		visual.coreAction = "heal"
 		if visual.hitRuid ~= "" then
 			visual.coreAction = (source.family == "궁수" or source.sourceSkillId == "5001003") and "shoot1"

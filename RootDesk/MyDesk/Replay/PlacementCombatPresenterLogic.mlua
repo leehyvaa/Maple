@@ -15,6 +15,7 @@ script PlacementCombatPresenterLogic extends Logic
 	property Entity DropTemplate = "037ea8b4-cb58-4e81-a626-ddb02ac32402"
 	property table Moves = nil
 	property number CellMoveSeconds = 0.25
+	property number CasterEffectHeightRatio = 0.15
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
 
 	@ExecSpace("ClientOnly")
@@ -332,6 +333,7 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Frame-delta interpolation stays smooth and respects replay pause/speed changes.
 		if self.Active then
 			for unitId, record in pairs(self.Units or {}) do
+				if not _CombatReplayDirectorLogic.IsPaused then self:UpdateSkillProjectile(record, delta) end
 				self:UpdateMotion(unitId, record, delta)
 			end
 		end
@@ -588,6 +590,7 @@ script PlacementCombatPresenterLogic extends Logic
 	method void ResetSkillEffect(table record)
 		-- Stop both the caster charge and target hit on expiry, recast, or battle exit.
 		record.pendingSkillVisual = nil
+		record.skillProjectile = nil
 		if isvalid(record.chargeEffect) then record.chargeEffect.Enable = false end
 		local effect = record.skillEffect
 		if not isvalid(effect) then return end
@@ -633,22 +636,49 @@ script PlacementCombatPresenterLogic extends Logic
 		if pending == nil or record.dead then return end
 		record.pendingSkillVisual = nil
 		local visual = pending.visual
+		self:PlaySkillEffectClips(record, self.Units[pending.targetId], visual)
+		self:ShowCue(pending.unitId, visual.name .. "!", Color(0.45, 0.85, 1, 1))
+		log("DE-MANA SKILL_MOTION_SYNC unit=" .. pending.unitId .. " skill=" .. record.motionSkillId
+			.. " name=" .. visual.name .. " source=native-one-shot")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaySkillEffectClips(table record, table target, table visual)
+		-- Stateless playback: callers own the actors, subscriptions and cleanup lifetime.
 		local charge = record.chargeEffect
 		if isvalid(charge) and visual.casterRuid ~= "" then
 			charge.Enable = false
+			if charge.Parent ~= record.entity then charge:AttachTo(record.entity) end
+			local scale = record.entity.UITransformComponent.RectSize.y / 159.8
+			local origin = visual.casterOriginX or 0
+			local right = record.entity.AvatarGUIRendererComponent.FlipX
 			charge.UITransformComponent.AnchorsMin = Vector2(0.5, 0)
 			charge.UITransformComponent.AnchorsMax = Vector2(0.5, 0)
-			charge.UITransformComponent.anchoredPosition = Vector2(0, record.entity.UITransformComponent.RectSize.y * 0.35)
+			charge.UITransformComponent.anchoredPosition = Vector2((right and -1 or 1) * origin * scale,
+				record.entity.UITransformComponent.RectSize.y * self.CasterEffectHeightRatio)
+			charge.SpriteGUIRendererComponent.PreserveSprite = origin > 0 and PreserveSpriteType.NativeSize or PreserveSpriteType.AspectOnly
+			charge.SpriteGUIRendererComponent.LocalScale = origin > 0 and Vector2(scale, scale) or Vector2(1, 1)
 			charge.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.casterRuid)
 			charge.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
 			charge.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
 			charge.Enable = true
 		end
+		if (visual.projectileRuid or "") ~= "" and target ~= nil and not target.dead
+			and isvalid(target.entity) and record.entity.Parent == target.entity.Parent then
+			self:StartSkillProjectile(record, target, visual)
+			return
+		end
+		self:PlaySkillHitClip(record, target, visual)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaySkillHitClip(table record, table target, table visual)
 		local effect = record.skillEffect
-		local target = self.Units[pending.targetId]
 		if isvalid(effect) and visual.hitRuid ~= "" and target ~= nil and not target.dead
 			and isvalid(target.entity) and effect:AttachTo(target.entity) then
 			effect.Enable = false
+			effect.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
+			effect.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
 			effect.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.hitRuid)
 			effect.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
 			effect.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
@@ -659,9 +689,54 @@ script PlacementCombatPresenterLogic extends Logic
 			_UILogic:SetSiblingIndex(effect.UITransformComponent, 1000000)
 			effect.Enable = true
 		end
-		self:ShowCue(pending.unitId, visual.name .. "!", Color(0.45, 0.85, 1, 1))
-		log("DE-MANA SKILL_MOTION_SYNC unit=" .. pending.unitId .. " skill=" .. record.motionSkillId
-			.. " name=" .. visual.name .. " source=native-one-shot")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartSkillProjectile(table record, table target, table visual)
+		-- Presentation-only flight; authoritative hit/damage cues stay unchanged.
+		local effect = record.skillEffect
+		if not isvalid(effect) or not effect:AttachTo(record.entity.Parent) then return end
+		local from = record.entity.UITransformComponent.anchoredPosition
+		local to = target.entity.UITransformComponent.anchoredPosition
+		local height = record.entity.UITransformComponent.RectSize.y
+		local start = Vector2(from.x, from.y + height * 0.25)
+		record.skillProjectile = {elapsed = 0, start = start, target = target, visual = visual}
+		effect.Enable = false
+		effect.UITransformComponent.AnchorsMin = Vector2(0.5, 0.5)
+		effect.UITransformComponent.AnchorsMax = Vector2(0.5, 0.5)
+		effect.UITransformComponent.anchoredPosition = start
+		local renderer = effect.SpriteGUIRendererComponent
+		renderer.PreserveSprite = PreserveSpriteType.NativeSize
+		renderer.LocalScale = Vector2(height / 159.8, height / 159.8)
+		renderer.AnimClipPlayType = SpriteAnimClipPlayType.Loop
+		renderer.FlipX = to.x >= from.x
+		renderer.ImageRUID = DataRef(visual.projectileRuid)
+		_UILogic:SetSiblingIndex(effect.UITransformComponent, 1000000)
+		effect.Enable = true
+		log("DE-SKILL PROJECTILE_BEGIN name=" .. visual.name)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateSkillProjectile(table record, number delta)
+		local flight = record.skillProjectile
+		if flight == nil then return end
+		local target = flight.target
+		if record.dead or target.dead or not isvalid(target.entity) or not isvalid(record.skillEffect) then
+			self:ResetSkillEffect(record) return
+		end
+		flight.elapsed += delta
+		local progress = math.min(1, flight.elapsed / 0.3)
+		local to = target.entity.UITransformComponent.anchoredPosition
+		local targetY = to.y + target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5)
+		record.skillEffect.UITransformComponent.anchoredPosition = Vector2(
+			flight.start.x + (to.x - flight.start.x) * progress,
+			flight.start.y + (targetY - flight.start.y) * progress)
+		if progress >= 1 then
+			record.skillProjectile = nil
+			record.skillEffect.Enable = false
+			self:PlaySkillHitClip(record, target, flight.visual)
+			log("DE-SKILL PROJECTILE_HIT name=" .. flight.visual.name)
+		end
 	end
 
 	@ExecSpace("ClientOnly")

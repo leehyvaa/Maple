@@ -50,6 +50,16 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
 
+## Maker Skill Showcase
+
+| 현재 상태 | 입력 | 처리 | 다음 상태 |
+|---|---|---|---|
+| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 독립 시전자·표적 준비 | SKILL_SHOWCASE |
+| SKILL_SHOWCASE | 필터·검색·스킬·클립 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 연출 | SKILL_SHOWCASE |
+| SKILL_SHOWCASE | 반복/자동 순회 | 5초 간격 현재 스킬/다음 스킬 재생 | SKILL_SHOWCASE |
+| SKILL_SHOWCASE | 정지 | 반복·순회 해제, 모션·이펙트 구독 정리 | SKILL_SHOWCASE |
+| SKILL_SHOWCASE | 본부로 돌아가기 또는 화면 이탈 | ResetSession으로 임시 연출 정리, 서버 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
+
 ## Maker Mini-game Test
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
