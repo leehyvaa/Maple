@@ -62,7 +62,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 `UIViewportLayoutLogic.FitLoadingChrome`은 로딩바·트랙·안내·퍼센트·팁을 안전 영역 하단에 배치한다. 바 중심은 하단 +24+50×배율, Rail 높이는 210×배율이다. 원본 바의 투명 여백 대신 실제 발광 띠 위치를 기준으로 한다. 뷰포트와 부모 배율·위치가 같으면 재계산하지 않으며, `IllustratedLoadingLogic.SetProgress`는 이를 요청한 뒤 FillAmount만 변경한다. 배경 그림의 전체 화면 덮기와 하단 정보의 Safe Area 배치는 별도 계산이다.
 
-Rail은 ViewportBackdrop의 공통 단색 스프라이트를 Sliced로 재사용한다. `IllustratedLoadingLogic.TickStartupWarmup`은 초기 로딩 중 숨겨진 L 화면 이미지와 스냅샷 대원 외형을 비동기 준비하며, UIWarmReady가 된 뒤 로딩을 해제한다. 트리 수집은 프레임당 64개로 제한하고 RUID는 중복 제거한다. 기존 렌더러 자산 중 PreloadAsync가 거절하는 4종은 제외한다. 동적 셀 생성과 서버 응답은 실제 화면 데이터 경로를 유지한다.
+Rail은 ViewportBackdrop의 공통 단색 스프라이트를 Sliced로 재사용한다. `IllustratedLoadingLogic.TickStartupWarmup`은 초기 로딩 중 숨겨진 L 화면 이미지와 스냅샷 대원 외형을 비동기 준비하며, UIWarmReady가 된 뒤 로딩을 해제한다. 트리 수집은 프레임당 64개로 제한하고 RUID는 중복 제거한다. 기존 렌더러 자산 중 PreloadAsync가 거절하는 4종은 제외한다. `TickDispatchCardWarmup`은 탐험 대원 선택의 첫 뷰포트와 버퍼 행에 필요한 실제 재사용 셀을 프레임당 한 장씩 생성하고 보유 대원 외형을 적용한다. 마지막 셀 준비 후 한 프레임을 넘긴 뒤 UIWarmReady를 설정한다. 서버 응답은 실제 화면 데이터 경로를 유지한다.
 
 `UILargeScreenLayoutLogic.CurrentLayoutKey`는 뷰포트·현재 화면·창 geometry를 비교한다. 키가 같은 idle 틱에는 화면 덮기만 확인하고 본문/헤더 전체 재배치를 생략한다. `ContentLayoutPasses`는 실제 준비 횟수 검증용이다. `UISafeContentLayoutLogic`의 0.2초 중복 타이머를 제거했으며 `GraphHost` 하위 이동 좌표는 ResizeTree가 건드리지 않는다. 이전에는 지도 카메라가 쓴 오프셋을 공통 보정이 다시 확대하여 이동 중 좌표 충돌을 일으킬 수 있었다.
 
@@ -76,7 +76,7 @@ Rail은 ViewportBackdrop의 공통 단색 스프라이트를 Sliced로 재사용
 
 `UILargeScreenLayoutLogic`은 본부 외 L사이즈 화면의 전체 화면 표면과 안전 영역 배치를 소유한다. 닫기 카탈로그의 L 목록과 탐험·외형 변경 화면을 대상으로 하며, 전환 페이드 시작 전에 기존 창 렌더러·최상위 Dim 대신 `LargeScreenSurface`와 선택적 `LargeScreenHeader`를 표시한다. 화면/뷰포트 변경을 감지해 다시 배치한다. 같은 시설·캐릭터 루트를 M으로 쓰는 SCOUT/CHARACTER_META에서는 표면을 숨기고 창·Dim을 복원한다. 정비와 창고는 MANAGEMENT의 동일 배치를 사용한다.
 
-`UIViewportLayoutLogic`은 본부·로딩의 화면 좌표 보정을 소유한다. `FitHome`은 PC·모바일 공통으로 가로 화면 중앙과 세로 안전 영역 중앙을 사용하여 1920×1080 콘텐츠를 최대 배율 1로 맞춘다. 메인 Dim은 제거하고 창 배경 렌더러를 비활성화하며, 공통 배경과 상단 바가 화면 전체를 채운다. 각 팝업은 자기 Dim을 유지한다. 로딩의 `FitDesign`은 실제 화면 중앙·양쪽 안전 경계를 기준으로 한다. 공통 단색 배경·로딩 그림·불투명 가림막은 안전 영역 밖까지 화면 전체를 덮는다. 해상도나 안전 영역이 바뀔 때 재배치하며 본부 진입 애니메이션의 임시 배율은 기준 크기에 포함하지 않는다. 로딩 시작 전 `IllustratedLoadingLogic.Begin`에서도 보정을 요청한다.
+`UIViewportLayoutLogic`은 본부·로딩의 화면 좌표 보정을 소유한다. `FitHome`은 PC·모바일 공통으로 가로·세로 안전 영역 중앙과 전체 안전 영역 폭을 사용하여 1920×1080 콘텐츠를 최대 배율 1로 맞춘다. 메인 Dim은 제거하고 창 배경 렌더러를 비활성화하며, 공통 배경과 상단 바가 화면 전체를 채운다. 각 팝업은 자기 Dim을 유지한다. 로딩의 `FitDesign`은 실제 화면 중앙·양쪽 안전 경계를 기준으로 한다. 공통 단색 배경·로딩 그림·불투명 가림막은 안전 영역 밖까지 화면 전체를 덮는다. 해상도나 안전 영역이 바뀔 때 재배치하며 본부 진입 애니메이션의 임시 배율은 기준 크기에 포함하지 않는다. 로딩 시작 전 `IllustratedLoadingLogic.Begin`에서도 보정을 요청한다.
 
 `ItemGradePresentationLogic`은 아이템 등급과 테두리 색상을 해석한다. `LevelGrade`는 장비 2레벨 구간, `ResolveGrade`는 장비·스킬석·마나석·성장 아이템을 조회한다. `GrowthItemCatalogData.visualGrade`는 레벨 없는 아이템의 표시 등급이다. 기존 호출 호환을 위한 `ApplyItemStripe`/`ApplyStripe`는 슬롯 자식 `GradeFrame/Shade1~12` 폴리곤의 등급색·아래 1/3 알파 0.96 고정·위 2/3 흰색 방향 RGB 보간과 CanvasGroup의 smoothstep 페이드·숨김과 수량·배지의 렌더 순서를 갱신한다. 하단 15.33168% 채움의 아래 양쪽 모서리는 비스듬히 깎고  부모 슬롯의 변환·투명도·숨김을 상속하므로 별도 `OnUpdate` 동기화는 없다. `FrameColorHex`는 테두리 전용 팔레트이며 `SkillDescriptionPresenterLogic.GradeColorHex`는 기존 스킬 글자색 팔레트를 사용한다.
 
@@ -977,3 +977,5 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 `PartyStatusHudUILogic.ApplyExplorationLayout`은 탐험 기동력 칩을 `PlayerPartyRoot`의 마지막 자식으로 붙여 반투명 배경보다 앞에 렌더링한다. 전투 레이아웃으로 바뀌면 저장한 원래 부모·앵커·위치로 복원하며 텍스트 바인딩 UUID는 유지한다.
 
 정비·창고의 공통 제목/배율은 UILargeScreenLayoutLogic이 단독 소유한다. MaintenanceDetailLayoutLogic의 갤러리 렌더 및 WarehousePresentationLogic.ApplyHeader는 구 제목 좌표를 복원하지 않는다. MaintenanceDetailLayoutLogic.ArmGalleryReveal은 준비된 대원·교관 GridView 셀에 ALPHA 순차 연출만 적용하여 네이티브 레이아웃과 충돌하지 않는다. 서버 데이터 조회와 첫 셀 생성은 별도 비용으로 남는다. 우편함·이벤트·설정의 제목과 내부 배치는 각 .ui에서 지정한다.
+
+- 2026-09-16 안전 영역 정렬: `UILargeScreenLayoutLogic.Apply`의 모든 L 화면은 안전 영역 중앙과 전체 폭으로 배치한다. 비대칭 좌우 여백을 본문 폭에서 중복 차감하지 않는다. 전체 화면 배경·상단 장식만 실제 화면 중심 오프셋을 사용한다. 본부 자원 3종은 하나의 `ResourceChip` 배경으로 감싸며, 차원결정 숫자 오른쪽 여백을 줄인다. 미니게임 테스트·운영 버튼은 시설 패널 하단 안쪽에 배치한다.

@@ -241,6 +241,11 @@ script UILargeScreenLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareHomeChrome()
 		local owner=_UIViewportLayoutLogic.HomeWindow
+		_UILogic:SetSiblingIndex(owner:GetChildByName("HeaderBg").UITransformComponent,1)
+		for _,name in ipairs({"ResourceChip"}) do
+			local chip=owner:GetChildByName(name)
+			if isvalid(chip) then _UILogic:SetSiblingIndex(chip.UITransformComponent,2) end
+		end
 		local safe=_UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
 		local y=safe.y/2-51*owner.UITransformComponent.UIScale.y
 		local right=safe.x/2-68
@@ -321,10 +326,10 @@ script UILargeScreenLayoutLogic extends Logic
 		local basis = _UIViewportLayoutLogic.Background.Parent.UITransformComponent
 		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0,0), basis)
 		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth,_UILogic.ScreenHeight), basis)
-		local center = Vector2((lower.x+upper.x)/2, 0)
+		local center = Vector2(0, 0)
 		local t = owner.UITransformComponent
 		local design = t.RectSize
-		local factor = math.max(0.01, math.min(1, (safe.x-2*math.abs(center.x))/1920, safe.y/1080))
+		local factor = math.max(0.01, math.min(1, safe.x/1920, safe.y/1080))
 		local sx = 1920 / design.x * factor
 		local sy = 1080 / design.y * factor
 		local dim = _EntityService:GetEntityByPath(groupPath .. "/ScreenRoot/Dim")
@@ -359,7 +364,7 @@ script UILargeScreenLayoutLogic extends Logic
 		t.UIScale = Vector3(sx,sy,1)
 		local st = surface.UITransformComponent
 		st.RectSize = Vector2((upper.x-lower.x+64)/sx,(upper.y-lower.y+64)/sy)
-		st.anchoredPosition = Vector2(0,(lower.y+upper.y)/2/sy)
+		st.anchoredPosition = Vector2((lower.x+upper.x)/2/sx,(lower.y+upper.y)/2/sy)
 		surface.Enable = true
 		_UILogic:SetSiblingIndex(st,1)
 		if isvalid(header) then
@@ -367,7 +372,7 @@ script UILargeScreenLayoutLogic extends Logic
 			local bottom = design.y/2 - 128/(1080/design.y)
 			local top = math.max(design.y/2,upper.y/sy)+32/sy
 			ht.RectSize = Vector2(st.RectSize.x,top-bottom)
-			ht.anchoredPosition = Vector2(0,(top+bottom)/2)
+			ht.anchoredPosition = Vector2((lower.x+upper.x)/2/sx,(top+bottom)/2)
 			header.Enable = true
 			_UILogic:SetSiblingIndex(ht,2)
 		end

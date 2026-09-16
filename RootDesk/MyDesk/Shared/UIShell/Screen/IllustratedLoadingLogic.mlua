@@ -63,6 +63,8 @@ script IllustratedLoadingLogic extends Logic
 		self.UIWarmPending=0
 		self.UIWarmCount=0
 		self.UIWarmFailures=0
+		self._T.dispatchWarmRoster=nil
+		self._T.dispatchWarmIndex=1
 		self.Themes = {}
 		self.TipPools = {}
 		local data = _DataService:GetTable("LoadingScreenData")
@@ -331,10 +333,45 @@ script IllustratedLoadingLogic extends Logic
 				end
 			end)
 		end
-		if self.UIWarmIndex>#self.UIWarmQueue and self.UIWarmPending==0 and self.UIWarmAvatarsReady then
+		if self.UIWarmIndex>#self.UIWarmQueue and self.UIWarmPending==0 and self.UIWarmAvatarsReady
+			and self:TickDispatchCardWarmup() then
 			self.UIWarmReady=true
 			log("DE-LOADING UI_WARM_DONE assets="..tostring(self.UIWarmCount).." failures="..tostring(self.UIWarmFailures))
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean TickDispatchCardWarmup()
+		-- Populate the actual recycler pool while the startup overlay owns the screen.
+		-- No navigation, draft selection or server state is changed by this preparation.
+		local recycler=_ExpeditionDispatchUILogic.MemberRecycler
+		if recycler==nil or not isvalid(recycler.Item) or not isvalid(recycler.ViewPort) then return false end
+		if self._T.dispatchWarmRoster==nil then
+			local json=_ExpeditionPresentationUILogic.SnapshotJson
+			local snapshot=json~="" and _HttpService:JSONDecode(json) or {}
+			self._T.dispatchWarmRoster=_ExpeditionDispatchSelectionPolicyLogic:BuildRosterCharacters(snapshot)
+		end
+		local roster=self._T.dispatchWarmRoster
+		local columns=math.max(1,recycler.CrossAxisItemCount)
+		local rowHeight=math.max(1,recycler.Item.UITransformComponent.RectSize.y+recycler.Spacing.y)
+		local rows=math.ceil(recycler.ViewPort.UITransformComponent.RectSize.y/rowHeight)+1
+		local count=math.min(rows,math.max(1,math.ceil(#roster/columns)))*columns
+		local index=self._T.dispatchWarmIndex
+		if index>count then return true end
+		local cell=recycler:GetOrCreateItem(index,Vector3(0,0,0))
+		if not isvalid(cell) then return false end
+		cell.Enable=false
+		if cell.CanvasGroupComponent==nil then cell:AddComponent(CanvasGroupComponent) end
+		local character=roster[index]
+		local appearance=character~=nil and (character.renderAppearance or character.appearance) or nil
+		local avatar=cell:GetChildByName("Avatar")
+		if appearance~=nil and isvalid(avatar) then _AvatarAppearanceUILogic:Apply(avatar,appearance) end
+		self._T.dispatchWarmIndex=index+1
+		if index==count then
+			log("DE-LOADING DISPATCH_CARDS_WARM count="..tostring(count).." columns="..tostring(columns))
+		end
+		-- Yield between cells, including one final frame for engine transform propagation.
+		return false
 	end
 
 	@ExecSpace("ClientOnly")

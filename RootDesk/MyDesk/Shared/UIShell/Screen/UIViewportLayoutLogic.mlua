@@ -72,19 +72,19 @@ script UIViewportLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void FitHome()
-		-- Content uses the full safe height; only its horizontal center follows the
-		-- physical screen. The background and header paint beyond the safe rectangle.
+		-- Body and header controls share the safe-area center, including asymmetric insets.
+		-- Only the decorative header follows the physical screen bounds.
 		local parent = self.Background.Parent.UITransformComponent
 		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0, 0), parent)
 		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
 		local centerX = (lower.x + upper.x) / 2
-		local availableWidth = parent.RectSize.x - 2 * math.abs(centerX)
+		local availableWidth = parent.RectSize.x
 		local scale = math.max(0.01, math.min(1, availableWidth / 1920, parent.RectSize.y / 1080))
 		local transform = self.HomeWindow.UITransformComponent
 		transform.AlignmentOption = AlignmentType.Center
 		transform.Pivot = Vector2(0.5, 0.5)
 		transform.RectSize = Vector2(1920, 1080)
-		transform.anchoredPosition = Vector2(centerX, 0)
+		transform.anchoredPosition = Vector2(0, 0)
 		transform.UIScale = Vector3(scale, scale, 1)
 		if isvalid(self.HomeHeader) then
 			local header = self.HomeHeader.UITransformComponent
@@ -93,7 +93,7 @@ script UIViewportLayoutLogic extends Logic
 			header.AlignmentOption = AlignmentType.Center
 			header.Pivot = Vector2(0.5, 0.5)
 			header.RectSize = Vector2((upper.x - lower.x) / scale + 64, top - bottom)
-			header.anchoredPosition = Vector2(0, (top + bottom) / 2)
+			header.anchoredPosition = Vector2(centerX / scale, (top + bottom) / 2)
 		end
 	end
 
