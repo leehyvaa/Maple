@@ -122,6 +122,16 @@ script SquadDataComponent extends Component
 				return false
 			end
 		end
+		-- Optional for legacy saves; references may outlive a retired character until overwritten.
+		if data.dispatchPresets ~= nil then
+			if type(data.dispatchPresets) ~= "table" then return false end
+			for key, preset in pairs(data.dispatchPresets) do
+				if key ~= "PRESET:1" and key ~= "PRESET:2" and key ~= "PRESET:3" then return false end
+				if type(preset) ~= "table" or not self:IsPositiveInteger(preset.version)
+					or type(preset.lastActionId) ~= "string" or type(preset.memberIds) ~= "table"
+					or #preset.memberIds ~= 3 or not self:ValidateRegularMemberIds(preset.memberIds) then return false end
+			end
+		end
 		return true
 	end
 

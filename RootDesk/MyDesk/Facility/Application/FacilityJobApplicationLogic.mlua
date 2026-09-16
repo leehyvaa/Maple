@@ -216,6 +216,7 @@ script FacilityJobApplicationLogic extends Logic
 		-- Deletes one unsettled auto-exploration job and persists the released character availability immediately.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local before = pending ~= nil and pending:GetAutoJobFromData(pending:GetData(), squadId) or nil
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
@@ -238,6 +239,11 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
+		if result.ok and result.saveOk == true and before ~= nil and before.jobId == jobId
+			and before.liveCheckpoint ~= nil then
+			_LiveAutoExplorationApplicationLogic:DeleteSession(owner, before)
+			if pending._T.liveAutoSessions ~= nil then pending._T.liveAutoSessions[jobId] = nil end
+		end
 		if result.saveOk == false then
 			result.job = nil
 		end

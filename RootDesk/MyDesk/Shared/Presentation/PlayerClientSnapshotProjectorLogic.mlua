@@ -120,16 +120,57 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			_CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP"))
 		local result = { dispatchOverview = not members, characters = projected,
 			squads = squadData.squads, squadDataVersion = squadData.dataVersion,
+			dispatchPresets = squadData.dispatchPresets or {},
 			activeSquadId = squadData.activeSquadId, specialFormations = squadData.specialFormations,
 			activeRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientSummaryData(),
 			pendingJobs = self:ProjectPendingJobs(pending.jobs), lifecycle = self:CopyValue(pending.lifecycle),
-			dungeons = _DungeonCatalogLogic:GetDungeons(), squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot() }
+			dungeons = self:BuildDispatchDungeonPreviews(), squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot() }
 		if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
 		if members then result.inventory = self:ProjectInventory(inventory:GetData()) result.combatDetails = details end
 		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
 		log("DE-UI SNAPSHOT_SCOPE scope=DISPATCH members=" .. tostring(members)
 			.. " characters=" .. tostring(#projected) .. " bytes=" .. tostring(#json))
 		return json
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDispatchDungeonPreviews()
+		-- Public encounter/drop information only; combat definitions and weights stay on the server.
+		if self._T.dispatchDungeonPreviews ~= nil then return self._T.dispatchDungeonPreviews end
+		local rows = self:CopyValue(_DungeonCatalogLogic:GetDungeons())
+		local gradeOrders = { LOWER = 1, INTERMEDIATE = 2, UPPER = 3, HIGHEST = 4 }
+		for _, dungeon in ipairs(rows) do
+			dungeon.lifetimeTicks = _ExplorationRuleCatalogLogic:GetCollapseTick(dungeon.grade)
+			dungeon.rivalCount = math.max(0, _ManualExplorationLogic:GetPartyCountForDungeon(dungeon) - 1)
+			dungeon.encounters = {}
+			local seen = {}
+			for _, role in ipairs({ "BOSS", "NORMAL", "ELITE" }) do
+				for _, entry in ipairs(_DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeon.dungeonId, role)) do
+					local id = entry.monsterId
+					if not seen[id] and (entry.weight or 0) > 0 then
+						seen[id] = true
+						local definition = _DungeonContentRepositoryLogic:GetMonsterDefinition(id)
+						local monster = { monsterId = id, displayName = definition.displayName, role = role, drops = {} }
+						local items = {}
+						for _, drop in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(id, "BASE")) do
+							if (drop.chanceBp or 0) > 0 and (drop.minGradeOrder or 1) <= (gradeOrders[dungeon.grade] or 1)
+								and not items[drop.itemTemplateId] then
+								items[drop.itemTemplateId] = true
+								local displayName = drop.itemTemplateId
+								if drop.itemKind == "EQUIPMENT" then
+									local equipment = _EquipmentCatalogLogic:Get(drop.itemTemplateId)
+									if equipment ~= nil then displayName = equipment.name end
+								end
+								table.insert(monster.drops, { templateId = drop.itemTemplateId, kind = drop.itemKind, displayName = displayName })
+							end
+						end
+						table.insert(dungeon.encounters, monster)
+					end
+				end
+			end
+		end
+		self._T.dispatchDungeonPreviews = rows
+		return rows
 	end
 
 	@ExecSpace("ServerOnly")
@@ -199,6 +240,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local result = { expedition = self:BuildExpeditionHeader(owner), characters = projectedCharacters,
 			characterDataVersion = characterData.dataVersion,
 			squads = squadData.squads, activeSquadId = squadData.activeSquadId,
+			dispatchPresets = squadData.dispatchPresets or {},
 			specialFormations = squadData.specialFormations,
 			squadDataVersion = squadData.dataVersion, activeRun = runData,
 			gold = resourceData.gold, wallet = resourceData.wallet,

@@ -16,6 +16,14 @@ script GameRequestBridgeCharacterLogic extends Logic
 		local callerUserId = senderUserId
 		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestSetSquad", function()
 			local userId = callerUserId
+			-- Preset saves share the authenticated, rate-limited formation endpoint, but never dispatch.
+			if string.sub(squadId, 1, 7) == "PRESET:" then
+				_GameRequestBridgeSupportLogic:DispatchMutation(s, "SaveDispatchPreset", userId, clientActionId, function()
+					return _SquadApplicationLogic:SaveDispatchPreset(s.Entity, squadId,
+						{ firstCharacterId, secondCharacterId, thirdCharacterId }, expectedVersion, clientActionId)
+				end)
+				return
+			end
 			_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetSquad", userId, clientActionId, function()
 				return _SquadApplicationLogic:SetSquad(s.Entity, squadId, firstCharacterId,
 					secondCharacterId, thirdCharacterId, expectedVersion, clientActionId)
@@ -478,6 +486,23 @@ script GameRequestBridgeCharacterLogic extends Logic
 		end)
 	end
 
+
+	@ExecSpace("Server")
+	method void RequestCharacterAppearancePage(GameRequestBridgeComponent s, string characterId, string category, integer page, string clientActionId)
+		-- Delivers a bounded read-only catalog page to the authenticated owner.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(page) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({characterId,category,page,clientActionId}) then return end
+		local callerUserId=senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s,callerUserId,"RequestCharacterAppearancePage",function()
+			local code=_GameRequestBridgeSupportLogic:AuthorizeRead(s,callerUserId,clientActionId)
+			if code~="OK" then
+				_CharacterMetaLogic:ReceiveMetaResult("AppearancePage",false,code,_HttpService:JSONEncode({requestId=clientActionId}),callerUserId)
+				return
+			end
+			_CharacterMetaLogic:DispatchResult(_CharacterMetaApplicationLogic:HandleAppearancePage(callerUserId,characterId,category,page,clientActionId),callerUserId)
+		end)
+	end
 
 	@ExecSpace("Server")
 	method void RequestCharacterMetaPersonality(GameRequestBridgeComponent s, string characterId, boolean applyCandidate, string clientActionId)

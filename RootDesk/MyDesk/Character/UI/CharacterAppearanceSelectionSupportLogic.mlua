@@ -99,6 +99,11 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		end
 		view.AvatarApplySerial += 1
 		local requestSerial = view.AvatarApplySerial
+		if _AvatarAppearanceUILogic:IsApplied(view.AvatarPreview.Entity,appearance) then
+			if view.AvatarSettleTimerId>0 then _TimerService:ClearTimer(view.AvatarSettleTimerId); view.AvatarSettleTimerId=0 end
+			view.AvatarPreview.Entity.Enable=true
+			return
+		end
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
 			if requestSerial ~= view.AvatarApplySerial or not view.ScreenRoot.Enable then
 				return
@@ -276,6 +281,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 			view.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.082")
 		end
 		view.AppearanceConfirmPopup.Enable = true
+		_MaintenanceAppearanceLayoutLogic:RenderConfirmation(mode)
 		log("DE-CHAR APPEARANCE_CONFIRM mode=" .. mode .. " tokens=" .. tostring(tokens))
 	end
 

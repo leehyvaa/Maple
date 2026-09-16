@@ -162,7 +162,8 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 - 다른 소대 탐험에서 사용 중인지는 저장 원본과 PendingJobs·ActiveRun으로 계산한다.
 - 대원별 `loyalty`는 0~100의 정수이며 신규 대원은 0점이다. 탐험 완료 정산마다 참여 대원에게 +1점만 지급하고 같은 탐험은 중복 지급하지 않는다. `CharacterRelationshipRuleData`는 `EXPEDITION_LOYALTY_POINTS=1`, `LOYALTY_MAX_POINTS=100`과 활동 기록의 처리 이력 보존량을 관리한다. 별도 충성도 레벨·효과·대화·쿨다운은 없다. 이전 저장본의 `favorability.points`는 0~100으로 제한해 `loyalty`로 이관하고 기존 레벨·대화 상태를 포함한 `favorability` 객체는 제거한다. 현역 대원에게만 점수 이관을 적용한다. 교관은 충성도가 없으며, 은퇴기록과 은퇴 대기 스냅샷에도 `loyalty`·`favorability`를 저장하지 않는다. 기존 저장본에 남은 해당 필드는 정규화 시 제거하며 0으로 재생성하지 않는다. 은퇴 대기 중인 현역 원본의 충성도는 은퇴 확정 전까지 유지한다. 기존 압축 저장본을 읽기 위한 `PersistenceCodecAliasData`의 고정 별칭은 유지하며 새 저장본에는 충성도만 기록한다. 대원끼리의 관계 점수·레벨·특수 대사는 저장하거나 전송하지 않는다.
 - 은퇴 대원의 공적 기록(현역의 활동 기록과 같은 항목)은 `Characters.characterMeta.retiredCareers`의 `entries`와 `order`에 보관한다. 명예의 전당을 사용하던 구형 저장본의 기록은 이곳으로 이전하고 보너스 필드와 소수점 이월값은 폐기한다. 은퇴 확정과 기록 보존은 같은 저장 트랜잭션으로 처리하며, UI 응답의 `retiredCareers`는 편성 가능한 `characters` 목록과 분리한다.
-- `CharacterMetaDomainLogic`은 디코딩된 aggregate만 변경하고, 엔티티 조회·권한 확인·저장과 rollback은 `CharacterMetaApplicationLogic`의 `PersistenceUnitOfWorkLogic` 경계가 담당한다.
+- 자동 탐험의 중복 메타 반영을 막는 `Characters.characterMeta.lastSettledAutoRunIds`는 다음 자동 정산 메타 처리 때 현재 `PendingJobs.jobs`에 남은 jobId와 구형 슬롯 키의 표식만 보존한다. 완료 확인(ACK)으로 없어진 작업의 표식 정리는 새 메타 반영과 같은 저장 트랜잭션에 포함하며, 대원의 누적 활동 기록과 충성도는 보존한다.
+- `CharacterMetaDomainLogic`은 디코딩된 aggregate만 변경하고, 엔티티 조회·권한 확인·저장과 rollback은 호출 Application의 `PersistenceUnitOfWorkLogic` 경계가 담당한다. 일반 메타 변경은 `CharacterMetaApplicationLogic`, 탐험 정산 메타 반영은 `ExplorationSettlementApplicationLogic`이 이 경계를 소유한다.
 
 ### 5.2 Squads
 

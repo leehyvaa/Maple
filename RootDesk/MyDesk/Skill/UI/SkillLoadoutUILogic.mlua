@@ -1,7 +1,7 @@
 @Logic
 script SkillLoadoutUILogic extends Logic
 	property Entity Root = "24afd4ad-74bd-4557-a2b7-6b381ee4e6eb"
-	property ButtonComponent ManagementButton = "07e3a2d4-676e-4e2a-9ff5-97b5a2496c06"
+	property ButtonComponent ManagementButton = "e8d4cdbb-2cd1-4502-8b4f-690746372c0e"
 	property table Handlers = {}
 	property table Snapshot = nil
 	property table Character = nil
@@ -60,10 +60,10 @@ script SkillLoadoutUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenRoute(string payloadJson)
-		-- Fresh owner data is correlated to this visit; the battle board remains intact underneath.
+		-- Preserves the current member detail or battle board while loading this visit's owner data.
 		if self.PendingId ~= "" then return end
 		local screen = _UIScreenStateLogic.CurrentScreen
-		if screen ~= "MANAGEMENT" and screen ~= "NODE" then return end
+		if screen ~= "MANAGEMENT" and screen ~= "MEMBER_DETAIL" and screen ~= "NODE" then return end
 		if screen == "NODE" and (not _PlacementCombatPresenterLogic.Preparing
 			or _PlacementCombatPresenterLogic.StartPending) then return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "OPEN_CHARACTER_SKILLS") or {}

@@ -109,6 +109,8 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsPopupAction(string action)
+		-- History restores use the same ownership-aware crossfade as other screen routes.
+		if action == "RESTORE_L_HISTORY" then return true end
 		if self.Routes ~= nil and self.Routes[action] ~= nil then return true end
 		local actions = { OPEN_SCOUT = true, OPEN_MAILBOX = true, OPEN_AUTO = true,
 			OPEN_AUTO_CLAIM = true, SHOW_AUTO_SETTLEMENT = true, OPEN_MAGIC_ENGRAVING = true,
@@ -222,6 +224,7 @@ script UITransitionLogic extends Logic
 			self.LocalMotionRoot = _EntityService:GetEntityByPath(path)
 		end
 		if self.LocalMotionRoot == outgoing then
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			self:Finish()
 			return
 		end
@@ -236,6 +239,10 @@ script UITransitionLogic extends Logic
 		if fade.incoming ~= nil then
 			fade.incoming.root.CanvasGroupComponent.GroupAlpha = 0
 		end
+		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
+		log("DE-UI LAYOUT_BEFORE_FADE action=" .. action)
+		fade.waitDispatch = _UIScreenStateLogic.CurrentScreen == "DUNGEON_EXPEDITION"
+			and _ExpeditionDispatchUILogic.RequestPhase == "LOADING:REFRESH"
 		local preset = _UIMotionPresetCatalogLogic:Resolve("FADE_IN", nil)
 		fade.duration = preset ~= nil and preset.durationSeconds or 0.16
 		self.State = "CROSS_FADING"
@@ -245,7 +252,7 @@ script UITransitionLogic extends Logic
 			.. " generation=" .. tostring(generation)
 			.. " deferredHomeReturn=" .. tostring(fade.deferHomeReturn)
 			.. " outgoingAlpha=" .. tostring(fade.outgoing ~= nil and fade.outgoing.startAlpha or 0))
-		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+		if _ClientDisplaySettingsLogic:IsReducedMotion() and not fade.waitDispatch then
 			self:Finish()
 			return
 		end
@@ -259,6 +266,18 @@ script UITransitionLogic extends Logic
 		-- Writes both opacities from one progress value; neither root is disabled until completion.
 		local fade = self.CrossFade
 		if fade == nil then self:Finish(); return end
+		if fade.waitDispatch then
+			-- Retain the outgoing screen until refreshed cards and final geometry are ready.
+			if _ExpeditionDispatchUILogic.RequestPhase ~= "IDLE" then
+				self.StateElapsed = 0
+				return
+			end
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
+			fade.waitDispatch = false
+			self.StateElapsed = 0
+			log("DE-UI DISPATCH_RETURN_READY_BEFORE_FADE")
+			if _ClientDisplaySettingsLogic:IsReducedMotion() then self:Finish(); return end
+		end
 		local progress = math.min(1, self.StateElapsed / math.max(0.001, fade.duration))
 		if fade.outgoing ~= nil and isvalid(fade.outgoing.root) and not fade.keepHome then
 			local canvas = fade.outgoing.root.CanvasGroupComponent
@@ -288,12 +307,28 @@ script UITransitionLogic extends Logic
 			return
 		end
 		local immediateReward = action == "OPEN_REWARD_SUMMARY" and payloadJson ~= "FINAL_SETTLEMENT"
-		local immediateReturn = action == "RESUME_MANUAL" and _UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
-		if immediateReward or immediateReturn then
+		local immediateHelp = action == "OPEN_RULE_CODEX" and _UIScreenStateLogic.CurrentScreen == "MANUAL_DUNGEON"
+		local immediateReturn = action == "RESUME_MANUAL" and (_UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
+			or (_UIScreenStateLogic.CurrentScreen == "RULE_CODEX" and _UIScreenStateLogic.ManualRewardUnderlay))
+		if immediateReward or immediateHelp or immediateReturn then
 			self:AbortInFlight(action)
 			_UIScreenStateLogic.ImmediatePresentation = true
 			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			_UIScreenStateLogic.ImmediatePresentation = false
+			-- Cross-fade retirement keeps hidden roots at alpha zero. Immediate routes must
+			-- consume that saved opacity too, although they do not run an incoming fade.
+			local owner = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolvePresentationRootPath(
+				_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
+			if isvalid(owner) and owner.CanvasGroupComponent ~= nil then
+				_UIPresentationMotionLogic:Cancel(owner)
+				local key = tostring(owner.Id)
+				local alpha = self.RestingFadeAlphas ~= nil and self.RestingFadeAlphas[key] or nil
+				owner.CanvasGroupComponent.GroupAlpha = alpha or 1
+				owner.CanvasGroupComponent.Interactable = true
+				if self.RestingFadeAlphas ~= nil then self.RestingFadeAlphas[key] = nil end
+				log("DE-UI IMMEDIATE_OWNER_RESTORED action=" .. action .. " alpha=" .. tostring(owner.CanvasGroupComponent.GroupAlpha))
+			end
 			log("DE-UI TRANSITION_DONE action=" .. action .. " layer=" .. _UIScreenStateLogic.CurrentLayer
 				.. " screen=" .. _UIScreenStateLogic.CurrentScreen .. " immediate=true")
 			return
@@ -307,6 +342,7 @@ script UITransitionLogic extends Logic
 		if not self.Ready or route == nil or route.enabled ~= true then
 			self:AbortInFlight("UNROUTED")
 			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			_UIPresentationMotionLogic:PresentRoot(_UIScreenStateLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
 			return
@@ -404,6 +440,7 @@ script UITransitionLogic extends Logic
 		self.RouteDispatched = true
 		local ok, errorText = pcall(function()
 			_UIScreenCoordinatorLogic:RouteImmediate(self.PendingAction, self.PendingPayloadJson)
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 		end)
 		if not ok then
 			log_error("DE-UI TRANSITION_ROUTE_FAILED action=" .. tostring(self.PendingAction)
@@ -460,6 +497,7 @@ script UITransitionLogic extends Logic
 			-- kind has to let the overlay go rather than fade over the screen this route just showed.
 			self:AbortInFlight("UNREGISTERED")
 			_UIScreenCoordinatorLogic:RouteImmediate(event.Action, event.PayloadJson)
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			_UIPresentationMotionLogic:PresentRoot(_UIScreenStateLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
 		end

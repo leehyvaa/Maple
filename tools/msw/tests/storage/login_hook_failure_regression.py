@@ -8,6 +8,7 @@ import csv
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[4]
 LOCAL_DEPS = ROOT / ".builder-work" / "ui-review-deps"
@@ -27,6 +28,7 @@ class LoginHookFailureRegression(unittest.TestCase):
             "SupportFinalizeBootstrapSuccess", "EnsureAutosaveTimer",
             "SaveDomainsAtomicAndWait", "BlockUnsafeSaves", "FailLoad",
             "HandleTerminalLoadFailure",
+            "MarkDomainsDirty",
         })
         cls.h.load_class("PlayerSaveCoordinatorComponent")
         cls.h.load_class("GameplayFactOutboxLogic", {
@@ -288,6 +290,267 @@ class LoginHookFailureRegression(unittest.TestCase):
             local result = _ArchitectureContractFixtureLogic:VerifyLoginHooks(owner)
             assert(result.ok and result.callbacks == 6 and result.storageCalls == 0)
             assert(registry.Hooks == saved and writes == 0)
+        """)
+
+    def prepare_attendance_backlog(self):
+        # Use actual fact application and all three state components for backlog
+        # recovery. Raw payload collection/native IO and an empty catalog remain
+        # explicit ports; the production outbox PASS_THROUGH byte limit is used.
+        for name in ("PlayerQuestProgressComponent", "PlayerAchievementProgressComponent"):
+            self.h.load_class(name)
+        original_read = Path.read_text
+
+        def read_for_lua(path, *args, **kwargs):
+            content = original_read(path, *args, **kwargs)
+            if path.name == "ObjectiveProgressLogic.mlua":
+                content = content.replace("count += 1 end end", "count = count + 1 end end")
+            return content
+
+        self.h.classes.pop("ObjectiveProgressLogic", None)
+        with patch.object(Path, "read_text", read_for_lua):
+            self.h.load_class("ObjectiveProgressLogic", {
+                "CycleStartUtcMs", "ApplyCycleReset", "SeedLifetimeCounters",
+                "IsCounterMilestone", "RefreshMilestones", "IsAvailable",
+                "EnsureConditionValues", "RefreshCompletion", "MatchesCondition",
+                "ApplyConditionValue", "ApplyFactRecord",
+            })
+        self.lua.execute("""
+            now, objectives_enabled, save_failure = 86400000, false, ""
+            _UtcSchedulePolicyLogic.NowUtcMs = function() return now end
+            _UtcSchedulePolicyLogic.GetGameDayIndex = function() return math.floor(now / 86400000) end
+            _UtcSchedulePolicyLogic.GetCycleStartUtcMs = function(self, cycle, at)
+                local duration = cycle == "WEEK" and 604800000 or 86400000
+                return math.floor(at / duration) * duration
+            end
+            _UtcSchedulePolicyLogic.NormalizePersistedUtcMs = function(self, value) return value end
+            _OperationalFlagLogic = {IsFeatureEnabled=function() return objectives_enabled end}
+            _ObjectiveCatalogLogic = {EnsureLoaded=function() return true end, Objectives={}}
+            manager.LoadComplete, manager.LoadSucceeded, manager.RequestReady = true, true, true
+            manager.IsLoading = false
+            quests, achievements = _PlayerQuestProgressComponent, _PlayerAchievementProgressComponent
+            quests.Entity, achievements.Entity = owner, owner
+            quests:Hydrate(quests:BuildDefaultPayload())
+            achievements:Hydrate(achievements:BuildDefaultPayload())
+            components["script.PlayerQuestProgressComponent"] = quests
+            components["script.PlayerAchievementProgressComponent"] = achievements
+            _PersistenceDomainRegistryLogic.QuestProgressKey = "QuestProgress"
+            _PersistenceDomainRegistryLogic.AchievementProgressKey = "AchievementProgress"
+            _PersistenceDomainRegistryLogic.GetStorageKeys = function()
+                return {"GameplayFactOutbox", "QuestProgress", "AchievementProgress"}
+            end
+            _PersistenceDomainRegistryLogic.CollectPayloadsResult = function(self, entity, keys)
+                local values = {}
+                for _, key in ipairs(keys) do
+                    values[key] = entity:GetComponent(test_descriptors[key].componentType).PayloadJson
+                end
+                return {ok=true, values=values}
+            end
+            coordinator:Initialize()
+            durable = {GameplayFactOutbox=outbox.PayloadJson,
+                QuestProgress=quests.PayloadJson, AchievementProgress=achievements.PayloadJson}
+            _DataStorageService.GetUserDataStorage = function()
+                return {TransactSetAndWait=function(self, values)
+                    writes = writes + 1
+                    if save_failure == "ERROR" then return 1000001, nil end
+                    if save_failure == "EXCEPTION" then error("injected backlog save exception") end
+                    local keys = {}
+                    for key, value in pairs(values) do durable[key] = value table.insert(keys, key) end
+                    return 0, save_failure == "ACK" and {} or keys
+                end}
+            end
+            function fill_attendance_backlog()
+                overflow_day = 0
+                for day = 1, 200 do
+                    now = day * 86400000
+                    _GameplayFactOutboxLogic:OnAccountLogin(owner)
+                    if #outbox.PayloadJson > test_descriptors.GameplayFactOutbox.maxBytes then
+                        overflow_day = day
+                        break
+                    end
+                end
+                assert(overflow_day > 1, "producer did not reach the authored byte limit")
+                assert(#durable.GameplayFactOutbox <= test_descriptors.GameplayFactOutbox.maxBytes)
+                assert(manager.RequestReady and coordinator:IsDirty())
+            end
+            function reload_attendance()
+                outbox:Hydrate(durable.GameplayFactOutbox)
+                quests:Hydrate(durable.QuestProgress)
+                achievements:Hydrate(durable.AchievementProgress)
+                coordinator:Initialize()
+            end
+            function assert_attendance_recovered()
+                assert(achievements:GetData().facts.LOGIN == overflow_day,
+                    "reenabled objectives did not recover the produced attendance backlog")
+                assert(achievements:GetData().lastAttendanceDay == now)
+                assert(quests:GetData().facts.LOGIN == 1)
+                assert(#durable.GameplayFactOutbox <= test_descriptors.GameplayFactOutbox.maxBytes)
+                local data = outbox:GetData()
+                for id, _ in pairs(data.pending) do assert(id == "schemaVersion") end
+                for day = 1, overflow_day do
+                    assert(data.receipts["login:login-test-user:day:" .. tostring(day)] ~= nil)
+                end
+            end
+        """)
+
+    def test_attendance_backlog_recovers_after_reenable_in_memory_and_reload(self):
+        for reload_first in (False, True):
+            with self.subTest(reload_first=reload_first):
+                self.setUp()
+                self.prepare_attendance_backlog()
+                self.lua.globals().reload_first = reload_first
+                self.lua.execute("""
+                    fill_attendance_backlog()
+                    if reload_first then reload_attendance() end
+                    objectives_enabled = true
+                    _GameplayFactOutboxLogic:OnAccountLogin(owner)
+                    assert_attendance_recovered()
+                    local saved_writes = writes
+                    _GameplayFactOutboxLogic:OnAccountLogin(owner)
+                    assert_attendance_recovered()
+                    assert(writes == saved_writes, "same-day retry performed another save")
+                """)
+
+    def test_attendance_backlog_bootstrap_recovers_before_request_readiness(self):
+        self.prepare_attendance_backlog()
+        self.lua.execute("""
+            fill_attendance_backlog()
+            reload_attendance()
+            objectives_enabled = true
+            manager.RequestReady, manager.LoadComplete, manager.LoadSucceeded = false, false, false
+            manager.IsLoading = true
+            finish_login()
+            assert_attendance_recovered()
+            assert(manager.RequestReady and timer_calls == 1 and kicked == 0)
+            assert(table.concat(hook_order, ",") == "LOGIN_FACT,WELCOME_MAIL,GLOBAL_MAIL,PERSONAL_MAIL")
+        """)
+
+    def test_attendance_backlog_terminal_drain_failure_does_not_append_today(self):
+        for failure in ("ERROR", "ACK", "EXCEPTION"):
+            with self.subTest(failure=failure):
+                self.setUp()
+                self.prepare_attendance_backlog()
+                self.lua.globals().failure = failure
+                self.lua.execute("""
+                    _GameplayFactOutboxLogic:OnAccountLogin(owner)
+                    local old_outbox, old_quests, old_achievements = outbox.PayloadJson, quests.PayloadJson, achievements.PayloadJson
+                    now, objectives_enabled, save_failure = 2 * 86400000, true, failure
+                    local before = writes
+                    _GameplayFactOutboxLogic:OnAccountLogin(owner)
+                    assert(not manager.LoadComplete and not manager.LoadSucceeded and not manager.RequestReady)
+                    assert(writes == before + 1 and not coordinator.WriteInProgress)
+                    assert(outbox.PayloadJson == old_outbox, "terminal drain failure staged today's new fact")
+                    assert(quests.PayloadJson == old_quests and achievements.PayloadJson == old_achievements)
+                    assert(outbox:GetData().pending["login:login-test-user:day:2"] == nil)
+                    save_failure = ""
+                    manager.LoadComplete, manager.LoadSucceeded, manager.RequestReady = true, true, true
+                    reload_attendance()
+                    _GameplayFactOutboxLogic:OnAccountLogin(owner)
+                    assert(achievements:GetData().facts.LOGIN == 2 and quests:GetData().facts.LOGIN == 1)
+                    assert(outbox:GetData().receipts["login:login-test-user:day:1"] ~= nil)
+                    assert(outbox:GetData().receipts["login:login-test-user:day:2"] ~= nil)
+                    local recovered_writes = writes
+                    _GameplayFactOutboxLogic:OnAccountLogin(owner)
+                    assert(writes == recovered_writes and achievements:GetData().facts.LOGIN == 2)
+                """)
+
+    def test_attendance_backlog_preserves_current_receipt_upgrade_order(self):
+        self.prepare_attendance_backlog()
+        self.lua.execute("""
+            _GameplayFactOutboxLogic:OnAccountLogin(owner)
+            now, objectives_enabled = 2 * 86400000, true
+            local data = outbox:CreateWorkingCopy()
+            data.receipts["login:login-test-user:day:2"] = now
+            outbox:Hydrate(_HttpService:JSONEncode(data))
+            _GameplayFactOutboxLogic:OnAccountLogin(owner)
+            assert(achievements:GetData().facts.LOGIN == 1, "receipt upgrade counted old attendance again")
+            assert(achievements:GetData().lastAttendanceDay == now and quests:GetData().facts.LOGIN == 1)
+            assert(outbox:GetData().pending["login:login-test-user:day:1"] == nil)
+        """)
+
+    def prepare_objective_read(self):
+        # Exercise the authored read dispatcher and caller validation after load.
+        # Transport and objective projection are observation ports: this checks
+        # whether a snapshot is requested, not the contents of the objective rows.
+        self.lua.execute("""
+            manager.LoadComplete, manager.LoadSucceeded, manager.RequestReady = true, true, true
+            manager.IsLoading = false
+            coordinator:Initialize()
+            objective_responses, snapshot_calls, objectives_enabled = {}, 0, true
+            _ProjectReadinessLogic = {EnsureReady=function() return true end}
+            _OperationalFlagLogic = {IsFeatureEnabled=function() return objectives_enabled end}
+            _ObjectiveProgressLogic = {BuildSnapshot=function(self, entity)
+                assert(entity == owner)
+                snapshot_calls = snapshot_calls + 1
+                return {}
+            end}
+            components["script.PlayerIdentityComponent"] = {MatchesCurrentPlayer=function() return true end}
+            bridge = setmetatable({Entity=owner, SecurityReady=true, _T={}},
+                {__index=_GameRequestBridgeComponent})
+            function bridge:SendApplicationResult(operation, result, userId)
+                assert(operation == "GetObjectives" and userId == "login-test-user")
+                table.insert(objective_responses, result)
+            end
+            function bridge:SendLegacyResult(operation, ok, code, messageKey, payloadJson, version, userId)
+                assert(operation == "GetObjectives" and userId == "login-test-user")
+                table.insert(objective_responses, {ok=ok, code=code, payloadJson=payloadJson, version=version})
+            end
+            function read_objectives()
+                _GameRequestBridgeObjectiveLogic:GetObjectives(bridge, "login-test-user", "objective-read-1")
+                return objective_responses[#objective_responses]
+            end
+        """)
+
+    def test_objective_read_rejects_atomic_failure_before_snapshot(self):
+        self.prepare_objective_read()
+        self.lua.execute("""
+            storage_code = 1000001
+            local result = read_objectives()
+            assert(not manager.RequestReady and writes == 1)
+            assert(result.ok == false and result.code == "LOAD_NOT_READY",
+                "objective read reported success after attendance save blocked the account")
+            assert(result.payloadJson == "{}" and result.version == 2)
+            assert(snapshot_calls == 0, "blocked account still built an objective snapshot")
+            assert(outbox:GetData().pending["login:login-test-user:day:1"] ~= nil)
+            assert(not read_objectives().ok and writes == 1 and snapshot_calls == 0)
+        """)
+
+    def test_objective_read_rejects_incomplete_ack_before_snapshot(self):
+        self.prepare_objective_read()
+        self.lua.execute("""
+            incomplete_ack = true
+            local result = read_objectives()
+            assert(not manager.RequestReady and writes == 1)
+            assert(result.ok == false and result.code == "LOAD_NOT_READY")
+            assert(snapshot_calls == 0)
+        """)
+
+    def test_objective_read_rejects_save_exception_before_snapshot(self):
+        self.prepare_objective_read()
+        self.lua.execute("""
+            _DataStorageService.GetUserDataStorage = function()
+                return {TransactSetAndWait=function()
+                    writes = writes + 1
+                    error("injected native save exception")
+                end}
+            end
+            local result = read_objectives()
+            assert(not manager.RequestReady and writes == 1)
+            assert(result.ok == false and result.code == "LOAD_NOT_READY")
+            assert(snapshot_calls == 0 and not coordinator.WriteInProgress)
+            assert(table.concat(test_logs, "|"):find("LOAD_TERMINAL reason=SAVE_EXCEPTION", 1, true))
+        """)
+
+    def test_objective_read_success_and_feature_disabled_keep_existing_contract(self):
+        self.prepare_objective_read()
+        self.lua.execute("""
+            local result = read_objectives()
+            assert(result.ok and result.code == "OK" and result.version == 2)
+            assert(result.payloadJson == '{"requestId":"objective-read-1","objectives":[]}')
+            assert(manager.RequestReady and writes == 1 and snapshot_calls == 1)
+            objectives_enabled = false
+            result = read_objectives()
+            assert(not result.ok and result.code == "FEATURE_DISABLED")
+            assert(writes == 1 and snapshot_calls == 1)
         """)
 
 

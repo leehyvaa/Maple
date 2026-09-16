@@ -63,14 +63,21 @@ script WarehousePresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Apply()
+		-- Applies the warehouse layout and keeps its header controls above the header background.
 		local view = _ExpeditionMaintenanceUILogic
 		local active = self:IsWarehouse()
-		if not active then self.PickerOpen = false end
+		if not active then
+			-- The renewed maintenance shell owns its geometry and visibility even while data loads.
+			self.PickerOpen = false
+			self._T.layoutMode = nil
+			for _, name in ipairs({"WarehouseTabs", "WarehouseCharacterButton", "WarehousePickerDim"}) do self:Control(name).Enable = false end
+			view.CharacterRail.Enable = false
+			return
+		end
 		local window = self:Control("")
 		if self._T.layoutMode ~= active then
 		self._T.layoutMode = active
 		window.UITransformComponent.RectSize = active and Vector2(1920,1080) or Vector2(1670,900)
-		window.UITransformComponent.UIScale = active and Vector3(1,1,1) or Vector3(1.14970064,1.2,1)
 		local scale = window.UITransformComponent.UIScale
 		view.CloseButton.Entity.UITransformComponent.UIScale = Vector3(1 / scale.x, 1 / scale.y, 1)
 		view.CloseButton.Entity.UITransformComponent.anchoredPosition = Vector2(64 / scale.x, -64 / scale.y)
@@ -91,6 +98,7 @@ script WarehousePresentationLogic extends Logic
 		view.EquipmentTabButton.Entity.Enable = false
 		view.GrowthItemsTabButton.Entity.Enable = false
 		self:Control("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(active and "ui.warehouse.title" or "ui.warehouse.maintenance")
+		self:ApplyHeader(active)
 		self:Control("WarehousePickerDim").Enable = active and self.PickerOpen
 		view.CharacterRail.Enable = active and self.PickerOpen or (not active and view.CurrentTab ~= "SPECIAL")
 		view.CharacterRail.UITransformComponent.anchoredPosition = active and Vector2(0,0) or Vector2(-640,-90)
@@ -105,6 +113,36 @@ script WarehousePresentationLogic extends Logic
 			end
 
 		end
+		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyHeader(boolean active)
+		-- Shares the shop/market title placement in warehouse mode and restores the maintenance title on exit.
+		local title = self:Control("Title")
+		local transform = title.UITransformComponent
+		_UILargeScreenLayoutLogic:PrepareScreenTitle(self:Control(""),"MANAGEMENT")
+		if not active then return end
+
+		local header = self:Control("WarehouseHeader")
+		local back = _ExpeditionMaintenanceUILogic.CloseButton.Entity
+		_UILogic:SetSiblingIndex(header.UITransformComponent, 1000000)
+		_UILogic:SetSiblingIndex(transform, 1000000)
+		_UILogic:SetSiblingIndex(back.UITransformComponent, 1000000)
+		local home = self:Control("DismissHomeButton")
+		if isvalid(home) then _UILogic:SetSiblingIndex(home.UITransformComponent, 1000000) end
+		if self.PickerOpen then
+			_UILogic:SetSiblingIndex(self:Control("WarehousePickerDim").UITransformComponent, 1000000)
+			_UILogic:SetSiblingIndex(_ExpeditionMaintenanceUILogic.CharacterRail.UITransformComponent, 1000000)
+		end
+		local evidence = "title=" .. title.TextGUIRendererComponent.Text
+			.. " headerIndex=" .. tostring(_UILogic:GetSiblingIndex(header.UITransformComponent))
+			.. " titleIndex=" .. tostring(_UILogic:GetSiblingIndex(transform))
+			.. " backIndex=" .. tostring(_UILogic:GetSiblingIndex(back.UITransformComponent))
+		if self._T.headerEvidence ~= evidence then
+			self._T.headerEvidence = evidence
+			log("DE-WAREHOUSE HEADER " .. evidence)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -116,6 +154,13 @@ script WarehousePresentationLogic extends Logic
 		local icon = root:GetChildByName("ItemIcon")
 		icon.Enable = item ~= nil
 		if item ~= nil then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(item)) end
+		local ownerName = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerName(view.Snapshot, view.SelectedItemId) or ""
+		local owner = root:GetChildByName("EquippedOwner")
+		owner.Enable = ownerName ~= ""
+		owner.TextGUIRendererComponent.Text = ownerName ~= "" and ("장착 : " .. ownerName) or ""
+		local stats = root:GetChildByName("StatsScroll")
+		stats.UITransformComponent.anchoredPosition = Vector2(0, ownerName ~= "" and -34 or -18)
+		stats.UITransformComponent.RectSize = Vector2(368, ownerName ~= "" and 234 or 266)
 		local attackType = item ~= nil and item.slot == "WEAPON" and string.upper((item.bonuses or {}).attackType or "") or ""
 		local badge = root:GetChildByName("AttackTypeBadge")
 		badge.Enable = attackType == "PHYSICAL" or attackType == "MAGIC"
@@ -138,7 +183,7 @@ script WarehousePresentationLogic extends Logic
 		view.EquipButton.Entity.Enable = false
 		view.UnequipButton.Entity.Enable = false
 		view.EngravingButton.Enable = item ~= nil
-		log("DE-WAREHOUSE DETAIL item="..view.SelectedItemId.." lines="..tostring(#lines).." sockets=3")
+		log("DE-WAREHOUSE DETAIL item="..view.SelectedItemId.." lines="..tostring(#lines).." sockets=3 owner="..ownerName)
 	end
 
 	@ExecSpace("ClientOnly")

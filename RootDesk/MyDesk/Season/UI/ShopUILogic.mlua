@@ -183,7 +183,7 @@ script ShopUILogic extends Logic
 		self.ProductBonusAmounts = { self.ProductBonusAmount1, self.ProductBonusAmount2, self.ProductBonusAmount3,
 			self.ProductBonusAmount4, self.ProductBonusAmount5, self.ProductBonusAmount6 }
 		self:CloseConfirmPopup()
-		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, function() _UIScreenDismissLogic:Back() end)
 		self.Handlers.package = self.PackageTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SetCategory("PACKAGE") end)
 		self.Handlers.cash = self.CashTabButton.Entity:ConnectEvent(ButtonClickEvent, function()
 			-- Selects the shop category assigned to this tab.
@@ -568,6 +568,8 @@ script ShopUILogic extends Logic
 		if not isvalid(self.ConfirmIcon) then
 			return
 		end
+		_ItemGradePresentationLogic:ApplyItemStripe(self.ConfirmIcon.Entity.Parent:GetChildByName("IconFrame"),
+			tostring(product.grantItemId or ""), "", 0)
 		local ruid = self:ProductIconRuid(product)
 		if ruid == nil or ruid == "" then
 			self.ConfirmIcon.Entity.Enable = false
@@ -864,6 +866,8 @@ script ShopUILogic extends Logic
 			if visible then
 				local iconFrame = button.Entity:GetChildByName("IconFrame")
 				if isvalid(iconFrame) then
+					_ItemGradePresentationLogic:ApplyItemStripe(iconFrame,
+						tostring(product.grantItemId or ""), "", 0)
 					local icon = iconFrame:GetChildByName("Icon")
 					local ruid = self:ProductIconRuid(product)
 					if isvalid(icon) then

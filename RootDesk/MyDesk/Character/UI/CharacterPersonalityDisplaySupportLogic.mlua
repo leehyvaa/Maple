@@ -49,12 +49,18 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string PersonalityName(CharacterDetailUILogic view, string personalityTag)
+		-- Preserve the member-records API while sharing formatting with promotion comparison.
+		return self:PersonalityNameFromSnapshot(view.Snapshot, personalityTag)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PersonalityNameFromSnapshot(table snapshot, string personalityTag)
 		-- Returns localized personality trait name.
 		local tag = self:NormalizePersonalityTag(personalityTag)
 		if tag == "" then
 			return _PresentationCopyCatalogLogic:Text("ui.character.016")
 		end
-		local defs = view.Snapshot ~= nil and view.Snapshot.personalityDefinitions or nil
+		local defs = snapshot ~= nil and snapshot.personalityDefinitions or nil
 		local def = defs ~= nil and defs[tag] or nil
 		if def ~= nil and def.traitNameLocaleKey ~= nil and def.traitNameLocaleKey ~= "" then
 			return _PresentationCopyCatalogLogic:Text(def.traitNameLocaleKey)
@@ -65,12 +71,18 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string PersonalityDescription(CharacterDetailUILogic view, string personalityTag)
+		-- Preserve the member-records API while sharing formatting with promotion comparison.
+		return self:PersonalityDescriptionFromSnapshot(view.Snapshot, personalityTag)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PersonalityDescriptionFromSnapshot(table snapshot, string personalityTag)
 		-- Returns localized personality description.
 		local tag = self:NormalizePersonalityTag(personalityTag)
 		if tag == "" then
 			return ""
 		end
-		local defs = view.Snapshot ~= nil and view.Snapshot.personalityDefinitions or nil
+		local defs = snapshot ~= nil and snapshot.personalityDefinitions or nil
 		local def = defs ~= nil and defs[tag] or nil
 		if def ~= nil and def.descriptionLocaleKey ~= nil and def.descriptionLocaleKey ~= "" then
 			return _PresentationCopyCatalogLogic:Text(def.descriptionLocaleKey)
@@ -81,12 +93,18 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatPersonalityModifiers(CharacterDetailUILogic view, string personalityTag)
+		-- Preserve the member-records API while sharing formatting with promotion comparison.
+		return self:FormatPersonalityModifiersFromSnapshot(view.Snapshot, personalityTag)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatPersonalityModifiersFromSnapshot(table snapshot, string personalityTag)
 		-- Formats localized modifier bullet points for personality tooltip.
 		local tag = self:NormalizePersonalityTag(personalityTag)
 		if tag == "" then
 			return ""
 		end
-		local defs = view.Snapshot ~= nil and view.Snapshot.personalityDefinitions or nil
+		local defs = snapshot ~= nil and snapshot.personalityDefinitions or nil
 		local def = defs ~= nil and defs[tag] or nil
 		local modifiers = def ~= nil and def.modifiers or nil
 		if modifiers == nil then

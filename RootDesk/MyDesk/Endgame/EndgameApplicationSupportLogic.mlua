@@ -33,6 +33,20 @@ script EndgameApplicationSupportLogic extends Logic
 		end
 		local financialOperationId = "alliance-donate:" .. clientActionId
 		local fingerprint = "DONATE|" .. allianceId .. "|" .. profileCode .. "|" .. tostring(amount)
+		-- Shared donation fingerprints outlive terminal personal financial receipts.
+		-- A retained DEBITED receipt still follows the existing commit recovery below.
+		local resourceData = resources:GetData()
+		local sharedFingerprint = current.alliance.operationFingerprints[clientActionId]
+		if resourceData ~= nil and (resourceData.financialOps == nil or resourceData.financialOps[financialOperationId] == nil)
+			and sharedFingerprint ~= nil then
+			if sharedFingerprint ~= fingerprint then
+				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", retryable = false }
+			end
+			local duplicate = _EndgameAllianceCommandLogic:ToAllianceClientResult({ ok = true, code = "OK",
+				duplicate = true, alliance = current.alliance, durable = current.durable == true }, profileCode)
+			duplicate.personalSaveOk = true
+			return duplicate
+		end
 		local debit = resources:BeginWalletDebit(financialOperationId, fingerprint, { expedition_token = amount })
 		if not debit.ok then
 			return { ok = false, code = debit.code, retryable = false }

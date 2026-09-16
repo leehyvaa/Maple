@@ -46,7 +46,7 @@ The three characters created by account bootstrap remain intact. The tutorial re
 
 The v2 row vocabulary is ordered as item rows `low_mana_stone`, `mid_mana_stone`, `high_mana_stone`, `low_ore`, `high_ore`, `rare_resource`, followed by auxiliary `SUPPLY`. Finalized rows are unique, positive, strictly ordered, and limited to eight. Command-owned mining candidates survive the command-to-advance merge only when the advance result has no candidate; dual candidates fail with `REWARD_SUMMARY_CANDIDATE_COLLISION`.
 
-Settlement materializes schema-v2 recovered resources only through the existing active-run migration lifecycle. Existing settlement cargo is immutable, while new cargo uses `settlement-v6-personality-gold-bonus`, applies retained basis points once, and then applies the winning party's non-stacking personality gold bonus.
+Settlement materializes schema-v2 recovered resources only through the existing active-run migration lifecycle. Existing settlement cargo is immutable. New cargo uses `settlement-v7-monthly-meso`, applies retained basis points and the winning party's non-stacking personality gold bonus, converts recovered mana stones to meso, then applies the frozen monthly meso multiplier to that combined base amount.
 
 장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
 
@@ -103,7 +103,8 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| HOME | 진입 후 0.35초 | 현재 소유권이 PRODUCT_HOME이며 HOME 섹션 | 탐험 개요·기본 배경·최대 8명 외형만 사전 준비 | HOME 유지 |
+| HOME | 진입 후 0.35초 | 현재 소유권이 PRODUCT_HOME이며 HOME 섹션 | 탐험 개요·기본 배경·외형 사전 준비, 응답으로 우측 정규 소대 진행 카드 갱신 | HOME 유지 |
+| HOME | 진행 카드 이어하기/정산 | 정규 소대의 수동 run 또는 자동 job 존재 | OPEN_MANUAL / OPEN_AUTO / OPEN_AUTO_CLAIM으로 직접 이동; 별도 SQUADS 화면 없음 | 해당 탐험 진행/정산 화면 |
 | 개요/대원 조회 | 화면 진입 또는 단계 전환 | 같은 scope·domain stamp·요청 시작 후 5초 미만 | 캐시 응답을 현재 요청 ID로 전달 | 해당 화면의 데이터 준비 완료 |
 | 같은 범위 조회 중 | 새 방문 요청 | 같은 캐시 세대·5초 미만 | 진행 중 조회에 합류; 각 ID로 결과 전달 | 응답 대기 |
 | 캐시 보유 | 도메인 변경·명시적 무효화·월드 종료 | 항상 | 캐시 폐기; 이전 세대 응답의 재저장 차단 | 다음 요청에서 재조회 |
@@ -177,7 +178,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## UI Transition
 
-종료 입력은 UIScreenDismissLogic이 처리한다. 일반 L 뒤로가기는 `<` 문양이다. 완료된 L 경로 깊이가 2 이상이면 오른쪽 홈 버튼을 표시하고, 클릭 시 OPEN_PRODUCT_HOME으로 복귀하여 경로를 초기화한다. 이전 경로로 뒤로가면 그 이후 경로는 제거하며 M·S 팝업은 깊이에 포함하지 않는다. MANUAL_DUNGEON·AUTO_REPLAY·NODE는 뒤로가기 버튼과 화면 수준 ESC 종료가 없는 예외다. 보조 창이 열렸으면 ESC로 그 창만 닫고, 없으면 현재 탐험 화면을 유지한다. ESC는 가장 위의 보조 창을 먼저 닫고, L에서는 좌상단 뒤로가기와 같은 기존 복귀 동작을 실행한다. PRODUCT_HOME/HOME은 종료하지 않는다. M의 우상단 X와 M·S 바깥 클릭은 같은 취소/닫기 경로를 사용하며 전환 중 입력은 무시한다. LEAGUE_STANDINGS_TRANSITION 뒤로가기는 LEAGUE_MATCH_SETTLEMENT로, 경기 정산 뒤로가기는 HOME으로 이동하며 ACK 없이 pendingSettlement를 유지한다.
+종료 입력은 UIScreenDismissLogic이 처리한다. 일반 L 뒤로가기는 `<` 문양이다. UIScreenHistoryLogic.Visits는 완료된 L 방문과 선택 상태를 push하고 RESTORE_L_HISTORY 복원 완료 시 한 항목을 pop한다. 일반 이동으로 같은 화면을 다시 방문하면 새 항목이며 M·S 팝업·로딩 임시 화면·탐험 정산 RESULT는 깊이에 포함하지 않는다. RESULT는 이전 준비 이력을 비우고 뒤로가기·홈·화면 수준 ESC를 제공하지 않는다. 정산 후 던전 선택에서 뒤로가기를 누르면 HOME으로 복귀한다. HOME 위 방문 깊이가 2 이상이면 오른쪽 홈 버튼을 표시하고 OPEN_PRODUCT_HOME 복귀 시 기록을 초기화한다. MANUAL_DUNGEON·AUTO_REPLAY·NODE·COMBAT 진입은 이전 준비 화면 기록을 비우는 경계다. 탐험·전투 화면에는 뒤로가기 버튼과 화면 수준 ESC 종료가 없으며 열린 보조 창만 닫는다. L의 ESC와 좌상단 버튼은 같은 방문 스택을 사용하고 PRODUCT_HOME/HOME에서 멈춘다. M의 우상단 X와 M·S 바깥 클릭은 기존 취소/닫기 경로를 사용한다. 전환·이력 복원 중 연속 뒤로가기와 홈 입력은 무시한다. 리그 정산도 실제 직전 L 방문으로 돌아가며 ACK 없이 pendingSettlement를 유지한다.
 
 일반 L·M·S 화면은 로컬 알파 페이드만 사용한다. 최초 실행과 확정 탐험 진입은 별도 일러스트 오버레이가 일반 화면 위에서 대기한다.
 
@@ -290,6 +291,10 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | 임의 상태 | `RechargeTicket` | 보유량 < 상한, 당일 충전 횟수 < 한도, 차원 결정 잔액 충분 | 지갑 차감이 성공한 뒤에만 진행권 +1 커밋 | 현재 상태 유지 |
 
 동점은 승점 → 누적 탐험 성과 점수 순으로 가린다. 진행권 일일 지급 경계는 한국 04:00(UTC 19:00)이며 클라이언트가 날짜를 정하지 않는다.
+
+## 탐험 대원 선택 프리셋
+
+`MEMBERS / IDLE`에서 빈 슬롯 선택은 현재 대원 선택을 유지하고, 저장된 슬롯 선택은 현재 출정 가능한 대원만 복원한다. 정확히 3명 선택 후 저장은 `COMMAND:SAVE_PRESET`으로 이동한다. 소유한 요청의 `SaveDispatchPreset` 성공/실패 응답 후 `IDLE`로 돌아오며 화면 전환·출정은 하지 않는다. 슬롯 버전 충돌 또는 요청 시간 초과는 기존 탐험 데이터 재조회 경로로 복구하고 자동 재저장하지 않는다. 실제 출정은 기존 `SetSquad → StartManual/StartAuto` 경로로만 수행한다.
 
 ## Expedition Identity (Name / Mark)
 
@@ -477,7 +482,7 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | 자동 복구 한도 소진 | 추가 실패 | 오류 표시 후 대기, 화면 재진입으로 재조회 |
 | 수동 ACK 실패·BATTLE_REPLAY_PENDING | ManualRunDetail | 저장된 미확인 전투 우선 재생. 상세 조회 실패는 자동 반복하지 않음 |
 
-새 live 작업의 CancelAuto 요청은 AUTO_TAKEOVER_REQUIRED로 거절한다. 수동 전환 후 기존 포기·정산 경로로 종료한다.
+live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료할 수 있다. 미정산 작업을 제거해 소대 슬롯을 해제하고, 저장 성공 후 체크포인트·세션 캐시를 정리한다. live 작업의 시작 에너지는 환불하지 않는다. SETTLEMENT는 기존 정산 확인 경로로 종료한다.
 
 ### 창고 카드 준비·P/M 설명 표시 (2026-09-14)
 
@@ -489,3 +494,19 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | P/M 설명 표시 | 마우스 이탈 또는 장비 선택 변경 | 툴팁 비활성화 | 설명 숨김 |
 
 카드 레벨은 가상화 셀 갱신 시 현재 장비 DTO로 갱신한다. 레벨 배지·정렬·툴팁 변경은 표시 상태이며 아이템 소유권이나 저장 구조를 변경하지 않는다.
+
+
+### 정비 갤러리·대원 상세 (2026-09-15)
+
+| 현재 상태 | 입력 | 처리 | 결과 |
+|---|---|---|---|
+| MANAGEMENT 갤러리 | OPEN_MEMBER_DETAIL | 선택 대원·탭 인수 적용 | MEMBER_DETAIL M |
+| MANAGEMENT 캐릭터/교관 갤러리 | 세로 드래그 | 5열 GridView 스크롤, 셀 식별자 재연결 | 같은 목록 |
+| MANAGEMENT 캐릭터/교관 갤러리 | 필터/정렬 변경 | 캐시 목록 재구성, 스크롤 시작점 복귀 | 같은 갤러리 |
+| MEMBER_DETAIL | 개요/성장방침/기록 | 로컬 탭 갱신, L 이력 추가 없음 | 같은 M |
+| MEMBER_DETAIL 커스텀 편집 | 탭/대원/닫기/하단 행동 | 저장 또는 되돌리기 전 입력 차단 | 편집 유지 |
+| MEMBER_DETAIL | OPEN_APPEARANCE | 같은 대원의 서버 검증 외모 선택 초기화 | APPEARANCE L |
+| APPEARANCE | 부위/좌우 페이지 | 최대 12개 후보 조회, 선택 외모는 유지 | 해당 부위 카드 페이지 |
+| APPEARANCE | 후보 카드 | 인덱스 변경 후 서버 검증 미리보기 | 저장되지 않은 변경 후 외모 |
+| APPEARANCE | 취소/완료 | 실제 직전 방문 복원 | 갤러리 또는 같은 대원·같은 상세 탭 |
+| MEMBER_DETAIL | 뒤로가기 | 열린 확인 창 우선 닫기, 이후 L 방문 스택 복귀 | 이전 갤러리/진입 화면 |

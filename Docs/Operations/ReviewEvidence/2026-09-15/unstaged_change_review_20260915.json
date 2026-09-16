@@ -1,0 +1,636 @@
+{
+  "id": "UNSTAGED-REVIEW-20260915",
+  "scope": [
+    "Docs/GDD_Appendices/02_DB_Table_Spec.md",
+    "Docs/GDD_Appendices/09_Character_Growth_Details.md",
+    "Docs/Operations/Continuous_Review_Control.md",
+    "Docs/Operations/Continuous_Review_Status.md",
+    "Docs/StateMachine_Matrix.md",
+    "RootDesk/MyDesk/Character/Application/CharacterMetaApplicationLogic.mlua",
+    "RootDesk/MyDesk/Character/Domain/CharacterMetaDomainLogic.mlua",
+    "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+    "RootDesk/MyDesk/Exploration/State/PlayerRunStateSupportLogic.mlua",
+    "RootDesk/MyDesk/Objectives/State/PlayerGameplayFactOutboxComponent.mlua",
+    "tools/msw/tests/README.md",
+    "tools/msw/tests/test_catalog.json",
+    "Docs/Operations/ReviewEvidence/2026-09-14/auto_meta_receipt_lifetime_20260914.json",
+    "Docs/Operations/ReviewEvidence/2026-09-14/auto_takeover_cancel_20260914.json",
+    "Docs/Operations/ReviewEvidence/2026-09-14/manual_fact_outbox_20260914.json",
+    "Docs/Operations/ReviewEvidence/2026-09-14/promotion_choice_state_20260914.json",
+    "tools/msw/tests/economy/fact_outbox_working_copy_regression.py",
+    "tools/msw/tests/exploration/takeover_cancel_regression.py",
+    "tools/msw/tests/lifecycle/auto_meta_receipt_lifetime_regression.py",
+    "tools/msw/tests/lifecycle/promotion_personality_retry_regression.py"
+  ],
+  "head": "6b92b8ca396dfda2e19f8cf47a29e220da0a47d0",
+  "branch": "feature/ui3",
+  "sourceChangedByAudit": [
+    {
+      "path": "tools/msw/tests/lifecycle/scout_instant_deadline_regression.py",
+      "change": "Load actual NormalizeData alongside the outbox CRUD methods; existing assertions unchanged.",
+      "before": "b4afb054e1e5b7bf991f6bc1259666b3b3cc18ac2e2c28f74cfcbd1534f2e69d",
+      "after": "a192c7e1a48754dfc9ad15d9371cc6f22368c810680af67425e4c628270c3b2f"
+    }
+  ],
+  "rollback": [],
+  "decisions": [
+    {
+      "id": "PROMOTION-CHOICE-STATE-20260914",
+      "decision": "KEEP",
+      "reason": "Retained completed operation must not consume next promotion choice; normal new GUID, shared bounded ledger and rollback preserved."
+    },
+    {
+      "id": "AUTO-META-RECEIPT-LIFETIME-20260914",
+      "decision": "KEEP",
+      "reason": "Dead per-job receipts grow without bound and exceed actual Characters codec budget; preserve current job IDs/slot keys and prune within existing UoW."
+    },
+    {
+      "id": "AUTO-TAKEOVER-CANCEL-BOUNDARY-20260914",
+      "decision": "KEEP",
+      "reason": "Existing GDD prohibits restoring live auto dispatch/cost; actual zero-action handoff bypassed generic manual guard; recovery exception retained."
+    },
+    {
+      "id": "MANUAL-SETTLEMENT-FACT-FAILURE-20260914",
+      "decision": "KEEP",
+      "reason": "Already accepted legacy arrays must normalize before command drafts to prevent CopyJsonSafe losing string-keyed newly staged facts."
+    }
+  ],
+  "evidenceChecks": [
+    {
+      "file": "Docs/Operations/ReviewEvidence/2026-09-14/auto_meta_receipt_lifetime_20260914.json",
+      "count": 105,
+      "mismatch": []
+    },
+    {
+      "file": "Docs/Operations/ReviewEvidence/2026-09-14/auto_takeover_cancel_20260914.json",
+      "count": 132,
+      "mismatch": [
+        "Docs/StateMachine_Matrix.md",
+        "tools/msw/tests/README.md",
+        "tools/msw/tests/test_catalog.json"
+      ]
+    },
+    {
+      "file": "Docs/Operations/ReviewEvidence/2026-09-14/manual_fact_outbox_20260914.json",
+      "count": 172,
+      "mismatch": []
+    },
+    {
+      "file": "Docs/Operations/ReviewEvidence/2026-09-14/promotion_choice_state_20260914.json",
+      "count": 96,
+      "mismatch": [
+        "RootDesk/MyDesk/Character/Domain/CharacterMetaDomainLogic.mlua"
+      ]
+    }
+  ],
+  "capturedAtUtc": "2026-09-14T21:54:31.618Z",
+  "backupDirectory": "C:\\Users\\k05n1\\AppData\\Local\\Temp/DungeonExplorers-loop-audit-o9Hr15",
+  "baselineFiles": [
+    {
+      "path": "Docs/GDD_Appendices/02_DB_Table_Spec.md",
+      "sha256": "1824e12aea08a4ca639de33c06e41d50fdd31123e05eec848d6d4f81dcfa1749"
+    },
+    {
+      "path": "Docs/GDD_Appendices/09_Character_Growth_Details.md",
+      "sha256": "053536db0cd71e2c71518132341e1b537a8e515bee959ca0376b9bdbc9badf22"
+    },
+    {
+      "path": "Docs/Operations/Continuous_Review_Control.md",
+      "sha256": "2b3f1c9fadd49f74d849dc91b4562dee246f6a102bcdb7be43b956be8306e7e4"
+    },
+    {
+      "path": "Docs/Operations/Continuous_Review_Status.md",
+      "sha256": "a01368f75af67f22f4ce812f48dbd72952ccd86b9adc6614382105b83997241f"
+    },
+    {
+      "path": "Docs/StateMachine_Matrix.md",
+      "sha256": "af74eeac6466b56a4028be16dad238b927dec4d72a64c8598c257e9c83617d9a"
+    },
+    {
+      "path": "RootDesk/MyDesk/Character/Application/CharacterMetaApplicationLogic.mlua",
+      "sha256": "0b044a4d2df0670dec3bb46f3695498107a69f3b7439e4715be14c042fe8e45a"
+    },
+    {
+      "path": "RootDesk/MyDesk/Character/Domain/CharacterMetaDomainLogic.mlua",
+      "sha256": "0fe33968f625b0285a42e1c47cc8438dc9b530d7de3d2d2be01a7572b29aae30"
+    },
+    {
+      "path": "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+      "sha256": "0dbd3840a23005524bfd1df8b82cdbf93edc47ad8300d52751d07cfc032301bd"
+    },
+    {
+      "path": "RootDesk/MyDesk/Exploration/State/PlayerRunStateSupportLogic.mlua",
+      "sha256": "45e856747401cdb7969e6561ceda577eeddcff23246ecfc6b1258a017dd32826"
+    },
+    {
+      "path": "RootDesk/MyDesk/Objectives/State/PlayerGameplayFactOutboxComponent.mlua",
+      "sha256": "f383061052500187bb7b5c70acb77a0465f90172ee17820d48bd264583c99e8f"
+    },
+    {
+      "path": "tools/msw/tests/README.md",
+      "sha256": "d6e6764a6d9f8ed04d1dd3236890ee850509366520e4d8bba22eedbdaf9ae6c0"
+    },
+    {
+      "path": "tools/msw/tests/test_catalog.json",
+      "sha256": "4d1fa2396368fdd69b52345596e530529ddaa17d86ea76c6800a8b90d93d4c2b"
+    },
+    {
+      "path": "Docs/Operations/ReviewEvidence/2026-09-14/auto_meta_receipt_lifetime_20260914.json",
+      "sha256": "ad14cb6efb42ba90e88ee3456f9de684d6a9d69ad2556d5d08a6701e9bd6e640"
+    },
+    {
+      "path": "Docs/Operations/ReviewEvidence/2026-09-14/auto_takeover_cancel_20260914.json",
+      "sha256": "59aa82c63e0d51b332a6a50205d2ce039729adee8141e8a0d963183890d20a8a"
+    },
+    {
+      "path": "Docs/Operations/ReviewEvidence/2026-09-14/manual_fact_outbox_20260914.json",
+      "sha256": "580589a2a796a62382ac8abf10a6b04d912ef03a546946428bede62d7fe03c79"
+    },
+    {
+      "path": "Docs/Operations/ReviewEvidence/2026-09-14/promotion_choice_state_20260914.json",
+      "sha256": "9ad7baba8d1745f93e1a5436f9fdb191cb6e16ebe02be792558710e9eb38d64b"
+    },
+    {
+      "path": "tools/msw/tests/economy/fact_outbox_working_copy_regression.py",
+      "sha256": "1db9aafd72ae2ec25ee0e6a5df05b057d60610022a73b72dc170f68cfbf773fb"
+    },
+    {
+      "path": "tools/msw/tests/exploration/takeover_cancel_regression.py",
+      "sha256": "8e4785c13bfa20784e10958bd6c59c49520df189d042d5dc7ce0c2d9991257cd"
+    },
+    {
+      "path": "tools/msw/tests/lifecycle/auto_meta_receipt_lifetime_regression.py",
+      "sha256": "cba370755af42c591cf3bd355018ef3329a1f6be506a9eae8fef7a95a171013b"
+    },
+    {
+      "path": "tools/msw/tests/lifecycle/promotion_personality_retry_regression.py",
+      "sha256": "4a56ef58a19de858e360545486853b4ecfe470b60b7f19ae8199fc8b31aad829"
+    }
+  ],
+  "validation": {
+    "newRegressionFiles": 4,
+    "newRegressionMethods": 16,
+    "newRegressionResult": "PASS",
+    "headControls": {
+      "mechanism": "unittest.mock pathlib.Path.read_text replaces only the five changed mlua sources with git show HEAD output; worktree never reverted",
+      "script": "C:\\Users\\k05n1\\AppData\\Local\\Temp/DungeonExplorers-loop-audit-o9Hr15/head_control.py",
+      "results": [
+        {
+          "test": "fact_outbox_working_copy_regression.py",
+          "errors": 5,
+          "reason": "new fact discarded; draft normalization absent"
+        },
+        {
+          "test": "takeover_cancel_regression.py",
+          "errors": 6,
+          "reason": "healthy live handoff reaches cancellation/refund"
+        },
+        {
+          "test": "auto_meta_receipt_lifetime_regression.py",
+          "errors": 4,
+          "reason": "dead receipts accumulate; actual codec budget rejects next settlement"
+        },
+        {
+          "test": "promotion_personality_retry_regression.py",
+          "errors": 4,
+          "reason": "old completed request consumes next promotion choice"
+        }
+      ]
+    },
+    "coreInitial": {
+      "ok": false,
+      "suite": "core",
+      "scope": "host-only; Maker verification is separate",
+      "passed": 41,
+      "total": 45,
+      "makerNotRun": [],
+      "suites": [
+        {
+          "file": "tools/msw/tests/storage/exploration_checkpoint_archive_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 1682
+        },
+        {
+          "file": "tools/msw/tests/storage/active_run_integer_boundary_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 7406
+        },
+        {
+          "file": "tools/msw/tests/storage/bootstrap_load_retry_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 32011
+        },
+        {
+          "file": "tools/msw/tests/storage/login_hook_failure_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 2032
+        },
+        {
+          "file": "tools/msw/tests/storage/persistence_architecture_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 15460
+        },
+        {
+          "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+          "ok": false,
+          "exitCode": 1,
+          "elapsedMs": 1682
+        },
+        {
+          "file": "tools/msw/tests/economy/catalog_integer_boundary_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 4635
+        },
+        {
+          "file": "tools/msw/tests/economy/campaign_revoke_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 20011
+        },
+        {
+          "file": "tools/msw/tests/economy/engraving_refine_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 8399
+        },
+        {
+          "file": "tools/msw/tests/economy/engraving_inheritance_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 5427
+        },
+        {
+          "file": "tools/msw/tests/economy/inventory_dismantle_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 8148
+        },
+        {
+          "file": "tools/msw/tests/economy/fact_outbox_working_copy_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 7533
+        },
+        {
+          "file": "tools/msw/tests/economy/mail_working_copy_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 11538
+        },
+        {
+          "file": "tools/msw/tests/economy/objective_claim_cache_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 5578
+        },
+        {
+          "file": "tools/msw/tests/economy/objective_claim_cycle_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 8457
+        },
+        {
+          "file": "tools/msw/tests/economy/personal_mail_ack_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 22007
+        },
+        {
+          "file": "tools/msw/tests/economy/skill_fragment_exchange_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 6742
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/expedition_profile_ticket_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 11995
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/facility_upgrade_retry_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 2504
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/injury_facility_completion_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 12192
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/lifecycle_cancel_refund_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 9512
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/lifecycle_start_cost_binding_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 2488
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/promotion_accelerator_deadline_regression.py",
+          "ok": false,
+          "exitCode": 1,
+          "elapsedMs": 8821
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/promotion_auto_occupancy_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 2211
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/promotion_overflow_claim_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 2790
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/promotion_personality_retry_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 2988
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/auto_meta_receipt_lifetime_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 3664
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/retirement_auto_occupancy_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 2292
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/retirement_claim_retry_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 2723
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/scout_instant_deadline_regression.py",
+          "ok": false,
+          "exitCode": 1,
+          "elapsedMs": 8117
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/scout_instant_job_binding_regression.py",
+          "ok": false,
+          "exitCode": 1,
+          "elapsedMs": 8122
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/growth_settlement_review_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 6074
+        },
+        {
+          "file": "tools/msw/tests/league/league_entry_recovery_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 1992
+        },
+        {
+          "file": "tools/msw/tests/league/league_transaction_review.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 1722
+        },
+        {
+          "file": "tools/msw/tests/league/manual_claim_recovery_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 1876
+        },
+        {
+          "file": "tools/msw/tests/league/review2_league_match_integrity.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 1721
+        },
+        {
+          "file": "tools/msw/tests/exploration/takeover_cancel_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 3777
+        },
+        {
+          "file": "tools/msw/tests/exploration/live_auto_checkpoint_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 3739
+        },
+        {
+          "file": "tools/msw/tests/exploration/abandon_run_experience_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 8342
+        },
+        {
+          "file": "tools/msw/tests/exploration/minigame_persistence_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 2051
+        },
+        {
+          "file": "tools/msw/tests/exploration/manual_command_response_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 1831
+        },
+        {
+          "file": "tools/msw/tests/exploration/dimensional_invasion_review_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 11904
+        },
+        {
+          "file": "tools/msw/tests/exploration/gameplay_architecture_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 13313
+        },
+        {
+          "file": "tools/msw/tests/ui/live_auto_replay_ui_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 14665
+        },
+        {
+          "file": "tools/msw/security_hardening_regression.py",
+          "ok": true,
+          "exitCode": 0,
+          "elapsedMs": 3102
+        }
+      ]
+    },
+    "coreRawLog": "C:\\Users\\k05n1\\AppData\\Local\\Temp/DungeonExplorers-loop-audit-o9Hr15/core-core.log",
+    "final": {
+      "passedFiles": 43,
+      "totalFiles": 45,
+      "methodCountInitial": 289,
+      "note": "Initial core 41/45 plus two affected scout files rerun successfully after one-line fixture fix. Remaining 41 results reused; full suite not rerun.",
+      "remainingBaselineFailures": [
+        {
+          "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+          "method": "test_application_failure_during_disconnect_still_isolates_uncertain_state",
+          "cause": "Exception text suppression assertion fails at line 115 on current and HEAD controls; not caused by the five modified game scripts."
+        },
+        {
+          "file": "tools/msw/tests/lifecycle/promotion_accelerator_deadline_regression.py",
+          "cause": "All five methods expect retired acceleration behavior. Current/HEAD Application returns FEATURE_DISABLED; GDD main line 481 and appendix12 line435 confirm retirement."
+        }
+      ]
+    },
+    "headAndFixedResults": [
+      {
+        "path": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+        "initial": {
+          "status": "fulfilled",
+          "value": {
+            "chunk_id": "bc2e1d",
+            "wall_time_seconds": 2.7841856,
+            "exit_code": 1,
+            "original_token_count": 559,
+            "output": "test_application_failure_during_disconnect_still_isolates_uncertain_state (__main__.RequestLifecycleRegression.test_application_failure_during_disconnect_still_isolates_uncertain_state) ... ERROR\r\ntest_disconnect_after_yield_releases_queue_without_dereferencing_dead_bridge (__main__.RequestLifecycleRegression.test_disconnect_after_yield_releases_queue_without_dereferencing_dead_bridge) ... ok\r\ntest_live_waiters_keep_fifo_and_authorized_id_is_cleared (__main__.RequestLifecycleRegression.test_live_waiters_keep_fifo_and_authorized_id_is_cleared) ... ok\r\ntest_stale_waiter_is_checked_before_any_component_property_access (__main__.RequestLifecycleRegression.test_stale_waiter_is_checked_before_any_component_property_access) ... ok\r\n\r\n======================================================================\r\nERROR: test_application_failure_during_disconnect_still_isolates_uncertain_state (__main__.RequestLifecycleRegression.test_application_failure_during_disconnect_still_isolates_uncertain_state)\r\n----------------------------------------------------------------------\r\nTraceback (most recent call last):\r\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\storage\\review2_request_lifecycle_regression.py\", line 109, in test_application_failure_during_disconnect_still_isolates_uncertain_state\r\n    self.lua.execute(\"\"\"\r\n    ~~~~~~~~~~~~~~~~^^^^\r\n        start_request(true)\r\n        ^^^^^^^^^^^^^^^^^^^\r\n    ...<4 lines>...\r\n        assert(not table.concat(security_error_logs, '|'):find('private request payload', 1, true))\r\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\r\n    \"\"\")\r\n    ^^^^\r\n  File \"lupa/lua54.pyx\", line 441, in lupa.lua54.LuaRuntime.execute\r\n  File \"lupa/lua54.pyx\", line 1872, in lupa.lua54.run_lua\r\n  File \"lupa/lua54.pyx\", line 1886, in lupa.lua54.call_lua\r\n  File \"lupa/lua54.pyx\", line 1913, in lupa.lua54.execute_lua_call\r\n  File \"lupa/lua54.pyx\", line 1794, in lupa.lua54.raise_lua_error\r\nlupa.lua54.LuaError: [string \"<python>\"]:7: assertion failed!\r\nstack traceback:\r\n\t[string \"<python>\"]:7: in main chunk\r\n\t[C]: in function 'assert'\r\n\r\n----------------------------------------------------------------------\r\nRan 4 tests in 1.831s\r\n\r\nFAILED (errors=1)\r\n"
+          }
+        }
+      },
+      {
+        "path": "tools/msw/tests/lifecycle/promotion_accelerator_deadline_regression.py",
+        "initial": {
+          "status": "fulfilled",
+          "value": {
+            "chunk_id": "d395aa",
+            "wall_time_seconds": 10.0035685,
+            "session_id": 15879,
+            "original_token_count": 437,
+            "output": "test_elapsed_or_exact_deadline_rejects_without_ticket_or_save (__main__.PromotionAcceleratorDeadlineRegression.test_elapsed_or_exact_deadline_rejects_without_ticket_or_save) ... \r\n  test_elapsed_or_exact_deadline_rejects_without_ticket_or_save (__main__.PromotionAcceleratorDeadlineRegression.test_elapsed_or_exact_deadline_rejects_without_ticket_or_save) (offset=-1) ... ERROR\r\n  test_elapsed_or_exact_deadline_rejects_without_ticket_or_save (__main__.PromotionAcceleratorDeadlineRegression.test_elapsed_or_exact_deadline_rejects_without_ticket_or_save) (offset=0) ... ERROR\r\ntest_future_deadlines_and_successful_retry (__main__.PromotionAcceleratorDeadlineRegression.test_future_deadlines_and_successful_retry) ... \r\n  test_future_deadlines_and_successful_retry (__main__.PromotionAcceleratorDeadlineRegression.test_future_deadlines_and_successful_retry) (offset=1) ... ERROR\r\n  test_future_deadlines_and_successful_retry (__main__.PromotionAcceleratorDeadlineRegression.test_future_deadlines_and_successful_retry) (offset=21600000) ... ERROR\r\n  test_future_deadlines_and_successful_retry (__main__.PromotionAcceleratorDeadlineRegression.test_future_deadlines_and_successful_retry) (offset=21600001) ... ERROR\r\ntest_receipt_rejects_reuse_for_another_job (__main__.PromotionAcceleratorDeadlineRegression.test_receipt_rejects_reuse_for_another_job) ... ERROR\r\ntest_returned_save_failure_restores_both_payloads_then_retry_charges_once (__main__.PromotionAcceleratorDeadlineRegression.test_returned_save_failure_restores_both_payloads_then_retry_charges_once) ... ERROR\r\ntest_terminal_jobs_and_insufficient_wallet_preserve_payloads (__main__.PromotionAcceleratorDeadlineRegression.test_terminal_jobs_and_insufficient_wallet_preserve_payloads) ... "
+          }
+        },
+        "completion": {
+          "chunk_id": "d4c032",
+          "wall_time_seconds": 0.000002,
+          "exit_code": 1,
+          "original_token_count": 3667,
+          "output": "Warning: truncated output (original token count: 3667)\nTotal output lines: 274\n\n\r\n  test_terminal_jobs_and_insufficient_wallet_preserve_payloads (__main__.PromotionAcceleratorDeadlineRegression.test_terminal_jobs_and_insufficient_wallet_preserve_payloads) (state='READY', tickets=3) ... ERROR\r\n  test_terminal_jobs_and_insufficient_wallet_preserve_payloads (__main__.PromotionAcceleratorDeadlineRegression.test_terminal_jobs_and_insufficient_wallet_preserve_payloads) (state='CLAIMED', tickets=3) ... ERROR\r\n  test_terminal_jobs_and_insufficient_wallet_preserve_payloads (__main__.PromotionAcceleratorDeadlineRegression.test_terminal_jobs_and_insufficient_wallet_preserve_payloads) (state='CANCELLED', tickets=3) ... ERROR\r\n  test_terminal_jobs_and_insufficient_wallet_preserve_payloads (__main__.PromotionAcceleratorDeadlineRegression.test_terminal_jobs_and_insufficient_wallet_preserve_payloads) (state='RUNNING', tickets=0) ... ERROR\r\n\r\n======================================================================\r\nERROR: test_elapsed_or_exact_deadline_rejects_without_ticket_or_save (__main__.PromotionAcceleratorDeadlineRegression.test_elapsed_or_exact_deadline_rejects_without_ticket_or_save) (offset=-1)\r\n----------------------------------------------------------------------\r\nTraceback (most recent call last):\r\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\lifecycle\\promotion_accelerator_deadline_regression.py\", line 122, in test_elapsed_or_exact_deadline_rejects_without_ticke…2967 tokens truncated…=================================================================\r\nERROR: test_terminal_jobs_and_insufficient_wallet_preserve_payloads (__main__.PromotionAcceleratorDeadlineRegression.test_terminal_jobs_and_insufficient_wallet_preserve_payloads) (state='RUNNING', tickets=0)\r\n----------------------------------------------------------------------\r\nTraceback (most recent call last):\r\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\lifecycle\\promotion_accelerator_deadline_regression.py\", line 183, in test_terminal_jobs_and_insufficient_wallet_preserve_payloads\r\n    self.lua.execute(\"\"\"\r\n    ~~~~~~~~~~~~~~~~^^^^\r\n        fixture(86400000, state, tickets)\r\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\r\n    ...<6 lines>...\r\n        assert(saveAttempts == 0)\r\n        ^^^^^^^^^^^^^^^^^^^^^^^^^\r\n    \"\"\")\r\n    ^^^^\r\n  File \"lupa/lua54.pyx\", line 441, in lupa.lua54.LuaRuntime.execute\r\n  File \"lupa/lua54.pyx\", line 1872, in lupa.lua54.run_lua\r\n  File \"lupa/lua54.pyx\", line 1886, in lupa.lua54.call_lua\r\n  File \"lupa/lua54.pyx\", line 1913, in lupa.lua54.execute_lua_call\r\n  File \"lupa/lua54.pyx\", line 1794, in lupa.lua54.raise_lua_error\r\nlupa.lua54.LuaError: [string \"<python>\"]:6: assertion failed!\r\nstack traceback:\r\n\t[string \"<python>\"]:6: in main chunk\r\n\t[C]: in function 'assert'\r\n\r\n----------------------------------------------------------------------\r\nRan 5 tests in 10.080s\r\n\r\nFAILED (errors=11)\r\n"
+        }
+      },
+      {
+        "path": "tools/msw/tests/lifecycle/scout_instant_deadline_regression.py",
+        "initial": {
+          "status": "fulfilled",
+          "value": {
+            "chunk_id": "b3193a",
+            "wall_time_seconds": 10.0032877,
+            "session_id": 41084,
+            "original_token_count": 141,
+            "output": "test_elapsed_running_claims_without_ticket (__main__.ScoutInstantDeadlineRegression.test_elapsed_running_claims_without_ticket) ... ok\r\ntest_future_and_ready_claims_then_retries (__main__.ScoutInstantDeadlineRegression.test_future_and_ready_claims_then_retries) ... ok\r\ntest_precommit_failures_preserve_ticket_and_job (__main__.ScoutInstantDeadlineRegression.test_precommit_failures_preserve_ticket_and_job) ... ok\r\ntest_save_failure_restores_and_retry_charges_once (__main__.ScoutInstantDeadlineRegression.test_save_failure_restores_and_retry_charges_once) ... "
+          }
+        },
+        "completion": {
+          "chunk_id": "5e892f",
+          "wall_time_seconds": 9e-7,
+          "exit_code": 0,
+          "original_token_count": 27,
+          "output": "ok\r\n\r\n----------------------------------------------------------------------\r\nRan 4 tests in 9.387s\r\n\r\nOK\r\n"
+        }
+      },
+      {
+        "path": "tools/msw/tests/lifecycle/scout_instant_job_binding_regression.py",
+        "initial": {
+          "status": "fulfilled",
+          "value": {
+            "chunk_id": "92a583",
+            "wall_time_seconds": 10.0035353,
+            "session_id": 35578,
+            "original_token_count": 147,
+            "output": "test_distinct_actions_charge_for_each_waiting_job (__main__.ScoutInstantJobBindingRegression.test_distinct_actions_charge_for_each_waiting_job) ... ok\r\ntest_elapsed_other_job_uses_existing_free_claim (__main__.ScoutInstantJobBindingRegression.test_elapsed_other_job_uses_existing_free_claim) ... ok\r\ntest_failed_new_job_can_retry_its_own_action (__main__.ScoutInstantJobBindingRegression.test_failed_new_job_can_retry_its_own_action) ... ok\r\ntest_retained_receipt_rejects_other_waiting_job (__main__.ScoutInstantJobBindingRegression.test_retained_receipt_rejects_other_waiting_job) ... "
+          }
+        },
+        "completion": {
+          "chunk_id": "0fefd9",
+          "wall_time_seconds": 8e-7,
+          "exit_code": 0,
+          "original_token_count": 27,
+          "output": "ok\r\n\r\n----------------------------------------------------------------------\r\nRan 4 tests in 9.370s\r\n\r\nOK\r\n"
+        }
+      }
+    ],
+    "scoutReruns": [
+      {
+        "status": "fulfilled",
+        "value": {
+          "chunk_id": "2fe1a8",
+          "wall_time_seconds": 8.4371956,
+          "exit_code": 0,
+          "original_token_count": 168,
+          "output": "test_elapsed_running_claims_without_ticket (__main__.ScoutInstantDeadlineRegression.test_elapsed_running_claims_without_ticket) ... ok\r\ntest_future_and_ready_claims_then_retries (__main__.ScoutInstantDeadlineRegression.test_future_and_ready_claims_then_retries) ... ok\r\ntest_precommit_failures_preserve_ticket_and_job (__main__.ScoutInstantDeadlineRegression.test_precommit_failures_preserve_ticket_and_job) ... ok\r\ntest_save_failure_restores_and_retry_charges_once (__main__.ScoutInstantDeadlineRegression.test_save_failure_restores_and_retry_charges_once) ... ok\r\n\r\n----------------------------------------------------------------------\r\nRan 4 tests in 8.224s\r\n\r\nOK\r\n"
+        }
+      },
+      {
+        "status": "fulfilled",
+        "value": {
+          "chunk_id": "1f409e",
+          "wall_time_seconds": 8.4117708,
+          "exit_code": 0,
+          "original_token_count": 174,
+          "output": "test_distinct_actions_charge_for_each_waiting_job (__main__.ScoutInstantJobBindingRegression.test_distinct_actions_charge_for_each_waiting_job) ... ok\r\ntest_elapsed_other_job_uses_existing_free_claim (__main__.ScoutInstantJobBindingRegression.test_elapsed_other_job_uses_existing_free_claim) ... ok\r\ntest_failed_new_job_can_retry_its_own_action (__main__.ScoutInstantJobBindingRegression.test_failed_new_job_can_retry_its_own_action) ... ok\r\ntest_retained_receipt_rejects_other_waiting_job (__main__.ScoutInstantJobBindingRegression.test_retained_receipt_rejects_other_waiting_job) ... ok\r\n\r\n----------------------------------------------------------------------\r\nRan 4 tests in 8.223s\r\n\r\nOK\r\n"
+        }
+      }
+    ],
+    "maker": {
+      "beforeBuildCounts": {
+        "info": 736,
+        "warning": 16,
+        "error": 0
+      },
+      "afterBuildCounts": {
+        "info": 706,
+        "warning": 16,
+        "error": 0
+      },
+      "warningsUnchanged": true,
+      "importError": {
+        "logType": "Error",
+        "dateTime": "2026-09-15T06:45:05",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "file://C:\\DungeonExplorers\\RootDesk\\MyDesk\\monthly-support-contract.sprite",
+        "message": "[LEA-3021] InvalidValue : ContentProto.Json.Id'은/는 유효한 값이 아닙니다.",
+        "stackTrace": []
+      },
+      "playRun": false,
+      "scope": "Refresh/build/normal logs observed; no runtime or native storage PASS due to separate unchanged sprite import error."
+    }
+  },
+  "limits": [
+    "No Maker play or actual native storage/reconnect validation; unchanged tracked monthly-support-contract.sprite import fails LEA-3021.",
+    "Python Lua5.4 executes authored methods with declared JSON/entity/clock/catalog/storage ports; not native engine evidence.",
+    "Personality receipt guarantee is bounded to retained IDs. No historical account repair or restoration of already-lost facts attempted.",
+    "Prior Loop prose and ephemeral test claims were treated as context, not independently recertified in entirety."
+  ],
+  "finalPreservation": {
+    "originalFilesUnchangedExceptControlAndStatus": true,
+    "originalStatusPrefixPreserved": true,
+    "gameScriptsUnchangedSinceAuditStart": 5,
+    "testChange": "one method name added; original encoding and line endings preserved",
+    "indexEmpty": true,
+    "diffCheckPassed": true
+  }
+}

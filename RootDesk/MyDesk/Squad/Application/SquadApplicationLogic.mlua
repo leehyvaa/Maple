@@ -48,6 +48,46 @@ script SquadApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SaveDispatchPreset(Entity owner, string slotKey, table memberIds, integer expectedVersion, string clientActionId)
+		local squads = owner:GetComponent("script.SquadDataComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		if squads == nil or characters == nil or pending == nil then return self:Failure("DOMAIN_MISSING", 0) end
+		if slotKey ~= "PRESET:1" and slotKey ~= "PRESET:2" and slotKey ~= "PRESET:3" then
+			return self:Failure("PRESET_SLOT_INVALID", 0)
+		end
+		local data = squads:CreateWorkingCopy()
+		if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
+		data.dispatchPresets = data.dispatchPresets or {}
+		local preset = data.dispatchPresets[slotKey] or { version = 1 }
+		if preset.lastActionId ~= clientActionId then
+			if preset.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", preset.version) end
+			if #memberIds ~= 3 or not squads:ValidateRegularMemberIds(memberIds) then
+				return self:Failure("SQUAD_MEMBER_COUNT", preset.version)
+			end
+			for _, memberId in ipairs(memberIds) do
+				local eligible = characters:GetEligibility(memberId, pending)
+				if not eligible.ok then return self:Failure(eligible.code, preset.version) end
+			end
+			local old = preset.memberIds or {}
+			if old[1] ~= memberIds[1] or old[2] ~= memberIds[2] or old[3] ~= memberIds[3] then
+				local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+					{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey } })
+				if not work.ok then return self:Failure(work.code, preset.version) end
+				preset = { memberIds = memberIds, version = preset.version + 1, lastActionId = clientActionId }
+				data.dispatchPresets[slotKey] = preset
+				data.dataVersion = (data.dataVersion or 1) + 1
+				squads:ReplaceData(data)
+				local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "DISPATCH_PRESET_SAVE" })
+				if not committed.ok then return self:Failure(committed.code, expectedVersion) end
+			end
+		end
+		log("DE-PRESET SAVED slot=" .. slotKey .. " version=" .. tostring(preset.version) .. " count=3")
+		return { ok = true, code = "OK", version = preset.version,
+			payloadJson = _HttpService:JSONEncode({ dispatchPresets = squads:GetData().dispatchPresets or {} }) }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SetSpecialFormation(Entity owner, string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId)
 		-- Special formations are retired; exploration presets use SetSquad instead.
 		log("DE-APP SPECIAL_FORMATION_REMOVED kind=" .. tostring(formationKind)

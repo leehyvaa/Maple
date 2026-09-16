@@ -697,8 +697,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			firstEnabled = true
 		end
 
-		-- Port escape button configuration (Only visible on PORT nodes, placed above Action buttons)
-		if nodeType == "PORT" and manual ~= nil and party ~= nil then
+		-- Rest/port escape status follows the current node; only opened ports accept escape.
+		if (nodeType == "PORT" or nodeType == "REST") and manual ~= nil and party ~= nil then
 			portEscapeVisible = true
 			local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
 			local opened = self:IsPortOpened(manual)
@@ -706,7 +706,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.091")
 				portEscapeStyle = "EMERGENCY_ESCAPE"
 				portEscapeEnabled = true
-			elseif opened then
+			elseif opened and nodeType == "PORT" then
 				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.092")
 				portEscapeStyle = "PORT_ESCAPE"
 				portEscapeEnabled = true

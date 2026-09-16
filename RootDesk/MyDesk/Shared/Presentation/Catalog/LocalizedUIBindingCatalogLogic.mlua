@@ -18,6 +18,15 @@ script LocalizedUIBindingCatalogLogic extends Logic
 		for row = 1, data:GetRowCount() do
 			local uiPath = data:GetCell(row, "uiPath") or ""
 			local localeKey = data:GetCell(row, "localeKey") or ""
+			-- Preserve existing localization data after the dispatch footer was grouped under Content.
+			local prefix = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/"
+			for _, control in ipairs({"HistoryButton", "AutoExploreToggle", "ConfirmMembersButton", "StatusText"}) do
+				local oldPath = prefix .. control
+				if uiPath == oldPath or string.sub(uiPath, 1, #oldPath + 1) == oldPath .. "/" then
+					uiPath = prefix .. "Content/Footer/" .. string.sub(uiPath, #prefix + 1)
+					break
+				end
+			end
 			if uiPath ~= "" and localeKey ~= "" then
 				table.insert(bindings, { uiPath = uiPath, localeKey = localeKey })
 			end

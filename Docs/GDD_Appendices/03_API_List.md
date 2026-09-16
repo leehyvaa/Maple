@@ -146,7 +146,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 소대별 상태 조회
 - 행동별 진행·전투 재생 확인·수동 전환
 - 종료된 탐험의 확정 결과 수령
-- 기존 비-live 작업의 취소 호환(신규 live 작업은 `AUTO_TAKEOVER_REQUIRED`)
+- R1 팝업의 자동 탐험 취소: live 작업도 슬롯을 해제하며 저장 성공 후 체크포인트를 정리한다. live 시작 에너지는 환불하지 않고 기존 비-live 취소 환불 규칙은 유지한다.
 
 자동 탐험은 시작 요청에서 고정 snapshot과 RUNNING Job을 저장한다. 인증된 RequestManualCommand에 AUTO_LOAD·AUTO_STEP·AUTO_ACK_REPLAY·AUTO_TAKEOVER를 보내 저장된 작업을 진행한다. CLAIMABLE 수령은 완료된 체크포인트만 정산한다. 신규 Job에는 예약 완료 시각 `completeAtUtcMs`가 없으며 현실 시간 대기 상품이 아니다. 결과와 정산 가능 여부는 서버가 확정한다.
 
@@ -221,7 +221,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 ### 임무·업적 및 원정대 프로필 요청
 
-- `RequestGetObjectives(requestId)`: 일일 점수·구간 보상·업적의 서버 진행도를 조회한다.
+- `RequestGetObjectives(requestId)`: 일일 점수·구간 보상·업적의 서버 진행도를 조회한다. 조회 중 출석 처리의 저장 장애로 계정 준비 상태가 해제되면 목표 스냅샷을 생성하지 않고 `LOAD_NOT_READY`를 반환한다.
 - `RequestClaimObjective(objectiveId, clientActionId)`: 수령 가능한 개별 보상을 한 번 지급한다. 일일임무 자체의 점수 적립에는 수령 요청이 필요 없다.
 - `RequestClaimAllObjectives(kind, clientActionId)`: 현재 탭의 수령 가능 항목을 검증하고 성공분을 한 번의 UoW로 저장한다. 개별 검증 실패는 부분 성공으로 반환하지만 최종 저장 실패는 전체 롤백·수령 0건이다.
 - `RequestGetExpeditionProfile(requestId)` / `RequestSetExpeditionProfile(...)`: 계정 이름·마크 조회와 변경이다.
@@ -256,5 +256,5 @@ timeout 뒤 mutation을 새 action ID로 자동 반복하지 않는다. 먼저 �
 - 다른 사용자가 Player Bridge를 호출했을 때 상태가 변하지 않는지 확인한다.
 - 같은 action 재전송과 stale version이 이중 진행·이중 지급을 만들지 않는지 확인한다.
 - 수동 1개 제한과 소대별 자동 탐험이 동시에 올바르게 적용되는지 확인한다.
-- 신규 자동 작업의 취소 우회가 AUTO_TAKEOVER_REQUIRED로 거부되는지, 수동 전환 후 정상 포기·정산으로만 종료되는지 확인한다. 기존 비-live 작업의 취소 호환은 유지한다.
+- live 자동 작업 취소 후 슬롯이 해제되고 시작 에너지가 환불되지 않는지 확인한다. 저장 실패 시 체크포인트가 보존되어야 한다. 기존 비-live 작업의 취소 호환은 유지한다.
 - result payload와 로그에 ProfileCode, seed, 전체 저장 JSON이 없는지 확인한다.

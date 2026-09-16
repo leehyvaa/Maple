@@ -191,6 +191,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		local content = button.Entity:GetChildByName("MotionContent", false)
 		if not isvalid(content) then content = button.Entity end
 		local icon = content:GetChildByName("Icon", false)
+		_ItemGradePresentationLogic:ApplyItemStripe(content, slot ~= nil and slot.itemId or "", "", 0)
 		if slot == nil then
 			button.Entity.Enable = false
 			if isvalid(icon) then icon.Enable = false end
@@ -342,6 +343,9 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		local ownerLabel = content:GetChildByName("OwnerLabel", false)
 		local equippedBadge = content:GetChildByName("EquippedBadge", false)
 		local equippedBadgeLabel = isvalid(equippedBadge) and equippedBadge:GetChildByName("Label", false) or nil
+		_ItemGradePresentationLogic:ApplyItemStripe(content,
+			slot ~= nil and slot.visible == true and slot.itemId or "", "EQUIPMENT",
+			slot ~= nil and slot.equipmentLevel or 0)
 		if slot == nil or slot.visible ~= true then
 			button.Entity.Enable = false
 			if isvalid(icon) then icon.Enable = false end
@@ -358,7 +362,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
 			slot.selected == true and frameRuids.active or frameRuids.inactive)
 		if isvalid(equippedBadge) then
-			equippedBadge.Enable = slot.equippedBySelectedCharacter == true
+			equippedBadge.Enable = slot.isEquipped == true or (slot.ownerName or "") ~= ""
 		end
 		if isvalid(equippedBadgeLabel) then
 			equippedBadgeLabel.TextGUIRendererComponent.Text = "E"
@@ -372,7 +376,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			end
 		end
 		if isvalid(ownerLabel) then
-			ownerLabel.TextGUIRendererComponent.Text = slot.ownerName or ""
+			ownerLabel.TextGUIRendererComponent.Text = ""
+			ownerLabel.Enable = false
 		end
 	end
 

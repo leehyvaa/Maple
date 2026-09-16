@@ -45,12 +45,12 @@ script BGMStateLogic extends Logic
 		self.StateByAction = {
 			START_MANUAL_REPLAY = "COMBAT", START_AUTO_BATTLE_REPLAY = "COMBAT",
 			SHOW_MANUAL_SETTLEMENT = "RESULT", SHOW_AUTO_SETTLEMENT = "RESULT",
-			OPEN_REWARD_SUMMARY = "RESULT", SHOW_BASE = "HOME",
+			OPEN_REWARD_SUMMARY = "RESULT", SHOW_EXPEDITION_LEVEL_UP = "RESULT", SHOW_BASE = "HOME",
 			OPEN_MAGIC_ENGRAVING = "MANAGEMENT", RETURN_MAGIC_ENGRAVING_PARENT = "MANAGEMENT" }
 		self.StateByScreen = {
 			SKILL_SHOWCASE = "HOME",
 			MINIGAME_TEST = "HOME", MINIGAME_TEST_RUN = "EXPLORATION",
-			NODE = "COMBAT", RESULT = "RESULT", COMBAT_REPORT = "RESULT",
+			NODE = "COMBAT", RESULT = "RESULT", REWARD_SUMMARY = "RESULT", COMBAT_REPORT = "RESULT",
 			LEAGUE_MATCH_SETTLEMENT = "RESULT", LEAGUE_STANDINGS_TRANSITION = "RESULT",
 			MANAGEMENT = "MANAGEMENT", LIFECYCLE = "MANAGEMENT", SCOUT = "MANAGEMENT",
 			CHARACTER_META = "MANAGEMENT", MAGIC_ENGRAVING = "MANAGEMENT",
@@ -90,7 +90,7 @@ script BGMStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string ResolveState(string action, string screen)
 		-- Maps every canonical screen route to a stable music state while overlays preserve their owner state.
-		if screen == "RULE_CODEX" or screen == "SETTINGS" then return self.CurrentState end
+		if screen == "RULE_CODEX" or screen == "SETTINGS" or screen == "MEMBER_DETAIL" or screen == "APPEARANCE" then return self.CurrentState end
 		local actionState = self.StateByAction ~= nil and self.StateByAction[action] or nil
 		if actionState ~= nil then return actionState end
 		local screenState = self.StateByScreen ~= nil and self.StateByScreen[screen] or nil

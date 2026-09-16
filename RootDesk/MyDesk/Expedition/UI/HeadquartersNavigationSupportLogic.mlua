@@ -42,7 +42,9 @@ script HeadquartersNavigationSupportLogic extends Logic
 			view._T.hqMutationIds = {}
 			view._T.hqMutationScreens = {}
 		end
-		if pushHistory and view.CurrentScreen ~= screenId then table.insert(view.History, view.CurrentScreen) end
+		if pushHistory and view.CurrentScreen ~= screenId and _UITransitionStatusLogic:IsIdle() then
+			_UIScreenHistoryLogic:CaptureCurrent()
+		end
 		for id, entity in pairs(view.ScreenEntities) do entity.Enable = id == screenId end
 		view.CurrentScreen = screenId
 		_UIScreenStateLogic:SetProductSection(screenId)
@@ -112,13 +114,8 @@ script HeadquartersNavigationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Back(HeadquartersUILogic view)
-		-- Returns to the previous internal headquarters screen or HOME when history is empty.
-		if view == nil then return end
-		if #view.History == 0 then view:Open("HOME") return end
-		local target = view.History[#view.History]
-		table.remove(view.History, #view.History)
-		if target == "HOME" then view:Open("HOME")
-		else view:Navigate(target, "CONTENT", false) end
+		-- All L pages share one navigation history.
+		_UIScreenDismissLogic:Back()
 	end
 
 	@ExecSpace("ClientOnly")

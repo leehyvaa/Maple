@@ -1,0 +1,358 @@
+"""Alliance-war delivery replay through authored RPC/application and Lua 5.4.
+
+Personal storage/JSON/Entity and shared CAS are explicit ports. Shared command
+and claim-domain logic execute; unrelated succession/activity/DTO adapters are
+isolated. No Maker build, native storage atomicity, or real RPC is exercised.
+"""
+import csv
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+SPEC = importlib.util.spec_from_file_location(
+    "alliance_login_fixture",
+    ROOT / "tools/msw/tests/storage/login_hook_failure_regression.py",
+)
+FIXTURE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(FIXTURE)
+
+
+class AllianceWarClaimRegression(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        FIXTURE.LoginHookFailureRegression.setUpClass()
+        cls.h, cls.lua = FIXTURE.LoginHookFailureRegression.h, FIXTURE.LoginHookFailureRegression.lua
+        cls.clock = cls.h.load_class("UtcSchedulePolicyLogic")
+        cls.h.load_class("CalendarRuleCatalogLogic", {"GetUtcWeekIndex"})
+        cls.h.load_class("EndgameAllianceCommandLogic")
+        cls.h.load_class("AllianceLogic", {"ClaimWarResult"})
+        cls.h.load_class("AllianceWarDomainLogic", {"ClaimWarResult"})
+
+        def rows(name):
+            with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / name).open(
+                encoding="utf-8-sig", newline=""
+            ) as stream:
+                return list(csv.DictReader(stream))
+
+        cls.limit = next(int(row["numberValue"]) for row in rows(
+            "PersistenceRuntimePolicyData.csv"
+        ) if row["policyKey"] == "RESOURCE_OPERATION_HISTORY_MAX")
+        cls.divisor = next(int(row["numberValue"]) for row in rows(
+            "AllianceWarScoringData.csv"
+        ) if row["ruleId"] == "WAR_REWARD_DIVISOR")
+        cls.wallet_keys = {
+            row["itemId"]: True for row in rows("ResourceLedgerData.csv")
+            if row["enabled"] == "true" and row["store"] == "WALLET"
+        }
+
+    def setUp(self):
+        FIXTURE.LoginHookFailureRegression().setUp()
+        self.lua.globals().probe_clock = self.clock
+        self.lua.globals().probe_limit = self.limit
+        self.lua.globals().probe_divisor = self.divisor
+        self.lua.globals().probe_wallet_keys = self.lua.table_from(self.wallet_keys)
+        self.lua.execute(r"""
+            _UtcSchedulePolicyLogic = probe_clock
+            DateTime = {UtcNow={Elapsed=62135596800000 + 20000*86400000 + 1000}}
+            _PersistenceRuntimePolicyCatalogLogic.GetInteger = function(self, key)
+                assert(key == "RESOURCE_OPERATION_HISTORY_MAX")
+                return probe_limit
+            end
+            _PersistenceDomainRegistryLogic.ResourcesKey = "Resources"
+            _PersistenceDomainRegistryLogic.GetStorageKeys = function() return {"Resources"} end
+            resources = setmetatable({Entity=owner}, {__index=_PlayerResourceComponent})
+            components["script.PlayerResourceComponent"] = resources
+            resources:ReplaceData({
+                schemaVersion=4, dataVersion=1, wallet={expedition_token=100},
+                appliedOps={schemaVersion=1}, appliedOpOrder={"__ORDER_SENTINEL__"},
+                convenience={schemaVersion=1, cosmetics={schemaVersion=1}}
+            })
+            before = resources.PayloadJson
+            durable = before
+            mode, shared_mode = "OK", "OK"
+            manager.RequestReady, manager.LoadComplete, manager.LoadSucceeded = true, true, true
+            manager.IsLoading = false
+            coordinator:Initialize()
+            _ResourceLedgerCatalogLogic = {AcceptsIntoStore=function(self, store, key)
+                return store == "WALLET" and probe_wallet_keys[key] == true
+            end}
+            _PersistenceDomainRegistryLogic.CollectPayloadsResult = function(self, entity, keys)
+                assert(#keys == 1 and keys[1] == "Resources")
+                if mode == "CODEC" then
+                    return {ok=false, key="Resources", code="PROBE_CODEC_REFUSAL"}
+                end
+                return {ok=true, values={Resources=resources.PayloadJson}}
+            end
+            _DataStorageService = {GetUserDataStorage=function(self, profile)
+                assert(profile == "login-test-profile")
+                return {TransactSetAndWait=function(self, values)
+                    writes = writes + 1
+                    assert(values.Resources ~= nil)
+                    if mode == "EXCEPTION" then error("personal exception before commit") end
+                    if mode == "ERROR" then return 1000001, nil end
+                    durable = values.Resources
+                    if mode == "EXCEPTION_COMMITTED" then error("personal exception after commit") end
+                    if mode == "ERROR_COMMITTED" then return 1000001, nil end
+                    if mode == "ACK_COMMITTED" then return 0, {} end
+                    assert(mode == "OK")
+                    return 0, {"Resources"}
+                end}
+            end}
+            _AllianceCatalogLogic = {GetWarScoringSnapshot=function()
+                return {WAR_REWARD_DIVISOR=probe_divisor}
+            end}
+            -- The selected aggregate has already completed unrelated succession/activity work.
+            _AllianceLogic.EnsureSchema = function(self, data) return data end
+            _AllianceLogic.EnsureSuccessionState = function() return {mutated=false} end
+            _AllianceLogic.EvaluateAutoSuccession = function() return {mutated=false} end
+            _AllianceLogic.TouchMemberActivity = function() return false end
+            _AllianceLogic.BuildClientDto = function() return {allianceId="probe-alliance"} end
+            _AllianceLogic.BuildWarDto = function(self, dispatch)
+                return {warId=dispatch.warId, status=dispatch.status}
+            end
+            shared_writes, shared_version = 0, 0
+            function seed_war()
+                war = _EndgameApplicationLogic:CurrentAllianceWarId()
+                reward_key = "alliance-war:probe-alliance:" .. war
+                shared_durable = _HttpService:JSONEncode({
+                    allianceId="probe-alliance", status="ACTIVE",
+                    warDispatches={schemaVersion=1, [war]={
+                        warId=war, status="SIMULATED", parties={{memberPublicId="public-user"}},
+                        partiesByMember={["login-test-profile"]="public-user"},
+                        personalClaims={schemaVersion=1},
+                        personalScores={["public-user"]={total=10*probe_divisor}}
+                    }}
+                })
+            end
+            seed_war()
+            _SharedEndgameStorageLogic = {
+                GetMaxCasRetries=function() return 3 end,
+                IsDurableRelease=function() return true end,
+                GetAlliance=function(self, id)
+                    assert(id == "probe-alliance")
+                    return {ok=true, durable=true, token=tostring(shared_version),
+                        alliance=_HttpService:JSONDecode(shared_durable)}
+                end,
+                CompareAndSwapAlliance=function(self, id, token, data)
+                    assert(id == "probe-alliance" and token == tostring(shared_version))
+                    shared_writes = shared_writes + 1
+                    if shared_mode == "ERROR" then return {ok=false, code="ALLIANCE_UPDATE_1000001"} end
+                    if shared_mode == "EXCEPTION" then error("shared exception before commit") end
+                    shared_durable = _HttpService:JSONEncode(data)
+                    shared_version = shared_version + 1
+                    if shared_mode == "ERROR_COMMITTED" then return {ok=false, code="ALLIANCE_UPDATE_1000001"} end
+                    if shared_mode == "EXCEPTION_COMMITTED" then error("shared exception after commit") end
+                    assert(shared_mode == "OK")
+                    return {ok=true, durable=true, token=tostring(shared_version)}
+                end
+            }
+            _SharedStoragePolicyCatalogLogic = {
+                WaitBeforeCasRetry=function() error("unexpected conflict") end
+            }
+            bridge = setmetatable({Entity=owner, SecurityReady=true, _T={}},
+                {__index=_GameRequestBridgeComponent})
+            components["script.GameRequestBridgeComponent"] = bridge
+            components["script.PlayerIdentityComponent"] = {MatchesCurrentPlayer=function() return true end}
+            _ProjectReadinessLogic = {EnsureReady=function() return true end}
+            _UserService.GetUserEntityByUserId = function(self, userId)
+                return userId == owner.PlayerComponent.UserId and owner or nil
+            end
+            _GameRequestBridgeSupportLogic._T = {}
+            _GameRequestBridgeSupportLogic.AdmitRequest = function() return true end
+            owner.Id = "alliance-claim-probe"
+            senderUserId = owner.PlayerComponent.UserId
+            responses = {}
+            bridge.SendTrackedResult = function(self, operation, ok, code, message, raw, version, action, user)
+                assert(operation == "AllianceWarClaim" and user == senderUserId)
+                table.insert(responses, {ok=ok, code=code, raw=raw, action=action})
+            end
+            function claim(action, expect_no_response)
+                local count = #responses
+                local id = action or "claim-action-0001"
+                _GameRequestBridgeAllianceLogic:RequestClaimAllianceWar(bridge, "probe-alliance", id)
+                assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
+                if expect_no_response then
+                    assert(#responses == count)
+                    return nil
+                end
+                assert(#responses == count + 1)
+                local result = responses[#responses]
+                assert(result.action == id)
+                if result.raw ~= "" then result.payload = _HttpService:JSONDecode(result.raw) end
+                return result
+            end
+            function reload_personal()
+                resources:RestorePayload(durable)
+                manager.RequestReady, manager.LoadComplete, manager.LoadSucceeded = true, true, true
+                manager.IsLoading = false
+                coordinator.Closing, coordinator.OperationInProgress, coordinator.WriteInProgress = false, false, false
+                coordinator:Initialize()
+            end
+            function assert_paid(balance)
+                assert(resources:GetData().wallet.expedition_token == balance)
+                assert(resources:GetData().appliedOps[reward_key] == true)
+                local dispatch = _HttpService:JSONDecode(shared_durable).warDispatches[war]
+                assert(dispatch.personalClaims["public-user"].reward == 10)
+            end
+            function unrelated_operations(count)
+                for n=1,count do
+                    local result = resources:AddWalletOnce("probe-normal:" .. n, {expedition_token=1})
+                    assert(result.ok and result.mutated)
+                end
+            end
+        """)
+
+    def test_current_war_survives_count_trim_and_reload(self):
+        self.lua.execute("""
+            assert(claim().ok)
+            unrelated_operations(probe_limit)
+            assert(resources:GetData().appliedOps[reward_key] == true,
+                "replayable current-war receipt was evicted by ordinary operations")
+            manager:MarkDomainsDirty({"Resources"})
+            assert(manager:SaveDomainsAtomicAndWait({"Resources"}, "PROBE_OTHER_OPERATIONS"))
+            reload_personal()
+            local saved_writes = writes
+            local duplicate = claim("claim-action-0002")
+            assert(duplicate.ok and duplicate.payload.duplicate and duplicate.payload.personalSaveOk)
+            assert_paid(110 + probe_limit)
+            assert(writes == saved_writes and shared_writes == 1)
+        """)
+
+    def test_current_war_survives_real_resource_byte_watermark(self):
+        self.lua.execute("""
+            assert(claim().ok)
+            unrelated_operations(10)
+            local draft = resources:CreateWorkingCopy()
+            local warn = test_descriptors.Resources.warnBytes
+            local n = 0
+            while #_HttpService:JSONEncode(draft) <= warn + 10 do
+                n = n + 1
+                draft.convenience.cosmetics["probe-cosmetic-" .. n .. string.rep("x", 35)] = true
+            end
+            resources:ReplaceData(draft)
+            assert(#resources.PayloadJson < test_descriptors.Resources.maxBytes)
+            manager:MarkDomainsDirty({"Resources"})
+            assert(manager:SaveDomainsAtomicAndWait({"Resources"}, "PROBE_BYTE_PRESSURE"))
+            assert(resources:GetData().appliedOps[reward_key] == true,
+                "replayable current-war receipt was evicted at the byte watermark")
+            assert(#resources.PayloadJson < warn)
+            reload_personal()
+            local saved_writes = writes
+            assert(claim("claim-action-0002").ok)
+            assert_paid(120)
+            assert(writes == saved_writes)
+        """)
+
+    def test_past_week_is_evictable_and_new_week_can_pay(self):
+        self.lua.execute("""
+            assert(claim().ok)
+            local previous_key = reward_key
+            unrelated_operations(probe_limit)
+            DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 604800000
+            local another = resources:AddWalletOnce("probe-next-week", {expedition_token=1})
+            assert(another.ok and resources:GetData().appliedOps[previous_key] == nil)
+            local missing = claim("claim-next-week-0001")
+            assert(not missing.ok and missing.code == "WAR_NOT_FOUND")
+            seed_war()
+            assert(claim("claim-next-week-0002").ok)
+            assert_paid(121 + probe_limit)
+        """)
+
+    def test_inflight_prior_week_replay_checks_receipt_before_cleanup(self):
+        self.lua.execute("""
+            assert(claim().ok)
+            unrelated_operations(probe_limit)
+            local load = _SharedEndgameStorageLogic.GetAlliance
+            _SharedEndgameStorageLogic.GetAlliance = function(self, id)
+                -- The application has already selected the old week before this storage wait.
+                DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 604800000
+                _SharedEndgameStorageLogic.GetAlliance = load
+                return load(self, id)
+            end
+            local saved_writes = writes
+            local duplicate = claim("claim-boundary-0001")
+            assert(duplicate.ok and duplicate.payload.duplicate)
+            assert_paid(110 + probe_limit)
+            assert(writes == saved_writes and shared_writes == 1)
+            local old_key = reward_key
+            assert(resources:AddWalletOnce("probe-after-boundary", {expedition_token=1}).ok)
+            assert(resources:GetData().appliedOps[old_key] == nil)
+        """)
+
+    def test_personal_failures_restore_and_replay_once(self):
+        for mode in ("CODEC", "ERROR", "ERROR_COMMITTED", "ACK_COMMITTED",
+                     "EXCEPTION", "EXCEPTION_COMMITTED"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.lua.globals().mode = mode
+                self.lua.execute("""
+                    local failed = claim()
+                    assert(not failed.ok and failed.code == "PARTIAL_SAVE")
+                    assert(failed.payload.retryable and not failed.payload.personalSaveOk)
+                    assert(resources.PayloadJson == before and shared_writes == 1)
+                    if mode == "CODEC" then
+                        assert(writes == 0 and manager.RequestReady)
+                    else
+                        assert(writes == 1 and not manager.RequestReady
+                            and not manager.LoadComplete and not manager.LoadSucceeded)
+                        assert(claim("claim-blocked-0001").code == "LOAD_NOT_READY")
+                        assert(writes == 1)
+                    end
+                    local committed = mode:find("COMMITTED", 1, true) ~= nil
+                    local expected_writes = (mode == "CODEC" or committed) and 1 or 2
+                    if mode ~= "CODEC" then reload_personal() end
+                    mode = "OK"
+                    local retried = claim("claim-retry-0001")
+                    assert(retried.ok and retried.payload.personalSaveOk)
+                    assert_paid(110)
+                    assert(writes == expected_writes)
+                    local saved_writes = writes
+                    assert(claim("claim-retry-0002").ok)
+                    assert_paid(110)
+                    assert(writes == saved_writes and shared_writes == 1)
+                """)
+
+    def test_shared_cas_failures_never_publish_personal_success(self):
+        for mode in ("ERROR", "ERROR_COMMITTED", "EXCEPTION", "EXCEPTION_COMMITTED"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.lua.globals().shared_mode = mode
+                self.lua.execute("""
+                    local exception = shared_mode:find("EXCEPTION", 1, true) ~= nil
+                    local failed = claim(nil, exception)
+                    if exception then
+                        assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
+                    else
+                        assert(not failed.ok and failed.code == "ALLIANCE_UPDATE_1000001")
+                    end
+                    assert(resources.PayloadJson == before and writes == 0)
+                    if exception then reload_personal() end
+                    shared_mode = "OK"
+                    assert(claim("claim-retry-0001").ok)
+                    assert_paid(110)
+                    local saved_writes = writes
+                    assert(claim("claim-retry-0002").ok)
+                    assert_paid(110)
+                    assert(writes == saved_writes)
+                """)
+
+    def test_unready_rpc_does_not_claim_shared_or_personal(self):
+        for flag in ("RequestReady", "LoadComplete", "LoadSucceeded"):
+            with self.subTest(flag=flag):
+                self.setUp()
+                self.lua.globals().gate = flag
+                self.lua.execute("""
+                    manager[gate] = false
+                    local failed = claim()
+                    assert(not failed.ok and failed.code == "LOAD_NOT_READY")
+                    assert(resources.PayloadJson == before and writes == 0 and shared_writes == 0)
+                    manager[gate] = true
+                    assert(claim("claim-ready-0001").ok)
+                    assert_paid(110)
+                """)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -111,7 +111,7 @@ script RewardSummaryUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self:Render()
 		self.PresentationMode = "IMMEDIATE_REWARD"
-		self.RewardWindow.UITransformComponent.RectSize = Vector2(1720, 900)
+		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
 		self.RewardWindow.CanvasGroupComponent.GroupAlpha = 1
 		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
@@ -152,8 +152,11 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BindResourceIcon(Entity row, table data)
+		-- Resource, equipment and growth reward icons use the same grade as warehouse tiles.
 		local icon = row:GetChildByName("Icon", false)
 		if not isvalid(icon) then return end
+		_ItemGradePresentationLogic:ApplyItemStripe(icon,
+			data.kind ~= "SUPPLY" and (data.resourceId or data.templateId or "") or "", data.kind or "", 0)
 		icon.SpriteGUIRendererComponent.ImageRUID = DataRef("")
 		icon.Enable = false
 		local ruid = ""

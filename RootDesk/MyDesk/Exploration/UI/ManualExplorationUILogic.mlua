@@ -444,6 +444,30 @@ script ManualExplorationUILogic extends Logic
 		end
 	end
 	@ExecSpace("ClientOnly")
+	method void UpdateExplorationHudLayout(table header)
+		-- Updates the food gauge; escape stays beside the camp and supply controls.
+		if isvalid(self.HeaderSupplyText) then
+			local chip = self.HeaderSupplyText.Entity.Parent
+			local track = chip:GetChildByName("Track")
+			local fill = isvalid(track) and track:GetChildByName("Fill") or nil
+			local maximum = math.max(1, header.maxSupply or 1)
+			local ratio = math.max(0, math.min(1, (header.supply or 0) * 1.0 / maximum))
+			if isvalid(fill) then
+				fill.UITransformComponent.RectSize = Vector2(564 * ratio, 48)
+				fill.SpriteGUIRendererComponent.Color = ratio <= 0.35 and Color(0.89, 0.41, 0.25, 1) or Color(0.91, 0.67, 0.25, 1)
+			end
+		end
+		if isvalid(self.EscapeButton) then
+			if self.NodeFunctionChoiceOpen or (isvalid(self.EncounterRoot) and self.EncounterRoot.Enable) then self.EscapeButton.Entity.Enable = false end
+		end
+		local signature = tostring(header.supply) .. "/" .. tostring(header.maxSupply)
+		if self._T.HudLayoutSignature ~= signature then
+			self._T.HudLayoutSignature = signature
+			log("DE-HUD EXPLORATION_LAYOUT food=" .. signature .. " actionTop=656 foodTop=744 logTop=820 gap=20 inventoryColumns=3")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Delegates Render while this class preserves its public compatibility boundary.
 		_ManualExplorationMapGraphPresenterLogic:SupportRender("default")
@@ -580,7 +604,7 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ChooseSquadEncounter(string choice)
 		-- Updates client presentation state for choose squad encounter.
-		if not isvalid(self.EncounterRoot) or not self.EncounterRoot.Enable then
+		if self.RequestPhase ~= "IDLE" or not isvalid(self.EncounterRoot) or not self.EncounterRoot.Enable then
 			return
 		end
 		self.EncounterRoot.Enable = false
@@ -593,7 +617,10 @@ script ManualExplorationUILogic extends Logic
 		end
 		self.EncounterSceneKey = ""
 		self.EncounterSceneReady = false
+		-- A rejected request must rebuild the still-pending chooser from the authoritative snapshot.
+		self.MapDetailRenderSignature = ""
 		self:SendCommand("ENCOUNTER_CHOICE", choice)
+		if self.RequestPhase == "IDLE" then self:Render() end
 	end
 	@ExecSpace("ClientOnly")
 	method string NodeTypeLabel(string nodeType)
@@ -831,10 +858,12 @@ script ManualExplorationUILogic extends Logic
 		-- per-action availability mask so a node-function cooldown keeps the button disabled even
 		-- while the run is interactive.
 		enabled = enabled and _LiveAutoExplorationUILogic.JobId == ""
-		local interactionEnabled = enabled and not self.InventoryOpen and not self.NodeFunctionChoiceOpen and not self.AbandonConfirmOpen
+		local party = self:GetPlayerParty()
+		local encounterPending = party ~= nil and party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD"
+		local interactionEnabled = enabled and not self.InventoryOpen and not self.NodeFunctionChoiceOpen and not self.AbandonConfirmOpen and not encounterPending
 		self:SetNodeButtonsEnabled(interactionEnabled)
 		if isvalid(self.Action1Button) and isvalid(self.Action1Button.Entity) then
-			self.Action1Button.Entity.Enable = self.Action1ContextVisible ~= false
+			self.Action1Button.Entity.Enable = true
 			self.Action1Button.Enable = interactionEnabled and self.Action1ContextEnabled and self.Action1ContextVisible ~= false
 		end
 		if isvalid(self.Action2Button) and isvalid(self.Action2Button.Entity) then

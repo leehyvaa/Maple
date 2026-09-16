@@ -66,7 +66,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.Handlers.management = view.ManagementButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "") end)
 		view.Handlers.manual = view.ManualButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "") end)
+			function() _HeadquartersExplorationEntryLogic:BeginEntry() end)
 		view.Handlers.transferMarket = view.TransferMarketButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_TRANSFER_MARKET", "") end)
 		view.Handlers.shop = view.ShopButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -294,6 +294,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view._T.entryWarmTimer = 0
 		view._T.entryWarmId = ""
 		view._T.hqReadIds = {}
+		_HeadquartersExplorationEntryLogic:ResetSession()
 		view._T.hqReadScreens = {}
 		view._T.hqMutationIds = {}
 		view._T.hqMutationScreens = {}
@@ -319,6 +320,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			return
 		end
 		log("DE-ARCH HEADQUARTERS_UI_UNWIRE")
+		_UIScreenStateLogic:UnbindAll(view.Handlers)
 		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
 		view.ManagementButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.management)
 		view.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.manual)
@@ -416,6 +418,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ScheduleEntryWarmup(HeadquartersUILogic view)
+		_HeadquartersExplorationEntryLogic:UpdateBadge({})
 		-- Defer a bounded warm-up until HOME has had time to finish its transition.
 		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
 		view._T.entryWarmTimer = _TimerService:SetTimerOnce(function()

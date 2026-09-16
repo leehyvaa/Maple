@@ -356,8 +356,8 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Back()
-		-- Delegates internal back-stack traversal while keeping the bound callback stable.
-		_HeadquartersNavigationSupportLogic:Back(self)
+		-- Button and Escape share the common L visit history and local-popup policy.
+		_UIScreenDismissLogic:Back()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -789,8 +789,9 @@ script HeadquartersUILogic extends Logic
 			and (self._T.entryWarmId or "") ~= "" and envelope.clientActionId == self._T.entryWarmId then
 			self._T.entryWarmId = ""
 			if envelope.ok then
-				_HeadquartersLifecycleSupportLogic:WarmEntryAppearances(
-					_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation))
+				local overview = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+				_HeadquartersLifecycleSupportLogic:WarmEntryAppearances(overview)
+				_HeadquartersExplorationEntryLogic:UpdateBadge(overview)
 			end
 			return
 		end

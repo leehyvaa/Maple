@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Dungeon Explorers — 탐험 중 HUD 상세 계획 (3안 기반)</title>
+<style>
+  @page { size: 1600px 900px; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #0f1520; font-family: "Malgun Gothic", "Segoe UI", "Apple SD Gothic Neo", sans-serif; color: #e8ecf3; }
+  .slide { position: relative; width: 1600px; height: 900px; overflow: hidden; page-break-after: always; break-after: page; background: #101B2C; padding: 56px 64px 48px 64px; }
+  .slide:last-child { page-break-after: auto; }
+  .kicker { position: absolute; top: 24px; left: 64px; font-size: 13px; letter-spacing: 2px; color: #8297AF; }
+  .pageno { position: absolute; top: 24px; right: 64px; font-size: 13px; color: #8297AF; }
+  .foot { position: absolute; bottom: 20px; left: 64px; right: 64px; font-size: 12px; color: #6F7F95; display: flex; justify-content: space-between; }
+  h1 { margin: 0 0 6px 0; font-size: 34px; font-weight: 700; color: #FFF7E8; }
+  h2 { margin: 0 0 6px 0; font-size: 30px; font-weight: 700; color: #FFF7E8; }
+  .sub { font-size: 17px; color: #B9C6D8; margin-bottom: 18px; }
+  .row { display: flex; gap: 24px; }
+  .col { flex: 1; min-width: 0; }
+  .box { background: #192B43; border: 1px solid #2C4160; border-radius: 10px; padding: 14px 16px; }
+  .box h3 { margin: 0 0 8px 0; font-size: 16px; color: #F7C94B; }
+  .box p, .box li { font-size: 13.5px; line-height: 1.5; color: #DDE5F0; margin: 0; }
+  .box ul { margin: 4px 0 0 0; padding-left: 18px; }
+  .box li { margin-bottom: 3px; }
+  .muted { color: #8FA1B8; } .warn { color: #FFB26B; } .ok { color: #8DE8FF; } .gold { color: #F7C94B; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px; background: #2C4160; color: #DDE5F0; margin-right: 4px; vertical-align: middle; }
+  table.t { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  table.t th, table.t td { border-bottom: 1px solid #2C4160; padding: 4px 6px; text-align: left; vertical-align: top; }
+  table.t th { color: #F7C94B; font-weight: 700; font-size: 12px; white-space: nowrap; }
+  table.t td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  table.t.small { font-size: 11.5px; } table.t.small th, table.t.small td { padding: 2.5px 5px; }
+  .cap { font-size: 12.5px; color: #9FB0C6; margin-top: 8px; line-height: 1.45; } .cap b { color: #DDE5F0; }
+  .steps { display: flex; gap: 10px; }
+  .step { flex: 1; background: #192B43; border: 1px solid #2C4160; border-radius: 10px; padding: 12px 14px; }
+  .step .n { font-size: 12px; color: #8297AF; letter-spacing: 1px; }
+  .step .t { font-size: 16px; color: #F7C94B; font-weight: 700; margin: 2px 0 6px 0; }
+  .step p, .step li { font-size: 12.5px; color: #DDE5F0; margin: 0; line-height: 1.45; }
+  .step ul { margin: 4px 0 0 0; padding-left: 16px; }
+
+  .mkwrap { position: relative; overflow: hidden; border-radius: 8px; border: 1px solid #2C4160; background: #000; }
+  .mk { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: top left; overflow: hidden; background: #3B2A1E; font-family: "Malgun Gothic", sans-serif; }
+  .mk .b { position: absolute; }
+  .mk .c { display: flex; align-items: center; justify-content: center; text-align: center; }
+  .mk .l { display: flex; align-items: center; justify-content: flex-start; padding-left: 20px; text-align: left; }
+  .mk .r { display: flex; align-items: center; justify-content: flex-end; padding-right: 20px; text-align: right; }
+  .mk .f44 { font-size: 44px; font-weight: 700; } .mk .f36 { font-size: 36px; font-weight: 700; } .mk .f32 { font-size: 32px; font-weight: 700; } .mk .f30 { font-size: 30px; font-weight: 700; }
+  .mk .f28 { font-size: 28px; } .mk .f26 { font-size: 26px; } .mk .f24 { font-size: 24px; } .mk .f22 { font-size: 22px; } .mk .bold { font-weight: 700; }
+  .mk .wood { background: linear-gradient(180deg, #4E3727, #3B2A1E); border: 4px solid #6B4A32; border-radius: 22px; }
+  .mk .cream { background: #F3E9CF; border: 4px solid #C9B58E; border-radius: 20px; }
+  .mk .paperDark { background: rgba(38,27,20,0.88); border: 3px solid #6B4A32; border-radius: 18px; }
+  .mk .glass { background: rgba(30,22,16,0.72); border: 3px solid rgba(201,181,142,0.55); border-radius: 18px; }
+  .mk .wbtn { background: linear-gradient(180deg, #7A5638, #563A26); color: #FFF3DC; border: 4px solid #2C1D14; border-radius: 16px; font-weight: 700; }
+  .mk .wbtn.sec { background: linear-gradient(180deg, #A0876A, #7C6248); }
+  .mk .gold { background: linear-gradient(180deg, #FFD65C, #F0BC22); color: #3A2A08; border-radius: 14px; border: 3px solid #C99A16; font-weight: 700; }
+  .mk .goldpill { background: linear-gradient(180deg, #FFD65C, #F0BC22); color: #3A2A08; border-radius: 40px; border: 3px solid #A9800E; font-weight: 700; }
+  .mk .blue { background: linear-gradient(180deg, #5FA8E0, #3C7FBF); color: #fff; border-radius: 14px; border: 3px solid #245A8F; font-weight: 700; }
+  .mk .gray { background: linear-gradient(180deg, #9AA3B2, #737C8C); color: #E8ECF3; border-radius: 14px; border: 3px solid #4F5866; font-weight: 700; }
+  .mk .coral { background: linear-gradient(180deg, #E2685A, #C94A3A); color: #FFF; border-radius: 14px; border: 3px solid #A63C31; font-weight: 700; }
+  .mk .dark { background: #2A1F17; color: #F3E9CF; border-radius: 14px; border: 3px solid #6B4A32; }
+  .mk .ghost { background: rgba(0,0,0,.25); color: #B9A88E; border-radius: 14px; border: 3px dashed #8A7358; font-weight: 700; }
+  .mk .txt { color: #3A2A1A; } .mk .txt.on { color: #FFF3DC; } .mk .txt.mute { color: #7A6650; } .mk .txt.muteOn { color: #D9C7A8; }
+  .mk .hotkey { position:absolute; width:40px; height:34px; border-radius:8px; background:#2A1F17; color:#FFD65C; font-size:22px; font-weight:700; display:flex; align-items:center; justify-content:center; border:2px solid #6B4A32; }
+  .mk .map { background: radial-gradient(ellipse at 50% 100%, #2F4A2C 0%, #1F3320 45%, #17261A 100%); border: 4px solid #6B4A32; border-radius: 22px; overflow: hidden; }
+  .mk .tree { position:absolute; background: linear-gradient(180deg,#3E6B3A,#1F3B22); border-radius: 40% 40% 10% 10%; opacity:.85; }
+  .mk .node { position:absolute; width:64px; height:64px; border-radius:50%; background:#F0BC22; border:5px solid #FFF; color:#3A2A08; font-size:22px; font-weight:700; display:flex; align-items:center; justify-content:center; box-shadow:0 0 0 6px rgba(240,188,34,.35); }
+  .mk .node.blue { background:#4FA3E0; box-shadow:0 0 0 6px rgba(79,163,224,.35); }
+  .mk .node.done { background:#8A99B5; box-shadow:none; }
+  .mk .node.rest { background:#F3E9CF; font-size:30px; }
+  .mk .edge { position:absolute; height:8px; background:#3FB8A0; border-radius:4px; transform-origin: left center; }
+  .mk .edge.gray { background:#9AA3B2; } .mk .edge.red { background:#C94A3A; }
+  .mk .party { position:absolute; width:70px; height:90px; background: linear-gradient(180deg,#ffe3bd,#c99a6a); border:4px solid #FFF; border-radius:12px; }
+  .mk .pt { background: radial-gradient(circle at 40% 35%, #f6d9b2, #b98a5a 60%, #6b4a2e); border: 4px solid #6B4A32; border-radius: 14px; }
+  .mk .hp { background:#3A2A1A; border-radius:8px; overflow:hidden; border:2px solid #6B4A32; }
+  .mk .hp span { display:block; height:100%; }
+  .mk .hp i { display:block; height:100%; background:#4CC768; }
+  .mk .hp.mid i { background:#F0BC22; } .mk .hp.low i { background:#E2685A; }
+  .mk .gauge { background:#2A1F17; border:3px solid #6B4A32; border-radius:40px; overflow:hidden; }
+  .mk .gauge span { display:block; height:100%; }
+  .mk .gauge i { display:block; height:100%; background: linear-gradient(180deg,#5FD08A,#3FB86A); }
+  .mk .gauge.low i { background: linear-gradient(180deg,#E2685A,#C94A3A); }
+  .mk .ico { border-radius:10px; background:#F0BC22; border:3px solid #A9800E; }
+  .mk .cell { background:#EFE3C4; border:3px solid #C9B58E; border-radius:14px; }
+  .mk .cell.sel { border-color:#F0BC22; box-shadow:0 0 0 5px rgba(245,197,49,.5); }
+  .mk .cell.empty { background:rgba(0,0,0,.05); border:3px dashed #D2C09A; }
+  .mk .cell.off { opacity:.45; filter:saturate(.3); }
+  .mk .cnt { position:absolute; background:#2A1F17; color:#FFD65C; font-size:22px; font-weight:700; border-radius:8px; padding:0 8px; height:32px; display:flex; align-items:center; }
+  .mk .blink { box-shadow: 0 0 0 6px rgba(226,104,90,.55); }
+  .mk .dash { position:absolute; border:4px dashed rgba(141,232,255,.8); border-radius:12px; }
+  .mk .lbl { position:absolute; background:#8DE8FF; color:#0B2A33; font-size:24px; font-weight:700; padding:2px 10px; border-radius:6px; white-space:nowrap; }
+</style>
+</head>
+<body>
+
+<!-- 01 COVER -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / EXPLORATION HUD DETAIL PLAN</div>
+  <div class="pageno">01</div>
+  <h1>탐험 중 HUD 상세 계획 — 3안 기반 확정 레이아웃</h1>
+  <div class="sub">3안(좌측 눈높이 레일)을 바탕으로 요청하신 여섯 가지를 반영했습니다. 지도·로그·우측 패널의 외곽 치수는 현행 그대로 두고 그 안의 배치만 바꿉니다. 색은 현재 탐험 화면의 나무·크림 톤 그대로입니다.</div>
+  <div class="row" style="height:590px">
+    <div class="col box" style="flex:1.1">
+      <h3>3안에서 바뀐 것</h3>
+      <table class="t">
+        <tr><th style="width:36px">#</th><th style="width:170px">요소</th><th>3안</th><th>확정</th></tr>
+        <tr><td>1</td><td>노드 기능 · 야영</td><td>우측 패널 하단</td><td><b>지도 하단 중앙</b> (식량 게이지 자리) 300×76 나란히, Q / E</td></tr>
+        <tr><td>2</td><td>포트 탈출</td><td>우측 패널 하단 고정</td><td><b>지도 위, 휴식 노드 머리 위</b> 244×64. 회색 "개방까지 N틱" · 빨강 "사용됨 · 소대명" · 파랑 "포트 탈출"(활성). 휴식 노드에 있을 때만 표시</td></tr>
+        <tr><td>3</td><td>식량 게이지</td><td>지도 하단 중앙</td><td><b>로그창 상단 모서리에 겹쳐</b> 640×56, 가로 중앙. 부족 시 코랄 점멸</td></tr>
+        <tr><td>4</td><td>기동력</td><td>지도 하단 게이지</td><td>게이지 없음. <b>파티 패널 우상단 모서리</b>에 👟 + 숫자 배지 150×52</td></tr>
+        <tr><td>5</td><td>우측 패널</td><td>행 목록</td><td>9안식 <b>아이콘 그리드 3열</b>(셀 120, 수량 배지) + 선택 아이템 상세·[사용]. 패널 폭 432 유지</td></tr>
+        <tr><td>6</td><td>탐험 포기 · ?</td><td>우측 패널 상단</td><td><b>화면 좌상단</b>: 탐험 포기 (44,44,208,64) → 오른쪽에 ? (268,44,64,64)</td></tr>
+      </table>
+      <h3 style="margin-top:14px">그대로 두는 것</h3>
+      <ul>
+        <li>지도 (24,24,1416,776) · 로그 (24,820,1416,236) · 우측 패널 (1464,24,432,1032)의 외곽</li>
+        <li>파티 패널은 지도 좌측 눈높이 (44,200,340,480) — 초상화 120 세로 3 + 이름 + HP 바</li>
+        <li>지도 안 팝업(조우·이벤트·미니게임·노드 기능 확인)은 지도 중앙 오버레이</li>
+        <li>범례 5줄과 가방 버튼은 삭제(? 안으로)</li>
+      </ul>
+    </div>
+    <div class="col box">
+      <h3>목차</h3>
+      <table class="t">
+        <tr><th style="width:36px">쪽</th><th>내용</th></tr>
+        <tr><td>02</td><td>풀 레이아웃 — 영역 치수와 규칙</td></tr>
+        <tr><td>03</td><td>지도 위 포트 탈출 버튼 — 3상태 · 위치 규칙</td></tr>
+        <tr><td>04</td><td>파티 패널 · 기동력 배지 · 식량 게이지 상태</td></tr>
+        <tr><td>05</td><td>우측 패널 — 노드 카드 · 3열 인벤토리 · 선택 상세</td></tr>
+        <tr><td>06</td><td>좌표표 (Window 중심 좌표)</td></tr>
+        <tr><td>07</td><td>바인딩 이동표 · 구현 단계 · 검증 절차</td></tr>
+      </table>
+      <h3 style="margin-top:14px">결정이 필요한 한 가지</h3>
+      <p>현재 코드의 `portEscapeStyle`은 <b>파랑 = 포트 탈출 · 빨강 = 비상 탈출(활성) · 회색 = 사용 불가</b>입니다. 요청대로 빨강을 "누군가 사용함(비활성)"으로 바꾸면 <b>비상 탈출</b>의 자리가 없어집니다. 이 문서는 비상 탈출을 <b>탐험 포기 확인 팝업 안의 두 번째 버튼</b>으로 옮기는 것으로 가정하고 그렸습니다(7쪽). 다른 처리를 원하시면 알려주세요.</p>
+      <p class="cap">표기 <b>u</b>는 1920×1080 기준 픽셀, 좌표는 좌상단 원점 (x, y, w, h). 아바타·아이콘은 자리 표시입니다.</p>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-15 · 상세 계획 / 코드·.ui 미변경</span><span>Docs/plan/UIUX_Exploration_HUD_Detail_Plan</span></div>
+</section>
+
+<!-- 02 FULL -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / EXPLORATION HUD DETAIL PLAN</div>
+  <div class="pageno">02</div>
+  <h2>01 풀 레이아웃</h2>
+  <div class="sub">평상시(식량 여유, 휴식 노드에 도착, 포트 개방) 상태. 번호는 1쪽 변경 항목입니다.</div>
+  <div class="row">
+    <div class="col" style="flex:0 0 1120px">
+      <div class="mkwrap" style="width:1120px;height:630px"><div class="mk" style="transform:scale(0.5833)" id="mk-full"></div></div>
+    </div>
+    <div class="col">
+      <div class="box">
+        <h3>영역과 치수</h3>
+        <ul>
+          <li><b>좌상단</b>: 탐험 포기 (44,44,208,64) · ? (268,44,64,64). 지도 위에 얹힘</li>
+          <li><b>파티 패널</b> (44,200,340,480) 반투명 유리: 초상화 120 at (64, 236+150i) · 이름 26 (200, y+18) · HP 바 (200, y+62, 164, 26) + %. 우상단 모서리 <b>기동력 배지</b> (254,176,150,52) 👟 11</li>
+          <li><b>행동 버튼</b>: 노드 기능 사용 (424,704,300,76) 골드 Q · 야영하기 (740,704,300,76) 나무 E. 노드 기능이 없는 노드면 골드 자리에 점선 고스트 "노드 기능 없음"으로 자리 유지</li>
+          <li><b>포트 탈출</b>: 휴식 노드 머리 위 (노드 중심 x −122, 노드 상단 −190, 244, 64). 3쪽</li>
+          <li><b>로그</b> (24,820,1416,236) · 제목 24 좌상단 · 본문 3줄 24. <b>식량 게이지</b> (412,792,640,56)가 로그 상단선에 걸침 — 로그 제목 폭은 360으로 제한</li>
+          <li><b>우측 패널</b> (1464,24,432,1032): 노드 카드 (1464,24,432,220) + 인벤토리 (1464,260,432,796). 5쪽</li>
+        </ul>
+      </div>
+      <div class="box" style="margin-top:12px">
+        <h3>시선 흐름</h3>
+        <p>지도 중앙(노드·간선) → 바로 아래 행동 버튼 → 그 아래 식량 게이지 → 로그. 세로 한 줄에 "무엇을 할지 · 식량이 얼마나 남았는지 · 무슨 일이 있었는지"가 순서대로 놓입니다. 체력은 같은 눈높이의 좌측, 기동력은 그 모서리, 아이템은 우측에서 한눈에.</p>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-15 · 상세 계획</span><span>02</span></div>
+</section>
+
+<!-- 03 ESCAPE -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / EXPLORATION HUD DETAIL PLAN</div>
+  <div class="pageno">03</div>
+  <h2>02 지도 위 포트 탈출 버튼 — 3상태</h2>
+  <div class="sub">휴식 노드(⛺)에 소대가 서 있을 때만 그 노드 머리 위에 나타납니다. 다른 노드에서는 아예 그리지 않습니다.</div>
+  <div class="row">
+    <div class="col" style="flex:0 0 480px">
+      <div class="mkwrap" style="width:480px;height:360px"><div class="mk" id="mk-esc-closed"></div></div>
+      <p class="cap"><b>회색 · 미개방</b> "개방까지 360틱" — 비활성. 틱이 줄어드는 숫자를 버튼 안에 표시해 언제 열리는지 보임</p>
+    </div>
+    <div class="col" style="flex:0 0 480px">
+      <div class="mkwrap" style="width:480px;height:360px"><div class="mk" id="mk-esc-used"></div></div>
+      <p class="cap"><b>빨강 · 사용됨</b> "사용됨 · 밤고사리" — 비활성. 누가 썼는지 소대 이름을 붙여 경쟁 상황이 읽힘</p>
+    </div>
+    <div class="col" style="flex:0 0 480px">
+      <div class="mkwrap" style="width:480px;height:360px"><div class="mk" id="mk-esc-open"></div></div>
+      <p class="cap"><b>파랑 · 개방</b> "포트 탈출" — 활성. 탭 시 기존 확인 팝업 그대로. 단축키 R</p>
+    </div>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <div class="col box">
+      <h3>위치 · 크기</h3>
+      <ul>
+        <li>버튼 244×64, 글자 26. 노드 원(64)의 중심 x에 맞추고, 소대 마커(90) 위로 40 띄움 → 노드 상단 기준 −190</li>
+        <li>노드가 지도 상단 200 안쪽이면 버튼을 노드 <b>아래</b>(+110)로 뒤집음. 지도 좌우 끝 122 안쪽이면 x를 지도 안으로 클램프</li>
+        <li>지도 뷰가 스크롤/이동하면 노드와 함께 움직임 — `NodePrefab`의 자식으로 두지 말고, 현재 노드 위치를 읽어 매 렌더마다 재배치(`RenderNodes` 뒤)</li>
+        <li>노드 기능 확인·조우 팝업이 열려 있으면 숨김</li>
+      </ul>
+    </div>
+    <div class="col box">
+      <h3>상태 매핑 (`portEscapeStyle`)</h3>
+      <table class="t small">
+        <tr><th>상태</th><th>색</th><th>문구</th><th>Enable</th><th>스타일 키</th></tr>
+        <tr><td>포트 미개방</td><td>회색</td><td>개방까지 N틱</td><td>false</td><td>기존 회색(사용 불가) 재사용</td></tr>
+        <tr><td>다른 소대가 사용</td><td>빨강</td><td>사용됨 · 소대명</td><td>false</td><td><b>신설</b> `PORT_USED`</td></tr>
+        <tr><td>개방</td><td>파랑</td><td>포트 탈출</td><td>true</td><td>기존 `ESCAPE_PORT`</td></tr>
+        <tr><td>휴식 노드 아님</td><td>—</td><td>—</td><td>Entity.Enable=false</td><td>`portEscapeVisible=false`</td></tr>
+      </table>
+      <p class="cap">기존 빨강 = 비상 탈출(활성)은 1쪽 결정 사항. `ManualStyleColorData`에 `PORT_USED` 색(#C94A3A / 테두리 #A63C31)을 추가하면 됩니다.</p>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-15 · 상세 계획</span><span>03</span></div>
+</section>
+
+<!-- 04 PARTY / FOOD -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / EXPLORATION HUD DETAIL PLAN</div>
+  <div class="pageno">04</div>
+  <h2>03 파티 패널 · 기동력 배지 · 식량 게이지</h2>
+  <div class="sub">체력은 눈높이 좌측, 기동력은 그 모서리, 식량은 로그 위. 색만 바뀌고 자리는 움직이지 않습니다.</div>
+  <div class="row">
+    <div class="col" style="flex:0 0 420px">
+      <div class="mkwrap" style="width:420px;height:560px"><div class="mk" id="mk-party"></div></div>
+      <p class="cap"><b>파티 패널 (44,200,340,480)</b> — 초상화 120 · 이름 26 · HP 바 164×26 + 숫자. 50% 이하 골드, 25% 이하 코랄. 쓰러진 대원은 초상화 45% 흐림 + "전투 불능". <b>기동력 배지 (254,176,150,52)</b>는 패널 모서리에 반쯤 걸침: 👟 + 숫자 28. 0이면 회색 + "이동 불가" 툴팁, 이동 직후 −1이 1초간 코랄로 깜빡</p>
+    </div>
+    <div class="col" style="flex:0 0 700px">
+      <div class="mkwrap" style="width:700px;height:202px"><div class="mk" id="mk-food-ok"></div></div>
+      <div class="mkwrap" style="width:700px;height:202px;margin-top:20px"><div class="mk" id="mk-food-low"></div></div>
+      <p class="cap"><b>식량 게이지 (412,792,640,56)</b> — 로그 상단선(y 820)에 정확히 걸치도록 y 792. 위: 여유(초록) "식량 71 / 103". 아래: 부족(코랄 + 4px 외곽 점멸 + 아이콘 !) "식량 33 / 103 · 남은 노드 6 · 필요 42", 로그 첫 줄에 코랄 경고. 임계 = 남은 노드 수 × 이동 소비량</p>
+    </div>
+    <div class="col box">
+      <h3>규칙</h3>
+      <ul>
+        <li>파티 패널은 지도 위 유리(rgba 30,22,16,.72). 서쪽 노드가 패널과 겹치면 그래프 레이아웃이 x ≥ 400을 쓰도록 여백</li>
+        <li>초상화 탭 → 대원 요약 툴팁(이름·HP·상태 이상). 길게 누르지 않음</li>
+        <li>기동력 숫자만 표기(요청). 최대치는 툴팁에만</li>
+        <li>식량 게이지 텍스트 26 굵게 + 그림자. 부족 시 문구를 "필요량"까지 늘려 640 안에서 표시</li>
+        <li>식량이 0이면 게이지 전체 코랄 + "식량 0 · 다음 이동 시 탈락" 문구, 야영하기 버튼에 코랄 테두리</li>
+        <li>로그 제목은 360 폭으로 제한해 게이지와 겹치지 않음. 로그 첫 줄은 최신 항목(경고가 최우선)</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-15 · 상세 계획</span><span>04</span></div>
+</section>
+
+<!-- 05 RIGHT PANEL -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / EXPLORATION HUD DETAIL PLAN</div>
+  <div class="pageno">05</div>
+  <h2>04 우측 패널 — 노드 카드 · 3열 인벤토리 · 선택 상세</h2>
+  <div class="sub">폭 432 그대로. 위 220은 현재 노드, 나머지 796은 가방을 펼쳐 놓은 그리드입니다. 버튼(포기·?·야영·가방)은 모두 이 패널에서 빠졌습니다.</div>
+  <div class="row">
+    <div class="col" style="flex:0 0 300px">
+      <div class="mkwrap" style="width:300px;height:717px"><div class="mk" id="mk-right"></div></div>
+    </div>
+    <div class="col" style="flex:0 0 300px">
+      <div class="mkwrap" style="width:300px;height:717px"><div class="mk" id="mk-right-empty"></div></div>
+    </div>
+    <div class="col box">
+      <h3>노드 카드 (1464,24,432,220)</h3>
+      <ul>
+        <li>제목 'NO4번 노드 · 0턴' 36 (`TitleText`) · 요약 22 한 줄(`RivalSummaryText` — 경쟁 소대 수 + 변이) · 틱 묶음 ⏱ 600틱 (`HeaderClosureText`) + 포트 개방 360틱 (`HeaderPortText`)</li>
+        <li>변이 전체 문구는 카드 탭 → 툴팁. 범례는 삭제</li>
+      </ul>
+      <h3 style="margin-top:12px">인벤토리 (1464,260,432,796)</h3>
+      <ul>
+        <li>제목 '보유 아이템 · 7 / 12' 28 (`InventoryTitleText`)</li>
+        <li>셀 120×120, 3열 × 4행, 간격 16: x = 1484 + 136c, y = 322 + 136r. 아이콘 96 + 수량 배지 우하단 '×3'. 빈 칸은 점선. 12칸 초과면 세로 스크롤(4행 고정)</li>
+        <li>선택 = 골드 테두리 + 5px 글로우. 사용 불가(전투 중·조건 미달)는 45% 흐림</li>
+        <li><b>선택 상세</b> (1484,884,392,156): 이름 28 · 설명 24 두 줄(`InventoryDetailText`) · [사용] 120×48 우측(가방 팝업의 사용 버튼 재사용). 선택 없음이면 "아이템을 선택하세요"</li>
+        <li>0개면 그리드 자리에 "가방이 비어 있습니다" + 빈 칸 12개(우측 목업)</li>
+      </ul>
+      <h3 style="margin-top:12px">현행 대비</h3>
+      <p>가방 팝업(`InventoryRoot`)을 열고 닫는 흐름이 사라지고, 팝업의 템플릿·상세 텍스트·사용 버튼을 우측 패널 자식으로 옮겨 항상 켜 둡니다. `InventoryButton`은 삭제 대신 비활성(UUID 보존).</p>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-15 · 상세 계획</span><span>05</span></div>
+</section>
+
+<!-- 06 SPEC -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / EXPLORATION HUD DETAIL PLAN</div>
+  <div class="pageno">06</div>
+  <h2>05 좌표표 — Window 중심 좌표</h2>
+  <div class="sub">좌상단 원점 (x, y, w, h) → MSW Window 기준 중심 (cx, cy) = (x + w/2 − 960, 540 − (y + h/2)). 위가 +y. 포트 탈출 버튼은 노드 위치 상대값이라 표에서 제외.</div>
+  <div class="row">
+    <div class="col">
+      <table class="t small"><thead><tr><th>요소</th><th class="num">x</th><th class="num">y</th><th class="num">w</th><th class="num">h</th><th class="num">cx</th><th class="num">cy</th></tr></thead><tbody id="spec-a"></tbody></table>
+    </div>
+    <div class="col">
+      <table class="t small"><thead><tr><th>요소</th><th class="num">x</th><th class="num">y</th><th class="num">w</th><th class="num">h</th><th class="num">cx</th><th class="num">cy</th></tr></thead><tbody id="spec-b"></tbody></table>
+      <p class="cap">인벤토리 셀 n번(0~11): x = 1484 + (n mod 3)×136, y = 322 + ⌊n/3⌋×136. 초상화 i번(0~2): y = 236 + 150i. 자식을 부모(파티 패널·우측 패널) 안에 배치할 때는 부모 좌상단을 빼고 같은 식으로 계산.</p>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-15 · 상세 계획</span><span>06</span></div>
+</section>
+
+<!-- 07 IMPL -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / EXPLORATION HUD DETAIL PLAN</div>
+  <div class="pageno">07</div>
+  <h2>06 바인딩 이동표 · 구현 단계 · 검증</h2>
+  <div class="sub">삭제 없이 부모와 위치만 바꿉니다. 새로 만드는 것은 파티 패널 · 기동력 배지 · 인벤토리 셀 3열 · 포트 탈출 재배치 로직 · `PORT_USED` 색 다섯 개입니다.</div>
+  <div class="row">
+    <div class="col box" style="flex:1.25">
+      <h3>ManualExplorationUILogic 바인딩</h3>
+      <table class="t small">
+        <tr><th style="width:250px">프로퍼티</th><th style="width:130px">현행</th><th>확정</th></tr>
+        <tr><td>`AbandonButton`, `RuleCodexButton`</td><td>우측 패널 상단</td><td>좌상단 (44,44) · (268,44)</td></tr>
+        <tr><td>`Action1Button` + `Action1CooldownText`</td><td>우측 패널 하단</td><td>지도 하단 중앙 (424,704,300,76) 골드 · 쿨다운은 버튼 우상단 배지</td></tr>
+        <tr><td>`Action2Button` + `Action2CooldownText`</td><td>우측 패널 하단</td><td>(740,704,300,76) 나무</td></tr>
+        <tr><td>`EscapeButton`</td><td>우측 패널</td><td>지도 오버레이, 현재 노드 상대 위치. `ApplyContextActions`에 `portEscapeStyle` `PORT_USED` 분기 추가</td></tr>
+        <tr><td>`HeaderSupplyText`</td><td>우측 패널 텍스트</td><td>식량 게이지 (412,792,640,56) 안 텍스트. 게이지 채움은 신설 스프라이트(FillAmount)</td></tr>
+        <tr><td>`HeaderMobilityText`</td><td>우측 패널 텍스트</td><td>기동력 배지 (254,176,150,52)</td></tr>
+        <tr><td>`TitleText`, `RivalSummaryText`, `HeaderClosureText`, `HeaderPortText`</td><td>우측 패널 상단</td><td>노드 카드 (1464,24,432,220) 안</td></tr>
+        <tr><td>`HeaderStatusRoot`</td><td>우측 패널</td><td>노드 카드 틱 묶음의 부모로 재사용</td></tr>
+        <tr><td>`InventoryRoot`, `InventoryItemTemplate`, `InventoryDetailText`, `InventoryTitleText`</td><td>가방 팝업</td><td>우측 패널 (1464,260,432,796) 상시 표시. 템플릿 120×120 3열</td></tr>
+        <tr><td>`InventoryButton`, `InventoryCloseButton`</td><td>가방 열기/닫기</td><td>비활성(UUID 보존). 팝업 열기 흐름 제거</td></tr>
+        <tr><td>`ActivityRoot`, `ActivityLog`, `StatusText`</td><td>로그 패널</td><td>그대로. 제목 폭 360으로 제한(게이지 자리)</td></tr>
+        <tr><td>파티 초상화 3 + HP</td><td>좌상단 (별도 HUD)</td><td>파티 패널 (44,200,340,480) — 소유 UI 확인 후 이동</td></tr>
+      </table>
+    </div>
+    <div class="col">
+      <div class="steps" style="flex-direction:column;gap:8px">
+        <div class="step"><div class="n">STEP 1</div><div class="t">우측 패널 정리</div><p>포기·?·야영·가방 버튼과 범례 제거 → 노드 카드 220 + 인벤토리 796 재배치. `InventoryRoot` 상시 Enable, 3열 템플릿. 확인: 아이템 7개 렌더 로그 · 선택 → `InventoryDetailText` 갱신</p></div>
+        <div class="step"><div class="n">STEP 2</div><div class="t">지도 하단 행동 버튼 · 좌상단 버튼</div><p>`Action1/2` 이동 + Q/E 단축키. `Abandon`·`RuleCodex` 좌상단. 확인: 노드 기능 없는 노드에서 고스트 자리 유지</p></div>
+        <div class="step"><div class="n">STEP 3</div><div class="t">식량 게이지 · 기동력 배지 · 파티 패널</div><p>게이지 스프라이트 + `HeaderSupplyText`, 배지 + `HeaderMobilityText`, 초상화 이동. 임계 계산은 `ExplorationResourceDeltaPresenter` 옆. 확인: 식량 33에서 코랄 전환 로그</p></div>
+        <div class="step"><div class="n">STEP 4</div><div class="t">포트 탈출 오버레이</div><p>`RenderNodes` 뒤 현재 노드 좌표로 `EscapeButton` 재배치, 3상태 스타일, 비상 탈출은 포기 확인 팝업으로. 확인: 휴식 노드 진입/이탈 시 표시 토글 로그</p></div>
+      </div>
+      <div class="box" style="margin-top:8px">
+        <h3>검증 (Navigate 경로)</h3>
+        <ul>
+          <li>`_UIScreenStateLogic:Navigate("OPEN_MANUAL","")` → `DE-UI TRANSITION_DONE action=OPEN_MANUAL` 확인 후 소대 출발</li>
+          <li>모든 `execute_script` 뒤 `maker_logs(kind="normal")`. 스크린샷은 화면 통째 전환 확인용만</li>
+          <li>문서 동기화: `Docs/GDD_Appendices/16_UI_Implementation_Spec.md`(수동 탐험 HUD), `Docs/StateMachine_Matrix.md`(포트 탈출 3상태)</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-15 · 상세 계획 / 문서 영향 없음(코드·.ui 미변경)</span><span>07</span></div>
+</section>
+
+<script>
+function B(x, y, w, h, cls, text, extra) {
+  const d = document.createElement('div');
+  d.className = 'b ' + (cls || '');
+  d.style.left = x + 'px'; d.style.top = y + 'px';
+  if (w > 0) d.style.width = w + 'px';
+  if (h > 0) d.style.height = h + 'px';
+  if (w === 0 && h === 0) d.style.whiteSpace = 'nowrap';
+  if (extra) d.setAttribute('style', d.getAttribute('style') + ';' + extra);
+  if (text !== undefined && text !== null && text !== '') d.innerHTML = '<span>' + text + '</span>';
+  return d;
+}
+function mount(id, nodes) { const root = document.getElementById(id); if (!root) return; nodes.forEach(n => root.appendChild(n)); }
+function crop(id, x, y, w, h, s) { const el = document.getElementById(id); if (!el) return; el.style.transform = 'scale(' + s + ') translate(' + (-x) + 'px,' + (-y) + 'px)'; }
+function edge(L, x1, y1, x2, y2, cls) { const dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy), ang = Math.atan2(dy, dx) * 180 / Math.PI; const e = B(x1, y1 - 4, len, 8, 'edge ' + (cls || '')); e.style.transform = 'rotate(' + ang + 'deg)'; L.push(e); }
+const PARTY = [['펭귄', 100], ['로니', 62], ['테라', 24]];
+const CUR = { x: 700, y: 330 }; // current (rest) node top-left in 1920 space
+
+function mapArea(L, o) {
+  const x = 24, y = 24, w = 1416, h = 776;
+  L.push(B(x, y, w, h, 'map'));
+  const trees = [[0.04, 0.35, 120, 0.7], [0.14, 0.2, 160, 0.85], [0.28, 0.4, 110, 0.65], [0.42, 0.1, 200, 0.95], [0.58, 0.3, 140, 0.75], [0.7, 0.15, 180, 0.9], [0.84, 0.38, 120, 0.68], [0.93, 0.22, 150, 0.82]];
+  trees.forEach(t => { const tw = t[2], th = h * t[3]; L.push(B(x + w * t[0], y + h - th, tw, th, 'tree', '', 'opacity:' + (0.55 + 0.3 * t[3]))); });
+  L.push(B(x, y + h - 60, w, 60, '', '', 'background:linear-gradient(180deg,rgba(15,25,15,0),rgba(15,25,15,.6))'));
+  const N = { cur: [CUR.x, CUR.y], n30: [CUR.x + 200, CUR.y + 60], n2: [CUR.x - 230, CUR.y - 130], n3: [CUR.x - 200, CUR.y + 150], n5: [CUR.x + 420, CUR.y - 110], n6: [CUR.x + 460, CUR.y + 190] };
+  edge(L, N.n2[0] + 32, N.n2[1] + 32, N.cur[0] + 32, N.cur[1] + 32, 'gray');
+  edge(L, N.n3[0] + 32, N.n3[1] + 32, N.cur[0] + 32, N.cur[1] + 32, 'gray');
+  edge(L, N.cur[0] + 32, N.cur[1] + 32, N.n30[0] + 32, N.n30[1] + 32, '');
+  edge(L, N.n30[0] + 32, N.n30[1] + 32, N.n5[0] + 32, N.n5[1] + 32, 'gray');
+  edge(L, N.n30[0] + 32, N.n30[1] + 32, N.n6[0] + 32, N.n6[1] + 32, 'red');
+  L.push(B(N.n2[0], N.n2[1], 0, 0, 'node done', 'N2')); L.push(B(N.n3[0], N.n3[1], 0, 0, 'node done', 'N3'));
+  L.push(B(N.n30[0], N.n30[1], 0, 0, 'node', 'N30')); L.push(B(N.n5[0], N.n5[1], 0, 0, 'node blue', 'N5')); L.push(B(N.n6[0], N.n6[1], 0, 0, 'node', 'N6'));
+  L.push(B(N.cur[0] - 8, N.cur[1] - 8, 80, 80, '', '', 'border-radius:50%;border:6px solid #FFF3DC;box-shadow:0 0 0 8px rgba(255,243,220,.35)'));
+  L.push(B(N.cur[0], N.cur[1], 0, 0, 'node rest', '⛺'));
+  L.push(B(N.cur[0] - 3, N.cur[1] - 60, 0, 0, 'party'));
+  L.push(B(N.cur[0] - 30, N.cur[1] + 60, 130, 32, 'goldpill c f22', 'N4 휴식'));
+  escapeBtn(L, o.portState);
+}
+function escapeBtn(L, state) {
+  if (!state) return;
+  const bx = CUR.x + 32 - 122, by = CUR.y - 190;
+  const map = { closed: ['gray', '개방까지 360틱'], used: ['coral', '사용됨 · 밤고사리'], open: ['blue', '포트 탈출'] };
+  const m = map[state];
+  L.push(B(bx, by, 244, 64, m[0] + ' c f24 bold', m[1]));
+  if (state === 'open') L.push(B(bx - 8, by - 12, 0, 0, 'hotkey', 'R'));
+  L.push(B(bx + 122 - 10, by + 64, 0, 0, '', '', 'width:0;height:0;border:10px solid transparent;border-top-color:' + (state === 'open' ? '#245A8F' : state === 'used' ? '#A63C31' : '#4F5866')));
+}
+function partyPanel(L, o) {
+  o = o || {};
+  L.push(B(44, 200, 340, 480, 'glass'));
+  PARTY.forEach((p, i) => {
+    const y = 236 + i * 150, hp = p[1];
+    L.push(B(64, y, 120, 120, 'pt', '', o.down && i === 2 ? 'opacity:.45' : ''));
+    L.push(B(200, y + 18, 164, 30, 'txt on l f26', p[0], 'padding-left:0'));
+    const cls = hp <= 25 ? 'low' : hp <= 50 ? 'mid' : '';
+    L.push(B(200, y + 62, 164, 26, 'hp ' + cls, '<i style="width:' + hp + '%"></i>'));
+    L.push(B(200, y + 62, 164, 26, 'txt on c f22', o.down && i === 2 ? '전투 불능' : hp + '%', 'text-shadow:0 0 4px #000'));
+  });
+  const mob = o.mob == null ? 11 : o.mob;
+  L.push(B(254, 176, 150, 52, (mob === 0 ? 'gray' : 'dark') + ' c f28', '👟 ' + mob, 'border-radius:40px'));
+}
+function actions(L, o) {
+  o = o || {};
+  if (o.noNodeFn) L.push(B(424, 704, 300, 76, 'ghost c f26', '노드 기능 없음'));
+  else { L.push(B(424, 704, 300, 76, 'gold c f28', '노드 기능 사용')); L.push(B(416, 692, 0, 0, 'hotkey', 'Q')); }
+  L.push(B(740, 704, 300, 76, 'wbtn c f28', '야영하기', o.foodZero ? 'border-color:#C94A3A' : '')); L.push(B(732, 692, 0, 0, 'hotkey', 'E'));
+}
+function logPanel(L, o) {
+  o = o || {};
+  L.push(B(24, 820, 1416, 236, 'paperDark'));
+  L.push(B(44, 834, 360, 32, 'txt on l f24 bold', '탐험 기록 · 초록 이끼 숲', 'padding-left:0;color:#FFD65C'));
+  const lines = o.lines || ['N04 · 휴식 노드에 도착했습니다. 탈출 포트가 열려 있습니다.', '경쟁 소대 없음 · 주간 변이: 몬스터 광폭화 / 회복 저하', '식량 −3 (이동) · 기동력 −1'];
+  lines.forEach((t, i) => L.push(B(44, 872 + i * 40, 1376, 34, 'txt muteOn l f24', t, 'padding-left:0;white-space:nowrap;overflow:hidden' + (o.warnFirst && i === 0 ? ';color:#FF8A7A;font-weight:700' : ''))));
+}
+function foodGauge(L, cur, o) {
+  o = o || {};
+  const x = 412, y = 792, w = 640, h = 56, max = 103, low = cur / max < 0.35;
+  L.push(B(x, y, h, h, (low ? 'coral' : 'ico') + ' c f28', low ? '!' : '🍞', 'border-radius:50%'));
+  const gx = x + h + 12, gw = w - h - 12;
+  L.push(B(gx, y, gw, h, 'gauge ' + (low ? 'low blink' : ''), '<i style="width:' + Math.round(cur / max * 100) + '%"></i>'));
+  const label = cur === 0 ? '식량 0 · 다음 이동 시 탈락' : (low ? '식량 ' + cur + ' / ' + max + ' · 남은 노드 6 · 필요 42' : '식량 ' + cur + ' / ' + max);
+  L.push(B(gx, y, gw, h, 'txt on c f26 bold', label, 'text-shadow:0 0 6px #000'));
+}
+function topLeft(L) { L.push(B(44, 44, 208, 64, 'wbtn c f28', '탐험 포기')); L.push(B(268, 44, 64, 64, 'wbtn c f30', '?')); }
+function nodeCard(L) {
+  const x = 1464, y = 24, w = 432, h = 220;
+  L.push(B(x, y, w, h, 'cream'));
+  L.push(B(x + 20, y + 16, w - 40, 44, 'txt l f36', 'NO4번 노드 · 0턴', 'padding-left:0'));
+  L.push(B(x + 20, y + 66, w - 40, 30, 'txt mute l f22', '휴식 · 경쟁 소대 0 · 변이 광폭화 / 회복 저하', 'padding-left:0;white-space:nowrap;overflow:hidden'));
+  L.push(B(x + 20, y + 112, 150, 52, 'goldpill c f26', '⏱ 600틱'));
+  L.push(B(x + 182, y + 112, 230, 52, 'dark c f24', '포트 개방 360틱', 'border-radius:40px'));
+  L.push(B(x + 20, y + 176, w - 40, 28, 'txt mute l f22', '탭 → 변이 상세 · 규칙은 ?', 'padding-left:0;white-space:nowrap'));
+}
+function inventory(L, o) {
+  o = o || {};
+  const x = 1464, y = 260, w = 432, h = 796;
+  L.push(B(x, y, w, h, 'cream'));
+  const items = o.empty ? [] : [['회복 물약', 3], ['비상 식량', 2], ['횃불', 4], ['해독제', 1], ['밧줄', 2], ['함정 해체 도구', 1], ['지도 조각', 1]];
+  L.push(B(x + 20, y + 14, w - 40, 36, 'txt l f28', '보유 아이템 · ' + items.length + ' / 12', 'padding-left:0'));
+  for (let n = 0; n < 12; n++) {
+    const c = n % 3, r = Math.floor(n / 3), cx = x + 20 + c * 136, cy = y + 62 + r * 136;
+    const it = items[n];
+    if (!it) { L.push(B(cx, cy, 120, 120, 'cell empty')); continue; }
+    const sel = o.sel != null && o.sel === n, off = o.off && o.off.includes(n);
+    L.push(B(cx, cy, 120, 120, 'cell' + (sel ? ' sel' : '') + (off ? ' off' : '')));
+    L.push(B(cx + 12, cy + 12, 96, 96, 'ico', '', 'border-radius:14px;background:#C99A6A;border-color:#8A6238' + (off ? ';opacity:.6' : '')));
+    L.push(B(cx + 120 - 50, cy + 120 - 40, 0, 0, 'cnt', '×' + it[1]));
+  }
+  if (o.empty) { L.push(B(x + 20, y + 330, w - 40, 40, 'txt mute c f26', '가방이 비어 있습니다')); }
+  // detail
+  const dy = y + 624;
+  L.push(B(x + 20, dy, w - 40, 156, '', '', 'background:rgba(0,0,0,.06);border-radius:14px;border:2px solid #E0D1AC'));
+  if (o.sel != null && items[o.sel]) {
+    L.push(B(x + 36, dy + 12, 240, 36, 'txt l f28', items[o.sel][0] + ' ×' + items[o.sel][1], 'padding-left:0'));
+    L.push(B(x + 36, dy + 54, 240, 90, 'txt mute l f22', '대원 1명의 체력을 40 회복합니다. 전투 중에는 사용할 수 없습니다.', 'padding-left:0;align-items:flex-start;line-height:1.4'));
+    L.push(B(x + w - 20 - 132, dy + 96, 120, 48, 'wbtn sec c f24', '사용', 'border-radius:10px;border-width:3px'));
+  } else {
+    L.push(B(x + 36, dy + 12, w - 72, 132, 'txt mute c f24', o.empty ? '스카우트 보급소·노드 채집으로 아이템을 얻습니다' : '아이템을 선택하세요'));
+  }
+}
+function scene(L, o) {
+  o = o || {};
+  mapArea(L, { portState: o.portState || 'open' });
+  topLeft(L);
+  partyPanel(L, o);
+  actions(L, o);
+  logPanel(L, o);
+  foodGauge(L, o.food == null ? 71 : o.food, o);
+  nodeCard(L);
+  inventory(L, { sel: o.sel == null ? 0 : o.sel, off: o.off, empty: o.emptyInv });
+}
+function mark(L, x, y, w, h, n) { L.push(B(x, y, w, h, 'dash')); L.push(B(x + w - 6, y - 14, 0, 0, 'lbl', n)); }
+
+// full
+(function () { const L = []; scene(L, { portState: 'open' });
+  mark(L, 36, 36, 304, 80, '⑥'); mark(L, 246, 168, 166, 68, '④'); mark(L, 416, 696, 632, 92, '①'); mark(L, CUR.x + 32 - 130, CUR.y - 198, 260, 80, '②'); mark(L, 404, 784, 656, 72, '③'); mark(L, 1456, 252, 448, 812, '⑤');
+  const el = document.getElementById('mk-full'); mount('mk-full', L); })();
+// escape crops: region around node (CUR.x-210 .. +450, CUR.y-230 .. +250) -> 640x480 scaled .75
+['closed', 'used', 'open'].forEach(s => { const L = []; scene(L, { portState: s }); mount('mk-esc-' + s, L); crop('mk-esc-' + s, CUR.x - 290, CUR.y - 220, 640, 480, 0.75); });
+// party crop (24..444, 160..720) -> 420x560 scale 1
+(function () { const L = []; scene(L, { portState: 'open', down: true }); mount('mk-party', L); crop('mk-party', 24, 160, 420, 560, 1); })();
+// food crops: (24..1440, 760..1030) -> 1416x270 scale ~0.4944 → 700 wide
+(function () { const L = []; scene(L, { portState: 'open', food: 71 }); mount('mk-food-ok', L); crop('mk-food-ok', 24, 760, 1040, 300, 0.673); })();
+(function () { const L = []; scene(L, { portState: 'closed', food: 33, warnFirst: true, lines: ['⚠ 식량 부족 — 남은 노드 6개에 필요한 42보다 적습니다. 야영 또는 비상 식량을 쓰세요.', 'N04 · 휴식 노드에 도착했습니다.', '식량 −3 (이동) · 기동력 −1'] }); mount('mk-food-low', L); crop('mk-food-low', 24, 760, 1040, 300, 0.673); })();
+// right crops (1464..1896, 24..1056) -> 432x1032 scale .6944 → 300x717
+(function () { const L = []; scene(L, { portState: 'open', sel: 0, off: [3] }); mount('mk-right', L); crop('mk-right', 1464, 24, 432, 1032, 0.6944); })();
+(function () { const L = []; scene(L, { portState: 'open', emptyInv: true, sel: null }); mount('mk-right-empty', L); crop('mk-right-empty', 1464, 24, 432, 1032, 0.6944); })();
+
+// spec
+const SPEC_A = [
+  ['지도', 24, 24, 1416, 776], ['탐험 포기', 44, 44, 208, 64], ['? 도움말', 268, 44, 64, 64],
+  ['파티 패널', 44, 200, 340, 480], ['초상화 0', 64, 236, 120, 120], ['이름 0', 200, 254, 164, 30], ['HP 바 0', 200, 298, 164, 26], ['초상화 2', 64, 536, 120, 120],
+  ['기동력 배지', 254, 176, 150, 52],
+  ['노드 기능 사용 (Q)', 424, 704, 300, 76], ['야영하기 (E)', 740, 704, 300, 76],
+  ['포트 탈출 (노드 상대)', CUR.x + 32 - 122, CUR.y - 190, 244, 64],
+];
+const SPEC_B = [
+  ['로그 패널', 24, 820, 1416, 236], ['로그 제목', 44, 834, 360, 32], ['로그 1줄', 44, 872, 1376, 34],
+  ['식량 게이지 (전체)', 412, 792, 640, 56], ['식량 아이콘', 412, 792, 56, 56], ['식량 바', 480, 792, 572, 56],
+  ['우측 패널', 1464, 24, 432, 1032], ['노드 카드', 1464, 24, 432, 220], ['노드 제목', 1484, 40, 392, 44], ['틱 배지', 1484, 136, 150, 52], ['포트 배지', 1646, 136, 230, 52],
+  ['인벤토리 카드', 1464, 260, 432, 796], ['인벤 제목', 1484, 274, 392, 36], ['셀 0', 1484, 322, 120, 120], ['셀 11', 1756, 730, 120, 120], ['선택 상세', 1484, 884, 392, 156], ['사용 버튼', 1744, 980, 120, 48],
+];
+function fillSpec(id, rows) {
+  const tb = document.getElementById(id); if (!tb) return;
+  rows.forEach(r => { const [n, x, y, w, h] = r; const cx = x + w / 2 - 960, cy = 540 - (y + h / 2); const tr = document.createElement('tr'); tr.innerHTML = `<td>${n}</td><td class="num">${x}</td><td class="num">${y}</td><td class="num">${w}</td><td class="num">${h}</td><td class="num">${cx}</td><td class="num">${cy}</td>`; tb.appendChild(tr); });
+}
+fillSpec('spec-a', SPEC_A); fillSpec('spec-b', SPEC_B);
+
+(function () { const m = /[?&]only=(\d+)/.exec(location.search); if (!m) return; const n = parseInt(m[1], 10); document.querySelectorAll('.slide').forEach((s, i) => { if (i + 1 !== n) s.style.display = 'none'; }); })();
+</script>
+</body>
+</html>

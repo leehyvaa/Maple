@@ -319,6 +319,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenForDispatch(string characterId)
 		-- Reuses the full equipment editor while remembering the active dispatch session.
+		_MaintenanceDetailLayoutLogic.Mode = "GALLERY"
+		self._T.maintenanceLoading = true
+		_MaintenanceDetailLayoutLogic:PrepareShell(false)
+		self:SelectTab("CHARACTER")
 		self:Open()
 		self.ReturnRoute = "DISPATCH"
 		self.SelectedCharacterId = characterId
@@ -329,7 +333,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenForLeague(string characterId)
 		-- Reuses the equipment editor while preserving the active league-entry selection behind it.
-		self:Open()
+		_MaintenanceDetailLayoutLogic:OpenDetail(_HttpService:JSONEncode({characterId=characterId,tab="OVERVIEW"}))
 		self.ReturnRoute = "LEAGUE"
 		self.SelectedCharacterId = characterId
 		self:SelectTab("CHARACTER")
@@ -345,18 +349,23 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Back()
-		if _WarehouseItemDialogLogic:Back() then return end
-		if _WarehousePresentationLogic.PickerOpen then _WarehousePresentationLogic:ClosePicker(); return end
-		-- One top-left back control also leaves the nested custom growth editor first.
-		if self.CurrentTab == "GROWTH" and self.PolicyEditorMode ~= "PRESET" then
-			self:CloseCustomPolicyEditor()
-			return
-		end
-		self:Close()
+		-- Button and Escape share the common L visit history and local-popup policy.
+		_UIScreenDismissLogic:Back()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectTab(string tab)
+		-- Preserve the previous management or warehouse visit before changing its contents.
+		_UIScreenHistoryLogic:CaptureCurrent()
+		if _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (tab == "CHARACTER" or tab == "INSTRUCTOR") then
+			if self.CurrentTab~=tab then _MaintenanceDetailLayoutLogic:ArmGalleryReveal(tab=="INSTRUCTOR") end
+			self.CurrentTab=tab
+			self.CharacterTab.Enable=false
+			self.InstructorTab.Enable=false
+			self.CharacterRail.Enable=false
+			self:Render()
+			return
+		end
 		if tab ~= self.CurrentTab then
 			_ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()
 			_ExpeditionMaintenanceGridPresenterLogic:SupportResetEquipmentMotion()
@@ -384,13 +393,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self:SetTabVisual(self.GrowthTabButton, tab == "GROWTH")
 		self:SetTabVisual(self.GrowthItemsTabButton, tab == "GROWTH_ITEMS")
 		self:SetTabVisual(self.SpecialTabButton, tab == "SPECIAL")
-		self.CharacterTab.Enable = tab == "CHARACTER"
-		self.InstructorTab.Enable = tab == "INSTRUCTOR"
+		local gallery = _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (tab == "CHARACTER" or tab == "INSTRUCTOR")
+		self.CharacterTab.Enable = tab == "CHARACTER" and not gallery
+		self.InstructorTab.Enable = false
 		self.EquipmentTab.Enable = tab == "EQUIPMENT"
 		self.GrowthTab.Enable = tab == "GROWTH"
 		self.GrowthItemsTab.Enable = tab == "GROWTH_ITEMS"
 		self.SpecialTab.Enable = tab == "SPECIAL"
-		self.CharacterRail.Enable = tab ~= "SPECIAL"
+		self.CharacterRail.Enable = false
 		_WarehousePresentationLogic:Apply()
 		self:Render()
 		log("DE-U2 TAB_SELECTED tab=" .. tostring(tab))
@@ -411,6 +421,11 @@ script ExpeditionMaintenanceUILogic extends Logic
 			return
 		end
 		self.ActiveSkillTooltipIndex = index
+		if _UIScreenStateLogic.CurrentScreen=="MEMBER_DETAIL" then
+			_MaintenanceDetailLayoutLogic:Control("CharacterTab/AvatarPanel/SelectedSkill").TextGUIRendererComponent.Text=(entry.name or "").."\n"..(entry.detail or "")
+			self.SkillTooltip.Enable=false
+			return
+		end
 		_ExpeditionMaintenancePresenterLogic:ShowSkillTooltip(entry, self.SkillTooltip)
 	end
 
@@ -834,12 +849,17 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void Render()
 		-- Defer dynamic rendering while the opening shell is still loading.
 		if self._T.maintenanceLoading == true then return end
+		if _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (self.CurrentTab == "CHARACTER" or self.CurrentTab == "INSTRUCTOR") then
+			_MaintenanceDetailLayoutLogic:Render()
+			return
+		end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
 		if self.CurrentTab == "CHARACTER" then
 			self:RefreshCharacterActions()
 			_WarehouseItemDialogLogic:RefreshSlots()
 		end
 		_WarehousePresentationLogic:Apply()
+		_MaintenanceDetailLayoutLogic:Render()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -861,6 +881,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenCharacterRecord()
 		-- Opens the selected member's record screen from the character avatar panel.
+		if _MaintenanceDetailLayoutLogic.Mode == "DETAIL" then
+			_UIScreenStateLogic:Navigate("OPEN_APPEARANCE", self.SelectedCharacterId)
+			return
+		end
 		_UIScreenStateLogic:Navigate("OPEN_CHARACTER_META", self.SelectedCharacterId or "")
 		log("DE-MAINT OPEN_CHARACTER_RECORD characterId=" .. tostring(self.SelectedCharacterId))
 	end
@@ -936,6 +960,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void RenderGrowth()
 		-- Delegates RenderGrowth while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportRenderGrowth("default")
+		if _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then _MaintenanceDetailLayoutLogic:RenderDetail() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -961,6 +986,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HandleCustomPolicyButton()
 		-- Handles the custom policy button event for the owning runtime object.
+		if _UIScreenStateLogic.CurrentScreen=="MEMBER_DETAIL" and self.PolicyEditorMode~="PRESET" then return end
 		if self.PolicyEditorMode == "PRESET" then
 			self:OpenCustomPolicyEditor()
 		else
@@ -970,6 +996,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenCustomPolicyEditor()
+		-- Custom growth editing is a nested L visit in the common history.
+		_UIScreenHistoryLogic:CaptureCurrent()
 		-- Delegates OpenCustomPolicyEditor while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportOpenCustomPolicyEditor("default")
 	end
@@ -1231,6 +1259,20 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if #ids == 0 then
 			self.SelectedItemId = ""
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean TrackPromotionClaim(string characterId, string requestId)
+		-- The screen coordinates its child comparison before the controller sends the claim.
+		local context = {
+			bridge = self.Bridge,
+			currentVisit = function() return self._T.maintenanceOpenedAt or 0 end,
+			refresh = function()
+				self._T.maintenanceLoadId = "ui-load-" .. _UtilLogic:NewGuid()
+				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, false)
+			end
+		}
+		return _PromotionPersonalityUILogic:TrackClaim(characterId, requestId, context)
 	end
 
 end

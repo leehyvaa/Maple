@@ -20,6 +20,12 @@ script PlayerGameplayFactOutboxComponent extends Component
 		local resolved = _PersistencePayloadCacheLogic:Resolve("GameplayFactOutbox", payloadJson, self.CachedJson, self.CachedData)
 		self.CachedJson = payloadJson
 		self.CachedData = resolved
+		return self:NormalizeData(resolved)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeData(table resolved)
+		-- Applies the same legacy collection shape to read caches and detached command drafts.
 		if resolved ~= nil then
 			resolved.pending = resolved.pending or {}
 			if #resolved.pending > 0 then
@@ -83,7 +89,7 @@ script PlayerGameplayFactOutboxComponent extends Component
 	method table CreateWorkingCopy()
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
-		return _HttpService:JSONDecode(self.PayloadJson)
+		return self:NormalizeData(_HttpService:JSONDecode(self.PayloadJson))
 	end
 
 end

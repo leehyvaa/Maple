@@ -290,7 +290,9 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 			view.ScoutRevealAvatarEntity.Enable = false
 		end
 		log("DE-SCOUT UI_READY slots=3")
-		view.Handlers.close = _UIScreenStateLogic:BindClick(view.Handlers, view.CloseButton.Entity, view.Close)
+		view.Handlers.close = _UIScreenStateLogic:BindClick(view.Handlers, view.CloseButton.Entity, function()
+			if view.OpenMode == "SCOUT" then view:Close() else _UIScreenDismissLogic:Back() end
+		end)
 		view.Handlers.scoutUpgrade = _UIScreenStateLogic:BindClick(view.Handlers, view.ScoutUpgradeButton.Entity,
 			function()
 				-- Invokes Upgrade with the value captured for this button.

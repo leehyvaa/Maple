@@ -449,16 +449,13 @@ script PendingJobComponent extends Component
 		if job.jobId ~= jobId then
 			return { ok = false, code = "AUTO_JOB_CHANGED", mutated = false, job = job }
 		end
-		if job.liveAuto == true then
-			return { ok = false, code = "AUTO_TAKEOVER_REQUIRED", mutated = false, job = job }
-		end
 		if job.state == "SETTLEMENT" then
 			return { ok = false, code = "AUTO_JOB_SETTLED", mutated = false, job = job }
 		end
 		if job.state == "SIMULATING" then
 			return { ok = false, code = "AUTO_JOB_BUSY", mutated = false, job = job }
 		end
-		local entryEnergyOperationId = job.entryEnergyOperationId or ""
+		local entryEnergyOperationId = job.liveAuto == true and "" or (job.entryEnergyOperationId or "")
 		data.jobs[jobKey] = nil
 		self:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1

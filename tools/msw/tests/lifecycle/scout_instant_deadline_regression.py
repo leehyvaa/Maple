@@ -28,7 +28,7 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
             "CharacterDataComponent": crud | {"ValidateRosterCapacity"},
             "PlayerInventoryComponent": crud,
             "SquadDataComponent": crud,
-            "PlayerGameplayFactOutboxComponent": crud | {"Store", "BuildDefaultPayload"},
+            "PlayerGameplayFactOutboxComponent": crud | {"Store", "BuildDefaultPayload", "NormalizeData"},
             "GameplayFactOutboxLogic": {"Stage", "StageLifecycle", "Drain"},
             "UtcSchedulePolicyLogic": {"NowUtcMs"},
             "FacilityLogic": {"CreateState", "NormalizeState", "ClaimJob"},
