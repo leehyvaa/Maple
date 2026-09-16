@@ -1,0 +1,276 @@
+@Logic
+script SkillShowcaseUILogic extends Logic
+
+	property boolean IsOpen = false
+	property integer Tier = 1
+	property integer FamilyIndex = 1
+	property integer Page = 1
+	property integer Selected = 0
+	property integer ClipIndex = 0
+	property integer CycleMode = 0
+	property number Elapsed = 0
+	property number MotionAge = 0
+	property string Query = ""
+	property table Entries = nil
+	property table Filtered = nil
+	property table Clips = nil
+	property table Actor = nil
+	property table Target = nil
+	property table Handlers = nil
+	property table Families = {"전체", "전사", "마법사", "궁수", "도적", "해적"}
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string suffix)
+		return _EntityService:GetEntityByPath("/ui/SkillShowcaseUI/ScreenRoot" .. suffix)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Label(string suffix, string value)
+		local entity = self:Find(suffix)
+		if isvalid(entity) then entity.TextGUIRendererComponent.Text = value end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Handlers = {}
+		self:Find("").Enable = false
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		local actions = {
+			Close = function() _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end,
+			Family = function() self.FamilyIndex = self.FamilyIndex % #self.Families + 1 self:Filter() end,
+			PreviousPage = function() self.Page = math.max(1, self.Page - 1) self:RenderList() end,
+			NextPage = function() self.Page = math.min(math.max(1, math.ceil(#self.Filtered / 10)), self.Page + 1) self:RenderList() end,
+			Previous = function() self:Select(self.Selected - 1) end,
+			Next = function() self:Select(self.Selected + 1) end,
+			Play = function() self:Play() end,
+			Stop = function() self.CycleMode = 0 self:StopPlayback() self:RenderControls() end,
+			Repeat = function() self.CycleMode = self.CycleMode == 1 and 0 or 1 self.Elapsed = 0 self:RenderControls() end,
+			Cycle = function() self.CycleMode = self.CycleMode == 2 and 0 or 2 self.Elapsed = 0 self:RenderControls() end,
+			Clip = function() self.ClipIndex = (self.ClipIndex + 1) % (#(self.Clips or {}) + 1) self:RenderControls() self:Play() end
+		}
+		for name, callback in pairs(actions) do
+			_UIScreenStateLogic:BindClick(self.Handlers, self:Find("/" .. name), callback)
+		end
+		for index = 0, 4 do
+			local tier = index
+			_UIScreenStateLogic:BindClick(self.Handlers, self:Find("/Tier" .. tostring(index)), function()
+				self.Tier = tier self:Filter()
+			end)
+		end
+		for index = 1, 10 do
+			local row = index
+			_UIScreenStateLogic:BindClick(self.Handlers, self:Find("/Row" .. tostring(index)), function()
+				local item = (self.Page - 1) * 10 + row
+				if item <= #self.Filtered then self:Select(item) end
+			end)
+		end
+		self.Handlers.search = self:Find("/Search"):ConnectEvent(TextInputValueChangeEvent, function(event)
+			self.Query = event.text or "" if self.IsOpen then self:Filter() end
+		end)
+		log("DE-SHOWCASE READY makerOnly=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		self:ResetSession()
+		self.IsOpen = true
+		self._T.root = self:Find("")
+		self._T.root.Enable = true
+		self.Entries = _SkillSourceCatalogLogic:GetAll()
+		local actor = self:Find("/Stage/Caster")
+		self.Actor = {entity = actor, avatar = true, dead = false,
+			chargeEffect = actor:GetChildByName("Charge"), skillEffect = actor:GetChildByName("Hit"),
+			skillEffectHomePosition = Vector2(0, 36)}
+		self.Target = {entity = self:Find("/Stage/Target"), avatar = true, dead = false}
+		self:Filter()
+		log("DE-SHOWCASE OPEN sources=" .. tostring(#self.Entries) .. " isolated=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Filter()
+		self:StopPlayback()
+		self.Filtered = {}
+		local seen = {}
+		local family = self.Families[self.FamilyIndex]
+		local query = string.lower(self.Query)
+		for _, entry in ipairs(self.Entries or {}) do
+			local tier = tonumber(string.match(entry.jobLine, "^(%d)")) or 0
+			if tier >= 1 and tier <= 4 and (self.Tier == 0 or tier == self.Tier)
+				and (self.FamilyIndex == 1 or entry.family == family)
+				and (query == "" or string.find(string.lower(entry.displayName .. " " .. entry.sourceSkillId), query, 1, true) ~= nil) then
+				local key = tostring(tier) .. ":" .. (entry.sourceSkillId ~= "" and entry.sourceSkillId or entry.sourceSkillKey)
+				if not seen[key] then table.insert(self.Filtered, entry) seen[key] = true end
+			end
+		end
+		self.Page, self.Selected, self.ClipIndex = 1, 0, 0
+		self.Clips = {}
+		self:Label("/Family", "원본 계열: " .. family .. " >")
+		for tier = 0, 4 do
+			self:Label("/Tier" .. tostring(tier), (self.Tier == tier and "● " or "") .. (tier == 0 and "전체" or tostring(tier) .. "차"))
+		end
+		if #self.Filtered > 0 then
+			local first = 1
+			for index, entry in ipairs(self.Filtered) do
+				if entry.skillKind == "ACTIVE" and entry.animationCount > 0 then first = index break end
+			end
+			self:Select(first)
+		else
+			self:Label("/SkillName", "검색 결과 없음")
+			self:Label("/Details", "다른 차수·계열 또는 검색어를 선택해 주세요.")
+			self:Label("/Status", "")
+			self:RenderList() self:RenderControls()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderList()
+		local count = #(self.Filtered or {})
+		for row = 1, 10 do
+			local index = (self.Page - 1) * 10 + row
+			local entry = self.Filtered[index]
+			local entity = self:Find("/Row" .. tostring(row))
+			entity.Enable = entry ~= nil
+			if entry ~= nil then
+				entity.TextGUIRendererComponent.Text = (index == self.Selected and "▶ " or "") .. entry.displayName
+					.. "  · " .. string.sub(entry.jobLine, 1, 4) .. " / " .. entry.family
+				entity.SpriteGUIRendererComponent.Color = index == self.Selected and Color(0.2, 0.42, 0.48, 1) or Color(0.12, 0.19, 0.28, 1)
+			end
+		end
+		self:Label("/PageLabel", tostring(self.Page) .. " / " .. tostring(math.max(1, math.ceil(count / 10))) .. "   ·   " .. tostring(count) .. "개")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Select(integer index)
+		if not self.IsOpen or #(self.Filtered or {}) == 0 then return end
+		self:StopPlayback()
+		self.Selected = (index - 1) % #self.Filtered + 1
+		self.Page = math.floor((self.Selected - 1) / 10) + 1
+		self.ClipIndex = 0
+		self.Elapsed = 0
+		local entry = self.Filtered[self.Selected]
+		self.Clips = _SkillSourceCatalogLogic:GetAnimations(entry.sourceSkillKey)
+		self:Label("/SkillName", entry.displayName)
+		local connected = _SkillSourceCatalogLogic:GetFirstJobUnique("unique_first_job_" .. entry.sourceSkillId) ~= nil
+		local resource = #self.Clips == 0 and "연출 리소스 없음" or "연출 " .. tostring(#self.Clips) .. "개"
+		self:Label("/Status", (connected and "전투 연결됨" or "연출 확인 전용 · 전투 미연결") .. "  |  " .. resource)
+		self:Label("/Details", "원본 분류: " .. entry.jobLine .. " / " .. entry.jobBranch
+			.. "\n" .. (entry.skillKind == "PASSIVE" and "패시브 · 발동 모션을 만들지 않습니다." or "액티브 · 공통 시전 모션과 보유 이펙트를 재생합니다.")
+			.. "\n리소스 매칭: " .. entry.matchStatus .. " · 원본 ID " .. entry.sourceSkillId)
+		self:RenderList() self:RenderControls() self:Play()
+		log("DE-SHOWCASE SELECT key=" .. entry.sourceSkillKey .. " tier=" .. entry.jobLine .. " clips=" .. tostring(#self.Clips))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderControls()
+		self:Label("/Repeat", self.CycleMode == 1 and "반복 재생 ●" or "반복 재생")
+		self:Label("/Cycle", self.CycleMode == 2 and "자동 순회 ●" or "자동 순회")
+		local clip = (self.Clips or {})[self.ClipIndex]
+		self:Label("/Clip", clip ~= nil and "개별 클립: " .. clip.relativePath .. " >" or "조합 재생 / 클립 선택 >")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Play()
+		if not self.IsOpen or self.Selected == 0 then return end
+		self:StopPlayback()
+		self.Elapsed = 0
+		local entry = self.Filtered[self.Selected]
+		local visual = _SkillSourceCatalogLogic:GetSourcePresentation(entry.sourceSkillKey)
+		local clip = self.Clips[self.ClipIndex]
+		if clip ~= nil then
+			visual.casterRuid, visual.hitRuid, visual.projectileRuid = clip.animationRuid, "", ""
+			if string.find(clip.relativePath, "hit/", 1, true) ~= nil then visual.casterRuid, visual.hitRuid = "", clip.animationRuid end
+			if clip.relativePath == "ball" then visual.casterRuid, visual.projectileRuid = "", clip.animationRuid end
+		elseif entry.skillKind == "PASSIVE" then
+			self:Label("/Playback", "패시브: 능력치 효과는 실제 전투에서 확인 · 개별 클립이 있으면 선택 가능")
+			return
+		end
+		if visual.casterRuid == "" and visual.hitRuid == "" and visual.projectileRuid == "" then
+			self:Label("/Playback", #self.Clips == 0 and "보유 연출 없음 · 다른 스킬을 선택해 주세요." or "기본 시전/타격 클립 없음 · 개별 클립 버튼으로 확인하세요.")
+			return
+		end
+		self.Actor.motionVisual = visual
+		self.Actor.skillEffectConnections = {}
+		for _, effect in ipairs({self.Actor.chargeEffect, self.Actor.skillEffect}) do
+			local entity = effect
+			local subscription = entity:ConnectEvent(SpriteGUIAnimPlayerEndEvent, function(event)
+				entity.Enable = false
+				log("DE-SHOWCASE EFFECT_END role=" .. entity.Name)
+			end)
+			table.insert(self.Actor.skillEffectConnections, {entity = entity, subscription = subscription})
+		end
+		self._T.pending = true
+		self.MotionAge = 0
+		self:Label("/Playback", "모션 준비 중…")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartReadyMotion()
+		local body = self.Actor.entity.AvatarGUIRendererComponent:GetBodyEntity()
+		if not isvalid(body) then return end
+		self._T.pending = false
+		self.Actor.motionBody = body
+		self.Actor.motionConnection = body:ConnectEvent(ActionStateChangedEvent, function(event)
+			if not self.IsOpen then return end
+			if event.PlayType == SpriteAnimClipPlayType.Onetime and not self._T.started then
+				self._T.started = true
+				_PlacementCombatPresenterLogic:PlaySkillEffectClips(self.Actor, self.Target, self.Actor.motionVisual)
+				self:Label("/Playback", "재생 중 · 피해·버프 수치와 저장 데이터는 변경하지 않습니다.")
+				log("DE-SHOWCASE PLAY native=true key=" .. self.Filtered[self.Selected].sourceSkillKey .. " clip=" .. tostring(self.ClipIndex))
+			end
+		end)
+		local visual = self.Actor.motionVisual
+		if not _AvatarMotionPresenterLogic:PlayCustomAction(self.Actor.entity, visual.coreAction, visual.coreAction, SpriteAnimClipPlayType.Onetime, 1) then
+			self:StopPlayback() self:Label("/Playback", "캐릭터 모션을 준비하지 못했습니다. 다시 재생해 주세요.")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopPlayback()
+		self._T.pending, self._T.started = false, false
+		self.MotionAge = 0
+		if self.Actor ~= nil then
+			_PlacementCombatPresenterLogic:ResetSkillEffect(self.Actor)
+			_PlacementCombatPresenterLogic:ReleaseMotion(self.Actor)
+			_AvatarMotionPresenterLogic:PlayBodyActionState(self.Actor.entity, MapleAvatarBodyActionState.Stand, true, 1)
+		end
+		self:Label("/Playback", "정지")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if not self.IsOpen then return end
+		if not isvalid(self._T.root) or not self._T.root.EnabledInHierarchy then self:ResetSession() return end
+		self.Elapsed += delta
+		_PlacementCombatPresenterLogic:UpdateSkillProjectile(self.Actor, delta)
+		if self._T.pending or self._T.started then
+			self.MotionAge += delta
+			if self._T.pending then self:StartReadyMotion() end
+			if self.MotionAge >= 4 then self:StopPlayback() end
+		end
+		if self.CycleMode > 0 and self.Elapsed >= 5 then
+			self.Elapsed = 0
+			if self.CycleMode == 2 then self:Select(self.Selected + 1) else self:Play() end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		self.IsOpen = false
+		self.CycleMode = 0
+		self:StopPlayback()
+		self.Actor, self.Target = nil, nil
+		local root = self:Find("")
+		if isvalid(root) then root.Enable = false end
+		log("DE-SHOWCASE CLOSED playbackReleased=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:ResetSession()
+		_UIScreenStateLogic:UnbindAll(self.Handlers)
+		if self.Handlers ~= nil and self.Handlers.search ~= nil then
+			self:Find("/Search"):DisconnectEvent(TextInputValueChangeEvent, self.Handlers.search)
+		end
+	end
+end

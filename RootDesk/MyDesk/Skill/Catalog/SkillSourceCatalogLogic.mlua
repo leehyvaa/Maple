@@ -5,6 +5,124 @@ script SkillSourceCatalogLogic extends Logic
 	property table Entries = nil
 	property table ByKey = nil
 	property table AnimationsByKey = nil
+	property table FirstJobUniqueSkills = nil
+	property table FirstJobUniqueIds = nil
+
+	method boolean EnsureFirstJobUniqueSkills()
+		-- Deduplicate shared first-job rows by source ID, preserving source order.
+		if self.FirstJobUniqueSkills ~= nil then return true end
+		if not self:EnsureLoaded() then return false end
+		local definitions, ids = {}, {}
+		local families = { ["전사"] = true, ["도적"] = true, ["궁수"] = true, ["마법사"] = true, ["해적"] = true }
+		for _, source in ipairs(self.Entries) do
+			if families[source.family] and string.sub(source.jobLine, 1, 4) == "1차" then
+				if source.sourceSkillId == "" then return false end
+				local id = "unique_first_job_" .. source.sourceSkillId
+				if definitions[id] == nil then
+					definitions[id] = { id = id, name = source.displayName, generation_grade = "COMMON",
+						sourceSkillKey = source.sourceSkillKey, sourceSkillId = source.sourceSkillId,
+						family = source.family, sourceKind = source.skillKind, iconImageRuid = source.iconImageRuid,
+						combatEffectStatus = "UNCONNECTED", effects = {} }
+					if self:GetCombatRule(id, 1) ~= nil then
+						definitions[id].combatEffectStatus = "CONNECTED"
+					end
+					table.insert(ids, id)
+				end
+			end
+		end
+		if #ids == 0 then return false end
+		self.FirstJobUniqueSkills, self.FirstJobUniqueIds = definitions, ids
+		log("DE-SKILL FIRST_JOB_UNIQUE_READY count=" .. tostring(#ids))
+		return true
+	end
+
+	method table GetFirstJobUnique(string skillId)
+		-- Resolve only source-backed first-job unique identities; never guess a combat effect.
+		if string.sub(skillId or "", 1, 17) ~= "unique_first_job_" then return nil end
+		if not self:EnsureFirstJobUniqueSkills() then return nil end
+		return _MasterDataValueLogic:CopyValue(self.FirstJobUniqueSkills[skillId])
+	end
+
+	method table GetCombatRule(string skillId, integer level)
+		-- Adapt source identities to the classless battle; this table also drives tooltip values.
+		local lv = math.max(1, math.min(5, math.floor(level or 1)))
+		local rules = {
+			["1000000"] = { kind = "REGEN", amount = lv * 3, interval = 10 },
+			["1000001"] = { kind = "MAX_HP", percent = lv * 4 },
+			["1000002"] = { kind = "REGEN", percent = 2, interval = 34 - lv * 3 },
+			["1001003"] = { kind = "ARMOR", percent = lv * 2, duration = 10 },
+			["1001004"] = { kind = "DAMAGE", percent = 160 + lv * 5, hits = 1 },
+			["1001005"] = { kind = "DAMAGE", percent = 69 + lv * 3, hits = 1, targets = 6 },
+			["2000000"] = { kind = "COOLDOWN", percent = lv * 3 },
+			["2000001"] = { kind = "MAGIC_ATTACK", percent = lv * 4 },
+			["2001002"] = { kind = "GUARD", percent = 8 + lv * 3, duration = 10 },
+			["2001003"] = { kind = "ARMOR", percent = lv * 2, duration = 10 },
+			["2001004"] = { kind = "DAMAGE", percent = 100 + lv * 10, hits = 1, damageType = "MAGICAL" },
+			["2001005"] = { kind = "DAMAGE", percent = 55 + lv * 5, hits = 2, damageType = "MAGICAL" },
+			["3000000"] = { kind = "ACCURACY", percent = lv },
+			["3000001"] = { kind = "CRITICAL", percent = 10 + lv * 2, criticalDamage = lv * 5 },
+			["3000002"] = { kind = "RANGE", cells = math.ceil(lv / 3) },
+			["3001003"] = { kind = "EVASION", percent = lv * 3, duration = 10 },
+			["3001004"] = { kind = "DAMAGE", percent = ({141, 146, 151, 156, 164})[lv], hits = 1 },
+			["3001005"] = { kind = "DAMAGE", percent = ({76, 78, 80, 82, 86})[lv], hits = 2 },
+			["4000000"] = { kind = "ACCURACY_EVASION", percent = lv },
+			["4000001"] = { kind = "RANGE", cells = math.ceil(lv / 3) },
+			["4001002"] = { kind = "DISORDER", percent = lv * 2, duration = 5 + lv * 2 },
+			["4001003"] = { kind = "ARMOR", percent = 15 + lv * 5, duration = 5 },
+			["4001334"] = { kind = "DAMAGE", percent = ({75, 78, 81, 84, 88})[lv], hits = 2 },
+			["4001344"] = { kind = "DAMAGE", percent = ({58, 62, 66, 70, 76})[lv], hits = 2 },
+			["5000000"] = { kind = "ACCURACY_EVASION", percent = lv },
+			["5001001"] = { kind = "DAMAGE", percent = 150 + lv * 6, hits = 1 },
+			["5001002"] = { kind = "DAMAGE", percent = 110 + lv * 4, hits = 1, targets = 3 },
+			["5001003"] = { kind = "DAMAGE", percent = 50 + lv, hits = 2 },
+			["5001005"] = { kind = "HASTE", percent = 10 + lv * 2, duration = 4 + math.floor((lv - 1) / 2) * 4 }
+		}
+		if string.sub(skillId or "", 1, 17) ~= "unique_first_job_" then return nil end
+		local rule = rules[string.sub(skillId, 18)]
+		if rule ~= nil then rule.damageType = rule.damageType or "PHYSICAL" end
+		return rule
+	end
+
+	method table GetFirstJobUniqueIds()
+		-- Return a detached, stable pool so retries select the same saved identity.
+		if not self:EnsureFirstJobUniqueSkills() then return {} end
+		return _MasterDataValueLogic:CopyValue(self.FirstJobUniqueIds)
+	end
+
+	method table GetFirstJobPresentation(string skillId)
+		local source = self:GetFirstJobUnique(skillId)
+		if source == nil then return nil end
+		return self:GetSourcePresentation(source.sourceSkillKey)
+	end
+
+	method table GetSourcePresentation(string sourceSkillKey)
+		-- Shared by combat and the read-only showcase; no combat definition is created here.
+		local source = self:Get(sourceSkillKey)
+		if source == nil then return nil end
+		local visual = { name = source.displayName, sourceKind = source.skillKind,
+			casterRuid = "", hitRuid = "", projectileRuid = "", casterOriginX = 0 }
+		for _, clip in ipairs(self:GetAnimations(source.sourceSkillKey)) do
+			if clip.relativePath == "effect" then visual.casterRuid = clip.animationRuid end
+			if clip.relativePath == "effect/0" and visual.casterRuid == "" then visual.casterRuid = clip.animationRuid end
+			if clip.relativePath == "hit/0" then visual.hitRuid = clip.animationRuid end
+			if source.sourceSkillId == "2001004" and clip.relativePath == "ball" then
+				visual.projectileRuid = clip.animationRuid
+			end
+		end
+		-- Lucky Seven's source frames use an off-image X pivot (~104-111px).
+		-- Rebase the source pivot before scaling and moving the flash in front of the caster.
+		if source.sourceSkillId == "4001344" then
+			visual.casterOriginX = 80
+			visual.casterScale = 1.6
+			visual.casterForwardRatio = 0.4
+		end
+		visual.coreAction = "heal"
+		if visual.hitRuid ~= "" then
+			visual.coreAction = (source.family == "궁수" or source.sourceSkillId == "5001003") and "shoot1"
+				or (source.family == "마법사" and "heal" or "swingO1")
+		end
+		return visual
+	end
 
 	method boolean EnsureLoaded()
 		-- Loads source facts and resource candidates atomically without changing combat definitions.

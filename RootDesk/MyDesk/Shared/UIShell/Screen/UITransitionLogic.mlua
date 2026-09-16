@@ -54,6 +54,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean CanHandle(string action)
+		if action == "OPEN_CHARACTER_SKILLS" then return self.Ready end
 		local route = self.Routes ~= nil and self.Routes[action] or nil
 		if route == nil then
 			log_error("DE-UI TRANSITION_ROUTE_MISSING action=" .. tostring(action))
@@ -281,6 +282,11 @@ script UITransitionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Request(string action, string payloadJson)
 		-- Exploration rewards open and resume immediately; final settlement retains its animation.
+		if action == "OPEN_CHARACTER_SKILLS" then
+			if self.State ~= "IDLE" then return end
+			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
+			return
+		end
 		local immediateReward = action == "OPEN_REWARD_SUMMARY" and payloadJson ~= "FINAL_SETTLEMENT"
 		local immediateReturn = action == "RESUME_MANUAL" and _UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
 		if immediateReward or immediateReturn then

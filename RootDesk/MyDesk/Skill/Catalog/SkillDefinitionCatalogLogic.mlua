@@ -158,6 +158,7 @@ script SkillDefinitionCatalogLogic extends Logic
 		if self.IsReady then
 			return true
 		end
+		if not _SkillSourceCatalogLogic:EnsureFirstJobUniqueSkills() then return false end
 		local dataSet = _DataService:GetTable("SkillCatalogData")
 		local aliasData = _DataService:GetTable("SkillAliasData")
 		if dataSet == nil or dataSet:GetRowCount() < 1
@@ -313,6 +314,7 @@ script SkillDefinitionCatalogLogic extends Logic
 		if self.UniqueSkills[skillId] ~= nil then
 			return skillId
 		end
+		if _SkillSourceCatalogLogic:GetFirstJobUnique(skillId) ~= nil then return skillId end
 		return self.UniqueAliasToSkillId[skillId] or ""
 	end
 
@@ -334,6 +336,8 @@ script SkillDefinitionCatalogLogic extends Logic
 	method table GetUniqueSkill(string skillId)
 		-- Returns a detached unique-skill DTO by canonical ID or compatibility alias.
 		local canonical = self:CanonicalUniqueSkillId(skillId)
+		local source = _SkillSourceCatalogLogic:GetFirstJobUnique(canonical)
+		if source ~= nil then return source end
 		return canonical ~= "" and _SkillCatalogCodecLogic:CopyValue(self.UniqueSkills[canonical]) or nil
 	end
 
@@ -380,7 +384,9 @@ script SkillDefinitionCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return {}
 		end
-		return _SkillCatalogCodecLogic:CopyValue(self.UniqueSkillOrder)
+		local ids = _SkillCatalogCodecLogic:CopyValue(self.UniqueSkillOrder)
+		for _, id in ipairs(_SkillSourceCatalogLogic:GetFirstJobUniqueIds()) do table.insert(ids, id) end
+		return ids
 	end
 
 	@ExecSpace("ServerOnly")
