@@ -99,20 +99,17 @@ script ExpeditionPresentationSupportLogic extends Logic
 			local newGold = result.snapshot ~= nil and result.snapshot.gold or (prevGold + (result.cargo and result.cargo.gold or 0))
 
 			local function ContinueClaimResult()
-				-- The final reward popup has closed; its modal owner must be replaced even with no growth offers.
-				local returnFromReward = _UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
+				-- Continue to formation even when there are no growth offers or reward items.
 				if result.snapshot ~= nil then
 					view.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
 					view:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
 				else
 					view:ApplyResourceHud(result.gold, nil, nil)
 				end
-				view.ResultText.Text = _ReportProjectorLogic:Project(result.reportFacts, result.cargo)
 				view.SettlementShown = true
 				view.LeagueSettlementFlowOwnsResult = false
-				view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.008")
-				if not returnFromReward then view:SetScreen("RESULT") end
-				log("DE-PH6 SETTLEMENT_PRESENTED facts=" .. tostring(#result.reportFacts) .. " next=GROWTH_QUEUE")
+				-- The report already preceded ClaimResult. Do not present a second completion page.
+				log("DE-PH6 SETTLEMENT_ACKNOWLEDGED next=GROWTH_QUEUE duplicateResult=false")
 
 				local hasLeagueSettlement = result.league ~= nil
 					and result.league.settlement ~= nil
@@ -138,9 +135,9 @@ script ExpeditionPresentationSupportLogic extends Logic
 				else
 					local nextRoute = "OPEN_DUNGEON_EXPEDITION"
 					if result.snapshot ~= nil then
-						_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, returnFromReward)
+						_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, true)
 					else
-						_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, returnFromReward)
+						_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, true)
 					end
 				end
 			end
@@ -611,6 +608,9 @@ script ExpeditionPresentationSupportLogic extends Logic
 		-- Applies manual settlement payload on the expedition presentation surface.
 		view.CurrentRunId = runId
 		view.CurrentRunVersion = version
+		view.SettlementShown = false
+		view.LeagueSettlementFlowOwnsResult = false
+		view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
 		view.ResultText.Text = self:SupportBuildManualReportText(report)
 		view:SetScreen("RESULT")
 		log("DE-PH7 MANUAL_SETTLEMENT_VISIBLE runId=" .. tostring(runId))

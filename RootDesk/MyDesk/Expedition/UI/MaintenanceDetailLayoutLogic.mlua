@@ -159,7 +159,6 @@ script MaintenanceDetailLayoutLogic extends Logic
 		end
 		local window = gallery.Parent
 		window.UITransformComponent.RectSize = Vector2(1920,1080)
-		window.UITransformComponent.UIScale = Vector3(1,1,1)
 		view.CharacterTab.Enable = false
 		view.InstructorTab.Enable = false
 		view.CloseButton.Entity.Enable = true
@@ -171,14 +170,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local header = self:Control("WarehouseHeader")
 		header.Enable = true
 		local title = self:Control("Title")
-		title.UITransformComponent.Pivot = Vector2(0,1)
-		title.UITransformComponent.anchoredPosition = Vector2(-800,0)
-		title.UITransformComponent.RectSize = Vector2(900,128)
 		title.TextGUIRendererComponent.Text = "정비하기"
-		title.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Left
-		view.CloseButton.Entity.UITransformComponent.UIScale = Vector3(1,1,1)
-		view.CloseButton.Entity.UITransformComponent.anchoredPosition = Vector2(84,-64)
-		view.CloseButton.Entity.UITransformComponent.Pivot = Vector2(0.5,0.5)
+		_UILargeScreenLayoutLogic:PrepareScreenTitle(window,"MANAGEMENT")
 		local home = self:Control("DismissHomeButton")
 		if isvalid(home) then home.Enable = false end
 		self:Control("TabBar").UITransformComponent.anchoredPosition = Vector2(0,340)
@@ -194,6 +187,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 			self:Control("Gallery/Empty").Enable=false
 			_MaintenanceInstructorLayoutLogic:Render()
 			self.Rendering=false
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			return
 		end
 		self:Control("Gallery/Cards").Enable=false
@@ -207,6 +201,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local key = self.Filter..tostring(self.SortIndex)..tostring(self.Ascending)
 		for _, characterEntry in ipairs(self.Members) do key=key..":"..characterEntry.characterId end
 		if self.GridKey ~= key then
+			self:ArmGalleryReveal(false)
 			grid.TotalCount = #self.Members
 			grid:Refresh(true,true)
 		else
@@ -232,6 +227,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("Gallery/Count/Label").TextGUIRendererComponent.Text = "대원 " .. tostring(#(view.CharacterIds or {})) .. " / " .. tostring(_CharacterDetailUILogic.Snapshot ~= nil and (_CharacterDetailUILogic.Snapshot.rosterCapacity or "-") or "-")
 		self:Control("Gallery/Sort").TextGUIRendererComponent.Text = ({"레벨","이름","승급","충성도"})[self.SortIndex]..(self.Ascending and " ↑" or " ↓")
 		self.Rendering = false
+		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 		log("DE-MAINT GALLERY_RENDER count=" .. tostring(#self.Members) .. " page=" .. tostring(self.Page))
 	end
 
@@ -258,9 +254,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderCard(integer index, Entity card)
+		self._T.cardRefreshes=(self._T.cardRefreshes or 0)+1
 		-- A recycled cell keeps one click binding and reads its current roster index.
 		local character=(self.Members or {})[index]
-		if character==nil then return end
+		if character==nil then self._T.cardRefreshes-=1; return end
 		local view=_ExpeditionMaintenanceUILogic
 		local key=tostring(card.Id)
 		local binding=self.CellBindings[key]
@@ -270,7 +267,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 			table.insert(self.Connections,{entity=card,connection=card:ConnectEvent(ButtonClickEvent,function() self:SelectCard(binding.index) end)})
 		end
 		binding.index=index
-				card.CanvasGroupComponent.GroupAlpha = character.retired and 0.55 or 1
+				if not _UIMotionLogic:IsPlaying(card) then card.CanvasGroupComponent.GroupAlpha = character.retired and 0.55 or 1 end
 				self:SetCardSelection(card,character.characterId == view.SelectedCharacterId)
 				card:GetChildByName("Band"):GetChildByName("Name").TextGUIRendererComponent.Text = view:CharacterDisplayName(character)
 				card:GetChildByName("Band"):GetChildByName("Promotion").TextGUIRendererComponent.Text = "승급 " .. tostring(character.promotion or 0)
@@ -286,15 +283,17 @@ script MaintenanceDetailLayoutLogic extends Logic
 				for _,item in pairs(view.Snapshot.lifecycle ~= nil and view.Snapshot.lifecycle.instructors or {}) do if type(item)=="table" and item.assignedCharacterId==character.characterId then assigned=true; break end end
 				card:GetChildByName("Instructor").Enable=assigned
 				_AvatarAppearanceUILogic:ApplyVisible(card:GetChildByName("Avatar"):GetChildByName("Portrait"),appearance)
+		self._T.cardRefreshes-=1
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PrepareShell(boolean detail)
+		if not detail then self:ArmGalleryReveal(false) end
 		-- Stage visibility and sibling order before the screen root can become visible.
 		local view = _ExpeditionMaintenanceUILogic
 		local window = self:Control("Gallery").Parent
 		window.UITransformComponent.RectSize = Vector2(1920,1080)
-		window.UITransformComponent.UIScale = Vector3(1,1,1)
+		if detail then window.UITransformComponent.UIScale=Vector3(1,1,1) end
 		for _,name in ipairs({"CharacterRail","InstructorTab","CharacterTab","GrowthTab","EquipmentTab","GrowthItemsTab","SpecialTab","WarehouseTabs","WarehouseCharacterButton","WarehousePickerDim","DismissHomeButton","StatusText"}) do self:Control(name).Enable=false end
 		local gallery=self:Control("Gallery")
 		gallery.Enable=true
@@ -310,14 +309,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 		view.EquipmentTabButton.Entity.Enable=false
 		view.GrowthItemsTabButton.Entity.Enable=false
 		local title=self:Control("Title")
-		title.UITransformComponent.Pivot=Vector2(0,1)
-		title.UITransformComponent.anchoredPosition=Vector2(-800,0)
-		title.UITransformComponent.RectSize=Vector2(900,128)
 		title.TextGUIRendererComponent.Text="정비하기"
-		title.TextGUIRendererComponent.HorizontalAlignment=TextHorizontalAlignmentOption.Left
-		view.CloseButton.Entity.UITransformComponent.UIScale=Vector3(1,1,1)
-		view.CloseButton.Entity.UITransformComponent.anchoredPosition=Vector2(84,-64)
-		view.CloseButton.Entity.UITransformComponent.Pivot=Vector2(0.5,0.5)
+		if not detail then _UILargeScreenLayoutLogic:PrepareScreenTitle(window,"MANAGEMENT") end
 		self:Control("TabBar").UITransformComponent.anchoredPosition=Vector2(0,340)
 		view.CharacterTabButton.Entity.UITransformComponent.anchoredPosition=Vector2(-162,0)
 		view.InstructorTabButton.Entity.UITransformComponent.anchoredPosition=Vector2(162,0)
@@ -405,7 +398,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		chrome.Enable = true
 		local window = chrome.Parent
 		window.UITransformComponent.RectSize = Vector2(1920,1080)
-		window.UITransformComponent.UIScale = Vector3(1,1,1)
+		window.UITransformComponent.UIScale=Vector3(1,1,1)
 		for _, name in ipairs({"CloseButton","DismissHomeButton","StatusText"}) do self:Control(name).Enable = false end
 		self:Control("Gallery").Enable=true
 		self:Control("Gallery").CanvasGroupComponent.Interactable=false
@@ -528,6 +521,56 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("MemberChrome/Record/Personality/Effects").TextGUIRendererComponent.Text = tooltip:GetChildByName("Effects").TextGUIRendererComponent.Text
 		self:Control("MemberChrome/Record/Personality/Rename").ButtonComponent.Enable = view.CareerScope ~= "RETIRED"
 		tooltip.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ArmGalleryReveal(boolean instructor)
+		-- The native grid owns coordinates; stagger only opacity on its recycled cards.
+		local gridEntity=instructor and _MaintenanceInstructorLayoutLogic:Control("RosterGrid") or self:Control("Gallery/RosterGrid")
+		if not isvalid(gridEntity) then return end
+		if gridEntity.CanvasGroupComponent==nil then gridEntity:AddComponent(CanvasGroupComponent) end
+		gridEntity.CanvasGroupComponent.GroupAlpha=0
+		local bindings=instructor and _MaintenanceInstructorLayoutLogic.CellBindings or self.CellBindings
+		for _,binding in pairs(bindings or {}) do if isvalid(binding.entity) then _UIMotionLogic:Cancel(binding.entity) end end
+		self._T.galleryReveal={grid=gridEntity,instructor=instructor,elapsed=0}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		local reveal=self._T.galleryReveal
+		if reveal==nil then return end
+		local view=_ExpeditionMaintenanceUILogic
+		local expectedTab=reveal.instructor and "INSTRUCTOR" or "CHARACTER"
+		if not isvalid(reveal.grid) then self._T.galleryReveal=nil; return end
+		if not view.ScreenRoot.EnabledInHierarchy or self.Mode~="GALLERY" or view.CurrentTab~=expectedTab then
+			reveal.grid.CanvasGroupComponent.GroupAlpha=1
+			self._T.galleryReveal=nil
+			return
+		end
+		if view._T.maintenanceLoading or self.Rendering or (self._T.cardRefreshes or 0)>0
+			or (_MaintenanceInstructorLayoutLogic._T.cardRefreshes or 0)>0 or not _UITransitionStatusLogic:IsIdle() then return end
+		reveal.elapsed+=delta
+		if reveal.elapsed<0.05 then return end
+		reveal.elapsed=0
+		local grid=reveal.grid.GridViewComponent
+		local bindings=reveal.instructor and _MaintenanceInstructorLayoutLogic.CellBindings or self.CellBindings
+		local ordered={}
+		for _,binding in pairs(bindings or {}) do
+			if isvalid(binding.entity) and binding.entity.EnabledInHierarchy and binding.index<=grid.TotalCount then ordered[binding.index]=binding.entity end
+		end
+		local rows=math.max(1,math.ceil((reveal.grid.UITransformComponent.RectSize.y-grid.Padding.top-grid.Padding.bottom+grid.Spacing.y)/(grid.CellSize.y+grid.Spacing.y)))
+		local needed=math.min(grid.TotalCount,rows*math.max(1,grid.FixedCount))
+		local indices={}
+		for index,_ in pairs(ordered) do table.insert(indices,index) end
+		if #indices<needed then return end
+		table.sort(indices)
+		local targets={}
+		for _,index in ipairs(indices) do table.insert(targets,ordered[index]) end
+		local count=_UIMotionLogic:Cascade(reveal.grid,{targets=targets,channels="ALPHA",columns=grid.FixedCount,
+			durationSeconds=0.32,staggerSeconds=0.035,rowStaggerSeconds=0.035,alphaDurationSeconds=0.2,maxStartDelaySeconds=0.35})
+		reveal.grid.CanvasGroupComponent.GroupAlpha=1
+		self._T.galleryReveal=nil
+		log("DE-MAINT GALLERY_CASCADE kind="..expectedTab.." slots="..tostring(count))
 	end
 
 	@ExecSpace("ClientOnly")

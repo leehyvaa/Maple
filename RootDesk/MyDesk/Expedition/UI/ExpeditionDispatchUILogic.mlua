@@ -709,14 +709,10 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Updates client presentation state for render member selection.
 		self:CancelMemberCascade()
 		self:RebuildRosterCharacters()
+		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 		self:RefreshMemberSelectionState(true)
-		if not self.MemberCascadePlayed and self.MemberRecycler ~= nil and #self.MemberEntries > 0 then
-			local count = _UIMotionLogic:Cascade(self.MemberRecycler.ViewPort, {
-				durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2, maxStartDelaySeconds = 0.25, easeKind = "OUT_QUAD",
-				fromScale = 1, toScale = 1, riseHeightRatio = 1 / 4 })
-			self.MemberCascadePlayed = count > 0
-			log("DE-DISPATCH MEMBER_CASCADE slots=" .. tostring(count))
-		end
+		-- Cards enter at their final geometry; screen opacity owns the entrance transition.
+		self.MemberCascadePlayed = true
 	end
 
 	@ExecSpace("ClientOnly")

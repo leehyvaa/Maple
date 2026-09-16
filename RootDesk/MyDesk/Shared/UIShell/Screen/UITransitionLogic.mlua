@@ -223,6 +223,7 @@ script UITransitionLogic extends Logic
 			self.LocalMotionRoot = _EntityService:GetEntityByPath(path)
 		end
 		if self.LocalMotionRoot == outgoing then
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			self:Finish()
 			return
 		end
@@ -237,6 +238,8 @@ script UITransitionLogic extends Logic
 		if fade.incoming ~= nil then
 			fade.incoming.root.CanvasGroupComponent.GroupAlpha = 0
 		end
+		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
+		log("DE-UI LAYOUT_BEFORE_FADE action=" .. action)
 		local preset = _UIMotionPresetCatalogLogic:Resolve("FADE_IN", nil)
 		fade.duration = preset ~= nil and preset.durationSeconds or 0.16
 		self.State = "CROSS_FADING"
@@ -291,6 +294,7 @@ script UITransitionLogic extends Logic
 			self:AbortInFlight(action)
 			_UIScreenStateLogic.ImmediatePresentation = true
 			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			_UIScreenStateLogic.ImmediatePresentation = false
 			-- Cross-fade retirement keeps hidden roots at alpha zero. Immediate routes must
 			-- consume that saved opacity too, although they do not run an incoming fade.
@@ -318,6 +322,7 @@ script UITransitionLogic extends Logic
 		if not self.Ready or route == nil or route.enabled ~= true then
 			self:AbortInFlight("UNROUTED")
 			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			_UIPresentationMotionLogic:PresentRoot(_UIScreenStateLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
 			return
@@ -415,6 +420,7 @@ script UITransitionLogic extends Logic
 		self.RouteDispatched = true
 		local ok, errorText = pcall(function()
 			_UIScreenCoordinatorLogic:RouteImmediate(self.PendingAction, self.PendingPayloadJson)
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 		end)
 		if not ok then
 			log_error("DE-UI TRANSITION_ROUTE_FAILED action=" .. tostring(self.PendingAction)
@@ -471,6 +477,7 @@ script UITransitionLogic extends Logic
 			-- kind has to let the overlay go rather than fade over the screen this route just showed.
 			self:AbortInFlight("UNREGISTERED")
 			_UIScreenCoordinatorLogic:RouteImmediate(event.Action, event.PayloadJson)
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			_UIPresentationMotionLogic:PresentRoot(_UIScreenStateLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
 		end

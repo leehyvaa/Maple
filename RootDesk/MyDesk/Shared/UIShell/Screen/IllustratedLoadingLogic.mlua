@@ -30,6 +30,16 @@ script IllustratedLoadingLogic extends Logic
 	property number FinishStartProgress = 0
 	property number FinishDuration = 0
 	property boolean AssetsReady = false
+	property boolean UIWarmStarted = false
+	property boolean UIWarmReady = false
+	property boolean UIWarmAvatarsReady = false
+	property table UIWarmQueue = nil
+	property table UIWarmSeen = nil
+	property table UIWarmAssets = nil
+	property integer UIWarmIndex = 1
+	property integer UIWarmPending = 0
+	property integer UIWarmCount = 0
+	property integer UIWarmFailures = 0
 	property boolean ContentReady = false
 	property boolean Revealing = false
 	property boolean RoutePending = false
@@ -46,6 +56,13 @@ script IllustratedLoadingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self.Mode = ""
+		self.UIWarmStarted=false
+		self.UIWarmReady=false
+		self.UIWarmAvatarsReady=false
+		self.UIWarmIndex=1
+		self.UIWarmPending=0
+		self.UIWarmCount=0
+		self.UIWarmFailures=0
 		self.Themes = {}
 		self.TipPools = {}
 		local data = _DataService:GetTable("LoadingScreenData")
@@ -235,7 +252,7 @@ script IllustratedLoadingLogic extends Logic
 		-- The generated crystal strip is resized, retaining an anchored left edge.
 		self.Progress = value
 		-- Reveal the fixed artwork instead of stretching its transparent margins with progress.
-		self.BarTransform.RectSize = Vector2(1740, 250)
+		_UIViewportLayoutLogic:FitLoadingChrome()
 		self.Bar.FillAmount = math.max(0, math.min(1, value))
 		self.Percent.Text = tostring(math.floor(value * 100)) .. "%"
 	end
@@ -259,16 +276,79 @@ script IllustratedLoadingLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void TickStartupWarmup()
+		if self.Mode~="STARTUP" or self.UIWarmReady or not self.ContentReady then return end
+		local generation=self.Generation
+		if not self.UIWarmStarted then
+			if _UISafeContentLayoutLogic.Profiles==nil then return end
+			self.UIWarmStarted=true
+			self.UIWarmQueue={}
+			self.UIWarmSeen={}
+			-- These existing renderer assets reject PreloadAsync (LEA-3015); keep engine loading.
+			self.UIWarmAssets={
+				["2860136c06ab075439721c027de365af"]=true,
+				["5a990aca536417e40bb5e01452fe374e"]=true,
+				["004e5fc9c660a1342a055ae7157e5aeb"]=true,
+				["d6472fa501f54833b037f1af514594f6"]=true
+			}
+			for _,profile in ipairs(_UISafeContentLayoutLogic.Profiles) do
+				local root=_EntityService:GetEntityByPath("/ui/"..profile.group.."/"..profile.root)
+				if isvalid(root) then table.insert(self.UIWarmQueue,root) end
+			end
+			local snapshotJson=_ExpeditionPresentationUILogic.SnapshotJson
+			local snapshot=snapshotJson~="" and _HttpService:JSONDecode(snapshotJson) or {}
+			_AvatarAppearanceUILogic:PreloadCharacters(snapshot.characters or {},function(ready)
+				if generation~=self.Generation then return end
+				self.UIWarmAvatarsReady=true
+				log("DE-LOADING UI_AVATARS ready="..tostring(ready).." count="..tostring(#(snapshot.characters or {})))
+			end)
+			log("DE-LOADING UI_WARM_BEGIN roots="..tostring(#self.UIWarmQueue))
+		end
+		local batch={}
+		-- Bound traversal work per frame; hidden screens need no navigation or server mutations.
+		for i=1,64 do
+			local entity=self.UIWarmQueue[self.UIWarmIndex]
+			if entity==nil then break end
+			self.UIWarmIndex+=1
+			if not isvalid(entity) or self.UIWarmSeen[entity.Id] then continue end
+			self.UIWarmSeen[entity.Id]=true
+			local sprite=entity.SpriteGUIRendererComponent
+			local ruid=sprite~=nil and sprite.ImageRUID.DataId or ""
+			if ruid~="" and not self.UIWarmAssets[ruid] then
+				self.UIWarmAssets[ruid]=true
+				table.insert(batch,ruid)
+				self.UIWarmCount+=1
+			end
+			for _,child in ipairs(entity.Children:ToTable()) do table.insert(self.UIWarmQueue,child) end
+		end
+		if #batch>0 then
+			self.UIWarmPending+=1
+			_ResourceService:PreloadAsync(batch,function(statuses)
+				if generation~=self.Generation then return end
+				self.UIWarmPending-=1
+				for i=1,#batch do
+					if statuses==nil or statuses[i]~=PreloadResultStatus.Success then self.UIWarmFailures+=1 end
+				end
+			end)
+		end
+		if self.UIWarmIndex>#self.UIWarmQueue and self.UIWarmPending==0 and self.UIWarmAvatarsReady then
+			self.UIWarmReady=true
+			log("DE-LOADING UI_WARM_DONE assets="..tostring(self.UIWarmCount).." failures="..tostring(self.UIWarmFailures))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		if self.Mode == "" then return end
 		self.Elapsed += delta
+		self:TickStartupWarmup()
 		self:TickArtworkResolution(delta, _UILogic.ScreenWidth, _UILogic.ScreenHeight)
 		if self.AssetsReady then self.VisibleElapsed += delta end
 		if self.Elapsed >= 30 then self:Cancel("TIMEOUT") return end
 		local hold = 4
 		if not self.Revealing then
 			if self.Mode == "STARTUP" then
-				local ready = self.AssetsReady and self.ContentReady
+				local ready = self.AssetsReady and self.ContentReady and self.UIWarmReady
 					and not _UITransitionStatusLogic:IsBusy("STANDARD") and not _UITransitionStatusLogic:IsBusy("STYLE")
 				self:SetProgress(self:AdvanceStartupProgress(delta, ready))
 				if self.Progress < 1 then return end

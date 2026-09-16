@@ -167,7 +167,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## UI Transition
 
-종료 입력은 UIScreenDismissLogic이 처리한다. 일반 L 뒤로가기는 `<` 문양이다. UIScreenHistoryLogic.Visits는 완료된 L 방문과 선택 상태를 push하고 RESTORE_L_HISTORY 복원 완료 시 한 항목을 pop한다. 일반 이동으로 같은 화면을 다시 방문하면 새 항목이며 M·S 팝업·로딩 임시 화면은 깊이에 포함하지 않는다. HOME 위 방문 깊이가 2 이상이면 오른쪽 홈 버튼을 표시하고 OPEN_PRODUCT_HOME 복귀 시 기록을 초기화한다. MANUAL_DUNGEON·AUTO_REPLAY·NODE·COMBAT 진입은 이전 준비 화면 기록을 비우는 경계다. 탐험·전투 화면에는 뒤로가기 버튼과 화면 수준 ESC 종료가 없으며 열린 보조 창만 닫는다. L의 ESC와 좌상단 버튼은 같은 방문 스택을 사용하고 PRODUCT_HOME/HOME에서 멈춘다. M의 우상단 X와 M·S 바깥 클릭은 기존 취소/닫기 경로를 사용한다. 전환·이력 복원 중 연속 뒤로가기와 홈 입력은 무시한다. 리그 정산도 실제 직전 L 방문으로 돌아가며 ACK 없이 pendingSettlement를 유지한다.
+종료 입력은 UIScreenDismissLogic이 처리한다. 일반 L 뒤로가기는 `<` 문양이다. UIScreenHistoryLogic.Visits는 완료된 L 방문과 선택 상태를 push하고 RESTORE_L_HISTORY 복원 완료 시 한 항목을 pop한다. 일반 이동으로 같은 화면을 다시 방문하면 새 항목이며 M·S 팝업·로딩 임시 화면·탐험 정산 RESULT는 깊이에 포함하지 않는다. RESULT는 이전 준비 이력을 비우고 뒤로가기·홈·화면 수준 ESC를 제공하지 않는다. 정산 후 던전 선택에서 뒤로가기를 누르면 HOME으로 복귀한다. HOME 위 방문 깊이가 2 이상이면 오른쪽 홈 버튼을 표시하고 OPEN_PRODUCT_HOME 복귀 시 기록을 초기화한다. MANUAL_DUNGEON·AUTO_REPLAY·NODE·COMBAT 진입은 이전 준비 화면 기록을 비우는 경계다. 탐험·전투 화면에는 뒤로가기 버튼과 화면 수준 ESC 종료가 없으며 열린 보조 창만 닫는다. L의 ESC와 좌상단 버튼은 같은 방문 스택을 사용하고 PRODUCT_HOME/HOME에서 멈춘다. M의 우상단 X와 M·S 바깥 클릭은 기존 취소/닫기 경로를 사용한다. 전환·이력 복원 중 연속 뒤로가기와 홈 입력은 무시한다. 리그 정산도 실제 직전 L 방문으로 돌아가며 ACK 없이 pendingSettlement를 유지한다.
 
 일반 L·M·S 화면은 로컬 알파 페이드만 사용한다. 최초 실행과 확정 탐험 진입은 별도 일러스트 오버레이가 일반 화면 위에서 대기한다.
 

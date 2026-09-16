@@ -117,6 +117,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		local grid=self:Control("RosterGrid").GridViewComponent
 		local key=self.Filter..tostring(self.Ascending)..":"..table.concat(self.Entries,":")
 		if self.GridKey~=key then
+			_MaintenanceDetailLayoutLogic:ArmGalleryReveal(true)
 			grid.TotalCount=#self.Entries
 			grid:Refresh(true,true)
 		else
@@ -174,6 +175,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		-- Shares the character grid's card proportions and portrait structure.
 		local id=(self.Entries or {})[index]
 		if id==nil then return end
+		self._T.cardRefreshes=(self._T.cardRefreshes or 0)+1
 		local view=_ExpeditionMaintenanceUILogic
 		local policy=_ExpeditionMaintenanceRosterPolicyLogic
 		local item=policy:FindInstructor(view.Snapshot,id)
@@ -195,6 +197,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		_MaintenanceDetailLayoutLogic:SetCardSelection(card,id==view.SelectedInstructorId)
 		card:GetChildByName("Instructor").Enable=false
 		self:ApplyPortrait(card:GetChildByName("Avatar"):GetChildByName("Portrait"),item)
+		self._T.cardRefreshes-=1
 	end
 
 	@ExecSpace("ClientOnly")

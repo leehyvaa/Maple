@@ -56,15 +56,31 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 ### 공용 UI 프레젠테이션 계층
 
+배치 준비 순서: `UILargeScreenLayoutLogic.PrepareViewport`가 최초 로딩 및 뷰포트 변경 시 숨겨진 L 화면의 본문과 제목까지 미리 배치한다. 실제 화면 진입은 `UITransitionLogic`이 라우트 실행 직후 `PrepareCurrentLayout`을 호출해 창 배율 → 콘텐츠 폭 → 헤더 순서로 계산한 후 페이드를 시작한다. 같은 루트의 탭 전환·즉시 진입도 준비를 거친다. 정비·외모 데이터 렌더 및 창고 배치 완료 시에는 같은 호출로 외부 초기화가 바꾼 값을 해당 처리 안에서 보정한다. 프레임마다 전체 콘텐츠를 재배치하지 않는다.
+
+`PlaceChrome`은 중첩된 부모의 anchor/pivot/scale을 계산해 동일한 Safe Area 좌표에 헤더 요소를 배치한다. `PrepareScreenTitle`은 L 제목의 글꼴·크기·중앙 위치와 우측 보조 정보를 소유한다. `PrepareHomeChrome`은 이벤트→우편함→설정 순서를 유지하며 설정 우측 끝을 본문 우측 끝에 맞춘다. 우편함·갤러리 대원 수·외모 헤더는 본문 재배치에서 제외하여 두 레이아웃 작성자가 충돌하지 않게 한다. 시설 제목 작성은 `FacilityClinicUILogic.Render`의 OpenMode 분기로 스카우트/치료소를 구분한다.
+
+`UIViewportLayoutLogic.FitLoadingChrome`은 로딩바·트랙·안내·퍼센트·팁을 안전 영역 하단에 배치한다. 바 중심은 하단 +24+50×배율, Rail 높이는 210×배율이다. 원본 바의 투명 여백 대신 실제 발광 띠 위치를 기준으로 한다. 뷰포트와 부모 배율·위치가 같으면 재계산하지 않으며, `IllustratedLoadingLogic.SetProgress`는 이를 요청한 뒤 FillAmount만 변경한다. 배경 그림의 전체 화면 덮기와 하단 정보의 Safe Area 배치는 별도 계산이다.
+
+Rail은 ViewportBackdrop의 공통 단색 스프라이트를 Sliced로 재사용한다. `IllustratedLoadingLogic.TickStartupWarmup`은 초기 로딩 중 숨겨진 L 화면 이미지와 스냅샷 대원 외형을 비동기 준비하며, UIWarmReady가 된 뒤 로딩을 해제한다. 트리 수집은 프레임당 64개로 제한하고 RUID는 중복 제거한다. 기존 렌더러 자산 중 PreloadAsync가 거절하는 4종은 제외한다. 동적 셀 생성과 서버 응답은 실제 화면 데이터 경로를 유지한다.
+
+`UILargeScreenLayoutLogic.CurrentLayoutKey`는 뷰포트·현재 화면·창 geometry를 비교한다. 키가 같은 idle 틱에는 화면 덮기만 확인하고 본문/헤더 전체 재배치를 생략한다. `ContentLayoutPasses`는 실제 준비 횟수 검증용이다. `UISafeContentLayoutLogic`의 0.2초 중복 타이머를 제거했으며 `GraphHost` 하위 이동 좌표는 ResizeTree가 건드리지 않는다. 이전에는 지도 카메라가 쓴 오프셋을 공통 보정이 다시 확대하여 이동 중 좌표 충돌을 일으킬 수 있었다.
+
+`ExpeditionProfileUILogic.Open`은 Dim과 Window의 실제 형제 인덱스를 1·2로 복원한다. Maker 가져오기 순서가 달라도 확대된 Dim이 편집창 앞을 덮지 않는다.
+
+`ExpeditionPresentationSupportLogic.SupportApplyManualSettlement`는 새 종료 리포트마다 `SettlementShown=false`와 정산 받기 문구를 준비한다. ClaimResult 성공 콜백은 기존 RESULT를 다시 렌더링하지 않는다. 필요한 보상/리그 처리를 유지하고 성장 큐에 `navigateWhenEmpty=true`를 전달하여 빈 큐도 복귀한다. 포기 후 결과 리포트 → 정산 완료 페이지를 연달아 보이던 중복 단계를 제거한다.
+
+`UISafeContentLayoutLogic`은 L 화면의 본문 가로 배치를 담당한다. 화면별 본문 기준 폭과 루트 목록을 사용해 안전 영역 너비에서 좌우 24 UI 단위를 뺀 공간에 맞추고, 부모 배율을 반영한다. 글꼴·아바타 배율을 바꾸지 않고 영역 너비·가로 오프셋·GridView 열 수를 변경한다. 원래 값과 마지막 적용값을 보관해 재진입 누적 확대를 방지하고 외부 뷰의 레이아웃 갱신을 반영한다. 배경 전체 덮기는 `UILargeScreenLayoutLogic`, Dim은 `UIPopupDimLayoutLogic`의 책임이다.
+
 `UIPopupDimLayoutLogic`은 공용 경고창 및 각 화면의 Dim 40개에 중앙 기준 최소 7680×4320 크기를 적용한다. 활성화된 Dim의 실제 크기를 확인해 Maker의 기존 레이아웃 캐시나 초기화 이후에도 충분한 덮기 영역을 유지한다. 창의 크기·표시 상태·투명도·닫기 이벤트는 변경하지 않는다.
 
-`UILargeScreenLayoutLogic`은 본부 외 L사이즈 화면의 전체 화면 표면과 안전 영역 배치를 소유한다. 닫기 카탈로그의 L 목록과 탐험·외형 변경 화면을 대상으로 하며, 전환이 끝나면 기존 창 렌더러·최상위 Dim 대신 `LargeScreenSurface`와 선택적 `LargeScreenHeader`를 표시한다. 화면/뷰포트 변경을 감지해 다시 배치한다. 같은 시설·캐릭터 루트를 M으로 쓰는 SCOUT/CHARACTER_META에서는 표면을 숨기고 창·Dim을 복원한다. 정비와 창고는 MANAGEMENT의 동일 배치를 사용한다.
+`UILargeScreenLayoutLogic`은 본부 외 L사이즈 화면의 전체 화면 표면과 안전 영역 배치를 소유한다. 닫기 카탈로그의 L 목록과 탐험·외형 변경 화면을 대상으로 하며, 전환 페이드 시작 전에 기존 창 렌더러·최상위 Dim 대신 `LargeScreenSurface`와 선택적 `LargeScreenHeader`를 표시한다. 화면/뷰포트 변경을 감지해 다시 배치한다. 같은 시설·캐릭터 루트를 M으로 쓰는 SCOUT/CHARACTER_META에서는 표면을 숨기고 창·Dim을 복원한다. 정비와 창고는 MANAGEMENT의 동일 배치를 사용한다.
 
 `UIViewportLayoutLogic`은 본부·로딩의 화면 좌표 보정을 소유한다. `FitHome`은 PC·모바일 공통으로 가로 화면 중앙과 세로 안전 영역 중앙을 사용하여 1920×1080 콘텐츠를 최대 배율 1로 맞춘다. 메인 Dim은 제거하고 창 배경 렌더러를 비활성화하며, 공통 배경과 상단 바가 화면 전체를 채운다. 각 팝업은 자기 Dim을 유지한다. 로딩의 `FitDesign`은 실제 화면 중앙·양쪽 안전 경계를 기준으로 한다. 공통 단색 배경·로딩 그림·불투명 가림막은 안전 영역 밖까지 화면 전체를 덮는다. 해상도나 안전 영역이 바뀔 때 재배치하며 본부 진입 애니메이션의 임시 배율은 기준 크기에 포함하지 않는다. 로딩 시작 전 `IllustratedLoadingLogic.Begin`에서도 보정을 요청한다.
 
 `ItemGradePresentationLogic`은 아이템 등급과 테두리 색상을 해석한다. `LevelGrade`는 장비 2레벨 구간, `ResolveGrade`는 장비·스킬석·마나석·성장 아이템을 조회한다. `GrowthItemCatalogData.visualGrade`는 레벨 없는 아이템의 표시 등급이다. 기존 호출 호환을 위한 `ApplyItemStripe`/`ApplyStripe`는 슬롯 자식 `GradeFrame/Shade1~12` 폴리곤의 등급색·아래 1/3 알파 0.96 고정·위 2/3 흰색 방향 RGB 보간과 CanvasGroup의 smoothstep 페이드·숨김과 수량·배지의 렌더 순서를 갱신한다. 하단 15.33168% 채움의 아래 양쪽 모서리는 비스듬히 깎고  부모 슬롯의 변환·투명도·숨김을 상속하므로 별도 `OnUpdate` 동기화는 없다. `FrameColorHex`는 테두리 전용 팔레트이며 `SkillDescriptionPresenterLogic.GradeColorHex`는 기존 스킬 글자색 팔레트를 사용한다.
 
-UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤로가기와 ESC는 UIScreenHistoryLogic.Visits의 직전 방문을 복원한다. 방문에는 화면·내부 단계·선택값을 저장하고 일반 이동으로 같은 화면을 다시 열어도 별도 항목을 push한다. RouteImmediate는 세션 정리 전에 현재 선택을 저장하며 내부 L 단계 변경에도 체크포인트를 남긴다. 로딩 임시 단계와 M·S 팝업은 기록하지 않는다. UIScreenHistoryStateLogic은 화면별 표시·선택 복원만 담당하며 이전 목적지를 지정하지 않는다. RESTORE_L_HISTORY는 정식 Navigate 액션으로 화면 소유권을 전환하고 필요한 조회·선택 복원이 끝난 뒤 한 항목을 pop한다. 복원 중 연속 뒤로가기·홈 입력은 차단한다. HOME 위 방문 깊이가 2 이상이면 홈 버튼을 표시하고 OPEN_PRODUCT_HOME 완료 시 기록을 초기화한다. 탐험 진행(MANUAL_DUNGEON·AUTO_REPLAY)·전투 재생(NODE·COMBAT)은 준비 화면 기록을 비우는 경계이며 화면 수준 ESC 종료를 허용하지 않는다. M은 우상단 X·바깥 클릭, S는 바깥 클릭으로 닫고 ESC는 최상위 팝업부터 처리한다. M·S의 기존 취소/닫기 ButtonClickEvent는 확인·구매·정산 ACK를 대신 실행하지 않는다. 버튼 연결은 OnBeginPlay에서 등록하고 OnEndPlay에서 해제하며 홈 버튼은 ResolveHomeButtons에서 지연 연결한다.
+UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤로가기와 ESC는 UIScreenHistoryLogic.Visits의 직전 방문을 복원한다. 방문에는 화면·내부 단계·선택값을 저장하고 일반 이동으로 같은 화면을 다시 열어도 별도 항목을 push한다. RouteImmediate는 세션 정리 전에 현재 선택을 저장하며 내부 L 단계 변경에도 체크포인트를 남긴다. 로딩 임시 단계와 M·S 팝업, 탐험 정산 RESULT는 기록하지 않는다. RESULT는 준비 화면 이력을 비우는 경계이며 뒤로가기·홈·화면 수준 ESC를 제공하지 않는다. 정산 후 던전 선택의 뒤로가기는 HOME을 복원한다. UIScreenHistoryStateLogic은 화면별 표시·선택 복원만 담당하며 이전 목적지를 지정하지 않는다. RESTORE_L_HISTORY는 정식 Navigate 액션으로 화면 소유권을 전환하고 필요한 조회·선택 복원이 끝난 뒤 한 항목을 pop한다. 복원 중 연속 뒤로가기·홈 입력은 차단한다. HOME 위 방문 깊이가 2 이상이면 홈 버튼을 표시하고 OPEN_PRODUCT_HOME 완료 시 기록을 초기화한다. 탐험 진행(MANUAL_DUNGEON·AUTO_REPLAY)·전투 재생(NODE·COMBAT)은 준비 화면 기록을 비우는 경계이며 화면 수준 ESC 종료를 허용하지 않는다. M은 우상단 X·바깥 클릭, S는 바깥 클릭으로 닫고 ESC는 최상위 팝업부터 처리한다. M·S의 기존 취소/닫기 ButtonClickEvent는 확인·구매·정산 ACK를 대신 실행하지 않는다. 버튼 연결은 OnBeginPlay에서 등록하고 OnEndPlay에서 해제하며 홈 버튼은 ResolveHomeButtons에서 지연 연결한다.
 
 최상위 화면 진입은 `UIScreenStateLogic:Navigate()`를 사용하고, 실제 교체는 `UIScreenCoordinatorLogic:RouteImmediate()`가 담당한다. 등록된 일반 화면은 크기 L·M·S와 무관하게 `UITransitionLogic`의 `PREPARING → CROSS_FADING`을 거친다. 이전 루트를 보존한 채 RouteImmediate를 실행하고, 한 타이머의 같은 진행률로 이전 화면 알파를 1→0, 새 화면 알파를 0→1로 동시에 변경한다. 시간은 FADE_IN 프리셋을 사용한다. 전환 중에는 두 화면의 입력을 잠그고 완료·취소 시 이전 루트와 입력 상태를 정리한다. `TransitionGroup` 준비 화면이나 확대 모션을 사용하지 않는다. 기존 본부 배경 보존 규칙과 완료·취소·타임아웃 처리는 유지한다. 본부를 배경으로 유지한 M 창에서 OPEN_PRODUCT_HOME으로 닫을 때는 RouteImmediate를 퇴장 알파 0 이후로 미룬다. 따라서 세션 정리 콜백이 루트를 끄거나 본부 데이터를 갱신해도 닫는 도중 창을 다시 켜지 않는다.
 
@@ -710,7 +726,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 자동 정산의 SupportFinalizeAutoSettleJob은 리플레이·리포트의 선택적 빈 분기를 CopyJsonSafe로 정규화한 후 PendingJobs에 인코딩한다. 대원 선택의 RefreshMemberSelectionState(false)는 스크롤 셀 초기화와 아바타 재적용 없이 선택 상태를 반영한다.
 
-공용 목록 모션은 `_UIMotionLogic:Cascade(parent, options)`를 사용한다. `riseHeightRatio`를 양수로 지정하면 각 자식의 RectSize.y와 UIScale.y로 계산한 높이에 비례해 아래에서 올라온다. 예: `{ riseHeightRatio = 1 / 4 }`. 대원·창고 목록은 이동 0.32초, `alphaDurationSeconds = 0.2`, 간격 0.035초를 사용한다. 대원 목록의 `maxStartDelaySeconds = 0.25`는 유지하고, 창고 장비·아이템 목록은 이 상한을 지정하지 않고 `columns = GridView.FixedCount`, `rowStaggerSeconds = 0.035`를 전달한다. 시작 지연은 0부터 센 (행+열)×0.035초로 계산해 왼쪽 위에서 오른쪽 아래로 대각선 물결을 만든다. 8열×5행 40개 기준 마지막 시작은 0.385초, 이동 완료는 0.705초다. 페이드 시간이 생략되면 기존처럼 이동과 같은 시간을 쓰며, 지정 시 0초 초과·전체 지속 시간 이하로 검증한다. 시작 지연 상한은 목록의 각 카드에 적용한다. 지연·시간·페이드 옵션과 함께 재사용할 수 있으며, 셀의 CanvasGroupComponent가 투명도를 담당한다. 채널 추가도 UIMotionPresetCatalogLogic의 overrides 검증을 거친다.
+공용 목록 모션은 `_UIMotionLogic:Cascade(parent, options)`를 사용한다. `riseHeightRatio`를 양수로 지정하면 각 자식의 RectSize.y와 UIScale.y로 계산한 높이에 비례해 아래에서 올라온다. 예: `{ riseHeightRatio = 1 / 4 }`. 창고 목록은 이동 0.32초, `alphaDurationSeconds = 0.2`, 간격 0.035초를 사용한다. 탐험 대원 목록은 추가 Cascade 없이 최종 셀 배치로 표시한다. 창고 장비·아이템 목록은 시작 지연 상한을 지정하지 않고 `columns = GridView.FixedCount`, `rowStaggerSeconds = 0.035`를 전달한다. 시작 지연은 0부터 센 (행+열)×0.035초로 계산해 왼쪽 위에서 오른쪽 아래로 대각선 물결을 만든다. 8열×5행 40개 기준 마지막 시작은 0.385초, 이동 완료는 0.705초다. 페이드 시간이 생략되면 기존처럼 이동과 같은 시간을 쓰며, 지정 시 0초 초과·전체 지속 시간 이하로 검증한다. 시작 지연 상한은 목록의 각 카드에 적용한다. 지연·시간·페이드 옵션과 함께 재사용할 수 있으며, 셀의 CanvasGroupComponent가 투명도를 담당한다. 채널 추가도 UIMotionPresetCatalogLogic의 overrides 검증을 거친다.
 
 가상 그리드는 Cascade의 `options.targets`에 표시 인덱스 순으로 정렬한 Entity 배열을 전달할 수 있다. 창고는 GrowthVisibleByIndex의 각 셀에서 MotionContent 자식을 모아 이 배열을 만들고, 렌더 완료 후 한 번 재생한다. GridView는 바깥 셀의 배치를 소유하고, MotionContent의 프레임·수량·아이콘·장비 레벨 배지가 함께 이동·페이드인한다. 창고의 분류·탭 이동과 닫기는 `ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()`으로 진행 중 모션과 예약 타이머를 취소하고 즉시 처리한다. 탐험 대원 목록도 이탈 시 즉시 숨기며, 두 목록 모두 페이드아웃은 사용하지 않는다.
 
@@ -914,7 +930,7 @@ RunHistoryPresenterLogic은 OPEN_RUN_HISTORY → Headquarters REPORT 진입 후 
 
 ### 통합 창고 화면 (2026-09-14)
 
-`WarehousePresentationLogic.ApplyHeader`는 창고 진입·분류 갱신마다 `WarehouseHeader`보다 `Title`·`CloseButton`·`DismissHomeButton`이 앞에 오도록 `SetSiblingIndex`를 적용한다. 정적 displayOrder와 실제 Maker 형제 순서가 달라도 제목과 뒤로가기를 유지한다. 창고 제목은 상점·이적시장과 같은 상단 왼쪽 정렬을 사용하고 정비에서는 기존 중앙 정렬로 복원한다. `DE-WAREHOUSE HEADER` 로그는 제목 문구와 실제 형제 인덱스를 기록한다.
+`WarehousePresentationLogic.ApplyHeader`는 창고 진입·분류 갱신마다 `WarehouseHeader`보다 `Title`·`CloseButton`·`DismissHomeButton`이 앞에 오도록 `SetSiblingIndex`를 적용한다. 정적 displayOrder와 실제 Maker 형제 순서가 달라도 제목과 뒤로가기를 유지한다. 최종 제목 배치는 `UILargeScreenLayoutLogic.PrepareScreenTitle`이 담당하여 창고·정비·상점·이적시장 등 모든 L 제목을 `Maple / Bold / 44`와 Safe Area 상단 중앙으로 통일한다. `DE-WAREHOUSE HEADER` 로그는 제목 문구와 실제 형제 인덱스를 기록한다.
 
 WarehousePresentationLogic은 OPEN_WAREHOUSE의 6개 분류·창고 레이아웃·메인 창고 버튼 연결을 담당한다. WarehouseItemDialogLogic은 캐릭터 대상 아이템의 M 아바타 목록/S 사용 확인, 정비 장비 슬롯의 M 8열 장비 선택, 장착·해제 요청 연결을 담당한다. 대상/아이템 ID를 고정하고 최종 확인 시 사용 가능 여부를 다시 계산한다. 취소·화면 이탈은 요청 없이 상태를 정리하며, ESC와 바깥 클릭은 최상위 하위 창부터 닫는다. ExpeditionMaintenanceUILogic의 EQUIPMENT/GROWTH_ITEMS 상태와 기존 GridView presenter 및 요청 처리 경로를 재사용한다. OPEN_MANAGEMENT는 CHARACTER로 진입하므로 창고 방문 상태를 정비 탭에 이어받지 않는다. 창고에서는 1920×1080에 배율 1, 정비에서는 기존 창 크기/배율로 복귀한다. 저장 구조와 아이템 권한은 변경하지 않는다.
 
@@ -944,7 +960,7 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 ### 탐험 HUD 표시 보정 (2026-09-15)
 
-`PartyStatusHudPresenterLogic.ApplyHp`는 MANUAL_MAP의 플레이어 바를 왼쪽 고정 Sliced 폭으로 갱신하고, 전투 재생은 기존 UIFilledProgressBar 경로를 유지한다. ApplyInjury는 정비 화면의 부상 색상 카탈로그를 공유한다. `ManualExplorationProjectionPolicyLogic`은 전리품 행이 없어도 GridView에 최소 12칸을 표시하며 빈 셀은 클릭·아이콘·수량을 비운다. `IllustratedLoadingLogic.SetProgress`는 고정 이미지 크기의 수평 FillAmount만 갱신한다. `HeadquartersUIViewBindingLogic`의 HistoryButton 바인딩은 ExpeditionDispatchUI로 이동한 실제 버튼 UUID와 일치한다.
+`PartyStatusHudPresenterLogic.ApplyHp`는 MANUAL_MAP의 플레이어 바를 왼쪽 고정 Sliced 폭으로 갱신하고, 전투 재생은 기존 UIFilledProgressBar 경로를 유지한다. ApplyInjury는 정비 화면의 부상 색상 카탈로그를 공유한다. `ManualExplorationProjectionPolicyLogic`은 전리품 행이 없어도 GridView에 최소 12칸을 표시하며 빈 셀은 클릭·아이콘·수량을 비운다. `IllustratedLoadingLogic.SetProgress`는 안전 영역에 맞춘 이미지 크기를 유지하고 수평 FillAmount를 갱신한다. `HeadquartersUIViewBindingLogic`의 HistoryButton 바인딩은 ExpeditionDispatchUI로 이동한 실제 버튼 UUID와 일치한다.
 
 ### 조우 전리품 및 HUD 복구 (2026-09-15)
 
@@ -957,3 +973,5 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 탐험 중 `OPEN_RULE_CODEX`와 도움말의 `RESUME_MANUAL`은 `UITransitionLogic.Request`의 즉시 전환 경로를 사용한다. `UIScreenStateLogic.ManualRewardUnderlay`는 즉시 보상뿐 아니라 탐험 도움말의 배경 보존도 담당하며, 도움말 동안 탐험 입력을 잠그고 복귀 시 원래 입력 상태를 복원한다. 팝업 UI 그룹은 지도와 파티 HUD보다 위에 배치한다. 탐험 가방은 `ManualExplorationProjectionPolicyLogic.SupportApplyInventoryCell`에서 전용 `ExplorationGradeStrip`을 갱신하며 다른 화면의 공용 등급띠 렌더러는 변경하지 않는다.
 
 `PartyStatusHudUILogic.ApplyExplorationLayout`은 탐험 기동력 칩을 `PlayerPartyRoot`의 마지막 자식으로 붙여 반투명 배경보다 앞에 렌더링한다. 전투 레이아웃으로 바뀌면 저장한 원래 부모·앵커·위치로 복원하며 텍스트 바인딩 UUID는 유지한다.
+
+정비·창고의 공통 제목/배율은 UILargeScreenLayoutLogic이 단독 소유한다. MaintenanceDetailLayoutLogic의 갤러리 렌더 및 WarehousePresentationLogic.ApplyHeader는 구 제목 좌표를 복원하지 않는다. MaintenanceDetailLayoutLogic.ArmGalleryReveal은 준비된 대원·교관 GridView 셀에 ALPHA 순차 연출만 적용하여 네이티브 레이아웃과 충돌하지 않는다. 서버 데이터 조회와 첫 셀 생성은 별도 비용으로 남는다. 우편함·이벤트·설정의 제목과 내부 배치는 각 .ui에서 지정한다.

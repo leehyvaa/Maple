@@ -78,7 +78,6 @@ script WarehousePresentationLogic extends Logic
 		if self._T.layoutMode ~= active then
 		self._T.layoutMode = active
 		window.UITransformComponent.RectSize = active and Vector2(1920,1080) or Vector2(1670,900)
-		window.UITransformComponent.UIScale = active and Vector3(1,1,1) or Vector3(1.14970064,1.2,1)
 		local scale = window.UITransformComponent.UIScale
 		view.CloseButton.Entity.UITransformComponent.UIScale = Vector3(1 / scale.x, 1 / scale.y, 1)
 		view.CloseButton.Entity.UITransformComponent.anchoredPosition = Vector2(64 / scale.x, -64 / scale.y)
@@ -114,6 +113,7 @@ script WarehousePresentationLogic extends Logic
 			end
 
 		end
+		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -121,10 +121,7 @@ script WarehousePresentationLogic extends Logic
 		-- Shares the shop/market title placement in warehouse mode and restores the maintenance title on exit.
 		local title = self:Control("Title")
 		local transform = title.UITransformComponent
-		transform.Pivot = active and Vector2(0, 1) or Vector2(0.5, 1)
-		transform.RectSize = active and Vector2(700, 128) or Vector2(720, 64)
-		transform.anchoredPosition = active and Vector2(-680, 0) or Vector2(0, -32)
-		title.TextGUIRendererComponent.HorizontalAlignment = active and TextHorizontalAlignmentOption.Left or TextHorizontalAlignmentOption.Center
+		_UILargeScreenLayoutLogic:PrepareScreenTitle(self:Control(""),"MANAGEMENT")
 		if not active then return end
 
 		local header = self:Control("WarehouseHeader")

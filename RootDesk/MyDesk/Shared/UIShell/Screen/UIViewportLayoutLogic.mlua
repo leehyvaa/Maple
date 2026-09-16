@@ -13,11 +13,13 @@ script UIViewportLayoutLogic extends Logic
 	property string ViewportKey = ""
 	property number PollElapsed = 0
 	property integer SettlePasses = 0
+	property string LoadingChromeKey = ""
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self.ViewportKey = ""
 		self.PollElapsed = 0
+		self.LoadingChromeKey = ""
 		self:RefreshLayout()
 	end
 
@@ -51,6 +53,7 @@ script UIViewportLayoutLogic extends Logic
 			_UILogic:SetSiblingIndex(self.LoadingBackdrop.UITransformComponent, 1)
 			self:FitHome()
 			self:FitDesign(self.LoadingRoot)
+			self:FitLoadingChrome()
 			self:CoverScreen(self.TransitionRoot, 0)
 			-- Reapply coverage after the engine has propagated the new parent transforms.
 			self.SettlePasses = 2
@@ -115,6 +118,30 @@ script UIViewportLayoutLogic extends Logic
 		transform.RectSize = Vector2(1920, 1080)
 		transform.anchoredPosition = center
 		transform.UIScale = Vector3(scale, scale, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitLoadingChrome()
+		if not isvalid(self.Background) or not isvalid(self.LoadingRoot) then return end
+		local safe=self.Background.Parent.UITransformComponent.RectSize
+		local root=self.LoadingRoot.UITransformComponent
+		local key=self.ViewportKey..tostring(root.UIScale)..tostring(root.anchoredPosition)
+		if key==self.LoadingChromeKey then return end
+		self.LoadingChromeKey=key
+		local f=math.max(0.01,math.min(1,safe.x/1920,safe.y/1080))
+		local width=math.max(1,safe.x-96)/f
+		local bottom=-safe.y/2+24
+		for _,name in ipairs({"Bar","BarTrack"}) do
+			_UILargeScreenLayoutLogic:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName(name),0,bottom+50*f,width,250,f)
+		end
+		_UILargeScreenLayoutLogic:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName("Caption"),-safe.x/2+64+350*f,bottom+145*f,700,36,f)
+		_UILargeScreenLayoutLogic:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName("Percent"),safe.x/2-64-80*f,bottom+145*f,160,36,f)
+		_UILargeScreenLayoutLogic:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName("Tip"),0,bottom+102*f,width-32,50,f)
+		local rail=self.LoadingRoot:GetChildByName("Rail")
+		rail.SpriteGUIRendererComponent.ImageRUID=self.LoadingBackdrop.SpriteGUIRendererComponent.ImageRUID
+		rail.SpriteGUIRendererComponent.Type=ImageType.Sliced
+		_UILargeScreenLayoutLogic:PlaceChrome(self.LoadingRoot,rail,0,bottom+65*f,safe.x/f+512,210,f)
+		log("DE-LOADING SAFE_BAR width="..tostring(width*f).." safe="..tostring(safe).." stripCenter="..tostring(bottom+50*f).." railHeight="..tostring(210*f))
 	end
 
 	@ExecSpace("ClientOnly")

@@ -5,6 +5,9 @@ script UILargeScreenLayoutLogic extends Logic
 	property string AppliedKey = ""
 	property string AppliedGeometry = ""
 	property number PollElapsed = 0
+	property string PreparedViewport = ""
+	property string PollLayoutKey = ""
+	property integer ContentLayoutPasses = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -25,8 +28,232 @@ script UILargeScreenLayoutLogic extends Logic
 		self.PollElapsed += delta
 		if self.PollElapsed < 0.1 then return end
 		self.PollElapsed = 0
-		-- Apply after route presenters and entry animations release their transforms.
+		self:PrepareViewport()
 		if self.Entries == nil or not _UITransitionStatusLogic:IsIdle() then return end
+		if self.PollLayoutKey ~= self:CurrentLayoutKey() then
+			self:PrepareCurrentLayout()
+		else
+			self:PrepareCurrent()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CurrentLayoutKey()
+		local screen=_UIScreenStateLogic.CurrentScreen
+		local key=_UIViewportLayoutLogic.ViewportKey..":"..screen
+		if screen=="PRODUCT_HOME" then return key..self:GeometryKey("/ui/HeadquartersUI/ScreenRoot/Window") end
+		for _,entry in ipairs(self.Entries or {}) do
+			for name in string.gmatch(entry.screen,"[^|]+") do
+				if name==screen then return key..self:GeometryKey(entry.owner) end
+			end
+		end
+		return key
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareViewport()
+		-- Warm hidden screen geometry during startup loading and on viewport changes.
+		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil then return end
+		local key = _UIViewportLayoutLogic.ViewportKey
+		if key == "" or key == self.PreparedViewport then return end
+		for _, entry in ipairs(self.Entries) do self:Apply(entry.owner,false) end
+		_UIViewportLayoutLogic:FitHome()
+		for _, profile in ipairs(_UISafeContentLayoutLogic.Profiles) do _UISafeContentLayoutLogic:Layout(profile,false) end
+		for _, entry in ipairs(self.Entries) do
+			local owner=_EntityService:GetEntityByPath(entry.owner)
+			if isvalid(owner) then self:PrepareScreenTitle(owner,string.match(entry.screen,"^[^|]+")) end
+		end
+		self:PrepareHomeChrome()
+		self.PreparedViewport = key
+		self.AppliedKey = ""
+		log("DE-UI LAYOUT_PREWARM viewport=" .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareCurrentLayout()
+		-- One synchronous order, called before incoming opacity is allowed to rise.
+		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil then return end
+		if _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME" then _UIViewportLayoutLogic:FitHome() end
+		self:PrepareCurrent()
+		_UISafeContentLayoutLogic:PrepareCurrent()
+		self:PrepareChrome()
+		self.PollLayoutKey=self:CurrentLayoutKey()
+		self.ContentLayoutPasses+=1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareChrome()
+		-- Bind header widths and navigation to safe edges, independently of body padding.
+		local screen = _UIScreenStateLogic.CurrentScreen
+		local safe = _UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
+		if screen=="PRODUCT_HOME" then self:PrepareHomeChrome() return end
+		for _, entry in ipairs(self.Entries or {}) do
+			local matches=false
+			for name in string.gmatch(entry.screen,"[^|]+") do if name==screen then matches=true end end
+			if not matches then continue end
+			local owner=_EntityService:GetEntityByPath(entry.owner)
+			if not isvalid(owner) then return end
+			local t=owner.UITransformComponent
+			if screen=="SCOUT" then
+				local panel=owner:GetChildByName("ScoutFocusPanel")
+				local title=owner:GetChildByName("Title")
+				if isvalid(panel) then
+					panel.SpriteGUIRendererComponent.Enable=false
+					local innerTitle=panel:GetChildByName("Title")
+					if isvalid(title) and isvalid(innerTitle) then
+						title.Enable=true
+						title.TextGUIRendererComponent.Text="스카우트본부"
+						title.TextGUIRendererComponent.FontColor=Color(1,1,1,1)
+						self:StyleTitle(owner,title,0,t.RectSize.y/2*t.UIScale.y-42,1)
+						innerTitle.Enable=false
+					end
+				end
+				return
+			end
+			if screen=="CHARACTER_META" then return end
+			local header=owner:GetChildByName("HeaderBar")
+			if isvalid(header) then
+				local ht=header.UITransformComponent
+				ht.AlignmentOption=AlignmentType.TopCenter
+				ht.Pivot=Vector2(0.5,1)
+				ht.anchoredPosition=Vector2(0,0)
+				ht.RectSize=Vector2(safe.x/t.UIScale.x,ht.RectSize.y)
+			end
+			for i,name in ipairs({"CloseButton","BackButton","DismissBackButton","DismissHomeButton"}) do
+				if name=="BackButton" and isvalid(owner:GetChildByName("CloseButton")) then continue end
+				local button=owner:GetChildByName(name)
+				if isvalid(button) then
+					local bt=button.UITransformComponent
+					local inset=name=="DismissHomeButton" and 172 or 68
+					bt.AlignmentOption=AlignmentType.Center
+					bt.Pivot=Vector2(0.5,0.5)
+					bt.UIScale=Vector3(1/t.UIScale.x,1/t.UIScale.y,1)
+					bt.anchoredPosition=Vector2((-safe.x/2+inset-t.anchoredPosition.x)/t.UIScale.x,
+						(safe.y/2-68-t.anchoredPosition.y)/t.UIScale.y)
+				end
+			end
+			self:PrepareScreenTitle(owner,screen)
+			return
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceChrome(Entity owner, Entity target, number x, number y, number width, number height, number scale)
+		if not isvalid(target) then return end
+		-- Resolve nested anchors from authored geometry synchronously, before the next render.
+		local ot=owner.UITransformComponent
+		local px=(x-ot.anchoredPosition.x)/ot.UIScale.x
+		local py=(y-ot.anchoredPosition.y)/ot.UIScale.y
+		local sx=ot.UIScale.x
+		local sy=ot.UIScale.y
+		local chain={}
+		local parent=target.Parent
+		while isvalid(parent) and parent~=owner do
+			table.insert(chain,parent)
+			parent=parent.Parent
+		end
+		if parent~=owner then return end
+		for i=#chain,1,-1 do
+			local ct=chain[i].UITransformComponent
+			local pt=chain[i].Parent.UITransformComponent
+			local ax=ct.AnchorsMin.x+(ct.AnchorsMax.x-ct.AnchorsMin.x)*ct.Pivot.x
+			local ay=ct.AnchorsMin.y+(ct.AnchorsMax.y-ct.AnchorsMin.y)*ct.Pivot.y
+			px=(px-(ax-pt.Pivot.x)*pt.RectSize.x-ct.anchoredPosition.x)/ct.UIScale.x
+			py=(py-(ay-pt.Pivot.y)*pt.RectSize.y-ct.anchoredPosition.y)/ct.UIScale.y
+			sx*=ct.UIScale.x
+			sy*=ct.UIScale.y
+		end
+		local pt=target.Parent.UITransformComponent
+		local tt=target.UITransformComponent
+		tt.AlignmentOption=AlignmentType.Center
+		tt.Pivot=Vector2(0.5,0.5)
+		tt.anchoredPosition=Vector2(px-(0.5-pt.Pivot.x)*pt.RectSize.x,py-(0.5-pt.Pivot.y)*pt.RectSize.y)
+		tt.RectSize=Vector2(width,height)
+		tt.UIScale=Vector3(scale/sx,scale/sy,1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StyleTitle(Entity owner, Entity title, number x, number y, number scale)
+		if not isvalid(title) or title.TextGUIRendererComponent==nil then return end
+		self:PlaceChrome(owner,title,x,y,680,64,scale)
+		local text=title.TextGUIRendererComponent
+		text.Font="Maple"
+		text.FontSize=44
+		text.FontStyle=FontStyleType.Bold
+		text.BestFit=false
+		text.SizeFit=false
+		text.HorizontalAlignment=TextHorizontalAlignmentOption.Center
+		text.VerticalAlignment=TextVerticalAlignmentOption.Middle
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareScreenTitle(Entity owner, string screen)
+		local safe=_UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
+		local f=math.max(0.01,math.min(1,safe.x/1920,safe.y/1080))
+		local y=safe.y/2-64*f
+		local title=owner:GetChildByName("Title")
+		if not isvalid(title) then title=owner:GetChildByName("HeaderText") end
+		if screen=="SHOP" then title=owner:GetChildByName("HeaderBar"):GetChildByName("Title") end
+		if screen=="APPEARANCE" then
+			local header=_EntityService:GetEntityByPath("/ui/CharacterDetailUI/ScreenRoot/Window/AppearanceLayout/Surface/Header")
+			self:PlaceChrome(owner,header,0,y,safe.x/f,128,f)
+			title=header:GetChildByName("Title")
+		end
+		if screen=="SQUAD" or screen=="RESULT" then
+			local header=owner:GetChildByName("Header")
+			if isvalid(header) then
+				self:PlaceChrome(owner,header,0,y,safe.x/f,128,f)
+				title=header:GetChildByName("Title")
+			end
+		end
+		self:StyleTitle(owner,title,0,y,f)
+		if screen=="MANAGEMENT" then
+			local count=_EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/Gallery/Count")
+			self:PlaceChrome(owner,count,safe.x/2-24-120*f,y,240,64,f)
+		end
+		-- Header metadata occupies a separate right-hand column.
+		for _,name in ipairs({"StepText","StateText","TierRoundText","TierSeasonText","CapacityText","BalanceText"}) do
+			self:PlaceChrome(owner,owner:GetChildByName(name),safe.x/2-24-250*f,y,500,56,f)
+		end
+		if screen=="SQUAD" then
+			local header=owner:GetChildByName("Header")
+			self:PlaceChrome(owner,header:GetChildByName("CountBadge"),safe.x/2-24-95*f,y,190,62,f)
+			self:PlaceChrome(owner,header:GetChildByName("SubTitle"),safe.x/2-24-250*f,y-42*f,500,32,f)
+		end
+		if screen=="SHOP" then
+			local header=owner:GetChildByName("HeaderBar")
+			for i,prefix in ipairs({"Token","Crystal"}) do
+				local right=safe.x/2-24-(2-i)*272*f
+				self:PlaceChrome(owner,header:GetChildByName(prefix.."Chip"),right-124*f,y,248,72,f)
+				self:PlaceChrome(owner,header:GetChildByName(i==1 and "TokenIcon" or "DimensionCrystalIcon"),right-208*f,y,40,40,f)
+				self:PlaceChrome(owner,header:GetChildByName(i==1 and "BalanceText" or "DimensionCrystalHudText"),right-98*f,y,156,48,f)
+			end
+		end
+		if screen=="TRANSFER_MARKET" then
+			local header=owner:GetChildByName("HeaderBar")
+			local right=safe.x/2-24
+			self:PlaceChrome(owner,header:GetChildByName("MesoChip"),right-168*f,y,336,72,f)
+			self:PlaceChrome(owner,header:GetChildByName("MesoIcon"),right-296*f,y,40,40,f)
+			self:PlaceChrome(owner,owner:GetChildByName("BalanceText"),right-142*f,y,244,48,f)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareHomeChrome()
+		local owner=_UIViewportLayoutLogic.HomeWindow
+		local safe=_UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
+		local y=safe.y/2-51*owner.UITransformComponent.UIScale.y
+		local right=safe.x/2-68
+		self:PlaceChrome(owner,owner:GetChildByName("SettingsButton"),right,y,88,88,1)
+		self:PlaceChrome(owner,owner:GetChildByName("LiveOpsButton"),right-208,y,88,88,1)
+		local mail=_EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/MailboxButton")
+		self:PlaceChrome(owner,mail,right-104,y,88,88,1)
+		self:PlaceChrome(owner,owner:GetChildByName("StateText"),right-346,y,156,40,1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareCurrent()
+		-- Apply a route's final window geometry before its content rectangles are measured.
 		local screen = _UIScreenStateLogic.CurrentScreen
 		local key = _UIViewportLayoutLogic.ViewportKey .. ":" .. screen
 		for _, entry in ipairs(self.Entries) do
@@ -90,7 +317,7 @@ script UILargeScreenLayoutLogic extends Logic
 		if not isvalid(surface) then return false end
 		local groupPath = string.match(path, "^(/ui/[^/]+)")
 		local group = _EntityService:GetEntityByPath(groupPath)
-		local safe = group.UITransformComponent.RectSize
+		local safe = _UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
 		local basis = _UIViewportLayoutLogic.Background.Parent.UITransformComponent
 		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0,0), basis)
 		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth,_UILogic.ScreenHeight), basis)

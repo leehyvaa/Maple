@@ -1,0 +1,142 @@
+@Logic
+script UISafeContentLayoutLogic extends Logic
+
+	property table Profiles = nil
+	property table Geometry = nil
+	property number Elapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Each width describes the authored body, excluding decorative fullscreen layers.
+		self.Geometry = {}
+		self.Profiles = {
+			{screen="PRODUCT_HOME",group="HeadquartersUI",root="ScreenRoot/Window",width=1488,names="ContentRoot|ObjectivesButton|MiniGameTestButton|AdminButton"},
+			{screen="MANAGEMENT",group="ExpeditionMaintenanceUI",root="ScreenRoot/Window",width=1480,names="Gallery|TabBar|WarehouseTabs|EquipmentTab|GrowthItemsTab|SpecialTab|InstructorTab|WarehouseCharacterButton"},
+			{screen="DUNGEON_EXPEDITION",group="ExpeditionDispatchUI",root="ScreenRoot/Window",width=1460,names="Content"},
+			{screen="SHOP",group="ShopUI",root="ScreenRoot/Window",width=1440,names="TopBar|InnerFill|ProductCard1|ProductCard2|ProductCard3|ProductCard4|ProductCard5|ProductCard6|BottomBar"},
+			{screen="TRANSFER_MARKET",group="TransferMarketUI",root="ScreenRoot/Window",width=1440,names="ListPanel|DetailPanel|RosterBar|RefreshButton|StatusText"},
+			{screen="LIFECYCLE",group="FacilityManagementUI",root="ScreenRoot/Window",width=1480,names="Clinic|FacilityPanel|JobPanel"},
+			{screen="LEAGUE_ENTRY",group="LeagueEntryUI",root="ScreenRoot/Window",width=1740,names="ContentRoot"},
+			{screen="LEAGUE_MATCH_SETTLEMENT",group="LeagueMatchSettlementUI",root="ScreenRoot/Window",width=1640,names="MatchPanel|PlayerSummary|NextButton"},
+			{screen="LEAGUE_STANDINGS_TRANSITION",group="LeagueStandingsTransitionUI",root="ScreenRoot/Window",width=1620,names="StandingsPanel|ActionButton|StatusText"},
+			{screen="MANUAL_DUNGEON|AUTO_REPLAY|MINIGAME_TEST_RUN",group="ManualExplorationUI",root="ScreenRoot/Window",width=1872,names="MapPanel|Journal|InventoryRoot|CommandPanel|HeaderStatus|AbandonButton|RuleCodexButton|AutoProgress"},
+			{screen="APPEARANCE",group="CharacterDetailUI",root="ScreenRoot/Window",width=1840,names="AppearanceLayout"},
+			{screen="SQUAD",group="ExpeditionPresentationUI",root="SafeArea/SquadScreen",width=1840,names="Window"},
+			{screen="RESULT",group="ExpeditionPresentationUI",root="SafeArea/ResultScreen",width=920,names="Header|RewardPanel|ResultClaimButton"}
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareCurrent()
+		-- Route preparation can invoke this while the transition still owns input and opacity.
+		if self.Profiles == nil then return end
+		local screen = _UIScreenStateLogic.CurrentScreen
+		for _, profile in ipairs(self.Profiles) do
+			local active = false
+			for name in string.gmatch(profile.screen,"[^|]+") do if name == screen then active = true end end
+			local restore = (profile.screen == "LIFECYCLE" and screen == "SCOUT")
+				or (profile.screen == "APPEARANCE" and screen == "CHARACTER_META")
+				or (profile.screen == "MANAGEMENT" and screen == "MEMBER_DETAIL")
+			if active or restore then self:Layout(profile,restore) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Layout(table profile, boolean restore)
+		-- Keep the existing vertical fit and use all but 24 units at either safe edge.
+		local rootPath = "/ui/" .. profile.group .. "/" .. profile.root
+		local root = _EntityService:GetEntityByPath(rootPath)
+		local group = _EntityService:GetEntityByPath("/ui/" .. profile.group)
+		if not isvalid(root) or not isvalid(group) then return end
+		local t = root.UITransformComponent
+		local safeWidth = _UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize.x
+		local available = safeWidth - 48 - 2*math.abs(t.anchoredPosition.x)
+		local factor = restore and 1 or math.max(0.1,available/math.max(0.01,t.UIScale.x)/profile.width)
+		local grids = {}
+		for name in string.gmatch(profile.names,"[^|]+") do
+			local entity = root:GetChildByName(name)
+			if isvalid(entity) then self:ResizeTree(entity,factor,grids,false) end
+		end
+		for _, gridEntity in ipairs(grids) do gridEntity.GridViewComponent:Refresh(false,true) end
+		if profile.lastFactor == nil or math.abs(profile.lastFactor-factor)>0.001 then
+			profile.lastFactor = factor
+			log("DE-UI SAFE_CONTENT screen=" .. _UIScreenStateLogic.CurrentScreen
+				.. " factor=" .. tostring(factor) .. " bodyWidth=" .. tostring(profile.width*factor*t.UIScale.x)
+				.. " safeWidth=" .. tostring(safeWidth) .. " restore=" .. tostring(restore))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResizeTree(Entity entity, number factor, table grids, boolean gridItem)
+		-- Resize layout rectangles and offsets, never glyph or character transforms.
+		local t = entity.UITransformComponent
+		if t == nil then return end
+		local name = entity.Name
+		if name == "MailboxButton" then return end
+		if name == "Count" and entity.Parent.Name == "Gallery" then return end
+		if name == "Header" and entity.Parent.Name == "Surface"
+			and entity.Parent.Parent.Name == "AppearanceLayout" then return end
+		if string.find(name,"Dim",1,true) or string.find(name,"Popup",1,true)
+			or string.find(name,"Confirm",1,true) or string.find(name,"DismissOutside",1,true) then return end
+		local key = tostring(entity.Id)
+		local rec = self.Geometry[key]
+		if rec == nil then
+			rec = {x=t.anchoredPosition.x,width=t.RectSize.x,lastX=t.anchoredPosition.x,lastWidth=t.RectSize.x}
+			self.Geometry[key] = rec
+		end
+		if math.abs(t.anchoredPosition.x-rec.lastX)>0.1 then rec.x=t.anchoredPosition.x end
+		if math.abs(t.RectSize.x-rec.lastWidth)>0.1 then rec.width=t.RectSize.x end
+		local avatar = entity.AvatarGUIRendererComponent ~= nil or entity.SkeletonGUIRendererComponent ~= nil
+		local sprite = entity.SpriteGUIRendererComponent
+		local icon = sprite ~= nil and entity.TextGUIRendererComponent == nil and entity.ButtonComponent == nil
+			and rec.width <= 240 and t.RectSize.y <= 240 and math.abs(rec.width-t.RectSize.y)<24
+		if not gridItem then
+			local pos = t.anchoredPosition
+			local x = rec.x*factor
+			if math.abs(pos.x-x)>0.01 then t.anchoredPosition=Vector2(x,pos.y) end
+		end
+		local fixedX = math.abs(t.AnchorsMax.x-t.AnchorsMin.x)<0.001
+		if fixedX and not avatar and not icon then
+			local size=t.RectSize
+			local width=rec.width*factor
+			if math.abs(size.x-width)>0.01 then t.RectSize=Vector2(width,size.y) end
+		end
+		rec.lastX=t.anchoredPosition.x
+		rec.lastWidth=t.RectSize.x
+		if avatar or icon then return end
+		-- GraphHost is the viewport. Nodes, edges and moving layers have their own coordinate owner.
+		if name == "GraphHost" then return end
+		if name == "MemberScroll" then
+			-- The recycler owns pooled card positions and sizes; never stretch its live cells.
+			local recycler = _ExpeditionDispatchUILogic.MemberRecycler
+			if recycler ~= nil and isvalid(recycler.Item) and isvalid(recycler.ViewPort) then
+				local columns = math.max(1,math.floor((t.RectSize.x-recycler.Padding.x-recycler.Padding.z+recycler.Spacing.x)
+					/math.max(1,recycler.Item.UITransformComponent.RectSize.x+recycler.Spacing.x)))
+				if rec.viewportWidth ~= t.RectSize.x or recycler.CrossAxisItemCount ~= columns then
+					rec.viewportWidth=t.RectSize.x
+					recycler.CrossAxisItemCount=columns
+					recycler:SetViewportRectSize(Vector2(t.RectSize.x,recycler.ViewPort.UITransformComponent.RectSize.y))
+					recycler:Refresh(false)
+					log("DE-UI DISPATCH_GRID_LAYOUT columns=" .. tostring(columns) .. " width=" .. tostring(t.RectSize.x))
+				end
+			end
+			return
+		end
+		local grid=entity.GridViewComponent
+		if grid ~= nil then
+			-- GridView owns cell rectangles. Spend extra width on columns, preserving card art.
+			if rec.columns == nil then rec.columns=grid.FixedCount end
+			local columns = rec.columns
+			if grid.FixedType == GridViewFixedType.ColumnCountFixed then
+				columns = math.max(1,math.floor((t.RectSize.x-grid.Padding.left-grid.Padding.right+grid.Spacing.x)
+					/math.max(1,grid.CellSize.x+grid.Spacing.x)))
+			end
+			if grid.FixedCount ~= columns then
+				grid.FixedCount=columns
+				table.insert(grids,entity)
+			end
+			return
+		end
+		for _, child in ipairs(entity.Children:ToTable()) do self:ResizeTree(child,factor,grids,false) end
+	end
+end

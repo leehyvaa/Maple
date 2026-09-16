@@ -17,7 +17,9 @@ script UIScreenDismissLogic extends Logic
 		self.HomeLookupDelay = 0
 		-- Maker may restore authored entities as enabled on import; enforce the exploration exception.
 		for _, path in ipairs({ "/ui/ManualExplorationUI/ScreenRoot/Window/CloseButton",
-			"/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/DismissBackButton" }) do
+			"/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/DismissBackButton",
+			"/ui/ExpeditionPresentationUI/SafeArea/ResultScreen/DismissBackButton",
+			"/ui/ExpeditionPresentationUI/SafeArea/ResultScreen/DismissHomeButton" }) do
 			local button = _EntityService:GetEntityByPath(path)
 			if isvalid(button) then button.Enable = false end
 		end
@@ -100,6 +102,7 @@ script UIScreenDismissLogic extends Logic
 		local entry = self:GetActiveEntry()
 		if entry ~= nil then self:DismissEntry(entry, "ESC") return end
 		local screen = _UIScreenStateLogic.CurrentScreen
+		if screen == "RESULT" then return end
 		if screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" or screen == "NODE" then
 			log("DE-UI DISMISS_EXPLORATION_BLOCKED screen=" .. screen)
 			return
@@ -115,6 +118,7 @@ script UIScreenDismissLogic extends Logic
 		if self.InputCooldown > 0 or not _UITransitionStatusLogic:IsIdle() then return end
 		if not self:IsActive(entry) or self:GetActiveEntry() ~= entry then return end
 		local screen = _UIScreenStateLogic.CurrentScreen
+		if screen == "RESULT" and entry.screen == "RESULT" then return end
 		if screen == "PRODUCT_HOME" and _UIScreenStateLogic.CurrentProductSection == "HOME" and entry.screen == "PRODUCT_HOME" then
 			log("DE-UI DISMISS_HOME_FLOOR")
 			return

@@ -26,6 +26,10 @@ script UIScreenHistoryLogic extends Logic
 	method void CaptureCurrent()
 		-- Checkpoint before session cleanup and internal L-page changes; never record loading pages.
 		if self.Pending ~= nil or self.Visits == nil then return end
+		if _UIScreenStateLogic.CurrentScreen=="RESULT" then
+			if self:Depth()>0 then self:Reset() end
+			return
+		end
 		local visit = _UIScreenHistoryStateLogic:Capture()
 		if visit == nil then return end
 		if visit.location == "PRODUCT_HOME:HOME" then
@@ -131,7 +135,7 @@ script UIScreenHistoryLogic extends Logic
 		if not _UITransitionStatusLogic:IsIdle() then return end
 		local screen = _UIScreenStateLogic.CurrentScreen
 		-- Gameplay consumes the previous preparation flow. It must never be replayed by Back.
-		if screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" or screen == "NODE" or screen == "COMBAT" then
+		if screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" or screen == "NODE" or screen == "COMBAT" or screen == "RESULT" then
 			if self:Depth() > 0 then self:Reset() log("DE-UI HISTORY_GAMEPLAY_BOUNDARY") end
 			return
 		end
