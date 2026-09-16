@@ -1,0 +1,133 @@
+@Logic
+script UIViewportLayoutLogic extends Logic
+
+	property Entity Background = "54d7b609-ccf4-4cda-9be6-66d9e2738c96"
+	property Entity HomeWindow = "7314a833-fa56-4d8e-8acd-91bf15e0206d"
+	property Entity HomeHeader = "1ea7b326-1632-46e4-b93e-992f99be1d0b"
+	property Entity LoadingRoot = "71f1f088-dd64-425d-a369-52af880f12a9"
+	property Entity LoadingBackdrop = "927a266c-a821-4d2e-a433-f689d232374c"
+	property Entity LoadingArtwork = "b71717f2-be97-4835-bcdc-f37033bc8b87"
+	property Entity StartupBlackout = "e59e4b30-87b5-4677-98c4-78f2826dfddc"
+	property Entity TransitionRoot = "fba4db08-ac19-4e93-8020-de5962d982f8"
+	property Entity TransitionBackdrop = "7dd94d7a-426f-4dca-b2b1-5965333143ab"
+	property string ViewportKey = ""
+	property number PollElapsed = 0
+	property integer SettlePasses = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.ViewportKey = ""
+		self.PollElapsed = 0
+		self:RefreshLayout()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		self.PollElapsed += delta
+		if self.PollElapsed < 0.1 then return end
+		self.PollElapsed = 0
+		self:RefreshLayout()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshLayout()
+		if not isvalid(self.Background) or not isvalid(self.HomeWindow)
+			or not isvalid(self.LoadingRoot) or not isvalid(self.LoadingBackdrop)
+			or not isvalid(self.LoadingArtwork) or not isvalid(self.StartupBlackout)
+			or not isvalid(self.TransitionRoot) or not isvalid(self.TransitionBackdrop) then return end
+		local width = _UILogic.ScreenWidth
+		local height = _UILogic.ScreenHeight
+		if width <= 0 or height <= 0 then return end
+		-- The always-visible group reports the engine safe area, including asymmetric insets.
+		local parent = self.Background.Parent.UITransformComponent
+		local size = parent.RectSize
+		if size.x <= 0 or size.y <= 0 then return end
+		local center = _UILogic:ScreenToLocalUIPosition(Vector2(width / 2, height / 2), parent)
+		local key = string.format("%d:%d:%.1f:%.1f:%.1f:%.1f:%s", width, height,
+			size.x, size.y, center.x, center.y, tostring(Environment:IsMobilePlatform()))
+		if key ~= self.ViewportKey then
+			self.ViewportKey = key
+			-- Maker can append a newly imported child despite its authored display order.
+			_UILogic:SetSiblingIndex(self.LoadingBackdrop.UITransformComponent, 1)
+			self:FitHome()
+			self:FitDesign(self.LoadingRoot)
+			self:CoverScreen(self.TransitionRoot, 0)
+			-- Reapply coverage after the engine has propagated the new parent transforms.
+			self.SettlePasses = 2
+			log("DE-UI VIEWPORT screen=" .. tostring(width) .. "x" .. tostring(height)
+				.. " safe=" .. tostring(size) .. " center=" .. tostring(center)
+				.. " homeScale=" .. tostring(self.HomeWindow.UITransformComponent.UIScale.x))
+		end
+		if self.SettlePasses <= 0 then return end
+		self:CoverScreen(self.Background, 64)
+		self:CoverScreen(self.LoadingBackdrop, 64)
+		self:CoverScreen(self.LoadingArtwork, 0)
+		self:CoverScreen(self.StartupBlackout, 64)
+		self:CoverScreen(self.TransitionBackdrop, 64)
+		self.SettlePasses -= 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitHome()
+		-- Content uses the full safe height; only its horizontal center follows the
+		-- physical screen. The background and header paint beyond the safe rectangle.
+		local parent = self.Background.Parent.UITransformComponent
+		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0, 0), parent)
+		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
+		local centerX = (lower.x + upper.x) / 2
+		local availableWidth = parent.RectSize.x - 2 * math.abs(centerX)
+		local scale = math.max(0.01, math.min(1, availableWidth / 1920, parent.RectSize.y / 1080))
+		local transform = self.HomeWindow.UITransformComponent
+		transform.AlignmentOption = AlignmentType.Center
+		transform.Pivot = Vector2(0.5, 0.5)
+		transform.RectSize = Vector2(1920, 1080)
+		transform.anchoredPosition = Vector2(centerX, 0)
+		transform.UIScale = Vector3(scale, scale, 1)
+		if isvalid(self.HomeHeader) then
+			local header = self.HomeHeader.UITransformComponent
+			local bottom = 540 - 102
+			local top = math.max(540, upper.y / scale) + 32
+			header.AlignmentOption = AlignmentType.Center
+			header.Pivot = Vector2(0.5, 0.5)
+			header.RectSize = Vector2((upper.x - lower.x) / scale + 64, top - bottom)
+			header.anchoredPosition = Vector2(0, (top + bottom) / 2)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitDesign(Entity target)
+		-- ScreenRoot can be temporarily scaled by the entry animation. Measure the
+		-- unanimated UI group, whose safe-area coordinates match both design parents.
+		local parent = self.Background.Parent.UITransformComponent
+		local center = Vector2(0, 0)
+		local scale = 1
+		if Environment:IsMobilePlatform() then
+			center = _UILogic:ScreenToLocalUIPosition(
+				Vector2(_UILogic.ScreenWidth / 2, _UILogic.ScreenHeight / 2), parent)
+			-- A physically centered rectangle must fit inside both sides of the safe area.
+			local availableWidth = parent.RectSize.x - 2 * math.abs(center.x)
+			local availableHeight = parent.RectSize.y - 2 * math.abs(center.y)
+			scale = math.max(0.01, math.min(1, availableWidth / 1920, availableHeight / 1080))
+		end
+		local transform = target.UITransformComponent
+		transform.AlignmentOption = AlignmentType.Center
+		transform.Pivot = Vector2(0.5, 0.5)
+		transform.RectSize = Vector2(1920, 1080)
+		transform.anchoredPosition = center
+		transform.UIScale = Vector3(scale, scale, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CoverScreen(Entity target, number bleed)
+		local parent = target.Parent.UITransformComponent
+		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0, 0), parent)
+		local upper = _UILogic:ScreenToLocalUIPosition(
+			Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
+		local transform = target.UITransformComponent
+		transform.AlignmentOption = AlignmentType.Center
+		transform.Pivot = Vector2(0.5, 0.5)
+		transform.UIScale = Vector3(1, 1, 1)
+		transform.RectSize = Vector2(upper.x - lower.x + bleed, upper.y - lower.y + bleed)
+		transform.anchoredPosition = Vector2((lower.x + upper.x) / 2, (lower.y + upper.y) / 2)
+	end
+end
