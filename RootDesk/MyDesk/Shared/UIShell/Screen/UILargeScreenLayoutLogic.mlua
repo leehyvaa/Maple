@@ -248,12 +248,28 @@ script UILargeScreenLayoutLogic extends Logic
 		end
 		local safe=_UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
 		local y=safe.y/2-51*owner.UITransformComponent.UIScale.y
-		local right=safe.x/2-68
-		self:PlaceChrome(owner,owner:GetChildByName("SettingsButton"),right,y,88,88,1)
-		self:PlaceChrome(owner,owner:GetChildByName("LiveOpsButton"),right-208,y,88,88,1)
+		local left=-safe.x/2
+		local f=owner.UITransformComponent.UIScale.y
+		local right=safe.x/2
+		self:PlaceChrome(owner,owner:GetChildByName("SettingsButton"),right-68,y,88,88,1)
+		self:PlaceChrome(owner,owner:GetChildByName("LiveOpsButton"),right-324,y,88,88,1)
 		local mail=_EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/MailboxButton")
-		self:PlaceChrome(owner,mail,right-104,y,88,88,1)
-		self:PlaceChrome(owner,owner:GetChildByName("StateText"),right-346,y,156,40,1)
+		self:PlaceChrome(owner,mail,right-196,y,88,88,1)
+		self:PlaceChrome(owner,owner:GetChildByName("ExpeditionHeader"),left+24+225*f,y,450,88,f)
+		-- Identity at the safe left edge, resources centered, utility buttons at the right.
+		local resourceOrigin=-44*f
+		self:PlaceChrome(owner,owner:GetChildByName("ResourceChip"),resourceOrigin+44*f,y,632,72,f)
+		for _,item in ipairs({
+			{name="MesoIcon",x=-245,width=34,height=34},
+			{name="ResourceHudText",x=-148,width=140,height=50},
+			{name="EnergyIcon",x=-45,width=38,height=38},
+			{name="EnergyHudText",x=72,width=180,height=50},
+			{name="DimensionCrystalIcon",x=215,width=38,height=38},
+			{name="DimensionCrystalHudText",x=295,width=106,height=50}
+		}) do
+			self:PlaceChrome(owner,owner:GetChildByName(item.name),resourceOrigin+item.x*f,y,item.width,item.height,f)
+		end
+		self:PlaceChrome(owner,owner:GetChildByName("StateText"),right-470,y,156,40,1)
 	end
 
 	@ExecSpace("ClientOnly")

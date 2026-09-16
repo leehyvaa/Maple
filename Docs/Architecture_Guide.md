@@ -58,7 +58,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 배치 준비 순서: `UILargeScreenLayoutLogic.PrepareViewport`가 최초 로딩 및 뷰포트 변경 시 숨겨진 L 화면의 본문과 제목까지 미리 배치한다. 실제 화면 진입은 `UITransitionLogic`이 라우트 실행 직후 `PrepareCurrentLayout`을 호출해 창 배율 → 콘텐츠 폭 → 헤더 순서로 계산한 후 페이드를 시작한다. 같은 루트의 탭 전환·즉시 진입도 준비를 거친다. 정비·외모 데이터 렌더 및 창고 배치 완료 시에는 같은 호출로 외부 초기화가 바꾼 값을 해당 처리 안에서 보정한다. 프레임마다 전체 콘텐츠를 재배치하지 않는다.
 
-`PlaceChrome`은 중첩된 부모의 anchor/pivot/scale을 계산해 동일한 Safe Area 좌표에 헤더 요소를 배치한다. `PrepareScreenTitle`은 L 제목의 글꼴·크기·중앙 위치와 우측 보조 정보를 소유한다. `PrepareHomeChrome`은 이벤트→우편함→설정 순서를 유지하며 설정 우측 끝을 본문 우측 끝에 맞춘다. 우편함·갤러리 대원 수·외모 헤더는 본문 재배치에서 제외하여 두 레이아웃 작성자가 충돌하지 않게 한다. 시설 제목 작성은 `FacilityClinicUILogic.Render`의 OpenMode 분기로 스카우트/치료소를 구분한다.
+`PlaceChrome`은 중첩된 부모의 anchor/pivot/scale을 계산해 동일한 Safe Area 좌표에 헤더 요소를 배치한다. `PrepareScreenTitle`은 L 제목의 글꼴·크기·중앙 위치와 우측 보조 정보를 소유한다. `PrepareHomeChrome`은 왼쪽에 원정대 프로필, 중앙에 자원 3종, 오른쪽에 이벤트→우편함→설정를 배치한다. 우편함·갤러리 대원 수·외모 헤더는 본문 재배치에서 제외하여 두 레이아웃 작성자가 충돌하지 않게 한다. 시설 제목 작성은 `FacilityClinicUILogic.Render`의 OpenMode 분기로 스카우트/치료소를 구분한다.
 
 `UIViewportLayoutLogic.FitLoadingChrome`은 로딩바·트랙·안내·퍼센트·팁을 안전 영역 하단에 배치한다. 바 중심은 하단 +24+50×배율, Rail 높이는 210×배율이다. 원본 바의 투명 여백 대신 실제 발광 띠 위치를 기준으로 한다. 뷰포트와 부모 배율·위치가 같으면 재계산하지 않으며, `IllustratedLoadingLogic.SetProgress`는 이를 요청한 뒤 FillAmount만 변경한다. 배경 그림의 전체 화면 덮기와 하단 정보의 Safe Area 배치는 별도 계산이다.
 
@@ -979,3 +979,7 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 정비·창고의 공통 제목/배율은 UILargeScreenLayoutLogic이 단독 소유한다. MaintenanceDetailLayoutLogic의 갤러리 렌더 및 WarehousePresentationLogic.ApplyHeader는 구 제목 좌표를 복원하지 않는다. MaintenanceDetailLayoutLogic.ArmGalleryReveal은 준비된 대원·교관 GridView 셀에 ALPHA 순차 연출만 적용하여 네이티브 레이아웃과 충돌하지 않는다. 서버 데이터 조회와 첫 셀 생성은 별도 비용으로 남는다. 우편함·이벤트·설정의 제목과 내부 배치는 각 .ui에서 지정한다.
 
 - 2026-09-16 안전 영역 정렬: `UILargeScreenLayoutLogic.Apply`의 모든 L 화면은 안전 영역 중앙과 전체 폭으로 배치한다. 비대칭 좌우 여백을 본문 폭에서 중복 차감하지 않는다. 전체 화면 배경·상단 장식만 실제 화면 중심 오프셋을 사용한다. 본부 자원 3종은 하나의 `ResourceChip` 배경으로 감싸며, 차원결정 숫자 오른쪽 여백을 줄인다. 미니게임 테스트·운영 버튼은 시설 패널 하단 안쪽에 배치한다.
+
+메인 상단은 왼쪽에 레벨·마크·이름, 중앙에 자원 3종과 ResourceChip, 오른쪽에 이벤트 → 우편 → 설정 순서로 배치한다. 양끝은 안전 영역에서 24 UI 단위 안쪽에 맞추고 서버 상태는 오른쪽 아이콘 묶음 왼편에 둔다.
+
+로딩 진입은 처음부터 불투명한 StartupBlackout으로 전체 화면을 가린다. 이미지 준비·해상도 샘플 안정 및 실제 그림 위치/크기·뷰포트 0.5초 안정, 화면 덮기 보정 완료 후 가림막을 페이드 없이 즉시 해제한다. 로딩 중 뷰포트가 바뀌면 보정 전에 다시 가린다. 본부 리그 표의 열 제목은 ColumnName/Played/Points/Score로 분리하여 기존 데이터 열과 같은 가로 영역에 중앙 정렬한다. 데이터 행의 위치는 유지한다.
