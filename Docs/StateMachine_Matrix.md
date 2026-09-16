@@ -50,6 +50,36 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
 
+## Exploration Entry Flow (R1)
+
+| 현재 상태 | 입력 / 트리거 | 조건 / 가드 | 처리 / 부수효과 | 다음 상태 |
+|---|---|---|---|---|
+| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 진행 중이거나 미정산인 탐험 없음 (`activeRun == nil` and `job == nil`) | `DISPATCH_OVERVIEW` 확인 후 `OPEN_EXPEDITION_DISPATCH` 라우팅 | DISPATCH (던전 선택) |
+| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 진행 중 또는 미정산 탐험 존재 | `ExplorationEntryUI` 팝업(960×580) 활성화, 던전·소대·진행 요약 표시 | EXPLORATION_ENTRY_POPUP |
+| EXPLORATION_ENTRY_POPUP | '이어하기' 클릭 | 수동 탐험 (`activeRun != nil`) | `OPEN_MANUAL` 내비게이션으로 기존 진행 노드맵 복귀 | MANUAL_DUNGEON |
+| EXPLORATION_ENTRY_POPUP | '이어하기' 클릭 | 자동 탐험 (`job != nil`) | 상태에 따라 `OPEN_AUTO` 또는 `OPEN_AUTO_CLAIM` 내비게이션 | AUTO_REPLAY / AUTO_CLAIM |
+| EXPLORATION_ENTRY_POPUP | '새 탐험' 클릭 | 확인 진행 중 아님 | 기존 수동 run 포기/정산 또는 자동 job 취소/정산 요청, 슬롯 해제 확인 | DISPATCH (던전 선택) |
+| EXPLORATION_ENTRY_POPUP | '탐험 종료' 클릭 | 확인 진행 중 아님 | 기존 탐험 취소/정산 요청 후 "탐험을 취소하고 복귀했습니다." 안내 표시 | PRODUCT_HOME |
+| EXPLORATION_ENTRY_POPUP | 닫기 / ESC / 바깥 클릭 | Phase == READY | 팝업 닫기 및 세션 정리, 본부 메인화면 유지 | PRODUCT_HOME |
+
+## Skill Loadout Flow
+
+| 현재 상태 | 입력 / 트리거 | 조건 / 가드 | 처리 / 부수효과 | 다음 상태 |
+|---|---|---|---|---|
+| MANAGEMENT / MEMBER_DETAIL | '스킬 관리' 버튼 클릭 (`OPEN_CHARACTER_SKILLS`) | 캐릭터 ID 유효 | 부모 화면 유지, `SkillLoadoutUI` 팝업 표시, 슬롯 1~5 및 고유 스킬, 보유 스킬석 투영 | SKILL_LOADOUT_POPUP |
+| NODE (전투 배치 준비) | 출전 대원 클릭 (`OPEN_CHARACTER_SKILLS`) | 배치 준비 중, 전투 미시작 | 전투 시작 차단, 대원 스킬 및 슬롯 조회 팝업 표시 (전투 준비 중에는 확인 전용) | SKILL_LOADOUT_POPUP |
+| SKILL_LOADOUT_POPUP | 슬롯 및 스킬석 선택 후 [적용] 클릭 | 본부 정비 중, 슬롯 규칙 만족 | `RequestUseSkillStone` 요청, 스킬석 1개 소모, 슬롯 스킬 교체 및 숙련도 환급 반영 | SKILL_LOADOUT_POPUP |
+| SKILL_LOADOUT_POPUP | 닫기 / ESC / 부모 화면 이탈 | 항상 | 팝업 닫기 및 핸들러 해제, 부모 화면 복귀 | 부모 화면 (MANAGEMENT / NODE) |
+
+## Promotion Personality Comparison Flow
+
+| 현재 상태 | 입력 / 트리거 | 조건 / 가드 | 처리 / 부수효과 | 다음 상태 |
+|---|---|---|---|---|
+| MEMBER_DETAIL (승급 팝업) | 승급 성공 응답 수신 | 승급 수령 요청 ID 및 대원 ID 일치 | `PromotionPersonalityPopup` 표시, 기존 성격 vs 새 후보 성격 이름·설명·효과 비교 | PROMOTION_PERSONALITY_POPUP |
+| PROMOTION_PERSONALITY_POPUP | '기존 유지' 클릭 | 저장 처리 중 아님 | 기존 성격 유지 확정 서버 저장 요청, 성공 시 팝업 닫기 및 정비 갱신 | MEMBER_DETAIL |
+| PROMOTION_PERSONALITY_POPUP | '새 성격 적용' 클릭 | 저장 처리 중 아님 | 새 후보 성격 적용 서버 저장 요청, 성공 시 팝업 닫기 및 정비 갱신 | MEMBER_DETAIL |
+| PROMOTION_PERSONALITY_POPUP | '나중에 선택' / ESC | 항상 | 후보 보존, 저장하지 않고 팝업만 닫기 | MEMBER_DETAIL |
+
 ## Maker Skill Showcase
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
