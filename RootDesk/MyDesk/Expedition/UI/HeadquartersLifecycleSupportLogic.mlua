@@ -318,6 +318,8 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			return
 		end
 		log("DE-ARCH HEADQUARTERS_UI_UNWIRE")
+		_UIScreenStateLogic:UnbindAll(view.Handlers)
+		view._T.resumeCardBound = false
 		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
 		view.ManagementButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.management)
 		view.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.manual)
@@ -415,6 +417,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ScheduleEntryWarmup(HeadquartersUILogic view)
+		self:RenderResumeCard(view, {})
 		-- Defer a bounded warm-up until HOME has had time to finish its transition.
 		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
 		view._T.entryWarmTimer = _TimerService:SetTimerOnce(function()
@@ -439,6 +442,61 @@ script HeadquartersLifecycleSupportLogic extends Logic
 					end)
 			end
 		end, 0.35)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderResumeCard(HeadquartersUILogic view, table overview)
+		local root = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ResumeCard")
+		if not isvalid(root) then return end
+		local run = overview.activeRun ~= nil and overview.activeRun.run or nil
+		if run ~= nil and run.state ~= "ACTIVE_WAITING_INPUT" and run.state ~= "FINISHED_UNCLAIMED" then run = nil end
+		local job = nil
+		local regularSquad = (overview.squads or {})[1]
+		for key, candidate in pairs(overview.pendingJobs or {}) do
+			if key ~= "schemaVersion" and type(candidate) == "table" and regularSquad ~= nil
+				and candidate.snapshot ~= nil and candidate.snapshot.squadId == regularSquad.squadId
+				and candidate.jobType == "AUTO_EXPLORATION" and candidate.state ~= "CLAIMED" and candidate.state ~= "CANCELLED" then
+				job = candidate break
+			end
+		end
+		local button = root:GetChildByName("Continue")
+		view._T.resumeAction = ""
+		view._T.resumePayload = ""
+		root.Enable = run ~= nil or job ~= nil
+		local title = ""
+		local summary = ""
+		if run ~= nil then
+			title = _PresentationCopyCatalogLogic:ContentText("dungeon", run.dungeonId, run.dungeonName)
+			local manual = run.manual or {}
+			summary = (run.state == "FINISHED_UNCLAIMED" and "탐험 완료 · 정산 대기" or "수동 탐험 진행 중")
+				.. "\n" .. tostring(run.currentNodeId) .. " · " .. tostring(manual.elapsedTicks or 0) .. "틱 · 보급 " .. tostring(manual.supply or 0)
+			view._T.resumeAction = "OPEN_MANUAL"
+			view._T.resumePayload = _HttpService:JSONEncode({ squadId = run.squadId, dungeonId = run.dungeonId, dungeonName = run.dungeonName })
+		elseif job ~= nil then
+			title = _PresentationCopyCatalogLogic:ContentText("dungeon", job.dungeonId or "", job.dungeonName or "자동 탐험")
+			summary = job.state == "CLAIMABLE" and "탐험 완료 · 정산 대기" or "소대가 던전을 탐험하고 있습니다."
+			view._T.resumeAction = (job.state == "CLAIMABLE" or job.state == "DISPATCHED") and "OPEN_AUTO_CLAIM" or "OPEN_AUTO"
+			view._T.resumePayload = _HttpService:JSONEncode({ jobId = job.jobId,
+				squadId = job.snapshot.squadId, dungeonId = job.dungeonId, dungeonName = title })
+		end
+		root:GetChildByName("Title").TextGUIRendererComponent.Text = title
+		root:GetChildByName("Summary").TextGUIRendererComponent.Text = summary
+		local dungeonId = run ~= nil and run.dungeonId or (job ~= nil and job.dungeonId or "")
+		local image = root:GetChildByName("PreviewIcon")
+		local ruid = dungeonId ~= "" and _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId, "SELECT_BACKGROUND") or ""
+		image.Enable = ruid ~= ""
+		if image.Enable then image.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		button.Enable = view._T.resumeAction ~= ""
+		button.TextGUIRendererComponent.Text = run ~= nil and run.state == "FINISHED_UNCLAIMED" and "정산하기" or "이어하기"
+		if not view._T.resumeCardBound then
+			view._T.resumeCardBound = true
+			_UIScreenStateLogic:BindClick(view.Handlers, button, function()
+				if view.CurrentScreen == "HOME" and (view._T.resumeAction or "") ~= "" then
+					_UIScreenStateLogic:Navigate(view._T.resumeAction, view._T.resumePayload)
+				end
+			end)
+		end
+		log("DE-HOME RESUME_CARD action=" .. view._T.resumeAction .. " manual=" .. tostring(run ~= nil) .. " auto=" .. tostring(job ~= nil))
 	end
 
 	@ExecSpace("ClientOnly")

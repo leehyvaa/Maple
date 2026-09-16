@@ -319,7 +319,11 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenForDispatch(string characterId)
 		-- Reuses the full equipment editor while remembering the active dispatch session.
-		_MaintenanceDetailLayoutLogic:OpenDetail(_HttpService:JSONEncode({characterId=characterId,tab="OVERVIEW"}))
+		_MaintenanceDetailLayoutLogic.Mode = "GALLERY"
+		self._T.maintenanceLoading = true
+		_MaintenanceDetailLayoutLogic:PrepareShell(false)
+		self:SelectTab("CHARACTER")
+		self:Open()
 		self.ReturnRoute = "DISPATCH"
 		self.SelectedCharacterId = characterId
 		self:SelectTab("CHARACTER")

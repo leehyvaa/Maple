@@ -789,8 +789,9 @@ script HeadquartersUILogic extends Logic
 			and (self._T.entryWarmId or "") ~= "" and envelope.clientActionId == self._T.entryWarmId then
 			self._T.entryWarmId = ""
 			if envelope.ok then
-				_HeadquartersLifecycleSupportLogic:WarmEntryAppearances(
-					_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation))
+				local overview = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+				_HeadquartersLifecycleSupportLogic:WarmEntryAppearances(overview)
+				_HeadquartersLifecycleSupportLogic:RenderResumeCard(self, overview)
 			end
 			return
 		end

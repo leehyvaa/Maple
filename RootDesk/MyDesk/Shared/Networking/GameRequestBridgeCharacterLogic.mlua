@@ -16,6 +16,14 @@ script GameRequestBridgeCharacterLogic extends Logic
 		local callerUserId = senderUserId
 		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestSetSquad", function()
 			local userId = callerUserId
+			-- Preset saves share the authenticated, rate-limited formation endpoint, but never dispatch.
+			if string.sub(squadId, 1, 7) == "PRESET:" then
+				_GameRequestBridgeSupportLogic:DispatchMutation(s, "SaveDispatchPreset", userId, clientActionId, function()
+					return _SquadApplicationLogic:SaveDispatchPreset(s.Entity, squadId,
+						{ firstCharacterId, secondCharacterId, thirdCharacterId }, expectedVersion, clientActionId)
+				end)
+				return
+			end
 			_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetSquad", userId, clientActionId, function()
 				return _SquadApplicationLogic:SetSquad(s.Entity, squadId, firstCharacterId,
 					secondCharacterId, thirdCharacterId, expectedVersion, clientActionId)

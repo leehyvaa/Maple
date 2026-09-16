@@ -51,7 +51,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.MembersStep = _EntityService:GetEntityByPath(membersStepPath)
 		view.SelectionTextEntity = _EntityService:GetEntityByPath(membersStepPath .. "/SelectionText")
 		view.ConfirmMembersEntity = _EntityService:GetEntityByPath(
-			"/ui/ExpeditionDispatchUI/ScreenRoot/Window/ConfirmMembersButton")
+			"/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/Footer/ConfirmMembersButton")
 		if isvalid(view.ConfirmMembersEntity) then
 			view.ConfirmMembersEntity.Enable = false
 		end
@@ -111,11 +111,12 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.MemberRecycler.onUpdateCell = function(index, entity)
 			_ExpeditionDispatchRosterViewSupportLogic:UpdateMemberRecycleCell(view, index, entity)
 		end
-		log("DE-DISPATCH UI_READY rosterMode=RECYCLE steps=2 recovery=SQUADS")
+		log("DE-DISPATCH UI_READY rosterMode=RECYCLE steps=2 recovery=HOME_CARD")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportWireDispatchFlowButtons(ExpeditionDispatchUILogic view)
+		_ExpeditionDispatchRosterViewSupportLogic:WireExplorationPreview(view)
 		view.Handlers.close = _UIScreenStateLogic:BindClick(view.Handlers, view.CloseButton.Entity, view.Back)
 		view.Handlers.back = _UIScreenStateLogic:BindClick(view.Handlers, view.BackButton.Entity, view.Back)
 		view.Handlers.lower = _UIScreenStateLogic:BindClick(view.Handlers, view.LowerButton.Entity, function()
@@ -178,7 +179,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view.ManualEmergencyConfirmYesButton.Entity, view.ConfirmManualEmergencyExit)
 		view.Handlers.manualEmergencyNo = _UIScreenStateLogic:BindClick(view.Handlers,
 			view.ManualEmergencyConfirmNoButton.Entity, view.CloseManualEmergencyExit)
-		view.AutoExploreToggle = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/AutoExploreToggle")
+		view.AutoExploreToggle = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/Footer/AutoExploreToggle")
 		view.Handlers.autoToggle = _UIScreenStateLogic:BindClick(view.Handlers, view.AutoExploreToggle, view.ToggleAutomaticExploration)
 		if isvalid(view.ConfirmMembersEntity) then
 			view.Handlers.confirmMembers = _UIScreenStateLogic:BindClick(view.Handlers, view.ConfirmMembersEntity,
@@ -431,6 +432,10 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		local operation = event.Action
+		if operation == "SaveDispatchPreset" then
+			_ExpeditionDispatchRosterViewSupportLogic:ApplyPresetResult(view, envelope)
+			return
+		end
 		local decodedDispatchPayload = nil
 		if operation == "GetDispatchData" then
 			if (view._T.dispatchReadId or "") == "" or envelope.clientActionId ~= view._T.dispatchReadId then return end

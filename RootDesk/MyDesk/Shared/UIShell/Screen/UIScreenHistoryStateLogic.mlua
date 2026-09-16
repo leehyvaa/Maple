@@ -102,7 +102,20 @@ script UIScreenHistoryStateLogic extends Logic
 				_HeadquartersUILogic:Open(state.section)
 			end
 		elseif screen == "DUNGEON_EXPEDITION" then
-			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_DUNGEON_EXPEDITION", state.purpose)
+			local view = _ExpeditionDispatchUILogic
+			if state.step == "MEMBERS" and view.Snapshot ~= nil and not view.Snapshot.dispatchOverview
+				and view.SelectedDungeon ~= nil and view.SelectedDungeon.dungeonId == state.dungeonId then
+				view.SelectedMemberIds = self:Copy(state.members)
+				view.SelectedDetailCharacterId = state.detail
+				view.SelectedSquadId = state.squad
+				view.DispatchPurpose = state.purpose
+				view.AutomaticExploration = state.automatic
+				pending.directDispatchMembers = true
+				_UIScreenCoordinatorLogic:RouteImmediate("RETURN_DUNGEON_EXPEDITION", "")
+				log("DE-UI DISPATCH_RETURN_DIRECT members=" .. tostring(#view.SelectedMemberIds))
+			else
+				_UIScreenCoordinatorLogic:RouteImmediate("OPEN_DUNGEON_EXPEDITION", state.purpose)
+			end
 		elseif screen == "MANAGEMENT" then
 			_UIScreenCoordinatorLogic:RouteImmediate(visit.location == "MANAGEMENT:WAREHOUSE" and "OPEN_WAREHOUSE" or "OPEN_MANAGEMENT", "")
 		elseif screen == "MEMBER_DETAIL" then
@@ -137,6 +150,7 @@ script UIScreenHistoryStateLogic extends Logic
 		if screen == "DUNGEON_EXPEDITION" then
 			local view = _ExpeditionDispatchUILogic
 			if view.RequestPhase ~= "IDLE" or view.CurrentStep == "LOADING" or view.Snapshot == nil then return false end
+			if pending.directDispatchMembers then return view.CurrentStep == "MEMBERS" end
 			view.SelectedSquadId = state.squad
 			view.DispatchPurpose = state.purpose
 			view.SelectedGrade = state.grade

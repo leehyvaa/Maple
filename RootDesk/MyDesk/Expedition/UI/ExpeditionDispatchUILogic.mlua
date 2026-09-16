@@ -77,7 +77,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property TextGUIRendererComponent StatusText = "b8a66240-a954-4340-959d-3ed3c9b3238e"
 
-	property string CurrentStep = "SQUADS"
+	property string CurrentStep = "DUNGEON"
 
 	property string SelectedGrade = "LOWER"
 
@@ -140,6 +140,7 @@ script ExpeditionDispatchUILogic extends Logic
 	property string SelectedDetailCharacterId = ""
 
 	property string RequestPhase = "IDLE"
+	property integer SelectedPresetSlot = 1
 
 	property string DispatchPurpose = ""
 
@@ -232,6 +233,9 @@ script ExpeditionDispatchUILogic extends Logic
 					recommendedPower = dungeon.recommendedPower or 0,
 					nodeCount = dungeon.nodeCount or 0,
 					durationMs = dungeon.durationMs or 0,
+					lifetimeTicks = dungeon.lifetimeTicks or 0,
+					rivalCount = dungeon.rivalCount or 0,
+					encounters = dungeon.encounters or {},
 					environmentSummary = dungeon.environmentSummary or "" })
 			end
 		end
@@ -526,6 +530,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshDungeonSelection()
 		-- Synchronizes dungeon markers, recommendation details, and the step confirmation gate.
+		_ExpeditionDispatchRosterViewSupportLogic:RenderDungeonPreview(self)
 		self:RefreshGradeSelection()
 		local buttons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button, self.Dungeon4Button, self.Dungeon5Button }
 		for index, button in ipairs(buttons) do
@@ -635,26 +640,10 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenEquipmentChange()
-		-- Opens equipment change in the owning client UI surface.
-		local character = self:FindRosterCharacter(self.SelectedDetailCharacterId)
-		if character == nil then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.062")
-			return
-		end
-		local lock = self:CharacterLockLabel(character)
-		if lock == _PresentationCopyCatalogLogic:Text("ui.dispatch.036")
-			or lock == _PresentationCopyCatalogLogic:Text("ui.dispatch.038") then
-			self.StatusText.Text = self:CharacterName(character)
-				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.063")
-				.. lock
-				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.064")
-			return
-		end
-		self.SessionActive = false
-		self.ScreenRoot.Enable = false
-		self.RequestPhase = "IDLE"
+		-- Visit the full maintenance gallery through navigation so Back restores this selection.
+		if self.CurrentStep ~= "MEMBERS" or self.RequestPhase ~= "IDLE" then return end
 		_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT_FOR_DISPATCH",
-			_HttpService:JSONEncode({ characterId = character.characterId }))
+			_HttpService:JSONEncode({ characterId = self.SelectedDetailCharacterId or "" }))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -664,7 +653,7 @@ script ExpeditionDispatchUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self.RequestPhase = "LOADING:REFRESH"
 		log("DE-U4 DISPATCH_REQUEST_PHASE phase=" .. self.RequestPhase)
-		self:SetStep("MEMBERS")
+		-- Keep the retained member view until the refreshed data is applied once.
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.065")
 		local bridge = self:GetBridge()
 		if bridge == nil then
@@ -677,6 +666,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ToggleMember(integer index)
 		-- Updates client presentation state for toggle member.
+		if self.RequestPhase ~= "IDLE" then return end
 		local character = self.RosterCharacters ~= nil and self.RosterCharacters[index] or nil
 		if character == nil then
 			return
@@ -748,6 +738,8 @@ script ExpeditionDispatchUILogic extends Logic
 			detailText = self.DetailText
 		})
 		self:RefreshSelectedMemberSlots()
+		_ExpeditionDispatchRosterViewSupportLogic:RenderSquadPower(self)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderPresets(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -757,6 +749,7 @@ script ExpeditionDispatchUILogic extends Logic
 		for index = 1, 3 do
 			local slot = _EntityService:GetEntityByPath(rootPath .. tostring(index))
 			if isvalid(slot) then
+				slot.Enable = false
 				local characterId = self.SelectedMemberIds ~= nil and self.SelectedMemberIds[index] or nil
 				local character = characterId ~= nil and self:FindRosterCharacter(characterId) or nil
 				slot.TextGUIRendererComponent.Text = character ~= nil
@@ -794,11 +787,8 @@ script ExpeditionDispatchUILogic extends Logic
 		local automatic = squad ~= nil and self:FindAutoJob(squad.squadId) or nil
 		self.ManualOccupied = manual ~= nil
 		self.ManualSquadId = manual ~= nil and (manual.squadId or self.Snapshot.activeSquadId) or ""
-		if manual ~= nil or automatic ~= nil then
-			self:SetStep("SQUADS")
-		else
-			self:SelectSquad(1)
-		end
+		-- Recovery is a headquarters card; an occupied squad resumes without an intermediate screen.
+		self:SelectSquad(1)
 		log("DE-DISPATCH ENTRY step=" .. self.CurrentStep .. " manual=" .. tostring(manual ~= nil)
 			.. " auto=" .. tostring(automatic ~= nil))
 	end
@@ -960,6 +950,9 @@ script ExpeditionDispatchUILogic extends Logic
 			_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		end
 		self.CurrentStep = step
+		local history = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/Footer/HistoryButton")
+		if isvalid(history) then history.Enable = step == "DUNGEON" end
+		log("DE-DISPATCH LAYOUT_STEP step=" .. step .. " history=" .. tostring(isvalid(history) and history.Enable))
 		self.SquadStep.Enable = step == "SQUADS"
 		self.DungeonStep.Enable = step == "DUNGEON"
 		if isvalid(self.MembersStep) then
@@ -973,7 +966,8 @@ script ExpeditionDispatchUILogic extends Logic
 				self.ConfirmMembersEntity.ButtonComponent.Enable = self.SelectedDungeon ~= nil
 			end
 		end
-		self.DetailText.Entity.Enable = step ~= "MEMBERS"
+		self.DetailText.Entity.Enable = false
+		_ExpeditionDispatchRosterViewSupportLogic:HideMonsterDrops()
 		self.StepText.Text = step == "SQUADS"
 			and _PresentationCopyCatalogLogic:Text("ui.dispatch.076")
 			or step == "DUNGEON"

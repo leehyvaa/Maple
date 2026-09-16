@@ -184,6 +184,8 @@ UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤
 
 ### Expedition과 Exploration 용어 경계
 
+탐험 선택 프리셋: `SquadDataComponent`의 선택 필드 `dispatchPresets`에 `PRESET:1`~`PRESET:3`별 `memberIds`·`version`·`lastActionId`를 저장한다. 필드가 없는 기존 계정은 빈 슬롯으로 읽는다. 기존 인증·요청 제한·계정 직렬화가 적용된 `RequestSetSquad`는 `PRESET:` 키를 `SquadApplicationLogic.SaveDispatchPreset`으로 분기하고, `SaveDispatchPreset` 결과로 응답한다. 서버가 3인 중복·소유권·출정 가능 상태·슬롯 버전을 검사한 뒤 Squads 도메인의 UnitOfWork로 저장한다. 정규 소대·activeSquadId·출정 상태는 변경하지 않는다. 동일 구성 저장은 쓰기를 생략하며, 실패는 롤백한다. `PlayerClientSnapshotProjectorLogic`의 전체/탐험 응답에 프리셋을 포함한다. `ExpeditionDispatchRosterViewSupportLogic`은 같은 MEMBERS 화면에서 슬롯 선택·저장·불러오기를 담당하고 성공 응답 후에만 저장됨을 표시한다.
+
 `Exploration`은 던전 그래프, 자동·수동 런 상태, 매칭, 탐험 규칙과 콘텐츠 카탈로그를 소유하는 서버 권위 도메인입니다. 해당 구현은 `Exploration/` 아래에 둡니다. `Expedition`은 파병·정비·본부 화면과 전투 진입 연출처럼 이 도메인의 결과를 사용자에게 보여 주고 조작하는 클라이언트 화면·프레젠테이션 어휘이며, `Expedition/UI/`와 `Expedition/Presentation/` 아래에 둡니다. Expedition 계층은 Bridge와 공개 DTO를 통해 Exploration을 소비할 수 있지만 탐험 런 규칙이나 권위 상태를 다시 소유하지 않습니다. 새 클래스는 이 책임 경계로 이름과 위치를 고르며, 기존 공개 클래스명은 대량 rename하지 않습니다.
 
 ### 등록된 Catalog에 책임을 모으는 규칙
@@ -398,7 +400,7 @@ GlobalDataStorage가 섞이면 로컬 UoW만으로 원자성이 생기지 않습
 - 에셋 RUID 및 renderer 계약
 - UI 문구·번역, 서버가 생성하는 우편·소대명·판정 문구, 이름 금칙어
 
-던전 선택 화면의 테마 배경도 이 원칙을 따른다. `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND`가 `background` RUID를 소유하고, `ExpeditionDispatchUILogic`은 `PresentationAssetCatalogLogic`으로 조회한 뒤 현재 맵 루트 또는 직계 `Background` 자식의 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 전달한다. 적용 전 현재 배경 타입과 타입별 값을 캡처하되 `Template` 타입 여부로 적용을 차단하지 않으며, 화면 이탈 시 타입별 `ChangeBackgroundBy*` API로 복구한다. 화면 로직에 RUID를 직접 하드코딩하거나 `SpriteGUIRendererComponent.ImageRUID`에 background 타입을 넣지 않는다.
+던전 선택 화면의 테마 배경은 `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` sprite를 사용한다. `ExpeditionDispatchBackgroundSupportLogic`이 `PresentationAssetCatalogLogic`으로 조회하여 `Content.SpriteGUIRendererComponent.ImageRUID`에 적용하고, 화면 이탈·등급 변경 시 기존 기본 패널 RUID로 복원한다. 던전별 출현 정보는 `PlayerClientSnapshotProjectorLogic.BuildDispatchDungeonPreviews`가 서버 카탈로그에서 공개용 필드만 투영한다. `ExpeditionDispatchRosterViewSupportLogic`은 우측 상세·드롭 팝업·선택 소대의 장비 적용 능력치 합계를 그리며 전투 판정이나 보상 지급을 변경하지 않는다.
 
 코드에 남겨도 되는 값은 구조적 불변식과 프로토콜 계약입니다. 예를 들어 `schemaVersion`, 안정 해시 알고리즘의 seed·modulus, 영속 ID 호환 길이, basis-point 계산 방식, DTO 필드명, 정확히 세 명을 요구하는 게임의 핵심 불변식은 코드 검증에 남길 수 있습니다. 다만 entitlement ID 허용 길이, 확률 분모처럼 운영 정책인 숫자는 이름 있는 dataset rule로 이동합니다.
 
@@ -718,7 +720,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules와 스카우트 티켓 2종 및 시설 강화 재료 잔액(`expedition_token`, `low_ore`, `high_ore`, `rare_resource`)을 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 영입 슬롯·확률·성장 선호·업그레이드 비용과 잔액을 갱신하며, 치료소 ALL 전환은 대원 기본 정보를 포함한 시설 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다. 신규 스카우트 수령은 PendingJobSupportLogic → PlayerInventoryComponent.GrantRecruitWeapon → PlayerInventorySupportLogic.BuildRecruitWeaponGrant에서 기본 힘·지능으로 무기를 선택하고 자동 장착하며, 기존 ClaimLifecycleJob 트랜잭션이 Characters·Inventory·PendingJobs를 함께 저장한다. 무기 지급 실패 시 합류가 확정되지 않도록 SCOUT 작업 복사본을 사용한다.
 
 
-탐험 진입: ExpeditionDispatchUILogic.SelectEntryStep는 저장된 수동 run·자동 job이 있으면 SQUADS 복귀 화면, 없으면 기본 소대를 내부 선택해 DUNGEON으로 진입한다. Back은 UIScreenDismissLogic을 통해 공통 방문 스택을 사용한다. SQUADS를 거치지 않은 새 탐험은 던전 선택에서 한 번 뒤로가면 직전 HOME으로 돌아간다. MEMBERS에서 뒤로가면 방문 당시 던전·등급·페이지·자동 탐험 선택을 복원한다. 다른 L 패널을 거쳐 돌아올 때도 같은 기록을 사용한다. AutomaticExploration은 새 진입 시 false이며 던전 단계 체크박스가 소유한다. SetSquad 성공 후 수동은 StartManual, 자동은 StartAuto로 연결하고 MODE 엔티티·바인딩은 제거한다.
+탐험 진입: ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선택한다. 저장된 수동 run·자동 job이 있으면 해당 진행 화면으로 직접 복귀하고, 없으면 DUNGEON으로 진입한다. 본부 우측 ResumeCard는 기존 DISPATCH_OVERVIEW 응답으로 진행 상태와 이어하기를 표시하며 별도 SQUADS 화면을 거치지 않는다. Back은 UIScreenDismissLogic을 통해 공통 방문 스택을 사용한다. SQUADS를 거치지 않은 새 탐험은 던전 선택에서 한 번 뒤로가면 직전 HOME으로 돌아간다. MEMBERS에서 뒤로가면 방문 당시 던전·등급·페이지·자동 탐험 선택을 복원한다. 다른 L 패널을 거쳐 돌아올 때도 같은 기록을 사용한다. AutomaticExploration은 새 진입 시 false이며 던전 단계 체크박스가 소유한다. SetSquad 성공 후 수동은 StartManual, 자동은 StartAuto로 연결하고 MODE 엔티티·바인딩은 제거한다.
 
 던전 목록: ExpeditionDispatchLifecycleSupportLogic.SupportSelectGrade는 Dungeon1Button~Dungeon5Button에 등급별 던전 5개를 한 페이지로 투영한다. 5개 버튼 모두 선택 콜백과 단일 선택 강조를 공유한다. 단일 페이지일 때 등급 버튼의 페이지 번호는 생략하며, UI 재생성 시 patch_dispatch_five_dungeons.cjs가 5줄 배치와 추가 버튼을 복원한다.
 
