@@ -110,8 +110,12 @@ script SkillSourceCatalogLogic extends Logic
 			end
 		end
 		-- Lucky Seven's source frames use an off-image X pivot (~104-111px).
-		-- Native-size playback and an 80px origin correction keep the flash at the hand.
-		if source.sourceSkillId == "4001344" then visual.casterOriginX = 80 end
+		-- Rebase the source pivot before scaling and moving the flash in front of the caster.
+		if source.sourceSkillId == "4001344" then
+			visual.casterOriginX = 80
+			visual.casterScale = 1.6
+			visual.casterForwardRatio = 0.4
+		end
 		visual.coreAction = "heal"
 		if visual.hitRuid ~= "" then
 			visual.coreAction = (source.family == "궁수" or source.sourceSkillId == "5001003") and "shoot1"
