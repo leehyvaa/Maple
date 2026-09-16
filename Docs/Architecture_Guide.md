@@ -56,6 +56,10 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 ### 공용 UI 프레젠테이션 계층
 
+`UIPopupDimLayoutLogic`은 공용 경고창 및 각 화면의 Dim 40개에 중앙 기준 최소 7680×4320 크기를 적용한다. 활성화된 Dim의 실제 크기를 확인해 Maker의 기존 레이아웃 캐시나 초기화 이후에도 충분한 덮기 영역을 유지한다. 창의 크기·표시 상태·투명도·닫기 이벤트는 변경하지 않는다.
+
+`UILargeScreenLayoutLogic`은 본부 외 L사이즈 화면의 전체 화면 표면과 안전 영역 배치를 소유한다. 닫기 카탈로그의 L 목록과 탐험·외형 변경 화면을 대상으로 하며, 전환이 끝나면 기존 창 렌더러·최상위 Dim 대신 `LargeScreenSurface`와 선택적 `LargeScreenHeader`를 표시한다. 화면/뷰포트 변경을 감지해 다시 배치한다. 같은 시설·캐릭터 루트를 M으로 쓰는 SCOUT/CHARACTER_META에서는 표면을 숨기고 창·Dim을 복원한다. 정비와 창고는 MANAGEMENT의 동일 배치를 사용한다.
+
 `UIViewportLayoutLogic`은 본부·로딩의 화면 좌표 보정을 소유한다. `FitHome`은 PC·모바일 공통으로 가로 화면 중앙과 세로 안전 영역 중앙을 사용하여 1920×1080 콘텐츠를 최대 배율 1로 맞춘다. 메인 Dim은 제거하고 창 배경 렌더러를 비활성화하며, 공통 배경과 상단 바가 화면 전체를 채운다. 각 팝업은 자기 Dim을 유지한다. 로딩의 `FitDesign`은 실제 화면 중앙·양쪽 안전 경계를 기준으로 한다. 공통 단색 배경·로딩 그림·불투명 가림막은 안전 영역 밖까지 화면 전체를 덮는다. 해상도나 안전 영역이 바뀔 때 재배치하며 본부 진입 애니메이션의 임시 배율은 기준 크기에 포함하지 않는다. 로딩 시작 전 `IllustratedLoadingLogic.Begin`에서도 보정을 요청한다.
 
 `ItemGradePresentationLogic`은 아이템 등급과 테두리 색상을 해석한다. `LevelGrade`는 장비 2레벨 구간, `ResolveGrade`는 장비·스킬석·마나석·성장 아이템을 조회한다. `GrowthItemCatalogData.visualGrade`는 레벨 없는 아이템의 표시 등급이다. 기존 호출 호환을 위한 `ApplyItemStripe`/`ApplyStripe`는 슬롯 자식 `GradeFrame/Shade1~12` 폴리곤의 등급색·아래 1/3 알파 0.96 고정·위 2/3 흰색 방향 RGB 보간과 CanvasGroup의 smoothstep 페이드·숨김과 수량·배지의 렌더 순서를 갱신한다. 하단 15.33168% 채움의 아래 양쪽 모서리는 비스듬히 깎고  부모 슬롯의 변환·투명도·숨김을 상속하므로 별도 `OnUpdate` 동기화는 없다. `FrameColorHex`는 테두리 전용 팔레트이며 `SkillDescriptionPresenterLogic.GradeColorHex`는 기존 스킬 글자색 팔레트를 사용한다.

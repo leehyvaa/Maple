@@ -41,6 +41,8 @@
 
 ### 공통 기술 규칙
 
+- 팝업 Dim은 Safe Area 바깥까지 넉넉히 덮도록 중앙 고정 앵커의 7680×4320 UI 단위로 설정한다. 공용 경고창·확인창·스카우트·임무/업적 등의 Dim에 동일하게 적용하며 창 크기, 투명도, 클릭 이벤트 연결은 유지한다. L 화면에서 기존 Dim을 비활성화하는 규칙은 그대로 유지한다.
+
 - `.ui`는 UIBuilder로만 생성·수정한다.
 - UI를 만지는 method는 ClientOnly다.
 - UI는 DataStorage를 직접 읽지 않고 Local Player의 Bridge를 호출한다.
@@ -82,7 +84,9 @@
 
 M등급 예외: 이벤트(`LiveOpsEventBoardUI`)·설정(`HeadquartersUI/SettingsRoot`)·임무(`QuestAchievementUI`)·우편함(`MailboxUI`)과 스카우트(`FacilityManagementUI`의 `SCOUT` 모드)는 중앙 1720×900으로 표시하며 배경 LocalScale은 1이다. 기존 내부 계층·좌표를 보존하고 창 UIScale로 비례 조정한다. 우편함 ScreenRoot/Dim/SafeArea의 전체 Stretch는 유지한다. 시설 UI의 `SetOpenMode`는 SCOUT 진입 시 M 크기를 적용하고 ALL 전환 시 L 내부·배경 1920×1080으로 복원하므로 치료소는 L을 유지한다.
 
-2026-09-16 제목 패널 폭 보정: 공통 창 이미지 `0f4b90db8a87477e9c7a962b045f90eb`를 쓰는 HeadquartersUI·ExpeditionMaintenanceUI·ExpeditionDispatchUI·FacilityManagementUI·LeagueEntryUI·LeagueMatchSettlementUI·LeagueStandingsTransitionUI의 Window 배경 LocalScale은 1이다. 위 2026-09-07의 배경만 16/15 확대하던 규칙보다 이 보정이 우선한다. 배경만 넓게 튀어나오던 부분을 없애 제목 패널과 디자인 폭을 공유하며, Window의 UIScale·자식 좌표·글자·버튼 크기는 유지한다. 시설의 ALL/SCOUT 전환도 배경 LocalScale 1을 유지한다.
+2026-09-16 L 화면 전체 채움: `UILargeScreenLayoutLogic`이 `UIScreenDismissCatalogLogic`의 L 화면(본부는 `FitHome` 담당)에 전체 화면 패널을 적용한다. 정비와 창고는 같은 MANAGEMENT 루트를 공유한다. 파견·상점·이적시장·리그 참가/정산/순위·치료소·편성·결과 및 탐험/전투 재생·외형 변경에 `LargeScreenSurface`를 둔다. 기존 창 렌더러와 최상위 Dim을 끄고 표면을 실제 화면 밖으로 각 32 UI 단위 확장한다. 공통 창은 밝은 단색과 `LargeScreenHeader`를 사용하고, 상점·탐험처럼 별도 색상의 화면은 기존 배경 색상/이미지를 유지한다. 콘텐츠는 기존 로컬 좌표와 1920×1080 환산 비율을 유지하면서 안전 영역에 맞춘다. 배경만 16/15 확대하던 과거 규칙보다 이 전체 화면 처리가 우선한다.
+
+화면 진입 연출과 뷰 초기화가 끝난 후 배치를 적용하며 화면/해상도 변경 시 다시 계산한다. 같은 화면의 탭이나 지연 렌더가 크기·배율·위치·창/Dim 상태를 변경해도 감지하여 재배치한다. 다음 프레임에 엔진이 계산한 화면 모서리 좌표로 표면의 전체 덮기를 확인하고 부족한 크기를 확장한다. 시설 SCOUT 및 캐릭터 CHARACTER_META는 공유 루트를 M 팝업으로 복원해 기존 창 렌더러·Dim을 켜고 전체 화면 표면을 끈다. M·S 팝업의 Dim과 바깥 클릭 닫기는 유지한다. 편성·결과의 중복 SceneBackdrop/내부 창 렌더러는 L 표면 뒤에 별도 창으로 남지 않도록 비활성화한다.
 
 화면 전환 효과: L·M·S 크기와 무관하게 일반 화면 교체는 `UITransitionLogic`의 `PREPARING → CROSS_FADING`으로 처리한다. 기존 화면을 유지한 채 새 화면을 준비하고, `FADE_IN` 프리셋의 시간 동안 같은 진행률로 이전 알파 1→0·새 알파 0→1을 동시에 적용한다. 전환 중 두 루트의 입력을 잠그며, 완료·취소 시 현재 화면과 유지할 본부 배경은 원래 알파·입력 상태로 복원하고, 퇴장한 루트는 알파 0을 유지한 채 끈다. 퇴장 루트의 원래 알파는 보관하여 다음 동시 페이드 진입의 목표값으로 사용한다. 전환 도중 다른 요청이 들어오면 현재 화면의 실제 알파를 이어받아 퇴장시키며 1로 되돌리지 않는다. 진행 중인 동일 action·payload 요청은 무시한다. 전환 시작 로그에 세대·시작 알파를 남기고, 퇴장 중 외부 알파 증가를 감지하면 FADE_ALPHA_REBOUND 경고를 남긴다. 등록된 화면의 ScreenRoot에는 CanvasGroup이 있어야 한다. 유지되는 본부 underlay와 동일 루트 재진입은 중복 페이드하지 않는다. 본부가 이미 뒤에 보이는 M 창의 `OPEN_PRODUCT_HOME` 닫기는 예외적으로 퇴장 페이드를 먼저 실행한다. 페이드 동안 기존 창을 활성 상태로 유지하고 입력을 잠그며, 알파 0에 도달한 뒤에만 `RouteImmediate`의 세션 정리·본부 요청 세션 재생성·소유권 복귀를 실행한다. `ResetSession`이 루트를 직접 꺼도 닫는 도중 다시 켜지지 않으며, 빠른 닫기·중복 닫기와 감소 모션에도 같은 순서를 적용한다. 전체 일러스트 로딩은 최초 실행과 선택을 모두 마친 탐험 출발에서만 표시한다. 최초 실행은 일러스트 표시 후 최소 4초를 유지한다. 준비가 4초 안에 끝나면 현재 진행률에서 4초 시점의 100%까지 보간한다. 미완료 상태에서는 3.2초에 80%에 도달한 뒤 99% 미만으로 점차 느리게 진행하며, 4초 이후 준비가 끝나면 약 0.45초 동안 100%까지 채운다. 본부 데이터·이미지 및 기존 화면 전환 완료를 확인한 뒤에만 마무리하며, 최초 실행 완료 후 0.25초 동안 검은 전환막을 덮고, 완전히 검어진 상태에서 일러스트를 숨긴 다음 0.25초 동안 검은 전환막을 걷어 메인화면을 드러낸다. 탐험 출발은 기존 0.25초 페이드아웃을 유지한다. `UITransitionRouteData`의 기존 preset/loadingMode 값은 일반 화면에 준비 화면을 다시 켜는 설정이 아니다. 공용 소형 알림은 기존 큐 간격 동안 페이드아웃하고 다음 알림을 페이드인한다.
 

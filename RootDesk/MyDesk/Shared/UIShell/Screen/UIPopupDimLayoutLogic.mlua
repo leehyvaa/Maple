@@ -1,0 +1,69 @@
+@Logic
+script UIPopupDimLayoutLogic extends Logic
+ property table Paths = nil
+ property number Elapsed = 0
+ @ExecSpace("ClientOnly")
+ method void OnBeginPlay()
+  self.Paths = {
+   "/ui/AutoExplorationUI/ScreenRoot/Dim",
+   "/ui/CharacterDetailUI/ScreenRoot/AppearanceConfirm/Dim",
+   "/ui/CharacterDetailUI/ScreenRoot/Dim",
+   "/ui/CombatReportUI/ScreenRoot/Dim",
+   "/ui/DialogUI/ScreenRoot/Dim",
+   "/ui/ExpeditionDispatchUI/ScreenRoot/Dim",
+   "/ui/ExpeditionDispatchUI/ScreenRoot/ManualEmergencyConfirmRoot/Dim",
+   "/ui/ExpeditionMaintenanceUI/ScreenRoot/Dim",
+   "/ui/ExpeditionMaintenanceUI/ScreenRoot/ItemDialogs/Confirm/Dim",
+   "/ui/ExpeditionMaintenanceUI/ScreenRoot/ItemDialogs/Picker/Dim",
+   "/ui/ExpeditionPresentationUI/SafeArea/SquadScreen/Dimmer",
+   "/ui/ExpeditionProfileUI/ScreenRoot/Dim",
+   "/ui/FacilityManagementUI/ScreenRoot/Dim",
+   "/ui/FacilityManagementUI/ScreenRoot/Window/FacilityDialog/Dim",
+   "/ui/HeadquartersUI/SettingsRoot/Dim",
+   "/ui/LeagueEntryUI/ScreenRoot/Dim",
+   "/ui/LeagueMatchSettlementUI/ScreenRoot/Dim",
+   "/ui/LeagueStandingsTransitionUI/ScreenRoot/Dim",
+   "/ui/LiveOpsEventBoardUI/ScreenRoot/Dim",
+   "/ui/MagicEngravingUI/ScreenRoot/ChaosChoicePopup",
+   "/ui/MagicEngravingUI/ScreenRoot/Dimmer",
+   "/ui/MagicEngravingUI/ScreenRoot/ScrollPickerPopup",
+   "/ui/MailboxUI/ScreenRoot/Dim",
+   "/ui/ManualExplorationUI/ScreenRoot/AbandonConfirmRoot/Dim",
+   "/ui/ManualExplorationUI/ScreenRoot/Dim",
+   "/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Dim",
+   "/ui/ManualExplorationUI/ScreenRoot/EventRoot/Dim",
+   "/ui/ManualExplorationUI/ScreenRoot/NodeFunctionChoiceRoot/Dim",
+   "/ui/OperationsAdminUI/ScreenRoot/Dim",
+   "/ui/OperatorCommandConsoleUI/ScreenRoot/Dim",
+   "/ui/PopupGroup/PopupBack",
+   "/ui/QuestAchievementUI/ScreenRoot/Dim",
+   "/ui/RewardSummaryUI/ScreenRoot/Dim",
+   "/ui/RuleCodexUI/ScreenRoot/Dim",
+   "/ui/ShopUI/ScreenRoot/ConfirmPopup/Dim",
+   "/ui/ShopUI/ScreenRoot/Dim",
+   "/ui/SkillChoiceUI/ScreenRoot/Dim",
+   "/ui/SkillChoiceUI/ScreenRoot/SkillConfirmPopup/Dimmer",
+   "/ui/SkillMasteryUI/Backdrop",
+   "/ui/TransferMarketUI/ScreenRoot/Dim",
+  }
+ end
+ @ExecSpace("ClientOnly")
+ method void OnUpdate(number delta)
+  self.Elapsed += delta
+  if self.Elapsed < 0.1 or self.Paths == nil then return end
+  self.Elapsed = 0
+  for _, path in ipairs(self.Paths) do
+   local entity = _EntityService:GetEntityByPath(path)
+   if isvalid(entity) and entity.EnabledInHierarchy then
+    local t = entity.UITransformComponent
+    if t.AlignmentOption ~= AlignmentType.Center or t.RectSize.x < 7680 or t.RectSize.y < 4320 then
+     t.AlignmentOption = AlignmentType.Center
+     t.Pivot = Vector2(0.5,0.5)
+     t.anchoredPosition = Vector2(0,0)
+     t.RectSize = Vector2(7680,4320)
+     log("DE-UI DIM_LAYOUT path=" .. path .. " size=" .. tostring(t.RectSize))
+    end
+   end
+  end
+ end
+end

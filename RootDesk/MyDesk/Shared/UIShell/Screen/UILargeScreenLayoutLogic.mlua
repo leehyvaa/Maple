@@ -1,0 +1,151 @@
+@Logic
+script UILargeScreenLayoutLogic extends Logic
+
+	property table Entries = nil
+	property string AppliedKey = ""
+	property string AppliedGeometry = ""
+	property number PollElapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Entries = {}
+		for _, entry in ipairs(_UIScreenDismissCatalogLogic:GetEntries()) do
+			if entry.size == "L" and entry.screen ~= "PRODUCT_HOME" then
+				table.insert(self.Entries, entry)
+			end
+		end
+		table.insert(self.Entries, {screen="MANUAL_DUNGEON|AUTO_REPLAY|MINIGAME_TEST_RUN", owner="/ui/ManualExplorationUI/ScreenRoot/Window", dim="/ui/ManualExplorationUI/ScreenRoot/Dim"})
+		table.insert(self.Entries, {screen="APPEARANCE|CHARACTER_META", owner="/ui/CharacterDetailUI/ScreenRoot/Window", dim="/ui/CharacterDetailUI/ScreenRoot/Dim"})
+		self.AppliedKey = ""
+		self.PollElapsed = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		self.PollElapsed += delta
+		if self.PollElapsed < 0.1 then return end
+		self.PollElapsed = 0
+		-- Apply after route presenters and entry animations release their transforms.
+		if self.Entries == nil or not _UITransitionStatusLogic:IsIdle() then return end
+		local screen = _UIScreenStateLogic.CurrentScreen
+		local key = _UIViewportLayoutLogic.ViewportKey .. ":" .. screen
+		for _, entry in ipairs(self.Entries) do
+			for name in string.gmatch(entry.screen, "[^|]+") do
+				if name == screen then
+					if key == self.AppliedKey and self:GeometryKey(entry.owner) == self.AppliedGeometry then
+						if screen ~= "SCOUT" and screen ~= "CHARACTER_META" then self:EnsureCoverage(entry.owner) end
+						return
+					end
+					if self:Apply(entry.owner, screen == "SCOUT" or screen == "CHARACTER_META") then
+						self.AppliedKey = key
+						self.AppliedGeometry = self:GeometryKey(entry.owner)
+					end
+					return
+				end
+			end
+		end
+		self.AppliedKey = key
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureCoverage(string path)
+		-- Read the engine's resolved transforms on the frame after applying scale.
+		local owner = _EntityService:GetEntityByPath(path)
+		if not isvalid(owner) then return end
+		local surface = owner:GetChildByName("LargeScreenSurface")
+		if not isvalid(surface) or not surface.EnabledInHierarchy then return end
+		local t = surface.UITransformComponent
+		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0,0), t)
+		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth,_UILogic.ScreenHeight), t)
+		local width = 2 * math.max(math.abs(lower.x),math.abs(upper.x))
+		local height = 2 * math.max(math.abs(lower.y),math.abs(upper.y))
+		if width > t.RectSize.x or height > t.RectSize.y then
+			t.RectSize = Vector2(math.max(t.RectSize.x,width+64),math.max(t.RectSize.y,height+64))
+			local header = owner:GetChildByName("LargeScreenHeader")
+			if isvalid(header) then
+				local ht = header.UITransformComponent
+				ht.RectSize = Vector2(t.RectSize.x,ht.RectSize.y)
+			end
+			log("DE-UI LARGE_COVERAGE owner=" .. path .. " surface=" .. tostring(t.RectSize))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GeometryKey(string path)
+		local owner = _EntityService:GetEntityByPath(path)
+		if not isvalid(owner) then return "" end
+		local t = owner.UITransformComponent
+		local renderer = owner.SpriteGUIRendererComponent
+		local dim = _EntityService:GetEntityByPath(string.match(path, "^(/ui/[^/]+)") .. "/ScreenRoot/Dim")
+		return tostring(t.RectSize) .. tostring(t.UIScale) .. tostring(t.anchoredPosition)
+			.. tostring(renderer ~= nil and renderer.Enable) .. tostring(isvalid(dim) and dim.Enable)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Apply(string path, boolean popup)
+		local owner = _EntityService:GetEntityByPath(path)
+		if not isvalid(owner) then return false end
+		local surface = owner:GetChildByName("LargeScreenSurface")
+		local header = owner:GetChildByName("LargeScreenHeader")
+		if not isvalid(surface) then return false end
+		local groupPath = string.match(path, "^(/ui/[^/]+)")
+		local group = _EntityService:GetEntityByPath(groupPath)
+		local safe = group.UITransformComponent.RectSize
+		local basis = _UIViewportLayoutLogic.Background.Parent.UITransformComponent
+		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0,0), basis)
+		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth,_UILogic.ScreenHeight), basis)
+		local center = Vector2((lower.x+upper.x)/2, 0)
+		local t = owner.UITransformComponent
+		local design = t.RectSize
+		local factor = math.max(0.01, math.min(1, (safe.x-2*math.abs(center.x))/1920, safe.y/1080))
+		local sx = 1920 / design.x * factor
+		local sy = 1080 / design.y * factor
+		local dim = _EntityService:GetEntityByPath(groupPath .. "/ScreenRoot/Dim")
+		local original = owner.SpriteGUIRendererComponent
+		if popup then
+			surface.Enable = false
+			if isvalid(header) then header.Enable = false end
+			if original ~= nil then original.Enable = true end
+			if isvalid(dim) then dim.Enable = true end
+			t.anchoredPosition = Vector2(0,0)
+			t.UIScale = Vector3(1720/design.x, 900/design.y, 1)
+			log("DE-UI LARGE_LAYOUT popup=" .. path .. " dim=true")
+			return true
+		end
+		if original ~= nil then original.Enable = false end
+		if isvalid(dim) then dim.Enable = false end
+		local innerDim = owner:GetChildByName("Dimmer")
+		if isvalid(innerDim) then innerDim.Enable = false end
+		-- Legacy presentation screens carry a second decorative window/scene.
+		if path == "/ui/ExpeditionPresentationUI/SafeArea/SquadScreen"
+			or path == "/ui/ExpeditionPresentationUI/SafeArea/ResultScreen" then
+			local scene = owner:GetChildByName("SceneBackdrop")
+			if isvalid(scene) then scene.Enable = false end
+			local innerWindow = owner:GetChildByName("Window")
+			if isvalid(innerWindow) and innerWindow.SpriteGUIRendererComponent ~= nil then
+				innerWindow.SpriteGUIRendererComponent.Enable = false
+			end
+		end
+		t.AlignmentOption = AlignmentType.Center
+		t.Pivot = Vector2(0.5,0.5)
+		t.anchoredPosition = center
+		t.UIScale = Vector3(sx,sy,1)
+		local st = surface.UITransformComponent
+		st.RectSize = Vector2((upper.x-lower.x+64)/sx,(upper.y-lower.y+64)/sy)
+		st.anchoredPosition = Vector2(0,(lower.y+upper.y)/2/sy)
+		surface.Enable = true
+		_UILogic:SetSiblingIndex(st,1)
+		if isvalid(header) then
+			local ht = header.UITransformComponent
+			local bottom = design.y/2 - 128/(1080/design.y)
+			local top = math.max(design.y/2,upper.y/sy)+32/sy
+			ht.RectSize = Vector2(st.RectSize.x,top-bottom)
+			ht.anchoredPosition = Vector2(0,(top+bottom)/2)
+			header.Enable = true
+			_UILogic:SetSiblingIndex(ht,2)
+		end
+		log("DE-UI LARGE_LAYOUT screen=" .. _UIScreenStateLogic.CurrentScreen .. " owner=" .. path
+			.. " contentScale=" .. tostring(t.UIScale) .. " surface=" .. tostring(st.RectSize) .. " dim=false")
+		return true
+	end
+end
