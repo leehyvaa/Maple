@@ -13,21 +13,65 @@ script PlacementCombatManaLogic extends Logic
 		unit.mp = 0
 		unit.maxMp = unit.team == "PARTY" and not unit.uniquePassive and self.MaxMp or 0
 		unit.manaSkillCasts = 0
-		local level = math.max(1, math.min(5, unit.uniqueSkillLevel or 1))
-		if unit.uniqueSkillId == "unique_first_job_5000000" then
-			unit.accuracyBp = (unit.accuracyBp or 0) + level * 100
-			unit.dodgeBp = (unit.dodgeBp or 0) + level * 100
-		elseif unit.uniqueSkillId == "unique_first_job_1000000" then
-			unit.passiveHealAmount = level * 3
-			unit.passiveHealInterval = math.max(1, math.ceil(10000 / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")))
+		unit.uniqueCombatRule = _SkillSourceCatalogLogic:GetCombatRule(unit.uniqueSkillId or "", unit.uniqueSkillLevel or 1)
+		local rule = unit.uniqueCombatRule
+		if rule == nil then return end
+		if rule.kind == "ACCURACY_EVASION" or rule.kind == "ACCURACY" then
+			unit.accuracyBp = (unit.accuracyBp or 0) + rule.percent * 100
+			if rule.kind == "ACCURACY_EVASION" then unit.dodgeBp = (unit.dodgeBp or 0) + rule.percent * 100 end
+		elseif rule.kind == "REGEN" then
+			unit.passiveHealAmount = rule.amount or math.max(1, math.floor(unit.maxHp * rule.percent / 100))
+			unit.passiveHealInterval = self:SecondsToTicks(rule.interval)
 			unit.nextPassiveHealTick = unit.passiveHealInterval
+		elseif rule.kind == "MAX_HP" then
+			local before = unit.maxHp
+			unit.maxHp = math.floor(before * (100 + rule.percent) / 100)
+			unit.hp = math.min(unit.maxHp, math.floor(unit.hp * unit.maxHp / math.max(1, before)))
+		elseif rule.kind == "MAGIC_ATTACK" then
+			unit.magic = math.floor(unit.magic * (100 + rule.percent) / 100)
+		elseif rule.kind == "COOLDOWN" then
+			unit.modifiers = _MasterDataValueLogic:CopyValue(unit.modifiers or {})
+			unit.modifiers.activeCooldownBp = (unit.modifiers.activeCooldownBp or 0) - rule.percent * 100
+		elseif rule.kind == "CRITICAL" then
+			unit.criticalBp = (unit.criticalBp or 0) + rule.percent * 100
+			unit.criticalDamageBp = (unit.criticalDamageBp or 15000) + rule.criticalDamage * 100
+		elseif rule.kind == "RANGE" then
+			unit.rangeCells = (unit.rangeCells or 1) + rule.cells
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SecondsToTicks(number seconds)
+		-- Use the simulation clock for every buff and regeneration interval.
+		return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyTimedBonus(table unit, string key, table bonuses, integer expireTick)
+		-- Recasting replaces the same buff instead of stacking; expiration restores only its delta.
+		unit.uniqueTimedBonuses = unit.uniqueTimedBonuses or {}
+		local previous = unit.uniqueTimedBonuses[key]
+		if previous ~= nil then
+			for field, value in pairs(previous.bonuses) do unit[field] = (unit[field] or 0) - value end
+		end
+		for field, value in pairs(bonuses) do unit[field] = (unit[field] or 0) + value end
+		unit.uniqueTimedBonuses[key] = { bonuses = bonuses, expireTick = expireTick }
 	end
 
 	@ExecSpace("ServerOnly")
 	method void TickPassives(table units, table cues, integer tick)
 		-- Apply regeneration on simulation ticks, bounded by max HP and never resurrecting units.
 		for _, unit in ipairs(units) do
+			local expired = {}
+			for key, buff in pairs(unit.uniqueTimedBonuses or {}) do
+				if tick >= buff.expireTick then table.insert(expired, key) end
+			end
+			table.sort(expired)
+			for _, key in ipairs(expired) do
+				for field, value in pairs(unit.uniqueTimedBonuses[key].bonuses) do unit[field] = (unit[field] or 0) - value end
+				unit.uniqueTimedBonuses[key] = nil
+				_HeadlessCombatResultLogic:PushCue(cues, { type = "STATUS_EXPIRE", tick = tick, targetId = unit.id, statusId = key })
+			end
 			if unit.alive and unit.hp > 0 and unit.nextPassiveHealTick ~= nil and tick >= unit.nextPassiveHealTick then
 				unit.nextPassiveHealTick = tick + unit.passiveHealInterval
 				local amount = math.max(0, math.min(unit.passiveHealAmount, unit.maxHp - unit.hp))
@@ -67,10 +111,19 @@ script PlacementCombatManaLogic extends Logic
 		if unit.team ~= "PARTY" or unit.cell == nil or not unit.alive or unit.hp <= 0
 			or unit.uniquePassive
 			or (unit.maxMp or 0) <= 0 or (unit.mp or 0) < unit.maxMp then return false end
+		local rule = unit.uniqueCombatRule
+		if rule == nil then return false end
+		local target = unit
+		if rule.kind == "DAMAGE" or rule.kind == "DISORDER" then
+			target = ctx.selectTarget(unit, "NEAREST")
+			if target == nil or not target.alive or target.hp <= 0 or target.team == unit.team
+				or _PlacementCombatGridLogic:Distance(unit.cell, target.cell) > (unit.rangeCells or 1) then return false end
+		end
+		if unit.statuses["MANA_SEAL"] ~= nil then return false end
 		unit.mp = 0
 		unit.manaSkillCasts = (unit.manaSkillCasts or 0) + 1
 		ctx.pushCue({type = "MP", tick = ctx.tick, unitId = unit.id, mp = 0, maxMp = unit.maxMp})
-		self:ExecuteSkill(ctx, unit)
+		self:ExecuteSkill(ctx, unit, target)
 		unit.decisionSkill, unit.decisionTargetId = nil, ""
 		unit.nextActionTick = ctx.tick + ctx.decisionIntervalTicks
 		unit.nextDecisionTick = unit.nextActionTick
@@ -79,17 +132,65 @@ script PlacementCombatManaLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ExecuteSkill(table ctx, table unit)
-		-- Extension point: replace this placeholder with the future skill's effect pipeline.
-		-- No damage or rewards are invented before a real skill has been authored.
-		local target = ctx.resolveMovementTarget(unit)
-		if target ~= nil and target.team == unit.team then
-			target = ctx.selectTarget(unit, "NEAREST")
-		end
+	method void ExecuteSkill(table ctx, table unit, table target)
+		-- Resolve through the existing damage pipeline so mitigation, shields, MP and credit stay shared.
+		local rule = unit.uniqueCombatRule
 		ctx.pushCue({type = "MANA_SKILL", tick = ctx.tick, unitId = unit.id,
 			targetId = target ~= nil and target.id or "",
 			skillId = unit.uniqueSkillId or "", castCount = unit.manaSkillCasts})
-		log("DE-MANA TEST_SKILL unit=" .. unit.id .. " casts=" .. tostring(unit.manaSkillCasts))
+		if rule.kind == "DAMAGE" then
+			self:ExecuteDamage(ctx, unit, target, rule)
+		else
+			self:ExecuteSupport(ctx, unit, target, rule)
+		end
+		log("DE-MANA SKILL_RESOLVED skill=" .. unit.uniqueSkillId .. " kind=" .. rule.kind)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExecuteDamage(table ctx, table unit, table target, table rule)
+		-- Stable target order, real multi-hit coefficients, and no hits on dead/out-of-range units.
+		local targets = { target }
+		if (rule.targets or 1) > 1 then
+			for _, candidate in ipairs(ctx.units) do
+				if candidate.id ~= target.id and candidate.team ~= unit.team and candidate.alive and candidate.hp > 0
+					and _PlacementCombatGridLogic:Distance(unit.cell, candidate.cell) <= (unit.rangeCells or 1) then
+					table.insert(targets, candidate)
+				end
+			end
+		end
+		local previous = unit.resolvingSkill
+		unit.resolvingSkill = { id = unit.uniqueSkillId, tags = {} }
+		for index = 1, math.min(rule.targets or 1, #targets) do
+			local blocked = ctx.tick - (targets[index].lastHitTick or -1000000) < (targets[index].hitIFrameTicks or 0)
+			for hit = 1, rule.hits do
+				if targets[index].hp > 0 and (hit == 1 or not blocked) then
+					_HeadlessCombatEffectLogic:ApplyEffect({ source = unit, target = targets[index],
+						effect = { kind = "DAMAGE", damageType = rule.damageType, element = "", coefficientBp = rule.percent * 100,
+							ignoreHitIFrame = hit > 1 }, units = ctx.units, projectiles = ctx.projectiles,
+						cues = ctx.cues, tick = ctx.tick, rng = ctx.rng, coverage = ctx.coverage, depth = 1 })
+				end
+			end
+		end
+		unit.resolvingSkill = previous
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExecuteSupport(table ctx, table unit, table target, table rule)
+		-- Classless adaptations use timed stat deltas, preserving equipment and other buffs.
+		local bonuses = {}
+		local value = rule.percent * 100
+		if rule.kind == "EVASION" then bonuses.dodgeBp = value
+		elseif rule.kind == "ARMOR" then bonuses.physicalReductionBp = value
+		elseif rule.kind == "GUARD" then bonuses.manaGuardBp = value
+		elseif rule.kind == "HASTE" then bonuses.uniqueHasteBp = value
+		elseif rule.kind == "DISORDER" then
+			bonuses.uniquePhysicalWeakenBp = value
+			bonuses.physicalReductionBp = -value
+		end
+		local expiry = ctx.tick + self:SecondsToTicks(rule.duration)
+		self:ApplyTimedBonus(target, unit.uniqueSkillId, bonuses, expiry)
+		ctx.pushCue({ type = "STATUS_ADD", tick = ctx.tick, sourceId = unit.id, targetId = target.id,
+			statusId = unit.uniqueSkillId, expireTick = expiry })
 	end
 
 end

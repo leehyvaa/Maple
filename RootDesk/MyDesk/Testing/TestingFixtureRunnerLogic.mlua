@@ -54,12 +54,8 @@ script TestingFixtureRunnerLogic extends Logic
 			if _CombatSkillCatalogLogic:GetSkillAtLevel(id, 5, 100) == nil then failed += 1 end
 			local visual = _SkillSourceCatalogLogic:GetFirstJobPresentation(id)
 			if visual == nil or visual.name ~= _SkillSourceCatalogLogic:GetFirstJobUnique(id).name then failed += 1 end
-			local skillCue = nil
-			_PlacementCombatManaLogic:ExecuteSkill({ tick = 1,
-				resolveMovementTarget = function(unit) return { id = "M01", team = "MONSTER" } end,
-				pushCue = function(cue) skillCue = cue end },
-				{ id = "C01", team = "PARTY", uniqueSkillId = id, manaSkillCasts = 1 })
-			if skillCue == nil or skillCue.skillId ~= id or skillCue.targetId ~= "M01" then failed += 1 end
+			if _SkillSourceCatalogLogic:GetCombatRule(id, 5) == nil
+				or _SkillSourceCatalogLogic:GetFirstJobUnique(id).combatEffectStatus ~= "CONNECTED" then failed += 1 end
 		end
 		local roster = _CharacterDataSupportLogic:BuildStarterRoster("firstjob-fixture")
 		local retry = _CharacterDataSupportLogic:BuildStarterRoster("firstjob-fixture")
@@ -1351,6 +1347,122 @@ script TestingFixtureRunnerLogic extends Logic
 			log("DE-TEST MANUAL_REPORT_NORMALIZATION_OK cases=" .. tostring(cases))
 		end
 		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("Server")
+	method void RunUniqueCombatFixture()
+		-- Synthetic units only; covers all authored levels without touching account data.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		local failed, checks = 0, 0
+		local function check(ok, label)
+		 checks = checks + 1
+		 if not ok then failed = failed + 1 log_error("DE-TEST SKILL_FAIL " .. label) end
+		end
+		local function unit(id, team, cell, skill, level)
+		 local point = _PlacementCombatGridLogic:Cell(cell)
+		 return {id=id,team=team,cell=cell,gridQ=point.q,gridR=point.r,rangeCells=3,alive=true,
+		 hp=10000,maxHp=10000,attack=100,magic=200,criticalBp=0,criticalDamageBp=15000,
+		 dodgeBp=0,accuracyBp=0,physicalReductionBp=0,magicReductionBp=0,threat=0,
+		 statuses={},shieldStacks={},modifiers={},stats={},uniqueSkillId=skill,uniqueSkillLevel=level,
+		 hitIFrameTicks=10,positionMilli=0}
+		end
+		local function context(a,b)
+		 local c={tick=100,units={a,b},cues={},rng={state=123,drawIndex=0},coverage={},projectiles={},decisionIntervalTicks=5}
+		 c.selectTarget=function(u,r) return b end
+		 c.pushCue=function(cue) table.insert(c.cues,cue) end
+		 c.setState=function(u,state,due) u.state=state u.stateUntil=due end
+		 return c
+		end
+		for _,id in ipairs(_SkillSourceCatalogLogic:GetFirstJobUniqueIds()) do
+		 for level=1,5 do
+		  local a=unit("C01","PARTY",19,id,level)
+		  local b=unit("M01","MONSTER",20,"",1)
+		  _PlacementCombatManaLogic:Initialize(a)
+		  local c=context(a,b)
+		  check(a.uniqueCombatRule~=nil,id.." rule")
+		  local r=a.uniqueCombatRule
+		  if a.uniquePassive then
+		   check(a.maxMp==0 and not _PlacementCombatManaLogic:TryCast(c,a),id.." passive cost")
+		   if r.kind=="MAX_HP" then check(a.maxHp==10000*(100+r.percent)/100,id.." hp") end
+		   if r.kind=="MAGIC_ATTACK" then check(a.magic==math.floor(200*(100+r.percent)/100),id.." magic") end
+		   if r.kind=="RANGE" then check(a.rangeCells==3+r.cells,id.." range") end
+		  else
+		   a.mp=a.maxMp
+		   check(_PlacementCombatManaLogic:TryCast(c,a),id.." cast")
+		   if r.kind=="DAMAGE" then
+		    local hits=0
+		    for _,cue in ipairs(c.cues) do if cue.type=="DAMAGE" then hits=hits+1 end end
+		    check(hits==r.hits and b.hp<10000,id.." damage hits")
+		    b.hp=10000 a.mp=a.maxMp
+		    _PlacementCombatManaLogic:TryCast(c,a)
+		    check(b.hp==10000,id.." prior iframe")
+		   else
+		    local recipient=r.kind=="DISORDER" and b or a
+		    local key=id
+		    local buff=recipient.uniqueTimedBonuses[key]
+		    check(buff~=nil,id.." buff")
+		    local before={}
+		    for field,value in pairs(buff.bonuses) do before[field]=recipient[field] end
+		    a.mp=a.maxMp
+		    _PlacementCombatManaLogic:TryCast(c,a)
+		    for field,value in pairs(before) do check(recipient[field]==value,id.." no stack") end
+		    local expiry=recipient.uniqueTimedBonuses[key].expireTick
+		    _PlacementCombatManaLogic:TickPassives(c.units,c.cues,expiry)
+		    for field,value in pairs(buff.bonuses) do check(recipient[field]==before[field]-value,id.." expiry") end
+		   end
+		  end
+		 end
+		end
+		local a=unit("C01","PARTY",19,"unique_first_job_3001003",3)
+		local b=unit("M01","MONSTER",20,"",1)
+		_PlacementCombatManaLogic:Initialize(a)
+		a.mp=3
+		_PlacementCombatManaLogic:TryCast(context(a,b),a)
+		check(a.dodgeBp==900 and a.accuracyBp==0,"focus evasion only")
+		local effect={kind="DAMAGE",damageType="PHYSICAL",element="",coefficientBp=10000}
+		local base=_CombatFormulaLogic:ResolveDamage(a,b,effect,9999,9999).amount
+		a.uniquePhysicalWeakenBp=5000
+		local weak=_CombatFormulaLogic:ResolveDamage(a,b,effect,9999,9999).amount
+		check(weak<base,"physical weaken")
+		effect.damageType="MAGICAL"
+		local magic=_CombatFormulaLogic:ResolveDamage(a,b,effect,9999,9999).amount
+		a.uniquePhysicalWeakenBp=0
+		check(magic==_CombatFormulaLogic:ResolveDamage(a,b,effect,9999,9999).amount,"magic unaffected by disorder")
+		a.mp=1 a.manaGuardBp=2000 a.hp=10000
+		_HeadlessCombatEffectLogic:ApplyDamageKindHitResult(b,a,effect,{a,b},{},200,{amount=100,absorbed=0,critical=false})
+		check(a.hp==9920 and math.abs(a.mp-1.4)<0.001,"guard absorption and surviving hit recharge")
+		local area=unit("C02","PARTY",19,"unique_first_job_1001005",1)
+		_PlacementCombatManaLogic:Initialize(area)
+		local c=context(area,unit("M02","MONSTER",20,"",1))
+		for index=3,9 do table.insert(c.units,unit("M"..tostring(index),"MONSTER",20,"",1)) end
+		area.mp=area.maxMp
+		_PlacementCombatManaLogic:TryCast(c,area)
+		local damaged=0
+		for _,enemy in ipairs(c.units) do if enemy.team=="MONSTER" and enemy.hp<10000 then damaged=damaged+1 end end
+		check(damaged==6,"slash maximum six targets")
+		area.mp=area.maxMp c.selectTarget=function(u,r) return nil end
+		check(not _PlacementCombatManaLogic:TryCast(c,area) and area.mp==area.maxMp,"no target retains MP")
+		c.selectTarget=function(u,r) return c.units[2] end
+		c.units[2].cell=56 area.rangeCells=1
+		check(not _PlacementCombatManaLogic:TryCast(c,area) and area.mp==area.maxMp,"out of range retains MP")
+		local haste=unit("C03","PARTY",19,"unique_first_job_5001005",5)
+		_PlacementCombatManaLogic:Initialize(haste)
+		local timing=context(haste,b)
+		timing.basisPoints=10000 timing.activePadding=1 timing.activeFloorBp=1000
+		haste.basicSkill={id="basic",cooldownTicks=100,recoveryTicks=1}
+		haste.pendingSkill=haste.basicSkill haste.pendingTargetId="missing"
+		haste.state="WINDUP" haste.stateUntil=100 haste.cooldownUntil={}
+		haste.uniqueHasteBp=2000
+		_HeadlessCombatActionLogic:StepUnitsAdvanceUnitHandleWindup(timing,haste)
+		check(haste.nextActionTick==180 and haste.cooldownUntil.basic==180,"haste cooldown")
+		local recover=unit("C04","PARTY",19,"unique_first_job_2000000",5)
+		_PlacementCombatManaLogic:Initialize(recover)
+		recover.basicSkill={id="basic"} recover.pendingSkill={id="active",cooldownTicks=100,recoveryTicks=1}
+		recover.pendingTargetId="missing" recover.state="WINDUP" recover.stateUntil=100 recover.cooldownUntil={}
+		_HeadlessCombatActionLogic:StepUnitsAdvanceUnitHandleWindup(timing,recover)
+		check(recover.cooldownUntil.active==185,"passive active cooldown")
+		self:RunPassiveCombatFixture()
+		log("DE-TEST UNIQUE_COMBAT checks="..tostring(checks).." failed="..tostring(failed))
 	end
 
 end

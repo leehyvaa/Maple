@@ -371,6 +371,11 @@ script HeadlessCombatActionLogic extends Logic
 			local skillCooldown = pendingSkill.id == unit.basicSkill.id and pendingSkill.cooldownTicks
 				or math.max(1, math.ceil(pendingSkill.cooldownTicks
 					* math.max(ctx.activeFloorBp, ctx.basisPoints + activeCooldownBp) / ctx.basisPoints))
+			if pendingSkill.id == unit.basicSkill.id then
+				local hasteScale = math.max(1, ctx.basisPoints - (unit.uniqueHasteBp or 0))
+				cooldownTicks = math.max(1, math.ceil(cooldownTicks * hasteScale / ctx.basisPoints))
+				skillCooldown = math.max(1, math.ceil(skillCooldown * hasteScale / ctx.basisPoints))
+			end
 			unit.cooldownUntil[pendingSkill.id] = ctx.tick + skillCooldown
 			unit.nextActionTick = ctx.tick + cooldownTicks
 			unit.nextDecisionTick = math.max(unit.nextDecisionTick or 1, unit.nextActionTick)

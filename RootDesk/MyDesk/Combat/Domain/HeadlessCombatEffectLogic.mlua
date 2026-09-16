@@ -475,6 +475,18 @@ script HeadlessCombatEffectLogic extends Logic
 				end
 			end
 		end
+		if remaining > 0 and (target.manaGuardBp or 0) > 0 and (target.mp or 0) > 0 then
+			-- One MP protects HP equal to magic attack in the compressed MP economy.
+			local hpPerMp = math.max(1, target.magic or 1)
+			local guarded = math.min(remaining, math.floor(target.mp * hpPerMp),
+				_CombatFormulaLogic:MulBp(remaining, target.manaGuardBp))
+			target.mp = math.max(0, target.mp - guarded / hpPerMp)
+			remaining -= guarded
+			result.absorbed += guarded
+			target.protectionDone = (target.protectionDone or 0) + guarded
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "MP", tick = tick, unitId = target.id,
+				mp = target.mp, maxMp = target.maxMp })
+		end
 		target.hp = math.max(0, target.hp - remaining)
 		target.threat += result.amount
 		source.damageDealt = (source.damageDealt or 0) + remaining
@@ -568,7 +580,7 @@ script HeadlessCombatEffectLogic extends Logic
 	method void ApplyDamageKindEffect(table sourceIn, table targetIn, table effect, table units, table projectiles, table cues, integer tick, table rng, integer basisPoints)
 		local source = sourceIn
 		local target = targetIn
-		if tick - (target.lastHitTick or -1000000) < (target.hitIFrameTicks or 0) then
+		if effect.ignoreHitIFrame ~= true and tick - (target.lastHitTick or -1000000) < (target.hitIFrameTicks or 0) then
 				_HeadlessCombatResultLogic:PushCue(cues, { type = "IFRAME_BLOCK", tick = tick,
 					sourceId = source.id, targetId = target.id })
 				return

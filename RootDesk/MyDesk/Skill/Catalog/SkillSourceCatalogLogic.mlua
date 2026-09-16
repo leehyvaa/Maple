@@ -23,7 +23,7 @@ script SkillSourceCatalogLogic extends Logic
 						sourceSkillKey = source.sourceSkillKey, sourceSkillId = source.sourceSkillId,
 						family = source.family, sourceKind = source.skillKind, iconImageRuid = source.iconImageRuid,
 						combatEffectStatus = "UNCONNECTED", effects = {} }
-					if source.sourceSkillId == "1000000" or source.sourceSkillId == "5000000" then
+					if self:GetCombatRule(id, 1) ~= nil then
 						definitions[id].combatEffectStatus = "CONNECTED"
 					end
 					table.insert(ids, id)
@@ -41,6 +41,46 @@ script SkillSourceCatalogLogic extends Logic
 		if string.sub(skillId or "", 1, 17) ~= "unique_first_job_" then return nil end
 		if not self:EnsureFirstJobUniqueSkills() then return nil end
 		return _MasterDataValueLogic:CopyValue(self.FirstJobUniqueSkills[skillId])
+	end
+
+	method table GetCombatRule(string skillId, integer level)
+		-- Adapt source identities to the classless battle; this table also drives tooltip values.
+		local lv = math.max(1, math.min(5, math.floor(level or 1)))
+		local rules = {
+			["1000000"] = { kind = "REGEN", amount = lv * 3, interval = 10 },
+			["1000001"] = { kind = "MAX_HP", percent = lv * 4 },
+			["1000002"] = { kind = "REGEN", percent = 2, interval = 34 - lv * 3 },
+			["1001003"] = { kind = "ARMOR", percent = lv * 2, duration = 10 },
+			["1001004"] = { kind = "DAMAGE", percent = 160 + lv * 5, hits = 1 },
+			["1001005"] = { kind = "DAMAGE", percent = 69 + lv * 3, hits = 1, targets = 6 },
+			["2000000"] = { kind = "COOLDOWN", percent = lv * 3 },
+			["2000001"] = { kind = "MAGIC_ATTACK", percent = lv * 4 },
+			["2001002"] = { kind = "GUARD", percent = 8 + lv * 3, duration = 10 },
+			["2001003"] = { kind = "ARMOR", percent = lv * 2, duration = 10 },
+			["2001004"] = { kind = "DAMAGE", percent = 100 + lv * 10, hits = 1, damageType = "MAGICAL" },
+			["2001005"] = { kind = "DAMAGE", percent = 55 + lv * 5, hits = 2, damageType = "MAGICAL" },
+			["3000000"] = { kind = "ACCURACY", percent = lv },
+			["3000001"] = { kind = "CRITICAL", percent = 10 + lv * 2, criticalDamage = lv * 5 },
+			["3000002"] = { kind = "RANGE", cells = math.ceil(lv / 3) },
+			["3001003"] = { kind = "EVASION", percent = lv * 3, duration = 10 },
+			["3001004"] = { kind = "DAMAGE", percent = ({141, 146, 151, 156, 164})[lv], hits = 1 },
+			["3001005"] = { kind = "DAMAGE", percent = ({76, 78, 80, 82, 86})[lv], hits = 2 },
+			["4000000"] = { kind = "ACCURACY_EVASION", percent = lv },
+			["4000001"] = { kind = "RANGE", cells = math.ceil(lv / 3) },
+			["4001002"] = { kind = "DISORDER", percent = lv * 2, duration = 5 + lv * 2 },
+			["4001003"] = { kind = "ARMOR", percent = 15 + lv * 5, duration = 5 },
+			["4001334"] = { kind = "DAMAGE", percent = ({75, 78, 81, 84, 88})[lv], hits = 2 },
+			["4001344"] = { kind = "DAMAGE", percent = ({58, 62, 66, 70, 76})[lv], hits = 2 },
+			["5000000"] = { kind = "ACCURACY_EVASION", percent = lv },
+			["5001001"] = { kind = "DAMAGE", percent = 150 + lv * 6, hits = 1 },
+			["5001002"] = { kind = "DAMAGE", percent = 110 + lv * 4, hits = 1, targets = 3 },
+			["5001003"] = { kind = "DAMAGE", percent = 50 + lv, hits = 2 },
+			["5001005"] = { kind = "HASTE", percent = 10 + lv * 2, duration = 4 + math.floor((lv - 1) / 2) * 4 }
+		}
+		if string.sub(skillId or "", 1, 17) ~= "unique_first_job_" then return nil end
+		local rule = rules[string.sub(skillId, 18)]
+		if rule ~= nil then rule.damageType = rule.damageType or "PHYSICAL" end
+		return rule
 	end
 
 	method table GetFirstJobUniqueIds()
