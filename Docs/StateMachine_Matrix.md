@@ -482,7 +482,7 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | 자동 복구 한도 소진 | 추가 실패 | 오류 표시 후 대기, 화면 재진입으로 재조회 |
 | 수동 ACK 실패·BATTLE_REPLAY_PENDING | ManualRunDetail | 저장된 미확인 전투 우선 재생. 상세 조회 실패는 자동 반복하지 않음 |
 
-새 live 작업의 CancelAuto 요청은 AUTO_TAKEOVER_REQUIRED로 거절한다. 수동 전환 후 기존 포기·정산 경로로 종료한다.
+live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료할 수 있다. 미정산 작업을 제거해 소대 슬롯을 해제하고, 저장 성공 후 체크포인트·세션 캐시를 정리한다. live 작업의 시작 에너지는 환불하지 않는다. SETTLEMENT는 기존 정산 확인 경로로 종료한다.
 
 ### 창고 카드 준비·P/M 설명 표시 (2026-09-14)
 

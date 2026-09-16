@@ -34,6 +34,12 @@ script ExpeditionPresentationSupportLogic extends Logic
 		if envelope == nil then
 			return
 		end
+		if operation == "ClaimResult" and string.sub(envelope.clientActionId or "", 1, 18) == "exploration-entry-" then
+			-- R1 owns its complete cancellation flow, including late replies after navigation.
+			-- Do not launch the ordinary settlement growth queue or its dungeon-selection route.
+			log("DE-PRESENTATION CLAIM_IGNORED owner=exploration-entry")
+			return
+		end
 		if operation == "SetSquad" and view.FormationSquadId == "" then
 			-- The dispatch screen owns its own SetSquad response. Reopening the dungeon
 			-- screen here would reset its dungeon/member selections back to step one.

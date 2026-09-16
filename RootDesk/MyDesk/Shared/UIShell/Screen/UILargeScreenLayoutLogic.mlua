@@ -38,8 +38,15 @@ script UILargeScreenLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string GetLayoutScreen()
+		-- The member popup shares its host with the retained L roster underneath.
+		local screen = _UIScreenStateLogic.CurrentScreen
+		return screen == "MEMBER_DETAIL" and "MANAGEMENT" or screen
+	end
+
+	@ExecSpace("ClientOnly")
 	method string CurrentLayoutKey()
-		local screen=_UIScreenStateLogic.CurrentScreen
+		local screen=self:GetLayoutScreen()
 		local key=_UIViewportLayoutLogic.ViewportKey..":"..screen
 		if screen=="PRODUCT_HOME" then return key..self:GeometryKey("/ui/HeadquartersUI/ScreenRoot/Window") end
 		for _,entry in ipairs(self.Entries or {}) do
@@ -77,6 +84,9 @@ script UILargeScreenLayoutLogic extends Logic
 		self:PrepareCurrent()
 		_UISafeContentLayoutLogic:PrepareCurrent()
 		self:PrepareChrome()
+		if _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
+			_MaintenanceDetailLayoutLogic:PrepareDetailGeometry()
+		end
 		self.PollLayoutKey=self:CurrentLayoutKey()
 		self.ContentLayoutPasses+=1
 	end
@@ -84,7 +94,7 @@ script UILargeScreenLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareChrome()
 		-- Bind header widths and navigation to safe edges, independently of body padding.
-		local screen = _UIScreenStateLogic.CurrentScreen
+		local screen = self:GetLayoutScreen()
 		local safe = _UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
 		if screen=="PRODUCT_HOME" then self:PrepareHomeChrome() return end
 		for _, entry in ipairs(self.Entries or {}) do
@@ -275,7 +285,7 @@ script UILargeScreenLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareCurrent()
 		-- Apply a route's final window geometry before its content rectangles are measured.
-		local screen = _UIScreenStateLogic.CurrentScreen
+		local screen = self:GetLayoutScreen()
 		local key = _UIViewportLayoutLogic.ViewportKey .. ":" .. screen
 		for _, entry in ipairs(self.Entries) do
 			for name in string.gmatch(entry.screen, "[^|]+") do

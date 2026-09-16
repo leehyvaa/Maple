@@ -287,13 +287,29 @@ script MaintenanceDetailLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PrepareDetailGeometry()
+		-- Keep the M panels at their authored size without rescaling the L roster host.
+		local window = self:Control("Gallery").Parent.UITransformComponent
+		local scale = Vector3(1 / math.max(0.01, window.UIScale.x), 1 / math.max(0.01, window.UIScale.y), 1)
+		for _, name in ipairs({"CharacterTab", "GrowthTab", "MemberChrome"}) do
+			self:Control(name).UITransformComponent.UIScale = scale
+		end
+		local key = tostring(scale)
+		if self._T.detailGeometryKey ~= key then
+			self._T.detailGeometryKey = key
+			log("DE-MAINT DETAIL_GEOMETRY hostScale=" .. tostring(window.UIScale)
+				.. " panelScale=" .. key .. " size=1720x900")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PrepareShell(boolean detail)
 		if not detail then self:ArmGalleryReveal(false) end
 		-- Stage visibility and sibling order before the screen root can become visible.
 		local view = _ExpeditionMaintenanceUILogic
 		local window = self:Control("Gallery").Parent
 		window.UITransformComponent.RectSize = Vector2(1920,1080)
-		if detail then window.UITransformComponent.UIScale=Vector3(1,1,1) end
+		if detail then self:PrepareDetailGeometry() end
 		for _,name in ipairs({"CharacterRail","InstructorTab","CharacterTab","GrowthTab","EquipmentTab","GrowthItemsTab","SpecialTab","WarehouseTabs","WarehouseCharacterButton","WarehousePickerDim","DismissHomeButton","StatusText"}) do self:Control(name).Enable=false end
 		local gallery=self:Control("Gallery")
 		gallery.Enable=true
@@ -398,7 +414,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		chrome.Enable = true
 		local window = chrome.Parent
 		window.UITransformComponent.RectSize = Vector2(1920,1080)
-		window.UITransformComponent.UIScale=Vector3(1,1,1)
+		self:PrepareDetailGeometry()
 		for _, name in ipairs({"CloseButton","DismissHomeButton","StatusText"}) do self:Control(name).Enable = false end
 		self:Control("Gallery").Enable=true
 		self:Control("Gallery").CanvasGroupComponent.Interactable=false
