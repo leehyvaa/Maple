@@ -3,18 +3,14 @@ script CharacterDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ResolveDefaultUniqueSkillId(table character)
-		-- Recovers the role-correct starter skill for legacy rows instead of assigning every row the first skill.
-		if character == nil or not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+		-- Repairs missing unique skills from the first-job pool with a stable per-character roll.
+		if character == nil then
 			return ""
 		end
-		local roster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
-		for _, starter in ipairs(roster) do
-			if (character.characterId or "") == starter.characterId or (character.templateId or "") == starter.templateId
-				or (character.templateId or "") == starter.scoutTemplateId then
-				return _CombatSkillCatalogLogic:NormalizeUniqueSkillId(starter.uniqueSkillId)
-			end
-		end
-		return #roster > 0 and _CombatSkillCatalogLogic:NormalizeUniqueSkillId(roster[1].uniqueSkillId) or ""
+		local seed = _CharacterGenerationCatalogLogic:StableHash("unique-first-job-backfill:"
+			.. (character.characterId or "") .. ":" .. (character.templateId or "")
+			.. ":" .. (character.baseName or character.displayName or ""))
+		return _CombatSkillCatalogLogic:SelectUniqueSkillId(character.uniqueSkillGrade or "COMMON", seed)
 	end
 
 	@ExecSpace("ServerOnly")

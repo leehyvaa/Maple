@@ -1,0 +1,290 @@
+@Logic
+script SkillLoadoutUILogic extends Logic
+	property Entity Root = "24afd4ad-74bd-4557-a2b7-6b381ee4e6eb"
+	property ButtonComponent ManagementButton = "e8d4cdbb-2cd1-4502-8b4f-690746372c0e"
+	property table Handlers = {}
+	property table Snapshot = nil
+	property table Character = nil
+	property table Entries = {}
+	property table Candidates = {}
+	property string CharacterId = ""
+	property string ParentScreen = ""
+	property string PendingId = ""
+	property string SelectedSkillId = ""
+	property integer UnitIndex = 0
+	property integer SelectedSlot = 6
+	property integer Page = 1
+	property boolean IsOpen = false
+	property boolean Confirming = false
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string path)
+		-- Resolves authored children of the skill loadout popup.
+		return _EntityService:GetEntityByPath("/ui/SkillLoadoutUI/ScreenRoot/Window/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Bind(Entity entity, any callback)
+		-- Keeps subscriptions paired with teardown.
+		if not isvalid(entity) then return end
+		table.insert(self.Handlers, { entity = entity, eventHandler = entity:ConnectEvent(ButtonClickEvent, function()
+			_AudioCueLogic:Play("UI_CLICK_PRIMARY")
+			callback()
+		end) })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires static rows once; opening never accumulates handlers.
+		self.Handlers = {}
+		self:Close()
+		self:Bind(self:Find("Close"), function() self:Close() end)
+		self:Bind(self:Find("Apply"), function() self:Apply() end)
+		self:Bind(self:Find("Previous"), function() self:TurnPage(-1) end)
+		self:Bind(self:Find("Next"), function() self:TurnPage(1) end)
+		for index = 1, 6 do
+			local selected = index
+			self:Bind(self:Find("Slot" .. tostring(index)), function() self:SelectSlot(selected) end)
+		end
+		for index = 1, 4 do
+			local selected = index
+			self:Bind(self:Find("Stone" .. tostring(index)), function() self:SelectStone(selected) end)
+		end
+		if isvalid(self.ManagementButton) then
+			self:Bind(self.ManagementButton.Entity, function()
+				_UIScreenStateLogic:Navigate("OPEN_CHARACTER_SKILLS", _HttpService:JSONEncode({
+					characterId = _ExpeditionMaintenanceUILogic.SelectedCharacterId }))
+			end)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenRoute(string payloadJson)
+		-- Preserves the current member detail or battle board while loading this visit's owner data.
+		if self.PendingId ~= "" then return end
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if screen ~= "MANAGEMENT" and screen ~= "MEMBER_DETAIL" and screen ~= "NODE" then return end
+		if screen == "NODE" and (not _PlacementCombatPresenterLogic.Preparing
+			or _PlacementCombatPresenterLogic.StartPending) then return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "OPEN_CHARACTER_SKILLS") or {}
+		self.ParentScreen = screen
+		self.CharacterId = payload.characterId or ""
+		self.UnitIndex = math.floor(payload.unitIndex or 0)
+		self.Snapshot, self.Character = nil, nil
+		self.Entries, self.Candidates = {}, {}
+		self.SelectedSlot, self.Page = 6, 1
+		self.SelectedSkillId, self.Confirming = "", false
+		self.IsOpen = true
+		self.Root.Enable = true
+		self:Render()
+		self:Reload()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reload()
+		-- Requests a fresh snapshot after both opening and any version conflict.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return end
+		---@type GameRequestBridgeComponent
+		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
+		if not isvalid(bridge) then return end
+		self.PendingId = "skill-loadout-load-" .. _UtilLogic:NewGuid()
+		self:Status("보유 스킬을 불러오는 중입니다.")
+		bridge:RequestLoadCached(self.PendingId, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AcceptSnapshot(string payloadJson)
+		-- Uses the actual run member order rather than hard-coded starter character IDs.
+		self.Snapshot = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "SKILL_LOADOUT")
+		if self.Snapshot == nil then return end
+		local run = self.Snapshot.activeRun ~= nil and self.Snapshot.activeRun.run or nil
+		if self.ParentScreen == "NODE" then
+			self.CharacterId = run ~= nil and run.memberIds ~= nil and run.memberIds[self.UnitIndex] or ""
+		end
+		self.Character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(self.Snapshot, self.CharacterId)
+		if self.Character == nil then self:Status("캐릭터 정보를 찾을 수 없습니다."); return end
+		self.Entries = _ExpeditionMaintenanceRosterPolicyLogic:BuildCharacterSkillEntries(self.Snapshot, self.Character)
+		self.Candidates = {}
+		local inventory = self.Snapshot.inventory or {}
+		local stackables = inventory.stackables or {}
+		for _, rule in ipairs((self.Snapshot.skillRules or {}).skillStoneOptions or {}) do
+			local count = stackables[rule.itemId or ""] or 0
+			if count > 0 then table.insert(self.Candidates, { rule = rule, count = count }) end
+		end
+		self.SelectedSkillId, self.Confirming = "", false
+		self.Page = math.max(1, math.min(self.Page, math.max(1, math.ceil(#self.Candidates / 4))))
+		self:Render()
+		self:Status((self.Character.runLockId or "") ~= ""
+			and "탐험 중에는 스킬 변경이 잠겨 있습니다. 탐험 종료 후 본부에서 변경해 주세요."
+			or "일반 슬롯 선택 → 보유 스킬석 선택 → 변경 내용 확인")
+		log("DE-UI SKILL_LOADOUT_OPEN character=" .. self.CharacterId .. " slots=" .. tostring(#self.Entries)
+			.. " stones=" .. tostring(#self.Candidates) .. " parent=" .. self.ParentScreen)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Status(string message)
+		-- Keeps operation feedback separate from the selected skill description.
+		local label = self:Find("Status")
+		if isvalid(label) then label.TextGUIRendererComponent.Text = message end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectSlot(integer index)
+		-- Unique and locked slots remain inspectable, but are never replacement targets.
+		if self.PendingId ~= "" then return end
+		self.SelectedSlot, self.SelectedSkillId, self.Confirming = index, "", false
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectStone(integer index)
+		-- Selection alone never consumes a stone.
+		if self.PendingId ~= "" then return end
+		local candidate = self.Candidates[(self.Page - 1) * 4 + index]
+		if candidate == nil then return end
+		self.SelectedSkillId, self.Confirming = candidate.rule.skillId, false
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TurnPage(integer direction)
+		-- Bounded paging supports every owned stone without overflowing the popup.
+		if self.PendingId ~= "" then return end
+		self.Page = math.max(1, math.min(math.max(1, math.ceil(#self.Candidates / 4)), self.Page + direction))
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanChange()
+		-- Mirrors the existing run lock; server validation remains authoritative.
+		local entry = self.Entries[self.SelectedSlot]
+		return self.Character ~= nil and self.Character.retired ~= true
+			and (self.Character.runLockId or "") == "" and entry ~= nil
+			and entry.isUnique ~= true and entry.locked ~= true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Six persistent rows show the complete skill set, including empty and locked slots.
+		local name = self.Character ~= nil and (self.Character.displayName or self.CharacterId) or "캐릭터"
+		self:Find("Title").TextGUIRendererComponent.Text = name .. " · 보유 스킬"
+		for index = 1, 6 do
+			local entry = self.Entries[index]
+			local row = self:Find("Slot" .. tostring(index))
+			local prefix = index == 6 and ("고유 스킬 · Lv" .. tostring(self.Character ~= nil and (self.Character.uniqueSkillLevel or 1) or 1))
+				or ("일반 슬롯 " .. tostring(index))
+			row.TextGUIRendererComponent.Text = prefix .. "\n" .. (entry ~= nil
+				and (entry.locked and "잠김" or entry.name) or "불러오는 중")
+			row.SpriteGUIRendererComponent.Color = index == self.SelectedSlot
+				and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
+		end
+		local entry = self.Entries[self.SelectedSlot]
+		local detail = entry ~= nil and entry.detail or ""
+		if self.SelectedSlot == 6 then detail ..= "\n고유 스킬은 교체할 수 없습니다."
+		elseif self.Character ~= nil and (self.Character.runLockId or "") ~= "" then
+			detail ..= "\n탐험 중에는 변경이 잠겨 있습니다. 본부에서 변경해 주세요."
+		end
+		if self.SelectedSkillId ~= "" then
+			local rule = _ExpeditionMaintenanceRosterPolicyLogic:FindProjectedSkillRule(
+				self.Snapshot.skillRules, self.SelectedSkillId, false)
+			detail = "선택한 스킬석 · " .. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
+				.. "\n" .. _SkillDescriptionPresenterLogic:BuildDescription(rule, 0)
+		end
+		self:Find("Detail").TextGUIRendererComponent.Text = detail
+		for index = 1, 4 do
+			local candidate = self.Candidates[(self.Page - 1) * 4 + index]
+			local button = self:Find("Stone" .. tostring(index))
+			button.Enable = candidate ~= nil
+			if candidate ~= nil then
+				button.TextGUIRendererComponent.Text = _PresentationAssetCatalogLogic:GetSkillDisplayName(candidate.rule.skillId)
+					.. "  ×" .. tostring(candidate.count)
+				button.SpriteGUIRendererComponent.Color = candidate.rule.skillId == self.SelectedSkillId
+					and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
+			end
+		end
+		self:Find("StoneHeading").TextGUIRendererComponent.Text = #self.Candidates == 0
+			and "보유 스킬석이 없습니다. 탐험 보상·조각 교환으로 획득할 수 있습니다."
+			or "보유 스킬석 · 변경 시 1개 사용"
+		self:Find("Page").TextGUIRendererComponent.Text = tostring(self.Page) .. " / " .. tostring(math.max(1, math.ceil(#self.Candidates / 4)))
+		local apply = self:Find("Apply")
+		apply.ButtonComponent.Enable = self:CanChange() and self.SelectedSkillId ~= "" and self.PendingId == ""
+		apply.TextGUIRendererComponent.Text = self.Confirming and "확인 · 스킬석 1개 사용" or "변경 내용 확인"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply()
+		-- The existing stone RPC owns cost, duplicate conversion, restrictions and atomic saving.
+		if not self.IsOpen or self.PendingId ~= "" or not self:CanChange() or self.SelectedSkillId == "" then return end
+		if not self.Confirming then
+			self.Confirming = true
+			self:Status("슬롯 " .. tostring(self.SelectedSlot) .. ": " .. self.Entries[self.SelectedSlot].name .. " → "
+				.. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
+				.. "\n스킬석 1개 사용 · 중복은 조각 전환 · 교체 시 숙련도 환급 규칙 적용")
+			self:Render()
+			return
+		end
+		---@type GameRequestBridgeComponent
+		local bridge = _UserService.LocalPlayer:GetComponent("script.GameRequestBridgeComponent")
+		if not isvalid(bridge) then return end
+		self.PendingId = "skill-loadout-change-" .. _UtilLogic:NewGuid()
+		self:Status("스킬 변경을 저장하는 중입니다.")
+		self:Render()
+		_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, self.CharacterId, self.SelectedSkillId,
+			"slot" .. tostring(self.SelectedSlot), self.Snapshot.inventory.dataVersion, self.PendingId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnResult(UIPresentationEvent event)
+		-- Correlation prevents a late response from changing a different character or reopened popup.
+		if not self.IsOpen then return end
+		if event.Topic == "SCREEN_STATE" and event.Action == "CHANGED" then
+			if _UIScreenStateLogic.CurrentScreen ~= self.ParentScreen then self:Close() end
+			return
+		end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or self.PendingId == "" or envelope.clientActionId ~= self.PendingId then return end
+		self.PendingId = ""
+		if envelope.ok then
+			self:AcceptSnapshot(envelope.payloadJson)
+			if event.Action == "UseSkillStone" then
+				self:Status(envelope.code == "DUPLICATE_TO_FRAGMENT" and "중복 스킬석이 조각으로 전환되었습니다." or "스킬 변경을 저장했습니다.")
+				log("DE-UI SKILL_LOADOUT_SAVED character=" .. self.CharacterId)
+			end
+		else
+			self.Confirming = false
+			self:Render()
+			self:Status("변경하지 못했습니다: " .. tostring(envelope.code))
+			if envelope.code == "VERSION_CONFLICT" then self:Reload() end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Dismisses only this popup so the selected formation cell is preserved.
+		self.IsOpen, self.Confirming = false, false
+		self.PendingId = ""
+		if isvalid(self.Root) then self.Root.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- External combat or parent transitions must not leave an interactive popup over a replay.
+		if not self.IsOpen then return end
+		if _UIScreenStateLogic.CurrentScreen ~= self.ParentScreen
+			or (self.ParentScreen == "NODE" and not _PlacementCombatPresenterLogic.Preparing) then
+			self:Close()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every subscription and invalidates outstanding view responses.
+		self:Close()
+		for _, record in ipairs(self.Handlers) do
+			if isvalid(record.entity) then record.entity:DisconnectEvent(ButtonClickEvent, record.eventHandler) end
+		end
+		self.Handlers = {}
+	end
+end

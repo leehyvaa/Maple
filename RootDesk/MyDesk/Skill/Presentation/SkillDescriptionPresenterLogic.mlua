@@ -422,12 +422,47 @@ script SkillDescriptionPresenterLogic extends Logic
 		return self:Fill(self:Copy(template), target, "", "")
 	end
 
+	method string DescribeUniqueCombat(table combat, string sourceKind, integer level)
+		-- Values come from the same rules as server combat; job metadata is never player-facing.
+		local value = tostring(combat.percent or 0)
+		local text = ""
+		if combat.kind == "DAMAGE" then
+			local offense = combat.damageType == "MAGICAL" and "마법 공격력" or "물리 공격력"
+			text = "사거리 내 적 " .. tostring(combat.targets or 1) .. "명에게 " .. offense .. "의 " .. value
+				.. "%로 " .. tostring(combat.hits) .. "회 공격."
+		elseif combat.kind == "REGEN" then
+			local amount = combat.amount ~= nil and tostring(combat.amount) or "최대 HP의 " .. value .. "%"
+			text = tostring(combat.interval) .. "초마다 HP " .. amount .. " 회복. 최대 HP를 넘지 않습니다."
+		elseif combat.kind == "MAX_HP" then text = "전투 중 최대 HP +" .. value .. "%. 현재 HP 비율을 유지합니다."
+		elseif combat.kind == "MAGIC_ATTACK" then text = "전투 중 마법 공격력 +" .. value .. "%."
+		elseif combat.kind == "COOLDOWN" then text = "장착 액티브 스킬 재사용 대기시간 " .. value .. "% 감소."
+		elseif combat.kind == "ACCURACY" then text = "명중 +" .. value .. "%p. 상대 회피율을 상쇄합니다."
+		elseif combat.kind == "ACCURACY_EVASION" then text = "명중·회피 각각 +" .. value .. "%p."
+		elseif combat.kind == "CRITICAL" then text = "치명타 확률 +" .. value .. "%p, 치명타 피해 배율 +" .. tostring(combat.criticalDamage) .. "%p."
+		elseif combat.kind == "RANGE" then text = "전투 중 공격 사거리 +" .. tostring(combat.cells) .. "칸."
+		elseif combat.kind == "EVASION" then text = "자신의 회피율 +" .. value .. "%p."
+		elseif combat.kind == "ARMOR" then text = "자신의 물리 피해 감소율 +" .. value .. "%p."
+		elseif combat.kind == "GUARD" then text = "보호막 적용 후 받는 피해의 " .. value .. "%를 남은 MP로 흡수. MP 1당 마법 공격력만큼 흡수합니다."
+		elseif combat.kind == "HASTE" then text = "자신의 일반 공격 간격 " .. value .. "% 감소."
+		elseif combat.kind == "DISORDER" then text = "사거리 내 적 1명의 물리 공격력 " .. value .. "% 감소, 물리 피해 감소율 -" .. value .. "%p."
+		end
+		if combat.duration ~= nil then text = text .. " " .. tostring(combat.duration) .. "초 지속. 같은 효과는 중첩되지 않습니다." end
+		local passive = sourceKind == "PASSIVE"
+		local headline = "고유 스킬 Lv." .. tostring(math.max(1, math.min(5, level))) .. (passive and " · 패시브" or " · 액티브")
+		return headline .. "\n" .. text .. "\n" .. (passive and "MP와 행동 기회를 소모하지 않습니다." or "MP가 가득 차면 전량 소모하여 자동 사용합니다.")
+	end
+
 	@ExecSpace("ClientOnly")
 	method string BuildDescription(table rule, integer level)
 		-- Tooltip body: what tier and kind it is, who it lands on, what it does with real numbers,
 		-- and finally the cooldown.
 		if rule == nil then
 			return self:Copy("skill.desc.fallback")
+		end
+		local combat = _SkillSourceCatalogLogic:GetCombatRule(rule.skillId or "", level)
+		if combat ~= nil then return self:DescribeUniqueCombat(combat, rule.sourceKind or "ACTIVE", level) end
+		if rule.combatEffectStatus == "UNCONNECTED" then
+			return "고유 스킬 Lv." .. tostring(math.max(1, level)) .. "\n전투 효과는 아직 연결되지 않았습니다."
 		end
 		local lines = { self:HeadlineText(rule, level), "", self:TargetSentence(rule) }
 		for _, effect in ipairs(rule.effects or {}) do

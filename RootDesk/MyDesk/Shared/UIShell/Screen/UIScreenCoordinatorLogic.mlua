@@ -25,6 +25,7 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterFeatureScreenHandlers(table handlers)
+		handlers.OPEN_CHARACTER_SKILLS = function(payloadJson) _SkillLoadoutUILogic:OpenRoute(payloadJson) end
 		_UIScreenRouteLogic:Register(handlers)
 	end
 
@@ -252,6 +253,7 @@ script UIScreenCoordinatorLogic extends Logic
 	method boolean PreservesExplorationSession(string action)
 		-- Identifies sub-navigation actions that preserve the active exploration session.
 		return action == "START_MANUAL_REPLAY"
+			or action == "OPEN_CHARACTER_SKILLS"
 			or action == "OPEN_REWARD_SUMMARY"
 			or action == "OPEN_COMBAT_REPORT"
 			or action == "OPEN_RULE_CODEX"
@@ -296,6 +298,7 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RegisterScreenLifecycles()
+		_UIScreenRegistryLogic:Register("SKILL_SHOWCASE", "/ui/SkillShowcaseUI/ScreenRoot", function() _SkillShowcaseUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MINIGAME_TEST", "/ui/MiniGameTestUI/ScreenRoot", function() _MiniGameTestUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MINIGAME_TEST_RUN", "/ui/ManualExplorationUI/ScreenRoot", function() _MiniGameTestUILogic:StopPractice() end)
 		-- Defines each modal root together with its exit contract at the composition boundary.

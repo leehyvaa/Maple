@@ -3,6 +3,11 @@ script UIScreenRouteLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Register(table handlers)
+		handlers.OPEN_SKILL_SHOWCASE = function(payloadJson)
+			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+			_UIScreenStateLogic:OpenExclusive("SKILL_SHOWCASE")
+			_SkillShowcaseUILogic:Open()
+		end
 		handlers.OPEN_MINIGAME_TEST = function(payloadJson)
 			if Environment:IsPublishedPlay() then return end
 			_UIScreenStateLogic:OpenExclusive("MINIGAME_TEST")

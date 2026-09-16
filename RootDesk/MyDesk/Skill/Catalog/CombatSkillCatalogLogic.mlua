@@ -77,15 +77,8 @@ script CombatSkillCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return ""
 		end
-		generationGrade = string.upper(generationGrade or "")
-		local pool = {}
-		local uniqueSkillIds = _SkillDefinitionCatalogLogic:GetUniqueSkillIds()
-		for _, uniqueSkillId in ipairs(uniqueSkillIds) do
-			local skill = self:LookupUniqueSkill(uniqueSkillId)
-			if skill ~= nil and skill.generation_grade == generationGrade then
-				table.insert(pool, uniqueSkillId)
-			end
-		end
+		-- Birth rarity stays cosmetic; every first-job skill has one equal-weight entry.
+		local pool = _SkillSourceCatalogLogic:GetFirstJobUniqueIds()
 		if #pool == 0 then
 			return ""
 		end
@@ -845,4 +838,3 @@ script CombatSkillCatalogLogic extends Logic
 	end
 
 end
-
