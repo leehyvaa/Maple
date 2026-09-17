@@ -196,11 +196,24 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		root:GetChildByName("BossName").TextGUIRendererComponent.Text = boss ~= nil
 			and _PresentationCopyCatalogLogic:ContentText("monster", boss.monsterId, boss.displayName) or "출현 보스"
 		local themes = { FOREST = "수풀", LAVA = "용암", SNOW = "설원", RUINS = "유적", CANYON = "협곡", UNDERWATER = "수중" }
-		root:GetChildByName("Description").TextGUIRendererComponent.Text = dungeon ~= nil
-			and ((themes[dungeon.themeId] or dungeon.themeId) .. " 테마 · " .. tostring(dungeon.nodeCount) .. "노드"
-			.. "\n던전 유지시간 " .. tostring(dungeon.lifetimeTicks) .. "틱"
-			.. "\n권장 전투력 " .. tostring(dungeon.recommendedPower) .. " · 경쟁 소대 " .. tostring(dungeon.rivalCount))
-			or "출현 정보는 던전을 선택하면 표시됩니다."
+		local desc = "출현 정보는 던전을 선택하면 표시됩니다."
+		if dungeon ~= nil then
+			if dungeon.grade == "MUTATION" then
+				local openToday = _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed)
+				local openStatus = openToday and "[오늘 개방]" or "[" .. _PresentationCopyCatalogLogic:Text("ui.dispatch.098") .. "]"
+				local cfg = view:GetMutationConfig(dungeon.dungeonId)
+				local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(cfg)
+				local rewardSummary = _MutationDifficultyPolicyLogic:FormatRewardSummary(score)
+				desc = openStatus .. " " .. (themes[dungeon.themeId] or dungeon.themeId) .. " 테마 · " .. tostring(dungeon.nodeCount) .. "노드 (유지 " .. tostring(dungeon.lifetimeTicks) .. "틱)"
+					.. "\n권장 전투력 " .. tostring(dungeon.recommendedPower) .. " · 경쟁 소대 " .. tostring(dungeon.rivalCount)
+					.. "\n" .. rewardSummary
+			else
+				desc = (themes[dungeon.themeId] or dungeon.themeId) .. " 테마 · " .. tostring(dungeon.nodeCount) .. "노드"
+					.. "\n던전 유지시간 " .. tostring(dungeon.lifetimeTicks) .. "틱"
+					.. "\n권장 전투력 " .. tostring(dungeon.recommendedPower) .. " · 경쟁 소대 " .. tostring(dungeon.rivalCount)
+			end
+		end
+		root:GetChildByName("Description").TextGUIRendererComponent.Text = desc
 		log("DE-DISPATCH PREVIEW dungeon=" .. tostring(dungeon ~= nil and dungeon.dungeonId or "NONE") .. " monsters=" .. tostring(count))
 	end
 

@@ -76,7 +76,10 @@ script FacilityJobApplicationLogic extends Logic
 		local nowUtcMs = DateTime.UtcNow.Elapsed
 		local strategyPlan = nil
 		if strategyPlanJson ~= nil and strategyPlanJson ~= "" then
-			strategyPlan = _HttpService:JSONDecode(strategyPlanJson)
+			strategyPlan = _RequestPayloadCodecLogic:DecodeRequestJson(strategyPlanJson)
+			if strategyPlan == nil then
+				return self:Result({ ok = false, code = "INVALID_PAYLOAD", mutated = false }, "", 0)
+			end
 		end
 		local autoStartRequest = { squadId = squadId, dungeonId = dungeonId,
 			directive = directive, clientActionId = clientActionId,

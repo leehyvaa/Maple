@@ -1524,7 +1524,7 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BtPartyHunt(table run, table party, table plan)
-		-- Explore, chase a legal weak target, or hide/reapproach/camp using WATCH_REST.
+		-- Explore, chase a legal weak target, or hide/reapproach/camp using AMBUSH.
 		local hunt = party.autoStrategyState.partyHunt
 		local target = self:BtFindListedRival(run, party, plan.huntTokens)
 		if target ~= nil then
@@ -1615,7 +1615,7 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BtHideAndReapproach(table run, table party, table hunt)
-		-- HIDE uses WATCH_REST; after recheck ticks, move to last-known node and scout.
+		-- HIDE uses AMBUSH; after recheck ticks, move to last-known node and scout.
 		local nowTick = run.elapsedTicks or 0
 		if hunt.mode ~= "HIDE" and hunt.mode ~= "REAPPROACH" then
 			self:LogPartyHuntMode(party, hunt, "HIDE")
@@ -1626,18 +1626,10 @@ script AutoExplorationDecisionLogic extends Logic
 			if nowTick >= (hunt.recheckAfterTick or 0) then
 				self:LogPartyHuntMode(party, hunt, "REAPPROACH")
 			else
-				local restType = _AutoExplorationPathfindingLogic:GetKnownNodeType(party, party.nodeId)
-				if restType == "REST" or restType == "PORT" then
-					return { status = "RUNNING", command = "AMBUSH", argument = "",
-						nodeId = party.nodeId, reason = "PARTY_HUNT_HIDE" }
-				end
-				local rest = self:BtNearestKnownRest(run, party)
-				if rest ~= nil then
-					rest.reason = "PARTY_HUNT_HIDE_MOVE"
-					return rest
-				end
-				return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
-					reason = "PARTY_HUNT_HIDE_WAIT" }
+				-- Tactical AMBUSH is node-scoped and legal on the current node; the retired WATCH_REST
+				-- behavior must not detour to a REST/PORT and spend movement before preparing.
+				return { status = "RUNNING", command = "AMBUSH", argument = "",
+					nodeId = party.nodeId, reason = "PARTY_HUNT_HIDE" }
 			end
 		end
 		if hunt.lastKnownNodeId ~= nil and hunt.lastKnownNodeId ~= "" and hunt.lastKnownNodeId ~= party.nodeId then

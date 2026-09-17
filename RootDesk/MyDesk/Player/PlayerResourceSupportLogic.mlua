@@ -366,6 +366,29 @@ script PlayerResourceSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SupportSetMutationConfig(table data, string themeOrDungeonId, table config)
+		-- Validate before mutation and avoid another durable write when the selected settings did not change.
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local themeKey = _MutationDifficultyPolicyLogic:ResolveThemeKey(themeOrDungeonId)
+		if themeKey == "" then return { ok = false, code = "MUTATION_THEME_INVALID", mutated = false } end
+		local checked = _MutationDifficultyPolicyLogic:ValidateConfig(config)
+		if not checked.ok then return { ok = false, code = checked.code, mutated = false } end
+		local normalized = checked.config
+		if type(data.mutationConfigs) == "table"
+			and _MutationDifficultyPolicyLogic:ConfigEquals(data.mutationConfigs[themeKey], normalized) then
+			return { ok = true, code = "OK", mutated = false, themeKey = themeKey,
+				mutationConfigs = data.mutationConfigs }
+		end
+		data.mutationConfigs = _MutationDifficultyPolicyLogic:NormalizeConfigMap(data.mutationConfigs)
+		data.mutationConfigs[themeKey] = normalized
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, themeKey = themeKey,
+			mutationConfigs = data.mutationConfigs, payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportBuildInitialWallet()
 		-- Builds initial wallet from validated input without changing authority.
 		return _ResourceEconomyCatalogLogic:BuildInitialWallet()

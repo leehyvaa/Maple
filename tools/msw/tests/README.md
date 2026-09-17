@@ -155,6 +155,10 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [auto_decision_cache_regression.py](exploration/auto_decision_cache_regression.py) | 기능 | 이동·판단 캐시 수명 |
 | [dimensional_invasion_review_regression.py](exploration/dimensional_invasion_review_regression.py) | 핵심 | 차원 침략 보상·교환 규칙 |
 | [exploration_journal_regression.py](exploration/exploration_journal_regression.py) | 기능 | 모든 실제 이동의 출발·도착 흔적, 현재 노드 제거·원본/관측 동기화, 빈 목록 해제, 단일 이미지·복수 설명·스크롤·정보 비공개, 툴팁 빌더 범위·멱등성 |
+| [tactical_action_ambush_regression.py](exploration/tactical_action_ambush_regression.py) | 핵심 | 전술행동의 고정 회복·노드 한정 비중첩 강화·이동 시 해제와 변이 휴식 회복 범위 |
+| [mutation_gameplay_regression.py](exploration/mutation_gameplay_regression.py) | 핵심 | 선택 등급의 수동·자동 전투 능력치, 함정 피해, 드롭 확률과 수량, 초기 보급·라이벌 강화·정산 재시도 |
+| [mutation_entry_contract_regression.py](exploration/mutation_entry_contract_regression.py) | 핵심 | 실제 설정 정책·KST 04시 경계·수동/자동 입장 거절·중복 요청·설정 고정·원자 저장 실패 복구·마이그레이션 |
+| [mutation_difficulty_editor_regression.py](ui/mutation_difficulty_editor_regression.py) | 핵심 | 저장 ACK 소유권·실패/지연 응답·권위 설정 교체·팝업 이벤트 해제·ESC·클릭 관통 방지 |
 | [exploration_minigame_hazard_regression.py](exploration/exploration_minigame_hazard_regression.py) | 기능 | 미니게임 위험 판정·입력 |
 | [exploration_minigame_timing_regression.py](exploration/exploration_minigame_timing_regression.py) | 기능 | 자물쇠·채광 반복 타이밍 |
 | [gameplay_architecture_regression.py](exploration/gameplay_architecture_regression.py) | 핵심 | 공통 게임 동작 |

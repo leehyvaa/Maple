@@ -574,9 +574,14 @@ class ExplorationJournalRegression(unittest.TestCase):
             local journal=_ExplorationJournalDomainLogic
             assert(journal:CommandKind('NODE_FUNCTION_CHOICE','SKIP',party,run)=='SKIP_NODE')
             assert(journal:CommandKind('NODE_FUNCTION_CHOICE','USE',party,run)=='REST')
-            for _, command in ipairs({'REST','WATCH_REST','FULL_REST'}) do
+            for _, command in ipairs({'REST','FULL_REST'}) do
                 assert(journal:CommandKind(command,'',party,run)=='REST')
             end
+            for _, command in ipairs({'AMBUSH','AMBUSH_DEFEND'}) do
+                assert(journal:CommandKind(command,'',party,run)=='AMBUSH')
+            end
+            assert(journal:CommandKind('WAIT','',party,run)=='WAIT')
+            assert(journal:CommandKind('REMOVE_TRACE','',party,run)=='REMOVE_TRACE')
             assert(journal:CommandKind('MOVE_PARTY','N2',party,run)=='ARRIVAL')
             assert(journal:CommandKind('EVENT_CHOICE','PASS',party,run)=='EVENT')
             assert(journal:CommandKind('MINIGAME_COMPLETE','',party,run)=='MINING')

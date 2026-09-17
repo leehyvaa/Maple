@@ -1,0 +1,278 @@
+@Logic
+script MutationDifficultyEditUILogic extends Logic
+
+	property Entity ScreenRoot = nil
+	property Entity WindowEntity = nil
+
+	property ButtonComponent CloseButton = nil
+	property ButtonComponent CancelButton = nil
+	property ButtonComponent ApplyButton = nil
+
+	property ButtonComponent TierLowerBtn = nil
+	property ButtonComponent TierMidBtn = nil
+	property ButtonComponent TierUpperBtn = nil
+	property ButtonComponent TierHighestBtn = nil
+
+	property ButtonComponent SupplyShortageBtn = nil
+	property ButtonComponent TrapOverloadBtn = nil
+	property ButtonComponent RecoveryReductionBtn = nil
+
+	property ButtonComponent DefBtn0 = nil
+	property ButtonComponent DefBtn1 = nil
+	property ButtonComponent DefBtn2 = nil
+	property ButtonComponent DefBtn3 = nil
+
+	property ButtonComponent ResBtn0 = nil
+	property ButtonComponent ResBtn1 = nil
+	property ButtonComponent ResBtn2 = nil
+	property ButtonComponent ResBtn3 = nil
+
+	property ButtonComponent AtkBtn0 = nil
+	property ButtonComponent AtkBtn1 = nil
+	property ButtonComponent AtkBtn2 = nil
+	property ButtonComponent AtkBtn3 = nil
+
+	property ButtonComponent RivalBuffBtn = nil
+
+	property TextGUIRendererComponent SummaryScoreText = nil
+	property TextGUIRendererComponent SummaryBuffText = nil
+
+	property table CurrentConfig = nil
+	property string CurrentDungeonId = ""
+	property any OnApplyCallback = nil
+	property table Handlers = {}
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Handlers = {}
+		self:BindUIEntities()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindUIEntities()
+		local rootPath = "/ui/MutationDifficultyEditUI/ScreenRoot"
+		local root = _EntityService:GetEntityByPath(rootPath)
+		if not isvalid(root) then return end
+		self.ScreenRoot = root
+		self.ScreenRoot.Enable = false
+
+		local win = root:GetChildByName("Window")
+		if not isvalid(win) then return end
+		self.WindowEntity = win
+
+		self.CloseButton = win:GetChildByName("CloseButton").ButtonComponent
+		self.CancelButton = win:GetChildByName("CancelButton").ButtonComponent
+		self.ApplyButton = win:GetChildByName("ApplyButton").ButtonComponent
+
+		self.TierLowerBtn = win:GetChildByName("TierLowerBtn").ButtonComponent
+		self.TierMidBtn = win:GetChildByName("TierMidBtn").ButtonComponent
+		self.TierUpperBtn = win:GetChildByName("TierUpperBtn").ButtonComponent
+		self.TierHighestBtn = win:GetChildByName("TierHighestBtn").ButtonComponent
+
+		self.SupplyShortageBtn = win:GetChildByName("SupplyShortageBtn").ButtonComponent
+		self.TrapOverloadBtn = win:GetChildByName("TrapOverloadBtn").ButtonComponent
+		self.RecoveryReductionBtn = win:GetChildByName("RecoveryReductionBtn").ButtonComponent
+
+		self.DefBtn0 = win:GetChildByName("DefBtn0").ButtonComponent
+		self.DefBtn1 = win:GetChildByName("DefBtn1").ButtonComponent
+		self.DefBtn2 = win:GetChildByName("DefBtn2").ButtonComponent
+		self.DefBtn3 = win:GetChildByName("DefBtn3").ButtonComponent
+
+		self.ResBtn0 = win:GetChildByName("ResBtn0").ButtonComponent
+		self.ResBtn1 = win:GetChildByName("ResBtn1").ButtonComponent
+		self.ResBtn2 = win:GetChildByName("ResBtn2").ButtonComponent
+		self.ResBtn3 = win:GetChildByName("ResBtn3").ButtonComponent
+
+		self.AtkBtn0 = win:GetChildByName("AtkBtn0").ButtonComponent
+		self.AtkBtn1 = win:GetChildByName("AtkBtn1").ButtonComponent
+		self.AtkBtn2 = win:GetChildByName("AtkBtn2").ButtonComponent
+		self.AtkBtn3 = win:GetChildByName("AtkBtn3").ButtonComponent
+
+		self.RivalBuffBtn = win:GetChildByName("RivalBuffBtn").ButtonComponent
+
+		self.SummaryScoreText = win:GetChildByName("SummaryScoreText").TextGUIRendererComponent
+		self.SummaryBuffText = win:GetChildByName("SummaryBuffText").TextGUIRendererComponent
+
+		self:UnwireEvents()
+		self:WireEvents()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnwireEvents()
+		_UIScreenStateLogic:UnbindAll(self.Handlers)
+		self.Handlers = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireEvents()
+		self.Handlers.close = _UIScreenStateLogic:BindClick(self.Handlers, self.CloseButton.Entity, function() self:Close() end)
+		self.Handlers.cancel = _UIScreenStateLogic:BindClick(self.Handlers, self.CancelButton.Entity, function() self:Close() end)
+		self.Handlers.apply = _UIScreenStateLogic:BindClick(self.Handlers, self.ApplyButton.Entity, function() self:Apply() end)
+
+		self.Handlers.tLow = _UIScreenStateLogic:BindClick(self.Handlers, self.TierLowerBtn.Entity, function() self:SelectTier("LOWER") end)
+		self.Handlers.tMid = _UIScreenStateLogic:BindClick(self.Handlers, self.TierMidBtn.Entity, function() self:SelectTier("INTERMEDIATE") end)
+		self.Handlers.tUp = _UIScreenStateLogic:BindClick(self.Handlers, self.TierUpperBtn.Entity, function() self:SelectTier("UPPER") end)
+		self.Handlers.tHigh = _UIScreenStateLogic:BindClick(self.Handlers, self.TierHighestBtn.Entity, function() self:SelectTier("HIGHEST") end)
+
+		self.Handlers.hSupply = _UIScreenStateLogic:BindClick(self.Handlers, self.SupplyShortageBtn.Entity, function() self:ToggleHazard("supplyShortage") end)
+		self.Handlers.hTrap = _UIScreenStateLogic:BindClick(self.Handlers, self.TrapOverloadBtn.Entity, function() self:ToggleHazard("trapOverload") end)
+		self.Handlers.hRec = _UIScreenStateLogic:BindClick(self.Handlers, self.RecoveryReductionBtn.Entity, function() self:ToggleHazard("recoveryReduction") end)
+
+		self.Handlers.def0 = _UIScreenStateLogic:BindClick(self.Handlers, self.DefBtn0.Entity, function() self:SelectStat("physicalDef", 0) end)
+		self.Handlers.def1 = _UIScreenStateLogic:BindClick(self.Handlers, self.DefBtn1.Entity, function() self:SelectStat("physicalDef", 1) end)
+		self.Handlers.def2 = _UIScreenStateLogic:BindClick(self.Handlers, self.DefBtn2.Entity, function() self:SelectStat("physicalDef", 2) end)
+		self.Handlers.def3 = _UIScreenStateLogic:BindClick(self.Handlers, self.DefBtn3.Entity, function() self:SelectStat("physicalDef", 3) end)
+
+		self.Handlers.res0 = _UIScreenStateLogic:BindClick(self.Handlers, self.ResBtn0.Entity, function() self:SelectStat("magicRes", 0) end)
+		self.Handlers.res1 = _UIScreenStateLogic:BindClick(self.Handlers, self.ResBtn1.Entity, function() self:SelectStat("magicRes", 1) end)
+		self.Handlers.res2 = _UIScreenStateLogic:BindClick(self.Handlers, self.ResBtn2.Entity, function() self:SelectStat("magicRes", 2) end)
+		self.Handlers.res3 = _UIScreenStateLogic:BindClick(self.Handlers, self.ResBtn3.Entity, function() self:SelectStat("magicRes", 3) end)
+
+		self.Handlers.atk0 = _UIScreenStateLogic:BindClick(self.Handlers, self.AtkBtn0.Entity, function() self:SelectStat("monsterAtk", 0) end)
+		self.Handlers.atk1 = _UIScreenStateLogic:BindClick(self.Handlers, self.AtkBtn1.Entity, function() self:SelectStat("monsterAtk", 1) end)
+		self.Handlers.atk2 = _UIScreenStateLogic:BindClick(self.Handlers, self.AtkBtn2.Entity, function() self:SelectStat("monsterAtk", 2) end)
+		self.Handlers.atk3 = _UIScreenStateLogic:BindClick(self.Handlers, self.AtkBtn3.Entity, function() self:SelectStat("monsterAtk", 3) end)
+
+		self.Handlers.rival = _UIScreenStateLogic:BindClick(self.Handlers, self.RivalBuffBtn.Entity, function() self:ToggleRival() end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string dungeonId, table currentConfig, any callback)
+		if not isvalid(self.ScreenRoot) then
+			self:BindUIEntities()
+		end
+		self.CurrentDungeonId = dungeonId or ""
+		local base = currentConfig or _MutationDifficultyPolicyLogic:GetDefaultConfig()
+		self.CurrentConfig = {
+			schemaVersion = base.schemaVersion or 1,
+			monsterTier = base.monsterTier or "UPPER",
+			supplyShortage = base.supplyShortage == true,
+			trapOverload = base.trapOverload == true,
+			recoveryReduction = base.recoveryReduction == true,
+			physicalDef = base.physicalDef or 0,
+			magicRes = base.magicRes or 0,
+			monsterAtk = base.monsterAtk or 0,
+			rivalBuff = base.rivalBuff == true
+		}
+		self.OnApplyCallback = callback
+		if isvalid(self.ScreenRoot) then
+			self.ScreenRoot.Enable = true
+		end
+		self:RefreshVisuals()
+		log("DE-MUTATION-UI OPEN dungeon=" .. tostring(self.CurrentDungeonId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		if isvalid(self.ScreenRoot) then
+			self.ScreenRoot.Enable = false
+		end
+		self.OnApplyCallback = nil
+		self.CurrentConfig = nil
+		self.CurrentDungeonId = ""
+		log("DE-MUTATION-UI CLOSED")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:Close()
+		self:UnwireEvents()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectTier(string tier)
+		if self.CurrentConfig == nil then return end
+		self.CurrentConfig.monsterTier = tier
+		self:RefreshVisuals()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleHazard(string key)
+		if self.CurrentConfig == nil then return end
+		self.CurrentConfig[key] = not self.CurrentConfig[key]
+		self:RefreshVisuals()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectStat(string statKey, integer value)
+		if self.CurrentConfig == nil then return end
+		self.CurrentConfig[statKey] = value
+		self:RefreshVisuals()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleRival()
+		if self.CurrentConfig == nil then return end
+		self.CurrentConfig.rivalBuff = not self.CurrentConfig.rivalBuff
+		self:RefreshVisuals()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetButtonState(ButtonComponent btn, boolean active)
+		if btn == nil or not isvalid(btn.Entity) then return end
+		local spr = btn.Entity.SpriteGUIRendererComponent
+		local txt = btn.Entity.TextGUIRendererComponent
+		if spr ~= nil then
+			spr.Color = active and Color(0.25, 0.55, 0.95, 1) or Color(0.18, 0.20, 0.26, 1)
+		end
+		if txt ~= nil then
+			txt.FontColor = active and Color(1.0, 0.95, 0.45, 1) or Color(0.85, 0.85, 0.88, 1)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshVisuals()
+		local cfg = self.CurrentConfig
+		if cfg == nil then return end
+
+		self:SetButtonState(self.TierLowerBtn, cfg.monsterTier == "LOWER")
+		self:SetButtonState(self.TierMidBtn, cfg.monsterTier == "INTERMEDIATE")
+		self:SetButtonState(self.TierUpperBtn, cfg.monsterTier == "UPPER")
+		self:SetButtonState(self.TierHighestBtn, cfg.monsterTier == "HIGHEST")
+
+		self:SetButtonState(self.SupplyShortageBtn, cfg.supplyShortage == true)
+		self:SetButtonState(self.TrapOverloadBtn, cfg.trapOverload == true)
+		self:SetButtonState(self.RecoveryReductionBtn, cfg.recoveryReduction == true)
+
+		self:SetButtonState(self.DefBtn0, cfg.physicalDef == 0)
+		self:SetButtonState(self.DefBtn1, cfg.physicalDef == 1)
+		self:SetButtonState(self.DefBtn2, cfg.physicalDef == 2)
+		self:SetButtonState(self.DefBtn3, cfg.physicalDef == 3)
+
+		self:SetButtonState(self.ResBtn0, cfg.magicRes == 0)
+		self:SetButtonState(self.ResBtn1, cfg.magicRes == 1)
+		self:SetButtonState(self.ResBtn2, cfg.magicRes == 2)
+		self:SetButtonState(self.ResBtn3, cfg.magicRes == 3)
+
+		self:SetButtonState(self.AtkBtn0, cfg.monsterAtk == 0)
+		self:SetButtonState(self.AtkBtn1, cfg.monsterAtk == 1)
+		self:SetButtonState(self.AtkBtn2, cfg.monsterAtk == 2)
+		self:SetButtonState(self.AtkBtn3, cfg.monsterAtk == 3)
+
+		self:SetButtonState(self.RivalBuffBtn, cfg.rivalBuff == true)
+
+		local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(cfg)
+		local exp = _MutationDifficultyPolicyLogic:GetExpBuffPercent(score)
+		local drop = _MutationDifficultyPolicyLogic:GetDropRateBuffPercent(score)
+		local meso = _MutationDifficultyPolicyLogic:GetMesoMultiplierPercent(score)
+
+		if self.SummaryScoreText ~= nil then
+			self.SummaryScoreText.Text = "최종 난이도 점수: +" .. tostring(score) .. "점"
+		end
+		if self.SummaryBuffText ~= nil then
+			self.SummaryBuffText.Text = "경험치 +" .. tostring(exp) .. "% · 드롭률 +" .. tostring(drop) .. "% · 메소 +" .. tostring(meso) .. "%"
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply()
+		local cfg = self.CurrentConfig
+		local cb = self.OnApplyCallback
+		self:Close()
+		if cb ~= nil and cfg ~= nil then
+			cb(cfg)
+		end
+		log("DE-MUTATION-UI APPLIED dungeon=" .. tostring(self.CurrentDungeonId) .. " score=" .. tostring(_MutationDifficultyPolicyLogic:ComputeTotalScore(cfg)))
+	end
+
+end

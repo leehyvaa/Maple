@@ -87,12 +87,18 @@ script ManualExplorationPartyDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyAmbush(table run, table party)
 		if run == nil or party == nil then return { ok = false, code = "ARGUMENT_MISSING" } end
-		-- Recovers 5% (500 bp) HP and grants ambush combat buff (+20% atk, +20% def reduction) without stacking.
-		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 500)
+		-- Recovers the catalog tactical amount and grants the node-scoped ambush combat buff without stacking.
+		-- Exhaustion attenuates tactical healing, while custom mutation recoveryReduction is REST-node-only.
+		local baseBp = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_HP_HEAL_BP")
+		local appliedBp = self:ApplyRecoveryAttenuation(run, party, baseBp, "AMBUSH")
+		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
+		if type(hpResult) ~= "table" or hpResult.ok ~= true then
+			return type(hpResult) == "table" and hpResult or { ok = false, code = "AMBUSH_HP_APPLY_FAILED" }
+		end
 		party.ambushBuff = true
-		party.defensePrepared = true
-		log("DE-MANUAL AMBUSH party=" .. tostring(party.partyId) .. " nodeId=" .. tostring(party.nodeId) .. " hpRecovered=500bp")
-		return { ok = true, code = "OK", hpResult = hpResult }
+		log("DE-MANUAL AMBUSH party=" .. tostring(party.partyId) .. " nodeId=" .. tostring(party.nodeId)
+			.. " hpRecovered=" .. tostring(appliedBp) .. "bp")
+		return { ok = true, code = "OK", hpResult = hpResult, appliedBp = appliedBp }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -415,11 +421,19 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer ApplyRecoveryAttenuation(table run, table party, integer healingBp)
-		-- Applies weekly reduced-rest and exhaustion healing multipliers to one recovery amount.
+	method integer ApplyRecoveryAttenuation(table run, table party, integer healingBp, string recoveryKind)
+		-- Custom mutation recoveryReduction affects REST-node maintenance only. Legacy weekly runs
+		-- keep their historical 70% recovery contract; exhaustion still affects every HP recovery here.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local adjustedBp = healingBp
-		if run.environment.weeklyMutation ~= nil and run.environment.weeklyMutation.restHealingReduced == true then
+		local environment = run ~= nil and run.environment or nil
+		local mutationDifficulty = environment ~= nil and environment.mutationDifficulty or nil
+		if type(mutationDifficulty) == "table" then
+			if recoveryKind == "REST_NODE" and mutationDifficulty.recoveryReduction == true then
+				adjustedBp = math.floor(adjustedBp / 2)
+			end
+		elseif environment ~= nil and environment.weeklyMutation ~= nil
+			and environment.weeklyMutation.restHealingReduced == true and recoveryKind ~= "AMBUSH" then
 			adjustedBp = math.floor(adjustedBp
 				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REST_HEALING_PERCENT")
 				/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"))
@@ -437,7 +451,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		local baseBp = node ~= nil and node.nodeType == "REST"
 			and frozen.policy.restNodeHealBp or frozen.policy.normalHealBp
-		local appliedBp = self:ApplyRecoveryAttenuation(run, party, baseBp)
+		local appliedBp = self:ApplyRecoveryAttenuation(run, party, baseBp, "WAIT")
 		local result = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
 		if result.ok then
 			log("DE-MANUAL WAIT_HEAL nodeType=" .. tostring(node ~= nil and node.nodeType or "UNKNOWN")
@@ -451,9 +465,9 @@ script ManualExplorationPartyDomainLogic extends Logic
 		local party = partyIn
 		-- Applies rest recovery and arms the next-combat ambush modifier when the rest was unsafe.
 		-- Returns a structured HP envelope so the caller can propagate member-HP failures.
-		local restMode = restKind == "WATCH" and "WATCH_REST" or (restKind == "FULL" and "FULL_REST" or "REST_NODE")
+		local restMode = restKind == "FULL" and "FULL_REST" or "REST_NODE"
 		local healingBp = _DungeonExplorationRulesLogic:GetThemeRestHealingBp(run.dungeonTheme or "", restMode)
-		local appliedBp = self:ApplyRecoveryAttenuation(run, party, healingBp)
+		local appliedBp = self:ApplyRecoveryAttenuation(run, party, healingBp, restMode)
 		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
 		if not hpResult.ok then return hpResult end
 		if restKind == "REST_NODE" then
@@ -465,11 +479,6 @@ script ManualExplorationPartyDomainLogic extends Logic
 			end
 			party.trace = math.max(0, party.trace
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_TRACE_REDUCTION"))
-		elseif restKind == "WATCH" then
-			local watchAmbushPp = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
-				party.snapshots or {}, "MODIFY_WATCH_REST_AMBUSH_PP", run.dungeonTheme or "", "AMBUSH")
-			party.ambushBonusBp = _DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(
-				run.dungeonTheme or "", true, watchAmbushPp < 0)
 		else
 			party.ambushBonusBp = _DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(run.dungeonTheme or "", false, false)
 		end

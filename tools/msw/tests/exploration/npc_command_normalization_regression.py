@@ -77,6 +77,8 @@ def build_harness():
     _ManualExplorationPartyDomainLogic.ApplyWaitRecovery=function() return {ok=true} end
     _ManualExplorationPartyDomainLogic.ApplyRest=function(_,r,p,kind)
         p.observedRestKind=kind;return {ok=true} end
+    _ManualExplorationPartyDomainLogic.ApplyAmbush=function(_,r,p)
+        p.observedAmbush=true;p.ambushBuff=true;return {ok=true} end
     _ManualExplorationEnvironmentDomainLogic.UpdateEarthquake=function() end
     _ManualExplorationEnvironmentDomainLogic.UpdateEnvironment=function() end
     _ManualExplorationRunEnvironmentSchemaSupportLogic={SupportEnsurePortClockSchema=function() end}
@@ -191,15 +193,18 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
                 assert(r.turn==oldTurn, 'encounter reply must not become a new WAIT turn')
                 """)
 
-    def test_hide_strategy_dispatches_watch_rest(self):
+    def test_hide_strategy_dispatches_ambush(self):
         h = build_harness()
         h.lua.execute("""
         local r=npcRun('HIDE');r.testHide=true
+        local p=r.parties.R
+        r.frozenNodeLayout[p.nodeId].nodeType='EMPTY'
+        p.discoveredNodeTypes[p.nodeId]='EMPTY'
         local oldTurn=r.turn
         advanceNpc(r)
-        assert(r.selectedCommand=='WATCH_REST' and r.selectedReason=='PARTY_HUNT_HIDE')
-        assert(r.decisionTrace[1].command=='WATCH_REST', 'hide recovery became WAIT')
-        assert(r.parties.R.observedRestKind=='WATCH' and r.turn==oldTurn+1)
+        assert(r.selectedCommand=='AMBUSH' and r.selectedReason=='PARTY_HUNT_HIDE')
+        assert(r.decisionTrace[1].command=='AMBUSH', 'hide recovery became WAIT')
+        assert(r.parties.R.observedAmbush==true and r.turn==oldTurn+1)
         """)
 
     def test_movement_and_legacy_aliases_keep_existing_contract(self):
@@ -237,7 +242,7 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
         h.lua.execute("""
         local r=npcRun('HIDE');local p=r.parties.R
         for _,command in ipairs({'USE_CENTRAL_GATE','OPEN_REST_PORTS','EMERGENCY_ESCAPE',
-            'ROUT','WATCH_REST','ENCOUNTER_CHOICE'}) do
+            'ROUT','AMBUSH','REMOVE_TRACE','ENCOUNTER_CHOICE'}) do
             p.autoStrategyState={currentObjectiveNodeId='N21'}
             local n=_ManualExplorationSimulationDomainLogic:SupportNormalizeNpcStrategyDecision(r,p,
                 {command=command,argument='RETREAT',nodeId='N21',targetNodeId='N21'})

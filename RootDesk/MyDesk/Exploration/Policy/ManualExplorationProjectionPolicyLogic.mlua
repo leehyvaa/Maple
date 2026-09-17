@@ -25,6 +25,14 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		-- Bind item identity and grade together on the recycled inventory tile.
 		local view = viewIn
 		if not isvalid(entity) then return end
+		-- Maker can normalize cloned children with the opaque Inset above Icon/Quantity.
+		-- Reapply the local back-to-front contract on every recycled cell, not just its prefab.
+		for _, layerName in ipairs({ "Inset", "Icon", "ExplorationGradeStrip", "Quantity" }) do
+			local layer = entity:GetChildByName(layerName, false)
+			if isvalid(layer) and isvalid(layer.UITransformComponent) then
+				_UILogic:SetSiblingIndex(layer.UITransformComponent, 1000000)
+			end
+		end
 		local icon = entity:GetChildByName("Icon", false)
 		local oldFrame = isvalid(icon) and icon:GetChildByName("GradeFrame", false) or nil
 		if isvalid(oldFrame) then oldFrame.Enable = false end

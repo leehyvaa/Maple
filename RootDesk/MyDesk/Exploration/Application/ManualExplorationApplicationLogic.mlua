@@ -42,6 +42,12 @@ script ManualExplorationApplicationLogic extends Logic
 		if not _HeadlessCombatLogic.IsReady then
 			return self:Failure("SIM_NOT_READY", "error.internal_error", expectedVersion)
 		end
+		local rewardMode = requestContext == "PRACTICE" and "PRACTICE" or "STANDARD"
+		local mutationDifficulty = nil
+		if string.sub(requestContext or "", 1, 9) == "MUTATION:" then
+			mutationDifficulty = _RequestPayloadCodecLogic:DecodeRequestJson(string.sub(requestContext, 10))
+			if mutationDifficulty == nil then return self:Failure("MUTATION_CONFIG_INVALID", "", expectedVersion) end
+		end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local player = owner.PlayerComponent
 		---@type PlayerRunStateComponent
@@ -80,7 +86,8 @@ script ManualExplorationApplicationLogic extends Logic
 		local manualStartRequest = { ownerProfileCode = player.ProfileCode, expectedVersion = expectedVersion,
 			clientActionId = clientActionId, dungeonId = dungeonId, squadId = squadId, squadComponent = squads,
 			characterData = characters, inventory = inventory, pendingJobs = pending, resources = resources,
-			requestedRewardMode = requestContext == "PRACTICE" and "PRACTICE" or "STANDARD", rivalSnapshotCandidates = {} }
+			requestedRewardMode = rewardMode, rivalSnapshotCandidates = {},
+			mutationDifficulty = mutationDifficulty }
 		local preflight = runState:PreflightStartRun(manualStartRequest)
 		if not preflight.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -287,6 +294,42 @@ script ManualExplorationApplicationLogic extends Logic
 		log("DE-APP MANUAL_COMMAND command=" .. command .. " code=" .. result.code
 			.. " stop=" .. tostring(result.stopReason) .. " version=" .. tostring(result.version))
 		return self:Result(result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetMutationConfig(Entity owner, string themeOrDungeonId, table config)
+		if not isvalid(owner) then
+			return self:Failure("OWNER_NOT_FOUND", "", 0)
+		end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if manager == nil or resources == nil or manager.LoadComplete ~= true then
+			return self:Failure("LOAD_NOT_READY", "error.load_not_ready", 0)
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:Failure(unitOfWork.code or "LOCK_FAILED", "", 0)
+		end
+		local result = resources:SetMutationConfig(themeOrDungeonId, config)
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "MUTATION_CONFIG", forceSave = false })
+			if not committed.ok then
+				result.ok = false
+				result.code = committed.code or "SAVE_FAILED"
+				result.mutated = false
+				result.mutationConfigs = nil
+			end
+		elseif not result.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+		end
+		result.payloadJson = result.ok and _HttpService:JSONEncode({ schemaVersion = 1, mutationConfigs = result.mutationConfigs }) or ""
+		result.version = 0
+		result.updateActiveVersion = false
+		log("DE-MUTATION SET_CONFIG theme=" .. tostring(themeOrDungeonId) .. " ok=" .. tostring(result.ok))
+		return result
 	end
 
 end

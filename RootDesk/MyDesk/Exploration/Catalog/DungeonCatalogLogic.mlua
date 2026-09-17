@@ -362,6 +362,10 @@ script DungeonCatalogLogic extends Logic
 				table.insert(result, self:CopyOwnedValue(dungeon))
 			end
 		end
+		local muts = _MutationSchedulePolicyLogic:GetMutationDungeons()
+		for _, mut in ipairs(muts) do
+			table.insert(result, self:CopyOwnedValue(mut))
+		end
 		return result
 	end
 
@@ -371,6 +375,12 @@ script DungeonCatalogLogic extends Logic
 		local id = dungeonId
 		if id == nil or id == "" then
 			id = self.DungeonOrder ~= nil and self.DungeonOrder[1] or ""
+		end
+		if string.sub(id, 1, 8) == "DUN_MUT_" then
+			local mutDungeon = _MutationSchedulePolicyLogic:GetMutationDungeon(id)
+			if mutDungeon ~= nil then
+				return self:CopyOwnedValue(mutDungeon)
+			end
 		end
 		if self.DungeonsById == nil then
 			return nil

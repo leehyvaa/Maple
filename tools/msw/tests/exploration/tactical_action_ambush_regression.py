@@ -1,8 +1,9 @@
+import csv
 import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exploration_journal_regression import footprint_harness
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -10,10 +11,35 @@ ROOT = Path(__file__).resolve().parents[4]
 class TacticalActionAmbushRegression(unittest.TestCase):
     def setUp(self):
         self.h = footprint_harness()
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv').open(encoding='utf-8-sig', newline='') as handle:
+            rows = {row['ruleId']: int(row['value']) for row in csv.DictReader(handle)
+                    if row['ruleId'].startswith('TACTICAL_AMBUSH_')}
+        # Load the production tuning rows; the remaining unrelated ports isolate the action contract.
+        self.h.lua.globals().tacticalCanonical = self.h.lua.table_from({
+            key: rows[key] for key in ('TACTICAL_AMBUSH_HP_HEAL_BP', 'TACTICAL_AMBUSH_ATK_BUFF_BP', 'TACTICAL_AMBUSH_DEF_BUFF_BP')})
         self.h.lua.execute("""
+            local tacticalIntegers = {
+                MANUAL_BP_FULL = 10000,
+                MANUAL_PERCENT_FULL = 100,
+                MANUAL_WEEKLY_REST_HEALING_PERCENT = 70,
+                TACTICAL_AMBUSH_HP_HEAL_BP = tacticalCanonical.TACTICAL_AMBUSH_HP_HEAL_BP,
+                TACTICAL_AMBUSH_ATK_BUFF_BP = tacticalCanonical.TACTICAL_AMBUSH_ATK_BUFF_BP,
+                TACTICAL_AMBUSH_DEF_BUFF_BP = tacticalCanonical.TACTICAL_AMBUSH_DEF_BUFF_BP,
+                MANUAL_WAIT_HEAL_BP = 2000,
+                MANUAL_REST_NODE_WAIT_HEAL_BP = 3000,
+                MANUAL_REST_NODE_SUPPLY_GAIN = 40,
+                MANUAL_REST_NODE_TRACE_REDUCTION = 0
+            }
+            local priorGetInteger = _ExplorationRuleCatalogLogic.GetInteger
+            _ExplorationRuleCatalogLogic.GetInteger = function(self, key)
+                if tacticalIntegers[key] ~= nil then return tacticalIntegers[key] end
+                if priorGetInteger ~= nil then return priorGetInteger(self, key) end
+                error('missing tactical integer '..tostring(key))
+            end
             _DungeonExplorationRulesLogic.ApplyPartyHpDeltaBp = function(self, party, deltaBp)
                 return _ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(party, deltaBp)
             end
+            _DungeonExplorationRulesLogic.GetThemeRestHealingBp = function() return 3000 end
         """)
 
     def test_ambush_hp_recovery_and_combat_buffs(self):
@@ -47,7 +73,7 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         # Check ambush result
         self.assertTrue(lua.globals().ambushResult.ok)
         self.assertTrue(lua.globals().testParty.ambushBuff)
-        self.assertTrue(lua.globals().testParty.defensePrepared)
+        self.assertIsNone(lua.globals().testParty.defensePrepared)
         # HP recovered by 500 bp (5%)
         self.assertEqual(lua.globals().testParty.memberHpBp.C01, 8500)
         self.assertEqual(lua.globals().testParty.memberHpBp.C02, 9500)
@@ -88,6 +114,146 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         self.assertEqual(lua.globals().party.nodeId, "N03")
         self.assertIsNone(lua.globals().party.ambushBuff)
         self.assertIsNone(lua.globals().party.defensePrepared)
+
+    def test_ambush_hp_failure_is_atomic_and_exhaustion_reduces_healing(self):
+        lua = self.h.lua
+        lua.execute("""
+            local realApply = _DungeonExplorationRulesLogic.ApplyPartyHpDeltaBp
+            failedParty = {partyId='P01',nodeId='N02'}
+            failedRun = {environment={}}
+            _DungeonExplorationRulesLogic.ApplyPartyHpDeltaBp = function()
+                return {ok=false,code='MEMBER_HP_PARTY_EMPTY'}
+            end
+            failedAmbush = _ManualExplorationPartyDomainLogic:ApplyAmbush(failedRun, failedParty)
+            _DungeonExplorationRulesLogic.ApplyPartyHpDeltaBp = realApply
+
+            exhaustedParty = {
+                partyId='P02',nodeId='N02',exhaustionPenalty={healingBp=5000},
+                snapshots={{characterId='C01',currentHpBp=8000,modifiers={}}},
+                memberHpBp={schemaVersion=2,C01=8000}
+            }
+            exhaustedAmbush = _ManualExplorationPartyDomainLogic:ApplyAmbush(
+                {environment={}}, exhaustedParty)
+        """)
+        self.assertFalse(lua.globals().failedAmbush.ok)
+        self.assertEqual(lua.globals().failedAmbush.code, 'MEMBER_HP_PARTY_EMPTY')
+        self.assertIsNone(lua.globals().failedParty.ambushBuff)
+        self.assertTrue(lua.globals().exhaustedAmbush.ok)
+        self.assertEqual(lua.globals().exhaustedAmbush.appliedBp, 250)
+        self.assertEqual(lua.globals().exhaustedParty.memberHpBp.C01, 8250)
+
+    def test_custom_recovery_reduction_is_rest_only_and_legacy_weekly_is_preserved(self):
+        lua = self.h.lua
+        lua.execute("""
+            local domain = _ManualExplorationPartyDomainLogic
+            recoveryParty = {exhaustionPenalty={healingBp=10000}}
+            customRun = {environment={
+                mutationDifficulty={recoveryReduction=true},
+                weeklyMutation={restHealingReduced=true}
+            }}
+            customRest = domain:ApplyRecoveryAttenuation(customRun,recoveryParty,3000,'REST_NODE')
+            customWait = domain:ApplyRecoveryAttenuation(customRun,recoveryParty,2000,'WAIT')
+            customAmbush = domain:ApplyRecoveryAttenuation(customRun,recoveryParty,500,'AMBUSH')
+            legacyRun = {environment={weeklyMutation={restHealingReduced=true}}}
+            legacyRest = domain:ApplyRecoveryAttenuation(legacyRun,recoveryParty,3000,'REST_NODE')
+            legacyWait = domain:ApplyRecoveryAttenuation(legacyRun,recoveryParty,2000,'WAIT')
+        """)
+        self.assertEqual(lua.globals().customRest, 1500)
+        self.assertEqual(lua.globals().customWait, 2000)
+        self.assertEqual(lua.globals().customAmbush, 500)
+        self.assertEqual(lua.globals().legacyRest, 2100)
+        self.assertEqual(lua.globals().legacyWait, 1400)
+
+    def test_custom_recovery_reduction_changes_rest_maintenance_but_not_camp(self):
+        lua = self.h.lua
+        lua.execute("""
+            local realGetNode = _ExplorationRunQueryLogic.GetNodeForRun
+            _ExplorationRunQueryLogic.GetNodeForRun = function(_,run,nodeId)
+                return {nodeId=nodeId,nodeType='REST'}
+            end
+            recoveryRun = {dungeonTheme='FOREST',environment={
+                mutationDifficulty={recoveryReduction=true},
+                weeklyMutation={restHealingReduced=true}
+            }}
+            restParty = {
+                partyId='P01',nodeId='NREST',supply=10,maxSupply=100,trace=0,
+                restSupplyClaimed={},exhaustionPenalty={healingBp=10000},
+                snapshots={{characterId='C01',currentHpBp=5000,modifiers={}}},
+                memberHpBp={schemaVersion=2,C01=5000}
+            }
+            restResult = _ManualExplorationPartyDomainLogic:ApplyRest(recoveryRun,restParty,'REST_NODE')
+            campParty = {
+                partyId='P02',nodeId='NREST',exhaustionPenalty={healingBp=10000},
+                snapshots={{characterId='C02',currentHpBp=5000,modifiers={}}},
+                memberHpBp={schemaVersion=2,C02=5000}
+            }
+            campResult = _ManualExplorationPartyDomainLogic:ApplyWaitRecovery(recoveryRun,campParty)
+            _ExplorationRunQueryLogic.GetNodeForRun = realGetNode
+        """)
+        self.assertTrue(lua.globals().restResult.ok)
+        self.assertEqual(lua.globals().restResult.appliedBp, 1500)
+        self.assertEqual(lua.globals().restParty.memberHpBp.C01, 6500)
+        self.assertEqual(lua.globals().restParty.supply, 50)
+        self.assertTrue(lua.globals().campResult.ok)
+        self.assertEqual(lua.globals().campParty.memberHpBp.C02, 8000)
+
+    def test_prepared_ambush_combat_plan_rejects_relocation_stale_state(self):
+        lua = self.h.lua
+        lua.execute("""
+            staleParty = {
+                partyId='P01',nodeId='N02',ambushBuff=true,
+                snapshots={{characterId='C01',currentHpBp=8000,modifiers={}}},
+                memberHpBp={schemaVersion=2,C01=8000}
+            }
+            stalePrep = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(staleParty,nil)
+            staleParty.ambushBuff = nil
+            staleBattle = {partyStates={{characterId='C01',hpBp=7000}}}
+            staleResult = _ExplorationPartyHpDomainLogic:ApplyBattleResult(staleParty,staleBattle,stalePrep)
+        """)
+        self.assertFalse(lua.globals().staleResult.ok)
+        self.assertEqual(lua.globals().staleResult.code, 'MEMBER_HP_PLAN_STALE')
+
+    def test_ambush_buff_survives_combat_until_party_leaves_node(self):
+        lua = self.h.lua
+        lua.execute("""
+            persistentParty = {
+                partyId='P01',nodeId='N02',ambushBuff=true,
+                snapshots={{characterId='C01',currentHpBp=8000,modifiers={}}},
+                memberHpBp={schemaVersion=2,C01=8000}
+            }
+            persistentPrep = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(persistentParty,nil)
+            persistentBattle = {partyStates={{characterId='C01',hpBp=7500}}}
+            persistentResult = _ExplorationPartyHpDomainLogic:ApplyBattleResult(
+                persistentParty,persistentBattle,persistentPrep)
+            persistentPrep2 = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(persistentParty,nil)
+            resumedParty = _AsyncSnapshotLogic:CopyValue(persistentParty)
+            resumedPrep = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(resumedParty,nil)
+        """)
+        self.assertTrue(lua.globals().persistentResult.ok)
+        self.assertTrue(lua.globals().persistentParty.ambushBuff)
+        self.assertEqual(
+            lua.globals().persistentPrep2.snapshots[1].modifiers.damageDoneBp, 2000)
+        self.assertEqual(
+            lua.globals().persistentPrep2.snapshots[1].modifiers.damageReductionBp, 2000)
+        self.assertTrue(lua.globals().resumedParty.ambushBuff)
+        self.assertEqual(
+            lua.globals().resumedPrep.snapshots[1].modifiers.damageDoneBp, 2000)
+
+    def test_watch_magic_reduction_stacks_with_ambush_without_overwriting_passive(self):
+        lua = self.h.lua
+        lua.execute("""
+            watchParty = {
+                partyId='P01',nodeId='N02',ambushBuff=true,
+                snapshots={{characterId='C01',currentHpBp=8000,physicalReductionBp=500,
+                    magicReductionBp=500,modifiers={}}},
+                memberHpBp={schemaVersion=2,C01=8000}
+            }
+            watchPrep = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(watchParty,nil)
+        """)
+        snapshot = lua.globals().watchPrep.snapshots[1]
+        self.assertEqual(snapshot.physicalReductionBp, 500)
+        self.assertEqual(snapshot.magicReductionBp, 500)
+        self.assertEqual(snapshot.modifiers.damageReductionBp, 2000)
 
     def test_reduce_own_trace_scoped_and_cleared(self):
         lua = self.h.lua

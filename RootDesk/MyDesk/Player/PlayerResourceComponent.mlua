@@ -299,6 +299,14 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SetMutationConfig(string themeOrDungeonId, table config)
+		local data = self:CreateWorkingCopy()
+		local result = _PlayerResourceSupportLogic:SupportSetMutationConfig(data, themeOrDungeonId, config)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method void RestorePayload(string payloadJson)
 		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
 		self.PayloadJson = payloadJson or ""

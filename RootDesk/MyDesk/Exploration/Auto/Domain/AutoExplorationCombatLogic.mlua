@@ -129,6 +129,11 @@ script AutoExplorationCombatLogic extends Logic
 		if encounterKind == "HIDDEN_BOSS" then hiddenMonsterId = tostring(run.environment.hiddenBoss.monsterId or "") end
 		if encounterKind == "DIMENSIONAL_BOSS" then hiddenMonsterId = tostring(run.environment.dimensionalBoss.monsterId or "") end
 		local eroded = pendingBattle.eroded == true
+			local mutationDifficulty = run.environment ~= nil and run.environment.mutationDifficulty or nil
+			if string.sub(resolvedDungeonId, 1, 8) == "DUN_MUT_" and mutationDifficulty ~= nil and mutationDifficulty.monsterTier ~= nil then
+				resolvedDungeonId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(resolvedDungeonId, mutationDifficulty.monsterTier)
+				resolvedGradeOrder = _MutationDifficultyPolicyLogic:ResolveEncounterGradeOrder(mutationDifficulty.monsterTier)
+			end
 		local encounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 			resolvedDungeonId, repositoryKind, battleSeed,
 			resolvedGradeOrder, resolvedTheme, hiddenMonsterId,
@@ -136,12 +141,34 @@ script AutoExplorationCombatLogic extends Logic
 		encounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 			encounter, run.environment, encounterKind, resolvedGradeOrder)
 		local mutation = run.environment.weeklyMutation
-		if mutation ~= nil and mutation.monsterAttackIncreased == true then
+		-- Custom mutation difficulty owns its exact +20/+40/+80% attack scaling below. The legacy
+		-- weekly-mutation 120% multiplier only applies to runs that do not carry a custom config.
+		if mutationDifficulty == nil and mutation ~= nil and mutation.monsterAttackIncreased == true then
 			local mutationPercent = _AutoExplorationPolicyCatalogLogic:GetInteger("MUTATION_MONSTER_POWER_PERCENT")
 			local percentScale = _AutoExplorationPolicyCatalogLogic:GetInteger("PERCENT_SCALE")
 			for _, monster in ipairs(encounter.monsters or {}) do
 				monster.attack = math.floor((monster.attack or 0) * mutationPercent / percentScale)
 				monster.magic = math.floor((monster.magic or 0) * mutationPercent / percentScale)
+			end
+		end
+		if mutationDifficulty ~= nil then
+			local defOpt = _MutationDifficultyPolicyLogic.DefOptions[mutationDifficulty.physicalDef or 0]
+			local defBonus = defOpt ~= nil and defOpt.percent or 0
+			local resOpt = _MutationDifficultyPolicyLogic.ResOptions[mutationDifficulty.magicRes or 0]
+			local resBonus = resOpt ~= nil and resOpt.percent or 0
+			local atkOpt = _MutationDifficultyPolicyLogic.AtkOptions[mutationDifficulty.monsterAtk or 0]
+			local atkBonus = atkOpt ~= nil and atkOpt.percent or 0
+			for _, monster in ipairs(encounter.monsters or {}) do
+				if defBonus > 0 then
+					monster.defense = math.floor((monster.defense or 0) * (100 + defBonus) / 100)
+				end
+					if resBonus > 0 then
+						monster.resist = math.floor((monster.resist or 0) * (100 + resBonus) / 100)
+					end
+				if atkBonus > 0 then
+					monster.attack = math.floor((monster.attack or 0) * (100 + atkBonus) / 100)
+					monster.magic = math.floor((monster.magic or 0) * (100 + atkBonus) / 100)
+				end
 			end
 		end
 		encounter.themeId = run.dungeonTheme or ""

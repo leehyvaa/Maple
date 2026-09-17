@@ -133,8 +133,12 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			elseif plan.request.kind == "DETAIL" then
 				_GameRequestBridgeExplorationLogic:RequestGetManualRunDetail(bridge,view.PendingRequestId)
 			else
+				local runContext = "MANUAL"
+				if view.MutationDifficulty ~= nil then
+					runContext = "MUTATION:" .. _HttpService:JSONEncode(view.MutationDifficulty)
+				end
 				bridge.LastRequestContext = "MANUAL" _GameRequestBridgeExplorationLogic:RequestStartRun(bridge,plan.request.version,
-				view.PendingRequestId, "MANUAL", plan.request.dungeonId, plan.request.squadId)
+				view.PendingRequestId, runContext, plan.request.dungeonId, plan.request.squadId)
 			end
 		end
 		if plan.timeoutNotice == true then

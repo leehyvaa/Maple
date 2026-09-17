@@ -547,8 +547,10 @@ script SettlementRewardSupportLogic extends Logic
 		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do
 			_SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, retainedBp, "event-equipment:" .. tostring(index))
 		end
-		local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(snapshots,
-			math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
+			local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(snapshots,
+				math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
+			equipmentChance = _ManualProgressionCargoSupportLogic:ApplyMutationDropRateBonusBp(
+				run, equipmentChance, basisPoints)
 		-- New runs separate first-clear monster kills from repeat clears. Repeat clears keep their
 		-- reduced common resources but can never roll rare resources, skill stones, or equipment.
 		local dropEligibleKills = party.rewardEligibleMonsterKills
@@ -573,10 +575,12 @@ script SettlementRewardSupportLogic extends Logic
 				contributionBp)
 			local bossEquipmentChance = math.max(gradeRule.bossEquipmentFloorBp,
 				math.floor(gradeRule.bossEquipmentChanceBp * chanceRateBp / basisPoints))
-			if environment.empoweredBossDefeated == true then
-				local bonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EMPOWERED_BOSS_EQUIPMENT_BONUS_BP")
-				bossEquipmentChance = math.min(basisPoints, bossEquipmentChance + bonusBp)
-			end
+				if environment.empoweredBossDefeated == true then
+					local bonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EMPOWERED_BOSS_EQUIPMENT_BONUS_BP")
+					bossEquipmentChance = math.min(basisPoints, bossEquipmentChance + bonusBp)
+				end
+				bossEquipmentChance = _ManualProgressionCargoSupportLogic:ApplyMutationDropRateBonusBp(
+					run, bossEquipmentChance, basisPoints)
 			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-equipment", basisPoints) < bossEquipmentChance then
 				_SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, retainedBp, "boss-equipment")
 			end

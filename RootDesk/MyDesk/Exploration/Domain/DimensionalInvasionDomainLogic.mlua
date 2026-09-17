@@ -95,7 +95,14 @@ script DimensionalInvasionDomainLogic extends Logic
 			local forced = not Environment:IsPublishedPlay() and env.testForceInvasion == true and tick >= 1
 			if not forced and not _DungeonExplorationRulesLogic:ShouldTriggerInvasion(run.seed, tick, false,
 				_ExplorationRuleCatalogLogic:GetInteger("INVASION_CHANCE_BP")) then return end
-			local pool = _DungeonContentRepositoryLogic:GetDungeonDimensionalBossPool(run.dungeonId or "")
+				local encounterDungeonId = run.dungeonId or ""
+				local mutationDifficulty = env.mutationDifficulty
+				if string.sub(encounterDungeonId, 1, 8) == "DUN_MUT_"
+					and mutationDifficulty ~= nil and mutationDifficulty.monsterTier ~= nil then
+					encounterDungeonId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(
+						encounterDungeonId, mutationDifficulty.monsterTier)
+				end
+				local pool = _DungeonContentRepositoryLogic:GetDungeonDimensionalBossPool(encounterDungeonId)
 			local nodeId = self:ChooseCornerNode(run)
 			if #pool == 0 or nodeId == "" then
 				log_error("DE-INVASION SPAWN_DATA_MISSING dungeon=" .. tostring(run.dungeonId))

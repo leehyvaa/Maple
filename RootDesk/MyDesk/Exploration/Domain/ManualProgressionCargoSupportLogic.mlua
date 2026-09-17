@@ -252,6 +252,23 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer ApplyMutationDropRateBonusBp(table run, integer chanceBp, integer basisPoints)
+		-- Mutation difficulty changes whether an item drops, never how many units a successful roll grants.
+		local safeChanceBp = math.max(0, math.min(basisPoints, math.floor(chanceBp or 0)))
+		local manual = run ~= nil and (run.manual
+			or (run.autoSimulation ~= nil and run.autoSimulation.run or nil)) or nil
+		local grade = string.upper(run ~= nil and (run.dungeonGrade
+			or (manual ~= nil and manual.dungeonGrade or "")) or "")
+		if grade ~= "MUTATION" then return safeChanceBp end
+		local mutationDifficulty = manual ~= nil and manual.environment ~= nil and manual.environment.mutationDifficulty
+			or (run ~= nil and run.environment ~= nil and run.environment.mutationDifficulty or nil)
+		if mutationDifficulty == nil then return safeChanceBp end
+		local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(mutationDifficulty)
+		local bonusPercent = _MutationDifficultyPolicyLogic:GetDropRateBuffPercent(score)
+		return math.min(basisPoints, math.floor(safeChanceBp * (100 + bonusPercent) / 100))
+	end
+
+	@ExecSpace("ServerOnly")
 	method void AppendAuthoredMonsterDrops(table items, table run, table party, integer retainedBp, integer basisPoints)
 		-- Keeps the settlement contract; presentation may request only one battle's sources.
 		self:AppendAuthoredMonsterDropsForBattle(items, run, party, retainedBp, basisPoints, "")
@@ -280,10 +297,11 @@ script ManualProgressionCargoSupportLogic extends Logic
 				if (entry.minGradeOrder or 1) <= dungeonGradeOrder then
 				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
 				local chanceBp = self:ResolveAuthoredMonsterDropChanceBp(party, source, entry, basisPoints, snapshots, sourceIsBoss)
-				if context == "HIDDEN" then
-					chanceBp = math.floor(chanceBp * hiddenDropChanceBp / basisPoints)
-				end
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < chanceBp
+					if context == "HIDDEN" then
+						chanceBp = math.floor(chanceBp * hiddenDropChanceBp / basisPoints)
+					end
+					chanceBp = self:ApplyMutationDropRateBonusBp(run, chanceBp, basisPoints)
+					if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < chanceBp
 					and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, salt .. ":retain") then
 					local minimum = math.max(1, entry.minQuantity or 1); local maximum = math.max(minimum, entry.maxQuantity or minimum)
 					local quantity = minimum + _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. ":quantity", math.max(1, maximum - minimum + 1))
@@ -315,7 +333,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 				table.insert(items, item)
 			end
 		end
-		local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
+			local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
+			equipmentChance = self:ApplyMutationDropRateBonusBp(run, equipmentChance, basisPoints)
 		local killCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("NORMAL_DROP_KILL_CAP")
 		for index = 1, math.min(killCap, math.max(0, party.rewardEligibleMonsterKills or 0)) do
 			local salt = "normal-equipment:" .. tostring(index)

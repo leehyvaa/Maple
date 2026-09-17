@@ -240,6 +240,21 @@ script PlayerResourceMigrationSupportLogic extends Logic
 				changed = true
 			end
 		end
+		local priorMutationConfigs = data.mutationConfigs
+		local migratedMutationConfigs = _MutationDifficultyPolicyLogic:NormalizeConfigMap(priorMutationConfigs)
+		if type(priorMutationConfigs) ~= "table" then
+			changed = true
+		else
+			for key, value in pairs(priorMutationConfigs) do
+				if key == "schemaVersion" then
+					if value ~= 1 then changed = true end
+				elseif not _MutationDifficultyPolicyLogic:ConfigEquals(value, migratedMutationConfigs[key]) then
+					changed = true
+				end
+			end
+			if priorMutationConfigs.schemaVersion ~= 1 then changed = true end
+		end
+		data.mutationConfigs = migratedMutationConfigs
 		data.progressionPity.midPromotionSealFailures = math.max(0, data.progressionPity.midPromotionSealFailures or 0)
 		data.progressionPity.highAscensionCoreFailures = math.max(0, data.progressionPity.highAscensionCoreFailures or 0)
 		local convenience = _CommerceEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)

@@ -159,6 +159,81 @@ script AsyncSnapshotLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ScaleCombatantsToTargetPower(table combatantsIn, integer targetPower)
+		-- Reprojects detached combatants to one matching-power target while preserving member/stat proportions.
+		local combatants = self:CopyValue(combatantsIn or {})
+		if #combatants == 0 then return { combatants = combatants, originalPower = 0, targetPower = 0 } end
+		local minimumPower = _SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN")
+		local minimumStat = _SnapshotMatchCatalogLogic:GetRuleInteger("STAT_VALUE_MIN")
+		local originalTotal = 0
+		for _, combatant in ipairs(combatants) do
+			combatant.power = math.max(minimumPower, self:ComputeCombatantMatchingPower(combatant))
+			originalTotal += combatant.power
+		end
+		local safeTargetPower = math.max(#combatants * minimumPower, math.floor(targetPower or 0))
+		local assigned = 0
+		for memberIndex, combatant in ipairs(combatants) do
+			local originalPower = math.max(minimumPower, tonumber(combatant.power) or minimumPower)
+			local memberPower = safeTargetPower - assigned
+			if memberIndex < #combatants then
+				memberPower = _FixedPointMathLogic:RoundHalfUp(safeTargetPower * originalPower / originalTotal)
+				memberPower = math.max(minimumPower,
+					math.min(memberPower, safeTargetPower - assigned - (#combatants - memberIndex)))
+			end
+			local scale = memberPower / originalPower
+			combatant.stats = combatant.stats or {}
+			for _, statName in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+				local value = tonumber(combatant.stats[statName])
+				if value ~= nil then
+					combatant.stats[statName] = math.max(minimumStat,
+						_FixedPointMathLogic:RoundHalfUp(value * scale))
+				end
+			end
+			combatant.power = memberPower
+			assigned += memberPower
+		end
+		return { combatants = combatants, originalPower = originalTotal, targetPower = assigned }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ScaleCombatantsByPowerPercent(table combatantsIn, integer powerPercent)
+		-- Percentage wrapper refreshes stored derived stats while keeping their existing passive/injury ratio.
+		local originalPower = 0
+		local minimumPower = _SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN")
+		for _, combatant in ipairs(combatantsIn or {}) do
+			originalPower += math.max(minimumPower, self:ComputeCombatantMatchingPower(combatant))
+		end
+		local targetPower = _FixedPointMathLogic:RoundHalfUp(originalPower * math.max(0, powerPercent or 0) / 100)
+		local scaled = self:ScaleCombatantsToTargetPower(combatantsIn, targetPower)
+		for index, combatant in ipairs(scaled.combatants or {}) do
+			local prior = (combatantsIn or {})[index] or {}
+			local equipment = combatant.equipmentBonuses or {}
+			local priorMaxHp = tonumber(prior.maxHp)
+			local priorAttack = tonumber(prior.attack)
+			local priorMagic = tonumber(prior.magic)
+			if priorMaxHp ~= nil and priorMaxHp > 0 then
+				local priorBase = _CombatFormulaLogic:ComputeMaxHp(prior) + (equipment.maxHp or 0)
+				local nextBase = _CombatFormulaLogic:ComputeMaxHp(combatant) + (equipment.maxHp or 0)
+				combatant.maxHp = math.max(1, _FixedPointMathLogic:RoundHalfUp(
+					priorMaxHp * nextBase / math.max(1, priorBase)))
+			end
+			if priorAttack ~= nil and priorAttack > 0 then
+				local priorBase = _CombatFormulaLogic:ComputeAttack(prior) + (equipment.attack or 0)
+				local nextBase = _CombatFormulaLogic:ComputeAttack(combatant) + (equipment.attack or 0)
+				combatant.attack = math.max(1, _FixedPointMathLogic:RoundHalfUp(
+					priorAttack * nextBase / math.max(1, priorBase)))
+			end
+			if priorMagic ~= nil and priorMagic > 0 then
+				local priorBase = _CombatFormulaLogic:ComputeMagic(prior) + (equipment.magic or 0)
+				local nextBase = _CombatFormulaLogic:ComputeMagic(combatant) + (equipment.magic or 0)
+				combatant.magic = math.max(1, _FixedPointMathLogic:RoundHalfUp(
+					priorMagic * nextBase / math.max(1, priorBase)))
+			end
+		end
+		return scaled
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsAnonymousPublicSnapshot(table snapshot)
 		-- Rejects legacy/private projections before they can enter another account's frozen run state.
 		local publicPrefix = "snapshot:"
@@ -259,41 +334,16 @@ script AsyncSnapshotLogic extends Logic
 					roleTag = npcMember.roleTag, rangeTag = npcMember.rangeTag, generalSkillIds = {}, uniqueSkillId = "" })
 			end
 		end
-		local minimumPower = _SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN")
-		local minimumStat = _SnapshotMatchCatalogLogic:GetRuleInteger("STAT_VALUE_MIN")
 		-- UNIT CONTRACT: targetPower is matching power (stat points x STAT_POINT score + equipment +
 		-- skills). A generated template's authored `power` column is a separate, much smaller design
 		-- number, so scaling stats by (targetPower / template.power) inflated rival stats ~17x.
-		-- Rebase every combatant onto its own matching-power value first so `scale` stays near 1.0.
-		for _, combatant in ipairs(combatants) do
-			combatant.power = math.max(minimumPower, self:ComputeCombatantMatchingPower(combatant))
-		end
-		local originalTotal = 0
-		for _, combatant in ipairs(combatants) do
-			originalTotal += math.max(minimumPower, tonumber(combatant.power) or minimumPower)
-		end
-		local assigned = 0
+		-- Reuse the same detached matching-power projection used by mutation rival scaling.
+		local scaled = self:ScaleCombatantsToTargetPower(combatants, targetPower)
+		combatants = scaled.combatants
 		for memberIndex, combatant in ipairs(combatants) do
-			local originalPower = math.max(minimumPower, tonumber(combatant.power) or minimumPower)
-			local memberPower = targetPower - assigned
-			if memberIndex < #combatants then
-				memberPower = _FixedPointMathLogic:RoundHalfUp(targetPower * originalPower / originalTotal)
-				memberPower = math.max(minimumPower, math.min(memberPower, targetPower - assigned - (#combatants - memberIndex)))
-			end
-			local scale = memberPower / originalPower
 			combatant.schemaVersion = 2
 			combatant.characterId = "generated-band-" .. tostring(slotIndex) .. "-" .. tostring(memberIndex)
 			combatant.slotId = "S" .. tostring(memberIndex)
-			combatant.power = memberPower
-			combatant.stats = combatant.stats or {}
-			for _, statName in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
-				local value = tonumber(combatant.stats[statName])
-				if value ~= nil then
-					combatant.stats[statName] = math.max(minimumStat,
-					_FixedPointMathLogic:RoundHalfUp(value * scale))
-				end
-			end
-			assigned += memberPower
 		end
 		copy.schemaVersion = 2
 		copy.snapshotId = "generated:power-band:" .. tostring(playerPower) .. ":" .. tostring(slotIndex)
@@ -308,6 +358,7 @@ script AsyncSnapshotLogic extends Logic
 		copy.matchBand = band
 		copy.matchSlot = slotIndex
 		copy.bandTargetPower = targetPower
+		local minimumPower = _SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN")
 		copy.matchPowerRatioPercent = _FixedPointMathLogic:RoundHalfUp(targetPower
 			* _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE")
 			/ math.max(minimumPower, playerPower))

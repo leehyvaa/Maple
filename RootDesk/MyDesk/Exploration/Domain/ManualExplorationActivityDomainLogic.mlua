@@ -440,22 +440,44 @@ script ManualExplorationActivityDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildTrapDamageScaledOperations(table run, table operations)
+		-- trapDamageBp is a trap-only multiplier (10000 = normal, 20000 = overload). Copy the authored
+		-- operations so the shared event catalog remains immutable and ordinary event damage is untouched.
+		local result = _AsyncSnapshotLogic:CopyValue(operations or {})
+		local multiplierBp = run ~= nil and run.environment ~= nil and run.environment.weeklyMutation ~= nil
+			and (run.environment.weeklyMutation.trapDamageBp or 10000) or 10000
+		multiplierBp = math.max(0, math.floor(multiplierBp))
+		for _, operation in ipairs(result) do
+			if operation.op == "PARTY_MAX_HP_DAMAGE_RATE" or operation.op == "TARGET_MAX_HP_DAMAGE_RATE" then
+				operation.value = math.max(0, (operation.value or 0) * multiplierBp / 10000)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportResolveMiniGameTrapFailure(table run, table party, table activity, table envelope)
 		-- Applies canonical trap failure operations or the fallback HP damage plan when a trap check fails.
-		local trapResult = { schemaVersion = 1, appliedOps = {} }
-		if activity.trapDefinition ~= nil then
-			local trapApply = _DungeonEventLogic:ApplyCanonicalOperations(run, party, activity,
-				activity.trapDefinition.failure or {}, trapResult, "TRAP_FAILURE:" .. tostring(activity.trapId))
-			if not trapApply.ok then return trapApply end
-			local majorFail = envelope.majorFail == true or (activity.trapCheck ~= nil and activity.trapCheck.majorFail == true)
-			if majorFail and activity.trapDefinition.majorFailEnabled then
-				trapApply = _DungeonEventLogic:ApplyCanonicalOperations(run, party, activity,
-					activity.trapDefinition.majorFailure or {}, trapResult, "TRAP_MAJOR:" .. tostring(activity.trapId))
+			local trapResult = { schemaVersion = 1, appliedOps = {} }
+			if activity.trapDefinition ~= nil then
+				local trapApply = _DungeonEventLogic:ApplyCanonicalOperations(run, party, activity,
+					self:BuildTrapDamageScaledOperations(run, activity.trapDefinition.failure or {}),
+					trapResult, "TRAP_FAILURE:" .. tostring(activity.trapId))
 				if not trapApply.ok then return trapApply end
-			end
-		else
-			local hpPlan = _ExplorationPartyHpDomainLogic:BuildPartyHpDeltaPlan(party,
-				0 - _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_HP_DAMAGE_BP"))
+				local majorFail = envelope.majorFail == true or (activity.trapCheck ~= nil and activity.trapCheck.majorFail == true)
+				if majorFail and activity.trapDefinition.majorFailEnabled then
+					trapApply = _DungeonEventLogic:ApplyCanonicalOperations(run, party, activity,
+						self:BuildTrapDamageScaledOperations(run, activity.trapDefinition.majorFailure or {}),
+						trapResult, "TRAP_MAJOR:" .. tostring(activity.trapId))
+					if not trapApply.ok then return trapApply end
+				end
+			else
+				local trapDamageBp = run ~= nil and run.environment ~= nil and run.environment.weeklyMutation ~= nil
+					and (run.environment.weeklyMutation.trapDamageBp or 10000) or 10000
+				local fallbackDamageBp = math.floor(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_HP_DAMAGE_BP")
+					* math.max(0, trapDamageBp) / 10000)
+				local hpPlan = _ExplorationPartyHpDomainLogic:BuildPartyHpDeltaPlan(party,
+					0 - fallbackDamageBp)
 			if not hpPlan.ok then return hpPlan end
 			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, party.supply
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_SUPPLY_LOSS")))

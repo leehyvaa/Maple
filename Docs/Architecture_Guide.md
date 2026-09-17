@@ -1,5 +1,15 @@
 # DungeonExplorers 아키텍처·확장 가이드
 
+## 전술행동·변이 난이도 경계 (2026-09-18)
+
+변이 설정의 정본은 `MutationDifficultyPolicyLogic`의 v1 DTO다. 클라이언트 입력은 `ValidateConfig`로 알려진 선택지와 타입을 검사하고, 저장 데이터 복구는 `NormalizeConfig`/`NormalizeConfigMap`으로 5개 정규 테마와 독립된 설정만 보존한다. 별칭 충돌 시 정규 테마 키가 우선한다. `RequestSetMutationConfig`는 요청 레이트 카탈로그에 등록된 서버 요청이며, `ManualExplorationApplicationLogic`이 Resources 단일 aggregate의 UoW를 소유한다. 동일 설정은 저장·dataVersion 증가를 생략하고, 저장 실패는 payload/cache까지 이전 상태로 복원한다. 이 응답의 version은 0이고 ActiveRun version을 갱신하지 않는다.
+
+수동·자동 진입은 사전 검사와 실제 변경 직전에 `ResolveEntryConfig`를 호출해 KST 04시 개방 여부와 일반 던전의 변이 설정 주입을 검사한다. 설정이 없는 변이 진입은 해당 테마의 저장 설정, 그마저 없으면 상급 기본 설정을 고정한다. 기존 요청 영수증은 요일이 바뀌어도 중복 출발·에너지 차감 없이 반환한다. 자동 탐험의 legacy directive에는 전략 DTO를 임의로 만들지 않으며, 전략 유무와 무관하게 동일 난이도를 frozen environment에 보존한다.
+
+`BuildEnvironmentMutation`이 수동·자동의 환경 스냅샷을 함께 만든다. 커스텀 공격 배율은 구형 weekly 공격 배율을 활성화하지 않는다. 선택한 몬스터 등급은 풀 ID와 전투의 gradeOrder에 함께 적용하고, 마법 저항은 실제 전투의 `resist`로 전달한다. 드롭 점수 보너스는 실제 가방 생성 경로의 확률에 적용하며 수량을 늘리는 방식으로 대체하지 않는다. 회복 저하는 휴식 노드에만 적용하고, 구형 weekly 저장 런의 회복 계약은 별도로 유지한다.
+
+매복의 고정 회복·강화 수치는 `ExplorationNumericRuleData`가 소유한다. 회복 계획 실패를 성공 처리하지 않으며, HP 계획의 fingerprint는 매복 노드 상태도 포함한다. 매복 강화는 같은 노드의 전투 후에도 유지되고 이동 시 만료한다. NPC 명령 정규화는 `REMOVE_TRACE`를 과거 이동 목표로 덮어쓰지 않는다. 관련 host 회귀는 `tactical_action_ambush_regression.py`, `mutation_entry_contract_regression.py`, `mutation_gameplay_regression.py`이며, Maker 빌드·엔진 렌더·실서비스 저장 검증과 구분한다.
+
 ## 보유 스킬 UI 연결 (2026-09-15)
 
 `SkillLoadoutUILogic` / `SkillLoadoutUI`는 `OPEN_CHARACTER_SKILLS` Navigate 경로로 여는 보유 스킬 창이다. `UIScreenCoordinatorLogic`은 부모 세션을 유지하고 `UITransitionLogic`은 부모 화면 전환 없이 자식 창을 연다. 배치 화면은 `activeRun.run.memberIds[unitIndex]`로 실제 출전 대원을 해석하며, 본부에서는 선택 대원 ID를 사용한다. 진입은 `MANAGEMENT`, `MEMBER_DETAIL`, 배치 준비 중인 `NODE`에서 허용하며, 현재 본부 버튼은 대원 상세 개요 탭의 스킬 영역 하단에 있다. `BuildCharacterSkillEntries`를 재사용해 일반 슬롯 5개와 고유 스킬을 표시한다. 스킬석 변경은 기존 `RequestUseSkillStone` → `SkillEquipmentApplicationLogic.UseSkillStone` → `PersistenceUnitOfWorkLogic` 경로를 사용한다. 새 저장 키나 무료 변경 RPC는 추가하지 않는다. 스냅샷 조회·변경 응답은 `clientActionId`로 현재 창의 요청과 일치할 때만 반영한다. 부모 화면 이탈·전투 준비 종료·세션 종료 시 창을 닫는다.
@@ -991,6 +1001,8 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 `PartyStatusHudPresenterLogic.ApplyHp`는 MANUAL_MAP의 플레이어 바를 왼쪽 고정 Sliced 폭으로 갱신하고, 전투 재생은 기존 UIFilledProgressBar 경로를 유지한다. ApplyInjury는 정비 화면의 부상 색상 카탈로그를 공유한다. `ManualExplorationProjectionPolicyLogic`은 전리품 행이 없어도 GridView에 최소 12칸을 표시하며 빈 셀은 클릭·아이콘·수량을 비운다. `IllustratedLoadingLogic.SetProgress`는 안전 영역에 맞춘 이미지 크기를 유지하고 수평 FillAmount를 갱신한다. `HeadquartersUIViewBindingLogic`의 HistoryButton 바인딩은 ExpeditionDispatchUI로 이동한 실제 버튼 UUID와 일치한다.
 
+탐험 가방의 성장 아이템 표시 캐시는 `ManualExplorationUILogic.InventoryGrowthCatalog`의 선언된 `table` 프로퍼티가 소유한다. `SupportApplyInventoryCell`과 `SupportSelectInventoryResource`가 같은 검증된 카탈로그를 재사용하며, 동적 미선언 필드에 쓰지 않는다. 가방 UI 회귀는 실제 GridView 콜백·칸 렌더링·카탈로그 조회를 실행하고, 뷰에 선언되지 않은 필드 쓰기를 거부하여 재료·소모품·스킬석 아이콘 적용 전에 중단되는 오류를 검출한다. 네이티브 그리드·렌더러는 명시적인 테스트 대역이며 실제 Maker 확인과 구분한다.
+
 ### 조우 전리품 및 HUD 복구 (2026-09-15)
 
 `ManualRewardSummaryDomainLogic.CreateRecoveredResources`는 `GetOrderedResourceIds`의 8종 자원을 모두 0으로 초기화한다. 차원 파편·결정이 빠진 전리품 표 때문에 정상 조우 전투가 `RIVAL_PLUNDER_RESOURCE_INVALID`로 거절되던 불일치를 제거한다. 전리품 수량 검증은 그대로 유지한다. `ManualExplorationMapGraphPresenterLogic.SupportRender`는 상세 signature가 같아도 조우 선택창을 서버 snapshot과 다시 맞추며, 남은 조우는 지도 명령을 잠근다. `RuleCodexUILogic.PositionHelpButton`은 탐험 포기 버튼 오른쪽에 도움말을 배치한다.
@@ -1000,6 +1012,8 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 `UITransitionLogic.Request`의 즉시 전환도 `RestingFadeAlphas`에 보관한 대상 루트 알파를 복원하고 캔버스 입력을 활성화한다. 교차 페이드 종료 시 숨긴 탐험 루트가 알파 0으로 재사용되던 문제를 방지하며, 복원한 캐시 항목은 소비한다. `RewardSummaryUILogic.OpenPrepared`는 authored 760×840 세로 창 크기를 유지한다. `BGMStateLogic`은 SHOW_EXPEDITION_LEVEL_UP 및 REWARD_SUMMARY를 RESULT 음악 상태로 해석한다.
 
 탐험 중 `OPEN_RULE_CODEX`와 도움말의 `RESUME_MANUAL`은 `UITransitionLogic.Request`의 즉시 전환 경로를 사용한다. `UIScreenStateLogic.ManualRewardUnderlay`는 즉시 보상뿐 아니라 탐험 도움말의 배경 보존도 담당하며, 도움말 동안 탐험 입력을 잠그고 복귀 시 원래 입력 상태를 복원한다. 팝업 UI 그룹은 지도와 파티 HUD보다 위에 배치한다. 탐험 가방은 `ManualExplorationProjectionPolicyLogic.SupportApplyInventoryCell`에서 전용 `ExplorationGradeStrip`을 갱신하며 다른 화면의 공용 등급띠 렌더러는 변경하지 않는다.
+
+가방 셀은 아이콘 RUID·수량 지정과 별도로 `Inset → Icon → ExplorationGradeStrip → Quantity`의 뒤→앞 순서를 보장한다. `SupportApplyInventoryCell`은 네이티브 `UILogic.SetSiblingIndex`로 재사용된 실제 셀의 순서를 복원하여 불투명 Inset이 아이콘·수량을 덮지 않게 한다. 신규 탐험·이어하기·자동탐험의 공통 표시 경계에 적용하며 `.ui` 전체 재저장이나 보상 데이터 변경은 하지 않는다. 가방 회귀는 UIBuilder로 읽은 실제 템플릿 순서와 불투명 배경을 포함하고, 재사용·빈 칸 해제 후 다시 채우기에서도 아이콘·등급띠·수량의 순서를 검증한다. 호스트의 순서 검증은 Maker의 실제 리소스 로딩·렌더링과 구분한다.
 
 `PartyStatusHudUILogic.ApplyExplorationLayout`은 탐험 기동력 칩을 `PlayerPartyRoot`의 마지막 자식으로 붙여 반투명 배경보다 앞에 렌더링한다. 전투 레이아웃으로 바뀌면 저장한 원래 부모·앵커·위치로 복원하며 텍스트 바인딩 UUID는 유지한다.
 

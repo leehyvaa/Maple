@@ -1,0 +1,96 @@
+@Logic
+script MutationSchedulePolicyLogic extends Logic
+
+	-- Day-of-week rotation:
+	-- Monday (1): FOREST, LAVA
+	-- Tuesday (2): SNOW, RUINS
+	-- Wednesday (3): CANYON, FOREST
+	-- Thursday (4): LAVA, SNOW
+	-- Friday (5): RUINS, CANYON
+	-- Saturday (6) & Sunday (7): All 5 open
+
+	property table RotationByDay = {
+		[1] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA" },
+		[2] = { "DUN_MUT_SNOW", "DUN_MUT_RUINS" },
+		[3] = { "DUN_MUT_UNDERWATER", "DUN_MUT_FOREST" },
+		[4] = { "DUN_MUT_LAVA", "DUN_MUT_SNOW" },
+		[5] = { "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" },
+		[6] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA", "DUN_MUT_SNOW", "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" },
+		[7] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA", "DUN_MUT_SNOW", "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" }
+	}
+
+	method integer GetDayOfWeek(integer nowUtcMs)
+		-- Returns day of week (1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat, 7=Sun) based on KST 04:00 reset.
+		local normalized = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(nowUtcMs)
+		local dayNum = math.floor((normalized + 18000000) / 86400000)
+		return (dayNum + 3) % 7 + 1
+	end
+
+	method boolean IsDungeonOpenToday(string dungeonId, integer nowUtcMs)
+		-- Checks whether the given mutation dungeon is open today. Non-mutation dungeons are always open.
+		if string.sub(dungeonId or "", 1, 8) ~= "DUN_MUT_" then
+			return true
+		end
+		local day = self:GetDayOfWeek(nowUtcMs)
+		local allowed = self.RotationByDay[day] or {}
+		for _, id in ipairs(allowed) do
+			if id == dungeonId then
+				return true
+			end
+		end
+		return false
+	end
+
+	method table GetOpenDungeonsToday(integer nowUtcMs)
+		-- Returns a map of open dungeon IDs for today's rotation.
+		local day = self:GetDayOfWeek(nowUtcMs)
+		local allowed = self.RotationByDay[day] or {}
+		local map = {}
+		for _, id in ipairs(allowed) do
+			map[id] = true
+		end
+		return map
+	end
+
+	method string GetDayName(integer day)
+		-- Returns the Korean localized name of the day.
+		local names = { "월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일" }
+		return names[day] or ""
+	end
+
+	method table GetMutationDungeons()
+		return {
+			{ dungeonId = "DUN_MUT_FOREST", grade = "MUTATION", gradeOrder = 5, themeId = "FOREST",
+				displayName = "초록 이끼 심연", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
+				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
+				environmentSummary = "59노드·외곽 8개 출발점·변이의 숲·커스텀 난이도", enabled = true },
+			{ dungeonId = "DUN_MUT_LAVA", grade = "MUTATION", gradeOrder = 5, themeId = "LAVA",
+				displayName = "붉은 재 심장부", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
+				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
+				environmentSummary = "59노드·외곽 8개 출발점·변이의 화산·커스텀 난이도", enabled = true },
+			{ dungeonId = "DUN_MUT_SNOW", grade = "MUTATION", gradeOrder = 5, themeId = "SNOW",
+				displayName = "서리바람 설봉", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
+				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
+				environmentSummary = "59노드·외곽 8개 출발점·변이의 설산·커스텀 난이도", enabled = true },
+			{ dungeonId = "DUN_MUT_RUINS", grade = "MUTATION", gradeOrder = 5, themeId = "RUINS",
+				displayName = "차원의 석문 유적", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
+				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
+				environmentSummary = "59노드·외곽 8개 출발점·변이의 유적·커스텀 난이도", enabled = true },
+			{ dungeonId = "DUN_MUT_UNDERWATER", grade = "MUTATION", gradeOrder = 5, themeId = "CANYON",
+				displayName = "천공의 칼바람 협곡", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
+				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
+				environmentSummary = "59노드·외곽 8개 출발점·변이의 협곡·커스텀 난이도", enabled = true }
+		}
+	end
+
+	method table GetMutationDungeon(string dungeonId)
+		local list = self:GetMutationDungeons()
+		for _, d in ipairs(list) do
+			if d.dungeonId == dungeonId then
+				return d
+			end
+		end
+		return nil
+	end
+
+end

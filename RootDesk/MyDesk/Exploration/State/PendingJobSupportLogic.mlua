@@ -125,6 +125,19 @@ script PendingJobSupportLogic extends Logic
 		if resources == nil then
 			return { ok = false, code = "RESOURCE_COMPONENT_MISSING", mutated = false }
 		end
+		local requestedMutationConfig = nil
+		if type(strategyPlan) == "table" then requestedMutationConfig = strategyPlan.mutationDifficulty end
+		if requestedMutationConfig ~= nil and type(requestedMutationConfig) ~= "table" then
+			return { ok = false, code = "MUTATION_CONFIG_INVALID", mutated = false }
+		end
+		local frozenMutationConfig = nil
+		if dungeon.grade == "MUTATION" or requestedMutationConfig ~= nil then
+			local savedResources = resourcesHandle:GetData()
+			local entry = _MutationDifficultyPolicyLogic:ResolveEntryConfig(dungeon, requestedMutationConfig,
+				savedResources ~= nil and savedResources.mutationConfigs or nil, nowUtcMs)
+			if not entry.ok then return { ok = false, code = entry.code, mutated = false } end
+			frozenMutationConfig = entry.config
+		end
 		local slotStatus = _CommerceEntitlementLogic:GetAutoSlotStatus(data, resourcesHandle:CreateWorkingCopy(), nowUtcMs)
 		if slotStatus.available <= 0 then
 			return { ok = false, code = "AUTO_SLOT_FULL", mutated = false,
@@ -144,6 +157,7 @@ script PendingJobSupportLogic extends Logic
 			normalizedPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(directive,
 				{ schemaVersion = 1, strategyId = directive })
 		end
+		if normalizedPlan ~= nil then normalizedPlan.mutationDifficulty = frozenMutationConfig end
 		local rivalBuild = self:SupportBuildAutoExplorationRivals(ownerEntity, active, snapshots, dungeon, data,
 			nowUtcMs, rivalSnapshotCandidates, directive, normalizedPlan)
 		local dungeonConvenience = _CommerceEntitlementLogic:GetDungeonModifiers(resourcesHandle:CreateWorkingCopy(), nowUtcMs, false)
@@ -151,7 +165,7 @@ script PendingJobSupportLogic extends Logic
 			snapshot.dungeonConvenience = dungeonConvenience
 		end
 		local weeklySeed = _CalendarRuleCatalogLogic:GetUtcWeekIndex(nowUtcMs)
-		local weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(weeklySeed, dungeon.dungeonId)
+		local weeklyMutation = _MutationDifficultyPolicyLogic:BuildEnvironmentMutation(frozenMutationConfig)
 		local jobId = "auto:" .. _UtilLogic:NewGuid()
 		local dungeonLayout = _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(rivalBuild.jobSeed, dungeon, jobId)
 		if dungeonLayout.invalid == true then return { ok = false,
@@ -175,6 +189,10 @@ script PendingJobSupportLogic extends Logic
 			rivalBuild.jobSeed, weeklySeed, weeklyMutation, dungeonLayout, frozenCollapseTick, dungeonConvenience,
 			rivalBuild.publicOwnerId)
 		frozenSnapshot.strategyPlan = normalizedPlan
+		if frozenMutationConfig ~= nil then
+			frozenSnapshot.environmentSnapshot.mutationDifficulty = _AsyncSnapshotLogic:CopyValue(frozenMutationConfig)
+			frozenSnapshot.mutationDifficulty = _AsyncSnapshotLogic:CopyValue(frozenMutationConfig)
+		end
 		if frozenSnapshot.strategyPlan ~= nil then
 			log("DE-AUTO STRATEGY_PLAN_FROZEN version=1 strategy=" .. tostring(frozenSnapshot.strategyPlan.strategyId)
 				.. " hunt=" .. tostring(#(frozenSnapshot.strategyPlan.huntTokens or {}))
@@ -628,7 +646,7 @@ script PendingJobSupportLogic extends Logic
 			payloadJson = payloadJson, data = data }
 	end
 	@ExecSpace("ServerOnly")
-	method table SupportPreflightAutoExploration(table data, Entity ownerEntity, PendingJobComponent pendingJobs, string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources)
+	method table SupportPreflightAutoExploration(table data, Entity ownerEntity, PendingJobComponent pendingJobs, string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, table strategyPlan)
 		local squadComponentHandle = squadComponent
 		local characterDataHandle = characterData
 		local resourcesHandle = resources
@@ -656,6 +674,16 @@ script PendingJobSupportLogic extends Logic
 		end
 		if resources == nil then
 			return { ok = false, code = "RESOURCE_COMPONENT_MISSING" }
+		end
+		local requestedMutationConfig = nil
+		if type(strategyPlan) == "table" then requestedMutationConfig = strategyPlan.mutationDifficulty end
+		if requestedMutationConfig ~= nil and type(requestedMutationConfig) ~= "table" then
+			return { ok = false, code = "MUTATION_CONFIG_INVALID" }
+		end
+		if dungeon.grade == "MUTATION" or requestedMutationConfig ~= nil then
+			local entry = _MutationDifficultyPolicyLogic:ResolveEntryConfig(dungeon, requestedMutationConfig,
+				nil, DateTime.UtcNow.Elapsed)
+			if not entry.ok then return { ok = false, code = entry.code } end
 		end
 		local slotStatus = _CommerceEntitlementLogic:GetAutoSlotStatus(
 			data, resourcesHandle:GetData(), DateTime.UtcNow.Elapsed)

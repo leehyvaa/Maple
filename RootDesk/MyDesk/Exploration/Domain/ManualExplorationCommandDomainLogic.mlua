@@ -4,7 +4,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetCommandAllowList()
 		-- Returns the complete Phase 7 command vocabulary without obsolete SCOUT_NODE.
-		return { MOVE_PARTY = true, USE_NODE = true, SKIP_NODE = true, REST = true, WATCH_REST = true,
+		return { MOVE_PARTY = true, USE_NODE = true, SKIP_NODE = true, REST = true,
 			FULL_REST = true, AMBUSH = true, AMBUSH_DEFEND = true, WAIT = true,
 			REMOVE_TRACE = true, ENCOUNTER_CHOICE = true, EVENT_CHOICE = true, EMERGENCY_ESCAPE = true,
 			OPEN_REST_PORTS = true, USE_CENTRAL_GATE = true, CLOSE_DUNGEON = true, RESOLVE_BOSS_TICK = true, ROUT = true,
@@ -206,7 +206,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			if not restResult.ok then return restResult end
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartRestCooldown(run, party, party.nodeId)
 			stop = "USER_CHOICE"
-		elseif command == "AMBUSH" or command == "AMBUSH_DEFEND" or command == "WATCH_REST" then
+		elseif command == "AMBUSH" or command == "AMBUSH_DEFEND" then
 			local ambushResult = _ManualExplorationPartyDomainLogic:ApplyAmbush(run, party)
 			if not ambushResult.ok then return ambushResult end
 		elseif command == "FULL_REST" then
@@ -376,7 +376,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		end
 		local stop = actionResult.stop
 		if consumesTurn then
-			if command ~= "REST" and command ~= "WATCH_REST" and command ~= "FULL_REST" then
+			if command ~= "REST" and command ~= "FULL_REST" then
 				local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
 					party, run.dungeonTheme or "", command)
 				if not themeResult.ok then return self:Failure(themeResult.code, run) end

@@ -18,6 +18,32 @@ _LUA_WORDS = re.compile(
     r'|(?P<word>[A-Za-z_]\w*)', re.S)
 
 
+def property_initializers(text: str):
+    """Read actual scalar/table initializers, including multiline catalog tables.
+
+    Mask strings/comments only for bracket balancing; evaluate the unchanged
+    source. This deliberately does not implement the Maker type checker.
+    """
+    tokens = re.compile(_LUA_WORDS.pattern + r'|(?P<bracket>[{}\[\]()])|(?P<newline>\n)', re.S)
+    declarations = re.compile(r'^[ \t]*property[ \t]+\w+[ \t]+(\w+)[ \t]*=[ \t]*', re.M)
+    for declaration in declarations.finditer(text):
+        start, stack = declaration.end(), []
+        end = len(text)
+        for token in tokens.finditer(text, start):
+            bracket = token.group('bracket')
+            if bracket in ('{', '[', '('):
+                stack.append(bracket)
+            elif bracket in ('}', ']', ')'):
+                if not stack or stack.pop() != {'}': '{', ']': '[', ')': '('}[bracket]:
+                    raise AssertionError('Unbalanced property initializer: ' + declaration.group(1))
+            elif token.group('newline') is not None and not stack:
+                end = token.start()
+                break
+        if stack:
+            raise AssertionError('Unclosed property initializer: ' + declaration.group(1))
+        yield declaration.group(1), text[start:end].strip()
+
+
 def lower_continue(body: str) -> str:
     """Lower for/while continue to Lua 5.4 without skipping authored statements.
 
@@ -88,7 +114,7 @@ def create_harness():
         obj = lua.table_from({'_T': lua.table()})
         lua.globals()['_' + name] = obj
         classes[name] = obj
-        for field, expression in re.findall(r'^\s*property\s+\w+\s+(\w+)\s*=\s*([^\n]+)', text, re.M):
+        for field, expression in property_initializers(text):
             obj[field] = lua.eval(expression.strip())
         for method, params, body in re.findall(r'^\tmethod\s+\w+\s+(\w+)\((.*?)\)\s*\n(.*?)^\tend\s*$', text, re.M | re.S):
             if only is not None and method not in only:
@@ -155,7 +181,8 @@ def create_harness():
         exploration_values = {row['ruleId']: int(row['value']) for row in csv.DictReader(rows)}
     lua.globals()._ExplorationRuleCatalogLogic = lua.table_from({
         'GetInteger': lambda _, key: exploration_values[key]})
-    for name in ['DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
+    for name in ['DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
+                 'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
                  'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
                  'TransferMarketApplicationLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',

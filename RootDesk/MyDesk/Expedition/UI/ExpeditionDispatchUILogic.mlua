@@ -30,6 +30,12 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property ButtonComponent HighestButton = "12a930c2-53ab-43f5-97ed-f8d8c446b661"
 
+	property ButtonComponent MutationButton = "d1c6031c-885a-4212-86e7-fbc36221cd83"
+
+	property ButtonComponent EditDifficultyButton = "d3d0b9b8-5e40-4d65-8824-b91b00785213"
+
+	property table MutationConfigs = {}
+
 	property ButtonComponent Dungeon1Button = "f5d5a95c-41a9-4ea5-8c28-a31ab2840c31"
 
 	property ButtonComponent Dungeon2Button = "45bfb4a3-e24f-4652-b4e1-984f4b19ef2c"
@@ -166,6 +172,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if not self.SessionActive then return end
 		if _UIScreenRequestSessionLogic:AdvanceTimeout(self._T.dispatchSession, delta) then
 			self._T.dispatchReadId = ""
+			self._T.pendingMutationTheme = ""
 			self.RequestPhase = self.CurrentStep == "MEMBERS" and "LOADING:REFRESH" or "LOADING:INITIAL"
 			local bridge = self:GetBridge()
 			if bridge ~= nil then
@@ -221,7 +228,7 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		if self._T.dispatchCatalogRows == rows and self.CatalogByGrade ~= nil then return true end
 		self._T.dispatchCatalogRows = rows
-		self.CatalogByGrade = { LOWER = {}, INTERMEDIATE = {}, UPPER = {}, HIGHEST = {} }
+		self.CatalogByGrade = { LOWER = {}, INTERMEDIATE = {}, UPPER = {}, HIGHEST = {}, MUTATION = {} }
 		for _, dungeon in ipairs(rows) do
 			local grade = dungeon.grade
 			local bucket = self.CatalogByGrade[grade]
@@ -473,7 +480,14 @@ script ExpeditionDispatchUILogic extends Logic
 			SNOW = _PresentationCopyCatalogLogic:Text("ui.dispatch.029"),
 			RUINS = _PresentationCopyCatalogLogic:Text("ui.dispatch.030"),
 			CANYON = _PresentationCopyCatalogLogic:Text("ui.dispatch.031") }
-		self:SetButtonText(button, dungeon.dungeonName .. "\n" .. tostring(themes[dungeon.themeId] or dungeon.themeId)
+		local openPrefix = ""
+		if dungeon.grade == "MUTATION" then
+			local openToday = _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed)
+			if not openToday then
+				openPrefix = "[" .. _PresentationCopyCatalogLogic:Text("ui.dispatch.098") .. "] "
+			end
+		end
+		self:SetButtonText(button, openPrefix .. dungeon.dungeonName .. "\n" .. tostring(themes[dungeon.themeId] or dungeon.themeId)
 				.. " · "
 				.. tostring(dungeon.nodeCount)
 				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.032")
@@ -493,6 +507,57 @@ script ExpeditionDispatchUILogic extends Logic
 		_ExpeditionDispatchBackgroundSupportLogic:ApplyDungeonSelectionBackground(self)
 		log("DE-DISPATCH DUNGEON_VISUAL dungeon=" .. tostring(dungeon.dungeonId))
 		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_SELECTED")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMutationConfigs(table configs)
+		-- Every server payload is an authoritative replacement. Missing themes must disappear locally.
+		self.MutationConfigs = _MutationDifficultyPolicyLogic:NormalizeConfigMap(configs)
+		self:RefreshDungeonSelection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetMutationConfig(string dungeonIdOrTheme)
+		local themeKey = _MutationDifficultyPolicyLogic:ResolveThemeKey(dungeonIdOrTheme)
+		local saved = nil
+		if self.MutationConfigs ~= nil then
+			saved = self.MutationConfigs[themeKey] or self.MutationConfigs[dungeonIdOrTheme]
+		end
+		return _MutationDifficultyPolicyLogic:NormalizeConfig(saved)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SaveMutationConfig(string dungeonIdOrTheme, table newConfig)
+		if self.RequestPhase ~= "IDLE" or not _UIScreenRequestSessionLogic:CanRequest(self._T.dispatchSession) then return end
+		local themeKey = _MutationDifficultyPolicyLogic:ResolveThemeKey(dungeonIdOrTheme)
+		if themeKey == "" then return end
+		local normalized = _MutationDifficultyPolicyLogic:NormalizeConfig(newConfig)
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		local clientActionId = "mut-cfg-" .. _UtilLogic:NewGuid()
+		if not _UIScreenRequestSessionLogic:Track(self._T.dispatchSession, "SetMutationConfig", clientActionId) then return end
+		self._T.pendingMutationTheme = themeKey
+		self.RequestPhase = "COMMAND:MUTATION_CONFIG"
+		if isvalid(self.ConfirmMembersEntity) then self.ConfirmMembersEntity.ButtonComponent.Enable = false end
+		if isvalid(self.EditDifficultyButton) then self.EditDifficultyButton.Entity.Enable = false end
+		self:RefreshDungeonSelection()
+		_GameRequestBridgeExplorationLogic:RequestSetMutationConfig(bridge, themeKey,
+			_HttpService:JSONEncode(normalized), clientActionId)
+		log("DE-DISPATCH MUTATION_CONFIG_REQUESTED theme=" .. tostring(themeKey)
+			.. " dungeon=" .. tostring(dungeonIdOrTheme))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenDifficultyEdit()
+		if self.RequestPhase ~= "IDLE" or not _UIScreenRequestSessionLogic:CanRequest(self._T.dispatchSession) then return end
+		if self.SelectedDungeon == nil or self.SelectedDungeon.grade ~= "MUTATION" then return end
+		local dungeonId = self.SelectedDungeon.dungeonId
+		local currentCfg = self:GetMutationConfig(dungeonId)
+		_MutationDifficultyEditUILogic:Open(dungeonId, currentCfg, function(newConfig)
+			if not self.SessionActive or self.SelectedDungeon == nil
+				or self.SelectedDungeon.dungeonId ~= dungeonId or self.RequestPhase ~= "IDLE" then return end
+			self:SaveMutationConfig(dungeonId, newConfig)
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -525,6 +590,9 @@ script ExpeditionDispatchUILogic extends Logic
 		self:SetChoiceButtonVisual(self.IntermediateButton, self.SelectedGrade == "INTERMEDIATE")
 		self:SetChoiceButtonVisual(self.UpperButton, self.SelectedGrade == "UPPER")
 		self:SetChoiceButtonVisual(self.HighestButton, self.SelectedGrade == "HIGHEST")
+		if isvalid(self.MutationButton) then
+			self:SetChoiceButtonVisual(self.MutationButton, self.SelectedGrade == "MUTATION")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -543,8 +611,17 @@ script ExpeditionDispatchUILogic extends Logic
 				marker.Enable = selected
 			end
 		end
+		local isMutation = self.SelectedDungeon ~= nil and self.SelectedDungeon.grade == "MUTATION"
+		local isOpenToday = true
+		if isMutation then
+			isOpenToday = _MutationSchedulePolicyLogic:IsDungeonOpenToday(self.SelectedDungeon.dungeonId, DateTime.UtcNow.Elapsed)
+		end
+		local requestIdle = self.RequestPhase == "IDLE"
 		if isvalid(self.ConfirmMembersEntity) and self.CurrentStep == "DUNGEON" then
-			self.ConfirmMembersEntity.ButtonComponent.Enable = self.SelectedDungeon ~= nil
+			self.ConfirmMembersEntity.ButtonComponent.Enable = self.SelectedDungeon ~= nil and isOpenToday and requestIdle
+		end
+		if isvalid(self.EditDifficultyButton) then
+			self.EditDifficultyButton.Entity.Enable = isMutation and self.CurrentStep == "DUNGEON" and requestIdle
 		end
 		if self.SelectedDungeon == nil then
 			return
@@ -900,6 +977,9 @@ script ExpeditionDispatchUILogic extends Logic
 			dungeonName = self.SelectedDungeon.dungeonName, grade = self.SelectedDungeon.grade,
 			themeId = self.SelectedDungeon.themeId, nodeCount = self.SelectedDungeon.nodeCount,
 			loadingTicket = "manual-entry-" .. _UtilLogic:NewGuid() }
+		if self.SelectedDungeon.grade == "MUTATION" then
+			payload.mutationDifficulty = self:GetMutationConfig(self.SelectedDungeon.dungeonId)
+		end
 		_IllustratedLoadingLogic:Begin("MANUAL", self.SelectedDungeon.themeId, payload.loadingTicket)
 		_UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode(payload))
 	end
@@ -936,6 +1016,9 @@ script ExpeditionDispatchUILogic extends Logic
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
 			dungeonName = self.SelectedDungeon.dungeonName, grade = self.SelectedDungeon.grade,
 			themeId = self.SelectedDungeon.themeId, nodeCount = self.SelectedDungeon.nodeCount }
+		if self.SelectedDungeon.grade == "MUTATION" then
+			payload.mutationDifficulty = self:GetMutationConfig(self.SelectedDungeon.dungeonId)
+		end
 		_UIScreenStateLogic:Navigate("OPEN_AUTO", _HttpService:JSONEncode(payload))
 	end
 
@@ -963,8 +1046,17 @@ script ExpeditionDispatchUILogic extends Logic
 		if isvalid(self.ConfirmMembersEntity) then
 			self.ConfirmMembersEntity.Enable = step == "DUNGEON" or step == "MEMBERS"
 			if step == "DUNGEON" then
-				self.ConfirmMembersEntity.ButtonComponent.Enable = self.SelectedDungeon ~= nil
+				local isMutation = self.SelectedDungeon ~= nil and self.SelectedDungeon.grade == "MUTATION"
+				local isOpenToday = true
+				if isMutation then
+					isOpenToday = _MutationSchedulePolicyLogic:IsDungeonOpenToday(self.SelectedDungeon.dungeonId, DateTime.UtcNow.Elapsed)
+				end
+				self.ConfirmMembersEntity.ButtonComponent.Enable = self.SelectedDungeon ~= nil and isOpenToday
 			end
+		end
+		if isvalid(self.EditDifficultyButton) then
+			local isMutation = self.SelectedDungeon ~= nil and self.SelectedDungeon.grade == "MUTATION"
+			self.EditDifficultyButton.Entity.Enable = isMutation and step == "DUNGEON"
 		end
 		self.DetailText.Entity.Enable = false
 		_ExpeditionDispatchRosterViewSupportLogic:HideMonsterDrops()
@@ -1017,6 +1109,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Closes the dispatch flow and releases its countdown timer.
+		_MutationDifficultyEditUILogic:Close()
 		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		self.SessionActive = false
 		self.RequestPhase = "IDLE"

@@ -369,14 +369,17 @@ script ManualExplorationRunDomainLogic extends Logic
 		run.environment.closureClockVersion = 2
 		run.environment.collapseTick = _ExplorationRuleCatalogLogic:GetCollapseTick(run.dungeonGrade)
 		run.environment.closureWarningTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS")
-		run.environment.closureUnstableTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS")
-		run.environment.weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(run.weeklySeed, run.dungeonId)
-		if run.environment.weeklyMutation.closureAccelerated == true then
-			run.environment.collapseTick = math.max(
-				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_COLLAPSE_ACCELERATED_MIN_TICK"),
-				run.environment.collapseTick
-					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COLLAPSE_ACCELERATED_TICK_REDUCTION"))
-		end
+			local isMutation = run.dungeonGrade == "MUTATION"
+			local mutDiff = run.environment ~= nil and run.environment.mutationDifficulty or nil
+			if isMutation then
+				-- Freeze one normalized DTO so resume, takeover, combat, and settlement consume identical facts.
+				mutDiff = _MutationDifficultyPolicyLogic:NormalizeConfig(
+					mutDiff or _MutationDifficultyPolicyLogic:GetDefaultConfig())
+				run.environment.mutationDifficulty = mutDiff
+				run.environment.weeklyMutation = _MutationDifficultyPolicyLogic:BuildEnvironmentMutation(mutDiff)
+			else
+				run.environment.weeklyMutation = _MutationDifficultyPolicyLogic:BuildEnvironmentMutation(nil)
+			end
 		local weeklyDefaultStartingSupply = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY")
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
@@ -388,6 +391,17 @@ script ManualExplorationRunDomainLogic extends Logic
 			local weeklyStart = (run.environment.weeklyMutation.startingSupply
 				or weeklyDefaultStartingSupply)
 			party.supply = math.min(party.maxSupply, weeklyStart + math.floor(equipmentStart))
+				if isMutation then
+				if mutDiff.supplyShortage == true and partyId == run.partyOrder[1] then
+					party.maxSupply = math.min(70, party.maxSupply)
+					party.supply = math.min(party.maxSupply, 50 + math.floor(equipmentStart))
+				end
+					if mutDiff.rivalBuff == true and partyId ~= run.partyOrder[1] then
+						party.mobility = (party.mobility or 1) + 1
+						local scaledRivals = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(party.snapshots or {}, 125)
+						party.snapshots = scaledRivals.combatants
+					end
+			end
 			party.revealAdjacentLinkRisk = _DungeonExplorationRulesLogic:HasPartyExplorationFlag(
 				party.snapshots or {}, "REVEAL_ADJACENT_LINK_RISK", run.dungeonTheme, "INFORMATION")
 			party.visionRadius = _ManualExplorationPartyDomainLogic:GetPartyVisionRadius(run, party)

@@ -3,9 +3,16 @@
 The server response, client live-result handler, manual render pass and bag projection/update
 are authored mLua methods. Unrelated map/layout/native services are explicit ports so this
 suite stays focused on the immediate-reward boundary rather than rebuilding the full UI tree.
+Grid callbacks execute the real cell renderer; a declaration-backed view guard rejects unknown
+mLua fields. Growth-item icons/names use the real catalog with a CSV-backed dataset port.
+The native sibling-order port starts from the authored bag template via UIBuilder. It checks
+occluding background/content order, not rasterization or native resource loading.
 """
 
+import csv
 import json
+import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -48,6 +55,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 "ProjectClientManual",
                 "BuildClientPartyProjection",
                 "SupportClearInventoryGrid",
+                "SupportApplyInventoryCell",
                 "SupportWireInventoryGrid",
                 "SupportRefreshInventory",
                 "SupportSelectInventoryResource",
@@ -58,11 +66,110 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         )
         cls.view = cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty"})
         cls.live_ui = cls.h.load_class("LiveAutoExplorationUILogic", {"HandleResult"})
+        cls.h.load_class("GrowthItemCatalogLogic", {
+            "ReadRow", "IsRowValid", "EnsureLoaded", "GetSnapshot", "Resolve",
+            "ItemIconRuid", "ItemName", "ItemDescription", "IsPlainRuid",
+        })
+        source = (ROOT / "RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua").read_text(encoding="utf-8-sig")
+        declared = set(re.findall(r"^\s*(?:property|method)\s+\w+\s+(\w+)", source, re.M))
+        cls.lua.globals().declaredViewFields = cls.lua.table_from({key: True for key in declared | {"_T"}})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/GrowthItemCatalogData.csv").open(encoding="utf-8-sig", newline="") as data:
+            cls.lua.globals().growthCatalogRows = cls.lua.table_from(list(csv.DictReader(data)), recursive=True)
+        # Read structured UI only through UIBuilder; unlike the old flat cell double this retains
+        # the actual opaque Inset and its authored order relative to Icon and Quantity.
+        template = subprocess.run(
+            ["node"], cwd=ROOT, text=True, capture_output=True, check=True, input=r'''
+            const {UIBuilder}=require('./.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+            const b=UIBuilder.read('ui/ManualExplorationUI.ui');
+            const base='ScreenRoot/Window/InventoryRoot/ItemTemplate';
+            const names=['Inset','Icon','Label','ExplorationGradeStrip','Quantity'];
+            const layers=names.map(name=>({name,order:b.find(base+'/'+name).jsonString.displayOrder}));
+            const inset=b.getComponent(base+'/Inset','MOD.Core.SpriteGUIRendererComponent');
+            if(inset.Color.a!==1) throw new Error('regression requires the authored opaque background');
+            console.log(JSON.stringify(layers.sort((a,b)=>a.order-b.order).map(x=>x.name)));
+            ''',
+        )
+        cls.lua.globals().authoredBagLayerOrder = cls.lua.table_from(json.loads(template.stdout.strip().splitlines()[-1]))
 
     def setUp(self):
         self.lua.execute(
             r'''
             _UtilLogic.ElapsedSeconds = 10
+            ButtonClickEvent = 'click'
+            Color = { FromHexCode=function(hex) return {hex=hex} end }
+            function DataRef(ruid) return {DataId=ruid, __type='DataRef'} end
+            _ItemGradePresentationLogic = {
+                ResolveGrade=function() return 'COMMON' end,
+                FrameColorHex=function() return '#FFFFFF' end
+            }
+            -- Native dataset port; the catalog loader/lookup use the authored CSV and method bodies.
+            growthCatalogReads = 0
+            _DataService = {GetTable=function(self,name)
+                assert(name=='GrowthItemCatalogData')
+                growthCatalogReads=growthCatalogReads+1
+                return {GetRowCount=function() return #growthCatalogRows end,
+                    GetCell=function(self,index,key) return growthCatalogRows[index][key] end}
+            end}
+            local growth=_GrowthItemCatalogLogic
+            growth.IsReady=false; growth.Entries=nil; growth.Prefixes=nil; growth.Fallback=nil
+            growth.IsServer=function() return false end
+            _ManualExplorationPresentationCatalogLogic = {GetRecoveredResourcePresentation=function(self,id)
+                if id=='gold' or id=='low_mana_stone' then
+                    return {assetKey=id,label=id,description='description:'..id}
+                end
+            end}
+            -- Equipment/resource art are explicit ports; growth icons come from the real catalog.
+            _PresentationAssetCatalogLogic = {
+                GetEquipmentVisual=function() return {iconImageRuid='thumbnail://'..string.rep('e',32)} end,
+                GetRuid=function(self,key) return key=='gold' and string.rep('a',32) or string.rep('b',32) end
+            }
+            function bagCell()
+                local e={Enable=true,ButtonComponent={Enable=true},callbacks={},children={},siblings={}}
+                for _,name in ipairs(authoredBagLayerOrder) do
+                    local child={Name=name,Parent=e,Enable=true,TextGUIRendererComponent={Text=''},SpriteGUIRendererComponent={}}
+                    child.UITransformComponent={Entity=child}
+                    e.children[name]=child
+                    table.insert(e.siblings,child)
+                end
+                local spriteValues={ImageRUID=DataRef('white-template')}
+                e.children.Icon.SpriteGUIRendererComponent=setmetatable({}, {
+                    __index=spriteValues,
+                    __newindex=function(self,key,value)
+                        assert(key=='ImageRUID' and value.__type=='DataRef', 'icon requires native DataRef')
+                        spriteValues[key]=value
+                    end})
+                e.children.Icon.GetChildByName=function() return nil end
+                function e:GetChildByName(name) return self.children[name] end
+                function e:ConnectEvent(event,callback)
+                    assert(self.callbacks[event]==nil, 'duplicate bag-cell handler')
+                    self.callbacks[event]=callback; return callback
+                end
+                function e:DisconnectEvent(event,callback)
+                    assert(self.callbacks[event]==callback, 'stale bag-cell handler')
+                    self.callbacks[event]=nil
+                end
+                return e
+            end
+            -- Native ordering port only: preserves one-based, clamped sibling movement semantics.
+            _UILogic={
+                GetSiblingIndex=function(self,transform)
+                    for index,child in ipairs(transform.Entity.Parent.siblings) do
+                        if child==transform.Entity then return index end
+                    end
+                    error('missing sibling')
+                end,
+                SetSiblingIndex=function(self,transform,index)
+                    local siblings=transform.Entity.Parent.siblings
+                    table.remove(siblings,self:GetSiblingIndex(transform))
+                    table.insert(siblings,math.max(1,math.min(index,#siblings+1)),transform.Entity)
+                end
+            }
+            function assertBagContentAboveBackground(cell)
+                local function index(name) return _UILogic:GetSiblingIndex(cell.children[name].UITransformComponent) end
+                assert(index('Inset')<index('Icon'),'opaque bag background covers icon')
+                assert(index('Icon')<index('ExplorationGradeStrip'),'grade strip must stay above item art')
+                assert(index('ExplorationGradeStrip')<index('Quantity'),'quantity must stay above all decorations')
+            end
             _HeadlessCombatLogic = { SimRuleVersion = 'test-sim' }
             _ManualExplorationLogic = { BalanceVersion = 'test-balance', ContentVersion = 'test-content' }
             _ManualRewardSummaryDomainLogic = {
@@ -156,6 +263,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             refreshCalls = 0
             navigations = {}
             local view = _ManualExplorationUILogic
+            rawset(view,'InventoryGrowthCatalog',nil) -- each test starts with a cold view cache
             view._T = {}
             view.ScreenRoot = { Enable = true }
             view.StatusText = { Text = '' }
@@ -164,7 +272,14 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             view.TitleText = nil
             view.InventoryGridView = {
                 TotalCount = 0,
-                Refresh = function(self) refreshCalls = refreshCalls + 1 end
+                cells = {},
+                Refresh = function(self)
+                    refreshCalls = refreshCalls + 1
+                    for index=0,self.TotalCount-1 do
+                        self.cells[index+1]=self.cells[index+1] or bagCell()
+                        self.OnRefresh(index,self.cells[index+1])
+                    end
+                end
             }
             view.InventoryItemTemplate = {}
             view.InventoryCellHandlers = {}
@@ -246,6 +361,11 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 self._T.sentCommand = command
                 self._T.sentBattleId = battleId
             end
+            -- Lua tables otherwise accept missing mLua properties, hiding cannot-set runtime failures.
+            setmetatable(view,{__newindex=function(self,key,value)
+                assert(declaredViewFields[key], 'cannot set '..key..', no such field')
+                rawset(self,key,value)
+            end})
             '''
         )
 
@@ -296,6 +416,102 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         rendered = self._rows_by_key(self._inventory_rows())
         self.assertEqual(set(rendered), set(projected))
         self.assertEqual(self.lua.globals().refreshCalls, 1)
+        self.lua.execute('''
+            local v=_ManualExplorationUILogic
+            for i,row in ipairs(v.InventoryRows) do
+                local cell=v.InventoryGridView.cells[i]
+                assert(cell.children.Icon.Enable and cell.children.Icon.SpriteGUIRendererComponent.ImageRUID.DataId~='white-template')
+                assert(cell.children.Quantity.TextGUIRendererComponent.Text==tostring(row.quantity))
+                assert(cell.callbacks.click~=nil)
+                assertBagContentAboveBackground(cell)
+            end
+            assert(growthCatalogReads==1)
+        ''')
+
+    def test_material_consumable_and_skillstone_icons_use_the_declared_catalog_cache(self):
+        self.lua.execute('''
+            session.run.parties.P01.recoveredItems.rows={
+                {kind='GATHERING_MATERIAL',templateId='luminous_bloom_forest',itemKey='bloom',quantity=2},
+                {kind='MATERIAL',templateId='MAT_FOREST_ESSENCE',itemKey='essence',quantity=3},
+                {kind='CONSUMABLE',templateId='minor_remedy',itemKey='remedy',quantity=4},
+                {kind='SKILL_STONE',templateId='skill_stone.fire',itemKey='stone',displayName='Fire',quantity=1}}
+        ''')
+        result, _ = self._response()
+        self.assertTrue(self._handle(result, "growth-icons"))
+        self.lua.execute('''
+            local v=_ManualExplorationUILogic
+            local catalog=v.InventoryGrowthCatalog
+            assert(catalog~=nil)
+            for i,row in ipairs(v.InventoryRows) do
+                if row.templateId~=nil then
+                    local cell=v.InventoryGridView.cells[i]
+                    assert(cell.children.Icon.SpriteGUIRendererComponent.ImageRUID.DataId==
+                        _GrowthItemCatalogLogic:ItemIconRuid(catalog,row.templateId))
+                end
+            end
+            v.InventoryDetailText={Text='',Entity={}}
+            for _,i in ipairs({3,6}) do
+                v.InventoryGridView.cells[i].callbacks.click()
+                assert(string.find(v.InventoryDetailText.Text,'ui.growthitem.',1,true))
+                assert(v.SelectedInventoryResourceId==v.InventoryRows[i].itemKey)
+            end
+            assert(v.InventoryGrowthCatalog==catalog and growthCatalogReads==1)
+        ''')
+
+    def test_recycled_empty_cells_clear_icon_quantity_and_click_handlers(self):
+        result, _ = self._response()
+        self.assertTrue(self._handle(result, "filled"))
+        self.lua.execute('''
+            session.run.parties.P01.recoveredItems.rows={}
+            session.run.parties.P01.recoveredResources.low_mana_stone=0
+            job.version=2
+        ''')
+        result, _ = self._response()
+        self.assertTrue(self._handle(result, "recycled"))
+        self.lua.execute('''
+            local v=_ManualExplorationUILogic
+            assert(#v.InventoryRows==1 and v.InventoryGridView.TotalCount==12)
+            for i=2,12 do
+                local cell=v.InventoryGridView.cells[i]
+                assert(not cell.children.Icon.Enable and not cell.ButtonComponent.Enable)
+                assert(cell.children.Quantity.TextGUIRendererComponent.Text=='')
+                assert(cell.callbacks.click==nil and v.InventoryCellHandlers[cell]==nil)
+            end
+            local calls=refreshCalls
+            v:Render()
+            assert(refreshCalls==calls, 'unchanged cargo should not rebuild cells')
+        ''')
+
+    def test_manual_bag_render_restores_layer_order_after_cell_reuse(self):
+        self.lua.execute('''
+            local result=serverResponse()
+            local run=_HttpService:JSONDecode(result.payloadJson).run
+            local v=_ManualExplorationUILogic
+            v.Run=run; v.Manual=run.manual
+            v:Render()
+            for i,row in ipairs(v.InventoryRows) do
+                local cell=v.InventoryGridView.cells[i]
+                assertBagContentAboveBackground(cell)
+                assert(cell.children.Icon.Enable)
+                assert(cell.children.Quantity.TextGUIRendererComponent.Text==tostring(row.quantity))
+            end
+            -- Recycled/native-normalized cells can put the opaque inset back in front.
+            local first=v.InventoryGridView.cells[1]
+            _UILogic:SetSiblingIndex(first.children.Inset.UITransformComponent,1000000)
+            v.Manual.parties[v.Manual.playerPartyId].cargo.rows[1].quantity=9
+            v:Render()
+            assert(v.InventoryGridView.cells[1]==first)
+            assertBagContentAboveBackground(first)
+            assert(first.children.Quantity.TextGUIRendererComponent.Text=='9')
+            v.InventoryGridView.OnClear(0,first)
+            assert(not first.children.Icon.Enable and first.children.Quantity.TextGUIRendererComponent.Text=='')
+            assert(first.callbacks.click==nil)
+            v.InventoryGridView.OnRefresh(0,first)
+            assertBagContentAboveBackground(first)
+            assert(first.children.Icon.Enable and first.children.Quantity.TextGUIRendererComponent.Text=='9')
+            first.callbacks.click()
+            assert(v.SelectedInventoryResourceId==v.InventoryRows[1].resourceId)
+        ''')
 
     def test_successive_live_and_auto_load_responses_refresh_latest_cargo(self):
         first, _ = self._response()

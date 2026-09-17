@@ -62,6 +62,15 @@ script SettlementLogic extends Logic
 		local convenience = firstSnapshot ~= nil and firstSnapshot.dungeonConvenience or nil
 		local multiplierBp = (run.manual ~= nil or run.autoSimulation ~= nil)
 			and convenience ~= nil and convenience.mesoMultiplierBp == 15000 and 15000 or 10000
+		local mutationDifficulty = (run.manual ~= nil and run.manual.environment ~= nil and run.manual.environment.mutationDifficulty)
+			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment ~= nil and run.autoSimulation.run.environment.mutationDifficulty)
+			or (run.environment ~= nil and run.environment.mutationDifficulty)
+		-- A missing branch of an and/or chain can be false, not nil. Only a frozen config earns mutation rewards.
+		if type(mutationDifficulty) == "table" then
+			local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(mutationDifficulty)
+			local mesoBonusPercent = _MutationDifficultyPolicyLogic:GetMesoMultiplierPercent(score)
+			multiplierBp = multiplierBp + (mesoBonusPercent * 100)
+		end
 		local finalGold = math.floor(baseMeso * multiplierBp / 10000)
 		local mesoBonus = { schemaVersion = 1, multiplierBp = multiplierBp,
 			baseMeso = baseMeso, bonusMeso = finalGold - baseMeso, totalMeso = finalGold }
@@ -195,6 +204,14 @@ script SettlementLogic extends Logic
 				or (tier == "HIDDEN" and gradeRule.bossExpHidden
 				or (tier == "EMPOWERED" and gradeRule.bossExpEmpowered or gradeRule.bossExpStandard))) or 0
 			experience += math.floor((bossValue * contributionRateBp + math.floor(basisPoints / 2)) / basisPoints)
+		end
+		local mutationDifficulty = (run.manual ~= nil and run.manual.environment ~= nil and run.manual.environment.mutationDifficulty)
+			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment ~= nil and run.autoSimulation.run.environment.mutationDifficulty)
+			or (run.environment ~= nil and run.environment.mutationDifficulty)
+		if type(mutationDifficulty) == "table" then
+			local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(mutationDifficulty)
+			local expBonusPercent = _MutationDifficultyPolicyLogic:GetExpBuffPercent(score)
+			experience = math.floor(experience * (100 + expBonusPercent) / 100)
 		end
 		return math.max(0, experience)
 	end

@@ -81,14 +81,14 @@ end
 local run=newRun("HIDE")
 local npc=run.parties.P02
 local chosen=_AutoExplorationDecisionLogic:BtHideAndReapproach(run,npc,{mode="HIDE",recheckAfterTick=5})
-assert(chosen.command=="WATCH_REST")
+assert(chosen.command=="AMBUSH")
 local normalized=sim:SupportNormalizeNpcStrategyDecision(run,npc,chosen)
 local applied=_ManualExplorationCommandDomainLogic:ApplyCommand(run,npc.partyId,normalized.command,normalized.argument,8,run.runRuleVersion,run.runRulesVersion)
 assert(applied.ok,tostring(applied.code))
-assert(run.decisionTrace[1].command=="WATCH_REST")
-assert(run.parties.P02.ambushBonusBp>0 and run.turn==1)
+assert(run.decisionTrace[1].command=="AMBUSH")
+assert(run.parties.P02.ambushBuff==true and run.turn==1)
 count=count+1
-log("DE-NPC-NORM CASE_PASS WATCH_REST ambushBp="..tostring(run.parties.P02.ambushBonusBp))
+log("DE-NPC-NORM CASE_PASS AMBUSH ambushBuff="..tostring(run.parties.P02.ambushBuff))
 for _,action in ipairs({"RETREAT","COOPERATE","ATTACK"}) do
     local r=newRun("ENCOUNTER")
     local p=r.parties.P02

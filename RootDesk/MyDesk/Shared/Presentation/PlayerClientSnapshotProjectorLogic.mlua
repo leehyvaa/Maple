@@ -124,7 +124,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			activeSquadId = squadData.activeSquadId, specialFormations = squadData.specialFormations,
 			activeRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientSummaryData(),
 			pendingJobs = self:ProjectPendingJobs(pending.jobs), lifecycle = self:CopyValue(pending.lifecycle),
-			dungeons = self:BuildDispatchDungeonPreviews(), squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot() }
+			dungeons = self:BuildDispatchDungeonPreviews(), squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot(),
+			mutationConfigs = self:CopyValue((owner:GetComponent("script.PlayerResourceComponent") ~= nil and owner:GetComponent("script.PlayerResourceComponent"):GetData() ~= nil) and owner:GetComponent("script.PlayerResourceComponent"):GetData().mutationConfigs or { schemaVersion = 1 }) }
 		if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
 		if members then result.inventory = self:ProjectInventory(inventory:GetData()) result.combatDetails = details end
 		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
@@ -138,7 +139,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		-- Public encounter/drop information only; combat definitions and weights stay on the server.
 		if self._T.dispatchDungeonPreviews ~= nil then return self._T.dispatchDungeonPreviews end
 		local rows = self:CopyValue(_DungeonCatalogLogic:GetDungeons())
-		local gradeOrders = { LOWER = 1, INTERMEDIATE = 2, UPPER = 3, HIGHEST = 4 }
+		local gradeOrders = { LOWER = 1, INTERMEDIATE = 2, UPPER = 3, HIGHEST = 4, MUTATION = 5 }
 		for _, dungeon in ipairs(rows) do
 			dungeon.lifetimeTicks = _ExplorationRuleCatalogLogic:GetCollapseTick(dungeon.grade)
 			dungeon.rivalCount = math.max(0, _ManualExplorationLogic:GetPartyCountForDungeon(dungeon) - 1)
@@ -250,6 +251,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				schemaVersion = 1, masterVolume = 1, bgmVolume = 1, sfxVolume = 1 }),
 			displaySettings = self:CopyValue(resourceData.displaySettings or {
 				schemaVersion = 1, reducedMotion = false }),
+			mutationConfigs = self:CopyValue(resourceData.mutationConfigs or {
+				schemaVersion = 1 }),
 			introPending = resourceData.introPending == true,
 			tutorialState = self:CopyValue(resourceData.tutorialState or {
 				schemaVersion = 1, flowId = "FLOW_MAIN", stepId = "OPEN_SCOUT",

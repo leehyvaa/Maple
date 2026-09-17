@@ -368,4 +368,19 @@ script GameRequestBridgeExplorationLogic extends Logic
 		return { ok = _CoreSchemaLogic:IsStableId(raw), directive = raw, strategyPlanJson = "" }
 	end
 
+	@ExecSpace("Server")
+	method void RequestSetMutationConfig(GameRequestBridgeComponent bridge, string themeOrDungeonId, string configJson, string clientActionId)
+		local userId = senderUserId
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, userId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ themeOrDungeonId, configJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestSetMutationConfig", function()
+			_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "SetMutationConfig", callerUserId, clientActionId, function()
+				local config = _GameRequestBridgeSupportLogic:DecodeRequestJson(configJson)
+				if config == nil then return { ok = false, code = "MUTATION_CONFIG_INVALID", version = 0, payloadJson = "" } end
+				return _ManualExplorationApplicationLogic:SetMutationConfig(bridge.Entity, themeOrDungeonId, config)
+			end)
+		end)
+	end
+
 end

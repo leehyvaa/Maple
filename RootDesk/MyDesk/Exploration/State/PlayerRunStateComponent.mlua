@@ -362,6 +362,11 @@ script PlayerRunStateComponent extends Component
 		if dungeon == nil or not dungeon.enabled then
 			return { ok = false, code = "DUNGEON_INVALID", version = data.version }
 		end
+		if dungeon.grade == "MUTATION" or manualStartRequest.mutationDifficulty ~= nil then
+			local entry = _MutationDifficultyPolicyLogic:ResolveEntryConfig(dungeon,
+				manualStartRequest.mutationDifficulty, nil, DateTime.UtcNow.Elapsed)
+			if not entry.ok then return { ok = false, code = entry.code, version = data.version } end
+		end
 		local activeSquad = squadComponentHandle ~= nil
 			and squadComponentHandle:ResolveDispatchSquad(manualStartRequest.squadId or "") or nil
 		local memberIds = activeSquad ~= nil and activeSquad.memberIds or nil
@@ -405,7 +410,8 @@ script PlayerRunStateComponent extends Component
 			manualStartRequest.pendingJobs,
 			manualStartRequest.resources,
 			manualStartRequest.requestedRewardMode or "STANDARD",
-			manualStartRequest.rivalSnapshotCandidates or {})
+			manualStartRequest.rivalSnapshotCandidates or {},
+			manualStartRequest.mutationDifficulty)
 		if result.mutated == true and result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
