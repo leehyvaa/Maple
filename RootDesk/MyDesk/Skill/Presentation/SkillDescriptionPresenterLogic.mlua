@@ -448,7 +448,7 @@ script SkillDescriptionPresenterLogic extends Logic
 		end
 		if combat.duration ~= nil then text = text .. " " .. tostring(combat.duration) .. "초 지속. 같은 효과는 중첩되지 않습니다." end
 		local passive = sourceKind == "PASSIVE"
-		local headline = "고유 스킬 Lv." .. tostring(math.max(1, math.min(5, level))) .. (passive and " · 패시브" or " · 액티브")
+		local headline = "고유 스킬 Lv." .. tostring(math.max(1, math.min(4, level))) .. (passive and " · 패시브" or " · 액티브")
 		return headline .. "\n" .. text .. "\n" .. (passive and "MP와 행동 기회를 소모하지 않습니다." or "MP가 가득 차면 전량 소모하여 자동 사용합니다.")
 	end
 
@@ -459,6 +459,8 @@ script SkillDescriptionPresenterLogic extends Logic
 		if rule == nil then
 			return self:Copy("skill.desc.fallback")
 		end
+		local evolution = _UniqueSkillEvolutionCatalogLogic:Describe(rule.skillId or "", level)
+		if evolution ~= "" then return evolution end
 		local combat = _SkillSourceCatalogLogic:GetCombatRule(rule.skillId or "", level)
 		if combat ~= nil then return self:DescribeUniqueCombat(combat, rule.sourceKind or "ACTIVE", level) end
 		if rule.combatEffectStatus == "UNCONNECTED" then

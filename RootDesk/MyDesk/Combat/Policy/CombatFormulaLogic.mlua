@@ -61,7 +61,7 @@ script CombatFormulaLogic extends Logic
 			_CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP"))
 		mitigated = math.max(1, self:MulBp(mitigated, basisPoints - reductionBp))
 		local amount = self:ApplyElementResistance(mitigated, effect, defender, attacker, coefficientBp, reductionBp)
-		amount = self:MulBp(amount, defender.vulnerableBp or basisPoints)
+		amount = self:MulBp(amount, (defender.vulnerableBp or basisPoints) + (defender.evolutionPressureBp or 0))
 		if effect.ambush == true then
 			amount = self:MulBp(amount, _CombatDefinitionRepositoryLogic:GetCombatInteger("AMBUSH_BP"))
 		end
@@ -71,7 +71,7 @@ script CombatFormulaLogic extends Logic
 		local index = { hitSalt = 31, criticalSalt = 17 }
 		local varianceBp = varianceMinBp
 			+ ((math.abs(hitRoll) * index.hitSalt + math.abs(critRoll) * index.criticalSalt) % varianceRange)
-		amount = self:MulBp(amount, varianceBp)
+		amount = self:MulBp(amount, effect.evolutionReflection == true and basisPoints or varianceBp)
 		
 		local criticalBp = self:Clamp((attacker.criticalBp
 			or _CombatDefinitionRepositoryLogic:GetCombatInteger("BASE_CRITICAL_BP")) + (effect.criticalBonusBp

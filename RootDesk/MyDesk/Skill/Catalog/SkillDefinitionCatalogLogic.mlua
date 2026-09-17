@@ -154,6 +154,8 @@ script SkillDefinitionCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
+		-- The generation pool must never silently shrink on malformed evolution data.
+		if not _UniqueSkillEvolutionCatalogLogic:EnsureLoaded() then return false end
 		-- Atomically loads skill definitions and compatibility aliases from their datasets.
 		if self.IsReady then
 			return true
@@ -314,6 +316,7 @@ script SkillDefinitionCatalogLogic extends Logic
 		if self.UniqueSkills[skillId] ~= nil then
 			return skillId
 		end
+		if _UniqueSkillEvolutionCatalogLogic:Get(skillId, 1) ~= nil then return skillId end
 		if _SkillSourceCatalogLogic:GetFirstJobUnique(skillId) ~= nil then return skillId end
 		return self.UniqueAliasToSkillId[skillId] or ""
 	end
@@ -336,6 +339,8 @@ script SkillDefinitionCatalogLogic extends Logic
 	method table GetUniqueSkill(string skillId)
 		-- Returns a detached unique-skill DTO by canonical ID or compatibility alias.
 		local canonical = self:CanonicalUniqueSkillId(skillId)
+		local evolution = _UniqueSkillEvolutionCatalogLogic:Get(canonical, 1)
+		if evolution ~= nil then return evolution end
 		local source = _SkillSourceCatalogLogic:GetFirstJobUnique(canonical)
 		if source ~= nil then return source end
 		return canonical ~= "" and _SkillCatalogCodecLogic:CopyValue(self.UniqueSkills[canonical]) or nil
@@ -385,6 +390,7 @@ script SkillDefinitionCatalogLogic extends Logic
 			return {}
 		end
 		local ids = _SkillCatalogCodecLogic:CopyValue(self.UniqueSkillOrder)
+		for _, id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do table.insert(ids, id) end
 		for _, id in ipairs(_SkillSourceCatalogLogic:GetFirstJobUniqueIds()) do table.insert(ids, id) end
 		return ids
 	end

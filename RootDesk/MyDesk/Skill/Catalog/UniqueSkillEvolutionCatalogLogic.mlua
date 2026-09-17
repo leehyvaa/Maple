@@ -1,0 +1,128 @@
+@Logic
+script UniqueSkillEvolutionCatalogLogic extends Logic
+
+	property table Families = nil
+	property table Order = nil
+	property table Stages = nil
+
+	method boolean EnsureLoaded()
+		-- Publish all forty definitions atomically; a missing stage must block the generation pool.
+		if self.Families ~= nil then return true end
+		local data = _DataService:GetTable("UniqueSkillEvolutionData")
+		if data == nil or data:GetRowCount() ~= 40 then return false end
+		local families, stages, orders, familyOrders = {}, {}, {}, {}
+		local required = {
+			vitality={"healHpBp","healMagicBp","thresholdBp","regenHpBp","regenSec","durationSec","hpBonusBp","hasteBp","auraBp","lifestealBp","overhealBp","shieldCapBp","radius","targets"},
+			bulwark={"reductionBp","reflectBp","storeBp","storeCapBp","stanceReductionBp","stanceCapBp","durationSec","radius","targets"},
+			flurry={"hasteBp","comboHasteBp","comboMax","comboSec","echoEvery","echoBp","cloneBp","durationSec","cooldownSec"},
+			ignition={"dotBp","durationSec","stackMax","spreadTargets","spreadStacks","radius","explodeBp","fieldBp","fieldSec","cooldownSec","targets"},
+			frost={"slowBp","slowSec","coldMax","coldSec","freezeSec","immuneSec","shatterBp","shatterTargets","radius","durationSec","targets"},
+			lightning={"hitBp","targets","radius","falloffBp","chargeMax","chargeSec","dischargeBp","linkTargets","durationSec","cooldownSec"},
+			venom={"dotBp","durationSec","stackMax","weakenBp","healReductionBp","harvestMin","harvestBp","radius","targets"},
+			shadow={"durationSec","cooldownSec","ambushBp","pierceBp","markBp","markSec","markCapBp","refundBp"},
+			gravity={"radius","targets","durationSec","slowBp","pressureBp","pressureMax","explodeBp","pressureDamageBp","pullSec","finishTargets"},
+			resonance={"echoBp","echoCount","echoDelaySec","chargeMax","boostBp","replayBp","replayDelaySec"},
+		}
+		local allowed = {vitality=true, bulwark=true, flurry=true, ignition=true, frost=true,
+			lightning=true, venom=true, shadow=true, gravity=true, resonance=true}
+		for row = 1, data:GetRowCount() do
+			local family = data:GetCell(row, "familyId")
+			local stage = tonumber(data:GetCell(row, "stage"))
+			local order = tonumber(data:GetCell(row, "sortOrder"))
+			local id = data:GetCell(row, "stageSkillId")
+			local mode = data:GetCell(row, "activationMode")
+			if not allowed[family] or stage == nil or stage < 1 or stage > 4 or stage ~= math.floor(stage)
+				or order == nil or order < 1 or order > 10 or order ~= math.floor(order)
+				or id ~= "unique_v2_" .. family .. "_s" .. tostring(math.floor(stage))
+				or stages[id] ~= nil or data:GetCell(row, "enabled") ~= "true"
+				or (mode ~= "ACTIVE" and mode ~= "PASSIVE" and mode ~= "MIXED") then return false end
+			local ok, parameters = pcall(function() return _HttpService:JSONDecode(data:GetCell(row, "parametersJson")) end)
+			if not ok or type(parameters) ~= "table" or next(parameters) == nil then return false end
+			for key, value in pairs(parameters) do
+				if type(key) ~= "string" or type(value) ~= "number" or value < 0 or value ~= value or value == math.huge then return false end
+				-- Bound content edits before they can create unbounded proc queues or invalid reductions.
+				if string.sub(key,-2)=="Bp" and (value>10000 or value~=math.floor(value)) then return false end
+				if string.sub(key,-3)=="Sec" and value>60 then return false end
+				if string.sub(key,-3)=="Max" and (value>56 or value~=math.floor(value)) then return false end
+				if (key=="targets" or key=="finishTargets" or key=="linkTargets" or key=="spreadTargets" or key=="shatterTargets") and (value>56 or value~=math.floor(value)) then return false end
+				if key=="echoCount" and (value<1 or value>2 or value~=math.floor(value)) then return false end
+				if key=="echoEvery" and (value<1 or value~=math.floor(value)) then return false end
+			end
+			for _, key in ipairs(required[family]) do if parameters[key] == nil then return false end end
+			if familyOrders[family] ~= nil and familyOrders[family] ~= order then return false end
+			familyOrders[family] = order
+			for _, key in ipairs({"casterRuid","hitRuid"}) do
+				local ruid=data:GetCell(row,key) or ""
+				if ruid~="" and (#ruid~=32 or string.match(ruid,"^[0-9a-f]+$")==nil) then return false end
+			end
+			if data:GetCell(row,"casterRuid")=="" and data:GetCell(row,"hitRuid")=="" then return false end
+			local name = data:GetCell(row, "displayName")
+			if name == nil or name == "" then return false end
+			local familyId = "unique_v2_" .. family
+			families[familyId] = families[familyId] or {}
+			if orders[order] ~= nil and orders[order] ~= familyId then return false end
+			orders[order] = familyId
+			local rule = { id=familyId, family=family, stage=stage, stageSkillId=id, name=name,
+				kind="EVOLUTION", sourceKind=mode, activationMode=mode, parameters=parameters,
+				descriptionTemplate=data:GetCell(row,"descriptionTemplate"), effects={}, generation_grade="COMMON", combatEffectStatus="CONNECTED",
+				effectReference=data:GetCell(row,"effectReference"), casterRuid=data:GetCell(row,"casterRuid"),
+				hitRuid=data:GetCell(row,"hitRuid"), iconRuid=data:GetCell(row,"iconRuid"),
+				visualName=data:GetCell(row,"visualName"), resourcePackId=data:GetCell(row,"resourcePackId"),
+				visualSourceKey=data:GetCell(row,"visualSourceKey"), visualStatus=data:GetCell(row,"visualStatus") }
+			families[familyId][stage] = rule
+			stages[id] = rule
+		end
+		for index = 1, 10 do
+			local family = families[orders[index] or ""]
+			if family == nil then return false end
+			for stage = 1, 4 do if family[stage] == nil then return false end end
+		end
+		self.Families, self.Order, self.Stages = families, orders, stages
+		log("DE-UNIQUE CATALOG_READY families=10 stages=40 maxLevel=4")
+		return true
+	end
+
+	method table Get(string id, integer level)
+		-- Stage IDs are presentation identities; family IDs remain the persisted identity.
+		if not self:EnsureLoaded() then return nil end
+		local stage = self.Stages[id or ""]
+		if stage ~= nil then return _MasterDataValueLogic:CopyValue(stage) end
+		local family = self.Families[id or ""]
+		if family == nil then return nil end
+		return _MasterDataValueLogic:CopyValue(family[math.max(1, math.min(4, math.floor(level or 1)))])
+	end
+
+	method table GetIds()
+		-- Equal weight, stable authored order, no silent partial fallback on failed validation.
+		if not self:EnsureLoaded() then return {} end
+		return _MasterDataValueLogic:CopyValue(self.Order)
+	end
+
+	method table GetPresentation(string id, integer level)
+		-- Resolve only catalogued resource keys, keeping original reference names separate.
+		local rule = self:Get(id, level)
+		if rule == nil then return nil end
+		return {name=rule.name,sourceKind=rule.sourceKind,stageSkillId=rule.stageSkillId,stage=rule.stage,
+			casterRuid=rule.casterRuid,hitRuid=rule.hitRuid,projectileRuid="",casterOriginX=0,
+			coreAction="heal",iconRuid=rule.iconRuid,iconImageRuid=rule.iconRuid}
+	end
+
+	method string GetDisplayId(string id, integer level)
+		-- Leave historical identifiers unchanged while presenting the current evolution stage.
+		local rule=self:Get(id,level)
+		return rule ~= nil and rule.stageSkillId or id
+	end
+
+	method string Describe(string id, integer level)
+		-- Resolve placeholders from the same normalized balance parameters used by combat.
+		local rule=self:Get(id,level)
+		if rule==nil then return "" end
+		local body, replacementCount=string.gsub(rule.descriptionTemplate,"{([%w_]+)(%%?)}",function(key,percent)
+			local value=rule.parameters[key]
+			if value==nil then return "?" end
+			return string.format("%g",percent=="%" and value/100 or value)
+		end)
+		return rule.name.." · "..tostring(rule.stage).."차 (Lv"..tostring(rule.stage).."/4)\n"..body
+			..(rule.activationMode=="PASSIVE" and "\n패시브: MP·행동 비용 없음." or "\n발동 조건 충족 시 MP 3을 소모해 자동 시전.")
+	end
+end
