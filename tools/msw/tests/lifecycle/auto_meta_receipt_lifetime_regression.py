@@ -19,7 +19,8 @@ selections = {
     "CharacterMetaDomainPolicyLogic": {"MarkRunProcessed"},
     "FacilityJobApplicationLogic": {"AcknowledgeAutoExploration"},
     "PendingJobComponent": {"AcknowledgeAutoExploration", "AutoJobKey", "GetAutoJobFromData",
-        "HasAppliedOperation", "MarkAppliedOperation", "NormalizeAppliedOperations", "ProjectAutoJobForClient"},
+        "HasAppliedOperation", "MarkAppliedOperation", "NormalizeAppliedOperations", "NormalizeAutoExplorationState",
+        "ProjectAutoJobForClient", "RefreshAutoExploration"},
     "MasterDataValueLogic": {"CopyJsonSafe", "IsInteger"},
     "PersistencePayloadCodecLogic": {"EncodePayload", "IsWritable"},
     "PersistenceTextKeyCodecLogic": {"EncodePayload", "ChooseAliasPrefix"},
@@ -86,6 +87,25 @@ function receiptFixture()
     characters:ReplaceData(data)
     saved, attempts, saveFails = payloads(), 0, false
 end
+-- Retention storage is outside this ACK/repair boundary; keep cleanup inert in this fixture.
+_AutoSnapshotRetentionLogic = _AutoSnapshotRetentionLogic or {}
+_AutoSnapshotRetentionLogic.Cleanup = function() return {changed = false} end
+function legacySettlementFixture(resultStatus)
+    receiptFixture()
+    local data = pending:CreateWorkingCopy()
+    local result = nil
+    if resultStatus ~= "NIL" then
+        result = {status = resultStatus, code = resultStatus == "BLOCKED" and "INVENTORY_FULL" or "OK"}
+    end
+    data.jobs[pending:AutoJobKey("B")] = {
+        jobId = "legacy-blocked", jobType = "AUTO_EXPLORATION", state = "SETTLEMENT", version = 4,
+        snapshot = {schemaVersion = 1, squadId = "B"}, result = result,
+        transitionTrace = {{state = "CLAIMABLE", atUtcMs = 1}, {state = "SIMULATING", atUtcMs = 2},
+            {state = "SETTLEMENT", atUtcMs = 3}}
+    }
+    pending:ReplaceData(data)
+    saved, attempts = payloads(), 0
+end
 function completeAuto(id, squad)
     local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
         {target = characters, domainKey = "Characters"}, {target = pending, domainKey = "PendingJobs"},
@@ -121,6 +141,54 @@ function careerCount() return characters:CreateWorkingCopy().characters[1].caree
 
 
 class AutoMetaReceiptLifetimeRegression(unittest.TestCase):
+    def test_ack_requires_completed_settlement(self):
+        for status in ("BLOCKED", "NIL", "PENDING"):
+            with self.subTest(status=status):
+                g.resultStatus = status
+                lua.execute("""
+                    legacySettlementFixture(resultStatus)
+                    local before, count = payloads(), attempts
+                    local result = ackAuto("legacy-blocked", "B", "hq-end:" .. resultStatus)
+                    assert(not result.ok and result.code == "AUTO_JOB_NOT_SETTLED")
+                    assertUnchanged(before)
+                    assert(attempts == count)
+                    assert(pending:CreateWorkingCopy().jobs["AUTO:B"] ~= nil)
+                """)
+
+    def test_rejected_legacy_blocked_ack_can_still_repair_to_claimable(self):
+        lua.execute("""
+            legacySettlementFixture("BLOCKED")
+            local rejected = ackAuto("legacy-blocked", "B", "hq-end-blocked")
+            assert(not rejected.ok and rejected.code == "AUTO_JOB_NOT_SETTLED")
+            local repaired = pending:RefreshAutoExploration("B", "legacy-blocked", DateTime.UtcNow.Elapsed)
+            assert(repaired.ok and repaired.mutated)
+            assert(repaired.job.state == "CLAIMABLE" and repaired.job.result.status == "PENDING")
+            assert(pending:CreateWorkingCopy().jobs["AUTO:B"] ~= nil)
+        """)
+
+    def test_completed_settlement_ack_still_deletes_the_job(self):
+        lua.execute("""
+            receiptFixture()
+            assert(completeAuto("complete-ack", "B").ok)
+            assert(ackAuto("complete-ack", "B", "ack-complete").ok)
+            assert(pending:CreateWorkingCopy().jobs["AUTO:B"] == nil)
+        """)
+
+    def test_completed_ack_save_failure_restores_job_then_retry_succeeds(self):
+        lua.execute("""
+            receiptFixture()
+            assert(completeAuto("complete-ack-retry", "B").ok)
+            local before = payloads()
+            saveFails = true
+            local failed = ackAuto("complete-ack-retry", "B", "ack-complete-retry")
+            assert(not failed.ok and failed.code == "SAVE_FAILED")
+            assertUnchanged(before)
+            assert(pending:CreateWorkingCopy().jobs["AUTO:B"] ~= nil)
+            saveFails = false
+            assert(ackAuto("complete-ack-retry", "B", "ack-complete-retry").ok)
+            assert(pending:CreateWorkingCopy().jobs["AUTO:B"] == nil)
+        """)
+
     def test_repeated_completion_and_ack_keeps_only_the_last_receipt(self):
         lua.execute("""
             receiptFixture()

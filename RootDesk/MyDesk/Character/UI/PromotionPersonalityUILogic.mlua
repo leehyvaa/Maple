@@ -24,6 +24,9 @@ script PromotionPersonalityUILogic extends Logic
 	property number ResponseTimeout = 0
 	property number OwnerVisitStamp = 0
 	property table OwnerContext = nil
+	property string OwnerScreen = ""
+	property boolean Dismissed = false
+	property integer DismissRetries = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -41,11 +44,12 @@ script PromotionPersonalityUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean TrackClaim(string characterId, string requestId, table ownerContext)
 		-- Capture the promoted member before the RPC, independent of later roster selection.
-		if self.ClaimRequestId ~= "" or self.PopupRoot.Enable then return false end
+		if self.ClaimRequestId ~= "" or self.PopupRoot.Enable or self.ResolveId ~= "" or self.Dismissed then return false end
 		self:ResetSession()
 		self.CharacterId = characterId
 		self.ClaimRequestId = requestId
 		self.OwnerContext = ownerContext
+		self.OwnerScreen = _UIScreenStateLogic.CurrentScreen
 		self.OwnerVisitStamp = ownerContext.currentVisit()
 		self.ResponseTimeout = 30
 		return true
@@ -53,23 +57,40 @@ script PromotionPersonalityUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Forget client presentation state without consuming the server's pending candidate.
+		-- Clear presentation only after resolution, cancellation of a failed claim, or client teardown.
 		if isvalid(self.PopupRoot) then self.PopupRoot.Enable = false end
 		self.ClaimRequestId = ""
 		self.CharacterId = ""
 		self.Snapshot = nil
 		self.OwnerContext = nil
+		self.OwnerScreen = ""
 		self.Choice = nil
 		self.ResolveId = ""
 		self.Busy = false
 		self.ResponseTimeout = 0
+		self.Dismissed = false
+		self.DismissRetries = 0
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Dismiss()
-		-- A dismissed comparison remains selectable in member records; never imply KEEP.
-		if self.Busy then return end
-		self:ResetSession()
+		-- Closing an unchosen comparison is an explicit KEEP; an in-flight selection is not replaced.
+		if self.Busy and self.ResolveId ~= "" then return end
+		self:CloseWithPrevious()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseWithPrevious()
+		-- Navigation may already have hidden the root. Never use visibility as the save precondition.
+		if self.Dismissed then return end
+		if self.CharacterId == "" or self.OwnerContext == nil then self:ResetSession(); return end
+		self.Dismissed = true
+		if isvalid(self.PopupRoot) then self.PopupRoot.Enable = false end
+		if self.ResolveId ~= "" then return end
+		self.ApplyCandidate = false
+		self.ResolveId = "promotion-personality-" .. _UtilLogic:NewGuid()
+		self.Busy = false
+		self:Retry()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -79,14 +100,15 @@ script PromotionPersonalityUILogic extends Logic
 		self.ResponseTimeout = busy and 30 or 0
 		self.KeepButton.Enable = not busy and self.Choice ~= nil and self.ResolveId == ""
 		self.ApplyButton.Enable = self.KeepButton.Enable
-		self.CloseButton.Enable = not busy
+		self.CloseButton.Enable = not busy or self.ResolveId == ""
 		self.RetryButton.Entity.Enable = not busy and (self.Choice == nil or self.ResolveId ~= "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Retry()
 		-- Retry an uncertain save with the same operation ID and the same chosen alternative.
-		if self.Busy or not self.PopupRoot.EnabledInHierarchy then return end
+		if self.Busy or (not self.PopupRoot.EnabledInHierarchy and not self.Dismissed) then return end
+		if self.OwnerContext == nil then return end
 		local bridge = self.OwnerContext.bridge
 		if bridge == nil then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.002")
@@ -146,10 +168,16 @@ script PromotionPersonalityUILogic extends Logic
 		-- Only the exact promotion claim initiated in this screen visit may open the popup.
 		if self.ClaimRequestId == "" or envelope.clientActionId ~= self.ClaimRequestId then return end
 		self.ClaimRequestId = ""
+		if self.Dismissed then
+			if envelope.ok ~= true and envelope.code ~= "SAVE_FAILED" then self:ResetSession() end
+			return
+		end
 		self.ResponseTimeout = 0
-		if envelope.ok ~= true or not self.OwnerRoot.EnabledInHierarchy
-			or _UIScreenStateLogic.CurrentScreen ~= "MANAGEMENT"
-			or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit() then self:ResetSession() return end
+		if envelope.ok ~= true then self:ResetSession(); return end
+		if not self.OwnerRoot.EnabledInHierarchy
+			or _UIScreenStateLogic.CurrentScreen ~= self.OwnerScreen
+			or (self.OwnerScreen ~= "MANAGEMENT" and self.OwnerScreen ~= "MEMBER_DETAIL")
+			or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit() then self:CloseWithPrevious(); return end
 		self.PopupRoot.Enable = true
 		self.PreviousName.Text = ""
 		self.PreviousDetail.Text = ""
@@ -163,12 +191,18 @@ script PromotionPersonalityUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HandleMetaResult(string operation, table envelope)
 		-- Keep the popup on failed or unrelated results; close only for our saved operation.
-		if not self.PopupRoot.EnabledInHierarchy then return end
+		if not self.PopupRoot.EnabledInHierarchy and not self.Dismissed then return end
 		if operation ~= "Snapshot" and operation ~= "Personality" then return end
 		if operation == "Snapshot" and (self.Choice ~= nil or self.ResolveId ~= "") then return end
 		if operation == "Personality" and self.ResolveId == "" then return end
 		if envelope.ok ~= true then
+			-- A rejected promotion can leave no candidate; do not lock future claims behind that close.
+			if self.Dismissed and operation == "Personality" and envelope.code == "PERSONALITY_CHOICE_NOT_FOUND" then
+				self:ResetSession()
+				return
+			end
 			self:SetBusy(false)
+			if self.Dismissed then self.ResponseTimeout = 2; return end
 			self.StatusText.Text = _CharacterDetailUILogic:CodeMessage(envelope.code or "")
 			return
 		end
@@ -184,8 +218,9 @@ script PromotionPersonalityUILogic extends Logic
 			if choice == nil or choice.state ~= "RESOLVED" or choice.operationId ~= self.ResolveId then return end
 			log("DE-UI PROMOTION_PERSONALITY_SAVED character=" .. self.CharacterId .. " applied=" .. tostring(choice.appliedCandidate))
 			local refresh = self.OwnerContext.refresh
+			local wasDismissed = self.Dismissed
 			self:ResetSession()
-			refresh()
+			if not wasDismissed then refresh() end
 			return
 		end
 		if choice == nil or choice.state ~= "PENDING" then
@@ -198,16 +233,25 @@ script PromotionPersonalityUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Bound a missing network response without polling storage or silently choosing an option.
-		if self.CharacterId ~= "" and (not self.OwnerRoot.EnabledInHierarchy
+		-- Retry a dismissed KEEP with its original ID; login recovery covers complete client termination.
+		if self.Dismissed then
+			if self.ResponseTimeout > 0 then self.ResponseTimeout -= delta end
+			if self.ResponseTimeout <= 0 and self.ResolveId ~= "" and self.DismissRetries < 3 then
+				self.DismissRetries += 1
+				self.Busy = false
+				self:Retry()
+			end
+			return
+		end
+		if self.CharacterId ~= "" and (not self.OwnerRoot.EnabledInHierarchy or _UIScreenStateLogic.CurrentScreen ~= self.OwnerScreen
 			or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit()) then
-			self:ResetSession()
+			self:CloseWithPrevious()
 			return
 		end
 		if self.ResponseTimeout <= 0 then return end
 		self.ResponseTimeout -= delta
 		if self.ResponseTimeout > 0 then return end
-		if self.ClaimRequestId ~= "" then self:ResetSession() return end
+		if self.ClaimRequestId ~= "" then self:CloseWithPrevious(); return end
 		self:SetBusy(false)
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_retry")
 	end
@@ -224,7 +268,9 @@ script PromotionPersonalityUILogic extends Logic
 			return
 		end
 		if event.Topic == "SCREEN_STATE" and event.Action == "CHANGED" then
-			if _UIScreenStateLogic.CurrentScreen ~= "MANAGEMENT" then self:ResetSession() end
+			if self.CharacterId ~= "" and _UIScreenStateLogic.CurrentScreen ~= self.OwnerScreen then
+				self:CloseWithPrevious()
+			end
 			return
 		end
 		if event.Topic == "REQUEST_RESULT" and event.Action == "ClaimLifecycleJob" then

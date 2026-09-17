@@ -227,7 +227,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 			if not replayArchive.ok then log_warning("DE-MANUAL REPLAY_ARCHIVE_SKIPPED run="
 				.. tostring(data.run.runId) .. " code=" .. tostring(replayArchive.code)
 				.. " bytes=" .. tostring(replayArchive.byteCount or 0)) end
-			local settlement = _SettlementLogic:ResumeAll(data.run, {
+				if data.run.manual ~= nil and data.run.manual.carriedItemRuleVersion == "manual-carried-items-v1"
+					and data.run.manual.carriedRewardsMaterializedVersion ~= 1 then
+					local carriedRecovery = _ManualProgressionCargoSupportLogic:EnsureCarriedRewardsCurrent(data.run.manual)
+					if not carriedRecovery.ok then
+						_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+						return runState:Failure(carriedRecovery.code, data.version)
+					end
+				end
+				local settlement = _SettlementLogic:ResumeAll(data.run, {
 				resources = resources,
 				inventory = inventory,
 				characters = characters,
@@ -322,11 +330,14 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if (job.dispatchStorageKey or "") ~= "" then
 			frozenSnapshot = _AutoSnapshotRetentionLogic:LoadArchive(owner, job.dispatchStorageKey)
 		end
-		if frozenSnapshot == nil then
-			self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
-			return { ok = false, result = { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_MISSING", mutated = false, job = job } }
-		end
-		local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
+			if frozenSnapshot == nil then
+				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+				return { ok = false, result = { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_MISSING", mutated = false, job = job } }
+			end
+			-- Carried-drop rolls and final settlement use the same persisted job identity. This also
+			-- upgrades legacy dispatch archives that predate a serialized runId without rewriting them.
+			frozenSnapshot.runId = job.jobId
+			local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
 		local simulation = nil
 		if job.liveAuto == true then
 			local loaded = _LiveAutoExplorationApplicationLogic:LoadSession(owner, job)
@@ -336,6 +347,12 @@ script ExplorationSettlementApplicationLogic extends Logic
 				return { ok = false, result = { ok = false, code = "AUTO_NOT_FINISHED", mutated = false, job = job } }
 			end
 			local session = loaded.value
+			-- Older finished jobs may reach ClaimAuto without first reopening their live bag.
+			local carried = _LiveAutoExplorationApplicationLogic:MaterializeDeferredCargo(session, job)
+			if not carried.ok then
+				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+				return { ok = false, result = { ok = false, code = carried.code, mutated = false, job = job } }
+			end
 			simulation = _AutoExplorationSimulationLogic:BuildFrozenSimulationResult(session.run, session.summary, job.directive, session.normalized)
 		else
 			simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,

@@ -59,6 +59,17 @@ script GameRequestBridgeFeatureLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestClaimObjectiveChoice(GameRequestBridgeComponent s, string objectiveId, string choiceId, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ objectiveId, choiceId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimObjectiveChoice", function()
+			_GameRequestBridgeObjectiveLogic:ClaimObjectiveChoice(s, callerUserId, objectiveId, choiceId, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestClaimAllObjectives(GameRequestBridgeComponent s, string kind, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end

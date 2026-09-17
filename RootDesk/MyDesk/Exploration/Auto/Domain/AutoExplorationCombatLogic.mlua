@@ -72,6 +72,10 @@ script AutoExplorationCombatLogic extends Logic
 		-- Keeps player staggered defeat policy separate from NPC and boss terminal behavior.
 		if encounterKind == "BOSS" then return "BOSS_SESSION_WAITING" end
 		if battle.winner == "PARTY" then return "NONE" end
+		-- ResolveNodeBattle already commits symmetric NPC defeat. Do not overwrite its pushback
+		-- and recovered HP with an unconditional terminal rout when sharing this path with manual AI.
+		local prior = _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(run, monsterBattleKey)
+		if prior ~= nil then return prior.stopReason or "NONE" end
 		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			local defeatKind = (encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS") and encounterKind or "MONSTER"
 			local injuryCause = defeatKind == "MONSTER" and "MONSTER_DEFEAT" or (defeatKind .. "_FAILURE")
@@ -191,6 +195,12 @@ script AutoExplorationCombatLogic extends Logic
 			battle.winner == "PARTY")
 		if battleResolved == nil or battleResolved.ok ~= true then
 			return battleResolved ~= nil and battleResolved.code or "NODE_BATTLE_RESOLVE_FAILED"
+		end
+		if battle.winner == "PARTY" then
+			-- Every AI-controlled exploration uses the same carried-item bag. Materialize the authored
+			-- combat drops before presentation or any later rival encounter can inspect this party's cargo.
+			local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, party)
+			if not carried.ok then return "AUTO_CARGO_" .. carried.code .. "_FAILED" end
 		end
 		summary.combatCount += 1
 		if _AutoExplorationPartyIdentityLogic:ShouldCaptureAutoBattleReplay(run, party) then

@@ -226,7 +226,9 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 - `RequestGetObjectives(requestId)`: 일일 점수·구간 보상·업적의 서버 진행도를 조회한다. 조회 중 출석 처리의 저장 장애로 계정 준비 상태가 해제되면 목표 스냅샷을 생성하지 않고 `LOAD_NOT_READY`를 반환한다.
 - `RequestClaimObjective(objectiveId, clientActionId)`: 수령 가능한 개별 보상을 한 번 지급한다. 일일임무 자체의 점수 적립에는 수령 요청이 필요 없다.
+- `RequestClaimObjectiveChoice(objectiveId, choiceId, clientActionId)`: 선택형 업적 보상을 개별 수령한다. 현재 첫 정상 탈출 업적의 세 후보 중 하나를 임무 행에서 고른다. 서버는 후보 ID·아이템·수량을 카탈로그로 검증하고 실제 지급과 업적·기존 수령 기록을 같은 UoW로 저장한다. 누락/허용되지 않은 선택은 `OBJECTIVE_CHOICE_REQUIRED`/`OBJECTIVE_CHOICE_INVALID`이며 클라이언트가 지급량을 정하지 않는다. 별도 첫 탈출 보상 팝업/RPC를 복구하지 않는다.
 - `RequestClaimAllObjectives(kind, clientActionId)`: 현재 탭의 수령 가능 항목을 검증하고 성공분을 한 번의 UoW로 저장한다. 개별 검증 실패는 부분 성공으로 반환하지만 최종 저장 실패는 전체 롤백·수령 0건이다.
+- 선택이 필요한 업적은 일괄 수령에서 건너뛰며, 자동으로 후보를 선택해 지급하지 않는다. 조회 DTO는 `rewardChoices`와 `selectedChoiceId`를 제공한다.
 - `RequestGetExpeditionProfile(requestId)` / `RequestSetExpeditionProfile(...)`: 계정 이름·마크 조회와 변경이다.
 - `RequestAcknowledgeExpeditionLevel(level, clientActionId)`: 서버가 이미 부여한 레벨의 안내 확인만 저장한다. XP·레벨·에너지를 추가 지급하지 않는다.
 

@@ -187,9 +187,10 @@ UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤
 
 ### 서버 요청과 경제 보안 경계
 
-- 공개 Server RPC는 등록된 GameRequestBridge Logic에서만 노출합니다. 대원 대화 RPC 제거 후 123개이며 실제 선언과 RequestRateLimitData 집합을 대조합니다. 진입 즉시 엔진 senderUserId와 실제 Player Entity/부착 Bridge 및 입력을 검증하고 계정별 FIFO(대기 최대 16개)를 거칩니다. 준비된 계정의 실행은 `RunAccountOperation`을 통과하며 월정액·출석 타이머와 유료 구매 콜백도 이 계정 경계를 공유합니다. 외부 저장 대기와 롤백까지 점유하고 자동 저장은 점유 중 실행하지 않습니다. 로그인 훅은 RequestReady를 열기 전 bootstrap 구간에서 수행합니다.
+- 공개 Server RPC는 등록된 GameRequestBridge Logic에서만 노출하며 실제 선언과 RequestRateLimitData 집합을 대조합니다. 선택형 업적의 `RequestClaimObjectiveChoice`도 같은 등록·소유권·요청 수명 규칙을 따릅니다. 진입 즉시 엔진 senderUserId와 실제 Player Entity/부착 Bridge 및 입력을 검증하고 계정별 FIFO(대기 최대 16개)를 거칩니다. 준비된 계정의 실행은 `RunAccountOperation`을 통과하며 월정액·출석 타이머와 유료 구매 콜백도 이 계정 경계를 공유합니다. 외부 저장 대기와 롤백까지 점유하고 자동 저장은 점유 중 실행하지 않습니다. 로그인 훅은 RequestReady를 열기 전 bootstrap 구간에서 수행합니다.
 - RequestRateLimitData의 functionName/logicName이 실제 선언의 단일 매핑입니다. bootstrap은 Room당 한 번 native 총량·함수별 제한을 등록하고 SecurityReady를 엽니다. 서버 로컬 token bucket도 같은 정책을 적용합니다. 데이터가 필요한 외부 요청은 LoadComplete·LoadSucceeded·RequestReady가 모두 참이어야 하며, Closing 상태에서는 새 계정 작업을 받지 않습니다.
 - `GameRequestBridgeSupportLogic:RunRequest`는 대기열에서 꺼낸 Bridge의 소유권·유효성을 확인한 뒤 요청 ID를 초기화합니다. 저장 대기 중 로그아웃으로 Bridge가 제거되면 종료 후 해당 핸들에 다시 접근하지 않고 계정 대기열을 정리합니다. 업무 예외의 저장 차단 정책과 살아 있는 요청의 FIFO 순서는 유지합니다.
+- `PlayerSaveCoordinatorComponent.RunAccountOperation`·`RunSerializedSave`의 예외 로그는 오류 코드·내부 작업 reason·오류 값의 타입만 남긴다. 계정/요청 데이터가 포함될 수 있는 예외 원문을 출력하거나 오류 객체의 `__tostring`을 실행하지 않는다. 예외 뒤 저장 차단·실패 반환·점유 해제는 그대로 유지한다.
 - 문자열 한 개 16 KiB, 요청 값 합산 예산 32 KiB, 노드 512개, 테이블 깊이 8을 입력 경계로 둡니다. 정수·유한수·dense array 검증은 용도별 서버 정책과 함께 적용하며, JSON 문자열은 파싱 전 길이·중첩을 제한합니다.
 - 시장의 미해결 입찰 및 전역 ACK 전 로컬 기록, 환불 영수증은 일반 최근 이력 정리에서 제외합니다. 공개 DTO는 내부 financialOps/bidOperations 및 소유자 식별자를 포함하지 않아야 합니다.
 - 운영자 권한은 stale 저장 캐시를 거절합니다. 결제는 영구 영수증을 먼저 대조하며 판매 종료 CHARGE 상품의 정의를 별도 보존해 이미 성립한 구매를 이행합니다. 신규 판매 노출과 구매 이행 여부는 별도 카탈로그 인덱스가 소유합니다.
@@ -399,6 +400,10 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 7. Projector가 Client에 필요한 필드만 DTO로 만듭니다.
 
 직접 `SaveAllAndWait`, `SaveDirtyAndWait`, `MarkDomainDirty`를 호출해 UoW를 우회하지 않습니다. 단일 aggregate 변경도 동일한 경계를 쓰면 이후 도메인이 추가되어도 호출부를 다시 설계할 필요가 없습니다.
+
+재화 작업의 `ok=true`는 새 차감과 이미 처리된 요청을 모두 포함합니다. `SpendWalletOnce`의 `mutated=false`를 받은 이름·외형 변경은 해당 변경을 재적용하거나 그 변경을 위한 commit을 호출하지 않습니다. `characterMeta.appliedOps`에는 무료 성격 선택도 들어가 지갑 이력보다 먼저 정리될 수 있으므로, 남아 있는 지갑 영수증도 도메인 재적용을 막는 근거입니다. 새 변경은 기존 `Characters` + `Resources` UoW로 함께 저장하며 영수증 보관 한도나 저장 스키마는 바꾸지 않습니다. 응답 스냅샷의 기존 정규화·별도 정산 갱신은 이 no-op 보장과 구분합니다.
+
+승급 성격은 `기존 유지`/`새 성격 적용` 선택 또는 팝업 종료의 `기존 유지`로 종결합니다. 화면이 먼저 숨겨져도 `PromotionPersonalityUILogic`은 같은 선택 요청 ID로 결과를 확인하며, 늦은 응답으로 다른 화면을 다시 열지 않습니다. 완전한 클라이언트 종료는 닫기 RPC를 보장할 수 없으므로 `AccountMigrationLogic.CloseUnresolvedPromotionChoices`가 다음 로그인에서 미결정 후보만 이전 성격으로 종결하고 기존 bootstrap 원자 저장에 참여합니다. 명시적 선택 완료본은 변경하지 않습니다. 이 복구를 일반 스냅샷 정규화나 코스메틱 저장에 넣지 않습니다. 외형 변경은 기존 성격 태그와 승급 선택 상태를 그대로 보존합니다.
 
 GlobalDataStorage가 섞이면 로컬 UoW만으로 원자성이 생기지 않습니다. 이 경우 operation ID와 상태 전이를 저장하고, reserve → external CAS → local commit → ack 순서 또는 명시적 보상 작업을 구현합니다.
 
@@ -756,9 +761,10 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 - 13개 저장 Component는 `RestorePayload`·`ReplaceData`·`CreateWorkingCopy`를 제공한다. `GetData()`는 공유 읽기 캐시를 반환하고, `CreateWorkingCopy()`는 저장 JSON에서 분리된 명령 사본을 만든다. 모든 호출자가 사본 경로로 전환된 것은 아니다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 UoW 시작 전 공유 캐시에 주기 초기화·milestone 계산을 적용하므로 거절 뒤 캐시와 `PayloadJson`이 다를 수 있다. 이 계산은 저장된 facts·진행 rows·core와 현재 주기로 재구성하며, 실제 수령 상태·보상은 UoW 안에서 `Store`와 Commit으로 확정한다. `RestorePayload`는 JSON이 이전과 같아도 `CachedJson`·`CachedData`를 모두 무효화한다. Hydrate의 migration과 실패 rollback은 서로 다른 경계다.
 - `PlayerGeneralMailComponent.NormalizeData`는 조회 캐시와 새 명령 사본에 같은 우편 호환 규칙을 적용한다. 배열 우편은 `mailId` 맵으로, 누락된 배송·수령 원장은 버전 맵으로, 구 MSW epoch 밀리초는 Unix 밀리초로 정규화한다. 조회·배송 한도·읽음·단일/일괄 수령이 같은 만료 기준과 우편 ID를 사용하며, 사본 생성은 저장 원문을 바꾸거나 읽기 캐시를 공유하지 않는다. 실패 rollback은 정규화 전 원문까지 그대로 복원한다.
-- `PersonalMailDeliveryLogic.Ingest`는 우편·배송 영수증의 로컬 저장 성공 후 전역 배송 큐를 ACK한다. `GeneralMailLogic.DeliverTemplate`는 기존 배송 영수증을 템플릿 조회·활성 검사보다 먼저 확인하므로, ACK 실패 뒤 템플릿이 비활성화·제거되거나 카탈로그 조회가 실패해도 이미 저장된 배송은 재생성 없이 ACK를 완료한다. 신규 배송은 기존 템플릿 검증·우편함 한도를 적용하고 `GENERAL_MAIL_ENABLED` 게이트는 모든 호출에 유지한다.
+- `PersonalMailDeliveryLogic.Ingest`는 우편·배송 영수증의 로컬 저장 성공 후 전역 배송 큐를 ACK한다. `GeneralMailLogic.DeliverTemplate`는 기존 배송 영수증을 템플릿 조회·활성 검사보다 먼저 확인하므로, ACK 실패 뒤 템플릿이 비활성화·제거되거나 카탈로그 조회가 실패해도 이미 저장된 배송은 재생성 없이 ACK를 완료한다. `Queue`는 새 개인 우편을 전역 큐에 기록하기 전에 현재 템플릿 존재 여부와 활성 상태를 확인한다. 이미 큐에 들어간 배송은 이후 템플릿이 비활성화되어도 ACK·재시도 계약을 위해 유지한다. 신규 배송은 기존 템플릿 검증·우편함 한도를 적용하고 `GENERAL_MAIL_ENABLED` 게이트는 모든 호출에 유지한다.
 - DBManager는 로드·검증·저장 순서를 조정한다. 최초 계정/확장 payload 생성은 `AccountInitializationLogic`, 구버전 변환은 `AccountMigrationLogic`, 로그인 fact·우편 후처리는 각 Application이 `AccountLoginHookRegistryLogic:RegisterOrdered()`로 등록한다. Registry는 필수 등록을 확인하고 priority·ID 순서로 실행한다. `RunLogin(owner, canContinue)`는 실행 시작 전과 각 훅 완료 뒤에 호출자가 전달한 계속 실행 조건을 확인하며, Registry가 저장 Component나 개별 Application을 직접 참조하지 않는다.
 - `GlobalMailCampaignLogic.DeliverActiveCampaigns`는 로그인 시 `LoadCampaignState`의 성공·최신 여부를 확인한 뒤 배송·철회를 반영한다. 조회 실패·잘못된 스키마·`stale` 대체값(빈 캐시 포함)은 `GLOBAL_MAIL` 훅 오류로 전달하여 `RequestReady`가 열리지 않게 한다. 실제 NotFound는 정상 빈 레지스트리이며, `GENERAL_MAIL_ENABLED`가 꺼져 있으면 기존처럼 훅을 건너뛴다. 전역 철회 후 온라인 계정 저장에 실패해도 다음 정상 조회에서 미수령 우편을 철회하고 dirty로 남긴다. 로그인 훅 자체가 즉시 영속 저장을 보장하지 않으며, 기수령 우편의 보상·기록은 유지한다.
+- `GlobalMailCampaignLogic.Register`는 기존 campaignId의 멱등 응답을 먼저 보존한 뒤, 새 캠페인의 템플릿이 현재 활성인지 확인하고 CAS한다. 비활성 템플릿의 신규 등록은 저장하지 않으며 64개 레지스트리 한도를 소모하지 않는다. `ReconcileCampaigns`는 호출별 철회 mailId 인덱스를 한 번 만들고 우편을 한 번 순회하므로 철회 판정은 우편 수 M·캠페인 수 C에 대해 O(M+C)다. 기존 배송 순서, `mail.mailId` 기준의 레거시 맵 호환, 이미 수령·철회된 우편과 다른 개인 우편의 상태는 유지한다. 영수증/이력 삭제 정책은 변경하지 않는다.
 - 통합 창고의 장비/창고 GridView DTO·가시 셀·선택 표시·이벤트 연결·예약 모션은 `ExpeditionMaintenanceGridPresenterLogic`이 소유한다. 화면 전체를 전달하지 않고 DTO·template Entity·선택 콜백을 전달한다. 탭과 대원 선택 상태 변경은 화면 소유자에 남는다.
 - `EngravingInheritanceLogic`은 분리된 Inventory 초안에서 원본 소모·대상 각인 교체를 검증하고 Resources 메소 차감과 함께 UoW로 저장한다. `InheritEngraving`은 기존 화면 요청 세션을 사용한다. `StarterPackageLogic`은 신뢰된 WorldShop 영수증 경로에서 Resources 결정과 PlayerCore의 영구 `starterPackage` 권한을 원자 저장한다. 무기 수령은 별도 `ClaimStarterWeapon` 요청에서 Inventory와 PlayerCore 수령 플래그를 원자 저장한다.
 - 마법각인은 방문마다 `UIScreenRequestSessionLogic`으로 요청 수명을 만들고 operation과 actionId가 모두 일치하는 응답 한 번만 소비한다. 12초 무응답이면 변경 요청을 재전송하지 않고 조회 복구 상태로 전환한다. 정상 `GetEngravingData` 스냅샷을 적용한 뒤에만 변경 입력을 다시 허용한다. 화면 이탈 시 세션·그리드 콜백·동적 버튼·하위 팝업을 정리한다. 이미 서버에 전송된 명령 취소를 의미하지 않는다.
@@ -904,6 +910,10 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 2026-09-11 검토: 발자국 회전은 네이티브 `UIRotation` 계약에 맞춰 `Vector3(0, 0, angle)`로 적용한다. 일지 갱신이 지연 스크롤 적용 전에 연속 도착하면 대기 중인 목표 위치를 이어받아 최신 기록 추적과 과거 기록 열람 위치를 보존한다. 보상 표시 이름이 빈 문자열이면 `templateId`를 표시한다. 탐험일지의 세 클래스는 역할 레지스트리에 등록하며, `ExplorationJournalFixtureLogic.Run`은 시작 시 자동 실행하지 않고 명시적 `RunDomainFixtures`에서만 집계한다. `tools/msw/tests/exploration/exploration_journal_regression.py`와 충성도 회귀 검사는 공용 `run_architecture_review.cjs`에 포함한다. 호스트의 Lua 실행·네이티브 테스트 더블 검증은 Maker 빌드·실제 Play 검증과 구분한다.
 
 ### 발자국의 과거 체력·부상 정보
+
+2026-09-17 통과·제거·묶음 표시 계약: `ManualExplorationPartyDomainLogic.AfterPartyRelocated`는 선택적 `recordTrace` 인수 없이 모든 실제 노드 변경에서 도착 흔적과 `ResolveDepartureTrace`를 처리합니다. 후퇴의 별도 중복 호출은 제거했습니다. `ReduceOwnTrace`는 현재 노드의 자기 흔적만 단축하고 `SyncTraceLifetime`으로 기존 관측·파생 라이벌 흔적 정보의 수명을 동기화합니다. `REMOVE_ALL_TRACES` 이벤트도 같은 동기화 경계를 거칩니다. `ExplorationJournalDomainLogic.ProjectFootprints`는 `BuildLiveTraceIndex`의 원본 존재·만료를 기준으로 필터링하며 과거 관측 내용은 유지합니다.
+
+노드 해석은 `RememberTrace`로 개별 발견을 저장한 뒤 변화가 있을 때만 `AppendTraceDiscovery`로 묶음 기록을 추가합니다. 클라이언트는 노드당 배지 하나·방향별 간선 띠 하나에 공개 관측들을 묶고, 툴팁과 `BuildJournalRows`에서 모든 설명을 펼칩니다. 길이가 긴 툴팁은 네이티브 높이 측정·마스크·스크롤을 사용하고 기록은 측정한 폭으로 가상화 행을 나눕니다. 빈 목록은 네이티브 `JSONEncode({})`를 호출하지 않지만 표식 해제는 수행합니다. 그래프의 공개 노드·간선 변경도 서명에 포함합니다. 관련 회귀는 기존 `tools/msw/tests/exploration/exploration_journal_regression.py` 안에서 실행하며 엔진 컴파일·실제 렌더링과 구분합니다.
 
 흔적 생성 시 `ExplorationJournalDomainLogic.CaptureCondition`이 `condition.health`(HEALTHY/WORN/EXHAUSTED/UNKNOWN)와 `condition.injuryEvidence`를 저장합니다. 기존 HP 집계의 대원별 HP 비율 평균으로 70% 초과/30% 초과/이하를 분류합니다. `DIRECTION_AGE_AND_INJURY`에서만 `knownFootprints`와 탐험 기록에 대략적인 과거 상태를 공개합니다. 전력·정확한 HP·대원 정보는 공개하지 않습니다. 부상 징후는 노드 표식의 `BloodDrop`과 툴팁에 표시하며 간선에는 표시하지 않습니다. 생성 당시 정보가 없는 기존 흔적은 상태 미상입니다. 문구는 `ui.manual.journal.health.*`와 `ui.manual.journal.injury`를 사용합니다.
 

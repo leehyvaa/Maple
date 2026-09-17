@@ -2,6 +2,14 @@
 
 현재 판정과 다음 행동은 [Control](Continuous_Review_Control.md)을 따른다. 이 파일은 누적 이력이므로 필요한 문제 ID의 절만 읽는다. 문서 위치·기록 기준은 [운영 문서 안내](README.md)에 있다.
 
+## GAMEPLAY-CONTRACT-UNIFICATION-20260917
+
+후속 사용자 명시 요구로 승급 popup 종료/강제종료의 이전 성격 확정, 첫 정상 탈출 보상의 임무 업적 이전, 코스메틱의 성격 불변, 수동·자동 공통 획득 가방·약탈을 구현했다. 기존 선택 보류·첫 탈출 삭제 여부의 미확정 판정은 대체됐으며 과거 검토 원문은 이력으로 보존한다.
+
+집중 회귀는 승급 popup 18, 로그인 복구 5, 캐릭터 메타/코스메틱 6, 성격 재시도 4, 첫 탈출 업적 9, 실제 가방 약탈 9, live 가방 10개가 통과했다. 전체 호스트 첫 실행 74/78의 네 실패는 구형 Run에 대한 새 화물 의존성 경계 두 곳과 부분 로딩 테스트 두 곳에서 발생했다. 구형 Run의 기존 처리와 actual 메서드 로딩을 보완한 뒤 단일 전체 재실행에서 **78/78 PASS, 실패 0, 종료 코드 0**을 확인했다. `host-final-2.log`, 실행 세션 `48911`, 완료 출력 `71c9dd`; [계약 통일 보고서](Reviews/2026-09-17/gameplay_contract_unification.md)에 확정했다. `git diff --check` 통과, HEAD와 빈 index 유지. 실제 Maker 전용 5개·운영 저장소·기기 강제종료는 별도 미검증이다.
+
+백업·실행 로그는 시스템 임시 `de-contract-unification-20260917-rlgj65b8`에 보존한다. 커밋·스테이징은 하지 않았고 별도 세션의 탐험 기록/배치 변경은 되돌리지 않았다.
+
 ## 초기 종결 요약 — 2026-09-13 (누적 이력)
 
 **`MAIL-CAMPAIGN-REVOKE-20260913`: 코드·로컬 검증 종결, 엔진 검증 대기. 전역 철회 후 계정 저장 실패·재접속 조회 장애를 거치면 철회 우편이 25 gold를 지급하는 반례를 재현했다. 최신 조회 실패를 필수 로그인 훅 실패로 전달하도록 최소 수정했다. 캠페인 11개 고유 사례·기존 로그인 11개 통과. 상세 전후 실행과 다음 행동은 아래 동명 절·Control을 따른다.**
@@ -1219,3 +1227,28 @@ Operations 상위 쓰기를 Contract·Control·Status 세 파일로 제한하는
 - 기존 tools/msw/fixtures/expedition_level_energy_checks.lua는Maker server_main용이고과거실행근거는찾지못했다. `05fde6`은그원문의27–41행만로컬Lua54에서재사용하여130→120→110→100/대기시누적없음/소비90부터새일정/직전90·정각91/장기100·시각0을확인했다. 전체fixture의레벨업·마이그레이션·환불검사를실행했다고확대하지않는다.
 - 같은실행의신규5경계 PASS: 시계역행시payload불변,부족량의빈일정은현재+1간격게시,105→95소비후직전95/정각96,진행중추가소비가다음시각을밀지않음,serialize/restore후같은소비ID재전송이차감/시각재설정/게시없음. 실제ResourceComponent/Support/cache를호출했으며JSON/카탈로그전달·시계입력은포트다. 앞선83d493은CSV열명을value로쓴준비오류로사례실행전중단,제품결함아니다. 신규script/test파일생성없음.
 - `595f6e` 관련7SHA, fixture `fb27f752d9333bf62259090f9e5f4508be0e62e80e7cdcf6735e4b43f3a91b15`; 기존persistence_architecture의시각정리/version검사·취소/환불종결은반복하지않았다. **REJECTED / 기존시계1시퀀스+신규5경계, 정체0**, 게임구현변경없음·문서영향없음. Maker refresh/build/play/logs·전체server_main/native저장/재접속/레벨업정산은미실행. 다음은같은일반상점ID의COSMETIC영구소유경계다.
+
+### GENERAL-SHOP-PURCHASE-RETRY-20260915 / COSMETIC — 영구 소유·저장 실패·영수증 정리 후 재구매 가설 기각 (2026-09-17 04:06 UTC)
+
+- 재개 `0ec5fd`에서 실제 root C:/DungeonExplorers, branch feature/ui4, HEAD df611da6660e0135847a915916de15da0ebb17e6, index 비어 있음과 지침12개 해시 동일을 확인했다. 시작은 12 tracked 변경+SourceAssets/UI_Redesign/이며 이전 Control의 feature/ui3/15항목과 구분한다. `1979b1`에서 기록3개를 포함한36파일의 해시를 시스템 임시 baseline.json에 저장했고 `217d8e`에서 모두 동일했다. 중간에 나타난 SourceAssets/UI_Redesign_v2/는 이 단위가 생성하지 않았으며 보존한다.
+- 현재 ShopProductData.csv:13의 CASH_WING_AURORA는 결정16·COSMETIC·WING_AURORA_ANGEL·수량/주문상한1이다. Catalog:221–224가 복수 외형 지급 정의를 거절한다. Domain:253–316 → ShopSupport:67–68/120–121은 보유권을 차감 전에 확인하고, 차감/소유권/구매 영수증은 같은 Resources 초안에 기록한다. Application:248–299의 UoW는 실제 변경 도메인만 저장한다. 소유 소비자는 CharacterMetaApplicationLogic:321–341/588–595에서 같은 convenience.cosmetics를 조회한다.
+- `b9b264` 로컬7사례 PASS: 정상, codec거절, 저장 전 오류/예외, 저장 반영 후 오류/예외, Resources ACK누락. 실제 Application·Resource Component·UoW·Coordinator를 기존 login fixture/harness에 연결했다. 실패 응답은 SAVE_FAILED·메모리 원본 복원, 불확실 저장은 요청 readiness 차단이었다. 저장본을 다시 주입한 뒤 재시도/동일ID/새ID를 확인하여 결정100→84와 소유권/영수증1개를 보존했고 중복·기보유 거절 시 추가 저장0회, Characters/Inventory 원본 불변을 확인했다.
+- `cb2e88` 별도 도메인5사례 PASS: 주문수량0/2, 잔액15, 보존된 action의 수량 변경, 최초 날개 구매 뒤 실제 혼돈 주문서 도메인 구매64건. 마지막 사례는 최초 영수증 소실을 먼저 확인하고 실제 Resource PrepareForPersistence·직렬화/복원을 거쳤다. 결정1000→856·주문서64·날개 소유권true를 유지하며 원래ID/새ID 모두 SHOP_ALREADY_OWNED·mutated=false·추가 차감 없음이었다. 이64건은 도메인 호출이며 저장 IO 65회를 실행했다는 뜻이 아니다.
+- Python3.13.14/Lua5.4. JSON·Entity·선택 CSV의 전달·codec 수집·화면 projection·native IO는 명시적 포트다. 불확실 저장의 반영 여부를 각각 주입한 결과이며 실제 서비스의 오류 반환 계약을 단정하지 않는다. 첫 실행은 AccountOperation으로 Application을 감쌌고 RPC는 실행하지 않았다. 두 번째는 도메인/정리 경계다. Maker refresh/build/play/logs·실제 저장/재접속·아바타 렌더링은 미실행이다. 검색 batch2개는 보안 상태 판정 실패로 차단됐으나 직접 읽기·단일 검색·실제 검증 명령은 성공했다.
+- `217d8e`에 소스/CSV/fixture19개의 SHA 목록과 집합 지문 6d93f654ab0879e3953d8eae925901f6ad27ba1e60c62dcc2bd3c041e74e8c4a, Lua 모듈 지문이 있다. 실행 입력/명령은 b9b264·cb2e88에서 확인한다. **REJECTED / 로컬12사례 범위, 정체0. 게임/회귀 파일 변경 없음·문서 영향 없음**: GDD부록12:557의 가격/영구권리와 DATA_EDIT_HERE:125의 권리형 정의가 현재 구현과 일치한다. 새 관련 변경·실제 반례·검증 결함에서만 재개한다. 다음은 HandleCustomizeParts의 토큰/외형 저장 경계이며 db138c에서 기존 응답 검토가 이 명령의 검증은 아님을 확인했다.
+
+### CHARACTER-META-WALLET-REPLAY-20260917 — 이름·외형 재적용 차단 및 호스트 검사 복구 (2026-09-17)
+
+- 기존 미등록 `character_meta_wallet_receipt_regression.py`를 수정 없이 실행해 Customize/Rename × 동일/변경 payload 네 재전송 반례를 재현했다. 무료 성격 선택도 메타 FIFO를 사용해 캐릭터 영수증이 지갑 영수증보다 먼저 사라질 수 있고, 기존 Application은 `SpendWalletOnce`의 `ok=true, mutated=false`를 새 변경으로 오해했다. `CharacterMetaApplicationLogic`의 두 변경 경로에 `spent.mutated == true` 조건만 추가하여 기존 영수증 재시도는 해당 변경/commit을 하지 않게 했다.
+- 변경 후 메타 회귀 4/4 메서드·24개 하위 사례 통과와 독립 읽기/재실행을 확인했다. 정상 비용 1회, 즉시 중복, 메타 이력 정리/재로드 후 동일·변경 입력, codec 거절, 저장 전후 오류·예외·ACK 누락, 실패 복원·재시도, 잘못된 입력·점유·잔액 부족을 포함한다. 저장·정규화·응답 projection 일부는 명시적 포트이며 실제 RPC/native 저장/재접속 검증은 아니다. 응답의 기존 별도 스냅샷 갱신을 무조건 무저장으로 주장하지 않는다.
+- 메타 회귀를 lifecycle/core와 README에 등록했다. 별도 기존 검사 보완은 타이밍/게임 구조의 실제 Logic preload 두 줄과 승급 가속의 호환용 하위 경계/현행 FEATURE_DISABLED 검사 분리다. 기존 행동 assertion은 보존하고 현재 비활성 Application의 무차감·무저장 검사를 추가했다. 세 파일 수정으로 네 영향 묶음이 승급 6/6·타이밍 10/10·투영 6/6·게임 구조 9/9, 합계31/31 통과했다. 투영 테스트 자체는 수정하지 않았다.
+- 전체 호스트 71개 파일 묶음을 실행한 결과 fixture 보완 전61/71 통과였다. 해당 네 파일 및 소비자의 전체 실행 종료 후 보완하고 네 파일을 다시 실행한 합산은65/71이다. 남은6은 loading_resolution/ui_architecture/ui_entry_loading/ui_request_ownership와 equipment_motion_hierarchy/architecture_contract이며 통과 판정을 완화하지 않았다. 두 번째 전체 실행이나 release gate 재실행으로 기록하지 않는다.
+- 시작 HEAD df611da6660e0135847a915916de15da0ebb17e6와 빈 index를 유지했다. 선행 전투·우편·저장 수정/회귀는 보존했고 이번 게임 수정은 CharacterMeta 한 파일이다. Guide·TDD·Audit 및 실행 목록을 현재 계약에 맞췄다. 시작 해시/전체 로그는 시스템 임시 `de-review-20260917-9g7q86_d`, 네 재실행 로그는 `de-worker2-regressions-20260917`에 있다. 별도 UI 시안의 외부 변경에는 손대지 않았다.
+- **DONE / 엔진 미검증·이번 요청 종료.** 객체 소유권·작업 사본·UoW 복원·원자 저장은 유지한다. 독립 시장 검토에서 정상 성공 로드의 도달성이 입증되지 않은 rollback 후보는 수정하지 않았다. 기존 보관/예약 정책 미결은 유지하며 추가 고가치 근거가 없어 클래스 분할·새 최적화·반복 탐색을 하지 않는다. Maker refresh/build/play·다중 서버·native 저장/RPC/실제 재접속과 UI 최적화·커밋·스테이징은 미실행이다.
+
+### HOST-REGRESSION-71-20260917 — 전체 71/71 최종 확인 (2026-09-17)
+
+- 사용자 요청에 따른 후속 보완으로 남은 로딩/UI 세션·이력 대역, 호스트 continue 변환, 역할 등록/생성기 및 창고 뷰포트 계약을 복구했다. 현재 상태 확인에서는 이 변경을 추가 수정하지 않고 `node tools/msw/tests/run_architecture_review.cjs`를 전량 실행했다. 세션91456 최종 출력3d3dfb는 **ok=true, suite=all, passed=71, total=71, exit_code=0**이다. 이전65/71 합산이나 작업자 개별 통과 보고를 새 전체 실행으로 대체하지 않았다.
+- 그룹별 결과: storage7/7, economy13/13, lifecycle17/17, league5/5, exploration15/15, ui7/7, tooling7/7. 기존 여섯 실패 모두 포함한다. 아키텍처 계약은572 scripts/13 payloadOwners/35 screens/70 supportContracts/failures=[]다. 테스트를 제외하거나 실행 목록을 줄이지 않았다. 오래된 배치/Cascade 기대값의 현행 계약 대조와 실제 창고 폭 보정은 감사 보고서 최종 절에 구분했다.
+- [최종 출력 선택 필드와 그룹 집계](ReviewEvidence/2026-09-17/host_71_verification_91456.json)에 실행 명령·세션/출력 식별자·종료값·Git 확인·제외 범위를 보존했다. 전체 원시 로그나 소스 해시 스냅샷은 아니며, 이 확인에서 별도 입력 지문을 새로 만들지 않았다. Git 확인626bd2에서 diffcheck0·빈index·feature/ui4·HEAD df611da6660e0135847a915916de15da0ebb17e6를 확인했다. 커밋/스테이징 없음.
+- **DONE / 호스트 회귀 전체 통과 / 엔진 미검증.** Maker 전용5개는 makerNotRun으로 별도 미실행이다. Maker 빌드·플레이·native 저장/RPC/실제 재접속·다중 서버·별도 release gate 통과와 프로젝트 전체 버그 부재를 주장하지 않는다. 이번 확인의 추가 파일 변경은 결과 요약과 현재 문서 기록뿐이다.

@@ -53,7 +53,7 @@ ui('LeagueEntryUI').patch('ScreenRoot/Window/HeaderText',{pos:[228,-46]});
 ui('ExpeditionDispatchUI').patch('ScreenRoot/Window/Title',{pos:[228,-42]});
 ui('PartyStatusHudUI').patch('ScreenRoot/PlayerPartyRoot',{pos:[24,-24]});
 main('FacilityManagementUI','LIFECYCLE|SCOUT','L');
-for(const [n,s] of [['AutoExplorationUI','AUTO_EXPLORATION'],['CharacterDetailUI','CHARACTER_META'],['ExpeditionProfileUI','EXPEDITION_PROFILE'],['SkillChoiceUI','SKILL_CHOICE|FIRST_ESCAPE_REWARD|RETIREMENT']]) main(n,s,'M');
+for(const [n,s] of [['AutoExplorationUI','AUTO_EXPLORATION'],['CharacterDetailUI','CHARACTER_META'],['ExpeditionProfileUI','EXPEDITION_PROFILE'],['SkillChoiceUI','SKILL_CHOICE|RETIREMENT']]) main(n,s,'M');
 main('MagicEngravingUI','MAGIC_ENGRAVING','M','ScreenRoot/Window','CloseButton','ScreenRoot/Dimmer');
 for(const [n,s] of [['CombatReportUI','COMBAT_REPORT'],['LiveOpsEventBoardUI','LIVEOPS'],['MailboxUI','MAILBOX'],['OperationsAdminUI','OPERATIONS_ADMIN'],['OperatorCommandConsoleUI','OPERATOR_COMMAND'],['QuestAchievementUI','OBJECTIVES'],['RuleCodexUI','RULE_CODEX']]) main(n,s,'M','ScreenRoot/SafeArea/Window');
 main('HeadquartersUI','SETTINGS','M','SettingsRoot/Window/Content','BackButton','SettingsRoot/Dim');

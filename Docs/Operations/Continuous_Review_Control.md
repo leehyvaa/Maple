@@ -1,18 +1,38 @@
 # 연속 검토 제어 기록
 
-갱신: 2026-09-15 KST. 사용자의 연속 검토 재개 지시를 수행 중이며 Contract를 보존한다.
+갱신: 2026-09-17 KST. 후속 사용자 명시 요구에 따라 승급·첫 탈출 업적·코스메틱·탐험 가방 계약을 통일했다. 아래 과거 검토의 선택 보류/기능 폐지 판단을 현행 계약으로 사용하지 않는다.
 
 ## 현재 작업
 
-- 현재 ID `ENERGY-RECHARGE-CLOCK-20260915`: **기각·종결 / 기존fixture시계1시퀀스+신규5경계 / 엔진미검증**. 자연회복100·6분/1·소비10·초과에너지보존·100미만소비시계재개가현재기획과일치한다. 자동장비예약문제는Status의정책보류유지.
-- branch `feature/ui3`, HEAD `586f9cafd76a47c711dec1e42595803102bd21b6`, index 비어 있음. 이번 재개 시작 변경15개(13tracked+2untracked)를 인수했다. 이전 세션 시작0개와 구분한다. `/dungeonexplorers` = `C:\DungeonExplorers` 확인.
-- 최신 새 근거 2026-09-15 15:49 UTC / `595f6e`: 관련7SHA. `05fde6` 기존fixture27–41 원문시계검증+신규역행/일정0/105→95/소비시계유지/중복요청5 PASS. 독립bf72c2/9dd078에서현재계약·fixture실행근거부재확인. 이전취소/환불단위재실행없음.
-- 누적 최소수정: 목표 조회 readiness6행·로그인 Append전 Drain6행·현재주 연맹전 receipt pin6행·기부 차감 전 shared 지문 가드14행. 이번 재개는 게임 코드·회귀·기획 변경 없이 검증/종결 기록만 보완했다.
-- 미커밋15파일: 이전12개에 EndgameApplicationSupportLogic·GDD부록11·economy/alliance_donation_regression.py가 추가된 상태로 시작. 기부 문서/시험 등록도 이미 반영됨. 시작 변경·Contract·나머지 소스 보존, 상태 기록 외 신규 파일 없음.
-- 검증: 기존Maker용fixture의27–41행만Lua54에서실행하고실제Resource Component/Support/cache의추가5경계확인. JSON/카탈로그전달·시계입력대역이며Maker server_main·전체fixture·native저장/재접속/레벨업정산실행은아니다. 중간83d493은CSV열명준비오류로사례실행전중단,제품실패아님.
-- 변경 기준: ResourceComponent `c75ce4372ee151baf01283d6e139e066066c7b3b45c2879899d406d44f170308`, Support `90f22128a485bad757be8b53f73c6c6dea4014a10e76ed1afc52efbaf0e40e64`; 595f6e의7SHA·독립bf72c2/9dd078·공통저장/fixture d6b470. 게임/시험파일 수정 없음.
-- 다음 행동 하나: `GENERAL-SHOP-PURCHASE-RETRY-20260915 / COSMETIC`에서 활성오로라날개의영구소유 저장과영수증정리후재구매거절이차감을막는지확인한다. 595f6e 검색의cosmetic은기존byte압력fixture뿐이며소유구매검증아님. 완료기준은실제카탈로그/소유소비자·최소실패/재전송검증. 혼돈22·정원11·영수증수명정책은반복하지않는다.
-- 하위 에이전트 `/root/donation_guard_check`: 같은1명. 현재energy규칙/문서·기존fixture범위 독립읽기bf72c2/9dd078완료. 메시지→Status저장, 파일변경·시험 없음·남은행동없음. 정체0.
+- 현재 ID `GAMEPLAY-CONTRACT-UNIFICATION-20260917`: **DONE / 전체 호스트 78/78 / 엔진 미검증**. [구현·검증 보고서](Reviews/2026-09-17/gameplay_contract_unification.md).
+- 사용자 확정: 승급 직후 이전/후보 선택, 닫기·ESC·이탈·선택 전 강제종료는 이전 성격 유지로 종결. 첫 정상 탈출은 별도 팝업이 아닌 임무 업적의 3종 중 1종 선택 보상. 외형은 성격과 독립인 코스메틱. 수동·자동·수동 AI 라이벌은 실제 획득 가방과 같은 약탈·정산 도메인을 사용한다.
+- 기존 미수령/기수령 첫 탈출 권리와 저장 실패 재시도를 보존했다. 강제종료의 미결정 후보는 로그인 bootstrap 원자 저장에서 종결하며 이미 저장된 명시적 선택은 유지한다. 약탈 손실 증거는 있으나 drop 영수증이 없는 구 저장의 재생성 모호성은 원본 보존·명시 오류로 처리하며 추측해 재지급하지 않는다.
+- 시작 HEAD `df611da6660e0135847a915916de15da0ebb17e6`, branch `feature/ui4`; 백업 `de-contract-unification-20260917-rlgj65b8`. 커밋·스테이징·reset·clean·stash 없음. 별도 세션의 journal·UI 변경은 보존하며 이번 구현으로 집계하지 않는다.
+- 등록된 호스트 78개를 수정 후 단일 전체 실행으로 다시 검사한 결과 **78/78 PASS, 실패 0, 종료 코드 0**이다. 로그 `host-final-2.log`, 실행 세션 `48911`, 완료 출력 `71c9dd`. Maker 전용 5개는 미실행이다. 첫 전체 실행 74/78 뒤 구형 Run 호환 경계와 테스트의 누락된 실제 메서드 로딩을 보완했으며 기존 동작 assertion 완화·검사 제외는 하지 않았다. `git diff --check` 통과, HEAD·빈 index 유지.
+- 현재 요청의 구현·기획 정합화·호스트 검증을 종료한다. 관련 새 실패나 사용자 요구 없이 반복 수정하지 않는다. 실제 기기·Maker·운영 저장소 검증 및 불완전한 구 약탈 기록의 자료 기반 복구는 이번 호스트 통과로 대체하지 않는다.
+
+## 직전 호스트 검증 (이력)
+
+- 현재 ID `HOST-REGRESSION-71-20260917`: **DONE / 전체 호스트 71/71 / 엔진 미검증**. 앞선 `CHARACTER-META-WALLET-REPLAY-20260917`의 이름·외형 재적용 수정도 완료·보존 상태다.
+- 새 게임 수정은 `CharacterMetaApplicationLogic`의 두 경로에서 `SpendWalletOnce`의 새 차감(`mutated=true`)에만 변경·commit을 허용하는 조건이다. 기존 원자 저장·비용·이력 상한·공개 표면·스키마를 유지한다. 기존 미등록 메타 회귀 파일은 수정 없이 lifecycle/core 실행 목록에 등록했다.
+- 메타 회귀는 변경 전 네 재전송 하위 사례 실패, 변경 후 4/4 메서드(24개 하위 사례) 통과와 독립 검토를 확인했다. 기존 비-UI 검사 세 파일은 누락 의존성과 호환/비활성 Application 경계를 보완했고, 영향받는 네 묶음은 31/31 메서드 통과다. 폐지 기능 복구·행동 assertion 완화는 없다.
+- 이전 65/71 이후 남은 UI 네 묶음·구조 두 묶음을 보완했다. mLua continue 하네스, 누락된 UI 대역과 현재 이력 복원, 역할 등록·script 생성기, 창고 폭/현행 배치 계약을 수정했다. 현재 확인에서 전체 실행기를 한 번 재실행한 결과 **71/71, 실패 0, 종료 코드 0**이다. 개별 재실행 합산이 아니다. 상세는 [감사 보고서](../Architecture_Audit_Report.md)의 최종 확인 절을 따른다.
+- 최종 실행 세션 `91456`, 출력 `3d3dfb`; [선택 출력·그룹 집계·범위 요약](ReviewEvidence/2026-09-17/host_71_verification_91456.json). 이번 상태 확인은 추가 게임/테스트 수정 없이 전량 실행과 기록 갱신만 했다. Maker 전용 5개는 별도 미실행이며 release gate 통과로 확대하지 않는다.
+- 시작 HEAD `df611da6660e0135847a915916de15da0ebb17e6`, branch `feature/ui4`, index 비어 있음. 이전 전투·우편·저장 수정과 관련 회귀는 보존했다. 시작 파일 해시 및 전체 로그는 시스템 임시 `de-review-20260917-9g7q86_d`, 네 재실행 로그는 `de-worker2-regressions-20260917`에 있다. 별도 UI 시안 폴더의 외부 변경은 이번 수정/삭제/복구 대상이 아니다.
+- 일반 우편 보관·자동 장비 예약 정책 보류와 전체 구조 결합의 한계는 유지한다. 정상 도달성이 입증되지 않은 시장 rollback 후보와 수치만 줄이는 분할·미세 최적화는 변경하지 않았다. Maker/native 저장·실제 재접속·다중 서버는 실행하지 않았으며, 커밋·스테이징·UI 최적화도 하지 않았다.
+- 다음 자동 행동은 없다. 이번 요청은 현재 근거와 변경으로 종료하며, 새 관련 반례·검증 근거가 생길 때만 해당 경계를 재개한다.
+
+## 직전 작업 (이력 — 아래 다음 행동은 당시 기록)
+
+- 현재 ID `GENERAL-SHOP-PURCHASE-RETRY-20260915 / COSMETIC`: **기각·종결 / 로컬12사례 / 엔진 미검증**. 활성 오로라 날개는 영수증 정리 뒤에도 영구 소유권으로 재차감을 막는다. 에너지 종결·일반 상점 영수증 수명 및 자동 장비 예약의 정책 보류는 유지한다.
+- branch `feature/ui4`, HEAD `df611da6660e0135847a915916de15da0ebb17e6`, index 비어 있음. 이번 시작은 13항목(12 tracked 변경+untracked `SourceAssets/UI_Redesign/`)이며 이전 Control의 15항목과 구분한다. `/dungeonexplorers` = `C:\DungeonExplorers` 확인.
+- 최신 새 근거 2026-09-17 04:06 UTC / `217d8e`: 시작36파일 해시 동일·관련19파일 SHA 확인. `b9b264` 저장/재시도7사례, `cb2e88` 도메인5사례 PASS. 후속 구매64건으로 최초 영수증이 실제 정리된 뒤 직렬화/복원해도 old/new action 모두 SHOP_ALREADY_OWNED다.
+- 이번 단위의 게임 코드·회귀·기획 수정은 없다. 이전 최소수정의 완료 근거는 Status에 보존하며 이번 단위의 변경으로 재계산하지 않는다. 수정할 결함이 없어 Control·Status만 갱신한다.
+- 시작 변경 해시는 시스템 임시 폴더 `C:\Users\k05n1\AppData\Local\Temp\de-cosmetic-review-adtqyu4s\baseline.json`에 있다. 검토 중 `SourceAssets/UI_Redesign_v2/`가 추가로 나타났으나 이 단위가 생성한 파일이 아니며 그대로 보존한다. Contract 및 기존 변경에 손대지 않는다.
+- 검증 범위: 실제 Application/Resources/UoW/Coordinator의 정상·codec거절·저장 전후 오류/예외·ACK누락7사례; 별도 도메인 주문0/2·잔액부족·보존ID수량변경·64건 후 정리/복원5사례. JSON·Entity·카탈로그 전달·codec·projection·native IO는 포트다. RPC·Maker·실제 저장/재접속·아바타 렌더링은 실행하지 않았다.
+- 변경 기준: `217d8e`의 관련19파일 집합 SHA `6d93f654ab0879e3953d8eae925901f6ad27ba1e60c62dcc2bd3c041e74e8c4a`; ShopSupport `6d5f60d59fc4889f4be11977fb728aaa22f9fdd24991efe4a7764c05e5c88e08`, Coordinator `e99521b6b3363702356c4354cb9c28520e6888ddddf0f0dfc0a7582ddf48fd78`. 입력/실행문은 두 실행 기록, Python3.13.14·Lua5.4 및 모듈 SHA는 217d8e다.
+- 다음 행동 하나: `CharacterMetaApplicationLogic:HandleCustomizeParts`(560–625)의 외형 변경권 1개 소비와 Characters/Resources 저장을 따라가 실패·재시도 시 토큰/외형/영수증이 함께 보존되는지 확인한다. 완료 기준은 현재 호출자·선택 검증·실패 복원 근거 확보다. `db138c`의 기존 메타 응답 검토는 성격 선택이며 이 명령 검증이 아니다. UI 최적화는 제외한다.
+- 이번 단위는 하위 에이전트를 사용하지 않았다. 이전 `/root/donation_guard_check`의 완료 산출물은 Status의 기부/에너지 항목이며 남은 행동 없음이라는 이전 기록을 보존한다. 현재 실행 상태를 새로 확인한 것으로 주장하지 않는다. 정체0.
 - `UNSTAGED-REVIEW-20260915` 감사 종결과 이전 완료 항목을 보존한다. 근거는 Status 및 기존 [감사 보고서](Reviews/2026-09-15/Unstaged_Change_Review_20260915.md). 새 반례 없이 재실행하지 않는다.
 
 ## 이전 완료 항목
@@ -91,7 +111,7 @@
 - 다른 항목의 이력은 [연속 검토 상태](Continuous_Review_Status.md)에서 필요 부분만 확인한다. 이전 루프의 전체 미완료 목록을 이 파일에서 새로 확정하지 않는다.
 ## 지침 로드 기록
 
-최초 원문 로드 2026-09-13 T37/10942b. 2026-09-15 13:33 UTC 재개에서 아래 Foundation·scripting·verify·datastorage·Any 11개 SHA-256 동일 확인(00351c). Foundation은 사용자 재개 예외로 복원, AGENTS·scripting·verify·datastorage·Any 원문 확인. Entity.GetComponent·GlobalDataStorage.UpdateAndWait·UserDataStorage.TransactSetAndWait의 .d.mlua와 API p708/공식가이드 p692·p1073 관련 원문 확인. 새 API/타입 변경 없음. 다음 재개도 해시와 실제 도메인으로 필요한 원문만 읽는다.
+최초 원문 로드 2026-09-13 T37/10942b. 2026-09-17 재개에서 아래 12개 SHA-256 동일 확인(0ec5fd). Foundation은 사용자 재개 예외로 복원하고 AGENTS·scripting·verify·datastorage·Any·packages 원문을 확인했다. 이번 정확한 저장 API 근거는 Environment/NativeScripts/Misc/UserDataStorage.d.mlua:100–103이다. 과거 CAS/가이드 조회는 이전 단위의 이력이며 이번 런타임 실행 증거가 아니다. 새 API/타입 변경 없음. 다음 재개도 해시와 실제 도메인으로 필요한 원문만 읽는다.
 
 | 경로 | SHA-256 |
 |---|---|
@@ -108,5 +128,5 @@
 | `Docs/Operations/Any_Parameter_Migration.md` | `e5ba4dbd2c0dc40acca9b434c265fb25c242a10b4a6d87d94803ad8b108d98fe` |
 | `.agents/skills/msw-packages/SKILL.md` | `0eec1cb46e35de485693f7d2b3bd2ad0c0c9e3a99aec05c99c06ab682ce46809` |
 
-핵심 제약: UI 최적화·기획/밸런스 변경 제외. commit/amend/push/staging/branch 전환/reset/clean 금지. 시작 변경과 타 세션 작업 보존. Archive/.ai-bridge·지침·스킬·자동화 설정은 수정하지 않는다. 구조 파일은 builder 사용, Environment/.d.mlua·codeblock·directory·common 엔진 메타데이터 보호. any 작업은 지정 규정 선행. CoreVersion 26.7.0.0 확인. 이번 대상은 저장/시간 논리이며 맵·엔티티 배치·UI 구조 작업은 없다.
+핵심 제약: UI 최적화·기획/밸런스 변경 제외. commit/amend/push/staging/branch 전환/reset/clean 금지. 시작 변경과 타 세션 작업 보존. Archive/.ai-bridge·지침·스킬·자동화 설정은 수정하지 않는다. 구조 파일은 builder 사용, Environment/.d.mlua·codeblock·directory·common 엔진 메타데이터 보호. any 작업은 지정 규정 선행. 이번 대상은 상점 소유권/저장 논리이며 맵·엔티티 배치·UI 구조 작업은 없다.
 이전 웹 루프의 예외·검증 이력: 로컬 스킬은 Core read로 읽음. Maker 연결 요청·대체 proxy/wrapper/HTTP 탐색 금지였으며 당시 Maker 및 실제 서비스·재접속은 미실행이었다. 과거 호스트 검토 기록에는 제공된 Maker MCP 4그룹 확인이 있으나 이번 웹 단위의 실행 결과가 아니다. 실제 서비스 장애·재접속은 여전히 미검증이다. 패키지 카탈로그는 확인했으나 기존 구현의 결함 수정이므로 신규 패키지 도입 없음.

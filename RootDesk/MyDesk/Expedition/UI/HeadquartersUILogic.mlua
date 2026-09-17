@@ -182,8 +182,6 @@ script HeadquartersUILogic extends Logic
 
 	property string CurrentState = "CLOSED"
 
-	property string FirstEscapePromptedOfferId = ""
-
 	property table LanguageOptionIds = nil
 
 	property boolean IsRefreshingSettingsControls = false
@@ -255,10 +253,6 @@ script HeadquartersUILogic extends Logic
 			self.History = {}
 			local bridge = self:GetBridge()
 			if bridge ~= nil then
-				local convenienceId = "home-cosmetic-get-" .. _UtilLogic:NewGuid()
-				self._T.hqReadIds.GetConvenience = convenienceId
-				self._T.hqReadScreens.GetConvenience = "HOME"
-				_GameRequestBridgeSeasonLogic:RequestGetConvenience(bridge, convenienceId)
 				local featureId = "features:" .. _UtilLogic:NewGuid()
 				self._T.hqReadIds.GetPriority2Features = featureId
 				self._T.hqReadScreens.GetPriority2Features = ""
@@ -670,19 +664,6 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean HandleHeadquartersConvenienceResult(table result)
-		local reward = result.convenience ~= nil and result.convenience.firstEscapeReward or nil
-		if reward ~= nil and reward.offerId ~= nil and reward.offerId ~= ""
-			and reward.offerId ~= self.FirstEscapePromptedOfferId then
-			self.FirstEscapePromptedOfferId = reward.offerId
-			self.ScreenRoot.Enable = false
-			_UIScreenStateLogic:Navigate("OPEN_FIRST_ESCAPE_REWARD", _HttpService:JSONEncode(reward))
-			return true
-		end
-		return false
-	end
-
-	@ExecSpace("ClientOnly")
 	method void HandleHeadquartersAllianceResult(string operation, table result)
 		if result ~= nil and result.ok == false and result.code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then
 			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.119"), "OWNER_CANNOT_LEAVE_MULTI_MEMBER")
@@ -809,7 +790,6 @@ script HeadquartersUILogic extends Logic
 			and operation ~= "AllianceIdentity"
 			and operation ~= "DonateAlliance" and operation ~= "RegisterSeason" and operation ~= "GetSeason"
 			and operation ~= "JoinChampionsQueue" and operation ~= "SubmitChampionsRound"
-			and operation ~= "GetConvenience"
 			and operation ~= "GetLeague" and operation ~= "RechargeLeagueTicket"
 			and operation ~= "GetResourceHud" and operation ~= "Load" and operation ~= "GetPriority2Features" then
 			return
@@ -819,7 +799,7 @@ script HeadquartersUILogic extends Logic
 			-- maintenance/formation/manual cached loads have their own screens and must not repaint HOME.
 			local requestId = tostring(envelope.clientActionId or "")
 			if string.sub(requestId, 1, 5) ~= "load-" then return end
-		elseif operation == "GetConvenience" or operation == "GetRunHistory"
+		elseif operation == "GetRunHistory"
 				or operation == "GetSeason" or operation == "GetResourceHud"
 				or operation == "GetPriority2Features" or operation == "GetLeague" then
 			local readIds = self._T.hqReadIds or {}
@@ -866,11 +846,7 @@ script HeadquartersUILogic extends Logic
 			_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility(self)
 			return
 		end
-		if operation == "GetConvenience" then
-			if self:HandleHeadquartersConvenienceResult(result) then
-				return
-			end
-		elseif operation == "GetRunHistory" then
+		if operation == "GetRunHistory" then
 			_RunHistoryPresenterLogic:SetEntries(result.runHistory or {})
 			self:RenderHistory()
 		elseif operation == "CreateAlliance"

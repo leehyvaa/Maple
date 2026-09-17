@@ -415,10 +415,11 @@ script DungeonEventLogic extends Logic
 				party.eliteNodeRevealed = true
 			end
 		elseif op == "REMOVE_ALL_TRACES" then
-			for _, traces in pairs(run.traces or {}) do
+			for nodeId, traces in pairs(run.traces or {}) do
 				if type(traces) == "table" then
 					for index = #traces, 1, -1 do
 						if traces[index].partyId == party.partyId then
+							_ExplorationJournalDomainLogic:SyncTraceLifetime(run, traces[index], nodeId, run.turn or 0)
 							table.remove(traces, index)
 						end
 					end

@@ -369,6 +369,8 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 
 `ObjectiveProgressLogic.ApplyCycleReset`은 각 도메인의 `cycleReset.DAY/WEEK`를 따로 비교하여 지난 주기의 행과 marker만 갱신한다. 일반 dirty 저장은 키별 부분 성공을 허용하므로 두 도메인의 marker가 다를 수 있다. 다른 도메인의 오래된 marker 때문에 현재 주기의 진행·`CLAIMED`를 지우거나 최신 marker를 과거로 돌리지 않는다.
 
+**선택형 업적과 첫 정상 탈출(2026-09-17)**: `ObjectiveDefinitionData`의 선택 열은 `eligibilityKey`와 `rewardChoicesJson`이다. 첫 정상 탈출 자격은 공통 정산에서 `Resources.objectiveEligibility.FIRST_NORMAL_ESCAPE=true`로 저장하며, `ACH_FIRST_NORMAL_ESCAPE`는 이를 같은 계정의 일회성 업적으로 투영한다. 기존 `pendingRewards.firstNormalEscape=PENDING`은 미수령 자격으로, `rewardClaims.FIRST_NORMAL_ESCAPE=true`는 기수령 증거로 인정한다. 수령 시 Inventory의 선택 스킬석, AchievementProgress의 CLAIMED/selectedChoiceId, Resources의 자격 제거·기존 수령 flag/선택 ID를 하나의 UoW로 저장한다. 새로운 영구 저장 key는 만들지 않는다.
+
 
 ### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)
 
@@ -394,6 +396,8 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 ### 수동 탐험 기록과 발자국 관측
 
 플레이어 party의 `explorationJournal`은 `sequence / nodeId / turn / kind / details` 행을 시간순 보존하며 `journalSequence`가 증가합니다. `details.rows`는 실제 자원·아이템·식량의 부호 있는 증감입니다. `knownFootprints`는 상대/발견 노드/생성 턴/이동 구간으로 구분한 서버 전용 관측 사전입니다. 클라이언트에는 상대 식별자 없이 `noticeId / nodeId / tier / freshness`와 허용 등급의 `age / fromNodeId / toNodeId`만 투영합니다. 기존 저장본의 누락 필드는 빈 목록으로 취급하며, 고정 압축 별칭 순서는 변경하지 않습니다. 활동 기록은 ActiveRun 저장 성공과 함께 확정되고 실패한 명령은 기록하지 않습니다.
+
+복수 흔적 발견은 한 노드 해석당 기록 하나의 `details.traces`에 공개 정보의 스냅샷을 저장합니다. 단일 흔적과 기존 기록은 평평한 `details` 형태를 유지합니다. `footprintSequence`는 묶음 기록의 `journalSequence`와 독립적으로 `noticeId`를 발급하며, 기존 저장본에서는 현재 `journalSequence` 이상에서 시작하고 등급 상승 시 기존 ID를 유지합니다. 관측 사전의 합성 키 형식은 변경하지 않습니다. 표식의 존재·수명은 원본 `run.traces`와 합성 키로 대조하므로 예전 저장본의 만료 복사값이 낡았어도 삭제된 흔적을 재표시하지 않습니다. 관측 당시 체력·부상 및 기록은 재계산하지 않습니다. `rivalIntelByPartyId[*].trace.sourceTraceKey`와 `lastTraceIntel.sourceTraceKey`는 수명 동기화를 위한 서버 전용 참조이며 클라이언트에 보내지 않습니다. 선택적 `multipleParties` 불리언만 발견된 유효 흔적들이 여러 탐험대에서 왔는지 전달하고 탐험대 식별자·대원·정확한 전력은 추가 공개하지 않습니다.
 
 ### 발자국의 과거 체력·부상 정보
 

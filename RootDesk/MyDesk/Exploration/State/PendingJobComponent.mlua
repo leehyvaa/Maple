@@ -483,7 +483,8 @@ script PendingJobComponent extends Component
 		if job.jobId ~= jobId then
 			return { ok = false, code = "AUTO_JOB_CHANGED", mutated = false, job = job }
 		end
-		if job.state ~= "SETTLEMENT" then
+		-- Legacy blocked settlements must remain available for RefreshAutoExploration to repair.
+		if job.state ~= "SETTLEMENT" or job.result == nil or job.result.status ~= "COMPLETE" then
 			return { ok = false, code = "AUTO_JOB_NOT_SETTLED", mutated = false, job = job }
 		end
 		data.jobs[key] = nil

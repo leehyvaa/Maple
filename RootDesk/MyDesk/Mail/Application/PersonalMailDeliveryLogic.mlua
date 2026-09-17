@@ -55,11 +55,13 @@ script PersonalMailDeliveryLogic extends Logic
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if not _MailCatalogLogic:EnsureLoaded() or userId == "" or deliveryId == ""
 			or _MailCatalogLogic.MailTemplates[templateId] == nil then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
+		local template = _MailCatalogLogic.MailTemplates[templateId]
 		for attempt = 1, 3 do
 			local state = self:LoadState(userId)
 			if not state.ok then return state end
 			if state.data.receipts[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED" } end
 			for _, delivery in ipairs(state.data.deliveries) do if delivery.deliveryId == deliveryId then return { ok = true, code = "ALREADY_QUEUED" } end end
+			if not template.enabled then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
 			if #state.data.deliveries >= self.MaxDeliveriesPerRecipient then return { ok = false, code = "PERSONAL_MAIL_QUEUE_FULL" } end
 			table.insert(state.data.deliveries, { deliveryId = deliveryId, templateId = templateId, deliverAtUtcMs = math.max(0, deliverAtUtcMs) })
 			state.data.revision += 1

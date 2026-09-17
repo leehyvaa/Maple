@@ -142,7 +142,7 @@ script RewardSummaryUILogic extends Logic
 			local prefix = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") or ""
 			return prefix ~= "" and (prefix .. " - " .. tostring(row.displayName or "")) or tostring(row.displayName or row.templateId or "")
 		end
-		if row.kind == "GATHERING_MATERIAL" then
+		if row.kind == "GATHERING_MATERIAL" or row.kind == "MATERIAL" or row.kind == "CONSUMABLE" then
 			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 			local name = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") or ""
 			return name ~= "" and name or tostring(row.displayName or row.templateId or "")
@@ -168,7 +168,8 @@ script RewardSummaryUILogic extends Logic
 		elseif data.kind == "EQUIPMENT" then
 			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(data.templateId or "")
 			ruid = visual ~= nil and (visual.iconImageRuid or "") or ""
-		elseif data.kind == "SKILL_STONE" or data.kind == "GATHERING_MATERIAL" then
+		elseif data.kind == "SKILL_STONE" or data.kind == "GATHERING_MATERIAL"
+			or data.kind == "MATERIAL" or data.kind == "CONSUMABLE" then
 			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 			ruid = catalog ~= nil and _GrowthItemCatalogLogic:ItemIconRuid(catalog, data.templateId or "") or ""
 		else

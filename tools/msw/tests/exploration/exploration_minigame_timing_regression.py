@@ -59,6 +59,7 @@ class MiniGameTimingRegression(unittest.TestCase):
         ''')
         self.h.load_class("ManualExplorationMiniGameMotionLogic", {"ScoreNeedle"})
         self.h.load_class("ManualExplorationMiniGameTimingLogic")
+        self.h.load_class("MiniGameTestUILogic", {"Complete"})
 
     def test_lock_wrap_and_target_boundaries(self):
         self.lua.execute('''

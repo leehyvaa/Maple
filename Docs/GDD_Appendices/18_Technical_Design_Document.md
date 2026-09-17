@@ -651,6 +651,10 @@ login/query/claim
 
 CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 복사한다.
 
+승급 완료는 기존 `personalityTag`를 바꾸지 않고 이전/후보 태그를 비교하는 `pendingPersonalityChoice`를 생성한다. 승급 직후 popup에서 새 후보 적용을 저장한 경우에만 태그를 바꾼다. 닫기·ESC·화면 이탈은 이전 성격 유지로 종결하며, 미결정 상태의 강제종료는 다음 로그인 `AccountMigrationLogic.CloseUnresolvedPromotionChoices`에서 `RESOLVED`/`appliedCandidate=false`로 종결하고 기존 bootstrap write batch에 포함한다. 이미 `RESOLVED`인 명시적 선택은 보존한다. 일반 스냅샷·코스메틱 저장 경로에서는 이 종결 처리를 실행하지 않는다.
+
+이름·외형 변경은 변경권 1개 차감과 `Characters` 변경을 같은 UoW로 저장한다. 캐릭터 메타 처리 이력이 먼저 정리됐더라도 `rename:<operationId>` 또는 `appearance:<operationId>` 지갑 영수증이 남아 있으면 재전송은 재차감뿐 아니라 이름·외형 재적용과 해당 변경을 위한 commit도 하지 않는다. Application은 `SpendWalletOnce`의 `ok`와 `mutated`를 구분하며 새 차감(`mutated=true`)에만 변경을 적용한다. 정상적인 새 요청 비용, 실패 시 두 aggregate 복원, 기존 이력 보관 한도와 응답 스냅샷의 별도 갱신 경계는 유지한다.
+
 ### 11.3 인벤토리·장비
 
 - 장비 슬롯 3개
@@ -947,8 +951,8 @@ headless 실행 순서(`HeadlessCombatLogic:RunBattleTickLoop`):
 
 1. `AdvanceTick`: 상태 틱 → 보호막 만료 → 예약 투사체 착탄.
 2. `EvaluateWinner`: 사망 반영 후 생존 팀 판정.
-3. 행동 시점이면 안정된 유닛 순서로 `StepUnits`, 이후 `MarkDeaths`.
-4. `FindNextRelevantBattleTick`으로 다음 필요한 틱에 진행. 상한 도달 시 `TIMEOUT_WINNER` 적용 후 END cue와 결과 조립.
+3. 행동 시점이면 안정된 유닛 순서로 `StepUnits`, 이후 `EvaluateWinner`가 사망을 반영하고 같은 틱의 승패를 판정한다. 한 팀이 전멸하면 그 틱에서 종료하며 이후 예약 효과를 실행하지 않는다. 양 팀 전멸 시 기존 MONSTER 우선 판정은 유지한다.
+4. 양 팀이 생존한 경우에만 `FindNextRelevantBattleTick`으로 다음 필요한 틱에 진행. 상한 도달 시 `TIMEOUT_WINNER` 적용 후 END cue와 결과 조립.
 
 시간 단위는 고정 50ms지만 비어 있는 틱을 전부 순회하지 않는다. 모든 유닛의 효과를 모아 동시 적용하는 별도 intent 큐는 현재 실행 순서가 아니다. 보드·행동·MP의 상세 경계는 [부록 17](17_Runtime_Implementation_Contract.md)을 따른다.
 
@@ -961,7 +965,7 @@ ANY_NON_DEAD → STUNNED → IDLE/허용 복귀
 ANY → DEAD
 ~~~
 
-DEAD는 terminal이다. 유닛별로 기절 → 진행 중 선딜 → 회복 → 쿨다운 → 이동 상태 → 새 행동 결정을 처리한다. 회복·쿨다운 중에도 조건부 이동이 가능하며, 새 행동 결정의 MP 시험 발동은 일반 공격·스킬 선택보다 먼저 검사한다. 예약 효과의 생존·사거리 검사는 실제 effect 경로를 따르며, 효과 전체를 death resolution 직전까지 모아 동시 적용한다고 가정하지 않는다.
+DEAD는 terminal이다. `StepUnits`는 유닛별 행동 직전에 `alive`와 `hp > 0`을 함께 확인하므로, 같은 틱의 앞선 공격으로 HP가 0이 된 유닛은 사망 플래그 갱신 전이라도 예약 행동을 실행하지 않는다. 유닛별로 기절 → 진행 중 선딜 → 회복 → 쿨다운 → 이동 상태 → 새 행동 결정을 처리한다. 회복·쿨다운 중에도 조건부 이동이 가능하며, 새 행동 결정의 MP 고유 스킬 발동은 일반 공격·스킬 선택보다 먼저 검사한다. 예약 효과의 생존·사거리 검사는 실제 effect 경로를 따르며, 효과 전체를 death resolution 직전까지 모아 동시 적용한다고 가정하지 않는다.
 
 ### 14.5 target selection
 
@@ -979,7 +983,7 @@ DEAD는 terminal이다. 유닛별로 기절 → 진행 중 선딜 → 회복 →
 
 ### 14.7 skill/effect
 
-현재 효과는 `CombatEffectData`와 카탈로그가 검증한 effect table을 `HeadlessCombatEffectLogic`의 명시적 kind 분기로 처리한다. 일반 피해·회복·보호막·상태·도발·투사체와 반복/분기 효과의 실제 허용 종류는 코드·카탈로그가 정본이다. 성장용 `SkillData.kind`와 별도의 `EffectIntent` 동시 적용 큐가 있다고 가정하지 않는다. 배치 전투에서 위치 변경·넉백 효과는 비활성이고, MP 시험 스킬은 이 피해 효과 경로를 아직 호출하지 않는다.
+현재 효과는 `CombatEffectData`와 카탈로그가 검증한 effect table을 `HeadlessCombatEffectLogic`의 명시적 kind 분기로 처리한다. 일반 피해·회복·보호막·상태·도발·투사체와 반복/분기 효과의 실제 허용 종류는 코드·카탈로그가 정본이다. 성장용 `SkillData.kind`와 별도의 `EffectIntent` 동시 적용 큐가 있다고 가정하지 않는다. 배치 전투에서 위치 변경·넉백 효과는 비활성이다. MP 고유 스킬의 피해는 `PlacementCombatManaLogic:ExecuteDamage`가 같은 `HeadlessCombatEffectLogic:ApplyEffect` 경로를 호출해 계산한다. 자기 버프·약화·패시브는 `PlacementCombatManaLogic`의 해당 처리 경로를 따른다.
 
 ### 14.8 피해 수식
 
@@ -1023,7 +1027,7 @@ parent nil은 금지한다. VFX는 ClientOnly, 판정은 ServerOnly다.
 
 ### 14.11 최초 Auto Battler 참고 분석 (2026-08-31 이력)
 
-다음은 전투 교체 문서에 있던 외부 저장소 분석을 옮긴 기록이다. 외부 원본의 맵·BT·스킬·투사체 설명이며 현재 프로젝트의 구현 계약이 아니다. 현행 계약은 §14.1~14.10과 부록 17에서 확인하되 실제 코드와 다르면 코드를 우선한다. 특히 MP 시험 경로는 아래 스킬의 침묵·사거리 조건과 실제 피해 처리를 아직 구현하지 않았고, 원본 시너지·경제·전체 스킬을 모두 이식하지 않았다. 기존 출처를 보존한 것이며 이번 통합에서 외부 저장소나 라이선스를 새로 검증한 결과는 아니다.
+다음은 전투 교체 문서에 있던 외부 저장소 분석을 옮긴 기록이다. 외부 원본의 맵·BT·스킬·투사체 설명이며 현재 프로젝트의 구현 계약이 아니다. 현행 계약은 §14.1~14.10과 부록 17에서 확인하되 실제 코드와 다르면 코드를 우선한다. 현재 MP 고유 스킬 경로에는 `MANA_SEAL`·대상·사거리 사전 검사와 실제 피해 처리가 구현되어 있으나, 이를 아래 외부 스킬 시스템이나 원본 시너지·경제·전체 스킬의 완전한 이식으로 해석하지 않는다. 기존 출처를 보존한 것이며 이번 통합에서 외부 저장소나 라이선스를 새로 검증한 결과는 아니다.
 
 #### 14.11.1 전장
 
@@ -1317,7 +1321,7 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 - WorldConfig의 PlayerEntityAuthorityCheck, ServiceAuthorityCheck, RestrictedPlayerEntitySync를 모두 활성화했다. 공유 Maker를 조작하지 않은 독립 브랜치 변경이므로 실제 import·호환성 검증은 남아 있다.
 - 모든 Server RPC는 bridge 접근 전에 엔진 senderUserId와 실제 소유 Entity/부착 Component를 검증합니다. SecurityReady와 필요한 요청의 LoadComplete·LoadSucceeded·RequestReady를 함께 확인합니다. RPC 실행, 월정액·출석 타이머, 유료 구매 콜백은 준비된 계정의 RunAccountOperation 경계를 공유하며 외부 저장 대기·롤백까지 점유합니다. 로그인 훅은 RequestReady를 열기 전에 완료합니다.
 - client가 보낸 userId, damage, reward, price, elapsed time을 믿지 않는다.
-- Server RPC 선언과 RequestRateLimitData의 functionName/logicName 집합을 자동 대조합니다(대원 대화 RPC 제거 후 각각 123개). Room당 native 등록은 한 번 수행하며, 서버 로컬 token bucket도 같은 함수별 정책과 총량 정책(용량 80, 초당 40 충전)을 적용합니다. 신규·삭제 RPC는 실제 집합과 manifest를 함께 갱신합니다.
+- Server RPC 선언과 RequestRateLimitData의 functionName/logicName 집합을 자동 대조합니다. 선택형 업적 수령 `RequestClaimObjectiveChoice`도 이 집합에 포함됩니다. Room당 native 등록은 한 번 수행하며, 서버 로컬 token bucket도 같은 함수별 정책과 총량 정책(용량 80, 초당 40 충전)을 적용합니다. 신규·삭제 RPC는 실제 집합과 manifest를 함께 갱신합니다.
 - 입력 문자열 16 KiB/개, 합산 값 예산 32 KiB, 노드 512개, 테이블 깊이 8을 제한한다. JSON 파싱 전 길이·중첩을 확인하고 용도별 정수·유한수·dense array·ID 검증을 적용한다.
 - 계정별 RPC FIFO는 한 번에 하나만 실행하며 대기는 최대 16개다. 예외 발생 시 불확실한 메모리를 자동 저장하지 않도록 BlockUnsafeSaves를 적용한다. 이 경계가 플랫폼 결제 콜백이나 모든 백그라운드 작업을 대체하지는 않는다.
 - 운영자 권한 저장 조회는 stale 캐시를 거절한다.
@@ -1503,7 +1507,6 @@ stop
 | RequestClaimAutoExploration | 신규 live 작업은 종료·모든 전투 확인 후 확정 체크포인트를 정산. 기존 비-live 작업은 종전 계산·정산 경로 사용. 멱등 정산 후 같은 AUTO 모드의 리그 pendingMatch가 있으면 `SettleAutoMatch` 호출 |
 | RequestGetShop | 서버 상품 카탈로그와 공개 가능한 잔액·보유 편의권 반환 |
 | RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |
-| RequestClaimFirstEscapeReward | 계정당 1회 pending offer의 허용 스킬석 세 후보 중 하나를 원자 지급 |
 | RequestDismantleEquipment | 미장착·미잠금·비귀속 장비의 레벨별 서버 분해식 적용 |
 | RequestExchangeDimensionFragments | 서버가 파편 100개 차감·결정 1개 지급을 Resources UoW로 처리하고 operation ID로 중복 차단. Character bridge 소유권·rate 정책을 통과해야 실행하며 저장 실패 시 두 잔액·receipt를 함께 복구. 캐릭터 선택 불필요, 중복 요청은 현재 자원 버전 반환 |
 | RequestAcceleratePromotionJob | 폐지된 요청. FEATURE_DISABLED를 반환하며 재화를 소비하지 않음 |
@@ -2028,7 +2031,7 @@ SpawnByModelId parent는 nil이 아니다.
 | `CombatSpatialCatalogLogic` | 기존 스킬·투사체 호환 수치 검증/조회 |
 | `HeadlessCombatEngagementLogic` | 칸 거리 최근접 타겟·도발 락 해석 |
 | `CombatColliderLogic` | 공격자의 rangeCells 안 후보, 안정 정렬, `maxTargets`, 칸 착탄 |
-| `HeadlessCombatActionLogic` | 기절·선딜·회복·쿨다운·이동 처리 후 새 결정, MP 시험 발동 또는 일반 스킬/공격 |
+| `HeadlessCombatActionLogic` | `alive`와 `hp > 0`을 만족하는 유닛의 기절·선딜·회복·쿨다운·이동 처리 후 새 결정, MP 고유 스킬 발동 또는 일반 스킬/공격 |
 | `HeadlessCombatEffectLogic` | 피해, i-frame, 회복·상태·도발; 배치 전투의 위치 변경·넉백 비활성화 |
 | `MonsterNodeCombatFSMLogic` | 호환 facade. 로컬 판단 없이 cue 재생 경계만 유지 |
 

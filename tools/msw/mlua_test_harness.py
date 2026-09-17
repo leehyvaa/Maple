@@ -9,6 +9,70 @@ from pathlib import Path
 from lupa.lua54 import LuaRuntime, lua_type
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Ignore strings/comments when locating block keywords; a textual replacement can
+# otherwise turn an asset name or a comment into executable control flow.
+_LUA_WORDS = re.compile(
+    r'(?P<comment>--\[(?P<ceq>=*)\[.*?\](?P=ceq)\]|--[^\n]*)'
+    r'|(?P<string>\[(?P<seq>=*)\[.*?\](?P=seq)\]|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+    r'|(?P<word>[A-Za-z_]\w*)', re.S)
+
+
+def lower_continue(body: str) -> str:
+    """Lower for/while continue to Lua 5.4 without skipping authored statements.
+
+    An inner do block keeps the jump outside later locals' scopes and preserves
+    break/return. Repeat-until needs different local-variable semantics; refuse it
+    explicitly rather than silently emulating it incorrectly. This is not a full
+    mLua compiler.
+    """
+    if 'continue' not in body:
+        return body
+    words = [(m.group('word'), m.start(), m.end()) for m in _LUA_WORDS.finditer(body)
+             if m.group('word') is not None]
+    if not any(word == 'continue' for word, _, _ in words):
+        return body
+    prefix = '__mlua_continue_'
+    while prefix in body:
+        prefix += '_'
+    stack, edits = [], []
+    label_count = 0
+    for word, start, end in words:
+        if word in ('for', 'while', 'repeat', 'if', 'function'):
+            stack.append({'kind': word, 'body_start': None, 'label': None})
+        elif word == 'do':
+            if stack and stack[-1]['kind'] in ('for', 'while') and stack[-1]['body_start'] is None:
+                stack[-1]['body_start'] = end
+            else:
+                stack.append({'kind': 'do', 'label': None})
+        elif word in ('end', 'until'):
+            if not stack or (word == 'until') != (stack[-1]['kind'] == 'repeat'):
+                raise AssertionError('Unbalanced blocks while translating continue')
+            block = stack.pop()
+            if block['label'] is not None:
+                edits.append((block['body_start'], block['body_start'], '\n do\n'))
+                edits.append((start, start, '\n end\n ::' + block['label'] + '::\n'))
+        elif word == 'continue':
+            loop = None
+            for block in reversed(stack):
+                if block['kind'] == 'function':
+                    break  # A callback must never jump into its enclosing caller's loop.
+                if block['kind'] in ('for', 'while', 'repeat'):
+                    loop = block
+                    break
+            if loop is None or loop['kind'] == 'repeat' or loop['body_start'] is None:
+                raise AssertionError('Unsupported continue outside a for/while body')
+            if loop['label'] is None:
+                label_count += 1
+                loop['label'] = prefix + str(label_count)
+            edits.append((start, end, 'goto ' + loop['label']))
+    if stack:
+        raise AssertionError('Unbalanced blocks while translating continue')
+    for start, end, replacement in sorted(edits, reverse=True):
+        body = body[:start] + replacement + body[end:]
+    return body
+
+
 def create_harness():
     lua = LuaRuntime(unpack_returned_tuples=True, max_memory=128 * 1024 * 1024)
     classes = {}
@@ -40,8 +104,8 @@ def create_harness():
                     ending = ' end'
                 return lhs + ' = ' + lhs + ' ' + op + ' (' + expression.rstrip() + ')' + ending + (' --' + comment if sep else '')
             body = re.sub(r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*([^\n]+)', assignment, body)
-            assert not re.search(r'^\s*continue\b', body, re.M), 'Unsupported continue in ' + name + ':' + method
             try:
+                body = lower_continue(body)
                 obj[method] = lua.eval('function(self' + (', ' + ', '.join(names) if names else '') + ')\n' + body + '\nend')
             except Exception as exc:
                 raise AssertionError(name + ':' + method + ': ' + str(exc)) from exc

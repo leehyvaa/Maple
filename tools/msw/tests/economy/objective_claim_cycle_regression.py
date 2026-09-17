@@ -20,10 +20,11 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class("ObjectiveProgressLogic", {
             "CycleStartUtcMs", "ApplyCycleReset", "SeedLifetimeCounters", "IsCounterMilestone",
-            "RefreshMilestones", "IsAvailable", "EnsureConditionValues", "RefreshCompletion",
-            "BuildSnapshot", "Claim", "ApplyClaim", "ClaimAll"})
+            "RefreshMilestones", "ResolveEligibilityState", "RefreshEligibilityObjectives",
+            "IsAvailable", "EnsureConditionValues", "RefreshCompletion",
+            "BuildSnapshot", "Claim", "ClaimChoice", "ApplyClaim", "ApplyClaimWithChoice", "ClaimAll"})
         for name in ("ObjectiveCatalogLogic",
-                     "PlayerQuestProgressComponent", "PlayerAchievementProgressComponent",
+                     "PlayerQuestProgressComponent", "PlayerAchievementProgressComponent", "PlayerInventoryComponent",
                      "UtcSchedulePolicyLogic", "ResourceLedgerCatalogLogic",
                      "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic"):
             self.h.load_class(name)
@@ -44,25 +45,33 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
             "GetCell": lambda _, index, column: rows[index - 1].get(column, ""),
         })
         self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda _, name: dataset})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/SkillCatalogData.csv").open(
+                encoding="utf-8-sig", newline="") as source:
+            skill_ids = {row["skillId"]: True for row in csv.DictReader(source) if row["enabled"] == "true"}
+        self.lua.globals().skill_ids = self.lua.table_from(skill_ids)
         self.lua.execute('''
             _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
+            _SkillDefinitionCatalogLogic = { GetSkill = function(self, id)
+                return skill_ids[id] and {skillId = id} or nil
+            end }
             _PersistenceRuntimePolicyCatalogLogic.GetInteger = function() return 64 end
             _PersistenceDomainRegistryLogic.QuestProgressKey = "QuestProgress"
             _PersistenceDomainRegistryLogic.AchievementProgressKey = "AchievementProgress"
             assert(_ObjectiveCatalogLogic:EnsureLoaded(), _ObjectiveCatalogLogic.LastErrorCode)
             progress = _ObjectiveProgressLogic
             quests, achievements = _PlayerQuestProgressComponent, _PlayerAchievementProgressComponent
-            resources = _PlayerResourceComponent
+            resources, inventory = _PlayerResourceComponent, _PlayerInventoryComponent
             coordinator = { WriteInProgress = false, MarkDomainDirty = function() end }
             manager = { LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end }
             owner = { GetComponent = function(self, name)
                 if name == "script.PlayerQuestProgressComponent" then return quests end
                 if name == "script.PlayerAchievementProgressComponent" then return achievements end
                 if name == "script.PlayerResourceComponent" then return resources end
+                if name == "script.PlayerInventoryComponent" then return inventory end
                 if name == "script.PlayerDBManagerComponent" then return manager end
                 if name == "script.PlayerSaveCoordinatorComponent" then return coordinator end
             end }
-            quests.Entity, achievements.Entity, resources.Entity = owner, owner, owner
+            quests.Entity, achievements.Entity, resources.Entity, inventory.Entity = owner, owner, owner, owner
             function manager:SaveDomainsAtomicAndWait(keys, reason)
                 saveAttempts = saveAttempts + 1
                 if saveFails then return false end
@@ -99,6 +108,7 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
                     cycleReset = {schemaVersion = 1, DAY = day + offset - (achievementStale and 86400000 or 0),
                         WEEK = week + offset}, resetAtUtcMs = day + offset}))
                 resources:Hydrate('{"schemaVersion":1,"dataVersion":1,"gold":500,"appliedOps":{"schemaVersion":1}}')
+                inventory:Hydrate('{"schemaVersion":2,"dataVersion":1,"capacity":200,"items":{"schemaVersion":1},"equippedByCharacter":{"schemaVersion":1},"stackables":{"schemaVersion":1},"growthDataVersion":1,"appliedOps":{"schemaVersion":1},"lastActionId":""}')
                 saveAttempts, saveFails = 0, false
                 saved = {QuestProgress = quests.PayloadJson, AchievementProgress = achievements.PayloadJson,
                     Resources = resources.PayloadJson}

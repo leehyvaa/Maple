@@ -275,6 +275,8 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 일일임무는 kind=QUEST, cycle=DAY, parentObjectiveId=DAILY, activityPoints=10~20, rewardJson={}이다. 점수 보상은 factType=DAILY_POINTS, parentObjectiveId=DAILY_REWARDS, activityPoints=0이다. 업적은 kind=ACHIEVEMENT, cycle=NONE, activityPoints=0이다. 현재 투영은 단일 누적 조건을 사용하며 각 단계에 독립 ID를 둔다. 지원 누적은 LOGIN, DUNGEON_CLEAR, CHARACTER_RECRUIT, CHARACTER_RETIRE, CHARACTER_PROMOTE, EQUIPMENT_EQUIP이고 EXPEDITION_LEVEL은 현재 원정대 레벨이다.
 
 `ObjectiveProgressLogic.IsCounterMilestone`은 단일 `AT_LEAST`, 비반복, 빈 dimensionKey/dimensionValue, 정의와 조건의 factType 일치에 한해 전체 누적값으로 진행도를 재계산한다. 필터·고유값·반복 조건은 이벤트별 진행도를 보존하며 전체 횟수로 덮어쓰거나 전체 카운터의 초기값으로 사용하지 않는다. 필터 업적의 과거 이벤트를 소급 복원하는 기능은 아니다.
+
+선택형 업적은 `rewardChoicesJson`에 `[{"choiceId":"skill_guard","itemId":"skill_stone.skill_guard","amount":1}, ...]`처럼 서버 허용 후보를 작성한다. 이 경우 `rewardJson`은 빈 보상을 사용하고, 일반 일괄 수령이 후보를 임의 선택하지 않는다. `eligibilityKey`가 있으면 단순 누적 카운터 대신 서버가 저장한 자격을 사용한다. 첫 정상 탈출 행 `ACH_FIRST_NORMAL_ESCAPE`는 `eligibilityKey=FIRST_NORMAL_ESCAPE`, 세 후보 `skill_minor_heal`/`skill_guard`/`skill_precise_shot`를 사용한다. 정상 STANDARD 종료 상태(`FINISHED_PORT`, `FINISHED_CENTRAL_GATE`, `FINISHED_BOSS`)만 새 자격을 만들며, 연습·비상탈출·패배·포기는 제외한다. 과거 미수령 offer·기수령 flag는 같은 계정 1회 권리로 이어받으므로 ID를 변경하거나 중복 행을 만들지 않는다. 임무 창의 보상 버튼으로 후보를 순환하고 개별 수령하며 별도 첫 탈출 팝업을 만들지 않는다.
 기본 일일임무: 출석 1회 10점, 탐험 1/3/5/10회 각 20점, 장비 장착 1회 10점, 캐릭터 영입 1회 20점(총 120점; 최종 보상 요구 100점). 점수 보상은 40/60/80/100점에 골드 500/750/1000/1500. 초기화는 한국시간 매일 04:00(UTC 19:00)이다.
 
 ### 원정대 레벨업 에너지 (2026-09-10)
@@ -336,6 +338,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 공격력은 검의 `damageType=physical`이면 AD, 스태프의 `damageType=magic`이면 AP입니다. `attackIntervalSec`는 초 단위이고 `rangeBonusCells`는 육각 칸 수입니다. 선정은 원본 요구 Lv90 이하로 제한합니다. 장비 Lv·점수·이름·외형을 수정하면 `EquipmentData`, `EquipmentVisualData`, 로케일과 `master/equipment.json`도 일치시켜야 합니다. `weapon_launch_regression.cjs`로 풀·확률·수치·점수 동기화를 검증합니다.
 
 - 수동 탐험 하단 기록·발자국 툴팁 문구: `LocaleAdventureData.csv`의 `ui.manual.journal.*`. 실제 감각 판정은 기존 `ExplorationTraceTierData.csv`를 따르며, 현재 최근/오래됨 표현 경계는 `ExplorationJournalDomainLogic`의 2턴입니다.
+- 복수 흔적 안내는 `ui.manual.journal.trace.multiple_parties`와 `ui.manual.journal.trace.multiple_passages`로 구분합니다. 서버가 발견된 유효 흔적의 서로 다른 출처를 확인했을 때만 전자를 쓰며, 각 흔적의 기존 시기·방향·당시 상태 문구를 이어 표시합니다. 새 로케일 키는 `ContentLocaleKeys.csv`에도 등록합니다. 일반 `REMOVE_TRACE`는 현재 노드의 자기 흔적만 3턴 단축하고 별도 `REMOVE_ALL_TRACES` 이벤트와 구분합니다. 관측 표시의 존재·만료는 원본 흔적이 권위이며 역사적 체력·부상과 저장된 기록은 제거 때 재작성하지 않습니다.
 
 ### 발자국의 과거 체력·부상 정보
 

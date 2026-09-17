@@ -11,6 +11,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		session.jobId = job.jobId
 		session.run.runId = job.jobId
 		session.run.liveAuto = true
+		session.run.liveCarriedRewardsVersion = 1
+		session.run.carriedRewardsMaterializedVersion = 1
 		session.steps = 0
 		session.noProgressRepeat = 0
 		session.acknowledgedBattles = 0
@@ -134,6 +136,11 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		end
 		local step = _AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(run, session.summary, job.directive, job.dungeonId)
 		if not step.ok then return step end
+		if step.shouldContinue ~= true and run.carriedItemRuleVersion == "manual-carried-items-v1" then
+			-- Global clock/boss completion can stop the scheduler without returning an acting party.
+			local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, run.parties[run.playerPartyId])
+			if not carried.ok then return carried end
+		end
 		session.steps += 1
 		session.noProgressRepeat = (step.shouldContinue ~= true or step.progressChanged == true) and 0 or (session.noProgressRepeat or 0) + 1
 		if session.noProgressRepeat >= _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_NO_PROGRESS_REPEAT_LIMIT") then
@@ -170,6 +177,11 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		local loaded = self:LoadSession(owner, job)
 		if not loaded.ok then return _ManualExplorationApplicationLogic:Failure(loaded.code, "", job.version) end
 		local session = loaded.value
+		local versionBeforeRecovery = job.version
+		local recovered = self:RecoverDeferredCargo(owner, pending, data, job, session)
+		if not recovered.ok then return _ManualExplorationApplicationLogic:Failure(recovered.code, "", versionBeforeRecovery) end
+		-- A serialized cargo migration does not invalidate the command that owned its original version.
+		if recovered.mutated and expectedVersion == versionBeforeRecovery then expectedVersion = job.version end
 		local oldBattleReplayReference = session.battleReplayCheckpoint
 		if command == "AUTO_LOAD" or job.lastLiveAction == clientActionId then return self:Response(owner, job, session) end
 		if job.state == "SETTLEMENT" then return self:Response(owner, job, session) end
@@ -280,6 +292,12 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		active.version += 1
 		active.run = self:BuildRun(owner, job, session, active.version)
 		active.run.transferredFromAuto = true
+		-- Preserve observed loot; only older deferred checkpoints need the compatibility materializer.
+		local carried = self:MaterializeTakeoverProgression(active.run, job)
+		if not carried.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			return _ManualExplorationApplicationLogic:Failure(carried.code, "", job.version)
+		end
 		if leagueTakeover then
 			match.progressMode = "MANUAL"
 			active.run.startActionId = match.clientActionId .. "-run"
@@ -300,6 +318,80 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		pending._T.liveAutoSessions[job.jobId] = nil
 		log("DE-AUTO TAKEOVER_COMMITTED run=" .. job.jobId .. " version=" .. tostring(active.version))
 		return _ManualExplorationApplicationLogic:Result(runState:Success(active.run, active.version, true))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializeTakeoverProgression(table run, table job)
+		-- Closes the automatic phase's deferred progression cargo at the manual handoff boundary so a
+		-- takeover run settles the same items a manual run would have carried. Returns the first failing
+		-- materializer result unchanged so the caller can roll the takeover transaction back.
+		if _ManualProgressionCargoSupportLogic == nil or run == nil or run.manual == nil then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local manual = run.manual
+		if manual.liveCarriedRewardsVersion == 1 and manual.carriedRewardsMaterializedVersion == 1 then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local playerParty = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if playerParty == nil then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local combat = _ManualProgressionCargoSupportLogic:MaterializeCombatRewards(run, playerParty)
+		if not combat.ok then return combat end
+		local pending = _ManualProgressionCargoSupportLogic:MaterializePendingRewards(run, playerParty,
+			"auto-takeover:" .. tostring(run.runId or (job ~= nil and job.jobId or "")))
+		if not pending.ok then return pending end
+		local boss = _ManualProgressionCargoSupportLogic:MaterializeBossRewards(run)
+		if not boss.ok then return boss end
+		log("DE-AUTO TAKEOVER_PROGRESSION_MATERIALIZED run=" .. tostring(run.runId or "")
+			.. " combat=" .. tostring(combat.added or 0) .. " pending=" .. tostring(pending.added or 0)
+			.. " boss=" .. tostring(boss.added or 0))
+		return { ok = true, code = "OK",
+			added = (combat.added or 0) + (pending.added or 0) + (boss.added or 0) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateDeferredCargoPlunderHistory(table run)
+		-- Manual and automatic resume share the same no-regeneration validation.
+		return _ManualProgressionCargoSupportLogic:ValidateDeferredCargoPlunderHistory(run)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializeDeferredCargo(table session, table job)
+		-- Upgrades only unsettled live checkpoints; drop receipts preserve existing and transferred items.
+		local run = session.run
+		if (run.liveCarriedRewardsVersion == 1 and run.carriedRewardsMaterializedVersion == 1)
+			or run.carriedItemRuleVersion ~= "manual-carried-items-v1" then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		run.runId = job.jobId
+		local carried = _ManualProgressionCargoSupportLogic:EnsureCarriedRewardsCurrent(run)
+		if not carried.ok then return carried end
+		run.liveCarriedRewardsVersion = 1
+		return { ok = true, code = "OK", mutated = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RecoverDeferredCargo(Entity owner, PendingJobComponent pending, table data, table job, table session)
+		-- Persist catch-up before exposing the bag on AUTO_LOAD, including a paused replay or finished run.
+		if job.state == "SETTLEMENT" then return { ok = true, code = "OK", mutated = false } end
+		local recovered = self:MaterializeDeferredCargo(session, job)
+		if not recovered.ok or not recovered.mutated then return recovered end
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey } })
+		if not work.ok then return work end
+		local oldReference = job.liveCheckpoint
+		local saved = self:SaveSession(owner, session)
+		if not saved.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return saved end
+		job.liveCheckpoint = saved.reference
+		job.version += 1
+		data.dataVersion += 1
+		pending:ReplaceData(data)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "AUTO_CARGO_RECOVERY", forceSave = false })
+		if not committed.ok then return committed end
+		pending._T.liveAutoSessions[job.jobId] = { prefix = job.liveCheckpoint.prefix, value = _AsyncSnapshotLogic:CopyValue(session) }
+		if oldReference.prefix ~= job.liveCheckpoint.prefix then _ExplorationCheckpointStorageLogic:Delete(owner, oldReference) end
+		return recovered
 	end
 
 end

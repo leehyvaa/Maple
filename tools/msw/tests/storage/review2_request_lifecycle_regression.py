@@ -20,7 +20,7 @@ class RequestLifecycleRegression(unittest.TestCase):
     def setUpClass(cls):
         cls.h = create_harness()
         cls.lua = cls.h.lua
-        cls.h.load_class("PlayerSaveCoordinatorComponent", {"RunAccountOperation"})
+        cls.h.load_class("PlayerSaveCoordinatorComponent", {"RunAccountOperation", "RunSerializedSave"})
 
     def setUp(self):
         self.lua.execute("""
@@ -122,6 +122,43 @@ class RequestLifecycleRegression(unittest.TestCase):
             finish_request()
             assert(queuedCalls == 1 and fields._T.authorizedRequestId == '')
             assert(blocked == 0)
+        """)
+
+    def test_account_exception_does_not_stringify_error_objects_or_leak_payloads(self):
+        self.lua.execute("""
+            local details = {"private account payload", setmetatable({}, {
+                __tostring = function() error("error formatting must not run") end
+            })}
+            for _, detail in ipairs(details) do
+                manager.RequestReady = true
+                local result = coordinator:RunAccountOperation("REGRESSION", false, function()
+                    error(detail)
+                end)
+                assert(not result.ok and result.code == "ACCOUNT_OPERATION_EXCEPTION")
+                assert(not coordinator.OperationInProgress and not manager.RequestReady)
+            end
+            assert(blocked == 2)
+            local logs = table.concat(security_error_logs, '|')
+            assert(not logs:find('private account payload', 1, true))
+            assert(logs:find('ACCOUNT_OPERATION_EXCEPTION reason=REGRESSION', 1, true))
+        """)
+
+    def test_save_exception_does_not_stringify_error_objects_or_leak_payloads(self):
+        self.lua.execute("""
+            local details = {"private save payload", setmetatable({}, {
+                __tostring = function() error("error formatting must not run") end
+            })}
+            manager.LoadComplete, manager.LoadSucceeded = true, true
+            for _, detail in ipairs(details) do
+                manager.RequestReady = true
+                coordinator.WriteAtomicKeysAndWait = function() error(detail) end
+                local saved = coordinator:RunSerializedSave({"Resources"}, "REGRESSION", nil, true)
+                assert(not saved and not coordinator.WriteInProgress and not manager.RequestReady)
+            end
+            assert(blocked == 2)
+            local logs = table.concat(security_error_logs, '|')
+            assert(not logs:find('private save payload', 1, true))
+            assert(logs:find('DE-PERSIST SAVE_EXCEPTION', 1, true))
         """)
 
 

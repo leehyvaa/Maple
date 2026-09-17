@@ -7,8 +7,6 @@ script ResourceEconomyCatalogLogic extends Logic
 
 	property table NumberRules = nil
 
-	property table RewardChoices = nil
-
 	property table SettlementGrades = nil
 
 	property table SettlementGradeOrder = nil
@@ -28,7 +26,6 @@ script ResourceEconomyCatalogLogic extends Logic
 		-- Initializes resource economy catalog logic and its owned runtime resources.
 		if self:EnsureLoaded() then
 			log("DE-DATA RESOURCE_ECONOMY_OK currencies=" .. tostring(#self.WalletOrder)
-				.. " offers=" .. tostring(self:CountOffers())
 				.. " settlementGrades=" .. tostring(#self.SettlementGradeOrder)
 				.. " source=UserDataSet")
 		else
@@ -103,14 +100,12 @@ script ResourceEconomyCatalogLogic extends Logic
 	method boolean EnsureLoaded()
 		-- Stages wallet, offer, and settlement data so malformed authoring cannot publish a partial catalog.
 		if self.IsReady and self.WalletEntries ~= nil and self.NumberRules ~= nil
-			and self.RewardChoices ~= nil and self.SettlementReady then
+			and self.SettlementReady then
 			return true
 		end
 		-- DataSet handles are passed to the support parser as `any`; they are not plain tables.
 		local ruleData = _DataService:GetTable("PlayerResourceRuleData")
-		local choiceData = _DataService:GetTable("RewardChoiceData")
-		if ruleData == nil or choiceData == nil
-			or ruleData:GetRowCount() < 1 or choiceData:GetRowCount() < 1 then
+		if ruleData == nil or ruleData:GetRowCount() < 1 then
 			return _ValidationResultLogic:FailFalse("DE-DATA RESOURCE_ECONOMY_DATASET_MISSING", "PlayerResourceRuleData", 0, "")
 		end
 		-- The wallet registry moved into ResourceLedgerData, which owns every counted resource in
@@ -124,10 +119,6 @@ script ResourceEconomyCatalogLogic extends Logic
 		if not ruleResult.ok then
 			return _ValidationResultLogic:FailFalse(ruleResult.code, ruleResult.dataSet, ruleResult.row, ruleResult.column)
 		end
-		local choiceResult = _ResourceEconomyCatalogSupportLogic:SupportLoadRewardChoices(choiceData)
-		if not choiceResult.ok then
-			return _ValidationResultLogic:FailFalse(choiceResult.code, choiceResult.dataSet, choiceResult.row, choiceResult.column)
-		end
 		if not self:EnsureSettlementLoaded() then
 			return false
 		end
@@ -135,7 +126,6 @@ script ResourceEconomyCatalogLogic extends Logic
 		self.WalletEntries = walletResult.walletEntries
 		self.WalletOrder = walletResult.walletOrder
 		self.NumberRules = ruleResult.numberRules
-		self.RewardChoices = choiceResult.rewardChoices
 		self.IsReady = true
 		return true
 	end
@@ -268,25 +258,6 @@ script ResourceEconomyCatalogLogic extends Logic
 			return nil
 		end
 		return self:CopyValue(self.WalletEntries[walletKey or ""])
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildRewardChoices(string rewardId)
-		-- Builds reward choices from validated input without changing authority.
-		if not self:EnsureLoaded() then
-			return nil
-		end
-		local result = {}
-		for _, entry in ipairs(self.RewardChoices[rewardId or ""] or {}) do
-			table.insert(result, entry.rewardRefId)
-		end
-		return result
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer CountOffers()
-		-- Returns offers for the current caller.
-		return _ResourceEconomyCatalogSupportLogic:CountTable(self.RewardChoices)
 	end
 
 end

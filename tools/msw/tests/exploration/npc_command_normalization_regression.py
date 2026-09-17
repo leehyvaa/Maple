@@ -41,6 +41,9 @@ def build_harness():
             'SupportNormalizeNpcStrategyDecision', 'SupportResolveNpcStopReason',
             'TryResolveDeferredNodeFunctionIfReady'},
         'ManualExplorationEnvironmentDomainLogic': {'GetPortClockState'},
+        # The graph-only fixture predates carried-item runs. Execute the authored compatibility
+        # guard instead of replacing the new shared reward boundary with an unconditional stub.
+        'ManualProgressionCargoSupportLogic': {'CreateRecoveredItems', 'MaterializeAutomaticRewards'},
     }
     for name, selected in methods.items():
         old = h.classes.pop(name, None)
@@ -59,7 +62,6 @@ def build_harness():
     _ManualRewardSummaryDomainLogic={
         CreateRecoveredResources=function() return {} end,
         CaptureParty=function(_,p) return copy(p) end}
-    _ManualProgressionCargoSupportLogic={CreateRecoveredItems=function() return {} end}
     _ExplorationCombatDefeatDomainLogic={EnsureCombatDefeatPolicy=function()
         return {ok=true,policy={algorithm='player-combat-defeat-v1'}} end}
     _ManualExplorationActivityDomainLogic={EnsureActivityToken=function() end}

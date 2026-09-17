@@ -29,7 +29,7 @@ rules={r['ruleId']:int(r['numberValue']) for r in t.base.base.rows('PlayerResour
 g.cancelRules=lua.table_from(rules)
 
 for name,methods in {
- 'LiveAutoExplorationApplicationLogic':{'Execute','TakeOver','LoadSession','SaveSession','BuildRun','Response','PendingBattle'},
+ 'LiveAutoExplorationApplicationLogic':{'Execute','TakeOver','LoadSession','SaveSession','BuildRun','Response','PendingBattle','MaterializeTakeoverProgression','MaterializeDeferredCargo','RecoverDeferredCargo'},
  'ManualExplorationApplicationLogic':{'ManualCommand','Failure','Result'},
  'PlayerRunStateComponent':{'GetData','CreateWorkingCopy','RestorePayload','ReplaceData','EncodeData','Success','BuildClientRun','ValidatePayload','ValidateRunMemberIds','IsNonNegativeInteger'},
  'PlayerLeagueComponent':{'CreateWorkingCopy','RestorePayload','ReplaceData'},

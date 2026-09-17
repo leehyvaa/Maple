@@ -137,7 +137,13 @@ script HeadlessCombatLogic extends Logic
 			end
 			if self:IsBattleActionStepDue(units, tick, moveStepMaxTicks) then
 				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
-				_HeadlessCombatResultLogic:MarkDeaths(units, cues, tick)
+				-- Actions can kill the last unit on either team. Resolve that terminal state on the
+				-- same tick so later status/projectile wakes cannot change an already-finished battle.
+				winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
+				if winner ~= "TIMEOUT" then
+					endTick = tick
+					break
+				end
 				-- Retired horizontal MOVE_TO producer; CELL_MOVE is emitted by the grid.
 				-- self:EmitMovementGoalCues(units, cues, tick, movementCueInterval, moveStepMaxTicks)
 			end

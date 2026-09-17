@@ -66,7 +66,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
 				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") .. " - " .. itemLabel
 			end
-		elseif row.kind == "GATHERING_MATERIAL" then
+		elseif row.kind == "GATHERING_MATERIAL" or row.kind == "MATERIAL" or row.kind == "CONSUMABLE" then
 			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
 			view.InventoryGrowthCatalog = catalog
 			if catalog ~= nil then
@@ -74,7 +74,8 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "")
 			end
 		end
-		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE" and row.kind ~= "GATHERING_MATERIAL" then entity.Enable = false; return end
+		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE"
+			and row.kind ~= "GATHERING_MATERIAL" and row.kind ~= "MATERIAL" and row.kind ~= "CONSUMABLE" then entity.Enable = false; return end
 		if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = tostring(row.quantity or 0) end
 		if isvalid(icon) then
 			local ruid = presentation ~= nil and _PresentationAssetCatalogLogic:GetRuid(presentation.assetKey) or itemIconRuid

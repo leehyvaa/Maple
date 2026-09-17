@@ -29,6 +29,17 @@
 
 The three characters created by account bootstrap remain intact. The tutorial recruits one additional character. `tutorialreset` never deletes characters or other progression, so repeated development resets intentionally increase both the roster and the granted ticket totals. Developer command `leagueticket` (aliases: `leagueticketrecharge`, `ticketrecharge`, `league.ticket`) grants 10 passes by default for QA testing without deducting dimension crystals.
 
+## 탐험 발자국 관측·표시
+
+| 현재 상태 | 사건 | 처리 | 결과 |
+|---|---|---|---|
+| 노드 A | 실제 A → B 이동 성공 | 공통 위치 변경에서 A의 출발 흔적과 B의 도착 흔적을 항상 생성; A의 잔류 파티·B 도착 파티가 각각 감각 해석 | 노드 B 및 발견된 관측 |
+| 노드 A | 이동 차단 또는 A → A | 통과 흔적 추가 없음 | 기존 상태 |
+| 흔적 미관측/관측 | 새 흔적 발견 또는 해석 등급 상승 | 관측별 ID 보존·발급 후 노드의 공개 관측을 묶은 로그 1건 저장 | 최신 관측과 과거 기록 |
+| 관측된 흔적 | 현재 노드 자기 흔적 제거 / 별도 전체 제거 이벤트 / 자연 만료 | 원본 수명에 따라 공개 표식 제외; 파생 흔적 정보 동기화. 독립 근접 감지와 과거 로그 보존 | 남은 관측만 표시 |
+| 지도 표시 | 관측 목록 갱신 | 노드당 이미지 하나·같은 방향 간선 띠 하나, 툴팁에는 모든 설명. 빈 목록도 기존 표식을 해제 | 현재 표식 |
+| 툴팁 표시 | 포인터 이탈 | 0.18초 뒤 숨김 예약, 그 전에 툴팁 진입하면 취소·내부 스크롤 허용 | 표시 유지 또는 숨김 |
+
 ## Manual Immediate Reward Summary
 
 | Current state | Trigger | Guard | Side effect | Next state |
@@ -78,7 +89,9 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | MEMBER_DETAIL (승급 팝업) | 승급 성공 응답 수신 | 승급 수령 요청 ID 및 대원 ID 일치 | `PromotionPersonalityPopup` 표시, 기존 성격 vs 새 후보 성격 이름·설명·효과 비교 | PROMOTION_PERSONALITY_POPUP |
 | PROMOTION_PERSONALITY_POPUP | '기존 유지' 클릭 | 저장 처리 중 아님 | 기존 성격 유지 확정 서버 저장 요청, 성공 시 팝업 닫기 및 정비 갱신 | MEMBER_DETAIL |
 | PROMOTION_PERSONALITY_POPUP | '새 성격 적용' 클릭 | 저장 처리 중 아님 | 새 후보 성격 적용 서버 저장 요청, 성공 시 팝업 닫기 및 정비 갱신 | MEMBER_DETAIL |
-| PROMOTION_PERSONALITY_POPUP | '나중에 선택' / ESC | 항상 | 후보 보존, 저장하지 않고 팝업만 닫기 | MEMBER_DETAIL |
+| PROMOTION_PERSONALITY_POPUP | '기존 유지하고 닫기' / ESC | 명시적 선택 저장 중 아님 | 이전 성격 유지 요청 후 숨김, 같은 요청 ID로 ACK 확인·재시도 | MEMBER_DETAIL |
+| PROMOTION_PERSONALITY_POPUP | 화면 이탈 | 항상 | 미선택이면 이전 성격 유지 요청, 이미 전송한 명시적 선택은 보존. 늦은 응답은 화면을 다시 열지 않음 | 이동한 화면 |
+| 승급 후보 PENDING | 선택 전 강제종료·재접속 | 새 로그인 저장 전 | 기존 성격 유지. 남은 후보를 RESOLVED/appliedCandidate=false로 저장한 뒤 요청 허용 | 선택 종결 |
 
 ## Maker Skill Showcase
 
@@ -426,6 +439,9 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | 일일임무 | IN_PROGRESS → COMPLETABLE | 목표 충족 즉시 activityPoints 자동 적립; 별도 수령 불가 |
 | 일일 점수 보상 | IN_PROGRESS → COMPLETABLE → CLAIMED | 40/60/80/100점 충족 후 개별 또는 모두 받기 |
 | 업적 | IN_PROGRESS → COMPLETABLE → CLAIMED | 각 독립 단계 목표 달성 후 보상 저장 성공 |
+| 첫 정상 탈출 업적 | IN_PROGRESS → COMPLETABLE | STANDARD 정상 탈출의 서버 정산에서 수령 자격 저장; 기존 미수령 첫 탈출 offer도 같은 자격으로 투영 |
+| 첫 정상 탈출 업적 | COMPLETABLE → CLAIMED | 업적 행에서 스킬석 후보를 명시 선택하고 인벤토리·수령 기록을 원자 저장. 일괄 수령은 선택 보상을 건너뜀 |
+| 기존 첫 탈출 수령 기록 | CLAIMED 유지 | 과거 수령 증거와 새 업적을 같은 계정 1회 보상으로 해석, 재접속·새 요청에 중복 지급 없음 |
 | 일일 초기화 | 지난 게임일 임무·점수 보상 → IN_PROGRESS | UTC 19:00(한국시간 04:00), 해당 도메인의 cycleReset.DAY가 지난 경우만 초기화. 다른 도메인의 오래된 marker는 현재 진행·수령 상태에 영향 없음. 로그인 또는 연속 접속 중 60초 주기 확인으로 새 게임일 출석 반영 |
 | 업적 유지 | CLAIMED 유지 | 일일 초기화 및 재접속에도 평생 누적·수령 상태 유지 |
 
@@ -499,12 +515,13 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | 미확인 전투 | 종료·재접속 | 같은 battleId와 기록을 처음부터 재생 |
 | 수동 미확인 전투 | 다른 행동·정산·취소 | BATTLE_REPLAY_PENDING, 상태 유지 |
 | 미확인 전투 | ACK_BATTLE_REPLAY / AUTO_ACK_REPLAY | 일치 ID만 확인 처리, 피해·보상 재적용 없음 |
-| RUNNING 자동 작업 | AUTO_STEP | 다음 행동 계산·저장 후 공개, 미확인 전투가 있으면 대기 |
+| RUNNING 자동 작업 | AUTO_STEP | 다음 행동 계산·획득 보상 가방 적립·체크포인트 저장 후 공개, 미확인 전투가 있으면 대기 |
+| 미정산 구버전 live 작업 | AUTO_LOAD / 첫 명령 | 저장된 획득 근거와 가방 영수증으로 미뤄진 아이템 보충, 저장 실패 시 원본 유지. 저장 성공 뒤 같은 가방 공개, 과거 확정 약탈 계획 재작성 없음 |
 | RUNNING 자동 작업 | AUTO_TAKEOVER | 다른 수동 Run이 없고 미확인 전투도 없으면 즉시 인계, 전투 중이면 예약 저장 후 모든 재생 확인 뒤 미종료 탐험 인계 |
 | 자동→수동 인계 | commit 성공 | PendingJobs 제거·ActiveRun·Characters 잠금을 원자 변경. 리그는 League의 AUTO→MANUAL까지 함께 저장 |
 | 자동→수동 인계 응답 유실 | AUTO_LOAD | 같은 ID·소대·소유자의 transferredFromAuto ActiveRun으로 복구 |
 | RUNNING 자동 작업 | 화면 이탈·접속 종료 | 마지막 저장 지점에서 대기 |
-| 탐험 종료·모든 전투 확인 | ClaimAuto | 저장된 결과를 정산, 재시뮬레이션 없음 |
+| 탐험 종료·모든 전투 확인 | ClaimAuto | 저장된 가방에 수동과 같은 보존율 적용·계정 지급, 전투 재시뮬레이션·아이템 재추첨 없음 |
 | 종료된 자동 탐험·전환 예약 | 마지막 전투 ACK | 수동 Run을 새로 만들지 않고 CLAIMABLE 정산으로 진행 |
 | 자동 UI 요청 대기 | 수동 전환 클릭 | DeferredTakeover 보존, 현재 요청 종료 후 전송 |
 | 자동 요청 실패·시간 초과 | 복구 예약 | 다음 STEP 정지, 완료 재생 ACK 보존, 2/4/8초 뒤 최대 3회 AUTO_LOAD |

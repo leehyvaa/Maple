@@ -187,6 +187,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 - 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `d6472fa501f54833b037f1af514594f6`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
+- 발자국은 노드별 배지와 방향별 간선 띠를 재사용하고, 여러 관측의 설명은 묶음 툴팁에 표시합니다. 툴팁의 스크롤/마스크/본문 경로는 `Window/TraceTooltip/Content/Text`입니다. 기존 화면에 이 하위 트리만 적용할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --footprints-only`를 사용합니다. 기본 `patchJournal`은 전체 화면 생성용이므로 기존 최신 지도·헤더 배치를 덮어쓰는 용도로 실행하지 않습니다. 새 이미지나 RUID는 추가하지 않습니다.
 
 - 원정대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.
 

@@ -1,0 +1,308 @@
+"""A retained wallet receipt must also suppress repeated character-meta changes.
+
+Runs authored RPC bodies, Application, metadata FIFO, wallet, avatar builder,
+UoW and save coordinator in Lua 5.4. Avatar pools and limits come from the CSVs.
+Identity/legacy normalization, an already-pending personality choice, snapshot
+projection, native Entity/JSON/storage and admission timing are explicit ports.
+No Maker, native RPC, real storage/reconnect or rendered avatar is exercised.
+"""
+import csv
+import importlib.util
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+SPEC = importlib.util.spec_from_file_location(
+    "meta_wallet_login_fixture", ROOT / "tools/msw/tests/storage/login_hook_failure_regression.py"
+)
+FIXTURE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(FIXTURE)
+
+
+def rows(name):
+    with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / name).open(
+        encoding="utf-8-sig", newline=""
+    ) as stream:
+        return list(csv.DictReader(stream))
+
+
+class CharacterMetaWalletReceiptRegression(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        FIXTURE.LoginHookFailureRegression.setUpClass()
+        cls.h = FIXTURE.LoginHookFailureRegression.h
+        cls.lua = cls.h.lua
+        g = cls.lua.globals()
+        for name in (
+            "CharacterMetaApplicationLogic", "CharacterMetaDomainLogic", "CharacterMetaDomainPolicyLogic",
+            "CharacterGenerationCatalogLogic", "CharacterAvatarPartCatalogSupportLogic",
+            "CharacterAppearanceGenerationSupportLogic", "DeterministicRandomLogic", "CharacterMetaLogic",
+        ):
+            cls.h.load_class(name)
+        cls.h.load_class("CharacterDataComponent", {"GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"})
+        for name in ("FacilityLogic", "FacilityTrainingDomainLogic", "FacilityTrainingPolicyLogic"):
+            cls.h.load_class(name, {"ResolvePersonalityChoice"})
+
+        def dataset(name):
+            data = rows(name)
+            return cls.lua.table_from({"GetRowCount": lambda _: len(data),
+                "GetCell": lambda _, index, key: data[index - 1].get(key, "")})
+
+        g.rules = cls.lua.table_from({r["ruleId"]: int(r["numberValue"])
+            for r in rows("CharacterGenerationRuleData.csv")})
+        g.relationship_rules = cls.lua.table_from({r["ruleId"]: int(r["numberValue"])
+            for r in rows("CharacterRelationshipRuleData.csv") if r["numberValue"].lstrip("-").isdigit()})
+        g.category_data = dataset("AvatarPartCategoryData.csv")
+        g.part_data = dataset("AvatarPartPoolData.csv")
+        g.name_rules_data = dataset("CharacterReservedNameData.csv")
+        g.wallet_ids = cls.lua.table_from({r["itemId"]: True for r in rows("ResourceLedgerData.csv")
+            if r["enabled"] == "true" and r["store"] == "WALLET"})
+        g.receipt_limit = next(int(r["numberValue"]) for r in rows("PersistenceRuntimePolicyData.csv")
+            if r["policyKey"] == "RESOURCE_OPERATION_HISTORY_MAX")
+        cls.lua.execute(CATALOG_SETUP)
+
+    def setUp(self):
+        FIXTURE.LoginHookFailureRegression().setUp()
+        self.lua.execute(ACCOUNT_SETUP)
+
+    def test_wallet_receipt_survives_meta_fifo_and_blocks_old_or_changed_payload(self):
+        for kind in ("Customize", "Rename"):
+            for changed in (False, True):
+                with self.subTest(kind=kind, changed=changed):
+                    self.setUp()
+                    self.lua.globals().kind, self.lua.globals().changed = kind, changed
+                    self.lua.execute(r"""
+request(kind,'original-request',kind=='Customize' and 1 or 'Original')
+-- This pending choice predates the paid change; resolving it spends no resource.
+request('Personality','separate-personality',false)
+for n=1,receipt_limit-1 do
+ if kind=='Customize' and n==1 then request(kind,'later-appearance',2)
+ else request('Rename','later-name-'..n,'Name'..string.format('%03d',n)) end
+end
+local prefix=kind=='Customize' and 'appearance:' or 'rename:'
+assert(characters:GetData().characterMeta.appliedOps['original-request']==nil,'meta receipt not evicted')
+assert(resources:GetData().appliedOps[prefix..'original-request']==true,'wallet receipt not retained')
+fresh_load()
+local beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+local value=kind=='Customize' and (changed and 3 or 1) or (changed and 'Different' or 'Original')
+assert(request(kind,'original-request',value).ok)
+assert(characters.PayloadJson==beforeC,'retained wallet receipt allowed another character change')
+assert(resources.PayloadJson==beforeR and writes==count,'replay wrote or spent again')
+""")
+
+    def test_fresh_change_spends_once_and_immediate_duplicate_keeps_first_value(self):
+        for kind in ("Customize", "Rename"):
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.lua.globals().kind = kind
+                self.lua.execute(r"""
+assert(request(kind,'fresh-request',kind=='Customize' and 1 or 'Original').ok)
+assert_applied(kind,'fresh-request')
+local beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+assert(request(kind,'fresh-request',kind=='Customize' and 2 or 'Different').ok)
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+""")
+
+    def test_failed_atomic_save_restores_both_domains_and_retry_commits_once(self):
+        for kind in ("Customize", "Rename"):
+            for mode in ("CODEC", "ERROR", "EXCEPTION", "ERROR_COMMITTED", "EXCEPTION_COMMITTED", "ACK_COMMITTED"):
+                with self.subTest(kind=kind, mode=mode):
+                    self.setUp()
+                    self.lua.globals().kind, self.lua.globals().mode = kind, mode
+                    self.lua.execute(r"""
+local beforeC,beforeR=characters.PayloadJson,resources.PayloadJson
+local failed=request(kind,'fresh-request',kind=='Customize' and 1 or 'Original',false)
+assert(not failed.ok and failed.code=='SAVE_FAILED')
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR,'failed save did not roll back')
+if mode=='CODEC' then assert(manager.RequestReady and writes==0)
+else
+ assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
+ local count=writes
+ local blocked=request(kind,'fresh-request',kind=='Customize' and 1 or 'Original',false)
+ assert(not blocked.ok and writes==count)
+end
+fresh_load();mode='OK'
+assert(request(kind,'fresh-request',kind=='Customize' and 1 or 'Original').ok)
+assert_applied(kind,'fresh-request')
+local beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+assert(request(kind,'fresh-request',kind=='Customize' and 1 or 'Original').ok)
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+""")
+
+    def test_invalid_busy_or_unfunded_changes_do_not_spend_or_publish(self):
+        for kind in ("Customize", "Rename"):
+            for rejection in ("INVALID", "BUSY", "POOR"):
+                with self.subTest(kind=kind, rejection=rejection):
+                    self.setUp()
+                    self.lua.globals().kind, self.lua.globals().rejection = kind, rejection
+                    self.lua.execute(r"""
+local value=kind=='Customize' and 1 or 'Original'
+if rejection=='INVALID' then value=kind=='Customize' and 0 or '<invalid>' end
+if rejection=='BUSY' then
+ local data=characters:CreateWorkingCopy();data.characters[1].runLockId='active-run';characters:ReplaceData(data)
+end
+if rejection=='POOR' then
+ local data=resources:CreateWorkingCopy();data.wallet[kind=='Customize' and 'appearance_token' or 'rename_token']=0
+ resources:ReplaceData(data)
+end
+local beforeC,beforeR=characters.PayloadJson,resources.PayloadJson
+local result=request(kind,'rejected-request',value,false)
+assert(not result.ok and result.code~='SAVE_FAILED')
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==0)
+""")
+
+    def test_cosmetic_changes_never_generate_apply_or_resolve_personality(self):
+        for state in ("PENDING", "RESOLVED", "ABSENT"):
+            with self.subTest(state=state):
+                self.setUp()
+                self.lua.globals().choiceState = state
+                self.lua.execute(r"""
+local data=characters:CreateWorkingCopy()
+local c=data.characters[1]
+c.personalityTag='BOLD'
+c.pendingPersonalityChoice={
+ state=choiceState,currentTag='BOLD',candidateTag='KEEN',promotion=2,
+ operationId=choiceState=='RESOLVED' and 'earlier-keep' or '',appliedCandidate=false}
+if choiceState=='ABSENT' then c.pendingPersonalityChoice=nil end
+characters:ReplaceData(data)
+durable.Characters=characters.PayloadJson
+local personalityBefore=_HttpService:JSONEncode({tag=c.personalityTag,choice=c.pendingPersonalityChoice})
+for index=1,2 do
+ assert(request('Customize','cosmetic-only-'..index,index).ok)
+ local after=characters:CreateWorkingCopy().characters[1]
+ assert(_HttpService:JSONEncode({tag=after.personalityTag,choice=after.pendingPersonalityChoice})==personalityBefore,
+  'cosmetic edit changed personality or consumed its decision')
+end
+assert(resources:GetData().wallet.appearance_token==98)
+""")
+
+    def test_appearance_completion_does_not_send_personality_request(self):
+        self.h.load_class("MaintenanceAppearanceLayoutLogic", {"HandleResult"})
+        self.lua.execute(r"""
+_UIScreenStateLogic={CurrentScreen='APPEARANCE'}
+appearanceBacks=0
+_MaintenanceDetailLayoutLogic={Back=function() appearanceBacks=appearanceBacks+1 end}
+-- A personality-bearing character remains in the actual fixture; resolving it is forbidden here.
+_CharacterDetailUILogic={ResolvePersonality=function() error('cosmetic completion resolved personality') end}
+local before=characters.PayloadJson
+_MaintenanceAppearanceLayoutLogic:HandleResult('Customize',true)
+assert(appearanceBacks==1 and characters.PayloadJson==before)
+_MaintenanceAppearanceLayoutLogic:HandleResult('Personality',true)
+_MaintenanceAppearanceLayoutLogic:HandleResult('Customize',false)
+assert(appearanceBacks==1 and characters.PayloadJson==before)
+""")
+
+
+CATALOG_SETUP = r"""
+_CharacterGenerationCatalogLogic.Rules=rules
+local loaded=_CharacterGenerationCatalogLogic:LoadAvatarPoolCatalog(category_data,part_data,rules)
+assert(loaded.ok)
+_CharacterGenerationCatalogLogic.Pools=loaded.pools
+_CharacterGenerationCatalogLogic.PartEntries=loaded.partEntries
+_CharacterGenerationCatalogLogic.OutfitSets=loaded.outfitSets
+local reserved=_CharacterGenerationCatalogLogic:LoadReservedNameRules(name_rules_data);assert(reserved.ok)
+_CharacterGenerationCatalogLogic.ReservedNameRules=reserved.reservedNameRules
+_CharacterGenerationCatalogLogic.IsReady=true
+_CharacterRelationshipCatalogLogic={EnsureLoaded=function() return true end,
+ GetInteger=function(self,key) assert(relationship_rules[key],key);return relationship_rules[key] end}
+_CharacterMetaDomainLogic.NormalizeCharacter=function() return false end
+_FacilityTrainingPolicyLogic.NormalizeCharacter=function(self,character) return character end
+-- Only the success projection is substituted; BuildResponse and transport dispatch execute.
+_CharacterMetaApplicationLogic.BuildSnapshot=function()
+ return {ok=true,code='OK',characters=characters:GetData().characters}
+end
+"""
+
+ACCOUNT_SETUP = r"""
+_PersistenceRuntimePolicyCatalogLogic.GetInteger=function(self,key)
+ assert(key=='RESOURCE_OPERATION_HISTORY_MAX');return receipt_limit
+end
+_PersistenceDomainRegistryLogic.GetStorageKeys=function() return {'Resources','Characters'} end
+_ResourceLedgerCatalogLogic={AcceptsIntoStore=function(self,store,key)
+ return store=='WALLET' and wallet_ids[key]==true
+end}
+_UserService.UserEntities={Values={owner}}
+_UserService.GetUserEntityByUserId=function(self,id) return id==owner.PlayerComponent.UserId and owner or nil end
+components['script.PlayerIdentityComponent']={MatchesCurrentPlayer=function() return true end}
+resources=setmetatable({Entity=owner},{__index=_PlayerResourceComponent})
+characters=setmetatable({Entity=owner},{__index=_CharacterDataComponent})
+components['script.PlayerResourceComponent']=resources;components['script.CharacterDataComponent']=characters
+resources:ReplaceData({schemaVersion=4,dataVersion=1,wallet={appearance_token=100,rename_token=100},
+ appliedOps={schemaVersion=1},appliedOpOrder={'__ORDER_SENTINEL__'}})
+local data={schemaVersion=4,dataVersion=1,characters={{characterId='C001',baseName='Before',displayName='Before',
+ nameSource='CUSTOM',runLockId='',retired=false,appearance={appearanceStyle='FEMININE'},
+ pendingPersonalityChoice={state='PENDING',candidateTag='fixture-choice'}}}}
+_CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data,rules.ROSTER_BASE_CAPACITY,rules.ROSTER_MAX_EXTRA_SLOTS)
+characters:ReplaceData(data)
+manager.RequestReady,manager.LoadComplete,manager.LoadSucceeded,manager.IsLoading=true,true,true,false
+coordinator:Initialize();writes=0;mode='OK'
+durable={Resources=resources.PayloadJson,Characters=characters.PayloadJson}
+_PersistenceDomainRegistryLogic.CollectPayloadsResult=function(self,entity,keys)
+ assert(entity==owner)
+ if mode=='CODEC' then return {ok=false,key='Characters',code='PROBE_CODEC_REFUSAL'} end
+ local values={}
+ for _,key in ipairs(keys) do
+  assert(key=='Resources' or key=='Characters',key)
+  values[key]=(key=='Resources' and resources or characters).PayloadJson
+ end
+ return {ok=true,values=values}
+end
+_DataStorageService.GetUserDataStorage=function(self,profile)
+ assert(profile==owner.PlayerComponent.ProfileCode)
+ return {TransactSetAndWait=function(self,values)
+  writes=writes+1
+  if mode=='ERROR' then return 1000001,nil end
+  if mode=='EXCEPTION' then error('injected exception before commit') end
+  local keys={};for key,value in pairs(values) do durable[key]=value;table.insert(keys,key) end
+  if mode=='ERROR_COMMITTED' then return 1000001,nil end
+  if mode=='EXCEPTION_COMMITTED' then error('injected exception after commit') end
+  if mode=='ACK_COMMITTED' then return 0,{} end
+  assert(mode=='OK');return 0,keys
+ end}
+end
+bridge=setmetatable({Entity=owner,SecurityReady=true,_T={}},{__index=_GameRequestBridgeComponent})
+components['script.GameRequestBridgeComponent']=bridge
+_ProjectReadinessLogic={EnsureReady=function() return true end}
+_GameRequestBridgeSupportLogic._T={};_GameRequestBridgeSupportLogic.AdmitRequest=function() return true end
+owner.Id='meta-receipt-probe';senderUserId=owner.PlayerComponent.UserId;responses={}
+_CharacterMetaLogic.ReceiveMetaResult=function(self,operation,ok,code,payload,user)
+ assert(user==senderUserId);table.insert(responses,{ok=ok,code=code,operation=operation})
+end
+function request(kind,action,value,expectOK)
+ local before=#responses
+ if kind=='Customize' then
+  _GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomizeParts(bridge,'C001',
+   tostring(value)..'|1|1|0|1|0|1|1|1|0|COAT_PANTS','NONE',action)
+ elseif kind=='Rename' then
+  _GameRequestBridgeCharacterLogic:RequestCharacterMetaRename(bridge,'C001',value,action)
+ else _GameRequestBridgeCharacterLogic:RequestCharacterMetaPersonality(bridge,'C001',false,action) end
+ assert(#responses==before+1,'missing or duplicate result')
+ local result=responses[#responses]
+ if expectOK~=false then assert(result.ok,result.code) end
+ assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
+ return result
+end
+function fresh_load()
+ characters:RestorePayload(durable.Characters);resources:RestorePayload(durable.Resources)
+ manager.RequestReady,manager.LoadComplete,manager.LoadSucceeded,manager.IsLoading=true,true,true,false
+ coordinator.Closing,coordinator.WriteInProgress,coordinator.OperationInProgress=false,false,false
+ coordinator:Initialize()
+end
+function assert_applied(kind,action)
+ local character=characters:GetData().characters[1]
+ local key=kind=='Customize' and 'appearance_token' or 'rename_token'
+ local prefix=kind=='Customize' and 'appearance:' or 'rename:'
+ assert(resources:GetData().wallet[key]==99)
+ assert(characters:GetData().characterMeta.appliedOps[action]==true)
+ assert(resources:GetData().appliedOps[prefix..action]==true)
+ if kind=='Customize' then
+  assert(character.appearance.hairIndex==1 and character.appearance.appearanceStyle=='FEMININE')
+  assert(character.appearance.hairRuid==_CharacterGenerationCatalogLogic.Pools.hair[1])
+ else assert(character.displayName=='Original') end
+ assert(durable.Characters==characters.PayloadJson and durable.Resources==resources.PayloadJson)
+end
+"""
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

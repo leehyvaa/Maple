@@ -165,6 +165,33 @@ class PersonalMailAckRegression(unittest.TestCase):
                     assert(#globalState().deliveries == 1 and globalState().receipts.first == nil)
                 """)
 
+    def test_queue_rejects_currently_disabled_template_before_cas(self):
+        self.lua.execute("""
+            _MailCatalogLogic.MailTemplates.TEST.enabled = false
+            _UserService = { GetUserEntityByUserId = function() return nil end }
+            local original = globalRaw
+            local result = personal:Queue("recipient", "TEST", "disabled-create", now)
+            assert(not result.ok and result.code == "PERSONAL_MAIL_INVALID")
+            assert(casAttempts == 0 and globalRaw == original)
+            assert(#globalState().deliveries == 1 and globalState().deliveries[1].deliveryId == "first")
+        """)
+
+    def test_queue_disabled_template_preserves_existing_idempotent_retries(self):
+        self.lua.execute("""
+            _MailCatalogLogic.MailTemplates.TEST.enabled = false
+            local queuedRaw = globalRaw
+            local queued = personal:Queue("recipient", "TEST", "first", now)
+            assert(queued.ok and queued.code == "ALREADY_QUEUED")
+            assert(casAttempts == 0 and globalRaw == queuedRaw)
+
+            globalRaw = _HttpService:JSONEncode({ schemaVersion = 2, revision = 2,
+                deliveries = {}, receipts = { schemaVersion = 1, first = now } })
+            local deliveredRaw = globalRaw
+            local delivered = personal:Queue("recipient", "TEST", "first", now)
+            assert(delivered.ok and delivered.code == "ALREADY_DELIVERED")
+            assert(casAttempts == 0 and globalRaw == deliveredRaw)
+        """)
+
     def test_failed_local_save_rolls_back_without_ack_and_can_retry(self):
         self.lua.execute("""
             local original, queued = persistedMail, globalRaw

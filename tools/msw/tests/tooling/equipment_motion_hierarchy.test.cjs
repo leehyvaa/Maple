@@ -18,14 +18,24 @@ assert(b.getComponent(content, 'MOD.Core.SpriteGUIRendererComponent'));
 assert(b.getComponent(content, 'MOD.Core.CanvasGroupComponent'));
 assert.equal(b.getComponent(cell, 'MOD.Core.SpriteGUIRendererComponent').Color.a, 0);
 assert.equal(b.getComponent(cell, 'MOD.Core.ButtonComponent').Transition, 0);
+function assertGridFits(grid, expectedWidth) {
+  const layout = b.getComponent(grid, 'MOD.Core.GridViewComponent');
+  const viewport = b.getComponent(grid, 'MOD.Core.UITransformComponent').RectSize;
+  const width = layout.FixedCount * layout.CellSize.x + (layout.FixedCount - 1) * layout.Spacing.x
+    + layout.Padding.left + layout.Padding.right + layout.ScrollBarThickness;
+  assert(width <= viewport.x, `${grid}: cards, gaps, padding and scrollbar must fit the viewport`);
+  assert.equal(layout.FixedCount, 8);
+  assert.deepEqual(layout.CellSize, { x: 112, y: 112 });
+  assert.equal(viewport.x, expectedWidth);
+  return layout;
+}
 const grid = cell.slice(0, cell.lastIndexOf('/'));
-const layout = b.getComponent(grid, 'MOD.Core.GridViewComponent');
-const viewport = b.getComponent(grid, 'MOD.Core.UITransformComponent').RectSize;
-const width = layout.FixedCount * layout.CellSize.x + (layout.FixedCount - 1) * layout.Spacing.x
-  + layout.Padding.left + layout.Padding.right + layout.ScrollBarThickness;
-assert(width <= viewport.x, 'cards, gaps, padding and scrollbar must fit the viewport');
-assert.equal(layout.FixedCount, 4);
+const layout = assertGridFits(grid, 994);
 assert.deepEqual(b.getComponent(content, 'MOD.Core.UITransformComponent').RectSize, layout.CellSize);
 assert(b.getComponent(content + '/Icon', 'MOD.Core.SpriteGUIRendererComponent'));
-assert(b.getComponent(content + '/Icon', 'MOD.Core.UITransformComponent').RectSize.x >= 90);
+assert.equal(b.getComponent(content + '/Icon', 'MOD.Core.UITransformComponent').RectSize.x, 84);
+const growthGrid = 'ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll';
+const growthLayout = assertGridFits(growthGrid, 998);
+assert.deepEqual(b.getComponent(growthGrid + '/GrowthItemSlot1/MotionContent', 'MOD.Core.UITransformComponent').RectSize,
+  growthLayout.CellSize);
 console.log('equipment motion hierarchy and bounds: passed');

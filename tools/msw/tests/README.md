@@ -63,6 +63,7 @@ node --test tools/msw/tests/tooling/architecture_extract.test.cjs
 
 Python·Node와 기존 Lupa 의존성이 필요하다. Python 실행 파일은 `PYTHON` 환경변수,
 별도 의존성 폴더는 기존 `--lua-deps PATH` 옵션으로 지정한다.
+공용 Lua 5.4 하네스는 `for`/`while` 안의 mLua `continue`를 지역변수 범위와 `break`/`return`을 유지하는 제어 흐름으로 변환한다. 문자열·주석은 변환하지 않으며, `repeat`의 `continue`나 함수 경계를 넘는 잘못된 사용은 명시적으로 거절한다. 전체 mLua 문법을 지원하는 Maker 컴파일러가 아니며 변환기와 실제 로딩 warmup의 회귀는 `loading_resolution_regression.py`에 포함한다.
 파일별 제한 시간은 180초다. 실패해도 다음 검사를 실행하고 마지막에 전체 결과와 실패 종료 코드를 반환한다.
 실행기 자체는 결과 파일을 생성하지 않고 표준 출력·오류로 내보낸다. 개별 검사의 임시 자료 처리 방식은 그대로다.
 Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시한다.
@@ -103,21 +104,24 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [objective_claim_cycle_regression.py](economy/objective_claim_cycle_regression.py) | 핵심 | 일일·주간 목표 보상 초기화 |
 | [personal_mail_ack_regression.py](economy/personal_mail_ack_regression.py) | 핵심 | 개인 우편 배달 확인 재시도 |
 | [skill_fragment_exchange_regression.py](economy/skill_fragment_exchange_regression.py) | 핵심 | 스킬 조각 교환 비용·복구 |
+| [first_escape_objective_regression.py](economy/first_escape_objective_regression.py) | 핵심 | 첫 정상 탈출 보상을 업적에서 선택·수령, 기존 미수령/기수령 호환, 원자 지급·재시도 및 무선택 일괄 수령 방지 |
 
 ### 시설·대원·스카우트 — `lifecycle`
 
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
 | [expedition_profile_ticket_regression.py](lifecycle/expedition_profile_ticket_regression.py) | 핵심 | 프로필 변경권 차감·복구 |
+| [character_meta_wallet_receipt_regression.py](lifecycle/character_meta_wallet_receipt_regression.py) | 핵심 | 캐릭터 메타 이력 정리 뒤 남은 지갑 영수증으로 이름·외형 재적용 차단, 정상 차감·원자 저장 실패 복원·재시도 |
 | [facility_upgrade_retry_regression.py](lifecycle/facility_upgrade_retry_regression.py) | 핵심 | 시설 업그레이드 재시도 비용 |
 | [injury_facility_completion_regression.py](lifecycle/injury_facility_completion_regression.py) | 핵심 | 치료·시설 완료와 대원 점유 |
 | [lifecycle_cancel_refund_regression.py](lifecycle/lifecycle_cancel_refund_regression.py) | 핵심 | 작업 취소 환불 |
 | [lifecycle_start_cost_binding_regression.py](lifecycle/lifecycle_start_cost_binding_regression.py) | 핵심 | 작업별 시작 비용 연결 |
-| [promotion_accelerator_deadline_regression.py](lifecycle/promotion_accelerator_deadline_regression.py) | 핵심 | 호환용 하위 로직의 승급 완료 시점 가속권 소모 회귀. 현행 Application은 FEATURE_DISABLED이며 사용·판매하지 않음 |
+| [promotion_accelerator_deadline_regression.py](lifecycle/promotion_accelerator_deadline_regression.py) | 핵심 | 테스트 전용 UoW로 호환용 하위 로직의 승급 마감·비용·실패 복원을 검증. 별도 검사로 현행 Application의 FEATURE_DISABLED·무차감·무저장을 확인하며 기능은 사용·판매하지 않음 |
 | [retirement_auto_occupancy_regression.py](lifecycle/retirement_auto_occupancy_regression.py) | 핵심 | 자동 탐험 중 은퇴 제한 |
 | [promotion_auto_occupancy_regression.py](lifecycle/promotion_auto_occupancy_regression.py) | 핵심 | 자동 탐험 대원의 승급 점유·중복 시작·저장 실패 복원 |
 | [promotion_overflow_claim_regression.py](lifecycle/promotion_overflow_claim_regression.py) | 핵심 | 승급 초과 XP 이월·레벨업 선택·숙련도 보존·수령 실패 복원 |
 | [promotion_personality_retry_regression.py](lifecycle/promotion_personality_retry_regression.py) | 핵심 | 완료 성격 선택 재전송의 후속 승급 후보 보존·선택 실패 복원 |
+| [promotion_close_recovery_regression.py](lifecycle/promotion_close_recovery_regression.py) | 핵심 | 강제종료 뒤 로그인에서 미결정 후보를 이전 성격으로 확정, 기존 선택·외형 보존, 원자 저장 실패·ACK 유실·codec 거절 복구 |
 | [auto_meta_receipt_lifetime_regression.py](lifecycle/auto_meta_receipt_lifetime_regression.py) | 핵심 | 자동 탐험 ACK 후 메타 표식 수명·실제 codec 저장 한도·실패 복원 |
 | [retirement_claim_retry_regression.py](lifecycle/retirement_claim_retry_regression.py) | 핵심 | 은퇴 보상 재수령 |
 | [scout_instant_deadline_regression.py](lifecycle/scout_instant_deadline_regression.py) | 핵심 | 스카우트 완료 시점의 티켓 소모 |
@@ -140,13 +144,17 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
 | [abandon_run_experience_regression.py](exploration/abandon_run_experience_regression.py) | 핵심 | 탐험 포기 시 경험치 제외 |
+| [auto_manual_reward_parity_regression.py](exploration/auto_manual_reward_parity_regression.py) | 핵심 | 같은 탐험 run의 수동·자동 정산 보상 동일성·마나석 환전 |
+| [combat_healing_liveness_regression.py](exploration/combat_healing_liveness_regression.py) | 핵심 | 라이벌의 같은 틱 치명타 뒤 단일·광역 회복에 의한 부활 차단, 정상 회복·초과 회복 보호막 보존 |
 | [minigame_persistence_regression.py](exploration/minigame_persistence_regression.py) | 핵심 | 미니게임 결과 저장·재시도 |
 | [manual_command_response_regression.py](exploration/manual_command_response_regression.py) | 핵심 | 탐험 명령 응답·확정 전투 저장·재접속/중복 ACK |
 | [live_auto_checkpoint_regression.py](exploration/live_auto_checkpoint_regression.py) | 핵심 | 자동 행동 저장·전투 확인·수동 인계 |
+| [live_auto_bag_rewards_regression.py](exploration/live_auto_bag_rewards_regression.py) | 핵심 | 자동 처치·이벤트 직후 가방 적립, 저장 실패·재접속·기존 진행 복구, 인계·최종 정산의 화물 보존 |
+| [cargo_plunder_parity_regression.py](exploration/cargo_plunder_parity_regression.py) | 핵심 | 실제 획득 가방에 대한 공통 약탈 계획·이전·수량 보존, 재료·AI/NPC 획득, 실패 복원과 과거 약탈 아이템 재생성 방지, 복구 전후 job/run 식별자·재접속 재시도 불변성 |
 | [takeover_cancel_regression.py](exploration/takeover_cancel_regression.py) | 핵심 | 자동 인계 취소 우회 차단·최초 수동 취소/복구 환불·저장 실패 재시도 |
 | [auto_decision_cache_regression.py](exploration/auto_decision_cache_regression.py) | 기능 | 이동·판단 캐시 수명 |
 | [dimensional_invasion_review_regression.py](exploration/dimensional_invasion_review_regression.py) | 핵심 | 차원 침략 보상·교환 규칙 |
-| [exploration_journal_regression.py](exploration/exploration_journal_regression.py) | 기능 | 탐험 기록·표시 갱신 |
+| [exploration_journal_regression.py](exploration/exploration_journal_regression.py) | 기능 | 모든 실제 이동의 출발·도착 흔적, 현재 노드 제거·원본/관측 동기화, 빈 목록 해제, 단일 이미지·복수 설명·스크롤·정보 비공개, 툴팁 빌더 범위·멱등성 |
 | [exploration_minigame_hazard_regression.py](exploration/exploration_minigame_hazard_regression.py) | 기능 | 미니게임 위험 판정·입력 |
 | [exploration_minigame_timing_regression.py](exploration/exploration_minigame_timing_regression.py) | 기능 | 자물쇠·채광 반복 타이밍 |
 | [gameplay_architecture_regression.py](exploration/gameplay_architecture_regression.py) | 핵심 | 공통 게임 동작 |
@@ -161,9 +169,10 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 |---|---|---|
 | [loading_resolution_regression.py](ui/loading_resolution_regression.py) | 기능 | 로딩 해상도 처리 |
 | [live_auto_replay_ui_regression.py](ui/live_auto_replay_ui_regression.py) | 핵심 | 전투 ACK·수동 전환 요청 보존과 실패 복구 |
+| [live_auto_bag_ui_regression.py](ui/live_auto_bag_ui_regression.py) | 핵심 | 자동 가방 Response→HandleResult→Render의 실제 행 갱신, 전투 ACK 후 갱신·요청 소유권 |
 | [ui_architecture_regression.py](ui/ui_architecture_regression.py) | 기능 | 화면 수명·상태 초기화 |
 | [ui_entry_loading_regression.py](ui/ui_entry_loading_regression.py) | 기능 | 화면 진입·자원 로딩 |
-| [promotion_personality_popup_regression.py](ui/promotion_personality_popup_regression.py) | 핵심 | 승급 성공 후 성격 비교·요청 소유권·재시도·선택 보류 |
+| [promotion_personality_popup_regression.py](ui/promotion_personality_popup_regression.py) | 핵심 | 승급 직후 성격 비교·닫기/ESC/화면 이탈의 기존 유지 확정·숨김 상태 재시도·명시적 선택 요청 보존 |
 | [ui_request_ownership_regression.py](ui/ui_request_ownership_regression.py) | 기능 | 화면 변경 전후 응답 소유권 |
 | [ui_review_regression.py](../ui_review_regression.py) | 기능 | 기존 화면 회귀 검사 |
 
@@ -190,6 +199,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [unstaged_change_review_runtime_20260913.lua](maker/unstaged_change_review_runtime_20260913.lua) | Maker | 2026-09-13 수정 검증 스니펫 |
 
 ## 추가·통합 규칙
+
+2026-09-17 약탈 복구 회귀: live 체크포인트는 `Initialize`가 정한 `session.jobId = session.run.runId = job.jobId`와 저장된 seed를 유지한다. 테스트 시나리오 이름(`legacy-safe`·`legacy-ambiguous`)을 별도 job ID로 넘기면 실제 복구가 다른 run ID로 보상 계산을 실행하므로 잘못된 시험 입력이다. 동일한 job/run ID를 사용하고 보상 계산의 식별자 assertion은 유지한다. 정상 복구에서는 두 완료 표식 외 전체 run이 보존되는지, 실제 SaveSession/LoadSession 경로의 재접속 후 재복구는 추가 추첨·변경이 없는지, 영수증 누락 거절은 원본을 전혀 바꾸지 않는지 검사한다. 체크포인트 저장 전송은 호스트 테스트 port이며 실제 DataStorage 검증을 뜻하지 않는다.
 
 2026-09-13 정리: `review2_relocation_activity_regression.py`는 삭제했다.
 검사 대상 `CheckCollapseIdleForcedRelocation`과 붕괴 강제 이동은 `7d01a941`에서 기획 폐기와 함께 제거됐다.

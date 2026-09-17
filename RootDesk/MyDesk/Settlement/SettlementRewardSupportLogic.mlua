@@ -8,40 +8,6 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportOfferFirstNormalEscapeRewardOnce(table data, string settlementId, table run)
-		-- Opens the account-once starter skill-stone choice only after a charged successful normal expedition.
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		data.rewardClaims = data.rewardClaims or { schemaVersion = 1 }
-		data.pendingRewards = data.pendingRewards or { schemaVersion = 1 }
-		if data.rewardClaims.FIRST_NORMAL_ESCAPE == true then
-			return { ok = true, code = "OK", mutated = false, claimed = true }
-		end
-		local current = data.pendingRewards.firstNormalEscape
-		if current ~= nil and current.state == "PENDING" then
-			return { ok = true, code = "OK", mutated = false, pending = current }
-		end
-		if run == nil or run.rewardMode ~= "STANDARD" or run.winner ~= "PARTY"
-			or (run.settlementOutcome ~= nil and run.settlementOutcome ~= "" and run.settlementOutcome ~= "SUCCESS") then
-			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
-		end
-		local choices = _ResourceEconomyCatalogLogic:BuildRewardChoices("FIRST_NORMAL_ESCAPE")
-		if choices == nil or #choices < 1 then
-			return { ok = false, code = "FIRST_ESCAPE_REWARD_CATALOG_INVALID", mutated = false }
-		end
-		local offer = { schemaVersion = 1, offerId = "first-normal-escape:" .. tostring(run.runId or settlementId),
-			state = "PENDING", sourceSettlementId = settlementId,
-			choices = choices,
-			createdAtUtcMs = DateTime.UtcNow.Elapsed }
-		data.pendingRewards.firstNormalEscape = offer
-		data.dataVersion = (data.dataVersion or 1) + 1
-		log("DE-ECON FIRST_ESCAPE_OFFER offer=" .. offer.offerId)
-		return { ok = true, code = "OK", mutated = true, pending = offer,
-			payloadJson = _HttpService:JSONEncode(data) }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table SupportResolveBossMaterialPityOnce(table data, string settlementId, boolean eligible, string grade, table walletRewardsIn)
 		-- Legacy seal/core pity is retired together with those reward types.
 		walletRewardsIn.promotion_seal = 0
@@ -447,6 +413,34 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SupportMarkFirstNormalEscapeEligibilityOnce(table resourceData, table run)
+		-- Achievement eligibility is durable account state, not a broad dungeon-clear counter.
+		if resourceData == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if resourceData.rewardClaims ~= nil and resourceData.rewardClaims.FIRST_NORMAL_ESCAPE == true then
+			return { ok = true, code = "ALREADY_CLAIMED", mutated = false }
+		end
+		if run == nil or run.rewardMode ~= "STANDARD" or run.winner ~= "PARTY"
+			or (run.settlementOutcome ~= nil and run.settlementOutcome ~= "" and run.settlementOutcome ~= "SUCCESS") then
+			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
+		end
+		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
+		local terminalState = party ~= nil and (party.state or "") or ""
+		-- Use the authoritative terminal state. ResolveExitCode also has a bossExitReady presentation
+		-- fallback, which is too broad for entitlement because a routed party may still carry that flag.
+		if terminalState ~= "FINISHED_PORT" and terminalState ~= "FINISHED_CENTRAL_GATE"
+			and terminalState ~= "FINISHED_BOSS" then
+			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
+		end
+		resourceData.objectiveEligibility = resourceData.objectiveEligibility or { schemaVersion = 1 }
+		if resourceData.objectiveEligibility.FIRST_NORMAL_ESCAPE == true then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		resourceData.objectiveEligibility.FIRST_NORMAL_ESCAPE = true
+		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportApplyCurrentStage(table run, table settlementIn, table resourceData,
 			any inventory, CharacterDataComponent characters, any history)
 		-- Applies exactly one stage using operation IDs owned by each domain.
@@ -484,17 +478,14 @@ script SettlementRewardSupportLogic extends Logic
 			end
 			local result = _PlayerResourceSupportLogic:SupportAddGoldOnce(resourceData,
 				settlement.settlementId .. ":resources", settlement.cargo.gold)
-			if not result.ok then
-				return { ok = false, code = result.code, settlement = settlement }
-			end
-			local firstEscape = self:SupportOfferFirstNormalEscapeRewardOnce(resourceData, settlement.settlementId, run)
-			if not firstEscape.ok then
-				return { ok = false, code = firstEscape.code, settlement = settlement }
-			end
-			if firstEscape.mutated then
-				_SettlementRewardPolicyLogic:AddFact(settlement, "report.first_escape_choice_ready", {})
-			end
-			if pityResult.guaranteed ~= nil and pityResult.guaranteed ~= "" then
+				if not result.ok then
+					return { ok = false, code = result.code, settlement = settlement }
+				end
+				local firstEscape = self:SupportMarkFirstNormalEscapeEligibilityOnce(resourceData, run)
+				if not firstEscape.ok then
+					return { ok = false, code = firstEscape.code, settlement = settlement }
+				end
+				if pityResult.guaranteed ~= nil and pityResult.guaranteed ~= "" then
 				_SettlementRewardPolicyLogic:AddFact(settlement, "report.boss_pity_guaranteed", { itemId = pityResult.guaranteed })
 			end
 			_SettlementRewardPolicyLogic:AddFact(settlement, "report.gold", { amount = settlement.cargo.gold })
@@ -525,21 +516,15 @@ script SettlementRewardSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildProgressionDropItems( table run, table party, integer retainedBp)
-		-- Legacy runs roll here; carried-item runs retain progression cargo while authored materials settle once here.
+		-- Legacy runs roll here; carried-item runs settle only the persisted bag so plundered items cannot reroll.
 		local items = {}
 		if party == nil then return items end
-		if run.manual ~= nil and run.manual.carriedItemRuleVersion == "manual-carried-items-v1" then
+		local carriedRun = run.manual
+		if carriedRun == nil and run.autoSimulation ~= nil and run.autoSimulation.run ~= nil
+			and run.autoSimulation.run.carriedRewardsMaterializedVersion == 1 then carriedRun = run.autoSimulation.run end
+		if carriedRun ~= nil and carriedRun.carriedItemRuleVersion == "manual-carried-items-v1" then
 			for _, carried in ipairs(_ManualProgressionCargoSupportLogic:BuildSettlementItems(run, party, retainedBp)) do
 				table.insert(items, carried)
-			end
-			local carriedBasisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
-			local authored = {}
-			_ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(authored, run, party, retainedBp, carriedBasisPoints)
-			for _, authoredItem in ipairs(authored) do
-				if authoredItem.kind ~= "EQUIPMENT" and authoredItem.kind ~= "SKILL_STONE"
-					and authoredItem.kind ~= "CONSUMABLE" then
-					table.insert(items, authoredItem)
-				end
 			end
 			return items
 		end

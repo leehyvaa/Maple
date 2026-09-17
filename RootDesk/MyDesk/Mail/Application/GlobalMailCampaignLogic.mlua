@@ -38,19 +38,17 @@ script GlobalMailCampaignLogic extends Logic
 	method void ReconcileCampaigns(Entity owner, table data)
 		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
 		if component == nil then return end
+		local revokedMailIds = {}
 		for _, campaign in ipairs(data.campaigns or {}) do
-			if not campaign.revoked then _GeneralMailLogic:DeliverTemplate(owner, campaign.templateId, "campaign:" .. campaign.campaignId) end
+			if campaign.revoked then revokedMailIds["mail:campaign:" .. campaign.campaignId] = true
+			else _GeneralMailLogic:DeliverTemplate(owner, campaign.templateId, "campaign:" .. campaign.campaignId) end
 		end
 		local mailbox = component:GetData()
 		local changed = false
 		for mailId, mail in pairs(mailbox.mails or {}) do
-			if mailId ~= "schemaVersion" then
-				for _, campaign in ipairs(data.campaigns or {}) do
-					if campaign.revoked and mail.mailId == "mail:campaign:" .. campaign.campaignId and not mail.claimed and not mail.revoked then
-						mail.revoked = true
-						changed = true
-					end
-				end
+			if mailId ~= "schemaVersion" and revokedMailIds[mail.mailId] and not mail.claimed and not mail.revoked then
+				mail.revoked = true
+				changed = true
 			end
 		end
 		if changed then component:Store(mailbox) end
@@ -67,6 +65,9 @@ script GlobalMailCampaignLogic extends Logic
 			if not state.ok then return { ok = false, code = state.code } end
 			local data = state.data
 			for _, campaign in ipairs(data.campaigns) do if campaign.campaignId == campaignId then return { ok = true, code = "ALREADY_REGISTERED", revision = data.revision } end end
+			-- Disabling a template blocks new campaigns, not retries of accepted campaign IDs.
+			local template = _MailCatalogLogic.MailTemplates[templateId]
+			if template == nil or not template.enabled then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
 			if #data.campaigns >= 64 then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
 			table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId, createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false })
 			data.revision += 1

@@ -27,7 +27,105 @@
 
 ## 2. 최종 구조 판정
 
-### 2026-09-11 전투·UI 병합 실측 (현행 기준)
+### 2026-09-17 전체 호스트 회귀 최종 확인 — 71/71 PASS
+
+사용자의 전체 통과 요청 뒤 남은 여섯 실패를 보완했으며, 현재 상태 확인에서 `node tools/msw/tests/run_architecture_review.cjs`를 **전체 한 번 실행**했다. 실행기 최종 결과는 `ok=true`, `suite=all`, `passed=71`, `total=71`, 프로세스 종료 코드 `0`이다. 아래의 이전 65/71 합산 결과를 현재 판정으로 사용하지 않는다.
+
+| 그룹 | 통과 / 전체 파일 묶음 |
+|---|---:|
+| storage | 7 / 7 |
+| economy | 13 / 13 |
+| lifecycle | 17 / 17 |
+| league | 5 / 5 |
+| exploration | 15 / 15 |
+| ui | 7 / 7 |
+| tooling | 7 / 7 |
+| 합계 | **71 / 71** |
+
+보완은 호스트 하네스의 mLua `continue` 변환과 그 제어 흐름 회귀, UI 테스트의 누락 의존성·네이티브 대역·완료된 HOME 이력 복원 경로, 클래스 역할 등록 및 `extends` 없는 script를 누락하던 생성기, 창고 목록 폭 계산이다. 클래스 역할은 29행을 추가했고, 실제 구조 계약 검사는 scripts=572 / payloadOwners=13 / registeredScreens=35 / supportContracts=70 / failures=[]로 통과했다.
+
+창고는 기존 8열·112px 카드·10px 간격·좌우 8px 여백·84px 아이콘 계약을 유지하고 스크롤바까지 포함하도록 장비 994px, 성장 아이템 998px로 폭을 보정했다. 생성기와 UIBuilder로 저장한 UI 및 부록 16을 맞췄다. 과거 4열·큰 아이콘을 기대하던 검사는 현행 계약을 검증하도록 수정했으며, 실제 폭이 뷰포트 안에 들어와야 한다는 검사는 유지·확장했다. Cascade 이전 alpha=0 기대값 보정도 현행 숨김 후 공개 계약에 근거하고, 완료 후 alpha=1 검사는 유지했다. UI 성능 최적화나 기획 변경은 아니다.
+
+이번 상태 확인에서는 게임 코드나 테스트를 더 수정하지 않았다. 현재 보완된 작업 트리를 전량 재실행하고 검증 기록만 갱신했다. 실행 세션 `91456`의 최종 출력 `3d3dfb`와 [결과 요약](Operations/ReviewEvidence/2026-09-17/host_71_verification_91456.json)을 근거로 한다. 요약 JSON은 최종 출력의 선택 필드와 그룹 집계이며 전체 원시 로그는 아니다. `git diff --check` 통과, 빈 index, `feature/ui4`와 시작 HEAD `df611da6660e0135847a915916de15da0ebb17e6` 유지를 확인했다. 커밋·스테이징 없음.
+
+**범위는 호스트 자동 검사 71개 파일 묶음이다.** Maker 전용 5개 스니펫은 실행기에 `makerNotRun`으로 별도 기록됐으며, Maker 빌드·플레이·native 저장·RPC·실제 재접속·다중 서버와 별도 release gate의 통과를 뜻하지 않는다. 선행 구조 감사의 결합도·정책 보류 사항도 이번 71/71만으로 해결 완료 처리하지 않는다.
+
+### 2026-09-17 후속 검토 — 이름·외형 재적용 및 호스트 검사 복구 (선행 65/71 이력)
+
+이번 후속 작업은 `feature/ui4`, HEAD `df611da6660e0135847a915916de15da0ebb17e6`의 이미 수정된 작업 트리에서 시작했다. 아래 선행 검토의 전투·우편·저장 조정은 기존 변경으로 보존했으며 이번 새 수정으로 다시 세지 않는다. 커밋·스테이징과 UI 최적화는 하지 않았다.
+
+**확정 결함과 수정.** `CharacterMetaApplicationLogic.HandleRename` / `HandleCustomizeParts`는 캐릭터 메타 처리 이력이 정리된 뒤 남아 있는 지갑 영수증이 `ok=true, mutated=false`를 반환해도 이름·외형을 다시 적용했다. 무료 성격 선택도 메타 FIFO를 차지하므로 두 이력의 정리 시점은 같지 않다. 기존 미등록 `character_meta_wallet_receipt_regression.py`를 그대로 실행하여 이름/외형 × 동일/변경 입력의 네 재전송 반례를 재현했다. 두 Application 경로에 새 차감(`spent.mutated == true`)일 때만 변경·commit하도록 조건을 추가했다. 정상 비용, `Characters` + `Resources` 원자 저장, 실패 복원, 보관 한도와 공개 표면·저장 스키마는 유지했다. 응답 스냅샷의 별도 정규화·정산 갱신은 해당 변경의 no-op 보장과 구분한다.
+
+**검사 보완.** 기존 메타 회귀 파일 자체는 바꾸지 않고 `test_catalog.json`의 lifecycle/core와 README에 등록했다. `exploration_minigame_timing_regression.py`는 실제 `MiniGameTestUILogic` 의존성을, `gameplay_architecture_regression.py`는 실제 `SkillSourceCatalogLogic` 의존성을 로드하도록 각각 한 줄 추가했다. 전자의 fixture를 사용하는 `minigame_projection_regression.py`는 수정 없이 복구됐다. 승급 가속 회귀는 기존 다섯 행동 검사를 호환용 하위 로직과 테스트 전용 UoW 조립 경계에서 유지하고, 현행 Application이 `FEATURE_DISABLED`로 비용·마감·저장을 바꾸지 않는 별도 검사를 추가했다. 비활성 게임 기능을 복원하거나 기존 행동 assertion을 삭제·완화하지 않았다.
+
+| 검증 | 실제 결과 |
+|---|---|
+| 이름·외형 회귀 수정 전 | 4개 메서드 중 1개에서 재전송 하위 사례 4개 실패 |
+| 이름·외형 회귀 수정 후 및 독립 검토 | 4/4 메서드 통과, 24개 하위 사례 포함 |
+| 전체 호스트 실행, fixture 보완 전 | 61/71개 파일 묶음 통과 |
+| 영향받은 기존 4개 묶음 보완 후 재실행 | 승급 6/6, 타이밍 10/10, 투영 6/6, 게임 구조 9/9 — 31/31 메서드 통과 |
+| 전체 실행 + 영향받은 묶음 재실행 합산 | 65/71개 파일 묶음 통과, 미해결 6개 |
+| 마지막 확인 | 메타 회귀 4/4 재통과, 전체 catalog 목록 검증 통과, `git diff --check` 통과, index 비어 있음·HEAD 유지 |
+
+합산 그룹 결과는 저장7·경제13·시설/대원17·리그5·탐험15의 비-UI 기능 묶음57/57, UI3/7, tooling5/7이다.
+
+65/71은 두 번째 전체 실행 결과가 아니다. 최초 전체 실행에서 네 대상 파일과 그 fixture 소비자의 실행이 끝난 뒤 세 테스트 파일을 수정하고, 네 파일을 재실행해 합산한 결과다. 게임 코드의 이번 새 변경은 `CharacterMetaApplicationLogic.mlua` 한 파일이다. 남은 실패는 `loading_resolution_regression.py`, `ui_architecture_regression.py`, `ui_entry_loading_regression.py`, `ui_request_ownership_regression.py`, `equipment_motion_hierarchy.test.cjs`, `architecture_contract_regression.cjs`다. 앞의 네 묶음에는 호스트 변환기의 `TickStartupWarmup` 구문 처리 및 누락된 UI 의존성/속성 문제가 있고, 뒤의 두 묶음은 뷰포트 배치·구조 계약 실패다. 전체 테스트나 release gate가 통과했다고 판정하지 않는다.
+
+**구조 판정과 중단 경계.** aggregate 소유권, 분리된 작업 사본, 정확한 UoW 복원, 지갑 영수증과 원자 저장은 유지할 가치가 있다. 전역 Logic 결합과 책임 집중에 대한 선행 감사의 한계는 남아 있으며 이번에는 전체 정적 그래프/release gate를 재실행하지 않았다. 시장의 entitlement/CAS/ACK 흐름도 독립 대조했지만 정상 로드 상태에서 재현하지 못한 rollback 후보는 수정하지 않았다. 일반 우편 장기 보관 및 자동 탐험 장비 예약의 정책 미결을 임의 삭제·전체 점유 금지로 해결하지 않는다. 추가로 입증된 고가치 성능 변경이 없어 별도 최적화나 클래스 분해를 하지 않고 이번 검토를 종료한다.
+
+검증은 Node/Python/Lua 5.4 호스트 검사다. 사용자 허용에 따라 로컬 Foundation/Scripting Skill 문서는 읽었지만 Maker refresh/build/play, native 저장·RPC·실제 재접속·다중 서버 실행은 하지 않았다. 메타 회귀의 JSON/Entity/storage/codec 수집·일부 정규화·응답 projection은 명시적 포트이므로 엔진 통합 검증으로 확대하지 않는다. 원시 전체 실행 및 시작 변경 해시는 시스템 임시 폴더 `de-review-20260917-9g7q86_d`의 `host-review.log`, `host-review-summary.json`, `manifest.json`에, 네 파일 재실행 로그는 `de-worker2-regressions-20260917`에 있다. 검토 중 별도 UI 시안 폴더의 외부 변경이 관찰됐지만 이번 작업에서 생성·삭제·복구하지 않았다.
+
+### 2026-09-17 로컬 비-UI 검토 실측 (선행 검토 이력)
+
+`feature/ui4`, 시작 HEAD `df611da6`의 깨끗한 작업 트리에서 검토했다. 이번 변경은 커밋·스테이징하지 않았다. 전체 사용자 mLua 정적 그래프와 기존 호스트 회귀 묶음을 검사하고, 저장·경제·탐험·전투의 실패·재시도 경로를 집중 검토했다. UI 최적화, 수치만 줄이는 클래스 분할, 기획 변경과 근거 없는 미세 개선은 제외했다.
+
+| 항목 | 변경 전 | 변경 후 |
+|---|---:|---:|
+| release gate | FAIL: failures=1,158, warnings=351 | FAIL: failures=1,158, warnings=351 |
+| classes / edges | 572 / 3,268 | 572 / 3,268 |
+| mutual / SCC | 73 / 5 | 73 / 5 |
+| applicationPeerEdges / layerViolations / facadeBackReferences | 6 / 1 / 2 | 6 / 1 / 2 |
+| oversizedClasses | 65 | 65 |
+| roleDependency violations / topicRoleCrossings | 146 / 34 | 146 / 34 |
+| augmentedEdges / augmentedMutual / augmentedScc | 3,351 / 89 / 4 | 3,351 / 89 / 4 |
+
+정적 실패 목록의 추가·제거는 모두 0건이다. 실패에는 역할·크기·UI·번역·콘텐츠 생성·이전 검증 증거의 신선도가 함께 섞여 있으므로 1,158을 실제 게임 버그 수로 해석하지 않는다. 기준선을 완화하거나 과거 전투 fingerprint·source pin을 새 실행 없이 덮어쓰지 않았다. `MASTER_GENERATION_FAILED`가 남아 있어 `driftedCsv=0` 역시 정상 재생성 검증의 증거가 아니다.
+
+#### 이번에 수정한 확정 문제
+
+| 위치 | 재현된 문제 | 최소 변경과 회귀 |
+|---|---|---|
+| `HeadlessCombatLogic.RunBattleTickLoop` | 틱 1에서 마지막 적을 쓰러뜨려도 다음 틱의 아군 지속 피해를 실행하여 MONSTER 패배로 뒤집힘 | `StepUnits` 뒤 기존 `EvaluateWinner`로 같은 틱에 종료. 양쪽 전멸 시 MONSTER 정책·행동 순서는 유지. 전투 회귀에 승리/패배/양팀 생존/동시 사망을 추가 |
+| `PersonalMailDeliveryLogic.Queue` | 비활성 템플릿의 신규 우편을 저장하여 배송 불가능한 항목이 유한 큐를 차지함 | 신규 append/CAS만 차단. 템플릿 비활성화 뒤 기존 `ALREADY_QUEUED`·`ALREADY_DELIVERED` 응답과 저장 후 ACK 복구를 유지 |
+| `GlobalMailCampaignLogic.Register` | 비활성 템플릿의 새 캠페인이 등록되어 64개 레지스트리 한도를 소모함 | 기존 campaignId 재시도는 유지하고 신규 비활성 등록만 저장 전 거절. 재활성화 뒤 정상 신규 등록도 검증 |
+| `PlayerSaveCoordinatorComponent.RunAccountOperation` / `RunSerializedSave` | 예외 원문에 요청/계정 데이터가 있으면 그대로 로그에 남음. 오류 객체의 `__tostring`이 실패하면 오류 처리 중 다시 예외가 발생함 | 오류 코드·내부 reason·오류 타입만 기록. 원문과 오류 객체 문자열화는 제외하고 저장 차단·실패 반환·점유 해제를 검사 |
+| `GlobalMailCampaignLogic.ReconcileCampaigns` | 우편마다 전체 캠페인을 다시 검색하는 O(M×C) 철회 판정 | 호출별 철회 mailId 인덱스로 O(M+C). 우편 100개·캠페인 64개의 계측 회귀에서 캠페인 상태 읽기 6,464→64회. 기수령/이미 철회/개인 우편·레거시 키·반복 실행 결과는 동일 |
+
+게임 소스 4개의 property·method·annotation·script 공개 표면은 HEAD와 동일하다. `.codeblock`, 저장 스키마, 전투 난수식·seed·기수령 보상 정책, UI 파일은 변경하지 않았다. 전투 결과는 잘못 진행되던 종료 이후 틱만 제거했으므로 영향을 받는 전투의 종료 틱·결과는 의도적으로 달라질 수 있다. FPS나 실서비스 지연 개선률을 측정했다고 주장하지 않는다.
+
+현재 계약은 `Architecture_Guide.md` 및 부록 17·18에 함께 반영했다. 부록 17의 live 자동 취소 금지라는 오래된 서술도 실제 구현과 부록 10에 맞게 무환불 취소·저장 후 체크포인트 정리로 수정했으며, 취소 구현이나 기획 자체를 바꾸지는 않았다.
+
+#### 유지한 설계와 미해결 범위
+
+Aggregate의 분리된 작업 사본, 정확한 저장 원문 복원, UoW 참여자 검증, 원자 저장의 불확실한 ACK에서 재접속을 요구하는 정책, 개인 우편의 로컬 저장 후 전역 ACK, durable fact outbox, 전투 기록을 재시뮬레이션하지 않는 checkpoint/ACK 경계는 유지했다. 계층·역할·카탈로그의 기본 구분은 있으나 전역 Logic 상호참조와 큰 책임 집중이 남아 있어 프로젝트 전체의 낮은 결합도나 확장성이 검증 완료됐다고 판단하지 않는다. 단순 순환/줄 수 경고만으로 public surface와 Maker 등록이 필요한 대규모 분할은 하지 않았다.
+
+일반 우편에는 확정된 장기 저장 위험이 남아 있다. `GeneralMailLogic`은 활성 우편 수만 제한하지만 만료/수령된 본문과 배송·수령 영수증은 계속 남는다. `PersistenceDomainData.csv`의 GeneralMail 최대 30,720바이트를 활성 100개 한도만으로 보장하지 못한다. 현재 WELCOME 형태와 `personal:<36자 ID>`를 쓴 compact UTF-8 JSON 모형에서 수령 이력 57개는 31,174바이트, 만료·미수령 이력 64개는 30,829바이트였다. 이는 전체 계정 공통 임계 개수가 아니라 해당 입력 모형의 측정값이다. 부록 02의 GeneralMail 생명주기는 REVIEW이며 정책 확정 전 자동 삭제가 금지된다. 영수증을 단순 삭제하면 welcome/캠페인 재지급이나 철회 누락이 생길 수 있으므로 보관 기간·재지급 방지 증거의 소유권 없이 삭제/압축 정책을 추가하지 않았다.
+
+검증은 Node/Python/Lua 5.4 호스트 검사다. 공식 Skill 및 Maker 실행 도구가 현재 연결에 노출되지 않아 Foundation Skill 로드, Maker Refresh·빌드·Play·native DataStorage·게시 환경 검증을 수행했다고 주장하지 않는다. 기존 회귀 전체는 변경 전 **59/70개 파일 묶음 통과**, 변경 후 **60/70개 통과**다. 변경 후에는 기존 실행기를 서로 겹치지 않는 7개 그룹으로 실행하고 70개 파일이 중복·누락 없이 포함됐는지 확인했다. 이전 통과에서 실패로 바뀐 묶음은 없고, `review2_request_lifecycle_regression.py`가 실패에서 통과로 복구됐다. 변경한 네 회귀 파일은 **31/31개 테스트 통과**다. 원시 명령 출력과 요약은 로컬 `.builder-work/review-20260917/`의 `audit-before.json`·`audit-after.json`·`host-before-summary.json`·`host-after-summary.json` 및 그룹별 로그에 보관한다.
+
+| 변경 후 그룹 | 통과 / 전체 파일 묶음 |
+|---|---:|
+| storage | 7 / 7 |
+| economy | 13 / 13 |
+| league | 5 / 5 |
+| lifecycle | 15 / 16 |
+| exploration | 12 / 15 |
+| ui | 3 / 7 |
+| tooling | 5 / 7 |
+
+남은 10개 실패는 이번 변경 이전에도 실패했다. `promotion_accelerator_deadline_regression.py`는 현행 `FEATURE_DISABLED` 경로와 기존 기능 동작 기대가 충돌한다. 탐험의 `exploration_minigame_timing_regression.py`·`minigame_projection_regression.py`·`gameplay_architecture_regression.py`는 호스트 fixture에 새 의존성(`_MiniGameTestUILogic`, `_SkillSourceCatalogLogic`)이 없어 실패한다. UI 4개 묶음은 fixture 의존성/속성·mLua 변환 범위 문제를 포함한다. `equipment_motion_hierarchy.test.cjs`는 뷰포트 배치 계약에서, `architecture_contract_regression.cjs`는 미등록 역할 등 현행 구조 계약에서 실패한다. 이 실패를 게임 런타임 버그로 일괄 단정하지 않으며, 반대로 런타임 무영향이라고 단정하거나 테스트 기대/기준선을 낮춰 통과시키지도 않았다.
+
+### 2026-09-11 전투·UI 병합 실측 (당시 기록, 현행 수치 아님)
 
 `feature/ui`의 병합 커밋 `59fdece9`(부모 `df0e6d48`, `15732ffc`)에 대응하는 병합 완료 검증 기록이다. 원시 결과는 `.builder-work/merge-resolve-20260911/release-audit-final.log`, 실행·Maker 범위는 [병합 검증 기록](../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md)을 따른다. 아래는 그 결과를 읽어 옮긴 값이며 문서 수정만으로 런타임을 새 검증했다는 의미가 아니다.
 
@@ -473,7 +571,7 @@ release audit가 발견 즉시 실패합니다.
 (3~4차 / 5차 F1~F15 / 후속 W1~W15 / 6차 / 7차).
 출시 전 확인은 `Docs/Operations/Release_Runbook.md`와 연동한다.
 
-**하드 실패로 남은 구조 부채는 없다** (`failures=0`). 아래는 경고 수준의 관찰 항목이다.
+아래 표와 `failures=0`은 **2026-07월 개선 종결 당시의 기록**이며 현행 상태가 아니다. 최신 실패·경고와 미해결 위험은 §2의 2026-09-17 실측을 따른다. 당시 경고 수준의 관찰 항목은 이력으로 유지한다.
 
 | 항목 | 상태 | 관리 주체 |
 |---|---|---|

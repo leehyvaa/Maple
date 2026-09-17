@@ -100,7 +100,10 @@ script SettlementLogic extends Logic
 			log_error("DE-DATA SETTLEMENT_GRADE_MISSING grade=" .. tostring(grade))
 			return result
 		end
-		if run.manual ~= nil and recovered.schemaVersion == 2 then
+		-- Manual and auto runs both persist the same schema-v2 recovered map, so the wallet rules key
+		-- off that payload alone. Gating on run.manual dropped every mana stone for auto runs, which
+		-- also removed their meso conversion and the mana-stone experience weight.
+		if recovered.schemaVersion == 2 then
 			result.low_mana_stone = math.floor(math.max(0, recovered.low_mana_stone or 0) * retainedBp / basisPoints)
 			result.mid_mana_stone = math.floor(math.max(0, recovered.mid_mana_stone or 0) * retainedBp / basisPoints)
 			result.high_mana_stone = math.floor(math.max(0, recovered.high_mana_stone or 0) * retainedBp / basisPoints)

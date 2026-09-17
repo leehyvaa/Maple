@@ -149,17 +149,6 @@ script CommerceEntitlementLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimFirstEscapeRewardState(table resourceData, table inventoryData, string offerId, string skillId, string operationId, integer nowUtcMs)
-		-- Performs claim first escape reward state within the script's declared authority.
-		return _CommerceEntitlementDomainLogic:ClaimFirstEscapeRewardState(resourceData,
-			inventoryData,
-			offerId,
-			skillId,
-			operationId,
-			nowUtcMs)
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ApplyTrustedEntitlementState(table resourceData, table characterData, string entitlementId, string productKind, integer quantity, integer expiresAtUtcMs, string cosmeticId, integer nowUtcMs)
 		-- Performs apply trusted entitlement state within the script's declared authority.
 		return _CommerceEntitlementDomainLogic:ApplyTrustedEntitlementState(resourceData,
@@ -223,7 +212,6 @@ script CommerceEntitlementLogic extends Logic
 		if characterData ~= nil then
 			rosterCapacity = self:ResolveRosterLimits(characterData).capacity
 		end
-		local firstEscape = resourceData.pendingRewards ~= nil and resourceData.pendingRewards.firstNormalEscape or nil
 		local modifiers = self:GetDungeonModifiers(resourceData, nowUtcMs, false)
 		local walletRows = {}
 		local walletDisplayOrder = _MonetizationCatalogLogic:GetWalletDisplayOrder()
@@ -238,8 +226,6 @@ script CommerceEntitlementLogic extends Logic
 			autoSlots = slot, autoJobs = autoJobs, wallet = resourceData.wallet, walletRows = walletRows,
 			rosterCapacity = rosterCapacity,
 			cosmetics = resourceData.convenience.cosmetics,
-			firstEscapeReward = firstEscape ~= nil and firstEscape.state == "PENDING" and {
-				offerId = firstEscape.offerId, state = "PENDING", choices = firstEscape.choices } or nil,
 			champions = { titles = resourceData.convenience.champions.titles,
 				lastAward = resourceData.convenience.champions.lastAward } }
 	end

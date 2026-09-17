@@ -437,10 +437,17 @@ monetization.PaidShopProductById[disabledId]=nil
 check(_WorldShopCrystalDomainLogic:ApplyPurchaseState(paidResources,paidCore,grant.receipt,'purchase-one',disabledId,1000).ok, 'receipt replay precedes current product catalog')
 check(not _WorldShopCrystalDomainLogic:ApplyPurchaseState(paidResources,paidCore,nil,'new-purchase',disabledId,1000).ok, 'unknown unfulfilled SKU fails closed')
 monetization.PaidShopProductById=products.paidShopProductById
-local otherId=nil
-for id,_ in pairs(products.paidShopProductById) do otherId=id;break end
 paidResources.wallet.dimension_crystal=9007199254740991
-check(not _WorldShopCrystalDomainLogic:ApplyPurchaseState(paidResources,paidCore,nil,'overflow-purchase',otherId,1000).ok, 'paid balance overflow rejected')
+local overflowPaidSkuCount=0
+-- Monthly products require their own entitlement-state fixture; this boundary covers paid crystal grants.
+for id,product in pairs(products.paidShopProductById) do
+    if product.category=='CHARGE' and product.grantKind=='ITEM' then
+        overflowPaidSkuCount=overflowPaidSkuCount+1
+        check(not _WorldShopCrystalDomainLogic:ApplyPurchaseState(paidResources,paidCore,nil,
+            'overflow-purchase-'..tostring(overflowPaidSkuCount),id,1000).ok, 'paid balance overflow rejected')
+    end
+end
+check(overflowPaidSkuCount>0, 'paid crystal SKU coverage exists')
 resetMarket()
 local applied = 0
 local nativeSaleReads = 0

@@ -63,14 +63,12 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ReduceOwnTrace(table run, table party, integer turns)
-		-- Implements the ReduceOwnTrace responsibility behind the manual exploration facade.
-		for _, nodeTraces in pairs(run.traces or {}) do
-			if type(nodeTraces) == "table" then
-				for _, trace in ipairs(nodeTraces) do
-					if trace.partyId == party.partyId then
-						trace.expiresTurn = math.max(run.turn, (trace.expiresTurn or run.turn) - turns)
-					end
-				end
+		-- Ordinary cleanup affects only this squad's traces at its current node.
+		local nodeTraces = run.traces ~= nil and run.traces[party.nodeId or ""] or nil
+		for _, trace in ipairs(nodeTraces or {}) do
+			if trace.partyId == party.partyId then
+				trace.expiresTurn = math.max(run.turn, (trace.expiresTurn or run.turn) - math.max(0, turns))
+				_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, party.nodeId, trace.expiresTurn)
 			end
 		end
 	end
@@ -144,6 +142,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		-- trace being examined, so it is one read per relocation instead of one per trace.
 		local personalityBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(
 			moverParty.snapshots or {}).traceCheckBonusBp or 0
+		local discoveryKind = ""
 
 		for _, trace in ipairs(traces) do
 			if trace.partyId ~= moverParty.partyId and (trace.expiresTurn or 0) > (run.turn or 0) then
@@ -159,7 +158,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 				end
 
 				if tier ~= "NOT_FOUND" then
-					_ExplorationJournalDomainLogic:ObserveTrace(run, moverParty, trace, tier, targetNodeId)
+					local changed = _ExplorationJournalDomainLogic:RememberTrace(run, moverParty, trace, tier, targetNodeId)
+					if changed == "TRACE" or (discoveryKind == "" and changed ~= "") then discoveryKind = changed end
 					local targetPartyId = trace.partyId
 					local existingIntel = moverParty.rivalIntelByPartyId[targetPartyId]
 					if existingIntel == nil then
@@ -183,6 +183,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 					local exposedTo = hasDirection and (trace.toNodeId or "") or ""
 					existingIntel.trace = {
 						schemaVersion = 1,
+						sourceTraceKey = _ExplorationJournalDomainLogic:GetTraceKey(trace, targetNodeId),
 						tier = tier,
 						nodeId = targetNodeId,
 						fromNodeId = exposedFrom,
@@ -195,6 +196,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 					moverParty.lastTraceIntel = {
 						partyId = trace.partyId,
+						sourceTraceKey = _ExplorationJournalDomainLogic:GetTraceKey(trace, targetNodeId),
 						tier = tier,
 						fromNodeId = exposedFrom,
 						toNodeId = exposedTo,
@@ -224,6 +226,9 @@ script ManualExplorationPartyDomainLogic extends Logic
 					end
 				end
 			end
+		end
+		if discoveryKind ~= "" then
+			_ExplorationJournalDomainLogic:AppendTraceDiscovery(run, moverParty, targetNodeId, discoveryKind)
 		end
 	end
 
@@ -319,15 +324,18 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AfterPartyRelocated(table run, table moverParty, string targetNodeId, string previousNodeId, boolean recordTrace)
+	method void AfterPartyRelocated(table run, table moverParty, string targetNodeId, string previousNodeId)
+		-- Every actual node change leaves arrival AND departure traces; failed/no-op moves do not.
 		if run == nil or moverParty == nil or targetNodeId == nil or targetNodeId == "" then return end
 		moverParty.nodeId = targetNodeId
 		if moverParty.visited == nil then
 			moverParty.visited = { schemaVersion = 1 }
 		end
 		moverParty.visited[targetNodeId] = true
-		if recordTrace and previousNodeId ~= nil and previousNodeId ~= "" and previousNodeId ~= targetNodeId then
+		if previousNodeId ~= nil and previousNodeId ~= "" and previousNodeId ~= targetNodeId then
+			moverParty.lastNodeId = previousNodeId
 			self:RecordPartyTrace(run, moverParty, "MOVE")
+			self:ResolveDepartureTrace(run, moverParty, previousNodeId)
 		end
 		if previousNodeId ~= targetNodeId then
 			moverParty.collapseLastRelocationTick = run.elapsedTicks or 0

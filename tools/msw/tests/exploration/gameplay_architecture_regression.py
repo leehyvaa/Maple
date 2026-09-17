@@ -53,6 +53,7 @@ class GameplayArchitectureTests(unittest.TestCase):
         h = create_harness()
         h.load_class("PlacementCombatGridLogic")
         h.load_class("PlacementCombatManaLogic")
+        h.load_class("SkillSourceCatalogLogic", {"GetFirstJobUnique", "GetCombatRule"})
         h.lua.execute("""
             local grid = _PlacementCombatGridLogic
             local units = {{id='a',team='PARTY',rangeCells=3}, {id='b',team='PARTY'}, {id='c',team='PARTY'},

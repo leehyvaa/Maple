@@ -213,6 +213,16 @@ script AutoExplorationSimulationLogic extends Logic
 				currentStop = "NONE"
 			end
 		end
+		-- Rival replay publishes a deep-copy transaction and replaces nested party tables. Re-acquire
+		-- the acting party before materializing or checking for a follow-up same-node encounter.
+		party = run.parties[party.partyId]
+		if party == nil then return "AUTO_PARTY_MISSING_FAILED" end
+		if not self:IsAutoSimulationHardFailure(currentStop) then
+			-- Batch and live auto both carry rewards action-by-action. The only difference from manual
+			-- exploration is who chose the command, not when the authoritative bag changes.
+			local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, party)
+			if not carried.ok then return "AUTO_CARGO_" .. carried.code .. "_FAILED" end
+		end
 		if party.state == "ACTIVE" and currentStop == "NONE" then
 			local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 			if other ~= nil and (party.allianceId == "" or party.allianceId ~= other.allianceId) then
@@ -607,6 +617,10 @@ script AutoExplorationSimulationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildFrozenSimulationResult(table run, table summary, string directive, table normalized)
+		local carried = _ManualProgressionCargoSupportLogic:MaterializeAllAutomaticRewards(run)
+		if not carried.ok then
+			return { ok = false, code = "AUTO_CARGO_" .. tostring(carried.code) .. "_FAILED", run = run }
+		end
 		local player = run.parties[run.playerPartyId]
 		local finishedStatePrefix = "FINISHED"
 		local winner = player ~= nil and string.sub(player.state or "", 1,
@@ -635,7 +649,7 @@ script AutoExplorationSimulationLogic extends Logic
 			.. " rivalMoves=" .. tostring(summary.rivalMoveCount)
 			.. " combat=" .. tostring(summary.combatCount)
 			.. " encounters=" .. tostring(summary.encounterCount))
-		return { ok = true, code = "OK", directive = directive, run = run,
+		return { ok = true, code = "OK", winner = winner, directive = directive, run = run,
 			signature = signature, traceCount = #run.decisionTrace, summary = summary,
 			report = run.resultReport, rivalRoster = normalized }
 	end
@@ -763,10 +777,13 @@ script AutoExplorationSimulationLogic extends Logic
 			_ExplorationRunVersionLogic.RunRuleVersion,
 			_ExplorationRunVersionLogic.RunRulesVersion, selectedDungeonId, selectedTheme, selectedGrade,
 			_ExplorationFrozenLayoutSupportLogic:BuildFrozenInitialEnvironment(frozenInput))
-		if run == nil or run.ok == false then
-			return { ok = false, code = run ~= nil and run.code or "FROZEN_RUN_INVALID" }
-		end
-		run.autoMode = true
+			if run == nil or run.ok == false then
+				return { ok = false, code = run ~= nil and run.code or "FROZEN_RUN_INVALID" }
+			end
+			if frozenInput ~= nil and type(frozenInput.runId) == "string" and frozenInput.runId ~= "" then
+				run.runId = frozenInput.runId
+			end
+			run.autoMode = true
 		run.autoDirective = directive
 		run.dungeonId = selectedDungeonId
 		run.dungeonTheme = selectedTheme

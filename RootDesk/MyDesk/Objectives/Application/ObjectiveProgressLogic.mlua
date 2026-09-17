@@ -64,7 +64,7 @@ script ObjectiveProgressLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsCounterMilestone(table objective)
 		-- Only unfiltered, non-repeating cumulative goals can be rebuilt from lifetime counters.
-		if objective.repeatable or #objective.conditions ~= 1 then return false end
+		if objective.repeatable or #objective.conditions ~= 1 or (objective.eligibilityKey or "") ~= "" then return false end
 		local condition = objective.conditions[1]
 		return condition.factType == objective.factType and condition["operator"] == "AT_LEAST"
 			and (condition.dimensionKey or "") == "" and (condition.dimensionValue or "") == ""
@@ -78,7 +78,8 @@ script ObjectiveProgressLogic extends Logic
 		local level = core ~= nil and core:GetExpeditionProgression().level or 1
 		local changed, points = false, 0
 		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
-			if objective.enabled and objective.factType ~= "DAILY_POINTS" and #objective.conditions == 1 then
+			if objective.enabled and objective.factType ~= "DAILY_POINTS" and #objective.conditions == 1
+				and (objective.eligibilityKey or "") == "" then
 				local source = objective.kind == "QUEST" and questData.quests or achievementData.achievements
 				local counters = objective.kind == "QUEST" and questData.facts or achievementData.facts
 				local value = objective.factType == "EXPEDITION_LEVEL" and level or (counters[objective.factType] or 0)
@@ -102,6 +103,55 @@ script ObjectiveProgressLogic extends Logic
 				self:RefreshCompletion(row, objective)
 				if questData.quests[id] == nil or beforeValue ~= row.value or beforeState ~= row.state then changed = true end
 				questData.quests[id] = row
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveEligibilityState(Entity owner, table objective)
+		-- Resource-owned eligibility survives objective-domain resets and bridges the retired first-escape offer.
+		local key = objective ~= nil and (objective.eligibilityKey or "") or ""
+		if key == "" then return { eligible = false, claimed = false, selectedChoiceId = "" } end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local data = resources ~= nil and resources:GetData() or nil
+		if data == nil then return { eligible = false, claimed = false, selectedChoiceId = "" } end
+		local claimed = false
+		local eligible = data.objectiveEligibility ~= nil and data.objectiveEligibility[key] == true
+		local selectedChoiceId = ""
+		if key == "FIRST_NORMAL_ESCAPE" then
+			claimed = data.rewardClaims ~= nil and data.rewardClaims.FIRST_NORMAL_ESCAPE == true
+			selectedChoiceId = data.rewardClaims ~= nil and tostring(data.rewardClaims.firstNormalEscapeSkillId or "") or ""
+			local legacy = data.pendingRewards ~= nil and data.pendingRewards.firstNormalEscape or nil
+			eligible = eligible or (legacy ~= nil and legacy.state == "PENDING")
+			if selectedChoiceId == "" and legacy ~= nil then selectedChoiceId = tostring(legacy.selectedSkillId or "") end
+		end
+		return { eligible = eligible or claimed, claimed = claimed, selectedChoiceId = selectedChoiceId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RefreshEligibilityObjectives(Entity owner, table achievementData)
+		-- Projects durable account eligibility into achievement rows without using broad dungeon-clear facts.
+		local changed = false
+		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
+			if objective.enabled and objective.kind == "ACHIEVEMENT" and (objective.eligibilityKey or "") ~= "" then
+				local resolved = self:ResolveEligibilityState(owner, objective)
+				local row = achievementData.achievements[id]
+				if resolved.eligible or row ~= nil then
+					row = row or { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", claimCount = 0 }
+					local beforeValue, beforeState, beforeCount = row.value, row.state, row.claimCount
+					row.values = row.values or { schemaVersion = 1 }
+					local condition = objective.conditions[1]
+					row.values[condition.progressKey] = resolved.eligible and condition.targetValue or 0
+					self:RefreshCompletion(row, objective)
+					if resolved.claimed then
+						row.state = "CLAIMED"
+						row.claimCount = math.max(1, row.claimCount or 0)
+						if resolved.selectedChoiceId ~= "" then row.selectedChoiceId = resolved.selectedChoiceId end
+					end
+					achievementData.achievements[id] = row
+					if beforeValue ~= row.value or beforeState ~= row.state or beforeCount ~= row.claimCount then changed = true end
+				end
 			end
 		end
 		return changed
@@ -214,7 +264,8 @@ script ObjectiveProgressLogic extends Logic
 			if factDay == currentDay then questData.facts[fact.factType] = (questData.facts[fact.factType] or 0) + fact.amount end
 		end
 		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
-			if self:IsAvailable(objective, questData, achievementData, now) and (objective.cycle == "NONE" or self:CycleStartUtcMs(objective.cycle, occurred) == self:CycleStartUtcMs(objective.cycle, now)) then
+			if (objective.eligibilityKey or "") == "" and self:IsAvailable(objective, questData, achievementData, now)
+				and (objective.cycle == "NONE" or self:CycleStartUtcMs(objective.cycle, occurred) == self:CycleStartUtcMs(objective.cycle, now)) then
 				local targetData = objective.kind == "QUEST" and questData.quests or achievementData.achievements
 				local row = targetData[id] or { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", updatedAtUtcMs = 0, claimCount = 0 }
 				if row.state ~= "CLAIMED" then
@@ -283,7 +334,8 @@ script ObjectiveProgressLogic extends Logic
 		if quests == nil or achievements == nil then return rows end
 		local questData, achievementData = quests:GetData(), achievements:GetData()
 		local reset = self:ApplyCycleReset(questData, achievementData)
-		local refreshed = self:RefreshMilestones(owner, questData, achievementData)
+			local refreshed = self:RefreshMilestones(owner, questData, achievementData)
+			refreshed = self:RefreshEligibilityObjectives(owner, achievementData) or refreshed
 		if reset or refreshed then quests:Store(questData) achievements:Store(achievementData) end
 		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
 			if objective.enabled then
@@ -300,10 +352,12 @@ script ObjectiveProgressLogic extends Logic
 				for _, prerequisiteId in ipairs(objective.prerequisiteIds or {}) do table.insert(prerequisiteIds, prerequisiteId) end
 				local totalTarget = 0
 				for _, condition in ipairs(objective.conditions or {}) do totalTarget += condition.targetValue end
-				table.insert(rows, { objectiveId = id, kind = objective.kind, title = objective.title, description = objective.description, value = progress.value or 0, targetValue = progress.targetValue or totalTarget,
-					activityPoints = objective.activityPoints or 0, factType = objective.factType,
+					table.insert(rows, { objectiveId = id, kind = objective.kind, title = objective.title, description = objective.description, value = progress.value or 0, targetValue = progress.targetValue or totalTarget,
+						activityPoints = objective.activityPoints or 0, factType = objective.factType,
 						conditions = conditions, state = available and (progress.state or "AVAILABLE") or "LOCKED", cycle = objective.cycle, parentObjectiveId = objective.parentObjectiveId or "", step = objective.step or 0,
-					prerequisiteIds = prerequisiteIds, rewardJson = objective.rewardJson or "{}",
+						prerequisiteIds = prerequisiteIds, rewardJson = objective.rewardJson or "{}",
+							rewardChoices = objective.rewardChoices or {},
+						selectedChoiceId = progress.selectedChoiceId or "",
 					claimCount = progress.claimCount or 0, accepted = progress.accepted == true,
 					tracked = objective.kind == "QUEST" and questData.trackedObjectiveId == id,
 					repeatable = objective.repeatable, repeatLimit = objective.repeatLimit, sortOrder = objective.sortOrder })
@@ -316,11 +370,23 @@ script ObjectiveProgressLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Claim(Entity owner, string objectiveId, string clientActionId)
 		-- A single claim uses the same staged reward path as bulk claims.
-		return self:ApplyClaim(owner, objectiveId, clientActionId, true)
+		return self:ApplyClaimWithChoice(owner, objectiveId, "", clientActionId, true)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyClaim(Entity owner, string objectiveId, string clientActionId, boolean saveImmediately)
+		-- Preserves the existing non-choice claim surface for bulk and ordinary rewards.
+		return self:ApplyClaimWithChoice(owner, objectiveId, "", clientActionId, saveImmediately)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimChoice(Entity owner, string objectiveId, string choiceId, string clientActionId)
+		-- Claims exactly one server-authored choice through the same atomic reward transaction.
+		return self:ApplyClaimWithChoice(owner, objectiveId, choiceId, clientActionId, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyClaimWithChoice(Entity owner, string objectiveId, string choiceId, string clientActionId, boolean saveImmediately)
 		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if not _ObjectiveCatalogLogic:EnsureLoaded() then return { ok = false, code = "CATALOG_UNAVAILABLE" } end
 		-- Claims one completed objective atomically with its reward.
@@ -341,12 +407,24 @@ script ObjectiveProgressLogic extends Logic
 		local achievementData = achievementProgress:GetData()
 		self:ApplyCycleReset(questData, achievementData)
 		if not self:IsAvailable(objective, questData, achievementData, _UtcSchedulePolicyLogic:NowUtcMs()) then return { ok = false, code = "OBJECTIVE_LOCKED" } end
-		if (objective.activityPoints or 0) > 0 then return { ok = false, code = "DAILY_POINTS_AUTOMATIC" } end
-		self:RefreshMilestones(owner, questData, achievementData)
-		local entries = objective.kind == "QUEST" and questData.quests or achievementData.achievements
-		local row = entries[objectiveId]
-		if row == nil or row.state ~= "COMPLETABLE" then return { ok = false, code = "OBJECTIVE_NOT_COMPLETABLE" } end
-		local reward = _HttpService:JSONDecode(objective.rewardJson or "{}")
+			if (objective.activityPoints or 0) > 0 then return { ok = false, code = "DAILY_POINTS_AUTOMATIC" } end
+			self:RefreshMilestones(owner, questData, achievementData)
+			self:RefreshEligibilityObjectives(owner, achievementData)
+			local entries = objective.kind == "QUEST" and questData.quests or achievementData.achievements
+			local row = entries[objectiveId]
+			if row == nil or row.state ~= "COMPLETABLE" then return { ok = false, code = "OBJECTIVE_NOT_COMPLETABLE" } end
+			local reward = _HttpService:JSONDecode(objective.rewardJson or "{}")
+			local choices = objective.rewardChoices or {}
+			local selectedChoice = nil
+			if #choices > 0 then
+				if choiceId == "" then return { ok = false, code = "OBJECTIVE_CHOICE_REQUIRED" } end
+				for _, choice in ipairs(choices) do if choice.choiceId == choiceId then selectedChoice = choice break end end
+				if selectedChoice == nil then return { ok = false, code = "OBJECTIVE_CHOICE_INVALID" } end
+				reward = { items = {} }
+				reward.items[selectedChoice.itemId] = selectedChoice.amount
+			elseif choiceId ~= "" then
+				return { ok = false, code = "OBJECTIVE_CHOICE_NOT_ALLOWED" }
+			end
 		-- Rewards are paid through the ledger instead of being split here by authored shape. The
 		-- shape used to decide the store: `reward.wallet` went to the wallet writer and
 		-- `reward.stackables` to the inventory writer, so an id authored under the wrong key was
@@ -372,7 +450,7 @@ script ObjectiveProgressLogic extends Logic
 		-- objective still looks claimable. Mail cannot do this -- its per-store receipt IS the guard.
 		local granted = _ResourceLedgerSupportLogic:Grant(resources, inventory, "objective:" .. objectiveId .. ":" .. clientActionId, rewardItems)
 		if granted == nil or granted.ok ~= true then _PersistenceUnitOfWorkLogic:Rollback(unit) return granted or { ok = false, code = "REWARD_FAILED" } end
-		if reward.equipment ~= nil then
+			if reward.equipment ~= nil then
 			if inventory == nil then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "INVENTORY_MISSING" } end
 			for index, equipment in ipairs(reward.equipment) do
 				local inventoryData = inventory:GetData()
@@ -380,8 +458,27 @@ script ObjectiveProgressLogic extends Logic
 				local itemGrant = inventory:AddEquipmentOnce("objective:" .. objectiveId .. ":" .. clientActionId .. ":equipment:" .. tostring(index), instanceId, equipment.templateId or "", inventoryData.dataVersion)
 				if not itemGrant.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return itemGrant end
 			end
-		end
-		row.claimCount = (row.claimCount or 0) + 1
+			end
+			if (objective.eligibilityKey or "") ~= "" then
+				local resourceData = resources:CreateWorkingCopy()
+				resourceData.objectiveEligibility = resourceData.objectiveEligibility or { schemaVersion = 1 }
+				resourceData.objectiveEligibility[objective.eligibilityKey] = nil
+				if objective.eligibilityKey == "FIRST_NORMAL_ESCAPE" then
+					resourceData.rewardClaims = resourceData.rewardClaims or { schemaVersion = 1 }
+					resourceData.rewardClaims.FIRST_NORMAL_ESCAPE = true
+					resourceData.rewardClaims.firstNormalEscapeSkillId = selectedChoice ~= nil and selectedChoice.choiceId or ""
+					local legacy = resourceData.pendingRewards ~= nil and resourceData.pendingRewards.firstNormalEscape or nil
+					if legacy ~= nil then
+						legacy.state = "CLAIMED"
+						legacy.selectedSkillId = selectedChoice ~= nil and selectedChoice.choiceId or ""
+						legacy.claimedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+					end
+				end
+				resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+				resources:ReplaceData(resourceData)
+			end
+			row.claimCount = (row.claimCount or 0) + 1
+			if selectedChoice ~= nil then row.selectedChoiceId = selectedChoice.choiceId end
 		if objective.repeatable and row.claimCount < objective.repeatLimit then
 			row.values = { schemaVersion = 1 }
 			row.value = 0
@@ -419,7 +516,8 @@ script ObjectiveProgressLogic extends Logic
 		if not unit.ok then return unit end
 		local claimed, failed = 0, 0
 		for _, row in ipairs(snapshot) do
-			if row.kind == kind and row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0 then
+			if row.kind == kind and row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0
+				and #(row.rewardChoices or {}) == 0 then
 				local result = self:ApplyClaim(owner, row.objectiveId, clientActionId .. ":" .. row.objectiveId, false)
 				if result ~= nil and result.ok then
 					claimed += 1

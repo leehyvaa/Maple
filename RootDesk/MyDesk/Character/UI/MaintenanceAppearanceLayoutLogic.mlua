@@ -24,7 +24,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		self.Connections={}
 		local view=_CharacterDetailUILogic
 		local candidate=view.AppearanceConfirmPopup:GetChildByName("Panel"):GetChildByName("ApplyCandidate")
-		table.insert(self.Connections,{entity=candidate,connection=candidate:ConnectEvent(ButtonClickEvent,function() self.ApplyPersonality=true; _CharacterAppearanceSelectionSupportLogic:ConfirmAppearanceChange(view) end)})
+		if isvalid(candidate) then candidate.Enable=false end
 		local actions={
 			Current=function() self.CurrentPreview=true; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view); self:Render() end,
 			After=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view); self:Render() end,
@@ -46,27 +46,24 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderConfirmation(string mode)
-		-- Offers the personality choice without changing the authoritative token-spend pipeline.
+		-- Pure appearance confirmation; never touches or alters personality.
 		self.ApplyPersonality=false
 		local view=_CharacterDetailUILogic
 		local candidate=view.AppearanceConfirmPopup:GetChildByName("Panel"):GetChildByName("ApplyCandidate")
-		candidate.Enable=_UIScreenStateLogic.CurrentScreen=="APPEARANCE" and mode=="APPLY"
+		if isvalid(candidate) then candidate.Enable=false end
 		if _UIScreenStateLogic.CurrentScreen=="APPEARANCE" then
-			view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text=mode=="BUY" and "구매 후 변경" or "현재 성격 유지"
+			view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text=mode=="BUY" and "구매 후 변경" or "외형 변경"
 			view.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text="취소"
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void HandleResult(string action, boolean success)
-		-- Resolves a generated personality choice only after the appearance transaction succeeds.
+		-- Appearance change is purely cosmetic; returns to previous screen on success.
 		if not success or _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
-		local view=_CharacterDetailUILogic
 		if action=="Customize" then
-			local character=view:CurrentCharacter()
-			local choice=character ~= nil and character.pendingPersonalityChoice or nil
-			if choice~=nil and choice.state=="PENDING" then view:ResolvePersonality(self.ApplyPersonality) else _MaintenanceDetailLayoutLogic:Back() end
-		elseif action=="Personality" then _MaintenanceDetailLayoutLogic:Back() end
+			_MaintenanceDetailLayoutLogic:Back()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
