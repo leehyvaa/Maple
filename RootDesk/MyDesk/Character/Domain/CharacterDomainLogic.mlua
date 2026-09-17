@@ -85,9 +85,15 @@ script CharacterDomainLogic extends Logic
 			character.uniqueSkillId = self:ResolveDefaultUniqueSkillId(character)
 			changed = character.uniqueSkillId ~= "" or changed
 		end
-		if character.uniqueSkillLevel == nil then
-			character.uniqueSkillLevel = 1
-			changed = true
+		-- Normalize persisted levels against the authored power-score ceiling without changing skill identity.
+		local maximumUniqueLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
+		if maximumUniqueLevel > 0 then
+			local level = tonumber(character.uniqueSkillLevel) or 1
+			local normalized = math.max(1, math.min(maximumUniqueLevel, math.floor(level)))
+			if character.uniqueSkillLevel ~= normalized then
+				character.uniqueSkillLevel = normalized
+				changed = true
+			end
 		end
 		if character.skillSlots == nil then
 			character.skillSlots = {}

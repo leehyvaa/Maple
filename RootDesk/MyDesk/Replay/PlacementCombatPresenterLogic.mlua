@@ -468,7 +468,8 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		-- Catalog loading can yield on first use; start the motion clock only after it finishes.
 		local generation = self.Generation
-		local visual = kind == "SKILL" and _SkillSourceCatalogLogic:GetFirstJobPresentation(skillId or "") or nil
+		local visual = kind == "SKILL" and (_UniqueSkillEvolutionCatalogLogic:GetPresentation(skillId or "",1)
+			or _SkillSourceCatalogLogic:GetFirstJobPresentation(skillId or "")) or nil
 		if generation ~= self.Generation or record.dead or not isvalid(record.entity) then return end
 		record.motionVisual = visual
 		self:ObserveMotion(record)
@@ -770,6 +771,18 @@ script PlacementCombatPresenterLogic extends Logic
 		elseif kind == "MP" and record ~= nil then
 			record.mp, record.maxMp = cue.mp or 0, cue.maxMp or record.maxMp
 			self:RenderBars(record)
+		elseif kind == "UNIQUE_EFFECT" and record ~= nil and not record.dead then
+			-- Passive visuals use the existing bounded effect slots and never interrupt avatar actions.
+			if cue.eventKind ~= "CAST" and cue.eventKind ~= "AREA_END" then
+				local visualId=cue.visualSkillId or cue.skillId or ""
+				local visual=_UniqueSkillEvolutionCatalogLogic:GetPresentation(visualId,1)
+					or _PresentationAssetCatalogLogic:GetSkillVisual(visualId)
+				if visual~=nil and record.avatar then
+					self:PlaySkillEffectClips(record,self.Units[cue.targetId],visual)
+				end
+			end
+		elseif kind == "MAX_HP" and record ~= nil then
+			record.maxHp=cue.maxHp record.hp=cue.hp self:RenderBars(record)
 		elseif kind == "MANA_SKILL" and record ~= nil and not record.dead then
 			self:RequestMotion(unitId, record, "SKILL", cue.targetId or "", cue.skillId or "")
 		elseif kind == "WINDUP" or kind == "ATTACK" then

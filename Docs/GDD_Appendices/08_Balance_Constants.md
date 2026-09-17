@@ -18,7 +18,7 @@
 | `MAX_EQUIPPED_ACTIVE` | 3 | 최대 액티브 스킬 장착 가능 개수 = `activeAllowed` 슬롯 수 (1·3·5번) |
 | `MAX_EQUIPPED_TOP` | 1 | 최대 궁극 스킬 장착 가능 개수 = `topAllowed` 슬롯 수 (5번) |
 | `UNIQUE_SKILL_INITIAL_LEVEL` | 1 | 생성 시 고유 스킬 레벨 |
-| `UNIQUE_SKILL_MAX_LEVEL` | 5 | 고유 스킬 최대 레벨 = `SkillPowerScoreData`의 `UNIQUE_LEVEL` 행 수 (4차 승급 완료 시 Lv5) |
+| `UNIQUE_SKILL_MAX_LEVEL` | 5 | 고유 스킬 최대 레벨 = `SkillPowerScoreData`의 `UNIQUE_LEVEL` 행 수 (4차 승급 완료 시 Lv5 도달) |
 | `INHERITED_SKILL_MAX_LEVEL` | 4 | 전승 스킬 최대 레벨. `SkillPowerScoreData`의 `INHERITED_LEVEL` 행 수 = `SkillGradeEconomyData`의 `retirementLegacyLevel` 최댓값(전설 4) |
 | `INHERITED_SKILL_UNIQUE_LEVEL_DELTA` | -1 | 고유 스킬 전승 시 레벨 감소량 |
 | `INHERITED_SKILL_REINHERIT_LEVEL_DELTA` | -1 | 전승 스킬 재전승 시 레벨 감소량 |

@@ -397,6 +397,8 @@ script PresentationAssetCatalogLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string GetSkillDisplayName(string skillId)
 		-- Resolves a canonical or legacy skill ID through the client-safe presentation dataset.
+		local evolution = _UniqueSkillEvolutionCatalogLogic:Get(skillId, 1)
+		if evolution ~= nil then return evolution.name end
 		local source = _SkillSourceCatalogLogic:GetFirstJobUnique(skillId)
 		if source ~= nil then return source.name end
 		if not self:EnsureLoaded() or skillId == nil or skillId == "" then
@@ -413,6 +415,8 @@ script PresentationAssetCatalogLogic extends Logic
 
 	method table GetSkillVisual(string skillId)
 		-- Returns skill visual for the current caller.
+		local evolution=_UniqueSkillEvolutionCatalogLogic:GetPresentation(skillId,1)
+		if evolution~=nil then return evolution end
 		local source = _SkillSourceCatalogLogic:GetFirstJobUnique(skillId)
 		if source ~= nil then return { iconRuid = source.iconImageRuid, iconImageRuid = source.iconImageRuid } end
 		if not self:EnsureLoaded() or skillId == nil or skillId == "" then

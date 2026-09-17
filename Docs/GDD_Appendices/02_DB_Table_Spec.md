@@ -390,7 +390,7 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
-- 기존 전투용 `SkillCatalogData` 57행과 분리된 원본 카탈로그다. 신규 캐릭터의 고유 스킬 ID·이름·아이콘은 여기서 1차 스킬을 원본 ID로 중복 제거한 29종을 사용한다(`unique_first_job_<원본ID>`, 스킬별 동일 확률). 29종의 전투 효과·툴팁 수치는 `SkillSourceCatalogLogic:GetCombatRule`에서 정의하며 기존 18종 고유 스킬은 저장 호환으로 유지한다. 원본 CSV는 출처 자료이며 우리 게임 환산 수치와 분리한다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
+- 기존 전투용 `SkillCatalogData` 57행과 분리된 원본 카탈로그다. 신규 캐릭터의 고유 스킬 지급은 `UniqueSkillEvolutionData.csv`의 10계열을 사용하며, 이 원본 스킬트리에서 파생한 `unique_first_job_*` 29종은 기존 저장 호환과 회귀 검증을 위해 보존한다. 29종의 전투 효과·툴팁 수치는 `SkillSourceCatalogLogic:GetCombatRule`에서 정의하며 기존 18종 고유 스킬도 저장 호환으로 유지한다. 원본 CSV는 출처 자료이며 우리 게임 환산 수치와 분리한다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 ### 수동 탐험 기록과 발자국 관측

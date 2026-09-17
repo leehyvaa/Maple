@@ -27,6 +27,7 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 		defender.physicalReductionBp = (target.physicalReductionBp or 0) + temporaryReductionBp
 		defender.magicReductionBp = (target.magicReductionBp or 0) + temporaryReductionBp
 		defender.vulnerableBp = target.vulnerableBp
+		defender.evolutionPressureBp = target.evolutionPressureBp
 		defender.elementResistBp = target.elementResistBp
 		defender.fireResistBp = target.fireResistBp
 		defender.iceResistBp = target.iceResistBp
@@ -89,6 +90,7 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 			local themeEffectBp = _DungeonExplorationRulesLogic:GetThemeElementEffectBp(source.dungeonTheme, result.element)
 			result.coefficientBp = math.max(0, math.floor(result.coefficientBp * themeEffectBp / basisPoints))
 		end
+		_UniqueSkillEvolutionCombatLogic:ModifyDamage(source, result)
 		return result
 	end
 

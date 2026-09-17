@@ -133,7 +133,8 @@ script PlacementCombatGridLogic extends Logic
 		if unit.state ~= "RECOVERY" then ctx.setState(unit, "MOVING", 0) end
 		if ctx.tick < (unit.nextCellMoveTick or 1) then return true end
 		local slow = unit.statuses["SLOW"]
-		local speedBp = slow ~= nil and math.max(1, ctx.basisPoints - slow.magnitudeBp) or ctx.basisPoints
+		local slowBp = math.max(slow ~= nil and slow.magnitudeBp or 0, unit.evolutionSlowBp or 0)
+		local speedBp = math.max(1, ctx.basisPoints - slowBp)
 		unit.nextCellMoveTick = ctx.tick + math.ceil(ctx.decisionIntervalTicks * ctx.basisPoints / speedBp)
 		local nextCell = self:NextCell(ctx.units, unit, target)
 		if nextCell == unit.cell then

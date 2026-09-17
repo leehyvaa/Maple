@@ -1,0 +1,192 @@
+@Logic
+script UniqueSkillEvolutionFixtureLogic extends Logic
+
+	@ExecSpace("Server")
+	method void RunDeterminism()
+		-- Maker-only RPC keeps long fixture execution on the normal server script scheduler.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		_CombatDeterminismFixtureLogic:RunDiagnostics()
+	end
+
+	@ExecSpace("Server")
+	method void Run()
+		-- Synthetic units only; never reads or mutates a player account.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		local U=_UniqueSkillEvolutionCombatLogic
+		assert(#_UniqueSkillEvolutionCatalogLogic:GetIds()==10)
+		local function unit(id,team,cell,skill,level,index)
+		 local point=_PlacementCombatGridLogic:Cell(cell)
+		 return {id=id,team=team,cell=cell,gridQ=point.q,gridR=point.r,rangeCells=3,alive=true,hp=10000,maxHp=10000,attack=100,magic=200,criticalBp=0,criticalDamageBp=15000,dodgeBp=0,accuracyBp=0,physicalReductionBp=0,magicReductionBp=0,threat=0,statuses={},shieldStacks={},modifiers={},stats={},uniqueSkillId=skill,uniqueSkillLevel=level,hitIFrameTicks=0,positionMilli=0,stableIndex=index,basicSkill={id='BASIC',effect={kind='DAMAGE',coefficientBp=10000,damageType='PHYSICAL'}}}
+		end
+		local function run(id,level)
+		 local a=unit('C1','PARTY',19,id,level,1)
+		 local b=unit('EnemyA','MONSTER',20,'',1,2)
+		 local c=unit('EnemyB','MONSTER',21,'',1,3)
+		 local ctx={tick=100,units={a,b,c},cues={},rng={state=123,drawIndex=0},coverage={},projectiles={},decisionIntervalTicks=5}
+		 ctx.selectTarget=function() return b end
+		 ctx.pushCue=function(cue) table.insert(ctx.cues,cue) end
+		 ctx.setState=function(u,s,t) u.state=s u.stateUntil=t end
+		 _PlacementCombatManaLogic:Initialize(a)
+		 _PlacementCombatManaLogic:Initialize(b)
+		 _PlacementCombatManaLogic:Initialize(c)
+		 assert(a.evolution and a.evolution.rule.stage==level,id)
+		 a.hp=5000 a.mp=a.maxMp
+		 _PlacementCombatManaLogic:TryCast(ctx,a)
+		 for i=1,8 do
+		  ctx.tick=100+i*10
+		  local skill=_MasterDataValueLogic:CopyValue(a.basicSkill)
+		  U:BeginAction(a,skill,ctx.tick) a.resolvingSkill=skill
+		  _HeadlessCombatEffectLogic:ApplyDamageKindEffect(a,b,skill.effect,ctx.units,{},ctx.cues,ctx.tick,ctx.rng,10000)
+		  a.resolvingSkill=nil
+		 end
+		 a.mp=a.maxMp
+		 _PlacementCombatManaLogic:TryCast(ctx,a)
+		 for tick=181,500 do
+		  _PlacementCombatManaLogic:TickPassives(ctx.units,ctx.cues,tick)
+		  U:Tick(ctx.units,ctx.cues,tick,ctx.rng)
+		 end
+		 assert(a.hp>=0 and a.hp<=a.maxHp and b.hp>=0 and c.hp>=0,id)
+		 assert(#ctx.cues<2000,id..' runaway')
+		 return a.hp,b.hp,c.hp,#ctx.cues,ctx.rng.drawIndex
+		end
+		for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
+		 for level=1,5 do
+		  local a,b,c,d,e=run(id,level)
+		  local aa,bb,cc,dd,ee=run(id,level)
+		  assert(a==aa and b==bb and c==cc and d==dd and e==ee,'nondeterministic '..id)
+		  log('DE-TEST EVOLUTION_STAGE '..id..' stage='..tostring(level)..' hp='..tostring(a)..' targetHp='..tostring(b)..' cues='..tostring(d))
+		 end
+		end
+		log('DE-TEST EVOLUTION_SMOKE_PASS stages=50 repeat=2')
+	end
+
+	@ExecSpace("Server")
+	method void RunEdges()
+		-- Detached edge cases only; no account writes.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+        local U=_UniqueSkillEvolutionCombatLogic
+        local checks=0
+        local function check(ok,label)
+            checks=checks+1
+            assert(ok,"EVOLUTION_EDGE "..label)
+        end
+        local function unit(id,team,cell,skill,level,index)
+            local point=_PlacementCombatGridLogic:Cell(cell)
+            local u={id=id,team=team,cell=cell,gridQ=point.q,gridR=point.r,rangeCells=3,alive=true,hp=10000,maxHp=10000,attack=100,magic=200,criticalBp=0,criticalDamageBp=15000,dodgeBp=0,accuracyBp=0,physicalReductionBp=0,magicReductionBp=0,threat=0,statuses={},shieldStacks={},modifiers={},stats={},uniqueSkillId=skill,uniqueSkillLevel=level,hitIFrameTicks=0,positionMilli=0,stableIndex=index,basicSkill={id="BASIC",effect={kind="DAMAGE",coefficientBp=10000,damageType="PHYSICAL"}}}
+            _PlacementCombatManaLogic:Initialize(u)
+            return u
+        end
+        local function context(a,b)
+            return U:Context(a,{a,b},{},100,{state=123,drawIndex=0})
+        end
+        local function hit(c)
+            local a,b=c.source,c.units[2]
+            local skill=_MasterDataValueLogic:CopyValue(a.basicSkill)
+            U:BeginAction(a,skill,c.tick) a.resolvingSkill=skill
+            _HeadlessCombatEffectLogic:ApplyDamageKindEffect(a,b,skill.effect,c.units,{},c.cues,c.tick,c.rng,10000)
+            a.resolvingSkill=nil
+        end
+        for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
+            for level=1,5 do
+                local text=_UniqueSkillEvolutionCatalogLogic:Describe(id,level)
+                check(text~="" and not string.find(text,"{",1,true) and not string.find(text,"?",1,true),id.." description")
+            end
+        end
+        local a=unit("A","PARTY",19,"unique_v2_vitality",4,1)
+        local b=unit("B","MONSTER",20,"",1,2)
+        local c=context(a,b)
+        U:Cast(c,a)
+        check(a.maxHp==11000,"vitality max hp")
+        a.hp=a.maxHp
+        for i=1,20 do U:Heal(c,1000) end
+        local shields=0 for _,s in ipairs(a.shieldStacks) do shields=shields+s.amount end
+        check(shields==1500,"overheal owner cap")
+        _PlacementCombatManaLogic:TickPassives(c.units,c.cues,100+U:Ticks(6))
+        check(a.maxHp==10000 and a.hp==10000,"max hp expiry clamp")
+        check(c.cues[#c.cues-1].type=="MAX_HP","max hp expiry cue")
+        a=unit("A","PARTY",19,"unique_v2_flurry",4,1) c=context(a,b)
+        for i=1,5 do c.tick=100+i hit(c) end
+        check(a.uniqueHasteBp==1800 and a.evolution.combo==5,"flurry stacks")
+        U:Tick(c.units,c.cues,200,c.rng)
+        check(a.uniqueHasteBp==800 and a.evolution.combo==0,"flurry expiry")
+        a=unit("A","PARTY",19,"unique_v2_ignition",2,1) c=context(a,b)
+        c.rootActionId="DOT" U:AddDot(c,b,1) a.magic=9999
+        local before=b.hp U:Tick(c.units,c.cues,100+U:Ticks(1),c.rng)
+        check(before-b.hp<30,"dot offense snapshot")
+        a=unit("A","PARTY",19,"unique_v2_frost",2,1) b=unit("B","MONSTER",20,"",1,2) c=context(a,b)
+        for i=1,3 do U:Cold(c,b) end
+        check(b.statuses.STUN~=nil,"freeze")
+        local expiry=b.statuses.STUN.expireTick
+        for i=1,3 do U:Cold(c,b) end
+        check(b.statuses.STUN.expireTick==expiry,"refreeze immunity")
+        a.alive=false a.hp=0 U:Tick(c.units,c.cues,101,c.rng)
+        check(b.statuses.STUN==nil,"owner death clears freeze")
+        a=unit("A","PARTY",19,"unique_v2_frost",2,1) c=context(a,b) b.boss=true
+        for i=1,3 do U:Cold(c,b) end
+        check(b.statuses.STUN==nil,"boss freeze immune")
+        a=unit("A","PARTY",19,"unique_v2_bulwark",4,1) b=unit("B","PARTY",20,"unique_v2_bulwark",4,2) b.team="MONSTER" c=context(a,b)
+        hit(c)
+        check(#c.cues<10 and a.hp<10000 and b.hp<10000,"reflection bounded")
+        check(b.evolution.stored>0,"own reduction stored")
+        a=unit("A","PARTY",19,"unique_v2_lightning",2,1) b=unit("B","PARTY",20,"unique_v2_shadow",1,2) a.team="MONSTER" b.maxMp=3 c=context(a,b)
+        hit(c)
+        check((b.mp or 0)==0.5,"direct derived target mana once")
+        a=unit("A","PARTY",19,"unique_v2_lightning",4,1) b=unit("B","PARTY",20,"unique_v2_shadow",1,2) a.team="MONSTER" b.maxMp=3 c=context(a,b)
+        local other=unit("C","PARTY",21,"",1,3) table.insert(c.units,other)
+        a.evolution.link={ids={b.id,other.id},expire=200,nextTick=100,magic=100,rootActionId="LINK"}
+        U:Tick(c.units,c.cues,100,c.rng) U:Tick(c.units,c.cues,100+U:Ticks(1),c.rng)
+        check(b.mp==1,"link pulses grant target mana independently")
+        a=unit("A","PARTY",19,"unique_v2_ignition",4,1) a.team="MONSTER" b.mp=0 c=context(a,b)
+        a.evolution.fields={{cell=b.cell,expire=200,nextTick=100,magic=100,rootActionId="FIELD"}}
+        U:Tick(c.units,c.cues,100,c.rng) U:Tick(c.units,c.cues,100+U:Ticks(1),c.rng)
+        check(b.mp==1,"field pulses grant target mana independently")
+        a=unit("A","PARTY",19,"unique_v2_resonance",4,1) b=unit("B","MONSTER",20,"",1,2) c=context(a,b)
+        for i=1,5 do
+            c.tick=100+i*20 hit(c)
+            U:Tick(c.units,c.cues,c.tick+U:Ticks(0.4),c.rng)
+        end
+        check(a.evolution.charge==5,"echo charge once per action")
+        local rejected={id="heal",effect={kind="HEAL"}}
+        U:BeginAction(a,rejected,300)
+        check(a.evolution.charge==5,"non damage does not consume")
+        local attack={id="SLOT_ATTACK",grade="COMMON",effect={kind="DAMAGE",coefficientBp=10000,flatDamage=100,damageType="PHYSICAL"}}
+        U:BeginAction(a,attack,300) a.resolvingSkill=attack
+        check(a.evolution.charge==0 and attack.evolutionReplayBp==4000,"replay consumed")
+        _HeadlessCombatEffectLogic:ApplyDamageKindEffect(a,b,attack.effect,c.units,{},c.cues,300,c.rng,10000)
+        a.resolvingSkill=nil a.attack=9999
+        local beforeReplay=b.hp
+        U:Tick(c.units,c.cues,300+U:Ticks(0.6),c.rng)
+        check(beforeReplay-b.hp>50 and beforeReplay-b.hp<100,"replay snapshot flat scale")
+        check(#a.evolution.events==0,"no replay recursion")
+        local originalVisual=false for _,cue in ipairs(c.cues) do if cue.visualSkillId=="SLOT_ATTACK" then originalVisual=true end end
+        check(originalVisual,"replay original visual")
+        a=unit("A","PARTY",19,"unique_v2_gravity",4,1) b=unit("B","MONSTER",20,"",1,2) c=context(a,b)
+        b.boss=true U:Cast(c,b)
+        check(b.cell==20,"boss pull immune")
+        a.alive=false a.hp=0 local count=#c.cues U:Tick(c.units,c.cues,300,c.rng)
+        check(a.evolution.area==nil and #c.cues==count,"death cancels area without burst")
+        log("DE-TEST EVOLUTION_EDGE_PASS checks="..tostring(checks))
+	end
+
+    @ExecSpace("Server")
+    method void RunBattles()
+        -- Full synthetic battle pipeline with real unit building, AI, MP, effect ticks and result serialization.
+        if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+        local count=0
+        for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
+            for level=1,5 do
+                local snapshots=_HeadlessCombatLogic:BuildReadinessSnapshots()
+                for _,snapshot in ipairs(snapshots) do snapshot.uniqueSkillId=id snapshot.uniqueSkillLevel=level end
+                local encounter=_CombatDefinitionRepositoryLogic:BuildCombatEncounter("NORMAL")
+                local a=_HeadlessCombatLogic:RunBattle(snapshots,encounter,123)
+                local b=_HeadlessCombatLogic:RunBattle(snapshots,encounter,123)
+                assert(a.winner~="INVALID" and a.budgetOk and b.budgetOk,id.." budget")
+                assert(_HeadlessCombatLogic:BuildSignature(a)==_HeadlessCombatLogic:BuildSignature(b),id.." replay")
+                assert(a.simRuleVersion=="placement-hex-56-evolution-v8",id.." version")
+                count=count+1
+                log("DE-TEST EVOLUTION_BATTLE "..id.." stage="..tostring(level).." cues="..tostring(#a.cues))
+            end
+        end
+        log("DE-TEST EVOLUTION_BATTLES_PASS count="..tostring(count).." repeat=2")
+    end
+end

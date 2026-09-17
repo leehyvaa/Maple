@@ -183,7 +183,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다. Maker Play 본부의 **스킬 시연**은 1~4차 원본을 읽어 `GetSourcePresentation`의 기본 조합과 `GetAnimations`의 개별 클립을 확인한다. 실제 전투 연결 여부와 리소스 보유 여부는 별개이며 시연은 데이터를 수정하지 않는다.
 - 에너지 볼트 원본 ID `2001004`는 공식 리소스 검색에 패키지가 없어 기존 이름 대응 후보 `skill/200.img/skill/2001008`을 유지한다. `ball`(`d393500fd23f4537a2dd1f65089fc4a1`) → `hit/0` 순서로 재생하며 현대 리소스를 구버전 원본과 동일하다고 표시하지 않는다. 럭키 세븐 `effect`(`0ae88fa494e743158da6ddb81c0c55f2`)의 프레임 피벗 X가 약 104~111px인 점을 공식 리소스 상세로 확인했고, 재생 코드에서 원점을 보정한다. 원본 카탈로그·리소스 자체는 수정하지 않는다.
-- 기존 전투용 `SkillCatalogData` 57행과 분리된 원본 카탈로그다. 신규 캐릭터의 고유 스킬 ID·이름·아이콘은 여기서 1차 스킬을 원본 ID로 중복 제거한 29종을 사용한다(`unique_first_job_<원본ID>`, 스킬별 동일 확률). 29종의 전투 효과·툴팁 수치는 `SkillSourceCatalogLogic:GetCombatRule`에서 정의하며 기존 18종 고유 스킬은 저장 호환으로 유지한다. 원본 CSV는 출처 자료이며 우리 게임 환산 수치와 분리한다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
+- 기존 전투용 `SkillCatalogData` 57행과 분리된 원본 카탈로그다. 기존 `unique_first_job_*` 29종은 저장 호환으로 보존한다. 신규 지급은 `UniqueSkillEvolutionData.csv`의 10계열을 균등 선택한다. 29종의 전투 효과·툴팁 수치는 `SkillSourceCatalogLogic:GetCombatRule`에서 정의하며 기존 18종 고유 스킬은 저장 호환으로 유지한다. 원본 CSV는 출처 자료이며 우리 게임 환산 수치와 분리한다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 - 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `d6472fa501f54833b037f1af514594f6`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
@@ -220,3 +220,11 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 
 
 정비 A2/B/C2 및 외모 D2는 기존 아바타 외형·장비·스킬 RUID를 재사용한다. 캐릭터·교관 갤러리는 임무 UI의 패널 `c26a3cc43a2347979a54ad4d35292271`, 이름 띠 `2ea3f873108a4538849929efeb21df38`, 버튼 `50426b5b1ee44bc5a1c10355b0e9ad03`을 재사용한다. 선택 탭은 청록 밑줄, 선택 카드는 골드 테두리로 표시한다. HTML 계획서는 배열 참고이며 별도 HTML 스타일을 이식하지 않는다. 외모 후보 수는 계속 서버 `appearanceOptions`를 사용한다.
+
+## 진화 고유 스킬 (2026-09-17)
+
+`UniqueSkillEvolutionData.csv`는 10계열 × 5단계 = 50행이다. 고유 레벨 상한은 Lv5이며 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 1~5행을 사용한다. stage 5(`_s5`)는 향후 Lv5 전용 디자인의 독립 교체 지점이며 현재는 같은 계열 stage 4의 수치·설명·연출을 그대로 복제한다. 전승 상한 Lv4는 별도 `INHERITED_LEVEL`로 유지한다.
+
+밸런스는 `parametersJson`, 이름은 `displayName`, 설명은 `descriptionTemplate`에서 편집한다. `{key}`는 그대로, `{key%}`는 BP÷100으로 출력한다. 상위 단계 행은 이전 기능을 포함한 누적 수치이며 별도 하위 핸들러를 실행하지 않는다. 계열/단계/정렬 순서와 50행 개수는 로더가 검증한다.
+
+이펙트는 `casterRuid`/`hitRuid`/`iconRuid`, 실제 사용 이름은 `visualName`, 출처는 `resourcePackId`, 대체 여부는 `visualStatus`에서 관리한다. 기존 1~4단계 리소스 검증 결과를 유지하며, 현재 5단계는 4단계 리소스를 의도적으로 재사용한다. 세부 적용표는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조한다.

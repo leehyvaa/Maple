@@ -459,6 +459,8 @@ script SkillDescriptionPresenterLogic extends Logic
 		if rule == nil then
 			return self:Copy("skill.desc.fallback")
 		end
+		local evolution = _UniqueSkillEvolutionCatalogLogic:Describe(rule.skillId or "", level)
+		if evolution ~= "" then return evolution end
 		local combat = _SkillSourceCatalogLogic:GetCombatRule(rule.skillId or "", level)
 		if combat ~= nil then return self:DescribeUniqueCombat(combat, rule.sourceKind or "ACTIVE", level) end
 		if rule.combatEffectStatus == "UNCONNECTED" then

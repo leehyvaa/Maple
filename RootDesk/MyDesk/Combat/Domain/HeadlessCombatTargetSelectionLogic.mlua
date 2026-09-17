@@ -10,6 +10,11 @@ script HeadlessCombatTargetSelectionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsBetterTarget(table candidate, table best, table source, string rule)
 		-- Compares two alive candidates for one target rule without sorting.
+		if rule=="NEAREST" and candidate.team~=source.team then
+			local hidden=candidate.evolutionStealth==true
+			local bestHidden=best.evolutionStealth==true
+			if hidden~=bestHidden then return not hidden end
+		end
 		if rule == "LOWEST_HP" or rule == "ALLY_LOWEST_HP" then
 			if candidate.hp * best.maxHp < best.hp * candidate.maxHp then
 				return true

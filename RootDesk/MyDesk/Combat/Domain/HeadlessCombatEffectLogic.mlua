@@ -8,6 +8,7 @@ script HeadlessCombatEffectLogic extends Logic
 		self:TickStatuses(units, cues, tick, coverage)
 		_PlacementCombatManaLogic:TickPassives(units, cues, tick)
 		self:TickShields(units, cues, tick)
+		_UniqueSkillEvolutionCombatLogic:Tick(units, cues, tick, rng)
 		self:LandProjectiles(units, projectiles, cues, tick, rng, coverage)
 	end
 
@@ -282,6 +283,7 @@ script HeadlessCombatEffectLogic extends Logic
 			if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "lucky") then
 				amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).luckySkillEffectBp or 0))
 			end
+			amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - (target.evolutionHealReductionBp or 0)))
 			local before = target.hp
 			target.hp = math.min(target.maxHp, target.hp + amount)
 			source.healingDone = (source.healingDone or 0) + (target.hp - before)
@@ -293,6 +295,9 @@ script HeadlessCombatEffectLogic extends Logic
 				amount = target.hp - before,
 				remainingHp = target.hp })
 			local overheal = math.max(0, amount - (target.maxHp - before))
+			if effect.evolutionHeal == true then
+				_UniqueSkillEvolutionCombatLogic:Overheal(source, target, overheal, cues, tick)
+			end
 			local overhealToShieldBp = (source.modifiers or {}).overhealToShieldBp or 0
 			if overheal > 0 and overhealToShieldBp > 0 then
 				local shieldAmount = math.min(_HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target),
@@ -452,11 +457,17 @@ script HeadlessCombatEffectLogic extends Logic
 			"TEMP_DAMAGE_REDUCTION",
 			damageEffect.damageType or "PHYSICAL")
 		local defender = _HeadlessCombatDamageResolutionLogic:BuildDamageDefender(target, temporaryReductionBp)
-		return _CombatFormulaLogic:ResolveDamage(source,
-			defender,
-			damageEffect,
-			_HeadlessCombatResultLogic:NextRandom(rng) % basisPoints,
-			_HeadlessCombatResultLogic:NextRandom(rng) % basisPoints)
+		local hitRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
+		local critRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
+		local result = _CombatFormulaLogic:ResolveDamage(source, defender, damageEffect, hitRoll, critRoll)
+		if target.evolution ~= nil and target.evolution.rule.family == "bulwark" and result.hit then
+			local unguarded = _MasterDataValueLogic:CopyValue(defender)
+			unguarded.physicalReductionBp = (unguarded.physicalReductionBp or 0) - target.evolution.reductionBp
+			unguarded.magicReductionBp = (unguarded.magicReductionBp or 0) - target.evolution.reductionBp
+			local without = _CombatFormulaLogic:ResolveDamage(source, unguarded, damageEffect, hitRoll, critRoll)
+			result.evolutionPrevented = math.max(0, without.amount - result.amount)
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -507,7 +518,22 @@ script HeadlessCombatEffectLogic extends Logic
 			pierceIndex = effect.pierceIndex,
 			pierceCount = effect.pierceCount,
 			pierceScaleBp = effect.pierceScaleBp })
-		_PlacementCombatManaLogic:OnDamage(source, target, remaining, cues, tick)
+		if effect.evolutionDerived ~= true then
+			_PlacementCombatManaLogic:OnDamage(source, target, remaining, cues, tick)
+			if remaining > 0 then
+				local action = source.resolvingSkill or {}
+				local root = action.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(action.id or "")
+				target.evolutionManaRoots = target.evolutionManaRoots or {}
+				target.evolutionManaRoots[root] = true
+			end
+		elseif remaining > 0 then
+			target.evolutionManaRoots = target.evolutionManaRoots or {}
+			local root = effect.rootActionId or ""
+			if target.evolutionManaRoots[root] ~= true then
+				target.evolutionManaRoots[root] = true
+				_PlacementCombatManaLogic:Gain(target, 0.5, cues, tick)
+			end
+		end
 		if target.alive and target.hp > 0 and target.team == "MONSTER" and remaining > 0
 			and (target.knockbackMilli or 0) > 0 then
 			local direction = target.positionMilli >= source.positionMilli and 1 or -1
@@ -592,7 +618,10 @@ script HeadlessCombatEffectLogic extends Logic
 			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
 			return
 		end
+		local beforeHp = target.hp
 		self:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
+		_UniqueSkillEvolutionCombatLogic:AfterHit(source, target, effect, units, cues, tick, rng,
+			math.max(0, beforeHp - target.hp), result.evolutionPrevented or 0)
 	end
 
 	@ExecSpace("ServerOnly")

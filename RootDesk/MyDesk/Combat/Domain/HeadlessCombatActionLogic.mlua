@@ -312,6 +312,10 @@ script HeadlessCombatActionLogic extends Logic
 				end
 			end
 			local pendingSkill = unit.pendingSkill or unit.skill
+			if unit.evolution ~= nil then
+				pendingSkill = _MasterDataValueLogic:CopyValue(pendingSkill)
+				_UniqueSkillEvolutionCombatLogic:BeginAction(unit, pendingSkill, ctx.tick)
+			end
 			unit.resolvingSkill = pendingSkill
 			if target ~= nil and target.alive then
 				local targetRule = pendingSkill.targetRule or "NEAREST"
