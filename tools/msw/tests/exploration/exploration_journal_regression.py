@@ -131,7 +131,10 @@ def footprint_harness():
                 SpriteGUIRendererComponent={},CanvasGroupComponent={GroupAlpha=0}}
             e.UITransformComponent.Entity=e
             function e:GetChildByName(key) return self.children[key] end
-            function e:ConnectEvent(event,callback) self.callbacks[event]=callback; return callback end
+            function e:ConnectEvent(event,callback)
+                assert(self.callbacks[event]==nil,'duplicate journal subscription: '..event)
+                self.callbacks[event]=callback; return callback
+            end
             function e:DisconnectEvent(event,callback) assert(self.callbacks[event]==callback); self.callbacks[event]=nil end
             function e:Destroy() self.destroyed=true end
             e.TextGUIRendererComponent={Entity=e,Text='',
@@ -145,7 +148,7 @@ def footprint_harness():
                 end}
             return e
         end
-        function setupPresenter()
+        function setupPresenter(deferBind)
             local p=_ExplorationJournalPresenterLogic
             local root='/ui/ManualExplorationUI/ScreenRoot/Window'
             local paths={}
@@ -173,8 +176,16 @@ def footprint_harness():
             local content=uiEntity('Content'); content.Parent=tip
             local text=uiEntity('Text'); text.Parent=content
             content.children.Text=text; tip.children.Content=content
-            content.ScrollLayoutGroupComponent={Entity=content,position=0,
+            -- Public API mirror p382 and the reported Maker error take precedence over the
+            -- stale .d.mlua alias. A plain Lua table would silently accept VerticalDirection.
+            local scrollValues={Entity=content,position=0,VerticalScrollBarDirection=2,
                 SetScrollNormalizedPosition=function(self,axis,value) self.position=value end}
+            content.ScrollLayoutGroupComponent=setmetatable({}, {
+                __index=scrollValues,
+                __newindex=function(self,key,value)
+                    assert(scrollValues[key]~=nil,'cannot set '..key..', no such field')
+                    scrollValues[key]=value
+                end})
             paths[root..'/Journal/Rows']=grid
             paths[root..'/Journal/RowTemplate']=uiEntity('RowTemplate')
             paths[root..'/Journal/Title']=uiEntity('Title')
@@ -185,8 +196,8 @@ def footprint_harness():
             _UILogic={ScreenToLocalUIPosition=function(self,pos,transform) return pos end}
             _ManualExplorationMapViewPolicyLogic={GetNodePosition=function(self,manual,id)
                 local pos=manual.graph.nodeLayout[id]; return Vector2(pos.x,pos.y) end}
-            assert(p:Bind())
-            return p
+            if not deferBind then assert(p:Bind()) end
+            return p,paths
         end
         function renderProjected(run,viewer)
             local party=copy(viewer); party.knownFootprints=projected(run,viewer)
@@ -200,7 +211,252 @@ def footprint_harness():
     return h
 
 
+def resume_harness():
+    """Actual owned response -> policy -> facade -> graph/journal -> Poll bodies.
+
+    Native UI, presentation catalogs/DTO builders, inventory/HUD sinks, navigation,
+    and pending-activity delivery are explicit observation ports, not Maker rendering.
+    """
+    h = footprint_harness()
+    for name, methods in (
+        ("ManualExplorationMapGraphPresenterLogic", None),
+        ("ManualExplorationMapGraphRequestPresenterLogic", None),
+        ("ManualExplorationRequestViewPolicyLogic", None),
+        ("ManualExplorationRequestPollSupportLogic", {"RegisterView", "GetRegisteredView", "SupportPoll"}),
+        ("ManualExplorationUILogic", {"Render", "GetPlayerParty", "SetRunInteractionEnabled", "SetNodeButtonsEnabled"}),
+    ):
+        h.load_class(name, methods)
+    h.lua.execute('''
+        journal,uiPaths=setupPresenter(true)
+        observed={header=0,nodes=0,edges=0,inventory=0,hud=0,pending=0,loading=0,warnings={},routes={}}
+        function log_warning(message) table.insert(observed.warnings,message) end
+        _LiveAutoExplorationUILogic={JobId='',HandleResult=function() return false end,Poll=function() return false end}
+        _ManualRewardSummaryHandoffLogic={Reset=function() end}
+        _UIPresentationEventBusLogic={DecodeObject=function(self,json) return _HttpService:JSONDecode(json) end}
+        _ClientDisplaySettingsLogic={ShouldLogHotPath=function() return false end}
+        _ManualExplorationPresentationCatalogLogic={GetInteger=function(self,key)
+            assert(key=='MANUAL_PARTY_COUNT_MIN' or key=='MANUAL_PARTY_COUNT_MAX')
+            return key=='MANUAL_PARTY_COUNT_MIN' and 1 or 2
+        end}
+        _ManualExplorationMapPresenterLogic={
+            EnsurePoolTemplates=function() return true end,
+            ApplyHeader=function() observed.header=observed.header+1 end,
+            RenderNodes=function(self,rows) assert(#rows==2); observed.nodes=observed.nodes+1 end,
+            RenderEdges=function(self,rows) assert(#rows==2); observed.edges=observed.edges+1 end,
+            SetNodeButtonsEnabled=function(self,manual,moves,enabled) observed.nodeInput=enabled end}
+        _ExplorationResourceDeltaPresenterLogic={Observe=function(self,id,party)
+            assert(id=='resume-run' and party.partyId=='P01') end}
+        _ManualExplorationProjectionPolicyLogic={SupportRefreshInventory=function(self,view)
+            observed.inventory=observed.inventory+1
+            observed.cargo=view:GetPlayerParty().recoveredResources.iron_ore
+        end}
+        _PartyStatusHudSinkLogic={PresentManual=function(self,party)
+            assert(party.partyId=='P01'); observed.hud=observed.hud+1 end}
+        _IllustratedLoadingLogic={Complete=function(self,kind,ticket)
+            assert(kind=='MANUAL' and ticket=='loading-ticket')
+            observed.loading=observed.loading+1
+        end}
+        _UIScreenStateLogic={Navigate=function(self,action,payload)
+            table.insert(observed.routes,{action=action,payload=payload}) end}
+        _ManualExplorationMapViewPolicyLogic.GetPlayerParty=function(self,manual)
+            return manual~=nil and manual.parties[manual.playerPartyId] or nil end
+        _ManualExplorationMapViewPolicyLogic.BuildHeader=function(self,run,manual,name)
+            return {party=self:GetPlayerParty(manual),currentNodeType='MONSTER',moves={'N2'},dungeonName=name}
+        end
+        _ManualExplorationMapViewPolicyLogic.BuildNodeDTOs=function()
+            return {{nodeId='N1'},{nodeId='N2'}} end
+        _ManualExplorationMapViewPolicyLogic.BuildEdgeDTOs=function(self,manual)
+            return manual.graph.edgeOrder end
+        resumeView=_ManualExplorationUILogic
+        local view=resumeView
+        view.Run=nil; view.Manual=nil
+        view.SessionActive=true; view.RequestPhase='LOADING:INITIAL'
+        view.PendingRequestId='resume-request'; view.RequestDeadline=50
+        view.SelectedDungeonId='forest'; view.SelectedDungeonName='Forest'; view.MapThemeRenderSignature='forest'
+        view.LoadingTicket='loading-ticket'
+        view.ScreenRoot=uiEntity('ScreenRoot'); view.InventoryRoot=uiEntity('Inventory')
+        view.InventoryRoot.Enable=false; view.InventoryButton={Enable=false}
+        view.Action1Button={Enable=false,Entity=uiEntity('Action1')}
+        view.Action2Button={Enable=false,Entity=uiEntity('Action2')}
+        view.AbandonButton=nil; view.AbandonConfirmYesButton=nil; view.AbandonConfirmNoButton=nil
+        view.EscapeButton=nil; view.ThemeBadge=nil; view.ThemeBadgeText=nil
+        view.TitleText=uiEntity('Title').TextGUIRendererComponent
+        view.StatusText=uiEntity('Status').TextGUIRendererComponent
+        view.PartyMarker=uiEntity('PartyMarker'); view.MarkerTimerId=0
+        view.NodeFunctionChoiceYesButton={Enable=false}; view.NodeFunctionChoiceNoButton={Enable=false}
+        view.InventoryOpen=false; view.NodeFunctionChoiceOpen=false; view.AbandonConfirmOpen=false
+        view.GetBridge=function() return {} end
+        view.EnsureNodeHandlers=function() end
+        view.GetPartyMarkerAvatar=function() return nil end
+        view.RenderContextActions=function(self)
+            self.Action1ContextEnabled=true; self.Action2ContextEnabled=true; self.Action1ContextVisible=true
+        end
+        view.GetNodePosition=function(self,id) return _ManualExplorationMapViewPolicyLogic:GetNodePosition(self.Manual,id) end
+        view.ApplyMapCamera=function(self,pos) journal:ApplyCamera(Vector2(-pos.x,-pos.y)); observed.camera=pos end
+        view.RenderRivalParties=function() end; view.RenderTraceIntel=function() end
+        view.RenderSquadEncounter=function() end; view.RenderNodeFunctionChoice=function() end
+        view.UpdateExplorationHudLayout=function() observed.layout=true end
+        view.PresentPendingActivityIfNeeded=function() observed.pending=observed.pending+1 end
+        _ManualExplorationMapGraphPresenterLogic:RegisterView('default',view)
+        _ManualExplorationRequestPollSupportLogic:RegisterView('default',view)
+        local manual,party=scenario()
+        party.recoveredResources={iron_ore=7}
+        party.journalSequence=1; party.explorationJournal={{nodeId='N1',kind='WAIT',details={}}}
+        party.knownFootprints={}
+        resumeRun={runId='resume-run',dungeonId='forest',manual=manual,state='ACTIVE'}
+        function deliverResume()
+            _ManualExplorationMapGraphRequestPresenterLogic:SupportHandleRequestResult('default','Load',{
+                ok=true,clientActionId='resume-request',payloadJson=_HttpService:JSONEncode({
+                    activeRun={state='ACTIVE',version=1,run=resumeRun}})})
+        end
+        function assertResumeCompleted()
+            assert(view.Run.runId=='resume-run' and view.Manual.parties.P01.nodeId=='N1')
+            assert(view.RequestPhase=='IDLE' and view.PendingRequestId=='' and view.RequestDeadline==0)
+            assert(observed.header==1 and observed.nodes==1 and observed.edges==1 and observed.camera~=nil)
+            assert(observed.inventory==1 and observed.cargo==7 and view.InventoryRoot.Enable)
+            assert(observed.layout and observed.hud==1 and observed.pending==1)
+            assert(observed.loading==1 and view.LoadingTicket=='')
+            _ManualExplorationRequestPollSupportLogic:SupportPoll('default')
+            assert(#observed.warnings==0,'normal resume must not depend on lock recovery')
+        end
+    ''')
+    return h
+
+
+class JournalResumeRegression(unittest.TestCase):
+    def test_continue_finishes_map_cargo_hud_and_loading(self):
+        h = resume_harness()
+        h.lua.execute('''
+            deliverResume(); assertResumeCompleted()
+            assert(resumeView.InventoryButton.Enable and observed.nodeInput)
+            assert(journal.Sequence==1 and #journal.Grid.rendered==1 and #journal.Handlers==3)
+            assert(#security_error_logs==0)
+            assert(uiPaths['/ui/ManualExplorationUI/ScreenRoot/Window/Journal/Title'].TextGUIRendererComponent.Text
+                =='ui.manual.journal.title - Forest')
+            deliverResume()
+            assert(observed.loading==1 and observed.inventory==1,'duplicate response was applied twice')
+        ''')
+
+    def test_native_bind_failure_is_isolated_and_next_render_retries(self):
+        h = resume_harness()
+        h.lua.execute('''
+            local scroll=uiPaths['/ui/ManualExplorationUI/ScreenRoot/Window/TraceTooltip'].children.Content.ScrollLayoutGroupComponent
+            local mt=getmetatable(scroll); local setter=mt.__newindex
+            mt.__newindex=function() error('injected native scroll setter failure') end
+            deliverResume(); assertResumeCompleted()
+            assert(resumeView.InventoryButton.Enable and observed.nodeInput and journal.Grid==nil)
+            assert(#security_error_logs==1)
+            assert(string.find(security_error_logs[1],'DE-JOURNAL RENDER_FAILED runId=resume-run',1,true))
+            assert(string.find(security_error_logs[1],'injected native scroll setter failure',1,true))
+            mt.__newindex=setter
+            resumeView:Render()
+            assert(journal.Sequence==1 and #journal.Grid.rendered==1 and #journal.Handlers==3)
+            assert(observed.inventory==2 and observed.loading==1 and #security_error_logs==1)
+        ''')
+
+    def test_journal_title_failure_cannot_abort_request_continuation(self):
+        h = resume_harness()
+        h.lua.execute('''
+            journal.SetDungeonName=function() error('injected title failure') end
+            deliverResume(); assertResumeCompleted()
+            assert(#security_error_logs==1 and string.find(security_error_logs[1],'injected title failure',1,true))
+        ''')
+
+    def test_journal_failure_does_not_override_node_choice_lock(self):
+        h = resume_harness()
+        h.lua.execute('''
+            resumeView.NodeFunctionChoiceOpen=true
+            journal.SetDungeonName=function() error('injected title failure') end
+            deliverResume(); assertResumeCompleted()
+            assert(not resumeView.InventoryButton.Enable and not observed.nodeInput)
+            assert(not resumeView.Action1Button.Enable and not resumeView.Action2Button.Enable)
+            assert(resumeView.NodeFunctionChoiceYesButton.Enable and resumeView.NodeFunctionChoiceNoButton.Enable)
+        ''')
+
+    def test_core_map_errors_are_not_swallowed_by_journal_boundary(self):
+        h = resume_harness()
+        h.lua.execute('''
+            _ManualExplorationMapPresenterLogic.RenderNodes=function() error('injected core map failure') end
+            local ok,err=pcall(deliverResume)
+            assert(not ok and string.find(err,'injected core map failure',1,true))
+            assert(observed.loading==0 and observed.pending==0 and #security_error_logs==0)
+        ''')
+
+
 class ExplorationJournalRegression(unittest.TestCase):
+    def test_bind_uses_public_scroll_property_and_remains_idempotent(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter()
+            assert(p.TooltipScroll.VerticalScrollBarDirection==VerticalScrollBarDirection.TopToBottom)
+            local ok,err=pcall(function() p.TooltipScroll.VerticalDirection=3 end)
+            assert(not ok and string.find(err,'cannot set VerticalDirection, no such field',1,true))
+            local grid,click=p.Grid,p.Latest.callbacks.click
+            assert(#p.Handlers==3 and p:Bind() and p:Bind())
+            assert(p.Grid==grid and p.Latest.callbacks.click==click and #p.Handlers==3)
+        ''')
+
+    def test_incomplete_bind_can_retry_without_a_false_ready_state(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p,paths=setupPresenter(true)
+            local root='/ui/ManualExplorationUI/ScreenRoot/Window'
+            local content=paths[root..'/TraceTooltip'].children.Content
+            local text=content.children.Text
+            content.children.Text=nil
+            assert(not p:Bind() and p.Grid==nil and #p.Handlers==0)
+            content.children.Text=text
+            local component=text.TextGUIRendererComponent
+            text.TextGUIRendererComponent=nil
+            assert(not p:Bind() and p.Grid==nil and #p.Handlers==0)
+            text.TextGUIRendererComponent=component
+            local title=paths[root..'/Journal/Title']
+            paths[root..'/Journal/Title']=nil
+            assert(not p:Bind() and p.Grid==nil and #p.Handlers==0)
+            paths[root..'/Journal/Title']=title
+            assert(p:Bind() and #p.Handlers==3)
+            p:OnEndPlay()
+            assert(p.Grid==nil and #p.Handlers==0)
+        ''')
+
+    def test_partial_event_binding_is_cleaned_before_retry(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p,paths=setupPresenter(true)
+            local tip=paths['/ui/ManualExplorationUI/ScreenRoot/Window/TraceTooltip']
+            local connect=tip.ConnectEvent
+            tip.ConnectEvent=function(self,event,callback)
+                if event==UITouchExitEvent then error('injected exit subscription failure') end
+                return connect(self,event,callback)
+            end
+            local ok,err=pcall(function() p:Bind() end)
+            assert(not ok and string.find(err,'injected exit subscription failure',1,true))
+            assert(p.Grid==nil,'partial Bind must not publish its readiness sentinel')
+            assert(#p.Handlers==2,'each successful subscription must be recorded immediately')
+            tip.ConnectEvent=connect
+            assert(p:Bind() and #p.Handlers==3)
+            local latest=p.Latest
+            p:OnEndPlay()
+            assert(next(tip.callbacks)==nil and next(latest.callbacks)==nil)
+        ''')
+
+    def test_failed_grid_refresh_does_not_commit_the_journal_sequence(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter(); p.RunId='run'
+            local run,viewer=scenario()
+            viewer.journalSequence=1
+            viewer.explorationJournal={{nodeId='N1',kind='WAIT',details={}}}
+            local refresh=p.Grid.Refresh
+            p.Grid.Refresh=function() error('injected grid refresh failure') end
+            local ok=pcall(function() renderProjected(run,viewer) end)
+            assert(not ok and p.Sequence~=1,'failed display was marked up to date')
+            p.Grid.Refresh=refresh
+            renderProjected(run,viewer)
+            assert(p.Sequence==1 and p.Grid.TotalCount==1 and #p.Grid.rendered==1)
+            assert(string.find(p.Grid.rendered[1],'N1 - ',1,true))
+        ''')
+
     def test_existing_server_fixture(self):
         h = journal_harness()
         h.load_class("ExplorationJournalFixtureLogic")
@@ -595,6 +851,7 @@ class FootprintContractRegression(unittest.TestCase):
             assert(b.hasComponent(tip,'MOD.Core.UITouchReceiveComponent'));
             assert(b.getComponent(tip,'MOD.Core.SpriteGUIRendererComponent').RaycastTarget);
             assert(b.hasComponent(tip+'/Content','MOD.Core.ScrollLayoutGroupComponent'));
+            assert.equal(b.getComponent(tip+'/Content','MOD.Core.ScrollLayoutGroupComponent').VerticalScrollBarDirection,3);
             assert(b.hasComponent(tip+'/Content','MOD.Core.MaskComponent'));
             assert(b.getComponent(tip+'/Content','MOD.Core.SpriteGUIRendererComponent').RaycastTarget);
             assert.equal(b.getComponent(tip+'/Content/Text','MOD.Core.TextGUIRendererComponent').Overflow,0);

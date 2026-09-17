@@ -909,6 +909,8 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 2026-09-11 검토: 발자국 회전은 네이티브 `UIRotation` 계약에 맞춰 `Vector3(0, 0, angle)`로 적용한다. 일지 갱신이 지연 스크롤 적용 전에 연속 도착하면 대기 중인 목표 위치를 이어받아 최신 기록 추적과 과거 기록 열람 위치를 보존한다. 보상 표시 이름이 빈 문자열이면 `templateId`를 표시한다. 탐험일지의 세 클래스는 역할 레지스트리에 등록하며, `ExplorationJournalFixtureLogic.Run`은 시작 시 자동 실행하지 않고 명시적 `RunDomainFixtures`에서만 집계한다. `tools/msw/tests/exploration/exploration_journal_regression.py`와 충성도 회귀 검사는 공용 `run_architecture_review.cjs`에 포함한다. 호스트의 Lua 실행·네이티브 테스트 더블 검증은 Maker 빌드·실제 Play 검증과 구분한다.
 
+이어하기의 기록 UI 초기화는 `ScrollLayoutGroupComponent.VerticalScrollBarDirection` 공개 속성을 사용한다. 로컬 네이티브 정의에 남아 있는 `VerticalDirection` 별칭은 런타임에서 사용하지 않는다. `Bind`는 필수 엔티티·컴포넌트를 확인하고 이벤트 연결까지 성공한 뒤에만 `Grid`를 준비 완료로 공개하며, 중간 실패의 연결은 다음 시도에서 `ClearBindings`로 해제한다. 기록 `Sequence`도 네이티브 갱신이 성공한 뒤 확정하여 같은 스냅샷의 재시도를 막지 않는다. `ManualExplorationMapGraphPresenterLogic.SupportRender`는 기록 렌더·제목 갱신만 보호 호출로 분리한다. 이 영역의 예외는 `DE-JOURNAL RENDER_FAILED`에 실행 ID와 원인을 남기되 지도·가방·HUD, 미완료 활동 재개와 로딩 완료 처리는 계속한다. 핵심 지도 오류를 성공으로 처리하거나 기존 팝업 입력 잠금을 강제로 해제하지 않는다. 기존 일지 회귀에 공개 속성만 허용하는 스크롤 대역과 실제 이어하기 응답·렌더·Poll 호출 사슬 검사를 포함한다.
+
 ### 발자국의 과거 체력·부상 정보
 
 2026-09-17 통과·제거·묶음 표시 계약: `ManualExplorationPartyDomainLogic.AfterPartyRelocated`는 선택적 `recordTrace` 인수 없이 모든 실제 노드 변경에서 도착 흔적과 `ResolveDepartureTrace`를 처리합니다. 후퇴의 별도 중복 호출은 제거했습니다. `ReduceOwnTrace`는 현재 노드의 자기 흔적만 단축하고 `SyncTraceLifetime`으로 기존 관측·파생 라이벌 흔적 정보의 수명을 동기화합니다. `REMOVE_ALL_TRACES` 이벤트도 같은 동기화 경계를 거칩니다. `ExplorationJournalDomainLogic.ProjectFootprints`는 `BuildLiveTraceIndex`의 원본 존재·만료를 기준으로 필터링하며 과거 관측 내용은 유지합니다.

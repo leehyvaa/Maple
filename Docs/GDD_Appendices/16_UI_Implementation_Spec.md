@@ -573,6 +573,8 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 
 `Window/TraceTooltip/Content`는 `ScrollLayoutGroupComponent`와 마스크를 가진 읽기 영역이고 그 아래 `Text`가 전체 설명을 보존합니다. 툴팁은 최대 660×560 UI 단위 및 부모 창 내부로 크기·좌표를 제한하며 초과 내용은 내부 스크롤로 읽습니다. 포인터가 발자국에서 툴팁으로 이동할 수 있도록 이탈 후 0.18초 유예를 두고 툴팁 진입 시 취소합니다. 여러 탐험대 여부는 서버가 발견된 유효 흔적만으로 제공한 `multipleParties`를 사용합니다. 빈 목록의 변경 서명은 `[]` 상수이며 네이티브에 빈 테이블을 직렬화하지 않고 기존 표식·반짝임·툴팁을 해제합니다. 공개 그래프 변경도 발자국 재배치 조건에 포함합니다.
 
+기록창 초기화·제목 표시의 오류는 핵심 탐험 화면과 분리합니다. 이어하기 데이터를 받은 뒤 기록 표시가 실패하더라도 오류를 로그에 남기고 지도·가방·탐험대 상태 및 미완료 활동 재개·로딩 완료 처리를 계속합니다. 입력 가능 여부는 기존 요청 상태와 선택 팝업·가방의 잠금 규칙을 유지합니다. 기록 초기화는 전체 연결이 끝나야 완료로 표시하며 중간 실패 후 다시 갱신할 때 이벤트를 중복 연결하지 않습니다. 툴팁 스크롤 방향은 공개 속성 `VerticalScrollBarDirection`의 `TopToBottom`을 사용합니다. 서버의 탐험 기록·보상·진행 상태에는 이 표시 복구로 인한 변경이 없습니다.
+
 ### 발자국의 과거 체력·부상 정보
 
 흔적 생성 시 `ExplorationJournalDomainLogic.CaptureCondition`이 `condition.health`(HEALTHY/WORN/EXHAUSTED/UNKNOWN)와 `condition.injuryEvidence`를 저장합니다. 기존 HP 집계의 대원별 HP 비율 평균으로 70% 초과/30% 초과/이하를 분류합니다. `DIRECTION_AGE_AND_INJURY`에서만 `knownFootprints`와 탐험 기록에 대략적인 과거 상태를 공개합니다. 전력·정확한 HP·대원 정보는 공개하지 않습니다. 부상 징후는 노드 표식의 `BloodDrop`과 툴팁에 표시하며 간선에는 표시하지 않습니다. 생성 당시 정보가 없는 기존 흔적은 상태 미상입니다. 문구는 `ui.manual.journal.health.*`와 `ui.manual.journal.injury`를 사용합니다.

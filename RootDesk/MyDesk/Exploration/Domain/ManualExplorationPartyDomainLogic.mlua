@@ -65,12 +65,34 @@ script ManualExplorationPartyDomainLogic extends Logic
 	method void ReduceOwnTrace(table run, table party, integer turns)
 		-- Ordinary cleanup affects only this squad's traces at its current node.
 		local nodeTraces = run.traces ~= nil and run.traces[party.nodeId or ""] or nil
-		for _, trace in ipairs(nodeTraces or {}) do
+		if type(nodeTraces) ~= "table" then return end
+		local surviving = {}
+		local curTurn = run.turn or 0
+		for _, trace in ipairs(nodeTraces) do
 			if trace.partyId == party.partyId then
-				trace.expiresTurn = math.max(run.turn, (trace.expiresTurn or run.turn) - math.max(0, turns))
-				_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, party.nodeId, trace.expiresTurn)
+				trace.expiresTurn = (trace.expiresTurn or curTurn) - math.max(0, turns)
+				if trace.expiresTurn > curTurn then
+					table.insert(surviving, trace)
+					_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, party.nodeId, trace.expiresTurn)
+				else
+					_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, party.nodeId, curTurn)
+				end
+			else
+				table.insert(surviving, trace)
 			end
 		end
+		run.traces[party.nodeId or ""] = surviving
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyAmbush(table run, table party)
+		if run == nil or party == nil then return { ok = false, code = "ARGUMENT_MISSING" } end
+		-- Recovers 5% (500 bp) HP and grants ambush combat buff (+20% atk, +20% def reduction) without stacking.
+		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 500)
+		party.ambushBuff = true
+		party.defensePrepared = true
+		log("DE-MANUAL AMBUSH party=" .. tostring(party.partyId) .. " nodeId=" .. tostring(party.nodeId) .. " hpRecovered=500bp")
+		return { ok = true, code = "OK", hpResult = hpResult }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -333,6 +355,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 		end
 		moverParty.visited[targetNodeId] = true
 		if previousNodeId ~= nil and previousNodeId ~= "" and previousNodeId ~= targetNodeId then
+			moverParty.ambushBuff = nil
+			moverParty.defensePrepared = nil
 			moverParty.lastNodeId = previousNodeId
 			self:RecordPartyTrace(run, moverParty, "MOVE")
 			self:ResolveDepartureTrace(run, moverParty, previousNodeId)
