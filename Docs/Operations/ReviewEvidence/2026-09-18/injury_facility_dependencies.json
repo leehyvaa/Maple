@@ -1,0 +1,47 @@
+{
+  "issueId": "INJURY-FACILITY-COMPLETION-20260913",
+  "followUp": "2026-09-18 power-score normalization dependency",
+  "utc": "2026-09-17T18:05:43.802180+00:00",
+  "head": "d9a26eb63f7a630a2eeff9912c876cd410d002ea",
+  "environment": {
+    "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
+    "lupa": "2.6",
+    "lua": "lupa.lua54",
+    "os": "Windows-11-10.0.26100-SP0"
+  },
+  "beforeFix": {
+    "sessionId": 77757,
+    "initialChunk": "70c68c",
+    "methods": 6,
+    "subcaseErrors": 10,
+    "seconds": 11.737,
+    "exitCode": 1,
+    "error": "attempt to call a nil value (method 'GetMaximumPowerScoreLevel')",
+    "path": "StartJob_ValidateCharacter -> CharacterDomainLogic.BackfillCharacterSkills",
+    "rawOutputLocation": "Complete terminal delivered through update_plan and following Core.read"
+  },
+  "result": {
+    "command": [
+      "C:\\Users\\k05n1\\AppData\\Local\\Programs\\Python\\Python313\\python.exe",
+      "-B",
+      "tools/msw/tests/lifecycle/injury_facility_completion_regression.py"
+    ],
+    "exitCode": 0,
+    "stdout": "",
+    "stderr": "test_active_auto_member_cannot_start_treatment_or_spend (__main__.InjuryFacilityCompletionRegression.test_active_auto_member_cannot_start_treatment_or_spend) ... ok\ntest_cancelled_or_claimed_old_job_does_not_clear_later_injury (__main__.InjuryFacilityCompletionRegression.test_cancelled_or_claimed_old_job_does_not_clear_later_injury) ... ok\ntest_normal_treatment_charges_once_and_completed_start_id_stays_idempotent (__main__.InjuryFacilityCompletionRegression.test_normal_treatment_charges_once_and_completed_start_id_stays_idempotent) ... ok\ntest_other_members_and_terminal_auto_do_not_block_treatment (__main__.InjuryFacilityCompletionRegression.test_other_members_and_terminal_auto_do_not_block_treatment) ... ok\ntest_prewrite_rejection_keeps_job_and_costs_retryable (__main__.InjuryFacilityCompletionRegression.test_prewrite_rejection_keeps_job_and_costs_retryable) ... ok\ntest_remaining_treatment_blocks_dispatch_after_external_remedy_state_change (__main__.InjuryFacilityCompletionRegression.test_remaining_treatment_blocks_dispatch_after_external_remedy_state_change) ... ok\n\n----------------------------------------------------------------------\nRan 6 tests in 11.855s\n\nOK\n"
+  },
+  "existingTestBodiesUnchanged": 6,
+  "fingerprintBase": "Docs/Operations/ReviewEvidence/2026-09-18/facility_upgrade_dependencies.json",
+  "fingerprintBaseSha256": "ab9fbb78eebf9ec8ef2a2097f93c19507bd37464b46384b40512abdac398b982",
+  "additionalInputHashes": {
+    "tools/msw/tests/lifecycle/injury_facility_completion_regression.py": "eb73c2b01791b8b25922fc3458d27712efe7d7d03b73b791bf7fe3c01a1b3dfc"
+  },
+  "fingerprintedInputs": 802,
+  "inputsChangedDuringChecks": [],
+  "limits": [
+    "Only the fixture loads the real power-score getter/parser and all 15 CSV rows; no treatment product code changed.",
+    "Actual treatment application/domain, ownership, costs, old-job claim/cancel and UoW run with existing native CSV/Entity/JSON/clock/snapshot/IO ports.",
+    "The pre-existing AUTO CLAIMABLE checkpoint represents a pending settlement; native archive failure, RPC scheduling and Maker are not executed.",
+    "No full host suite or release audit; previous verification reused after all 801 inputs matched."
+  ]
+}

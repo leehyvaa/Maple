@@ -16,6 +16,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			if actor == nil then
 				break
 			end
+			if actor.ok == false then return actor end
 			if actor.kind == "DIMENSIONAL_BOSS" then
 				local stepResult = self:SupportAdvanceDimensionalBossStep(run, partyId, graphSchemaVersion, runRuleVersion, runRulesVersion)
 				if stepResult.ok ~= true then
@@ -502,6 +503,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 			guard += 1
 			local advanceResult = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			if advanceResult ~= nil and advanceResult.ok == false then
+				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
+			end
 			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
 				run.stopReason = "REPLAY"
 				return nil
@@ -551,6 +555,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			end
 			guard += 1
 			local advanceResult = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			if advanceResult ~= nil and advanceResult.ok == false then
+				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
+			end
 			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
 				run.stopReason = "REPLAY"
 				return nil
@@ -597,6 +604,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			end
 			guard += 1
 			local advanceResult = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			if advanceResult ~= nil and advanceResult.ok == false then
+				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
+			end
 			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
 				run.stopReason = "REPLAY"
 				return nil

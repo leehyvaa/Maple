@@ -133,7 +133,7 @@ class GameplayDomainReviewCombatLivenessRegression(unittest.TestCase):
             "HeadlessCombatActionLogic", "HeadlessCombatEffectLogic", "HeadlessCombatResultLogic",
             "PlacementCombatGridLogic", "CombatColliderLogic", "HeadlessCombatTargetSelectionLogic",
             "HeadlessCombatDamageResolutionLogic", "CombatFormulaLogic", "PlacementCombatManaLogic",
-            "FixedPointMathLogic",
+            "FixedPointMathLogic", "UniqueSkillEvolutionCombatLogic",
         ):
             self.h.load_class(name)
         self.h.load_class("HeadlessCombatUnitTargetLogic", {"GetUnitById", "PickByRule"})
@@ -141,7 +141,8 @@ class GameplayDomainReviewCombatLivenessRegression(unittest.TestCase):
         self.h.load_class("HeadlessCombatLogic", {
             "RunBattleTickLoop", "IsBattleActionStepDue", "FindNextRelevantBattleTick",
         })
-        # Only catalog access is a host port. Actions, formulas, damage and death handling are authored code.
+        # Catalog access is a host port. Actions, formulas, evolution hooks and death handling
+        # use authored code, including hooks called for units without an evolution state.
         catalogs = Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs"
         with (catalogs / "CombatFormulaData.csv").open(encoding="utf-8-sig", newline="") as data:
             formulas = {row["ruleId"]: int(row["numberValue"]) for row in csv.DictReader(data)}

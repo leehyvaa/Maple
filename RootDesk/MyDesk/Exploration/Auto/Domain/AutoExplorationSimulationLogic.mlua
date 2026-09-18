@@ -418,6 +418,9 @@ script AutoExplorationSimulationLogic extends Logic
 		if party == nil then
 			return { ok = true, shouldContinue = false }
 		end
+		if party.ok == false then
+			return { ok = false, code = party.code, run = run, shouldContinue = false }
+		end
 		local partyId = party.partyId
 		local beforeSignature = self:BuildSchedulerProgressSignature(run, party)
 		local partyDirective = _AutoExplorationEncounterLogic:ResolveActingDirective(
@@ -834,10 +837,13 @@ script AutoExplorationSimulationLogic extends Logic
 				.. " untilAllStop=" .. tostring(frozenInput.simulateUntilAllPartiesStop == true))
 		end
 		if run.layoutRecoveryRequired == true then return { ok = false, code = "RECOVERY_REQUIRED" } end
-		_ManualExplorationRunDomainLogic:EnsureGraphSchema(run,
+		-- A partially rehydrated run must not become a live checkpoint or enter batch simulation.
+		if not _ManualExplorationRunDomainLogic:EnsureGraphSchema(run,
 			_ExplorationRunVersionLogic.GraphSchemaVersion,
 			_ExplorationRunVersionLogic.RunRuleVersion,
-			_ExplorationRunVersionLogic.RunRulesVersion)
+			_ExplorationRunVersionLogic.RunRulesVersion) then
+			return { ok = false, code = "RECOVERY_REQUIRED" }
+		end
 		run.decisionTrace = { { turn = 0, partyId = "SYSTEM", command = "AUTO_START",
 			argument = directive, stop = "NONE", reason = "FROZEN_RIVALS" } }
 		local summary = { schemaVersion = 1, playerMoveCount = 0, rivalMoveCount = 0,

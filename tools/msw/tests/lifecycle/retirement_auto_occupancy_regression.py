@@ -40,7 +40,8 @@ selections = {
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog", "GetMaxLevel"},
-    "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount"},
+    "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
+        "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
     "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "IsRetirementRewardKind"},
     "ResourceLedgerCatalogLogic": None,
@@ -77,6 +78,10 @@ skill.SystemRules = lua.table_from({r["ruleId"]: float(r["numberValue"]) for r i
     if r["enabled"] == "true" and r["numberValue"]})
 skill.SlotUnlocks = lua.table_from([{"minPromotion": int(r["minPromotion"]), "slotCount": int(r["slotCount"])}
     for r in rows("SkillSlotUnlockData.csv") if r["enabled"] == "true"], recursive=True)
+# Retirement eligibility uses the authored unique-level ceiling during normalization.
+power = skill.ParseSkillPowerScoreData(skill, dataset("SkillPowerScoreData.csv"), skill.SystemRules)
+assert power and power.powerScores is not None
+skill.PowerScores = power.powerScores
 skill.IsReady = True
 starter = rows("StarterRosterData.csv")[0]
 g.starter = lua.table_from(starter)

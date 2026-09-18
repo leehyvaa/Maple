@@ -174,6 +174,9 @@ function setupTakeover(kind,mode,queued)
  rd.energy={current=100,max=100,nextRechargeAtUtcMs=0,rechargeIntervalMs=360000}
  resources:ReplaceData(rd);assert(resources:ConsumeEnergy("auto-energy:prior-start",100000).ok)
  local session={schemaVersion=1,jobId="takeover-job",acknowledgedBattles=0,finished=false,steps=2,
+  summary={schemaVersion=1,playerMoveCount=0,rivalMoveCount=0,nodeResolutionCount=0,
+   miniGameCount=0,eventCount=0,combatCount=0,encounterCount=0,cooperationCount=0,
+   rivalBattleCount=0,obstacleRetryCount=0},
   run={schemaVersion=1,runId="takeover-job",runRulesVersion="fixture",autoMode=true,liveAuto=true,
    playerPartyId="P01",state="ACTIVE",tick=12,parties={P01={state="ACTIVE",nodeId="node-1",
     supplies=17,hp=31,cargo={gold=7,exp=3},snapshots=snapshots,gauge=43}}}}

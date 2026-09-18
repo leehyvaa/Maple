@@ -499,7 +499,10 @@ script ManualExplorationRunDomainLogic extends Logic
 			local dimMobility = dimensional.mobility or 6
 			dimensional.actionGauge = math.min(gaugeMax, (dimensional.actionGauge or 0) + dimMobility)
 		end
-		_DimensionalInvasionDomainLogic:Advance(run)
+		local invasion = _DimensionalInvasionDomainLogic:Advance(run)
+		if invasion ~= nil and invasion.ok == false then
+			return { ok = false, code = invasion.code, timeout = false }
+		end
 		return { ok = true, timeout = false }
 	end
 
@@ -528,6 +531,9 @@ script ManualExplorationRunDomainLogic extends Logic
 			or _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, actingParty)) and guard < guardMax do
 			guard += 1
 			local advanceResult = self:AdvanceDungeonTick(run)
+			if advanceResult ~= nil and advanceResult.ok == false then
+				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED", ready = false }
+			end
 			if run.state == "TIMEOUT" or (advanceResult ~= nil and advanceResult.timeout == true) then
 				if not Environment:IsPublishedPlay() then log("DE-MANUAL CLOSURE_GAUGE_CUTOFF party=" .. tostring(actingParty.partyId)
 					.. " tick=" .. tostring(run.elapsedTicks)) end
@@ -709,8 +715,10 @@ script ManualExplorationRunDomainLogic extends Logic
 		if run.layoutRecoveryRequired == true then
 			return false
 		end
+		-- Readiness survives serialization; it cannot bypass cooldown migration or version refusal.
 		if run.runtimeGraphSchemaReady == true
-			and (run.graphSchemaVersion or 0) >= graphSchemaVersion then
+			and (run.graphSchemaVersion or 0) >= graphSchemaVersion
+			and run.nodeFunctionCooldownRuleVersion == "node-function-cooldown-v3" then
 			return true
 		end
 		local migrated = run.graphSchemaVersion == nil or run.graphSchemaVersion < graphSchemaVersion

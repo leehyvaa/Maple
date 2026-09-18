@@ -1,0 +1,79 @@
+{
+  "issueId": "AUTO-START-COMMIT-BOUNDARY-20260914",
+  "followUp": "Actual frozen schema refusal through outer start transaction, 2026-09-18",
+  "utc": "2026-09-17T22:32:31.077922+00:00",
+  "validation": {
+    "command": "python -B tools/msw/tests/exploration/frozen_session_schema_regression.py AutoStartSchemaRetryRegression",
+    "sessionId": 71863,
+    "completionChunk": "9e3468",
+    "exitCode": 0,
+    "testMethods": 2,
+    "failureScenarios": 3,
+    "seconds": 2.349,
+    "rawOutputLocation": "Chat On Steroids completed terminal output; tests were not rerun to recapture logs"
+  },
+  "conclusions": {
+    "schemaAndCheckpointRefusal": "Actual preflight/start/ConsumeEnergy/Persist/Initialize/FinalizeUnitOfWork restores exact PendingJobs and Resources payloads. No aggregate write, active job or receipt survives. Dispatch IO observed energy debited before refusal.",
+    "retry": "Rehydration from unchanged durable payload followed by the same action creates a new server jobId and dispatch key. Only one net ENERGY_COST_PER_EXPEDITION is committed, currently 10. Subsequent completed replay adds no aggregate/checkpoint/dispatch write or debit.",
+    "adjacentAggregateFailure": "A valid session checkpoint may be written before aggregate rejection; actual UoW restores both payloads. Reload/retry uses a different jobId and checkpoint prefix, and actual LoadSession loads the new ready session at step zero.",
+    "knownOrphans": "Old dispatch and checkpoint records remain unreferenced in the storage port. Actual Cleanup traverses only archived summaries and existing completed job references; it cannot discover these unregistered writes. This is the existing Status 2026-09-14 external-fragment cleanup limitation, not a new money/retry defect."
+  },
+  "changes": "Only two additional test methods and their separate class/ports were appended; no production source change.",
+  "integrity": {
+    "originalSevenTestBytesRecovered": true,
+    "priorRelevantInputsExceptTestUnchanged": 32
+  },
+  "priorEvidence": {
+    "path": "Docs/Operations/ReviewEvidence/2026-09-18/frozen_session_schema_verification.json",
+    "sha256": "05e75c0b350437b56dbc69530a24a04e30350a61c19a5492936e0dfeb14a7898"
+  },
+  "hashes": {
+    "RootDesk/MyDesk/Data/Catalogs/AutoExplorationScalarRuleData.csv": "90297d2f4b52cd34a6359e3b3ea7b99c580187103cb7e3c13a259126e7ec88fe",
+    "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv": "3825641469559376c15a72f60762b5b7071a3c7fa78ed751658370a387757098",
+    "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "83e45bbd0a6cf1b463a331922e9be599309b702ab4d69cfaa948e1780cc15670",
+    "RootDesk/MyDesk/Data/Catalogs/InjuryOutcomeData.csv": "ef67bd82c4c55e68c1dda055150abb9a9b5562d90a5268fbc90f031b5f918f45",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+    "RootDesk/MyDesk/Data/Catalogs/PlayerResourceRuleData.csv": "af6b8e0594f154de0eb8f81b69dca576e3e76870eb44aae159960ccadffbb82a",
+    "RootDesk/MyDesk/Data/Catalogs/SharedStoragePolicyData.csv": "55250bb6e4a30f0715c8f062f4306744eae5417ce63f659215a28e800fc1b2f1",
+    "RootDesk/MyDesk/Exploration/Application/LiveAutoExplorationApplicationLogic.mlua": "bd2f0b6bae7624c4afc4435bcc556b01cf083e812f1e7e79c0683f73d0e26631",
+    "RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationSimulationLogic.mlua": "34814781be999fa677ab2feec92ca759617d82e7921174ea1e61ff3da8be8c5e",
+    "RootDesk/MyDesk/Exploration/Domain/DimensionalInvasionDomainLogic.mlua": "2addb31c0b3f7fb4e7908eee7ec715f8fc82c4298632a8e48243544cd5465280",
+    "RootDesk/MyDesk/Exploration/Domain/DungeonExplorationRulesSupportLogic.mlua": "4aa510a78814dffe5378d0d19a5295021a514405184d67b9743cd79743948e48",
+    "RootDesk/MyDesk/Exploration/Domain/ExplorationCombatDefeatDomainLogic.mlua": "85fc1e41102f9fae6b525649b47e768d633b05fec1366764694616fd827688ac",
+    "RootDesk/MyDesk/Exploration/Domain/ExplorationFrozenLayoutSupportLogic.mlua": "58b6e71f9e4e8daf1f4c71adc2cce970ccdd41c652f6e7640d8b1bd9187d639c",
+    "RootDesk/MyDesk/Exploration/Domain/ExplorationPartyHpDomainLogic.mlua": "52a532a6b463ddaa9584ccf483e26b6c60fe6c499924a3fb2c146187162dee06",
+    "RootDesk/MyDesk/Exploration/Domain/ExplorationRunQueryLogic.mlua": "ab4b20bb7d4b3f343bab6cb9d4bb964f409824115ee8f314a5062feb3a394f05",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationActivityDomainLogic.mlua": "d2504003259123ebbc06666cdeec8768cf9304cc3967fd899603221bc1298fd9",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationPartyDomainLogic.mlua": "f7c761fd809ffbd01887a8cb5fde6e1c17c2e6336d695d0b8f0bcaa2c5318d1c",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationRunDomainLogic.mlua": "920885424866690738fb4cc733a7bd76c61769ab4d4e3e33333232e62035ebe8",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationRunEnvironmentSchemaSupportLogic.mlua": "9a4e1d94b05f43b57cdd9df6ceee07e5d7815842b692aa74ab3aad9442aad56e",
+    "RootDesk/MyDesk/Exploration/Domain/ManualProgressionCargoSupportLogic.mlua": "8e7e03234b188aed207fb4fd2c9d8a342a6fd148ebbba54102b1f03818e5f594",
+    "RootDesk/MyDesk/Exploration/Domain/ManualRewardSummaryDomainLogic.mlua": "b64913a04dc62981a215a50020df6acd7b4f41789cedb274a980292025e8e013",
+    "RootDesk/MyDesk/Exploration/Domain/TreasureChestDomainLogic.mlua": "852e48e2cb9a804c76224a9ef2bd3257b56dcb53f8ee8cb8f851e72224223cee",
+    "RootDesk/MyDesk/Exploration/Policy/DungeonExplorationRulesLogic.mlua": "b07621a44a176cbfaaf48c0540ba0100c3af040aeebc1603bf7bc38025b40e53",
+    "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua": "d53710166f24e71aa6c08452a55965f4aa5ba19921a1d35f66b6803216e40f1b",
+    "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": "370c53c0e72e4acc52deb6e4d69fb0c8f9dab4d3fef250477f709a2fbc2b2c01",
+    "RootDesk/MyDesk/Exploration/Util/ExplorationRunVersionLogic.mlua": "4047391de1caef9d5035c3e00e8eb182d810ff8a4398fcb9e6c3ba5ac8b24d7a",
+    "RootDesk/MyDesk/Facility/Application/FacilityJobApplicationLogic.mlua": "35d62ef3a413b91f47c708f6054d139331d141d31afa3354c5e8451ad1d6d2bb",
+    "RootDesk/MyDesk/Player/PlayerResourceComponent.mlua": "793e697f83e13befcdc83dfbe4a812f516b6d2329c4ebaf9ca80b96b0e588c54",
+    "RootDesk/MyDesk/Player/PlayerResourceSupportLogic.mlua": "82badbd0ba1ee78d8abf0b4e7444afe749b1f9adc356e17f82ea415097f0eaa0",
+    "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+    "RootDesk/MyDesk/Shared/Common/FixedPointMathLogic.mlua": "df1d8fa0b82d7402bc303a402d928164907013b7249c8341e76e2b76dd19a081",
+    "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua": "344391e3186017acd77519ead999d5ce207d2a2d9a8f54daeea99342ded14090",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+    "RootDesk/MyDesk/Shared/Storage/AsyncSnapshotLogic.mlua": "76d1b008be7b4401f61a1c9be00a7ccfea837816f536a3fcc274a7a30c9202be",
+    "RootDesk/MyDesk/Shared/Storage/AutoSnapshotRetentionLogic.mlua": "18a76e5ca29c8d73dbfeb0016a1ee025ec8e44b72291ec3894943ee867608246",
+    "tools/msw/mlua_test_harness.py": "db19947e2cb052f038d8b3185e81bd66664a1ed19ca168f1726dacb1b0d544e6",
+    "tools/msw/tests/exploration/frozen_session_schema_regression.py": "35fef60152e32fff237fb492d11cad274bad1ba48f69dbc1f20baaceed0a0856",
+    "tools/msw/tests/exploration/live_auto_checkpoint_regression.py": "5408d1ecc1f57682857bc1cdd71eb7802b34fee4d0b76d9c22728b4811ff2632",
+    "tools/msw/tests/exploration/manual_command_response_regression.py": "07eb31b6fcde5271cbaa9bbcf1966ad0d8a75c791e402c935c70cd742d666274"
+  },
+  "limits": [
+    "Native dispatch/checkpoint/aggregate IO is a deterministic port. Final aggregate failure rejects before a durable write; uncertain acknowledgement/native concurrent storage was not executed.",
+    "Character eligibility/equipment snapshots, rival matching, commerce availability, calendar week, invasion override and response projection are ports. Actual start/preflight wrappers, GUID generation in the host harness, receipt checks, cleanup, schema validation, ConsumeEnergy, UoW rollback and LoadSession execute.",
+    "No Maker, real RPC/reconnect, full account migration, full run or full host suite. Prior ready-flag17/gameplay9 and completed frozen7/live11 were not rerun.",
+    "Same action/target and retained completed receipt are the tested boundary; different-target reuse, long-term eviction and uncertain commit remain outside this follow-up."
+  ]
+}

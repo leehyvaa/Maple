@@ -41,7 +41,8 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
                 "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog"},
             "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetProbabilityScale"},
-            "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetUnlockedSlotCount", "GetMaximumSlotCount"},
+            "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetUnlockedSlotCount", "GetMaximumSlotCount",
+                "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
             "ResourceLedgerCatalogLogic": None,
             "ResourceLedgerDomainLogic": None,
             "ResourceLedgerSupportLogic": None,
@@ -71,6 +72,10 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
         growth.SlotUnlocks = self.lua.table_from([
             {"minPromotion": int(row["minPromotion"]), "slotCount": int(row["slotCount"])}
             for row in catalog_rows("SkillSlotUnlockData.csv")], recursive=True)
+        # Treatment admission normalizes the character against the authored skill ceiling.
+        power = growth.ParseSkillPowerScoreData(growth, dataset("SkillPowerScoreData.csv"), growth.SystemRules)
+        assert power and power.powerScores is not None
+        growth.PowerScores = power.powerScores
         growth.IsReady = True
         lifecycle = g._CharacterLifecycleCatalogLogic
         lifecycle.LifecycleRule = self.lua.table_from({

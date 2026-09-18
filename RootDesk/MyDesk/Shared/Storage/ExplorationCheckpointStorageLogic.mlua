@@ -67,11 +67,19 @@ script ExplorationCheckpointStorageLogic extends Logic
 		local raw = table.concat(chunks)
 		if #raw ~= reference.bytes then return { ok = false, code = "CHECKPOINT_SIZE_MISMATCH" } end
 		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ActiveRunKey)
-		local decoded = _PersistencePayloadCodecLogic:DecodePayload(raw, descriptor)
-		if not decoded.ok then return decoded end
-		local value = _HttpService:JSONDecode(decoded.logicalJson)
-		if type(value) ~= "table" then return { ok = false, code = "CHECKPOINT_INVALID" } end
-		return { ok = true, code = "OK", value = value }
+		-- A parser exception is still a failed read, never an escaped command or archive load.
+		local decodedOk, result = pcall(function()
+			local decoded = _PersistencePayloadCodecLogic:DecodePayload(raw, descriptor)
+			if not decoded.ok then return decoded end
+			local value = _HttpService:JSONDecode(decoded.logicalJson)
+			if type(value) ~= "table" then return { ok = false, code = "CHECKPOINT_INVALID" } end
+			return { ok = true, code = "OK", value = value }
+		end)
+		if not decodedOk then
+			log_warning("DE-AUTO CHECKPOINT_DECODE_FAILED")
+			return { ok = false, code = "CHECKPOINT_INVALID" }
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

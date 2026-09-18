@@ -169,10 +169,11 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `SEALED (0/2)` | 던전 전용 A 또는 B 이벤트가 이벤트 노드에서 선정됨 | 해당 trigger ID가 아직 전역 미발동 | Run의 `triggerIds`/`triggerEvents`에 종류별 1회 기록, 모든 소대에 던전별 알림 key 게시 | `SEALED (1/2)` |
 | `SEALED (1/2)` | 남은 종류의 이벤트가 선정됨 | A와 B가 모두 참, 히든 보스 미처치 | `DungeonHiddenBossPoolData`에서 `{ monsterId, mobility }` 동결, 스폰 노드에 오버레이 배치, 광역 혼란 적용 및 이동 액터 활성화 | `AWAKENED` |
 | `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 원정대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
-| `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 다른 소대가 교전 중이지 않음 | `HIDDEN_BOSS` 전투 인카운터 시작. 드롭은 전용 `HIDDEN` context와 해당 몬스터의 `BASE` context를 함께 굴린다 | `ENGAGED` |
+| `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 다른 소대가 교전 중이지 않음; 이동 충돌은 해당 파티의 기존 노드 전투·조우를 덮어쓰지 않음 | 같은 `pendingNodeBattle`·`battleKey` 생성. 플레이어는 `REPLAY` 대기, NPC는 공통 자동 전투 결과 적용. 드롭은 전용 `HIDDEN` context와 해당 몬스터의 `BASE` context를 함께 굴린다 | `ENGAGED` |
 | `ENGAGED` | 전투 패배 / 도주 | Run 미종료 | 보스 잔여 HP 보존, `FAILED` 기록 후 다시 틱마다 게이지 충전 및 노드 순찰/추격 재개 | `FAILED` |
 | `FAILED` | 행동 게이지 충전 및 이동 처리 | 잔여 HP > 0 | 인접 원정대 추격 또는 순찰 이동을 지속 | `AWAKENED` |
 | `ENGAGED` | 전투 승리 | battle key 미처리 | 히든 드롭 원본 기록, 전역 처치 기록, 보스 이동 액터 영구 비활성화 | `DEFEATED` |
+| `ENGAGED` | 이동 충돌의 전투 처리 오류 | HP 입력·결과 적용 등에서 명시적 오류 반환 | 기존 오류 코드를 상위 시뮬레이션에 전달하고 현재 진행을 중단. 미해결 `pendingNodeBattle`을 성공으로 소비하지 않음 | 오류 반환 |
 
 A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되므로 플레이어와 다른 원정대의 발동이 합산됩니다. 이벤트 노드 자체는 재사용 가능하지만 발동된 A/B 이벤트는 이후 확률표에서 제거됩니다. 히든 보스는 고정 노드에 머무르지 않고 전용 기동력에 따라 노드 간을 순찰하며 인접한 원정대를 적극적으로 추격합니다.
 
@@ -462,6 +463,12 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 `invasionActive=false → true`는 런당 1% 초반 판정으로 한 번 발생합니다. `erodedNodes[nodeId]=침식틱`은 해제되지 않으며 30틱 후 인접 노드로 전파됩니다. 보스는 `active → ENGAGED → DEFEATED/FAILED`로 전이하고, DEFEATED여도 invasionActive와 확산은 유지됩니다. 침식 노드의 일반·긴급·게이트 탈출 명령은 INVASION_ESCAPE_BLOCKED로 거절합니다. 해당 지점에서 실패로 종료되면 invasionCargoLost=true, retainedRewardBp=0을 고정합니다. 창고 교환 도메인은 파편 부족 시 무변경, 성공 시 100:1 변경과 operation receipt를 함께 처리하며 재요청은 무변경 성공입니다. 교환 요청은 Character bridge의 소유권·rate 정책을 거치고, 저장 실패 시 두 잔액과 receipt를 함께 복구합니다. 중복 요청은 자원을 다시 차감하지 않고 현재 dataVersion으로 응답합니다. 보스 경험치의 DIMENSIONAL 티어는 처치 소대 ID가 일치할 때만 적용하며, 다른 소대의 처치는 자신의 일반 보스 경험치를 승격하지 않습니다.
 
 수동 게이지 대기·시뮬레이션 중 차원 침략자 보스와 교전하면 `HasPendingPlayerBattle`이 `REPLAY` 정지점을 우선합니다. 전투가 열린 뒤에는 대기 중 이동을 실행하거나 추가 틱을 진행하지 않습니다.
+
+이미 출현한 차원 보스의 게이지 이동에서 전투·후속 보상 처리 오류가 반환되면 `StepDimensionalBoss`는 `ok=false`·원래 오류 코드·`SIMULATION_ERROR`를 반환합니다. `SupportAdvanceDimensionalBossStep → AdvanceUntilStop`은 오류 코드를 그대로 전달하고 후속 행동을 중단합니다. 정상 NPC 패배의 `SETTLEMENT`는 플레이어 탐험 전체의 종료로 승격하지 않습니다.
+
+최초 소환 충돌 오류는 `DimensionalInvasionDomainLogic.Advance`의 실패 결과로 반환합니다. 전역 틱·게이지 준비·행동 선택자는 오류 코드를 유지하며 정상 배우나 대기 완료로 반환하지 않습니다. 명령 후 `UpdateEnvironment`도 실패를 전달하여 `ApplyCommand`의 복사본 게시를 차단하고, 자동 `SimulateFrozenSnapshotStep`·live `Advance`는 실패한 단계를 완료 처리하지 않습니다. 정상 소환·NPC 패배·수동 `REPLAY` 전이는 유지합니다.
+
+발동 조건을 만족했지만 보스 풀 또는 소환 노드가 없으면 `INVASION_SPAWN_DATA_MISSING`으로 중단하고 `invasionActive`·보스 객체·침식 상태를 새로 만들지 않습니다. 동결된 던전 참조에 대응하는 콘텐츠가 없는 경우도 성공한 무동작으로 처리하지 않습니다.
 
 ## 각인 계승·개척 무기 수령 (2026-09-14)
 

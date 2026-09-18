@@ -14,6 +14,7 @@ def main():
         'RefreshCompletion', 'EnsureConditionValues', 'ResolveEligibilityState', 'RefreshEligibilityObjectives',
         'Claim', 'ApplyClaim', 'ApplyClaimWithChoice', 'ClaimAll'})
     load('ExpeditionDispatchLifecycleSupportLogic', {'ApplyDispatchRequestResult', 'RequestDispatchData'})
+    load('ExpeditionDispatchUILogic', {'ApplyMutationConfigs'})
     load('UIFloatingIconFxLogic', {'OnUpdate'})
     lua.execute((Path(__file__).with_name('ui_review_cases.lua')).read_text(encoding='utf-8'))
     load('GameRequestBridgeComponent', {'BuildSnapshotDomainStamp'})

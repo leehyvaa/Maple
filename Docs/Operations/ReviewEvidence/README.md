@@ -9,6 +9,10 @@
 - 사람이 읽는 검토 결론: `Docs/Operations/Reviews/`의 [보고서 목록](../README.md#날짜별-검토-보고서), [Control](../Continuous_Review_Control.md), [Status](../Continuous_Review_Status.md).
 - 원본 JSON·로그: 이 폴더의 날짜별 하위 폴더. 날짜는 기존 파일명의 날짜를 사용하며, 날짜가 없는 파일은 `undated/`에 둔다. 이전 날짜를 추정해 붙이지 않는다.
 
+## 2026-09-18 전체 호스트 회귀 재검증
+
+[전체 재검증 보고서](../Reviews/2026-09-18/Host_Suite_Completion.md)는 이전 `65/80` 중간 기록과 구분되는 현재 트리 검증이다. [수정 전 88/90](2026-09-18/host_suite_completion_before.json)을 확인한 뒤 UI의 실제 메서드 연결 누락과 약탈 복구 fixture의 필수 세션 필드 누락을 보완했다. [최종 전체 실행 90/90](2026-09-18/host_suite_completion_after.json)은 원래 실행기 한 번의 결과이며, [전후 무결성 기록](2026-09-18/host_suite_completion_integrity.json)상 종료 코드 0·입력 1,868개 변경 없음·HEAD/인덱스 동일이다. [시작 작업 보존 기록](2026-09-18/host_suite_completion_preservation.json)도 함께 남겼다. Maker 전용5개와 별도 릴리스 감사는 이 호스트 통과 범위에 포함하지 않는다.
+
 ## 2026-09-17 전체 호스트 회귀 확인
 
 [71/71 전체 실행 요약](2026-09-17/host_71_verification_91456.json)은 실행 세션91456의 최종 출력 선택 필드·그룹 집계·종료 코드와 Git 확인을 기록한다. 개별 재실행의 합산이 아닌 전체 실행기 한 번의 결과다. 전체 원시 로그나 소스 해시 스냅샷은 아니며, Maker 전용5개와 실제 엔진 통합 검증은 포함하지 않는다. 현재 해석은 [감사 보고서](../../Architecture_Audit_Report.md)의 최종 확인 절을 따른다.

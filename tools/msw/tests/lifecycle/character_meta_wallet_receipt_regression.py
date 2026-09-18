@@ -8,6 +8,7 @@ No Maker, native RPC, real storage/reconnect or rendered avatar is exercised.
 """
 import csv
 import importlib.util
+import json
 import unittest
 from pathlib import Path
 
@@ -152,6 +153,11 @@ assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and wr
 """)
 
     def test_cosmetic_changes_never_generate_apply_or_resolve_personality(self):
+        # Decoding a Lua map may reorder its JSON keys. Keep every value and JSON
+        # type in this comparison; other tests still require identical saved bytes.
+        self.lua.globals().canonical_personality_json = (
+            lambda raw: json.dumps(json.loads(raw), sort_keys=True)
+        )
         for state in ("PENDING", "RESOLVED", "ABSENT"):
             with self.subTest(state=state):
                 self.setUp()
@@ -170,8 +176,9 @@ local personalityBefore=_HttpService:JSONEncode({tag=c.personalityTag,choice=c.p
 for index=1,2 do
  assert(request('Customize','cosmetic-only-'..index,index).ok)
  local after=characters:CreateWorkingCopy().characters[1]
- assert(_HttpService:JSONEncode({tag=after.personalityTag,choice=after.pendingPersonalityChoice})==personalityBefore,
-  'cosmetic edit changed personality or consumed its decision')
+ local personalityAfter=_HttpService:JSONEncode({tag=after.personalityTag,choice=after.pendingPersonalityChoice})
+ assert(canonical_personality_json(personalityAfter)==canonical_personality_json(personalityBefore),
+  'cosmetic edit changed personality or consumed its decision; before='..personalityBefore..'; after='..personalityAfter)
 end
 assert(resources:GetData().wallet.appearance_token==98)
 """)

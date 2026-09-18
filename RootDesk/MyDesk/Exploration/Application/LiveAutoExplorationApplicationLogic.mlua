@@ -56,6 +56,29 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			if loaded.value.jobId ~= job.jobId or loaded.value.run == nil then
 				return { ok = false, code = "CHECKPOINT_JOB_MISMATCH" }
 			end
+			-- Storage validates the JSON envelope; live commands require the summary
+			-- produced by CreateFrozenSession before any action or cache publication.
+			local summary = loaded.value.summary
+			if loaded.value.schemaVersion ~= 1 or type(loaded.value.run) ~= "table"
+				or type(summary) ~= "table" or summary.schemaVersion ~= 1 then
+				return { ok = false, code = "CHECKPOINT_INVALID" }
+			end
+			for _, key in ipairs({ "playerMoveCount", "rivalMoveCount", "nodeResolutionCount",
+				"miniGameCount", "eventCount", "combatCount", "encounterCount", "cooperationCount",
+				"rivalBattleCount", "obstacleRetryCount" }) do
+				local count = summary[key]
+				if type(count) ~= "number" or count < 0 or count == math.huge or count ~= math.floor(count) then
+					return { ok = false, code = "CHECKPOINT_INVALID" }
+				end
+			end
+			for _, key in ipairs({ "steps", "acknowledgedBattles" }) do
+				local count = loaded.value[key]
+				-- PendingBattle already treats an omitted acknowledgement count as zero.
+				if key == "acknowledgedBattles" and count == nil then count = 0 end
+				if type(count) ~= "number" or count < 0 or count == math.huge or count ~= math.floor(count) then
+					return { ok = false, code = "CHECKPOINT_INVALID" }
+				end
+			end
 			if loaded.value.battleReplayCheckpoint ~= nil then
 				local archive = _ExplorationCheckpointStorageLogic:Load(owner, loaded.value.battleReplayCheckpoint)
 				if not archive.ok then return archive end

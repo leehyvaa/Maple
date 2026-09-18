@@ -8,6 +8,50 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer FindNextRelevantTick(table unit, integer currentTick, integer maxTicks)
+		-- Report this owner's effect deadlines without mutating its queues or consuming RNG.
+		-- Completed pulses and retained, inactive state must not disable empty-tick skipping.
+		local nextTick = maxTicks + 1
+		local state = unit.evolution
+		if state == nil or not unit.alive or unit.hp <= 0 then return nextTick end
+		local rule, p = state.rule, state.rule.parameters
+		local consider = function(tick)
+			if tick ~= nil then nextTick = math.min(nextTick, math.max(currentTick + 1, tick)) end
+		end
+		local considerPeriodic = function(effect)
+			if effect == nil then return end
+			if effect.nextTick <= effect.expire then consider(effect.nextTick) end
+			consider(effect.expire)
+		end
+		for _, event in ipairs(state.events) do consider(event.tick) end
+		for _, owned in pairs(state.owned) do
+			if (rule.family == "ignition" or rule.family == "venom") and owned.stacks > 0 then
+				considerPeriodic(owned)
+			elseif rule.family == "shadow" and owned.marked then
+				consider(owned.expire)
+			elseif rule.family == "frost" and (owned.slowUntil or 0) > currentTick then
+				consider(owned.slowUntil)
+			end
+		end
+		considerPeriodic(state.area)
+		for _, field in ipairs(state.fields or {}) do considerPeriodic(field) end
+		considerPeriodic(state.link)
+		if rule.family == "vitality" and state.nextPulse ~= nil then
+			if (p.regenHpBp > 0 and state.nextPulse <= (state.regenUntil or 0))
+				or (p.auraBp > 0 and state.nextPulse <= (state.auraUntil or 0)) then
+				consider(state.nextPulse)
+			end
+		elseif rule.family == "bulwark" then
+			consider(state.stanceUntil)
+		elseif rule.family == "flurry" and state.combo > 0 then
+			consider(state.comboUntil)
+		elseif rule.family == "shadow" and (state.stealthUntil or 0) > currentTick then
+			consider(state.stealthUntil)
+		end
+		return nextTick
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean Initialize(table unit)
 		-- Mutable state belongs to this combat unit, never to this singleton.
 		local rule = _UniqueSkillEvolutionCatalogLogic:Get(unit.uniqueSkillId or "", unit.uniqueSkillLevel or 1)

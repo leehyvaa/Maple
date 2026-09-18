@@ -802,6 +802,8 @@ return delta + version
 
 무제한 while은 금지한다. 남은 계산은 다음 frame/chunk에서 계속한다. 자동 claim에도 최대 tick과 최대 combat duration을 둔다.
 
+전역 틱 중 최초 침략 생성의 충돌 전투가 실패하면 행동 선택자는 `ok=false`와 원래 오류 코드를 반환하고, `AdvanceUntilStop`은 이를 `USER_CHOICE`나 정상 종료로 바꾸지 않는다. 수동 명령의 게이지 준비·`RESOLVE_BOSS_TICK`·명령 후 환경 갱신도 같은 실패를 전달하여 `ApplyCommand`의 작업 복사본을 게시하지 않는다. 자동 batch/live 진행은 선택 실패를 단계 실패로 전달한다. 정상 NPC 패배와 수동 전투 재생 대기는 오류와 구분한다.
+
 ### 12.6 Node behavior
 
 | node type | 처리 |
@@ -903,7 +905,7 @@ DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유
 
 전투의 상위 요약은 [GDD §5](../GameDesignDocument.md#5-전투와-결과-정산-요약), 게임 규칙은 [부록 10 §6.10](10_Dungeon_Exploration_Details.md#610-전투-시스템-서버-육각-칸-판정--클라이언트-보드-재생), 데이터는 [부록 13](13_Skill_Equipment_Master_Data.md)·[부록 14](14_Monster_Event_Master_Data.md), UI는 [부록 16 §8](16_UI_Implementation_Spec.md#8-전투-화면), 요청·좌표·MP·리플레이 계약은 [부록 17](17_Runtime_Implementation_Contract.md)에 둔다. 이 절은 실제 실행 순서와 기술 경계를 설명하고, §14.11에 최초 외부 참고 분석을 보존한다.
 
-현재 규칙 버전은 `placement-hex-56-weapons-v5`, 리플레이 스키마는 2다. 스키마가 같더라도 규칙 버전이 다른 저장 기록은 결과만 표시하고 현재 규칙으로 재시뮬레이션하지 않는다.
+현재 규칙 버전은 `placement-hex-56-evolution-v9`, 리플레이 스키마는 2다. 스키마가 같더라도 규칙 버전이 다른 저장 기록은 결과만 표시하고 현재 규칙으로 재시뮬레이션하지 않는다.
 
 ### 14.1 서버 권위 전투와 클라이언트 재생
 
@@ -950,12 +952,14 @@ custom AttackComponent
 
 headless 실행 순서(`HeadlessCombatLogic:RunBattleTickLoop`):
 
-1. `AdvanceTick`: 상태 틱 → 보호막 만료 → 예약 투사체 착탄.
+1. `AdvanceTick`: 상태 틱 → 기존 고유 버프 만료·재생 → 보호막 만료 → 진화 고유 효과 → 예약 투사체 착탄.
 2. `EvaluateWinner`: 사망 반영 후 생존 팀 판정.
 3. 행동 시점이면 안정된 유닛 순서로 `StepUnits`, 이후 `EvaluateWinner`가 사망을 반영하고 같은 틱의 승패를 판정한다. 한 팀이 전멸하면 그 틱에서 종료하며 이후 예약 효과를 실행하지 않는다. 양 팀 전멸 시 기존 MONSTER 우선 판정은 유지한다.
 4. 양 팀이 생존한 경우에만 `FindNextRelevantBattleTick`으로 다음 필요한 틱에 진행. 상한 도달 시 `TIMEOUT_WINNER` 적용 후 END cue와 결과 조립.
 
 시간 단위는 고정 50ms지만 비어 있는 틱을 전부 순회하지 않는다. 모든 유닛의 효과를 모아 동시 적용하는 별도 intent 큐는 현재 실행 순서가 아니다. 보드·행동·MP의 상세 경계는 [부록 17](17_Runtime_Implementation_Contract.md)을 따른다.
+
+`UniqueSkillEvolutionCombatLogic:FindNextRelevantTick`은 유닛이 소유한 예약 타격, 주기 회복·피해, 영역·연결·표식 및 상태 만료의 다음 시각을 읽기 전용으로 계산한다. `HeadlessCombatLogic:FindNextRelevantBattleTick`은 이 시각을 기존 행동·상태·보호막·투사체 시각과 함께 비교한다. 따라서 아무도 행동하지 않는 동안에도 생명력 재생은 1초마다 5회, 메아리는 데이터의 0.2초 간격에 실행된다. 재시전으로 교체되거나 완료된 일정·사망한 소유자의 일정은 추가 틱을 만들지 않으며, 고유 스킬이 있다는 이유만으로 매 틱 폴링하지 않는다.
 
 ### 14.4 행동 상태
 

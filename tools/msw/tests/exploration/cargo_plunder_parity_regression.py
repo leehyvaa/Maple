@@ -223,13 +223,23 @@ class CargoPlunderParityRegression(unittest.TestCase):
 
             -- Execute actual save/load orchestration through the fixture's checkpoint transport port.
             -- Reconnect must keep the original identity, both bags and receipts, then skip repeat recovery.
-            local saved=_LiveAutoExplorationApplicationLogic:SaveSession(owner,
-                {schemaVersion=1,jobId=safeJob.jobId,run=_HttpService:JSONDecode(after)})
+            -- Reuse the complete live-session envelope: legacy cargo markers do not
+            -- remove the scheduler counters created by CreateFrozenSession/Initialize.
+            local savedSession=copy(session)
+            savedSession.jobId=safeJob.jobId
+            savedSession.run=_HttpService:JSONDecode(after)
+            local saved=_LiveAutoExplorationApplicationLogic:SaveSession(owner,savedSession)
             assert(saved.ok,saved.code)
             safeJob.liveCheckpoint=saved.reference
             pending._T={}
             local loaded=_LiveAutoExplorationApplicationLogic:LoadSession(owner,safeJob)
             assert(loaded.ok,loaded.code)
+            assert(loaded.value.steps==savedSession.steps
+                and loaded.value.acknowledgedBattles==savedSession.acknowledgedBattles)
+            for key,value in pairs(savedSession.summary) do
+                assert(loaded.value.summary[key]==value,'session summary changed: '..key)
+            end
+            assert(loaded.value.summary~=savedSession.summary,'loaded summary aliases saved input')
             assert(loaded.value.jobId==safeJob.jobId and loaded.value.run.runId==safeJob.jobId
                 and loaded.value.run.seed==safeJob.seed)
             local rollsAfter=cargoRewardRollCalls

@@ -243,7 +243,8 @@ class LiveAutoBagRewardsRegression(unittest.TestCase):
             session.run.parties.P01.state='FINISHED_EXIT'
             session.run.matchSummary={userRivalCount=0,generatedRivalCount=1}
             session.run.decisionTrace={}
-            session.summary={playerMoveCount=1,rivalMoveCount=0,combatCount=1,encounterCount=0}
+            session.summary.playerMoveCount=1;session.summary.rivalMoveCount=0
+            session.summary.combatCount=1;session.summary.encounterCount=0
             publishFixture()
             _AutoSnapshotRetentionLogic={LoadArchive=function()
                 return {combatants={},rivalRoster={}}

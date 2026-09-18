@@ -73,7 +73,12 @@ class LiveAutoCheckpointRegression(unittest.TestCase):
                 directive='SAFE',dungeonId='DUN_LOW_FOREST',dungeonName='Forest',
                 snapshot={squadId='S01',memberIds={'C001','C002','C003'}},
                 entryEnergyOperationId='charged-once'}
-            session={schemaVersion=1,jobId=job.jobId,steps=0,summary={count=0},normalized={count=0},
+            -- Persist the actual CreateFrozenSession summary shape even though this
+            -- fixture's action port does not consume the production counters.
+            session={schemaVersion=1,jobId=job.jobId,steps=0,
+                summary={schemaVersion=1,playerMoveCount=0,rivalMoveCount=0,nodeResolutionCount=0,
+                    miniGameCount=0,eventCount=0,combatCount=0,encounterCount=0,cooperationCount=0,
+                    rivalBattleCount=0,obstacleRetryCount=0},normalized={count=0},
                 acknowledgedBattles=0,run=copy(initial.run.manual)}
             session.run.autoMode=true
             session.run.liveAuto=true

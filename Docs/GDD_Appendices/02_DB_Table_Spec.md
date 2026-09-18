@@ -419,6 +419,8 @@ RunHistory의 summary는 빈 보상 하위 테이블을 생략하는 JSON-safe �
 
 자동 진행은 `PendingJobs`의 소대별 job에 있는 `liveCheckpoint`에 `{prefix, count, bytes}` 참조를 보관한다. `ExplorationCheckpointStorageLogic`은 `exploration-checkpoint:` 접두사의 불변 레코드에 UTF-8 경계를 지킨 280000바이트 이하 청크를 최대 8개 저장한다. 새 본문 저장 성공 후 소유 aggregate의 참조를 commit하며, 조회는 청크 개수·누락·총 바이트 수·코덱을 검증한다. 교체된 참조는 commit 뒤 정리한다. 저장 도중 서버가 비정상 종료되어 어떤 aggregate도 참조하지 않는 임시 레코드는 남을 수 있으며 자동 청소는 미구현이다. 이 레코드는 탐험 복원·보상 판정에 사용하지 않는다.
 
+청크 재조립 뒤 코덱·JSON 해석에서 예외가 발생하면 `Load`는 `CHECKPOINT_INVALID`를 반환하며 본문이나 참조를 삭제하지 않는다. 코덱이 명시적으로 거절한 경우는 기존 `PERSIST_CODEC_*` 오류를 그대로 반환한다. 진행 세션·별도 전투 이력은 실패 후보를 캐시에 게시하지 않고, 분할 정산 상세 조회는 실패를 기존 nil 결과로 전달하며 manifest와 청크를 보존한다.
+
 자동 진행 체크포인트에는 `battleReplayCheckpoint`와 `savedBattleReplayCount`를 저장한다. 전투 이력 본문은 `{schemaVersion=1, jobId, replays}` 형태의 별도 분할 기록이다. 새 전투가 없으면 참조를 재사용하며, 복원 시 jobId와 개수가 맞지 않거나 청크가 없으면 진행을 막는다. 기존 `run.autoBattleReplays` 인라인 저장도 읽고 다음 변경 저장에서 분리한다.
 
 자동 정산 상세가 290000바이트를 넘는 경우 `auto-snapshot:*` 키에는 `{schemaVersion=3, explorationId, storageKey, purgeAtUtcMs, detailCheckpoint}` manifest를 저장한다. `detailCheckpoint`는 `{schemaVersion=1, archive=<기존 상세>}`를 가리킨다. 기존 작은 정산 기록과 출발 snapshot은 종전 형식으로 읽고 쓴다. 청크는 각각 280000바이트 이하·최대 8개이며, 정리 실패 시 manifest를 보존한다. 전투 원문도 크기 검사 전에 JSON-safe 정규화를 수행해 비어 있는 선택 필드의 native JSONEncode 오류를 막는다.

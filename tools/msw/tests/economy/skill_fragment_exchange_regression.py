@@ -6,6 +6,7 @@ snapshot are local ports. Atomic persistence records current participant payload
 or rejects before writing; native uncertain ACK, RPC scheduling and Maker are
 outside this test. No gameplay method is replaced with a success stub.
 """
+import csv
 from pathlib import Path
 import sys
 import unittest
@@ -29,7 +30,20 @@ class SkillFragmentExchangeRegression(unittest.TestCase):
         self.h.load_class("SkillEconomyCatalogLogic", {"EnsureLoaded", "GetGradeEconomyRule"})
         self.h.load_class("SkillDefinitionCatalogLogic", {"EnsureLoaded", "CanonicalSkillId", "GetSkill"})
         self.h.load_class("SkillCatalogCodecLogic", {"CopyValue"})
+        self.h.load_class("UniqueSkillEvolutionCatalogLogic")
         self.lua = self.h.lua
+        # Slot lookup now validates the evolution catalog too. Run that authored
+        # loader against every CSV row; only native table access is a host port.
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/UniqueSkillEvolutionData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            evolution_rows = list(csv.DictReader(stream))
+        evolution_table = self.lua.table_from({
+            "GetRowCount": lambda _: len(evolution_rows),
+            "GetCell": lambda _, index, key: evolution_rows[index - 1][key],
+        })
+        self.lua.globals()._DataService = self.lua.table_from({
+            "GetTable": lambda _, name: evolution_table if name == "UniqueSkillEvolutionData" else None,
+        })
         self.rules = {row["grade"]: {
             "fragmentId": row["fragmentId"], "exchangeCost": int(row["exchangeCost"]),
             "exchangeSkillId": row["exchangeSkillId"]}

@@ -1252,3 +1252,197 @@ Operations 상위 쓰기를 Contract·Control·Status 세 파일로 제한하는
 - 그룹별 결과: storage7/7, economy13/13, lifecycle17/17, league5/5, exploration15/15, ui7/7, tooling7/7. 기존 여섯 실패 모두 포함한다. 아키텍처 계약은572 scripts/13 payloadOwners/35 screens/70 supportContracts/failures=[]다. 테스트를 제외하거나 실행 목록을 줄이지 않았다. 오래된 배치/Cascade 기대값의 현행 계약 대조와 실제 창고 폭 보정은 감사 보고서 최종 절에 구분했다.
 - [최종 출력 선택 필드와 그룹 집계](ReviewEvidence/2026-09-17/host_71_verification_91456.json)에 실행 명령·세션/출력 식별자·종료값·Git 확인·제외 범위를 보존했다. 전체 원시 로그나 소스 해시 스냅샷은 아니며, 이 확인에서 별도 입력 지문을 새로 만들지 않았다. Git 확인626bd2에서 diffcheck0·빈index·feature/ui4·HEAD df611da6660e0135847a915916de15da0ebb17e6를 확인했다. 커밋/스테이징 없음.
 - **DONE / 호스트 회귀 전체 통과 / 엔진 미검증.** Maker 전용5개는 makerNotRun으로 별도 미실행이다. Maker 빌드·플레이·native 저장/RPC/실제 재접속·다중 서버·별도 release gate 통과와 프로젝트 전체 버그 부재를 주장하지 않는다. 이번 확인의 추가 파일 변경은 결과 요약과 현재 문서 기록뿐이다.
+
+### COMBAT-EVOLUTION-HOST-DEPENDENCIES-20260918 — 전투 회복 회귀의 실제 의존성 누락 보완 (2026-09-18 KST)
+
+- 시작 `8a7cf9`: root C:/DungeonExplorers, feature/ui4, HEAD d9a26eb63f7a630a2eeff9912c876cd410d002ea, tracked/untracked 변경과 staged 변경 없음. 직전 전술·변이 보고서의 미해결 전역 실패 중 회복과 이를 공유하는 전투 경계 두 스위트만 현재 트리에서 실행했다. 과거 78/78을 현재 결과로 재사용하지 않았다.
+- 수정 전 재현 `3b89ab`/`fd63d4`, 세션76281: healing 3개 중 1개 메서드(단일/광역 두 하위 사례), combat range 7개 중 3개 메서드(다섯 하위 사례)가 `_UniqueSkillEvolutionCombatLogic` nil로 중단됐다. `HeadlessCombatDamageResolutionLogic:ResolveDamageEffect` 93행과 `HeadlessCombatEffectLogic:AdvanceTick` 11행은 진화 상태 없는 일반 유닛에도 새 Logic을 호출한다. 공통 fixture setup의 로드 목록에는 해당 클래스가 없었다.
+- 상태·입력 근거: 회복 fixture는 실제 스킬 CSV를 변환하고 아군 공격자 → 피해 라이벌 → 회복 라이벌 순서의 대기 행동을 입력한다. HP는 유닛 테이블에 있으며 `ApplyHealKindEffect` 251행은 alive/HP를 함께 검사하고, 실제 `StepUnits`와 `EvaluateWinner`가 같은 틱의 행동·사망을 처리한다. 실패는 이 계약의 assertion 전 의존성 오류였다. `UniqueSkillEvolutionCombatLogic`의 ModifyDamage/AfterHit/Tick 실제 본문을 확인한 뒤 `gameplay_domain_review_combat_range_regression.py` setup에 해당 클래스를 로드했다. 게임 코드나 임의 성공 대역, 기존 행동 assertion은 변경하지 않았다.
+- 수정 후 `63548c`, 세션49360: **healing3/3 + combat range7/7 = 두 스위트10/10**, 각각 종료0. 정상 회복량·초과 회복 보호막, 사망 대기/확정 대상 회복 차단, 같은 틱 사망의 행동 금지·승패 확정, 사거리와 동시 전멸 정책을 통과했다. [원시 실행 출력·환경·입력 지문](ReviewEvidence/2026-09-18/combat_evolution_host_dependencies.json)에 Python3.13.14/Lupa2.6/Lua54, 실행 시각2026-09-17T16:34:37Z 및 입력773개 해시·실행 중 변경0을 저장했다. 해시 수는 커버리지가 아니며 수정 전 원문은 위 도구 실행 기록을 가리킨다.
+- **DONE / 문서 영향 없음 / 정체0.** GDD17:126 및 GDD18:951–969의 DEAD terminal·같은 틱 종료 계약과 일치한다. GDD 본문·부록·Guide·Matrix·DATA/ASSET 편집 지침 관련 검색에서 이번 fixture 보완으로 바뀌는 게임 계약은 없다. 카탈로그/README 등록 및 fixture 소비자 두 스위트를 확인했다. 전체 호스트·release audit·Maker refresh/build/play/logs·실제 엔진 저장/RPC는 실행하지 않았다. 기존 미해결 전역 실패를 해결했다고 확대하지 않는다. 다음은 고유 스킬의 예약 시각과 틱 스케줄러 연결 가설이며, 이번 완료 항목은 새 반례/관련 변경 없이는 다시 열지 않는다.
+- 최종 `37cf5a`: diffcheck 통과, HEAD/feature/ui4/빈 index 유지. fixture·Control·Status와 새 증거 JSON만 변경됐다. 입력773개 지문 동일, 기존 테스트 메서드7개의 AST 동일, Status 원문 보존·추가만 확인, Control120행, 지침13개 해시 일치. 이 확인에서 테스트를 재실행하지 않았다.
+
+### COMBAT-EVOLUTION-DEADLINE-WAKE-20260918 — 진화 고유 효과의 예약 시각 누락 수정 (2026-09-18 KST)
+
+- 새 근거 `3922b1`/`dbca85`, 2026-09-17T17:05:45Z: 실제 50행 CSV와 vitality Lv2 Cast가 20틱 회복을 예약했지만, 행동 없는 구간에서 `FindNextRelevantBattleTick`은30틱으로 건너뛰었다. 29틱 관찰 구간의 HP는560으로 남고, 같은 authored AdvanceTick을 정수 틱마다 호출하면20틱에10 회복해570이 된다. 진화 초기화가 기존 `nextPassiveHealTick` 경로를 대체했는데 새 유닛별 `evolution` 예약은 scheduler 후보에 없었다. 직전 fixture 수정은 그대로 보존하고 별도 실제 제품 결함으로 확정했다.
+- 신규 `combat_evolution_deadline_regression.py` 수정 전7개 메서드에서 **16하위 사례 실패**를 확인했다. 실제 시전/피해가 생성한 DOT·메아리·재연·표식·영역·연결·재생·상태 만료를 정수 틱 실행과 대조했다. 타격이 없는 구간을 분리하기 위한 기절 checkpoint, 동결 교체를 막는 제어 면역 상대, 관찰 상한은 입력이다. 피해/회복 공식이나 실행 결과를 성공 대역으로 바꾸지 않았다.
+- 최소 구현은 `UniqueSkillEvolutionCombatLogic:FindNextRelevantTick`(상태 소유자의 읽기 전용 시각 조회)과 `HeadlessCombatLogic:FindNextRelevantBattleTick`의 연결이다. 활성 예약·자연 만료만 포함하며 완료/무효 일정 때문에 매 틱 순회하지 않는다. 효과 공식·수치·순서·RNG 소비 로직은 유지한다. 결과 시각이 달라지므로 규칙은 `placement-hex-56-evolution-v9`; `ExpeditionCombatSessionOrchestratorLogic`의 구버전 결과 전용 gate와 `UniqueSkillEvolutionFixtureLogic`의 기대 버전을 함께 갱신했다. 저장 보상 재정산과 옛 기록 재시뮬레이션은 추가하지 않았다.
+- 최종 세션85959, `3516cb` 후속 결과, 2026-09-17T17:21:54Z: **예약8/8 + 기존 회복3/3 + 전투7/7 = Python18/18**, architecture PASS(578 scripts, failures0), 네 명령 모두 종료0. [재현·실패 원문·최종 원문·환경·입력 지문](ReviewEvidence/2026-09-18/combat_evolution_deadline_verification.json)에 보존한다. 입력796개는 실행 중 변화0이며 이전 증거 SHA와 변경 지문만 저장해 전체 목록을 중복하지 않았다. 수정 중 새 메서드 선언 들여쓰기의 로드 오류는 본인 패치에서 바로잡았고 공통 하네스 규칙을 완화하지 않았다.
+- 관찰 결과: vitality Lv2의 회복은20/40/60/80/100틱에10씩 총5회, 메아리는4/8틱, 재연은12틱이다. 재시전은 새 예약으로 대체하고 사망은 대기 타격을 취소한다. 완료 후129틱 구간의 실제 실행 틱은1/20/40/60/80/100뿐이며, 주기 효과가 없는 Lv1은1틱만 실행한다. 10계열의 선택된 단계·입력 검증이며 전부50단계의 실제 Maker 전투를 실행한 결과로 확대하지 않는다. 재생 gate는 실제 메서드, 렌더링/타이머는 포트이고 생산자 버전은 정적 확인이다.
+- 문서: Architecture Guide 및 GDD09·17·18의 현재 버전·효과 순서·시각 소유권을 갱신했다. GDD 본문/13의 고유 스킬 계약, StateMachine_Matrix, DATA_EDIT_HERE·ASSET_EDIT_HERE에는 새 충돌이 없어 유지했다. 현재 수치·기획은 보존하며 과거 Maker 로그/source pin/expected fingerprints는 고치지 않았다. 새 회귀는 exploration/core와 README에 등록했다.
+- **DONE / 엔진 미검증 / 정체0.** 최종9f379f에서796개 지문, 할당 밖 메서드 본문, HEAD/빈 index, diffcheck, 등록1회, Control120행, 이전 Status 원문 보존을 확인했다. Maker refresh/build/play/logs·native RPC/저장·실제 재접속·전체 호스트·release audit 미실행. 다음은 후속 지시대로 최신 Control의 `SKILL-FRAGMENT-EXCHANGE-20260913` 현행 회귀 실패 검증이며, 이 전투 문제는 새 관련 변경/반례 없이는 재개하지 않는다.
+
+### SKILL-FRAGMENT-EXCHANGE-20260913 — 진화 카탈로그 추가 이후 회귀 의존성 보완 (2026-09-18 KST)
+
+- 후속 지시의 조건을 최신 Contract·Control·관련 변경으로 확인하고, 현재 다음 행동인 교환 회귀를 수행했다. 과거 히든 보스 격리 패치 인계는 현재 Control의 미완료 항목이 아니므로 별도 소스에 적용하지 않았다. 기존 전투 및 기록16개 변경을 보존했다.
+- 수정 전 세션71378/6cd8d9: **4메서드에서20하위 오류, 6.570초, 종료1**. 같은 `_UniqueSkillEvolutionCatalogLogic` nil이 실제 `SkillDefinitionCatalogLogic:EnsureLoaded`158행→CanonicalSkillId→GetSkill→Inventory380행에서 발생했다. 현재 제품 로더는 SLOT 카탈로그 준비 여부보다 먼저 진화 데이터의 완전성을 검사하지만, 기존 교환 fixture에는 해당 Logic이 없었다. 재전송·잔액 계산의 기존 제품 결함 가설을 다시 확정한 것이 아니다.
+- 최소 보완은 `tools/msw/tests/economy/skill_fragment_exchange_regression.py`의 setup이다. 실제 `UniqueSkillEvolutionCatalogLogic`을 로드하고 원본50행 CSV 전체를 native table 포트에 전달했다. 사전 검증을 생략하거나 성공 대역으로 바꾸지 않았으며, 기존 SLOT/economy hydration·저장 전 실패 포트는 유지했다. 제품 소스와 기존4개 테스트 본문/행동 assertion은 변경하지 않았다.
+- 수정 후 세션29114/d34e94, 2026-09-17T17:30:01Z: **4/4메서드·25사례 PASS, 6.698초, 종료0**. 등급·별칭8, 거절11, 저장 실패 복원/재시도4, 완료 중복/재수화2사례가 실제 비용·지급·payload·held cache·저장 횟수를 검사했다. [원시 결과·실패 참조·환경·지문](ReviewEvidence/2026-09-18/skill_fragment_exchange_dependencies.json)에 저장했다. 테스트4개 AST 동일, 입력798개 실행 중 변화0. 전투796개 지문이 그대로여서 직전18/18와 architecture 결과를 재사용했고 완료 검사를 반복하지 않았다.
+- **DONE / 문서 영향 없음 / 정체0.** GDD12:491–500·GDD13:222 및 SkillGradeEconomyData의 비용6/8/10/12·스킬석1개 계약과 일치한다. 본문·09·Guide·Matrix·DATA/ASSET 관련 서술도 이번 test 보완의 영향을 받지 않는다. 기존 회귀 등록을 유지했으며 새 테스트는 만들지 않았다. native 불확실 ACK/RPC/실제 재접속·Maker·전체 호스트·release audit 미실행. 다음은 기존 캐릭터 메타 영수증 회귀의 현행 실패 원인 확인이며, 이 항목은 새 관련 변경·반례·검증 결함 없이는 다시 열지 않는다.
+- 최종71c7bd: 입력798개·지침14개 SHA 동일, HEAD/branch/빈 index 보존, diffcheck PASS, 교환 테스트4개 AST 동일, Status 추가만·Control120행 확인. 전체 변경은 tracked14개와 새 파일4개이며 보호/무관 파일의 변경은 없다. 이 확인은 테스트 재실행 없이 기존 결과의 유효성을 검증했다.
+
+### CHARACTER-META-WALLET-REPLAY-20260917 — 외형/성격 회귀의 JSON 비교 정정 (2026-09-18 KST)
+
+- 기존 재개 대상으로 현재 `character_meta_wallet_receipt_regression.py`를 실행한 세션63681/df76ce에서6메서드 중 성격 보존 검사만 PENDING/RESOLVED 두 하위 오류가 발생했다. 지갑 영수증 보존·최초 소비·원자 저장 실패 복원·거절 검사는 통과했다. 이전 지갑 중복 처리 제품 수정을 다시 변경할 근거로 해석하지 않았다.
+- 분리 입력은 성격과 선택 상태를 보존했으나 해당 실행에서는 문자열도 같아 순서 차이를 재현하지 못했다. 추적/메모리 내 진단 실행 요청 세 건은 보안 상태 판정 불가로 실행되지 않았다. 기존 비교 조건을 그대로 둔 채 오류 메시지에 실제 피연산자를 추가한 세션51409/7b185c에서 **operationId/appliedCandidate/currentTag의 순서만 다르고 모든 값·자료형이 같음**을 확인했다. 공통 harness150행은 Lua map 순회 순서로 JSON을 만들고, CharacterDataComponent488–497행은 작업 초안을 인코딩/디코딩한다. 성격 계약은 키 순서 보존을 요구하지 않는다.
+- 최소 보완은 해당 성격 투영 assertion에서만 `json.loads` 후 키 정렬한 JSON을 비교하는 것이다. 모든 필드·값·JSON 자료형과 불일치 진단 메시지를 유지한다. 공통 JSON 포트·게임 로직·기존 저장 바이트 equality 검사는 변경하지 않았다. 다른5메서드의 AST도 동일하다. 외형 동작 자체가 성격을 바꾸는 결함으로 잘못 보고하거나 게임 소스에 보정 코드를 추가하지 않았다.
+- 세션61765/29d9fe, 2026-09-17T17:48:44Z: **기존6/6 PASS, 2.754초, 종료0**. 원래 클래스의6메서드 전부를 unittest 기본 로더로 실행했다. 실행 후 실제 비교 함수에 순서 변경은 허용하고 태그·선택 상태·boolean→number·필드 누락/추가·number→string은 거절되는지 확인했다. 이7개 비교 대조군은 게임 테스트 수에 합산하지 않는다. [원시 실패·진단 피연산자·성공·환경·입력 지문](ReviewEvidence/2026-09-18/character_meta_personality_comparison.json). 800개 입력이 실행 중 같았고, 앞선 전투/교환798개 지문을 확인해 성공 결과를 재사용했다.
+- **DONE / 문서 영향 없음 / 정체0.** GDD본문391·부록09:808·부록18:654·Architecture Guide416의 외형/성격 독립과 일치한다. Matrix 및 DATA_EDIT_HERE·ASSET_EDIT_HERE 관련 서술에 추가 변경은 없다. 실제 RPC 본문·Application·지갑·UoW·coordinator는 Lua54 실행이며 normalization/선행 성격 선택/snapshot/native Entity·JSON·IO·요청 타이밍은 기존 포트다. Maker·실제 저장/재접속·전체 호스트·release audit 미실행. 다음은 시설 업그레이드 재시도 회귀의 현재 실패 원인 확인이다.
+- 최종dab241: 입력800개·지침14개 SHA 동일, 진단 피연산자는 실제로 문자열만 다르고 키 정렬 후 일치, 다른5개 메타 테스트 AST 동일을 확인했다. HEAD/feature/ui4/빈 index·diffcheck·보호 파일 보존, Control120행·Status 원문 보존도 통과했다. 현재 tracked15개·새 파일5개 변경이며 이 확인에서 테스트를 재실행하지 않았다.
+
+### FACILITY-UPGRADE-RETRY-20260913 — 스킬 상한 정규화 추가 이후 회귀 의존성 보완 (2026-09-18 KST)
+
+- 수정 전 세션22251/07c53a→87f6cd: 기존7메서드 중6개 통과, 교관 배치로 lifecycle 영수증을 정리하는1개가 `GetMaximumPowerScoreLevel` 누락으로 중단됐다(0.201초·종료1). `CharacterDomainLogic:BackfillCharacterSkills`89행의 새 소비자는 actual SkillGrowthRuleCatalog getter를 호출하지만 fixture의 부분 메서드 목록과 PowerScores에는 해당 의존성이 없었다. 기존 비용 이중 차감/누락 결함이 재발했다고 해석하지 않았다.
+- 최소 보완은 `facility_upgrade_retry_regression.py`에 실제 getter 및 `ParseSkillPowerScoreData` 로드를 추가하고 기존 dataset 포트로 전체15행 CSV를 전달하는 것이다. 레벨 상수를 대입하거나 캐릭터 정규화를 생략하지 않았다. 기존7메서드 AST와 행동 assertion은 동일하고 게임 코드·비용·최대레벨 오류·저장 계약은 변경하지 않았다.
+- 세션57799/795df0, 2026-09-17T18:00:47Z: **7/7메서드·8사례 PASS, 0.225초, 종료0**. SCOUT 시작/취소32쌍 및 교관 배치/해제65회가 실제 서로 다른 영수증을 정리한 뒤 올바른 비용을 확인했다. 신규 시설/단계 비용, 최대레벨 FACILITY_MAX, 잔액 부족·잘못된 시설·저장 실패 복원 및 재시도1차감도 통과했다. [실패 참조·원시 실행·환경·입력 지문](ReviewEvidence/2026-09-18/facility_upgrade_dependencies.json). 입력801개 변화0, 이전800개 지문이 그대로여서 완료 결과는 재사용했다.
+- **DONE / 문서 영향 없음 / 정체0.** GDD02:195·Guide262와 실제 Application408–423의 비용/레벨 원자 저장 계약을 대조했다. 본문·GDD09/12/17/18·Matrix·DATA/ASSET의 관련 서술에 새 영향이 없다. native table/JSON/Entity/시각/snapshot/원자 IO는 기존 포트다. 교관 UI의 복구나 실제 RPC 제공을 주장하지 않으며 Maker·실제 저장/재접속·전체 호스트·release audit는 미실행이다. 다음은 치료 완료·자동 탐험 점유 회귀의 현행 실패 원인 확인이다.
+- 최종cf6b8c: 입력801개·지침14개 SHA 동일, 기존7메서드 AST 동일, HEAD/branch/빈 index·diffcheck·보호 파일 보존을 확인했다. 현재 tracked16개·새 파일6개이며 Control120행·Status 원문 보존도 통과했다. 이 확인에서 완료 검사는 재실행하지 않았다.
+
+### INJURY-FACILITY-COMPLETION-20260913 — 치료 회귀의 스킬 상한 의존성 보완 (2026-09-18 KST)
+
+- 수정 전 세션77757/70c68c 및 후속 전체 출력: 자동 탐험 점유10사례는 통과했으나 치료 시작 후10사례가 `GetMaximumPowerScoreLevel` 누락으로 중단됐다(6메서드·11.737초·종료1). 실제 FacilityJobDomain69–92→CharacterDomain89의 정규화 경로와 대조해, 직전 시설 회귀와 같은 스킬 상한 의존성 누락을 확인했다. 이전 점유 가드가 재발한 것으로 판정하지 않았다.
+- 기존 `injury_facility_completion_regression.py`의 setup에 실제 getter·`ParseSkillPowerScoreData` 및 전체15행 CSV를 연결했다. 게임 코드·기존6개 테스트 본문/행동 assertion·CLAIMABLE 입력·비용/저장 포트를 변경하지 않았다.
+- 세션9785/87d98e, 2026-09-17T18:05:43Z: **6/6메서드·20사례 PASS, 11.855초·종료0**. 점유10·정상/중복2·다른대원/종결auto4·저장실패1·회복제 이후 치료 잠금1·옛작업 종결재전송2를 검증했다. [원시 결과·실패 참조·환경·입력 지문](ReviewEvidence/2026-09-18/injury_facility_dependencies.json). 입력802개 변화0, 이전801개도 동일하므로 완료 검사는 반복하지 않았다.
+- **DONE / 문서 영향 없음 / 정체0.** GDD02:160–162와 SupportStartLifecycleJob322–327의 점유/중복 계약 및 본문·Guide·Matrix 치료소 경계를 확인했다. 이미 저장된 auto+치료 공존의 취소·환불·부상 세대 이관 정책 보류는 유지한다. native archive 실패/RPC 스케줄링·실제 저장/재접속·Maker·전체 호스트·release audit 미실행. 다음은 job별 시작 비용과 영수증 정리 회귀다.
+- 최종b5e47a: 입력802개·지침14개 지문 및 기존6개 test AST 동일, HEAD/branch/빈 index·diffcheck·보호 파일·Status 원문 보존을 확인했다. Control120행, tracked17개·새 파일7개다. 완료 테스트 재실행 없음.
+
+### LIFECYCLE-START-RETAINED-RETRY-20260913 / EVICTED_START_RECEIPT — 현행 회귀 의존성 보완 (2026-09-18 KST)
+
+- 세션99241/a9eec7에서5메서드·6하위 오류(0.013초·종료1)를 재현했다. 원인은 교관64/65회 배치 경로의 스킬 상한 getter 미로딩이며, 직전 시설/치료와 같은 의존성 누락이다. 기존 `lifecycle_start_cost_binding_regression.py`에 실제 getter·`ParseSkillPowerScoreData`와15행 CSV만 연결했고5개 test AST와 모든 행동 assertion은 그대로다.
+- 세션80599/51301f, 2026-09-17T18:09:51Z: **5/5·7사례 PASS, 0.262초·종료0**. 자연 영수증 정리 후 새 job 차감, 보존된 중복·새 action, 잔액 부족 및 저장 실패 복원/재시도, 구 비용 영수증 호환을 확인했다. [전후 원시 실행·입력803개 지문](ReviewEvidence/2026-09-18/lifecycle_start_cost_dependencies.json). 이전802개가 그대로여서 완료 결과는 재사용했다.
+- **DONE / 문서 영향 없음 / 정체0.** GDD02:194·Guide261 및 Support344–353의 job별 비용 결합과 일치한다. 제품 수정·신규 테스트·등록 변경은 없으며 과거 무차감 job 소급 정산 보류를 유지한다. 실제 시나리오는 SCOUT·교관 입력이고 native 저장/RPC/Maker·전체 호스트·release audit 검증은 아니다. 다음은 승급 시작 자동 탐험 점유 회귀다.
+- 최종82726e:803개 입력·14개 지침·기존5개 test AST 및 HEAD/branch/빈 index 동일, diffcheck·보호 파일·Status 원문 보존 통과. Control120행, tracked18개·새 파일8개이며 완료 테스트 재실행 없음.
+
+### PROMOTION-AUTO-OCCUPANCY-20260914 — 승급 시작 회귀의 스킬 상한 의존성 보완 (2026-09-18 KST)
+
+- 수정 전 세션1124/08c91d: 자동 점유5사례·승급 상한 거절은 통과하고 나머지8사례가 스킬 상한 getter 미로딩으로 중단됐다(5메서드·0.015초·종료1). 독립 setup이므로 앞선 fixture 수정이 전파되지 않았다. 기존 `promotion_auto_occupancy_regression.py`에 actual getter/CSV parser와15행 데이터를 연결했고5개 테스트 본문·assertion·제품 규칙은 유지했다.
+- 세션73079/921189, 2026-09-17T18:13:55Z: **5/5·14사례 PASS, 0.011초·종료0**. 미정산 자동5상태 거절, 정상/타대원/종결auto3, 기존 성장·수동 잠금4, 잔액 부족1, 저장 실패 복원/재시도1을 확인했다. [전후 원시 결과·입력804개 지문](ReviewEvidence/2026-09-18/promotion_occupancy_dependencies.json), 이전803개 결과를 지문 확인 후 재사용했다.
+- **DONE / 문서 영향 없음 / 정체0.** GDD02:160–162·Support322–327의 승급 시작 점유 및 보존된 시작 ID 계약과 일치한다. 이번 검증은 시작 경계이며 승급 완료·성격 선택 UI, native RPC/저장·Maker·전체 호스트·release audit는 실행하지 않았다. 다음은 은퇴 시작의 자동 탐험 점유 회귀다.
+- 최종b75d5c:804개 입력·14개 지침·기존5개 test AST 및 HEAD/branch/빈 index 동일, diffcheck·보호 파일·Status 원문 보존 통과. Control120행, tracked19개·새 파일9개이며 완료 테스트 재실행 없음.
+
+### RETIREMENT-AUTO-OCCUPANCY-20260913 — 은퇴 시작 회귀의 스킬 상한 의존성 보완 (2026-09-18 KST)
+
+- 세션58670/63725f에서 점유4사례는 통과, 나머지6사례는 actual CharacterDomain 상한 getter 미로딩으로 중단됐다(5메서드·0.012초·종료1). 기존 `retirement_auto_occupancy_regression.py`에 getter·실제 CSV parser 및15행 PowerScores를 연결했다. 기존5개 test AST·assertion과 제품 시작 규칙은 변경하지 않았다.
+- 세션94239/cdcb9c, 2026-09-17T18:19:44Z: **5/5·10사례 PASS, 0.007초·종료0**. 세 보상 방식/일반 시작의 점유 거절, 정상·타대원·종결auto와 보존된 재전송, 수동 잠금·미달 레벨 거절 및 저장 실패 후1job 복원을 확인했다. [전후 원시 실행·입력805개 지문](ReviewEvidence/2026-09-18/retirement_occupancy_dependencies.json), 이전804개가 같아 완료 결과를 재사용했다.
+- **DONE / 문서 영향 없음 / 정체0.** GDD02:160–162·Support322–327 및395–407의 점유·중복 처리·보상 방식 기록과 일치한다. 실제 보상 claim·대원 제거·INSTRUCTOR 생성 및 native RPC/저장/Maker·전체 호스트·release audit는 이번 범위 밖이다. 과거 auto+retire 공존 복구의 정책 보류를 유지하며 다음은 은퇴 보상 claim 재시도다.
+- 최종e95be6:805개 입력·14개 지침·기존5개 test AST 및 HEAD/branch/빈 index 동일, diffcheck·보호 파일·Status 원문 보존 통과. Control120행, tracked20개·새 파일10개이며 완료 테스트 재실행 없음.
+
+### RETIREMENT-CLAIM-RETRY-20260913 — 보상 수령 회귀의 스킬 상한 의존성 보완 (2026-09-18 KST)
+
+- 수정 전 세션13496/f24811에서5메서드·6사례가 작업 생성 단계의 상한 getter 누락으로 중단됐다(0.011초·종료1). 기존 `retirement_claim_retry_regression.py`에 실제 getter·CSV parser와15행 PowerScores를 연결했으며5개 test AST·제품 수령/보상 코드·모든 assertion은 유지했다.
+- 세션42435/9267ce, 2026-09-17T18:26:29Z: **5/5·6사례 PASS, 0.354초·종료0**. 실제 SCOUT32쌍으로 재화 영수증을 정리한 뒤 완료 보상 재지급 차단, 즉시 중복, 저장·사실 staging 실패의6도메인 복원, 옛 연결의 보상 없는 정리를 확인했다. [전후 원시 실행·입력806개 지문](ReviewEvidence/2026-09-18/retirement_claim_dependencies.json), 이전805개가 같아 완료 검사를 반복하지 않았다.
+- **DONE / 문서 영향 없음 / 정체0.** GDD02:197·Guide910·Support459–470의 CLAIMED 중복 처리와 일치한다. 전체 은퇴 경력·특수 편성·목표 진행·native outbox/Drain은 명시된 기존 포트이며 Maker·실제 RPC/저장/재접속·전체 호스트·release audit는 미실행이다. 과거 중복 지급·불완전 CLAIMED의 자료 없는 소급 복구는 보류한다. 다음은 공통게임 회귀의 현행 실패 확인이다.
+- 최종9d00d3:806개 입력·14개 지침·기존5개 test AST 및 HEAD/branch/빈 index 동일, diffcheck·보호 파일·Status 원문 보존 통과. Control120행, tracked21개·새 파일11개이며 완료 테스트 재실행 없음.
+
+### COMBAT-EVOLUTION-HOST-DEPENDENCIES-20260918 — 공통게임 초기화와 준비 전투 실패 전달 (2026-09-18 KST)
+
+- 최신 Contract·Control 및 관련 Git 변경 확인 후 Control의 다음 행동을 수행했다. 히든보스 패치 미완료를 전제로 덮어쓰지 않았다. feature/ui4/HEAD d9a26eb63f7a630a2eeff9912c876cd410d002ea, 시작32개 변경 보존. 수정 전 세션86873/72013d는 공통게임9개 중 초기화1개가 `_UniqueSkillEvolutionCombatLogic` nil로 중단됐다(13.443초·종료1).
+- Grid76→Mana13→Evolution57에 실제 초기화·카탈로그 호출이 존재하므로 `gameplay_architecture_regression.py`의 독립 준비 코드에 실제 `Initialize`·`EnsureLoaded`·`Get` 및 전체50행 CSV table 포트를 연결했다. 제품·공통 harness·기존9개 Lua 검사 블록과 다른8개 test AST는 유지했다. 세션17488/0ad22d **9/9 PASS,13.692초·종료0**, 새 테스트/등록 변경 없음.
+- 인접 실패 경로 하나: 명시적 준비 전투 checkpoint의 대원 HP=-1과 유효 배치로 실제 `SupportStartPreparedCombat` 및 `ApplyManualCommand`를 실행했다. 세션72903/997fe6, 2026-09-17T18:46:04Z에 `MEMBER_HP_VALUE_INVALID`, draft 확정 표식 false 복구, 같은 요청2회의 version4·저장 bytes·PREPARING·HP·화물 보존을 확인했다. HP Domain84–86→Support705의 전투 전 반환·828의 표식 복구·Component501의 게시 조건과 일치해 **이 오류 전달 누락 가설을 기각**했다. 전투 호출 횟수는 계측하지 않았다.
+- [전후 원시 출력·인접 입력/결과·환경·808개 지문](ReviewEvidence/2026-09-18/gameplay_architecture_dependencies.json). 7cef2a에서 이전806개 지문과 시작32개 변경이 모두 그대로임을 확인해 완료 테스트는 재실행하지 않았다. 계측용 메서드 교체를 포함한 임시 요청2회는 실행 전 도구 보안 판정으로 차단됐고, 제품 메서드를 교체하지 않은 입력 기반 검증만 근거로 사용했다.
+- **DONE / 문서 영향 없음 / 정체0.** GDD17:239–248/252–256·Guide190/877·Matrix388·DATA244와 현재 동작이 일치한다. native table/Entity/JSON·CSV 접근은 포트, 전체 조우 생성·Maker refresh/build/play/logs·실제 RPC/저장/재접속·전체 호스트·release audit는 미실행이다. 다음은 히든보스 조우 호출의 현재 코드와 기존 재현·격리 패치 산출물 대조이며, 이번 완료 문제는 새 관련 변경/반례에서만 재개한다.
+- 최종1b7cbf:808개 입력·14개 지침·시작32개 변경 보존, HEAD/branch/빈 index·diffcheck 통과. Control120행·Status 추가만 확인했으며 테스트는 반복 실행하지 않았다.
+
+### HIDDEN-BOSS-COLLISION-COMBAT-20260918 — 히든 보스 NPC 이동 충돌의 전투 누락 (2026-09-18 KST)
+
+- 최신 다음 행동을 수행했다. 과거 인계의 격리21검사·패치 경로와 ID는 찾지 못해 해당 통과를 재사용하지 않았다. feature/ui4/HEAD d9a26eb63f7a630a2eeff9912c876cd410d002ea, 시작34개 변경은 시스템 임시 `de-hidden-collision-review-273coe0m/baseline.json`에 기록했다.
+- 현재 원인: HiddenBoss 충돌의 NPC 분기는 pendingNodeBattle를 생성하지 않고 전투력 생존 boolean만 ResolveNodeBattle에 넘겼다. Node327–329는 pending=nil을 처리 없음으로 반환하고, 바깥 충돌 코드가 약한 NPC를 DEFEATED로 바꿨다. 세션12276/4a174e에서 전투 호출0·HP100%·보스HP1000을 실제 재현했으며 유효한7개 회귀에서10개 assertion 오류가 발생했다. 최초 CSV열·legacy helper 로드 오류는 준비 단계 실수로 분리했다.
+- 제품 수정1파일: 기존 Node.SupportHandleHiddenBossNode로 양방향 조우의 pending/key를 통일하고 NPC는 AutoExplorationCombatLogic의 실제 HP·보스 잔여 HP·보상 결과 경로를 사용한다. 기존 진행 중인 노드 전투·원정대 조우를 덮어쓰지 않고 처치 후 같은 이동의 다음 파티 처리를 중단한다. StepHiddenBoss가 전투 오류를 상위에 전달하며 NPC 종료는 플레이어 탐험 종료로 확대하지 않는다. 이동·추격·전투 공식·카탈로그 수치·엔진 규칙 버전은 변경하지 않았다.
+- 동일 시험 SHA로 세션16905/441d04 **7/7 PASS,1.989초**. 반대 방향 노드 진입 실패 검사1개를 추가한 최종 세션35127/9cc098, 2026-09-17T19:07:47Z는 **충돌8/8(1.998초)·기존 히든HP투영1/1(1.545초)·architecture PASS(578scripts)**, 모두 종료0이다. [수정 전/후 원시 출력·환경·813개 입력 지문](ReviewEvidence/2026-09-18/hidden_boss_collision_verification.json)에 저장했고 실행 중 변경0이다.
+- 인접 경계 조사: NPC가 보스 노드로 진입하는 기존 SupportHandleHiddenBossNode→SupportResolveNpcStopReason→Auto 경로는 잘못된 전투 대원 ID를 `MEMBER_HP_INVALID`/`SIMULATION_ERROR`로 전달했다. 전투 호출1회, HP 적용 거절, 기존 HP·pending·보스HP1000·플레이어 ACTIVE 보존을 확인해 같은 오류 전달 누락 가설을 기각했다. 해당 경로 제품 변경 없음.
+- 문서 영향은 GDD10 조우 처리·Matrix 시작/오류 행·Guide 소유권 설명에 반영했다. 회귀는 exploration/core 및 README에 등록했다. GDD본문·DATA_EDIT_HERE·ASSET_EDIT_HERE의 수치/자산/데이터 계약은 유지했다. f59425에서 기존 Guide/테스트 등록에 이번 추가만 메모리에서 제거하면 시작SHA와 일치하고, 시작34개 변경 보존 및 제품입력771개 중 해당Logic1개만 변경임을 확인했다.
+- **DONE / 엔진 미검증 / 정체0.** 전투 완료는 지정 winner·대원HP·보스HP 결과를 주는 입력 포트이며 자연 전투/공식 검증이 아니다. 실제 충돌·조우 생성·Auto 조정·HP/보스HP·보상 계산은 저자 코드다. 이동/전투 카탈로그·theme·drop기록·trace는 포트이고 현재 가방 마이그레이션·loot roll·전체 탐험·Maker/native 저장/RPC/재접속·전체 호스트/release audit는 미실행이다. 이미 검증한 공통게임9/9·HP입력 경로와 전투 엔진 검사는 관련 메서드 변경 없이 반복하지 않았다. 다음 미검토 후보는 차원 보스 충돌의 전투 오류 전달이다.
+- 최종1189ab:813개 입력·14개 지침, 시작34개 변경 및 순찰 메서드 보존·HEAD/branch/빈 index·diffcheck 통과. Control120행·Status 원문 보존·신규 회귀1회 등록 확인, 현재 변경39경로. 추가 테스트 실행 없음.
+
+### DIMENSIONAL-BOSS-STEP-ERROR-20260918 — 차원 보스 예약 이동의 오류 은폐 (2026-09-18 KST)
+
+- 최신 Control의 다음 행동을 수행했다. `ApplyMoveAndResolveCollision`42행이 Auto 전투 반환값을 버리고 `StepDimensionalBoss`가 항상 성공을 반환했다. 기존 Support393–400 및 AdvanceUntilStop20–23은 실패를 그대로 상위에 전달하므로 누락은 이 두 지점이었다. 시작39개 변경·771개 제품입력·14개 지침 지문은 시스템 임시 `de-dimensional-step-review-yj53a9b6/baseline.json`에 보존했다.
+- 수정 전 세션88528/6db3a9: 유효한6개 회귀 중 테마 거절의 충돌/Step/Support/Advance 4경계와 실제 보상 로더의 native table 누락 1경계에서 assertion 오류5개를 확인했다. 테마 오류 뒤 NPC가 HP0·ACTIVE·보스ENGAGED인 작업 사본을 가진 채 상위가 성공 `USER_CHOICE`를 반환했다. 보상 누락도 실제 `SETTLEMENT_GRADE_MISSING`이 Auto에서 반환되지만 상위에서 사라졌다. 현재 배포 데이터가 누락되었다는 주장은 아니다.
+- 제품 수정은 `ManualExplorationDimensionalBossDomainLogic.mlua`1파일의 반환 검사 두 곳이다. 기존 정상 전투 stop을 수용하고 다른 오류를 반환하며 Step이 실패 결과를 만든다. 정상 NPC 종료의 파티 한정 범위·플레이어 REPLAY·보스HP·결정1개·침식 손실·기존 조우·이동 규칙과 엔진 규칙 버전은 유지했다.
+- 동일 시험 SHA 전후 세션68013/8a6c10 **6/6 PASS,2.119초**. 자동 플레이어 성공/실패 검사1개를 추가한 최종 세션5349/6a4924는 **새7/7(2.113초)·기존 침략8/8(11.641초)·architecture PASS(578scripts)**, 각 종료0. [전후 원시 출력·최종 terminal 참조·환경·지문](ReviewEvidence/2026-09-18/dimensional_boss_step_verification.json)에 저장했다. 최종 출력은 Core.read의 TDD18:780–812·Control·Status 읽기 응답에 전부 전달됐으며 로그 재수집을 위한 재실행은 하지 않았다.
+- GDD10·Matrix·Guide에 이미 출현한 보스의 예약 이동 오류 경계를 명시하고 새 회귀를 exploration/core·README에 등록했다. GDD본문·TDD12.5 및 DATA/ASSET 관련 검색에 추가 영향은 없었다. **예약 이동 단위 DONE / 정체0 / 엔진 미검증**. actor 선택·이동·조우·HP/보스 결과·보상 오류·상위 진행은 저자 코드이며 전투 완료·theme·렌더링 등은 명시적 포트다. 실패 반환은 Run 사본의 자체 복원을 의미하지 않고 실제 저장/RPC/재접속·Maker·전체 호스트/release audit는 미실행이다.
+- 다음은 같은 ID의 `INITIAL_SPAWN_CALLER`: `DimensionalInvasionDomainLogic.Advance`의 최초 출현 직접 충돌 호출과 `AdvanceDungeonTick`·게이지 호출자가 오류를 전달하는지 실제 실행으로 확인한다. 해당 경로는 이번 예약 이동 수정의 완료 범위에 포함하지 않는다. 완료된 공통게임9/9·히든 충돌·`MEMBER_HP_VALUE_INVALID` 경로는 새 변경·반례 없이 반복하지 않았다.
+- 최종4db718·83e7cc: 시작39개 변경 보존, 관련 문서/등록은 이번 추가만 제거하면 시작SHA와 일치, Status 접두 보존, 지침14개·HEAD/branch/빈 index 동일, Control120행·현재 변경42경로 및 diffcheck 통과. 제품입력771개 중 변경은 해당Logic1개이며 검증을 반복하지 않았다.
+
+### 같은 ID 후속 — INITIAL_SPAWN_CALLER 및 POST_COMMAND_ENVIRONMENT (2026-09-18 KST)
+
+- 후속 지시의 최초 소환 경계를 이어갔다. `DimensionalInvasionDomainLogic.Advance`가 충돌 반환값을 버렸고 `AdvanceDungeonTick` 및 게이지/배우 선택·명령 처리가 실패를 정상 진행으로 바꿨다. 인접한 명령 후 `UpdateEnvironment`와 facade도 결과를 버렸다. 실제 자동 batch와 live 상위는 step 실패를 이미 반환하므로 배우 선택 실패를 그 경계까지 연결했다.
+- 유효한 수정 전 세션72094/b94de9: 7메서드 중 오류 전달 경계의13개 assertion 실패, 정상 소환·반복 지급 억제·NPC 패배·플레이어 재생 대기·미발동/timeout은 통과했다. `COMBAT_END`에만 테마 거절을 주어 후속 일반 명령의 테마 오류와 원인을 분리했다. 최초 준비 검사의 기존 void 성공 반환 기대 차이는 수정 전 결함 수에 포함하지 않았다.
+- 제품7파일은 침략/환경/facade의 결과 반환, Run의 틱·게이지, Simulation의3개 선택자/진행, Command의 준비·보스 대기·환경 후처리, Auto step의 선택 오류 판별만 수정했다. 수동 `ApplyCommand`의 기존 copy-on-success 경계가 실패 사본을 게시하지 않는 것을 실제 실행했다. 자동 사본 자체의 되돌리기를 추가하지 않았고 실패를 정상 완료로 삼지 않게 했다. 최초 보스 풀/코너가 없을 때의 기존 skip 정책은 별도 미검토로 유지했다.
+- 동일 시험 SHA의 세션28191/c83252는 **7/7 PASS,2.145초**. 자동/live 실패 확인1개를 추가한 최종64330/ebccbe는 **새8/8(2.223초), 기존 자동판단4/4(8.571초), 수동응답12/12(1.688초), 변이 침략 등급1/1(1.841초), architecture PASS578**, 전부 종료0. 원시 전후 출력·최종 terminal 참조·7개 변경 지문은 [기존 증거의 initialSpawn 항목](ReviewEvidence/2026-09-18/dimensional_boss_step_verification.json)에 추가했다. 새 보고서나 같은 전체 지문 목록을 만들지 않았다.
+- **두 경계 DONE / 엔진 미검증 / 정체0.** 첫 소환의 틱·준비 실패와 명령 후 환경 실패는 원래 오류 코드를 유지하며, 실패한 수동 원본 Run은 JSON·틱·명령 인덱스를 보존했다. live Advance도 실패 시 steps/finished를 확정하지 않았다. 전투 완료·테마·그래프 마이그레이션 입장·전역 시계/날씨/intel은 포트이고 native 저장/RPC/재접속·Maker refresh/typecheck/build/play·전체 호스트/release audit는 미실행이다. `.mlua` 반환 선언은 table로 연결했으며 codeblock 등 자동 메타데이터는 수정하지 않았다.
+- GDD10·TDD12.5·Guide·Matrix와 테스트 목록을 갱신했다. DATA/ASSET 및 공개 RPC 기획에는 영향이 없다. 후속 시작42개 변경 기준은 시스템 임시 `de-dimensional-spawn-review-1lmu_w1r/baseline.json`이다. 다음은 발동 조건이 충족됐지만 보스 풀/코너 노드가 없는 `SPAWN_DATA` 경로의 유효 입력 도달성과 skip/실패 계약이며, 판정 전에는 기존 동작을 바꾸지 않는다.
+- 최종344f2d·1cfd51: 소스/테스트 지문·HEAD/branch/빈 index·지침14개·Control120행·변경50경로 및 diffcheck 확인. 6dcade의 문서/등록 추가분 역검증·Status 접두·기존42개 변경 보존도 통과했다. 기존 JSON 증거의 혼합 CRLF/LF는 후속 직렬화에서 정규화됐지만, 97240a가 원래 줄바꿈을 복원한 메모리 표현의 시작SHA 일치를 확인해 이전 값 보존을 증명했다. 추가 테스트 재실행 없음.
+
+### 같은 ID 후속 — SPAWN_DATA / RETAINED_DUNGEON_REFERENCE (2026-09-18 KST)
+
+- 최신 지시의 생산→검증→상태 적용을 추적했다. 실제 전체 콘텐츠 loader는 누락 테이블·빈 표·끝 던전 행 누락·미등록/빈 몬스터·등급 불일치·기동력0·중복8종을 전부 거절하고 이전 게시 풀을 보존했다(46766/88ed7f). 원본 복구 뒤20개 던전 풀 조회도 일치했다. 처음 probe의 DynamicStackableSkillId 의존성 로드 누락은 보완 후 검증했으며 제품 결함으로 세지 않았다.
+- 실제 동결 지도 검증/적용은 누락 지도·빈 노드·누락 참조·잘못된 인접 노드·누락 encounter·끝 노드의 salt 누락6종에서 Run을 바꾸지 않고 실패했다. 검증된3노드 입력과 현재20개 풀의 소환 노드/몹 일치·침식 반영, 수동 복구의 누락 노드 감지·getter 복사본 독립도 확인했다(12137/4f3c3d). 따라서 새 콘텐츠 검증 누락·검증 전 부분 게시 가설은 이 범위에서 기각했다.
+- 별도 재개 반례는 확정했다. GDD17:43의 고정 snapshot 계약 및 CreateRunWithGraph166–190/CreateFrozenSession789–818은 현재 카탈로그를 다시 선택하지 않고 과거 dungeonId를 유지한다. 실제 지도 검증을 통과한 ID가 현재 풀에는 없을 때 Advance/틱/명령은 소환 없이 성공하고 명령 인덱스를 증가시켰다. 새2메서드의 수정 전33950/939124는3하위 실패·정상 현재 풀 소환 통과(2.243초). 이는 현재20개 던전 데이터가 잘못됐거나 실제 사용자 저장본에서 발생했다는 주장이 아니다.
+- 제품 수정은 `DimensionalInvasionDomainLogic.Advance`의 기존 빈 풀/빈 소환 노드 분기 반환1행이다. `INVASION_SPAWN_DATA_MISSING`을 반환해 이전 단위의 상위 오류·수동 사본 미게시 경계를 사용한다. 같은 테스트 SHA의60244/6da9d3는 **2/2 PASS,2.267초**, architecture PASS578, 모두 종료0. 기존8메서드는 그대로 두고 새 클래스만 실행했다. [기존 증거 spawnData](ReviewEvidence/2026-09-18/dimensional_boss_step_verification.json)에 카탈로그/지도 probe·전후 원문·한계·지문을 추가했다.
+- **DONE / 정체0 / 엔진 미검증**. 소환 상태를 만들기 전 실패하여 보스/침식/발동 표식을 남기지 않고, 수동 명령의 원본 Run을 보존한다. 원래 콘텐츠 복구·다른 보스 대체·데이터 스키마·수치 변경은 하지 않았다. GDD10·Guide·Matrix와 기존 테스트 목록에 오류 범위를 반영했고 DATA/ASSET·공개 RPC 계약은 유지했다. full loader와 지도/명령은 저자 코드, native table/JSON·전투/시계 등은 포트다. 지도 적용 메서드는 하네스의 들여쓰기 기반 절단을 피하려고 원문을 다음 annotation까지 추출해 실행했으며 공통 하네스·제품 원문은 고치지 않았다. 실제 Maker/저장/RPC/재접속·전체 호스트 검증은 미실행이다.
+- 다음 미검토 경계는 침식으로 활동을 취소할 때의 `pendingActivity`·토큰·전역 노드 기능 점유 장부 소유권이다. 실제 활동 생성과 다른 원정대 재사용까지 추적하며, 기존 전투 보존이나 앞선 오류 전달을 새 변경 없이 재검사하지 않는다.
+
+### DIMENSIONAL-EROSION-ACTIVITY-CLAIM-20260918 — 침식 취소·점유 재사용·지연 제출 경계 (2026-09-18 KST)
+
+- 최신 Control을 따라 실제 Node/Activity 생산자→단계별 activityToken·고정 claimToken→전역 점유→ErodeNode→AdvanceDungeonTick→ApplyCommand까지 추적했다. 완료한 소환 데이터·공통게임9/9·MEMBER_HP_VALUE_INVALID 경로는 재조사하지 않았다. 시작50개 변경을 보존했고 제품·기존 테스트·공통 하네스 수정 없음.
+- 세션19766/15925b→26273d, 2026-09-17T21:08:41Z: **로컬11/11·종료0**. 채집·실제 함정→채집 전환·상자 해제·이벤트의 플레이어/NPC8사례에서 생성/점유 뒤29→30틱 침식이 활동·토큰·deferred choice와 점유 식별자를 해제했다. 동결 지도·자원 단계·보상·열쇠는 보존되고, 실제 MONSTER 투영/상태 조회/HandleNode를 거쳐 다른 파티가 재사용했다. 취소된 제출은 재사용 전후 모두 MINIGAME_NOT_PENDING/EVENT_NOT_PENDING이며 명령 원본과 새 점유를 바꾸지 않았다.
+- 인접3사례: 같은 소유자의 오래된 claimToken도 새 전투 점유를 해제하지 못했고 현재 토큰 해제는 성공했다. 잘못된 노드·누락 run/environment와 중복 침식은 무변경이었다. 다른 파티의 USE_NODE가 침식/취소/새 전투 점유 후 theme 실패를 받으면 실패 사본에만 변경이 남고 수동 원본의 활동·점유·틱은 그대로였다. 이는 실제 ApplyCommand의 copy-on-success 실행이며 자동 in-place 전체/네이티브 저장 검증은 아니다.
+- **가설 기각 / 문서 영향 없음 / 정체0.** GDD10:1673–1675와 본문·Guide·Matrix·DATA/ASSET 관련 식별자를 대조했다. [실행 사례·포트·관련19개 SHA](ReviewEvidence/2026-09-18/dimensional_erosion_activity_claim_verification.json)에 보존하며 전체258개 입력 지문은 연결된 시스템 임시 결과에 있다. 8ad8b1에서 실행 입력 및 시작 변경이 그대로임을 확인했다. 첫 probe는 미사용 SupportComputeFarmingStagedReward의 로컬 변환 오류로 사례 실행 전에 멈췄으며 필요한 메서드만 로드해 보완했다. 새 회귀 파일이나 성공 대역의 제품 메서드는 추가하지 않았다.
+- 감각/함정 선택·일반 이벤트 표·localization·관련 없는 시계/날씨·도착 위치·native JSON/GUID는 명시적 포트/입력이다. 보상 전부나 전체 지도 생성·이동·Maker/실제 저장/RPC/재접속·릴리스 검증으로 확대하지 않는다. 후속 지시의 취소/재사용/지연 제출 및 중간 실패 조건도 위 실행에 포함돼 재실행하지 않았다. 다음 미검토 경계는 저장·재수화 후 EnsureNodeFunctionCooldownSchema의 활동 고정 토큰·침식 후 새 MONSTER 점유 보존이다.
+- 최종 d6dda0(2026-09-17T21:14:53Z): 입력258개·지침14개·HEAD/branch/빈 index·Status 기존1384행·시작50개 변경 보존 및 diffcheck 통과. Control120행, 새 파일은 실행 증거1개뿐이며 제품/테스트 변경0·완료 검사 재실행0이다.
+
+### NODE-CLAIM-REHYDRATION-20260918 — 저장된 준비 표식의 노드 기능 버전 검사 우회 (2026-09-18 KST)
+
+- 직전 완료11사례를 반복하지 않고 Control의 저장/재수화 경계를 이어갔다. 현재 v3의 고정 채집 토큰 및 침식 후 전투 점유는 보존됐으나, 실제 EncodeData/CopyJsonSafe/Hydrate가 `runtimeGraphSchemaReady=true`를 보존하고 EnsureGraphSchema718–720이 규칙 버전 검사 전에 반환하는 결함을 확인했다. 64272/64897e의 같은 명시적 저장 입력에서 ready=false는 v1/v2/빈 값을 v3로 정규화하고 v99를 RECOVERY_REQUIRED로 거절했지만, true는 구버전 정규화를 생략하고 v99의 미니게임을 OK로 실행해 TRAP→SITE를 게시했다. 과거/미지원 표식은 검증용 저장 입력이며 실제 사용자 피해 저장본으로 주장하지 않는다.
+- 제품 수정은 RunDomain의 빠른 경로에 현재 `node-function-cooldown-v3` 조건·설명을 추가한 부분뿐이다. 기존 정규화·오류 반환·copy-on-success와 현재 v3의 빠른 경로는 유지했다. 새 회귀 `node_claim_rehydration_regression.py`의 동일 SHA로 전40199/196968은6메서드·27입력 중15 assertion 오류, 후33637/93b14f는 **6/6 PASS,1.954초**다. activity-only 구형 토큰, 누락 phase token의 Hydrate 보충, 오래된 점유의 소유자/위치/활동/토큰/종결 상태를 함께 확인했다.
+- 인접 실패도 기각했다. v2의 오래된 점유를 정리한 뒤 잘못된 제출 토큰이 거절되면 실패 사본에는 v3/점유 해제가 남지만 원본 Run·재수화 payload는 기존 버전/점유와 동일했다. 현재 v3의 정상 TRAP→SITE는 고정 점유를 보존하고 추가 backfill 없이 실행됐다. 실제 슬롯·토큰·스키마·명령 본문을 실행하며 관련 없는 환경/대원 backfill·감각/함정 선택·native JSON/GUID는 포트다.
+- 기존 미니게임 저장은 **6/6,1.853초** 통과했다. NPC fixture는 이미 정규화된 ready=true 입력에 규칙 버전이 없어12하위 사례가 부분 로드 밖으로 진입해 중단됐고, 실제 신규 Run의143행과 맞춰 현재 버전 필드만 보완했다. 기존5개 test AST·행동 assertion은 그대로다. 최종60304/2921ce의 **NPC5/5,10.093초 + architecture PASS578**까지 관련 Python17메서드 통과, 모든 최종 명령 종료0이다.
+- [재현·전후 실행·관련19개 SHA·한계](ReviewEvidence/2026-09-18/node_claim_rehydration_verification.json), 기록2026-09-17T21:28:47Z. 최종 검사775입력 변화0, 제품 패치 역검증은 수정 전 SHA와 일치했다. GDD17·Guide에 준비 표식/버전 검사와 실패 사본 미게시를 반영하고 exploration/core·README에 등록했다. 3d2ea5에서 문서·등록 추가분을 제외하면 시작 지문과 일치함을 확인했다. 본문·TDD·Matrix·DATA/ASSET 추가 영향 없음, 새 스키마·밸런스·공개 API 변경 없음.
+- **DONE / 정체0 / 엔진 미검증.** 시작51개 변경을 보존하며 Maker·실제 저장/RPC/재접속·전체 호스트/release audit는 실행하지 않았다. 기존 침식11·소환 데이터·공통게임9/9·MEMBER_HP_VALUE_INVALID는 재검토하지 않았다. 다음은 CreateFrozenSession의 생성/동결 적용 뒤 EnsureGraphSchema 실패 반환이 실제로 가능한지와 상위 session 반환 경계다.
+- 최종1cf6c2(2026-09-17T21:34:08Z): 입력775개·지침14개·HEAD/branch/빈 index·기존 Status1393행 및 이전 변경 보존, diffcheck·새 회귀1회 등록 통과. Control120행, 현재54개 변경이며 완료 테스트 재실행 없음.
+
+### AUTO-FROZEN-SESSION-SCHEMA-20260918 — 동결 세션의 스키마 거절 전파 (2026-09-18 KST)
+
+- Control의 다음 행동을 이어 실제 레이아웃 생성→dispatch 봉투 생산→JSON 재수화→1차 레이아웃 검증→메타데이터 적용→EnsureGraphSchema→live/batch 반환을 실행했다. 표시 노드·간선 또는 히든 앵커가 없는 nested graph는 1차 검사에는 허용되나 후속 검사에서 거절됐고, 기존 CreateFrozenSession은 ok=true/recoveryRequired=true/ready=nil인 부분 Run을 성공 반환했다. 누락은 명시적 저장 입력 변형이며 실제 사용자 손상 저장본을 확보한 것은 아니다.
+- 최소 수정은 `AutoExplorationSimulationLogic.CreateFrozenSession`840–846의 기존 EnsureGraphSchema 반환 검사다. false이면 기존 RECOVERY_REQUIRED를 반환해 live 초기 체크포인트 저장과 batch 첫 행동을 차단한다. 원본 동결 입력을 수정하거나 불완전 Run을 반환하지 않는다. 기존 준비 표식/v3 수정·소환/HP 경로·이전 변경은 보존했고 새 버전·스키마·밸런스는 추가하지 않았다.
+- 동일 새6메서드·11입력은 전18712/868c44에서7 assertion 실패, 후20262/0355ab에서6/6(2.154초) 통과했다. 추가 지시의 상위 `SupportPersistAutoJob`에 정상/스키마 거절/체크포인트 실패3입력을 더한 최종94155/990859는 **7/7·14입력,2.282초**다. 기존6개 test AST는 그대로이며 실제 초기 정상 graph와 nodes/edges 복구 모두 저장·로드에 성공했다. 잘못된 E_MONSTER 참조는 FROZEN_ENCOUNTER_INVALID로 메타데이터 적용 전에 거절됐다.
+- 인접 체크포인트 쓰기 실패는 전달 job·세션 캐시·입력의 부분 변경을 남기지 않았고, 재시도에서 유효 세션을1개 저장했다. 실제 상위 persist도 실패 때 자동 작업·완료 영수증·도메인 버전을 게시하지 않았다. 다만 준비용 auto-dispatch 데이터는 Initialize보다 먼저 별도 저장한다. 이 선행 데이터의 정리와 상위 출정 에너지 복원은 이번 초기 세션 검증과 구분하여 다음 미검토 경계로 남긴다.
+- 기존 live checkpoint 클래스만 선택한42816은 **11/11,1.802초**, architecture는 PASS578로 종료0이다. [전후 원시 결과·관련33개 SHA·환경·범위](ReviewEvidence/2026-09-18/frozen_session_schema_verification.json), 기록2026-09-17T22:17:54Z. 최종772입력 및 관련검사774입력 변화0, 제품 추가분을 역적용한 메모리 비교는 시작 소스와 일치했다. 처음 로더가 메타데이터 메서드의 내부 end 들여쓰기를 종료로 오인한 오류와 누락된 IsEroded 의존성은 fixture에서 보완했다. 해당 메서드는 다음 선언까지 원문 그대로 로드하며 공통 하네스와 제품 형식은 변경하지 않았다.
+- **DONE / 엔진 미검증 / 정체0.** GDD06·Guide에 생성 성공/실패 게시 경계를 반영하고 새 회귀를 exploration/core·README에 등록했다. 본문·GDD17·Matrix·DATA/ASSET 추가 영향 없음. catalog/JSON/Entity/dispatch·checkpoint IO와 장비/시야/AI 기본값은 포트이며 native 저장/RPC/재접속·Maker·전체 호스트/release audit는 미실행이다. 기존 ready 우회17개·공통게임9/9·MEMBER_HP_VALUE_INVALID를 다시 열지 않았다.
+- 최종1d36fb/aa745b: diffcheck 종료0, 제품 한 호출부·GDD06 추가 문구의 실제 diff 및 HEAD/branch/빈 index 확인. Control은120행이다. 선행230d44의772입력·시작 변경 보존·제품 역검증은 통과했다. 추가 문서/등록 역검증은66ef21의 문장 탐색 조건에서 멈췄고 보정본 실행 요청이 두 차례 도구에서 차단되어 통과로 기록하지 않는다. Guide의 선택적 상세 문장 추가도 차단되어 기존 성공 반영 문구를 유지했다. 완료된 테스트 재실행 없음.
+
+### AUTO-START-COMMIT-BOUNDARY-20260914 — 실제 동결 스키마 거절의 상위 출정 복원 (2026-09-18 KST)
+
+- 후속 지시의 최신 Control을 따라 기존 2026-09-14 저장/에너지 결론에서 session 생성이 대체됐던 구간만 실제 CreateFrozenSession·스키마 검사·Initialize로 연결했다. `Facility.StartAutoExplorationMode→Pending.Start→SupportStart/Persist→FinalizeUnitOfWork`와 실제 ConsumeEnergy/영수증/UoW를 실행했다. 제품 코드 추가 수정 없음.
+- 신규 `AutoStartSchemaRetryRegression`만 선택 실행한71863/9e3468은 **2메서드·3실패 시나리오 PASS,2.349초·종료0**. 스키마 거절과 체크포인트 실패는 실제 소비100→90 뒤 정확한 PendingJobs/Resources payload 복원 및 aggregate 저장0회를 확인했다. 저장본 재수화 후 같은 action은 새 서버 jobId/dispatch key로 정상 성공하며 최종 에너지90·소비액10·영수증·RUNNING 작업이 일치했다. 완료 재전송에는 추가 쓰기/차감이 없었다.
+- 인접 aggregate 저장 거절은 이미 저장된 체크포인트를 남겨도 두 소유 payload를 복원했다. 재수화한 같은 요청은 새 jobId·prefix를 만들고 실제 LoadSession에서 새 ready 세션/steps0을 읽었다. 이전 실패 세션 재사용·순차감 증가·재시도 차단 가설은 이 입력들에서 기각했다. 이전 frozen7개는 새 클래스 추가분을 제거한 바이트 SHA가 같고 관련32개 입력도 동일하여 재실행하지 않았다.
+- `AutoSnapshotRetentionLogic.Cleanup`292–336은 요약과 완료 작업 참조만 조회해 미등록 auto-dispatch/체크포인트 조각을 청소하지 않는다. 시험 IO에도 옛 조각이 남았으며 이는 기존 Status의 고아 외부 조각 정리 미구현 한계다. 이번 새 GUID 재시도에는 사용되지 않았고, 임의 삭제/보상 정책은 추가하지 않았다. [새 실행 참조·관련41개 SHA·대역·한계](ReviewEvidence/2026-09-18/auto_start_frozen_retry_verification.json), 기록2026-09-17T22:32:31Z.
+- **REJECTED / 문서 영향 없음 / 정체0.** GDD10:122 및 TDD2024의 소비/원자 저장 계약과 일치한다. 매칭·자격/장비 snapshot·catalog·응답·native IO는 포트이며 최종 IO 실패는 저장 전 거절이다. 실제 불확실 ACK/동시 IO·RPC/재접속·Maker·전체 호스트/release audit는 미실행이다. 다음 미검토는 LoadSession에서 summary가 불완전한 세션을 조회·캐시·Step으로 전달하는 경계다.
+- 최종84f5bf: 새41개 지문·이전771개 입력(추가한 시험 파일 제외) 동일, 신규 파일 재등록 없이 기존 등록1회·README1행·Control120행 확인. HEAD/branch/빈 index·diffcheck 유지, 완료 테스트 추가 실행 없음.
+
+### AUTO-LIVE-SESSION-SCHEMA-20260918 — 저장 세션 집계/진행 메타데이터의 캐시 게시 전 검증 (2026-09-18 KST)
+
+- 최신 Control의 LoadSession 경계를 추적했다. CreateFrozenSession849–853은 스키마1과 필수10집계를 생성하지만 저장소 Load는 JSON table까지만 검사했고, Live LoadSession은 jobId/run 존재 뒤 후보를 캐시했다. 최초17024/2ce2b9의4메서드·13입력에서12 assertion 실패: summary 누락/문자열·bool·필수 값 누락/잘못된 타입·run 형식이 승인됐으며, summary=nil인 실제 Execute/Advance가 시뮬레이터 포트1회 호출과 저장까지 허용했다. 저장 입력 변형의 재현이며 실제 손상 계정을 확보한 것은 아니다.
+- 최소 제품 수정은 LiveAutoExplorationApplicationLogic.LoadSession의23행이다. 스키마1·run/summary table 및 필수 집계/steps/ACK 수치의 유한한 비음수 정수 조건을 확인한 뒤 캐시에 게시한다. 실패는 기존 CHECKPOINT_INVALID로 반환하고 기존 job 불일치 코드는 유지한다. ACK 생략은 기존0 처리 그대로이며, 누락된 집계의 재생성·자동 저장본 수리·새 버전/밸런스를 추가하지 않았다.
+- 동일4개 초기 시험59816/7b226d 통과 후, 같은 원인의 steps 누락·ACK 문자열은6118/d90c12에서2 assertion 실패를 추가 재현해 보완했다. 최종19168/8689fb는 **신규4+live11+가방10+인계4+동결/출정9=38메서드 전부 PASS**, architecture PASS578·각 명령 종료0이다. 신규4메서드15입력에는 생략 ACK, 정상 재조회·분리 복사본 및 상세 리플레이 조회 실패가 포함된다. [실패/통과 원문·관련48개 SHA·범위](ReviewEvidence/2026-09-18/live_auto_session_validation.json), 기록2026-09-17T22:52:21Z. 실행 중777개 지문 변화0, 제품 추가23행을 제거한 메모리 역검증은 최초 소스 SHA와 일치한다.
+- 인접 상세 리플레이 job 불일치는 기존 코드가 캐시 게시 전 거절했다. 이전 유효 캐시의 바이트·작업·참조가 보존되고 시험 입력을 정정한 재조회는 새 참조의 세션을 게시했다. 새 결함 없음. 기존 live fixture의 count-only 요약과 인계 fixture의 생략 요약을 실제 생산자 형식으로 보완했다. 가방 fixture는 원래4개 값만 변경하도록 바꿔 기본 필드를 보존했으며 원래 보상/상태/복원 assertion은 변경하지 않았다.
+- **DONE / 엔진 미검증 / 정체0.** GDD06·Guide에 스키마/집계/진행 검증과 실패 미게시를 반영, 새 회귀 exploration/core·README 등록. 본문·DB02/GDD17·Matrix·DATA/ASSET 추가 영향 없음. native 저장/JSON/Entity·시뮬레이션 수식·일부 projection은 포트이며 실제 RPC/저장/재접속/불확실 ACK·Maker·전체 호스트/release audit는 미실행이다. 상세 과거 생성 본문 조회2회가 도구에서 차단돼 구 저장 전체 호환을 검증했다고 주장하지 않는다. 이전 ready17·공통게임9/9·HP 경로는 재검토하지 않았다. 다음은 분할 체크포인트 Load의 페이지 전환 실패 계약이다.
+- 최종10fea0:777개 실행 입력·48개 증거 지문 동일, 회귀/README 각1회 등록·Control120행·HEAD/branch/빈 index·diffcheck 확인. 현재64개 변경이며 완료 테스트 추가 실행 없음.
+
+### CHECKPOINT-PAGE-LOAD-20260918 — 분할 체크포인트 페이지 실패 전파 확인 (2026-09-18 KST)
+
+- 최신 Control의 페이지 전환 가설을 좁혀 확인했다. DataStorageItemPages.d.mlua15–23은 다음 페이지 로드(int32 오류 반환)와 이동(void)을 구분하며 현재 Checkpoint.Load59–60의 호출 순서가 맞다. 이동 함수의 반환을 검사하지 않는 것을 오류로 해석할 근거가 없어 수정하지 않았다. UserDataStorage13·DataStorageItem 원문도 확인했다.
+- 실제 SaveSession→Checkpoint.Save/Load→Live.LoadSession/Execute를 기존 fixture로 실행했다. identity codec·native IO·페이지 객체는 포트이고,641289바이트 입력을 실제 분할 코드가3개 청크로 만든 뒤 역순의3페이지로 전달했다. 정상은 요청 키 순서대로 정확히 복원됐다. 두 번째/세 번째 페이지 로드 실패는 각각 읽기1/2회·이동0/1회에서 CHECKPOINT_LOAD_FAILED로 반환했고 디코더·행동·aggregate 저장은0회였다. 기존 캐시 객체/바이트·PendingJobs payload·참조는 보존됐다.
+- 초기 BatchGet 실패와 인접 누락 청크도 각각 CHECKPOINT_LOAD_FAILED/CHECKPOINT_CHUNK_MISSING으로 거절했다.4개 실패 모두 오류를 해제한 같은 참조의 재조회에서 정상 새 세션을 반영했다. **74154/429267의5입력 PASS / 가설 기각**, 기록2026-09-17T22:59:57Z. [구체 관측값·API 원문/소스52개 SHA·한계](ReviewEvidence/2026-09-18/checkpoint_page_load_review.json). 기존 페이지 실패 회귀는 bootstrap 대상이어서 그 결과로 이 경로를 대신하지 않았으며, 이전48개 관련 지문이 같아 완료된38메서드/구조 검사는 재실행하지 않았다.
+- **REJECTED / 제품·테스트 소스 변경 없음 / 문서 영향 없음 / 정체0.** DB02:420–422의 복원 검증·실패 시 진행 차단과 일치한다. 한 페이지에 한 청크인 시험 분할은 native 페이지 크기나 실제 발생 빈도의 증거가 아니다. 압축 코덱·엔진 커서 이상/예외·실제 저장/RPC/재접속/Maker·전체 호스트/release audit는 미실행이다. 다음은 재조립 이후 실제 코덱·JSON 해석 실패의 상위 반환 경계다.
+- 최종7c802f:52개 증거 지문·이전777개 실행 입력 동일, Control120행·HEAD/branch/빈 index·diffcheck 확인. 현재65개 변경이며 이번 추가는 증거/기록뿐이고 완료 검사를 반복하지 않았다.
+
+### CHECKPOINT-DECODE-FAILURE-20260918 — 체크포인트 본문 해석 예외의 조회 실패 변환 (2026-09-18 KST)
+
+- 기록된 다음 코덱 경계를 이어 실제 Payload/TextKey 코드와 전체 CSV 별칭 검증을 연결했다. 유효한 참조·동일 바이트 길이를 가진 문법 오류 입력은 기존 host JSON 파서에서 예외를 발생시켰고, Checkpoint.Load가 이를 보호하지 않아 direct Load·진행 본문·리플레이·상세 기록 호출로 탈출했다. 41237/c6efe5의 신규4메서드12입력 중4 assertion 실패, 정상/current/unwrapped와 명시적 코덱6오류는 유지됐다.
+- 최소 수정은 `ExplorationCheckpointStorageLogic.Load`의 재조립 후 본문 해석 구간만 pcall로 보호한 것이다. 예외는 CHECKPOINT_INVALID와 고정 경고로 변환하고 기존 PERSIST_CODEC_JSON/UNSUPPORTED/WRAPPER/ALIAS_CATALOG/ALIAS_TOKEN/SCHEMA 및 성공 결과는 그대로 전달한다. 저장 조회/페이지 이동·청크와 참조 삭제·자동 복구·코덱/스키마 버전은 변경하지 않았다.
+- 동일 시험 SHA를 확인한17577/b77bfd는 **4/4·12입력 PASS,4.008초**. 오류 시 진행·쓰기 없이 이전 캐시/Pending payload/참조를 보존했고, 인접 상세 기록 조회도 기존 nil 실패를 반환하며 manifest/청크를 유지했다. 시험 본문을 복원한 재조회는 정상 반환했다.62011/2612c5의 기존 상세6/6(1.626초)·live11/11(1.856초) 및 architecture PASS578를 합쳐 **21메서드 통과**, 각 종료0이다.
+- [전후 원문·61개 관련 SHA·조건/포트/한계](ReviewEvidence/2026-09-18/checkpoint_decode_failure_verification.json), 기록2026-09-17T23:47:38Z. 실행 중775개 지문 변화0, 수정 보호 블록을 역적용한 메모리 비교는 최초 소스와 동일했다. 실제 별칭 Catalog/코덱은 실행하되 JSON·native 저장은 기존 호스트 포트다. HttpService.d.mlua·공식 미러 p805 및 가이드 p1113/1114/1073은 문법 오류의 반환/예외를 명시하지 않으므로, native 같은 입력의 증상을 재현했다고 주장하지 않는다.
+- **DONE / 엔진 미검증 / 정체0.** DB02·Guide에 예외 시 조회 거절과 원문 보존을 반영하고 회귀 storage/core·README에 등록했다. 본문·GDD06·Matrix·DATA/ASSET 추가 영향 없음. 실제 계정 손상본·native 수리·저장/RPC/재접속·Maker·전체 호스트/release audit는 미실행이다. 이전 페이지5입력·ready17·공통게임9/9·HP 경계를 다시 열지 않았다. 다음은 유효 JSON 상세 봉투의 archive 형식·탐험/키 결합 검증이다.
+- 최종55186c:61개 증거 지문·775개 실행 입력·14개 지침 동일, 동일 전후 시험 SHA·등록/README 각1회·Control120행 확인. HEAD/branch/빈 index·diffcheck 유지, 현재69개 변경이며 완료 테스트 재실행 없음.

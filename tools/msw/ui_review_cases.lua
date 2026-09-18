@@ -101,6 +101,9 @@ do
     view._T.dispatchSession = _UIScreenRequestSessionLogic:Begin()
     _UIScreenRequestSessionLogic:Track(view._T.dispatchSession,"GetDispatchData","current")
     view.LoadCatalog=function()return true end
+    view.ApplyMutationConfigs=_ExpeditionDispatchUILogic.ApplyMutationConfigs
+    view.RefreshDungeonSelection=function() end -- Rendering port only; mutation normalization/replacement is authored.
+    view.MutationConfigs=_MutationDifficultyPolicyLogic:NormalizeConfigMap({FOREST={monsterAtk=1}})
     view.SetStep=function(self,step) self.CurrentStep=step end
     view.StatusText={}
     _PresentationCopyCatalogLogic={Text=function()return '' end}
@@ -108,10 +111,20 @@ do
     local lifecycle=_ExpeditionDispatchLifecycleSupportLogic
     lifecycle:ApplyDispatchRequestResult(view,{Action='GetDispatchData'},{ok=true,clientActionId='old',payloadJson={dispatchOverview=true}})
     check(view.Snapshot.original and view.RequestPhase=='LOADING:REFRESH','old visit cannot consume members read')
+    check(view.MutationConfigs.FOREST.monsterAtk==1,'old visit cannot alter mutation config')
     lifecycle:ApplyDispatchRequestResult(view,{Action='GetDispatchData'},{ok=true,clientActionId='current',payloadJson={dispatchOverview=true}})
     check(view.Snapshot.original and view._T.dispatchReadId=='current','wrong projection scope ignored')
-    lifecycle:ApplyDispatchRequestResult(view,{Action='GetDispatchData'},{ok=true,clientActionId='current',payloadJson={dispatchOverview=false,inventory={},characters={1,2,3}}})
+    check(view.MutationConfigs.FOREST.monsterAtk==1,'wrong projection cannot alter mutation config')
+    local ownedPayload={dispatchOverview=false,inventory={},characters={1,2,3},mutationConfigs={schemaVersion=1,RUINS={monsterAtk=2}}}
+    lifecycle:ApplyDispatchRequestResult(view,{Action='GetDispatchData'},{ok=true,clientActionId='current',payloadJson=ownedPayload})
     check(view.CurrentStep=='MEMBERS' and #view.Snapshot.characters==3 and view._T.dispatchReadId=='','correct projection accepted once')
+    check(view.MutationConfigs.FOREST==nil and view.MutationConfigs.RUINS.monsterAtk==2,'owned snapshot authoritatively replaces mutation config')
+    ownedPayload.mutationConfigs.RUINS.monsterAtk=3
+    check(view.MutationConfigs.RUINS.monsterAtk==2,'authored normalization detaches mutation config from payload')
+    view.RequestPhase='LOADING:REFRESH'; view._T.dispatchReadId='next'; view._T.dispatchReadScope='DISPATCH_MEMBERS'
+    check(_UIScreenRequestSessionLogic:Track(view._T.dispatchSession,'GetDispatchData','next'),'next dispatch read tracked')
+    lifecycle:ApplyDispatchRequestResult(view,{Action='GetDispatchData'},{ok=true,clientActionId='next',payloadJson={dispatchOverview=false,inventory={},characters={1},mutationConfigs={schemaVersion=1}}})
+    check(view.MutationConfigs.RUINS==nil and view.MutationConfigs.schemaVersion==1,'empty authoritative map clears prior mutation theme')
 end
 
 do

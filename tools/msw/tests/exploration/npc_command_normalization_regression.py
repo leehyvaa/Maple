@@ -113,6 +113,8 @@ def build_harness():
         r.autoMode=false;r.graphSchemaVersion=8;r.runtimeGraphSchemaReady=true
         r.runRuleVersion=_ExplorationRunVersionLogic.RunRuleVersion
         r.runRulesVersion=_ExplorationRunVersionLogic.RunRulesVersion
+        -- This fixture begins after current schema normalization, including its cooldown version.
+        r.nodeFunctionCooldownRuleVersion=_ExplorationRunVersionLogic.NodeFunctionCooldownRuleVersion
         r.decisionTrace={};r.stopReason='NONE'
         local nodeId=kind=='CENTRAL' and 'N21' or 'N34'
         if kind=='PORT' or kind=='EMERGENCY' then r.frozenNodeLayout[nodeId].nodeType='PORT' end

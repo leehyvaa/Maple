@@ -100,6 +100,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 감각 실패는 쇠창살 또는 화살 회피 입력을 요구한다.
 - 미니게임 점수는 서버가 허용 범위와 현재 activity token을 검증해 결과로 변환한다.
 - `FARMING`과 `TREASURE_CHEST`의 공개 pending activity는 현재 `activityToken`, 서버가 계산한 `senseModifierBp`, `displayUnits.basisPointsPerPercent`·`displayUnits.minigameScoreMax`를 전달한다. Client는 이 값을 조작 보정과 점수 제출에 사용하며, 서버는 현재 token과 결과 종류·점수 범위를 다시 검증한다. `claimToken`, 함정 정의와 내부 판정 입력은 공개하지 않는다.
+- 저장된 `runtimeGraphSchemaReady`는 `nodeFunctionCooldownRuleVersion=node-function-cooldown-v3`일 때만 재개 검증의 빠른 경로에 사용할 수 있다. 규칙 버전 누락·빈 값·v1·v2는 기존 점유/쿨다운 정규화를 거치며, 함정 단계가 바뀌어도 고정 `claimToken`으로 유효한 채집 점유를 보존한다. 지원하지 않는 버전 문자열은 준비 표식과 무관하게 `RECOVERY_REQUIRED`로 거절하고, 실패한 수동 명령의 정규화·점유 변경은 원본 Run에 게시하지 않는다.
 
 ### 6.3 사건과 조우
 
@@ -202,7 +203,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 - `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.
 - 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
-- 리플레이 스키마는 2, `simRuleVersion=placement-hex-56-evolution-v8`다.
+- 리플레이 스키마는 2, `simRuleVersion=placement-hex-56-evolution-v9`다. v9는 고유 진화의 예약 효과·만료 시각을 빈 틱 건너뛰기에 반영한다.
 - 스키마 2 미만 또는 현재 보드 규칙 버전과 다른 구버전 리플레이는 결과만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다. 스키마가 2라는 이유만으로 현재 보드 재생 호환을 보장하지 않는다.
 - 수동 진행 런은 replay cue 스트림을 저장하지 않는다.
 - **`PATROL_BEGIN` / `PATROL_STEP` 호환 창은 2026-07-28에 닫혔다.** 서버는 v9부터 발행하지 않고,
