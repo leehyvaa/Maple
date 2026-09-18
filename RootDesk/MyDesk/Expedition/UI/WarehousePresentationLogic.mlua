@@ -110,9 +110,15 @@ script WarehousePresentationLogic extends Logic
 		if active then
 			local selected = view.CurrentTab == "EQUIPMENT" and view.EquipmentBrowseSlot or view.StorageCategory
 			for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"}) do
-				view:SetTabVisual(self:Control("WarehouseTabs/" .. category).ButtonComponent, category == selected)
+				local tabEntity = self:Control("WarehouseTabs/" .. category)
+				local isSelected = (category == selected)
+				if isvalid(tabEntity) then
+					tabEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(isSelected and "0d756257166a440892b40b0eb9b1f6d3" or "ec1990ab72944d96b7d52caa2424fe24")
+					tabEntity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+					tabEntity.TextGUIRendererComponent.FontColor = isSelected and Color(0.12, 0.20, 0.35, 1) or Color(1, 1, 1, 1)
+					tabEntity.TextGUIRendererComponent.FontStyle = 1
+				end
 			end
-
 		end
 		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 	end
@@ -160,8 +166,8 @@ script WarehousePresentationLogic extends Logic
 		owner.Enable = ownerName ~= ""
 		owner.TextGUIRendererComponent.Text = ownerName ~= "" and ("장착 : " .. ownerName) or ""
 		local stats = root:GetChildByName("StatsScroll")
-		stats.UITransformComponent.anchoredPosition = Vector2(0, ownerName ~= "" and -34 or -18)
-		stats.UITransformComponent.RectSize = Vector2(368, ownerName ~= "" and 234 or 266)
+		stats.UITransformComponent.anchoredPosition = Vector2(0, 60)
+		stats.UITransformComponent.RectSize = Vector2(400, 180)
 		local attackType = item ~= nil and item.slot == "WEAPON" and string.upper((item.bonuses or {}).attackType or "") or ""
 		local badge = root:GetChildByName("AttackTypeBadge")
 		badge.Enable = attackType == "PHYSICAL" or attackType == "MAGIC"
@@ -174,7 +180,7 @@ script WarehousePresentationLogic extends Logic
 		local body = root:GetChildByName("StatsScroll"):GetChildByName("Body")
 		local lines = self:EquipmentStatLines(item)
 		body.TextGUIRendererComponent.Text = table.concat(lines,"\n")
-		body.UITransformComponent.RectSize = Vector2(350, math.max(258,#lines*32+96))
+		body.UITransformComponent.RectSize = Vector2(390, math.max(175, #lines * 22 + 40))
 		root:GetChildByName("StatsScroll").ScrollLayoutGroupComponent:ResetScrollPosition(UITransformAxis.Vertical)
 		for index=1,3 do
 			local socket = item ~= nil and item.engravingSockets ~= nil and item.engravingSockets[index] or nil

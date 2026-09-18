@@ -1,0 +1,252 @@
+// Reapply the approved 05-inventory-improved theme to Warehouse (EquipmentTab / GrowthItemsTab)
+// Preserves all existing control IDs, UUIDs, hierarchy and event callbacks.
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(__dirname, '../../..');
+const { UIBuilder } = require(path.join(root, '.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs'));
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'Docs/Assets/HomeBlueSoftVolumeAssets.json'), 'utf8'));
+const r = Object.fromEntries(manifest.assets.map(a => [a.id, a.ruid]));
+const b = UIBuilder.read(path.join(root, 'ui/ExpeditionMaintenanceUI.ui'));
+
+const W = 'ScreenRoot/Window';
+const E = W + '/EquipmentTab';
+const G = W + '/GrowthItemsTab';
+const S = 'MOD.Core.SpriteGUIRendererComponent';
+const T = 'MOD.Core.TextGUIRendererComponent';
+const white = { r: 1, g: 1, b: 1, a: 1 };
+const navyText = { r: 0.12, g: 0.20, b: 0.35, a: 1 };
+const slateText = { r: 0.29, g: 0.35, b: 0.43, a: 1 };
+
+function skin(p, id, type = 1) {
+  if (!b.find(p)) return;
+  b.patchComponent(p, S, { ImageRUID: { DataId: r[id] }, Color: white, Type: type, PreserveSprite: 0, Enable: true });
+}
+
+function icon(p, id, x, y, size) {
+  if (!b.find(p)) {
+    b.sprite(p, { image_ruid: r[id], sprite_type: 0, color: '#FFFFFF', pos: [x, y], rect_size: [size, size], raycast: false });
+  } else {
+    b.patch(p, { pos: [x, y], rect_size: [size, size] });
+    b.patchComponent(p, S, { ImageRUID: { DataId: r[id] }, Color: white, Enable: true, PreserveSprite: 1 });
+  }
+  b.patchComponent(p, S, { PreserveSprite: 1 });
+}
+
+function text(p, size, color = white, bold = true, align = 4) {
+  if (!b.find(p)) return;
+  b.patchComponent(p, T, {
+    Font: 'Maple',
+    FontSize: size,
+    FontColor: color,
+    FontStyle: bold ? 1 : 0,
+    BestFit: false,
+    Alignment: align,
+    Enable: true,
+  });
+}
+
+function button(p, id = 'button-secondary', size = 26, color = white) {
+  if (!b.find(p)) return;
+  skin(p, id, 0);
+  text(p, size, color, true);
+}
+
+// 1. Warehouse Category Tabs (WarehouseTabs)
+// Left 4 tabs span exactly across the top of Left Panel (x: -697 to +239):
+// WEAPON, ARMOR, ACCESSORY, CONSUMABLE
+// Right 2 tabs span exactly across the top of Right Panel (x: +261 to +711):
+// MATERIAL, SKILL_STONE
+b.patch(W + '/WarehouseTabs', { pos: [0, 356], rect_size: [1480, 72] });
+const leftTabs = [
+  { name: 'WEAPON', x: -584, w: 226 },
+  { name: 'ARMOR', x: -348, w: 226 },
+  { name: 'ACCESSORY', x: -112, w: 226 },
+  { name: 'CONSUMABLE', x: 124, w: 226 },
+];
+const rightTabs = [
+  { name: 'MATERIAL', x: 371, w: 220 },
+  { name: 'SKILL_STONE', x: 601, w: 220 },
+];
+
+for (let i = 0; i < leftTabs.length; i++) {
+  const p = W + '/WarehouseTabs/' + leftTabs[i].name;
+  b.patch(p, { pos: [leftTabs[i].x, 0], rect_size: [leftTabs[i].w, 68] });
+  button(p, i === 0 ? 'button-accent' : 'button-secondary', 26, i === 0 ? navyText : white);
+}
+
+for (let i = 0; i < rightTabs.length; i++) {
+  const p = W + '/WarehouseTabs/' + rightTabs[i].name;
+  b.patch(p, { pos: [rightTabs[i].x, 0], rect_size: [rightTabs[i].w, 68] });
+  button(p, 'button-secondary', 26, white);
+}
+
+// 2. Left Equipment Grid Panel (EquipmentGridPanel)
+// Extended vertically down to y = -455 (height 760) to fill the screen
+skin(E + '/EquipmentGridPanel', 'panel-content', 1);
+b.patch(E + '/EquipmentGridPanel', { pos: [-229, -75], rect_size: [936, 760], display_order: 10 });
+b.patch(E + '/EquipmentGridPanel/EquipmentGrid', { pos: [0, 0], rect_size: [916, 730] });
+b.patchComponent(E + '/EquipmentGridPanel/EquipmentGrid', 'MOD.Core.GridViewComponent', {
+  FixedCount: 9,
+  FixedType: 0,
+  CellSize: { x: 114, y: 114 },
+  Spacing: { x: 10, y: 10 },
+  Padding: { left: 16, right: 16, top: 16, bottom: 16 },
+});
+
+// Slot Template in EquipmentGrid: Sky-Blue slot-empty
+const eqTpl = E + '/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1';
+b.patch(eqTpl, { pos: [0, 0], rect_size: [114, 114] });
+const eqContent = eqTpl + '/MotionContent';
+b.patch(eqContent, { pos: [0, 0], rect_size: [114, 114] });
+skin(eqContent, 'slot-empty', 0);
+
+// Slot Icon
+if (b.find(eqContent + '/Icon')) {
+  b.patch(eqContent + '/Icon', { pos: [0, 0], rect_size: [86, 86] });
+  b.patchComponent(eqContent + '/Icon', S, { PreserveSprite: 1 });
+}
+
+// Level Badge on Slot
+if (b.find(eqContent + '/LevelBadge')) {
+  b.patch(eqContent + '/LevelBadge', {
+    anchor: 'top-left',
+    pivot: [0, 1],
+    pos: [5, -5],
+    rect_size: [50, 22],
+    display_order: 50,
+  });
+  skin(eqContent + '/LevelBadge', 'chip-navy', 0);
+  text(eqContent + '/LevelBadge/Label', 15, white, true, 4);
+}
+
+// Equipped Badge on Slot
+if (b.find(eqContent + '/EquippedBadge')) {
+  b.patch(eqContent + '/EquippedBadge', {
+    anchor: 'top-right',
+    pivot: [1, 1],
+    pos: [-5, -5],
+    rect_size: [22, 22],
+    display_order: 50,
+  });
+  b.patchComponent(eqContent + '/EquippedBadge', S, {
+    Color: { r: 0.18, g: 0.80, b: 0.44, a: 1 },
+    Type: 0,
+    Enable: true,
+  });
+  text(eqContent + '/EquippedBadge/Label', 14, white, true, 4);
+}
+
+// Hide legacy owner label on grid slot
+if (b.find(eqContent + '/OwnerLabel')) {
+  b.patch(eqContent + '/OwnerLabel', { enable: false });
+}
+
+// 3. Left Growth Items Grid Panel (GrowthItemsTab)
+skin(G + '/StorageGridPanel', 'panel-content', 1);
+b.patch(G + '/StorageGridPanel', { pos: [-229, -75], rect_size: [936, 760] });
+b.patch(G + '/GrowthItemScroll', { pos: [-229, -75], rect_size: [916, 730] });
+const grTpl = G + '/GrowthItemScroll/GrowthItemSlot1/MotionContent';
+if (b.find(grTpl)) {
+  b.patch(grTpl, { pos: [0, 0], rect_size: [114, 114] });
+  skin(grTpl, 'slot-empty', 0);
+  if (b.find(grTpl + '/Icon')) {
+    b.patch(grTpl + '/Icon', { pos: [0, 0], rect_size: [86, 86] });
+    b.patchComponent(grTpl + '/Icon', S, { PreserveSprite: 1 });
+  }
+}
+
+// 4. Right Item Detail Panel (CurrentPanel)
+// Extended vertically down to y = -455 (height 760), perfectly matching Left Panel
+const D = E + '/CurrentPanel';
+skin(D, 'panel-content', 1);
+b.patch(D, { pos: [486, -75], rect_size: [450, 760], display_order: 10 });
+b.patchComponent(D, S, { Color: white, Enable: true });
+
+// Decorative leaves on detail panel (top-right corner)
+icon(D + '/ThemeLeaf1', 'icon-leaf', 180, 325, 52);
+b.patchComponent(D + '/ThemeLeaf1', S, { Color: { r: 0.75, g: 0.86, b: 1, a: 0.15 } });
+icon(D + '/ThemeLeaf2', 'icon-leaf', 140, 290, 38);
+b.patchComponent(D + '/ThemeLeaf2', S, { Color: { r: 0.75, g: 0.86, b: 1, a: 0.12 } });
+
+// Header Row inside CurrentPanel (local y = 325):
+// [LevelBadge] [Title] [AttackTypeBadge]
+if (b.find(D + '/EquipmentLevel')) {
+  b.patch(D + '/EquipmentLevel', { pos: [-160, 325], rect_size: [60, 32] });
+  skin(D + '/EquipmentLevel', 'chip-navy', 0);
+  text(D + '/EquipmentLevel', 18, white, true, 4);
+}
+
+if (b.find(D + '/Title')) {
+  b.patch(D + '/Title', { pos: [0, 325], rect_size: [240, 40] });
+  text(D + '/Title', 28, navyText, true, 4);
+}
+
+if (b.find(D + '/AttackTypeBadge')) {
+  b.patch(D + '/AttackTypeBadge', { pos: [175, 325], rect_size: [36, 36] });
+  skin(D + '/AttackTypeBadge', 'button-square', 0);
+  b.patchComponent(D + '/AttackTypeBadge', S, { Color: { r: 0.12, g: 0.20, b: 0.35, a: 1 } });
+  text(D + '/AttackTypeBadge/Label', 20, white, true, 4);
+}
+
+// Central Item Large Icon (local y = 220)
+if (b.find(D + '/ItemIcon')) {
+  b.patch(D + '/ItemIcon', { pos: [0, 220], rect_size: [130, 130] });
+  b.patchComponent(D + '/ItemIcon', S, { PreserveSprite: 1 });
+}
+
+// Stats Scroll (local y = 60, height = 180)
+if (b.find(D + '/StatsScroll')) {
+  b.patch(D + '/StatsScroll', { pos: [0, 60], rect_size: [400, 180] });
+  b.patchComponent(D + '/StatsScroll', 'MOD.Core.ScrollLayoutGroupComponent', {
+    ScrollBarThickness: 8,
+    ScrollBarBackgroundColor: { r: 0, g: 0, b: 0, a: 0 },
+    ScrollBarHandleColor: { r: 0.35, g: 0.45, b: 0.60, a: 0.35 },
+  });
+  b.patch(D + '/StatsScroll/Body', { pos: [0, 0], rect_size: [390, 180] });
+  text(D + '/StatsScroll/Body', 17, navyText, false, 0);
+}
+
+// Socket Bars (Engraving 1, 2, 3) with ivory panel-row-ivory and smooth socket-dot
+for (let i = 1; i <= 3; i++) {
+  const p = D + '/Engraving' + i;
+  if (!b.find(p)) continue;
+  b.patch(p, { pos: [0, -60 - (i - 1) * 52], rect_size: [400, 42] });
+  skin(p, 'panel-row-ivory', 1);
+  b.patchComponent(p, S, { Color: white, Enable: true });
+
+  // Circular Grey Socket Dot with white outline
+  const fill = p + '/Fill';
+  if (b.find(fill)) {
+    b.patch(fill, { pos: [-165, 0], rect_size: [26, 26] });
+    skin(fill, 'socket-dot', 0);
+    b.patchComponent(fill, S, { PreserveSprite: 1, Color: white });
+  }
+
+  // Socket Label Text ("빈 소켓")
+  const lbl = p + '/Label';
+  if (b.find(lbl)) {
+    b.patch(lbl, { pos: [12, 0], rect_size: [300, 32] });
+    text(lbl, 18, slateText, false, 4);
+  }
+}
+
+// 5. Action Buttons inside CurrentPanel at the bottom:
+// [EngravingButton] [DismantleButton]
+// Positioned at y = -380 in EquipmentTab (local y = -305 in CurrentPanel), sitting neatly inside CurrentPanel's white background
+b.patch(E + '/EngravingButton', { pos: [370, -380], rect_size: [210, 76], display_order: 25 });
+button(E + '/EngravingButton', 'button-secondary', 26, white);
+icon(E + '/EngravingButton/ThemeLeafLeft', 'icon-leaf', -70, 0, 36);
+b.patchComponent(E + '/EngravingButton/ThemeLeafLeft', S, { Color: { r: 0.75, g: 0.86, b: 1, a: 0.20 } });
+icon(E + '/EngravingButton/ThemeLeafRight', 'icon-leaf', 70, 0, 36);
+b.patchComponent(E + '/EngravingButton/ThemeLeafRight', S, { Color: { r: 0.75, g: 0.86, b: 1, a: 0.20 } });
+
+b.patch(E + '/DismantleButton', { pos: [600, -380], rect_size: [210, 76], display_order: 25 });
+button(E + '/DismantleButton', 'button-danger', 26, white);
+
+// Disable unused legacy equipment texts
+for (const unused of [E + '/EquipmentText', E + '/ItemInfoText', E + '/DamageReductionText']) {
+  if (b.find(unused)) b.patch(unused, { enable: false });
+}
+
+b.write(path.join(root, 'ui/ExpeditionMaintenanceUI.ui'));
+console.log('Warehouse blue soft volume applied with exact parts from ui-parts-v1.');
