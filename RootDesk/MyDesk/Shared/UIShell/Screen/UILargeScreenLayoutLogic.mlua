@@ -260,6 +260,12 @@ script UILargeScreenLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareHomeChrome()
 		local owner=_UIViewportLayoutLogic.HomeWindow
+		-- Maker can retain an earlier sibling order after workspace refresh.
+		local facility = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/FacilityPanel")
+		if isvalid(facility) then
+			local title = facility:GetChildByName("Title")
+			if isvalid(title) then _UILogic:SetSiblingIndex(title.UITransformComponent, 9) end
+		end
 		_UILogic:SetSiblingIndex(owner:GetChildByName("HeaderBg").UITransformComponent,1)
 		for _,name in ipairs({"ResourceChip"}) do
 			local chip=owner:GetChildByName(name)

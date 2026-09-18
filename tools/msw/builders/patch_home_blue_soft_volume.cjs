@@ -43,11 +43,11 @@ b.sprite(H+'/FacilityPanel/Divider',{image_ruid:r.divider,sprite_type:0,color:'#
 skin(H+'/LeagueStartButton','button-primary',0);text(H+'/LeagueStartButton',36,76);
 b.patch(H+'/LeagueStartButton',{pos:[496,-307],rect_size:[448,146]});
 icon(H+'/LeagueStartButton/ThemeIcon','icon-swords',-168,0,88);
-// A dedicated border follows each authoritative player-row flag.
+// Only the authoritative player row renders its outlined panel.
 for(let i=1;i<=12;i++){
- const p=H+'/LeaguePanel/Row'+i;skin(p,'button-secondary',0);b.patch(p,{rect_size:[924,48]});
- b.patchComponent(p,S,{Color:white,Enable:false,RaycastTarget:false,Outline:true,OutlineColor:{r:1,g:.8,b:.28,a:1},OutlineWidth:2});
- b.remove(p+'/SelectionBorder');
+ const p=H+'/LeaguePanel/Row'+i;skin(p,'panel-row',1);b.patch(p,{rect_size:[924,48]});
+ b.patchComponent(p,S,{Color:{r:.50,g:.61,b:.80,a:1},Enable:false,RaycastTarget:false,Outline:true,OutlineColor:{r:1,g:.8,b:.28,a:1},OutlineWidth:1});
+ if(b.listEntities().some(e=>e.path.endsWith('/LeaguePanel/Row'+i+'/SelectionBorder')))b.remove(p+'/SelectionBorder');
 }
 // An unfilled ring is clipped by the real progression value; no baked-in XP.
 const ring=W+'/ExpeditionHeader/LevelRing';

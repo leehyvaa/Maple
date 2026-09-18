@@ -500,7 +500,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 신규 계정은 최초 bootstrap에서 `Resources.introPending=true`로 시작한다. 성공한 `Load` 이후 메인 HOME 전환이 끝나면 `DungeonDialogUILogic`이 `OPEN_DIALOG/INTRO`를 한 번 요청한다. 인트로 시작 응답을 보내기 전에 서버 `DialogFlowLogic`이 같은 Resources 저장 경로로 플래그를 false로 저장하며, 저장 실패 시 표시를 진행하지 않고 다음 접속에서 재시도한다. 필드가 없는 기존 계정은 자동 재생하지 않는다. 인트로 대기·표시 동안 튜토리얼 강조를 숨기고 닫기·건너뛰기·대화 완료 후 기존 진행을 이어간다. 메인 `GuideButton`은 제거한다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 메인으로 돌아와 같은 인트로를 다시 열며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다.
 
 
-알림 표시는 숫자 카운트 없이 14×14 크기의 무광 주황색(`#F28C28`) 원을 사용한다. 각 버튼 자식의 `PolygonGUIRendererComponent`가 48개 꼭짓점으로 원을 그리며, 반사광·그라데이션·그림자는 사용하지 않는다. 기존 `UI.NOTIFICATION_DOT` 이미지 대신 UIBuilder 스크립트 `patch_notification_badges.cjs`가 크기와 색을 관리하고 버튼 오른쪽 위 8px 안쪽에 배치한다.
+알림 표시는 숫자 카운트 없는 주황색 점이다. 기본 배지는 `patch_notification_badges.cjs`의 14×14 PolygonGUI 원이며, 본부 HOME은 `patch_home_blue_soft_volume.cjs`가 기존 `NotificationBadge` 엔티티의 PolygonGUI를 끄고 22×22 `ThemeDot` 이미지 자식을 붙인다. 버튼 오른쪽 위 8px 안쪽 기준 위치와 기존 배지 활성화·집계 정책은 유지한다.
 표시 대상은 관리·탐험·우편함·시즌·목표 5개이며, 시장 결과 우편은 우편함 점에 합산한다.
 
 1. UIBuilder validate와 write를 통과한다.
@@ -698,9 +698,9 @@ OPEN_WAREHOUSE/OPEN_MANAGEMENT는 탭 전환 전에 로딩 상태를 설정해 �
 
 ### 메인 헤더·버튼 스타일 (2026-09-14)
 
-원정대 레벨 원은 96분할 PolygonGUI 바탕·경험치 부채꼴·중앙 덮개로 구성한다. 레벨 숫자는 PolygonGUI와 같은 엔티티에 겹쳐 그리지 않고 LevelRing/Value/Label 자식 TextGUI로 분리하여 중앙 도형보다 위에 표시한다. 창고 버튼은 상점 버튼의 TextGUI 스타일을, 이적시장 버튼은 시설 바로가기의 연맹 버튼 스타일을 공유한다.
+원정대 레벨 원은 `node-ring` 파츠의 청색 바탕과 민트색 Radial360 Fill로 구성한다. `ExpeditionHeaderUILogic.UpdateExperienceRing`이 실제 progression.fill(0~1)을 FillAmount로 적용하며 기존 PolygonGUI는 비활성화한다. 레벨 숫자는 `LevelRing/Value/Label` 자식 TextGUI로 표시한다. 창고 버튼은 상점 버튼의 TextGUI 스타일을, 이적시장 버튼은 시설 바로가기의 연맹 버튼 스타일을 공유한다.
 
-Maker 전용 `SkillShowcaseButton`은 시설 바로가기의 왼쪽 열에서 미니게임 테스트 버튼 위에 배치한다. 기준 위치는 (420, 0), 크기는 184×88이며 `UISafeContentLayoutLogic`의 PRODUCT_HOME 배치에 포함하여 다른 시설 버튼과 같은 가로 위치·너비 보정을 받는다.
+Maker 전용 `SkillShowcaseButton`은 시설 바로가기의 왼쪽 열에서 미니게임 테스트 버튼 위에 배치한다. 기준 위치는 (405, -42), 크기는 244×98이며 `UISafeContentLayoutLogic`의 PRODUCT_HOME 배치에 포함하여 다른 시설 버튼과 같은 가로 위치·너비 보정을 받는다.
 
 ### 장비 카드 레벨 표시 (2026-09-14)
 
@@ -722,3 +722,15 @@ Maker 전용 `SkillShowcaseButton`은 시설 바로가기의 왼쪽 열에서 �
 메인 상단은 왼쪽에 레벨·마크·이름, 중앙에 자원 3종과 ResourceChip, 오른쪽에 이벤트 → 우편 → 설정 순서로 배치한다. 양끝은 안전 영역에서 24 UI 단위 안쪽에 맞추고 서버 상태는 오른쪽 아이콘 묶음 왼편에 둔다.
 
 로딩 진입은 처음부터 불투명한 StartupBlackout으로 전체 화면을 가린다. 이미지 준비·해상도 샘플 안정 및 실제 그림 위치/크기·뷰포트 0.5초 안정, 화면 덮기 보정 완료 후 가림막을 페이드 없이 즉시 해제한다. 로딩 중 뷰포트가 바뀌면 보정 전에 다시 가린다. 본부 리그 표의 열 제목은 ColumnName/Played/Points/Score로 분리하여 기존 데이터 열과 같은 가로 영역에 중앙 정렬한다. 데이터 행의 위치는 유지한다.
+
+
+### 본부 Blue Soft Volume 테마 적용 (2026-09-18)
+
+`HeadquartersUI.ui`의 HOME은 `03-blue-soft-volume.png`를 기준으로 `ui-parts-v1`의 패널·버튼·아이콘을 조립한다. 등록 RUID와 원본 경로는 `Docs/Assets/HomeBlueSoftVolumeAssets.json`이 관리한다. 기존 버튼 UUID·이벤트·서버 데이터 표시는 유지하며, 아이콘 자식은 RaycastTarget=false다. 리그 표·시설 바로가기·하단 6개 메뉴의 기존 구성을 유지한다. 선택 행은 `HeadquartersLeaguePresenterLogic.RenderRows`의 isPlayer에 따라 panel-row와 금색 Outline을 표시한다. HOME 차원결정 아이콘은 테마 RUID를 사용하며 수치는 기존 재화 projection을 따른다.
+
+UI 재생성 시 기존 본부/알림 빌더 이후 `node tools/msw/builders/patch_home_blue_soft_volume.cjs`를 실행한다. `UISafeContentLayoutLogic`의 PRODUCT_HOME 폭 보정을 유지하고, `UILargeScreenLayoutLogic.PrepareHomeChrome`은 상단 재화 아이콘 46×46 배치 및 시설 제목의 마지막 형제 순서를 보장한다. 실제 화면 검증은 Navigate 경로와 Maker 로그·스크린샷을 사용한다.
+
+
+### 정비 상세 패널 버튼 테두리 (2026-09-18)
+
+`Gallery/Quick`의 `Personality`·`Appearance`·`Detail`은 기존 `button-secondary` RUID와 Bilinear 필터를 유지하고 Simple 대신 Sliced(1)를 사용한다. 40px 슬라이스 경계가 짧은 버튼 높이에 눌리지 않도록 로컬 RectSize·FontSize를 2.5배, UIScale과 직렬화 Scale을 모두 0.4로 지정한다. Maker 재임포트가 Scale을 읽으므로 두 필드를 함께 유지한다. 표시 폭 370px, 높이 58/68/68px, 글자 크기 24/26/26 및 버튼 UUID·클릭 영역·이벤트는 유지된다(안전 영역 폭 보정 전 기준). `patch_maintenance_blue_soft_volume.cjs`가 재생성 시에도 이 설정을 적용한다.

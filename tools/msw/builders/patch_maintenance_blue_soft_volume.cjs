@@ -188,6 +188,12 @@ skin(tpl, 'panel-window', 1);
 b.patchComponent(tpl, S, { Color: white, OutlineWidth: 3 });
 skin(tpl + '/Band', 'button-secondary', 0);
 b.patchComponent(tpl + '/Band', S, { Color: white });
+// Show only the bottom half of an undistorted dark panel: flat top, rounded bottom.
+skin(tpl + '/Band', 'panel-dark', 3);
+b.patchComponent(tpl + '/Band', S, {
+  FillMethod: 1, FillOrigin: 0, FillAmount: 0.5,
+  LocalScale: { x: 1, y: 2 }, LocalPosition: { x: 0, y: 26 }, RaycastTarget: false,
+});
 text(tpl + '/Band/Name', 22, white, true);
 text(tpl + '/Band/Promotion', 18, { r: 0.82, g: 0.90, b: 1, a: 1 }, false);
 text(tpl + '/Level', 20, navyText, true);
@@ -222,6 +228,33 @@ button(G + '/Quick/Appearance', 'button-secondary', 26);
 
 b.patch(G + '/Quick/Detail', { pos: [0, -320], rect_size: [370, 68] });
 button(G + '/Quick/Detail', 'button-secondary', 26);
+
+// Keep the original 370px visual width/hit area and text size. Render the
+// nine-slice at 2.5x local resolution so its 40px corner borders become 16px,
+// instead of squeezing the complete 459x156 bitmap into a short button.
+function compactButton(p, width, height, fontSize) {
+  b.patch(p, { rect_size: [width / 0.4, height / 0.4] });
+  b.patchComponent(p, 'MOD.Core.UITransformComponent', {
+    UIScale: { x: 0.4, y: 0.4, z: 1 },
+    Scale: { x: 0.4, y: 0.4, z: 1 }, // Maker import also reads the serialized transform scale.
+  });
+  b.patchComponent(p, S, { Type: 1 });
+  b.patchComponent(p, T, { FontSize: fontSize / 0.4 });
+}
+for (const [name, height, fontSize] of [['Personality', 58, 24], ['Appearance', 68, 26], ['Detail', 68, 26]]) {
+  compactButton(G + '/Quick/' + name, 370, height, fontSize);
+}
+for (const name of ['CharacterTabButton', 'InstructorTabButton']) {
+  const p = W + '/TabBar/' + name;
+  compactButton(p, 300, 80, 28);
+  b.patch(p + '/Selected', { pos: [0, -90], rect_size: [600, 15] });
+}
+for (let i = 0; i < 4; i++) {
+  const p = G + '/Filter' + i;
+  compactButton(p, 180, 64, 24);
+  b.patch(p + '/Selected', { pos: [0, -70], rect_size: [350, 12.5] });
+}
+compactButton(G + '/Sort', 180, 64, 24);
 
 b.write(path.join(root, 'ui/ExpeditionMaintenanceUI.ui'));
 console.log('ExpeditionMaintenanceUI blue soft volume refined with exact back icon and extended Quick panel.');
