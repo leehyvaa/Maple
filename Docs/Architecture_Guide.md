@@ -452,6 +452,8 @@ Catalog 로더는 다음을 모두 검사한 뒤에만 cache를 교체합니다.
 
 `DataSetManifestData.cardinalityMode`는 확장 가능한 콘텐츠 표에는 `MINIMUM`, 행의 추가·삭제 자체가 schema/운영 계약인 고정 규칙 표에는 `EXACT`를 사용합니다. `EXACT` 표의 행을 의도적으로 바꿀 때는 같은 변경에서 `minRows`도 함께 갱신합니다.
 
+`MINIMUM` 표의 기획상 의도적인 삭제가 기존 하한을 넘으면 남은 유효 행을 확인하고 해당 `minRows`와 삭제 이유를 함께 갱신합니다. 전술행동 통합 후 `ExplorationActionRuleData`는 경계휴식 2행을 제거한 29행이며 하한도 29입니다. 런타임 검증 우회나 더미 행으로 수를 맞추지 않습니다. `content_manifest_startup_regression.py`가 실제 `ContentValidatorLogic.ValidateDataSetManifest`·`BuildIdSet`과 전체 CSV를 실행해 정상 선언 및 행 누락·중복 키·`EXACT` 불일치 거절을 검사합니다. 이 검사는 `core`·`storage`·전체 호스트 실행에 등록하며 Maker 검증을 대신하지 않습니다.
+
 ### `master/` JSON — CSV 위의 저작 소스
 
 CSV 생성 공통 유틸리티 `tools/msw/builders/dataset_generation_support.cjs`는 따옴표 밖의 LF/CRLF만 레코드 경계로 해석하며, 셀 안의 줄바꿈·한글·쉼표·이스케이프 따옴표를 보존합니다. `serializeCsv`의 BOM·레코드 개행·마지막 개행 옵션은 유지합니다. 파일 끝의 빈 물리 행은 종전처럼 무시하므로, 단일 열의 빈 값 행은 `""`로 출력해 구분합니다. `node tools/msw/dataset_generation_regression.cjs`가 합성 경계 사례와 현재 CSV 전체의 값 왕복·결정적 출력을 검사하며 `audit_release.cjs`에 포함됩니다. 이 호스트 유틸리티 시험만으로 Maker의 여러 줄 셀 런타임 지원이나 전체 콘텐츠 생성기의 성공을 증명하지는 않습니다.
@@ -472,6 +474,8 @@ CSV 생성 공통 유틸리티 `tools/msw/builders/dataset_generation_support.cj
 > **던전 후보는 명시적으로 저작합니다.** `DungeonMonsterPoolData`는 `master/dungeon_monster_pools.json`에서 1:1로 생성합니다. 2026-09-09 요청에 따라 하급~상급 숲·불·유적 9개 던전은 일반 2종·엘리트 2종의 단계별 테스트 로스터를 사용하며, 이전 등급 엘리트를 다음 등급 일반으로 쓰는 변형을 포함한 전용 몬스터 정의 33개(숲 10개, 불·유적 23개)를 `master/monsters.json`에 추가했습니다. 몬스터 역할은 정의에 고정되므로 기존 보스·다른 던전 ID를 재사용해 역할을 바꾸지 않습니다. 후보 종수 검증은 생성기·정적 감사·런타임 모두 `CombatRuntimeRuleData.DUNGEON_NORMAL_POOL_MIN_ROWS`(현재 2)를 따릅니다.
 
 문구는 실행 공간에 따라 두 저장소로 나눕니다. 클라이언트 화면 문구는 도메인별로 분할된 8개 `Locale*Data.csv`를 `PresentationCopyCatalogLogic`으로 읽고, 서버가 DTO·우편에 넣어야 하는 문구는 server-only `SystemTextData.csv`를 `SystemTextCatalogLogic`으로 읽습니다. 분할 대상과 key prefix 소유 규칙은 `tools/msw/lib/locale_partition_contract.cjs`가 단일 소유하며, key가 어느 파일에 들어갈지는 그 계약이 결정합니다(미매칭 key는 `LOCALE_ROUTE_UNOWNED`로 차단). 이름 금칙어는 `CharacterReservedNameData.csv`가 소유합니다. `.mlua`의 한국어 문자열 리터럴은 허용하지 않으며, release audit가 문구 key 누락과 사용되지 않는 고아 key도 막습니다.
+
+각 번역 CSV의 `Key`는 `localeCompare(key, "en")` 순으로 정렬하며 모든 활성 언어의 번역값을 채웁니다. `ContentLocaleKeys`의 집합은 이 8개 표의 합집합과 정확히 같아야 합니다. `generate_phase10_locale_visual_data.cjs`는 잘못된 입력을 자동으로 숨기거나 누락 키를 보충하지 않으므로, 새 문구와 키 등록을 함께 수정한 뒤 dry-run·게시·`audit_phase10_data.cjs`를 실행합니다. 이 감사와 `locale_catalog_regression.cjs`는 release 감사뿐 아니라 `tooling`·전체 호스트 실행에도 포함합니다. 운영 폼의 동적 `Label0`~`Label6`은 `ConfigureForm`이 내용을 채우는 비번역 빈 텍스트이며, 자리표시자용 빈 번역 키를 등록하지 않습니다. 기존 화면은 `patch_operations_admin_ui.cjs --dynamic-labels-only`로 다른 레이아웃·엔티티 속성을 유지한 채 보정할 수 있습니다.
 
 ## 7. 기능 추가 위치를 고르는 법
 

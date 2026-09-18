@@ -6,6 +6,8 @@
 
 `DataSetManifestData.csv`에서 `MINIMUM`은 실제 행 수가 `minRows` 이상이면 되는 확장형 콘텐츠 표, `EXACT`는 실제 행 수가 정확히 `minRows`여야 하는 고정 규칙 표입니다. `EXACT` 표의 행을 의도적으로 추가·삭제할 때는 manifest의 `minRows`도 같은 변경에서 갱신합니다.
 
+`MINIMUM` 표도 기획상 의도적인 삭제로 실제 행 수가 기존 하한보다 작아지면, 남은 유효 행을 확인한 뒤 해당 `minRows`와 `maintainerNote`를 함께 갱신합니다. 누락 데이터를 숨기기 위한 자동 하향 조정이나 더미 행 추가는 금지합니다. `ExplorationActionRuleData.csv`는 경계휴식의 전술행동 통합으로 `GUARDED_REST`·`WATCH_REST`를 제거한 현재 29행이며 하한도 29입니다. 선언 불일치는 플레이어 저장을 읽기 전 시작 검증을 차단합니다. `python -B tools/msw/tests/storage/content_manifest_startup_regression.py`는 실제 시작 검증 메서드에 전체 CSV를 전달하며 `core`·`storage`·전체 호스트 검사에 포함됩니다. Maker 데이터 반영·Play 검증은 별도입니다.
+
 Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `LoadingTipData`, `ContextAdviceData` 다섯 표입니다. topic·context·cue·tip·advice key는 코드와 UI가 참조하는 안정 식별자이므로 교체하지 말고 새 행을 추가합니다. `ContextHelpBindingData`에는 실제 호출되는 context만 활성 행으로 둡니다. `AudioCueData`는 `cooldownMs`(재요청 제한)와 `occupancyMs`(동시 재생 점유)를 분리하며 빈 RUID는 `allowRuidOverride=true`인 동적 cue에서만 허용합니다. loop와 일회음도 같은 `concurrencyGroup` 한도를 공유하므로 RUID를 공유하는 행은 선점이 거부될 수 있습니다. `ContextAdviceData`의 `thresholdValue`, `sortOrder`, `returnAction`은 각각 조건 임계값·결정적 평가 순서·도감 닫기 복귀 action입니다. 본편 `TutorialStepData`와 별도이므로 조언 행을 바꿔도 튜토리얼 단계·지급 상태가 바뀌면 안 됩니다. `UITransitionRouteData.loadingMode`는 `NONE`, `DATA`, `SCENE`만 사용하며 실제 서버 진행률을 뜻하지 않습니다. locale key를 바꾸거나 추가하면 `ContentLocaleKeys.csv`를 갱신하고 locale 분할·UI binding 생성기를 다시 실행합니다.
 
 ## 무엇을 어디서 바꾸나
@@ -289,7 +291,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 로딩 재생성은 기본 dry-run이며 `--publish`를 명시할 때만 저장한다. 공유 번역의 `ui.loading.*` 이외 레코드는 원래 순서와 셀 표현을 보존하고, 공용 CSV 파서가 허용하는 마지막 빈 줄도 유지한다. 변경 후 `node --test tools/msw/tests/tooling/loading_catalog_generation.test.cjs tools/msw/tests/tooling/loading_artwork_integrity.test.cjs`로 재생성 멱등성과 에셋 연결을 확인한다.
 
-협곡은 `themeId`/`routeTag`가 CANYON이어도 기존 `TIP_UNDERWATER_*` 및 `ui.loading.*.underwater*` 식별자를 호환용으로 유지한다. 전체 번역 키 목록의 정규 정렬은 `generate_phase10_locale_visual_data.cjs`가 소유한다. 새 번역 키를 추가한 뒤 dry-run으로 변경 범위를 확인하고 게시한 후 `audit_phase10_data.cjs`로 검사한다.
+협곡은 `themeId`/`routeTag`가 CANYON이어도 기존 `TIP_UNDERWATER_*` 및 `ui.loading.*.underwater*` 식별자를 호환용으로 유지한다. 각 `Locale*Data.csv`는 `Key.localeCompare(otherKey, "en")` 순으로 정렬하고 모든 활성 언어의 번역값을 채운다. 새 번역 키는 같은 변경에서 `ContentLocaleKeys.csv`에도 등록한다. 전체 키 목록의 정규 출력은 `generate_phase10_locale_visual_data.cjs`가 소유하지만, 정렬 오류·빈 번역·등록 누락을 자동으로 고치지는 않고 먼저 거절한다. 입력과 키 집합을 맞춘 뒤 dry-run으로 변경 범위를 확인하고 게시한 후 `audit_phase10_data.cjs`로 검사한다. 이 감사는 `tooling` 및 전체 호스트 검사에도 등록되어 있다.
 
 ### 테마별 몬스터 약점 (2026-09-10)
 
@@ -390,6 +392,8 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 ### 운영 관리 화면 문구
 
 운영 폼·오류·테스트 바로가기 문구는 `LocaleOperationsData.csv`의 `ui.p2.admin2.*`, 기존 탭 이름은 `ui.p2.admin.*`에서 편집한다. 정적 컨트롤 바인딩은 `LocalizedUIBindingData.csv`이며 `patch_operations_admin_ui.cjs`가 재등록한다. 운영 화면의 날짜 입력은 한국 시간이며 저장되는 일정 데이터와 명령 인자는 기존 Unix UTC 밀리초를 유지한다.
+
+`Label0`~`Label6`은 `OperationsAdminUILogic.ConfigureForm`이 탭별로 채우는 동적 텍스트다. 초기값은 빈 문자열·`IsLocalizationKey=false`로 두고 정적 번역 바인딩을 연결하지 않는다. 빈 번역 자리표시자 `ui.p2.admin2.blank`는 제거했으므로 재등록하거나 공백 문자로 채우지 않는다. `node tools/msw/builders/patch_operations_admin_ui.cjs --dynamic-labels-only`는 이 라벨과 잔존 바인딩만 보정하며 전체 레이아웃을 재저작하지 않는다. 기본 전체 빌더도 동일한 동적 라벨 계약을 유지한다.
 
 ### 창고 장비 표시 데이터 (2026-09-14)
 

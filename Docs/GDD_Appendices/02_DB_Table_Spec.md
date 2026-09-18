@@ -340,7 +340,7 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 
 공용 UI presentation DB도 `serverOnly=false`이지만 화면 표시·모션·대기 시간을 위한 39개 값을 소유한다(현재 CSV 실측; manifest는 최소 14행을 검증). `UI_MOTION_PORTRAIT_SECONDS`와 `UI_MOTION_TYPEWRITER_SECONDS`는 대화 초상화·타자 간격이다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
 
-정적 감사 `node tools/msw/audit_release.cjs`는 CSV 열 수, wrapper/CSV pair, UUID·declared name, manifest 등록·PK·최소 행 수, LocaleDataSet key, 문구 key의 누락·고아, 코드의 한국어 문자열 리터럴과 클래스 의존 방향을 검사한다. 이 검사를 통과시키기 위해 `minRows`를 낮추거나 기존 안정 ID를 삭제하지 않는다.
+정적 감사 `node tools/msw/audit_release.cjs`는 CSV 열 수, wrapper/CSV pair, UUID·declared name, manifest 등록·PK·최소 행 수, LocaleDataSet key, 문구 key의 누락·고아, 코드의 한국어 문자열 리터럴과 클래스 의존 방향을 검사한다. 단순히 검사를 통과시키기 위해 `minRows`를 낮추거나 기존 안정 ID를 삭제하지 않는다. 이미 기획상 제거한 행 때문에 `MINIMUM` 하한을 밑도는 경우에만 남은 유효 행과 참조를 확인하고 해당 하한·`maintainerNote`를 함께 갱신한다. 전술행동 통합으로 `GUARDED_REST`·`WATCH_REST`를 제거한 `ExplorationActionRuleData`는 29행·최소 29행을 사용한다. 실제 시작 검증 메서드와 전체 CSV의 계약은 `tools/msw/tests/storage/content_manifest_startup_regression.py`가 `core`·`storage`·전체 호스트 검사에서 보호한다.
 
 ## 7. 저장 절차
 

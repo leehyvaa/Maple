@@ -5,16 +5,22 @@ const { R } = require('./lib/dungeon_explorers_theme.cjs');
 const b = UIBuilder.read('ui/OperationsAdminUI.ui');
 const w = 'ScreenRoot/SafeArea/Window', e = w + '/Content/Editor';
 const bindings = new Map();
+// Repair dynamic copy without reauthoring Maker-normalized layout/renderer values.
+const dynamicLabelsOnly = process.argv.includes('--dynamic-labels-only');
+const dynamicLabels = Array.from({length:7}, (_,i) => e+'/Label'+i);
 function label(path, key, pos, size, font=25) {
-  b.text(path, 'ui.p2.admin2.'+key, {anchor:'center',pivot:[.5,.5],pos,rect_size:size,size:font,color:'#503A27',alignment:3,is_localization_key:true});
+  const localized = key !== null;
+  const text = localized ? 'ui.p2.admin2.'+key : '';
+  b.text(path, text, {anchor:'center',pivot:[.5,.5],pos,rect_size:size,size:font,color:'#503A27',alignment:3,is_localization_key:localized});
   b.patchComponent(path,'MOD.Core.TextGUIRendererComponent',{Font:'Maple',BestFit:true,MinSize:21,MaxSize:font,Overflow:2});
-  bindings.set('/ui/OperationsAdminUI/'+path,'ui.p2.admin2.'+key);
+  if (localized) bindings.set('/ui/OperationsAdminUI/'+path,text);
 }
 function button(path,key,pos,size=[270,88]) {
   b.button(path,'ui.p2.admin2.'+key,{anchor:'center',pivot:[.5,.5],pos,rect_size:size,font_size:26,image_ruid:R.button,color:'#FFF1C8',is_localization_key:true});
   b.patchComponent(path,'MOD.Core.TextGUIRendererComponent',{Font:'Maple',BestFit:true,MinSize:22,MaxSize:26,Overflow:2});
   bindings.set('/ui/OperationsAdminUI/'+path,'ui.p2.admin2.'+key);
 }
+if (!dynamicLabelsOnly) {
 b.patchComponent('ScreenRoot/SafeArea','MOD.Core.UITransformComponent',{OffsetMin:{x:0,y:0},OffsetMax:{x:0,y:0}});
 b.patch(w,{pos:[0,0],rect_size:[1720,900]});
 b.patch(w+'/Title',{pivot:[.5,.5],pos:[-370,-45],rect_size:[760,64]});
@@ -33,9 +39,7 @@ b.patch(e+'/TimezoneText',{enable:false});
 for(let i=0;i<7;i++) {
   const y=133-i*52;
   const input=i===0?'KeyInput':i===1?'ValueInput':'Field'+i;
-  label(e+'/Label'+i,'blank',[-392,y],[300,46]);
-  b.patchComponent(e+'/Label'+i,'MOD.Core.TextGUIRendererComponent',{IsLocalizationKey:false});
-  bindings.delete('/ui/OperationsAdminUI/'+e+'/Label'+i);
+  label(e+'/Label'+i,null,[-392,y],[300,46]);
   b.textInput(e+'/'+input,{pos:[150,y],rect_size:[750,46],font_size:24,placeholder:'',char_limit:i===6?300:80,bg_color:'#EFE2C5'});
   b.patchComponent(e+'/'+input,'MOD.Core.TextGUIRendererInputComponent',{Text:'',AutoClear:false});
   b.patchComponent(e+'/'+input,'MOD.Core.TextGUIRendererComponent',{FontColor:{r:0.22,g:0.16,b:0.1,a:1},FontSize:24});
@@ -57,11 +61,16 @@ for(const [name,pos,size] of [['Top',[0,890],[3840,1130]],['Bottom',[0,-890],[38
   const p=w+'/ConfirmPopup/DismissOutside'+name;
   if(b.find(p)) b.patch(p,{pos,rect_size:size});
 }
+}
+// ConfigureForm owns these labels at runtime; empty text is not a locale entry.
+for (const path of dynamicLabels) {
+  b.patchComponent(path,'MOD.Core.TextGUIRendererComponent',{Text:'',IsLocalizationKey:false});
+}
 b.write('ui/OperationsAdminUI.ui');
 const file='RootDesk/MyDesk/Data/Catalogs/LocalizedUIBindingData.csv';
 const lines=fs.readFileSync(file,'utf8').trimEnd().split(/\r?\n/);
 const rows=new Map(lines.slice(1).map(x=>[x.split(',')[0],x]));
-for(const path of [e+'/BodyText',w+'/ConfirmPopup/Message']) rows.delete('/ui/OperationsAdminUI/'+path);
+for(const path of [e+'/BodyText',w+'/ConfirmPopup/Message',...dynamicLabels]) rows.delete('/ui/OperationsAdminUI/'+path);
 for(const [path,key] of bindings) rows.set(path,path+','+key);
 fs.writeFileSync(file,lines[0]+'\n'+[...rows.values()].sort().join('\n')+'\n');
-console.log('Operations editor authored: named fields, quick tests, review flow.');
+console.log(dynamicLabelsOnly ? 'Operations dynamic labels repaired; layout preserved.' : 'Operations editor authored: named fields, quick tests, review flow.');

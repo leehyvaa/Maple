@@ -83,6 +83,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
 | [checkpoint_decode_failure_regression.py](storage/checkpoint_decode_failure_regression.py) | 핵심 | 실제 Payload/TextKey/CSV 별칭 검증과 JSON 해석 예외의 조회 실패 반환, 진행·리플레이·상세 기록의 캐시/참조/본문 보존 및 정상 재조회; native JSON·IO는 포트 |
 | [bootstrap_load_retry_regression.py](storage/bootstrap_load_retry_regression.py) | 핵심 | 저장 데이터 로딩 재시도 |
+| [content_manifest_startup_regression.py](storage/content_manifest_startup_regression.py) | 핵심 | 실제 ContentValidatorLogic과 전체 CSV로 시작 매니페스트의 행 수·기본 키 계약 검증, 과도한 최소 행 수·행 누락·중복·EXACT 불일치 거절과 선언 수정 후 복구; native DataService는 포트 |
 | [login_hook_failure_regression.py](storage/login_hook_failure_regression.py) | 핵심 | 로그인 중 실패 후 처리 중단·출석 저장 장애 뒤 목표 조회 거절·출석 outbox 용량 복구 |
 | [persistence_architecture_regression.py](storage/persistence_architecture_regression.py) | 핵심 | 저장 경계와 요청 재시도 |
 | [review2_request_lifecycle_regression.py](storage/review2_request_lifecycle_regression.py) | 핵심 | 연결 종료와 대기 요청 정리 |
@@ -197,6 +198,9 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [equipment_motion_hierarchy.test.cjs](tooling/equipment_motion_hierarchy.test.cjs) | 도구 | 장비 모션 계층 검사 |
 | [loading_artwork_integrity.test.cjs](tooling/loading_artwork_integrity.test.cjs) | 도구 | 로딩 이미지 연결 무결성 |
 | [loading_catalog_generation.test.cjs](tooling/loading_catalog_generation.test.cjs) | 도구 | 로딩 목록 생성 |
+| [operations_admin_builder.test.cjs](tooling/operations_admin_builder.test.cjs) | 도구 | 운영 화면 동적 라벨의 빈 텍스트·잔존 번역 바인딩 제거, 라벨 한정 수정의 전체 엔티티 구조 보존 및 전체 빌더의 ID·멱등성; 격리 워크스페이스에서 실행 |
+| [audit_phase10_data.cjs](../audit_phase10_data.cjs) | 도구 | 실제 번역 카탈로그의 엄격 검증·전체 키 등록과 시각 데이터의 정본 생성 결과 바이트 일치; 호스트 전체 검사에도 포함 |
+| [locale_catalog_regression.cjs](../locale_catalog_regression.cjs) | 도구 | 번역 데이터셋 식별자·언어 열·중복·정렬·빈 번역 거절 및 분할 라우팅 |
 | [optimization_regression.py](../optimization_regression.py) | 도구 | 기존 최적화 회귀 검사 |
 | [architecture_contract_regression.cjs](../architecture_contract_regression.cjs) | 도구 | 기존 구조 계약 검사 |
 

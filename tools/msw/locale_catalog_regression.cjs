@@ -118,6 +118,22 @@ try {
       ["ui.asset.a", "A", "note", "에이", "A"],
     ]);
     assert(hasDiagnostic(loadLocaleCatalog(catalogRoot, { rootDir: tempRoot }), "LOCALE_KEY_UNSORTED:"));
+    assert.throws(() => loadLocaleCatalog(catalogRoot, { rootDir: tempRoot, strict: true }), /LOCALE_KEY_UNSORTED:/);
+  });
+
+  test("empty translations remain strict failures without rewriting input", () => {
+    for (const locale of ["ko", "en"]) {
+      writeDataset("LocaleData", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", [
+        ["ui.asset.label", "LABEL", "note", locale === "ko" ? "" : "문구", locale === "en" ? "" : "Label"],
+      ]);
+      const file = path.join(catalogRoot, "LocaleData.csv");
+      const before = fs.readFileSync(file);
+      const catalog = loadLocaleCatalog(catalogRoot, { rootDir: tempRoot });
+      assert(catalog.diagnostics.some(item => item.startsWith("LOCALE_VALUE_EMPTY:")
+        && item.endsWith(`:locale=${locale}`)));
+      assert.throws(() => loadLocaleCatalog(catalogRoot, { rootDir: tempRoot, strict: true }), /LOCALE_VALUE_EMPTY:/);
+      assert.deepEqual(fs.readFileSync(file), before);
+    }
   });
 
   test("routing coverage and ambiguity", () => {
