@@ -169,6 +169,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 		view.SpecialTabButton.Entity.Enable = false
 		local header = self:Control("WarehouseHeader")
 		header.Enable = true
+		local lsh = self:Control("LargeScreenHeader")
+		if isvalid(lsh) then lsh.Enable = false end
+		local lss = self:Control("LargeScreenSurface")
+		if isvalid(lss) then lss.Enable = false end
 		local title = self:Control("Title")
 		title.TextGUIRendererComponent.Text = "정비하기"
 		_UILargeScreenLayoutLogic:PrepareScreenTitle(window,"MANAGEMENT")
@@ -233,23 +237,26 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetGalleryButton(Entity entity, boolean selected)
-		-- Uses the project's existing sliced selection skins and restores both text states.
-		entity.SpriteGUIRendererComponent.ImageRUID=DataRef("50426b5b1ee44bc5a1c10355b0e9ad03")
-		entity.SpriteGUIRendererComponent.Color=Color.white
-		entity.ButtonComponent.Transition=TransitionType.None
-		entity.TextGUIRendererComponent.Font="Maple"
-		entity.TextGUIRendererComponent.FontColor=Color.FromHexCode("#FFF2CD")
-		local marker=entity:GetChildByName("Selected")
-		if isvalid(marker) then marker.Enable=selected end
+		-- HOME blue-soft-volume secondary button theme; keeps selection underline.
+		entity.SpriteGUIRendererComponent.ImageRUID = DataRef("ec1990ab72944d96b7d52caa2424fe24")
+		entity.SpriteGUIRendererComponent.Color = Color.white
+		entity.ButtonComponent.Transition = TransitionType.None
+		entity.TextGUIRendererComponent.Font = "Maple"
+		entity.TextGUIRendererComponent.FontColor = Color.white
+		local marker = entity:GetChildByName("Selected")
+		if isvalid(marker) then
+			marker.Enable = selected
+			marker.SpriteGUIRendererComponent.Color = Color.FromHexCode("#47E0B8")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetCardSelection(Entity card, boolean selected)
-		-- Highlights the frame without replacing the portrait area with a flat yellow fill.
-		card.SpriteGUIRendererComponent.Color=Color.white
-		card.SpriteGUIRendererComponent.Outline=selected
-		card.SpriteGUIRendererComponent.OutlineWidth=3
-		card.SpriteGUIRendererComponent.OutlineColor=Color.FromHexCode("#D6A42E")
+		-- Highlights the card frame with golden yellow outline.
+		card.SpriteGUIRendererComponent.Color = Color.white
+		card.SpriteGUIRendererComponent.Outline = selected
+		card.SpriteGUIRendererComponent.OutlineWidth = 4
+		card.SpriteGUIRendererComponent.OutlineColor = Color.FromHexCode("#F6C343")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -268,16 +275,29 @@ script MaintenanceDetailLayoutLogic extends Logic
 		end
 		binding.index=index
 				if not _UIMotionLogic:IsPlaying(card) then card.CanvasGroupComponent.GroupAlpha = character.retired and 0.55 or 1 end
-				self:SetCardSelection(card,character.characterId == view.SelectedCharacterId)
-				card:GetChildByName("Band"):GetChildByName("Name").TextGUIRendererComponent.Text = view:CharacterDisplayName(character)
-				card:GetChildByName("Band"):GetChildByName("Promotion").TextGUIRendererComponent.Text = "승급 " .. tostring(character.promotion or 0)
-				card:GetChildByName("Level").TextGUIRendererComponent.Text = "Lv." .. tostring(character.level or 1)
+				self:SetCardSelection(card, character.characterId == view.SelectedCharacterId)
+				local band = card:GetChildByName("Band")
+				local nameText = band:GetChildByName("Name").TextGUIRendererComponent
+				nameText.Font = "Maple"
+				nameText.FontColor = Color.white
+				nameText.Text = view:CharacterDisplayName(character)
+				local promoText = band:GetChildByName("Promotion").TextGUIRendererComponent
+				promoText.Font = "Maple"
+				promoText.FontColor = Color.FromHexCode("#C7D2EC")
+				promoText.Text = "승급 " .. tostring(character.promotion or 0)
+				local levelText = card:GetChildByName("Level").TextGUIRendererComponent
+				levelText.Font = "Maple"
+				levelText.FontColor = Color.FromHexCode("#1E293B")
+				levelText.Text = "Lv." .. tostring(character.level or 1)
 				local injury = character.injury ~= nil and character.injury.severity or "NONE"
 				local status = character.retired and "은퇴" or (character.runLocked and "출정 중" or (injury == "LIGHT" and "경상" or (injury == "HEAVY" and "중상" or "")))
 				local badge = card:GetChildByName("Status")
 				badge.Enable = status ~= ""
-				badge:GetChildByName("Label").TextGUIRendererComponent.Text = status
-				badge.SpriteGUIRendererComponent.Color = Color.FromHexCode(injury ~= "NONE" and "#C94A3A" or "#3FB8A0")
+				local statusLabel = badge:GetChildByName("Label").TextGUIRendererComponent
+				statusLabel.Font = "Maple"
+				statusLabel.FontColor = Color.white
+				statusLabel.Text = status
+				badge.SpriteGUIRendererComponent.Color = Color.FromHexCode(injury ~= "NONE" and "#D94838" or "#3CB898")
 				local appearance = character.renderAppearance or character.appearance
 				local assigned=false
 				for _,item in pairs(view.Snapshot.lifecycle ~= nil and view.Snapshot.lifecycle.instructors or {}) do if type(item)=="table" and item.assignedCharacterId==character.characterId then assigned=true; break end end
@@ -318,6 +338,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("DetailDim").Enable=detail
 		self:Control("TabBar").Enable=not detail
 		self:Control("WarehouseHeader").Enable=true
+		local lsh = self:Control("LargeScreenHeader")
+		if isvalid(lsh) then lsh.Enable = false end
+		local lss = self:Control("LargeScreenSurface")
+		if isvalid(lss) then lss.Enable = false end
 		self:Control("Title").Enable=true
 		view.CloseButton.Entity.Enable=not detail
 		view.GrowthTabButton.Entity.Enable=false
@@ -333,7 +357,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		for _,button in ipairs({view.CharacterTabButton,view.InstructorTabButton}) do button.Entity.UITransformComponent.RectSize=Vector2(300,80) end
 		self:SetGalleryButton(view.CharacterTabButton.Entity,true)
 		self:SetGalleryButton(view.InstructorTabButton.Entity,false)
-		for _,name in ipairs({"WarehouseHeader","Gallery","Title","CloseButton","TabBar","DetailDim","CharacterTab","GrowthTab","MemberChrome"}) do _UILogic:SetSiblingIndex(self:Control(name).UITransformComponent,1000000) end
+		for _,name in ipairs({"WarehouseHeader","Gallery","TabBar","Title","CloseButton","DetailDim","CharacterTab","GrowthTab","MemberChrome"}) do _UILogic:SetSiblingIndex(self:Control(name).UITransformComponent,1000000) end
 		for _,path in ipairs({"CharacterTab/Surface","GrowthTab/Surface","MemberChrome/Record","MemberChrome/Record/Surface"}) do _UILogic:SetSiblingIndex(self:Control(path).UITransformComponent,1) end
 		if detail then
 			view.CharacterTab.Enable=self.DetailTab=="OVERVIEW"

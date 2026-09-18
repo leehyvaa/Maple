@@ -129,17 +129,26 @@ script UILargeScreenLayoutLogic extends Logic
 				ht.anchoredPosition=Vector2(0,0)
 				ht.RectSize=Vector2(safe.x/t.UIScale.x,ht.RectSize.y)
 			end
+			local wh=owner:GetChildByName("WarehouseHeader")
+			if isvalid(wh) then
+				local wt=wh.UITransformComponent
+				wt.AlignmentOption=AlignmentType.TopCenter
+				wt.Pivot=Vector2(0.5,1)
+				wt.anchoredPosition=Vector2(0,12)
+				wt.RectSize=Vector2(math.max(2600, (safe.x/t.UIScale.x)*1.35), wt.RectSize.y)
+			end
 			for i,name in ipairs({"CloseButton","BackButton","DismissBackButton","DismissHomeButton"}) do
 				if name=="BackButton" and isvalid(owner:GetChildByName("CloseButton")) then continue end
 				local button=owner:GetChildByName(name)
 				if isvalid(button) then
 					local bt=button.UITransformComponent
-					local inset=name=="DismissHomeButton" and 172 or 68
+					local inset=name=="DismissHomeButton" and 172 or 72
 					bt.AlignmentOption=AlignmentType.Center
 					bt.Pivot=Vector2(0.5,0.5)
-					bt.UIScale=Vector3(1/t.UIScale.x,1/t.UIScale.y,1)
+					local s=math.min(1/t.UIScale.x,1/t.UIScale.y)
+					bt.UIScale=Vector3(s,s,1)
 					bt.anchoredPosition=Vector2((-safe.x/2+inset-t.anchoredPosition.x)/t.UIScale.x,
-						(safe.y/2-68-t.anchoredPosition.y)/t.UIScale.y)
+						(safe.y/2-60-t.anchoredPosition.y)/t.UIScale.y)
 				end
 			end
 			self:PrepareScreenTitle(owner,screen)
