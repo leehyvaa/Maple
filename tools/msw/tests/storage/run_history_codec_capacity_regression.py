@@ -78,6 +78,46 @@ class RunHistoryCodecCapacityRegression(unittest.TestCase):
         self.assertEqual(self.value("_HttpService:JSONDecode(nativeContractEmptyInput)"),
                          self.value("_HttpService:JSONDecode(nativeContractEmptyRoundtrip)"))
 
+    def test_codec_roundtrip_with_native_nested_empty_table_rejection(self):
+        self.lua.execute('''
+            for index=1,3 do assertReply(claimNext(index),true,'OK') end
+            emptyGuardInput=history.PayloadJson
+            emptyGuardPriorStored=durableStored.RunHistory
+            local encode=_HttpService.JSONEncode
+            local function rejectEmpty(value)
+                if type(value)~='table' then return end
+                for _,child in pairs(value) do
+                    if type(child)=='table' then
+                        assert(next(child)~=nil,'LuaTableToJsonType.UnknownType')
+                        rejectEmpty(child)
+                    end
+                end
+            end
+            _HttpService.JSONEncode=function(self,value)
+                assert(type(value)=='table','JSONEncode requires table')
+                rejectEmpty(value)
+                if next(value)==nil then return '' end
+                return encode(self,value)
+            end
+            assert(not pcall(function() return _HttpService:JSONEncode({entries={}}) end))
+            emptyGuardResults={}
+            for _,raw in ipairs({
+                '{"schemaVersion":1,"entries":{}}',
+                '{"schemaVersion":1,"entries":{"x":{"reportFacts":[{},false,"한글\\\\n",7],"summary":{"items":[{"amount":2},{"amount":3}]}}}}',
+                emptyGuardInput
+            }) do
+                local result=_PersistencePayloadCodecLogic:EncodePayload(raw,retentionDescriptors.RunHistory)
+                assert(result.ok,result.code)
+                local decoded=_PersistencePayloadCodecLogic:DecodePayload(result.storedJson,retentionDescriptors.RunHistory)
+                assert(decoded.ok,decoded.code)
+                table.insert(emptyGuardResults,{before=raw,after=decoded.logicalJson})
+            end
+            assert(decodeHistory(emptyGuardPriorStored))
+            assert(history.PayloadJson==emptyGuardInput)
+        ''')
+        for result in self.lua.globals().emptyGuardResults.values():
+            self.assertEqual(json.loads(result['before']), json.loads(result['after']))
+
     def test_full_produced_history_fits_and_retains_every_field_after_reload(self):
         self.lua.execute('''
             for index=1,retentionLimit do

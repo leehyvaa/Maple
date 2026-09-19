@@ -8,10 +8,28 @@ script PersistenceTextKeyCodecLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string EncodeHistoryValue(table holder)
 		-- JSONEncode accepts a table; unwrap its single field without encoding scalars directly.
+		if type(holder.value) == "table" then return self:EncodeJsonTable(holder.value) end
 		local encoded = _HttpService:JSONEncode(holder)
 		local value = string.match(encoded, "^%s*{%s*\"value\"%s*:%s*(.-)%s*}%s*$")
 		assert(value ~= nil and value ~= "", "PERSIST_HISTORY_JSON_VALUE")
 		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeJsonTable(table data)
+		-- Native JSONEncode rejects nested empty tables. Preserve them as empty JSON objects,
+		-- and keep native escaping/number formatting for scalar leaves in a nonempty holder.
+		if next(data) == nil then return "{}" end
+		local parts = {}
+		if self:IsRowSequence(data) then
+			for _, value in ipairs(data) do table.insert(parts, self:EncodeHistoryValue({ value = value })) end
+			return "[" .. table.concat(parts, ",") .. "]"
+		end
+		for key, value in pairs(data) do
+			assert(type(key) == "string", "PERSIST_CODEC_JSON_OBJECT_KEY")
+			table.insert(parts, self:EncodeHistoryValue({ value = key }) .. ":" .. self:EncodeHistoryValue({ value = value }))
+		end
+		return "{" .. table.concat(parts, ",") .. "}"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -26,7 +44,7 @@ script PersistenceTextKeyCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PackHistoryRows(table data)
-		local logicalBytes = string.len(_HttpService:JSONEncode(data))
+		local logicalBytes = string.len(self:EncodeJsonTable(data))
 		if logicalBytes > self.MaxHistoryLogicalBytes then return { ok = false, code = "PERSIST_HISTORY_LOGICAL_SIZE" } end
 		local templates = {}
 		local templateIndex = {}
@@ -134,7 +152,7 @@ script PersistenceTextKeyCodecLogic extends Logic
 			metadata[index] = { template = template, bytes = string.len(self:EncodeHistoryValue({ value = template.base })) + keyBytes + separators }
 		end
 		local work = {}
-		local expandedBytes = string.len(_HttpService:JSONEncode(package.data))
+		local expandedBytes = string.len(self:EncodeJsonTable(package.data))
 		for entryKey, marked in pairs(package.packedLists) do
 			local entry = type(package.data.entries) == "table" and package.data.entries[entryKey] or nil
 			if type(entryKey) ~= "string" or type(marked) ~= "table" or type(entry) ~= "table" then return failure() end
@@ -156,7 +174,7 @@ script PersistenceTextKeyCodecLogic extends Logic
 						if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then return failure() end
 						rowBytes = rowBytes + string.len(self:EncodeHistoryValue({ value = value }))
 					end
-					expandedBytes = expandedBytes + rowBytes - string.len(_HttpService:JSONEncode(reference))
+					expandedBytes = expandedBytes + rowBytes - string.len(self:EncodeJsonTable(reference))
 					table.insert(work, { rows = rows, index = rowIndex, meta = meta, reference = reference })
 				end
 			end
@@ -171,7 +189,7 @@ script PersistenceTextKeyCodecLogic extends Logic
 			for valueIndex, key in ipairs(template.keys) do target[key] = task.reference[valueIndex + 1] end
 			task.rows[task.index] = row
 		end
-		local logicalJson = _HttpService:JSONEncode(package.data)
+		local logicalJson = self:EncodeJsonTable(package.data)
 		if string.len(logicalJson) ~= package.logicalBytes then return failure() end
 		return { ok = true, code = "OK", logicalJson = logicalJson, logicalBytes = string.len(logicalJson), needsRewrite = false }
 	end
@@ -182,14 +200,14 @@ script PersistenceTextKeyCodecLogic extends Logic
 		if not original.ok then return original end
 		local packed = self:PackHistoryRows(_HttpService:JSONDecode(raw))
 		if not packed.ok then return { ok = false, code = packed.code, storedJson = "" } end
-		local encoded = self:EncodePayload(_HttpService:JSONEncode(packed.package), aliasDescriptor)
+		local encoded = self:EncodePayload(self:EncodeJsonTable(packed.package), aliasDescriptor)
 		if not encoded.ok then return encoded end
 		local packedWrapper = _HttpService:JSONDecode(encoded.storedJson)
 		packedWrapper.storageCodec = descriptor.codecId; packedWrapper.rowFormat = 1
 		local plainWrapper = _HttpService:JSONDecode(original.storedJson)
 		plainWrapper.storageCodec = descriptor.codecId; plainWrapper.rowFormat = 0
-		local compactJson = _HttpService:JSONEncode(packedWrapper)
-		local plainJson = _HttpService:JSONEncode(plainWrapper)
+		local compactJson = self:EncodeJsonTable(packedWrapper)
+		local plainJson = self:EncodeJsonTable(plainWrapper)
 		local storedJson = string.len(compactJson) < string.len(plainJson) and compactJson or plainJson
 		return { ok = true, code = "OK", storedJson = storedJson,
 			logicalBytes = packed.package.logicalBytes, storedBytes = string.len(storedJson) }
@@ -204,7 +222,7 @@ script PersistenceTextKeyCodecLogic extends Logic
 		end
 		local rowFormat = wrapper.rowFormat
 		wrapper.storageCodec = aliasDescriptor.codecId
-		local decoded = self:DecodePayload(_HttpService:JSONEncode(wrapper), aliasDescriptor)
+		local decoded = self:DecodePayload(self:EncodeJsonTable(wrapper), aliasDescriptor)
 		if not decoded.ok then return decoded end
 		if rowFormat == 0 then
 			if string.len(decoded.logicalJson) > self.MaxHistoryLogicalBytes then
@@ -253,7 +271,7 @@ script PersistenceTextKeyCodecLogic extends Logic
 			or data.storageCodec ~= nil then
 			return { ok = false, code = "PERSIST_CODEC_SCHEMA", storedJson = "" }
 		end
-		local logicalJson = _HttpService:JSONEncode(data)
+		local logicalJson = self:EncodeJsonTable(data)
 		local aliasPrefix = self:ChooseAliasPrefix(logicalJson)
 		if aliasPrefix == "" then
 			return { ok = false, code = "PERSIST_CODEC_ALIAS_COLLISION", storedJson = "" }
@@ -317,7 +335,7 @@ script PersistenceTextKeyCodecLogic extends Logic
 			-- pattern whose meaning is no longer known.
 			return { ok = false, code = "PERSIST_CODEC_ALIAS_PREFIX", logicalJson = "", needsRewrite = false }
 		end
-		local logicalJson, restoredKeyCount = string.gsub(_HttpService:JSONEncode(wrapper.payload),
+		local logicalJson, restoredKeyCount = string.gsub(self:EncodeJsonTable(wrapper.payload),
 			"\"" .. escapedPrefix .. "(%d+)\":", function(aliasKey)
 				local propertyName = propertyByAliasKey[aliasKey]
 				if propertyName == nil then
