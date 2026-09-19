@@ -7,6 +7,10 @@ const { UIBuilder } = require(path.join(root, 'tools/msw/builders/lib/project_ui
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'Docs/Assets/HomeBlueSoftVolumeAssets.json'), 'utf8'));
 const r = Object.fromEntries(manifest.assets.map(a => [a.id, a.ruid]));
 const b = UIBuilder.read(path.join(root, 'ui/ExpeditionMaintenanceUI.ui'));
+// patch(rect_size/pos) resets transform scale. Capture it before any layout edits
+// so repeated authoring can undo the preceding compact text/child compensation.
+const priorButtonScales = new Map([...require('./lib/ui_nine_slice_policy.cjs').compactPaths]
+  .filter(p => b.find(p)).map(p => [p, { ...b.getComponent(p, 'MOD.Core.UITransformComponent').UIScale }]));
 
 const W = 'ScreenRoot/Window';
 const E = W + '/EquipmentTab';
@@ -50,8 +54,16 @@ function button(p, id = 'button-secondary', size = 26, color = white) {
   // Layout below is authored in display units. Undo the previous write's
   // compact transform before authoring again; the project writer reapplies it.
   const transformType = 'MOD.Core.UITransformComponent';
-  const previousScale = b.getComponent(p, transformType).UIScale;
+  const previousScale = priorButtonScales.get(b.find(p).path);
   if (previousScale?.x === 0.4 && previousScale?.y === 0.4) {
+    const priorText = b.getComponent(p, T);
+    const restoredText = {};
+    for (const key of ['MinSize', 'MaxSize']) {
+      if (typeof priorText?.[key] === 'number') restoredText[key] = priorText[key] * 0.4;
+    }
+    if (priorText?.Padding) restoredText.Padding = Object.fromEntries(
+      Object.entries(priorText.Padding).map(([key, value]) => [key, typeof value === 'number' ? value * 0.4 : value]));
+    if (priorText) b.patchComponent(p, T, restoredText);
     const fullPath = b.find(p).path;
     for (const child of b.listEntities().filter(e => e.path.startsWith(fullPath + '/'))) {
       const t = b.getComponent(child.path, transformType);
@@ -164,8 +176,9 @@ if (b.find(grTpl)) {
   b.patch(grTpl, { pos: [0, 0], rect_size: [114, 114] });
   skin(grTpl, 'slot-empty', 0);
   if (b.find(grTpl + '/Icon')) {
-    b.patch(grTpl + '/Icon', { pos: [0, 0], rect_size: [86, 86] });
-    b.patchComponent(grTpl + '/Icon', S, { PreserveSprite: 1 });
+    b.patch(grTpl + '/Icon', { anchor: 'middle-center', pivot: [0.5, 0.5], pos: [0, 0], rect_size: [86, 86] });
+    // AspectOnly shifts these native item sprites outside virtualized cells in Maker.
+    b.patchComponent(grTpl + '/Icon', S, { PreserveSprite: 0 });
   }
 }
 
@@ -176,11 +189,10 @@ skin(D, 'panel-content', 1);
 b.patch(D, { pos: [486, -75], rect_size: [450, 760], display_order: 10 });
 b.patchComponent(D, S, { Color: white, Enable: true });
 
-// Decorative leaves on detail panel (top-right corner)
-icon(D + '/ThemeLeaf1', 'icon-leaf', 180, 325, 52);
-b.patchComponent(D + '/ThemeLeaf1', S, { Color: { r: 0.75, g: 0.86, b: 1, a: 0.15 } });
-icon(D + '/ThemeLeaf2', 'icon-leaf', 140, 290, 38);
-b.patchComponent(D + '/ThemeLeaf2', S, { Color: { r: 0.75, g: 0.86, b: 1, a: 0.12 } });
+// Keep the item detail panel free of decorative marks, including behind the M/P badge.
+for (const name of ['ThemeLeaf1', 'ThemeLeaf2']) {
+  if (b.find(D + '/' + name)) b.remove(D + '/' + name);
+}
 
 // Header Row inside CurrentPanel (local y = 325):
 // [LevelBadge] [Title] [AttackTypeBadge]

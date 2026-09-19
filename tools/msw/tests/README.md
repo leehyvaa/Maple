@@ -190,6 +190,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [live_auto_bag_ui_regression.py](ui/live_auto_bag_ui_regression.py) | 핵심 | 자동 가방 Response→HandleResult→Render의 실제 행 갱신, 전투 ACK 후 갱신·요청 소유권 |
 | [ui_architecture_regression.py](ui/ui_architecture_regression.py) | 기능 | 화면 수명·상태 초기화 |
 | [ui_entry_loading_regression.py](ui/ui_entry_loading_regression.py) | 기능 | 화면 진입·자원 로딩 |
+| [ui_nine_slice_policy_regression.cjs](ui/ui_nine_slice_policy_regression.cjs) | 기능 | 9분할 정책의 표시 크기·텍스트·자식 보정·제외 대상·Scale 복구와 실제 창고 빌더의 반복 실행 멱등성; 메모리에서만 실행하며 .ui 파일을 쓰지 않음 |
 | [promotion_personality_popup_regression.py](ui/promotion_personality_popup_regression.py) | 핵심 | 승급 직후 성격 비교·닫기/ESC/화면 이탈의 기존 유지 확정·숨김 상태 재시도·명시적 선택 요청 보존 |
 | [ui_request_ownership_regression.py](ui/ui_request_ownership_regression.py) | 기능 | 화면 변경 전후 응답 소유권 |
 | [ui_review_regression.py](../ui_review_regression.py) | 기능 | 기존 화면 회귀 검사 |

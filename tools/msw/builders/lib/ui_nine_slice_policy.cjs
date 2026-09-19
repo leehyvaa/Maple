@@ -15,6 +15,20 @@ for (const asset of blue.assets) {
   if (/^(panel-|header-)/.test(asset.id) || /^button-(secondary|primary|accent|danger)$/.test(asset.id)) surfaces.add(asset.ruid);
 }
 const blueButtons = new Set(blue.assets.filter(a => /^button-(secondary|primary|accent|danger)$/.test(a.id)).map(a => a.ruid));
+// These are complete, fixed artwork (including the short socket row), not
+// resizable frames. Small target rectangles exposed visible slice seams in Maker.
+const simpleAssets = new Set(blue.assets.filter(a =>
+  ["slot-empty", "slot-selected", "slot-dark", "chip-navy", "panel-row-ivory"].includes(a.id)).map(a => a.ruid));
+const blueWindow = blue.assets.find(a => a.id === "panel-window").ruid;
+function usesWholeImage(entity, sprite) {
+  if (simpleAssets.has(sprite.ImageRUID.DataId)) return true;
+  if (entity.path === "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/FacilityPanel/ThemeHeader") return true;
+  if (entity.path.startsWith("/ui/HeadquartersUI/") && /Button$/.test(entity.path)
+      && blueButtons.has(sprite.ImageRUID.DataId)) return true;
+  return entity.path.startsWith("/ui/ExpeditionMaintenanceUI/")
+    && /\/Gallery\/(?:RosterGrid\/Template|Cards\/Card\d+)$/.test(entity.path)
+    && sprite.ImageRUID.DataId === blueWindow;
+}
 const warehouse = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/";
 const compactPaths = new Set([
   ...["WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"].map(x => warehouse + "WarehouseTabs/" + x),
@@ -28,6 +42,7 @@ function classify(entity, sprite) {
   // Gauge value semantics and tiled artwork require separate migrations.
   if (sprite.Type === 3 || sprite.Type === 2) return "fill-or-tile";
   if (/\/(Icon|ItemIcon|EquipmentIcon|Preview|IconBox)$/.test(entity.path)) return "image";
+  if (usesWholeImage(entity, sprite)) return "fixed-art";
   return surfaces.has(sprite.ImageRUID.DataId) ? "surface" : "image";
 }
 
@@ -35,7 +50,13 @@ function compactButton(builder, entity) {
   const path = entity.path;
   const t = builder.getComponent(path, TRANSFORM);
   const scale = t.UIScale || t.Scale || { x: 1, y: 1, z: 1 };
-  if (Math.abs(scale.x - 0.4) < 0.0001 && Math.abs(scale.y - 0.4) < 0.0001) return false;
+  if (Math.abs(scale.x - 0.4) < 0.0001 && Math.abs(scale.y - 0.4) < 0.0001) {
+    // Maker can prefer the serialized Scale field; repair it without scaling twice.
+    builder.patchComponent(path, TRANSFORM, {
+      UIScale: { x: 0.4, y: 0.4, z: 1 }, Scale: { x: 0.4, y: 0.4, z: 1 },
+    });
+    return true;
+  }
   if (scale.x !== 1 || scale.y !== 1) throw new Error(`Review non-unit compact button scale: ${path}`);
   const children = builder.listEntities().filter(e => e.path.startsWith(path + "/"));
   for (const child of children) {
@@ -74,17 +95,18 @@ function inspect(builder) {
     const t = builder.getComponent(entity.path, TRANSFORM);
     const compact = role === "surface" && compactPaths.has(entity.path) && blueButtons.has(sprite.ImageRUID.DataId);
     const wrongScale = compact && (t.UIScale?.x !== 0.4 || t.UIScale?.y !== 0.4 || t.Scale?.x !== 0.4 || t.Scale?.y !== 0.4);
+    const expectedType = role === "fixed-art" ? 0 : role === "surface" ? 1 : sprite.Type;
     return [{ path: entity.path, role, ruid: sprite.ImageRUID?.DataId || "", type: sprite.Type,
-      needsSlice: role === "surface" && sprite.Type !== 1, needsCompact: wrongScale }];
+      expectedType, needsType: sprite.Type !== expectedType, needsCompact: wrongScale }];
   });
 }
 
 function applyPolicy(builder) {
   const changes = [];
   for (const item of inspect(builder)) {
-    if (item.needsSlice) builder.patchComponent(item.path, SPRITE, { Type: 1 });
+    if (item.needsType) builder.patchComponent(item.path, SPRITE, { Type: item.expectedType });
     if (item.needsCompact) compactButton(builder, { path: item.path });
-    if (item.needsSlice || item.needsCompact) changes.push(item);
+    if (item.needsType || item.needsCompact) changes.push(item);
   }
   return changes;
 }

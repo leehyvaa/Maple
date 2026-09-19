@@ -12,13 +12,13 @@ for (const file of fs.readdirSync(path.join(root, "ui")).filter(x => x.endsWith(
   const builder = UIBuilder.read(filename);
   report.files++;
   report.surfaces += inspect(builder).filter(x => x.role === "surface").length;
-  const pending = inspect(builder).filter(x => x.needsSlice || x.needsCompact);
+  const pending = inspect(builder).filter(x => x.needsType || x.needsCompact);
   if (write && pending.length) {
     applyPolicy(builder);
     builder.write(filename);
     report.changed.push(...pending);
   }
-  report.violations.push(...inspect(builder).filter(x => x.needsSlice || x.needsCompact));
+  report.violations.push(...inspect(builder).filter(x => x.needsType || x.needsCompact));
 }
 console.log(JSON.stringify(report, null, 2));
 if (report.violations.length) process.exitCode = 1;

@@ -741,3 +741,13 @@ UI 재생성 시 기존 본부/알림 빌더 이후 `node tools/msw/builders/pat
 캐릭터·교관 탭, 전체·출정 가능·부상·은퇴 필터, 정렬 버튼도 상세 패널과 동일한 compact Sliced 버튼을 사용한다. 탭의 화면 기준 크기는 300×80이며 `MaintenanceDetailLayoutLogic`은 0.4 스케일에 대응하는 로컬 크기 750×200을 적용한다. 민트색 선택 밑줄도 역배율로 보정하여 기존 표시 크기를 유지한다.
 
 `Gallery/RosterGrid/Template/Band`는 버튼 이미지를 사용하지 않는다. 공통 `panel-dark`의 아래 절반을 Vertical Filled(0.5)로 표시하며, Sprite LocalScale=(1,2), LocalPosition=(0,26)으로 164×52 영역을 채운다. 위쪽은 직선으로 잘리고 아래 두 모서리는 둥근 진한 파랑색 이름·승급 띠가 된다. 이름·승급 Text 자식과 카드 선택 이벤트는 유지하며, 장식 Sprite의 RaycastTarget은 false다. 변경 사항은 `patch_maintenance_blue_soft_volume.cjs`에 포함한다.
+
+### 공통 배경 9분할 정책 (2026-09-19)
+
+프로젝트 UI 생성·수정 스크립트는 `tools/msw/builders/lib/project_ui_builder.cjs`를 사용한다. 관리되는 원본 UIBuilder를 상속하고 write 시 `ui_nine_slice_policy.cjs`를 적용한다. 크기가 변하는 등록 배경은 Sliced(1)를 기본으로 하되, 모든 사각 이미지를 일괄 분할하지 않는다. 메인 화면의 블루 버튼, 정비 갤러리 캐릭터 카드 바탕, 아이템 슬롯·레벨 배지·짧은 소켓 행은 검증된 Simple(0) 예외다. 아이콘·일러스트·Filled 게이지·카드 이름 띠·Tiled 배경·ReferenceUI는 기존 표현을 유지한다. 새 배경 RUID는 원본 크기·표시 비율·모서리 경계·최소 표시 크기를 확인한 뒤 정책에 등록한다.
+
+창고 6개 분류 탭과 마법각인·분해 버튼은 표시 크기를 유지하며 로컬 RectSize·텍스트를 2.5배, UIScale·Scale을 0.4로 맞춘다. 자식 장식도 역배율 보정한다. button-accent/button-danger의 border는 사방 40px다. panel-row-ivory의 등록 border는 24px지만 높이 42px인 소켓 행에서는 분할하지 않는다. `node tools/msw/builders/apply_ui_nine_slice.cjs`는 Sliced 대상과 Simple 예외를 함께 검사하며 `--write`는 교정한다. 42개 UI 파일의 Sliced 대상 726개와 고정 이미지 예외를 검사한다. 설정 검사는 실제 렌더링 검증을 대신하지 않는다.
+
+시설 바로가기의 `FacilityPanel/ThemeHeader`도 Simple 예외로 유지해 좌우 분할 이음새를 없앤다. 창고 소모품·재료·스킬석 공용 `GrowthItemSlot1/MotionContent/Icon`은 중앙 앵커·피벗, 86×86 Rect와 PreserveSprite=None을 사용한다. AspectOnly에서 원본 아이콘이 우상단으로 벗어나는 현상을 Maker에서 재현했다. 장비 `CurrentPanel`의 `ThemeLeaf1/2`는 제거하며, `icon-back`은 원본 PNG를 변경하지 않고 Bilinear·Clamp·중앙 피벗으로 재등록한 RUID를 사용한다. 이 설정은 창고 재생성 스크립트와 애셋 카탈로그에도 반영한다.
+
+2026-09-19 테두리 보정: `slot-empty`, `slot-selected`, `chip-navy`, `button-accent`, `button-danger`, `panel-row-ivory`는 동일 원본 PNG를 새 RUID로 가져온 뒤 최초 로드 전에 Bilinear·Clamp를 지정했다. 기존 RUID 메타데이터 갱신이 Maker 캐시에 즉시 반영되지 않는 사례를 런타임 `Sprite.Border`로 확인했으므로, 서버 설정값만으로 적용 성공을 판정하지 않는다. 새 RUID는 `Docs/Assets/HomeBlueSoftVolumeAssets.json`과 창고 탭·아이템 선택/재활용 렌더러에 함께 반영한다. PC Maker의 메인·정비·창고 화면에서 확인하며, 실기기 모바일 검증은 별도다.
