@@ -1,6 +1,13 @@
 @Logic
 script LiveAutoExplorationApplicationLogic extends Logic
 
+	-- Storage representation only: small histories keep the legacy cumulative shape.
+	property integer ReplaySegmentThresholdBytes = 16000
+	-- A reader-compatible rollout/rollback can turn off new segmented writes without losing old data.
+	property boolean ReplaySegmentsEnabled = true
+	-- Decoder support is unconditional; disable only this writer during a compatible rollback.
+	property boolean ReplayBodyReuseEnabled = true
+
 	@ExecSpace("ServerOnly")
 	method table Initialize(Entity owner, table job, table frozen)
 		-- Creates an ongoing automatic run without calculating or settling future actions.
@@ -28,18 +35,190 @@ script LiveAutoExplorationApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SaveSession(Entity owner, table session)
-		-- Rewrites battle history only when a battle is added; ordinary actions persist its immutable reference.
+		-- Reuse large confirmed prefixes. Segments share the original eight-chunk replay budget.
 		local replays = session.run.autoBattleReplays or {}
+		local reference, segments = session.battleReplayCheckpoint, session.battleReplaySegments
+		local savedCount = session.savedBattleReplayCount
+		local unpublishedReplay = nil
 		if #replays > 0 and (session.battleReplayCheckpoint == nil or session.savedBattleReplayCount ~= #replays) then
-			local archive = _ExplorationCheckpointStorageLogic:Save(owner, {
-				schemaVersion = 1, jobId = session.jobId, replays = replays })
+			local closedCount, closedChunks = 0, 0
+			local nextSegments = self.ReplaySegmentsEnabled and _AsyncSnapshotLogic:CopyValue(segments or {}) or {}
+			for _, segment in ipairs(nextSegments) do
+				closedCount += segment.replayCount
+				closedChunks += segment.reference.count
+			end
+			local canPromote = self.ReplaySegmentsEnabled and reference ~= nil and type(reference.bytes) == "number"
+				and reference.bytes >= self.ReplaySegmentThresholdBytes
+				and type(savedCount) == "number" and savedCount > closedCount and savedCount < #replays
+				and #nextSegments < 7 and closedChunks + reference.count < 8
+			if canPromote then
+				table.insert(nextSegments, { firstReplayIndex = closedCount + 1,
+					replayCount = savedCount - closedCount, reference = reference })
+				closedCount = savedCount
+				closedChunks += reference.count
+			end
+			local prepared = nil
+			if #nextSegments > 0 then
+				local tail = {}
+				for index = closedCount + 1, #replays do table.insert(tail, replays[index]) end
+				prepared = _ExplorationCheckpointStorageLogic:EncodeValue({ schemaVersion = 1,
+					jobId = session.jobId, firstReplayIndex = closedCount + 1, replays = tail })
+				if not prepared.ok then return prepared end
+				-- Reserve the worst UTF-8 boundary slack, so consolidation happens BEFORE any write.
+				local remaining = 8 - closedChunks
+				if #prepared.storedJson > remaining * 280000 - (remaining - 1) * 3
+					or (not canPromote and reference ~= nil and reference.bytes >= self.ReplaySegmentThresholdBytes) then
+					prepared, nextSegments = nil, {}
+				end
+			end
+			local archive = nil
+			if prepared ~= nil then
+				archive = _ExplorationCheckpointStorageLogic:SaveEncoded(owner, prepared.storedJson)
+			else
+				archive = _ExplorationCheckpointStorageLogic:Save(owner, {
+					schemaVersion = 1, jobId = session.jobId, replays = replays })
+			end
 			if not archive.ok then return archive end
-			session.battleReplayCheckpoint = archive.reference
-			session.savedBattleReplayCount = #replays
+			unpublishedReplay = archive.reference
+			reference, savedCount = archive.reference, #replays
+			segments = #nextSegments > 0 and nextSegments or nil
 		end
-		local stored = _AsyncSnapshotLogic:CopyValue(session)
-		stored.run.autoBattleReplays = nil
-		return _ExplorationCheckpointStorageLogic:Save(owner, stored)
+		-- The combat producer retains the same result both in the archive and on the player.
+		-- Reuse it only after exact bounded value comparison, not a seed/hash/turn heuristic.
+		local playerId = session.run.playerPartyId
+		local player = type(session.run.parties) == "table" and session.run.parties[playerId] or nil
+		local last = replays[#replays]
+		local replayBinding = nil
+		if self.ReplayBodyReuseEnabled and reference ~= nil and savedCount == #replays
+			and type(player) == "table" and type(player.lastCombatReplay) == "table"
+			and type(last) == "table" and last.partyId == playerId and type(last.replay) == "table" then
+			local remaining = 100000
+			local function equal(a, b, depth)
+				remaining -= 1
+				if remaining < 0 or depth > 32 or type(a) ~= type(b) then return false end
+				if type(a) ~= "table" then
+					return (type(a) == "string" or type(a) == "boolean" or type(a) == "number") and a == b
+				end
+				for key, value in pairs(a) do
+					if not equal(value, b[key], depth + 1) then return false end
+				end
+				for key, _ in pairs(b) do
+					remaining -= 1
+					if remaining < 0 or a[key] == nil then return false end
+				end
+				return true
+			end
+			if equal(player.lastCombatReplay, last.replay, 0) then replayBinding = #replays end
+		end
+		-- Do not deep-copy a potentially multi-megabyte replay only to discard that copy.
+		local stored = {}
+		for key, value in pairs(session) do
+			if key ~= "run" then stored[key] = _AsyncSnapshotLogic:CopyValue(value) end
+		end
+		stored.run = {}
+		for key, value in pairs(session.run) do
+			if key == "parties" and replayBinding ~= nil then
+				stored.run.parties = {}
+				for id, party in pairs(value) do
+					if id == playerId then
+						local copied = {}
+						for field, item in pairs(party) do
+							if field ~= "lastCombatReplay" then copied[field] = _AsyncSnapshotLogic:CopyValue(item) end
+						end
+						stored.run.parties[id] = copied
+					else stored.run.parties[id] = _AsyncSnapshotLogic:CopyValue(party) end
+				end
+			elseif key ~= "autoBattleReplays" then stored.run[key] = _AsyncSnapshotLogic:CopyValue(value) end
+		end
+		stored.playerLastCombatReplayIndex = replayBinding
+		stored.battleReplayCheckpoint, stored.savedBattleReplayCount = reference, savedCount
+		stored.battleReplaySegments = segments
+		local completed, saved = pcall(function() return _ExplorationCheckpointStorageLogic:Save(owner, stored) end)
+		if not completed or not saved.ok then
+			-- PendingJobs has not been attempted yet. Only this invocation's new replay
+			-- body is discardable; retained prefixes and the old main remain authoritative.
+			if unpublishedReplay ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, unpublishedReplay) end
+			if not completed then error(saved) end
+			return saved
+		end
+		if saved.ok then
+			session.battleReplayCheckpoint, session.savedBattleReplayCount = reference, savedCount
+			session.battleReplaySegments = segments
+		end
+		return saved
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReplayReferences(table session)
+		-- Physical references stay private; callers hold a detached session under account ownership.
+		local references = {}
+		for _, segment in ipairs(session.battleReplaySegments or {}) do table.insert(references, segment.reference) end
+		if session.battleReplayCheckpoint ~= nil then table.insert(references, session.battleReplayCheckpoint) end
+		return references
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DeleteSupersededReplays(Entity owner, table previous, table current)
+		-- Retained immutable prefixes are never deleted when only the tail/main reference changes.
+		local retained, expired = {}, {}
+		for _, reference in ipairs(current or {}) do retained[reference.prefix] = true end
+		for _, reference in ipairs(previous or {}) do
+			if not retained[reference.prefix] then table.insert(expired, reference) end
+		end
+		if #expired == 1 then _ExplorationCheckpointStorageLogic:Delete(owner, expired[1]) end
+		if #expired > 1 then _ExplorationCheckpointStorageLogic:DeleteMany(owner, expired) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadSegmentedReplays(Entity owner, table session)
+		-- Bound and validate the entire manifest before I/O; never reconstruct by re-simulating combat.
+		local segments = session.battleReplaySegments
+		if type(segments) ~= "table" or #segments < 1 or #segments > 7
+			or type(session.savedBattleReplayCount) ~= "number" or session.savedBattleReplayCount < 2
+			or session.savedBattleReplayCount % 1 ~= 0 then
+			return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" }
+		end
+		local entries, count, references = 0, 0, {}
+		for index, _ in pairs(segments) do
+			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #segments then
+				return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" }
+			end
+			entries += 1
+		end
+		if entries ~= #segments then return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" } end
+		for _, segment in ipairs(segments) do
+			if type(segment) ~= "table" or segment.firstReplayIndex ~= count + 1
+				or type(segment.replayCount) ~= "number" or segment.replayCount < 1
+				or segment.replayCount % 1 ~= 0 or segment.replayCount >= session.savedBattleReplayCount - count then
+				return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" }
+			end
+			count += segment.replayCount
+			table.insert(references, segment.reference)
+		end
+		table.insert(references, session.battleReplayCheckpoint)
+		if #references ~= #segments + 1 then return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" } end
+		local loaded = _ExplorationCheckpointStorageLogic:LoadMany(owner, references)
+		if not loaded.ok then return loaded end
+		local replays, first = {}, 1
+		for index, archive in ipairs(loaded.values) do
+			local expected = index <= #segments and segments[index].replayCount or session.savedBattleReplayCount - first + 1
+			if type(archive) ~= "table" or archive.schemaVersion ~= 1 or archive.jobId ~= session.jobId
+				or (archive.firstReplayIndex or 1) ~= first or type(archive.replays) ~= "table" or #archive.replays ~= expected then
+				return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" }
+			end
+			local rows = 0
+			for key, _ in pairs(archive.replays) do
+				if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > expected then
+					return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" }
+				end
+				rows += 1
+			end
+			if rows ~= expected then return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" } end
+			for _, replay in ipairs(archive.replays) do table.insert(replays, replay) end
+			first += expected
+		end
+		if #replays ~= session.savedBattleReplayCount then return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" } end
+		return { ok = true, replays = replays }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -50,6 +229,11 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if pending == nil or job.liveCheckpoint == nil then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
 		pending._T.liveAutoSessions = pending._T.liveAutoSessions or {}
 		local cached = pending._T.liveAutoSessions[job.jobId]
+		pcall(function()
+			local site = cached ~= nil and cached.prefix == job.liveCheckpoint.prefix and "LIVE_SESSION_HIT" or "LIVE_SESSION_MISS"
+			local observation = _DiagnosticLogLogic:BeginStorageObservation(site, "Activity", nil, 0, "", 1)
+			_DiagnosticLogLogic:FinishStorageObservation(observation, 0, "")
+		end)
 		if cached == nil or cached.prefix ~= job.liveCheckpoint.prefix then
 			local loaded = _ExplorationCheckpointStorageLogic:Load(owner, job.liveCheckpoint)
 			if not loaded.ok then return loaded end
@@ -79,7 +263,23 @@ script LiveAutoExplorationApplicationLogic extends Logic
 					return { ok = false, code = "CHECKPOINT_INVALID" }
 				end
 			end
-			if loaded.value.battleReplayCheckpoint ~= nil then
+			local replayBinding = loaded.value.playerLastCombatReplayIndex
+			if replayBinding ~= nil then
+				local run = loaded.value.run
+				local player = type(run.parties) == "table" and run.parties[run.playerPartyId] or nil
+				if type(replayBinding) ~= "number" or replayBinding < 1 or replayBinding % 1 ~= 0
+					or type(loaded.value.savedBattleReplayCount) ~= "number"
+					or replayBinding ~= loaded.value.savedBattleReplayCount
+					or loaded.value.battleReplayCheckpoint == nil or type(player) ~= "table"
+					or player.lastCombatReplay ~= nil then
+					return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" }
+				end
+			end
+			if loaded.value.battleReplaySegments ~= nil then
+				local archive = self:LoadSegmentedReplays(owner, loaded.value)
+				if not archive.ok then return archive end
+				loaded.value.run.autoBattleReplays = archive.replays
+			elseif loaded.value.battleReplayCheckpoint ~= nil then
 				local archive = _ExplorationCheckpointStorageLogic:Load(owner, loaded.value.battleReplayCheckpoint)
 				if not archive.ok then return archive end
 				if archive.value.schemaVersion ~= 1 or archive.value.jobId ~= job.jobId
@@ -88,6 +288,16 @@ script LiveAutoExplorationApplicationLogic extends Logic
 					return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" }
 				end
 				loaded.value.run.autoBattleReplays = archive.value.replays
+			end
+			if replayBinding ~= nil then
+				local run = loaded.value.run
+				local last = (run.autoBattleReplays or {})[replayBinding]
+				if type(last) ~= "table" or last.partyId ~= run.playerPartyId or type(last.replay) ~= "table" then
+					return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" }
+				end
+				-- Restore the full independent logical value before caching, response, or manual handoff.
+				run.parties[run.playerPartyId].lastCombatReplay = _AsyncSnapshotLogic:CopyValue(last.replay)
+				loaded.value.playerLastCombatReplayIndex = nil
 			end
 			cached = { prefix = job.liveCheckpoint.prefix, value = loaded.value }
 			pending._T.liveAutoSessions[job.jobId] = cached
@@ -100,9 +310,11 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		-- Called only after terminal removal commits; archives used by run history have separate ownership.
 		local loaded = self:LoadSession(owner, job)
 		if loaded.ok then
-			_ExplorationCheckpointStorageLogic:Delete(owner, loaded.value.battleReplayCheckpoint)
+			self:DeleteSupersededReplays(owner, self:ReplayReferences(loaded.value), {})
 		else
 			log_warning("DE-AUTO CHECKPOINT_CLEANUP_DEFERRED code=" .. tostring(loaded.code))
+			-- A corrupt/mismatched pointer is not authority to delete another run's main.
+			return
 		end
 		_ExplorationCheckpointStorageLogic:Delete(owner, job.liveCheckpoint)
 	end
@@ -205,7 +417,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if not recovered.ok then return _ManualExplorationApplicationLogic:Failure(recovered.code, "", versionBeforeRecovery) end
 		-- A serialized cargo migration does not invalidate the command that owned its original version.
 		if recovered.mutated and expectedVersion == versionBeforeRecovery then expectedVersion = job.version end
-		local oldBattleReplayReference = session.battleReplayCheckpoint
+		local oldBattleReplayReferences = self:ReplayReferences(session)
 		if command == "AUTO_LOAD" or job.lastLiveAction == clientActionId then return self:Response(owner, job, session) end
 		if job.state == "SETTLEMENT" then return self:Response(owner, job, session) end
 		if job.version ~= expectedVersion then return _ManualExplorationApplicationLogic:Failure("VERSION_CONFLICT", "", job.version) end
@@ -259,10 +471,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if not committed.ok then return _ManualExplorationApplicationLogic:Failure("SAVE_FAILED", "", expectedVersion) end
 		pending._T.liveAutoSessions[job.jobId] = { prefix = job.liveCheckpoint.prefix, value = session }
 		if oldReference.prefix ~= job.liveCheckpoint.prefix then _ExplorationCheckpointStorageLogic:Delete(owner, oldReference) end
-		if oldBattleReplayReference ~= nil and session.battleReplayCheckpoint ~= nil
-			and oldBattleReplayReference.prefix ~= session.battleReplayCheckpoint.prefix then
-			_ExplorationCheckpointStorageLogic:Delete(owner, oldBattleReplayReference)
-		end
+		self:DeleteSupersededReplays(owner, oldBattleReplayReferences, self:ReplayReferences(session))
 		log("DE-AUTO LIVE_COMMITTED command=" .. command .. " run=" .. jobId .. " version=" .. tostring(job.version))
 		return self:Response(owner, job, session)
 	end
@@ -336,7 +545,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		runState:RestorePayload(runState:EncodeData(active, "MANUAL_COMMAND"))
 		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "AUTO_TAKEOVER", forceSave = false })
 		if not committed.ok then return _ManualExplorationApplicationLogic:Failure("SAVE_FAILED", "", job.version) end
-		_ExplorationCheckpointStorageLogic:Delete(owner, session.battleReplayCheckpoint)
+		self:DeleteSupersededReplays(owner, self:ReplayReferences(session), {})
 		_ExplorationCheckpointStorageLogic:Delete(owner, job.liveCheckpoint)
 		pending._T.liveAutoSessions[job.jobId] = nil
 		log("DE-AUTO TAKEOVER_COMMITTED run=" .. job.jobId .. " version=" .. tostring(active.version))

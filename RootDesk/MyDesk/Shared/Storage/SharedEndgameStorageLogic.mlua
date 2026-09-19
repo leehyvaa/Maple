@@ -74,8 +74,13 @@ script SharedEndgameStorageLogic extends Logic
 		if profileCode == "" or storageKey == "" or safeValue == nil then
 			return { ok = false, code = "USER_JSON_INPUT_INVALID" }
 		end
-		local code = _DataStorageService:GetUserDataStorage(profileCode):SetAndWait(
-			storageKey, _HttpService:JSONEncode(safeValue))
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local encoded = _HttpService:JSONEncode(safeValue)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"USER_JSON_WRITE", "SetAndWait", { encoded }, 1, "", 1) end)
+		local code = storage:SetAndWait(storageKey, encoded)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		return { ok = code == 0, code = code == 0 and "OK" or ("USER_JSON_SAVE_" .. tostring(code)),
 			value = safeValue }
 	end
@@ -88,7 +93,12 @@ script SharedEndgameStorageLogic extends Logic
 		if profileCode == "" or storageKey == "" then
 			return { ok = false, code = "USER_JSON_INPUT_INVALID" }
 		end
-		local code, raw = _DataStorageService:GetUserDataStorage(profileCode):GetAndWait(storageKey)
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"USER_JSON_READ", "GetAndWait", nil, 1, "", 1) end)
+		local code, raw = storage:GetAndWait(storageKey)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		if code ~= 0 or raw == nil or raw == "" then
 			return { ok = false, code = "USER_JSON_LOAD_" .. tostring(code) }
 		end
@@ -105,7 +115,12 @@ script SharedEndgameStorageLogic extends Logic
 		if profileCode == "" or storageKey == "" then
 			return { ok = false, code = "USER_JSON_INPUT_INVALID" }
 		end
-		local code = _DataStorageService:GetUserDataStorage(profileCode):DeleteAndWait(storageKey)
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"USER_JSON_DELETE", "DeleteAndWait", nil, 1, "", 1) end)
+		local code = storage:DeleteAndWait(storageKey)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		return { ok = code == 0 or code == 1000002,
 			code = (code == 0 or code == 1000002) and "OK" or ("USER_JSON_DELETE_" .. tostring(code)),
 			errorCode = code }
@@ -197,7 +212,11 @@ script SharedEndgameStorageLogic extends Logic
 			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = true }
 		end
 		local keyInfo = DataStorageKeyInfo(safeSnapshot.snapshotId, tostring(safeSnapshot.version), "PublicSnapshot")
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SNAPSHOT_PUBLISH", "SetByInfoAndWait", { valid.raw }, 1, "", 1) end)
 		local code = storage:SetByInfoAndWait(keyInfo, valid.raw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		if code ~= 0 then
 			return { ok = false, code = "SNAPSHOT_SAVE_" .. tostring(code), durable = true }
 		end
@@ -223,8 +242,12 @@ script SharedEndgameStorageLogic extends Logic
 		if maximumCount <= 0 or maximumPower < minimumPower then
 			return
 		end
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SNAPSHOT_INDEX_QUERY", "GetSortedAndWait", nil, 0, "", 1) end)
 		local code, pages = powerIndexHandle:GetSortedAndWait(SortDirection.Ascending,
 			math.max(0, minimumPower), math.max(0, maximumPower))
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		if code ~= 0 or pages == nil then
 			return
 		end
@@ -242,7 +265,9 @@ script SharedEndgameStorageLogic extends Logic
 			if #keys >= maximumCount or pages.IsLastPage then
 				break
 			end
+			pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(storageObservation) end)
 			local pageCode = pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, pageCode, "") end)
 			if pageCode ~= 0 then
 				break
 			end
@@ -331,7 +356,11 @@ script SharedEndgameStorageLogic extends Logic
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
 		local key = "alliance:" .. allianceId
+		local readObservation = nil
+		pcall(function() readObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"ALLIANCE_EXISTS", "GetAndWait", nil, 1, "", 1) end)
 		local existingCode, existingRaw = storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(readObservation, existingCode, existingRaw) end)
 		if existingCode == 0 and existingRaw ~= nil and existingRaw ~= "" then
 			return { ok = false, code = "ALLIANCE_EXISTS", durable = true }
 		end
@@ -340,7 +369,11 @@ script SharedEndgameStorageLogic extends Logic
 		end
 		local values = {}
 		values[key] = payload.raw
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"ALLIANCE_CREATE", "TransactSetAndWait", values, 0, "", 1) end)
 		local code, keys = storage:TransactSetAndWait(values)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		if code ~= 0 or keys == nil then
 			return { ok = false, code = "ALLIANCE_CREATE_" .. tostring(code), durable = true }
 		end
@@ -363,7 +396,11 @@ script SharedEndgameStorageLogic extends Logic
 				token = tostring(self.MakerAllianceRevisions[allianceId] or 0), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"ALLIANCE_READ", "GetAndWait", nil, 1, "", 1) end)
 		local code, raw = storage:GetAndWait("alliance:" .. allianceId)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		if code == 1000002 then
 			return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = true }
 		end
@@ -401,7 +438,11 @@ script SharedEndgameStorageLogic extends Logic
 			return { ok = true, code = "OK", token = tostring(revision + 1), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"ALLIANCE_CAS", "UpdateAndWait", { payload.raw }, 1, "", 1) end)
 		local updateCode, updateToken = storage:UpdateAndWait("alliance:" .. allianceId, token, payload.raw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, updateCode, "") end)
 		if updateCode == 0 then
 			return { ok = true, code = "OK", token = updateToken or payload.raw, durable = true }
 		end
@@ -458,7 +499,11 @@ script SharedEndgameStorageLogic extends Logic
 				token = tostring(self.MakerSeasonRevisions[key] or 0), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SEASON_READ", "GetAndWait", nil, 1, "", 1) end)
 		local code, raw = storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		if code == 1000002 then
 			return { ok = false, code = "SEASON_NOT_FOUND", missing = true, durable = true }
 		end
@@ -498,7 +543,11 @@ script SharedEndgameStorageLogic extends Logic
 			return { ok = true, code = "OK", token = tostring(revision + 1), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SEASON_CAS", "UpdateAndWait", { payload.raw }, 1, "", 1) end)
 		local saveCode, updateToken = storage:UpdateAndWait(key, expectedToken or "", payload.raw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, saveCode, "") end)
 		if saveCode == 0 then
 			return { ok = true, code = "OK", token = updateToken or "", durable = true }
 		end

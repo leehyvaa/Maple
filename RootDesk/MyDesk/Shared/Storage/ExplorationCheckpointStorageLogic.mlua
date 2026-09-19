@@ -4,12 +4,24 @@ script ExplorationCheckpointStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Save(Entity owner, table value)
 		-- Writes immutable chunks first; the owning aggregate publishes their reference only after all succeed.
+		local encoded = self:EncodeValue(value)
+		if not encoded.ok then return encoded end
+		return self:SaveEncoded(owner, encoded.storedJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EncodeValue(table value)
+		-- The replay owner can check a candidate's exact size without writing or encoding it twice.
 		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ActiveRunKey)
 		local safe = _MasterDataValueLogic:CopyJsonSafe(value)
 		if safe == nil then return { ok = false, code = "CHECKPOINT_INVALID" } end
-		local encoded = _PersistencePayloadCodecLogic:EncodePayload(_HttpService:JSONEncode(safe), descriptor)
-		if not encoded.ok then return encoded end
-		local raw = encoded.storedJson
+		return _PersistencePayloadCodecLogic:EncodePayload(_HttpService:JSONEncode(safe), descriptor)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SaveEncoded(Entity owner, string raw)
+		-- Internal prepared-value boundary; callers pass only successful EncodeValue output.
+		if raw == nil or raw == "" then return { ok = false, code = "CHECKPOINT_INVALID" } end
 		local prefix = "exploration-checkpoint:" .. _UtilLogic:NewGuid()
 		local values = {}
 		local count, first = 0, 1
@@ -26,37 +38,70 @@ script ExplorationCheckpointStorageLogic extends Logic
 		end
 		if count == 0 then return { ok = false, code = "CHECKPOINT_INVALID" } end
 		local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
-		local code, written = storage:BatchSetAndWait(values)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"CHECKPOINT_WRITE", "BatchSetAndWait", values, 0, "", 1) end)
+		local completed, code, written = pcall(function() return storage:BatchSetAndWait(values) end)
+		local reference = { prefix = prefix, count = count, bytes = #raw }
+		if not completed then
+			-- The GUID was never published. Cleanup cannot remove a committed owner reference.
+			self:DiscardUnpublished(owner, reference)
+			error(code)
+		end
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		if code ~= 0 or written == nil or #written ~= count then
+			self:DiscardUnpublished(owner, reference)
 			return { ok = false, code = "CHECKPOINT_SAVE_FAILED" }
 		end
 		local verified = {}
 		for index = 1, #written do
 			local key = written[index]
-			if values[key] == nil or verified[key] then return { ok = false, code = "CHECKPOINT_SAVE_FAILED" } end
+			if values[key] == nil or verified[key] then
+				self:DiscardUnpublished(owner, reference)
+				return { ok = false, code = "CHECKPOINT_SAVE_FAILED" }
+			end
 			verified[key] = true
 		end
-		return { ok = true, code = "OK", reference = { prefix = prefix, count = count, bytes = #raw } }
+		return { ok = true, code = "OK", reference = reference }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscardUnpublished(Entity owner, table reference)
+		-- Best effort for this invocation's fresh, unowned GUID only. Never use after an
+		-- uncertain owning-domain commit. Late native completion/crash still needs GC evidence.
+		local cleaned, success = pcall(function() return self:Delete(owner, reference) end)
+		if not cleaned or not success then log_warning("DE-AUTO UNPUBLISHED_CHECKPOINT_CLEANUP_DEFERRED") end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Load(Entity owner, table reference)
 		-- Reassembles only server-owned references and fails closed on a missing chunk.
-		if reference == nil or type(reference.prefix) ~= "string" or type(reference.count) ~= "number"
+		if type(reference) ~= "table" or type(reference.prefix) ~= "string" or type(reference.count) ~= "number"
 			or string.sub(reference.prefix, 1, 23) ~= "exploration-checkpoint:"
-			or reference.count < 1 or reference.count > 8 or reference.count % 1 ~= 0 then
+			or #reference.prefix > 98 or reference.count < 1 or reference.count > 8 or reference.count % 1 ~= 0
+			or type(reference.bytes) ~= "number" or reference.bytes < 1
+			or reference.bytes > reference.count * 280000 or reference.bytes % 1 ~= 0 then
 			return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
 		end
 		local keys = {}
 		for index = 1, reference.count do table.insert(keys, reference.prefix .. ":" .. tostring(index)) end
 		local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"CHECKPOINT_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
 		local code, pages = storage:BatchGetAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		if code ~= 0 or pages == nil then return { ok = false, code = "CHECKPOINT_LOAD_FAILED" } end
 		local values = {}
 		while true do
-			for _, item in ipairs(pages:GetCurrentPageDatas() or {}) do values[item.KeyInfo.Key] = item.Value end
+			local pageItems = pages:GetCurrentPageDatas() or {}
+			pcall(function() _DiagnosticLogLogic:ObserveStorageReadPage(storageObservation, pageItems, pages.IsLastPage == true) end)
+			for _, item in ipairs(pageItems) do values[item.KeyInfo.Key] = item.Value end
 			if pages.IsLastPage then break end
-			if pages:LoadNextPageAndWait() ~= 0 then return { ok = false, code = "CHECKPOINT_LOAD_FAILED" } end
+			pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(storageObservation) end)
+			local pageCode = pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, pageCode, "") end)
+			if pageCode ~= 0 then return { ok = false, code = "CHECKPOINT_LOAD_FAILED" } end
 			pages:MoveToNextPageAndWait()
 		end
 		local chunks = {}
@@ -65,6 +110,12 @@ script ExplorationCheckpointStorageLogic extends Logic
 			table.insert(chunks, values[key])
 		end
 		local raw = table.concat(chunks)
+		return self:DecodeValue(raw, reference)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeValue(string raw, table reference)
+		-- Both single and batched immutable reads use the same byte/codec/JSON failure boundary.
 		if #raw ~= reference.bytes then return { ok = false, code = "CHECKPOINT_SIZE_MISMATCH" } end
 		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ActiveRunKey)
 		-- A parser exception is still a failed read, never an escaped command or archive load.
@@ -83,20 +134,118 @@ script ExplorationCheckpointStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table CollectReferenceKeys(table references)
+		-- A replay may span several immutable bodies, but never more than eight total chunks.
+		if type(references) ~= "table" or #references > 8 then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+		local entries = 0
+		for index, _ in pairs(references) do
+			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #references then
+				return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
+			end
+			entries += 1
+		end
+		if entries ~= #references then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+		local keys, seen = {}, {}
+		for _, reference in ipairs(references) do
+			if type(reference) ~= "table" or type(reference.prefix) ~= "string"
+				or string.sub(reference.prefix, 1, 23) ~= "exploration-checkpoint:"
+				or #reference.prefix > 98 or type(reference.count) ~= "number"
+				or reference.count < 1 or reference.count > 8 or reference.count % 1 ~= 0
+				or type(reference.bytes) ~= "number" or reference.bytes < 1
+				or reference.bytes > reference.count * 280000 or reference.bytes % 1 ~= 0 then
+				return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
+			end
+			for index = 1, reference.count do
+				local key = reference.prefix .. ":" .. tostring(index)
+				if seen[key] or #keys >= 8 then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+				seen[key] = true
+				table.insert(keys, key)
+			end
+		end
+		return { ok = true, keys = keys }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadMany(Entity owner, table references)
+		-- Reconnect fetches all bounded replay segments in one batch, not one round trip per battle.
+		local collected = self:CollectReferenceKeys(references)
+		if not collected.ok then return collected end
+		if #collected.keys == 0 then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+		local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"CHECKPOINT_READ", "BatchGetAndWait", nil, #collected.keys, "", 1) end)
+		local code, pages = storage:BatchGetAndWait(collected.keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		if code ~= 0 or pages == nil then return { ok = false, code = "CHECKPOINT_LOAD_FAILED" } end
+		local values = {}
+		while true do
+			local items = pages:GetCurrentPageDatas() or {}
+			pcall(function() _DiagnosticLogLogic:ObserveStorageReadPage(observation, items, pages.IsLastPage == true) end)
+			for _, item in ipairs(items) do values[item.KeyInfo.Key] = item.Value end
+			if pages.IsLastPage then break end
+			pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(observation) end)
+			local nextCode = pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, nextCode, "") end)
+			if nextCode ~= 0 then return { ok = false, code = "CHECKPOINT_LOAD_FAILED" } end
+			pages:MoveToNextPageAndWait()
+		end
+		local result = {}
+		for _, reference in ipairs(references) do
+			local chunks = {}
+			for index = 1, reference.count do
+				local raw = values[reference.prefix .. ":" .. tostring(index)]
+				if type(raw) ~= "string" then return { ok = false, code = "CHECKPOINT_CHUNK_MISSING" } end
+				table.insert(chunks, raw)
+			end
+			local decoded = self:DecodeValue(table.concat(chunks), reference)
+			if not decoded.ok then return decoded end
+			table.insert(result, decoded.value)
+		end
+		return { ok = true, code = "OK", values = result }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean DeleteMany(Entity owner, table references)
+		-- Called only for superseded or terminal replay references, never for a live shared prefix.
+		local collected = self:CollectReferenceKeys(references)
+		if not collected.ok then return false end
+		if #collected.keys == 0 then return true end
+		local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"CHECKPOINT_DELETE", "BatchDeleteAndWait", nil, #collected.keys, "", 1) end)
+		local code, deleted = storage:BatchDeleteAndWait(collected.keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		local complete = code == 1000002 or (code == 0 and _MasterDataValueLogic:ContainsEveryKey(deleted, collected.keys))
+		if not complete then log_warning("DE-AUTO CHECKPOINT_CLEANUP_FAILED code=" .. tostring(code)) end
+		return complete
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean Delete(Entity owner, table reference)
 		-- Removes superseded chunks only after their replacement pointer has durably committed.
 		if reference == nil then return true end
 		-- Apply the same namespace and chunk-count contract as Load before constructing deletion keys.
-		if type(reference.prefix) ~= "string" or type(reference.count) ~= "number"
+		if type(reference) ~= "table" or type(reference.prefix) ~= "string" or type(reference.count) ~= "number"
 			or string.sub(reference.prefix, 1, 23) ~= "exploration-checkpoint:"
-			or reference.count < 1 or reference.count > 8 or reference.count % 1 ~= 0 then
+			or #reference.prefix > 98
+			or reference.count < 1 or reference.count > 8 or reference.count % 1 ~= 0
+			or type(reference.bytes) ~= "number" or reference.bytes < 1
+			or reference.bytes > reference.count * 280000 or reference.bytes % 1 ~= 0 then
 			return false
 		end
 		local keys = {}
 		for index = 1, reference.count do table.insert(keys, reference.prefix .. ":" .. tostring(index)) end
-		local code = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):BatchDeleteAndWait(keys)
-		if code ~= 0 and code ~= 1000002 then log_warning("DE-AUTO CHECKPOINT_CLEANUP_FAILED code=" .. tostring(code)) end
-		return code == 0 or code == 1000002
+		local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"CHECKPOINT_DELETE", "BatchDeleteAndWait", nil, #keys, "", 1) end)
+		local code, deleted = storage:BatchDeleteAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
+		local complete = code == 1000002 or (code == 0 and _MasterDataValueLogic:ContainsEveryKey(deleted, keys))
+		if not complete then log_warning("DE-AUTO CHECKPOINT_CLEANUP_FAILED code=" .. tostring(code)) end
+		return complete
 	end
 
 end

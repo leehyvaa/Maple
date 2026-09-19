@@ -17,7 +17,7 @@ for name,methods in {
  'FacilityJobApplicationLogic':{'CancelAutoExploration'},
  'PendingJobComponent':{'CancelAutoExploration'},
  'PlayerDBManagerComponent':{'SaveDomainsAtomicAndWait','BlockUnsafeSaves'},
- 'PlayerSaveCoordinatorComponent':{'Initialize','GetStorageKeys','MarkDomainDirty','MarkDomainsDirty','SnapshotGenerations','AcknowledgeSaved','IsDirty','SaveAtomicKeysAndWait','RunSerializedSave','WriteAtomicKeysAndWait','RunAccountOperation'},
+ 'PlayerSaveCoordinatorComponent':{'Initialize','GetStorageKeys','MarkDomainDirty','MarkDomainsDirty','SnapshotGenerations','AcknowledgeSaved','IsDirty','SaveAtomicKeysAndWait','RunSerializedSave','CanUseSingleKeyBatch','WriteAtomicKeysAndWait','RunAccountOperation'},
  'MasterDataValueLogic':{'ContainsEveryKey'},
 }.items(): t.base.base.extend(name,methods)
 descriptors={}
@@ -29,7 +29,7 @@ rules={r['ruleId']:int(r['numberValue']) for r in t.base.base.rows('PlayerResour
 g.cancelRules=lua.table_from(rules)
 
 for name,methods in {
- 'LiveAutoExplorationApplicationLogic':{'Execute','TakeOver','LoadSession','SaveSession','BuildRun','Response','PendingBattle','MaterializeTakeoverProgression','MaterializeDeferredCargo','RecoverDeferredCargo'},
+ 'LiveAutoExplorationApplicationLogic':{'Execute','TakeOver','LoadSession','SaveSession','BuildRun','Response','PendingBattle','MaterializeTakeoverProgression','MaterializeDeferredCargo','RecoverDeferredCargo','ReplayReferences','DeleteSupersededReplays','LoadSegmentedReplays'},
  'ManualExplorationApplicationLogic':{'ManualCommand','Failure','Result'},
  'PlayerRunStateComponent':{'GetData','CreateWorkingCopy','RestorePayload','ReplaceData','EncodeData','Success','BuildClientRun','ValidatePayload','ValidateRunMemberIds','IsNonNegativeInteger'},
  'PlayerLeagueComponent':{'CreateWorkingCopy','RestorePayload','ReplaceData'},

@@ -21,7 +21,11 @@ script OperatorAuditStorageLogic extends Logic
 		if storageName == "" then return { ok = false, code = "AUDIT_STORAGE_POLICY_MISSING" } end
 		for attempt = 1, 3 do
 			local loaded = _SharedStorageLogic:Get(storageName, storageKey)
-			if not loaded.ok then log_error("DE-P2 OPERATOR_AUDIT_LOAD_FAILED code=" .. tostring(loaded.code)) return { ok = false, code = loaded.code } end
+			if not loaded.ok or loaded.resourceExhausted then
+				log_error("DE-P2 OPERATOR_AUDIT_LOAD_FAILED code=" .. tostring(loaded.nativeCode or loaded.code))
+				return { ok = false, code = loaded.resourceExhausted and "STORAGE_READ_FAILED" or loaded.code,
+					nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable }
+			end
 			local ledger = { schemaVersion = 1, revision = 0, records = {} }
 			if loaded.value ~= "" then
 				local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
@@ -39,7 +43,9 @@ script OperatorAuditStorageLogic extends Logic
 			ledger.revision = (ledger.revision or 0) + 1
 			local committed = _SharedStorageLogic:CompareAndSwap(storageName, storageKey, loaded.value or "", _HttpService:JSONEncode(ledger))
 			if committed.ok then return { ok = true, code = "OK", recordId = recordId, partitionKey = storageKey } end
-			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+			if committed.retryable == false then return { ok = false, code = committed.code,
+				nativeCode = committed.nativeCode, resourceExhausted = committed.resourceExhausted, retryable = false } end
+			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
 		log_error("DE-P2 OPERATOR_AUDIT_SAVE_FAILED code=CONFLICT")
 		return { ok = false, code = "OPERATOR_AUDIT_CONFLICT" }

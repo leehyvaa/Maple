@@ -5,7 +5,11 @@ script PaidCrystalReceiptStorageLogic extends Logic
 	method table ReadReceipt(string profileCode, string receiptKey)
 		-- Reads one permanent receipt per trusted callback; ordinary gameplay never scans history.
 		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"PAID_RECEIPT_READ", "GetAndWait", nil, 1, "", 1) end)
 		local code, raw = storage:GetAndWait(receiptKey)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		if code == 1000002 then return { ok = true, code = "OK", found = false } end
 		if code ~= 0 then return { ok = false, code = "PAID_RECEIPT_READ_" .. tostring(code) } end
 		return { ok = true, code = "OK", found = true, raw = raw }

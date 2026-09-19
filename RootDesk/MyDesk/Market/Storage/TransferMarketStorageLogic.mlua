@@ -31,7 +31,11 @@ script TransferMarketStorageLogic extends Logic
 		else
 			local storage = profileCode == "" and _DataStorageService:GetGlobalDataStorage(self.StorageName)
 				or _DataStorageService:GetUserDataStorage(profileCode)
+			local storageObservation = nil
+			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"MARKET_RECEIPT_READ", "GetAndWait", nil, 1, "", 1) end)
 			code, raw = storage:GetAndWait(key)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		end
 		if code == self:DataStorageMissingCode() or (code == 0 and (raw == nil or raw == "")) then return { ok = true, missing = true } end
 		if code ~= 0 then return { ok = false, code = "MARKET_ARCHIVE_LOAD_FAILED", retryable = true } end
@@ -68,7 +72,11 @@ script TransferMarketStorageLogic extends Logic
 					or _DataStorageService:GetUserDataStorage(profile)
 				local keys = {}
 				for key, _ in pairs(values) do table.insert(keys, key) end
+				local storageObservation = nil
+				pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+					"MARKET_RECEIPT_WRITE", "BatchSetAndWait", values, 0, "", 1) end)
 				local code, saved = storage:BatchSetAndWait(values)
+				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 				if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(saved, keys) then
 					return { ok = false, code = "MARKET_ARCHIVE_SAVE_FAILED", retryable = true }
 				end
@@ -163,7 +171,11 @@ script TransferMarketStorageLogic extends Logic
 		end
 		
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_READ", "GetAndWait", nil, 1, "", 1) end)
 		local code, raw = storage:GetAndWait(self.StateKey)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		local missingCode = self:DataStorageMissingCode()
 		local conflictCode = self:DataStorageConflictCode()
 		if code ~= 0 and code ~= missingCode then
@@ -175,11 +187,19 @@ script TransferMarketStorageLogic extends Logic
 			end
 			local encoded = _HttpService:JSONEncode(initialState)
 			-- Never overwrite another server's initialization after a missing-key read.
+			local initObservation = nil
+			pcall(function() initObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"MARKET_INIT", "UpdateAndWait", { encoded }, 1, "", 1) end)
 			local initCode, _ = storage:UpdateAndWait(self.StateKey, "", encoded)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(initObservation, initCode, "") end)
 			if initCode ~= 0 and initCode ~= conflictCode then
 				return { ok = false, code = "MARKET_STORAGE_INIT_" .. tostring(initCode), retryable = true, durable = true }
 			end
+			local readObservation = nil
+			pcall(function() readObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"MARKET_INIT_READ", "GetAndWait", nil, 1, "", 1) end)
 			local readCode, readRaw = storage:GetAndWait(self.StateKey)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(readObservation, readCode, readRaw) end)
 			if readCode ~= 0 or readRaw == nil or readRaw == "" then
 				return { ok = false, code = "MARKET_STORAGE_INIT_READ_" .. tostring(readCode), retryable = true, durable = true }
 			end
@@ -218,10 +238,13 @@ script TransferMarketStorageLogic extends Logic
 		-- Update uses a stricter wire limit than Set; never attempt a destructive reset to fit.
 		if #encoded > byteLimit then return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true, durable = true } end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
-		local updateCode,
-			updateToken = storage:UpdateAndWait(self.StateKey,
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_CAS", "UpdateAndWait", { encoded }, 1, "", 1) end)
+		local updateCode, updateToken = storage:UpdateAndWait(self.StateKey,
 			expectedToken,
 			encoded)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, updateCode, "") end)
 		if updateCode == 0 then
 			return { ok = true, code = "OK", durable = true }
 		end

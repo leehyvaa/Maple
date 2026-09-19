@@ -9,7 +9,12 @@ script PersistencePayloadCodecLogic extends Logic
 
 	property string LegacyCharactersCodecId = "CHARACTERS_TEXT_KEYS_2"
 
-	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_3"
+	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_4"
+
+	property string PreviousActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_3"
+
+	-- Server release configuration only. Readers always retain both dictionaries.
+	property boolean EnableActiveRunV4Writes = true
 
 	property string LegacyActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_2"
 
@@ -40,7 +45,7 @@ script PersistencePayloadCodecLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes persistence payload codec logic and its owned runtime resources.
-		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PERSISTENCE_CODEC_READY pattern=Strategy characters=TEXT_KEYS_3 activeRun=TEXT_KEYS_3") end
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PERSISTENCE_CODEC_READY pattern=Strategy characters=TEXT_KEYS_3 activeRun=TEXT_KEYS_4") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -50,6 +55,7 @@ script PersistencePayloadCodecLogic extends Logic
 			or codecId == self.CharactersCodecId
 			or codecId == self.LegacyCharactersCodecId
 			or codecId == self.ActiveRunCodecId
+			or codecId == self.PreviousActiveRunCodecId
 			or codecId == self.LegacyActiveRunCodecId
 			or codecId == self.RunHistoryCodecId
 			or codecId == self.RunHistoryRowCodecId
@@ -96,6 +102,12 @@ script PersistencePayloadCodecLogic extends Logic
 			return _PersistenceTextKeyCodecLogic:EncodeHistoryRows(raw, descriptor,
 				{ codecId = self.RunHistoryCodecId, schemaVersion = descriptor.schemaVersion })
 		end
+		if descriptor.codecId == self.ActiveRunCodecId and self.EnableActiveRunV4Writes == false then
+			-- Reader-first deployment keeps the previous wire format without changing the registry
+			-- or letting callers opt arbitrary legacy codecs back into the public write API.
+			return _PersistenceTextKeyCodecLogic:EncodePayload(raw,
+				{ codecId = self.PreviousActiveRunCodecId, schemaVersion = descriptor.schemaVersion })
+		end
 		return _PersistenceTextKeyCodecLogic:EncodePayload(raw, descriptor)
 	end
 
@@ -123,6 +135,17 @@ script PersistencePayloadCodecLogic extends Logic
 				needsRewrite = unwrappedRewrite, rewriteReason = unwrappedReason }
 		end
 		local storedCodecId = wrapper.storageCodec
+		if descriptor.codecId == self.ActiveRunCodecId and storedCodecId == self.PreviousActiveRunCodecId then
+			-- Reader-first servers must not rewrite v3 to v3 on every login. They also read existing
+			-- v4 without downgrading it merely because the writer rollout has been paused.
+			local previous = _PersistenceTextKeyCodecLogic:DecodePayload(raw,
+				{ codecId = self.PreviousActiveRunCodecId, schemaVersion = descriptor.schemaVersion })
+			if previous.ok then
+				previous.needsRewrite = self.EnableActiveRunV4Writes ~= false
+				previous.rewriteReason = previous.needsRewrite and self.RewriteReasonCodecUpgrade or self.RewriteReasonNone
+			end
+			return previous
+		end
 		if descriptor.codecId == self.RunHistoryRowCodecId and storedCodecId == self.RunHistoryCodecId then
 			local previous = _PersistenceTextKeyCodecLogic:DecodePayload(raw,
 				{ codecId = self.RunHistoryCodecId, schemaVersion = descriptor.schemaVersion })

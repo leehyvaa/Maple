@@ -47,6 +47,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- Releases runtime resources owned by player db manager component.
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		if self.LoadRetryTimerId > 0 then
 			_TimerService:ClearTimer(self.LoadRetryTimerId)
 		end
@@ -89,7 +90,11 @@ script PlayerDBManagerComponent extends Component
 		if _PersistenceBootstrapWriteBatchLogic:IsEmpty(batch) then
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, 0, nil, 0)
 		else
+			local storageObservation = nil
+			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"BOOTSTRAP_WRITE", "TransactSetAndWait", batch.values, 0, "", 1) end)
 			local code, committedKeys = storageContext.storage:TransactSetAndWait(batch.values)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, code, committedKeys, 1)
 		end
 		self.LoginBootstrapWriteCalls += (outcome.transacts or 0)
@@ -181,6 +186,7 @@ script PlayerDBManagerComponent extends Component
 		if self.IsLoading or self.LoadComplete then
 			return
 		end
+		pcall(function() self._T.loginStorageObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_TOTAL", "Activity", nil, 0, "", 1) end)
 		self.LoadAttempt += 1
 		self.RequestReady = false
 		self.IsLoading = true
@@ -334,7 +340,10 @@ script PlayerDBManagerComponent extends Component
 		local canContinue = function()
 			return isvalid(self) and isvalid(owner) and self.LoadComplete and self.LoadSucceeded
 		end
+		local hookObservation = nil
+		pcall(function() hookObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_HOOKS", "Activity", nil, 0, "", 1) end)
 		local hooksSucceeded = _AccountLoginHookRegistryLogic:RunLogin(owner, canContinue)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(hookObservation, hooksSucceeded and 0 or 1, "") end)
 		-- A hook may already have blocked unsafe saves or lost its owner while storage was pending.
 		-- Preserve that terminal outcome instead of reopening readiness or replacing its reason.
 		if not isvalid(self) or not isvalid(owner) or not self.LoadComplete or not self.LoadSucceeded then return end
@@ -344,6 +353,7 @@ script PlayerDBManagerComponent extends Component
 		end
 		self:EnsureAutosaveTimer()
 		self.RequestReady = true
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 0, ""); self._T.loginStorageObservation = nil end)
 		log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
 			.. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
 			.. " storage=ProfileCode owner=ProfileCode")
@@ -556,6 +566,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void BlockUnsafeSaves(string reason)
 		-- An uncertain write outcome must be resolved by a fresh load, never a stale autosave.
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		self.RequestReady = false
 		self.LoadComplete = false
 		self.LoadSucceeded = false
@@ -568,6 +579,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void FailLoad(string reason)
 		-- Resets load state, schedules an eligible jittered retry, or escalates a terminal failure.
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		self.RequestReady = false
 		self.IsLoading = false
 		self.LoadComplete = false

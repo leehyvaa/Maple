@@ -494,9 +494,9 @@ LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revis
 - DataStorage는 ServerOnly다.
 - 일반 Set 값은 최대 300,000 bytes다.
 - Update 값은 최대 50,000 bytes다.
-- Credit은 4,000 bytes 단위로 증가한다.
+- Get/Set Credit은 각 키 값의 UTF-8 4,000 bytes마다 올림하며 키마다 최소 1이다. Batch 호출 하나가 1크레딧이라는 뜻이 아니다. 부재 키 조회도 소모되고 실제 추가 페이지 요청만 별도로 계측한다.
 - TransactSet 계열은 같은 storage에서 최대 20 key다.
-- Transact는 Credit 비용이 더 크고 expected-value CAS가 아니다.
+- Transact는 같은 입력의 Batch보다 2배 Credit 모델이며 expected-value CAS가 아니다. 함수 그룹별 예산은 월드 인스턴스 전체가 공유하며 관측값은 실제 잔액 조회가 아니다.
 - BatchSet 계열의 두 번째 결과는 성공 key 목록이다.
 - Maker와 Release DataStorage는 분리된다.
 
@@ -531,6 +531,14 @@ UserLeaveEvent
 위 로그인 성공 경로는 훅이 로드 상태를 실패로 바꾸면 즉시 중단한다. `RunLogin(owner, canContinue)`의 조건 함수는 DBManager가 제공하므로 Registry는 저장 Component나 개별 Application에 의존하지 않는다. `BlockUnsafeSaves` 이후에는 원래 terminal 실패를 유지하고 뒤 훅·autosave 등록·LOAD_OK를 실행하지 않는다.
 
 `FailLoad`의 제한 재시도는 현재 ProfileCode 주소의 `BATCH_GET_*`와 구주소 이관의 `LEGACY_BATCH_GET_*`에 동일하게 적용한다(다음 페이지 조회 포함). `1000005` 크레딧 소진은 재시도하지 않으며, 시도 상한·대기 비활성화·타이머 예약 실패의 종료 처리를 유지한다. 부분 계정·payload 해석·bootstrap 저장 오류는 이 읽기 재시도 대상이 아니다.
+
+원자 저장의 검증·소유권·실패 처리는 유지하되, 최종 키 하나/영수증 없음 조건의 설정 4종(AUDIO_SETTINGS, DISPLAY_SETTINGS, MUTATION_CONFIG, SCOUT_PREFERENCE)과 AUTO_STEP/AUTO_ACK_REPLAY만 coordinator의 키별 allowlist에 따라 단일 Batch를 쓴다. 다른 키·여러 참여자·미검토 이유·결제는 Transact다. AUTO_STEP의 새 체크포인트 선저장 → PendingJobs 확정 → 이전 참조 정리 순서와 행동 주기는 바뀌지 않는다.
+
+`DiagnosticLogLogic`은 직접 storage 호출·페이지의 키별 바이트/추정 크레딧/호출과 완료/오류/지연을 최대 128개 기본 버킷 안에서 관측한다. `ReportStorageMetrics`의 누적 로그와 `StorageMetricsSnapshot` JSON은 `tools/msw/storage_credit_report.cjs`로 오프라인 분석한다. 인스턴스/세대별 반복 덤프를 중복 합산하지 않으며 기간이 맞지 않는 창의 분당 소비를 임의 합치지 않는다. `--users`는 운영자가 준 월드 전체 접속자 수의 독립 그룹 예산 시나리오일 뿐 운영 합격·잔액 증거가 아니다. 계측은 추가 DB 요청을 하지 않고, native 결과를 바꾸지 않도록 격리한다. 캐시·정리·재시도까지 포함한 실제 출시 부하/지연 검증은 별도 배포 관문이다.
+
+진단 출력의 `latency` 7구간·`errors` 10구간·`unverifiedCharges`는 이미 수집한 메모리 카운터다. 분석기는 제공된 히스토그램 합계를 완료/실패 수와 대조하고 모순된 카운터를 거절한다. 과거 형식의 필드 부재를 잘못된 필드와 구별한다. `latencyByEpoch`는 실패를 포함한 완료 native 시도의 백분위 구간만 제공하고 미완료 지연이나 정확한 p95/p99를 생성하지 않는다.
+
+`Activity`는 native API가 아니라 크레딧·키 수·바이트가 0인 내부 계측 분류다. `ACCOUNT_QUEUE/ACCOUNT_OPERATION`, `PAYLOAD_COLLECTION`, `LOGIN_TOTAL/LOGIN_HOOKS`, `LIVE_SESSION_HIT/MISS`, `SHARED_STALE_FALLBACK`을 같은 기본 128개 버킷에 수집한다. 지역 token 또는 DBManager의 계정별 `_T`를 사용하고 예외는 격리한다. 분석 결과 `activityByEpoch`는 모든 native 합계/예산과 분리하며, 로그인 전체에 포함되는 훅·I/O 같은 중첩 시간을 더하지 않는다. 실제 클라이언트 네트워크/렌더 시간 및 모든 서비스의 캐시 적중률까지 관측한 것은 아니다.
 
 금지:
 
@@ -1312,7 +1320,7 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 
 - `ExplorationBattleReplayPersistenceLogic`은 수동 전투 결과 공개 전에 재생 기록을 저장하고, `ActiveRun.run.pendingBattle` 참조와 HP·화물을 같은 commit으로 확정한다. ACK 성공 후 재생 원문을 삭제한다. 재접속은 미확인 기록을 처음부터 재생하며 같은 시드로 전투를 다시 계산하지 않는다.
 - `LiveAutoExplorationApplicationLogic`은 출발 시 `RUNNING` 세션을 만들고 `AUTO_STEP`마다 서버 탐험 행동 하나를 저장한다. 내부 전투 tick마다 저장하는 구조가 아니다. 다음 STEP의 서버 최소 간격은 1000ms, 정상 클라이언트 요청 간격은 응답 후 1.25초다. 미확인 전투·화면 이탈·접속 종료 중에는 다음 행동을 진행하지 않는다.
-- `SaveSession`은 전투 이력을 별도 `battleReplayCheckpoint`로 저장하고 새 전투가 없는 행동·ACK에서 참조를 재사용한다. `LoadSession`은 저장된 작업 ID와 전투 개수를 대조해 이력을 복원한다. 기존 인라인 이력은 읽은 뒤 다음 변경 저장에서 분리한다.
+- `SaveSession`은 전투 이력을 별도 `battleReplayCheckpoint`로 저장하고 새 전투가 없는 행동·ACK에서 참조를 재사용한다. 큰 이전 본문은 `battleReplaySegments`로 보존하고 새 tail만 쓸 수 있으며, 합계 8청크/닫힌 7구간 한도에서는 전체 이력으로 합친다. main 성공→PendingJobs 확정→cache/공개→이전 참조 차집합 정리 순서를 지킨다. `LoadSession`은 manifest 검증 뒤 한 배치로 이력을 읽고 작업 ID·순서·개수를 확인한다. 동일 player `lastCombatReplay`는 exact 비교 후 물리적 중복만 제거하고, 읽기에서 독립된 원문을 복원한 뒤 후속 행동·수동 인계에 전달한다. 기존 인라인/누적/구간 reader와 중복 본문 reader는 writer 비활성화 시에도 남는다. 자세한 저장 형식과 reader-first 플래그는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - `AUTO_TAKEOVER`는 미확인 전투가 있으면 예약한다. 확인 후 미종료 탐험의 `PendingJobs` 제거·`ActiveRun`·`Characters`를 함께 commit하고, 리그는 `League.pendingMatch.progressMode`와 수동 시작 action 연결까지 포함한다. 같은 ID·HP·보급·화물·게이지·입력을 유지하며 진행권·에너지를 다시 소비하지 않는다. 다른 활성 수동 Run이 있으면 거절하고 종료된 자동 Run은 자동 정산한다.
 - 신규 live 작업의 claim은 완료 체크포인트에서 정산 결과를 만들며 탐험을 재시뮬레이션하지 않는다. 기존 비-live 작업과 챔피언십의 일괄 계산 경로는 유지한다.
 - 작은 자동 정산 기록은 기존 단일 `auto-snapshot:*` 값을 사용한다. 큰 기록은 `AutoSnapshotRetentionLogic`이 같은 키에 schemaVersion=3 manifest를 저장하고 원문은 schemaVersion=1 봉투 안에서 분할 저장한다. 조회 반환 형식은 기존 상세와 같다. 정확한 키·바이트 한도·청크 검증·삭제 순서는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
@@ -2020,7 +2028,7 @@ SpawnByModelId parent는 nil이 아니다.
 - 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 `PersistenceDomainData.csv`에 등록된 ProfileCode UserDataStorage의 13개 stable key(`PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory`, `QuestProgress`, `AchievementProgress`, `GeneralMail`, `GameplayFactOutbox`, `League`)에 기록한다. 영구 유료 차원 결정 영수증은 같은 UserDataStorage의 `PaidCrystalV1:*` 별도 키로 보존한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 `Resources.tutorialState`에 둔다.
 - 화면 문구는 LocaleDataSet에 두고 저장 데이터에는 번역 완료 문장을 넣지 않는다. 알고리즘 계약은 코드에, 운영 중 바뀌는 밸런스 값은 CSV에 둔다.
 - 각 도메인 Catalog/Repository가 한 번 읽고 타입 변환·중복 ID·참조 무결성을 검사한다. `MasterDataRepositoryLogic`은 호환·준비도 조합 경계이며 모든 도메인의 신규 조회를 중앙으로 모으지 않는다. 도메인 로직이 `_DataService:GetTable()`을 반복 호출하거나 같은 표를 복제하지 않는다.
-- 로그인은 `BatchGetAndWait`, 주기 저장은 dirty key의 `BatchSetAsync`, 퇴장은 `BatchSetAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다.
+- 로그인은 `BatchGetAndWait`, 주기·퇴장 저장은 dirty key의 `BatchSetAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다. 일반 UoW 저장의 제한된 단일 키 Batch와 경제 Transact 구분은 §8.3을 따른다.
 - 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 변경한 도메인 집합을 명시해 원자 저장한다. 전체 계정 13개 key 저장은 의도적으로 `SaveEveryDomainAtomicAndWait`를 호출한 경우에만 허용한다.
 - CSV 헤더와 안정 ID를 함부로 바꾸지 않고 참조 ID가 실제 행을 가리키는지 검증한다. 새 마스터는 담당 Catalog 로더·중앙 데이터 등록 정보·콘텐츠 참조 무결성 검증에 함께 등록한다.
 

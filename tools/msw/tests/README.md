@@ -79,6 +79,11 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
+| [active_run_codec_credit_regression.py](storage/active_run_codec_credit_regression.py) | 핵심 | 실제 동결 세션의 v3/v4 저장 바이트·4,000B 경계, v2/v3 고정 사전·재작성·손상 거절, reader-first v3 쓰기/v4 읽기 및 반복 재작성 방지; native JSON/IO와 입력 일부는 포트 |
+| [replay_segment_credit_regression.py](storage/replay_segment_credit_regression.py) | 핵심 | 실제 전투 출력·동결 세션의 구간/중복 본문 저장과 기존 누적 저장 비교, 상태/공개 DTO·8청크·단일 배치 재접속, 부분 ACK/순서/손상/컴팩션/인계/reader 롤백, 마지막 전투의 정확한 재사용·독립 복원·불일치 보존과 삭제 ACK; 스케줄러·일부 계정 의미·native IO/JSON은 포트 |
+| [storage_credit_observation_regression.py](storage/storage_credit_observation_regression.py) | 핵심 | 실제 진단 helper의 키별 UTF-8 바이트·4,000B 경계·Transact 2배·부재 키/페이지 추정, 비식별·128개 버킷 한도·generation 재설정과 계측 예외 격리; native JSON/clock/IO는 포트 |
+| [storage_credit_integration_regression.py](storage/storage_credit_integration_regression.py) | 핵심 | 실제 bootstrap의 페이지 호출 수·26키/부재/실패·교차 요청 격리, 유료 영수증 포함 최종 바이트, 검토된 6종 단일 키 Batch/다중·유료 Transact 분리와 불완전 ACK·generation·UoW/불확실 저장 차단, native I/O 관측 연결; native JSON/IO/entity/catalog는 포트 |
+| [storage_credit_exhaustion_regression.py](storage/storage_credit_exhaustion_regression.py) | 핵심 | 공유 Get/Set/CAS·전투력 인덱스의 1000005 재시도 중단과 원래 오류, 일반 timeout/충돌 처리·소모적인 마지막 대기 제거·상위 작업 재시도 경계; native IO/clock은 포트 |
 | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
 | [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
 | [checkpoint_decode_failure_regression.py](storage/checkpoint_decode_failure_regression.py) | 핵심 | 실제 Payload/TextKey/CSV 별칭 검증과 JSON 해석 예외의 조회 실패 반환, 진행·리플레이·상세 기록의 캐시/참조/본문 보존 및 정상 재조회; native JSON·IO는 포트 |
@@ -109,7 +114,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [fact_outbox_working_copy_regression.py](economy/fact_outbox_working_copy_regression.py) | 핵심 | 구형 fact 배열의 등록·재시도·중복 처리 보존 |
 | [objective_claim_cache_regression.py](economy/objective_claim_cache_regression.py) | 핵심 | 보상 거절 후 상태와 재로딩 일치 |
 | [objective_claim_cycle_regression.py](economy/objective_claim_cycle_regression.py) | 핵심 | 일일·주간 목표 보상 초기화 |
-| [personal_mail_ack_regression.py](economy/personal_mail_ack_regression.py) | 핵심 | 개인 우편 배달 확인 재시도 |
+| [personal_mail_ack_regression.py](economy/personal_mail_ack_regression.py) | 핵심 | 개인 우편 영수증·ACK 재시도, 온라인 계정 작업 소유권·busy/미로드 무조회, 알림 중복/유실/조회 중 도착·30초 빈 큐/기한 polling·5초 조회 합치기, 명시 갱신 실패/stale·cooldown 오류 유지와 durable 후 ACK 지연 구분, UTC 역행·정지·급증에도 경과 시간 조회 간격 및 UTC 배송·만료 판정 보존; native JSON/IO/알림/시계는 포트 |
+| [market_outbox_credit_regression.py](economy/market_outbox_credit_regression.py) | 핵심 | 시장 방출 outbox의 1000005 읽기 실패 보존·선택 ACK·계정 ACK 저장 실패 복원·중복 방출과 서버 마감 판정; JSON/저장/일부 계정 지급·시계는 포트 |
 | [skill_fragment_exchange_regression.py](economy/skill_fragment_exchange_regression.py) | 핵심 | 스킬 조각 교환 비용·복구 |
 | [first_escape_objective_regression.py](economy/first_escape_objective_regression.py) | 핵심 | 첫 정상 탈출 보상을 업적에서 선택·수령, 기존 미수령/기수령 호환, 원자 지급·재시도 및 무선택 일괄 수령 방지 |
 
@@ -118,6 +124,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
 | [expedition_profile_ticket_regression.py](lifecycle/expedition_profile_ticket_regression.py) | 핵심 | 프로필 변경권 차감·복구 |
+| [utc_settlement_credit_regression.py](lifecycle/utc_settlement_credit_regression.py) | 핵심 | 에너지/시설 UTC 역행·장기 미접속·정확한 기한·중복·UoW 실패 재시도와 현재 CSV 주기/상한; clock/IO는 포트 |
 | [character_meta_wallet_receipt_regression.py](lifecycle/character_meta_wallet_receipt_regression.py) | 핵심 | 캐릭터 메타 이력 정리 뒤 남은 지갑 영수증으로 이름·외형 재적용 차단, 정상 차감·원자 저장 실패 복원·재시도 |
 | [facility_upgrade_retry_regression.py](lifecycle/facility_upgrade_retry_regression.py) | 핵심 | 시설 업그레이드 재시도 비용 |
 | [injury_facility_completion_regression.py](lifecycle/injury_facility_completion_regression.py) | 핵심 | 치료·시설 완료와 대원 점유 |
@@ -199,6 +206,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
+| [storage_credit_report.test.cjs](tooling/storage_credit_report.test.cjs) | 도구 | 실제 진단 출력/스냅샷 필드 계약과 누적·인스턴스/세대 중복 제거, 독립 그룹 예산 시나리오, 실패/미완료·누락 관측 표시·안전한 수치/파일 입력; 합성 로그는 파서 단위 시험이며 운영 계측이 아님 |
 | [architecture_extract.test.cjs](tooling/architecture_extract.test.cjs) | 도구 | 구조 추출 도구 |
 | [audit_workspace.test.cjs](tooling/audit_workspace.test.cjs) | 도구 | 워크스페이스 검사 도구 |
 | [equipment_motion_hierarchy.test.cjs](tooling/equipment_motion_hierarchy.test.cjs) | 도구 | 장비 모션 계층 검사 |
@@ -208,6 +216,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [audit_phase10_data.cjs](../audit_phase10_data.cjs) | 도구 | 실제 번역 카탈로그의 엄격 검증·전체 키 등록과 시각 데이터의 정본 생성 결과 바이트 일치; 호스트 전체 검사에도 포함 |
 | [locale_catalog_regression.cjs](../locale_catalog_regression.cjs) | 도구 | 번역 데이터셋 식별자·언어 열·중복·정렬·빈 번역 거절 및 분할 라우팅 |
 | [optimization_regression.py](../optimization_regression.py) | 도구 | 기존 최적화 회귀 검사 |
+| [credit_capacity_scenario_regression.py](tooling/credit_capacity_scenario_regression.py) | 도구 | 월드 단일·독립 그룹 예산, 지속 수요/버퍼 고갈/정리 적체 계산과 불완전 관측의 비합격; 순수 모델 시험 |
+| [credit_checkpoint_inventory_regression.py](tooling/credit_checkpoint_inventory_regression.py) | 도구 | 오프라인 참조 그래프·준비/불확실/읽기 pin·보조 manifest 보존, 누락/부분/잘못된 export와 입력 상한; 삭제 실행·권한 부여 없음 |
 | [architecture_contract_regression.cjs](../architecture_contract_regression.cjs) | 도구 | 기존 구조 계약 검사 |
 
 ### Maker 실전 검증 — `maker`
@@ -221,6 +231,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [unstaged_change_review_runtime_20260913.lua](maker/unstaged_change_review_runtime_20260913.lua) | Maker | 2026-09-13 수정 검증 스니펫 |
 
 ## 추가·통합 규칙
+
+2026-09-19 DB 크레딧 후속 검사: `storage_credit_observation_regression.py`는 Activity와 실제 I/O의 분리·stale 대체값·실제 진단 출력의 지연 히스토그램 전달을 검사한다. `storage_credit_integration_regression.py`는 계정 대기/작업·payload 수집·로그인 전체/훅 시간도 실제 orchestration과 명시적 시계 포트로 검증한다. `storage_credit_report.test.cjs`는 카운터/히스토그램 모순 거절, 구형 입력, 인스턴스/세대별 백분위 구간과 Activity의 native 비용 제외를 검사한다. 이 값들은 플랫폼 과금·Maker·클라이언트 종단간 지연을 검증한 것이 아니다.
 
 2026-09-17 약탈 복구 회귀: live 체크포인트는 `Initialize`가 정한 `session.jobId = session.run.runId = job.jobId`와 저장된 seed를 유지한다. 테스트 시나리오 이름(`legacy-safe`·`legacy-ambiguous`)을 별도 job ID로 넘기면 실제 복구가 다른 run ID로 보상 계산을 실행하므로 잘못된 시험 입력이다. 동일한 job/run ID를 사용하고 보상 계산의 식별자 assertion은 유지한다. 정상 복구에서는 두 완료 표식 외 전체 run이 보존되는지, 실제 SaveSession/LoadSession 경로의 재접속 후 재복구는 추가 추첨·변경이 없는지, 영수증 누락 거절은 원본을 전혀 바꾸지 않는지 검사한다. 체크포인트 저장 전송은 호스트 테스트 port이며 실제 DataStorage 검증을 뜻하지 않는다.
 

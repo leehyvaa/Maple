@@ -85,17 +85,23 @@ script MasterDataValueLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ReadStoragePages(DataStorageItemPages pages)
 		-- Materializes one BatchGet result into both ordered items and direct key lookup.
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:FindStorageReadObservation(pages) end)
 		local items = {}
 		local values = {}
 		while true do
-			for _, item in pairs(pages:GetCurrentPageDatas() or {}) do
+			local pageItems = pages:GetCurrentPageDatas() or {}
+			pcall(function() _DiagnosticLogLogic:ObserveStorageReadPage(storageObservation, pageItems, pages.IsLastPage == true) end)
+			for _, item in pairs(pageItems) do
 				table.insert(items, item)
 				values[item.KeyInfo.Key] = item.Value
 			end
 			if pages.IsLastPage == true then
 				break
 			end
+			pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(storageObservation) end)
 			local pageCode = pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, pageCode, "") end)
 			if pageCode ~= 0 then
 				return { ok = false, code = pageCode, items = {}, values = {} }
 			end

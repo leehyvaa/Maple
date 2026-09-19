@@ -147,12 +147,21 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - checkpoint와 autosave는 변경 key만 저장한다.
 - 새 수동 `StartRun`은 사전 검증 이후, 이전 CLAIMED run과 연결된 미확인 리그 결과를 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 ActiveRun을 교체한다. 이미 메모리에서만 복구된 pendingSettlement도 포함하며 보존 저장 실패 시 기존 완료 run을 유지한다. 불확실한 네이티브 저장은 기존 계정 차단·재접속 재로드를 따른다.
 - Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 key를 원자 저장한 뒤 전체 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
+- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`는 실제 최종 키가 하나이며 영수증이 없는 `Resources`의 AUDIO_SETTINGS/DISPLAY_SETTINGS/MUTATION_CONFIG와 `PendingJobs`의 SCOUT_PREFERENCE/AUTO_STEP/AUTO_ACK_REPLAY만 단일 값 Batch로 저장한다. 다른 이유·키·추가 참여자·유료 영수증은 Transact다. 단일 Batch에도 전체 ACK·generation 대조·불확실 결과 차단과 UoW 메모리 복원을 동일하게 적용한다. 요청자가 저장 모드를 선택할 수 없으며 정산·지급 원자성은 완화하지 않는다.
 - UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
 - 13개 payload 소유자는 공유 읽기 캐시 `GetData()`와 분리된 명령 사본 `CreateWorkingCopy()`를 제공한다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 자격 검사 전에 공유 캐시의 주기·milestone을 계산하며, UoW 시작 전 거절에는 rollback이 실행되지 않는다. 이후 `BuildSnapshot`은 재계산 변화가 없으면 `Store`를 생략할 수 있다. 저장된 진행·facts·core에서 파생한 캐시 계산과 실제 수령의 `Store`·UoW Commit을 구분한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
 - UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave()`를 호출한다. Closing으로 신규 작업을 차단한 뒤 진행 중 계정 작업·저장·bootstrap을 최대 30초 기다리고 남은 dirty key를 재수집해 최종 저장한다. timeout·최종 저장 실패는 오류로 기록하며, 이미 진행 중인 요청을 취소했다고 처리하지 않는다. 강제 종료의 저장 보장으로 해석하지 않는다.
 - success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
 - DataStorage를 전투 내부 tick·렌더링 OnUpdate·짧은 animation timer에서 직접 호출하지 않는다. 자동 `AUTO_STEP`은 서버 탐험 행동 단위 요청으로, 내부 전투 tick과 달리 완료된 행동 상태를 체크포인트에 저장한다. 저장 참조와 크기 제한은 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 재접속 시 수동 정지점, 소대별 자동 Job, 정산 대기 상태를 복구한다.
+- 자동 리플레이의 닫힌 구간+tail은 총 8청크 안에서 유지하고 초과 전 전체 원문으로 합친다. player `lastCombatReplay`를 별도 이력과 공유 저장한 경우에도 읽기/응답/다음 행동 전에 독립된 원문으로 복원한다. 새 본문 준비·main 성공·PendingJobs 확정·캐시/공개·이전 참조 차집합 삭제 순서와 구/신 reader 호환을 유지한다. writer 플래그 해제는 decoder 제거나 과거 저장본 복귀 권한이 아니다.
+- 크레딧 관측은 `DiagnosticLogLogic`의 제한된 서버 메모리 버킷으로 실제 네이티브 호출과 페이지를 기록한다. 키별 UTF-8·Transact 배수의 추정치이며 실제 플랫폼 잔액이 아니다. 관측 예외는 저장/조회 결과를 바꾸지 않는다. 공용 저장의 1000005는 즉시 재시도를 중단하고 원래 코드·재시도 가능 여부를 상위 CAS 루프까지 전달한다. 정상 탐험 간격을 늦추는 예산 차단은 추가하지 않는다.
+- 개인 우편의 온라인 ingest는 계정 작업 소유권을 확보한 뒤 읽는다. 준비 전·종료 중·다른 작업 중이면 DB를 읽지 않으며 로그인 훅은 기존 bootstrap 경계에서 직접 ingest한다. 배송 CAS 이후 수신자 revision 알림은 조회 힌트일 뿐 지급 근거가 아니다. 빈 큐는 30초 재확인, 알려진 배송 기한과 처리 대기는 기존 5초 polling, 직접 우편함 조회/중복 힌트는 계정별 5초 조회 한도로 동작한다. 조회 중 새 힌트는 다음 polling에 남기고 실패·stale 읽기는 빈 큐의 정상 revision으로 확정하지 않는다. 우편 수령 영수증·첨부 원자 지급은 그대로 유지한다.
+- 명시 우편함 갱신에서 배송 읽기 실패/stale·UoW/저장 실패는 RPC 실패로 전달한다. 5초 합치기 구간에도 직전 실패를 보존하여 재요청을 false OK로 바꾸지 않는다. 시도한 갱신은 이전 30초 idle deadline을 대체하고, 신선한 읽기 성공이 오류 상태를 해제한다. 이미 개인 우편이 영속 저장된 뒤 전역 배송 ACK만 실패한 경우는 DELIVERY_ACK_DEFERRED로 구분하여 지급/영수증을 되돌리거나 성공한 개인 우편을 감추지 않는다.
+
+- 개인 배송의 5초 조회 합치기·실패 재시도와 30초 빈 큐 재확인 간격은 인스턴스 경과 시간(`UtilLogic.ElapsedSeconds`)으로 계산한다. 서버 UTC 역행·정지가 갱신을 막거나 UTC 급증이 조회 한도를 우회하지 못하게 한다. 알려진 예약 배송의 `deliverAtUtcMs`는 별도로 유지하며 실제 배송·생성·만료 판정은 기존 UTC를 사용한다. 경과 시간·다음 확인 시각은 서버 메모리 전용으로 계정 payload에 저장하지 않는다.
+
+- 저장 지연 관측은 7구간 히스토그램을 함께 출력하며 정확한 p95/p99가 아닌 구간으로만 분석한다. `Activity/Observation` 행은 계정 대기/서버 작업, payload 수집, 로그인 전체/훅, live 캐시와 stale 대체값 관측이다. native 호출·바이트·크레딧에 합산하지 않으며 겹치는 상위/하위 시간을 더하지 않는다. 계정별 또는 지역 token과 `pcall`을 사용하고 진단 실패가 저장 결과·준비 완료 상태를 바꾸지 않는다. native와 Activity의 기본 합계 버킷 상한은 128개다.
 
 ## 10. 보안·성능
 

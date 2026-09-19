@@ -323,7 +323,11 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 		local storage = _DataStorageService:GetGlobalDataStorage(self.ArchiveStorageName)
 		local saveCode = 0
 		do
+			local storageObservation = nil
+			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"CHAMPIONS_WRITE", "TransactSetAndWait", write.values, 0, "", 1) end)
 			local code, successKeys = storage:TransactSetAndWait(write.values)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 			saveCode = code
 			if code == 0 and not _MasterDataValueLogic:ContainsEveryKey(successKeys, write.keys) then
 				saveCode = 1000006
@@ -370,7 +374,11 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 		local code, raw = 0, nil
 		if durable then
 			storage = _DataStorageService:GetGlobalDataStorage(self.ArchiveStorageName)
+			local storageObservation = nil
+			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"CHAMPIONS_MANIFEST_READ", "GetAndWait", nil, 1, "", 1) end)
 			code, raw = storage:GetAndWait(key)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		else
 			raw = self.MakerReplayValues[key]
 			if raw == nil then code = 1000002 end
@@ -399,7 +407,14 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 			local keys, values = {}, self.MakerReplayValues
 			for index = 1, count do table.insert(keys, self:ChampionshipReplayChunkKey(cacheKey, index)) end
 			if durable then
+				local storageObservation = nil
+				pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+					"CHAMPIONS_PART_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
 				local partCode, pages = storage:BatchGetAndWait(keys)
+				pcall(function()
+					_DiagnosticLogLogic:FinishStorageObservation(storageObservation, partCode, "")
+					_DiagnosticLogLogic:TrackStorageReadPages(storageObservation, pages)
+				end)
 				if partCode ~= 0 or pages == nil then
 					return { ok = false, code = "CHAMPIONSHIP_REPLAY_PARTS_LOAD", retryable = true, durable = true }
 				end
@@ -452,14 +467,25 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 			return { ok = true, code = "OK", durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.ArchiveStorageName)
+		local readObservation = nil
+		pcall(function() readObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"CHAMPIONS_DELETE_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
 		local loadCode, pages = storage:BatchGetAndWait(keys)
+		pcall(function()
+			_DiagnosticLogLogic:FinishStorageObservation(readObservation, loadCode, "")
+			_DiagnosticLogLogic:TrackStorageReadPages(readObservation, pages)
+		end)
 		if loadCode ~= 0 or pages == nil then return { ok = false, code = "CHAMPIONSHIP_REPLAY_DELETE_LOAD", durable = true } end
 		local loaded = _MasterDataValueLogic:ReadStoragePages(pages)
 		if not loaded.ok then return { ok = false, code = "CHAMPIONSHIP_REPLAY_DELETE_PAGE", durable = true } end
 		local existing = {}
 		for storedKey, _ in pairs(loaded.values) do table.insert(existing, storedKey) end
 		if #existing == 0 then return { ok = true, code = "OK", durable = true } end
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"CHAMPIONS_DELETE", "BatchDeleteAndWait", nil, #existing, "", 1) end)
 		local code, successKeys = storage:BatchDeleteAndWait(existing)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		self:RemoveCachedReplay(cacheKey)
 		if code == 0 and _MasterDataValueLogic:ContainsEveryKey(successKeys, existing) then
 			return { ok = true, code = "OK", durable = true }

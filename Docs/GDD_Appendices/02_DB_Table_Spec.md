@@ -59,6 +59,8 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 
 새 도메인을 추가할 때는 payload 컴포넌트와 migration·validation, 플레이어 모델 부착, 이 CSV 행, `DataSetManifestData.csv` 선언을 한 변경으로 적용한다. CSV의 `componentType`은 형식과 중복을 시작 시 검사하고, 실제 플레이어 엔티티 FK는 hydrate/collect 및 Play 검증에서 최종 확인한다.
 
+ActiveRun의 현재 writer는 `ACTIVE_RUN_TEXT_KEYS_4`다. v3의 213개 별칭을 같은 순서로 복사하고 41개 필드/키를 추가한 254행 사전이며 논리 schema 1·warn/max 163840/196608바이트는 유지한다. 기존 v2 197행·v3 213행·다른 코덱의 원래 행은 변경하지 않는다. 전체 `PersistenceCodecAliasData`는 939행 EXACT다. v3 fingerprint 1628085858을 유지하며 v4는 407196009다. v3 저장본은 `CODEC_UPGRADE`, v2는 종전 `LEGACY_CODEC`로 읽고 부트스트랩의 검증된 배치에서 재작성한다. 기존 분할 체크포인트도 읽을 수 있으며 다음 정상 저장에서만 새 형식을 쓴다. 내용 생략·다시 시뮬레이션·보존 한도 축소는 없다. 새 writer 배포 전에 모든 운영 서버의 reader 호환을 확보하고, 롤백 버전도 v4를 읽을 수 있어야 한다.
+
 ## 3. 공통 payload 규칙
 
 모든 도메인은 다음 원칙을 따른다.
@@ -429,11 +431,21 @@ RunHistory는 `RUN_HISTORY_TEXT_KEYS_1`의 68개 고정 속성 별칭을 재사�
 
 자동 진행은 `PendingJobs`의 소대별 job에 있는 `liveCheckpoint`에 `{prefix, count, bytes}` 참조를 보관한다. `ExplorationCheckpointStorageLogic`은 `exploration-checkpoint:` 접두사의 불변 레코드에 UTF-8 경계를 지킨 280000바이트 이하 청크를 최대 8개 저장한다. 새 본문 저장 성공 후 소유 aggregate의 참조를 commit하며, 조회는 청크 개수·누락·총 바이트 수·코덱을 검증한다. 교체된 참조는 commit 뒤 정리한다. 저장 도중 서버가 비정상 종료되어 어떤 aggregate도 참조하지 않는 임시 레코드는 남을 수 있으며 자동 청소는 미구현이다. 이 레코드는 탐험 복원·보상 판정에 사용하지 않는다.
 
-`ExplorationCheckpointStorageLogic.Delete`는 삭제 키를 만들기 전에 조회와 같은 접두사 및 청크 수 계약을 검사한다. `prefix`는 `exploration-checkpoint:`로 시작하는 문자열, `count`는 1~8의 정수여야 한다. 잘못된 필드는 false를 반환하고 삭제 요청을 보내지 않으므로 상세 정리 호출자는 manifest를 유지한다. 참조 자체가 nil인 경우는 종전대로 삭제할 것이 없는 성공이다. 이 검사는 특정 탐험의 내용·소유권을 새로 조회하거나 복구하는 기능이 아니다.
+`ExplorationCheckpointStorageLogic.Delete`는 삭제 키를 만들기 전에 참조 테이블·접두사·키 길이·청크 수·총 바이트를 검사한다. `prefix`는 `exploration-checkpoint:`로 시작하는 98바이트 이하 문자열, `count`는 1~8의 정수, `bytes`는 1~count×280000의 정수여야 한다. 잘못된 필드는 false를 반환하고 삭제 요청을 보내지 않는다. BatchDelete 성공 코드도 요청한 전체 키의 ACK를 확인하며 불완전 ACK는 정리 실패다. nil 참조와 기존 부재 코드의 멱등 처리, 상세 정리 실패 시 manifest 보존은 유지한다. bytes 형식 검사는 특정 탐험의 소유권 증명이 아니다. `DeleteSession`은 소유 세션 로드/검증이 실패하면 main 삭제도 보류한다.
 
 청크 재조립 뒤 코덱·JSON 해석에서 예외가 발생하면 `Load`는 `CHECKPOINT_INVALID`를 반환하며 본문이나 참조를 삭제하지 않는다. 코덱이 명시적으로 거절한 경우는 기존 `PERSIST_CODEC_*` 오류를 그대로 반환한다. 진행 세션·별도 전투 이력은 실패 후보를 캐시에 게시하지 않고, 분할 정산 상세 조회는 실패를 기존 nil 결과로 전달하며 manifest와 청크를 보존한다.
 
-자동 진행 체크포인트에는 `battleReplayCheckpoint`와 `savedBattleReplayCount`를 저장한다. 전투 이력 본문은 `{schemaVersion=1, jobId, replays}` 형태의 별도 분할 기록이다. 새 전투가 없으면 참조를 재사용하며, 복원 시 jobId와 개수가 맞지 않거나 청크가 없으면 진행을 막는다. 기존 `run.autoBattleReplays` 인라인 저장도 읽고 다음 변경 저장에서 분리한다.
+자동 진행 체크포인트에는 `battleReplayCheckpoint`와 `savedBattleReplayCount`를 저장한다. 작은 이력은 `{schemaVersion=1, jobId, replays}` 누적 본문을 유지한다. `ReplaySegmentsEnabled=true`일 때 이전 본문이 16000바이트 이상이면 완료된 prefix를 `battleReplaySegments`의 `{firstReplayIndex, replayCount, reference}` 행으로 재사용하고 새 전투만 tail에 기록할 수 있다. tail은 선택적 `firstReplayIndex`를 보관한다. 닫힌 구간 최대 7개와 tail을 합쳐 **리플레이 전체 청크 합계 최대 8개**다. 합계 상한을 넘으면 전체 이력을 새 누적 본문으로 합치며 기록을 자르지 않는다. main 세션 청크 한도 8개는 별개다.
+
+복원은 main 조회 후 모든 리플레이 참조를 검증하고 한 BatchGet으로 읽는다. dense 구간·첫 index·누적 개수·중복 prefix·청크 합계를 I/O 전에 검사하고, 본문의 schema/job/index/개수와 UTF-8 총 바이트·코덱을 확인한 뒤 전체 논리 이력을 복원한다. 잘못된 후보는 캐시에 게시하지 않는다. 새 replay → 새 main 성공 → PendingJobs commit → 캐시/결과 공개 → 이전 참조 차집합 삭제 순서이며, 계속 사용 중인 prefix는 삭제하지 않는다. main 저장 전 실패한 새 준비 본문만 별도로 정리하고, owner commit 결과가 불확실하면 참조를 추측해 삭제하지 않는다.
+
+`ReplayBodyReuseEnabled=true`는 player의 `lastCombatReplay`와 마지막 player replay가 정확히 같은 경우에만 main의 중복 본문 대신 `playerLastCombatReplayIndex`를 저장한다. 비교는 깊이 32/방문 100000 상한이며 다르거나 상한에 도달하면 원문을 인라인 유지한다. 복원은 index/소유 party/이력 개수/인라인 충돌을 검증하고 독립 복사본의 `lastCombatReplay`를 되살린 뒤 저장 전용 index를 제거한다. 게임 상태·후속 행동·수동 인계에는 전체 원문이 전달된다. 해시·seed·현재 규칙 재시뮬레이션으로 본문을 대체하지 않는다.
+
+세그먼트와 중복 본문 writer 플래그를 꺼도 decoder는 유지한다. 기존 누적·인라인 이력을 계속 읽으며, 기존 구간 이력의 다음 새 전투는 누적 형식으로 저장할 수 있다. 단순 플래그 전환이 기존 모든 저장본을 즉시 구형으로 바꾸지는 않는다.
+
+reader-first 릴리스는 `PersistencePayloadCodecLogic.EnableActiveRunV4Writes=false`와 위 두 writer 플래그 false를 함께 사용한다. registry의 ActiveRun descriptor/CSV는 v4로 유지하되 내부 writer만 고정 v3 사전을 사용하고 v3를 반복 재작성하지 않는다. v4 저장본도 계속 읽는다. public API의 v3 descriptor 쓰기는 여전히 거절된다. 모든 구 reader가 정리되고 실제 호환 검증이 끝난 뒤 v4·구간·중복 본문을 단계적으로 켠다. 롤백은 이 decoder를 유지한 빌드로 수행하며 과거 고정 키·과거 재산을 부활시키지 않는다.
+
+`tools/msw/probes/credit_checkpoint_inventory.py`는 계정의 전체 논리 root·보조 manifest·청크 export와 준비/불확실/읽기 pin을 받아 참조를 추적하는 오프라인 도구다. 누락/불완전/모순 입력이면 후보를 보류하고, 출력은 항상 `deletionAuthorized=false`다. 운영 API나 삭제 기능은 없다. namespace 전체 inventory와 보조 manifest 조회 비용은 별도 계측하며, 늦은 native 쓰기·진행 중 읽기가 없다는 사실은 export 플래그만으로 증명되지 않는다. 자동 고아 GC는 도입하지 않았다.
 
 자동 정산 상세가 290000바이트를 넘는 경우 `auto-snapshot:*` 키에는 `{schemaVersion=3, explorationId, storageKey, purgeAtUtcMs, detailCheckpoint}` manifest를 저장한다. `detailCheckpoint`는 `{schemaVersion=1, archive=<기존 상세>}`를 가리킨다. 기존 작은 정산 기록과 출발 snapshot은 종전 형식으로 읽고 쓴다. 청크는 각각 280000바이트 이하·최대 8개이며, 정리 실패 시 manifest를 보존한다. 전투 원문도 크기 검사 전에 JSON-safe 정규화를 수행해 비어 있는 선택 필드의 native JSONEncode 오류를 막는다.
 

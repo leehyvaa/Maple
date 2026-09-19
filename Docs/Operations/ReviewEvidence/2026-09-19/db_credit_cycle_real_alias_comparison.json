@@ -1,0 +1,503 @@
+{
+  "recordedAtUtc": "2026-09-19T14:45:21.352140+00:00",
+  "scope": "Host workload extends the explicit scheduler port with the real producer lastCombatReplay assignment (AutoExplorationCombatLogic line220). Full native play, actual HP/cargo/event transitions, complete account login/reward settlement and unrelated NPC battles remain outside this experiment. No authored game state fields are removed for cost comparison.",
+  "sourceHashes": {
+    "tools/msw/probes/credit_exploration_cycle_probe.py": "44760321cb2c171e4c0d564f4794680b550bc0ad147871b44696add46f4d067c",
+    "RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationCombatLogic.mlua": "383d0839595ea88b8f539adedcdd6d56ed7e912ab03d2509af8334778895643c",
+    "RootDesk/MyDesk/Exploration/Application/LiveAutoExplorationApplicationLogic.mlua": "176bf94af2909cc8efcf7609ff25702a0e879b3c5fcfff48a32227324e4625f1",
+    "RootDesk/MyDesk/Shared/Storage/ExplorationCheckpointStorageLogic.mlua": "a3c685792591a784bcc2b6887a1a5760f9b37a808c6c0fa2e359757980cd6cb7"
+  },
+  "additionalInputPort": "\nlocal advance=_AutoExplorationSimulationLogic.SimulateFrozenSnapshotStep\n_AutoExplorationSimulationLogic.SimulateFrozenSnapshotStep=function(self,run,summary,...)\n    local result=advance(self,run,summary,...)\n    if cyclePhase=='BATTLE' then\n        run.parties[run.playerPartyId].lastCombatReplay=run.autoBattleReplays[#run.autoBattleReplays].replay\n    end\n    return result\nend\n",
+  "results": [
+    {
+      "input": "frozen-generated-lastCombatReplay-4",
+      "before": {
+        "mode": "cumulative-baseline",
+        "battleCount": 4,
+        "moveCount": 8,
+        "sessionInput": "authored-frozen-five-node-catalog-port",
+        "commandCount": 16,
+        "totals": {
+          "Get": 205,
+          "Set": 387,
+          "Delete": 21,
+          "nativeCalls": 73
+        },
+        "byPhase": {
+          "INITIAL_SESSION": {
+            "Get": 0,
+            "Set": 3,
+            "Delete": 0,
+            "calls": 1
+          },
+          "INITIAL_PENDING_COMMIT": {
+            "Get": 0,
+            "Set": 2,
+            "Delete": 0,
+            "calls": 1
+          },
+          "MOVE": {
+            "Get": 3,
+            "Set": 110,
+            "Delete": 8,
+            "calls": 25
+          },
+          "BATTLE": {
+            "Get": 0,
+            "Set": 202,
+            "Delete": 7,
+            "calls": 19
+          },
+          "RECONNECT": {
+            "Get": 202,
+            "Set": 0,
+            "Delete": 0,
+            "calls": 12
+          },
+          "ACK": {
+            "Get": 0,
+            "Set": 68,
+            "Delete": 4,
+            "calls": 12
+          },
+          "TERMINAL_OWNER_REMOVAL_PORT": {
+            "Get": 0,
+            "Set": 2,
+            "Delete": 0,
+            "calls": 1
+          },
+          "TERMINAL_CLEANUP": {
+            "Get": 0,
+            "Set": 0,
+            "Delete": 2,
+            "calls": 2
+          }
+        },
+        "hostSeconds": 3.0195700000040233,
+        "hostCallMs": {
+          "p50": 87.38179999636486,
+          "p95": 365.7584000029601,
+          "p99": 365.7584000029601
+        },
+        "hostReconnectMs": {
+          "p50": 215.4879000154324,
+          "p95": 348.6806000000797,
+          "p99": 348.6806000000797
+        },
+        "sampledLuaHeapPeakKiB": 6748.9384765625,
+        "timingScope": "Host wall time includes Python JSON/storage ports; not native I/O/network/render latency. Heap sampled after calls, not exact peak. Fixture UTC increments are not used as production step rates.",
+        "logicalSha256": "e56708d48422f2e21ca2c13ec1e52ae780d2a4dc018776d473833b99253a1d5d",
+        "publicRepliesSha256": "9b9c80084e7e5edb18264808ebe077b3c0ca55eaf7c99cd2fa6a32aeed00a3fc",
+        "remainingCheckpointKeys": 0,
+        "checkpointKeysCreated": 21,
+        "checkpointKeysDeleted": 21,
+        "excludedPhases": [
+          "initial account creation/full login hooks",
+          "dispatch energy and snapshot creation",
+          "reward/RunHistory/fact-outbox settlement",
+          "external market/mail/LiveOps/other users",
+          "failed candidates/orphan discovery",
+          "native calls and rendered play latency"
+        ],
+        "archiveWrites": [
+          {
+            "replayCount": 1,
+            "storedBytes": 53057,
+            "firstReplayIndex": 1
+          },
+          {
+            "replayCount": 2,
+            "storedBytes": 105957,
+            "firstReplayIndex": 1
+          },
+          {
+            "replayCount": 3,
+            "storedBytes": 158870,
+            "firstReplayIndex": 1
+          },
+          {
+            "replayCount": 4,
+            "storedBytes": 211787,
+            "firstReplayIndex": 1
+          }
+        ]
+      },
+      "after": {
+        "mode": "bounded-segments",
+        "battleCount": 4,
+        "moveCount": 8,
+        "sessionInput": "authored-frozen-five-node-catalog-port",
+        "commandCount": 16,
+        "totals": {
+          "Get": 211,
+          "Set": 309,
+          "Delete": 21,
+          "nativeCalls": 70
+        },
+        "byPhase": {
+          "INITIAL_SESSION": {
+            "Get": 0,
+            "Set": 3,
+            "Delete": 0,
+            "calls": 1
+          },
+          "INITIAL_PENDING_COMMIT": {
+            "Get": 0,
+            "Set": 2,
+            "Delete": 0,
+            "calls": 1
+          },
+          "MOVE": {
+            "Get": 3,
+            "Set": 110,
+            "Delete": 8,
+            "calls": 25
+          },
+          "BATTLE": {
+            "Get": 0,
+            "Set": 124,
+            "Delete": 4,
+            "calls": 16
+          },
+          "RECONNECT": {
+            "Get": 208,
+            "Set": 0,
+            "Delete": 0,
+            "calls": 12
+          },
+          "ACK": {
+            "Get": 0,
+            "Set": 68,
+            "Delete": 4,
+            "calls": 12
+          },
+          "TERMINAL_OWNER_REMOVAL_PORT": {
+            "Get": 0,
+            "Set": 2,
+            "Delete": 0,
+            "calls": 1
+          },
+          "TERMINAL_CLEANUP": {
+            "Get": 0,
+            "Set": 0,
+            "Delete": 5,
+            "calls": 2
+          }
+        },
+        "hostSeconds": 2.591208900033962,
+        "hostCallMs": {
+          "p50": 86.20009996229783,
+          "p95": 164.33539998251945,
+          "p99": 164.33539998251945
+        },
+        "hostReconnectMs": {
+          "p50": 214.3732999684289,
+          "p95": 351.9411000306718,
+          "p99": 351.9411000306718
+        },
+        "sampledLuaHeapPeakKiB": 8400.4404296875,
+        "timingScope": "Host wall time includes Python JSON/storage ports; not native I/O/network/render latency. Heap sampled after calls, not exact peak. Fixture UTC increments are not used as production step rates.",
+        "logicalSha256": "e56708d48422f2e21ca2c13ec1e52ae780d2a4dc018776d473833b99253a1d5d",
+        "publicRepliesSha256": "9b9c80084e7e5edb18264808ebe077b3c0ca55eaf7c99cd2fa6a32aeed00a3fc",
+        "remainingCheckpointKeys": 0,
+        "checkpointKeysCreated": 21,
+        "checkpointKeysDeleted": 21,
+        "excludedPhases": [
+          "initial account creation/full login hooks",
+          "dispatch energy and snapshot creation",
+          "reward/RunHistory/fact-outbox settlement",
+          "external market/mail/LiveOps/other users",
+          "failed candidates/orphan discovery",
+          "native calls and rendered play latency"
+        ],
+        "archiveWrites": [
+          {
+            "storedBytes": 53057,
+            "replayCount": 1,
+            "firstReplayIndex": 1
+          },
+          {
+            "storedBytes": 53075,
+            "replayCount": 1,
+            "firstReplayIndex": 2
+          },
+          {
+            "storedBytes": 53088,
+            "replayCount": 1,
+            "firstReplayIndex": 3
+          },
+          {
+            "storedBytes": 53092,
+            "replayCount": 1,
+            "firstReplayIndex": 4
+          }
+        ]
+      }
+    },
+    {
+      "input": "frozen-generated-lastCombatReplay-8",
+      "before": {
+        "mode": "cumulative-baseline",
+        "battleCount": 8,
+        "moveCount": 16,
+        "sessionInput": "authored-frozen-five-node-catalog-port",
+        "commandCount": 32,
+        "totals": {
+          "Get": 619,
+          "Set": 1005,
+          "Delete": 44,
+          "nativeCalls": 141
+        },
+        "byPhase": {
+          "INITIAL_SESSION": {
+            "Get": 0,
+            "Set": 3,
+            "Delete": 0,
+            "calls": 1
+          },
+          "INITIAL_PENDING_COMMIT": {
+            "Get": 0,
+            "Set": 2,
+            "Delete": 0,
+            "calls": 1
+          },
+          "MOVE": {
+            "Get": 3,
+            "Set": 246,
+            "Delete": 16,
+            "calls": 49
+          },
+          "BATTLE": {
+            "Get": 0,
+            "Set": 616,
+            "Delete": 17,
+            "calls": 39
+          },
+          "RECONNECT": {
+            "Get": 616,
+            "Set": 0,
+            "Delete": 0,
+            "calls": 24
+          },
+          "ACK": {
+            "Get": 0,
+            "Set": 136,
+            "Delete": 8,
+            "calls": 24
+          },
+          "TERMINAL_OWNER_REMOVAL_PORT": {
+            "Get": 0,
+            "Set": 2,
+            "Delete": 0,
+            "calls": 1
+          },
+          "TERMINAL_CLEANUP": {
+            "Get": 0,
+            "Set": 0,
+            "Delete": 3,
+            "calls": 2
+          }
+        },
+        "hostSeconds": 8.42930499999784,
+        "hostCallMs": {
+          "p50": 95.31750000314787,
+          "p95": 577.6487999828532,
+          "p99": 645.3356999554671
+        },
+        "hostReconnectMs": {
+          "p50": 356.6716000204906,
+          "p95": 605.204000021331,
+          "p99": 605.204000021331
+        },
+        "sampledLuaHeapPeakKiB": 12283.1572265625,
+        "timingScope": "Host wall time includes Python JSON/storage ports; not native I/O/network/render latency. Heap sampled after calls, not exact peak. Fixture UTC increments are not used as production step rates.",
+        "logicalSha256": "ab4fb0509526a9f536f97ec77541153c883effdb32c83a3c35d9bbff0a887488",
+        "publicRepliesSha256": "9c88d1d18f02a34937b58842e88522aa374d7de777dd8531f4bfd7f0341a6de7",
+        "remainingCheckpointKeys": 0,
+        "checkpointKeysCreated": 44,
+        "checkpointKeysDeleted": 44,
+        "excludedPhases": [
+          "initial account creation/full login hooks",
+          "dispatch energy and snapshot creation",
+          "reward/RunHistory/fact-outbox settlement",
+          "external market/mail/LiveOps/other users",
+          "failed candidates/orphan discovery",
+          "native calls and rendered play latency"
+        ],
+        "archiveWrites": [
+          {
+            "firstReplayIndex": 1,
+            "storedBytes": 53057,
+            "replayCount": 1
+          },
+          {
+            "firstReplayIndex": 1,
+            "storedBytes": 105957,
+            "replayCount": 2
+          },
+          {
+            "firstReplayIndex": 1,
+            "storedBytes": 158870,
+            "replayCount": 3
+          },
+          {
+            "firstReplayIndex": 1,
+            "storedBytes": 211787,
+            "replayCount": 4
+          },
+          {
+            "firstReplayIndex": 1,
+            "storedBytes": 264709,
+            "replayCount": 5
+          },
+          {
+            "firstReplayIndex": 1,
+            "storedBytes": 317631,
+            "replayCount": 6
+          },
+          {
+            "firstReplayIndex": 1,
+            "storedBytes": 370552,
+            "replayCount": 7
+          },
+          {
+            "firstReplayIndex": 1,
+            "storedBytes": 423483,
+            "replayCount": 8
+          }
+        ]
+      },
+      "after": {
+        "mode": "bounded-segments",
+        "battleCount": 8,
+        "moveCount": 16,
+        "sessionInput": "authored-frozen-five-node-catalog-port",
+        "commandCount": 32,
+        "totals": {
+          "Get": 643,
+          "Set": 637,
+          "Delete": 41,
+          "nativeCalls": 134
+        },
+        "byPhase": {
+          "INITIAL_SESSION": {
+            "Get": 0,
+            "Set": 3,
+            "Delete": 0,
+            "calls": 1
+          },
+          "INITIAL_PENDING_COMMIT": {
+            "Get": 0,
+            "Set": 2,
+            "Delete": 0,
+            "calls": 1
+          },
+          "MOVE": {
+            "Get": 3,
+            "Set": 246,
+            "Delete": 16,
+            "calls": 49
+          },
+          "BATTLE": {
+            "Get": 0,
+            "Set": 248,
+            "Delete": 8,
+            "calls": 32
+          },
+          "RECONNECT": {
+            "Get": 640,
+            "Set": 0,
+            "Delete": 0,
+            "calls": 24
+          },
+          "ACK": {
+            "Get": 0,
+            "Set": 136,
+            "Delete": 8,
+            "calls": 24
+          },
+          "TERMINAL_OWNER_REMOVAL_PORT": {
+            "Get": 0,
+            "Set": 2,
+            "Delete": 0,
+            "calls": 1
+          },
+          "TERMINAL_CLEANUP": {
+            "Get": 0,
+            "Set": 0,
+            "Delete": 9,
+            "calls": 2
+          }
+        },
+        "hostSeconds": 6.487089000002015,
+        "hostCallMs": {
+          "p50": 90.31170001253486,
+          "p95": 171.74570000497624,
+          "p99": 171.99050000635907
+        },
+        "hostReconnectMs": {
+          "p50": 352.84830001182854,
+          "p95": 612.254700041376,
+          "p99": 612.254700041376
+        },
+        "sampledLuaHeapPeakKiB": 10595.833984375,
+        "timingScope": "Host wall time includes Python JSON/storage ports; not native I/O/network/render latency. Heap sampled after calls, not exact peak. Fixture UTC increments are not used as production step rates.",
+        "logicalSha256": "ab4fb0509526a9f536f97ec77541153c883effdb32c83a3c35d9bbff0a887488",
+        "publicRepliesSha256": "9c88d1d18f02a34937b58842e88522aa374d7de777dd8531f4bfd7f0341a6de7",
+        "remainingCheckpointKeys": 0,
+        "checkpointKeysCreated": 41,
+        "checkpointKeysDeleted": 41,
+        "excludedPhases": [
+          "initial account creation/full login hooks",
+          "dispatch energy and snapshot creation",
+          "reward/RunHistory/fact-outbox settlement",
+          "external market/mail/LiveOps/other users",
+          "failed candidates/orphan discovery",
+          "native calls and rendered play latency"
+        ],
+        "archiveWrites": [
+          {
+            "firstReplayIndex": 1,
+            "storedBytes": 53057,
+            "replayCount": 1
+          },
+          {
+            "firstReplayIndex": 2,
+            "storedBytes": 53075,
+            "replayCount": 1
+          },
+          {
+            "firstReplayIndex": 3,
+            "storedBytes": 53088,
+            "replayCount": 1
+          },
+          {
+            "firstReplayIndex": 4,
+            "storedBytes": 53092,
+            "replayCount": 1
+          },
+          {
+            "firstReplayIndex": 5,
+            "storedBytes": 53097,
+            "replayCount": 1
+          },
+          {
+            "firstReplayIndex": 6,
+            "storedBytes": 53097,
+            "replayCount": 1
+          },
+          {
+            "firstReplayIndex": 7,
+            "storedBytes": 53096,
+            "replayCount": 1
+          },
+          {
+            "firstReplayIndex": 8,
+            "storedBytes": 53106,
+            "replayCount": 1
+          }
+        ]
+      }
+    }
+  ]
+}

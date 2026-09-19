@@ -74,7 +74,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 이적시장 가격·시간·입찰·NPC 생성 | `MarketRuleData.csv`, `MarketNpcArchetypeData.csv` |
 | 이적시장 목록 열·짧은 출처·최소 입찰가·정책 문구 | `LocaleEconomyData.csv`의 `ui.market.column_*`, `ui.market.source_*_short`, `ui.market.minimum_bid`, `ui.market.policy_compact`와 `ContentLocaleKeys.csv` |
 | 플레이어 저장 key·스키마·크기·보존 정책 | `PersistenceDomainData.csv`의 `warnBytes`/`maxBytes` (바이트) 및 필수 `lifecyclePolicy`. 현재 PlayerCore schema 2는 65536/131072, ActiveRun 163840/196608, Inventory 65536/131072, PendingJobs 49152/65536 |
-| 탐험 기록 저장 별칭 | RunHistory의 `codecId`는 `RUN_HISTORY_ROWS_1`, 논리 schema 1·최근 20건·저장 경고/최대 24576/30720바이트다. 행 압축 형식은 기존 `RUN_HISTORY_TEXT_KEYS_1` 별칭 사전을 재사용한다. `PersistenceCodecAliasData.csv`의 해당 68행은 고정 사전이므로 기존 순서·속성 이름을 변경하지 않는다. 전체 별칭 매니페스트는 685행 EXACT이며 새 코덱 등록 시 선언도 함께 검증한다 |
+| 탐험 기록 저장 별칭 | RunHistory의 `codecId`는 `RUN_HISTORY_ROWS_1`, 논리 schema 1·최근 20건·저장 경고/최대 24576/30720바이트다. 행 압축 형식은 기존 `RUN_HISTORY_TEXT_KEYS_1` 별칭 사전을 재사용한다. `PersistenceCodecAliasData.csv`의 해당 68행은 고정 사전이므로 기존 순서·속성 이름을 변경하지 않는다. 전체 별칭 매니페스트는 939행 EXACT이며 새 코덱 등록 시 선언도 함께 검증한다 |
+| ActiveRun 저장 별칭 | 현재 `ACTIVE_RUN_TEXT_KEYS_4`는 254행이다. 기존 v3 213개 순서에 41개를 추가했으며 v2/v3의 원래 행·지문을 수정하지 않는다. v3는 CODEC_UPGRADE로 읽고 새 writer만 v4를 사용한다. 논리 schema·경고/차단 크기·보상·행동 단위는 변경하지 않는다. 같은 codecId의 사전을 바꾸면 기존 저장본을 거절하므로 필드 확장은 새 버전으로 도입한다 |
 | 플레이어 자동 저장·서버 로드 재시도·클라이언트 로드 polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData.csv` |
 | 공유·이적시장 저장소 이름, 이적시장 상태 key, payload/CAS/조회 안전 한도 | `SharedStoragePolicyData.csv` |
 | RPC 함수별 제한·선언 Logic 매핑 | `RequestRateLimitData.csv` (functionName, logicName, maxCalls, refillPerSecond) |

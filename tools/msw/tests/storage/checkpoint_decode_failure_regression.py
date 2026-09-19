@@ -21,7 +21,7 @@ def connect_actual_codec(h):
     """Use the real catalog loader and codec, replacing only native data delivery."""
     lua = h.lua
     h.classes.pop("MasterDataValueLogic", None)
-    h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "IsInteger"})
+    h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "IsInteger", "ContainsEveryKey"})
     for name in ("ValidationResultLogic", "PersistencePayloadCodecLogic",
                  "PersistenceTextKeyCodecLogic", "PersistenceCodecAliasCatalogLogic"):
         lua.globals()["_" + name] = h.load_class(name)
@@ -71,7 +71,7 @@ class CheckpointDecodeFailureRegression(unittest.TestCase):
 
     def test_current_codec_and_unwrapped_payload_round_trip(self):
         self.lua.execute("""
-            assert(_HttpService:JSONDecode(originalBody).storageCodec=='ACTIVE_RUN_TEXT_KEYS_3')
+            assert(_HttpService:JSONDecode(originalBody).storageCodec=='ACTIVE_RUN_TEXT_KEYS_4')
             for _,raw in ipairs({originalBody,_HttpService:JSONEncode(decodedInput)}) do
                 records[storageKey]=raw;saved.reference.bytes=#raw
                 local loaded=_ExplorationCheckpointStorageLogic:Load(owner,saved.reference)

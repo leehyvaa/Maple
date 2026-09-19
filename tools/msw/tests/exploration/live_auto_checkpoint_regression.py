@@ -269,5 +269,27 @@ class LiveAutoCheckpointRegression(unittest.TestCase):
         self.assertEqual(r.code, 'INVALID_PAYLOAD')
 
 
+    def test_live_cache_observation_does_not_advance_or_rewrite_the_run(self):
+        self.h.classes.pop('DiagnosticLogLogic', None)
+        self.h.load_class('DiagnosticLogLogic')
+        self.lua.execute('''
+            _UtilLogic.ElapsedSeconds=100
+            _DiagnosticLogLogic:ConfigureStorageMetrics(true)
+            local before=pending.PayloadJson
+            assert(_LiveAutoExplorationApplicationLogic:LoadSession(owner,job).ok)
+            assert(_LiveAutoExplorationApplicationLogic:LoadSession(owner,job).ok)
+            pending._T={}
+            assert(_LiveAutoExplorationApplicationLogic:LoadSession(owner,job).ok)
+            local hits,misses=0,0
+            for _,row in ipairs(_DiagnosticLogLogic:StorageMetricsSnapshot().buckets) do
+                assert(row.group=='Observation' and row.attemptedModelCredits==0)
+                if row.site=='LIVE_SESSION_HIT' then hits=hits+row.attempts end
+                if row.site=='LIVE_SESSION_MISS' then misses=misses+row.attempts end
+            end
+            assert(hits==1 and misses==2)
+            assert(simulateCalls==0 and checkpointSerial==1 and pending.PayloadJson==before)
+        ''')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

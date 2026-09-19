@@ -16,9 +16,12 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table RunAccountOperation(string reason, boolean waitForTurn, any invoke)
 		-- Holds account ownership across the entire yielding application, including rollback.
+		local queueObservation = nil
+		pcall(function() queueObservation = _DiagnosticLogLogic:BeginStorageObservation("ACCOUNT_QUEUE", "Activity", nil, 0, reason, 1) end)
 		local elapsed = 0
 		while self.OperationInProgress or self.WriteInProgress do
 			if self.Closing or not waitForTurn or elapsed >= 30 then
+				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(queueObservation, 1, "") end)
 				return { ok = false, code = "ACCOUNT_BUSY", mutated = false }
 			end
 			wait(0.05)
@@ -26,10 +29,16 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
 		if self.Closing or manager == nil or not manager.RequestReady then
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(queueObservation, 1, "") end)
 			return { ok = false, code = "PROFILE_NOT_LOADED", mutated = false }
 		end
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(queueObservation, 0, "") end)
 		self.OperationInProgress = true
+		local operationObservation = nil
+		pcall(function() operationObservation = _DiagnosticLogLogic:BeginStorageObservation("ACCOUNT_OPERATION", "Activity", nil, 0, reason, 1) end)
 		local executed, result = pcall(invoke)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(operationObservation,
+			executed and (type(result) ~= "table" or result.ok ~= false) and 0 or 1, "") end)
 		if not executed then
 			manager:BlockUnsafeSaves("ACCOUNT_OPERATION_EXCEPTION")
 			-- Error values may contain account data or have an unsafe __tostring handler.
@@ -248,8 +257,23 @@ script PlayerSaveCoordinatorComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean CanUseSingleKeyBatch(table keys, string reason, table receipt)
+		-- Reviewed one-value commits only. A changed operation, participant set, or paid receipt
+		-- falls back to Transact; callers cannot opt a financial multi-domain commit out of atomicity.
+		if keys == nil or #keys ~= 1 or receipt ~= nil then return false end
+		if keys[1] == _PersistenceDomainRegistryLogic.ResourcesKey then
+			return reason == "AUDIO_SETTINGS" or reason == "DISPLAY_SETTINGS" or reason == "MUTATION_CONFIG"
+		end
+		if keys[1] == _PersistenceDomainRegistryLogic.PendingJobsKey then
+			return reason == "SCOUT_PREFERENCE" or reason == "AUTO_STEP" or reason == "AUTO_ACK_REPLAY"
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean WriteAtomicKeysAndWait(table keys, string reason, table receipt)
-		-- Commits an explicit aggregate set transactionally after codec and payload-size validation.
+		-- Commits the complete participant set after validation. Reviewed single-value writes use
+		-- a one-key Batch with the SAME complete-ACK, generation and uncertain-outcome protections.
 		if keys == nil or #keys == 0 then
 			return true
 		end
@@ -266,7 +290,10 @@ script PlayerSaveCoordinatorComponent extends Component
 				resources:PrepareForPersistence()
 			end
 		end
+		local collectionObservation = nil
+		pcall(function() collectionObservation = _DiagnosticLogLogic:BeginStorageObservation("PAYLOAD_COLLECTION", "Activity", nil, 0, reason, 1) end)
 		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(collectionObservation, collected.ok and 0 or 1, "") end)
 		if not collected.ok then
 			log_error("DE-PH3 PAYLOAD_CODEC_FAILED key=" .. tostring(collected.key)
 				.. " code=" .. tostring(collected.code))
@@ -303,14 +330,25 @@ script PlayerSaveCoordinatorComponent extends Component
 			table.insert(committedKeys, receiptKey)
 		end
 		if #committedKeys > 20 then return false end
+		local singleKeyBatch = self:CanUseSingleKeyBatch(committedKeys, reason, receipt)
+		local storageMethod = singleKeyBatch and "BatchSetAndWait" or "TransactSetAndWait"
 		log("DE-PH3 ATOMIC_SAVE_ATTEMPT reason="
 			.. reason
 			.. " bytes="
 			.. tostring(report.totalBytes)
 			.. " byKey="
-			.. report.byKey)
+			.. report.byKey .. " method=" .. storageMethod)
 		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
-		local code, successKeys = storage:TransactSetAndWait(values)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"PLAYER_ATOMIC", storageMethod, values, 0, reason, 1) end)
+		local code, successKeys = 0, nil
+		if singleKeyBatch then
+			code, successKeys = storage:BatchSetAndWait(values)
+		else
+			code, successKeys = storage:TransactSetAndWait(values)
+		end
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, committedKeys) then
 			log_error("DE-PH3 ATOMIC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
 			-- A timeout may have committed. Stop autosaves and reload on reconnect before any replay.
@@ -356,7 +394,10 @@ script PlayerSaveCoordinatorComponent extends Component
 				resources:PrepareForPersistence()
 			end
 		end
+		local collectionObservation = nil
+		pcall(function() collectionObservation = _DiagnosticLogLogic:BeginStorageObservation("PAYLOAD_COLLECTION", "Activity", nil, 0, reason, 1) end)
 		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(collectionObservation, collected.ok and 0 or 1, "") end)
 		if not collected.ok then
 			log_error("DE-PH3 PAYLOAD_CODEC_FAILED key=" .. tostring(collected.key)
 				.. " code=" .. tostring(collected.code))
@@ -379,7 +420,11 @@ script PlayerSaveCoordinatorComponent extends Component
 		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
 		local storageWriteCalls = 0
 		storageWriteCalls += 1
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"PLAYER_DIRTY", "BatchSetAndWait", values, 0, reason, 1) end)
 		local code, successKeys = storage:BatchSetAndWait(values)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		local writeBudget = _PersistenceBootstrapWriteBatchLogic:ReportAutosaveWriteBudget(
 			storageWriteCalls, reason)
 		if not writeBudget.ok then

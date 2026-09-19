@@ -218,7 +218,7 @@ class AutoArchiveDetailBindingRegression(unittest.TestCase):
                 for index=1,count do records[prefix..':'..tostring(index)]='chunk' end
                 records[prefix..':9']='outside declared count'
                 records['outside-checkpoint:1']='unrelated data'
-                assert(_ExplorationCheckpointStorageLogic:Delete(owner,{prefix=prefix,count=count}))
+                assert(_ExplorationCheckpointStorageLogic:Delete(owner,{prefix=prefix,count=count,bytes=count*5}))
                 for index=1,count do assert(records[prefix..':'..tostring(index)]==nil) end
                 assert(records[prefix..':9']=='outside declared count')
                 assert(records['outside-checkpoint:1']=='unrelated data')

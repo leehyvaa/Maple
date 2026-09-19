@@ -1,6 +1,18 @@
 # 연속 검토 상태
 
+## DB-CREDIT-V2-IMPLEMENTATION-20260919 — 후속 비플레이 구현
+
+사용자의 실제 플레이 외 작업 전부 진행 지시에 따라 bounded replay(리플레이 합계8청크/배치 재접속), 동일 player 마지막 전투 본문 재사용·독립 복원, reader-first v3 writer/v4 reader 모드, 삭제의 전체 ACK/참조 bytes/소유 세션 실패 보호를 추가했다. 오프라인 inventory는 준비/불확실/read pin과 보조 manifest를 보호하고 어떤 출력도 삭제 권한을 부여하지 않는다. 에너지/시설 UTC·시장·지속 예산 도구 및 기존 게임 결과/정산 경계 회귀를 유지한다.
+
+직전 전체108/109의 유일한 실제 장비 grid 잘림은 기존8열112 계약을 UIBuilder로 복원했다. 기존 assertion·UUID/skin/비대상entity·22px우측 간격을 보존하고 단독 검사 통과를 확인했다. 최종 전체 실행·SHA·인계 경계는 [DB 구현 보고서 §8](Reviews/2026-09-19/DB_Credit_Optimization_Implementation.md#8-후속-비플레이-구현-및-최종-검증)에 기록한다. 다른 작업의 Control/Contract·Git index·브랜치는 변경하지 않는다. 실제 Maker/다중 인스턴스/운영 부하·배포·결제·DB 정리는 미실행이며 실행 담당의 관문이다.
+
 현재 판정과 다음 행동은 [Control](Continuous_Review_Control.md)을 따른다. 이 파일은 누적 이력이므로 필요한 문제 ID의 절만 읽는다. 문서 위치·기록 기준은 [운영 문서 안내](README.md)에 있다.
+
+## DB-CREDIT-V2-IMPLEMENTATION-20260919
+
+사용자 별도 요청의 DB 크레딧 계획 v2를 이어서, 채택한 저위험 변경의 로컬 구현·검증을 종결했다. 기존 계측/소진 재시도·우편·v4 코덱·단일 값 Batch를 보존하고 우편 조회 시계 분리, 히스토그램/카운터 검증, native 비용과 분리된 계정·로그인·캐시 관측, 시장 복구 회귀를 추가했다. [구현·검증 기록](Reviews/2026-09-19/DB_Credit_Optimization_Implementation.md)에 P0–P7 및 S01–S24의 실제 범위와 보류 조건을 정리했다.
+
+직전 전체 호스트 결과는 104/105(당시 core 부분집합 76/76), 유일한 실패는 별도 UI `equipment_motion_hierarchy` viewport 검사다. 최종 영향 검사 13/13·감시 입력 1502개 변화 0은 [증거 JSON](ReviewEvidence/2026-09-19/db_credit_completion_verification.json)에 보존했고, 계측 통합은 별도 19/19·우편 시계 회귀는 33/33이다. 신규 시장 등록 후 host 106개 전부를 새로 통과했다고 주장하지 않는다. 실제 Maker/운영 DataStorage/다중 서버·큰 계정 전체 주기 비용/배포는 미검증이며, 25명×10단계 가정의 Set/Delete 용량 하한도 남아 있다. 다른 작업의 UI·Control·Contract를 바꾸거나 stage/commit하지 않았다. DB 후속 행동은 승인된 실제 환경의 전체 탐험·로그인·복구·정리 계측 수집이며, 기존 Control의 무관한 다음 행동은 교체하지 않는다.
 
 ## GAMEPLAY-CONTRACT-UNIFICATION-20260917
 
