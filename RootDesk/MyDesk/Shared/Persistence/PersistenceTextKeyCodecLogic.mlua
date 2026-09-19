@@ -2,6 +2,221 @@
 script PersistenceTextKeyCodecLogic extends Logic
 
 	-- Current codec path. Legacy decoders remain until rewrite threshold + sunset flag in policy CSV.
+	-- Bound expansion before allocating rows from an untrusted packed wrapper.
+	property integer MaxHistoryLogicalBytes = 1048576
+
+	@ExecSpace("ServerOnly")
+	method string EncodeHistoryValue(table holder)
+		-- JSONEncode accepts a table; unwrap its single field without encoding scalars directly.
+		local encoded = _HttpService:JSONEncode(holder)
+		local value = string.match(encoded, "^%s*{%s*\"value\"%s*:%s*(.-)%s*}%s*$")
+		assert(value ~= nil and value ~= "", "PERSIST_HISTORY_JSON_VALUE")
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRowSequence(table value)
+		local count = 0
+		for key, _ in pairs(value) do
+			if not _MasterDataValueLogic:IsInteger(key) or key < 1 or key > #value then return false end
+			count = count + 1
+		end
+		return count == #value
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PackHistoryRows(table data)
+		local logicalBytes = string.len(_HttpService:JSONEncode(data))
+		if logicalBytes > self.MaxHistoryLogicalBytes then return { ok = false, code = "PERSIST_HISTORY_LOGICAL_SIZE" } end
+		local templates = {}
+		local templateIndex = {}
+		local packedLists = {}
+		-- JSON object iteration order must not decide whether equal descriptions share a row.
+		local function canonical(value)
+			if type(value) ~= "table" or next(value) == nil then return self:EncodeHistoryValue({ value = value }) end
+			local parts = {}
+			if self:IsRowSequence(value) then
+				for _, child in ipairs(value) do table.insert(parts, canonical(child)) end
+				return "[" .. table.concat(parts, ",") .. "]"
+			end
+			local keys = {}
+			for key, _ in pairs(value) do table.insert(keys, key) end
+			table.sort(keys)
+			for _, key in ipairs(keys) do table.insert(parts, self:EncodeHistoryValue({ value = key }) .. ":" .. canonical(value[key])) end
+			return "{" .. table.concat(parts, ",") .. "}"
+		end
+		local function packList(rows, role)
+			if type(rows) ~= "table" or #rows == 0 or not self:IsRowSequence(rows) then return nil end
+			for _, row in ipairs(rows) do
+				local kind = type(row)
+				if kind ~= "table" and kind ~= "string" and kind ~= "number" and kind ~= "boolean" then return nil end
+			end
+			local packed = {}
+			for _, row in ipairs(rows) do
+				local base = _MasterDataValueLogic:CopyValue(row)
+				local mode = "RAW"
+				local target = nil
+				if type(base) == "table" and not self:IsRowSequence(base) then
+					if role == "items" then mode = "ITEM"; target = base end
+					if role == "facts" and type(base.values) == "table" and not self:IsRowSequence(base.values) then
+						mode = "FACT"; target = base.values
+					end
+				end
+				local keys = {}
+				if target ~= nil then
+					for key, value in pairs(target) do
+						if type(key) == "string" and type(value) == "number" then table.insert(keys, key) end
+					end
+					table.sort(keys)
+				end
+				local values = {}
+				for _, key in ipairs(keys) do table.insert(values, target[key]); target[key] = nil end
+				local template = { mode = mode, base = base, keys = keys }
+				local identity = canonical(template)
+				local index = templateIndex[identity]
+				if index == nil then
+					table.insert(templates, template); index = #templates; templateIndex[identity] = index
+				end
+				local reference = { index }
+				for _, value in ipairs(values) do table.insert(reference, value) end
+				table.insert(packed, reference)
+			end
+			return packed
+		end
+		for entryKey, entry in pairs(type(data.entries) == "table" and data.entries or {}) do
+			if type(entryKey) == "string" and entryKey ~= "schemaVersion" and type(entry) == "table" then
+				local marked = {}
+				local facts = packList(entry.reportFacts, "facts")
+				if facts ~= nil then entry.reportFacts = facts; marked.facts = true end
+				if type(entry.summary) == "table" then
+					local items = packList(entry.summary.items, "items")
+					if items ~= nil then entry.summary.items = items; marked.items = true end
+				end
+				if next(marked) ~= nil then packedLists[entryKey] = marked end
+			end
+		end
+		return { ok = true, package = { schemaVersion = data.schemaVersion, logicalBytes = logicalBytes,
+			data = data, templates = templates, packedLists = packedLists } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnpackHistoryRows(table package)
+		local function failure()
+			return { ok = false, code = "PERSIST_HISTORY_ROWS", logicalJson = "", needsRewrite = false }
+		end
+		if type(package.data) ~= "table" or package.data.schemaVersion ~= package.schemaVersion
+			or package.data.storageCodec ~= nil or type(package.templates) ~= "table"
+			or not self:IsRowSequence(package.templates) or type(package.packedLists) ~= "table"
+			or not _MasterDataValueLogic:IsInteger(package.logicalBytes) or package.logicalBytes < 1
+			or package.logicalBytes > self.MaxHistoryLogicalBytes then return failure() end
+		local metadata = {}
+		for index, template in ipairs(package.templates) do
+			if type(template) ~= "table" or type(template.keys) ~= "table"
+				or not self:IsRowSequence(template.keys) or template.base == nil then return failure() end
+			local target = nil
+			if template.mode == "ITEM" and type(template.base) == "table" then target = template.base end
+			if template.mode == "FACT" and type(template.base) == "table" and type(template.base.values) == "table" then target = template.base.values end
+			if template.mode == "RAW" then
+				if #template.keys ~= 0 then return failure() end
+			elseif target == nil then return failure() end
+			local seen = {}
+			local keyBytes = 0
+			for _, key in ipairs(template.keys) do
+				if type(key) ~= "string" or seen[key] or target[key] ~= nil then return failure() end
+				seen[key] = true
+				keyBytes = keyBytes + string.len(self:EncodeHistoryValue({ value = key })) + 1
+			end
+			if target ~= nil then
+				for key, _ in pairs(target) do if type(key) ~= "string" then return failure() end end
+			end
+			local separators = #template.keys
+			if separators > 0 and next(target) == nil then separators = separators - 1 end
+			metadata[index] = { template = template, bytes = string.len(self:EncodeHistoryValue({ value = template.base })) + keyBytes + separators }
+		end
+		local work = {}
+		local expandedBytes = string.len(_HttpService:JSONEncode(package.data))
+		for entryKey, marked in pairs(package.packedLists) do
+			local entry = type(package.data.entries) == "table" and package.data.entries[entryKey] or nil
+			if type(entryKey) ~= "string" or type(marked) ~= "table" or type(entry) ~= "table" then return failure() end
+			for role, enabled in pairs(marked) do
+				if (role ~= "items" and role ~= "facts") or enabled ~= true then return failure() end
+				local rows = nil
+				if role == "facts" then rows = entry.reportFacts end
+				if role == "items" and type(entry.summary) == "table" then rows = entry.summary.items end
+				if type(rows) ~= "table" or not self:IsRowSequence(rows) then return failure() end
+				for rowIndex, reference in ipairs(rows) do
+					if type(reference) ~= "table" or not self:IsRowSequence(reference)
+						or not _MasterDataValueLogic:IsInteger(reference[1]) then return failure() end
+					local meta = metadata[reference[1]]
+					if meta == nil or #reference ~= #meta.template.keys + 1 then return failure() end
+					if meta.template.mode ~= "RAW" and meta.template.mode ~= (role == "items" and "ITEM" or "FACT") then return failure() end
+					local rowBytes = meta.bytes
+					for valueIndex = 2, #reference do
+						local value = reference[valueIndex]
+						if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then return failure() end
+						rowBytes = rowBytes + string.len(self:EncodeHistoryValue({ value = value }))
+					end
+					expandedBytes = expandedBytes + rowBytes - string.len(_HttpService:JSONEncode(reference))
+					table.insert(work, { rows = rows, index = rowIndex, meta = meta, reference = reference })
+				end
+			end
+		end
+		-- References cannot recursively reference templates. Verify the exact expanded
+		-- JSON size before copying any base into result rows, including repeated RAW values.
+		if expandedBytes ~= package.logicalBytes or expandedBytes > self.MaxHistoryLogicalBytes then return failure() end
+		for _, task in ipairs(work) do
+			local template = task.meta.template
+			local row = _MasterDataValueLogic:CopyValue(template.base)
+			local target = template.mode == "FACT" and row.values or row
+			for valueIndex, key in ipairs(template.keys) do target[key] = task.reference[valueIndex + 1] end
+			task.rows[task.index] = row
+		end
+		local logicalJson = _HttpService:JSONEncode(package.data)
+		if string.len(logicalJson) ~= package.logicalBytes then return failure() end
+		return { ok = true, code = "OK", logicalJson = logicalJson, logicalBytes = string.len(logicalJson), needsRewrite = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EncodeHistoryRows(string raw, table descriptor, table aliasDescriptor)
+		local original = self:EncodePayload(raw, aliasDescriptor)
+		if not original.ok then return original end
+		local packed = self:PackHistoryRows(_HttpService:JSONDecode(raw))
+		if not packed.ok then return { ok = false, code = packed.code, storedJson = "" } end
+		local encoded = self:EncodePayload(_HttpService:JSONEncode(packed.package), aliasDescriptor)
+		if not encoded.ok then return encoded end
+		local packedWrapper = _HttpService:JSONDecode(encoded.storedJson)
+		packedWrapper.storageCodec = descriptor.codecId; packedWrapper.rowFormat = 1
+		local plainWrapper = _HttpService:JSONDecode(original.storedJson)
+		plainWrapper.storageCodec = descriptor.codecId; plainWrapper.rowFormat = 0
+		local compactJson = _HttpService:JSONEncode(packedWrapper)
+		local plainJson = _HttpService:JSONEncode(plainWrapper)
+		local storedJson = string.len(compactJson) < string.len(plainJson) and compactJson or plainJson
+		return { ok = true, code = "OK", storedJson = storedJson,
+			logicalBytes = packed.package.logicalBytes, storedBytes = string.len(storedJson) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeHistoryRows(string raw, table descriptor, table aliasDescriptor)
+		local wrapper = _HttpService:JSONDecode(raw)
+		if type(wrapper) ~= "table" or wrapper.storageCodec ~= descriptor.codecId
+			or (wrapper.rowFormat ~= 0 and wrapper.rowFormat ~= 1) then
+			return { ok = false, code = "PERSIST_HISTORY_ROWS", logicalJson = "", needsRewrite = false }
+		end
+		local rowFormat = wrapper.rowFormat
+		wrapper.storageCodec = aliasDescriptor.codecId
+		local decoded = self:DecodePayload(_HttpService:JSONEncode(wrapper), aliasDescriptor)
+		if not decoded.ok then return decoded end
+		if rowFormat == 0 then
+			if string.len(decoded.logicalJson) > self.MaxHistoryLogicalBytes then
+				return { ok = false, code = "PERSIST_HISTORY_LOGICAL_SIZE", logicalJson = "", needsRewrite = false }
+			end
+			decoded.storedBytes = string.len(raw)
+			return decoded
+		end
+		local restored = self:UnpackHistoryRows(_HttpService:JSONDecode(decoded.logicalJson))
+		restored.storedBytes = string.len(raw)
+		return restored
+	end
 
 	@ExecSpace("ServerOnly")
 	method string ChooseAliasPrefix(string raw)

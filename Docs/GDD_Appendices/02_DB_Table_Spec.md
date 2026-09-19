@@ -421,6 +421,8 @@ RunHistory의 summary는 빈 보상 하위 테이블을 생략하는 JSON-safe �
 
 `RunHistory.pendingReplayDeletes`는 최근 기록에서 퇴거된 수동 리플레이의 삭제 예약이다. 수동 비중복 정산은 새 기록 추가 전에 이전에 저장된 예약을 처리하고, 성공한 삭제의 예약 해제를 같은 정산 commit에 포함한다. 삭제 실패 예약은 유지하며 정리 예외는 정리 전 payload로 복원한다. 후속 정산 저장 실패로 복원된 예약은 이미 없는 본문에도 멱등 재시도한다. 현재 정산이 새로 만든 예약은 commit 전에 실행하지 않는다. 기존 기록 조회도 예약을 처리한다. 저장 코덱은 `RUN_HISTORY_ROWS_1`이며 최대 30720바이트 한도를 유지한다. 계속 실패하는 삭제 예약의 폐기·유실 보정 정책은 추가하지 않는다.
 
+RunHistory는 `RUN_HISTORY_TEXT_KEYS_1`의 68개 고정 속성 별칭을 재사용한다. 현재 `RUN_HISTORY_ROWS_1` 저장은 reportFacts·summary.items의 반복 행 설명과 숫자 값을 분리한 `rowFormat=1`과 별칭만 적용한 `rowFormat=0` 중 작은 쪽을 선택한다. 논리 schemaVersion=1·최근 20건·summary와 전체 reportFacts·삭제 예약은 그대로 유지하며 클라이언트에는 복원된 논리 JSON을 전달한다. 기존 별칭 없는 JSON은 DecodePayloads/HydrateLogical 경로에서 `UNWRAPPED`, 기존 TEXT_KEYS_1 wrapper는 `CODEC_UPGRADE` 재작성 대상으로 분류한다. 새 형식의 행 참조·별칭 지문·논리 크기 검증에 실패하면 부트스트랩은 상태 반영·저장 배치 진행 전에 중단한다. 새로운 저장은 코덱 적용 후 크기로 경고 24576/최대 30720바이트를 검사하며, 여전히 한도를 넘는 내용은 생략하지 않고 저장 실패와 기존 UoW 복원으로 처리한다. 이 코덱은 가능한 모든 보상 조합의 크기 상한을 보장하지 않는다.
+
 ### 탐험 전투 재생과 분할 체크포인트
 
 수동 전투의 ActiveRun.run.pendingBattle은 battleId와 서버 전용 storageKey를 보관한다. 재생 원문은 `battle-replay:<battleId>`에 먼저 저장하고, 참조와 전투 결과를 같은 ActiveRun commit으로 확정한 뒤 공개한다. 원문은 JSON-safe 정규화 후 290000바이트 이하만 허용하며 ACK commit 성공 후 삭제한다. ACK는 `lastAcknowledgedBattleId`를 남기고 피해·화물 변경을 반복하지 않는다.

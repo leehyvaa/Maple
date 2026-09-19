@@ -1,18 +1,18 @@
 # 연속 검토 제어 기록
 
-갱신: 2026-09-18 KST. 체크포인트 본문 해석에서 예외가 상위 요청/기록 조회로 탈출하는 경계를 로컬 재현하고 최소 보호를 추가했다. 기존 코덱 거절·정상 복구·상태 보존을 검증했다.
+갱신: 2026-09-19 16:48 KST. CODEC_UPGRADE bootstrap 저장 실패·불완전 ACK 이후 요청 차단과 새 로그인 복구를 검증했다. 새3메서드/11사례·기존6메서드/20사례 통과, 제품 결함 가설 기각·회귀 확장 완료다.
 
 ## 현재 작업
 
-- 현재 ID `CHECKPOINT-DECODE-FAILURE-20260918`: **DONE / 신규4+기존17=21메서드 PASS + architecture PASS / 엔진 미검증**. 실제 코덱에서 JSON 해석 예외가 나면 조회 결과 대신 예외로 탈출하던 반환 경계를 보완했다.
-- branch `feature/ui4`, HEAD `d9a26eb63f7a630a2eeff9912c876cd410d002ea`, 빈 index. `/dungeonexplorers` = `C:\DungeonExplorers`. 직전65개 변경을 이어받았다. 제품 변경은 Checkpoint.Load의 본문 해석 부분뿐이다. 새 회귀1개·등록·DB02/Guide·증거·기록을 추가했으며 기존 코덱/별칭/fixture는 수정하지 않았다.
-- 재현41237/c6efe5: 실제 Payload/TextKey·CSV 별칭 카탈로그를 기존 JSON 포트에 연결한4메서드12입력 중4 assertion 실패. current/unwrapped2입력과 명시적 코덱6거절은 통과하지만 JSON 문법 오류 예외가 직접 Load·진행/리플레이 LoadSession→Execute·상세 LoadArchive로 탈출했다. native JSON 예외를 관측한 것은 아니다.
-- 최소 보완: 청크/바이트 검증 뒤 DecodePayload·JSONDecode 구간만 pcall로 보호한다. 예외는 CHECKPOINT_INVALID·고정 경고로 반환하고 기존 PERSIST_CODEC_* 및 정상 value는 그대로 반환한다. 저장 IO/페이지 이동·본문/참조 삭제·자동 복구·저장 버전은 변경하지 않았다.
-- 동일4개 시험17577/b77bfd는4/4(4.008초) 통과. 현재 ACTIVE_RUN_TEXT_KEYS_3·unwrapped 입력, 잘못된 wrapper/지문/별칭/스키마 거절과 정상 재조회 확인. 인접 리플레이·상세 기록의 예외도 같은 원인으로 차단되며 캐시/작업/참조·manifest/청크를 보존한다. 시험 입력 정정 후 재조회일 뿐 native 수리 기능이 아니다.
-- 마지막 관련62011/2612c5: 기존 상세6/6(1.626초)+live11/11(1.856초), architecture PASS578·종료0. [전후 원시 결과·61개 SHA·범위/한계](ReviewEvidence/2026-09-18/checkpoint_decode_failure_verification.json), 기록2026-09-17 23:47:38 UTC. 실행775개 지문 변화0, 보호 블록을 역적용한 메모리 비교는 최초 소스와 동일하다.
-- API 한계 확인: HttpService.d.mlua와 공식 미러 p805/가이드 p1113·1114·1073은 JSON 변환을 설명하지만 잘못된 입력의 반환/예외를 규정하지 않는다. 이번 재현은 기존 host json.loads의 실제 문법 예외이며 native 같은 입력의 증상은 미검증이다. 정상 native 동작을 변경했다고 확대하지 않는다.
-- 다음 행동 하나: `AutoSnapshotRetentionLogic.LoadArchive`가 유효한 JSON/코덱을 통과한 detailCheckpoint의 archive 형식과 explorationId/storageKey 결합을 검증하는지 생산자→복원→상위 소비를 좁게 확인한다. 완료 기준은 잘못된 상세 봉투가 예외나 다른 탐험 상세로 게시되는지 코드·가능한 로컬 입력으로 확정 또는 배제하는 것이다. 아직 이 형식/결합 입력 실행 없음.
-- 문서: DB02·Guide에 해석 예외의 조회 실패 변환·기존 코덱 오류 유지·실패 원문 보존 반영, 회귀 storage/core·README 등록. 본문·GDD06·Matrix·DATA/ASSET 추가 영향 없음. 직전 페이지5입력([증거](ReviewEvidence/2026-09-18/checkpoint_page_load_review.json))·ready17·공통게임9/9·HP 경계는 재검토하지 않았다. native JSON/IO·실제 RPC/저장/재접속/Maker·전체 호스트/release audit 미실행, 정체0, 하위 에이전트 없음.
+- 현재 ID `RUN-HISTORY-CODEC-COMPATIBILITY-20260919 / BOOTSTRAP_COMMIT_ACK`: **잘못된 준비 상태·중복 재작성 가설 기각 / 회귀 확장 완료 / 엔진 미검증**. Control의 다음 행동을 수행했다. 실제 LoadAndBootstrap→decode/codecRewrite→검증용 hydrate→CommitBootstrapWrites→FailLoad/성공 활성화를 연결했고 제품 변경은 없다.
+- branch `feature/ui4`, HEAD `edfb239fe9e4bf8fffaf7e9bb284eba050442199`, `/dungeonexplorers` = `C:\DungeonExplorers`. 시작104개 변경 SHA/기존 기록 백업은 TEMP `de-codec-bootstrap-20260919-od_lytkv/baseline.json`(de8237). 이번 변경은 기존 bootstrap 회귀·시험 README/catalog·Control/Status와 실행 증거1개다. 시작 UI·제품 변경과 Contract를 보존한다.
+- 코드 근거: Manager:254-301은 임시 배치를 현재 인코딩으로 수집하고 commit 결과를 검사한다. Batch:128-145/Value:61-75는 오류 코드0이어도 기대 키가 빠지면 BOOTSTRAP_WRITE_0을 반환한다. Manager:233-250/569-605는 실패 뒤 LoadComplete/LoadSucceeded/RequestReady=false와 terminal 처리를 유지하며 저장 실패를 읽기 재시도로 분류하지 않는다.
+- 새11사례: 정상1, 오류1000004/예외×DB 미반영/전체 반영4, 빈 ACK/nil/PlayerCore만 ACK×미반영/전체 반영6이다. 마지막6은 RunHistory 재작성과 publicOwnerId 보충의2-key 배치를 사용한다. 실패 중 hooks/timers0·조회 LOAD_NOT_READY·mutation PROFILE_NOT_LOADED·일반/자동 저장 진입 차단을 확인했다. 각 native 결과는 명시적 호스트 주입이다.
+- 마지막 새 실행 근거 2026-09-19 16:48 KST 기록(c120d3): 새3메서드/11사례 PASS(7655d3/session23572/b6b75f,26.065초), 기존6메서드/20사례 PASS(3c8ee6/session21749/502762,35.761초). 새 컴포넌트로 실제 LoadAndBootstrap을 다시 호출하면 저장본이 구형일 때만1회 재작성, 이미 ROWS_1이면0회다. 정상 로드 중복 호출도 읽기/쓰기0이며 전체 history 필드를 보존했다.
+- [실행·직접 관련35개 입력 SHA](ReviewEvidence/2026-09-19/run_history_bootstrap_commit_verification.json). bootstrap 회귀 SHA `e6ba09e76a658f44be22b2747912b3bdfa6ba90625e94ea8fee7364b511b12ca`. 기존6개 테스트 클래스 AST가 HEAD와 같고 [기존 호환 증거](ReviewEvidence/2026-09-19/run_history_codec_compatibility_verification.json)의196개 입력도 동일해 그6+4회귀는 재실행하지 않았다.35/196은 입력 식별 수이며 테스트 개수가 아니다.
+- 상태 소유권/한계: bootstrap commit 실패 시 검증된 논리 데이터가 컴포넌트에 남지만 요청·저장 gate가 소비를 차단한다. UoW rollback으로 원문을 복원한다고 주장하지 않는다. 실제 Registry/코덱/RunHistory 검증·batch/manager/계정 gate를 실행했다. 합성 저장기록3건·native JSON/IO/List ACK·신원·타이머·kick·다른 도메인 의미 검증/변환·훅 본문은 포트다. 이번 재로드는 readiness를 수동으로 열지 않았으나 실제 재접속은 아니다.
+- 다음 행동 하나: 같은 코덱 호환 ID에서 ProfileCode 저장소가 비고 UserId에 TEXT_KEYS_1 프로필이 남은 입력의 legacyOwnerCopy+CODEC_UPGRADE 통합 배치 → 저장 실패/불완전 ACK → 구주소 원본 보존과 새주소 재로드를 확인한다. 완료 기준은 두 저장소 소유권·단일 배치·요청 차단/재시도의 새 근거다. 이번 동일 주소의 성공/실패·기존 크기/순서는 새 변경 없이 반복하지 않는다.
+- 문서 영향: 게임 구현 변경이 없어 DB02:117-121/424·Guide:831-833/982·Matrix:451과 충돌 없음, 시험 README/catalog만 범위를 갱신했다. HISTORY_PAYLOAD_CAPACITY의 장비 반례 현행 저장 성공은 [직전 증거](ReviewEvidence/2026-09-19/run_history_equipment_retry_verification.json)를 유지하며 조기 퇴거/장기 삭제 장애 정책 보류도 유지한다. JSON_TABLE_ARGUMENT 종결 유지. 정체0·위임0·Maker refresh/build/play/logs 미실행.
 
 ## 직전 게임 계약 (이력)
 
@@ -98,7 +98,7 @@
 - 다른 항목의 이력은 [연속 검토 상태](Continuous_Review_Status.md)에서 필요 부분만 확인한다. 이전 루프의 전체 미완료 목록을 이 파일에서 새로 확정하지 않는다.
 ## 지침 로드 기록
 
-최초 원문 로드 2026-09-13 T37/10942b. 2026-09-18 기존12개 SHA 동일(8a7cf9), Foundation은 재개 예외로 복원했다. AGENTS·scripting·verify·datastorage·Any·combat-system과 dataset 원문을 읽었다. dataset의1-based GetCell·문자열 CSV 계약으로 테스트 포트를 구성했고 해시는529c82에 확인했다. 엔진 API/타입 변경 없음. 다음 재개도 변경 여부와 실제 도메인에 따라 필요한 원문만 읽는다.
+최초 원문 로드 2026-09-13 T37/10942b. 이번 재개에서 아래14개 SHA가 모두 일치했다(de8237). 현재 문맥의 AGENTS·scripting·verify·datastorage와 재개 기록을 재사용하고 Any 원문을 다시 읽었다. 동일 Foundation 전문과 무관한 도메인 스킬은 반복하지 않았다. HttpService.d.mlua:19-21의 table 계약을 테스트에 유지하고 UserDataStorage.d.mlua:100-103의 TransactSetAndWait 인자/결과를 직접 확인했다. 엔진 정의·any 시그니처 변경 없음.
 | 경로 | SHA-256 |
 |---|---|
 | `AGENTS.md` | `5b67c62513d43ffde862ec9566e120cc07c01a69ad9981960dc399fc0fddc54a` |
@@ -116,5 +116,5 @@
 | `.agents/skills/msw-combat-system/SKILL.md` | `5c23a667f0d8a7d8cd3a52cb98cd7d01cac5066d467b30c308089f3c05ccc717` |
 | `.agents/skills/msw-general/references/dataset.md` | `afbb15ffd02b7254c9d5a9eae381203415e262de48c73bb18dbcb1c44368225e` |
 
-핵심 제약: UI 최적화·기획/밸런스 변경 제외. commit/amend/push/staging/branch 전환/reset/clean 금지. 시작 변경과 타 세션 작업 보존. Archive/.ai-bridge·지침·스킬·자동화 설정 수정 금지. 구조 파일 builder 사용, Environment/.d.mlua·codeblock·directory·common 메타데이터 보호. any 작업은 지정 규정 선행. 이번 대상은 전투/교환 회귀이며 UI 구조 변경 없음.
+핵심 제약: UI 최적화·기획/밸런스 변경 제외. commit/amend/push/staging/branch 전환/reset/clean 금지. 시작 변경과 타 세션 작업 보존. Archive/.ai-bridge·지침·스킬·자동화 설정 수정 금지. 구조 파일 builder 사용, Environment/.d.mlua·codeblock·directory·common 메타데이터 보호. any 작업은 지정 규정 선행. 이번 대상은 탐험 저장/복원 경계이며 UI 구조 변경 없음.
 웹 환경: 로컬 스킬은 Core read로 읽는다. Maker 연결 요청·대체 proxy/wrapper/HTTP 탐색 금지, Maker/native 저장/RPC/재접속 미실행. Operations 바로 아래는 Contract·Control·Status만 작성하며 Contract는 새 사용자 계약 때만 수정한다. 증거는 ReviewEvidence/날짜, 조사는 tools/msw/probes, 회귀는 tools/msw/tests에 둔다. 실제 후속 지시와 session_finish의 HELD/RELEASED를 따르며 별도 Goal 도구는 사용하지 않는다.

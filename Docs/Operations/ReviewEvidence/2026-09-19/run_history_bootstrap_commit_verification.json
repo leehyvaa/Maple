@@ -1,0 +1,168 @@
+{
+  "issue_id": "RUN-HISTORY-CODEC-COMPATIBILITY-20260919",
+  "subcase": "BOOTSTRAP_COMMIT_ACK",
+  "recorded_at": "2026-09-19T16:48:00.173756+09:00",
+  "phase": "REJECTED_UNSAFE_READINESS_OR_DUPLICATE_REWRITE_LOCAL_ENGINE_UNVERIFIED",
+  "product_changes": 0,
+  "branch": "feature/ui4",
+  "head": "edfb239fe9e4bf8fffaf7e9bb284eba050442199",
+  "baseline": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-codec-bootstrap-20260919-od_lytkv\\baseline.json",
+  "validation": [
+    {
+      "command": "python -B tools/msw/tests/storage/bootstrap_load_retry_regression.py BootstrapCodecRewriteRegressionTests",
+      "execution": "7655d3/session23572/b6b75f",
+      "tests": 3,
+      "scenarios": 11,
+      "seconds": 26.065,
+      "exit_code": 0,
+      "result": "OK"
+    },
+    {
+      "command": "python -B tools/msw/tests/storage/bootstrap_load_retry_regression.py BootstrapLoadRetryRegressionTests",
+      "execution": "3c8ee6/session21749/502762",
+      "tests": 6,
+      "scenarios": 20,
+      "seconds": 35.761,
+      "exit_code": 0,
+      "result": "OK"
+    }
+  ],
+  "cases": {
+    "success": {
+      "scenarios": 1,
+      "initial_batch_keys": [
+        "RunHistory"
+      ],
+      "repeated_loaded_call_reads": 0,
+      "fresh_login_extra_writes": 0
+    },
+    "storage_error_or_exception": {
+      "scenarios": 4,
+      "modes": [
+        "1000004",
+        "exception"
+      ],
+      "durable_outcomes": [
+        "no_keys_written",
+        "all_keys_written"
+      ],
+      "after_failure": "load flags false, terminal kick port once, no hooks/timers, read/mutation/save gates reject",
+      "fresh_login": "read durable storage; one rewrite if old value remains, zero if ROWS_1 already committed"
+    },
+    "incomplete_ack": {
+      "scenarios": 6,
+      "batch_keys": [
+        "RunHistory",
+        "PlayerCore"
+      ],
+      "ack_variants": [
+        "empty list",
+        "nil",
+        "PlayerCore only"
+      ],
+      "durable_outcomes": [
+        "no_keys_written",
+        "all_keys_written"
+      ],
+      "failure_code": "BOOTSTRAP_WRITE_0",
+      "fresh_login": "preserve committed publicOwnerId; perform missing whole rewrite only"
+    }
+  },
+  "ownership": {
+    "component_after_failed_commit": "validated logical RunHistory remains hydrated, inaccessible behind load/readiness/save gates; no bootstrap UoW rollback is claimed",
+    "stored_value": "RunHistory old input and unrelated stored domains preserved when no write took effect",
+    "logical_history": "all fields equal after failures/reloads, including 3 entries, sequences, summary/reportFacts, unknown fields, Unicode, false values and pendingReplayDeletes"
+  },
+  "source_references": {
+    "prepare_commit": "PlayerDBManagerComponent.mlua:254-301",
+    "load_outcome": "PlayerDBManagerComponent.mlua:233-250,305-350,569-605",
+    "complete_ack": "PersistenceBootstrapWriteBatchLogic.mlua:128-145; MasterDataValueLogic.mlua:61-75",
+    "read_gate": "GameRequestBridgeComponent.mlua:232-255",
+    "mutation_save_gates": "PlayerSaveCoordinatorComponent.mlua:16-40,229-248; PlayerDBManagerComponent.mlua:439-475"
+  },
+  "limitations": [
+    "Lua 5.4 host lowering and JSON serializer; JSONEncode(table) argument guard is enforced, native JSON format/number/empty-table behavior unverified",
+    "Synthetic 3-entry stored history, not a gameplay-produced payload or new size bound",
+    "Current CSV descriptors/codecs and actual registry/history validators; unrelated domain semantic validators/MigrateToCurrent and empty expansion/lock repair/skill-fold paths are ports",
+    "Native one-page read, atomic storage outcomes, list ACKs, owner identity, timers, clock, published kick and login hook bodies are ports",
+    "Fresh host components reload through actual LoadAndBootstrap; no manual readiness flip is used, but real reconnect/entity destruction/parallel execution is unverified",
+    "No Maker refresh/build/play/logs, native DataStorage, real RPC or whole-project suite executed"
+  ],
+  "document_impact": "No gameplay/spec implementation change. DB02:117-121/424, Guide:831-833/982, Matrix:451 are consistent; test README/catalog descriptions updated.",
+  "prior_compatibility_reuse": {
+    "evidence": "run_history_codec_compatibility_verification.json",
+    "unchanged_input_count": 196,
+    "rerun": false
+  },
+  "input_sha256": {
+    "Docs/Architecture_Guide.md": "788236e2d1c3e89485a83c5280e525b3ba2027ded75eceece14fbbc5c2f0c9df",
+    "Docs/GDD_Appendices/02_DB_Table_Spec.md": "d721d3821481e8a5aaed50b688b59094d02840a1d42215c27f0d1d6c1392f4a0",
+    "Docs/StateMachine_Matrix.md": "fddf1e14c30120892d38b64770ad7f1d63471f9e2c0ab4e1932917bc35262264",
+    "Environment/NativeScripts/Misc/UserDataStorage.d.mlua": "9f8e7f7d926466ea852499f77c8a250698136bc545909c544035cb47c042526f",
+    "Environment/NativeScripts/Service/HttpService.d.mlua": "7a4f5362cd2a6390de05873dfb8317dec6ee822f8570c89c9f66aad3fbeea62b",
+    "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv": "3825641469559376c15a72f60762b5b7071a3c7fa78ed751658370a387757098",
+    "RootDesk/MyDesk/Data/Catalogs/DataSetManifestData.csv": "bf669b6906292a43f4384dc844571e02aa48a516bfcf4cc9d4679e84eac07406",
+    "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "83e45bbd0a6cf1b463a331922e9be599309b702ab4d69cfaa948e1780cc15670",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceCodecAliasData.csv": "0fbd48641118e86d1bec48e3c8a93e092ccaa5f85e82b89c495851fd4de9eac2",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "ca638684328adb5afea61f842fdb6ed8d6f442a26816eb43db576b094815d55b",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+    "RootDesk/MyDesk/Player/AccountLoginHookRegistryLogic.mlua": "a8eac3dc81a1f3f59cd86f27c5322c67f25ffbe4dc58c434b0837be4358b7809",
+    "RootDesk/MyDesk/Player/Application/AccountMigrationLogic.mlua": "57ff189c83d6c7d019627e3c179c9f6ec7b1e691f340f15e44806ce2c52b9194",
+    "RootDesk/MyDesk/Replay/State/RunHistoryComponent.mlua": "7f54740c9d276e7c664cb69a5dd6d26f942277c219e62a5d01e9982254c25a31",
+    "RootDesk/MyDesk/Season/Domain/PaidCrystalLedgerLogic.mlua": "b2c84b4a971bc74a8dbc4118a39e74aa9ed8c718eefb3590400e100cf35c2be4",
+    "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua": "a3abae119b89477557870ab0d085a47ee0d4cb9213802b294863f969951a741b",
+    "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+    "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+    "RootDesk/MyDesk/Shared/Common/ValidationResultLogic.mlua": "7b6a739541d730f82ff2f381145453fb1110474fcfb3d2f2cf8d68137a34ac94",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "7733242de4a02fed90eb8e67cba4d16db1f96882f2315a365cd449058a22eb7d",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceBootstrapWriteBatchLogic.mlua": "bb4aa0e55569b811c46f70f0bd74c3f940655086fdf62cc3985726acac9e8233",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceCodecAliasCatalogLogic.mlua": "345dca7240cb795a4e2f1b3c3341199375c4d4de4b169c86e94c1fe3b196847f",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceDomainRegistryLogic.mlua": "2be152fc092bff48f682084e5e414fcc541bf996a5b6b39841e82f09854dface",
+    "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCacheLogic.mlua": "206cb7bcb825800f1402cd999378f9ae0a4233728cb3bd5e0f2c6d03468e9fb5",
+    "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCodecLogic.mlua": "c60b521f26fe4963c681d1a7078526e34dc0d0c22950a82e41b496aaee729bc3",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua": "344391e3186017acd77519ead999d5ce207d2a2d9a8f54daeea99342ded14090",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceTextKeyCodecLogic.mlua": "5d443774602942ebf73c15452f54e570cef805a54cd0098f76de1f269cc76328",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua": "0090c812aafc376e6e849331ad927bc63637aec5a69e42928e1c3a61718c70da",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua": "e99521b6b3363702356c4354cb9c28520e6888ddddf0f0dfc0a7582ddf48fd78",
+    "tools/msw/mlua_test_harness.py": "db19947e2cb052f038d8b3185e81bd66664a1ed19ca168f1726dacb1b0d544e6",
+    "tools/msw/tests/exploration/live_auto_checkpoint_regression.py": "2e78fdc80361ec722ffbbc24202b4f8755bfc3114e562e73a4d75aa7fe6df4f0",
+    "tools/msw/tests/storage/bootstrap_load_retry_regression.py": "e6ba09e76a658f44be22b2747912b3bdfa6ba90625e94ea8fee7364b511b12ca",
+    "tools/msw/tests/storage/checkpoint_decode_failure_regression.py": "3e7d50b271aa0e45db8b633ed5f55282519a7595fb0a7018371967c6db3af32a",
+    "tools/msw/tests/storage/exploration_checkpoint_archive_regression.py": "edc657ff4561bf595f4a6a1c0b2093a1157cc97fd661d42cd680048a05c8b6b9"
+  },
+  "pre_record_checks": {
+    "existing_test_class_ast_unchanged": true,
+    "changed_initial_paths": [
+      "tools/msw/tests/README.md",
+      "tools/msw/tests/test_catalog.json"
+    ],
+    "guidance_matches": true
+  },
+  "next_boundary": "Legacy UserId container TEXT_KEYS_1 -> ProfileCode legacyOwnerCopy plus CODEC_UPGRADE shared transaction -> failed/incomplete ACK -> preservation of old container and fresh destination reload.",
+  "final_checks": {
+    "at": "2026-09-19T16:49:55.280805+09:00",
+    "direct_inputs_unchanged": 35,
+    "guidance_unchanged": 14,
+    "initial_files": 104,
+    "changed_initial_paths": [
+      "Docs/Operations/Continuous_Review_Control.md",
+      "Docs/Operations/Continuous_Review_Status.md",
+      "tools/msw/tests/README.md",
+      "tools/msw/tests/test_catalog.json"
+    ],
+    "additional_paths": [
+      "Docs/Operations/ReviewEvidence/2026-09-19/run_history_bootstrap_commit_verification.json",
+      "tools/msw/tests/storage/bootstrap_load_retry_regression.py"
+    ],
+    "working_tree_entries": 106,
+    "control_lines": 120,
+    "status_prefix_preserved": true,
+    "contract_unchanged": true,
+    "index_empty": true,
+    "branch_head_unchanged": true,
+    "python_ast": "OK",
+    "single_test_registration": "OK",
+    "product_changes": 0
+  }
+}

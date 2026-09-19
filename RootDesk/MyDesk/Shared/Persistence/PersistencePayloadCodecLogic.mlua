@@ -13,6 +13,10 @@ script PersistencePayloadCodecLogic extends Logic
 
 	property string LegacyActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_2"
 
+	property string RunHistoryCodecId = "RUN_HISTORY_TEXT_KEYS_1"
+
+	property string RunHistoryRowCodecId = "RUN_HISTORY_ROWS_1"
+
 	-- Rewrite reason codes. needsRewrite alone conflates "stored without a codec wrapper" with
 	-- "stored by a legacy codec"; only the latter two gate the 2026-Q4 legacy sunset, so callers
 	-- that measure rewrite completion must branch on rewriteReason, not on needsRewrite.
@@ -23,6 +27,8 @@ script PersistencePayloadCodecLogic extends Logic
 	property string RewriteReasonLegacyCodec = "LEGACY_CODEC"
 
 	property string RewriteReasonLegacyIterative = "LEGACY_ITERATIVE"
+
+	property string RewriteReasonCodecUpgrade = "CODEC_UPGRADE"
 
 	@ExecSpace("ServerOnly")
 	method boolean IsLegacyRewriteReason(string rewriteReason)
@@ -45,6 +51,8 @@ script PersistencePayloadCodecLogic extends Logic
 			or codecId == self.LegacyCharactersCodecId
 			or codecId == self.ActiveRunCodecId
 			or codecId == self.LegacyActiveRunCodecId
+			or codecId == self.RunHistoryCodecId
+			or codecId == self.RunHistoryRowCodecId
 	end
 
 	@ExecSpace("ServerOnly")
@@ -53,6 +61,8 @@ script PersistencePayloadCodecLogic extends Logic
 		return codecId == self.PassThroughCodecId
 			or codecId == self.CharactersCodecId
 			or codecId == self.ActiveRunCodecId
+			or codecId == self.RunHistoryCodecId
+			or codecId == self.RunHistoryRowCodecId
 	end
 
 	@ExecSpace("ServerOnly")
@@ -82,6 +92,10 @@ script PersistencePayloadCodecLogic extends Logic
 			end
 			raw = decoded.logicalJson
 		end
+		if descriptor.codecId == self.RunHistoryRowCodecId then
+			return _PersistenceTextKeyCodecLogic:EncodeHistoryRows(raw, descriptor,
+				{ codecId = self.RunHistoryCodecId, schemaVersion = descriptor.schemaVersion })
+		end
 		return _PersistenceTextKeyCodecLogic:EncodePayload(raw, descriptor)
 	end
 
@@ -109,8 +123,20 @@ script PersistencePayloadCodecLogic extends Logic
 				needsRewrite = unwrappedRewrite, rewriteReason = unwrappedReason }
 		end
 		local storedCodecId = wrapper.storageCodec
+		if descriptor.codecId == self.RunHistoryRowCodecId and storedCodecId == self.RunHistoryCodecId then
+			local previous = _PersistenceTextKeyCodecLogic:DecodePayload(raw,
+				{ codecId = self.RunHistoryCodecId, schemaVersion = descriptor.schemaVersion })
+			if previous.ok then previous.needsRewrite = true; previous.rewriteReason = self.RewriteReasonCodecUpgrade end
+			return previous
+		end
 		if descriptor.codecId ~= self.PassThroughCodecId and storedCodecId == descriptor.codecId then
-			local current = _PersistenceTextKeyCodecLogic:DecodePayload(raw, descriptor)
+			local current = nil
+			if descriptor.codecId == self.RunHistoryRowCodecId then
+				current = _PersistenceTextKeyCodecLogic:DecodeHistoryRows(raw, descriptor,
+					{ codecId = self.RunHistoryCodecId, schemaVersion = descriptor.schemaVersion })
+			else
+				current = _PersistenceTextKeyCodecLogic:DecodePayload(raw, descriptor)
+			end
 			if current.rewriteReason == nil then
 				current.rewriteReason = self.RewriteReasonNone
 			end
