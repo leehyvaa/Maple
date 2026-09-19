@@ -1,0 +1,469 @@
+{
+  "issue_id": "MANUAL-REPLAY-RETENTION-ORDER-20260919",
+  "verdict": "REJECTED: premature deletion or false replay availability was not reachable from the current eviction producer across the exercised failure/retry paths. No product change.",
+  "at": "2026-09-19T09:53:01.650377+09:00",
+  "branch": "feature/ui4",
+  "head": "edfb239fe9e4bf8fffaf7e9bb284eba050442199",
+  "python": "3.13.14",
+  "previous_issue_closure": {
+    "issue_id": "MANUAL-CLAIM-ARCHIVE-RETRY-20260919",
+    "reference": "Docs/Operations/ReviewEvidence/2026-09-19/manual_claim_archive_retry_verification.json",
+    "inputs_unchanged": 36,
+    "prior_scenarios_rerun": false,
+    "source_docs_status_control_agree": true,
+    "tool_chunks": [
+      "568b5e",
+      "d54a89"
+    ]
+  },
+  "scope": "Actual claim/eviction/UoW/request/FIFO/account wrapper/atomic coordinator/retention/JSON projection/cache/consumer handler. Host JSON/storage/clock/identity/readiness/catalog hydration/serialization/reward magnitude and geometry/transport ports. No existing regression bodies rerun; no Maker/native account or reconnect execution.",
+  "source_evidence": [
+    "SettlementRewardSupportLogic:302-355 creates the eviction and pendingReplayDeletes in the same RunHistory draft; UPDATE_HISTORY:508-510 is the last settlement stage.",
+    "ClaimManual:212-220 includes ActiveRun and RunHistory in one UoW; Commit:276-290 returns a failed claim after UoW:100-102 restores both on failed saving.",
+    "Coordinator:313-318 blocks uncertain commits; DBManager.BlockUnsafeSaves:557-565 clears LoadComplete as well as readiness. History request:273-276 rejects this account before deletion.",
+    "RequestGetRunHistory:280-285 cleans up prior persisted reservations, saves removed reservations, then projects the retained rows. Cleanup:393-409 keeps deletion failures and removes only successful reservations.",
+    "SharedEndgameStorageLogic.DeleteUserJson:101-111 treats missing keys as successful cleanup. A failed reservation-clear commit can safely replay deletion after a fresh host reload.",
+    "HeadquartersNavigationSupportLogic.OpenHistory:122-137 generates request identity; HeadquartersUILogic:799-809/821-847 verifies identity/screen/success before publishing rows; BuildCachedRunHistoryJson:422-436 tracks dataVersion."
+  ],
+  "runs": [
+    {
+      "at": "2026-09-19T09:48:08.961606+09:00",
+      "tool_chunks": [
+        "3491d3",
+        "e70ddb"
+      ],
+      "scenarios": [
+        {
+          "case": "durable_eviction_precedes_delete_and_consumer",
+          "passed": true,
+          "history_responses": 2,
+          "claim_responses": 1,
+          "delete_attempts": 1,
+          "transaction_attempts": 2,
+          "blocks": 0,
+          "renders": 2
+        },
+        {
+          "case": "uncommitted_eviction_rolls_back_and_cannot_delete",
+          "passed": true,
+          "history_responses": 2,
+          "claim_responses": 1,
+          "delete_attempts": 0,
+          "transaction_attempts": 1,
+          "blocks": 1,
+          "renders": 1
+        },
+        {
+          "case": "uncertain_committed_eviction_is_deleted_only_after_reload",
+          "passed": true,
+          "history_responses": 2,
+          "claim_responses": 1,
+          "delete_attempts": 1,
+          "transaction_attempts": 2,
+          "blocks": 1,
+          "renders": 1
+        },
+        {
+          "case": "delete_failure_preserves_reservation_until_retry",
+          "passed": true,
+          "history_responses": 2,
+          "claim_responses": 1,
+          "delete_attempts": 2,
+          "transaction_attempts": 2,
+          "blocks": 0,
+          "renders": 2
+        },
+        {
+          "case": "cleanup_ack_failure_retries_missing_blob_idempotently",
+          "passed": true,
+          "history_responses": 3,
+          "claim_responses": 1,
+          "delete_attempts": 2,
+          "transaction_attempts": 3,
+          "blocks": 1,
+          "renders": 2
+        },
+        {
+          "case": "cleanup_collection_refusal_defers_ack_until_reload",
+          "passed": true,
+          "history_responses": 3,
+          "claim_responses": 1,
+          "delete_attempts": 2,
+          "transaction_attempts": 2,
+          "blocks": 0,
+          "renders": 3
+        },
+        {
+          "case": "partial_cleanup_keeps_only_failed_reservations",
+          "passed": true,
+          "history_responses": 2,
+          "claim_responses": 2,
+          "delete_attempts": 3,
+          "transaction_attempts": 4,
+          "blocks": 0,
+          "renders": 2
+        },
+        {
+          "case": "post_history_application_exception_blocks_uncommitted_deletes",
+          "passed": true,
+          "history_responses": 2,
+          "claim_responses": 0,
+          "delete_attempts": 0,
+          "transaction_attempts": 0,
+          "blocks": 1,
+          "renders": 1
+        },
+        {
+          "case": "delete_exception_retains_reservation_and_releases_queue",
+          "passed": true,
+          "history_responses": 1,
+          "claim_responses": 1,
+          "delete_attempts": 2,
+          "transaction_attempts": 2,
+          "blocks": 1,
+          "renders": 1
+        }
+      ],
+      "probe_path": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-replay-delete-review-20260919-w44ii42w\\retention_probe_base.py",
+      "probe_sha256": "db045985a79683e4742a6dc49065a8cc26ef221f1b58e522ddd47839be1eb3df",
+      "completion": "All nine scenario assertions completed and result.json was saved. The terminal continuation refused EXEC_SESSION_ANONYMOUS after chat identity recovered. The finished process was not rerun; its saved result was inspected. Original process exit code was not retrieved."
+    },
+    {
+      "at": "2026-09-19T09:51:38.124034+09:00",
+      "tool_chunks": [
+        "a3e62d",
+        "57c58d"
+      ],
+      "scenarios": [
+        {
+          "case": "claim_retry_retained_archive_cleanup_ack_before_commit_failure",
+          "passed": true,
+          "history_responses": 2,
+          "claim_responses": 2,
+          "delete_attempts": 2,
+          "transaction_attempts": 4,
+          "blocks": 2,
+          "renders": 2
+        },
+        {
+          "case": "claim_retry_retained_archive_cleanup_ack_after_commit_failure",
+          "passed": true,
+          "history_responses": 2,
+          "claim_responses": 2,
+          "delete_attempts": 1,
+          "transaction_attempts": 3,
+          "blocks": 2,
+          "renders": 2
+        },
+        {
+          "case": "repeated_claim_failure_preserves_old_records_until_successful_retry",
+          "passed": true,
+          "history_responses": 4,
+          "claim_responses": 3,
+          "delete_attempts": 2,
+          "transaction_attempts": 4,
+          "blocks": 2,
+          "renders": 3
+        }
+      ],
+      "probe_path": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-replay-delete-review-20260919-w44ii42w\\retention_probe.py",
+      "probe_sha256": "86603b6fa6bacd71ee1da93382a510d236445cd7e70b8dfa91c02b49f72eded4",
+      "console_path": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-replay-delete-review-20260919-w44ii42w\\retry_console.txt",
+      "exit_code": 0,
+      "completion": "Only the three newly requested consecutive-retry combinations were selected; the nine completed scenarios and all previous regression bodies were not rerun."
+    }
+  ],
+  "input_sha256": {
+    "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv": "3825641469559376c15a72f60762b5b7071a3c7fa78ed751658370a387757098",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+    "RootDesk/MyDesk/Data/Catalogs/RequestRateLimitData.csv": "d8f99ed94c70304f0b5b770d84469616a90314e2fc80b2b8bee11de3eda04eb0",
+    "RootDesk/MyDesk/Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua": "25290a52fd02fef5e7e21319a839afcdcf6850ccfac910444ad1504c4774e3dc",
+    "RootDesk/MyDesk/Expedition/UI/ExpeditionPresentationUILogic.mlua": "a9b1ddda0d59914e11336b9df215205654f34be5a458ff35cae0195d706d056d",
+    "RootDesk/MyDesk/Expedition/UI/HeadquartersNavigationSupportLogic.mlua": "8f0d768691b20401a76ffbf4fd2ffd86554702aefbda05366bf5e42ab127c993",
+    "RootDesk/MyDesk/Expedition/UI/HeadquartersUILogic.mlua": "09182a1abc85830fba0d7601a5038f99b2535c877763a66249882cab5058d779",
+    "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "5b22e447e6dc5f1cbc2aa94b05279049b32c263f5b7529fbda3f969e4b836fd8",
+    "RootDesk/MyDesk/Exploration/Domain/DungeonExplorationRulesSupportLogic.mlua": "4aa510a78814dffe5378d0d19a5295021a514405184d67b9743cd79743948e48",
+    "RootDesk/MyDesk/Exploration/Domain/ExplorationRunQueryLogic.mlua": "ab4b20bb7d4b3f343bab6cb9d4bb964f409824115ee8f314a5062feb3a394f05",
+    "RootDesk/MyDesk/Exploration/Policy/ManualExplorationProjectionPolicyLogic.mlua": "e8dad6363a61828091960a981d0e8db46bdd48113c4720e292f03bd56423875c",
+    "RootDesk/MyDesk/Exploration/State/PlayerRunStateComponent.mlua": "6d0b0460f97d07174ad356016346904108712eb1426c0e802798eb29221dd80a",
+    "RootDesk/MyDesk/Exploration/Util/ExplorationRunVersionLogic.mlua": "4047391de1caef9d5035c3e00e8eb182d810ff8a4398fcb9e6c3ba5ac8b24d7a",
+    "RootDesk/MyDesk/Replay/Presentation/RunHistoryPresenterLogic.mlua": "c8e8fac43f0e92e93052099413b939c64246e6265d8e63341921862380346254",
+    "RootDesk/MyDesk/Replay/State/RunHistoryComponent.mlua": "7f54740c9d276e7c664cb69a5dd6d26f942277c219e62a5d01e9982254c25a31",
+    "RootDesk/MyDesk/Settlement/Policy/SettlementRewardPolicyLogic.mlua": "60cc2d7dcc8503b2838f661bf70bd55f67d698d8e3bd6c5042e232ab0980e9df",
+    "RootDesk/MyDesk/Settlement/SettlementLogic.mlua": "b10f50f11f812e243ba44168e9e568612350619b17c4a914e61dbe73ec66a8a5",
+    "RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua": "7c612571ff96898b801c67e5c16b524f5f4fb5cbe5f919b2976c15fa849e1d8f",
+    "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+    "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "7733242de4a02fed90eb8e67cba4d16db1f96882f2315a365cd449058a22eb7d",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua": "82c010376e9e20ddfeb43ceb56380ac6eb4196f72cd9a95691a5fa88111fecf9",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua": "ff316dd683410fb12cfce61947dde930229c919d221e341dc211fe6165efd7ca",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua": "0090c812aafc376e6e849331ad927bc63637aec5a69e42928e1c3a61718c70da",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua": "e99521b6b3363702356c4354cb9c28520e6888ddddf0f0dfc0a7582ddf48fd78",
+    "RootDesk/MyDesk/Shared/Presentation/PlayerClientSnapshotProjectorLogic.mlua": "41bc7468b385039d794b431aad0e9ca6dd39248dc2b499ff0270718410cf8261",
+    "RootDesk/MyDesk/Shared/Storage/SharedEndgameStorageLogic.mlua": "86344fc00fd2eddd17ae2c6d191dcfab90d9e871de10551ce839f275354d119f",
+    "tools/msw/mlua_test_harness.py": "db19947e2cb052f038d8b3185e81bd66664a1ed19ca168f1726dacb1b0d544e6",
+    "tools/msw/tests/league/manual_claim_recovery_regression.py": "c5b52c81d5e894363e7b26054c9ece052e2b7e8d4efad5da5c6df29b765fecab",
+    "tools/msw/tests/storage/manual_claim_archive_retry_regression.py": "c7817d2ecc2f54ada0026231564465f412094760d5e048c2eaf1650fc5f65ae0",
+    "tools/msw/tests/storage/manual_replay_identity_regression.py": "e06949c7fcc57ecc8ff5837b0265b09f51fa47f38659e838353611ab009a98fe"
+  },
+  "additional_unchanged_dependencies": {
+    "reference": "Docs/Operations/ReviewEvidence/2026-09-19/manual_claim_archive_retry_verification.json",
+    "section": "after.sha256",
+    "verified_count": 36
+  },
+  "test_input_contract": {
+    "history_limit_from_csv": 20,
+    "history_seed": "Twenty compact retained legacy rows plus valid authored archives. Every eviction and delete reservation under test is produced by authored SupportUpdateHistory. The native delete port asserts that durable RunHistory no longer retains the run and already contains its reservation before changing any archive."
+  },
+  "notes": [
+    "The history_responses counts are delivered envelopes, not request attempts; two exception paths across the first nine scenarios deliver no envelope.",
+    "A collection refusal after successful deletion can leave the reservation only in durable storage until another history save or reload. The replay was already legitimately evicted; the remaining rows and availability are unchanged.",
+    "Native delete/transaction/JSON behavior, actual reconnect and rendering were not executed. Terminal account handling, catalog hydration, logical payload collection/codec and unrelated rewards/geometry/transport are ports.",
+    "Forged or inconsistent stored queues that simultaneously retain and delete the same run were not treated as a legitimate producer output. Reopen with a concrete supported producer, stored-input provenance or a failing native execution."
+  ],
+  "documentation_impact": "None. No implementation changed; identifier-scoped GDD/DB02/Architecture/Matrix/DATA/ASSET search d54a89 found no current-contract conflict.",
+  "next_action": "Trace the automatic-to-manual takeover runId through manual replay archive save and load identity rules; determine whether a legitimately inherited ID remains retrievable.",
+  "pre_record_checks": {
+    "initial_15_files_unchanged": true,
+    "new_34_inputs_unchanged": true,
+    "previous_36_inputs_unchanged": true,
+    "previous_regression_bodies_rerun": false
+  },
+  "final_checks": {
+    "at": "2026-09-19T09:54:45.954109+09:00",
+    "tool_chunk": "92ba04",
+    "new_verified_inputs_unchanged": 34,
+    "prior_verified_inputs_unchanged": 36,
+    "initial_non_record_files_preserved": 13,
+    "working_tree_files": 16,
+    "branch_head_unchanged": true,
+    "index_empty": true,
+    "diff_check_passed": true,
+    "control_lines": 120,
+    "status_issue_entries": 1,
+    "scope": "Observed final checks; subsequent edits only add these check metadata to evidence, Control and Status. No product or test changes or repeated regression runs."
+  },
+  "backlog_capacity": {
+    "at": "2026-09-19T11:06:36.383232+09:00",
+    "issue_id": "MANUAL-REPLAY-RETENTION-ORDER-20260919",
+    "subcase": "BACKLOG_CAPACITY",
+    "measurement": {
+      "at": "2026-09-19T10:58:31.092086+09:00",
+      "failed_claim": 372,
+      "max_bytes": 30720,
+      "history_limit": 20,
+      "samples": [
+        {
+          "claim_index": 50,
+          "ok": true,
+          "candidate_bytes": 17854,
+          "durable_bytes": 17854,
+          "reservations": 50,
+          "deletions": 0
+        },
+        {
+          "claim_index": 100,
+          "ok": true,
+          "candidate_bytes": 19876,
+          "durable_bytes": 19876,
+          "reservations": 100,
+          "deletions": 0
+        },
+        {
+          "claim_index": 150,
+          "ok": true,
+          "candidate_bytes": 21876,
+          "durable_bytes": 21876,
+          "reservations": 150,
+          "deletions": 0
+        },
+        {
+          "claim_index": 200,
+          "ok": true,
+          "candidate_bytes": 23876,
+          "durable_bytes": 23876,
+          "reservations": 200,
+          "deletions": 0
+        },
+        {
+          "claim_index": 250,
+          "ok": true,
+          "candidate_bytes": 25876,
+          "durable_bytes": 25876,
+          "reservations": 250,
+          "deletions": 0
+        },
+        {
+          "claim_index": 300,
+          "ok": true,
+          "candidate_bytes": 27876,
+          "durable_bytes": 27876,
+          "reservations": 300,
+          "deletions": 0
+        },
+        {
+          "claim_index": 350,
+          "ok": true,
+          "candidate_bytes": 29876,
+          "durable_bytes": 29876,
+          "reservations": 350,
+          "deletions": 0
+        },
+        {
+          "claim_index": 372,
+          "ok": false,
+          "candidate_bytes": 30756,
+          "durable_bytes": 30716,
+          "reservations": 371,
+          "deletions": 0
+        }
+      ],
+      "failure_cleanup_attempts": 371,
+      "recovered_bytes_before_retry": 16405,
+      "final_history_bytes": 16445,
+      "final_reservations": 1,
+      "requests_delivered": 375,
+      "native_transactions": 373,
+      "seconds": 1.5123005000059493,
+      "all_assertions_passed": true,
+      "scope": "Actual claim/request/eviction/UoW/atomic byte-report/cleanup/consumer; host GUID-shaped finished inputs, JSON/native IO/identity/catalog/codec collection/unrelated rewards/geometry ports. No prior regression bodies or complete combat/start executed."
+    },
+    "measurement_tool_chunk": "67f0ea",
+    "before": {
+      "command": [
+        "C:\\Users\\k05n1\\AppData\\Local\\Programs\\Python\\Python313\\python.exe",
+        "-B",
+        "tools/msw/tests/storage/manual_replay_retention_backlog_regression.py"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stderr": "test_claims_without_history_reads_do_not_accumulate_delete_reservations (__main__.ManualReplayRetentionBacklogRegression.test_claims_without_history_reads_do_not_accumulate_delete_reservations) ... ERROR\ntest_cleanup_exception_after_delete_is_retryable_without_blocking_settlement (__main__.ManualReplayRetentionBacklogRegression.test_cleanup_exception_after_delete_is_retryable_without_blocking_settlement) ... ERROR\ntest_failed_claim_commit_restores_reservation_after_cleanup (__main__.ManualReplayRetentionBacklogRegression.test_failed_claim_commit_restores_reservation_after_cleanup) ... ERROR\ntest_failed_delete_retains_reservations_and_later_claim_retries (__main__.ManualReplayRetentionBacklogRegression.test_failed_delete_retains_reservations_and_later_claim_retries) ... ERROR\ntest_rejected_and_duplicate_claims_do_not_delete (__main__.ManualReplayRetentionBacklogRegression.test_rejected_and_duplicate_claims_do_not_delete) ... ok\n\n======================================================================\nERROR: test_claims_without_history_reads_do_not_accumulate_delete_reservations (__main__.ManualReplayRetentionBacklogRegression.test_claims_without_history_reads_do_not_accumulate_delete_reservations)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\storage\\manual_replay_retention_backlog_regression.py\", line 79, in test_claims_without_history_reads_do_not_accumulate_delete_reservations\n    self.lua.execute('''\n    ~~~~~~~~~~~~~~~~^^^^\n        for index=retentionLimit+1,retentionLimit+400 do\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    ...<5 lines>...\n        assertRetainedReplays()\n        ^^^^^^^^^^^^^^^^^^^^^^^\n    ''')\n    ^^^^\n  File \"lupa/lua54.pyx\", line 441, in lupa.lua54.LuaRuntime.execute\n  File \"lupa/lua54.pyx\", line 1872, in lupa.lua54.run_lua\n  File \"lupa/lua54.pyx\", line 1886, in lupa.lua54.call_lua\n  File \"lupa/lua54.pyx\", line 1913, in lupa.lua54.execute_lua_call\n  File \"lupa/lua54.pyx\", line 1794, in lupa.lua54.raise_lua_error\nlupa.lua54.LuaError: [string \"<python>\"]:4: eviction work accumulated without history reads\nstack traceback:\n\t[string \"<python>\"]:4: in main chunk\n\t[C]: in function 'assert'\n\n======================================================================\nERROR: test_cleanup_exception_after_delete_is_retryable_without_blocking_settlement (__main__.ManualReplayRetentionBacklogRegression.test_cleanup_exception_after_delete_is_retryable_without_blocking_settlement)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\storage\\manual_replay_retention_backlog_regression.py\", line 103, in test_cleanup_exception_after_delete_is_retryable_without_blocking_settlement\n    self.lua.execute('''\n    ~~~~~~~~~~~~~~~~^^^^\n        assertReply(claimNext(21),true,'OK')\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    ...<8 lines>...\n        assertRetainedReplays()\n        ^^^^^^^^^^^^^^^^^^^^^^^\n    ''')\n    ^^^^\n  File \"lupa/lua54.pyx\", line 441, in lupa.lua54.LuaRuntime.execute\n  File \"lupa/lua54.pyx\", line 1872, in lupa.lua54.run_lua\n  File \"lupa/lua54.pyx\", line 1886, in lupa.lua54.call_lua\n  File \"lupa/lua54.pyx\", line 1913, in lupa.lua54.execute_lua_call\n  File \"lupa/lua54.pyx\", line 1794, in lupa.lua54.raise_lua_error\nlupa.lua54.LuaError: [string \"<python>\"]:6: assertion failed!\nstack traceback:\n\t[string \"<python>\"]:6: in main chunk\n\t[C]: in function 'assert'\n\n======================================================================\nERROR: test_failed_claim_commit_restores_reservation_after_cleanup (__main__.ManualReplayRetentionBacklogRegression.test_failed_claim_commit_restores_reservation_after_cleanup)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\storage\\manual_replay_retention_backlog_regression.py\", line 117, in test_failed_claim_commit_restores_reservation_after_cleanup\n    self.lua.execute('''\n    ~~~~~~~~~~~~~~~~^^^^\n        assertReply(claimNext(21),true,'OK')\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    ...<11 lines>...\n        assertRetainedReplays()\n        ^^^^^^^^^^^^^^^^^^^^^^^\n    ''')\n    ^^^^\n  File \"lupa/lua54.pyx\", line 441, in lupa.lua54.LuaRuntime.execute\n  File \"lupa/lua54.pyx\", line 1872, in lupa.lua54.run_lua\n  File \"lupa/lua54.pyx\", line 1886, in lupa.lua54.call_lua\n  File \"lupa/lua54.pyx\", line 1913, in lupa.lua54.execute_lua_call\n  File \"lupa/lua54.pyx\", line 1794, in lupa.lua54.raise_lua_error\nlupa.lua54.LuaError: [string \"<python>\"]:8: assertion failed!\nstack traceback:\n\t[string \"<python>\"]:8: in main chunk\n\t[C]: in function 'assert'\n\n======================================================================\nERROR: test_failed_delete_retains_reservations_and_later_claim_retries (__main__.ManualReplayRetentionBacklogRegression.test_failed_delete_retains_reservations_and_later_claim_retries)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\storage\\manual_replay_retention_backlog_regression.py\", line 90, in test_failed_delete_retains_reservations_and_later_claim_retries\n    self.lua.execute('''\n    ~~~~~~~~~~~~~~~~^^^^\n        assertReply(claimNext(21),true,'OK')\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    ...<7 lines>...\n        assertRetainedReplays()\n        ^^^^^^^^^^^^^^^^^^^^^^^\n    ''')\n    ^^^^\n  File \"lupa/lua54.pyx\", line 441, in lupa.lua54.LuaRuntime.execute\n  File \"lupa/lua54.pyx\", line 1872, in lupa.lua54.run_lua\n  File \"lupa/lua54.pyx\", line 1886, in lupa.lua54.call_lua\n  File \"lupa/lua54.pyx\", line 1913, in lupa.lua54.execute_lua_call\n  File \"lupa/lua54.pyx\", line 1794, in lupa.lua54.raise_lua_error\nlupa.lua54.LuaError: [string \"<python>\"]:5: assertion failed!\nstack traceback:\n\t[string \"<python>\"]:5: in main chunk\n\t[C]: in function 'assert'\n\n----------------------------------------------------------------------\nRan 5 tests in 2.521s\n\nFAILED (errors=4)\n",
+      "sha256": {
+        "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "e7b53905ac12171d39ea7eccbb7bbb1670367a92abbdd8e136064e7325fe6474",
+        "tools/msw/tests/storage/manual_replay_retention_backlog_regression.py": "db33715f0c48012d0f56a6b647851bb0a2949a4a2ec53d3f48dad9aed4692b7c"
+      }
+    },
+    "after": {
+      "runs": [
+        {
+          "command": [
+            "C:\\Users\\k05n1\\AppData\\Local\\Programs\\Python\\Python313\\python.exe",
+            "-B",
+            "tools/msw/tests/storage/manual_claim_archive_retry_regression.py",
+            "inherited_auto_id_retains_readable_archive_across_claim_retry",
+            "readable_retained_archive_matches_published_history",
+            "failed_confirmation_does_not_trust_an_old_key"
+          ],
+          "returncode": 0,
+          "stdout": "{\"case\": \"inherited_auto_id_retains_readable_archive_across_claim_retry\", \"passed\": true, \"archive_attempts\": 2, \"archive_writes\": 1, \"aggregate_attempts\": 2, \"responses\": 2, \"blocked\": 0}\n{\"retainedReplayReadable\":true,\"historyAvailable\":true,\"archiveWrites\":1,\"archiveAttempts\":2,\"historyKey\":\"manual-replay:run-league\"}\n{\"case\": \"readable_retained_archive_matches_published_history\", \"passed\": true, \"archive_attempts\": 2, \"archive_writes\": 1, \"aggregate_attempts\": 2, \"responses\": 2, \"blocked\": 0}\n{\"case\": \"failed_confirmation_does_not_trust_an_old_key\", \"passed\": true, \"archive_attempts\": 2, \"archive_writes\": 1, \"aggregate_attempts\": 2, \"responses\": 2, \"blocked\": 0}\n{\n  \"at\": \"2026-09-19T11:02:21.149724+09:00\",\n  \"cases\": 3,\n  \"all_passed\": true,\n  \"prior_test_bodies_run\": 0,\n  \"results\": [\n    {\n      \"case\": \"inherited_auto_id_retains_readable_archive_across_claim_retry\",\n      \"passed\": true,\n      \"archive_attempts\": 2,\n      \"archive_writes\": 1,\n      \"aggregate_attempts\": 2,\n      \"responses\": 2,\n      \"blocked\": 0\n    },\n    {\n      \"case\": \"readable_retained_archive_matches_published_history\",\n      \"passed\": true,\n      \"archive_attempts\": 2,\n      \"archive_writes\": 1,\n      \"aggregate_attempts\": 2,\n      \"responses\": 2,\n      \"blocked\": 0\n    },\n    {\n      \"case\": \"failed_confirmation_does_not_trust_an_old_key\",\n      \"passed\": true,\n      \"archive_attempts\": 2,\n      \"archive_writes\": 1,\n      \"aggregate_attempts\": 2,\n      \"responses\": 2,\n      \"blocked\": 0\n    }\n  ]\n}\n",
+          "stderr": ""
+        },
+        {
+          "command": [
+            "C:\\Users\\k05n1\\AppData\\Local\\Programs\\Python\\Python313\\python.exe",
+            "-B",
+            "tools/msw/tests/storage/manual_replay_retention_backlog_regression.py"
+          ],
+          "returncode": 0,
+          "stdout": "",
+          "stderr": "test_claims_without_history_reads_do_not_accumulate_delete_reservations (__main__.ManualReplayRetentionBacklogRegression.test_claims_without_history_reads_do_not_accumulate_delete_reservations) ... ok\ntest_cleanup_exception_after_delete_is_retryable_without_blocking_settlement (__main__.ManualReplayRetentionBacklogRegression.test_cleanup_exception_after_delete_is_retryable_without_blocking_settlement) ... ok\ntest_failed_claim_commit_restores_reservation_after_cleanup (__main__.ManualReplayRetentionBacklogRegression.test_failed_claim_commit_restores_reservation_after_cleanup) ... ok\ntest_failed_delete_retains_reservations_and_later_claim_retries (__main__.ManualReplayRetentionBacklogRegression.test_failed_delete_retains_reservations_and_later_claim_retries) ... ok\ntest_rejected_and_duplicate_claims_do_not_delete (__main__.ManualReplayRetentionBacklogRegression.test_rejected_and_duplicate_claims_do_not_delete) ... ok\n\n----------------------------------------------------------------------\nRan 5 tests in 4.598s\n\nOK\n"
+        }
+      ],
+      "sha256": {
+        "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "0a178a2493adadfea5110b4574a89e97a2b4eb1ead55866fb3d81a38318bad01",
+        "tools/msw/tests/storage/manual_replay_retention_backlog_regression.py": "db33715f0c48012d0f56a6b647851bb0a2949a4a2ec53d3f48dad9aed4692b7c"
+      }
+    },
+    "regression_tool_chunks": [
+      "3879ff",
+      "3b9e95"
+    ],
+    "additional_test": {
+      "method": "test_preexisting_near_limit_backlog_is_drained_before_new_history",
+      "tool_chunk": "cc899f",
+      "session_id": 69804,
+      "exit_code": 0,
+      "elapsed_seconds": 3.151,
+      "result": "Existing archive/eviction producers built a below-limit backlog; the new claim cleanup drains that backlog before publishing the new history entry. Retained twenty replays remain readable. Only this additional method ran; preceding five were not repeated.",
+      "prior_five_method_source_preserved": true
+    },
+    "input_sha256": {
+      "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv": "3825641469559376c15a72f60762b5b7071a3c7fa78ed751658370a387757098",
+      "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "83e45bbd0a6cf1b463a331922e9be599309b702ab4d69cfaa948e1780cc15670",
+      "RootDesk/MyDesk/Data/Catalogs/LeagueRuleData.csv": "d75095688a1ca3b321d3f2bf6b23b059af4b4e60fe2ba2a618593b747ac4ff3d",
+      "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+      "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+      "RootDesk/MyDesk/Data/Catalogs/RequestRateLimitData.csv": "d8f99ed94c70304f0b5b770d84469616a90314e2fc80b2b8bee11de3eda04eb0",
+      "RootDesk/MyDesk/Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua": "25290a52fd02fef5e7e21319a839afcdcf6850ccfac910444ad1504c4774e3dc",
+      "RootDesk/MyDesk/Expedition/UI/ExpeditionPresentationUILogic.mlua": "a9b1ddda0d59914e11336b9df215205654f34be5a458ff35cae0195d706d056d",
+      "RootDesk/MyDesk/Expedition/UI/HeadquartersNavigationSupportLogic.mlua": "8f0d768691b20401a76ffbf4fd2ffd86554702aefbda05366bf5e42ab127c993",
+      "RootDesk/MyDesk/Expedition/UI/HeadquartersUILogic.mlua": "09182a1abc85830fba0d7601a5038f99b2535c877763a66249882cab5058d779",
+      "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "0a178a2493adadfea5110b4574a89e97a2b4eb1ead55866fb3d81a38318bad01",
+      "RootDesk/MyDesk/Exploration/Domain/DungeonExplorationRulesSupportLogic.mlua": "4aa510a78814dffe5378d0d19a5295021a514405184d67b9743cd79743948e48",
+      "RootDesk/MyDesk/Exploration/Domain/ExplorationRunQueryLogic.mlua": "ab4b20bb7d4b3f343bab6cb9d4bb964f409824115ee8f314a5062feb3a394f05",
+      "RootDesk/MyDesk/Exploration/Policy/ManualExplorationProjectionPolicyLogic.mlua": "e8dad6363a61828091960a981d0e8db46bdd48113c4720e292f03bd56423875c",
+      "RootDesk/MyDesk/Exploration/State/PlayerRunStateClientProjectionSupportLogic.mlua": "90d8331f3f8fa6148553fd3e24d4ee12782f51e0a066e322cff2eec5b74a696f",
+      "RootDesk/MyDesk/Exploration/State/PlayerRunStateComponent.mlua": "6d0b0460f97d07174ad356016346904108712eb1426c0e802798eb29221dd80a",
+      "RootDesk/MyDesk/Exploration/Util/ExplorationRunVersionLogic.mlua": "4047391de1caef9d5035c3e00e8eb182d810ff8a4398fcb9e6c3ba5ac8b24d7a",
+      "RootDesk/MyDesk/Replay/Presentation/RunHistoryPresenterLogic.mlua": "c8e8fac43f0e92e93052099413b939c64246e6265d8e63341921862380346254",
+      "RootDesk/MyDesk/Replay/State/RunHistoryComponent.mlua": "7f54740c9d276e7c664cb69a5dd6d26f942277c219e62a5d01e9982254c25a31",
+      "RootDesk/MyDesk/Settlement/Policy/SettlementRewardPolicyLogic.mlua": "60cc2d7dcc8503b2838f661bf70bd55f67d698d8e3bd6c5042e232ab0980e9df",
+      "RootDesk/MyDesk/Settlement/SettlementLogic.mlua": "b10f50f11f812e243ba44168e9e568612350619b17c4a914e61dbe73ec66a8a5",
+      "RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua": "7c612571ff96898b801c67e5c16b524f5f4fb5cbe5f919b2976c15fa849e1d8f",
+      "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua": "a3abae119b89477557870ab0d085a47ee0d4cb9213802b294863f969951a741b",
+      "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+      "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "7733242de4a02fed90eb8e67cba4d16db1f96882f2315a365cd449058a22eb7d",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua": "82c010376e9e20ddfeb43ceb56380ac6eb4196f72cd9a95691a5fa88111fecf9",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua": "ff316dd683410fb12cfce61947dde930229c919d221e341dc211fe6165efd7ca",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+      "RootDesk/MyDesk/Shared/Networking/RequestPayloadCodecLogic.mlua": "1284a710452d2580503edc0f000862ffcc7903fbddaa3cf13e12915aee46ec60",
+      "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCacheLogic.mlua": "206cb7bcb825800f1402cd999378f9ae0a4233728cb3bd5e0f2c6d03468e9fb5",
+      "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCodecLogic.mlua": "0f6a91fdf0330532fbc5f31dd4b438afa81233e2c8828804290b8693253a4c53",
+      "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+      "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua": "0090c812aafc376e6e849331ad927bc63637aec5a69e42928e1c3a61718c70da",
+      "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua": "e99521b6b3363702356c4354cb9c28520e6888ddddf0f0dfc0a7582ddf48fd78",
+      "RootDesk/MyDesk/Shared/Presentation/PlayerClientSnapshotProjectorLogic.mlua": "41bc7468b385039d794b431aad0e9ca6dd39248dc2b499ff0270718410cf8261",
+      "RootDesk/MyDesk/Shared/Storage/SharedEndgameStorageLogic.mlua": "86344fc00fd2eddd17ae2c6d191dcfab90d9e871de10551ce839f275354d119f",
+      "tools/msw/mlua_test_harness.py": "db19947e2cb052f038d8b3185e81bd66664a1ed19ca168f1726dacb1b0d544e6",
+      "tools/msw/tests/league/manual_claim_recovery_regression.py": "c5b52c81d5e894363e7b26054c9ece052e2b7e8d4efad5da5c6df29b765fecab",
+      "tools/msw/tests/storage/manual_claim_archive_retry_regression.py": "08adef69f18140d67af15815d85dc16cad7411a75a88d1f6c056ef3ab920cb69",
+      "tools/msw/tests/storage/manual_replay_identity_regression.py": "1790124d78201e39678bc80d3fcb447c6280662e9475ae05afedc8740845924c",
+      "tools/msw/tests/storage/manual_replay_retention_backlog_regression.py": "c4be6ef04cfdc5edb8320c983530efaaf41353f878fecb1301212720a24d9046"
+    },
+    "product_change": "Twelve lines in ClaimManual, after request/state validation and only for nonduplicate claims, before this claim creates a new eviction. Reuses SupportProcessPendingReplayDeletes. Failed deletes retain reservations; a thrown cleanup restores the prior history payload, allowing settlement to proceed. UoW still owns reservation-clear commit and rollback.",
+    "source_evidence": [
+      "SettlementRewardSupportLogic:344-353 queues evicted readable manual archives without bounding the queue. Prior only caller of cleanup was RequestGetRunHistory:280.",
+      "PersistenceDomainData.csv:9 caps PASS_THROUGH RunHistory at30720 bytes; PersistencePayloadCodecLogic:70-72 preserves raw bytes.",
+      "Coordinator.WriteAtomicKeysAndWait:284-288 rejects oversize before native transaction; UoW:100-102 restores state and ClaimManual returns SAVE_FAILED.",
+      "Current ClaimManual:236-247 drains only previously committed eviction reservations. Native test port verifies durable reservation and absence from retained entries for every deletion."
+    ],
+    "limits": [
+      "Completed-run inputs and host JSON/native storage/identity/catalog/codec collection/unrelated rewards/client transport are ports; real combat/start/reconnect/Maker/atomic native behavior were not executed.",
+      "The 372nd-claim byte measurement describes the specific compact-legacy/ASCII fixture, not a universal production run threshold.",
+      "Persistent deletion refusal can still accumulate reservations and reach the same bound. No reservation-loss, increased payload cap or retention-policy change was introduced; handling permanent failures requires an explicit retention/recovery decision.",
+      "A pre-existing large queue is handled by the existing per-key delete helper; native latency/credit cost was not measured. The normal successful path now generates and clears at most one reservation per subsequent manual claim."
+    ],
+    "documentation": [
+      "Docs/Architecture_Guide.md",
+      "Docs/GDD_Appendices/02_DB_Table_Spec.md"
+    ],
+    "verdict": "DONE for healthy-storage backlog caused by history-screen-only cleanup; permanent-delete-failure policy deferred. Earlier early-deletion rejection remains historical evidence; new regression rechecks durable ordering under the new trigger.",
+    "final_checks": {
+      "at": "2026-09-19T11:09:43.933006+09:00",
+      "tool_chunk": "c768ba",
+      "verified_inputs_unchanged": 42,
+      "other_initial_files_preserved": 8,
+      "working_tree_files": 17,
+      "branch_head_unchanged": true,
+      "index_empty": true,
+      "contract_unchanged": true,
+      "diff_check_passed": true,
+      "control_lines": 120,
+      "scope": "Subsequent edits only add final-check metadata to evidence, Control and Status; product and test files are unchanged."
+    }
+  }
+}

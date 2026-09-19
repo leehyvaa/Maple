@@ -241,6 +241,8 @@ script AutoSnapshotRetentionLogic extends Logic
 		end
 		local load = _SharedEndgameStorageLogic:LoadUserJson(owner, storageKey)
 		if load.ok and type(load.value) == "table" and load.value.detailCheckpoint ~= nil then
+			-- Stored JSON must satisfy the reference parameter type before crossing the script call boundary.
+			if type(load.value.detailCheckpoint) ~= "table" then return nil end
 			local detail = _ExplorationCheckpointStorageLogic:Load(owner, load.value.detailCheckpoint)
 			local archive = detail.ok and detail.value.archive or nil
 			if type(archive) ~= "table" or archive.explorationId ~= load.value.explorationId
@@ -263,7 +265,8 @@ script AutoSnapshotRetentionLogic extends Logic
 			return loaded
 		end
 		if loaded.value.detailCheckpoint ~= nil
-			and not _ExplorationCheckpointStorageLogic:Delete(owner, loaded.value.detailCheckpoint) then
+			and (type(loaded.value.detailCheckpoint) ~= "table"
+				or not _ExplorationCheckpointStorageLogic:Delete(owner, loaded.value.detailCheckpoint)) then
 			return { ok = false, code = "AUTO_ARCHIVE_CHUNK_DELETE_FAILED" }
 		end
 		return _SharedEndgameStorageLogic:DeleteUserJson(owner, storageKey)

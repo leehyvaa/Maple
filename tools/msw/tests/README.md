@@ -82,6 +82,10 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
 | [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
 | [checkpoint_decode_failure_regression.py](storage/checkpoint_decode_failure_regression.py) | 핵심 | 실제 Payload/TextKey/CSV 별칭 검증과 JSON 해석 예외의 조회 실패 반환, 진행·리플레이·상세 기록의 캐시/참조/본문 보존 및 정상 재조회; native JSON·IO는 포트 |
+| [auto_archive_detail_binding_regression.py](storage/auto_archive_detail_binding_regression.py) | 핵심 | 실제 정산 응답의 작업 ID/키 결합, 비테이블 참조와 삭제 접두사/청크 수 검증, 정상·nil 경계·원문/무관한 키 보존·출정 호환; native JSON·IO는 포트 |
+| [manual_replay_identity_regression.py](storage/manual_replay_identity_regression.py) | 기능 | 실제 아카이브 저장·조회·배치 지문의 요청 runId 결합, 인계 BuildRun의 auto: ID 호환·잘못된 ID/다른 기록 거절·사용자별 원문 보존; native JSON·IO는 포트 |
+| [manual_claim_archive_retry_regression.py](storage/manual_claim_archive_retry_regression.py) | 기능 | 실제 정산 요청·아카이브·기록·UoW·응답 소비 연결, 일반/auto: 인계 ID의 재시도 저장 실패 뒤 검증된 기존 본문 가용성 보존과 조회 실패/손상/다른 실행 거절; native IO·보상량·화면 기하·전송은 포트 |
+| [manual_replay_retention_backlog_regression.py](storage/manual_replay_retention_backlog_regression.py) | 핵심 | 기록 조회 없는 400회 추가 정산의 삭제 예약·실제 RunHistory 코덱의 저장 바이트 한도, 이전 퇴거만 삭제·삭제 실패/예외·정산 저장 실패 후 멱등 재시도; native IO/JSON·다른 도메인 코덱은 포트 |
 | [bootstrap_load_retry_regression.py](storage/bootstrap_load_retry_regression.py) | 핵심 | 저장 데이터 로딩 재시도 |
 | [content_manifest_startup_regression.py](storage/content_manifest_startup_regression.py) | 핵심 | 실제 ContentValidatorLogic과 전체 CSV로 시작 매니페스트의 행 수·기본 키 계약 검증, 과도한 최소 행 수·행 누락·중복·EXACT 불일치 거절과 선언 수정 후 복구; native DataService는 포트 |
 | [login_hook_failure_regression.py](storage/login_hook_failure_regression.py) | 핵심 | 로그인 중 실패 후 처리 중단·출석 저장 장애 뒤 목표 조회 거절·출석 outbox 용량 복구 |

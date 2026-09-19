@@ -971,6 +971,14 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 RunHistoryPresenterLogic은 OPEN_RUN_HISTORY → Headquarters REPORT 진입 후 GetRunHistory 응답을 최신순 목록과 스크롤 상세로 표시한다. 서버 SettlementRewardSupportLogic.BuildHistorySummary가 기존 정산 기록 쓰기에 표시용 summary를 동봉하고, 클라이언트는 summary와 모든 reportFacts를 사용한다. 옛 기록은 summary가 없어도 표시하며 누락 정보를 생성하지 않는다. 신규 대원 이름은 저장 당시 이름으로 부상/레벨업 문구에 치환한다. 화면 구성은 patch_run_history_ui.cjs, 문구는 LocaleAdventureData의 ui.runhistory.*가 담당한다.
 
+수동 재생 아카이브 조회는 `ExplorationSettlementApplicationLogic.LoadManualReplay`가 소유한다. Bridge의 호출자 인증과 사용자별 저장 조회 뒤, 스키마·배치 지문이 정상이어도 본문 `runId`가 요청과 다르면 `MANUAL_REPLAY_ID_MISMATCH`로 게시를 거절한다. 배치 지문은 탐험 식별자를 포함하지 않으므로 이 결합은 응답 생성 경계에서 확인한다. 실패 조회로 정산·기록·저장 원문을 바꾸지는 않는다.
+
+자동→수동 인계는 `PendingJobSupportLogic`이 만든 `auto:<guid>`를 `TakeOver`·`BuildRun`을 거쳐 그대로 유지한다. 수동 아카이브 조회도 이 접두사와 비어 있지 않은 단일 식별자를 허용하므로, 인계된 실행의 저장본과 정산 재시도의 기존 본문 확인에 같은 ID를 사용한다. 다른 콜론 접두사·빈 접미사·중첩 콜론은 거절하고 사용자별 저장 경계와 본문 ID 대조는 유지한다.
+
+`SaveManualReplayArchive`는 저장 실패 결과를 받으면 같은 `runId`의 기존 본문을 `LoadManualReplay`로 확인한다. 선행 아카이브 저장 후 정산 commit이 실패한 재시도에서도, 읽기 검증을 통과한 기록은 재생 가능으로 유지한다. 조회 오류·해석 예외·스키마/실행 ID 불일치에는 원래 저장 오류를 반환한다. `ClaimManual`과 마지막 `UPDATE_HISTORY` 단계는 이 확인 결과를 함께 반영하고, 정산 commit 실패 시 두 aggregate의 변경을 기존 UoW로 복원한다.
+
+`ClaimManual`은 소유자·실행 상태 검증을 통과한 비중복 정산에서, 새 퇴거 예약을 만들기 전에 기존 `pendingReplayDeletes`를 처리한다. 기록 화면을 열지 않아도 이미 저장된 퇴거가 정리되며, 예약 해제는 현재 정산의 RunHistory commit에 함께 포함된다. 삭제 실패는 해당 예약을 유지하고 예외는 정리 전 payload를 복원해 정산을 계속한다. 뒤의 정산 저장이 실패하면 UoW가 예약을 복원하므로, 이미 지운 본문은 다음 시도의 NotFound 멱등 처리로 정리한다. 새 퇴거 예약은 현재 commit 이후의 정산 또는 기존 기록 조회에서만 삭제한다. 장기 삭제 장애의 예약을 버리거나 저장 한도를 늘리지는 않는다.
+
 ### 탐험 전투 확정과 자동→수동 전환
 
 `ExplorationBattleReplayPersistenceLogic`은 전투 결과를 공개하기 전에 공개용 재생 기록을 별도 저장하고, ActiveRun의 `pendingBattle` 참조와 HP·보상 변경을 같은 commit으로 확정한다. 재생 완료 ACK는 참조만 해제하며 전투를 다시 실행하지 않는다. 미확인 상태에서는 행동·정산·취소를 차단한다. 재접속 bootstrap은 미확인 전투를 우선 열어 처음부터 재생한다.
@@ -979,7 +987,13 @@ RunHistoryPresenterLogic은 OPEN_RUN_HISTORY → Headquarters REPORT 진입 후 
 
 `SaveSession`은 전투 이력을 `battleReplayCheckpoint`로 분리한다. 새 전투가 추가될 때만 이력을 다시 저장하며 일반 행동·재생 확인은 같은 불변 참조를 재사용한다. `LoadSession`은 이력을 복원하고 작업 ID와 개수를 검증한다. 기존 인라인 전투 이력은 다음 저장 때 옮기며 전투 ID를 유지한다. 참조 교체·수동 인계·자동 정산 확인 후 소유권이 끝난 임시 기록을 정리한다.
 
+공통 `ExplorationCheckpointStorageLogic.Delete`는 참조 내부의 접두사·1~8 정수 청크 수를 조회와 동일하게 검증한 뒤 키를 만든다. 유효하지 않으면 IO 없이 false를 반환하므로 다른 저장 영역의 키나 일부 청크만 삭제한 뒤 manifest를 없애지 않는다. nil 참조의 멱등 성공과 정상 참조의 commit 후 삭제 순서는 유지한다. 검사는 저장된 참조의 구조적 범위에 한정하며 실제 본문이나 탐험 소유권을 추가 조회하지 않는다.
+
 `AutoSnapshotRetentionLogic.SaveArchive`는 정규화한 정산 상세가 290000바이트를 넘으면 schemaVersion=1 체크포인트 봉투에 원래 기록을 담고 schemaVersion=3 manifest만 기존 archive 키에 저장한다. `LoadArchive`는 manifest를 해석해 기존과 같은 상세를 반환한다. 보존 기간 정리는 청크 삭제 실패 시 manifest를 남겨 재시도한다. 각 분할 기록의 최대 8개 청크 제한은 유지한다.
+
+정산 응답이 별도 기록의 리플레이를 보충하는 `ClaimAutoFinalizeResponse`에서는 직접·분할 상세 모두 현재 작업 ID와 조회 키를 대조한다. 잘못된 식별자나 다른 작업을 가리키는 참조는 리플레이 게시만 생략하며 기존 정산·요약·저장 원문을 바꾸지 않는다. 이 결합은 결과를 소비하는 Application의 책임이며, 출발 snapshot도 읽는 공통 `LoadArchive`의 저장 형식 계약은 유지한다.
+
+`LoadArchive`와 `DeleteArchive`는 저장된 `detailCheckpoint`의 타입을 호출 직전에 검사한다. 숫자·불리언 등 비테이블 참조는 table 파라미터로 넘기지 않고 각각 nil/기존 청크 삭제 실패 결과로 처리한다. 이때 manifest·청크를 지우거나 잘못된 참조를 정상 기록으로 고쳐 쓰지 않는다.
 
 인계는 미확인 전투가 없는 미종료 탐험에서만 적용한다. 마지막 전투로 탐험이 종료되었으면 전환 예약이 있어도 자동 정산한다. 클라이언트는 진행 중 요청의 전환 의도와 완료 전투 ACK를 보존하며, 실패 시 STEP을 멈추고 서버 재조회로 복구한다. 상세 저장 소유권·형식은 [DB 명세](GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트), 요청 복구는 [UI 명세](GDD_Appendices/16_UI_Implementation_Spec.md#live-자동-탐험과-전투-재접속), 확인 범위와 잔여 한계는 [검증 기록](Operations/Exploration_Battle_Commit_Verification.md)을 따른다.
 

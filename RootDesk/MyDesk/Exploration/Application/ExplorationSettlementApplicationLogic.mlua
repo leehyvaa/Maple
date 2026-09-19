@@ -131,7 +131,14 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner,
 			"manual-replay:" .. tostring(run.runId), archiveValue)
-		if not saved.ok then return { ok = false, code = "MANUAL_REPLAY_SAVE_" .. tostring(saved.code), byteCount = byteCount } end
+		if not saved.ok then
+			-- A prior claim attempt may have saved this run before its aggregate commit failed.
+			local readOk, retained = pcall(function() return self:LoadManualReplay(owner, run.runId) end)
+			if not readOk or retained == nil or retained.ok ~= true then
+				return { ok = false, code = "MANUAL_REPLAY_SAVE_" .. tostring(saved.code), byteCount = byteCount }
+			end
+			log("DE-MANUAL REPLAY_ARCHIVE_REUSED run=" .. tostring(run.runId))
+		end
 		return { ok = true, code = "OK", storageKey = "manual-replay:" .. tostring(run.runId), byteCount = byteCount }
 	end
 
@@ -169,7 +176,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadManualReplay(Entity owner, string runId)
 		-- Loads one retained manual replay through the storage port and returns only a validated DTO.
-		if runId == nil or runId == "" or string.find(runId, ":") ~= nil then
+		-- A manual takeover preserves the server-generated auto:<guid> identity.
+		if runId == nil or runId == "" or (string.find(runId, ":") ~= nil
+			and string.match(runId, "^auto:[^:]+$") == nil) then
 			return { ok = false, code = "MANUAL_REPLAY_ID_INVALID" }
 		end
 		local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, "manual-replay:" .. runId)
@@ -181,6 +190,10 @@ script ExplorationSettlementApplicationLogic extends Logic
 			log_error("DE-MANUAL REPLAY_ARCHIVE_INVALID run=" .. tostring(runId)
 				.. " code=" .. tostring(validation.code))
 			return validation
+		end
+		-- A valid layout does not bind this stored archive to the requested run.
+		if loaded.value.runId ~= runId then
+			return { ok = false, code = "MANUAL_REPLAY_ID_MISMATCH" }
 		end
 		return { ok = true, code = "OK", replay = _MasterDataValueLogic:CopyJsonSafe(loaded.value),
 			payloadJson = _HttpService:JSONEncode({ schemaVersion = 1, replay = loaded.value }) }
@@ -220,6 +233,18 @@ script ExplorationSettlementApplicationLogic extends Logic
 			result.duplicate = true
 			result.reportFacts = data.run.settlement.reportFacts
 		else
+			-- Drain only earlier committed evictions, before this claim creates a new reservation.
+			local historyData = history:GetData()
+			if historyData ~= nil and historyData.pendingReplayDeletes ~= nil then
+				local historyPayload = history.PayloadJson
+				local cleanupOk = pcall(function()
+					_SettlementRewardSupportLogic:SupportProcessPendingReplayDeletes(owner, history)
+				end)
+				if not cleanupOk then
+					history:RestorePayload(historyPayload)
+					log_warning("DE-MANUAL REPLAY_RETENTION_DEFERRED")
+				end
+			end
 			local replayArchive = self:SaveManualReplayArchive(owner, data.run)
 			local manual = data.run.manual
 			if manual ~= nil then manual.replayAvailable = replayArchive.ok == true
@@ -421,7 +446,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 			if responseJob ~= nil and responseJob.result ~= nil and responseJob.result.replay == nil
 				and (responseJob.snapshotStorageKey or "") ~= "" then
 				local archived = _AutoSnapshotRetentionLogic:LoadArchive(owner, responseJob.snapshotStorageKey)
-				if archived ~= nil then
+				-- A valid archive can still belong to another job; bind both direct and chunked detail before publishing.
+				if archived ~= nil and archived.explorationId == result.job.jobId
+					and archived.storageKey == responseJob.snapshotStorageKey then
 					responseJob.result.replay = archived.replay
 				end
 			end
