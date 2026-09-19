@@ -1,18 +1,18 @@
 # 연속 검토 제어 기록
 
-갱신: 2026-09-19 16:48 KST. CODEC_UPGRADE bootstrap 저장 실패·불완전 ACK 이후 요청 차단과 새 로그인 복구를 검증했다. 새3메서드/11사례·기존6메서드/20사례 통과, 제품 결함 가설 기각·회귀 확장 완료다.
+갱신: 2026-09-19. 사용자의 최종 전체 작업 트리 검사 완료 요청을 수행했다. 실행기를 막던 새 UI 회귀의 등록 누락을 수정했고 전체 트리25항목·현행 코덱7/체크포인트4·UI 회귀가 통과했다. 마지막 기록 저장 후 검사는 같은 증거의 final_tree_completion에서 확인한다.
 
 ## 현재 작업
 
-- 현재 ID `RUN-HISTORY-CODEC-COMPATIBILITY-20260919 / BOOTSTRAP_COMMIT_ACK`: **잘못된 준비 상태·중복 재작성 가설 기각 / 회귀 확장 완료 / 엔진 미검증**. Control의 다음 행동을 수행했다. 실제 LoadAndBootstrap→decode/codecRewrite→검증용 hydrate→CommitBootstrapWrites→FailLoad/성공 활성화를 연결했고 제품 변경은 없다.
-- branch `feature/ui4`, HEAD `edfb239fe9e4bf8fffaf7e9bb284eba050442199`, `/dungeonexplorers` = `C:\DungeonExplorers`. 시작104개 변경 SHA/기존 기록 백업은 TEMP `de-codec-bootstrap-20260919-od_lytkv/baseline.json`(de8237). 이번 변경은 기존 bootstrap 회귀·시험 README/catalog·Control/Status와 실행 증거1개다. 시작 UI·제품 변경과 Contract를 보존한다.
-- 코드 근거: Manager:254-301은 임시 배치를 현재 인코딩으로 수집하고 commit 결과를 검사한다. Batch:128-145/Value:61-75는 오류 코드0이어도 기대 키가 빠지면 BOOTSTRAP_WRITE_0을 반환한다. Manager:233-250/569-605는 실패 뒤 LoadComplete/LoadSucceeded/RequestReady=false와 terminal 처리를 유지하며 저장 실패를 읽기 재시도로 분류하지 않는다.
-- 새11사례: 정상1, 오류1000004/예외×DB 미반영/전체 반영4, 빈 ACK/nil/PlayerCore만 ACK×미반영/전체 반영6이다. 마지막6은 RunHistory 재작성과 publicOwnerId 보충의2-key 배치를 사용한다. 실패 중 hooks/timers0·조회 LOAD_NOT_READY·mutation PROFILE_NOT_LOADED·일반/자동 저장 진입 차단을 확인했다. 각 native 결과는 명시적 호스트 주입이다.
-- 마지막 새 실행 근거 2026-09-19 16:48 KST 기록(c120d3): 새3메서드/11사례 PASS(7655d3/session23572/b6b75f,26.065초), 기존6메서드/20사례 PASS(3c8ee6/session21749/502762,35.761초). 새 컴포넌트로 실제 LoadAndBootstrap을 다시 호출하면 저장본이 구형일 때만1회 재작성, 이미 ROWS_1이면0회다. 정상 로드 중복 호출도 읽기/쓰기0이며 전체 history 필드를 보존했다.
-- [실행·직접 관련35개 입력 SHA](ReviewEvidence/2026-09-19/run_history_bootstrap_commit_verification.json). bootstrap 회귀 SHA `e6ba09e76a658f44be22b2747912b3bdfa6ba90625e94ea8fee7364b511b12ca`. 기존6개 테스트 클래스 AST가 HEAD와 같고 [기존 호환 증거](ReviewEvidence/2026-09-19/run_history_codec_compatibility_verification.json)의196개 입력도 동일해 그6+4회귀는 재실행하지 않았다.35/196은 입력 식별 수이며 테스트 개수가 아니다.
-- 상태 소유권/한계: bootstrap commit 실패 시 검증된 논리 데이터가 컴포넌트에 남지만 요청·저장 gate가 소비를 차단한다. UoW rollback으로 원문을 복원한다고 주장하지 않는다. 실제 Registry/코덱/RunHistory 검증·batch/manager/계정 gate를 실행했다. 합성 저장기록3건·native JSON/IO/List ACK·신원·타이머·kick·다른 도메인 의미 검증/변환·훅 본문은 포트다. 이번 재로드는 readiness를 수동으로 열지 않았으나 실제 재접속은 아니다.
-- 다음 행동 하나: 같은 코덱 호환 ID에서 ProfileCode 저장소가 비고 UserId에 TEXT_KEYS_1 프로필이 남은 입력의 legacyOwnerCopy+CODEC_UPGRADE 통합 배치 → 저장 실패/불완전 ACK → 구주소 원본 보존과 새주소 재로드를 확인한다. 완료 기준은 두 저장소 소유권·단일 배치·요청 차단/재시도의 새 근거다. 이번 동일 주소의 성공/실패·기존 크기/순서는 새 변경 없이 반복하지 않는다.
-- 문서 영향: 게임 구현 변경이 없어 DB02:117-121/424·Guide:831-833/982·Matrix:451과 충돌 없음, 시험 README/catalog만 범위를 갱신했다. HISTORY_PAYLOAD_CAPACITY의 장비 반례 현행 저장 성공은 [직전 증거](ReviewEvidence/2026-09-19/run_history_equipment_retry_verification.json)를 유지하며 조기 퇴거/장기 삭제 장애 정책 보류도 유지한다. JSON_TABLE_ARGUMENT 종결 유지. 정체0·위임0·Maker refresh/build/play/logs 미실행.
+- 현재 ID `RUN-HISTORY-CODEC-COMPATIBILITY-20260919 / BOOTSTRAP_COMMIT_ACK / LEGACY_OWNER_COPY`: **가설 기각·회귀 확장 유지 / 최종 작업 트리 검사 마감 / 엔진 미검증**. 이번 후속은 새8-key 조사로 넘어가지 않고 이전 마감 공백을 종결한다. 제품·UI 최적화 변경0, 기존 UI 회귀의 catalog/README 등록1건만 보완했다.
+- branch `feature/ui4`, HEAD `77cff9732c4984f0be1bec7742d52005cd2dbd86`. 이번 시작 시14경로가 이미 staged였으며 빈 index를 요구하지 않고 기존 index/패치를 그대로 보존했다. TEMP `de-final-tree-20260919-rddm1rw8/baseline.json`·whole_tree_baseline.json에 Git 관리/비무시9133파일 SHA를 보존했다. 이전106파일도94개 바이트동일·12개 변경분류·유실0이다. 본 에이전트 Git 변경0.
+- 코드 근거: Batch:81-125는 목적지 foundCount==0일 때만 구주소를 읽고 원본을 staging한다. Stage:40-67과 Manager:254-301은 legacyOwnerCopy:13+codecRewrite:1+publicOwnerId:1을 중복 없는13-key 단일 commit으로 수집한다. Batch:128-145는12개만 ACK되어도 BOOTSTRAP_WRITE_0, 실패 뒤 요청·일반/자동 저장은 계속 차단된다.
+- 새11사례: 정상1, 오류1000004/예외×DB 미반영/전체 반영4, RunHistory 또는 값이 그대로인 Resources ACK 누락×미반영/전체 반영4, 원본/목적지의 필수 Resources 누락2다. 원본 쓰기/삭제0·모든 원문 보존, 목적지 부분 계정의 구주소 혼합 금지, 미반영 때만 새 세션에서1회 재복사를 확인했다. native 결과는 호스트 주입이다.
+- 실행: 직전 bootstrap7메서드/22사례(ad9df0/session40418)는38입력이 같아 재사용했다. 이번 현행 기록 코덱7메서드34.247초·체크포인트4메서드4.029초 모두PASS(e077ed/session92622/3c94f1),220입력 실행 전후동일. UI 회귀2검증구간 및 실제 실행기PASS(08ab97). 목록105개는 실행 개수가 아니며 호스트 전체 스위트/Maker 미실행이다.
+- [기존 증거와 final_tree_completion](ReviewEvidence/2026-09-19/run_history_bootstrap_owner_copy_verification.json). bootstrap SHA `44c7fe0f089b0644dfaf083eaec5bcfc255852bf466bc187b590e1d57fa05748`, 코덱 SHA `e1c13425f659e7760d559e25c8b9cb6109168fbd2ef700c4b61306c8a7957fbf` 유지. staged/unstaged/HEAD diffcheck·문법·전체 catalog/README·기존 기록/지침14개 보존을 검사했다. 과거6+4의196입력은 역사적 기록이며 이번220입력/11메서드 실행과 구분한다.
+- 상태 소유권/한계: 원본은 바이트 동일, 목적지13도메인은 의도한 publicOwnerId 보충 외 전체 논리값 동일이다. 이미 저장된 목적지는 새 로드 후 바이트도 동일·추가 쓰기0이며 원본의 구 TEXT는 남는다. 합성13-key/기록3건 입력이고5/8-key 확장·다른 도메인 의미 검증/변환·native JSON/IO/List ACK·타이머/kick/훅은 포트다. 실제 재접속·native 원자성/가시성 보장으로 확대하지 않는다.
+- 다음 행동 하나: 같은 코덱 호환 ID에서 구8-key(legacy5+Inventory/PendingJobs/RunHistory) 입력의 실제 AccountInitializationLogic.BuildExpansionPayloads→누락5도메인 추가→CODEC_UPGRADE→최종 검증/단일 commit을 좁게 연결한다. 완료 기준은 기존 기록/원본 보존과 확장 값의 검증 전 무쓰기 새 근거다. 이번13-key 실패표와 기존 크기/순서는 새 변경 없이 반복하지 않는다.
+- 문서 영향: 게임 문서 영향 없음, 시험 README/catalog 및 Control/Status/기존 증거만 수정했다. 이전3eae9a의 예상 외부 파일 집합/빈 index 가정은 실제 소유권·SHA 비교로 대체했다. 새 회귀 누락의 Unclassified test를218257로 재현해 실행기 변경/시험 제거 없이 수정했다. 임시 검사기의 ignored 지침 조회·셸 한글 표식 처리도 정정 후25항목PASS(568f64/session43326). 정책 보류 유지·정체0·위임0·Maker 미실행.
 
 ## 직전 게임 계약 (이력)
 
@@ -98,7 +98,7 @@
 - 다른 항목의 이력은 [연속 검토 상태](Continuous_Review_Status.md)에서 필요 부분만 확인한다. 이전 루프의 전체 미완료 목록을 이 파일에서 새로 확정하지 않는다.
 ## 지침 로드 기록
 
-최초 원문 로드 2026-09-13 T37/10942b. 이번 재개에서 아래14개 SHA가 모두 일치했다(de8237). 현재 문맥의 AGENTS·scripting·verify·datastorage와 재개 기록을 재사용하고 Any 원문을 다시 읽었다. 동일 Foundation 전문과 무관한 도메인 스킬은 반복하지 않았다. HttpService.d.mlua:19-21의 table 계약을 테스트에 유지하고 UserDataStorage.d.mlua:100-103의 TransactSetAndWait 인자/결과를 직접 확인했다. 엔진 정의·any 시그니처 변경 없음.
+최초 원문 로드 2026-09-13 T37/10942b. 이번 재개에서 아래14개 SHA가 모두 일치했다(a862d3). AGENTS·Foundation·scripting의 기존 기록을 복원하고 Any·verify·datastorage 원문을 다시 읽었다. 동일 Foundation 전문과 무관한 도메인 스킬은 반복하지 않았다. HttpService.d.mlua:19-21의 table 계약 guard를 유지하고 UserDataStorage.d.mlua:100-103의 TransactSetAndWait 인자/결과를 직접 확인했다. 엔진 정의·any 시그니처 변경 없음.
 | 경로 | SHA-256 |
 |---|---|
 | `AGENTS.md` | `5b67c62513d43ffde862ec9566e120cc07c01a69ad9981960dc399fc0fddc54a` |

@@ -482,6 +482,27 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                          ["rewrite-profile"] * globals_.rewrite_writes)
         self.assertEqual(len(globals_.rewrite_unexpected_io), 0)
 
+    def assert_legacy_destination_preserved(self):
+        lua = self.lua
+        # Copied domains are re-encoded by CollectPayloadsResult. Object key order
+        # may change; preserve logical values here, but source bytes above stay exact.
+        lua.execute('''
+            rewrite_decoded_destination=_PersistenceDomainRegistryLogic:DecodePayloads(
+                rewrite_durable,_PersistenceDomainRegistryLogic:GetStorageKeys())
+            assert(rewrite_decoded_destination.ok,rewrite_decoded_destination.code)
+            assert(#rewrite_decoded_destination.rewriteKeys==0)
+        ''')
+        decoded = lua.globals().rewrite_decoded_destination["values"]
+        self.assertEqual(set(decoded.keys()), set(lua.globals().rewrite_logical.keys()))
+        for key, raw in lua.globals().rewrite_logical.items():
+            expected, actual = json.loads(raw), json.loads(decoded[key])
+            if key == "PlayerCore":
+                self.assertTrue(actual["publicOwnerId"])
+                expected["publicOwnerId"] = actual["publicOwnerId"]
+            self.assertEqual(expected, actual, key)
+        self.assertEqual(json.loads(lua.globals().rewrite_logical.RunHistory),
+                         json.loads(lua.eval("_HttpService:JSONEncode(rewrite_history:GetData())")))
+
     def assert_legacy_copy_batch(self):
         self.lua.execute('''
             assert(rewrite_storages['rewrite-profile']~=rewrite_storages['rewrite-user'])
@@ -517,7 +538,7 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         ''')
         self.assert_legacy_copy_batch()
         self.assert_legacy_source_preserved()
-        self.assert_history_preserved()
+        self.assert_legacy_destination_preserved()
         committed = dict(lua.globals().rewrite_durable.items())
         lua.execute('''
             rewrite_manager:LoadAndBootstrap()
@@ -530,7 +551,7 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         ''')
         self.assertEqual(committed, dict(lua.globals().rewrite_durable.items()))
         self.assert_legacy_source_preserved()
-        self.assert_history_preserved()
+        self.assert_legacy_destination_preserved()
 
     def assert_failed_legacy_copy_recovers(self, *, mode="OK", ack="ALL", persisted):
         lua = self.make_case(backfill_owner=True, legacy_owner=True)
@@ -572,7 +593,7 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
             self.assertEqual(globals_.rewrite_read_owners[4], "rewrite-user")
             self.assert_legacy_copy_batch()
         self.assert_legacy_source_preserved()
-        self.assert_history_preserved()
+        self.assert_legacy_destination_preserved()
 
     def test_legacy_copy_error_or_exception_recovers_from_actual_destination(self):
         for mode in ("ERROR", "THROW"):
