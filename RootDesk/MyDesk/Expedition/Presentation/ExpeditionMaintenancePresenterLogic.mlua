@@ -35,6 +35,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		fill.Enable = fill:IsDrawable()
 		outline.Enable = fill.Enable
+		self:RenderRadarSurface(radar,stats,maximum)
 		radar:GetChildByName("ScaleLabel", false).TextGUIRendererComponent.Text =
 			"눈금 0–" .. tostring(maximum) .. "  ·  장비·특성 반영"
 		local derived = dto.derivedStats
@@ -59,6 +60,49 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		log("DE-MAINT CHARACTER_STATS character=" .. tostring(dto.characterId)
 			.. " scale=" .. tostring(maximum) .. " drawable=" .. tostring(fill.Enable)
 			.. " axes=" .. table.concat(values, ",") .. " details=" .. table.concat(detailValues, ","))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRadarSurface(Entity radar, table stats, number maximum)
+		-- Deterministic scan rows and edges share the same scale as the labels.
+		-- These screen-space sprites remain visible above modal sprite panels.
+		if not isvalid(radar:GetChildByName("ThemeFill0",false)) then return end
+		local points={}
+		for i,key in ipairs({"str","agi","int","vit","sense","luck"}) do
+			local ratio=math.min(1,math.max(0,tonumber(stats[key]) or 0)/maximum)
+			local angle=math.pi/2+(i-1)*math.pi/3
+			points[i]=Vector2(math.cos(angle)*110*ratio,math.sin(angle)*110*ratio)
+		end
+		for i=0,109 do
+			local y=-109+i*2
+			local crossings={}
+			for j=1,6 do
+				local a,b=points[j],points[j%6+1]
+				if (a.y<=y and b.y>y) or (b.y<=y and a.y>y) then
+					table.insert(crossings,a.x+(y-a.y)*(b.x-a.x)/(b.y-a.y))
+				end
+			end
+			table.sort(crossings)
+			-- A concave radar can intersect a scan row four times. Keep the
+			-- two disjoint spans separate so a low stat retains its inward notch.
+			for span,prefix in ipairs({"ThemeFill","ThemeFillAlt"}) do
+				local row=radar:GetChildByName(prefix..tostring(i),false)
+				local left,right=crossings[span*2-1],crossings[span*2]
+				row.Enable=left~=nil and right~=nil
+				if row.Enable then
+					row.UITransformComponent.anchoredPosition=Vector2((left+right)/2,y)
+					row.UITransformComponent.RectSize=Vector2(math.max(0.01,right-left),2)
+				end
+			end
+		end
+		for i=1,6 do
+			local a,b=points[i],points[i%6+1]
+			local dx,dy=b.x-a.x,b.y-a.y
+			local edge=radar:GetChildByName("ThemeEdge"..tostring(i-1),false).UITransformComponent
+			edge.anchoredPosition=Vector2((a.x+b.x)/2,(a.y+b.y)/2)
+			edge.RectSize=Vector2(math.max(0.01,math.sqrt(dx*dx+dy*dy)),2)
+			edge.ZRotation=math.deg(math.atan(dy,dx))
+		end
 	end
 
 	@ExecSpace("ClientOnly")

@@ -17,6 +17,12 @@ const E = W + '/EquipmentTab';
 const G = W + '/GrowthItemsTab';
 const S = 'MOD.Core.SpriteGUIRendererComponent';
 const T = 'MOD.Core.TextGUIRendererComponent';
+const UI_TRANSFORM = 'MOD.Core.UITransformComponent';
+const GRID_VIEW = 'MOD.Core.GridViewComponent';
+const MASK = 'MOD.Core.MaskComponent';
+const SOFT_MASK = 'MOD.Core.SoftMaskComponent';
+const repairGridOnly = typeof process !== 'undefined' && Array.isArray(process.argv)
+  && process.argv.includes('--repair-grid-only');
 const white = { r: 1, g: 1, b: 1, a: 1 };
 const navyText = { r: 0.12, g: 0.20, b: 0.35, a: 1 };
 const slateText = { r: 0.29, g: 0.35, b: 0.43, a: 1 };
@@ -77,6 +83,69 @@ function button(p, id = 'button-secondary', size = 26, color = white) {
   text(p, size, color, true);
 }
 
+function repairWarehouseGrids(builder) {
+  const equipmentPanel = E + '/EquipmentGridPanel';
+  const equipmentGrid = equipmentPanel + '/EquipmentGrid';
+  const equipmentTemplate = equipmentGrid + '/EquipmentGridSlot1';
+  const equipmentContent = equipmentTemplate + '/MotionContent';
+  const growthPanel = G + '/StorageGridPanel';
+  const growthGrid = G + '/GrowthItemScroll';
+  const growthTemplate = growthGrid + '/GrowthItemSlot1';
+  const growthContent = growthTemplate + '/MotionContent';
+  const required = [equipmentPanel, equipmentGrid, equipmentTemplate, equipmentContent, equipmentContent + '/Icon',
+    growthPanel, growthGrid, growthTemplate, growthContent, growthContent + '/Icon', E + '/CurrentPanel'];
+  for (const p of required) if (!builder.find(p)) throw new Error(`Warehouse grid repair target missing: ${p}`);
+  for (const tab of [E, G]) {
+    if (builder.hasComponent(tab, MASK) || builder.hasComponent(tab, SOFT_MASK)) {
+      throw new Error(`Warehouse grid repair requires an unmasked tab container: ${tab}`);
+    }
+  }
+  const windowTransform = builder.getComponent(W, UI_TRANSFORM);
+  const detailTransform = builder.getComponent(E + '/CurrentPanel', UI_TRANSFORM);
+  if (windowTransform?.RectSize?.x !== 1920 || windowTransform?.RectSize?.y !== 1080
+      || detailTransform?.anchoredPosition?.x !== 486 || detailTransform?.RectSize?.x !== 450) {
+    throw new Error('Warehouse grid repair preflight geometry changed; review before applying');
+  }
+  const equipmentLayout = builder.getComponent(equipmentGrid, GRID_VIEW);
+  const growthLayout = builder.getComponent(growthGrid, GRID_VIEW);
+  if (equipmentLayout?.ScrollBarThickness !== 12 || growthLayout?.ScrollBarThickness !== 16) {
+    throw new Error('Warehouse grid repair scrollbar contract changed; review before applying');
+  }
+
+  builder.patch(equipmentPanel, { pos: [-265, -75], rect_size: [1008, 760] });
+  builder.patch(equipmentGrid, { pos: [0, 0], rect_size: [994, 730] });
+  builder.patchComponent(equipmentGrid, GRID_VIEW, {
+    FixedCount: 8, FixedType: 0, CellSize: { x: 112, y: 112 }, Spacing: { x: 10, y: 10 },
+    Padding: { left: 8, right: 8, top: 8, bottom: 8 },
+  });
+  builder.patch(equipmentTemplate, { pos: [0, 0], rect_size: [112, 112] });
+  builder.patch(equipmentContent, { pos: [0, 0], rect_size: [112, 112] });
+  builder.patch(equipmentContent + '/Icon', { pos: [0, 0], rect_size: [84, 84] });
+
+  builder.patch(growthPanel, { pos: [-265, -75], rect_size: [1008, 760] });
+  builder.patch(growthGrid, { pos: [-265, -75], rect_size: [998, 730] });
+  builder.patchComponent(growthGrid, GRID_VIEW, {
+    FixedCount: 8, FixedType: 0, CellSize: { x: 112, y: 112 }, Spacing: { x: 10, y: 10 },
+    Padding: { left: 8, right: 8, top: 8, bottom: 8 },
+  });
+  builder.patch(growthTemplate, { pos: [0, 0], rect_size: [112, 112] });
+  builder.patch(growthContent, { pos: [0, 0], rect_size: [112, 112] });
+  builder.patch(growthContent + '/Icon', { pos: [0, 0], rect_size: [84, 84] });
+
+  const repairedPanel = builder.getComponent(equipmentPanel, UI_TRANSFORM);
+  const panelRight = repairedPanel.anchoredPosition.x + repairedPanel.RectSize.x / 2;
+  const detailLeft = detailTransform.anchoredPosition.x - detailTransform.RectSize.x / 2;
+  if (panelRight !== 239 || detailLeft !== 261 || detailLeft - panelRight !== 22) {
+    throw new Error(`Warehouse grid repair gap changed: panelRight=${panelRight} detailLeft=${detailLeft}`);
+  }
+}
+
+if (repairGridOnly) {
+  repairWarehouseGrids(b);
+  b.write(path.join(root, 'ui/ExpeditionMaintenanceUI.ui'));
+  console.log('Warehouse grid-only repair applied.');
+} else {
+
 // 1. Warehouse Category Tabs (WarehouseTabs)
 // Left 4 tabs span exactly across the top of Left Panel (x: -697 to +239):
 // WEAPON, ARMOR, ACCESSORY, CONSUMABLE
@@ -108,27 +177,17 @@ for (let i = 0; i < rightTabs.length; i++) {
 
 // 2. Left Equipment Grid Panel (EquipmentGridPanel)
 // Extended vertically down to y = -455 (height 760) to fill the screen
+repairWarehouseGrids(b);
 skin(E + '/EquipmentGridPanel', 'panel-content', 1);
-b.patch(E + '/EquipmentGridPanel', { pos: [-229, -75], rect_size: [936, 760], display_order: 10 });
-b.patch(E + '/EquipmentGridPanel/EquipmentGrid', { pos: [0, 0], rect_size: [916, 730] });
-b.patchComponent(E + '/EquipmentGridPanel/EquipmentGrid', 'MOD.Core.GridViewComponent', {
-  FixedCount: 9,
-  FixedType: 0,
-  CellSize: { x: 114, y: 114 },
-  Spacing: { x: 10, y: 10 },
-  Padding: { left: 16, right: 16, top: 16, bottom: 16 },
-});
+b.patch(E + '/EquipmentGridPanel', { display_order: 10 });
 
 // Slot Template in EquipmentGrid: Sky-Blue slot-empty
 const eqTpl = E + '/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1';
-b.patch(eqTpl, { pos: [0, 0], rect_size: [114, 114] });
 const eqContent = eqTpl + '/MotionContent';
-b.patch(eqContent, { pos: [0, 0], rect_size: [114, 114] });
 skin(eqContent, 'slot-empty', 0);
 
 // Slot Icon
 if (b.find(eqContent + '/Icon')) {
-  b.patch(eqContent + '/Icon', { pos: [0, 0], rect_size: [86, 86] });
   b.patchComponent(eqContent + '/Icon', S, { PreserveSprite: 1 });
 }
 
@@ -169,14 +228,10 @@ if (b.find(eqContent + '/OwnerLabel')) {
 
 // 3. Left Growth Items Grid Panel (GrowthItemsTab)
 skin(G + '/StorageGridPanel', 'panel-content', 1);
-b.patch(G + '/StorageGridPanel', { pos: [-229, -75], rect_size: [936, 760] });
-b.patch(G + '/GrowthItemScroll', { pos: [-229, -75], rect_size: [916, 730] });
 const grTpl = G + '/GrowthItemScroll/GrowthItemSlot1/MotionContent';
 if (b.find(grTpl)) {
-  b.patch(grTpl, { pos: [0, 0], rect_size: [114, 114] });
   skin(grTpl, 'slot-empty', 0);
   if (b.find(grTpl + '/Icon')) {
-    b.patch(grTpl + '/Icon', { anchor: 'middle-center', pivot: [0.5, 0.5], pos: [0, 0], rect_size: [86, 86] });
     // AspectOnly shifts these native item sprites outside virtualized cells in Maker.
     b.patchComponent(grTpl + '/Icon', S, { PreserveSprite: 0 });
   }
@@ -276,3 +331,4 @@ for (const unused of [E + '/EquipmentText', E + '/ItemInfoText', E + '/DamageRed
 
 b.write(path.join(root, 'ui/ExpeditionMaintenanceUI.ui'));
 console.log('Warehouse blue soft volume applied with exact parts from ui-parts-v1.');
+}

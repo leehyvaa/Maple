@@ -22,6 +22,13 @@ const simpleAssets = new Set(blue.assets.filter(a =>
 const blueWindow = blue.assets.find(a => a.id === "panel-window").ruid;
 function usesWholeImage(entity, sprite) {
   if (simpleAssets.has(sprite.ImageRUID.DataId)) return true;
+  if (/\/CharacterTab\/DetailPanel\/Radar\/Theme(?:Grid|Spoke|Edge|Fill)/.test(entity.path)) return true;
+  // Member detail controls are short, complete glossy artwork. Large enclosing
+  // panels retain slicing; slicing these small controls exposes gradient seams.
+  if (/^\/ui\/ExpeditionMaintenanceUI\/ScreenRoot\/Window\/(CharacterTab|GrowthTab|MemberChrome)\//.test(entity.path)
+      && (blueButtons.has(sprite.ImageRUID.DataId)
+        || sprite.ImageRUID.DataId === blue.assets.find(a => a.id === 'panel-row').ruid
+        || /\/MemberChrome\/Header$/.test(entity.path))) return true;
   if (entity.path === "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/FacilityPanel/ThemeHeader") return true;
   if (entity.path.startsWith("/ui/HeadquartersUI/") && /Button$/.test(entity.path)
       && blueButtons.has(sprite.ImageRUID.DataId)) return true;
