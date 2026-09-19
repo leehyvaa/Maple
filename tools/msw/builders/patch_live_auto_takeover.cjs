@@ -1,5 +1,5 @@
 // Adds live expedition takeover controls through the maintained UI builder.
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const mlua = 'RootDesk/MyDesk/Exploration/Auto/UI/LiveAutoExplorationUILogic.mlua';
 for (const spec of [
   {file:'ui/ManualExplorationUI.ui', path:'ScreenRoot/Window/CommandPanel/TakeoverButton',

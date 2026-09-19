@@ -734,3 +734,10 @@ UI 재생성 시 기존 본부/알림 빌더 이후 `node tools/msw/builders/pat
 ### 정비 상세 패널 버튼 테두리 (2026-09-18)
 
 `Gallery/Quick`의 `Personality`·`Appearance`·`Detail`은 기존 `button-secondary` RUID와 Bilinear 필터를 유지하고 Simple 대신 Sliced(1)를 사용한다. 40px 슬라이스 경계가 짧은 버튼 높이에 눌리지 않도록 로컬 RectSize·FontSize를 2.5배, UIScale과 직렬화 Scale을 모두 0.4로 지정한다. Maker 재임포트가 Scale을 읽으므로 두 필드를 함께 유지한다. 표시 폭 370px, 높이 58/68/68px, 글자 크기 24/26/26 및 버튼 UUID·클릭 영역·이벤트는 유지된다(안전 영역 폭 보정 전 기준). `patch_maintenance_blue_soft_volume.cjs`가 재생성 시에도 이 설정을 적용한다.
+
+
+### 정비 탭·필터와 카드 이름 띠 (2026-09-19)
+
+캐릭터·교관 탭, 전체·출정 가능·부상·은퇴 필터, 정렬 버튼도 상세 패널과 동일한 compact Sliced 버튼을 사용한다. 탭의 화면 기준 크기는 300×80이며 `MaintenanceDetailLayoutLogic`은 0.4 스케일에 대응하는 로컬 크기 750×200을 적용한다. 민트색 선택 밑줄도 역배율로 보정하여 기존 표시 크기를 유지한다.
+
+`Gallery/RosterGrid/Template/Band`는 버튼 이미지를 사용하지 않는다. 공통 `panel-dark`의 아래 절반을 Vertical Filled(0.5)로 표시하며, Sprite LocalScale=(1,2), LocalPosition=(0,26)으로 164×52 영역을 채운다. 위쪽은 직선으로 잘리고 아래 두 모서리는 둥근 진한 파랑색 이름·승급 띠가 된다. 이름·승급 Text 자식과 카드 선택 이벤트는 유지하며, 장식 Sprite의 RaycastTarget은 false다. 변경 사항은 `patch_maintenance_blue_soft_volume.cjs`에 포함한다.

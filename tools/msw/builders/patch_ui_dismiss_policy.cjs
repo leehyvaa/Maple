@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../../..');
-const { UIBuilder } = require(path.join(root, '.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs'));
+const { UIBuilder } = require(path.join(root, 'tools/msw/builders/lib/project_ui_builder.cjs'));
 const T = 'MOD.Core.UITransformComponent', S = 'MOD.Core.SpriteGUIRendererComponent';
 const B = 'MOD.Core.ButtonComponent', X = 'MOD.Core.TextGUIRendererComponent';
 const cache = new Map(), entries = [];

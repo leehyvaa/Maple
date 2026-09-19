@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 
 const R = {
   info: "be2df1ab4321430da2e24578b402f83a",

@@ -1,7 +1,7 @@
 // Korean display terminology. Technical keys and entity identifiers remain stable.
 const fs = require('node:fs');
 const path = require('node:path');
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const root = path.resolve(__dirname, '../../..');
 function normalize(text) {
   return text.replaceAll('던전 원정대', '던전 탐험대')

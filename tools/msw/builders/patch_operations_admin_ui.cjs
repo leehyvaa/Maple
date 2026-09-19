@@ -1,6 +1,6 @@
 // Reapply after build_priority2_ui_suite.cjs. Existing control UUIDs remain stable.
 const fs = require('node:fs');
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const { R } = require('./lib/dungeon_explorers_theme.cjs');
 const b = UIBuilder.read('ui/OperationsAdminUI.ui');
 const w = 'ScreenRoot/SafeArea/Window', e = w + '/Content/Editor';

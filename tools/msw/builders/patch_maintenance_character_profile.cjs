@@ -1,4 +1,4 @@
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const file = 'ui/ExpeditionMaintenanceUI.ui';
 const b = UIBuilder.read(file);
 const w = 'ScreenRoot/Window', c = w + '/CharacterTab';

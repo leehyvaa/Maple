@@ -1,6 +1,6 @@
 "use strict";
 const path = require("node:path");
-const { UIBuilder } = require(path.resolve(".agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs"));
+const { UIBuilder } = require(path.resolve("tools/msw/builders/lib/project_ui_builder.cjs"));
 const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
 const b = UIBuilder.read("ui/MagicEngravingUI.ui");
 const row = "ScreenRoot/Window/DetailPanel/ButtonSection";

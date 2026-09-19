@@ -1,6 +1,6 @@
 const {
   UIBuilder,
-} = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+} = require("./lib/project_ui_builder.cjs");
 const { R, C, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
 const UI_PATH = "ui/FacilityManagementUI.ui";
 const b = UIBuilder.read(UI_PATH);

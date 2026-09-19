@@ -2,7 +2,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const root=path.resolve(__dirname,'../../..');
-const {UIBuilder}=require(path.join(root,'.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs'));
+const {UIBuilder}=require(path.join(root,'tools/msw/builders/lib/project_ui_builder.cjs'));
 const manifest=JSON.parse(fs.readFileSync(path.join(root,'Docs/Assets/HomeBlueSoftVolumeAssets.json'),'utf8'));
 const r=Object.fromEntries(manifest.assets.map(a=>[a.id,a.ruid]));
 const b=UIBuilder.read(path.join(root,'ui/HeadquartersUI.ui'));

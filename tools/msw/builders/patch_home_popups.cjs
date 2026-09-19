@@ -1,6 +1,6 @@
 "use strict";
 const fs = require("fs");
-const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 const U="MOD.Core.UITransformComponent", S="MOD.Core.SpriteGUIRendererComponent", T="MOD.Core.TextGUIRendererComponent";
 function patchHomePopups() {
  const file="ui/HeadquartersUI.ui", b=UIBuilder.read(file), mail=UIBuilder.read("ui/MailboxUI.ui");

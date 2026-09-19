@@ -1,6 +1,6 @@
 "use strict";
 
-const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 const { R } = require("./lib/dungeon_explorers_theme.cjs");
 
 const UI_PATH = "ui/CharacterDetailUI.ui";

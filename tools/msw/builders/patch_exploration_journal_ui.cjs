@@ -1,4 +1,4 @@
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 function patchHeaderLayout(b) {
   const root='ScreenRoot/Window', command=root+'/CommandPanel', header=root+'/HeaderStatus';
   // One non-rendering layout root keeps the resource bindings and delta templates intact.

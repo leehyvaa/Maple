@@ -5,7 +5,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const root = path.resolve(__dirname, '../../..');
-const { UIBuilder } = require(path.join(root, '.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs'));
+const { UIBuilder } = require(path.join(root, 'tools/msw/builders/lib/project_ui_builder.cjs'));
 const source = UIBuilder.read(path.join(root, 'ui/MagicEngravingUI.ui'));
 const targetPath = path.join(root, 'ui/ExpeditionMaintenanceUI.ui');
 const target = UIBuilder.read(targetPath);

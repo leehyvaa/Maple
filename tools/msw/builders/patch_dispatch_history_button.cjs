@@ -1,6 +1,6 @@
 // Reapply after the headquarters and expedition dispatch builders.
 const fs = require('node:fs');
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const hq = UIBuilder.read('ui/HeadquartersUI.ui');
 const dispatch = UIBuilder.read('ui/ExpeditionDispatchUI.ui');
 const old = 'ScreenRoot/Window/ContentRoot/HOME/HistoryButton';

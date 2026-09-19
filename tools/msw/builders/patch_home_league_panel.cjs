@@ -12,7 +12,7 @@
 // applies it today without touching anything else.
 const {
   UIBuilder,
-} = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+} = require("./lib/project_ui_builder.cjs");
 
 const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
 

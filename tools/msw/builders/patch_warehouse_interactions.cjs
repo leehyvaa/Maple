@@ -1,4 +1,4 @@
-const {UIBuilder}=require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const {UIBuilder}=require('./lib/project_ui_builder.cjs');
 const {R}=require('./lib/dungeon_explorers_theme.cjs');
 const b=UIBuilder.read('ui/ExpeditionMaintenanceUI.ui'), shop=UIBuilder.read('ui/ShopUI.ui'), dispatch=UIBuilder.read('ui/ExpeditionDispatchUI.ui');
 const W='ScreenRoot/Window', S='MOD.Core.SpriteGUIRendererComponent', T='MOD.Core.TextGUIRendererComponent';

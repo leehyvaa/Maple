@@ -1,5 +1,5 @@
 const fs=require('node:fs');
-const {UIBuilder}=require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const {UIBuilder}=require('./lib/project_ui_builder.cjs');
 const T='MOD.Core.UITransformComponent',S='MOD.Core.SpriteGUIRendererComponent',B='MOD.Core.ButtonComponent',X='MOD.Core.TextGUIRendererComponent',P='MOD.Core.PolygonGUIRendererComponent';
 const shop=UIBuilder.read('ui/ShopUI.ui'),ref='ScreenRoot/Window/CloseButton';
 const catalog=fs.readFileSync('RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenDismissCatalogLogic.mlua','utf8');

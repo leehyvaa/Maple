@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../../..');
-const { UIBuilder } = require(path.join(root, '.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs'));
+const { UIBuilder } = require(path.join(root, 'tools/msw/builders/lib/project_ui_builder.cjs'));
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'Docs/Assets/HomeBlueSoftVolumeAssets.json'), 'utf8'));
 const r = Object.fromEntries(manifest.assets.map(a => [a.id, a.ruid]));
 const b = UIBuilder.read(path.join(root, 'ui/ExpeditionMaintenanceUI.ui'));
@@ -47,6 +47,20 @@ function text(p, size, color = white, bold = true, align = 4) {
 
 function button(p, id = 'button-secondary', size = 26, color = white) {
   if (!b.find(p)) return;
+  // Layout below is authored in display units. Undo the previous write's
+  // compact transform before authoring again; the project writer reapplies it.
+  const transformType = 'MOD.Core.UITransformComponent';
+  const previousScale = b.getComponent(p, transformType).UIScale;
+  if (previousScale?.x === 0.4 && previousScale?.y === 0.4) {
+    const fullPath = b.find(p).path;
+    for (const child of b.listEntities().filter(e => e.path.startsWith(fullPath + '/'))) {
+      const t = b.getComponent(child.path, transformType);
+      b.patch(child.path, { pos: [t.anchoredPosition.x * 0.4, t.anchoredPosition.y * 0.4] });
+      const scale = { x: t.UIScale.x * 0.4, y: t.UIScale.y * 0.4, z: 1 };
+      b.patchComponent(child.path, transformType, { UIScale: scale, Scale: scale });
+    }
+  }
+  b.patchComponent(p, transformType, { UIScale: { x: 1, y: 1, z: 1 }, Scale: { x: 1, y: 1, z: 1 } });
   skin(p, id, 0);
   text(p, size, color, true);
 }

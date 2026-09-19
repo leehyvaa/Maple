@@ -1,7 +1,7 @@
 "use strict";
 
 const path = require("node:path");
-const { UIBuilder } = require(path.join(process.cwd(), ".agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs"));
+const { UIBuilder } = require(path.join(process.cwd(), "tools/msw/builders/lib/project_ui_builder.cjs"));
 const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
 
 const UI_PATH = "ui/MagicEngravingUI.ui";

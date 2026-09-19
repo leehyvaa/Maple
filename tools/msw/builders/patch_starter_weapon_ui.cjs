@@ -1,6 +1,6 @@
 "use strict";
 const path=require("node:path");
-const {UIBuilder}=require(path.resolve(".agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs"));
+const {UIBuilder}=require(path.resolve("tools/msw/builders/lib/project_ui_builder.cjs"));
 const {R,C}=require("./lib/dungeon_explorers_theme.cjs");
 const b=UIBuilder.read("ui/ShopUI.ui");
 function btn(p,t,pos,size){b.button(p,t,{pos,rect_size:size,font_size:25,image_ruid:R.primary,bg_color:C.white,color:C.cream});}

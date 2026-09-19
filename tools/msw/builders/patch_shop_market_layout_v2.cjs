@@ -1,6 +1,6 @@
 // Section 12 of Docs/plan/UIUX_Layout_Draft_v2_example.html.
 // Builder-only, repeatable layout patch. Existing bindings and purchase/bid routes survive.
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const { R } = require('./lib/dungeon_explorers_theme.cjs');
 const T = 'MOD.Core.TextGUIRendererComponent';
 const S = 'MOD.Core.SpriteGUIRendererComponent';
