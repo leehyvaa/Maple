@@ -68,7 +68,8 @@ script CharacterLifecycleCatalogLogic extends Logic
 				for _, field in ipairs({ "probabilityScale", "exhaustionTriggerCount", "exhaustionBonusBp",
 					"vitBaseline", "vitPointResistanceBp", "vitResistanceCapBp", "totalResistanceCapBp",
 					"historyMaxEntries", "promotionMultiplierScaleBp", "promotionRequiredExpRoundUnit",
-					"promotionPotentialCap", "practicalStatCap", "lightInjuryPowerBp", "heavyInjuryPowerBp" }) do
+					"promotionPotentialCap", "practicalStatCap", "lightInjuryPowerBp", "heavyInjuryPowerBp",
+					"clinicInstantBaseGold", "clinicInstantMaxGold" }) do
 					entry[field] = self:ParseInteger(lifecycleData, row, field)
 					if entry[field] == nil then
 						return { ok = false }
@@ -84,7 +85,8 @@ script CharacterLifecycleCatalogLogic extends Logic
 					or entry.promotionPotentialCap < 1 or entry.practicalStatCap < 1
 					or entry.lightInjuryPowerBp < 0 or entry.lightInjuryPowerBp > entry.probabilityScale
 					or entry.heavyInjuryPowerBp < 0
-					or entry.heavyInjuryPowerBp > entry.lightInjuryPowerBp then
+					or entry.heavyInjuryPowerBp > entry.lightInjuryPowerBp
+					or entry.clinicInstantBaseGold < 1 or entry.clinicInstantMaxGold < entry.clinicInstantBaseGold then
 					return { ok = false }
 				end
 				lifecycleRule = entry

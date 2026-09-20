@@ -4,6 +4,36 @@ script DamageNumberPresenterLogic extends Logic
 	property table DigitRuids = nil
 	property table DigitMetrics = nil
 	property boolean PreloadReady = false
+	property table ActiveVisuals = {}
+	property boolean TraceEnabled = false
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseVisual(Entity entity)
+		-- Remove the transient from its owner ledger when its animation ends or is cancelled.
+		if not isvalid(entity) then return end
+		self.ActiveVisuals[entity.Id] = nil
+		if self.TraceEnabled then log("DE-DAMAGE VISUAL_END name=" .. entity.Name) end
+		_EntityService:Destroy(entity)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelParent(Entity parent)
+		-- Board exit removes numbers immediately, including numbers from lethal hits.
+		local removed = {}
+		for _, entity in pairs(self.ActiveVisuals) do
+			if isvalid(entity) and entity.Parent == parent then table.insert(removed, entity) end
+		end
+		for _, entity in ipairs(removed) do self:ReleaseVisual(entity) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveOutcome(table cue)
+		-- Only a fully absorbed hit replaces the real HP damage with BLOCK.
+		local kind = string.upper(cue.type or "")
+		if kind == "MISS" then return "MISS" end
+		if kind == "IFRAME_BLOCK" or ((cue.amount or 0) <= 0 and (cue.absorbed or 0) > 0) then return "BLOCK" end
+		return cue.critical == true and "CRITICAL" or "NORMAL"
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -58,32 +88,48 @@ script DamageNumberPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void DestroyCreated(table created)
 		for _, entity in ipairs(created or {}) do
-			if isvalid(entity) then _EntityService:Destroy(entity) end
+			self:ReleaseVisual(entity)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Animate(Entity clone, Vector2 from, Vector2 destination,
 		number startScale, number endScale, number duration)
+		-- Retain the original rise/scale/fade curves for numeric and text outcomes.
+		self.ActiveVisuals[clone.Id] = clone
+		local textRenderer = clone.TextGUIRendererComponent
+		local textColor = textRenderer ~= nil and textRenderer.FontColor or Color.white
 		local move = _TweenLogic:PlayTween(from, destination, duration, EaseType.QuadEaseOut,
 			function(value) if isvalid(clone) then clone.UITransformComponent.anchoredPosition = value end end)
 		local scale = _TweenLogic:PlayTween(Vector3(startScale, startScale, 1), Vector3(endScale, endScale, 1),
 			duration, EaseType.QuadEaseIn,
 			function(value) if isvalid(clone) then clone.UITransformComponent.UIScale = value end end)
 		local fade = _TweenLogic:PlayTween(1, 0, duration, EaseType.QuadEaseIn,
-			function(value) if isvalid(clone) then clone.SpriteGUIRendererComponent.Color = Color(1, 1, 1, value) end end)
+			function(value)
+				if not isvalid(clone) then return end
+				if textRenderer ~= nil then textRenderer.FontColor = Color(textColor.r, textColor.g, textColor.b, value)
+				else clone.SpriteGUIRendererComponent.Color = Color(1, 1, 1, value) end
+			end)
 		move.AutoDestroy = true
 		scale.AutoDestroy = true
 		fade.AutoDestroy = true
-		fade:SetOnEndCallback(function() if isvalid(clone) then _EntityService:Destroy(clone) end end)
+		fade:SetOnEndCallback(function() self:ReleaseVisual(clone) end)
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean Play(table context, table cue)
+		-- Compatibility entry point for the original replay unit mapping.
 		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.targetId or "")
-		local amount = math.max(0, math.floor(cue.amount or 0))
 		local template = context.skillEffectEntity
-		if not isvalid(target) or not isvalid(template) or not isvalid(template.Parent)
+		if not isvalid(template) then return false end
+		return self:PlayAt(target, template, template.Parent, cue)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayAt(Entity target, Entity template, Entity parent, table cue)
+		-- Explicit UI target/parent lets the placement board reuse the original Maple digit assets.
+		local amount = math.max(0, math.floor(cue.amount or 0))
+		if not isvalid(target) or target.UITransformComponent == nil or not isvalid(template) or not isvalid(parent)
 			or template.SpriteGUIRendererComponent == nil or amount <= 0
 			or not self:EnsureCatalog() or not self.PreloadReady or self.DigitMetrics == nil then return false end
 		self.Sequence += 1
@@ -107,7 +153,7 @@ script DamageNumberPresenterLogic extends Logic
 		local created = {}
 		for index, resource in ipairs(resources) do
 			local clone = _SpawnService:SpawnByEntity(template, "DamageNumber" .. tostring(self.Sequence) .. "_" .. tostring(index),
-				Vector3(0, 0, 0), template.Parent, false)
+				Vector3(0, 0, 0), parent, false)
 			if not isvalid(clone) or clone.UITransformComponent == nil or clone.SpriteGUIRendererComponent == nil then
 				if isvalid(clone) then _EntityService:Destroy(clone) end
 				self:DestroyCreated(created)
@@ -118,17 +164,55 @@ script DamageNumberPresenterLogic extends Logic
 			local startScale = self:Rule("DAMAGE_TEXT_START_SCALE")
 			clone.Enable = true
 			clone.UITransformComponent.Enable = true
+			clone.UITransformComponent.AnchorsMin = Vector2(0.5, 0.5)
+			clone.UITransformComponent.AnchorsMax = Vector2(0.5, 0.5)
+			clone.UITransformComponent.Pivot = Vector2(0.5, 0.5)
 			clone.SpriteGUIRendererComponent.Enable = true
+			clone.SpriteGUIRendererComponent.Type = ImageType.Simple
+			clone.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+			clone.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
+			clone.SpriteGUIRendererComponent.RaycastTarget = false
 			clone.UITransformComponent.RectSize = Vector2(resource.width, resource.height)
 			clone.UITransformComponent.anchoredPosition = position
 			clone.UITransformComponent.UIScale = Vector3(startScale, startScale, 1)
 			clone.SpriteGUIRendererComponent.ImageRUID = DataRef(resource.ruid)
 			clone.SpriteGUIRendererComponent.Color = Color.white
-			_UILogic:SetSiblingIndex(clone.UITransformComponent, 999)
+			_UILogic:SetSiblingIndex(clone.UITransformComponent, 1000000)
 			self:Animate(clone, position, position + Vector2(spreadX * 0.75, self:Rule("DAMAGE_TEXT_RISE")),
 				startScale, self:Rule("DAMAGE_TEXT_END_SCALE"), math.max(0.01, self:Rule("DAMAGE_TEXT_SECONDS")))
 			cursorX += resource.width + gap
 		end
+		if self.TraceEnabled then log("DE-DAMAGE VISUAL_BEGIN outcome=" .. style .. " amount=" .. text .. " digits=" .. tostring(#created)) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayOutcomeText(Entity target, Entity template, Entity parent, string label)
+		-- MISS/BLOCK occupy the damage location and have independent lifetimes for overlapping hits.
+		if not isvalid(target) or not isvalid(template) or not isvalid(parent) then return false end
+		self.Sequence += 1
+		local clone = _SpawnService:SpawnByEntity(template, "DamageOutcome" .. tostring(self.Sequence), Vector3(0, 0, 0), parent, false)
+		if not isvalid(clone) or clone.TextGUIRendererComponent == nil then
+			if isvalid(clone) then self:ReleaseVisual(clone) end
+			return false
+		end
+		clone.Enable = true
+		local transform = clone.UITransformComponent
+		transform.AnchorsMin, transform.AnchorsMax = Vector2(0.5, 0.5), Vector2(0.5, 0.5)
+		transform.Pivot = Vector2(0.5, 0.5)
+		transform.RectSize = Vector2(160, 48)
+		local position = target.UITransformComponent.anchoredPosition + Vector2(0, self:Rule("DAMAGE_TEXT_Y_OFFSET"))
+		transform.anchoredPosition = position
+		local renderer = clone.TextGUIRendererComponent
+		renderer.Enable = true
+		renderer.Text, renderer.Font, renderer.FontSize = label, "Maple", 30
+		renderer.FontColor = label == "MISS" and Color(0.85, 0.72, 1, 1) or Color(0.55, 0.85, 1, 1)
+		renderer.OutlineColor, renderer.OutlineWidth = Color(0.15, 0.08, 0.25, 1), 0.2
+		if clone.SpriteGUIRendererComponent ~= nil then clone.SpriteGUIRendererComponent.Enable = false end
+		_UILogic:SetSiblingIndex(transform, 1000000)
+		self:Animate(clone, position, position + Vector2(0, self:Rule("DAMAGE_TEXT_RISE")),
+			self:Rule("DAMAGE_TEXT_START_SCALE"), self:Rule("DAMAGE_TEXT_END_SCALE"), self:Rule("DAMAGE_TEXT_SECONDS"))
+		if self.TraceEnabled then log("DE-DAMAGE VISUAL_BEGIN outcome=" .. label) end
 		return true
 	end
 end

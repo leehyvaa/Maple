@@ -16,8 +16,10 @@ LOCAL_DEPS = ROOT / ".builder-work" / "ui-review-deps"
 if LOCAL_DEPS.is_dir():
     sys.path.insert(0, str(LOCAL_DEPS))
 sys.path.insert(0, str(ROOT / "tools" / "msw"))
+sys.path.insert(0, str(ROOT / "tools" / "msw" / "probes"))
 
 from mlua_test_harness import create_harness
+import credit_session_backup_cycle_probe as session_backup_probe
 
 
 class StorageCreditObservationRegression(unittest.TestCase):
@@ -186,7 +188,7 @@ class StorageCreditObservationRegression(unittest.TestCase):
                 'GetAndWait', 'BatchGetAndWait', 'GetSortedAndWait',
                 'DeleteAndWait', 'BatchDeleteAndWait', 'SortableSetAndWait',
                 'SetAndWait', 'BatchSetAndWait', 'SetByInfoAndWait',
-                'UpdateAndWait', 'TransactSetAndWait', 'Activity'
+                'UpdateAndWait', 'TransactSetAndWait', 'Activity', 'IncreaseAndWait'
             }
             for _,methodName in ipairs(methods) do
                 local values = {}
@@ -197,7 +199,8 @@ class StorageCreditObservationRegression(unittest.TestCase):
                 end
                 local t = _DiagnosticLogLogic:BeginStorageObservation(
                     'unknown-site', methodName, values, 1, 'unknown-reason', 1)
-                if t ~= nil then _DiagnosticLogLogic:FinishStorageObservation(t, 0, '') end
+                assert(t ~= nil, 'every listed supported method must remain measurable')
+                _DiagnosticLogLogic:FinishStorageObservation(t, 0, '')
             end
         """)
         bounded = self.snapshot()
@@ -389,6 +392,101 @@ class StorageCreditObservationRegression(unittest.TestCase):
         self.assertEqual(buckets["SHARED_GET"]["exhausted"], 1)
         self.assertEqual((buckets["SHARED_STALE_FALLBACK"]["attempts"],
                           buckets["SHARED_STALE_FALLBACK"]["attemptedModelCredits"]), (1, 0))
+
+
+class SessionBackupCycleProbeRegression(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = session_backup_probe.build_report()
+
+    def test_retired_ownership_has_no_session_api_or_phantom_credit(self):
+        ownership = self.report["ownership"]
+        self.assertEqual(self.report['schemaVersion'], 3)
+        self.assertEqual(self.report['ownershipModel'], 'MSW_MANAGED')
+        self.assertTrue(ownership["sessionApiRemoved"])
+        self.assertEqual(ownership["nativeCallCount"], 0)
+        self.assertEqual(ownership["nativeCalls"], {})
+        self.assertEqual(ownership['diagnostic']['buckets'], [])
+        self.assertFalse(ownership['crossInstanceExclusivityProven'])
+        self.assertFalse(ownership['nativeLateWriteOrderingProven'])
+        self.assertFalse(ownership["diagnostic"]["actualPlatformBalanceKnown"])
+
+    def test_recovery_first_graph_reuse_and_inline_replay_reference_are_complete(self):
+        recovery = self.report["recovery"]
+        self.assertTrue(recovery["firstBackup"]["ok"])
+        self.assertEqual(recovery["reuseVerify"], {"ok": True, "retained": True})
+        self.assertEqual((recovery["firstNativeCallCount"], recovery["reuseNativeCallCount"]), (7, 3))
+        self.assertEqual((recovery["manifestEntryCount"], recovery["inlineReplayChunkCount"]), (2, 1))
+        self.assertTrue(recovery["manifestSourcesComplete"])
+
+        first = recovery["firstNativeCalls"]
+        first_buckets = {row["site"]: row for row in recovery["firstDiagnostic"]["buckets"]}
+        self.assertEqual(first_buckets["RECOVERY_SOURCE_READ"]["returnedBytes"], first[1]["returnedBytes"])
+        copy_set_bytes = first[2]["valueBytes"] + first[4]["valueBytes"]
+        copy_get_bytes = first[3]["returnedBytes"] + first[5]["returnedBytes"]
+        self.assertEqual(first_buckets["RECOVERY_COPY_WRITE"]["writeBytes"], copy_set_bytes)
+        self.assertEqual(first_buckets["RECOVERY_COPY_READ"]["returnedBytes"], copy_get_bytes)
+        self.assertEqual(first_buckets["RECOVERY_MANIFEST_WRITE"]["writeBytes"], first[6]["valueBytes"])
+        self.assertEqual(first[6]["valueBytes"], recovery["manifestBytes"])
+
+        reuse = recovery["reuseNativeCalls"]
+        reuse_buckets = {row["site"]: row for row in recovery["reuseDiagnostic"]["buckets"]}
+        self.assertEqual(reuse_buckets["RECOVERY_MANIFEST_READ"]["returnedBytes"], reuse[0]["returnedBytes"])
+        self.assertEqual(reuse_buckets["RECOVERY_COPY_READ"]["returnedBytes"],
+                         reuse[1]["returnedBytes"] + reuse[2]["returnedBytes"])
+
+    def test_diagnostic_exceptions_do_not_change_native_io_or_backup_result_and_secrets_stay_private(self):
+        invariant = self.report["telemetryFaultInvariant"]
+        self.assertTrue(invariant["ownershipSameIoAndState"])
+        self.assertTrue(invariant["recoverySameIoAndState"])
+        self.assertFalse(self.report["sensitiveMaterialReported"])
+        encoded = json.dumps(self.report, ensure_ascii=False, sort_keys=True)
+        for secret in (session_backup_probe.TOKEN_A, session_backup_probe.TOKEN_B,
+                       session_backup_probe.PROFILE_SECRET, "secret-key", "secret-body", "secret-token"):
+            self.assertNotIn(secret, encoded)
+        self.assertNotIn("LIVE_INLINE_V1\",\"body", encoded)
+
+    def test_resource_exhaustion_has_no_retry_and_report_marks_model_vs_unmeasured_native(self):
+        exhausted = self.report["resourceExhaustion1000005"]
+        self.assertEqual(exhausted["calls"], {
+            "sharedGet": 1, "sharedSet": 1, "sessionGet": 0, "recoveryGet": 1,
+        })
+        self.assertTrue(exhausted["sharedGet"]["resourceExhausted"])
+        self.assertFalse(exhausted["sharedGet"]["retryable"])
+        self.assertTrue(exhausted["sharedSet"]["resourceExhausted"])
+        self.assertFalse(exhausted["sharedSet"]["retryable"])
+        self.assertTrue(exhausted["sessionApiRemoved"])
+        self.assertFalse(exhausted['sessionStorageErrorApplicable'])
+        self.assertEqual(exhausted["recoveryPreserve"]["code"], "BACKUP_MANIFEST_READ_FAILED")
+
+        semantics = self.report["creditSemantics"]
+        self.assertEqual(semantics["model"], "MSW_CREDIT_ESTIMATE_4000_V1")
+        self.assertFalse(semantics["actualNativeBillingMeasured"])
+        self.assertFalse(semantics["nativePlatformBalanceKnown"])
+        self.assertTrue(self.report["sept20Path"].startswith("Sept20/"))
+        self.assertEqual(self.report["sourceContractsChangedDuringRun"], [])
+        self.assertEqual(len(self.report["probeSha256"]), 64)
+        self.assertTrue(self.report["inputHashes"]["pendingJobsSha256"])
+        # The provenance manifest now includes the codec/inline/cycle dependencies,
+        # not just the original five entry files. Keep those required sources and
+        # verify every declared digest against actual bytes rather than pinning an
+        # obsolete small count that would punish adding missing dependencies.
+        expected = set(session_backup_probe.SOURCE_PATHS)
+        self.assertEqual(set(self.report["sourceContracts"]), expected)
+        self.assertTrue({
+            "RootDesk/MyDesk/Shared/Persistence/PersistenceSessionOwnershipLogic.mlua",
+            "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoveryLogic.mlua",
+            "RootDesk/MyDesk/Shared/Storage/SharedStorageLogic.mlua",
+            "RootDesk/MyDesk/Shared/Common/DiagnosticLogLogic.mlua",
+            "tools/msw/probes/credit_exploration_cycle_probe.py",
+            "RootDesk/MyDesk/Exploration/Application/LiveAutoExplorationApplicationLogic.mlua",
+            "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua",
+            "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCodecLogic.mlua",
+            "tools/msw/mlua_test_harness.py",
+        }.issubset(expected))
+        for name, digest in self.report["sourceContracts"].items():
+            self.assertEqual(len(digest), 64)
+            self.assertEqual(digest, session_backup_probe._sha((session_backup_probe.ROOT / name).read_bytes()))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1633 @@
+"""Preserve historical credit fragments and a separate actual account lifecycle.
+
+The probe executes authored mLua through existing host fixtures for login hooks,
+automatic dispatch, automatic settlement receipts/ACK, and leave. Native
+DataStorage, Maker and transport are explicit host ports. --actual-lifecycle
+connects the current 13-domain bootstrap, authored play, settlement and full cold
+reload without upgrading the legacy fragments. Uncovered shared-world calls and
+native execution keep fullFlowComplete false in both reports.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[3]
+CATALOG = ROOT / "RootDesk/MyDesk/Data/Catalogs"
+DEFAULT_REPLAY = ROOT / "Docs/Operations/ReviewEvidence/2026-09-19/db_credit_last_replay_green.log"
+for relative in ("tools/msw", "tools/msw/tests/storage", "tools/msw/tests/exploration",
+                 "tools/msw/tests/lifecycle"):
+    sys.path.insert(0, str(ROOT / relative))
+
+from mlua_test_harness import create_harness
+from checkpoint_decode_failure_regression import connect_actual_codec
+import frozen_session_schema_regression as dispatch_fixture
+import login_hook_failure_regression as login_fixture
+import auto_meta_receipt_lifetime_regression as settlement_fixture
+import credit_exploration_cycle_probe as cycle_probe
+
+GROUPS = ("Get", "Set", "Delete")
+
+
+def sha_text(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def sha_json_value(value: Any) -> str:
+    decoded = json.loads(value) if isinstance(value, str) else value
+    return sha_text(json.dumps(decoded, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+
+
+def sha_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def value_credits(raw: str) -> int:
+    return max(1, math.ceil(len(raw.encode("utf-8")) / 4000))
+
+
+def zero_cost() -> dict[str, int]:
+    return {group: 0 for group in GROUPS}
+
+
+def add_cost(*rows: dict[str, int]) -> dict[str, int]:
+    return {group: sum(int(row.get(group, 0)) for row in rows) for group in GROUPS}
+
+
+def subtract_cost(left: dict[str, int], right: dict[str, int]) -> dict[str, int]:
+    return {group: int(left.get(group, 0)) - int(right.get(group, 0)) for group in GROUPS}
+
+
+def descriptors() -> dict[str, dict[str, Any]]:
+    with (CATALOG / "PersistenceDomainData.csv").open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    result = {}
+    for row in rows:
+        item = dict(row)
+        for field in ("schemaVersion", "warnBytes", "maxBytes"):
+            item[field] = int(item[field])
+        result[row["domainKey"]] = item
+    return result
+
+
+class CodecMeter:
+    def __init__(self) -> None:
+        self.h = create_harness()
+        self.h.load_class("ExplorationCheckpointStorageLogic")
+        connect_actual_codec(self.h)
+        self.lua = self.h.lua
+        self.rows = descriptors()
+
+    def encode(self, key: str, logical: str) -> str:
+        descriptor = self.lua.table_from(self.rows[key], recursive=True)
+        codec = self.lua.globals()._PersistencePayloadCodecLogic
+        result = codec.EncodePayload(codec, logical, descriptor)
+        if not result.ok:
+            raise AssertionError(f"codec refused {key}: {result.code}")
+        return str(result.storedJson)
+
+    def decode(self, key: str, stored: str) -> str:
+        descriptor = self.lua.table_from(self.rows[key], recursive=True)
+        codec = self.lua.globals()._PersistencePayloadCodecLogic
+        result = codec.DecodePayload(codec, stored, descriptor)
+        if not result.ok:
+            raise AssertionError(f"codec refused stored {key}: {result.code}")
+        return str(result.logicalJson)
+
+    def row(self, key: str, logical: str) -> dict:
+        stored = self.encode(key, logical)
+        return {
+            "key": key,
+            "logicalBytes": len(logical.encode("utf-8")),
+            "storedBytes": len(stored.encode("utf-8")),
+            "storedCredits": value_credits(stored),
+            "logicalSha256": sha_text(logical),
+            "storedSha256": sha_text(stored),
+        }
+
+
+def transact_cost(rows: list[dict]) -> dict[str, int]:
+    return {"Get": 0, "Set": 2 * sum(row["storedCredits"] for row in rows), "Delete": 0}
+
+
+def batch_cost(rows: list[dict]) -> dict[str, int]:
+    return {"Get": 0, "Set": sum(row["storedCredits"] for row in rows), "Delete": 0}
+
+
+def summarize_storage_events(events: list[dict]) -> dict:
+    totals = {"Get": 0, "Set": 0, "Delete": 0, "nativeCalls": len(events)}
+    by_phase: dict[str, dict[str, int]] = {}
+    for event in events:
+        method = event["method"]
+        group = "Delete" if "Delete" in method else "Get" if "Get" in method else "Set"
+        if group == "Delete":
+            value = len(event.get("keys", []))
+        else:
+            value = sum(max(1, (int(size) + 3999) // 4000)
+                        for size in event.get("values", {}).values())
+        if method == "TransactSetAndWait":
+            value *= 2
+        totals[group] += value
+        phase = by_phase.setdefault(
+            event["phase"], {"Get": 0, "Set": 0, "Delete": 0, "calls": 0})
+        phase[group] += value
+        phase["calls"] += 1
+    return {"totals": totals, "byPhase": by_phase}
+
+
+def load_replay(path: Path) -> dict:
+    raw = path.read_bytes()
+    text = raw.decode("utf-16") if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else raw.decode("utf-8-sig")
+    marker = "REPLAY_CYCLE_COMPARISON "
+    rows = [json.loads(line.split(marker, 1)[1]) for line in text.splitlines() if marker in line]
+    if not rows:
+        raise ValueError("latest replay evidence has no comparison")
+    _, selected = max(enumerate(rows), key=lambda pair: (pair[1]["after"].get("battleCount", 0), pair[0]))
+    return {
+        "source": str(path.relative_to(ROOT)),
+        "sourceSha256": sha_file(path),
+        "input": selected["input"],
+        "after": selected["after"],
+    }
+
+
+def checkpoint_row(codec: CodecMeter, logical: str) -> dict:
+    stored = codec.encode("ActiveRun", logical)
+    total = len(stored.encode("utf-8"))
+    chunks, remaining = [], total
+    while remaining:
+        size = min(280000, remaining)
+        chunks.append(size)
+        remaining -= size
+    if not chunks or len(chunks) > 8:
+        raise AssertionError(f"checkpoint chunk bound violated: {len(chunks)}")
+    return {
+        "key": "ActiveRun",
+        "logicalBytes": len(logical.encode("utf-8")),
+        "storedBytes": total,
+        "storedSha256": sha_text(stored),
+        "chunkCount": len(chunks),
+        "chunkBytes": chunks,
+        "maxChunks": 8,
+        "storedCredits": sum(max(1, math.ceil(size / 4000)) for size in chunks),
+    }
+
+
+def measure_login(codec: CodecMeter) -> dict:
+    login_fixture.LoginHookFailureRegression.setUpClass()
+    case = login_fixture.LoginHookFailureRegression()
+    case.setUp()
+    lua = case.lua
+    lua.execute("""
+        finish_login()
+        assert(writes == 1)
+        assert(table.concat(hook_order, ',') == 'LOGIN_FACT,WELCOME_MAIL,GLOBAL_MAIL,PERSONAL_MAIL')
+        probeLoginPayload = outbox.PayloadJson
+        probeLoginReceipt = outbox:GetData().pending['login:login-test-user:day:1'] ~= nil
+    """)
+    logical = str(lua.globals().probeLoginPayload)
+    row = codec.row("GameplayFactOutbox", logical)
+
+    failed = login_fixture.LoginHookFailureRegression()
+    failed.setUp()
+    flua = failed.lua
+    flua.execute("""
+        storage_code = 1000001
+        finish_login()
+        probeFailurePayload = outbox.PayloadJson
+        probeFailureDirty = coordinator:IsDirty()
+        probeFailureReady = manager.RequestReady
+    """)
+    return {
+        "scope": "post-load login hooks; bootstrap reads/default creation and real mail side effects remain outside",
+        "success": {
+            "storageMethod": "TransactSetAndWait",
+            "payloads": [row],
+            "cost": transact_cost([row]),
+            "finalLogicalSha256": sha_text(logical),
+            "attendanceReceiptPresent": bool(lua.globals().probeLoginReceipt),
+            "hookOrder": ["LOGIN_FACT", "WELCOME_MAIL", "GLOBAL_MAIL", "PERSONAL_MAIL"],
+        },
+        "originalFailure": {
+            "injectedStorageCode": 1000001,
+            "terminalReason": "ATOMIC_COMMIT_UNCERTAIN",
+            "requestReady": bool(flua.globals().probeFailureReady),
+            "dirtyForRetry": bool(flua.globals().probeFailureDirty),
+            "receiptPayloadSha256": sha_text(str(flua.globals().probeFailurePayload)),
+        },
+        "_logicalPayload": logical,
+    }
+
+
+def measure_dispatch(codec: CodecMeter, carried_login_outbox: str) -> dict:
+    dispatch_fixture.AutoStartSchemaRetryRegression.setUpClass()
+    case = dispatch_fixture.AutoStartSchemaRetryRegression()
+    case.setUp()
+    lua, g = case.lua, case.lua.globals()
+    g.probeCarriedLoginOutbox = carried_login_outbox
+    lua.execute("""
+        probeCarryOutbox = {PayloadJson=probeCarriedLoginOutbox}
+        local priorGetComponent = owner.GetComponent
+        owner.GetComponent = function(self, name)
+            if name == 'script.PlayerGameplayFactOutboxComponent' then return probeCarryOutbox end
+            return priorGetComponent(self, name)
+        end
+        probeCarryBefore = probeCarryOutbox.PayloadJson
+    """)
+    opening = {"PendingJobs": str(g.pending.PayloadJson), "Resources": str(g.resources.PayloadJson)}
+    result = g.startRequest()
+    if not result.ok:
+        raise AssertionError(f"dispatch failed: {result.code}")
+    active = g.assertCommittedStart()
+    job_id = str(active.jobId)
+    squad_id = str(active.snapshot.squadId)
+    aggregate = [
+        codec.row("PendingJobs", str(g.durable["PendingJobs"])),
+        codec.row("Resources", str(g.durable["Resources"])),
+    ]
+    dispatch_records = {str(k): str(v) for k, v in g.dispatchRecords.items()}
+    checkpoint_records = {str(k): str(v) for k, v in g.checkpointRecords.items()}
+    if len(dispatch_records) != 1 or len(checkpoint_records) != 1:
+        raise AssertionError("dispatch fixture did not create one dispatch archive and one checkpoint")
+    dispatch_key, frozen_raw = next(iter(dispatch_records.items()))
+    _, checkpoint_logical = next(iter(checkpoint_records.items()))
+    frozen = {
+        "key": dispatch_key,
+        "storedBytes": len(frozen_raw.encode("utf-8")),
+        "storedCredits": value_credits(frozen_raw),
+        "storedSha256": sha_text(frozen_raw),
+    }
+    checkpoint = checkpoint_row(codec, checkpoint_logical)
+    before_counts = {
+        "aggregate": int(g.aggregateAttempts),
+        "dispatch": len(g.dispatchWrites),
+        "checkpoint": len(g.savedCheckpoints),
+    }
+    g.assertNoDuplicateStart()
+    lua.execute("probeCarryAfter = probeCarryOutbox.PayloadJson")
+    after_counts = {
+        "aggregate": int(g.aggregateAttempts),
+        "dispatch": len(g.dispatchWrites),
+        "checkpoint": len(g.savedCheckpoints),
+    }
+    if before_counts != after_counts:
+        raise AssertionError("duplicate dispatch produced storage work")
+    if str(g.probeCarryBefore) != carried_login_outbox or str(g.probeCarryAfter) != carried_login_outbox:
+        raise AssertionError("dispatch changed the carried login outbox")
+    # The fixture class owns one shared Lua runtime. Snapshot the successful path
+    # before constructing the injected-failure case below, whose setUp() resets globals.
+    success_pending = str(g.durable["PendingJobs"])
+    success_resources = str(g.durable["Resources"])
+    success_carried_outbox = str(g.probeCarryAfter)
+    cost = add_cost(
+        {"Set": frozen["storedCredits"]},
+        {"Set": checkpoint["storedCredits"]},
+        transact_cost(aggregate),
+    )
+
+    failed = dispatch_fixture.AutoStartSchemaRetryRegression()
+    failed.setUp()
+    fg = failed.lua.globals()
+    before_failed = {"PendingJobs": str(fg.pending.PayloadJson), "Resources": str(fg.resources.PayloadJson)}
+    fg.startFailure = "AGGREGATE"
+    rejected = fg.startRequest()
+    failure = {
+        "code": str(rejected.code),
+        "aggregateAttempts": int(fg.aggregateAttempts),
+        "savedCheckpointCandidates": len(fg.savedCheckpoints),
+        "dispatchArchiveCandidates": len(fg.dispatchWrites),
+        "rollbackPreservedPendingJobs": str(fg.pending.PayloadJson) == before_failed["PendingJobs"],
+        "rollbackPreservedResources": str(fg.resources.PayloadJson) == before_failed["Resources"],
+        "candidateCleanupCostUnpriced": True,
+    }
+    if failure["code"] != "SAVE_FAILED" or not all(
+            failure[key] for key in ("rollbackPreservedPendingJobs", "rollbackPreservedResources")):
+        raise AssertionError("dispatch failure rollback contract changed")
+    return {
+        "scope": "actual dispatch/UoW; rival-query/public-snapshot native costs are ported and excluded",
+        "success": {
+            "storage": {
+                "dispatchArchive": {"method": "SetAndWait", **frozen},
+                "initialCheckpoint": {"method": "BatchSetAndWait", **checkpoint},
+                "aggregate": {"method": "TransactSetAndWait", "payloads": aggregate},
+            },
+            "cost": cost,
+            "receipts": {
+                "energyOperationId": "auto-energy:retry-same-action",
+                "pendingOperationId": "retry-same-action",
+            },
+            "openingPayloadSha256": {key: sha_text(value) for key, value in opening.items()},
+            "finalPayloadSha256": {
+                "PendingJobs": sha_text(success_pending),
+                "Resources": sha_text(success_resources),
+                "carriedGameplayFactOutbox": sha_text(success_carried_outbox),
+            },
+            "carriedLoginOutboxExact": success_carried_outbox == carried_login_outbox,
+            "jobId": job_id,
+            "squadId": squad_id,
+            "duplicateStorageCountsBefore": before_counts,
+            "duplicateStorageCountsAfter": after_counts,
+            "duplicatePrevented": before_counts == after_counts,
+        },
+        "originalFailure": failure,
+        "_logicalPayloads": {
+            "PendingJobs": success_pending,
+            "Resources": success_resources,
+            "GameplayFactOutbox": success_carried_outbox,
+        },
+        "_jobId": job_id,
+        "_squadId": squad_id,
+    }
+
+
+def measure_connected_dispatch(codec: CodecMeter, carried_login_outbox: str) -> dict:
+    """Run the authored dispatch with the current checkpoint codec/storage body.
+
+    The existing dispatch regression normally replaces checkpoint storage with a
+    schema-focused port.  This connected case keeps its authored dispatch/UoW
+    fixture but restores the current ExplorationCheckpointStorageLogic so the
+    published PendingJobs reference and the checkpoint bytes can be handed to
+    the cycle fixture without inventing a replacement job/session identity.
+    """
+    dispatch_fixture.AutoStartSchemaRetryRegression.setUpClass()
+    case = dispatch_fixture.AutoStartSchemaRetryRegression()
+    case.setUp()
+    h, lua, g = case.h, case.lua, case.lua.globals()
+    h.classes.pop("ExplorationCheckpointStorageLogic", None)
+    h.load_class("ExplorationCheckpointStorageLogic")
+    connect_actual_codec(h)
+    g.connectedActiveRunDescriptor = lua.table_from(codec.rows["ActiveRun"], recursive=True)
+    g.connectedLoginOutbox = carried_login_outbox
+    lua.execute("""
+        _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
+        local previousDescriptor=_PersistenceDomainRegistryLogic.GetDescriptor
+        _PersistenceDomainRegistryLogic.GetDescriptor=function(self,key)
+            if key=='ActiveRun' then return connectedActiveRunDescriptor end
+            return previousDescriptor(self,key)
+        end
+        connectedStorageRecords={}
+        connectedStorageIo={}
+        local function record(method,values,keys)
+            local row={method=method,values={},keys=keys or {}}
+            if values then for key,value in pairs(values) do row.values[key]=#value end end
+            table.insert(connectedStorageIo,row)
+        end
+        local storage={}
+        function storage:BatchSetAndWait(values)
+            record('BatchSetAndWait',values)
+            local keys={}
+            for key,value in pairs(values) do connectedStorageRecords[key]=value;table.insert(keys,key) end
+            return 0,keys
+        end
+        function storage:BatchGetAndWait(keys)
+            local values,rows={},{}
+            for _,key in ipairs(keys) do
+                values[key]=connectedStorageRecords[key] or ''
+                if connectedStorageRecords[key] ~= nil then
+                    table.insert(rows,{KeyInfo={Key=key},Value=connectedStorageRecords[key]})
+                end
+            end
+            record('BatchGetAndWait',values,keys)
+            return 0,{IsLastPage=true,GetCurrentPageDatas=function()return rows end}
+        end
+        function storage:BatchDeleteAndWait(keys)
+            record('BatchDeleteAndWait',nil,keys)
+            for _,key in ipairs(keys) do connectedStorageRecords[key]=nil end
+            return 0,keys
+        end
+        _DataStorageService={GetUserDataStorage=function(_,profile)
+            assert(profile==owner.PlayerComponent.ProfileCode);return storage end}
+        connectedCarryOutbox={PayloadJson=connectedLoginOutbox}
+        local priorGetComponent=owner.GetComponent
+        owner.GetComponent=function(self,name)
+            if name=='script.PlayerGameplayFactOutboxComponent' then return connectedCarryOutbox end
+            return priorGetComponent(self,name)
+        end
+        -- Match the existing cycle/frozen probe's documented five-node
+        -- presentation completion. The schema fixture intentionally omits edge
+        -- identities that the real client projection requires.
+        local priorLayout=_AutoExplorationLogic.BuildDungeonLayoutSnapshotForSession
+        _AutoExplorationLogic.BuildDungeonLayoutSnapshotForSession=function(self,seed,definition,id)
+            local layout=priorLayout(self,seed,definition,id)
+            local graph=layout.graph
+            graph.presentationEdges={}
+            for index,edge in ipairs(graph.edgeOrder) do
+                edge.edgeId=edge.edgeId or ('fixture-edge-'..index)
+                table.insert(graph.presentationEdges,{edgeId=edge.edgeId,
+                    fromNodeId=edge.fromNodeId,toNodeId=edge.toNodeId,
+                    presentationOrder=index,presentationKey=edge.edgeId})
+            end
+            for index,node in ipairs(graph.presentationNodes or {}) do
+                node.presentationOrder=index;node.presentationKey=node.nodeId
+            end
+            return layout
+        end
+    """)
+    result = g.startRequest()
+    if not result.ok:
+        raise AssertionError(f"connected dispatch failed: {result.code}")
+    active = g.pending.GetData(g.pending).jobs["AUTO:S1"]
+    if active is None:
+        raise AssertionError("connected dispatch did not publish AUTO:S1")
+    job_id = str(active.jobId)
+    squad_id = str(active.snapshot.squadId)
+    pending_raw = str(g.durable["PendingJobs"])
+    resources_raw = str(g.durable["Resources"])
+    if str(g.connectedCarryOutbox.PayloadJson) != carried_login_outbox:
+        raise AssertionError("connected dispatch changed carried login outbox")
+    reference = json.loads(str(g._HttpService.JSONEncode(g._HttpService, active.liveCheckpoint)))
+    records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
+    checkpoint_keys = [f"{reference['prefix']}:{index}"
+                       for index in range(1, int(reference["count"]) + 1)]
+    if any(key not in records for key in checkpoint_keys):
+        raise AssertionError("connected dispatch checkpoint chunks are incomplete")
+    stored_checkpoint = "".join(records[key] for key in checkpoint_keys)
+    if len(stored_checkpoint.encode("utf-8")) != int(reference["bytes"]):
+        raise AssertionError("connected dispatch checkpoint reference byte count changed")
+    checkpoint_logical = codec.decode("ActiveRun", stored_checkpoint)
+    checkpoint_session = json.loads(checkpoint_logical)
+    if checkpoint_session.get("jobId") != job_id or checkpoint_session.get("run", {}).get("runId") != job_id:
+        raise AssertionError("connected dispatch checkpoint identity does not match published job")
+    dispatch_records = {str(key): str(value) for key, value in g.dispatchRecords.items()}
+    if len(dispatch_records) != 1:
+        raise AssertionError("connected dispatch did not produce exactly one dispatch archive")
+    dispatch_key, frozen_raw = next(iter(dispatch_records.items()))
+    aggregate = [codec.row("PendingJobs", pending_raw), codec.row("Resources", resources_raw)]
+    checkpoint = {
+        "storedBytes": len(stored_checkpoint.encode("utf-8")),
+        "storedCredits": sum(value_credits(records[key]) for key in checkpoint_keys),
+        "chunkCount": len(checkpoint_keys),
+        "chunkBytes": [len(records[key].encode("utf-8")) for key in checkpoint_keys],
+        "reference": reference,
+        "logicalSha256": sha_text(checkpoint_logical),
+    }
+    archive = {
+        "key": dispatch_key,
+        "storedBytes": len(frozen_raw.encode("utf-8")),
+        "storedCredits": value_credits(frozen_raw),
+        "storedSha256": sha_text(frozen_raw),
+    }
+    return {
+        "scope": "authored dispatch/UoW with current checkpoint codec/storage logic on host ports",
+        "jobId": job_id,
+        "squadId": squad_id,
+        "handoff": {
+            "PendingJobsSha256": sha_text(pending_raw),
+            "ResourcesSha256": sha_text(resources_raw),
+            "checkpointLogicalSha256": sha_text(checkpoint_logical),
+            "checkpointReference": reference,
+            "loginOutboxSha256": sha_text(carried_login_outbox),
+        },
+        "storage": {
+            "dispatchArchive": archive,
+            "initialCheckpoint": checkpoint,
+            "aggregate": {"method": "TransactSetAndWait", "payloads": aggregate},
+        },
+        "cost": add_cost(
+            {"Set": archive["storedCredits"]},
+            {"Set": checkpoint["storedCredits"]},
+            transact_cost(aggregate)),
+        "_pending": pending_raw,
+        "_resources": resources_raw,
+        "_loginOutbox": carried_login_outbox,
+        "_checkpointLogical": checkpoint_logical,
+        "_checkpointRecords": records,
+        "_dispatchArchive": frozen_raw,
+    }
+
+
+def measure_connected_cycle(codec: CodecMeter, dispatch: dict) -> dict:
+    """Continue the exact dispatch job through one move/battle/ACK/reconnect."""
+    replay = cycle_probe.produce_replays(1000, 1)[0]
+    initial_session = json.loads(dispatch["_checkpointLogical"])
+    case = cycle_probe.prepare_cycle([replay], initial_session=initial_session)
+    lua, g = case.lua, case.lua.globals()
+    g.connectedPendingInput = dispatch["_pending"]
+    g.connectedResourcesInput = dispatch["_resources"]
+    g.connectedOutboxInput = dispatch["_loginOutbox"]
+    g.connectedJobId = dispatch["jobId"]
+    g.connectedSquadId = dispatch["squadId"]
+    g.connectedCheckpointRecords = lua.table_from(dispatch["_checkpointRecords"], recursive=True)
+    lua.execute("""
+        -- Drop only the synthetic preparation records. The connected job/session
+        -- identity comes entirely from the dispatch stage above.
+        cycleRecords={}
+        for key,value in pairs(connectedCheckpointRecords) do cycleRecords[key]=value end
+        cycleRecords.PendingJobs=connectedPendingInput
+        cycleRecords.Resources=connectedResourcesInput
+        cycleRecords.GameplayFactOutbox=connectedOutboxInput
+        pending:RestorePayload(connectedPendingInput)
+        pending._T={}
+        cycleIo={}
+        cycleArchiveValues={}
+
+        function connectedJob()
+            return pending:CreateWorkingCopy().jobs['AUTO:'..connectedSquadId]
+        end
+        function connectedCall(command,battleId,action)
+            DateTime.UtcNow.Elapsed=DateTime.UtcNow.Elapsed+2000
+            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+2
+            local current=connectedJob()
+            assert(current~=nil and current.jobId==connectedJobId)
+            local result=_LiveAutoExplorationApplicationLogic:Execute(owner,connectedJobId,command,
+                _HttpService:JSONEncode({squadId=connectedSquadId,battleId=battleId or ''}),
+                current.version,action)
+            assert(result.ok,result.code)
+            return result.payloadJson
+        end
+        function connectedBootstrapSubsetRead()
+            cyclePhase='CONNECTED_BOOTSTRAP_SUBSET'
+            local code,pages=cycleStorage:BatchGetAndWait(
+                {'PendingJobs','Resources','GameplayFactOutbox'})
+            assert(code==0)
+            local found={}
+            for _,row in ipairs(pages:GetCurrentPageDatas()) do found[row.KeyInfo.Key]=row.Value end
+            assert(found.PendingJobs==connectedPendingInput)
+            assert(found.Resources==connectedResourcesInput)
+            assert(found.GameplayFactOutbox==connectedOutboxInput)
+        end
+        function connectedReconnect()
+            cyclePhase='CONNECTED_RECONNECT'
+            local code,pages=cycleStorage:BatchGetAndWait({'PendingJobs'})
+            assert(code==0)
+            local rows=pages:GetCurrentPageDatas()
+            assert(#rows==1 and rows[1].Value==cycleRecords.PendingJobs)
+            pending:RestorePayload(rows[1].Value)
+            pending._T={}
+            return connectedCall('AUTO_LOAD','','connected-reload')
+        end
+        function connectedSessionJson()
+            local current=connectedJob()
+            local loaded=_LiveAutoExplorationApplicationLogic:LoadSession(owner,current)
+            assert(loaded.ok,loaded.code)
+            return _HttpService:JSONEncode(loaded.value)
+        end
+    """)
+    g.connectedBootstrapSubsetRead()
+    lua.globals().cyclePhase = "MOVE"
+    move = json.loads(str(g.connectedCall("AUTO_STEP", "", "connected-move")))
+    lua.globals().cyclePhase = "BATTLE"
+    battle = json.loads(str(g.connectedCall("AUTO_STEP", "", "connected-battle")))
+    battle_id = battle["run"]["pendingBattleId"]
+    if not battle_id:
+        diagnostic = json.loads(str(g.connectedSessionJson()))
+        raise AssertionError("connected battle did not publish a pending battle id: "
+                             + json.dumps({"battle": battle, "steps": diagnostic.get("steps"),
+                                           "replays": len(diagnostic.get("run", {}).get(
+                                               "autoBattleReplays", [])),
+                                           "job": json.loads(str(g.cycleRecords["PendingJobs"]))[
+                                               "jobs"][f"AUTO:{dispatch['squadId']}"]},
+                                          sort_keys=True))
+    lua.globals().cyclePhase = "CONNECTED_ACK"
+    ack = json.loads(str(g.connectedCall("AUTO_ACK_REPLAY", battle_id, "connected-ack")))
+    reconnect = json.loads(str(g.connectedReconnect()))
+    final_session_raw = str(g.connectedSessionJson())
+    final_session = json.loads(final_session_raw)
+    final_pending = str(g.cycleRecords["PendingJobs"])
+    final_resources = str(g.cycleRecords["Resources"])
+    final_job = json.loads(final_pending)["jobs"][f"AUTO:{dispatch['squadId']}"]
+    if final_job["jobId"] != dispatch["jobId"] or final_session["jobId"] != dispatch["jobId"]:
+        raise AssertionError("connected cycle regenerated the dispatch job identity")
+    if final_resources != dispatch["_resources"]:
+        raise AssertionError("connected cycle changed dispatch Resources")
+    generated_replay = final_session["run"].get("autoBattleReplays", [{}])[0].get("replay")
+    if json.dumps(generated_replay, sort_keys=True, separators=(",", ":")) != json.dumps(
+            replay, sort_keys=True, separators=(",", ":")):
+        raise AssertionError("connected cycle did not retain the actual generated battle")
+    events = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.cycleIo)))
+    costs = summarize_storage_events(events)
+    return {
+        "scope": "dispatch exact PendingJobs/Resources/current checkpoint chunks -> one MOVE -> actual-produced BATTLE -> ACK -> cold reconnect",
+        "jobId": dispatch["jobId"],
+        "squadId": dispatch["squadId"],
+        "handoffInputs": {
+            "PendingJobs": {"sha256": sha_text(dispatch["_pending"]), "exactFromDispatch": True},
+            "Resources": {"sha256": sha_text(dispatch["_resources"]), "exactFromDispatch": True},
+            "checkpointLogical": {
+                "sha256": sha_text(dispatch["_checkpointLogical"]),
+                "exactFromDispatch": True,
+            },
+        },
+        "bootstrapSubsetRead": {
+            "keys": ["PendingJobs", "Resources", "GameplayFactOutbox"],
+            "sameSnapshotValuesVerified": True,
+            "hostPortOnly": True,
+            "cost": costs["byPhase"].get(
+                "CONNECTED_BOOTSTRAP_SUBSET", {"Get": 0, "Set": 0, "Delete": 0, "calls": 0}),
+        },
+        "commands": {
+            "moveVersion": move["run"]["version"],
+            "battlePendingBattleId": battle_id,
+            "ackPendingBattleId": ack["run"]["pendingBattleId"],
+            "reconnectVersion": reconnect["run"]["version"],
+            "actualGeneratedReplaySha256": sha_text(json.dumps(
+                replay, sort_keys=True, separators=(",", ":"))),
+        },
+        "storage": costs,
+        "final": {
+            "PendingJobsSha256": sha_text(final_pending),
+            "ResourcesSha256": sha_text(final_resources),
+            "sessionSha256": sha_json_value(final_session_raw),
+            "jobId": final_job["jobId"],
+            "jobState": final_job["state"],
+            "jobVersion": final_job["version"],
+            "sessionSteps": final_session["steps"],
+            "acknowledgedBattles": final_session.get("acknowledgedBattles", 0),
+            "reconnectReloadedSameVersion": reconnect["run"]["version"] == final_job["version"],
+        },
+        "_pending": final_pending,
+        "_resources": final_resources,
+        "_session": final_session_raw,
+    }
+
+
+def current_payloads(g: Any) -> dict[str, str]:
+    return {str(key): str(value) for key, value in g.payloads().items()}
+
+
+def changed_rows(codec: CodecMeter, before: dict[str, str], after: dict[str, str]) -> list[dict]:
+    return [codec.row(key, after[key]) for key in sorted(after) if before.get(key) != after[key]]
+
+
+def measure_settlement(codec: CodecMeter, *, login_outbox: str, dispatch_pending: str,
+                       dispatch_resources: str, dispatch_job_id: str, dispatch_squad_id: str) -> dict:
+    g, lua = settlement_fixture.g, settlement_fixture.lua
+    g.receiptFixture()
+    g.probeLoginOutboxInput = login_outbox
+    g.probeDispatchPendingInput = dispatch_pending
+    g.probeDispatchResourcesInput = dispatch_resources
+    lua.execute("""
+        pending:RestorePayload(probeDispatchPendingInput)
+        resources:RestorePayload(probeDispatchResourcesInput)
+        outbox:RestorePayload(probeLoginOutboxInput)
+        saved = payloads()
+        attempts, saveFails, stageFails, drainCalls = 0, false, false, 0
+        probeSettlementInputPending = pending.PayloadJson
+        probeSettlementInputResources = resources.PayloadJson
+        probeSettlementInputOutbox = outbox.PayloadJson
+    """)
+    before = current_payloads(g)
+    completed = g.completeAuto(dispatch_job_id, dispatch_squad_id)
+    if not completed.ok:
+        raise AssertionError(f"settlement fragment failed: {completed.code}")
+    after_settlement = current_payloads(g)
+    settlement_rows = changed_rows(codec, before, after_settlement)
+    settlement_attempts = int(g.attempts)
+    ack_action = "ack:" + dispatch_job_id
+    acked = g.ackAuto(dispatch_job_id, dispatch_squad_id, ack_action)
+    if not acked.ok:
+        raise AssertionError(f"settlement ACK failed: {acked.code}")
+    after_ack = current_payloads(g)
+    ack_rows = changed_rows(codec, after_settlement, after_ack)
+    ack_attempts = int(g.attempts)
+    duplicate = g.ackAuto(dispatch_job_id, dispatch_squad_id, ack_action)
+    if not duplicate.ok or int(g.attempts) != ack_attempts:
+        raise AssertionError("duplicate settlement ACK produced storage work")
+    g.probeDispatchJobId = dispatch_job_id
+    g.probeDispatchSquadId = dispatch_squad_id
+    lua.execute("""
+        probeReceiptCount = receiptCount()
+        probeCareerCount = careerCount()
+        local finalPending = pending:CreateWorkingCopy()
+        probeJobMissing = finalPending.jobs['AUTO:' .. probeDispatchSquadId] == nil
+        probeDispatchPendingReceipt = type(finalPending.appliedOps) == 'table'
+            and type(finalPending.appliedOps.entries) == 'table'
+            and finalPending.appliedOps.entries['retry-same-action'] == true
+        local finalResources = resources:GetData()
+        probeDispatchEnergyReceipt = type(finalResources.appliedOps) == 'table'
+            and finalResources.appliedOps['auto-energy:retry-same-action'] == true
+        probeDispatchEnergyAmount = type(finalResources.energySpendAmounts) == 'table'
+            and finalResources.energySpendAmounts['auto-energy:retry-same-action'] or nil
+        local finalOutbox = _HttpService:JSONDecode(outbox.PayloadJson)
+        probeAttendanceReceipt = type(finalOutbox.pending) == 'table'
+            and finalOutbox.pending['login:login-test-user:day:1'] ~= nil
+        probeSettlementReceipt = receipts()[probeDispatchJobId] == probeDispatchJobId
+        probeOutbox = outbox.PayloadJson
+        probeFinalPending = pending.PayloadJson
+        probeFinalResources = resources.PayloadJson
+        probeFinalCharacters = characters.PayloadJson
+    """)
+    input_hashes = {
+        "PendingJobs": sha_text(str(g.probeSettlementInputPending)),
+        "Resources": sha_text(str(g.probeSettlementInputResources)),
+        "GameplayFactOutbox": sha_text(str(g.probeSettlementInputOutbox)),
+    }
+    if str(g.probeSettlementInputPending) != dispatch_pending:
+        raise AssertionError("dispatch PendingJobs was not the exact settlement input")
+    if str(g.probeSettlementInputResources) != dispatch_resources:
+        raise AssertionError("dispatch Resources was not the exact settlement input")
+    if str(g.probeSettlementInputOutbox) != login_outbox:
+        raise AssertionError("login outbox was not the exact settlement input")
+    if str(g.probeFinalResources) != dispatch_resources:
+        raise AssertionError("settlement unexpectedly changed dispatch Resources")
+    return {
+        "scope": "actual auto finalizer/meta/outbox/ACK over dispatch PendingJobs/Resources and login outbox exact inputs; reward generation, RunHistory and native cleanup are unpriced",
+        "handoffInputs": {
+            "PendingJobs": {"sha256": input_hashes["PendingJobs"], "exactFromDispatch": True},
+            "Resources": {"sha256": input_hashes["Resources"], "exactFromDispatch": True},
+            "GameplayFactOutbox": {"sha256": input_hashes["GameplayFactOutbox"], "exactFromLogin": True},
+        },
+        "settlement": {
+            "storageMethod": "TransactSetAndWait",
+            "payloads": settlement_rows,
+            "cost": transact_cost(settlement_rows),
+            "attemptsAfter": settlement_attempts,
+        },
+        "ack": {
+            "storageMethod": "TransactSetAndWait",
+            "payloads": ack_rows,
+            "cost": transact_cost(ack_rows),
+            "attemptsAfter": ack_attempts,
+        },
+        "receipts": {
+            "lastSettledAutoRunIdsCount": int(lua.globals().probeReceiptCount),
+            "careerExpeditionCount": int(lua.globals().probeCareerCount),
+            "loginAttendanceReceiptSurvived": bool(lua.globals().probeAttendanceReceipt),
+            "dispatchPendingOperationReceiptSurvived": bool(lua.globals().probeDispatchPendingReceipt),
+            "dispatchEnergyReceiptSurvived": bool(lua.globals().probeDispatchEnergyReceipt),
+            "dispatchEnergySpendAmount": lua.globals().probeDispatchEnergyAmount,
+            "settlementRunReceiptPresent": bool(lua.globals().probeSettlementReceipt),
+            "factOutboxPayloadSha256": sha_text(str(lua.globals().probeOutbox)),
+        },
+        "finalState": {
+            "PendingJobsSha256": sha_text(str(lua.globals().probeFinalPending)),
+            "ResourcesSha256": sha_text(str(lua.globals().probeFinalResources)),
+            "CharactersSha256": sha_text(str(lua.globals().probeFinalCharacters)),
+            "GameplayFactOutboxSha256": sha_text(str(lua.globals().probeOutbox)),
+            "resourcesUnchangedFromDispatch": str(lua.globals().probeFinalResources) == dispatch_resources,
+        },
+        "terminalJobRemoved": bool(lua.globals().probeJobMissing),
+        "duplicateAckPrevented": True,
+        "duplicateAckStorageAttempts": {"before": ack_attempts, "after": int(g.attempts)},
+        "_finalPayloads": {
+            "PendingJobs": str(lua.globals().probeFinalPending),
+            "Resources": str(lua.globals().probeFinalResources),
+            "Characters": str(lua.globals().probeFinalCharacters),
+            "GameplayFactOutbox": str(lua.globals().probeOutbox),
+        },
+    }
+
+
+def measure_connected_settlement(codec: CodecMeter, *, login_outbox: str,
+                                 cycle: dict, dispatch_job_id: str,
+                                 dispatch_squad_id: str) -> dict:
+    """Feed the cycle's exact job/session boundary into the actual finalizer/ACK.
+
+    Reward generation and the RUNNING->SETTLEMENT completion decision are still
+    outside this fixture.  The wrapper changes only those missing completion
+    fields; it keeps the exact cycle PendingJobs job, id, live checkpoint,
+    Resources and session-derived replay state.
+    """
+    g, lua = settlement_fixture.g, settlement_fixture.lua
+    g.receiptFixture()
+    g.connectedPendingInput = cycle["_pending"]
+    g.connectedResourcesInput = cycle["_resources"]
+    g.connectedOutboxInput = login_outbox
+    g.connectedSessionInput = lua.table_from(json.loads(cycle["_session"]), recursive=True)
+    g.connectedJobId = dispatch_job_id
+    g.connectedSquadId = dispatch_squad_id
+    lua.execute("""
+        pending:RestorePayload(connectedPendingInput)
+        resources:RestorePayload(connectedResourcesInput)
+        outbox:RestorePayload(connectedOutboxInput)
+        saved=payloads()
+        attempts,saveFails,stageFails,drainCalls=0,false,false,0
+        connectedCleanupRequested=''
+        _LiveAutoExplorationApplicationLogic=_LiveAutoExplorationApplicationLogic or {}
+        _LiveAutoExplorationApplicationLogic.DeleteSession=function(_,entity,job)
+            assert(entity==owner);connectedCleanupRequested=job.jobId
+        end
+        connectedInputPending=pending.PayloadJson
+        connectedInputResources=resources.PayloadJson
+        connectedInputOutbox=outbox.PayloadJson
+        connectedInputSession=_HttpService:JSONEncode(connectedSessionInput)
+
+        function completeConnectedAuto(id,squad,session)
+            local unit=_PersistenceUnitOfWorkLogic:Begin(owner,{
+                {target=characters,domainKey='Characters'},
+                {target=pending,domainKey='PendingJobs'},
+                {target=outbox,domainKey='GameplayFactOutbox'}})
+            assert(unit.ok)
+            local data=pending:CreateWorkingCopy()
+            local job=data.jobs[pending:AutoJobKey(squad)]
+            assert(job~=nil and job.jobId==id)
+            local player=session.run.parties[session.run.playerPartyId]
+            local memberIds={}
+            for _,snapshot in ipairs(player.snapshots or {}) do
+                table.insert(memberIds,snapshot.characterId)
+            end
+            -- Missing from this fixture: the real finished-run/reward producer.
+            -- Preserve the connected job and derive replay facts from its exact session.
+            job.state='SETTLEMENT'
+            job.completeAtUtcMs=1234
+            job.result={status='COMPLETE',
+                replay={memberIds=memberIds,playerPartyId=session.run.playerPartyId,
+                    parties=_HttpService:JSONDecode(_HttpService:JSONEncode(session.run.parties))},
+                settlement={cargo={retainedBp=9000}}}
+            pending:ReplaceData(data)
+            local app=_ExplorationSettlementApplicationLogic
+            app:ApplyAutoCharacterMeta(owner,characters,pending,data,job)
+            return app:ClaimAutoFinalizeResponse(owner,unit,{pending=pending},data,
+                {ok=true,code='OK',mutated=true,job=job},{mutated=false},id)
+        end
+    """)
+    before = current_payloads(g)
+    completed = g.completeConnectedAuto(dispatch_job_id, dispatch_squad_id, g.connectedSessionInput)
+    if not completed.ok:
+        raise AssertionError(f"connected settlement finalizer failed: {completed.code}")
+    after_settlement = current_payloads(g)
+    settlement_rows = changed_rows(codec, before, after_settlement)
+    settlement_attempts = int(g.attempts)
+    ack_action = "ack:" + dispatch_job_id
+    acked = g.ackAuto(dispatch_job_id, dispatch_squad_id, ack_action)
+    if not acked.ok:
+        raise AssertionError(f"connected settlement ACK failed: {acked.code}")
+    after_ack = current_payloads(g)
+    ack_rows = changed_rows(codec, after_settlement, after_ack)
+    ack_attempts = int(g.attempts)
+    duplicate = g.ackAuto(dispatch_job_id, dispatch_squad_id, ack_action)
+    if not duplicate.ok or int(g.attempts) != ack_attempts:
+        raise AssertionError("connected duplicate settlement ACK produced storage work")
+    lua.execute("""
+        connectedFinalPending=pending.PayloadJson
+        connectedFinalResources=resources.PayloadJson
+        connectedFinalOutbox=outbox.PayloadJson
+        connectedJobMissing=pending:CreateWorkingCopy().jobs['AUTO:'..connectedSquadId]==nil
+        connectedReceipt=receipts()[connectedJobId]==connectedJobId
+        connectedReceiptCount=receiptCount()
+        connectedCareerCount=careerCount()
+        local fact=_HttpService:JSONDecode(outbox.PayloadJson)
+        connectedLoginReceipt=type(fact.pending)=='table'
+            and fact.pending['login:login-test-user:day:1']~=nil
+        local r=resources:GetData()
+        connectedEnergyReceipt=type(r.appliedOps)=='table'
+            and r.appliedOps['auto-energy:retry-same-action']==true
+    """)
+    if str(g.connectedInputPending) != cycle["_pending"]:
+        raise AssertionError("connected cycle PendingJobs was not settlement input")
+    if str(g.connectedInputResources) != cycle["_resources"]:
+        raise AssertionError("connected cycle Resources was not settlement input")
+    if json.loads(str(g.connectedInputSession)) != json.loads(cycle["_session"]):
+        raise AssertionError("connected cycle session was not settlement input")
+    if str(g.connectedFinalResources) != cycle["_resources"]:
+        raise AssertionError("connected settlement unexpectedly changed Resources")
+    return {
+        "scope": "exact cycle job/session boundary -> session-derived completed envelope -> actual auto finalizer/ACK",
+        "handoffInputs": {
+            "PendingJobs": {"sha256": sha_text(cycle["_pending"]), "exactFromCycle": True},
+            "Resources": {"sha256": sha_text(cycle["_resources"]), "exactFromCycle": True},
+            "session": {"sha256": sha_json_value(cycle["_session"]), "exactFromCycle": True},
+            "jobId": dispatch_job_id,
+            "squadId": dispatch_squad_id,
+        },
+        "portedCompletionBoundary": {
+            "state": "SETTLEMENT",
+            "resultStatus": "COMPLETE",
+            "cargoRetainedBp": 9000,
+            "rewardGenerationExecuted": False,
+            "runHistoryExecuted": False,
+            "note": "Replay member/party facts come from the exact cycle session; completion/cargo values remain the existing fixture port.",
+        },
+        "settlement": {
+            "storageMethod": "TransactSetAndWait",
+            "payloads": settlement_rows,
+            "cost": transact_cost(settlement_rows),
+            "attemptsAfter": settlement_attempts,
+        },
+        "ack": {
+            "storageMethod": "TransactSetAndWait",
+            "payloads": ack_rows,
+            "cost": transact_cost(ack_rows),
+            "attemptsAfter": ack_attempts,
+        },
+        "receipts": {
+            "settlementRunReceiptPresent": bool(g.connectedReceipt),
+            "receiptCount": int(g.connectedReceiptCount),
+            "loginAttendanceReceiptSurvived": bool(g.connectedLoginReceipt),
+            "dispatchEnergyReceiptSurvived": bool(g.connectedEnergyReceipt),
+        },
+        "terminalJobRemoved": bool(g.connectedJobMissing),
+        "duplicateAckPrevented": True,
+        "checkpointCleanupRequestedForSameJob": str(g.connectedCleanupRequested) == dispatch_job_id,
+        "checkpointCleanupNativeIoExecuted": False,
+        "characterMeta": {
+            "fixtureCareerCount": int(g.connectedCareerCount),
+            "connectedRosterMatchedFixtureCharacters": False,
+            "note": "The lifecycle settlement fixture owns a different character roster, so connected member career effects are not claimed.",
+        },
+        "final": {
+            "PendingJobsSha256": sha_text(str(g.connectedFinalPending)),
+            "ResourcesSha256": sha_text(str(g.connectedFinalResources)),
+            "GameplayFactOutboxSha256": sha_text(str(g.connectedFinalOutbox)),
+        },
+        "_finalOutbox": str(g.connectedFinalOutbox),
+    }
+
+
+def measure_leave(codec: CodecMeter, final_outbox: str) -> dict:
+    h = create_harness()
+    lua = h.lua
+    h.load_class("MasterDataValueLogic", {"ContainsEveryKey"})
+    h.load_class("PlayerSaveCoordinatorComponent")
+    logical = final_outbox
+    stored = codec.encode("GameplayFactOutbox", logical)
+    lua.globals().probe_leave_payload = stored
+    lua.execute("""
+        leaveCalls=0
+        manager={RequestReady=true,LoadComplete=true,LoadSucceeded=true,IsLoading=false,
+            BlockUnsafeSaves=function(self,reason) self.blockReason=reason end}
+        owner={PlayerComponent={ProfileCode='leave-fragment'},GetComponent=function(self,name)
+            if name=='script.PlayerDBManagerComponent' then return manager end
+            if name=='script.PlayerSaveCoordinatorComponent' then return coordinator end
+        end}
+        _PersistenceDomainRegistryLogic.GetStorageKeys=function() return {'GameplayFactOutbox'} end
+        _PersistenceDomainRegistryLogic.GetDescriptor=function() return {maxBytes=280000,warnBytes=240000} end
+        _PersistenceDomainRegistryLogic.ResourcesKey='Resources'
+        _PersistenceDomainRegistryLogic.PendingJobsKey='PendingJobs'
+        _PersistenceDomainRegistryLogic.CollectPayloadsResult=function()
+            return {ok=true,values={GameplayFactOutbox=probe_leave_payload}}
+        end
+        _PersistenceBootstrapWriteBatchLogic={ReportAutosaveWriteBudget=function() return {ok=true} end}
+        _DataStorageService={GetUserDataStorage=function() return {BatchSetAndWait=function(_,values)
+            leaveCalls=leaveCalls+1;return 0,{'GameplayFactOutbox'} end} end}
+        coordinator=setmetatable({Entity=owner,WriteInProgress=false,OperationInProgress=false,Closing=false},
+            {__index=_PlayerSaveCoordinatorComponent})
+        coordinator:Initialize()
+        cleanOk=coordinator:FlushOnLeave();cleanCalls=leaveCalls
+        coordinator.Closing=false;coordinator:MarkDomainDirty('GameplayFactOutbox')
+        dirtyOk=coordinator:FlushOnLeave();dirtyCalls=leaveCalls-cleanCalls
+    """)
+    if not lua.globals().cleanOk or int(lua.globals().cleanCalls) != 0:
+        raise AssertionError("clean leave unexpectedly wrote")
+    if not lua.globals().dirtyOk or int(lua.globals().dirtyCalls) != 1:
+        raise AssertionError("dirty leave did not make one batch write")
+    row = {
+        "key": "GameplayFactOutbox",
+        "storedBytes": len(stored.encode("utf-8")),
+        "storedCredits": value_credits(stored),
+        "storedSha256": sha_text(stored),
+    }
+    return {
+        "actualMethod": "PlayerSaveCoordinatorComponent.FlushOnLeave",
+        "input": {
+            "logicalSha256": sha_text(logical),
+            "exactFromSettlementFinalOutbox": True,
+        },
+        "cleanCommittedPath": {"storageCalls": 0, "cost": zero_cost()},
+        "dirtyFallbackPath": {
+            "storageCalls": 1,
+            "storageMethod": "BatchSetAndWait",
+            "payloads": [row],
+            "cost": batch_cost([row]),
+        },
+        "note": "composite uses the clean zero-write leave; dirty fallback is evidence only",
+    }
+
+
+def source_contracts() -> dict:
+    paths = {
+        "accountLoginHooks": ROOT / "RootDesk/MyDesk/Player/AccountLoginHookRegistryLogic.mlua",
+        "gameplayFactOutbox": ROOT / "RootDesk/MyDesk/Objectives/Application/GameplayFactOutboxLogic.mlua",
+        "liveAutoApplication": ROOT / "RootDesk/MyDesk/Exploration/Application/LiveAutoExplorationApplicationLogic.mlua",
+        "autoSimulation": ROOT / "RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationSimulationLogic.mlua",
+        "headlessCombat": ROOT / "RootDesk/MyDesk/Combat/HeadlessCombatLogic.mlua",
+        "pendingJobComponent": ROOT / "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua",
+        "saveCoordinator": ROOT / "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua",
+        "dbManager": ROOT / "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
+        "unitOfWork": ROOT / "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua",
+        "domainRegistry": ROOT / "RootDesk/MyDesk/Shared/Persistence/PersistenceDomainRegistryLogic.mlua",
+        "payloadCodec": ROOT / "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCodecLogic.mlua",
+        "sessionOwnership": ROOT / "RootDesk/MyDesk/Shared/Persistence/PersistenceSessionOwnershipLogic.mlua",
+        "persistenceRecovery": ROOT / "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoveryLogic.mlua",
+        "facilityJobApplication": ROOT / "RootDesk/MyDesk/Facility/Application/FacilityJobApplicationLogic.mlua",
+        "pendingJobSupport": ROOT / "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+        "settlementApplication": ROOT / "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+        "characterMeta": ROOT / "RootDesk/MyDesk/Character/Domain/CharacterMetaDomainLogic.mlua",
+        "checkpointStorage": ROOT / "RootDesk/MyDesk/Shared/Storage/ExplorationCheckpointStorageLogic.mlua",
+        "sharedStorage": ROOT / "RootDesk/MyDesk/Shared/Storage/SharedEndgameStorageLogic.mlua",
+        "persistenceDomains": CATALOG / "PersistenceDomainData.csv",
+        "codecAliases": CATALOG / "PersistenceCodecAliasData.csv",
+        "cycleProbe": ROOT / "tools/msw/probes/credit_exploration_cycle_probe.py",
+        "frozenSessionFixture": ROOT / "tools/msw/tests/exploration/frozen_session_schema_regression.py",
+    }
+    return {name: {"path": str(path.relative_to(ROOT)), "sha256": sha_file(path)}
+            for name, path in paths.items()}
+
+
+def composite(replay: dict, login: dict, dispatch: dict, settlement: dict, leave: dict) -> dict:
+    cycle = replay["after"]
+    cycle_totals = {group: int(cycle["totals"][group]) for group in GROUPS}
+    dispatch_overlap = add_cost(cycle["byPhase"].get("INITIAL_SESSION", {}),
+                                cycle["byPhase"].get("INITIAL_PENDING_COMMIT", {}))
+    ack_overlap = cycle["byPhase"].get("TERMINAL_OWNER_REMOVAL_PORT", zero_cost())
+    base = subtract_cost(subtract_cost(cycle_totals, dispatch_overlap), ack_overlap)
+    additions = add_cost(login["success"]["cost"], dispatch["success"]["cost"],
+                         settlement["settlement"]["cost"], settlement["ack"]["cost"],
+                         leave["cleanCommittedPath"]["cost"])
+    return {
+        "method": "hash-linked partial trace with overlap replacement",
+        "accountContinuityProven": False,
+        "fullFlowComplete": False,
+        "replayCycleTotals": cycle_totals,
+        "overlapRemoved": {
+            "dispatchSyntheticPhases": dispatch_overlap,
+            "terminalOwnerRemovalPort": ack_overlap,
+        },
+        "measuredAdditions": additions,
+        "compositeMeasuredTotals": add_cost(base, additions),
+        "unknownOrExcludedCosts": [
+            "initial account/default creation and bootstrap domain reads",
+            "real welcome/global/personal mail hook side effects",
+            "published session ownership acquire/release storage: acquire Get plus first-owner sortable/index Set-or-Increase or existing-owner CAS, and leave CAS release",
+            "persistence migration backup graph read/set/verify/manifest storage; this is migration/repair work rather than a per-expedition steady-state charge",
+            "dispatch rival snapshot query and public snapshot publication/index writes",
+            "auto reward-generation domains not exercised here, including RunHistory",
+            "fact-outbox Drain follow-on QuestProgress/AchievementProgress writes for this exact run",
+            "failed candidate/orphan discovery and deferred cleanup",
+            "native retry/page/billing semantics, network/render latency, external market/mail/LiveOps/other users",
+        ],
+        "claim": "measured partial cost only; no launch-capacity PASS is claimed",
+    }
+
+
+def connected_pipeline_summary(login: dict, dispatch: dict, cycle: dict,
+                               settlement: dict, leave: dict) -> dict:
+    login_cost = login["success"]["cost"]
+    cycle_cost = {group: int(cycle["storage"]["totals"][group]) for group in GROUPS}
+    measured = add_cost(
+        login_cost, dispatch["cost"], cycle_cost,
+        settlement["settlement"]["cost"], settlement["ack"]["cost"],
+        leave["cleanCommittedPath"]["cost"])
+    return {
+        "method": "connected host trace using exact stored-value handoffs where supported",
+        "accountContinuityProven": False,
+        "fullFlowComplete": False,
+        "sameJobIdProven": (
+            dispatch["jobId"] == cycle["jobId"]
+            == settlement["handoffInputs"]["jobId"]),
+        "sameStoredValueHandoffsProven": all((
+            cycle["handoffInputs"]["PendingJobs"]["exactFromDispatch"],
+            cycle["handoffInputs"]["Resources"]["exactFromDispatch"],
+            cycle["handoffInputs"]["checkpointLogical"]["exactFromDispatch"],
+            settlement["handoffInputs"]["PendingJobs"]["exactFromCycle"],
+            settlement["handoffInputs"]["Resources"]["exactFromCycle"],
+            settlement["handoffInputs"]["session"]["exactFromCycle"],
+            leave["input"]["exactFromSettlementFinalOutbox"],
+        )),
+        "stageCosts": {
+            "loginHookWrite": login_cost,
+            "dispatch": dispatch["cost"],
+            "cycleIncludingBootstrapSubsetAndColdReconnect": cycle_cost,
+            "settlement": settlement["settlement"]["cost"],
+            "settlementAck": settlement["ack"]["cost"],
+            "cleanLeave": leave["cleanCommittedPath"]["cost"],
+        },
+        "measuredTotals": measured,
+        "unknownOrExcludedCosts": [
+            "full account bootstrap reads/default creation; only the exact connected PendingJobs/Resources/GameplayFactOutbox subset read is metered",
+            "published session ownership acquire/release and persistence migration/recovery native storage",
+            "real welcome/global/personal mail hook side effects",
+            "dispatch rival shared-storage query and public snapshot publication/index writes",
+            "real RUNNING/CLAIMABLE to finished settlement producer, reward generation and RunHistory",
+            "connected roster character-career effects because the settlement fixture owns a different character roster",
+            "terminal live-checkpoint cleanup native I/O; only the cleanup request for the same job is observed",
+            "failed candidate/orphan discovery, native retry/page/billing semantics, network/render and external systems",
+        ],
+        "claim": "connected partial trace only; no native/full-flow/launch-capacity PASS is claimed",
+    }
+
+
+def build_report(replay_path: Path) -> dict:
+    path = replay_path.resolve()
+    if not path.is_relative_to(ROOT):
+        raise ValueError("replay evidence must stay inside the project")
+    contracts_before = source_contracts()
+    codec = CodecMeter()
+    replay = load_replay(path)
+    login = measure_login(codec)
+    dispatch = measure_dispatch(codec, login["_logicalPayload"])
+    settlement = measure_settlement(
+        codec,
+        login_outbox=dispatch["_logicalPayloads"]["GameplayFactOutbox"],
+        dispatch_pending=dispatch["_logicalPayloads"]["PendingJobs"],
+        dispatch_resources=dispatch["_logicalPayloads"]["Resources"],
+        dispatch_job_id=dispatch["_jobId"],
+        dispatch_squad_id=dispatch["_squadId"],
+    )
+    leave = measure_leave(codec, settlement["_finalPayloads"]["GameplayFactOutbox"])
+    connected_dispatch = measure_connected_dispatch(codec, login["_logicalPayload"])
+    connected_cycle = measure_connected_cycle(codec, connected_dispatch)
+    connected_settlement = measure_connected_settlement(
+        codec,
+        login_outbox=login["_logicalPayload"],
+        cycle=connected_cycle,
+        dispatch_job_id=connected_dispatch["jobId"],
+        dispatch_squad_id=connected_dispatch["squadId"],
+    )
+    connected_leave = measure_leave(codec, connected_settlement["_finalOutbox"])
+    public_login = {key: value for key, value in login.items() if not key.startswith("_")}
+    public_dispatch = {key: value for key, value in dispatch.items() if not key.startswith("_")}
+    public_settlement = {key: value for key, value in settlement.items() if not key.startswith("_")}
+    public_connected_dispatch = {
+        key: value for key, value in connected_dispatch.items() if not key.startswith("_")}
+    public_connected_cycle = {
+        key: value for key, value in connected_cycle.items() if not key.startswith("_")}
+    public_connected_settlement = {
+        key: value for key, value in connected_settlement.items() if not key.startswith("_")}
+    connected_handoffs = {
+        "loginOutboxToDispatchCarry": {
+            "sha256": sha_text(login["_logicalPayload"]),
+            "exact": dispatch["success"]["carriedLoginOutboxExact"],
+            "note": "Dispatch does not own this domain; the probe carries the exact login value through the dispatch owner fixture and verifies it is untouched.",
+        },
+        "dispatchPendingJobsToSettlement": {
+            "sha256": sha_text(dispatch["_logicalPayloads"]["PendingJobs"]),
+            "exact": settlement["handoffInputs"]["PendingJobs"]["exactFromDispatch"],
+        },
+        "dispatchResourcesToSettlement": {
+            "sha256": sha_text(dispatch["_logicalPayloads"]["Resources"]),
+            "exact": settlement["handoffInputs"]["Resources"]["exactFromDispatch"],
+        },
+        "loginOutboxToSettlement": {
+            "sha256": sha_text(dispatch["_logicalPayloads"]["GameplayFactOutbox"]),
+            "exact": settlement["handoffInputs"]["GameplayFactOutbox"]["exactFromLogin"],
+        },
+        "settlementOutboxToLeave": {
+            "sha256": sha_text(settlement["_finalPayloads"]["GameplayFactOutbox"]),
+            "exact": leave["input"]["exactFromSettlementFinalOutbox"],
+        },
+    }
+    contracts_after = source_contracts()
+    changed_contracts = sorted(
+        key for key in contracts_before
+        if contracts_before[key]["sha256"] != contracts_after[key]["sha256"])
+    report = {
+        "schemaVersion": 1,
+        "generatedAt": datetime.now().astimezone().isoformat(),
+        "hostOnly": True,
+        "makerExecuted": False,
+        "nativeDataStorageExecuted": False,
+        "skillsAvailable": False,
+        "makerToolAvailable": False,
+        "creditModel": {
+            "perKey": "max(1, ceil(utf8Bytes / 4000))",
+            "TransactSetAndWaitSetMultiplier": 2,
+            "groupsIndependent": True,
+        },
+        "replay": replay,
+        "login": public_login,
+        "dispatch": public_dispatch,
+        "settlement": public_settlement,
+        "leave": leave,
+        "connectedHandoffs": connected_handoffs,
+        "connectedPipeline": {
+            "dispatch": public_connected_dispatch,
+            "cycle": public_connected_cycle,
+            "settlement": public_connected_settlement,
+            "leave": connected_leave,
+        },
+        "sourceContracts": contracts_after,
+        "sourceContractsChangedDuringRun": changed_contracts,
+        "measurementSourceStable": not changed_contracts,
+        "persistenceOwnershipCoverage": {
+            "publishedAcquireReleasePriced": False,
+            "publishedAcquireReleaseClass": "per-login/per-leave",
+            "migrationBackupGraphPriced": False,
+            "migrationBackupGraphClass": "one-time migration/recovery",
+            "note": "Current ownership/recovery source is hash-pinned, but its native Get/Increase/Set/Update and migration backup graph I/O are not executed by this host trace.",
+        },
+    }
+    report["composite"] = composite(replay, public_login, public_dispatch, public_settlement, leave)
+    report["composite"]["connectedDomainHandoffsProven"] = all(
+        row["exact"] for row in connected_handoffs.values())
+    report["connectedPipeline"]["summary"] = connected_pipeline_summary(
+        public_login, public_connected_dispatch, public_connected_cycle,
+        public_connected_settlement, connected_leave)
+    link = {
+        "replaySourceSha256": replay["sourceSha256"],
+        "sourceContracts": {key: value["sha256"] for key, value in report["sourceContracts"].items()},
+        "fragmentFinalPayloads": {
+            "login": public_login["success"]["payloads"][0]["storedSha256"],
+            "dispatchPending": public_dispatch["success"]["storage"]["aggregate"]["payloads"][0]["storedSha256"],
+            "dispatchResources": public_dispatch["success"]["storage"]["aggregate"]["payloads"][1]["storedSha256"],
+            "settlementPendingFinal": public_settlement["finalState"]["PendingJobsSha256"],
+            "settlementResourcesFinal": public_settlement["finalState"]["ResourcesSha256"],
+            "settlementCharactersFinal": public_settlement["finalState"]["CharactersSha256"],
+            "settlementFactOutbox": public_settlement["receipts"]["factOutboxPayloadSha256"],
+        },
+        "connectedHandoffs": {key: value["sha256"] for key, value in connected_handoffs.items()},
+        "connectedPipeline": {
+            "dispatchPending": public_connected_dispatch["handoff"]["PendingJobsSha256"],
+            "dispatchResources": public_connected_dispatch["handoff"]["ResourcesSha256"],
+            "dispatchCheckpoint": public_connected_dispatch["handoff"]["checkpointLogicalSha256"],
+            "cyclePendingFinal": public_connected_cycle["final"]["PendingJobsSha256"],
+            "cycleResourcesFinal": public_connected_cycle["final"]["ResourcesSha256"],
+            "cycleSessionFinal": public_connected_cycle["final"]["sessionSha256"],
+            "settlementPendingFinal": public_connected_settlement["final"]["PendingJobsSha256"],
+            "settlementOutboxFinal": public_connected_settlement["final"]["GameplayFactOutboxSha256"],
+        },
+    }
+    report["traceLink"] = {
+        "kind": "source-contract-and-final-payload-hash",
+        "continuousAccount": False,
+        "sha256": sha_text(json.dumps(link, sort_keys=True, separators=(",", ":"))),
+        "parts": link,
+    }
+    return report
+
+
+def _actual_leave(case: Any) -> dict:
+    """Invoke the current UserLeaveEvent handler, observing its real synchronous save.
+
+    Entity lookup is an engine port. Neither the handler nor FlushOnLeave is
+    replaced by a success stub. The wrapper observes the otherwise-void event's
+    result and preserves the original method even when the event raises.
+    """
+    import credit_authored_exploration_flow_probe as authored
+    authored._reload(case, 'PlayerBootstrapLogic', {'OnUserLeave'})
+    lua, g = case.lua, case.lua.globals()
+    lua.execute(r'''
+        lifecycleLeaveCalled=false;lifecycleLeaveSaved=false
+        local userId=owner.PlayerComponent.UserId or 'host-connected-user'
+        _UserService={GetUserEntityByUserId=function(_,id)
+            if id==userId then return owner end
+        end}
+        local current=assert(owner:GetComponent('script.PlayerSaveCoordinatorComponent'))
+        local original=current.FlushOnLeave
+        current.FlushOnLeave=function(self)
+            lifecycleLeaveCalled=true
+            local result=original(self)
+            lifecycleLeaveSaved=result==true
+            return result
+        end
+        local ok,err=pcall(function()
+            _PlayerBootstrapLogic:OnUserLeave({UserId=userId})
+        end)
+        current.FlushOnLeave=original
+        if not ok then error(err) end
+        assert(lifecycleLeaveCalled and lifecycleLeaveSaved,'actual UserLeave save failed')
+    ''')
+    coordinator = g.owner.GetComponent(g.owner, 'script.PlayerSaveCoordinatorComponent')
+    manager = g.owner.GetComponent(g.owner, 'script.PlayerDBManagerComponent')
+    return {'actualUserLeaveHandlerExecuted': bool(g.lifecycleLeaveCalled),
+            'synchronousFlushSucceeded': bool(g.lifecycleLeaveSaved),
+            'dirtyAfterLeave': bool(coordinator.IsDirty(coordinator)),
+            'requestReadyAfterLeave': bool(manager.RequestReady)}
+
+
+def _all_actual_domains(case: Any) -> dict[str, str]:
+    g = case.lua.globals()
+    return {row['key']: str(g.owner.GetComponent(g.owner, row['componentType']).PayloadJson)
+            for row in case.descriptors}
+
+
+def _assert_all_domain_values(expected: dict[str, str], actual: dict[str, str], stage: str) -> None:
+    if set(expected) != set(actual) or len(expected) != 13:
+        raise AssertionError(stage + ': current 13-domain set diverged')
+    different = [key for key in expected if sha_json_value(expected[key]) != sha_json_value(actual[key])]
+    if different:
+        raise AssertionError(stage + ': authoritative values changed: ' + ','.join(different))
+
+
+def _connected_cost(*rows: dict[str, int]) -> dict[str, int]:
+    """Add only explicitly measured groups, leaving unobserved groups unknown."""
+    result = add_cost(*rows)
+    for group in ('ListSorted', 'List', 'ListDataStorage', 'DeleteDataStorage'):
+        if any(group in row for row in rows):
+            result[group] = sum(int(row.get(group, 0)) for row in rows)
+    return result
+
+
+def _response_value(dto: dict[str, Any]) -> dict[str, Any]:
+    """Compare the full response value, separately from native JSON member order.
+
+    All envelope fields and every payload value remain present. Only the payload's
+    JSON transport encoding is decoded; nested strings are not reinterpreted.
+    """
+    if not isinstance(dto, dict) or not isinstance(dto.get('payloadJson'), str):
+        raise AssertionError('actual response lacks its JSON transport payload')
+    return {**dto, 'payloadJson': json.loads(dto['payloadJson'])}
+
+
+def _difference_meta(left: Any, right: Any, path: str = '$', depth: int = 0) -> dict:
+    """A bounded first-difference witness without raw values, IDs or dynamic keys."""
+    if type(left) is not type(right):
+        return {'path': path, 'leftType': type(left).__name__, 'rightType': type(right).__name__}
+    if depth > 64:
+        return {'path': path, 'boundedDepthReached': True}
+    if isinstance(left, dict):
+        if set(left) != set(right):
+            return {'path': path, 'leftKeyCount': len(left), 'rightKeyCount': len(right),
+                    'differentKeysSha256': sha_json_value(sorted(set(left) ^ set(right)))}
+        for key in sorted(left):
+            label = key if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,63}', key) else '<key:' + sha_text(key)[:12] + '>'
+            difference = _difference_meta(left[key], right[key], path + '.' + label, depth + 1)
+            if difference:
+                return difference
+        return {}
+    if isinstance(left, list):
+        if len(left) != len(right):
+            return {'path': path, 'leftLength': len(left), 'rightLength': len(right)}
+        for index, (a, b) in enumerate(zip(left, right)):
+            difference = _difference_meta(a, b, path + '[' + str(index) + ']', depth + 1)
+            if difference:
+                return difference
+        return {}
+    # Wrapping avoids treating a plain string as a JSON document in sha_json_value.
+    return ({} if sha_json_value([left]) == sha_json_value([right]) else
+            {'path': path, 'leftSha256': sha_json_value([left]), 'rightSha256': sha_json_value([right])})
+
+
+def _assert_shared_read_only(before: dict, after: dict, stage: str) -> None:
+    """This empty-campaign lifecycle reads shared state after dispatch, never rewrites it.
+
+    Creating an empty native handle is not a record mutation. Nonempty namespace
+    removal or any key/value change is always rejected, including unused records.
+    """
+    def records(stores):
+        return {namespace: values for namespace, values in stores.items()
+                if not namespace.startswith('USER:') and values}
+    if sha_json_value(records(before)) != sha_json_value(records(after)):
+        raise AssertionError(stage + ': connected shared record was lost or changed')
+
+
+def _actual_cold_archive(case: Any, expected: dict[str, Any], storage_key: str) -> dict:
+    """Read the actual retained archive through current methods after full bootstrap."""
+    import credit_authored_exploration_flow_probe as authored
+    import credit_connected_bootstrap_probe as bootstrap
+    if not isinstance(expected, dict) or expected.get('storageKey') != storage_key:
+        raise AssertionError('retained archive witness does not match the actual saved key')
+    authored._reload(case, 'SharedEndgameStorageLogic', {'LoadUserJson'})
+    authored._reload(case, 'AutoSnapshotRetentionLogic', {'LoadArchive'})
+    authored._reload(case, 'ExplorationCheckpointStorageLogic')
+    authored._reload(case, 'DungeonResultReportLogic', {'PruneRetiredFields'})
+    g = case.lua.globals()
+    before = _all_actual_domains(case)
+    start = len(bootstrap.plain(case, g.bootIo))
+    g.bootPhase = 'ACTUAL_COLD_RETAINED_ARCHIVE_READ'
+    archive = g._AutoSnapshotRetentionLogic.LoadArchive(g._AutoSnapshotRetentionLogic, g.owner, storage_key)
+    if archive is None:
+        raise AssertionError('actual cold retained archive load failed')
+    decoded = bootstrap.plain(case, archive)
+    if sha_json_value(decoded) != sha_json_value(expected):
+        raise AssertionError('actual cold archive changed complete report/replay/input data')
+    _assert_all_domain_values(before, _all_actual_domains(case), 'archive read did not mutate account')
+    events = bootstrap.plain(case, g.bootIo)[start:]
+    storage = bootstrap.summarize(events)
+    if storage['totals']['Get'] <= 0 or storage['totals']['Set'] or storage['totals']['Delete']:
+        raise AssertionError('cold archive was not a read-only actual storage boundary')
+    return {'completeSavedArchiveEqual': True, 'accountUnchanged': True,
+            'archiveSha256': sha_json_value(decoded),
+            'battleReplayCount': len(decoded.get('replay', {}).get('battleReplays', [])), 'storage': storage}
+
+
+def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int = 192) -> dict:
+    """Pair current writers through real bootstrap, authored play, settlement and cold load.
+
+    This is a separate trace; it never upgrades the historic composite or its
+    invented completion fixture. All 13 domains and detached keys are carried.
+    The in-memory storage/clock/JSON/entity ports are not native MSW billing.
+    """
+    import copy
+    import credit_authored_exploration_flow_probe as authored
+    import credit_connected_bootstrap_probe as bootstrap
+    import credit_connected_settlement_probe as settlement_probe
+    from credit_capacity_scenario import producer_hashes, PRODUCER_MANIFEST_KIND
+
+    before_hashes = producer_hashes()
+    profile = 'host-connected-lifecycle'
+    initial_case = bootstrap.bootstrap_case(profile=profile)
+    ig = initial_case.lua.globals()
+    context = {'utcMs': int(ig.DateTime.UtcNow.Elapsed),
+               'elapsedSeconds': float(ig._UtilLogic.ElapsedSeconds),
+               'guidNamespace': 'b4235f15-735a-5c99-9c5c-f04ecea08418', 'guidCounter': 0}
+    authored._install_connected_engine_context(initial_case, context)
+    initial = bootstrap.load_once(initial_case)
+    if not initial['requestReady'] or initial['hydratedDomainCount'] != 13:
+        raise AssertionError('actual initial bootstrap did not accept all current domains')
+    # LOGIN_FACT already commits Outbox, then Quest/Achievement/Outbox through
+    # the current UoW. No invented pre-dispatch leave/rejoin or extra write is
+    # needed to make this first-login account durable.
+    if initial['dirtyAfterLogin']:
+        raise AssertionError('first login left unsaved domains before dispatch')
+    authored._capture_connected_engine_context(initial_case, context)
+    login = initial
+    corpus = {'scope': 'actual initial 13-domain bootstrap and four login hooks',
+              'profileCode': profile, '_logical': dict(login['_logical']),
+              '_stores': login['_stores'],
+              '_stored': {row['key']: login['_stored'][row['key']] for row in initial_case.descriptors}}
+    codec = CodecMeter()
+    _assert_all_domain_values(corpus['_logical'],
+        {key: codec.decode(key, raw) for key, raw in corpus['_stored'].items()}, 'pre-dispatch durable')
+    dispatch = authored._measure_connected_dispatch(
+        codec, corpus['_logical']['GameplayFactOutbox'], strategy,
+        pre_dispatch_account={'logical': corpus['_logical'], 'stored': corpus['_stored']},
+        engine_context=context, request_action_id='actual-lifecycle-dispatch',
+        pre_dispatch_records=login['_stored'], initial_stores=login['_stores'])
+    dispatch_context = copy.deepcopy(context)
+    dispatch_cost = _connected_cost(dispatch['cost'], dispatch['independentAdditionalCosts'])
+    common = _connected_cost(initial['storage']['totals'], dispatch_cost)
+    branches = {}
+    private_branches = {}
+    for inline in (False, True):
+        name = 'inline' if inline else 'external'
+        branch_dispatch = dict(dispatch)
+        branch_context = copy.deepcopy(dispatch_context)
+        branch_dispatch['_engineContext'] = branch_context
+        live = authored.run_authored_live(branch_dispatch, max_commands=max_commands, inline_writer=inline,
+                                         include_cold_reconnect=False)
+        settled = settlement_probe.measure_connected_settlement(corpus,
+            max_commands=max_commands, supplied_front=(branch_dispatch, live, live['_case']),
+            include_diagnostics=False)
+        if settled['status'] != 'OK':
+            raise AssertionError('actual lifecycle settlement failed: ' + str(settled.get('code')))
+        if settled['duplicateClaim'] != {'executed': False} \
+                or settled['ack']['duplicate'] != {'executed': False}:
+            raise AssertionError('normal lifecycle executed diagnostic duplicate requests')
+        if settled['normalStorage']['events'] != settled['storage']['events'] + settled['ack']['events']:
+            raise AssertionError('normal settlement storage phases do not cover actual I/O')
+        case = settled['_case']
+        g = case.lua.globals()
+        leave_start = len(settlement_probe._storage_events(g))
+        g.cyclePhase = 'ACTUAL_SETTLED_USER_LEAVE'
+        leave = _actual_leave(case)
+        leave_events = settlement_probe._storage_events(g)[leave_start:]
+        final_logical = _all_actual_domains(case)
+        final_records = {str(key): str(raw) for key, raw in g.cycleRecords.items()}
+        _assert_all_domain_values(final_logical,
+            {key: codec.decode(key, final_records[key]) for key in corpus['_logical']},
+            name + ' after real leave')
+        authored._capture_connected_engine_context(case, branch_context)
+        stores = copy.deepcopy(dispatch['_connectedStores'])
+        if settled['operationalFlags']['writes']:
+            raise AssertionError('this read-only shared scenario requires a separate shared-write workload')
+        stores.update(settled['_sharedStores'])
+        _assert_shared_read_only(dispatch['_connectedStores'], stores, name + ' settlement handoff')
+        stores['USER:' + profile] = final_records
+        cold_case = bootstrap.bootstrap_case(stores, profile=profile, engine_context=branch_context)
+        cold = bootstrap.load_once(cold_case)
+        if not cold['requestReady']:
+            raise AssertionError(name + ': full post-settlement cold bootstrap rejected')
+        _assert_all_domain_values(final_logical, cold['_preHookLogical'], name + ' cold pre-hook')
+        _assert_all_domain_values(final_logical, cold['_logical'], name + ' same-day cold post-hook')
+        if any(cold['_stored'].get(key) != final_records[key] for key in corpus['_logical']):
+            raise AssertionError(name + ': cold bootstrap rewrote committed domain bytes')
+        _assert_shared_read_only(stores, cold['_stores'], name + ' full cold handoff')
+        cold_archive = _actual_cold_archive(cold_case, settled['_retainedArchive'],
+                                           settled['_retainedArchiveKey'])
+        authored._capture_connected_engine_context(cold_case, branch_context)
+        operational = {'Get': sum(max(1, (int(row.get('bytes', 0)) + 3999) // 4000)
+                                  for row in settled['operationalFlags']['reads']),
+                       'Set': sum(max(1, (int(row.get('bytes', 0)) + 3999) // 4000)
+                                  for row in settled['operationalFlags']['writes']), 'Delete': 0}
+        phases = {
+            'authoredLiveWithoutSubsetCold': {key: live['storage']['totals'][key] for key in GROUPS},
+            'settlementOperationalReads': operational,
+            'actualClaimAndFactDrain': {key: summarize_storage_events(settled['storage']['events'])['totals'][key]
+                                      for key in GROUPS},
+            'actualSettlementAckAndCleanup': {key: summarize_storage_events(settled['ack']['events'])['totals'][key]
+                                             for key in GROUPS},
+            'actualUserLeave': {key: summarize_storage_events(leave_events)['totals'][key] for key in GROUPS},
+            'actualFullColdBootstrap': {key: cold['storage']['totals'][key] for key in GROUPS},
+            'actualColdRetainedArchiveRead': {key: cold_archive['storage']['totals'][key] for key in GROUPS},
+        }
+        branch_cost = _connected_cost(*phases.values())
+        logical_hash = sha_json_value({key: json.loads(raw) for key, raw in sorted(final_logical.items())})
+        branches[name] = {
+            'mode': 'actual-13-domain-' + name,
+            'totals': _connected_cost(common, branch_cost),
+            'cycleOnlyTotals': _connected_cost(dispatch_cost, branch_cost),
+            'commonCosts': common, 'branchCosts': branch_cost, 'byPhase': phases,
+            'logicalSha256': logical_hash,
+            'publicRepliesSha256': sha_json_value({'live': live['commands']['publicRepliesSha256'],
+                                                    'claim': _response_value(settled['_successResponse'])}),
+            'claimPayloadRawSha256': settled['response']['payloadSha256'],
+            'commandCount': live['commands']['count'], 'steps': live['commands']['steps'],
+            'battleCount': live['commands']['battleReplayCount'], 'ackCount': live['commands']['ackCount'],
+            'all13DurableDomainsPreservedBeforeClaim': settled['storage']['durableInput']['existingCount'] == 13,
+            'missingDomainFillCount': settled['storage']['durableInput']['filledCount'],
+            'historyEntryPresent': settled['receipts']['historyEntryPresent'],
+            'factDrainExecuted': settled['factDrainExecuted'], 'terminalJobRemoved': settled['ack']['jobRemoved'],
+            'leave': leave,
+            'fullColdBootstrap': {'requestReady': cold['requestReady'], 'domainCount': cold['hydratedDomainCount'],
+                                 'all13BeforeAndAfterHooksEqual': True, 'storedDomainBytesUnchanged': True,
+                                 'storage': cold['storage']},
+            'coldRetainedArchive': cold_archive,
+            'sharedRecordsUnchangedAfterDispatch': True,
+            'excludedPhases': ['native network, engine billing and rendering',
+                'nonempty shared campaigns, market, league, LiveOps and other players',
+                'failure/retry branches and long-term retained-history eviction are separate scenarios'],
+        }
+        private_branches[name] = {'dispatch': branch_dispatch, 'live': live, 'settlement': settled,
+                                  'logical': final_logical, 'records': final_records, 'stores': cold['_stores'],
+                                  'case': cold_case, 'engineContext': branch_context}
+    equality = {
+        'all13FinalLogicalDomains': branches['external']['logicalSha256'] == branches['inline']['logicalSha256'],
+        'allPublicResponses': branches['external']['publicRepliesSha256'] == branches['inline']['publicRepliesSha256'],
+        'sameCommands': branches['external']['commandCount'] == branches['inline']['commandCount'],
+        'sameActualJob': private_branches['external']['live']['jobId'] == private_branches['inline']['live']['jobId'],
+        'sameLiveRngAndSession': private_branches['external']['live']['_logicalSession']
+            == private_branches['inline']['live']['_logicalSession'],
+        'allRetainedArchiveData': branches['external']['coldRetainedArchive']['archiveSha256']
+            == branches['inline']['coldRetainedArchive']['archiveSha256'],
+    }
+    if not all(equality.values()):
+        left, right = private_branches['external'], private_branches['inline']
+        differences = {
+            'live': _difference_meta(left['live']['_publicReplies'], right['live']['_publicReplies']),
+            'claim': _difference_meta(_response_value(left['settlement']['_successResponse']),
+                                      _response_value(right['settlement']['_successResponse'])),
+            'archive': _difference_meta(left['settlement']['_retainedArchive'],
+                                       right['settlement']['_retainedArchive']),
+        }
+        raise AssertionError('actual lifecycle alternatives changed authoritative work: '
+                             + json.dumps({'equality': equality, 'differences': differences}, sort_keys=True))
+    for group in ('Get', 'Set', 'Delete', 'ListSorted'):
+        if branches['inline']['totals'][group] > branches['external']['totals'][group]:
+            raise AssertionError('inline increased complete-path ' + group + ' cost')
+    after_hashes = producer_hashes()
+    changed = sorted(key for key in before_hashes.keys() | after_hashes.keys()
+                     if before_hashes.get(key) != after_hashes.get(key))
+    if changed:
+        raise AssertionError('producer inputs changed during lifecycle; NOT accepted as a current-source result: '
+                             + json.dumps({'changedInputs': changed, 'observedEquality': equality,
+                                           'observedCosts': {name: {'totals': row['totals'],
+                                                                    'byPhase': row['byPhase']}
+                                                             for name, row in branches.items()}}, sort_keys=True))
+    return {
+        'schemaVersion': 1, 'scope': 'ACTUAL_CONNECTED_13_DOMAIN_LIFECYCLE_V1',
+        'accountContinuityProven': True, 'automaticAccountBoundariesConnected': True,
+        'fullFlowComplete': False, 'hostOnly': True, 'nativeDataStorageExecuted': False,
+        'operationalPassClaimed': False,
+        'common': {'firstLogin': bootstrap.public(initial), 'preDispatchExtraReconnects': 0,
+                   'dispatchCosts': dispatch_cost,
+                   'dispatchSharedStorage': dispatch['storage']['connectedSharedStorage'],
+                   'dispatchCostEvidence': dispatch['costEvidence'], 'totals': common},
+        'comparisons': [{'input': 'actual-initial-account-' + strategy, 'before': branches['external'],
+                         'after': branches['inline']}],
+        'equality': equality,
+        'transportByteEquality': {
+            'claimPayload': branches['external']['claimPayloadRawSha256'] == branches['inline']['claimPayloadRawSha256'],
+            'comparisonContract': 'full parsed JSON and complete envelope equality; raw transport order recorded separately'},
+        'normalAndFailureBranchesSeparated': True,
+        'creditModel': {'perKey': 'max(1,ceil(UTF8Bytes/4000))', 'transactMultiplier': 2,
+                        'independentGroups': True, 'deleteModel': 'conservative requested-key count'},
+        'sourceHashes': before_hashes, 'producerManifestKind': PRODUCER_MANIFEST_KIND,
+        'changedInputsDuringRun': changed,
+        '_branches': private_branches, '_corpus': corpus, '_dispatch': dispatch,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--replay-log", type=Path, default=DEFAULT_REPLAY)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--actual-lifecycle", action="store_true",
+                        help="execute the separate actual 13-domain bootstrap/play/settlement/cold pair")
+    parser.add_argument("--directive", choices=('SAFE', 'FAST', 'TREASURE', 'BOSS'), default='BOSS',
+                        help="explicit authored directive for the actual lifecycle; no seed or reward selection")
+    args = parser.parse_args()
+    report = (build_actual_lifecycle_report(strategy=args.directive)
+              if args.actual_lifecycle else build_report(args.replay_log))
+    if args.actual_lifecycle:
+        report = {key: value for key, value in report.items() if not key.startswith('_')}
+    if args.output:
+        output = args.output.resolve()
+        evidence_root = (ROOT / "Docs/Operations/ReviewEvidence").resolve()
+        if not output.is_relative_to(evidence_root):
+            raise ValueError("output must be a new evidence file")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, ensure_ascii=True, indent=2)
+    if args.actual_lifecycle:
+        pair = report['comparisons'][0]
+        print(json.dumps({'scope': report['scope'], 'equality': report['equality'],
+                          'before': pair['before']['totals'], 'after': pair['after']['totals'],
+                          'operationalPassClaimed': False}, sort_keys=True))
+        return
+    print(json.dumps({
+        "fullFlowComplete": report["composite"]["fullFlowComplete"],
+        "compositeMeasuredTotals": report["composite"]["compositeMeasuredTotals"],
+        "connectedMeasuredTotals": report["connectedPipeline"]["summary"]["measuredTotals"],
+        "connectedSameJobIdProven": report["connectedPipeline"]["summary"]["sameJobIdProven"],
+        "connectedStoredValueHandoffsProven":
+            report["connectedPipeline"]["summary"]["sameStoredValueHandoffsProven"],
+        "traceSha256": report["traceLink"]["sha256"],
+        "dispatchCheckpointChunks": report["dispatch"]["success"]["storage"]["initialCheckpoint"]["chunkCount"],
+        "duplicateDispatchPrevented": report["dispatch"]["success"]["duplicatePrevented"],
+        "duplicateAckPrevented": report["settlement"]["duplicateAckPrevented"],
+        "makerExecuted": report["makerExecuted"],
+        "nativeDataStorageExecuted": report["nativeDataStorageExecuted"],
+    }, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

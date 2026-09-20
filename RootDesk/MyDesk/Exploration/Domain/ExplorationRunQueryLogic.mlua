@@ -3,11 +3,18 @@ script ExplorationRunQueryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetBestSense(table party)
-		-- Provides the shared exploration query contract for GetBestSense.
+		-- Effective exploration sensing; never changes member stats or combat snapshots.
 		local bestSense = 0
 		for _, snapshot in ipairs(_PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(party.snapshots or {})) do
 			local stats = snapshot.stats or {}
 			bestSense = math.max(bestSense, stats.sense or 0)
+		end
+		local nodeId = party.nodeId or ""
+		local ambushing = nodeId ~= "" and (party.ambushNodeId == nodeId
+			or (party.ambushNodeId == nil and party.ambushBuff == true))
+		-- Old saved ambushBuff flags are read as a stance until the next relocation.
+		if ambushing then
+			bestSense += _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_SENSE_FLAT")
 		end
 		return bestSense
 	end

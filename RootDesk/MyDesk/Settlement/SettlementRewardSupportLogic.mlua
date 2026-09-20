@@ -42,20 +42,23 @@ script SettlementRewardSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table FilterLegacyInjuryCauses(table run, table causes)
 		-- Removes already-resolved v2 regular-combat causes while preserving every legacy cause stream.
-		local policy = type(run) == "table" and type(run.manual) == "table"
-			and (run.manual.combatDefeatPolicy or {}) or {}
-		if policy.algorithm ~= "player-combat-injury-v2" then return causes end
+		local simulation = run.manual or (run.autoSimulation or {}).run or {}
+		local policy = simulation.combatDefeatPolicy or {}
+		if policy.algorithm ~= "player-combat-injury-v2" and policy.algorithm ~= "player-combat-injury-v3" then return causes end
 		local result = {}
 		for _, cause in ipairs(causes or {}) do
-			if cause ~= "RIVAL_DEFEAT" and cause ~= "MONSTER_DEFEAT" then table.insert(result, cause) end
+			local combat = cause == "RIVAL_DEFEAT" or cause == "MONSTER_DEFEAT"
+				or (policy.algorithm == "player-combat-injury-v3" and (cause == "BOSS_FAILURE"
+					or cause == "HIDDEN_BOSS_FAILURE" or cause == "DIMENSIONAL_BOSS_FAILURE"))
+			if not combat then table.insert(result, cause) end
 		end
 		return #result > 0 and result or { "NONE" }
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer SupportApplyResolvedCombatInjuries(table run, table data, table settlement)
-		-- Applies v2 server-resolved LIGHT outcomes only to authoritative deployed player characters.
-		local manual = type(run) == "table" and run.manual or nil
+		-- Preserves the most severe resolved injury regardless of ledger iteration order.
+		local manual = run.manual or (run.autoSimulation or {}).run
 		local rows = type(manual) == "table" and manual.resolvedCombatInjuries or nil
 		if type(rows) ~= "table" then return 0 end
 		local byId = {}
@@ -63,14 +66,14 @@ script SettlementRewardSupportLogic extends Logic
 		local appliedCount = 0
 		for key, row in pairs(rows) do
 			if key ~= "schemaVersion" and type(row) == "table" and row.applied ~= true
-				and row.severity == "LIGHT" and _SettlementRewardPolicyLogic:Contains(run.memberIds, row.characterId) then
+				and (row.severity == "LIGHT" or row.severity == "HEAVY") and _SettlementRewardPolicyLogic:Contains(run.memberIds, row.characterId) then
 				local character = byId[row.characterId or ""]
 				if character ~= nil then
 					local existing = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
-					if existing ~= "HEAVY" and existing ~= "LIGHT" then
-						character.injury = { severity = "LIGHT", healCompleteAtUtcMs = 0 }
+					if existing ~= "HEAVY" and (existing ~= "LIGHT" or row.severity == "HEAVY") then
+						character.injury = { severity = row.severity, healCompleteAtUtcMs = 0 }
 						_SettlementRewardPolicyLogic:AddFact(settlement, "report.injury",
-							{ characterId = row.characterId, severity = "LIGHT", cause = row.cause })
+							{ characterId = row.characterId, severity = row.severity, cause = row.cause })
 					end
 					row.applied = true
 					appliedCount += 1
@@ -155,6 +158,13 @@ script SettlementRewardSupportLogic extends Logic
 						.. " finalBp=" .. tostring(finalBp) .. " roll=" .. tostring(roll)
 						.. " injured=" .. tostring(injured)) end
 				end
+			end
+		end
+		-- LIGHT is a dungeon-only state. Clear after every cause has been resolved, before saving.
+		for _, character in ipairs(data.characters or {}) do
+			if _SettlementRewardPolicyLogic:Contains(run.memberIds, character.characterId)
+				and (character.injury or {}).severity == "LIGHT" then
+				character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
 			end
 		end
 		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)

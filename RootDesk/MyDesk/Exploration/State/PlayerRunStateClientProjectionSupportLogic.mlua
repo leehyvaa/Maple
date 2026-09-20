@@ -96,13 +96,17 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectClientPendingActivity(table activity)
+	method table ProjectClientPendingActivity(table activity, table run, table party)
 		-- Exposes only the current presentation prompt, never its hidden resolution inputs or future outcome.
 		if activity == nil then
 			return { kind = "NONE" }
 		end
 		local minigameActivity = activity.kind == "FARMING" or activity.kind == "TREASURE_CHEST"
 		local displayUnits = activity.displayUnits or {}
+		local eventChecks = nil
+		if activity.kind == "EVENT" and run ~= nil and party ~= nil then
+			eventChecks = _DungeonEventLogic:BuildActivityCheckPreviews(run, party, activity)
+		end
 		return {
 			kind = activity.kind or "NONE", nodeId = activity.nodeId or "", phase = activity.phase or "",
 			siteKind = activity.siteKind or "", miniGameKind = activity.miniGameKind or "",
@@ -122,6 +126,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			hasMultipleChoices = (activity.hasMultipleChoices == true),
 			isForcedSingleAction = (activity.isForcedSingleAction == true),
 			stat = activity.stat or "",
+			eventChecks = eventChecks,
 			difficulty = activity.difficulty or "", triggerAvailable = false,
 			hiddenBossTriggerId = activity.hiddenBossTriggerId or "",
 			notificationLocaleKey = activity.notificationLocaleKey or "",
@@ -231,6 +236,9 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		return {
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "PLAYER", sourceKind = party.sourceKind or "PLAYER",
 			nodeId = party.nodeId or "", lastNodeId = party.lastNodeId or "",
+			ambushSenseBonus = (party.nodeId or "") ~= "" and (party.ambushNodeId == party.nodeId
+				or (party.ambushNodeId == nil and party.ambushBuff == true))
+				and _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_SENSE_FLAT") or 0,
 			state = party.state or "ACTIVE", supply = party.supply or supplyDefault,
 			maxSupply = party.maxSupply or supplyDefault,
 			mobility = party.mobility or 0,
@@ -253,7 +261,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			exhaustionCount = party.exhaustionCount or 0,
 			allianceId = party.allianceId or "", visionRadius = party.visionRadius
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLIENT_DEFAULT_VISION_RADIUS"),
-			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity),
+			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity, manual, party),
 			pendingEncounter = pendingEncounter,
 			cargo = self:ProjectClientCargo(party),
 			deferredNodeFunction = party.deferredNodeFunction == true, bossEngaged = party.bossEngaged == true,

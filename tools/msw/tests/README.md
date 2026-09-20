@@ -69,7 +69,21 @@ Python·Node와 기존 Lupa 의존성이 필요하다. Python 실행 파일은 `
 Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시한다.
 `--suite maker` 단독 실행은 성공으로 처리하지 않으며 `--list` 사용을 안내한다.
 
+별도 전투 작업에서 추가된 `exploration/combat_damage_presentation_regression.py`도 전체 검사에 포함한다. 디버그 cue 설정과 실제 피해/완전 흡수 표시 분류를 확인하며, native 화면 렌더 검사로 간주하지 않는다.
+`exploration/combat_death_presentation_regression.py`는 같은 기존 작업의 동시 사망·일시정지·skip·중복 종료·화면 종료 수명 회귀를 포함한다. 두 파일의 구현이나 assertion은 DB 도구 등록 과정에서 변경하지 않았다.
+`exploration/combat_impact_timing_regression.py`는 충돌 시점과 확정 피해·사망·END의 순서, 배속·일시정지·skip 경계를 검사한다. 기존 테스트 구현은 보존하고 실행 목록만 연결했다.
+
+`exploration/live_auto_step_budget_regression.py`는 일반 자동 탐험의 기존 단계 상한을 일괄 시뮬레이션과 같은 종료 경계로 처리하는 핵심 회귀다. 마지막 전투 확인·체크포인트 저장·원자 commit 성공 전에는 정산 가능 상태를 공개하지 않으며, hard failure와 no-progress guard는 유지한다. 정책 scalar와 단일 step은 명시적 host fixture이고 실제 CSV 96단계 연결 검증은 별도 실행한다.
+
 ## 기능별 목록
+
+`lifecycle/retired_remedy_regression.py`는 병행 작업의 회복제 폐기 계약을 검증한다. 신규 획득/구형 사용 요청과 표시를 막되 과거 저장 잔액은 유지하는 기존 테스트를 실행 목록에 연결했다.
+
+`exploration/combat_intro_presentation_regression.py`는 병행 전투 작업의 기존 시작 연출/준비 경계를 검사한다. 준비 중 pause·배속·취소·중복 ready와 서버 기습 메타데이터의 표시를 검증하며 테스트 구현은 등록 과정에서 수정하지 않았다.
+
+현재 병행 작업의 `exploration/event_stat_probability_regression.py`, `exploration/injury_v3_regression.py`, `lifecycle/clinic_instant_regression.py`도 기존 구현 그대로 기능 검사에 등록했다. 각각 확률 표시/판정, 저장된 부상 규칙/정산, 치료 비용·원자성·대원 수를 검사하며 명시된 native/gameplay fixture가 있으므로 통과를 실제 Maker 판정으로 확대하지 않는다.
+
+`tooling/credit_connected_dispatch_regression.py`는 실제 출정의 공유 snapshot 조회·NPC 보완·게시와 개인 archive 저장을 실행한다. 계정 도메인과 공유 저장 map을 이어 받고 Get/Set/Delete/ListSorted를 독립 집계한다. 과거 조각의 재구성 archive 비용과 실제 포트 비용을 동시에 더하지 않는다.
 
 **핵심**은 `core`, **기능**은 해당 기능 변경 시, **도구**는 관련 도구 변경 시,
 **Maker**는 지정된 Maker MCP 실행 환경에서 검증한다는 뜻이다.
@@ -79,10 +93,12 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
+| [live_inline_checkpoint_credit_regression.py](storage/live_inline_checkpoint_credit_regression.py) | 핵심 | PendingJobs 안의 정확한 inline 원문/신원/크기, 전투·ACK·cold reconnect·불확실한 저장 보호, 다른 작업으로 인한 외부화·dirty/세대, owner 미제출 본문 정리와 native 제출 보존, 전환 예약 Batch·실제 인계 Transact·반복 예약 no-op·최종 크기 비교; native와 일부 스케줄러/수집은 포트 |
+| [live_release_safety_regression.py](storage/live_release_safety_regression.py) | 핵심 | 별도 출시 보호 작업의 운영 플래그·미래 schema·누락 도메인·불변 backup graph·session ownership; native 저장은 포트이며 실제 세션 수명 보장은 별도 |
 | [active_run_codec_credit_regression.py](storage/active_run_codec_credit_regression.py) | 핵심 | 실제 동결 세션의 v3/v4 저장 바이트·4,000B 경계, v2/v3 고정 사전·재작성·손상 거절, reader-first v3 쓰기/v4 읽기 및 반복 재작성 방지; native JSON/IO와 입력 일부는 포트 |
 | [replay_segment_credit_regression.py](storage/replay_segment_credit_regression.py) | 핵심 | 실제 전투 출력·동결 세션의 구간/중복 본문 저장과 기존 누적 저장 비교, 상태/공개 DTO·8청크·단일 배치 재접속, 부분 ACK/순서/손상/컴팩션/인계/reader 롤백, 마지막 전투의 정확한 재사용·독립 복원·불일치 보존과 삭제 ACK; 스케줄러·일부 계정 의미·native IO/JSON은 포트 |
 | [storage_credit_observation_regression.py](storage/storage_credit_observation_regression.py) | 핵심 | 실제 진단 helper의 키별 UTF-8 바이트·4,000B 경계·Transact 2배·부재 키/페이지 추정, 비식별·128개 버킷 한도·generation 재설정과 계측 예외 격리; native JSON/clock/IO는 포트 |
-| [storage_credit_integration_regression.py](storage/storage_credit_integration_regression.py) | 핵심 | 실제 bootstrap의 페이지 호출 수·26키/부재/실패·교차 요청 격리, 유료 영수증 포함 최종 바이트, 검토된 6종 단일 키 Batch/다중·유료 Transact 분리와 불완전 ACK·generation·UoW/불확실 저장 차단, native I/O 관측 연결; native JSON/IO/entity/catalog는 포트 |
+| [storage_credit_integration_regression.py](storage/storage_credit_integration_regression.py) | 핵심 | 실제 bootstrap의 페이지 호출 수·26키/부재/실패·교차 요청 격리, 유료 영수증 포함 최종 바이트, 검토된 7종 단일 키 Batch/다중·유료 Transact 분리와 불완전 ACK·generation·UoW/불확실 저장 차단, Increase 포함 native I/O 관측 연결; native JSON/IO/entity/catalog는 포트 |
 | [storage_credit_exhaustion_regression.py](storage/storage_credit_exhaustion_regression.py) | 핵심 | 공유 Get/Set/CAS·전투력 인덱스의 1000005 재시도 중단과 원래 오류, 일반 timeout/충돌 처리·소모적인 마지막 대기 제거·상위 작업 재시도 경계; native IO/clock은 포트 |
 | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
 | [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
@@ -216,11 +232,17 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [audit_phase10_data.cjs](../audit_phase10_data.cjs) | 도구 | 실제 번역 카탈로그의 엄격 검증·전체 키 등록과 시각 데이터의 정본 생성 결과 바이트 일치; 호스트 전체 검사에도 포함 |
 | [locale_catalog_regression.cjs](../locale_catalog_regression.cjs) | 도구 | 번역 데이터셋 식별자·언어 열·중복·정렬·빈 번역 거절 및 분할 라우팅 |
 | [optimization_regression.py](../optimization_regression.py) | 도구 | 기존 최적화 회귀 검사 |
-| [credit_capacity_scenario_regression.py](tooling/credit_capacity_scenario_regression.py) | 도구 | 월드 단일·독립 그룹 예산, 지속 수요/버퍼 고갈/정리 적체 계산과 불완전 관측의 비합격; 순수 모델 시험 |
+| [credit_capacity_scenario_regression.py](tooling/credit_capacity_scenario_regression.py) | 도구 | 월드 단일·독립 그룹 예산, 지속 수요/버퍼 고갈/정리 적체·별도 안전 여유·고정 부하/초기 burst·미측정 그룹, 다른 입력/불일치 결과/중복 비교의 거절, 전체 실행 원문과 추가/삭제 입력 검증; 순수 모델/증거 처리 시험 |
+| [credit_full_flow_regression.py](tooling/credit_full_flow_regression.py) | 도구 | 실제 로그인/출발/정산/퇴장 경계의 최종 값·영수증 연결 및 남은 포트/독립 trace 구분; 연결되지 않은 비용 조각을 전체 게임·운영 합격으로 오인하지 않음 |
+| [credit_connected_account_regression.py](tooling/credit_connected_account_regression.py) | 도구 | 실제 readiness·현재 CSV·13도메인 초기화/이관/hydrate·4로그인 hook·퇴장/cold, 명시적 mail 활성 native 입력, 1000005/부분 계정/불확실 초기 커밋 보호 |
+| [credit_connected_settlement_regression.py](tooling/credit_connected_settlement_regression.py) | 도구 | 같은 실제 finished/CLAIMABLE job의 지갑·인벤토리·성장·전체 이력·사실 투영·ACK, durable13 불변과 동일 요청 실패/cold retry의 전체 논리 동등성; 정상 실행과 진단 rewind 분리 |
+| [credit_connected_lifecycle_regression.py](tooling/credit_connected_lifecycle_regression.py) | 도구 | 실제 로그인→출발→자동 탐험 완료→정산→UserLeave→전체 cold load를 같은 13도메인으로 연결해 외부/inline 표현 전후 비교; 단계별 비용과 동일 공개 결과·RNG·전체 데이터 검사, native/미측정 공유 경로의 운영 합격 오인 방지 |
 | [credit_checkpoint_inventory_regression.py](tooling/credit_checkpoint_inventory_regression.py) | 도구 | 오프라인 참조 그래프·준비/불확실/읽기 pin·보조 manifest 보존, 누락/부분/잘못된 export와 입력 상한; 삭제 실행·권한 부여 없음 |
 | [architecture_contract_regression.cjs](../architecture_contract_regression.cjs) | 도구 | 기존 구조 계약 검사 |
 
 ### Maker 실전 검증 — `maker`
+
+연결된 계정 비용 보고서는 `python -B tools/msw/probes/credit_full_flow_probe.py --actual-lifecycle --output Docs/Operations/ReviewEvidence/<새 파일>.json`으로 생성한다. 기본 모드의 과거 조각 보고서와 별도이며 기존 증거를 덮어쓰지 않는다. 이 비교는 실제 제품 메서드·현재 CSV를 사용하지만 엔진 JSON/clock/entity/DataStorage는 명시적 호스트 포트다. 자동 탐험 계정 경계가 연결됐다는 결과가 실제 MSW 과금·공유 월드의 모든 작업·운영 부하 합격을 뜻하지 않는다. 소스 변경 중 실행하면 producer hash 검사가 거절하므로 수정 종료 후 실행한다.
 
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|

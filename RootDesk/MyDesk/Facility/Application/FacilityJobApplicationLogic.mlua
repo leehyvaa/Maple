@@ -342,6 +342,16 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimLifecycleJob(Entity owner, string jobId, string clientActionId)
+		return self:ClaimLifecycleJobMode(owner, jobId, clientActionId, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InstantCompleteClinicJob(Entity owner, string jobId, string clientActionId)
+		return self:ClaimLifecycleJobMode(owner, jobId, clientActionId, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimLifecycleJobMode(Entity owner, string jobId, string clientActionId, boolean instantClinic)
 		-- Claims one lifecycle job and atomically releases retirement roster/equipment links.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
@@ -364,6 +374,24 @@ script FacilityJobApplicationLogic extends Logic
 		-- not perform this mutation before the application snapshot is taken.
 		local characterData = characters:CreateWorkingCopy()
 		local pendingData = pending:CreateWorkingCopy()
+		if instantClinic then
+			local byId = {}
+			for _, character in ipairs(characterData.characters or {}) do byId[character.characterId] = character end
+			local accelerated = _FacilityJobDomainLogic:PrepareClinicInstantCompletion(
+				pendingData.lifecycle, byId, jobId, DateTime.UtcNow.Elapsed)
+			if accelerated.ok and accelerated.goldCost > 0 then
+				local spent = resources:SpendGoldOnce("clinic-instant:" .. jobId, accelerated.goldCost)
+				if not spent.ok then accelerated = spent end
+			end
+			if not accelerated.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:SnapshotResult(owner, { ok = false, code = accelerated.code, mutated = false })
+			end
+			if accelerated.changed then
+				pendingData.dataVersion = (pendingData.dataVersion or 1) + 1
+				pending:ReplaceData(pendingData)
+			end
+		end
 		local prepared = _CharacterMetaDomainLogic:PrepareRetirementSnapshot(characterData, pendingData,
 			jobId, owner.PlayerComponent.ProfileCode)
 		if not prepared.ok then
@@ -375,6 +403,10 @@ script FacilityJobApplicationLogic extends Logic
 			characters:ReplaceData(characterData)
 		end
 		local result = pending:ClaimLifecycleJob(jobId, clientActionId, characters, squads, inventory, resources)
+		if instantClinic and not result.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:SnapshotResult(owner, { ok = false, code = result.code, mutated = false })
+		end
 		if result.ok and result.retirementCleanup then
 			local currentCharacterData = characters:CreateWorkingCopy()
 			local currentPendingData = pending:CreateWorkingCopy()

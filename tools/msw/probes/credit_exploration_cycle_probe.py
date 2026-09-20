@@ -119,13 +119,16 @@ def produce_frozen_session() -> dict:
     return json.loads(case.lua.globals().creditFrozenJson)
 
 
-def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_session: dict | None = None):
+def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_session: dict | None = None,
+                  inline: bool = False):
     """Use authored storage/coordinator/UoW with explicitly ported domain collection.
 
     The fixture provides a known session and public projection. Its one-battle
     simulator is replaced with independently generated authored combat results.
     Non-combat scheduler effects remain a port, never a native gameplay claim.
     """
+    if baseline and inline:
+        raise ValueError('Compare inline with the current segmented writer, not the pre-v3 cumulative fixture')
     live_fixture.LiveAutoCheckpointRegression.setUpClass()
     case = live_fixture.LiveAutoCheckpointRegression()
     case.setUp()
@@ -135,7 +138,7 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
     h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "IsInteger", "ContainsEveryKey"})
     h.load_class("PlayerSaveCoordinatorComponent")
     h.load_class("PlayerDBManagerComponent", {"SaveDomainsAtomicAndWait", "MarkDomainsDirty", "BlockUnsafeSaves"})
-    h.load_class("PersistenceBootstrapWriteBatchLogic", {"ReportAutosaveWriteBudget"})
+    h.load_class("PersistenceBootstrapWriteBatchLogic", {"ReportAutosaveWriteBudget", "EvaluateAutosaveWriteBudget"})
     if initial_session:
         prior_query = lua.globals()._ExplorationRunQueryLogic
         h.load_class('DimensionalInvasionDomainLogic', {'IsEroded'})
@@ -156,6 +159,30 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
         lua.globals()._LiveAutoExplorationApplicationLogic.SaveSession = lua.eval(
             'function(self,owner,session)\n' + old['saveSessionBody'] + '\nend')
     lua.execute(CYCLE_PORTS)
+    # Include the actual aggregate validators/overflow escape in BOTH measured modes.
+    # Other domain payload collection and native I/O remain the explicitly documented ports.
+    h.load_class('PendingJobComponent', {'ValidatePayload', 'ValidateInlineCheckpoint',
+                                       'PrepareInlineCheckpointsForPersistence', 'DiscardInlinePreparation',
+                                       'ProjectAutoJobForClient'})
+    lua.execute('''
+        pending.Entity=owner
+        pending.ValidatePayload=_PendingJobComponent.ValidatePayload
+        pending.ValidateInlineCheckpoint=_PendingJobComponent.ValidateInlineCheckpoint
+        pending.PrepareInlineCheckpointsForPersistence=_PendingJobComponent.PrepareInlineCheckpointsForPersistence
+        pending.DiscardInlinePreparation=_PendingJobComponent.DiscardInlinePreparation
+        pending.ProjectAutoJobForClient=_PendingJobComponent.ProjectAutoJobForClient
+        local collect=_PersistenceDomainRegistryLogic.CollectPayloadsResult
+        _PersistenceDomainRegistryLogic.CollectPayloadsResult=function(self,entity,keys)
+            for _,key in ipairs(keys) do
+                if key=='PendingJobs' and not pending:ValidatePayload() then
+                    return {ok=false,code='PERSIST_PAYLOAD_INVALID'}
+                end
+            end
+            return collect(self,entity,keys)
+        end
+    ''')
+    # The dispatch/main construction remains identical; migration starts at the first real command.
+    lua.globals()._LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled = inline
     return case
 
 
@@ -251,6 +278,9 @@ CYCLE_PORTS = r'''
             table.insert(job.snapshot.memberIds,member.characterId)
         end
     end
+    -- Mirror Initialize's identity binding for BOTH comparison modes. The small
+    -- response fixture bypasses Initialize, but a real initialized live run never does.
+    session.run.runId=job.jobId
     local realEncode=_ExplorationCheckpointStorageLogic.EncodeValue
     _ExplorationCheckpointStorageLogic.EncodeValue=function(self,value)
         local result=realEncode(self,value)
@@ -319,8 +349,8 @@ CYCLE_PORTS = r'''
 
 
 def cycle(replays: list[dict], *, moves_per_battle: int = 2, baseline: bool = False,
-          initial_session: dict | None = None) -> dict:
-    case = prepare_cycle(replays, baseline=baseline, initial_session=initial_session)
+          initial_session: dict | None = None, inline: bool = False) -> dict:
+    case = prepare_cycle(replays, baseline=baseline, initial_session=initial_session, inline=inline)
     lua = case.lua
     commands = []
     timings, reconnect_timings = [], []
@@ -381,7 +411,9 @@ def cycle(replays: list[dict], *, moves_per_battle: int = 2, baseline: bool = Fa
         ordered = sorted(values)
         return {f'p{p}': ordered[max(0, math.ceil(len(ordered)*p/100)-1)] for p in (50, 95, 99)}
     archives = json.loads(http.JSONEncode(http, lua.globals().cycleArchiveValues))
-    return {"mode": 'cumulative-baseline' if baseline else 'bounded-segments',
+    owner_sizes = [event['values']['PendingJobs'] for event in events
+                   if 'Set' in event['method'] and 'PendingJobs' in event.get('values', {})]
+    return {"mode": 'owned-inline' if inline else 'cumulative-baseline' if baseline else 'bounded-segments',
         "battleCount": len(replays), "moveCount": len(replays)*moves_per_battle,
         "sessionInput": 'authored-frozen-five-node-catalog-port' if initial_session else 'live-response-fixture',
         "commandCount": len(commands), "totals": totals, "byPhase": by_phase,
@@ -393,6 +425,7 @@ def cycle(replays: list[dict], *, moves_per_battle: int = 2, baseline: bool = Fa
         "publicRepliesSha256": hashlib.sha256(canonical(commands).encode()).hexdigest(),
         "remainingCheckpointKeys": 0,
         "checkpointKeysCreated": checkpoint_writes, "checkpointKeysDeleted": checkpoint_deletes,
+        "maximumPendingJobsStoredBytes": max(owner_sizes, default=0),
         "excludedPhases": ['initial account creation/full login hooks', 'dispatch energy and snapshot creation',
             'reward/RunHistory/fact-outbox settlement', 'external market/mail/LiveOps/other users',
             'failed candidates/orphan discovery', 'native calls and rendered play latency'],

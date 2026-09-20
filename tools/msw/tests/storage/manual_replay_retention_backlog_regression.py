@@ -90,7 +90,8 @@ class ManualReplayRetentionBacklogRegression(unittest.TestCase):
         selections["PlayerSaveCoordinatorComponent"].update({
             "Initialize", "GetStorageKeys", "MarkDomainDirty", "MarkDomainsDirty", "IsDirty",
             "SnapshotGenerations", "AcknowledgeSaved", "BuildByteReport", "SaveAtomicKeysAndWait",
-            "RunSerializedSave", "CanUseSingleKeyBatch", "WriteAtomicKeysAndWait"})
+            "RunSerializedSave", "CanUseSingleKeyBatch", "PrepareInlineCheckpoints",
+            "GetAtomicOwnerWriteWitness", "WriteAtomicKeysAndWait"})
         selections["PlayerDBManagerComponent"] = {
             "MarkDomainsDirty", "SaveDomainsAtomicAndWait", "BlockUnsafeSaves"}
         cls.actual = {}

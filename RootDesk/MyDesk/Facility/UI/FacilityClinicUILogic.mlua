@@ -66,7 +66,7 @@ script FacilityClinicUILogic extends Logic
 	method boolean Eligible(table character)
 		-- Mirrors visible eligibility; the server remains authoritative for every start.
 		local injury = (character.injury or {}).severity or "NONE"
-		if character.retired or (injury ~= "LIGHT" and injury ~= "HEAVY") or (character.runLockId or "") ~= "" then return false end
+		if character.retired or injury ~= "HEAVY" or (character.runLockId or "") ~= "" then return false end
 		local snapshot = _FacilityManagementUILogic.Snapshot or {}
 		for _, job in pairs((snapshot.lifecycle or {}).jobs or {}) do
 			if type(job) == "table" and job.characterId == character.characterId and (job.state == "RUNNING" or job.state == "READY") then return false end
@@ -124,8 +124,8 @@ script FacilityClinicUILogic extends Logic
 				local ready = job.state == "READY" or remain <= 0
 				self:Text(path .. "/Info", (character ~= nil and view:CharacterDisplayName(character) or job.characterId)
 					.. "\n" .. (ready and self:T("ready") or (self:T("healing") .. "\n" .. view:FormatScoutRemaining(remain))))
-				self:Text(path .. "/Action", ready and self:T("claim") or self:T("healing"))
-				self:Node(path .. "/Action").ButtonComponent.Enable = ready
+				self:Text(path .. "/Action", ready and self:T("claim") or "즉시완료")
+				self:Node(path .. "/Action").ButtonComponent.Enable = true
 			end
 			if job == nil then self:Node(path .. "/Action").ButtonComponent.Enable = true end
 		end
@@ -142,6 +142,11 @@ script FacilityClinicUILogic extends Logic
 			if job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0) then
 				self.Busy = true
 				_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(view:GetBridge(), job.jobId, "clinic-claim-" .. _UtilLogic:NewGuid())
+			else
+				self.SelectedJob = job.jobId
+				self.DialogMode = "INSTANT"
+				self:Show("FacilityDialog", true)
+				self:RenderDialog()
 			end
 			return
 		end
@@ -238,9 +243,18 @@ script FacilityClinicUILogic extends Logic
 			local rules = ((snapshot.facilityRules or {}).clinicRules or {})[tostring((snapshot.lifecycle.facilities or {}).clinic or 1)] or {}
 			local rule = character ~= nil and ((character.injury or {}).severity == "HEAVY" and rules.heavy or rules.light) or nil
 			if rule ~= nil then
-				self:Text(d .. "Summary", string.gsub(self:Costs(rule.costs or {}), "\n", " · ") .. " · " .. _FacilityManagementUILogic:FormatReduction(rule.durationMs))
+				self:Text(d .. "Summary", "등록 무료 · " .. _FacilityManagementUILogic:FormatReduction(rule.durationMs))
 				allowed = self:Eligible(character) and self:Affordable(rule.costs or {})
 			else self:Text(d .. "Summary", self:T("select_hint")) end
+		elseif self.DialogMode == "INSTANT" then
+			local job = ((snapshot.lifecycle or {}).jobs or {})[self.SelectedJob]
+			local price = job ~= nil and job.instantGoldCost or nil
+			local ready = job ~= nil and (job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0))
+			if ready then price = 0 end
+			self:Text(d .. "Title", "치료 즉시완료")
+			self:Text(d .. "Details", price ~= nil and ("지금 치료를 완료합니다.\n비용: " .. tostring(price)
+				.. " 메소\n보유: " .. tostring(snapshot.gold or 0) .. " 메소") or "치료 정보를 다시 불러와 주세요.")
+			allowed = price ~= nil and (snapshot.gold or 0) >= price
 		elseif self.DialogMode == "UPGRADE" then
 			local level = snapshot.lifecycle.facilities[self.UpgradeFacility] or 1
 			local costs = (((snapshot.facilityRules or {}).facilityUpgrades or {})[self.UpgradeFacility] or {})[tostring(level)]
@@ -268,6 +282,8 @@ script FacilityClinicUILogic extends Logic
 			if character == nil or not self:Eligible(character) then return end
 			local kind = (character.injury.severity == "HEAVY" and "HEAL_HEAVY" or "HEAL_LIGHT") .. ":" .. tostring(self.SelectedSlot)
 			_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, kind, self.SelectedCharacter, "clinic-start-" .. _UtilLogic:NewGuid())
+		elseif self.DialogMode == "INSTANT" then
+			_GameRequestBridgeFacilityLogic:RequestInstantCompleteClinicJob(bridge, self.SelectedJob, "clinic-instant-" .. _UtilLogic:NewGuid())
 		elseif self.DialogMode == "UPGRADE" then view:Upgrade(self.UpgradeFacility)
 		elseif self.DialogMode == "CANCEL" then
 			_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(bridge, self.SelectedJob, "clinic-cancel-" .. _UtilLogic:NewGuid())

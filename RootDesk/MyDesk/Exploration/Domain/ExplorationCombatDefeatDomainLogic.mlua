@@ -10,14 +10,19 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CreateCombatDefeatPolicy()
-		-- Freezes every v2 regular-loss HP and injury input into the persisted run snapshot.
+		-- Freezes every v3 regular-loss HP and injury input into the persisted run snapshot.
 		local lifecycle = _CharacterLifecycleCatalogLogic:GetLifecycleRule() or {}
 		local rival = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("RIVAL_DEFEAT") or {}
 		local monster = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("MONSTER_DEFEAT") or {}
 		local boss = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("BOSS_FAILURE") or {}
 		local hiddenBoss = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("HIDDEN_BOSS_FAILURE") or {}
 		local dimensionalBoss = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("DIMENSIONAL_BOSS_FAILURE") or {}
-		return { schemaVersion = 2, algorithm = "player-combat-injury-v2", causeSchemaVersion = 2,
+		return { schemaVersion = 3, algorithm = "player-combat-injury-v3", causeSchemaVersion = 2,
+			severeChanceBp = { RIVAL_DEFEAT = rival.severeChanceBp or 3750,
+				MONSTER_DEFEAT = monster.severeChanceBp or 3750,
+				BOSS_FAILURE = boss.severeChanceBp or 3750,
+				HIDDEN_BOSS_FAILURE = hiddenBoss.severeChanceBp or 3750,
+				DIMENSIONAL_BOSS_FAILURE = dimensionalBoss.severeChanceBp or 3750 },
 			bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"),
 			hpFloorBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_LOSS_HP_FLOOR_BP"),
 			retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP"),
@@ -28,11 +33,11 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			luckPointResistBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_INJURY_LUCK_POINT_RESIST_BP"),
 			luckResistCapBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_INJURY_LUCK_RESIST_CAP_BP"),
 			totalResistCapBp = lifecycle.totalResistanceCapBp or 6000,
-			baseRiskBp = { RIVAL_DEFEAT = rival.injuryRiskBp or 2500,
-				MONSTER_DEFEAT = monster.injuryRiskBp or 2500,
-				BOSS_FAILURE = boss.injuryRiskBp or 5000,
-				HIDDEN_BOSS_FAILURE = hiddenBoss.injuryRiskBp or 5000,
-				DIMENSIONAL_BOSS_FAILURE = dimensionalBoss.injuryRiskBp or 5000 } }
+			baseRiskBp = { RIVAL_DEFEAT = rival.injuryRiskBp or 8000,
+				MONSTER_DEFEAT = monster.injuryRiskBp or 8000,
+				BOSS_FAILURE = boss.injuryRiskBp or 8000,
+				HIDDEN_BOSS_FAILURE = hiddenBoss.injuryRiskBp or 8000,
+				DIMENSIONAL_BOSS_FAILURE = dimensionalBoss.injuryRiskBp or 8000 } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -51,7 +56,8 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			return { ok = true, code = "OK", policy = policy, version = 1 }
 		end
 		local fixedBpFull = _FixedPointMathLogic:BasisPointsFull()
-		if policy.schemaVersion ~= 2 or policy.algorithm ~= "player-combat-injury-v2"
+		local v3 = policy.schemaVersion == 3 and policy.algorithm == "player-combat-injury-v3"
+		if not v3 and (policy.schemaVersion ~= 2 or policy.algorithm ~= "player-combat-injury-v2")
 			or type(policy.bpFull) ~= "number" or policy.bpFull ~= fixedBpFull
 			or policy.bpFull ~= math.floor(policy.bpFull)
 			or type(policy.hpFloorBp) ~= "number" or policy.hpFloorBp < 1 or policy.hpFloorBp > policy.bpFull
@@ -89,7 +95,17 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			or policy.baseRiskBp.MONSTER_DEFEAT > policy.bpFull then
 			return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
 		end
-		return { ok = true, code = "OK", policy = policy, version = 2 }
+		if v3 then
+			if type(policy.severeChanceBp) ~= "table" then return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" } end
+			for _, cause in ipairs({ "RIVAL_DEFEAT", "MONSTER_DEFEAT", "BOSS_FAILURE", "HIDDEN_BOSS_FAILURE", "DIMENSIONAL_BOSS_FAILURE" }) do
+				local risk, severe = policy.baseRiskBp[cause], policy.severeChanceBp[cause]
+				if type(risk) ~= "number" or risk ~= math.floor(risk) or risk < 0 or risk > fixedBpFull
+					or type(severe) ~= "number" or severe ~= math.floor(severe) or severe < 0 or severe > fixedBpFull then
+					return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
+				end
+			end
+		end
+		return { ok = true, code = "OK", policy = policy, version = v3 and 3 or 2 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -147,7 +163,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			playerParty.combatDefeatCount = 0
 			changed = true
 		end
-		if validated.version == 2 then
+		if validated.version >= 2 then
 			if run.combatDefeatPolicy ~= nil and type(run.combatDefeatPolicy.baseRiskBp) == "table" then
 				if run.combatDefeatPolicy.baseRiskBp.BOSS_FAILURE == nil then
 					run.combatDefeatPolicy.baseRiskBp.BOSS_FAILURE = 5000
@@ -263,13 +279,17 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local destination = pushback.nodeId
 		local preExistingCount = 0
 		local newLight = {}
+		local newHeavy = {}
+		local v3 = policy.schemaVersion == 3
 		local riskRows = {}
 		local baseRiskBp = policy.baseRiskBp[injuryCause]
 		if type(baseRiskBp) ~= "number" then return { ok = false, code = "COMBAT_INJURY_CAUSE_INVALID" } end
 		for _, snapshot in ipairs(party.snapshots or {}) do
 			local severity = string.upper(snapshot.injurySeverity or "NONE")
-			if severity == "LIGHT" or severity == "HEAVY" then
+			if severity == "HEAVY" or (severity == "LIGHT" and not v3) then
 				preExistingCount += 1
+			elseif severity == "LIGHT" then
+				table.insert(newHeavy, snapshot.characterId)
 			elseif severity ~= "NONE" then
 				return { ok = false, code = "COMBAT_INJURY_SEVERITY_INVALID" }
 			else
@@ -289,14 +309,18 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				local injured = roll < finalRiskBp
 				table.insert(riskRows, { characterId = snapshot.characterId, finalRiskBp = finalRiskBp,
 					resistanceBp = resistanceBp, roll = roll, injured = injured })
-				if injured then table.insert(newLight, snapshot.characterId) end
+				if injured then
+					local heavyRiskBp = v3 and math.floor(finalRiskBp * policy.severeChanceBp[injuryCause] / policy.bpFull) or 0
+					if roll < heavyRiskBp then table.insert(newHeavy, snapshot.characterId)
+					else table.insert(newLight, snapshot.characterId) end
+				end
 			end
 		end
-		return { ok = true, code = "OK", plan = { schemaVersion = 2, algorithm = policy.algorithm,
+		return { ok = true, code = "OK", plan = { schemaVersion = policy.schemaVersion, algorithm = policy.algorithm,
 			battleKey = battleKey, defeatKind = defeatKind, injuryCause = injuryCause,
 			defeatNodeId = defeatNodeId, destinationNodeId = destination,
 			pushbackBlocked = destination == defeatNodeId, preExistingCount = preExistingCount,
-			newLightCharacterIds = newLight, riskRows = riskRows, routed = preExistingCount > 0,
+			newLightCharacterIds = newLight, newHeavyCharacterIds = newHeavy, riskRows = riskRows, routed = preExistingCount > 0,
 			hpFloorBp = policy.hpFloorBp, hpFloorPlan = hpFloorPlan,
 			plunder = plunderSummary or { schemaVersion = 1, applied = false } } }
 	end
@@ -310,64 +334,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyPlayerRegularCombatInjuryV2(table run, table party, string battleKey,
 			string defeatKind, string injuryCause, table plunderSummary, table policy)
-		-- Commits one fully validated v2 loss plan and records its immutable outcome last.
-		local built = self:BuildPlayerRegularCombatInjuryPlan(run, party, battleKey,
-			defeatKind, injuryCause, plunderSummary, policy)
-		if not built.ok then return built end
-		local plan = built.plan
-		local floor = _ExplorationPartyHpDomainLogic:CommitPartyHpPlan(party, plan.hpFloorPlan.commitPlan)
-		if not floor.ok then return floor end
-		local newLightSet = {}
-		for _, characterId in ipairs(plan.newLightCharacterIds) do newLightSet[characterId] = true end
-		for _, snapshot in ipairs(party.snapshots or {}) do
-			if newLightSet[snapshot.characterId] == true then snapshot.injurySeverity = "LIGHT" end
-		end
-		run.resolvedCombatInjuries = run.resolvedCombatInjuries or { schemaVersion = 1 }
-		for _, characterId in ipairs(plan.newLightCharacterIds) do
-			run.resolvedCombatInjuries[battleKey .. ":" .. characterId] = {
-				schemaVersion = 1, battleKey = battleKey, characterId = characterId,
-				cause = injuryCause, severity = "LIGHT", applied = false }
-		end
-		if plan.routed then
-			-- Forced out before the boss died: the contribution share is forfeited, same as a
-			-- voluntary escape. Reward requires escaping AFTER the boss is dead.
-			-- Step 17 (R-1, mutual 3/9): this service decides "this party cannot continue" and hands
-			-- the exit itself to the party-lifecycle owner, which already runs the identical
-			-- transition for supply exhaustion and dungeon closure. That removes the only reason a
-			-- shared defeat service knew the boss aggregate.
-			local exit = _ManualExplorationPartyDomainLogic:ApplyForcedRoutExit(run, party,
-				"FORCED_ROUT", policy.retainedRewardBp, "")
-			if not exit.ok then return { ok = false, code = exit.code or "FORCED_ROUT_EXIT_FAILED" } end
-			run.stopReason = "SETTLEMENT"
-		else
-			party.lastNodeId = plan.defeatNodeId
-			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, plan.destinationNodeId, plan.defeatNodeId)
-			party.pushbackBlocked = plan.pushbackBlocked
-			party.deferredNodeFunction = false
-			party.deferredNodeId = ""
-			party.deferredNodeReason = ""
-			party.state = "ACTIVE"
-			run.stopReason = "COMBAT_DEFEAT_PUSHBACK"
-		end
-		local stopReason = plan.routed and "SETTLEMENT" or "COMBAT_DEFEAT_PUSHBACK"
-		local outcome = { schemaVersion = 2, algorithm = policy.algorithm, battleKey = battleKey,
-			defeatKind = defeatKind, injuryCause = injuryCause, hpFloorBp = plan.hpFloorBp,
-			defeatNodeId = plan.defeatNodeId, destinationNodeId = plan.destinationNodeId,
-			pushbackBlocked = plan.pushbackBlocked, routed = plan.routed, stopReason = stopReason,
-			preExistingInjuryCount = plan.preExistingCount, newLightCount = #plan.newLightCharacterIds,
-			serverInjuryRows = _AsyncSnapshotLogic:CopyValue(plan.riskRows), plunder = _AsyncSnapshotLogic:CopyValue(plan.plunder) }
-		run.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
-		party.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
-		table.insert(run.decisionTrace, { turn = run.turn or 0, partyId = party.partyId,
-			command = "COMBAT_DEFEAT", argument = defeatKind, stop = stopReason,
-			reason = plan.routed and "PREEXISTING_INJURY" or "RECOVERY_PUSHBACK" })
-		-- The immutable idempotency outcome is deliberately the final transition write.
-		run.processedCombatDefeatKeys[battleKey] = _AsyncSnapshotLogic:CopyValue(outcome)
-		log("DE-COMBAT PLAYER_INJURY_V2 kind=" .. defeatKind
-			.. " preExisting=" .. tostring(plan.preExistingCount)
-			.. " newLight=" .. tostring(#plan.newLightCharacterIds)
-			.. " routed=" .. tostring(plan.routed) .. " stop=" .. stopReason)
-		return { ok = true, code = "OK", duplicate = false, outcome = outcome, stopReason = stopReason }
+		return self:ApplyRegularCombatDefeat(run, party, battleKey, defeatKind, injuryCause, plunderSummary)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -399,11 +366,11 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local policy = run.combatDefeatPolicy or self:CreateLegacyCombatDefeatPolicy()
 		local validated = self:ValidateCombatDefeatPolicy(policy)
 		if not validated.ok then return validated end
-		if validated.version == 2 then
+		if validated.version >= 2 then
 			local injury = self:BuildRegularCombatInjuryPlan(run, party, battleKey,
 				defeatKind, injuryCause, plunderSummary, policy)
 			if not injury.ok then return injury end
-			return { ok = true, code = "OK", duplicate = false, version = 2,
+			return { ok = true, code = "OK", duplicate = false, version = validated.version,
 				policy = policy, initializePolicy = run.combatDefeatPolicy == nil, plan = injury.plan }
 		end
 		local count = math.max(0, math.floor(party.combatDefeatCount or 0)) + 1
@@ -450,30 +417,38 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local isPlayer = _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party)
 		local stopReason = plan.routed and "SETTLEMENT" or "COMBAT_DEFEAT_PUSHBACK"
 		local outcome = nil
-		if built.version == 2 then
+		if built.version >= 2 then
 			local floor = _ExplorationPartyHpDomainLogic:CommitPartyHpPlan(party,
 				plan.hpFloorPlan.commitPlan)
 			if not floor.ok then return floor end
 			local newLightSet = {}
+			local newHeavySet = {}
 			for _, characterId in ipairs(plan.newLightCharacterIds) do newLightSet[characterId] = true end
+			for _, characterId in ipairs(plan.newHeavyCharacterIds or {}) do newHeavySet[characterId] = true end
 			for _, snapshot in ipairs(party.snapshots or {}) do
 				if newLightSet[snapshot.characterId] == true then snapshot.injurySeverity = "LIGHT" end
+				if newHeavySet[snapshot.characterId] == true then snapshot.injurySeverity = "HEAVY" end
 			end
 			if isPlayer then
 				run.resolvedCombatInjuries = run.resolvedCombatInjuries or { schemaVersion = 1 }
+				for _, characterId in ipairs(plan.newHeavyCharacterIds or {}) do
+					run.resolvedCombatInjuries[plan.battleKey .. ":" .. characterId] = {
+						schemaVersion = 1, battleKey = plan.battleKey, characterId = characterId,
+						cause = plan.injuryCause, severity = "HEAVY", applied = false }
+				end
 				for _, characterId in ipairs(plan.newLightCharacterIds) do
 					run.resolvedCombatInjuries[plan.battleKey .. ":" .. characterId] = {
 						schemaVersion = 1, battleKey = plan.battleKey, characterId = characterId,
 						cause = plan.injuryCause, severity = "LIGHT", applied = false }
 				end
 			end
-			outcome = { schemaVersion = 2, algorithm = built.policy.algorithm,
+			outcome = { schemaVersion = built.version, algorithm = built.policy.algorithm,
 				battleKey = plan.battleKey, defeatKind = plan.defeatKind, injuryCause = plan.injuryCause,
 				hpFloorBp = plan.hpFloorBp, defeatNodeId = plan.defeatNodeId,
 				destinationNodeId = plan.destinationNodeId, pushbackBlocked = plan.pushbackBlocked,
 				routed = plan.routed, stopReason = stopReason,
 				preExistingInjuryCount = plan.preExistingCount,
-				newLightCount = #plan.newLightCharacterIds,
+				newLightCount = #plan.newLightCharacterIds, newHeavyCount = #(plan.newHeavyCharacterIds or {}),
 				serverInjuryRows = _AsyncSnapshotLogic:CopyValue(plan.riskRows),
 				plunder = _AsyncSnapshotLogic:CopyValue(plan.plunder) }
 		else
@@ -520,7 +495,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		party.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
 		table.insert(run.decisionTrace, { turn = run.turn or 0, partyId = party.partyId,
 			command = "COMBAT_DEFEAT", argument = plan.defeatKind, stop = stopReason,
-			reason = plan.routed and (built.version == 2 and "PREEXISTING_INJURY" or "PREEXISTING_OR_LIMIT") or "RECOVERY_PUSHBACK" })
+			reason = plan.routed and (built.version == 3 and "PREEXISTING_HEAVY" or built.version == 2 and "PREEXISTING_INJURY" or "PREEXISTING_OR_LIMIT") or "RECOVERY_PUSHBACK" })
 		-- Exactly-once publication is last so a partial visible transition is never reported complete.
 		run.processedCombatDefeatKeys[plan.battleKey] = _AsyncSnapshotLogic:CopyValue(outcome)
 		return { ok = true, code = "OK", duplicate = false, outcome = outcome,

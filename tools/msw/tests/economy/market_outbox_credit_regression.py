@@ -258,7 +258,8 @@ class MarketOutboxCreditRegression(unittest.TestCase):
     def install_release_ports(self):
         self.lua.execute(r'''
             characters = {PayloadJson=_HttpService:JSONEncode({dataVersion=1,characters={
-                {characterId='C1',retired=false},{characterId='C2',retired=false}}})}
+                {characterId='C1',retired=false},{characterId='C2',retired=false},
+                {characterId='C3',retired=false},{characterId='C4',retired=false}}})}
             function characters:RestorePayload(raw) self.PayloadJson=raw end
             function characters:GetData() return _HttpService:JSONDecode(self.PayloadJson) end
             function characters:FindCharacter(id)

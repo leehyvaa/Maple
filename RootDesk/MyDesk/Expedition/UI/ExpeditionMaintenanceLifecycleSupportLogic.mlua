@@ -171,6 +171,14 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.InstructorAssignButton.Entity.Enable = hasCharacter
 		view.CharacterRecordButton.Entity.Enable = hasCharacter
 		view.RetireButton.Entity.Enable = hasCharacter; view.ReleaseButton.Entity.Enable = hasCharacter
+		local activeCount = 0
+		for _, character in ipairs((view.Snapshot or {}).characters or {}) do
+			if character.retired ~= true then activeCount += 1 end
+		end
+		view.RetireButton.Enable = hasCharacter and activeCount > 3
+		view.ReleaseButton.Enable = hasCharacter and activeCount > 3
+		view.RetireButton.Entity.TextGUIRendererComponent.Text = activeCount <= 3 and "은퇴 (최소 3명 유지)" or "은퇴"
+		view.ReleaseButton.Entity.TextGUIRendererComponent.Text = activeCount <= 3 and "방출 (최소 3명 유지)" or "방출"
 		view.PromotionButton.Entity.Enable = hasCharacter and (runningId == "" or canAccelerate)
 		if readyId ~= "" then
 			view.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.064")

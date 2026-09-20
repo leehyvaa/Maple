@@ -82,9 +82,27 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ProjectClinicQuotes(table lifecycle, table characters)
+		local byId = {}
+		for _, character in ipairs(characters or {}) do byId[character.characterId] = character end
+		for _, job in pairs(lifecycle.jobs or {}) do
+			if type(job) == "table" and (job.kind == "HEAL_HEAVY" or job.kind == "HEAL_LIGHT") then
+				local patient = byId[job.characterId]
+				if patient ~= nil then
+					job.instantGoldCost = (patient.injury or {}).severity == "HEAVY"
+						and (job.instantGoldCost or _FacilityJobDomainLogic:GetClinicInstantGoldCost(patient)) or 0
+				end
+			end
+		end
+		return lifecycle
+	end
+
+	@ExecSpace("ServerOnly")
 	method string BuildFacilityJson(Entity owner)
 		local result = _HttpService:JSONDecode(self:BuildScoutJson(owner))
 		result.scoutOnly = false
+		result.gold = owner:GetComponent("script.PlayerResourceComponent"):GetData().gold
+		result.lifecycle = self:ProjectClinicQuotes(result.lifecycle, owner:GetComponent("script.CharacterDataComponent"):GetData().characters)
 		result.wallet = owner:GetComponent("script.PlayerResourceComponent"):GetData().wallet
 		result.characters = {}
 		local patients = {}
@@ -95,7 +113,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		for _, character in ipairs(owner:GetComponent("script.CharacterDataComponent"):GetData().characters or {}) do
 			local row = { characterId = character.characterId, displayName = character.displayName,
 				level = character.level, promotion = character.promotion, potential = character.potential,
-				injury = character.injury, retired = character.retired }
+				injury = character.injury, retired = character.retired, runLockId = character.runLockId }
 			if patients[character.characterId] then
 				if inventoryData == nil then inventoryData = owner:GetComponent("script.PlayerInventoryComponent"):GetData() end
 				row.renderAppearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance, character.characterId, inventoryData, character.templateId)
@@ -270,7 +288,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			inventory = projectedInventory, combatDetails = combatDetails,
 			facilityRules = facilityRules,
 			pendingJobs = self:ProjectPendingJobs(pendingJobData.jobs or {}),
-			lifecycle = self:CopyValue(pendingJobData.lifecycle or {}),
+			lifecycle = self:ProjectClinicQuotes(self:CopyValue(pendingJobData.lifecycle or {}), characterData.characters),
 		}
 		if result.lifecycle ~= nil then
 			result.lifecycle.appliedOps = nil

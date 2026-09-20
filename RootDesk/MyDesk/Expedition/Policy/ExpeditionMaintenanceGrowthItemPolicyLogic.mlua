@@ -289,24 +289,6 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		end
 	end
 
-	@ExecSpace("ClientOnly")
-	method void AppendGrowthRemedySlots(table snapshot, string severity, table slots, any pushSlot)
-		for _, remedyEntry in ipairs({ { itemId = "minor_remedy", severity = "LIGHT" },
-			{ itemId = "major_remedy", severity = "HEAVY" } }) do
-			local itemId = remedyEntry.itemId
-			local count = (snapshot.wallet or {})[itemId] or 0
-			local usable = count > 0 and severity == remedyEntry.severity
-			local disabledReason = ""
-			if not usable then
-				disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.064")
-			end
-			pushSlot({
-				kind = "REMEDY", itemId = itemId,
-				count = count, usable = usable, disabledReason = disabledReason,
-				actionPayload = { remedyId = itemId }
-			})
-		end
-	end
 
 	@ExecSpace("ClientOnly")
 	method void AppendGrowthSkillStoneSlots(table snapshot, table character, table skillRules, table slots, any pushSlot)
@@ -388,9 +370,6 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		local exchange = self:FindFragmentExchange(snapshot, character)
 		local engraving = self:FindEngravingCandidate(snapshot, selectedCharacterId, selectedItemId)
 		local awakening = self:FindAwakeningTier(snapshot, character)
-		local severity = character.injury ~= nil and character.injury.severity or "NONE"
-		local remedyId = severity == "LIGHT" and "minor_remedy" or (severity == "HEAVY" and "major_remedy" or "")
-		local remedyCount = remedyId ~= "" and ((snapshot.wallet or {})[remedyId] or 0) or 0
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 		local slots = {}
 		local slotIndex = 0
@@ -414,7 +393,6 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			self:AppendGrowthFragmentSlots(snapshot, character, skillRules, slots, pushSlot)
 			self:AppendGrowthAwakeningSlots(snapshot, character, skillRules, slots, pushSlot)
 			self:AppendGrowthEngravingSlots(snapshot, selectedCharacterId, selectedItemId, skillRules, slots, pushSlot)
-			self:AppendGrowthRemedySlots(snapshot, severity, slots, pushSlot)
 		elseif storageCategory == "MATERIAL" then
 			self:AppendGrowthMaterialSlots(snapshot, catalog, slots, pushSlot)
 		elseif storageCategory == "SKILL_STONE" then
@@ -465,9 +443,8 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			awakeningText = awakening ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.061")
 				.. self:GradeLabel(awakening))
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.062"),
-			remedyEnabled = remedyId ~= "" and remedyCount > 0,
-			remedyText = remedyId ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.063") .. tostring(remedyCount))
-				or _PresentationCopyCatalogLogic:Text("ui.maintenance.064")
+			remedyEnabled = false,
+			remedyText = ""
 		}
 	end
 

@@ -230,9 +230,42 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         row = self.bucket("PLAYER_DIRTY")
         self.assertEqual((row["attemptedModelCredits"], row["lastErrorCode"], row["unverifiedChargeAttempts"]), (3, 1000006, 1))
 
+    def test_dirty_ambiguous_codes_do_not_acknowledge_even_when_success_keys_are_returned(self):
+        for code in (1000000, 1000001, 1000004):
+            with self.subTest(code=code):
+                self.install_coordinator()
+                self.lua.globals().nativeCode = code
+                self.lua.execute('''
+                    coordinator:MarkDomainsDirty({'Resources','PlayerCore'})
+                    assert(not coordinator:SaveDirtyAndWait('PERIODIC_5M_SERIALIZED'))
+                    assert(writes==1 and coordinator:IsDirty() and not manager.RequestReady)
+                    assert(manager.blocked=='BATCH_COMMIT_UNCERTAIN')
+                    assert(coordinator.SavedDomainGenerations.Resources~=coordinator.DomainGenerations.Resources)
+                    assert(coordinator.SavedDomainGenerations.PlayerCore~=coordinator.DomainGenerations.PlayerCore)
+                    assert(not coordinator:SaveAtomicKeysAndWait({'Resources'},'AUDIO_SETTINGS'))
+                    assert(writes==1)
+                ''')
+
+    def test_dirty_missing_ack_blocks_but_explicit_rejection_keeps_dirty_without_false_success(self):
+        for kind in ('missing', 'rejected'):
+            with self.subTest(kind=kind):
+                self.install_coordinator()
+                self.lua.globals().failureKind = kind
+                self.lua.execute('''
+                    storage.BatchSetAndWait=function(_,values)
+                        writes=writes+1
+                        return failureKind=='missing' and 0 or 1000005,{}
+                    end
+                    coordinator:MarkDomainDirty('Resources')
+                    assert(not coordinator:SaveDirtyAndWait('PERIODIC_5M_SERIALIZED'))
+                    assert(writes==1 and coordinator:IsDirty())
+                    assert(manager.RequestReady==(failureKind=='rejected'))
+                ''')
+
     def test_only_reviewed_one_key_reasons_use_batch_and_half_the_modeled_credits(self):
         cases = [("Resources", reason, 1) for reason in ("AUDIO_SETTINGS", "DISPLAY_SETTINGS", "MUTATION_CONFIG")]
-        cases += [("PendingJobs", reason, 2) for reason in ("SCOUT_PREFERENCE", "AUTO_STEP", "AUTO_ACK_REPLAY")]
+        cases += [("PendingJobs", reason, 2) for reason in
+                  ("SCOUT_PREFERENCE", "AUTO_STEP", "AUTO_ACK_REPLAY", "AUTO_TAKEOVER")]
         for key, reason, expected in cases:
             with self.subTest(key=key, reason=reason):
                 self.install_coordinator()
@@ -470,7 +503,7 @@ class StorageCreditCoverageRegression(unittest.TestCase):
         names = ("BatchGetAndWait|GetAndWait|BatchSetAndWait|SetAndWait|SetByInfoAndWait|"
                  "TransactSetAndWait|UpdateAndWait|BatchDeleteAndWait|DeleteAndWait|"
                  "GetSortedAndWait|LoadNextPageAndWait|GetAsync|SetAsync|BatchGetAsync|"
-                 "BatchSetAsync|UpdateAsync|TransactSetAsync|GetPagesAndWait|GetVersionsAndWait")
+                 "BatchSetAsync|UpdateAsync|TransactSetAsync|GetPagesAndWait|GetVersionsAndWait|IncreaseAndWait")
         call_pattern = re.compile(r":(" + names + r")\s*\(")
         missing, observed = [], []
         for source in (ROOT / "RootDesk/MyDesk").rglob("*.mlua"):

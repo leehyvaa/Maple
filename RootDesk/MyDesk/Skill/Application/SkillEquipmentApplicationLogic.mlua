@@ -469,59 +469,8 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table UseInjuryRemedy(Entity owner, string characterId, string remedyId, string clientActionId)
-		-- Executes use injury remedy and returns a stable operation result.
-		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local data = characters:CreateWorkingCopy()
-		local resourceData = resources:CreateWorkingCopy()
-		if resourceData == nil or resourceData.wallet == nil then
-			return self:Result(owner, { ok = false, code = "LOAD_NOT_READY" })
-		end
-		local spendOperationId = clientActionId .. ":injury-remedy"
-		if resourceData.appliedOps ~= nil and resourceData.appliedOps[spendOperationId] == true then
-			return self:Result(owner, { ok = true, code = "OK", mutated = false })
-		end
-		local character = self:FindCharacterInData(data, characterId)
-		if character == nil then
-			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" })
-		end
-		if character.retired == true then
-			return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED" })
-		end
-		if (character.runLockId or "") ~= "" then
-			return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED" })
-		end
-		local severity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
-		local remedy = _ResourceEconomyCatalogLogic:GetWalletDefinition(remedyId)
-		local expectedSeverity = remedy ~= nil and remedy.effectKind == "HEAL_INJURY" and remedy.effectValue or ""
-		if expectedSeverity == "" then
-			return self:Result(owner, { ok = false, code = "REMEDY_INVALID" })
-		end
-		if severity ~= expectedSeverity then
-			return self:Result(owner, { ok = false, code = "REMEDY_INJURY_MISMATCH" })
-		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
-		})
-		if not unitOfWork.ok then
-			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
-		end
-		local spend = resources:SpendWalletOnce(spendOperationId, { [remedyId] = 1 })
-		if not spend.ok then
-			return self:Result(owner, spend)
-		end
-		character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
-		data.dataVersion += 1
-		characters:ReplaceData(data)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-			{ reason = "INJURY_REMEDY_USE", forceSave = false })
-		if not committed.ok then
-			log_error("DE-GDD09 INJURY_REMEDY_SAVE_FAILED character=" .. characterId)
-			return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false })
-		end
-		log("DE-GDD09 INJURY_REMEDY_USED character=" .. characterId .. " item=" .. remedyId)
-		return self:Result(owner, { ok = true, code = "OK", mutated = true })
+		-- Old clients may still send this RPC; retired items never debit a wallet or heal a member.
+		return self:Result(owner, { ok = false, code = "ITEM_RETIRED", mutated = false })
 	end
 
 	@ExecSpace("ServerOnly")

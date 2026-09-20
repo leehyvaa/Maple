@@ -123,22 +123,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table UseInjuryRemedyExplicit(any bridge, table character, string remedyId, TextGUIRendererComponent statusTextIn)
-		local statusText = statusTextIn
-		-- Performs use injury remedy explicit within the script's declared authority.
-		if bridge == nil or character == nil or remedyId == "" then
-			return { handled = false }
-		end
-		if (character.runLockId or "") ~= "" then
-			local message = _PresentationCopyCatalogLogic:Text("ui.maintenance.139")
-			statusText.Text = message
-			_NoticePopupLogic:Show(message, "MAINTENANCE_CHARACTER_RUN_LOCKED")
-			log("DE-MAINT REMEDY_BLOCKED_RUN_LOCK character=" .. tostring(character.characterId))
-			return { handled = true }
-		end
-		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.069")
-		_GameRequestBridgeCharacterLogic:RequestUseInjuryRemedy(bridge, character.characterId, remedyId,
-			"ui-remedy-" .. _UtilLogic:NewGuid())
-		return { handled = true }
+		-- Reject stale selections locally; healing is owned by the clinic.
+		return { handled = false, code = "ITEM_RETIRED" }
 	end
 
 	@ExecSpace("ClientOnly")

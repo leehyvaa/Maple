@@ -47,6 +47,9 @@ class PromotionCloseRecoveryRegression(unittest.TestCase):
             end
             components['script.PlayerSaveCoordinatorComponent']={BuildByteReport=function() return {overLimitKey=''} end}
             manager=setmetatable({Entity=owner,LoginBootstrapWriteCalls=0},{__index=_PlayerDBManagerComponent})
+            -- Recovery storage is a port here; this suite covers personality choice migration/commit.
+            manager.GetStorageKeys=function() return {'Resources','Inventory','Squads','PendingJobs','ActiveRun','Characters'} end
+            _PersistenceRecoveryLogic={Preserve=function() return {ok=true} end}
             durable={Resources='{"schemaVersion":4}',Inventory='{"schemaVersion":2}',
                 Squads='{"schemaVersion":1}',PendingJobs='{"schemaVersion":1}',ActiveRun='{"schemaVersion":1}'}
             durable.Characters=_HttpService:JSONEncode({schemaVersion=2,dataVersion=7,characters={

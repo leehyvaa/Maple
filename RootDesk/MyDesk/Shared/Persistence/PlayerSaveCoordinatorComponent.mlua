@@ -271,9 +271,43 @@ script PlayerSaveCoordinatorComponent extends Component
 			return reason == "AUDIO_SETTINGS" or reason == "DISPLAY_SETTINGS" or reason == "MUTATION_CONFIG"
 		end
 		if keys[1] == _PersistenceDomainRegistryLogic.PendingJobsKey then
-			return reason == "SCOUT_PREFERENCE" or reason == "AUTO_STEP" or reason == "AUTO_ACK_REPLAY"
+			-- Pending-battle takeover only reserves intent here; actual handoff includes
+			-- ActiveRun/Characters (and sometimes League) and therefore remains Transact.
+			return reason == "SCOUT_PREFERENCE" or reason == "AUTO_STEP"
+				or reason == "AUTO_ACK_REPLAY" or reason == "AUTO_TAKEOVER"
 		end
 		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareInlineCheckpoints(table keys)
+		-- Representation-only overflow escape; it cannot publish a new owner or bypass its atomic ACK.
+		for _, key in ipairs(keys) do
+			if key == _PersistenceDomainRegistryLogic.PendingJobsKey then
+				local pending = self.Entity:GetComponent("script.PendingJobComponent")
+				if pending ~= nil and pending.PrepareInlineCheckpointsForPersistence ~= nil then
+					local prepared = pending:PrepareInlineCheckpointsForPersistence()
+					if not prepared.ok then
+						log_warning("DE-PERSIST INLINE_PREPARE_FAILED code=" .. tostring(prepared.code))
+						return prepared
+					end
+					prepared.target = pending
+					return prepared
+				end
+				break
+			end
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAtomicOwnerWriteWitness()
+		-- Server-local submission evidence only, never a durable session fence or client token.
+		-- Object identity avoids counter wrap and lets a caller distinguish pre-submit failure
+		-- from a native request whose outcome is uncertain. Unknown evidence means preserve.
+		if self._T == nil then self._T = {} end
+		if self._T.atomicOwnerWriteWitness == nil then self._T.atomicOwnerWriteWitness = {} end
+		return self._T.atomicOwnerWriteWitness
 	end
 
 	@ExecSpace("ServerOnly")
@@ -283,6 +317,10 @@ script PlayerSaveCoordinatorComponent extends Component
 		if keys == nil or #keys == 0 then
 			return true
 		end
+		local inlinePreparation = self:PrepareInlineCheckpoints(keys)
+		if not inlinePreparation.ok then return false end
+		local ownerAttempted = false
+		local completed, result = pcall(function()
 		local resourcesIncluded = false
 		for _, key in ipairs(keys) do
 			if key == _PersistenceDomainRegistryLogic.ResourcesKey then
@@ -348,9 +386,12 @@ script PlayerSaveCoordinatorComponent extends Component
 		local storageObservation = nil
 		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 			"PLAYER_ATOMIC", storageMethod, values, 0, reason, 1) end)
-		local code, successKeys = 0, nil
-		if not isvalid(self) or not isvalid(self.Entity) then return false end
-		if singleKeyBatch then
+			local code, successKeys = 0, nil
+			if not isvalid(self) or not isvalid(self.Entity) then return false end
+			ownerAttempted = true
+			if self._T == nil then self._T = {} end
+			self._T.atomicOwnerWriteWitness = {}
+			if singleKeyBatch then
 			code, successKeys = storage:BatchSetAndWait(values)
 		else
 			code, successKeys = storage:TransactSetAndWait(values)
@@ -370,6 +411,12 @@ script PlayerSaveCoordinatorComponent extends Component
 			.. " dirtyAfter="
 			.. tostring(self:IsDirty()))
 		return true
+		end)
+		if not ownerAttempted and inlinePreparation.target ~= nil then
+			inlinePreparation.target:DiscardInlinePreparation(inlinePreparation)
+		end
+		if not completed then error(result) end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -388,6 +435,10 @@ script PlayerSaveCoordinatorComponent extends Component
 		if #keys == 0 then
 			return true
 		end
+		local inlinePreparation = self:PrepareInlineCheckpoints(keys)
+		if not inlinePreparation.ok then return false end
+		local ownerAttempted = false
+		local completed, result = pcall(function()
 		local resourcesIncluded = false
 		for _, key in ipairs(keys) do
 			if key == _PersistenceDomainRegistryLogic.ResourcesKey then
@@ -431,6 +482,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 			"PLAYER_DIRTY", "BatchSetAndWait", values, 0, reason, 1) end)
 		if not isvalid(self) or not isvalid(self.Entity) then return false end
+		ownerAttempted = true
 		local code, successKeys = storage:BatchSetAndWait(values)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		local writeBudget = _PersistenceBootstrapWriteBatchLogic:ReportAutosaveWriteBudget(
@@ -452,6 +504,12 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		log("DE-PH3 BATCH_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys))
 		return true
+		end)
+		if not ownerAttempted and inlinePreparation.target ~= nil then
+			inlinePreparation.target:DiscardInlinePreparation(inlinePreparation)
+		end
+		if not completed then error(result) end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

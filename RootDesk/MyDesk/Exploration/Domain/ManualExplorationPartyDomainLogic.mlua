@@ -86,8 +86,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyAmbush(table run, table party)
+		-- Recover HP and adopt a non-stacking, node-scoped sensing stance.
 		if run == nil or party == nil then return { ok = false, code = "ARGUMENT_MISSING" } end
-		-- Recovers the catalog tactical amount and grants the node-scoped ambush combat buff without stacking.
 		-- Exhaustion attenuates tactical healing, while custom mutation recoveryReduction is REST-node-only.
 		local baseBp = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_HP_HEAL_BP")
 		local appliedBp = self:ApplyRecoveryAttenuation(run, party, baseBp, "AMBUSH")
@@ -95,9 +95,14 @@ script ManualExplorationPartyDomainLogic extends Logic
 		if type(hpResult) ~= "table" or hpResult.ok ~= true then
 			return type(hpResult) == "table" and hpResult or { ok = false, code = "AMBUSH_HP_APPLY_FAILED" }
 		end
-		party.ambushBuff = true
+		party.ambushBuff = nil
+		party.ambushNodeId = party.nodeId
+		-- Re-evaluate nearby squads and traces immediately without moving or opening a battle.
+		self:ResolveArrivalTraceIntel(run, party, party.nodeId, party.lastNodeId or "")
+		self:RefreshProximityIntelAfterRelocation(run, party)
 		log("DE-MANUAL AMBUSH party=" .. tostring(party.partyId) .. " nodeId=" .. tostring(party.nodeId)
-			.. " hpRecovered=" .. tostring(appliedBp) .. "bp")
+			.. " hpRecovered=" .. tostring(appliedBp) .. "bp senseBonus="
+			.. tostring(_ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_SENSE_FLAT")))
 		return { ok = true, code = "OK", hpResult = hpResult, appliedBp = appliedBp }
 	end
 
@@ -362,6 +367,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		moverParty.visited[targetNodeId] = true
 		if previousNodeId ~= nil and previousNodeId ~= "" and previousNodeId ~= targetNodeId then
 			moverParty.ambushBuff = nil
+			moverParty.ambushNodeId = nil
 			moverParty.defensePrepared = nil
 			moverParty.lastNodeId = previousNodeId
 			self:RecordPartyTrace(run, moverParty, "MOVE")

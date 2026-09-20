@@ -500,6 +500,20 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string BuildEventStatHint(table preview, string choiceLabel)
+		-- Formats only server-projected public odds; the client never recalculates success chances.
+		if preview == nil or preview.hasStatCheck ~= true then return "" end
+		local statName = _ClientDisplaySettingsLogic:StatLabel(tostring(preview.stat))
+		local aggregationName = _PresentationCopyCatalogLogic:Text("ui.manual.event.aggregate." .. string.lower(preview.aggregation))
+		return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.heading"),
+			choiceLabel, preview.successChanceBp / 100)
+			.. "\n" .. string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.stats"),
+			statName, aggregationName, tostring(preview.effectiveStat), tostring(preview.requiredStat))
+			.. "\n" .. string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.bonus"),
+			preview.baseChanceBp / 100, preview.statBonusBp / 100)
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildEventView(table activity)
 		-- Builds event view from validated input without changing authority.
 		local title = activity.localeKey ~= nil and activity.localeKey ~= ""
@@ -523,12 +537,14 @@ script ManualExplorationActivityPresenterLogic extends Logic
 
 		local promptStory = self:GetEventPromptStory(activity)
 		local statHint = ""
-		if activity.stat ~= nil and activity.stat ~= "" and activity.difficulty ~= "NONE" then
-			local statName = _PresentationCopyCatalogLogic:Text("stat." .. tostring(activity.stat))
-			if statName == "" or statName == nil then
-				statName = tostring(activity.stat)
-			end
-			statHint = "\n\n[" .. _PresentationCopyCatalogLogic:Text("ui.manual.146") .. ": " .. statName .. " / " .. tostring(activity.difficulty) .. "]"
+		local checks = activity.eventChecks or {}
+		local firstHint = self:BuildEventStatHint(checks.choice1, choiceLabel)
+		local secondHint = hasMultipleChoices and self:BuildEventStatHint(checks.choice2, choice2Label) or ""
+		if firstHint ~= "" then statHint = "\n\n" .. firstHint end
+		if secondHint ~= "" then statHint = statHint .. "\n\n" .. secondHint end
+		if firstHint == "" and secondHint == "" and activity.stat ~= nil and activity.stat ~= ""
+			and activity.difficulty ~= "NONE" then
+			statHint = "\n\n" .. _PresentationCopyCatalogLogic:Text("ui.manual.event.check.unavailable")
 		end
 		if activity.triggerActivated == true then
 			statHint = statHint .. "\n" .. _PresentationCopyCatalogLogic:Text("ui.manual.147")
@@ -557,6 +573,10 @@ script ManualExplorationActivityPresenterLogic extends Logic
 			title = tostring(eventResult.displayName)
 		end
 		local body = self:GetEventResultStory(eventResult)
+		local resolution = eventResult ~= nil and eventResult.resolution or nil
+		local statHint = self:BuildEventStatHint(resolution ~= nil and resolution.statCheck or nil,
+			_PresentationCopyCatalogLogic:Text("ui.manual.event.check.result"))
+		if statHint ~= "" then body = body .. "\n\n" .. statHint end
 		local confirmLabel = _PresentationCopyCatalogLogic:Text("ui.manual.event.confirm")
 		if confirmLabel == "" or confirmLabel == nil then
 			confirmLabel = _PresentationCopyCatalogLogic:Text("ui.manual.event.confirm")

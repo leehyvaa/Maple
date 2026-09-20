@@ -80,6 +80,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CommitBootstrapWrites(table storageContext, table batch)
 		-- Commits every staged bootstrap mutation in a single transaction so login writes stay at one.
+		batch.ownerWriteAttempted = false
 		if batch.invalid == true or batch.validated ~= true or #batch.keys > 20 then
 			return { ok = false, code = "BOOTSTRAP_BATCH_INVALID", transacts = 0 }
 		end
@@ -97,6 +98,7 @@ script PlayerDBManagerComponent extends Component
 			local storageObservation = nil
 			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 				"BOOTSTRAP_WRITE", "TransactSetAndWait", batch.values, 0, "", 1) end)
+			batch.ownerWriteAttempted = true
 			local code, committedKeys = storageContext.storage:TransactSetAndWait(batch.values)
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, code, committedKeys, 1)
@@ -287,12 +289,32 @@ script PlayerDBManagerComponent extends Component
 		if not self:HydrateDomains(decodedPayloads) then
 			return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" }
 		end
-		local validated = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, batch.keys)
-		if not validated.ok then return { ok = false, code = validated.code } end
-		batch.values = validated.values
-		batch.validated = true
-		log("DE-PERSIST BOOTSTRAP_VALIDATED domains=" .. tostring(#keys))
-		local committed = self:CommitBootstrapWrites(storageContext, batch)
+		local inlinePreparation, inlinePending = nil, nil
+		for _, key in ipairs(batch.keys) do
+			if key == _PersistenceDomainRegistryLogic.PendingJobsKey then
+				local pending = self.Entity:GetComponent("script.PendingJobComponent")
+				if pending ~= nil and pending.PrepareInlineCheckpointsForPersistence ~= nil then
+					local prepared = pending:PrepareInlineCheckpointsForPersistence()
+					if not prepared.ok then return { ok = false, code = prepared.code } end
+					inlinePreparation, inlinePending = prepared, pending
+					decodedPayloads[key] = pending.PayloadJson
+				end
+				break
+			end
+		end
+		batch.ownerWriteAttempted = false
+		local completed, committed = pcall(function()
+			local validated = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, batch.keys)
+			if not validated.ok then return { ok = false, code = validated.code } end
+			batch.values = validated.values
+			batch.validated = true
+			log("DE-PERSIST BOOTSTRAP_VALIDATED domains=" .. tostring(#keys))
+			return self:CommitBootstrapWrites(storageContext, batch)
+		end)
+		if batch.ownerWriteAttempted ~= true and inlinePending ~= nil then
+			inlinePending:DiscardInlinePreparation(inlinePreparation)
+		end
+		if not completed then error(committed) end
 		if not committed.ok then
 			return { ok = false, code = committed.code }
 		end

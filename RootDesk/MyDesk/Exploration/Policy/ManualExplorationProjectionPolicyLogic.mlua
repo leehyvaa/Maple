@@ -209,7 +209,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				table.insert(injuryCauses, cause)
 			end
 		end
-		local v2 = policy.algorithm == "player-combat-injury-v2"
+		local v2 = policy.algorithm == "player-combat-injury-v2" or policy.algorithm == "player-combat-injury-v3"
 		return { schemaVersion = v2 and 2 or 1, policyKind = v2 and "INJURY_GATED" or "LEGACY_COUNTER",
 			count = v2 and 0 or (playerParty ~= nil and (playerParty.combatDefeatCount or 0) or 0),
 			limit = v2 and 0 or (policy.defeatLimit or 0),
@@ -220,6 +220,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				recoveryHpBp = v2 and (latest.hpFloorBp or 0) or (latest.recoveryHpBp or 0),
 				preExistingInjuryCount = latest.preExistingInjuryCount or 0,
 				newLightCount = latest.newLightCount or 0,
+				newHeavyCount = latest.newHeavyCount or 0,
 				injuryCause = latest.injuryCause or "", plunder = { schemaVersion = 1,
 					applied = latest.plunder ~= nil and latest.plunder.applied == true,
 					supplyAmount = latest.plunder ~= nil and (latest.plunder.supplyAmount or 0) or 0,

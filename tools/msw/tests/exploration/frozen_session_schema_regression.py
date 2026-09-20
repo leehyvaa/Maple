@@ -59,7 +59,8 @@ class FrozenSessionSchemaRegression(unittest.TestCase):
             "DeterministicRandomLogic": {"HashV1", "NextV1"},
             "PendingJobSupportLogic": {"SupportBuildAutoFrozenSnapshot", "SupportPersistAutoJob"},
             "PendingJobComponent": {"AutoJobKey", "NormalizeAppliedOperations", "MarkAppliedOperation"},
-            "LiveAutoExplorationApplicationLogic": {"Initialize", "SaveSession", "LoadSession"},
+            "LiveAutoExplorationApplicationLogic": {"Initialize", "SaveSession", "PrepareSession",
+                                                    "WritePreparedSession", "LoadSession", "IsInlineCheckpoint"},
         }
         for name, methods in selections.items():
             cls.h.load_class(name, methods)

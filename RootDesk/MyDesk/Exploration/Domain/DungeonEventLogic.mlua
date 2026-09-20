@@ -16,7 +16,60 @@ script DungeonEventLogic extends Logic
 		if aggregation == "AVERAGE" then
 			return _DungeonExplorationRulesLogic:GetPartyAverageStat(snapshots or {}, statId)
 		end
+		if aggregation == "SUM" or aggregation == "TOTAL" then
+			local total = 0
+			for _, snapshot in ipairs(_PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(snapshots or {})) do
+				total += math.max(0, (snapshot.stats or {})[statId] or 0)
+			end
+			return total
+		end
 		return _DungeonExplorationRulesLogic:GetPartyHighestStat(snapshots or {}, statId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildChoiceCheckPreview(table run, table party, table choice)
+		-- Shares public odds with resolution without drawing or exposing the deterministic roll.
+		if choice == nil or choice.difficulty == "NONE" or choice.stat == nil or choice.stat == "" then
+			return { hasStatCheck = false }
+		end
+		local snapshots = party.snapshots or {}
+		local aggregation = choice.aggregation or "HIGHEST"
+		local effectiveStat = self:GetEffectiveStat(snapshots, choice.stat, aggregation)
+		local requiredStat = _DungeonExplorationRulesLogic:GetExplorationRequiredStat(
+			run.dungeonGrade or "LOWER", choice.difficulty, run.dungeonTheme or "FOREST")
+		if aggregation == "SUM" or aggregation == "TOTAL" then
+			aggregation = "SUM"
+			requiredStat *= math.max(1, #snapshots)
+		elseif aggregation == "SENSE_THREE_MEMBER" then
+			aggregation = "AVERAGE"
+		end
+		requiredStat = math.max(1, requiredStat)
+		local baseBp = _ExplorationRuleCatalogLogic:GetInteger("EVENT_CHECK_BASE_BP")
+		local recommendedBp = _ExplorationRuleCatalogLogic:GetInteger("EVENT_CHECK_RECOMMENDED_BP")
+		local softCapBp = _ExplorationRuleCatalogLogic:GetInteger("EVENT_CHECK_SOFT_CAP_BP")
+		local ceilingBp = _ExplorationRuleCatalogLogic:GetInteger("EVENT_CHECK_CEILING_BP")
+		local chance = baseBp + (recommendedBp - baseBp) * math.max(0, effectiveStat) / requiredStat
+		if chance > softCapBp then
+			local excess = chance - softCapBp
+			local headroom = ceilingBp - softCapBp
+			chance = softCapBp + headroom * excess / (headroom + excess)
+		end
+		local chanceBp = math.max(baseBp, math.min(ceilingBp - 1, math.floor(chance)))
+		return { hasStatCheck = true, stat = choice.stat, aggregation = aggregation,
+			effectiveStat = effectiveStat, requiredStat = requiredStat, baseChanceBp = baseBp,
+			statBonusBp = chanceBp - baseBp, successChanceBp = chanceBp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildActivityCheckPreviews(table run, table party, table activity)
+		-- Rebuilds display-only odds on projection, including resumed activities from older saves.
+		if run == nil or party == nil or activity == nil or activity.kind ~= "EVENT" then return nil end
+		local definition = nil
+		if activity.choice == nil then definition = _DungeonContentRepositoryLogic:GetEventDefinition(activity.eventId) end
+		local choice1 = activity.choice or (definition ~= nil and definition.choices[1] or nil)
+		local choice2 = activity.choice2 or (definition ~= nil and definition.choices[2] or nil)
+		return { choice1 = self:BuildChoiceCheckPreview(run, party, choice1),
+			choice2 = self:BuildChoiceCheckPreview(run, party, choice2) }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -560,10 +613,16 @@ script DungeonEventLogic extends Logic
 		local check = { success = true, majorFail = false, requiredStat = 0,
 			successChanceBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"), roll = 0 }
 		if choice.difficulty ~= "NONE" and choice.stat ~= nil and choice.stat ~= "" then
-			effectiveStat = self:GetEffectiveStat(party.snapshots or {}, choice.stat, choice.aggregation or "HIGHEST")
-			check = _DungeonExplorationRulesLogic:ResolveExplorationCheck(run.seed, run.turn, activity.eventId,
-				effectiveStat, run.dungeonGrade or "LOWER", choice.difficulty,
-				run.dungeonTheme or "FOREST", 0)
+			check = self:BuildChoiceCheckPreview(run, party, choice)
+			effectiveStat = check.effectiveStat
+			local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+			check.roll = 1 + (_DungeonExplorationRulesLogic:HashDeterministic(run.seed
+				+ run.turn * _ExplorationRuleCatalogLogic:GetInteger("DETERMINISTIC_TURN_SALT"),
+				"CHECK:" .. tostring(activity.eventId)) % bpFull)
+			check.success = check.roll <= check.successChanceBp
+			local percentRoll = math.ceil(check.roll / _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP"))
+			check.majorFail = percentRoll == _ExplorationRuleCatalogLogic:GetInteger("MAJOR_FAIL_ROLL")
+				or percentRoll >= _ExplorationRuleCatalogLogic:GetDifficulty(choice.difficulty).majorFailMinRoll
 		end
 		local operationResult = nil
 		if check.success then
@@ -583,12 +642,18 @@ script DungeonEventLogic extends Logic
 		result.effectiveStat = effectiveStat
 		result.requiredStat = check.requiredStat
 		result.successChanceBp = check.successChanceBp
+		result.statCheck = check.hasStatCheck == true and {
+			hasStatCheck = true, stat = check.stat, aggregation = check.aggregation,
+			effectiveStat = check.effectiveStat, requiredStat = check.requiredStat,
+			baseChanceBp = check.baseChanceBp, statBonusBp = check.statBonusBp,
+			successChanceBp = check.successChanceBp } or nil
 		result.roll = check.roll
 		result.summaryCode = check.success and "EVENT_SUCCESS" or "EVENT_FAILURE"
 		table.insert(run.eventHistory.rows, result)
 		log("DE-GDD10 EVENT_RESOLVED id=" .. tostring(activity.eventId) .. " choice=" .. tostring(choice.choiceId)
 			.. " success=" .. tostring(check.success) .. " stat=" .. tostring(effectiveStat)
-			.. " required=" .. tostring(check.requiredStat) .. " roll=" .. tostring(check.roll))
+			.. " required=" .. tostring(check.requiredStat) .. " chanceBp=" .. tostring(check.successChanceBp)
+			.. " roll=" .. tostring(check.roll))
 		return result
 	end
 

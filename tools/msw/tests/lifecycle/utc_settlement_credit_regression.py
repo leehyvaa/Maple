@@ -97,9 +97,12 @@ class UtcSettlementCreditRegression(unittest.TestCase):
                 GetLifecycleJob=function(_, key) return copy(test_job_rules[key]) end,
                 GetLifecycleFacility=function(_, level) return copy(test_facility_rules[level]) end,
                 GetLifecycleFacilityCount=function() return 10 end,
+                GetMaxLevel=function() return 10 end,
                 GetGrowthPolicyCatalog=function() return {{policyId='BALANCED',scoutSelectable=true}} end,
             }
-            _CharacterLifecycleCatalogLogic = {GetProbabilityScale=function() return 10000 end}
+            _CharacterLifecycleCatalogLogic = {GetProbabilityScale=function() return 10000 end,
+                GetMaxPromotion=function() return 4 end,
+                GetLifecycleRule=function() return {clinicInstantBaseGold=1000,clinicInstantMaxGold=50000} end}
             _FacilityTrainingPolicyLogic = {NormalizeCharacter=function(_, character) return character end}
             _ClinicSlotPolicyLogic = {FirstFree=function() return 1 end}
             _PersistenceRuntimePolicyCatalogLogic.GetInteger = function() return 64 end
@@ -124,7 +127,7 @@ class UtcSettlementCreditRegression(unittest.TestCase):
         self.assertEqual(RESOURCE_RULES["ENERGY_MAX"], 100)
         self.assertEqual(RESOURCE_RULES["ENERGY_RECHARGE_INTERVAL_MS"], 360000)
         self.assertEqual(int(JOB_ROWS["SCOUT"]["durationMs"]), 21600000)
-        self.assertEqual(int(JOB_ROWS["HEAL_LIGHT"]["durationMs"]), 2700000)
+        self.assertEqual(int(JOB_ROWS["HEAL_LIGHT"]["durationMs"]), 7200000)
         self.assertEqual(int(FACILITY_ROWS[1]["clinicDurationBp"]), 10000)
         self.assertEqual(int(FACILITY_ROWS[1]["clinicRoundMs"]), 300000)
 
@@ -178,7 +181,7 @@ class UtcSettlementCreditRegression(unittest.TestCase):
             local start=facilityJobs:StartJob(state,chars,'HEAL_LIGHT','C1',5000000,'start-1')
             assert(start.ok and start.job.state=='RUNNING')
             assert(start.job.completeAtUtcMs-start.job.startedAtUtcMs==expected_duration)
-            assert(start.job.costSnapshot.expedition_token==60 and start.job.costSnapshot.low_ore==2)
+            assert((start.job.costSnapshot.expedition_token or 0)==0 and (start.job.costSnapshot.low_ore or 0)==0)
             assert(facilityJobs:RefreshJob(state,start.job.jobId,4999999).job.state=='RUNNING')
             assert(facilityJobs:RefreshJob(state,start.job.jobId,5000000).job.state=='RUNNING')
         ''')

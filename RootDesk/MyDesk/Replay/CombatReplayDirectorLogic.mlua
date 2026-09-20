@@ -10,6 +10,12 @@ script CombatReplayDirectorLogic extends Logic
 	property integer TimerId = 0
 
 	property integer IntroTimerId = 0
+	property boolean StartupReady = false
+	property boolean CombatStarted = false
+	property integer ReplayGeneration = 0
+	property boolean IntroActive = false
+	property number IntroRemaining = 0
+	property number IntroMaxRate = 1
 
 	property number Speed = 0
 
@@ -58,37 +64,66 @@ script CombatReplayDirectorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ContinueStartupAfterReady()
+		-- Readiness and deliberate presentation time are separate gates.
 		local replay = self.ReplayData
-		if replay == nil or replay.cues == nil then
+		if replay == nil or replay.cues == nil or self.StartupReady then
 			return
 		end
+		self.StartupReady = true
+		local generation = self.ReplayGeneration
 		while self.CueIndex <= #replay.cues do
 			local cue = replay.cues[self.CueIndex]
 			if string.lower(cue.type or "") ~= "spawn" then
 				break
 			end
 			self:PublishCue(cue)
+			if generation ~= self.ReplayGeneration then return end
 			self.CueIndex += 1
 		end
-		local presentationKind = string.upper(replay.presentationKind or "MONSTER")
-		_UIPresentationEventBusLogic:Replay("INTRO", _HttpService:JSONEncode({
-			presentationKind = presentationKind,
-			ambushAgainstPlayer = replay.ambushAgainstPlayer == true,
-			ambushByPlayer = replay.ambushByPlayer == true,
-			preBattleDamageBp = replay.preBattleDamageBp or 0
-		}))
+		local intro = self:BuildIntro(replay)
+		self.IntroActive = true
+		self.IntroRemaining = intro.seconds
+		self.IntroMaxRate = intro.seconds / intro.minimumSeconds
+		_UIPresentationEventBusLogic:Replay("INTRO", _HttpService:JSONEncode(intro))
 		log("DE-PRESENTATION REPLAY_READY cues=" .. tostring(#replay.cues) .. " winner=" .. tostring(replay.winner))
-		local introSeconds = replay.ambushAgainstPlayer == true and 1.25 or 1.05
-		self.IntroTimerId = _TimerService:SetTimerOnce(self.BeginReplayAfterIntro, introSeconds)
-		log("DE-PRESENTATION INTRO_CLOCK seconds=" .. tostring(introSeconds))
+		log("DE-PRESENTATION INTRO_CLOCK seconds=" .. tostring(intro.seconds) .. " boss=" .. tostring(intro.boss))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildIntro(table replay)
+		-- Only authoritative spawn identity and surprise flags select emphasis.
+		local intro = {boss = false, bossName = "", ambushByPlayer = replay.ambushByPlayer == true,
+			ambushAgainstPlayer = replay.ambushAgainstPlayer == true, seconds = 0.3, minimumSeconds = 0.15}
+		for _, cue in ipairs(replay.cues or {}) do
+			if string.upper(cue.type or "") == "SPAWN" and cue.boss == true then
+				intro.boss = true
+				intro.bossName = cue.displayName or ""
+				break
+			end
+		end
+		if intro.boss then intro.seconds, intro.minimumSeconds = 0.9, 0.5
+		elseif intro.ambushByPlayer or intro.ambushAgainstPlayer then intro.seconds, intro.minimumSeconds = 0.85, 0.5 end
+		return intro
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Pause and speed changes cannot bypass startup; important text keeps a readable floor.
+		if not self.IntroActive or self.IsPaused or self.ReplayData == nil then return end
+		self.IntroRemaining -= delta * math.min(self.IntroMaxRate, math.max(0.01, self.Speed))
+		if self.IntroRemaining <= 0 then self:BeginReplayAfterIntro() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BeginReplayAfterIntro()
+		-- Release cues once, only after assets and the intro have finished.
+		if not self.IntroActive then return end
+		self.IntroActive = false
 		self.IntroTimerId = 0
 		if self.ReplayData == nil then
 			return
 		end
+		self.CombatStarted = true
 		_UIPresentationEventBusLogic:Replay("INTRO_END", "{}")
 		local nextCue = self.ReplayData.cues[self.CueIndex]
 		if nextCue ~= nil then
@@ -112,7 +147,7 @@ script CombatReplayDirectorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ScheduleTick()
 		-- Starts the replay clock if it is not already active.
-		if self.ReplayData == nil or self.IsPaused or self.TimerId > 0 then
+		if self.ReplayData == nil or self.IsPaused or self.TimerId > 0 or not self.CombatStarted or self.IntroActive then
 			return
 		end
 		self.TimerId = _TimerService:SetTimerRepeat(self.OnReplayTick, self.ReplayStepSeconds / self.Speed, 0)
@@ -185,10 +220,17 @@ script CombatReplayDirectorLogic extends Logic
 		end
 		local cues = self.ReplayData.cues
 		local damageCueCount = 0
+		if self.IntroActive then
+			self.IntroActive = false
+			_UIPresentationEventBusLogic:Replay("INTRO_END", "{}")
+		end
 		local deathCueCount = 0
 		local endCueCount = 0
 		for index = self.CueIndex, #cues do
 			if cues[index].type == "damage" or cues[index].type == "DAMAGE"
+				or string.upper(cues[index].type or "") == "HEAL"
+				or string.upper(cues[index].type or "") == "STATUS_TICK"
+				or string.upper(cues[index].type or "") == "MAX_HP"
 				or cues[index].type == "death" or cues[index].type == "DEATH"
 				or cues[index].type == "end" or cues[index].type == "END" then
 				local cueType = string.upper(cues[index].type or "")
@@ -221,6 +263,11 @@ script CombatReplayDirectorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StopReplay()
 		-- Clears replay timing and transient cursor state.
+		if self.IntroActive then _UIPresentationEventBusLogic:Replay("INTRO_END", "{}") end
+		self.IntroActive, self.StartupReady = false, false
+		self.CombatStarted = false
+		self.ReplayGeneration += 1
+		self.IntroRemaining = 0
 		_MonsterNodeCombatFSMLogic:Stop()
 		if self.TimerId > 0 then
 			_TimerService:ClearTimer(self.TimerId)

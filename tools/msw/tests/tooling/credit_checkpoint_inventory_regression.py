@@ -7,7 +7,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw/probes'))
-from credit_checkpoint_inventory import PREFIX, required_domains, scan_inventory, unique_object
+from credit_checkpoint_inventory import (ACTIVE_RUN_CODEC, ACTIVE_RUN_CODEC_V2, ACTIVE_RUN_CODEC_V3,
+                                         INLINE_KIND, INLINE_MAX_BODY_BYTES, PREFIX,
+                                         decode_inline_live_checkpoint, required_domains, scan_inventory,
+                                         unique_object)
 
 
 def item(name, child=None):
@@ -165,6 +168,172 @@ class CreditCheckpointInventoryRegression(unittest.TestCase):
         self.assertEqual(report['reviewCandidatePrefixes'], [candidate['prefix']])
         export['protectedReferences'] = [candidate]
         self.assertEqual(scan_inventory(export)['reviewCandidatePrefixes'], [])
+
+    def test_authored_inline_writer_decodes_hidden_replay_refs_and_fails_closed_on_bad_wire(self):
+        # Cross-check the inventory reader against the authored mLua writer and ActiveRun codec,
+        # not a Python recreation of either wire format.
+        import credit_exploration_cycle_probe as cycle
+        case = cycle.prepare_cycle(cycle.produce_replays(1, 2))
+        lua = case.lua
+        lua.execute('''
+            _LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled=true
+            cyclePhase='BATTLE';cycleCall('AUTO_STEP','','inventory-inline-battle')
+            inventoryInlineJob=pending:CreateWorkingCopy().jobs['AUTO:S01']
+            assert(inventoryInlineJob.liveCheckpoint.kind=='LIVE_INLINE_V1')
+            inventoryInlineV4PendingJson=cycleRecords.PendingJobs
+            inventoryCandidate=_ExplorationCheckpointStorageLogic:Save(owner,{schemaVersion=1,unused='candidate'}).reference
+            _PersistencePayloadCodecLogic.EnableActiveRunV4Writes=false
+            cyclePhase='ACK';cycleCall('AUTO_ACK_REPLAY',inventoryInlineJob.pendingBattleId,'inventory-inline-v3')
+            inventoryInlineV3Job=pending:CreateWorkingCopy().jobs['AUTO:S01']
+            assert(inventoryInlineV3Job.liveCheckpoint.kind=='LIVE_INLINE_V1')
+            inventoryInlineV3PendingJson=cycleRecords.PendingJobs
+        ''')
+
+        def value(expression):
+            return json.loads(lua.eval('_HttpService:JSONEncode(' + expression + ')'))
+
+        records = value('cycleRecords')
+        roots = {name: {'schemaVersion': 1} for name in required_domains()}
+        roots['PendingJobs'] = json.loads(lua.globals().inventoryInlineV4PendingJson)
+        inline_job = value('inventoryInlineJob')
+        inline = inline_job['liveCheckpoint']
+        self.assertEqual(set(inline), {'kind', 'body'})
+        self.assertEqual(inline['kind'], INLINE_KIND)
+        self.assertLessEqual(len(inline['body'].encode('utf-8')), INLINE_MAX_BODY_BYTES)
+        self.assertEqual(json.loads(inline['body'])['storageCodec'], ACTIVE_RUN_CODEC)
+        lua.execute('inventoryInlineDecoded=_LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint('
+                    'inventoryInlineJob.liveCheckpoint,inventoryInlineJob.jobId)')
+        authored_decoded = value('inventoryInlineDecoded')
+        self.assertTrue(authored_decoded['ok'], authored_decoded.get('code'))
+        self.assertEqual(authored_decoded['value']['jobId'], inline_job['jobId'])
+        self.assertEqual(authored_decoded['value']['run'].get('runId'), inline_job['jobId'])
+        decoded_inline = decode_inline_live_checkpoint(inline, inline_job)
+        self.assertEqual(decoded_inline['jobId'], inline_job['jobId'])
+
+        by_prefix = {}
+        for key, raw in records.items():
+            if key.startswith(PREFIX):
+                prefix, index = key.rsplit(':', 1)
+                by_prefix.setdefault(prefix, {})[int(index)] = raw
+        entries = []
+        storage = lua.globals()._ExplorationCheckpointStorageLogic
+        for prefix, chunks in by_prefix.items():
+            sizes = [len(chunks[i].encode('utf-8')) for i in range(1, len(chunks) + 1)]
+            ref = {'prefix': prefix, 'count': len(sizes), 'bytes': sum(sizes)}
+            loaded = storage.Load(storage, lua.globals().owner, lua.table_from(ref))
+            self.assertTrue(loaded.ok, loaded.code)
+            http = lua.globals()._HttpService
+            entries.append({'reference': ref, 'storedChunkBytes': sizes,
+                            'value': json.loads(http.JSONEncode(http, loaded.value))})
+        export = {'schemaVersion': 1, 'roots': roots, 'checkpoints': entries,
+                  'inventoryComplete': True, 'auxiliaryReferenceCoverageComplete': True,
+                  'writersAndReadersQuiescent': True}
+        report = scan_inventory(export)
+        candidate = value('inventoryCandidate')
+        self.assertTrue(report['ok'], report['errors'])
+        self.assertEqual(report['reviewCandidatePrefixes'], [candidate['prefix']])
+
+        # Reader-first rollout can intentionally emit v3 while the registry descriptor remains v4.
+        # The product decoder accepts that previous codec, so the offline reachability reader must too.
+        v3_job = value('inventoryInlineV3Job')
+        v3_inline = v3_job['liveCheckpoint']
+        self.assertEqual(set(v3_inline), {'kind', 'body'})
+        self.assertEqual(json.loads(v3_inline['body'])['storageCodec'], ACTIVE_RUN_CODEC_V3)
+        decoded_v3 = decode_inline_live_checkpoint(v3_inline, v3_job)
+        self.assertEqual(decoded_v3['jobId'], v3_job['jobId'])
+        v3_export = deepcopy(export)
+        v3_export['roots']['PendingJobs'] = json.loads(lua.globals().inventoryInlineV3PendingJson)
+        v3_report = scan_inventory(v3_export)
+        self.assertTrue(v3_report['ok'], v3_report['errors'])
+        self.assertEqual(v3_report['reviewCandidatePrefixes'], [candidate['prefix']])
+
+        # Legacy v2 is reader-only in the product, but old inline evidence can still carry it.
+        # Re-encode the actual authored logical session through the authored v2 text-key codec and
+        # require both the product decoder and the offline inventory decoder to accept the same body.
+        lua.globals().inventoryV3Body = v3_inline['body']
+        lua.execute('''
+            local currentDescriptor=_PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ActiveRunKey)
+            local logical=_PersistencePayloadCodecLogic:DecodePayload(inventoryV3Body,currentDescriptor)
+            assert(logical.ok,logical.code)
+            local v2=_PersistenceTextKeyCodecLogic:EncodePayload(logical.logicalJson,
+                {domainKey='ActiveRun',codecId='ACTIVE_RUN_TEXT_KEYS_2',schemaVersion=currentDescriptor.schemaVersion})
+            assert(v2.ok,v2.code)
+            inventoryInlineV2={kind='LIVE_INLINE_V1',body=v2.storedJson}
+            inventoryInlineV2Decoded=_LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(
+                inventoryInlineV2,inventoryInlineV3Job.jobId)
+        ''')
+        v2_inline = value('inventoryInlineV2')
+        self.assertEqual(json.loads(v2_inline['body'])['storageCodec'], ACTIVE_RUN_CODEC_V2)
+        authored_v2 = value('inventoryInlineV2Decoded')
+        self.assertTrue(authored_v2['ok'], authored_v2.get('code'))
+        self.assertEqual(decode_inline_live_checkpoint(v2_inline, v3_job)['jobId'], v3_job['jobId'])
+
+        def corrupt(mutator):
+            source = deepcopy(export)
+            job = source['roots']['PendingJobs']['jobs']['AUTO:S01']
+            mutator(job['liveCheckpoint'])
+            result = scan_inventory(source)
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['reviewCandidatePrefixes'], [])
+            self.assertIn('INVALID_INLINE_LIVE_CHECKPOINT', {row['code'] for row in result['errors']})
+
+        corrupt(lambda checkpoint: checkpoint.__setitem__('extra', True))
+
+        def unknown_codec(checkpoint):
+            wrapper = json.loads(checkpoint['body']); wrapper['storageCodec'] = 'ACTIVE_RUN_TEXT_KEYS_UNKNOWN'
+            checkpoint['body'] = json.dumps(wrapper, ensure_ascii=False, separators=(',', ':'))
+        corrupt(unknown_codec)
+
+        def bad_fingerprint(checkpoint):
+            wrapper = json.loads(checkpoint['body']); wrapper['aliasFingerprint'] += 1
+            checkpoint['body'] = json.dumps(wrapper, ensure_ascii=False, separators=(',', ':'))
+        corrupt(bad_fingerprint)
+
+        corrupt(lambda checkpoint: checkpoint.__setitem__('body', 'x' * (INLINE_MAX_BODY_BYTES + 1)))
+
+        def too_deep(checkpoint):
+            wrapper = json.loads(checkpoint['body'])
+            child = wrapper['payload']
+            for _ in range(66):
+                child['futureNested'] = {}; child = child['futureNested']
+            checkpoint['body'] = json.dumps(wrapper, ensure_ascii=False, separators=(',', ':'))
+        corrupt(too_deep)
+
+        # A codec-valid hidden manifest that names nine physical chunks is never allowed to make
+        # any of those chunks (or an unrelated body) a deletion candidate.
+        refs = [
+            {'prefix': PREFIX + 'eight', 'count': 8, 'bytes': 8},
+            {'prefix': PREFIX + 'tail-nine', 'count': 1, 'bytes': 1},
+        ]
+        summary = {'schemaVersion': 1, 'playerMoveCount': 0, 'rivalMoveCount': 0,
+                   'nodeResolutionCount': 0, 'miniGameCount': 0, 'eventCount': 0,
+                   'combatCount': 0, 'encounterCount': 0, 'cooperationCount': 0,
+                   'rivalBattleCount': 0, 'obstacleRetryCount': 0}
+        hidden = {'schemaVersion': 1, 'jobId': 'auto:inline-inventory',
+                  'run': {'runId': 'auto:inline-inventory', 'playerPartyId': 'P01',
+                          'parties': {'P01': {'partyId': 'P01'}}}, 'summary': summary,
+                  'normalized': {'schemaVersion': 1}, 'steps': 0,
+                  'savedBattleReplayCount': 2,
+                  'battleReplaySegments': [{'firstReplayIndex': 1, 'replayCount': 1,
+                                            'reference': refs[0]}],
+                  'battleReplayCheckpoint': refs[1]}
+        http = lua.globals()._HttpService
+        encoded = storage.EncodeValue(storage, http.JSONDecode(http, json.dumps(hidden, separators=(',', ':'))))
+        self.assertTrue(encoded.ok, encoded.code)
+        bad_roots = {name: {'schemaVersion': 1} for name in required_domains()}
+        bad_roots['PendingJobs']['job'] = {'jobId': hidden['jobId'],
+                                           'liveCheckpoint': {'kind': INLINE_KIND, 'body': encoded.storedJson}}
+        chunk_entries = [
+            {'reference': refs[0], 'storedChunkBytes': [1] * 8, 'value': {'schemaVersion': 1}},
+            {'reference': refs[1], 'storedChunkBytes': [1], 'value': {'schemaVersion': 1}},
+        ]
+        bad_export = {'schemaVersion': 1, 'roots': bad_roots, 'checkpoints': chunk_entries,
+                      'inventoryComplete': True, 'auxiliaryReferenceCoverageComplete': True,
+                      'writersAndReadersQuiescent': True}
+        bad_report = scan_inventory(bad_export)
+        self.assertFalse(bad_report['ok'])
+        self.assertEqual(bad_report['reviewCandidatePrefixes'], [])
+        self.assertIn('INVALID_REPLAY_MANIFEST', {row['code'] for row in bad_report['errors']})
 
 
 if __name__ == '__main__':

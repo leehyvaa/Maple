@@ -31,7 +31,7 @@ selections = {
     "FacilityStateDomainLogic": {"CreateState", "NormalizeState"},
     "FacilityStatePolicyLogic": None,
     "FacilityJobDomainLogic": {"GetJobRule", "GetJobRuleForState", "CountActiveScoutJobs",
-        "StartJob", "StartJob_ValidateCharacter", "StartJob_ResolveScoutSlot", "StartJob_ValidateKindRequirements"},
+        "StartJob", "StartJob_ValidateCharacter", "StartJob_ResolveScoutSlot", "StartJob_ValidateKindRequirements", "CountActiveMembers"},
     "FacilityTrainingDomainLogic": {"AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind"},
     "FacilityTrainingPolicyLogic": {"NormalizeCharacter", "AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind"},
     "FacilityScoutPolicyLogic": {"GetScoutConfig"},
@@ -139,7 +139,8 @@ function fixture(autoState, autoMember)
     characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 1, characters = {
         {characterId = starter.characterId, templateId = starter.templateId, uniqueSkillId = starter.uniqueSkillId,
             level = _CharacterProgressionRepositoryLogic:GetMaxLevel(), pendingLevelUps = {count = 0},
-            potential = 0, promotion = 0, runLockId = "", instructorId = "", retired = false}
+            potential = 0, promotion = 0, runLockId = "", instructorId = "", retired = false},
+        {characterId="reserve-1",retired=false}, {characterId="reserve-2",retired=false}, {characterId="reserve-3",retired=false}
     }}))
     saved, attempts, saveFails = payloads(), 0, false
 end

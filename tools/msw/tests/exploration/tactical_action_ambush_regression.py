@@ -11,20 +11,24 @@ ROOT = Path(__file__).resolve().parents[4]
 class TacticalActionAmbushRegression(unittest.TestCase):
     def setUp(self):
         self.h = footprint_harness()
+        old_query = self.h.lua.globals()._ExplorationRunQueryLogic
+        self.h.load_class('ExplorationRunQueryLogic', {'GetBestSense'})
+        for key, value in old_query.items():
+            if key != 'GetBestSense':
+                self.h.lua.globals()._ExplorationRunQueryLogic[key] = value
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv').open(encoding='utf-8-sig', newline='') as handle:
             rows = {row['ruleId']: int(row['value']) for row in csv.DictReader(handle)
                     if row['ruleId'].startswith('TACTICAL_AMBUSH_')}
         # Load the production tuning rows; the remaining unrelated ports isolate the action contract.
         self.h.lua.globals().tacticalCanonical = self.h.lua.table_from({
-            key: rows[key] for key in ('TACTICAL_AMBUSH_HP_HEAL_BP', 'TACTICAL_AMBUSH_ATK_BUFF_BP', 'TACTICAL_AMBUSH_DEF_BUFF_BP')})
+            key: rows[key] for key in ('TACTICAL_AMBUSH_HP_HEAL_BP', 'TACTICAL_AMBUSH_SENSE_FLAT')})
         self.h.lua.execute("""
             local tacticalIntegers = {
                 MANUAL_BP_FULL = 10000,
                 MANUAL_PERCENT_FULL = 100,
                 MANUAL_WEEKLY_REST_HEALING_PERCENT = 70,
                 TACTICAL_AMBUSH_HP_HEAL_BP = tacticalCanonical.TACTICAL_AMBUSH_HP_HEAL_BP,
-                TACTICAL_AMBUSH_ATK_BUFF_BP = tacticalCanonical.TACTICAL_AMBUSH_ATK_BUFF_BP,
-                TACTICAL_AMBUSH_DEF_BUFF_BP = tacticalCanonical.TACTICAL_AMBUSH_DEF_BUFF_BP,
+                TACTICAL_AMBUSH_SENSE_FLAT = tacticalCanonical.TACTICAL_AMBUSH_SENSE_FLAT,
                 MANUAL_WAIT_HEAL_BP = 2000,
                 MANUAL_REST_NODE_WAIT_HEAL_BP = 3000,
                 MANUAL_REST_NODE_SUPPLY_GAIN = 40,
@@ -40,9 +44,10 @@ class TacticalActionAmbushRegression(unittest.TestCase):
                 return _ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(party, deltaBp)
             end
             _DungeonExplorationRulesLogic.GetThemeRestHealingBp = function() return 3000 end
+            _PersonalityPolicyLogic.BuildPartyAdjustedSnapshots = function(_, snapshots) return snapshots end
         """)
 
-    def test_ambush_hp_recovery_and_combat_buffs(self):
+    def test_ambush_hp_recovery_and_sensing_without_combat_buffs(self):
         lua = self.h.lua
         lua.execute("""
             testParty = {
@@ -72,20 +77,21 @@ class TacticalActionAmbushRegression(unittest.TestCase):
 
         # Check ambush result
         self.assertTrue(lua.globals().ambushResult.ok)
-        self.assertTrue(lua.globals().testParty.ambushBuff)
+        self.assertIsNone(lua.globals().testParty.ambushBuff)
+        self.assertEqual(lua.globals().testParty.ambushNodeId, 'N02')
         self.assertIsNone(lua.globals().testParty.defensePrepared)
         # HP recovered by 500 bp (5%)
         self.assertEqual(lua.globals().testParty.memberHpBp.C01, 8500)
         self.assertEqual(lua.globals().testParty.memberHpBp.C02, 9500)
 
-        # Check combat buffs
+        # Ambush supplies no outgoing damage or damage reduction.
         combat_prep = lua.globals().combatPrep
         self.assertTrue(combat_prep.ok)
         snapshots = combat_prep.snapshots
-        self.assertEqual(snapshots[1].modifiers.damageDoneBp, 2000)
-        self.assertEqual(snapshots[1].modifiers.damageReductionBp, 2000)
-        self.assertEqual(snapshots[2].modifiers.damageDoneBp, 2000)
-        self.assertEqual(snapshots[2].modifiers.damageReductionBp, 2000)
+        self.assertIsNone(snapshots[1].modifiers.damageDoneBp)
+        self.assertIsNone(snapshots[1].modifiers.damageReductionBp)
+        self.assertIsNone(snapshots[2].modifiers.damageDoneBp)
+        self.assertIsNone(snapshots[2].modifiers.damageReductionBp)
 
         # 3. Repeated ApplyAmbush (should not stack buffs)
         lua.execute("""
@@ -93,8 +99,9 @@ class TacticalActionAmbushRegression(unittest.TestCase):
             combatPrep2 = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(testParty, nil)
         """)
         snapshots2 = lua.globals().combatPrep2.snapshots
-        self.assertEqual(snapshots2[1].modifiers.damageDoneBp, 2000)
-        self.assertEqual(snapshots2[1].modifiers.damageReductionBp, 2000)
+        self.assertIsNone(snapshots2[1].modifiers.damageDoneBp)
+        self.assertIsNone(snapshots2[1].modifiers.damageReductionBp)
+        self.assertEqual(lua.eval('_ExplorationRunQueryLogic:GetBestSense(testParty)'), 10)
 
     def test_ambush_buff_cleared_on_relocation(self):
         lua = self.h.lua
@@ -103,6 +110,7 @@ class TacticalActionAmbushRegression(unittest.TestCase):
                 partyId = "P01",
                 nodeId = "N02",
                 ambushBuff = true,
+                ambushNodeId = "N02",
                 defensePrepared = true
             }
             run = {
@@ -113,6 +121,7 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         """)
         self.assertEqual(lua.globals().party.nodeId, "N03")
         self.assertIsNone(lua.globals().party.ambushBuff)
+        self.assertIsNone(lua.globals().party.ambushNodeId)
         self.assertIsNone(lua.globals().party.defensePrepared)
 
     def test_ambush_hp_failure_is_atomic_and_exhaustion_reduces_healing(self):
@@ -213,11 +222,11 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         self.assertFalse(lua.globals().staleResult.ok)
         self.assertEqual(lua.globals().staleResult.code, 'MEMBER_HP_PLAN_STALE')
 
-    def test_ambush_buff_survives_combat_until_party_leaves_node(self):
+    def test_ambush_stance_survives_combat_and_snapshot_restore(self):
         lua = self.h.lua
         lua.execute("""
             persistentParty = {
-                partyId='P01',nodeId='N02',ambushBuff=true,
+                partyId='P01',nodeId='N02',ambushNodeId='N02',
                 snapshots={{characterId='C01',currentHpBp=8000,modifiers={}}},
                 memberHpBp={schemaVersion=2,C01=8000}
             }
@@ -230,16 +239,14 @@ class TacticalActionAmbushRegression(unittest.TestCase):
             resumedPrep = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(resumedParty,nil)
         """)
         self.assertTrue(lua.globals().persistentResult.ok)
-        self.assertTrue(lua.globals().persistentParty.ambushBuff)
-        self.assertEqual(
-            lua.globals().persistentPrep2.snapshots[1].modifiers.damageDoneBp, 2000)
-        self.assertEqual(
-            lua.globals().persistentPrep2.snapshots[1].modifiers.damageReductionBp, 2000)
-        self.assertTrue(lua.globals().resumedParty.ambushBuff)
-        self.assertEqual(
-            lua.globals().resumedPrep.snapshots[1].modifiers.damageDoneBp, 2000)
+        self.assertEqual(lua.globals().persistentParty.ambushNodeId, 'N02')
+        self.assertIsNone(lua.globals().persistentPrep2.snapshots[1].modifiers.damageDoneBp)
+        self.assertIsNone(lua.globals().persistentPrep2.snapshots[1].modifiers.damageReductionBp)
+        self.assertEqual(lua.globals().resumedParty.ambushNodeId, 'N02')
+        self.assertEqual(lua.eval('_ExplorationRunQueryLogic:GetBestSense(resumedParty)'), 10)
+        self.assertIsNone(lua.globals().resumedPrep.snapshots[1].modifiers.damageDoneBp)
 
-    def test_watch_magic_reduction_stacks_with_ambush_without_overwriting_passive(self):
+    def test_legacy_ambush_flag_has_no_combat_buff_and_preserves_passive(self):
         lua = self.h.lua
         lua.execute("""
             watchParty = {
@@ -253,7 +260,8 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         snapshot = lua.globals().watchPrep.snapshots[1]
         self.assertEqual(snapshot.physicalReductionBp, 500)
         self.assertEqual(snapshot.magicReductionBp, 500)
-        self.assertEqual(snapshot.modifiers.damageReductionBp, 2000)
+        self.assertIsNone(snapshot.modifiers.damageReductionBp)
+        self.assertEqual(lua.eval('_ExplorationRunQueryLogic:GetBestSense(watchParty)'), 10)
 
     def test_reduce_own_trace_scoped_and_cleared(self):
         lua = self.h.lua
@@ -285,6 +293,80 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         n05_traces = lua.globals().run.traces.N05
         self.assertEqual(len(n05_traces), 1)
         self.assertEqual(n05_traces[1].expiresTurn, 14)
+
+    def test_node_sensing_nonstacking_symmetric_and_never_changes_member_stats(self):
+        self.h.lua.execute("""
+            local p=squad('P01','N1',10)
+            local q=squad('P02','N2',10)
+            local run={turn=1,traces={}}
+            assert(_RivalEncounterPolicyLogic:CanSenseAdjacentRival(q,p))
+            assert(_ManualExplorationPartyDomainLogic:ApplyAmbush(run,p).ok)
+            assert(_ExplorationRunQueryLogic:GetBestSense(p)==20)
+            assert(_RivalEncounterPolicyLogic:CanSenseAdjacentRival(p,q))
+            assert(not _RivalEncounterPolicyLogic:CanSenseAdjacentRival(q,p))
+            assert(p.snapshots[1].stats.sense==10)
+            assert(_ManualExplorationPartyDomainLogic:ApplyAmbush(run,p).ok)
+            assert(_ExplorationRunQueryLogic:GetBestSense(p)==20)
+            _ManualExplorationPartyDomainLogic:AfterPartyRelocated(run,p,'N1','N1')
+            assert(_ExplorationRunQueryLogic:GetBestSense(p)==20)
+            _ManualExplorationPartyDomainLogic:ApplyAmbush(run,q)
+            assert(_RivalEncounterPolicyLogic:CanSenseAdjacentRival(q,p))
+            assert(_RivalEncounterPolicyLogic:CanSenseAdjacentRival(p,q))
+            p.nodeId='N3'
+            assert(_ExplorationRunQueryLogic:GetBestSense(p)==10, 'stale node stance leaked')
+        """)
+
+    def test_ambush_refreshes_nearby_sensing_and_flows_into_existing_surprise_choice(self):
+        self.h.classes.pop('ManualExplorationEncounterDomainLogic', None)
+        self.h.load_class('ManualExplorationEncounterDomainLogic', {
+            'PrepareSquadEncounter', 'ResolveEncounterChoice'})
+        self.h.lua.execute("""
+            local encounter=_ManualExplorationEncounterDomainLogic
+            encounter.BuildSquadEncounterIntel=function() return {} end
+            encounter.StartRivalBattle=function(_,r,a,d,ambush)
+                r.started={attacker=a.partyId,defender=d.partyId,ambush=ambush}
+                return {ok=true}
+            end
+            _RivalEncounterPolicyLogic.ResolveActingDirective=function() return 'SAFE' end
+            _RivalEncounterPolicyLogic.ChooseEncounterActionDetail=function() return {action='ATTACK'} end
+            _AutoExplorationDecisionLogic={BuildEncounterSituation=function() return {} end}
+            _AppearanceCodeLogic={EnsureCode=function() return '' end,Decode=function() return {} end}
+            _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end}
+            _CombatSpatialCatalogLogic={GetInteger=function() return 100 end}
+            local run,p,q=scenario()
+            run.autoDirective='SAFE'; p.snapshots[1].stats.sense=10
+            q.snapshots[1].stats.sense=10
+            q.nodeId='N2'
+            _ManualExplorationPartyDomainLogic:RefreshProximityIntelAfterRelocation(run,p)
+            assert(q.rivalIntelByPartyId.P01.proximity~=nil)
+            _ManualExplorationPartyDomainLogic:ApplyAmbush(run,p)
+            assert(p.rivalIntelByPartyId.P02.proximity~=nil)
+            assert(q.rivalIntelByPartyId.P01.proximity==nil)
+            local result=encounter:PrepareSquadEncounter(run,p,q,'NONE')
+            assert(result=='SQUAD_ENCOUNTER' and p.pendingEncounter.detectionState=='PLAYER_ONLY')
+            assert(encounter:ResolveEncounterChoice(run,p,'ATTACK')=='RIVAL_REPLAY')
+            assert(run.started.ambush and run.started.attacker=='P01')
+            -- Prior directional intel still counts: ambush is not guaranteed invisibility.
+            q.rivalIntelByPartyId.P01.trace={tier='EXACT_AGE_AND_DIRECTION',toNodeId='N1'}
+            encounter:PrepareSquadEncounter(run,p,q,'NONE')
+            assert(p.pendingEncounter.detectionState=='MUTUAL')
+            -- An ambushing NPC uses the same detection path and can surprise the player.
+            p.ambushNodeId=nil; q.rivalIntelByPartyId.P01.trace=nil
+            _ManualExplorationPartyDomainLogic:ApplyAmbush(run,q)
+            assert(encounter:PrepareSquadEncounter(run,p,q,'NONE')=='RIVAL_REPLAY')
+            assert(run.started.ambush and run.started.attacker=='P02')
+        """)
+
+    def test_surprise_bonus_remains_separate_from_ambush_stance(self):
+        self.h.lua.execute("""
+            local party=squad('P01','N1',10)
+            party.ambushNodeId='N1'; party.ambushBonusBp=1500
+            local prep=_ExplorationPartyHpDomainLogic:BuildCombatSnapshots(party,nil)
+            assert(prep.ok and prep.snapshots[1].modifiers.firstStrikeDamageBp==1500)
+            assert(prep.snapshots[1].modifiers.damageDoneBp==nil)
+            assert(prep.snapshots[1].modifiers.damageReductionBp==nil)
+            assert(prep.snapshots[1].stats.sense==10)
+        """)
 
 if __name__ == "__main__":
     unittest.main()

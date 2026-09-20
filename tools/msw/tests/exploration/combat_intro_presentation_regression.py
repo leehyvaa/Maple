@@ -1,0 +1,85 @@
+"""Replay startup gating, authoritative emphasis and bounded presentation lifetimes."""
+import sys
+import unittest
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+class IntroRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('CombatReplayDirectorLogic', {'BuildIntro','ContinueStartupAfterReady','BeginReplayAfterIntro','OnUpdate','ScheduleTick','SetSpeed','SetPaused','StopReplay'})
+        self.h.load_class('PlacementCombatPresenterLogic', {'BeginIntro','EndIntro','ResetHitTint'})
+        self.lua = self.h.lua
+        self.lua.execute('''
+            function isvalid(e) return type(e)=='table' end
+            Color=setmetatable({white={a=1}}, {__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
+            _HttpService={JSONEncode=function(_,x) return x end}
+            events={}; ticks=0; schedules=0
+            _UIPresentationEventBusLogic={Replay=function(_,a,p) table.insert(events,{action=a,payload=p}) end}
+            _TimerService={SetTimerRepeat=function() schedules=schedules+1 return schedules end,ClearTimer=function() end}
+            _ExpeditionPresentationRuleCatalogLogic={IsReplaySpeedSupported=function(_,s) return s==1 or s==2 or s==4 end}
+            _MonsterNodeCombatFSMLogic={Stop=function() end}
+            _PresentationCopyCatalogLogic={Text=function(_,k) return k end}
+            d=_CombatReplayDirectorLogic; d.Speed=1; d.ReplayStepSeconds=0.1
+            d.ReplayData={cues={{type='SPAWN',boss=true,displayName='Boss'},{type='DAMAGE',tick=1}}}
+            function d:PublishCue(c) ticks=ticks+1 end
+            p=_PlacementCombatPresenterLogic; p.Active=true; p.Units={}
+            guide={TextGUIRendererComponent={}}
+            function p:Find() return guide end
+        ''')
+
+    def test_kind_and_surprise_follow_server_metadata(self):
+        self.lua.execute('''
+            assert(d:BuildIntro({cues={}}).seconds==0.3)
+            assert(d:BuildIntro({cues={},ambushNodeId='N1'}).seconds==0.3)
+            assert(d:BuildIntro({cues={},ambushByPlayer=true}).seconds==0.85)
+            assert(d:BuildIntro({cues={},ambushAgainstPlayer=true}).seconds==0.85)
+            local i=d:BuildIntro(d.ReplayData)
+            assert(i.boss and i.bossName=='Boss' and i.seconds==0.9)
+        ''')
+
+    def test_readiness_pause_speed_and_duplicate_ready(self):
+        self.lua.execute('''
+            d:SetSpeed(4); d:SetPaused(false); assert(schedules==0)
+            d:ContinueStartupAfterReady(); d:ContinueStartupAfterReady()
+            assert(ticks==1 and #events==1 and schedules==0)
+            d:SetSpeed(2); assert(schedules==0)
+            d:SetPaused(true); d:OnUpdate(99); assert(d.IntroActive)
+            d:SetPaused(false); d:OnUpdate(0.49); assert(d.IntroActive and schedules==0)
+            d:OnUpdate(0.02); assert(not d.IntroActive and schedules==1 and events[2].action=='INTRO_END')
+            d:BeginReplayAfterIntro(); assert(schedules==1)
+        ''')
+
+    def test_stop_cancels_intro_without_restarting(self):
+        self.lua.execute('''
+            d:ContinueStartupAfterReady(); d:StopReplay(); d:OnUpdate(20)
+            assert(d.ReplayData==nil and not d.IntroActive and not d.StartupReady and schedules==0)
+            assert(events[2].action=='INTRO_END')
+        ''')
+
+    def test_native_spawn_yield_cannot_start_clock_or_restore_old_intro(self):
+        self.lua.execute('''
+            function d:PublishCue(c)
+                d:SetSpeed(4); assert(schedules==0)
+                d:StopReplay()
+            end
+            d:ContinueStartupAfterReady()
+            assert(d.ReplayData==nil and not d.IntroActive and schedules==0 and #events==0)
+        ''')
+
+    def test_board_message_and_tint_restore_once(self):
+        self.lua.execute('''
+            local boss={boss=true,avatar=false,entity={SpriteGUIRendererComponent={Color=Color.white}}}
+            p.Units.b=boss
+            p:BeginIntro({boss=true,bossName='Boss',ambushByPlayer=true})
+            assert(string.find(guide.TextGUIRendererComponent.Text,'Boss',1,true))
+            assert(string.find(guide.TextGUIRendererComponent.Text,'surprise',1,true))
+            assert(boss.entity.SpriteGUIRendererComponent.Color.g==0.75)
+            local before=guide.TextGUIRendererComponent.Text
+            p:BeginIntro({ambushAgainstPlayer=true}); assert(guide.TextGUIRendererComponent.Text==before)
+            p:EndIntro(); p:EndIntro(); assert(not p.IntroVisible and boss.entity.SpriteGUIRendererComponent.Color==Color.white)
+        ''')
+
+if __name__=='__main__': unittest.main(verbosity=2)
