@@ -153,7 +153,7 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ReleasePayout(table character)
-		-- Clamps the release settlement to the authored economy envelope.
+		-- Uses the former auction growth formula as the single release valuation.
 		local calculated = self:Rule("RELEASE_PAYOUT_BASE")
 			+ self:GrowthScore(character) * self:Rule("RELEASE_PAYOUT_SCORE_FACTOR")
 		return math.max(self:Rule("RELEASE_PAYOUT_MIN"), math.min(self:Rule("RELEASE_PAYOUT_MAX"), calculated))
@@ -161,10 +161,8 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer AuctionStartPrice(table character)
-		-- Clamps the auction opening price to the authored economy envelope.
-		local calculated = self:Rule("AUCTION_PRICE_BASE")
-			+ self:GrowthScore(character) * self:Rule("AUCTION_PRICE_SCORE_FACTOR")
-		return math.max(self:Rule("AUCTION_PRICE_MIN"), math.min(self:Rule("AUCTION_PRICE_MAX"), calculated))
+		-- New listings always open at twice the clamped release payout.
+		return self:ReleasePayout(character) * 2
 	end
 
 	@ExecSpace("ServerOnly")

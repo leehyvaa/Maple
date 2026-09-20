@@ -78,6 +78,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
 | 이적시장 가격·시간·입찰·NPC 생성 | `MarketRuleData.csv`, `MarketNpcArchetypeData.csv` |
+| 이적시장 방출 보상·신규 시작가 | `MarketRuleData.csv`의 `RELEASE_PAYOUT_*`가 `n = clamp(1000 + 5S, 1500, 200000)`을 정의한다. 시작가는 코드에서 정확히 `2n`으로 계산하며 별도 시작가 상수는 없다. `2 × RELEASE_PAYOUT_MAX <= BID_AMOUNT_MAX`를 유지한다. 기존 등록·예약 가격은 재계산하지 않는다. |
 | 이적시장 목록 열·짧은 출처·최소 입찰가·정책 문구 | `LocaleEconomyData.csv`의 `ui.market.column_*`, `ui.market.source_*_short`, `ui.market.minimum_bid`, `ui.market.policy_compact`와 `ContentLocaleKeys.csv` |
 | 플레이어 저장 key·스키마·크기·보존 정책 | `PersistenceDomainData.csv`의 `warnBytes`/`maxBytes` (바이트) 및 필수 `lifecyclePolicy`. 현재 PlayerCore schema 2는 65536/131072, ActiveRun 163840/196608, Inventory 65536/131072, PendingJobs 49152/65536 |
 | 탐험 기록 저장 별칭 | RunHistory의 `codecId`는 `RUN_HISTORY_ROWS_1`, 논리 schema 1·최근 20건·저장 경고/최대 24576/30720바이트다. 행 압축 형식은 기존 `RUN_HISTORY_TEXT_KEYS_1` 별칭 사전을 재사용한다. `PersistenceCodecAliasData.csv`의 해당 68행은 고정 사전이므로 기존 순서·속성 이름을 변경하지 않는다. 전체 별칭 매니페스트는 939행 EXACT이며 새 코덱 등록 시 선언도 함께 검증한다 |
