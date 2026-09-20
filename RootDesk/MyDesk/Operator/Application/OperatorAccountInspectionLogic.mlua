@@ -18,7 +18,7 @@ script OperatorAccountInspectionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-		method string EconomicSummary(table value)
+	method string EconomicSummary(table value)
 		-- Project amounts only from saved settlement summaries, never from the live catalog.
 		local summary=type(value.summary)=="table" and value.summary or nil
 		local settlement=type(value.settlement)=="table" and value.settlement or nil
@@ -34,10 +34,10 @@ script OperatorAccountInspectionLogic extends Logic
 			end
 		end
 			return table.concat(parts,"\n")
-		end
+	end
 
-		@ExecSpace("ServerOnly")
-		method string SettlementEvidence(table row)
+	@ExecSpace("ServerOnly")
+	method string SettlementEvidence(table row)
 			-- Describe retained server evidence without authorizing compensation or assuming absence means failure.
 			local result = type(row.result)=="table" and row.result or {}
 			local settlement = type(row.settlement)=="table" and row.settlement or result.settlement
@@ -59,7 +59,7 @@ script OperatorAccountInspectionLogic extends Logic
 			table.insert(parts,self:Fields(result,{"snapshotStorageKey","snapshotPurgeAtUtcMs","signature","traceCount"}))
 			table.insert(parts,"replayArchive=NOT_LOADED_OR_VALIDATED\nautomaticCompensationAllowed=false")
 			return table.concat(parts,"\n")
-		end
+	end
 
 	@ExecSpace("ServerOnly")
 	method string Fields(table data, table keys)
@@ -204,7 +204,7 @@ script OperatorAccountInspectionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-		method boolean MatchesReference(string id, table row, string reference)
+	method boolean MatchesReference(string id, table row, string reference)
 			-- Match exact identifiers or an operation-key suffix, never arbitrary substring search.
 			if reference=="" then return false end
 		if id==reference or string.sub(id,-#reference-1)==":"..reference then return true end

@@ -308,8 +308,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 		return result
 	end
 
-		@ExecSpace("ServerOnly")
-		method void RecordClaimEvidence(RunHistoryComponent history, table settlement, string requestId)
+	@ExecSpace("ServerOnly")
+	method void RecordClaimEvidence(RunHistoryComponent history, table settlement, string requestId)
 			-- Save the first completed claim reference inside the existing account transaction only.
 			if history == nil or settlement == nil or settlement.state ~= "COMPLETE" then return end
 			local data = history:CreateWorkingCopy()
@@ -320,10 +320,10 @@ script ExplorationSettlementApplicationLogic extends Logic
 			entry.requestId = string.sub(requestId or "", 1, 120)
 			data.dataVersion = (data.dataVersion or 0) + 1
 			history:ReplaceData(data)
-		end
+	end
 
-		@ExecSpace("ServerOnly")
-		method void RevertAutoJobToClaimable(table job, integer claimableVersion, integer transitionCount)
+	@ExecSpace("ServerOnly")
+	method void RevertAutoJobToClaimable(table job, integer claimableVersion, integer transitionCount)
 		-- Restores a claimable checkpoint after a retryable auto-settlement failure.
 		job.state = "CLAIMABLE"
 		job.version = claimableVersion
@@ -458,7 +458,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-		method table ClaimAutoFinalizeResponse(Entity owner, table unitOfWork, table domains, table data, table result,
+	method table ClaimAutoFinalizeResponse(Entity owner, table unitOfWork, table domains, table data, table result,
 			table refreshed, string jobId)
 		-- Builds the final response while the pending Component remains bundled.
 		local pending = domains.pending
