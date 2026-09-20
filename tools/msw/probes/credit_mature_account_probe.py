@@ -195,6 +195,7 @@ def _advance_clock(case: Any, context: dict[str, Any], *, seconds: int = 0,
 
 def _install_healing_application(case: Any) -> None:
     """Restore only current source methods required by a normal non-instant clinic action."""
+    settlement_probe._extend(case, "FacilityTrainingPolicyLogic", {"NormalizeCharacter"})
     settlement_probe._extend(case, "FacilityJobDomainLogic", None)
     settlement_probe._extend(case, "ClinicSlotPolicyLogic", None)
     settlement_probe._extend(case, "FacilityLogic", {"GetJobRuleForState", "StartJob", "ClaimJob"})

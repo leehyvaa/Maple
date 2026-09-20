@@ -79,14 +79,16 @@ def descriptors() -> dict[str, dict[str, Any]]:
 
 
 class CodecMeter:
-    def __init__(self, *, active_run_v5: bool = False) -> None:
+    def __init__(self, *, active_run_v5: bool = False, active_run_packed_8191: bool = False) -> None:
         self.h = create_harness()
         self.h.load_class("ExplorationCheckpointStorageLogic")
         connect_actual_codec(self.h)
         self.lua = self.h.lua
         self.rows = descriptors()
         self.active_run_v5 = bool(active_run_v5)
+        self.active_run_packed_8191 = bool(active_run_packed_8191)
         self.lua.globals()._PersistencePayloadCodecLogic.EnableActiveRunV5Writes = self.active_run_v5
+        self.lua.globals()._PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes = self.active_run_packed_8191
 
     def encode(self, key: str, logical: str) -> str:
         descriptor = self.lua.table_from(self.rows[key], recursive=True)
@@ -122,6 +124,14 @@ def configure_active_run_v5(case: Any, enabled: bool) -> None:
     if codec is None:
         raise AssertionError('active-run v5 selection requires the actual payload codec')
     codec.EnableActiveRunV5Writes = bool(enabled)
+
+
+def configure_active_run_packed_8191(case: Any, enabled: bool) -> None:
+    """Select the actual reader-first writer in this host runtime, never operating flags."""
+    codec = case.lua.globals()._PersistencePayloadCodecLogic
+    if codec is None:
+        raise AssertionError('packed ActiveRun selection requires the actual payload codec')
+    codec.EnableActiveRunPacked8191Writes = bool(enabled)
 
 
 def transact_cost(rows: list[dict]) -> dict[str, int]:
@@ -1697,7 +1707,8 @@ def build_actual_retention_report(*, strategy: str = 'FAST', max_commands: int =
 
 
 def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int = 192,
-                                  active_run_v5: bool = False) -> dict:
+                                  active_run_v5: bool = False, source_timing_factory=None,
+                                  compare_packed_8191: bool = False) -> dict:
     """Pair current writers through real bootstrap, authored play, settlement and cold load.
 
     This is a separate trace; it never upgrades the historic composite or its
@@ -1746,13 +1757,20 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
     common = _connected_cost(initial['storage']['totals'], dispatch_cost)
     branches = {}
     private_branches = {}
-    for inline in (False, True):
-        name = 'inline' if inline else 'external'
+    # Keep the same exact initial dispatch bytes and GUID/RNG/clock for both.
+    # The packed comparison isolates this codec: both branches remain external,
+    # so an inline admission/changed number of storage GUIDs cannot hide a delta.
+    branch_modes = [('external', False, False), ('packed', False, True)] if compare_packed_8191 \
+        else [('external', False, False), ('inline', True, False)]
+    alternative = branch_modes[1][0]
+    for name, inline, packed in branch_modes:
         branch_dispatch = dict(dispatch)
         branch_context = copy.deepcopy(dispatch_context)
         branch_dispatch['_engineContext'] = branch_context
+        branch_dispatch['_activeRunPacked8191Writes'] = packed
+        timing = source_timing_factory(name) if source_timing_factory is not None else None
         live = authored.run_authored_live(branch_dispatch, max_commands=max_commands, inline_writer=inline,
-                                         include_cold_reconnect=False)
+                                         include_cold_reconnect=False, source_timing=timing)
         settled = settlement_probe.measure_connected_settlement(corpus,
             max_commands=max_commands, supplied_front=(branch_dispatch, live, live['_case']),
             include_diagnostics=False)
@@ -1813,6 +1831,7 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         logical_hash = sha_json_value({key: json.loads(raw) for key, raw in sorted(final_logical.items())})
         branches[name] = {
             'mode': 'actual-13-domain-' + name,
+            'inlineWriterEnabled': inline, 'packed8191WriterEnabled': packed,
             'totals': _connected_cost(common, branch_cost),
             'cycleOnlyTotals': _connected_cost(dispatch_cost, branch_cost),
             'commonCosts': common, 'branchCosts': branch_cost, 'byPhase': phases,
@@ -1822,6 +1841,7 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
             'claimPayloadRawSha256': settled['response']['payloadSha256'],
             'commandCount': live['commands']['count'], 'steps': live['commands']['steps'],
             'battleCount': live['commands']['battleReplayCount'], 'ackCount': live['commands']['ackCount'],
+            'sourceTiming': live.get('sourceTiming'),
             'all13DurableDomainsPreservedBeforeClaim': settled['storage']['durableInput']['existingCount'] == 13,
             'missingDomainFillCount': settled['storage']['durableInput']['filledCount'],
             'historyEntryPresent': settled['receipts']['historyEntryPresent'],
@@ -1840,17 +1860,17 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
                                   'logical': final_logical, 'records': final_records, 'stores': cold['_stores'],
                                   'case': cold_case, 'engineContext': branch_context}
     equality = {
-        'all13FinalLogicalDomains': branches['external']['logicalSha256'] == branches['inline']['logicalSha256'],
-        'allPublicResponses': branches['external']['publicRepliesSha256'] == branches['inline']['publicRepliesSha256'],
-        'sameCommands': branches['external']['commandCount'] == branches['inline']['commandCount'],
-        'sameActualJob': private_branches['external']['live']['jobId'] == private_branches['inline']['live']['jobId'],
+        'all13FinalLogicalDomains': branches['external']['logicalSha256'] == branches[alternative]['logicalSha256'],
+        'allPublicResponses': branches['external']['publicRepliesSha256'] == branches[alternative]['publicRepliesSha256'],
+        'sameCommands': branches['external']['commandCount'] == branches[alternative]['commandCount'],
+        'sameActualJob': private_branches['external']['live']['jobId'] == private_branches[alternative]['live']['jobId'],
         'sameLiveRngAndSession': private_branches['external']['live']['_logicalSession']
-            == private_branches['inline']['live']['_logicalSession'],
+            == private_branches[alternative]['live']['_logicalSession'],
         'allRetainedArchiveData': branches['external']['coldRetainedArchive']['archiveSha256']
-            == branches['inline']['coldRetainedArchive']['archiveSha256'],
+            == branches[alternative]['coldRetainedArchive']['archiveSha256'],
     }
     if not all(equality.values()):
-        left, right = private_branches['external'], private_branches['inline']
+        left, right = private_branches['external'], private_branches[alternative]
         differences = {
             'live': _difference_meta(left['live']['_publicReplies'], right['live']['_publicReplies']),
             'claim': _difference_meta(_response_value(left['settlement']['_successResponse']),
@@ -1861,8 +1881,8 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         raise AssertionError('actual lifecycle alternatives changed authoritative work: '
                              + json.dumps({'equality': equality, 'differences': differences}, sort_keys=True))
     for group in ('Get', 'Set', 'Delete', 'ListSorted'):
-        if branches['inline']['totals'][group] > branches['external']['totals'][group]:
-            raise AssertionError('inline increased complete-path ' + group + ' cost')
+        if branches[alternative]['totals'][group] > branches['external']['totals'][group]:
+            raise AssertionError(alternative + ' increased complete-path ' + group + ' cost')
     after_hashes = producer_hashes()
     changed = sorted(key for key in before_hashes.keys() | after_hashes.keys()
                      if before_hashes.get(key) != after_hashes.get(key))
@@ -1877,15 +1897,16 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         'accountContinuityProven': True, 'automaticAccountBoundariesConnected': True,
         'fullFlowComplete': False, 'hostOnly': True, 'nativeDataStorageExecuted': False,
         'operationalPassClaimed': False, 'activeRunV5Writes': active_run_v5,
+        'comparisonKind': 'PACKED_8191_EXTERNAL_VS_EXTERNAL' if compare_packed_8191 else 'EXTERNAL_VS_INLINE',
         'common': {'firstLogin': bootstrap.public(initial), 'preDispatchExtraReconnects': 0,
                    'dispatchCosts': dispatch_cost,
                    'dispatchSharedStorage': dispatch['storage']['connectedSharedStorage'],
                    'dispatchCostEvidence': dispatch['costEvidence'], 'totals': common},
         'comparisons': [{'input': 'actual-initial-account-' + strategy, 'before': branches['external'],
-                         'after': branches['inline']}],
+                         'after': branches[alternative]}],
         'equality': equality,
         'transportByteEquality': {
-            'claimPayload': branches['external']['claimPayloadRawSha256'] == branches['inline']['claimPayloadRawSha256'],
+            'claimPayload': branches['external']['claimPayloadRawSha256'] == branches[alternative]['claimPayloadRawSha256'],
             'comparisonContract': 'full parsed JSON and complete envelope equality; raw transport order recorded separately'},
         'normalAndFailureBranchesSeparated': True,
         'creditModel': {'perKey': 'max(1,ceil(UTF8Bytes/4000))', 'transactMultiplier': 2,

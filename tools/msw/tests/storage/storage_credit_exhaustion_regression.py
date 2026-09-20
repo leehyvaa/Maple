@@ -242,6 +242,7 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
 
     def install_outer_retry_ports(self, raw_value="", get_code=0):
         self.global_mail = self.h.load_class("GlobalMailCampaignLogic")
+        self.h.load_class("PersonalMailQueueStorageLogic")
         self.personal_mail = self.h.load_class("PersonalMailDeliveryLogic")
         self.liveops = self.h.load_class("LiveOpsOverrideSupportLogic")
         self.audit = self.h.load_class("OperatorAuditStorageLogic")

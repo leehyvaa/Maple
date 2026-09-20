@@ -13,6 +13,8 @@ script PersistencePayloadCodecLogic extends Logic
 
 	property string NextActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_5"
 
+	property string PackedActiveRunCodecId = "ACTIVE_RUN_PACKED_8191_1"
+
 	property string PreviousActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_3"
 
 	-- Server release configuration only. Readers always retain both dictionaries.
@@ -20,6 +22,10 @@ script PersistencePayloadCodecLogic extends Logic
 
 	-- Reader-first guard for the next lossless ActiveRun alias dictionary.
 	property boolean EnableActiveRunV5Writes = false
+
+	-- Reader-first release gate. This is not a quota, gameplay timer, or client setting.
+	-- Host acceptance selects it explicitly; operating flags are not changed here.
+	property boolean EnableActiveRunPacked8191Writes = false
 
 	property string LegacyActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_2"
 
@@ -61,6 +67,7 @@ script PersistencePayloadCodecLogic extends Logic
 			or codecId == self.LegacyCharactersCodecId
 			or codecId == self.ActiveRunCodecId
 			or codecId == self.NextActiveRunCodecId
+			or codecId == self.PackedActiveRunCodecId
 			or codecId == self.PreviousActiveRunCodecId
 			or codecId == self.LegacyActiveRunCodecId
 			or codecId == self.RunHistoryCodecId
@@ -108,19 +115,30 @@ script PersistencePayloadCodecLogic extends Logic
 			return _PersistenceTextKeyCodecLogic:EncodeHistoryRows(raw, descriptor,
 				{ codecId = self.RunHistoryCodecId, schemaVersion = descriptor.schemaVersion })
 		end
+		local selectedDescriptor = descriptor
 		if descriptor.codecId == self.ActiveRunCodecId and self.EnableActiveRunV4Writes == false then
 			-- Reader-first deployment keeps the previous wire format without changing the registry
 			-- or letting callers opt arbitrary legacy codecs back into the public write API.
-			return _PersistenceTextKeyCodecLogic:EncodePayload(raw,
-				{ codecId = self.PreviousActiveRunCodecId, schemaVersion = descriptor.schemaVersion })
-		end
-		if descriptor.codecId == self.ActiveRunCodecId and self.EnableActiveRunV5Writes == true then
+			selectedDescriptor = { codecId = self.PreviousActiveRunCodecId, schemaVersion = descriptor.schemaVersion }
+		elseif descriptor.codecId == self.ActiveRunCodecId and self.EnableActiveRunV5Writes == true then
 			-- V5 is an internal next-wire selection while the public ActiveRun descriptor stays on v4
 			-- for reader-first rollout. Callers cannot select the v5 writer by descriptor.
-			return _PersistenceTextKeyCodecLogic:EncodePayload(raw,
-				{ codecId = self.NextActiveRunCodecId, schemaVersion = descriptor.schemaVersion })
+			selectedDescriptor = { codecId = self.NextActiveRunCodecId, schemaVersion = descriptor.schemaVersion }
 		end
-		return _PersistenceTextKeyCodecLogic:EncodePayload(raw, descriptor)
+		local encoded = _PersistenceTextKeyCodecLogic:EncodePayload(raw, selectedDescriptor)
+		if encoded.ok and descriptor.codecId == self.ActiveRunCodecId
+			and self.EnableActiveRunPacked8191Writes == true and #encoded.storedJson > 4000 then
+			-- Compress the exact existing wire bytes, not a reconstructed game state.
+			-- One bounded block only: larger/incompressible/work-bound inputs retain
+			-- their original representation and all existing checkpoint/owner limits.
+			local packed = _PersistenceTextKeyCodecLogic:TryEncodeActiveRunPacked8191(encoded.storedJson)
+			if packed.ok and packed.selected == true
+				and math.ceil(#packed.value / 4000) < math.ceil(#encoded.storedJson / 4000) then
+				return { ok = true, code = "OK", storedJson = packed.value,
+					logicalBytes = encoded.logicalBytes, storedBytes = #packed.value }
+			end
+		end
+		return encoded
 	end
 
 	@ExecSpace("ServerOnly")
@@ -147,6 +165,37 @@ script PersistencePayloadCodecLogic extends Logic
 				needsRewrite = unwrappedRewrite, rewriteReason = unwrappedReason }
 		end
 		local storedCodecId = wrapper.storageCodec
+		if storedCodecId == self.PackedActiveRunCodecId then
+			if descriptor.codecId ~= self.ActiveRunCodecId then
+				return { ok = false, code = "PERSIST_CODEC_UNSUPPORTED", logicalJson = "", needsRewrite = false,
+					rewriteReason = self.RewriteReasonNone }
+			end
+			if #raw > 280000 then
+				return { ok = false, code = "PERSIST_ACTIVE_RUN_PACKED_ENVELOPE_LIMIT", logicalJson = "", needsRewrite = false,
+					rewriteReason = self.RewriteReasonNone }
+			end
+			local expanded = _PersistenceTextKeyCodecLogic:DecodeActiveRunPacked8191(wrapper)
+			if not expanded.ok then
+				return { ok = false, code = "PERSIST_ACTIVE_RUN_PACKED_" .. tostring(expanded.code),
+					logicalJson = "", needsRewrite = false, rewriteReason = self.RewriteReasonNone }
+			end
+			local inner = _HttpService:JSONDecode(expanded.value)
+			local innerCodecId = type(inner) == "table" and inner.storageCodec or ""
+			if innerCodecId ~= self.ActiveRunCodecId and innerCodecId ~= self.NextActiveRunCodecId
+				and innerCodecId ~= self.PreviousActiveRunCodecId and innerCodecId ~= self.LegacyActiveRunCodecId then
+				-- This whitelist forbids recursively packed envelopes, other domains,
+				-- unwrapped state and unknown wire formats before the one inner decode.
+				return { ok = false, code = "PERSIST_ACTIVE_RUN_PACKED_INNER_CODEC", logicalJson = "", needsRewrite = false,
+					rewriteReason = self.RewriteReasonNone }
+			end
+			local restored = self:DecodePayload(expanded.value, descriptor)
+			if restored.ok then
+				restored.storedBytes = #raw
+				-- Keep the existing inner dictionary's migration reasons. Disabling
+				-- this writer alone must not request a downgrade/rewrite of packed data.
+			end
+			return restored
+		end
 		if descriptor.codecId == self.ActiveRunCodecId and storedCodecId == self.NextActiveRunCodecId then
 			-- Newer v5 values remain readable during a writer rollback and are never downgraded merely
 			-- because this server has the v5 writer disabled.

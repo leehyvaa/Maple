@@ -9,6 +9,7 @@ observing the captured state rather than the parent working tree.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import hashlib
 import importlib.util
@@ -27,6 +28,7 @@ DEFAULT_NAME = "frozen_host01"
 MANIFEST_REL = Path(".snapshot/capture_manifest.json")
 MAX_FILES = 60000
 MAX_BYTES = 8 * 1024 * 1024 * 1024
+IO_WORKERS = 4
 RECORDER_EXPLICIT_INPUTS = (
     "AGENTS.md",
     "Docs/Architecture_Guide.md",
@@ -143,6 +145,17 @@ def _copy_one(source: Path, target: Path) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
+def _copy_selected(source_root: Path, target_root: Path,
+                   names: list[str]) -> dict[str, dict[str, Any]]:
+    """Copy exact selected bytes with bounded host I/O parallelism."""
+    def copy(name: str) -> tuple[str, dict[str, Any]]:
+        sha, size = _copy_one(source_root / name, target_root / name)
+        return name, {"sha256": sha, "bytes": size}
+
+    with ThreadPoolExecutor(max_workers=IO_WORKERS, thread_name_prefix="credit-snapshot-copy") as executor:
+        return {name: row for name, row in executor.map(copy, names)}
+
+
 def _capture_runtime_dependencies(snapshot: Path) -> dict[str, Any]:
     """Vendor the exact Lupa package used by this host into the frozen root.
 
@@ -230,11 +243,12 @@ def _load_producer_hashes(root: Path) -> dict[str, str]:
 
 
 def _hash_selected(root: Path, names: list[str]) -> dict[str, str | None]:
-    result: dict[str, str | None] = {}
-    for name in names:
+    def hash_one(name: str) -> tuple[str, str | None]:
         path = root / name
-        result[name] = _sha_file(path) if path.is_file() else None
-    return result
+        return name, _sha_file(path) if path.is_file() else None
+
+    with ThreadPoolExecutor(max_workers=IO_WORKERS, thread_name_prefix="credit-snapshot-hash") as executor:
+        return {name: sha for name, sha in executor.map(hash_one, names)}
 
 
 def _write_manifest(path: Path, report: dict[str, Any]) -> None:
@@ -263,10 +277,7 @@ def capture(name: str = DEFAULT_NAME, *, root: Path = ROOT, base: Path = SNAPSHO
     guard_only_names = sorted(set(start_names) - set(tracked_names) - set(untracked_names))
     capture_start = _utc()
     staging.mkdir()
-    copied: dict[str, dict[str, Any]] = {}
-    for name_in in start_names:
-        sha, size = _copy_one(root / name_in, staging / name_in)
-        copied[name_in] = {"sha256": sha, "bytes": size}
+    copied = _copy_selected(root, staging, start_names)
 
     git_meta = _install_git_metadata(root, staging, start_state)
     runtime_dependencies = _capture_runtime_dependencies(staging)
