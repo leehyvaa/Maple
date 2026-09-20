@@ -56,7 +56,7 @@ class AccountInspectionTests(unittest.TestCase):
         self.lua.execute('''
             local result=inspector:Inspect('operator','target')
             assert(result.ok and result.code=='ACCOUNT_STORAGE_EMPTY')
-            assert(#result.account.rows==8 and result.account.rows[1].label=='PlayerCore / MISSING')
+            assert(#result.account.rows==9 and result.account.rows[2].label=='PlayerCore / MISSING')
             fail=true; assert(inspector:Inspect('operator','target').code=='ACCOUNT_READ_FAILED')
             fail=false; pageFail=true
             assert(inspector:Inspect('operator','target').code=='ACCOUNT_READ_FAILED')
@@ -129,6 +129,56 @@ class AccountInspectionTests(unittest.TestCase):
             local result=inspector:Inspect('operator','target')
             assert(result.code=='ACCOUNT_PARTIAL')
             assert(string.find(_HttpService:JSONEncode(result.account.rows),'EMPTY_PAYLOAD',1,true))
+        ''')
+
+    def test_server_receipts_are_bounded_recent_and_read_only(self):
+        self.lua.execute('''
+            local data={financialOps={schemaVersion=1},financialOpOrder={'__ORDER_SENTINEL__'},appliedOps={schemaVersion=1}}
+            for i=1,35 do local id='bid'..i
+                data.financialOps[id]={kind='MARKET_BID',status=i==35 and 'DEBITED' or 'COMMITTED',
+                    amount=i*100,debit=i*100,resultCode='OK',marketAckPending=i==35,secret='NEVER_EXPOSE'}
+                table.insert(data.financialOpOrder,id)
+            end
+            local before=_HttpService:JSONEncode(data)
+            local rows={};inspector:Project(rows,'Resources',data)
+            local first=nil;local count=0
+            for _,row in ipairs(rows) do if string.find(row.label,'trade and grant receipts / ',1,true) then
+                first=first or row;count=count+1 end end
+            assert(count==20 and string.find(first.detail,'id=bid35',1,true))
+            assert(string.find(first.detail,'status=DEBITED',1,true) and string.find(first.detail,'resultCode=OK',1,true))
+            assert(not string.find(_HttpService:JSONEncode(rows),'NEVER_EXPOSE',1,true))
+            assert(_HttpService:JSONEncode(data)==before)
+        ''')
+
+    def test_exact_payment_receipt_owner_missing_failure_and_permission(self):
+        self.h.load_class('PaidCrystalLedgerLogic')
+        self.lua.execute('''
+            local receiptReads=0; local missing=false; local broken=false; local receiptRevoke=false
+            local receipt={schemaVersion=1,purchaseId='purchase-1',productId='SKU',ownerProfileCode='target',
+                purchasedAtUtcMs=1000,baseQuantity=100,bonusQuantity=100,grantedQuantity=200,
+                firstPurchaseBonus=true,benefitEpoch=0}
+            _PaidCrystalLedgerLogic.ReceiptKey=function(_,id)return 'PaidCrystalV1:'..id end
+            _PaidCrystalReceiptStorageLogic={ReadReceipt=function(_,profile,key)
+                receiptReads=receiptReads+1;assert(profile=='target' and key=='PaidCrystalV1:purchase-1')
+                if receiptRevoke then allowed=false end
+                if broken then return {ok=false} end
+                return {ok=true,found=not missing,raw=_HttpService:JSONEncode(receipt)} end}
+            allowed=false
+            assert(inspector:InspectWithReceipt('operator','target','purchase-1').code=='CAPABILITY_FORBIDDEN')
+            allowed=true
+            assert(inspector:InspectWithReceipt('operator','target','a b').code=='PURCHASE_ID_INVALID')
+            assert(reads==0 and receiptReads==0)
+            local result=inspector:InspectWithReceipt('operator','target','purchase-1')
+            assert(result.account.paymentReceiptStatus=='GAME_GRANT_RECORDED')
+            assert(string.find(result.account.rows[1].detail,'grantedQuantity=200',1,true))
+            receipt.ownerProfileCode='another'
+            result=inspector:InspectWithReceipt('operator','target','purchase-1')
+            assert(result.account.paymentReceiptStatus=='INVALID_RECEIPT')
+            assert(not string.find(result.account.rows[1].detail,'grantedQuantity',1,true))
+            missing=true;assert(inspector:InspectWithReceipt('operator','target','purchase-1').account.paymentReceiptStatus=='NOT_FOUND')
+            broken=true;assert(inspector:InspectWithReceipt('operator','target','purchase-1').account.paymentReceiptStatus=='READ_FAILED')
+            receiptRevoke=true;result=inspector:InspectWithReceipt('operator','target','purchase-1')
+            assert(result.code=='CAPABILITY_FORBIDDEN' and result.account==nil)
         ''')
 
     def test_audit_unique_slots_holes_limits_and_legacy_snapshot(self):
