@@ -1061,6 +1061,10 @@ class RuntimeAdapter:
             },
             "PlayerClientSnapshotProjectorLogic": None,
             "GrowthPolicyRulesLogic": None,
+            "SkillCatalogIntegrityPolicyLogic": None,
+            "SkillGrowthRuleCatalogLogic": None,
+            "SkillEconomyCatalogLogic": None,
+            "SkillDefinitionCatalogLogic": None,
         }
         actions = importlib.import_module(f"{__package__}.domain_actions" if __package__ else "domain_actions")
         # load_class returns cached partial prototypes unchanged. Fill missing

@@ -1616,6 +1616,8 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                     break
 
             clock_floor_ms = max(clock_floor_ms, cursor_ms)
+            if control.halted:
+                break
             day_stats["energy_cap_loss"] += energy_tracker.advance(end_ms, events)
             if not control.halted:
                 _mark_milestones(snapshot, state, targets, milestones, metrics, max(end_ms, clock_floor_ms))
