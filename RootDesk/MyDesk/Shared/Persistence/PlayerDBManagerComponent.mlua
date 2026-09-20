@@ -1,6 +1,9 @@
 @Component
 script PlayerDBManagerComponent extends Component
 	property boolean RequestReady = false
+	property string SessionToken = ""
+	property boolean SessionOwned = false
+	property boolean UnsafeSession = false
 
 	property boolean LoadComplete = false
 
@@ -90,6 +93,8 @@ script PlayerDBManagerComponent extends Component
 		if _PersistenceBootstrapWriteBatchLogic:IsEmpty(batch) then
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, 0, nil, 0)
 		else
+			local backup = _PersistenceRecoveryLogic:Preserve(storageContext, self:GetStorageKeys())
+			if not backup.ok then return { ok = false, code = backup.code, transacts = 0 } end
 			local storageObservation = nil
 			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 				"BOOTSTRAP_WRITE", "TransactSetAndWait", batch.values, 0, "", 1) end)
@@ -129,6 +134,12 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table LoadBootstrapStoragePayloads(table storageContext, table keys, table legacyKeys)
 		-- Preserves the component API while bootstrap storage I/O lives in the STORAGE leaf.
+		if self.SessionToken == "" then self.SessionToken = _UtilLogic:NewGuid() end
+		if not self.SessionOwned then
+			local acquired = _PersistenceSessionOwnershipLogic:Acquire(storageContext, self.SessionToken)
+			if not acquired.ok then return acquired end
+			self.SessionOwned = true
+		end
 		return _PersistenceBootstrapWriteBatchLogic:LoadBootstrapStoragePayloads(
 			storageContext, keys, legacyKeys)
 	end
@@ -136,7 +147,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table MigrateBootstrapPayloads(table storageContext, table payloads, table keys, table legacyKeys,
 			string ownerProfileCode)
-		-- Bootstraps first login or expands missing keys for returning profiles.
+		-- Creates only genuinely empty profiles; returning profiles must retain every required domain.
 		local batch = storageContext.batch
 		local foundCount = self:CountPayloads(payloads, keys)
 		local migratedKeyCount = 0
@@ -153,29 +164,13 @@ script PlayerDBManagerComponent extends Component
 				.. " squads=" .. tostring(_SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT"))
 				.. " keys=" .. tostring(#keys))
 		else
-			local legacyFound = self:CountPayloads(payloads, legacyKeys)
-			if legacyFound ~= #legacyKeys then
-				return { ok = false, code = "PARTIAL_LEGACY_PROFILE_" .. tostring(legacyFound), migratedKeyCount = 0 }
+			-- An unversioned partial account is not evidence of an old account. Never replace
+			-- missing possessions/jobs/mail with defaults. Future domain introductions must use
+			-- an explicit account-format migration with a known required-key set.
+			if foundCount ~= #keys then
+				return { ok = false, code = "ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED", migratedKeyCount = 0 }
 			end
-			local expansion = self:BuildExpansionPayloads()
-			local missingValues = {}
-			local missingKeys = {}
-			for key, value in pairs(expansion) do
-				if payloads[key] == nil or payloads[key] == "" then
-					missingValues[key] = value
-					table.insert(missingKeys, key)
-					migratedKeyCount += 1
-				end
-			end
-			if migratedKeyCount > 0 then
-				self:StageBootstrapWrites(batch, missingValues, missingKeys, "expansion")
-				for key, value in pairs(missingValues) do
-					payloads[key] = value
-				end
-				log("DE-PH3 STORAGE_MIGRATION_OK fromKeys=" .. tostring(foundCount)
-					.. " addedKeys=" .. tostring(migratedKeyCount)
-					.. " targetKeys=" .. tostring(#keys))
-			end
+
 		end
 		return { ok = true, payloads = payloads, migratedKeyCount = migratedKeyCount }
 	end
@@ -183,6 +178,8 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void LoadAndBootstrap()
 		-- Coordinates idempotent account load, staged migration, hydration, and post-load activation.
+		local coordinator = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if self.UnsafeSession or (coordinator ~= nil and coordinator.Closing) then return end
 		if self.IsLoading or self.LoadComplete then
 			return
 		end
@@ -224,6 +221,8 @@ script PlayerDBManagerComponent extends Component
 			return
 		end
 		local payloads = loaded.payloads
+		storageContext.originalPayloads = {}
+		for key, raw in pairs(payloads) do storageContext.originalPayloads[key] = raw end
 		local migrated = self:MigrateBootstrapPayloads(storageContext, payloads, keys, legacyKeys, player.ProfileCode)
 		if not migrated.ok then
 			self:FailLoad(migrated.code)
@@ -566,6 +565,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void BlockUnsafeSaves(string reason)
 		-- An uncertain write outcome must be resolved by a fresh load, never a stale autosave.
+		self.UnsafeSession = true
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		self.RequestReady = false
 		self.LoadComplete = false
@@ -579,6 +579,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void FailLoad(string reason)
 		-- Resets load state, schedules an eligible jittered retry, or escalates a terminal failure.
+		if string.find(reason, "BOOTSTRAP_WRITE_", 1, true) == 1 or reason == "BOOTSTRAP_EXCEPTION" then self.UnsafeSession = true end
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		self.RequestReady = false
 		self.IsLoading = false

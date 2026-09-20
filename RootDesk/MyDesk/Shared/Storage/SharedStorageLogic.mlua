@@ -104,6 +104,42 @@ script SharedStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method any GetUserStorage(Entity owner)
+		return _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ElectInitializer(string storageName, string key)
+		if storageName ~= "DE_ACCOUNT_SESSION_SEEDS_V1" and storageName ~= "DE_LIVEOPS_INIT_V1" then
+			return { ok = false, code = "INITIALIZER_NAMESPACE_INVALID" }
+		end
+		local storage = _DataStorageService:GetSortableDataStorage(storageName)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"INITIALIZER_ELECTION", "IncreaseAndWait", nil, 1, "", 1) end)
+		local code, ticket = storage:IncreaseAndWait(key, 1)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		return { ok = code == 0 and ticket == 1, nativeCode = code }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetOnce(string storageName, string key, string value)
+		-- For a uniquely elected initializer only. Retrying an unconditional Set after a timeout
+		-- could overwrite another server's newer CAS result.
+		local maxBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
+		if maxBytes <= 0 or #value > maxBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE" } end
+		storageName = self:ResolveStorageName(storageName)
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		if storage == nil then return { ok = false, code = "STORAGE_UNAVAILABLE" } end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SHARED_INITIALIZE", "SetAndWait", { [key] = value }, 1, "", 1) end)
+		local code = storage:SetAndWait(key, value)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		return { ok = code == 0, code = code == 0 and "OK" or "STORAGE_WRITE_FAILED", nativeCode = code }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Set(string storageName, string key, string value)
 		-- Writes one bounded opaque Priority-2 shared value through the single adapter boundary.
 		local maxBytes = _SharedStoragePolicyCatalogLogic:EnsureLoaded() and _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES") or 30720

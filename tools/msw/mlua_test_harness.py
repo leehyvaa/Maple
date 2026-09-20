@@ -165,6 +165,9 @@ def create_harness():
     _MasterDataValueLogic = { CopyValue = function(self, value) return copy(value) end }
     DateTime = { UtcNow = { Elapsed = 1000 } }
     Environment = { IsPublishedPlay = function() return false end }
+    -- Operational storage is a port for unrelated use-case fixtures. Live-release tests
+    -- replace it with the authored flag implementation and failing storage responses.
+    _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
     local sequence = 0
     _UtilLogic = { NewGuid = function() sequence = sequence + 1; return 'server-guid-' .. sequence end }
     _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory' }
@@ -181,7 +184,7 @@ def create_harness():
         exploration_values = {row['ruleId']: int(row['value']) for row in csv.DictReader(rows)}
     lua.globals()._ExplorationRuleCatalogLogic = lua.table_from({
         'GetInteger': lambda _, key: exploration_values[key]})
-    for name in ['DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
+    for name in ['OperationalRequestApplicationLogic', 'DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
                  'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
                  'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',

@@ -82,7 +82,11 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                 return storage(id == 'stable-profile' and 'current' or 'legacy')
             end }
             test_manager = _PlayerDBManagerComponent
-            test_manager.Entity = { PlayerComponent = { ProfileCode = 'stable-profile', UserId = 'legacy-user' } }
+
+            -- Session ownership is an explicit port here; exercised by live_release_safety_regression.
+            test_manager.SessionOwned=true; test_manager.SessionToken='test-owned'
+            test_manager.Entity = { PlayerComponent = { ProfileCode = 'stable-profile', UserId = 'legacy-user' },
+                GetComponent = function() return {Closing=false} end }
         """)
         lua.globals().test_manager.LoadAttempt = attempt
         return lua
@@ -173,6 +177,11 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         harness = create_harness()
         lua = harness.lua
         # Reuse the existing CSV-backed codec fixture, never its test bodies.
+        lua.execute("""
+            _PersistenceSessionOwnershipLogic={Acquire=function() return {ok=true} end}
+            _PersistenceRecoveryLogic={Preserve=function() return {ok=true} end}
+            _UtilLogic={NewGuid=function() return 'rewrite-session' end}
+        """)
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from checkpoint_decode_failure_regression import connect_actual_codec
         harness.load_class("ExplorationCheckpointStorageLogic", set())
@@ -626,8 +635,7 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                 ''')
                 self.assertEqual(globals_.rewrite_reads, 2 if partial_owner == "legacy" else 1)
                 self.assertEqual(globals_.rewrite_read_owners[1], "rewrite-profile")
-                reason = "LEGACY_USERID_PROFILE_PARTIAL" if partial_owner == "legacy" else (
-                    "PARTIAL_LEGACY_PROFILE_" + str(lua.eval("#_PersistenceDomainRegistryLogic:GetLegacyStorageKeys()-1")))
+                reason = "LEGACY_USERID_PROFILE_PARTIAL" if partial_owner == "legacy" else "ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED"
                 self.assertIn("DE-PH3 LOAD_TERMINAL reason=" + reason, list(globals_.rewrite_logs.values()))
                 self.assertEqual(destination, dict(globals_.rewrite_durable.items()))
                 self.assert_legacy_source_preserved(source)

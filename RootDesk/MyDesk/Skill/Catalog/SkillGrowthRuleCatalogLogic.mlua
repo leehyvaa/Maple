@@ -400,11 +400,12 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			if masteryData:GetCell(row, "enabled") ~= "true" then
 				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_MASTERY_RULE_INVALID", "SkillMasteryRuleData", row, "")
 			end
-			local level = math.floor(tonumber(masteryData:GetCell(row, "masteryLevel")) or 0)
+			local level = tonumber(masteryData:GetCell(row, "masteryLevel")) or 0
 			local requiredExp = math.floor(tonumber(masteryData:GetCell(row, "requiredExp")) or -1)
 			local powerBp = math.floor(tonumber(masteryData:GetCell(row, "powerBp")) or 0)
 			local sensitiveBp = math.floor(tonumber(masteryData:GetCell(row, "sensitiveBp")) or 0)
-			if level ~= row or requiredExp < 0 or powerBp < 10000 or sensitiveBp < 10000 then
+			if level < 1 or level > maximum or level ~= math.floor(level) or levels[level] ~= nil
+				or requiredExp < 0 or powerBp < 10000 or sensitiveBp < 10000 then
 				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_MASTERY_RULE_INVALID", "SkillMasteryRuleData", row, "")
 			end
 			-- Only the ceiling may stop charging, otherwise a mid-curve zero would let one stone

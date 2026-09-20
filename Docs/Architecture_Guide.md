@@ -1062,3 +1062,9 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 메인 상단은 왼쪽에 레벨·마크·이름, 중앙에 자원 3종과 ResourceChip, 오른쪽에 이벤트 → 우편 → 설정 순서로 배치한다. 양끝은 안전 영역에서 24 UI 단위 안쪽에 맞추고 서버 상태는 오른쪽 아이콘 묶음 왼편에 둔다.
 
 로딩 진입은 처음부터 불투명한 StartupBlackout으로 전체 화면을 가린다. 이미지 준비·해상도 샘플 안정 및 실제 그림 위치/크기·뷰포트 0.5초 안정, 화면 덮기 보정 완료 후 가림막을 페이드 없이 즉시 해제한다. 로딩 중 뷰포트가 바뀌면 보정 전에 다시 가린다. 본부 리그 표의 열 제목은 ColumnName/Played/Points/Score로 분리하여 기존 데이터 열과 같은 가로 영역에 중앙 정렬한다. 데이터 행의 위치는 유지한다.
+
+### 출시 저장 보호 경계 (2026-09-20)
+
+`PlayerDBManagerComponent`는 소유권 확보 후 읽기·완전성 확인·변환·검증을 수행한다. 기존 계정의 도메인 누락은 기본값 생성이 아닌 복구 필요 실패다. `PersistenceSessionOwnershipLogic`는 게시 계정의 정상 drain 이후 소유권을 해제하며 불확실한 세션은 보존한다. `PersistenceRecoveryLogic`는 릴리스별 최초 마이그레이션 전 원본과 참조 그래프를 별도 키에 보관한다. 보관 실패 시 주 계정 쓰기를 막는다.
+
+`OperationalFlagLogic`는 공지 Revision과 독립된 저장 문서·알림·30초 재조회로 갱신한다. 오래된/실패한 조회로 신규 업무를 허용하지 않는다. `GameRequestBridgeSupportLogic`의 인증된 변경 요청은 `OperationalRequestApplicationLogic`에서 서버 작업명별 운영 차단을 확인한다. 기존 결제 전달·탐험/시설 정산·시장 우편 복구는 신규 업무와 구분한다. 상세 계약은 `Docs/Operations/Live_Release_Hardening.md`를 따른다.

@@ -142,6 +142,30 @@ script PlayerResourceMigrationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SupportValidateStoredSettings(table data)
+		-- Reject unknown nested formats before changing any part of the aggregate.
+		for _, key in ipairs({ "audioSettings", "displaySettings", "mutationConfigs", "tutorialState",
+			"progressionPity", "appliedOps", "financialOps", "energySpendAmounts", "energyRefunds" }) do
+			local nested = data[key]
+			if type(nested) == "table" and type(nested.schemaVersion) == "number" and nested.schemaVersion > 1 then
+				return { ok = false, code = "RESOURCE_NESTED_SCHEMA_FUTURE_" .. key }
+			end
+		end
+		if data.audioSettings ~= nil then
+			local audio = data.audioSettings
+			if type(audio) ~= "table" or audio.schemaVersion ~= 1 or type(audio.masterVolume) ~= "number"
+				or type(audio.bgmVolume) ~= "number" or type(audio.sfxVolume) ~= "number" then
+				return { ok = false, code = "RESOURCE_AUDIO_SETTINGS_INVALID" }
+			end
+		end
+		if data.displaySettings ~= nil and (type(data.displaySettings) ~= "table"
+			or data.displaySettings.schemaVersion ~= 1 or type(data.displaySettings.reducedMotion) ~= "boolean") then
+			return { ok = false, code = "RESOURCE_DISPLAY_SETTINGS_INVALID" }
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportMigrateToCurrent(table data, table ownerPinSet)
 		-- Performs schema migration for the player resource aggregate payload. ownerPinSet (when
 		-- provided) pins receipts still referenced by an active run or pending job so migration
@@ -152,6 +176,8 @@ script PlayerResourceMigrationSupportLogic extends Logic
 		if data.schemaVersion > 4 then
 			return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" }
 		end
+		local settings = self:SupportValidateStoredSettings(data)
+		if not settings.ok then return settings end
 		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
 			return { ok = false, code = "RESOURCE_ECONOMY_CATALOG_INVALID" }
 		end

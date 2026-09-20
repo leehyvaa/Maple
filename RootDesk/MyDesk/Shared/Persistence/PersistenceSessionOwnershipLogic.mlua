@@ -1,0 +1,65 @@
+@Logic
+script PersistenceSessionOwnershipLogic extends Logic
+
+	property string StorageKey = "account-session:v1"
+
+	@ExecSpace("ServerOnly")
+	method table Acquire(table context, string token)
+		if not Environment:IsPublishedPlay() then
+			-- Maker has one local world and tears it down without a reliable leave callback.
+			-- Its ownership is scoped to that world; published ownership below is durable.
+			self._T.makerOwners = self._T.makerOwners or {}
+			local ownerId = context.storage.UserId
+			local prior = self._T.makerOwners[ownerId]
+			if prior ~= nil and prior ~= token then return { ok = false, code = "SESSION_OWNED_RECOVERY_REQUIRED" } end
+			self._T.makerOwners[ownerId] = token
+			return { ok = true }
+		end
+		-- No expiry/steal: an old native write may finish after a timeout. Ownership is released
+		-- only after the previous account operation and all account writes have definitively drained.
+		local readObservation = nil
+		pcall(function() readObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SESSION_READ", "GetAndWait", nil, 1, "", 1) end)
+		local code, current = context.storage:GetAndWait(self.StorageKey)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(readObservation, code, current) end)
+		if code ~= 0 and code ~= 1000002 then return { ok = false, code = "SESSION_READ_FAILED" } end
+		if current == token then return { ok = true } end
+		if current == nil or current == "" then
+			-- Update cannot create absent native keys. A monotonic, atomically initialized counter
+			-- elects exactly one initializer; a failed initializer requires offline recovery.
+			local elected = _SharedStorageLogic:ElectInitializer("DE_ACCOUNT_SESSION_SEEDS_V1", context.storage.UserId)
+			if not elected.ok then return { ok = false, code = "SESSION_INITIALIZATION_RECOVERY_REQUIRED" } end
+			local initializeObservation = nil
+			pcall(function() initializeObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"SESSION_INITIALIZE", "SetAndWait", { [self.StorageKey] = token }, 1, "", 1) end)
+			local initialized = context.storage:SetAndWait(self.StorageKey, token)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(initializeObservation, initialized, "") end)
+			return { ok = initialized == 0, code = initialized == 0 and "OK" or "SESSION_INITIALIZATION_FAILED" }
+		end
+		if current ~= "AVAILABLE" then return { ok = false, code = "SESSION_OWNED_RECOVERY_REQUIRED" } end
+		local acquireObservation = nil
+		pcall(function() acquireObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SESSION_ACQUIRE", "UpdateAndWait", { [self.StorageKey] = token }, 1, "", 1) end)
+		local changed = context.storage:UpdateAndWait(self.StorageKey, "AVAILABLE", token)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(acquireObservation, changed, "") end)
+		return { ok = changed == 0, code = changed == 0 and "OK" or "SESSION_ACQUIRE_FAILED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Release(table context, string token)
+		if token == "" then return false end
+		if not Environment:IsPublishedPlay() then
+			local ownerId = context.storage.UserId
+			if self._T.makerOwners == nil or self._T.makerOwners[ownerId] ~= token then return false end
+			self._T.makerOwners[ownerId] = nil
+			return true
+		end
+		local releaseObservation = nil
+		pcall(function() releaseObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SESSION_RELEASE", "UpdateAndWait", { [self.StorageKey] = "AVAILABLE" }, 1, "", 1) end)
+		local code = context.storage:UpdateAndWait(self.StorageKey, token, "AVAILABLE")
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(releaseObservation, code, "") end)
+		return code == 0
+	end
+
+end

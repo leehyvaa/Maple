@@ -38,7 +38,10 @@ script GameRequestBridgeSupportLogic extends Logic
 	method string AuthorizeMutation(GameRequestBridgeComponent bridge, string userId, string clientActionId)
 		-- Centralizes mutation RPC caller validation for domain bridge entry points.
 		bridge._T.authorizedRequestId = clientActionId
-		return bridge:ValidateCaller(userId, clientActionId, true)
+		local code = bridge:ValidateCaller(userId, clientActionId, true)
+		if code ~= "OK" then return code end
+		if not _OperationalRequestApplicationLogic:IsRequestAllowed(bridge._T.activeOperation or "") then return "FEATURE_DISABLED" end
+		return "OK"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -299,6 +302,7 @@ script GameRequestBridgeSupportLogic extends Logic
 			local executed = pcall(function()
 				if self:IsCallerBridge(work.bridge, work.userId) then
 					work.bridge._T.authorizedRequestId = ""
+					work.bridge._T.activeOperation = work.functionName
 					local manager = work.owner:GetComponent("script.PlayerDBManagerComponent")
 					local coordinator = work.owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 					if coordinator ~= nil and coordinator.Closing then return end
@@ -314,7 +318,10 @@ script GameRequestBridgeSupportLogic extends Logic
 				end
 			end)
 			-- Storage waits can outlive logout; stale handles must not interrupt queue cleanup.
-			if isvalid(work.bridge) then work.bridge._T.authorizedRequestId = "" end
+			if isvalid(work.bridge) then
+				work.bridge._T.authorizedRequestId = ""
+				work.bridge._T.activeOperation = ""
+			end
 			if not executed then
 				-- An application may have mutated memory before throwing; do not autosave uncertain state.
 				local owner = work.owner

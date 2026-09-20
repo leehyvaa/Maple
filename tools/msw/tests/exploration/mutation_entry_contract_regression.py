@@ -27,7 +27,7 @@ class MutationEntryContracts(unittest.TestCase):
             "PendingJobSupportLogic": {"SupportStartAutoExploration", "SupportPreflightAutoExploration",
                 "SupportBuildAutoFrozenSnapshot"},
             "ManualExplorationApplicationLogic": {"SetMutationConfig", "StartRun", "Failure", "Result"},
-            "PlayerResourceMigrationSupportLogic": {"SupportMigrateToCurrent"},
+            "PlayerResourceMigrationSupportLogic": {"SupportMigrateToCurrent", "SupportValidateStoredSettings"},
         }.items():
             self.h.load_class(name, methods)
         self.lua.execute("""

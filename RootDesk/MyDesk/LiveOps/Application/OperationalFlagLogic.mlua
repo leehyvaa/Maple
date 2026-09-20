@@ -6,6 +6,13 @@ script OperationalFlagLogic extends Logic
 	property string StorageName = "DE_OPERATIONAL_FLAGS_V1"
 	property integer CatalogRevision = 0
 	property number AccDelta = 0
+	property string StateKey = "operational-flags:state:v1"
+	property integer StorageRevision = 0
+	property integer RefreshGeneration = 0
+	property boolean RefreshInProgress = false
+	property number LastVerifiedAt = 0
+	property number ReconcileIntervalSeconds = 30
+	property number MaxVerifiedAgeSeconds = 60
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
@@ -16,30 +23,74 @@ script OperationalFlagLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void RefreshCatalog()
-		-- Reconciles persisted overrides with a newly loaded allowlist revision.
-		local count = 0
+		if self.RefreshInProgress then return end
+		self.RefreshInProgress = true
+		local generation = self.RefreshGeneration
 		local revision = _LiveOpsCatalogLogic.Revision
+		local success, state = pcall(function() return self:LoadState() end)
+		self.RefreshInProgress = false
+		if generation ~= self.RefreshGeneration then return end
+		if not success or state.ok ~= true then
+			-- Cached enabled values are not authority to admit new work during a read failure.
+			self.Values = {}
+			self.LastVerifiedAt = 0
+			return
+		end
 		local values = {}
 		for id, flag in pairs(_LiveOpsCatalogLogic.Flags) do
-			local stored = _SharedStorageLogic:Get(self.StorageName, id)
-			local raw = stored.ok and stored.value ~= "" and stored.value or flag.defaultValue
+			local raw = state.data.values[id] or flag.defaultValue
 			values[id] = self:ParseValue(flag, raw)
-			count += 1
 		end
-		-- Readers see a complete revision, never a partially populated flags table.
 		self.Values = values
 		self.CatalogRevision = revision
-		if not Environment:IsPublishedPlay() then log("DE-P2 FLAGS_READY count=" .. tostring(count)) end
+		self.StorageRevision = state.data.revision
+		self.LastVerifiedAt = DateTime.UtcNow.Elapsed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadState()
+		local stored = _SharedStorageLogic:Get(self.StorageName, self.StateKey)
+		if not stored.ok or stored.stale == true then return { ok = false } end
+		local raw = stored.value or ""
+		local data = { schemaVersion = 1, revision = 0, values = {} }
+		if raw ~= "" then
+			local ok, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
+			if not ok or type(decoded) ~= "table" or decoded.schemaVersion ~= 1
+				or type(decoded.values) ~= "table" or type(decoded.revision) ~= "number"
+				or decoded.revision < 0 or decoded.revision ~= math.floor(decoded.revision) then return { ok = false } end
+			data = decoded
+		else
+			-- Preserve legacy per-flag overrides when creating the shared document for the first time.
+			for id, flag in pairs(_LiveOpsCatalogLogic.Flags) do
+				local legacy = _SharedStorageLogic:Get(self.StorageName, id)
+				if not legacy.ok or legacy.stale == true then return { ok = false } end
+				if legacy.value ~= nil and legacy.value ~= "" then data.values[id] = legacy.value end
+			end
+		end
+		for id, value in pairs(data.values) do
+			local flag = _LiveOpsCatalogLogic.Flags[id]
+			if flag ~= nil and (type(value) ~= "string" or (flag.valueType == "boolean"
+				and value ~= "true" and value ~= "false")) then return { ok = false } end
+		end
+		return { ok = true, raw = raw, data = data }
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "WorldInstanceService")
+	handler OnFlagRevisionChanged(LiveOpsRevisionChangedEvent event)
+		if event.PolicyKey ~= "OPERATIONAL_FLAGS" or event.Revision <= self.StorageRevision then return end
+		-- Hints accelerate reconciliation; only storage values can enable a feature.
+		self.AccDelta = self.ReconcileIntervalSeconds
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
 		self.AccDelta += delta
-		if self.AccDelta < 1 then return end
+		if self.AccDelta < self.ReconcileIntervalSeconds then return end
 		self.AccDelta = 0
-		_LiveOpsCatalogLogic:EnsureLoaded()
-		if _LiveOpsCatalogLogic.Revision ~= self.CatalogRevision then self:RefreshCatalog() end
+		if _LiveOpsCatalogLogic:EnsureLoaded() then self:RefreshCatalog() end
 	end
+
 
 	method any ParseValue(table flag, string raw)
 		-- Converts only the declared operational value type.
@@ -59,7 +110,9 @@ script OperationalFlagLogic extends Logic
 		-- Keeps the audited operator console available in Maker while published worlds still obey the flag.
 		if flagId == "OPERATOR_CONSOLE_ENABLED" and not Environment:IsPublishedPlay() then return true end
 		if not _LiveOpsCatalogLogic:EnsureLoaded() then return false end
-		if self.Values[flagId] == nil then self:RefreshCatalog() end
+		local flag = _LiveOpsCatalogLogic.Flags[flagId]
+		if flag == nil or not flag.enabled then return false end
+		if self.LastVerifiedAt == 0 or DateTime.UtcNow.Elapsed - self.LastVerifiedAt > self.MaxVerifiedAgeSeconds * 1000 then return false end
 		if flagId == "EVENT_BOARD_ENABLED" or flagId == "GM_MESSAGE_ENABLED" then
 			return self.Values.LIVEOPS_ENABLED == true and self.Values[flagId] == true
 		end
@@ -73,7 +126,7 @@ script OperationalFlagLogic extends Logic
 		if self.CatalogRevision ~= _LiveOpsCatalogLogic.Revision then self:RefreshCatalog() end
 		local result = {}
 		for id, flag in pairs(_LiveOpsCatalogLogic.Flags or {}) do
-			if flag.enabled and flag.clientSync then result[id] = self.Values[id] end
+			if flag.enabled and flag.clientSync then result[id] = self:IsFeatureEnabled(id) end
 		end
 		return result
 	end
@@ -84,11 +137,34 @@ script OperationalFlagLogic extends Logic
 		local flag = _LiveOpsCatalogLogic.Flags ~= nil and _LiveOpsCatalogLogic.Flags[flagId] or nil
 		if flag == nil or not flag.enabled then return false end
 		if flag.valueType == "boolean" and raw ~= "true" and raw ~= "false" then return false end
-		local saved = _SharedStorageLogic:Set(self.StorageName, flagId, raw)
-		if not saved.ok then return false end
-		self.Values[flagId] = self:ParseValue(flag, raw)
-		log("DE-P2 FLAG_CHANGED id=" .. flagId .. " value=" .. tostring(self.Values[flagId]))
-		return true
+		for attempt = 1, 3 do
+			local state = self:LoadState()
+			if not state.ok then return false end
+			state.data.values[flagId] = raw
+			state.data.revision += 1
+			local encoded = _HttpService:JSONEncode(state.data)
+			local saved = nil
+			if state.raw == "" then
+				local elected = _SharedStorageLogic:ElectInitializer("DE_LIVEOPS_INIT_V1", "operational-flags")
+				if not elected.ok then return false end
+				-- Exactly one initializer may Set the absent key. Never reset this seed in live play.
+				saved = _SharedStorageLogic:SetOnce(self.StorageName, self.StateKey, encoded)
+			else
+				saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StateKey, state.raw, encoded)
+			end
+			if saved.ok then
+				self.RefreshGeneration += 1
+				self.Values = {}
+				self.LastVerifiedAt = 0
+				self.AccDelta = self.ReconcileIntervalSeconds
+				self:RefreshCatalog()
+				_LiveOpsOverrideSupportLogic:NotifyRevision("OPERATIONAL_FLAGS", state.data.revision)
+				log("DE-P2 FLAG_CHANGED id=" .. flagId .. " value=" .. raw)
+				return true
+			end
+			if saved.conflict ~= true then return false end
+		end
+		return false
 	end
 
 end

@@ -71,8 +71,18 @@ script PlayerSaveCoordinatorComponent extends Component
 			elapsed += 0.05
 		end
 		if not isvalid(playerEntity) or not isvalid(self) then return false end
-		local saved = self:SaveDirtyAndWait("USER_LEAVE")
+		local failedBeforeWrite = manager ~= nil and manager.SessionOwned and not manager.RequestReady and not manager.UnsafeSession
+		local saved = failedBeforeWrite or self:SaveDirtyAndWait("USER_LEAVE")
 		if not saved then log_error("DE-PERSIST LEAVE_SAVE_FAILED") end
+		if saved and manager ~= nil and manager.SessionOwned and not manager.UnsafeSession then
+			-- Close every save gate BEFORE the yielding release. No timer/callback may start
+			-- an old-session write while another instance acquires the released token.
+			manager.RequestReady, manager.LoadComplete, manager.LoadSucceeded = false, false, false
+			local storage = _DataStorageService:GetUserDataStorage(playerEntity.PlayerComponent.ProfileCode)
+			local released = _PersistenceSessionOwnershipLogic:Release({ storage = storage }, manager.SessionToken)
+			if not released then return false end
+			manager.SessionOwned = false
+		end
 		return saved
 	end
 
@@ -430,7 +440,14 @@ script PlayerSaveCoordinatorComponent extends Component
 		if not writeBudget.ok then
 			return false
 		end
-		self:AcknowledgeSaved(successKeys, savedGenerations)
+		-- PartialFailure explicitly identifies completed keys; a timeout/cancel/internal error does not.
+		-- Do not acknowledge an ambiguous response or allow the next save to race its late completion.
+		local completeAck = code == 0 and _MasterDataValueLogic:ContainsEveryKey(successKeys, keys)
+		if completeAck or code == 1000006 then
+			self:AcknowledgeSaved(successKeys, savedGenerations)
+		elseif code ~= 1000005 and code ~= 1000003 and code ~= 1000002 then
+			self.Entity:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("BATCH_COMMIT_UNCERTAIN")
+		end
 		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, keys) then
 			log_error("DE-PH3 BATCH_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
 			return false

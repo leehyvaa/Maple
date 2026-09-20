@@ -1,5 +1,7 @@
 # DungeonExplorers 배포·복구 런북
 
+출시 저장 보호의 현재 구현·세션 잠금 복구·백업 대조·지원 롤백 기준은 [Live_Release_Hardening.md](Live_Release_Hardening.md)를 함께 따른다. `account-session:v1`과 초기화 선출 카운터를 정상 접속 중 삭제하거나 초기화하지 않는다.
+
 ## Operations 문서 안내
 
 이 폴더에는 반복해서 사용하는 지침과 아직 검증해야 할 항목만 둔다. 날짜별 작업 보고·완료 기록·원본 수집 내역은 [Archive 색인](../../Archive/README.md#2026-09-11-operations-정리)에서 찾는다. 기록의 보관은 미결 과제의 완료 판정이 아니다.
