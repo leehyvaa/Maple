@@ -116,7 +116,7 @@ def manifest(scenario: dict[str, Any], snapshot_id: str, tools: dict[str, str],
     levels = sorted({lineage.get("evidence_level", "EXACT_HOST") for lineage in lineages})
     result = {"schema_version": 1, "execution_mode": mode,
               "expedition_macro_model": "NOT_IMPLEMENTED",
-              "effective_fast_path": "HYBRID_BATTLE_PROVIDER_FALLBACK" if mode == "BULK_FAST" else mode,
+              "effective_fast_path": "LIGHTWEIGHT_SOURCE_ADVANCE_WITH_BATTLE_PROVIDER_NO_EXPEDITION_MACRO" if mode == "BULK_FAST" else mode,
               "requested_quality": (scenario.get("runtime") or {}).get("quality", "VALIDATED" if mode == "EXACT" else "PREVIEW"),
               "snapshot_id": snapshot_id, "behavior_scenario_hash": behavior_hash,
               "execution_configuration": copy.deepcopy(scenario.get("runtime") or {}),

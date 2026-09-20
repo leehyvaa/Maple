@@ -168,6 +168,21 @@ class BattleResultSchemaTests(unittest.TestCase):
             with self.assertRaises(KernelIntegrityError, msg=field):
                 validate_authored_battle_result(value, expected_seed=11)
 
+    def test_authored_empty_defeated_ids_object_is_only_valid_for_zero_defeats(self) -> None:
+        empty = authored_result()
+        empty["monsterDefeated"] = 0
+        empty["defeatedMonsterIds"] = {}
+        validate_authored_battle_result(empty, expected_seed=11)
+        mismatch = authored_result()
+        mismatch["defeatedMonsterIds"] = {}
+        with self.assertRaises(KernelIntegrityError):
+            validate_authored_battle_result(mismatch, expected_seed=11)
+        object_payload = authored_result()
+        object_payload["monsterDefeated"] = 0
+        object_payload["defeatedMonsterIds"] = {"unexpected": "M1"}
+        with self.assertRaises(KernelIntegrityError):
+            validate_authored_battle_result(object_payload, expected_seed=11)
+
     def test_party_hp_and_identity_are_strict(self) -> None:
         mutations = (
             ("negative hp", -1, 10),

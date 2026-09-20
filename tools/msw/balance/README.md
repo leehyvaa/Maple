@@ -21,8 +21,10 @@ CSV 숫자만 합산한 결과를 플레이 검증이라고 부르지 않습니�
 `quality=VALIDATED`에서는 정확 캐시 또는 검증 증거가 있는 셀만 사용하고 나머지 전투를 원본으로 보충합니다.
 `max_reference_battles`는 계정별 보충 예산이며 소진을 정상 미달성으로 바꾸지 않습니다.
 
-`BULK_FAST` 요청의 탐험 매크로 모형은 아직 구현되지 않았습니다. 현재는 명시적인
-`HYBRID_BATTLE_PROVIDER_FALLBACK`이며 W2/W3·10배 end-to-end 인수 완료를 뜻하지 않습니다.
+`BULK_FAST` 요청의 탐험 매크로 모형은 아직 구현되지 않았습니다. 현재는 전투 provider와
+원본 `Advance` 기반 메모리 탐험 드라이버를 결합하고 중간 분석용 체크포인트를 일괄 처리합니다.
+이는 W2/W3·10배 end-to-end 인수 완료를 뜻하지 않습니다. `HYBRID`는 현재 원래 live 요청 래퍼를
+보존한 전투 provider 경로이며, 두 모드의 실제 처리 경계는 `fidelity_manifest.json`에 구분합니다.
 전투 캐시 적중과 전체 속도 향상은 서로 다릅니다. 실제 병목 및 단계별 범위는
 `ACCELERATION_VALIDATION.md`와 실행별 `performance.json`을 확인합니다.
 
