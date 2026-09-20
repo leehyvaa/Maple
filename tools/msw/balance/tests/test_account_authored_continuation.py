@@ -32,6 +32,11 @@ class AuthoredAccountContinuation(unittest.TestCase):
         self.assertEqual(account["metrics"]["completed_runs"], 1)
         self.assertTrue(any(e["kind"] == "DUNGEON_SELECTION" for e in account["events"]))
         self.assertFalse(any(e["reason"] == "NOT_APPLIED" for e in account["events"]))
+        self.assertEqual({c["domain"]: c["status"] for c in account["coverage"]
+                          if c["domain"] in {"initial_crystals", "monthly_pass"}},
+                         {"initial_crystals": "MEASURED", "monthly_pass": "MEASURED"})
+        self.assertEqual(account["initial_state"]["resources"]["wallet"]["dimension_crystal"], 22)
+        self.assertFalse(any("could not be applied" in warning for warning in account["warnings"]))
         ledger = account_ledger(account)
         self.assertEqual(ledger["status"], "PASS", ledger["reconciliation"])
         self.assertEqual(account["metrics"]["in_progress_activities"], 0)

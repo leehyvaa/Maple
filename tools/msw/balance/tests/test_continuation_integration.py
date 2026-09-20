@@ -39,6 +39,17 @@ def run_fake(scenario, adapter=FakeRuntimeAdapter, snapshot=None):
 
 
 class ContinuationTests(unittest.TestCase):
+    def test_empty_auto_jobs_do_not_mask_ready_lifecycle_job(self):
+        from tools.msw.balance.player_policies import _jobs, _claimable_promotion_jobs, _busy_character_ids
+        state = {"pending": {"jobs": {"schemaVersion": 1}, "lifecycle": {"jobs": {
+            "schemaVersion": 1, "JOB_1": {"kind": "PROMOTE", "state": "READY", "characterId": "c1"}}}}}
+        self.assertEqual(len(_jobs(state)), 1)
+        self.assertEqual(_claimable_promotion_jobs(state)[0]["jobId"], "JOB_1")
+        self.assertIn("c1", _busy_character_ids(state))
+
+    def test_environment_boss_kill_without_player_participation_is_not_player_clear(self):
+        self.assertFalse(_explicit_boss_clear({"terminal": {"bossDefeated": True, "playerBossClear": False}}))
+        self.assertIsNone(_explicit_boss_clear({"terminal": {"bossDefeated": True, "playerBossClear": None}}))
     def test_online_pause_resume_is_not_a_second_attempt_or_early_goal(self):
         class Pausing(FakeRuntimeAdapter):
             calls = []

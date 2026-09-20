@@ -70,21 +70,8 @@ def _characters(state: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _jobs(state: dict[str, Any]) -> list[dict[str, Any]]:
-    candidates: list[Any] = []
-    for key in ("facility", "facilityState", "lifecycle", "pending", "pendingJobs", "jobs"):
-        value = state.get(key)
-        if isinstance(value, dict):
-            candidates.append(value.get("jobs", value if key == "jobs" else None))
-            lifecycle = value.get("lifecycle")
-            if isinstance(lifecycle, dict):
-                candidates.append(lifecycle.get("jobs"))
-    for candidate in candidates:
-        if isinstance(candidate, list):
-            return [row for row in candidate if isinstance(row, dict)]
-        if isinstance(candidate, dict):
-            return [row for key, row in candidate.items()
-                    if key != "schemaVersion" and isinstance(row, dict)]
-    return []
+    from .player_policies import _jobs as account_jobs
+    return account_jobs(state)
 
 
 def _active_promotion_characters(state: dict[str, Any]) -> set[str]:

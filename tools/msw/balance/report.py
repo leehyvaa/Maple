@@ -35,6 +35,7 @@ def tool_hashes() -> dict[str, str]:
 
 
 def build_report(result: dict, scenario: dict, snapshot: Any) -> dict:
+    from .reproducibility import replay_manifest
     summary = summarize(result, scenario)
     partial = any(t["unknown"] for profile in summary["profiles"] for t in profile["targets"])
     partial = partial or any(str(c.get("status", "")).upper() in {"PARTIAL", "UNKNOWN", "UNSUPPORTED", "FAILED", "ERROR", "NOT_APPLIED"}
@@ -65,10 +66,13 @@ def build_report(result: dict, scenario: dict, snapshot: Any) -> dict:
     status = "NO_ACCOUNT_RESULTS" if no_results else "PARTIAL_UNKNOWN_REMAINS" if partial else "COMPLETE_WITH_DECLARED_ASSUMPTIONS"
     return {"schema_version": 1, "tool_version": __version__, "status": status,
             "snapshot_id": snapshot.snapshot_id, "scenario_hash": scenario_hash(scenario), "scenario": scenario,
+            "input_provenance": {key: getattr(snapshot, "manifest", {}).get(key)
+                                 for key in ("kind", "parent_snapshot_id", "changes")},
             "execution": {"tool_source_hashes": tool_hashes(), "native_msw_execution": False,
                           "host_elapsed_is_user_time": False, "live_database_writes": 0},
             "coverage": result.get("coverage", []), "warnings": result.get("warnings", []),
             "summary": summary, "accounts": all_accounts,
+            "reproducibility": replay_manifest(all_accounts),
             "interpretation": {"time": "Milliseconds are elapsed since account start unless explicitly labelled epoch timestamps.",
                                "completion": "Complete means this declared horizon was simulated, not that every progression/diamond goal was reached or release-validated.",
                                "economy": "Net source state changes are reconciled to independent opening/closing balances; gross intra-action flows are not inferred.",
@@ -121,6 +125,7 @@ def write_report(report: dict, output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     write_json(output / "report.json", report)
     write_json(output / "summary.json", report["summary"])
+    write_json(output / "reproducibility.json", report.get("reproducibility", {}))
     write_json(output / "coverage.json", {"coverage": report["coverage"], "warnings": report["warnings"],
                "accounts": [{"profile_id": a["profile_id"], "seed": a["seed"], "status": a["status"],
                              "execution_control": a.get("execution_control"), "coverage": a.get("coverage"),

@@ -74,19 +74,22 @@ def _jobs(state: dict[str, Any]) -> list[dict[str, Any]]:
             lifecycle = value.get("lifecycle")
             if isinstance(lifecycle, dict):
                 candidates.append(lifecycle.get("jobs"))
+    # PendingJobs.jobs contains exploration jobs; lifecycle.jobs is a separate
+    # collection. An empty exploration mapping must not mask READY promotions.
+    result = []
+    seen: set[tuple[str, str]] = set()
     for candidate in candidates:
-        if isinstance(candidate, list):
-            return [row for row in candidate if isinstance(row, dict)]
-        if isinstance(candidate, dict):
-            result = []
-            for key, row in candidate.items():
-                if key == "schemaVersion" or not isinstance(row, dict):
-                    continue
-                copied = dict(row)
-                copied.setdefault("jobId", str(key))
+        entries = candidate.items() if isinstance(candidate, dict) else enumerate(candidate) if isinstance(candidate, list) else ()
+        for key, row in entries:
+            if key == "schemaVersion" or not isinstance(row, dict):
+                continue
+            copied = dict(row)
+            copied.setdefault("jobId", str(key))
+            identity = (str(copied["jobId"]), str(copied.get("kind", copied.get("jobKind", ""))))
+            if identity not in seen:
                 result.append(copied)
-            return result
-    return []
+                seen.add(identity)
+    return result
 
 
 def _inventory_entries(state: dict[str, Any]) -> list[dict[str, Any]]:

@@ -93,6 +93,8 @@ def compare_reports(baseline: dict, candidate: dict, goals: dict | None = None) 
         raise InputError("Paired balance comparison requires the exact same scenario, policies and seeds")
     if baseline.get("execution", {}).get("tool_source_hashes") != candidate.get("execution", {}).get("tool_source_hashes"):
         raise InputError("Tool implementation changed between runs; regenerate both baselines")
+    from .reproducibility import paired_input_contract
+    input_contract = paired_input_contract(baseline, candidate)
     before, after = _accounts(baseline), _accounts(candidate)
     if not before or set(before) != set(after):
         raise InputError("Comparison requires matching, nonempty profile/seed populations")
@@ -152,6 +154,7 @@ def compare_reports(baseline: dict, candidate: dict, goals: dict | None = None) 
     return {"schema_version": 1, "status": "PAIRED_COMPARISON" if population_complete and all(r["status"] == "COMPARABLE" for r in target_deltas) else "PARTIAL_COMPARISON",
             "baseline_snapshot_id": baseline["snapshot_id"], "candidate_snapshot_id": candidate["snapshot_id"],
             "scenario_hash": baseline["scenario_hash"], "paired_accounts": len(before),
+            "input_contract": input_contract,
             "target_deltas": target_deltas, "metric_deltas": metrics, "economy_deltas": economy_deltas,
             "baseline_goals": evaluate_goals(baseline, goals), "candidate_goals": evaluate_goals(candidate, goals)}
 

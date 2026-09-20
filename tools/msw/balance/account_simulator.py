@@ -263,12 +263,28 @@ def _call_action(adapter: Any, handle: Any, kind: str, params: dict[str, Any], n
 def _result_completed(result: dict[str, Any]) -> bool:
     if result.get("ok") is False or result.get("authoritative") is False:
         return False
-    if str(result.get("status", "")).upper() in {"PAUSED_ONLINE_WINDOW", "RUNNING", "PENDING"}:
+    if str(result.get("status", "")).upper() in {"PAUSED_ONLINE_WINDOW", "RUNNING", "PENDING", "ERROR_HOST_BOUNDARY", "ERROR", "UNSUPPORTED"}:
         return False
     if result.get("ok") is True:
         return True
     status = str(result.get("status", "")).upper()
     return status in {"OK", "COMPLETE", "SUCCESS"} and result.get("authoritative", True) is not False
+
+
+def _configured_action_completed(kind: str, result: dict[str, Any]) -> bool:
+    """An accepted scenario input is not an authoritative game outcome.
+
+    INITIAL_PROFILE and the explicitly configured energy exchange intentionally
+    carry authoritative=False. Accept their successful host transaction without
+    relabelling them as product features, rewards or expedition completions.
+    """
+    if _result_completed(result):
+        return True
+    codes = {"INITIAL_PROFILE": {"OK_SCENARIO_INITIAL_PROFILE", "DUPLICATE"},
+             "ENERGY_EXCHANGE": {"OK_SCENARIO_RULE", "DUPLICATE"}}
+    return (kind in codes and result.get("ok") is True and _result_supported(result)
+            and result.get("source") == "SCENARIO_INITIAL_OR_EXCHANGE"
+            and result.get("status") == "OK" and result.get("code") in codes[kind])
 
 
 def _result_supported(result: dict[str, Any]) -> bool:
@@ -296,6 +312,8 @@ def _explicit_boss_clear(result: dict[str, Any]) -> bool | None:
     terminal = result.get("terminal")
     if not isinstance(terminal, dict):
         return None
+    if "playerBossClear" in terminal:
+        return terminal["playerBossClear"] if type(terminal["playerBossClear"]) is bool else None
     for key in ("bossDefeated", "bossCleared"):
         if type(terminal.get(key)) is bool:
             return terminal[key]
@@ -382,6 +400,37 @@ def _next_resource_or_job_time(snapshot: Any, state: dict[str, Any], now_ms: int
         if affordable > now_ms:
             times.append(affordable)
     return min(times) if times else None
+
+
+def _observed_dispatch_blockers(state: dict[str, Any], energy_cost: int | None) -> list[dict[str, Any]]:
+    """Policy waits from observed state; these are not fabricated source replies."""
+    from .player_policies import _busy_character_ids, _pending_offers
+    blockers = []
+    current = (_energy_view(state) or {}).get("current")
+    if energy_cost is not None and isinstance(current, (int, float)) and current < energy_cost:
+        blockers.append({"domain": "energy", "reason": "OBSERVED_INSUFFICIENT_ENTRY_ENERGY",
+                         "current": current, "required": energy_cost})
+    roster = (state.get("roster") or {}).get("squads")
+    if isinstance(roster, dict):
+        active = next((s for s in roster.get("squads", []) if isinstance(s, dict)
+                       and s.get("squadId") == roster.get("activeSquadId")), None)
+        if isinstance(active, dict):
+            selected = set(active.get("memberIds") or [])
+            busy = _busy_character_ids(state)
+            for character in _all_characters(state):
+                identity = character.get("characterId")
+                if identity not in selected:
+                    continue
+                if identity in busy or character.get("runLockId"):
+                    blockers.append({"domain": "availability", "reason": "SELECTED_CHARACTER_JOB_LOCKED",
+                                     "character_id": identity})
+                elif _pending_offers(character):
+                    blockers.append({"domain": "growth", "reason": "SELECTED_CHARACTER_GROWTH_CHOICE_PENDING",
+                                     "character_id": identity})
+                elif (character.get("injury") or {}).get("severity") == "HEAVY":
+                    blockers.append({"domain": "availability", "reason": "SELECTED_CHARACTER_HEAVY_INJURY",
+                                     "character_id": identity})
+    return blockers
 
 
 class _EnergyOpportunityTracker:
@@ -936,7 +985,8 @@ def _run_maintenance(adapter: Any, handle: Any, snapshot: Any, state: dict[str, 
                      profile: dict[str, Any], now_ms: int, events: list[dict[str, Any]],
                      energy_tracker: _EnergyOpportunityTracker,
                      action_budget: dict[str, int] | None = None, *,
-                     until_ms: int | None = None, maintenance_ms: int = 0) -> tuple[dict[str, Any], int]:
+                     until_ms: int | None = None, maintenance_ms: int = 0,
+                     observation_callback: Any = None) -> tuple[dict[str, Any], int]:
     attempted: set[str] = set()
     emitted_delays: set[str] = set()
     completed_actions = 0
@@ -980,9 +1030,15 @@ def _run_maintenance(adapter: Any, handle: Any, snapshot: Any, state: dict[str, 
                              "runtime_adapter:call_action" if supported else "runtime_adapter:unsupported",
                              {"action": action["kind"], "result": _safe_result(result),
                               "policy_reason": action["reason"]}))
+        if callable(observation_callback) and not (isinstance(adapter, GuardedAdapter) and adapter.control.halted):
+            observation_callback(state, action_ms)
         # A rejected action also occupies the explicitly assumed management time.
         # Never execute a whole maintenance batch at one clock and charge it later.
         completed_actions += 1
+        if supported and _result_completed(result) and action["kind"] in {"START_PROMOTION", "START_HEAL", "START_SCOUT"}:
+            # A newly created zero-duration job can become READY immediately.
+            # Permit a fresh source refresh; do not replay the start operation.
+            attempted = {key for key in attempted if not key.startswith("GET_LIFECYCLE:")}
         if not supported:
             continue
     return state, completed_actions
@@ -1000,28 +1056,52 @@ def _profile_setup_evidence(snapshot: Any, before_state: dict[str, Any], state: 
     # Its captured before/after evidence, not a second grant expectation, is the
     # initial endowment boundary. No resource is credited here.
     initial_evidence = state.get("initialProfileEvidence", {})
-    if isinstance(initial_evidence, dict) and initial_evidence:
-        captured_before = initial_evidence.get("balance_before")
-        if isinstance(captured_before, (int, float)) and not isinstance(captured_before, bool):
-            before_crystals = int(captured_before)
+    captured = isinstance(initial_evidence, dict) and bool(initial_evidence)
+    missing_evidence: list[str] = []
+    inconsistent_evidence: list[str] = []
+    if captured:
+        count_fields = ("balance_before", "balance_after", "scenario_initial_crystals",
+                        "initial_monthly_daily_crystals")
+        missing_evidence.extend(field for field in count_fields
+                                if type(initial_evidence.get(field)) is not int
+                                or initial_evidence[field] < 0)
+        if "balance_before" not in missing_evidence:
+            before_crystals = initial_evidence["balance_before"]
+        if "scenario_initial_crystals" not in missing_evidence and initial_evidence["scenario_initial_crystals"] != requested_crystals:
+            inconsistent_evidence.append("CAPTURED_ENDOWMENT_DIFFERS_FROM_PROFILE")
+        if "balance_after" not in missing_evidence and initial_evidence["balance_after"] != observed_crystals:
+            inconsistent_evidence.append("CAPTURED_BALANCE_DIFFERS_FROM_OBSERVED_SETUP_STATE")
+    elif setup_result is not None and setup_result.get("code") == "DUPLICATE":
+        missing_evidence.append("DUPLICATE_WITHOUT_ORIGINAL_GRANT_OBSERVATION")
     try:
         monthly_daily = int(snapshot.value(
-            "CommerceRuleData", "ruleId", "MONTHLY_DAILY_CRYSTAL_QUANTITY", "numberValue")) if requested_monthly else 0
+            "CommerceRuleData", "ruleId", "MONTHLY_DAILY_CRYSTAL_QUANTITY", "integerValue")) if requested_monthly else 0
     except (AttributeError, KeyError, TypeError, ValueError):
         monthly_daily = None if requested_monthly else 0
-    setup_ok = setup_result is None or _result_completed(setup_result)
+    if monthly_daily is None or monthly_daily < 0:
+        missing_evidence.append("AUTHORED_MONTHLY_INTEGER_VALUE_UNAVAILABLE")
+        monthly_daily = None
+    if (captured and "initial_monthly_daily_crystals" not in missing_evidence
+            and monthly_daily is not None and initial_evidence["initial_monthly_daily_crystals"] != monthly_daily):
+        inconsistent_evidence.append("CAPTURED_MONTHLY_GRANT_DIFFERS_FROM_AUTHORED_RULE")
+    setup_ok = setup_result is None or _configured_action_completed("INITIAL_PROFILE", setup_result)
     expected_after = None
     if before_crystals is not None and monthly_daily is not None and setup_ok:
         expected_after = before_crystals + requested_crystals + monthly_daily
-    if requested_crystals == 0 and not requested_monthly:
-        crystal_status = "NOT_REQUESTED"
-    elif observed_crystals is None or expected_after is None:
+    if not setup_ok or inconsistent_evidence:
+        crystal_status = "NOT_APPLIED"
+    elif observed_crystals is None or expected_after is None or missing_evidence:
         crystal_status = "UNKNOWN"
+    elif requested_crystals == 0 and not requested_monthly and observed_crystals == expected_after:
+        crystal_status = "NOT_REQUESTED"
     elif observed_crystals == expected_after:
         crystal_status = "MEASURED"
     else:
         crystal_status = "NOT_APPLIED"
+    if crystal_status == "NOT_APPLIED":
         warnings.append("Initial profile crystal mutation differs from the authored endowment plus monthly day-0 grant")
+    elif crystal_status == "UNKNOWN":
+        warnings.append("Initial profile evidence is incomplete: " + ", ".join(missing_evidence or ["SETUP_BALANCE_UNAVAILABLE"]))
     result.append(_Coverage("initial_crystals", crystal_status, "RuntimeAdapter.export_state",
                             "setup before/after balance compared with authored scenario and monthly grant"))
     events.append(_event(0, "PROFILE_CONFIG", "economy", "dimension_crystal", 0,
@@ -1029,6 +1109,9 @@ def _profile_setup_evidence(snapshot: Any, before_state: dict[str, Any], state: 
                          {"requested": requested_crystals, "before": before_crystals,
                           "monthly_day0": monthly_daily, "expected_after": expected_after,
                           "observed": observed_crystals,
+                          "captured_evidence": copy.deepcopy(initial_evidence) if captured else None,
+                          "missing_evidence": missing_evidence, "inconsistent_evidence": inconsistent_evidence,
+                          "monthly_rule_column": "CommerceRuleData.integerValue",
                           "profile_application": state.get("profileApplication")}))
     observed_monthly = _monthly_pass_observed(state)
     if not requested_monthly:
@@ -1094,7 +1177,7 @@ def _execute_scheduled_action(adapter: Any, handle: Any, state: dict[str, Any], 
     state = _export(adapter, handle)
     events.extend(_state_diff_events(before, state, event_ms, action["kind"]))
     energy_tracker.sync(state, event_ms)
-    completed = supported and _result_completed(result)
+    completed = supported and _configured_action_completed(action["kind"], result)
     events.append(_event(event_ms, "SCHEDULED_ACTION", "account", action["kind"],
                          1 if completed else 0,
                          str(result.get("code", result.get("status", "UNKNOWN"))),
@@ -1162,7 +1245,8 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
     setup_result: dict[str, Any] | None = None
     events: list[dict[str, Any]] = BoundedEvents(control, int(scenario.get("max_events_per_account", 100000)))
     captured = state.get("initialProfileEvidence")
-    if isinstance(captured, dict) and isinstance(captured.get("balance_before"), (int, float)):
+    if (isinstance(captured, dict) and type(captured.get("balance_before")) is int
+            and type(captured.get("balance_after")) is int):
         opening_balances["resources.wallet.dimension_crystal"] = captured["balance_before"]
         amount = captured.get("balance_after", captured["balance_before"]) - captured["balance_before"]
         if amount:
@@ -1179,15 +1263,23 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
         state = _export(adapter, handle)
         events.extend(_state_diff_events(before, state, 0, "INITIAL_PROFILE"))
         events.append(_event(0, "ACTION", "account", str(profile.get("id", "")),
-                             1 if _result_completed(setup_result) else 0,
+                             1 if _configured_action_completed("INITIAL_PROFILE", setup_result) else 0,
                              str(setup_result.get("code", setup_result.get("status", "UNKNOWN"))),
                              "runtime_adapter:call_action" if setup_supported else "runtime_adapter:unsupported",
                              {"action": "INITIAL_PROFILE", "result": _safe_result(setup_result),
                               "scenario_endowment": True}))
-        if not setup_supported or not _result_completed(setup_result):
+        if not setup_supported or not _configured_action_completed("INITIAL_PROFILE", setup_result):
             warnings.append("Initial profile endowment/entitlement could not be applied by the runtime adapter")
     account_coverage.extend(_profile_setup_evidence(
         snapshot, setup_before_state, state, profile, setup_result, events, warnings))
+    # A profile whose requested starting conditions could not be verified is not
+    # a valid member of a baseline/candidate cohort. Do not simulate it as free.
+    initial_state = copy.deepcopy(state)
+    if any(entry.domain in {"initial_crystals", "monthly_pass"}
+           and entry.status in {"UNKNOWN", "NOT_APPLIED"} for entry in account_coverage):
+        control.stop("INCOMPLETE", "INITIAL_PROFILE_UNVERIFIED", 0,
+                     evidence={"domains": [entry.domain for entry in account_coverage
+                                           if entry.status in {"UNKNOWN", "NOT_APPLIED"}]})
     targets = [target for target in scenario.get("targets", []) if isinstance(target, dict)]
     milestones: dict[str, int | None] = {str(target.get("id")): None for target in targets if target.get("id")}
     metrics: dict[str, Any] = {"completed_runs": 0, "run_attempts": 0, "dungeon_clears": {},
@@ -1196,6 +1288,8 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                                "boss_clears": {}, "stable_completed_runs": 0,
                                "max_stable_completed_runs": 0, "run_history": []}
     _mark_milestones(snapshot, state, targets, milestones, metrics, 0)
+    def observe_maintenance(observed_state, at_ms):
+        _mark_milestones(snapshot, observed_state, targets, milestones, metrics, at_ms)
 
     timing = scenario["timing"]
     assumed_run_ms = max(1, int(float(timing["assumed_run_minutes"]) * MINUTE_MS))
@@ -1343,13 +1437,14 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
             if pending_activity is None:
                 state, maintenance_count = _run_maintenance(adapter, handle, snapshot, state, profile, cursor_ms,
                                                             events, energy_tracker, auto_action_budget,
-                                                            until_ms=end_ms, maintenance_ms=maintenance_ms)
+                                                            until_ms=end_ms, maintenance_ms=maintenance_ms,
+                                                            observation_callback=observe_maintenance)
             if maintenance_count:
                 cursor_ms += maintenance_count * maintenance_ms
                 day_stats["assumed_active_ms"] += maintenance_count * maintenance_ms
 
-            # Exchanges are a player budget/intention.  The adapter alone decides whether a real,
-            # currently-authored exchange exists and whether the account can pay it.
+            # Exchanges are explicit scenario transactions, not verified product
+            # features. The adapter alone mutates the finite wallet and energy.
             while (energy_exchanges_remaining > 0 and cursor_ms < end_ms
                    and cursor_ms + maintenance_ms <= end_ms and not control.halted and pending_activity is None):
                 before = state
@@ -1372,10 +1467,10 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                 events.extend(_state_diff_events(before, state, cursor_ms, action_kind))
                 energy_tracker.sync(state, cursor_ms)
                 events.append(_event(cursor_ms, "ACTION", "economy", "energy",
-                                     1 if _result_completed(result) else 0,
+                                     1 if _configured_action_completed(action_kind, result) else 0,
                                      str(result.get("code", result.get("status", "UNKNOWN"))),
                                      "runtime_adapter:call_action" if supported else "runtime_adapter:unsupported",
-                                     {"intent": "scenario.energy_exchanges_per_day", "mode": exchange_mode,
+                                     {"action": action_kind, "intent": "scenario.energy_exchanges_per_day", "mode": exchange_mode,
                                       "product_rule": False,
                                       "scenario_evidence": str(exchange_cfg.get("evidence", "")),
                                       "result": _safe_result(result)}))
@@ -1383,7 +1478,7 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                     warnings.append("Energy exchange intent is unsupported by the runtime adapter")
                     break
                 energy_exchanges_remaining -= 1
-                if _result_completed(result):
+                if _configured_action_completed(action_kind, result):
                     cursor_ms += maintenance_ms
                     day_stats["assumed_active_ms"] += maintenance_ms
                 else:
@@ -1485,7 +1580,8 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                     if completed:
                         state, maintenance_count = _run_maintenance(
                             adapter, handle, snapshot, state, profile, event_ms, events, energy_tracker,
-                            auto_action_budget, until_ms=end_ms, maintenance_ms=maintenance_ms)
+                            auto_action_budget, until_ms=end_ms, maintenance_ms=maintenance_ms,
+                            observation_callback=observe_maintenance)
                         cursor_ms = event_ms + maintenance_count * maintenance_ms
                         day_stats["assumed_active_ms"] += maintenance_count * maintenance_ms
                         _mark_milestones(snapshot, state, targets, milestones, metrics, cursor_ms)
@@ -1520,6 +1616,19 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                     continue
 
                 resumed = pending_activity is not None
+                blockers = [] if resumed else _observed_dispatch_blockers(state, expedition_energy_cost)
+                if blockers:
+                    _append_delay_events(events, blockers, cursor_ms)
+                    state, wake_ms = _wait_for_progress(adapter, handle, snapshot, state, cursor_ms, end_ms,
+                                                       events, energy_tracker)
+                    if wake_ms is None:
+                        break
+                    state, count = _run_maintenance(adapter, handle, snapshot, state, profile, wake_ms, events,
+                        energy_tracker, auto_action_budget, until_ms=end_ms, maintenance_ms=maintenance_ms,
+                        observation_callback=observe_maintenance)
+                    cursor_ms = wake_ms + count * maintenance_ms
+                    day_stats["assumed_active_ms"] += count * maintenance_ms
+                    continue
                 selection = ({"dungeon_id": pending_activity["dungeon_id"], "reason": "RESUME_SAME_AUTHORED_JOB",
                               "evidence": "PREVIOUS_PAUSED_EXPEDITION", "details": {}}
                              if resumed else choose_dungeon(snapshot, state, profile, metrics["run_history"]))
@@ -1598,7 +1707,8 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                 if completed:
                     state, maintenance_count = _run_maintenance(adapter, handle, snapshot, state, profile, event_ms,
                                                                 events, energy_tracker, auto_action_budget,
-                                                                until_ms=end_ms, maintenance_ms=maintenance_ms)
+                                                                until_ms=end_ms, maintenance_ms=maintenance_ms,
+                                                                observation_callback=observe_maintenance)
                     cursor_ms = event_ms + maintenance_count * maintenance_ms
                     day_stats["assumed_active_ms"] += maintenance_count * maintenance_ms
                     _mark_milestones(snapshot, state, targets, milestones, metrics, cursor_ms)
@@ -1609,7 +1719,8 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                                                        events, energy_tracker)
                     if wake_ms is not None:
                         state, count = _run_maintenance(adapter, handle, snapshot, state, profile, wake_ms,
-                            events, energy_tracker, auto_action_budget, until_ms=end_ms, maintenance_ms=maintenance_ms)
+                            events, energy_tracker, auto_action_budget, until_ms=end_ms, maintenance_ms=maintenance_ms,
+                            observation_callback=observe_maintenance)
                         cursor_ms = wake_ms + count * maintenance_ms
                         day_stats["assumed_active_ms"] += count * maintenance_ms
                         continue
@@ -1728,6 +1839,7 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
         "replica": replica,
         "events": events,
         "opening_balances": opening_balances,
+        "initial_state": initial_state,
         "daily": daily,
         "milestones": milestones,
         "milestone_status": milestone_status,

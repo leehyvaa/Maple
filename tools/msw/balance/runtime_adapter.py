@@ -29,9 +29,11 @@ from typing import Any, Iterator
 try:  # package import
     from .catalog_snapshot import CatalogSnapshot
     from .outcome_cache import OutcomeCache
+    from .native_random import NativeRandomStream
 except ImportError:  # direct tools/msw/balance path import used by standalone tests
     from catalog_snapshot import CatalogSnapshot
     from outcome_cache import OutcomeCache
+    from native_random import NativeRandomStream
 
 
 ACCOUNT_DOMAINS = (
@@ -207,6 +209,7 @@ class _AccountState:
     stored: dict[str, str]
     records: dict[str, str]
     stores: dict[str, Any]
+    native_random: Any = None
     expedition_index: int = 0
     action_index: int = 0
     last_case: Any = None
@@ -394,6 +397,8 @@ class RuntimeAdapter:
                     context["elapsedSeconds"] += delta / 1000.0
                 context["utcMs"] = target_elapsed
             self._authored._install_connected_engine_context(case, context)
+            native_random = NativeRandomStream(case.lua, seed)
+            native_random.bind(case.lua)
             login = self._bootstrap.load_once(case)
             if not login.get("requestReady") or login.get("hydratedDomainCount") != len(ACCOUNT_DOMAINS):
                 raise RuntimeError("authored bootstrap did not produce a ready 13-domain account")
@@ -415,6 +420,7 @@ class RuntimeAdapter:
             stored=stored,
             records=dict(stored),
             stores=stores,
+            native_random=native_random,
             last_case=case,
         )
         handle = _RuntimeHandle(self, state)
@@ -425,6 +431,27 @@ class RuntimeAdapter:
             else:
                 state.profile_application = "SCENARIO_INITIAL_PROFILE_NOT_APPLIED"
         return handle
+
+    @contextlib.contextmanager
+    def _native_random_scope(self, state: _AccountState) -> Iterator[None]:
+        """Reconnect native math RNG when existing probes create a new host.
+
+        The shared snapshot/probe files and their strict clock/GUID context are
+        unchanged. Preserve one native stream across dispatch/live/settlement,
+        rather than reseeding or replacing any authored random algorithm.
+        """
+        original = self._authored._install_connected_engine_context
+
+        def install(case: Any, context: dict[str, Any] | None) -> None:
+            original(case, context)
+            if context is not None:
+                state.native_random.bind(case.lua)
+
+        self._authored._install_connected_engine_context = install
+        try:
+            yield
+        finally:
+            self._authored._install_connected_engine_context = original
 
     def _set_now(self, state: _AccountState, now_ms: int) -> None:
         now_ms = _safe_int(now_ms, "now_ms")
@@ -539,6 +566,22 @@ class RuntimeAdapter:
         report = result.get("report") if isinstance(result.get("report"), dict) else {}
         summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
         settlement = result.get("settlement") if isinstance(result.get("settlement"), dict) else {}
+        logical_session = live.get("_logicalSession") or {}
+        actual_run = logical_session.get("run") or {}
+        environment = actual_run.get("environment") or {}
+        player_id = actual_run.get("playerPartyId")
+        player = (actual_run.get("parties") or {}).get(player_id) or {}
+        main_boss_defeated = environment.get("bossDefeated")
+        player_boss_clear = None
+        if main_boss_defeated is False:
+            player_boss_clear = False
+        elif main_boss_defeated is True:
+            session = environment.get("bossSession")
+            if isinstance(session, dict) and isinstance(session.get("participants"), dict):
+                entry = session["participants"].get(player_id)
+                player_boss_clear = isinstance(entry, dict) and entry.get("state") == "COMPLETED"
+            elif type(player.get("bossExitReady")) is bool:
+                player_boss_clear = player["bossExitReady"] and player.get("lastBossTier") != "HIDDEN"
         outcome_code = str(summary.get("outcomeCode", ""))
         cleared: bool | None
         if outcome_code == "SUCCESS":
@@ -557,7 +600,11 @@ class RuntimeAdapter:
             "combatCount": int(summary.get("combatCount", 0) or 0),
             "eventCount": int(summary.get("eventCount", 0) or 0),
             "rivalEncounterCount": int(summary.get("rivalEncounterCount", 0) or 0),
-            "bossDefeated": summary.get("bossDefeated") if type(summary.get("bossDefeated")) is bool else None,
+            "bossDefeated": main_boss_defeated if type(main_boss_defeated) is bool else None,
+            "playerBossClear": player_boss_clear,
+            "bossContributionBp": player.get("bossContributionBp"),
+            "bossRewardEligible": player.get("bossRewardEligible"),
+            "bossObservationSource": "ACTUAL_FINAL_LOGICAL_SESSION_ENVIRONMENT_AND_PLAYER_PARTICIPANT",
             "hiddenBossDefeated": summary.get("hiddenBossDefeated") if type(summary.get("hiddenBossDefeated")) is bool else None,
             "cleared": cleared,
         }
@@ -658,7 +705,7 @@ class RuntimeAdapter:
         dispatch_ms = float(active.get("dispatchMs", 0.0)) if active is not None else 0.0
         live_ms = settlement_ms = 0.0
 
-        with self._modules.scope():
+        with self._modules.scope(), self._native_random_scope(state):
             if active is None:
                 try:
                     phase_started = time.perf_counter()
@@ -675,7 +722,7 @@ class RuntimeAdapter:
                             initial_stores=copy.deepcopy(state.stores),
                         )
                     dispatch_ms = (time.perf_counter() - phase_started) * 1000.0
-                except (AssertionError, RuntimeError, ValueError) as exc:
+                except Exception as exc:
                     return self._runtime_failure(
                         state, committed_context, exc, "DISPATCH",
                         "credit_authored_exploration_flow_probe.py:_measure_connected_dispatch",
@@ -948,6 +995,7 @@ class RuntimeAdapter:
             "profile": copy.deepcopy(state.profile),
             "profileApplication": state.profile_application,
             "initialProfileEvidence": copy.deepcopy(getattr(state, "initial_profile_details", {})),
+            "nativeRandom": state.native_random.evidence(),
             "hostStateUnknown": bool(state.host_state_unknown),
             "runtimeClockElapsedMs": max(0, int(state.engine_context["utcMs"])
                                          - state.epoch_offset_ms - state.origin_utc_ms),
@@ -1006,6 +1054,7 @@ class RuntimeAdapter:
         case = state.last_case
         with self._modules.scope():
             self._authored._install_connected_engine_context(case, state.engine_context)
+            state.native_random.bind(case.lua)
             owner = case.lua.globals().owner
             if owner is None:
                 raise RuntimeError("ACTION_CONTEXT_OWNER_MISSING")
@@ -1049,6 +1098,7 @@ class RuntimeAdapter:
         # application/domain classes required by the supported action methods.
         selections: dict[str, set[str] | None] = {
             "FacilityTrainingDomainLogic": {"NormalizeCharacter"},
+            "FacilityTrainingPolicyLogic": {"NormalizeCharacter"},
             "FacilityRandomPolicyLogic": {"LegacySequenceSeedV1"},
             "SkillSelectionPolicyLogic": None,
             "SkillMasteryProgressPolicyLogic": None,
@@ -1065,6 +1115,8 @@ class RuntimeAdapter:
             "SkillGrowthRuleCatalogLogic": None,
             "SkillEconomyCatalogLogic": None,
             "SkillDefinitionCatalogLogic": None,
+            "SkillLoadoutPolicyLogic": None,
+            "SkillCatalogLogic": None,
         }
         actions = importlib.import_module(f"{__package__}.domain_actions" if __package__ else "domain_actions")
         # load_class returns cached partial prototypes unchanged. Fill missing
@@ -1083,6 +1135,9 @@ class RuntimeAdapter:
             "PlayerDBManagerComponent",
             "BuildClientSnapshotJson",
         )
+        actions._load_selected(self, case, "PlayerDBManagerComponent", {"BuildExpeditionHeader"})
+        actions._load_selected(self, case, "PlayerCoreDataComponent", {"GetExpeditionProfile", "GetExpeditionProgression"})
+        actions._complete_class(self, case, "ExpeditionProfileDomainLogic")
 
     def call_action(self, handle: object, kind: str, params: dict, now_ms: int) -> dict:
         state = self._handle_state(handle)

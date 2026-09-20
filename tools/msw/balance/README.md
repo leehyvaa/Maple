@@ -4,6 +4,42 @@
 실제 계정 생성·탐험·정산·성장 메서드를 호출하여 가상 계정의 상태를 이어갑니다.
 CSV 숫자만 합산한 결과를 플레이 검증이라고 부르지 않습니다. Native MSW/Maker 실행 결과도 아닙니다.
 
+완료 라벨은 **지정한 작은 시나리오의 관측 기간을 실행했다는 뜻**이지, 최상급 던전·다이아·대량 유저 예측까지
+모두 검증했다는 뜻이 아닙니다. `runs/smoke01`은 과거 진단 자료이며 최신 검증으로 재사용하지 않습니다.
+
+현재 확정 기록은 **0.2.1 / `runs/continuation_final_03`**입니다. 전체 회귀 126 PASS,
+통합 실행 `PASS_BOUNDED_INTEGRATION`, 실제 산출물 검사 145 PASS를 회수했습니다.
+`VALIDATION.md`에 재현 명령·해시·실패 수정 이력·장기 미검증 범위를 기록했고,
+해당 실행 당시 문서는 `runs/continuation_final_03/VALIDATION_FINAL.md`에 함께 보존했습니다.
+`runs/continuation_final_02`는 검사 오판으로 exit 4였던 이전 기록이므로 최신 성공 결과와 섞지 않습니다.
+
+## 연결 검증과 재현 가능한 전체 작업 흐름
+
+고정 입력 `runs/baseline_inputs`를 유지한 상태에서 다음 명령은 무료/월정액 에너지/각인 예산 3프로필,
+입장 비용 10→9 후보, 별도 기준 재실행·동일 초기 상태 비교·명시적 목표 검사, 후보 9/8의 제한된 탐색, 원문 의도 AI 패키지,
+성장 분기용 **별도 진단 overlay** 실행을 묶습니다. 새 출력 이름을 사용하세요.
+
+```powershell
+python -B -m tools.msw.balance.validation_workflow --out tools/msw/balance/runs/continuation_final_04
+```
+
+`workflow_result.json`은 실제 실행한 단계와 비어 있지 않은 성장·스킬·승급·던전 전환 증거를 검사합니다.
+위 `continuation_final_04`는 새 실행 이름의 예시이며, 이미 존재하면 다른 이름을 사용합니다.
+검사를 만족하지 못하면 nonzero로 종료합니다. `workflow_progress.json`이나 중간 PASS만으로 전체 통과를 판단하지 않습니다.
+실제 최종 결과 경로와 명령·회귀 기록은 `VALIDATION.md`를 확인하세요.
+
+도구의 검증 성공과 후보의 채택 판정은 다릅니다. 후보가 명시적 목표에 실패하면 그 결과를 그대로
+`candidate_acceptance`에 남깁니다. 초기 지급 UNKNOWN, 호스트 오류, 성장 액션 또는 실제 변화 0회는
+COMPLETE 계정이나 순변화 원장 PASS로 대신할 수 없습니다. 정상적인 목표 미달성 CENSORED는 숨기지 않습니다.
+
+`continuation_growth_branch_overlay.json`의 경험치·마나석 환전액 증폭은 연결 분기를 작은 표본으로 실행하기 위한
+**변경 규칙 입력**입니다. 현행 밸런스 성장 예측, 무료/유료 유저 표본, 권장 운영 수치에 포함하지 않습니다.
+분석기가 중간 계정·보상·성공률을 만들어 넣는 대신, 변경 스냅샷의 실제 정산 메서드가 지급하고 원본 성장·승급이 소비합니다.
+성장 진단의 `min_clear_rate=0.0`은 패배한 첫 관측 뒤에도 다음 던전을 시험하는 **진단 전용 행동 정책**입니다.
+이는 실제 승률이 0이라는 모델도, 정상 탈출·안정 파밍의 합격 기준도, 운영 권고도 아닙니다.
+`test_growth_branch_continuation`은 원래의 서로 다른 실제 정산 던전 검사를 유지하며,
+정산의 3명 레벨 변화·스킬 슬롯 변화·승급 비용 차감·완료 수령의 승급 값까지 검사합니다.
+
 ## 기본 실행
 
 저장소 루트에서 Python과 기존 호스트 테스트의 `lupa` 의존성을 사용합니다.
@@ -32,12 +68,17 @@ python -B -m tools.msw.balance run --snapshot tools/msw/balance/runs/inputs_01 -
 | `report.json` | 전체 결과, 시나리오, 실행 버전, 표본 계정, 검증 범위 |
 | `targets.csv` | 목표별 P10/P50/P90, 도달 계정 수, 미달성·UNKNOWN |
 | `daily.csv`, `characters.csv` | 계정·날짜별 대원 레벨, 승급, 경험치, 능력치와 관측 상태 |
+| `skill_slots.csv`, `character_stats.csv` | 대원·날짜·슬롯별 장착 스킬, 숙련도 경험치/레벨 및 개별 스탯 |
+| `equipped_items.csv`, `engraving_sockets.csv` | 실제 장착 인스턴스·템플릿·레벨·각인 옵션/티어/값 |
 | `daily_resources.csv`, `economy.csv` | 재화별 보유량, 실제 순변화와 소비/공급 사유 |
+| `resource_flows.csv`, `resource_reconciliation.csv` | 행동별 순변화 및 시작 잔액 + 관측 변화 = 종료 잔액의 대조 |
+| `run_outcomes.csv` | 탐험·리그 정산, 정상 탈출/보스 증거, 접속 중단·재개와 source/host 시간 |
 | `events.jsonl`, `events.csv` | 행동과 정산의 시간순 원장. 출처와 전후 상태 포함 |
 | `bottlenecks.csv` | 실제로 막힌 조건, 영향받은 계정 수, 부족 재료 |
 | `metric_catalog.json` | 관측된 시계열의 경로·단위·집계 해석 |
 | `coverage.json` | 실제 실행된 경로, 미지원 경로, 입력 가정 |
 | `input_manifest.json`, `scenario.json` | 재현에 사용한 정확한 입력 |
+| `reproducibility.json` | 계정별 초기 상태·의미 있는 전체 결과의 해시; 이것만으로 재실행 일치를 주장하지 않음 |
 | `data/atlas.json` | 관련 CSV 원본 행, 정확한 행·열·파일 해시, 정적 코드 참조 |
 | `data/knobs.csv` | 수정 후보 숫자와 JSON 내부 위치, 현재값, 제약 |
 | `data/resource_flows.csv` | 몬스터 드롭·승급 소모·상점 교환의 데이터 연결 |
@@ -116,12 +157,50 @@ UNKNOWN은 성공 판정이나 최적 후보로 처리하지 않습니다.
 과금과 접속시간은 분리합니다. 같은 seed는 같은 초기 계정 생성 조건을 사용합니다.
 예산을 바꾸면서 초기 캐릭터 운까지 달라지지 않게 합니다.
 
+### 0.2.0의 재현 계약
+
+같은 seed만으로 비교가 재현된다고 가정하지 않습니다. 보고서에는 초기 지급 적용 뒤 첫 행동 전의
+`initial_state`, snapshot의 부모/변경 셀, 시나리오·도구 해시와 native RNG 관측을 기록합니다.
+`compare`는 이 증거가 없는 과거 보고서, 다른 초기 상태·도구·시나리오 또는 관계없는 입력을 거절합니다.
+옛 기준 한쪽과 새 도구 후보 한쪽을 섞지 말고 양쪽을 다시 실행해야 합니다.
+
+통합 실행의 `baseline_repeat`는 동일 기준을 별도로 다시 실행합니다. `baseline_replay_check.json`은
+실제 계정의 상태·행동 순서·목표·원장·원본 가상 시각·난수 관측을 대조하며 호스트 계산시간만 제외합니다.
+시나리오가 같은지 확인하는 것과 재실행 결과가 같은지 확인하는 것은 서로 다른 검사입니다.
+
+원본 각인은 `SkillEconomyCatalogLogic`의 `math.random`을 사용합니다. 0.1.0 호스트는 계정 seed를
+GUID에는 연결했지만 이 native RNG에는 연결하지 않아, 같은 기준을 재실행해도 각인이 달라질 수 있었습니다.
+`native_random.py`는 **같은 Lua 버전의 원래 math.random/randomseed 함수**에 계정 seed를 한 번 공급하고,
+원본 호출 인자·순서를 그대로 유지한 하나의 스트림을 dispatch/live/정산/재접속 호스트 사이에 보존합니다.
+제품 `DeterministicRandomLogic`이나 각인 확률·RNG 알고리즘은 변경하지 않습니다.
+이는 재현 가능한 호스트 native 입력이며 게시 MSW 엔진의 비트 단위 RNG 일치 검증은 아닙니다.
+원본이 인자 없이 다시 시드하면 이를 고정값으로 숨기지 않고 `nondeterministic_source_reseed`로 표시합니다.
+
+0.2.1의 통합 검사는 숫자 `delta`뿐 아니라 관측한 `before/after`를 비교합니다.
+예를 들어 실제 스킬 슬롯 `"" → "SK_SLOT_04"`는 숫자 delta가 0이어도 상태 변화입니다.
+반대로 성공 응답만 있거나 before/after가 같고 delta만 양수이면 변화 증거로 인정하지 않습니다.
+재화의 숫자 원장 값을 문자열 변화 횟수로 바꾸는 것은 아닙니다.
+
+### 상세 출력의 빈 값
+
+초기 대원의 `unique_skill_grade`는 원본 `character.uniqueSkillGrade`가 저장되지 않아 빈 값입니다.
+`unique_v2_*` 진화형 스킬의 CSV에도 grade 열이 없습니다. 원본 loader가 반환하는
+`generation_grade=COMMON`은 **카탈로그 파생 주석**이지 저장된 캐릭터 등급이나 추첨 필터가 아닙니다.
+따라서 빈 필드를 COMMON으로 채우지 않습니다. 고유 스킬 ID·실제 레벨과 슬롯별 숙련도는 별도로 남습니다.
+스킬 슬롯이 전부 비어 있는 기준 입력에서는 원본 숙련도 metadata도 없지만, 실제 장착 후에는
+`skill_slots.csv`에 `mastery_level/mastery_exp/source/grade/inherited_level`이 기록됩니다.
+
 `policy`는 탐험 지침 `SAFE/FAST/TREASURE/BOSS`, `growth_policy`는 레벨업 선택 방침입니다.
 `skill_priority`와 `equipment_policy`는 유저의 행동 가정입니다. 이런 선호를 실제 측정된 최적 전략으로 부르지 않습니다.
 `scheduled_actions`는 날짜·분 단위로 실제 지원 액션을 예약하는 시나리오 입력입니다. 현실 알림을 만들지 않습니다.
 
 초기 결정은 유한한 초기 조건입니다. 월정액은 보유를 가정하되 지급과 배율은 원본 규칙을 사용합니다.
 실제 결제 검증·월 예산→플랫폼 결제액 환산과는 다릅니다. 지원되지 않는 소비 정책은 결과에서 구별해야 합니다.
+초기 200 + 첫날 월정액 2 = 202는 `initialProfileEvidence`의 실제 적용 전후 값으로 확인합니다.
+월정액 지급액의 실제 열은 `CommerceRuleData.integerValue`입니다. 이미 적용한 초기 지급을 다시 더하지 않습니다.
+누락되거나 모순된 지급 증거는 UNKNOWN/NOT_APPLIED로 구별하고 계정의 후속 진행을 막습니다.
+정상적인 INITIAL_PROFILE 중복 응답 및 명시적 에너지 교환의 성공은 시나리오 트랜잭션으로 집계하되,
+`authoritative=false`를 유지하여 검증된 제품 기능이나 탐험 성공으로 바꾸지 않습니다.
 차원 결정 1개→에너지100은 사용자 제안 규칙으로 `energy_exchange.mode=SCENARIO_RULE`을 명시해야 합니다.
 원본에 구현된 교환이라고 주장하지 않습니다.
 

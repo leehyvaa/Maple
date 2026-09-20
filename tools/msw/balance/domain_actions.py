@@ -225,7 +225,7 @@ def apply_action(adapter, handle, kind: str, params: dict, now_ms: int) -> dict:
                 _install_league(adapter, case)
             else:
                 _install_action_dependencies(adapter, case, name)
-            target = _load(case, name)
+            target = _complete_class(adapter, case, name)
             if target is None or target[method] is None:
                 return {"ok": False, "supported": False, "status": "UNSUPPORTED", "code": "APPLICATION_METHOD_UNAVAILABLE", "kind": kind}
             args = _arguments(kind, params, owner, _version(owner), operation_id, case)
@@ -307,7 +307,7 @@ def _install_action_dependencies(adapter, case, application):
         # Names absent in a snapshot are not invented. The application will identify
         # its precise missing dependency if this catalog/version uses another name.
         if any(p.endswith("/" + name + ".mlua") for p in adapter.snapshot.manifest["files"]):
-            _load(case, name)
+            _complete_class(adapter, case, name)
     if application in {"FacilityJobApplicationLogic", "SkillEquipmentApplicationLogic", "EngravingInheritanceLogic"}:
         _load_selected(adapter, case, "ExpeditionProfileDomainLogic", {"ResolveDisplay"})
         _load_selected(adapter, case, "LeagueEmblemCatalogLogic", {
@@ -315,6 +315,8 @@ def _install_action_dependencies(adapter, case, application):
     if application == "FacilityJobApplicationLogic":
         _load_selected(adapter, case, "FacilityTrainingPolicyLogic", {"NormalizeCharacter", "GetPotentialGain"})
         _load_selected(adapter, case, "ClinicSlotPolicyLogic", {"BuildSlots", "FirstFree"})
+        for name in ("PendingJobComponent", "CharacterMetaDomainLogic", "GameplayFactOutboxLogic"):
+            _complete_class(adapter, case, name)
     if application == "ObjectiveProgressLogic":
         for name in ("ObjectiveCatalogLogic", "ObjectiveProgressLogic", "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic"):
             _complete_class(adapter, case, name)

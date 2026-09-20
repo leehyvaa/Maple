@@ -29,7 +29,7 @@ class FakeSnapshot:
             {"ruleId": "ENERGY_COST_PER_EXPEDITION", "numberValue": "10"},
         ],
         "CommerceRuleData": [
-            {"ruleId": "MONTHLY_DAILY_CRYSTAL_QUANTITY", "numberValue": "2"},
+            {"ruleId": "MONTHLY_DAILY_CRYSTAL_QUANTITY", "integerValue": "2"},
         ],
         "AutoDirectiveData": [
             {"directiveId": "SAFE"}, {"directiveId": "FAST"},
