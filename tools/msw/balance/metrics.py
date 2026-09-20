@@ -113,7 +113,12 @@ def summarize_target(accounts, target, days, horizon):
                       "unknown": unknown,
                       "possible_fraction_bounds": [count / total, min(total, count + unknown) / total] if total else None,
                       "sampling_interval_95": None if unknown else binomial_interval(count, total)})
+    model_levels = sorted({a.get("milestone_evidence", {}).get(identity, "EXACT_HOST") for a in accounts})
+    modelled = any(level != "EXACT_HOST" for level in model_levels)
     return {"target_id": identity, "label": target.get("label", identity), "definition": target,
+            **({"evidence_levels": model_levels, "outcome_basis": "CONDITIONAL_ANALYSIS_MODEL",
+                "model_uncertainty_included": False, "accuracy_status": "INSUFFICIENT_VALIDATION"}
+               if modelled else {}),
             "population": len(accounts), "reached": reached, "unknown": unknown,
             "censored": max(0, len(accounts) - reached - unknown), "quantiles": quantiles,
             "p10_days": quantiles["p10"]["days"], "p50_days": quantiles["p50"]["days"], "p90_days": quantiles["p90"]["days"],
@@ -195,12 +200,14 @@ def summarize(result, scenario):
         for dungeon_id, observations in sorted(dungeon_observations.items()):
             known = [value for value in observations if isinstance(value, bool)]
             wins = sum(known)
+            modelled = any((member.get("fidelity") or {}).get("conditional_on_model") for member in members)
             dungeon_stats.append({"dungeon_id": dungeon_id, "completed_settlements": len(observations),
                                   "confirmed_clears": wins, "confirmed_failures": len(known) - wins,
                                   "unknown_outcomes": len(observations) - len(known),
                                   "conditional_clear_rate": wins / len(known) if known else None,
                                   "sampling_interval_95": binomial_interval(wins, len(known)),
-                                  "evidence": "ACTUAL_OBSERVED_OUTCOMES_AT_PLAYED_ACCOUNT_STATES_NOT_FIXED_POWER_WIN_RATE"})
+                                  "evidence": "MODEL_CONDITIONAL_ACCOUNT_OUTCOMES_NOT_INDEPENDENT_SOURCE_SAMPLES" if modelled else
+                                              "ACTUAL_OBSERVED_OUTCOMES_AT_PLAYED_ACCOUNT_STATES_NOT_FIXED_POWER_WIN_RATE"})
         for entry in economy.values():
             entry["basis"] = "NET_CHANGE_PER_ACTION_NOT_GROSS_INTRAACTION_TRANSFERS"
             entry["incomplete_accounts"] = incomplete_count

@@ -20,6 +20,8 @@ class AccountExecutionControl:
     host_state_unknown: bool = False
     last_verified_at_ms: int = 0
     evidence: dict[str, Any] = field(default_factory=dict)
+    max_work_units: int | None = None
+    work_units: int = 0
 
     def stop(self, status: str, reason: str, now_ms: int, *, host_unknown: bool = False,
              evidence: dict[str, Any] | None = None) -> None:
@@ -37,7 +39,10 @@ class AccountExecutionControl:
                 "stopped_at_ms": self.stopped_at_ms,
                 "host_state_unknown": self.host_state_unknown,
                 "last_verified_at_ms": self.last_verified_at_ms,
-                "evidence": copy.deepcopy(self.evidence)}
+                "evidence": copy.deepcopy(self.evidence),
+                **({"simulation_work_budget": self.max_work_units, "work_units": self.work_units,
+                    "work_unit": "ADAPTER_ACTION_OR_EXPEDITION_ENTRY_NOT_BATTLE_TICK"}
+                   if self.max_work_units is not None else {})}
 
 
 class BoundedEvents(list):
@@ -100,6 +105,13 @@ class GuardedAdapter:
     def _invoke(self, callback: Callable, now_ms: int, kind: str) -> dict[str, Any]:
         if self.control.halted:
             return self._stopped_result()
+        if self.control.max_work_units is not None:
+            if self.control.work_units >= self.control.max_work_units:
+                self.control.stop("BUDGET_EXHAUSTED", "SIMULATION_WORK_BUDGET", now_ms,
+                                  evidence={"work_units": self.control.work_units, "action": kind})
+                return {"ok": False, "supported": True, "status": "BUDGET_EXHAUSTED",
+                        "code": "SIMULATION_WORK_BUDGET", "authoritative": False, "statePreserved": True}
+            self.control.work_units += 1
         self._last_call_ms = int(now_ms)
         try:
             result = callback()
@@ -111,6 +123,14 @@ class GuardedAdapter:
         if not isinstance(result, dict):
             result = {"ok": bool(result)}
         status = str(result.get("status", "")).upper()
+        try:
+            from .fidelity import MODEL_STOP_STATUSES
+        except ImportError:
+            from fidelity import MODEL_STOP_STATUSES
+        if status in MODEL_STOP_STATUSES:
+            self.control.stop(status, str(result.get("code", status)), now_ms,
+                              host_unknown=result.get("hostStateUnknown") is True,
+                              evidence={"action": kind, "model_failure": True})
         if (status == "ERROR_HOST_BOUNDARY" or result.get("code") == "ACCOUNT_HOST_STATE_UNKNOWN"
                 or result.get("hostStateUnknown") is True):
             result = {**result, "ok": False, "authoritative": False, "statePreserved": False}

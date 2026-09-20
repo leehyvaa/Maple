@@ -48,25 +48,32 @@ def _origin(reason: str, resource: str, amount: int | float) -> str:
     return "SOURCE_ACTION_NET_CHANGE"
 
 
-def account_ledger(account: dict[str, Any]) -> dict[str, Any]:
-    opening = account.get("opening_balances")
-    closing = balance_snapshot(account.get("final_state") or {})
-    totals: dict[str, int | float] = {}
-    flows = []
+def iter_account_flows(account: dict[str, Any]):
+    """Project each recorded flow without loading an entire event journal."""
     for index, event in enumerate(account.get("events", [])):
         path = str(event.get("resource_id", ""))
         resource = balance_key(path)
         amount = event.get("delta")
         if event.get("kind") != "STATE_DELTA" or resource is None or not finite(amount) or amount == 0:
             continue
-        path = _canonical_balance_path(path)
-        totals[path] = totals.get(path, 0) + amount
         details = event.get("details") or {}
-        flows.append({"event_index": index, "time_ms": event["time_ms"], "balance_path": path,
-                      "resource_id": resource, "delta": amount, "reason": event.get("reason"),
-                      "before": details.get("before"), "after": details.get("after"),
-                      "origin": _origin(str(event.get("reason", "")), resource, amount),
-                      "basis": "NET_PER_ACTION_OBSERVATION_NOT_GROSS_TRANSFER"})
+        yield {"event_index": index, "time_ms": event["time_ms"], "balance_path": _canonical_balance_path(path),
+               "resource_id": resource, "delta": amount, "reason": event.get("reason"),
+               "before": details.get("before"), "after": details.get("after"),
+               "origin": _origin(str(event.get("reason", "")), resource, amount),
+               "basis": "NET_PER_ACTION_OBSERVATION_NOT_GROSS_TRANSFER"}
+
+
+def account_ledger(account: dict[str, Any], *, include_flows: bool = True) -> dict[str, Any]:
+    opening = account.get("opening_balances")
+    closing = balance_snapshot(account.get("final_state") or {})
+    totals: dict[str, int | float] = {}
+    flows = []
+    for flow in iter_account_flows(account):
+        path, amount = flow["balance_path"], flow["delta"]
+        totals[path] = totals.get(path, 0) + amount
+        if include_flows:
+            flows.append(flow)
     rows = []
     for path in sorted(set(opening or {}) | set(closing) | set(totals)):
         initial = opening.get(path, 0) if isinstance(opening, dict) else None

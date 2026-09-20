@@ -57,8 +57,11 @@ def _copy_json(value: Any) -> Any:
 
 
 def _runtime_adapter(snapshot: Any, scenario: dict[str, Any]) -> Any:
-    module = importlib.import_module(f"{__package__}.runtime_adapter" if __package__ else "runtime_adapter")
-    cls = getattr(module, "RuntimeAdapter", None)
+    from .fidelity import execution_mode
+    fast = execution_mode(scenario) != "EXACT"
+    name = "fast_runtime_adapter" if fast else "runtime_adapter"
+    module = importlib.import_module(f"{__package__}.{name}" if __package__ else name)
+    cls = getattr(module, "FastRuntimeAdapter" if fast else "RuntimeAdapter", None)
     if cls is None:
         raise SimulationInputError("runtime_adapter.RuntimeAdapter is unavailable")
     return cls(snapshot.root, scenario)
@@ -234,9 +237,12 @@ def _safe_result(result: Any) -> dict[str, Any]:
         for key in ("ok", "code", "supported", "elapsed_ms", "status", "mode", "source", "reason",
                     "authoritative", "statePreserved", "expeditionIndex", "failureMethod", "failureDependency",
                     "failureLine", "failureBoundary", "claimed", "failed", "crystals_spent", "energy_granted",
-                    "monthly_crystals", "mutated", "changed", "duplicate"):
+                    "monthly_crystals", "mutated", "changed", "duplicate", "completed",
+                    "outcome_method", "accounting_method", "evidence_level"):
             if key in result and isinstance(result[key], (str, int, float, bool, type(None))):
                 safe[key] = result[key]
+        if isinstance(result.get("modelTransition"), dict):
+            safe["modelTransition"] = _copy_json(result["modelTransition"])
         return safe
     return {"value": str(result)[:160]}
 
@@ -285,6 +291,12 @@ def _configured_action_completed(kind: str, result: dict[str, Any]) -> bool:
     return (kind in codes and result.get("ok") is True and _result_supported(result)
             and result.get("source") == "SCENARIO_INITIAL_OR_EXCHANGE"
             and result.get("status") == "OK" and result.get("code") in codes[kind])
+
+
+def _execution_completed(result: dict[str, Any], *, allow_model: bool = False) -> bool:
+    """Original success or an explicit conditional model settlement, not an override."""
+    from .fidelity import model_completed
+    return _result_completed(result) or (allow_model and model_completed(result))
 
 
 def _result_supported(result: dict[str, Any]) -> bool:
@@ -1220,14 +1232,22 @@ def _sync_run_energy(before: dict[str, Any], after: dict[str, Any], tracker: _En
 
 def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], profile: dict[str, Any],
                       profile_index: int, replica: int, coverage: list[_Coverage],
-                      warnings: list[str]) -> dict[str, Any]:
+                      warnings: list[str], *, event_sink_factory: Any = None,
+                      simulation_work_budget: int | None = None) -> dict[str, Any]:
     warning_start = len(warnings)
     control = AccountExecutionControl(fail_on_unsupported=scenario.get("fail_on_unsupported", False))
+    if simulation_work_budget is not None:
+        if type(simulation_work_budget) is not int or simulation_work_budget < 1:
+            raise SimulationInputError("simulation_work_budget must be a positive integer")
+        control.max_work_units = simulation_work_budget
     adapter = GuardedAdapter(adapter, control)
     seed = _profile_seed(int(scenario.get("seed", 0)), profile_index, replica,
                          scenario.get("paired_initial_conditions", True) is not False)
     try:
         handle = adapter.create_account(seed, copy.deepcopy(profile))
+        context_method = getattr(adapter, "set_analysis_context", None)
+        if callable(context_method):
+            context_method(handle, root_seed=int(scenario.get("seed", 0)), replica=replica)
     except Exception as exc:
         control.stop("ERROR_HOST_BOUNDARY", "INITIALIZATION_" + type(exc).__name__.upper(), 0, host_unknown=True)
         target_ids = [str(t["id"]) for t in scenario.get("targets", []) if t.get("id")]
@@ -1243,7 +1263,8 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
     from .resource_ledger import balance_snapshot
     opening_balances = balance_snapshot(setup_before_state)
     setup_result: dict[str, Any] | None = None
-    events: list[dict[str, Any]] = BoundedEvents(control, int(scenario.get("max_events_per_account", 100000)))
+    events: Any = (event_sink_factory(control) if event_sink_factory is not None else
+                   BoundedEvents(control, int(scenario.get("max_events_per_account", 100000))))
     captured = state.get("initialProfileEvidence")
     if (isinstance(captured, dict) and type(captured.get("balance_before")) is int
             and type(captured.get("balance_after")) is int):
@@ -1537,7 +1558,8 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                     result_dict = result if isinstance(result, dict) else {"ok": bool(result)}
                     state = _export(adapter, handle)
                     supported = _result_supported(result_dict)
-                    completed = supported and _result_completed(result_dict)
+                    completed = supported and _execution_completed(result_dict,
+                        allow_model=(scenario.get("runtime") or {}).get("mode", "EXACT") != "EXACT")
                     actual_elapsed = result_dict.get("elapsed_ms")
                     if isinstance(actual_elapsed, (int, float)) and actual_elapsed >= 0:
                         day_stats["runtime_elapsed_ms"] += int(actual_elapsed)
@@ -1652,7 +1674,8 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                 actual_elapsed = result_dict.get("elapsed_ms")
                 if isinstance(actual_elapsed, (int, float)) and actual_elapsed >= 0:
                     day_stats["runtime_elapsed_ms"] += int(actual_elapsed)
-                completed = _result_completed(result_dict)
+                completed = _execution_completed(result_dict,
+                    allow_model=(scenario.get("runtime") or {}).get("mode", "EXACT") != "EXACT")
                 cleared = _explicit_dungeon_clear(result_dict) if completed else None
                 boss_cleared = _explicit_boss_clear(result_dict) if completed else None
                 source_timing = result_dict.get("timing") if isinstance(result_dict.get("timing"), dict) else {}
@@ -1829,8 +1852,27 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
         for target_id in milestone_status:
             if milestone_status[target_id] != "REACHED":
                 milestone_status[target_id] = "UNKNOWN"
+    from .fidelity import account_evidence, execution_mode
+    fidelity = account_evidence(events, scenario) if execution_mode(scenario) != "EXACT" else None
+    if fidelity is not None:
+        provider = getattr(adapter, "battle_provider", None)
+        fidelity["configured_kernel_bank_id"] = getattr(provider, "kernel_bank_id", None)
+        if provider is not None:
+            from .battle_kernel import MODEL_VERSION
+            fidelity["model_version"] = MODEL_VERSION
+    if fidelity and fidelity["conditional_on_model"]:
+        account_coverage = [_Coverage(entry.domain, "MODELLED" if entry.domain == "expedition" else entry.status,
+                                     entry.source, entry.detail) for entry in account_coverage]
+    finish_context = getattr(adapter, "finish_analysis_context", None)
+    analysis_performance = finish_context(handle) if callable(finish_context) else None
     return {
         "status": "INCOMPLETE" if failed_boundary or incomplete_policy else "COMPLETE",
+        **({"hostTimingMs": {"battle_statistics": analysis_performance}}
+           if analysis_performance is not None else {}),
+        **({"fidelity": fidelity, "milestone_evidence": {
+            key: fidelity["evidence_level"] if value is None or fidelity["first_modelled_at_ms"] is None
+                or value >= fidelity["first_modelled_at_ms"] else "EXACT_HOST"
+            for key, value in milestones.items()}} if fidelity is not None else {}),
         "execution_control": control.describe(),
         "final_state_status": "LAST_VERIFIED_BEFORE_HOST_ERROR" if control.host_state_unknown else
                               "PARTIAL_OBSERVATION" if control.halted else "OBSERVED_AT_HORIZON",
@@ -1852,7 +1894,7 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
     }
 
 
-def simulate(snapshot: Any, scenario: dict[str, Any]) -> dict[str, Any]:
+def simulate(snapshot: Any, scenario: dict[str, Any], *, adapter_override: Any = None) -> dict[str, Any]:
     """Simulate each profile ``count`` times on a virtual clock.
 
     ``count`` is the number of deterministic replicas per profile.  Product
@@ -1863,7 +1905,7 @@ def simulate(snapshot: Any, scenario: dict[str, Any]) -> dict[str, Any]:
     _validate_minimal_scenario(scenario)
     if not hasattr(snapshot, "root") or not callable(getattr(snapshot, "rows", None)):
         raise SimulationInputError("snapshot must provide root and rows(name)")
-    adapter = _runtime_adapter(snapshot, scenario)
+    adapter = _runtime_adapter(snapshot, scenario) if adapter_override is None else adapter_override
     capabilities_method = getattr(adapter, "capabilities", None)
     capabilities = capabilities_method() if callable(capabilities_method) else {}
     action_caps = capabilities.get("actions", {}) if isinstance(capabilities, dict) else {}
@@ -1900,10 +1942,17 @@ def simulate(snapshot: Any, scenario: dict[str, Any]) -> dict[str, Any]:
         entry["status"] for account in accounts for entry in account.get("coverage", [])
         if entry.get("domain") == "expedition"
     }
-    aggregate_expedition = ("MEASURED" if "MEASURED" in expedition_statuses
+    aggregate_expedition = ("MODELLED" if "MODELLED" in expedition_statuses else "MEASURED" if "MEASURED" in expedition_statuses
                             else "UNSUPPORTED" if expedition_statuses == {"UNSUPPORTED"}
                             else "NOT_OBSERVED")
     coverage = [_Coverage(entry.domain, aggregate_expedition if entry.domain == "expedition" else entry.status,
                           entry.source, entry.detail) for entry in coverage]
+    statistics_method = getattr(adapter, "battle_statistics", None)
+    performance = ({"battle_statistics": statistics_method(),
+                    "logical_expedition_count": sum(row.get("metrics", {}).get("completed_runs", 0) for row in accounts),
+                    "logical_league_match_count": sum(row.get("metrics", {}).get("league_matches_completed", 0) for row in accounts),
+                    "completed_accounts": sum(row.get("status") == "COMPLETE" for row in accounts),
+                    "error_accounts": sum(row.get("status") != "COMPLETE" for row in accounts)}
+                   if callable(statistics_method) else None)
     return {"accounts": accounts, "coverage": [entry.as_dict() for entry in coverage],
-            "warnings": sorted(set(warnings))}
+            "warnings": sorted(set(warnings)), **({"performance": performance} if performance is not None else {})}

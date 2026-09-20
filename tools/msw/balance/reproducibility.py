@@ -6,6 +6,7 @@ No source random function or game state is changed by these checks.
 """
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from .catalog_snapshot import InputError, canonical, digest
@@ -63,6 +64,20 @@ def paired_input_contract(baseline: dict, candidate: dict) -> dict:
     tools = baseline.get("execution", {}).get("tool_source_hashes")
     if not tools or tools != candidate.get("execution", {}).get("tool_source_hashes"):
         raise InputError("Paired comparison requires nonempty identical tool hashes; regenerate both reports")
+    before_fidelity, after_fidelity = baseline.get("fidelity_manifest"), candidate.get("fidelity_manifest")
+    if (before_fidelity is None) != (after_fidelity is None):
+        raise InputError("Paired comparison cannot mix missing and recorded fidelity manifests")
+    if before_fidelity is not None:
+        for field in ("execution_mode", "requested_quality", "execution_configuration"):
+            if before_fidelity.get(field) != after_fidelity.get(field):
+                raise InputError("Paired comparison fidelity contract differs: " + field)
+        if baseline.get("snapshot_id") == candidate.get("snapshot_id") and (
+                before_fidelity.get("kernel_bank_ids") != after_fidelity.get("kernel_bank_ids")):
+            raise InputError("Same-source paired comparison must use the same frozen kernel bank revisions")
+    return _paired_source_population_contract(baseline, candidate)
+
+
+def _paired_source_population_contract(baseline: dict, candidate: dict) -> dict:
     source = baseline.get("snapshot_id")
     target = candidate.get("snapshot_id")
     parent = candidate.get("input_provenance", {}).get("parent_snapshot_id")
@@ -81,6 +96,52 @@ def paired_input_contract(baseline: dict, candidate: dict) -> dict:
             "snapshot_relationship": "SAME_SNAPSHOT" if source == target else "DIRECT_ANALYSIS_OVERLAY",
             "initial_states": rows,
             "repeatability": "NOT_ESTABLISHED_BY_MATCHING_INPUTS_ALONE"}
+
+
+def paired_model_input_contract(baseline: dict, candidate: dict) -> dict:
+    """Explicit A/B contract allowing only source-bound bank path differences.
+
+    The legacy strict comparison above remains strict. This is neither an A/A
+    replay check nor an EXACT-versus-model distribution acceptance test.
+    """
+    from .scenario_schema import scenario_hash
+    tools = baseline.get("execution", {}).get("tool_source_hashes")
+    if not tools or tools != candidate.get("execution", {}).get("tool_source_hashes"):
+        raise InputError("Model A/B comparison requires identical nonempty tool hashes")
+    fidelities = [report.get("fidelity_manifest") for report in (baseline, candidate)]
+    if not all(isinstance(value, dict) for value in fidelities):
+        raise InputError("Model A/B comparison requires both fidelity manifests")
+    first, second = fidelities
+    if first.get("execution_mode") not in {"HYBRID", "BULK_FAST"} or (
+            first.get("execution_mode") != second.get("execution_mode")):
+        raise InputError("Model A/B comparison requires the same fast mode, not an EXACT/model mixture")
+    if first.get("model_versions") != second.get("model_versions"):
+        raise InputError("Model A/B comparison requires the same model implementation version")
+    if not first.get("behavior_scenario_hash") or first.get("behavior_scenario_hash") != second.get("behavior_scenario_hash"):
+        raise InputError("Model A/B comparison requires the same behavior scenario")
+    effective = []
+    for report, fidelity in zip((baseline, candidate), fidelities):
+        scenario = report.get("scenario")
+        if not isinstance(scenario, dict) or scenario_hash(scenario) != report.get("scenario_hash"):
+            raise InputError("Recorded model scenario and scenario hash differ")
+        if fidelity.get("snapshot_id") != report.get("snapshot_id") or fidelity.get("tool_source_hashes") != tools:
+            raise InputError("Model fidelity source/tool identity differs from the report")
+        if fidelity.get("execution_configuration") != scenario.get("runtime", {}):
+            raise InputError("Recorded model execution configuration differs from its scenario")
+        value = copy.deepcopy(scenario)
+        value.setdefault("runtime", {}).pop("kernel_bank", None)
+        effective.append(value)
+    if effective[0] != effective[1] or first.get("requested_quality") != second.get("requested_quality"):
+        raise InputError("Model A/B may change only source-bound bank paths, not behavior, quality or budgets")
+    if baseline.get("snapshot_id") == candidate.get("snapshot_id") and first.get("kernel_bank_ids") != second.get("kernel_bank_ids"):
+        raise InputError("Same-source model comparisons must retain the same frozen bank revision")
+    result = _paired_source_population_contract(baseline, candidate)
+    return {**result, "status": "PASS_MODEL_BALANCE_INPUT_CONTRACT", "comparison_kind": "MODEL_BALANCE",
+            "baseline_scenario_hash": baseline["scenario_hash"], "candidate_scenario_hash": candidate["scenario_hash"],
+            "behavior_scenario_hash": first["behavior_scenario_hash"],
+            "allowed_scenario_differences": ["runtime.kernel_bank"],
+            "model_accuracy": "SEPARATE_INDEPENDENT_VALIDATION_REQUIRED",
+            "exact_repeatability_asserted": False}
 
 
 def first_difference(before: Any, after: Any, path: str = "") -> str | None:

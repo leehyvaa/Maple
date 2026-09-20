@@ -11,12 +11,17 @@ from .catalog_snapshot import CatalogSnapshot, InputError, read_json, write_json
 from .scenario_schema import validate_scenario
 
 
-def new_output(path: str | Path) -> Path:
+def output_path(path: str | Path) -> Path:
     result = Path(path).resolve()
     project = Path(__file__).resolve().parents[3]
     owned = project / "tools/msw/balance"
     if result.is_relative_to(project) and not result.is_relative_to(owned):
         raise InputError("In-project analysis outputs must stay under tools/msw/balance")
+    return result
+
+
+def new_output(path: str | Path) -> Path:
+    result = output_path(path)
     if result.exists() and any(result.iterdir()):
         raise InputError("Output directory is not empty; choose a new run name")
     result.mkdir(parents=True, exist_ok=True)
@@ -64,6 +69,25 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--scenario", required=True)
     run.add_argument("--out", required=True)
     run.add_argument("--allow-partial", action="store_true", help="Return exit 0 for an explicitly incomplete report, never hide its coverage")
+    precompute = sub.add_parser("battle-precompute", help="Collect natural original battles and publish a frozen bank; not an accuracy certificate")
+    precompute.add_argument("--snapshot", required=True)
+    precompute.add_argument("--scenario", required=True)
+    precompute.add_argument("--out", required=True)
+    precompute.add_argument("--max-reference-battles", type=int, default=256)
+    precompute.add_argument("--max-collected-entries", type=int, default=4096)
+    precompute.add_argument("--max-collected-bytes", type=int, default=67108864)
+    cohort = sub.add_parser("cohort", help="Process-isolated accounts with streamed ledgers and committed-account resume")
+    cohort.add_argument("--snapshot", required=True)
+    cohort.add_argument("--scenario", required=True)
+    cohort.add_argument("--out", required=True)
+    cohort.add_argument("--workers", type=int, default=1)
+    cohort.add_argument("--resume", action="store_true")
+    cohort.add_argument("--max-accounts", type=int)
+    cohort.add_argument("--simulation-work-budget", type=int, default=1000000)
+    cohort.add_argument("--retained-diagnostic-budget", type=int, default=128)
+    cohort.add_argument("--streamed-event-storage-budget", type=int, default=536870912)
+    cohort_report = sub.add_parser("cohort-report", help="Rebuild disk-backed cohort summary and detail index")
+    cohort_report.add_argument("--out", required=True)
     overlay = sub.add_parser("overlay", help="Create an analysis-only candidate snapshot; never update source catalogs")
     overlay.add_argument("--snapshot", required=True)
     overlay.add_argument("--changes", required=True)
@@ -72,6 +96,7 @@ def parser() -> argparse.ArgumentParser:
     compare.add_argument("--baseline", required=True)
     compare.add_argument("--candidate", required=True)
     compare.add_argument("--goals")
+    compare.add_argument("--contract", choices=("STRICT", "MODEL_BALANCE"), default="STRICT")
     compare.add_argument("--out", required=True)
     pack = sub.add_parser("agent-pack", help="Prepare an auditable handoff for an AI agent and natural-language design intent")
     pack.add_argument("--snapshot", required=True)
@@ -120,6 +145,34 @@ def main(argv: list[str] | None = None) -> int:
             print(f"status={report['status']} accounts={len(report['accounts'])} output={output}")
             if report["status"] != "COMPLETE_WITH_DECLARED_ASSUMPTIONS" and not args.allow_partial:
                 return 4
+        elif args.command == "battle-precompute":
+            from .battle_precompute import precompute
+            result = precompute(CatalogSnapshot(args.snapshot), read_json(Path(args.scenario)), new_output(args.out),
+                                max_reference_battles=args.max_reference_battles,
+                                max_collected_entries=args.max_collected_entries,
+                                max_collected_bytes=args.max_collected_bytes)
+            print(f"status={result['status']} source_accounts={result['source_account_count']} "
+                  f"bank={result['kernel_bank_id']} expeditions={result['logical_expedition_count']}")
+            if result["status"] != "COLLECTED_NOT_VALIDATED":
+                return 4
+        elif args.command == "cohort":
+            from .cohort_runner import run_cohort
+            from .cohort_report import build_cohort_report
+            output = output_path(args.out) if args.resume else new_output(args.out)
+            manifest = run_cohort(Path(args.snapshot), read_json(Path(args.scenario)), output,
+                workers=args.workers, resume=args.resume, max_accounts=args.max_accounts,
+                simulation_work_budget=args.simulation_work_budget,
+                retained_diagnostic_budget=args.retained_diagnostic_budget,
+                streamed_event_storage_budget=args.streamed_event_storage_budget)
+            build_cohort_report(output)
+            print(f"status={manifest['status']} accounts={manifest['finished_accounts']}/{manifest['planned_accounts']} "
+                  f"expeditions={manifest['logical_expedition_count']} output={output}")
+            if manifest["status"] != "COMPLETE_WITH_DECLARED_ASSUMPTIONS":
+                return 4
+        elif args.command == "cohort-report":
+            from .cohort_report import build_cohort_report
+            report = build_cohort_report(output_path(args.out))
+            print(f"status={report['status']} accounts={report['account_count']}")
         elif args.command == "overlay":
             snapshot = CatalogSnapshot(args.snapshot)
             candidate = snapshot.apply_overlay(read_json(Path(args.changes)), new_output(args.out))
@@ -127,7 +180,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "compare":
             from .compare import compare_reports, write_comparison
             goals = read_json(Path(args.goals)) if args.goals else None
-            result = compare_reports(read_json(Path(args.baseline)), read_json(Path(args.candidate)), goals)
+            result = compare_reports(read_json(Path(args.baseline)), read_json(Path(args.candidate)), goals,
+                                     comparison_kind=args.contract)
             write_comparison(result, new_output(args.out))
             print(f"comparison={result['status']} paired_accounts={result['paired_accounts']}")
         elif args.command == "agent-pack":

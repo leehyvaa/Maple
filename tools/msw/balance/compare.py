@@ -72,7 +72,15 @@ def evaluate_goals(report: dict, goals: dict | None) -> list[dict]:
             else:
                 violation = max(0, bounds[0] - value, value - bounds[1])
             status = "PASS" if violation == 0 else "FAIL"
+        conditional = any((account.get("fidelity") or {}).get("conditional_on_model")
+                          for account in report.get("accounts", []))
+        needs_validation = conditional and report.get("fidelity_manifest", {}).get("accuracy_status") != "VALIDATED"
+        observed_status = status
+        if needs_validation and status in {"PASS", "FAIL"}:
+            status, reason = "UNVALIDATED", "MODEL_ACCURACY_NOT_ESTABLISHED"
         results.append({"goal_id": identity, "definition": goal, "value": value,
+                        **({"conditional_observed_status": observed_status, "validation_required": True}
+                           if needs_validation else {}),
                         "status": status, "violation": violation, "evidence": reason,
                         "priority": goal.get("priority", "hard")})
     return results
@@ -88,13 +96,17 @@ def _accounts(report):
     return result
 
 
-def compare_reports(baseline: dict, candidate: dict, goals: dict | None = None) -> dict:
-    if baseline.get("scenario_hash") != candidate.get("scenario_hash"):
+def compare_reports(baseline: dict, candidate: dict, goals: dict | None = None,
+                    *, comparison_kind: str = "STRICT") -> dict:
+    if comparison_kind not in {"STRICT", "MODEL_BALANCE"}:
+        raise InputError("Unknown comparison contract")
+    if comparison_kind == "STRICT" and baseline.get("scenario_hash") != candidate.get("scenario_hash"):
         raise InputError("Paired balance comparison requires the exact same scenario, policies and seeds")
     if baseline.get("execution", {}).get("tool_source_hashes") != candidate.get("execution", {}).get("tool_source_hashes"):
         raise InputError("Tool implementation changed between runs; regenerate both baselines")
-    from .reproducibility import paired_input_contract
-    input_contract = paired_input_contract(baseline, candidate)
+    from .reproducibility import paired_input_contract, paired_model_input_contract
+    contract = paired_input_contract if comparison_kind == "STRICT" else paired_model_input_contract
+    input_contract = contract(baseline, candidate)
     before, after = _accounts(baseline), _accounts(candidate)
     if not before or set(before) != set(after):
         raise InputError("Comparison requires matching, nonempty profile/seed populations")
@@ -151,9 +163,19 @@ def compare_reports(baseline: dict, candidate: dict, goals: dict | None = None) 
                                        for field in ("inflow", "outflow", "net")},
                                     "basis": "SAME_POPULATION_TOTAL_NET_RECORDED_STATE_CHANGES"})
     population_complete = all(str(a.get("status", "COMPLETE")) == "COMPLETE" for a in list(before.values()) + list(after.values()))
-    return {"schema_version": 1, "status": "PAIRED_COMPARISON" if population_complete and all(r["status"] == "COMPARABLE" for r in target_deltas) else "PARTIAL_COMPARISON",
+    conditional = any((account.get("fidelity") or {}).get("conditional_on_model")
+                      for account in list(before.values()) + list(after.values()))
+    return {"schema_version": 1, "status": "PREVIEW_COMPARISON" if conditional and population_complete else
+            "PAIRED_COMPARISON" if population_complete and all(r["status"] == "COMPARABLE" for r in target_deltas) else "PARTIAL_COMPARISON",
+            "comparison_kind": comparison_kind,
+            **({"model_accuracy_status": "INDEPENDENT_VALIDATION_REQUIRED",
+                "improvement_direction": "CONDITIONAL_NOT_CERTIFIED",
+                "baseline_fidelity": baseline.get("fidelity_manifest"),
+                "candidate_fidelity": candidate.get("fidelity_manifest")}
+               if conditional else {}),
             "baseline_snapshot_id": baseline["snapshot_id"], "candidate_snapshot_id": candidate["snapshot_id"],
-            "scenario_hash": baseline["scenario_hash"], "paired_accounts": len(before),
+            "scenario_hash": baseline["scenario_hash"], "candidate_scenario_hash": candidate["scenario_hash"],
+            "paired_accounts": len(before),
             "input_contract": input_contract,
             "target_deltas": target_deltas, "metric_deltas": metrics, "economy_deltas": economy_deltas,
             "baseline_goals": evaluate_goals(baseline, goals), "candidate_goals": evaluate_goals(candidate, goals)}

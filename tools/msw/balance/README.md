@@ -7,11 +7,76 @@ CSV 숫자만 합산한 결과를 플레이 검증이라고 부르지 않습니�
 완료 라벨은 **지정한 작은 시나리오의 관측 기간을 실행했다는 뜻**이지, 최상급 던전·다이아·대량 유저 예측까지
 모두 검증했다는 뜻이 아닙니다. `runs/smoke01`은 과거 진단 자료이며 최신 검증으로 재사용하지 않습니다.
 
-현재 확정 기록은 **0.2.1 / `runs/continuation_final_03`**입니다. 전체 회귀 126 PASS,
+가속 작업 이전의 확정 기록은 **0.2.1 / `runs/continuation_final_03`**입니다. 전체 회귀 126 PASS,
 통합 실행 `PASS_BOUNDED_INTEGRATION`, 실제 산출물 검사 145 PASS를 회수했습니다.
 `VALIDATION.md`에 재현 명령·해시·실패 수정 이력·장기 미검증 범위를 기록했고,
 해당 실행 당시 문서는 `runs/continuation_final_03/VALIDATION_FINAL.md`에 함께 보존했습니다.
 `runs/continuation_final_02`는 검사 오판으로 exit 4였던 이전 기록이므로 최신 성공 결과와 섞지 않습니다.
+
+## 장기·대량 분석 개발 경로 — 0.3.0-dev1
+
+`EXACT`는 기존 기본 실행 경로입니다. `runtime.mode`를 생략해도 정밀 경로를 사용합니다.
+`HYBRID`는 동결 전투 bank의 결과와 원본 탐험·정산을 연결합니다. `quality=PREVIEW`는
+조건이 같은 셀에서 다른 source seed의 공동 결과를 사용할 수 있으나, 독립 정확도 검증이 아닙니다.
+`quality=VALIDATED`에서는 정확 캐시 또는 검증 증거가 있는 셀만 사용하고 나머지 전투를 원본으로 보충합니다.
+`max_reference_battles`는 계정별 보충 예산이며 소진을 정상 미달성으로 바꾸지 않습니다.
+
+`BULK_FAST` 요청의 탐험 매크로 모형은 아직 구현되지 않았습니다. 현재는 명시적인
+`HYBRID_BATTLE_PROVIDER_FALLBACK`이며 W2/W3·10배 end-to-end 인수 완료를 뜻하지 않습니다.
+전투 캐시 적중과 전체 속도 향상은 서로 다릅니다. 실제 병목 및 단계별 범위는
+`ACCELERATION_VALIDATION.md`와 실행별 `performance.json`을 확인합니다.
+
+다음 명령은 **같은 계정 루프에서 실제 자연 전투를 수집**합니다. 학습 중인 표를 다시 추출하지 않고,
+수집 종료 후 내용 주소형 파일로 동결합니다. 운영 CSV나 중간 계정 상태를 변경하지 않습니다.
+
+```powershell
+python -B -m tools.msw.balance battle-precompute --snapshot tools/msw/balance/runs/baseline_inputs --scenario tools/msw/balance/scenarios/acceleration_vertical.json --out tools/msw/balance/runs/precompute_new --max-reference-battles 256
+```
+
+`kernel_manifest.json`이 가리키는 bank 파일의 **정확한 경로**를 실행 시나리오의
+`runtime.kernel_bank`에 넣습니다. 상대 경로는 저장소 루트에서 실행한 현재 작업 디렉터리 기준입니다.
+bank 자체를 편집하거나 학습 결과를 운영 CSV로 복사하지 않습니다. source snapshot이 바뀌면
+현재 구현은 bank 전체를 보수적으로 무효화합니다. 부분 무효화는 아직 인증하지 않았습니다.
+
+```json
+{"runtime":{"mode":"HYBRID","quality":"PREVIEW","max_commands":192,
+            "max_reference_battles":256,"kernel_bank":"tools/msw/balance/runs/precompute_new/bank/실제_생성된_파일.json"}}
+```
+
+이는 전체 시나리오가 아닌 `runtime` 부분의 예시입니다. 없는 파일 경로를 자동으로 채우지 않습니다.
+기존 `run` 명령으로 실행하면 상세 성장·장비·스킬·원장 보고서에 `fidelity_manifest.json`,
+`accuracy_report.json`, `model_coverage.csv`가 추가됩니다. 후속 원본 성장 함수가 성공하더라도
+근사 전투가 원본 관측으로 격상되지 않습니다. PREVIEW 목표 검사 결과는 `UNVALIDATED`입니다.
+
+기존 `compare`의 기본 `STRICT` 계약은 scenario hash까지 동일해야 합니다. 원본과 직접 overlay의
+전투 bank 경로만 달라지는 빠른 A/B는 `compare --contract MODEL_BALANCE`를 명시합니다.
+이 계약도 행동·seed·초기 게임 상태·실행 모드·정확도 정책·예산·도구 버전 변경은 거부합니다.
+원래 scenario hash 양쪽을 그대로 기록하며, PREVIEW 비교를 독립 정확도 인증이나 EXACT 재현으로 취급하지 않습니다.
+
+대량 실행은 워커별 독립 프로세스, 디스크 원장, 완료 계정 단위 확정과 재개를 제공합니다.
+
+```powershell
+python -B -m tools.msw.balance cohort --snapshot tools/msw/balance/runs/baseline_inputs --scenario tools/msw/balance/scenarios/acceleration_worker_parity.json --out tools/msw/balance/runs/cohort_new --workers 2
+python -B -m tools.msw.balance cohort --snapshot tools/msw/balance/runs/baseline_inputs --scenario tools/msw/balance/scenarios/acceleration_worker_parity.json --out tools/msw/balance/runs/cohort_new --workers 1 --resume
+python -B -m tools.msw.balance cohort-report --out tools/msw/balance/runs/cohort_new
+```
+
+재개는 **완료 계정은 재사용하고 미확정 계정은 동일 초기 seed부터 다시 실행**하는 방식입니다.
+중단된 Lua 객체를 복원하거나 계정 중간부터 상수 시간으로 재개하는 기능은 아닙니다.
+source·scenario·tool·bank·계산/디스크 예산이 달라지면 재개를 거부합니다.
+`--max-accounts`는 이번 호출에서 처리할 계정 수만 제한하므로 다음 호출에서 나머지를 이어 실행할 수 있습니다.
+작업량 제한으로 남은 계정, 오류 계정, 기간 내 미달성을 분리하고 전체 예정 계정을 분모에 남깁니다.
+
+`--simulation-work-budget`은 원본 어댑터 행동/탐험 진입 횟수 상한입니다. 전투 틱 수 상한은 아닙니다.
+`--retained-diagnostic-budget`은 메모리 꼬리 로그 개수이고, `--streamed-event-storage-budget`은
+계정별 원시 이벤트 저널 바이트 상한입니다. 원장 예산을 넘기면 계정이 INCOMPLETE가 됩니다.
+대량 출력의 `accounts/<job>/attempt-*/account.json`에는 일별 대원·성장·스킬·장비·최종 상태가,
+`events.jsonl.gz`와 `resource_flows.jsonl.gz`에는 순서와 해시가 확인되는 상세 원장이 들어 있습니다.
+`COMMITTED.json` 없는 시도는 집계하지 않습니다. `summary.sqlite`는 제한된 메모리 캐시로
+일별 통계와 정확한 표본 순서 분위수를 계산하며, 대시보드는 거대한 전체 이벤트 대신 계정 파일을 연결합니다.
+
+상세 근거가 있는 새 부하 자료만 인수 증거로 사용합니다. 합성 저장/재개 회귀 통과는
+자연 성장·승급·전체 리그 시즌 또는 대량 성능 검증을 대신하지 않습니다.
 
 ## 연결 검증과 재현 가능한 전체 작업 흐름
 

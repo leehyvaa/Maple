@@ -5,6 +5,7 @@ import csv
 import hashlib
 import html
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -31,11 +32,19 @@ def sanitized(value: Any) -> Any:
 
 def tool_hashes() -> dict[str, str]:
     root = Path(__file__).resolve().parent
-    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.glob("*.py"))}
+    hashes = {}
+    for folder, directories, filenames in os.walk(root):
+        directories[:] = sorted(name for name in directories if name not in {"runs", "tests", "__pycache__"})
+        for name in sorted(filenames):
+            if name.endswith(".py"):
+                path = Path(folder) / name
+                hashes[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return dict(sorted(hashes.items()))
 
 
 def build_report(result: dict, scenario: dict, snapshot: Any) -> dict:
     from .reproducibility import replay_manifest
+    from .fidelity import manifest as fidelity_manifest
     summary = summarize(result, scenario)
     partial = any(t["unknown"] for profile in summary["profiles"] for t in profile["targets"])
     partial = partial or any(str(c.get("status", "")).upper() in {"PARTIAL", "UNKNOWN", "UNSUPPORTED", "FAILED", "ERROR", "NOT_APPLIED"}
@@ -64,7 +73,10 @@ def build_report(result: dict, scenario: dict, snapshot: Any) -> dict:
     partial = partial or any(t["unknown"] for profile in summary["profiles"] for t in profile["targets"])
     no_results = not all_accounts
     status = "NO_ACCOUNT_RESULTS" if no_results else "PARTIAL_UNKNOWN_REMAINS" if partial else "COMPLETE_WITH_DECLARED_ASSUMPTIONS"
+    fidelity = fidelity_manifest(scenario, snapshot.snapshot_id, tool_hashes(), all_accounts)
     return {"schema_version": 1, "tool_version": __version__, "status": status,
+            "fidelity_manifest": fidelity,
+            "performance": result.get("performance", {}),
             "snapshot_id": snapshot.snapshot_id, "scenario_hash": scenario_hash(scenario), "scenario": scenario,
             "input_provenance": {key: getattr(snapshot, "manifest", {}).get(key)
                                  for key in ("kind", "parent_snapshot_id", "changes")},
@@ -126,6 +138,24 @@ def write_report(report: dict, output: Path) -> None:
     write_json(output / "report.json", report)
     write_json(output / "summary.json", report["summary"])
     write_json(output / "reproducibility.json", report.get("reproducibility", {}))
+    fidelity = report.get("fidelity_manifest", {})
+    write_json(output / "fidelity_manifest.json", fidelity)
+    write_json(output / "performance.json", report.get("performance", {}))
+    write_json(output / "accuracy_report.json", {
+        "status": fidelity.get("accuracy_status", "INSUFFICIENT_VALIDATION"),
+        "execution_mode": fidelity.get("execution_mode", "EXACT"),
+        "independent_validation_performed": False,
+        "accounting_match_is_not_model_accuracy": True,
+        "note": "See separately executed fixed held-out validation; this report cannot certify its own outcomes."})
+    write_csv(output / "model_coverage.csv", [{
+        "profile_id": account["profile_id"], "seed": account["seed"],
+        "execution_mode": (account.get("fidelity") or {}).get("execution_mode", "EXACT"),
+        "evidence_level": (account.get("fidelity") or {}).get("evidence_level", "EXACT_HOST"),
+        "conditional_on_model": (account.get("fidelity") or {}).get("conditional_on_model", False),
+        "kernel_bank_ids": (account.get("fidelity") or {}).get("kernel_bank_ids", []),
+        "independent_source_samples": "SEE_KERNEL_MANIFEST",
+        "model_accuracy_status": fidelity.get("accuracy_status", "INSUFFICIENT_VALIDATION")
+    } for account in report["accounts"]])
     write_json(output / "coverage.json", {"coverage": report["coverage"], "warnings": report["warnings"],
                "accounts": [{"profile_id": a["profile_id"], "seed": a["seed"], "status": a["status"],
                              "execution_control": a.get("execution_control"), "coverage": a.get("coverage"),
@@ -263,4 +293,14 @@ const targets=[...new Set(ps.flatMap(p=>p.targets.map(t=>t.target_id)))],ts=docu
 </script></html>'''
     from .dashboard_detail import append_detail_views
     document = template.replace("__TITLE__", title).replace("__STATUS__", status).replace("__SNAPSHOT__", snapshot).replace("__DATA__", data)
+    fidelity = report.get("fidelity_manifest", {})
+    if fidelity.get("execution_mode", "EXACT") != "EXACT":
+        notice = ('<div class="banner"><strong>분석 모드: ' + html.escape(str(fidelity.get("execution_mode")))
+                  + '</strong><br>증거 수준: ' + html.escape(", ".join(fidelity.get("evidence_levels", [])))
+                  + '<br>근사 결과에 조건부로 원본 정산·성장을 적용한 분석입니다. '
+                    '표본 재사용 횟수는 독립 원본 표본 수가 아니며, 표시된 분위수는 모형 정확도 인증이 아닙니다. '
+                    '계산하지 않은 전투 프레임을 원본 리플레이로 제공하지 않습니다. '
+                    '<a href="fidelity_manifest.json">실행·모형 근거</a> / '
+                    '<a href="accuracy_report.json">정확도 검증 상태</a></div>')
+        document = document.replace('<section class="panel">', notice + '<section class="panel">', 1)
     return append_detail_views(document, report)

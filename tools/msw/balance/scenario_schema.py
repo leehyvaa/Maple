@@ -281,7 +281,19 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
         for day in source["report_days"]:
             _integer(day, "report_days entry", 1, source["horizon_days"])
     if "runtime" in source:
-        config = _object(source["runtime"], "runtime", {"max_commands", "cache_entries", "profile_json_callers", "fast_json", "verify_json"})
+        config = _object(source["runtime"], "runtime", {"max_commands", "cache_entries", "profile_json_callers", "fast_json", "verify_json",
+                                                        "mode", "quality", "kernel_bank", "max_reference_battles"})
+        from .fidelity import execution_mode, QUALITIES
+        mode = execution_mode(source)
+        if "quality" in config and (not isinstance(config["quality"], str) or config["quality"] not in QUALITIES):
+            raise InputError("runtime.quality must be PREVIEW or VALIDATED")
+        fast_options = {"quality", "kernel_bank", "max_reference_battles"} & set(config)
+        if mode == "EXACT" and fast_options:
+            raise InputError("EXACT does not consume battle models or model budgets; remove fast-only options")
+        if "kernel_bank" in config and (not isinstance(config["kernel_bank"], str) or not config["kernel_bank"].strip()):
+            raise InputError("runtime.kernel_bank must be a nonempty frozen bank path")
+        if "max_reference_battles" in config:
+            _integer(config["max_reference_battles"], "runtime.max_reference_battles", 0, 100000)
         if "max_commands" in config:
             _integer(config["max_commands"], "runtime.max_commands", 1, 4096)
         if "cache_entries" in config:

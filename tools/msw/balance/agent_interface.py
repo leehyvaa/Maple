@@ -53,9 +53,15 @@ overlay는 별도 분석 스냅샷만 생성한다. 게임 원본 CSV를 쓰지 
 `python -B -m tools.msw.balance run --snapshot <candidate_inputs> --scenario <same_scenario.json> --out <candidate_run>`
 `python -B -m tools.msw.balance compare --baseline <baseline_report.json> --candidate <candidate_report.json> --goals <goals.json> --out <comparison>`
 
-source/CSV 변경 후 기존 캐시를 재사용하지 않는다. 캐시에는 스냅샷·정책·계정 상태·시드가 전부 필요하다.
+현재 첫 전투 bank의 소스 의존성은 전체 스냅샷 해시로 보수적으로 고정한다. source/CSV 변경 후
+같은 bank를 강제로 사용하지 않는다. 정확 캐시는 seed를 포함하고, 조건부 분포 셀은 source seed와
+분석 추출 seed를 분리한다. 확인되지 않은 부분 무효화를 안전하다고 가정하지 않는다.
 unsupported, failed, censored를 서로 다르게 처리한다. UNKNOWN을 목표 달성 또는 느린 유저로 채우지 않는다.
 일부 완료자만 평균을 내서 P90이라고 제시하지 않는다. 실제 전투력 하나로 승률을 합성하지 않는다.
+
+HYBRID/BULK_FAST 결과에서는 fidelity_manifest.json과 accuracy_report.json을 먼저 읽는다.
+원본 정산 성공은 근사 전투의 정확도 증거가 아니다. PREVIEW 비교의 숫자 개선과 후보 순위는 탐색용이며,
+독립 정밀 검증 없이 최종 개선으로 인증하지 않는다. 빠른 사건의 정확 재평가는 과거 근사 승패의 재현이 아니다.
 
 ## 최종 제안에 포함할 것
 원래 의도 → 명시 목표 → 기존 관측치 → 변경한 정확한 셀 → 동일 시드 비교 → 영향받은 다른 목표 → 검증 한계.
@@ -87,7 +93,11 @@ def create_pack(snapshot, report: dict, intent: str, output: Path) -> dict:
     write_json(output / "intent_contract.json", contract)
     write_json(output / "evidence.json", {"report_status": report.get("status"), "snapshot_id": snapshot.snapshot_id,
                                          "scenario": report.get("scenario"), "coverage": report.get("coverage"),
-                                         "warnings": report.get("warnings"), "execution": report.get("execution")})
+                                         "warnings": report.get("warnings"), "execution": report.get("execution"),
+                                         "fidelity_manifest": report.get("fidelity_manifest"),
+                                         "performance": report.get("performance"),
+                                         "model_invalidation": "WHOLE_SOURCE_SNAPSHOT_CONSERVATIVE_NO_PARTIAL_REUSE_CERTIFICATION"})
+    write_json(output / "fidelity_manifest.json", report.get("fidelity_manifest", {}))
     write_json(output / "summary.json", report["summary"])
     # Keep the exact observed account/slot/ledger evidence with the intent. A
     # summary-only packet cannot support detailed downstream level design.
