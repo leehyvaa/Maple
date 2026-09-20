@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+
+BALANCE_DIR = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+FIXED_SNAPSHOT = BALANCE_DIR / "runs/baseline_inputs"
+sys.path.insert(0, str(BALANCE_DIR))
+
+from catalog_snapshot import CatalogSnapshot
+from outcome_cache import OutcomeCache
+from runtime_adapter import RuntimeAdapter
+
+
+class OutcomeCacheTests(unittest.TestCase):
+    def test_decode_is_detached_and_bounded(self) -> None:
+        cache = OutcomeCache(2)
+        first = cache.decode_json('{"value":[1,2]}')
+        first["value"].append(3)
+        self.assertEqual(cache.decode_json('{"value":[1,2]}'), {"value": [1, 2]})
+        cache.decode_json('{"other":1}')
+        cache.decode_json('{"third":1}')
+        self.assertLessEqual(cache.stats()["entries"], 2)
+        self.assertGreaterEqual(cache.stats()["hits"], 1)
+
+
+class RuntimeAdapterConnectedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.snapshot = CatalogSnapshot(FIXED_SNAPSHOT)
+
+    def test_bootstrap_export_is_json_safe_and_actions_are_explicit(self) -> None:
+        adapter = RuntimeAdapter(self.snapshot.root, {"runtime": {"max_commands": 192}})
+        handle = adapter.create_account(7, {"segment": "F2P"})
+        state = adapter.export_state(handle)
+        json.dumps(state, allow_nan=False)
+        self.assertEqual(state["seed"], 7)
+        self.assertEqual(state["profileApplication"], "METADATA_ONLY")
+        for key in ("resources", "characters", "inventory", "core", "league", "pending"):
+            self.assertIn(key, state)
+        action = adapter.call_action(handle, "NOT_A_REAL_ACTION", {}, 0)
+        self.assertEqual(action["status"], "UNSUPPORTED")
+        self.assertFalse(action["ok"])
+        self.assertFalse(action["supported"])
+        self.assertTrue(action["statePreserved"])
+
+    def test_fixed_baseline_low_forest_actual_once(self) -> None:
+        adapter = RuntimeAdapter(self.snapshot.root, {"runtime": {"max_commands": 192}})
+        handle = adapter.create_account(5, {"segment": "F2P"})
+        before = adapter.export_state(handle)
+        result = adapter.execute_expedition(handle, "DUN_LOW_FOREST", "FAST", 0)
+        self.assertTrue(result["supported"], result)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["dungeonId"], "DUN_LOW_FOREST")
+        self.assertGreater(result["hostTimingMs"]["total"], 0)
+        self.assertNotEqual(before["resources"], result["state"]["resources"])
+        capabilities = adapter.capabilities()
+        self.assertEqual(capabilities["expeditions"]["verifiedDungeonIds"], ["DUN_LOW_FOREST"])
+        self.assertFalse(capabilities["expeditions"]["allCatalogDungeonsVerified"])
+
+    def test_initial_profile_mutates_bootstrap_account_through_action_bridge(self) -> None:
+        adapter = RuntimeAdapter(self.snapshot.root, {"runtime": {"max_commands": 192}})
+        baseline = adapter.create_account(17, {"segment": "F2P"})
+        baseline_crystals = int(adapter.export_state(baseline)["wallet"].get("dimension_crystal", 0) or 0)
+        endowed = adapter.create_account(17, {"segment": "F2P", "initial_crystals": 123})
+        state = adapter.export_state(endowed)
+        self.assertEqual(state["profileApplication"], "SCENARIO_INITIAL_PROFILE_APPLIED")
+        self.assertEqual(int(state["wallet"].get("dimension_crystal", 0) or 0), baseline_crystals + 123)
+
+    def _resolve_all_pending_growth(self, adapter, handle, now_ms: int) -> None:
+        for _ in range(32):
+            state = adapter.export_state(handle)
+            characters = state["characters"].get("characters", [])
+            action = None
+            for character in characters:
+                pending = character.get("pendingLevelUps") or {}
+                offers = pending.get("offersById") or {}
+                unresolved = [offer for key, offer in offers.items()
+                              if key != "schemaVersion" and isinstance(offer, dict)
+                              and offer.get("state") != "RESOLVED"]
+                unresolved.sort(key=lambda offer: (int(offer.get("level", 0) or 0),
+                                                    str(offer.get("offerId", ""))))
+                if not unresolved:
+                    continue
+                offer = unresolved[0]
+                character_id = str(character.get("characterId", ""))
+                offer_id = str(offer.get("offerId", ""))
+                if offer.get("state") == "SKILL_CHOICE":
+                    result = offer.get("result") or {}
+                    candidates = result.get("generalSkillCandidates") or []
+                    skill_id = ""
+                    if candidates and isinstance(candidates[0], dict):
+                        skill_id = str(candidates[0].get("skillId", ""))
+                    if not skill_id:
+                        skill_id = str(result.get("inheritedSkillId", ""))
+                    self.assertTrue(skill_id, "authored skill choice had no selectable candidate")
+                    action = adapter.call_action(handle, "RESOLVE_SKILL_CHOICE", {
+                        "character_id": character_id,
+                        "offer_id": offer_id,
+                        "skill_id": skill_id,
+                        "replace_slot": "slot1",
+                        "fragment_other": False,
+                    }, now_ms)
+                else:
+                    action = adapter.call_action(handle, "RESOLVE_LEVEL_UP", {
+                        "character_id": character_id,
+                        "offer_id": offer_id,
+                        "policy": "BALANCED",
+                    }, now_ms)
+                break
+            if action is None:
+                return
+            self.assertTrue(action["supported"], action.get("code"))
+            self.assertTrue(action["ok"], action.get("code"))
+        self.fail("pending growth did not drain within 32 authored actions")
+
+    def test_two_expeditions_keep_the_same_committed_account(self) -> None:
+        adapter = RuntimeAdapter(self.snapshot.root, {"runtime": {"max_commands": 192}})
+        handle = adapter.create_account(11, {"segment": "F2P"})
+        before = adapter.export_state(handle)
+        first = adapter.execute_expedition(handle, "DUN_LOW_FOREST", "FAST", 0)
+        self.assertEqual(first["status"], "OK", first.get("code"))
+        self.assertTrue(first["ok"])
+        self.assertTrue(first["supported"])
+        after_first = adapter.export_state(handle)
+        self.assertEqual(after_first["expeditionIndex"], 1)
+        self.assertNotEqual(before["resources"], after_first["resources"])
+        second_now = first["timing"]["completedAtMs"] + 1
+        self._resolve_all_pending_growth(adapter, handle, second_now)
+        second = adapter.execute_expedition(handle, "DUN_LOW_RUINS", "BOSS", second_now)
+        self.assertEqual(second["status"], "OK", second.get("code"))
+        after_second = adapter.export_state(handle)
+        self.assertEqual(after_second["expeditionIndex"], 2)
+        self.assertNotEqual(after_first["resources"], after_second["resources"])
+        self.assertGreaterEqual(second["timing"]["commandCount"], 1)
+        self.assertIn("characters", second["state"])
+
+
+if __name__ == "__main__":
+    unittest.main()

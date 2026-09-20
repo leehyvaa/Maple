@@ -326,6 +326,7 @@ script SettlementRewardSupportLogic extends Logic
 		local manual = run.manual or {}
 		data.entries[settlement.settlementId] = { sequence = data.nextSequence,
 			settlementId = settlement.settlementId,
+			settlementAtUtcMs = settlement.settlementAtUtcMs,
 			runId = run.runId,
 			winner = run.winner,
 			settlementOutcome = run.settlementOutcome or "",
@@ -379,7 +380,8 @@ script SettlementRewardSupportLogic extends Logic
 			for _, id in ipairs(run.memberIds or {}) do table.insert(members, { characterId = id, displayName = "", level = 0 }) end
 		end
 		local cargo = settlement.cargo or {}
-		return _MasterDataValueLogic:CopyJsonSafe({ schemaVersion = 1, recordedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
+		return _MasterDataValueLogic:CopyJsonSafe({ schemaVersion = 1,
+			recordedAtUtcMs = settlement.settlementAtUtcMs or _UtcSchedulePolicyLogic:NowUtcMs(),
 			dungeonId = run.dungeonId or "", dungeonName = run.dungeonName or "", dungeonGrade = run.dungeonGrade or "",
 			mode = run.manual ~= nil and "MANUAL" or "AUTO", rewardMode = run.rewardMode or "",
 			endTurn = manual.turn or 0, members = members,

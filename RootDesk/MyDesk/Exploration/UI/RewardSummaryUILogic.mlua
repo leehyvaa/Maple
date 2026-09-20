@@ -196,10 +196,19 @@ script RewardSummaryUILogic extends Logic
 	property any OnSettlementCompleted = nil
 	property boolean SettlementSequenceRunning = false
 	property integer SequenceStepTimerId = 0
+	property integer SettlementGeneration = 0
+	property number SettlementRemaining = 0
+	property number ConfirmDebounceRemaining = 0
+	property table SettlementRowOrigins = {}
+	property TextGUIRendererComponent SettlementBreakdown = "cb18fc09-832a-47c0-a1fc-ec498d2fdb0c"
 
 	@ExecSpace("ClientOnly")
 	method void UpdateRewardCell(integer index, Entity row)
+		-- Retains the recycler's original positions for interrupted slide animations.
 		if not isvalid(row) then return end
+		if self.PresentationMode == "FINAL_SETTLEMENT" then
+			self.SettlementRowOrigins[row] = row.UITransformComponent.anchoredPosition
+		end
 		local rows = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}
 		local data = rows[index]
 		row.Enable = data ~= nil
@@ -264,7 +273,9 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean OpenFinalSettlement(table payload)
+		-- Receives a successful claim receipt and presents it without issuing another claim.
 		self:ResetSession()
+		payload = payload or {}
 		self.PresentationMode = "FINAL_SETTLEMENT"
 		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.SettlementPayload = payload or {}
@@ -327,7 +338,8 @@ script RewardSummaryUILogic extends Logic
 		end
 
 		self.ScreenRoot.Enable = true
-		self.ConfirmButton.Enable = false
+		self.ConfirmButton.Enable = true
+		self.ConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 52)
 		self.CombatReportButton.Entity.Enable = false
 
 		if isvalid(self.SettlementMesoPanel) then
@@ -348,8 +360,11 @@ script RewardSummaryUILogic extends Logic
 			_ResourceHudPresentationLogic:ApplyAnimatedGold(self.SettlementHudGoldText, prevGold, payload.energy, payload.wallet)
 		end
 
-		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.title")
-		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.mana_conversion")
+		self.TitleText.Text = "보상 획득 확정"
+		self.SubtitleText.Text = "마나석은 메소로 변환됩니다. 결과 바로 보기로 연출을 마칠 수 있습니다."
+		self:RenderSettlementTotals()
+		self.SettlementMesoAmount.Text = "0"
+		self.SettlementBreakdown.Entity.Enable = true
 		self.EmptyText.Entity.Enable = #rows == 0
 		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#rows, true)
 
@@ -359,214 +374,198 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsCurrentSettlement(integer generation)
+		-- Rejects callbacks from a skipped, closed, or replaced presentation.
+		return self.SettlementSequenceRunning and self.SettlementGeneration == generation
+			and self.PresentationMode == "FINAL_SETTLEMENT" and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable
+	end
+
+	@ExecSpace("ClientOnly")
 	method void StartManaSettlementSequence()
+		-- The first row explains conversion; remaining rows share one bounded batch.
+		self.SettlementGeneration += 1
+		local generation = self.SettlementGeneration
 		self.SettlementSequenceRunning = true
+		self.SettlementRemaining = 2
 		self.AccumulatedConvertedMeso = 0
-		if isvalid(self.SettlementMesoAmount) then
-			self.SettlementMesoAmount.Text = "0"
-		end
-
-		local hasManaStone = false
-		local rows = self.CurrentSummary ~= nil and self.CurrentSummary.rows or {}
-		for _, row in ipairs(rows) do
-			if row.isManaStone == true and not row.consumed then
-				hasManaStone = true
-				break
-			end
-		end
-
-		if not hasManaStone then
-			self:StartMonthlyMesoBonus()
-			return
-		end
-
+		self.ConfirmButton.Enable = true
+		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = "결과 바로 보기"
+		log("DE-REWARD SETTLEMENT_BEGIN generation=" .. tostring(generation))
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then self:CompleteFinalSettlementPresentation() return end
 		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
-			self:StepConsumeNextManaStone()
-		end, 0.3)
+			if self:IsCurrentSettlement(generation) then self:StepConsumeNextManaStone() end
+		end, 0.18)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StepConsumeNextManaStone()
-		if not self.SettlementSequenceRunning or not isvalid(self.ScreenRoot) then return end
-		local rows = self.CurrentSummary ~= nil and self.CurrentSummary.rows or {}
-		local targetIndex = nil
-		local targetItem = nil
-		for idx, row in ipairs(rows) do
-			if row.isManaStone == true and not row.consumed then
-				targetIndex = idx
-				targetItem = row
-				break
-			end
+		-- Shows one row leaving, then folds all mana rows into the authoritative total together.
+		local generation = self.SettlementGeneration
+		if not self:IsCurrentSettlement(generation) then return end
+		local rows = self.CurrentSummary.rows or {}
+		local firstIndex = 0
+		for index, row in ipairs(rows) do
+			if row.isManaStone == true then firstIndex = index break end
 		end
-
-		if targetIndex == nil or targetItem == nil then
-			local transferDelay = _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_TRANSFER_DELAY_SECONDS") or 1.0
-			self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
-				if isvalid(self.ScreenRoot) and self.SettlementSequenceRunning then
-					self:StartMonthlyMesoBonus()
-				end
-			end, transferDelay)
-			return
+		if firstIndex == 0 then self:StartMonthlyMesoBonus() return end
+		local first = rows[firstIndex]
+		self.AccumulatedConvertedMeso = first.mesoAmount or 0
+		local entity = (self.RowEntityByIndex or {})[firstIndex]
+		if isvalid(entity) then
+			_UISequentialItemConsumerLogic:SlideOut(entity, 750, 0.28, nil)
+			_UIFloatingIconFxLogic:Play(self.ScreenRoot, entity, self.SettlementFxRoot,
+				self.FloatingCoinTemplate, "b52e57c7de6948e89ba291abb678aca6",
+				{ risePixels = 90, durationSeconds = 0.35 }, nil)
 		end
-
-		targetItem.consumed = true
-		local targetEntity = self.RowEntityByIndex ~= nil and self.RowEntityByIndex[targetIndex] or nil
-		local stoneMeso = targetItem.mesoAmount or 0
-		local prevMeso = self.AccumulatedConvertedMeso or 0
-		local nextMeso = prevMeso + stoneMeso
-		self.AccumulatedConvertedMeso = nextMeso
-
-		-- 1. Slide out target mana stone to the right like pulling out a Jenga block
-		if isvalid(targetEntity) then
-			_UISequentialItemConsumerLogic:SlideOut(targetEntity, 750, 0.35, nil)
-			_UIFloatingIconFxLogic:Play(
-				self.ScreenRoot,
-				targetEntity,
-				self.SettlementFxRoot,
-				self.FloatingCoinTemplate,
-				"b52e57c7de6948e89ba291abb678aca6",
-				{ risePixels = 90, durationSeconds = 0.55 },
-				nil
-			)
+		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount, 0,
+			self.AccumulatedConvertedMeso, 0.24, { groupDigits = true })
+		for index = firstIndex + 1, #rows do
+			local below = (self.RowEntityByIndex or {})[index]
+			if isvalid(below) then _UISequentialItemConsumerLogic:SlideUp(below, 76, 0.24, nil) end
 		end
-
-		-- 2. Ticker rolls up the acquired meso count immediately
-		if isvalid(self.SettlementMesoAmount) then
-			_UIRollingNumberTickerLogic:Play(
-				self.ScreenRoot,
-				self.SettlementMesoAmount,
-				prevMeso,
-				nextMeso,
-				0.35,
-				{ groupDigits = true }
-			)
-		end
-
-		-- 3. Slide all items below targetIndex UP by 76px to smoothly collapse the gap
-		for i = targetIndex + 1, #rows do
-			local ent = self.RowEntityByIndex ~= nil and self.RowEntityByIndex[i] or nil
-			if isvalid(ent) then
-				_UISequentialItemConsumerLogic:SlideUp(ent, 76, 0.28, nil)
-			end
-		end
-
-		-- 4. After slide-out and slide-up complete (~0.35s):
-		-- Remove this mana stone from self.CurrentSummary.rows and refresh RecycleScrollView
+		if not self:IsCurrentSettlement(generation) then return end
 		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
-			if not isvalid(self.ScreenRoot) or not self.SettlementSequenceRunning then return end
-			table.remove(self.CurrentSummary.rows, targetIndex)
-			self.RowEntityByIndex = {}
-			self.RowEntityByResourceId = {}
-			local remainingCount = #self.CurrentSummary.rows
-			self.EmptyText.Entity.Enable = remainingCount == 0
-			self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(remainingCount, false)
+			if not self:IsCurrentSettlement(generation) then return end
+			self:RemoveConvertedRows()
+			self:StartMonthlyMesoBonus()
+		end, 0.3)
+	end
 
-			-- 5. Wait the remainder of the 1.5s interval before the next stone disappears
-			local interval = _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_CONSUME_INTERVAL_SECONDS") or 1.5
-			local waitRemaining = math.max(0.1, interval - 0.35)
-			self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
-				self:StepConsumeNextManaStone()
-			end, waitRemaining)
-		end, 0.35)
+	@ExecSpace("ClientOnly")
+	method void RemoveConvertedRows()
+		-- Restores recycled transforms before rebuilding the retained non-mana item list.
+		_UISequentialItemConsumerLogic:Cancel(self.ScreenRoot)
+		for entity, position in pairs(self.SettlementRowOrigins or {}) do
+			if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end
+		end
+		self.SettlementRowOrigins = {}
+		local remaining = {}
+		for _, row in ipairs(self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}) do
+			if row.isManaStone ~= true then table.insert(remaining, row) end
+		end
+		if self.CurrentSummary ~= nil then self.CurrentSummary.rows = remaining end
+		self.RowEntityByIndex = {} self.RowEntityByResourceId = {}
+		self.EmptyText.Entity.Enable = #remaining == 0
+		local converted = (((self.SettlementPayload or {}).cargo or {}).manaSettlement or {}).totalMeso or 0
+		self.EmptyText.Text = converted > 0 and "마나석 변환 완료" or "추가 아이템 없음"
+		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#remaining, true)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StartMonthlyMesoBonus()
-		if not self.SettlementSequenceRunning then return end
-		local cargo = self.CurrentSummary ~= nil and self.CurrentSummary.cargo or {}
-		local bonus = cargo.mesoBonus or {}
+		-- Shows the committed base and optional bonus without serial waits per cargo row.
+		local generation = self.SettlementGeneration
+		if not self:IsCurrentSettlement(generation) then return end
+		local cargo = self.CurrentSummary.cargo or {}
 		local total = cargo.gold or 0
-		local base = bonus.baseMeso or total
-		local active = bonus.multiplierBp == 15000
+		local base = (cargo.mesoBonus or {}).baseMeso or total
 		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount,
-			self.AccumulatedConvertedMeso or 0, base, 0.35, { groupDigits = true,
-				onCompleted = function()
-					if not self.SettlementSequenceRunning then return end
-					if not active then self:StartMesoTransferToHud() return end
-					self.SettlementMesoAmount.IsRichText = true
-					self.SettlementMesoAmount.Text = _UIMotionSequenceSupportLogic:FormatInteger(base, true) .. " <size=24>x1.5</size>"
-					log("DE-UI MONTHLY_MESO_MULTIPLIER base=" .. tostring(base) .. " total=" .. tostring(total))
-					self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
-						if not self.SettlementSequenceRunning then return end
-						_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount,
-							base, total, 0.85, { formatter = function(value)
-								return _UIMotionSequenceSupportLogic:FormatInteger(math.floor(value), true) .. " <size=24>x1.5</size>"
-							end, onCompleted = function()
-								if not self.SettlementSequenceRunning then return end
-								log("DE-UI MONTHLY_MESO_ROLL_COMPLETE total=" .. tostring(total))
-								self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
-									if self.SettlementSequenceRunning then self:StartMesoTransferToHud() end
-								end, 0.3)
-							end })
-					end, 0.35)
-				end })
+			self.AccumulatedConvertedMeso, base, 0.22, { groupDigits = true, onCompleted = function()
+				if not self:IsCurrentSettlement(generation) then return end
+				if total == base then self:StartMesoTransferToHud() return end
+				_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount,
+					base, total, 0.25, { groupDigits = true, onCompleted = function()
+						if self:IsCurrentSettlement(generation) then self:StartMesoTransferToHud() end
+					end })
+			end })
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StartMesoTransferToHud()
-		local projectileCount = _UIPresentationRuleCatalogLogic:GetInteger("MANA_SETTLEMENT_PROJECTILE_COUNT") or 12
-		local targetIcon = self.SettlementHudProxy ~= nil and self.SettlementHudProxy:GetChildByName("GoldIcon", false) or self.SettlementHudProxy
-
-		_UIFlyingProjectileEmitterLogic:Emit(
-			self.ScreenRoot,
-			self.SettlementMesoPanel,
-			targetIcon,
-			self.SettlementFxRoot,
-			self.FlyingCoinTemplate,
-			"b52e57c7de6948e89ba291abb678aca6",
-			projectileCount,
-			nil,
-			nil,
-			function()
-				self:StartHudGoldTicker()
-			end
-		)
+		-- A small coin group carries the confirmed gain to the HUD once.
+		local generation = self.SettlementGeneration
+		if not self:IsCurrentSettlement(generation) then return end
+		local targetIcon = isvalid(self.SettlementHudProxy) and self.SettlementHudProxy:GetChildByName("GoldIcon", false) or nil
+		_UIFlyingProjectileEmitterLogic:Emit(self.ScreenRoot, self.SettlementMesoPanel, targetIcon,
+			self.SettlementFxRoot, self.FlyingCoinTemplate, "b52e57c7de6948e89ba291abb678aca6", 6,
+			{ durationSeconds = 0.42, staggerSeconds = 0.015 }, nil, function()
+				if self:IsCurrentSettlement(generation) then self:StartHudGoldTicker() end
+			end)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StartHudGoldTicker()
-		local prevGold = self.SettlementPayload ~= nil and self.SettlementPayload.previousGold or 0
-		local finalGold = self.SettlementPayload ~= nil and self.SettlementPayload.newGold or prevGold
-		local countDuration = _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_MESO_COUNT_SECONDS") or 0.75
+		-- Counts only the already committed wallet snapshot; no claim request is sent here.
+		local generation = self.SettlementGeneration
+		if not self:IsCurrentSettlement(generation) then return end
+		local payload = self.SettlementPayload or {}
+		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementHudGoldText,
+			payload.previousGold or 0, payload.newGold or payload.previousGold or 0, 0.25,
+			{ formatter = function(value)
+				return _ResourceHudPresentationLogic:BuildText(value, payload.energy, payload.wallet, false)
+			end, onCompleted = function()
+				if self:IsCurrentSettlement(generation) then self:CompleteFinalSettlementPresentation() end
+			end })
+	end
 
-		if isvalid(self.SettlementHudGoldText) then
-			_UIMotionLogic:CountUp(
-				self.SettlementHudGoldText,
-				prevGold,
-				finalGold,
-				countDuration,
-				{
-					groupDigits = true,
-					formatter = function(val)
-						return _ResourceHudPresentationLogic:BuildText(
-							val,
-							self.SettlementPayload ~= nil and self.SettlementPayload.energy or nil,
-							self.SettlementPayload ~= nil and self.SettlementPayload.wallet or nil,
-							false
-						)
-					end,
-					onCompleted = function()
-						self:CompleteFinalSettlementPresentation()
-					end
-				}
-			)
-		else
-			self:CompleteFinalSettlementPresentation()
+	@ExecSpace("ClientOnly")
+	method void StopSettlementAnimations()
+		-- Invalidates pending callbacks before canceling their timers and visual owners.
+		self.SettlementGeneration += 1
+		if self.SequenceStepTimerId > 0 then _TimerService:ClearTimer(self.SequenceStepTimerId) end
+		self.SequenceStepTimerId = 0
+		_UISequentialItemConsumerLogic:Cancel(self.ScreenRoot)
+		_UIFloatingIconFxLogic:CancelOwner(self.ScreenRoot)
+		_UIFlyingProjectileEmitterLogic:CancelOwner(self.ScreenRoot)
+		_UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementMesoAmount)
+		_UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementHudGoldText)
+		for entity, position in pairs(self.SettlementRowOrigins or {}) do
+			if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end
 		end
+		self.SettlementRowOrigins = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSettlementTotals()
+		-- Retains the exact credited total and its conversion/bonus breakdown after a skip.
+		local cargo = (self.SettlementPayload or {}).cargo or {}
+		local conversion = (cargo.manaSettlement or {}).totalMeso or 0
+		local total = cargo.gold or 0
+		local bonus = (cargo.mesoBonus or {}).bonusMeso or 0
+		local base = total - bonus - conversion
+		local format = function(value) return _UIMotionSequenceSupportLogic:FormatInteger(value, true) end
+		self.SettlementMesoAmount.Text = format(total)
+		self.SettlementMesoLabel.Text = "최종 획득 메소"
+		self.SettlementBreakdown.Text = "기본 " .. format(base) .. " + 마나석 변환 " .. format(conversion)
+			.. "\n+ 추가 보너스 " .. format(bonus) .. " = " .. format(total) .. " 메소"
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CompleteFinalSettlementPresentation()
+		-- Natural completion and fast-forward converge on one idempotent final state.
+		if not self.SettlementSequenceRunning then return end
 		self.SettlementSequenceRunning = false
-		if isvalid(self.ConfirmButton) then
-			self.ConfirmButton.Enable = true
-		end
-		log("DE-UI MANA_SETTLEMENT_SEQUENCE_COMPLETE")
+		self.SettlementRemaining = 0
+		self:StopSettlementAnimations()
+		self:RemoveConvertedRows()
+		self:RenderSettlementTotals()
+		local payload = self.SettlementPayload or {}
+		_ResourceHudPresentationLogic:ApplyAnimatedGold(self.SettlementHudGoldText,
+			payload.newGold or payload.previousGold or 0, payload.energy, payload.wallet)
+		self.AccumulatedConvertedMeso = ((payload.cargo or {}).manaSettlement or {}).totalMeso or 0
+		self.ConfirmButton.Enable = true
+		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = "확인"
+		self.ConfirmDebounceRemaining = 0.18
+		log("DE-REWARD SETTLEMENT_SETTLED gold=" .. tostring(payload.newGold) .. " rows=" .. tostring(#self.CurrentSummary.rows))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Caps total presentation time independently of row count and missing effect callbacks.
+		self.ConfirmDebounceRemaining = math.max(0, self.ConfirmDebounceRemaining - delta)
+		if not self.SettlementSequenceRunning then return end
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then self:ResetSession() return end
+		self.SettlementRemaining = math.max(0, self.SettlementRemaining - delta)
+		if self.SettlementRemaining == 0 then self:CompleteFinalSettlementPresentation() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CloseView()
+		-- Closes visual work and invalidates every pending sequence callback.
 		self.SettlementSequenceRunning = false
+		self:StopSettlementAnimations()
+		self.SettlementRowOrigins = {}
+		if isvalid(self.SettlementBreakdown) then self.SettlementBreakdown.Entity.Enable = false end
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
 			self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(0, true)
@@ -576,20 +575,14 @@ script RewardSummaryUILogic extends Logic
 			self.CombatReportButton.Entity.Enable = false
 		end
 		if isvalid(self.SettlementMesoPanel) then self.SettlementMesoPanel.Enable = false end
-		if self.SequenceStepTimerId ~= nil and self.SequenceStepTimerId > 0 then
-			_TimerService:ClearTimer(self.SequenceStepTimerId)
-			self.SequenceStepTimerId = 0
-		end
-		_UISequentialItemConsumerLogic:Cancel(self.ScreenRoot)
-		_UIFloatingIconFxLogic:CancelOwner(self.ScreenRoot)
-		_UIFlyingProjectileEmitterLogic:CancelOwner(self.ScreenRoot)
-		if isvalid(self.SettlementMesoAmount) then _UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementMesoAmount) end
-		if isvalid(self.SettlementHudGoldText) then _UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementHudGoldText) end
+
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Confirm()
-		if self.SettlementSequenceRunning then return end
+		-- First input settles the animation; a later input closes the readable final receipt.
+		if self.SettlementSequenceRunning then self:CompleteFinalSettlementPresentation() return end
+		if self.CurrentSummary == nil or self.ConfirmDebounceRemaining > 0 then return end
 		if self.Confirming then
 			log("DE-REWARD CONFIRM_DUPLICATE_IGNORED")
 			return
@@ -626,14 +619,21 @@ script RewardSummaryUILogic extends Logic
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
 			and self.CurrentSummary ~= nil and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then
-			self:Render()
+			if self.PresentationMode == "FINAL_SETTLEMENT" then
+				if not self.SettlementSequenceRunning then self:RenderSettlementTotals() end
+			else self:Render() end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		-- A replaced screen must not retain another receipt's completion callback.
 		self:CloseView()
 		self.CurrentSummary = nil
+		self.SettlementPayload = nil
+		self.OnSettlementCompleted = nil
+		self.PresentationMode = "IMMEDIATE_REWARD"
+		self.ConfirmDebounceRemaining = 0
 		self.Confirming = false
 	end
 

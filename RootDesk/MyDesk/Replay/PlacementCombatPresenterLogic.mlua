@@ -6,6 +6,12 @@ script PlacementCombatPresenterLogic extends Logic
 	property boolean Preparing = false
 	property boolean StartPending = false
 	property boolean IntroVisible = false
+	property boolean OutroStarted = false
+	property boolean OutroFinished = false
+	property boolean OutroArmed = false
+	property number OutroRemaining = 0
+	property table DefeatPresentation = nil
+	property Entity OutcomePanel = "dcfbb389-da18-47a2-ba96-74f730dd79c1"
 	property table Units = nil
 	property table Timers = nil
 	property integer Generation = 0
@@ -147,6 +153,11 @@ script PlacementCombatPresenterLogic extends Logic
 	method void Stop()
 		-- Clear emphasis before an actor is reused by another replay.
 		self:EndIntro()
+		self.OutroStarted, self.OutroFinished = false, false
+		self.OutroArmed = false
+		self.OutroRemaining = 0
+		self.DefeatPresentation = nil
+		if isvalid(self.OutcomePanel) then self.OutcomePanel.Enable = false end
 		for _, effect in ipairs(self.ImpactEffects) do
 			if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
 		end
@@ -188,6 +199,7 @@ script PlacementCombatPresenterLogic extends Logic
 		self:Stop()
 		self.Active = true
 		self.CompletionCallback = onCompleted
+		self.DefeatPresentation = replay.defeatPresentation
 		self.PartyCount, self.MonsterCount = 0, 0
 		facade.ReplayComplete = false
 		self:HideLegacy(facade)
@@ -393,6 +405,13 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Frame-delta interpolation stays smooth and respects replay pause/speed changes.
 		if self.Active then
 			local rate = _CombatReplayDirectorLogic.IsPaused and 0 or math.max(0.01, _CombatReplayDirectorLogic.Speed)
+			if self.OutroStarted then
+				if self.OutroArmed and not self.OutroFinished and rate > 0 then
+					self.OutroRemaining = math.max(0, self.OutroRemaining - delta * math.min(rate, 1.5))
+					if self.OutroRemaining == 0 then self:FinishOutro() end
+				end
+				return
+			end
 			self:UpdateImpacts(delta * rate, rate)
 			for unitId, record in pairs(self.Units or {}) do
 				if not isvalid(record.entity) then
@@ -589,6 +608,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
 		local record = {entity = entity, cell = cue.cell or _PlacementCombatGridLogic:DefaultCell(cue.team, index),
+			displayName = cue.displayName or cue.unitId or "탐험대원",
 			basicMotion = cue.basicMotion or "swingO1",
 			mp = cue.mp or 0, maxMp = cue.maxMp or (party and _PlacementCombatManaLogic.MaxMp or 0),
 			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, avatar = avatar,
@@ -881,6 +901,10 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean QueueImpact(ExpeditionPresentationUILogic facade, table cue)
 		local kind = string.upper(cue.type or "")
+		if self.OutroStarted then
+			if kind == "END" and cue.suppressAudio == true then self:FinishOutro() end
+			return
+		end
 		if cue.suppressAudio == true then
 			for unitId, record in pairs(self.Units) do
 				if record.deathPending then self:FinishDeath(unitId, record) end
@@ -1051,13 +1075,69 @@ script PlacementCombatPresenterLogic extends Logic
 		elseif kind == "DEATH" and record ~= nil and not record.dead then
 			self:BeginDeath(unitId, record, cue.suppressAudio == true)
 		elseif kind == "END" then
-			local guide = self:Find("/Guide")
-			if isvalid(guide) then guide.TextGUIRendererComponent.Text = cue.winner == "PARTY" and "전투 승리" or "전투 종료" end
-			local completed = self.CompletionCallback
-			self.CompletionCallback = nil
-			if completed ~= nil then completed() end
-			log("DE-PLACEMENT REPLAY_END winner=" .. tostring(cue.winner) .. " legacyHidden=true")
+			self:BeginOutro(cue)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginOutro(table cue)
+		-- DrainImpacts admits END only after every committed hit and parallel death finishes.
+		if self.OutroStarted then return end
+		local generation = self.Generation
+		self.OutroStarted = true
+		local boss = false
+		local fallen = {}
+		for _, record in pairs(self.Units or {}) do
+			boss = boss or record.boss == true
+			if record.team == "PARTY" and record.dead then table.insert(fallen, record.displayName or "탐험대원") end
+			self:ResetSkillEffect(record)
+			self:ReleaseMotion(record)
+			record.moving = false
+			self:RestoreLocomotion(record)
+		end
+		self.Moves = {}
+		for _, effect in ipairs(self.ImpactEffects) do
+			if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
+		end
+		self.ImpactEffects = {}
+		if generation ~= self.Generation or not self.Active then return end
+		local won = cue.winner == "PARTY"
+		local lost = cue.winner == "MONSTER" or cue.winner == "RIVAL"
+		local title = won and (boss and "보스 격파 · VICTORY" or "전투 승리") or (lost and "전투 패배" or "전투 종료")
+		local detail = won and (boss and "보스를 쓰러뜨렸습니다. 전리품을 확인하세요." or "전리품을 확인하고 탐험을 이어가세요.") or ""
+		if lost then
+			if self.DefeatPresentation ~= nil then
+				detail = _ManualCombatOutcomePresenterLogic:InjuryText(self.DefeatPresentation) .. "\n"
+					.. _ManualCombatOutcomePresenterLogic:NextActionText(self.DefeatPresentation)
+			elseif #fallen > 0 then detail = "전투불능: " .. table.concat(fallen, " · ") .. "\n전투 분석에서 대원별 전투 기록을 확인할 수 있습니다."
+			else detail = "전투 기록에서 종료 결과를 확인할 수 있습니다." end
+		end
+		local guide = self:Find("/Guide")
+		if isvalid(guide) then guide.TextGUIRendererComponent.Text = title end
+		if isvalid(self.OutcomePanel) then
+			self.OutcomePanel:GetChildByName("Title").TextGUIRendererComponent.Text = title
+			self.OutcomePanel:GetChildByName("Title").TextGUIRendererComponent.FontColor = won and Color(1, 0.84, 0.38, 1) or Color(1, 0.42, 0.4, 1)
+			self.OutcomePanel:GetChildByName("Detail").TextGUIRendererComponent.Text = detail
+			self.OutcomePanel.Enable = true
+			_UILogic:SetSiblingIndex(self.OutcomePanel.UITransformComponent, 1000000)
+		end
+		self.OutroRemaining = won and (boss and 0.6 or 0.4) or 1.1
+		self.OutroArmed = true
+		log("DE-OUTRO BEGIN winner=" .. tostring(cue.winner) .. " boss=" .. tostring(boss) .. " detail=" .. detail)
+		if cue.suppressAudio == true then self:FinishOutro() return end
+		_AudioCueLogic:Play(won and "UI_REWARD_FANFARE" or "UI_NOTICE_BANNER")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishOutro()
+		-- Claims completion before invoking code that can navigate or replace this replay.
+		if self.OutroFinished then return end
+		self.OutroFinished = true
+		self.OutroRemaining = 0
+		local completed = self.CompletionCallback
+		self.CompletionCallback = nil
+		log("DE-OUTRO COMPLETE")
+		if completed ~= nil then completed() end
 	end
 
 	@ExecSpace("ClientOnly")

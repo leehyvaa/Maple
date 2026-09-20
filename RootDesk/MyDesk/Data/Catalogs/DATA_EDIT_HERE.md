@@ -72,7 +72,9 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 상위 등급 마나석 추가 드롭 | `ExplorationNumericRuleData.csv`의 `MANA_STONE_GRADE_UP_DROP_CHANCE_BP` (현재 400bp, 허용 300~500bp). 하급/중급 몬스터 대상이며 보상 감쇠 전투는 제외 |
 | 정산·경험치 환산 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
 | 계수 자원·상점·entitlement 검증·월정액·보상 | `ResourceLedgerData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `CommerceRuleData.csv`, `ChampionsRewardData.csv` |
-| 탐험 에너지(최대·회복 간격·출격 비용)·고급 승급 재료 천장 | `PlayerResourceRuleData.csv` |
+| 탐험 에너지(자연 회복 상한·회복 간격·출격 비용) | `PlayerResourceRuleData.csv`. `HIGH_ASCENSION_CORE_PITY_FAILURES`는 구 카탈로그 검증 호환값으로만 남고 실제 지급에는 사용하지 않음 |
+| 밸런스 검증 목표 | `BalanceTargetData.csv`. `DAILY_NORMAL_REWARD_RUNS`는 자연 회복의 탐험 환산량(현재 24회분/일)이며 실제 완료 횟수나 일일 제한이 아님. 식별자는 유지하고 `unit=RUN_EQUIVALENTS_PER_DAY`로 구분. 다른 확률·성장·저축 목표는 실측값이 아니며 부록 08의 검증 조건 참고 |
+| 기간 임무의 탐험 실적 | `ObjectiveDefinitionData.startUtcMs/endUtcMs`는 서버 결산 시각 기준 시작 포함·종료 제외. 이벤트 시작 전 평생 누적 횟수로 기간 목표를 채우지 않음. LiveOps 게시 일정 자체가 탐험 보상 배율을 만드는 것은 아님 |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
 | 이적시장 가격·시간·입찰·NPC 생성 | `MarketRuleData.csv`, `MarketNpcArchetypeData.csv` |
@@ -425,3 +427,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 치료·부상(2026-09-20): LifecycleJobData의 신규 치료 등록 비용은 0, 기본 시간 7200000ms. CharacterLifecycleRuleData의 clinicInstantBaseGold/clinicInstantMaxGold는 1000/50000이며 레벨·승급 진행률로 100메소 단위 올림한다. InjuryOutcomeData 전투 패배 5종은 injuryRiskBp=8000, severeChanceBp=3750(발생 조건부 중상 비율)로 최종 경상50%·중상30%·무부상20%다. 기존 탐험 규칙·기존 치료 작업 스냅샷을 소급 덮어쓰지 않는다.
 
 - 배치 전투 도입 문구는 `LocaleAdventureData.csv`의 `ui.combat.intro.*`, 노드 매복 표시 문구는 `ui.manual.ambush.active`를 사용합니다. `TACTICAL_AMBUSH_SENSE_FLAT`은 노드 헤더 수치에 자동 반영됩니다. 보스 표시는 기존 SPAWN cue의 `boss` 필드를 사용하며 디버그 cue나 전투 판정을 추가하지 않습니다.
+
+### 최종 정산 연출 시간 (2026-09-20)
+
+RewardSummaryUILogic의 FINAL_SETTLEMENT는 첫 행 후 일괄 변환하는 최대 2초 시퀀스를 사용한다. UIPresentationRuleData의 기존 MANA_SETTLEMENT 행별 처리 간격·전송 대기·개수/시간 값은 이 경로의 대기 시간을 제어하지 않는다. 이 경로의 초기 튜닝 값은 StartManaSettlementSequence, StepConsumeNextManaStone, StartMonthlyMesoBonus, StartMesoTransferToHud, StartHudGoldTicker에 있으며, 공용 연출·다른 호출자의 카탈로그 사용은 유지한다.

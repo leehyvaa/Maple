@@ -184,6 +184,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 
 		-- Releases the completed request before entering replay, gathering, event, or settlement presentation.
 		local plan = _ManualExplorationRequestViewPolicyLogic:PlanCommandPresentation(result, payloadJson, _ManualExplorationRequestViewPolicyLogic:GetPendingCommand(view.RequestPhase), view.ActiveActivity, view:GetPlayerParty())
+		_ManualCombatOutcomePresenterLogic:StageCommand(view, plan, result)
 		self:SupportStageRewardSummary(plan, result)
 		local leavesMapScreen = plan.action == "REPLAY" or plan.action == "SETTLEMENT" or plan.action == "REWARD_SUMMARY"
 			or plan.rewardSummaryDispatched == true
@@ -276,6 +277,10 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			view.EventRoot.Enable = false
 		end
 		if plan.action == "SETTLEMENT" then
+			if _ManualCombatOutcomePresenterLogic:DeferSettlement() then
+				_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+				return
+			end
 			view:ClearPollTimer()
 			view.SessionActive = false
 			view.ScreenRoot.Enable = false

@@ -1,5 +1,11 @@
 # 부록 02. 플레이어 데이터 모델과 저장 계약
 
+## 탐험 결산 귀속 시각 (2026-09-20)
+
+`settlement.settlementAtUtcMs`는 서버가 결산 보상을 처음 확정할 때 기록하는 Unix epoch 밀리초다. 수동은 `ActiveRun.run.settlement`, 자동은 중단 중 `PendingJobs` 작업의 `settlement`, 완료 후 `job.result.settlement`에 기존 UoW로 저장한다. 재개·중복 요청은 같은 값과 cargo를 사용한다. 자동 완료 시 임시 `job.settlement`는 제거해 중복 저장하지 않는다.
+
+`DUNGEON_CLEAR` outbox의 `occurredAtUtcMs`와 RunHistory의 결산 시각·요약 시각도 같은 값을 사용한다. 저장 전 전부 롤백된 시도는 확정된 결산이 아니므로 다음 시도에서 새 시각을 정할 수 있다. 저장된 중간 결산은 날짜가 넘어가도 기존 시각을 유지한다. 구버전 미완료 결산에 시각이 없으면 첫 재개 시 한 번 기록하고, 구버전 완료 결산의 날짜·보상은 추정해 소급 변경하지 않는다.
+
 > 기술 구현 최우선 계약: [부록 18](18_Technical_Design_Document.md)
 > 이 문서는 현재 영구 데이터의 논리 구조와 호환 규칙을 정의한다. 실제 완료 상태는 저장·복구 테스트로 판정한다.
 

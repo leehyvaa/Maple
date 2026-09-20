@@ -43,7 +43,11 @@ script ExplorationJournalDomainLogic extends Logic
 		end
 		local supply = after.supply - before.supply
 		if supply ~= 0 then table.insert(rows, { kind = "SUPPLY", quantity = supply }) end
-		self:Append(run, party, nodeId, kind, { rows = #rows > 0 and rows or nil })
+		local details = { rows = #rows > 0 and rows or nil }
+		if (kind == "RIVAL_LOSS" or kind == "MONSTER_LOSS") and run.lastCombatDefeat ~= nil then
+			details.defeat = _ManualExplorationProjectionPolicyLogic:ProjectClientCombatDefeat(run, party).latest
+		end
+		self:Append(run, party, nodeId, kind, details)
 	end
 
 	@ExecSpace("ServerOnly")

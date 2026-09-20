@@ -222,10 +222,17 @@ script SettlementLogic extends Logic
 		-- Creates the resumable settlement envelope once.
 		if run.settlement ~= nil then
 			-- Existing saved cargo and operation ids are immutable across every retry.
+			-- Legacy unfinished envelopes have no historical clock: bind once on first resumed settlement.
+			if run.settlement.settlementAtUtcMs == nil and run.settlement.state ~= "COMPLETE" then
+				run.settlement.settlementAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+			end
 			return run.settlement
 		end
 		run.settlement = { schemaVersion = 1, settlementId = "settlement:" .. run.runId, state = "APPLY_RETENTION",
+			settlementAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
 			cargo = self:BuildRewardCargo(run), reportFacts = {}, appliedStages = { schemaVersion = 1 } }
+		log("DE-SETTLEMENT TIME_FIXED run=" .. tostring(run.runId)
+			.. " at=" .. tostring(run.settlement.settlementAtUtcMs))
 		return run.settlement
 	end
 

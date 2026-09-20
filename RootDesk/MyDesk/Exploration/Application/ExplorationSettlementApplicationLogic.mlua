@@ -282,6 +282,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			if not result.duplicate and (data.run.rewardMode or "STANDARD") ~= "PRACTICE"
 				and not _GameplayFactOutboxLogic:Stage(owner, "manual-clear:" .. runId, "DUNGEON_CLEAR", 1,
 				_HttpService:JSONEncode({ subjectProfileCode = ownerProfileCode,
+					occurredAtUtcMs = data.run.settlement.settlementAtUtcMs,
 					dimensions = { runId = runId }, sourceOperationId = clientActionId,
 					sourceFactOrdinal = 0, sourceVersion = result.version or expectedVersion })) then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -334,9 +335,12 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		-- Keep Component handles inside one table so the public settlement contract is serializable.
 		local settled = _SettlementLogic:ResumeAll(simulationResult.run, domains)
+		-- Persist the same envelope when a resumable settlement pauses; never rebuild its clock/cargo.
+		job.settlement = simulationResult.run.settlement
 		if not settled.ok then
 			self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
 			if settled.code == "BLOCKED_USER_CHOICE" then
+				pending:ReplaceData(data)
 				return { result = { ok = false, code = settled.code, mutated = true, job = job }, refreshed = refreshed }
 			end
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -392,7 +396,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			dungeonId = job.dungeonId, dungeonName = job.dungeonName,
 			winner = simulation.winner, state = "FINISHED_UNCLAIMED",
 			rewardMode = job.rewardMode or "STANDARD", memberIds = job.snapshot.memberIds,
-			combatantSnapshots = frozenSnapshot.combatants,
+			combatantSnapshots = frozenSnapshot.combatants, settlement = job.settlement,
 			combat = { status = "COMPLETE", endTick = simulation.run.turn }, autoSimulation = simulation }
 		return { ok = true, run = run, frozenSnapshot = frozenSnapshot, simulation = simulation }
 	end
@@ -428,6 +432,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
 			replay = archive.record.replay or { schemaVersion = 1,
 				dungeonId = job.dungeonId, dungeonName = job.dungeonName } })
+		job.settlement = nil
 		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
 		pending:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
@@ -468,6 +473,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			local factId = result.job ~= nil and result.job.jobId or jobId
 			if not _GameplayFactOutboxLogic:Stage(owner, "auto-clear:" .. tostring(factId), "DUNGEON_CLEAR", 1,
 				_HttpService:JSONEncode({ dimensions = { jobId = tostring(factId) },
+					occurredAtUtcMs = result.job.result.settlement.settlementAtUtcMs,
 					sourceOperationId = "auto-settle:" .. tostring(factId), sourceFactOrdinal = 0,
 					sourceVersion = result.job ~= nil and (result.job.version or 1) or 1 })) then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)

@@ -64,6 +64,8 @@ script ObjectiveProgressLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsCounterMilestone(table objective)
 		-- Only unfiltered, non-repeating cumulative goals can be rebuilt from lifetime counters.
+		-- Scheduled goals must count only facts earned in their own window, never pre-event totals.
+		if (objective.startUtcMs or 0) > 0 or (objective.endUtcMs or 0) > 0 then return false end
 		if objective.repeatable or #objective.conditions ~= 1 or (objective.eligibilityKey or "") ~= "" then return false end
 		local condition = objective.conditions[1]
 		return condition.factType == objective.factType and condition["operator"] == "AT_LEAST"
@@ -264,7 +266,7 @@ script ObjectiveProgressLogic extends Logic
 			if factDay == currentDay then questData.facts[fact.factType] = (questData.facts[fact.factType] or 0) + fact.amount end
 		end
 		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
-			if (objective.eligibilityKey or "") == "" and self:IsAvailable(objective, questData, achievementData, now)
+			if (objective.eligibilityKey or "") == "" and self:IsAvailable(objective, questData, achievementData, occurred)
 				and (objective.cycle == "NONE" or self:CycleStartUtcMs(objective.cycle, occurred) == self:CycleStartUtcMs(objective.cycle, now)) then
 				local targetData = objective.kind == "QUEST" and questData.quests or achievementData.achievements
 				local row = targetData[id] or { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", updatedAtUtcMs = 0, claimCount = 0 }

@@ -1,5 +1,9 @@
 # State Machine Matrix
 
+## 탐험 결산 시각
+
+`FINISHED_UNCLAIMED/CLAIMABLE → 결산 envelope 생성`에서 `settlementAtUtcMs`를 한 번 정한다. 저장된 중간 결산의 재개는 시각·cargo를 재사용하고, 완료 후 결과 재조회/ACK는 새 결산을 만들지 않는다. 자동의 사용자 선택 대기는 `job.settlement`를 함께 저장하고 완료 시 `job.result.settlement`로 옮긴다. 날짜·기간 실적은 이 시각으로 기록하고 출발·결과창 확인 시각으로 대체하지 않는다.
+
 ## Global UI Transition
 
 일반 화면의 현행 상태는 아래 [UI Transition](#ui-transition)의 `IDLE → PREPARING → CROSS_FADING → IDLE`다. 최초 실행·확정 탐험 진입만 [Illustrated Loading](#illustrated-loading)을 함께 사용한다. 예전 검은 전환 오버레이의 `FADING_OUT → LOADING → FADING_IN`을 모든 화면의 기본 경로로 적용하지 않는다.
@@ -504,8 +508,9 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | 현재 상태 | 입력·조건 | 결과 |
 |---|---|---|
 | LIFECYCLE 빈 슬롯 | + | 같은 화면 내부 FacilityDialog SELECT, 대원 6명씩 페이지 표시 |
-| SELECT | 치료 가능한 대원 선택·확인 | 서버 검증·비용 차감·슬롯 저장 후 RUNNING |
+| SELECT | 중상 대원 선택·무료 등록 확인 | 서버 검증·비용 차감 없이 슬롯 저장 후 RUNNING |
 | RUNNING | 완료 시각 도달 후 조회 갱신 | READY, 수령 전까지 슬롯 점유 |
+| RUNNING | 메소 즉시완료 확인 | 서버 견적 차감·치료 수령을 같은 UoW로 확정, CLAIMED·슬롯 해제. 이미 자연 완료되었으면 무료 |
 | READY | 해당 슬롯 완료 수령 | 부상 회복·CLAIMED, 슬롯 해제 |
 | RUNNING/READY | 취소 확인·서버 성공 | CANCELLED, 규칙에 따른 환불·슬롯 해제 |
 | SCOUT/LIFECYCLE | 업그레이드 | 같은 화면 내부 UPGRADE, 보유/필요 재료·다음 레벨 표시 |

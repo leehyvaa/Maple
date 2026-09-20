@@ -354,6 +354,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			return
 		end
 		facadeView.ManualPostCombatTransitionClaimed = true
+		_ManualCombatOutcomePresenterLogic:ArmReturn()
 		self:ClearPostCombatTransitionTimer(facade)
 		self:ReleaseCombatPresentation(facade, "MANUAL_TRANSITION_" .. tostring(reason))
 		if not _ManualRewardSummaryHandoffLogic:PresentStaged() then
@@ -366,6 +367,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		local facadeView = facade
 		self:ClearPostCombatTransitionTimer(facade)
 		local completedOwner = facadeView.ReplayOwner
+		-- Placement already consumed its closing time after the last impact/death.
+		local transitionDelay = _PlacementCombatPresenterLogic.OutroFinished and 0.01 or facadeView.PostCombatTransitionSeconds
 		facadeView.PostCombatTransitionTimerId = _TimerService:SetTimerOnce(function()
 			facadeView.PostCombatTransitionTimerId = 0
 			if not facadeView.ReplayComplete or facadeView.ReplayOwner ~= completedOwner then
@@ -378,14 +381,14 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			self:ReleaseCombatPresentation(facade, "POST_COMBAT_" .. completedOwner)
 			if not Environment:IsPublishedPlay() then
 				log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
-					.. " delay=" .. tostring(facadeView.PostCombatTransitionSeconds))
+					.. " delay=" .. tostring(transitionDelay))
 			end
 			if completedOwner == "AUTO" then
 				_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
 				return
 			end
 			facadeView:OnNodeExit()
-		end, facadeView.PostCombatTransitionSeconds)
+		end, transitionDelay)
 		if facadeView.PostCombatTransitionTimerId == 0 then
 			log_error("DE-PRESENTATION POST_COMBAT_TIMER_FAILED")
 		end

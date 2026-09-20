@@ -1,0 +1,180 @@
+"""Execute authored closing, committed injury projection and map-only loss feedback."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+
+class CombatOutcomeRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('ManualCombatOutcomePresenterLogic', None)
+        self.h.load_class('PlacementCombatPresenterLogic', {'BeginOutro', 'FinishOutro', 'OnUpdate'})
+        self.h.load_class('ManualExplorationProjectionPolicyLogic', {'ProjectClientCombatDefeat'})
+        self.h.load_class('ManualRewardSummaryHandoffLogic', {'PresentStaged', 'Consume'})
+        self.h.lua.execute('''
+            function isvalid(e) return type(e)=='table' and not e.destroyed end
+            function Vector2(x,y) return {x=x,y=y} end
+            Vector3={zero={x=0,y=0,z=0}}
+            function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
+            _UILogic={SetSiblingIndex=function() end}
+            _EntityService={Destroy=function(_,e) e.destroyed=true end}
+            _CombatReplayDirectorLogic={Speed=1,IsPaused=false}
+            _UITransitionLogic={State='IDLE'}
+            _UITransitionStyleSupportLogic={IsBusy=function() return false end}
+            _UITransitionStatusLogic={IsIdle=function() return _UITransitionLogic.State=='IDLE' end}
+            _UIScreenStateLogic={CurrentScreen='NODE',Navigate=function(_,action) navigation=action end}
+            _CharacterLifecycleCatalogLogic={GetOrderedInjuryCauses=function() return {} end}
+            function entity()
+                local e={Enable=true, UITransformComponent={}, CanvasGroupComponent={GroupAlpha=1},
+                    TextGUIRendererComponent={},children={}}
+                function e:GetChildByName(name)
+                    if not self.children[name] then self.children[name]=entity() end
+                    return self.children[name]
+                end
+                return e
+            end
+            _SpawnService={SpawnByEntity=function() return entity() end}
+            _ManualExplorationProjectionPolicyLogic.SupportApplyInventoryCell=function() end
+            p=_PlacementCombatPresenterLogic
+            p.Units={}; p.Active=true; p.ImpactEffects={}; p.OutcomePanel=entity()
+            p.OutroStarted=false; p.OutroFinished=false; p.OutroArmed=false
+            p.Generation=1; finished=0; sounds=0
+            p.CompletionCallback=function() finished=finished+1 end
+            function p:Find() return nil end
+            function p:ResetSkillEffect() end
+            function p:ReleaseMotion() end
+            function p:RestoreLocomotion() end
+            _AudioCueLogic={Play=function() sounds=sounds+1 end}
+            f=_ManualCombatOutcomePresenterLogic
+            f.EffectLayer=entity(); f.EffectTemplate=entity(); f.Notice=entity()
+            view={Run={runId='RUN'},SessionActive=true,ScreenRoot=entity(),
+                InventoryRows={{resourceId='low_ore',quantity=5}}}
+            _ManualExplorationUILogic=view
+            f:UseRun('RUN')
+        ''')
+
+    def run_lua(self, source):
+        self.h.lua.execute(source)
+
+    def test_boss_closing_is_short_paused_scaled_and_exactly_once(self):
+        self.run_lua('''
+            p.Units.boss={boss=true}
+            p:BeginOutro({winner='PARTY'})
+            assert(p.OutroRemaining==0.6 and finished==0 and sounds==1)
+            _CombatReplayDirectorLogic.IsPaused=true
+            p:OnUpdate(2); assert(finished==0)
+            _CombatReplayDirectorLogic.IsPaused=false
+            _CombatReplayDirectorLogic.Speed=4
+            p:OnUpdate(0.2); assert(finished==0)
+            p:OnUpdate(0.21); assert(finished==1)
+            p:FinishOutro(); p:BeginOutro({winner='PARTY'}); assert(finished==1 and sounds==1)
+        ''')
+
+    def test_skip_omits_sound_and_wait(self):
+        self.run_lua("p:BeginOutro({winner='MONSTER',suppressAudio=true}); assert(finished==1 and sounds==0)")
+
+    def test_replacement_during_native_cleanup_cannot_arm_old_outro(self):
+        self.run_lua('''
+            p.Units.a={}
+            function p:RestoreLocomotion() p.Generation=2; p.Active=false end
+            p:BeginOutro({winner='PARTY'})
+            assert(not p.OutroArmed and finished==0 and sounds==0)
+        ''')
+
+    def test_projection_exposes_names_severity_and_newness_not_rolls(self):
+        self.run_lua('''
+            manual={combatDefeatPolicy={algorithm='player-combat-injury-v3'},
+                lastCombatDefeat={battleKey='B',defeatKind='MONSTER',newHeavyCount=1},
+                resolvedCombatInjuries={['B:A']={severity='HEAVY',roll=42}}}
+            party={snapshots={{characterId='A',displayName='가온',injurySeverity='HEAVY'},
+                {characterId='B',displayName='나래',injurySeverity='LIGHT'},
+                {characterId='C',displayName='다온',injurySeverity='NONE'}}}
+            out=_ManualExplorationProjectionPolicyLogic:ProjectClientCombatDefeat(manual,party).latest
+            assert(out.injuryResolved and out.members[1].newInjury and out.members[1].severity=='HEAVY')
+            assert(not out.members[2].newInjury and out.members[2].severity=='LIGHT')
+            assert(out.battleKey==nil and out.members[1].roll==nil)
+            text=f:InjuryText(out)
+            assert(text:find('가온 중상',1,true) and text:find('나래 경상',1,true))
+            assert(not text:find('다온',1,true))
+        ''')
+
+    def test_no_injury_and_unresolved_legacy_are_distinct(self):
+        self.run_lua('''
+            assert(f:InjuryText({injuryResolved=true,members={{severity='NONE'}}})=='부상자 없음')
+            assert(f:InjuryText({injuryResolved=false}):find('정산',1,true))
+        ''')
+
+    def test_losses_wait_for_map_then_preserve_partial_stack_and_dedupe(self):
+        self.run_lua('''
+            summary={runId='RUN',sourceActionId='ACT',rows={{kind='RESOURCE_ITEM',resourceId='low_ore',quantity=-5},
+                {kind='MATERIAL',itemKey='MATERIAL:x',templateId='x',quantity=-1}}}
+            assert(f:StageLoss(summary))
+            f:OnUpdate(2); assert(#f.Active==0 and f.Pending~=nil)
+            p.Active=false; _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+            _UITransitionLogic.State='CROSS_FADING'
+            f:OnUpdate(1); assert(#f.Active==0)
+            _UITransitionLogic.State='IDLE'
+            f:OnUpdate(0.2); assert(#f.Active==2 and f.Pending==nil)
+            local q=f.Active[1].entity:GetChildByName('Quantity').TextGUIRendererComponent
+            assert(q.Text=='-5' and q.FontSize==44 and q.FontColor.r==1)
+            assert(view.InventoryRows[1].quantity==5)
+            assert(f.Active[1].entity.CanvasGroupComponent.GroupAlpha<1)
+            assert(f.Active[1].entity.UITransformComponent.anchoredPosition.y>f.Active[1].y)
+            f:StageLoss(summary); f:OnUpdate(0.1); assert(#f.Active==2)
+            f:OnUpdate(2); assert(#f.Active==0)
+            f:StageLoss(summary); f:OnUpdate(0.1); assert(#f.Active==0)
+        ''')
+
+    def test_run_change_discards_old_feedback_and_screen_exit_cleans_clones(self):
+        self.run_lua('''
+            p.Active=false; _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+            summary={runId='RUN',sourceActionId='ACT',rows={{kind='RESOURCE_ITEM',resourceId='low_ore',quantity=-5}}}
+            f:StageLoss(summary); f:OnUpdate(0.1); local e=f.Active[1].entity
+            view.ScreenRoot.Enable=false; f:OnUpdate(0.1); assert(e.destroyed and #f.Active==0)
+            f:StageLoss(summary); view.Run.runId='NEXT'; f:OnUpdate(0.1)
+            assert(f.Pending==nil and f.RunId=='NEXT')
+            assert(not f:StageLoss(summary))
+        ''')
+
+    def test_routed_loss_finishes_bag_effect_before_settlement_resume(self):
+        self.run_lua('''
+            p.Active=false; _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+            f:StageLoss({runId='RUN',sourceActionId='ROUT',rows={{kind='RESOURCE_ITEM',resourceId='low_ore',quantity=-5}}})
+            assert(f:DeferSettlement())
+            f:OnUpdate(0.2); assert(#f.Active==1 and f.AwaitSettlement and navigation==nil)
+            f:OnUpdate(1.1); assert(#f.Active==0 and not f.AwaitSettlement and navigation=='RESUME_MANUAL')
+            assert(not f:DeferSettlement())
+        ''')
+
+    def test_loss_journal_keeps_each_item_and_committed_injury(self):
+        self.h.load_class('ExplorationJournalPresenterLogic', {'BuildJournalRows', 'AppendJournalLine', 'FormatRow'})
+        self.run_lua('''
+            local j=_ExplorationJournalPresenterLogic
+            j.Grid={CellSize={x=1264}}; j.RowText=nil
+            j.Copy=function(_,key) return key end
+            _ManualExplorationPresentationCatalogLogic={GetRecoveredResourcePresentation=function() return {label='철광석'} end}
+            local rows=j:BuildJournalRows({{nodeId='N01',kind='RIVAL_LOSS',details={
+                defeat={injuryResolved=true,members={{displayName='전사',severity='LIGHT',newInjury=true}}},
+                rows={{kind='RESOURCE_ITEM',resourceId='low_ore',quantity=-5},
+                    {kind='MATERIAL',displayName='마법 가루',templateId='dust',quantity=-2}}}}})
+            assert(#rows==4)
+            assert(rows[2].text:find('전사 경상',1,true))
+            assert(rows[3].text=='손실: 철광석 -5')
+            assert(rows[4].text=='손실: 마법 가루 -2')
+        ''')
+
+    def test_rival_loss_handoff_returns_to_map_instead_of_reward_popup(self):
+        self.run_lua('''
+            h=_ManualRewardSummaryHandoffLogic
+            h.PendingSummary={sourceKind='RIVAL',outcome='LOSS',runId='RUN',sourceActionId='A',rows={}}
+            assert(h:PresentStaged() and navigation=='RESUME_MANUAL')
+            assert(h.PendingSummary==nil and not h:PresentStaged())
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

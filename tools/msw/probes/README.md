@@ -73,7 +73,7 @@ python -B tools/msw/probes/lifecycle_start_receipt_eviction_probe_20260913.py --
 
 `live_inline_checkpoint_credit_regression.py`는 큰 계정에 여러 inline 탐험이 있을 때 필요한 본문만 외부화하는 경계도 검증한다. 현재 owner가 warning 한도 안이고, `2*c(현재 owner) <= 2*c(모든 inline 참조를 뺀 전체 owner) + 남은 본문 c 합`일 때만 중단한다(`c=max(1,ceil(UTF8 bytes/4000))`). 이는 Transact의 2배 비용을 반영한 보수적 비증가 조건이며 Batch에도 안전한 조건이다. 나머지 경우에는 기존 외부화 경로를 유지한다. 잘못된 뒤쪽 작업은 첫 I/O 전에 거절하고, 미확정 owner 결과의 물리/inline 참조를 모두 보존한다. 테스트의 두 작업·padding은 한도 경계 입력이지 실제 플레이 빈도나 일반 절감률 표본이 아니다. 기본 inline writer 활성화 및 native 관문을 대신하지 않는다.
 
-`credit_session_backup_cycle_probe.py`는 실제 세션 소유권/초기화 선출/복구 graph 코드를 in-memory native 포트로 실행한다. 첫 세션·정상 재접속·해제, 최초 backup·재사용 검증을 나누고, 작은 실제 LIVE_INLINE_V1 전투가 참조한 replay도 backup에 포함되는지 확인한다. 실제 호출 인자/반환 바이트와 진단 버킷을 대조하고 진단 예외·1000005·일반 보고의 비식별성을 검사한다. 세션/백업의 원래 제품 정책을 바꾸지 않는다. 과금 잔액·실제 native ACK/timeout/다중 서버 보장은 측정하지 않는다.
+`credit_session_backup_cycle_probe.py`의 현재 세션 부분은 사용자 책임 경계 결정에 따라 retired 호환 타입에 Acquire/Release/OnEndPlay가 없고 자체 세션 I/O가 0회인지 검사한다. 과거 lease 6회 호출 결과를 현행 비용에 합산하지 않는다. 별도의 실제 복구 graph·최초 backup·재사용 검증은 in-memory native 포트를 사용하며, 작은 실제 LIVE_INLINE_V1 전투가 참조한 replay도 backup에 포함되는지 확인한다. 실제 호출 인자/반환 바이트와 진단 버킷을 대조하고 진단 예외·1000005·일반 보고의 비식별성을 검사한다. 플랫폼 계정 소유권을 재구현하지 않으며, 실제 MSW 과금 잔액·native ACK/timeout·플랫폼 내부 다중 서버 순서를 측정했다고 주장하지 않는다.
 
 `credit_live_payload_candidate_probe.py`는 실제 생성 동결/첫 이동 값에서 남은 중복을 비교하는 **미채택 후보 실험**이다. 작은 후보 body만 보고 전체 owner가 4000B 경계를 넘지 않았다고 착각하지 않는다. dispatch snapshot의 불변값을 복원에 재사용하는 후보는 추가 Get, snapshot 수명/정리, 규칙 버전·누락 검증이 필요하다. 현재 실제 값의 동등성만으로 미래 코드 변경 이후 복원까지 입증하지 않는다. 제품 writer는 이 도구 때문에 활성화되지 않는다.
 

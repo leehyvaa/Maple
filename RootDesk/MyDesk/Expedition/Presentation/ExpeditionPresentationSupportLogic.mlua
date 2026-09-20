@@ -106,6 +106,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 			local function ContinueClaimResult()
 				-- Continue to formation even when there are no growth offers or reward items.
+				_ManualRewardSummaryHandoffLogic.FinalEncounterSummary = nil
 				if result.snapshot ~= nil then
 					view.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
 					view:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
@@ -148,14 +149,13 @@ script ExpeditionPresentationSupportLogic extends Logic
 				end
 			end
 
-			if result.cargo ~= nil and ((result.cargo.gold or 0) > 0
-				or (result.cargo.manaSettlement ~= nil and #(result.cargo.manaSettlement.rows or {}) > 0)) then
+			if result.cargo ~= nil then
 				_RewardSummaryUILogic.PendingFinalSettlement = {
 					cargo = result.cargo,
 					previousGold = prevGold,
 					newGold = newGold,
-					energy = previousSnapshot and previousSnapshot.energy or (result.snapshot and result.snapshot.energy or nil),
-					wallet = previousSnapshot and previousSnapshot.wallet or (result.snapshot and result.snapshot.wallet or nil),
+					energy = result.snapshot and result.snapshot.energy or (previousSnapshot and previousSnapshot.energy or nil),
+					wallet = result.snapshot and result.snapshot.wallet or (previousSnapshot and previousSnapshot.wallet or nil),
 					onCompleted = ContinueClaimResult
 				}
 				_UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", "FINAL_SETTLEMENT")
@@ -477,7 +477,8 @@ script ExpeditionPresentationSupportLogic extends Logic
 		view.NodeScreen.Enable = screen == "NODE"
 		view.ResultScreen.Enable = screen == "RESULT"
 		if screen == "RESULT" then
-			_PresentationEffectPlayerLogic:RestartStaticEffect(view.RewardEffectEntity, "RESULT.REWARD")
+			-- Completion precedes the claim; acquisition celebration belongs to the successful receipt.
+			if isvalid(view.RewardEffectEntity) then view.RewardEffectEntity.Enable = false end
 		end
 		if screen == "SQUAD" then
 			view.AvatarStage.Enable = false
@@ -617,7 +618,12 @@ script ExpeditionPresentationSupportLogic extends Logic
 		view.SettlementShown = false
 		view.LeagueSettlementFlowOwnsResult = false
 		view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
-		view.ResultText.Text = self:SupportBuildManualReportText(report)
+		local text = "원정 완료 · 수령 예정 보상\n" .. self:SupportBuildManualReportText(report)
+		local finalLoot = _ManualRewardSummaryHandoffLogic.FinalEncounterSummary
+		if finalLoot ~= nil and finalLoot.runId == runId then
+			text ..= "\n마지막 조우 전리품 " .. tostring(#(finalLoot.rows or {})) .. "종이 원정 보상에 포함되어 있습니다."
+		end
+		view.ResultText.Text = text
 		view:SetScreen("RESULT")
 		log("DE-PH7 MANUAL_SETTLEMENT_VISIBLE runId=" .. tostring(runId))
 	end

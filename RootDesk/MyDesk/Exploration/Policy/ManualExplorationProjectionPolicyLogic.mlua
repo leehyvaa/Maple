@@ -13,6 +13,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			end
 		end
 		view.InventoryCellHandlers = {}
+		view._T.InventoryCellRows = {}
 		if view.InventoryGridView ~= nil then
 			view.InventoryGridView.OnRefresh = nil
 			view.InventoryGridView.OnClear = nil
@@ -101,6 +102,8 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		view.InventoryGridView.ItemEntity = view.InventoryItemTemplate
 		view.InventoryGridView.OnRefresh = function(index, entity)
 			local row = view.InventoryRows[index + 1]
+			view._T.InventoryCellRows = view._T.InventoryCellRows or {}
+			view._T.InventoryCellRows[entity] = row
 			self:SupportApplyInventoryCell(view, entity, row)
 			local previous = view.InventoryCellHandlers[entity]
 			if previous ~= nil then entity:DisconnectEvent(ButtonClickEvent, previous) end
@@ -113,6 +116,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			local connection = view.InventoryCellHandlers[entity]
 			if connection ~= nil and isvalid(entity) then entity:DisconnectEvent(ButtonClickEvent, connection) end
 			view.InventoryCellHandlers[entity] = nil
+			if view._T.InventoryCellRows ~= nil then view._T.InventoryCellRows[entity] = nil end
 			self:SupportApplyInventoryCell(view, entity, nil)
 		end
 	end
@@ -210,11 +214,21 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			end
 		end
 		local v2 = policy.algorithm == "player-combat-injury-v2" or policy.algorithm == "player-combat-injury-v3"
+		local members = {}
+		for _, snapshot in ipairs(playerParty ~= nil and (playerParty.snapshots or {}) or {}) do
+			local resolved = ((manual or {}).resolvedCombatInjuries or {})[(latest.battleKey or "") .. ":" .. (snapshot.characterId or "")]
+			table.insert(members, { characterId = snapshot.characterId or "",
+				displayName = snapshot.displayName or snapshot.baseName or snapshot.name or snapshot.characterId or "탐험대원",
+				severity = resolved ~= nil and resolved.severity or snapshot.injurySeverity or "NONE",
+				newInjury = resolved ~= nil })
+		end
 		return { schemaVersion = v2 and 2 or 1, policyKind = v2 and "INJURY_GATED" or "LEGACY_COUNTER",
 			count = v2 and 0 or (playerParty ~= nil and (playerParty.combatDefeatCount or 0) or 0),
 			limit = v2 and 0 or (policy.defeatLimit or 0),
 			recoveryHpBp = v2 and (policy.hpFloorBp or 0) or (policy.recoveryHpBp or 0),
 			latest = { schemaVersion = v2 and 2 or 1, kind = latest.defeatKind or "",
+				injuryResolved = v2 and latest.battleKey ~= nil and latest.battleKey ~= "",
+				members = #members > 0 and members or nil,
 				count = v2 and 0 or (latest.defeatCount or 0), destination = latest.destinationNodeId or "",
 				blocked = latest.pushbackBlocked == true, routed = latest.routed == true,
 				recoveryHpBp = v2 and (latest.hpFloorBp or 0) or (latest.recoveryHpBp or 0),

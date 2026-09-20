@@ -65,7 +65,8 @@ script ExplorationJournalPresenterLogic extends Logic
 			local data = self.Rows[index + 1]
 			entity.TextGUIRendererComponent.Text = data ~= nil and self:FormatRow(data) or ""
 			entity.TextGUIRendererComponent.FontColor = data ~= nil and (data.kind == "TRACE" or data.kind == "TRACE_UPGRADE")
-				and Color(0.94, 0.8, 0.49, 1) or Color(0.92, 0.87, 0.78, 1)
+				and Color(0.94, 0.8, 0.49, 1) or (data ~= nil and (data.kind == "RIVAL_LOSS" or data.kind == "MONSTER_LOSS")
+				and Color(1, 0.48, 0.44, 1) or Color(0.92, 0.87, 0.78, 1))
 		end
 		gridComponent.OnClear = function(index, entity) entity.TextGUIRendererComponent.Text = "" end
 		title.TextGUIRendererComponent.Text = self:Copy("title")
@@ -201,6 +202,18 @@ script ExplorationJournalPresenterLogic extends Logic
 				for index, trace in ipairs(traces) do
 					local text = (#traces > 1 and tostring(index) .. ". " or "") .. self:TraceText(trace)
 					for line in string.gmatch(text, "[^\n]+") do self:AppendJournalLine(rows, row.nodeId, row.kind, line) end
+				end
+			elseif row.kind == "RIVAL_LOSS" or row.kind == "MONSTER_LOSS" then
+				-- Every lost item gets its own wrapped line, so a large bag never truncates the loss list.
+				local details = row.details or {}
+				self:AppendJournalLine(rows, row.nodeId, row.kind, self:Copy("action." .. string.lower(row.kind)))
+				if details.defeat ~= nil then
+					self:AppendJournalLine(rows, row.nodeId, row.kind, _ManualCombatOutcomePresenterLogic:InjuryText(details.defeat))
+				end
+				for _, item in ipairs(details.rows or {}) do
+					local formatted = self:FormatRow({ nodeId = row.nodeId, kind = row.kind, details = { rows = { item } } })
+					local prefix = tostring(row.nodeId or "?") .. " - " .. self:Copy("action." .. string.lower(row.kind)) .. " · "
+					self:AppendJournalLine(rows, row.nodeId, row.kind, ((item.quantity or 0) < 0 and "손실: " or "") .. string.sub(formatted, #prefix + 1))
 				end
 			else table.insert(rows, row) end
 		end
