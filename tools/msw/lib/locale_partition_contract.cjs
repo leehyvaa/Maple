@@ -87,7 +87,7 @@ const CONTRACT = Object.freeze({
       owner: "Operations",
       target: "LocaleOperationsData",
       prefixes: Object.freeze([
-        "ui.p2.admin.", "ui.p2.command.", "command.", "operator.", "admin.",
+        "ui.p2.admin.", "ui.p2.admin2.", "ui.p2.command.", "command.", "operator.", "admin.",
       ]),
     }),
     Object.freeze({
@@ -95,7 +95,7 @@ const CONTRACT = Object.freeze({
       owner: "CoreExperience",
       target: "LocaleCoreExperienceData",
       prefixes: Object.freeze([
-        "ui.settings.", "ui.p2.common.", "ui.p2.dialog.",
+        "ui.settings.", "ui.support.", "ui.p2.common.", "ui.p2.dialog.",
         "dialog.", "error.", "foundation.", "settings.", "common.",
       ]),
     }),

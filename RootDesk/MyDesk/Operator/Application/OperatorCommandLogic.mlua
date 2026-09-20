@@ -117,6 +117,12 @@ script OperatorCommandLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Registers every allowlisted server-side operator command handler.
+		self.ServerHandlers.ACCOUNT_INSPECT = function(tokens, forUserId)
+			if tokens[3] ~= nil and tokens[3] ~= "" then
+				return _OperatorAccountInspectionLogic:InspectWithReceipt(forUserId,tokens[2] or "",tokens[3])
+			end
+			return _OperatorAccountInspectionLogic:Inspect(forUserId, tokens[2] or "")
+		end
 		self.ServerHandlers.NOTICE = function(tokens) local message = tokens[2] or "" if message == "" then return { ok = false, code = "ARGUMENT_INVALID" } end _GMMessageScheduleLogic:PublishToAll("OPERATOR", message, 8) return { ok = true, code = "OK" } end
 		self.ServerHandlers.FLAG_SET = function(tokens) local ok = _OperationalFlagLogic:SetValue(tokens[2] or "", tokens[3] or "") return { ok = ok, code = ok and "OK" or "FLAG_INVALID" } end
 		self.ServerHandlers.MAIL_GLOBAL = function(tokens) return _GlobalMailCampaignLogic:Register(tokens[2] or "", tokens[3] or "") end

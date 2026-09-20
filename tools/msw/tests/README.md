@@ -99,7 +99,9 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [replay_segment_credit_regression.py](storage/replay_segment_credit_regression.py) | 핵심 | 실제 전투 출력·동결 세션의 구간/중복 본문 저장과 기존 누적 저장 비교, 상태/공개 DTO·8청크·단일 배치 재접속, 부분 ACK/순서/손상/컴팩션/인계/reader 롤백, 마지막 전투의 정확한 재사용·독립 복원·불일치 보존과 삭제 ACK; 스케줄러·일부 계정 의미·native IO/JSON은 포트 |
 | [storage_credit_observation_regression.py](storage/storage_credit_observation_regression.py) | 핵심 | 실제 진단 helper의 키별 UTF-8 바이트·4,000B 경계·Transact 2배·부재 키/페이지 추정, 비식별·128개 버킷 한도·generation 재설정과 계측 예외 격리; native JSON/clock/IO는 포트 |
 | [storage_credit_integration_regression.py](storage/storage_credit_integration_regression.py) | 핵심 | 실제 bootstrap의 페이지 호출 수·26키/부재/실패·교차 요청 격리, 유료 영수증 포함 최종 바이트, 검토된 7종 단일 키 Batch/다중·유료 Transact 분리와 불완전 ACK·generation·UoW/불확실 저장 차단, Increase 포함 native I/O 관측 연결; native JSON/IO/entity/catalog는 포트 |
-| [storage_credit_exhaustion_regression.py](storage/storage_credit_exhaustion_regression.py) | 핵심 | 공유 Get/Set/CAS·전투력 인덱스의 1000005 재시도 중단과 원래 오류, 일반 timeout/충돌 처리·소모적인 마지막 대기 제거·상위 작업 재시도 경계; native IO/clock은 포트 |
+| [storage_credit_exhaustion_regression.py](storage/storage_credit_exhaustion_regression.py) | 핵심 | 공유 Get/Set/CAS·전투력 인덱스의 1000005 재시도 중단과 원래 오류, 일반 timeout/충돌 처리·소모적인 마지막 대기 제거·상위 작업 재시도 경계, 운영 감사 번호 발급/불변 레코드 저장 실패 시 재시도 중단; native IO/clock은 포트 |
+| [operator_account_inspection_regression.py](storage/operator_account_inspection_regression.py) | 핵심 | 계정 조회 권한·감사 선행·대상 저장 쓰기 금지, 누락/빈 값/미래 형식/페이지 실패, 표본/필드 제한, 늦은 UI 응답 차단, 감사 번호 재사용 금지·기존 일일 기록 읽기 |
+| [support_inquiry_regression.py](storage/support_inquiry_regression.py) | 기능 | 문의 발신 계정 고정·첨부 선택/허용 목록·재시도 중복 방지·호출 제한·권한/감사 실패·키 100바이트 경계·빈 키/저장 ACK 유실·만료 삭제·계정별 커서·응답 형식/예외 격리 |
 | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
 | [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
 | [checkpoint_decode_failure_regression.py](storage/checkpoint_decode_failure_regression.py) | 핵심 | 실제 Payload/TextKey/CSV 별칭 검증과 JSON 해석 예외의 조회 실패 반환, 진행·리플레이·상세 기록의 캐시/참조/본문 보존 및 정상 재조회; native JSON·IO는 포트 |

@@ -1,0 +1,214 @@
+@Logic
+script OperatorAccountInspectionLogic extends Logic
+
+	-- A projection of persisted bytes only. Never hydrate, migrate, repair or settle a target.
+	@ExecSpace("ServerOnly")
+	method boolean IsProfileCode(string value)
+		return value ~= nil and #value > 0 and #value <= 64 and string.match(value, "^[%w_%-]+$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Scalar(table data, string key)
+		local value = data[key]
+		if type(value) ~= "string" and type(value) ~= "number" and type(value) ~= "boolean" then return "?" end
+		-- Operator text must not interpret stored rich text, control characters or unbounded values.
+		local sanitized = string.gsub(tostring(value), "[<>%c]", "_")
+		return string.sub(sanitized, 1, 96)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Fields(table data, table keys)
+		local lines = {}
+		for _, key in ipairs(keys) do
+			if data[key] ~= nil then table.insert(lines, key .. "=" .. self:Scalar(data, key)) end
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Collection(table rows, string name, table data, string field, table fields)
+		local collection = data[field]
+		if type(collection) ~= "table" then
+			table.insert(rows, { label = name, detail = "FIELD_UNAVAILABLE" })
+			return
+		end
+		local keys = {}
+		for key, _ in pairs(collection) do if key ~= "schemaVersion" then table.insert(keys, tostring(key)) end end
+		table.sort(keys)
+		table.insert(rows, { label = name, detail = "storedCount=" .. tostring(#keys) .. "\nsampleLimit=20\norder=ID_ASC" })
+		for index = 1, math.min(20, #keys) do
+			local key = keys[index]
+			local value = collection[key]
+			if value == nil then value = collection[tonumber(key)] end
+			local detail = "id=" .. self:Scalar({ id = key }, "id")
+			if type(value) == "table" then
+				detail = detail .. "\n" .. self:Fields(value, fields)
+				if type(value.injury) == "table" then detail = detail .. "\ninjury=" .. self:Scalar(value.injury, "severity") end
+				if type(value.result) == "table" then detail = detail .. "\nresult=" .. self:Scalar(value.result, "status") end
+			else detail = detail .. "\nvalue=" .. self:Scalar({ value = value }, "value") end
+			table.insert(rows, { label = name .. " / " .. tostring(index), detail = detail })
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReceiptCollection(table rows, string name, table data, string field, string orderField, table fields)
+		-- Inspect existing durable receipts without rewriting or inventing missing history.
+		local collection=data[field]
+		if type(collection) ~= "table" then
+			table.insert(rows,{label=name,detail="source=SERVER_PERSISTED\ncoverage=FIELD_UNAVAILABLE\nabsenceIsNotProofOfNonPayment=true"})
+			return
+		end
+		local keys, indexed, unindexed, count = {}, {}, {}, 0
+		local order=type(data[orderField])=="table" and data[orderField] or {}
+		for index=#order,1,-1 do
+			local id=order[index]
+			if type(id)=="string" and id~="schemaVersion" and collection[id]~=nil and not indexed[id] then
+				indexed[id]=true table.insert(keys,id)
+			end
+		end
+		for id,_ in pairs(collection) do
+			if id~="schemaVersion" then count=count+1 if not indexed[id] then table.insert(unindexed,tostring(id)) end end
+		end
+		table.sort(unindexed)
+		for _,id in ipairs(unindexed) do table.insert(keys,id) end
+		table.insert(rows,{label=name,detail="source=SERVER_PERSISTED\ncoverage=RETAINED_RECEIPTS_ONLY\nstoredCount="..tostring(count)
+			.."\nsampleLimit=20\norder=REVERSE_INSERTION_THEN_UNINDEXED_ID\nabsenceIsNotProofOfNonPayment=true"})
+		for index=1,math.min(20,#keys) do
+			local id=keys[index]
+			local value=collection[id]
+			if value==nil then value=collection[tonumber(id)] end
+			local detail="source=SERVER_PERSISTED\nid="..self:Scalar({id=id},"id")
+			if type(value)=="table" then detail=detail.."\n"..self:Fields(value,fields)
+			else detail=detail.."\nreceiptValue="..self:Scalar({value=value},"value") end
+			table.insert(rows,{label=name.." / "..tostring(index),detail=detail})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Project(table rows, string key, table data)
+		-- Economic evidence is projected solely from server storage, never inquiry attachments.
+		if key == "PlayerCore" then
+			local ledger=data.paidCrystalLedger
+			if type(ledger)=="table" then
+				table.insert(rows,{label="SERVER / payment grant totals",detail="source=SERVER_PERSISTED\n"
+					..self:Fields(ledger,{"schemaVersion","coverage","coverageStartedUtcMs","receiptCount",
+						"totalBaseQuantity","totalBonusQuantity","totalGrantedQuantity","benefitEpoch"})
+					.."\nmeaning=GAME_GRANT_TOTALS_NOT_PAYMENT_PROVIDER_STATUS\nindependentReceipts=USE_PURCHASE_ID_LOOKUP"})
+				self:ReceiptCollection(rows,"SERVER / legacy payment receipts",ledger,"legacyReceipts","",{
+					"schemaVersion","purchaseId","productId","purchasedAtUtcMs","baseQuantity","bonusQuantity","grantedQuantity","grantKind","expiresAtUtcMs"})
+			else table.insert(rows,{label="SERVER / payment grant totals",detail="coverage=FIELD_UNAVAILABLE\nabsenceIsNotProofOfNonPayment=true"}) end
+		elseif key == "Resources" then
+			table.insert(rows, { label = "Resources / balances", detail = self:Fields(data, { "gold", "energy", "crystal", "paidCrystal", "dataVersion" }) })
+			self:Collection(rows, "Resources.wallet", data, "wallet", {})
+			self:ReceiptCollection(rows,"SERVER / trade and grant receipts",data,"financialOps","financialOpOrder",{
+				"kind","status","operationId","listingId","amount","debit","marketVersion","marketAckPending","resultCode","code","createdAtUtcMs"})
+			self:ReceiptCollection(rows,"SERVER / applied operations",data,"appliedOps","appliedOpOrder",{
+				"kind","status","operationId","purchaseId","productId","amount","grantedQuantity","purchasedAtUtcMs","marketAckPending"})
+		elseif key == "Characters" then
+			self:Collection(rows, "Characters", data, "characters", { "characterId", "level", "promotion", "retired", "runLockId" })
+		elseif key == "Inventory" then
+			self:Collection(rows, "Inventory.items", data, "items", { "itemInstanceId", "templateId", "level" })
+			self:Collection(rows, "Inventory.stackables", data, "stackables", {})
+		elseif key == "ActiveRun" then
+			local run = data.run
+			table.insert(rows, { label = "ActiveRun / settlement", detail = type(run) == "table" and
+				self:Fields(run, { "runId", "state", "version", "settlementOutcome", "startedAtUtcMs", "endedAtUtcMs" }) or "FIELD_UNAVAILABLE" })
+		elseif key == "PendingJobs" then
+			self:Collection(rows, "PendingJobs.jobs", data, "jobs", { "jobId", "kind", "state", "squadId", "startedAtUtcMs", "completeAtUtcMs" })
+			self:Collection(rows, "PendingJobs.marketReleaseOutbox", data, "marketReleaseOutbox", { "listingId", "state", "createdAtUtcMs" })
+			if type(data.lifecycle) == "table" then
+				self:Collection(rows, "PendingJobs.lifecycle", data.lifecycle, "jobs", { "jobId", "kind", "state", "characterId", "completeAtUtcMs" })
+			end
+		elseif key == "GeneralMail" then
+			self:Collection(rows, "GeneralMail.mails", data, "mails", { "mailId", "templateId", "claimed", "revoked", "expiresAtUtcMs" })
+			self:ReceiptCollection(rows,"SERVER / mail claims (UTC ms)",data,"claimed","",{})
+		elseif key == "GameplayFactOutbox" then
+			self:Collection(rows, "GameplayFactOutbox.pending", data, "pending", { "factId", "kind", "occurredAtUtcMs", "sourceId" })
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InspectDomain(string key, string raw)
+		if raw == nil then return { status = "MISSING" } end
+		if raw == "" then return { status = "EMPTY_PAYLOAD" } end
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+		if descriptor == nil then return { status = "REGISTRY_UNAVAILABLE" } end
+		if #raw > descriptor.maxBytes then return { status = "OVERSIZE" } end
+		local decoded = _PersistencePayloadCodecLogic:DecodePayload(raw, descriptor)
+		if not decoded.ok then return { status = "DECODE_FAILED" } end
+		local data = _HttpService:JSONDecode(decoded.logicalJson)
+		if type(data) ~= "table" or type(data.schemaVersion) ~= "number" or data.schemaVersion < 1
+			or data.schemaVersion ~= math.floor(data.schemaVersion) then return { status = "INVALID_SCHEMA" } end
+		if data.schemaVersion > descriptor.schemaVersion then return { status = "FUTURE_SCHEMA", schemaVersion = data.schemaVersion } end
+		return { status = "READABLE", data = data, schemaVersion = data.schemaVersion, dataVersion = data.dataVersion,
+			expectedCodecId = descriptor.codecId, legacy = decoded.needsRewrite == true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadStored(string profileCode)
+		local keys = { "PlayerCore", "Resources", "Characters", "Inventory", "ActiveRun", "PendingJobs", "GeneralMail", "GameplayFactOutbox" }
+		local read = _SharedStorageLogic:ReadAccountInspectionKeys(profileCode, keys)
+		if not read.ok then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		local rows, present, readable = {}, 0, 0
+		table.insert(rows,{label="SERVER / evidence coverage",detail="source=SERVER_PERSISTED\nclientDiagnosticsIncluded=false"
+			.."\ncoverage=RETAINED_ACCOUNT_RECORDS_ONLY\nfullTransactionHistory=false\nsharedMarketLedger=NOT_LOADED"
+			.."\nindependentPaymentReceipts=NOT_LOADED\nabsenceIsNotProofOfNonPayment=true\nobservationIsNotAtomicSnapshot=true"})
+		for _, key in ipairs(keys) do
+			local raw = read.values[key]
+			if raw ~= nil then present = present + 1 end
+			local success, result = pcall(function() return self:InspectDomain(key, raw) end)
+			if not success then result = { status = "DECODE_FAILED" } end
+			local status = result.status
+			table.insert(rows, { label = key .. " / " .. status, detail = self:Fields(result,
+				{ "status", "schemaVersion", "dataVersion", "expectedCodecId", "legacy" }) })
+			if status == "READABLE" then readable = readable + 1 self:Project(rows, key, result.data) end
+		end
+		return { ok = true, code = present == 0 and "ACCOUNT_STORAGE_EMPTY" or (readable == #keys and "OK" or "ACCOUNT_PARTIAL"),
+			account = { profileCode = profileCode, observedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
+				source = "PERSISTED_ONLY", reportVersion = 2, rows = rows } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadPaymentReceipt(string profileCode, string purchaseId)
+		-- Read one immutable game-grant receipt; never query or change platform payment state.
+		local key=_PaidCrystalLedgerLogic:ReceiptKey(purchaseId)
+		local read=_PaidCrystalReceiptStorageLogic:ReadReceipt(profileCode,key)
+		if not read.ok then return {status="READ_FAILED"} end
+		if not read.found then return {status="NOT_FOUND",detail="absenceIsNotProofOfNonPayment=true\nlegacyReceiptsMayExist=true"} end
+		if type(read.raw)~="string" or #read.raw>4000 then return {status="INVALID_RECEIPT"} end
+		local receipt=_HttpService:JSONDecode(read.raw)
+		if not _PaidCrystalLedgerLogic:ValidateReceipt(receipt) or receipt.ownerProfileCode~=profileCode
+			or receipt.purchaseId~=purchaseId then return {status="INVALID_RECEIPT"} end
+		return {status="GAME_GRANT_RECORDED",detail=self:Fields(receipt,{"schemaVersion","purchaseId","productId",
+			"purchasedAtUtcMs","baseQuantity","bonusQuantity","grantedQuantity","firstPurchaseBonus",
+			"grantKind","durationMs","expiresAtUtcMs","benefitEpoch","resetEpoch"})}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InspectWithReceipt(string operatorUserId, string profileCode, string purchaseId)
+		-- The existing audited accountinspect command owns this optional exact-ID lookup.
+		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId,"ACCOUNT_READ") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		if #purchaseId<1 or #purchaseId>120 or string.match(purchaseId,"^[%w_:%-%.]+$")==nil then return {ok=false,code="PURCHASE_ID_INVALID"} end
+		local result=self:Inspect(operatorUserId,profileCode)
+		if not result.ok then return result end
+		local success,receipt=pcall(function() return self:ReadPaymentReceipt(profileCode,purchaseId) end)
+		if not success then receipt={status="READ_OR_DECODE_FAILED"} end
+		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId,"ACCOUNT_READ") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		result.account.paymentReceiptStatus=receipt.status
+		table.insert(result.account.rows,1,{label="SERVER / payment receipt / "..receipt.status,
+			detail="source=SERVER_PERSISTED\nstatus="..receipt.status.."\n"..(receipt.detail or "")
+				.."\nmeaning=GAME_GRANT_NOT_PROVIDER_REFUND_STATUS"})
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Inspect(string operatorUserId, string profileCode)
+		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId, "ACCOUNT_READ") then return { ok = false, code = "CAPABILITY_FORBIDDEN" } end
+		if not self:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+		local success, result = pcall(function() return self:ReadStored(profileCode) end)
+		if not success then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		-- Storage awaits can yield while permissions are revoked. Do not return a stale authorization.
+		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId, "ACCOUNT_READ") then return { ok = false, code = "CAPABILITY_FORBIDDEN" } end
+		return result
+	end
+end

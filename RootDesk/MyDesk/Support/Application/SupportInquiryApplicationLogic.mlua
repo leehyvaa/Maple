@@ -1,0 +1,59 @@
+@Logic
+script SupportInquiryApplicationLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method table Submit(Entity owner, table session, string requestId, table data)
+		-- Accept server-owned identity and session state from the authenticated bridge.
+		if not isvalid(owner) or owner.PlayerComponent == nil then return {ok=false,code="AUTH_INVALID"} end
+		if #requestId < 16 or #requestId > 64 or string.match(requestId,"^[%w%-]+$")==nil
+			or data == nil or not _SupportInquiryPolicyLogic:IsCategory(data.category or "")
+			or type(data.body) ~= "string" or #data.body > 1800 or string.match(data.body,"%S")==nil
+			or data.noticeAccepted ~= true or type(data.attachDiagnostics) ~= "boolean" then return {ok=false,code="INVALID_INPUT"} end
+		local profile=owner.PlayerComponent.ProfileCode
+		if not _OperatorAccountInspectionLogic:IsProfileCode(profile) then return {ok=false,code="AUTH_INVALID"} end
+		local key="ticket:"..profile..":"..requestId
+		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false,code="INVALID_INPUT"} end
+		local read=_SupportInquiryStorageLogic:Read(key)
+		if not read.ok then return read end
+		if read.ticket ~= nil then return {ok=true,code="OK",ticketId=key} end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		if now < (session.supportNextSubmitAt or 0) then return {ok=false,code="RATE_LIMITED"} end
+		session.supportNextSubmitAt=now+60000
+		local diagnostics, compact, summary = {}, "", nil
+		if data.attachDiagnostics then
+			local policy = _SupportInquiryPolicyLogic
+			if data.diagnosticFormat == 2 and type(data.diagnosticsCompact) == "string" then
+				diagnostics=policy:DecodeCompact(data.diagnosticsCompact)
+			elseif type(data.diagnostics)=="table" then diagnostics=policy:SanitizeDiagnostics(data.diagnostics) end
+			local attachment=policy:BuildAttachment(diagnostics)
+			compact=attachment.compact
+			local supplied=type(data.diagnosticSummary)=="table" and data.diagnosticSummary or {}
+			summary={omittedEvents=math.min(999999,attachment.omittedEvents+policy:BoundedCount(supplied,"omittedEvents",0,999999)),
+				evictedEvents=policy:BoundedCount(supplied,"evictedEvents",0,999999),
+				expiredEvents=policy:BoundedCount(supplied,"expiredEvents",0,999999)}
+		end
+		local ticket={schemaVersion=1,ticketId=key,profileCode=profile,category=data.category,body=data.body,
+			createdAtUtcMs=now,expiresAtUtcMs=now+2592000000,diagnosticsCompact=compact,diagnosticFormat=2,
+			diagnosticSummary=summary,attached=data.attachDiagnostics,noticeVersion=2,
+			diagnosticSource="CLIENT_UNVERIFIED_SESSION",emailStatus="NOT_CONFIGURED"}
+		local result=_SupportInquiryStorageLogic:Write(ticket)
+		result.ticketId=key
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadForOperator(Entity owner, table session, string action, string key)
+		-- Recheck capability after storage awaits; the cursor belongs to the authenticated session table.
+		local userId=owner.PlayerComponent.UserId
+		if not _OperatorAuthorizationLogic:HasCapability(userId,"SUPPORT_READ") then return {ok=false,code="FORBIDDEN"} end
+		local audit=_OperatorAuditStorageLogic:Record(userId,"SUPPORT_"..action,key,true,"ATTEMPT")
+		if audit == nil or audit.ok ~= true then return {ok=false,code="AUDIT_FAILED"} end
+		local result=nil
+		if action=="LIST" then result=_SupportInquiryStorageLogic:List(session,key)
+		elseif action=="READ" then
+			result=_SupportInquiryStorageLogic:Read(key)
+			if result.ok and (result.ticket==nil or result.ticket.expiresAtUtcMs <= _UtcSchedulePolicyLogic:NowUtcMs()) then result={ok=false,code="NOT_FOUND"} end
+		else return {ok=false,code="INVALID_INPUT"} end
+		if not _OperatorAuthorizationLogic:HasCapability(userId,"SUPPORT_READ") then return {ok=false,code="FORBIDDEN"} end
+		return result
+	end
+end

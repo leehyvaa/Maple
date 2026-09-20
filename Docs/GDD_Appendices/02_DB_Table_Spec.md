@@ -1,5 +1,13 @@
 # 부록 02. 플레이어 데이터 모델과 저장 계약
 
+## 문의 전용 저장 (2026-09-20)
+
+`SupportInquiryStorageLogic`는 계정 도메인과 별도인 `DE_SUPPORT_INQUIRIES_V1`에 태그 `inquiry`로 단일 문의를 저장한다. 발신 ProfileCode는 서버가 인증한 플레이어에서 얻고 요청 GUID로 같은 문의 재시도를 식별한다. 선택적 접속 기록은 허용 필드만 저장한다. 30일 만료 시 조회에서 제외하고 실행 중 정리 타이머로 플랫폼 삭제를 수행한다. 저장/페이지/권한/삭제 지연 계약은 [문의 운영 문서](../Operations/Support_Inquiries.md)를 따른다. 문의 실패가 기존 계정 도메인 저장을 차단해서는 안 된다.
+
+## 운영 계정 조회와 감사 기록 (2026-09-20)
+
+운영 계정 조회는 `OperatorAccountInspectionLogic` → `SharedStorageLogic.ReadAccountInspectionKeys`로 지정된 8개 도메인의 저장본만 읽는다. `ACCOUNT_READ` 권한·감사 시작 기록 성공이 선행하며 누락/빈 값/미래 형식을 초기화·이관·저장하지 않는다. 조회 범위와 제한은 `Docs/Operations/Account_Inspection.md`를 따른다. 운영 감사의 새 쓰기는 일일 JSON CAS 대신 MSW 원자 증가 번호와 개별 불변 레코드(`day:<경계>:record:<번호>`, schemaVersion 2)를 사용한다. 기존 일일 schemaVersion 1 기록은 읽기 호환을 유지한다. 계정 저장 스키마는 변경하지 않는다.
+
 ## 탐험 결산 귀속 시각 (2026-09-20)
 
 `settlement.settlementAtUtcMs`는 서버가 결산 보상을 처음 확정할 때 기록하는 Unix epoch 밀리초다. 수동은 `ActiveRun.run.settlement`, 자동은 중단 중 `PendingJobs` 작업의 `settlement`, 완료 후 `job.result.settlement`에 기존 UoW로 저장한다. 재개·중복 요청은 같은 값과 cargo를 사용한다. 자동 완료 시 임시 `job.settlement`는 제거해 중복 저장하지 않는다.

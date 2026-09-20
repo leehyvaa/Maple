@@ -1,5 +1,9 @@
 # State Machine Matrix
 
+## 문의 UI
+
+`OPEN_SUPPORT`는 `MODAL/SUPPORT`, `OPEN_SUPPORT_INBOX`는 `MODAL/SUPPORT_INBOX`를 소유하며 하나의 `SupportInquiryUI`에서 작성/운영 패널을 전환한다. 제출은 작성 → 안내 동의 → 선택적 첨부 → 전송 대기 → 접수 완료 또는 동일 문의 재확인으로 진행한다. 응답 유실 시 번호·원문을 유지한다. 화면 종료는 진행 응답 소유권·조회 내용·커서를 폐기한다. 운영 문의의 계정 조회 전환은 `OPEN_OPERATIONS_ADMIN`에서 서버 권한 확인 후 `ACCOUNT` 조회를 시작한다.
+
 ## 탐험 결산 시각
 
 `FINISHED_UNCLAIMED/CLAIMABLE → 결산 envelope 생성`에서 `settlementAtUtcMs`를 한 번 정한다. 저장된 중간 결산의 재개는 시각·cargo를 재사용하고, 완료 후 결과 재조회/ACK는 새 결산을 만들지 않는다. 자동의 사용자 선택 대기는 `job.settlement`를 함께 저장하고 완료 시 `job.result.settlement`로 옮긴다. 날짜·기간 실적은 이 시각으로 기록하고 출발·결과창 확인 시각으로 대체하지 않는다.

@@ -1,0 +1,267 @@
+@Logic
+script SupportInquiryUILogic extends Logic
+	property Entity ScreenRoot = "8d41ba19-0da5-4954-a468-64bbae4a1d88"
+	property table Bindings = {}
+	property boolean InboxMode = false
+	property boolean AttachDiagnostics = false
+	property boolean NoticeAccepted = false
+	property string Category = "BUG"
+	property string RequestId = ""
+	property string RequestAction = ""
+	property number RequestStarted = 0
+	property string SubmissionId = ""
+	property string SubmissionJson = ""
+	property string Cursor = ""
+	property table Rows = {}
+	property table SelectedTicket = nil
+	property string SelectedTicketId = ""
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		return _EntityService:GetEntityByPath("/ui/SupportInquiryUI/ScreenRoot/Window/"..path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		-- Keep the screen's finite locale contract explicit for validation and unknown categories.
+		local keys={accept="ui.support.accept",attach="ui.support.attach",body_hint="ui.support.body_hint",
+			BUG="ui.support.BUG",close="ui.support.close",empty="ui.support.empty",failed="ui.support.failed",
+			FEEDBACK="ui.support.FEEDBACK",forbidden="ui.support.forbidden",guide="ui.support.guide",
+			inbox="ui.support.inbox",inspect="ui.support.inspect",invalid="ui.support.invalid",loaded="ui.support.loaded",
+			loading="ui.support.loading",next="ui.support.next",notice="ui.support.notice",OTHER="ui.support.OTHER",
+			PAYMENT="ui.support.PAYMENT",preview="ui.support.preview",refresh="ui.support.refresh",retry="ui.support.retry",
+			select="ui.support.select",send="ui.support.send",sent="ui.support.sent",title="ui.support.title",
+			unconfirmed="ui.support.unconfirmed",unverified="ui.support.unverified",counts="ui.support.counts",
+			server_records="ui.support.server_records",not_attached="ui.support.not_attached",frozen="ui.support.frozen"}
+		return _PresentationCopyCatalogLogic:Text(keys[key] or keys.OTHER)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Status(string key)
+		self:Control("Status").TextGUIRendererComponent.Text=self:Copy(key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Wire(string path, string action)
+		local entity=self:Control(path)
+		local connection=entity:ConnectEvent(ButtonClickEvent,function() self:Act(action) end)
+		table.insert(self.Bindings,{entity=entity,connection=connection})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self:Wire("Close","CLOSE")
+		for _,category in ipairs({"BUG","FEEDBACK","PAYMENT","OTHER"}) do self:Wire("Form/"..category,category) end
+		self:Wire("Form/Notice","NOTICE")
+		self:Wire("Form/Attach","ATTACH")
+		self:Wire("Form/Submit","SUBMIT")
+		self:Wire("Inbox/Refresh","REFRESH")
+		self:Wire("Inbox/Next","NEXT")
+		self:Wire("Inbox/Inspect","INSPECT")
+		for i=1,5 do self:Wire("Inbox/Row"..tostring(i),"ROW"..tostring(i)) end
+		self.ScreenRoot.Enable=false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Act(string action)
+		if not self.ScreenRoot.Enable then return end
+		if action=="CLOSE" then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME","") return end
+		if self.RequestId ~= "" then return end
+		if action=="SUBMIT" then self:Submit() return end
+		if self.InboxMode then
+			if action=="REFRESH" then self:Request("LIST","")
+			elseif action=="NEXT" and self.Cursor ~= "" then self:Request("LIST",self.Cursor)
+			elseif action=="INSPECT" and self.SelectedTicket ~= nil then
+				_UIScreenStateLogic:Navigate("OPEN_OPERATIONS_ADMIN",_HttpService:JSONEncode({supportProfile=self.SelectedTicket.profileCode}))
+			elseif string.sub(action,1,3)=="ROW" then
+				local row=self.Rows[tonumber(string.sub(action,4)) or 0]
+				if row ~= nil then self.SelectedTicketId=row.ticketId self:Request("READ",row.ticketId) end
+			end
+			return
+		end
+		if self.SubmissionJson ~= "" then return end
+		if action=="NOTICE" then self.NoticeAccepted=not self.NoticeAccepted
+		elseif action=="ATTACH" then self.AttachDiagnostics=not self.AttachDiagnostics
+		elseif _SupportInquiryPolicyLogic:IsCategory(action) then self.Category=action end
+		self:RefreshForm()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshForm()
+		for _,category in ipairs({"BUG","FEEDBACK","PAYMENT","OTHER"}) do
+			self:Control("Form/"..category).TextGUIRendererComponent.Text=(self.Category==category and "[✓] " or "")..self:Copy(category)
+		end
+		self:Control("Form/Body").TextGUIRendererInputComponent.PlaceHolder=self:Copy("body_hint")
+		self:Control("Form/Body").TextGUIRendererInputComponent.Enable=self.SubmissionJson==""
+		self:Control("Form/Guide").TextGUIRendererComponent.Text=self:Copy("notice")
+		self:Control("Form/Notice").TextGUIRendererComponent.Text=(self.NoticeAccepted and "[✓] " or "[ ] ")..self:Copy("accept")
+		self:Control("Form/Attach").TextGUIRendererComponent.Text=(self.AttachDiagnostics and "[✓] " or "[ ] ")..self:Copy("attach")
+		self:Control("Form/Submit").TextGUIRendererComponent.Text=self:Copy(self.SubmissionJson=="" and "send" or "retry")
+		local capture=_SupportDiagnosticLogic:Capture()
+		local lines={self:Copy("preview")}
+		if self.SubmissionJson ~= "" then
+			local submitted=_HttpService:JSONDecode(self.SubmissionJson)
+			capture={compact=submitted.diagnosticsCompact or "",rows=_SupportInquiryPolicyLogic:DecodeCompact(submitted.diagnosticsCompact or "")}
+			for key,value in pairs(submitted.diagnosticSummary or {}) do capture[key]=value end
+			table.insert(lines,self:Copy("frozen"))
+		end
+		if not self.AttachDiagnostics then table.insert(lines,self:Copy("not_attached")) end
+		self:AppendDiagnosticLines(lines,capture.rows,capture)
+		self:SetDetails("Form/Preview/Text",table.concat(lines,"\n"),#lines)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AppendDiagnosticLines(table lines, table rows, table summary)
+		-- Display exactly the retained attachment and its client-reported coverage limits.
+		summary=summary or {}
+		table.insert(lines,self:Copy("counts").." "..tostring(#rows).." / "..tostring(summary.omittedEvents or 0)
+			.." / "..tostring(summary.evictedEvents or 0).." / "..tostring(summary.expiredEvents or 0))
+		for _,row in ipairs(rows) do
+			table.insert(lines,tostring(row.secondsAgo).."s | "..row.action.." | "..row.status
+				.." | x"..tostring(row.count or 1).." ("..tostring(row.spanSeconds or 0).."s)")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetDetails(string path, string content, integer lines)
+		local entity=self:Control(path)
+		entity.TextGUIRendererComponent.Text=content
+		entity.UITransformComponent.RectSize=Vector2(entity.UITransformComponent.RectSize.x,math.max(120,lines*32+32))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(boolean inbox)
+		self.InboxMode=inbox
+		self.ScreenRoot.Enable=true
+		self:Control("Form").Enable=not inbox
+		self:Control("Inbox").Enable=inbox
+		self:Control("Title").TextGUIRendererComponent.Text=self:Copy(inbox and "inbox" or "title")
+		self:Control("Close").TextGUIRendererComponent.Text=self:Copy("close")
+		if inbox then
+			self:Control("Inbox/Refresh").TextGUIRendererComponent.Text=self:Copy("refresh")
+			self:Control("Inbox/Next").TextGUIRendererComponent.Text=self:Copy("next")
+			self:Control("Inbox/Inspect").TextGUIRendererComponent.Text=self:Copy("inspect")
+			self:Request("LIST","")
+		else
+			if self.SubmissionJson=="" then self.AttachDiagnostics=false self.NoticeAccepted=false end
+			self:RefreshForm()
+			self:Status(self.SubmissionJson=="" and "guide" or "unconfirmed")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Submit()
+		if self.InboxMode or self.RequestId ~= "" then return end
+		if self.SubmissionJson=="" then
+			local body=self:Control("Form/Body").TextGUIRendererInputComponent.Text or ""
+			if not self.NoticeAccepted or #body>1800 or string.match(body,"%S")==nil then self:Status("invalid") return end
+			self.SubmissionId=_UtilLogic:NewGuid()
+			local capture=self.AttachDiagnostics and _SupportDiagnosticLogic:Capture() or {}
+			self.SubmissionJson=_HttpService:JSONEncode({category=self.Category,body=body,noticeAccepted=true,
+				attachDiagnostics=self.AttachDiagnostics,diagnosticFormat=2,diagnosticsCompact=capture.compact or "",
+				diagnosticSummary={omittedEvents=capture.omittedEvents or 0,evictedEvents=capture.evictedEvents or 0,
+					expiredEvents=capture.expiredEvents or 0}})
+			if #self.SubmissionJson>16384 then self.SubmissionJson="" self.SubmissionId="" self:Status("invalid") return end
+		end
+		self:Request("SUBMIT",self.SubmissionJson)
+		self:RefreshForm()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Request(string action, string input)
+		local player=_UserService.LocalPlayer
+		local bridge=isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge==nil then self:Status("failed") return end
+		self.RequestAction=action
+		local requestId=_UtilLogic:NewGuid()
+		if action=="SUBMIT" then requestId=self.SubmissionId end
+		self.RequestId=requestId
+		self.RequestStarted=_UtilLogic.ElapsedSeconds
+		self:Status("loading")
+		log("DE-SUPPORT REQUEST action="..action.." idLength="..tostring(#requestId))
+		if action=="SUBMIT" then _GameRequestBridgeSupportInquiryLogic:RequestSubmitSupportInquiry(bridge,input,requestId)
+		elseif action=="LIST" then
+			self.SelectedTicket=nil self.SelectedTicketId="" self.Rows={}
+			self:RenderRows()
+			_GameRequestBridgeSupportInquiryLogic:RequestListSupportInquiries(bridge,input,requestId)
+		else
+			self.SelectedTicket=nil
+			self:Control("Inbox/Inspect").Enable=false
+			self:SetDetails("Inbox/Details/Text","",1)
+			_GameRequestBridgeSupportInquiryLogic:RequestReadSupportInquiry(bridge,input,requestId)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRows()
+		for i=1,5 do
+			local entity=self:Control("Inbox/Row"..tostring(i))
+			local row=self.Rows[i]
+			entity.Enable=row ~= nil
+			if row ~= nil then entity.TextGUIRendererComponent.Text=self:Copy(row.category).."\n".._OperationsAdminUILogic:FormatDate(row.createdAtUtcMs).." KST" end
+		end
+		self:Control("Inbox/Inspect").Enable=self.SelectedTicket ~= nil
+		self:Control("Inbox/Next").Enable=self.Cursor ~= ""
+		if self.SelectedTicket==nil then self:SetDetails("Inbox/Details/Text",self:Copy("select"),1) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnResult(UIPresentationEvent event)
+		if not self.ScreenRoot.Enable or self.RequestId=="" or event.Topic ~= "REQUEST_RESULT"
+			or event.Action ~= "SupportInquiry"..self.RequestAction then return end
+		local envelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
+		if envelope==nil or envelope.clientActionId ~= self.RequestId then return end
+		self.RequestId=""
+		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
+		if not envelope.ok or payload==nil then
+			self:Status(envelope.code=="FORBIDDEN" and "forbidden" or (self.RequestAction=="SUBMIT" and "unconfirmed" or "failed"))
+			return
+		end
+		if self.RequestAction=="SUBMIT" then
+			self.SubmissionJson="" self.SubmissionId=""
+			self:Control("Form/Body").TextGUIRendererInputComponent.Text=""
+			self.AttachDiagnostics=false self.NoticeAccepted=false self:RefreshForm()
+			self:Control("Status").TextGUIRendererComponent.Text=self:Copy("sent").."\n"..tostring(payload.ticketId)
+		elseif self.RequestAction=="LIST" then
+			self.Rows=payload.rows or {} self.Cursor=payload.cursor or ""
+			self:RenderRows() self:Status(#self.Rows>0 and "select" or "empty")
+		elseif payload.ticket ~= nil and payload.ticket.ticketId==self.SelectedTicketId then
+			local ticket=payload.ticket
+			self.SelectedTicket=ticket
+			local lines={self:Copy(ticket.category),_OperationsAdminUILogic:FormatDate(ticket.createdAtUtcMs).." KST",
+				ticket.ticketId,"",ticket.body,"",self:Copy("unverified")}
+			if ticket.attached then
+				local rows=ticket.diagnosticFormat==2 and _SupportInquiryPolicyLogic:DecodeCompact(ticket.diagnosticsCompact or "")
+					or _SupportInquiryPolicyLogic:SanitizeDiagnostics(ticket.diagnostics or {})
+				self:AppendDiagnosticLines(lines,rows,ticket.diagnosticSummary)
+			else table.insert(lines,self:Copy("not_attached")) end
+			table.insert(lines,"") table.insert(lines,self:Copy("server_records"))
+			local _,newlines=string.gsub(ticket.body,"\n","")
+			self:SetDetails("Inbox/Details/Text",table.concat(lines,"\n"),#lines+newlines+math.ceil(#ticket.body/65))
+			self:Control("Inbox/Inspect").Enable=true self:Status("loaded")
+		end
+		log("DE-SUPPORT UI_RESULT action="..self.RequestAction.." rows="..tostring(#self.Rows).." ok=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if self.RequestId ~= "" and _UtilLogic.ElapsedSeconds-self.RequestStarted>35 then
+			self.RequestId="" self:Status(self.RequestAction=="SUBMIT" and "unconfirmed" or "failed")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		self.ScreenRoot.Enable=false self.RequestId="" self.Cursor="" self.Rows={}
+		self.SelectedTicket=nil self.SelectedTicketId=""
+		self:SetDetails("Inbox/Details/Text","",1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		for _,binding in ipairs(self.Bindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent,binding.connection) end end
+		self.Bindings={}
+		self.SubmissionJson="" self.SubmissionId="" self.SelectedTicket=nil self.Rows={}
+	end
+end

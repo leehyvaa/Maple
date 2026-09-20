@@ -1,0 +1,110 @@
+@Logic
+script SupportInquiryPolicyLogic extends Logic
+	property integer WindowSeconds = 7200
+	property integer BufferLimit = 500
+	property integer AttachmentBytes = 9000
+
+	method boolean IsStatus(string status)
+		-- Only fixed diagnostic outcomes can leave the client.
+		return status == "OPEN" or status == "REQUEST" or status == "OK" or status == "FAILED"
+	end
+
+	method integer Priority(string action, string status)
+		-- Failures and economic actions survive navigation spam first.
+		if status == "FAILED" then return 3 end
+		if action == "PAYMENT_PROMPT" or action == "PurchaseShop" or action == "ClaimGeneralMail"
+			or action == "ClaimAllGeneralMail" or action == "ClaimResult" or action == "ClaimAuto"
+			or action == "InstantCompleteClinicJob" or action == "PlaceTransferBid"
+			or action == "ReleaseCharacter" or action == "ReadMarketMail" then return 2 end
+		return status == "OPEN" and 0 or 1
+	end
+
+	method integer BoundedCount(table data, string key, integer fallback, integer maximum)
+		-- Never echo arbitrary client fields, NaN, infinity or fractions.
+		local value = data[key]
+		if type(value) ~= "number" or value ~= value or value < 0 or value > maximum
+			or value ~= math.floor(value) then return fallback end
+		return value
+	end
+	method boolean IsCategory(string category)
+		return category == "BUG" or category == "FEEDBACK" or category == "PAYMENT" or category == "OTHER"
+	end
+
+	method boolean IsDiagnosticAction(string action)
+		local allowed = { OPEN_PRODUCT_HOME=true, OPEN_MANAGEMENT=true, OPEN_MANUAL=true, OPEN_AUTO=true,
+			OPEN_SHOP=true, OPEN_MAILBOX=true, OPEN_SCOUT=true, OPEN_TRANSFER_MARKET=true,
+			OPEN_SETTINGS=true, OPEN_CHAMPIONS=true, OPEN_SUPPORT=true, OPEN_DUNGEON_EXPEDITION=true,
+			OPEN_SQUAD_FORMATION=true, PAYMENT_PROMPT=true, PurchaseShop=true,
+			ClaimGeneralMail=true, ClaimAllGeneralMail=true, StartRun=true, ChooseNode=true,
+			ManualCommand=true, ClaimResult=true, StartAuto=true, ClaimAuto=true,
+			InstantCompleteClinicJob=true, ExecuteOperatorCommand=true, PlaceTransferBid=true,
+			ReleaseCharacter=true, ReadMarketMail=true }
+		return allowed[action] == true
+	end
+
+	method table SanitizeDiagnostics(table entries)
+		local clean = {}
+		for i, entry in ipairs(entries or {}) do
+			if i > self.BufferLimit then break end
+			if type(entry) == "table" and type(entry.action) == "string" and self:IsDiagnosticAction(entry.action)
+				and type(entry.secondsAgo) == "number" and entry.secondsAgo == entry.secondsAgo
+				and entry.secondsAgo >= 0 and entry.secondsAgo <= self.WindowSeconds
+				and type(entry.status) == "string" and self:IsStatus(entry.status) then
+				local count = math.max(1, self:BoundedCount(entry, "count", 1, 999999))
+				local span = self:BoundedCount(entry, "spanSeconds", 0, 60)
+				if entry.secondsAgo + span <= self.WindowSeconds then
+					table.insert(clean, { action=entry.action, secondsAgo=math.floor(entry.secondsAgo), status=entry.status,
+						count=count, spanSeconds=span })
+				end
+			end
+		end
+		return clean
+	end
+
+	method string CompactRow(table row)
+		-- Named ASCII actions avoid a positional dictionary drifting across releases.
+		return row.action .. "|" .. row.status .. "|" .. tostring(row.secondsAgo) .. "|"
+			.. tostring(row.count) .. "|" .. tostring(row.spanSeconds)
+	end
+
+	method table DecodeCompact(string raw)
+		-- Bounded flat format: no nested JSON, request payload or user text.
+		if type(raw) ~= "string" or #raw > self.AttachmentBytes then return {} end
+		local entries = {}
+		for line in string.gmatch(raw, "[^\n]+") do
+			if #entries >= self.BufferLimit then break end
+			local action, status, age, count, span = string.match(line, "^([%w_]+)|([A-Z]+)|(%d+)|(%d+)|(%d+)$")
+			if action ~= nil then table.insert(entries, {action=action,status=status,secondsAgo=tonumber(age),
+				count=tonumber(count),spanSeconds=tonumber(span)}) end
+		end
+		return self:SanitizeDiagnostics(entries)
+	end
+
+	method table BuildAttachment(table entries)
+		-- Select by importance/newness, then render in original chronological order.
+		local clean = self:SanitizeDiagnostics(entries)
+		local ranked, selected, omitted, bytes = {}, {}, 0, 0
+		for index, row in ipairs(clean) do
+			table.insert(ranked, {index=index,priority=self:Priority(row.action,row.status),text=self:CompactRow(row)})
+		end
+		table.sort(ranked, function(a,b)
+			if a.priority ~= b.priority then return a.priority > b.priority end
+			return a.index > b.index
+		end)
+		for _, entry in ipairs(ranked) do
+			if bytes + #entry.text + 1 <= self.AttachmentBytes then
+				selected[entry.index] = entry.text bytes = bytes + #entry.text + 1
+			else omitted = omitted + clean[entry.index].count end
+		end
+		local parts, rows = {}, {}
+		for index, row in ipairs(clean) do
+			if selected[index] ~= nil then table.insert(parts,selected[index]) table.insert(rows,row) end
+		end
+		return {compact=table.concat(parts,"\n"),rows=rows,omittedEvents=omitted}
+	end
+
+	method boolean IsTicketKey(string key)
+		-- Native DataStorage keys are limited to 100 UTF-8 bytes; accepted characters are ASCII.
+		return type(key) == "string" and #key <= 100 and string.match(key, "^ticket:[%w_%-]+:[%w%-]+$") ~= nil
+	end
+end

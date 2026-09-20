@@ -1,0 +1,187 @@
+"""Actual authored lookup methods; native storage is read-only and explicit."""
+import csv
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+
+class AccountInspectionTests(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        for name in ['OperatorAccountInspectionLogic', 'PersistencePayloadCodecLogic', 'MasterDataValueLogic']:
+            self.h.load_class(name)
+        self.h.load_class('SharedStorageLogic', {'ReadAccountInspectionKeys', 'ReserveOperatorAuditSequence', 'ReadOperatorAuditPartition'})
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(encoding='utf-8-sig') as f:
+            desc = {r['domainKey']: dict(codecId=r['codecId'], schemaVersion=int(r['schemaVersion']), maxBytes=int(r['maxBytes'])) for r in csv.DictReader(f)}
+        self.lua.globals().descriptors = self.lua.table_from(desc, recursive=True)
+        self.lua.execute('''
+            inspector = _OperatorAccountInspectionLogic
+            reads=0; allowed=true; fail=false; pageFail=false; revoke=false; values={}
+            _OperatorAuthorizationLogic={HasCapability=function(_,user,cap)
+                assert(user=='operator' and cap=='ACCOUNT_READ'); return allowed end}
+            _UtcSchedulePolicyLogic={NowUtcMs=function() return 123456 end}
+            _PersistenceDomainRegistryLogic={GetDescriptor=function(_,key) return descriptors[key] end}
+            _DataStorageService={GetUserDataStorage=function(_,profile)
+                assert(profile=='target'); reads=reads+1
+                return setmetatable({BatchGetAndWait=function(_,keys)
+                    assert(#keys==8)
+                    if fail then return 42,nil end
+                    if revoke then allowed=false end
+                    local items={}
+                    for _,key in ipairs(keys) do if values[key] then
+                        table.insert(items,{KeyInfo={Key=key},Value=values[key]}) end end
+                    return 0,{IsLastPage=not pageFail,GetCurrentPageDatas=function() return items end,
+                        LoadNextPageAndWait=function() return 99 end}
+                end},{__index=function(_,name) error('Unexpected storage operation: '..name) end})
+            end}
+        ''')
+
+    def test_denied_and_invalid_never_access_target_storage(self):
+        self.lua.execute('''
+            allowed=false
+            assert(inspector:Inspect('operator','target').code=='CAPABILITY_FORBIDDEN')
+            allowed=true
+            for _,v in ipairs({'','a b','a/b','<x>',string.rep('x',65)}) do
+                assert(inspector:Inspect('operator',v).code=='PROFILE_CODE_INVALID')
+            end
+            assert(reads==0)
+        ''')
+
+    def test_missing_read_failure_page_failure_and_revocation_distinct(self):
+        self.lua.execute('''
+            local result=inspector:Inspect('operator','target')
+            assert(result.ok and result.code=='ACCOUNT_STORAGE_EMPTY')
+            assert(#result.account.rows==8 and result.account.rows[1].label=='PlayerCore / MISSING')
+            fail=true; assert(inspector:Inspect('operator','target').code=='ACCOUNT_READ_FAILED')
+            fail=false; pageFail=true
+            assert(inspector:Inspect('operator','target').code=='ACCOUNT_READ_FAILED')
+            pageFail=false; revoke=true
+            local denied=inspector:Inspect('operator','target')
+            assert(denied.code=='CAPABILITY_FORBIDDEN' and denied.account==nil)
+        ''')
+
+    def test_actual_codec_invalid_future_and_legacy_no_rewrite(self):
+        self.lua.execute('''
+            values.Resources='{"schemaVersion":4,"gold":987,"wallet":{"schemaVersion":1,"crystal":4},"financialOps":{"schemaVersion":1}}'
+            values.Characters='{"schemaVersion":2,"characters":[]}'
+            values.Inventory='{"schemaVersion":999}'
+            values.ActiveRun='broken-json'
+            local before=_HttpService:JSONEncode(values)
+            local result=inspector:Inspect('operator','target')
+            assert(result.ok and result.code=='ACCOUNT_PARTIAL')
+            local out=_HttpService:JSONEncode(result.account.rows)
+            assert(string.find(out,'gold=987',1,true))
+            assert(string.find(out,'FUTURE_SCHEMA',1,true))
+            assert(string.find(out,'DECODE_FAILED',1,true))
+            assert(string.find(out,'legacy=true',1,true))
+            assert(_HttpService:JSONEncode(values)==before and reads==1)
+            assert(result.account.source=='PERSISTED_ONLY')
+        ''')
+
+    def test_bound_projection_sanitization_and_nested_pending_state(self):
+        self.lua.execute('''
+            local data={schemaVersion=1,mails={schemaVersion=1},claimed={schemaVersion=1}}
+            for i=1,120 do data.mails['mail'..i]={mailId='mail'..i,templateId='<bad>',claimed=false,secret='NEVER_EXPOSE'} end
+            local rows={}; inspector:Project(rows,'GeneralMail',data)
+            assert(#rows==22 and string.find(rows[1].detail,'storedCount=120',1,true))
+            local out=_HttpService:JSONEncode(rows)
+            assert(not string.find(out,'NEVER_EXPOSE',1,true) and not string.find(out,'<bad>',1,true))
+            assert(string.find(out,'_bad_',1,true))
+            rows={}; inspector:Project(rows,'PendingJobs',{jobs={a={jobId='job',result={status='BLOCKED'}}},
+                marketReleaseOutbox={listing={listingId='L',state='ACTIVATE_PENDING'}},
+                lifecycle={jobs={heal={jobId='H',kind='HEAL',state='RUNNING'}}}})
+            out=_HttpService:JSONEncode(rows)
+            assert(string.find(out,'BLOCKED',1,true) and string.find(out,'ACTIVATE_PENDING',1,true)
+                and string.find(out,'HEAL',1,true))
+        ''')
+
+    def test_command_catalog_and_audit_required_before_read(self):
+        self.h.load_class('OperatorCommandLogic')
+        with (ROOT/'RootDesk/MyDesk/Data/Catalogs/CommandDefinitionData.csv').open(encoding='utf-8-sig') as f:
+            row=next(r for r in csv.DictReader(f) if r['commandId']=='ACCOUNT_INSPECT')
+        self.assertEqual((row['requiredCapability'],row['isMutation'],row['isPublishedBuildAllowed']),('ACCOUNT_READ','false','true'))
+        self.lua.execute('''
+            _OperatorAuthorizationLogic.IsAuthorized=function() return true end
+            _OperatorCatalogLogic={EnsureLoaded=function() return true end,Resolve=function()
+                return {enabled=true,execSpace='SERVER',handlerId='ACCOUNT_INSPECT',keyword='accountinspect',
+                    requiredCapability='ACCOUNT_READ',minArgs=1,maxArgs=1,redactionPolicy='TARGET_ONLY',isPublishedBuildAllowed=true}
+            end}
+            local auditOK=false; local events={}
+            _OperatorAuditStorageLogic={Record=function(_,user,action,target)
+                table.insert(events,action); assert(target=='accountinspect:target')
+                return {ok=auditOK,recordId='audit1'} end}
+            local command=_OperatorCommandLogic; command:OnBeginPlay()
+            assert(command:ExecuteForUser('operator','accountinspect target').code=='AUDIT_UNAVAILABLE')
+            assert(reads==0)
+            auditOK=true; local r=command:ExecuteForUser('operator','accountinspect target')
+            assert(r.ok and reads==1 and r.auditId=='audit1' and r.auditState=='COMMITTED')
+            assert(events[#events]=='COMMAND_RESULT')
+        ''')
+
+    def test_empty_stored_value_is_not_missing(self):
+        self.lua.execute('''
+            values.Resources=''
+            local result=inspector:Inspect('operator','target')
+            assert(result.code=='ACCOUNT_PARTIAL')
+            assert(string.find(_HttpService:JSONEncode(result.account.rows),'EMPTY_PAYLOAD',1,true))
+        ''')
+
+    def test_audit_unique_slots_holes_limits_and_legacy_snapshot(self):
+        self.h.load_class('OperatorAuditStorageLogic')
+        self.lua.execute('''
+            local audit=_OperatorAuditStorageLogic
+            audit.MaxRecordsPerDay=4; audit.SnapshotDays=1
+            local count=0; local failWrite=false; local records={}
+            _SharedStoragePolicyCatalogLogic={GetString=function() return 'audit' end}
+            _UtcSchedulePolicyLogic.GetCycleStartUtcMs=function() return 123 end
+            _UtcSchedulePolicyLogic.NormalizePersistedUtcMs=function(_,v) return v end
+            _DataStorageService={GetSortableDataStorage=function(_,name)
+                assert(name=='audit_INDEX_V2')
+                return {IncreaseAndWait=function() count=count+1; return 0,count end,
+                    GetAndWait=function() return 0,count end}
+            end,GetGlobalDataStorage=function(_,name)
+                assert(name=='audit')
+                return {BatchGetAndWait=function(_,keys)
+                    local items={}
+                    for _,key in ipairs(keys) do if records[key] then table.insert(items,{KeyInfo={Key=key},Value=records[key]}) end end
+                    return 0,{IsLastPage=true,GetCurrentPageDatas=function() return items end}
+                end}
+            end}
+            _SharedStorageLogic.SetOnce=function(_,name,key,value)
+                assert(records[key]==nil, 'Audit entry overwritten')
+                if failWrite then return {ok=false,nativeCode=1000004} end
+                records[key]=value; return {ok=true}
+            end
+            _SharedStorageLogic.Get=function() return {ok=true,value='{"schemaVersion":1,"records":[{"recordId":"legacy","atUtcMs":1}]}'} end
+            assert(audit:Record('op','READ','target',true,'OK').ok)
+            failWrite=true; assert(not audit:Record('op','READ','target',true,'OK').ok)
+            failWrite=false; assert(audit:Record('op','READ','target',true,'OK').ok)
+            local rows=audit:BuildSnapshot()
+            assert(#rows==3 and rows[3].recordId=='legacy')
+            assert(records['day:123:record:1'] and records['day:123:record:2']==nil and records['day:123:record:3'])
+            assert(audit:Record('op','READ','target',true,'OK').ok)
+            assert(audit:Record('op','READ','target',true,'OK').code=='OPERATOR_AUDIT_PARTITION_FULL')
+        ''')
+
+    def test_ui_ignores_stale_and_closed_responses(self):
+        self.h.load_class('OperationsAdminUILogic', {'HandleAccountResult'})
+        self.lua.execute('''
+            ui=_OperationsAdminUILogic
+            ui.AccountRequestId='current';ui.CurrentTab='ACCOUNT';ui.ScreenRoot={Enable=true}
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return {clientActionId='old'} end,
+                DecodeObject=function() error('Stale result was decoded') end}
+            ui:HandleAccountResult({Topic='REQUEST_RESULT',Action='ExecuteOperatorCommand'})
+            assert(ui.AccountRequestId=='current')
+            ui.ScreenRoot.Enable=false
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function() error('Closed screen accepted result') end
+            ui:HandleAccountResult({Topic='REQUEST_RESULT',Action='ExecuteOperatorCommand'})
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()

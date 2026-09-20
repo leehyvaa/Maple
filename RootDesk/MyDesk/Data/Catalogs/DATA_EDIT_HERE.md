@@ -1,5 +1,13 @@
 # 게임 데이터 편집 시작점
 
+### 문의 접수 (2026-09-20)
+
+문의 문구는 `LocaleCoreExperienceData.csv`의 `ui.support.*`, RPC 호출 제한은 `RequestRateLimitData.csv`의 `RequestSubmitSupportInquiry/RequestListSupportInquiries/RequestReadSupportInquiry`, 전환은 `UITransitionRouteData.csv`의 `OPEN_SUPPORT/OPEN_SUPPORT_INBOX`에서 관리한다. 30일 보관·현재 접속 30분/30건·기본 첨부 해제·문의 담당자의 조회 역할을 바꿀 때는 `Docs/Operations/Support_Inquiries.md`와 UI 안내를 함께 변경한다.
+
+### 운영 계정 조회 (2026-09-20)
+
+운영 계정 조회는 `CommandDefinitionData.csv`의 `ACCOUNT_INSPECT` / `accountinspect` 명령과 `LocaleOperationsData.csv`의 `ui.p2.admin2.*` 문구를 사용한다. 필수 권한은 `ACCOUNT_READ`, `isMutation=false`이며 ProfileCode만 받는다. 조회에 지급/정산/저장 동작을 추가하지 않는다. 조회 안내와 감사 저장 계약은 `Docs/Operations/Account_Inspection.md`에 있다.
+
 ### 폐지된 치료제 (2026-09-20)
 
 `minor_remedy`·`major_remedy`는 신규 지급·판매·창고 표시·사용을 폐지했다. `ShopProductData`, `EntitlementProductData`, `GrowthItemCatalogData` 행은 비활성이고 퀘스트 보상에서도 제거했다. `ResourceLedgerData`의 두 ID는 구 저장 지갑·미수령 보상 호환용 `LEGACY` 항목으로만 유지하며 초기 지급·Maker 최소 지급·치료 효과는 없다. 기존 수량을 임의로 삭제하거나 ID를 재사용하지 않는다. 치료는 경상 귀환 회복 및 중상 치료소(무료 시간 치료 / 메소 즉시완료)를 사용한다.

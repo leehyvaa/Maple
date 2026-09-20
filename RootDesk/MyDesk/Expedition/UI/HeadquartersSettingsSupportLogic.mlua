@@ -5,6 +5,7 @@ script HeadquartersSettingsSupportLogic extends Logic
 	method void RefreshScreen(HeadquartersUILogic view)
 		-- Rebuilds settings copy, language options, and all audio slider values from their owners.
 		if view == nil then return end
+		self:RefreshAccountCode(view)
 		if isvalid(view.SettingsBodyText) then view.SettingsBodyText.Text = _PresentationCopyCatalogLogic:Text("ui.settings.004") end
 		if isvalid(view.LanguageFieldLabel) then view.LanguageFieldLabel.Text = _PresentationCopyCatalogLogic:Text("ui.settings.006") end
 		local options = _LanguageOptionCatalogLogic:GetOptions()
@@ -45,6 +46,35 @@ script HeadquartersSettingsSupportLogic extends Logic
 			view.ReducedMotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(key)
 		end
 		view.IsRefreshingSettingsControls = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshAccountCode(HeadquartersUILogic view)
+		if view == nil then return end
+		local player = _UserService.LocalPlayer
+		local code = ""
+		if isvalid(player) and player.PlayerComponent ~= nil then
+			code = player.PlayerComponent.ProfileCode or ""
+		end
+		if isvalid(view.AccountCodeLabel) then view.AccountCodeLabel.Text = _PresentationCopyCatalogLogic:Text("ui.settings.016") end
+		if isvalid(view.AccountCodeHelp) then view.AccountCodeHelp.Text = _PresentationCopyCatalogLogic:Text("ui.settings.018") end
+		if isvalid(view.AccountCodeSelectButton) then
+			view.AccountCodeSelectButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.settings.017")
+		end
+		if isvalid(view.AccountCodeInput) then
+			view.AccountCodeInput.PlaceHolder = _PresentationCopyCatalogLogic:Text("ui.settings.019")
+			view.AccountCodeInput.Text = code
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectAccountCode(HeadquartersUILogic view)
+		if view == nil or _UIScreenStateLogic.CurrentScreen ~= "SETTINGS" then return end
+		self:RefreshAccountCode(view)
+		if isvalid(view.AccountCodeInput) and view.AccountCodeInput.Text ~= "" then
+			view.AccountCodeInput:ActivateInputField()
+			log("DE-UI ACCOUNT_CODE_INPUT_ACTIVATED")
+		end
 	end
 
 	@ExecSpace("ClientOnly")

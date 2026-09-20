@@ -1,0 +1,121 @@
+@Logic
+script SupportInquiryStorageLogic extends Logic
+	property string StorageName = "DE_SUPPORT_INQUIRIES_V1"
+	property integer CleanupTimer = 0
+
+	@ExecSpace("ServerOnly")
+	method table Read(string key)
+		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false, code="INVALID_INPUT"} end
+		local code, raw = _DataStorageService:GetGlobalDataStorage(self.StorageName):GetAndWait(key)
+		if code == 1000002 or (code == 0 and (raw == nil or raw == "")) then return {ok=true, code="OK", missing=true} end
+		if code ~= 0 then return {ok=false, code="STORAGE_READ_FAILED"} end
+		local success, value = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not success or type(value) ~= "table" or value.schemaVersion ~= 1 or value.ticketId ~= key
+			or type(value.expiresAtUtcMs) ~= "number" then return {ok=false, code="INVALID_STORAGE"} end
+		return {ok=true, code="OK", ticket=value}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Write(table ticket)
+		local raw = _HttpService:JSONEncode(ticket)
+		if #raw > 18000 then return {ok=false, code="INVALID_INPUT"} end
+		local key = DataStorageKeyInfo(ticket.ticketId, "", "inquiry")
+		local code = _DataStorageService:GetGlobalDataStorage(self.StorageName):SetByInfoAndWait(key, raw)
+		if code == 0 then return {ok=true, code="OK"} end
+		-- A lost write acknowledgement is not proof of non-delivery. Retry the same ticket ID.
+		local read = self:Read(ticket.ticketId)
+		if read.ok and read.ticket ~= nil and read.ticket.body == ticket.body then return {ok=true, code="OK"} end
+		return {ok=false, code="DELIVERY_UNCONFIRMED"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table List(table ownerState, string cursor)
+		-- The authenticated bridge owns this per-session cursor; storage never accesses entities.
+		local session = ownerState.supportInboxCursor
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		if cursor == "" then
+			local code, pages = _DataStorageService:GetGlobalDataStorage(self.StorageName):GetPagesAndWait("inquiry")
+			if code ~= 0 or pages == nil then return {ok=false, code="STORAGE_READ_FAILED"} end
+			session = {pages=pages, offset=1, token="", expires=now+300000}
+			ownerState.supportInboxCursor = session
+		elseif session == nil or session.token ~= cursor or session.expires < now then
+			return {ok=false, code="CURSOR_EXPIRED"}
+		end
+		local rows, scanned = {}, 0
+		local finished = false
+		while #rows < 5 and scanned < 50 do
+			local items = session.pages:GetCurrentPageDatas()
+			if session.offset > #items then
+				if session.pages.IsLastPage then finished=true break end
+				if session.pages:LoadNextPageAndWait() ~= 0 then ownerState.supportInboxCursor=nil return {ok=false, code="STORAGE_READ_FAILED"} end
+				session.pages:MoveToNextPageAndWait()
+				session.offset=1
+			else
+				local item = items[session.offset]
+				session.offset=session.offset+1
+				scanned=scanned+1
+				local success, ticket = pcall(function() return _HttpService:JSONDecode(item.Value) end)
+				if success and type(ticket)=="table" and ticket.schemaVersion==1
+					and type(ticket.expiresAtUtcMs)=="number" and ticket.expiresAtUtcMs > now
+					and _SupportInquiryPolicyLogic:IsTicketKey(ticket.ticketId) then
+					table.insert(rows,{ticketId=ticket.ticketId,category=ticket.category,createdAtUtcMs=ticket.createdAtUtcMs})
+				end
+			end
+		end
+		session.token = finished and "" or _UtilLogic:NewGuid()
+		return {ok=true, code="OK", rows=rows, cursor=session.token}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Delete(string key)
+		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false,code="INVALID_INPUT"} end
+		local code = _DataStorageService:GetGlobalDataStorage(self.StorageName):DeleteAndWait(key)
+		return {ok=code==0 or code==1000002, code=(code==0 or code==1000002) and "OK" or "STORAGE_WRITE_FAILED"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SweepExpired()
+		if self._T.sweeping then return end
+		self._T.sweeping=true
+		local success = pcall(function()
+			local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+			if self._T.sweepPages == nil then
+				local code, pages = storage:GetPagesAndWait("inquiry")
+				if code ~= 0 or pages == nil then return end
+				self._T.sweepPages=pages
+				self._T.sweepOffset=1
+			end
+			local pages=self._T.sweepPages
+			local items=pages:GetCurrentPageDatas()
+			local now=_UtcSchedulePolicyLogic:NowUtcMs()
+			for i=self._T.sweepOffset, math.min(#items,self._T.sweepOffset+19) do
+				local item=items[i]
+				local parsed,ticket=pcall(function() return _HttpService:JSONDecode(item.Value) end)
+				if parsed and type(ticket)=="table" and type(ticket.expiresAtUtcMs)=="number" and ticket.expiresAtUtcMs <= now
+					and _SupportInquiryPolicyLogic:IsTicketKey(item.KeyInfo.Key) then
+					local deleted=self:Delete(item.KeyInfo.Key)
+					if not deleted.ok then self._T.sweepPages=nil return end
+				end
+			end
+			self._T.sweepOffset=self._T.sweepOffset+20
+			if self._T.sweepOffset > #items then
+				if pages.IsLastPage then self._T.sweepPages=nil
+				elseif pages:LoadNextPageAndWait() ~= 0 then self._T.sweepPages=nil
+				else pages:MoveToNextPageAndWait() self._T.sweepOffset=1 end
+			end
+		end)
+		self._T.sweeping=false
+		if not success then self._T.sweepPages=nil log_warning("DE-SUPPORT RETENTION_RETRY") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		self.CleanupTimer=_TimerService:SetTimerRepeat(function() self:SweepExpired() end,60,30)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		if self.CleanupTimer > 0 then _TimerService:ClearTimer(self.CleanupTimer) end
+		self._T.sweepPages=nil
+	end
+end

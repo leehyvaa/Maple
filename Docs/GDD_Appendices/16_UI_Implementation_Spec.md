@@ -1,5 +1,9 @@
 # 부록 16. 제품 UI 흐름과 구현 계약
 
+## 문의 접수와 운영 문의함 (2026-09-20)
+
+본부 스킬 시연 오른쪽 `SupportButton`은 `OPEN_SUPPORT`로 이동한다. `SupportInquiryUI`에서 버그·불편·결제/보상·기타 분류, 상세 내용, 문의 처리 동의, 기본 해제된 진단 첨부와 미리보기를 제공한다. `OperationsAdminUI`의 문의함 버튼은 `OPEN_SUPPORT_INBOX`로 이동하며 문의 선택 후 기존 계정 조회로 연결한다. 원클릭 이메일 발송이나 여러 날의 PC 로그 저장은 제공하지 않는다. 문의 번호를 유지한 재시도 및 화면 종료 후 응답 차단은 [문의 운영 문서](../Operations/Support_Inquiries.md)를 따른다.
+
 > 기술 구현 최우선 계약: [부록 18](18_Technical_Design_Document.md)
 > 이 문서는 현재 사용자 흐름과 UI 표현 기준을 정의한다. 시각 품질 완료 여부는 실제 스크린샷과 입력 테스트로 판정한다.
 
@@ -100,6 +104,8 @@
 2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 L 행 중 우편함을 M등급으로 조정한 11개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow와 SquadScreen/Window에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 이 11개 화면에는 계획서의 버튼 재편·탭 이동·색상 변경을 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다. 상점·이적시장은 아래 2026-09-12 예외가 현재 계약이다. ManualExplorationUI는 2026-09-15 탐험 HUD 배치에 따라 Window 1920×1080·UIScale 1과 새 자식 좌표를 사용한다.
 
 2026-09-12 상점·이적시장 L 배치 예외: `ShopUI`·`TransferMarketUI`는 위의 기존 창 확대 방식을 대체하고 HOME 기준의 청회색 프레임·밝은 내부 표면을 사용한다. ScreenRoot/Window는 여백 0 Stretch, UIScale·Scale·배경 LocalScale은 1이며 중앙 1440px 영역에 내용을 배치한다. 헤더 128px·하단 상태 영역 120px를 분리한다. 뒤로가기 버튼은 헤더의 좌상단에 88×88 클릭 영역과 `<` 문양으로 표시한다. 상점 상품 카드·구매 확인·재화 아이콘은 중앙 피벗과 `PreserveSprite=None`, `LocalPosition=(0,0)`을 사용해 원본 이미지 피벗 때문에 슬롯 밖으로 밀리지 않게 한다. `tools/msw/builders/patch_shop_market_layout_v2.cjs`가 배치를 소유하며 두 기존 화면 빌더의 마지막에도 호출한다.
+
+설정 하단의 **문의용 계정 코드**는 로컬 플레이어의 MSW `PlayerComponent.ProfileCode`를 표시한다. `코드 선택` 버튼은 네이티브 입력란을 활성화하고 PC의 Ctrl+A/C 복사 방법을 안내한다. 자동 클립보드 복사 성공을 표시하지 않는다. 입력 종료 시 플랫폼 원본으로 복원하며 DB 저장·식별자 변경은 발생하지 않는다. 관련 문구는 `LocaleCoreExperienceData`의 `ui.settings.016`~`.019`, 재적용 빌더는 `tools/msw/builders/patch_settings_account_code_ui.cjs`다.
 
 M등급 예외: 이벤트(`LiveOpsEventBoardUI`)·설정(`HeadquartersUI/SettingsRoot`)·임무(`QuestAchievementUI`)·우편함(`MailboxUI`)과 스카우트(`FacilityManagementUI`의 `SCOUT` 모드)는 중앙 1720×900으로 표시하며 배경 LocalScale은 1이다. 기존 내부 계층·좌표를 보존하고 창 UIScale로 비례 조정한다. 우편함 ScreenRoot/Dim/SafeArea의 전체 Stretch는 유지한다. 시설 UI의 `SetOpenMode`는 SCOUT 진입 시 M 크기를 적용하고 ALL 전환 시 L 내부·배경 1920×1080으로 복원하므로 치료소는 L을 유지한다.
 
@@ -677,11 +683,11 @@ HeadquartersUIViewBindingLogic의 설정 항목 8개는 SettingsRoot의 현재 U
 ### 운영 관리 화면 (2026-09-14)
 
 - `OperationsAdminUI`는 1720×900 M 팝업이다. 상단에 인트로 재생·튜토리얼 재시작·다음 탐험 차원침략 테스트 바로가기를 표시하며 서버가 허용한 명령만 노출한다. 우측 X·바깥 클릭·ESC 닫기는 공통 정책을 따른다.
-- 이벤트·예약 공지·기능 켜기/끄기·전체 우편·실행 기록 탭은 왼쪽 선택 목록과 오른쪽 설명/입력 폼으로 구성한다. 숫자 이벤트 상태와 기능 이름은 이해 가능한 문구로 표시한다.
+- 계정 조회·이벤트·예약 공지·기능 켜기/끄기·전체 우편·실행 기록 탭은 왼쪽 선택 목록과 오른쪽 설명/입력 폼으로 구성한다. 숫자 이벤트 상태와 기능 이름은 이해 가능한 문구로 표시한다. `ACCOUNT_READ` 권한이 있으면 계정 조회로 진입하며 ProfileCode 입력 → 조회 → 저장 상태/항목 선택 순서로 사용한다. 조회 결과는 저장본 관측 시각·감사 식별자·표본 상한·미포함 범위를 함께 표시한다. 대상 계정 데이터를 수정하는 버튼은 없다.
 - 일정은 한국 시간 `YYYY-MM-DD HH:mm`으로 입력하고 Unix UTC 밀리초로 변환한다. 공개·시작·종료·수령 마감, 공지 간격/표시 시간/우선순위/본문을 각각 별도 입력칸으로 제공한다. 날짜 형식·순서·정수·명령 구분 문자를 검증하고 입력 오류를 안내한다.
 - 이벤트 일정 등록은 LiveOpsEventData에 정의된 이벤트 ID만 허용하며 새 이벤트 정의 자체를 만드는 기능은 아니다. 기능은 켜기/끄기 버튼으로 설정한다. 우편은 새 발송 작성과 기존 발송 취소를 분리하며, 기존 발송 선택 상태에서는 발송 버튼을 숨긴다. 실행 기록은 읽기 전용이다.
 - `내용 확인 → 변경 요약 팝업 → 명령어 콘솔에서 실행` 순서다. 검토/바로가기는 초안만 만들며 실행은 기존 서버 권한 검사·감사 기록 경계를 거친다.
-- 재생성 시 `build_priority2_ui_suite.cjs` 이후 `patch_operations_admin_ui.cjs`를 실행한다. 새 컨트롤은 기존 운영 창 아래에 배치하고 기존 UUID 바인딩을 보존한다.
+- 재생성 시 `build_priority2_ui_suite.cjs` → `patch_operations_admin_ui.cjs` → `patch_operator_account_ui.cjs` 순서로 실행한다. 새 컨트롤은 기존 운영 창 아래에 배치하고 기존 UUID 바인딩을 보존한다.
 
 ### 탐험 기록 진입 버튼 이동 (2026-09-14)
 

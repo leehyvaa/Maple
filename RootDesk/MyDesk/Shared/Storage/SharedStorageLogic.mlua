@@ -109,6 +109,38 @@ script SharedStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadAccountInspectionKeys(string profileCode, table keys)
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local code, pages = storage:BatchGetAndWait(keys)
+		if code ~= 0 or pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		return _MasterDataValueLogic:ReadStoragePages(pages)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReserveOperatorAuditSequence(string storageName, string day)
+		local index = _DataStorageService:GetSortableDataStorage(storageName .. "_INDEX_V2")
+		local code, sequence = index:IncreaseAndWait(day, 1)
+		return { ok = code == 0, code = "AUDIT_INDEX_FAILED", nativeCode = code, sequence = sequence,
+			resourceExhausted = code == 1000005, retryable = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadOperatorAuditPartition(string storageName, string day, integer maxRecords)
+		local counter = _DataStorageService:GetSortableDataStorage(storageName .. "_INDEX_V2")
+		local code, count = counter:GetAndWait(day)
+		if code ~= 0 or count == nil or count < 1 then return { ok = false } end
+		local keys = {}
+		local upper = math.min(count, maxRecords)
+		for sequence = upper, math.max(1, upper - 49), -1 do table.insert(keys, day .. ":record:" .. tostring(sequence)) end
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		local readCode, pages = storage:BatchGetAndWait(keys)
+		if readCode ~= 0 or pages == nil then return { ok = false } end
+		local read = _MasterDataValueLogic:ReadStoragePages(pages)
+		read.keys = keys
+		return read
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ElectInitializer(string storageName, string key)
 		if storageName ~= "DE_LIVEOPS_INIT_V1" then
 			return { ok = false, code = "INITIALIZER_NAMESPACE_INVALID" }

@@ -146,6 +146,12 @@ for(const e of entries.filter(e=>e.size==='L')) {
 }
 // NoticePopup is globally above all screen-local popups.
 const ordered=[popups[0],...popups.slice(1),...entries.filter(e=>e.screen==='*'),...entries.filter(e=>e.screen!=='*')];
+// Support owns its authored close button. Preserve both screen routes on full regeneration.
+if (fs.existsSync(path.join(root,'ui','SupportInquiryUI.ui'))) {
+  for (const screen of ['SUPPORT','SUPPORT_INBOX']) entries.push({screen,
+    owner:'/ui/SupportInquiryUI/ScreenRoot/Window',target:'/ui/SupportInquiryUI/ScreenRoot/Window/Close',
+    size:'M',dim:'/ui/SupportInquiryUI/ScreenRoot/Dim'});
+}
 for(const e of ordered) for(const field of ['owner','target','alias','home']) if(e[field]) {const parts=e[field].split('/');if(!ui(parts[2]).find(e[field]))throw Error('Invalid '+field+' '+e[field]);}
 const q=JSON.stringify;
 const rows=ordered.map(e=>'\t\t\t{ '+['screen','owner','target','size','dim','alias','action','home'].map(k=>k+' = '+q(e[k]||'')).join(', ')+' }').join(',\n');

@@ -15,40 +15,41 @@ script OperatorAuditStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Record(string userId, string action, string target, boolean ok, string code)
-		-- Appends to an immutable daily partition. Old partitions are never rewritten or trimmed.
+		-- MSW allocates a distinct append slot; no missing-key CAS or application server lock.
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
-		local storageName, storageKey = self:StorageName(), self:DayKey(now)
+		local storageName, day = self:StorageName(), self:DayKey(now)
 		if storageName == "" then return { ok = false, code = "AUDIT_STORAGE_POLICY_MISSING" } end
-		for attempt = 1, 3 do
-			local loaded = _SharedStorageLogic:Get(storageName, storageKey)
-			if not loaded.ok or loaded.resourceExhausted then
-				log_error("DE-P2 OPERATOR_AUDIT_LOAD_FAILED code=" .. tostring(loaded.nativeCode or loaded.code))
-				return { ok = false, code = loaded.resourceExhausted and "STORAGE_READ_FAILED" or loaded.code,
-					nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable }
-			end
-			local ledger = { schemaVersion = 1, revision = 0, records = {} }
-			if loaded.value ~= "" then
-				local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-				if not decodedOk or decoded == nil or decoded.schemaVersion ~= 1 or type(decoded.records) ~= "table" then
-					_SharedStorageLogic:RecordCorrupt(storageName, storageKey, loaded.value, "OPERATOR_AUDIT_SCHEMA_INVALID")
-					log_error("DE-P2 OPERATOR_AUDIT_SCHEMA_INVALID")
-					return { ok = false, code = "OPERATOR_AUDIT_SCHEMA_INVALID" }
+		local reserved = _SharedStorageLogic:ReserveOperatorAuditSequence(storageName, day)
+		if not reserved.ok then return reserved end
+		local sequence = reserved.sequence
+		if sequence < 1 or sequence > self.MaxRecordsPerDay then return { ok = false, code = "OPERATOR_AUDIT_PARTITION_FULL" } end
+		local recordId = _UtilLogic:NewGuid()
+		local key = day .. ":record:" .. tostring(sequence)
+		local payload = { schemaVersion = 2, recordId = recordId, userId = userId, action = action,
+			target = target, ok = ok, code = code, atUtcMs = now }
+		-- A failed/ambiguous append consumes a slot. Never reuse it or overwrite another record.
+		local saved = _SharedStorageLogic:SetOnce(storageName, key, _HttpService:JSONEncode(payload))
+		if not saved.ok then return { ok = false, code = "AUDIT_APPEND_FAILED", nativeCode = saved.nativeCode,
+			resourceExhausted = saved.nativeCode == 1000005, retryable = false } end
+		return { ok = true, code = "OK", recordId = recordId, partitionKey = key }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadAppendRows(string storageName, string day)
+		local read = _SharedStorageLogic:ReadOperatorAuditPartition(storageName, day, self.MaxRecordsPerDay)
+		if not read.ok then return {} end
+		local rows = {}
+		for _, key in ipairs(read.keys) do
+			local raw = read.values[key]
+			if raw ~= nil and raw ~= "" then
+				local decodedOk, record = pcall(function() return _HttpService:JSONDecode(raw) end)
+				if decodedOk and type(record) == "table" and record.schemaVersion == 2 then
+					table.insert(rows, { recordId = record.recordId, action = record.action, target = record.target,
+						ok = record.ok, code = record.code, atUtcMs = record.atUtcMs })
 				end
-				ledger = decoded
 			end
-			if #ledger.records >= self.MaxRecordsPerDay then return { ok = false, code = "OPERATOR_AUDIT_PARTITION_FULL" } end
-			local recordId = _UtilLogic:NewGuid()
-			table.insert(ledger.records, { recordId = recordId, userId = userId, action = action,
-				target = target, ok = ok, code = code, atUtcMs = now })
-			ledger.revision = (ledger.revision or 0) + 1
-			local committed = _SharedStorageLogic:CompareAndSwap(storageName, storageKey, loaded.value or "", _HttpService:JSONEncode(ledger))
-			if committed.ok then return { ok = true, code = "OK", recordId = recordId, partitionKey = storageKey } end
-			if committed.retryable == false then return { ok = false, code = committed.code,
-				nativeCode = committed.nativeCode, resourceExhausted = committed.resourceExhausted, retryable = false } end
-			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
-		log_error("DE-P2 OPERATOR_AUDIT_SAVE_FAILED code=CONFLICT")
-		return { ok = false, code = "OPERATOR_AUDIT_CONFLICT" }
+		return rows
 	end
 
 	@ExecSpace("ServerOnly")
@@ -56,6 +57,11 @@ script OperatorAuditStorageLogic extends Logic
 		local rows = {}
 		local storageName, now = self:StorageName(), _UtcSchedulePolicyLogic:NowUtcMs()
 		for dayOffset = 0, self.SnapshotDays - 1 do
+			local day = self:DayKey(now - dayOffset * 86400000)
+			for _, record in ipairs(self:ReadAppendRows(storageName, day)) do
+				table.insert(rows, record)
+				if #rows >= 50 then return rows end
+			end
 			local loaded = _SharedStorageLogic:Get(storageName, self:DayKey(now - dayOffset * 86400000))
 			if loaded.ok and loaded.value ~= "" then
 				local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)

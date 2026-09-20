@@ -1,0 +1,85 @@
+@Logic
+script SupportDiagnosticLogic extends Logic
+	property table Entries = {}
+	property integer EvictedEvents = 0
+	property integer ExpiredEvents = 0
+	property number PruneCountdown = 30
+
+	@ExecSpace("ClientOnly")
+	method void Prune()
+		-- Delete expired groups physically; each group spans at most sixty seconds.
+		local now, kept = _UtilLogic.ElapsedSeconds, {}
+		for _, entry in ipairs(self.Entries) do
+			if now - entry.firstAt <= _SupportInquiryPolicyLogic.WindowSeconds then table.insert(kept,entry)
+			else self.ExpiredEvents = math.min(999999,self.ExpiredEvents+entry.count) end
+		end
+		self.Entries = kept
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Record(string action, string status)
+		-- Memory only: no request arguments, purchase IDs, input text or raw errors.
+		local policy = _SupportInquiryPolicyLogic
+		if not policy:IsDiagnosticAction(action) or not policy:IsStatus(status) then return end
+		self:Prune()
+		local now = _UtilLogic.ElapsedSeconds
+		local last = self.Entries[#self.Entries]
+		if last ~= nil and last.action == action and last.status == status and now-last.firstAt <= 60 and last.count < 999999 then
+			last.at=now last.count=last.count+1
+			return
+		end
+		table.insert(self.Entries,{action=action,status=status,at=now,firstAt=now,count=1})
+		if #self.Entries > policy.BufferLimit then
+			local drop, priority = 1, 4
+			for index, entry in ipairs(self.Entries) do
+				local candidate=policy:Priority(entry.action,entry.status)
+				if candidate < priority then drop=index priority=candidate end
+			end
+			self.EvictedEvents=math.min(999999,self.EvictedEvents+self.Entries[drop].count)
+			table.remove(self.Entries,drop)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Snapshot()
+		-- Relative times describe this capture, not a server-verified event clock.
+		self:Prune()
+		local entries = {}
+		local now = _UtilLogic.ElapsedSeconds
+		for _, entry in ipairs(self.Entries) do
+			table.insert(entries,{action=entry.action,status=entry.status,count=entry.count,
+				secondsAgo=math.max(0,math.floor(now-entry.at)),spanSeconds=math.max(0,math.ceil(entry.at-entry.firstAt))})
+		end
+		return _SupportInquiryPolicyLogic:SanitizeDiagnostics(entries)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Capture()
+		-- Freeze the bounded attachment preview with disclosed omissions.
+		local result=_SupportInquiryPolicyLogic:BuildAttachment(self:Snapshot())
+		result.evictedEvents=self.EvictedEvents
+		result.expiredEvents=self.ExpiredEvents
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnResult(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" or not _SupportInquiryPolicyLogic:IsDiagnosticAction(event.Action) then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope ~= nil then self:Record(event.Action, envelope.ok and "OK" or "FAILED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Bounded memory maintenance only, without storage or network calls.
+		self.PruneCountdown=self.PruneCountdown-delta
+		if self.PruneCountdown <= 0 then self.PruneCountdown=30 self:Prune() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- A later session cannot inherit activity or omission counters.
+		self.Entries={} self.EvictedEvents=0 self.ExpiredEvents=0 self.PruneCountdown=30
+	end
+end

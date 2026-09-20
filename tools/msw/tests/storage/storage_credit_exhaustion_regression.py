@@ -396,28 +396,41 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
         self.assertEqual(self.counts()["update"], 3)
         self.assertEqual(self.counts()["waits"], 2)
 
-    def test_operator_audit_exhaustion_stops_outer_loop(self):
+    def install_audit_append_ports(self):
         self.install_outer_retry_ports("", 1000002)
-        self.sequence("update_codes", [1000005, 0, 0])
+        self.lua.execute('''
+            _DataStorageService.GetSortableDataStorage=function(_,name)
+                assert(name=='test-store_INDEX_V2')
+                return {IncreaseAndWait=function()
+                    sortable_calls=sortable_calls+1
+                    return nextCode(sortable_codes,sortable_calls,0),sortable_calls
+                end}
+            end
+        ''')
+
+    def test_operator_audit_append_exhaustion_stops_without_retry(self):
+        self.install_audit_append_ports()
+        self.sequence("set_codes", [1000005, 0, 0])
         result = self.audit.Record(
             self.audit, "operator-a", "ACTION", "target-a", True, "OK"
         )
-        self.assert_exhausted(result, "STORAGE_UPDATE_FAILED")
-        self.assertEqual(self.counts()["get"], 1)
-        self.assertEqual(self.counts()["update"], 1)
+        self.assert_exhausted(result, "AUDIT_APPEND_FAILED")
+        self.assertEqual(self.counts()["get"], 0)
+        self.assertEqual(self.counts()["set"], 1)
+        self.assertEqual(self.counts()["update"], 0)
         self.assertEqual(self.counts()["waits"], 0)
 
-    def test_operator_audit_conflict_keeps_three_outer_attempts(self):
-        self.install_outer_retry_ports("", 1000002)
-        self.sequence("update_codes", [2000000, 2000000, 2000000])
+    def test_operator_audit_index_exhaustion_never_writes_record(self):
+        self.install_audit_append_ports()
+        self.sequence("sortable_codes", [1000005, 0, 0])
         result = self.audit.Record(
             self.audit, "operator-a", "ACTION", "target-a", True, "OK"
         )
-        self.assertFalse(result.ok)
-        self.assertEqual(result.code, "OPERATOR_AUDIT_CONFLICT")
-        self.assertEqual(self.counts()["get"], 3)
-        self.assertEqual(self.counts()["update"], 3)
-        self.assertEqual(self.counts()["waits"], 2)
+        self.assert_exhausted(result, "AUDIT_INDEX_FAILED")
+        self.assertEqual(self.counts()["sortable"], 1)
+        self.assertEqual(self.counts()["set"], 0)
+        self.assertEqual(self.counts()["update"], 0)
+        self.assertEqual(self.counts()["waits"], 0)
 
 
 if __name__ == "__main__":

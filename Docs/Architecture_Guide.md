@@ -1,5 +1,9 @@
 # DungeonExplorers 아키텍처·확장 가이드
 
+## 문의 접수 경계 (2026-09-20)
+
+`SupportInquiryUILogic` → `GameRequestBridgeSupportInquiryLogic` → `SupportInquiryApplicationLogic` → `SupportInquiryStorageLogic`가 문의를 처리한다. 인증된 요청 큐와 기존 운영자 권한/감사를 재사용하고 계정 도메인 저장과 분리한다. `SupportDiagnosticLogic`의 현재 접속 메모리 기록은 명시적으로 첨부한 경우에만 전송하며 `SupportInquiryPolicyLogic`가 서버에서도 필드를 제한한다. 계정 조회는 기존 `accountinspect` 경로로 넘긴다. 고정 문의 담당 역할과 개인정보 처리 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
+
 ## 전술행동·변이 난이도 경계 (2026-09-18)
 
 변이 설정의 정본은 `MutationDifficultyPolicyLogic`의 v1 DTO다. 클라이언트 입력은 `ValidateConfig`로 알려진 선택지와 타입을 검사하고, 저장 데이터 복구는 `NormalizeConfig`/`NormalizeConfigMap`으로 5개 정규 테마와 독립된 설정만 보존한다. 별칭 충돌 시 정규 테마 키가 우선한다. `RequestSetMutationConfig`는 요청 레이트 카탈로그에 등록된 서버 요청이며, `ManualExplorationApplicationLogic`이 Resources 단일 aggregate의 UoW를 소유한다. 동일 설정은 저장·dataVersion 증가를 생략하고, 저장 실패는 payload/cache까지 이전 상태로 복원한다. 이 응답의 version은 0이고 ActiveRun version을 갱신하지 않는다.
@@ -976,7 +980,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 ### 운영 관리 폼
 
-`OperationsAdminUILogic`은 탭별 입력값을 검증해 기존 운영 명령 초안으로 변환한다. 한국 시간 입력은 MSW DateTime의 0001년 기준과 Unix 1970년 기준의 차이를 보정한다. 검토 팝업에서 `OPEN_OPERATOR_COMMAND`로 초안을 전달하며 서버의 권한·명령 검증·감사 저장은 우회하지 않는다. 테스트 바로가기는 서버가 반환한 후보 명령에 한해 표시한다. UI 작성기는 `tools/msw/builders/patch_operations_admin_ui.cjs`다.
+`OperationsAdminUILogic`은 변경 탭의 입력값을 검증해 기존 운영 명령 초안으로 변환한다. 한국 시간 입력은 MSW DateTime의 0001년 기준과 Unix 1970년 기준의 차이를 보정한다. 검토 팝업에서 `OPEN_OPERATOR_COMMAND`로 초안을 전달하며 서버의 권한·명령 검증·감사 저장은 우회하지 않는다. 테스트 바로가기는 서버가 반환한 후보 명령에 한해 표시한다. 계정 조회 탭은 `accountinspect <ProfileCode>` 읽기 명령을 기존 추적 RPC로 호출한다. 서버는 `ACCOUNT_READ` 권한과 감사 기록 성공을 확인한 뒤 `OperatorAccountInspectionLogic`에서 지정된 8개 저장 키만 읽고 허용된 필드만 반환한다. 대상 로그인·마이그레이션·복구·정산·저장 경로는 호출하지 않는다. 화면 종료·탭 전환·응답 시간 초과 뒤의 늦은 결과는 버린다. UI 작성기는 `tools/msw/builders/patch_operations_admin_ui.cjs`와 후속 `patch_operator_account_ui.cjs`다. 조회 범위·운영 절차는 `Docs/Operations/Account_Inspection.md`를 따른다.
 
 ### 탐험 정산 기록 표시 (2026-09-14)
 
