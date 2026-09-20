@@ -14,12 +14,12 @@ script AutoBattlerPresentationFixtureLogic extends Logic
 		if _AutoBattlerAdoptionCatalogLogic:ResolveTopicKey("MISSING_FIXTURE_CONTEXT") ~= "" then
 			return { ok = false, code = "CONTEXT_FALLBACK_HIDES_ERROR" }
 		end
-		if routes.OPEN_PRODUCT_HOME == nil or routes.OPEN_PRODUCT_HOME.loadingMode ~= "DATA" then
+		if routes.OPEN_PRODUCT_HOME == nil or routes.OPEN_PRODUCT_HOME.loadingMode ~= "NONE" then
 			return { ok = false, code = "TRANSITION_LOADING_MODE_MISSING" }
 		end
-		local allowedLoadingModes = { NONE = true, DATA = true, SCENE = true }
+		local allowedLoadingModes = { NONE = true }
 		for action, route in pairs(routes) do
-			if allowedLoadingModes[route.loadingMode] ~= true then
+			if allowedLoadingModes[route.loadingMode] ~= true or route.presetKey ~= "CROSS_FADE" then
 				return { ok = false, code = "TRANSITION_LOADING_MODE_INVALID", action = action }
 			end
 		end

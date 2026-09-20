@@ -284,6 +284,7 @@ script UIScreenCoordinatorLogic extends Logic
 			if not self:ResetConflictingUiSession(action) then return end
 		end
 		routeFn(payloadJson)
+		_SupportDiagnosticLogic:Record(action,"OPEN")
 		_BGMStateLogic:ApplyNavigation(action, _UIScreenStateLogic.CurrentScreen)
 		_NotificationBadgeLogic:ObserveNavigation(action)
 		_TutorialFlowLogic:ObserveNavigation(action, _UIScreenStateLogic.CurrentScreen)
@@ -291,6 +292,8 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RegisterScreenLifecycles()
+		_UIScreenRegistryLogic:Register("SUPPORT", "/ui/SupportInquiryUI/ScreenRoot", function() _SupportInquiryUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("SUPPORT_INBOX", "/ui/SupportInquiryUI/ScreenRoot", function() _SupportInquiryUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SKILL_SHOWCASE", "/ui/SkillShowcaseUI/ScreenRoot", function() _SkillShowcaseUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MINIGAME_TEST", "/ui/MiniGameTestUI/ScreenRoot", function() _MiniGameTestUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MINIGAME_TEST_RUN", "/ui/ManualExplorationUI/ScreenRoot", function() _MiniGameTestUILogic:StopPractice() end)

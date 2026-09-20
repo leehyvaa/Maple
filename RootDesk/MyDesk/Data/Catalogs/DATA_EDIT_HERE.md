@@ -53,7 +53,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 계정 접근성 `displaySettings` | 플레이어 `Resources` 안의 versioned object. `audioSettings`에 섞지 않는다 |
 | 일반 최상위 화면 전환 | `UITransitionRouteData.csv` 등록 액션은 크기와 무관하게 로컬 FADE_OUT/FADE_IN 우선. 기존 preset/loadingMode는 호환 필드이며 전체 로딩 표시 조건이 아님 |
 | UI 모션 preset 수치(재생 채널·시간·easing·scale·alpha·offset·stagger·입력 차단·복원·SFX) | `UIMotionPresetData.csv`. 화면 진입·닫기·팝업·배너·스킬 카드·보상·화면 전환이 모두 이 표만 읽는다. `presetId`는 코드가 이름으로 참조하는 안정 식별자이므로 교체하지 말고 새 행을 추가한다. `channels`는 `SCALE`/`SCALE_X`/`SCALE_Y`/`ALPHA`/`OFFSET`을 `|`로 잇고, `easeKind`는 `LINEAR`/`OUT_QUAD`/`IN_QUAD`/`OUT_CUBIC`/`IN_OUT_CUBIC`/`OUT_BACK`만 쓴다. 화이트리스트 밖 토큰·범위 밖 수치·중복 `presetId`는 `DE-DATA UI_MOTION_PRESET_CATALOG_INVALID`로 **카탈로그 전체 로드를 거부**하므로 한 행만 잘못 고쳐도 UI 모션이 통째로 죽는다 |
-| UI 모션 자체 색(페이지 넘김 배경색 등) | `UIMotionColorData.csv`. `r`/`g`/`b`/`a` 0~1. 현재 행은 `PAGE_TURN_PAGE` 하나뿐이며, authored 스프라이트 색으로 충분한 연출은 여기에 행을 만들지 않는다 |
+| 구형 페이지 전환 색 데이터 | `UIMotionColorData.csv`는 데이터셋 호환용으로만 남아 있으며 행은 비활성이다. 현재 모션 실행부에서는 읽지 않는다 |
 | 규칙 도감 주제 | `HelpTopicData.csv`: 전투·기여도·탈출 규칙 3개와 스카우트·자동 탐험 규칙 2개로 총 5개. 문구는 `LocaleAdventureData.csv`의 `ui.autobattler.help.*` |
 | 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv`: 전투 리포트 1개와 스카우트·자동 탐험 도움말 2개로 총 3개 |
 | UI·결과·조언·몬스터 SFX cue 정책 | `AudioCueData.csv` (RUID 교체는 `ASSET_EDIT_HERE.md`) |
@@ -440,3 +440,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 ### 최종 정산 연출 시간 (2026-09-20)
 
 RewardSummaryUILogic의 FINAL_SETTLEMENT는 첫 행 후 일괄 변환하는 최대 2초 시퀀스를 사용한다. UIPresentationRuleData의 기존 MANA_SETTLEMENT 행별 처리 간격·전송 대기·개수/시간 값은 이 경로의 대기 시간을 제어하지 않는다. 이 경로의 초기 튜닝 값은 StartManaSettlementSequence, StepConsumeNextManaStone, StartMonthlyMesoBonus, StartMesoTransferToHud, StartHudGoldTicker에 있으며, 공용 연출·다른 호출자의 카탈로그 사용은 유지한다.
+
+### 전투·공통 연출 정리 (2026-09-20)
+
+`UIPresentationMotionLogic` 호환 API와 `UIMotionLogic`은 모두 `UIMotionPresetData.csv`를 사용한다. 별도 `UI_MOTION_SCREEN_ENTER_SECONDS`·`UI_MOTION_POP_IN_SECONDS`·`UI_MOTION_PRESS_SECONDS` 조정값은 제거했다. `UITransitionRouteData.csv`의 실행 스타일은 `CROSS_FADE`, 로딩 모드는 `NONE`으로 통일하며 일러스트 로딩은 별도 소유자이다. 미사용 페이지·커튼 프리셋 및 구형 fade/hold/tip 규칙은 제거했다.

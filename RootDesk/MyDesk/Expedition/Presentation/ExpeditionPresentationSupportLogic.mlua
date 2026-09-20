@@ -87,7 +87,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 		elseif operation == "SetSquad" then
 			view.SnapshotJson = envelope.payloadJson or ""
 			_ExpeditionFormationPresenterLogic:ResetFormationState(view, false)
-			view.AvatarStage.Enable = false
+
 			view.SquadScreen.Enable = false
 			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 		elseif operation == "ClaimResult" then
@@ -209,95 +209,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 			.. " version=" .. tostring(activeRun.version))
 	end
 
-	@ExecSpace("ClientOnly")
-	method boolean SupportEnsureFourthMonsterPresentationSlot(string sessionKey)
-		-- Clones the authored third-monster widgets into a fourth normal-monster slot for the registered view.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil or not isvalid(view.Monster3Entity) or not isvalid(view.Rival3Avatar)
-			or not isvalid(view.Monster3HP) or view.Monster3Name == nil then
-			log_warning("DE-PRESENTATION SLOT_REJECTED unit=M04 reason=SOURCE_BINDING_MISSING")
-			return false
-		end
 
-		local slotDeltaX = 150
-		if not isvalid(view.Monster4Entity) then view.Monster4Entity = view.Monster3Entity:Clone("Monster4") end
-		if not isvalid(view.Rival4Avatar) then view.Rival4Avatar = view.Rival3Avatar:Clone("Rival4Avatar") end
-		if not isvalid(view.Monster4HP) then view.Monster4HP = view.Monster3HP:Clone("Monster4HP") end
-		if view.Monster4Name == nil then
-			local nameEntity = view.Monster3Name.Entity:Clone("Monster4Name")
-			if isvalid(nameEntity) then view.Monster4Name = nameEntity.TextGUIRendererComponent end
-		end
-		if not isvalid(view.Monster4Entity) or not isvalid(view.Rival4Avatar)
-			or not isvalid(view.Monster4HP) or view.Monster4Name == nil then
-			log_warning("DE-PRESENTATION SLOT_REJECTED unit=M04 reason=CLONE_FAILED")
-			return false
-		end
-
-		local monster3Pos = view.Monster3Entity.UITransformComponent.anchoredPosition
-		local rival3Pos = view.Rival3Avatar.UITransformComponent.anchoredPosition
-		local hp3Pos = view.Monster3HP.UITransformComponent.anchoredPosition
-		local name3Pos = view.Monster3Name.Entity.UITransformComponent.anchoredPosition
-		view.Monster4Entity.UITransformComponent.anchoredPosition = Vector2(monster3Pos.x + slotDeltaX, monster3Pos.y)
-		view.Rival4Avatar.UITransformComponent.anchoredPosition = Vector2(rival3Pos.x + slotDeltaX, rival3Pos.y)
-		view.Monster4HP.UITransformComponent.anchoredPosition = Vector2(hp3Pos.x + slotDeltaX, hp3Pos.y)
-		view.Monster4Name.Entity.UITransformComponent.anchoredPosition = Vector2(name3Pos.x + slotDeltaX, name3Pos.y)
-		view.Monster4HPFill = view.Monster4HP:GetChildByName("Fill", false)
-		if not isvalid(view.Monster4HPFill) then
-			log_warning("DE-PRESENTATION SLOT_REJECTED unit=M04 reason=HP_FILL_MISSING")
-			return false
-		end
-		view.Monster4Entity.Enable = false
-		view.Rival4Avatar.Enable = false
-		view.Monster4HP.Enable = false
-		view.Monster4Name.Entity.Enable = false
-		log("DE-PRESENTATION SLOT_READY unit=M04 slot=MONSTER4")
-		return true
-	end
-
-	@ExecSpace("ClientOnly")
-	method boolean SupportEnsureFifthMonsterPresentationSlot(string sessionKey)
-		-- Clones the fourth-monster widgets into a fifth normal-monster slot for the registered view.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil or not isvalid(view.Monster4Entity) or not isvalid(view.Rival4Avatar)
-			or not isvalid(view.Monster4HP) or view.Monster4Name == nil then
-			log_warning("DE-PRESENTATION SLOT_REJECTED unit=M05 reason=SOURCE_BINDING_MISSING")
-			return false
-		end
-
-		local slotDeltaX = 150
-		if not isvalid(view.Monster5Entity) then view.Monster5Entity = view.Monster4Entity:Clone("Monster5") end
-		if not isvalid(view.Rival5Avatar) then view.Rival5Avatar = view.Rival4Avatar:Clone("Rival5Avatar") end
-		if not isvalid(view.Monster5HP) then view.Monster5HP = view.Monster4HP:Clone("Monster5HP") end
-		if view.Monster5Name == nil then
-			local nameEntity = view.Monster4Name.Entity:Clone("Monster5Name")
-			if isvalid(nameEntity) then view.Monster5Name = nameEntity.TextGUIRendererComponent end
-		end
-		if not isvalid(view.Monster5Entity) or not isvalid(view.Rival5Avatar)
-			or not isvalid(view.Monster5HP) or view.Monster5Name == nil then
-			log_warning("DE-PRESENTATION SLOT_REJECTED unit=M05 reason=CLONE_FAILED")
-			return false
-		end
-
-		local monster4Pos = view.Monster4Entity.UITransformComponent.anchoredPosition
-		local rival4Pos = view.Rival4Avatar.UITransformComponent.anchoredPosition
-		local hp4Pos = view.Monster4HP.UITransformComponent.anchoredPosition
-		local name4Pos = view.Monster4Name.Entity.UITransformComponent.anchoredPosition
-		view.Monster5Entity.UITransformComponent.anchoredPosition = Vector2(monster4Pos.x + slotDeltaX, monster4Pos.y)
-		view.Rival5Avatar.UITransformComponent.anchoredPosition = Vector2(rival4Pos.x + slotDeltaX, rival4Pos.y)
-		view.Monster5HP.UITransformComponent.anchoredPosition = Vector2(hp4Pos.x + slotDeltaX, hp4Pos.y)
-		view.Monster5Name.Entity.UITransformComponent.anchoredPosition = Vector2(name4Pos.x + slotDeltaX, name4Pos.y)
-		view.Monster5HPFill = view.Monster5HP:GetChildByName("Fill", false)
-		if not isvalid(view.Monster5HPFill) then
-			log_warning("DE-PRESENTATION SLOT_REJECTED unit=M05 reason=HP_FILL_MISSING")
-			return false
-		end
-		view.Monster5Entity.Enable = false
-		view.Rival5Avatar.Enable = false
-		view.Monster5HP.Enable = false
-		view.Monster5Name.Entity.Enable = false
-		log("DE-PRESENTATION SLOT_READY unit=M05 slot=MONSTER5")
-		return true
-	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
@@ -306,15 +218,10 @@ script ExpeditionPresentationSupportLogic extends Logic
 		if view == nil then return end
 
 		view.Handlers = {}
-		view.UnitRecords = {}
-		view.TimerLedger = nil
-		view.CombatCameraState = nil
-		view.HitTimingWindUpMsByKey = {}
 		if not _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded() then
 			view:SetUiState("ERROR", "PRESENTATION_RULE_CATALOG_INVALID")
 			return
 		end
-		view.BattleGroundY = _ExpeditionPresentationRuleCatalogLogic:GetNumber("BATTLE_GROUND_Y")
 		view.ReplaySpeed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL")
 		if not view:ApplyAssetCatalog() then
 			view:SetUiState("ERROR", "ASSET_CATALOG_INVALID")
@@ -324,8 +231,6 @@ script ExpeditionPresentationSupportLogic extends Logic
 		view:ConnectButton(view.SystemMenuButton, view.OnSystemMenu)
 		view:ConnectButton(view.SquadConfirmButton, view.OnSquadConfirm)
 		view:ConnectButton(view.SquadBackButton, view.OnSquadBack)
-		view:ConnectButton(view.ReplayExitButton, view.OnNodeExit)
-		view:ConnectButton(view.SpeedButton, view.OnReplaySpeed)
 		view:ConnectButton(view.ResultClaimButton, view.OnResultClaim)
 		view:ConnectButton(view.ErrorDismissButton, view.OnErrorDismiss)
 		view:EnsureFormationCandidateSlots()
@@ -342,72 +247,10 @@ script ExpeditionPresentationSupportLogic extends Logic
 			_ExpeditionPresentationPortraitLogic:PlayPortraitEmotions(view)
 		end,
 			_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_DELAY_SECONDS"))
-		log("DE-PRESENTATION UI_READY screens=4 avatarPool=3 portraits=3 monsterSlots=5")
+		log("DE-PRESENTATION UI_READY screens=4 portraits=3 combat=PLACEMENT")
 	end
 
-	@ExecSpace("ClientOnly")
-	method void SupportEnsureReplayStateTables(any view)
-		-- Guarantees every mutable replay map exists before the first context is built. The context
-		-- shares these by reference, so a nil here made the view hand over a table nothing owned and
-		-- a leaf's writes could vanish - the reason each leaf carried its own `or {}` guard.
-		view.UnitRecords = view.UnitRecords or {}
-		view.TimerLedger = view.TimerLedger or _ExpeditionReplayTimerLedgerLogic:CreateLedger()
-		view.HitTimingWindUpMsByKey = view.HitTimingWindUpMsByKey or {}
-	end
 
-	@ExecSpace("ClientOnly")
-	method table SupportBuildReplayContext(string sessionKey)
-		-- Builds a facade-owned binding context consumed by lower presentation modules.
-		-- This method owns only the static entity bindings. The mutable replay state used to be
-		-- written here as well as in RefreshReplayContextScalars, which gave the same 28 fields two
-		-- writers that had to be kept in step by hand; the view is now the single writer and this
-		-- method calls it once the bindings are in place.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		self:SupportEnsureReplayStateTables(view)
-
-		local context = {
-			unitEntities = {
-				GUARDIAN = view.GuardianAvatar, SCOUT = view.ScoutAvatar, MAGE = view.MageAvatar,
-				MONSTER1 = view.SlimeEntity, MONSTER2 = view.Monster2Entity, MONSTER3 = view.Monster3Entity,
-				MONSTER4 = view.Monster4Entity, MONSTER5 = view.Monster5Entity
-			},
-			spriteEntities = {
-				MONSTER1 = view.SlimeEntity, MONSTER2 = view.Monster2Entity, MONSTER3 = view.Monster3Entity,
-				MONSTER4 = view.Monster4Entity, MONSTER5 = view.Monster5Entity
-			},
-			rivalAvatarEntities = {
-				MONSTER1 = view.Rival1Avatar, MONSTER2 = view.Rival2Avatar, MONSTER3 = view.Rival3Avatar,
-				MONSTER4 = view.Rival4Avatar, MONSTER5 = view.Rival5Avatar
-			},
-			hpBars = {
-				MONSTER1 = view.SlimeHP, MONSTER2 = view.Monster2HP, MONSTER3 = view.Monster3HP,
-				MONSTER4 = view.Monster4HP, MONSTER5 = view.Monster5HP
-			},
-			hpFills = {
-				MONSTER1 = view.SlimeHPFill, MONSTER2 = view.Monster2HPFill, MONSTER3 = view.Monster3HPFill,
-				MONSTER4 = view.Monster4HPFill, MONSTER5 = view.Monster5HPFill
-			},
-			monsterNameTexts = {
-				MONSTER1 = view.Monster1Name, MONSTER2 = view.Monster2Name, MONSTER3 = view.Monster3Name,
-				MONSTER4 = view.Monster4Name, MONSTER5 = view.Monster5Name
-			},
-			projectileEntities = { ARROW = view.ArrowProjectileEntity, MAGIC = view.MagicProjectileEntity },
-			projectileRuids = { ARROW = view.ArrowProjectileRUID, MAGIC = view.MagicProjectileRUID },
-			battleSky = view.BattleSky, battleForest = view.BattleSceneBackdrop, battleGround = view.BattleGround,
-			backdrop = view.Backdrop, mainWindow = view.MainWindow,
-			skillEffectEntity = view.SkillEffectEntity, damageText = view.DamageText,
-			skillText = view.SkillText, replayStatusText = view.ReplayStatusText,
-			speedText = view.SpeedText, replayExitButton = view.ReplayExitButton,
-			-- These three are static for the lifetime of a cached context: the avatar preload gate is
-			-- resolved before any cue arrives, and the ground line comes from the bound scene.
-			avatarPreloadTimeoutTimerId = view.AvatarPreloadTimeoutTimerId,
-			avatarGateResolved = view.AvatarGateResolved == true,
-			battleGroundY = view.BattleGroundY
-		}
-		view:RefreshReplayContextScalars(context)
-		return context
-	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportOnSquadConfirm(string sessionKey)
@@ -481,7 +324,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 			if isvalid(view.RewardEffectEntity) then view.RewardEffectEntity.Enable = false end
 		end
 		if screen == "SQUAD" then
-			view.AvatarStage.Enable = false
+
 			local waitingForFreshSnapshot = isvalid(view.LoadingOverlay) and view.LoadingOverlay.Enable
 			if waitingForFreshSnapshot then
 				log("DE-DUNGEON FORMATION_INITIALIZE_DEFERRED reason=LOADING")
@@ -492,7 +335,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 			end
 		elseif screen ~= "NODE" then
 			view:ReleaseCombatPresentation("SET_SCREEN_" .. screen)
-			view.AvatarStage.Enable = false
+
 		end
 	end
 
@@ -674,18 +517,10 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 		-- Resolves non-effect assets while effect assets remain isolated behind the effect catalog.
 		view.ClickSoundRUID = _PresentationAssetCatalogLogic:GetRuid("UI.CLICK_PRIMARY")
-		view.SlimeStandRUID = _PresentationAssetCatalogLogic:GetRuid("MONSTER.SLIME.STAND")
-		view.SlimeMoveRUID = _PresentationAssetCatalogLogic:GetRuid("MONSTER.SLIME.MOVE")
-		view.SlimeHitRUID = _PresentationAssetCatalogLogic:GetRuid("MONSTER.SLIME.HIT")
-		view.SlimeDieRUID = _PresentationAssetCatalogLogic:GetRuid("MONSTER.SLIME.DIE")
-		view.ArrowProjectileRUID = _PresentationAssetCatalogLogic:GetRuid("PROJECTILE.ARROW.DEFAULT")
-		view.MagicProjectileRUID = _PresentationAssetCatalogLogic:GetRuid("PROJECTILE.MAGIC.DEFAULT")
-		local valid = view.ClickSoundRUID ~= "" and view.SlimeStandRUID ~= "" and view.SlimeMoveRUID ~= ""
-			and view.SlimeHitRUID ~= "" and view.SlimeDieRUID ~= "" and view.ArrowProjectileRUID ~= ""
-			and view.MagicProjectileRUID ~= ""
+		local valid = view.ClickSoundRUID ~= ""
 			and _PresentationEffectPlayerLogic:ApplyStaticEffect(view.RewardEffectEntity, "RESULT.REWARD")
 		if valid then
-			log("DE-ASSET PRESENTATION_BOUND keys=8 effectSource=PresentationEffectCatalogLogic")
+			log("DE-ASSET PRESENTATION_BOUND keys=2 effectSource=PresentationEffectCatalogLogic")
 		end
 		return valid
 	end

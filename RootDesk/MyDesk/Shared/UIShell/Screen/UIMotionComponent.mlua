@@ -131,11 +131,7 @@ script UIMotionComponent extends Component
 		if preset == nil then
 			return
 		end
-		-- SCREEN_ENTER, POP_IN and PRESS are also rows in this catalog, so an author can legitimately
-		-- point this component at a preset UIPresentationMotionLogic still drives. Two engines each
-		-- capturing "the authored pose" would leave the entity parked at the loser's mid-animation
-		-- value, so make this component the single owner of its entity before capturing.
-		_UIPresentationMotionLogic:Cancel(self.Entity)
+		-- All entry points share the runner capture and timer.
 		_UIMotionRunnerSupportLogic:Play(self.Entity, nil, preset, nil)
 		_UIMotionLogic:PlayCue(preset.audioCueKey)
 		if not self.StaggerChildren then
@@ -163,7 +159,6 @@ script UIMotionComponent extends Component
 	method void OnEndPlay()
 		-- Stops any motion on this entity so a removed entity leaves no live timer. PlayNow claims
 		-- ownership from the legacy engine, so release both rather than leaving that one running.
-		_UIMotionRunnerSupportLogic:Cancel(self.Entity)
 		_UIPresentationMotionLogic:Cancel(self.Entity)
 	end
 

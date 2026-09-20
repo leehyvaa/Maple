@@ -285,3 +285,5 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 조사 결과 JSON·로그는 테스트 입력이 아니면 이 폴더에 추가하지 않는다.
 2026-09-13 증거 정리 이전 경로가 필요하면 증거 색인의 이전 경로 대응표를 확인한다.
+
+공통 모션·전환 정리는 `ui/shared_motion_presentation_regression.py`와 `ui/transition_presentation_regression.py`에서 실제 mLua 실행부를 결정적 타이머로 검증한다. UI 입력 구성은 `node tools/msw/audit_ui_motion_input.cjs`로 확인한다. 물리 입력·시각 체감·실제 음향 청취는 별도 실기기 검증이다.

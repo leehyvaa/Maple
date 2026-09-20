@@ -107,7 +107,9 @@ script UIMotionLogic extends Logic
 		-- so the requested alpha is reached exactly once instead of being multiplied twice.
 		self:ApplySpriteAlpha(dimEntity, 1, blockInput)
 		canvas.BlocksRaycasts = blockInput
-		canvas.Interactable = false
+		-- An authored backdrop dismiss button must remain usable after the dim settles.
+		canvas.Interactable = blockInput and dimEntity.ButtonComponent ~= nil
+			and dimEntity.ButtonComponent.Enable
 		dimEntity.Enable = true
 		self:PlayTuned(dimEntity, "SPOTLIGHT_DIM_IN", { toAlpha = alpha })
 	end

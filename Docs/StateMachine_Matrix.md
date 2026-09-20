@@ -86,7 +86,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | 현재 상태 | 입력 / 트리거 | 조건 / 가드 | 처리 / 부수효과 | 다음 상태 |
 |---|---|---|---|---|
 | MANAGEMENT / MEMBER_DETAIL | '스킬 관리' 버튼 클릭 (`OPEN_CHARACTER_SKILLS`) | 캐릭터 ID 유효 | 부모 화면 유지, `SkillLoadoutUI` 팝업 표시, 슬롯 1~5 및 고유 스킬, 보유 스킬석 투영 | SKILL_LOADOUT_POPUP |
-| NODE (전투 배치 준비) | 출전 대원 클릭 (`OPEN_CHARACTER_SKILLS`) | 배치 준비 중, 전투 미시작 | 전투 시작 차단, 대원 스킬 및 슬롯 조회 팝업 표시 (전투 준비 중에는 확인 전용) | SKILL_LOADOUT_POPUP |
+| NODE (전투 배치 준비) | 출전 대원 짧은 탭 (`OPEN_CHARACTER_SKILLS`) | 배치 준비 중, 전투 미시작 | 전투 시작 차단, 대원 스킬 및 슬롯 조회 팝업 표시 (전투 준비 중에는 확인 전용) | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 슬롯 및 스킬석 선택 후 [적용] 클릭 | 본부 정비 중, 슬롯 규칙 만족 | `RequestUseSkillStone` 요청, 스킬석 1개 소모, 슬롯 스킬 교체 및 숙련도 환급 반영 | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 닫기 / ESC / 부모 화면 이탈 | 항상 | 팝업 닫기 및 핸들러 해제, 부모 화면 복귀 | 부모 화면 (MANAGEMENT / NODE) |
 
@@ -224,9 +224,9 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## Combat Replay Startup
 
-현재 `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 기존 타이머·보간을 정리하고 보드 `BeginWithCompletion` 뒤 `CombatReplayDirectorLogic:ContinueStartupAfterReady`로 진행한다. `placement-hex-56-weapons-v5`와 다른 규칙의 기록은 기존 결과만 표시한다.
+현재 `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 현재 보드·리플레이 타이머를 정리하고 보드 `BeginWithCompletion` 뒤 `CombatReplayDirectorLogic:ContinueStartupAfterReady`로 진행한다. 현재 `simRuleVersion`과 다른 규칙의 기록은 기존 결과만 표시한다.
 
-과거의 `INIT_REPLAY → PRELOADING → 1.8초 timeout → REPLAY_ACTIVE` 일괄 아바타 게이트는 같은 메서드의 비활성 횡스크롤 초기화 블록에 남아 있다. 현재 보드 시작 상태로 판정하지 않는다. 개별 아바타 비동기 로드·세대 검사는 해당 아바타 로직의 계약을 따르며, 그 완료를 전투 결과 확정 조건으로 사용하지 않는다.
+구형 횡스크롤 초기화·일괄 아바타 게이트·전용 actor/handler는 제거했다. 개별 아바타 비동기 로드·세대 검사는 해당 아바타 로직의 계약을 따르며, 그 완료를 전투 결과 확정 조건으로 사용하지 않는다.
 
 ## UI Transition
 
@@ -255,28 +255,11 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 진행률은 대기 연출 값이다. 준비 전 100%를 표시하지 않으며 세대 번호가 다른 프리로드 콜백은 무시한다. `UITransitionStatusLogic:IsIdle()`은 일러스트 소유권도 포함한다.
 
-## UI Transition Style (styled route)
+### 전환 실행·정리 계약
 
-등록된 일반 Navigate는 로컬 페이드가 우선하므로 다음은 호환 presenter 자체의 계약이다. `UITransitionStyleSupportLogic`은 `TRUE_CROSS_FADE`·`PAGE_TURN`·`CURTAIN`·`STAGGER`·`DISMISS_QUICK` 다섯 `presetKey`만 소유한다.
+`UITransitionRouteData`는 실제 사용하는 `CROSS_FADE`·`NONE`만 허용한다. 페이지·커튼 실행부와 `TransitionGroup`은 제거했다. 일반 전환은 `FADE_IN` 프리셋의 시간으로 두 루트의 알파를 같은 진행률에 맞춘다. 즉시 전리품·도감·수동 탐험 복귀의 명시적 즉시 경로는 기존 소유권과 저장된 알파를 복원한다.
 
-| Current state | Trigger | Guard | Side effect | Next state |
-|---|---|---|---|---|
-| `IDLE` | `Present(action, payload, presetKey)` | `presetKey`가 다섯 스타일 중 하나 | 진행 중이던 스타일 route를 `AbortIfBusy("REPLACED")`로 회수, 이전 phase 타이머 해제, pending action·style 기록, watchdog 시작, `TRANSITION_BEGIN` | style별 분기 |
-| 분기 | `presetKey = PAGE_TURN` | `TransitionGroup` 페이지 엔티티 유효 | 페이지 색·위치 authored 값 캡처, 페이지 색을 `PAGE_TURN_PAGE`로, 오버레이 `Claim("STYLE")`+`SetAlpha(1)`+팁·마크 숨김, `PAGE_TURN_COVER` 재생 | `COVER` |
-| 분기 | `presetKey = DISMISS_QUICK` | 현재 owner root 유효 | `Hide(root, QUICK_DISMISS)` — authored alpha가 복원되므로 다음 진입이 alpha 0을 rest pose로 캡처하지 않음 | `ROUTE` 대기 |
-| 분기 | `presetKey`가 `TRUE_CROSS_FADE`·`CURTAIN`·`STAGGER` | — | 즉시 `RouteAndReveal()` | `IDLE` |
-| `COVER` | `PAGE_TURN_COVER` span 경과 | 교체되지 않은 phase 타이머 | `Route()` 1회, prepared `SCREEN_ENTER` cancel, 새 root `CROSS_FADE_IN` + 페이지 `PAGE_TURN_REVEAL` | `REVEAL` |
-| `REVEAL` | `PAGE_TURN_REVEAL` span 경과 | 교체되지 않은 phase 타이머 | `Finish()` → watchdog 해제 + `ReleaseOverlay()`(페이지 모션 cancel, authored 색·위치 복원, `Release("STYLE")`로 `GroupAlpha=0`·입력 차단 해제·overlay 비활성·팁 복원), `TRANSITION_DONE` | `IDLE` |
-| `ROUTE` 대기 | `QUICK_DISMISS` span 경과 | 교체되지 않은 phase 타이머 | `RouteAndReveal()` | `IDLE` |
-| `ANY` | 새 Navigate가 진행 중 route를 대체 | `IsBusy()` | `TRANSITION_STYLE_SUPERSEDED` 기록, phase 타이머·watchdog 해제, `ReleaseOverlay()` — 완료가 아니므로 `TRANSITION_DONE`은 emit하지 않음 | `IDLE` |
-| `ANY` | watchdog `UI_TRANSITION_TIMEOUT_SECONDS` 만료 | `IsBusy()` | `TRANSITION_STYLE_RECOVER` 기록 후 `Finish()` | `IDLE` |
-| `ANY` | `Route()` 예외 | — | `TRANSITION_ROUTE_FAILED` 기록 후 남은 phase 계속 진행 (overlay는 반드시 해제) | 진행 |
-| `ANY` | 알 수 없는 phase | — | `TRANSITION_STYLE_PHASE_UNKNOWN` 기록 후 `Finish()` — 매달린 overlay를 남기지 않음 | `IDLE` |
-| `ANY` | 세션 종료 (`OnEndPlay`) | — | phase 타이머·watchdog 해제, `ReleaseOverlay()` | `IDLE` |
-
-`RouteAndReveal()`의 진입 모션은 style이 결정한다. `CURTAIN`=`CURTAIN_OPEN`(가운데 세로선에서 좌우 전개), `STAGGER`=`Reveal()`(`PANEL_SETTLE` 후 내부 슬롯 `CASCADE_ITEM` 순차), 그 외=`CROSS_FADE_IN`. 어느 경로든 마지막에 검은 화면 경로와 동일한 `TRANSITION_DONE` 계약을 emit한다.
-
-오버레이 시트 자체는 `UITransitionOverlaySupportLogic`이 소유한다. 상태는 `Owner` 문자열 하나(`""`=쉼, `"LEGACY"`=검은 화면 route, `"STYLE"`=`PAGE_TURN`)뿐이고, `Claim(owner)`는 덮어쓰지만 `Release(owner)`는 **현재 소유자와 이름이 같을 때만** 동작한다. 그래서 대체된 route가 늦게 정리에 들어와도 자기를 대체한 route의 시트를 걷지 않는다. `IsCovered()`는 이 `Owner`가 비어 있지 않은지만 보고하며, 보상 폭죽 지연 재생(`UIMotionOverlayPresenterLogic:PlayReward`)이 이 값을 폴링해 커튼이 걷힐 때까지 기다린다. 화면을 덮지 않는 네 스타일은 `Claim`하지 않으므로 그 사이 폭죽이 불필요하게 보류되지 않는다.
+같은 action/payload가 진행 중이면 중복 요청을 무시한다. 다른 요청은 세대를 교체하고, 늦게 도착한 타이머는 무시한다. 본부 배경 복귀는 전면 창 페이드 뒤 route를 한 번 실행하며, 타이머 실패·timeout 복구도 재실행하지 않는다. Reduced Motion은 데이터 준비를 생략하지 않고 준비된 화면을 최종 상태로 정착시킨다. 보상 폭죽은 `UITransitionStatusLogic:IsIdle()` 뒤에 재생하며, 그 전에 대상 화면이 숨겨지거나 삭제되면 재생하지 않는다.
 
 ## Combat Report / Rule Codex Ownership
 
@@ -394,7 +377,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## 배치 전투 상태 전이 (2026-09-07)
 
-`HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 자신의 `rangeCells` 밖에 있으면 PARTY와 MONSTER 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 사거리 안에 도달하면 멈추며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(캐릭터 클릭 후 왼쪽 28칸 배치) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
+`HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 자신의 `rangeCells` 밖에 있으면 PARTY와 MONSTER 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 사거리 안에 도달하면 멈추며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(대원을 드래그해 왼쪽 28칸에 배치, 점유 칸은 자리 교환) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 드래그는 단일 TouchId를 잡고 놓을 때만 배치를 확정하며, 영역 밖은 복귀합니다. 드래그 중에는 시작 요청을 막고 짧은 탭만 스킬 조회로 연결합니다. 화면 이탈·재생 시작은 잡기와 착지 표시를 정리합니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
 
 
 드롭 아이콘은 몬스터 DEATH에서 `AIRBORNE → LANDED`로 진행합니다. 0.85초 동안 최대 105 UI px 높이의 포물선과 3~4회 회전을 재생하고 착지 좌표·회전 0도로 고정합니다. 이동 루트와 중앙 Visual의 회전을 분리하며, 동일 출발점에서 바깥쪽일수록 낮은 좁은 부채꼴 궤적으로 퍼져 중심 간 34 UI px 간격으로 착지합니다. Visual은 원본 스프라이트 피벗 보존을 끄고 그림 자체 중앙에서 회전합니다. 착지한 아이콘은 전투 표시가 끝날 때까지 유지하며 Release/재시작에서 소유자 단위로 제거합니다. 중복 DEATH 및 건너뛰기 cue는 새 연출을 만들지 않고, 모션 감소 설정에서는 즉시 정방향으로 착지합니다.

@@ -12,7 +12,7 @@ class CombatOutcomeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('ManualCombatOutcomePresenterLogic', None)
-        self.h.load_class('PlacementCombatPresenterLogic', {'BeginOutro', 'FinishOutro', 'OnUpdate', 'UpdateHealthTrail'})
+        self.h.load_class('PlacementCombatPresenterLogic', {'BeginOutro', 'FinishOutro', 'OnUpdate', 'UpdateHealthTrail', 'QueueImpact'})
         self.h.load_class('ManualExplorationProjectionPolicyLogic', {'ProjectClientCombatDefeat'})
         self.h.load_class('ManualRewardSummaryHandoffLogic', {'PresentStaged', 'Consume'})
         self.h.lua.execute('''
@@ -76,6 +76,17 @@ class CombatOutcomeRegression(unittest.TestCase):
 
     def test_skip_omits_sound_and_wait(self):
         self.run_lua("p:BeginOutro({winner='MONSTER',suppressAudio=true}); assert(finished==1 and sounds==0)")
+
+    def test_late_cues_are_consumed_after_outro_and_skip_finishes_once(self):
+        self.run_lua('''
+            p:BeginOutro({winner='PARTY'})
+            assert(p:QueueImpact({}, {type='DAMAGE',targetId='a',amount=99}))
+            assert(p:QueueImpact({}, {type='HEAL',targetId='a',amount=99}))
+            assert(finished==0)
+            assert(p:QueueImpact({}, {type='END',suppressAudio=true}))
+            assert(p:QueueImpact({}, {type='END',suppressAudio=true}))
+            assert(finished==1)
+        ''')
 
     def test_replacement_during_native_cleanup_cannot_arm_old_outro(self):
         self.run_lua('''

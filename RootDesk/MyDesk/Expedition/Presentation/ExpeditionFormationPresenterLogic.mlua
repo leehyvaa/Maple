@@ -420,22 +420,5 @@ script ExpeditionFormationPresenterLogic extends Logic
 		self:RenderFormation(view)
 	end
 
-	@ExecSpace("ClientOnly")
-	method void PlaceSquadAvatars(table context)
-		-- Places combat-party avatars from the typed unit-layout table outside the formation editor.
-		local y = _ExpeditionPresentationRuleCatalogLogic:GetNumber("FORMATION_Y")
-		local size = Vector2(_ExpeditionPresentationRuleCatalogLogic:GetNumber("FORMATION_AVATAR_WIDTH"),
-			_ExpeditionPresentationRuleCatalogLogic:GetNumber("FORMATION_AVATAR_HEIGHT"))
-		local idlePlayRate = _ExpeditionPresentationRuleCatalogLogic:GetNumber("IDLE_PLAY_RATE")
-		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
-			if definition.kind == "PARTY" then
-				local entity = context.unitEntities[definition.entitySlot]
-				_ExpeditionReplayMotionPresenterLogic:SetAvatarTransform(entity,
-					Vector2(definition.formationX, y), size)
-				_ExpeditionReplayMotionPresenterLogic:PlayAvatarBodyState(entity, MapleAvatarBodyActionState.Stand,
-					false, idlePlayRate)
-			end
-		end
-	end
 
 end

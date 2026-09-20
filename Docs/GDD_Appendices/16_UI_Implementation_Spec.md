@@ -9,6 +9,12 @@
 
 ## 1. UI 기술 경계
 
+### 전투·모션 경로 정리 (2026-09-20)
+
+배치 전투만 현재 전투 표시를 소유한다. 구형 수평 전투 actor·HP·효과·조작 UI와 dispatcher는 제거했으며, `DamageNumberPresenterLogic`의 메이플 데미지 스킨과 `ExpeditionReplayCueSupportLogic:PlayMonsterSfx`의 리소스 음향 처리는 유지한다. 서버 결과를 재계산하지 않는다. 충돌 대기열이 마지막 피해·HP·피격·사망을 소비한 뒤 종료를 시작하고, 종료가 시작된 후 늦게 도착한 cue는 보드를 다시 갱신하지 않는다. 완료 뒤 화면 전환 타이머를 만들지 못하면 동일한 전환 함수를 즉시 실행한다.
+
+공통 모션은 프리셋 카탈로그와 단일 실행부를 사용한다. 화면 숨김·삭제·교체·세션 종료에서는 남은 타이머와 입력 잠금을 정리한다. Reduced Motion에서는 변화 결과를 남기고 동작만 정착시킨다. 전투 분석·도감·대화창의 배경 닫기 버튼은 CanvasGroup 입력을 허용하고, `Spotlight` 정착 후에도 버튼이 있는 배경의 입력을 유지한다. 정산의 즉시 완료, 마지막 조우 전리품 통합, 성장 후 필요한 스킬 선택은 기존 흐름을 유지하며 표시를 건너뛰어도 서버 수령을 다시 요청하지 않는다.
+
 ### 이벤트 선택지 판정 안내 (2026-09-20)
 
 `ManualExplorationActivityPresenterLogic:BuildEventView`는 서버 `eventChecks.choice1/choice2`의 필요 스탯·집계 기준(최댓값/평균값/총합)·유효 스탯·권장치·기본 확률·스탯 보너스·최종 성공률을 선택 전에 표시합니다. 스탯명은 `ClientDisplaySettingsLogic:StatLabel`을 사용해 표시 설정을 따릅니다. 클라이언트에서 확률을 재계산하지 않으며, 판정 없는 선택지는 확률 안내를 붙이지 않습니다. 결과 화면은 실제 판정의 `resolution.statCheck`를 표시합니다. 이벤트 설명 영역은 1080×330, 글자 크기 26으로 확장하고 상단 이펙트와 하단 선택 버튼 사이에 배치합니다.
@@ -99,13 +105,13 @@
 
 운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`, HOME 리그 순위표는 `HeadquartersLeaguePresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
 
+설정 하단의 **문의용 계정 코드**는 로컬 플레이어의 MSW `PlayerComponent.ProfileCode`를 표시한다. `코드 선택` 버튼은 네이티브 입력란을 활성화하고 PC의 Ctrl+A/C 복사 방법을 안내한다. 자동 클립보드 복사 성공을 표시하지 않는다. 입력 종료 시 플랫폼 원본으로 복원하며 DB 저장·식별자 변경은 발생하지 않는다. 관련 문구는 `LocaleCoreExperienceData`의 `ui.settings.016`~`.019`, 재적용 빌더는 `tools/msw/builders/patch_settings_account_code_ui.cjs`다.
+
 2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 이벤트·우편·설정 아이콘(각 88×88)을 왼쪽부터 순서대로 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 시설 버튼 아래에는 운영 버튼을 두고, 이벤트는 헤더로, 목표(임무/업적)는 하단으로 옮긴다. 현재 하단은 정비하기·탐험하기·이적시장·상점·스카우트·임무 버튼 6개다. 임무는 이전 우편함의 234×120 타일 모양을 유지하며 기존 임무/업적 화면을 연다. 상단 헤더에는 메소·에너지·차원결정의 아이콘과 독립된 수량 텍스트(`ResourceHudText`/`EnergyHudText`/`DimensionCrystalHudText`)를 둔다. 기존 엔티티 UUID와 콜백은 유지하며 차원결정 아이콘과 독립 수량 텍스트를 추가한다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
 
 2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 L 행 중 우편함을 M등급으로 조정한 11개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow와 SquadScreen/Window에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 이 11개 화면에는 계획서의 버튼 재편·탭 이동·색상 변경을 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다. 상점·이적시장은 아래 2026-09-12 예외가 현재 계약이다. ManualExplorationUI는 2026-09-15 탐험 HUD 배치에 따라 Window 1920×1080·UIScale 1과 새 자식 좌표를 사용한다.
 
 2026-09-12 상점·이적시장 L 배치 예외: `ShopUI`·`TransferMarketUI`는 위의 기존 창 확대 방식을 대체하고 HOME 기준의 청회색 프레임·밝은 내부 표면을 사용한다. ScreenRoot/Window는 여백 0 Stretch, UIScale·Scale·배경 LocalScale은 1이며 중앙 1440px 영역에 내용을 배치한다. 헤더 128px·하단 상태 영역 120px를 분리한다. 뒤로가기 버튼은 헤더의 좌상단에 88×88 클릭 영역과 `<` 문양으로 표시한다. 상점 상품 카드·구매 확인·재화 아이콘은 중앙 피벗과 `PreserveSprite=None`, `LocalPosition=(0,0)`을 사용해 원본 이미지 피벗 때문에 슬롯 밖으로 밀리지 않게 한다. `tools/msw/builders/patch_shop_market_layout_v2.cjs`가 배치를 소유하며 두 기존 화면 빌더의 마지막에도 호출한다.
-
-설정 하단의 **문의용 계정 코드**는 로컬 플레이어의 MSW `PlayerComponent.ProfileCode`를 표시한다. `코드 선택` 버튼은 네이티브 입력란을 활성화하고 PC의 Ctrl+A/C 복사 방법을 안내한다. 자동 클립보드 복사 성공을 표시하지 않는다. 입력 종료 시 플랫폼 원본으로 복원하며 DB 저장·식별자 변경은 발생하지 않는다. 관련 문구는 `LocaleCoreExperienceData`의 `ui.settings.016`~`.019`, 재적용 빌더는 `tools/msw/builders/patch_settings_account_code_ui.cjs`다.
 
 M등급 예외: 이벤트(`LiveOpsEventBoardUI`)·설정(`HeadquartersUI/SettingsRoot`)·임무(`QuestAchievementUI`)·우편함(`MailboxUI`)과 스카우트(`FacilityManagementUI`의 `SCOUT` 모드)는 중앙 1720×900으로 표시하며 배경 LocalScale은 1이다. 기존 내부 계층·좌표를 보존하고 창 UIScale로 비례 조정한다. 우편함 ScreenRoot/Dim/SafeArea의 전체 Stretch는 유지한다. 시설 UI의 `SetOpenMode`는 SCOUT 진입 시 M 크기를 적용하고 ALL 전환 시 L 내부·배경 1920×1080으로 복원하므로 치료소는 L을 유지한다.
 
@@ -377,7 +383,9 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - **조우 연출 및 안내**: 다른 원정대 조우 시 내 소대는 좌측에서, 상대 소대는 우측에서 일자로 걸어와 마주보고 정지한 뒤 선택지 팝업을 표시한다. 조우 팝업 노출 시 라이벌 소대원의 외형 RUID(`memberAppearances`)를 백그라운드 1차 프리워밍한다.
 - **던전 폐쇄 및 탈출 포트 시계**: 폐쇄 및 포트 개방은 턴이 아닌 던전 틱(`남은 틱`)으로 표시한다. 폐쇄 160틱 전에 1회 탈출 권장 경고 팝업을 출력하고, 80틱 전 불안정화 상태를 HUD에 표시한다.
 
-- **전투 피해·회복 표시**: `PlacementCombatPresenterLogic`은 시각 충돌 시 확정 HP와 기존 Maple 일반·치명타 피해 스킨을 함께 표시한다. 회피는 MISS, 완전 흡수·무적 차단은 BLOCK, 회복은 초록 +수치다. 현재 HP 너비는 즉시 반영하고 주황색 감소분은 리플레이 시간 0.1초 유지 후 0.3초에 걸쳐 따라온다. 연속 피해는 현재 후행 너비에서 다시 이어지며 회복·최대 HP 변경·Reduced Motion은 즉시 정착한다. 사망 퇴장 시 HP 레이어도 숨기고 화면 종료 시 후행 레이어를 정리한다.
+- **전투 피해·회복 표시**: `PlacementCombatPresenterLogic`은 시각 충돌 시 확정 HP와 기존 Maple 일반·치명타 피해 스킨을 함께 표시한다. 회피는 MISS, 완전 흡수·무적 차단은 BLOCK이다. 회복은 `DamageNumberPresenterLogic.PlayHealAt`으로 녹색 Maple +수치가 피해 숫자와 같은 상승·축소·페이드 곡선으로 표시된다. 각 회복 숫자는 독립 수명과 보드 종료 정리를 가지며 스킬명에 덮어써지지 않는다. 일반 공격의 반복 `공격` 문구는 표시하지 않는다. 현재 HP 너비는 즉시 반영하고 주황색 감소분은 리플레이 시간 0.1초 유지 후 0.3초에 걸쳐 따라온다. 연속 피해는 현재 후행 너비에서 다시 이어지며 회복·최대 HP 변경·Reduced Motion은 즉시 정착한다. 사망 퇴장 시 HP 레이어도 숨기고 화면 종료 시 후행 레이어를 정리한다.
+- **전투·보상·분석 UI 테마**: `patch_combat_feedback_theme.cjs`가 배치 보드·RewardSummaryUI·CombatReportUI의 일반 글꼴을 Maple로 맞추고 제목/본문/보조 정보 색과 크기, blue 패널과 기본/보조 버튼 상태를 공통화한다. 획득 메소는 녹색으로 강조하며, 기존 일반·치명타 데미지 숫자 Sprite 스킨은 유지한다.
+- **전투 전 드래그 배치**: 출전 대원을 잡으면 0.1초 동안 8% 확대하고 PC 24px·모바일 42px 떠오르게 한다. 바닥 그림자는 출발 칸에 남고 목적지 육각 테두리와 이동/자리 교환 문구가 표시된다. 놓으면 0.2초에 걸쳐 착지하며 점유 칸은 두 대원의 자리를 교환한다. 적 영역·보드 밖은 원래 칸으로 돌아온다. 10 UI px 미만의 짧은 탭은 기존 대원 스킬 조회를 유지한다. 드래그 후 스킬 창은 열지 않으며 시작 요청 중·전투 중·화면 전환 중에는 배치를 잠근다. 화면 이탈/재사용은 표시 상태를 정리한다. Reduced Motion은 상승·확대를 생략하고 즉시 정착한다.
 - **전투 시작 입력**: 요청 동안 시작 버튼을 숨기지 않고 비활성 `시작 중...`으로 유지한다. 일반 실패 후 요청이 IDLE로 돌아오면 버튼과 배치 선택을 복구하며, 재생 진입 시 숨긴다.
 - **몬스터 드롭 아이콘**: 보드 전투의 사망 위치에서 실제 드롭 판정에 대응하는 기존 아이콘을 띄운다. 공통 `UIFloatingIconFxLogic.PlayDrop`으로 0.85초·최대 105 UI px 포물선과 3~4회 회전을 적용하고 착지 시 회전 0도로 멈춘다. 이동 루트는 회전하지 않고 중앙·오프셋 0인 Visual 자식만 자체 회전한다. 그림은 PreserveSprite=None으로 원본 스프라이트 피벗 보존을 끄고, 원본 종횡비를 유지한 최대 32 UI px 사각형 중앙에 출력한다. 여러 종류는 동일한 사망 위치에서 부채꼴로 출발하며, 바깥쪽 궤적은 낮추고 착지 간격은 32 UI px 아이콘 기준 중심 간 34 UI px(빈 간격 2 UI px)로 좌우 분산하며 전투 화면 종료 시 함께 제거한다. 사망 전에 해당 리플레이에 필요한 아이콘만 비동기 preload하고, 건너뛰기에서는 연출을 생략한다.
 

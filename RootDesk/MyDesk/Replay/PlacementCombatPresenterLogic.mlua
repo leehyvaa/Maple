@@ -53,7 +53,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local neutral = Color(1, 1, 1, 0.65)
 		local available = Color(0.3, 0.92, 0.68, 1)
 		local current = Color(1, 0.78, 0.3, 1)
-		local occupied = Color(0.4, 0.46, 0.54, 1)
+		local occupied = Color(0.45, 0.72, 1, 1)
 		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local hex = self:Find("/GridSurface/Cell" .. tostring(index) .. "/HexImage")
 			if isvalid(hex) then hex.SpriteGUIRendererComponent.Color = neutral end
@@ -70,7 +70,7 @@ script PlacementCombatPresenterLogic extends Logic
 			local guide = self:Find("/Guide")
 			if isvalid(guide) then
 				guide.TextGUIRendererComponent.Text = self.StartPending and "전투 시작 중..."
-					or (show and "민트: 배치 가능 · 금색: 현재 위치 · 회색: 아군 점유" or "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작")
+					or (show and "대원을 끌어 이동 · 다른 대원 자리에 놓으면 자리 교환" or "대원을 끌어서 배치 · 겹쳐 놓으면 자리 교환 · 짧게 누르면 스킬 정보")
 			end
 		end
 	end
@@ -174,6 +174,10 @@ script PlacementCombatPresenterLogic extends Logic
 			local cell = self:Find("/GridSurface/Cell" .. tostring(index))
 			if isvalid(cell) then _UILogic:SetSiblingIndex(cell.UITransformComponent, 1000000) end
 		end
+		for _, name in ipairs({"DragShadow", "DragTarget"}) do
+			local marker = self:Find("/GridSurface/" .. name)
+			if isvalid(marker) then _UILogic:SetSiblingIndex(marker.UITransformComponent, 1000000) end
+		end
 		for _, name in ipairs({"GuardianAvatar", "ScoutAvatar", "MageAvatar", "PartyAvatar4", "PartyAvatar5",
 			"EnemySlime1", "EnemySlime2", "EnemySlime3", "EnemySlime4", "EnemySlime5",
 			"RivalAvatar1", "RivalAvatar2", "RivalAvatar3", "RivalAvatar4", "RivalAvatar5"}) do
@@ -190,20 +194,11 @@ script PlacementCombatPresenterLogic extends Logic
 		log("DE-PLACEMENT LAYERS_READY cellsBelowActors=true labelsAboveActors=true")
 	end
 
-	@ExecSpace("ClientOnly")
-	method void HideLegacy(ExpeditionPresentationUILogic facade)
-		-- Horizontal actors/effects remain authored for deletion, but cannot render behind the board.
-		if isvalid(facade.AvatarStage) then facade.AvatarStage.Enable = false end
-		if isvalid(facade.BattlePanel) then
-			for _, child in pairs(facade.BattlePanel.Children) do
-				if child.Name ~= "PlacementBoardRoot" then child.Enable = false end
-			end
-		end
-	end
 
 	@ExecSpace("ClientOnly")
 	method void Stop()
 		-- Clear emphasis before an actor is reused by another replay.
+		_PlacementCombatDragLogic:Reset()
 		self:EndIntro()
 		_UIPresentationWidgetMotionLogic:Cancel(self:Find("/GridSurface"))
 		self.OutroStarted, self.OutroFinished = false, false
@@ -256,7 +251,6 @@ script PlacementCombatPresenterLogic extends Logic
 		self.DefeatPresentation = replay.defeatPresentation
 		self.PartyCount, self.MonsterCount = 0, 0
 		facade.ReplayComplete = false
-		self:HideLegacy(facade)
 		self:PrepareBoardGraphics()
 		self:PrepareDrops(replay)
 		local selector = self:Find("/UnitSelector")
@@ -273,7 +267,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "전투 중 · 아군과 몬스터가 이동하며 교전합니다" end
 		local zone = self:Find("/GridSurface/ZoneLabel")
 		if isvalid(zone) then zone.Enable = false end
-		log("DE-PLACEMENT REPLAY_BEGIN legacyHidden=true rule=" .. tostring(replay.simRuleVersion))
+		log("DE-PLACEMENT REPLAY_BEGIN renderer=PLACEMENT rule=" .. tostring(replay.simRuleVersion))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -379,7 +373,7 @@ script PlacementCombatPresenterLogic extends Logic
 		facade.SelectedPlacementUnit = 0
 		self:RefreshStartButton()
 		local guide = self:Find("/Guide")
-		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작" end
+		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "대원을 끌어서 배치 · 겹쳐 놓으면 자리 교환 · 짧게 누르면 스킬 정보" end
 		facade:RefreshPlacementBoard()
 		log("DE-PLACEMENT PREPARATION_READY waitingForStart=true actors=" .. tostring(self.PartyCount))
 	end
@@ -387,11 +381,12 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StartPreparedBattle()
 		-- Submit final cells atomically with the versioned manual command; lock repeated clicks.
-		if not self.Preparing or self.StartPending then return end
+		if not self.Preparing or self.StartPending or _PlacementCombatDragLogic.Drag ~= nil then return end
 		if _SkillLoadoutUILogic.IsOpen then return end
 		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
 		if view == nil or view.Run == nil or view.RequestPhase ~= "IDLE" then return end
 		local facade = _ExpeditionPresentationUILogic
+		_PlacementCombatDragLogic:Reset()
 		self.StartPending = true
 		self:RefreshPlacementHighlights()
 		self:RefreshStartButton()
@@ -640,7 +635,6 @@ script PlacementCombatPresenterLogic extends Logic
 			self:MonsterState(record, "attack")
 			record.motionOneShot = true
 		end
-		if kind == "ATTACK" then self:ShowCue(unitId, "공격", Color(1, 0.87, 0.35, 1)) end
 		if not Environment:IsPublishedPlay() then log("DE-MOTION BEGIN unit=" .. unitId .. " kind=" .. kind) end
 	end
 
@@ -952,10 +946,11 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean QueueImpact(ExpeditionPresentationUILogic facade, table cue)
+		-- Result cues stop changing the board once the closing sequence owns it.
 		local kind = string.upper(cue.type or "")
 		if self.OutroStarted then
 			if kind == "END" and cue.suppressAudio == true then self:FinishOutro() end
-			return
+			return true
 		end
 		if cue.suppressAudio == true then
 			for unitId, record in pairs(self.Units) do
@@ -1055,7 +1050,6 @@ script PlacementCombatPresenterLogic extends Logic
 	method void ApplyCue(ExpeditionPresentationUILogic facade, table cue)
 		-- Plays authoritative combat cues with the equipped unique skill identity.
 		if not self.Active then return end
-		self:HideLegacy(facade)
 		local kind = string.upper(cue.type or "")
 		if not self.ApplyingImpact and self:QueueImpact(facade, cue) then return end
 		if kind == "SPAWN" then self:Spawn(facade, cue) return end
@@ -1114,7 +1108,8 @@ script PlacementCombatPresenterLogic extends Logic
 				record.hp = math.max(0, cue.remainingHp or record.hp)
 				self:Render(record)
 				if cue.suppressAudio == true then self:UpdateHealthTrail(record, 1) end
-				if kind == "HEAL" then self:ShowCue(unitId, "+" .. tostring(cue.amount or 0), Color(0.35, 1, 0.6, 1))
+				if kind == "HEAL" then
+					_DamageNumberPresenterLogic:PlayHealAt(record.entity, record.cueText, self:Find("/GridSurface"), cue.amount or 0)
 				else self:PresentHit(unitId, record, cue) end
 				if record.team == "PARTY" then _PartyStatusHudSinkLogic:ApplyReplayHpCue(unitId, record.hp, record.maxHp, facade.CombatPresentationKind) end
 			end

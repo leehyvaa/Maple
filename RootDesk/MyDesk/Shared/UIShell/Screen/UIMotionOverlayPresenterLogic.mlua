@@ -206,11 +206,8 @@ script UIMotionOverlayPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsScreenCovered()
-		-- Reports whether an opaque sheet currently sits over the screen. The question goes to the
-		-- overlay owner rather than to the two transition machines: only a route that actually took
-		-- the sheet hides the celebration, and asking the owner keeps this presenter out of the
-		-- transition machines' dependency cycle.
-		return _UITransitionOverlaySupportLogic:IsCovered()
+		-- Defer celebration until the active screen transition and loading owners settle.
+		return not _UITransitionStatusLogic:IsIdle()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -228,7 +225,7 @@ script UIMotionOverlayPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PlayReward(Entity rewardPanel)
 		-- The reward screen is entered through a Navigate, so its Open() runs while the transition
-		-- still covers the screen. Celebrating now would spend the whole burst behind that curtain,
+		-- still covers the screen. Celebrating now would spend the whole burst behind that transition,
 		-- so wait until the screen is actually handed over. The wait is bounded by the transition's
 		-- own timeout, and a later request replaces this one rather than queueing behind it.
 		if self.RewardDeferTimerId > 0 then
@@ -254,7 +251,9 @@ script UIMotionOverlayPresenterLogic extends Logic
 			end
 			_TimerService:ClearTimer(timerId)
 			self.RewardDeferTimerId = 0
-			self:PresentReward(rewardPanel)
+			if isvalid(rewardPanel) and rewardPanel.EnabledInHierarchy then
+				self:PresentReward(rewardPanel)
+			end
 		end, tickSeconds)
 		self.RewardDeferTimerId = timerId
 	end

@@ -9,16 +9,14 @@ script UIMotionRunnerSupportLogic extends Logic
 
 	property table Pending = nil
 
+	property table Prepared = nil
+
 	property table Warned = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Prepares the shared per-entity motion ledger the whole UI motion module runs on.
-		self.Tokens = {}
-		self.Timers = {}
-		self.Captured = {}
-		self.Pending = {}
-		self.Warned = {}
+		self:EnsureLedger()
 		log("DE-UI MOTION_RUNNER_READY")
 	end
 
@@ -37,6 +35,7 @@ script UIMotionRunnerSupportLogic extends Logic
 		if self.Pending == nil then
 			self.Pending = {}
 		end
+		if self.Prepared == nil then self.Prepared = {} end
 		if self.Warned == nil then
 			self.Warned = {}
 		end
@@ -47,7 +46,7 @@ script UIMotionRunnerSupportLogic extends Logic
 		-- A preset that declares ALPHA on an entity with no CanvasGroup animates its other channels
 		-- and drops the fade. ApplyFrame skips it silently, which is exactly the failure a screen
 		-- author cannot see in a log, so say it once per entity and preset instead of never.
-		if preset.channels.ALPHA ~= true or captured.canvas ~= nil then
+		if preset.channels.ALPHA ~= true or isvalid(captured.canvas) then
 			return
 		end
 		local warnKey = tostring(target.Id) .. ":" .. tostring(preset.presetId)
@@ -102,7 +101,7 @@ script UIMotionRunnerSupportLogic extends Logic
 		end
 		local transform = captured.transform
 		local channels = captured.channels
-		if transform ~= nil then
+		if isvalid(transform) then
 			if channels.SCALE == true or channels.SCALE_X == true or channels.SCALE_Y == true then
 				transform.UIScale = captured.scale
 			end
@@ -110,7 +109,7 @@ script UIMotionRunnerSupportLogic extends Logic
 				transform.anchoredPosition = captured.position
 			end
 		end
-		if captured.canvas ~= nil then
+		if isvalid(captured.canvas) then
 			if channels.ALPHA == true then
 				captured.canvas.GroupAlpha = captured.alpha
 			end
@@ -154,6 +153,7 @@ script UIMotionRunnerSupportLogic extends Logic
 		self:ClearKey(key)
 		self:Restore(captured)
 		self.Captured[key] = nil
+		self.Prepared[key] = nil
 		self:ReleasePending(key)
 	end
 
@@ -171,6 +171,7 @@ script UIMotionRunnerSupportLogic extends Logic
 		-- non-restoring preset parked here must be dropped too. Leaving it would let the next
 		-- Cancel or Play put back the very pose this call was asked to preserve.
 		self.Pending[key] = nil
+		self.Prepared[key] = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -240,7 +241,7 @@ script UIMotionRunnerSupportLogic extends Logic
 				captured.position.y + preset.fromOffsetY
 					+ (preset.toOffsetY - preset.fromOffsetY) * eased)
 		end
-		if channels.ALPHA == true and captured.canvas ~= nil then
+		if channels.ALPHA == true and isvalid(captured.canvas) then
 			local alphaEased = eased
 			if preset.alphaDurationSeconds ~= nil then
 				alphaEased = self:Ease(preset.easeKind, progress * preset.durationSeconds / preset.alphaDurationSeconds)
@@ -262,7 +263,7 @@ script UIMotionRunnerSupportLogic extends Logic
 			self:Restore(captured)
 		else
 			self:ApplyFrame(captured, preset, 1)
-			if captured.canvas ~= nil then
+			if isvalid(captured.canvas) then
 				captured.canvas.Interactable = captured.interactable
 			end
 			self.Pending[key] = captured
@@ -276,15 +277,41 @@ script UIMotionRunnerSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void Prepare(Entity target, Entity alphaTarget, table preset)
+		-- Stages the catalog's first frame before visibility changes; Play consumes this same capture.
+		if not isvalid(target) or target.UITransformComponent == nil or preset == nil then return end
+		self:Cancel(target)
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then return end
+		local key = tostring(target.Id)
+		local captured = self:Capture(target, alphaTarget, preset)
+		self.Captured[key] = captured
+		self.Prepared[key] = preset.presetId
+		self:ApplyFrame(captured, preset, 0)
+		if isvalid(captured.canvas) and preset.blockInput then captured.canvas.Interactable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Forget(string key)
+		-- Drops all references for an already destroyed target without restoring native components.
+		self:ClearKey(key)
+		self.Captured[key], self.Pending[key], self.Prepared[key] = nil, nil, nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Play(Entity target, Entity alphaTarget, table preset, table options)
 		-- Runs one resolved preset on one UI transform; reduced motion snaps straight to the end.
 		if not isvalid(target) or target.UITransformComponent == nil or preset == nil then
 			return
 		end
-		self:Cancel(target)
 		self:EnsureLedger()
 		local key = tostring(target.Id)
-		local captured = self:Capture(target, alphaTarget, preset)
+		local captured = self.Captured[key]
+		if self.Prepared[key] ~= preset.presetId or captured == nil
+			or captured.canvas ~= self:ResolveCanvas(target, alphaTarget) then
+			self:Cancel(target)
+			captured = self:Capture(target, alphaTarget, preset)
+		end
+		self.Prepared[key] = nil
 		self:WarnUncarriedAlpha(target, preset, captured)
 		self.Captured[key] = captured
 		local token = self.Tokens[key] or 0
@@ -293,7 +320,7 @@ script UIMotionRunnerSupportLogic extends Logic
 			return
 		end
 		self:ApplyFrame(captured, preset, 0)
-		if captured.canvas ~= nil and preset.blockInput then
+		if isvalid(captured.canvas) and preset.blockInput then
 			captured.canvas.Interactable = false
 		end
 		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS")
@@ -310,9 +337,16 @@ script UIMotionRunnerSupportLogic extends Logic
 				return
 			end
 			if not isvalid(target) then
-				self:ClearKey(key)
-				self.Captured[key] = nil
-				self.Pending[key] = nil
+				self:Forget(key)
+				return
+			end
+			if not target.EnabledInHierarchy then
+				self:Cancel(target)
+				return
+			end
+			if _ClientDisplaySettingsLogic:IsReducedMotion() then
+				_TimerService:ClearTimer(timerId)
+				self:Settle(target, key, captured, preset, options)
 				return
 			end
 			local now = _UtilLogic.ElapsedSeconds
@@ -329,6 +363,7 @@ script UIMotionRunnerSupportLogic extends Logic
 			end
 		end, tickSeconds)
 		self.Timers[key] = timerId
+		if timerId <= 0 then self:Settle(target, key, captured, preset, options) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -343,6 +378,7 @@ script UIMotionRunnerSupportLogic extends Logic
 		self.Timers = {}
 		self.Captured = {}
 		self.Pending = {}
+		self.Prepared = {}
 		self.Warned = {}
 	end
 

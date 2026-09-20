@@ -9,8 +9,6 @@ script UITransitionLogic extends Logic
 
 	property string PendingPayloadJson = ""
 
-	property string PendingPreset = ""
-	property string PendingLoadingMode = "NONE"
 
 	property integer Generation = 0
 
@@ -35,9 +33,8 @@ script UITransitionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes the shared transition presenter and its generation-scoped route state.
-		local overlayReady = _UITransitionOverlaySupportLogic:Rest()
 		self.Routes = _UIPresentationFeatureCatalogLogic:BuildTransitionRoutes()
-		self.Ready = self.Routes ~= nil and overlayReady
+		self.Ready = self.Routes ~= nil
 		if self.Ready then
 			log("DE-UI TRANSITION_READY routes=" .. tostring(self:RouteCount()))
 		else
@@ -65,12 +62,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void AbortInFlight(string reason)
-		-- Retires whichever transition currently owns the shared overlay before a new one claims it.
-		-- Both machines drive the same overlay through UITransitionOverlaySupportLogic, and both would
-		-- otherwise keep ticking: the styled route would slide a recoloured page while this one ramps
-		-- its alpha, and this one's PresentCurrentScreen would re-animate a root the styled route had
-		-- already claimed. Superseding is the same contract generation replacement already had.
-		_UITransitionStyleSupportLogic:AbortIfBusy(reason)
+		-- Replaces the current crossfade generation while preserving its live opacity.
 		if self.State == "IDLE" then
 			return
 		end
@@ -92,41 +84,16 @@ script UITransitionLogic extends Logic
 		self:ReleaseCrossFade(preserveOwnerAlpha)
 		self.State = "IDLE"
 		_UITransitionStatusLogic:SetBusy("STANDARD", false)
-		_UITransitionOverlaySupportLogic:Release("LEGACY")
 	end
 
 
-	@ExecSpace("ClientOnly")
-	method boolean IsPopupScreen(string screen)
-		if _UIScreenStateLogic:ResolvePresentationRootPath("MODAL", screen) ~= "" then return true end
-		local screens = { SCOUT = true, MAILBOX = true, AUTO_EXPLORATION = true,
-			MAGIC_ENGRAVING = true, SKILL_CHOICE = true,
-			RETIREMENT = true, CHARACTER_META = true, EXPEDITION_PROFILE = true,
-			REWARD_SUMMARY = true, COMBAT_REPORT = true, RULE_CODEX = true,
-			OPERATIONS_ADMIN = true, OPERATOR_COMMAND = true, DIALOG = true }
-		return screens[screen] == true
-	end
 
-	@ExecSpace("ClientOnly")
-	method boolean IsPopupAction(string action)
-		-- History restores use the same ownership-aware crossfade as other screen routes.
-		if action == "RESTORE_L_HISTORY" then return true end
-		if self.Routes ~= nil and self.Routes[action] ~= nil then return true end
-		local actions = { OPEN_SCOUT = true, OPEN_MAILBOX = true, OPEN_AUTO = true,
-			OPEN_AUTO_CLAIM = true, SHOW_AUTO_SETTLEMENT = true, OPEN_MAGIC_ENGRAVING = true,
-			OPEN_SKILL_CHOICE = true, OPEN_LEVEL_UP_SUMMARY = true,
-			OPEN_RETIREMENT = true, OPEN_CHARACTER_META = true, OPEN_EXPEDITION_PROFILE = true,
-			OPEN_REWARD_SUMMARY = true, OPEN_COMBAT_REPORT = true, OPEN_RULE_CODEX = true,
-			OPEN_OPERATIONS_ADMIN = true, OPEN_OPERATOR_COMMAND = true, OPEN_DIALOG = true }
-		return actions[action] == true
-	end
 
 	@ExecSpace("ClientOnly")
 	method table CaptureFadeRoot(Entity root)
 		-- Captures opacity and input once; both screens are driven by the same transition clock.
 		if not isvalid(root) or root.CanvasGroupComponent == nil then return nil end
 		_UIPresentationMotionLogic:Cancel(root)
-		_UIMotionLogic:Cancel(root)
 		local canvas = root.CanvasGroupComponent
 		local startAlpha = canvas.GroupAlpha
 		local alpha = startAlpha
@@ -259,6 +226,7 @@ script UITransitionLogic extends Logic
 		self.TimerId = _TimerService:SetTimerRepeat(function()
 			if self.Generation == generation then self:Tick() end
 		end, 1 / 60)
+		if self.TimerId <= 0 then self:Recover("TIMER_FAILED") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -278,6 +246,7 @@ script UITransitionLogic extends Logic
 			log("DE-UI DISPATCH_RETURN_READY_BEFORE_FADE")
 			if _ClientDisplaySettingsLogic:IsReducedMotion() then self:Finish(); return end
 		end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then self:Finish(); return end
 		local progress = math.min(1, self.StateElapsed / math.max(0.001, fade.duration))
 		if fade.outgoing ~= nil and isvalid(fade.outgoing.root) and not fade.keepHome then
 			local canvas = fade.outgoing.root.CanvasGroupComponent
@@ -333,44 +302,15 @@ script UITransitionLogic extends Logic
 				.. " screen=" .. _UIScreenStateLogic.CurrentScreen .. " immediate=true")
 			return
 		end
-		-- Small windows use local alpha motion, including their return to a full-screen parent.
-		if self:IsPopupAction(action) or self:IsPopupScreen(_UIScreenStateLogic.CurrentScreen) then
+		-- Registered routes share one simultaneous crossfade; disabled/unregistered routes dispatch directly.
+		local route = self.Routes ~= nil and self.Routes[action] or nil
+		if (route ~= nil and route.enabled == true) or action == "RESTORE_L_HISTORY" then
 			self:RequestPopup(action, payloadJson)
 			return
 		end
-		local route = self.Routes ~= nil and self.Routes[action] or nil
-		if not self.Ready or route == nil or route.enabled ~= true then
-			self:AbortInFlight("UNROUTED")
-			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
-			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
-			_UIPresentationMotionLogic:PresentRoot(_UIScreenStateLogic:ResolvePresentationRootPath(
-			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
-			return
-		end
-		-- One owner at a time. This must run before either machine is started, so the overlay is at
-		-- rest whichever of the two claims the route below.
-		self:AbortInFlight(action)
-		if _UITransitionStyleSupportLogic:Present(action, payloadJson, route.presetKey) then
-			return
-		end
-		self.Generation += 1
-		self.PendingAction = action
-		self.PendingPayloadJson = payloadJson or ""
-		self.PendingPreset = route.presetKey
-		self.PendingLoadingMode = route.loadingMode or "NONE"
-		self.State = "FADING_OUT"
-		_UITransitionStatusLogic:SetBusy("STANDARD", true)
-		self.StateElapsed = 0
-		self.TotalElapsed = 0
-		self.RouteDispatched = false
-		self.LastTickSeconds = _UtilLogic.ElapsedSeconds
-		_UITransitionOverlaySupportLogic:Claim("LEGACY")
-		_UITransitionOverlaySupportLogic:BeginTips(action, self.Generation, self.PendingLoadingMode)
-		if self.TimerId <= 0 then
-			self.TimerId = _TimerService:SetTimerRepeat(function() self:Tick() end, 1 / 60)
-		end
-		log("DE-UI TRANSITION_BEGIN action=" .. action .. " preset=" .. route.presetKey
-			.. " generation=" .. tostring(self.Generation))
+		self:AbortInFlight("UNROUTED")
+		_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
+		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -382,7 +322,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Tick()
-		-- Advances fade, route dispatch, minimum hold, tip rotation, and timeout recovery.
+		-- Advances the sole crossfade clock and bounded route recovery.
 		if self.State == "IDLE" then return end
 		local now = _UtilLogic.ElapsedSeconds
 		local delta = math.max(0, now - self.LastTickSeconds)
@@ -399,38 +339,7 @@ script UITransitionLogic extends Logic
 			self:TickPopup()
 			return
 		end
-		if self.State == "FADING_OUT" then
-			local duration = self.PendingPreset == "QUICK"
-				and self:Rule("UI_TRANSITION_QUICK_FADE_SECONDS", 0.08)
-				or self:Rule("UI_TRANSITION_FADE_OUT_SECONDS", 0.16)
-			_UITransitionOverlaySupportLogic:SetAlpha(math.min(1, self.StateElapsed / duration))
-			if self.StateElapsed >= duration then
-				_UITransitionOverlaySupportLogic:SetAlpha(1)
-				self.State = "LOADING"
-				_UITransitionStatusLogic:SetBusy("STANDARD", true)
-				self.StateElapsed = 0
-				self:DispatchPendingRoute()
-			end
-		elseif self.State == "LOADING" then
-			_UITransitionOverlaySupportLogic:AdvanceTips(delta, self.PendingAction,
-				self.Generation + math.floor(self.TotalElapsed * 10))
-			local hold = self.PendingLoadingMode == "NONE" and 0
-				or (self.PendingLoadingMode == "DATA" and self:Rule("UI_TRANSITION_DATA_HOLD_SECONDS", 0.18)
-				or self:Rule("UI_TRANSITION_MIN_HOLD_SECONDS", 0.08))
-			if self.StateElapsed >= hold then
-				_UIPresentationMotionLogic:PresentRoot(_UIScreenStateLogic:ResolvePresentationRootPath(
-			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
-				self.State = "FADING_IN"
-				_UITransitionStatusLogic:SetBusy("STANDARD", true)
-				self.StateElapsed = 0
-			end
-		elseif self.State == "FADING_IN" then
-			local duration = self.PendingPreset == "QUICK"
-				and self:Rule("UI_TRANSITION_QUICK_FADE_SECONDS", 0.08)
-				or self:Rule("UI_TRANSITION_FADE_IN_SECONDS", 0.18)
-			_UITransitionOverlaySupportLogic:SetAlpha(math.max(0, 1 - self.StateElapsed / duration))
-			if self.StateElapsed >= duration then self:Finish() end
-		end
+
 	end
 
 	@ExecSpace("ClientOnly")
@@ -475,6 +384,7 @@ script UITransitionLogic extends Logic
 	method void Recover(string reason)
 		-- Restores a usable route and clears blocked transition state after a bounded failure.
 		if not self.RouteDispatched and self.PendingAction ~= "" then
+			self.RouteDispatched = true
 			local ok = pcall(function()
 				_UIScreenCoordinatorLogic:RouteImmediate(self.PendingAction, self.PendingPayloadJson)
 			end)
@@ -489,18 +399,7 @@ script UITransitionLogic extends Logic
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
 		-- Routes navigation through the transition owner when a data-authored policy is enabled.
 		if event.Topic ~= "NAVIGATION" then return end
-		if self:IsPopupAction(event.Action) or self:IsPopupScreen(_UIScreenStateLogic.CurrentScreen)
-			or self:CanHandle(event.Action) then
-			self:Request(event.Action, event.PayloadJson)
-		else
-			-- An unregistered action still replaces the screen, so an in-flight transition of either
-			-- kind has to let the overlay go rather than fade over the screen this route just showed.
-			self:AbortInFlight("UNREGISTERED")
-			_UIScreenCoordinatorLogic:RouteImmediate(event.Action, event.PayloadJson)
-			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
-			_UIPresentationMotionLogic:PresentRoot(_UIScreenStateLogic:ResolvePresentationRootPath(
-			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
-		end
+		self:Request(event.Action, event.PayloadJson)
 	end
 
 	@ExecSpace("ClientOnly")

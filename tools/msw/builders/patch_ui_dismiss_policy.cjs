@@ -36,6 +36,7 @@ function clickSurface(b,p) {
   if(!b.hasComponent(p,S)) b.upsertComponent(p,S,{...skin,Color:{r:0,g:0,b:0,a:0},RaycastTarget:true});
   b.patchComponent(p,S,{RaycastTarget:true});
   b.upsertComponent(p,B,{...button,Transition:0,KeyCode:0});
+  if(b.hasComponent(p,"MOD.Core.CanvasGroupComponent")) b.patchComponent(p,"MOD.Core.CanvasGroupComponent",{Interactable:true,BlocksRaycasts:true});
 }
 function main(n,screen,size,win='ScreenRoot/Window',target='CloseButton',dim='ScreenRoot/Dim') {
   const b=ui(n),p=win+'/'+target;
@@ -145,13 +146,13 @@ for(const e of entries.filter(e=>e.size==='L')) {
   e.home=home;
 }
 // NoticePopup is globally above all screen-local popups.
-const ordered=[popups[0],...popups.slice(1),...entries.filter(e=>e.screen==='*'),...entries.filter(e=>e.screen!=='*')];
 // Support owns its authored close button. Preserve both screen routes on full regeneration.
 if (fs.existsSync(path.join(root,'ui','SupportInquiryUI.ui'))) {
   for (const screen of ['SUPPORT','SUPPORT_INBOX']) entries.push({screen,
     owner:'/ui/SupportInquiryUI/ScreenRoot/Window',target:'/ui/SupportInquiryUI/ScreenRoot/Window/Close',
     size:'M',dim:'/ui/SupportInquiryUI/ScreenRoot/Dim'});
 }
+const ordered=[popups[0],...popups.slice(1),...entries.filter(e=>e.screen==='*'),...entries.filter(e=>e.screen!=='*')];
 for(const e of ordered) for(const field of ['owner','target','alias','home']) if(e[field]) {const parts=e[field].split('/');if(!ui(parts[2]).find(e[field]))throw Error('Invalid '+field+' '+e[field]);}
 const q=JSON.stringify;
 const rows=ordered.map(e=>'\t\t\t{ '+['screen','owner','target','size','dim','alias','action','home'].map(k=>k+' = '+q(e[k]||'')).join(', ')+' }').join(',\n');
