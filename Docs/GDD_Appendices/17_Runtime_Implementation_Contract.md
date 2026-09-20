@@ -130,6 +130,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 - 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. 확정 전투는 서버가 결과와 cue를 만들고 저장을 완료한 뒤 클라이언트에 공개한다. 수동은 `pendingBattle` 참조, 자동은 진행 체크포인트와 전투 이력으로 복구하며, 저장 실패 시 새 결과를 공개하지 않는다.
 - `PlacementCombatPresenterLogic`이 56칸 보드의 아바타·몬스터, HP 바·수치, 아군 MP 바, 이동·공격·피격·사망·드롭을 표시한다. MP 숫자 텍스트는 표시하지 않는다.
+- HP 0에서는 HP 표시와 이동을 종료하고 배우는 마지막 충돌 위치에 유지한다. `DEATH`에서 기존 드롭을 한 번 시작하며 일반 몬스터는 `dieRuid`를 Onetime으로 재생한다(0.18초 유지 + 0.17초 페이드). 보스는 `SPAWN.boss`로 구분해 0.35초 유지 + 0.25초 페이드를 적용하며 사망 재생 배속은 최대 1.5배로 제한한다(최소 0.4초). 아군·라이벌 아바타는 메이플 기본 `Dead` 사망 동작을 재생한다(1초 유지 + 0.35초 페이드). 사망 시계는 네이티브 초기화 뒤 시작하며 배속·일시정지를 따른다. 동시 사망은 병렬 진행하고 `END` 완료 콜백은 충돌 대기열과 모든 사망 연출 종료 뒤 전달한다. 건너뛰기는 즉시 퇴장하고 화면 이탈은 진행 중인 사망을 취소한다.
 - 현재 보드 진입 시 기존 횡스크롤 배우·속도/복귀 조작을 숨긴다. 내부 재생 시간·배속 처리가 남아 있다고 숨긴 버튼을 현재 사용자 흐름으로 문서화하지 않는다.
 - `WINDUP`에서 시작한 공격을 같은 대상의 `ATTACK`에서 중복 시작하지 않는다. MP cue는 `SkillVisualData.skill_power_strike`의 동작과 대상 부착 이펙트를 재생한다.
 - 렌더 계층은 육각 칸 → 아군·몬스터 배우 → 드롭 → HP·전투 문구다. 드롭 표시 슬롯은 재사용하며 비활성/수량 0 표시는 비운다.
@@ -147,11 +148,12 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - checkpoint와 autosave는 변경 key만 저장한다.
 - 새 수동 `StartRun`은 사전 검증 이후, 이전 CLAIMED run과 연결된 미확인 리그 결과를 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 ActiveRun을 교체한다. 이미 메모리에서만 복구된 pendingSettlement도 포함하며 보존 저장 실패 시 기존 완료 run을 유지한다. 불확실한 네이티브 저장은 기존 계정 차단·재접속 재로드를 따른다.
 - Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 key를 원자 저장한 뒤 전체 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
-- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`는 실제 최종 키가 하나이며 영수증이 없는 `Resources`의 AUDIO_SETTINGS/DISPLAY_SETTINGS/MUTATION_CONFIG와 `PendingJobs`의 SCOUT_PREFERENCE/AUTO_STEP/AUTO_ACK_REPLAY만 단일 값 Batch로 저장한다. 다른 이유·키·추가 참여자·유료 영수증은 Transact다. 단일 Batch에도 전체 ACK·generation 대조·불확실 결과 차단과 UoW 메모리 복원을 동일하게 적용한다. 요청자가 저장 모드를 선택할 수 없으며 정산·지급 원자성은 완화하지 않는다.
+- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`는 실제 최종 키가 하나이며 영수증이 없는 `Resources`의 AUDIO_SETTINGS/DISPLAY_SETTINGS/MUTATION_CONFIG와 `PendingJobs`의 SCOUT_PREFERENCE/AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER만 단일 값 Batch로 저장한다. AUTO_TAKEOVER의 한 키 경로는 미확인 전투의 전환 예약뿐이며 실제 인계는 PendingJobs·ActiveRun·Characters(+League)의 Transact를 유지한다. 같은 전투에 이미 전환을 예약한 반복 요청은 버전/ActiveRun 검증 후에만 no-op 응답한다. 다른 이유·키·추가 참여자·유료 영수증은 Transact다. 단일 Batch에도 전체 ACK·generation 대조·불확실 결과 차단과 UoW 메모리 복원을 동일하게 적용한다. 요청자가 저장 모드를 선택할 수 없으며 정산·지급 원자성은 완화하지 않는다.
 - UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
 - 13개 payload 소유자는 공유 읽기 캐시 `GetData()`와 분리된 명령 사본 `CreateWorkingCopy()`를 제공한다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 자격 검사 전에 공유 캐시의 주기·milestone을 계산하며, UoW 시작 전 거절에는 rollback이 실행되지 않는다. 이후 `BuildSnapshot`은 재계산 변화가 없으면 `Store`를 생략할 수 있다. 저장된 진행·facts·core에서 파생한 캐시 계산과 실제 수령의 `Store`·UoW Commit을 구분한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
 - UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave()`를 호출한다. Closing으로 신규 작업을 차단한 뒤 진행 중 계정 작업·저장·bootstrap을 최대 30초 기다리고 남은 dirty key를 재수집해 최종 저장한다. timeout·최종 저장 실패는 오류로 기록하며, 이미 진행 중인 요청을 취소했다고 처리하지 않는다. 강제 종료의 저장 보장으로 해석하지 않는다.
 - success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
+- `LIVE_INLINE_V1` reader는 항상 유지하고 writer만 `InlineSessionWritesEnabled`로 제어한다(기본 false). 선택한 inline 원문은 다른 모든 작업을 포함한 최종 PendingJobs 한 값과 같이 커밋하며 저장 성공 전 결과·새 참조를 게시하지 않는다. 소유 저장 제출 전 실패는 그 호출에서 만든 미게시 본문만 정리한다. 실제 native 제출 여부의 서버 로컬 객체 witness는 정리 판단에만 사용하며 인스턴스 간 fencing 증거가 아니다. 제출 이후 timeout/불완전 ACK/예외는 본문을 보존하고 기존 안전 차단으로 처리한다. 다른 작업 때문에 owner가 커지면 inline 본문들을 먼저 불변 main으로 외부화한 뒤 owner를 확정하며 세대가 바뀐 초안으로 덮어쓰지 않는다.
 - DataStorage를 전투 내부 tick·렌더링 OnUpdate·짧은 animation timer에서 직접 호출하지 않는다. 자동 `AUTO_STEP`은 서버 탐험 행동 단위 요청으로, 내부 전투 tick과 달리 완료된 행동 상태를 체크포인트에 저장한다. 저장 참조와 크기 제한은 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 재접속 시 수동 정지점, 소대별 자동 Job, 정산 대기 상태를 복구한다.
 - 자동 리플레이의 닫힌 구간+tail은 총 8청크 안에서 유지하고 초과 전 전체 원문으로 합친다. player `lastCombatReplay`를 별도 이력과 공유 저장한 경우에도 읽기/응답/다음 행동 전에 독립된 원문으로 복원한다. 새 본문 준비·main 성공·PendingJobs 확정·캐시/공개·이전 참조 차집합 삭제 순서와 구/신 reader 호환을 유지한다. writer 플래그 해제는 decoder 제거나 과거 저장본 복귀 권한이 아니다.
@@ -235,14 +237,16 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 | 등급 | cue | 처리 |
 |---|---|---|
-| 미소비 evidence | `STATE`, `ATTACK_BOX`, `IFRAME_BLOCK`, `MISS` | `EMIT_EVIDENCE_CUES=0`이면 **애초에 발행하지 않는다**. 드롭도 강등도 아니다 |
-| 연출 전용 | `MOVE_TO`, `MOVE_SAMPLE`, `CHASE_TARGET`, `DETECT`, `PIERCE`, `STATUS_ADD`, `STATUS_EXPIRE`, `STATUS_DISPEL`, `SHIELD_ADD`, `SHIELD_EXPIRE` 및 켜진 evidence cue | 포화 시 강등(`degradedCues++`), `budgetOk` 불변 |
+| 미소비 evidence | `STATE`, `ATTACK_BOX` | `EMIT_EVIDENCE_CUES=0`이면 **애초에 발행하지 않는다**. 드롭도 강등도 아니다 |
+| 연출 전용 | `MISS`, `IFRAME_BLOCK`, `MOVE_TO`, `MOVE_SAMPLE`, `CHASE_TARGET`, `DETECT`, `PIERCE`, `STATUS_ADD`, `STATUS_EXPIRE`, `STATUS_DISPEL`, `SHIELD_ADD`, `SHIELD_EXPIRE` 및 켜진 evidence cue | 포화 시 강등(`degradedCues++`), `budgetOk` 불변 |
 | 예약 영역 사용 | 위 두 분류 이외의 cue. `CELL_MOVE`, `MP`, `MANA_SKILL`, `DAMAGE`, `HEAL`, `DEATH`, `END`, `SPAWN`, `WINDUP`, `PROJECTILE*`, `STATUS_TICK` 등 | 예약 구간을 사용할 수 있으나 전체 `MAX_CUES` 상한은 유지 |
 
 미소비 evidence cue를 게이트하는 근거는 계측이다. v7까지 리플레이 페이로드의 43~51%가
 `RouteReplayCue`에 분기가 없는 cue였다. 재현이 필요할 때만 플래그를 1로 올린다.
 
-따라서 연출 강등 시 모션·상태·보호막 표시 일부가 생략될 수 있지만 승패·HP·사망 시점은 보존된다. 권위 증거까지
+`MISS`·`IFRAME_BLOCK`은 기존 `type/tick/sourceId/targetId`만 전달하는 결과 표시 cue이며 디버그 플래그와 무관하게 소비한다. 완전 흡수 `BLOCK`은 기존 `DAMAGE.absorbed/amount`를 재사용한다. cue 상한·예약량·디버그 기본값은 늘리지 않는다.
+
+따라서 연출 강등 시 회피·차단·모션·상태·보호막 표시 일부가 생략될 수 있지만 승패·HP·사망 시점은 보존된다. 권위 증거까지
 넘치면 그때는 기존대로 `droppedCues`와 `CUE_BUDGET_EXHAUSTED` 오류로 남는다.
 결정론 진단의 `cueReserve` 계약이 이 우선순위를 게이트한다.
 
@@ -270,7 +274,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 - `PlacementCombatManaLogic`은 아군 `mp=0`, `maxMp=3`, 적 기본 `maxMp=0`으로 초기화한다. 패시브 고유 스킬 보유자는 `maxMp=0`이며 MP 발동에 참여하지 않는다.
 - 상대 팀에 실제 HP 피해를 준 이벤트마다 공격자는 +1, 생존 피격자는 +0.5를 얻는다. 지속 피해도 포함한다. 빗나감·0 피해·보호막 전부 흡수는 충전하지 않는다.
 - `TryCast`는 기절·선딜·회복·쿨다운 처리를 지난 행동 가능한 결정에서 실행한다. MP가 가득 차면 일반 공격 선택보다 먼저 전량 소모하고 발동 횟수를 증가시킨다. 다음 행동·결정 틱을 의사결정 주기 뒤로 잡고 `RECOVERY`로 전환한다.
-- `ExecuteSkill`은 `MANA_SKILL(skillId=보유 고유 스킬 ID, targetId, castCount)` cue 및 진단 로그와 함께 `GetCombatRule`의 실제 피해·버프·약화를 적용한다. 공격·디스오더는 사거리 내 살아 있는 적이 있어야 MP를 소모하며 자기 버프는 시전자를 대상으로 한다. 연타는 동일 시전 안에서만 피격 무적을 우회하며, 시전 전 무적은 유지한다. 시간제 스탯 보정은 재시전 시 갱신하고 만료 시 해당 증감분만 복원한다. 클라이언트는 네이티브 공격/시전 모션 시작 신호에 맞춰 메이플 이름·시전자 이펙트를 표시하고, 유효한 대상이 있을 때만 해당 타격 이펙트를 표시한다. 패시브는 MP 발동에서 제외하고 서버에서 스탯·주기 회복 효과를 처리한다.
+- `ExecuteSkill`은 `MANA_SKILL(skillId=보유 고유 스킬 ID, targetId, castCount)` cue 및 진단 로그와 함께 `GetCombatRule`의 실제 피해·버프·약화를 적용한다. 공격·디스오더는 사거리 내 살아 있는 적이 있어야 MP를 소모하며 자기 버프는 시전자를 대상으로 한다. 연타는 동일 시전 안에서만 피격 무적을 우회하며, 시전 전 무적은 유지한다. 시간제 스탯 보정은 재시전 시 갱신하고 만료 시 해당 증감분만 복원한다. 클라이언트는 네이티브 모션 시작 후 충돌 시점에 타격 이펙트·숫자·HP·사망을 함께 반영한다. 같은 시전자·tick의 결과는 대상별 순서를 보존하며 충돌까지 대기하고, 독립 타격 이펙트는 사망 후에도 마무리한다. 이동·모션·투사체는 같은 배속·일시정지 정책을 사용하며 종료 결과는 대기열 소진과 사망 연출 완료 뒤 전달한다. 패시브는 MP 발동에서 제외하고 서버에서 스탯·주기 회복 효과를 처리한다.
 - `TryCast` 자체가 `MANA_SEAL`을 검사하며, 봉인 중에는 MP를 소모하지 않는다. 공격·디스오더의 대상 부재·사망·팀·사거리 검사도 MP 소모 전에 수행한다. 이 사전 거절을 효과 적용 도중의 실패 환급이나 외부 참고 구현의 `SkillCheck` 전체 이식으로 해석하지 않는다.
 
 ### 전투 진입 HP 보정 계약 (8차, D1)

@@ -532,7 +532,9 @@ UserLeaveEvent
 
 `FailLoad`의 제한 재시도는 현재 ProfileCode 주소의 `BATCH_GET_*`와 구주소 이관의 `LEGACY_BATCH_GET_*`에 동일하게 적용한다(다음 페이지 조회 포함). `1000005` 크레딧 소진은 재시도하지 않으며, 시도 상한·대기 비활성화·타이머 예약 실패의 종료 처리를 유지한다. 부분 계정·payload 해석·bootstrap 저장 오류는 이 읽기 재시도 대상이 아니다.
 
-원자 저장의 검증·소유권·실패 처리는 유지하되, 최종 키 하나/영수증 없음 조건의 설정 4종(AUDIO_SETTINGS, DISPLAY_SETTINGS, MUTATION_CONFIG, SCOUT_PREFERENCE)과 AUTO_STEP/AUTO_ACK_REPLAY만 coordinator의 키별 allowlist에 따라 단일 Batch를 쓴다. 다른 키·여러 참여자·미검토 이유·결제는 Transact다. AUTO_STEP의 새 체크포인트 선저장 → PendingJobs 확정 → 이전 참조 정리 순서와 행동 주기는 바뀌지 않는다.
+원자 저장의 검증·소유권·실패 처리는 유지하되, 최종 키 하나/영수증 없음 조건의 설정 4종(AUDIO_SETTINGS, DISPLAY_SETTINGS, MUTATION_CONFIG, SCOUT_PREFERENCE)과 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER를 coordinator의 키별 allowlist에 따라 단일 Batch로 저장한다. AUTO_TAKEOVER의 한 키 저장은 미확인 전투 중의 예약이며, ACK 후 실제 인계는 PendingJobs·ActiveRun·Characters(+League)를 Transact로 확정한다. 현재 버전/ActiveRun 검증 뒤 같은 전투의 이미 켜진 예약은 반복 변경·저장을 생략한다. 다른 키·여러 참여자·미검토 이유·결제는 Transact다.
+
+기본 false인 `InlineSessionWritesEnabled`를 승인된 reader-first 전환 뒤 켜면, AUTO_STEP/ACK의 준비된 main 원문을 LIVE_INLINE_V1로 최종 PendingJobs에 넣어 별도 main 저장/삭제를 줄일 수 있다. 원문 32768B·복원 논리 196608B·전체 owner 경고/최대 한도 및 다른 작업 비용을 모두 검사한다. 최종 owner 값의 비용이 별도 owner 최소 1 + main 비용보다 이미 작거나 같으면 선택 결과가 달라질 수 없으므로 비교용 두 번째 전체 JSONEncode만 생략한다. 큰 다른 작업이 있으면 기존 정확한 omitted-reference 비교를 실행한다. 실제 값·필드·receipt·validation을 생략하지 않는다. replay 선저장 → owner 확정 → 캐시/결과 공개 → 이전 참조 차집합 정리와 행동 주기는 유지한다.
 
 `DiagnosticLogLogic`은 직접 storage 호출·페이지의 키별 바이트/추정 크레딧/호출과 완료/오류/지연을 최대 128개 기본 버킷 안에서 관측한다. `ReportStorageMetrics`의 누적 로그와 `StorageMetricsSnapshot` JSON은 `tools/msw/storage_credit_report.cjs`로 오프라인 분석한다. 인스턴스/세대별 반복 덤프를 중복 합산하지 않으며 기간이 맞지 않는 창의 분당 소비를 임의 합치지 않는다. `--users`는 운영자가 준 월드 전체 접속자 수의 독립 그룹 예산 시나리오일 뿐 운영 합격·잔액 증거가 아니다. 계측은 추가 DB 요청을 하지 않고, native 결과를 바꾸지 않도록 격리한다. 캐시·정리·재시도까지 포함한 실제 출시 부하/지연 검증은 별도 배포 관문이다.
 
@@ -691,7 +693,7 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 ### 11.6 차원 결정 상점·원정대 보급·차원 결정 충전
 
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
-- 차원 결정 상점은 `dimension_crystal`, 원정대 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·전승 보조제·외형 변경권을 제공한다.
+- 차원 결정 상점은 `dimension_crystal`, 원정대 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·전승 보조제·외형 변경권을 제공한다. 경상·중상 치료제는 판매·신규 지급·표시·사용을 폐지하고 기존 저장 ID만 호환용으로 보존한다.
 - `dimension_crystal`은 유료 충전과 게임 내 무료 획득이 같은 지갑 잔액을 사용한다. 차원 침략자 보스 처치로 1개를 획득하거나 창고에서 `dimension_crystal_fragment` 100개를 1개로 교환한다. 무료 획득·교환은 유료 구매 영수증을 생성하지 않는다.
 - 월정액과 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
 - 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `CommerceApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.

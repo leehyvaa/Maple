@@ -1,5 +1,9 @@
 # 게임 데이터 편집 시작점
 
+### 폐지된 치료제 (2026-09-20)
+
+`minor_remedy`·`major_remedy`는 신규 지급·판매·창고 표시·사용을 폐지했다. `ShopProductData`, `EntitlementProductData`, `GrowthItemCatalogData` 행은 비활성이고 퀘스트 보상에서도 제거했다. `ResourceLedgerData`의 두 ID는 구 저장 지갑·미수령 보상 호환용 `LEGACY` 항목으로만 유지하며 초기 지급·Maker 최소 지급·치료 효과는 없다. 기존 수량을 임의로 삭제하거나 ID를 재사용하지 않는다. 치료는 경상 귀환 회복 및 중상 치료소(무료 시간 치료 / 메소 즉시완료)를 사용한다.
+
 운영 수치나 콘텐츠를 바꿀 때는 먼저 이 폴더의 `.csv`를 수정합니다. `.mlua`에 ID별 `if`나 숫자를 추가하지 않습니다. 같은 이름의 `.userdataset`은 Maker가 데이터셋을 식별하는 메타데이터이므로, 기존 행을 고칠 때는 수정하지 않습니다.
 
 전체 DB를 한눈에 보려면 프로젝트 루트에서 `node tools/msw/inventory/data_inventory.cjs --summary`를 실행합니다. category별 데이터셋, CSV 경로, PK, 실제/기준 행 수, `cardinalityMode`, `serverOnly`, 유지보수 설명과 LocaleDataSet 언어 목록이 JSON으로 출력됩니다. 열까지 보려면 `--summary`를 빼고, 예를 들어 시스템 표만 보려면 `--category=SYSTEM`, 한 표만 보려면 `--name=SkillCatalogData`를 붙입니다.
@@ -164,6 +168,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 수동 탐험 숫자는 `ExplorationNumericRuleData.csv`에서 `MANUAL_`로 검색합니다. `MANUAL_ENCOUNTER_*`는 조우·협력·경쟁 소대 전투, `MANUAL_BOSS_*`와 `MANUAL_HIDDEN_BOSS_*`는 보스, `MANUAL_EVENT_*`는 이벤트, `MANUAL_NPC_*`는 생성·자동 행동, 나머지 `MANUAL_*`는 이동·보급·게이지·정산 기본값입니다. `REPORT_*`는 자동/수동 공통 결과 보고서 timeline·hint 상한과 임계값입니다. `ruleId`는 코드 계약이므로 바꾸지 말고 `value`만 `minValue`~`maxValue` 안에서 수정합니다. 필수 행 누락과 임계값 역전은 `ExplorationRuleCatalogLogic`이 시작 시 거부합니다.
 
+매복하기는 `TACTICAL_AMBUSH_HP_HEAL_BP=500`으로 HP를 회복하고 `TACTICAL_AMBUSH_SENSE_FLAT=10`으로 현재 노드에서만 탐험대 감지를 높입니다. 반복 사용은 중첩되지 않습니다. 이전 공격력·피해 감소 보정 행은 제거했으며 기습은 기존 일방 감지·공격 선택 판정으로 결정합니다. 감지 수치를 바꾸면 `LocaleAdventureData.csv`의 `ui.manual.journal.action.ambush`·`ambush_defend` 안내도 맞춥니다.
+
 몬스터·이벤트 유지보수는 다음 소유권을 지킵니다.
 
 - `DungeonMonsterPoolData.csv`: 던전별 일반/정예/일반 보스 후보와 가중치.
@@ -171,6 +177,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 - `MonsterDropData.csv`: 몬스터별 `BASE`/`HIDDEN` 아이템 드롭. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 이 파일이 특정 스킬과 확률을 직접 소유합니다. 일반 던전 몬스터는 `BASE` 스킬석 행이 필요하고 히든 보스 후보는 `HIDDEN` 스킬석 행도 필요합니다. 확률은 basis point(`10000=100%`)이며 몬스터별 경험치 열은 만들지 않습니다. 장비 확률·슬롯·레벨 분포는 여기로 옮기지 말고 `SettlementProgressionGradeData.csv`의 공통 장비 규칙을 유지합니다.
   - 숙련의 돌도 이 파일이 소유합니다: `entryId=mastery_stone`, `itemTemplateId=mastery_stone`, `itemKind=MATERIAL`. 일반 몬스터는 `BASE` 1200bp로 1개, 히든 보스는 `HIDDEN` 10000bp로 2~4개입니다. 등급 분화가 없으므로 행은 몬스터당 하나입니다.
 - `EventPoolData.csv`: `dungeonId`별 공용/테마 이벤트 목록. 던전마다 A/B 봉인 이벤트를 정확히 하나씩 포함합니다.
+- 이벤트 선택지 확률은 `ExplorationNumericRuleData.csv`의 `EVENT_CHECK_BASE_BP=2000`, `EVENT_CHECK_RECOMMENDED_BP=7000`, `EVENT_CHECK_SOFT_CAP_BP=8000`, `EVENT_CHECK_CEILING_BP=9500`으로 조정합니다. 권장 스탯은 던전 등급·선택지 난이도·테마를 반영하며, 80% 이후에는 점근식으로 증가폭이 감소합니다. `EventChoiceData.csv`의 `stat`·`aggregation`은 실제 판정과 UI 안내에 함께 사용합니다(`HIGHEST` 최댓값, `AVERAGE` 및 기존 `SENSE_THREE_MEMBER` 평균, `SUM`/`TOTAL` 총합). 총합은 권장치에도 인원수를 곱합니다. 안내 문구는 `LocaleAdventureData.csv`의 `ui.manual.event.check.*`·`ui.manual.event.aggregate.*`에서 수정합니다.
 - `EventData.csv`: 봉인 이벤트에는 `hiddenBossTriggerId=A|B`와 `notificationLocaleKey`를 함께 적습니다. 알림 문구는 `LocaleAdventureData.csv`에서 수정합니다.
 
 - `EventEffectData.csv`: **선택지 효과의 작성 권위.** 한 행이 효과 하나입니다.
@@ -414,3 +421,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 - `SkillMasteryRuleData.masteryLevel`은 명시적 기본 키다. CSV 행 재정렬은 허용하며 1~상한의 중복·누락·소수 레벨을 거부한다.
 - 이미 발행한 저장 별칭의 `aliasOrder`와 `propertyName` 연결, 장비·스킬 영구 ID는 재사용하지 않는다. 기존 사전에 별칭을 추가해도 지문이 바뀌므로 새 codecId가 필요하다. 선택 필드를 원래 이름으로 저장하는 방법도 있다. 신규 획득 중단과 기존 소유 데이터 해석은 구분한다.
 - `OperationalFlagData`는 11개 스위치다. `MARKET_NEW_WORK_ENABLED`, `SHOP_NEW_PURCHASES_ENABLED`, `EQUIPMENT_MUTATIONS_ENABLED`, `REWARD_CLAIMS_ENABLED`는 서버 신규 요청의 개별 차단에 사용한다. CSV 기본값 변경으로 현재 운영 override를 덮을 수 없다.
+
+치료·부상(2026-09-20): LifecycleJobData의 신규 치료 등록 비용은 0, 기본 시간 7200000ms. CharacterLifecycleRuleData의 clinicInstantBaseGold/clinicInstantMaxGold는 1000/50000이며 레벨·승급 진행률로 100메소 단위 올림한다. InjuryOutcomeData 전투 패배 5종은 injuryRiskBp=8000, severeChanceBp=3750(발생 조건부 중상 비율)로 최종 경상50%·중상30%·무부상20%다. 기존 탐험 규칙·기존 치료 작업 스냅샷을 소급 덮어쓰지 않는다.
+
+- 배치 전투 도입 문구는 `LocaleAdventureData.csv`의 `ui.combat.intro.*`, 노드 매복 표시 문구는 `ui.manual.ambush.active`를 사용합니다. `TACTICAL_AMBUSH_SENSE_FLAT`은 노드 헤더 수치에 자동 반영됩니다. 보스 표시는 기존 SPAWN cue의 `boss` 필드를 사용하며 디버그 cue나 전투 판정을 추가하지 않습니다.

@@ -11,10 +11,10 @@
 | UI·전투 리포트·규칙 도감·조언 SFX 교체 | `AudioCueData.csv`의 해당 `cueKey.ruid`; `UI_CLICK_DYNAMIC`은 `UICompoundButton.SoundRUID`를 정책에 주입하므로 빈 RUID를 유지하고 cue key와 concurrency/cooldown/occupancy 정책은 유지 |
 | 몬스터 공격·피격·사망 SFX 교체 | `MonsterVisualData.csv`의 `attackSfxRuid`·`damageSfxRuid`·`dieSfxRuid`; `AudioCueData.csv`의 `COMBAT_MONSTER_*` 행은 동시 재생 정책만 소유 |
 | PC와 다른 모바일 전용 이미지·효과 교체 | `PresentationAssetVariantData.csv`의 해당 `logicalAssetKey.mobileRuid`만 교체 |
-| 메뉴 알림 주황색 점 변경 | `tools/msw/builders/patch_notification_badges.cjs`의 `DOT_SIZE`(14), `DOT_COLOR`(`#F28C28`)를 수정하고 UIBuilder를 실행. `HeadquartersUI`의 해당 버튼 아래 `NotificationBadge` 자식에 광택 없는 원을 `PolygonGUIRendererComponent`로 그려 버튼의 페이드·숨김을 상속하며 기존 `UI.NOTIFICATION_DOT` 이미지 키는 사용하지 않음 |
+| 메뉴 알림 주황색 점 변경 | `tools/msw/builders/patch_notification_badges.cjs`의 `DOT_SIZE`(14), `DOT_COLOR`(`#F28C28`)를 수정하고 UIBuilder를 실행. `HeadquartersUI`의 해당 버튼 아래 `NotificationBadge` 자식에 광택 없는 원을 `PolygonGUIRendererComponent`로 그려 버튼의 페이드·숨김을 상속하며 기존 `UI.NOTIFICATION_DOT` 이미지 키는 사용하지 않음. 단, 본부 HOME은 `patch_home_blue_soft_volume.cjs`가 그 PolygonGUI를 끄고 `ThemeDot` 이미지(지름 28.6, 부모 `NotificationBadge` 위치 (-14, -12))로 대체한다 — 본부 배지를 바꿀 때는 두 빌더를 함께 확인하고 부록 16을 따른다 |
 | 보상 축포 반짝임 입자 교체 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.REWARD_SPARKLE`; `resourceType=sprite`, `rendererUsage=PARTICLE_SPRITE_RUID`. `ui/MotionOverlayGroup.ui`의 `SpriteRUID`는 비워 두고 `UIMotionOverlayPresenterLogic`이 런타임에 넣는다 — `.ui`에 박으면 씬 시작에 `RUID(...) is unavailable now` 경고가 난다 |
 | 화면 상태별 BGM 후보 교체·추가 | `BGMTrackData.csv` (`trackId`, `stateKey`, `ruid`, `weight`, `volume`) |
-| 전투 피해 숫자의 위치·상승·분산·자릿수 간격·크기·지속 시간 조정 | `ExpeditionPresentationRuleData.csv`의 `DAMAGE_TEXT_*`·`DAMAGE_DIGIT_GAP` 행 |
+| 배치 보드 피해 숫자·MISS/BLOCK의 위치·상승·분산·크기·지속 시간 조정 | `ExpeditionPresentationRuleData.csv`의 `DAMAGE_TEXT_*` 행. 숫자 자릿수 간격은 `DAMAGE_DIGIT_GAP`. `DamageNumberPresenterLogic`이 기존 스킨·애니메이션을 재사용 |
 | Soul Hero 원본 일반·치명타 숫자 이미지 교체 | 실제 PC/mobile 값은 `PresentationAssetVariantData.csv`의 `COMBAT.DAMAGE_DIGIT.NORMAL.0..9`·`COMBAT.DAMAGE_DIGIT.CRITICAL.0..9`; 공통 교체 시 `PresentationAssetData.csv` fallback도 동기화 |
 | 원본 월드 대미지 스킨 부모 RUID 확인 | 실제 PC/mobile 값은 `PresentationAssetVariantData.csv`의 `COMBAT.DEFAULT_DAMAGE_SKIN`; `PresentationAssetData.csv`는 fallback (`WORLD_COMBAT_REFERENCE`; Screen UI는 위 숫자 Sprite를 직접 조립) |
 | 성장·탐험 스킬 외형 계약 | `SkillVisualData.csv` |
@@ -35,6 +35,7 @@
 | 자동 탐험 지도 진행 아이콘 | `ui/ManualExplorationUI.ui`의 `ScreenRoot/Window/AutoProgress/Icon`을 UIBuilder로 수정. 주황색 순환 화살표 RUID는 `dbf7486b22c1471ba0d68d59d3c637fc` (`sprite`, 그룹 `D3vBO` 등록). 투명 PNG 원본: `Assets/UI/AutoExploration/auto-cycle-orange.png`. `AUTO` 글자는 별도 Label이며 회전하지 않는다 |
 | 수동 탐험 미니게임 장식 | `tools/msw/builders/patch_exploration_minigames_ui.cjs`가 `ui/ManualExplorationUI.ui`의 `MiniGamePopup` 아래 황동 프레임·다이얼·광맥·균열·안전 경로·화살을 Polygon/Line/Sprite GUI로 구성. 전용 생성 이미지나 별도 RUID 등록은 없으며, 공용 패널 skin `2860136c06ab075439721c027de365af`과 진행 fill `f0911af597259044aa624a11332c0595`만 사용 |
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
+| 화면 테마 파츠(Blue Soft Volume) 교체 | `Docs/Assets/HomeBlueSoftVolumeAssets.json`의 등록 RUID와 해당 화면 빌더(`patch_home_blue_soft_volume.cjs`, `patch_remaining_blue_soft_volume.cjs`, `patch_member_detail_blue_soft_volume.cjs`, `patch_warehouse_blue_soft_volume.cjs`, `patch_maintenance_blue_soft_volume.cjs`)를 수정하고 UIBuilder로 `.ui`를 갱신. 선택 상태는 색 틴트가 아니라 전용 파츠 RUID로 표현하고, 원본 SVG/PNG는 `SourceAssets/redesign/ui-parts-v1/`에 보존하며 생성 스크립트는 `create_home_reference_surfaces.cjs`다 |
 
 ## 원정대 관리 세부 스탯 아이콘 (2026-09-12)
 
@@ -112,9 +113,11 @@
 
 MP 고유 스킬 연출은 `SkillSourceAnimationData.csv`의 해당 sourceSkillKey에서 `effect`(없으면 `effect/0`)를 시전자, `hit/0`를 대상 이펙트로 선택합니다. `PowerStrikeChargeEffect`와 `PowerStrikeEffect` UI 노드는 이 원본 이펙트의 재생 공간으로 재사용합니다. `StartSkillEffects`가 아바타 Onetime 시작 신호에서 이름과 이펙트를 표시하고, 각 이펙트 종료·동작 종료·사망·화면 종료에서 숨깁니다. 패시브는 MP 발동에서 제외하고 서버에서 스탯·주기 회복 효과를 처리합니다. UI 노드 배치는 UIBuilder로 수정합니다.
 
-보드 배우는 기존 아바타 외형과 몬스터 visual 자산을 재사용합니다. 육각 칸·배치 강조·경기장 배경은 `ExpeditionPresentationUI.ui`의 `SpriteGUIRendererComponent`로 Auto Battler 원본 스프라이트를 표시합니다. PixelGUI 생성 강조는 제거됐습니다. 자산·크기 기준은 `Docs/GDD_Appendices/10_Dungeon_Exploration_Details.md` §6.9를 따릅니다. 이전 횡스크롤 무대·투사체·피해 숫자 연출 자산은 보존하지만 배치 전투의 재생 경로에서 호출하지 않습니다.
+보드 배우는 기존 아바타 외형과 몬스터 visual 자산을 재사용합니다. 육각 칸·배치 강조·경기장 배경은 `ExpeditionPresentationUI.ui`의 `SpriteGUIRendererComponent`로 Auto Battler 원본 스프라이트를 표시합니다. PixelGUI 생성 강조는 제거됐습니다. 자산·크기 기준은 `Docs/GDD_Appendices/10_Dungeon_Exploration_Details.md` §6.9를 따릅니다. 이전 횡스크롤 무대는 실행하지 않으며, 기존 피해 숫자 자산은 보드에서 재사용합니다. 스킬 투사체·타격 클립은 시전별 독립 보드 이펙트로 재생하고 충돌 시점에 피해 숫자·HP·사망을 반영합니다. 타격 이펙트는 배우 사망 후에도 마무리하며 화면 이탈 시 정리합니다.
 
 56칸 보드의 드롭 아이콘은 `GridSurface/DropFx/IconTemplate`을 복제합니다. 템플릿은 `enable=true`, 스프라이트 알파 0, `RaycastTarget=false`로 작성합니다. 비활성 템플릿은 이번 Maker 실행에서 엔티티 조회·바인딩이 되지 않았습니다. 생성된 아이콘의 색상은 `UIFloatingIconFxLogic:PlayDrop`이 복원하며, `PlacementCombatPresenterLogic`은 배우 위·텍스트 아래에 드롭 레이어를 배치하고 화면 종료 시 복제본을 정리합니다. UI 구조 변경은 UIBuilder로 수행합니다.
+
+보드의 몬스터 사망도 `MonsterVisualData.csv`의 `dieRuid`·`dieSfxRuid`를 재사용합니다. `BeginDeath`에서 드롭과 사망 클립을 시작하고, 짧게 유지한 뒤 렌더러 알파를 낮춥니다. 아군·라이벌은 `MapleAvatarBodyActionState.Dead` 기본 사망 동작을 사용하고 전체 아바타를 페이드합니다. 별도 사망 이미지나 보상 자산은 추가하지 않습니다. 유지·페이드 시간은 `PlacementCombatPresenterLogic:BeginDeath`에서 조절합니다.
 
 ### 가져온 재화 이미지 항목
 
@@ -219,7 +222,7 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 `GuardianAvatar`·`ScoutAvatar`·`MageAvatar`는 두 그룹 모두 크기 변경 전 원래 `RectSize`에서 70% 확대합니다. `AvatarStage`의 세 아바타는 350×500 → 595×850, `GridSurface`의 세 아바타는 72×94 → 122.4×159.8입니다. 부모 `UIScale`과 `PreserveAvatar`는 크기 변경 전 값으로 복원합니다. `PartyAvatar4/5`·`RivalAvatar1..5`는 원래 72×94로 복원하며, 기 모으기 `PowerStrikeChargeEffect`도 원래 160×148 크기로 복원합니다. 효과의 캐릭터 중앙 anchor·중앙 Pivot·상대 위치 `(0, 0)` 및 `PreserveSprite=None` 정렬은 유지합니다. 최대 MP는 `PlacementCombatManaLogic.MaxMp=3`입니다.
 
 
-정비 A2/B/C2 및 외모 D2는 기존 아바타 외형·장비·스킬 RUID를 재사용한다. 캐릭터·교관 갤러리는 임무 UI의 패널 `c26a3cc43a2347979a54ad4d35292271`, 이름 띠 `2ea3f873108a4538849929efeb21df38`, 버튼 `50426b5b1ee44bc5a1c10355b0e9ad03`을 재사용한다. 선택 탭은 청록 밑줄, 선택 카드는 골드 테두리로 표시한다. HTML 계획서는 배열 참고이며 별도 HTML 스타일을 이식하지 않는다. 외모 후보 수는 계속 서버 `appearanceOptions`를 사용한다.
+정비 A2/B/C2 및 외모 D2는 기존 아바타 외형·장비·스킬 RUID를 재사용한다. 캐릭터·교관 갤러리는 임무 UI의 패널 `c26a3cc43a2347979a54ad4d35292271`과 이름 띠 `2ea3f873108a4538849929efeb21df38`을 재사용한다. 2026-09-20부터 상세 탭·성장방침·외모 후보의 선택 표시는 `patch_member_detail_blue_soft_volume.cjs`가 적용하는 Blue Soft Volume 파츠가 소유한다 — 상세 탭·외모 카테고리 선택은 `36385d1c78824b3fb424cb06c9d79613`, 비선택은 `ec1990ab72944d96b7d52caa2424fe24`, 성장 능력치 선택은 `b109e42c22724497b5bb1c1eb1f02acd`, 외모 후보 카드 선택/비선택은 `4852d4d4985b4351baaed0b8c4e4e7f9`/`6b142026b5db472c9b6b73395cf6d120`이며 모두 `ImageType.Simple`·흰색 틴트다. 이전 `50426b5b1ee44bc5a1c10355b0e9ad03` 버튼과 청록 밑줄·골드 테두리 조합은 더 이상 상세 탭 선택에 쓰지 않는다. HTML 계획서는 배열 참고이며 별도 HTML 스타일을 이식하지 않는다. 외모 후보 수는 계속 서버 `appearanceOptions`를 사용한다.
 
 ## 진화 고유 스킬 (2026-09-17)
 

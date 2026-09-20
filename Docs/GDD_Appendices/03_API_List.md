@@ -155,8 +155,8 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 ### 5.4 대원·시설·성장
 
 - 스카우트, 치료, 승급, 은퇴 작업
-- 치료소 슬롯 지정은 기존 `RequestStartLifecycleJob(bridge, kind, characterId, clientActionId)`을 사용한다. `kind=HEAL_LIGHT:1` 또는 `HEAL_HEAVY:1`처럼 1~5 자리 번호를 전달하며, 접미사 없는 기존 요청은 첫 빈 슬롯을 선택한다. 서버가 부상·대원 점유·비용을 재검사하고 전체 만석은 `CLINIC_FULL`, 지정 슬롯 점유는 `CLINIC_SLOT_OCCUPIED`로 거절한다. 수령·취소는 선택 슬롯의 `jobId`로 기존 `RequestClaimLifecycleJob`·`RequestCancelLifecycleJob`을 호출한다.
-- 각 시설 업그레이드는 `RequestUpgradeLifecycleFacility(bridge, facility, clientActionId)`의 `facility=scout/clinic`을 사용한다. 팝업 비용은 서버 `facilityRules.facilityUpgrades[facility][현재 레벨 문자열]`, 치료 비용·기간은 `clinicRules[레벨 문자열].light/heavy`를 표시한다. 서버가 비용·레벨·저장 성공을 확정한다.
+- 치료소 슬롯 지정은 기존 `RequestStartLifecycleJob(bridge, kind, characterId, clientActionId)`을 사용한다. `kind=HEAL_HEAVY:1`처럼 1~5 자리 번호를 전달하며, 접미사 없는 기존 요청은 첫 빈 슬롯을 선택한다. 서버가 부상·대원 점유·비용을 재검사하고 전체 만석은 `CLINIC_FULL`, 지정 슬롯 점유는 `CLINIC_SLOT_OCCUPIED`로 거절한다. 수령·취소는 선택 슬롯의 `jobId`로 기존 `RequestClaimLifecycleJob`·`RequestCancelLifecycleJob`을 호출한다.
+- 각 시설 업그레이드는 `RequestUpgradeLifecycleFacility(bridge, facility, clientActionId)`의 `facility=scout/clinic`을 사용한다. 팝업 비용은 서버 `facilityRules.facilityUpgrades[facility][현재 레벨 문자열]`, 치료 무료 등록·기간은 `clinicRules[레벨 문자열].heavy`, 즉시완료 견적은 작업의 `instantGoldCost`를 표시한다. 서버가 비용·레벨·저장 성공을 확정한다.
 - 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`의 진입점은 호환용으로 남지만 Application은 `FEATURE_DISABLED`를 반환하고 가속권을 소비하지 않는다. 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
 - 승급 성격 선택: `RequestResolvePromotionChoice(characterId, decision, clientActionId)`로 승급 완료 후 추첨된 성격 후보에 대해 기존 성격 유지(`KEEP`) 또는 새 성격 적용(`APPLY`)을 확정한다. 팝업은 `PromotionPersonalityPopup`이 소유한다.
 - 보유 스킬 조회 및 슬롯 변경: `OPEN_CHARACTER_SKILLS` 화면 라우트로 `SkillLoadoutUI`를 열고, 일반 슬롯 스킬석 장착은 `RequestUseSkillStone(characterId, skillId, targetSlot, clientActionId)`을 호출한다.
@@ -263,3 +263,5 @@ timeout 뒤 mutation을 새 action ID로 자동 반복하지 않는다. 먼저 �
 - 수동 1개 제한과 소대별 자동 탐험이 동시에 올바르게 적용되는지 확인한다.
 - live 자동 작업 취소 후 슬롯이 해제되고 시작 에너지가 환불되지 않는지 확인한다. 저장 실패 시 체크포인트가 보존되어야 한다. 기존 비-live 작업의 취소 호환은 유지한다.
 - result payload와 로그에 ProfileCode, seed, 전체 저장 JSON이 없는지 확인한다.
+
+치료 즉시완료는 `RequestInstantCompleteClinicJob(bridge, jobId, clientActionId)` → `FacilityJobApplicationLogic.InstantCompleteClinicJob`을 사용한다. 비용·시각은 서버 권위이며 별도 요청 제한을 적용한다.

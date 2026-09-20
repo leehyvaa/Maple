@@ -523,6 +523,7 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | 수동 미확인 전투 | 다른 행동·정산·취소 | BATTLE_REPLAY_PENDING, 상태 유지 |
 | 미확인 전투 | ACK_BATTLE_REPLAY / AUTO_ACK_REPLAY | 일치 ID만 확인 처리, 피해·보상 재적용 없음 |
 | RUNNING 자동 작업 | AUTO_STEP | 다음 행동 계산·획득 보상 가방 적립·체크포인트 저장 후 공개, 미확인 전투가 있으면 대기 |
+| RUNNING 일반 자동 작업 | 마지막 허용 step 완료 또는 이미 단계 상한에 도달한 저장본의 AUTO_STEP | 추가 시뮬레이션 없이 finished를 확정. 남은 replay는 모두 확인하며, checkpoint·owner commit 성공 후 미확인 전투가 없을 때만 CLAIMABLE. hard/no-progress 실패는 종료 성공으로 바꾸지 않음 |
 | 미정산 구버전 live 작업 | AUTO_LOAD / 첫 명령 | 저장된 획득 근거와 가방 영수증으로 미뤄진 아이템 보충, 저장 실패 시 원본 유지. 저장 성공 뒤 같은 가방 공개, 과거 확정 약탈 계획 재작성 없음 |
 | RUNNING 자동 작업 | AUTO_TAKEOVER | 다른 수동 Run이 없고 미확인 전투도 없으면 즉시 인계, 전투 중이면 예약 저장 후 모든 재생 확인 뒤 미종료 탐험 인계 |
 | 자동→수동 인계 | commit 성공 | PendingJobs 제거·ActiveRun·Characters 잠금을 원자 변경. 리그는 League의 AUTO→MANUAL까지 함께 저장 |
@@ -570,3 +571,5 @@ live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료할 수 
 계정은 `MSW 접속·엔티티 생성 → 로드·변환 검증 → RequestReady → UserLeaveEvent의 Closing·업무 drain·저장 ACK → 저장 gate 닫기` 순서다. 자체 세션 토큰·소유권 확보·해제 상태는 없다. 불확실한 쓰기는 현재 엔티티의 gate를 닫는다. 인스턴스 수명과 재접속은 [MSW 책임 경계](Operations/MSW_Responsibility_Boundary.md)에 맡기며 플랫폼 장애 재현을 필수 출시 게이트로 두지 않는다.
 
 마이그레이션은 `원본 도메인·참조 읽기 → 별도 키 복사 → 원문 재조회 검증 → manifest 완료 → 검증된 계정 transaction` 순서다. 단계 실패는 계정 쓰기를 막는다. 복구 후보 생성은 즉시 재저장을 뜻하지 않으며 결제·공유 거래·우편과 대조한 복구 계획이 필요하다.
+
+부상 전이(v3): 정상 → 패배 추첨 NONE/LIGHT/HEAVY, LIGHT → 패배 시 HEAVY, 패배 직전 HEAVY → 강제 리타이어. 던전 종료 정산에서 LIGHT → NONE. 중상 치료는 무료 RUNNING → 현실 시간 경과 READY → 수령 CLAIMED/NONE 또는 메소 즉시완료 CLAIMED/NONE. 은퇴 시작은 예약 은퇴 인원을 제외하고 3명 초과일 때만 허용하며, 은퇴 수령·방출의 실제 제거 시점에도 최소 3명을 검증한다.

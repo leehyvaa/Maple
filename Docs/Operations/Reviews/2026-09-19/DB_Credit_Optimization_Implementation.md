@@ -259,7 +259,7 @@ reader-first 준비 모드는 `PersistencePayloadCodecLogic.EnableActiveRunV4Wri
 
 추가 실측에서 real producer `AutoExplorationCombatLogic`이 같은 전투를 `autoBattleReplays`와 player `lastCombatReplay`에 함께 넣는 것을 확인했다. cycle 입력에도 이 사실을 반영하여 baseline의 매 행동 main 비용이 빠지지 않게 했다. 새 writer는 깊이32/방문100000의 정확한 값 비교가 성공할 때만 마지막 player 전투를 재사용한다. 다름/비교 상한은 인라인 보존으로 fallback한다. 복원은 독립 복사본을 생성하고 저장 전용 index를 제거한 뒤 캐시·후속 행동·인계로 전달한다. 자료가 누락되면 임의 전투 재실행이나 기본값 복구를 하지 않는다.
 
-새 replay 준비→main 저장→PendingJobs 확정→캐시/결과→이전 참조 차집합 정리 순서를 유지한다. main 성공 전 session의 저장 메타데이터를 갱신하지 않는다. main 오류/예외는 아직 게시하지 않은 새 본문만 정리하고 원래 실패를 유지한다. owner commit 결과가 불확실하면 candidate 삭제로 확정 데이터를 손상시키지 않는다. Delete/DeleteMany는 정상 코드뿐 아니라 전체 성공 키를 확인하며, 잘못된 참조 형태/길이/bytes는 무조회·무삭제로 거절한다. DeleteSession의 소유 세션 로드가 실패하면 main 삭제도 보류한다. 이 guard는 기존에 존재하던 잘못된 참조의 후행 삭제까지 막으며, bytes 형식만으로 소유권을 증명한다는 뜻은 아니다.
+새 replay 준비→main 저장→PendingJobs 확정→캐시 반영→이전 참조 차집합 정리→응답 순서를 유지한다. main 성공 전 session의 저장 메타데이터를 갱신하지 않는다. main 오류/예외는 아직 게시하지 않은 새 본문만 정리하고 원래 실패를 유지한다. owner commit 결과가 불확실하면 candidate 삭제로 확정 데이터를 손상시키지 않는다. Delete/DeleteMany는 정상 코드뿐 아니라 전체 성공 키를 확인하며, 잘못된 참조 형태/길이/bytes는 무조회·무삭제로 거절한다. DeleteSession의 소유 세션 로드가 실패하면 main 삭제도 보류한다. 이 guard는 기존에 존재하던 잘못된 참조의 후행 삭제까지 막으며, bytes 형식만으로 소유권을 증명한다는 뜻은 아니다.
 
 ### 8.2 동일 입력 비교
 

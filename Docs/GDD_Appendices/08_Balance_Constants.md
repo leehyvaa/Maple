@@ -156,8 +156,7 @@
 | `DEFAULT_AMBUSH_BONUS` | +15% |
 | `FOREST_AMBUSH_BONUS` | +30% |
 | `TACTICAL_AMBUSH_HP_HEAL_BP` | 500 bp (5%) |
-| `TACTICAL_AMBUSH_ATK_BUFF_BP` | 2000 bp (+20%) |
-| `TACTICAL_AMBUSH_DEF_BUFF_BP` | 2000 bp (+20%) |
+| `TACTICAL_AMBUSH_SENSE_FLAT` | 감지 +10 (현재 노드 한정·중첩 불가) |
 | `TACTICAL_REMOVE_TRACE_TURNS` | 3턴 (현재 노드) |
 | `WATCH_MAGIC_DAMAGE_REDUCTION` | 5% |
 | `STATUS_EFFECT_TYPES` | 기절/마나봉인/약화/취약/둔화 |
@@ -217,6 +216,17 @@
 | 최상급 | 6,200~8,500 | 390틱 | 없음 |
 
 ## 탐험 스탯 판정
+
+### 이벤트 노드 선택지
+
+| 키 | 값 |
+|----|---:|
+| `EVENT_CHECK_BASE_BP` | 2000 (최소 20%) |
+| `EVENT_CHECK_RECOMMENDED_BP` | 7000 (권장 스탯에서 70%) |
+| `EVENT_CHECK_SOFT_CAP_BP` | 8000 (80%부터 증가폭 감소) |
+| `EVENT_CHECK_CEILING_BP` | 9500 (도달하지 않는 점근 상한; 최대 표시 94.99%) |
+
+던전 등급·선택지 난이도·테마를 반영한 권장치에 대한 스탯 비율로 계산합니다. 아래 공통 판정은 함정·장애물·자동 미니게임에 계속 적용합니다.
 
 ### 공통 판정
 
@@ -299,10 +309,10 @@
 | `INJURY_RESIST_FROM_VITALITY_MAX` | 40% |
 | `INJURY_RESIST_FINAL_MAX` | 60% |
 | `INJURY_RATE_TRAP_MAJOR_FAIL` | 15% |
-| `INJURY_RATE_PARTY_COMBAT_DEFEAT` | 25% |
+| `INJURY_RATE_PARTY_COMBAT_DEFEAT` | 80% |
 | `INJURY_RATE_EMERGENCY_ESCAPE` | 30% |
 | `INJURY_RATE_SUPPLY_RETIRE` | 40% |
-| `INJURY_RATE_BOSS_FAIL` | 50% |
+| `INJURY_RATE_BOSS_FAIL` | 80% |
 | `INJURY_RATE_TIMEOUT` | 50% |
 | `SUPPLY_DEPLETION_2_INJURY_RATE_MOD` | +10%p |
 
@@ -311,11 +321,13 @@
 | 원인 | 경상 | 중상 |
 |------|-----:|-----:|
 | 함정/미니게임 큰 실패 | 90% | 10% |
-| 파티 조우 패배 | 75% | 25% |
+| 일반 몬스터·라이벌 패배 | 62.5% | 37.5% |
 | 비상 탈출 | 100% | 0% |
 | 보급 고갈 | 100% | 0% |
-| 보스 실패 | 45% | 55% |
+| 보스·히든·차원 보스 패배 | 62.5% | 37.5% |
 | 던전 폐쇄 | 40% | 60% |
+
+신규 v3 전투 패배에서 정상 대원의 무저항 최종 분포는 경상 50%·중상 30%·무부상 20%다. 위 심각도 표는 부상 발생 조건부 비율이다. VIT·LUK·장비 저항으로 전체 부상 확률을 줄이며 경상 대원의 확정 중상에는 저항을 적용하지 않는다. 기존 v1/v2 세션은 저장된 규칙을 유지한다. 경상은 던전 밖으로 나오는 정산에서 자연 회복한다.
 
 ## 수동·자동 탐험 에너지 / 행동 단위 자동 탐험
 
@@ -547,7 +559,7 @@ DAILY_ECONOMY_TARGETS
 
 | 키 | 위치 | 값 | 역할 |
 |---|---|---:|---|
-| `EMIT_EVIDENCE_CUES` | `CombatRuntimeRuleData.csv` | 0 | 어떤 프리젠터도 소비하지 않는 디버그 cue(`STATE`/`ATTACK_BOX`/`STATUS_ADD`/`STATUS_EXPIRE`/`IFRAME_BLOCK`/`MISS`) 발행 여부. 평소 0, 디싱크 재현 시에만 1. |
+| `EMIT_EVIDENCE_CUES` | `CombatRuntimeRuleData.csv` | 0 | 어떤 프리젠터도 소비하지 않는 디버그 cue(`STATE`/`ATTACK_BOX`) 발행 여부. 평소 0, 디싱크 재현 시에만 1. `MISS`/`IFRAME_BLOCK`은 이 플래그와 무관한 예산 제한 결과 표시 cue다. |
 | `MOVEMENT_CUE_INTERVAL_TICKS` | `CombatRuntimeRuleData.csv` | 4 | 의미 변경: 주기 스냅샷 간격 → **유닛당 `MOVE_TO` 최소 간격**. 목표 기반 이동 cue의 발행률 상한이다. |
 
 `MOVE_SAMPLE`(전 유닛 좌표 스냅샷)은 v8에서 `MOVE_TO`(유닛 1명의 목표 좌표)로 대체됐다.
