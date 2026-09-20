@@ -19,6 +19,7 @@ class LiveReleaseSafety(unittest.TestCase):
         cls.h.load_class('PlayerDBManagerComponent', {'MigrateBootstrapPayloads', 'LoadAndBootstrap'})
         cls.h.load_class('PersistenceRecoveryLogic')
         cls.h.load_class('PersistenceSessionOwnershipLogic')
+        cls.h.load_class('PaidCrystalReceiptStorageLogic')
         cls.h.load_class('ExplorationCheckpointStorageLogic', {'CollectReferenceKeys'})
         cls.h.load_class('PlayerSaveCoordinatorComponent', {'FlushOnLeave'})
 
@@ -42,26 +43,41 @@ class LiveReleaseSafety(unittest.TestCase):
             lock.Release=prior
         ''')
 
-    def test_session_exclusion_and_no_timeout_takeover(self):
+    def test_native_missing_receipt_and_read_failure_are_distinct(self):
+        self.lua.execute('''
+            local code,raw=0,nil
+            _DataStorageService={GetUserDataStorage=function()return {
+                GetAndWait=function()return code,raw end}end}
+            local logic=_PaidCrystalReceiptStorageLogic
+            local function read()return logic:ReadReceipt('profile','PaidCrystalV1:test')end
+            assert(read().ok and read().found==false)
+            code=1000002;assert(read().ok and read().found==false)
+            code=1000004;assert(not read().ok)
+            code=0;raw='';assert(read().found==true,'corrupt stored receipt must not become a new purchase')
+            raw='{"purchaseId":"test"}';assert(read().found and read().raw==raw)
+        ''')
+
+    def test_local_session_exclusion_and_automatic_restart_recovery(self):
         self.lua.execute('''
             Environment.IsPublishedPlay=function()return true end
-            local current=''
-            local seed=0
-            _SharedStorageLogic={ElectInitializer=function()seed=seed+1;return {ok=seed==1}end}
-            local context={storage={UserId='test-owner',GetAndWait=function()return 0,current end,
-                SetAndWait=function(_,key,value)current=value;return 0 end,
-                UpdateAndWait=function(_,key,expected,value)
-                    if current~=expected then return 2000000,current end
-                    current=value;return 0,value
-                end}}
+            isvalid=function(value)return value~=nil and value.destroyed~=true end
+            local function forbidden()error('durable user lock must not be consulted')end
+            local storage={UserId='test-owner',GetAndWait=forbidden,SetAndWait=forbidden,UpdateAndWait=forbidden}
+            local first,second={},{ }
+            local context={storage=storage,owner=first}
             local lock=_PersistenceSessionOwnershipLogic
             assert(lock:Acquire(context,'server-A').ok)
             assert(lock:Acquire(context,'server-A').ok)
+            context.owner=second
             assert(not lock:Acquire(context,'server-B').ok)
             assert(not lock:Release(context,'server-B'))
             assert(lock:Release(context,'server-A'))
             assert(lock:Acquire(context,'server-B').ok)
             assert(not lock:Release(context,'server-A'))
+            second.destroyed=true;context.owner={}
+            assert(lock:Acquire(context,'reconnect').ok,'destroyed entity cannot strand the account')
+            lock:OnEndPlay()
+            assert(lock:Acquire(context,'world-restart').ok,'no operator unlock after world teardown')
         ''')
 
     def test_backup_published_last_and_raw_restoration_candidate(self):

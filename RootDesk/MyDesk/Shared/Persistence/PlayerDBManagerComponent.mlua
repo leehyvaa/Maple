@@ -95,6 +95,7 @@ script PlayerDBManagerComponent extends Component
 		else
 			local backup = _PersistenceRecoveryLogic:Preserve(storageContext, self:GetStorageKeys())
 			if not backup.ok then return { ok = false, code = backup.code, transacts = 0 } end
+			if not isvalid(self) or not isvalid(self.Entity) then return { ok = false, code = "BOOTSTRAP_OWNER_GONE", transacts = 0 } end
 			local storageObservation = nil
 			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 				"BOOTSTRAP_WRITE", "TransactSetAndWait", batch.values, 0, "", 1) end)
@@ -136,6 +137,7 @@ script PlayerDBManagerComponent extends Component
 		-- Preserves the component API while bootstrap storage I/O lives in the STORAGE leaf.
 		if self.SessionToken == "" then self.SessionToken = _UtilLogic:NewGuid() end
 		if not self.SessionOwned then
+			storageContext.owner = self.Entity
 			local acquired = _PersistenceSessionOwnershipLogic:Acquire(storageContext, self.SessionToken)
 			if not acquired.ok then return acquired end
 			self.SessionOwned = true
@@ -586,7 +588,7 @@ script PlayerDBManagerComponent extends Component
 		self.LoadComplete = false
 		self.LoadSucceeded = false
 		log_error("DE-PH3 LOAD_FAILED reason=" .. reason .. " attempt=" .. tostring(self.LoadAttempt) .. " saveCalls=0")
-		local retryable = reason == "CATALOG_NOT_READY"
+		local retryable = reason == "CATALOG_NOT_READY" or reason == "SESSION_LOCAL_BUSY"
 			or string.find(reason, "BATCH_GET_", 1, true) == 1
 			or string.find(reason, "LEGACY_BATCH_GET_", 1, true) == 1
 		local exhausted = string.find(reason, "1000005", 1, true) ~= nil

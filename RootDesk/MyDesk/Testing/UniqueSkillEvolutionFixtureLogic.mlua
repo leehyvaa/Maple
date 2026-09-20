@@ -1,14 +1,14 @@
 @Logic
 script UniqueSkillEvolutionFixtureLogic extends Logic
 
-	@ExecSpace("Server")
+	@ExecSpace("ServerOnly")
 	method void RunDeterminism()
-		-- Maker-only RPC keeps long fixture execution on the normal server script scheduler.
+		-- Maker server-context invocation keeps fixtures off the client RPC surface.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
 		_CombatDeterminismFixtureLogic:RunDiagnostics()
 	end
 
-	@ExecSpace("Server")
+	@ExecSpace("ServerOnly")
 	method void Run()
 		-- Synthetic units only; never reads or mutates a player account.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
@@ -60,7 +60,7 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
 		log('DE-TEST EVOLUTION_SMOKE_PASS stages=50 repeat=2')
 	end
 
-	@ExecSpace("Server")
+	@ExecSpace("ServerOnly")
 	method void RunEdges()
 		-- Detached edge cases only; no account writes.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
@@ -168,7 +168,7 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
         log("DE-TEST EVOLUTION_EDGE_PASS checks="..tostring(checks))
 	end
 
-    @ExecSpace("Server")
+    @ExecSpace("ServerOnly")
     method void RunBattles()
         -- Full synthetic battle pipeline with real unit building, AI, MP, effect ticks and result serialization.
         if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end

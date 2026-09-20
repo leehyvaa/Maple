@@ -248,6 +248,7 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean RunSerializedSave(table keys, string reason, table receipt, boolean atomic)
 		-- Rejects overlapping writes before serialization; callers retain dirty data for retry.
+		if not isvalid(self) or not isvalid(self.Entity) then return false end
 		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
 		if self.WriteInProgress or manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then
 			return false
@@ -353,6 +354,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 			"PLAYER_ATOMIC", storageMethod, values, 0, reason, 1) end)
 		local code, successKeys = 0, nil
+		if not isvalid(self) or not isvalid(self.Entity) then return false end
 		if singleKeyBatch then
 			code, successKeys = storage:BatchSetAndWait(values)
 		else
@@ -433,6 +435,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local storageObservation = nil
 		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 			"PLAYER_DIRTY", "BatchSetAndWait", values, 0, reason, 1) end)
+		if not isvalid(self) or not isvalid(self.Entity) then return false end
 		local code, successKeys = storage:BatchSetAndWait(values)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		local writeBudget = _PersistenceBootstrapWriteBatchLogic:ReportAutosaveWriteBudget(

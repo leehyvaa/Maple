@@ -12,6 +12,9 @@ script PaidCrystalReceiptStorageLogic extends Logic
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		if code == 1000002 then return { ok = true, code = "OK", found = false } end
 		if code ~= 0 then return { ok = false, code = "PAID_RECEIPT_READ_" .. tostring(code) } end
+		-- Native Get returns success/nil for an absent key as well as NotFound on some paths.
+		-- An explicitly stored empty string is still a found, invalid receipt; never regrant it.
+		if raw == nil then return { ok = true, code = "OK", found = false } end
 		return { ok = true, code = "OK", found = true, raw = raw }
 	end
 

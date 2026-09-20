@@ -1065,6 +1065,6 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 ### 출시 저장 보호 경계 (2026-09-20)
 
-`PlayerDBManagerComponent`는 소유권 확보 후 읽기·완전성 확인·변환·검증을 수행한다. 기존 계정의 도메인 누락은 기본값 생성이 아닌 복구 필요 실패다. `PersistenceSessionOwnershipLogic`는 게시 계정의 정상 drain 이후 소유권을 해제하며 불확실한 세션은 보존한다. `PersistenceRecoveryLogic`는 릴리스별 최초 마이그레이션 전 원본과 참조 그래프를 별도 키에 보관한다. 보관 실패 시 주 계정 쓰기를 막는다.
+`PlayerDBManagerComponent`는 인스턴스 내 유효한 계정 엔티티의 중복 진입 확인 후 읽기·완전성 확인·변환·검증을 수행한다. 기존 계정의 도메인 누락은 기본값 생성이 아닌 복구 필요 실패다. `PersistenceSessionOwnershipLogic`는 영구 잠금 키를 사용하지 않아 엔티티 소멸·월드 재시작 뒤 수동 해제가 필요하지 않다. 불확실한 저장은 현재 엔티티의 gate를 닫으며, 퇴장 저장은 `UserLeaveEvent` 호출 경계에서 끝낸다. 게시 서버 장애·경합 보장은 별도 실증 대상이다. `PersistenceRecoveryLogic`는 릴리스별 최초 마이그레이션 전 원본과 참조 그래프를 별도 키에 보관한다. 보관 실패 시 주 계정 쓰기를 막는다.
 
 `OperationalFlagLogic`는 공지 Revision과 독립된 저장 문서·알림·30초 재조회로 갱신한다. 오래된/실패한 조회로 신규 업무를 허용하지 않는다. `GameRequestBridgeSupportLogic`의 인증된 변경 요청은 `OperationalRequestApplicationLogic`에서 서버 작업명별 운영 차단을 확인한다. 기존 결제 전달·탐험/시설 정산·시장 우편 복구는 신규 업무와 구분한다. 상세 계약은 `Docs/Operations/Live_Release_Hardening.md`를 따른다.
