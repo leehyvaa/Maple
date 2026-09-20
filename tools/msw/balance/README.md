@@ -15,6 +15,12 @@ CSV 숫자만 합산한 결과를 플레이 검증이라고 부르지 않습니�
 
 ## 장기·대량 분석 개발 경로 — 0.3.0-dev2
 
+자동 치료 projection 의존성 수정 뒤의 새 표준 전체 회귀는 **220 PASS / 1608.997s / exit 0**입니다.
+기록은 `runs/acceleration_autoheal_repair_20260921_01/full_regression_01/`에 있으며
+도구·테스트·시나리오와 명시 입력은 실행 시작/종료 해시가 같습니다. 위 0.2.1 기록이나
+인계된 이전 201 PASS를 이번 결과로 재사용한 것이 아닙니다.
+사용 범위와 실행 방법은 `FIRST_USE.md`, 완료된 기준·후보의 기획 관측은 `FIRST_USE_FINDINGS.md`를 확인하세요.
+
 `EXACT`는 기존 기본 실행 경로입니다. `runtime.mode`를 생략해도 정밀 경로를 사용합니다.
 `HYBRID`는 동결 전투 bank의 결과와 원본 탐험·정산을 연결합니다. `quality=PREVIEW`는
 조건이 같은 셀에서 다른 source seed의 공동 결과를 사용할 수 있으나, 독립 정확도 검증이 아닙니다.
@@ -93,6 +99,19 @@ source·scenario·tool·bank·계산/디스크 예산이 달라지면 재개를 
 자연 성장·승급·전체 리그 시즌 또는 대량 성능 검증을 대신하지 않습니다.
 
 ## 연결 검증과 재현 가능한 전체 작업 흐름
+
+자동 치료를 포함한 제한된 EXACT 기획 검토의 실행 방법과 결과 해석은 `FIRST_USE.md`를 참고하세요.
+같은 입력의 입장 비용 10→9가 재화와 플레이 횟수에 미친 실제 관측은 `FIRST_USE_FINDINGS.md`에 있습니다.
+새 첫 사용 흐름은 `python -B -X utf8 -m tools.msw.balance.first_use_validation_workflow --out <새_출력_폴더>`입니다.
+아래의 기존 성장 분기용 진단 workflow와 별도이며, 새 실행의 최종 status와 종료 코드로 통과 여부를 판단합니다.
+
+자동 치료 수정 뒤의 자연 7일 기록은 `runs/acceleration_autoheal_repair_20260921_01/natural_week_cohort_02`입니다.
+3계정 모두 관측 기간을 완료했고, 무료/에너지 예산 프로필은 각각 치료 시작/수령 6회와 탐험 정산 총 8회를 기록했습니다.
+탐험 8회는 첫 치료 수령 이후이며, 마지막 수령 이후에는 2회입니다. 각인 예산 프로필은 탐험 12회를 정산했습니다.
+세 계정의 원장은 PASS이며, 승급과 다이아 목표는 7일 관측기간 내 미관측(CENSORED)입니다.
+같은 폴더의 이전 `natural_week_cohort`는 실행 중 도구 변경으로 무효화된 기록이므로 인수 증거로 사용하지 않습니다.
+상세 행동 감사는 `runs/acceleration_activity_audit_20260921_01/autoheal_repaired_v3_review.json`을 확인하세요.
+달력 경과일, 실제 활동일, 탐험/리그 완료일을 서로 같은 처리량으로 세지 않습니다.
 
 고정 입력 `runs/baseline_inputs`를 유지한 상태에서 다음 명령은 무료/월정액 에너지/각인 예산 3프로필,
 입장 비용 10→9 후보, 별도 기준 재실행·동일 초기 상태 비교·명시적 목표 검사, 후보 9/8의 제한된 탐색, 원문 의도 AI 패키지,

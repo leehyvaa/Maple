@@ -327,6 +327,14 @@ def _install_action_dependencies(adapter, case, application):
             "CharacterPromotion", "EvaluateSlotKindRule", "CanPlaceSkill", "FindFirstEligibleEmptySlot",
             "ValidateLoadout"})
     if application in {"SkillEquipmentApplicationLogic", "EngravingInheritanceLogic", "FacilityJobApplicationLogic"}:
+        # The exploration bridge constructs a narrow DB-manager prototype. These
+        # applications project their reply *after* committing the unit of work;
+        # install the original projection entry points before invoking them. Never
+        # substitute an empty success reply or retry a post-commit host failure.
+        _load_selected(adapter, case, "PlayerDBManagerComponent", {
+            "BuildClientSnapshotJson", "BuildExpeditionHeader"})
+        _load_selected(adapter, case, "PlayerCoreDataComponent", {
+            "GetExpeditionProfile", "GetExpeditionProgression"})
         _complete_class(adapter, case, "PlayerClientSnapshotProjectorLogic")
         _complete_class(adapter, case, "PlayerRunStateClientProjectionSupportLogic")
         for name in ("FacilityPromotionCatalogLogic", "FacilityStateDomainLogic", "FacilityJobDomainLogic",

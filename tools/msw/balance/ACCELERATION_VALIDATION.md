@@ -199,3 +199,89 @@ manifest를 해시하도록 수정했다. 두 항목은 수정 전 2개 실패�
 `sweep`는 검증되지 않은 모형 결과를 확정적인 INFEASIBLE 또는 FEASIBLE로 바꾸지 않고
 UNVALIDATED로 남긴다. EXACT의 전투 카운터가 계측되지 않은 경우 null과 명시 상태를
 쓰며 전투가 0회라고 보고하지 않는다. 관련 판정·스키마·보고·재개 회귀 **38개 PASS/exit 0**을 회수했다.
+
+## 자동 치료 실제 실패 수정 및 중단 작업 회수 (2026-09-21)
+
+상세 원문과 과거 회귀 회수 기록은 `runs/acceleration_autoheal_repair_20260921_01/`에 있다.
+`prior_suite_recovery_and_preflight.json`의 201 tests / 1214.868s / OK / exit 0은
+사용자 인계로 전달된 session 55913의 기존 표준 단일 프로세스 discovery 결과다.
+새 실행 또는 `run_parallel.py` 결과가 아니다. 기존 RUNNING guard는 실행 중 캡처였으며 그대로 보존한다.
+
+`before_fix`의 실제 첫날 재현에서 free/energy 모두 치료 작업 JOB_1을 저장한 뒤
+`BuildClientSnapshotJson` 누락으로 실패했다. 원본 일반 치료 시작 비용은 0이며 즉시 완료 견적과 다르다.
+마지막 확인 상태를 최신 상태로 위장하지 않았고, 오류 후 후속 실행 차단을 유지했다.
+수정은 `domain_actions.py`에서 원본 projection 메서드와 getter를 누락된 prototype에 연결하는 8행이다.
+제품 mLua, 운영 CSV, shared harness/probe, baseline 및 frozen bank의 bytes는 이 수정 대상이 아니다.
+
+집중 회귀 `test_autoheal_projection`은 2 tests / 95.341s / OK / exit 0이었다.
+EXACT/경량 경로의 13개 도메인, 만료 1ms 전 거부, READY 저장, 수령, 중복 요청, 재출전을 대조했다.
+별도 음성 회귀는 실제 커밋 후 projection 오류와 마지막 확인 상태/진입 차단을 확인한다.
+그 집중 실행 중 타 감사 파일이 변경됐으므로 이 결과 자체를 전역 동결 전체 회귀로 부르지 않는다.
+
+첫 7일 통합 시도 `natural_week_cli_01`은 source drift 감지로 exit 4였고 인수에서 제외했다.
+기존 파일은 보존했다. 별도 `natural_week_cli_02`의 session 99365 종료 결과는
+**exit 0 / wrapper 128.0698449s / 3계정 완료 / 탐험 28회 / 리그 19회**이며 시작·종료 해시가 같았다.
+중단 후에는 이 종료 결과를 회수했으며 같은 명령을 중복 실행하지 않았다.
+
+무료/에너지 예산 계정은 각각 치료 시작/수령 6회, 탐험 총 8회, 리그 6회, 최종 레벨 [4,4,4]다.
+탐험 8회는 첫 치료 수령 이후에 완료됐으며, 마지막 치료 수령 이후 완료된 탐험은 2회다.
+각인 예산 계정은 탐험 12회, 리그 7회, 레벨 [5,5,5]이며 마지막 치료 요청은
+`CHARACTER_LEVELUP_PENDING`으로 원본에서 거부됐다. 세 원장 모두 PASS이고 host unknown은 false다.
+승급/다이아는 모두 CENSORED이며 반복 승급·전체 시즌 검증으로 확대하지 않는다.
+
+실제 전투 326회 중 정확 캐시 재사용 16회, 원본 310회다. 약 4.91% 재사용률은 대량 가속 인수가 아니다.
+관측 기간은 21계정-일, 의미 있는 활동일도 21계정-일이지만 탐험/리그 완료가 있는 날은 19계정-일이다.
+최대 관측 worker lifetime peak는 615,018,496 bytes이며 동시 전체 메모리 최대값은 측정하지 않았다.
+공개 events에는 명시적인 READY delta가 없어 7일 감사의 READY 관측은 null로 유지한다.
+정확한 READY 시각/저장 검증은 위 집중 회귀의 별도 증거다.
+
+## 수정본의 새 전체 회귀 — 220 PASS
+
+`runs/acceleration_autoheal_repair_20260921_01/full_regression_01/`에 새 표준 실행을 기록했다.
+session 35303은 실제 종료까지 회수됐고, 결과는 **220 tests / 1608.997s / OK / exit 0**이다.
+recorder wall-time은 1610.3034132s이며 `accepted_frozen_execution=true`다.
+이번 guard는 `BEFORE_CHILD_PROCESS_START`에 캡처했고, 도구·테스트·시나리오 89파일 및
+명시 입력의 시작/종료 SHA가 같았다. 이전 201 tests 인계 기록과 별개의 실행이다.
+
+실제 child 명령은 다음과 같으며 `run_parallel.py`를 사용하지 않았다.
+
+```powershell
+python -B -X utf8 -m unittest discover -s tools/msw/balance/tests -p "test_*.py" -v
+```
+
+새 치료 양성/음성 2개, 활동 감사 10개, 첫 사용 workflow 7개를 포함한다.
+또한 원본 변환 대조는 582개 mLua/7,712개 메서드에 대해 다시 수행했다.
+stdout의 감사 출력 경로 INPUT_ERROR 2개는 예상한 음성 테스트이며 전체 child 실패가 아니다.
+stderr 로그 SHA는 `9cf75734afe67f7ec326a7a55a559a7daa32df8babacbf058203637e678b3682`다.
+
+이 회귀는 별도 첫 사용 workflow 및 일부 타 작업과 동시 실행됐다. 따라서 시간은
+해당 실행의 실제 관측값이지 단독 벤치마크나 가속 배수 인수 값이 아니다.
+220 PASS도 아직 실행 중인 단계나 원래 장기·대량 계획 전체의 완료를 대신하지 않는다.
+
+## 자연 30일 확장 — 실제 실패 보존
+
+`runs/acceleration_natural_month_20260921_01/`에서 원래 자연 7일 입력을 별도 사본으로 확장했다.
+변경한 필드는 id, description, horizon_days=30, report_days=[1,7,14,30]뿐이다.
+3프로필, seed=11, 초기 재화·치료·행동 정책·15분 접속·bank·원본 보충 예산 1024는 그대로다.
+원본 입력 bytes와 모든 비허용 필드의 일치를 `input_validation.json`에 기록했다.
+
+첫 실행은 **exit 4 / wrapper 345.2523141s / PARTIAL_EXECUTION_ERRORS**였다.
+시작·종료 도구/입력/bank 해시는 같았지만 성공 실행은 아니다. stdout의 accounts=3/3은
+처리 결과 3개가 기록됐다는 뜻이며 **30일 완료 계정 수는 0**이다. 자동 재실행하지 않았다.
+
+무료 계정은 17일 관측 중 탐험 17회와 리그 14회를 정산한 뒤
+`AUTHORED_LIVE / LUAERROR / TreasureChestUnlockSupportLogic / Advance / line 9`에서 멈췄다.
+`host_state_unknown=true`, `LAST_VERIFIED_BEFORE_HOST_ERROR`이며 원장도 UNKNOWN이다.
+원장 불일치가 원인은 아니었다. 해당 계정의 관측 차이 109개는 unexplained_difference=0이지만,
+실행이 불완전하므로 UNKNOWN_INCOMPLETE_ACCOUNT로 유지한다. 오류 뒤 승급·다이아 목표를 CENSORED로 바꾸지 않는다.
+보물상자 지원 의존성 누락의 정확한 지점은 별도 원본 호스트 재현으로 확인한다.
+
+에너지/각인 계정은 `BrokenProcessPool` / ERROR_WORKER이며 확정 계정 산출물이 없다.
+미확정 partial events는 원인 진단에만 사용하고 모집단·최종 성장·처리량으로 집계하지 않는다.
+OS에는 Python worker의 access violation(0xc0000005)이 기록됐지만 PID와 profile의 매핑은 없으므로
+어느 프로필이 직접 충돌했는지나 메모리 부족이 원인이라고 단정하지 않는다.
+
+상세 원문은 `terminal_review_v1.json`, 원장/호스트 구분은
+`terminal_review_host_ledger_distinction_v2.json`이다. 활동 감사도 exit 4이며
+`INCOMPLETE_OR_ERROR_EVIDENCE_AUDIT`, complete=0, incomplete/error=3, integrity_errors=[]다.
+이 실행은 첫 사용 EXACT workflow와 동시였고 W2/W3·속도·전체 시즌·장기 안정성 인수 자료가 아니다.

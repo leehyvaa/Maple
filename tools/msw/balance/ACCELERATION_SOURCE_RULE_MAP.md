@@ -66,6 +66,20 @@ CLAIMABLE 전이는 보존 대상이다. `Shared/Storage/ExplorationCheckpointSt
 치료/승급의 READY 갱신은 최신 aggregate에 남긴다. 최초 window의 `balanceLightData`를
 재사용하여 원본의 `GET_LIFECYCLE` 결과를 덮는 방식은 허용하지 않는다.
 
+## 치료 확정과 응답 projection의 분리
+
+`Facility/Application/FacilityJobApplicationLogic.mlua:307–340`의 `StartLifecycleJob`은
+338–339행에서 `FinalizeUnitOfWork`를 실행한 뒤 340행에서 `SnapshotResult`를 호출한다.
+같은 파일 22–26행의 응답 구성은 DB manager의 원본 `BuildClientSnapshotJson`에 의존한다.
+따라서 응답 구성 실패를 저장 전 실패로 해석하거나 같은 치료를 자동 재실행하면 안 된다.
+
+분석 호스트의 `domain_actions.py`는 이 경계에 도달하기 전에 기존 prototype에서 누락된
+`BuildClientSnapshotJson`, `BuildExpeditionHeader`와 PlayerCore의 원본 getter를 선택 설치한다.
+원본 치료 규칙, 이미 생성된 instance, 저장된 작업, 실패 계정의 unknown 상태를 대체하지 않는다.
+자연 입력에서 일반 대기 치료 비용은 0이었으며 `instantGoldCost`는 별도 즉시 완료 견적이다.
+새 회귀는 만료 1ms 전 거부, 정확한 만료 시각의 READY 확정, 수령 및 중복 방지를 원본과 대조한다.
+7일 공개 원장에 READY delta가 없다는 사실은 별도로 남기며, 수령 성공에서 그 delta를 만들어내지 않는다.
+
 ## 원문 변환 캐시와 실행 상태의 분리
 
 `source_recipe_cache.py`는 고정 `tools/msw/mlua_test_harness.py`의 정확한 두 regex 경계만
