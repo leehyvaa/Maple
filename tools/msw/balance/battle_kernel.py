@@ -181,9 +181,17 @@ def validate_authored_battle_result(result: Any, *, expected_seed: int | None = 
             or party_protection != values["partyProtectionDone"]:
         raise KernelIntegrityError("authored battle party aggregate metrics disagree with partyStates")
 
-    defeated = result.get("defeatedMonsterIds")
-    if not isinstance(defeated, list) or any(not isinstance(value, str) or not value for value in defeated):
+    defeated_raw = result.get("defeatedMonsterIds")
+    if defeated_raw == {}:
+        defeated: list[Any] = []
+    elif isinstance(defeated_raw, list):
+        defeated = defeated_raw
+    else:
         raise KernelIntegrityError("authored battle defeatedMonsterIds must be an array of nonempty strings")
+    if any(not isinstance(value, str) or not value for value in defeated):
+        raise KernelIntegrityError("authored battle defeatedMonsterIds must be an array of nonempty strings")
+    if len(defeated) != values["monsterDefeated"]:
+        raise KernelIntegrityError("authored battle defeatedMonsterIds count disagrees with monsterDefeated")
     cues = result.get("cues")
     if not isinstance(cues, list) or any(not isinstance(cue, dict) for cue in cues):
         raise KernelIntegrityError("authored battle cues must be an array of objects")
