@@ -968,6 +968,8 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 비용·시간 확인 → 확인 순서로 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨 및 보유/필요 재료를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급 가속권 사용·판매와 시설 화면의 교관 해제를 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
 
+성장·시설 표현은 서버 거래와 분리된다. `CharacterGrowthPresentationLogic`은 `PostSettlementGrowthQueueLogic`이 성장 확정 전후로 수집한 기본 스탯과 오퍼 레벨을 받아 아바타·숫자 릴·스프라이트 육각 그래프를 표시한다. `SkillChoiceUILogic`은 같은 화면의 오른쪽 영역만 기존 스킬 선택 경로로 전환하고 다른 모드 진입 시 원래 배치를 복구한다. `FacilityProgressPresentationLogic`은 `FacilityManagementUILogic`이 요청 ID로 일치시킨 성공 응답의 전후 시설 레벨만 사용한다. 영입은 공개 세대 번호·준비 제한 시간으로 늦은 외형 콜백을 차단한다. `ExpeditionMaintenanceLifecycleSupportLogic`은 방출 견적의 이름과 성공 응답의 `releasePayout`을 보관하여 작별 확인 → 이적자금 안내를 표시하며 추가 지급 RPC를 보내지 않는다.
+
 치료소 구현 소유권은 다음과 같다. `FacilityManagementUILogic`은 기존 SCOUT/ALL 모드와 조회·응답을 유지하며 `FacilityClinicUILogic`이 치료 슬롯·성장 선호 연결·시설 업그레이드 팝업을 표시한다. `ClinicSlotPolicyLogic`은 서버와 클라이언트가 공유하는 5슬롯 점유 정책이다. 치료 시작 Application은 지정 슬롯을 검사하고 비용과 `clinicSlotIndex`를 같은 UoW에 저장한다. 기존 시설·작업 패널은 숨겨진 호환 구조로 남으며 사용자 진입점은 치료소다. 팝업은 같은 화면 내부에서 열고, `UIScreenDismissLogic`이 바깥 화면 복귀보다 내부 팝업 닫기를 먼저 처리한다.
 
 테스트 예약은 `ExplorationTestOverrideLogic`이 소유한다. `ArmInvasion`은 Resources의 1회 예약을 저장하고, `ConsumeInvasion`은 수동·자동 출발 UoW 안에서 예약을 해당 탐험의 고정 환경으로 옮긴다. `DimensionalInvasionDomainLogic`은 Maker에서만 첫 진행 틱 강제 발동을 적용한다. 출발 저장 실패의 예약 복원과 이미 진행 중인 탐험의 환경 불변성을 유지한다.

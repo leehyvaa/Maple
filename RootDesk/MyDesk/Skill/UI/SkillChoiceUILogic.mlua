@@ -94,6 +94,9 @@ script SkillChoiceUILogic extends Logic
 	property string ParentReturnMode = ""
 
 	property string LevelUpSummaryText = ""
+	property table OriginalGrowthLayout = nil
+	property boolean GrowthLayout = false
+	property number GrowthInputGuard = 0
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -210,6 +213,9 @@ script SkillChoiceUILogic extends Logic
 	method void Open(table payload)
 		-- Opens the owning client UI surface.
 		self:CloseSkillConfirmPopup()
+		local continued = payload.continueGrowth == true and self.CharacterId == payload.characterId
+		self:ConfigureGrowthLayout(continued)
+		if continued then _CharacterGrowthPresentationLogic:ShowSkills() else _CharacterGrowthPresentationLogic:Clear() end
 		self.Mode = "SKILL"
 		self.ParentReturnMode = payload.returnMode or ""
 		self.CharacterId = payload.characterId or ""
@@ -267,6 +273,8 @@ script SkillChoiceUILogic extends Logic
 		self.StatusText.Text = ""
 		self.SelectedText.Text = payload.hasSkillChoice == true
 			and _PresentationCopyCatalogLogic:Text("ui.growthqueue.005") or ""
+		self:ConfigureGrowthLayout(true)
+		_CharacterGrowthPresentationLogic:Begin(payload)
 		self:Render()
 		log("DE-UI LEVEL_UP_SUMMARY_OPEN character=" .. self.CharacterId .. " offer=" .. self.OfferId)
 	end
@@ -491,6 +499,9 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenRetirement(table payload)
+		-- Restores the original retirement layout before populating its controls.
+		self:ConfigureGrowthLayout(false)
+		_CharacterGrowthPresentationLogic:Clear()
 		-- Opens retirement in the owning client UI surface.
 		self:CloseSkillConfirmPopup()
 		local character = payload.character or payload
@@ -770,10 +781,12 @@ script SkillChoiceUILogic extends Logic
 		-- Renders the level-up summary mode without exposing its controls to other modes.
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.growthqueue.001")
 		self.GuideText.Text = self.LevelUpSummaryText
+		self.GuideText.Entity.Enable = not self.GrowthLayout
+		self.SelectedText.Entity.Enable = not self.GrowthLayout
 		self.GeneralButton.Entity.Enable = true
 		self.InheritedButton.Entity.Enable = false
 		self.RejectButton.Entity.Enable = false
-		self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.growthqueue.003")
+		self.GeneralButton.Entity.TextGUIRendererComponent.Text = "계속"
 		self.InheritedButton.Entity.TextGUIRendererComponent.Text = ""
 		self.RejectButton.Entity.TextGUIRendererComponent.Text = ""
 		for _, button in ipairs(self:GetSlotButtons()) do
@@ -903,7 +916,15 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
-		-- Closes the owning client UI surface.
+		-- Settles growth first, then continues inside the same popup without losing the avatar.
+		if self.Mode == "LEVEL_UP_SUMMARY" then
+			if self.GrowthInputGuard > 0 then return end
+			if _CharacterGrowthPresentationLogic:FinishAnimation() then self.GrowthInputGuard = 0.18 return end
+			self.GrowthInputGuard = 0.25
+			_PostSettlementGrowthQueueLogic:OnSummaryConfirmed()
+			return
+		end
+		_CharacterGrowthPresentationLogic:Clear()
 		self:CloseSkillConfirmPopup()
 		self.ScreenRoot.Enable = false
 		local returnMode = self.ParentReturnMode ~= "" and self.ParentReturnMode or self.Mode
@@ -913,6 +934,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases runtime resources owned by skill choice ui logic.
+		_CharacterGrowthPresentationLogic:Clear()
 		if self.Handlers == nil then
 			return
 		end
@@ -983,7 +1005,57 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
+		_CharacterGrowthPresentationLogic:Clear()
+		self:ConfigureGrowthLayout(false)
 		self:CloseSkillConfirmPopup()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfigureGrowthLayout(boolean enabled)
+		-- Reuses existing skill handlers while moving their controls into the right-hand panel.
+		local body = self.GeneralButton.Entity.Parent
+		local targets = {body, self.GuideText.Entity, self.GeneralButton.Entity, self.InheritedButton.Entity,
+			self.RejectButton.Entity, self.SelectedText.Entity, self.StatusText.Entity}
+		for _, button in ipairs(self:GetSlotButtons()) do table.insert(targets, button.Entity) end
+		if self.OriginalGrowthLayout == nil then
+			self.OriginalGrowthLayout = {}
+			for _, entity in ipairs(targets) do
+				local t = entity.UITransformComponent
+				self.OriginalGrowthLayout[entity] = {pos=t.anchoredPosition, size=t.RectSize, min=t.AnchorsMin, max=t.AnchorsMax, pivot=t.Pivot}
+			end
+		end
+		self.GrowthLayout = enabled
+		for entity, old in pairs(self.OriginalGrowthLayout) do
+			if isvalid(entity) then
+				local t = entity.UITransformComponent
+				t.AnchorsMin=old.min t.AnchorsMax=old.max t.Pivot=old.pivot t.RectSize=old.size t.anchoredPosition=old.pos
+			end
+		end
+		self.GuideText.Entity.Enable = true self.SelectedText.Entity.Enable = true
+		for i=1,5 do
+			local label=body:GetChildByName("Slot"..tostring(i).."Label",false)
+			if isvalid(label) then label.Enable=not enabled end
+		end
+		if not enabled then return end
+		local place=function(entity,x,y,w,h)
+			local t=entity.UITransformComponent
+			t.AnchorsMin=Vector2(0.5,0.5) t.AnchorsMax=Vector2(0.5,0.5) t.Pivot=Vector2(0.5,0.5)
+			t.RectSize=Vector2(w,h) t.anchoredPosition=Vector2(x,y)
+		end
+		place(body,230,-35,720,610)
+		place(self.GuideText.Entity,0,185,640,140)
+		place(self.GeneralButton.Entity,-170,-236,300,88)
+		place(self.InheritedButton.Entity,170,-236,300,88)
+		place(self.RejectButton.Entity,0,-140,340,88)
+		place(self.SelectedText.Entity,0,88,640,65)
+		place(self.StatusText.Entity,0,-295,680,35)
+		for i, button in ipairs(self:GetSlotButtons()) do place(button.Entity,(i-1)%3*220-220,5-math.floor((i-1)/3)*96,210,88) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Prevents one fast click from acknowledging two adjacent growth steps.
+		self.GrowthInputGuard = math.max(0, self.GrowthInputGuard - delta)
 	end
 
 end

@@ -229,26 +229,17 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 		if requestSerial ~= view.ScoutRevealSerial or not view.ScreenRoot.Enable then
 			return
 		end
-		if not loaded then
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.008")
-			return
-		end
+		if view._T.scoutRevealFinished == requestSerial then return end
+		view._T.scoutRevealFinished = requestSerial
+		if view.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(view.ScoutRevealTimerId) end
+		view.ScoutRevealTimerId = 0
 		view.ScoutRevealOverlayEntity.Enable = true
+		if isvalid(view.ScoutRevealStatsEntity) then view.ScoutRevealStatsEntity.Enable = false end
 		if isvalid(view.ScoutRevealAvatarEntity) then
 			view.ScoutRevealAvatarEntity.Enable = false
-			_AvatarAppearanceUILogic:Apply(view.ScoutRevealAvatarEntity, reveal.appearance)
-			if view.ScoutRevealTimerId > 0 then
-				_TimerService:ClearTimer(view.ScoutRevealTimerId)
-			end
-			local settleSeconds = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_REVEAL_SETTLE_SECONDS")
-			view.ScoutRevealTimerId = _TimerService:SetTimerOnce(function()
-				view.ScoutRevealTimerId = 0
-				if requestSerial == view.ScoutRevealSerial and isvalid(view.ScoutRevealOverlayEntity)
-					and view.ScoutRevealOverlayEntity.Enable and isvalid(view.ScoutRevealAvatarEntity) then
-					view.ScoutRevealAvatarEntity.Enable = true
-				end
-			end, math.max(0, settleSeconds))
+			if loaded then _AvatarAppearanceUILogic:Apply(view.ScoutRevealAvatarEntity, reveal.appearance) end
 		end
+		if requestSerial ~= view.ScoutRevealSerial or not view.ScreenRoot.Enable then return end
 		local stats = reveal.stats or {}
 		local rawName = reveal.baseName or reveal.displayName or _PresentationCopyCatalogLogic:Text("ui.facility.009")
 		local tag = reveal.personalityTag or ""
@@ -274,6 +265,22 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 		if isvalid(view.ScoutRevealStatsEntity) then
 			view.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = table.concat(lines, "\n")
 		end
+		local settleSeconds = loaded and _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_REVEAL_SETTLE_SECONDS") or 0
+		view.ScoutRevealTimerId = _TimerService:SetTimerOnce(function()
+			-- Exposes the identity and abilities together after costume application has settled.
+			if requestSerial ~= view.ScoutRevealSerial or not view.ScreenRoot.Enable then return end
+			view.ScoutRevealTimerId = 0
+			local ready = loaded and isvalid(view.ScoutRevealAvatarEntity)
+				and _AvatarAppearanceUILogic:IsApplied(view.ScoutRevealAvatarEntity, reveal.appearance)
+			if isvalid(view.ScoutRevealAvatarEntity) then view.ScoutRevealAvatarEntity.Enable = ready end
+			if isvalid(view.ScoutRevealStatsEntity) then
+				view.ScoutRevealStatsEntity.Enable = true
+				_UIPresentationMotionLogic:Play(view.ScoutRevealStatsEntity, "POP_IN")
+				if ready then _UIPresentationMotionLogic:Play(view.ScoutRevealAvatarEntity, "POP_IN") end
+				if not ready then view.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = view.ScoutRevealStatsEntity.TextGUIRendererComponent.Text .. "\n외형을 불러오지 못했습니다." end
+			end
+			log("DE-SCOUT REVEAL_READY character=" .. tostring(reveal.characterId or "") .. " avatar=" .. tostring(ready))
+		end, math.max(0.01, settleSeconds))
 		log("DE-SCOUT REVEAL_OPEN character=" .. tostring(reveal.characterId or "") .. " name=" .. name)
 	end
 

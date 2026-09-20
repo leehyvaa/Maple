@@ -246,6 +246,9 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if view == nil or view:FindCharacter() == nil or view.Bridge == nil then return end
 		view.PendingReleaseVersion = 0
 		view.PendingCharacterAction = "RELEASE"
+		view.ReleaseCancelButton.Entity.Enable = true
+		view._T.releaseCharacterId = view.SelectedCharacterId
+		view._T.releaseReceipt = nil
 		view.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.asset.203")
 		view.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.031")
 		view.ReleaseConfirm.Enable = true
@@ -260,6 +263,16 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	method void SupportConfirmRelease(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
+		if view.PendingCharacterAction == "RELEASE_FAREWELL" then
+			local receipt = view._T.releaseReceipt or {}
+			view.PendingCharacterAction = "RELEASE_PAYOUT"
+			view.ReleaseTitleText.Text = "이적자금 수령"
+			_UIPresentationMotionLogic:Play(view.ReleaseQuoteText.Entity, "POP_IN")
+			view.ReleaseQuoteText.Text = "이적자금으로 <color=#B17A18>" .. tostring(receipt.payout or 0) .. " 메소</color>를 받았습니다."
+			log("DE-RELEASE PAYOUT_PRESENT amount=" .. tostring(receipt.payout or 0))
+			return
+		end
+		if view.PendingCharacterAction == "RELEASE_PAYOUT" then self:SupportCancelRelease(sessionKey) return end
 		if _ExpeditionMaintenanceActionControllerLogic:ConfirmPromotionAction(view) then
 			if view.PendingCharacterAction == "NOTICE" then self:SupportCancelRelease(sessionKey) end
 			return
@@ -270,7 +283,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local requestId = "market-release-" .. _UtilLogic:NewGuid()
 		view._T.maintenanceRequestIds = view._T.maintenanceRequestIds or {}
 		view._T.maintenanceRequestIds.ReleaseCharacter = requestId
-		_GameRequestBridgeMarketLogic:RequestReleaseCharacter(view.Bridge, view.SelectedCharacterId,
+		_GameRequestBridgeMarketLogic:RequestReleaseCharacter(view.Bridge, view._T.releaseCharacterId or view.SelectedCharacterId,
 			view.PendingReleaseVersion, requestId)
 	end
 	@ExecSpace("ClientOnly")
@@ -278,6 +291,9 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 		view.ReleaseConfirm.Enable = false
+		view._T.releaseReceipt = nil
+		view.ReleaseCancelButton.Entity.Enable = true
+		_UIPresentationMotionLogic:Cancel(view.ReleaseQuoteText.Entity)
 		view.PendingReleaseVersion = 0
 		view.PendingCharacterAction = ""
 		local requestIds = view._T.maintenanceRequestIds or {}
@@ -315,6 +331,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		end
 		if operation == "MarketReleaseQuote" then
 			view.PendingReleaseVersion = payload.characterDataVersion or 0
+			view._T.releaseCharacterName = tostring(payload.characterName or "")
 			view.ReleaseQuoteText.Text = tostring(payload.characterName) .. _PresentationCopyCatalogLogic:Text("ui.facility.046")
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.047") .. tostring(payload.releasePayout)
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.048")
@@ -322,7 +339,15 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.048") .. _PresentationCopyCatalogLogic:Text("ui.facility.050")
 			view.ReleaseConfirmButton.Entity.Enable = true
 		elseif operation == "ReleaseCharacter" then
-			view.ReleaseConfirm.Enable = false
+			view._T.releaseReceipt = { name = view._T.releaseCharacterName or "대원", payout = payload.releasePayout or 0 }
+			view.PendingCharacterAction = "RELEASE_FAREWELL"
+			view.ReleaseCancelButton.Entity.Enable = false
+			_UIPresentationMotionLogic:Play(view.ReleaseQuoteText.Entity, "POP_IN")
+			view.ReleaseConfirm.Enable = true
+			view.ReleaseConfirmButton.Entity.Enable = true
+			view.ReleaseTitleText.Text = "새로운 여정"
+			view.ReleaseQuoteText.Text = view._T.releaseReceipt.name .. "는 새로운 여정을 떠났습니다."
+			log("DE-RELEASE FAREWELL name=" .. view._T.releaseReceipt.name)
 			view.PendingReleaseVersion = 0
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051")
 				.. tostring(payload.releasePayout or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")

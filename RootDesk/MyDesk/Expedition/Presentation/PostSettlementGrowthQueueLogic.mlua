@@ -27,6 +27,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 	property string Phase = "IDLE"
 
 	property table LastResolvedOffer = nil
+	property table BeforeGrowthStats = nil
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -211,6 +212,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 			return
 		end
 		self.CurrentOfferId = nextPlan.offerId or ""
+		self.BeforeGrowthStats = {}
+		for key, value in pairs(nextCharacter.stats or {}) do self.BeforeGrowthStats[key] = value end
 		self.Phase = "RESOLVING"
 		self.WaitingResolve = true
 		self.LastResolvedOffer = nil
@@ -256,6 +259,17 @@ script PostSettlementGrowthQueueLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string FormatStatDifference(table before, table after)
+		-- Reports only committed base-stat increases, including resolved offers removed from the snapshot.
+		local parts = {}
+		for _, key in ipairs({"str","agi","int","vit","sense","luck"}) do
+			local amount = ((after or {})[key] or 0) - ((before or after or {})[key] or 0)
+			if amount > 0 then table.insert(parts, _ClientDisplaySettingsLogic:StatLabel(key) .. " +" .. tostring(amount)) end
+		end
+		return #parts > 0 and table.concat(parts, "  ·  ") or "이번 레벨에는 능력치 변화가 없습니다."
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowLevelUpSummary(table character, table offer)
 		-- Opens the shared skill-choice surface in summary mode for gained stats.
 		local result = offer ~= nil and offer.result or {}
@@ -263,8 +277,12 @@ script PostSettlementGrowthQueueLogic extends Logic
 			characterId = character.characterId,
 			offerId = offer.offerId or self.CurrentOfferId,
 			displayName = _ExpeditionMaintenanceRosterPolicyLogic:CharacterDisplayName(character),
-			level = character.level or (offer.level or 0),
-			gainedStatsText = self:FormatGainedStats(result.gainedStats),
+			level = offer.level or character.level or 1,
+			previousLevel = math.max(1, (offer.level or character.level or 1) - 1),
+			previousStats = self.BeforeGrowthStats or character.stats or {},
+			stats = character.stats or {},
+			appearance = character.renderAppearance or character.appearance,
+			gainedStatsText = self:FormatStatDifference(self.BeforeGrowthStats, character.stats),
 			hasSkillChoice = offer.state == "SKILL_CHOICE"
 		}
 		self.Phase = "SUMMARY"
@@ -272,13 +290,17 @@ script PostSettlementGrowthQueueLogic extends Logic
 		log("DE-GROWTH-Q SUMMARY character=" .. tostring(payload.characterId)
 			.. " level=" .. tostring(payload.level)
 			.. " gained=" .. tostring(payload.gainedStatsText) .. " skillChoice=" .. tostring(payload.hasSkillChoice))
-		_UIScreenStateLogic:Navigate("OPEN_LEVEL_UP_SUMMARY", _HttpService:JSONEncode(payload))
+		if _SkillChoiceUILogic.ScreenRoot.Enable and _SkillChoiceUILogic.Mode == "LEVEL_UP_SUMMARY" then
+			_SkillChoiceUILogic:OpenLevelUpSummary(payload)
+		else
+			_UIScreenStateLogic:Navigate("OPEN_LEVEL_UP_SUMMARY", _HttpService:JSONEncode(payload))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnSummaryConfirmed()
 		-- Continues after the player acknowledges the level-up summary.
-		if not self.Active then
+		if not self.Active or self.WaitingResolve or self.WaitingLoad or self.Phase ~= "SUMMARY" then
 			return
 		end
 		local character = self:FindCharacter(self.CurrentCharacterId)
@@ -292,7 +314,12 @@ script PostSettlementGrowthQueueLogic extends Logic
 			plan.payload.returnMode = "POST_SETTLEMENT"
 			self.Phase = "SKILL"
 			self.CurrentOfferId = plan.payload.offerId or self.CurrentOfferId
-			_UIScreenStateLogic:Navigate("OPEN_SKILL_CHOICE", _HttpService:JSONEncode(plan.payload))
+			if _SkillChoiceUILogic.ScreenRoot.Enable and _SkillChoiceUILogic.Mode == "LEVEL_UP_SUMMARY" then
+				plan.payload.continueGrowth = true
+				_SkillChoiceUILogic:Open(plan.payload)
+			else
+				_UIScreenStateLogic:Navigate("OPEN_SKILL_CHOICE", _HttpService:JSONEncode(plan.payload))
+			end
 			return
 		end
 		self:ContinueQueue()

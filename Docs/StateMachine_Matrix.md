@@ -513,7 +513,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | RUNNING | 메소 즉시완료 확인 | 서버 견적 차감·치료 수령을 같은 UoW로 확정, CLAIMED·슬롯 해제. 이미 자연 완료되었으면 무료 |
 | READY | 해당 슬롯 완료 수령 | 부상 회복·CLAIMED, 슬롯 해제 |
 | RUNNING/READY | 취소 확인·서버 성공 | CANCELLED, 규칙에 따른 환불·슬롯 해제 |
-| SCOUT/LIFECYCLE | 업그레이드 | 같은 화면 내부 UPGRADE, 보유/필요 재료·다음 레벨 표시 |
+| SCOUT/LIFECYCLE | 업그레이드 | 같은 화면 내부 UPGRADE → 일치하는 성공 응답 → 상단 펼침·레벨 릴 → 자동 마감. 실패는 비용 안내로 복귀 |
 | SELECT/UPGRADE/CANCEL | X·바깥 클릭·ESC | 내부 팝업만 닫음; 새로운 변경 요청 없음 |
 | SCOUT | 성장 선호 변경 | 기존 RequestSetScoutPreference로 서버 검증·응답 반영 |
 

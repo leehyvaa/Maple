@@ -1,0 +1,149 @@
+@Logic
+script CharacterGrowthPresentationLogic extends Logic
+
+	property Entity PortraitPanel = "46e412d6-1bec-4c81-92cf-718e5914d047"
+	property Entity Avatar = "e5b62037-5d94-4fdc-9a2c-adc05d8fa014"
+	property TextGUIRendererComponent NameText = "e028a7fc-2fd3-421b-8904-53238665f49b"
+	property Entity LevelRoll = "015d63a1-fb7a-42ba-a32f-ee2a7adc81f8"
+	property Entity StatsPanel = "423ace19-397d-4fe3-8afc-b7234cce5252"
+	property Entity Radar = "87690fcf-4895-4085-b129-baa35298d6ce"
+	property TextGUIRendererComponent GainText = "1ac87581-ed58-4de0-aeb4-29d68f1e1ed0"
+	property table Payload = nil
+	property integer Generation = 0
+	property number Elapsed = 0
+	property number FrameRemaining = 0
+	property boolean Animating = false
+	property boolean AppearanceReady = false
+	property number AppearanceWait = 0
+	property number AppearanceSettle = 0
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table payload)
+		-- Holds one confirmed growth result while the same surface proceeds to skill selection.
+		self:Clear()
+		self.Payload = payload
+		local generation = self.Generation
+		self.PortraitPanel.Enable = true
+		self.StatsPanel.Enable = true
+		self.LevelRoll.Enable = true
+		self.NameText.Text = payload.displayName or "탐험대원"
+		self.GainText.Text = payload.gainedStatsText or ""
+		self.Avatar.Enable = false
+		self.AppearanceWait = 2
+		self.Animating = true
+		self:Draw(0)
+		local appearance = payload.appearance
+		if appearance ~= nil then
+			_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
+				if self.Generation ~= generation or self.Payload ~= payload then return end
+				if loaded then
+					_AvatarAppearanceUILogic:Apply(self.Avatar, appearance)
+					if self.Generation ~= generation or self.Payload ~= payload then return end
+					self.AppearanceReady = _AvatarAppearanceUILogic:IsApplied(self.Avatar, appearance)
+					self.AppearanceSettle = 0.15
+				else
+					self.AppearanceWait = 0
+				end
+			end)
+		else self.AppearanceWait = 0 end
+		log("DE-GROWTH-VIS BEGIN character=" .. tostring(payload.characterId) .. " from=" .. tostring(payload.previousLevel) .. " to=" .. tostring(payload.level))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RollNumber(Entity roll, integer fromLevel, integer toLevel, number progress)
+		-- Slides adjacent numbers vertically through a clipped viewport like a number reel.
+		local p = math.max(0, math.min(1, progress))
+		local value = fromLevel + (toLevel - fromLevel) * (1 - (1 - p)^3)
+		local whole = math.floor(value)
+		local fraction = value - whole
+		if p >= 1 then whole = toLevel fraction = 0 end
+		local old = roll:GetChildByName("Current", false)
+		local next = roll:GetChildByName("Next", false)
+		old.TextGUIRendererComponent.Text = "Lv." .. tostring(whole)
+		next.TextGUIRendererComponent.Text = "Lv." .. tostring(math.min(toLevel, whole + 1))
+		old.UITransformComponent.anchoredPosition = Vector2(0, fraction * 76)
+		next.UITransformComponent.anchoredPosition = Vector2(0, (fraction - 1) * 76)
+		next.Enable = p < 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Draw(number progress)
+		-- Keeps a fixed scale for before/after values so a real increase always expands the graph.
+		local payload = self.Payload
+		if payload == nil then return end
+		self:RollNumber(self.LevelRoll, payload.previousLevel or 1, payload.level or 1, math.min(1, progress * 2))
+		local p = math.max(0, math.min(1, (progress - 0.25) / 0.75))
+		p = 1 - (1 - p)^3
+		local before, after = payload.previousStats or {}, payload.stats or {}
+		local maximum = 10
+		for _, key in ipairs({"str","agi","int","vit","sense","luck"}) do maximum = math.max(maximum, before[key] or 0, after[key] or 0) end
+		maximum = math.ceil(maximum / 10) * 10
+		local stats = {}
+		for index, key in ipairs({"str","agi","int","vit","sense","luck"}) do
+			local a, b = before[key] or after[key] or 0, after[key] or 0
+			stats[key] = a + (b - a) * p
+			local label = self.Radar:GetChildByName("Axis" .. tostring(index), false).TextGUIRendererComponent
+			local delta = b - a
+			label.Text = _ClientDisplaySettingsLogic:StatLabel(key) .. " " .. tostring(math.floor(stats[key] + 0.001))
+				.. (delta > 0 and (" <color=#167C63>+" .. tostring(delta) .. "</color>") or "")
+		end
+		_ExpeditionMaintenancePresenterLogic:RenderRadarSurface(self.Radar, stats, maximum)
+		self.Radar:GetChildByName("ScaleLabel", false).TextGUIRendererComponent.Text = "기본 능력치 · 눈금 0–" .. tostring(maximum)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean FinishAnimation()
+		-- First fast-forward input settles numbers; a subsequent input continues the growth queue.
+		if not self.Animating then return false end
+		self.Animating = false
+		self.Elapsed = 1.2
+		self:Draw(1)
+		log("DE-GROWTH-VIS SETTLED character=" .. tostring((self.Payload or {}).characterId))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSkills()
+		-- Keeps the avatar and level in place while the right-hand stat surface is replaced.
+		self:FinishAnimation()
+		self.StatsPanel.Enable = false
+		log("DE-GROWTH-VIS SKILL_PANEL character=" .. tostring((self.Payload or {}).characterId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Advances only visible work; screen exit invalidates asynchronous appearance callbacks.
+		if self.Payload == nil then return end
+		if not _SkillChoiceUILogic.ScreenRoot.Enable then self:Clear() return end
+		if self.AppearanceReady and not self.Avatar.Enable then
+			self.AppearanceSettle = math.max(0, self.AppearanceSettle - delta)
+			if self.AppearanceSettle == 0 then self.Avatar.Enable = true end
+		end
+		if not self.Animating then return end
+		self.AppearanceWait = math.max(0, self.AppearanceWait - delta)
+		if not self.Avatar.Enable and self.AppearanceWait > 0 then return end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then self:FinishAnimation() return end
+		self.Elapsed += delta
+		self.FrameRemaining -= delta
+		if self.Elapsed >= 1.2 then self:FinishAnimation()
+		elseif self.FrameRemaining <= 0 then self.FrameRemaining = 0.05 self:Draw(self.Elapsed / 1.2) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Clear()
+		-- Releases this presentation without altering the authoritative growth or skill offer.
+		self.Generation += 1
+		self.Payload = nil self.Animating = false self.AppearanceReady = false
+		self.Elapsed = 0 self.FrameRemaining = 0 self.AppearanceSettle = 0
+		if isvalid(self.PortraitPanel) then self.PortraitPanel.Enable = false end
+		if isvalid(self.StatsPanel) then self.StatsPanel.Enable = false end
+		if isvalid(self.LevelRoll) then self.LevelRoll.Enable = false end
+		if isvalid(self.Avatar) then self.Avatar.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Invalidates every callback at the end of the client session.
+		self:Clear()
+	end
+end
