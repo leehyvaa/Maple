@@ -92,9 +92,34 @@ script UILargeScreenLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PrepareReferenceChrome(string screen)
+		-- Background-only artwork belongs before controls, including Maker-normalized imports.
+		local rootPath = screen == "SETTINGS" and "/ui/HeadquartersUI/SettingsRoot/Window/Content"
+			or (screen == "OBJECTIVES" and "/ui/QuestAchievementUI/ScreenRoot/SafeArea/Window" or "")
+		if rootPath ~= "" then
+			local root = _EntityService:GetEntityByPath(rootPath)
+			for _, name in ipairs({"ThemeHeader", "ThemeAudioPanel"}) do
+				local decoration = isvalid(root) and root:GetChildByName(name) or nil
+				if isvalid(decoration) then _UILogic:SetSiblingIndex(decoration.UITransformComponent, 1) end
+			end
+		end
+		if screen == "SCOUT" or screen == "LIFECYCLE" then
+			local root = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window")
+			local header = root:GetChildByName("ThemeScoutHeader")
+			if isvalid(header) then
+				header.Enable = screen == "SCOUT"
+				_UILogic:SetSiblingIndex(header.UITransformComponent, 1)
+			end
+			local icon = root:GetChildByName("CloseButton"):GetChildByName("ThemeIcon")
+			if isvalid(icon) then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(screen == "SCOUT" and "80c82c8b7b484fe1bcdecaf0027f1811" or "9a38cb652d0b4cc889ae187b8f4dffda") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PrepareChrome()
 		-- Bind header widths and navigation to safe edges, independently of body padding.
 		local screen = self:GetLayoutScreen()
+		self:PrepareReferenceChrome(screen)
 		local safe = _UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
 		if screen=="PRODUCT_HOME" then self:PrepareHomeChrome() return end
 		for _, entry in ipairs(self.Entries or {}) do

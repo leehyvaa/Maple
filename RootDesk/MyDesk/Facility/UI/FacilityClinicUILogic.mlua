@@ -109,6 +109,11 @@ script FacilityClinicUILogic extends Logic
 		for index = 1, 5 do
 			local path = "Clinic/Slot" .. tostring(index)
 			local job = slots[index]
+			local avatar = self:Node(path .. "/ThemeAvatar")
+			local patient = job ~= nil and self:Character(job.characterId) or nil
+			if isvalid(avatar) then
+				_AvatarAppearanceUILogic:ApplyVisible(avatar, patient ~= nil and (patient.renderAppearance or patient.appearance) or nil)
+			end
 			self:Text(path .. "/Title", self:T("slot") .. " " .. tostring(index))
 			self:Show(path .. "/Cancel", job ~= nil)
 			self:Text(path .. "/Cancel", self:T("cancel_heal"))

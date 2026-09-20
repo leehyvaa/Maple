@@ -568,18 +568,20 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		local colors = buttonIn.Colors
 		local state = selected and "SELECTED" or "IDLE"
-		colors.NormalColor = _ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_NORMAL")
-		colors.HighlightedColor = _ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_HIGHLIGHT")
-		colors.PressedColor = _ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_PRESSED")
+		colors.NormalColor = Color.white
+		colors.HighlightedColor = Color(0.96, 0.98, 1, 1)
+		colors.PressedColor = Color(0.78, 0.84, 0.94, 1)
 		colors.SelectedColor = colors.NormalColor
 		buttonIn.Colors = colors
 		buttonIn.Selectable = false
 		if buttonIn.Entity.SpriteGUIRendererComponent ~= nil then
 			buttonIn.Entity.SpriteGUIRendererComponent.Color = colors.NormalColor
+			buttonIn.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(selected and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
+			buttonIn.Entity.SpriteGUIRendererComponent.Type = string.match(buttonIn.Entity.Name, "^Dungeon%dButton$") ~= nil and ImageType.Sliced or ImageType.Simple
 		end
 		if buttonIn.Entity.TextGUIRendererComponent ~= nil then
 			buttonIn.Entity.TextGUIRendererComponent.FontColor =
-				_ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_LABEL")
+				selected and Color(0.12, 0.20, 0.35, 1) or Color.white
 		end
 	end
 
@@ -1033,6 +1035,8 @@ script ExpeditionDispatchUILogic extends Logic
 			_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		end
 		self.CurrentStep = step
+		local background = self.DungeonStep.Parent.SpriteGUIRendererComponent
+		if background ~= nil then background.Color = Color(1, 1, 1, step == "DUNGEON" and 1 or 0) end
 		local history = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/Footer/HistoryButton")
 		if isvalid(history) then history.Enable = step == "DUNGEON" end
 		log("DE-DISPATCH LAYOUT_STEP step=" .. step .. " history=" .. tostring(isvalid(history) and history.Enable))

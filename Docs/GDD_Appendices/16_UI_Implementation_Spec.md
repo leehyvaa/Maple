@@ -96,7 +96,7 @@
 
 2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 L 행 중 우편함을 M등급으로 조정한 11개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow와 SquadScreen/Window에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 이 11개 화면에는 계획서의 버튼 재편·탭 이동·색상 변경을 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다. 상점·이적시장은 아래 2026-09-12 예외가 현재 계약이다. ManualExplorationUI는 2026-09-15 탐험 HUD 배치에 따라 Window 1920×1080·UIScale 1과 새 자식 좌표를 사용한다.
 
-2026-09-12 상점·이적시장 L 배치 예외: `ShopUI`·`TransferMarketUI`는 위의 기존 창 확대 방식을 대체하고 초안 12번의 크림색 전체 표면을 사용한다. ScreenRoot/Window는 여백 0 Stretch, UIScale·Scale·배경 LocalScale은 1이며 중앙 1440px 영역에 내용을 배치한다. 헤더 128px·하단 상태 영역 120px를 분리한다. 뒤로가기 버튼은 헤더의 좌상단에 88×88 클릭 영역과 `<` 문양으로 표시한다. 상점 상품 카드·구매 확인·재화 아이콘은 중앙 피벗과 `PreserveSprite=None`, `LocalPosition=(0,0)`을 사용해 원본 이미지 피벗 때문에 슬롯 밖으로 밀리지 않게 한다. `tools/msw/builders/patch_shop_market_layout_v2.cjs`가 배치를 소유하며 두 기존 화면 빌더의 마지막에도 호출한다.
+2026-09-12 상점·이적시장 L 배치 예외: `ShopUI`·`TransferMarketUI`는 위의 기존 창 확대 방식을 대체하고 HOME 기준의 청회색 프레임·밝은 내부 표면을 사용한다. ScreenRoot/Window는 여백 0 Stretch, UIScale·Scale·배경 LocalScale은 1이며 중앙 1440px 영역에 내용을 배치한다. 헤더 128px·하단 상태 영역 120px를 분리한다. 뒤로가기 버튼은 헤더의 좌상단에 88×88 클릭 영역과 `<` 문양으로 표시한다. 상점 상품 카드·구매 확인·재화 아이콘은 중앙 피벗과 `PreserveSprite=None`, `LocalPosition=(0,0)`을 사용해 원본 이미지 피벗 때문에 슬롯 밖으로 밀리지 않게 한다. `tools/msw/builders/patch_shop_market_layout_v2.cjs`가 배치를 소유하며 두 기존 화면 빌더의 마지막에도 호출한다.
 
 M등급 예외: 이벤트(`LiveOpsEventBoardUI`)·설정(`HeadquartersUI/SettingsRoot`)·임무(`QuestAchievementUI`)·우편함(`MailboxUI`)과 스카우트(`FacilityManagementUI`의 `SCOUT` 모드)는 중앙 1720×900으로 표시하며 배경 LocalScale은 1이다. 기존 내부 계층·좌표를 보존하고 창 UIScale로 비례 조정한다. 우편함 ScreenRoot/Dim/SafeArea의 전체 Stretch는 유지한다. 시설 UI의 `SetOpenMode`는 SCOUT 진입 시 M 크기를 적용하고 ALL 전환 시 L 내부·배경 1920×1080으로 복원하므로 치료소는 L을 유지한다.
 
@@ -129,7 +129,7 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 
 ### 2.2 리그 출전 편성 화면 (`LeagueEntryUI`)
 
-- 왼쪽: 일반 탐험 대원 선택과 같은 **4열 갈색 초상화 카드**를 `MemberScroll`의 `RecycleScrollView`로 재사용한다. 각 셀은 탐험 공용 `UI.SELECTION.ACTIVE/INACTIVE` RUID를 사용해 선택 시 노란 테두리를 표시하며, 기존 `Cand1` 페이지와 `Slot1`~`Slot3` 선택 슬롯은 사용하지 않는다. 정확히 3명을 고를 때까지 시작 버튼은 비활성이며, 출전 불가 대원도 클릭하면 상세는 열리되 선택은 차단한다.
+- 왼쪽: **4열 초상화 카드**(일반 탐험 대원 선택은 3열)를 `MemberScroll`의 `RecycleScrollView`로 재사용한다. 각 셀은 공용 대원 렌더러의 청회색 기본 버튼·금색 선택 버튼을 사용하며, 기존 `Cand1` 페이지와 `Slot1`~`Slot3` 선택 슬롯은 사용하지 않는다. 정확히 3명을 고를 때까지 시작 버튼은 비활성이며, 출전 불가 대원도 클릭하면 상세는 열리되 선택은 차단한다.
 - 가운데: 마지막으로 누른 대원의 아바타·이름/레벨·출전 상태·부상·승급·잠재력·어빌·스탯·장비를 탐험 편성과 같은 `SelectedDetailPanel`에 표시한다. `EquipmentChangeButton`은 기존 `OPEN_MANAGEMENT_FOR_DISPATCH` 액션에 `returnRoute=LEAGUE`를 실어 장비 화면을 열고, `RETURN_DUNGEON_EXPEDITION`의 리그 분기에서 기존 3인 선택을 보존한 채 서버 상세를 다시 받는다.
 - 오른쪽: 상대 팀 로스터 열람(팀 이동). 시즌 생성 시 고정된 팀명·순위·승점·전투력과 대원 3명의 이름·역할·사거리·레벨·전투력을 보여 준다.
 - 하단: 배정 예정 던전 등급과 테마 후보를 안내한다. 실제 테마는 서버가 확정하므로 클라이언트가 미리 고르지 않는다.
@@ -597,7 +597,7 @@ UIScreenDismissLogic은 ESC·바깥 클릭·추가 뒤로가기 버튼을 처리
 
 ### 이적시장 가독성 및 원정대 프로필 M 팝업 (2026-09-12)
 
-TransferMarketUI는 초안 12번의 남색 128px 헤더와 크림색 목록·상세 표면을 사용한다. Title·BalanceText는 밝게, 하단 StatusText는 어두운 색의 28px 텍스트로 표시한다. ExpeditionProfileUI는 중앙 1720×900 M 창으로 표시하며 ScreenRoot/Dim은 MailboxUI와 동일한 어두운 배경 및 입력 차단을 사용한다. 본부에서 EXPEDITION_PROFILE 진입 시 본부를 유지하고 입력은 프로필 창이 소유한다. 기존 이름·마크 선택 및 변경권 로직은 유지하며 닫기는 우측 상단 공통 X 버튼이다.
+TransferMarketUI는 HOME 기준의 파란 128px 헤더와 밝은 청회색 목록·상세 표면을 사용한다. Title·BalanceText는 밝게, 하단 StatusText는 어두운 색의 28px 텍스트로 표시한다. ExpeditionProfileUI는 중앙 1720×900 M 창으로 표시하며 ScreenRoot/Dim은 MailboxUI와 동일한 어두운 배경 및 입력 차단을 사용한다. 본부에서 EXPEDITION_PROFILE 진입 시 본부를 유지하고 입력은 프로필 창이 소유한다. 기존 이름·마크 선택 및 변경권 로직은 유지하며 닫기는 우측 상단 공통 X 버튼이다.
 
 ### 재화 헤더 통일 (2026-09-12)
 
@@ -763,3 +763,19 @@ HOME 테두리 정리: 재화 캡슐은 별도 외곽 stroke 없이 연속 곡�
 HOME 2026-09-20 조정: 단풍 장식은 레퍼런스 직접 참조로 생성한 `home-ref-leaf-stem.png`를 사용한다(승인된 뾰족한 잎 모양은 유지하고 축소 시 줄기가 사라지지 않도록 폭을 보강). 하단 Dock 틴트는 RGBA(0.84, 0.87, 0.92, 1)로 어둡게 한다. 시설 아이콘은 80×80(이전 66), 이벤트 아이콘은 `PrepareHomeChrome`에서 104×104(이전 88)로 배치한다. 버튼 배경과 버튼 자체의 위치는 유지한다. 시설 제목은 46px로 확대하고 80×80 건물 아이콘의 중심을 헤더 중앙보다 4 UI 단위 위에 두어 제목 ‘설’의 아랫면보다 살짝 낮게 배치하고, 제목 중심 X를 24에서 40으로 옮긴다. 하단 6개 버튼은 왼쪽 패딩 48·오른쪽 0의 중앙 정렬 글씨와 64×64 아이콘을 사용한다. `UILargeScreenLayoutLogic.CenterHomeNavigation`이 반응형 폭 보정 이후 실제 글자 너비를 측정하여 24 UI 단위 간격으로 아이콘을 배치한다. 글씨 중심은 버튼 중심보다 오른쪽 24 UI 단위로, 이전보다 중앙에 가깝다. 상단 단풍은 (-434, -20), 72×72이며 시설 헤더 단풍 2개는 48×48, 나무는 (179, -14), 64×64다. 리그 버튼 단풍은 (188, -28), 60×60으로 레퍼런스의 우하단 비중을 맞춘다.
 
 HOME 시설·알림 보정: 연맹·치료소의 글씨 왼쪽 패딩을 66에서 42로 줄여 중앙 쪽으로 이동한다. 시설 헤더 나무는 둥근 수관과 아래로 넓어지는 줄기의 `home-ref-tree-rounded.png`를 사용한다. 정비하기 아이콘은 사용자 첨부 캐릭터를 참조한 `home-ref-icon-explorer.png`로 교체하며, 투명 여백을 감안해 80×80로 표시하고, 정비하기 아이콘만 기본 정렬 위치에서 오른쪽으로 10 UI 단위 이동한다. HOME 알림 배지의 ThemeDot은 지름 22에서 28.6으로 1.3배 확대하고, 부모 NotificationBadge를 우상단 (-14, -12)에 배치한다. 알림 표시 조건과 클릭 동작은 유지한다.
+
+
+### 2026-09-20 기존 9개 화면의 Blue Soft Volume 적용
+
+레퍼런스 02 던전 상세, 03 대원 선택, 10 스카우트, 11 임무·업적, 12 이적시장, 13 치료소, 14 설정, 15 상점, 16 외형 변경을 기존 화면 트리에 적용한다. `tools/msw/builders/patch_remaining_blue_soft_volume.cjs`가 7개 UI 파일의 9개 화면을 UIBuilder로 갱신한다. 기존 생성기를 실행한 뒤 이 패치를 마지막에 실행해야 한다. HOME·정비의 `button-secondary`/primary/accent, 청회색 패널, 같은 단풍 장식을 재사용하며 UUID·이벤트·구매/치료/탐험 규칙은 유지한다. 외형 변경은 10부위·현재/변경 후·3×4 후보를 유지하고 가로 영역을 넓힌다. 일반 탐험 대원 목록은 3열이며 아바타와 이름을 카드 중앙 기준으로 배치한다.
+
+등록 에셋은 `Docs/Assets/HomeBlueSoftVolumeAssets.json`이 관리한다. 기존 ui-parts-v1의 부위·오디오·잠금·홈 등 아이콘 20종을 추가 등록했다. 짧은 버튼은 전체 이미지를 사용하고, 던전 선택 및 설정의 긴 버튼은 0.4 배율의 Sliced 프레임으로 모서리 확대를 억제한다. 선택·갱신 시에도 런타임 렌더러가 같은 테마를 유지한다. `UILargeScreenLayoutLogic.PrepareReferenceChrome`은 설정·임무 헤더/오디오 바탕의 형제 순서와 스카우트 전용 헤더 가시성을 설정한다.
+
+치료소 슬롯은 실제 치료 대원의 아바타를 표시한다. `PlayerClientSnapshotProjectorLogic.BuildFacilityJson`은 치료 중인 대원에 한해서만 renderAppearance를 포함하며, 재고는 해당 대원이 있을 때 한 번 읽는다. 빈 침대는 초상화를 표시하지 않는다. 던전 배경은 기존 SELECT_BACKGROUND 매핑을 유지하고 DUNGEON 단계에서만 보이며, 대원 선택에서는 공용 밝은 표면을 사용한다.
+
+
+### 2026-09-20 팝업 복귀·필터·던전 등급 정렬 보정
+
+HOME 하단 6개 버튼의 ThemeIcon 위치는 `UILargeScreenLayoutLogic.CenterHomeNavigation`만 관리한다. `UISafeContentLayoutLogic.ResizeTree`는 정비·탐험·창고·상점·스카우트·임무 버튼의 ThemeIcon만 이름으로 한정해 수평 확대에서 제외하여, 작은 창을 닫는 동안 유지된 HOME 아이콘이 왼쪽으로 이동했다가 돌아오는 현상을 막는다. 버튼과 패널의 반응형 폭 조정은 유지한다. 같은 HOME 부모 아래의 연맹·챔피언십·이적시장·치료소·리그 진행 아이콘은 이 예외에 포함하지 않으며 기존 반응형 위치 보정을 적용한다.
+
+교관 탭의 전체·미배정·배정 필터 및 정렬 버튼은 캐릭터 탭의 이미지·Sliced 렌더링·0.4 배율·폰트·선택 밑줄을 공유한다. 기존 라벨과 필터 기능은 유지한다. 던전 하급·중급·상급·최상급·변이 버튼의 중심 y는 각각 우측 Dungeon1Button~Dungeon5Button과 같은 206, 110, 14, -82, -178이며 행 간격은 96이다. `patch_filter_and_grade_alignment.cjs`가 적용하고 기존 정비/9개 화면 테마 빌더에서도 호출한다.

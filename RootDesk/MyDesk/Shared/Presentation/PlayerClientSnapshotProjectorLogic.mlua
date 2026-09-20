@@ -87,10 +87,20 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		result.scoutOnly = false
 		result.wallet = owner:GetComponent("script.PlayerResourceComponent"):GetData().wallet
 		result.characters = {}
+		local patients = {}
+		for _, job in pairs(_ClinicSlotPolicyLogic:BuildSlots(result.lifecycle)) do
+			if job ~= nil then patients[job.characterId] = true end
+		end
+		local inventoryData = nil
 		for _, character in ipairs(owner:GetComponent("script.CharacterDataComponent"):GetData().characters or {}) do
-			table.insert(result.characters, { characterId = character.characterId, displayName = character.displayName,
+			local row = { characterId = character.characterId, displayName = character.displayName,
 				level = character.level, promotion = character.promotion, potential = character.potential,
-				injury = character.injury, retired = character.retired })
+				injury = character.injury, retired = character.retired }
+			if patients[character.characterId] then
+				if inventoryData == nil then inventoryData = owner:GetComponent("script.PlayerInventoryComponent"):GetData() end
+				row.renderAppearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance, character.characterId, inventoryData, character.templateId)
+			end
+			table.insert(result.characters, row)
 		end
 		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
 		log("DE-UI SNAPSHOT_SCOPE scope=FACILITY bytes=" .. tostring(#json))

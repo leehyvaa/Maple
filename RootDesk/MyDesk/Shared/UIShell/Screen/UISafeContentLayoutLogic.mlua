@@ -71,6 +71,15 @@ script UISafeContentLayoutLogic extends Logic
 		local t = entity.UITransformComponent
 		if t == nil then return end
 		local name = entity.Name
+		-- HOME navigation icons are positioned beside measured text by CenterHomeNavigation.
+		-- Resizing them here moves the retained HOME underlay during modal close.
+		if name == "ThemeIcon" then
+			local buttonName = entity.Parent.Name
+			local dockButton = buttonName == "ManagementButton" or buttonName == "ManualButton"
+				or buttonName == "WarehouseButton" or buttonName == "ShopButton" or buttonName == "ScoutButton"
+			if (dockButton and entity.Parent.Parent.Name == "HOME")
+				or buttonName == "ObjectivesButton" then return end
+		end
 		if name == "MailboxButton" then return end
 		if name == "Count" and entity.Parent.Name == "Gallery" then return end
 		if name == "Header" and entity.Parent.Name == "Surface"
@@ -109,8 +118,8 @@ script UISafeContentLayoutLogic extends Logic
 			-- The recycler owns pooled card positions and sizes; never stretch its live cells.
 			local recycler = _ExpeditionDispatchUILogic.MemberRecycler
 			if recycler ~= nil and isvalid(recycler.Item) and isvalid(recycler.ViewPort) then
-				local columns = math.max(1,math.floor((t.RectSize.x-recycler.Padding.x-recycler.Padding.z+recycler.Spacing.x)
-					/math.max(1,recycler.Item.UITransformComponent.RectSize.x+recycler.Spacing.x)))
+				local columns = math.min(3,math.max(1,math.floor((t.RectSize.x-recycler.Padding.x-recycler.Padding.z+recycler.Spacing.x)
+					/math.max(1,recycler.Item.UITransformComponent.RectSize.x+recycler.Spacing.x))))
 				if rec.viewportWidth ~= t.RectSize.x or recycler.CrossAxisItemCount ~= columns then
 					rec.viewportWidth=t.RectSize.x
 					recycler.CrossAxisItemCount=columns
