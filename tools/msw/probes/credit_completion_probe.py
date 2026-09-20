@@ -64,7 +64,7 @@ def baseline_review() -> dict:
 def io_map() -> list[dict]:
     calls = re.compile(r":(BatchGetAndWait|GetAndWait|BatchSetAndWait|SetAndWait|SetByInfoAndWait|"
                        r"TransactSetAndWait|UpdateAndWait|BatchDeleteAndWait|DeleteAndWait|"
-                       r"GetSortedAndWait|LoadNextPageAndWait|IncreaseAndWait)\s*\(")
+                       r"GetSortedAndWait|GetPagesAndWait|LoadNextPageAndWait|IncreaseAndWait)\s*\(")
     result = []
     for path in sorted((ROOT / "RootDesk/MyDesk").rglob("*.mlua")):
         text = path.read_text(encoding="utf-8-sig")

@@ -17,7 +17,7 @@ for name,methods in {
  'FacilityJobApplicationLogic':{'CancelAutoExploration'},
  'PendingJobComponent':{'CancelAutoExploration'},
  'PlayerDBManagerComponent':{'SaveDomainsAtomicAndWait','BlockUnsafeSaves'},
- 'PlayerSaveCoordinatorComponent':{'Initialize','GetStorageKeys','MarkDomainDirty','MarkDomainsDirty','SnapshotGenerations','AcknowledgeSaved','IsDirty','SaveAtomicKeysAndWait','RunSerializedSave','CanUseSingleKeyBatch','WriteAtomicKeysAndWait','RunAccountOperation'},
+ 'PlayerSaveCoordinatorComponent':{'Initialize','GetStorageKeys','MarkDomainDirty','MarkDomainsDirty','SnapshotGenerations','AcknowledgeSaved','IsDirty','SaveAtomicKeysAndWait','RunSerializedSave','CanUseSingleKeyBatch','PrepareInlineCheckpoints','WriteAtomicKeysAndWait','RunAccountOperation'},
  'MasterDataValueLogic':{'ContainsEveryKey'},
 }.items(): t.base.base.extend(name,methods)
 descriptors={}

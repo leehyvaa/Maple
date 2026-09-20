@@ -357,6 +357,40 @@ def _cycle_cost(dispatch: dict[str, Any], live: dict[str, Any], settled: dict[st
         live.get("storage", {}).get("totals") or {}, maintenance, settlement_native, operational)
 
 
+def _measure_continuation_settlement(corpus: dict[str, Any], dispatch: dict[str, Any],
+                                     live: dict[str, Any], run_number: int,
+                                     max_commands: int) -> dict[str, Any]:
+    """Run the existing connected settlement with request IDs unique to this real run.
+
+    The shared settlement probe historically uses one fixed host request id because it
+    measures one lifecycle.  A mature account repeats that lifecycle, and the product
+    correctly treats a reused ACK id as an idempotent duplicate.  Only this host fixture
+    supplies fresh bounded client request ids; product methods and persisted state remain
+    unchanged.
+    """
+    if run_number < 2:
+        raise ValueError("continuation settlement requires a later run number")
+    original_claim, original_ack = settlement_probe._claim, settlement_probe._ack
+    claim_action = f"mature-settlement-claim-{run_number}"
+    ack_action = f"mature-settlement-ack-{run_number}"
+
+    def continuation_claim(case: Any, job_id: str, squad_id: str, action: str) -> Any:
+        return original_claim(case, job_id, squad_id, claim_action)
+
+    def continuation_ack(case: Any, job_id: str, squad_id: str, action: str) -> Any:
+        return original_ack(case, job_id, squad_id, ack_action)
+
+    settlement_probe._claim, settlement_probe._ack = continuation_claim, continuation_ack
+    try:
+        result = settlement_probe.measure_connected_settlement(
+            corpus, max_commands=max_commands, supplied_front=(dispatch, live, live["_case"]),
+            include_diagnostics=False)
+    finally:
+        settlement_probe._claim, settlement_probe._ack = original_claim, original_ack
+    result["_continuationActionIds"] = {"claim": claim_action, "ack": ack_action}
+    return result
+
+
 def _final_leave_and_cold(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Prove final durable 13-domain bytes, real leave, and a fresh full bootstrap."""
     case, context = state["case"], state["engineContext"]
@@ -461,9 +495,7 @@ def _one_later_run(state: dict[str, Any], *, run_number: int, strategy: str,
         }
     live = authored.run_authored_live(dispatch, max_commands=max_commands,
                                      inline_writer=False, include_cold_reconnect=False)
-    settled = settlement_probe.measure_connected_settlement(
-        corpus, max_commands=max_commands, supplied_front=(dispatch, live, live["_case"]),
-        include_diagnostics=False)
+    settled = _measure_continuation_settlement(corpus, dispatch, live, run_number, max_commands)
     if settled.get("status") != "OK" or settled.get("ack", {}).get("jobRemoved") is not True:
         raise AssertionError("mature actual ClaimAuto/ACK failed: " + str(settled.get("code", "")))
     authored._capture_connected_engine_context(settled["_case"], context)
@@ -503,6 +535,7 @@ def _one_later_run(state: dict[str, Any], *, run_number: int, strategy: str,
         "commandCount": int(live["commands"]["count"]),
         "claimStatus": settled["status"],
         "ackJobRemoved": bool(settled["ack"]["jobRemoved"]),
+        "requestActionIdsUniquePerRun": True,
         "costs": _cycle_cost(dispatch, live, settled, heal),
         "_historyIds": history["ids"],
         "_retentionIds": pending["ids"],

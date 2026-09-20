@@ -346,7 +346,7 @@ def _install_settlement_products(case: Any) -> None:
         "ExplorationSettlementApplicationLogic": {
             "ClaimAuto", "ClaimAutoSettleClaimableJob", "SupportSimulateAutoSettleJob",
             "SupportFinalizeAutoSettleJob", "ClaimAutoFinalizeResponse", "ApplyAutoCharacterMeta",
-            "RevertAutoJobToClaimable", "AutoEnvelope",
+            "RecordClaimEvidence", "RevertAutoJobToClaimable", "AutoEnvelope",
         },
         "SettlementLogic": {"BuildProgressionDropItems", "BuildRewardCargo", "BuildRecoveredWallet",
                             "ComputeCargoExperience", "EnsureSettlement", "ResumeAll", "ApplyCurrentStage"},

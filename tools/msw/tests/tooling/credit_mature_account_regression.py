@@ -28,6 +28,7 @@ class MatureConnectedAccountRegression(unittest.TestCase):
         self.assertEqual(2, second["runNumber"])
         self.assertEqual("OK", second["claimStatus"])
         self.assertTrue(second["ackJobRemoved"])
+        self.assertTrue(second["requestActionIdsUniquePerRun"])
         self.assertGreater(second["commandCount"], 0)
 
     def test_history_reaches_current_csv_cap_plus_one_and_evicts_oldest(self) -> None:

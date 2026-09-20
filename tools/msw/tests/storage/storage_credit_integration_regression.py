@@ -138,6 +138,185 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             assert(nativeCalls.get==1 and nativeCalls.page==1 and nativeCalls.current==2 and nativeCalls.move==1)
         """)
 
+    def install_support_storage(self):
+        # Authored storage/policy/metrics; only native I/O, page objects and clock are ports.
+        self.h.load_class("SupportInquiryPolicyLogic")
+        self.h.load_class("SupportInquiryStorageLogic")
+        self.lua.execute(r'''
+            nativeCalls={read=0,write=0,list=0,page=0,move=0,delete=0}
+            writeCode=0; readCode=0; pageCode=0; supportRaw=''; expiredFirst=false
+            _UtcSchedulePolicyLogic={NowUtcMs=function()return 1000 end}
+            DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
+            supportTicket={schemaVersion=1,ticketId='ticket:private:entry0001',
+                body=string.rep('x',4001),expiresAtUtcMs=2000}
+            local function makePages()
+                local rows={{},{}}
+                for i=1,5 do
+                    local ticket={schemaVersion=1,ticketId='ticket:private:entry000'..i,
+                        body='PRIVATE_PAYLOAD',category='BUG',createdAtUtcMs=100,
+                        expiresAtUtcMs=expiredFirst and i<=3 and 999 or 2000}
+                    table.insert(rows[i<=3 and 1 or 2],{KeyInfo={Key=ticket.ticketId},
+                        Value=_HttpService:JSONEncode(ticket)})
+                end
+                local index=1
+                return {IsLastPage=false,GetCurrentPageDatas=function()return rows[index] end,
+                    LoadNextPageAndWait=function()
+                        nativeCalls.page=nativeCalls.page+1;return pageCode end,
+                    MoveToNextPageAndWait=function(self)
+                        assert(pageCode==0);nativeCalls.move=nativeCalls.move+1
+                        index=2;self.IsLastPage=true end}
+            end
+            supportStorage={
+                GetAndWait=function(_,key)
+                    assert(key==supportTicket.ticketId);nativeCalls.read=nativeCalls.read+1
+                    return readCode,supportRaw end,
+                SetByInfoAndWait=function(_,key,raw)
+                    assert(key.Key==supportTicket.ticketId and key.Tag=='inquiry')
+                    nativeCalls.write=nativeCalls.write+1;supportRaw=raw;return writeCode end,
+                GetPagesAndWait=function(_,tag)
+                    assert(tag=='inquiry');nativeCalls.list=nativeCalls.list+1;return 0,makePages() end,
+                DeleteAndWait=function(_,key)
+                    assert(string.sub(key,1,7)=='ticket:');nativeCalls.delete=nativeCalls.delete+1;return 0 end}
+            _DataStorageService={GetGlobalDataStorage=function(_,name)
+                assert(name=='DE_SUPPORT_INQUIRIES_V1');return supportStorage end}
+        ''')
+
+    def test_support_write_readback_and_missing_use_final_bytes_without_changing_results(self):
+        for broken_metrics in (False, True):
+            with self.subTest(broken_metrics=broken_metrics):
+                self.setUp()
+                self.install_support_storage()
+                if broken_metrics:
+                    self.lua.execute('''
+                        _DiagnosticLogLogic.BeginStorageObservation=function()error('metrics only')end
+                        _DiagnosticLogLogic.FinishStorageObservation=function()error('metrics only')end
+                    ''')
+                self.lua.execute('''
+                    writeCode=1000004
+                    assert(_SupportInquiryStorageLogic:Write(supportTicket).ok)
+                    assert(nativeCalls.write==1 and nativeCalls.read==1)
+                    assert(_HttpService:JSONDecode(supportRaw).body==supportTicket.body)
+                    readCode=1000002;supportRaw=''
+                    assert(_SupportInquiryStorageLogic:Read(supportTicket.ticketId).missing)
+                    assert(nativeCalls.read==2 and nativeCalls.write==1)
+                ''')
+                if not broken_metrics:
+                    write, read = self.bucket('SUPPORT_WRITE'), self.bucket('SUPPORT_READ')
+                    self.assertEqual((write['attempts'], write['attemptedModelCredits'], write['lastErrorCode']),
+                                     (1, 2, 1000004))
+                    self.assertEqual((read['attempts'], read['attemptedModelCredits'], read['missingKeys']),
+                                     (2, 3, 1))
+                    self.assertNotIn('ticket:private', json.dumps(self.snapshot()))
+
+    def test_support_list_counts_native_pages_not_rows_or_cached_cursor_views(self):
+        self.install_support_storage()
+        self.lua.execute('''
+            supportOwner={}
+            local first=_SupportInquiryStorageLogic:List(supportOwner,'')
+            assert(first.ok and #first.rows==5 and first.cursor~='')
+            local second=_SupportInquiryStorageLogic:List(supportOwner,first.cursor)
+            assert(second.ok and #second.rows==0 and second.cursor=='')
+            assert(nativeCalls.list==1 and nativeCalls.page==1 and nativeCalls.move==1)
+            assert(nativeCalls.read==0 and nativeCalls.write==0 and nativeCalls.delete==0)
+        ''')
+        row = self.bucket('SUPPORT_LIST')
+        self.assertEqual((row['group'], row['attempts'], row['pageLoads'], row['attemptedModelCredits']),
+                         ('List', 2, 1, 2))
+        self.assertEqual((row['returnedBytes'], row['missingKeys'], row['incompleteReads']), (0, 0, 0))
+        self.assertNotIn('PRIVATE_PAYLOAD', json.dumps(self.snapshot()))
+
+    def test_support_page_exhaustion_preserves_failure_and_never_moves_or_retries(self):
+        self.install_support_storage()
+        self.lua.execute('''
+            supportOwner={};pageCode=1000005
+            local result=_SupportInquiryStorageLogic:List(supportOwner,'')
+            assert(not result.ok and result.code=='STORAGE_READ_FAILED')
+            assert(supportOwner.supportInboxCursor==nil)
+            assert(nativeCalls.list==1 and nativeCalls.page==1 and nativeCalls.move==0)
+        ''')
+        row = self.bucket('SUPPORT_LIST')
+        self.assertEqual((row['attempts'], row['exhausted'], row['attemptedModelCredits']), (2, 1, 2))
+
+    def test_support_cleanup_observation_is_fail_open_and_retains_original_expiry_rule(self):
+        for broken_metrics in (False, True):
+            with self.subTest(broken_metrics=broken_metrics):
+                self.setUp()
+                self.install_support_storage()
+                if broken_metrics:
+                    self.lua.execute('''
+                        _DiagnosticLogLogic.BeginStorageObservation=function()error('metrics only')end
+                        _DiagnosticLogLogic.BeginStoragePageObservation=function()error('metrics only')end
+                        _DiagnosticLogLogic.FinishStorageObservation=function()error('metrics only')end
+                    ''')
+                self.lua.execute('''
+                    expiredFirst=true
+                    _SupportInquiryStorageLogic:SweepExpired()
+                    _SupportInquiryStorageLogic:SweepExpired()
+                    assert(nativeCalls.list==1 and nativeCalls.page==1 and nativeCalls.move==1)
+                    assert(nativeCalls.delete==3 and nativeCalls.read==0 and nativeCalls.write==0)
+                    assert(_SupportInquiryStorageLogic._T.sweepPages==nil and not _SupportInquiryStorageLogic._T.sweeping)
+                ''')
+                if not broken_metrics:
+                    scan, delete = self.bucket('SUPPORT_CLEANUP_LIST'), self.bucket('SUPPORT_DELETE')
+                    self.assertEqual((scan['group'], scan['attemptedModelCredits']), ('List', 2))
+                    self.assertEqual((delete['group'], delete['attemptedModelCredits']), ('Delete', 3))
+
+    def test_account_inspection_batch_pages_and_audit_reads_share_no_budget(self):
+        self.install_pages()
+        self.h.load_class('SharedStorageLogic')
+        self.lua.execute('''
+            auditCounterCalls=0; auditIncrementCalls=0
+            local originalBatch=storage.BatchGetAndWait
+            storage.BatchGetAndWait=function(self,requested)
+                for i=1,25 do firstRows[i].KeyInfo.Key=requested[i] end
+                secondRows[1].KeyInfo.Key=requested[26]
+                return originalBatch(self,requested)
+            end
+            _DataStorageService={
+                GetUserDataStorage=function(_,profile)assert(profile=='private-owner');return storage end,
+                GetGlobalDataStorage=function()return storage end,
+                GetSortableDataStorage=function()return {
+                    GetAndWait=function()auditCounterCalls=auditCounterCalls+1;return 0,26 end,
+                    IncreaseAndWait=function(_,day,delta)
+                        assert(delta==1);auditIncrementCalls=auditIncrementCalls+1;return 0,27 end}end}
+            local inspected=_SharedStorageLogic:ReadAccountInspectionKeys('private-owner',keys)
+            assert(inspected.ok and #inspected.items==26 and nativeCalls.get==1 and nativeCalls.page==1)
+            local reserve=_SharedStorageLogic:ReserveOperatorAuditSequence('private-audit','private-day')
+            assert(reserve.ok and reserve.sequence==27 and auditIncrementCalls==1)
+            local read=_SharedStorageLogic:ReadOperatorAuditPartition('private-audit','private-day',26)
+            assert(read.ok and #read.items==26 and #read.keys==26 and auditCounterCalls==1)
+            for i,key in ipairs(read.keys) do assert(read.items[i].KeyInfo.Key==key and read.values[key]~=nil) end
+            assert(nativeCalls.get==2 and nativeCalls.page==2 and nativeCalls.move==2)
+        ''')
+        inspection, archive = self.bucket('ACCOUNT_INSPECTION_READ'), self.bucket('AUDIT_PARTITION_READ')
+        for row in (inspection, archive):
+            self.assertEqual((row['group'], row['attempts'], row['attemptedModelCredits'], row['incompleteReads']),
+                             ('Get', 2, 27, 0))
+        index_read, index_write = self.bucket('AUDIT_INDEX_READ'), self.bucket('AUDIT_INDEX_WRITE')
+        self.assertEqual((index_read['group'], index_read['attemptedModelCredits']), ('Get', 1))
+        self.assertEqual((index_write['group'], index_write['attemptedModelCredits']), ('Set', 1))
+        self.assertNotIn('private-', json.dumps(self.snapshot()))
+
+    def test_list_method_overflow_keeps_the_existing_total_bucket_bound(self):
+        self.lua.execute('''
+            local d=_DiagnosticLogLogic
+            local methods={'Activity','GetAndWait','BatchGetAndWait','GetSortedAndWait','GetPagesAndWait',
+                'DeleteAndWait','BatchDeleteAndWait','SortableSetAndWait','IncreaseAndWait',
+                'SetAndWait','BatchSetAndWait','SetByInfoAndWait','UpdateAndWait','TransactSetAndWait'}
+            for site,_ in pairs(d.StorageMetricSites) do
+                for _,method in ipairs(methods) do
+                    local token=d:BeginStorageObservation(site,method,{'x'},1,'',1)
+                    assert(token~=nil);d:FinishStorageObservation(token,0,'')
+                end
+            end
+            assert(#d:StorageMetricsSnapshot().buckets<=128)
+            local sawList=false
+            for _,row in ipairs(d:StorageMetricsSnapshot().buckets) do
+                if row.site=='OTHER' and row.group=='List' then sawList=true end
+            end
+            assert(sawList)
+        ''')
+
     def install_coordinator(self):
         self.h.load_class("PlayerSaveCoordinatorComponent")
         self.h.load_class("PersistenceBootstrapWriteBatchLogic")
