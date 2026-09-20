@@ -111,15 +111,24 @@ script SharedStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ReadAccountInspectionKeys(string profileCode, table keys)
 		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"ACCOUNT_INSPECTION_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
 		local code, pages = storage:BatchGetAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 or pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
 		return _MasterDataValueLogic:ReadStoragePages(pages)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ReserveOperatorAuditSequence(string storageName, string day)
 		local index = _DataStorageService:GetSortableDataStorage(storageName .. "_INDEX_V2")
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"AUDIT_INDEX_WRITE", "IncreaseAndWait", nil, 1, "", 1) end)
 		local code, sequence = index:IncreaseAndWait(day, 1)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		return { ok = code == 0, code = "AUDIT_INDEX_FAILED", nativeCode = code, sequence = sequence,
 			resourceExhausted = code == 1000005, retryable = false }
 	end
@@ -127,14 +136,24 @@ script SharedStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ReadOperatorAuditPartition(string storageName, string day, integer maxRecords)
 		local counter = _DataStorageService:GetSortableDataStorage(storageName .. "_INDEX_V2")
+		local indexObservation = nil
+		pcall(function() indexObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"AUDIT_INDEX_READ", "GetAndWait", nil, 1, "", 1) end)
 		local code, count = counter:GetAndWait(day)
+		-- The Sortable integer is one scalar, not a serialized account payload.
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(indexObservation, code, "") end)
 		if code ~= 0 or count == nil or count < 1 then return { ok = false } end
 		local keys = {}
 		local upper = math.min(count, maxRecords)
 		for sequence = upper, math.max(1, upper - 49), -1 do table.insert(keys, day .. ":record:" .. tostring(sequence)) end
 		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"AUDIT_PARTITION_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
 		local readCode, pages = storage:BatchGetAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, readCode, "") end)
 		if readCode ~= 0 or pages == nil then return { ok = false } end
+		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
 		local read = _MasterDataValueLogic:ReadStoragePages(pages)
 		read.keys = keys
 		return read

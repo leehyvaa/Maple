@@ -95,7 +95,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 |---|---|---|
 | [live_inline_checkpoint_credit_regression.py](storage/live_inline_checkpoint_credit_regression.py) | 핵심 | PendingJobs 안의 정확한 inline 원문/신원/크기, 전투·ACK·cold reconnect·불확실한 저장 보호, 다른 작업으로 인한 외부화·dirty/세대, owner 미제출 본문 정리와 native 제출 보존, 전환 예약 Batch·실제 인계 Transact·반복 예약 no-op·최종 크기 비교; native와 일부 스케줄러/수집은 포트 |
 | [live_release_safety_regression.py](storage/live_release_safety_regression.py) | 핵심 | 별도 출시 보호 작업의 운영 플래그·미래 schema·누락 도메인·불변 backup graph·session ownership; native 저장은 포트이며 실제 세션 수명 보장은 별도 |
-| [active_run_codec_credit_regression.py](storage/active_run_codec_credit_regression.py) | 핵심 | 실제 동결 세션의 v3/v4 저장 바이트·4,000B 경계, v2/v3 고정 사전·재작성·손상 거절, reader-first v3 쓰기/v4 읽기 및 반복 재작성 방지; native JSON/IO와 입력 일부는 포트 |
+| [active_run_codec_credit_regression.py](storage/active_run_codec_credit_regression.py) | 핵심 | 과거 v4 호환 표본과 현재 v5 후보의 무손실 3→2크레딧 경계, 기존 v2/v3/v4 사전 불변·손상 거절·reader-first 기본 비활성 및 rollback 재작성 반복 방지; native JSON/IO와 입력 일부는 포트 |
 | [replay_segment_credit_regression.py](storage/replay_segment_credit_regression.py) | 핵심 | 실제 전투 출력·동결 세션의 구간/중복 본문 저장과 기존 누적 저장 비교, 상태/공개 DTO·8청크·단일 배치 재접속, 부분 ACK/순서/손상/컴팩션/인계/reader 롤백, 마지막 전투의 정확한 재사용·독립 복원·불일치 보존과 삭제 ACK; 스케줄러·일부 계정 의미·native IO/JSON은 포트 |
 | [storage_credit_observation_regression.py](storage/storage_credit_observation_regression.py) | 핵심 | 실제 진단 helper의 키별 UTF-8 바이트·4,000B 경계·Transact 2배·부재 키/페이지 추정, 비식별·128개 버킷 한도·generation 재설정과 계측 예외 격리; native JSON/clock/IO는 포트 |
 | [storage_credit_integration_regression.py](storage/storage_credit_integration_regression.py) | 핵심 | 실제 bootstrap의 페이지 호출 수·26키/부재/실패·교차 요청 격리, 유료 영수증 포함 최종 바이트, 검토된 7종 단일 키 Batch/다중·유료 Transact 분리와 불완전 ACK·generation·UoW/불확실 저장 차단, Increase 포함 native I/O 관측 연결; native JSON/IO/entity/catalog는 포트 |
@@ -298,3 +298,10 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 2026-09-13 증거 정리 이전 경로가 필요하면 증거 색인의 이전 경로 대응표를 확인한다.
 
 공통 모션·전환 정리는 `ui/shared_motion_presentation_regression.py`와 `ui/transition_presentation_regression.py`에서 실제 mLua 실행부를 결정적 타이머로 검증한다. UI 입력 구성은 `node tools/msw/audit_ui_motion_input.cjs`로 확인한다. 물리 입력·시각 체감·실제 음향 청취는 별도 실기기 검증이다.
+
+- `storage/settlement_support_evidence_regression.py`: 실제 결산 애플리케이션/UoW/운영 조회의 저장 실패 복원, 응답 유실 후 재시도, 자동 결산 근거 복원, 구형 이력과 재현 메타데이터. 네이티브 저장과 보상 계산은 명시적 포트다.
+
+
+### LLM 문의 조사 자료 회귀
+
+`storage/support_case_evidence_regression.py`: 실제 작성 로직의 ID 연결·9키 일괄 읽기·권한/감사/권한 회수·만료 페이지·접수 근거 한도·MSW 빈 table JSON·아카이브 정체성/청크·공용 시장 읽기 전용 검증. 네이티브 저장/결제/일부 아카이브 검증은 명시적 포트다. `tooling/support_case_review_regression.py`: 분할 JSON의 누락/혼합/충돌 차단, UTF-8 fixture, 미지급 단정 금지. `support_inquiry_regression.py`는 실제 JSON-safe 유틸과 CASE 로직을 로드한다.

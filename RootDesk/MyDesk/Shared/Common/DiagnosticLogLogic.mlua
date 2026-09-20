@@ -27,7 +27,11 @@ script DiagnosticLogLogic extends Logic
 		INITIALIZER_ELECTION = true, SHARED_INITIALIZE = true,
 		RECOVERY_MANIFEST_READ = true, RECOVERY_SOURCE_READ = true, RECOVERY_COPY_WRITE = true,
 		RECOVERY_COPY_READ = true, RECOVERY_MANIFEST_WRITE = true,
-		RECOVERY_REHEARSAL_READ = true, RECOVERY_REHEARSAL_WRITE = true
+		RECOVERY_REHEARSAL_READ = true, RECOVERY_REHEARSAL_WRITE = true,
+		SUPPORT_READ = true, SUPPORT_WRITE = true, SUPPORT_LIST = true,
+		SUPPORT_DELETE = true, SUPPORT_CLEANUP_LIST = true,
+		ACCOUNT_INSPECTION_READ = true, AUDIT_INDEX_WRITE = true,
+		AUDIT_INDEX_READ = true, AUDIT_PARTITION_READ = true
 	}
 	property table StorageMetricReasons = {
 		MANUAL_COMMAND = true, LEGACY_CHOOSE_NODE = true, MANUAL_DISPATCH = true,
@@ -96,6 +100,8 @@ script DiagnosticLogLogic extends Logic
 		if methodName == "GetAndWait" then return { group = "Get", kind = "READ" } end
 		if methodName == "BatchGetAndWait" then return { group = "Get", kind = "BATCH_READ" } end
 		if methodName == "GetSortedAndWait" then return { group = "ListSorted", kind = "SORTED" } end
+		-- Global/User/Creator GetPages only; Sortable GetPages belongs to ListSorted instead.
+		if methodName == "GetPagesAndWait" then return { group = "List", kind = "LIST" } end
 		if methodName == "DeleteAndWait" or methodName == "BatchDeleteAndWait" then
 			return { group = "Delete", kind = "DELETE" }
 		end
@@ -138,7 +144,7 @@ script DiagnosticLogLogic extends Logic
 		local bucket = state.buckets[bucketId]
 		if bucket == nil then
 			-- Reserve native methods plus the zero-I/O activity overflow inside the same total cap.
-			if #state.order >= math.max(13, math.min(256, self.StorageMetricBucketLimit)) - 13 then
+			if #state.order >= math.max(14, math.min(256, self.StorageMetricBucketLimit)) - 14 then
 				site, category = "OTHER", "OTHER"
 				bucketId = "OTHER|" .. methodName .. "|OTHER"
 				bucket = state.buckets[bucketId]
@@ -167,7 +173,7 @@ script DiagnosticLogLogic extends Logic
 		elseif spec.kind == "ACTIVITY" then count, credits = 0, 0
 		elseif spec.kind == "READ" then count, credits = 1, 1
 		elseif spec.kind == "BATCH_READ" then credits = math.min(25, count)
-		elseif spec.kind == "SORTED" then count, credits = 0, 1
+		elseif spec.kind == "SORTED" or spec.kind == "LIST" then count, credits = 0, 1
 		elseif spec.kind == "SCALAR" then count, credits = 1, 1
 		else credits = count end
 		local accounted = spec.kind == "BATCH_READ" and math.min(25, count) or count
@@ -265,7 +271,7 @@ script DiagnosticLogLogic extends Logic
 		if observation.kind == "BATCH_READ" then
 			count = math.min(25, math.max(0, observation.requestedCount - observation.accountedCount))
 			credits = count
-		elseif observation.kind == "SORTED" then credits = 1
+		elseif observation.kind == "SORTED" or observation.kind == "LIST" then credits = 1
 		else return end
 		observation.accountedCount += count
 		bucket.attempts += 1

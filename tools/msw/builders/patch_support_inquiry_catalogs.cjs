@@ -1,10 +1,13 @@
 const fs=require('node:fs');
 const root='RootDesk/MyDesk/Data/Catalogs/';
 const copy={
+ case_export:['조사 자료 내보내기','Export Case Evidence'],case_back:['문의로 돌아가기','Back to Inquiry'],case_prev:['이전 조각','Previous Part'],case_next:['다음 조각','Next Part'],
+ case_reference:['선택: 요청·탐험·거래 ID','Optional: request / run / trade ID'],case_purchase:['선택: MSW 구매 ID','Optional: MSW purchase ID'],
+ case_hint:['내용을 전체 선택해 복사하고 모든 조각을 순서대로 보관하세요. 재조회 자료는 5분간 유지됩니다.','Select and copy the text. Save every part. Cached pages expire after 5 minutes.'],
  title:['문의하기','Contact Support'],inbox:['문의함','Support Inbox'],close:['닫기','Close'],
  BUG:['버그 신고','Bug Report'],FEEDBACK:['불편 사항','Feedback'],PAYMENT:['결제·보상','Purchase / Reward'],OTHER:['기타','Other'],
  body_hint:['언제 어디서 어떤 문제가 생겼는지 적어 주세요. 최대 600자. 이름·전화번호·이메일·비밀번호·결제 영수증은 적지 마세요.','Describe when and where the issue happened (up to 600 characters). Do not enter names, contacts, passwords or receipts.'],
- notice:['문의 처리를 위해 계정 코드·분류·내용·접수 시각을 운영자에게 전달하고 30일간 보관합니다. 선택 시 이번 접속의 최근 2시간·최대 500개 묶음 중 용량에 맞는 행동·오류 코드·요청/업무 ID·처리 시간·화면·버전 기록을 첨부합니다. PC 파일에는 저장하지 않습니다. 동의를 거부해도 게임은 이용할 수 있습니다.','For support we send your account code, category, message and time to the operator for 30 days. Optional activity covers up to 500 groups within 2 hours of this session, including action, error code, request/task IDs, timing, screen and versions within a size limit. No PC files are written. Declining does not prevent gameplay.'],
+ notice:['문의 처리를 위해 계정 코드·분류·내용·접수 시각을 운영자에게 전달하고 30일간 보관합니다. 선택 시 이번 접속의 최근 2시간·최대 500개 묶음 중 용량에 맞는 행동·오류 코드·요청/업무 ID·처리 시간·화면·버전 기록을 첨부합니다. 첨부 시 서버 응답 이력과 관련 저장 근거도 용량 한도 내에서 함께 보관합니다. PC 파일에는 저장하지 않습니다. 동의를 거부해도 게임은 이용할 수 있습니다.','For support we send your account code, category, message and time to the operator for 30 days. Optional activity covers up to 500 groups within 2 hours of this session, including action, error code, request/task IDs, timing, screen and versions within a size limit. When attached, bounded server response history and matching persisted evidence are retained too. No PC files are written. Declining does not prevent gameplay.'],
  accept:['위 문의 처리 안내를 확인하고 동의합니다','I have read and agree to the support notice'],
  attach:['선택: 최근 접속 기록 첨부 (아래에서 확인)','Optional: attach recent session activity (preview below)'],
  preview:['첨부 미리보기 · 수집 시점 기준 이전 초 / 행동 / 결과 / 반복 횟수(기간)','Attachment preview · seconds before capture / action / result / count (span)'],

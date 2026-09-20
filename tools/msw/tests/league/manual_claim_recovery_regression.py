@@ -63,6 +63,8 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             _ExplorationSettlementApplicationLogic.SaveManualReplayArchive =
                 function() return {ok=true, storageKey='replay-test'} end
             _ExplorationSettlementApplicationLogic.ApplyManualCharacterMeta = function() return false end
+            -- This fixture ports history; archive/evidence regressions exercise its actual writer.
+            _ExplorationSettlementApplicationLogic.RecordClaimEvidence = function() end
             grants, stages, drains, dirty, writes, persisted = 0, 0, 0, {}, {}, {}
             _GameplayFactOutboxLogic = {
                 Stage=function() stages=stages+1 return true end,

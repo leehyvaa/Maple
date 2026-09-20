@@ -37,7 +37,19 @@ button(w+'/Inbox/Next',[-418,-313],[210,76]);
 b.panel(w+'/Inbox/DetailCard',{pos:[218,68],rect_size:[1015,595],color:'#FFF9EF',raycast:true});
 b.scrollLayout(w+'/Inbox/Details',{pos:[218,68],rect_size:[990,570],layout_type:1,spacing:0,use_scroll:true,v_scroll_dir:3,padding:[12,12,8,8]});
 text(w+'/Inbox/Details/Text',[0,0],[950,1600],24);
-button(w+'/Inbox/Inspect',[220,-313],[560,76]);
+button(w+'/Inbox/Inspect',[-20,-313],[440,76]);
+button(w+'/Inbox/CaseExport',[480,-313],[440,76]);
+b.patch(w+'/Inbox/Details',{pos:[218,111],rect_size:[990,484]});
+for(const [name,x] of [['Reference',-25],['Purchase',470]]) {
+  b.textInput(w+'/Inbox/'+name,{pos:[x,-207],rect_size:[474,60],font_size:22,char_limit:120,bg_color:'#FFF9EF'});
+  b.patchComponent(w+'/Inbox/'+name,'MOD.Core.TextGUIRendererInputComponent',{AutoClear:false});
+}
+b.panel(w+'/Inbox/Export',{pos:[218,68],rect_size:[1015,595],color:'#FFF9EF',raycast:true,enable:false});
+text(w+'/Inbox/Export/Hint',[0,235],[950,86],22);
+b.textInput(w+'/Inbox/Export/Text',{pos:[0,5],rect_size:[950,355],font_size:20,char_limit:16000,bg_color:'#FFFFFF'});
+b.patchComponent(w+'/Inbox/Export/Text','MOD.Core.TextGUIRendererInputComponent',{LineType:2,AutoClear:false});
+b.patchComponent(w+'/Inbox/Export/Text','MOD.Core.TextGUIRendererComponent',{IsRichText:false,IsLocalizationKey:false,HorizontalAlignment:1,VerticalAlignment:256});
+for(const [name,x] of [['Back',-320],['Prev',0],['Next',320]])button(w+'/Inbox/Export/'+name,[x,-240],[290,72]);
 b.write(file,{bind:{mlua:'RootDesk/MyDesk/Support/UI/SupportInquiryUILogic.mlua',props:{ScreenRoot:'ScreenRoot'}}});
 const home=UIBuilder.read('ui/HeadquartersUI.ui');
 const base='ScreenRoot/Window/';

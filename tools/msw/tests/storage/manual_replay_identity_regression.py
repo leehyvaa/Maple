@@ -24,7 +24,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             "MasterDataValueLogic": {"CopyValue", "CopyJsonSafe"},
             "ExplorationRunVersionLogic": set(),
             "DeterministicRandomLogic": {"HashV1"},
-            "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint"},
+            "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint", "ValidateManualReplayArchive"},
             "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson"},
             "LiveAutoExplorationApplicationLogic": {"BuildRun"},
             "ExplorationSettlementApplicationLogic": {

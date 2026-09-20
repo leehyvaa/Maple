@@ -18,9 +18,9 @@ from manual_replay_identity_regression import ManualReplayIdentityRegression as 
 
 SELECTIONS = {
     "MasterDataValueLogic": {"CopyValue", "CopyJsonSafe"},
-    "ExplorationSettlementApplicationLogic": {"ClaimManual", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
+    "ExplorationSettlementApplicationLogic": {"ClaimManual", "RecordClaimEvidence", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
     "ExplorationRunVersionLogic": set(), "DeterministicRandomLogic": {"HashV1"},
-    "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint"},
+    "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint", "ValidateManualReplayArchive"},
     "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson"},
     "SettlementLogic": {"EnsureSettlement", "ResumeAll", "ApplyCurrentStage"},
     "SettlementRewardSupportLogic": {"SupportApplyCurrentStage", "SupportUpdateHistory", "BuildHistorySummary", "SupportGrantInventory", "SupportGrantInventoryData", "SupportResolveBossMaterialPityOnce", "SupportMarkFirstNormalEscapeEligibilityOnce"},
@@ -146,6 +146,8 @@ _ExpeditionPresentationSupportLogic.RegisteredViews={}
 _ExpeditionPresentationSupportLogic:RegisterView('claim-check',view)
 _PostSettlementGrowthQueueLogic={Active=false,BeginWithSnapshotWithOptions=function() growthCalls=growthCalls+1 end,
  BeginWithLoadWithOptions=function() growthCalls=growthCalls+1 end}
+_SupportDiagnosticLogic={BeginRequest=function(_,action,id) return id end}
+_ManualRewardSummaryHandoffLogic={}
 _RewardSummaryUILogic={}
 _UIScreenStateLogic={Navigate=function() end}
 _UIPresentationEventBusLogic={DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end,
@@ -183,6 +185,8 @@ function assertFlags(available,hasHistory)
  local row=storedHistory.entries['private-settlement']
  assert((row~=nil)==hasHistory,'history presence differs')
  if hasHistory then
+  assert(row.claimEvidenceVersion==1 and row.claimState=='COMPLETE')
+  assert(type(row.requestId)=='string' and row.requestId~='')
   assert(row.replayAvailable==available and row.replayStorageKey==saved.run.manual.replayStorageKey)
   _RunHistoryPresenterLogic:SetEntries(storedHistory.entries)
   assert(#_RunHistoryPresenterLogic.Entries==1 and _RunHistoryPresenterLogic.Entries[1].runId=='run-league')

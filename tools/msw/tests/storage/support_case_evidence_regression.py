@@ -1,0 +1,183 @@
+"""Execute authored case collection/export with explicit storage and authorization ports."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+
+class SupportCaseTests(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        for name in ['SupportInquiryPolicyLogic', 'SupportCaseEvidenceLogic', 'SupportCaseReplayLogic', 'SupportCaseMarketLogic', 'OperatorAccountInspectionLogic', 'MasterDataValueLogic']:
+            self.h.load_class(name)
+        self.lua.execute('''
+            case=_SupportCaseEvidenceLogic; replay=_SupportCaseReplayLogic
+            allowed=true; auditOk=true; readFail=false; revoked=false; now=1000000; reads=0; audits=0
+            saved={}; timeline={}; session={}; owner={PlayerComponent={UserId='operator'}}
+            ticket={ticketId='ticket:target:1234567890123456',profileCode='target',createdAtUtcMs=now-100,
+                expiresAtUtcMs=now+2592000000,category='BUG',body='PRIVATE_TEXT',diagnosticsCompact='x'}
+            _OperatorAuthorizationLogic={HasCapability=function(_,user,cap) return allowed end}
+            _OperatorAuditStorageLogic={Record=function() audits=audits+1; return {ok=auditOk} end}
+            _SupportInquiryStorageLogic={Read=function() return {ok=true,ticket=ticket} end}
+            _SupportInquiryPolicyLogic.BuildId='test-build'
+            _SupportInquiryPolicyLogic.DecodeCompact=function() return timeline end
+            _SupportInquiryPolicyLogic.IsTicketKey=function(_,key) return key==ticket.ticketId end
+            _UtcSchedulePolicyLogic={NowUtcMs=function() return now end}
+            _UtilLogic={NewGuid=function() return 'export-token' end}
+            _SharedStorageLogic={ReadAccountInspectionKeys=function(_,profile,keys)
+                assert(profile=='target'); reads=reads+1
+                if revoked then allowed=false end
+                if readFail then return {ok=false} end
+                local values={}; for _,key in ipairs(keys) do values[key]=saved[key] end
+                return {ok=true,values=values}
+            end}
+            _OperatorAccountInspectionLogic.InspectDomain=function(_,key,raw)
+                if raw==nil then return {status='MISSING'} end
+                return {status='READABLE',data=raw,schemaVersion=1,dataVersion=2}
+            end
+            _OperatorAccountInspectionLogic.ReadPaymentReceipt=function(_,profile,id)
+                assert(profile=='target'); return {status='GAME_GRANT_RECORDED',detail='grantedQuantity=300'} end
+        ''')
+
+    def test_correlates_before_sampling_one_batch_and_read_only(self):
+        self.lua.execute('''
+            saved.Resources={supportReceipts={}}
+            for i=1,100 do saved.Resources.supportReceipts[i]={requestId='req-'..i,status='COMMITTED_WITH_ACCOUNT',quantity=i,secret='NO'} end
+            timeline={{requestId='req-100',status='TIMEOUT'}}
+            local out=_OperatorAccountInspectionLogic:CaseCollect(ticket,'')
+            assert(reads==1 and #out.records==1 and out.records[1].facts.quantity==100)
+            assert(out.records[1].assessment=='GRANT_RECORDED_CHECK_BEFORE_COMPENSATION')
+            assert(not out.absenceProvesNonGrant and not out.observationIsAtomic)
+            assert(not string.find(_HttpService:JSONEncode(out),'secret',1,true))
+            assert(saved.Resources.supportReceipts[100].secret=='NO')
+        ''')
+
+    def test_missing_failure_and_unfinished_are_not_nonpayment(self):
+        self.lua.execute('''
+            timeline={{requestId='req-1'}}
+            local out=_OperatorAccountInspectionLogic:CaseCollect(ticket,''); assert(#out.unmatchedReferences==1 and out.status=='PARTIAL')
+            readFail=true; assert(_OperatorAccountInspectionLogic:CaseCollect(ticket,'').status=='READ_FAILED'); readFail=false
+            saved.PendingJobs={jobs={one={requestId='req-1',settlement={state='BLOCKED_USER_CHOICE',cargo={gold=50},appliedStages={GRANT_RESOURCES=true}}}}}
+            out=_OperatorAccountInspectionLogic:CaseCollect(ticket,'')
+            assert(out.records[1].assessment=='RESUME_OR_REPAIR_BEFORE_COMPENSATION')
+            assert(string.find(out.records[1].economicEvidence,'PLANNED_CARGO_NOT_PROOF_OF_GRANT',1,true))
+        ''')
+
+    def test_audit_authorization_and_revocation_fail_closed(self):
+        self.lua.execute('''
+            local input={ticketId=ticket.ticketId}
+            allowed=false; assert(case:Read(owner,session,input).code=='FORBIDDEN' and reads==0 and audits==0)
+            allowed=true; auditOk=false; assert(case:Read(owner,session,input).code=='AUDIT_FAILED' and reads==0)
+            auditOk=true; now=now+11000; revoked=true
+            assert(case:Read(owner,session,input).code=='FORBIDDEN' and session.supportCase==nil)
+        ''')
+
+    def test_pagination_is_frozen_expiring_and_identity_bound(self):
+        self.lua.execute('''
+            timeline={{requestId='req-1',status='TIMEOUT'}}
+            local out=case:Read(owner,session,{ticketId=ticket.ticketId})
+            assert(out.ok and out.casePage.page==1)
+            local before=reads
+            local page=case:Read(owner,session,{ticketId=ticket.ticketId,token=out.casePage.token,page=1})
+            assert(page.ok and reads==before and page.casePage.text==out.casePage.text)
+            local bundle=_HttpService:JSONDecode(page.casePage.text)
+            assert(bundle.kind=='DE_SUPPORT_CASE' and bundle.clientTimeline[1].source=='CLIENT_UNVERIFIED_SESSION')
+            assert(bundle.caseId=='1234567890123456' and not string.find(page.casePage.text,'PRIVATE_TEXT',1,true))
+            assert(not string.find(page.casePage.text,'profileCode',1,true))
+            assert(case:Read(owner,session,{ticketId=ticket.ticketId,token='bad',page=1}).code=='CASE_EXPIRED')
+            now=now+300001
+            assert(case:Read(owner,session,{ticketId=ticket.ticketId,token=out.casePage.token,page=1}).code=='CASE_EXPIRED')
+        ''')
+
+    def test_capture_and_response_bounds(self):
+        self.lua.execute('''
+            for i=1,150 do session.supportResponses=_OperatorAccountInspectionLogic:CaseObserveResponse(session.supportResponses or {},'Claim',false,'SAVE_FAILED',2,'request-'..i) end
+            assert(#session.supportResponses==128 and reads==0)
+            local responses=_OperatorAccountInspectionLogic:CaseCaptureResponses(session)
+            assert(#_HttpService:JSONEncode(responses.rows)<=2000 and responses.omitted>0 and not responses.isGrantProof)
+            now=now+7200001; assert(#_OperatorAccountInspectionLogic:CaseCaptureResponses(session).rows==0)
+            saved.Resources={supportReceipts={}}; timeline={}
+            for i=1,50 do saved.Resources.supportReceipts[i]={requestId='r'..i,status='COMMITTED_WITH_ACCOUNT'}; table.insert(timeline,{requestId='r'..i}) end
+            local evidence=_OperatorAccountInspectionLogic:CaseCaptureSubmission(ticket)
+            assert(#_HttpService:JSONEncode(evidence)<=4000 and evidence.omittedRecords>0)
+        ''')
+
+    def test_replay_exact_binding_validation_and_scrubbing(self):
+        self.lua.execute('''
+            local records={{evidenceId='S1',facts={runId='run-1',replayStorageKey='manual-replay:run-2'}}}
+            assert(replay:Read('target',records).status=='NO_MATCHED_ARCHIVE_REFERENCE' and reads==0)
+            records[1].facts.replayStorageKey='manual-replay:run-1'
+            saved['manual-replay:run-1']=_HttpService:JSONEncode({runId='run-2'})
+            assert(replay:Read('target',records).status=='IDENTITY_MISMATCH')
+            _DungeonExplorationRulesSupportLogic={ValidateManualReplayArchive=function() return {ok=false,code='BAD_FINGERPRINT'} end}
+            saved['manual-replay:run-1']=_HttpService:JSONEncode({runId='run-1',profileCode='PRIVATE',parties={one={displayName='PRIVATE',hp=50}}})
+            assert(replay:Read('target',records).status=='BAD_FINGERPRINT')
+            _DungeonExplorationRulesSupportLogic.ValidateManualReplayArchive=function() return {ok=true} end
+            local out=replay:Read('target',records)
+            assert(out.status=='REPLAY_DATA_LOADED' and not out.deterministicResimulationVerified)
+            assert(not string.find(_HttpService:JSONEncode(out),'PRIVATE',1,true) and out.archive.parties.one.hp==50)
+        ''')
+
+    def test_payment_receipt_is_separate_and_read_failure_does_not_destroy_case(self):
+        self.lua.execute('''
+            local out=case:Build(ticket,'','purchase-1'); assert(out.payment.status=='GAME_GRANT_RECORDED')
+            _OperatorAccountInspectionLogic.ReadPaymentReceipt=function() error('storage') end
+            out=case:Build(ticket,'','purchase-1'); assert(out.payment.status=='READ_OR_DECODE_FAILED' and out.serverEvidence~=nil)
+        ''')
+
+    def test_market_read_never_initializes_or_exports_other_accounts(self):
+        self.lua.execute('''
+            local market=_SupportCaseMarketLogic
+            assert(market:Read('target',{}).status=='NO_MATCHED_LISTING_REFERENCE')
+            _TransferMarketStorageLogic={LoadState=function(_,initial)
+                assert(initial==nil)
+                return {ok=true,durable=true,state={schemaVersion=1,version=12,
+                    listings={L={listingId='L',state='AWARDED',currentBid=500,sellerProfileCode='OTHER'}},
+                    refunds={target={{listingId='L',entitlementId='E',state='PENDING',amount=400}},
+                        OTHER={{listingId='L',entitlementId='PRIVATE',amount=900}}}}}
+            end}
+            local out=market:Read('target',{{evidenceId='S1',facts={listingId='L'}}})
+            assert(out.status=='RETAINED_SHARED_EVIDENCE' and #out.entitlements==1 and out.entitlements[1].amount==400)
+            assert(not string.find(_HttpService:JSONEncode(out),'OTHER',1,true) and not string.find(_HttpService:JSONEncode(out),'PRIVATE',1,true))
+        ''')
+
+    def test_chunked_replay_uses_ordered_batch_and_rechecks_archive_identity(self):
+        self.lua.execute('''
+            local records={{evidenceId='S1',facts={jobId='job-1',snapshotStorageKey='auto-snapshot:job-1'}}}
+            saved['auto-snapshot:job-1']=_HttpService:JSONEncode({schemaVersion=3,explorationId='job-1',storageKey='auto-snapshot:job-1',detailCheckpoint={count=2}})
+            saved.chunk1='abc'; saved.chunk2='def'
+            _ExplorationCheckpointStorageLogic={CollectReferenceKeys=function() return {ok=true,keys={'chunk1','chunk2'}} end,
+                DecodeValue=function(_,raw,reference)
+                    assert(raw=='abcdef' and reference.count==2)
+                    return {ok=true,value={archive={schemaVersion=2,explorationId='WRONG',storageKey='auto-snapshot:job-1',replay={}}}}
+                end}
+            assert(replay:Read('target',records).status=='ARCHIVE_INVALID' and reads==2)
+            saved.chunk2=nil
+            assert(replay:Read('target',records).status=='CHECKPOINT_CHUNK_MISSING')
+        ''')
+
+    def test_native_empty_table_json_constraint(self):
+        self.lua.execute('''
+            local original=_HttpService.JSONEncode
+            _HttpService.JSONEncode=function(s,value)
+                local function check(t)
+                    if type(t)~='table' then return end
+                    assert(next(t)~=nil,'MSW cannot encode empty table')
+                    for _,v in pairs(t) do check(v) end
+                end
+                check(value); return original(s,value)
+            end
+            local captured=_OperatorAccountInspectionLogic:CaseCaptureSubmission(ticket)
+            assert(captured.status=='PARTIAL')
+            local result=case:Read(owner,session,{ticketId=ticket.ticketId})
+            assert(result.ok and result.casePage.text~='')
+            local bundle=_HttpService:JSONDecode(result.casePage.text)
+            assert(bundle.constraints.automaticCompensationAllowed==false)
+        ''')
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

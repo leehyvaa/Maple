@@ -54,6 +54,36 @@ class AccountInspectionTests(unittest.TestCase):
             assert(inspector:InspectWithReceipt('operator','target','ref:req-35').account==nil)
         ''')
 
+    def test_nested_settlement_evidence_and_planned_amount_are_distinct(self):
+        self.lua.execute("""
+            values.PendingJobs=_HttpService:JSONEncode({schemaVersion=descriptors.PendingJobs.schemaVersion,jobs={squad={jobId='auto-1',
+                state='CLAIMABLE',settlement={settlementId='settlement:auto-1',state='BLOCKED_USER_CHOICE',
+                appliedStages={GRANT_RESOURCES=true},cargo={gold=123}}}}})
+            local r=inspector:InspectWithReceipt('operator','target','ref:settlement:auto-1')
+            assert(r.ok)
+            local out=_HttpService:JSONEncode(r.account.rows)
+            assert(string.find(out,'matches=1',1,true))
+            assert(string.find(out,'SETTLEMENT_CHECKPOINT_RECORDED',1,true))
+            assert(string.find(out,'BLOCKED_USER_CHOICE',1,true))
+            assert(string.find(out,'applied.GRANT_RESOURCES=true',1,true))
+            assert(string.find(out,'PLANNED_CARGO_NOT_PROOF_OF_GRANT',1,true))
+            assert(not string.find(out,'COMPLETED_CLAIM_RECORDED',1,true))
+        """)
+
+    def test_completed_auto_nested_result_and_replay_reference(self):
+        self.lua.execute("""
+            local rows={}
+            inspector:ProjectMatching(rows,'PendingJobs',{jobs={squad={jobId='auto-2',state='SETTLEMENT',
+                result={status='COMPLETE',snapshotStorageKey='archive:auto-2',signature='sig-1',
+                settlement={settlementId='settlement:auto-2',state='COMPLETE',cargo={gold=50}}}}}},'settlement:auto-2')
+            local out=_HttpService:JSONEncode(rows)
+            assert(#rows==1 and string.find(out,'COMPLETED_SETTLEMENT_RECORDED',1,true))
+            assert(string.find(out,'archive:auto-2',1,true))
+            assert(string.find(out,'NOT_LOADED_OR_VALIDATED',1,true))
+            assert(not inspector:MatchesReference('x',{runId='x'},''))
+            assert(not inspector:MatchesReference('x',{runId='x'},'xx'))
+        """)
+
     def test_denied_and_invalid_never_access_target_storage(self):
         self.lua.execute('''
             allowed=false

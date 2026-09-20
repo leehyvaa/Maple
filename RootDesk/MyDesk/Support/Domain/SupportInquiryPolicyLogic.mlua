@@ -3,7 +3,7 @@ script SupportInquiryPolicyLogic extends Logic
 	property integer WindowSeconds = 7200
 	property integer BufferLimit = 500
 	property integer AttachmentBytes = 9000
-	property string BuildId = "59c325306c-787dc07403b2"
+	property string BuildId = "0af0a02a6d-cbc2e47d2b19"
 	property table DetailFields = {"phase","code","requestId","subjectKind","subjectId","screen","tab","build","content","balance"}
 	property string ContentVersion = "1.2.0"
 	property string BalanceVersion = "BALANCE_0.2.0"
@@ -147,4 +147,23 @@ script SupportInquiryPolicyLogic extends Logic
 		-- Native DataStorage keys are limited to 100 UTF-8 bytes; accepted characters are ASCII.
 		return type(key) == "string" and #key <= 100 and string.match(key, "^ticket:[%w_%-]+:[%w%-]+$") ~= nil
 	end
+	@ExecSpace("ServerOnly")
+	method boolean IsReference(string value)
+		-- References are search hints, never storage keys supplied by a client.
+		return #value>0 and #value<=120 and string.match(value,"^[%w_:%-%.]+$")~=nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ScalarFields(table source, table keys)
+		-- Export explicit fields only, excluding account identities, free text and unknown payloads.
+		local result={}
+		for _,key in ipairs(keys) do
+			local value=source[key]
+			if type(value)=="number" or type(value)=="boolean" then result[key]=value
+			elseif type(value)=="string" then result[key]=string.sub(value,1,160) end
+		end
+		return result
+	end
+
+
 end

@@ -33,7 +33,14 @@ script OperatorAccountInspectionLogic extends Logic
 				count=count+1 table.insert(parts,"wallet."..self:Scalar({id=tostring(key)},"id").."="..tostring(amount))
 			end
 		end
-			return table.concat(parts,"\n")
+		local items=type(summary.items)=="table" and summary.items or {}
+		for index=1,math.min(20,#items) do
+			if type(items[index])=="table" then
+				table.insert(parts,"rewardItem["..tostring(index).."]\n"..self:Fields(items[index],{"kind","templateId","skillId","quantity"}))
+			end
+		end
+		table.insert(parts,"rewardItemsOmitted="..tostring(math.max(0,#items-20)))
+		return table.concat(parts,"\n")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -331,4 +338,135 @@ script OperatorAccountInspectionLogic extends Logic
 		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId, "ACCOUNT_READ") then return { ok = false, code = "CAPABILITY_FORBIDDEN" } end
 		return result
 	end
+	@ExecSpace("ServerOnly")
+	method string CaseEncode(table value)
+		-- MSW rejects empty Lua tables; use the project's JSON-safe optional-branch contract.
+		return _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(value) or {empty=true})
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseObserveResponse(table rows, string operation, boolean ok, string code, integer version, string requestId)
+		-- Server memory only; response issuance is not a durable grant receipt or client delivery proof.
+		if string.sub(operation,1,14)=="SupportInquiry" then return rows end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		table.insert(rows,{operation=string.sub(operation,1,80),ok=ok,code=string.sub(code,1,80),version=version,
+			requestId=string.sub(requestId,1,120),atUtcMs=now,build=_SupportInquiryPolicyLogic.BuildId})
+		while #rows>128 or (#rows>0 and rows[1].atUtcMs<now-7200000) do table.remove(rows,1) end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseCaptureResponses(table session)
+		-- Retain recent response/error evidence with an explicit byte/window bound.
+		local rows={}
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		local source=session.supportResponses or {}
+		for i=#source,1,-1 do
+			if source[i].atUtcMs>=now-7200000 then
+				table.insert(rows,source[i])
+				if #self:CaseEncode(rows)>2000 then table.remove(rows) break end
+			end
+		end
+		return {source="SERVER_SESSION_RESPONSE",rows=rows,omitted=math.max(0,#source-#rows),isGrantProof=false}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseReferences(table ticket, string reference)
+		-- Prefer the operator's exact reference, then failed client requests; report the bounded scope.
+		local refs,seen={},{}
+		if _SupportInquiryPolicyLogic:IsReference(reference) then return {reference} end
+		local rows=_SupportInquiryPolicyLogic:DecodeCompact(ticket.diagnosticsCompact or "")
+		for pass=1,2 do
+			for _,row in ipairs(rows) do
+				local failure=row.status=="FAILED" or row.status=="ERROR" or row.status=="TIMEOUT" or row.phase=="TIMEOUT"
+				if (pass==1 and failure) or (pass==2 and not failure) then
+					for _,value in ipairs({row.requestId or "",row.subjectId or ""}) do
+						if #refs<32 and _SupportInquiryPolicyLogic:IsReference(value) and not seen[value] then seen[value]=true table.insert(refs,value) end
+					end
+				end
+			end
+		end
+		return refs
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseRecord(string domain, string field, string id, table row, table matches)
+		-- Separate retained completion evidence from a planned reward and unfinished stages.
+		local inspector=self
+		local result=type(row.result)=="table" and row.result or {}
+		local settlement=type(row.settlement)=="table" and row.settlement or result.settlement
+		local fact=_SupportInquiryPolicyLogic:ScalarFields(row,{"kind","status","requestId","operationId","runId","jobId","mailId","listingId","settlementId",
+			"subjectId","resultCode","amount","debit","marketAckPending","currencyKey","totalPrice","quantity","grantItemId","grantKind",
+			"atUtcMs","createdAtUtcMs","settlementAtUtcMs","settlementOutcome","state","claimEvidenceVersion","claimState","seed",
+			"dungeonId","contentVersion","balanceVersion","runRulesVersion","build","replayStorageKey","snapshotStorageKey","snapshotPurgeAtUtcMs"})
+		local verdict="REVIEW_REQUIRED"
+		for _,key in ipairs({"snapshotStorageKey","snapshotPurgeAtUtcMs","signature","traceCount"}) do
+			if fact[key]==nil and (type(result[key])=="string" or type(result[key])=="number") then fact[key]=result[key] end
+		end
+		if row.claimEvidenceVersion==1 and row.claimState=="COMPLETE" then verdict="GRANT_RECORDED_CHECK_BEFORE_COMPENSATION"
+		elseif type(settlement)=="table" then
+			verdict=settlement.state=="COMPLETE" and "GRANT_RECORDED_CHECK_BEFORE_COMPENSATION" or "RESUME_OR_REPAIR_BEFORE_COMPENSATION"
+		elseif field=="supportReceipts" and row.status=="COMMITTED_WITH_ACCOUNT" then verdict="GRANT_RECORDED_CHECK_BEFORE_COMPENSATION"
+		end
+		return {source="SERVER_PERSISTED",domain=domain,collection=field,recordId=id,matchedReferences=matches,facts=fact,
+			settlementEvidence=inspector:SettlementEvidence(row),economicEvidence=inspector:EconomicSummary(row),
+			assessment=verdict,automaticCompensationAllowed=false}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseCollect(table ticket, string reference)
+		-- One account batch, independent of the number of client rows. No hydration, repair or writes.
+		local keys={"PlayerCore","Resources","Characters","Inventory","ActiveRun","PendingJobs","GeneralMail","GameplayFactOutbox","RunHistory"}
+		local refs=self:CaseReferences(ticket,reference)
+		local out={observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),source="SERVER_PERSISTED",domains={},records={},references=refs,
+			unmatchedReferences={},omittedRecords=0,referenceLimit=32,recordLimit=80,observationIsAtomic=false,absenceProvesNonGrant=false}
+		local read=_SharedStorageLogic:ReadAccountInspectionKeys(ticket.profileCode,keys)
+		if not read.ok then out.status="READ_FAILED" return out end
+		out.status="OK"
+		local matched={}
+		for _,domain in ipairs(keys) do
+			local success,decoded=pcall(function() return self:InspectDomain(domain,read.values[domain]) end)
+			if not success then decoded={status="DECODE_FAILED"} end
+			table.insert(out.domains,{domain=domain,status=decoded.status,dataVersion=decoded.dataVersion,schemaVersion=decoded.schemaVersion})
+			if decoded.status~="READABLE" then out.status="PARTIAL" else
+				local data=decoded.data
+				for _,field in ipairs({"financialOps","appliedOps","supportReceipts","entries","jobs","claimed","mails","marketReleaseOutbox","run"}) do
+					local collection=field=="run" and {run=data.run} or data[field]
+					if type(collection)=="table" then
+						local ids={} for id,_ in pairs(collection) do if id~="schemaVersion" then table.insert(ids,tostring(id)) end end table.sort(ids)
+						for _,id in ipairs(ids) do
+							local value=collection[id] or collection[tonumber(id)]
+							local row=type(value)=="table" and value or {}
+							local matches={}
+							for _,ref in ipairs(refs) do if self:MatchesReference(id,row,ref) then table.insert(matches,ref) matched[ref]=true end end
+							if #matches>0 then
+								if #out.records<80 then
+									local record=self:CaseRecord(domain,field,id,row,matches)
+									record.evidenceId="S"..tostring(#out.records+1)
+									if type(value)~="table" then record.scalarReceipt=value end
+									if field=="claimed" and type(value)=="number" and value>0 then record.assessment="MAIL_CLAIM_RECORDED_CHECK_BEFORE_COMPENSATION" end
+									table.insert(out.records,record)
+								else out.omittedRecords=out.omittedRecords+1 end
+							end
+						end
+					end
+				end
+			end
+		end
+		for _,ref in ipairs(refs) do if not matched[ref] then table.insert(out.unmatchedReferences,ref) end end
+		return out
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseCaptureSubmission(table ticket)
+		-- Freeze bounded persisted evidence with the existing inquiry write before retained receipts rotate out.
+		local success,result=pcall(function() return self:CaseCollect(ticket,"") end)
+		if not success then return {status="READ_FAILED",source="SERVER_PERSISTED"} end
+		while #self:CaseEncode(result)>4000 and #result.records>0 do
+			table.remove(result.records) result.omittedRecords=result.omittedRecords+1
+		end
+		if #self:CaseEncode(result)>4000 then return {status="CAPTURE_LIMIT",source="SERVER_PERSISTED",observedAtUtcMs=result.observedAtUtcMs} end
+		return result
+	end
+
 end

@@ -45,6 +45,10 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 		local success,result=pcall(function()
 			if action=="SUBMIT" then
 				return _SupportInquiryApplicationLogic:Submit(bridge.Entity,bridge._T,requestId,_RequestPayloadCodecLogic:DecodeRequestJson(input))
+			elseif action=="READ" and #input<=1024 and string.sub(input,1,1)=="{" then
+				local query=_RequestPayloadCodecLogic:DecodeRequestJson(input)
+				if type(query)~="table" or query.kind~="CASE" then return {ok=false,code="INVALID_INPUT"} end
+				return _SupportCaseEvidenceLogic:Read(bridge.Entity,bridge._T,query)
 			elseif #input <= 100 then return _SupportInquiryApplicationLogic:ReadForOperator(bridge.Entity,bridge._T,action,input)
 			else return {ok=false,code="INVALID_INPUT"} end
 		end)

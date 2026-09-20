@@ -1,0 +1,80 @@
+@Logic
+script SupportCaseReplayLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method table Select(table records)
+		-- Only references obtained from matching persisted account records can select an archive.
+		for _,record in ipairs(records) do
+			local fact=record.facts or {}
+			local runId=fact.runId or fact.jobId or ""
+			if _SupportInquiryPolicyLogic:IsReference(runId) then
+				local manual="manual-replay:"..runId
+				local auto="auto-snapshot:"..runId
+				if fact.replayStorageKey==manual and #manual<=100 then return {key=manual,id=runId,kind="MANUAL",evidenceId=record.evidenceId} end
+				if fact.snapshotStorageKey==auto and #auto<=100 then return {key=auto,id=runId,kind="AUTO",evidenceId=record.evidenceId} end
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Scrub(table source, integer depth)
+		-- Remove identity/free-text fields recursively; this is an operator export, not public telemetry.
+		local out={}
+		if depth>40 then return {omitted="DEPTH_LIMIT"} end
+		local denied={userid=true,profilecode=true,ownerprofilecode=true,owneruserid=true,displayname=true,nickname=true,
+			name=true,email=true,ip=true,ipaddress=true,body=true,message=true,chat=true,accesstoken=true,authorization=true}
+		for key,value in pairs(source) do
+			local lower=string.lower(tostring(key))
+			if not denied[lower] and string.find(lower,"profile",1,true)==nil and string.find(lower,"userid",1,true)==nil
+				and string.find(lower,"name",1,true)==nil then
+				if type(value)=="table" then out[key]=self:Scrub(value,depth+1)
+				elseif type(value)=="string" or type(value)=="number" or type(value)=="boolean" then out[key]=value end
+			end
+		end
+		return out
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Read(string profileCode, table records)
+		-- Read one retained archive and its bounded native chunks without modifying the target account.
+		local selected=self:Select(records)
+		if selected==nil then return {status="NO_MATCHED_ARCHIVE_REFERENCE",replayLimit=1} end
+		local out={status="READ_FAILED",evidenceId="R1",basedOn=selected.evidenceId,kind=selected.kind,runId=selected.id,
+			replayLimit=1,deterministicResimulationVerified=false,requiredCode="Use the incident build and catalog versions; replay playback alone is not a reproduction test."}
+		local read=_SharedStorageLogic:ReadAccountInspectionKeys(profileCode,{selected.key})
+		if not read.ok then return out end
+		local raw=read.values[selected.key]
+		if raw==nil then out.status="ARCHIVE_NOT_RETAINED" return out end
+		if type(raw)~="string" or #raw>300000 then out.status="ARCHIVE_INVALID" return out end
+		local value=_HttpService:JSONDecode(raw)
+		if type(value)~="table" then out.status="ARCHIVE_INVALID" return out end
+		if selected.kind=="AUTO" then
+			if value.explorationId~=selected.id or value.storageKey~=selected.key then out.status="IDENTITY_MISMATCH" return out end
+			if value.schemaVersion==3 then
+				local reference=value.detailCheckpoint
+				local keys=_ExplorationCheckpointStorageLogic:CollectReferenceKeys({reference})
+				if not keys.ok or #keys.keys==0 then out.status="CHECKPOINT_REFERENCE_INVALID" return out end
+				local chunks=_SharedStorageLogic:ReadAccountInspectionKeys(profileCode,keys.keys)
+				if not chunks.ok then return out end
+				local parts={}
+				for _,key in ipairs(keys.keys) do
+					if type(chunks.values[key])~="string" then out.status="CHECKPOINT_CHUNK_MISSING" return out end
+					table.insert(parts,chunks.values[key])
+				end
+				local decoded=_ExplorationCheckpointStorageLogic:DecodeValue(table.concat(parts),reference)
+				if not decoded.ok then out.status=decoded.code return out end
+				value=decoded.value.archive
+			end
+			if type(value)~="table" or (value.schemaVersion~=1 and value.schemaVersion~=2) or value.explorationId~=selected.id
+				or value.storageKey~=selected.key or type(value.replay)~="table" then out.status="ARCHIVE_INVALID" return out end
+			out.validation="IDENTITY_SCHEMA_AND_CHUNK_SIZE_CHECKED"
+		else
+			if value.runId~=selected.id then out.status="IDENTITY_MISMATCH" return out end
+			local validated=_DungeonExplorationRulesSupportLogic:ValidateManualReplayArchive(value)
+			if not validated.ok then out.status=validated.code return out end
+			out.validation="IDENTITY_AND_LAYOUT_FINGERPRINT_CHECKED"
+		end
+		out.status="REPLAY_DATA_LOADED" out.archive=self:Scrub(value,0)
+		return out
+	end
+end

@@ -33,8 +33,19 @@ script SupportInquiryApplicationLogic extends Logic
 		end
 		local ticket={schemaVersion=1,ticketId=key,profileCode=profile,category=data.category,body=data.body,
 			createdAtUtcMs=now,expiresAtUtcMs=now+2592000000,diagnosticsCompact=compact,diagnosticFormat=3,
-			diagnosticSummary=summary,attached=data.attachDiagnostics,noticeVersion=3,
+			diagnosticSummary=summary,attached=data.attachDiagnostics,noticeVersion=4,
 			diagnosticSource="CLIENT_UNVERIFIED_SESSION",emailStatus="NOT_CONFIGURED"}
+		if data.attachDiagnostics then
+			local captured,evidence=pcall(function() return _OperatorAccountInspectionLogic:CaseCaptureSubmission(ticket) end)
+			ticket.serverEvidence=captured and evidence or {status="CAPTURE_FAILED"}
+			local observed,responses=pcall(function() return _OperatorAccountInspectionLogic:CaseCaptureResponses(session) end)
+			ticket.serverResponses=observed and responses or {status="CAPTURE_FAILED",rows={},omitted=0}
+			while #_OperatorAccountInspectionLogic:CaseEncode(ticket)>18000 and #ticket.serverResponses.rows>0 do
+				table.remove(ticket.serverResponses.rows) ticket.serverResponses.omitted=ticket.serverResponses.omitted+1
+			end
+			if #_OperatorAccountInspectionLogic:CaseEncode(ticket)>18000 then ticket.serverEvidence={status="TICKET_SIZE_LIMIT"} end
+		end
+		ticket=_MasterDataValueLogic:CopyJsonSafe(ticket)
 		local result=_SupportInquiryStorageLogic:Write(ticket)
 		result.ticketId=key
 		return result

@@ -15,6 +15,7 @@ script SupportInquiryUILogic extends Logic
 	property table Rows = {}
 	property table SelectedTicket = nil
 	property string SelectedTicketId = ""
+	property table CasePage = nil
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -32,7 +33,9 @@ script SupportInquiryUILogic extends Logic
 			PAYMENT="ui.support.PAYMENT",preview="ui.support.preview",refresh="ui.support.refresh",retry="ui.support.retry",
 			select="ui.support.select",send="ui.support.send",sent="ui.support.sent",title="ui.support.title",
 			unconfirmed="ui.support.unconfirmed",unverified="ui.support.unverified",counts="ui.support.counts",
-			server_records="ui.support.server_records",not_attached="ui.support.not_attached",frozen="ui.support.frozen"}
+			server_records="ui.support.server_records",not_attached="ui.support.not_attached",frozen="ui.support.frozen",
+			case_export="ui.support.case_export",case_back="ui.support.case_back",case_prev="ui.support.case_prev",case_next="ui.support.case_next",
+			case_hint="ui.support.case_hint",case_reference="ui.support.case_reference",case_purchase="ui.support.case_purchase"}
 		return _PresentationCopyCatalogLogic:Text(keys[key] or keys.OTHER)
 	end
 
@@ -58,6 +61,10 @@ script SupportInquiryUILogic extends Logic
 		self:Wire("Inbox/Refresh","REFRESH")
 		self:Wire("Inbox/Next","NEXT")
 		self:Wire("Inbox/Inspect","INSPECT")
+		self:Wire("Inbox/CaseExport","CASE")
+		self:Wire("Inbox/Export/Back","CASE_BACK")
+		self:Wire("Inbox/Export/Prev","CASE_PREV")
+		self:Wire("Inbox/Export/Next","CASE_NEXT")
 		for i=1,5 do self:Wire("Inbox/Row"..tostring(i),"ROW"..tostring(i)) end
 		self.ScreenRoot.Enable=false
 	end
@@ -69,6 +76,10 @@ script SupportInquiryUILogic extends Logic
 		if self.RequestId ~= "" then return end
 		if action=="SUBMIT" then self:Submit() return end
 		if self.InboxMode then
+			if action=="CASE" then self:RequestCase(0) return end
+			if action=="CASE_BACK" then self:Control("Inbox/Export").Enable=false return end
+			if action=="CASE_PREV" then self:RequestCase(-1) return end
+			if action=="CASE_NEXT" then self:RequestCase(1) return end
 			if action=="REFRESH" then self:Request("LIST","")
 			elseif action=="NEXT" and self.Cursor ~= "" then self:Request("LIST",self.Cursor)
 			elseif action=="INSPECT" and self.SelectedTicket ~= nil then
@@ -137,6 +148,7 @@ script SupportInquiryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(boolean inbox)
 		self.InboxMode=inbox
+		self.CasePage=nil self:Control("Inbox/Export").Enable=false
 		self.ScreenRoot.Enable=true
 		self:Control("Form").Enable=not inbox
 		self:Control("Inbox").Enable=inbox
@@ -146,6 +158,10 @@ script SupportInquiryUILogic extends Logic
 			self:Control("Inbox/Refresh").TextGUIRendererComponent.Text=self:Copy("refresh")
 			self:Control("Inbox/Next").TextGUIRendererComponent.Text=self:Copy("next")
 			self:Control("Inbox/Inspect").TextGUIRendererComponent.Text=self:Copy("inspect")
+			self:Control("Inbox/CaseExport").TextGUIRendererComponent.Text=self:Copy("case_export")
+			self:Control("Inbox/Reference").TextGUIRendererInputComponent.PlaceHolder=self:Copy("case_reference")
+			self:Control("Inbox/Purchase").TextGUIRendererInputComponent.PlaceHolder=self:Copy("case_purchase")
+			for _,key in ipairs({"Back","Prev","Next"}) do self:Control("Inbox/Export/"..key).TextGUIRendererComponent.Text=self:Copy("case_"..string.lower(key)) end
 			self:Request("LIST","")
 		else
 			if self.SubmissionJson=="" then self.AttachDiagnostics=false self.NoticeAccepted=false end
@@ -186,13 +202,18 @@ script SupportInquiryUILogic extends Logic
 		log("DE-SUPPORT REQUEST action="..action.." idLength="..tostring(#requestId))
 		if action=="SUBMIT" then _GameRequestBridgeSupportInquiryLogic:RequestSubmitSupportInquiry(bridge,input,requestId)
 		elseif action=="LIST" then
+			self.CasePage=nil self:Control("Inbox/Export").Enable=false
 			self.SelectedTicket=nil self.SelectedTicketId="" self.Rows={}
 			self:RenderRows()
 			_GameRequestBridgeSupportInquiryLogic:RequestListSupportInquiries(bridge,input,requestId)
 		else
-			self.SelectedTicket=nil
-			self:Control("Inbox/Inspect").Enable=false
-			self:SetDetails("Inbox/Details/Text","",1)
+			if string.sub(input,1,1)~="{" then
+				self.SelectedTicket=nil self.CasePage=nil self:Control("Inbox/Export").Enable=false
+				self:Control("Inbox/Reference").TextGUIRendererInputComponent.Text=""
+				self:Control("Inbox/Purchase").TextGUIRendererInputComponent.Text=""
+				self:Control("Inbox/Inspect").Enable=false self:Control("Inbox/CaseExport").Enable=false
+				self:SetDetails("Inbox/Details/Text","",1)
+			end
 			_GameRequestBridgeSupportInquiryLogic:RequestReadSupportInquiry(bridge,input,requestId)
 		end
 	end
@@ -206,6 +227,7 @@ script SupportInquiryUILogic extends Logic
 			if row ~= nil then entity.TextGUIRendererComponent.Text=self:Copy(row.category).."\n".._OperationsAdminUILogic:FormatDate(row.createdAtUtcMs).." KST" end
 		end
 		self:Control("Inbox/Inspect").Enable=self.SelectedTicket ~= nil
+		self:Control("Inbox/CaseExport").Enable=self.SelectedTicket ~= nil
 		self:Control("Inbox/Next").Enable=self.Cursor ~= ""
 		if self.SelectedTicket==nil then self:SetDetails("Inbox/Details/Text",self:Copy("select"),1) end
 	end
@@ -220,6 +242,7 @@ script SupportInquiryUILogic extends Logic
 		self.RequestId=""
 		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
 		if not envelope.ok or payload==nil then
+			if envelope.code=="FORBIDDEN" then self:ResetSession() end
 			self:Status(envelope.code=="FORBIDDEN" and "forbidden" or (self.RequestAction=="SUBMIT" and "unconfirmed" or "failed"))
 			return
 		end
@@ -231,6 +254,15 @@ script SupportInquiryUILogic extends Logic
 		elseif self.RequestAction=="LIST" then
 			self.Rows=payload.rows or {} self.Cursor=payload.cursor or ""
 			self:RenderRows() self:Status(#self.Rows>0 and "select" or "empty")
+		elseif payload.casePage~=nil and payload.casePage.ticketId==self.SelectedTicketId then
+			self.CasePage=payload.casePage
+			self:Control("Inbox/Export").Enable=true
+			self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=_HttpService:JSONEncode({kind="DE_SUPPORT_CASE_PART",
+				token=self.CasePage.token,part=self.CasePage.page,total=self.CasePage.total,text=self.CasePage.text})
+			self:Control("Inbox/Export/Hint").TextGUIRendererComponent.Text=self:Copy("case_hint").." "..tostring(self.CasePage.page).." / "..tostring(self.CasePage.total)
+			self:Control("Inbox/Export/Prev").Enable=self.CasePage.page>1
+			self:Control("Inbox/Export/Next").Enable=self.CasePage.page<self.CasePage.total
+			self:Status("loaded")
 		elseif payload.ticket ~= nil and payload.ticket.ticketId==self.SelectedTicketId then
 			local ticket=payload.ticket
 			self.SelectedTicket=ticket
@@ -244,7 +276,7 @@ script SupportInquiryUILogic extends Logic
 			table.insert(lines,"") table.insert(lines,self:Copy("server_records"))
 			local _,newlines=string.gsub(ticket.body,"\n","")
 			self:SetDetails("Inbox/Details/Text",table.concat(lines,"\n"),#lines+newlines+math.ceil(#ticket.body/65))
-			self:Control("Inbox/Inspect").Enable=true self:Status("loaded")
+			self:Control("Inbox/Inspect").Enable=true self:Control("Inbox/CaseExport").Enable=true self:Status("loaded")
 		end
 		log("DE-SUPPORT UI_RESULT action="..self.RequestAction.." rows="..tostring(#self.Rows).." ok=true")
 	end
@@ -258,6 +290,9 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		-- Drop exported case data when the authenticated UI session is reset.
+		self.CasePage=nil self:Control("Inbox/Export").Enable=false
+		self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=""
 		self.ScreenRoot.Enable=false self.RequestId="" self.Cursor="" self.Rows={}
 		self.SelectedTicket=nil self.SelectedTicketId=""
 		self:SetDetails("Inbox/Details/Text","",1)
@@ -265,8 +300,25 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		self.CasePage=nil
 		for _,binding in ipairs(self.Bindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent,binding.connection) end end
 		self.Bindings={}
 		self.SubmissionJson="" self.SubmissionId="" self.SelectedTicket=nil self.Rows={}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestCase(integer offset)
+		-- Page through a single server-frozen case; no repeated account/archive reads per page.
+		if self.SelectedTicket==nil or self.RequestId~="" then return end
+		local query={kind="CASE",ticketId=self.SelectedTicketId,page=1}
+		if offset~=0 then
+			if self.CasePage==nil then return end
+			query.page=self.CasePage.page+offset query.token=self.CasePage.token
+			if query.page<1 or query.page>self.CasePage.total then return end
+		else
+			query.reference=self:Control("Inbox/Reference").TextGUIRendererInputComponent.Text or ""
+			query.purchaseId=self:Control("Inbox/Purchase").TextGUIRendererInputComponent.Text or ""
+		end
+		self:Request("READ",_HttpService:JSONEncode(query))
 	end
 end

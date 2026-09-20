@@ -10,14 +10,14 @@ class SupportInquiryTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        for name in ['SupportInquiryPolicyLogic', 'SupportInquiryApplicationLogic', 'SupportDiagnosticLogic']:
+        for name in ['MasterDataValueLogic', 'OperatorAccountInspectionLogic', 'SupportCaseEvidenceLogic', 'SupportInquiryPolicyLogic', 'SupportInquiryApplicationLogic', 'SupportDiagnosticLogic']:
             self.h.load_class(name)
         self.lua.execute('''
             now=100000; reads=0; writes=0; tickets={}; allowed=true; audits=true; revoke=false
             owner={PlayerComponent={ProfileCode='real_profile',UserId='actual_user'},_T={}}
             owner.GetComponent=function(self) return self end
             _UtcSchedulePolicyLogic={NowUtcMs=function()return now end}
-            _OperatorAccountInspectionLogic={IsProfileCode=function(_,v)return v=='real_profile' end}
+            _OperatorAccountInspectionLogic.IsProfileCode=function(_,v)return v=='real_profile' end
             _SupportInquiryStorageLogic={
                 Read=function(_,key) reads=reads+1; return {ok=true,ticket=tickets[key]} end,
                 Write=function(_,ticket) writes=writes+1;tickets[ticket.ticketId]=ticket;return {ok=true,code='OK'} end,
