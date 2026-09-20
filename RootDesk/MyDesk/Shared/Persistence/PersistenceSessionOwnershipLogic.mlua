@@ -1,35 +1,5 @@
 @Logic
 script PersistenceSessionOwnershipLogic extends Logic
-
-	@ExecSpace("ServerOnly")
-	method table Acquire(table context, string token)
-		-- Instance-local admission only. Cross-instance re-entry uses MSW's UserLeaveEvent
-		-- storage boundary, not a durable lease without conditional multi-key writes.
-		-- Old account-session:v1 records are deliberately neither read nor deleted.
-		if token == "" or not isvalid(context.owner) then return { ok = false, code = "SESSION_OWNER_INVALID" } end
-		self._T.owners = self._T.owners or {}
-		local ownerId = context.storage.UserId
-		local prior = self._T.owners[ownerId]
-		if prior ~= nil and isvalid(prior.owner) and (prior.token ~= token or prior.owner ~= context.owner) then
-			return { ok = false, code = "SESSION_LOCAL_BUSY" }
-		end
-		self._T.owners[ownerId] = { token = token, owner = context.owner }
-		return { ok = true }
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean Release(table context, string token)
-		local owners = self._T.owners
-		local ownerId = context.storage.UserId
-		local prior = owners ~= nil and owners[ownerId] or nil
-		if prior == nil or prior.token ~= token then return false end
-		owners[ownerId] = nil
-		return true
-	end
-
-	@ExecSpace("ServerOnly")
-	method void OnEndPlay()
-		-- No durable user-by-user unlock survives world teardown.
-		self._T.owners = nil
-	end
+    -- Retired compatibility type for existing Maker metadata. No state, lifecycle or API.
+    -- Session admission and instance lifetime belong to MSW; do not restore a custom lease.
 end

@@ -84,7 +84,6 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
             test_manager = _PlayerDBManagerComponent
 
             -- Session ownership is an explicit port here; exercised by live_release_safety_regression.
-            test_manager.SessionOwned=true; test_manager.SessionToken='test-owned'
             test_manager.Entity = { PlayerComponent = { ProfileCode = 'stable-profile', UserId = 'legacy-user' },
                 GetComponent = function() return {Closing=false} end }
         """)
@@ -178,7 +177,6 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         lua = harness.lua
         # Reuse the existing CSV-backed codec fixture, never its test bodies.
         lua.execute("""
-            _PersistenceSessionOwnershipLogic={Acquire=function() return {ok=true} end}
             _PersistenceRecoveryLogic={Preserve=function() return {ok=true} end}
             _UtilLogic={NewGuid=function() return 'rewrite-session' end}
         """)

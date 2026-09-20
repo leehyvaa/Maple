@@ -16,31 +16,35 @@ class LiveReleaseSafety(unittest.TestCase):
         cls.h.load_class('OperationalRequestApplicationLogic')
         cls.h.load_class('PlayerResourceMigrationSupportLogic', {'SupportMigrateToCurrent', 'SupportValidateStoredSettings'})
         cls.h.load_class('SkillGrowthRuleCatalogLogic', {'ParseSkillMasteryRuleData'})
-        cls.h.load_class('PlayerDBManagerComponent', {'MigrateBootstrapPayloads', 'LoadAndBootstrap'})
+        cls.h.load_class('PlayerDBManagerComponent', {'MigrateBootstrapPayloads', 'LoadAndBootstrap', 'LoadBootstrapStoragePayloads'})
         cls.h.load_class('PersistenceRecoveryLogic')
-        cls.h.load_class('PersistenceSessionOwnershipLogic')
+        cls.h.load_class('SharedStorageLogic', {'ElectInitializer'})
         cls.h.load_class('PaidCrystalReceiptStorageLogic')
         cls.h.load_class('ExplorationCheckpointStorageLogic', {'CollectReferenceKeys'})
         cls.h.load_class('PlayerSaveCoordinatorComponent', {'FlushOnLeave'})
 
-    def test_leave_closes_save_gates_before_yielding_ownership_release(self):
+    def test_leave_saves_then_closes_gates_without_session_service(self):
         self.lua.execute('''
-            local manager={SessionOwned=true,UnsafeSession=false,RequestReady=true,
-                LoadComplete=true,LoadSucceeded=true,SessionToken='old',IsLoading=false}
-            local owner={PlayerComponent={ProfileCode='profile'},GetComponent=function()return manager end}
+            local manager={UnsafeSession=false,RequestReady=true,
+                LoadComplete=true,LoadSucceeded=true,IsLoading=false}
+            local owner={GetComponent=function()return manager end}
             local coordinator=_PlayerSaveCoordinatorComponent
             coordinator.Entity=owner
-            coordinator.SaveDirtyAndWait=function()assert(manager.RequestReady);return true end
-            _DataStorageService={GetUserDataStorage=function()return {}end}
-            local lock=_PersistenceSessionOwnershipLogic
-            local prior=lock.Release
-            lock.Release=function()
-                assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
-                assert(coordinator.Closing and manager.SessionOwned)
-                return true
+            local calls=0
+            coordinator.SaveDirtyAndWait=function(_,reason)
+                assert(manager.RequestReady and coordinator.Closing and reason=='USER_LEAVE')
+                calls=calls+1;return true
             end
-            assert(coordinator:FlushOnLeave() and not manager.SessionOwned)
-            lock.Release=prior
+            _PersistenceSessionOwnershipLogic=nil
+            _DataStorageService={GetUserDataStorage=function()error('no session storage access')end}
+            assert(coordinator:FlushOnLeave() and calls==1)
+            assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
+            manager.UnsafeSession=true
+            coordinator.SaveDirtyAndWait=function()return false end
+            assert(not coordinator:FlushOnLeave(),'uncertain saves must not report success')
+            manager.UnsafeSession=false
+            coordinator.SaveDirtyAndWait=function()error('never save failed load defaults')end
+            assert(coordinator:FlushOnLeave(),'a failed load has no data to flush')
         ''')
 
     def test_native_missing_receipt_and_read_failure_are_distinct(self):
@@ -57,27 +61,33 @@ class LiveReleaseSafety(unittest.TestCase):
             raw='{"purchaseId":"test"}';assert(read().found and read().raw==raw)
         ''')
 
-    def test_local_session_exclusion_and_automatic_restart_recovery(self):
+    def test_bootstrap_delegates_without_custom_session_admission(self):
         self.lua.execute('''
-            Environment.IsPublishedPlay=function()return true end
-            isvalid=function(value)return value~=nil and value.destroyed~=true end
-            local function forbidden()error('durable user lock must not be consulted')end
-            local storage={UserId='test-owner',GetAndWait=forbidden,SetAndWait=forbidden,UpdateAndWait=forbidden}
-            local first,second={},{ }
-            local context={storage=storage,owner=first}
-            local lock=_PersistenceSessionOwnershipLogic
-            assert(lock:Acquire(context,'server-A').ok)
-            assert(lock:Acquire(context,'server-A').ok)
-            context.owner=second
-            assert(not lock:Acquire(context,'server-B').ok)
-            assert(not lock:Release(context,'server-B'))
-            assert(lock:Release(context,'server-A'))
-            assert(lock:Acquire(context,'server-B').ok)
-            assert(not lock:Release(context,'server-A'))
-            second.destroyed=true;context.owner={}
-            assert(lock:Acquire(context,'reconnect').ok,'destroyed entity cannot strand the account')
-            lock:OnEndPlay()
-            assert(lock:Acquire(context,'world-restart').ok,'no operator unlock after world teardown')
+            _PersistenceSessionOwnershipLogic=nil
+            _UtilLogic.NewGuid=function()error('no session token allocation')end
+            local context,keys,legacy={},{'Core'},{'OldCore'}
+            local expected={ok=true,values={Core='original'}}
+            local calls=0
+            _PersistenceBootstrapWriteBatchLogic={LoadBootstrapStoragePayloads=function(_,c,k,l)
+                assert(c==context and k==keys and l==legacy)
+                calls=calls+1;return expected
+            end}
+            local result=_PlayerDBManagerComponent:LoadBootstrapStoragePayloads(context,keys,legacy)
+            assert(result==expected and calls==1)
+        ''')
+
+    def test_account_session_initializer_is_rejected_before_storage_access(self):
+        self.lua.execute('''
+            local calls=0
+            _DataStorageService={GetSortableDataStorage=function(_,name)
+                assert(name=='DE_LIVEOPS_INIT_V1');calls=calls+1
+                return {IncreaseAndWait=function()return 0,1 end}
+            end}
+            local shared=_SharedStorageLogic
+            assert(shared:ElectInitializer('DE_ACCOUNT_SESSION_SEEDS_V1','profile').code=='INITIALIZER_NAMESPACE_INVALID')
+            assert(calls==0)
+            assert(shared:ElectInitializer('DE_LIVEOPS_INIT_V1','operational-flags').ok)
+            assert(calls==1,'shared game state still needs atomic initialization')
         ''')
 
     def test_backup_published_last_and_raw_restoration_candidate(self):

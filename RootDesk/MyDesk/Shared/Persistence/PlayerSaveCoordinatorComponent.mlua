@@ -71,17 +71,12 @@ script PlayerSaveCoordinatorComponent extends Component
 			elapsed += 0.05
 		end
 		if not isvalid(playerEntity) or not isvalid(self) then return false end
-		local failedBeforeWrite = manager ~= nil and manager.SessionOwned and not manager.RequestReady and not manager.UnsafeSession
+		-- MSW owns reconnect admission. This handler only completes our account work.
+		local failedBeforeWrite = manager ~= nil and not manager.LoadSucceeded and not manager.UnsafeSession
 		local saved = failedBeforeWrite or self:SaveDirtyAndWait("USER_LEAVE")
 		if not saved then log_error("DE-PERSIST LEAVE_SAVE_FAILED") end
-		if saved and manager ~= nil and manager.SessionOwned and not manager.UnsafeSession then
-			-- Close every save gate BEFORE the yielding release. No timer/callback may start
-			-- an old-session write while another instance acquires the released token.
+		if manager ~= nil then
 			manager.RequestReady, manager.LoadComplete, manager.LoadSucceeded = false, false, false
-			local storage = _DataStorageService:GetUserDataStorage(playerEntity.PlayerComponent.ProfileCode)
-			local released = _PersistenceSessionOwnershipLogic:Release({ storage = storage }, manager.SessionToken)
-			if not released then return false end
-			manager.SessionOwned = false
 		end
 		return saved
 	end

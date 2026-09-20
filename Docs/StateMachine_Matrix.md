@@ -567,6 +567,6 @@ live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료할 수 
 
 ### 계정 저장 소유권과 복구 (2026-09-20)
 
-계정은 `유효한 로컬 소유자 확인 → 로드·변환 검증 → RequestReady → UserLeaveEvent의 Closing·업무 drain·저장 ACK → 로컬 소유권 해제` 순서다. 엔티티 소멸·월드 재시작 후에는 영구 잠금 해제 없이 다시 로드한다. 불확실한 쓰기는 현재 엔티티의 gate를 닫는다. `account-session:v1`은 더 이상 사용하지 않는다. 인스턴스 간 보장은 MSW 퇴장 저장 경계에 의존하며 게시 장애 실증은 별도다.
+계정은 `MSW 접속·엔티티 생성 → 로드·변환 검증 → RequestReady → UserLeaveEvent의 Closing·업무 drain·저장 ACK → 저장 gate 닫기` 순서다. 자체 세션 토큰·소유권 확보·해제 상태는 없다. 불확실한 쓰기는 현재 엔티티의 gate를 닫는다. 인스턴스 수명과 재접속은 [MSW 책임 경계](Operations/MSW_Responsibility_Boundary.md)에 맡기며 플랫폼 장애 재현을 필수 출시 게이트로 두지 않는다.
 
 마이그레이션은 `원본 도메인·참조 읽기 → 별도 키 복사 → 원문 재조회 검증 → manifest 완료 → 검증된 계정 transaction` 순서다. 단계 실패는 계정 쓰기를 막는다. 복구 후보 생성은 즉시 재저장을 뜻하지 않으며 결제·공유 거래·우편과 대조한 복구 계획이 필요하다.
