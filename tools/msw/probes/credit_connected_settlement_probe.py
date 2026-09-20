@@ -350,11 +350,17 @@ def _install_settlement_products(case: Any) -> None:
         },
         "SettlementLogic": {"BuildProgressionDropItems", "BuildRewardCargo", "BuildRecoveredWallet",
                             "ComputeCargoExperience", "EnsureSettlement", "ResumeAll", "ApplyCurrentStage"},
-        "FacilityJobApplicationLogic": {"AcknowledgeAutoExploration", "FinalizeUnitOfWork", "Result"},
+        "FacilityJobApplicationLogic": {"AcknowledgeAutoExploration", "GetAutoExploration",
+                                         "FinalizeUnitOfWork", "Result"},
         "AutoSnapshotRetentionLogic": {"EnsurePolicy", "EnsureBuckets", "ProjectReplayNodeLayout",
             "BuildArchiveRecord", "BuildScrubbedReplayParties", "BuildScrubbedReplayDecisionTrace",
-            "Archive", "SaveArchive", "LoadArchive", "DeleteArchive", "TrimSummaryHistory", "Cleanup"},
-        "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson", "DeleteUserJson"},
+            "Archive", "SaveArchive", "LoadArchive", "DeleteArchive", "RetainAcknowledgedDetail",
+            "TrimSummaryHistory", "Cleanup"},
+        "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson", "DeleteUserJson",
+            "EnsurePolicy", "EnsureMakerCaches", "IsDurableRelease", "AppendIndexedSnapshotKeys",
+            "BuildSnapshotQueryPort", "QuerySnapshots"},
+        "SharedEndgameStorageSupportLogic": {"SupportQuerySnapshots", "SupportQueryMakerSnapshots",
+                                               "SupportQueryDurableSnapshots"},
         "UtcSchedulePolicyLogic": None,
         "SharedStoragePolicyCatalogLogic": None,
         "SharedStorageLogic": None,
@@ -695,6 +701,147 @@ def _restore_account_from_durable(case: Any, codec: full_flow.CodecMeter) -> dic
         manager.LoadComplete=true;manager.LoadSucceeded=true;manager.RequestReady=true;manager.UnsafeSession=false
     ''')
     return restored
+
+
+def exercise_acknowledged_retention_cleanup(settled: dict[str, Any]) -> dict[str, Any]:
+    """Age one real acknowledged archive and trigger cleanup through the normal Get action.
+
+    ClaimAuto and AcknowledgeAutoExploration must already have run on ``settled``.  This
+    helper advances only the host server clock to the archive's authored purge deadline;
+    it does not inject a job, archive, history row, reward, or storage identifier.
+    """
+    if settled.get("status") != "OK" or settled.get("ack", {}).get("jobRemoved") is not True:
+        raise ValueError("retention cleanup requires one successful actual ClaimAuto + ACK result")
+    case = settled.get("_case")
+    if case is None:
+        raise ValueError("retention cleanup requires the exact connected settlement case")
+    g = case.lua.globals()
+    live = settled.get("_live") or {}
+    job_id, squad_id = str(live.get("jobId", "")), str(live.get("squadId", ""))
+    archive = settled.get("_retainedArchive")
+    storage_key = str(settled.get("_retainedArchiveKey", ""))
+    if not job_id or not squad_id or not isinstance(archive, dict) or not storage_key:
+        raise AssertionError("settlement did not expose its actual acknowledged retention inputs")
+    if storage_key != "auto-snapshot:" + job_id:
+        raise AssertionError("retained archive key does not bind to actual settlement job identity")
+    purge_at = archive.get("purgeAtUtcMs")
+    if type(purge_at) is not int or purge_at <= int(g.DateTime.UtcNow.Elapsed):
+        raise AssertionError("actual retained archive lacks a future integer purge deadline")
+
+    pending_before = json.loads(str(g.pending.PayloadJson))
+    if f"AUTO:{squad_id}" in pending_before.get("jobs", {}):
+        raise AssertionError("ACK did not remove the active auto job before retention aging")
+    retained = pending_before.get("autoSnapshotArchive", {}).get(job_id)
+    if not isinstance(retained, dict) or retained.get("kind") != "AUTO_DETAIL_REF_V1" \
+            or retained.get("purgeAtUtcMs") != purge_at:
+        raise AssertionError("ACK did not retain the exact tagged known archive reference")
+    archive_raw = g.cycleRecords[storage_key]
+    if archive_raw is None:
+        raise AssertionError("ACK removed retained archive before its authored deadline")
+    archive_manifest_raw = str(archive_raw)
+    archive_manifest = json.loads(archive_manifest_raw)
+    detail_reference = archive_manifest.get("detailCheckpoint") if isinstance(archive_manifest, dict) else None
+    chunk_keys: list[str] = []
+    chunk_bodies: dict[str, str] = {}
+    if detail_reference is not None:
+        if not isinstance(detail_reference, dict):
+            raise AssertionError("retained archive detail checkpoint reference is malformed")
+        prefix = str(detail_reference.get("prefix", ""))
+        count = detail_reference.get("count")
+        if not prefix or type(count) is not int or count < 1 or count > 8:
+            raise AssertionError("retained archive detail checkpoint reference is incomplete")
+        for index in range(1, count + 1):
+            key = f"{prefix}:{index}"
+            raw = g.cycleRecords[key]
+            if raw is None:
+                raise AssertionError("retained archive checkpoint chunk missing before expiry")
+            chunk_keys.append(key)
+            chunk_bodies[key] = str(raw)
+    history_before = canonical(pending_before.get("autoResultHistory", {}))
+
+    # One millisecond before the authored deadline, the normal public Get path must keep
+    # the retained reference, manifest and every checkpoint chunk byte-for-byte intact.
+    pre_expiry_io_before = _storage_event_count(g)
+    g.cyclePhase = "CONNECTED_ACKED_RETENTION_PRE_EXPIRY"
+    g.DateTime.UtcNow.Elapsed = purge_at - 1
+    pre_expiry_result = g._FacilityJobApplicationLogic.GetAutoExploration(
+        g._FacilityJobApplicationLogic, g.owner, squad_id)
+    if not pre_expiry_result.ok:
+        raise AssertionError("normal pre-expiry GetAutoExploration failed: " + str(pre_expiry_result.code))
+    pre_expiry_events = _storage_events(g)[pre_expiry_io_before:]
+    pending_pre_expiry = json.loads(str(g.pending.PayloadJson))
+    retained_pre_expiry = pending_pre_expiry.get("autoSnapshotArchive", {}).get(job_id)
+    if canonical(retained_pre_expiry) != canonical(retained):
+        raise AssertionError("normal pre-expiry Get changed the retained archive reference")
+    manifest_unchanged = g.cycleRecords[storage_key] is not None \
+        and str(g.cycleRecords[storage_key]) == archive_manifest_raw
+    chunks_unchanged = all(g.cycleRecords[key] is not None
+                           and str(g.cycleRecords[key]) == raw for key, raw in chunk_bodies.items())
+    if not manifest_unchanged or not chunks_unchanged:
+        raise AssertionError("normal pre-expiry Get changed retained archive durable bytes")
+    if canonical(pending_pre_expiry.get("autoResultHistory", {})) != history_before:
+        raise AssertionError("normal pre-expiry Get changed compact summary history")
+    protected_keys = {storage_key, *chunk_keys}
+    if any(row.get("method") in {"DeleteAndWait", "BatchDeleteAndWait"}
+           and protected_keys.intersection(str(key) for key in (row.get("keys") or []))
+           for row in pre_expiry_events):
+        raise AssertionError("normal pre-expiry Get attempted to delete retained archive data")
+
+    # Cleanup becomes eligible at the exact authored deadline (`deadline <= nowUtcMs`).
+    io_before = _storage_event_count(g)
+    g.cyclePhase = "CONNECTED_ACKED_RETENTION_CLEANUP"
+    g.DateTime.UtcNow.Elapsed = purge_at
+    result = g._FacilityJobApplicationLogic.GetAutoExploration(
+        g._FacilityJobApplicationLogic, g.owner, squad_id)
+    if not result.ok:
+        raise AssertionError("normal GetAutoExploration retention cleanup failed: " + str(result.code))
+    events = _storage_events(g)[io_before:]
+    pending_after = json.loads(str(g.pending.PayloadJson))
+    retained_after = pending_after.get("autoSnapshotArchive", {}).get(job_id)
+    if retained_after is not None:
+        raise AssertionError("expired acknowledged retention reference remained after successful cleanup")
+    if g.cycleRecords[storage_key] is not None:
+        raise AssertionError("expired acknowledged archive remained after successful known-key delete")
+    if any(g.cycleRecords[key] is not None for key in chunk_keys):
+        raise AssertionError("expired acknowledged archive checkpoint chunks remained after cleanup")
+    history_after = canonical(pending_after.get("autoResultHistory", {}))
+    if history_after != history_before:
+        raise AssertionError("compact acknowledged detail cleanup changed summary history")
+    matching_reads = [row for row in events if row.get("method") == "GetAndWait"
+                      and storage_key in (row.get("keys") or [])]
+    matching_deletes = [row for row in events if row.get("method") == "DeleteAndWait"
+                        and storage_key in (row.get("keys") or [])]
+    if len(matching_reads) != 1 or len(matching_deletes) != 1:
+        raise AssertionError("normal cleanup did not perform exactly one known archive read/delete")
+    chunk_deletes = [row for row in events if row.get("method") == "BatchDeleteAndWait"
+                     and set(row.get("keys") or []) == set(chunk_keys)] if chunk_keys else []
+    if chunk_keys and len(chunk_deletes) != 1:
+        raise AssertionError("normal cleanup did not delete the exact retained archive checkpoint chunks")
+    return {
+        "normalAction": "FacilityJobApplicationLogic.GetAutoExploration",
+        "retainedReferenceCapturedByAck": True,
+        "deadlinePreserved": retained.get("purgeAtUtcMs") == purge_at,
+        "preExpiryNormalGetExecuted": True,
+        "preExpiryAtUtcMs": purge_at - 1,
+        "cleanupAtUtcMs": purge_at,
+        "archiveBodyUnchangedUntilExpiry": manifest_unchanged,
+        "archiveChunksUnchangedUntilExpiry": chunks_unchanged,
+        "archiveChunkCount": len(chunk_keys),
+        "preExpiryDeleteAttempts": 0,
+        "expiredReferenceRemoved": True,
+        "expiredArchiveDeleted": True,
+        "expiredArchiveChunksDeleted": all(g.cycleRecords[key] is None for key in chunk_keys),
+        "summaryHistoryUnchanged": True,
+        "readCountForKnownKey": len(matching_reads),
+        "deleteCountForKnownKey": len(matching_deletes),
+        "chunkDeleteCallCount": len(chunk_deletes),
+        "preExpiryStorage": {**_event_summary(pre_expiry_events), "events": _public_events(pre_expiry_events)},
+        "storage": {**_event_summary(events), "events": _public_events(events)},
+        "_afterPayloads": _current_payloads(g),
+        "_afterRecords": {str(key): str(value) for key, value in g.cycleRecords.items()},
+        "_afterSharedStores": _current_shared_stores(g),
+        "_archiveStorageKey": storage_key,
+    }
 
 
 def _all_account_logical_equal(left: dict[str, str], right: dict[str, str]) -> bool:

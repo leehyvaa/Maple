@@ -43,6 +43,7 @@ BOOTSTRAP_CLASSES = (
     'SharedStorageLogic', 'LiveOpsOverrideSupportLogic', 'LiveOpsCatalogLogic',
     'OperationalFlagLogic', 'MailCatalogLogic', 'ObjectiveCatalogLogic',
     'ObjectiveProgressLogic', 'ExpeditionProgressionDomainLogic',
+    'ManualExplorationRivalPlunderPolicyLogic',
     'AccountLoginHookRegistryLogic', 'GameplayFactOutboxLogic',
     'GeneralMailLogic', 'GlobalMailCampaignLogic', 'PersonalMailDeliveryLogic',
     'PersistenceBootstrapWriteBatchLogic', 'PersistenceRecoveryLogic',

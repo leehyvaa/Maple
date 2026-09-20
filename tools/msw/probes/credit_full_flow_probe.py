@@ -79,12 +79,14 @@ def descriptors() -> dict[str, dict[str, Any]]:
 
 
 class CodecMeter:
-    def __init__(self) -> None:
+    def __init__(self, *, active_run_v5: bool = False) -> None:
         self.h = create_harness()
         self.h.load_class("ExplorationCheckpointStorageLogic")
         connect_actual_codec(self.h)
         self.lua = self.h.lua
         self.rows = descriptors()
+        self.active_run_v5 = bool(active_run_v5)
+        self.lua.globals()._PersistencePayloadCodecLogic.EnableActiveRunV5Writes = self.active_run_v5
 
     def encode(self, key: str, logical: str) -> str:
         descriptor = self.lua.table_from(self.rows[key], recursive=True)
@@ -112,6 +114,14 @@ class CodecMeter:
             "logicalSha256": sha_text(logical),
             "storedSha256": sha_text(stored),
         }
+
+
+def configure_active_run_v5(case: Any, enabled: bool) -> None:
+    """Select the host-only next ActiveRun writer after the actual codec has loaded."""
+    codec = case.lua.globals()._PersistencePayloadCodecLogic
+    if codec is None:
+        raise AssertionError('active-run v5 selection requires the actual payload codec')
+    codec.EnableActiveRunV5Writes = bool(enabled)
 
 
 def transact_cost(rows: list[dict]) -> dict[str, int]:
@@ -941,13 +951,6 @@ def measure_leave(codec: CodecMeter, final_outbox: str) -> dict:
     stored = codec.encode("GameplayFactOutbox", logical)
     lua.globals().probe_leave_payload = stored
     lua.execute("""
-        leaveCalls=0
-        manager={RequestReady=true,LoadComplete=true,LoadSucceeded=true,IsLoading=false,
-            BlockUnsafeSaves=function(self,reason) self.blockReason=reason end}
-        owner={PlayerComponent={ProfileCode='leave-fragment'},GetComponent=function(self,name)
-            if name=='script.PlayerDBManagerComponent' then return manager end
-            if name=='script.PlayerSaveCoordinatorComponent' then return coordinator end
-        end}
         _PersistenceDomainRegistryLogic.GetStorageKeys=function() return {'GameplayFactOutbox'} end
         _PersistenceDomainRegistryLogic.GetDescriptor=function() return {maxBytes=280000,warnBytes=240000} end
         _PersistenceDomainRegistryLogic.ResourcesKey='Resources'
@@ -956,19 +959,53 @@ def measure_leave(codec: CodecMeter, final_outbox: str) -> dict:
             return {ok=true,values={GameplayFactOutbox=probe_leave_payload}}
         end
         _PersistenceBootstrapWriteBatchLogic={ReportAutosaveWriteBudget=function() return {ok=true} end}
-        _DataStorageService={GetUserDataStorage=function() return {BatchSetAndWait=function(_,values)
-            leaveCalls=leaveCalls+1;return 0,{'GameplayFactOutbox'} end} end}
-        coordinator=setmetatable({Entity=owner,WriteInProgress=false,OperationInProgress=false,Closing=false},
-            {__index=_PlayerSaveCoordinatorComponent})
-        coordinator:Initialize()
-        cleanOk=coordinator:FlushOnLeave();cleanCalls=leaveCalls
-        coordinator.Closing=false;coordinator:MarkDomainDirty('GameplayFactOutbox')
-        dirtyOk=coordinator:FlushOnLeave();dirtyCalls=leaveCalls-cleanCalls
+
+        local function runLeave(profileCode, dirty)
+            local state={calls=0,payload=nil}
+            local manager={RequestReady=true,LoadComplete=true,LoadSucceeded=true,IsLoading=false,
+                UnsafeSession=false,BlockUnsafeSaves=function(self,reason) self.blockReason=reason end}
+            local coordinator=nil
+            local owner={PlayerComponent={ProfileCode=profileCode},GetComponent=function(self,name)
+                if name=='script.PlayerDBManagerComponent' then return manager end
+                if name=='script.PlayerSaveCoordinatorComponent' then return coordinator end
+            end}
+            local storage={BatchSetAndWait=function(_,values)
+                state.calls=state.calls+1
+                state.payload=values.GameplayFactOutbox
+                return 0,{'GameplayFactOutbox'}
+            end}
+            _DataStorageService={GetUserDataStorage=function() return storage end}
+            coordinator=setmetatable({Entity=owner,WriteInProgress=false,OperationInProgress=false,Closing=false},
+                {__index=_PlayerSaveCoordinatorComponent})
+            coordinator:Initialize()
+            if dirty then coordinator:MarkDomainDirty('GameplayFactOutbox') end
+            local ok=coordinator:FlushOnLeave()
+            return {
+                ok=ok,calls=state.calls,payload=state.payload,
+                dirtyAfter=coordinator:IsDirty(),closing=coordinator.Closing,
+                requestReady=manager.RequestReady,loadComplete=manager.LoadComplete,
+                loadSucceeded=manager.LoadSucceeded
+            }
+        end
+
+        cleanLeave=runLeave('leave-clean',false)
+        dirtyLeave=runLeave('leave-dirty',true)
     """)
-    if not lua.globals().cleanOk or int(lua.globals().cleanCalls) != 0:
+    clean = lua.globals().cleanLeave
+    dirty = lua.globals().dirtyLeave
+    if not clean.ok or int(clean.calls) != 0:
         raise AssertionError("clean leave unexpectedly wrote")
-    if not lua.globals().dirtyOk or int(lua.globals().dirtyCalls) != 1:
+    if not dirty.ok or int(dirty.calls) != 1:
         raise AssertionError("dirty leave did not make one batch write")
+    if str(dirty.payload) != stored:
+        raise AssertionError("dirty leave payload differed from settlement final outbox")
+    if bool(dirty.dirtyAfter):
+        raise AssertionError("dirty leave remained dirty after successful batch write")
+    for name, fixture in (("clean", clean), ("dirty", dirty)):
+        if not bool(fixture.closing):
+            raise AssertionError(f"{name} leave did not close coordinator")
+        if bool(fixture.requestReady) or bool(fixture.loadComplete) or bool(fixture.loadSucceeded):
+            raise AssertionError(f"{name} leave did not close manager load flags")
     row = {
         "key": "GameplayFactOutbox",
         "storedBytes": len(stored.encode("utf-8")),
@@ -981,12 +1018,25 @@ def measure_leave(codec: CodecMeter, final_outbox: str) -> dict:
             "logicalSha256": sha_text(logical),
             "exactFromSettlementFinalOutbox": True,
         },
-        "cleanCommittedPath": {"storageCalls": 0, "cost": zero_cost()},
+        "cleanCommittedPath": {
+            "storageCalls": 0,
+            "cost": zero_cost(),
+            "closing": bool(clean.closing),
+            "requestReadyAfterLeave": bool(clean.requestReady),
+            "loadCompleteAfterLeave": bool(clean.loadComplete),
+            "loadSucceededAfterLeave": bool(clean.loadSucceeded),
+        },
         "dirtyFallbackPath": {
             "storageCalls": 1,
             "storageMethod": "BatchSetAndWait",
             "payloads": [row],
             "cost": batch_cost([row]),
+            "payloadExact": str(dirty.payload) == stored,
+            "dirtyAfterLeave": bool(dirty.dirtyAfter),
+            "closing": bool(dirty.closing),
+            "requestReadyAfterLeave": bool(dirty.requestReady),
+            "loadCompleteAfterLeave": bool(dirty.loadComplete),
+            "loadSucceededAfterLeave": bool(dirty.loadSucceeded),
         },
         "note": "composite uses the clean zero-write leave; dirty fallback is evidence only",
     }
@@ -1289,12 +1339,44 @@ def _all_actual_domains(case: Any) -> dict[str, str]:
             for row in case.descriptors}
 
 
+def _json_diff_paths(left: Any, right: Any, path: str = '$', limit: int = 24) -> list[str]:
+    """Return bounded exact paths for host evidence when authoritative JSON differs."""
+    if len(path) > 512 or limit <= 0:
+        return [path]
+    if type(left) is not type(right):
+        return [path]
+    if isinstance(left, dict):
+        result = []
+        for key in sorted(set(left) | set(right), key=str):
+            child = path + '.' + str(key)
+            if key not in left or key not in right:
+                result.append(child)
+            else:
+                result.extend(_json_diff_paths(left[key], right[key], child, limit - len(result)))
+            if len(result) >= limit:
+                break
+        return result
+    if isinstance(left, list):
+        result = []
+        if len(left) != len(right):
+            result.append(path + '.length')
+        for index, (a, b) in enumerate(zip(left, right)):
+            result.extend(_json_diff_paths(a, b, path + f'[{index}]', limit - len(result)))
+            if len(result) >= limit:
+                break
+        return result
+    return [] if left == right else [path]
+
+
 def _assert_all_domain_values(expected: dict[str, str], actual: dict[str, str], stage: str) -> None:
     if set(expected) != set(actual) or len(expected) != 13:
         raise AssertionError(stage + ': current 13-domain set diverged')
     different = [key for key in expected if sha_json_value(expected[key]) != sha_json_value(actual[key])]
     if different:
-        raise AssertionError(stage + ': authoritative values changed: ' + ','.join(different))
+        paths = {key: _json_diff_paths(json.loads(expected[key]), json.loads(actual[key]))
+                 for key in different}
+        raise AssertionError(stage + ': authoritative values changed: '
+                             + json.dumps(paths, sort_keys=True, separators=(',', ':')))
 
 
 def _connected_cost(*rows: dict[str, int]) -> dict[str, int]:
@@ -1389,7 +1471,233 @@ def _actual_cold_archive(case: Any, expected: dict[str, Any], storage_key: str) 
             'battleReplayCount': len(decoded.get('replay', {}).get('battleReplays', [])), 'storage': storage}
 
 
-def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int = 192) -> dict:
+def build_actual_takeover_report(*, strategy: str = 'BOSS', max_commands: int = 192,
+                                 active_run_v5: bool = False) -> dict:
+    """Connect initial bootstrap to a generated battle and actual auto-to-manual handoff."""
+    import copy
+    import credit_authored_exploration_flow_probe as authored
+    import credit_connected_bootstrap_probe as bootstrap
+    from credit_capacity_scenario import producer_hashes, PRODUCER_MANIFEST_KIND
+
+    before_hashes = producer_hashes()
+    profile = 'host-connected-takeover'
+    initial_case = bootstrap.bootstrap_case(profile=profile)
+    configure_active_run_v5(initial_case, active_run_v5)
+    ig = initial_case.lua.globals()
+    context = {'utcMs': int(ig.DateTime.UtcNow.Elapsed),
+               'elapsedSeconds': float(ig._UtilLogic.ElapsedSeconds),
+               'guidNamespace': 'd738413b-2a90-5a0d-a8e2-cd700f420f56', 'guidCounter': 0}
+    authored._install_connected_engine_context(initial_case, context)
+    initial = bootstrap.load_once(initial_case)
+    if not initial['requestReady'] or initial['hydratedDomainCount'] != 13 or initial['dirtyAfterLogin']:
+        raise AssertionError('takeover initial bootstrap did not produce a clean current account')
+    authored._capture_connected_engine_context(initial_case, context)
+    corpus = {'logical': dict(initial['_logical']),
+              'stored': {row['key']: initial['_stored'][row['key']] for row in initial_case.descriptors}}
+    codec = CodecMeter(active_run_v5=active_run_v5)
+    _assert_all_domain_values(corpus['logical'],
+        {key: codec.decode(key, raw) for key, raw in corpus['stored'].items()}, 'takeover pre-dispatch durable')
+    dispatch = authored._measure_connected_dispatch(
+        codec, corpus['logical']['GameplayFactOutbox'], strategy,
+        pre_dispatch_account=corpus, engine_context=context,
+        request_action_id='actual-takeover-dispatch',
+        pre_dispatch_records=initial['_stored'], initial_stores=initial['_stores'])
+    takeover = authored.run_authored_takeover(dispatch, max_commands=max_commands)
+    case = takeover['_case']
+    g = case.lua.globals()
+    before_leave_events = len(json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.cycleIo))))
+    g.cyclePhase = 'ACTUAL_TAKEOVER_USER_LEAVE'
+    leave = _actual_leave(case)
+    all_events = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.cycleIo)))
+    leave_events = all_events[before_leave_events:]
+    final_logical = _all_actual_domains(case)
+
+    # The connected store begins with all thirteen bootstrap records. The takeover
+    # storage port overwrites only the domains the real UoW commits.
+    final_records = dict(corpus['stored'])
+    for key, raw in takeover['_records'].items():
+        if key in final_records:
+            final_records[key] = raw
+    _assert_all_domain_values(final_logical,
+        {key: codec.decode(key, final_records[key]) for key in final_records}, 'takeover leave durable')
+    authored._capture_connected_engine_context(case, context)
+
+    stores = copy.deepcopy(dispatch['_connectedStores'])
+    stores['USER:' + profile] = final_records
+    cold_case = bootstrap.bootstrap_case(stores, profile=profile, engine_context=context)
+    configure_active_run_v5(cold_case, active_run_v5)
+    cold = bootstrap.load_once(cold_case)
+    if not cold['requestReady'] or cold['hydratedDomainCount'] != 13:
+        cold_errors = [row.get('message', '') for row in cold.get('_logs', [])
+                       if any(token in row.get('message', '') for token in ('ERROR', 'EXCEPTION', 'TERMINAL', 'FAILED'))]
+        raise AssertionError('takeover full cold bootstrap rejected: ' + json.dumps({
+            'requestReady': cold['requestReady'], 'loadSucceeded': cold['loadSucceeded'],
+            'hydratedDomainCount': cold['hydratedDomainCount'],
+            'preHookDomainCount': cold['preHookDomainCount'],
+            'loginHookCount': cold['loginHookCount'], 'terminalReason': cold['terminalReason'],
+            'errorLogs': cold_errors[-8:]},
+            sort_keys=True, separators=(',', ':')))
+    _assert_all_domain_values(final_logical, cold['_preHookLogical'], 'takeover cold pre-hook')
+    _assert_all_domain_values(final_logical, cold['_logical'], 'takeover cold same-day post-hook')
+    if any(cold['_stored'].get(key) != final_records[key] for key in final_records):
+        raise AssertionError('takeover cold bootstrap rewrote committed account bytes')
+    _assert_shared_read_only(stores, cold['_stores'], 'takeover cold shared handoff')
+    authored._capture_connected_engine_context(cold_case, context)
+
+    after_hashes = producer_hashes()
+    changed = sorted(key for key in before_hashes.keys() | after_hashes.keys()
+                     if before_hashes.get(key) != after_hashes.get(key))
+    if changed:
+        raise AssertionError('producer inputs changed during takeover trace: ' + json.dumps(changed))
+    return {
+        'schemaVersion': 1,
+        'scope': 'ACTUAL_CONNECTED_AUTO_TO_MANUAL_TAKEOVER_V1',
+        'hostOnly': True, 'nativeDataStorageExecuted': False, 'operationalPassClaimed': False,
+        'fullFlowComplete': False,
+        'activeRunV5Writes': active_run_v5,
+        'firstLogin': bootstrap.public(initial),
+        'dispatch': {
+            'strategy': strategy,
+            'cost': dispatch['cost'],
+            'independentAdditionalCosts': dispatch['independentAdditionalCosts'],
+        },
+        'takeover': {key: value for key, value in takeover.items() if not key.startswith('_')
+                     and key not in {'jobId', 'squadId'}},
+        'leave': leave,
+        'leaveStorage': summarize_storage_events(leave_events),
+        'fullColdBootstrap': {
+            'requestReady': cold['requestReady'], 'domainCount': cold['hydratedDomainCount'],
+            'all13BeforeAndAfterHooksEqual': True, 'storedDomainBytesUnchanged': True,
+            'storage': cold['storage'],
+        },
+        'sameActiveRunOnColdBootstrap': sha_json_value(final_logical['ActiveRun'])
+            == sha_json_value(cold['_logical']['ActiveRun']),
+        'sourceHashes': before_hashes, 'producerManifestKind': PRODUCER_MANIFEST_KIND,
+        'changedInputsDuringRun': changed,
+        '_dispatch': dispatch, '_takeover': takeover, '_cold': cold,
+        '_finalLogical': final_logical, '_finalRecords': final_records,
+    }
+
+
+def build_actual_retention_report(*, strategy: str = 'FAST', max_commands: int = 192,
+                                  active_run_v5: bool = False) -> dict:
+    """Drive an account from first login through ACK retention and normal expiry cleanup."""
+    import copy
+    import credit_authored_exploration_flow_probe as authored
+    import credit_connected_bootstrap_probe as bootstrap
+    import credit_connected_settlement_probe as settlement_probe
+    from credit_capacity_scenario import producer_hashes, PRODUCER_MANIFEST_KIND
+
+    before_hashes = producer_hashes()
+    profile = 'host-connected-retention'
+    initial_case = bootstrap.bootstrap_case(profile=profile)
+    configure_active_run_v5(initial_case, active_run_v5)
+    ig = initial_case.lua.globals()
+    context = {'utcMs': int(ig.DateTime.UtcNow.Elapsed),
+               'elapsedSeconds': float(ig._UtilLogic.ElapsedSeconds),
+               'guidNamespace': '92078f41-0372-5db3-996b-d220ea9cdd12', 'guidCounter': 0}
+    authored._install_connected_engine_context(initial_case, context)
+    initial = bootstrap.load_once(initial_case)
+    if not initial['requestReady'] or initial['hydratedDomainCount'] != 13 or initial['dirtyAfterLogin']:
+        raise AssertionError('retention initial bootstrap did not produce a clean current account')
+    authored._capture_connected_engine_context(initial_case, context)
+    corpus = {'logical': dict(initial['_logical']),
+              'stored': {row['key']: initial['_stored'][row['key']] for row in initial_case.descriptors}}
+    codec = CodecMeter(active_run_v5=active_run_v5)
+    _assert_all_domain_values(corpus['logical'],
+        {key: codec.decode(key, raw) for key, raw in corpus['stored'].items()}, 'retention pre-dispatch durable')
+
+    dispatch = authored._measure_connected_dispatch(
+        codec, corpus['logical']['GameplayFactOutbox'], strategy,
+        pre_dispatch_account=corpus, engine_context=context,
+        request_action_id='actual-retention-dispatch',
+        pre_dispatch_records=initial['_stored'], initial_stores=initial['_stores'])
+    live = authored.run_authored_live(dispatch, max_commands=max_commands,
+                                      include_cold_reconnect=False)
+    settled = settlement_probe.measure_connected_settlement(
+        max_commands=max_commands, supplied_front=(dispatch, live, live['_case']),
+        include_diagnostics=False)
+    if settled['status'] != 'OK' or settled['ack']['jobRemoved'] is not True:
+        raise AssertionError('retention ordinary lifecycle did not reach successful ClaimAuto + ACK')
+    retention = settlement_probe.exercise_acknowledged_retention_cleanup(settled)
+    case = settled['_case']
+    g = case.lua.globals()
+    authored._capture_connected_engine_context(case, context)
+
+    before_leave_events = len(settlement_probe._storage_events(g))
+    g.cyclePhase = 'ACTUAL_RETENTION_USER_LEAVE'
+    leave = _actual_leave(case)
+    leave_events = settlement_probe._storage_events(g)[before_leave_events:]
+    final_logical = _all_actual_domains(case)
+    final_records = {domain: str(g.cycleRecords[domain]) for domain in corpus['logical']}
+    if any(raw in {'', 'None'} for raw in final_records.values()):
+        raise AssertionError('retention final durable account is missing a domain record')
+    _assert_all_domain_values(final_logical,
+        {key: codec.decode(key, raw) for key, raw in final_records.items()}, 'retention leave durable')
+
+    stores = copy.deepcopy(dispatch['_connectedStores'])
+    stores.update(retention['_afterSharedStores'])
+    stores['USER:' + profile] = final_records
+    cold_case = bootstrap.bootstrap_case(stores, profile=profile, engine_context=context)
+    configure_active_run_v5(cold_case, active_run_v5)
+    cold = bootstrap.load_once(cold_case)
+    if not cold['requestReady'] or cold['hydratedDomainCount'] != 13:
+        raise AssertionError('retention aged-archive cold bootstrap rejected')
+    _assert_all_domain_values(final_logical, cold['_preHookLogical'], 'retention cold pre-hook')
+    if cold['loginHookCount'] != 4:
+        raise AssertionError('retention cold bootstrap did not execute the four normal login hooks')
+    if set(cold['_logical']) != set(final_logical):
+        raise AssertionError('retention cold post-hook domain set changed')
+    post_hook_changed = sorted(key for key in final_logical
+                               if json.loads(final_logical[key]) != json.loads(cold['_logical'][key]))
+    post_hook_stored_changed = sorted(key for key in final_records
+                                      if cold['_stored'].get(key) != final_records[key])
+    if not set(post_hook_changed).issubset(set(post_hook_stored_changed)):
+        raise AssertionError('retention cold hook changed authoritative values without durable bytes')
+    authored._capture_connected_engine_context(cold_case, context)
+
+    after_hashes = producer_hashes()
+    changed = sorted(key for key in before_hashes.keys() | after_hashes.keys()
+                     if before_hashes.get(key) != after_hashes.get(key))
+    if changed:
+        raise AssertionError('producer inputs changed during retention trace: ' + json.dumps(changed))
+    return {
+        'schemaVersion': 1,
+        'scope': 'ACTUAL_CONNECTED_ACK_RETENTION_CLEANUP_V1',
+        'hostOnly': True, 'nativeDataStorageExecuted': False, 'operationalPassClaimed': False,
+        'fullFlowComplete': False,
+        'activeRunV5Writes': active_run_v5,
+        'initialAccount': {
+            'requestReady': initial['requestReady'], 'domainCount': initial['hydratedDomainCount'],
+            'dirtyAfterLogin': initial['dirtyAfterLogin'],
+        },
+        'ordinaryAccount': {
+            'authoredFinished': live['final']['finished'],
+            'claimStatus': settled['status'], 'ackJobRemoved': settled['ack']['jobRemoved'],
+            'historyEntryPresent': settled['receipts']['historyEntryPresent'],
+            'retainedArchiveCaptured': bool(settled['_retainedArchiveKey']),
+        },
+        'agedAcknowledgedArchive': {key: value for key, value in retention.items() if not key.startswith('_')},
+        'leave': leave, 'leaveStorage': summarize_storage_events(leave_events),
+        'fullColdBootstrap': {
+            'requestReady': cold['requestReady'], 'domainCount': cold['hydratedDomainCount'],
+            'preHookAll13Exact': True,
+            'loginHookCount': cold['loginHookCount'],
+            'postHookComparedSeparately': True,
+            'postHookChangedDomains': post_hook_changed,
+            'postHookStoredChangedDomains': post_hook_stored_changed,
+            'postHookUnchangedDomainCount': 13 - len(post_hook_changed),
+            'storage': cold['storage'],
+        },
+        'sourceHashes': before_hashes, 'producerManifestKind': PRODUCER_MANIFEST_KIND,
+        'changedInputsDuringRun': changed,
+        '_settled': settled, '_retention': retention, '_cold': cold,
+        '_finalLogical': final_logical, '_finalRecords': final_records,
+    }
+
+
+def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int = 192,
+                                  active_run_v5: bool = False) -> dict:
     """Pair current writers through real bootstrap, authored play, settlement and cold load.
 
     This is a separate trace; it never upgrades the historic composite or its
@@ -1405,6 +1713,7 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
     before_hashes = producer_hashes()
     profile = 'host-connected-lifecycle'
     initial_case = bootstrap.bootstrap_case(profile=profile)
+    configure_active_run_v5(initial_case, active_run_v5)
     ig = initial_case.lua.globals()
     context = {'utcMs': int(ig.DateTime.UtcNow.Elapsed),
                'elapsedSeconds': float(ig._UtilLogic.ElapsedSeconds),
@@ -1424,7 +1733,7 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
               'profileCode': profile, '_logical': dict(login['_logical']),
               '_stores': login['_stores'],
               '_stored': {row['key']: login['_stored'][row['key']] for row in initial_case.descriptors}}
-    codec = CodecMeter()
+    codec = CodecMeter(active_run_v5=active_run_v5)
     _assert_all_domain_values(corpus['_logical'],
         {key: codec.decode(key, raw) for key, raw in corpus['_stored'].items()}, 'pre-dispatch durable')
     dispatch = authored._measure_connected_dispatch(
@@ -1473,6 +1782,7 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         _assert_shared_read_only(dispatch['_connectedStores'], stores, name + ' settlement handoff')
         stores['USER:' + profile] = final_records
         cold_case = bootstrap.bootstrap_case(stores, profile=profile, engine_context=branch_context)
+        configure_active_run_v5(cold_case, active_run_v5)
         cold = bootstrap.load_once(cold_case)
         if not cold['requestReady']:
             raise AssertionError(name + ': full post-settlement cold bootstrap rejected')
@@ -1566,7 +1876,7 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         'schemaVersion': 1, 'scope': 'ACTUAL_CONNECTED_13_DOMAIN_LIFECYCLE_V1',
         'accountContinuityProven': True, 'automaticAccountBoundariesConnected': True,
         'fullFlowComplete': False, 'hostOnly': True, 'nativeDataStorageExecuted': False,
-        'operationalPassClaimed': False,
+        'operationalPassClaimed': False, 'activeRunV5Writes': active_run_v5,
         'common': {'firstLogin': bootstrap.public(initial), 'preDispatchExtraReconnects': 0,
                    'dispatchCosts': dispatch_cost,
                    'dispatchSharedStorage': dispatch['storage']['connectedSharedStorage'],
@@ -1592,10 +1902,12 @@ def main() -> None:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--actual-lifecycle", action="store_true",
                         help="execute the separate actual 13-domain bootstrap/play/settlement/cold pair")
+    parser.add_argument("--active-run-v5", action="store_true",
+                        help="host-only reader-first validation: enable the next ActiveRun writer after codec load")
     parser.add_argument("--directive", choices=('SAFE', 'FAST', 'TREASURE', 'BOSS'), default='BOSS',
                         help="explicit authored directive for the actual lifecycle; no seed or reward selection")
     args = parser.parse_args()
-    report = (build_actual_lifecycle_report(strategy=args.directive)
+    report = (build_actual_lifecycle_report(strategy=args.directive, active_run_v5=args.active_run_v5)
               if args.actual_lifecycle else build_report(args.replay_log))
     if args.actual_lifecycle:
         report = {key: value for key, value in report.items() if not key.startswith('_')}

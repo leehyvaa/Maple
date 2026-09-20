@@ -9,7 +9,18 @@
 
 **2026-09-20 사용자 책임 경계 우선:** `Docs/Operations/MSW_Responsibility_Boundary.md`에 따라 계정 session ownership은 MSW에 맡긴다. 자체 lease/token/TTL/소유자 표와 플랫폼 내부 장애 실증을 새 필수 과제로 재도입하지 않는다. 이 정정은 게임 저장의 불확실성 처리·재화 원자성·공유 거래 CAS·중복 지급 방지 검사를 줄이는 변경이 아니다.
 
-## 1. 현재 source 상태
+## 0. Resume5 재개 후 우선 적용하는 정정
+
+재개 인수 HEAD는 `59c325306c3f73ed4c915d508210a7ad6b449d98`이다. 아래 §1~§9의 초기 관측과 과거 실행 숫자는 당시 기록으로 보존한다. **최신 변경·미완료 판정은 이 절과 `DB_Credit_v3_Resume5_Implementation.md`가 우선한다.** 기본 계정 자동저장 300초 dirty-only와 별개로 live 단계별 checkpoint/PendingJobs/이전 본문 삭제가 발생한다.
+
+- **O03:** current injury-v3 입력은 v3 `9426B`, v4 `8110B`로 모두 모델 3크레딧이다. 과거 `9286B→7990B`는 injury-v2 frozen 호환 표본의 숫자이며 현재 입력의 3→2 성공으로 재사용하지 않는다. 새 `ACTIVE_RUN_TEXT_KEYS_5`는 같은 현재 입력을 모든 필드 그대로 `7891B`, 모델 2크레딧으로 저장한다. 기존 v2/v3/v4 별칭과 지문은 고정하고 새 ID의 267행만 추가했다. 전체 사전 행 수는 1206이다. **`EnableActiveRunV5Writes=false`**이며 public ActiveRun descriptor는 계속 v4이다. 새 reader는 v5 저장값을 rollback 때도 읽고 불필요한 downgrade/rewrite를 하지 않는다. 이 한 표본의 성공이 실제 모든 live 단계의 tier 감소나 운영 안정권을 증명하지는 않는다.
+- **O04:** 일반 inline writer의 기본값은 계속 false다. `credit_inline_selection_probe.py`는 원래 저장 호출을 각 1회 실행하면서 body/whole-owner 바이트와 선택 탈락 조건만 관측한다. 단위 회귀는 관측 전후 저장값·공개 응답·I/O 동등성을 확인했다. 실제 연결 trace의 추가 절감과 탈락 gate는 별도 실행값으로만 판정하며, 크기 상한을 올리거나 진행 속도를 줄여 성공을 만들지 않는다.
+- **O10:** 정산 ACK 후 7일 보존 archive의 정리 참조가 소실되던 누락을 수정했다. 기존 PendingJobs의 `autoSnapshotArchive`에 검증된 원래 job 식별자와 만료 시각의 작은 `AUTO_DETAIL_REF_V1` 참조를 **같은 ACK UoW**로 보존한다. 본문·보존 기간·요약 보존량은 바꾸지 않는다. 정상 cleanup은 원래 만료 뒤 현재 작업에 묶이지 않은 알려진 참조만 1건/호출 처리하고, 읽기·삭제 실패/불확실 결과에는 참조를 보존한다. chunk 삭제 성공 후 owner commit이 실패해도 원래 참조를 복원하고 이후 missing 확인으로 멱등하게 정리한다. 이것은 임의 orphan 검색/삭제 권한이 아니며, 이미 과거 ACK로 참조가 사라진 저장값을 추측 복원하지 않는다. 큐의 whole-owner 바이트와 장기 적체 비용은 별도 검증 대상이다.
+- **O09 / O11:** 플랫폼 계정 세션 소유권과 일반 플레이 속도를 조절하는 credit controller를 새로 만들지 않는다. 출시 부하 목표는 **UNCONFIRMED**다. 활동별 비용과 독립 함수 그룹 예산은 `ARCHIVED_MODEL`; native 실제 청구·렌더/플레이·운영 합격은 미실행이다.
+
+후속 증거는 `Docs/Operations/ReviewEvidence/2026-09-20/db-credit-v3-resume5/`에 새 파일로 남긴다. child test exit 0이어도 실행 중 입력이 바뀐 기록은 고정 입력의 최종 PASS로 승격하지 않는다. 기존 전체 검사 등록에서 빠졌던 6개 회귀는 실행 목록에 포함했으며, 이를 위해 경제/화면의 제품 코드나 기존 판정식을 바꾸지 않았다.
+
+## 1. 초기 문서 작성 시 source 상태
 
 직전 R1 ledger 검수 때 기록된 HEAD `52245812b75e176479163bd271e3b15d34f2f47a` 이후 HEAD는 `059cbf1e1926706be7347e37678469095137fb00`으로 이동했다. 그 commit은 기존 9개 화면의 blue-soft-volume/정렬 보정 UI commit이며 DB candidate 자체의 채택 근거로 사용하지 않는다.
 
@@ -71,6 +82,7 @@ v2 implementation record에서 P4는 탐험 저장 최적화 단계다. 현재 s
 | flag | 현재 기본값 | 결정 의미 |
 |---|---:|---|
 | `PersistencePayloadCodecLogic.EnableActiveRunV4Writes` | `true` | v4 alias writer 활성. 필요 시 reader를 유지한 채 previous v3 writer로 내릴 수 있다. |
+| `PersistencePayloadCodecLogic.EnableActiveRunV5Writes` | **`false`** | Resume5 신규 reader-first 후보. public descriptor v4 유지, v5 저장값 reader는 항상 제공하며 운영 writer 활성화는 하지 않았다. |
 | `LiveAutoExplorationApplicationLogic.ReplaySegmentsEnabled` | `true` | O05 segmented replay writer 활성. |
 | `LiveAutoExplorationApplicationLogic.ReplayBodyReuseEnabled` | `true` | O05 exact last-replay body reuse 활성. |
 | `LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled` | **`false`** | O04 일반 owned-inline writer 미활성. reader/overflow 호환과 별개다. |

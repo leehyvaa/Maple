@@ -160,6 +160,16 @@ class CreditFullFlowRegression(unittest.TestCase):
         leave = self.report["leave"]
         self.assertEqual(0, leave["cleanCommittedPath"]["storageCalls"])
         self.assertEqual(1, leave["dirtyFallbackPath"]["storageCalls"])
+        self.assertTrue(leave["cleanCommittedPath"]["closing"])
+        self.assertFalse(leave["cleanCommittedPath"]["requestReadyAfterLeave"])
+        self.assertFalse(leave["cleanCommittedPath"]["loadCompleteAfterLeave"])
+        self.assertFalse(leave["cleanCommittedPath"]["loadSucceededAfterLeave"])
+        self.assertTrue(leave["dirtyFallbackPath"]["payloadExact"])
+        self.assertFalse(leave["dirtyFallbackPath"]["dirtyAfterLeave"])
+        self.assertTrue(leave["dirtyFallbackPath"]["closing"])
+        self.assertFalse(leave["dirtyFallbackPath"]["requestReadyAfterLeave"])
+        self.assertFalse(leave["dirtyFallbackPath"]["loadCompleteAfterLeave"])
+        self.assertFalse(leave["dirtyFallbackPath"]["loadSucceededAfterLeave"])
 
 
 if __name__ == "__main__":

@@ -40,6 +40,10 @@ def prepare(authored_names=False, current_codec=True):
     lua.execute(backlog.PORTS.split(marker)[0])
 
     additions = {
+        "SupportDiagnosticLogic": {"BeginRequest", "Context", "RecordDetail", "Prune"},
+        "SupportInquiryPolicyLogic": {"IsDiagnosticAction", "CleanDetail", "SafeToken",
+                                      "BoundedCount", "IsStatus", "Priority"},
+        "ManualRewardSummaryHandoffLogic": set(),
         "SettlementLogic": {"BuildRewardCargo", "BuildRecoveredWallet",
                             "BuildProgressionDropItems", "ComputeCargoExperience"},
         "SettlementRewardSupportLogic": {"SupportBuildProgressionDropItems", "SupportGrantExperience"},
@@ -56,6 +60,19 @@ def prepare(authored_names=False, current_codec=True):
                 if obj[key] is None:
                     obj[key] = value
         assert all(obj[method] is not None for method in methods), name
+    lua.execute('''
+        -- The claim UI now records support diagnostics before dispatch. Keep that real
+        -- helper in this DB fixture while providing only its unrelated presentation context.
+        _UIScreenStateLogic.CurrentScreen=''
+        _ManualExplorationLogic=_ManualExplorationLogic or {}
+        _ManualExplorationLogic.ContentVersion=_ManualExplorationLogic.ContentVersion or 'fixture-content'
+        _ManualExplorationLogic.BalanceVersion=_ManualExplorationLogic.BalanceVersion or 'fixture-balance'
+        _UtilLogic.ElapsedSeconds=0
+        _SupportDiagnosticLogic.Entries={}
+        _SupportDiagnosticLogic.Pending={}
+        _SupportDiagnosticLogic.EvictedEvents=0
+        _SupportDiagnosticLogic.ExpiredEvents=0
+    ''')
     for key, value in (("rewardNumbers", Rewards.numbers), ("rewardStructures", Rewards.structures),
                        ("rewardGrade", Rewards.grade), ("rewardRows", Rewards.rewards)):
         lua.globals()[key] = lua.table_from(value, recursive=True)

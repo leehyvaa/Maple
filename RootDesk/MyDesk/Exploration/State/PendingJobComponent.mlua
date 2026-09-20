@@ -485,10 +485,16 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "AUTO_JOB_CHANGED", mutated = false, job = job }
 		end
 		-- Legacy blocked settlements must remain available for RefreshAutoExploration to repair.
-		if job.state ~= "SETTLEMENT" or job.result == nil or job.result.status ~= "COMPLETE" then
-			return { ok = false, code = "AUTO_JOB_NOT_SETTLED", mutated = false, job = job }
+			if job.state ~= "SETTLEMENT" or job.result == nil or job.result.status ~= "COMPLETE" then
+				return { ok = false, code = "AUTO_JOB_NOT_SETTLED", mutated = false, job = job }
+			end
+		if job.snapshotRetained == true then
+			local retention = _AutoSnapshotRetentionLogic:RetainAcknowledgedDetail(data, job)
+			if not retention.ok then
+				return { ok = false, code = retention.code, mutated = false, job = job }
+			end
 		end
-		data.jobs[key] = nil
+			data.jobs[key] = nil
 		self:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
 		self:RestorePayload(_HttpService:JSONEncode(data))

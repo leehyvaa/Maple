@@ -516,6 +516,7 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         h.classes.pop("ExplorationCheckpointStorageLogic", None)
         h.load_class("ExplorationCheckpointStorageLogic")
         full_flow.connect_actual_codec(h)
+        full_flow.configure_active_run_v5(case, getattr(codec, "active_run_v5", False))
         g.connectedActiveRunDescriptor = lua.table_from(codec.rows["ActiveRun"], recursive=True)
         actual_outbox = staged_account["logical"]["GameplayFactOutbox"]
         g.connectedLoginOutbox = actual_outbox
@@ -704,6 +705,7 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             "_dispatchArchive": frozen_raw,
             "_preDispatchAccount": staged_account,
             "_engineContext": engine_context,
+            "_activeRunV5Writes": bool(getattr(codec, "active_run_v5", False)),
         }
         if dispatch_ports is not None:
             port_summary = dispatch_port_module.summarize_dispatch_ports(dispatch_ports)
@@ -1050,6 +1052,7 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
     # authored scheduler/combat path itself.
     case = cycle_probe.prepare_cycle([], initial_session=initial_session,
                                      baseline=legacy_writer, inline=inline_writer)
+    full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
     engine_context = dispatch.get('_engineContext')
     _install_connected_engine_context(case, engine_context)
     _restore_authored_scheduler(case)
@@ -1366,6 +1369,191 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
         "_reconnectReply": reconnect_reply,
         "_checkpointRecords": {str(k): str(v) for k, v in g.cycleRecords.items()
                                if str(k).startswith("exploration-checkpoint:")},
+    }
+
+
+def run_authored_takeover(dispatch: dict, *, max_commands: int = 192) -> dict:
+    """Run current CSV-backed auto play until a real battle, then hand it to manual play.
+
+    The takeover request is issued while the authored battle replay is pending. The
+    actual replay ACK then crosses LiveAutoExplorationApplicationLogic.TakeOver, so
+    PendingJobs, ActiveRun and Characters are committed by the product UoW. No job,
+    replay, reward, RNG or manual run state is synthesized by this probe.
+    """
+    if max_commands < 1:
+        raise ValueError("max_commands must be positive")
+    account_bridge = dispatch.get("_preDispatchAccount")
+    if account_bridge is None:
+        raise ValueError("actual takeover requires the exact full-account dispatch corpus")
+
+    initial_session = json.loads(dispatch["_checkpointLogical"])
+    case = cycle_probe.prepare_cycle([], initial_session=initial_session, baseline=False, inline=False)
+    full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
+    engine_context = dispatch.get("_engineContext")
+    _install_connected_engine_context(case, engine_context)
+    _restore_authored_scheduler(case)
+    live_account = _prepare_account_components(case, account_bridge)
+    if live_account["squadId"] != dispatch["squadId"]:
+        raise AssertionError("takeover account active squad changed after dispatch handoff")
+
+    lua, g = case.lua, case.lua.globals()
+    g.authoredPendingInput = dispatch["_pending"]
+    g.authoredResourcesInput = dispatch["_resources"]
+    g.authoredJobId = dispatch["jobId"]
+    g.authoredSquadId = dispatch["squadId"]
+    g.authoredCheckpointRecords = lua.table_from(dispatch["_checkpointRecords"], recursive=True)
+    lua.execute(r'''
+        cycleRecords={}
+        for key,value in pairs(authoredCheckpointRecords) do cycleRecords[key]=value end
+        cycleRecords.PendingJobs=authoredPendingInput
+        cycleRecords.Resources=authoredResourcesInput
+        pending:RestorePayload(authoredPendingInput);pending._T={}
+        if resources~=nil and resources.RestorePayload~=nil then resources:RestorePayload(authoredResourcesInput) end
+        cycleIo={};cycleArchiveValues={};cyclePhase='AUTHORED_TAKEOVER_LOAD'
+
+        function takeoverJob()
+            return pending:CreateWorkingCopy().jobs['AUTO:'..authoredSquadId]
+        end
+        function takeoverSession()
+            local current=takeoverJob();assert(current~=nil and current.jobId==authoredJobId)
+            local loaded=_LiveAutoExplorationApplicationLogic:LoadSession(owner,current)
+            assert(loaded.ok,loaded.code);return loaded.value
+        end
+        function takeoverCall(command,battleId,action)
+            local current=takeoverJob();assert(current~=nil and current.jobId==authoredJobId)
+            DateTime.UtcNow.Elapsed=DateTime.UtcNow.Elapsed+2000
+            _UtilLogic.ElapsedSeconds=(_UtilLogic.ElapsedSeconds or 0)+2
+            return _LiveAutoExplorationApplicationLogic:Execute(owner,authoredJobId,command,
+                _HttpService:JSONEncode({squadId=authoredSquadId,battleId=battleId or ''}),
+                current.version,action)
+        end
+    ''')
+    if str(g.pending.PayloadJson) != dispatch["_pending"]:
+        raise AssertionError("takeover did not consume exact dispatch PendingJobs")
+
+    transitions: list[dict[str, Any]] = []
+    pending_battle_id = ""
+    takeover_request = None
+    handoff_result = None
+    for index in range(max_commands):
+        job = json.loads(str(g.pending.PayloadJson))["jobs"].get(f"AUTO:{dispatch['squadId']}")
+        if not isinstance(job, dict) or job.get("jobId") != dispatch["jobId"]:
+            raise AssertionError("takeover auto job disappeared before handoff")
+        session = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.takeoverSession())))
+        acknowledged = int(session.get("acknowledgedBattles", 0))
+        replay_rows = session.get("run", {}).get("autoBattleReplays", [])
+        if acknowledged < len(replay_rows):
+            pending_battle_id = str(job.get("pendingBattleId", ""))
+            if pending_battle_id == "":
+                raise AssertionError("authored pending battle did not expose its persisted battle id")
+            g.cyclePhase = "AUTHORED_TAKEOVER_REQUEST"
+            takeover_request = g.takeoverCall("AUTO_TAKEOVER", "", "authored-takeover-request")
+            if not takeover_request.ok:
+                raise AssertionError("actual takeover request failed: " + str(takeover_request.code))
+            requested_job = json.loads(str(g.pending.PayloadJson))["jobs"][f"AUTO:{dispatch['squadId']}"]
+            if requested_job.get("takeoverRequested") is not True:
+                raise AssertionError("actual takeover request was not persisted while replay awaited ACK")
+            run_state = g.owner.GetComponent(g.owner, "script.PlayerRunStateComponent")
+            before_handoff = json.loads(str(run_state.PayloadJson))
+            if before_handoff.get("state") not in {"NONE", "CLAIMED"}:
+                raise AssertionError("takeover request transferred the run before replay ACK")
+
+            g.cyclePhase = "AUTHORED_TAKEOVER_ACK_HANDOFF"
+            handoff_result = g.takeoverCall(
+                "AUTO_ACK_REPLAY", pending_battle_id, "authored-takeover-ack")
+            if not handoff_result.ok:
+                raise AssertionError("takeover replay ACK/handoff failed: " + str(handoff_result.code))
+            transitions.append({"command": "AUTO_TAKEOVER", "battlePending": True})
+            transitions.append({"command": "AUTO_ACK_REPLAY", "battleIdSha256": sha_text(pending_battle_id)})
+            break
+
+        if session.get("finished") is True or job.get("state") == "CLAIMABLE":
+            raise AssertionError("current CSV auto run finished before producing a battle for takeover")
+        g.cyclePhase = "AUTHORED_TAKEOVER_STEP"
+        step = g.takeoverCall("AUTO_STEP", "", f"authored-takeover-step-{index + 1}")
+        if not step.ok:
+            raise AssertionError("authored takeover pre-battle step failed: " + str(step.code))
+        transitions.append({"command": "AUTO_STEP", "battlePending": False})
+    else:
+        raise AssertionError("authored takeover did not reach a generated battle within command cap")
+
+    if takeover_request is None or handoff_result is None:
+        raise AssertionError("authored takeover did not execute request and ACK handoff")
+    pending_data = json.loads(str(g.pending.PayloadJson))
+    if f"AUTO:{dispatch['squadId']}" in pending_data.get("jobs", {}):
+        raise AssertionError("actual takeover left the auto job active")
+    run_state = g.owner.GetComponent(g.owner, "script.PlayerRunStateComponent")
+    active_raw = str(run_state.PayloadJson)
+    active = json.loads(active_raw)
+    run = active.get("run") or {}
+    manual = run.get("manual") or {}
+    if run.get("runId") != dispatch["jobId"] or run.get("transferredFromAuto") is not True:
+        raise AssertionError("actual takeover did not preserve the server-generated auto run identity")
+    if manual.get("autoMode") is not False or manual.get("liveAuto") is not False:
+        raise AssertionError("actual takeover did not enter manual mode")
+    if run.get("autoBattleReplays") is not None:
+        raise AssertionError("actual takeover retained the auto replay list in manual run state")
+
+    characters_raw = str(g.owner.GetComponent(g.owner, "script.CharacterDataComponent").PayloadJson)
+    characters = json.loads(characters_raw)
+    member_ids = list(dispatch.get("memberIds") or live_account["memberIds"])
+    character_rows = characters.get("characters", [])
+    if not isinstance(character_rows, list):
+        raise AssertionError("takeover Characters.characters is not the authored row sequence")
+    by_character_id = {str(row.get("characterId", "")): row for row in character_rows
+                       if isinstance(row, dict) and row.get("characterId")}
+    locks = {member_id: (by_character_id.get(member_id) or {}).get("runLockId", "")
+             for member_id in member_ids}
+    if not member_ids or any(value != dispatch["jobId"] for value in locks.values()):
+        raise AssertionError("actual takeover character locks do not bind the transferred run")
+
+    actual_domains: dict[str, str] = {}
+    for descriptor in case.descriptors:
+        domain = descriptor["key"]
+        component = g.owner.GetComponent(g.owner, descriptor["componentType"])
+        if component is None or component.PayloadJson is None:
+            raise AssertionError("takeover full-account domain missing: " + domain)
+        actual_domains[domain] = str(component.PayloadJson)
+    if len(actual_domains) != 13 or set(actual_domains) != set(account_bridge["logical"]):
+        raise AssertionError("takeover full-account domain set diverged")
+    changed_domains = sorted(domain for domain, raw in actual_domains.items()
+                             if raw != account_bridge["logical"][domain])
+    allowed = {"PendingJobs", "ActiveRun", "Characters", "Resources"}
+    if any(domain not in allowed for domain in changed_domains):
+        raise AssertionError("takeover mutated unrelated account domains: " + canonical(changed_domains))
+
+    events = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.cycleIo)))
+    storage = _storage_summary(events)
+    handoff_events = [row for row in events if row.get("phase") == "AUTHORED_TAKEOVER_ACK_HANDOFF"]
+    if not handoff_events:
+        raise AssertionError("takeover handoff produced no persisted storage work")
+    _capture_connected_engine_context(case, engine_context)
+    return {
+        "scope": "exact connected dispatch -> current CSV authored AUTO_STEP -> generated battle -> AUTO_TAKEOVER -> actual replay ACK -> product TakeOver UoW",
+        "jobId": dispatch["jobId"], "squadId": dispatch["squadId"],
+        "generatedBattleObserved": True,
+        "pendingBattleIdSha256": sha_text(pending_battle_id),
+        "commandsBeforeHandoff": len(transitions),
+        "transitions": transitions,
+        "takeoverRequestedWhileBattlePending": True,
+        "sameRunIdentity": run.get("runId") == dispatch["jobId"],
+        "transferredFromAuto": run.get("transferredFromAuto") is True,
+        "manualAutoMode": manual.get("autoMode"),
+        "manualLiveAuto": manual.get("liveAuto"),
+        "autoJobRemoved": True,
+        "allMemberLocksBoundToSameRun": all(value == dispatch["jobId"] for value in locks.values()),
+        "memberCount": len(member_ids),
+        "changedDomains": changed_domains,
+        "domainCount": len(actual_domains),
+        "storage": storage,
+        "knownReferenceDeletesObserved": storage["checkpointKeysDeleted"] > 0 or storage["replayKeysDeleted"] > 0,
+        "operationalPassClaimed": False,
+        "nativeLoadExecuted": False,
+        "_case": case,
+        "_actualDomainPayloads": actual_domains,
+        "_activeRun": active_raw,
+        "_records": {str(k): str(v) for k, v in g.cycleRecords.items()},
+        "_engineContext": engine_context,
     }
 
 
