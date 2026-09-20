@@ -119,6 +119,11 @@ script SupportInquiryUILogic extends Logic
 		for _,row in ipairs(rows) do
 			table.insert(lines,tostring(row.secondsAgo).."s | "..row.action.." | "..row.status
 				.." | x"..tostring(row.count or 1).." ("..tostring(row.spanSeconds or 0).."s)")
+			if row.phase~=nil then table.insert(lines,"phase="..row.phase.." | code="..(row.code or "-").." | elapsedMs="..tostring(row.elapsedMs or "-")) end
+			if row.requestId~=nil then table.insert(lines,"requestId="..row.requestId) end
+			if row.subjectId~=nil then table.insert(lines,(row.subjectKind or "subject").."="..row.subjectId) end
+			if row.screen~=nil then table.insert(lines,"screen="..row.screen.." | tab="..(row.tab or "-")) end
+			if row.build~=nil then table.insert(lines,"build="..row.build.." | content="..(row.content or "-").." | balance="..(row.balance or "-")) end
 		end
 	end
 
@@ -158,7 +163,7 @@ script SupportInquiryUILogic extends Logic
 			self.SubmissionId=_UtilLogic:NewGuid()
 			local capture=self.AttachDiagnostics and _SupportDiagnosticLogic:Capture() or {}
 			self.SubmissionJson=_HttpService:JSONEncode({category=self.Category,body=body,noticeAccepted=true,
-				attachDiagnostics=self.AttachDiagnostics,diagnosticFormat=2,diagnosticsCompact=capture.compact or "",
+				attachDiagnostics=self.AttachDiagnostics,diagnosticFormat=3,diagnosticsCompact=capture.compact or "",
 				diagnosticSummary={omittedEvents=capture.omittedEvents or 0,evictedEvents=capture.evictedEvents or 0,
 					expiredEvents=capture.expiredEvents or 0}})
 			if #self.SubmissionJson>16384 then self.SubmissionJson="" self.SubmissionId="" self:Status("invalid") return end
@@ -232,7 +237,7 @@ script SupportInquiryUILogic extends Logic
 			local lines={self:Copy(ticket.category),_OperationsAdminUILogic:FormatDate(ticket.createdAtUtcMs).." KST",
 				ticket.ticketId,"",ticket.body,"",self:Copy("unverified")}
 			if ticket.attached then
-				local rows=ticket.diagnosticFormat==2 and _SupportInquiryPolicyLogic:DecodeCompact(ticket.diagnosticsCompact or "")
+				local rows=(ticket.diagnosticFormat==2 or ticket.diagnosticFormat==3) and _SupportInquiryPolicyLogic:DecodeCompact(ticket.diagnosticsCompact or "")
 					or _SupportInquiryPolicyLogic:SanitizeDiagnostics(ticket.diagnostics or {})
 				self:AppendDiagnosticLines(lines,rows,ticket.diagnosticSummary)
 			else table.insert(lines,self:Copy("not_attached")) end

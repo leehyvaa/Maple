@@ -2,11 +2,13 @@
 
 ## 문의 전용 저장 (2026-09-20)
 
+선택적 클라이언트 첨부는 `diagnosticFormat=3`, `diagnosticsCompact`(9,000바이트 이내), 제외/만료 수치 `diagnosticSummary`로 저장하며 문의 JSON은 18,000바이트 이내다. 구형 `diagnostics` 배열은 읽기 호환을 유지한다. 계정 조회는 기존 서버 지급/거래/우편 수령 자료와 별도 구매 ID의 영구 영수증 한 건을 읽을 수 있다. 문의 30일 보관을 게임 영수증 정리 규칙에 적용하지 않는다. Resources.supportReceipts 선택 필드를 기존 저장에 동봉하며 schemaVersion과 원자적 지급 경계를 유지한다.
+
 `SupportInquiryStorageLogic`는 계정 도메인과 별도인 `DE_SUPPORT_INQUIRIES_V1`에 태그 `inquiry`로 단일 문의를 저장한다. 발신 ProfileCode는 서버가 인증한 플레이어에서 얻고 요청 GUID로 같은 문의 재시도를 식별한다. 선택적 접속 기록은 허용 필드만 저장한다. 30일 만료 시 조회에서 제외하고 실행 중 정리 타이머로 플랫폼 삭제를 수행한다. 저장/페이지/권한/삭제 지연 계약은 [문의 운영 문서](../Operations/Support_Inquiries.md)를 따른다. 문의 실패가 기존 계정 도메인 저장을 차단해서는 안 된다.
 
 ## 운영 계정 조회와 감사 기록 (2026-09-20)
 
-운영 계정 조회는 `OperatorAccountInspectionLogic` → `SharedStorageLogic.ReadAccountInspectionKeys`로 지정된 8개 도메인의 저장본만 읽는다. `ACCOUNT_READ` 권한·감사 시작 기록 성공이 선행하며 누락/빈 값/미래 형식을 초기화·이관·저장하지 않는다. 조회 범위와 제한은 `Docs/Operations/Account_Inspection.md`를 따른다. 운영 감사의 새 쓰기는 일일 JSON CAS 대신 MSW 원자 증가 번호와 개별 불변 레코드(`day:<경계>:record:<번호>`, schemaVersion 2)를 사용한다. 기존 일일 schemaVersion 1 기록은 읽기 호환을 유지한다. 계정 저장 스키마는 변경하지 않는다.
+운영 계정 조회는 `OperatorAccountInspectionLogic` → `SharedStorageLogic.ReadAccountInspectionKeys`로 지정된 9개 도메인(RunHistory 포함)의 저장본을 읽는다. 선택 구매 ID가 있으면 `PaidCrystalReceiptStorageLogic`로 해당 영구 지급 영수증 한 건을 추가 조회한다. `ACCOUNT_READ` 권한·감사 시작 기록 성공이 선행하며 누락/빈 값/미래 형식을 초기화·이관·저장하지 않는다. 조회 범위와 제한은 `Docs/Operations/Account_Inspection.md`를 따른다. 운영 감사의 새 쓰기는 일일 JSON CAS 대신 MSW 원자 증가 번호와 개별 불변 레코드(`day:<경계>:record:<번호>`, schemaVersion 2)를 사용한다. 기존 일일 schemaVersion 1 기록은 읽기 호환을 유지한다. 계정 저장 schemaVersion은 유지하며 선택적 supportReceipts 필드의 계약은 아래 진단 상세 절을 따른다.
 
 ## 탐험 결산 귀속 시각 (2026-09-20)
 
@@ -472,3 +474,9 @@ reader-first 릴리스는 `PersistencePayloadCodecLogic.EnableActiveRunV4Writes=
 manifest의 `detailCheckpoint`가 존재하지만 테이블이 아니면 체크포인트 메서드를 호출하지 않는다. 상세 조회는 nil, 보존 기간 정리는 기존 `AUTO_ARCHIVE_CHUNK_DELETE_FAILED`를 반환하며 원본 manifest와 청크는 그대로 둔다. 필드가 없는 기존 직접 기록과 출발 snapshot의 처리 방식은 유지한다.
 
 신규 치료 작업은 `instantGoldCost`를 등록 시 고정한다. 기존 작업은 누락된 견적만 현재 대원 기준으로 계산하며 저장된 비용·종료 시각은 보존한다. 즉시완료는 `Resources`·`PendingJobs`·`Characters`와 사실 outbox를 같은 UoW에서 처리한다. 새 탐험의 `combatDefeatPolicy`는 `schemaVersion=3`, `algorithm=player-combat-injury-v3`, 원인별 `severeChanceBp`를 동결한다. 기존 v1/v2 디코딩·실행은 유지한다.
+
+### 진단 상세·경제 증거 연결 (2026-09-20)
+
+문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 선택 첨부한다. 2시간/500묶음/9,000바이트 제한과 opt-in을 유지한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
+
+Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 요약(최대 20건, JSON 3,500바이트)을 기존 저장에 동봉한다. 계정 마이그레이션·기본값 생성·별도 저장 호출은 추가하지 않는다. 누락된 과거 기록은 재구성하지 않는다. 이 보조 필드는 지급/중복 방지 판정에 사용하지 않는다. 저장 실패 시 기존 UoW와 함께 롤백된다. 상세 계약과 빌드 ID 생성 절차는 문의 운영 문서의 format 3 절을 따른다.

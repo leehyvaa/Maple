@@ -4,7 +4,7 @@ const copy={
  title:['문의하기','Contact Support'],inbox:['문의함','Support Inbox'],close:['닫기','Close'],
  BUG:['버그 신고','Bug Report'],FEEDBACK:['불편 사항','Feedback'],PAYMENT:['결제·보상','Purchase / Reward'],OTHER:['기타','Other'],
  body_hint:['언제 어디서 어떤 문제가 생겼는지 적어 주세요. 최대 600자. 이름·전화번호·이메일·비밀번호·결제 영수증은 적지 마세요.','Describe when and where the issue happened (up to 600 characters). Do not enter names, contacts, passwords or receipts.'],
- notice:['문의 처리를 위해 계정 코드·분류·내용·접수 시각을 운영자에게 전달하고 30일간 보관합니다. 선택 시 이번 접속의 최근 2시간·최대 500개 묶음 중 용량에 맞는 행동 기록을 첨부합니다. PC 파일에는 저장하지 않습니다. 동의를 거부해도 게임은 이용할 수 있습니다.','For support we send your account code, category, message and time to the operator for 30 days. Optional activity covers up to 500 groups within 2 hours of this session, subject to an attachment size limit. No PC files are written. Declining does not prevent gameplay.'],
+ notice:['문의 처리를 위해 계정 코드·분류·내용·접수 시각을 운영자에게 전달하고 30일간 보관합니다. 선택 시 이번 접속의 최근 2시간·최대 500개 묶음 중 용량에 맞는 행동·오류 코드·요청/업무 ID·처리 시간·화면·버전 기록을 첨부합니다. PC 파일에는 저장하지 않습니다. 동의를 거부해도 게임은 이용할 수 있습니다.','For support we send your account code, category, message and time to the operator for 30 days. Optional activity covers up to 500 groups within 2 hours of this session, including action, error code, request/task IDs, timing, screen and versions within a size limit. No PC files are written. Declining does not prevent gameplay.'],
  accept:['위 문의 처리 안내를 확인하고 동의합니다','I have read and agree to the support notice'],
  attach:['선택: 최근 접속 기록 첨부 (아래에서 확인)','Optional: attach recent session activity (preview below)'],
  preview:['첨부 미리보기 · 수집 시점 기준 이전 초 / 행동 / 결과 / 반복 횟수(기간)','Attachment preview · seconds before capture / action / result / count (span)'],
@@ -32,9 +32,10 @@ for(const [key,[ko,en]] of Object.entries(copy)) lines.push(['ui.support.'+key,'
 lines.sort((a,b)=>a.split(',')[0].localeCompare(b.split(',')[0],'en'));fs.writeFileSync(file,header+'\n'+lines.join('\n')+'\n');
 const keysFile=root+'ContentLocaleKeys.csv';let keys=fs.readFileSync(keysFile,'utf8').trimEnd().split(/\r?\n/);const kh=keys.shift();keys=[...new Set([...keys,...Object.keys(copy).map(k=>'ui.support.'+k)])];keys.sort((a,b)=>a.localeCompare(b,'en'));fs.writeFileSync(keysFile,kh+'\n'+keys.join('\n')+'\n');
 const opsCopy={
- 'ui.p2.admin2.purchase_id_optional':['구매 ID (영수증 조회 시 선택)','Purchase ID (optional receipt lookup)'],
+ 'command.help.accountinspect':['ProfileCode로 서버 저장 기록을 조회합니다. 구매 ID로 지급 영수증, ref:요청ID 또는 ref:업무ID로 보관 중인 기록을 대조합니다.','Inspects persisted server records by ProfileCode, with an optional purchase ID, or ref:requestId / ref:taskId for retained evidence.'],
+ 'ui.p2.admin2.purchase_id_optional':['구매 ID 또는 ref:요청/업무ID','Purchase ID or ref:request/task ID'],
  'ui.p2.admin2.invalid_purchase_id':['구매 ID는 120자 이내의 영문·숫자·_ : - . 만 입력하세요.','Purchase ID: up to 120 letters, digits, underscore, colon, hyphen or dot.'],
- 'ui.p2.admin2.guide_ACCOUNT':['ProfileCode로 서버 저장 기록을 조회합니다. 결제 한 건을 대조하려면 구매 ID도 입력하세요.','Inspect server records by ProfileCode. Optionally enter a purchase ID to check one grant receipt.'],
+ 'ui.p2.admin2.guide_ACCOUNT':['ProfileCode로 서버 저장 기록을 조회합니다. 구매 ID 또는 ref:요청ID / ref:업무ID를 입력하면 관련 기록을 대조합니다.','Inspect server records by ProfileCode. Enter a purchase ID or ref:requestId / ref:taskId to locate retained evidence.'],
  'ui.p2.admin2.account_note':['서버 지급·거래 기록과 현재 저장 상태를 조회합니다.\\n컬렉션별 최대 20건이며 전체 이력은 아닙니다.\\n선택한 구매 ID의 영수증은 별도로 확인합니다.','Server grant/trade records and persisted state.\\nUp to 20 entries per collection; not full history.\\nAn optional purchase ID reads one receipt separately.']
 };
 const opsFile=root+'LocaleOperationsData.csv';let ops=fs.readFileSync(opsFile,'utf8').trimEnd().split(/\r?\n/);const oh=ops.shift();

@@ -1,5 +1,10 @@
 @Logic
 script ManualExplorationUILogic extends Logic
+	@ExecSpace("ClientOnly")
+	method string TrackDiagnosticRequest(string action, string requestId, string subjectKind, string subjectId)
+		-- Keep diagnostic side effects owned by the UI rather than its request-plan presenter.
+		return _SupportDiagnosticLogic:BeginRequest(action,requestId,subjectKind,subjectId)
+	end
 	property string LoadingTicket = ""
 	-- Support entry contract: presenter/poll support logics receive this facade as a typed view.
 	-- Facade delegation index:

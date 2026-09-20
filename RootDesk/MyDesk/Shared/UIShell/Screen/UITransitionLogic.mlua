@@ -362,6 +362,7 @@ script UITransitionLogic extends Logic
 	method void Finish()
 		-- Releases transition ownership after the current generation finishes.
 		local action = self.PendingAction
+		local elapsed = self.TotalElapsed
 		local fade = self.CrossFade
 		if fade ~= nil and fade.deferHomeReturn and not self.RouteDispatched then
 			-- Also settle opacity for reduced motion before any exit callback changes visibility.
@@ -372,6 +373,7 @@ script UITransitionLogic extends Logic
 			if self.State == "IDLE" or self.CrossFade ~= fade then return end
 		end
 		self:ReleaseOverlay(false)
+		_SupportDiagnosticLogic:ObserveRoute(action,"TRANSITION_DONE","",elapsed)
 		_UIScreenStateLogic:LogOwnershipInvariant(_UIScreenStateLogic.CurrentLayer,
 			_UIScreenStateLogic.CurrentScreen, _UIScreenStateLogic.CurrentLayer == "MODAL"
 				and (_UIScreenStateLogic.ProductHomeUnderlay and 2 or 1) or 0)
@@ -383,6 +385,7 @@ script UITransitionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Recover(string reason)
 		-- Restores a usable route and clears blocked transition state after a bounded failure.
+		_SupportDiagnosticLogic:ObserveRoute(self.PendingAction,"RECOVER",reason,self.TotalElapsed)
 		if not self.RouteDispatched and self.PendingAction ~= "" then
 			self.RouteDispatched = true
 			local ok = pcall(function()

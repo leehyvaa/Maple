@@ -138,6 +138,77 @@ class SupportInquiryTests(unittest.TestCase):
             assert(reads==0 and writes==0)
         ''')
 
+class DetailedDiagnosticTests(unittest.TestCase):
+    setUp = SupportInquiryTests.setUp
+    def test_request_timeout_late_response_roundtrip_and_cleanup(self):
+        self.lua.execute('''_UIScreenStateLogic={CurrentScreen='MAILBOX'}
+            _MailboxUILogic={CurrentSource='GENERAL'}
+            _ManualExplorationLogic={ContentVersion='1.2',BalanceVersion='B1'}
+            local d=_SupportDiagnosticLogic;_UtilLogic.ElapsedSeconds=100
+            d:ObserveTab('MAILBOX','GENERAL')
+            assert(d:BeginRequest('ClaimGeneralMail','request-001','MAIL','mail-001')=='request-001')
+            _UtilLogic.ElapsedSeconds=113;d:PollRequests()
+            assert(#d.Entries==2 and d.Entries[2].status=='TIMEOUT')
+            _UtilLogic.ElapsedSeconds=114
+            d:ObserveResult('ClaimGeneralMail',{clientActionId='request-001',ok=true,code='OK'})
+            assert(#d.Entries==3 and next(d.Pending)==nil)
+            local a=d:Capture();local rows=_SupportInquiryPolicyLogic:DecodeCompact(a.compact)
+            assert(rows[1].phase=='SENT' and rows[2].phase=='TIMEOUT' and rows[3].phase=='LATE_RESPONSE')
+            assert(rows[3].elapsedMs==14000 and rows[3].subjectId=='mail-001' and rows[3].tab=='GENERAL')
+            data.attachDiagnostics=true;data.diagnosticFormat=3;data.diagnosticsCompact=a.compact
+            local r=_SupportInquiryApplicationLogic:Submit(owner,owner._T,request,data)
+            local saved=_SupportInquiryPolicyLogic:DecodeCompact(tickets[r.ticketId].diagnosticsCompact)
+            assert(#saved==3 and saved[3].requestId=='request-001' and tickets[r.ticketId].diagnosticFormat==3)
+            d:OnEndPlay();assert(next(d.Pending)==nil and #d.Entries==0)
+        ''')
+
+    def test_details_are_bounded_and_requests_never_coalesce(self):
+        self.lua.execute('''local d=_SupportDiagnosticLogic;_UtilLogic.ElapsedSeconds=100
+            d:RecordDetail('ClaimResult','FAILED',{requestId='req-1',code='RESOURCE_LOW',subjectId='run-1',password='SECRET',payloadJson='SECRET'})
+            d:RecordDetail('ClaimResult','FAILED',{requestId='req-2',code='RESOURCE_LOW',subjectId='run-1'})
+            d:RecordDetail('ClaimResult','FAILED',{requestId='req-2',code='RESOURCE_LOW',subjectId='run-1'})
+            assert(#d.Entries==3)
+            local a=d:Capture();assert(not string.find(a.compact,'SECRET',1,true))
+            local invalid=_SupportInquiryPolicyLogic:CleanDetail({requestId=string.rep('x',121),code='private text @ email',elapsedMs=0/0})
+            assert(invalid.requestId==nil and invalid.code==nil and invalid.elapsedMs==0)
+            for i=1,1000 do d:RecordDetail('ClaimResult','FAILED',{requestId='id-'..i,code='FAIL',subjectId='run-'..i}) end
+            a=d:Capture();assert(#d.Entries==500 and #a.compact<=9000 and a.omittedEvents>0)
+        ''')
+
+class EconomicEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.h=create_harness(); self.lua=self.h.lua
+        for name in ['PlayerResourceSupportLogic','CommerceEntitlementDomainLogic','CommerceShopPurchaseSupportLogic']:
+            self.h.load_class(name)
+
+    def test_shop_receipt_uses_original_amount_and_dedupes(self):
+        self.lua.execute('''_EntitlementStateDomainLogic={EnsureData=function()return {ok=true}end}
+            _PersistenceRuntimePolicyCatalogLogic.GetInteger=function()return 64 end
+            product={productId='cosmetic_1',currencyKey='meso',price=100,quantity=1,grantKind='COSMETIC',
+                cosmeticId='hat',grantLabel='hat',maxOrderQuantity=1}
+            _MonetizationCatalogLogic={FindShopProduct=function()return product end}
+            local d={schemaVersion=4,dataVersion=1,wallet={meso=1000},appliedOps={schemaVersion=1},
+                appliedOpOrder={},convenience={cosmetics={}}}
+            local r=_CommerceEntitlementDomainLogic:PurchaseShopProductState(d,{}, {},'cosmetic_1',1,'req-1',1000)
+            assert(r.ok and d.wallet.meso==900 and #d.supportReceipts==1)
+            local receipt=d.supportReceipts[1]
+            assert(receipt.totalPrice==100 and receipt.quantity==1 and receipt.requestId=='req-1')
+            product.price=200
+            r=_CommerceEntitlementDomainLogic:PurchaseShopProductState(d,{}, {},'cosmetic_1',1,'req-1',2000)
+            assert(r.ok and r.duplicate and #d.supportReceipts==1 and receipt.totalPrice==100 and d.wallet.meso==900)
+            r=_CommerceEntitlementDomainLogic:PurchaseShopProductState(d,{}, {},'cosmetic_1',2,'req-1',2000)
+            assert(not r.ok and #d.supportReceipts==1)
+        ''')
+
+    def test_evidence_is_bounded_and_does_not_replace_idempotency_records(self):
+        self.lua.execute('''local d={appliedOps={['protected-id']=true}}
+            for i=1,100 do _PlayerResourceSupportLogic:SupportAppendReceipt(d,{kind='MAIL_GRANT',requestId='req-'..i,
+                items=string.rep('x',400),atUtcMs=i,secret='NEVER_EXPOSE'}) end
+            assert(#d.supportReceipts<=20 and #_HttpService:JSONEncode(d.supportReceipts)<=3500)
+            assert(d.supportReceipts[#d.supportReceipts].requestId=='req-100' and d.appliedOps['protected-id'])
+            assert(not string.find(_HttpService:JSONEncode(d.supportReceipts),'NEVER_EXPOSE',1,true))
+        ''')
+
 class InquiryStorageTests(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()

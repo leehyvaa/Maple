@@ -102,6 +102,7 @@ script OperationsAdminUILogic extends Logic
 		elseif tab == "MAIL" then labels = {"campaign_id", "template_id"}
 		elseif tab == "ACCOUNT" then labels = {"profile_code","purchase_id_optional"} end
 		self.FieldLabels = labels
+		self:Field(1).CharacterLimit = tab == "ACCOUNT" and 120 or 80
 		for i = 0, 6 do
 			local label = labels[i + 1]
 			self:Field(i).Entity.Enable = label ~= nil and label ~= "enabled"
@@ -292,7 +293,9 @@ script OperationsAdminUILogic extends Logic
 		if row == nil then return end
 		if self.CurrentTab == "ACCOUNT" then
 			self.SelectedIndex = index
-			self.AccountDetail.Text = row.detail or ""
+			local detail = row.detail or ""
+			if string.sub(row.label or "", 1, 6) == "SERVER" then detail = string.gsub(detail, "\n", " | ") end
+			self.AccountDetail.Text = detail
 			self:RefreshSelection()
 			return
 		end

@@ -52,6 +52,16 @@ script GeneralMailLogic extends Logic
 				if not result.ok then return result end
 			end
 		end
+		local evidence=resources:CreateWorkingCopy()
+		local parts={}
+		for itemId,quantity in pairs(items or {}) do table.insert(parts,tostring(itemId).."="..tostring(quantity)) end
+		table.sort(parts)
+		local summary=table.concat(parts,",")
+		if #summary>512 then summary="ITEM_LIST_OMITTED" end
+		_PlayerResourceSupportLogic:SupportAppendReceipt(evidence,{kind="MAIL_GRANT",requestId=operationId,
+			items=summary,equipmentCount=type(attachment.equipment)=="table" and #attachment.equipment or 0,
+			atUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()})
+		resources:ReplaceData(evidence)
 		return { ok = true, code = "OK" }
 	end
 

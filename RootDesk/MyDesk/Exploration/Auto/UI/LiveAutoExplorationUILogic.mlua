@@ -128,7 +128,7 @@ script LiveAutoExplorationUILogic extends Logic
 		view.RequestDeadline = _UtilLogic.ElapsedSeconds + view.RequestTimeoutSeconds
 		local version = view.Run ~= nil and (view.Run.version or 0) or 0
 		_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, self.JobId, command,
-			_HttpService:JSONEncode({ squadId = self.SquadId, battleId = battleId or "" }), version, view.PendingRequestId)
+			_HttpService:JSONEncode({ squadId = self.SquadId, battleId = battleId or "" }), version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", view.PendingRequestId, "JOB", self.JobId))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -221,7 +221,7 @@ script LiveAutoExplorationUILogic extends Logic
 			view.RequestPhase = "COMMAND:AUTO_CLAIM"
 			view.PendingRequestId = "live-auto-claim-" .. _UtilLogic:NewGuid()
 			view.RequestDeadline = _UtilLogic.ElapsedSeconds + view.RequestTimeoutSeconds
-			_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(bridge, self.SquadId, self.JobId, view.PendingRequestId)
+			_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(bridge, self.SquadId, self.JobId, _SupportDiagnosticLogic:BeginRequest("ClaimAuto", view.PendingRequestId, "JOB", self.JobId))
 			return true
 		end
 		if result.replay ~= nil then

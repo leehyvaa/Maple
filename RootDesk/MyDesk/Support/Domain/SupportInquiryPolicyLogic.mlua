@@ -3,19 +3,49 @@ script SupportInquiryPolicyLogic extends Logic
 	property integer WindowSeconds = 7200
 	property integer BufferLimit = 500
 	property integer AttachmentBytes = 9000
+	property string BuildId = "59c325306c-787dc07403b2"
+	property table DetailFields = {"phase","code","requestId","subjectKind","subjectId","screen","tab","build","content","balance"}
+	property string ContentVersion = "1.2.0"
+	property string BalanceVersion = "BALANCE_0.2.0"
+
+	method string SafeToken(table data, string key, integer maximum)
+		-- Accept bounded machine identifiers only; never serialize arbitrary payloads or error text.
+		local value=data[key]
+		if type(value)~="string" or #value>maximum or string.match(value,"^[%w_:%-%.]+$")==nil then return "" end
+		return value
+	end
+
+	method table CleanDetail(table source)
+		-- Shared client/server whitelist for format-three diagnostics.
+		local clean={}
+		for _,key in ipairs(self.DetailFields) do
+			local value=self:SafeToken(source,key,(key=="requestId" or key=="subjectId") and 120 or 64)
+			if value~="" then clean[key]=value end
+		end
+		if source.elapsedMs~=nil then clean.elapsedMs=self:BoundedCount(source,"elapsedMs",0,7200000) end
+		return clean
+	end
+	property table EconomicActions = { PAYMENT_PROMPT=true, PurchaseShop=true, ClaimGeneralMail=true,
+		ClaimAllGeneralMail=true, ClaimResult=true, ClaimAuto=true, InstantCompleteClinicJob=true,
+		PlaceTransferBid=true, ReleaseCharacter=true, ReadMarketMail=true }
+	property table DiagnosticActions = { OPEN_PRODUCT_HOME=true, OPEN_MANAGEMENT=true, OPEN_MANUAL=true, OPEN_AUTO=true,
+		OPEN_SHOP=true, OPEN_MAILBOX=true, OPEN_SCOUT=true, OPEN_TRANSFER_MARKET=true,
+		OPEN_SETTINGS=true, OPEN_CHAMPIONS=true, OPEN_SUPPORT=true, OPEN_DUNGEON_EXPEDITION=true,
+		OPEN_SQUAD_FORMATION=true, PAYMENT_PROMPT=true, PurchaseShop=true,
+		ClaimGeneralMail=true, ClaimAllGeneralMail=true, StartRun=true, ChooseNode=true,
+		ManualCommand=true, ClaimResult=true, StartAuto=true, ClaimAuto=true,
+		InstantCompleteClinicJob=true, ExecuteOperatorCommand=true, PlaceTransferBid=true,
+		ReleaseCharacter=true, ReadMarketMail=true }
 
 	method boolean IsStatus(string status)
 		-- Only fixed diagnostic outcomes can leave the client.
-		return status == "OPEN" or status == "REQUEST" or status == "OK" or status == "FAILED"
+		return status == "OPEN" or status == "REQUEST" or status == "OK" or status == "FAILED" or status == "TIMEOUT"
 	end
 
 	method integer Priority(string action, string status)
 		-- Failures and economic actions survive navigation spam first.
-		if status == "FAILED" then return 3 end
-		if action == "PAYMENT_PROMPT" or action == "PurchaseShop" or action == "ClaimGeneralMail"
-			or action == "ClaimAllGeneralMail" or action == "ClaimResult" or action == "ClaimAuto"
-			or action == "InstantCompleteClinicJob" or action == "PlaceTransferBid"
-			or action == "ReleaseCharacter" or action == "ReadMarketMail" then return 2 end
+		if status == "FAILED" or status == "TIMEOUT" then return 3 end
+		if self.EconomicActions[action] then return 2 end
 		return status == "OPEN" and 0 or 1
 	end
 
@@ -31,40 +61,32 @@ script SupportInquiryPolicyLogic extends Logic
 	end
 
 	method boolean IsDiagnosticAction(string action)
-		local allowed = { OPEN_PRODUCT_HOME=true, OPEN_MANAGEMENT=true, OPEN_MANUAL=true, OPEN_AUTO=true,
-			OPEN_SHOP=true, OPEN_MAILBOX=true, OPEN_SCOUT=true, OPEN_TRANSFER_MARKET=true,
-			OPEN_SETTINGS=true, OPEN_CHAMPIONS=true, OPEN_SUPPORT=true, OPEN_DUNGEON_EXPEDITION=true,
-			OPEN_SQUAD_FORMATION=true, PAYMENT_PROMPT=true, PurchaseShop=true,
-			ClaimGeneralMail=true, ClaimAllGeneralMail=true, StartRun=true, ChooseNode=true,
-			ManualCommand=true, ClaimResult=true, StartAuto=true, ClaimAuto=true,
-			InstantCompleteClinicJob=true, ExecuteOperatorCommand=true, PlaceTransferBid=true,
-			ReleaseCharacter=true, ReadMarketMail=true }
-		return allowed[action] == true
+		-- Fixed names only; reuse the allowlist rather than allocating it for each event.
+		return self.DiagnosticActions[action] == true
 	end
 
 	method table SanitizeDiagnostics(table entries)
+		-- Validate the bounded collection without a cross-method dispatch per scalar field.
 		local clean = {}
+		local allowed, window, limit = self.DiagnosticActions, self.WindowSeconds, self.BufferLimit
 		for i, entry in ipairs(entries or {}) do
-			if i > self.BufferLimit then break end
-			if type(entry) == "table" and type(entry.action) == "string" and self:IsDiagnosticAction(entry.action)
+			if i > limit then break end
+			if type(entry) == "table" and type(entry.action) == "string" and allowed[entry.action] == true
 				and type(entry.secondsAgo) == "number" and entry.secondsAgo == entry.secondsAgo
-				and entry.secondsAgo >= 0 and entry.secondsAgo <= self.WindowSeconds
-				and type(entry.status) == "string" and self:IsStatus(entry.status) then
-				local count = math.max(1, self:BoundedCount(entry, "count", 1, 999999))
-				local span = self:BoundedCount(entry, "spanSeconds", 0, 60)
-				if entry.secondsAgo + span <= self.WindowSeconds then
-					table.insert(clean, { action=entry.action, secondsAgo=math.floor(entry.secondsAgo), status=entry.status,
-						count=count, spanSeconds=span })
+				and entry.secondsAgo >= 0 and entry.secondsAgo <= window
+				and (entry.status=="OPEN" or entry.status=="REQUEST" or entry.status=="OK" or entry.status=="FAILED" or entry.status=="TIMEOUT") then
+				local count, span = entry.count, entry.spanSeconds
+				if type(count)~="number" or count~=count or count<1 or count>999999 or count~=math.floor(count) then count=1 end
+				if type(span)~="number" or span~=span or span<0 or span>60 or span~=math.floor(span) then span=0 end
+				if entry.secondsAgo + span <= window then
+					local row=self:CleanDetail(entry)
+					row.action=entry.action row.secondsAgo=math.floor(entry.secondsAgo) row.status=entry.status
+					row.count=row.requestId~=nil and 1 or count row.spanSeconds=row.requestId~=nil and 0 or span
+					table.insert(clean,row)
 				end
 			end
 		end
 		return clean
-	end
-
-	method string CompactRow(table row)
-		-- Named ASCII actions avoid a positional dictionary drifting across releases.
-		return row.action .. "|" .. row.status .. "|" .. tostring(row.secondsAgo) .. "|"
-			.. tostring(row.count) .. "|" .. tostring(row.spanSeconds)
 	end
 
 	method table DecodeCompact(string raw)
@@ -73,9 +95,19 @@ script SupportInquiryPolicyLogic extends Logic
 		local entries = {}
 		for line in string.gmatch(raw, "[^\n]+") do
 			if #entries >= self.BufferLimit then break end
-			local action, status, age, count, span = string.match(line, "^([%w_]+)|([A-Z]+)|(%d+)|(%d+)|(%d+)$")
-			if action ~= nil then table.insert(entries, {action=action,status=status,secondsAgo=tonumber(age),
-				count=tonumber(count),spanSeconds=tonumber(span)}) end
+			local base,tail=string.match(line,"^(.-)~(.*)$")
+			local action, status, age, count, span = string.match(base or line, "^([%w_]+)|([A-Z]+)|(%d+)|(%d+)|(%d+)$")
+			if action ~= nil then
+				local row={action=action,status=status,secondsAgo=tonumber(age),count=tonumber(count),spanSeconds=tonumber(span)}
+				if tail~=nil then
+					local values={} for value in string.gmatch(tail,"[^|]+") do table.insert(values,value) end
+					if #values==11 then
+						for index,key in ipairs(self.DetailFields) do if values[index]~="-" then row[key]=values[index] end end
+						row.elapsedMs=values[11]~="-" and tonumber(values[11]) or nil
+					end
+				end
+				table.insert(entries,row)
+			end
 		end
 		return self:SanitizeDiagnostics(entries)
 	end
@@ -83,18 +115,26 @@ script SupportInquiryPolicyLogic extends Logic
 	method table BuildAttachment(table entries)
 		-- Select by importance/newness, then render in original chronological order.
 		local clean = self:SanitizeDiagnostics(entries)
-		local ranked, selected, omitted, bytes = {}, {}, 0, 0
+		local buckets, selected, omitted, bytes = {{},{},{},{}}, {}, 0, 0
+		local economic, maxBytes = self.EconomicActions, self.AttachmentBytes
 		for index, row in ipairs(clean) do
-			table.insert(ranked, {index=index,priority=self:Priority(row.action,row.status),text=self:CompactRow(row)})
+			local priority=(row.status=="FAILED" or row.status=="TIMEOUT") and 3 or (economic[row.action] and 2 or (row.status=="OPEN" and 0 or 1))
+			local compact=row.action.."|"..row.status.."|"..string.format("%d|%d|%d",row.secondsAgo,row.count,row.spanSeconds)
+			local tail,hasDetail={},false
+			for _,key in ipairs(self.DetailFields) do table.insert(tail,row[key] or "-") if row[key]~=nil then hasDetail=true end end
+			table.insert(tail,row.elapsedMs~=nil and tostring(row.elapsedMs) or "-")
+			if hasDetail or row.elapsedMs~=nil then compact=compact.."~"..table.concat(tail,"|") end
+			table.insert(buckets[priority+1],{index=index,text=compact})
 		end
-		table.sort(ranked, function(a,b)
-			if a.priority ~= b.priority then return a.priority > b.priority end
-			return a.index > b.index
-		end)
-		for _, entry in ipairs(ranked) do
-			if bytes + #entry.text + 1 <= self.AttachmentBytes then
-				selected[entry.index] = entry.text bytes = bytes + #entry.text + 1
-			else omitted = omitted + clean[entry.index].count end
+		-- Linear buckets avoid thousands of managed comparator callbacks in Maker.
+		for priority=4,1,-1 do
+			local bucket=buckets[priority]
+			for index=#bucket,1,-1 do
+				local entry=bucket[index]
+				if bytes + #entry.text + 1 <= maxBytes then
+					selected[entry.index] = entry.text bytes = bytes + #entry.text + 1
+				else omitted = omitted + clean[entry.index].count end
+			end
 		end
 		local parts, rows = {}, {}
 		for index, row in ipairs(clean) do

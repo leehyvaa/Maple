@@ -556,8 +556,7 @@ script AutoExplorationUILogic extends Logic
 		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(self)
 		_GameRequestBridgeExplorationLogic:RequestStartAutoExploration(bridge, self.SelectedSquadId,
 			self.SelectedDungeonId,
-			planJson,
-			actionId)
+			planJson, _SupportDiagnosticLogic:BeginRequest("StartAuto", actionId, "DUNGEON", self.SelectedDungeonId))
 		self.DirectiveText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.048")
 	end
 
@@ -579,8 +578,7 @@ script AutoExplorationUILogic extends Logic
 			return
 		end
 		_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(self:GetBridge(), self.SelectedSquadId,
-			self.Job.jobId,
-			"auto-claim-" .. _UtilLogic:NewGuid())
+			self.Job.jobId, _SupportDiagnosticLogic:BeginRequest("ClaimAuto", "auto-claim-" .. _UtilLogic:NewGuid(), "JOB", self.Job.jobId))
 		self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.049")
 	end
 

@@ -4,6 +4,85 @@ script SupportDiagnosticLogic extends Logic
 	property integer EvictedEvents = 0
 	property integer ExpiredEvents = 0
 	property number PruneCountdown = 30
+	property table Pending = {}
+	property number PollCountdown = 1
+	property table Tabs = {}
+
+	@ExecSpace("ClientOnly")
+	method void ObserveTab(string screen, string tab)
+		-- Views publish their own fixed tab IDs; diagnostics never reach back into view owners.
+		if screen=="MANAGEMENT" or screen=="MAILBOX" then self.Tabs[screen]=tab end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveRoute(string action, string phase, string code, number elapsed)
+		-- Observe the route owner after dispatch/transition; no assertion about rendered pixels.
+		local detail=self:Context() detail.phase=phase detail.code=code
+		detail.elapsedMs=math.min(7200000,math.max(0,math.floor(elapsed*1000)))
+		self:RecordDetail(action,phase=="RECOVER" and "FAILED" or "OPEN",detail)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Context()
+		-- Capture bounded project state, never free-form UI text or request arguments.
+		local screen=_UIScreenStateLogic.CurrentScreen
+		local tab=self.Tabs[screen] or ""
+		return {screen=screen,tab=tab,build=_SupportInquiryPolicyLogic.BuildId,
+			content=_SupportInquiryPolicyLogic.ContentVersion,balance=_SupportInquiryPolicyLogic.BalanceVersion}
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BeginRequest(string action, string requestId, string subjectKind, string subjectId)
+		-- Diagnostic failure must never prevent the original gameplay request from being sent.
+		local ok=pcall(function() self:TrackRequest(action,requestId,subjectKind,subjectId) end)
+		if not ok and not self._T.captureFailed then self._T.captureFailed=true log_warning("DE-SUPPORT DIAGNOSTIC_CAPTURE_FAILED") end
+		return requestId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackRequest(string action, string requestId, string subjectKind, string subjectId)
+		-- Observe dispatch only; this helper never sends, retries, or cancels gameplay requests.
+		if not _SupportInquiryPolicyLogic:IsDiagnosticAction(action) then return end
+		local detail=self:Context()
+		detail.phase="SENT" detail.requestId=requestId detail.subjectKind=subjectKind detail.subjectId=subjectId
+		local key=action..":"..requestId
+		if self.Pending[key]==nil then
+			local count=0 local oldest=nil local oldestAt=math.huge
+			for id,entry in pairs(self.Pending) do count=count+1 if entry.at<oldestAt then oldest=id oldestAt=entry.at end end
+			if count>=128 and oldest~=nil then self.Pending[oldest]=nil end
+			self.Pending[key]={action=action,at=_UtilLogic.ElapsedSeconds,detail=detail,timedOut=false}
+		end
+		self:RecordDetail(action,"REQUEST",detail)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveResult(string action, table envelope)
+		-- Link an observed reply to its request; timeout never means the server failed to grant.
+		local id=envelope.clientActionId or ""
+		local key=action..":"..id
+		local pending=self.Pending[key]
+		local detail=pending~=nil and pending.detail or self:Context()
+		detail.requestId=id detail.code=envelope.code
+		detail.phase=pending~=nil and (pending.timedOut and "LATE_RESPONSE" or "RESPONSE") or "UNTRACKED_RESPONSE"
+		if pending~=nil then detail.elapsedMs=math.min(7200000,math.max(0,math.floor((_UtilLogic.ElapsedSeconds-pending.at)*1000))) end
+		self:RecordDetail(action,envelope.ok and "OK" or "FAILED",detail)
+		self.Pending[key]=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PollRequests()
+		-- A diagnostic twelve-second deadline is independent of feature retry/recovery policies.
+		local now=_UtilLogic.ElapsedSeconds
+		for key,entry in pairs(self.Pending) do
+			if now-entry.at>7200 then self.Pending[key]=nil
+			elseif not entry.timedOut and now-entry.at>=12 then
+				entry.timedOut=true
+				local detail=entry.detail detail.phase="TIMEOUT" detail.code="CLIENT_WAIT_EXCEEDED"
+				detail.elapsedMs=math.min(7200000,math.floor((now-entry.at)*1000))
+				self:RecordDetail(entry.action,"TIMEOUT",detail)
+			end
+		end
+	end
 
 	@ExecSpace("ClientOnly")
 	method void Prune()
@@ -18,21 +97,32 @@ script SupportDiagnosticLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Record(string action, string status)
-		-- Memory only: no request arguments, purchase IDs, input text or raw errors.
+		-- Preserve the existing simple-action entry point.
+		self:RecordDetail(action,status,{})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RecordDetail(string action, string status, table context)
+		-- Memory only: retain a bounded whitelist, never raw arguments or error messages.
 		local policy = _SupportInquiryPolicyLogic
 		if not policy:IsDiagnosticAction(action) or not policy:IsStatus(status) then return end
 		self:Prune()
 		local now = _UtilLogic.ElapsedSeconds
+		local detail=policy:CleanDetail(context)
 		local last = self.Entries[#self.Entries]
-		if last ~= nil and last.action == action and last.status == status and now-last.firstAt <= 60 and last.count < 999999 then
+		local same=last~=nil and detail.requestId==nil and (last.detail or {}).requestId==nil
+		if same then
+			for _,key in ipairs(policy.DetailFields) do if detail[key]~=(last.detail or {})[key] then same=false break end end
+		end
+		if same and last.action == action and last.status == status and now-last.firstAt <= 60 and last.count < 999999 then
 			last.at=now last.count=last.count+1
 			return
 		end
-		table.insert(self.Entries,{action=action,status=status,at=now,firstAt=now,count=1})
+		table.insert(self.Entries,{action=action,status=status,at=now,firstAt=now,count=1,detail=next(detail)~=nil and detail or nil,priority=policy:Priority(action,status)})
 		if #self.Entries > policy.BufferLimit then
 			local drop, priority = 1, 4
 			for index, entry in ipairs(self.Entries) do
-				local candidate=policy:Priority(entry.action,entry.status)
+				local candidate=entry.priority
 				if candidate < priority then drop=index priority=candidate end
 			end
 			self.EvictedEvents=math.min(999999,self.EvictedEvents+self.Entries[drop].count)
@@ -47,18 +137,23 @@ script SupportDiagnosticLogic extends Logic
 		local entries = {}
 		local now = _UtilLogic.ElapsedSeconds
 		for _, entry in ipairs(self.Entries) do
-			table.insert(entries,{action=entry.action,status=entry.status,count=entry.count,
-				secondsAgo=math.max(0,math.floor(now-entry.at)),spanSeconds=math.max(0,math.ceil(entry.at-entry.firstAt))})
+			local row={action=entry.action,status=entry.status,count=entry.count,
+				secondsAgo=math.max(0,math.floor(now-entry.at)),spanSeconds=math.max(0,math.ceil(entry.at-entry.firstAt))}
+			for key,value in pairs(entry.detail or {}) do row[key]=value end
+			table.insert(entries,row)
 		end
-		return _SupportInquiryPolicyLogic:SanitizeDiagnostics(entries)
+		return entries
 	end
 
 	@ExecSpace("ClientOnly")
 	method table Capture()
 		-- Freeze the bounded attachment preview with disclosed omissions.
+		local started=_UtilLogic.ElapsedSeconds
 		local result=_SupportInquiryPolicyLogic:BuildAttachment(self:Snapshot())
 		result.evictedEvents=self.EvictedEvents
 		result.expiredEvents=self.ExpiredEvents
+		log("DE-SUPPORT CAPTURE groups="..tostring(#result.rows).." bytes="..tostring(#result.compact)
+			.." elapsedMs="..tostring(math.floor((_UtilLogic.ElapsedSeconds-started)*1000)))
 		return result
 	end
 
@@ -67,13 +162,15 @@ script SupportDiagnosticLogic extends Logic
 	handler OnResult(UIPresentationEvent event)
 		if event.Topic ~= "REQUEST_RESULT" or not _SupportInquiryPolicyLogic:IsDiagnosticAction(event.Action) then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope ~= nil then self:Record(event.Action, envelope.ok and "OK" or "FAILED") end
+		if envelope ~= nil then self:ObserveResult(event.Action,envelope) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Bounded memory maintenance only, without storage or network calls.
 		self.PruneCountdown=self.PruneCountdown-delta
+		self.PollCountdown=self.PollCountdown-delta
+		if self.PollCountdown<=0 then self.PollCountdown=1 self:PollRequests() end
 		if self.PruneCountdown <= 0 then self.PruneCountdown=30 self:Prune() end
 	end
 
@@ -81,5 +178,7 @@ script SupportDiagnosticLogic extends Logic
 	method void OnEndPlay()
 		-- A later session cannot inherit activity or omission counters.
 		self.Entries={} self.EvictedEvents=0 self.ExpiredEvents=0 self.PruneCountdown=30
+		self.Pending={} self.PollCountdown=1 self.Tabs={}
+		self._T.captureFailed=nil
 	end
 end

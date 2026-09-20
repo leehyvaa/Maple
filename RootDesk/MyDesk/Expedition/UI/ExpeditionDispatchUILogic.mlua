@@ -444,12 +444,11 @@ script ExpeditionDispatchUILogic extends Logic
 		local version = active.version or run.version or 1
 		if active.state == "FINISHED_UNCLAIMED" then
 			self.RequestPhase = "COMMAND:CLAIM_MANUAL_EMERGENCY"
-			_GameRequestBridgeExplorationLogic:RequestClaimResult(bridge, run.runId, version,
-				"dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid())
+			_GameRequestBridgeExplorationLogic:RequestClaimResult(bridge, run.runId, version, _SupportDiagnosticLogic:BeginRequest("ClaimResult", "dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid(), "RUN", run.runId))
 		else
 			self.RequestPhase = "COMMAND:ABANDON_MANUAL_EMERGENCY"
 			_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, run.runId, "ABANDON_RUN", "",
-				version, "dispatch-manual-emergency-abandon-" .. _UtilLogic:NewGuid())
+				version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", "dispatch-manual-emergency-abandon-" .. _UtilLogic:NewGuid(), "RUN", run.runId))
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
 		self:RenderSquadOverview()

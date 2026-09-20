@@ -305,6 +305,9 @@ script CommerceEntitlementDomainLogic extends Logic
 		-- Bind idempotency to the exact product and quantity. Reusing an action ID
 		-- with a different batch must never inherit the first successful response.
 		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(resourceData, opKey, fingerprint, nil)
+		_PlayerResourceSupportLogic:SupportAppendReceipt(resourceData,{kind="SHOP_PURCHASE",requestId=operationId,
+			subjectId=productId,currencyKey=product.currencyKey,totalPrice=totalPrice,quantity=totalGrantQuantity,
+			grantItemId=product.grantItemId,grantKind=product.grantKind,atUtcMs=nowUtcMs})
 		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
 			productId = product.productId, displayName = product.displayName,

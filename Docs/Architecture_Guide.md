@@ -2,6 +2,8 @@
 
 ## 문의 접수 경계 (2026-09-20)
 
+클라이언트 진단은 2시간·500개 묶음의 메모리 버퍼와 9,000바이트 선택적 첨부로 제한한다. 서버 지급·거래 증거는 `OperatorAccountInspectionLogic`가 기존 영수증/계정 저장본에서 읽어 `SERVER_PERSISTED`로 구분한다. `accountinspect <ProfileCode> [purchaseId]`의 선택 인자는 `PaidCrystalReceiptStorageLogic`를 통해 영구 지급 영수증 한 건만 추가 대조한다. 클라이언트 첨부는 서버 증거로 취급하지 않는다. 상점/우편 지급 요약은 Resources.supportReceipts에 기존 원자 저장과 함께 보관한다. 선택 인자의 ref: 접두사는 요청/업무 식별자 검색이다.
+
 `SupportInquiryUILogic` → `GameRequestBridgeSupportInquiryLogic` → `SupportInquiryApplicationLogic` → `SupportInquiryStorageLogic`가 문의를 처리한다. 인증된 요청 큐와 기존 운영자 권한/감사를 재사용하고 계정 도메인 저장과 분리한다. `SupportDiagnosticLogic`의 현재 접속 메모리 기록은 명시적으로 첨부한 경우에만 전송하며 `SupportInquiryPolicyLogic`가 서버에서도 필드를 제한한다. 계정 조회는 기존 `accountinspect` 경로로 넘긴다. 고정 문의 담당 역할과 개인정보 처리 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
 
 ## 전술행동·변이 난이도 경계 (2026-09-18)
@@ -980,7 +982,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 ### 운영 관리 폼
 
-`OperationsAdminUILogic`은 변경 탭의 입력값을 검증해 기존 운영 명령 초안으로 변환한다. 한국 시간 입력은 MSW DateTime의 0001년 기준과 Unix 1970년 기준의 차이를 보정한다. 검토 팝업에서 `OPEN_OPERATOR_COMMAND`로 초안을 전달하며 서버의 권한·명령 검증·감사 저장은 우회하지 않는다. 테스트 바로가기는 서버가 반환한 후보 명령에 한해 표시한다. 계정 조회 탭은 `accountinspect <ProfileCode>` 읽기 명령을 기존 추적 RPC로 호출한다. 서버는 `ACCOUNT_READ` 권한과 감사 기록 성공을 확인한 뒤 `OperatorAccountInspectionLogic`에서 지정된 8개 저장 키만 읽고 허용된 필드만 반환한다. 대상 로그인·마이그레이션·복구·정산·저장 경로는 호출하지 않는다. 화면 종료·탭 전환·응답 시간 초과 뒤의 늦은 결과는 버린다. UI 작성기는 `tools/msw/builders/patch_operations_admin_ui.cjs`와 후속 `patch_operator_account_ui.cjs`다. 조회 범위·운영 절차는 `Docs/Operations/Account_Inspection.md`를 따른다.
+`OperationsAdminUILogic`은 변경 탭의 입력값을 검증해 기존 운영 명령 초안으로 변환한다. 한국 시간 입력은 MSW DateTime의 0001년 기준과 Unix 1970년 기준의 차이를 보정한다. 검토 팝업에서 `OPEN_OPERATOR_COMMAND`로 초안을 전달하며 서버의 권한·명령 검증·감사 저장은 우회하지 않는다. 테스트 바로가기는 서버가 반환한 후보 명령에 한해 표시한다. 계정 조회 탭은 `accountinspect <ProfileCode> [purchaseId]` 읽기 명령을 기존 추적 RPC로 호출한다. 서버는 `ACCOUNT_READ` 권한과 감사 기록 성공을 확인한 뒤 `OperatorAccountInspectionLogic`에서 지정된 9개 저장 키(RunHistory 포함)와 선택적으로 지정한 구매 ID의 영구 지급 영수증 한 건을 읽고 허용된 필드만 반환한다. 대상 로그인·마이그레이션·복구·정산·저장 경로는 호출하지 않는다. 화면 종료·탭 전환·응답 시간 초과 뒤의 늦은 결과는 버린다. UI 작성기는 `tools/msw/builders/patch_operations_admin_ui.cjs`와 후속 `patch_operator_account_ui.cjs`다. 조회 범위·운영 절차는 `Docs/Operations/Account_Inspection.md`를 따른다.
 
 ### 탐험 정산 기록 표시 (2026-09-14)
 
@@ -1085,3 +1087,9 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 ### 보상 정산 표현 경계 (2026-09-20)
 
 ManualRewardSummaryHandoffLogic은 현재 run의 FINISHED_UNCLAIMED 및 runId/version 일치 여부로 마지막 조우의 즉시 전리품을 원정 결과에 통합한다. 리플레이 ACK와 권위 있는 보상 계산은 기존 경로를 유지하며, FinalEncounterSummary는 표시용 참고 정보로만 사용한다. ExpeditionPresentationSupportLogic은 claim 성공 payload의 cargo와 최신 snapshot을 RewardSummaryUILogic에 전달한다. 정산 연출의 자연 종료·빠른 완료는 CompleteFinalSettlementPresentation으로 합쳐지고, 지급 요청 없이 최종 HUD·행·메소 구성을 정착시킨다. 확인 시 보관한 완료 콜백을 비운 뒤 호출해 화면 복귀를 한 번만 실행한다.
+
+### 진단 상세·경제 증거 연결 (2026-09-20)
+
+문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 선택 첨부한다. 2시간/500묶음/9,000바이트 제한과 opt-in을 유지한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
+
+Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 요약(최대 20건, JSON 3,500바이트)을 기존 저장에 동봉한다. 계정 마이그레이션·기본값 생성·별도 저장 호출은 추가하지 않는다. 누락된 과거 기록은 재구성하지 않는다. 이 보조 필드는 지급/중복 방지 판정에 사용하지 않는다. 저장 실패 시 기존 UoW와 함께 롤백된다. 상세 계약과 빌드 ID 생성 절차는 문의 운영 문서의 format 3 절을 따른다.

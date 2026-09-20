@@ -13,8 +13,53 @@ script OperatorAccountInspectionLogic extends Logic
 		if type(value) ~= "string" and type(value) ~= "number" and type(value) ~= "boolean" then return "?" end
 		-- Operator text must not interpret stored rich text, control characters or unbounded values.
 		local sanitized = string.gsub(tostring(value), "[<>%c]", "_")
-		return string.sub(sanitized, 1, 96)
+		local limit=(key=="id" or key=="requestId" or key=="operationId" or key=="purchaseId") and 120 or (key=="items" and 512 or 96)
+		return string.sub(sanitized, 1, limit)
 	end
+
+	@ExecSpace("ServerOnly")
+		method string EconomicSummary(table value)
+		-- Project amounts only from saved settlement summaries, never from the live catalog.
+		local summary=type(value.summary)=="table" and value.summary or nil
+		local settlement=type(value.settlement)=="table" and value.settlement or nil
+		if settlement==nil and type(value.result)=="table" and type(value.result.settlement)=="table" then settlement=value.result.settlement end
+		if summary==nil and settlement~=nil then summary=settlement.cargo end
+		if type(summary)~="table" then return "" end
+			local parts={"amountMeaning="..(type(value.summary)=="table" and "RECORDED_HISTORY_REWARD" or "PLANNED_CARGO_NOT_PROOF_OF_GRANT"),
+				self:Fields(summary,{"recordedAtUtcMs","gold","expPerCharacter","retainedBp","explorationScore","rewardMode"})}
+		local count=0
+		for key,amount in pairs(type(summary.walletRewards)=="table" and summary.walletRewards or {}) do
+			if key~="schemaVersion" and type(amount)=="number" and count<20 then
+				count=count+1 table.insert(parts,"wallet."..self:Scalar({id=tostring(key)},"id").."="..tostring(amount))
+			end
+		end
+			return table.concat(parts,"\n")
+		end
+
+		@ExecSpace("ServerOnly")
+		method string SettlementEvidence(table row)
+			-- Describe retained server evidence without authorizing compensation or assuming absence means failure.
+			local result = type(row.result)=="table" and row.result or {}
+			local settlement = type(row.settlement)=="table" and row.settlement or result.settlement
+			local parts = {self:Fields(row,{"state","claimEvidenceVersion","claimState","requestId","seed","dungeonId",
+				"contentVersion","balanceVersion","runRulesVersion","replayAvailable","replayStorageKey","snapshotStorageKey",
+				"snapshotPurgeAtUtcMs","nodeLayoutVersion","layoutFingerprint"})}
+			if row.claimEvidenceVersion==1 and row.claimState=="COMPLETE" then
+				table.insert(parts,"evidence=COMPLETED_CLAIM_RECORDED")
+			elseif type(settlement)=="table" then
+				table.insert(parts,"evidence="..(settlement.state=="COMPLETE" and "COMPLETED_SETTLEMENT_RECORDED" or "SETTLEMENT_CHECKPOINT_RECORDED"))
+			else table.insert(parts,"evidence=RETAINED_RECORD_ONLY") end
+			if type(settlement)=="table" then
+				table.insert(parts,"settlement."..self:Fields(settlement,{"state","settlementId","settlementAtUtcMs"}))
+				local stages=type(settlement.appliedStages)=="table" and settlement.appliedStages or {}
+				for _,stage in ipairs({"APPLY_RETENTION","GRANT_INVENTORY","GRANT_RESOURCES","GRANT_EXPERIENCE","CREATE_LEVELUP_OFFERS","APPLY_INJURIES","UPDATE_HISTORY"}) do
+					if stages[stage]~=nil then table.insert(parts,"applied."..stage.."="..self:Scalar(stages,stage)) end
+				end
+			end
+			table.insert(parts,self:Fields(result,{"snapshotStorageKey","snapshotPurgeAtUtcMs","signature","traceCount"}))
+			table.insert(parts,"replayArchive=NOT_LOADED_OR_VALIDATED\nautomaticCompensationAllowed=false")
+			return table.concat(parts,"\n")
+		end
 
 	@ExecSpace("ServerOnly")
 	method string Fields(table data, table keys)
@@ -45,6 +90,8 @@ script OperatorAccountInspectionLogic extends Logic
 				detail = detail .. "\n" .. self:Fields(value, fields)
 				if type(value.injury) == "table" then detail = detail .. "\ninjury=" .. self:Scalar(value.injury, "severity") end
 				if type(value.result) == "table" then detail = detail .. "\nresult=" .. self:Scalar(value.result, "status") end
+					detail=detail.."\n"..self:EconomicSummary(value)
+					if field=="entries" or field=="jobs" then detail=detail.."\n"..self:SettlementEvidence(value) end
 			else detail = detail .. "\nvalue=" .. self:Scalar({ value = value }, "value") end
 			table.insert(rows, { label = name .. " / " .. tostring(index), detail = detail })
 		end
@@ -98,12 +145,17 @@ script OperatorAccountInspectionLogic extends Logic
 					"schemaVersion","purchaseId","productId","purchasedAtUtcMs","baseQuantity","bonusQuantity","grantedQuantity","grantKind","expiresAtUtcMs"})
 			else table.insert(rows,{label="SERVER / payment grant totals",detail="coverage=FIELD_UNAVAILABLE\nabsenceIsNotProofOfNonPayment=true"}) end
 		elseif key == "Resources" then
+			self:ReceiptCollection(rows,"SERVER / recent economic summaries",data,"supportReceipts","",{
+				"kind","status","requestId","subjectId","currencyKey","totalPrice","quantity","grantItemId","grantKind","items","equipmentCount","atUtcMs"})
 			table.insert(rows, { label = "Resources / balances", detail = self:Fields(data, { "gold", "energy", "crystal", "paidCrystal", "dataVersion" }) })
 			self:Collection(rows, "Resources.wallet", data, "wallet", {})
 			self:ReceiptCollection(rows,"SERVER / trade and grant receipts",data,"financialOps","financialOpOrder",{
 				"kind","status","operationId","listingId","amount","debit","marketVersion","marketAckPending","resultCode","code","createdAtUtcMs"})
 			self:ReceiptCollection(rows,"SERVER / applied operations",data,"appliedOps","appliedOpOrder",{
 				"kind","status","operationId","purchaseId","productId","amount","grantedQuantity","purchasedAtUtcMs","marketAckPending"})
+		elseif key == "RunHistory" then
+			self:Collection(rows,"SERVER / settlement history",data,"entries",{
+				"settlementId","runId","settlementAtUtcMs","settlementOutcome","rewardMode","balanceVersion","contentVersion"})
 		elseif key == "Characters" then
 			self:Collection(rows, "Characters", data, "characters", { "characterId", "level", "promotion", "retired", "runLockId" })
 		elseif key == "Inventory" then
@@ -112,7 +164,8 @@ script OperatorAccountInspectionLogic extends Logic
 		elseif key == "ActiveRun" then
 			local run = data.run
 			table.insert(rows, { label = "ActiveRun / settlement", detail = type(run) == "table" and
-				self:Fields(run, { "runId", "state", "version", "settlementOutcome", "startedAtUtcMs", "endedAtUtcMs" }) or "FIELD_UNAVAILABLE" })
+					self:Fields(run, { "runId", "state", "version", "settlementOutcome", "startedAtUtcMs", "endedAtUtcMs" })
+					.."\n"..self:SettlementEvidence(run).."\n"..self:EconomicSummary(run) or "FIELD_UNAVAILABLE" })
 		elseif key == "PendingJobs" then
 			self:Collection(rows, "PendingJobs.jobs", data, "jobs", { "jobId", "kind", "state", "squadId", "startedAtUtcMs", "completeAtUtcMs" })
 			self:Collection(rows, "PendingJobs.marketReleaseOutbox", data, "marketReleaseOutbox", { "listingId", "state", "createdAtUtcMs" })
@@ -146,7 +199,60 @@ script OperatorAccountInspectionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReadStored(string profileCode)
+		-- Read-only default view, with no target account hydration.
+		return self:ReadStoredMatching(profileCode,"")
+	end
+
+	@ExecSpace("ServerOnly")
+		method boolean MatchesReference(string id, table row, string reference)
+			-- Match exact identifiers or an operation-key suffix, never arbitrary substring search.
+			if reference=="" then return false end
+		if id==reference or string.sub(id,-#reference-1)==":"..reference then return true end
+		for _,key in ipairs({"requestId","operationId","runId","jobId","mailId","listingId","settlementId","subjectId"}) do
+			local value=row[key]
+			if type(value)=="string" and (value==reference or string.sub(value,-#reference-1)==":"..reference) then return true end
+			end
+			local result=type(row.result)=="table" and row.result or {}
+			for _,nested in ipairs({type(row.settlement)=="table" and row.settlement or {},result,
+				type(result.settlement)=="table" and result.settlement or {}}) do
+				for _,key in ipairs({"settlementId","runId","jobId","requestId"}) do
+					if nested[key]==reference then return true end
+				end
+			end
+			return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ProjectMatching(table rows, string domain, table data, string reference)
+		-- Search retained records before sampling, without fetching replay archives or shared ledgers.
+		local fields={"kind","status","requestId","operationId","runId","jobId","mailId","listingId","settlementId",
+			"subjectId","resultCode","amount","debit","marketAckPending","currencyKey","totalPrice","quantity",
+			"grantItemId","grantKind","items","equipmentCount","atUtcMs","settlementAtUtcMs","settlementOutcome"}
+		local collections={financialOps=true,appliedOps=true,supportReceipts=true,entries=true,jobs=true,claimed=true,mails=true,marketReleaseOutbox=true}
+		if type(data.run)=="table" then collections.run=true end
+		local found=0
+		for field,_ in pairs(collections) do
+			local source=field=="run" and {run=data.run} or data[field]
+			if type(source)=="table" then for id,value in pairs(source) do
+				local row=type(value)=="table" and value or {}
+				if id~="schemaVersion" and self:MatchesReference(tostring(id),row,reference) and found<20 then
+					found=found+1
+					local detail="source=SERVER_PERSISTED\nid="..self:Scalar({id=tostring(id)},"id").."\n"..self:Fields(row,fields)
+					if type(value)~="table" then detail=detail.."\nreceiptValue="..self:Scalar({value=value},"value") end
+					if type(row.result)=="table" then detail=detail.."\n"..self:Fields(row.result,{"status","code","runId"}) end
+					if type(row.settlement)=="table" then detail=detail.."\n"..self:Fields(row.settlement,{"settlementId","settlementAtUtcMs","stage"}) end
+						detail=detail.."\n"..self:EconomicSummary(row)
+						detail=detail.."\n"..self:SettlementEvidence(row)
+					table.insert(rows,{label="SERVER / reference / "..domain.."."..field,detail=detail})
+				end
+			end end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadStoredMatching(string profileCode, string reference)
 		local keys = { "PlayerCore", "Resources", "Characters", "Inventory", "ActiveRun", "PendingJobs", "GeneralMail", "GameplayFactOutbox" }
+		table.insert(keys,"RunHistory")
 		local read = _SharedStorageLogic:ReadAccountInspectionKeys(profileCode, keys)
 		if not read.ok then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
 		local rows, present, readable = {}, 0, 0
@@ -161,11 +267,14 @@ script OperatorAccountInspectionLogic extends Logic
 			local status = result.status
 			table.insert(rows, { label = key .. " / " .. status, detail = self:Fields(result,
 				{ "status", "schemaVersion", "dataVersion", "expectedCodecId", "legacy" }) })
-			if status == "READABLE" then readable = readable + 1 self:Project(rows, key, result.data) end
+			if status == "READABLE" then
+				readable=readable+1
+				if reference=="" then self:Project(rows,key,result.data) else self:ProjectMatching(rows,key,result.data,reference) end
+			end
 		end
 		return { ok = true, code = present == 0 and "ACCOUNT_STORAGE_EMPTY" or (readable == #keys and "OK" or "ACCOUNT_PARTIAL"),
 			account = { profileCode = profileCode, observedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
-				source = "PERSISTED_ONLY", reportVersion = 2, rows = rows } }
+						source = "PERSISTED_ONLY", reportVersion = 3, rows = rows } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -189,6 +298,17 @@ script OperatorAccountInspectionLogic extends Logic
 		-- The existing audited accountinspect command owns this optional exact-ID lookup.
 		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId,"ACCOUNT_READ") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		if #purchaseId<1 or #purchaseId>120 or string.match(purchaseId,"^[%w_:%-%.]+$")==nil then return {ok=false,code="PURCHASE_ID_INVALID"} end
+		if string.sub(purchaseId,1,4)=="ref:" then
+			if not self:IsProfileCode(profileCode) or #purchaseId<=4 then return {ok=false,code="PROFILE_CODE_INVALID"} end
+			local success,result=pcall(function() return self:ReadStoredMatching(profileCode,string.sub(purchaseId,5)) end)
+			if not _OperatorAuthorizationLogic:HasCapability(operatorUserId,"ACCOUNT_READ") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+			if not success then return {ok=false,code="ACCOUNT_READ_FAILED"} end
+			if result.ok then
+				local matches=0 for _,row in ipairs(result.account.rows) do if string.sub(row.label,1,18)=="SERVER / reference" then matches=matches+1 end end
+				table.insert(result.account.rows,1,{label="SERVER / reference lookup",detail="matches="..tostring(matches).."\ncoverage=RETAINED_ONLY\nabsenceIsNotProofOfNonPayment=true"})
+			end
+			return result
+		end
 		local result=self:Inspect(operatorUserId,profileCode)
 		if not result.ok then return result end
 		local success,receipt=pcall(function() return self:ReadPaymentReceipt(profileCode,purchaseId) end)

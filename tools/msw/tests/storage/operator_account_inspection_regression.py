@@ -29,7 +29,7 @@ class AccountInspectionTests(unittest.TestCase):
             _DataStorageService={GetUserDataStorage=function(_,profile)
                 assert(profile=='target'); reads=reads+1
                 return setmetatable({BatchGetAndWait=function(_,keys)
-                    assert(#keys==8)
+                    assert(#keys==9)
                     if fail then return 42,nil end
                     if revoke then allowed=false end
                     local items={}
@@ -39,6 +39,19 @@ class AccountInspectionTests(unittest.TestCase):
                         LoadNextPageAndWait=function() return 99 end}
                 end},{__index=function(_,name) error('Unexpected storage operation: '..name) end})
             end}
+        ''')
+
+    def test_exact_reference_lookup_before_twenty_row_sample(self):
+        self.lua.execute('''local ops={schemaVersion=1}
+            for i=1,35 do ops['bid:req-'..i]={operationId='op-'..i,amount=i,status='COMMITTED'} end
+            values.Resources=_HttpService:JSONEncode({schemaVersion=4,financialOps=ops})
+            local r=inspector:InspectWithReceipt('operator','target','ref:req-35')
+            assert(r.ok and reads==1)
+            local out=_HttpService:JSONEncode(r.account.rows)
+            assert(string.find(out,'amount=35',1,true) and string.find(out,'matches=1',1,true))
+            assert(not string.find(out,'amount=34',1,true))
+            revoke=true
+            assert(inspector:InspectWithReceipt('operator','target','ref:req-35').account==nil)
         ''')
 
     def test_denied_and_invalid_never_access_target_storage(self):
@@ -56,7 +69,7 @@ class AccountInspectionTests(unittest.TestCase):
         self.lua.execute('''
             local result=inspector:Inspect('operator','target')
             assert(result.ok and result.code=='ACCOUNT_STORAGE_EMPTY')
-            assert(#result.account.rows==9 and result.account.rows[2].label=='PlayerCore / MISSING')
+            assert(#result.account.rows==10 and result.account.rows[2].label=='PlayerCore / MISSING')
             fail=true; assert(inspector:Inspect('operator','target').code=='ACCOUNT_READ_FAILED')
             fail=false; pageFail=true
             assert(inspector:Inspect('operator','target').code=='ACCOUNT_READ_FAILED')

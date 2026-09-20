@@ -273,6 +273,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			else
 				core:GrantExpeditionExperience(settlement.settlement, data.run.rewardMode or "STANDARD")
 				result = runState:CommitRunClaim(data, clientActionId, settlement)
+				self:RecordClaimEvidence(history, settlement.settlement, clientActionId)
 				characters:ClearRunLock(runId)
 				result.gold = resources:GetData().gold
 			end
@@ -307,8 +308,22 @@ script ExplorationSettlementApplicationLogic extends Logic
 		return result
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RevertAutoJobToClaimable(table job, integer claimableVersion, integer transitionCount)
+		@ExecSpace("ServerOnly")
+		method void RecordClaimEvidence(RunHistoryComponent history, table settlement, string requestId)
+			-- Save the first completed claim reference inside the existing account transaction only.
+			if history == nil or settlement == nil or settlement.state ~= "COMPLETE" then return end
+			local data = history:CreateWorkingCopy()
+			local entry = (data.entries or {})[settlement.settlementId]
+			if type(entry) ~= "table" or entry.claimEvidenceVersion == 1 then return end
+			entry.claimEvidenceVersion = 1
+			entry.claimState = "COMPLETE"
+			entry.requestId = string.sub(requestId or "", 1, 120)
+			data.dataVersion = (data.dataVersion or 0) + 1
+			history:ReplaceData(data)
+		end
+
+		@ExecSpace("ServerOnly")
+		method void RevertAutoJobToClaimable(table job, integer claimableVersion, integer transitionCount)
 		-- Restores a claimable checkpoint after a retryable auto-settlement failure.
 		job.state = "CLAIMABLE"
 		job.version = claimableVersion
@@ -434,7 +449,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 				dungeonId = job.dungeonId, dungeonName = job.dungeonName } })
 		job.settlement = nil
 		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
-		pending:MarkAppliedOperation(data, clientActionId)
+			pending:MarkAppliedOperation(data, clientActionId)
+			self:RecordClaimEvidence(domains.history, settled.settlement, clientActionId)
 		data.dataVersion += 1
 		pending:ReplaceData(data)
 		local result = { ok = true, code = settled.code, mutated = true, job = job }
@@ -442,7 +458,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimAutoFinalizeResponse(Entity owner, table unitOfWork, table domains, table data, table result,
+		method table ClaimAutoFinalizeResponse(Entity owner, table unitOfWork, table domains, table data, table result,
 			table refreshed, string jobId)
 		-- Builds the final response while the pending Component remains bundled.
 		local pending = domains.pending

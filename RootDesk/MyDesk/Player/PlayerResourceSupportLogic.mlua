@@ -2,6 +2,27 @@
 script PlayerResourceSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method void SupportAppendReceipt(table data, table receipt)
+		-- Ancillary evidence shares the caller's existing atomic save; it never authorizes a grant.
+		local rows=type(data.supportReceipts)=="table" and data.supportReceipts or {}
+		local clean={}
+		for _,key in ipairs({"kind","requestId","subjectId","currencyKey","totalPrice","quantity","grantItemId","grantKind","atUtcMs","items","equipmentCount","build"}) do
+			local value=receipt[key]
+			if type(value)=="number" and value==value and value~=math.huge and value~=-math.huge then clean[key]=value
+			elseif type(value)=="string" and #value<=512 then clean[key]=value end
+		end
+		clean.status="COMMITTED_WITH_ACCOUNT"
+		table.insert(rows,clean)
+		while #rows>20 do table.remove(rows,1) end
+		while #rows>0 and #_HttpService:JSONEncode(rows)>3500 do table.remove(rows,1) end
+		data.supportReceipts=rows
+		local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor("Resources")
+		local maxBytes=descriptor~=nil and descriptor.maxBytes or 30720
+		while #rows>0 and #_HttpService:JSONEncode(data)>maxBytes do table.remove(rows,1) end
+		if #rows==0 then data.supportReceipts=nil end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms player-resource aggregate support is registered before mutations begin.
 		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PLAYER_RESOURCE_SUPPORT_READY") end

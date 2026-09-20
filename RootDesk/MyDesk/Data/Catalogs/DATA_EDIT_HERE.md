@@ -2,11 +2,11 @@
 
 ### 문의 접수 (2026-09-20)
 
-문의 문구는 `LocaleCoreExperienceData.csv`의 `ui.support.*`, RPC 호출 제한은 `RequestRateLimitData.csv`의 `RequestSubmitSupportInquiry/RequestListSupportInquiries/RequestReadSupportInquiry`, 전환은 `UITransitionRouteData.csv`의 `OPEN_SUPPORT/OPEN_SUPPORT_INBOX`에서 관리한다. 30일 보관·현재 접속 30분/30건·기본 첨부 해제·문의 담당자의 조회 역할을 바꿀 때는 `Docs/Operations/Support_Inquiries.md`와 UI 안내를 함께 변경한다.
+문의 문구는 `LocaleCoreExperienceData.csv`의 `ui.support.*`, RPC 호출 제한은 `RequestRateLimitData.csv`의 `RequestSubmitSupportInquiry/RequestListSupportInquiries/RequestReadSupportInquiry`, 전환은 `UITransitionRouteData.csv`의 `OPEN_SUPPORT/OPEN_SUPPORT_INBOX`에서 관리한다. 30일 보관·현재 접속 2시간/500묶음·9,000바이트 선택적 첨부·기본 첨부 해제·문의 담당자의 조회 역할을 바꿀 때는 `Docs/Operations/Support_Inquiries.md`와 UI 안내를 함께 변경한다.
 
 ### 운영 계정 조회 (2026-09-20)
 
-운영 계정 조회는 `CommandDefinitionData.csv`의 `ACCOUNT_INSPECT` / `accountinspect` 명령과 `LocaleOperationsData.csv`의 `ui.p2.admin2.*` 문구를 사용한다. 필수 권한은 `ACCOUNT_READ`, `isMutation=false`이며 ProfileCode만 받는다. 조회에 지급/정산/저장 동작을 추가하지 않는다. 조회 안내와 감사 저장 계약은 `Docs/Operations/Account_Inspection.md`에 있다.
+운영 계정 조회는 `CommandDefinitionData.csv`의 `ACCOUNT_INSPECT` / `accountinspect` 명령과 `LocaleOperationsData.csv`의 `ui.p2.admin2.*` 문구를 사용한다. 필수 권한은 `ACCOUNT_READ`, `isMutation=false`이며 ProfileCode와 선택적 구매 ID(최대 인자 2개)를 받는다. 구매 ID는 기존 영구 지급 영수증 한 건의 조회에만 쓴다. 조회에 지급/정산/계정 저장 동작을 추가하지 않는다. 조회 안내와 감사 저장 계약은 `Docs/Operations/Account_Inspection.md`에 있다.
 
 ### 폐지된 치료제 (2026-09-20)
 
@@ -444,3 +444,9 @@ RewardSummaryUILogic의 FINAL_SETTLEMENT는 첫 행 후 일괄 변환하는 최�
 ### 전투·공통 연출 정리 (2026-09-20)
 
 `UIPresentationMotionLogic` 호환 API와 `UIMotionLogic`은 모두 `UIMotionPresetData.csv`를 사용한다. 별도 `UI_MOTION_SCREEN_ENTER_SECONDS`·`UI_MOTION_POP_IN_SECONDS`·`UI_MOTION_PRESS_SECONDS` 조정값은 제거했다. `UITransitionRouteData.csv`의 실행 스타일은 `CROSS_FADE`, 로딩 모드는 `NONE`으로 통일하며 일러스트 로딩은 별도 소유자이다. 미사용 페이지·커튼 프리셋 및 구형 fade/hold/tip 규칙은 제거했다.
+
+### 진단 상세·경제 증거 연결 (2026-09-20)
+
+문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 선택 첨부한다. 2시간/500묶음/9,000바이트 제한과 opt-in을 유지한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
+
+Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 요약(최대 20건, JSON 3,500바이트)을 기존 저장에 동봉한다. 계정 마이그레이션·기본값 생성·별도 저장 호출은 추가하지 않는다. 누락된 과거 기록은 재구성하지 않는다. 이 보조 필드는 지급/중복 방지 판정에 사용하지 않는다. 저장 실패 시 기존 UoW와 함께 롤백된다. 상세 계약과 빌드 ID 생성 절차는 문의 운영 문서의 format 3 절을 따른다.
