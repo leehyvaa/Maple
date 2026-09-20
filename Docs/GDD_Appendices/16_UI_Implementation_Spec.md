@@ -371,7 +371,8 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - **조우 연출 및 안내**: 다른 원정대 조우 시 내 소대는 좌측에서, 상대 소대는 우측에서 일자로 걸어와 마주보고 정지한 뒤 선택지 팝업을 표시한다. 조우 팝업 노출 시 라이벌 소대원의 외형 RUID(`memberAppearances`)를 백그라운드 1차 프리워밍한다.
 - **던전 폐쇄 및 탈출 포트 시계**: 폐쇄 및 포트 개방은 턴이 아닌 던전 틱(`남은 틱`)으로 표시한다. 폐쇄 160틱 전에 1회 탈출 권장 경고 팝업을 출력하고, 80틱 전 불안정화 상태를 HUD에 표시한다.
 
-- **전투 피해·회복 표시**: 현재 보드는 `PlacementCombatPresenterLogic.ApplyCue`가 `DAMAGE`·`STATUS_TICK`·`HEAL`의 확정 HP를 반영하고 피해는 빨간 `-수치`, 회복은 초록 `+수치`를 유닛별 전투 문구에 표시한다. 과거 Soul Hero 숫자 스프라이트를 자릿수별로 조립하는 연출은 이전 횡스크롤 presenter에 보존되어 있지만 현재 보드 경로는 호출하지 않는다. 이를 현재 보드의 숫자 스킨·동시 다중 숫자 구현으로 설명하지 않는다.
+- **전투 피해·회복 표시**: `PlacementCombatPresenterLogic`은 시각 충돌 시 확정 HP와 기존 Maple 일반·치명타 피해 스킨을 함께 표시한다. 회피는 MISS, 완전 흡수·무적 차단은 BLOCK, 회복은 초록 +수치다. 현재 HP 너비는 즉시 반영하고 주황색 감소분은 리플레이 시간 0.1초 유지 후 0.3초에 걸쳐 따라온다. 연속 피해는 현재 후행 너비에서 다시 이어지며 회복·최대 HP 변경·Reduced Motion은 즉시 정착한다. 사망 퇴장 시 HP 레이어도 숨기고 화면 종료 시 후행 레이어를 정리한다.
+- **전투 시작 입력**: 요청 동안 시작 버튼을 숨기지 않고 비활성 `시작 중...`으로 유지한다. 일반 실패 후 요청이 IDLE로 돌아오면 버튼과 배치 선택을 복구하며, 재생 진입 시 숨긴다.
 - **몬스터 드롭 아이콘**: 보드 전투의 사망 위치에서 실제 드롭 판정에 대응하는 기존 아이콘을 띄운다. 공통 `UIFloatingIconFxLogic.PlayDrop`으로 0.85초·최대 105 UI px 포물선과 3~4회 회전을 적용하고 착지 시 회전 0도로 멈춘다. 이동 루트는 회전하지 않고 중앙·오프셋 0인 Visual 자식만 자체 회전한다. 그림은 PreserveSprite=None으로 원본 스프라이트 피벗 보존을 끄고, 원본 종횡비를 유지한 최대 32 UI px 사각형 중앙에 출력한다. 여러 종류는 동일한 사망 위치에서 부채꼴로 출발하며, 바깥쪽 궤적은 낮추고 착지 간격은 32 UI px 아이콘 기준 중심 간 34 UI px(빈 간격 2 UI px)로 좌우 분산하며 전투 화면 종료 시 함께 제거한다. 사망 전에 해당 리플레이에 필요한 아이콘만 비동기 preload하고, 건너뛰기에서는 연출을 생략한다.
 
 ## 7. 미니게임
@@ -497,7 +498,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 공식 대화는 `_UIScreenStateLogic:Navigate("OPEN_DIALOG", dialogId)`만 사용한다. 기본은 기존 단일 초상화 경로다. 선택형 2인 모듈은 `DialogParticipantData`의 같은 `dialogId` LEFT·RIGHT 행을 모두 활성화할 때만 켜지고 `DialogScriptData.speakerSlot`이 현재 화자를 지정한다. 한쪽만 활성인 데이터는 거부한다. 현재 `INTRO` 두 행은 비활성이다. `speakerSlot` 열은 기존 `nextScriptId`/`choiceJson`/`enabled` 뒤에 둔다.
 - UTF-8 타자 출력·즉시 완성·스페이스·엔터·Next는 유지하고, 패널 hit area도 같은 `Next()`다. 선택지 표시 중에는 패널 클릭을 막는다.
 - 장비·스킬·편성·성장처럼 서버가 전투력을 바꾼 성공 mutation만 `PowerChangeFeedbackLogic`이 같은 `clientActionId`의 before/after snapshot으로 비차단 토스트를 띄운다. 연속 캡처는 pending generation을 교체하고 마지막 성공만 표시한다. mutation 실패·버전 충돌·Bridge 없음·fresh Load 실패·snapshot 디코드 실패는 Pending을 지운다. 편성은 소대 `memberIds` 합산이다. 클라이언트가 전투력을 재계산하지 않으며 Notice FIFO를 막지 않는다.
-- 카메라 흔들림은 `ScreenShakeData`의 `HIT_CRITICAL`·`HIT_BOSS`만 전투 리플레이 피격에 연결한다. 보스 충격이 치명타보다 우선한다. 같은 키 쿨다운과 활성 흔들림의 낮은 우선순위는 거부한다. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결하지 않는다. 감소 모션이 켜지면 흔들림과 overshoot 모션을 끈다.
+- 현재 배치 보드 흔들림은 `ScreenShakePresenterLogic.PlayLocalGated`로 GridSurface에 적용하며 `ScreenShakeData`의 `HIT_CRITICAL`·`HIT_BOSS`만 전투 리플레이 피격에 연결한다. 보스 충격이 치명타보다 우선한다. 같은 키 쿨다운과 활성 흔들림의 낮은 우선순위는 거부한다. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결하지 않는다. 감소 모션이 켜지면 흔들림과 overshoot 모션을 끈다.
 - `SCREEN_ENTER` 등록 화면 root와 `POP_IN` 대상은 자체 `CanvasGroup`을 가진다. 모달 화면은 root를 활성화하기 전에 alpha 0과 scale 1.06을 선적용하고, reveal 단계에서 정상 alpha·scale로 복원해 완성 UI가 먼저 보였다가 사라지는 프레임을 금지한다. `PRESS` 모션은 선택한 버튼만 opt-in이며 scale만 바꾸고 parent CanvasGroup alpha를 걷지 않는다. 대화 초상화 역할 모션은 `UIPresentationWidgetMotionLogic`이 실행한다. 실행 중 대상이 사라지면 Restore 없이 타이머와 원본 상태를 버린다.
 
 ### 11.3 범용 UI 모션 모듈

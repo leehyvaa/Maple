@@ -79,10 +79,62 @@ script PlacementCombatPresenterLogic extends Logic
 	method void RenderBars(table record)
 		-- Keep HP numbers and render party mana only as a blue gauge.
 		if not isvalid(record.hpText) then return end
+		self:RenderHealthTrail(record)
 		self:RenderBar(record.hpText:GetChildByName("HPBar"), record.hp, record.maxHp, Color(0.25, 0.95, 0.42, 1))
 		if record.team == "PARTY" then
 			self:RenderManaBar(record.hpText:GetChildByName("MPBar"), record.mp, record.maxMp)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshStartButton()
+		-- Keep the submitted action visible while locking duplicate requests.
+		local button = self:Find("/StartBattleButton")
+		if not isvalid(button) then return end
+		button.Enable = self.Preparing
+		button.ButtonComponent.Enable = not self.StartPending
+		button.TextGUIRendererComponent.Text = self.StartPending and "시작 중..." or "전투 시작"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderHealthTrail(table record)
+		-- Clone only the authored pixel fill; retain one delayed layer per occupied slot.
+		local bar = record.hpText:GetChildByName("HPBar")
+		if not isvalid(bar) then return end
+		local fill = bar:GetChildByName("Fill")
+		if not isvalid(fill) then return end
+		if not isvalid(record.hpTrail) then
+			record.hpTrail = fill:Clone("DamageTrail")
+			record.hpTrail.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(1, 0.64, 0.22, 1))
+			_UILogic:SetSiblingIndex(record.hpTrail.UITransformComponent, 1)
+		end
+		local ratio = record.maxHp > 0 and math.max(0, math.min(1, record.hp / record.maxHp)) or 0
+		if record.hpTrailTarget == nil or record.hpTrailMax ~= record.maxHp
+			or ratio > record.hpTrailTarget or _ClientDisplaySettingsLogic:IsReducedMotion() then
+			record.hpTrailRatio = ratio
+			record.hpTrailElapsed = 0.4
+		elseif ratio < record.hpTrailTarget then
+			record.hpTrailFrom = record.hpTrailRatio
+			record.hpTrailElapsed = 0
+		end
+		record.hpTrailMax, record.hpTrailTarget = record.maxHp, ratio
+		self:UpdateHealthTrail(record, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateHealthTrail(table record, number delta)
+		-- The replay clock owns pause/speed; healing and max-HP changes settle immediately.
+		if not isvalid(record.hpTrail) then return end
+		record.hpTrailElapsed = math.min(0.4, record.hpTrailElapsed + delta)
+		local progress = math.max(0, math.min(1, (record.hpTrailElapsed - 0.1) / 0.3))
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			record.hpTrailElapsed = 0.4
+			progress = 1
+		end
+		local target = record.hpTrailTarget
+		record.hpTrailRatio = math.max(target, (record.hpTrailFrom or target) * (1 - progress) + target * progress)
+		record.hpTrail.Enable = record.visualGone ~= true and record.hpTrailRatio > target
+		record.hpTrail.UITransformComponent.RectSize = Vector2(104 * record.hpTrailRatio, 6)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -153,6 +205,7 @@ script PlacementCombatPresenterLogic extends Logic
 	method void Stop()
 		-- Clear emphasis before an actor is reused by another replay.
 		self:EndIntro()
+		_UIPresentationWidgetMotionLogic:Cancel(self:Find("/GridSurface"))
 		self.OutroStarted, self.OutroFinished = false, false
 		self.OutroArmed = false
 		self.OutroRemaining = 0
@@ -170,6 +223,7 @@ script PlacementCombatPresenterLogic extends Logic
 		self.DropIcons = {}
 		for _, record in pairs(self.Units or {}) do
 			record.deathPending = false
+			if isvalid(record.hpTrail) then _EntityService:Destroy(record.hpTrail) end
 			record.deathElapsed = nil
 			if record.dead and isvalid(record.entity) then record.entity.Enable = false end
 			self:ResetHitTint(record)
@@ -323,8 +377,7 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		self.Active, self.Preparing = false, true
 		facade.SelectedPlacementUnit = 0
-		local button = self:Find("/StartBattleButton")
-		if isvalid(button) then button.Enable = true end
+		self:RefreshStartButton()
 		local guide = self:Find("/Guide")
 		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작" end
 		facade:RefreshPlacementBoard()
@@ -341,8 +394,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local facade = _ExpeditionPresentationUILogic
 		self.StartPending = true
 		self:RefreshPlacementHighlights()
-		local button = self:Find("/StartBattleButton")
-		if isvalid(button) then button.Enable = false end
+		self:RefreshStartButton()
 		view:SendCommand("START_COMBAT", _HttpService:JSONEncode({facade.GuardianPlacementCell,
 			facade.ScoutPlacementCell, facade.MagePlacementCell}))
 		log("DE-PLACEMENT START_REQUESTED")
@@ -368,7 +420,7 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		if isvalid(record.hpText) then
 			record.hpText.TextGUIRendererComponent.Text = tostring(record.hp) .. "/" .. tostring(record.maxHp)
-			record.hpText.Enable = record.hp > 0
+			record.hpText.Enable = record.visualGone ~= true
 		end
 		self:RenderBars(record)
 	end
@@ -425,6 +477,7 @@ script PlacementCombatPresenterLogic extends Logic
 				if isvalid(record.chargeEffect) then record.chargeEffect.SpriteGUIRendererComponent.PlayRate = rate end
 				if not _CombatReplayDirectorLogic.IsPaused then self:UpdateSkillProjectile(record, delta * rate) end
 				self:UpdateMotion(unitId, record, delta * rate)
+				self:UpdateHealthTrail(record, delta * rate)
 				self:UpdateDeath(unitId, record, delta * deathRate)
 			end
 			if rate > 0 then self:DrainImpacts(false) end
@@ -434,8 +487,7 @@ script PlacementCombatPresenterLogic extends Logic
 			if view ~= nil and view.RequestPhase == "IDLE" then
 				self.StartPending = false
 				self:RefreshPlacementHighlights()
-				local button = self:Find("/StartBattleButton")
-				if isvalid(button) then button.Enable = true end
+				self:RefreshStartButton()
 			end
 		end
 		for key, move in pairs(self.Moves or {}) do
@@ -1061,6 +1113,7 @@ script PlacementCombatPresenterLogic extends Logic
 			if record ~= nil and not record.dead then
 				record.hp = math.max(0, cue.remainingHp or record.hp)
 				self:Render(record)
+				if cue.suppressAudio == true then self:UpdateHealthTrail(record, 1) end
 				if kind == "HEAL" then self:ShowCue(unitId, "+" .. tostring(cue.amount or 0), Color(0.35, 1, 0.6, 1))
 				else self:PresentHit(unitId, record, cue) end
 				if record.team == "PARTY" then _PartyStatusHudSinkLogic:ApplyReplayHpCue(unitId, record.hp, record.maxHp, facade.CombatPresentationKind) end
@@ -1089,6 +1142,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local fallen = {}
 		for _, record in pairs(self.Units or {}) do
 			boss = boss or record.boss == true
+			self:UpdateHealthTrail(record, 1)
 			if record.team == "PARTY" and record.dead then table.insert(fallen, record.displayName or "탐험대원") end
 			self:ResetSkillEffect(record)
 			self:ReleaseMotion(record)
@@ -1192,6 +1246,7 @@ script PlacementCombatPresenterLogic extends Logic
 		record.deathPending = false
 		record.deathElapsed = nil
 		record.visualGone = true
+		if isvalid(record.hpText) then record.hpText.Enable = false end
 		if isvalid(record.entity) then record.entity.Enable = false end
 		log("DE-DEATH FINISH unit=" .. unitId)
 	end
@@ -1235,6 +1290,10 @@ script PlacementCombatPresenterLogic extends Logic
 			if not record.avatar and cue.suppressAudio ~= true then
 				_ExpeditionReplayCueSupportLogic:PlayMonsterSfx(record.monsterId, "damage")
 			end
+		end
+		if outcome ~= "MISS" and outcome ~= "BLOCK" and (cue.amount or 0) > 0 and cue.suppressAudio ~= true then
+			local shakeKey = _ScreenShakePresenterLogic:ResolveHitShakeKey(cue.critical == true, cue.bossImpact == true)
+			if shakeKey ~= "" then _ScreenShakePresenterLogic:PlayLocalGated(parent, shakeKey) end
 		end
 		if _DamageNumberPresenterLogic.TraceEnabled then
 			log("DE-PLACEMENT HIT_PRESENTED target=" .. unitId .. " outcome=" .. outcome
