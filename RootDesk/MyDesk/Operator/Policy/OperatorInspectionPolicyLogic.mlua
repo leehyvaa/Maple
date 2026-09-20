@@ -1,0 +1,25 @@
+@Logic
+script OperatorInspectionPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean IsProfileCode(string value)
+		return value ~= nil and #value > 0 and #value <= 64 and string.match(value, "^[%w_%-]+$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InspectDomain(string key, string raw)
+		if raw == nil then return { status = "MISSING" } end
+		if raw == "" then return { status = "EMPTY_PAYLOAD" } end
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+		if descriptor == nil then return { status = "REGISTRY_UNAVAILABLE" } end
+		if #raw > descriptor.maxBytes then return { status = "OVERSIZE" } end
+		local decoded = _PersistencePayloadCodecLogic:DecodePayload(raw, descriptor)
+		if not decoded.ok then return { status = "DECODE_FAILED" } end
+		local data = _HttpService:JSONDecode(decoded.logicalJson)
+		if type(data) ~= "table" or type(data.schemaVersion) ~= "number" or data.schemaVersion < 1
+			or data.schemaVersion ~= math.floor(data.schemaVersion) then return { status = "INVALID_SCHEMA" } end
+		if data.schemaVersion > descriptor.schemaVersion then return { status = "FUTURE_SCHEMA", schemaVersion = data.schemaVersion } end
+		return { status = "READABLE", data = data, schemaVersion = data.schemaVersion, dataVersion = data.dataVersion,
+			expectedCodecId = descriptor.codecId, legacy = decoded.needsRewrite == true }
+	end
+end

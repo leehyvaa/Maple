@@ -588,3 +588,16 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 ### 문의 CASE 내보내기 (2026-09-21)
 
 SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 → 페이지 조회 → 돌아가기. 생성은 SUPPORT_READ+ACCOUNT_READ와 감사 성공 후 진행한다. 페이지 토큰은 문의/세션에 묶이고 5분 후 CASE_EXPIRED가 된다. 선택 변경·세션 종료·권한 거부 때 UI 자료를 지운다. READ 실패나 자료 없음은 지급 없음 상태가 아니다. 게임 계정의 정산 상태를 전이시키지 않는다.
+
+## 운영 사건·일괄 우편·수동 제한 (2026-09-21)
+
+| 대상 | 상태와 변경 조건 |
+|---|---|
+| 운영 사건 | OPEN/INVESTIGATING/MITIGATED/RESOLVED/CLOSED. revision CAS, RESOLVED/CLOSED에 resolution 필요 |
+| 보상 작업 | READY ↔ PAUSED, 모든 대상 QUEUED이면 COMPLETE. 각 변경 revision CAS |
+| 보상 대상 | PENDING → UNKNOWN 먼저 저장 → 큐 확인 시 QUEUED. 명확한 큐 진입 전 실패만 FAILED_BEFORE_QUEUE → retry → PENDING |
+| 불확실 보상 | UNKNOWN은 보존 큐/영수증 증거로만 QUEUED 전환. 증거 부재는 수동 조사이며 재지급 전이가 아님 |
+| 게임 제한 | MARKET/SHOP/EQUIPMENT 신규 업무의 기한 검사. 만료/0시간 해제, 최대 30초 캐시. 정산·복구·유료 지급은 제외 |
+| 운영 역할 | 고정 제작자가 READ/SUPPORT/OPERATIONS/REVOKE 명시 지정. 제작자의 기본 조회 역할은 별도 유지 |
+
+계정 세션 상태 전이나 플랫폼 제재를 추가하지 않는다. [명령·보존 계약](Operations/LiveOps_Console.md)

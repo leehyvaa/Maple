@@ -697,7 +697,8 @@ HeadquartersUIViewBindingLogic의 설정 항목 8개는 SettingsRoot의 현재 U
 - 일정은 한국 시간 `YYYY-MM-DD HH:mm`으로 입력하고 Unix UTC 밀리초로 변환한다. 공개·시작·종료·수령 마감, 공지 간격/표시 시간/우선순위/본문을 각각 별도 입력칸으로 제공한다. 날짜 형식·순서·정수·명령 구분 문자를 검증하고 입력 오류를 안내한다.
 - 이벤트 일정 등록은 LiveOpsEventData에 정의된 이벤트 ID만 허용하며 새 이벤트 정의 자체를 만드는 기능은 아니다. 기능은 켜기/끄기 버튼으로 설정한다. 우편은 새 발송 작성과 기존 발송 취소를 분리하며, 기존 발송 선택 상태에서는 발송 버튼을 숨긴다. 실행 기록은 읽기 전용이다.
 - `내용 확인 → 변경 요약 팝업 → 명령어 콘솔에서 실행` 순서다. 검토/바로가기는 초안만 만들며 실행은 기존 서버 권한 검사·감사 기록 경계를 거친다.
-- 재생성 시 `build_priority2_ui_suite.cjs` → `patch_operations_admin_ui.cjs` → `patch_operator_account_ui.cjs` 순서로 실행한다. 새 컨트롤은 기존 운영 창 아래에 배치하고 기존 UUID 바인딩을 보존한다.
+- 재생성 시 `build_priority2_ui_suite.cjs` → `patch_operations_admin_ui.cjs` → `patch_operator_account_ui.cjs` → `patch_liveops_console.cjs` 순서로 실행한다. 새 컨트롤은 기존 운영 창 아래에 배치하고 기존 UUID 바인딩을 보존한다.
+- 운영 콘솔에 유저 목록·다음 결과 버튼과 일반 텍스트 JSON 결과 입력란을 추가했다. 변경 명령은 동일 내용을 다시 실행해 확인한다. 요청 ID가 일치하는 결과만 표시하고 종료 시 제거한다. 결과 복사는 사용자의 텍스트 선택/복사이며 자동 파일 저장은 아니다. [분석 화면과 사용법](../Operations/LiveOps_Console.md)
 
 ### 탐험 기록 진입 버튼 이동 (2026-09-14)
 

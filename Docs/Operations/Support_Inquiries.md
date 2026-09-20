@@ -6,7 +6,7 @@
 
 운영자는 **본부 → 운영 → 문의함**에서 5건씩 조회하고 문의를 선택한다. **서버 기록·계정 조회**는 기존 `accountinspect` 감사·권한 경로로 현재 저장본을 읽는다. 문의 당시 전체 계정 스냅샷이 아니다. 목록은 플랫폼 페이지 순서이며 최신순을 보장하지 않는다. 답변 전송·보상 지급 기능은 이 문의함에 추가하지 않았다.
 
-사용자가 지정한 Maker 로그인 계정을 확인한 결과 ProfileCode는 `QlJpXE`였다. `OperatorAuthorizationLogic.SupportOwnerProfileCode`로 명시한 계정에는 게시 환경에서 `OPERATOR_READ`, `ACCOUNT_READ`, `SUPPORT_READ` 조회 역할만 부여한다. 이 고정 역할의 변경·해제는 해당 설정 변경 후 배포가 필요하다. 기존 운영 명부와 별개이며 재화 변경 권한은 주지 않는다. 다른 담당자는 기존 운영 명부에서 `SUPPORT_READ`와 필요 시 `ACCOUNT_READ`를 부여한다. Maker 개발 권한과 게시 권한은 구분한다.
+사용자가 지정한 Maker 로그인 계정을 확인한 결과 ProfileCode는 `QlJpXE`였다. `OperatorAuthorizationLogic.SupportOwnerProfileCode`로 명시한 계정의 기본 역할은 게시 환경에서 `OPERATOR_READ`, `ACCOUNT_READ`, `SUPPORT_READ`다. 이 고정 기본 역할의 변경·해제는 해당 설정 변경 후 배포가 필요하다. 2026-09-21부터 같은 제작자가 `opsrole`로 READ/SUPPORT/OPERATIONS 역할을 명시 부여·철회할 수 있다. 명부가 없거나 비활성이면 제작자는 기존 조회 역할로 돌아간다. 문의의 분류·담당·조치는 `opscase`에서 문의 ID로 연결한다([사용법](LiveOps_Console.md)). Maker 개발 권한과 게시 권한은 구분한다.
 
 ## 진단 기록
 

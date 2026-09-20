@@ -1,0 +1,174 @@
+@Logic
+script OperatorDataExplorerLogic extends Logic
+
+	property table Sessions = {}
+	property table Busy = {}
+	property table NextRead = {}
+	property number NextStorageRead = 0
+	property table DomainKeys = {"PlayerCore","Characters","Squads","ActiveRun","Resources","Inventory","PendingJobs","RunHistory","QuestProgress","AchievementProgress","GeneralMail","GameplayFactOutbox","League"}
+
+	@ExecSpace("ServerOnly")
+	method boolean Allowed(string userId)
+		-- Revalidate the operator before and after every yielding storage operation.
+		return _OperatorAuthorizationLogic:HasCapability(userId,"ACCOUNT_READ")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Run(string userId, table tokens)
+		-- Commands enter here only after the allowlist's durable attempt audit.
+		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		if self.Busy[userId] then return {ok=false,code="EXPLORER_BUSY"} end
+		local now=_UtilLogic.ElapsedSeconds
+		if now<(self.NextRead[userId] or 0) then return {ok=false,code="RATE_LIMITED"} end
+		local action=tokens[2] or "help"
+		if action=="list" or action=="next" or action=="export" or action=="history" then
+			if now<self.NextStorageRead then return {ok=false,code="EXPLORER_STORAGE_COOLDOWN",report={retryAfterSeconds=math.ceil(self.NextStorageRead-now)}} end
+			self.NextStorageRead=now+20
+		end
+		self.NextRead[userId]=now+5
+		self.Busy[userId]=true
+		local success,result=pcall(function() return self:Dispatch(userId,tokens) end)
+		self.Busy[userId]=nil
+		if not success then self.Sessions[userId]=nil return {ok=false,code="EXPLORER_READ_FAILED"} end
+		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Dispatch(string userId, table tokens)
+		-- Keep native page handles server-side; a cursor is never a storage name or query.
+		local action=tokens[2] or "help"
+		if action=="help" then return {ok=true,code="OK",report={
+			commands={"accounts list","accounts next <cursor>","accounts export <ProfileCode>","accounts part <exportId> <page>","accounts cancel","accounts health","accounts history [cursor]"},
+			note="Read-only persisted data. No atomic snapshot; Maker and published data are separate."}} end
+		if action=="cancel" then self.Sessions[userId]=nil return {ok=true,code="CANCELLED"} end
+		if action=="health" then return {ok=true,code="OK",report=_LiveOpsObservationLogic:Snapshot()} end
+		if action=="history" then return _LiveOpsObservationLogic:List(userId,tokens[3] or "") end
+		if action=="export" then return self:ExportAccount(userId,tokens[3] or "") end
+		if action=="part" then return self:ExportPart(userId,tokens[3] or "",tonumber(tokens[4]) or 0) end
+		if action~="list" and action~="next" then return {ok=false,code="INVALID_INPUT"} end
+		local session=self.Sessions[userId]
+		if action=="list" then
+			local listing=_SharedStorageLogic:ReadAccountDirectoryPages()
+			local code,pages=listing.code,listing.pages
+			if code~=0 or pages==nil then return {ok=false,code="ACCOUNT_LIST_FAILED",nativeCode=code} end
+			session={pages=pages,offset=1,expires=_UtilLogic.ElapsedSeconds+600,scanId=_UtilLogic:NewGuid(),page=0,scanned=0}
+			self.Sessions[userId]=session
+		elseif session==nil or session.pages==nil or session.cursor~=(tokens[3] or "") or session.expires<_UtilLogic.ElapsedSeconds then
+			return {ok=false,code="CURSOR_EXPIRED"}
+		end
+		local rows={}
+		local finished=false
+		-- At most one native page transition per request, including empty native pages.
+		local items=session.pages:GetCurrentPageDatas()
+		if session.offset>#items and not session.pages.IsLastPage then
+			local code=session.pages:LoadNextPageAndWait()
+			if code~=0 then return {ok=false,code="ACCOUNT_LIST_FAILED",nativeCode=code} end
+			session.pages:MoveToNextPageAndWait()
+			session.offset=1
+			items=session.pages:GetCurrentPageDatas()
+		end
+		for index=session.offset,math.min(#items,session.offset+4) do
+			-- Enumeration exposes IDs only. Do not touch retired ownership/lease stores.
+			local id=items[index].UserId
+			local row={storageId=id,profileCodeCandidate=_OperatorInspectionPolicyLogic:IsProfileCode(id),identityVerified=false}
+			if row.profileCodeCandidate then
+				local read=_SharedStorageLogic:ReadAccountInspectionKeys(id,{"PlayerCore","Resources"})
+				if read.ok then
+					local ok,core=pcall(function() return _OperatorInspectionPolicyLogic:InspectDomain("PlayerCore",read.values.PlayerCore) end)
+					row.status=ok and core.status or "DECODE_FAILED"
+					if ok and core.status=="READABLE" and core.data.ownerProfileCode==id then
+						row.identityVerified=true row.profileCode=id row.expeditionName=core.data.expeditionName
+						local parsed,resources=pcall(function() return _OperatorInspectionPolicyLogic:InspectDomain("Resources",read.values.Resources) end)
+						row.resourceStatus=parsed and resources.status or "DECODE_FAILED"
+						if parsed and resources.status=="READABLE" then row.gold=resources.data.gold end
+					end
+				else row.status="READ_FAILED" end
+			end
+			table.insert(rows,row)
+			session.offset=index+1
+			session.scanned=session.scanned+1
+		end
+		finished=session.offset>#items and session.pages.IsLastPage
+		session.page=session.page+1
+		session.cursor=finished and "" or _UtilLogic:NewGuid()
+		session.expires=_UtilLogic.ElapsedSeconds+600
+		local report={kind="DE_ACCOUNT_DIRECTORY",schemaVersion=1,scanId=session.scanId,page=session.page,
+			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),rows=rows,cursor=session.cursor,enumerationComplete=finished,
+			scanned=session.scanned,coverage="STORE_IDS_WITH_OPTIONAL_VERIFIED_ACCOUNT_SUMMARIES",atomicSnapshot=false}
+		log("DE-OPS DIRECTORY_PAGE page="..tostring(session.page).." rows="..tostring(#rows).." complete="..tostring(finished))
+		return {ok=true,code="OK",report=report}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExportAccount(string userId, string profileCode)
+		-- Only the canonical account domain allowlist is read, never arbitrary keys or recovery records.
+		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return {ok=false,code="PROFILE_CODE_INVALID"} end
+		local started=_UtcSchedulePolicyLogic:NowUtcMs()
+		local read=_SharedStorageLogic:ReadAccountInspectionKeys(profileCode,self.DomainKeys)
+		if not read.ok then return {ok=false,code="ACCOUNT_READ_FAILED"} end
+		local domains={}
+		local complete=true
+		for _,key in ipairs(self.DomainKeys) do
+			local raw=read.values[key]
+			local ok,result=pcall(function() return _OperatorInspectionPolicyLogic:InspectDomain(key,raw) end)
+			if not ok then result={status="DECODE_FAILED"} end
+			domains[key]=result
+			if result.status~="READABLE" then complete=false end
+		end
+		local core=domains.PlayerCore
+		-- Reject system stores and legacy unidentified records rather than treating their IDs as ProfileCodes.
+		if core.status~="READABLE" or core.data.ownerProfileCode~=profileCode then
+			return {ok=false,code="ACCOUNT_IDENTITY_UNVERIFIED",report={profileCode=profileCode,status=core.status}}
+		end
+		local id=_UtilLogic:NewGuid()
+		local report={kind="DE_ACCOUNT_EXPORT",schemaVersion=1,exportId=id,profileCode=profileCode,
+			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			startedAtUtcMs=started,observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),source="PERSISTED_ONLY",buildId=_SupportInquiryPolicyLogic.BuildId,
+			atomicSnapshot=false,complete=complete,domains=domains,
+			coverage="ALLOWLISTED_ACCOUNT_DOMAINS; RETAINED_HISTORY_ONLY; NO_PLATFORM_PAYMENT_STATUS"}
+		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(report))
+		if #raw>2000000 then return {ok=false,code="EXPORT_TOO_LARGE"} end
+		-- Hex chunks preserve UTF-8 across byte boundaries and remain below the existing RPC/text limits.
+		local parts={}
+		for offset=1,#raw,4500 do
+			local hex=string.gsub(string.sub(raw,offset,offset+4499),".",function(char) return string.format("%02x",string.byte(char)) end)
+			table.insert(parts,hex)
+		end
+		local session=self.Sessions[userId] or {}
+		session.exportId=id session.parts=parts session.exportExpires=_UtilLogic.ElapsedSeconds+1800
+		self.Sessions[userId]=session
+		return self:ExportPart(userId,id,1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExportPart(string userId, string exportId, integer page)
+		-- Repeated chunk retrieval is read-only and does not advance the enumeration cursor.
+		local session=self.Sessions[userId]
+		if session==nil or session.exportId~=exportId or session.exportExpires<_UtilLogic.ElapsedSeconds then return {ok=false,code="EXPORT_EXPIRED"} end
+		if page<1 or page>#session.parts then return {ok=false,code="PAGE_INVALID"} end
+		return {ok=true,code="OK",report={kind="DE_ACCOUNT_EXPORT_PART",schemaVersion=1,exportId=exportId,
+			page=page,total=#session.parts,encoding="UTF8_HEX",data=session.parts[page]}}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Bound retained export memory without storage polling or account session ownership.
+		self._T.cleanup=(self._T.cleanup or 0)+delta
+		if self._T.cleanup<60 then return end
+		self._T.cleanup=0
+		for userId,session in pairs(self.Sessions) do
+			local owner=_UserService:GetUserEntityByUserId(userId)
+			if not isvalid(owner) or math.max(session.expires or 0,session.exportExpires or 0)<_UtilLogic.ElapsedSeconds then
+				self.Sessions[userId]=nil self.NextRead[userId]=nil
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Discard transient read cursors and exported bytes when play ends.
+		self.Sessions={} self.Busy={} self.NextRead={} self.NextStorageRead=0
+	end
+end

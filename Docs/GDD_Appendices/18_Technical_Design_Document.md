@@ -1518,7 +1518,7 @@ stop
 | RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 새 경기만 진행권을 소모하고 최초 `progressMode` 저장. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 열린 경기는 자동→수동 인계까지 반영한 현재 저장 모드로 재개 |
 | RequestRechargeLeagueTicket | 서버 UTC 지급·보유 상한·일일 충전 한도·차원 결정 잔액을 검증하고 결제 성공 뒤 진행권 증가 |
 | RequestAcknowledgeLeagueSettlement | 클라이언트의 2단계 정산 연출 완료 ACK를 받아 pendingSettlement를 해제하고 필요 시 시즌 롤오버 진행 |
-| RequestExecuteOperatorCommand / RequestGetOperatorCandidates | 운영자 권한을 검증하고 등록된 개발/QA 허용 커맨드(`tutorialreset`, `leagueticket`) 실행 및 후보 목록 반환 |
+| RequestExecuteOperatorCommand / RequestGetOperatorCandidates | 운영자 권한·허용 목록·감사를 검증하고 개발/QA 및 게시 운영 명령(accounts/opscase/opsbulk/opsrestrict/opsrole 등) 실행 및 후보 목록 반환 |
 | RequestClaimAutoExploration | 신규 live 작업은 종료·모든 전투 확인 후 확정 체크포인트를 정산. 기존 비-live 작업은 종전 계산·정산 경로 사용. 멱등 정산 후 같은 AUTO 모드의 리그 pendingMatch가 있으면 `SettleAutoMatch` 호출 |
 | RequestGetShop | 서버 상품 카탈로그와 공개 가능한 잔액·보유 편의권 반환 |
 | RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |
@@ -2093,3 +2093,7 @@ SpawnByModelId parent는 nil이 아니다.
 스카우트 조회는 티켓 2종 외에 업그레이드 재료 잔액도 반환한다. 시설 비용·치료 시간은 서버 facilityRules DTO가 소유한다. 승급 가속 Application은 FEATURE_DISABLED이며 상점의 두 가속 상품은 비활성이다. 승급 인장·초월 핵은 신규 지급을 중지하고 저장 호환 필드만 남긴다.
 
 `MiniGameTestUILogic`은 Maker 전용 설정·미리보기·로컬 시험 결과를 소유하며 실제 탐험 제출·보상을 만들지 않는다. `invasion` 명령은 `ExplorationTestOverrideLogic`을 통해 Resources에 다음 탐험 1회 예약을 저장하고 출발 UoW에서 수동·자동 탐험 환경으로 소비한다. 게시 플레이에서는 차단된다. 실제 조작·로그 확인 절차는 [릴리스 실행 안내](../Operations/Release_Runbook.md)를 따른다.
+
+### 운영 관측 자료의 별도 저장 (2026-09-21)
+
+기존 `DiagnosticLogLogic` 자체는 추가 DB 호출을 만들지 않는다. 새 `LiveOpsObservationLogic`이 계측과 서버 응답 그룹/성공 UoW의 재화 순변화를 제한된 5분 표본으로 별도 저장한다. 표본 크기·개수 상한, 30일 만료와 지연 정리, 종료 직전 손실 가능성이 있다. 현재 창은 인스턴스 범위이며 전체 서비스 전수 지표/과금 크레딧 총계가 아니다. 직렬화는 기존 `MasterDataValueLogic.CopyJsonSafe`의 빈 선택 분기 생략 계약을 사용하며 해당 리더가 기본 빈 컬렉션을 복원한다. [세부 계약](../Operations/LiveOps_Console.md)

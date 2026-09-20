@@ -1,0 +1,217 @@
+@Logic
+script LiveOpsObservationLogic extends Logic
+
+	property string StorageName = "DE_LIVEOPS_OBSERVATIONS_V1"
+	property table Groups = {}
+	property table ActiveProfiles = {}
+	property table Cursors = {}
+	property integer Dropped = 0
+	property integer ActiveDropped = 0
+	property number WindowStart = 0
+	property number FlushAge = 0
+	property boolean Flushing = false
+	property table Pending = {}
+	property integer GroupCount = 0
+	property integer ProfileCount = 0
+	property table Economy = {}
+	property table EconomyTotals = {}
+	property integer EconomyOmitted = 0
+	property integer EconomyTotalCount = 0
+
+	@ExecSpace("ServerOnly")
+	method void Observe(Entity owner, string operation, boolean succeeded, string resultCode)
+		-- Bounded server response aggregates are diagnostic evidence, never economic grant receipts.
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		if self.WindowStart==0 then self.WindowStart=now end
+		operation=string.gsub(operation or "UNKNOWN","[^%w_]","_")
+		resultCode=string.gsub(resultCode or "UNKNOWN","[^%w_]","_")
+		operation=string.sub(operation,1,80) resultCode=string.sub(resultCode,1,80)
+		local key=operation..":"..resultCode
+		local group=self.Groups[key]
+		if group==nil then
+			if self.GroupCount>=64 then self.Dropped=self.Dropped+1 return end
+			group={operation=operation,code=resultCode,successes=0,failures=0,firstAtUtcMs=now,lastAtUtcMs=now}
+			self.Groups[key]=group self.GroupCount=self.GroupCount+1
+		end
+		group.lastAtUtcMs=now
+		if succeeded then group.successes=group.successes+1 else group.failures=group.failures+1 end
+		if isvalid(owner) and owner.PlayerComponent~=nil then
+			local profile=owner.PlayerComponent.ProfileCode
+			if self.ActiveProfiles[profile]==nil then
+				if self.ProfileCount<200 then self.ActiveProfiles[profile]=now self.ProfileCount=self.ProfileCount+1
+				else self.ActiveDropped=self.ActiveDropped+1 end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Snapshot()
+		-- A sampling window is explicit about loss, scope and incomplete platform visibility.
+		local rows={}
+		for _,row in pairs(self.Groups) do table.insert(rows,_MasterDataValueLogic:CopyJsonSafe(row)) end
+		table.sort(rows,function(a,b) return a.operation..a.code<b.operation..b.code end)
+		local result={kind="DE_LIVEOPS_HEALTH",schemaVersion=1,worldId=Environment.WorldId,buildId=_SupportInquiryPolicyLogic.BuildId,
+			environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",windowStartedAtUtcMs=self.WindowStart,
+			observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),groups=rows,activeProfiles=_MasterDataValueLogic:CopyJsonSafe(self.ActiveProfiles),
+			droppedGroups=self.Dropped,droppedProfiles=self.ActiveDropped,coverage="SERVER_RESPONSE_WINDOW_NOT_FULL_TRANSACTION_LOG",
+			storage=_DiagnosticLogLogic:StorageMetricsSnapshot(),economy=_MasterDataValueLogic:CopyJsonSafe(self.Economy),
+			economyTotals=_MasterDataValueLogic:CopyJsonSafe(self.EconomyTotals),economyOmitted=self.EconomyOmitted,
+			economyCoverage="SUCCESSFUL_UOW_NET_BALANCE_DELTAS; BOUNDED_DETAILS; NOT_PAYMENT_AUTHORITY",omittedStorageBuckets=0}
+		while #_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))>25000 do
+			if result.storage.buckets~=nil and #result.storage.buckets>0 then table.remove(result.storage.buckets) result.omittedStorageBuckets=result.omittedStorageBuckets+1
+			elseif #(result.economy or {})>0 then table.remove(result.economy,1) result.economyOmitted=result.economyOmitted+1
+			elseif #(result.groups or {})>0 then table.remove(result.groups) result.droppedGroups=result.droppedGroups+1
+			else break end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveCommit(table unitOfWork, string reason, boolean succeeded)
+		-- Capture actual before/after balances only after the existing atomic persistence result is known.
+		local owner=unitOfWork.manager.Entity
+		self:Observe(owner,"PERSIST_"..reason,succeeded,succeeded and "COMMITTED" or "SAVE_FAILED")
+		if not succeeded then return end
+		local changes={}
+		for _,entry in ipairs(unitOfWork.entries) do
+			if (entry.domainKey=="Resources" or entry.domainKey=="Inventory") and entry.target.PayloadJson~=entry.payloadJson then
+				local before=_HttpService:JSONDecode(entry.payloadJson)
+				local after=_HttpService:JSONDecode(entry.target.PayloadJson)
+				if type(before)=="table" and type(after)=="table" then
+					local oldValues,newValues={},{}
+					if entry.domainKey=="Resources" then
+						oldValues.gold=before.gold newValues.gold=after.gold
+						for key,value in pairs(before.wallet or {}) do if key~="schemaVersion" then oldValues["wallet."..key]=value end end
+						for key,value in pairs(after.wallet or {}) do if key~="schemaVersion" then newValues["wallet."..key]=value end end
+					else
+						for key,value in pairs(before.stackables or {}) do if key~="schemaVersion" then oldValues["stackables."..key]=value end end
+						for key,value in pairs(after.stackables or {}) do if key~="schemaVersion" then newValues["stackables."..key]=value end end
+					end
+					for key,value in pairs(oldValues) do if newValues[key]==nil then newValues[key]=0 end end
+					for key,value in pairs(newValues) do
+						local previous=oldValues[key] or 0
+						if type(value)=="number" and type(previous)=="number" and value~=previous then
+							local path=entry.domainKey.."."..key
+							local total=self.EconomyTotals[path]
+							if total==nil and self.EconomyTotalCount<64 then total={inflow=0,outflow=0,count=0} self.EconomyTotals[path]=total self.EconomyTotalCount=self.EconomyTotalCount+1 end
+							if total~=nil then total.inflow=total.inflow+math.max(0,value-previous) total.outflow=total.outflow+math.max(0,previous-value) total.count=total.count+1 end
+							if #changes<20 then table.insert(changes,{path=path,before=previous,after=value,delta=value-previous}) else self.EconomyOmitted=self.EconomyOmitted+1 end
+						end
+					end
+				end
+			end
+		end
+		if #changes==0 then return end
+		table.insert(self.Economy,{observationId=_UtilLogic:NewGuid(),profileCode=owner.PlayerComponent.ProfileCode,
+			atUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),reason=reason,
+			status="PERSISTED_UOW",changes=changes})
+		while #self.Economy>20 do table.remove(self.Economy,1) self.EconomyOmitted=self.EconomyOmitted+1 end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Flush()
+		-- Persist one immutable five-minute sample; failed writes retain the exact sample for retry.
+		if self.Flushing then return end
+		self.Flushing=true
+		local success=pcall(function()
+			if self.Pending.key==nil and self.GroupCount>0 then
+				local sample=self:Snapshot()
+				sample.sampleId=_UtilLogic:NewGuid() sample.expiresAtUtcMs=sample.observedAtUtcMs+2592000000
+				self.Pending={key="sample:"..sample.sampleId,raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(sample))}
+				self.Groups={} self.ActiveProfiles={} self.GroupCount=0 self.ProfileCount=0 self.Dropped=0 self.ActiveDropped=0 self.WindowStart=0
+				self.Economy={} self.EconomyTotals={} self.EconomyOmitted=0 self.EconomyTotalCount=0
+			end
+			if self.Pending.key==nil then return end
+			local code=_SharedStorageLogic:WriteLiveOpsRecord(self.StorageName,self.Pending.key,"sample",self.Pending.raw)
+			if code==0 then self.Pending={} else log_warning("DE-OPS OBSERVATION_WRITE_DEFERRED code="..tostring(code)) end
+		end)
+		self.Flushing=false
+		if not success then log_warning("DE-OPS OBSERVATION_WRITE_DEFERRED code=EXCEPTION") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table List(string userId, string cursor)
+		-- Operator-triggered sample browsing also performs bounded retention cleanup.
+		local session=self.Cursors[userId]
+		if cursor=="" then
+			local listing=_SharedStorageLogic:ReadLiveOpsPages(self.StorageName,"sample")
+			local code,pages=listing.code,listing.pages
+			if code~=0 or pages==nil then return {ok=false,code="OBSERVATION_READ_FAILED"} end
+			session={pages=pages,offset=1,expires=_UtilLogic.ElapsedSeconds+600} self.Cursors[userId]=session
+		elseif session==nil or session.cursor~=cursor or session.expires<_UtilLogic.ElapsedSeconds then return {ok=false,code="CURSOR_EXPIRED"} end
+		local items=session.pages:GetCurrentPageDatas()
+		if session.offset>#items and not session.pages.IsLastPage then
+			local code=session.pages:LoadNextPageAndWait()
+			if code~=0 then return {ok=false,code="OBSERVATION_READ_FAILED"} end
+			session.pages:MoveToNextPageAndWait() session.offset=1 items=session.pages:GetCurrentPageDatas()
+		end
+		local documents={}
+		-- One sample per response bounds RPC size, including storage metric buckets.
+		if session.offset<=#items then
+			local item=items[session.offset] session.offset=session.offset+1
+			local ok,data=pcall(function() return _HttpService:JSONDecode(item.Value) end)
+			if ok and type(data)=="table" and data.schemaVersion==1 and data.kind=="DE_LIVEOPS_HEALTH" then
+				if (data.expiresAtUtcMs or 0)>_UtcSchedulePolicyLogic:NowUtcMs() then table.insert(documents,data) end
+			end
+		end
+		session.cursor=session.offset>#items and session.pages.IsLastPage and "" or _UtilLogic:NewGuid()
+		return {ok=true,code="OK",report={kind="DE_LIVEOPS_BUNDLE",schemaVersion=1,documents=documents,cursor=session.cursor}}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Never add database activity to a frame loop; only a bounded five-minute flush.
+		self.FlushAge=self.FlushAge+delta
+		if self.FlushAge<300 then return end
+		self.FlushAge=0
+		for userId,cursor in pairs(self.Cursors) do if cursor.expires<_UtilLogic.ElapsedSeconds then self.Cursors[userId]=nil end end
+		self:Flush()
+		self:SweepExpired()
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SweepExpired()
+		-- Delete only this telemetry namespace's expired immutable samples in bounded batches.
+		if self._T.sweeping then return end
+		self._T.sweeping=true
+		local success=pcall(function()
+			if self._T.sweepPages==nil then
+				local listing=_SharedStorageLogic:ReadLiveOpsPages(self.StorageName,"sample")
+				local code,pages=listing.code,listing.pages
+				if code~=0 or pages==nil then return end
+				self._T.sweepPages=pages self._T.sweepOffset=1
+			end
+			local pages=self._T.sweepPages
+			local items=pages:GetCurrentPageDatas()
+			for index=self._T.sweepOffset,math.min(#items,self._T.sweepOffset+19) do
+				local item=items[index]
+				local ok,data=pcall(function() return _HttpService:JSONDecode(item.Value) end)
+				if ok and type(data)=="table" and data.kind=="DE_LIVEOPS_HEALTH" and type(data.expiresAtUtcMs)=="number"
+					and data.expiresAtUtcMs<=_UtcSchedulePolicyLogic:NowUtcMs() and item.KeyInfo.Key=="sample:"..tostring(data.sampleId) then
+					local code=_SharedStorageLogic:DeleteLiveOpsObservation(item.KeyInfo.Key)
+					if code~=0 and code~=1000002 then self._T.sweepPages=nil return end
+				end
+				self._T.sweepOffset=index+1
+			end
+			if self._T.sweepOffset>#items then
+				if pages.IsLastPage then self._T.sweepPages=nil
+				else
+					local code=pages:LoadNextPageAndWait()
+					if code~=0 then self._T.sweepPages=nil return end
+					pages:MoveToNextPageAndWait() self._T.sweepOffset=1
+				end
+			end
+		end)
+		self._T.sweeping=false
+		if not success then self._T.sweepPages=nil log_warning("DE-OPS OBSERVATION_RETENTION_DEFERRED") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Samples are best-effort observability; no shutdown lifecycle or account ownership machinery.
+		self.Groups={} self.ActiveProfiles={} self.Cursors={} self.Pending={}
+		self.GroupCount=0 self.ProfileCount=0 self.Dropped=0 self.ActiveDropped=0 self.WindowStart=0 self.FlushAge=0 self.Flushing=false
+		self.Economy={} self.EconomyTotals={} self.EconomyOmitted=0 self.EconomyTotalCount=0
+		self._T.sweepPages=nil self._T.sweeping=false
+	end
+end

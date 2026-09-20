@@ -450,3 +450,7 @@ RewardSummaryUILogic의 FINAL_SETTLEMENT는 첫 행 후 일괄 변환하는 최�
 문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 선택 첨부한다. 2시간/500묶음/9,000바이트 제한과 opt-in을 유지한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
 
 Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 요약(최대 20건, JSON 3,500바이트)을 기존 저장에 동봉한다. 계정 마이그레이션·기본값 생성·별도 저장 호출은 추가하지 않는다. 누락된 과거 기록은 재구성하지 않는다. 이 보조 필드는 지급/중복 방지 판정에 사용하지 않는다. 저장 실패 시 기존 UoW와 함께 롤백된다. 상세 계약과 빌드 ID 생성 절차는 문의 운영 문서의 format 3 절을 따른다.
+
+## 라이브 운영 명령 (2026-09-21)
+
+`CommandDefinitionData.csv`에 accounts/opscase/opsbulk/opsrestrict/opsrole을 추가했다. handlerId·권한·게시 허용·인자 수는 서버 명령 계약이다. 현재 manifest EXACT 행 수는 22다. helpKey는 `LocaleOperationsData.csv`와 `ContentLocaleKeys.csv`에 함께 등록한다. `tools/msw/liveops/update_catalogs.py`는 이번 5개 명령의 도움말과 행 수를 동기화한다. 보상 작업에 사용 중인 우편 템플릿은 대상 배달 완료 전에 변경하지 않는다.

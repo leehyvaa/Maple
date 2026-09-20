@@ -122,6 +122,50 @@ script SharedStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadAccountDirectoryPages()
+		-- Returns a native read cursor without opening any account domain or session keys.
+		local code,pages=_DataStorageService:GetUserDataStoragePagesAndWait()
+		return {code=code,pages=pages}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadLiveOpsPages(string storageName, string tag)
+		-- Only dedicated operation records are enumerable through this port.
+		local tags={DE_OPERATOR_CASES_V1="case",DE_OPERATOR_BULK_MAIL_V1="job",DE_LIVEOPS_OBSERVATIONS_V1="sample"}
+		if tags[storageName]~=tag then return {code=-1} end
+		local code,pages=_DataStorageService:GetGlobalDataStorage(storageName):GetPagesAndWait(tag)
+		return {code=code,pages=pages}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadLiveOpsRecord(string storageName, string key, string id)
+		-- Read a typed operation record without interpreting its human workflow state.
+		local tags={DE_OPERATOR_CASES_V1="case",DE_OPERATOR_BULK_MAIL_V1="job"}
+		local tag=tags[storageName]
+		if tag==nil or key~=tag..":"..id or #id<8 or #id>64 or string.match(id,"^[%w%-]+$")==nil then return {ok=false,code="RECORD_ID_INVALID"} end
+		local loaded=self:Get(storageName,key)
+		if not loaded.ok or loaded.stale then return {ok=false,code="RECORD_READ_FAILED"} end
+		local ok,data=pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not ok or type(data)~="table" or data.schemaVersion~=1 or data.id~=id then return {ok=false,code="RECORD_INVALID"} end
+		return {ok=true,raw=loaded.value,data=data}
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer WriteLiveOpsRecord(string storageName, string key, string tag, string raw)
+		-- Callers own immutable GUID creation or retry the exact same observation bytes.
+		local tags={DE_OPERATOR_CASES_V1="case",DE_OPERATOR_BULK_MAIL_V1="job",DE_LIVEOPS_OBSERVATIONS_V1="sample"}
+		if tags[storageName]~=tag or string.sub(key,1,#tag+1)~=tag..":" or #raw>30000 then return -1 end
+		return _DataStorageService:GetGlobalDataStorage(storageName):SetByInfoAndWait(DataStorageKeyInfo(key,"",tag),raw)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer DeleteLiveOpsObservation(string key)
+		-- Retention never accepts an account namespace or an arbitrary global storage name.
+		if string.sub(key,1,7)~="sample:" then return -1 end
+		return _DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_OBSERVATIONS_V1"):DeleteAndWait(key)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ReserveOperatorAuditSequence(string storageName, string day)
 		local index = _DataStorageService:GetSortableDataStorage(storageName .. "_INDEX_V2")
 		local observation = nil

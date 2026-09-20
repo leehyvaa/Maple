@@ -20,7 +20,7 @@ class PersonalMailAckRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         for name in ("GeneralMailLogic", "PlayerGeneralMailComponent",
-                     "PersonalMailDeliveryLogic", "SharedStorageLogic",
+                     "PersonalMailDeliveryLogic", "PersonalMailQueueStorageLogic", "SharedStorageLogic",
                      "UtcSchedulePolicyLogic"):
             self.h.load_class(name)
         self.lua = self.h.lua

@@ -1,0 +1,130 @@
+@Logic
+script OperatorBulkMailLogic extends Logic
+
+	property string StorageName = "DE_OPERATOR_BULK_MAIL_V1"
+
+	@ExecSpace("ServerOnly")
+	method table Read(string id)
+		-- A durable fixed target plan is independent of transient operators and server instances.
+		if #id<8 or #id>64 or string.match(id,"^[%w%-]+$")==nil then return {ok=false,code="JOB_ID_INVALID"} end
+		local loaded=_SharedStorageLogic:Get(self.StorageName,"job:"..id)
+		if not loaded.ok or loaded.stale then return {ok=false,code="JOB_READ_FAILED"} end
+		local ok,data=pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not ok or type(data)~="table" or data.schemaVersion~=1 or data.id~=id then return {ok=false,code="JOB_NOT_FOUND"} end
+		return {ok=true,raw=loaded.value,data=data}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Save(table loaded)
+		-- Concurrent steps compete on a job revision, never on account session ownership.
+		loaded.data.revision=loaded.data.revision+1
+		loaded.data.updatedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()
+		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(loaded.data))
+		local saved=_SharedStorageLogic:CompareAndSwap(self.StorageName,"job:"..loaded.data.id,loaded.raw,raw)
+		if saved.ok then loaded.raw=raw end
+		return saved
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Execute(string userId, table tokens)
+		-- The normal audited command boundary authorizes every preview, step, pause and reconciliation.
+		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		local action=tokens[2] or "help"
+		if action=="help" then return {ok=true,code="OK",report={commands={
+			"opsbulk prepare <templateId> <caseId> <UserId1,UserId2,...>","opsbulk status <jobId>",
+			"opsbulk step <jobId> <revision>","opsbulk pause <jobId> <revision>","opsbulk resume <jobId> <revision>",
+			"opsbulk reconcile <jobId> <revision> <targetIndex>","opsbulk retry <jobId> <revision> <targetIndex>"},
+			note="Up to 20 MSW UserIds, not ProfileCodes; one recipient per step. UNKNOWN requires retained evidence before any further action."}} end
+		if action=="prepare" then return self:Prepare(userId,tokens) end
+		local loaded=self:Read(tokens[3] or "")
+		if not loaded.ok then return loaded end
+		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		if action=="status" then return {ok=true,code="OK",report=loaded.data} end
+		if tonumber(tokens[4])~=loaded.data.revision then return {ok=false,code="JOB_REVISION_CONFLICT",report=loaded.data} end
+		if action=="pause" or action=="resume" then
+			if loaded.data.status=="COMPLETE" then return {ok=false,code="JOB_COMPLETE",report=loaded.data} end
+			loaded.data.status=action=="pause" and "PAUSED" or "READY"
+			local saved=self:Save(loaded)
+			return {ok=saved.ok,code=saved.ok and "OK" or saved.code,report=loaded.data}
+		end
+		if action=="reconcile" then return self:Reconcile(userId,loaded,tonumber(tokens[5]) or 0) end
+		if action=="retry" then
+			local failed=loaded.data.targets[tonumber(tokens[5]) or 0]
+			if failed==nil or failed.status~="FAILED_BEFORE_QUEUE" then return {ok=false,code="TARGET_NOT_RETRYABLE"} end
+			failed.status="PENDING"
+			local saved=self:Save(loaded)
+			return {ok=saved.ok,code=saved.ok and "RETRY_READY" or saved.code,report=loaded.data}
+		end
+		if action~="step" then return {ok=false,code="INVALID_INPUT"} end
+		if loaded.data.status~="READY" then return {ok=false,code="JOB_NOT_READY",report=loaded.data} end
+		local target=nil
+		for _,row in ipairs(loaded.data.targets) do if row.status=="PENDING" then target=row break end end
+		if target==nil then return {ok=true,code="NO_PENDING_TARGETS",report=loaded.data} end
+		if not _MailCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_UNAVAILABLE"} end
+		local template=_MailCatalogLogic.MailTemplates[loaded.data.templateId]
+		if template==nil or _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(template))~=loaded.data.templateJson then return {ok=false,code="TEMPLATE_CHANGED_REVIEW_REQUIRED"} end
+		-- Persist intent before queueing. An interrupted or ambiguous step is never blindly replayed.
+		target.status="UNKNOWN" target.attemptedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()
+		local reserved=self:Save(loaded)
+		if not reserved.ok then return {ok=false,code=reserved.code} end
+		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		local ok,result=pcall(function() return _PersonalMailQueueStorageLogic:Queue(target.userId,loaded.data.templateId,target.deliveryId,loaded.data.createdAtUtcMs) end)
+		if ok and result.ok then target.status="QUEUED" target.code=result.code
+		else
+			target.code=ok and result.code or "EXCEPTION"
+			if target.code=="FEATURE_DISABLED" or target.code=="PERSONAL_MAIL_INVALID" then target.status="FAILED_BEFORE_QUEUE" end
+		end
+		local complete=true
+		for _,row in ipairs(loaded.data.targets) do if row.status~="QUEUED" then complete=false end end
+		if complete then loaded.data.status="COMPLETE" end
+		local saved=self:Save(loaded)
+		return {ok=saved.ok,code=saved.ok and target.status or "JOB_RESULT_UNCONFIRMED",report=loaded.data}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Prepare(string userId, table tokens)
+		-- Freeze the target set and show the template before any delivery is queued.
+		local templateId,caseId,recipients=tokens[3] or "",tokens[4] or "",tokens[5] or ""
+		if not _MailCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_UNAVAILABLE"} end
+		local template=_MailCatalogLogic.MailTemplates[templateId]
+		if template==nil or not template.enabled or #recipients>1800 then return {ok=false,code="INVALID_INPUT"} end
+		local caseRecord=_SharedStorageLogic:ReadLiveOpsRecord("DE_OPERATOR_CASES_V1","case:"..caseId,caseId)
+		if not caseRecord.ok then return {ok=false,code="CASE_REQUIRED"} end
+		local id=_UtilLogic:NewGuid()
+		local targets,seen={},{}
+		for recipient in string.gmatch(recipients,"[^,]+") do
+			if #recipient>100 or string.match(recipient,"^[%w_%-]+$")==nil or seen[recipient] then return {ok=false,code="RECIPIENT_INVALID_OR_DUPLICATE"} end
+			seen[recipient]=true
+			table.insert(targets,{userId=recipient,deliveryId="ops:"..id..":"..tostring(#targets+1),status="PENDING"})
+		end
+		if #targets<1 or #targets>20 then return {ok=false,code="TARGET_LIMIT"} end
+		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		local data={schemaVersion=1,kind="DE_BULK_MAIL_JOB",id=id,caseId=caseId,templateId=templateId,templateJson=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(template)),
+			targets=targets,status="READY",revision=1,createdBy=userId,createdAtUtcMs=now,updatedAtUtcMs=now,
+			meaning="QUEUED_IS_NOT_CLAIMED; DO_NOT_CHANGE_TEMPLATE_UNTIL_DELIVERY"}
+		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(data))
+		if #raw>26000 then return {ok=false,code="JOB_TOO_LARGE"} end
+		local code=_SharedStorageLogic:WriteLiveOpsRecord(self.StorageName,"job:"..id,"job",raw)
+		return {ok=code==0,code=code==0 and "PREVIEW_READY" or "JOB_CREATE_UNCONFIRMED",report=data}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Reconcile(string userId, table loaded, integer index)
+		-- Only retained durable delivery evidence can resolve an ambiguous step to queued/delivered.
+		local target=loaded.data.targets[index]
+		if target==nil or target.status~="UNKNOWN" then return {ok=false,code="TARGET_NOT_UNCERTAIN"} end
+		local state=_PersonalMailQueueStorageLogic:LoadState(target.userId)
+		if not state.ok or state.stale then return {ok=false,code="DELIVERY_READ_FAILED"} end
+		local found=state.data.receipts[target.deliveryId]~=nil
+		for _,delivery in ipairs(state.data.deliveries) do if delivery.deliveryId==target.deliveryId then found=true end end
+		if not found then return {ok=false,code="NO_RETAINED_EVIDENCE_MANUAL_REVIEW",report=loaded.data} end
+		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		target.status="QUEUED" target.code="RECONCILED_RETAINED_EVIDENCE"
+		local complete=true
+		for _,row in ipairs(loaded.data.targets) do if row.status~="QUEUED" then complete=false end end
+		if complete then loaded.data.status="COMPLETE" end
+		local saved=self:Save(loaded)
+		return {ok=saved.ok,code=saved.ok and "OK" or saved.code,report=loaded.data}
+	end
+end

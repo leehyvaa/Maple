@@ -41,6 +41,8 @@ script GameRequestBridgeSupportLogic extends Logic
 		local code = bridge:ValidateCaller(userId, clientActionId, true)
 		if code ~= "OK" then return code end
 		if not _OperationalRequestApplicationLogic:IsRequestAllowed(bridge._T.activeOperation or "") then return "FEATURE_DISABLED" end
+		local restriction=_OperatorRestrictionLogic:Check(bridge.Entity.PlayerComponent.ProfileCode,bridge._T.activeOperation or "")
+		if restriction~="OK" then return restriction end
 		return "OK"
 	end
 

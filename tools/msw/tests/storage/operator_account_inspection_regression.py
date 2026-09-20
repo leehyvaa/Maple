@@ -13,7 +13,7 @@ class AccountInspectionTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        for name in ['OperatorAccountInspectionLogic', 'PersistencePayloadCodecLogic', 'MasterDataValueLogic']:
+        for name in ['OperatorInspectionPolicyLogic', 'OperatorAccountInspectionLogic', 'PersistencePayloadCodecLogic', 'MasterDataValueLogic']:
             self.h.load_class(name)
         self.h.load_class('SharedStorageLogic', {'ReadAccountInspectionKeys', 'ReserveOperatorAuditSequence', 'ReadOperatorAuditPartition'})
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(encoding='utf-8-sig') as f:

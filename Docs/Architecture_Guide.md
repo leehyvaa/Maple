@@ -1110,3 +1110,11 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 기존 문의 READ RPC의 CASE 분기는 `SupportCaseEvidenceLogic`으로 권한·감사 후 진입한다. 클라이언트 진단, 서버 응답 메모리, 접수 시점과 현재 저장 근거를 출처별로 묶고 관련 아카이브/시장 자료를 읽는다. 대상 계정 hydrate·migration·write·정산은 호출하지 않는다. `tools/msw/support_case_review.py`는 외부 연결 없는 조립/검토 자료 생성기이며 지급 실행기가 아니다. 상세 한도·조회 비용·판정 경계는 `Docs/Operations/Support_Inquiries.md`를 따른다.
 
 문의 근거 수집은 기존 `OperatorAccountInspectionLogic.Case*`에 모아 Application 간 호출과 Bridge 역참조를 피한다. `SupportCaseReplayLogic`/`SupportCaseMarketLogic`은 읽기 파사드이며 수동 아카이브 검증은 `DungeonExplorationRulesSupportLogic.ValidateManualReplayArchive`를 공유한다. 기존 `ExplorationSettlementApplicationLogic.ValidateManualReplayArchive`는 이 규칙에 위임한다.
+
+## 라이브 운영 조회·분석 경계 (2026-09-21)
+
+`OperatorDataExplorerLogic`은 공식 사용자 저장소 페이지 API와 13개 도메인 읽기 허용 목록을 사용한다. `OperatorInspectionPolicyLogic`의 순수 형식 검증을 기존 계정 조회와 공유하고 네이티브 저장 접근은 `SharedStorageLogic`의 제한된 포트를 거친다. `OperatorCaseManagementLogic`·`OperatorBulkMailLogic`·`OperatorRestrictionLogic`은 별도 운영 저장소의 사건, 고정 우편 작업, 공유 게임 정책을 CAS로 갱신한다. `OperatorCommandLogic.ManageRole`은 고정 제작자만 역할을 명시 지정한다. 기존 서버 허용 목록·시도/결과 감사를 공통 진입점으로 유지한다.
+
+`PersonalMailQueueStorageLogic`은 기존 `PersonalMailDeliveryLogic`에서 수신자 큐 읽기·CAS 등록을 분리한 저장 포트다. 기존 Queue 진입점은 성공 후 즉시 배달 힌트를 유지한다. 일괄 보상은 같은 저장 포트와 deliveryId 중복 방지를 사용하며 온라인 계정 변경을 직접 호출하지 않는다. 기존 로그인·우편함/주기 갱신이 큐를 반영한다.
+
+`LiveOpsObservationLogic`은 서버 응답 및 `PersistenceUnitOfWorkLogic`의 저장 결과/성공한 재화 순변화를 비권위 표본으로 모아 5분마다 저장한다. 예외는 기존 저장 결과를 바꾸지 않는다. 30일 보존 표본만 자기 namespace에서 제한적으로 정리한다. `tools/msw/liveops/index.html`은 내보낸 파일을 읽어 정렬·필터·정합성 검토·차이 분석을 수행하며 서버 접근이나 DB 쓰기를 제공하지 않는다. [운영 문서](Operations/LiveOps_Console.md)

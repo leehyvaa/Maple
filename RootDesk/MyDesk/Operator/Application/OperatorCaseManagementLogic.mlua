@@ -1,0 +1,130 @@
+@Logic
+script OperatorCaseManagementLogic extends Logic
+
+	property string StorageName = "DE_OPERATOR_CASES_V1"
+	property table Cursors = {}
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidId(string value)
+		-- Case IDs cannot escape the dedicated operations namespace.
+		return #value>=8 and #value<=64 and string.match(value,"^[%w%-]+$")~=nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Read(string id)
+		-- Stale cache is not a basis for an operator edit or a compensation decision.
+		if not self:ValidId(id) then return {ok=false,code="CASE_ID_INVALID"} end
+		local loaded=_SharedStorageLogic:Get(self.StorageName,"case:"..id)
+		if not loaded.ok or loaded.stale then return {ok=false,code="CASE_READ_FAILED"} end
+		if loaded.value=="" then return {ok=false,code="CASE_NOT_FOUND"} end
+		local ok,data=pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not ok or type(data)~="table" or data.schemaVersion~=1 or data.id~=id then return {ok=false,code="CASE_INVALID"} end
+		data.history=data.history or {}
+		return {ok=true,code="OK",raw=loaded.value,data=data}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Execute(string userId, table tokens)
+		-- Require separate read/write capabilities in addition to the command attempt audit.
+		local action=tokens[2] or "help"
+		local mutating=action=="create" or action=="update"
+		local capability=mutating and "SUPPORT_WRITE" or "SUPPORT_READ"
+		if not _OperatorAuthorizationLogic:HasCapability(userId,capability) then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		local result=self:Dispatch(userId,tokens)
+		if not _OperatorAuthorizationLogic:HasCapability(userId,capability) then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Dispatch(string userId, table tokens)
+		-- Records coordinate human investigation; they never modify account data or declare fraud.
+		local action=tokens[2] or "help"
+		if action=="help" then return {ok=true,code="OK",report={commands={
+			"opscase create <INQUIRY|INCIDENT|RELEASE|APPEAL> <reference> <title>",
+			"opscase list [cursor]","opscase read <id>","opscase update <id> <revision> <field> <value>"},
+			fields={"status","severity","category","assignee","incidentId","affectedProfiles","evidence","resolution","prevention","note"},
+			states={"OPEN","INVESTIGATING","MITIGATED","RESOLVED","CLOSED"}}} end
+		if action=="list" then return self:List(userId,tokens[3] or "") end
+		if action=="create" then
+			local kind=tokens[3] or ""
+			if not ({INQUIRY=true,INCIDENT=true,RELEASE=true,APPEAL=true})[kind] or #(tokens[4] or "")>180
+				or #(tokens[5] or "")==0 or #(tokens[5] or "")>240 then return {ok=false,code="INVALID_INPUT"} end
+			local id=_UtilLogic:NewGuid()
+			local now=_UtcSchedulePolicyLogic:NowUtcMs()
+			local data={schemaVersion=1,id=id,kind=kind,reference=tokens[4],title=tokens[5],status="OPEN",severity="NORMAL",
+				revision=1,createdAtUtcMs=now,updatedAtUtcMs=now,createdBy=userId,history={},omittedHistory=0}
+			local code=_SharedStorageLogic:WriteLiveOpsRecord(self.StorageName,"case:"..id,"case",_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(data)))
+			return {ok=code==0,code=code==0 and "OK" or "CASE_WRITE_UNCONFIRMED",report={id=id,record=data}}
+		end
+		local loaded=self:Read(tokens[3] or "")
+		if not loaded.ok then return loaded end
+		if action=="read" then return {ok=true,code="OK",report=loaded.data} end
+		if action~="update" then return {ok=false,code="INVALID_INPUT"} end
+		local data=loaded.data
+		if tonumber(tokens[4])~=data.revision then return {ok=false,code="CASE_REVISION_CONFLICT",report={revision=data.revision}} end
+		local field,value=tokens[5] or "",tokens[6] or ""
+		if not ({status=true,severity=true,category=true,assignee=true,incidentId=true,affectedProfiles=true,evidence=true,
+			resolution=true,prevention=true,note=true})[field] or #value>1800 then return {ok=false,code="INVALID_INPUT"} end
+		if field=="status" then
+			if not ({OPEN=true,INVESTIGATING=true,MITIGATED=true,RESOLVED=true,CLOSED=true})[value] then return {ok=false,code="INVALID_INPUT"} end
+			if (value=="RESOLVED" or value=="CLOSED") and (data.resolution or "")=="" then return {ok=false,code="RESOLUTION_REQUIRED"} end
+		end
+		if field=="severity" and not ({NORMAL=true,HIGH=true,CRITICAL=true})[value] then return {ok=false,code="INVALID_INPUT"} end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		table.insert(data.history,{atUtcMs=now,operatorUserId=userId,field=field,previous=data[field] or "",value=value})
+		while #data.history>12 do table.remove(data.history,1) data.omittedHistory=data.omittedHistory+1 end
+		data[field]=value data.updatedAtUtcMs=now data.revision=data.revision+1
+		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(data))
+		while #raw>26000 and #data.history>0 do
+			table.remove(data.history,1) data.omittedHistory=data.omittedHistory+1 raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(data))
+		end
+		if not _OperatorAuthorizationLogic:HasCapability(userId,"SUPPORT_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		local saved=_SharedStorageLogic:CompareAndSwap(self.StorageName,"case:"..data.id,loaded.raw,raw)
+		return {ok=saved.ok,code=saved.ok and "OK" or saved.code,report={id=data.id,revision=data.revision,status=data.status}}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table List(string userId, string cursor)
+		-- An explicit page request reads a bounded number of summaries without background scans.
+		local session=self.Cursors[userId]
+		if cursor=="" then
+			local listing=_SharedStorageLogic:ReadLiveOpsPages(self.StorageName,"case")
+			local code,pages=listing.code,listing.pages
+			if code~=0 or pages==nil then return {ok=false,code="CASE_READ_FAILED"} end
+			session={pages=pages,offset=1,expires=_UtilLogic.ElapsedSeconds+600}
+			self.Cursors[userId]=session
+		elseif session==nil or session.cursor~=cursor or session.expires<_UtilLogic.ElapsedSeconds then return {ok=false,code="CURSOR_EXPIRED"} end
+		local items=session.pages:GetCurrentPageDatas()
+		if session.offset>#items and not session.pages.IsLastPage then
+			local code=session.pages:LoadNextPageAndWait()
+			if code~=0 then return {ok=false,code="CASE_READ_FAILED"} end
+			session.pages:MoveToNextPageAndWait() session.offset=1 items=session.pages:GetCurrentPageDatas()
+		end
+		local rows={}
+		for index=session.offset,math.min(#items,session.offset+9) do
+			local ok,data=pcall(function() return _HttpService:JSONDecode(items[index].Value) end)
+			if ok and type(data)=="table" and data.schemaVersion==1 then
+				table.insert(rows,{id=data.id,kind=data.kind,title=data.title,status=data.status,severity=data.severity,
+					reference=data.reference,assignee=data.assignee,revision=data.revision,updatedAtUtcMs=data.updatedAtUtcMs})
+			end
+			session.offset=index+1
+		end
+		session.cursor=session.offset>#items and session.pages.IsLastPage and "" or _UtilLogic:NewGuid()
+		return {ok=true,code="OK",report={kind="DE_OPERATIONS_CASES",rows=rows,cursor=session.cursor}}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Expired read cursors retain no native page handles indefinitely.
+		self._T.cleanup=(self._T.cleanup or 0)+delta
+		if self._T.cleanup<60 then return end
+		self._T.cleanup=0
+		for userId,cursor in pairs(self.Cursors) do if cursor.expires<_UtilLogic.ElapsedSeconds then self.Cursors[userId]=nil end end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Native handles never survive a play lifecycle.
+		self.Cursors={}
+	end
+end
