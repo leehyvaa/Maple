@@ -3,7 +3,7 @@ from __future__ import annotations
 import itertools
 from pathlib import Path
 from .catalog_snapshot import InputError, write_json
-from .compare import evaluate_goals
+from .compare import evaluate_goals, compare_reports, write_comparison
 from .scenario_schema import validate_scenario
 
 
@@ -53,11 +53,15 @@ def run_sweep(snapshot, scenario, plan, output: Path, run_once):
             report_path = folder / "result"
             report_path.mkdir()
             report = run_once(candidate, scenario, report_path)
+            comparison = compare_reports(baseline, report, goals)
+            write_comparison(comparison, folder / "comparison")
             evaluated = evaluate_goals(report, goals)
             hard = [g for g in evaluated if g["priority"] == "hard"]
-            status = "UNKNOWN" if any(g["status"] == "UNKNOWN" for g in evaluated) else "FEASIBLE" if all(g["status"] == "PASS" for g in hard) else "INFEASIBLE"
+            incomplete = any(a.get("status") != "COMPLETE" for a in report.get("accounts", []))
+            status = "UNKNOWN" if incomplete or any(g["status"] == "UNKNOWN" for g in evaluated) else "FEASIBLE" if all(g["status"] == "PASS" for g in hard) else "INFEASIBLE"
             results.append({"index": index, "snapshot_id": candidate.snapshot_id, "status": status,
-                            "changes": overlay["changes"], "goals": evaluated, "report": f"candidate_{index:03d}/result/report.json"})
+                            "changes": overlay["changes"], "goals": evaluated, "report": f"candidate_{index:03d}/result/report.json",
+                            "report_status": report["status"], "feasibility_scope": "ONLY_EXPLICIT_GOALS_NOT_ALL_GAME_DESIGN_TARGETS"})
         except (InputError, ValueError, RuntimeError) as exc:
             results.append({"index": index, "status": "FAILED_NO_ESTIMATE", "type": type(exc).__name__,
                             "detail": str(exc)[:1000], "changes": overlay["changes"]})

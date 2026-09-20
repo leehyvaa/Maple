@@ -11,6 +11,7 @@ from typing import Any
 from . import __version__
 from .catalog_snapshot import canonical, write_json
 from .metrics import summarize, finite
+from .resource_ledger import account_ledger
 from .scenario_schema import scenario_hash
 
 PRIVATE_KEYS = {"ownerProfileCode", "publicOwnerId", "profileCode", "userId", "UserId", "payloadJson", "PayloadJson",
@@ -42,6 +43,13 @@ def build_report(result: dict, scenario: dict, snapshot: Any) -> dict:
                              for a in result.get("accounts", []))
     all_accounts = sanitized(result.get("accounts", []))
     for account in all_accounts:
+        account["resource_ledger"] = account_ledger(account)
+        if account["resource_ledger"]["status"] == "FAIL_OBSERVATION_CONSERVATION":
+            partial = True
+            account["status"] = "INCOMPLETE"
+            account["financial_observation_status"] = "UNRECONCILED_DO_NOT_ESTIMATE_END_STATE"
+            account["milestone_status"] = {key: value if value == "REACHED" else "UNKNOWN"
+                                             for key, value in account.get("milestone_status", {}).items()}
         partial = partial or any(str(c.get("status", "")).upper() in {"PARTIAL", "UNKNOWN", "UNSUPPORTED", "FAILED", "ERROR", "NOT_APPLIED"}
                                  for c in account.get("coverage", []))
         account["events"] = [event for event in account.get("events", []) if not _private_event(event)]
@@ -51,6 +59,8 @@ def build_report(result: dict, scenario: dict, snapshot: Any) -> dict:
                 outcome = details.get("result", details)
                 if outcome.get("supported") is False or outcome.get("status") == "UNSUPPORTED":
                     partial = True
+    summary = summarize({**result, "accounts": all_accounts}, scenario)
+    partial = partial or any(t["unknown"] for profile in summary["profiles"] for t in profile["targets"])
     no_results = not all_accounts
     status = "NO_ACCOUNT_RESULTS" if no_results else "PARTIAL_UNKNOWN_REMAINS" if partial else "COMPLETE_WITH_DECLARED_ASSUMPTIONS"
     return {"schema_version": 1, "tool_version": __version__, "status": status,
@@ -60,6 +70,9 @@ def build_report(result: dict, scenario: dict, snapshot: Any) -> dict:
             "coverage": result.get("coverage", []), "warnings": result.get("warnings", []),
             "summary": summary, "accounts": all_accounts,
             "interpretation": {"time": "Milliseconds are elapsed since account start unless explicitly labelled epoch timestamps.",
+                               "completion": "Complete means this declared horizon was simulated, not that every progression/diamond goal was reached or release-validated.",
+                               "economy": "Net source state changes are reconciled to independent opening/closing balances; gross intra-action flows are not inferred.",
+                               "growth": "Promotion, within-promotion level, ability and potential stay separate; a level reset is not a power-loss estimate.",
                                "censored": "Goal not reached by the observation horizon; retained in population quantiles.",
                                "unknown": "Goal cannot be estimated because a necessary input or execution path is unsupported.",
                                "blockers": "Observed conditions, not additive causal days. Parallel constraints may overlap."}}
@@ -108,14 +121,26 @@ def write_report(report: dict, output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     write_json(output / "report.json", report)
     write_json(output / "summary.json", report["summary"])
-    write_json(output / "coverage.json", {"coverage": report["coverage"], "warnings": report["warnings"]})
+    write_json(output / "coverage.json", {"coverage": report["coverage"], "warnings": report["warnings"],
+               "accounts": [{"profile_id": a["profile_id"], "seed": a["seed"], "status": a["status"],
+                             "execution_control": a.get("execution_control"), "coverage": a.get("coverage"),
+                             "resource_reconciliation": a.get("resource_ledger", {}).get("status")}
+                            for a in report["accounts"]]})
     profiles = report["summary"]["profiles"]
     write_csv(output / "targets.csv", [{"profile_id": p["profile_id"], **t} for p in profiles for t in p["targets"]])
     write_csv(output / "daily_series.csv", [{"profile_id": p["profile_id"], **row} for p in profiles for row in p["daily_series"]])
     write_csv(output / "bottlenecks.csv", [{"profile_id": p["profile_id"], **row} for p in profiles for row in p["blockers"]])
+    write_csv(output / "dungeon_statistics.csv", [{"profile_id": p["profile_id"], **row}
+                                                  for p in profiles for row in p.get("dungeon_statistics", [])])
     events, daily, final, characters, resources = [], [], [], [], []
+    skill_slots, equipment, engravings, stats, resource_flows, reconciliation, outcomes = [], [], [], [], [], [], []
     for account in report["accounts"]:
         identity = {"profile_id": account["profile_id"], "seed": account["seed"]}
+        resource_flows.extend({**identity, **r} for r in account.get("resource_ledger", {}).get("flows", []))
+        reconciliation.extend({**identity, **r} for r in account.get("resource_ledger", {}).get("reconciliation", []))
+        outcomes.extend({**identity, "time_ms": e["time_ms"], "mode": e["kind"], "dungeon_id": e["resource_id"],
+                         **(e.get("details") or {})} for e in account.get("events", [])
+                        if e.get("kind") in {"EXPEDITION", "LEAGUE_MATCH"})
         events.extend({**identity, **row} for row in account.get("events", []))
         daily.extend({**identity, **row} for row in account.get("daily", []))
         for row in account.get("daily", []):
@@ -127,6 +152,22 @@ def write_report(report: dict, output: Path) -> None:
                 for character in roster:
                     if isinstance(character, dict):
                         characters.append({**identity, "day": row["day"], "phase": phase, **character})
+                        char_key = {**identity, "day": row["day"], "phase": phase,
+                                    "character_id": character.get("character_id"), "time_ms": snapshot_row.get("time_ms")}
+                        metadata = character.get("skill_slot_metadata") or {}
+                        for slot, skill_id in (character.get("skill_slots") or {}).items():
+                            if slot != "schemaVersion":
+                                skill_slots.append({**char_key, "slot": slot, **metadata.get(slot, {}), "skill_id": skill_id})
+                        stats.extend({**char_key, "stat": key, "value": value}
+                                     for key, value in (character.get("stats") or {}).items() if finite(value))
+                        for slot, item in (character.get("equipped_items") or {}).items():
+                            item_key = {**char_key, "equipment_slot": slot, "item_instance_id": item.get("item_instance_id"),
+                                        "template_id": item.get("template_id"), "equipment_level": item.get("equipment_level")}
+                            equipment.append(item_key)
+                            engravings.extend({**item_key, **socket} for socket in item.get("engraving_sockets", []))
+                if finite((snapshot_row.get("energy") or {}).get("current")):
+                    resources.append({**identity, "day": row["day"], "phase": phase, "store": "energy",
+                                      "resource_id": "energy", "amount": snapshot_row["energy"]["current"]})
                 if finite(snapshot_row.get("gold")):
                     resources.append({**identity, "day": row["day"], "phase": phase, "store": "gold", "resource_id": "gold", "amount": snapshot_row["gold"]})
                 for store in ("wallet", "stackables"):
@@ -138,6 +179,13 @@ def write_report(report: dict, output: Path) -> None:
     write_csv(output / "events.csv", events)
     write_csv(output / "daily.csv", daily)
     write_csv(output / "characters.csv", characters)
+    write_csv(output / "skill_slots.csv", skill_slots)
+    write_csv(output / "character_stats.csv", stats)
+    write_csv(output / "equipped_items.csv", equipment)
+    write_csv(output / "engraving_sockets.csv", engravings)
+    write_csv(output / "resource_flows.csv", resource_flows)
+    write_csv(output / "resource_reconciliation.csv", reconciliation)
+    write_csv(output / "run_outcomes.csv", outcomes)
     write_csv(output / "daily_resources.csv", resources)
     write_csv(output / "economy.csv", [{"profile_id": p["profile_id"], "population": p["account_count"], "resource_id": key, **row}
                                        for p in profiles for key, row in p["economy"].items()])
@@ -208,4 +256,6 @@ function chart(target,legend,series){const points=series.flatMap(s=>s.points).fi
 const metrics=[...new Set(ps.flatMap(p=>p.daily_series.map(r=>r.metric)))].sort(), ms=document.getElementById('metric');metrics.forEach(m=>ms.add(new Option(m,m)));function growth(){chart('growth','growthLegend',ps.map(p=>({name:p.profile_id,points:p.daily_series.filter(r=>r.metric===ms.value).map(r=>[r.day+1,r.p50])})));}ms.onchange=growth;growth();
 const targets=[...new Set(ps.flatMap(p=>p.targets.map(t=>t.target_id)))],ts=document.getElementById('targetSelect');targets.forEach(t=>ts.add(new Option(t,t)));function attainment(){chart('attainment','attainmentLegend',ps.map(p=>{const t=p.targets.find(t=>t.target_id===ts.value);return {name:p.profile_id+(t?.unknown?' (확인된 하한)':''),points:(t?.attainment||[]).map(r=>[r.day,r.fraction*100])};}));}ts.onchange=attainment;attainment();
 </script></html>'''
-    return template.replace("__TITLE__", title).replace("__STATUS__", status).replace("__SNAPSHOT__", snapshot).replace("__DATA__", data)
+    from .dashboard_detail import append_detail_views
+    document = template.replace("__TITLE__", title).replace("__STATUS__", status).replace("__SNAPSHOT__", snapshot).replace("__DATA__", data)
+    return append_detail_views(document, report)

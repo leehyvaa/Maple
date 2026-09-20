@@ -11,13 +11,19 @@ import copy
 import importlib
 import json
 import math
+import inspect
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from typing import Any, Iterable
 
 try:
     from .player_policies import AUTO_DIRECTIVES, plan_maintenance, resource_amount
+    from .dungeon_policy import choose_dungeon
+    from .execution_control import AccountExecutionControl, GuardedAdapter, BoundedEvents
 except ImportError:  # pragma: no cover - direct-file execution support
     from player_policies import AUTO_DIRECTIVES, plan_maintenance, resource_amount
+    from dungeon_policy import choose_dungeon
+    from execution_control import AccountExecutionControl, GuardedAdapter, BoundedEvents
 
 
 DAY_MS = 86_400_000
@@ -164,7 +170,9 @@ def _ledger_metadata_path(path: tuple[str, ...]) -> bool:
         "operationid", "clientactionid", "settlementid", "runid", "jobid", "ownerprofilecode",
         "createdatutcms", "updatedatutcms", "lastdailygrantday", "expiresatutcms",
     }
-    return any(token in metadata_tokens for token in lowered)
+    return (any(token in metadata_tokens for token in lowered)
+            or any(token.startswith("pending") for token in lowered)
+            or any(token.endswith("receipt") or token.endswith("receipts") for token in lowered))
 
 
 def _zero_based_balance_path(path: tuple[str, ...]) -> bool:
@@ -224,7 +232,9 @@ def _safe_result(result: Any) -> dict[str, Any]:
     if isinstance(result, dict):
         safe: dict[str, Any] = {}
         for key in ("ok", "code", "supported", "elapsed_ms", "status", "mode", "source", "reason",
-                    "authoritative", "statePreserved", "expeditionIndex"):
+                    "authoritative", "statePreserved", "expeditionIndex", "failureMethod", "failureDependency",
+                    "failureLine", "failureBoundary", "claimed", "failed", "crystals_spent", "energy_granted",
+                    "monthly_crystals", "mutated", "changed", "duplicate"):
             if key in result and isinstance(result[key], (str, int, float, bool, type(None))):
                 safe[key] = result[key]
         return safe
@@ -251,6 +261,10 @@ def _call_action(adapter: Any, handle: Any, kind: str, params: dict[str, Any], n
 
 
 def _result_completed(result: dict[str, Any]) -> bool:
+    if result.get("ok") is False or result.get("authoritative") is False:
+        return False
+    if str(result.get("status", "")).upper() in {"PAUSED_ONLINE_WINDOW", "RUNNING", "PENDING"}:
+        return False
     if result.get("ok") is True:
         return True
     status = str(result.get("status", "")).upper()
@@ -263,36 +277,29 @@ def _result_supported(result: dict[str, Any]) -> bool:
             and result.get("code") != "UNSUPPORTED")
 
 
-def _explicit_dungeon_clear(result: dict[str, Any]) -> bool:
-    """Count a clear only when the authored result explicitly says so."""
-    if result.get("cleared") is True:
-        return True
-    outcome = result.get("outcome")
-    if not isinstance(outcome, dict):
-        return False
-    if outcome.get("cleared") is True or str(outcome.get("winner", "")).upper() == "PARTY":
-        return True
-    return str(outcome.get("outcome", outcome.get("result", ""))).upper() in {"WIN", "VICTORY", "CLEAR", "CLEARED"}
+def _explicit_dungeon_clear(result: dict[str, Any]) -> bool | None:
+    """A single combat winner is not an expedition's terminal outcome."""
+    if type(result.get("cleared")) is bool:
+        return result["cleared"]
+    terminal = result.get("terminal")
+    if isinstance(terminal, dict) and type(terminal.get("cleared")) is bool:
+        return terminal["cleared"]
+    return None
 
 
-def _explicit_boss_clear(result: dict[str, Any]) -> bool:
-    outcome = result.get("outcome")
-    if not isinstance(outcome, dict) or not _explicit_dungeon_clear(result):
-        return False
-    if outcome.get("bossDefeated") is True or outcome.get("bossCleared") is True:
-        return True
-    for key in ("stopReason", "terminalReason", "endReason", "exitCode", "terminalState"):
-        value = str(outcome.get(key, "")).upper()
-        if "BOSS" in value:
-            return True
-    run = outcome.get("run")
-    if isinstance(run, dict):
-        if run.get("bossDefeated") is True:
-            return True
-        for key in ("stopReason", "terminalReason", "state"):
-            if "BOSS" in str(run.get(key, "")).upper():
-                return True
-    return False
+def _explicit_boss_clear(result: dict[str, Any]) -> bool | None:
+    """Only an authored terminal boss observation may satisfy the boss target.
+
+    A boss may have been killed before a later failed escape. Conversely a
+    BOSS directive/stop reason is not a kill. Preserve unavailable evidence.
+    """
+    terminal = result.get("terminal")
+    if not isinstance(terminal, dict):
+        return None
+    for key in ("bossDefeated", "bossCleared"):
+        if type(terminal.get(key)) is bool:
+            return terminal[key]
+    return None
 
 
 def _energy_view(state: dict[str, Any]) -> dict[str, Any] | None:
@@ -313,6 +320,70 @@ def _catalog_int(snapshot: Any, table: str, row_key: str, key: str, column: str)
         return None
 
 
+def _source_elapsed_time(state: dict[str, Any], source_timestamp: Any) -> int | None:
+    """Convert a source timestamp only with an explicitly exported clock mapping."""
+    clock = state.get("clock")
+    if not isinstance(clock, dict) or isinstance(source_timestamp, bool) or not isinstance(source_timestamp, (int, float)):
+        return None
+    source_now, elapsed = clock.get("source_utc_ms"), clock.get("elapsed_ms")
+    if not isinstance(source_now, (int, float)) or not isinstance(elapsed, (int, float)):
+        return None
+    return int(source_timestamp - (source_now - elapsed))
+
+
+def _execute_online(adapter: Any, name: str, args: tuple, until_ms: int) -> dict[str, Any]:
+    """Pass the explicit online deadline to implementations supporting that contract.
+
+    Small legacy test adapters have no source command clock. Their signature is
+    kept usable for isolated unit tests; actual RuntimeAdapter supports deadlines.
+    """
+    raw = adapter.raw if isinstance(adapter, GuardedAdapter) else adapter
+    raw_method = getattr(raw, name)
+    kwargs = {"online_until_ms": until_ms} if "online_until_ms" in inspect.signature(raw_method).parameters else {}
+    return getattr(adapter, name)(*args, **kwargs)
+
+
+def _wait_for_progress(adapter: Any, handle: Any, snapshot: Any, state: dict[str, Any], now_ms: int,
+                       end_ms: int, events: list[dict[str, Any]], tracker: Any) -> tuple[dict[str, Any], int | None]:
+    next_ms = _next_resource_or_job_time(snapshot, state, now_ms)
+    if next_ms is None or next_ms >= end_ms:
+        return state, None
+    tracker.advance(next_ms, events)
+    events.append(_event(next_ms, "WAIT", "account", "", 0, "OBSERVED_RESOURCE_OR_JOB_TIMER",
+                         "source:nextRechargeAtUtcMs_or_completeAtUtcMs",
+                         {"from_ms": now_ms, "duration_ms": next_ms - now_ms, "online": True}))
+    before = state
+    result, _ = _call_action(adapter, handle, "LOGIN", {}, next_ms)
+    state = _export(adapter, handle)
+    events.extend(_state_diff_events(before, state, next_ms, "ONLINE_TIMER_REFRESH"))
+    tracker.sync(state, next_ms)
+    events.append(_event(next_ms, "ACTION", "account", "", 0, "ONLINE_TIMER_REFRESH",
+                         "runtime_adapter:LOGIN", {"result": _safe_result(result)}))
+    return state, next_ms
+
+
+def _next_resource_or_job_time(snapshot: Any, state: dict[str, Any], now_ms: int) -> int | None:
+    """Choose an observable future wake-up, never a guessed success or free reward."""
+    from .player_policies import _jobs
+    times = []
+    for job in _jobs(state):
+        if job.get("state") == "RUNNING":
+            due = _source_elapsed_time(state, job.get("completeAtUtcMs"))
+            if due is not None and due > now_ms:
+                times.append(due)
+    energy = _energy_view(state) or {}
+    cost = _catalog_int(snapshot, "PlayerResourceRuleData", "ruleId", "ENERGY_COST_PER_EXPEDITION", "numberValue")
+    interval = _catalog_int(snapshot, "PlayerResourceRuleData", "ruleId", "ENERGY_RECHARGE_INTERVAL_MS", "numberValue")
+    current = energy.get("current")
+    due = _source_elapsed_time(state, energy.get("nextRechargeAtUtcMs"))
+    if (cost is not None and interval and isinstance(current, (int, float)) and current < cost
+            and due is not None and energy.get("nextRechargeAtUtcMs", 0) > 0):
+        affordable = due + max(0, int(cost - current) - 1) * interval
+        if affordable > now_ms:
+            times.append(affordable)
+    return min(times) if times else None
+
+
 class _EnergyOpportunityTracker:
     """Track natural-recovery opportunities without mutating authoritative energy."""
 
@@ -325,6 +396,9 @@ class _EnergyOpportunityTracker:
         self.current = int(energy.get("current", 0) or 0)
         self.last_ms = int(now_ms)
         self.next_due_ms: int | None = None if self.current >= self.maximum else self.last_ms + self.interval
+        source_due = _source_elapsed_time(state, energy.get("nextRechargeAtUtcMs"))
+        if self.current < self.maximum and source_due is not None and energy.get("nextRechargeAtUtcMs", 0) > 0:
+            self.next_due_ms = source_due
         self.cap_remainder_ms = 0
 
     def advance(self, to_ms: int, events: list[dict[str, Any]]) -> int:
@@ -371,10 +445,14 @@ class _EnergyOpportunityTracker:
         self.last_ms = int(at_ms)
         if observed >= self.maximum:
             self.next_due_ms = None
-            self.cap_remainder_ms = 0
+            if previous < self.maximum:
+                self.cap_remainder_ms = 0
         elif previous >= self.maximum or self.next_due_ms is None:
             self.next_due_ms = self.last_ms + self.interval
             self.cap_remainder_ms = 0
+        source_due = _source_elapsed_time(state, energy.get("nextRechargeAtUtcMs"))
+        if observed < self.maximum and source_due is not None and energy.get("nextRechargeAtUtcMs", 0) > 0:
+            self.next_due_ms = source_due
 
     def spend(self, amount: int, at_ms: int, events: list[dict[str, Any]]) -> int:
         lost = self.advance(at_ms, events)
@@ -429,7 +507,7 @@ def _run_policy(snapshot: Any, profile: dict[str, Any]) -> tuple[str | None, str
     return policy, "AUTHORED_AUTO_DIRECTIVE"
 
 
-def _skill_build_value(state: dict[str, Any], target: dict[str, Any]) -> bool | None:
+def _skill_build_value(state: dict[str, Any], target: dict[str, Any], snapshot: Any = None) -> bool | None:
     rows = _all_characters(state)
     if not rows:
         return None
@@ -444,6 +522,8 @@ def _skill_build_value(state: dict[str, Any], target: dict[str, Any]) -> bool | 
     exact_slot = str(target.get("slot", ""))
     matched = 0
     for character in rows:
+        if character.get("retired") is True or _character_busy_sources(state, character):
+            continue
         slots = character.get("skillSlots")
         if not isinstance(slots, dict):
             continue
@@ -453,6 +533,10 @@ def _skill_build_value(state: dict[str, Any], target: dict[str, Any]) -> bool | 
             matching_slots = [slot for slot, equipped in slots.items() if equipped == skill_id]
             if exact_slot:
                 matching_slots = [slot for slot in matching_slots if slot == exact_slot]
+            if snapshot is not None:
+                from .player_policies import _slot_accepts_skill
+                matching_slots = [slot for slot in matching_slots
+                                  if _slot_accepts_skill(snapshot, character, skill_id, slot, state)]
             if not matching_slots:
                 found_all = False
                 break
@@ -507,9 +591,7 @@ def _engraving_build_value(snapshot: Any, state: dict[str, Any], target: dict[st
         slots = equipped.get(character_id)
         if isinstance(slots, dict):
             equipped_ids = {str(item_id) for item_id in slots.values() if item_id}
-        candidates = [item for item in candidates
-                      if str(item.get("boundCharacterId", "")) == character_id
-                      or str(item.get("itemInstanceId", "")) in equipped_ids]
+        candidates = [item for item in candidates if str(item.get("itemInstanceId", "")) in equipped_ids]
     slot_filter = str(target.get("slot", "")).upper()
     if slot_filter:
         candidates = [item for item in candidates if str(item.get("slot", "")).upper() == slot_filter]
@@ -550,6 +632,13 @@ def _engraving_build_value(snapshot: Any, state: dict[str, Any], target: dict[st
                     continue
                 if minimum and tier_ranks[tier] < tier_ranks[minimum]:
                     continue
+                if isinstance(requirement, dict):
+                    minimum_value = requirement.get("min_value")
+                    if minimum_value is not None and (not isinstance(socket.get("value"), (int, float))
+                                                       or socket["value"] < minimum_value):
+                        continue
+                    if requirement.get("socket_index") is not None and socket.get("socketIndex") != requirement["socket_index"]:
+                        continue
                 match_index = index
                 break
             if match_index is None:
@@ -570,10 +659,22 @@ def _target_value(snapshot: Any, state: dict[str, Any], target: dict[str, Any], 
         return metrics["completed_runs"]
     if kind in {"DUNGEON_CLEARS", "DUNGEON_CLEAR_COUNT"}:
         dungeon = str(target.get("dungeon_id", target.get("dungeonId", "")))
-        return metrics["dungeon_clears"].get(dungeon, 0)
+        count = metrics["dungeon_clears"].get(dungeon, 0)
+        required = target.get("value", target.get("at_least", 1))
+        if isinstance(required, (int, float)) and count >= required:
+            return count
+        if any(r.get("dungeon_id") == dungeon and r.get("cleared") is None for r in metrics.get("run_history", [])):
+            return None
+        return count
     if kind == "DUNGEON_BOSS_CLEAR":
         dungeon = str(target.get("dungeon_id", target.get("dungeonId", "")))
-        return metrics.get("boss_clears", {}).get(dungeon, 0)
+        count = metrics.get("boss_clears", {}).get(dungeon, 0)
+        required = target.get("value", target.get("at_least", 1))
+        if isinstance(required, (int, float)) and count >= required:
+            return count
+        if any(r.get("dungeon_id") == dungeon and r.get("boss_cleared") is None for r in metrics.get("run_history", [])):
+            return None
+        return count
     if kind in {"RESOURCE_AT_LEAST", "CURRENCY_AT_LEAST"}:
         return resource_amount(state, str(target.get("resource_id", target.get("resourceId", ""))))
     if kind == "EXPEDITION_LEVEL":
@@ -590,7 +691,8 @@ def _target_value(snapshot: Any, state: dict[str, Any], target: dict[str, Any], 
         if character_id:
             rows = [row for row in rows if str(row.get("characterId", "")) == character_id]
         values = [row.get(key) for row in rows if isinstance(row.get(key), (int, float))]
-        return max(values) if values else None
+        count = int(target.get("character_count", 1))
+        return sorted(values, reverse=True)[count - 1] if count > 0 and len(values) >= count else None
     if kind == "LEAGUE_TIER":
         for candidate in ("league.season.tierId", "league.tierId", "leagueData.season.tierId"):
             value = _value_at_path(state, candidate)
@@ -598,12 +700,22 @@ def _target_value(snapshot: Any, state: dict[str, Any], target: dict[str, Any], 
                 return value
         return None
     if kind == "SKILL_BUILD":
-        return _skill_build_value(state, target)
+        return _skill_build_value(state, target, snapshot)
     if kind == "ENGRAVING_BUILD":
         return _engraving_build_value(snapshot, state, target)
     if kind == "STABLE_FARM":
-        required = int(target.get("value", target.get("at_least", target.get("amount", 0))) or 0)
-        return metrics.get("max_stable_completed_runs", 0) >= required if required > 0 else None
+        dungeon = str(target.get("dungeon_id", ""))
+        history = [r for r in metrics.get("run_history", []) if not dungeon or r.get("dungeon_id") == dungeon]
+        sample_count = int(target.get("sample_count", target.get("value", 0)) or 0)
+        if sample_count < 1:
+            return None
+        if len(history) < sample_count:
+            return False
+        recent = history[-sample_count:]
+        if any(not isinstance(row.get("cleared"), bool) for row in recent):
+            return None
+        minimum = float(target.get("min_win_rate", 1.0))
+        return sum(row["cleared"] for row in recent) / sample_count >= minimum
     return None
 
 
@@ -656,29 +768,148 @@ def _expedition_level(state: dict[str, Any]) -> int | None:
     return None
 
 
+def _character_busy_sources(state: dict[str, Any], character: dict[str, Any]) -> list[str]:
+    character_id = str(character.get("characterId", ""))
+    sources: list[str] = []
+    if str(character.get("runLockId", "")):
+        sources.append("RUN_LOCK")
+    from .player_policies import _jobs
+    rows = _jobs(state)
+    for job in rows:
+        if str(job.get("characterId", "")) != character_id:
+            continue
+        state_name = str(job.get("state", "")).upper()
+        if state_name in {"RUNNING", "READY"}:
+            kind = str(job.get("kind", job.get("jobKind", "JOB"))).upper() or "JOB"
+            sources.append(f"LIFECYCLE_{kind}_{state_name}")
+    return sorted(set(sources))
+
+
+def _engraving_socket_projection(raw: Any) -> list[dict[str, Any]]:
+    if isinstance(raw, dict):
+        sockets = [value for key, value in raw.items()
+                   if key != "schemaVersion" and isinstance(value, dict)]
+    elif isinstance(raw, list):
+        sockets = [value for value in raw if isinstance(value, dict)]
+    else:
+        return []
+    result = []
+    for socket in sockets:
+        result.append({
+            "socket_index": socket.get("socketIndex"),
+            "option_type": socket.get("optionType"),
+            "tier": socket.get("tier"),
+            "value": socket.get("value"),
+            "occupied": socket.get("occupied") is True,
+        })
+    result.sort(key=lambda row: int(row.get("socket_index") or 0))
+    return result
+
+
+def _equipped_item_projection(state: dict[str, Any], character_id: str) -> tuple[dict[str, str], dict[str, Any]]:
+    inventory = state.get("inventory")
+    if not isinstance(inventory, dict):
+        return {}, {}
+    equipped = inventory.get("equippedByCharacter")
+    slots = equipped.get(character_id) if isinstance(equipped, dict) else None
+    if not isinstance(slots, dict):
+        return {}, {}
+    items = inventory.get("items")
+    if not isinstance(items, dict):
+        items = {}
+    ids: dict[str, str] = {}
+    projected: dict[str, Any] = {}
+    for slot in ("weapon", "armor", "accessory"):
+        item_id = str(slots.get(slot, ""))
+        ids[slot] = item_id
+        if not item_id:
+            continue
+        item = items.get(item_id)
+        if not isinstance(item, dict):
+            continue
+        projected[slot] = {
+            "item_instance_id": item_id,
+            "template_id": str(item.get("templateId", "")),
+            "equipment_level": item.get("equipmentLevel", item.get("itemLevel")),
+            "engraving_sockets": _engraving_socket_projection(item.get("engravingSockets")),
+        }
+    return ids, projected
+
+
+def _skill_slot_metadata_projection(character: dict[str, Any]) -> dict[str, Any]:
+    metadata = character.get("skillSlotMetadata")
+    if not isinstance(metadata, dict):
+        return {}
+    result: dict[str, Any] = {}
+    for index in range(1, 6):
+        slot = f"slot{index}"
+        entry = metadata.get(slot)
+        if not isinstance(entry, dict):
+            continue
+        result[slot] = {
+            "skill_id": str(entry.get("skillId", "")),
+            "mastery_level": entry.get("masteryLevel"),
+            "mastery_exp": entry.get("masteryExp"),
+            "source": entry.get("source"),
+            "grade": entry.get("grade"),
+            "inherited_level": entry.get("inheritedLevel"),
+        }
+    return result
+
+
 def _daily_state_snapshot(state: dict[str, Any], time_ms: int) -> dict[str, Any]:
     resources = state.get("resources") if isinstance(state.get("resources"), dict) else {}
     energy = _energy_view(state) or {}
     characters: list[dict[str, Any]] = []
     for character in sorted(_all_characters(state), key=lambda row: str(row.get("characterId", ""))):
+        character_id = str(character.get("characterId", ""))
+        equipped_item_ids, equipped_items = _equipped_item_projection(state, character_id)
+        busy_sources = _character_busy_sources(state, character)
         row: dict[str, Any] = {
-            "character_id": str(character.get("characterId", "")),
+            "character_id": character_id,
             "level": character.get("level"),
             "promotion": character.get("promotion", character.get("rank")),
             "exp": character.get("exp"),
             "overflow_exp": character.get("overflowExp"),
+            "ability": character.get("ability"),
+            "potential": character.get("potential"),
             "stats": copy.deepcopy(character.get("stats", {})) if isinstance(character.get("stats"), dict) else {},
+            "grade": character.get("grade", character.get("uniqueSkillGrade")),
+            "unique_skill_id": str(character.get("uniqueSkillId", "")),
+            "unique_skill_grade": character.get("uniqueSkillGrade"),
+            "unique_skill_level": character.get("uniqueSkillLevel"),
+            "growth_policy": copy.deepcopy(character.get("growthPolicy", {}))
+                if isinstance(character.get("growthPolicy"), dict) else character.get("growthPolicy"),
+            "skill_slots": copy.deepcopy(character.get("skillSlots", {}))
+                if isinstance(character.get("skillSlots"), dict) else {},
+            "skill_slot_metadata": _skill_slot_metadata_projection(character),
+            "injury": copy.deepcopy(character.get("injury", {}))
+                if isinstance(character.get("injury"), dict) else character.get("injury"),
+            "run_lock_id": str(character.get("runLockId", "")),
+            "run_locked": bool(str(character.get("runLockId", ""))),
+            "busy": bool(busy_sources),
+            "busy_sources": busy_sources,
+            "equipped_item_ids": equipped_item_ids,
+            "equipped_items": equipped_items,
         }
-        mastery = {key: copy.deepcopy(value) for key, value in character.items() if "mastery" in str(key).lower()}
-        if mastery:
-            row["mastery"] = mastery
+        # Combat power is copied only when the authoritative state already exposes it.  No
+        # equipment/stat summation is performed in the balance simulator.
+        for source_key, output_key in (("power", "combat_power"),
+                                       ("combatPower", "combat_power"),
+                                       ("uninjuredPower", "uninjured_power")):
+            value = character.get(source_key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                row[output_key] = value
         pending = character.get("pendingLevelUps")
         if isinstance(pending, dict):
             row["pending_level_ups"] = int(pending.get("count", 0) or 0)
         characters.append(row)
     return {
         "time_ms": int(time_ms),
-        "energy": {"current": energy.get("current"), "max": energy.get("max")},
+        "energy": {"current": energy.get("current"), "max": energy.get("max"),
+                   "next_recharge_source_utc_ms": energy.get("nextRechargeAtUtcMs"),
+                   "next_recharge_elapsed_ms": _source_elapsed_time(state, energy.get("nextRechargeAtUtcMs"))
+                       if energy.get("nextRechargeAtUtcMs", 0) else None},
         "gold": resources.get("gold"),
         "wallet": copy.deepcopy(resources.get("wallet", {})) if isinstance(resources.get("wallet"), dict) else {},
         "stackables": _inventory_stackables(state),
@@ -703,16 +934,27 @@ def _monthly_pass_observed(state: dict[str, Any]) -> bool | None:
 
 def _run_maintenance(adapter: Any, handle: Any, snapshot: Any, state: dict[str, Any],
                      profile: dict[str, Any], now_ms: int, events: list[dict[str, Any]],
-                     energy_tracker: _EnergyOpportunityTracker) -> tuple[dict[str, Any], int]:
+                     energy_tracker: _EnergyOpportunityTracker,
+                     action_budget: dict[str, int] | None = None, *,
+                     until_ms: int | None = None, maintenance_ms: int = 0) -> tuple[dict[str, Any], int]:
     attempted: set[str] = set()
     emitted_delays: set[str] = set()
     completed_actions = 0
     for _ in range(MAX_MAINTENANCE_ACTIONS_PER_WINDOW):
-        planned = plan_maintenance(snapshot, state, profile, now_ms)
+        if isinstance(adapter, GuardedAdapter) and adapter.control.halted:
+            break
+        action_ms = now_ms + completed_actions * maintenance_ms
+        if until_ms is not None and (action_ms >= until_ms or action_ms + maintenance_ms > until_ms):
+            break
+        if action_budget is not None and action_budget.get("remaining", 0) <= 0:
+            _append_delay_events(events, [{"domain": "maintenance", "reason": "AUTO_ACTION_SAFETY_CAP_REACHED",
+                                           "limit": 128}], now_ms)
+            break
+        planned = plan_maintenance(snapshot, state, profile, action_ms)
         for delay in planned["delays"]:
             signature = json.dumps(delay, sort_keys=True, ensure_ascii=False, default=str)
             if signature not in emitted_delays:
-                _append_delay_events(events, [delay], now_ms)
+                _append_delay_events(events, [delay], action_ms)
                 emitted_delays.add(signature)
         candidate = None
         for action in planned["actions"]:
@@ -725,43 +967,69 @@ def _run_maintenance(adapter: Any, handle: Any, snapshot: Any, state: dict[str, 
             break
         signature, action = candidate
         attempted.add(signature)
+        if action_budget is not None:
+            action_budget["remaining"] = max(0, action_budget.get("remaining", 0) - 1)
         before = state
-        result, supported = _call_action(adapter, handle, action["kind"], action["params"], now_ms)
+        result, supported = _call_action(adapter, handle, action["kind"], action["params"], action_ms)
         state = _export(adapter, handle)
-        events.extend(_state_diff_events(before, state, now_ms, action["kind"]))
-        energy_tracker.sync(state, now_ms)
-        events.append(_event(now_ms, "ACTION", action["domain"], action.get("resource_id", ""),
+        events.extend(_state_diff_events(before, state, action_ms, action["kind"]))
+        energy_tracker.sync(state, action_ms)
+        events.append(_event(action_ms, "ACTION", action["domain"], action.get("resource_id", ""),
                              1 if _result_completed(result) else 0,
                              str(result.get("code", result.get("status", action["reason"]))),
                              "runtime_adapter:call_action" if supported else "runtime_adapter:unsupported",
                              {"action": action["kind"], "result": _safe_result(result),
                               "policy_reason": action["reason"]}))
-        if supported and _result_completed(result):
-            completed_actions += 1
+        # A rejected action also occupies the explicitly assumed management time.
+        # Never execute a whole maintenance batch at one clock and charge it later.
+        completed_actions += 1
         if not supported:
             continue
     return state, completed_actions
 
 
-def _profile_setup_evidence(state: dict[str, Any], profile: dict[str, Any],
+def _profile_setup_evidence(snapshot: Any, before_state: dict[str, Any], state: dict[str, Any],
+                            profile: dict[str, Any], setup_result: dict[str, Any] | None,
                             events: list[dict[str, Any]], warnings: list[str]) -> list[_Coverage]:
     result: list[_Coverage] = []
     requested_crystals = int(profile.get("initial_crystals", 0) or 0)
+    before_crystals = resource_amount(before_state, "dimension_crystal")
     observed_crystals = resource_amount(state, "dimension_crystal")
-    if observed_crystals is None:
+    requested_monthly = profile.get("monthly_pass") is True
+    # create_account may already have performed the idempotent initial action.
+    # Its captured before/after evidence, not a second grant expectation, is the
+    # initial endowment boundary. No resource is credited here.
+    initial_evidence = state.get("initialProfileEvidence", {})
+    if isinstance(initial_evidence, dict) and initial_evidence:
+        captured_before = initial_evidence.get("balance_before")
+        if isinstance(captured_before, (int, float)) and not isinstance(captured_before, bool):
+            before_crystals = int(captured_before)
+    try:
+        monthly_daily = int(snapshot.value(
+            "CommerceRuleData", "ruleId", "MONTHLY_DAILY_CRYSTAL_QUANTITY", "numberValue")) if requested_monthly else 0
+    except (AttributeError, KeyError, TypeError, ValueError):
+        monthly_daily = None if requested_monthly else 0
+    setup_ok = setup_result is None or _result_completed(setup_result)
+    expected_after = None
+    if before_crystals is not None and monthly_daily is not None and setup_ok:
+        expected_after = before_crystals + requested_crystals + monthly_daily
+    if requested_crystals == 0 and not requested_monthly:
+        crystal_status = "NOT_REQUESTED"
+    elif observed_crystals is None or expected_after is None:
         crystal_status = "UNKNOWN"
-    elif observed_crystals == requested_crystals:
+    elif observed_crystals == expected_after:
         crystal_status = "MEASURED"
     else:
         crystal_status = "NOT_APPLIED"
-        warnings.append("Requested initial_crystals differs from runtime-exported balance")
+        warnings.append("Initial profile crystal mutation differs from the authored endowment plus monthly day-0 grant")
     result.append(_Coverage("initial_crystals", crystal_status, "RuntimeAdapter.export_state",
-                            "scenario request compared with exported balance"))
+                            "setup before/after balance compared with authored scenario and monthly grant"))
     events.append(_event(0, "PROFILE_CONFIG", "economy", "dimension_crystal", 0,
                          crystal_status, "runtime_adapter:export_state",
-                         {"requested": requested_crystals, "observed": observed_crystals,
+                         {"requested": requested_crystals, "before": before_crystals,
+                          "monthly_day0": monthly_daily, "expected_after": expected_after,
+                          "observed": observed_crystals,
                           "profile_application": state.get("profileApplication")}))
-    requested_monthly = profile.get("monthly_pass") is True
     observed_monthly = _monthly_pass_observed(state)
     if not requested_monthly:
         monthly_status = "NOT_REQUESTED"
@@ -798,6 +1066,8 @@ def _scheduled_actions(profile: dict[str, Any], horizon_days: int) -> list[dict[
             raise SimulationInputError("scheduled action needs kind and object params")
         every = row.get("repeat_every_days")
         count = row.get("repeat_count")
+        if row.get("repeat_daily") is True:
+            every = 1
         if every is None:
             days = [day]
         else:
@@ -835,15 +1105,73 @@ def _execute_scheduled_action(adapter: Any, handle: Any, state: dict[str, Any], 
     return state, completed, supported
 
 
+def _refresh_energy_boundary(adapter: Any, handle: Any, state: dict[str, Any], now_ms: int,
+                             events: list[dict[str, Any]], energy_tracker: _EnergyOpportunityTracker) -> dict[str, Any]:
+    before = state
+    result, supported = _call_action(adapter, handle, "REFRESH_ENERGY", {}, now_ms)
+    state = _export(adapter, handle)
+    if supported:
+        events.extend(_state_diff_events(before, state, now_ms, "REFRESH_ENERGY"))
+        events.append(_event(now_ms, "CLOCK_REFRESH", "economy", "energy", 0,
+                             str(result.get("code", result.get("status", "OK"))),
+                             "runtime_adapter:call_action", _safe_result(result)))
+    energy_tracker.sync(state, now_ms)
+    return state
+
+
+def _sync_run_energy(before: dict[str, Any], after: dict[str, Any], tracker: _EnergyOpportunityTracker,
+                     start_ms: int, end_ms: int, energy_cost: int,
+                     events: list[dict[str, Any]], day_stats: dict[str, Any]) -> None:
+    before_energy = _energy_view(before) or {}
+    after_energy = _energy_view(after) or {}
+    before_current = before_energy.get("current")
+    after_current = after_energy.get("current")
+    if (isinstance(before_current, (int, float)) and isinstance(after_current, (int, float))
+            and after_current <= before_current):
+        tracker.sync(after, start_ms)
+    else:
+        day_stats["energy_cap_loss"] += tracker.spend(energy_cost, start_ms, events)
+    day_stats["energy_cap_loss"] += tracker.advance(end_ms, events)
+    tracker.sync(after, end_ms)
+
+
 def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], profile: dict[str, Any],
                       profile_index: int, replica: int, coverage: list[_Coverage],
                       warnings: list[str]) -> dict[str, Any]:
     warning_start = len(warnings)
+    control = AccountExecutionControl(fail_on_unsupported=scenario.get("fail_on_unsupported", False))
+    adapter = GuardedAdapter(adapter, control)
     seed = _profile_seed(int(scenario.get("seed", 0)), profile_index, replica,
                          scenario.get("paired_initial_conditions", True) is not False)
-    handle = adapter.create_account(seed, copy.deepcopy(profile))
+    try:
+        handle = adapter.create_account(seed, copy.deepcopy(profile))
+    except Exception as exc:
+        control.stop("ERROR_HOST_BOUNDARY", "INITIALIZATION_" + type(exc).__name__.upper(), 0, host_unknown=True)
+        target_ids = [str(t["id"]) for t in scenario.get("targets", []) if t.get("id")]
+        return {"status": "INCOMPLETE", "profile_id": str(profile["id"]), "seed": seed, "replica": replica,
+                "execution_control": control.describe(), "final_state_status": "UNKNOWN_INITIALIZATION_BOUNDARY",
+                "events": [_event(0, "EXECUTION_STOP", "account", "", 0, control.reason, "runtime_adapter:create_account",
+                                  {"statePreserved": False})], "daily": [], "metrics": {}, "final_state": {},
+                "milestones": {key: None for key in target_ids}, "milestone_status": {key: "UNKNOWN" for key in target_ids},
+                "coverage": [_Coverage("bootstrap", "ERROR", "runtime_adapter:create_account", control.reason).as_dict()],
+                "warnings": ["Account initialization failed; no player outcome is estimated"]}
     state = _export(adapter, handle)
-    events: list[dict[str, Any]] = []
+    setup_before_state = copy.deepcopy(state)
+    from .resource_ledger import balance_snapshot
+    opening_balances = balance_snapshot(setup_before_state)
+    setup_result: dict[str, Any] | None = None
+    events: list[dict[str, Any]] = BoundedEvents(control, int(scenario.get("max_events_per_account", 100000)))
+    captured = state.get("initialProfileEvidence")
+    if isinstance(captured, dict) and isinstance(captured.get("balance_before"), (int, float)):
+        opening_balances["resources.wallet.dimension_crystal"] = captured["balance_before"]
+        amount = captured.get("balance_after", captured["balance_before"]) - captured["balance_before"]
+        if amount:
+            events.append(_event(0, "STATE_DELTA", "economy", "resources.wallet.dimension_crystal", amount,
+                                 "INITIAL_PROFILE", "runtime_adapter:initialProfileEvidence",
+                                 {"before": captured["balance_before"], "after": captured.get("balance_after"),
+                                  "scenario_initial_crystals": captured.get("scenario_initial_crystals"),
+                                  "monthly_day0": captured.get("initial_monthly_daily_crystals"),
+                                  "evidence": captured.get("evidence")}))
     account_coverage = [copy.deepcopy(entry) for entry in coverage]
     if int(profile.get("initial_crystals", 0) or 0) > 0 or profile.get("monthly_pass") is True:
         before = state
@@ -858,39 +1186,95 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                               "scenario_endowment": True}))
         if not setup_supported or not _result_completed(setup_result):
             warnings.append("Initial profile endowment/entitlement could not be applied by the runtime adapter")
-    account_coverage.extend(_profile_setup_evidence(state, profile, events, warnings))
+    account_coverage.extend(_profile_setup_evidence(
+        snapshot, setup_before_state, state, profile, setup_result, events, warnings))
     targets = [target for target in scenario.get("targets", []) if isinstance(target, dict)]
     milestones: dict[str, int | None] = {str(target.get("id")): None for target in targets if target.get("id")}
     metrics: dict[str, Any] = {"completed_runs": 0, "run_attempts": 0, "dungeon_clears": {},
+                               "league_match_attempts": 0, "league_matches_completed": 0,
+                               "league_planned_unknown": 0,
                                "boss_clears": {}, "stable_completed_runs": 0,
-                               "max_stable_completed_runs": 0}
+                               "max_stable_completed_runs": 0, "run_history": []}
     _mark_milestones(snapshot, state, targets, milestones, metrics, 0)
 
     timing = scenario["timing"]
     assumed_run_ms = max(1, int(float(timing["assumed_run_minutes"]) * MINUTE_MS))
     active_fraction = float(timing.get("active_fraction", 1.0))
     maintenance_ms = max(0, int(float(timing.get("maintenance_minutes", 0) or 0) * MINUTE_MS))
+    league_run_ms = max(1, int(float(timing.get("league_run_minutes", timing["assumed_run_minutes"])) * MINUTE_MS))
     horizon_days = int(scenario["horizon_days"])
-    windows = sorted(profile.get("login_windows", []), key=lambda row: int(row.get("start_minute", 0)))
+    ordinary_windows = profile.get("login_windows", [])
     scheduled = _scheduled_actions(profile, horizon_days)
     scheduled_done: set[tuple[int, int]] = set()
+    scheduled_kinds = {str(action.get("kind", "")).upper() for action in scheduled}
+    maintenance_cfg = profile.get("maintenance") if isinstance(profile.get("maintenance"), dict) else {}
+    has_investment_policy = bool(profile.get("engraving_targets")) and (
+        maintenance_cfg.get("auto_engrave") is True or maintenance_cfg.get("auto_inherit") is True)
+    if profile.get("purchase_policy"):
+        account_coverage.append(_Coverage("purchase_policy", "AVAILABLE", "profile.purchase_policy.reserve_crystals",
+                                          "Shared reserve applies to automatic energy, ticket and engraving spending"))
+    if maintenance_cfg.get("auto_engrave") is True and not has_investment_policy and not (scheduled_kinds & {
+            "PREPARE_CHAOS_ENGRAVING", "RESOLVE_CHAOS_ENGRAVING", "TARGETED_ENGRAVING", "REFINE_ENGRAVING"}):
+        warnings.append("auto_engrave has no automatic chooser; no engraving resources are spent without scheduled actions")
+        account_coverage.append(_Coverage("auto_engrave", "UNMODELED_POLICY", "profile.maintenance",
+                                          "Explicit engraving actions are required"))
+    if maintenance_cfg.get("auto_inherit") is True and not has_investment_policy and "INHERIT_ENGRAVING" not in scheduled_kinds:
+        warnings.append("auto_inherit has no automatic chooser; inheritance remains unmodeled without a scheduled action")
+        account_coverage.append(_Coverage("auto_inherit", "UNMODELED_POLICY", "profile.maintenance",
+                                          "Explicit inheritance actions are required"))
+    if has_investment_policy:
+        account_coverage.append(_Coverage("investment_policy", "AVAILABLE", "investment_policy.plan_investment",
+            "Explicit preferred option/tier, finite currency and protected-refine/inheritance fees; actual actions decide success"))
+    for option in ("monthly_world_coin_budget", "initial_world_coin_budget", "initial_state"):
+        if profile.get(option):
+            warnings.append(f"Profile option {option} is not connected; use finite initial_crystals and explicit supported actions")
+            account_coverage.append(_Coverage(option, "UNSUPPORTED", "scenario.profile", "Configured option was not silently applied"))
     run_policy, run_policy_reason = _run_policy(snapshot, profile)
     if run_policy is None:
         warnings.append(f"Profile {profile.get('id')} has invalid AutoDirective policy; expeditions are not dispatched")
         account_coverage.append(_Coverage("run_policy", "ERROR", "AutoDirectiveData", run_policy_reason))
     else:
         account_coverage.append(_Coverage("run_policy", "SUPPORTED", "AutoDirectiveData", run_policy))
+    league_per_day = int(profile.get("league_matches_per_day", 0) or 0)
+    league_method = getattr(adapter, "execute_league_match", None)
+    if league_per_day > 0:
+        league_status = "AVAILABLE" if callable(league_method) else "UNSUPPORTED"
+        account_coverage.append(_Coverage("league", league_status, "RuntimeAdapter.execute_league_match",
+                                          f"requested_matches_per_day={league_per_day}"))
+        if not callable(league_method):
+            warnings.append("League matches requested but RuntimeAdapter.execute_league_match is unavailable; league outcomes remain UNKNOWN")
+    else:
+        account_coverage.append(_Coverage("league", "NOT_REQUESTED", "scenario.profile", "league_matches_per_day=0"))
     daily: list[dict[str, Any]] = []
     energy_tracker = _EnergyOpportunityTracker(snapshot, state, 0)
+    clock_floor_ms = 0
+    pending_activity: dict[str, Any] | None = None
     expedition_energy_cost = _catalog_int(snapshot, "PlayerResourceRuleData", "ruleId",
                                            "ENERGY_COST_PER_EXPEDITION", "numberValue") or 0
 
     for day in range(horizon_days):
+        if control.halted:
+            break
+        calendar_start = scenario.get("start_utc_ms")
+        weekend = False
+        if isinstance(calendar_start, int):
+            calendar_date = datetime.fromtimestamp(calendar_start / 1000, timezone.utc) + timedelta(
+                days=day, minutes=int(scenario.get("calendar_timezone_offset_minutes", 540)))
+            weekend = calendar_date.weekday() >= 5
+        windows = sorted(profile.get("weekend_login_windows", ordinary_windows) if weekend else ordinary_windows,
+                         key=lambda row: int(row.get("start_minute", 0)))
+        auto_action_budget = {"remaining": 128}
+        day_start_ms = day * DAY_MS
+        observed_start_ms = max(day_start_ms, clock_floor_ms)
         day_stats = {"day": day, "login_windows": 0, "run_attempts": 0, "completed_runs": 0,
+                     "league_match_attempts": 0, "league_matches_completed": 0,
+                     "league_planned_unknown": 0,
                      "online_window_ms": 0, "simulated_run_time_ms": 0, "assumed_active_ms": 0,
                      "runtime_elapsed_ms": 0, "energy_cap_loss": 0,
-                     "start_snapshot": _daily_state_snapshot(state, day * DAY_MS)}
+                     "start_snapshot": _daily_state_snapshot(state, observed_start_ms)}
         energy_exchanges_remaining = int(profile.get("energy_exchanges_per_day", 0) or 0)
+        league_matches_remaining = league_per_day
+        league_recharges_remaining = int(profile.get("league_recharges_per_day", 0) or 0)
         if day in set(profile.get("absent_days", [])):
             for action in scheduled:
                 key = (action["source_index"], action["time_ms"])
@@ -900,36 +1284,53 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                                          "SCHEDULED_ACTION_ABSENT_DAY", "scenario.scheduled_actions",
                                          {"day": day, "minute": action["minute"]}))
             day_end_ms = (day + 1) * DAY_MS
-            day_stats["energy_cap_loss"] += energy_tracker.advance(day_end_ms, events)
-            day_stats["end_snapshot"] = _daily_state_snapshot(state, day_end_ms)
+            refresh_ms = max(day_end_ms, clock_floor_ms)
+            day_stats["energy_cap_loss"] += energy_tracker.advance(refresh_ms, events)
+            state = _refresh_energy_boundary(adapter, handle, state, refresh_ms, events, energy_tracker)
+            clock_floor_ms = refresh_ms
+            day_stats["boundary_delay_ms"] = refresh_ms - day_end_ms
+            day_stats["end_snapshot"] = _daily_state_snapshot(state, refresh_ms)
+            _mark_milestones(snapshot, state, targets, milestones, metrics, refresh_ms)
             daily.append(day_stats)
             continue
         for window_index, window in enumerate(windows):
+            if control.halted:
+                break
             start_ms = day * DAY_MS + int(window["start_minute"]) * MINUTE_MS
             duration_ms = int(window["duration_minutes"]) * MINUTE_MS
             end_ms = start_ms + duration_ms
             day_stats["login_windows"] += 1
             day_stats["online_window_ms"] += duration_ms
 
-            day_stats["energy_cap_loss"] += energy_tracker.advance(start_ms, events)
+            effective_start_ms = max(start_ms, clock_floor_ms)
+            if effective_start_ms >= end_ms:
+                events.append(_event(end_ms, "DELAY", "account", str(profile.get("id", "")), 0,
+                                     "LOGIN_WINDOW_OVERRUN", "virtual_clock",
+                                     {"planned_start_ms": start_ms, "available_until_ms": end_ms,
+                                      "clock_floor_ms": clock_floor_ms}))
+                continue
+
+            day_stats["energy_cap_loss"] += energy_tracker.advance(effective_start_ms, events)
 
             before = state
             login_result, login_supported = _call_action(
-                adapter, handle, "LOGIN", {"day": day, "window_index": window_index}, start_ms)
+                adapter, handle, "LOGIN", {"day": day, "window_index": window_index}, effective_start_ms)
             state = _export(adapter, handle)
-            events.extend(_state_diff_events(before, state, start_ms, "LOGIN"))
-            energy_tracker.sync(state, start_ms)
-            events.append(_event(start_ms, "LOGIN", "account", str(profile.get("id", "")), 1,
+            events.extend(_state_diff_events(before, state, effective_start_ms, "LOGIN"))
+            energy_tracker.sync(state, effective_start_ms)
+            events.append(_event(effective_start_ms, "LOGIN", "account", str(profile.get("id", "")), 1,
                                  str(login_result.get("code", "OK")),
                                  "runtime_adapter:call_action" if login_supported else "runtime_adapter:unsupported",
-                                 _safe_result(login_result)))
+                                 {**_safe_result(login_result), "planned_start_ms": start_ms}))
             if not login_supported and profile.get("monthly_pass") is True:
                 warnings.append("Monthly-pass login grant could not be verified because LOGIN action is unsupported")
-            cursor_ms = start_ms
+            cursor_ms = effective_start_ms
             window_scheduled = [action for action in scheduled
                                 if start_ms <= action["time_ms"] < end_ms
                                 and (action["source_index"], action["time_ms"]) not in scheduled_done]
-            while window_scheduled and window_scheduled[0]["time_ms"] <= cursor_ms:
+            while (window_scheduled and window_scheduled[0]["time_ms"] <= cursor_ms
+                   and cursor_ms < end_ms and cursor_ms + maintenance_ms <= end_ms and not control.halted
+                   and pending_activity is None):
                 action = window_scheduled.pop(0)
                 key = (action["source_index"], action["time_ms"])
                 state, completed_action, _ = _execute_scheduled_action(
@@ -938,19 +1339,32 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                 if completed_action:
                     cursor_ms += maintenance_ms
                     day_stats["assumed_active_ms"] += maintenance_ms
-            state, maintenance_count = _run_maintenance(adapter, handle, snapshot, state, profile, cursor_ms,
-                                                        events, energy_tracker)
+            maintenance_count = 0
+            if pending_activity is None:
+                state, maintenance_count = _run_maintenance(adapter, handle, snapshot, state, profile, cursor_ms,
+                                                            events, energy_tracker, auto_action_budget,
+                                                            until_ms=end_ms, maintenance_ms=maintenance_ms)
             if maintenance_count:
                 cursor_ms += maintenance_count * maintenance_ms
                 day_stats["assumed_active_ms"] += maintenance_count * maintenance_ms
 
             # Exchanges are a player budget/intention.  The adapter alone decides whether a real,
             # currently-authored exchange exists and whether the account can pay it.
-            while energy_exchanges_remaining > 0:
+            while (energy_exchanges_remaining > 0 and cursor_ms < end_ms
+                   and cursor_ms + maintenance_ms <= end_ms and not control.halted and pending_activity is None):
                 before = state
                 exchange_cfg = scenario.get("energy_exchange", {})
                 exchange_cfg = exchange_cfg if isinstance(exchange_cfg, dict) else {}
                 exchange_mode = str(exchange_cfg.get("mode", "PRODUCT_VALIDATED")).upper()
+                reserve = int((profile.get("purchase_policy") or {}).get("reserve_crystals", 0))
+                crystal_balance = resource_amount(state, "dimension_crystal")
+                exchange_cost = exchange_cfg.get("crystal_cost")
+                if (reserve > 0 and isinstance(crystal_balance, int) and isinstance(exchange_cost, int)
+                        and crystal_balance - exchange_cost < reserve):
+                    events.append(_event(cursor_ms, "DELAY", "economy", "dimension_crystal", 0,
+                                         "ENERGY_EXCHANGE_CRYSTAL_RESERVE", "profile.purchase_policy",
+                                         {"owned": crystal_balance, "reserve": reserve, "cost": exchange_cost}))
+                    break
                 action_kind = "ENERGY_EXCHANGE"
                 params = {"exchange_units": 1}
                 result, supported = _call_action(adapter, handle, action_kind, params, cursor_ms)
@@ -975,10 +1389,17 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                 else:
                     break
 
-            while cursor_ms < end_ms:
+            while cursor_ms < end_ms and not control.halted:
                 next_scheduled = window_scheduled[0] if window_scheduled else None
-                if next_scheduled is not None and next_scheduled["time_ms"] < cursor_ms + assumed_run_ms:
+                is_league_activity = (pending_activity["kind"] == "LEAGUE" if pending_activity is not None
+                                      else league_matches_remaining > 0)
+                planned_activity_ms = (int(pending_activity["remaining_user_ms"]) if pending_activity is not None
+                                       else league_run_ms if is_league_activity else assumed_run_ms)
+                if (pending_activity is None and next_scheduled is not None
+                        and next_scheduled["time_ms"] < cursor_ms + planned_activity_ms):
                     event_ms = max(cursor_ms, next_scheduled["time_ms"])
+                    if event_ms + maintenance_ms > end_ms:
+                        break
                     action = window_scheduled.pop(0)
                     key = (action["source_index"], action["time_ms"])
                     state, completed_action, _ = _execute_scheduled_action(
@@ -988,86 +1409,250 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                     if completed_action:
                         day_stats["assumed_active_ms"] += maintenance_ms
                     continue
-                if cursor_ms + assumed_run_ms > end_ms:
+                if pending_activity is None and cursor_ms + planned_activity_ms > end_ms:
                     break
-                dungeon_id = str(profile.get("target_dungeon_id", ""))
+                if run_policy is None:
+                    if next_scheduled is not None:
+                        cursor_ms = max(cursor_ms, next_scheduled["time_ms"])
+                        continue
+                    break
+
+                if is_league_activity:
+                    resumed = pending_activity is not None
+                    if not resumed:
+                        league_matches_remaining -= 1
+                        metrics["league_match_attempts"] += 1
+                        day_stats["league_match_attempts"] += 1
+                    if not callable(league_method):
+                        unknown_end = cursor_ms + league_run_ms
+                        metrics["league_planned_unknown"] += 1
+                        day_stats["league_planned_unknown"] += 1
+                        events.append(_event(
+                            unknown_end, "LEAGUE_MATCH", "league", "", 0,
+                            "LEAGUE_RUNTIME_UNAVAILABLE", "scenario+runtime_adapter:unavailable",
+                            {"started_at_ms": cursor_ms, "user_time_ms": league_run_ms,
+                             "user_time_source": "scenario.timing.league_run_minutes",
+                             "status": "UNKNOWN"}))
+                        day_stats["assumed_active_ms"] += int(league_run_ms * active_fraction)
+                        cursor_ms = unknown_end
+                        continue
+
+                    before = state
+                    result = _execute_online(adapter, "execute_league_match", (handle, run_policy, int(cursor_ms)), end_ms)
+                    result_dict = result if isinstance(result, dict) else {"ok": bool(result)}
+                    state = _export(adapter, handle)
+                    supported = _result_supported(result_dict)
+                    completed = supported and _result_completed(result_dict)
+                    actual_elapsed = result_dict.get("elapsed_ms")
+                    if isinstance(actual_elapsed, (int, float)) and actual_elapsed >= 0:
+                        day_stats["runtime_elapsed_ms"] += int(actual_elapsed)
+                    source_timing = result_dict.get("timing") if isinstance(result_dict.get("timing"), dict) else {}
+                    paused = result_dict.get("status") == "PAUSED_ONLINE_WINDOW"
+                    source_completed_ms = source_timing.get("completedAtMs", source_timing.get("pausedAtMs"))
+                    if not isinstance(source_completed_ms, (int, float)):
+                        source_completed_ms = cursor_ms
+                    event_ms = end_ms if paused else max(cursor_ms + planned_activity_ms, int(source_completed_ms)) if completed else cursor_ms
+                    occupied_ms = max(0, event_ms - cursor_ms) if completed or paused else 0
+                    if completed or paused:
+                        _sync_run_energy(before, state, energy_tracker, cursor_ms, event_ms,
+                                         0 if resumed else expedition_energy_cost, events, day_stats)
+                        day_stats["simulated_run_time_ms"] += occupied_ms
+                        day_stats["assumed_active_ms"] += int(occupied_ms * active_fraction)
+                    if completed:
+                        metrics["league_matches_completed"] += 1
+                        day_stats["league_matches_completed"] += 1
+                        pending_activity = None
+                    elif not paused:
+                        energy_tracker.sync(state, cursor_ms)
+                    events.extend(_state_diff_events(before, state, event_ms, "LEAGUE_MATCH"))
+                    events.append(_event(
+                        event_ms, "LEAGUE_MATCH", "league", "", 1 if completed else 0,
+                        str(result_dict.get("code", result_dict.get("status", "UNKNOWN"))),
+                        str(result_dict.get("source", "runtime_adapter:execute_league_match")),
+                        {"result": _safe_result(result_dict), "started_at_ms": cursor_ms,
+                         "user_time_ms": occupied_ms, "resumed": resumed, "paused": paused,
+                         "user_time_source": "scenario.timing.league_run_minutes",
+                         "runtime_elapsed_ms": actual_elapsed if isinstance(actual_elapsed, (int, float)) else None,
+                         "source_completed_at_ms": int(source_completed_ms),
+                         "source_timing": source_timing, "terminal": result_dict.get("terminal"),
+                         "host_timing_ms": result_dict.get("hostTimingMs"),
+                         "source_assertions": result_dict.get("sourceAssertions")}))
+                    _mark_milestones(snapshot, state, targets, milestones, metrics, event_ms)
+                    if paused:
+                        pending_activity = {"kind": "LEAGUE", "remaining_user_ms": max(0, planned_activity_ms - occupied_ms)}
+                        cursor_ms = end_ms
+                        break
+                    if completed:
+                        state, maintenance_count = _run_maintenance(
+                            adapter, handle, snapshot, state, profile, event_ms, events, energy_tracker,
+                            auto_action_budget, until_ms=end_ms, maintenance_ms=maintenance_ms)
+                        cursor_ms = event_ms + maintenance_count * maintenance_ms
+                        day_stats["assumed_active_ms"] += maintenance_count * maintenance_ms
+                        _mark_milestones(snapshot, state, targets, milestones, metrics, cursor_ms)
+                    elif result_dict.get("code") == "LEAGUE_TICKET_EMPTY" and league_recharges_remaining > 0:
+                        recharge_cost = _catalog_int(snapshot, "LeagueRuleData", "ruleKey", "TICKET_RECHARGE_COST", "value")
+                        reserve = int((profile.get("purchase_policy") or {}).get("reserve_crystals", 0))
+                        balance = resource_amount(state, "dimension_crystal")
+                        if (recharge_cost is not None and balance is not None and balance - recharge_cost >= reserve
+                                and cursor_ms + maintenance_ms <= end_ms):
+                            before_recharge = state
+                            recharge, recharge_supported = _call_action(adapter, handle, "RECHARGE_LEAGUE_TICKET", {}, cursor_ms)
+                            state = _export(adapter, handle)
+                            events.extend(_state_diff_events(before_recharge, state, cursor_ms, "RECHARGE_LEAGUE_TICKET"))
+                            events.append(_event(cursor_ms, "ACTION", "league", "ticket", 0,
+                                str(recharge.get("code", "UNKNOWN")), "runtime_adapter:RECHARGE_LEAGUE_TICKET",
+                                {"action": "RECHARGE_LEAGUE_TICKET", "result": _safe_result(recharge),
+                                 "configured_daily_purchase_limit": profile.get("league_recharges_per_day"),
+                                 "source_cost": recharge_cost, "crystal_reserve": reserve}))
+                            league_recharges_remaining -= 1
+                            cursor_ms += maintenance_ms
+                            day_stats["assumed_active_ms"] += maintenance_ms
+                            if recharge_supported and _result_completed(recharge):
+                                league_matches_remaining += 1
+                        else:
+                            events.append(_event(cursor_ms, "DELAY", "league", "dimension_crystal", 0,
+                                "LEAGUE_RECHARGE_RESERVE_OR_TIME", "profile+LeagueRuleData", {}))
+                            league_recharges_remaining = 0
+                    elif not supported:
+                        metrics["league_planned_unknown"] += 1
+                        day_stats["league_planned_unknown"] += 1
+                        league_matches_remaining = 0
+                    continue
+
+                resumed = pending_activity is not None
+                selection = ({"dungeon_id": pending_activity["dungeon_id"], "reason": "RESUME_SAME_AUTHORED_JOB",
+                              "evidence": "PREVIOUS_PAUSED_EXPEDITION", "details": {}}
+                             if resumed else choose_dungeon(snapshot, state, profile, metrics["run_history"]))
+                dungeon_id = str(selection["dungeon_id"])
+                events.append(_event(cursor_ms, "DUNGEON_SELECTION", "exploration", dungeon_id, 0,
+                                     selection["reason"], "dungeon_policy:actual_catalog_and_observed_history",
+                                     {"evidence": selection["evidence"], "details": selection["details"]}))
                 policy = run_policy
-                if not dungeon_id or policy is None:
+                if not dungeon_id:
                     warnings.append(f"Profile {profile.get('id')} has no target_dungeon_id")
                     break
+                if policy is None:
+                    break
                 before = state
-                result = adapter.execute_expedition(handle, dungeon_id, policy, int(cursor_ms))
+                result = _execute_online(adapter, "execute_expedition", (handle, dungeon_id, policy, int(cursor_ms)), end_ms)
                 result_dict = result if isinstance(result, dict) else {"ok": bool(result)}
                 state = _export(adapter, handle)
-                metrics["run_attempts"] += 1
-                day_stats["run_attempts"] += 1
+                if not resumed:
+                    metrics["run_attempts"] += 1
+                    day_stats["run_attempts"] += 1
                 actual_elapsed = result_dict.get("elapsed_ms")
                 if isinstance(actual_elapsed, (int, float)) and actual_elapsed >= 0:
                     day_stats["runtime_elapsed_ms"] += int(actual_elapsed)
                 completed = _result_completed(result_dict)
-                cleared = completed and _explicit_dungeon_clear(result_dict)
-                event_ms = cursor_ms + assumed_run_ms if completed else cursor_ms
-                if completed:
-                    before_energy = _energy_view(before) or {}
-                    after_energy = _energy_view(state) or {}
-                    before_current = before_energy.get("current")
-                    after_current = after_energy.get("current")
-                    if (isinstance(before_current, (int, float)) and isinstance(after_current, (int, float))
-                            and after_current <= before_current):
-                        # The exported post-run state already contains the dispatch debit.  Anchor it
-                        # at run start, then let virtual time advance on the existing recharge cadence.
-                        energy_tracker.sync(state, cursor_ms)
-                    else:
-                        # A settlement-side grant (notably expedition-level +100) can exceed the debit.
-                        # Model only the authored dispatch cost at start and apply the exported net state at end.
-                        day_stats["energy_cap_loss"] += energy_tracker.spend(
-                            expedition_energy_cost, cursor_ms, events)
-                    day_stats["energy_cap_loss"] += energy_tracker.advance(event_ms, events)
-                    energy_tracker.sync(state, event_ms)
-                    day_stats["simulated_run_time_ms"] += assumed_run_ms
-                    day_stats["assumed_active_ms"] += int(assumed_run_ms * active_fraction)
+                cleared = _explicit_dungeon_clear(result_dict) if completed else None
+                boss_cleared = _explicit_boss_clear(result_dict) if completed else None
+                source_timing = result_dict.get("timing") if isinstance(result_dict.get("timing"), dict) else {}
+                paused = result_dict.get("status") == "PAUSED_ONLINE_WINDOW"
+                source_completed_ms = source_timing.get("completedAtMs", source_timing.get("pausedAtMs"))
+                if not isinstance(source_completed_ms, (int, float)):
+                    source_completed_ms = cursor_ms
+                event_ms = end_ms if paused else max(cursor_ms + planned_activity_ms, int(source_completed_ms)) if completed else cursor_ms
+                occupied_ms = max(0, event_ms - cursor_ms) if completed or paused else 0
+                if completed or paused:
+                    _sync_run_energy(before, state, energy_tracker, cursor_ms, event_ms,
+                                     0 if resumed else expedition_energy_cost, events, day_stats)
+                    day_stats["simulated_run_time_ms"] += occupied_ms
+                    day_stats["assumed_active_ms"] += int(occupied_ms * active_fraction)
                 else:
                     energy_tracker.sync(state, cursor_ms)
                 events.extend(_state_diff_events(before, state, event_ms, "EXPEDITION"))
                 if completed:
+                    pending_activity = None
                     metrics["completed_runs"] += 1
                     day_stats["completed_runs"] += 1
+                    metrics["stable_completed_runs"] = metrics["stable_completed_runs"] + 1 if cleared else 0
+                    metrics["max_stable_completed_runs"] = max(metrics["max_stable_completed_runs"],
+                                                                metrics["stable_completed_runs"])
+                    metrics["run_history"].append({"dungeon_id": dungeon_id, "time_ms": event_ms,
+                        "cleared": cleared,
+                        "boss_cleared": boss_cleared})
+                else:
+                    metrics["stable_completed_runs"] = 0
                 if cleared:
                     metrics["dungeon_clears"][dungeon_id] = metrics["dungeon_clears"].get(dungeon_id, 0) + 1
+                if boss_cleared:
+                    metrics["boss_clears"][dungeon_id] = metrics["boss_clears"].get(dungeon_id, 0) + 1
                 source = str(result_dict.get("source", "runtime_adapter:execute_expedition"))
                 events.append(_event(event_ms, "EXPEDITION", "exploration", dungeon_id,
                                      1 if completed else 0, str(result_dict.get("code", result_dict.get("status", "UNKNOWN"))), source,
                                      {"result": _safe_result(result_dict), "started_at_ms": cursor_ms,
-                                      "user_time_ms": assumed_run_ms if completed else 0,
+                                      "user_time_ms": occupied_ms, "resumed": resumed, "paused": paused,
                                       "user_time_source": "scenario.timing.assumed_run_minutes",
                                       "runtime_elapsed_ms": actual_elapsed if isinstance(actual_elapsed, (int, float)) else None,
-                                      "explicit_dungeon_clear": cleared}))
+                                      "source_completed_at_ms": int(source_completed_ms),
+                                      "explicit_dungeon_clear": cleared, "explicit_boss_clear": boss_cleared,
+                                      "source_timing": source_timing, "terminal": result_dict.get("terminal"),
+                                      "host_timing_ms": result_dict.get("hostTimingMs"),
+                                      "source_assertions": result_dict.get("sourceAssertions")}))
                 _mark_milestones(snapshot, state, targets, milestones, metrics, event_ms)
+                if paused:
+                    pending_activity = {"kind": "EXPEDITION", "dungeon_id": dungeon_id, "policy": policy,
+                                        "remaining_user_ms": max(0, planned_activity_ms - occupied_ms)}
+                    cursor_ms = end_ms
+                    break
                 if completed:
-                    state = _run_maintenance(adapter, handle, snapshot, state, profile, event_ms,
-                                             events, energy_tracker)
-                    _mark_milestones(snapshot, state, targets, milestones, metrics, event_ms)
-                    cursor_ms = event_ms
-                if not _result_supported(result_dict) or result_dict.get("code") in {
-                        "UNSUPPORTED", "ENERGY_EMPTY", "LOAD_NOT_READY", "CHARACTER_LEVELUP_PENDING",
-                        "SKILL_CHOICE_PENDING"}:
+                    state, maintenance_count = _run_maintenance(adapter, handle, snapshot, state, profile, event_ms,
+                                                                events, energy_tracker, auto_action_budget,
+                                                                until_ms=end_ms, maintenance_ms=maintenance_ms)
+                    cursor_ms = event_ms + maintenance_count * maintenance_ms
+                    day_stats["assumed_active_ms"] += maintenance_count * maintenance_ms
+                    _mark_milestones(snapshot, state, targets, milestones, metrics, cursor_ms)
+                if not _result_supported(result_dict) or control.halted:
                     break
                 if not completed:
+                    state, wake_ms = _wait_for_progress(adapter, handle, snapshot, state, cursor_ms, end_ms,
+                                                       events, energy_tracker)
+                    if wake_ms is not None:
+                        state, count = _run_maintenance(adapter, handle, snapshot, state, profile, wake_ms,
+                            events, energy_tracker, auto_action_budget, until_ms=end_ms, maintenance_ms=maintenance_ms)
+                        cursor_ms = wake_ms + count * maintenance_ms
+                        day_stats["assumed_active_ms"] += count * maintenance_ms
+                        continue
                     break
 
+            clock_floor_ms = max(clock_floor_ms, cursor_ms)
             day_stats["energy_cap_loss"] += energy_tracker.advance(end_ms, events)
-            _mark_milestones(snapshot, state, targets, milestones, metrics, end_ms)
+            if not control.halted:
+                _mark_milestones(snapshot, state, targets, milestones, metrics, max(end_ms, clock_floor_ms))
+        if control.halted:
+            day_stats["observation_status"] = "PARTIAL_DAY"
+            day_stats["end_snapshot"] = _daily_state_snapshot(state, control.last_verified_at_ms)
+            daily.append(day_stats)
+            break
+        for action in scheduled:
+            key = (action["source_index"], action["time_ms"])
+            if action["day"] == day and key not in scheduled_done:
+                scheduled_done.add(key)
+                events.append(_event(action["time_ms"], "DELAY", "account", action["kind"], 0,
+                                     "SCHEDULED_ACTION_OUTSIDE_LOGIN_WINDOW", "scenario.scheduled_actions",
+                                     {"day": day, "minute": action["minute"]}))
         day_end_ms = (day + 1) * DAY_MS
-        day_stats["energy_cap_loss"] += energy_tracker.advance(day_end_ms, events)
-        day_stats["end_snapshot"] = _daily_state_snapshot(state, day_end_ms)
+        refresh_ms = max(day_end_ms, clock_floor_ms)
+        day_stats["energy_cap_loss"] += energy_tracker.advance(refresh_ms, events)
+        state = _refresh_energy_boundary(adapter, handle, state, refresh_ms, events, energy_tracker)
+        clock_floor_ms = refresh_ms
+        day_stats["boundary_delay_ms"] = refresh_ms - day_end_ms
+        day_stats["end_snapshot"] = _daily_state_snapshot(state, refresh_ms)
+        _mark_milestones(snapshot, state, targets, milestones, metrics, refresh_ms)
         daily.append(day_stats)
 
-    horizon_ms = horizon_days * DAY_MS
-    _mark_milestones(snapshot, state, targets, milestones, metrics, horizon_ms)
+    horizon_ms = max(horizon_days * DAY_MS, clock_floor_ms)
+    metrics["in_progress_activities"] = int(pending_activity is not None)
+    metrics["energy_net_expedition_outflow"] = -sum(e["delta"] for e in events
+        if e.get("kind") == "STATE_DELTA" and e.get("reason") == "EXPEDITION"
+        and e.get("resource_id") == "resources.energy.current" and e["delta"] < 0)
+    if not control.halted:
+        _mark_milestones(snapshot, state, targets, milestones, metrics, horizon_ms)
     supported_target_kinds = {
         "RUNS", "RUN_COUNT", "EXPEDITION_RUNS", "DUNGEON_CLEARS", "DUNGEON_CLEAR_COUNT",
-        "RESOURCE_AT_LEAST", "CURRENCY_AT_LEAST", "EXPEDITION_LEVEL", "CHARACTER_LEVEL",
-        "CHARACTER_PROMOTION", "LEAGUE_TIER",
+        "DUNGEON_BOSS_CLEAR", "RESOURCE_AT_LEAST", "CURRENCY_AT_LEAST", "EXPEDITION_LEVEL",
+        "CHARACTER_LEVEL", "CHARACTER_PROMOTION", "LEAGUE_TIER", "SKILL_BUILD",
+        "ENGRAVING_BUILD", "STABLE_FARM",
     }
     milestone_status: dict[str, str] = {}
     for target in targets:
@@ -1079,8 +1664,20 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
         else:
             try:
                 observable = _target_value(snapshot, state, target, metrics)
-                known_kind = bool(target.get("path")) or str(target.get("kind", "")).upper() in supported_target_kinds
-                milestone_status[target_id] = "CENSORED" if known_kind and observable is not None else "UNKNOWN"
+                kind = str(target.get("kind", "")).upper()
+                known_kind = bool(target.get("path")) or kind in supported_target_kinds
+                if kind == "LEAGUE_TIER":
+                    league_progress = any(
+                        event.get("kind") == "LEAGUE_MATCH"
+                        and event.get("source") != "scenario+runtime_adapter:unavailable"
+                        and isinstance(event.get("details"), dict)
+                        and isinstance(event["details"].get("result"), dict)
+                        and event["details"]["result"].get("supported", True) is not False
+                        and str(event["details"]["result"].get("status", "")).upper() != "UNSUPPORTED"
+                        for event in events)
+                    milestone_status[target_id] = "CENSORED" if league_progress and observable is not None else "UNKNOWN"
+                else:
+                    milestone_status[target_id] = "CENSORED" if known_kind and observable is not None else "UNKNOWN"
             except (KeyError, TypeError, ValueError):
                 milestone_status[target_id] = "ERROR"
     expedition_events = [event for event in events if event["kind"] == "EXPEDITION"]
@@ -1098,12 +1695,37 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                   entry.source, entry.detail)
         for entry in account_coverage
     ]
+    crystal_spend = -sum(event["delta"] for event in events
+                         if event.get("kind") == "STATE_DELTA"
+                         and event.get("resource_id") == "resources.wallet.dimension_crystal"
+                         and isinstance(event.get("delta"), (int, float)) and event["delta"] < 0)
+    if int(profile.get("initial_crystals", 0) or 0) > 0 and crystal_spend == 0:
+        warnings.append("Initial crystal budget remained unspent; this profile has no measured spending effect")
+        account_coverage.append(_Coverage("spending_policy", "NO_MEASURED_SPEND", "runtime_adapter:export_state",
+                                          "Use scheduled_actions or explicit scenario energy exchange to spend finite budget"))
     account_warnings = sorted(set(warnings[warning_start:]))
+    failed_boundary = control.halted or any(
+        isinstance(event.get("details"), dict)
+        and isinstance(event["details"].get("result"), dict)
+        and (str(event["details"]["result"].get("status", "")).upper() in {"UNSUPPORTED", "ERROR_HOST_BOUNDARY"}
+             or event["details"]["result"].get("supported") is False)
+        for event in events)
+    incomplete_policy = any(entry.status in {"UNSUPPORTED", "UNMODELED_POLICY", "NOT_APPLIED", "ERROR"}
+                            for entry in account_coverage)
+    if failed_boundary or incomplete_policy:
+        for target_id in milestone_status:
+            if milestone_status[target_id] != "REACHED":
+                milestone_status[target_id] = "UNKNOWN"
     return {
+        "status": "INCOMPLETE" if failed_boundary or incomplete_policy else "COMPLETE",
+        "execution_control": control.describe(),
+        "final_state_status": "LAST_VERIFIED_BEFORE_HOST_ERROR" if control.host_state_unknown else
+                              "PARTIAL_OBSERVATION" if control.halted else "OBSERVED_AT_HORIZON",
         "profile_id": str(profile["id"]),
         "seed": seed,
         "replica": replica,
         "events": events,
+        "opening_balances": opening_balances,
         "daily": daily,
         "milestones": milestones,
         "milestone_status": milestone_status,
@@ -1152,8 +1774,10 @@ def simulate(snapshot: Any, scenario: dict[str, Any]) -> dict[str, Any]:
     unknown_target_kinds = sorted({str(target.get("kind", "")) for target in scenario.get("targets", [])
                                    if isinstance(target, dict) and str(target.get("kind", "")).upper() not in {
                                        "RUNS", "RUN_COUNT", "EXPEDITION_RUNS", "DUNGEON_CLEARS",
-                                       "DUNGEON_CLEAR_COUNT", "RESOURCE_AT_LEAST", "CURRENCY_AT_LEAST",
-                                       "EXPEDITION_LEVEL", "CHARACTER_LEVEL", "CHARACTER_PROMOTION", "LEAGUE_TIER"
+                                       "DUNGEON_CLEAR_COUNT", "DUNGEON_BOSS_CLEAR", "RESOURCE_AT_LEAST",
+                                       "CURRENCY_AT_LEAST", "EXPEDITION_LEVEL", "CHARACTER_LEVEL",
+                                       "CHARACTER_PROMOTION", "LEAGUE_TIER", "SKILL_BUILD",
+                                       "ENGRAVING_BUILD", "STABLE_FARM"
                                    } and not target.get("path")})
     if unknown_target_kinds:
         warnings.append("Unsupported target kinds remain UNKNOWN: " + ", ".join(unknown_target_kinds))

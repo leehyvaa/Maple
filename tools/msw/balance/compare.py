@@ -49,7 +49,9 @@ def evaluate_goals(report: dict, goals: dict | None) -> list[dict]:
                 raise InputError(f"Unsupported target statistic: {statistic}")
         elif goal.get("metric"):
             metric = profile["metrics"].get(goal["metric"])
-            if metric and statistic in {"mean", "p10", "p50", "p90"}:
+            if profile.get("incomplete_account_count", 0) or (metric and metric.get("unknown", 0)):
+                reason = "INCOMPLETE_METRIC_POPULATION"
+            elif metric and statistic in {"mean", "p10", "p50", "p90"}:
                 value = metric[statistic]
                 reason = "OBSERVED"
         else:
@@ -130,13 +132,27 @@ def compare_reports(baseline: dict, candidate: dict, goals: dict | None = None) 
         for name, old in profile["metrics"].items():
             new = other["metrics"].get(name)
             if new is not None:
+                valid = not old.get("unknown", 0) and not new.get("unknown", 0)
                 metrics.append({"profile_id": profile["profile_id"], "metric": name,
                                 "baseline_mean": old["mean"], "candidate_mean": new["mean"],
-                                "mean_delta": new["mean"] - old["mean"]})
-    return {"schema_version": 1, "status": "PAIRED_COMPARISON" if all(r["status"] == "COMPARABLE" for r in target_deltas) else "PARTIAL_COMPARISON",
+                                "status": "COMPARABLE" if valid else "UNKNOWN",
+                                "mean_delta": new["mean"] - old["mean"] if valid else None})
+    economy_deltas = []
+    for profile in baseline["summary"]["profiles"]:
+        other = next(p for p in candidate["summary"]["profiles"] if p["profile_id"] == profile["profile_id"])
+        for resource in sorted(set(profile["economy"]) | set(other["economy"])):
+            old, new = profile["economy"].get(resource, {}), other["economy"].get(resource, {})
+            valid = not profile.get("incomplete_account_count", 0) and not other.get("incomplete_account_count", 0)
+            economy_deltas.append({"profile_id": profile["profile_id"], "resource_id": resource,
+                                    "status": "COMPARABLE" if valid else "UNKNOWN",
+                                    **{f"{field}_delta": new.get(field, 0) - old.get(field, 0) if valid else None
+                                       for field in ("inflow", "outflow", "net")},
+                                    "basis": "SAME_POPULATION_TOTAL_NET_RECORDED_STATE_CHANGES"})
+    population_complete = all(str(a.get("status", "COMPLETE")) == "COMPLETE" for a in list(before.values()) + list(after.values()))
+    return {"schema_version": 1, "status": "PAIRED_COMPARISON" if population_complete and all(r["status"] == "COMPARABLE" for r in target_deltas) else "PARTIAL_COMPARISON",
             "baseline_snapshot_id": baseline["snapshot_id"], "candidate_snapshot_id": candidate["snapshot_id"],
             "scenario_hash": baseline["scenario_hash"], "paired_accounts": len(before),
-            "target_deltas": target_deltas, "metric_deltas": metrics,
+            "target_deltas": target_deltas, "metric_deltas": metrics, "economy_deltas": economy_deltas,
             "baseline_goals": evaluate_goals(baseline, goals), "candidate_goals": evaluate_goals(candidate, goals)}
 
 
@@ -144,4 +160,5 @@ def write_comparison(result: dict, output: Path) -> None:
     write_json(output / "comparison.json", result)
     write_csv(output / "target_deltas.csv", result["target_deltas"])
     write_csv(output / "metric_deltas.csv", result["metric_deltas"])
+    write_csv(output / "economy_deltas.csv", result.get("economy_deltas", []))
     write_csv(output / "goal_results.csv", result["candidate_goals"])

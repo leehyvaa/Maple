@@ -58,6 +58,12 @@ class RuntimeAdapterConnectedTests(unittest.TestCase):
         self.assertEqual(result["dungeonId"], "DUN_LOW_FOREST")
         self.assertGreater(result["hostTimingMs"]["total"], 0)
         self.assertNotEqual(before["resources"], result["state"]["resources"])
+        self.assertIn(result["terminal"]["outcomeCode"], {"SUCCESS", "FAILED"})
+        self.assertIn("cleared", result)
+        self.assertTrue(result["sourceAssertions"]["preDispatchAllDomainsExact"])
+        self.assertTrue(all(result["sourceAssertions"]["frozenInputDomainsExact"].values()))
+        self.assertEqual(result["sourcePlayerTime"]["status"], "UNKNOWN")
+        self.assertGreaterEqual(result["storageCostEvidence"]["settlementCallCount"], 1)
         capabilities = adapter.capabilities()
         self.assertEqual(capabilities["expeditions"]["verifiedDungeonIds"], ["DUN_LOW_FOREST"])
         self.assertFalse(capabilities["expeditions"]["allCatalogDungeonsVerified"])
@@ -138,6 +144,29 @@ class RuntimeAdapterConnectedTests(unittest.TestCase):
         self.assertNotEqual(after_first["resources"], after_second["resources"])
         self.assertGreaterEqual(second["timing"]["commandCount"], 1)
         self.assertIn("characters", second["state"])
+
+    def test_league_auto_round_uses_actual_pending_match_and_ack(self) -> None:
+        adapter = RuntimeAdapter(self.snapshot.root, {"runtime": {"max_commands": 192}})
+        handle = adapter.create_account(29, {"segment": "F2P"})
+        result = adapter.execute_league_match(handle, "FAST", 0)
+        self.assertTrue(result["supported"], result)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["source"], "AUTHORED_LEAGUE_AUTO_ROUND")
+        self.assertTrue(result["dungeonId"])
+        self.assertTrue(result["squadId"])
+        begin = result["leagueBegin"]
+        settled = result["leagueSettlement"]
+        self.assertEqual(settled["settlementPhase"], begin["phase"])
+        self.assertEqual(settled["settlementRoundIndex"], begin["roundIndex"])
+        self.assertTrue(settled["settlementId"])
+        self.assertNotEqual(
+            (settled["seasonPhaseAfterSettle"], settled["seasonRoundAfterSettle"]),
+            (str(begin["phase"]), int(begin["roundIndex"])),
+        )
+        self.assertTrue(result["leagueAck"]["ok"])
+        league = adapter.export_state(handle)["league"]
+        self.assertFalse((league.get("pendingSettlement") or {}).get("active") is True)
+        self.assertEqual(str(league.get("lastAcknowledgedSettlementId", "")), settled["settlementId"])
 
 
 if __name__ == "__main__":

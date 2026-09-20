@@ -13,7 +13,7 @@ TARGET_KINDS = {"RUNS", "RUN_COUNT", "EXPEDITION_RUNS", "DUNGEON_CLEARS", "DUNGE
                 "STABLE_FARM", "STATE_VALUE"}
 ROOT_KEYS = {"schema_version", "id", "description", "horizon_days", "seed", "count", "profiles", "targets",
              "timing", "assumptions", "start_utc_ms", "runtime", "energy_exchange", "report_days",
-             "paired_initial_conditions", "max_events_per_account", "fail_on_unsupported"}
+             "paired_initial_conditions", "max_events_per_account", "fail_on_unsupported", "calendar_timezone_offset_minutes"}
 PROFILE_KEYS = {"id", "description", "login_windows", "monthly_pass", "initial_crystals", "energy_exchanges_per_day",
                 "policy", "target_dungeon_id", "maintenance", "skill_priority", "equipment_policy",
                 "engraving_targets", "monthly_world_coin_budget", "initial_world_coin_budget", "purchase_policy",
@@ -82,6 +82,8 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
     _integer(source["max_events_per_account"], "max_events_per_account", 100, 1000000)
     if "start_utc_ms" in source:
         _integer(source["start_utc_ms"], "start_utc_ms", 0, 4102444800000)
+    if "calendar_timezone_offset_minutes" in source:
+        _integer(source["calendar_timezone_offset_minutes"], "calendar_timezone_offset_minutes", -720, 840)
     for field in ("paired_initial_conditions", "fail_on_unsupported"):
         if not isinstance(source[field], bool):
             raise InputError(f"{field} must be boolean")
@@ -108,6 +110,8 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
         _windows(profile.get("login_windows"), f"{identity}.login_windows")
         if "weekend_login_windows" in profile:
             _windows(profile["weekend_login_windows"], f"{identity}.weekend_login_windows")
+            if "start_utc_ms" not in source:
+                raise InputError("weekend_login_windows requires an explicit start_utc_ms calendar date")
         for field in ("initial_crystals", "energy_exchanges_per_day", "monthly_world_coin_budget", "initial_world_coin_budget", "league_matches_per_day", "league_recharges_per_day"):
             if field in profile:
                 _integer(profile[field], f"{identity}.{field}", 0, 1000000000)
@@ -118,6 +122,28 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
             raise InputError("target_dungeon_id is required")
         if known_dungeons is not None and dungeon not in known_dungeons:
             raise InputError(f"Unknown dungeon {dungeon}; no nearest-dungeon fallback")
+        if "dungeon_policy" in profile:
+            _object(profile["dungeon_policy"], "dungeon_policy",
+                    {"mode", "min_clear_samples", "min_clear_rate", "retreat_after_failures"})
+            from .dungeon_policy import _policy_parameters
+            try:
+                _policy_parameters(profile)
+            except ValueError as exc:
+                raise InputError(str(exc)) from exc
+        if "promotion_policy" in profile:
+            promotion = _object(profile["promotion_policy"], "promotion_policy",
+                                {"mode", "min_available_for_expedition"})
+            if promotion.get("mode", "SEQUENTIAL") not in {"SEQUENTIAL", "PARALLEL"}:
+                raise InputError("promotion_policy.mode must be SEQUENTIAL or PARALLEL")
+            _integer(promotion.get("min_available_for_expedition", 3),
+                     "promotion_policy.min_available_for_expedition", 1, 100)
+        for field in ("monthly_world_coin_budget", "initial_world_coin_budget"):
+            if profile.get(field, 0):
+                raise InputError(f"{field} requires a verified SKU/price-to-crystal mapping, which is not supplied; "
+                                 "use a labelled finite initial_crystals scenario instead")
+        if profile.get("initial_state"):
+            raise InputError("Arbitrary initial_state restoration is not verified against the 13 source domains; "
+                             "do not mix invented account state into authored-play samples")
         if "maintenance" in profile:
             maintenance = _object(profile["maintenance"], "maintenance", {"auto_skill", "auto_promote", "auto_equip", "auto_heal", "auto_engrave", "auto_inherit", "auto_claim_objectives", "auto_scout"})
             if any(not isinstance(v, bool) for v in maintenance.values()):
@@ -128,15 +154,70 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
             if not isinstance(profile["scheduled_actions"], list) or len(profile["scheduled_actions"]) > 1000:
                 raise InputError("scheduled_actions must be a list with at most 1000 actions")
             for action in profile["scheduled_actions"]:
-                _object(action, "scheduled action", {"day", "minute", "kind", "params", "repeat_daily"})
+                _object(action, "scheduled action", {"day", "minute", "kind", "params", "repeat_daily", "repeat_every_days", "repeat_count"})
                 _integer(action.get("day", 0), "action.day", 0, source["horizon_days"] - 1)
                 _integer(action.get("minute", 0), "action.minute", 0, 1439)
                 _identifier(action.get("kind"), "action.kind")
                 _object(action.get("params", {}), "action.params")
                 if "repeat_daily" in action and not isinstance(action["repeat_daily"], bool):
                     raise InputError("repeat_daily must be boolean")
+                if "repeat_every_days" in action:
+                    _integer(action["repeat_every_days"], "action.repeat_every_days", 1, source["horizon_days"])
+                if "repeat_count" in action:
+                    _integer(action["repeat_count"], "action.repeat_count", 1, 3650)
+                if "repeat_daily" in action and "repeat_every_days" in action:
+                    raise InputError("Use one repetition form, not two conflicting forms")
+        if "growth_policy" in profile:
+            _identifier(profile["growth_policy"], "growth_policy")
+            if snapshot is not None and profile["growth_policy"] not in {r["policyId"] for r in snapshot.rows("GrowthPolicyData")}:
+                raise InputError("Growth policy must exist in GrowthPolicyData")
         if "skill_priority" in profile and (not isinstance(profile["skill_priority"], list) or any(not isinstance(v, str) for v in profile["skill_priority"])):
             raise InputError("skill_priority must be a list of actual skill identifiers")
+        if "skill_priority" in profile:
+            priority = profile["skill_priority"]
+            if len(priority) != len(set(priority)):
+                raise InputError("skill_priority cannot contain duplicate identifiers")
+            if snapshot is not None:
+                enabled_skills = {r["skillId"] for r in snapshot.rows("SkillCatalogData")
+                                  if str(r.get("enabled", "true")).lower() == "true"}
+                if set(priority) - enabled_skills:
+                    raise InputError("skill_priority contains a skill absent from the enabled snapshot catalog")
+        if "equipment_policy" in profile:
+            equipment = _object(profile["equipment_policy"], "equipment_policy",
+                                {"mode", "same_weapon_family", "stat_weights"})
+            if equipment.get("mode", "HIGHEST_LEVEL_SAME_FAMILY") not in {"HIGHEST_LEVEL_SAME_FAMILY", "STAT_HEURISTIC"}:
+                raise InputError("Unknown equipment_policy.mode")
+            if "same_weapon_family" in equipment and type(equipment["same_weapon_family"]) is not bool:
+                raise InputError("equipment_policy.same_weapon_family must be boolean")
+            weights = _object(equipment.get("stat_weights", {}), "equipment_policy.stat_weights")
+            for key, value in weights.items():
+                _finite(value, f"stat_weights.{key}", -1000000, 1000000)
+            if equipment.get("mode") == "STAT_HEURISTIC" and not weights:
+                raise InputError("STAT_HEURISTIC requires explicit stat_weights, not a fabricated combat power")
+        if "engraving_targets" in profile:
+            if not isinstance(profile["engraving_targets"], list) or len(profile["engraving_targets"]) > 100:
+                raise InputError("engraving_targets must contain at most 100 explicit socket goals")
+            seen_sockets = set()
+            for target in profile["engraving_targets"]:
+                _object(target, "engraving target", {"character_id", "slot", "socket_index", "option_type", "min_tier", "protect_downgrade"})
+                _identifier(target.get("character_id"), "engraving character_id")
+                _integer(target.get("socket_index", 1), "socket_index", 1, 3)
+                if target.get("slot", "WEAPON") not in {"WEAPON", "ARMOR", "ACCESSORY"}:
+                    raise InputError("Unknown engraving equipment slot")
+                key = (target["character_id"], target.get("slot", "WEAPON"), target.get("socket_index", 1))
+                if key in seen_sockets:
+                    raise InputError("Duplicate engraving socket target")
+                seen_sockets.add(key)
+                if "protect_downgrade" in target and not isinstance(target["protect_downgrade"], bool):
+                    raise InputError("protect_downgrade must be boolean")
+                if snapshot is not None:
+                    ranks = {r["tier"] for r in snapshot.rows("EngravingRuleData")}
+                    options = {(r["slot"], r["optionType"]) for r in snapshot.rows("EngravingOptionPoolData") if r.get("enabled") != "false"}
+                    if target.get("min_tier") not in ranks or (target.get("slot", "WEAPON"), target.get("option_type")) not in options:
+                        raise InputError("Engraving target is not in the actual slot/option/tier catalogs")
+        if "purchase_policy" in profile:
+            policy = _object(profile["purchase_policy"], "purchase_policy", {"reserve_crystals"})
+            _integer(policy.get("reserve_crystals", 0), "reserve_crystals", 0, 1000000000)
         if "absent_days" in profile:
             if not isinstance(profile["absent_days"], list):
                 raise InputError("absent_days must be a list")
@@ -156,6 +237,29 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
         if not isinstance(kind, str) or kind.upper() not in TARGET_KINDS:
             raise InputError(f"Unknown target kind: {kind}")
         target["kind"] = kind.upper()
+        if target.get("requirements") is not None:
+            raise InputError("Generic target.requirements is not executable; use explicit skill_ids/options and supported conditions")
+        if target.get("kind") == "SKILL_BUILD" and "path" not in target:
+            if not isinstance(target.get("skill_ids"), list) or not target["skill_ids"]:
+                raise InputError("SKILL_BUILD requires a nonempty skill_ids list")
+            for skill in target["skill_ids"]:
+                if isinstance(skill, str):
+                    if not skill:
+                        raise InputError("Empty skill identifier")
+                else:
+                    _object(skill, "skill_ids entry", {"skill_id", "min_mastery", "slot"})
+                    if not isinstance(skill.get("skill_id"), str) or not skill["skill_id"]:
+                        raise InputError("skill_ids entry requires a nonempty skill_id")
+                    if "min_mastery" in skill:
+                        _integer(skill["min_mastery"], "skill.min_mastery", 0, 100000)
+        if "character_count" in target:
+            _integer(target["character_count"], "target.character_count", 1, 30)
+        if "sample_count" in target:
+            _integer(target["sample_count"], "target.sample_count", 1, 10000)
+        if "min_win_rate" in target:
+            _finite(target["min_win_rate"], "target.min_win_rate", 0, 1)
+        if "mastery_level" in target:
+            _integer(target["mastery_level"], "target.mastery_level", 1, 10)
         for field in ("value", "at_least", "amount"):
             if field in target and isinstance(target[field], (int, float, bool)):
                 _finite(target[field], f"target.{field}", 0, 9007199254740991)
@@ -169,13 +273,24 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
         _integer(exchange.get("energy_gain"), "energy_exchange.energy_gain", 1, 100000)
         if not exchange.get("evidence"):
             raise InputError("The energy exchange needs explicit product or scenario evidence")
+        if exchange.get("enabled") and exchange.get("mode") != "SCENARIO_RULE":
+            raise InputError("No product energy-exchange entry point is verified; enabled exchange requires SCENARIO_RULE")
     if "report_days" in source:
         if not isinstance(source["report_days"], list):
             raise InputError("report_days must be a list")
         for day in source["report_days"]:
             _integer(day, "report_days entry", 1, source["horizon_days"])
     if "runtime" in source:
-        _object(source["runtime"], "runtime")
+        config = _object(source["runtime"], "runtime", {"max_commands", "cache_entries", "profile_json_callers", "fast_json", "verify_json"})
+        if "max_commands" in config:
+            _integer(config["max_commands"], "runtime.max_commands", 1, 4096)
+        if "cache_entries" in config:
+            _integer(config["cache_entries"], "runtime.cache_entries", 1, 100000)
+        for option in ("profile_json_callers", "fast_json", "verify_json"):
+            if option in config and type(config[option]) is not bool:
+                raise InputError(f"runtime.{option} must be boolean")
+        if config.get("verify_json") and not config.get("fast_json"):
+            raise InputError("runtime.verify_json requires runtime.fast_json")
     canonical(source)  # Also rejects non-JSON objects and nested non-finite numbers.
     return source
 

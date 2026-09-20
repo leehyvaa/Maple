@@ -51,7 +51,7 @@ def numeric_paths(value, prefix=""):
         yield prefix, value
     elif isinstance(value, dict):
         for key, item in value.items():
-            if key not in {"schemaVersion", "dataVersion", "seed", "replica"}:
+            if key not in {"schemaVersion", "dataVersion", "seed", "replica", "run_history"}:
                 yield from numeric_paths(item, prefix + ("." if prefix else "") + str(key))
     elif isinstance(value, list):
         for index, item in enumerate(value):
@@ -68,8 +68,10 @@ def balance_key(path):
     if len(parts) == 3 and parts[0] in {"resources", "resourceData"} and parts[1] == "wallet" and parts[2] != "schemaVersion":
         return parts[2]
     if len(parts) >= 3 and parts[0] in {"inventory", "inventoryData"} and parts[1] in {"stackables", "materials"}:
-        if parts[2] != "schemaVersion" and (len(parts) == 3 or (len(parts) == 4 and parts[3] in {"quantity", "amount", "count"})):
-            return parts[2]
+        if parts[2] != "schemaVersion":
+            # Canonical skill-stone IDs contain dots; do not drop their flows.
+            tail = parts[2:-1] if parts[-1] in {"quantity", "amount", "count"} else parts[2:]
+            return ".".join(tail)
     return None
 
 
@@ -128,6 +130,8 @@ def summarize(result, scenario):
         grouped[account["profile_id"]].append(account)
     profiles = []
     for profile_id, members in grouped.items():
+        complete_members = [m for m in members if str(m.get("status", "COMPLETE")).upper() == "COMPLETE"]
+        incomplete_count = len(members) - len(complete_members)
         targets = [summarize_target(members, target, days, scenario["horizon_days"])
                    for target in scenario.get("targets", [])]
         by_day = collections.defaultdict(lambda: collections.defaultdict(list))
@@ -136,9 +140,12 @@ def summarize(result, scenario):
                                                      "has_duration": False, "max_observed_deficit": {}})
         final_values = collections.defaultdict(list)
         for member in members:
-            for path, value in numeric_paths(member.get("metrics", {})):
-                final_values[path].append(value)
+            if str(member.get("status", "COMPLETE")).upper() == "COMPLETE":
+                for path, value in numeric_paths(member.get("metrics", {})):
+                    final_values[path].append(value)
             for row in member.get("daily", []):
+                if row.get("observation_status") == "PARTIAL_DAY":
+                    continue
                 day = int(row["day"])
                 for path, value in numeric_paths(row):
                     if path != "day":
@@ -171,6 +178,8 @@ def summarize(result, scenario):
         for day, fields in sorted(by_day.items()):
             for metric, values in sorted(fields.items()):
                 series.append({"day": day, "metric": metric, "n": len(values), "mean": statistics.fmean(values),
+                               "population": len(members), "missing_accounts": len(members) - len(values),
+                               "estimate_kind": "OBSERVED_COMPLETE_DAY_CONDITIONAL_ON_AVAILABLE_ACCOUNTS",
                                "p10": percentile(values, .1), "p50": percentile(values, .5), "p90": percentile(values, .9)})
         blocked = [{"domain": domain, "reason": reason, "count": data["count"],
                     "affected_accounts": len(data["accounts"]),
@@ -178,9 +187,30 @@ def summarize(result, scenario):
                     "max_observed_deficit": data["max_observed_deficit"],
                     "interpretation": "OBSERVED_BLOCKING_CONDITION_NOT_CAUSAL_TIME_SAVING"}
                    for (domain, reason), data in sorted(blockers.items())]
+        dungeon_observations = collections.defaultdict(list)
+        for member in members:
+            for row in member.get("metrics", {}).get("run_history", []):
+                dungeon_observations[str(row.get("dungeon_id", ""))].append(row.get("cleared"))
+        dungeon_stats = []
+        for dungeon_id, observations in sorted(dungeon_observations.items()):
+            known = [value for value in observations if isinstance(value, bool)]
+            wins = sum(known)
+            dungeon_stats.append({"dungeon_id": dungeon_id, "completed_settlements": len(observations),
+                                  "confirmed_clears": wins, "confirmed_failures": len(known) - wins,
+                                  "unknown_outcomes": len(observations) - len(known),
+                                  "conditional_clear_rate": wins / len(known) if known else None,
+                                  "sampling_interval_95": binomial_interval(wins, len(known)),
+                                  "evidence": "ACTUAL_OBSERVED_OUTCOMES_AT_PLAYED_ACCOUNT_STATES_NOT_FIXED_POWER_WIN_RATE"})
+        for entry in economy.values():
+            entry["basis"] = "NET_CHANGE_PER_ACTION_NOT_GROSS_INTRAACTION_TRANSFERS"
+            entry["incomplete_accounts"] = incomplete_count
         profiles.append({"profile_id": profile_id, "account_count": len(members), "targets": targets,
+                         "complete_account_count": len(complete_members), "incomplete_account_count": incomplete_count,
                          "daily_series": series, "economy": dict(economy), "blockers": blocked,
-                         "metrics": {key: {"n": len(values), "mean": statistics.fmean(values),
+                         "dungeon_statistics": dungeon_stats,
+                         "metrics": {key: {"n": len(values), "population": len(members), "unknown": incomplete_count,
+                                            "status": "OBSERVED" if not incomplete_count else "PARTIAL_POPULATION",
+                                            "mean": statistics.fmean(values),
                                             "p10": percentile(values, .1), "p50": percentile(values, .5),
                                             "p90": percentile(values, .9)}
                                      for key, values in sorted(final_values.items())}})

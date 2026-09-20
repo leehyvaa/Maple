@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from .catalog_snapshot import InputError, canonical, write_json
 from .data_atlas import build_atlas
-from .report import write_atlas, write_csv
+from .report import write_atlas, write_csv, write_report
 
 INTENT_TOPICS = {
     "energy": {"words": ("에너지", "플레이타임", "접속", "충전", "하루", "오래"),
@@ -33,7 +33,8 @@ intent_contract.json의 matched_topics는 검색 힌트이며 분석 결론·권
 1. evidence.json: 실행 범위, UNKNOWN, 유저 시간 가정, 소스/시나리오 해시.
 2. summary.json: 전체 표본을 포함한 목표별 달성률과 P10/P50/P90, 재화 순변동, 관측 병목.
 3. data/atlas.json 및 knobs.csv: 실제 CSV 행 선택자·열·JSON 포인터·현재값·소스 위치.
-4. 원래 report의 events.jsonl/daily.csv: 캐릭터별 성장 및 정확한 시간 순서. 샘플 평균을 확정 규칙처럼 사용하지 않는다.
+4. baseline_report/events.jsonl·characters.csv·skill_slots.csv·resource_flows.csv: 캐릭터별 성장, 숙련도와 시간 순서.
+5. baseline_report/resource_reconciliation.csv: 시작 잔액과 실제 순변동, 종료 잔액의 보존 대조. 샘플 평균을 확정 규칙처럼 사용하지 않는다.
 
 ## 주관적 의도를 수치화하기
 사용자가 "초반은 시원하게, 2차 승급은 너무 지루하지 않게"라고 했다면:
@@ -88,6 +89,10 @@ def create_pack(snapshot, report: dict, intent: str, output: Path) -> dict:
                                          "scenario": report.get("scenario"), "coverage": report.get("coverage"),
                                          "warnings": report.get("warnings"), "execution": report.get("execution")})
     write_json(output / "summary.json", report["summary"])
+    # Keep the exact observed account/slot/ledger evidence with the intent. A
+    # summary-only packet cannot support detailed downstream level design.
+    write_report(report, output / "baseline_report")
+    write_atlas(atlas, output / "baseline_report" / "data")
     write_csv(output / "intent_related_knobs.csv", relevant)
     (output / "intent.txt").write_text(intent, encoding="utf-8")
     (output / "AGENT_WORKFLOW.md").write_text(AGENT_GUIDE, encoding="utf-8")
@@ -100,6 +105,8 @@ def create_pack(snapshot, report: dict, intent: str, output: Path) -> dict:
                 "column": "COLUMN_FROM_ATLAS", "old_value": None, "new_value": None,
                 "rationale": "형식 예시이며 실행 불가. 실제 출처와 목표를 근거로 셀을 선택."}]})
     result = {"status": "READY_FOR_EVIDENCE_BASED_AGENT_REVIEW", "snapshot_id": snapshot.snapshot_id,
+              "detailed_evidence_path": "baseline_report/report.json",
+              "tool_source_hashes": report.get("execution", {}).get("tool_source_hashes"),
               "matched_topic_count": len(matched), "relevant_numeric_cells": len(relevant),
               "automatic_balance_changes": False, "numeric_goal_guessing": False}
     write_json(output / "pack_manifest.json", result)

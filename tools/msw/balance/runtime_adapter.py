@@ -55,6 +55,23 @@ def _safe_int(value: Any, name: str, *, minimum: int = 0) -> int:
     return value
 
 
+def _host_credit_groups(events: list[dict[str, Any]]) -> dict[str, int]:
+    """Apply the same host-port credit arithmetic used by the connected probes."""
+    groups = {"Get": 0, "Set": 0, "Delete": 0}
+    for event in events:
+        method = str(event.get("method", ""))
+        if "Delete" in method:
+            groups["Delete"] += len(event.get("keys") or [])
+            continue
+        group = "Get" if "Get" in method else "Set"
+        values = event.get("values") or {}
+        credits = sum(max(1, math.ceil(int(size) / 4000)) for size in values.values())
+        if method == "TransactSetAndWait":
+            credits *= 2
+        groups[group] += credits
+    return groups
+
+
 def _module_file(module: ModuleType | None) -> Path | None:
     raw = getattr(module, "__file__", None) if module is not None else None
     if not raw:
@@ -63,6 +80,34 @@ def _module_file(module: ModuleType | None) -> Path | None:
         return Path(raw).resolve()
     except OSError:
         return None
+
+
+class _IndexedHarnessPath:
+    """Path-compatible exact mLua lookup backed by the immutable snapshot manifest."""
+
+    def __init__(self, path: Path, project_root: Path, by_name: dict[str, tuple[Path, ...]]) -> None:
+        self._path = Path(path)
+        self._project_root = project_root
+        self._by_name = by_name
+
+    def __truediv__(self, other: Any) -> "_IndexedHarnessPath":
+        return _IndexedHarnessPath(self._path / other, self._project_root, self._by_name)
+
+    def __fspath__(self) -> str:
+        return str(self._path)
+
+    def __str__(self) -> str:
+        return str(self._path)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._path, name)
+
+    def rglob(self, pattern: str):
+        exact_root = self._project_root / "RootDesk/MyDesk"
+        if (self._path == exact_root and isinstance(pattern, str) and pattern.endswith(".mlua")
+                and not any(marker in pattern for marker in ("*", "?", "[", "]"))):
+            return iter(self._by_name.get(pattern, ()))
+        return self._path.rglob(pattern)
 
 
 class _SnapshotModuleRuntime:
@@ -167,6 +212,9 @@ class _AccountState:
     last_case: Any = None
     last_result: dict[str, Any] | None = None
     profile_application: str = "METADATA_ONLY"
+    host_state_unknown: bool = False
+    active_expedition: dict[str, Any] | None = None
+    active_league: dict[str, Any] | None = None
 
 
 class _RuntimeHandle:
@@ -200,12 +248,34 @@ class RuntimeAdapter:
             raise ValueError("max_commands exceeds bounded offline runtime limit")
         cache_entries = runtime_cfg.get("cache_entries", 256)
         self.cache = OutcomeCache(_safe_int(cache_entries, "cache_entries", minimum=1))
+        self.profile_json_callers = runtime_cfg.get("profile_json_callers", False)
+        if type(self.profile_json_callers) is not bool:
+            raise ValueError("runtime.profile_json_callers must be boolean")
+        self.fast_json = runtime_cfg.get("fast_json", False)
+        self.verify_json = runtime_cfg.get("verify_json", False)
+        if type(self.fast_json) is not bool or type(self.verify_json) is not bool:
+            raise ValueError("runtime.fast_json and runtime.verify_json must be boolean")
+        if self.verify_json and not self.fast_json:
+            raise ValueError("runtime.verify_json requires runtime.fast_json")
         self._modules = _SnapshotModuleRuntime(self.snapshot_root)
         self._bootstrap = self._modules.import_module("credit_connected_bootstrap_probe")
         self._authored = self._modules.import_module("credit_authored_exploration_flow_probe")
         self._settlement = self._modules.import_module("credit_connected_settlement_probe")
+        self._install_harness_source_index()
         self._enabled_dungeons = self._read_enabled_dungeons()
         self._verified_dungeons: set[str] = set()
+
+    def _install_harness_source_index(self) -> None:
+        by_name: dict[str, list[Path]] = {}
+        prefix = "RootDesk/MyDesk/"
+        for relative in self.snapshot.manifest.get("files", {}):
+            if relative.startswith(prefix) and relative.endswith(".mlua"):
+                by_name.setdefault(Path(relative).name, []).append(self.snapshot_root / relative)
+        frozen = {name: tuple(paths) for name, paths in by_name.items()}
+        harness = self._modules._snapshot_modules.get("mlua_test_harness")
+        if harness is None:
+            harness = self._modules.import_module("mlua_test_harness")
+        harness.ROOT = _IndexedHarnessPath(self.snapshot_root, self.snapshot_root, frozen)
 
     def _read_enabled_dungeons(self) -> set[str]:
         rows = self.snapshot.rows("DungeonCatalogData")
@@ -218,6 +288,17 @@ class RuntimeAdapter:
         return result
 
     def capabilities(self) -> dict[str, Any]:
+        authored_actions = [
+            "ACK_LEAGUE_SETTLEMENT", "BEGIN_LEAGUE_MATCH", "CANCEL_LIFECYCLE_JOB",
+            "CLAIM_LIFECYCLE_JOB", "DISMANTLE_EQUIPMENT", "EQUIP_ITEM",
+            "EXCHANGE_SKILL_FRAGMENTS", "GET_LEAGUE", "GET_LIFECYCLE", "INHERIT_ENGRAVING",
+            "INSTANT_HEAL", "LOGIN", "PREPARE_CHAOS_ENGRAVING", "PURCHASE_SHOP",
+            "RECHARGE_LEAGUE_TICKET", "REFINE_ENGRAVING", "REFRESH_ENERGY",
+            "REJECT_SKILL_CHOICE", "RESOLVE_CHAOS_ENGRAVING", "RESOLVE_LEVEL_UP",
+            "RESOLVE_SKILL_CHOICE", "START_HEAL", "START_PROMOTION", "START_SCOUT",
+            "SWAP_EQUIPMENT", "TARGETED_ENGRAVING", "UNEQUIP_ITEM", "USE_MASTERY_STONES",
+            "USE_SKILL_STONE", "CLAIM_ALL_OBJECTIVES", "CLAIM_OBJECTIVE_CHOICE",
+        ]
         return {
             "snapshotId": self.snapshot.snapshot_id,
             "authoritativeHostPath": ["bootstrap", "auto_dispatch", "authored_live", "auto_settlement", "ack"],
@@ -229,10 +310,10 @@ class RuntimeAdapter:
                 "sequentialAccountState": True,
             },
             "actions": {
-                "supported": ["RESOLVE_LEVEL_UP", "RESOLVE_SKILL_CHOICE", "REJECT_SKILL_CHOICE"],
-                "unsupported": [
-                    "EQUIP_ITEM", "START_PROMOTION", "CLAIM_LIFECYCLE_JOB", "ENGRAVE", "INHERIT", "LEAGUE",
-                ],
+                "supported": authored_actions,
+                "scenarioConditional": ["ENERGY_EXCHANGE"],
+                "scenarioInput": ["INITIAL_PROFILE"],
+                "unsupported": [],
             },
             "nativeExecution": False,
             "profileApplication": "METADATA_ONLY",
@@ -242,6 +323,34 @@ class RuntimeAdapter:
         if not isinstance(handle, _RuntimeHandle) or handle._owner is not self:
             raise ValueError("handle does not belong to this RuntimeAdapter")
         return handle._state
+
+    def _host_boundary_error(self, state: _AccountState, exc: Exception, kind: str) -> dict[str, Any]:
+        state.host_state_unknown = True
+        result: dict[str, Any] = {
+            "ok": False,
+            "supported": False,
+            "status": "ERROR_HOST_BOUNDARY",
+            "code": self._safe_failure_reason(exc),
+            "kind": kind,
+            "authoritative": False,
+            "statePreserved": False,
+            "snapshotId": self.snapshot.snapshot_id,
+            "failureBoundary": "ACTION_PRODUCT_RUNTIME",
+        }
+        message = str(exc)
+        method = re.search(r"in method '([A-Za-z0-9_]{1,96})'", message)
+        line = re.search(r"\[string \"<python>\"\]:(\d+)", message)
+        missing_global = re.search(r"global '(_[A-Za-z0-9_]{2,128})'", message)
+        missing_method = re.search(r"nil value \(method '([A-Za-z0-9_]{1,96})'\)", message)
+        if method is not None:
+            result["failureMethod"] = method.group(1)
+        if line is not None:
+            result["failureLine"] = int(line.group(1))
+        if missing_global is not None:
+            result["failureDependency"] = missing_global.group(1).removeprefix("_")
+        if missing_method is not None:
+            result["failureMethod"] = missing_method.group(1)
+        return result
 
     @staticmethod
     def _profile_code(seed: int) -> str:
@@ -327,7 +436,7 @@ class RuntimeAdapter:
         state.engine_context["utcMs"] = target
 
     @contextlib.contextmanager
-    def _dispatch_dungeon_override(self, dungeon_id: str) -> Iterator[None]:
+    def _dispatch_dungeon_override(self, dungeon_id: str, squad_id: str | None = None) -> Iterator[None]:
         authored = self._authored
         original = authored._prepare_account_components
 
@@ -335,6 +444,8 @@ class RuntimeAdapter:
             result = original(case, staged_account)
             g = case.lua.globals()
             g.runtimeAdapterDungeonId = dungeon_id
+            if squad_id is not None:
+                g.authoredDispatchSquadId = squad_id
             case.lua.execute(r'''
                 local runtimeAdapterActualStartAuto=_FacilityJobApplicationLogic.StartAutoExploration
                 _FacilityJobApplicationLogic.StartAutoExploration=function(self,owner,squadId,dungeonId,directive,clientActionId,strategyPlanJson)
@@ -402,24 +513,58 @@ class RuntimeAdapter:
     def _runtime_failure(self, state: _AccountState, committed_context: dict[str, Any],
                          exc: Exception, boundary: str, source: str,
                          dungeon_id: str, policy: str) -> dict[str, Any]:
-        state.engine_context = committed_context
-        result = self._unsupported(self._safe_failure_reason(exc), dungeon_id=dungeon_id, policy=policy)
+        # Once dispatch/live/settlement has entered product runtime, host ports may
+        # already have committed.  Do not restore an older clock/context and claim
+        # the account was preserved; poison this handle until the caller rebuilds it.
+        del committed_context
+        result = self._host_boundary_error(state, exc, boundary)
+        result["dungeonId"] = dungeon_id
+        result["policy"] = policy
         result["failureBoundary"] = boundary
         result["failureSource"] = source
-        message = str(exc)
-        method = re.search(r"in method '([A-Za-z0-9_]{1,96})'", message)
-        line = re.search(r"\[string \"<python>\"\]:(\d+)", message)
-        missing_global = re.search(r"global '(_[A-Za-z0-9_]{2,128})'", message)
-        if method is not None:
-            result["failureMethod"] = method.group(1)
-        if line is not None:
-            result["failureLine"] = int(line.group(1))
-        if missing_global is not None:
-            result["failureDependency"] = missing_global.group(1).removeprefix("_")
         return result
 
+    @staticmethod
+    def _terminal_outcome(live: dict[str, Any], settlement: dict[str, Any], squad_id: str) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        after_claim = settlement.get("_actualDomainPayloads", {}).get("afterClaim")
+        if isinstance(after_claim, dict) and isinstance(after_claim.get("PendingJobs"), str):
+            try:
+                jobs = json.loads(after_claim["PendingJobs"]).get("jobs", {})
+                job = jobs.get("AUTO:" + squad_id, {})
+                if isinstance(job, dict) and isinstance(job.get("result"), dict):
+                    result = job["result"]
+            except (json.JSONDecodeError, TypeError):
+                result = {}
+        report = result.get("report") if isinstance(result.get("report"), dict) else {}
+        summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+        settlement = result.get("settlement") if isinstance(result.get("settlement"), dict) else {}
+        outcome_code = str(summary.get("outcomeCode", ""))
+        cleared: bool | None
+        if outcome_code == "SUCCESS":
+            cleared = True
+        elif outcome_code == "FAILED":
+            cleared = False
+        else:
+            cleared = None
+        projected = {
+            "jobState": str(live.get("final", {}).get("state", "")),
+            "runState": str(live.get("final", {}).get("runState", "")),
+            "outcomeCode": outcome_code,
+            "exitCode": str(summary.get("exitCode", "")),
+            "settlementStatus": str(settlement.get("status", result.get("status", ""))),
+            "turns": int(summary.get("turns", 0) or 0),
+            "combatCount": int(summary.get("combatCount", 0) or 0),
+            "eventCount": int(summary.get("eventCount", 0) or 0),
+            "rivalEncounterCount": int(summary.get("rivalEncounterCount", 0) or 0),
+            "bossDefeated": summary.get("bossDefeated") if type(summary.get("bossDefeated")) is bool else None,
+            "hiddenBossDefeated": summary.get("hiddenBossDefeated") if type(summary.get("hiddenBossDefeated")) is bool else None,
+            "cleared": cleared,
+        }
+        return projected
+
     @contextlib.contextmanager
-    def _live_dependency_patch(self) -> Iterator[None]:
+    def _live_dependency_patch(self, squad_id: str | None = None) -> Iterator[None]:
         """Load current source dependencies omitted by the frozen connected probe.
 
         The wrapper runs *after* the probe installs its normal scheduler classes, so
@@ -427,6 +572,7 @@ class RuntimeAdapter:
         does not replace a gameplay method or fabricate an outcome.
         """
         original = self._authored._restore_authored_scheduler
+        original_prepare = self._authored._prepare_account_components
 
         def install(case: Any) -> None:
             original(case)
@@ -437,62 +583,190 @@ class RuntimeAdapter:
             ):
                 if g["_" + name] is None:
                     case.h.load_class(name)
+            if self.fast_json:
+                if __package__:
+                    native_json = importlib.import_module(f"{__package__}.native_json")
+                else:
+                    native_json = importlib.import_module("native_json")
+                native_json.install(case, verify_every_encode=self.verify_json)
+                case.balance_native_json_module = native_json
+            if self.profile_json_callers:
+                case.lua.execute(r'''
+                    runtimeJsonEncodeCallerCounts={}
+                    local runtimeOriginalJsonEncode=_HttpService.JSONEncode
+                    _HttpService.JSONEncode=function(self,value)
+                        local info=debug.getinfo(2,'nl') or {}
+                        local key=tostring(info.name or '?')..':'..tostring(info.currentline or 0)
+                        runtimeJsonEncodeCallerCounts[key]=(runtimeJsonEncodeCallerCounts[key] or 0)+1
+                        return runtimeOriginalJsonEncode(self,value)
+                    end
+                ''')
+
+        def prepare(case: Any, staged_account: dict[str, Any]) -> dict[str, Any]:
+            bridged = original_prepare(case, staged_account)
+            if squad_id is not None:
+                case.lua.globals().authoredDispatchSquadId = squad_id
+                bridged = dict(bridged)
+                bridged["squadId"] = squad_id
+            return bridged
 
         self._authored._restore_authored_scheduler = install
+        self._authored._prepare_account_components = prepare
         try:
             yield
         finally:
             self._authored._restore_authored_scheduler = original
+            self._authored._prepare_account_components = original_prepare
 
-    def execute_expedition(self, handle: object, dungeon_id: str, policy: str, now_ms: int) -> dict:
+    def execute_expedition(self, handle: object, dungeon_id: str, policy: str, now_ms: int,
+                           *, squad_id: str | None = None,
+                           before_auto_ack: Any | None = None,
+                           online_until_ms: int | None = None) -> dict:
         state = self._handle_state(handle)
+        if state.host_state_unknown:
+            return {"ok": False, "supported": False, "status": "ERROR_HOST_BOUNDARY",
+                    "code": "ACCOUNT_HOST_STATE_UNKNOWN", "authoritative": False,
+                    "statePreserved": False, "snapshotId": self.snapshot.snapshot_id}
         if not isinstance(dungeon_id, str) or not dungeon_id:
             raise ValueError("dungeon_id must be nonempty")
         if not isinstance(policy, str) or not policy:
             raise ValueError("policy must be nonempty")
+        if online_until_ms is not None:
+            online_until_ms = _safe_int(online_until_ms, "online_until_ms")
         if dungeon_id not in self._enabled_dungeons:
             return self._unsupported("DUNGEON_NOT_ENABLED_IN_SNAPSHOT", dungeon_id=dungeon_id, policy=policy)
+        active = state.active_expedition
+        if active is not None:
+            if active.get("dungeonId") != dungeon_id or active.get("policy") != policy \
+                    or active.get("requestedSquadId") != squad_id:
+                return {
+                    "ok": False, "supported": True, "status": "REJECTED",
+                    "code": "EXPEDITION_CONTINUATION_MISMATCH", "authoritative": True,
+                    "statePreserved": True, "snapshotId": self.snapshot.snapshot_id,
+                    "dungeonId": dungeon_id, "policy": policy,
+                }
         committed_context = copy.deepcopy(state.engine_context)
         self._set_now(state, now_ms)
-        account_corpus = {
+        account_corpus = (active["accountCorpus"] if active is not None else {
             "scope": "runtime-adapter committed account",
             "profileCode": state.profile_code,
             "_logical": dict(state.logical),
             "_stored": dict(state.stored),
-        }
+        })
         action_id = f"balance-expedition-{state.expedition_index + 1}"
         total_started = time.perf_counter()
-        dispatch_ms = live_ms = settlement_ms = 0.0
+        dispatch_ms = float(active.get("dispatchMs", 0.0)) if active is not None else 0.0
+        live_ms = settlement_ms = 0.0
 
         with self._modules.scope():
+            if active is None:
+                try:
+                    phase_started = time.perf_counter()
+                    codec = self._authored.full_flow.CodecMeter()
+                    with self._dispatch_dungeon_override(dungeon_id, squad_id):
+                        dispatch = self._authored._measure_connected_dispatch(
+                            codec,
+                            state.logical["GameplayFactOutbox"],
+                            policy,
+                            pre_dispatch_account={"logical": dict(state.logical), "stored": dict(state.stored)},
+                            engine_context=state.engine_context,
+                            request_action_id=action_id,
+                            pre_dispatch_records=dict(state.records),
+                            initial_stores=copy.deepcopy(state.stores),
+                        )
+                    dispatch_ms = (time.perf_counter() - phase_started) * 1000.0
+                except (AssertionError, RuntimeError, ValueError) as exc:
+                    return self._runtime_failure(
+                        state, committed_context, exc, "DISPATCH",
+                        "credit_authored_exploration_flow_probe.py:_measure_connected_dispatch",
+                        dungeon_id, policy)
+            else:
+                dispatch = active["dispatch"]
             try:
                 phase_started = time.perf_counter()
-                codec = self._authored.full_flow.CodecMeter()
-                with self._dispatch_dungeon_override(dungeon_id):
-                    dispatch = self._authored._measure_connected_dispatch(
-                        codec,
-                        state.logical["GameplayFactOutbox"],
-                        policy,
-                        pre_dispatch_account={"logical": dict(state.logical), "stored": dict(state.stored)},
-                        engine_context=state.engine_context,
-                        request_action_id=action_id,
-                        pre_dispatch_records=dict(state.records),
-                        initial_stores=copy.deepcopy(state.stores),
-                    )
-                dispatch_ms = (time.perf_counter() - phase_started) * 1000.0
-            except (AssertionError, RuntimeError, ValueError) as exc:
-                return self._runtime_failure(
-                    state, committed_context, exc, "DISPATCH",
-                    "credit_authored_exploration_flow_probe.py:_measure_connected_dispatch",
-                    dungeon_id, policy)
-            try:
-                phase_started = time.perf_counter()
-                with self._live_dependency_patch():
-                    live = self._authored.run_authored_live(
-                        dispatch, max_commands=self.max_commands, include_cold_reconnect=False)
-                case = live.get("_case")
-                if case is None:
-                    raise RuntimeError("authored live result omitted execution case")
+                if online_until_ms is None and active is None:
+                    with self._live_dependency_patch(squad_id):
+                        live = self._authored.run_authored_live(
+                            dispatch, max_commands=self.max_commands, include_cold_reconnect=False)
+                    case = live.get("_case")
+                    if case is None:
+                        raise RuntimeError("authored live result omitted execution case")
+                else:
+                    if __package__:
+                        continuation_module = importlib.import_module(f"{__package__}.runtime_continuation_probe")
+                    else:
+                        continuation_module = importlib.import_module("runtime_continuation_probe")
+                    with self._live_dependency_patch(squad_id):
+                        if active is None:
+                            continuation = continuation_module.start(self, dispatch)
+                        else:
+                            continuation = active["continuation"]
+                            self._authored._install_connected_engine_context(
+                                continuation["case"], state.engine_context)
+                        deadline_utc = (None if online_until_ms is None else
+                                        state.epoch_offset_ms + state.origin_utc_ms + online_until_ms)
+                        advanced = continuation_module.advance(
+                            self, continuation, max_commands=self.max_commands,
+                            online_until_utc_ms=deadline_utc)
+                    if advanced["completed"] is not True:
+                        partial = advanced["snapshot"]
+                        records = dict(state.records)
+                        records.update(partial["records"])
+                        logical = dict(partial["logical"])
+                        if set(logical) != set(ACCOUNT_DOMAINS) \
+                                or any(domain not in records for domain in ACCOUNT_DOMAINS):
+                            raise RuntimeError("continuation pause did not preserve complete account corpus")
+                        state.logical = logical
+                        state.records = records
+                        state.stored = {domain: records[domain] for domain in ACCOUNT_DOMAINS}
+                        state.engine_context = continuation["engineContext"]
+                        stores = copy.deepcopy(dispatch.get("_connectedStores", state.stores))
+                        stores["USER:" + state.profile_code] = dict(records)
+                        state.stores = stores
+                        state.last_case = continuation["case"]
+                        state.active_expedition = {
+                            "dungeonId": dungeon_id, "policy": policy,
+                            "requestedSquadId": squad_id,
+                            "squadId": str(dispatch.get("squadId", squad_id or "")),
+                            "dispatch": dispatch, "accountCorpus": account_corpus,
+                            "continuation": continuation, "dispatchMs": dispatch_ms,
+                        }
+                        current = self.export_state(handle)
+                        live_ms = (time.perf_counter() - phase_started) * 1000.0
+                        return {
+                            "ok": True, "supported": True, "status": "PAUSED_ONLINE_WINDOW",
+                            "code": "ONLINE_WINDOW_END", "authoritative": True,
+                            "statePreserved": False, "resumable": True, "completed": False,
+                            "snapshotId": self.snapshot.snapshot_id,
+                            "seed": state.seed, "expeditionIndex": state.expedition_index,
+                            "dungeonId": dungeon_id, "policy": policy,
+                            "jobId": str(dispatch.get("jobId", "")),
+                            "timing": {
+                                "nowMs": now_ms,
+                                "onlineUntilMs": online_until_ms,
+                                "pausedAtMs": int(state.engine_context["utcMs"])
+                                    - state.epoch_offset_ms - state.origin_utc_ms,
+                                "nextCommandAtMs": int(advanced["nextCommandUtcMs"])
+                                    - state.epoch_offset_ms - state.origin_utc_ms,
+                                "commandCount": int(advanced["commandCount"]),
+                                "ackCount": int(advanced["ackCount"]),
+                            },
+                            "state": current,
+                            "hostTimingMs": {
+                                "dispatch": round(dispatch_ms, 3),
+                                "authoredLive": round(live_ms, 3),
+                                "total": round((time.perf_counter() - total_started) * 1000.0, 3),
+                            },
+                            "sourceAssertions": {
+                                "actualAuthoredSchedulerExecuted": True,
+                                "syntheticOutcomeGenerated": False,
+                                "sameLiveCaseRetainedForResume": True,
+                            },
+                        }
+                    live = advanced["live"]
+                    case = live.get("_case")
+                    if case is None:
+                        raise RuntimeError("continuation live result omitted execution case")
                 live_ms = (time.perf_counter() - phase_started) * 1000.0
             except Exception as exc:
                 return self._runtime_failure(
@@ -502,12 +776,27 @@ class RuntimeAdapter:
             try:
                 phase_started = time.perf_counter()
                 with self._settlement_action_ids(state.expedition_index + 1):
-                    settlement = self._settlement.measure_connected_settlement(
-                        account_corpus,
-                        max_commands=self.max_commands,
-                        supplied_front=(dispatch, live, case),
-                        include_diagnostics=False,
-                    )
+                    original_ack = self._settlement._ack
+                    if before_auto_ack is not None:
+                        callback_called = False
+
+                        def hooked_ack(ack_case: Any, job_id: str, ack_squad_id: str, action: str) -> Any:
+                            nonlocal callback_called
+                            if not callback_called:
+                                before_auto_ack(ack_case, job_id, ack_squad_id)
+                                callback_called = True
+                            return original_ack(ack_case, job_id, ack_squad_id, action)
+
+                        self._settlement._ack = hooked_ack
+                    try:
+                        settlement = self._settlement.measure_connected_settlement(
+                            account_corpus,
+                            max_commands=self.max_commands,
+                            supplied_front=(dispatch, live, case),
+                            include_diagnostics=False,
+                        )
+                    finally:
+                        self._settlement._ack = original_ack
                 settlement_ms = (time.perf_counter() - phase_started) * 1000.0
             except Exception as exc:
                 return self._runtime_failure(
@@ -516,9 +805,22 @@ class RuntimeAdapter:
                     dungeon_id, policy)
 
         if settlement.get("status") != "OK":
-            state.engine_context = committed_context
-            return self._unsupported(str(settlement.get("code", "SETTLEMENT_UNSUPPORTED")),
-                                     dungeon_id=dungeon_id, policy=policy)
+            # `frontUntouched` is the probe's explicit proof that no settlement
+            # product mutation ran.  Only that case can be returned as an ordinary
+            # unsupported boundary.  A product ClaimAuto failure entered the host
+            # and may have committed before returning its rejection.
+            if settlement.get("frontUntouched") is True:
+                return self._unsupported(str(settlement.get("code", "SETTLEMENT_UNSUPPORTED")),
+                                         dungeon_id=dungeon_id, policy=policy)
+            state.host_state_unknown = True
+            return {
+                "ok": False, "supported": True, "status": "REJECTED",
+                "code": str(settlement.get("code", "SETTLEMENT_REJECTED")),
+                "authoritative": True, "statePreserved": False,
+                "hostStateUnknown": True, "failureBoundary": "SETTLEMENT_CLAIM",
+                "dungeonId": dungeon_id, "policy": policy,
+                "snapshotId": self.snapshot.snapshot_id,
+            }
 
         logical = dict(settlement["_actualDomainPayloads"]["afterAck"])
         records = {str(key): str(value) for key, value in settlement["_afterAckRecords"].items()}
@@ -535,6 +837,7 @@ class RuntimeAdapter:
         state.stored = stored
         state.records = records
         state.stores = stores
+        state.active_expedition = None
         state.expedition_index += 1
         self._verified_dungeons.add(dungeon_id)
         state.last_case = settlement.get("_case")
@@ -545,17 +848,42 @@ class RuntimeAdapter:
             "settlementResponse": copy.deepcopy(settlement.get("_successResponse")),
         }
         current = self.export_state(handle)
+        terminal = self._terminal_outcome(live, settlement, str(dispatch.get("squadId", squad_id or "")))
+        normal_storage = settlement.get("normalStorage") if isinstance(settlement.get("normalStorage"), dict) else {}
+        normal_events = normal_storage.get("events") if isinstance(normal_storage.get("events"), list) else []
+        pre_dispatch = dispatch.get("_preDispatchAccount") if isinstance(dispatch.get("_preDispatchAccount"), dict) else {}
+        pre_logical = pre_dispatch.get("logical") if isinstance(pre_dispatch.get("logical"), dict) else {}
+        exact_source_domains = {
+            domain: pre_logical.get(domain) == account_corpus["_logical"].get(domain)
+            for domain in ("Characters", "Squads", "Inventory")
+        }
+        json_callers: list[dict[str, Any]] = []
+        if self.profile_json_callers and state.last_case is not None:
+            counts = state.last_case.lua.globals().runtimeJsonEncodeCallerCounts
+            if counts is not None:
+                json_callers = [
+                    {"caller": str(key), "calls": int(value)} for key, value in counts.items()
+                ]
+                json_callers.sort(key=lambda row: (-row["calls"], row["caller"]))
+                json_callers = json_callers[:20]
+        native_json_stats: dict[str, Any] = {"installed": False}
+        native_json_module = getattr(state.last_case, "balance_native_json_module", None) if state.last_case is not None else None
+        if native_json_module is not None:
+            native_json_stats = _json_clone(native_json_module.statistics(state.last_case))
         return {
             "ok": True,
             "supported": True,
             "code": "OK",
             "status": "OK",
+            "completed": True,
             "authoritative": True,
             "snapshotId": self.snapshot.snapshot_id,
             "seed": state.seed,
             "expeditionIndex": state.expedition_index,
             "dungeonId": dungeon_id,
             "policy": policy,
+            "jobId": str(dispatch.get("jobId", "")),
+            **({"cleared": terminal["cleared"]} if "cleared" in terminal else {}),
             "timing": {
                 "nowMs": now_ms,
                 "completedAtMs": int(state.engine_context["utcMs"]) - state.epoch_offset_ms - state.origin_utc_ms,
@@ -563,8 +891,10 @@ class RuntimeAdapter:
                 "ackCount": int(live.get("commands", {}).get("ackCount", 0)),
                 "steps": int(live.get("commands", {}).get("steps", 0)),
                 "battleReplayCount": int(live.get("commands", {}).get("battleReplayCount", 0)),
+                "decisionTraceCount": len((live.get("_logicalSession") or {}).get("run", {}).get("decisionTrace", [])),
             },
             "outcome": copy.deepcopy(live.get("_result")),
+            "terminal": terminal,
             "state": current,
             "elapsed_ms": max(0, int(state.engine_context["utcMs"])
                               - state.epoch_offset_ms - state.origin_utc_ms - now_ms),
@@ -577,8 +907,26 @@ class RuntimeAdapter:
             "storageCostEvidence": {
                 "dispatch": copy.deepcopy(dispatch.get("cost", {})),
                 "dispatchIndependent": copy.deepcopy(dispatch.get("independentAdditionalCosts", {})),
-                "settlementNormal": copy.deepcopy(settlement.get("normalStorage")),
+                "settlementCreditGroups": _host_credit_groups(normal_events),
+                "settlementCallCount": len(normal_events),
             },
+            "sourceAssertions": {
+                "preDispatchAllDomainsExact": bool(
+                    dispatch.get("preDispatchAccountBridge", {}).get("preDispatchAllDomainsExact")),
+                "frozenInputDomainsExact": exact_source_domains,
+                "actualAuthoredSchedulerExecuted": True,
+                "actualSettlementExecuted": True,
+                "syntheticOutcomeGenerated": False,
+            },
+            "sourcePlayerTime": {
+                "status": "UNKNOWN",
+                "engineElapsedMs": max(0, int(state.engine_context["utcMs"])
+                                       - state.epoch_offset_ms - state.origin_utc_ms - now_ms),
+                "kind": "ENGINE_SIMULATION_TIME_NOT_USER_DURATION",
+            },
+            "nativeJson": native_json_stats,
+            **({"hostDiagnostics": {"jsonEncodeTopCallers": json_callers}}
+               if self.profile_json_callers else {}),
         }
 
     def _decode_domain(self, state: _AccountState, domain: str) -> Any:
@@ -599,6 +947,30 @@ class RuntimeAdapter:
             "expeditionIndex": state.expedition_index,
             "profile": copy.deepcopy(state.profile),
             "profileApplication": state.profile_application,
+            "initialProfileEvidence": copy.deepcopy(getattr(state, "initial_profile_details", {})),
+            "hostStateUnknown": bool(state.host_state_unknown),
+            "runtimeClockElapsedMs": max(0, int(state.engine_context["utcMs"])
+                                         - state.epoch_offset_ms - state.origin_utc_ms),
+            "clock": {
+                "origin_utc_ms": int(state.origin_utc_ms),
+                "source_epoch_offset_ms": int(state.epoch_offset_ms),
+                "elapsed_ms": max(0, int(state.engine_context["utcMs"])
+                                  - state.epoch_offset_ms - state.origin_utc_ms),
+                "source_utc_ms": int(state.engine_context["utcMs"]),
+            },
+            "expeditionContinuationActive": state.active_expedition is not None,
+            "activeExpedition": (None if state.active_expedition is None else {
+                "dungeonId": str(state.active_expedition.get("dungeonId", "")),
+                "policy": str(state.active_expedition.get("policy", "")),
+                "squadId": state.active_expedition.get("squadId"),
+                "jobId": str(state.active_expedition.get("dispatch", {}).get("jobId", "")),
+            }),
+            "activeLeague": (None if state.active_league is None else {
+                "dungeonId": str(state.active_league.get("dungeonId", "")),
+                "squadId": str(state.active_league.get("squadId", "")),
+                "phase": state.active_league.get("begin", {}).get("phase"),
+                "roundIndex": state.active_league.get("begin", {}).get("roundIndex"),
+            }),
             "resources": resources,
             "wallet": copy.deepcopy(resources.get("wallet", {})) if isinstance(resources, dict) else {},
             "energy": copy.deepcopy(resources.get("energy")) if isinstance(resources, dict) else None,
@@ -607,6 +979,8 @@ class RuntimeAdapter:
             "core": core,
             "league": league,
             "pending": pending,
+            "quest_progress": self._decode_domain(state, "QuestProgress"),
+            "achievement_progress": self._decode_domain(state, "AchievementProgress"),
             "roster": {"characters": copy.deepcopy(characters), "squads": squads},
             "progression": {
                 "resourceProgression": copy.deepcopy(resources.get("progression", resources.get("progressionPity", {})))
@@ -624,6 +998,8 @@ class RuntimeAdapter:
         :meth:`sync_action_state` so the same 13-domain corpus is carried forward.
         """
         state = self._handle_state(handle)
+        if state.host_state_unknown:
+            raise RuntimeError("ACCOUNT_HOST_STATE_UNKNOWN")
         if state.last_case is None:
             raise RuntimeError("ACTION_CONTEXT_UNAVAILABLE_BEFORE_EXPEDITION")
         self._set_now(state, now_ms)
@@ -684,9 +1060,17 @@ class RuntimeAdapter:
                 "ResolveSkillChoice", "RejectSkillChoice",
             },
             "PlayerClientSnapshotProjectorLogic": None,
+            "GrowthPolicyRulesLogic": None,
         }
+        actions = importlib.import_module(f"{__package__}.domain_actions" if __package__ else "domain_actions")
+        # load_class returns cached partial prototypes unchanged. Fill missing
+        # authored methods rather than assuming a second load completed them.
+        actions._install_action_dependencies(self, case, "SkillEquipmentApplicationLogic")
         for name, methods in selections.items():
-            case.h.load_class(name, methods)
+            if methods is None:
+                actions._complete_class(self, case, name)
+            else:
+                actions._load_selected(self, case, name, methods)
         # Dispatch intentionally loaded a narrow PlayerDBManager surface.  Add its
         # current projection method without replacing the live manager prototype.
         self._authored._install_source_method(
@@ -698,6 +1082,11 @@ class RuntimeAdapter:
 
     def call_action(self, handle: object, kind: str, params: dict, now_ms: int) -> dict:
         state = self._handle_state(handle)
+        if state.host_state_unknown:
+            return {"ok": False, "supported": False, "status": "ERROR_HOST_BOUNDARY",
+                    "code": "ACCOUNT_HOST_STATE_UNKNOWN", "kind": str(kind).upper(),
+                    "authoritative": False, "statePreserved": False,
+                    "snapshotId": self.snapshot.snapshot_id}
         if not isinstance(kind, str) or not kind:
             raise ValueError("kind must be nonempty")
         if not isinstance(params, dict):
@@ -710,17 +1099,22 @@ class RuntimeAdapter:
                     module = importlib.import_module(f"{__package__}.domain_actions")
                 else:
                     module = importlib.import_module("domain_actions")
-                return module.apply_action(self, handle, kind, params, now_ms)
-            except (AssertionError, RuntimeError, ValueError, KeyError) as exc:
-                result = self._unsupported(self._safe_failure_reason(exc))
-                result.update({"kind": kind, "failureBoundary": "DOMAIN_ACTION_HOST"})
+                result = module.apply_action(self, handle, kind, params, now_ms)
+                if isinstance(result, dict):
+                    mutated = result.get("mutated", result.get("changed", False)) is True
+                    result.setdefault("statePreserved", not mutated)
+                    result.setdefault("authoritative", result.get("supported", True) is not False
+                                      and str(result.get("source", "")).startswith("AUTHORED"))
+                    result.setdefault("snapshotId", self.snapshot.snapshot_id)
                 return result
+            except Exception as exc:
+                return self._host_boundary_error(state, exc, kind)
         if state.last_case is None:
             result = self._unsupported("ACTION_CONTEXT_UNAVAILABLE_BEFORE_EXPEDITION")
             result["kind"] = kind
             return result
 
-        committed_context = copy.deepcopy(state.engine_context)
+        before_logical = dict(state.logical)
         try:
             host = self.action_context(handle, now_ms)
             case, owner = host["case"], host["owner"]
@@ -757,19 +1151,189 @@ class RuntimeAdapter:
                     )
                 ok = result is not None and bool(result.ok)
                 code = str(result.code or ("OK" if ok else "ACTION_FAILED")) if result is not None else "ACTION_FAILED"
-            if not ok:
-                # Current application methods guarantee rollback/no durable mutation on
-                # failure.  Restore only the simulation clock branch as well.
-                state.engine_context = committed_context
-                return {"ok": False, "supported": True, "status": "FAILED", "code": code,
-                        "kind": kind, "authoritative": True, "statePreserved": True,
-                        "snapshotId": self.snapshot.snapshot_id}
             self.sync_action_state(handle, case)
+            mutated = any(state.logical.get(key) != value for key, value in before_logical.items())
+            if not ok:
+                return {"ok": False, "supported": True, "status": "REJECTED", "code": code,
+                        "kind": kind, "authoritative": True, "statePreserved": not mutated,
+                        "snapshotId": self.snapshot.snapshot_id}
             return {"ok": True, "supported": True, "status": "OK", "code": code,
                     "kind": kind, "authoritative": True, "statePreserved": False,
                     "snapshotId": self.snapshot.snapshot_id}
-        except (AssertionError, RuntimeError, ValueError) as exc:
-            state.engine_context = committed_context
-            result = self._unsupported(self._safe_failure_reason(exc))
-            result.update({"kind": kind, "failureBoundary": "ACTION_PRODUCT_RUNTIME"})
-            return result
+        except Exception as exc:
+            return self._host_boundary_error(state, exc, kind)
+
+    def _active_roster_ids(self, state: _AccountState) -> list[str]:
+        squads = self.cache.decode_json(state.logical["Squads"])
+        if not isinstance(squads, dict):
+            raise RuntimeError("SQUAD_PAYLOAD_INVALID")
+        active_id = str(squads.get("activeSquadId", ""))
+        for squad in squads.get("squads", []):
+            if isinstance(squad, dict) and str(squad.get("squadId", "")) == active_id:
+                member_ids = squad.get("memberIds")
+                if isinstance(member_ids, list) and member_ids:
+                    return [str(value) for value in member_ids]
+        raise RuntimeError("ACTIVE_SQUAD_ROSTER_MISSING")
+
+    def execute_league_match(self, handle: object, policy: str, now_ms: int,
+                             *, online_until_ms: int | None = None) -> dict[str, Any]:
+        """Execute one authored AUTO league round through the normal exploration settlement."""
+        state = self._handle_state(handle)
+        if state.host_state_unknown:
+            return {"ok": False, "supported": False, "status": "ERROR_HOST_BOUNDARY",
+                    "code": "ACCOUNT_HOST_STATE_UNKNOWN", "authoritative": False,
+                    "statePreserved": False, "snapshotId": self.snapshot.snapshot_id}
+        if not isinstance(policy, str) or not policy:
+            raise ValueError("policy must be nonempty")
+        if online_until_ms is not None:
+            online_until_ms = _safe_int(online_until_ms, "online_until_ms")
+        started = time.perf_counter()
+        active_league = state.active_league
+        begin_ms = 0.0
+        if active_league is None:
+            try:
+                roster_ids = self._active_roster_ids(state)
+            except Exception as exc:
+                return self._host_boundary_error(state, exc, "BEGIN_LEAGUE_MATCH")
+
+            begin_started = time.perf_counter()
+            begin = self.call_action(handle, "BEGIN_LEAGUE_MATCH", {"character_ids": roster_ids}, now_ms)
+            begin_ms = (time.perf_counter() - begin_started) * 1000.0
+            if begin.get("supported") is False or begin.get("ok") is not True:
+                return {**begin, "source": "AUTHORED_LEAGUE_BEGIN",
+                        "hostTimingMs": {"beginLeague": round(begin_ms, 3)}}
+            dungeon_id = str(begin.get("dungeonId", ""))
+            league_squad_id = str(begin.get("squadId", ""))
+            if not dungeon_id or not league_squad_id:
+                state.host_state_unknown = True
+                return {"ok": False, "supported": False, "status": "ERROR_HOST_BOUNDARY",
+                        "code": "LEAGUE_BEGIN_IDENTITY_MISSING", "authoritative": False,
+                        "statePreserved": False, "source": "AUTHORED_LEAGUE_BEGIN",
+                        "snapshotId": self.snapshot.snapshot_id}
+
+            after_begin = self.export_state(handle)
+            pending_match = after_begin.get("league", {}).get("pendingMatch", {})
+            if not isinstance(pending_match, dict) or pending_match.get("active") is not True \
+                    or str(pending_match.get("progressMode", "")) != "AUTO" \
+                    or str(pending_match.get("dungeonId", "")) != dungeon_id \
+                    or str(pending_match.get("squadId", "")) != league_squad_id:
+                state.host_state_unknown = True
+                return {"ok": False, "supported": False, "status": "ERROR_HOST_BOUNDARY",
+                        "code": "LEAGUE_PENDING_MATCH_MISMATCH", "authoritative": False,
+                        "statePreserved": False, "source": "AUTHORED_LEAGUE_BEGIN",
+                        "snapshotId": self.snapshot.snapshot_id}
+            state.active_league = {
+                "dungeonId": dungeon_id,
+                "squadId": league_squad_id,
+                "policy": policy,
+                "begin": {"phase": begin.get("phase"), "roundIndex": begin.get("roundIndex")},
+                "beginMs": begin_ms,
+            }
+        else:
+            if str(active_league.get("policy", "")) != policy:
+                return {"ok": False, "supported": True, "status": "REJECTED",
+                        "code": "LEAGUE_CONTINUATION_POLICY_MISMATCH", "authoritative": True,
+                        "statePreserved": True, "completed": False,
+                        "snapshotId": self.snapshot.snapshot_id}
+            dungeon_id = str(active_league.get("dungeonId", ""))
+            league_squad_id = str(active_league.get("squadId", ""))
+            begin = dict(active_league.get("begin", {}))
+            begin_ms = float(active_league.get("beginMs", 0.0) or 0.0)
+            if not dungeon_id or not league_squad_id:
+                return self._host_boundary_error(
+                    state, RuntimeError("LEAGUE_CONTINUATION_IDENTITY_MISSING"), "BEGIN_LEAGUE_MATCH")
+
+        league_capture: dict[str, Any] = {}
+
+        def settle_before_auto_ack(case: Any, job_id: str, squad_id: str) -> None:
+            try:
+                if __package__:
+                    actions = importlib.import_module(f"{__package__}.domain_actions")
+                else:
+                    actions = importlib.import_module("domain_actions")
+                actions._install_league(self, case)
+                g = case.lua.globals()
+                owner = g.owner
+                pending = owner.GetComponent(owner, "script.PendingJobComponent")
+                data = pending.GetData(pending)
+                job = data["jobs"]["AUTO:" + squad_id]
+                app = g._LeagueApplicationLogic
+                action_id = f"balance-league-settle-{state.expedition_index + 1}"
+                response = actions._league_store_transaction(
+                    case, owner,
+                    lambda: app.SettleAutoMatch(app, owner, job_id, job, action_id))
+                if response.get("ok") is not True:
+                    raise RuntimeError("LEAGUE_SETTLE_" + str(response.get("code", "FAILED")))
+                league_component = owner.GetComponent(owner, "script.PlayerLeagueComponent")
+                league_data = actions._plain(case, league_component.GetData(league_component))
+                settlement_row = league_data.get("pendingSettlement", {})
+                if not isinstance(settlement_row, dict) or settlement_row.get("active") is not True:
+                    raise RuntimeError("LEAGUE_SETTLEMENT_NOT_PERSISTED")
+                league_capture.update({
+                    "settlementId": str(settlement_row.get("settlementId", "")),
+                    "settlementPhase": str(settlement_row.get("phase", "")),
+                    "settlementRoundIndex": int(settlement_row.get("roundIndex", 0) or 0),
+                    "seasonPhaseAfterSettle": str((league_data.get("season") or {}).get("phase", "")),
+                    "seasonRoundAfterSettle": int((league_data.get("season") or {}).get("currentRound", 0) or 0),
+                })
+            except Exception:
+                raise
+
+        run = self.execute_expedition(
+            handle, dungeon_id, policy, now_ms,
+            squad_id=league_squad_id,
+            before_auto_ack=settle_before_auto_ack,
+            online_until_ms=online_until_ms)
+        if run.get("status") == "PAUSED_ONLINE_WINDOW":
+            return {**run, "source": "AUTHORED_LEAGUE_AUTO_EXPLORATION",
+                    "completed": False, "leagueContinuationActive": True,
+                    "leagueBegin": {"phase": begin.get("phase"), "roundIndex": begin.get("roundIndex")}}
+        if run.get("ok") is not True:
+            return {**run, "source": "AUTHORED_LEAGUE_AUTO_EXPLORATION",
+                    "leagueBegin": {"phase": begin.get("phase"), "roundIndex": begin.get("roundIndex")}}
+        settlement_id = str(league_capture.get("settlementId", ""))
+        if not settlement_id:
+            state.host_state_unknown = True
+            return {"ok": False, "supported": False, "status": "ERROR_HOST_BOUNDARY",
+                    "code": "LEAGUE_SETTLEMENT_ID_MISSING", "authoritative": False,
+                    "statePreserved": False, "source": "AUTHORED_LEAGUE_SETTLEMENT",
+                    "snapshotId": self.snapshot.snapshot_id}
+        if state.active_league is not None:
+            state.active_league["settlement"] = dict(league_capture)
+
+        ack_now = int(run.get("timing", {}).get("completedAtMs", now_ms))
+        ack = self.call_action(handle, "ACK_LEAGUE_SETTLEMENT", {"settlement_id": settlement_id}, ack_now)
+        if ack.get("supported") is False or ack.get("ok") is not True:
+            return {**ack, "source": "AUTHORED_LEAGUE_ACK", "leagueSettlement": league_capture}
+        final_state = self.export_state(handle)
+        final_league = final_state.get("league", {})
+        final_pending = final_league.get("pendingSettlement", {}) if isinstance(final_league, dict) else {}
+        if isinstance(final_pending, dict) and final_pending.get("active") is True:
+            state.host_state_unknown = True
+            return {"ok": False, "supported": False, "status": "ERROR_HOST_BOUNDARY",
+                    "code": "LEAGUE_SETTLEMENT_ACK_NOT_DURABLE", "authoritative": False,
+                    "statePreserved": False, "source": "AUTHORED_LEAGUE_ACK",
+                    "snapshotId": self.snapshot.snapshot_id}
+
+        state.active_league = None
+        final_state = self.export_state(handle)
+        host_timing = dict(run.get("hostTimingMs", {}))
+        host_timing["beginLeague"] = round(begin_ms, 3)
+        host_timing["totalLeagueRound"] = round((time.perf_counter() - started) * 1000.0, 3)
+        return {
+            "ok": True, "supported": True, "status": "OK", "code": "OK", "completed": True,
+            "authoritative": True, "statePreserved": False,
+            "source": "AUTHORED_LEAGUE_AUTO_ROUND",
+            "snapshotId": self.snapshot.snapshot_id,
+            "dungeonId": dungeon_id, "squadId": league_squad_id,
+            "jobId": str(run.get("jobId", "")),
+            "cleared": run.get("cleared") if "cleared" in run else None,
+            "elapsed_ms": run.get("elapsed_ms"),
+            "timing": copy.deepcopy(run.get("timing", {})),
+            "hostTimingMs": host_timing,
+            "terminal": copy.deepcopy(run.get("terminal", {})),
+            "leagueBegin": {"phase": begin.get("phase"), "roundIndex": begin.get("roundIndex")},
+            "leagueSettlement": league_capture,
+            "leagueAck": {"code": ack.get("code"), "ok": ack.get("ok")},
+            "state": final_state,
+        }
