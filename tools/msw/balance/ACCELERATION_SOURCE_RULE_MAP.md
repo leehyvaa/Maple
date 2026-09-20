@@ -61,6 +61,22 @@ live와 같은 접속 마감/ACK/시각을 보장했다고 주장하지 않는�
 CLAIMABLE 전이는 보존 대상이다. `Shared/Storage/ExplorationCheckpointStorageLogic.mlua:SaveEncoded`
 25행은 저장용 GUID를 소비하므로 저장 경량화가 그 뒤 아이템 ID/난수에 주는 영향을 별도로 대조한다.
 
+`fast_expedition.py:balanceLightRebase`는 매 접속 window에 현재 PendingJobs를 다시 읽고
+이전 window가 확정한 AUTO job의 identity/version/checkpoint와 대조한다. 독립 SCOUT/
+치료/승급의 READY 갱신은 최신 aggregate에 남긴다. 최초 window의 `balanceLightData`를
+재사용하여 원본의 `GET_LIFECYCLE` 결과를 덮는 방식은 허용하지 않는다.
+
+## 원문 변환 캐시와 실행 상태의 분리
+
+`source_recipe_cache.py`는 고정 `tools/msw/mlua_test_harness.py`의 정확한 두 regex 경계만
+대상으로 한다. 메서드 목록과 복합 대입 변환 후 문자열은 원본 loader와 완전히 같은 값이어야 한다.
+검증된 source SHA와 실제 nested assignment code object가 일치하지 않으면 원본으로 계산한다.
+새 파일 원문도 계속 읽으므로 같은 메서드 이름의 변경 내용을 오래된 캐시로 대체하지 않는다.
+
+실제 source loader가 수행하는 Lua 객체/`_T` 생성, property/method `lua.eval`, `_reload`,
+선택된 메서드 필터링은 그대로 둔다. 카탈로그·컴포넌트·전투·계정·RNG·GUID 상태를 캐시하지 않는다.
+`runtime.source_recipe_cache=false`는 최적화 전 경로를 대조하기 위한 명시적 해제이다.
+
 ## 결과와 계정 장부
 
 `fidelity.model_completed`는 근사 전투에 조건부인 원본 정산 완료를 별도 타입 계약으로 인수한다.

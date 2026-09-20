@@ -28,6 +28,14 @@ def execution_mode(scenario: dict[str, Any]) -> str:
     return mode
 
 
+def seal_manifest(value: dict[str, Any]) -> dict[str, Any]:
+    """Bind the complete final manifest, excluding only its own digest field."""
+    result = copy.deepcopy(value)
+    result.pop("execution_manifest_hash", None)
+    result["execution_manifest_hash"] = digest(canonical(result).encode("utf-8"))
+    return result
+
+
 def model_completed(result: Any) -> bool:
     """Accept only the explicit conditional-analysis completion contract.
 
@@ -127,5 +135,4 @@ def manifest(scenario: dict[str, Any], snapshot_id: str, tools: dict[str, str],
               "original_replay_available": mode == "EXACT",
               "approximate_frames_are_original_replay": False,
               "accounting_accuracy_is_not_outcome_accuracy": True}
-    result["execution_manifest_hash"] = digest(canonical(result).encode("utf-8"))
-    return result
+    return seal_manifest(result)

@@ -12,10 +12,12 @@ try:
     from .battle_oracle import BattleInstallation, BattleProvider
     from .fast_expedition import FastProviderProxy, advance_lightweight, run_lightweight_live
     from .runtime_adapter import RuntimeAdapter, _json_clone, _safe_int
+    from .source_recipe_cache import SourceRecipeCache, SnapshotHarnessRegexPatch
 except ImportError:
     from battle_oracle import BattleInstallation, BattleProvider
     from fast_expedition import FastProviderProxy, advance_lightweight, run_lightweight_live
     from runtime_adapter import RuntimeAdapter, _json_clone, _safe_int
+    from source_recipe_cache import SourceRecipeCache, SnapshotHarnessRegexPatch
 
 
 class FastRuntimeAdapter(RuntimeAdapter):
@@ -34,9 +36,33 @@ class FastRuntimeAdapter(RuntimeAdapter):
         # The native JSON port has complete-expedition parity coverage and cuts the
         # host serialization hot path.  This default is scoped to FastRuntimeAdapter.
         runtime_input.setdefault("fast_json", True)
+        runtime_input.setdefault("source_recipe_cache", True)
         super().__init__(snapshot_root, fast_scenario)
 
         runtime = self.scenario.get("runtime", {}) or {}
+        self.source_recipe_cache_enabled = runtime.get("source_recipe_cache", True)
+        if type(self.source_recipe_cache_enabled) is not bool:
+            raise ValueError("runtime.source_recipe_cache must be boolean")
+        self._source_recipe_cache = SourceRecipeCache(
+            self.snapshot.snapshot_id, enabled=self.source_recipe_cache_enabled)
+        self._source_recipe_patch: SnapshotHarnessRegexPatch | None = None
+        self._source_recipe_install_reason = "HARNESS_MODULE_UNAVAILABLE"
+        harness = self._modules._snapshot_modules.get("mlua_test_harness")
+        harness_info = self.snapshot.manifest.get("files", {}).get("tools/msw/mlua_test_harness.py")
+        expected_harness_sha = harness_info.get("sha256") if isinstance(harness_info, dict) else None
+        if harness is not None and isinstance(expected_harness_sha, str):
+            try:
+                patch = SnapshotHarnessRegexPatch(
+                    harness, self._source_recipe_cache,
+                    expected_harness_source_sha256=expected_harness_sha)
+                patch.install()
+                self._source_recipe_patch = patch
+                self._source_recipe_install_reason = patch.reason
+            except Exception as exc:
+                # Optimization installation must never make the authored host unavailable.
+                self._source_recipe_install_reason = "INSTALL_EXCEPTION:" + type(exc).__name__
+        elif harness is not None:
+            self._source_recipe_install_reason = "HARNESS_MANIFEST_HASH_UNAVAILABLE"
         self.mode = str(runtime.get("mode", "HYBRID"))
         if self.mode not in {"HYBRID", "BULK_FAST"}:
             raise ValueError("FastRuntimeAdapter runtime.mode must be HYBRID or BULK_FAST")
@@ -85,6 +111,7 @@ class FastRuntimeAdapter(RuntimeAdapter):
         self._active_fast_bucket: dict[str, Any] | None = None
 
     def create_account(self, seed: int, profile: dict) -> object:
+        recipe_before = self.source_recipe_cache_statistics()
         handle = super().create_account(seed, profile)
         self._fast_handles[id(handle)] = {
             "root_seed": int(seed),
@@ -101,8 +128,28 @@ class FastRuntimeAdapter(RuntimeAdapter):
             "active_model_rows": [],
             "active_light_evidence": None,
             "pending_model_error": None,
+            "source_recipe_before": recipe_before,
         }
         return handle
+
+    def source_recipe_cache_statistics(self) -> dict[str, Any]:
+        stats = self._source_recipe_cache.statistics()
+        stats["installed"] = bool(self._source_recipe_patch is not None and self._source_recipe_patch.installed)
+        stats["install_reason"] = self._source_recipe_install_reason
+        return _json_clone(stats)
+
+    @staticmethod
+    def _source_recipe_delta(after: dict[str, Any], before: dict[str, Any]) -> dict[str, int]:
+        keys = (
+            "method_findall_calls", "method_findall_hits", "method_findall_misses",
+            "compound_sub_calls", "compound_sub_hits", "compound_sub_misses",
+            "bypass_disabled", "bypass_unrecognized", "bypass_unregistered_callback",
+            "bypass_unsafe_callback", "capacity_skips", "evictions",
+            "exact_input_guard_failures", "code_fingerprint_hits",
+            "code_fingerprint_misses", "code_fingerprint_evictions",
+            "delegate_findall_calls", "delegate_sub_calls",
+        )
+        return {key: int(after.get(key, 0)) - int(before.get(key, 0)) for key in keys}
 
     def finish_analysis_context(self, handle: object) -> dict[str, Any]:
         """Release account-local fast-host bookkeeping after report finalization."""
@@ -113,6 +160,8 @@ class FastRuntimeAdapter(RuntimeAdapter):
         if self._active_fast_bucket is bucket:
             raise RuntimeError("cannot finish an analysis context while it is executing")
         self._fast_handles.pop(id(handle), None)
+        recipe_after = self.source_recipe_cache_statistics()
+        recipe_before = bucket.get("source_recipe_before") or {}
         return {
             "requests": int(bucket["requests"]),
             "reference_battles": int(bucket["reference_battles"]),
@@ -124,6 +173,18 @@ class FastRuntimeAdapter(RuntimeAdapter):
             "battle_events": int(bucket["battle_index"]),
             "reference_budget": self.max_reference_battles,
             "light_host": copy.deepcopy(bucket.get("active_light_evidence")),
+            "source_recipe_cache": {
+                "enabled": recipe_after["enabled"],
+                "installed": recipe_after["installed"],
+                "install_reason": recipe_after["install_reason"],
+                "entries": recipe_after["entries"],
+                "bytes_estimate": recipe_after["bytes_estimate"],
+                "max_entries": recipe_after["max_entries"],
+                "max_bytes": recipe_after["max_bytes"],
+                "code_fingerprint_entries": recipe_after["code_fingerprint_entries"],
+                "max_code_fingerprints": recipe_after["max_code_fingerprints"],
+                "delta": self._source_recipe_delta(recipe_after, recipe_before),
+            },
         }
 
     def set_analysis_context(self, handle: object, *, root_seed: int, replica: int) -> None:
@@ -144,6 +205,11 @@ class FastRuntimeAdapter(RuntimeAdapter):
             "battleProvider": type(self.battle_provider).__name__,
             "collectOnly": self._collect_only,
             "nativeJson": bool(self.fast_json),
+            "sourceRecipeCache": {
+                "enabled": self.source_recipe_cache_enabled,
+                "installed": bool(self._source_recipe_patch is not None and self._source_recipe_patch.installed),
+                "reason": self._source_recipe_install_reason,
+            },
             "combatCallsites": {
                 "autoMonster": "SUPPORTED_HEADLESS_RUNBATTLE",
                 "autoRival": "SUPPORTED_HEADLESS_RUNBATTLE",

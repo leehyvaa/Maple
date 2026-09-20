@@ -58,10 +58,19 @@ def run_sweep(snapshot, scenario, plan, output: Path, run_once):
             evaluated = evaluate_goals(report, goals)
             hard = [g for g in evaluated if g["priority"] == "hard"]
             incomplete = any(a.get("status") != "COMPLETE" for a in report.get("accounts", []))
-            status = "UNKNOWN" if incomplete or any(g["status"] == "UNKNOWN" for g in evaluated) else "FEASIBLE" if all(g["status"] == "PASS" for g in hard) else "INFEASIBLE"
+            if incomplete or any(g["status"] == "UNKNOWN" for g in evaluated):
+                status = "UNKNOWN"
+            elif any(g["status"] == "UNVALIDATED" for g in evaluated):
+                # A conditional model estimate is neither a certified improvement
+                # nor a demonstrated infeasible design. Preserve the missing evidence.
+                status = "UNVALIDATED"
+            else:
+                status = "FEASIBLE" if all(g["status"] == "PASS" for g in hard) else "INFEASIBLE"
             results.append({"index": index, "snapshot_id": candidate.snapshot_id, "status": status,
                             "changes": overlay["changes"], "goals": evaluated, "report": f"candidate_{index:03d}/result/report.json",
-                            "report_status": report["status"], "feasibility_scope": "ONLY_EXPLICIT_GOALS_NOT_ALL_GAME_DESIGN_TARGETS"})
+                            "report_status": report["status"],
+                            "independent_validation_required": status == "UNVALIDATED",
+                            "feasibility_scope": "ONLY_EXPLICIT_GOALS_NOT_ALL_GAME_DESIGN_TARGETS"})
         except (InputError, ValueError, RuntimeError) as exc:
             results.append({"index": index, "status": "FAILED_NO_ESTIMATE", "type": type(exc).__name__,
                             "detail": str(exc)[:1000], "changes": overlay["changes"]})
@@ -70,6 +79,7 @@ def run_sweep(snapshot, scenario, plan, output: Path, run_once):
     result = {"schema_version": 1, "status": "SEARCH_FINISHED", "original_intent": plan.get("intent", ""),
               "baseline_goals": baseline_goals, "candidates": results,
               "feasible_candidate_indexes": [r["index"] for r in results if r["status"] == "FEASIBLE"],
+              "unvalidated_candidate_indexes": [r["index"] for r in results if r["status"] == "UNVALIDATED"],
               "automatic_source_changes": False, "unknown_is_not_success": True}
     write_json(output / "search_result.json", result)
     return result

@@ -51,6 +51,12 @@ class LightweightActualHostTests(unittest.TestCase):
         self.assertGreater(int(evidence.get("omitted_intermediate_main_checkpoint_writes", 0)), 0)
         self.assertEqual(int(evidence.get("commands", -1)), exact_result["timing"]["commandCount"])
         self.assertEqual(int(evidence.get("acknowledgements", -1)), exact_result["timing"]["ackCount"])
+        self.assertEqual(
+            light_result["storageCostEvidence"]["scope"],
+            "ANALYSIS_BATCHED_HOST_NOT_PRODUCT_DB_BENCHMARK",
+        )
+        self.assertFalse(light_result["sourceAssertions"]["perStepLiveRequestWrapperExecuted"])
+        self.assertTrue(light_result["sourceAssertions"]["originalAdvanceRulesExecuted"])
 
         report_path = os.environ.get("BALANCE_LIGHT_HOST_REPORT")
         if report_path:

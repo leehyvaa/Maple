@@ -1856,7 +1856,7 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
     fidelity = account_evidence(events, scenario) if execution_mode(scenario) != "EXACT" else None
     if fidelity is not None:
         provider = getattr(adapter, "battle_provider", None)
-        fidelity["configured_kernel_bank_id"] = getattr(provider, "kernel_bank_id", None)
+        fidelity["configured_kernel_bank_id"] = getattr(provider, "bank_id", None)
         if provider is not None:
             from .battle_kernel import MODEL_VERSION
             fidelity["model_version"] = MODEL_VERSION

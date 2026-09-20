@@ -1,0 +1,201 @@
+# 장기·대량 분석 가속 구현 검증 — 0.3.0-dev2
+
+이 기록은 2026-09-20 승인된 장기·대량 분석 개선 계획의 **개발 중 인수 기록**이다.
+기존 `VALIDATION.md`의 0.2.1 기록을 덮어쓰지 않는다. 가속 경로의 단위 테스트나 저레벨
+탐험 대조가 W2/W3, 장기 목표 정확도, 전체 계획 완료를 뜻하지 않는다.
+
+## 기준과 수정 범위
+
+작업 시작 HEAD: `59c325306c3f73ed4c915d508210a7ad6b449d98`, branch `feature/ui4`.
+원본 도구 파일과 해시는 `runs/acceleration_v2_start_01/baseline_contract.json` 및 같은 폴더에 보존했다.
+고정 입력 1,749개 파일을 검증했으며 snapshot ID는 다음과 같다.
+
+```text
+327805e6ac4bfc6880ee0a4663e366b085dc5ce623b43d19102b654eba7aae62
+```
+
+작업 환경은 Python 3.13.14 / lupa 2.6 / Lua 5.4 / Windows PowerShell 5.1이다.
+이번 작업이 작성한 파일은 `tools/msw/balance/**` 아래에 한정한다. 제품 mLua/운영 CSV,
+공유 harness/probe, DB 최적화 테스트, 운영 문서를 수정하지 않았다. 시작 시점부터 존재한
+다른 작업의 변경과 프로세스를 정리하거나 되돌리지 않았다. 커밋·배포·서비스 DB 연결도 수행하지 않았다.
+
+## 이미 회수한 실제 원본 대조
+
+| 증거 | 실제 처리와 판정 | 해석 한계 |
+|---|---|---|
+| `runs/acceleration_host_light_01.json` | 원본/경량 각 1회 탐험. 13개 도메인·종료 결과·명령·ACK·GUID 일치. GUID 113 양쪽 동일 | 낮은 숲 던전의 제한된 입력이며 전체 콘텐츠 인증 아님 |
+| `runs/acceleration_host_parity_02.json` | 같은 계정의 원본 2회 → 동결 정확 캐시+경량 2회. 전투 19회 모두 정확 캐시, 신규 원본 전투 0, 복원 fallback 0. 13개 도메인·종료·성장 누적 일치 | 다른 seed/다른 빌드의 통계적 재사용 정확도 증거 아님 |
+| `tests/test_light_host_actual.py`의 pause/resume | 접속 경계 2,000ms에서 중단 후 재개. 원본/경량의 job, 중단 상태, 최종 상태, 명령·ACK·GUID 일치 | 프로세스 종료 후 계정 중간 native 상태를 복원하는 기능과 다름 |
+| `runs/acceleration_kernel_actual_oracle_06.json` | 최종 전이 검증기를 적용한 자연 원본 전투 9개 수집 → 정확 캐시 9개. 상태·종료·결과 일치, 외부 RNG 소비 0/0, capture drop/error 0/0 | 그 탐험 결과는 FAILED였다. 실행 완료와 승리·성장 목표 달성을 혼동하지 않음 |
+| `runs/acceleration_integration_01/workflow_result.json` | 실제 CLI 사전 계산 → 동결 bank → 같은 계정 2회 탐험, 17회 재사용/원본 보충 0. 일일 상태·목표·장부 일치. 완료 계정 재개와 워커 1/2 결과 해시 일치. 전체 workflow exit 0 | W2/W3, 독립 근사 정확도, 10배 인수, 계정 내부 native checkpoint는 검증하지 않음 |
+| `runs/acceleration_integration_02/workflow_result.json` | 재개 수정·변환 캐시·보고서 보강 후 같은 실제 CLI 작업을 별도 출력에 재실행. 2회 탐험/17회 재사용/원본 보충 0, 상태·목표·장부 및 worker 1/2 재개 해시 일치, exit 0 | 이전 결과 파일을 새 버전 실행으로 재명명한 것이 아님. 같은 제한된 통합 범위 |
+| `runs/acceleration_resume_stale_02/validation.json` | 자연 정찰 시작 → 탐험 중단 → 원본 수명주기 READY 갱신 → 재개. READY 및 최종 13개 도메인·GUID·명령/ACK·종료 결과가 EXACT와 일치. 2회귀 PASS/exit 0 | 별도의 체크포인트 교체 음성 사례는 합성 검증으로 분리 |
+| `runs/acceleration_source_recipe_actual_01.json` | 원문 변환 캐시 OFF/ON 각각 동일 계정 2회 탐험. 회차별 전체 상태 해시·13개 도메인·GUID·RNG·종료 일치. 양쪽 전투 19회 재사용/원본 호출 0 | 변환 캐시 정합성 근거이며 독립 근사 승률/10배 성능 인증 아님 |
+
+각 기록의 소스는 위 고정 snapshot이다. 실제 전투 모델 결과를 과거 계정 지급 JSON으로 대체하지 않는다.
+전투 후의 HP·드롭·정산·성장은 현재 계정에서 원본 규칙이 적용한다.
+
+## 성능에서 확인한 것과 확인하지 않은 것
+
+`acceleration_host_light_01.json`의 같은 입력 1회 관측:
+
+| 구간 | 원본 | 경량 |
+|---|---:|---:|
+| dispatch | 2.939954초 | 2.815145초 |
+| authoredLive | 28.233168초 | 4.075505초 |
+| 정산/ACK | 0.793873초 | 0.748125초 |
+| 위 호스트 전체 | 32.041047초 | 7.707304초 |
+
+중간 main checkpoint 쓰기 96회는 분석 메모리에서 묶고 마지막 main 저장 1회,
+replay archive 1회 및 원본 정산을 실행했다. 생략한 저장이 소비할 GUID 순서를 유지했다.
+이는 **분석 호스트의 실행 비용 감소**이며 제품 DataStorage 비용 최적화 결과가 아니다.
+
+같은 계정 2회 대조에서는 원본 전투 19개의 순수 계산이 합계 약 0.107초였다.
+따라서 전투 캐시만으로 큰 end-to-end 이득을 주장할 수 없다. 실제 큰 비용은 반복 저장·직렬화였다.
+`acceleration_kernel_actual_oracle_03.json`의 캐시만 적용한 경로는 원본 31.097초 대비
+캐시 32.216초로 오히려 느렸다. 이 부정 결과도 보존한다.
+
+위 시간은 단일/소수 입력의 관측값이며, 계정 생성·전체 보고서·사전 계산을 포함한
+정식 warm 10배 인수 벤치마크가 아니다. cold 사전 계산 비용, 반복 build 변화, 대량 메모리와
+독립 모형 정확도를 함께 고정한 W2/W3 인수는 아직 완료하지 않았다.
+
+### dev2 전체 CLI 관측
+
+`runs/acceleration_cli_benchmark_01/result.json`은 같은 신규 계정의 두 탐험을
+계정 생성·초기화·정산·CSV/HTML 보고서까지 포함하여 각각 별도 CLI 프로세스로 실행했다.
+각 CLI는 exit 0이었고 초기/최종 상태·일일 상태·목표·metrics·원장이 일치했다.
+변환 캐시 OFF/ON의 전체 계정/이벤트 의미 해시도 동일했다.
+
+| 구성 | 전체 CLI wall time |
+|---|---:|
+| EXACT, 기존 fast JSON | 57.564838초 |
+| BULK_FAST + 동결 전투 bank, 변환 캐시 OFF | 34.565555초 |
+| BULK_FAST + 같은 bank, 변환 캐시 ON | 21.156599초 |
+
+관측비는 EXACT 대비 약 2.72배, 변환 캐시 OFF 대비 약 1.63배다. 각 구성은 1회만
+측정했으며 시작 시 다른 DB 검증 프로세스가 실행 중인 것을 확인했다. 해당 프로세스를
+종료하거나 수정하지 않았다. `environment_note.json`에 이 제한을 기록했으므로
+단독 유휴 환경의 반복 벤치마크나 10배 목표 달성으로 사용하지 않는다.
+
+이 실행은 이미 동결된 bank를 사용했다. 별도 수집 실행의 사전 계산 내부 wall time은
+48.450766초, CLI 전체는 51.969309초였고 bank 크기는 1,549,640bytes였다.
+그 시간을 제외한 값을 cold 최초 실행시간으로 표시하지 않는다. 서로 다른 실행의
+시간을 더한 값도 직접 측정한 한 번의 cold end-to-end 결과로 부르지 않는다.
+
+## 구현한 실행 계약
+
+`EXACT` 기본 경로와 `_result_completed`의 원본 판정은 그대로 유지한다.
+빠른 모드는 명시적인 `MODELLED`/`modelTransition` 완료 계약을 별도로 사용한다.
+원본 정산이 성공해도 입력 전투가 근사였다는 계보는 후속 성장과 목표 보고에 남는다.
+
+전투 bank는 입력·seed·source fingerprint를 포함하는 정확 캐시와 seed를 제외하는 조건부
+분포 셀을 분리한다. 빌드, 대원별 HP, 적 구성, 보스 HP, ID를 임의 평균화하거나 삭제하지 않는다.
+원본 전투 반환값과 mutable singleton을 함께 복원한다. 정적 catalog/grid는 원본 loader로
+재구성한 해시가 일치하는지 확인한다. 빠진 필드에 0/빈 배열/성공 상수를 채우지 않는다.
+
+실행 bank는 동결되어 있으며 새 표본은 별도의 상한 있는 builder에 모은다.
+기본 원본 관측 보관 상한과 디스크 bank 상한은 통계에 기록한다. 보관 상한 초과가
+원본 전투 성공이나 모형 정확도 PASS로 변환되지 않는다.
+
+대량 실행은 워커 프로세스별 독립 호스트를 사용한다. 원장 메모리 보관량, 디스크 원장 예산,
+실제 어댑터 행동 예산을 분리한다. 완료 계정의 파일 해시와 COMMITTED marker를 검증한다.
+재개는 완료 계정을 반복 지급하지 않고 미확정 계정을 원래 입력부터 다시 실행하는 방식이다.
+중간 native Lua/RNG 상태 복원은 구현되지 않았다.
+
+기존 STRICT 비교는 유지한다. MODEL_BALANCE 비교는 source-bound bank 경로 차이만 명시적으로
+허용하며 행동·초기 상태·seed·모드·정확도 정책·예산·도구 변경은 거부한다.
+PREVIEW의 조건부 목표 결과는 별도 검증 없이 PASS로 인증하지 않는다.
+
+## 정확도 검증의 현재 범위
+
+훈련 표본과 독립 검증 seed를 분리하고, 승패·생존·처치·대원별 HP·시간·보스 결과의
+누락과 분포 차이를 검사한다. 작은 표본의 관측 일치만으로 VALIDATED를 내리지 않는다.
+수치 분포는 두 one-sample DKW 반경의 합과 지표별 오류 예산을 사용한다.
+공동 결과의 미관측 가능 영역 전체에 대한 지원 집합 계약은 아직 없다. 따라서 현재
+공동 분포의 관측 차이는 진단용으로 남기고 `UNSEEN_JOINT_SUPPORT_NOT_BOUNDED`로
+`INSUFFICIENT_VALIDATION`을 유지한다. 500+500개의 동일한 합성 결과도 자동 인증하지 않는다.
+
+현재 VALIDATED 실행 옵션은 **정확 캐시와 원본 fallback을 사용할 수 있다**는 뜻이며,
+통계적 셀의 정확도가 이미 검증됐다는 뜻이 아니다. PREVIEW 셀은 해당 증거 수준을 유지한다.
+자연 저레벨 9개 전투 입력은 서로 다른 9개 셀이었다. 다른 계정·다른 HP·다른 build까지
+넓게 재사용되는 적용 범위는 이 기록으로 증명하지 않는다.
+
+## 단계별 상태
+
+| 단계 | 현재 상태 | 남은 인수 |
+|---|---|---|
+| P0 | 고정 입력/원본 보존, 비용 분해, source 전이 계약 확보 | 더 다양한 던전·리그·성장 구간의 비용 분해 |
+| P1 | 낮은 던전 경량 원본 및 실제 전투 exact-replay 대조 확보 | 보스·소대·다양한 환경의 독립 callsite 실증 |
+| P2 | 조건 키·공동 결과·동결 bank·보충·출처 구현 | 자연 다른 seed의 넓은 재사용, HP 구간 모형, 독립 정확도 인수 |
+| P3 | 기존 계정 루프에 fast 어댑터·정산·성장·오류/출처 연결 | 자연 장기 반복 승급·던전 전환·전체 리그 시즌 fast 경로 실증 |
+| P4 | 경량 live, 프로세스, 원장 스트리밍, 완료 계정 재개 기반 구현 | W2/W3, 정식 메모리/10배 성능 인수, 계정 중간 checkpoint, 탐험 macro |
+| P5 | 기존 STRICT 보존, 명시 MODEL_BALANCE 계약과 PREVIEW 판정 추가 | fast sweep/bank 변경/독립 shortlist/agent-pack의 실제 전체 설계 반복 |
+| P6 | 좁은 회귀와 실제 host 대조 회수 | 최종 코드 동결 전체 회귀 및 실제 CLI 통합 실행 종료 기록 |
+
+이 표의 미완료 항목을 파일 수나 단위 테스트 수로 완료 처리하지 않는다.
+
+## 중단 후 회수한 실행 상태
+
+재개 시 HEAD는 `0af0a02a6daf3b75c558761a2142af121dff4ea5`이다. 작업 중 다른 주체의 WIP 커밋으로
+추적 상태가 달라졌지만 이번 에이전트는 stage/commit/reset을 수행하지 않았다. 제품·DB 관련
+기존 변경을 그대로 유지한다.
+
+`acceleration_integration_01`은 중간 RUNNING이 아니라 최종 종료까지 회수했다.
+단계별 종료 코드는 precompute 0, frozen-account 0, 명시적인 1계정 제한 4,
+resume 0, parallel 0이다. 계정 제한의 4는 예상한 `PAUSED_COHORT_WORK_BUDGET`이며
+실패를 `--allow-partial`로 숨긴 것이 아니다. 부모 manifest 확정 직전 중단 경계도
+기존 완료 shard를 그대로 복구했으며, 완료 계정을 다시 계산하거나 덮어쓰지 않았다.
+
+2회 탐험 동결 재사용은 논리 전투 17회/정확 캐시 17회/보충 0이었다. 별도 두 replica의
+병렬 실행은 논리 전투 15회/정확 캐시 10회/원본 보충 5회였다. 따라서 다른 seed에서도
+모든 전투가 재사용된다고 주장하지 않는다. 관측한 worker lifetime peak는 각 실행의
+`performance.json`에 있고, 동시 전체 메모리 최대치는 측정하지 않았으므로 합산하지 않는다.
+
+이전 `runs/acceleration_regression_01/run_regression.py`는 파일만 있었고 결과나 로그가 없었다.
+재개 후 표준 `python -B -X utf8 -m unittest discover -s tools/msw/balance/tests -p "test_*.py" -v`
+명령을 실제 실행하여 **182개 PASS, 0 FAIL/ERROR, 1,227.432초, exit 0**을 회수했다.
+`runs/acceleration_regression_01/standard_discovery_result.json`에 터미널 종료 결과와 도구/테스트
+해시 유지 검사를 기록했다. guard는 실행 시작 직전이 아니라 실행 중 캡처한 것으로 그대로 명시했다.
+이 결과는 아래 dev2 수정 전의 전체 단일 프로세스 회귀이며, 수정 후 전체 회귀와 구분한다.
+
+## dev2에서 실제 재현하여 수정한 결함
+
+### 탐험 재개가 독립 수명주기 갱신을 덮는 문제
+
+`runs/acceleration_resume_stale_01/diagnostic.json`은 원래 기본 계정의 정찰권으로 시작한
+자연 입력이다. 정찰 시간 21,600,000ms 뒤 GET_LIFECYCLE가 READY/dataVersion 5를
+확정했는데, 이전 BULK_FAST는 재개 시 첫 window의 작업 복사본을 다시 저장해
+RUNNING/dataVersion 105로 끝났다. EXACT는 READY/dataVersion 106을 유지했다.
+
+경량 함수 설치와 window 재개 준비를 분리했다. 매 재개는 최신 PendingJobs 전체를
+바탕으로 하되 해당 AUTO job의 identity/version/checkpoint를 확인하고 원본 LoadSession을
+사용한다. 다른 수명주기 갱신 때문에 전체 dataVersion이 올랐다는 이유만으로 거부하지 않는다.
+반면 해당 탐험의 체크포인트가 바뀌면 옛 상태로 덮지 않고 실패를 표시한다.
+수정 후 자연 입력의 원본 대조와 합성 체크포인트 불일치 검사, **2개 회귀/exit 0**을 회수했다.
+
+### 원본 변환의 반복 비용
+
+정상 cProfile `runs/acceleration_host_profile_resume_01`은 전투 9회 재사용/원본 0이었다.
+관측된 load_class 1,090회/12.233초와 regex sub 14,245회/6.860초는 중첩 cumulative 값이며
+더하면 안 된다. 다른 검증과 동시 실행하여 단독 wall-time 인수 자료로 사용하지 않는다.
+
+`source_recipe_cache.py`는 스냅샷 harness 모듈의 로컬 regex 두 경계만 캐시한다.
+파일 원문은 계속 읽고, 정확한 입력 문자열과 검증된 원본 assignment 코드에만 캐시를 적용한다.
+Lua table/function/계정 상태는 보관하지 않는다. 전체 582개 mLua 파일/7,712개 메서드에 대해
+원본 변환·첫 변환·캐시 적중의 문자열 일치를 검사했다. 변환 보관량은 4,096개/64MiB 추정
+텍스트 크기로 제한하며 code fingerprint도 128개로 제한한다.
+
+실제 같은 계정 두 탐험의 ON/OFF 대조에서 두 번째 탐험은 복합 대입 변환
+**9,889회 요청/9,889회 적중/원본 변환 호출 0**, 메서드 분리는
+726회 요청/726회 적중/원본 호출 0이었다. 전체 상태와 RNG/GUID 결과는 OFF와 같았다.
+이는 두 번째 탐험의 불필요한 변환을 없앴다는 뜻이지 탐험 전체 계산을 없앴다는 뜻은 아니다.
+
+### 보고서·비교의 누락과 잘못된 판정
+
+고정 bank ID를 잘못된 provider 속성에서 읽어 null로 기록하던 문제를 수정했다.
+적중이 없는 계정도 설정된 bank를 식별한다. cohort 필드를 추가한 뒤 전체 최종 fidelity
+manifest를 해시하도록 수정했다. 두 항목은 수정 전 2개 실패를 직접 재현한 뒤 회귀로 고정했다.
+
+`sweep`는 검증되지 않은 모형 결과를 확정적인 INFEASIBLE 또는 FEASIBLE로 바꾸지 않고
+UNVALIDATED로 남긴다. EXACT의 전투 카운터가 계측되지 않은 경우 null과 명시 상태를
+쓰며 전투가 0회라고 보고하지 않는다. 관련 판정·스키마·보고·재개 회귀 **38개 PASS/exit 0**을 회수했다.

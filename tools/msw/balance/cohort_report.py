@@ -156,7 +156,7 @@ def build_cohort_report(output: Path) -> dict[str, Any]:
         database.commit(); database.close()
         os.replace(temporary, output / "summary.sqlite")
         atomic_json(output / "summary.json", summary)
-        from .fidelity import manifest as fidelity_manifest
+        from .fidelity import manifest as fidelity_manifest, seal_manifest
         contract = manifest.get("contract") or {}
         fidelity = fidelity_manifest(scenario, contract.get("snapshot_id", "SYNTHETIC_OR_MISSING_SOURCE"),
                                      contract.get("tool_source_hashes", {}), evidence_accounts)
@@ -164,6 +164,7 @@ def build_cohort_report(output: Path) -> dict[str, Any]:
         fidelity["planned_accounts"] = len(manifest["jobs"])
         fidelity["native_mid_account_resume"] = False
         fidelity["recorded_frozen_bank_files"] = contract.get("frozen_bank_files", {})
+        fidelity = seal_manifest(fidelity)
         atomic_json(output / "fidelity_manifest.json", fidelity)
         write_csv(output / "model_coverage.csv", [{"profile_id": profile["id"],
                     "evidence_levels": sorted(levels[profile["id"]]),

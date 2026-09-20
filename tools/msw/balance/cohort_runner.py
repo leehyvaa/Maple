@@ -346,14 +346,29 @@ def run_cohort(snapshot_root: Path, scenario: dict[str, Any], output: Path, *, w
     requests = sum(row.get("requests", 0) for row in statistics)
     references = sum(row.get("reference_battles", 0) for row in statistics)
     reused = sum(row.get("model_battles", 0) for row in statistics)
+    instrumented_battles = (scenario.get("runtime") or {}).get("mode", "EXACT") != "EXACT"
+    recipe_rows = [row["source_recipe_cache"] for row in statistics if isinstance(row.get("source_recipe_cache"), dict)]
+    recipe_deltas = [row.get("delta") or {} for row in recipe_rows]
     memory = [row.get("performance", {}).get("peak_working_set_bytes") for row in manifest["committed"].values()]
     memory = [value for value in memory if value is not None]
     atomic_json(output / "performance.json", {
         "schema_version": 1, "status": manifest["status"],
         "invocation_wall_seconds": elapsed,
         "recorded_invocation_wall_seconds_total": sum(row["wall_seconds"] for row in manifest["invocations"]),
-        "logical_battle_count": requests, "reference_battle_calls": references,
-        "kernel_reuses": reused, "kernel_hit_rate": reused / requests if requests else None,
+        "logical_battle_count": requests if instrumented_battles else None,
+        "reference_battle_calls": references if instrumented_battles else None,
+        "battle_counter_status": ("OBSERVED_FAST_PROVIDER_BOUNDARY" if not errors else "PARTIAL_FAST_PROVIDER_OBSERVATIONS")
+                                 if instrumented_battles else "NOT_INSTRUMENTED_EXACT_NOT_ZERO_BATTLES",
+        "kernel_reuses": reused, "kernel_hit_rate": reused / requests if instrumented_battles and requests else None,
+        "source_recipe_cache": {
+            "observed_accounts": len(recipe_rows),
+            "installed_accounts": sum(row.get("installed") is True for row in recipe_rows),
+            "compound_transform_requests": sum(row.get("compound_sub_calls", 0) for row in recipe_deltas),
+            "compound_transform_hits": sum(row.get("compound_sub_hits", 0) for row in recipe_deltas),
+            "delegated_sub_calls": sum(row.get("delegate_sub_calls", 0) for row in recipe_deltas),
+            "largest_observed_retained_text_bytes_estimate": max((row.get("bytes_estimate", 0) for row in recipe_rows), default=None),
+            "memory_scope": "TEXT_CACHE_ESTIMATE_NOT_PROCESS_RSS_OR_CLUSTER_TOTAL",
+        },
         "logical_expedition_count": manifest["logical_expedition_count"],
         "logical_league_match_count": manifest["logical_league_match_count"],
         "completed_accounts": len(manifest["committed"]) - errors, "error_accounts": errors,

@@ -165,21 +165,55 @@ def _install_lightweight_driver(adapter: Any, continuation: dict[str, Any]) -> N
     case = continuation["case"]
     g = case.lua.globals()
     case.lua.execute(r'''
-        function balanceLightInit()
-            balanceLightData=pending:CreateWorkingCopy()
-            balanceLightJob=balanceLightData.jobs['AUTO:'..authoredSquadId]
-            if balanceLightJob==nil or balanceLightJob.jobId~=authoredJobId or balanceLightJob.state~='RUNNING' then
+        function balanceLightRememberJob(job)
+            balanceLightExpectedVersion=job.version
+            local reference=job.liveCheckpoint
+            balanceLightExpectedCheckpointKind=reference.kind
+            balanceLightExpectedCheckpointBody=reference.body
+            balanceLightExpectedCheckpointPrefix=reference.prefix
+            balanceLightExpectedCheckpointCount=reference.count
+            balanceLightExpectedCheckpointBytes=reference.bytes
+        end
+
+        function balanceLightCheckpointMatches(reference)
+            if type(reference)~='table' then return false end
+            if reference.kind~=balanceLightExpectedCheckpointKind then return false end
+            if balanceLightExpectedCheckpointKind=='LIVE_INLINE_V1' then
+                return reference.body==balanceLightExpectedCheckpointBody
+            end
+            return reference.prefix==balanceLightExpectedCheckpointPrefix
+                and reference.count==balanceLightExpectedCheckpointCount
+                and reference.bytes==balanceLightExpectedCheckpointBytes
+        end
+
+        function balanceLightRebase()
+            local data=pending:CreateWorkingCopy()
+            local job=data.jobs['AUTO:'..authoredSquadId]
+            if job==nil or job.jobId~=authoredJobId or job.liveAuto~=true or job.state~='RUNNING' then
                 return {ok=false,code='LIGHT_JOB_INVALID'}
             end
-            local loaded=_LiveAutoExplorationApplicationLogic:LoadSession(owner,balanceLightJob)
+            -- PendingJobs.dataVersion may advance for an unrelated lifecycle action while this
+            -- expedition is paused. Rebase from that current aggregate, but never merge across
+            -- a change to the AUTO job that this lightweight window actually owns.
+            if balanceLightExpectedVersion~=nil and job.version~=balanceLightExpectedVersion then
+                return {ok=false,code='LIGHT_JOB_VERSION_CHANGED'}
+            end
+            if balanceLightExpectedVersion~=nil and not balanceLightCheckpointMatches(job.liveCheckpoint) then
+                return {ok=false,code='LIGHT_JOB_CHECKPOINT_CHANGED'}
+            end
+            local loaded=_LiveAutoExplorationApplicationLogic:LoadSession(owner,job)
             if not loaded.ok then return {ok=false,code=loaded.code} end
-            balanceLightSession=loaded.value
-            local recovered=_LiveAutoExplorationApplicationLogic:MaterializeDeferredCargo(balanceLightSession,balanceLightJob)
+            local session=loaded.value
+            local recovered=_LiveAutoExplorationApplicationLogic:MaterializeDeferredCargo(session,job)
             if not recovered.ok then return {ok=false,code=recovered.code} end
             if recovered.mutated then return {ok=false,code='LIGHT_DEFERRED_CARGO_REQUIRES_SOURCE_EXECUTE'} end
-            balanceLightCommittedReplayReferences=_LiveAutoExplorationApplicationLogic:ReplayReferences(balanceLightSession)
+            balanceLightData=data
+            balanceLightJob=job
+            balanceLightSession=session
+            balanceLightCommittedReplayReferences=_LiveAutoExplorationApplicationLogic:ReplayReferences(session)
             balanceLightCreatedReplayReferences={}
             balanceLightPendingMain=false
+            balanceLightRememberJob(job)
             return {ok=true,code='OK'}
         end
 
@@ -224,6 +258,7 @@ def _install_lightweight_driver(adapter: Any, continuation: dict[str, Any]) -> N
             balanceLightCommittedReplayReferences=current
             balanceLightCreatedReplayReferences={}
             balanceLightPendingMain=false
+            balanceLightRememberJob(job)
             return {ok=true,code='OK',mainSaves=1}
         end
 
@@ -307,10 +342,6 @@ def _install_lightweight_driver(adapter: Any, continuation: dict[str, Any]) -> N
                 transitions=transitions}
         end
     ''')
-    initialized = g.balanceLightInit()
-    if initialized is None or initialized.ok is not True:
-        code = "LIGHT_INIT_FAILED" if initialized is None else str(initialized.code)
-        raise RuntimeError(code)
     continuation["_lightweight_driver_installed"] = True
     continuation["lightEvidence"] = {
         "schema_version": 1,
@@ -339,11 +370,15 @@ def advance_lightweight(adapter: Any, continuation: dict[str, Any], *, max_comma
         raise ValueError("max_commands must be positive")
     module = _continuation_module()
     _install_lightweight_driver(adapter, continuation)
+    case = continuation["case"]
+    g = case.lua.globals()
+    rebased = g.balanceLightRebase()
+    if rebased is None or rebased.ok is not True:
+        code = "LIGHT_REBASE_FAILED" if rebased is None else str(rebased.code)
+        raise RuntimeError("LIGHT_HOST_" + code)
     remaining = max_commands - int(continuation["commands"])
     if remaining < 1:
         raise AssertionError("lightweight live continuation exceeded bounded command cap")
-    case = continuation["case"]
-    g = case.lua.globals()
     batch = g.balanceLightBatch(
         remaining,
         0 if online_until_utc_ms is None else int(online_until_utc_ms),

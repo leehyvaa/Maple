@@ -13,7 +13,7 @@ CSV 숫자만 합산한 결과를 플레이 검증이라고 부르지 않습니�
 해당 실행 당시 문서는 `runs/continuation_final_03/VALIDATION_FINAL.md`에 함께 보존했습니다.
 `runs/continuation_final_02`는 검사 오판으로 exit 4였던 이전 기록이므로 최신 성공 결과와 섞지 않습니다.
 
-## 장기·대량 분석 개발 경로 — 0.3.0-dev1
+## 장기·대량 분석 개발 경로 — 0.3.0-dev2
 
 `EXACT`는 기존 기본 실행 경로입니다. `runtime.mode`를 생략해도 정밀 경로를 사용합니다.
 `HYBRID`는 동결 전투 bank의 결과와 원본 탐험·정산을 연결합니다. `quality=PREVIEW`는
@@ -27,6 +27,16 @@ CSV 숫자만 합산한 결과를 플레이 검증이라고 부르지 않습니�
 보존한 전투 provider 경로이며, 두 모드의 실제 처리 경계는 `fidelity_manifest.json`에 구분합니다.
 전투 캐시 적중과 전체 속도 향상은 서로 다릅니다. 실제 병목 및 단계별 범위는
 `ACCELERATION_VALIDATION.md`와 실행별 `performance.json`을 확인합니다.
+
+Fast 호스트는 기본적으로 `runtime.source_recipe_cache=true`를 사용합니다. 같은 원본 텍스트의
+메서드 분리·복합 대입 변환만 제한된 캐시에 보관하고, Lua 함수·컴포넌트·난수·계정 상태는
+매 호스트에 새로 생성합니다. `false`이면 기존 변환 경로를 그대로 사용합니다. EXACT에는
+이 옵션을 적용하지 않으며 명시하면 입력 오류로 거부합니다. 통계의 byte estimate는 보관된
+텍스트 크기이지 프로세스 전체 메모리 사용량이 아닙니다.
+
+경량 탐험을 접속 경계에서 중단했다가 재개할 때는 최신 PendingJobs를 다시 읽습니다.
+그 사이 GET_LIFECYCLE로 확정된 READY 등 독립 변경은 유지하고, 탐험 자체의 버전/체크포인트가
+달라졌으면 옛 작업 상태를 덮어쓰지 않습니다. 이 경계는 자연 기본 계정의 정찰 작업으로 원본과 대조했습니다.
 
 다음 명령은 **같은 계정 루프에서 실제 자연 전투를 수집**합니다. 학습 중인 표를 다시 추출하지 않고,
 수집 종료 후 내용 주소형 파일로 동결합니다. 운영 CSV나 중간 계정 상태를 변경하지 않습니다.
@@ -49,6 +59,8 @@ bank 자체를 편집하거나 학습 결과를 운영 CSV로 복사하지 않�
 기존 `run` 명령으로 실행하면 상세 성장·장비·스킬·원장 보고서에 `fidelity_manifest.json`,
 `accuracy_report.json`, `model_coverage.csv`가 추가됩니다. 후속 원본 성장 함수가 성공하더라도
 근사 전투가 원본 관측으로 격상되지 않습니다. PREVIEW 목표 검사 결과는 `UNVALIDATED`입니다.
+`sweep`도 해당 후보를 검증된 FEASIBLE 또는 확정 INFEASIBLE로 바꾸지 않고
+`UNVALIDATED`와 별도 후보 목록에 남깁니다. 고정 bank ID는 적중이 0회여도 기록됩니다.
 
 기존 `compare`의 기본 `STRICT` 계약은 scenario hash까지 동일해야 합니다. 원본과 직접 overlay의
 전투 bank 경로만 달라지는 빠른 A/B는 `compare --contract MODEL_BALANCE`를 명시합니다.

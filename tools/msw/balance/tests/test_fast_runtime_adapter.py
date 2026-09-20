@@ -4,12 +4,10 @@ import copy
 import json
 import os
 import tempfile
-import traceback
 import unittest
 from pathlib import Path
 
 from tools.msw.balance.battle_oracle import BattleProvider
-from tools.msw.balance.battle_kernel import cell_key, exact_key
 from tools.msw.balance.catalog_snapshot import CatalogSnapshot
 from tools.msw.balance.fast_runtime_adapter import FastRuntimeAdapter
 
@@ -56,75 +54,6 @@ class FastRuntimeContractTests(unittest.TestCase):
         self.assertEqual(stats["model_battles"], 0)
         self.assertEqual(stats["reference_budget"], 2)
         self.assertNotIn(key, adapter._fast_handles)
-
-    def test_debug_empirical_resolution_trace(self) -> None:
-        bank_path = ROOT / "runs/acceleration_host_kernel_01/acceleration_host_exact_f22126a29283d9a917640c8b54d42029468d23c8dc68e7e10f73625c95487963.json"
-        if not bank_path.is_file():
-            self.skipTest("diagnostic frozen bank is unavailable")
-        snapshot_id = CatalogSnapshot(SNAPSHOT, verify=True).snapshot_id
-        inner = BattleProvider.from_frozen_bank(
-            bank_path, source_fingerprint=snapshot_id, allow_empirical_kernel=True)
-
-        class TracingProvider:
-            source_fingerprint = inner.source_fingerprint
-
-            def __init__(self) -> None:
-                self.failure = None
-                self.resolutions = []
-
-            def resolve(self, request):
-                try:
-                    resolved = inner.resolve(request)
-                    self.resolutions.append({
-                        "request": copy.deepcopy(request),
-                        "resolved": copy.deepcopy(resolved),
-                        "exact_key": exact_key(request, source_fingerprint=self.source_fingerprint),
-                        "cell_key": cell_key(request, source_fingerprint=self.source_fingerprint),
-                    })
-                    return resolved
-                except Exception as exc:
-                    self.failure = {
-                        "type": type(exc).__name__,
-                        "message": str(exc),
-                        "exact_key": exact_key(request, source_fingerprint=self.source_fingerprint),
-                        "cell_key": cell_key(request, source_fingerprint=self.source_fingerprint),
-                        "seed": request.get("seed"),
-                        "traceback": traceback.format_exc(),
-                    }
-                    raise
-
-            def observe(self, *args, **kwargs):
-                return inner.observe(*args, **kwargs)
-
-            def statistics(self):
-                return inner.statistics()
-
-        tracing = TracingProvider()
-        adapter = FastRuntimeAdapter(SNAPSHOT, {
-            "start_utc_ms": 1789830000000,
-            "runtime": {"mode": "BULK_FAST", "quality": "PREVIEW",
-                        "max_commands": 192, "max_reference_battles": 192},
-        }, battle_provider=tracing)
-        handle = adapter.create_account(11, {"segment": "F2P"})
-        result = adapter.execute_expedition(handle, "DUN_LOW_FOREST", "FAST", 0)
-        if tracing.failure is not None:
-            self.fail(json.dumps(tracing.failure, ensure_ascii=False, indent=2))
-        if result["status"] == "ERROR_MODEL_BOUNDARY" and tracing.resolutions:
-            last = tracing.resolutions[-1]
-            from tools.msw.balance.fast_expedition import validate_resolution
-            try:
-                validate_resolution(last["resolved"], requested_seed=int(last["request"]["seed"]))
-            except Exception as exc:
-                self.fail(json.dumps({
-                    "type": type(exc).__name__, "message": str(exc),
-                    "exact_key": last["exact_key"], "cell_key": last["cell_key"],
-                    "requested_seed": last["request"]["seed"],
-                    "outcome_method": (last["resolved"] or {}).get("outcome_method"),
-                    "selected_source_seed": (last["resolved"] or {}).get("selected_source_seed"),
-                    "traceback": traceback.format_exc(),
-                }, ensure_ascii=False, indent=2))
-        self.assertIn(result["status"], {"OK", "MODELLED"}, result)
-
 
 class FastRuntimeActualHostTests(unittest.TestCase):
     @staticmethod

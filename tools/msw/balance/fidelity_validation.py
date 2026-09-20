@@ -120,11 +120,17 @@ def _ks_confidence_upper(observed: float, left_count: int, right_count: int, alp
 
 def _joint_signature(result: dict[str, Any]) -> str | None:
     winner = result.get("winner")
-    defeated = result.get("defeatedMonsterIds")
+    defeated_raw = result.get("defeatedMonsterIds")
     party_states = result.get("partyStates")
     if not isinstance(winner, str) or not winner:
         return None
-    if not isinstance(defeated, list) or any(not isinstance(value, str) for value in defeated):
+    if defeated_raw == {}:
+        defeated: list[Any] = []
+    elif isinstance(defeated_raw, list):
+        defeated = defeated_raw
+    else:
+        return None
+    if any(not isinstance(value, str) for value in defeated):
         return None
     if not isinstance(party_states, list):
         return None
@@ -145,6 +151,8 @@ def _joint_signature(result: dict[str, Any]) -> str | None:
         if type(raw) is not int:
             return None
         values[field] = raw
+    if len(defeated) != values["monsterDefeated"]:
+        return None
     boss_count = result.get("bossUnitCount", 0)
     if type(boss_count) is not int:
         return None
