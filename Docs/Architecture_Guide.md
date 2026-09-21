@@ -935,7 +935,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 ### 탐험 정산 기록 표시 (2026-09-14)
 
-RunHistoryPresenterLogic은 OPEN_RUN_HISTORY → Headquarters REPORT 진입 후 GetRunHistory 응답을 최신순 목록과 스크롤 상세로 표시한다. 서버 SettlementRewardSupportLogic.BuildHistorySummary가 기존 정산 기록 쓰기에 표시용 summary를 동봉하고, 클라이언트는 summary와 모든 reportFacts를 사용한다. 옛 기록은 summary가 없어도 표시하며 누락 정보를 생성하지 않는다. 신규 대원 이름은 저장 당시 이름으로 부상/레벨업 문구에 치환한다. 화면 구성은 patch_run_history_ui.cjs, 문구는 LocaleAdventureData의 ui.runhistory.*가 담당한다.
+RunHistoryPresenterLogic은 OPEN_RUN_HISTORY → Headquarters REPORT 진입 후 GetRunHistory 응답을 최신순 목록과 스크롤 상세로 표시한다. RunHistoryComponent.ReplaceData는 기존 최대 20건 제한과 저장 코덱 기준 바이트 제한을 함께 적용하며, 오래된 기록의 리플레이 삭제는 커밋 후로 예약한다. 정산 저장 실패 시 원본 payload와 삭제 예약도 원복한다. 서버 SettlementRewardSupportLogic.BuildHistorySummary가 기존 정산 기록 쓰기에 표시용 summary를 동봉하고, 클라이언트는 summary와 모든 reportFacts를 사용한다. 옛 기록은 summary가 없어도 표시하며 누락 정보를 생성하지 않는다. 신규 대원 이름은 저장 당시 이름으로 부상/레벨업 문구에 치환한다. 화면 구성은 patch_run_history_ui.cjs, 문구는 LocaleAdventureData의 ui.runhistory.*가 담당한다.
 
 ### 탐험 전투 확정과 자동→수동 전환
 
