@@ -22,6 +22,7 @@ from .scenario_schema import validate_scenario
 
 DAY_MS = 86_400_000
 MINUTE_MS = 60_000
+GRADE_ALIASES = {"LOWER": "LOW", "INTERMEDIATE": "MID", "UPPER": "HIGH", "HIGHEST": "TOP"}
 
 
 def _settlement_rules(snapshot: CatalogSnapshot) -> tuple[dict[str, int], list[int], dict[str, int]]:
@@ -66,6 +67,14 @@ def _number_rule(snapshot: CatalogSnapshot, rule_id: str) -> int:
     for row in snapshot.rows("SettlementRuleData"):
         if row.get("ruleId") == rule_id:
             return int(row["numberValue"])
+    raise InputError(f"Missing SettlementRuleData rule {rule_id}")
+
+
+def _settlement_json_rule(snapshot: CatalogSnapshot, rule_id: str) -> dict[str, Any]:
+    for row in snapshot.rows("SettlementRuleData"):
+        if row.get("ruleId") == rule_id:
+            value = row.get("jsonValue")
+            return json.loads(value) if value else {}
     raise InputError(f"Missing SettlementRuleData rule {rule_id}")
 
 
@@ -119,13 +128,28 @@ def estimate_safe_xp(terminal: dict[str, Any], *, resource_weights: dict[str, in
     actual_xp = int(terminal.get("expPerCharacter", 0) or 0)
     post_component = _post_retention_xp_sources(xp_sources, resource_weights, equipment_exp, grade_exp)
     residual = max(0, actual_xp - post_component)
-    full_component = _resource_xp(pre_resources, resource_weights) + sum(
-        _item_xp(item, equipment_exp, grade_exp) for item in pre_items if isinstance(item, dict))
+    pre_resource_xp = _resource_xp(pre_resources, resource_weights)
+    pre_equipment_xp = sum(_item_xp(item, equipment_exp, grade_exp) for item in pre_items
+                           if isinstance(item, dict) and item.get("kind") == "EQUIPMENT")
+    pre_skill_xp = sum(_item_xp(item, equipment_exp, grade_exp) for item in pre_items
+                       if isinstance(item, dict) and item.get("kind") == "SKILL_STONE")
+    pre_other_item_xp = sum(_item_xp(item, equipment_exp, grade_exp) for item in pre_items
+                            if isinstance(item, dict) and item.get("kind") not in {"EQUIPMENT", "SKILL_STONE"})
+    promotion_material_units = sum(max(0, int(item.get("quantity", 1) or 0)) for item in pre_items
+                                   if isinstance(item, dict)
+                                   and str(item.get("templateId", "")).startswith("MAT_")
+                                   and "_ESSENCE" in str(item.get("templateId", "")))
+    full_component = pre_resource_xp + pre_equipment_xp + pre_skill_xp + pre_other_item_xp
     return {
         "actual_xp": actual_xp,
         "post_retention_resource_item_xp": post_component,
         "non_retention_component": residual,
         "full_retention_resource_item_xp": full_component,
+        "pre_retention_resource_xp": pre_resource_xp,
+        "pre_retention_equipment_xp": pre_equipment_xp,
+        "pre_retention_skill_stone_xp": pre_skill_xp,
+        "pre_retention_other_item_xp": pre_other_item_xp,
+        "pre_retention_promotion_material_units": promotion_material_units,
         "safe_exit_xp": full_component + residual,
         "retained_bp": xp_sources.get("retainedBp"),
         "ungraded_skill_stones": sum(int(item.get("quantity", 1) or 0) for item in pre_items
@@ -155,12 +179,18 @@ def _iter_reference_expeditions(reference: Path):
 
 def build_reference_rows(snapshot: CatalogSnapshot, reference: Path, safe_escape_probability: float) -> list[dict[str, Any]]:
     resource_weights, equipment_exp, grade_exp = _settlement_rules(snapshot)
+    mana_rates = {str(k): int(v) for k, v in _settlement_json_rule(snapshot, "MANA_STONE_EXCHANGE_RATES").items()}
     rows = []
     for job, event in _iter_reference_expeditions(reference):
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
         terminal = details.get("terminal") if isinstance(details.get("terminal"), dict) else {}
         estimate = estimate_safe_xp(terminal, resource_weights=resource_weights,
                                     equipment_exp=equipment_exp, grade_exp=grade_exp)
+        xp_sources = terminal.get("xpCargoSources") if isinstance(terminal.get("xpCargoSources"), dict) else {}
+        pre_resources = xp_sources.get("preRetentionRecoveredResources") \
+            if isinstance(xp_sources.get("preRetentionRecoveredResources"), dict) else {}
+        pre_mana_gold = sum(max(0, int(pre_resources.get(resource_id, 0) or 0)) * rate
+                            for resource_id, rate in mana_rates.items())
         expected = safe_escape_probability * estimate["safe_exit_xp"] + (1.0 - safe_escape_probability) * estimate["actual_xp"]
         rows.append({
             "job_id": job["job_id"], "profile_id": job["profile_id"], "replica": job["replica"],
@@ -168,38 +198,355 @@ def build_reference_rows(snapshot: CatalogSnapshot, reference: Path, safe_escape
             "monster_kills": terminal.get("playerMonsterKills"),
             "reward_eligible_kills": terminal.get("playerRewardEligibleMonsterKills"),
             "repeat_kills": terminal.get("playerRepeatMonsterKills"),
-            **estimate, "expected_xp_80_safe": expected,
+            **estimate, "pre_retention_mana_gold": pre_mana_gold,
+            "expected_xp_80_safe": expected,
         })
     if not rows:
         raise InputError("Reference cohort has no completed expedition settlements")
     return rows
 
 
-def _windows_for_day(profile: dict[str, Any], day: int, start_utc_ms: int) -> list[dict[str, Any]]:
-    if day in set(profile.get("absent_days", [])):
-        return []
-    # Calendar start is already an explicit scenario assumption; weekend windows
-    # are retained when authored, otherwise use the normal daily windows.
-    weekday = datetime.fromtimestamp((start_utc_ms + day * DAY_MS) / 1000,
-                                     tz=timezone.utc).weekday()
-    if weekday >= 5 and profile.get("weekend_login_windows") is not None:
-        return profile["weekend_login_windows"]
-    return profile["login_windows"]
+def _reference_initial_state(reference: Path, profile_id: str) -> dict[str, Any]:
+    manifest = read_json(reference / "cohort_manifest.json")
+    for job in manifest.get("jobs", []):
+        if job.get("profile_id") != profile_id:
+            continue
+        descriptor = (manifest.get("committed") or {}).get(job["job_id"])
+        if not isinstance(descriptor, dict):
+            continue
+        account = read_json(reference / descriptor["directory"] / "account.json")
+        state = account.get("initial_state")
+        if isinstance(state, dict):
+            return state
+    raise InputError(f"Reference cohort lacks initial state for profile {profile_id}")
+
+
+def _grade_rules(snapshot: CatalogSnapshot) -> dict[str, dict[str, Any]]:
+    result = {}
+    for row in snapshot.rows("SettlementProgressionGradeData"):
+        if str(row.get("enabled", "true")).lower() != "true":
+            continue
+        grade = str(row["grade"]).upper()
+        result[grade] = {
+            "equipment_chance": int(row["normalEquipmentChanceBp"]) / 10000.0,
+            "level_weights": json.loads(row["equipmentLevelWeightsJson"]),
+            "slot_weights": json.loads(row["equipmentSlotWeightsJson"]),
+        }
+        for alias in str(row.get("aliasesCsv", "")).split(","):
+            if alias:
+                result[alias.upper()] = result[grade]
+    return result
+
+
+def _equipment_rows(snapshot: CatalogSnapshot) -> list[dict[str, Any]]:
+    rows = []
+    for source in snapshot.rows("EquipmentCatalogData"):
+        if str(source.get("enabled", "true")).lower() != "true" or str(source.get("dropEnabled", "true")).lower() == "false":
+            continue
+        rows.append({"template_id": str(source["templateId"]), "slot": str(source["slot"]).upper(),
+                     "level": int(source["level"]), "power": float(source["powerScore"]),
+                     "family": _weapon_family(str(source["templateId"]))})
+    return rows
+
+
+def _weapon_family(template_id: str) -> str:
+    lowered = template_id.lower()
+    for family, tokens in (("SWORD", ("sword", "blade", "greatsword", "katana")),
+                           ("STAFF", ("staff", "wand", "rod", "focus")),
+                           ("BOW", ("bow",)), ("DAGGER", ("dagger", "twinblade")),
+                           ("SPEAR", ("spear",)), ("HAMMER", ("mace", "hammer"))):
+        if any(token in lowered for token in tokens):
+            return family
+    return "OTHER"
+
+
+def _equipment_drop_distribution(snapshot: CatalogSnapshot, grade: str) -> list[dict[str, Any]]:
+    rules = _grade_rules(snapshot)
+    rule = rules.get(GRADE_ALIASES.get(grade.upper(), grade.upper())) or rules.get(grade.upper())
+    if rule is None:
+        raise InputError(f"No equipment distribution for dungeon grade {grade}")
+    equipment = _equipment_rows(snapshot)
+    slot_total = sum(int(row["weight"]) for row in rule["slot_weights"])
+    level_total = sum(int(row["weight"]) for row in rule["level_weights"])
+    result = []
+    for slot_row in rule["slot_weights"]:
+        slot = str(slot_row["slot"]).upper()
+        slot_p = int(slot_row["weight"]) / slot_total
+        by_slot = [row for row in equipment if row["slot"] == slot]
+        for level_row in rule["level_weights"]:
+            wanted = int(level_row["level"])
+            eligible = [row for row in by_slot if row["level"] <= wanted]
+            if not eligible:
+                continue
+            best_level = max(row["level"] for row in eligible)
+            pool = [row for row in eligible if row["level"] == best_level]
+            if not pool:
+                continue
+            p = slot_p * int(level_row["weight"]) / level_total / len(pool)
+            for row in pool:
+                result.append({**row, "probability": p})
+    return result
+
+
+def _mean_equipment_xp(snapshot: CatalogSnapshot, grade: str, equipment_exp: list[int]) -> float:
+    return sum(row["probability"] * equipment_exp[max(1, min(len(equipment_exp), row["level"])) - 1]
+               for row in _equipment_drop_distribution(snapshot, grade))
+
+
+def _poisson_capped_expectation(lam: float, cap: int) -> float:
+    if cap <= 0:
+        return 0.0
+    if lam <= 0:
+        return 0.0
+    # E[min(N,cap)] for N~Poisson(lam); cap is only 1..3 here.
+    probability = math.exp(-lam)
+    expected = 0.0
+    cumulative = probability
+    for k in range(1, cap):
+        probability *= lam / k
+        expected += k * probability
+        cumulative += probability
+    expected += cap * max(0.0, 1.0 - cumulative)
+    return expected
+
+
+def _expected_top_slot_power(initial: list[float], counts: dict[float, float], capacity: int) -> float:
+    thresholds = sorted({float(v) for v in initial} | {float(v) for v in counts if counts[v] > 0})
+    if not thresholds:
+        return 0.0
+    total = 0.0
+    previous = 0.0
+    for threshold in thresholds:
+        fixed = sum(value >= threshold for value in initial)
+        lam = sum(count for power, count in counts.items() if power >= threshold)
+        occupied = min(capacity, fixed) + _poisson_capped_expectation(lam, max(0, capacity - fixed))
+        total += (threshold - previous) * occupied
+        previous = threshold
+    return total
+
+
+def _initial_power_context(state: dict[str, Any]) -> dict[str, Any]:
+    chars = (state.get("characters") or {}).get("characters", [])
+    inventory = state.get("inventory") or {}
+    items = inventory.get("items") or {}
+    equipped = inventory.get("equippedByCharacter") or {}
+    stat_power = sum(sum(int(value or 0) for value in (row.get("stats") or {}).values()) * 10
+                     for row in chars if isinstance(row, dict))
+    unique_power = sum(20 for row in chars if isinstance(row, dict) and str(row.get("uniqueSkillId", "")))
+    initial_slots = {"ARMOR": [], "ACCESSORY": []}
+    weapons = []
+    for row in chars:
+        character_id = str(row.get("characterId", ""))
+        slots = equipped.get(character_id) or {}
+        for field, slot in (("armor", "ARMOR"), ("accessory", "ACCESSORY")):
+            item = items.get(slots.get(field, "")) or {}
+            initial_slots[slot].append(float(item.get("powerScore", 0) or 0))
+        weapon = items.get(slots.get("weapon", "")) or {}
+        weapons.append({"character_id": character_id, "family": _weapon_family(str(weapon.get("templateId", ""))),
+                        "power": float(weapon.get("powerScore", 0) or 0)})
+    growth_members = [{"character_id": str(row.get("characterId", "")),
+                       "ability": int(row.get("ability", 0) or 0),
+                       "potential": int(row.get("potential", 0) or 0)}
+                      for row in chars if isinstance(row, dict)]
+    return {"base_stat_power": stat_power, "unique_power": unique_power,
+            "initial_slots": initial_slots, "weapons": weapons,
+            "growth_members": growth_members}
+
+
+def _expected_equipment_power(context: dict[str, Any], expected_counts: dict[tuple[str, str, float], float]) -> float:
+    total = 0.0
+    for slot in ("ARMOR", "ACCESSORY"):
+        counts: dict[float, float] = defaultdict(float)
+        for (drop_slot, _family, power), count in expected_counts.items():
+            if drop_slot == slot:
+                counts[power] += count
+        total += _expected_top_slot_power(context["initial_slots"][slot], counts, len(context["initial_slots"][slot]))
+    for weapon in context["weapons"]:
+        counts = defaultdict(float)
+        for (slot, family, power), count in expected_counts.items():
+            if slot == "WEAPON" and family == weapon["family"]:
+                counts[power] += count
+        total += _expected_top_slot_power([weapon["power"]], counts, 1)
+    return total
+
+
+def _dungeons(snapshot: CatalogSnapshot) -> list[dict[str, Any]]:
+    rows = [{"dungeon_id": str(row["dungeonId"]), "grade": str(row["grade"]),
+             "grade_order": int(row["gradeOrder"]), "theme": str(row["themeId"]),
+             "recommended_power": int(row["recommendedPower"])}
+            for row in snapshot.rows("DungeonCatalogData")
+            if str(row.get("enabled", "true")).lower() == "true" and str(row.get("grade", "")).upper() != "MUTATION"]
+    return sorted(rows, key=lambda row: (row["recommended_power"], row["dungeon_id"]))
+
+
+def _choose_dungeon(dungeons: list[dict[str, Any]], party_power: float) -> dict[str, Any]:
+    eligible = [row for row in dungeons if row["recommended_power"] <= party_power]
+    return eligible[-1] if eligible else dungeons[0]
+
+
+def _promotion_multipliers(snapshot: CatalogSnapshot) -> dict[int, int]:
+    return {int(row["promotion"]): int(row["requiredExpMultiplierBp"])
+            for row in snapshot.rows("PromotionProgressionData")
+            if str(row.get("enabled", "true")).lower() == "true"}
+
+
+def _promotion_jobs(snapshot: CatalogSnapshot) -> dict[int, dict[str, Any]]:
+    result = {}
+    for row in snapshot.rows("LifecycleJobData"):
+        if str(row.get("jobKind", "")).upper() != "PROMOTE":
+            continue
+        promotion = int(row["promotion"])
+        costs = {}
+        for index in range(1, 6):
+            resource_id = str(row.get(f"cost{index}Id", "") or "")
+            amount = int(row.get(f"cost{index}Amount", 0) or 0)
+            if resource_id and amount > 0:
+                costs[resource_id] = amount
+        result[promotion] = {"duration_ms": int(row["durationMs"]), "gold_cost": int(row["goldCost"]),
+                             "costs": costs}
+    return result
+
+
+def _promotion_required_exp(base: int, promotion: int, multipliers: dict[int, int]) -> int:
+    return int(math.ceil((base * multipliers[promotion] / 10000.0) / 10.0) * 10)
+
+
+def _apply_expected_character_xp(level: int, exp: float, overflow: float, promotion: int, gain: float,
+                                 level_curve: dict[int, int], multipliers: dict[int, int]) -> tuple[int, float, float, list[int]]:
+    max_promotion = max(multipliers)
+    gained_levels = []
+    if level >= 10:
+        if promotion < max_promotion:
+            cap = _promotion_required_exp(level_curve[1], promotion + 1, multipliers)
+            overflow = min(float(cap), overflow + max(0.0, gain))
+        return level, 0.0, overflow, gained_levels
+    exp += max(0.0, gain)
+    while level < 10:
+        required = _promotion_required_exp(level_curve[level], promotion, multipliers)
+        if exp + 1e-9 < required:
+            break
+        exp -= required
+        level += 1
+        gained_levels.append(level)
+    if level >= 10:
+        if promotion < max_promotion:
+            cap = _promotion_required_exp(level_curve[1], promotion + 1, multipliers)
+            overflow = min(float(cap), overflow + exp)
+        exp = 0.0
+    return level, exp, overflow, gained_levels
+
+
+def _unique_power(snapshot: CatalogSnapshot, promotion: int, member_count: int) -> int:
+    level = min(5, promotion + 1)
+    for row in snapshot.rows("SkillPowerScoreData"):
+        if row.get("sourceKind") == "UNIQUE_LEVEL" and int(row.get("sourceKey", 0) or 0) == level:
+            return int(row["powerScore"]) * member_count
+    return 0
+
+
+def _potential_gain(snapshot: CatalogSnapshot, potential: int) -> int:
+    for row in snapshot.rows("PotentialGrowthData"):
+        if int(row["minPotential"]) <= potential < int(row["maxPotentialExclusive"]):
+            return int(row["gain"])
+    return 0
+
+
+def _apply_level_stat_points(growth_members: list[dict[str, Any]], gained_levels: int) -> int:
+    """Return total new stat points; total gain is deterministic even though stat names are RNG-selected."""
+    gained = 0
+    for _ in range(max(0, gained_levels)):
+        for member in growth_members:
+            room = max(0, int(member["potential"]) - int(member["ability"]))
+            points = min(2, room)
+            member["ability"] += points
+            gained += points
+    return gained
+
+
+def _theme_material_prefix(theme: str) -> str:
+    normalized = "UNDERWATER" if theme.upper() == "CANYON" else theme.upper()
+    return f"MAT_{normalized}_ESSENCE"
+
+
+def _material_requirement(resource_id: str) -> tuple[str, int]:
+    value = resource_id.upper()
+    if not value.startswith("MAT_") or "_ESSENCE" not in value:
+        return "", 0
+    middle = value[len("MAT_"):value.index("_ESSENCE")]
+    theme = "CANYON" if middle == "UNDERWATER" else middle
+    if value.endswith("_UP"):
+        return theme, 3
+    if value.endswith("_MID"):
+        return theme, 2
+    return theme, 1
+
+
+def _choose_material_farm_dungeon(dungeons: list[dict[str, Any]], party_power: float,
+                                  materials: dict[str, float], job: dict[str, Any],
+                                  member_count: int) -> dict[str, Any] | None:
+    deficits = []
+    for resource_id, per_member in job.get("costs", {}).items():
+        required = per_member * member_count
+        missing = max(0.0, required - materials.get(resource_id, 0.0))
+        if missing <= 1e-9:
+            continue
+        theme, min_grade_order = _material_requirement(resource_id)
+        if not theme:
+            continue
+        candidates = [row for row in dungeons
+                      if row["theme"].upper() == theme and row["grade_order"] >= min_grade_order
+                      and row["recommended_power"] <= party_power]
+        if not candidates:
+            continue
+        deficits.append((missing / max(1.0, required), missing, candidates[-1]["recommended_power"], candidates[-1]))
+    if not deficits:
+        return None
+    deficits.sort(key=lambda row: (-row[0], -row[1], -row[2], row[3]["dungeon_id"]))
+    return deficits[0][3]
+
+
+def _session_start_minute(profile: dict[str, Any]) -> int:
+    windows = profile.get("login_windows") or []
+    return int(windows[0].get("start_minute", 540)) if windows else 540
 
 
 def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile: dict[str, Any],
-                    reference_rows: list[dict[str, Any]], safe_escape_probability: float) -> dict[str, Any]:
+                    reference_rows: list[dict[str, Any]], safe_escape_probability: float,
+                    reference: Path) -> dict[str, Any]:
     samples = [row for row in reference_rows if row["profile_id"] == profile["id"]]
     if not samples:
         raise InputError(f"No reference expeditions for profile {profile['id']}")
-    mean_xp = sum(float(row["expected_xp_80_safe"]) for row in samples) / len(samples)
     mean_safe_xp = sum(float(row["safe_exit_xp"]) for row in samples) / len(samples)
     mean_actual_xp = sum(float(row["actual_xp"]) for row in samples) / len(samples)
     mean_kills = sum(float(row.get("monster_kills") or 0) for row in samples) / len(samples)
     mean_battles = sum(float(row.get("monster_battles") or 0) for row in samples) / len(samples)
+    mean_eligible_kills = sum(float(row.get("reward_eligible_kills") or 0) for row in samples) / len(samples)
     mean_ungraded_stones = sum(float(row.get("ungraded_skill_stones") or 0) for row in samples) / len(samples)
+    mean_base_without_equipment = sum(float(row["safe_exit_xp"] - row["pre_retention_equipment_xp"])
+                                      for row in samples) / len(samples)
+    mean_failure_ratio = sum((float(row["actual_xp"]) / max(1.0, float(row["safe_exit_xp"])))
+                             for row in samples) / len(samples)
+    mean_retained_bp = sum(float(row.get("retained_bp") or 0) for row in samples) / len(samples)
+    mean_material_units = sum(float(row.get("pre_retention_promotion_material_units") or 0)
+                              for row in samples) / len(samples)
+    mean_safe_mana_gold = sum(float(row.get("pre_retention_mana_gold") or 0) for row in samples) / len(samples)
+    party_reward = next((row for row in snapshot.rows("SettlementRewardData") if row.get("outcome") == "PARTY"), None)
+    base_gold = int(party_reward.get("baseGold", 0) or 0) if isinstance(party_reward, dict) else 0
+    retention_factor = safe_escape_probability + (1.0 - safe_escape_probability) * (mean_retained_bp / 10000.0)
+    expected_gold_per_run = (mean_safe_mana_gold + base_gold) * retention_factor
+    expected_material_units_per_tier = mean_material_units * retention_factor
 
+    _, equipment_exp, _ = _settlement_rules(snapshot)
+    grade_rules = _grade_rules(snapshot)
+    dungeons = _dungeons(snapshot)
+    initial_state = _reference_initial_state(reference, profile["id"])
+    power_context = _initial_power_context(initial_state)
+    initial_equipment_power = sum(power_context["initial_slots"]["ARMOR"] + power_context["initial_slots"]["ACCESSORY"]) \
+        + sum(row["power"] for row in power_context["weapons"])
     level_curve = _level_curve(snapshot)
+    promotion_multipliers = _promotion_multipliers(snapshot)
+    promotion_jobs = _promotion_jobs(snapshot)
+    member_count = len((initial_state.get("characters") or {}).get("characters", [])) or 3
     energy_cap = _player_resource_rule(snapshot, "ENERGY_MAX")
     recharge_ms = _player_resource_rule(snapshot, "ENERGY_RECHARGE_INTERVAL_MS")
     energy_cost = _player_resource_rule(snapshot, "ENERGY_COST_PER_EXPEDITION")
@@ -212,59 +559,126 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     recharge_credit_ms = 0
     previous_time = start_ms
     account_level, account_xp = 1, 0
-    char_level, char_exp = 1, 0.0
+    char_level, char_exp, char_overflow = 1, 0.0, 0.0
+    promotion = 0
+    career_levelups = 0
+    stat_points_gained_total = 0
+    growth_members = [dict(row) for row in power_context["growth_members"]]
     run_count = 0
     milestones: dict[str, Any] = {"level2": None, "level5": None, "level9": None, "level10": None}
     account_level_energy_total = 0
+    playtime_ms = 0
+    crystals = int(profile.get("initial_crystals", 0) or 0)
+    exchange_rule = scenario.get("energy_exchange") or {}
+    expected_equipment_counts: dict[tuple[str, str, float], float] = defaultdict(float)
+    equipment_power = float(initial_equipment_power)
+    dungeon_transitions = []
+    previous_dungeon = None
+    promotion_events = []
+    active_promotion_job: dict[str, Any] | None = None
+    materials: dict[str, float] = defaultdict(float)
+    gold = 0.0
+    max_promotion = max(promotion_multipliers)
     rows = []
     for day in range(int(scenario["horizon_days"])):
-        for window in _windows_for_day(profile, day, start_ms):
-            window_start = start_ms + day * DAY_MS + int(window["start_minute"]) * MINUTE_MS
-            window_end = window_start + int(window["duration_minutes"]) * MINUTE_MS
-            current_time = window_start
-            elapsed = max(0, current_time - previous_time)
-            if energy < energy_cap:
-                recharge_credit_ms += elapsed
-                gained = recharge_credit_ms // recharge_ms
-                if gained:
-                    energy = min(float(energy_cap), energy + gained)
-                    recharge_credit_ms -= gained * recharge_ms
-                    if energy >= energy_cap:
-                        recharge_credit_ms = 0
-            else:
-                recharge_credit_ms = 0
-            previous_time = current_time
-            while current_time + run_ms <= window_end:
-                elapsed = max(0, current_time - previous_time)
-                if energy < energy_cap:
-                    recharge_credit_ms += elapsed
-                    gained = recharge_credit_ms // recharge_ms
-                    if gained:
-                        energy = min(float(energy_cap), energy + gained)
-                        recharge_credit_ms -= gained * recharge_ms
-                        if energy >= energy_cap:
-                            recharge_credit_ms = 0
-                else:
+        if day in set(profile.get("absent_days", [])):
+            continue
+        current_time = start_ms + day * DAY_MS + _session_start_minute(profile) * MINUTE_MS
+        day_end = start_ms + (day + 1) * DAY_MS
+        if active_promotion_job is not None:
+            complete_at = int(active_promotion_job["complete_at_ms"])
+            if complete_at >= day_end:
+                continue
+            current_time = max(current_time, complete_at)
+            previous_rank = promotion
+            promotion += 1
+            for member in growth_members:
+                member["potential"] = min(100, int(member["potential"]) + _potential_gain(snapshot, int(member["potential"])))
+            char_level = 1
+            char_exp = char_overflow
+            char_overflow = 0.0
+            char_level, char_exp, char_overflow, overflow_levels = _apply_expected_character_xp(
+                char_level, char_exp, char_overflow, promotion, 0.0, level_curve, promotion_multipliers)
+            career_levelups += len(overflow_levels)
+            stat_points_gained_total += _apply_level_stat_points(growth_members, len(overflow_levels))
+            promotion_events.append({"kind": "PROMOTION_COMPLETE", "promotion_from": previous_rank,
+                                     "promotion_to": promotion, "day": day + 1,
+                                     "time_ms": current_time, "playtime_ms": playtime_ms,
+                                     "overflow_levels": overflow_levels})
+            active_promotion_job = None
+        elapsed = max(0, current_time - previous_time)
+        if energy < energy_cap:
+            recharge_credit_ms += elapsed
+            gained = recharge_credit_ms // recharge_ms
+            if gained:
+                energy = min(float(energy_cap), energy + gained)
+                recharge_credit_ms -= gained * recharge_ms
+                if energy >= energy_cap:
                     recharge_credit_ms = 0
-                if energy < energy_cost:
-                    break
+        else:
+            recharge_credit_ms = 0
+        previous_time = current_time
+
+        exchanges = 0
+        if exchange_rule.get("enabled") is True:
+            per_day = int(profile.get("energy_exchanges_per_day", 0) or 0)
+            cost = int(exchange_rule.get("crystal_cost", 0) or 0)
+            gain = int(exchange_rule.get("energy_gain", 0) or 0)
+            if cost > 0 and gain > 0:
+                exchanges = min(per_day, crystals // cost)
+                crystals -= exchanges * cost
+                energy += exchanges * gain
+
+        session_runs = 0
+        while energy >= energy_cost:
                 before_energy = energy
                 energy -= energy_cost
                 run_count += 1
+                session_runs += 1
 
-                # Expected-value content sizing: every participating starter member
-                # receives the same expected settlement XP.  No injury downtime is
-                # injected; that is deliberately outside this competent-player model.
-                char_exp += mean_xp
-                while char_level < 10 and char_exp + 1e-9 >= level_curve[char_level]:
-                    char_exp -= level_curve[char_level]
-                    char_level += 1
-                    key = f"level{char_level}"
+                # Level and gear power use the same source units as product matching power.
+                stat_power = power_context["base_stat_power"] + stat_points_gained_total * 10
+                party_power = stat_power + _unique_power(snapshot, promotion, member_count) + equipment_power
+                dungeon_reason = "HIGHEST_RECOMMENDED_POWER"
+                dungeon = _choose_dungeon(dungeons, party_power)
+                if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
+                    promotion_job = promotion_jobs.get(promotion)
+                    material_dungeon = (_choose_material_farm_dungeon(
+                        dungeons, party_power, materials, promotion_job, member_count)
+                        if promotion_job is not None else None)
+                    if material_dungeon is not None:
+                        dungeon = material_dungeon
+                        dungeon_reason = "PROMOTION_MATERIAL_DEFICIT"
+                if previous_dungeon != dungeon["dungeon_id"]:
+                    dungeon_transitions.append({"run": run_count, "day": day + 1,
+                                                "playtime_ms": playtime_ms,
+                                                "dungeon_id": dungeon["dungeon_id"], "grade": dungeon["grade"],
+                                                "recommended_power": dungeon["recommended_power"],
+                                                "party_power": round(party_power, 3),
+                                                "reason": dungeon_reason})
+                    previous_dungeon = dungeon["dungeon_id"]
+                normalized_grade = GRADE_ALIASES.get(dungeon["grade"].upper(), dungeon["grade"].upper())
+                grade_rule = grade_rules[normalized_grade]
+                equip_xp = mean_eligible_kills * grade_rule["equipment_chance"] \
+                    * _mean_equipment_xp(snapshot, normalized_grade, equipment_exp)
+                safe_xp = mean_base_without_equipment + equip_xp
+                unsafe_xp = safe_xp * mean_failure_ratio
+                run_xp = safe_escape_probability * safe_xp + (1.0 - safe_escape_probability) * unsafe_xp
+
+                # Every participating member receives the same expected settlement XP.
+                # Growth uses the authored promotion multiplier and Lv10 overflow contract.
+                char_level, char_exp, char_overflow, gained_levels = _apply_expected_character_xp(
+                    char_level, char_exp, char_overflow, promotion, run_xp,
+                    level_curve, promotion_multipliers)
+                career_levelups += len(gained_levels)
+                stat_points_gained_total += _apply_level_stat_points(growth_members, len(gained_levels))
+                for reached_level in gained_levels:
+                    key = f"level{reached_level}"
                     if key in milestones and milestones[key] is None:
                         milestones[key] = {"run": run_count, "day": day + 1,
-                                           "time_ms": current_time + run_ms}
-                if char_level >= 10:
-                    char_exp = 0.0
+                                           "promotion": promotion,
+                                           "time_ms": current_time + run_ms,
+                                           "playtime_ms": playtime_ms + run_ms}
 
                 before_account = account_level
                 account_xp += account_xp_award
@@ -279,30 +693,125 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     if energy >= energy_cap:
                         recharge_credit_ms = 0
 
+                expected_equipment_rolls = mean_eligible_kills * grade_rule["equipment_chance"] * retention_factor
+                for drop in _equipment_drop_distribution(snapshot, normalized_grade):
+                    expected_equipment_counts[(drop["slot"], drop["family"], drop["power"])] += \
+                        expected_equipment_rolls * drop["probability"]
+                equipment_power = _expected_equipment_power(power_context, expected_equipment_counts)
+
+                # Competent-player settlement projection: retained promotion materials and
+                # mana-derived meso are expectation values from the same real-run sample.
+                gold += expected_gold_per_run
+                prefix = _theme_material_prefix(dungeon["theme"])
+                materials[prefix] += expected_material_units_per_tier
+                if dungeon["grade_order"] >= 2:
+                    materials[prefix + "_MID"] += expected_material_units_per_tier
+                if dungeon["grade_order"] >= 3:
+                    materials[prefix + "_UP"] += expected_material_units_per_tier
+
+                promotion_started = None
+                if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
+                    job = promotion_jobs.get(promotion)
+                    if job is not None:
+                        needed_gold = job["gold_cost"] * member_count
+                        needed_materials = {resource_id: amount * member_count
+                                            for resource_id, amount in job["costs"].items()}
+                        affordable = gold + 1e-9 >= needed_gold and all(
+                            materials[resource_id] + 1e-9 >= amount
+                            for resource_id, amount in needed_materials.items())
+                        if affordable:
+                            gold -= needed_gold
+                            for resource_id, amount in needed_materials.items():
+                                materials[resource_id] -= amount
+                            complete_at = current_time + run_ms + int(job["duration_ms"])
+                            promotion_started = {"kind": "PROMOTION_START", "promotion_from": promotion,
+                                                 "promotion_to": promotion + 1, "day": day + 1,
+                                                 "time_ms": current_time + run_ms,
+                                                 "playtime_ms": playtime_ms + run_ms,
+                                                 "complete_at_ms": complete_at,
+                                                 "gold_cost_party": needed_gold,
+                                                 "material_costs_party": needed_materials}
+                            promotion_events.append(promotion_started)
+                            active_promotion_job = {"complete_at_ms": complete_at}
+                            if int(job["duration_ms"]) == 0:
+                                previous_rank = promotion
+                                promotion += 1
+                                for member in growth_members:
+                                    member["potential"] = min(100, int(member["potential"]) + _potential_gain(snapshot, int(member["potential"])))
+                                char_level = 1
+                                char_exp = char_overflow
+                                char_overflow = 0.0
+                                char_level, char_exp, char_overflow, overflow_levels = _apply_expected_character_xp(
+                                    char_level, char_exp, char_overflow, promotion, 0.0,
+                                    level_curve, promotion_multipliers)
+                                career_levelups += len(overflow_levels)
+                                stat_points_gained_total += _apply_level_stat_points(growth_members, len(overflow_levels))
+                                promotion_events.append({"kind": "PROMOTION_COMPLETE",
+                                                         "promotion_from": previous_rank,
+                                                         "promotion_to": promotion, "day": day + 1,
+                                                         "time_ms": current_time + run_ms,
+                                                         "playtime_ms": playtime_ms + run_ms,
+                                                         "overflow_levels": overflow_levels})
+                                active_promotion_job = None
+
                 rows.append({
                     "profile_id": profile["id"], "run": run_count, "day": day + 1,
-                    "time_ms": current_time + run_ms, "expected_character_xp": mean_xp,
+                    "session_run": session_runs, "time_ms": current_time + run_ms,
+                    "playtime_ms": playtime_ms + run_ms,
+                    "dungeon_id": dungeon["dungeon_id"], "dungeon_grade": dungeon["grade"],
+                    "dungeon_reason": dungeon_reason,
+                    "recommended_power": dungeon["recommended_power"], "party_power": round(party_power, 3),
+                    "expected_character_xp": round(run_xp, 6), "safe_exit_xp": round(safe_xp, 6),
                     "character_level": char_level, "character_exp": round(char_exp, 6),
+                    "character_overflow_exp": round(char_overflow, 6), "promotion": promotion,
+                    "expected_equipment_power": round(equipment_power, 3),
+                    "expected_gold": round(gold, 3),
                     "energy_before": before_energy, "energy_after": energy,
                     "expedition_level": account_level, "expedition_xp": account_xp,
                     "level_energy_granted": granted,
                 })
                 current_time += run_ms
+                playtime_ms += run_ms
+                # Natural regeneration continues while the player is actively running expeditions.
+                if energy < energy_cap:
+                    recharge_credit_ms += run_ms
+                    gained = recharge_credit_ms // recharge_ms
+                    if gained:
+                        energy = min(float(energy_cap), energy + gained)
+                        recharge_credit_ms -= gained * recharge_ms
+                        if energy >= energy_cap:
+                            recharge_credit_ms = 0
                 previous_time = current_time
+                if active_promotion_job is not None:
+                    break
 
     return {
         "profile_id": profile["id"], "reference_run_count": len(samples),
         "safe_escape_probability": safe_escape_probability,
-        "mean_observed_failure_xp": mean_actual_xp, "mean_safe_exit_xp": mean_safe_xp,
-        "mean_expected_xp_per_run": mean_xp, "mean_monster_battles": mean_battles,
+        "mean_observed_failure_xp": mean_actual_xp, "reference_mean_safe_exit_xp": mean_safe_xp,
+        "mean_monster_battles": mean_battles, "mean_reward_eligible_kills": mean_eligible_kills,
         "mean_monster_kills": mean_kills, "projected_runs": run_count,
         "mean_ungraded_skill_stones": mean_ungraded_stones,
         "final_character_level": char_level, "final_character_exp": round(char_exp, 6),
+        "final_character_overflow_exp": round(char_overflow, 6), "final_promotion": promotion,
+        "career_levelups_per_character": career_levelups,
+        "stat_points_gained_party": stat_points_gained_total,
+        "final_member_ability_potential": [{"character_id": row["character_id"],
+                                             "ability": row["ability"], "potential": row["potential"]}
+                                            for row in growth_members],
         "first_level2": milestones["level2"], "first_level5": milestones["level5"],
         "first_level9": milestones["level9"], "first_level10": milestones["level10"],
         "final_expedition_level": account_level, "final_expedition_xp": account_xp,
         "final_energy": energy, "level_energy_granted_total": account_level_energy_total,
-        "promotion_projection": "NOT_MODELLED_REQUIRES_MULTI_DUNGEON_MATERIAL_AND_JOB_SCHEDULE",
+        "remaining_crystals": crystals, "total_playtime_ms": playtime_ms,
+        "total_playtime_minutes": round(playtime_ms / MINUTE_MS, 3),
+        "initial_party_power": round(power_context["base_stat_power"] + power_context["unique_power"] + initial_equipment_power, 3),
+        "final_expected_equipment_power": round(equipment_power, 3),
+        "final_expected_gold": round(gold, 3),
+        "final_expected_materials": {key: round(value, 3) for key, value in sorted(materials.items())},
+        "dungeon_transitions": dungeon_transitions,
+        "promotion_events": promotion_events,
+        "promotion_projection": "THREE_MEMBER_EXPECTED_COST_PARALLEL_DURATION_MODEL",
         "run_rows": rows,
     }
 
@@ -314,7 +823,7 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str, 
     scenario = validate_scenario(scenario_source, snapshot)
     snapshot.verify()
     reference_rows = build_reference_rows(snapshot, reference, safe_escape_probability)
-    profiles = [project_profile(snapshot, scenario, profile, reference_rows, safe_escape_probability)
+    profiles = [project_profile(snapshot, scenario, profile, reference_rows, safe_escape_probability, reference)
                 for profile in scenario["profiles"]]
     report = {
         "schema_version": 1,
@@ -333,7 +842,12 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str, 
             "Monster hunting yield comes from actual runtime reference expeditions before retention.",
             "The 80% safe-exit assumption changes retention only; it does not fabricate kills or drops.",
             "Skill stones whose carried item grade is empty use the product's lowest settlement-grade fallback (LOW, currently 60 XP).",
-            "Promotion timing is not projected because PROMOTE_1 requires multi-theme materials and a facility job schedule.",
+            "Login-window duration is ignored: each play session spends all currently available energy, including same-session +100 expedition-level rewards.",
+            "Equipment upgrades use the authored normal-equipment chance, slot/level weights and EquipmentCatalogData powerScore as an expected-inventory approximation.",
+            "Before every run, the model selects the highest-recommended-power enabled dungeon that the current expected party power meets.",
+            "General slot-skill matching power is conservatively excluded from the mathematical power projection; unique skill power and level stat growth are included.",
+            "Promotion costs use three members' authored gold/material requirements; competent-player scheduling assumes the three member jobs share one authored duration in parallel.",
+            "Promotion resets level but preserves accumulated stat growth, increases unique-skill matching power, and consumes bounded Lv10 overflow on completion.",
         ],
         "profiles": [{k: v for k, v in row.items() if k != "run_rows"} for row in profiles],
     }
