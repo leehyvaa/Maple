@@ -33,14 +33,23 @@ def _settlement_rules(snapshot: CatalogSnapshot) -> tuple[dict[str, int], list[i
         elif row.get("ruleId") == "EQUIPMENT_EXP_BY_LEVEL":
             equipment_exp = [int(v) for v in json.loads(row["jsonValue"])]
     grade_exp: dict[str, int] = {}
-    for row in snapshot.rows("SettlementProgressionGradeData"):
+    grade_rows = sorted(snapshot.rows("SettlementProgressionGradeData"),
+                        key=lambda row: int(row.get("sortOrder", 0) or 0))
+    default_grade_exp = None
+    for row in grade_rows:
         if str(row.get("enabled", "true")).lower() != "true":
             continue
         value = int(row["skillStoneExperience"])
+        if default_grade_exp is None:
+            default_grade_exp = value
         grade_exp[str(row["grade"]).upper()] = value
         for alias in str(row.get("aliasesCsv", "")).split(","):
             if alias:
                 grade_exp[alias.upper()] = value
+    if default_grade_exp is not None:
+        # Mirrors ResourceEconomyCatalogLogic.NormalizeSettlementGrade: empty or
+        # unknown grades resolve to the configured lowest settlement grade.
+        grade_exp[""] = default_grade_exp
     if not resource_weights or not equipment_exp or not grade_exp:
         raise InputError("Good-player model requires settlement XP catalogs")
     return resource_weights, equipment_exp, grade_exp
@@ -75,7 +84,7 @@ def _item_xp(item: dict[str, Any], equipment_exp: list[int], grade_exp: dict[str
         return max(0, int(item["experienceValue"])) * quantity
     kind = str(item.get("kind", ""))
     if kind == "SKILL_STONE":
-        return grade_exp.get(str(item.get("grade", "")).upper(), 0) * quantity
+        return grade_exp.get(str(item.get("grade", "")).upper(), grade_exp.get("", 0)) * quantity
     if kind == "EQUIPMENT":
         level = int(item.get("itemLevel", item.get("minLevel", 1)) or 1)
         level = max(1, min(len(equipment_exp), level))
@@ -188,6 +197,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     mean_actual_xp = sum(float(row["actual_xp"]) for row in samples) / len(samples)
     mean_kills = sum(float(row.get("monster_kills") or 0) for row in samples) / len(samples)
     mean_battles = sum(float(row.get("monster_battles") or 0) for row in samples) / len(samples)
+    mean_ungraded_stones = sum(float(row.get("ungraded_skill_stones") or 0) for row in samples) / len(samples)
 
     level_curve = _level_curve(snapshot)
     energy_cap = _player_resource_rule(snapshot, "ENERGY_MAX")
@@ -286,6 +296,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         "mean_observed_failure_xp": mean_actual_xp, "mean_safe_exit_xp": mean_safe_xp,
         "mean_expected_xp_per_run": mean_xp, "mean_monster_battles": mean_battles,
         "mean_monster_kills": mean_kills, "projected_runs": run_count,
+        "mean_ungraded_skill_stones": mean_ungraded_stones,
         "final_character_level": char_level, "final_character_exp": round(char_exp, 6),
         "first_level2": milestones["level2"], "first_level5": milestones["level5"],
         "first_level9": milestones["level9"], "first_level10": milestones["level10"],
@@ -321,7 +332,7 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str, 
         "notes": [
             "Monster hunting yield comes from actual runtime reference expeditions before retention.",
             "The 80% safe-exit assumption changes retention only; it does not fabricate kills or drops.",
-            "Skill stones whose product item row has an empty grade contribute zero in the current authored ComputeCargoExperience contract.",
+            "Skill stones whose carried item grade is empty use the product's lowest settlement-grade fallback (LOW, currently 60 XP).",
             "Promotion timing is not projected because PROMOTE_1 requires multi-theme materials and a facility job schedule.",
         ],
         "profiles": [{k: v for k, v in row.items() if k != "run_rows"} for row in profiles],

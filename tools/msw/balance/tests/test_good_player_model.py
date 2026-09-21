@@ -27,7 +27,7 @@ class GoodPlayerModelTests(unittest.TestCase):
         self.assertEqual(result["full_retention_resource_item_xp"], 167)
         self.assertEqual(result["safe_exit_xp"], 167)
 
-    def test_ungraded_skill_stone_matches_current_product_zero_xp_behavior(self) -> None:
+    def test_ungraded_skill_stone_matches_current_product_low_grade_fallback(self) -> None:
         terminal = {
             "expPerCharacter": 7,
             "xpCargoSources": {
@@ -40,8 +40,8 @@ class GoodPlayerModelTests(unittest.TestCase):
             },
         }
         result = estimate_safe_xp(terminal, resource_weights={"low_mana_stone": 7},
-                                  equipment_exp=[30], grade_exp={"LOW": 60})
-        self.assertEqual(result["safe_exit_xp"], 7)
+                                  equipment_exp=[30], grade_exp={"": 60, "LOW": 60})
+        self.assertEqual(result["safe_exit_xp"], 67)
         self.assertEqual(result["ungraded_skill_stones"], 1)
 
 
