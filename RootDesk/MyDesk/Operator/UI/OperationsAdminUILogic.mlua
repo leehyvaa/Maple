@@ -506,6 +506,7 @@ script OperationsAdminUILogic extends Logic
 		self.AccountProfileCode = ""
 		self.CanInspectAccount = false
 		self.PendingSupportProfile = ""
+		_OperatorWorkspaceUILogic:Invalidate()
 		self.GridRows = {}
 		self.AccountDetail.Text = ""
 		self.KeyInput.Text = ""
@@ -560,14 +561,8 @@ script OperationsAdminUILogic extends Logic
 		self.CanInspectAccount = allowed.accountinspect == true
 		self.AccountTab.Entity.Enable = self.CanInspectAccount
 		self.ScreenRoot.Enable = true
-		self:SelectTab(self.CanInspectAccount and "ACCOUNT" or "EVENT")
-		if self.CanInspectAccount and self.PendingSupportProfile ~= "" then
-			local profile = self.PendingSupportProfile
-			self.PendingSupportProfile = ""
-			self.KeyInput.Text = "code:" .. profile
-			_OperatorPlayerManagementUILogic:RequestList("code:" .. profile, "")
-		end
-		log("DE-OPS READY rows=" .. tostring(#self.GridRows))
+		_OperatorWorkspaceUILogic:Enter()
+		log("DE-OPS READY page=" .. _OperatorWorkspaceUILogic.PageId)
 	end
 
 	@ExecSpace("ClientOnly")

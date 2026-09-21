@@ -107,10 +107,18 @@ script OperatorAccountReadAdapterLogic extends Logic
 				wallet = self:NumberMap(type(resources) == "table" and resources.wallet or nil),
 				energyStored = type(resources) == "table" and type(resources.energy) == "table" and resources.energy.current or nil },
 			facilities = { scout = facilities.scout, clinic = facilities.clinic, academy = facilities.academy },
-			facilityPoints = points, counts = { activeCharacters = self:SortedCount(type(characters) == "table" and characters.characters or nil),
-				instructors = self:SortedCount(type(lifecycle) == "table" and lifecycle.instructors or nil),
-				equipmentInstances = self:SortedCount(type(inventory) == "table" and inventory.items or nil),
-				stackableKinds = self:SortedCount(type(inventory) == "table" and inventory.stackables or nil) },
+			facilityPoints = points, counts = {
+				activeCharacters = type(characters) == "table" and self:SortedCount(characters.characters) or nil,
+				instructors = type(lifecycle) == "table" and self:SortedCount(lifecycle.instructors) or nil,
+				equipmentInstances = type(inventory) == "table" and self:SortedCount(inventory.items) or nil,
+				stackableKinds = type(inventory) == "table" and self:SortedCount(inventory.stackables) or nil },
+			availability = {
+				activeCharacters = type(characters) == "table" and "READ" or "UNAVAILABLE",
+				instructors = type(lifecycle) == "table" and "READ" or "UNAVAILABLE",
+				equipmentInstances = type(inventory) == "table" and "READ" or "UNAVAILABLE",
+				stackableKinds = type(inventory) == "table" and "READ" or "UNAVAILABLE",
+				gold = type(resources) == "table" and type(resources.gold) == "number" and "READ" or "UNAVAILABLE",
+				academy = facilities.academy ~= nil and "READ" or "UNAVAILABLE" },
 			sourceVersions = versions, errors = errors, observedAtUtcMs = read.observedAtUtcMs,
 			nameCoverage = "DISPLAY_NAME_UNCONFIRMED", presence = "UNCONFIRMED" }
 		return { ok = true, code = "OK", summary = summary }

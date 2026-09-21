@@ -30,6 +30,8 @@ script OperatorOperationRecoveryLogic extends Logic
 					elseif state == "EFFECT_COMMITTED_AUDIT_PENDING" or state == "EXECUTION_RESERVED" or state == "UNKNOWN" then
 						local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, "RECLAIM"))
 						if receipt.ok and not receipt.missing then _OperatorOperationLogic:CopyResult(loaded.data, loaded.raw, receipt.value) end
+					elseif state == "CANCELED" or (state == "COMPLETED" and loaded.data.auditState == "RESULT_COMMITTED") then
+						_OperatorOperationStorageLogic:UnlinkInbox(profileCode, operationId)
 					end
 				end
 				if not isvalid(owner) then break end

@@ -104,7 +104,8 @@ script OperatorAccountAuditStorageLogic extends Logic
 			local storage = _DataStorageService:GetUserDataStorage(profileCode)
 			local code, pages = storage:GetPagesAndWait("opsadm")
 			if code ~= 0 or pages == nil then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 } end
-			query = { pages = pages, offset = 1, cursor = _UtilLogic:NewGuid(), matches = {}, returned = 0, complete = false, request = request }
+			query = { pages = pages, offset = 1, cursor = _UtilLogic:NewGuid(), matches = {}, returned = 0, complete = false,
+				request = request, merged = {}, matchOrder = {}, emitted = {} }
 			self.Queries[profileCode] = query
 		else
 			request = query.request or request
@@ -127,10 +128,34 @@ script OperatorAccountAuditStorageLogic extends Logic
 			query.offset = query.offset + 1
 			scanned = scanned + 1
 			local decoded, record = pcall(function() return _HttpService:JSONDecode(item.Value or "") end)
-			if decoded and type(record) == "table" and record.kind == "DE_OPERATOR_AUDIT" and self:MatchesRecord(record, request) then
-				table.insert(query.matches, { operationId = record.operationId or "", phase = record.phase or "",
-					action = record.action or "", effectState = record.effectState or "", atUtcMs = record.atUtcMs or 0,
-					targetProfileCode = type(record.target) == "table" and record.target.profileCode or "" })
+			if decoded and type(record) == "table" and record.kind == "DE_OPERATOR_AUDIT" then
+				if request.groupByOperation == true and (record.operationId or "") ~= "" then
+					local id = record.operationId
+					local merged = query.merged[id]
+					if merged == nil then
+						merged = { operationId = id, phase = "OPERATION", action = "", effectState = "", atUtcMs = 0, targetProfileCode = "" }
+						query.merged[id] = merged
+						table.insert(query.matchOrder, id)
+					end
+					if (record.action or "") ~= "" then merged.action = record.action end
+					if (record.effectState or "") ~= "" then merged.effectState = record.effectState end
+					if record.phase == "INTENT" and (record.atUtcMs or 0) > 0 then merged.atUtcMs = record.atUtcMs
+					elseif (merged.atUtcMs or 0) == 0 then merged.atUtcMs = record.atUtcMs or 0 end
+					if type(record.target) == "table" and (record.target.profileCode or "") ~= "" then
+						merged.target = record.target
+						merged.targetProfileCode = record.target.profileCode
+					end
+					if type(record.reason) == "table" then merged.reason = record.reason end
+					if not query.emitted[id] and self:MatchesRecord(merged, request) then
+						query.emitted[id] = true
+						table.insert(query.matches, { operationId = id, phase = "OPERATION", action = merged.action,
+							effectState = merged.effectState, atUtcMs = merged.atUtcMs, targetProfileCode = merged.targetProfileCode })
+					end
+				elseif self:MatchesRecord(record, request) then
+					table.insert(query.matches, { operationId = record.operationId or "", phase = record.phase or "",
+						action = record.action or "", effectState = record.effectState or "", atUtcMs = record.atUtcMs or 0,
+						targetProfileCode = type(record.target) == "table" and record.target.profileCode or "" })
+				end
 			end
 		end
 		if query.offset > #items and query.pages.IsLastPage then query.complete = true end
@@ -143,6 +168,24 @@ script OperatorAccountAuditStorageLogic extends Logic
 			.. tostring(query.complete))
 		log("DE-OPS AUDIT_PAGE rows=" .. tostring(#rows) .. " complete=" .. tostring(query.complete))
 		return { ok = true, code = "OK", rows = rows, nextCursor = query.cursor, enumerationComplete = query.complete == true,
-			knownCount = #query.matches, totalCount = query.complete and #query.matches or nil }
+			knownCount = #query.matches, totalCount = query.complete and #query.matches or nil, scope = "ACTOR_LEDGER" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadOperation(string profileCode, string operationId)
+		-- Joins the phases already stored for one operation. Missing phases stay missing.
+		local function readPhase(phase, suffix)
+			local loaded = self:ReadKey(profileCode, self:EventKey(operationId, phase, suffix))
+			if not loaded.ok or loaded.missing then return nil end
+			local decoded, record = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+			if not decoded or type(record) ~= "table" then return nil end
+			return record
+		end
+		local intent = readPhase("INTENT", "")
+		local prepared = readPhase("EXECUTION_PREPARED", "1")
+		local result = readPhase("RESULT", "RECLAIM") or readPhase("RESULT", "RESTORE") or readPhase("RESULT", "QUEUE")
+		if intent == nil and result == nil then return { ok = false, code = "ASSET_NOT_FOUND", operationId = operationId } end
+		return { ok = true, code = "OK", operationId = operationId, intent = intent, prepared = prepared, result = result,
+			scope = "ACTOR_LEDGER" }
 	end
 end

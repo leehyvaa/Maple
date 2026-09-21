@@ -33,26 +33,41 @@ script OperatorPlayerManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RequestList(string searchText, string cursor)
-		-- Account-tab search. code: prefixes an exact ProfileCode. next continues the server cursor.
+	method string SafeId(string prefix)
+		return prefix .. "-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestDirectory(string mode, string text, string cursor, table filters, string sortField, string sortDirection, integer visit)
+		-- Search mode is explicit. The workspace does not require a code: prefix.
 		if not _OperationsAdminUILogic.CanInspectAccount then return end
 		local bridge = self:Bridge()
 		if bridge == nil then return end
-		local text = searchText or ""
-		if text == "next" then cursor = self.NextCursor text = "" end
-		local field, compareOp, value = "", "contains", ""
-		if string.sub(text, 1, 5) == "code:" then field, compareOp, value = "profileCode", "equals", string.sub(text, 6)
-		elseif text ~= "" then field, value = "expeditionName", text end
-		self.ListRequestId = "player-list:" .. _UtilLogic:NewGuid()
+		self.SortField = sortField or self.SortField
+		self.SortDirection = sortDirection or self.SortDirection
+		self.Filters = filters or {}
+		local field, compareOp, value = "", "contains", text or ""
+		if mode == "exact" and value ~= "" then field, compareOp = "profileCode", "equals" end
+		if mode ~= "exact" and value ~= "" then field = "expeditionName" end
+		self.ListRequestId = self:SafeId("player-list")
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
-		self.SelectedProfile = field == "profileCode" and value or self.SelectedProfile
+		self._T.listVisit = visit or 0
 		local payload = { searchField = field, searchValue = value, pageSize = 25, cursor = cursor or "",
 			sortField = self.SortField, sortDirection = self.SortDirection }
 		payload["searchOperator"] = compareOp
 		if #self.Filters > 0 then payload.filters = self.Filters end
 		_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode(payload), self.ListRequestId)
-		_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_loading")
-		log("DE-OPS PLAYER_LIST_REQUEST cursor=" .. tostring(cursor ~= ""))
+		log("DE-OPS PLAYER_LIST_REQUEST mode=" .. tostring(mode) .. " cursor=" .. tostring((cursor or "") ~= ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestList(string searchText, string cursor)
+		-- Legacy callers still map code: to an exact profile search.
+		local text = searchText or ""
+		local mode = "name"
+		if text == "next" then cursor = self.NextCursor text = "" end
+		if string.sub(text, 1, 5) == "code:" then mode = "exact" text = string.sub(text, 6) end
+		self:RequestDirectory(mode, text, cursor, self.Filters, self.SortField, self.SortDirection, _OperatorWorkspaceUILogic.VisitId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -92,7 +107,8 @@ script OperatorPlayerManagementUILogic extends Logic
 	method void RequestCommit(string previewId, boolean acknowledgeHighRisk)
 		local bridge = self:Bridge()
 		if bridge == nil or previewId == nil or previewId == "" then return end
-		self.CommitRequestId = "player-commit:" .. _UtilLogic:NewGuid()
+		if self._T.commitActionId == nil or self._T.commitActionId == "" then self._T.commitActionId = self:SafeId("player-commit") end
+		self.CommitRequestId = self._T.commitActionId
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		_GameRequestBridgeFeatureLogic:RequestCommitOperatorAction(bridge, self:Encode({ previewId = previewId, acknowledgeHighRisk = acknowledgeHighRisk }), self.CommitRequestId)
 	end
@@ -212,7 +228,8 @@ script OperatorPlayerManagementUILogic extends Logic
 			request.status = string.match(mode or "", "status:(%S+)") or ""
 			request.operationId = string.match(mode or "", "operation:(%S+)") or ""
 		end
-		self.AuditRequestId = "player-audit:" .. _UtilLogic:NewGuid()
+		request.groupByOperation = true
+		self.AuditRequestId = "player-audit-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		_GameRequestBridgeFeatureLogic:RequestListOperatorAudit(bridge, self:Encode(request), self.AuditRequestId)
 		_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_loading")
@@ -222,29 +239,19 @@ script OperatorPlayerManagementUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnPlayerList(UIPresentationEvent event)
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ListOperatorPlayers" or self.ListRequestId == "" then return end
-		if _OperationsAdminUILogic.CurrentTab ~= "ACCOUNT" or not _OperationsAdminUILogic.ScreenRoot.Enable then return end
+		if not _OperationsAdminUILogic.ScreenRoot.Enable then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.ListRequestId then return end
 		self.ListRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if not envelope.ok or payload == nil then
-			_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_failed") .. " : " .. tostring(envelope.code)
+			_OperatorWorkspaceUILogic:ApplyList(nil, false, tostring(envelope.code), self._T.listVisit or 0)
 			return
-		end
-		local rows = {}
-		for _, row in ipairs(payload.rows or {}) do
-			table.insert(rows, { label = self:RowLabel(row), profileCode = row.profileCode, detail = self:RowLabel(row) })
 		end
 		self.NextCursor = payload.nextCursor or ""
 		self.LastRows = payload.rows or {}
-		local coverage = payload.coverage or {}
-		_OperationsAdminUILogic.GridRows = rows
-		_OperationsAdminUILogic.GridRecyclerEntity.RecycleScrollView:SetTotalCount(#rows, false)
-		_OperationsAdminUILogic.StatusText.Text = "검색 " .. tostring(coverage.state or "") .. " 일치 " .. tostring(payload.knownMatchedCount or #rows)
-			.. (payload.exactResult and " 전체확정" or " 진행/부분") .. (self.NextCursor ~= "" and " / next" or "")
-		self:ShowTable(payload.rows or {})
-		if #rows > 0 then _OperationsAdminUILogic:SelectRow(1) end
-		log("DE-OPS PLAYER_LIST_READY rows=" .. tostring(#rows) .. " complete=" .. tostring(payload.globalSortComplete))
+		_OperatorWorkspaceUILogic:ApplyList(payload, true, "OK", self._T.listVisit or 0)
+		log("DE-OPS PLAYER_LIST_READY rows=" .. tostring(#(payload.rows or {})) .. " complete=" .. tostring(payload.globalSortComplete))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -260,9 +267,7 @@ script OperatorPlayerManagementUILogic extends Logic
 			return
 		end
 		self.SnapshotId = payload.snapshotId or self.SnapshotId
-		_OperationsAdminUILogic.AccountDetail.Text = "기준=PERSISTED_PER_DOMAIN\nsection=" .. tostring(payload.section)
-			.. "\nshown=" .. tostring(payload.returnedCount) .. "/" .. tostring(payload.totalKnownCount)
-			.. "\ncomplete=" .. tostring(payload.enumerationComplete) .. "\n" .. (_HttpService:JSONEncode(payload.rows or {}) or "")
+		_OperatorWorkspaceUILogic:ApplyDetail(payload, true, "OK")
 		log("DE-OPS PLAYER_DETAIL_READY section=" .. tostring(payload.section) .. " rows=" .. tostring(payload.returnedCount))
 	end
 
@@ -280,16 +285,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		end
 		self._T.previewId = payload.previewId
 		self._T.highRisk = payload.highRisk == true
-		local lines = "회수 확인\n대상 " .. tostring(payload.targetProfileCode) .. " / " .. tostring(payload.expeditionName)
-		for _, change in ipairs(payload.changes or {}) do
-			lines = lines .. "\n" .. tostring(change.kind) .. " " .. tostring(change.id)
-				.. "  " .. tostring(change.before) .. " -> " .. tostring(change.after)
-			if change.equippedOwner ~= nil and change.equippedOwner ~= "" then lines = lines .. " / 장착해제 " .. tostring(change.equippedOwner) end
-			if change.wasLocked == true then lines = lines .. " / 잠금해제" end
-		end
-		lines = lines .. "\n잠금을 풀고 장착을 해제한 뒤, 그 대원의 탐험은 보상 없이 종료하고 회수합니다."
-		_OperationsAdminUILogic.PendingPlayerCommit = true
-		_OperationsAdminUILogic:ReviewCommand("player-commit", lines)
+		_OperatorWorkspaceUILogic:ApplyPreview(payload, true, "OK")
 		log("DE-OPS RECLAIM_PREVIEW_READY id=" .. tostring(payload.previewId))
 	end
 
@@ -314,8 +310,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		if envelope == nil or envelope.clientActionId ~= self.CommitRequestId then return end
 		self.CommitRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		_OperationsAdminUILogic.StatusText.Text = tostring(envelope.code) .. " / " .. tostring(payload and payload.effectState or "")
-			.. " / " .. tostring(payload and payload.auditState or "")
+		_OperatorWorkspaceUILogic:ApplyCommit(payload, envelope.ok, envelope.code)
 		log("DE-OPS RECLAIM_COMMIT_READY code=" .. tostring(envelope.code))
 	end
 
@@ -331,14 +326,8 @@ script OperatorPlayerManagementUILogic extends Logic
 			_OperationsAdminUILogic.StatusText.Text = tostring(envelope.code)
 			return
 		end
-		local lines = "운영 이력 완료=" .. tostring(payload.enumerationComplete)
-		for _, row in ipairs(payload.rows or {}) do
-			lines = lines .. "\n" .. tostring(row.operationId) .. " | " .. tostring(row.action) .. " | " .. tostring(row.effectState)
-				.. " | " .. tostring(row.targetProfileCode)
-		end
 		self.NextAuditCursor = payload.nextCursor or ""
-		_OperationsAdminUILogic.AccountDetail.Text = lines
-		_OperationsAdminUILogic.StatusText.Text = payload.enumerationComplete and "이력 전체" or "이력 진행 / next-audit"
+		_OperatorWorkspaceUILogic:ApplyAudit(payload, true, "OK")
 		log("DE-OPS AUDIT_READY rows=" .. tostring(payload.knownCount))
 	end
 end

@@ -1,6 +1,8 @@
 @Logic
 script OperatorCompensationMailLogic extends Logic
 
+	property table Previews = {}
+
 	@ExecSpace("ServerOnly")
 	method table SnapshotTemplate(string templateId)
 		if not _MailCatalogLogic:EnsureLoaded() then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
@@ -232,5 +234,69 @@ script OperatorCompensationMailLogic extends Logic
 		end
 		if state.data.receipts[deliveryId] ~= nil then return { ok = true, code = "OK", stage = "DELIVERED", deliveryId = deliveryId } end
 		return { ok = false, code = "DELIVERY_NOT_FOUND", deliveryId = deliveryId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveProfile(string profileCode)
+		-- The live profile must match before a reward is frozen. A display name is never a recipient.
+		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+		local found = _UserService:GetUserByProfileCode(profileCode)
+		if found == nil or found.ProfileCode ~= profileCode or (found.UserId or "") == "" then
+			return { ok = false, code = "PROFILE_USER_ID_UNRESOLVED", targetProfileCode = profileCode }
+		end
+		return { ok = true, code = "OK", profileCode = found.ProfileCode, userId = found.UserId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PreviewForProfile(string operatorUserId, table request)
+		-- Freezes the template that the operator is reviewing. A later template edit does not replace it.
+		local authority = self:RequireMailAuthority(operatorUserId)
+		if not authority.ok then return authority end
+		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local resolved = self:ResolveProfile(request.targetProfileCode or "")
+		if not resolved.ok then return resolved end
+		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", 180)
+		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local snapshot = self:SnapshotTemplate(request.templateId or "")
+		if not snapshot.ok then return snapshot end
+		local previewId = _UtilLogic:NewGuid()
+		local deliveryId = "mail-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		local payload = snapshot.payload
+		payload.operatorReason = reason
+		payload.caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80)
+		self.Previews[previewId] = { actorUserId = operatorUserId, recipientUserId = resolved.userId, targetProfileCode = resolved.profileCode,
+			templateId = request.templateId, payload = payload, deliveryId = deliveryId,
+			expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs() }
+		return { ok = true, code = "OK", previewId = previewId, deliveryId = deliveryId, targetProfileCode = resolved.profileCode,
+			title = payload.title, message = payload.message, attachmentJson = payload.attachmentJson,
+			retentionDays = payload.retentionDays, expiresAtUtcMs = self.Previews[previewId].expires }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitPreview(string operatorUserId, table request)
+		-- Sends the approved frozen payload. It does not read the template again.
+		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local preview = self.Previews[request.previewId or ""]
+		if preview == nil or preview.actorUserId ~= operatorUserId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
+			return { ok = false, code = "PREVIEW_STALE" }
+		end
+		local clientActionId = request.clientActionId or ""
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local result = self:QueueFrozen(operatorUserId, preview.recipientUserId, preview.targetProfileCode, preview.payload, preview.deliveryId)
+		if result.ok then self.Previews[request.previewId] = nil end
+		result.targetProfileCode = preview.targetProfileCode
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StatusForActor(string operatorUserId, string targetProfileCode, string deliveryId)
+		-- Reports one delivery for the resolved account. It does not queue another reward.
+		local authority = self:RequireMailAuthority(operatorUserId)
+		if not authority.ok then return authority end
+		local resolved = self:ResolveProfile(targetProfileCode)
+		if not resolved.ok then return resolved end
+		local described = self:DescribeDelivery(resolved.userId, deliveryId, nil)
+		described.targetProfileCode = resolved.profileCode
+		return described
 	end
 end

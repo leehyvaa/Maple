@@ -66,19 +66,72 @@ script OperatorOperationStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ProvenTerminal(string profileCode, string operationId)
+		-- A stored cancel, or a completed job with a committed audit result, may leave the inbox.
+		local loaded = self:Read(self:JobKey(operationId))
+		if not loaded.ok or loaded.missing or type(loaded.data) ~= "table" then return false end
+		local data = loaded.data
+		if data.kind ~= "DE_OPERATOR_OPERATION" or data.schemaVersion ~= 1 then return false end
+		if data.id ~= operationId or data.targetProfileCode ~= profileCode then return false end
+		if data.state == "CANCELED" then return true end
+		if data.state == "COMPLETED" and data.auditState == "RESULT_COMMITTED" then return true end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnlinkInbox(string profileCode, string operationId)
+		-- Removes one proven terminal id. Job bodies, audit rows, and receipts stay.
+		if not self:ProvenTerminal(profileCode, operationId) then return { ok = false, code = "INBOX_KEEP", kept = true } end
+		local key = self:InboxKey(profileCode)
+		for _ = 1, 3 do
+			local loaded = self:Read(key)
+			if not loaded.ok then return loaded end
+			if loaded.missing or type(loaded.data) ~= "table" or type(loaded.data.operationIds) ~= "table" then
+				return { ok = true, code = "OK", absent = true }
+			end
+			local ids = {}
+			local found = false
+			for _, id in ipairs(loaded.data.operationIds) do
+				if id == operationId then found = true
+				else table.insert(ids, id) end
+			end
+			if not found then return { ok = true, code = "OK", absent = true } end
+			local record = { kind = "DE_OPERATOR_INBOX", schemaVersion = 1, profileCode = profileCode, operationIds = ids }
+			local moved = self:Transition(key, loaded.raw, record)
+			if moved.ok then
+				log("DE-OPS INBOX_UNLINK profile=" .. profileCode .. " operation=" .. operationId)
+				return { ok = true, code = "OK" }
+			end
+			if not moved.conflict then return moved end
+		end
+		return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", uncertain = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table LinkInbox(string profileCode, string operationId)
+		-- Open-work references only. A duplicate link is a no-op. Terminal ids are pruned only to free a slot.
 		local key = self:InboxKey(profileCode)
 		for _ = 1, 3 do
 			local loaded = self:Read(key)
 			if not loaded.ok then return loaded end
 			local ids = {}
-			if not loaded.missing and type(loaded.data.operationIds) == "table" then
+			local present = false
+			if not loaded.missing and type(loaded.data) == "table" and type(loaded.data.operationIds) == "table" then
 				for _, id in ipairs(loaded.data.operationIds) do
-					if id ~= operationId then table.insert(ids, id) end
+					if id == operationId then present = true
+					else table.insert(ids, id) end
 				end
 			end
+			if present then return { ok = true, code = "OK" } end
+			if #ids >= 32 then
+				local kept = {}
+				for _, id in ipairs(ids) do
+					if not self:ProvenTerminal(profileCode, id) then table.insert(kept, id) end
+				end
+				ids = kept
+			end
+			if #ids >= 32 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
 			table.insert(ids, operationId)
-			if #ids > 32 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
 			local record = { kind = "DE_OPERATOR_INBOX", schemaVersion = 1, profileCode = profileCode, operationIds = ids }
 			if loaded.missing then
 				local created = self:WriteNew(key, "inbox", record)

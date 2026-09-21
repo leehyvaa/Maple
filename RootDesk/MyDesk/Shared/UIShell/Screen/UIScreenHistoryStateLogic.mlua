@@ -80,6 +80,11 @@ script UIScreenHistoryStateLogic extends Logic
 			state = {settlement = _LeagueMatchSettlementUILogic.CachedSettlement}
 		elseif screen == "LEAGUE_STANDINGS_TRANSITION" then
 			state = {settlement = _LeagueStandingsTransitionUILogic.CachedSettlement}
+		elseif screen == "OPERATIONS_ADMIN" then
+			local view = _OperatorWorkspaceUILogic
+			if view.PageId == "OPERATION_RESULT" and (view._T.formRequest or "") ~= "" then return nil end
+			state = view:CaptureState()
+			location = "OPERATIONS_ADMIN:" .. tostring(state.pageId) .. ":" .. tostring(state.profile) .. ":" .. tostring(state.section)
 		else
 			-- M/S overlays and gameplay have their own dismissal/lifetime contracts.
 			return nil
@@ -93,7 +98,7 @@ script UIScreenHistoryStateLogic extends Logic
 		local visit, state = pending.visit, pending.visit.state
 		local screen = visit.screen
 		pending.sameScreen = screen == _UIScreenStateLogic.CurrentScreen
-		if pending.sameScreen and (screen == "DUNGEON_EXPEDITION" or screen == "MANAGEMENT") then return end
+		if pending.sameScreen and (screen == "DUNGEON_EXPEDITION" or screen == "MANAGEMENT" or screen == "OPERATIONS_ADMIN") then return end
 		if screen == "PRODUCT_HOME" then
 			local action = state.section == "REPORT" and "OPEN_RUN_HISTORY" or "OPEN_PRODUCT_HOME"
 			pending.beforeData = _RunHistoryPresenterLogic.Entries
@@ -273,6 +278,9 @@ script UIScreenHistoryStateLogic extends Logic
 			view.FormationPage = state.page
 			view.FormationFocusCharacterId = state.detail
 			_ExpeditionFormationPresenterLogic:RenderFormation(view)
+		elseif screen == "OPERATIONS_ADMIN" then
+			if _UIScreenStateLogic.CurrentScreen ~= "OPERATIONS_ADMIN" then return false end
+			_OperatorWorkspaceUILogic:RestorePageState(state)
 		end
 		return true
 	end

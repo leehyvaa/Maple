@@ -113,16 +113,24 @@ script OperatorAssetMutationLogic extends Logic
 		return rows
 	end
 
-	method table ReleaseForReclaim(table inventory, table characterTable, table activeRun, table pendingJobs, table changes)
-		-- Reclaim clears lock, equipment, and the expedition using that member. It does not pay the run.
+	@ExecSpace("ServerOnly")
+	method table BuildReclaimImpact(table inventory, table characterTable, table activeRun, table pendingJobs, table changes)
+		-- Forecast only. Callers apply the same ids later and must not treat this as a mutation.
 		local owners = {}
+		local wouldUnlock = false
+		local wouldUnequip = false
 		for _, change in ipairs(changes or {}) do
-			if change.kind == "EQUIPMENT" and change.equippedOwner ~= nil and change.equippedOwner ~= "" then
-				owners[change.equippedOwner] = true
+			if change.kind == "EQUIPMENT" then
+				if change.wasLocked == true then wouldUnlock = true end
+				if change.equippedOwner ~= nil and change.equippedOwner ~= "" then
+					owners[change.equippedOwner] = true
+					wouldUnequip = true
+				end
 			end
 		end
 		local endedRunId = ""
 		local endedJobs = {}
+		local seenJob = {}
 		local run = type(activeRun) == "table" and activeRun.run or nil
 		for _, character in ipairs(self:CharacterRows(characterTable)) do
 			local characterId = character.characterId or ""
@@ -136,7 +144,7 @@ script OperatorAssetMutationLogic extends Logic
 				end
 				if type(pendingJobs) == "table" and type(pendingJobs.jobs) == "table" then
 					for key, job in pairs(pendingJobs.jobs) do
-						if key ~= "schemaVersion" and type(job) == "table" then
+						if key ~= "schemaVersion" and type(job) == "table" and not seenJob[key] then
 							local hit = job.characterId == characterId
 							if type(job.snapshot) == "table" then
 								for _, memberId in ipairs(job.snapshot.memberIds or {}) do
@@ -144,7 +152,7 @@ script OperatorAssetMutationLogic extends Logic
 								end
 							end
 							if hit and (string.sub(tostring(key), 1, 5) == "AUTO:" or job.jobType == "AUTO_EXPLORATION") then
-								pendingJobs.jobs[key] = nil
+								seenJob[key] = true
 								table.insert(endedJobs, tostring(key))
 							end
 						end
@@ -158,6 +166,18 @@ script OperatorAssetMutationLogic extends Logic
 					if memberId == ownerId then endedRunId = run.runId end
 				end
 			end
+		end
+		return { wouldUnlock = wouldUnlock, wouldUnequip = wouldUnequip, endedRunId = endedRunId, endedJobs = endedJobs,
+			rewardPolicy = "NO_REWARD", energyPolicy = "NO_REFUND" }
+	end
+
+	method table ReleaseForReclaim(table inventory, table characterTable, table activeRun, table pendingJobs, table changes)
+		-- Applies the pure forecast. It does not pay the run or refund energy.
+		local impact = self:BuildReclaimImpact(inventory, characterTable, activeRun, pendingJobs, changes)
+		local endedRunId = impact.endedRunId or ""
+		local endedJobs = impact.endedJobs or {}
+		if type(pendingJobs) == "table" and type(pendingJobs.jobs) == "table" then
+			for _, key in ipairs(endedJobs) do pendingJobs.jobs[key] = nil end
 		end
 		if endedRunId ~= "" and type(activeRun) == "table" then
 			activeRun.state = "NONE"
@@ -183,7 +203,8 @@ script OperatorAssetMutationLogic extends Logic
 			table.insert(domainKeys, "Characters")
 		end
 		if #endedJobs > 0 then table.insert(domainKeys, "PendingJobs") end
-		return { endedRunId = endedRunId, endedJobs = endedJobs, domainKeys = domainKeys }
+		impact.domainKeys = domainKeys
+		return impact
 	end
 
 	@ExecSpace("ServerOnly")

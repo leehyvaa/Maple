@@ -97,6 +97,37 @@ class OperatorPlayerManagementTests(unittest.TestCase):
             assert(audit:MatchesRecord(record, { caseId = "CASE", action = "RECLAIM_ASSETS" }))
         ''')
 
+    def test_between_filter_accepts_a_range_before_number_conversion(self):
+        self.h.lua.execute('''
+            assert(directory:CompareNumber(150, "between", "100:200", false) == true)
+            assert(directory:CompareNumber(50, "between", "100:200", false) == false)
+            assert(directory:CompareNumber(nil, "between", "1:2", false) == false)
+            local rows = {
+                { profileCode = "B", progression = { level = nil } },
+                { profileCode = "A", progression = { level = 2 } },
+                { profileCode = "C", progression = { level = 9 } } }
+            directory:SortMatches(rows, "expeditionLevel", "asc")
+            assert(rows[1].profileCode == "A" and rows[2].profileCode == "C" and rows[3].profileCode == "B")
+        ''')
+
+    def test_reclaim_forecast_does_not_mutate_until_release(self):
+        self.h.lua.execute('''
+            _MasterDataValueLogic.CopyJsonSafe = function(_, value) return value end
+            local inventory = { items = { sword = { locked = true, templateId = "SWORD" } },
+                equippedByCharacter = { hero = { weapon = "sword", armor = "", accessory = "" } } }
+            local evaluated = mutation:Evaluate({ gold = 1, wallet = {} }, inventory, nil, nil,
+                { { kind = "EQUIPMENT", id = "sword", quantity = "1" } }, true)
+            local characters = { characters = { { characterId = "hero", runLockId = "run-9" } }, dataVersion = 1 }
+            local activeRun = { state = "ACTIVE", dataVersion = 1, run = { runId = "run-9", state = "ACTIVE", memberIds = { "hero" } } }
+            local pending = { jobs = { ["AUTO:squad"] = { jobType = "AUTO_EXPLORATION", snapshot = { memberIds = { "hero" } } } }, dataVersion = 1 }
+            local impact = mutation:BuildReclaimImpact(inventory, characters, activeRun, pending, evaluated.changes)
+            assert(impact.wouldUnlock and impact.wouldUnequip and impact.endedRunId == "run-9" and #impact.endedJobs == 1)
+            assert(activeRun.state == "ACTIVE" and pending.jobs["AUTO:squad"] ~= nil and characters.characters[1].runLockId == "run-9")
+            local plain = mutation:BuildReclaimImpact(inventory, nil, nil, nil, {
+                { kind = "GOLD", id = "gold", quantity = 1, wasLocked = false, equippedOwner = "" } })
+            assert(plain.endedRunId == "" and plain.wouldUnequip == false)
+        ''')
+
     def test_personal_mail_command_does_not_use_the_live_template_path_when_disabled(self):
         self.h.load_class('OperatorCompensationMailLogic')
         self.h.lua.execute('''

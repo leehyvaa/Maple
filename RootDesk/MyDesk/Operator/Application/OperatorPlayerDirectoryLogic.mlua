@@ -31,9 +31,18 @@ script OperatorPlayerDirectoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean CompareNumber(number value, string compareOp, string raw, boolean includeUnknown)
+		-- Range text is parsed before a single-number conversion, which rejects a:b.
 		if value == nil then return compareOp == "isMissing" end
 		if compareOp == "exists" then return true end
 		if compareOp == "isMissing" then return false end
+		if compareOp == "between" then
+			local colon = (string.find(raw or "", ":", 1, true))
+			if colon == nil then return false end
+			local left = tonumber(string.sub(raw, 1, colon - 1))
+			local right = tonumber(string.sub(raw, colon + 1))
+			if left == nil or right == nil then return false end
+			return value >= left and value <= right
+		end
 		local expected = tonumber(raw)
 		if expected == nil then return false end
 		if compareOp == "eq" or compareOp == "equals" then return value == expected end
@@ -42,14 +51,6 @@ script OperatorPlayerDirectoryLogic extends Logic
 		if compareOp == "lte" then return value <= expected end
 		if compareOp == "gt" then return value > expected end
 		if compareOp == "lt" then return value < expected end
-		if compareOp == "between" then
-			local colon = string.find(raw or "", ":", 1, true)
-			if colon == nil then return false end
-			local left = tonumber(string.sub(raw, 1, colon - 1))
-			local right = tonumber(string.sub(raw, colon + 1))
-			if left == nil or right == nil then return false end
-			return value >= left and value <= right
-		end
 		return false
 	end
 
@@ -96,9 +97,11 @@ script OperatorPlayerDirectoryLogic extends Logic
 			dimensionCrystal = wallet.dimension_crystal, expeditionToken = wallet.expedition_token,
 			dimensionCrystalFragment = wallet.dimension_crystal_fragment, energyStored = summary.resources.energyStored,
 			energyCalculated = nil, scoutLevel = summary.facilities.scout, clinicLevel = summary.facilities.clinic,
-			facilityPoints = summary.facilityPoints, activeCharacters = summary.counts.activeCharacters,
+			facilityPoints = summary.facilityPoints, academyLevel = summary.facilities.academy,
+			activeCharacters = summary.counts.activeCharacters,
 			instructors = summary.counts.instructors, equipmentInstances = summary.counts.equipmentInstances,
-			stackableKinds = summary.counts.stackableKinds, publicOwnerId = summary.publicOwnerId,
+			stackableKinds = summary.counts.stackableKinds, availability = summary.availability,
+			publicOwnerId = summary.publicOwnerId,
 			errors = summary.errors, observedAtUtcMs = summary.observedAtUtcMs, presence = summary.presence,
 			nameCoverage = summary.nameCoverage }
 	end
@@ -161,14 +164,30 @@ script OperatorPlayerDirectoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SortMatches(table matches, string field, string direction)
+		-- Unknown values stay after known values in both directions, then ProfileCode breaks ties.
 		table.sort(matches, function(a, b)
 			local left = self:FieldValue(a, field)
 			local right = self:FieldValue(b, field)
-			if left == right or left == nil or right == nil then return a.profileCode < b.profileCode end
+			if left == nil and right == nil then return a.profileCode < b.profileCode end
+			if left == nil then return false end
+			if right == nil then return true end
+			if left == right then return a.profileCode < b.profileCode end
 			if direction == "asc" then return left < right end
 			return left > right
 		end)
 		return matches
+	end
+
+	@ExecSpace("ServerOnly")
+	method string QuerySignature(table request)
+		-- Sort and filters belong to the snapshot. A changed signature cannot reuse its cursor.
+		local parts = { tostring(request.searchField or ""), tostring(request.searchOperator or ""), tostring(request.searchValue or ""),
+			tostring(request.sortField or "profileCode"), tostring(request.sortDirection or "asc"), tostring(request.pageSize or ""),
+			tostring(request.includeUnknown == true) }
+		for _, filter in ipairs(request.filters or {}) do
+			table.insert(parts, tostring(filter.field or "") .. "=" .. tostring(filter["operator"] or "") .. ":" .. tostring(filter.value or ""))
+		end
+		return table.concat(parts, "|")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -210,7 +229,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table List(string userId, table request)
-		-- Reject before any account read when the caller cannot see the directory.
+		-- Scan cursor and final page cursor stay separate so a partial scan is not a sorted page.
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
@@ -219,15 +238,20 @@ script OperatorPlayerDirectoryLogic extends Logic
 		end
 		local pageSize = tonumber(request.pageSize) or _OperatorAccountFieldCatalogLogic:PageSizeLimit()
 		pageSize = math.max(1, math.min(_OperatorAccountFieldCatalogLogic:MaxPageSize(), math.floor(pageSize)))
+		request.pageSize = pageSize
 		local now = _UtilLogic.ElapsedSeconds
 		if now < (self.NextScanAt[userId] or 0) then return { ok = false, code = "RATE_LIMITED" } end
+		local signature = self:QuerySignature(request)
 		local query = self.Queries[userId]
 		local cursor = request.cursor or ""
-		if cursor == "" or query == nil or query.cursor ~= cursor then
+		local pageStart = 1
+		local continuingPage = string.sub(cursor, 1, 5) == "PAGE:"
+		local continuingScan = string.sub(cursor, 1, 5) == "SCAN:"
+		if cursor == "" or query == nil or query.signature ~= signature then
 			if cursor ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			query = { cursor = _UtilLogic:NewGuid(), request = request, matches = {}, offset = 1, discovered = 0,
-				verified = 0, failures = 0, rowIndex = 1, complete = false, startedAt = _UtcSchedulePolicyLogic:NowUtcMs(),
-				actorUserId = userId }
+			query = { snapshotId = _UtilLogic:NewGuid(), signature = signature, request = request, matches = {}, offset = 1,
+				discovered = 0, verified = 0, failures = 0, complete = false, sorted = false, truncated = false,
+				startedAt = _UtcSchedulePolicyLogic:NowUtcMs(), actorUserId = userId }
 			if request.searchField == "profileCode" and request.searchValue ~= nil and request.searchValue ~= "" then
 				if not _OperatorInspectionPolicyLogic:IsProfileCode(request.searchValue) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
 				local read = _OperatorAccountReadAdapterLogic:ReadDomains(request.searchValue)
@@ -245,33 +269,55 @@ script OperatorPlayerDirectoryLogic extends Logic
 				query.pages = listing.pages
 				self:ScanBudget(query, 8)
 			end
-			if query.complete then self:SortMatches(query.matches, request.sortField or "profileCode", request.sortDirection or "asc") end
 			self.Queries[userId] = query
-			self.NextScanAt[userId] = now + 2
 		elseif not self:Allowed(userId) then
 			self.Queries[userId] = nil
 			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		elseif continuingScan then
+			if cursor ~= query.scanCursor or query.complete then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			self:ScanBudget(query, 8)
+		elseif continuingPage then
+			if not query.complete or not query.sorted then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			local snapshot, indexText = string.match(cursor, "^PAGE:([^:]+):(%d+)$")
+			pageStart = tonumber(indexText) or 0
+			if snapshot ~= query.snapshotId or pageStart < 1 then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 		else
-			if not query.complete and #query.matches < query.rowIndex + pageSize - 1 then self:ScanBudget(query, 8) end
-			if query.complete then self:SortMatches(query.matches, request.sortField or "profileCode", request.sortDirection or "asc") end
-			self.NextScanAt[userId] = now + 2
+			return { ok = false, code = "SNAPSHOT_EXPIRED" }
 		end
+		if #query.matches >= 4000 and not query.complete then
+			query.truncated = true
+			query.complete = true
+			query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs()
+		end
+		if query.complete and not query.sorted then
+			self:SortMatches(query.matches, request.sortField or "profileCode", request.sortDirection or "asc")
+			query.sorted = true
+		end
+		self.NextScanAt[userId] = now + 2
 		if not self:Allowed(userId) then self.Queries[userId] = nil return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local rows = {}
-		local lastIndex = math.min(#query.matches, query.rowIndex + pageSize - 1)
-		for index = query.rowIndex, lastIndex do table.insert(rows, self:PublicRow(query.matches[index])) end
-		local more = lastIndex < #query.matches or not query.complete
-		if more then query.rowIndex = lastIndex + 1 query.cursor = _UtilLogic:NewGuid() else query.cursor = "" end
-		local response = { ok = true, code = "OK", rows = rows, querySnapshotId = query.cursor ~= "" and query.cursor or "COMPLETE",
-			nextCursor = query.cursor, coverage = self:Coverage(query), knownMatchedCount = #query.matches,
-			totalMatchedCount = query.complete and query.failures == 0 and #query.matches or nil,
-			globalSortComplete = query.complete == true, exactResult = query.complete == true and query.failures == 0 }
+		local nextCursor = ""
+		local provisional = not query.complete
+		if provisional then
+			query.scanCursor = "SCAN:" .. query.snapshotId .. ":" .. tostring(query.discovered)
+			nextCursor = query.scanCursor
+			for _, summary in ipairs(query.matches) do table.insert(rows, self:PublicRow(summary)) end
+		else
+			local lastIndex = math.min(#query.matches, pageStart + pageSize - 1)
+			for index = pageStart, lastIndex do table.insert(rows, self:PublicRow(query.matches[index])) end
+			if lastIndex < #query.matches then nextCursor = "PAGE:" .. query.snapshotId .. ":" .. tostring(lastIndex + 1) end
+		end
+		local exact = query.complete == true and query.failures == 0 and query.truncated ~= true
+		local response = { ok = true, code = "OK", rows = rows, querySnapshotId = query.snapshotId, nextCursor = nextCursor,
+			provisional = provisional, coverage = self:Coverage(query), knownMatchedCount = #query.matches,
+			totalMatchedCount = exact and #query.matches or nil, globalSortComplete = query.sorted == true, exactResult = exact }
 		log("DE-OPS CREDIT operation=LIST_PLAYERS functionGroup=OPERATOR_READ nativeMethod=BatchGetAndWait keyCount="
 			.. tostring(query.verified) .. " requestBytes=UNMEASURED responseBytes=UNMEASURED nativePageCalls=1 retryCount=0 durationMs=UNMEASURED cacheHit=false accountCount="
 			.. tostring(query.verified) .. " operatorCount=1 instanceCount=1 x4Enabled=UNMEASURED sourceRevision=UNMEASURED coverage="
 			.. tostring(query.complete))
 		log("DE-OPS PLAYER_DIRECTORY rows=" .. tostring(#rows) .. " matched=" .. tostring(#query.matches)
-			.. " complete=" .. tostring(query.complete) .. " failures=" .. tostring(query.failures))
+			.. " complete=" .. tostring(query.complete) .. " failures=" .. tostring(query.failures)
+			.. " provisional=" .. tostring(provisional) .. " snapshot=" .. tostring(query.snapshotId))
 		return response
 	end
 
