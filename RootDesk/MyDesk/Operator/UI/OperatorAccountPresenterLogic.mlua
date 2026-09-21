@@ -59,8 +59,9 @@ script OperatorAccountPresenterLogic extends Logic
 
 	method string DetailLine(table row)
 		if row == nil then return "이름 확인 불가" end
-		local name = row.name or row.displayName or row.title or row.expeditionName or ""
-		local id = row.characterId or row.instanceId or row.id or row.itemId or row.profileCode or row.mailId or ""
+		local body = type(row.value) == "table" and row.value or row
+		local name = body.displayName or body.baseName or body.name or body.title or body.expeditionName or ""
+		local id = body.characterId or body.instanceId or body.eventId or row.id or body.profileCode or ""
 		if name == nil or name == "" then return "이름 확인 불가  " .. tostring(id) end
 		return tostring(name) .. "  " .. tostring(id)
 	end

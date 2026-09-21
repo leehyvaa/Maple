@@ -229,7 +229,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table List(string userId, table request)
-		-- Scan cursor and final page cursor stay separate so a partial scan is not a sorted page.
+		-- An unfinished scan keeps its cursor and returns no confirmed rows. Pages start after one sort.
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
@@ -290,7 +290,8 @@ script OperatorPlayerDirectoryLogic extends Logic
 			query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs()
 		end
 		if query.complete and not query.sorted then
-			self:SortMatches(query.matches, request.sortField or "profileCode", request.sortDirection or "asc")
+			local stored = query.request or request
+			self:SortMatches(query.matches, stored.sortField or "profileCode", stored.sortDirection or "asc")
 			query.sorted = true
 		end
 		self.NextScanAt[userId] = now + 2
@@ -301,7 +302,6 @@ script OperatorPlayerDirectoryLogic extends Logic
 		if provisional then
 			query.scanCursor = "SCAN:" .. query.snapshotId .. ":" .. tostring(query.discovered)
 			nextCursor = query.scanCursor
-			for _, summary in ipairs(query.matches) do table.insert(rows, self:PublicRow(summary)) end
 		else
 			local lastIndex = math.min(#query.matches, pageStart + pageSize - 1)
 			for index = pageStart, lastIndex do table.insert(rows, self:PublicRow(query.matches[index])) end

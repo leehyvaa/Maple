@@ -7,6 +7,7 @@ script OperatorPlayerManagementUILogic extends Logic
 	property string CommitRequestId = ""
 	property string SelectedProfile = ""
 	property string SnapshotId = ""
+	property string SnapshotProfileCode = ""
 	property string NextCursor = ""
 	property string ActiveSection = "summary"
 	property number RequestStarted = 0
@@ -71,15 +72,56 @@ script OperatorPlayerManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ClearDetailCache()
+		-- Drops the open detail request so a closed screen cannot accept its late response.
+		self.DetailRequestId = ""
+		self.SnapshotId = ""
+		self.SnapshotProfileCode = ""
+		self._T.detailRetryUsed = false
+		self._T.detailTarget = ""
+		log("DE-OPS PLAYER_DETAIL_CLEARED")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowDetailFailure(string message)
+		-- Keeps the selected account and asks for an explicit refresh after a failed read.
+		if _OperationsAdminUILogic ~= nil and isvalid(_OperationsAdminUILogic.StatusText) then
+			_OperationsAdminUILogic.StatusText.Text = message
+		end
+		if _OperatorWorkspaceUILogic ~= nil and _OperatorWorkspaceUILogic.SetText ~= nil then
+			_OperatorWorkspaceUILogic:SetText("PageHost/GridPage/Coverage", message)
+		end
+		log("DE-OPS PLAYER_DETAIL_FAILED profile=" .. tostring(self.SelectedProfile))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RequestDetail(string profileCode, string section, string cursor)
+		-- A user selection gets one automatic expiry recovery. The recovery itself cannot reset that budget.
+		self._T.detailRetryUsed = false
+		self:SendDetail(profileCode, section, cursor, false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendDetail(string profileCode, string section, string cursor, boolean recovering)
+		-- Reuse a snapshot only when it was issued for this profile. SelectedProfile alone does not prove that.
 		local bridge = self:Bridge()
 		if bridge == nil or profileCode == nil or profileCode == "" then return end
 		self.SelectedProfile = profileCode
 		self.ActiveSection = section or "summary"
+		local snapshotId = ""
+		local pageCursor = ""
+		if recovering ~= true and self.SnapshotId ~= "" and self.SnapshotProfileCode == profileCode then
+			snapshotId = self.SnapshotId
+			pageCursor = cursor or ""
+		end
 		self.DetailRequestId = "player-detail:" .. _UtilLogic:NewGuid()
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
+		self._T.detailTarget = profileCode
+		self._T.detailSection = self.ActiveSection
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorPlayerDetail(bridge, self:Encode({ targetProfileCode = profileCode,
-			section = self.ActiveSection, snapshotId = cursor == "" and self.SnapshotId or self.SnapshotId, cursor = cursor or "" }), self.DetailRequestId)
+			section = self.ActiveSection, snapshotId = snapshotId, cursor = pageCursor }), self.DetailRequestId)
+		log("DE-OPS PLAYER_DETAIL_REQUEST profile=" .. profileCode .. " section=" .. self.ActiveSection
+			.. " reuse=" .. tostring(snapshotId ~= "") .. " recover=" .. tostring(recovering == true))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -245,13 +287,22 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.ListRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if not envelope.ok or payload == nil then
+			if tostring(envelope.code) == "SNAPSHOT_EXPIRED" then
+				self.NextCursor = ""
+				_OperatorWorkspaceUILogic.Cursor = ""
+				_OperatorWorkspaceUILogic.PageStack = {}
+			end
 			_OperatorWorkspaceUILogic:ApplyList(nil, false, tostring(envelope.code), self._T.listVisit or 0)
+			log("DE-OPS PLAYER_LIST_REJECTED code=" .. tostring(envelope.code))
 			return
 		end
 		self.NextCursor = payload.nextCursor or ""
-		self.LastRows = payload.rows or {}
+		local scanning = payload.provisional == true
+		if payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS" then scanning = true end
+		self.LastRows = scanning and {} or (payload.rows or {})
 		_OperatorWorkspaceUILogic:ApplyList(payload, true, "OK", self._T.listVisit or 0)
-		log("DE-OPS PLAYER_LIST_READY rows=" .. tostring(#(payload.rows or {})) .. " complete=" .. tostring(payload.globalSortComplete))
+		log("DE-OPS PLAYER_LIST_READY rows=" .. tostring(#self.LastRows) .. " complete=" .. tostring(payload.globalSortComplete)
+			.. " scanning=" .. tostring(scanning))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -262,13 +313,30 @@ script OperatorPlayerManagementUILogic extends Logic
 		if envelope == nil or envelope.clientActionId ~= self.DetailRequestId then return end
 		self.DetailRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		if not envelope.ok or payload == nil or payload.targetProfileCode ~= self.SelectedProfile then
-			_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_failed")
+		local currentSelection = self.SelectedProfile == (self._T.detailTarget or "")
+		if tostring(envelope.code) == "SNAPSHOT_EXPIRED" and currentSelection then
+			self.SnapshotId = ""
+			self.SnapshotProfileCode = ""
+			if self._T.detailRetryUsed ~= true then
+				self._T.detailRetryUsed = true
+				log("DE-OPS PLAYER_DETAIL_SNAPSHOT_RETRY profile=" .. tostring(self.SelectedProfile))
+				self:SendDetail(self.SelectedProfile, self.ActiveSection, "", true)
+				return
+			end
+			self:ShowDetailFailure(_OperationsAdminUILogic:Copy("account_failed") .. " 새로고침으로 다시 불러오세요.")
+			log("DE-OPS PLAYER_DETAIL_SNAPSHOT_EXHAUSTED profile=" .. tostring(self.SelectedProfile))
 			return
 		end
-		self.SnapshotId = payload.snapshotId or self.SnapshotId
+		if not envelope.ok or payload == nil or payload.targetProfileCode ~= self.SelectedProfile then
+			self:ShowDetailFailure(_OperationsAdminUILogic:Copy("account_failed"))
+			return
+		end
+		self.SnapshotId = payload.snapshotId or ""
+		self.SnapshotProfileCode = payload.targetProfileCode or ""
+		self._T.detailRetryUsed = false
 		_OperatorWorkspaceUILogic:ApplyDetail(payload, true, "OK")
-		log("DE-OPS PLAYER_DETAIL_READY section=" .. tostring(payload.section) .. " rows=" .. tostring(payload.returnedCount))
+		log("DE-OPS PLAYER_DETAIL_READY section=" .. tostring(payload.section) .. " rows=" .. tostring(payload.returnedCount)
+			.. " profile=" .. tostring(self.SnapshotProfileCode))
 	end
 
 	@ExecSpace("ClientOnly")

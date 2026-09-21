@@ -88,7 +88,15 @@ script OperatorWorkspaceUILogic extends Logic
 		self.Rows = {}
 		self.Cursor = ""
 		self:SetEnabled("Content", false)
+		self:SetEnabled("OpsCanvas", false)
+		self:SetEnabled("LargeScreenSurface", false)
+		self:SetEnabled("Intro", false)
+		self:SetEnabled("Tutorial", false)
+		self:SetEnabled("Invasion", false)
+		self:SetEnabled("QuickTitle", false)
 		self:SetEnabled("PageHost", true)
+		local host = self:Control("PageHost")
+		if isvalid(host) then _UILogic:SetSiblingIndex(host.UITransformComponent, 1000000) end
 		local profile = _OperationsAdminUILogic.PendingSupportProfile or ""
 		_OperationsAdminUILogic.PendingSupportProfile = ""
 		self:SetText("OpsEnv", Environment:IsPublishedPlay() and "게시 환경" or "Maker 테스트 환경")
@@ -161,8 +169,12 @@ script OperatorWorkspaceUILogic extends Logic
 		self:SetEnabled("PageHost/ResultPage", pageId == "OPERATION_RESULT")
 		self:SetEnabled("PageHost/ToolsPage", pageId == "TOOLS" or pageId == "TEST_TOOLS")
 		local account = string.sub(pageId, 1, 8) == "ACCOUNT_"
+		local list = pageId == "ACCOUNTS"
 		for index = 0, 9 do self:SetEnabled("PageHost/GridPage/Section" .. tostring(index), account) end
 		self:SetEnabled("PageHost/GridPage/Identity", account or pageId == "RECLAIM_EDIT" or pageId == "COMPENSATION_EDIT")
+		for _, name in ipairs({"SearchExact","SearchName","SearchInput","SearchLabel","SearchButton","RefreshButton","FilterButton","FilterChip"}) do
+			self:SetEnabled("PageHost/GridPage/" .. name, list or pageId == "AUDIT")
+		end
 		local titles = { ACCOUNTS = "전체 계정", ACCOUNT_OVERVIEW = "계정 개요", ACCOUNT_RESOURCES = "재화",
 			ACCOUNT_CHARACTERS = "탐험대원", ACCOUNT_INSTRUCTORS = "교관", ACCOUNT_EQUIPMENT = "장비",
 			ACCOUNT_STACKABLES = "아이템", ACCOUNT_FACILITIES = "시설", ACCOUNT_MAIL = "우편", ACCOUNT_RESTRICTIONS = "경제 작업 제한",
@@ -287,9 +299,15 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestAccounts(string cursor)
+		-- A scan cursor continues discovery. It is not a confirmed account page.
 		if not _OperationsAdminUILogic.CanInspectAccount then return end
-		if cursor == "" then self.PageStack = {} elseif cursor ~= self.Cursor then table.insert(self.PageStack, self.Cursor) end
-		self.Cursor = cursor or ""
+		local nextCursor = cursor or ""
+		if nextCursor == "" then
+			self.PageStack = {}
+		elseif string.sub(nextCursor, 1, 5) == "PAGE:" and string.sub(self.Cursor or "", 1, 5) == "PAGE:" and nextCursor ~= self.Cursor then
+			table.insert(self.PageStack, self.Cursor)
+		end
+		self.Cursor = nextCursor
 		self:SetText("PageHost/GridPage/Coverage", "전체 저장 계정을 확인하고 있습니다.")
 		_OperatorPlayerManagementUILogic:RequestDirectory(self.SearchMode, self.SearchText, self.Cursor, self.Filters, self.SortField, self.SortDirection, self.VisitId)
 	end
@@ -303,10 +321,19 @@ script OperatorWorkspaceUILogic extends Logic
 		end
 		self.SnapshotId = payload.querySnapshotId or ""
 		self.Cursor = payload.nextCursor or ""
+		local scanning = payload.provisional == true
+		if payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS" then scanning = true end
+		if scanning then
+			self.Rows = {}
+			self:BindAccountRows({})
+			self:SetText("PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
+			log("DE-OPS GRID_BIND rows=0 page=ACCOUNTS provisional=true matched=" .. tostring(payload.knownMatchedCount))
+			return
+		end
 		self.Rows = payload.rows or {}
 		self:BindAccountRows(self.Rows)
 		self:SetText("PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
-		log("DE-OPS GRID_BIND rows=" .. tostring(#self.Rows) .. " page=ACCOUNTS provisional=" .. tostring(payload.provisional))
+		log("DE-OPS GRID_BIND rows=" .. tostring(#self.Rows) .. " page=ACCOUNTS provisional=false")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -374,9 +401,23 @@ script OperatorWorkspaceUILogic extends Logic
 			return
 		end
 		local rows = payload.rows or {}
-		if self.PageId == "ACCOUNT_RESOURCES" and rows[1] ~= nil then rows = self:ResourceRows(rows[1]) end
-		self.Rows = rows
-		self:BindDetailRows(rows)
+		if self.PageId == "ACCOUNT_OVERVIEW" and rows[1] ~= nil then
+			local summary = rows[1]
+			local wallet = type(summary.resources) == "table" and type(summary.resources.wallet) == "table" and summary.resources.wallet or {}
+			local progression = type(summary.progression) == "table" and summary.progression or {}
+			local counts = type(summary.counts) == "table" and summary.counts or {}
+			rows = { { profileCode = summary.profileCode, expeditionName = summary.expeditionName,
+				expeditionLevel = progression.level, gold = type(summary.resources) == "table" and summary.resources.gold or nil,
+				dimensionCrystal = wallet.dimension_crystal, expeditionToken = wallet.expedition_token,
+				activeCharacters = counts.activeCharacters, availability = summary.availability,
+				presence = summary.presence, errors = summary.errors } }
+			self.Rows = rows
+			self:BindAccountRows(rows)
+		else
+			if self.PageId == "ACCOUNT_RESOURCES" and rows[1] ~= nil and rows[1].kind ~= "GOLD" then rows = self:ResourceRows(rows[1]) end
+			self.Rows = rows
+			self:BindDetailRows(rows)
+		end
 		local complete = payload.enumerationComplete == true and "이 분류의 마지막입니다." or "다음 항목이 있습니다."
 		self:SetText("PageHost/GridPage/Coverage", "저장된 정보입니다. 표시 " .. tostring(payload.returnedCount or #rows) .. " / 확인 " .. tostring(payload.totalKnownCount or #rows) .. ". " .. complete)
 		log("DE-OPS GRID_BIND rows=" .. tostring(#rows) .. " page=" .. self.PageId)
@@ -396,15 +437,24 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BindDetailRows(table rows)
+		-- Clears every cell first so an account row cannot leak into a character or event row.
+		local names = { "Code", "Name", "Level", "Gold", "Crystal", "Token", "Members", "State" }
 		for index = 1, 3 do
 			local row = rows[index]
-			self:SetEnabled("PageHost/GridPage/Row" .. tostring(index), row ~= nil)
+			local prefix = "PageHost/GridPage/Row" .. tostring(index)
+			self:SetEnabled(prefix, row ~= nil)
+			for _, name in ipairs(names) do self:SetText(prefix .. "/" .. name, "") end
 			if row ~= nil then
-				self:SetText("PageHost/GridPage/Row" .. tostring(index) .. "/Code", tostring(row.id or row.characterId or row.instanceId or row.mailId or ""))
-				self:SetText("PageHost/GridPage/Row" .. tostring(index) .. "/Name", _OperatorAccountPresenterLogic:DetailLine(row))
-				local quantity = row.quantity or row.level or row.count
-				self:SetText("PageHost/GridPage/Row" .. tostring(index) .. "/Level", quantity == nil and "확인 불가" or _OperatorAccountPresenterLogic:GroupDigits(tostring(quantity)))
-				self:SetText("PageHost/GridPage/Row" .. tostring(index) .. "/State", row.kind or row.status or "")
+				local body = type(row.value) == "table" and row.value or row
+				local id = body.characterId or body.eventId or body.flagId or body.messageId or body.campaignId
+					or body.instanceId or body.templateId or row.id or ""
+				local title = body.displayName or body.baseName or body.name or body.message or body.title or ""
+				if title == "" then title = "이름 확인 불가" end
+				local level = body.level or body.quantity or body.status or body.priority
+				self:SetText(prefix .. "/Code", tostring(id))
+				self:SetText(prefix .. "/Name", tostring(title))
+				self:SetText(prefix .. "/Level", level == nil and "" or tostring(level))
+				self:SetText(prefix .. "/State", tostring(body.roleTag or body.kind or body.enabled or ""))
 			end
 		end
 	end
@@ -416,6 +466,7 @@ script OperatorWorkspaceUILogic extends Logic
 			self.DraftAssetKind = row.kind or (self.PageId == "ACCOUNT_EQUIPMENT" and "EQUIPMENT" or "STACKABLE")
 			self.DraftAssetId = tostring(row.id or row.instanceId or "")
 			self:NavigatePage("RECLAIM_EDIT")
+			self:SetText("PageHost/ActionPage/ErrorText", "")
 			self:SetText("PageHost/ActionPage/Body", "대상 " .. self.ProfileCode .. "\n" .. _OperatorAccountPresenterLogic:DetailLine(row) .. "\n수량은 확인 시점의 숫자로 고정됩니다.")
 			self:SetInput("PageHost/ActionPage/Quantity", self.DraftAssetKind == "EQUIPMENT" and "1" or "")
 			self:SetText("PageHost/ActionPage/CommitButton", "회수 실행")
@@ -429,6 +480,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void BeginCompensation()
 		self.DraftKind = "COMPENSATION"
+		self:SetText("PageHost/ActionPage/ErrorText", "")
 		self:NavigatePage("COMPENSATION_EDIT")
 		self:SetText("PageHost/ActionPage/Body", "대상 " .. self.ProfileCode .. "\n템플릿 ID는 수량 칸에 입력합니다. 수신 UserId는 서버가 확인합니다.")
 		self:SetText("PageHost/ActionPage/QuantityLabel", "템플릿")

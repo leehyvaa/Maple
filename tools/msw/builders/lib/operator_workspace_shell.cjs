@@ -24,8 +24,8 @@ function author(b) {
   }
   b.patch(w, { pos: [0, 0], rect_size: [1760, 980] });
   if (b.find(w + '/ConfirmPopup')) b.patch(w + '/ConfirmPopup', { enable: false });
-  b.panel(w + '/OpsCanvas', { pos: [0, 0], rect_size: [1760, 980], color: CANVAS, alpha: 1 });
-  b.patch(w + '/OpsCanvas', { display_order: -8 });
+  b.panel(w + '/OpsCanvas', { pos: [0, 0], rect_size: [1760, 980], color: CANVAS, alpha: 1, enable: false });
+  b.patch(w + '/OpsCanvas', { display_order: -8, enable: false });
   b.panel(w + '/OpsHeader', { pos: [0, 446], rect_size: [1760, 88], color: NAVY, alpha: 1 });
   b.patch(w + '/OpsHeader', { display_order: 20 });
   const text = (path, value, pos, size, color, align = 'left', font = 24) => {
