@@ -90,3 +90,73 @@ fetch('/api/health').then(response => response.json()).then(payload => {
   if (payload.label && payload.label !== 'UNKNOWN') $('banner').textContent = payload.label;
   setup(payload.ready === true);
 }).catch(show);
+
+function durableRate(row, offset) {
+  if (!row || row.coverageBasis === 'UNKNOWN' || row.coverageBasis == null) return '미산정';
+  if (!row['maturedD' + offset]) return '미산정';
+  const rate = row['retentionD' + offset];
+  if (rate == null) return '미산정';
+  return (Math.round(rate * 1000) / 10) + '%';
+}
+function renderLocalDurable(viewedAtUtcMs) {
+  const analysis = window.LiveOpsAnalysis;
+  if (!analysis || !$('durableStatus')) return;
+  const scope = $('durableScope').value;
+  const stored = localDurable.analysisContext || {scopes: {}};
+  const result = analysis.presentDurable(localDurable.other, scope, stored, viewedAtUtcMs);
+  localDurableResult = result;
+  const end = result.observationEndUtcMsExclusive == null ? '미상' : new Date(result.observationEndUtcMsExclusive).toISOString();
+  const opened = result.viewedAtUtcMs == null ? '미상' : new Date(result.viewedAtUtcMs).toISOString();
+  const rates = (result.cohorts || []).map(row => row.scope + ' D1 ' + durableRate(row, 1) + ' / D7 ' + durableRate(row, 7)).join(' · ');
+  $('durableStatus').textContent = '열람 시각 ' + opened + ' · 관측 종료 ' + end + ' · 근거 ' + (result.coverageBasis || 'UNKNOWN') + (rates ? ' · ' + rates : ' · 리텐션 미산정');
+  $('durableCohorts').textContent = JSON.stringify(result.cohorts || [], null, 2);
+}
+function loadDurableText(text) {
+  const analysis = window.LiveOpsAnalysis;
+  localDurable = new analysis.Collection();
+  for (const doc of analysis.parseDocuments(text)) localDurable.ingest(doc);
+  const select = $('durableScope');
+  const previous = select.value;
+  select.replaceChildren();
+  const blank = document.createElement('option');
+  blank.value = '';
+  blank.textContent = '범위별 판정';
+  select.append(blank);
+  localDurable.scopes().forEach(scope => {
+    const option = document.createElement('option');
+    option.value = scope;
+    option.textContent = scope;
+    select.append(option);
+  });
+  if ([...select.options].some(option => option.value === previous)) select.value = previous;
+  renderLocalDurable(Date.now());
+}
+let localDurable = window.LiveOpsAnalysis ? new window.LiveOpsAnalysis.Collection() : null;
+let localDurableResult = null;
+if ($('durableFile') && window.LiveOpsAnalysis) {
+  $('durableFile').onchange = () => {
+    const file = $('durableFile').files[0];
+    if (!file) return;
+    file.text().then(loadDurableText).catch(error => { $('durableStatus').textContent = error.message || String(error); });
+  };
+  $('durableScope').onchange = () => renderLocalDurable(Date.now());
+  $('confirmCoverage').onclick = () => {
+    const scope = $('durableScope').value;
+    const end = Date.parse(($('observationEndUtc').value || '').trim());
+    if (!scope) { $('durableStatus').textContent = '확인할 월드·환경을 선택하세요.'; return; }
+    if (!Number.isFinite(end)) { $('durableStatus').textContent = '관측 종료는 UTC 시각으로 입력하세요.'; return; }
+    const scopes = Object.assign({}, (localDurable.analysisContext || {}).scopes);
+    scopes[scope] = {coverageBasis: 'OPERATOR_CONFIRMED', observationEndUtcMsExclusive: end};
+    localDurable.analysisContext = {scopes};
+    renderLocalDurable(Date.now());
+  };
+  $('durableCsv').onclick = () => {
+    if (!localDurableResult) return;
+    const payload = window.LiveOpsAnalysis.durableCsv(localDurableResult);
+    save({body: payload.cohorts}, 'durable-cohorts.csv');
+  };
+  $('durableSave').onclick = () => {
+    const bundle = {kind: 'DE_LIVEOPS_BUNDLE', schemaVersion: 1, documents: localDurable.documents(), analysisContext: localDurable.analysisContext || {scopes: {}}};
+    save({body: JSON.stringify(bundle, null, 2)}, 'liveops-analysis.json', 'application/json');
+  };
+}

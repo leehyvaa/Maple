@@ -60,7 +60,14 @@
        if(existing&&JSON.stringify(existing)!==JSON.stringify(doc))throw Error('목록 페이지가 충돌합니다.');
        if(!existing){this.reserve(JSON.stringify(doc).length);this.directories.set(key,doc);} return;
      }
-     if(doc.kind==='DE_LIVEOPS_BUNDLE'&&doc.schemaVersion===1&&(doc.documents===undefined||Array.isArray(doc.documents)||object(doc.documents))) {for(const v of Object.values(doc.documents||{}))this.ingest(v);return;}
+     if(doc.kind==='DE_LIVEOPS_BUNDLE'&&doc.schemaVersion===1&&(doc.documents===undefined||Array.isArray(doc.documents)||object(doc.documents))) {
+       if(object(doc.analysisContext)){
+         try {
+           const coverage=object(doc.analysisContext.scopes)?doc.analysisContext:{scopes:{}};
+           this.analysisContext=validateSettings({kind:'DE_ANALYSIS_SETTINGS',schemaVersion:1,limits:{},coverage}).coverage;
+         } catch(error) { this.analysisContext={scopes:{}}; }
+       }
+       for(const v of Object.values(doc.documents||{}))this.ingest(v);return;}
      if(doc.kind==='DE_LIVEOPS_HEALTH'&&doc.sampleId){const existing=this.samples.get(doc.sampleId);if(existing&&JSON.stringify(existing)!==JSON.stringify(doc))throw Error('같은 사용량 표본 ID가 충돌합니다.');if(!existing){this.reserve(JSON.stringify(doc).length);this.samples.set(doc.sampleId,doc);}return;}
      if(['DE_ACCOUNT_JOURNAL','DE_ACCOUNT_ACTIVITY'].includes(doc.kind)){
        if(doc.schemaVersion!==1||typeof doc.eventId!=='string'||typeof doc.profileCode!=='string'||!doc.worldId||!['MAKER','PUBLISHED'].includes(doc.environment))throw Error('영구 운영 기록의 식별자가 잘못되었습니다.');
@@ -188,7 +195,20 @@
  }
  function validateSettings(v){if(!object(v)||v.kind!=='DE_ANALYSIS_SETTINGS'||v.schemaVersion!==1||!object(v.limits))throw Error('분석 설정 형식이 잘못되었습니다.');
    if(Object.keys(v.limits).length>50||Object.entries(v.limits).some(([k,n])=>!k.startsWith('domains.')||k.length>200||!Number.isFinite(n)))throw Error('숫자 상한 규칙은 최대 50개입니다.');
-   return {kind:v.kind,schemaVersion:1,limits:{...v.limits}};}
+   const scopes={};
+   if(v.coverage!=null){
+     if(!object(v.coverage)||!object(v.coverage.scopes))throw Error('관측 범위 형식이 잘못되었습니다.');
+     const names=Object.keys(v.coverage.scopes);
+     if(names.length>50)throw Error('관측 범위는 최대 50개입니다.');
+     for(const name of names){
+       if(name.length>200||!/^[^/]+\/(?:MAKER|PUBLISHED)$/.test(name))throw Error('관측 범위 이름이 잘못되었습니다.');
+       const row=v.coverage.scopes[name];
+       if(!object(row)||!['METADATA','OPERATOR_CONFIRMED','UNKNOWN'].includes(row.coverageBasis))throw Error('관측 근거가 잘못되었습니다.');
+       if(row.coverageBasis!=='UNKNOWN'&&!Number.isFinite(row.observationEndUtcMsExclusive))throw Error('관측 종료 시각이 잘못되었습니다.');
+       scopes[name]={coverageBasis:row.coverageBasis,observationEndUtcMsExclusive:row.coverageBasis==='UNKNOWN'?null:row.observationEndUtcMsExclusive};
+     }
+   }
+   return {kind:v.kind,schemaVersion:1,limits:{...v.limits},coverage:{scopes}};}
  function contentStats(reports){const groups=new Map(),seen=new Set();let unavailable=0,retained=0;
    for(const r of reports){const history=data(r,'RunHistory');if(!history){unavailable++;continue;}
      for(const [id,e]of entries(history.entries)){if(!object(e))continue;const key=r.worldId+'/'+r.environment+'/'+r.profileCode+'/'+(e.settlementId||id);if(seen.has(key))continue;seen.add(key);retained++;
@@ -200,7 +220,23 @@
        if(Number.isFinite(e.summary?.gold)){g.rewardGold+=e.summary.gold;g.knownRewardRows++;}groups.set(groupKey,g);
      }}
    return {coverage:'계정에 보존된 정산 기록만 집계합니다. 오래된 기록 삭제·미수집 계정·진행 중 탐험은 포함하지 않습니다. 콘텐츠/밸런스 버전을 분리합니다.',unavailableAccounts:unavailable,retainedSettlements:retained,rows:[...groups.values()].map(g=>({...g,successRate:g.retainedSettlements>g.unknown?g.successes/(g.retainedSettlements-g.unknown):null}))};}
- function durableAnalysis(documents,scope,asOf=Date.now()){
+ function resolveCoverage(input,scopeFilter,rowScope){
+   const viewed=object(input)&&Number.isFinite(input.viewedAtUtcMs)?input.viewedAtUtcMs:null;
+   const unknown={observationEndUtcMsExclusive:null,coverageBasis:'UNKNOWN',viewedAtUtcMs:viewed};
+   if(typeof input==='number'&&Number.isFinite(input)){
+     if(!scopeFilter||scopeFilter!==rowScope)return {observationEndUtcMsExclusive:null,coverageBasis:'UNKNOWN',viewedAtUtcMs:null};
+     return {observationEndUtcMsExclusive:input,coverageBasis:'OPERATOR_CONFIRMED',viewedAtUtcMs:null};
+   }
+   if(!object(input))return unknown;
+   let entry=null;
+   if(object(input.scopes)&&object(input.scopes[rowScope]))entry=input.scopes[rowScope];
+   else if(scopeFilter&&scopeFilter===rowScope&&(input.coverageBasis||Number.isFinite(input.observationEndUtcMsExclusive)))entry=input;
+   if(!entry)return unknown;
+   if(!['METADATA','OPERATOR_CONFIRMED'].includes(entry.coverageBasis)||!Number.isFinite(entry.observationEndUtcMsExclusive))return unknown;
+   return {observationEndUtcMsExclusive:entry.observationEndUtcMsExclusive,coverageBasis:entry.coverageBasis,viewedAtUtcMs:viewed};
+ }
+ function durableAnalysis(documents,scope,asOf){
+   const input=asOf;
    const unique=new Map();for(const d of documents)if(['DE_ACCOUNT_JOURNAL','DE_ACCOUNT_ACTIVITY'].includes(d.kind)&&(!scope||scope===d.worldId+'/'+d.environment))unique.set([d.worldId,d.environment,d.kind,d.eventId].join('/'),d);
    const people=new Map(),daily=new Map(),economy=new Map(),transactions=[];
    for(const d of unique.values()){
@@ -217,17 +253,41 @@
        const date=new Date(d.dayUtc*86400000).toISOString().slice(0,10),dk=world+'/'+date,set=daily.get(dk)||{scope:world,date,profiles:new Set()};set.profiles.add(d.profileCode);daily.set(dk,set);
      }
    }
-   const cohorts=new Map(),activity=[];const today=Math.floor(asOf/86400000);
+   const cohorts=new Map(),activity=[],bases=new Set();
+   const viewedAt=object(input)&&Number.isFinite(input.viewedAtUtcMs)?input.viewedAtUtcMs:null;
    for(const row of people.values()){
+     const coverage=resolveCoverage(input,scope||'',row.scope);bases.add(coverage.coverageBasis);
      const days=[...row.days].sort((a,b)=>a-b),last=days.at(-1);let returns=0;
      for(let i=1;i<days.length;i++)if(days[i]-days[i-1]>=7)returns++;
-     activity.push({scope:row.scope,profileCode:row.profileCode,createdAtUtcMs:row.createdAtUtcMs||null,activeDays:days.length,lastActiveDayUtc:last,inactiveDays:Math.max(0,today-last),returnsAfter7Days:returns});
+     let inactiveToday=null,inactiveDaysBasis=null;
+     if(typeof input==='number'&&Number.isFinite(input)){inactiveToday=Math.floor(input/86400000);inactiveDaysBasis='EXPLICIT_CLOCK';}
+     else if(viewedAt!=null){inactiveToday=Math.floor(viewedAt/86400000);inactiveDaysBasis='VIEWED_AT';}
+     activity.push({scope:row.scope,profileCode:row.profileCode,createdAtUtcMs:row.createdAtUtcMs||null,activeDays:days.length,lastActiveDayUtc:last,inactiveDays:inactiveToday==null?null:Math.max(0,inactiveToday-last),inactiveDaysBasis,returnsAfter7Days:returns,coverageBasis:coverage.coverageBasis});
      if(!row.createdAtUtcMs)continue;
-     const first=Math.floor(row.createdAtUtcMs/86400000),key=row.scope+'/'+first,c=cohorts.get(key)||{scope:row.scope,createdDay:new Date(first*86400000).toISOString().slice(0,10),accounts:0,maturedD1:0,returnedD1:0,maturedD7:0,returnedD7:0};c.accounts++;
-     for(const offset of [1,7])if(first+offset<today){c['maturedD'+offset]++;if(row.days.has(first+offset))c['returnedD'+offset]++;}cohorts.set(key,c);
+     const first=Math.floor(row.createdAtUtcMs/86400000),key=row.scope+'/'+first,c=cohorts.get(key)||{scope:row.scope,createdDay:new Date(first*86400000).toISOString().slice(0,10),accounts:0,maturedD1:0,returnedD1:0,maturedD7:0,returnedD7:0,coverageBasis:coverage.coverageBasis,observationEndUtcMsExclusive:coverage.observationEndUtcMsExclusive};c.accounts++;
+     c.coverageBasis=coverage.coverageBasis;c.observationEndUtcMsExclusive=coverage.observationEndUtcMsExclusive;
+     for(const offset of [1,7]){
+       const targetEnd=(first+offset+1)*86400000;
+       if(coverage.coverageBasis!=='UNKNOWN'&&targetEnd<=coverage.observationEndUtcMsExclusive){c['maturedD'+offset]++;if(row.days.has(first+offset))c['returnedD'+offset]++;}
+     }
+     cohorts.set(key,c);
    }
-   return {coverage:'영구 저장 후 수집된 거래·UTC 활동일 기록입니다. 전체 보관 자료를 가져와야 전수 집계가 됩니다. 도입 전 가입일·활동과 저장 실패로 남지 않은 활동은 복원하지 않습니다. 거래 내부 순증감이며 플랫폼 결제 승인을 판정하지 않습니다.',transactions,economy:[...economy.values()],activity,daily:[...daily.values()].map(({profiles,...r})=>({...r,activeAccounts:profiles.size})),cohorts:[...cohorts.values()].map(r=>({...r,retentionD1:r.maturedD1?r.returnedD1/r.maturedD1:null,retentionD7:r.maturedD7?r.returnedD7/r.maturedD7:null}))};
+   const basis=bases.size===1?[...bases][0]:(bases.size?'MIXED':'UNKNOWN');
+   let observationEndUtcMsExclusive=null;
+   if(typeof input==='number'&&Number.isFinite(input)&&scope)observationEndUtcMsExclusive=input;
+   else if(scope&&object(input)&&object(input.scopes)&&object(input.scopes[scope])&&Number.isFinite(input.scopes[scope].observationEndUtcMsExclusive)&&input.scopes[scope].coverageBasis!=='UNKNOWN')observationEndUtcMsExclusive=input.scopes[scope].observationEndUtcMsExclusive;
+   else if(scope&&object(input)&&Number.isFinite(input.observationEndUtcMsExclusive)&&input.coverageBasis&&input.coverageBasis!=='UNKNOWN')observationEndUtcMsExclusive=input.observationEndUtcMsExclusive;
+   return {coverage:'영구 저장 후 수집된 거래·UTC 활동일 기록입니다. 리텐션 분모는 확인된 관측 종료만 사용합니다. 범위가 없으면 미산정이며 0%가 아닙니다. 열람 시각은 자료의 오래됨 안내에만 씁니다. 도입 전 가입일·활동과 저장 실패로 남지 않은 활동은 복원하지 않습니다.',coverageBasis:basis,observationEndUtcMsExclusive,viewedAtUtcMs:viewedAt,retentionStatus:basis==='UNKNOWN'||bases.has('UNKNOWN')?'COVERAGE_UNKNOWN':'OBSERVED',transactions,economy:[...economy.values()],activity,daily:[...daily.values()].map(({profiles,...r})=>({...r,activeAccounts:profiles.size})),cohorts:[...cohorts.values()].map(r=>({...r,retentionD1:r.maturedD1?r.returnedD1/r.maturedD1:null,retentionD7:r.maturedD7?r.returnedD7/r.maturedD7:null}))};
  }
- const api={Collection,parseDocuments,data,entries,flatten,valueAt,findings,summary,stats,compare,csv,usage,collectionRows,monitoring,targetCommands,validateSettings,contentStats,durableAnalysis};
+ function presentDurable(documents,scope,storedContext,viewedAtUtcMs){
+   const stored=object(storedContext)?storedContext:{};
+   return durableAnalysis(documents,scope||'',{viewedAtUtcMs:Number.isFinite(viewedAtUtcMs)?viewedAtUtcMs:null,observationEndUtcMsExclusive:stored.observationEndUtcMsExclusive,coverageBasis:stored.coverageBasis,scopes:stored.scopes});
+ }
+ function durableCsv(result){
+   const stamp={coverageBasis:result.coverageBasis,observationEndUtcMsExclusive:result.observationEndUtcMsExclusive,viewedAtUtcMs:result.viewedAtUtcMs,retentionStatus:result.retentionStatus};
+   const withStamp=rows=>(rows||[]).map(row=>({...row,...stamp}));
+   return {cohorts:csv(withStamp(result.cohorts)),activity:csv(withStamp(result.activity)),transactions:csv(withStamp(result.transactions))};
+ }
+ const api={Collection,parseDocuments,data,entries,flatten,valueAt,findings,summary,stats,compare,csv,usage,collectionRows,monitoring,targetCommands,validateSettings,contentStats,durableAnalysis,presentDurable,durableCsv};
  if(typeof module!=='undefined')module.exports=api;else root.LiveOpsAnalysis=api;
 })(globalThis);

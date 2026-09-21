@@ -14,7 +14,7 @@ from analytics_store import import_json_text, import_ndjson, open_ready
 
 
 STATIC_FILES = {'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8',
-                'style.css': 'text/css; charset=utf-8'}
+                'analysis.js': 'text/javascript; charset=utf-8', 'style.css': 'text/css; charset=utf-8'}
 MAX_BODY = 8 * 1024 * 1024
 
 
@@ -78,7 +78,7 @@ def make_handler(viewer):
             if path == '/api/health':
                 self._send(200, {'ok': True, 'service': 'de-analytics', 'ready': self._ready(), 'label': viewer.profile_label})
                 return
-            if path in ('/', '/index.html', '/app.js', '/style.css'):
+            if path in ('/', '/index.html', '/app.js', '/analysis.js', '/style.css'):
                 name = 'index.html' if path == '/' else path[1:]
                 body = (viewer.root / name).read_bytes()
                 self._send_bytes(200, body, STATIC_FILES[name])
