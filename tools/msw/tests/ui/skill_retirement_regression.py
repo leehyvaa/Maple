@@ -22,6 +22,7 @@ class Retirement(unittest.TestCase):
         self.h.load_class('CharacterDomainLogic', only={'MigrateRetiredSlotSkills',
             'BackfillCharacterSkills', 'ResolveDefaultUniqueSkillId'})
         self.h.load_class('CombatSkillCatalogLogic', only={'SelectUniqueSkillId'})
+        self.h.load_class('UniqueSkillEvolutionCatalogLogic', only={'GetUnlockedLevel','GetEquipped','NormalizeSelection'})
         self.h.load_class('SkillSelectionPolicyLogic', only={'MigratePendingLevelUpSkills','ResolveLevelUpSkillId','ResolveInheritedSkillId'})
         skills = {r['skillId']: {'id': r['skillId'], 'kind': r['kind'], 'grade': r['grade']}
                   for r in rows('SkillCatalogData') if r['skillClass'] == 'SLOT'}
@@ -46,8 +47,16 @@ class Retirement(unittest.TestCase):
             families={"unique_v2_vitality","unique_v2_bulwark","unique_v2_flurry","unique_v2_ignition",
                 "unique_v2_frost","unique_v2_lightning","unique_v2_venom","unique_v2_shadow",
                 "unique_v2_gravity","unique_v2_resonance"}
-            _UniqueSkillEvolutionCatalogLogic={GetIds=function() return families end,
-                Get=function(self,id) for _,v in ipairs(families) do if v==id then return {} end end end}
+            _UniqueSkillEvolutionCatalogLogic.GetIds=function() return families end
+            _UniqueSkillEvolutionCatalogLogic.Get=function(self,id,level)
+                for _,v in ipairs(families) do
+                    local stage=string.match(id, "^"..v.."_s([1-5])$")
+                    if v==id or stage then
+                        stage=tonumber(stage) or level or 1
+                        return {id=v,stage=stage,stageSkillId=v.."_s"..stage}
+                    end
+                end
+            end
             c.GetUniqueSkill=function(self,id) return _UniqueSkillEvolutionCatalogLogic:Get(id) end
             _CombatSkillCatalogLogic.EnsureLoaded=function() return true end
             _SkillGrowthRuleCatalogLogic={GetMaximumPowerScoreLevel=function() return 5 end}

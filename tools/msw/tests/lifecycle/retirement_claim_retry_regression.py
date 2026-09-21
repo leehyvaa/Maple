@@ -18,6 +18,8 @@ h = create_harness()
 crud = {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"}
 selections = {
     "MasterDataValueLogic": {"CopyValue", "Count"},
+    "UniqueSkillEvolutionCatalogLogic": None,
+    "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
     "FacilityJobApplicationLogic": {"StartLifecycleJob", "StartRetirementMode", "ClaimLifecycleJob", "ClaimLifecycleJobMode", "CancelLifecycleJob", "AssignInstructor", "UnassignInstructor",
         "FinalizeUnitOfWork", "SnapshotResult", "Result"},
     "PendingJobComponent": crud | {"EnsureLifecycle", "StartLifecycleJob",
@@ -40,7 +42,7 @@ selections = {
     "FacilityTrainingPolicyLogic": {"NormalizeCharacter", "AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind", "BuildRetirementReward"},
     "FacilityScoutPolicyLogic": {"GetScoutConfig"},
     "CharacterDomainLogic": {"NormalizeCharacter", "BackfillCharacter", "BackfillCharacterCoreFields",
-        "BackfillCharacterSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
+        "BackfillCharacterSkills", "MigrateRetiredSlotSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog", "GetMaxLevel"},
@@ -88,7 +90,12 @@ assert power and power.powerScores is not None
 skill.PowerScores = power.powerScores
 skill.IsReady = True
 starter = rows("StarterRosterData.csv")[0]
+starter["uniqueSkillId"] = "unique_v2_vitality"
 g.starter = lua.table_from(starter)
+unique_data = dataset("UniqueSkillEvolutionData.csv")
+g._DataService = lua.table_from({"GetTable": lambda _, name: unique_data})
+g._MonsterSkillCatalogLogic = lua.table_from({"Get": lambda _, skill_id: None})
+assert g._UniqueSkillEvolutionCatalogLogic.EnsureLoaded(g._UniqueSkillEvolutionCatalogLogic)
 
 
 repo.MaxLevel = max(int(row["level"]) for row in rows("LevelGrowthData.csv"))
