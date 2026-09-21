@@ -915,7 +915,7 @@ DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유
 
 전투의 상위 요약은 [GDD §5](../GameDesignDocument.md#5-전투와-결과-정산-요약), 게임 규칙은 [부록 10 §6.10](10_Dungeon_Exploration_Details.md#610-전투-시스템-서버-육각-칸-판정--클라이언트-보드-재생), 데이터는 [부록 13](13_Skill_Equipment_Master_Data.md)·[부록 14](14_Monster_Event_Master_Data.md), UI는 [부록 16 §8](16_UI_Implementation_Spec.md#8-전투-화면), 요청·좌표·MP·리플레이 계약은 [부록 17](17_Runtime_Implementation_Contract.md)에 둔다. 이 절은 실제 실행 순서와 기술 경계를 설명하고, §14.11에 최초 외부 참고 분석을 보존한다.
 
-현재 규칙 버전은 `placement-hex-56-monster-skills-v10`, 리플레이 스키마는 2다. 스키마가 같더라도 규칙 버전이 다른 저장 기록은 결과만 표시하고 현재 규칙으로 재시뮬레이션하지 않는다.
+현재 규칙 버전은 `placement-hex-56-inherited-unique-v11`, 리플레이 스키마는 2다. 스키마가 같더라도 규칙 버전이 다른 저장 기록은 결과만 표시하고 현재 규칙으로 재시뮬레이션하지 않는다.
 
 ### 14.1 서버 권위 전투와 클라이언트 재생
 

@@ -627,3 +627,7 @@ Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebho
 ### 레벨업 스킬 선택 호환 경계 (2026-09-21)
 
 `SKILL_CHOICE` 상태의 일반 후보만 `SkillSelectionPolicyLogic:MigratePendingLevelUpSkills`에서 몬스터 스킬로 정규화한다. 구형 일반 ID는 일반 슬롯 교체 규칙을 사용하고 과거 일반 궁극 후보는 4등급 후보로 결정적으로 교체한다. 고유 전승 후보와 `source=INHERITED`인 고유 장착 슬롯은 ID·레벨·출처를 보존한다. 미결 선택 수·상태와 `RESOLVED` 기록은 유지한다. 신규 일반 후보는 승급별 80/15/5 추첨(4등급 상한), 교관 후보는 별도 전수 판정을 거친다. 최종 `GrowthChoiceLogic`은 1~4등급 몬스터 스킬 또는 고유 전승 후보만 허용하고 미해금 슬롯과 중복을 거부한다.
+
+### 고유스킬 선택 및 은퇴 전승 (2026-09-21)
+
+정비 화면의 고유 슬롯 선택은 해금 상태를 변경하지 않는다. 서버는 `CHARACTER_RUN_LOCKED`, `CHARACTER_JOB_LOCKED`, `CHARACTER_RETIRED`, `UNIQUE_SKILL_INVALID`, `UNIQUE_SKILL_LOCKED`, `VERSION_CONFLICT`를 검증한 뒤 장착 단계와 버전을 갱신한다. 승급 완료는 다음 단계만 해금한다. 은퇴 화면은 해금한 고유 목록과 장착 일반 목록에서 1~4등급 하나를 선택하고 등급을 유지한다. 5등급은 `LEGACY_TOP_GRADE_FORBIDDEN`, 미소유 단계는 `LEGACY_SKILL_NOT_OWNED`로 거부한다. 전승 액티브/혼합은 공유 MP 3에서 발동 가능 항목을 순환하며 실패한 조건 검사로 MP나 순서를 소비하지 않는다.
