@@ -2030,7 +2030,7 @@ SpawnByModelId parent는 nil이 아니다.
 - 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 `PersistenceDomainData.csv`에 등록된 ProfileCode UserDataStorage의 13개 stable key(`PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory`, `QuestProgress`, `AchievementProgress`, `GeneralMail`, `GameplayFactOutbox`, `League`)에 기록한다. 영구 유료 차원 결정 영수증은 같은 UserDataStorage의 `PaidCrystalV1:*` 별도 키로 보존한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 `Resources.tutorialState`에 둔다.
 - 화면 문구는 LocaleDataSet에 두고 저장 데이터에는 번역 완료 문장을 넣지 않는다. 알고리즘 계약은 코드에, 운영 중 바뀌는 밸런스 값은 CSV에 둔다.
 - 각 도메인 Catalog/Repository가 한 번 읽고 타입 변환·중복 ID·참조 무결성을 검사한다. `MasterDataRepositoryLogic`은 호환·준비도 조합 경계이며 모든 도메인의 신규 조회를 중앙으로 모으지 않는다. 도메인 로직이 `_DataService:GetTable()`을 반복 호출하거나 같은 표를 복제하지 않는다.
-- 로그인은 `BatchGetAndWait`, 주기·퇴장 저장은 dirty key의 `BatchSetAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다. 일반 UoW 저장의 제한된 단일 키 Batch와 경제 Transact 구분은 §8.3을 따른다.
+- 로그인은 `BatchGetAndWait`, 주기·퇴장 저장은 재화 순증감이 없으면 dirty key의 `BatchSetAndWait`, 있으면 운영 이력을 동봉한 `TransactSetByInfoAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다. 일반 UoW 저장의 제한된 단일 키 Batch와 경제 Transact 구분은 §8.3을 따른다.
 - 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 변경한 도메인 집합을 명시해 원자 저장한다. 전체 계정 13개 key 저장은 의도적으로 `SaveEveryDomainAtomicAndWait`를 호출한 경우에만 허용한다.
 - CSV 헤더와 안정 ID를 함부로 바꾸지 않고 참조 ID가 실제 행을 가리키는지 검증한다. 새 마스터는 담당 Catalog 로더·중앙 데이터 등록 정보·콘텐츠 참조 무결성 검증에 함께 등록한다.
 
@@ -2063,7 +2063,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### 저장·UI 책임 경계 (2026-09-08)
 
-저장 Component 13종은 `GetData()` 읽기 캐시와 `CreateWorkingCopy()` 변경 사본을 구분한다. 완료된 사본은 `ReplaceData()`로 게시하며, rollback은 migration 없는 `RestorePayload()`로 원래 JSON과 캐시를 복구한다. 다중 도메인 UoW는 변경된 참여 key의 원자 저장을 항상 사용하고 dirty 자동 저장의 Batch와 분리한다. 불확실한 저장 결과는 후속 저장 차단 및 재접속 복구 대상이며 메모리 복원으로 durable rollback을 단정하지 않는다.
+저장 Component 13종은 `GetData()` 읽기 캐시와 `CreateWorkingCopy()` 변경 사본을 구분한다. 완료된 사본은 `ReplaceData()`로 게시하며, rollback은 migration 없는 `RestorePayload()`로 원래 JSON과 캐시를 복구한다. 다중 도메인 UoW는 변경된 참여 key의 원자 저장을 항상 사용하고 재화 변경이 없는 dirty 자동 저장의 Batch와 분리한다. 불확실한 저장 결과는 후속 저장 차단 및 재접속 복구 대상이며 메모리 복원으로 durable rollback을 단정하지 않는다.
 
 위 사본 API의 제공이 모든 기존 호출자의 전환 완료를 뜻하지는 않는다. `ObjectiveProgressLogic.ApplyClaim`은 공유 캐시에 `ApplyCycleReset`·`RefreshMilestones`를 적용한 뒤 자격 부족으로 UoW 시작 전에 반환할 수 있다. 이때 저장 문자열은 그대로이고 다음 `BuildSnapshot`도 변화가 없으면 게시를 생략한다. 해당 계산은 기존 facts·진행 rows·core 및 현재 주기에서 재구성된다. 후속 유효한 수령은 quest/achievement의 `Store`와 보상 UoW Commit으로 게시하며, 기존 출석 receipt 보정도 별도 UoW에서 두 진행 payload를 저장한다. 이 경로의 캐시 계산을 새로운 사실의 저장 완료나 조기 반환 rollback으로 해석하지 않는다.
 
@@ -2097,3 +2097,9 @@ SpawnByModelId parent는 nil이 아니다.
 ### 운영 관측 자료의 별도 저장 (2026-09-21)
 
 기존 `DiagnosticLogLogic` 자체는 추가 DB 호출을 만들지 않는다. 새 `LiveOpsObservationLogic`이 계측과 서버 응답 그룹/성공 UoW의 재화 순변화를 제한된 5분 표본으로 별도 저장한다. 표본 크기·개수 상한, 30일 만료와 지연 정리, 종료 직전 손실 가능성이 있다. 현재 창은 인스턴스 범위이며 전체 서비스 전수 지표/과금 크레딧 총계가 아니다. 직렬화는 기존 `MasterDataValueLogic.CopyJsonSafe`의 빈 선택 분기 생략 계약을 사용하며 해당 리더가 기본 빈 컬렉션을 복원한다. [세부 계약](../Operations/LiveOps_Console.md)
+
+관측 표본에 서버 승인→응답 지연 구간, 오류 그룹당 최대 10개 영향 계정, 성공 계정 로드와 확인된 생성 시각을 추가한다. `PlayerCore.createdAtUtcMs`는 신규 생성 때만 최초 저장에 포함하는 선택 필드이며 기존 schemaVersion 2/코덱과 과거 계정의 미상 값을 유지한다. HTML의 가입 코호트는 해당 UTC 관측일이 끝난 계정만 D1/D7 분모에 넣고, 비용 누계는 같은 인스턴스/세대의 최신 표본을 사용한다. 보존 RunHistory 정산은 settlementId로 중복 제거하고 던전·콘텐츠/밸런스 버전을 나누어 집계한다.
+
+### 영구 운영 기록·외부 수집 (2026-09-21)
+
+`PlayerSaveCoordinatorComponent`는 검토된 비재화 단일 키 Batch를 제외한 업무 원자 저장에 `opsjournal:<GUID>` 1개를 함께 확정한다. 유료 지급은 Resources·PlayerCore·PaidCrystalV1 영수증·opsjournal의 동일 TransactSetByInfoAndWait이며 기존 성공 키 전체 확인·불확실 저장 차단을 유지한다. 재화 변경 dirty 저장도 이 경로를 사용한다. 이력은 전체 숫자 잔액 경로의 거래별 순증감이고 원 요청의 모든 세부 행동/플랫폼 승인 내역은 아니다. UTC 활동일은 opsactivity 태그의 별도 일별 자료다. 이 두 태그는 기존 13개 도메인 로드나 schemaVersion을 바꾸지 않는다. 외부 ACK 후 자기 이력만 삭제하며, 미전송 이력은 남아 저장량이 증가할 수 있다. 진단 표본의 30일 만료와 다르다. 서버 비밀 설정·원자 저장 추가 비용·Discord 재시도·확인 응답 유실 한계는 [수집기 계약](../../tools/msw/liveops/README.md)을 따른다.

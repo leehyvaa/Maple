@@ -31,7 +31,8 @@ script DiagnosticLogLogic extends Logic
 		SUPPORT_READ = true, SUPPORT_WRITE = true, SUPPORT_LIST = true,
 		SUPPORT_DELETE = true, SUPPORT_CLEANUP_LIST = true,
 		ACCOUNT_INSPECTION_READ = true, AUDIT_INDEX_WRITE = true,
-		AUDIT_INDEX_READ = true, AUDIT_PARTITION_READ = true
+		AUDIT_INDEX_READ = true, AUDIT_PARTITION_READ = true,
+		LIVEOPS_LIST = true, LIVEOPS_RECORD = true, LIVEOPS_STORAGE = true
 	}
 	property table StorageMetricReasons = {
 		MANUAL_COMMAND = true, LEGACY_CHOOSE_NODE = true, MANUAL_DISPATCH = true,
@@ -112,7 +113,7 @@ script DiagnosticLogLogic extends Logic
 			or methodName == "SetByInfoAndWait" or methodName == "UpdateAndWait" then
 			return { group = "Set", kind = "WRITE", multiplier = 1 }
 		end
-		if methodName == "TransactSetAndWait" then
+		if methodName == "TransactSetAndWait" or methodName == "TransactSetByInfoAndWait" then
 			return { group = "Set", kind = "WRITE", multiplier = 2 }
 		end
 		return nil
@@ -144,7 +145,7 @@ script DiagnosticLogLogic extends Logic
 		local bucket = state.buckets[bucketId]
 		if bucket == nil then
 			-- Reserve native methods plus the zero-I/O activity overflow inside the same total cap.
-			if #state.order >= math.max(14, math.min(256, self.StorageMetricBucketLimit)) - 14 then
+			if #state.order >= math.max(15, math.min(256, self.StorageMetricBucketLimit)) - 15 then
 				site, category = "OTHER", "OTHER"
 				bucketId = "OTHER|" .. methodName .. "|OTHER"
 				bucket = state.buckets[bucketId]
@@ -287,7 +288,7 @@ script DiagnosticLogLogic extends Logic
 		-- Associate the actual page object, not a global current-request label; weak keys never retain native payloads.
 		local state = self._T.storageMetricState
 		if observation == nil or pages == nil or state == nil or observation.generation ~= state.generation
-			or observation.kind ~= "BATCH_READ" or observation.lastCode ~= 0 then return end
+			or (observation.kind ~= "BATCH_READ" and observation.kind ~= "LIST") or observation.lastCode ~= 0 then return end
 		state.reads = state.reads or setmetatable({}, { __mode = "k" })
 		local count = 0
 		for previous, entry in pairs(state.reads) do

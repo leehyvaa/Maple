@@ -21,7 +21,8 @@ script OperatorDataExplorerLogic extends Logic
 		local now=_UtilLogic.ElapsedSeconds
 		if now<(self.NextRead[userId] or 0) then return {ok=false,code="RATE_LIMITED"} end
 		local action=tokens[2] or "help"
-		if action=="list" or action=="next" or action=="export" or action=="history" then
+		if action=="archive" then return self:StartArchive(userId,tokens) end
+		if action=="list" or action=="next" or action=="export" or action=="history" or action=="scan" or action=="scan-next" then
 			if now<self.NextStorageRead then return {ok=false,code="EXPLORER_STORAGE_COOLDOWN",report={retryAfterSeconds=math.ceil(self.NextStorageRead-now)}} end
 			self.NextStorageRead=now+20
 		end
@@ -39,12 +40,19 @@ script OperatorDataExplorerLogic extends Logic
 		-- Keep native page handles server-side; a cursor is never a storage name or query.
 		local action=tokens[2] or "help"
 		if action=="help" then return {ok=true,code="OK",report={
-			commands={"accounts list","accounts next <cursor>","accounts export <ProfileCode>","accounts part <exportId> <page>","accounts cancel","accounts health","accounts history [cursor]"},
+			commands={"accounts archive <storeLimit:1..1000> [scanId]","accounts list","accounts next <cursor>","accounts export <ProfileCode>","accounts part <exportId> <page>","accounts scan <storeLimit:1..1000>","accounts scan-next <scanId> <scanned>","accounts scan-more <scanId> <additionalLimit>","accounts scan-status","accounts scan-skip <scanId> <scanned>","accounts cancel","accounts health","accounts history [cursor]"},
 			note="Read-only persisted data. No atomic snapshot; Maker and published data are separate."}} end
 		if action=="cancel" then self.Sessions[userId]=nil return {ok=true,code="CANCELLED"} end
 		if action=="health" then return {ok=true,code="OK",report=_LiveOpsObservationLogic:Snapshot()} end
 		if action=="history" then return _LiveOpsObservationLogic:List(userId,tokens[3] or "") end
-		if action=="export" then return self:ExportAccount(userId,tokens[3] or "") end
+		if action=="scan" then return self:StartScan(userId,tonumber(tokens[3]) or 0) end
+		if action=="scan-next" then return self:ScanNext(userId,tokens[3] or "",tonumber(tokens[4]) or -1) end
+		if action=="scan-status" then return self:ScanStatus(userId) end
+		if action=="scan-skip" or action=="scan-more" then return self:ChangeScan(userId,tokens) end
+		if action=="export" then
+			if self.Sessions[userId]~=nil then self.Sessions[userId].scan=nil end
+			return self:ExportAccount(userId,tokens[3] or "")
+		end
 		if action=="part" then return self:ExportPart(userId,tokens[3] or "",tonumber(tokens[4]) or 0) end
 		if action~="list" and action~="next" then return {ok=false,code="INVALID_INPUT"} end
 		local session=self.Sessions[userId]
@@ -62,7 +70,10 @@ script OperatorDataExplorerLogic extends Logic
 		-- At most one native page transition per request, including empty native pages.
 		local items=session.pages:GetCurrentPageDatas()
 		if session.offset>#items and not session.pages.IsLastPage then
+			local pageObservation=nil
+			pcall(function() pageObservation=_DiagnosticLogLogic:FindStorageReadObservation(session.pages) _DiagnosticLogLogic:BeginStoragePageObservation(pageObservation) end)
 			local code=session.pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(pageObservation,code,"") end)
 			if code~=0 then return {ok=false,code="ACCOUNT_LIST_FAILED",nativeCode=code} end
 			session.pages:MoveToNextPageAndWait()
 			session.offset=1
@@ -102,6 +113,38 @@ script OperatorDataExplorerLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ChangeScan(string userId, table tokens)
+		-- Explicitly extend a completed range or skip a proven failed read at its expected position.
+		local action=tokens[2]
+		if action=="scan-skip" then
+			local session=self.Sessions[userId]
+			if session==nil or session.scan==nil or session.scan.id~=(tokens[3] or "") or session.scan.scanned~=(tonumber(tokens[4]) or -1)
+				or session.scan.pendingReadFailure==nil or (session.expires or 0)<_UtilLogic.ElapsedSeconds then return {ok=false,code="SCAN_POSITION_CHANGED"} end
+			local scan=session.scan
+			if scan.archive then
+				local failure={kind="DE_ACCOUNT_EXPORT_FAILURE",schemaVersion=1,eventId=scan.id..":"..scan.pendingReadFailure,
+					worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+					scanId=scan.id,profileCode=scan.pendingReadFailure,code="READ_FAILED_OPERATOR_SKIPPED"}
+				if not _LiveOpsTransportStorageLogic:Send(failure) then return {ok=false,code="ARCHIVE_DEFERRED"} end
+				scan.status="READY"
+			end
+			scan.scanned=scan.scanned+1 scan.offset=scan.offset+1 scan.failed=scan.failed+1
+			scan.lastFailure={profileCode=scan.pendingReadFailure,code="READ_FAILED_OPERATOR_SKIPPED",index=scan.scanned}
+			scan.pendingReadFailure=nil session.expires=_UtilLogic.ElapsedSeconds+1800
+			return self:ScanStatus(userId)
+		end
+		if action=="scan-more" then
+			local session=self.Sessions[userId]
+			local extra=tonumber(tokens[4]) or 0
+			if session==nil or session.scan==nil or session.scan.id~=(tokens[3] or "") or session.scan.status~="LIMIT_REACHED"
+				or (session.expires or 0)<_UtilLogic.ElapsedSeconds or extra<1 or extra>1000 or extra~=math.floor(extra) then return {ok=false,code="SCAN_LIMIT_INVALID"} end
+			session.scan.limit=session.scan.limit+extra session.scan.status="READY" session.expires=_UtilLogic.ElapsedSeconds+1800
+			return self:ScanStatus(userId)
+		end
+		return {ok=false,code="INVALID_INPUT"}
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ExportAccount(string userId, string profileCode)
 		-- Only the canonical account domain allowlist is read, never arbitrary keys or recovery records.
 		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return {ok=false,code="PROFILE_CODE_INVALID"} end
@@ -128,6 +171,8 @@ script OperatorDataExplorerLogic extends Logic
 			startedAtUtcMs=started,observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),source="PERSISTED_ONLY",buildId=_SupportInquiryPolicyLogic.BuildId,
 			atomicSnapshot=false,complete=complete,domains=domains,
 			coverage="ALLOWLISTED_ACCOUNT_DOMAINS; RETAINED_HISTORY_ONLY; NO_PLATFORM_PAYMENT_STATUS"}
+		local active=self.Sessions[userId]
+		if active~=nil and active.scan~=nil then report.scanId=active.scan.id report.scanIndex=active.scan.scanned+1 end
 		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(report))
 		if #raw>2000000 then return {ok=false,code="EXPORT_TOO_LARGE"} end
 		-- Hex chunks preserve UTF-8 across byte boundaries and remain below the existing RPC/text limits.
@@ -137,6 +182,7 @@ script OperatorDataExplorerLogic extends Logic
 			table.insert(parts,hex)
 		end
 		local session=self.Sessions[userId] or {}
+		session.exportRaw=raw
 		session.exportId=id session.parts=parts session.exportExpires=_UtilLogic.ElapsedSeconds+1800
 		self.Sessions[userId]=session
 		return self:ExportPart(userId,id,1)
@@ -148,13 +194,87 @@ script OperatorDataExplorerLogic extends Logic
 		local session=self.Sessions[userId]
 		if session==nil or session.exportId~=exportId or session.exportExpires<_UtilLogic.ElapsedSeconds then return {ok=false,code="EXPORT_EXPIRED"} end
 		if page<1 or page>#session.parts then return {ok=false,code="PAGE_INVALID"} end
-		return {ok=true,code="OK",report={kind="DE_ACCOUNT_EXPORT_PART",schemaVersion=1,exportId=exportId,
-			page=page,total=#session.parts,encoding="UTF8_HEX",data=session.parts[page]}}
+		local report={kind="DE_ACCOUNT_EXPORT_PART",schemaVersion=1,exportId=exportId,
+			page=page,total=#session.parts,encoding="UTF8_HEX",data=session.parts[page]}
+		if session.scan~=nil and session.scan.exportId==exportId then
+			report.scanId=session.scan.id
+			if page<#session.parts then report.nextCommand="accounts part "..exportId.." "..tostring(page+1)
+			else report.nextCommand="accounts scan-next "..session.scan.id.." "..tostring(session.scan.scanned) end
+		end
+		return {ok=true,code="OK",report=report}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartScan(string userId, integer limit)
+		-- Explicit operator demand bounds enumeration; never start an unbounded background scan.
+		if limit<1 or limit>1000 or limit~=math.floor(limit) then return {ok=false,code="SCAN_LIMIT_INVALID"} end
+		local listing=_SharedStorageLogic:ReadAccountDirectoryPages()
+		if listing.code~=0 or listing.pages==nil then return {ok=false,code="ACCOUNT_LIST_FAILED"} end
+		self.Sessions[userId]={expires=_UtilLogic.ElapsedSeconds+1800,scan={id=_UtilLogic:NewGuid(),pages=listing.pages,
+			offset=1,limit=limit,scanned=0,exported=0,failed=0,status="READY",startedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()}}
+		return self:ScanStatus(userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ScanStatus(string userId)
+		-- Return progress without native handles or a database read; failed records stay visible in copied output.
+		local session=self.Sessions[userId]
+		if session==nil or session.scan==nil or (session.expires or 0)<_UtilLogic.ElapsedSeconds then return {ok=false,code="SCAN_EXPIRED"} end
+		local scan=session.scan
+		local report={kind="DE_ACCOUNT_SCAN",schemaVersion=1,scanId=scan.id,status=scan.status,limit=scan.limit,
+			scanned=scan.scanned,exported=scan.exported,failed=scan.failed,lastFailure=scan.lastFailure,pendingReadFailure=scan.pendingReadFailure,
+			startedAtUtcMs=scan.startedAtUtcMs,observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),
+			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			atomicSnapshot=false,enumerationComplete=scan.status=="COMPLETE"}
+		report.automaticArchive=scan.archive==true
+		if scan.status=="READY" and not scan.archive then report.nextCommand="accounts scan-next "..scan.id.." "..tostring(scan.scanned) end
+		return {ok=true,code="OK",report=report}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ScanNext(string userId, string scanId, integer expectedScanned)
+		-- Read at most one account and cross at most one native page per authorized step.
+		local session=self.Sessions[userId]
+		if session==nil or session.scan==nil or session.scan.id~=scanId or (session.expires or 0)<_UtilLogic.ElapsedSeconds then return {ok=false,code="SCAN_EXPIRED"} end
+		local scan=session.scan
+		if scan.archive then return {ok=false,code="AUTOMATIC_ARCHIVE_ACTIVE"} end
+		if expectedScanned~=scan.scanned then
+			if expectedScanned==scan.scanned-1 and scan.exportId~=nil and scan.exportId==session.exportId and scan.lastFailure==nil then return self:ExportPart(userId,session.exportId,1) end
+			return {ok=false,code="SCAN_POSITION_CHANGED",report=self:ScanStatus(userId).report}
+		end
+		if scan.status~="READY" then return self:ScanStatus(userId) end
+		local items=scan.pages:GetCurrentPageDatas()
+		if scan.offset>#items and scan.pages.IsLastPage then scan.status="COMPLETE" return self:ScanStatus(userId) end
+		if scan.scanned>=scan.limit then scan.status="LIMIT_REACHED" return self:ScanStatus(userId) end
+		if scan.offset>#items then
+			if scan.pages.IsLastPage then scan.status="COMPLETE" return self:ScanStatus(userId) end
+			local pageObservation=nil
+			pcall(function() pageObservation=_DiagnosticLogLogic:FindStorageReadObservation(scan.pages) _DiagnosticLogLogic:BeginStoragePageObservation(pageObservation) end)
+			local code=scan.pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(pageObservation,code,"") end)
+			if code~=0 then return {ok=false,code="ACCOUNT_LIST_FAILED",nativeCode=code} end
+			scan.pages:MoveToNextPageAndWait() scan.offset=1 items=scan.pages:GetCurrentPageDatas()
+		end
+		if scan.offset>#items then return self:ScanStatus(userId) end
+		local profile=items[scan.offset].UserId
+		local result=self:ExportAccount(userId,profile)
+		-- An exhausted budget stops here, with the same record available for an explicit retry.
+		if result.code=="ACCOUNT_READ_FAILED" then scan.pendingReadFailure=profile result.report=self:ScanStatus(userId).report return result end
+		scan.pendingReadFailure=nil
+		scan.offset=scan.offset+1 scan.scanned=scan.scanned+1 session.expires=_UtilLogic.ElapsedSeconds+1800
+		if result.ok then
+			scan.exported=scan.exported+1 scan.exportId=session.exportId scan.lastFailure=nil
+			return self:ExportPart(userId,session.exportId,1)
+		end
+		scan.failed=scan.failed+1 scan.lastFailure={profileCode=profile,code=result.code,index=scan.scanned}
+		return self:ScanStatus(userId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
 		-- Bound retained export memory without storage polling or account session ownership.
+		self._T.archiveAge=(self._T.archiveAge or 0)+delta
+		if self._T.archiveAge>=30 then self._T.archiveAge=0 self:AdvanceArchive() end
 		self._T.cleanup=(self._T.cleanup or 0)+delta
 		if self._T.cleanup<60 then return end
 		self._T.cleanup=0
@@ -167,8 +287,95 @@ script OperatorDataExplorerLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table StartArchive(string userId, table tokens)
+		-- Resume a caller-supplied scan ID against durable receiver checkpoints, not serialized native handles.
+		if not self:Allowed(userId) or self.Busy[userId] then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		if _LiveOpsTransportStorageLogic:Configuration().enabled~=true then return {ok=false,code="TRANSPORT_DISABLED"} end
+		if _UtilLogic.ElapsedSeconds<self.NextStorageRead then return {ok=false,code="EXPLORER_STORAGE_COOLDOWN"} end
+		self.NextStorageRead=_UtilLogic.ElapsedSeconds+30
+		local id=tokens[4] or _UtilLogic:NewGuid()
+		if #id<8 or #id>64 or string.match(id,"^[%w%-]+$")==nil then return {ok=false,code="SCAN_ID_INVALID"} end
+		local result=self:StartScan(userId,tonumber(tokens[3]) or 0)
+		if not result.ok then return result end
+		local scan=self.Sessions[userId].scan
+		scan.id=id scan.archive=true
+		return self:ScanStatus(userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AdvanceArchive()
+		-- One bounded account read per tick; only an exact durable ACK permits forward progress.
+		for userId,session in pairs(self.Sessions) do
+			local scan=session.scan
+			if scan~=nil and scan.archive and scan.status=="READY" and not self.Busy[userId] then
+				if not self:Allowed(userId) then self.Sessions[userId]=nil return end
+				if _UtilLogic.ElapsedSeconds<self.NextStorageRead then return end
+				self.NextStorageRead=_UtilLogic.ElapsedSeconds+30 self.Busy[userId]=true
+				local ok=pcall(function() self:ArchiveAccount(userId,session) end)
+				self.Busy[userId]=nil
+				if not ok then scan.status="PAUSED" scan.lastFailure={code="ARCHIVE_DEFERRED"} end
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ArchiveAccount(string userId, table session)
+		-- Re-enumeration after restart skips receiver-confirmed profiles without rereading their domains.
+		local scan=session.scan
+		local items=scan.pages:GetCurrentPageDatas()
+		if scan.offset>#items then
+			if scan.pages.IsLastPage then scan.status="COMPLETE" return end
+			local pageObservation=nil
+			pcall(function() pageObservation=_DiagnosticLogLogic:FindStorageReadObservation(scan.pages) _DiagnosticLogLogic:BeginStoragePageObservation(pageObservation) end)
+			local pageCode=scan.pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(pageObservation,pageCode,"") end)
+			if pageCode~=0 then scan.lastFailure={code="ACCOUNT_LIST_FAILED"} return end
+			scan.pages:MoveToNextPageAndWait() scan.offset=1 items=scan.pages:GetCurrentPageDatas()
+		end
+		local item=items[scan.offset]
+		if item==nil then return end
+		local profile=item.UserId
+		local checkpoint=_LiveOpsTransportStorageLogic:Request("checkpoint",{worldId=Environment.WorldId,
+			environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",scanId=scan.id,profileCode=profile})
+		if not checkpoint.ok then scan.lastFailure={code=checkpoint.code} return end
+		scan.exported=checkpoint.count or 0 scan.failed=checkpoint.failed or 0
+		if scan.exported+scan.failed>=scan.limit then scan.status="LIMIT_REACHED" return end
+		if not self:Allowed(userId) then scan.status="PAUSED" return end
+		if not checkpoint.present then
+			if session.pendingArchiveProfile~=profile then
+				local result=self:ExportAccount(userId,profile)
+				if not result.ok then
+					scan.lastFailure={profileCode=profile,code=result.code}
+					if result.code=="ACCOUNT_READ_FAILED" then scan.pendingReadFailure=profile scan.status="PAUSED" return end
+					local failure={kind="DE_ACCOUNT_EXPORT_FAILURE",schemaVersion=1,eventId=scan.id..":"..profile,
+						worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+						scanId=scan.id,profileCode=profile,code=result.code}
+					if not _LiveOpsTransportStorageLogic:Send(failure) then return end
+					scan.failed=scan.failed+1 scan.offset=scan.offset+1 scan.scanned=scan.scanned+1
+					session.expires=_UtilLogic.ElapsedSeconds+1800 return
+				end
+				session.pendingArchiveProfile=profile
+			end
+			if not self:Allowed(userId) then scan.status="PAUSED" return end
+			local journal=_LiveOpsJournalStorageLogic:ArchivePage(profile,"opsjournal")
+			if not journal.ok or not journal.complete then scan.lastFailure={code="JOURNAL_ARCHIVE_PENDING"} return end
+			local activity=_LiveOpsJournalStorageLogic:ArchivePage(profile,"opsactivity")
+			if not activity.ok or not activity.complete then scan.lastFailure={code="ACTIVITY_ARCHIVE_PENDING"} return end
+			local document=_HttpService:JSONDecode(session.exportRaw)
+			if not _LiveOpsTransportStorageLogic:Send(document) then scan.lastFailure={code="ARCHIVE_DEFERRED"} return end
+			scan.exported=scan.exported+1
+		end
+		session.pendingArchiveProfile=nil session.exportRaw=nil session.parts=nil session.exportId=nil
+		scan.offset=scan.offset+1 scan.scanned=scan.scanned+1 scan.lastFailure=nil
+		session.expires=_UtilLogic.ElapsedSeconds+1800
+		log("DE-OPS ARCHIVE_PROGRESS scan="..scan.id.." exported="..tostring(scan.exported))
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- Discard transient read cursors and exported bytes when play ends.
 		self.Sessions={} self.Busy={} self.NextRead={} self.NextStorageRead=0
+		self._T.archiveAge=0
 	end
 end

@@ -30,6 +30,7 @@ class AutoArchiveRetentionReferenceRegression(unittest.TestCase):
         for name, methods in (
             ('AutoSnapshotRetentionLogic', {'EnsurePolicy', 'EnsureBuckets', 'RetainAcknowledgedDetail',
                                            'SaveArchive', 'LoadArchive', 'DeleteArchive', 'Cleanup', 'TrimSummaryHistory'}),
+            ('SharedEndgameStorageLogic', {'SaveUserJson', 'LoadUserJson', 'DeleteUserJson'}),
             ('PersistenceRuntimePolicyCatalogLogic', None),
             ('DataSetManifestCatalogLogic', None),
             ('PersistencePayloadCacheLogic', None),
@@ -92,6 +93,17 @@ class AutoArchiveRetentionReferenceRegression(unittest.TestCase):
                 if not commit.ok then return commit end
                 return result
             end
+            -- Execute the real detached-record storage boundary, not a pre-normalized missing result.
+            missingArchiveCode=0
+            storage.SetAndWait=function(_,key,raw)
+                assert(#raw<=300000,'native value limit exceeded')
+                manifests[key]=_HttpService:JSONDecode(raw);return 0
+            end
+            storage.GetAndWait=function(_,key)
+                if manifests[key]==nil then return missingArchiveCode,nil end
+                return 0,_HttpService:JSONEncode(manifests[key])
+            end
+            storage.DeleteAndWait=function(_,key) manifests[key]=nil;return 0 end
             archiveReads=0;archiveDeletes=0;chunkDeletes=0;retentionReadFailure=false
             local read=_SharedEndgameStorageLogic.LoadUserJson
             _SharedEndgameStorageLogic.LoadUserJson=function(self,entity,key)
@@ -184,6 +196,30 @@ class AutoArchiveRetentionReferenceRegression(unittest.TestCase):
             assert(pending:GetData().autoSnapshotArchive[retentionJob.jobId]==nil)
             assert(_HttpService:JSONDecode(ackDurable).autoSnapshotArchive[retentionJob.jobId]==nil)
             assert(archiveReads==2 and archiveDeletes==1)
+        ''')
+
+    def test_both_native_missing_results_are_idempotent_without_another_delete(self):
+        self.lua.execute('''
+            for _,code in ipairs({0,1000002}) do
+                missingArchiveCode=code
+                local result=_AutoSnapshotRetentionLogic:DeleteArchive(owner,archive.storageKey)
+                assert(result.ok and result.code=='OK')
+            end
+            assert(archiveReads==2 and archiveDeletes==0 and chunkDeletes==0)
+        ''')
+
+    def test_empty_corrupt_or_failed_native_reads_keep_the_retention_reference(self):
+        self.lua.execute('''
+            local cases={{code=0,raw=''}, {code=1000004}, {code=1000005},
+                {code=0,raw='broken JSON'}, {code=0,raw='{}'}, {code=0,raw='false'}}
+            for _,input in ipairs(cases) do
+                storage.GetAndWait=function() return input.code,input.raw end
+                local data=detachedInput();local before=_HttpService:JSONEncode(data)
+                local result=_AutoSnapshotRetentionLogic:Cleanup(owner,data,archive.purgeAtUtcMs)
+                assert(not result.changed and result.failedDeleteCount==1)
+                assert(_HttpService:JSONEncode(data)==before)
+            end
+            assert(archiveReads==#cases and archiveDeletes==0 and chunkDeletes==0)
         ''')
 
     def test_exhaustion_keeps_all_references_and_does_not_attempt_the_next_archive(self):

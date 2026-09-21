@@ -100,7 +100,9 @@ script SharedEndgameStorageLogic extends Logic
 		local code, raw = storage:GetAndWait(storageKey)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		if code ~= 0 or raw == nil or raw == "" then
-			return { ok = false, code = "USER_JSON_LOAD_" .. tostring(code) }
+			-- Only a native missing result is absence; empty/corrupt values and read failures are not.
+			return { ok = false, code = "USER_JSON_LOAD_" .. tostring(code),
+				missing = code == 1000002 or (code == 0 and raw == nil) }
 		end
 		local value = _HttpService:JSONDecode(raw)
 		return { ok = type(value) == "table", code = type(value) == "table" and "OK" or "USER_JSON_INVALID",

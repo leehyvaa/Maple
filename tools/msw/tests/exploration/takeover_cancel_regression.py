@@ -17,7 +17,8 @@ for name,methods in {
  'FacilityJobApplicationLogic':{'CancelAutoExploration'},
  'PendingJobComponent':{'CancelAutoExploration'},
  'PlayerDBManagerComponent':{'SaveDomainsAtomicAndWait','BlockUnsafeSaves'},
- 'PlayerSaveCoordinatorComponent':{'Initialize','GetStorageKeys','MarkDomainDirty','MarkDomainsDirty','SnapshotGenerations','AcknowledgeSaved','IsDirty','SaveAtomicKeysAndWait','RunSerializedSave','CanUseSingleKeyBatch','PrepareInlineCheckpoints','WriteAtomicKeysAndWait','RunAccountOperation'},
+ 'LiveOpsJournalStorageLogic':{'Balances','Prepare','Write'},
+ 'PlayerSaveCoordinatorComponent':{'Initialize','GetStorageKeys','MarkDomainDirty','MarkDomainsDirty','SnapshotGenerations','AcknowledgeSaved','IsDirty','SaveAtomicKeysAndWait','RunSerializedSave','CanUseSingleKeyBatch','PrepareInlineCheckpoints','WriteAtomicKeysAndWait','CollectWritePayloads','RunAccountOperation'},
  'MasterDataValueLogic':{'ContainsEveryKey'},
 }.items(): t.base.base.extend(name,methods)
 descriptors={}
@@ -39,6 +40,23 @@ for name,methods in {
  'MasterDataValueLogic':{'CopyJsonSafe'},
 }.items(): t.base.base.extend(name,methods)
 lua.execute("""
+-- Operator policy lookup is outside this cancellation fixture; no manual restriction is present.
+_OperatorRestrictionLogic={Check=function()return "OK" end}
+DataStorageKeyInfo=function(key,version,tag)return {Key=key,Tag=tag}end
+function adaptJournalStorage(native)
+ function native:TransactSetByInfoAndWait(tagged)
+  local gameValues,journals={},{}
+  for info,raw in pairs(tagged)do
+   if info.Tag=='opsjournal' then table.insert(journals,info) else gameValues[info.Key]=raw end
+  end
+  assert(#journals==1,'one journal must share this native transaction')
+  local code,keys=self:TransactSetAndWait(gameValues)
+  local infos={};for _,key in ipairs(keys or {})do table.insert(infos,{Key=key})end
+  if code==0 then table.insert(infos,journals[1])end
+  return code,infos
+ end
+ return native
+end
 function _PersistenceDomainRegistryLogic:GetDescriptor(key) return cancelDescriptors[key] end
 cancelKeys={"PendingJobs","Resources"}
 function _PersistenceDomainRegistryLogic:GetStorageKeys() return cancelKeys end
@@ -213,6 +231,7 @@ function setupTakeover(kind,mode,queued)
   if failureMode=="ACK_MISSING" then return 0,{"PendingJobs"} end
   return 0,keys
  end}
+ adaptJournalStorage(storage)
  _DataStorageService={GetUserDataStorage=function() return storage end}
 end
 function freshTakeoverLoad()

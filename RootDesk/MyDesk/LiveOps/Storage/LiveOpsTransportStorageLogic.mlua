@@ -1,0 +1,51 @@
+@Logic
+script LiveOpsTransportStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Configuration()
+		-- Secret configuration is read only on the server and never returned through operator RPCs.
+		if (self._T.nextConfig or 0)>_UtilLogic.ElapsedSeconds then return self._T.config or {} end
+		self._T.nextConfig=_UtilLogic.ElapsedSeconds+300 self._T.config={}
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","GetAndWait",nil,1,"",1) end)
+		local code,raw=_DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1"):GetAndWait("config")
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,raw) end)
+		if code~=0 then return {} end
+		local ok,data=pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(data)~="table" or data.enabled~=true or data.worldId~=Environment.WorldId then return {} end
+		if not Environment:IsPublishedPlay() and data.allowMaker~=true then return {} end
+		if type(data.url)~="string" or string.match(data.url,"^https://[%w%.%-]+[:%d]*/?$")==nil
+			or type(data.token)~="string" or #data.token<32 then return {} end
+		data.url=string.gsub(data.url,"/$","") self._T.config=data
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Request(string route, table document)
+		-- The configured receiver accepts archives/checkpoints only, never game commands or DB writes.
+		if route~="ingest" and route~="checkpoint" then return {ok=false,code="ROUTE_INVALID"} end
+		local config=self:Configuration()
+		if config.enabled~=true then return {ok=false,code="TRANSPORT_DISABLED"} end
+		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(document))
+		if #raw>2100000 then return {ok=false,code="ARCHIVE_TOO_LARGE"} end
+		local ok,result=pcall(function()
+			local response=_HttpService:PostAndWait(config.url.."/"..route,raw,HttpContentType.ApplicationJson,{Authorization="Bearer "..config.token})
+			return _HttpService:JSONDecode(response)
+		end)
+		if not ok or type(result)~="table" or result.ok~=true then return {ok=false,code="ARCHIVE_DEFERRED"} end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Send(table document)
+		-- An acknowledgement must name the exact immutable document before a caller advances.
+		local result=self:Request("ingest",document)
+		return result.ok and result.ackId==(document.eventId or document.sampleId or document.exportId or document.bundleId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release secret cache without writing credentials to logs or synchronized properties.
+		self._T.config=nil self._T.nextConfig=0
+	end
+end

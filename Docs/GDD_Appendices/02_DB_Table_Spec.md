@@ -495,3 +495,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 ### 문의 조사 근거 동봉 (2026-09-21)
 
 기존 문의 schemaVersion=1에 선택적 `serverEvidence`(4,000바이트), `serverResponses`(행 2,000바이트), noticeVersion=4가 추가된다. 첨부 동의 시에만 관련 계정 저장본을 조회해 문의의 기존 Write에 동봉한다. 새 계정 도메인/자동 복구/행동별 저장 호출은 없다. 문의 18,000바이트·30일 보관을 유지하며 조회 크레딧은 추가될 수 있다. 운영 CASE 자료는 5분 세션 캐시로만 유지한다. 접수 근거와 현재 근거는 동일 시점의 원자 스냅샷이 아니다. 상세 계약은 `Docs/Operations/Support_Inquiries.md` 참조.
+
+## 운영 분석 전용 보존 키 (2026-09-21)
+
+같은 ProfileCode UserDataStorage에 `opsjournal:<GUID>`(tag=opsjournal), `opsactivity:<UTC day>`(tag=opsactivity)를 추가한다. 13개 canonical 계정 도메인/기존 schemaVersion과 별개다. opsjournal은 일반 업무 원자 저장에 동봉하고 저장된 재화 숫자 경로의 순증감을 남긴다. opsactivity는 일별 접속·활동을 기록하며 기존 가입일을 추정하지 않는다. 외부 수집 ACK 후 전용 자료만 정리하고 게임 영수증은 삭제하지 않는다. 추가 키·바이트/일별 읽기·쓰기 비용이 있으며 수집기 비활성 시 이력이 누적된다. [세부 계약](../../tools/msw/liveops/README.md).

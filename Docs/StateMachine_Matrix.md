@@ -599,5 +599,10 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 | 불확실 보상 | UNKNOWN은 보존 큐/영수증 증거로만 QUEUED 전환. 증거 부재는 수동 조사이며 재지급 전이가 아님 |
 | 게임 제한 | MARKET/SHOP/EQUIPMENT 신규 업무의 기한 검사. 만료/0시간 해제, 최대 30초 캐시. 정산·복구·유료 지급은 제외 |
 | 운영 역할 | 고정 제작자가 READ/SUPPORT/OPERATIONS/REVOKE 명시 지정. 제작자의 기본 조회 역할은 별도 유지 |
+| 상세 순차 수집 | READY → COMPLETE(열거 끝) 또는 LIMIT_REACHED. 상한 연장 시 READY. 읽기 실패는 같은 위치 유지, 명시 scan-skip만 실패 행으로 넘김 |
+| 복사 묶음 | 수집 → 38 KB 초과/마지막 결과 → 복사 대기 → copied/다음 결과 → 다음 묶음. pause/resume은 자료를 버리지 않음 |
+| 수집 재시도 | scan-next의 예상 위치 검사. 직전 단계 중복은 캐시 재전송, 다른 낡은 위치는 거절. 취소/만료/서버 종료 시 일시 커서 폐기 |
 
 계정 세션 상태 전이나 플랫폼 제재를 추가하지 않는다. [명령·보존 계약](Operations/LiveOps_Console.md)
+
+자동 수집 `accounts archive`: READY → 정확한 외부 ACK 후 다음 계정 → COMPLETE/LIMIT_REACHED. 읽기 실패는 PAUSED이며 동일 scanId 재실행은 외부 checkpoint로 이미 보관한 계정을 건너뛴다. 검증 실패/명시 skip은 별도 실패 레코드다. 자동 보상 `run`은 automatic/authorizedBy를 저장하고 60초마다 권한·감사·revision을 재검사한다. UNKNOWN 증거 부재는 PAUSED 수동 조사이며 자동 재지급하지 않는다. Discord 큐는 PENDING → IN_FLIGHT → SENT/RETRY/BLOCKED이고 재시작 후 미완료 건을 재개한다. 이는 외부 알림·게임 업무 상태이며 MSW 계정 세션 상태가 아니다.

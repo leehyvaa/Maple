@@ -265,7 +265,7 @@ script AutoSnapshotRetentionLogic extends Logic
 		-- Keeps the manifest retryable when chunk deletion fails during retention cleanup.
 		local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, storageKey)
 		if not loaded.ok then
-			if loaded.code == "USER_JSON_LOAD_1000002" then return { ok = true, code = "OK" } end
+			if loaded.missing == true or loaded.code == "USER_JSON_LOAD_1000002" then return { ok = true, code = "OK" } end
 			return loaded
 		end
 		if type(loaded.value) ~= "table" then

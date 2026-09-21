@@ -136,6 +136,7 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
     connect_actual_codec(h)
     h.classes.pop("MasterDataValueLogic", None)
     h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "IsInteger", "ContainsEveryKey"})
+    h.load_class("LiveOpsJournalStorageLogic")
     h.load_class("PlayerSaveCoordinatorComponent")
     h.load_class("PlayerDBManagerComponent", {"SaveDomainsAtomicAndWait", "MarkDomainsDirty", "BlockUnsafeSaves"})
     h.load_class("PersistenceBootstrapWriteBatchLogic", {"ReportAutosaveWriteBudget", "EvaluateAutosaveWriteBudget"})
@@ -222,6 +223,15 @@ CYCLE_PORTS = r'''
         end
         assert(#keys<=20)
         return 0,keys
+    end
+    DataStorageKeyInfo=function(key,version,tag)return {Key=key,Tag=tag}end
+    function storage:TransactSetByInfoAndWait(tagged)
+        local values={}
+        for info,raw in pairs(tagged)do values[info.Key]=raw end
+        local code,keys=self:TransactSetAndWait(values)
+        cycleIo[#cycleIo].method='TransactSetByInfoAndWait'
+        local infos={};for _,key in ipairs(keys)do table.insert(infos,{Key=key})end
+        return code,infos
     end
     function storage:BatchGetAndWait(keys)
         local values,rows={},{}
@@ -393,7 +403,7 @@ def cycle(replays: list[dict], *, moves_per_battle: int = 2, baseline: bool = Fa
         method = event["method"]
         group = 'Delete' if 'Delete' in method else 'Get' if 'Get' in method else 'Set'
         credits = len(event['keys']) if group == 'Delete' else sum(max(1, (size+3999)//4000) for size in event['values'].values())
-        if method == 'TransactSetAndWait':
+        if method in ('TransactSetAndWait', 'TransactSetByInfoAndWait'):
             credits *= 2
         totals[group] += credits
         phase = by_phase.setdefault(event['phase'], {"Get": 0, "Set": 0, "Delete": 0, "calls": 0})

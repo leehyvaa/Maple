@@ -33,6 +33,63 @@ class LiveOpsTests(unittest.TestCase):
                 return _DataStorageService:GetGlobalDataStorage(storage):SetByInfoAndWait(DataStorageKeyInfo(key,'',tag),raw)end
         ''')
 
+    def test_scan_replays_lost_response_without_skipping_and_stops_at_limit(self):
+        self.lua.execute('''local x=_OperatorDataExplorerLogic
+            local begin=x:Run('op',{'accounts','scan','1'});assert(begin.ok and begin.report.scanned==0)
+            assert(x:ScanNext('op',begin.report.scanId,-1).code=='SCAN_POSITION_CHANGED')
+            _UtilLogic.ElapsedSeconds=21
+            local first=x:Run('op',{'accounts','scan-next',begin.report.scanId,'0'})
+            assert(first.ok and first.report.kind=='DE_ACCOUNT_EXPORT_PART');local calls=reads
+            _UtilLogic.ElapsedSeconds=42
+            local replay=x:Run('op',{'accounts','scan-next',begin.report.scanId,'0'})
+            assert(replay.report.data==first.report.data and reads==calls)
+            _UtilLogic.ElapsedSeconds=63
+            local finish=x:Run('op',{'accounts','scan-next',begin.report.scanId,'1'})
+            assert(finish.report.status=='LIMIT_REACHED' and finish.report.exported==1)
+            assert(writes==0)
+        ''')
+
+    def test_scan_read_failure_retains_position_and_revoke_hides_result(self):
+        self.lua.execute('''local x=_OperatorDataExplorerLogic
+            local begin=x:Run('op',{'accounts','scan','2'})
+            _SharedStorageLogic.ReadAccountInspectionKeys=function()return {ok=false}end
+            _UtilLogic.ElapsedSeconds=21
+            assert(x:Run('op',{'accounts','scan-next',begin.report.scanId,'0'}).code=='ACCOUNT_READ_FAILED')
+            assert(x.Sessions.op.scan.scanned==0)
+            _UtilLogic.ElapsedSeconds=27
+            local skip=x:Run('op',{'accounts','scan-skip',begin.report.scanId,'0'})
+            assert(skip.ok and skip.report.scanned==1 and skip.report.failed==1 and skip.report.lastFailure.code=='READ_FAILED_OPERATOR_SKIPPED')
+            _UtilLogic.ElapsedSeconds=33
+            assert(x:Run('op',{'accounts','scan-skip',begin.report.scanId,'0'}).code=='SCAN_POSITION_CHANGED')
+            allowed=false;_UtilLogic.ElapsedSeconds=42
+            local r=x:Run('op',{'accounts','scan-status'});assert(r.report==nil and x.Sessions.op==nil)
+        ''')
+
+    def test_collect_copy_ack_and_pause_preserve_buffer(self):
+        self.h.load_class('OperatorCommandConsoleUILogic', {'ShowReport','ContinueCollection','Execute'})
+        self.lua.execute('''local c=_OperatorCommandConsoleUILogic
+            c.ReportOutput={Text=''};c.ResultText={Text=''};c.Collecting=true;c.CollectPaused=false
+            local report={kind='DE_ACCOUNT_EXPORT_PART',page=1,total=10,exportId='id',data=string.rep('a',9000)}
+            for i=1,5 do report.page=i;c:ShowReport({report=report}) end
+            assert(c.CollectPaused and c.CollectNeedsCopy and #c.CollectBuffer>38000 and #c.CollectBuffer<60000)
+            c.CommandInput={Text='accounts part id 6'};c.GetBridge=function()return {}end
+            _GameRequestBridgeFeatureLogic={RequestExecuteOperatorCommand=function()error('must wait for copy acknowledgement')end}
+            c:Execute()
+            local bytes=#c.CollectBuffer;c:ContinueCollection(false);assert(#c.CollectBuffer==bytes and c.CollectPaused)
+            c:ContinueCollection(true);assert(c.CollectBuffer=='' and not c.CollectPaused and c.CollectBatch==2)
+            c.CollectPaused=true;c:ShowReport({report=report});assert(c.CollectPaused)
+        ''')
+
+    def test_latency_and_login_observation_do_not_write_or_invent_signup(self):
+        self.lua.execute('''isvalid=function(v)return v~=nil end
+            local o=_LiveOpsObservationLogic;local owner={PlayerComponent={ProfileCode='target'}}
+            o:ObserveTimed(owner,'Buy',false,'FAILED',450)
+            o:ObserveTimed(owner,'Buy',false,'FAILED',-1)
+            o:ObserveLogin(owner,0)
+            local row=o.Groups['Buy:FAILED'];assert(row.latencyCount==1 and row.latencyBuckets[3]==1 and row.failures==2)
+            assert(row.affectedProfiles.target==1000000 and o.Logins.target.createdAtUtcMs==0 and writes==0)
+        ''')
+
     def test_listing_bounded_cursor_rate_failure_and_identity(self):
         self.lua.execute('''local x=_OperatorDataExplorerLogic
             local r=x:Run('op',{'accounts','list'});assert(r.ok and #r.report.rows==1 and r.report.rows[1].identityVerified)
@@ -98,6 +155,17 @@ class LiveOpsTests(unittest.TestCase):
             assert(r.code=='NO_RETAINED_EVIDENCE_MANUAL_REVIEW')
         ''')
 
+    def test_profile_targets_require_exact_native_identity_before_preparing(self):
+        self.lua.execute('''local b=_OperatorBulkMailLogic
+            local prepares=0
+            b.Prepare=function(_,user,tokens)prepares=prepares+1;assert(tokens[5]=='user-one,user-two');return {ok=true}end
+            _UserService={GetUserByProfileCode=function(_,p)return {ProfileCode=p,UserId=p=='one' and 'user-one' or 'user-two'}end}
+            assert(b:Execute('op',{'opsbulk','prepare-profiles','template','case-1234','one,two'}).ok and prepares==1)
+            assert(b:Execute('op',{'opsbulk','prepare-profiles','template','case-1234','one,one'}).code=='PROFILE_CODE_INVALID' and prepares==1)
+            _UserService.GetUserByProfileCode=function()return {ProfileCode='other',UserId='wrong'}end
+            assert(b:Execute('op',{'opsbulk','prepare-profiles','template','case-1234','one'}).code=='PROFILE_USER_ID_UNRESOLVED' and prepares==1)
+        ''')
+
     def test_observation_bounds_and_no_storage_write_per_event(self):
         self.lua.execute('''local o=_LiveOpsObservationLogic
             for i=1,1000 do o:Observe(nil,'operation'..i,false,'SAVE_FAILED') end
@@ -134,6 +202,28 @@ class LiveOpsTests(unittest.TestCase):
             assert(r.ok and r.report.status=='COMPLETE' and calls==1 and writes==2)
             assert(b:Execute('op',{'opsbulk','step','job-test-1234','1'}).code=='JOB_REVISION_CONFLICT')
             assert(b:Execute('op',{'opsbulk','step','job-test-1234','3'}).code=='JOB_NOT_READY' and calls==1)
+        ''')
+
+    def test_automatic_bulk_rediscovers_approved_job_and_runs_real_cas_step(self):
+        self.lua.execute('''local b=_OperatorBulkMailLogic
+            local template={id='mail',enabled=true};local calls=0;local audits=0
+            local raw=_HttpService:JSONEncode({schemaVersion=1,kind='DE_BULK_MAIL_JOB',id='job-auto-1234',revision=1,status='READY',templateId='mail',
+                templateJson=_HttpService:JSONEncode(template),createdAtUtcMs=1000000,targets={{userId='target',deliveryId='fixed',status='PENDING'}}})
+            _SharedStorageLogic.Get=function()return {ok=true,value=raw}end
+            _SharedStorageLogic.CompareAndSwap=function(_,storage,key,expected,value)
+                if expected~=raw then return {ok=false,code='CAS_CONFLICT'}end
+                writes=writes+1;raw=value;return {ok=true}end
+            _SharedStorageLogic.ReadLiveOpsPages=function()return {code=0,pages={IsLastPage=true,
+                GetCurrentPageDatas=function()return {{KeyInfo={Key='job:job-auto-1234'},Value=raw}}end}}end
+            _MailCatalogLogic={EnsureLoaded=function()return true end,MailTemplates={mail=template}}
+            _PersonalMailQueueStorageLogic={Queue=function()
+                assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='OK'}end}
+            _OperatorAuditStorageLogic={Record=function()audits=audits+1;return {ok=true}end}
+            assert(b:Execute('op',{'opsbulk','run','job-auto-1234','1'}).ok)
+            b:OnEndPlay();assert(next(b.AutomaticJobs)==nil)
+            b:AdvanceAutomatic()
+            assert(_HttpService:JSONDecode(raw).status=='COMPLETE' and writes==3 and calls==1 and audits==2)
+            b:AdvanceAutomatic();assert(calls==1)
         ''')
 
     def test_bulk_only_proven_prequeue_failure_can_retry(self):

@@ -318,6 +318,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         ''')
 
     def install_coordinator(self):
+        self.h.load_class("LiveOpsJournalStorageLogic")
         self.h.load_class("PlayerSaveCoordinatorComponent")
         self.h.load_class("PersistenceBootstrapWriteBatchLogic")
         self.lua.execute("""
@@ -373,8 +374,50 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 end}
             _DataStorageService={GetUserDataStorage=function(_,profile)
                 assert(profile=='private-owner'); return storage end}
+            DataStorageKeyInfo=function(key,version,tag)return {Key=key,Tag=tag}end
+            storage.TransactSetByInfoAndWait=function(_,values)
+                local plain={};for info,raw in pairs(values)do plain[info.Key]=raw end
+                local code,keys=storage:TransactSetAndWait(plain)
+                local infos={};for _,key in ipairs(keys)do table.insert(infos,{Key=key})end
+                return code,infos
+            end
             coordinator:Initialize()
         """)
+
+    def test_dirty_balance_preparation_is_journaled_in_same_native_transaction(self):
+        self.install_coordinator()
+        self.lua.execute('''
+            _PersistenceDomainRegistryLogic.GetDescriptor=function(_,key)return {componentType=key=='Resources' and 'script.PlayerResourceComponent' or 'unused',warnBytes=100000,maxBytes=200000}end
+            resources.PayloadJson='{"gold":100}'
+            coordinator:Initialize()
+            resources.PrepareForPersistence=function(self)self.PayloadJson='{"gold":80}';payloads.Resources=self.PayloadJson end
+            coordinator:MarkDomainDirty('Resources')
+            assert(coordinator:SaveDirtyAndWait('AUTOSAVE'))
+            assert(transactWrites==1 and batchWrites==0 and stored.Resources=='{"gold":80}')
+            local found=false
+            for key,raw in pairs(stored)do if string.sub(key,1,11)=='opsjournal:' then
+                local doc=_HttpService:JSONDecode(raw);assert(doc.changes[1].before==100 and doc.changes[1].after==80);found=true
+            end end
+            assert(found and coordinator._T.liveOpsBalances['Resources.gold']==80)
+        ''')
+
+    def test_missing_journal_ack_blocks_success_even_when_game_domain_ack_exists(self):
+        self.install_coordinator()
+        self.lua.execute('''
+            _PersistenceDomainRegistryLogic.GetDescriptor=function(_,key)return {componentType=key=='Resources' and 'script.PlayerResourceComponent' or 'unused',warnBytes=100000,maxBytes=200000}end
+            resources.PayloadJson='{"gold":100}';coordinator:Initialize()
+            resources.PayloadJson='{"gold":80}';payloads.Resources=resources.PayloadJson
+            local native=storage.TransactSetByInfoAndWait
+            storage.TransactSetByInfoAndWait=function(self,values)
+                local code,infos=native(self,values);local result={}
+                for _,info in ipairs(infos)do if string.sub(info.Key,1,11)~='opsjournal:' then table.insert(result,info)end end
+                return code,result
+            end
+            coordinator:MarkDomainDirty('Resources')
+            assert(not coordinator:SaveDirtyAndWait('AUTOSAVE'))
+            assert(writes==1 and not manager.RequestReady and coordinator:IsDirty())
+            assert(coordinator._T.liveOpsBalances['Resources.gold']==100)
+        ''')
 
     def test_real_paid_save_models_final_receipt_arguments_and_preserves_atomic_call(self):
         self.install_coordinator()
@@ -391,7 +434,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         row = self.bucket("PLAYER_ATOMIC")
         self.assertEqual(row["writeBytes"], self.lua.globals().sentBytes)
         self.assertEqual(row["attemptedModelCredits"], self.lua.globals().sentCredits)
-        self.assertEqual((row["requestedKeys"], row["attempts"], row["reason"]), (3, 1, "OTHER"))
+        self.assertEqual((row["requestedKeys"], row["attempts"], row["reason"]), (4, 1, "OTHER"))
         self.assertNotIn("private-owner", json.dumps(self.snapshot()))
         self.assertNotIn("purchase-test", json.dumps(self.snapshot()))
 
@@ -506,7 +549,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         """)
         self.h.load_class("PersistenceUnitOfWorkLogic")
         self.lua.execute("""
-            resources.PayloadJson='old-resource-payload'
+            resources.PayloadJson='{"gold":10}'
             resources.RestorePayload=function(self, raw) self.PayloadJson=raw end
             _PersistenceDomainRegistryLogic.GetDescriptor=function()
                 return {componentType='script.PlayerResourceComponent',warnBytes=100000,maxBytes=200000}
@@ -518,11 +561,11 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             manager.SaveDomainsAtomicAndWait=function(_,keys,reason) return coordinator:SaveAtomicKeysAndWait(keys,reason) end
             local work=_PersistenceUnitOfWorkLogic:Begin(owner,{{target=resources,domainKey='Resources'}})
             assert(work.ok)
-            resources.PayloadJson='new-resource-payload'
+            resources.PayloadJson='{"gold":20}'
             nativeCode=1000004
             local result=_PersistenceUnitOfWorkLogic:Commit(work,{reason='AUDIO_SETTINGS'})
-            assert(not result.ok and resources.PayloadJson=='old-resource-payload' and not manager.RequestReady)
-            assert(stored.Resources=='new-resource-payload', 'memory rollback must not pretend to undo uncertain durable write')
+            assert(not result.ok and resources.PayloadJson=='{"gold":10}' and not manager.RequestReady)
+            assert(stored.Resources=='{"gold":20}', 'memory rollback must not pretend to undo uncertain durable write')
         """)
 
     def test_native_error_and_exception_keep_unsafe_save_gate(self):
@@ -540,7 +583,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 row = self.bucket("PLAYER_ATOMIC")
                 self.assertEqual(row["attempts"], 1)
                 self.assertEqual(row["completions"], 0 if throw_native else 1)
-                self.assertEqual(row["attemptedModelCredits"], 6)
+                self.assertEqual(row["attemptedModelCredits"], 8)
                 self.assertEqual(self.lua.globals().manager.blocked,
                                  "SAVE_EXCEPTION" if throw_native else "ATOMIC_COMMIT_UNCERTAIN")
 
@@ -680,9 +723,9 @@ class StorageCreditCoverageRegression(unittest.TestCase):
     def test_all_current_native_io_calls_have_fail_open_observation(self):
         # This is a source coverage guard, not proof of runtime reachability or API completeness.
         names = ("BatchGetAndWait|GetAndWait|BatchSetAndWait|SetAndWait|SetByInfoAndWait|"
-                 "TransactSetAndWait|UpdateAndWait|BatchDeleteAndWait|DeleteAndWait|"
+                 "TransactSetByInfoAndWait|TransactSetAndWait|UpdateAndWait|BatchDeleteAndWait|DeleteAndWait|"
                  "GetSortedAndWait|LoadNextPageAndWait|GetAsync|SetAsync|BatchGetAsync|"
-                 "BatchSetAsync|UpdateAsync|TransactSetAsync|GetPagesAndWait|GetVersionsAndWait|IncreaseAndWait")
+                 "BatchSetAsync|UpdateAsync|TransactSetAsync|GetUserDataStoragePagesAndWait|GetPagesAndWait|GetVersionsAndWait|IncreaseAndWait")
         call_pattern = re.compile(r":(" + names + r")\s*\(")
         missing, observed = [], []
         for source in (ROOT / "RootDesk/MyDesk").rglob("*.mlua"):

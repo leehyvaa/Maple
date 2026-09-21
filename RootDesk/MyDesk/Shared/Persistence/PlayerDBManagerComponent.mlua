@@ -367,10 +367,27 @@ script PlayerDBManagerComponent extends Component
 		end
 		self:EnsureAutosaveTimer()
 		self.RequestReady = true
+		pcall(function()
+			local core=self.Entity:GetComponent("script.PlayerCoreDataComponent"):GetData()
+			_LiveOpsObservationLogic:ObserveLogin(self.Entity,tonumber(core.createdAtUtcMs) or 0)
+			_LiveOpsActivityStorageLogic:RecordDay(self.Entity,tonumber(core.createdAtUtcMs) or 0)
+		end)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 0, ""); self._T.loginStorageObservation = nil end)
 		log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
 			.. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
 			.. " storage=ProfileCode owner=ProfileCode")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Retry daily telemetry after a transient failure and record UTC rollover while online.
+		self._T.opsActivityAge=(self._T.opsActivityAge or 0)+delta
+		if self._T.opsActivityAge<60 or not self.RequestReady then return end
+		self._T.opsActivityAge=0
+		pcall(function()
+			local core=self.Entity:GetComponent("script.PlayerCoreDataComponent"):GetData()
+			_LiveOpsActivityStorageLogic:RecordDay(self.Entity,tonumber(core.createdAtUtcMs) or 0)
+		end)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -583,6 +600,7 @@ script PlayerDBManagerComponent extends Component
 		self.UnsafeSession = true
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		self.RequestReady = false
+		pcall(function() _LiveOpsObservationLogic:Observe(self.Entity,"SAVE_BLOCKED",false,reason) end)
 		self.LoadComplete = false
 		self.LoadSucceeded = false
 		self.IsLoading = false

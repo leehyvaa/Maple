@@ -96,7 +96,10 @@ script OperatorCaseManagementLogic extends Logic
 		elseif session==nil or session.cursor~=cursor or session.expires<_UtilLogic.ElapsedSeconds then return {ok=false,code="CURSOR_EXPIRED"} end
 		local items=session.pages:GetCurrentPageDatas()
 		if session.offset>#items and not session.pages.IsLastPage then
+			local pageObservation=nil
+			pcall(function() pageObservation=_DiagnosticLogLogic:FindStorageReadObservation(session.pages) _DiagnosticLogLogic:BeginStoragePageObservation(pageObservation) end)
 			local code=session.pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(pageObservation,code,"") end)
 			if code~=0 then return {ok=false,code="CASE_READ_FAILED"} end
 			session.pages:MoveToNextPageAndWait() session.offset=1 items=session.pages:GetCurrentPageDatas()
 		end

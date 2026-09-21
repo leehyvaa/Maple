@@ -185,7 +185,7 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         harness.load_class("ExplorationCheckpointStorageLogic", set())
         connect_actual_codec(harness)
         for name in ("MasterDataValueLogic", "PersistenceDomainRegistryLogic",
-                     "PlayerDBManagerComponent", "PlayerSaveCoordinatorComponent",
+                     "PlayerDBManagerComponent", "LiveOpsJournalStorageLogic", "PlayerSaveCoordinatorComponent",
                      "RunHistoryComponent", "PersistenceBootstrapWriteBatchLogic",
                      "PaidCrystalLedgerLogic", "AccountMigrationLogic", "AccountLoginHookRegistryLogic"):
             harness.classes.pop(name, None)

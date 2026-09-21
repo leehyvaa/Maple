@@ -1,0 +1,166 @@
+@Logic
+script LiveOpsJournalStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Balances(Entity owner)
+		-- Capture authoritative game balances without extra DB reads or a sampling limit.
+		local result={}
+		for _,key in ipairs({"Resources","Inventory"}) do
+			local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target=descriptor~=nil and owner:GetComponent(descriptor.componentType) or nil
+			if target~=nil and (target.PayloadJson or "")~="" then
+				local data=_HttpService:JSONDecode(target.PayloadJson)
+				if key=="Resources" then
+					result["Resources.gold"]=data.gold or 0
+					for name,value in pairs(data.wallet or {}) do if type(value)=="number" and name~="schemaVersion" then result["Resources.wallet."..name]=value end end
+				else
+					for name,value in pairs(data.stackables or {}) do if type(value)=="number" and name~="schemaVersion" then result["Inventory.stackables."..name]=value end end
+				end
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Prepare(Entity owner, table previous, table keys, string reason)
+		-- The record shares the account transaction; it cannot claim success without the game write.
+		local current=self:Balances(owner)
+		local included={}
+		for _,key in ipairs(keys) do included[key]=true end
+		for key,value in pairs(previous) do
+			local domain=string.match(key,"^([^.]+)")
+			if not included[domain] then current[key]=value end
+		end
+		for key,_ in pairs(current) do
+			local domain=string.match(key,"^([^.]+)")
+			if not included[domain] and previous[key]==nil then current[key]=nil end
+		end
+		local changes={}
+		local all={}
+		for key,_ in pairs(previous) do all[key]=true end
+		for key,_ in pairs(current) do all[key]=true end
+		for key,_ in pairs(all) do
+			local before,after=previous[key] or 0,current[key] or 0
+			if before~=after then table.insert(changes,{path=key,before=before,after=after,delta=after-before}) end
+		end
+		table.sort(changes,function(a,b) return a.path<b.path end)
+		local id=_UtilLogic:NewGuid()
+		local document={kind="DE_ACCOUNT_JOURNAL",schemaVersion=1,eventId=id,profileCode=owner.PlayerComponent.ProfileCode,
+			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			atUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),reason=reason,domains=keys,changes=changes,
+			status="PERSISTED_ACCOUNT_TRANSACTION",coverage="COMMITTED_BALANCE_DELTAS_NOT_PLATFORM_PAYMENT_AUTHORIZATION"}
+		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(document))
+		if #raw>280000 then return {ok=false,code="JOURNAL_SIZE_LIMIT"} end
+		return {ok=true,key="opsjournal:"..id,raw=raw,balances=current,changeCount=#changes}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Write(Entity owner, table values, table journal, string reason)
+		-- Preserve native atomicity and expose normalized ACK keys to the existing save coordinator.
+		local tagged={}
+		local count=1
+		for key,value in pairs(values) do if key~=journal.key then tagged[DataStorageKeyInfo(key,"","")]=value count=count+1 end end
+		if count>20 then return {code=-1,keys={}} end
+		tagged[DataStorageKeyInfo(journal.key,"","opsjournal")]=journal.raw
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("PLAYER_ATOMIC","TransactSetByInfoAndWait",tagged,0,reason,1) end)
+		local code,saved=_DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):TransactSetByInfoAndWait(tagged)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		local keys={}
+		if saved~=nil then for i=1,#saved do table.insert(keys,saved[i].Key) end end
+		return {code=code,keys=keys}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadPages(string profile)
+		-- Only the dedicated analytics tag is enumerable; retired ownership records stay untouched.
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","GetPagesAndWait",nil,1,"",1) end)
+		local code,pages=_DataStorageService:GetUserDataStorage(profile):GetPagesAndWait("opsjournal")
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation,pages) end)
+		return {code=code,pages=pages}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ArchiveRecord(string profile, string key, string raw)
+		-- Delete only our immutable journal after the receiver commits the matching event ID.
+		local ok,document=pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(document)~="table" or document.kind~="DE_ACCOUNT_JOURNAL" or document.profileCode~=profile
+			or key~="opsjournal:"..tostring(document.eventId) then return false end
+		if not _LiveOpsTransportStorageLogic:Send(document) then return false end
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","DeleteAndWait",nil,1,"",1) end)
+		local code=_DataStorageService:GetUserDataStorage(profile):DeleteAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		return code==0 or code==1000002
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ArchivePage(string profile, string tag)
+		-- Batched read/ack/delete bounds API cost and keeps unacknowledged evidence in MSW storage.
+		if tag~="opsjournal" and tag~="opsactivity" then return {ok=false} end
+		if _LiveOpsTransportStorageLogic:Configuration().enabled~=true then return {ok=false} end
+		local storage=_DataStorageService:GetUserDataStorage(profile)
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","GetPagesAndWait",nil,1,"",1) end)
+		local code,pages=storage:GetPagesAndWait(tag)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation,pages) end)
+		if code~=0 or pages==nil then return {ok=false} end
+		local documents,keys={},{}
+		local bytes=0
+		local allIncluded=true
+		for _,item in ipairs(pages:GetCurrentPageDatas()) do
+			local ok,data=pcall(function() return _HttpService:JSONDecode(item.Value) end)
+			local valid=ok and type(data)=="table" and data.profileCode==profile and data.schemaVersion==1
+			if not valid then return {ok=false} end
+			if tag=="opsjournal" and (data.kind~="DE_ACCOUNT_JOURNAL" or item.KeyInfo.Key~="opsjournal:"..tostring(data.eventId)) then return {ok=false} end
+			if tag=="opsactivity" and (data.kind~="DE_ACCOUNT_ACTIVITY" or item.KeyInfo.Key~="opsactivity:"..tostring(data.dayUtc)) then return {ok=false} end
+			if #documents>=25 or bytes+#item.Value>1800000 then allIncluded=false break end
+			bytes=bytes+#item.Value
+			table.insert(documents,data)
+			if tag=="opsjournal" or data.dayUtc<math.floor(_UtcSchedulePolicyLogic:NowUtcMs()/86400000)-1 then table.insert(keys,item.KeyInfo.Key) end
+		end
+		if #documents==0 then return {ok=true,complete=true} end
+		local bundle={kind="DE_LIVEOPS_BUNDLE",schemaVersion=1,bundleId=_UtilLogic:NewGuid(),documents=documents}
+		if not _LiveOpsTransportStorageLogic:Send(bundle) then return {ok=false} end
+		if #keys>0 then
+			local observation=nil
+			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","BatchDeleteAndWait",nil,#keys,"",1) end)
+			local deleted,success=storage:BatchDeleteAndWait(keys)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,deleted,"") end)
+			if deleted~=0 or not _MasterDataValueLogic:ContainsEveryKey(success,keys) then return {ok=false} end
+		end
+		return {ok=true,complete=pages.IsLastPage and allIncluded,count=#documents}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- A 60-second bounded archive worker observes MSW users without claiming connection ownership.
+		self._T.archiveAge=(self._T.archiveAge or 0)+delta
+		if self._T.archiveAge<60 or self._T.busy then return end
+		self._T.archiveAge=0
+		if _LiveOpsTransportStorageLogic:Configuration().enabled~=true then return end
+		self._T.busy=true
+		local ok=pcall(function()
+			local profiles={}
+			for _,owner in ipairs(_UserService.UserEntities.Values) do
+				if isvalid(owner) and owner.PlayerComponent~=nil then table.insert(profiles,owner.PlayerComponent.ProfileCode) end
+			end
+			table.sort(profiles)
+			if #profiles==0 then return end
+			local index=((self._T.index or 0)%#profiles)+1 self._T.index=index
+			self:ArchivePage(profiles[index],"opsjournal")
+			self:ArchivePage(profiles[index],"opsactivity")
+		end)
+		self._T.busy=false
+		if not ok then log_warning("DE-OPS JOURNAL_ARCHIVE_DEFERRED") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- No late account writes on shutdown; the durable journal is retried on normal activity.
+		self._T.archiveAge=0 self._T.busy=false self._T.index=0
+	end
+end

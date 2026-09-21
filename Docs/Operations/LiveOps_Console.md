@@ -7,10 +7,10 @@
 1. 본부 → 운영 → 명령어 콘솔로 들어간다. 기존 운영 화면에서 변경 내용을 검토해 콘솔로 넘기는 동선도 유지한다.
 2. `accounts list` 또는 **유저 목록**을 실행한다. 한 번에 저장소 5개를 표시하며 다음 결과 버튼으로 이어서 조회한다.
 3. 상세 요약은 `accountinspect <ProfileCode>`, 전체 지원 도메인은 `accounts export <ProfileCode>`로 읽는다.
-4. 결과 입력란에서 Ctrl+A/Ctrl+C로 JSON을 복사한다. 분할 내보내기는 다음 결과로 마지막 조각까지 복사한다. 각 조각을 별도 파일로 저장하거나 HTML의 붙여넣기에 이어서 넣는다.
+4. 여러 계정은 `accounts scan 100`으로 순차 수집한다. 개별 export도 조각을 자동 수집한다. **COPY JSON** 표시에서 결과 입력란을 Ctrl+A/Ctrl+C로 복사해 HTML에 가져온 뒤 **다음 결과** 또는 `accounts copied`를 실행한다. 다음 묶음이 준비될 때마다 반복한다.
 5. [로컬 분석 화면](../../tools/msw/liveops/index.html)을 브라우저에서 열고 파일/JSON을 가져온다. 완성되지 않은 조각 수와 수집 범위를 확인한다. 가져온 자료 저장은 JSON, 표 내보내기는 Excel에서 열 수 있는 UTF-8 CSV다.
 
-자동 클립보드 복사·호스트 파일 저장 API는 사용하지 않는다. 모바일의 텍스트 복사는 실기기 검증 대상이다. 대규모 계정의 상세 내보내기는 여러 조각이므로 관심 계정을 선별해 수행한다. 전체 저장소 열거가 전체 상세 데이터를 자동 수집한다는 뜻은 아니다.
+자동 클립보드 복사·호스트 파일 저장 API는 사용하지 않는다. 모바일의 텍스트 복사는 실기기 검증 대상이다. `scan`은 명시한 저장소 개수까지만 한 계정씩 상세를 수집하고, 복사 대기 중에는 추가 읽기를 멈춘다. 조회/명령 감사도 비용을 쓰므로 필요한 범위를 정해서 실행한다.
 
 ## 조회·분석 계약
 
@@ -21,6 +21,12 @@
 | `accounts list`, `accounts next <cursor>` | PlayerCore·Resources 요약, 계정 확인 여부, 스캔 ID·페이지·완주 여부 |
 | `accounts export <ProfileCode>` | PlayerCore, Characters, Squads, ActiveRun, Resources, Inventory, PendingJobs, RunHistory, QuestProgress, AchievementProgress, GeneralMail, GameplayFactOutbox, League |
 | `accounts part <exportId> <page>` | 동일 내보내기의 조각 재조회. DB를 다시 읽지 않음 |
+| `accounts scan <1..1000>` | 공식 저장소 열거 + 13도메인 순차 수집 시작. 클라이언트가 복사 묶음마다 멈춤 |
+| `accounts scan-status` | DB 호출 없이 진행·상한·실패·완주 상태 확인 |
+| `accounts scan-next <scanId> <scanned>` | 진행 위치를 확인한 한 단계. 같은 직전 위치 재시도는 캐시된 첫 조각 재전송 |
+| `accounts scan-skip <scanId> <scanned>` | 읽기 실패로 멈춘 정확한 위치만 실패 행으로 남기고 건너뜀 |
+| `accounts scan-more <scanId> <1..1000>` | LIMIT_REACHED 상태에서 같은 커서의 수집 상한 추가 |
+| `accounts pause`, `accounts resume`, `accounts copied` | 콘솔의 자동 읽기 중단·재개·현재 묶음 복사 확인. 게임 데이터 변경 명령이 아님 |
 | `accounts cancel` | 현재 운영자의 읽기 커서·내보낸 바이트 폐기 |
 | `accounts health` | 현재 서버 인스턴스의 수집 중 응답·저장·경제 관측 |
 | `accounts history [cursor]` | 보존된 5분 표본 한 개씩 읽기 |
@@ -29,6 +35,8 @@
 
 관측 시각은 마지막 저장 시각이 아니다. 여러 도메인을 읽는 동안 게임 저장이 발생할 수 있으므로 원자적 스냅샷이 아니다. Maker와 PUBLISHED, worldId를 분리한다. buildId는 문의용 빌드 식별자다. 출시에 해당 빌드 ID 생성 절차를 적용한다.
 
+수집 상태는 READY → COMPLETE 또는 LIMIT_REACHED이며, 실패한 읽기는 그 위치에서 정지한다. 소유자를 확인할 수 없는 저장소는 실패 행으로 기록하고 다음으로 넘어간다. COMPLETE는 **열거 종료**이고 계정 도메인 완전성은 각 export의 complete로 따로 확인한다. 복사 묶음은 38 KB를 넘긴 다음 응답에서 멈추며 60,000자 입력란 한도 안에 유지한다. 이미 복사한 묶음만 `copied`로 비운다. 창을 닫거나 다른 조회를 시작하면 클라이언트 자동 수집이 종료되므로 먼저 출력 자료를 저장한다. 서버 읽기 커서는 마지막 단계부터 30분 동안 유효하며 서버 종료 후 재사용하지 않는다. 복사한 조각은 HTML JSON 저장으로 보존·합칠 수 있다.
+
 HTML은 네트워크 요청·로그인·DB 쓰기·스크립트 가져오기를 제공하지 않는다. 로컬 메모리에서 다음 기능을 제공한다.
 
 - 계정 검색, 숫자 항목 정렬·최소/최대 필터, 경로별 합계·평균·중앙값·p95.
@@ -36,6 +44,10 @@ HTML은 네트워크 요청·로그인·DB 쓰기·스크립트 가져오기를 
 - 동일 월드·환경·계정의 이전 관측과 차이 비교. 순변화는 개별 수입/소비 이력이 아니다.
 - 지원 도메인 결손, 소유자 불일치, 잘못된 수량/레벨, 장비 ID 중복, 편성 참조 누락, 막힌 작업·미확인 시장 처리·사용자 임계값 검토 후보.
 - 재화·성장 자료의 보유량 분석과 서버 표본의 응답 성공/실패, 경제 순증감, UTC 일별 관측 활성 계정·최초 관측 코호트 D1/D7 재관측.
+- 최대 50개 숫자 상한 규칙의 저장·불러오기, 현재 필터 대상의 고정 보상 계획 및 20명씩 준비 명령 생성.
+- 실패 5건 이상/실패율 20% 이상, 최대 서버 응답 지연 3초 초과, 관측 누락 경보와 보존된 영향 계정. 지연 평균·p95 **버킷 상한**, 경제 이력·신규/활성/7일 후 재관측·비용의 개별 CSV.
+- 새로 생성하는 계정의 PlayerCore.createdAtUtcMs와 성공한 게임 계정 로드 관측을 이용한 가입 코호트. 기존 계정 가입일은 만들지 않는다. D1/D7 해당 UTC 날짜가 끝나지 않은 코호트는 분모에서 제외한다.
+- 계정에 보존된 RunHistory 정산 ID를 중복 제거해 던전·콘텐츠/밸런스 버전별 성공/탈출/실패/미상과 보상 골드를 집계한다. 보존 기간 밖의 정산과 진행 중 탐험을 전체 시도로 간주하지 않는다.
 
 미수집 계정·누락 시간의 결과를 추정하지 않는다. 최초 관측일은 가입일이 아니며 D1/D7 재관측은 전체 이용자 리텐션 지표가 아니다. 이상 탐지는 자동 제재 근거가 아니다. 편성 프리셋의 은퇴 대원 참조는 정상적으로 남을 수 있으므로 오류로 탐지하지 않는다. 파일당 50 MB, 가져온 표현의 누적 크기 100 MB, 계정 표 100개/페이지, 항목 추출 최대 30,000개, 화면의 필드 3,000개·항목 1,000개 제한을 둔다. 더 큰 자료는 나누어 분석한다.
 
@@ -58,10 +70,12 @@ opscase update <caseId> <revision> note "확인한 사실과 다음 조치"
 
 ## 보상 일괄 작업
 
-기존 개인 우편 큐를 사용한다. **ProfileCode가 아닌 MSW UserId**를 확인해야 한다. 준비 단계에서는 우편을 넣지 않는다.
+기존 개인 우편 큐는 **MSW UserId**를 사용한다. `prepare-profiles`는 공식 UserService로 ProfileCode와 UserId의 일치를 확인한 뒤 미리보기를 만든다. 하나라도 식별할 수 없으면 전체 준비를 거절하며 임의 변환하지 않는다. 준비 단계에서는 우편을 넣지 않는다.
 
 ```text
 opsbulk prepare <templateId> <caseId> <UserId1,UserId2>
+opsbulk prepare-profiles <templateId> <caseId> <ProfileCode1,ProfileCode2>
+opsbulk list [cursor]
 opsbulk status <jobId>
 opsbulk step <jobId> <revision>
 opsbulk pause <jobId> <revision>
@@ -94,11 +108,13 @@ opsrole <UserId> REVOKE "담당 업무 종료"
 
 ## 감시·비용·보존
 
-`LiveOpsObservationLogic`은 서버 응답을 메모리에 집계하고 5분마다 별도 운영 저장소에 기록한다. 요청마다 별도 DB 기록을 추가하지 않는다. 성공한 기존 UoW의 Resources/Inventory 전후 순변화만 경제 자료에 넣는다. 모든 지급 사건/재화 이동을 빠짐없이 담는 회계 원장이 아니며 플랫폼 결제 승인·환불 상태를 증명하지 않는다. 지급 문의는 기존 `accountinspect <ProfileCode> <purchaseId>` 및 서버 증거 조회와 대조한다.
+`LiveOpsObservationLogic`은 서버 응답을 메모리에 집계하고 5분마다 별도 운영 저장소에 기록한다. 진단 응답마다 별도 DB 기록을 추가하지 않는다. 첫 일별 활동 표시와 업무 저장 동봉 이력은 아래 영구 수집 경로다. 성공한 기존 UoW의 Resources/Inventory 전후 순변화만 경제 자료에 넣는다. 모든 지급 사건/재화 이동을 빠짐없이 담는 회계 원장이 아니며 플랫폼 결제 승인·환불 상태를 증명하지 않는다. 지급 문의는 기존 `accountinspect <ProfileCode> <purchaseId>` 및 서버 증거 조회와 대조한다.
 
 창당 64개 응답 그룹·200개 계정·최근 경제 상세 20건·경제 경로 64개를 제한하고 생략 수를 표시한다. 종료 직전 창·저장 실패 후 서버 종료 표본은 손실될 수 있다. 관측 실패로 게임 저장 성공 여부를 바꾸지 않는다. 보존 표본은 30일 뒤 숨기고 전용 namespace에서 5분당 최대 20건씩 정리하므로 물리 삭제는 지연될 수 있다. 계정 DB·문의·감사 자료를 이 정리 루틴에서 삭제하지 않는다.
 
-운영 조회 자체의 인증/감사와 네이티브 페이지 읽기도 DB 비용을 쓴다. 화면의 기존 저장 계측은 계측된 호출 범위이며 MSW 청구 크레딧/전 호출 총계가 아니다. 크레딧 잔액·플랫폼 장애·과금 한도는 공식 운영 도구에서 확인한다. 별도 외부 알림 서비스는 연결하지 않았으며, 콘솔/HTML 오류 집계를 점검하고 INCIDENT에 영향 대상·대응·해결을 기록한다.
+응답 지연은 서버 승인 진입→응답 구간이며 네트워크 왕복 시간은 아니다. 측정하지 못한 요청은 지연 표본 수에 넣지 않는다. 오류 그룹별 영향 계정은 최대 10개, 성공 계정 로드 관측은 창당 200계정까지다. UoW 관측 ID는 업무 시작에서 발급해 성공 저장의 전후 값과 연결한다. 보존된 경제 상세는 조사 근거이며 모든 업무의 영구 원장으로 해석하지 않는다. 저장 비용 표는 같은 인스턴스/세대의 최신 누계만 사용하여 표본마다 누적값을 중복 합산하지 않는다.
+
+운영 조회 자체의 인증/감사와 네이티브 페이지 읽기도 DB 비용을 쓴다. 화면의 기존 저장 계측은 계측된 호출 범위이며 MSW 청구 크레딧/전 호출 총계가 아니다. 크레딧 잔액·플랫폼 장애·과금 한도는 공식 운영 도구에서 확인한다. Discord 웹훅 수집기를 구현했으며 연결 설정 전에는 비활성이다. 콘솔/HTML 오류 집계와 별도로 저장 실패·실패율·지연·관측 손실 알림을 전송한다. INCIDENT에는 영향 대상·대응·해결을 기록한다.
 
 운영 사건·일괄 작업·역할·제한은 별도 공용 운영 저장소에 기록된다. 사건/작업에는 자동 만료를 두지 않는다. 내보낸 계정 파일은 OS 접근 권한이 제한된 위치에 보관하고 필요가 끝나면 운영자가 삭제한다. 이 HTML은 파일 권한·디스크 암호화를 관리하지 않는다.
 
@@ -111,3 +127,11 @@ opsrole <UserId> REVOKE "담당 업무 종료"
 호스트: `tools/msw/tests/storage/liveops_expansion_regression.py`, `operator_account_inspection_regression.py`, `live_release_safety_regression.py`, `tools/msw/liveops/analysis.test.cjs`. 브라우저: `tools/msw/liveops/browser_test.cjs` (외부 임시 Playwright 설치 + 로컬 Edge 사용).
 
 Maker에서는 실제 계정 목록·13도메인 상세 내보내기와 Navigate 이후 콘솔 결과를 확인한다. 런타임에서 발견한 빈 테이블 JSON 직렬화 실패는 기존 `CopyJsonSafe` 계약으로 수정하고 다시 검증한다. 게시 환경의 권한 명부·다중 인스턴스 전파·실제 결제·모바일 복사는 이 Maker 검증으로 대체하지 않는다. 최종 실행 결과는 [작업 기록](LiveOps_Expansion_Plan.md)에 남긴다.
+
+## 자동 보관·영구 분석·Discord
+
+`accounts archive <상한:1..1000> [scanId]`는 외부 수집기에 계정·거래 이력·활동일을 자동 보관한다. 수집기 활성화 전에는 TRANSPORT_DISABLED다. 같은 scanId 재실행은 보관된 checkpoint로 상세 재읽기를 생략한다. `scan-status`, `scan-more`, `scan-skip`, `cancel`의 명시적 진행/실패 표시를 유지한다. 전체 목록 완료와 모든 계정 읽기 성공은 다르다.
+
+`opsbulk run <jobId> <revision>`을 확인 실행하면 고정 대상 작업을 60초 간격 한 단계씩 자동 진행한다. 재시작 시 저장된 automatic 작업을 다시 찾고 매 단계 최신 권한과 감사를 확인한다. pause/resume, UNKNOWN 증거 대조, 템플릿 변경 거절, 명확한 사전 실패만 retry하는 경계를 유지한다. 증거 없는 UNKNOWN은 작업을 PAUSED로 남겨 반복 지급을 막는다. QUEUED는 수령 완료를 뜻하지 않는다.
+
+영구 opsjournal은 기존 원자 저장과 함께 남기는 거래별 순증감 이력이며 표본 20건 제한과 별개다. 활동일은 opsactivity로 별도 보존한다. HTML의 영구 기록 영역에서 재화/활동/가입 코호트를 조회·CSV로 내보낸다. 30일 진단 표본과 이 영구 자료를 합산하지 않는다. 추가 크레딧·외부 보관 ACK 후 정리·Discord 비밀 설정·분할 파일 내보내기·웹훅 오류 재개는 [수집기 사용법](../../tools/msw/liveops/README.md)을 따른다.

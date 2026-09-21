@@ -1,7 +1,36 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const A=require('./analysis.js');
+test('durable activity deduplicates, scopes and right-censors real signup cohorts',()=>{
+ const base={kind:'DE_ACCOUNT_ACTIVITY',schemaVersion:1,worldId:'w',environment:'MAKER',profileCode:'p',createdAtUtcMs:10*86400000};
+ const docs=[{...base,eventId:'p:10',dayUtc:10},{...base,eventId:'p:11',dayUtc:11},{...base,eventId:'p:17',dayUtc:17}];
+ let d=A.durableAnalysis([...docs,...docs,{...base,profileCode:'old',eventId:'old:17',dayUtc:17,createdAtUtcMs:0}],'w/MAKER',18*86400000);
+ assert.equal(d.activity.length,2);assert.equal(d.cohorts[0].accounts,1);assert.equal(d.cohorts[0].retentionD1,1);assert.equal(d.cohorts[0].retentionD7,1);
+ assert.equal(A.durableAnalysis(docs,'w/PUBLISHED').activity.length,0);
+ assert.equal(A.durableAnalysis(docs,'w/MAKER',17*86400000).cohorts[0].retentionD7,null);
+});
+test('durable transactions preserve all changes and reject conflicting IDs',()=>{
+ const doc={kind:'DE_ACCOUNT_JOURNAL',schemaVersion:1,worldId:'w',environment:'MAKER',eventId:'txn',profileCode:'p',changes:Array.from({length:30},(_,i)=>({path:'Inventory.stackables.item'+i,delta:i%2?5:-2}))};
+ const c=new A.Collection();c.ingest(doc);c.ingest(doc);assert.throws(()=>c.ingest({...doc,reason:'different'}));
+ const d=A.durableAnalysis(c.other,'w/MAKER');assert.equal(d.transactions.length,30);assert.equal(d.economy.length,30);
+});
+test('monitoring preserves unknown signup and right-censors signup cohorts',()=>{
+ const start=Date.parse('2026-09-01T00:00:00Z'),s={sampleId:'one',worldId:'w',environment:'MAKER',observedAtUtcMs:start+86400000,activeProfiles:{old:start,new:start},logins:{new:{firstAtUtcMs:start,lastAtUtcMs:start,count:1,createdAtUtcMs:start},old:{firstAtUtcMs:start,lastAtUtcMs:start,count:1,createdAtUtcMs:0}}};
+ let m=A.monitoring([s,s],'w/MAKER');assert.equal(m.activity.length,2);assert.equal(m.cohorts[0].knownCreatedAccounts,1);assert.equal(m.cohorts[0].maturedD1,0);assert.equal(m.activity.find(r=>r.profileCode==='old').createdAtUtcMs,null);
+ m=A.monitoring([s,{...s,sampleId:'two',observedAtUtcMs:start+3*86400000,logins:{},activeProfiles:{new:start+86400000}}],'w/MAKER');assert.equal(m.cohorts[0].maturedD1,1);assert.equal(m.cohorts[0].observedD1,1);assert.equal(m.cohorts[0].maturedD7,0);
+});
+test('monitoring deduplicates samples and cumulative costs, preserves latency unknowns',()=>{
+ const s={sampleId:'one',worldId:'w',environment:'MAKER',observedAtUtcMs:100,groups:[{operation:'buy',code:'FAIL',failures:5,successes:0,latencyCount:1,latencyTotalMs:5000,latencyMaxMs:5000,latencyBuckets:[0,0,0,0,1,0],affectedProfiles:{p:1}}],storage:{instanceTokenKnown:true,instanceToken:1,generation:1,buckets:[{attempts:10}]}};
+ const m=A.monitoring([s,s,{...s,sampleId:'two',observedAtUtcMs:200,groups:[],storage:{...s.storage,buckets:[{attempts:12}]}}],'w/MAKER');assert.equal(m.operations[0].failures,5);assert.equal(m.operations[0].meanMs,5000);assert.equal(m.operations[0].p95UpperBoundMs,10000);assert.equal(m.costs.length,1);assert.equal(m.costs[0].attempts,12);assert(m.alerts.some(r=>r.rule==='FAILURE_RATE'&&r.affectedProfiles[0]==='p'));
+});
+test('target extraction is fixed, grouped by twenty and rejects command injection or mixed scopes',()=>{
+ const reports=Array.from({length:21},(_,i)=>{const r=report();r.profileCode='p'+i;r.domains.PlayerCore.data.ownerProfileCode=r.profileCode;return r;});const plan=A.targetCommands(reports,'template','case-1234');assert.equal(plan.targets.length,21);assert.equal(plan.commands.length,2);assert(plan.commands[0].startsWith('opsbulk prepare-profiles '));assert.throws(()=>A.targetCommands(reports,'mail\nopsrole','case-1234'));reports[0].environment='PUBLISHED';assert.throws(()=>A.targetCommands(reports,'template','case-1234'));
+});
+test('CSV keeps genuine negative numbers numeric while neutralizing untrusted strings',()=>{const text=A.csv([{n:-5,s:'-5',formula:'=1+1'}]);assert(text.includes('"-5","\'-5","\'=1+1"'));});
+test('analysis settings validate every field and cannot smuggle executable values',()=>{assert.deepEqual(A.validateSettings({kind:'DE_ANALYSIS_SETTINGS',schemaVersion:1,limits:{'domains.Resources.data.gold':100}}).limits,{'domains.Resources.data.gold':100});assert.throws(()=>A.validateSettings({kind:'DE_ANALYSIS_SETTINGS',schemaVersion:1,limits:{x:'alert(1)'}}));});
+test('failure alert denominator includes successful responses of the same operation',()=>{const s={sampleId:'s',groups:[{operation:'buy',code:'FAIL',failures:5},{operation:'buy',code:'OK',successes:1000}]};assert(!A.monitoring([s]).alerts.some(r=>r.rule==='FAILURE_RATE'));});
 function report(){return {kind:'DE_ACCOUNT_EXPORT',schemaVersion:1,exportId:'test-1',profileCode:'sample',worldId:'test-world',environment:'MAKER',observedAtUtcMs:1000,complete:false,domains:{PlayerCore:{status:'READABLE',data:{schemaVersion:2,ownerProfileCode:'sample',expeditionName:'한글 탐험대'}},Resources:{status:'READABLE',data:{gold:100,wallet:{schemaVersion:1,crystal:5}}}}};}
+test('content results use retained settlement IDs, separate versions and preserve unknown outcomes',()=>{const r=report();r.domains.RunHistory={status:'READABLE',data:{entries:{one:{settlementId:'one',dungeonId:'d',contentVersion:'1',balanceVersion:'1',settlementOutcome:'SUCCESS',summary:{gold:10}},two:{settlementId:'two',dungeonId:'d',contentVersion:'1',balanceVersion:'1'},three:{settlementId:'three',dungeonId:'d',contentVersion:'1',balanceVersion:'2',settlementOutcome:'EMERGENCY_ESCAPE'}}}};const c=A.contentStats([r,r]);assert.equal(c.retainedSettlements,3);assert.equal(c.rows.length,2);assert.equal(c.rows[0].unknown,1);assert.equal(c.rows[0].successRate,1);assert.equal(c.rows[0].rewardGold,10);});
 test('UTF-8 split parts restore exactly, out of order and duplicates are idempotent',()=>{const c=new A.Collection(),r=report(),hex=Buffer.from(JSON.stringify(r)).toString('hex');const parts=[];for(let i=0;i<hex.length;i+=14)parts.push(hex.slice(i,i+14));parts.map((data,i)=>({kind:'DE_ACCOUNT_EXPORT_PART',schemaVersion:1,exportId:r.exportId,page:i+1,total:parts.length,encoding:'UTF8_HEX',data})).reverse().forEach(p=>{c.ingest(p);c.ingest(p);});assert.deepEqual(c.latest()[0],r);assert.equal(c.incomplete().length,0);});
 test('partial and conflicting parts cannot silently masquerade as complete',()=>{const c=new A.Collection(),p={kind:'DE_ACCOUNT_EXPORT_PART',schemaVersion:1,exportId:'x',page:1,total:2,encoding:'UTF8_HEX',data:'7b'};c.ingest(p);assert.equal(c.incomplete().length,1);assert.equal(c.exports.size,0);assert.throws(()=>c.ingest({...p,data:'7d'}));assert.throws(()=>c.ingest({...p,page:3}));});
 test('adjacent formatted JSON and braces inside quoted data parse',()=>{const r=report();r.domains.PlayerCore.data.expeditionName='} [ " <script>';assert.deepEqual(A.parseDocuments(JSON.stringify(r,null,2)+'\n'+JSON.stringify(r)),[r,r]);assert.throws(()=>A.parseDocuments('{"x":'));assert.throws(()=>A.parseDocuments('javascript:alert(1)'));});

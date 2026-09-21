@@ -14,6 +14,7 @@ class SupportCaseTests(unittest.TestCase):
         self.lua = self.h.lua
         for name in ['SupportInquiryPolicyLogic', 'SupportCaseEvidenceLogic', 'SupportCaseReplayLogic', 'SupportCaseMarketLogic', 'OperatorAccountInspectionLogic', 'MasterDataValueLogic']:
             self.h.load_class(name)
+        self.h.load_class('OperatorInspectionPolicyLogic', {'IsProfileCode'})
         self.lua.execute('''
             case=_SupportCaseEvidenceLogic; replay=_SupportCaseReplayLogic
             allowed=true; auditOk=true; readFail=false; revoked=false; now=1000000; reads=0; audits=0
