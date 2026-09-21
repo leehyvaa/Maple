@@ -30,7 +30,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | Resources | 재화, 차원 결정 상점·원정대 보급 편의권, 월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 최초 인트로 대기 `introPending`, Maker 다음 탐험 침략 예약 `nextExplorationInvasion`, 월드샵 영수증/중복 지급 방지 기록 |
 | Inventory | 장비·소모품·스킬 파편 등 보유 상태 |
 | PendingJobs | 소대별 자동 탐험과 스카우트·치료·승급·은퇴 작업. 치료 작업은 `lifecycle.jobs[jobId].clinicSlotIndex`(1~5)를 저장 |
-| RunHistory | 최근 탐험 정산 기록 20건 |
+| RunHistory | 최근 탐험 정산 기록 최대 20건, 저장 바이트 상한 병행 |
 | QuestProgress | 공식 퀘스트 진행·주기·보상 수령 상태 |
 | AchievementProgress | 업적 진행·주기·보상 수령 상태 |
 | GeneralMail | 일반·전역 우편과 읽음·수령 상태 |
@@ -207,7 +207,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 - 지급·소비 operation ID는 bounded 기록으로 중복 적용을 막는다.
 - 장비 소유권과 장착 상태는 함께 검증한다.
 - 계정 음량은 `audioSettings={masterVolume,bgmVolume,sfxVolume}`, 감소 모션은 별도 `displaySettings={schemaVersion,reducedMotion}`이다. 접근성 값을 `audioSettings`에 섞지 않는다.
-- RunHistory는 최근 20건만 유지하고 저장 문장보다 결과 code와 요약 fact를 우선한다.
+- RunHistory는 최근 최대 20건을 유지하고 저장 문장보다 결과 code와 요약 fact를 우선한다. `RunHistoryComponent.BuildBoundedPayload`가 실제 저장 코덱 적용 후 `PersistenceDomainData.maxBytes`(현재 30,720바이트)도 검사한다. 초과 시 sequence가 오래된 완전한 기록부터 정리하며 최신 기록·보상 내역·기존 리플레이 삭제 영수증은 보존한다. 따라서 큰 기록이 있으면 보관 건수는 20건보다 적을 수 있다. 삭제 대상 리플레이는 pendingReplayDeletes에 예약하고 기존 정산 트랜잭션 성공 뒤 기존 정리 경로에서 처리한다. 저장 실패 시 기록 정리도 UoW로 원복한다. 최신 1건과 영수증만으로 상한을 넘는 예외는 증거를 버리지 않고 기존 저장 검사가 거부한다. 계정 단위 REVIEW 정리 정책은 변경하지 않는다.
 
 ### 5.6 PlayerCore — 원정대 공개 identity
 

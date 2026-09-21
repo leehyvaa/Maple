@@ -1,0 +1,233 @@
+@Logic
+script MonsterSkillCombatLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer Ticks(number seconds)
+		return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_HEADLESS_TICK_MS")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Initialize(table unit)
+		unit.monsterPassives = {}
+		unit.monsterDots = {}
+		unit.monsterHitSerial = 0
+		unit.monsterControlUntil, unit.monsterChaseUntil, unit.monsterHealReductionUntil = 0, 0, 0
+		unit.monsterHealReductionBp, unit.monsterCastKey, unit.monsterPrimary = 0, nil, nil
+		for _, entry in ipairs((unit.modifiers or {}).monsterPassives or {}) do
+			table.insert(unit.monsterPassives,{id=entry.skillId,p=_MasterDataValueLogic:CopyValue(entry.parameters),ready=0,used=false,stored=0})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Cue(table source, table target, string id, table cues, integer tick)
+		-- Monster book passives share the MP-free presentation channel.
+		_PlacementCombatManaLogic:PushPassiveCue(source,target,id,"MONSTER_PROC",cues,tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Buff(table unit, table state, string kind, table units, table cues, integer tick)
+		local p = state.p
+		local effect = {kind=kind,durationTicks=self:Ticks(p.durationSec),maxHpRateBp=p.shieldBp,valueBp=p.valueBp,
+			physicalBp=p.valueBp,magicBp=p.passive == "START_PHYSICAL" and 0 or p.valueBp,
+			coefficientBp=0,intScale=0,maxHpHealBp=p.healBp}
+		if kind == "HEAL" then effect.maxHpRateBp=p.healBp end
+		local beforeHp, beforeShields = unit.hp, #(unit.shieldStacks or {})
+		_HeadlessCombatEffectLogic:ApplyEffect({source=unit,target=unit,effect=effect,units=units,cues=cues,tick=tick})
+		if (kind ~= "HEAL" and kind ~= "ADD_SHIELD") or unit.hp > beforeHp or #(unit.shieldStacks or {}) > beforeShields then
+			self:Cue(unit,unit,state.id,cues,tick)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Status(table source, table target, table p, table cues, integer tick)
+		if not target.alive or target.hp <= 0 or p.status == "" then return end
+		if (p.status == "STUN" or p.status == "MANA_SEAL") then
+			if target.boss == true or target.controlImmune == true or tick < (target.monsterControlUntil or 0) then return end
+			target.monsterControlUntil = tick + self:Ticks(p.statusSec + 3)
+		end
+		local duration = self:Ticks(p.statusSec)
+		_HeadlessCombatEffectLogic:ApplyStatusKindEffect(source,target,{statusId=p.status,magnitudeBp=p.statusBp,durationTicks=duration},cues,tick,10000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Strike(table context)
+		local source,target,effect = context.source,context.target,context.effect
+		local p = effect.parameters
+		local tick,units,cues,rng = context.tick or 0,context.units or {},context.cues or {},context.rng or {}
+		if source.hp <= 0 or target.hp <= 0 then return end
+		local key = tostring(tick)..":"..effect.skillId
+		if source.monsterCastKey ~= key then source.monsterCastKey=key source.monsterPrimary=target.id end
+		local primary = source.monsterPrimary == target.id
+		if p.support ~= nil then
+			local buff = {kind=p.support == "GUARD" and "TEMP_DAMAGE_REDUCTION" or "TEMP_DAMAGE_DONE",
+				valueBp=p.valueBp,physicalBp=p.valueBp,magicBp=p.physicalOnly and 0 or p.valueBp,durationTicks=self:Ticks(p.durationSec)}
+			_HeadlessCombatEffectLogic:ApplyEffect({source=source,target=source,effect=buff,units=units,cues=cues,tick=tick})
+			return
+		end
+		local targets = {target}
+		if p.chain then
+			local candidates = _CombatColliderLogic:CollectCandidatesInInterval(units,source,_CombatColliderLogic:AttackInterval(source,target,source.resolvingSkill),target.team)
+			table.sort(candidates,function(a,b)
+				local da,db=math.abs(a.positionMilli-target.positionMilli),math.abs(b.positionMilli-target.positionMilli)
+				if da ~= db then return da < db end return a.id < b.id
+			end)
+			for _, candidate in ipairs(candidates) do
+				if candidate.id ~= target.id and #targets < p.targets then table.insert(targets,candidate) end
+			end
+		end
+		for index, victim in ipairs(targets) do
+			local landed = p.coefficientBp == 0
+			local coefficient = p.coefficientBp
+			if (p.executeBp or 0)>0 and victim.hp <= victim.maxHp*.3 then coefficient=math.floor(coefficient*(10000+p.executeBp)/10000) end
+			if not primary then coefficient=math.floor(coefficient*(p.secondaryBp or 10000)/10000) end
+			if p.chain then coefficient=math.floor(coefficient * .8^(index-1)) end
+			if p.coefficientBp > 0 then
+				local blocked = tick-(victim.lastHitTick or -1000000)<(victim.hitIFrameTicks or 0)
+				for hit=1,p.hits do
+					if not blocked and victim.hp>0 then
+						local serial = victim.monsterHitSerial or 0
+						_HeadlessCombatEffectLogic:ApplyDamageKindEffect(source,victim,{kind="DAMAGE",coefficientBp=math.floor(coefficient/p.hits),
+							damageType=p.damageType,element=p.element,elementShareBp=p.element ~= "" and 10000 or 0,
+							hitBonusBp=p.hitBonusBp or 0,ignorePhysicalReductionBp=p.ignorePhysicalReductionBp or 0,
+							ignoreHitIFrame=hit>1,skillId=effect.skillId},units,{},cues,tick,rng,10000)
+						landed = landed or (victim.monsterHitSerial or 0)>serial
+					end
+				end
+			end
+			if landed and victim.hp>0 then
+				if p.knockback then self:Push(source,victim,units,cues,tick) end
+				if not p.primaryOnly or primary then self:Status(source,victim,p,cues,tick) end
+				if (p.healReductionBp or 0)>0 then victim.monsterHealReductionBp=p.healReductionBp victim.monsterHealReductionUntil=tick+self:Ticks(4) end
+				if (p.dotBp or 0)>0 then
+					victim.monsterDots=victim.monsterDots or {}
+					victim.monsterDots[source.id..":"..effect.skillId]={sourceId=source.id,skillId=effect.skillId,coefficientBp=p.dotBp,
+						nextTick=tick+self:Ticks(1),expireTick=tick+self:Ticks(p.dotSec)}
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Push(table source, table target, table units, table cues, integer tick)
+		if target.boss == true or target.controlImmune == true or target.immovable == true or target.cell == nil then return end
+		_PlacementCombatGridLogic:EnsureGeometry()
+		local occupied = {}
+		for _, unit in ipairs(units) do if unit.alive then occupied[unit.cell]=true end end
+		local old, distance = target.cell, _PlacementCombatGridLogic:Distance(source.cell,target.cell)
+		for _,cell in ipairs(_PlacementCombatGridLogic.Neighbors[old] or {}) do
+			if not occupied[cell] and _PlacementCombatGridLogic:Distance(source.cell,cell)>distance then
+				local point = _PlacementCombatGridLogic:Cell(cell)
+				target.cell=cell target.gridQ=point.q target.gridR=point.r target.positionMilli=math.floor(point.x*10)
+				_HeadlessCombatResultLogic:PushCue(cues,{type="CELL_MOVE",tick=tick,unitId=target.id,fromCell=old,cell=cell})
+				break
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Tick(table units, table cues, integer tick, table rng)
+		for _, unit in ipairs(units) do
+			if unit.alive and unit.hp>0 then
+				if tick >= (unit.monsterHealReductionUntil or 0) then unit.monsterHealReductionBp=0 end
+				for _, state in ipairs(unit.monsterPassives or {}) do
+					local mode,p=state.p.passive,state.p
+					if mode == "LOW_SLOW_RESIST" then
+						local active = unit.hp <= unit.maxHp*.35
+						if active and not state.thresholdActive then self:Cue(unit,unit,state.id,cues,tick) end
+						state.thresholdActive = active
+					end
+					if not state.used and (mode == "START_GUARD" or mode == "START_PHYSICAL") then
+						state.used=true self:Buff(unit,state,"TEMP_DAMAGE_REDUCTION",units,cues,tick)
+					elseif unit.hp <= unit.maxHp*p.thresholdBp/10000 and tick >= state.ready then
+						if not state.used and (mode == "LOW_HEAL" or mode == "LOW_HEAL_SHIELD") then
+							state.used=true self:Buff(unit,state,"HEAL",units,cues,tick)
+							if mode == "LOW_HEAL_SHIELD" then self:Buff(unit,state,"ADD_SHIELD",units,cues,tick) end
+						elseif mode == "LOW_GUARD" then
+							state.ready=tick+self:Ticks(p.intervalSec) self:Buff(unit,state,"TEMP_DAMAGE_REDUCTION",units,cues,tick)
+						end
+					end
+				end
+				local keys={}
+				for key,_ in pairs(unit.monsterDots or {}) do table.insert(keys,key) end
+				table.sort(keys)
+				for _,key in ipairs(keys) do
+					local dot=unit.monsterDots[key]
+					if tick>=dot.nextTick and tick<=dot.expireTick then
+						dot.nextTick=tick+self:Ticks(1)
+						local source=_HeadlessCombatUnitTargetLogic:GetUnitById(units,dot.sourceId)
+						if source~=nil and source.alive and source.hp>0 then
+							_HeadlessCombatEffectLogic:ApplyDamageKindEffect(source,unit,{kind="DAMAGE",coefficientBp=dot.coefficientBp,
+								damageType="MAGICAL",element="FIRE",elementShareBp=10000,ignoreHitIFrame=true,evolutionDerived=true,
+								monsterDerived=true,rootActionId=key..":"..tostring(tick)},units,{},cues,tick,rng,10000)
+						end
+					end
+					if tick>=dot.expireTick then unit.monsterDots[key]=nil end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeforeHit(table source, table target, table effect, table result, table units, table cues, integer tick)
+		if effect.evolutionDerived == true or effect.monsterDerived == true then return end
+		for _,state in ipairs(target.monsterPassives or {}) do
+			local mode,p=state.p.passive,state.p
+			if mode == "FIRST_GUARD" and not state.used then
+				state.used=true state.firstShieldPending=true
+				result.amount=math.floor(result.amount*(10000-p.valueBp)/10000)
+			elseif mode == "MELEE_GUARD" and tick>=state.ready then
+				local nearby=source.cell ~= nil and _PlacementCombatGridLogic:Distance(source.cell,target.cell)<=1
+					or source.cell == nil and math.abs(source.positionMilli-target.positionMilli)<=100
+				if nearby then
+					state.ready=tick+self:Ticks(p.intervalSec)
+					result.amount=math.floor(result.amount*(10000-p.valueBp)/10000)
+					self:Buff(target,state,"TEMP_DAMAGE_REDUCTION",units,cues,tick)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterHit(table source, table target, table effect, table units, table cues, integer tick, table rng, number lostHp)
+		if effect.evolutionDerived == true or effect.monsterDerived == true then return end
+		if target.hp>0 then
+			for _,state in ipairs(target.monsterPassives or {}) do
+				local p,mode=state.p,state.p.passive
+				if state.firstShieldPending then state.firstShieldPending=false self:Buff(target,state,"ADD_SHIELD",units,cues,tick) end
+				if mode == "STORE" then state.stored=math.min((target.attack or 0)*.6,state.stored+lostHp*.2) end
+				if tick>=state.ready then
+					if mode == "HEAVY_SHIELD" and lostHp>=target.maxHp*p.thresholdBp/10000 then
+						state.ready=tick+self:Ticks(p.intervalSec) self:Buff(target,state,"ADD_SHIELD",units,cues,tick)
+					elseif mode == "CURSE" then
+						state.ready=tick+self:Ticks(p.intervalSec)
+						self:Status(target,source,{status="WEAKEN",statusBp=1500,statusSec=3},cues,tick)
+						self:Cue(target,source,state.id,cues,tick)
+					end
+				end
+			end
+		end
+		if (source.resolvingSkill or {}).id ~= (source.basicSkill or {}).id then return end
+		for _,state in ipairs(source.monsterPassives or {}) do
+			if state.p.passive == "STORE" and state.stored>0 and target.hp>0 then
+				local stored=state.stored state.stored=0
+				_HeadlessCombatEffectLogic:ApplyDamageKindEffect(source,target,{kind="DAMAGE",coefficientBp=0,flatDamage=stored,
+					damageType="PHYSICAL",ignoreHitIFrame=true,evolutionDerived=true,monsterDerived=true,
+					rootActionId=state.id..":"..tostring(tick)},units,{},cues,tick,rng,10000)
+				self:Cue(source,target,state.id,cues,tick)
+			elseif state.p.passive == "CHASE" and ((target.statuses or {}).SLOW ~= nil or (target.evolutionSlowBp or 0)>0) then
+				source.monsterChaseUntil=tick+self:Ticks(3)
+				self:Cue(source,target,state.id,cues,tick)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterAction(table unit, table skill, table units, table cues, integer tick)
+		if skill.targetRule ~= "SELF" and skill.targetRule ~= "ALLY_LOWEST_HP" and skill.targetRule ~= "ALL_ALLIES" then return end
+		for _,state in ipairs(unit.monsterPassives or {}) do
+			if state.p.passive == "SUPPORT_SHIELD" and tick>=state.ready then
+				state.ready=tick+self:Ticks(state.p.intervalSec) self:Buff(unit,state,"ADD_SHIELD",units,cues,tick)
+			end
+		end
+	end
+end

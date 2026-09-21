@@ -383,7 +383,7 @@ UI 검증은 Navigate 경로로만 한다. 캐릭터 상세·배치 준비·시�
 
 `UniqueSkillEvolutionData.csv`의 40행이 정본이다. 계열 키 `unique_v2_<family>`를 저장하고 `stageSkillId=unique_v2_<family>_sN`으로 현재 단계를 조회한다. `parametersJson`은 하위 기능을 포함한 평탄화 수치이며 BP/초/스택/대상 상한을 로더가 검증한다. `descriptionTemplate`의 `{key}`와 `{key%}`는 동일 수치에서 치환한다. `casterRuid`, `hitRuid`, `iconRuid`, `visualName`, `resourcePackId`, `visualStatus`는 표현 데이터다. 새 CSV와 `.userdataset` 쌍 및 DataSetManifestData를 등록했다.
 
-전투 버전은 `placement-hex-56-evolution-v8`. 이전 버전 저장 전투는 다시 계산하지 않고 결과만 표시한다. 파생 타격은 공용 피해 경로를 사용하고 공격자 MP를 만들지 않으며, 원래 공격과 같은 root action의 피격 MP를 중복 지급하지 않는다. 예약 재연은 원래 공격의 스탯과 효과 수치를 복사하고 원본 스킬의 연출 ID를 cue에 남긴다.
+전투 버전은 `placement-hex-56-monster-skills-v9`. 이전 버전 저장 전투는 다시 계산하지 않고 결과만 표시한다. 파생 타격은 공용 피해 경로를 사용하고 공격자 MP를 만들지 않으며, 원래 공격과 같은 root action의 피격 MP를 중복 지급하지 않는다. 예약 재연은 원래 공격의 스탯과 효과 수치를 복사하고 원본 스킬의 연출 ID를 cue에 남긴다.
 
 ### 실제 연결 이펙트
 

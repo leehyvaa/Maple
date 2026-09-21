@@ -396,6 +396,8 @@ script PresentationAssetCatalogLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string GetSkillDisplayName(string skillId)
+		local monster = _MonsterSkillCatalogLogic:Get(skillId)
+		if monster ~= nil then return monster.name end
 		-- Resolves a canonical or legacy skill ID through the client-safe presentation dataset.
 		local evolution = _UniqueSkillEvolutionCatalogLogic:Get(skillId, 1)
 		if evolution ~= nil then return evolution.name end
@@ -414,6 +416,8 @@ script PresentationAssetCatalogLogic extends Logic
 	end
 
 	method table GetSkillVisual(string skillId)
+		local monster = _MonsterSkillCatalogLogic:GetPresentation(skillId)
+		if monster ~= nil then return monster end
 		-- Returns skill visual for the current caller.
 		local evolution=_UniqueSkillEvolutionCatalogLogic:GetPresentation(skillId,1)
 		if evolution~=nil then return evolution end

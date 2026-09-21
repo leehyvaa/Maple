@@ -110,7 +110,7 @@
 
 ### 배치 전투 표시 (2026-09-11 통합 기준)
 
-MP 고유 스킬 연출은 `SkillSourceAnimationData.csv`의 해당 sourceSkillKey에서 `effect`(없으면 `effect/0`)를 시전자, `hit/0`를 대상 이펙트로 선택합니다. `PowerStrikeChargeEffect`와 `PowerStrikeEffect` UI 노드는 이 원본 이펙트의 재생 공간으로 재사용합니다. `StartSkillEffects`가 아바타 Onetime 시작 신호에서 이름과 이펙트를 표시하고, 각 이펙트 종료·동작 종료·사망·화면 종료에서 숨깁니다. 패시브는 MP 발동에서 제외하고 서버에서 스탯·주기 회복 효과를 처리합니다. UI 노드 배치는 UIBuilder로 수정합니다.
+현재 고유 스킬은 `UniqueSkillEvolutionData.csv`, 몬스터 스킬은 `MonsterSkillData.csv`의 `casterRuid`·`hitRuid`를 사용합니다. `PowerStrikeChargeEffect`와 `PowerStrikeEffect`는 액티브 연출 공간이며 `StartSkillEffects`가 아바타 Onetime 시작 신호에 맞춰 재생합니다. 이펙트는 자체 네이티브 종료 이벤트에서 숨기며 아바타 동작 종료만으로 끊지 않습니다. 패시브는 서버의 `UNIQUE_EFFECT` 신호를 받아 `PlayPassiveEffect`에서 별도로 복제·재사용하는 UI 스프라이트로 재생합니다. 마나 없이 발동하며 액티브·평타 모션을 바꾸지 않습니다. 상시 능력치는 `iconRuid` 아이콘을 유지합니다. 같은 시전자·스킬·대상의 반복 연출 간격은 0.75초, 동시 공간은 유닛당 최대 8쌍이며 사망·화면 종료에는 복제 노드와 구독을 해제합니다. `SkillSourceAnimationData.csv`는 과거 원본 스킬 호환 자료입니다. UI 노드 배치는 UIBuilder로 수정합니다.
 
 보드 배우는 기존 아바타 외형과 몬스터 visual 자산을 재사용합니다. 육각 칸·배치 강조·경기장 배경은 `ExpeditionPresentationUI.ui`의 `SpriteGUIRendererComponent`로 Auto Battler 원본 스프라이트를 표시합니다. PixelGUI 생성 강조는 제거됐습니다. 자산·크기 기준은 `Docs/GDD_Appendices/10_Dungeon_Exploration_Details.md` §6.9를 따릅니다. 이전 횡스크롤 무대·투사체·피해 숫자 연출 자산은 보존하지만 배치 전투의 재생 경로에서 호출하지 않습니다.
 
@@ -181,9 +181,9 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
-- `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다. Maker Play 본부의 **스킬 시연**은 1~4차 원본을 읽어 `GetSourcePresentation`의 기본 조합과 `GetAnimations`의 개별 클립을 확인한다. 실제 전투 연결 여부와 리소스 보유 여부는 별개이며 시연은 데이터를 수정하지 않는다.
+- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 10계열/40단계와 `MonsterSkillData` 106종이다.
 - 에너지 볼트 원본 ID `2001004`는 공식 리소스 검색에 패키지가 없어 기존 이름 대응 후보 `skill/200.img/skill/2001008`을 유지한다. `ball`(`d393500fd23f4537a2dd1f65089fc4a1`) → `hit/0` 순서로 재생하며 현대 리소스를 구버전 원본과 동일하다고 표시하지 않는다. 럭키 세븐 `effect`(`0ae88fa494e743158da6ddb81c0c55f2`)의 프레임 피벗 X가 약 104~111px인 점을 공식 리소스 상세로 확인했고, 재생 코드에서 원점을 보정한다. 원본 카탈로그·리소스 자체는 수정하지 않는다.
-- 기존 전투용 `SkillCatalogData` 57행과 분리된 원본 카탈로그다. 기존 `unique_first_job_*` 29종은 저장 호환으로 보존한다. 신규 지급은 `UniqueSkillEvolutionData.csv`의 10계열을 균등 선택한다. 29종의 전투 효과·툴팁 수치는 `SkillSourceCatalogLogic:GetCombatRule`에서 정의하며 기존 18종 고유 스킬은 저장 호환으로 유지한다. 원본 CSV는 출처 자료이며 우리 게임 환산 수치와 분리한다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
+- 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 10계열로 전환한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 - 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `d6472fa501f54833b037f1af514594f6`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
@@ -227,3 +227,12 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 밸런스는 `parametersJson`, 이름은 `displayName`, 설명은 `descriptionTemplate`에서 편집한다. `{key}`는 그대로, `{key%}`는 BP÷100으로 출력한다. 상위 단계 행은 이전 기능을 포함한 누적 수치이며 별도 하위 핸들러를 실행하지 않는다. 계열/단계/정렬 순서와 40행 개수는 로더가 검증한다.
 
 이펙트는 `casterRuid`/`hitRuid`/`iconRuid`, 실제 사용 이름은 `visualName`, 출처는 `resourcePackId`, 대체 여부는 `visualStatus`에서 관리한다. 52종 animationclip의 공식 상세와 Maker 로드를 확인했다. `ALTERNATIVE` 7행은 원본 후보와 다르다. 본부 스킬 시연 → 고유 진화 → 1~4차에서 확인한다. 세부 적용표는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조한다.
+# 몬스터 기본 스킬 연출 추가 (2026-09-18)
+
+`MonsterSkillData`의 caster/hit/icon은 `master/monster_skills.json`에서 수정 후 전용 생성기를 실행한다. 현재 106행은 메이플 원본 animationclip 106개(MAPLE_ANIMATION)를 사용한다. 정지 sprite와 스킬 간 RUID·동일 프레임 집합 중복을 금지한다. 실제 매핑과 출처는 Docs/plan/Monster_Skill_Active_RUID_Mapping.json을 참조한다. `MonsterVisualData.hitRuid`는 몬스터 피격 몸체이므로 타격 VFX로 사용하지 않는다. 스킬 시연의 몬스터 필터에서 확인한다. 교체 시 출처 메타데이터와 프레임 목록을 매핑 JSON에 함께 갱신해야 한다. 생성기는 3개 이상 서로 다른 프레임, JSON 정합성, 중복을 검사한다. 현재 Maker 검증 결과는 Docs/plan/Monster_Skill_RUID_Mapping.md를 참조한다.
+
+수정된 목표는 몬스터가 쓰던 같은 스킬을 스킬북으로 습득하는 구조다. 최종 연출 검증은 같은 skillId의 몬스터 사용/플레이어 사용을 비교해 핵심 효과·주요 VFX를 연결하고 체형별 앵커/크기만 조정한다. 대체 클립 목록만 존재하는 상태를 동일 스킬의 양방향 시연 완료로 취급하지 않는다. 스킬 간 연계의 선행 상태와 후속 발동도 구분해 표현한다.
+
+## 몬스터 스킬 전용 원화 등록 (2026-09-21)
+
+미매칭 48종과 출처 보류 6종의 원화는 Assets/MonsterSkillVFX에 보존한다. 162 프레임 슬롯의 고유 PNG 137개를 그룹 D3vBO의 sprite/skill에 등록했고 실제 RUID는 manifest.json 및 README.md에 기록했다. 이 RUID는 단일 sprite이며 완성 animationclip이 아니다. 현재 MonsterSkillData에서는 이 정지 원화를 제거하고 메이플 원본 애니메이션을 사용한다. 원화는 제작 기록으로 보존한다. 상세 전용 패키지와 실제 결과 cue별 검수는 별도 남은 작업이다.

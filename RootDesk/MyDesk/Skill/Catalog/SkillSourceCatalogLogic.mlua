@@ -1,6 +1,7 @@
 @Logic
 script SkillSourceCatalogLogic extends Logic
 
+	property table PresentationFallbacks = nil
 	property boolean IsReady = false
 	property table Entries = nil
 	property table ByKey = nil
@@ -95,6 +96,202 @@ script SkillSourceCatalogLogic extends Logic
 		return self:GetSourcePresentation(source.sourceSkillKey)
 	end
 
+	method table GetPresentationFallback(string sourceSkillId, string sourceSkillKey)
+		-- Reviewed native clips; generated from Docs/plan/Skill_Presentation_Completion_Mapping.json.
+		if self.PresentationFallbacks == nil then
+			self.PresentationFallbacks = {
+				["1000000"] = { ruid = "509f39d1f1924d1f8bd64c0d517e6724", reference = "싸이킥 드레인", slot = "caster", frameCount = 5 },
+				["1000001"] = { ruid = "e81f0ba3f2b545d7895b98b1cf9be879", reference = "힐", slot = "caster", frameCount = 7 },
+				["1000002"] = { ruid = "034d5b548b2d4f7d82a0961644b27115", reference = "로얄 가드", slot = "caster", frameCount = 7 },
+				["1001003"] = { ruid = "e9c90ecd65224980b56903dba89ef856", reference = "아이언 월 피적용 보호막", slot = "caster", frameCount = 9 },
+				["1100000"] = { ruid = "1ad217ad4e974666b777870ce2be4aa7", reference = "쓸만한 어드밴스드 블레스", slot = "caster", frameCount = 16 },
+				["1100001"] = { ruid = "ffd4ca5a59374061949c7afbc4ae2e33", reference = "웨폰 버라이어티 VI", slot = "caster", frameCount = 7 },
+				["1100003"] = { ruid = "71d8513c51fc48c49609837f3d15160b", reference = "레이징 블로우", slot = "caster", frameCount = 13 },
+				["1101005"] = { ruid = "c02af47fe2974631b2e4bfbf2789f916", reference = "너클 부스터", slot = "caster", frameCount = 18 },
+				["1110000"] = { ruid = "1e9d9b0ac90c45649c01cd9d1cf80678", reference = "쓸만한 하이퍼 바디", slot = "caster", frameCount = 17 },
+				["1111004"] = { ruid = "3448ba941413425bb8622c9c5059842f", reference = "레이징 블로우", slot = "caster", frameCount = 13 },
+				["1111005"] = { ruid = "1ce3b9be19764a70a6229665e15adf42", reference = "레이징 블로우", slot = "hit", frameCount = 8 },
+				["1111006"] = { ruid = "79132eeadd9b4ab090bf4845bfcfdbdb", reference = "레이징 블로우", slot = "hit", frameCount = 8 },
+				["1111007"] = { ruid = "06df52ffae254cf98de250a0071c86c5", reference = "아머 브레이크 강화", slot = "hit", frameCount = 6 },
+				["1120003"] = { ruid = "128c726658bc42c9ae0038cf2632d41a", reference = "어드밴스드콤보", slot = "caster", frameCount = 20 },
+				["1120004"] = { ruid = "c99a4cbb43664e79b139bf1c1d1f814b", reference = "로얄 가드", slot = "caster", frameCount = 7 },
+				["1120005"] = { ruid = "2d7cad5e11224245bbe01a44f8df4221", reference = "로얄 가드", slot = "caster", frameCount = 4 },
+				["1121001"] = { ruid = "f63d4357bdb54d1594375838dff1834d", reference = "얼티메이트-싸이킥 샷", slot = "caster", frameCount = 15 },
+				["1121002"] = { ruid = "4f76f0e7adee4ffdad6b5cb389ed429a", reference = "로얄 가드", slot = "caster", frameCount = 4 },
+				["1200000"] = { ruid = "3f04c1d0a13b41e8bdb561782f375f53", reference = "웨폰 버라이어티 VI", slot = "caster", frameCount = 19 },
+				["1200001"] = { ruid = "9c88ef9975fa41238604acd542791112", reference = "쓸만한 어드밴스드 블레스", slot = "caster", frameCount = 17 },
+				["1200003"] = { ruid = "5308ef85369c4f31843d6e8cde4b1012", reference = "레이징 블로우", slot = "caster", frameCount = 14 },
+				["1201004"] = { ruid = "d789bb10dc534eb4ae632625c6f5a5c7", reference = "너클 부스터", slot = "caster", frameCount = 18 },
+				["1201005"] = { ruid = "a049e37d33f44125bd279ace994a3322", reference = "너클 부스터", slot = "caster", frameCount = 18 },
+				["1201006"] = { ruid = "d968c01128a2488dbd605f66283bf4c7", reference = "아머 브레이크 강화", slot = "hit", frameCount = 7 },
+				["1210000"] = { ruid = "2ea4ea3b4d4a492e981d3536b14d7da6", reference = "힐", slot = "caster", frameCount = 7 },
+				["1211002"] = { ruid = "8f13cadae8d74120834e6b00bdae2faf", reference = "레이징 블로우", slot = "caster", frameCount = 13 },
+				["1211003"] = { ruid = "2b3c964c0372411f9d6dd70dfee42935", reference = "파이어 오라", slot = "caster", frameCount = 19 },
+				["1211004"] = { ruid = "6087f55e05174647beb19610ca9614aa", reference = "파이어 오라", slot = "hit", frameCount = 7 },
+				["1211005"] = { ruid = "f37eef78d42f4fc19b3d422069bf8147", reference = "블리자드", slot = "hit", frameCount = 24 },
+				["1211006"] = { ruid = "ea3601f7731c4e9f8e372149217c0d5e", reference = "블리자드", slot = "hit", frameCount = 25 },
+				["1211007"] = { ruid = "7b1fbc817b9a478e9f5c384dfc1a7176", reference = "썬더 볼트", slot = "caster", frameCount = 7 },
+				["1220005"] = { ruid = "141af71c40e94770b1b463413599f13f", reference = "로얄 가드", slot = "caster", frameCount = 4 },
+				["1220006"] = { ruid = "6df8e34498d44f0c80774e7235d78fa3", reference = "로얄 가드", slot = "caster", frameCount = 4 },
+				["1220010"] = { ruid = "b69c64835da9420ebeb3ca4e365e258b", reference = "레이징 블로우", slot = "caster", frameCount = 13 },
+				["1221001"] = { ruid = "69edb0c038b04795bcd665a2ccfbc651", reference = "얼티메이트-싸이킥 샷", slot = "caster", frameCount = 6 },
+				["1221002"] = { ruid = "ff0f7dbaa26d4d7fb2bf1f9b33bc063c", reference = "로얄 가드", slot = "caster", frameCount = 4 },
+				["1221003"] = { ruid = "cf4d87e532b1480685a7bcb46f668067", reference = "디바인 차지 VI", slot = "caster", frameCount = 13 },
+				["1300000"] = { ruid = "4787e4c8b66542cb8094d53e16d3a7ca", reference = "쓸만한 어드밴스드 블레스", slot = "caster", frameCount = 15 },
+				["1300001"] = { ruid = "3762561d4f9544d392e3384173f1f475", reference = "쓸만한 어드밴스드 블레스", slot = "caster", frameCount = 16 },
+				["1300003"] = { ruid = "36dcd96411b9479b8a3be63f513facb4", reference = "라만차 스피어", slot = "caster", frameCount = 18 },
+				["1301005"] = { ruid = "b65a4879ddf44d2a9fcdc09fa00c610c", reference = "스태프 부스터", slot = "caster", frameCount = 14 },
+				["1310000"] = { ruid = "2ddd2706bf1e4ad88d85904e695dde12", reference = "로얄 가드", slot = "caster", frameCount = 7 },
+				["1311002"] = { ruid = "389b0f3fdda0438caa06de6fe7691341", reference = "라만차 스피어", slot = "hit", frameCount = 11 },
+				["1311003"] = { ruid = "69f23a3672294efbaa271db32c59cd6d", reference = "라만차 스피어", slot = "caster", frameCount = 6 },
+				["1311004"] = { ruid = "b33160f637794794855e5f14432a87bf", reference = "라만차 스피어", slot = "caster", frameCount = 6 },
+				["1311007"] = { ruid = "78b5a0af77154bf5b6a3ef52bed784f6", reference = "아머 브레이크 강화", slot = "caster", frameCount = 19 },
+				["1311008"] = { ruid = "99d2e79307d44bd4bb0c77b0aa3b609b", reference = "트랜스폼 로봇", slot = "caster", frameCount = 12 },
+				["1320005"] = { ruid = "8facf82ff49c4fdbbbf425c43082a79f", reference = "로얄 가드", slot = "caster", frameCount = 4 },
+				["1320006"] = { ruid = "3e34d55e01c448a0bb4e6b425e05f65b", reference = "비스트 폼", slot = "caster", frameCount = 16 },
+				["1320008"] = { ruid = "26a8af1751324d2c9f14b1719a28d3c8", reference = "힐", slot = "caster", frameCount = 10 },
+				["1320009"] = { ruid = "5eedda200e474c7bae4da720b43968fd", reference = "비홀더스 버프", slot = "caster", frameCount = 6 },
+				["1321001"] = { ruid = "7cca0f283fde4f50be55f8d3f91a7f04", reference = "얼티메이트-싸이킥 샷", slot = "caster", frameCount = 6 },
+				["1321002"] = { ruid = "3e1139a8eb4a4108948e56464196a906", reference = "리커버스탠스 링", slot = "caster", frameCount = 10 },
+				["1321007"] = { ruid = "2df7c992c65b436d96106aa27462761f", reference = "비홀더", slot = "caster", frameCount = 6 },
+				["2000000"] = { ruid = "c9908decd2804eac9093814823fd4eca", reference = "싸이킥 드레인", slot = "caster", frameCount = 10 },
+				["2000001"] = { ruid = "3878fb0f62bf43a48cd9f43332490315", reference = "매직 가드", slot = "caster", frameCount = 12 },
+				["2001003"] = { ruid = "52f2a28c2bd44ce3990fc6899158ce7b", reference = "싸이킥 실드", slot = "caster", frameCount = 10 },
+				["2101002"] = { ruid = "1ebb7ff85f064bf985dea98d8acf5cfd", reference = "플래시 점프", slot = "caster", frameCount = 5 },
+				["2110000"] = { ruid = "59f01a0a358641fd9b5d50a898c312cd", reference = "로얄 가드", slot = "caster", frameCount = 4 },
+				["2110001"] = { ruid = "093becf714534817909c488a6d5358b8", reference = "메이플 연출 skill/3321042/specialAffected2/1", slot = "caster", frameCount = 9 },
+				["2111005"] = { ruid = "024eeea19bc04f45b4d35f18aa80bb8f", reference = "메이플 연출 skill/3321042/specialAffected/1", slot = "caster", frameCount = 34 },
+				["2111006"] = { ruid = "b1663006fa294e76acf62983a70448b4", reference = "플레임 헤이즈", slot = "caster", frameCount = 16 },
+				["2121002"] = { ruid = "32827e563b1d4ac48dbb6ab678cf1f39", reference = "인피니티 포스", slot = "caster", frameCount = 15 },
+				["2201002"] = { ruid = "747f895d0bcc4d6e8da89da56b62e4ed", reference = "시프 어질리티", slot = "caster", frameCount = 10 },
+				["2210000"] = { ruid = "a34a0e84361548daabc5ec03cfbb3271", reference = "파셜 레지스턴스", slot = "caster", frameCount = 6 },
+				["2210001"] = { ruid = "e16ae1b7ce29489a9e77201af2c54887", reference = "메이플 연출 atom/9/layer/trailEff/circle/0", slot = "caster", frameCount = 6 },
+				["2211005"] = { ruid = "7a3807db453c4549a887d7270d4d5f59", reference = "축지", slot = "caster", frameCount = 6 },
+				["2211006"] = { ruid = "e17de84529f64e1e8f9d1c9ddce6c14e", reference = "체인 라이트닝 VI", slot = "hit", frameCount = 9 },
+				["2221002"] = { ruid = "c4349f316e334c08bf16407dbff8112f", reference = "인피니티 스펠 강화", slot = "caster", frameCount = 19 },
+				["2301001"] = { ruid = "1fc628fe0f0d40c9bce10b1a3b434b89", reference = "라이트랜스포밍", slot = "caster", frameCount = 6 },
+				["2301003"] = { ruid = "ed869e2f3d3c4684868e367c675a17bb", reference = "인빈서블 빌리프(팔라딘)", slot = "caster", frameCount = 8 },
+				["2310000"] = { ruid = "26c1a43f7aff4a8cb25276faa3edce27", reference = "로얄 가드", slot = "caster", frameCount = 4 },
+				["2311002"] = { ruid = "55c96d06065c439eabf0aba423028abb", reference = "미스틱도어", slot = "caster", frameCount = 13 },
+				["2311006"] = { ruid = "354977ce7834417fb4fe29598c2e31b8", reference = "배틀쉽 봄버", slot = "hit", frameCount = 8 },
+				["2321002"] = { ruid = "ee2bdc9188cf49d2b2657cf002112e6e", reference = "인피니티 포스", slot = "caster", frameCount = 17 },
+				["3000000"] = { ruid = "fb6e72c6094f4b3baedfd70bf519a581", reference = "쓸만한 샤프 아이즈", slot = "caster", frameCount = 13 },
+				["3000001"] = { ruid = "c58f64357e81437d88b6054212684dda", reference = "쓸만한 샤프 아이즈", slot = "caster", frameCount = 12 },
+				["3000002"] = { ruid = "7ec618a092d244bb8119a79538b340aa", reference = "크리티컬 리인포스", slot = "caster", frameCount = 19 },
+				["3001003"] = { ruid = "203e6f14e7914724aa53a0b429f4d0ed", reference = "로프 커넥트 조준점", slot = "caster", frameCount = 4 },
+				["3100000"] = { ruid = "46c260d6f0ec4f6396762bba08818404", reference = "포틱 메디테이션", slot = "caster", frameCount = 21 },
+				["3101002"] = { ruid = "8dc15776c4f349a0bfa155e911e4a7be", reference = "버스트 스텝", slot = "caster", frameCount = 7 },
+				["3101003"] = { ruid = "a5fa2b779db14f93b881a873f36b7eac", reference = "레이징 블로우", slot = "hit", frameCount = 8 },
+				["3110000"] = { ruid = "c879776685214f23890a087f1e3ac3ee", reference = "다크 쓰러스트", slot = "caster", frameCount = 10 },
+				["3110001"] = { ruid = "383fc9c308294e619245f4339f9f3697", reference = "모탈 블로우", slot = "caster", frameCount = 6 },
+				["3111002"] = { ruid = "75a79f536b4b4ffc8452043aeadd93a8", reference = "서먼 크루", slot = "hit", frameCount = 8 },
+				["3120005"] = { ruid = "d6c8bae061894c19acd55135704a0659", reference = "포틱 메디테이션", slot = "caster", frameCount = 20 },
+				["3121003"] = { ruid = "f334672fa1774d93bcab676e1d51ae50", reference = "아머 피어싱", slot = "caster", frameCount = 6 },
+				["3121007"] = { ruid = "39da5b0de55c4bb58024ce388bdf52ba", reference = "디펜스 : 슬로우", slot = "caster", frameCount = 16 },
+				["3121008"] = { ruid = "68d124c0ade84f99b5ab236baec09b4e", reference = "퀵실버 소드 : 집중", slot = "caster", frameCount = 14 },
+				["3200000"] = { ruid = "8f49e2cc41334284bac3030c81841d85", reference = "웨폰 버라이어티 Ⅲ", slot = "caster", frameCount = 17 },
+				["3201003"] = { ruid = "3720a775e9c241fbb547c81d76598843", reference = "레이징 블로우", slot = "hit", frameCount = 8 },
+				["3201004"] = { ruid = "cdb798bdde784b08babd5ded224a9c6a", reference = "소울 에로우:석궁", slot = "caster", frameCount = 2 },
+				["3210000"] = { ruid = "be4d607e796540528009f32ca8b3c5de", reference = "피어스 쓰러스트", slot = "caster", frameCount = 5 },
+				["3210001"] = { ruid = "1b87f0fb57534d84aa3e0e596f5c473d", reference = "레이징 블로우 VI", slot = "caster", frameCount = 15 },
+				["3211002"] = { ruid = "136071a015624e0488503029efc02bbe", reference = "서먼 크루", slot = "hit", frameCount = 4 },
+				["3211003"] = { ruid = "a28c87d59289479fa69f562298e64f40", reference = "블리자드", slot = "hit", frameCount = 22 },
+				["3211004"] = { ruid = "abe88a701a094181b44c8aa9746a1cd7", reference = "피어싱/인핸스 피어싱 강화", slot = "caster", frameCount = 16 },
+				["3220004"] = { ruid = "bb35c51279774c4dbe44c485ff1dace2", reference = "웨폰 버라이어티 Ⅲ", slot = "caster", frameCount = 8 },
+				["3221003"] = { ruid = "b7a444b9e1e54f2fabc71d7e64eee277", reference = "피어싱/인핸스 피어싱 강화", slot = "hit", frameCount = 7 },
+				["3221006"] = { ruid = "30e52f2d5dd04f96bdb41e9eb5c028e7", reference = "디펜스 : 슬로우", slot = "hit", frameCount = 8 },
+				["4000000"] = { ruid = "b6ef45fa1c674912b247ec270cdbc407", reference = "텔레포트 부스트", slot = "caster", frameCount = 11 },
+				["4000001"] = { ruid = "98bd3c9123204bbb8fd94cc1bd799749", reference = "쓸만한 샤프 아이즈", slot = "caster", frameCount = 15 },
+				["4001002"] = { ruid = "020ffa2545b44ab5b932d90812607450", reference = "수성전: 슬로우", slot = "hit", frameCount = 5 },
+				["4001003"] = { ruid = "c12a135d120d44aaaee725b1bb51ef62", reference = "얼티밋 다크 사이트", slot = "caster", frameCount = 16 },
+				["4100000"] = { ruid = "81de6caffe734623b6dfc2f6ecd03205", reference = "쓸만한 어드밴스드 블레스", slot = "caster", frameCount = 16 },
+				["4100001"] = { ruid = "6846cc6779794ad59cdb8ff03f52cb55", reference = "쓸만한 샤프 아이즈", slot = "caster", frameCount = 21 },
+				["4100002"] = { ruid = "34c6162ae27a45cea06913b562b1b8b3", reference = "로얄 가드", slot = "caster", frameCount = 6 },
+				["4110000"] = { ruid = "802ce2e8c8ed41d18d94813ba601aef1", reference = "쓸만한 어드밴스드 블레스", slot = "caster", frameCount = 12 },
+				["4111001"] = { ruid = "61840689ea7b44f09f91960734232e34", reference = "메소 익스플로젼", slot = "caster", frameCount = 11 },
+				["4111003"] = { ruid = "71b80698bd4446be96c06b1d449f7807", reference = "다크 플레어", slot = "hit", frameCount = 4 },
+				["4111004"] = { ruid = "af4c894d04834843880ea0073909b17e", reference = "메소 익스플로젼", slot = "caster", frameCount = 4 },
+				["4111006"] = { ruid = "86500681cfad4e8488cf4ba9376fe801", reference = "플래시 점프", slot = "caster", frameCount = 6 },
+				["4120002"] = { ruid = "1a68707b840d402495bc9700b0645118", reference = "쉐도우 스티치 강화", slot = "hit", frameCount = 16 },
+				["4120005"] = { ruid = "2930ee075ed543019fda73fde46e7c4a", reference = "베놈", slot = "caster", frameCount = 9 },
+				["4121003"] = { ruid = "18db5ec1dc8c4cf28854a94aace9488d", reference = "쇼다운 챌린지", slot = "caster", frameCount = 25 },
+				["4121004"] = { ruid = "9f004cac63a148a5a5fdd91b296cda64", reference = "쉐도우 스티치 강화", slot = "caster", frameCount = 13 },
+				["4121006"] = { ruid = "3283c12f31f1428e89fa7b3d1b879449", reference = "쓸만한 어드밴스드 블레스", slot = "caster", frameCount = 17 },
+				["4121008"] = { ruid = "ead10217006d44238dfd59fc5cc5f3b4", reference = "쉐도우 스티치 강화", slot = "caster", frameCount = 13 },
+				["4200000"] = { ruid = "7967455aa8b24280bdc29932bdb07c18", reference = "포틱 메디테이션", slot = "caster", frameCount = 10 },
+				["4200001"] = { ruid = "95934abfce8e423f99231886aa45cf8d", reference = "로얄 가드", slot = "caster", frameCount = 4 },
+				["4201004"] = { ruid = "8ab7203c80994e07bdf2eda6883147b5", reference = "매직 스틸", slot = "caster", frameCount = 12 },
+				["4211001"] = { ruid = "efd683a0f4444bbea3c97696edf2c6d2", reference = "싸이킥 드레인", slot = "caster", frameCount = 5 },
+				["4211002"] = { ruid = "429e8db08f1e486d8f783e7e51d05178", reference = "플래시 어썰터/프론트 슬래시 강화", slot = "caster", frameCount = 5 },
+				["4211003"] = { ruid = "644458b8c91949b4b4b84ff949eba8ca", reference = "메소 익스플로젼", slot = "hit", frameCount = 6 },
+				["4211004"] = { ruid = "a6829958de9f45cd890b72840934f074", reference = "쉐도우 스티치 강화", slot = "hit", frameCount = 5 },
+				["4211005"] = { ruid = "8323766d019b45209de1bc66ddc6be70", reference = "로버스트 아머", slot = "caster", frameCount = 16 },
+				["4211006"] = { ruid = "1f4f8390a4b84b1e971a0c4c5dc81a6a", reference = "메소 익스플로젼", slot = "hit", frameCount = 6 },
+				["4220002"] = { ruid = "b85e6a87e18d4516b7754740a3c5d139", reference = "쉐도우 스티치 강화", slot = "hit", frameCount = 8 },
+				["4220005"] = { ruid = "79167a8822394bb8a1916a606c76a705", reference = "베놈", slot = "hit", frameCount = 5 },
+				["4221003"] = { ruid = "f669f51ac74c4fafbc67b61b831f234d", reference = "쇼다운 챌린지 강화", slot = "caster", frameCount = 15 },
+				["4221004"] = { ruid = "08bcbff9477d4f0884cbd04a41f3eccd", reference = "쉐도우 스티치 강화", slot = "hit", frameCount = 8 },
+				["4221007"] = { ruid = "b79cbdf6d06b487382f03d625a1fc464", reference = "레이징 블로우", slot = "hit", frameCount = 10 },
+				["5000000"] = { ruid = "6a3de85dacd7489c82ab0f1443a56aa4", reference = "라이트랜스포밍 부스트", slot = "caster", frameCount = 11 },
+				["5001001"] = { ruid = "464f38f62e2540878d292403b68976ab", reference = "피스트 인레이지 강화", slot = "caster", frameCount = 9 },
+				["5100000"] = { ruid = "cfe5a7d037214cc490f7eb5ff7d7aef2", reference = "싸이킥 드레인", slot = "caster", frameCount = 10 },
+				["5100001"] = { ruid = "3a59901532b043d284843d3382342c8a", reference = "웨폰 버라이어티 Ⅱ", slot = "caster", frameCount = 17 },
+				["5101002"] = { ruid = "b146ab23a5304a66a8d99d29e5a9b46f", reference = "피스트 인레이지 강화", slot = "hit", frameCount = 10 },
+				["5101003"] = { ruid = "382ee512700b4d92b1628dcdbce529b1", reference = "피스트 인레이지 VI", slot = "caster", frameCount = 16 },
+				["5101005"] = { ruid = "e20ffe42aa2e44f1aa39f3e718816443", reference = "싸이킥 드레인", slot = "caster", frameCount = 5 },
+				["5101007"] = { ruid = "1b2e787690694094ad4621f9f43e76fc", reference = "오크통 룰렛", slot = "caster", frameCount = 6 },
+				["5110000"] = { ruid = "90c6639c2f9e462498f9a2339264b175", reference = "웨폰 버라이어티 Ⅱ", slot = "caster", frameCount = 8 },
+				["5110001"] = { ruid = "c55c7568616841f6a0491a1fd031501d", reference = "비스트 폼", slot = "caster", frameCount = 16 },
+				["5111002"] = { ruid = "c96871ca561f4e62a22d400fab60f920", reference = "릴리즈 파일 벙커", slot = "caster", frameCount = 13 },
+				["5111004"] = { ruid = "c11881515fad4baab385b27ed2cc7713", reference = "싸이킥 드레인", slot = "caster", frameCount = 5 },
+				["5111005"] = { ruid = "dd8d183694ba4090991fb75c6ef907a9", reference = "트랜스폼 로봇", slot = "caster", frameCount = 16 },
+				["5121001"] = { ruid = "90d4195a7c2b4b4ab3632df9c66948d0", reference = "피스트 인레이지 VI", slot = "caster", frameCount = 16 },
+				["5121002"] = { ruid = "1095c3862313428da0b4672838cf6499", reference = "메이플 연출 level/5/bounceBall", slot = "caster", frameCount = 8 },
+				["5121003"] = { ruid = "0262496686534232bcfae881f8f73f17", reference = "비스트 폼", slot = "caster", frameCount = 6 },
+				["5121004"] = { ruid = "33a4d24771ea4e11af79e751840f9227", reference = "피스트 인레이지 VI", slot = "caster", frameCount = 12 },
+				["5121007"] = { ruid = "21f41a81d1e4469091c5bf9cce4db6e7", reference = "피스트 인레이지 강화", slot = "caster", frameCount = 10 },
+				["5200000"] = { ruid = "9ef7442a6a1b47bba57bf3ef8fa5750d", reference = "웨폰 버라이어티 Ⅰ", slot = "caster", frameCount = 17 },
+				["5201001"] = { ruid = "661b1b7dfb0c4912aee63fb79505ba96", reference = "래피드 파이어 VI", slot = "caster", frameCount = 3 },
+				["5201002"] = { ruid = "1d5d4f1b9d5c4d469a04e55976388aa4", reference = "시즈 봄버 강화", slot = "hit", frameCount = 5 },
+				["5201004"] = { ruid = "09a4878dec8643f7b1da2bebfc94ee95", reference = "헤드 샷", slot = "hit", frameCount = 6 },
+				["5210000"] = { ruid = "2b810ae1d1684488af89e5efed96c230", reference = "매그넘 샷", slot = "caster", frameCount = 4 },
+				["5211001"] = { ruid = "05891d03f5aa47a994aeceb82b44bbe6", reference = "배틀쉽 봄버", slot = "caster", frameCount = 20 },
+				["5211002"] = { ruid = "ed77d81542424be78249c055f31b361c", reference = "배틀쉽 봄버", slot = "hit", frameCount = 12 },
+				["5211004"] = { ruid = "8f4657ae446446e3a937c73f716fc4b6", reference = "데스 메테오", slot = "caster", frameCount = 26 },
+				["5211005"] = { ruid = "40cc99e7383c4bfab273377094fb2fb1", reference = "블리자드", slot = "hit", frameCount = 24 },
+				["5211006"] = { ruid = "5f0f096d1aec4254a55ef554e21572b6", reference = "호밍 미사일", slot = "caster", frameCount = 10 },
+				["5220001"] = { ruid = "8b2cdc9227d242629a7b9cafe8bc0150", reference = "데스 메테오", slot = "caster", frameCount = 6 },
+				["5220002"] = { ruid = "c6953b770668479ea799285cfe798f06", reference = "배틀쉽 봄버", slot = "hit", frameCount = 10 },
+				["5220011"] = { ruid = "c573ec5cac6044c6947b6856bbbd1d72", reference = "어드밴스드 호밍 미사일", slot = "caster", frameCount = 11 },
+				["5221003"] = { ruid = "c89c586a7e93422695e4fb2c10e297ad", reference = "래피드 파이어 VI", slot = "hit", frameCount = 11 },
+				["5221006"] = { ruid = "c81c8a124d25460fa41d3ae5d1fc9c1b", reference = "배틀쉽 봄버", slot = "caster", frameCount = 9 },
+				["5221007"] = { ruid = "4bdd2ce1a97943b6a93475afc4a90a4c", reference = "헤드 샷", slot = "caster", frameCount = 17 },
+				["5221008"] = { ruid = "873c3aedcbe143f2b9bd457a9df7e374", reference = "헤드 샷", slot = "hit", frameCount = 10 },
+				["5221009"] = { ruid = "3e45a4c115314ca78ff3fa62be288c69", reference = "도미니언", slot = "caster", frameCount = 21 },
+				["buccaneer:ref_643a997fe4ee"] = { ruid = "8c8621fd03ac49f692c2082ea29fd065", reference = "피스트 인레이지 VI", slot = "hit", frameCount = 8 },
+				["dark_knight:ref_d0ff86758941"] = { ruid = "b77bc482b7c34512ac68906fe1156201", reference = "다크 서스트", slot = "caster", frameCount = 14 },
+				["fire_poison:ref_abe13c0719fc"] = { ruid = "6fd9368162234d8d93208c888bfb5f20", reference = "봉인", slot = "caster", frameCount = 9 },
+				["ice_lightning:ref_ca64e82a1401"] = { ruid = "d73f22f88d7f4ba3905f7d92a2547051", reference = "봉인", slot = "hit", frameCount = 4 },
+			}
+		end
+		local key = sourceSkillId ~= "" and sourceSkillId or sourceSkillKey
+		return self.PresentationFallbacks[key]
+	end
+
+	method table GetPresentationAnimations(string sourceSkillKey)
+		local clips = self:GetAnimations(sourceSkillKey)
+		local source = self:Get(sourceSkillKey)
+		if source == nil then return clips end
+		local fallback = self:GetPresentationFallback(source.sourceSkillId, source.sourceSkillKey)
+		if fallback == nil then return clips end
+		for _, clip in ipairs(clips) do
+			if clip.animationRuid == fallback.ruid then return clips end
+		end
+		table.insert(clips, { relativePath = fallback.slot == "hit" and "hit/presentation" or "presentation",
+			animationRuid = fallback.ruid, frameCount = fallback.frameCount, presentationReference = fallback.reference })
+		return clips
+	end
+
 	method table GetSourcePresentation(string sourceSkillKey)
 		-- Shared by combat and the read-only showcase; no combat definition is created here.
 		local source = self:Get(sourceSkillKey)
@@ -107,6 +304,15 @@ script SkillSourceCatalogLogic extends Logic
 			if clip.relativePath == "hit/0" then visual.hitRuid = clip.animationRuid end
 			if source.sourceSkillId == "2001004" and clip.relativePath == "ball" then
 				visual.projectileRuid = clip.animationRuid
+			end
+		end
+		-- Preserve real primary clips; fill only an entirely missing playback presentation.
+		if visual.casterRuid == "" and visual.hitRuid == "" and visual.projectileRuid == "" then
+			local fallback = self:GetPresentationFallback(source.sourceSkillId, source.sourceSkillKey)
+			if fallback ~= nil then
+				if fallback.slot == "hit" then visual.hitRuid = fallback.ruid
+				else visual.casterRuid = fallback.ruid end
+				visual.presentationReference = fallback.reference
 			end
 		end
 		-- Lucky Seven's source frames use an off-image X pivot (~104-111px).

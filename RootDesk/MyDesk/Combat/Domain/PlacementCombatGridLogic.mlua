@@ -135,6 +135,7 @@ script PlacementCombatGridLogic extends Logic
 		local slow = unit.statuses["SLOW"]
 		local slowBp = math.max(slow ~= nil and slow.magnitudeBp or 0, unit.evolutionSlowBp or 0)
 		local speedBp = math.max(1, ctx.basisPoints - slowBp)
+		if ctx.tick < (unit.monsterChaseUntil or 0) then speedBp = math.floor(speedBp * 1.15) end
 		unit.nextCellMoveTick = ctx.tick + math.ceil(ctx.decisionIntervalTicks * ctx.basisPoints / speedBp)
 		local nextCell = self:NextCell(ctx.units, unit, target)
 		if nextCell == unit.cell then

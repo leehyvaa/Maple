@@ -8,6 +8,7 @@ script HeadlessCombatEffectLogic extends Logic
 		self:TickStatuses(units, cues, tick, coverage)
 		_PlacementCombatManaLogic:TickPassives(units, cues, tick)
 		self:TickShields(units, cues, tick)
+		_MonsterSkillCombatLogic:Tick(units, cues, tick, rng)
 		_UniqueSkillEvolutionCombatLogic:Tick(units, cues, tick, rng)
 		self:LandProjectiles(units, projectiles, cues, tick, rng, coverage)
 	end
@@ -66,7 +67,9 @@ script HeadlessCombatEffectLogic extends Logic
 			end
 		end
 		
-		if effect.kind == "DAMAGE" then
+		if effect.kind == "MONSTER_STRIKE" then
+			_MonsterSkillCombatLogic:Strike({source=source,target=target,effect=effect,units=units,cues=cues,tick=tick,rng=rng})
+		elseif effect.kind == "DAMAGE" then
 			self:ApplyDamageKindEffect(source, target, effect, units, projectiles, cues, tick, rng, basisPoints)
 		elseif effect.kind == "PIERCE_DAMAGE" then
 			self:ApplyPierceKindEffect(source, target, effect, units, projectiles, cues, tick, rng, basisPoints)
@@ -188,6 +191,11 @@ script HeadlessCombatEffectLogic extends Logic
 	method void ApplyStatusKindEffect(table source, table targetIn, table effect, table cues, integer tick, integer basisPoints)
 		local target = targetIn
 		local duration = _CombatFormulaLogic:ReduceStatusDuration(effect.durationTicks, target)
+		if effect.statusId == "SLOW" and target.hp <= target.maxHp*.35 then
+			for _, state in ipairs(target.monsterPassives or {}) do
+				if state.p.passive == "LOW_SLOW_RESIST" then duration=math.max(1,math.floor(duration*(10000-state.p.valueBp)/10000)) break end
+			end
+		end
 		local magnitudeBp = effect.magnitudeBp or 0
 		if effect.statusId == "VULNERABLE" and magnitudeBp <= basisPoints then
 			magnitudeBp = basisPoints + magnitudeBp
@@ -281,7 +289,7 @@ script HeadlessCombatEffectLogic extends Logic
 			if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "lucky") then
 				amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).luckySkillEffectBp or 0))
 			end
-			amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - (target.evolutionHealReductionBp or 0)))
+			amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - math.max(target.evolutionHealReductionBp or 0,target.monsterHealReductionBp or 0)))
 			local before = target.hp
 			target.hp = math.min(target.maxHp, target.hp + amount)
 			source.healingDone = (source.healingDone or 0) + (target.hp - before)
@@ -617,7 +625,10 @@ script HeadlessCombatEffectLogic extends Logic
 			return
 		end
 		local beforeHp = target.hp
+		target.monsterHitSerial = (target.monsterHitSerial or 0) + 1
+		_MonsterSkillCombatLogic:BeforeHit(source,target,effect,result,units,cues,tick)
 		self:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
+		_MonsterSkillCombatLogic:AfterHit(source,target,effect,units,cues,tick,rng,math.max(0,beforeHp-target.hp))
 		_UniqueSkillEvolutionCombatLogic:AfterHit(source, target, effect, units, cues, tick, rng,
 			math.max(0, beforeHp - target.hp), result.evolutionPrevented or 0)
 	end

@@ -170,7 +170,13 @@ script DimensionalInvasionDomainLogic extends Logic
 	method void RecordMonsterDrop(table run, table party, string battleKey, integer sourceIndex, string monsterId)
 		-- Each defeated invader gets one fixed five-percent roll, independent of luck and repeat bonuses.
 		local rows = _DungeonContentRepositoryLogic:GetMonsterDropEntries(monsterId, "BASE")
-		local entry = rows[1]
+		local entry = nil
+		for _, row in ipairs(rows) do
+			if row.itemTemplateId == "dimension_crystal_fragment" and row.itemKind == "MATERIAL" then
+				entry = row
+				break
+			end
+		end
 		if entry == nil then return end
 		local seed = run ~= nil and run.seed or 0
 		local salt = "INVASION_DROP:" .. battleKey .. ":" .. tostring(sourceIndex) .. ":" .. monsterId

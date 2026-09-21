@@ -7,6 +7,8 @@ script PlacementCombatManaLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Initialize(table unit)
+		_MonsterSkillCombatLogic:Initialize(unit)
+		unit.passiveCueTicks = {}
 		-- Passives are always on and never enter the MP action queue.
 		unit.mp = 0
 		unit.manaSkillCasts = 0
@@ -41,6 +43,20 @@ script PlacementCombatManaLogic extends Logic
 		elseif rule.kind == "RANGE" then
 			unit.rangeCells = (unit.rangeCells or 1) + rule.cells
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PushPassiveCue(table source, table target, string skillId, string eventKind, table cues, integer tick)
+		-- Limit only presentation traffic; every combat effect has already resolved independently.
+		if source == nil or target == nil or skillId == "" then return end
+		source.passiveCueTicks = source.passiveCueTicks or {}
+		local key = skillId .. ":" .. target.id
+		local previous = source.passiveCueTicks[key]
+		if previous ~= nil and tick - previous < self:SecondsToTicks(0.75) then return end
+		source.passiveCueTicks[key] = tick
+		_HeadlessCombatResultLogic:PushCue(cues, {type="UNIQUE_EFFECT", tick=tick,
+			unitId=source.id, sourceId=source.id, targetId=target.id, skillId=skillId,
+			visualSkillId=skillId, eventKind=eventKind})
 	end
 
 	@ExecSpace("ServerOnly")
@@ -151,6 +167,7 @@ script PlacementCombatManaLogic extends Logic
 			self:ExecuteDamage(ctx, unit, target, rule)
 		else
 			self:ExecuteSupport(ctx, unit, target, rule)
+			_MonsterSkillCombatLogic:AfterAction(unit,{targetRule="SELF"},ctx.units,ctx.cues,ctx.tick)
 		end
 		log("DE-MANA SKILL_RESOLVED skill=" .. unit.uniqueSkillId .. " kind=" .. rule.kind)
 	end
