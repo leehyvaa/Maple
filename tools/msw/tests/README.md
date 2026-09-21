@@ -101,6 +101,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [storage_credit_integration_regression.py](storage/storage_credit_integration_regression.py) | 핵심 | 실제 bootstrap의 페이지 호출 수·26키/부재/실패·교차 요청 격리, 유료 영수증 포함 최종 바이트, 검토된 7종 단일 키 Batch/다중·유료 Transact 분리와 불완전 ACK·generation·UoW/불확실 저장 차단, Increase 포함 native I/O 관측 연결; native JSON/IO/entity/catalog는 포트 |
 | [storage_credit_exhaustion_regression.py](storage/storage_credit_exhaustion_regression.py) | 핵심 | 공유 Get/Set/CAS·전투력 인덱스의 1000005 재시도 중단과 원래 오류, 일반 timeout/충돌 처리·소모적인 마지막 대기 제거·상위 작업 재시도 경계, 운영 감사 번호 발급/불변 레코드 저장 실패 시 재시도 중단; native IO/clock은 포트 |
 | [operator_account_inspection_regression.py](storage/operator_account_inspection_regression.py) | 핵심 | 계정 조회 권한·감사 선행·대상 저장 쓰기 금지, 누락/빈 값/미래 형식/페이지 실패, 표본/필드 제한, 늦은 UI 응답 차단, 감사 번호 재사용 금지·기존 일일 기록 읽기·최근 서버 영수증 표본·구매 ID 대조/권한 철회·ref 식별자 검색 |
+| [operator_operation_inbox_regression.py](storage/operator_operation_inbox_regression.py) | 핵심 | 회수 작업 inbox의 취소·완료 참조 정리, 미처리 32건 상한, 연결 누락 재시도, 로그인 1회 적용, 감사·작업 본문 보존; native 저장·권한·엔티티는 포트 |
+| [support_discord_discovery_regression.py](storage/support_discord_discovery_regression.py) | 핵심 | 저장된 문의 알림 복구가 5분 운영자 커서와 분리되어 뒤쪽 대기 건까지 도달, SENT 재발송 없음, 10초 간격·읽기 실패·힌트 공존·비활성 후 재발견; 외부 HTTP는 포트 |
 | [support_inquiry_regression.py](storage/support_inquiry_regression.py) | 기능 | 문의 발신 계정 고정·첨부 선택/허용 목록·재시도 중복 방지·호출 제한·권한/감사 실패·키 100바이트 경계·빈 키/저장 ACK 유실·만료 삭제·계정별 커서·응답 형식/예외 격리·2시간/500묶음·중요 기록 우선·9KB 첨부·위조 필드 제거·요청/오류/시간초과/늦은 응답·당시 상점 금액 요약과 한도 |
 | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
 | [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
