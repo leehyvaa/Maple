@@ -297,21 +297,7 @@ script UITransitionLogic extends Logic
 			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
 			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			_UIScreenStateLogic.ImmediatePresentation = false
-			-- Cross-fade retirement keeps hidden roots at alpha zero. Immediate routes must
-			-- consume that saved opacity too, although they do not run an incoming fade.
-			local owner = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolvePresentationRootPath(
-				_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
-			if isvalid(owner) and owner.CanvasGroupComponent ~= nil then
-				_UIPresentationMotionLogic:Cancel(owner)
-				local key = tostring(owner.Id)
-				local alpha = self.RestingFadeAlphas ~= nil and self.RestingFadeAlphas[key] or nil
-				owner.CanvasGroupComponent.GroupAlpha = alpha or 1
-				owner.CanvasGroupComponent.Interactable = true
-				if self.RestingFadeAlphas ~= nil then self.RestingFadeAlphas[key] = nil end
-				log("DE-UI IMMEDIATE_OWNER_RESTORED action=" .. action .. " alpha=" .. tostring(owner.CanvasGroupComponent.GroupAlpha))
-			end
-			log("DE-UI TRANSITION_DONE action=" .. action .. " layer=" .. _UIScreenStateLogic.CurrentLayer
-				.. " screen=" .. _UIScreenStateLogic.CurrentScreen .. " immediate=true")
+			self:FinishImmediate(action)
 			return
 		end
 		-- Registered routes share one simultaneous crossfade; disabled/unregistered routes dispatch directly.
@@ -323,6 +309,32 @@ script UITransitionLogic extends Logic
 		self:AbortInFlight("UNROUTED")
 		_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
 		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
+		if _UIScreenCoordinatorLogic.ActionHandlers ~= nil and _UIScreenCoordinatorLogic.ActionHandlers[action] ~= nil then
+			self:FinishImmediate(action)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishImmediate(string action)
+		-- Immediate routes must settle SCREEN_ENTER preparation and retired fade opacity without a timer.
+		local owner = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolvePresentationRootPath(
+			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
+		if isvalid(owner) and owner.CanvasGroupComponent ~= nil then
+			_UIPresentationMotionLogic:Cancel(owner)
+			local key = tostring(owner.Id)
+			local alpha = self.RestingFadeAlphas ~= nil and self.RestingFadeAlphas[key] or nil
+			owner.CanvasGroupComponent.GroupAlpha = alpha or 1
+			owner.CanvasGroupComponent.Interactable = true
+			if self.RestingFadeAlphas ~= nil then self.RestingFadeAlphas[key] = nil end
+			log("DE-UI IMMEDIATE_OWNER_RESTORED action=" .. action
+				.. " alpha=" .. tostring(owner.CanvasGroupComponent.GroupAlpha)
+				.. " interactable=" .. tostring(owner.CanvasGroupComponent.Interactable))
+		end
+		_UIScreenStateLogic:LogOwnershipInvariant(_UIScreenStateLogic.CurrentLayer,
+			_UIScreenStateLogic.CurrentScreen, _UIScreenStateLogic.CurrentLayer == "MODAL"
+				and (_UIScreenStateLogic.ProductHomeUnderlay and 2 or 1) or 0)
+		log("DE-UI TRANSITION_DONE action=" .. action .. " layer=" .. _UIScreenStateLogic.CurrentLayer
+			.. " screen=" .. _UIScreenStateLogic.CurrentScreen .. " immediate=true")
 	end
 
 	@ExecSpace("ClientOnly")

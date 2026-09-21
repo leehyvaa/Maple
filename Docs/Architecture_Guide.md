@@ -135,6 +135,8 @@ UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤
 
 `UITransitionStatusLogic:IsIdle()`은 STANDARD·STYLE·ILLUSTRATED 소유자를 모두 포함한다. `IsBusy(owner)`는 일러스트가 자기 자신을 기다리는 교착 없이 일반 페이드 완료를 확인하는 데 사용한다. 기존 스타일/검은 화면 presenter는 호환 코드로 남지만 등록된 일반 Navigate는 그 경로에 진입하지 않는다. 완료 증거는 일반 전환의 `TRANSITION_DONE`과 일러스트의 `DE-LOADING REVEAL/END`를 함께 확인한다.
 
+전환 데이터에 없거나 비활성인 등록 액션(`OPEN_MEMBER_DETAIL`, `OPEN_APPEARANCE` 등)은 즉시 실행한다. 이 경로도 `UITransitionLogic.FinishImmediate`를 거쳐 `OpenExclusive`의 진입 준비 상태를 해제하고 현재 루트의 저장된 알파(없으면 1)와 입력을 복원한다. 명시적 즉시 전리품·도감·탐험 복귀도 같은 완료 처리를 공유한다. 화면 소유권 불변식과 `TRANSITION_DONE ... immediate=true`를 남기며 미등록 액션은 완료로 기록하지 않는다.
+
 공용 프레젠테이션 기능은 다음 경계를 따른다.
 
 - `UIPresentationMotionLogic`: `SCREEN_ENTER`/`POP_IN`/`PRESS`를 소유한다. `PresentRoot(rootPath)`는 호출자가 결정한 루트만 받아 `UIScreenStateLogic`을 역참조하지 않는다. 모달 `SCREEN_ENTER`는 `OpenExclusive()`가 대상 root를 활성화하기 전에 초기 alpha 0과 scale 1.06을 선적용하고, 전환 reveal 단계에서 원래 alpha·scale로 복원한다. 따라서 완성 화면이 먼저 렌더된 뒤 투명해지는 중간 프레임을 허용하지 않는다. `POP_IN` 대상도 자체 `CanvasGroup`에서 초기 alpha와 시작 scale을 함께 적용한다. 대화 초상화 역할·로컬 패널 흔들림은 `UIPresentationWidgetMotionLogic`(SUPPORT)이 실행하고 MotionLogic은 같은 공개 API로만 위임한다. transform target과 alpha target을 분리하고, child `PRESS`는 scale만 바꾸며 parent CanvasGroup alpha를 암시적으로 걷지 않는다. 실행 중 대상이 사라지면 `AbortMotionKey`가 타이머와 원본 상태를 버리고 죽은 엔티티에 Restore하지 않는다.
