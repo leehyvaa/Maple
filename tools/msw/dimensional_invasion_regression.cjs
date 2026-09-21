@@ -19,7 +19,7 @@ for(let grade=1;grade<=4;grade++){
  assert.equal(roster.filter(m=>m.monsterKind==="ELITE").length,1);
  for(const monster of roster){
   assert.equal(Number(monster.sourceGradeOrder),grade);
-  const drop=drops.filter(d=>d.monsterId===monster.monsterId);
+  const drop=drops.filter(d=>d.monsterId===monster.monsterId && d.itemKind!=="SKILL_STONE");
   assert.equal(drop.length,1);
   assert.deepEqual([drop[0].dropContext,drop[0].itemTemplateId,drop[0].itemKind,Number(drop[0].chanceBp),
    Number(drop[0].minQuantity),Number(drop[0].maxQuantity)],["BASE","dimension_crystal_fragment","MATERIAL",500,amounts[grade-1],amounts[grade-1]]);
@@ -28,7 +28,7 @@ for(let grade=1;grade<=4;grade++){
  assert.equal(pool.length,5);
  assert.equal(new Set(pool.map(b=>b.monsterId)).size,1);
  const id=pool[0].monsterId;distinctBosses.add(id);
- const drop=drops.filter(d=>d.monsterId===id);
+ const drop=drops.filter(d=>d.monsterId===id && d.itemKind!=="SKILL_STONE");
  assert.equal(drop.length,1);
  assert.deepEqual([drop[0].itemTemplateId,Number(drop[0].chanceBp),Number(drop[0].minQuantity),Number(drop[0].maxQuantity)],
   ["dimension_crystal",10000,1,1]);

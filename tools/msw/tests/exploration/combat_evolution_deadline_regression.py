@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[4]
 class CombatEvolutionDeadlineRegression(unittest.TestCase):
     def setUp(self):
         combat.GameplayDomainReviewCombatLivenessRegression.setUp(self)
+        self.h.load_class("MonsterSkillCombatLogic")
         self.h.load_class("UniqueSkillEvolutionCatalogLogic")
         self.h.load_class("MasterDataValueLogic", {"CopyValue"})
         catalog = ROOT / "RootDesk/MyDesk/Data/Catalogs"
@@ -204,7 +205,7 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
         # Rendering, timer cleanup and startup are observable ports, not native UI execution.
         source = (ROOT / "RootDesk/MyDesk/Combat/HeadlessCombatLogic.mlua").read_text(encoding="utf-8-sig")
         versions = re.findall(r'self\.SimRuleVersion\s*=\s*"([^"]+)"', source)
-        self.assertEqual(versions, ["placement-hex-56-evolution-v9"])
+        self.assertEqual(versions, ["placement-hex-56-monster-skills-v10"])
         self.h.load_class("ExpeditionCombatSessionOrchestratorLogic", {"BeginCombatReplay"})
         self.lua.execute("""
             local session = _ExpeditionCombatSessionOrchestratorLogic

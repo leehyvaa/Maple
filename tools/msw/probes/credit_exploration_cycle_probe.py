@@ -62,7 +62,7 @@ def produce_replays(hit_points: int, count: int) -> list[dict]:
         battle.BossMaxTicks=_CombatRuntimeCatalogLogic:GetInteger('BOSS_MAX_TICKS')
         battle.MaxCues=_CombatRuntimeCatalogLogic:GetInteger('MAX_CUES')
         battle.MaxProjectiles=_CombatRuntimeCatalogLogic:GetInteger('MAX_PROJECTILES')
-        battle.SimRuleVersion='placement-hex-56-evolution-v9'
+        battle.SimRuleVersion='placement-hex-56-monster-skills-v10'
         function produceCreditBattle(hp,seed)
             setupDuel('PARTY',hp)
             first.characterId='C001';first.displayName='Host warrior'

@@ -9,6 +9,10 @@ script HeadlessCombatTargetSelectionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsBetterTarget(table candidate, table best, table source, string rule)
+		if rule == "SEALED_ENEMY" then
+			local sealed, bestSealed = (candidate.statuses or {}).MANA_SEAL ~= nil, (best.statuses or {}).MANA_SEAL ~= nil
+			if sealed ~= bestSealed then return sealed end
+		end
 		-- Compares two alive candidates for one target rule without sorting.
 		if rule=="NEAREST" and candidate.team~=source.team then
 			local hidden=candidate.evolutionStealth==true

@@ -1,0 +1,108 @@
+@Logic
+script MonsterSkillCatalogLogic extends Logic
+
+	property table Rules = nil
+	property table Order = nil
+
+	method boolean EnsureLoaded()
+		-- Clients load the public skill projection; only servers validate the private monster catalog.
+		if self.Rules ~= nil then return true end
+		local data = _DataService:GetTable("MonsterSkillData")
+		if data == nil or data:GetRowCount() < 1 then return false end
+		local validateMonsters = self:IsServer()
+		local expected, rules, order, visualOwners = {}, {}, {}, {}
+		if validateMonsters then
+			local monsters = _DataService:GetTable("MonsterFullData")
+			if monsters == nil or data:GetRowCount() ~= monsters:GetRowCount() then return false end
+			for row = 1, monsters:GetRowCount() do expected[monsters:GetCell(row,"monsterId")] = true end
+		end
+		local passives = {HEAVY_SHIELD=true,CURSE=true,START_GUARD=true,MELEE_GUARD=true,LOW_HEAL=true,
+			STORE=true,START_PHYSICAL=true,LOW_HEAL_SHIELD=true,LOW_GUARD=true,SUPPORT_SHIELD=true,
+			CHASE=true,LOW_SLOW_RESIST=true,FIRST_GUARD=true}
+		for row = 1, data:GetRowCount() do
+			local id, monster = data:GetCell(row,"skillId"), data:GetCell(row,"monsterId")
+			local kind, grade = data:GetCell(row,"kind"), data:GetCell(row,"grade")
+			local ok, p = pcall(function() return _HttpService:JSONDecode(data:GetCell(row,"parametersJson")) end)
+			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and not expected[monster]) or id ~= "skill_monster_"..monster or rules[id] ~= nil then return false end
+			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then return false end
+			if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC"
+				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then return false end
+			for _, key in ipairs({"coefficientBp","hits","targets","cooldownSec","durationSec","valueBp","intervalSec","healBp","shieldBp","thresholdBp","statusBp","statusSec"}) do
+				local value = p[key]
+				if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge then return false end
+			end
+			if p.hits < 1 or p.hits > 3 or p.hits ~= math.floor(p.hits) or p.targets < 1 or p.targets > 5 or p.targets ~= math.floor(p.targets)
+				or p.coefficientBp > 50000 or p.durationSec > 10 or p.statusSec > 6 or p.intervalSec < 1
+				or p.valueBp > 5000 or p.shieldBp > 3000 or p.healBp > 5000 then return false end
+			if kind == "PASSIVE" and not passives[p.passive] then return false end
+			if kind == "ACTIVE" and (p.cooldownSec < 1 or p.cooldownSec > 60) then return false end
+			if p.damageType ~= "PHYSICAL" and p.damageType ~= "MAGICAL" then return false end
+			local statuses = {[""]=true,WEAKEN=true,SLOW=true,MANA_SEAL=true,STUN=true,VULNERABLE=true}
+			if not statuses[p.status] then return false end
+			for _,key in ipairs({"dotBp","dotSec","healReductionBp","hitBonusBp","executeBp","secondaryBp","ignorePhysicalReductionBp"}) do
+				local value=p[key]
+				if value ~= nil and (type(value) ~= "number" or value~=value or value<0 or value>10000) then return false end
+			end
+			if p.dotSec ~= nil and p.dotSec>10 then return false end
+			if p.support ~= nil and p.support ~= "GUARD" and p.support ~= "POWER" then return false end
+			local selectors={NEAREST_ENEMY=true,ALL_IN_BOX_ENEMIES=true,SELF=true,LOWEST_HP_RATE_ENEMY=true,
+				HIGHEST_ATTACK_ENEMY=true,MOST_ACTIVE_SKILLS_ENEMY=true,CHAIN_NEAREST_ENEMIES=true,SEALED_ENEMY=true}
+			if not selectors[data:GetCell(row,"selector")] then return false end
+			for _,key in ipairs({"primaryOnly","chain","physicalOnly","preferSealed","movement","knockback"}) do
+				if p[key] ~= nil and type(p[key]) ~= "boolean" then return false end
+			end
+			if tonumber(data:GetCell(row,"cooldownSec")) ~= p.cooldownSec then return false end
+			if data:GetCell(row,"displayName") == "" or data:GetCell(row,"description") == "" then return false end
+			for _, key in ipairs({"casterRuid","hitRuid","iconRuid"}) do
+				local ruid = data:GetCell(row,key) or ""
+				if ruid ~= "" and (#ruid ~= 32 or string.match(ruid,"^[0-9a-f]+$") == nil) then return false end
+				if ruid ~= "" then
+					if visualOwners[ruid] ~= nil and visualOwners[ruid] ~= id then
+						log_error("DE-MONSTER-SKILL DUPLICATE_VISUAL skill="..id.." owner="..visualOwners[ruid])
+						return false
+					end
+					visualOwners[ruid] = id
+				end
+			end
+			local tags = {"monster",kind == "PASSIVE" and "passive" or "active"}
+			if grade == "ULTIMATE" then table.insert(tags,"ultimate") end
+			local rule = {id=id,skillId=id,name=data:GetCell(row,"displayName"),monsterId=monster,monsterName=data:GetCell(row,"monsterName"),
+				kind=kind,grade=grade,parameters=p,tags=tags,requirements={},cooldown_sec=p.cooldownSec,
+				target_selector=data:GetCell(row,"selector"),target_params={hitType=p.targets > 1 and not p.chain and "AREA" or "SINGLE",maxTargets=p.targets},
+				effects={{op=kind == "PASSIVE" and "MONSTER_PASSIVE" or "MONSTER_STRIKE",skillId=id,parameters=p}},
+				description=data:GetCell(row,"description"),synergy=data:GetCell(row,"synergy"),casterRuid=data:GetCell(row,"casterRuid"),
+				hitRuid=data:GetCell(row,"hitRuid"),iconRuid=data:GetCell(row,"iconRuid"),visualName=data:GetCell(row,"visualName"),visualStatus=data:GetCell(row,"visualStatus"),
+				dropSummary=data:GetCell(row,"dropSummary") or ""}
+			rules[id] = rule table.insert(order,id) expected[monster] = nil
+		end
+		if next(expected) ~= nil then return false end
+		self.Rules, self.Order = rules, order
+		log("DE-MONSTER-SKILL CATALOG_READY count="..tostring(#order))
+		return true
+	end
+
+	method table Get(string id)
+		if string.sub(id or "",1,14) ~= "skill_monster_" then return nil end
+		if not self:EnsureLoaded() then return nil end
+		return _MasterDataValueLogic:CopyValue(self.Rules[id])
+	end
+
+	method table GetIds()
+		if not self:EnsureLoaded() then return {} end
+		return _MasterDataValueLogic:CopyValue(self.Order)
+	end
+
+	method table GetPresentation(string id)
+		local rule = self:Get(id)
+		if rule == nil then return nil end
+		return {name=rule.name,sourceKind=rule.kind,casterRuid=rule.casterRuid,hitRuid=rule.hitRuid,
+			projectileRuid="",casterOriginX=0,coreAction="heal",iconRuid=rule.iconRuid,iconImageRuid=rule.iconRuid}
+	end
+
+	method string Describe(string id)
+		local rule = self:Get(id)
+		if rule == nil then return "" end
+		return rule.monsterName.." · "..(rule.kind == "PASSIVE" and "패시브" or rule.grade == "ULTIMATE" and "궁극" or "액티브")
+			.."\nLv1 기준: "..rule.description.."\n전용 연출: "..rule.visualName.."\n추천 조합: "..rule.synergy.." (추가 시너지 미적용)"
+	end
+end

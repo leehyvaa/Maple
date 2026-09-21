@@ -174,18 +174,12 @@ const hiddenPools = dungeons.map((dungeon) => {
 write("DungeonHiddenBossPoolData", ["dungeonId", "monsterId", "weight", "mobility"], hiddenPools);
 
 const monsters = table("MonsterFullData").rows;
-// Skill-stone drops are curated per monster (a specific skill per boss, different for BASE and
-// HIDDEN) and this builder never authored them, yet it rewrites the whole MonsterDropData file. Left
-// as-is it silently deleted every SKILL_STONE row - 51 of the 152 shipped rows - and broke the
-// audit's "every monster needs a BASE skill stone" contract. Carry them through untouched instead of
-// trying to re-derive an assignment that is not reproducible from a rule.
-// minGradeOrder gates an entry behind the dungeon's gradeOrder (LOWER..HIGHEST = 1..4): the row only
-// drops in dungeons of that grade or higher. A hidden boss is the same monster in all four grades, so
-// this is what makes the HIGHEST dungeon worth clearing - it exposes the whole four-entry hidden table
-// while LOWER exposes one. BASE rows stay at 1 because ordinary drops are never grade-gated.
+// Preserve authored skillbooks/consumables and their grade gates. BASE and HIDDEN
+// books share the monster's representative skill; the awakened bonus below is
+// rebuilt once rather than duplicated from the existing CSV.
 const preservedProgressionDrops = table("MonsterDropData").rows
-  .filter((row) => row.itemKind === "SKILL_STONE" || row.itemKind === "CONSUMABLE")
-  .map((row) => ({ ...row, minGradeOrder: row.dropContext === "HIDDEN" ? "3" : "1" }));
+  .filter((row) => (row.itemKind === "SKILL_STONE" && row.entryId !== "awakened_skill_stone") || row.itemKind === "CONSUMABLE")
+  .map((row) => ({ ...row }));
 const roleChance = { NORMAL: 3500, ELITE: 6500, BOSS: 10000 };
 const roleQuantity = { NORMAL: [1, 1], ELITE: [1, 2], BOSS: [2, 3] };
 const monsterDrops = monsters.map((monster) => ({
@@ -196,20 +190,12 @@ const monsterDrops = monsters.map((monster) => ({
   minGradeOrder: "1",
 }));
 // The awakened skill stone is the top prize of the hidden table and is exposed only in HIGHEST
-// dungeons (minGradeOrder 4). It references an already-canonical enabled SLOT skill, so no new skill
-// is invented here - only a new drop entry. entryId differs from the curated "skill_stone" row
+// dungeons (minGradeOrder 4). It grants another copy of the same representative
+// monster skillbook. entryId differs from the curated "skill_stone" row
 // because MonsterDropData is keyed by monsterId+dropContext+entryId.
-const AWAKENED_SKILL_STONE_BY_THEME = {
-  FOREST: "skill_master_explorer",
-  RUINS: "skill_pathfinder_insight",
-  SNOW: "skill_ice_lance",
-  LAVA: "skill_meteor_fragment",
-  CANYON: "skill_guardian_challenge",
-};
 for (const monsterId of [...new Set(hiddenPools.map((row) => row.monsterId))]) {
   const monster = monsters.find((row) => row.monsterId === monsterId);
-  const awakenedSkillId = AWAKENED_SKILL_STONE_BY_THEME[monster.themeId];
-  if (!awakenedSkillId) throw new Error(`[hidden-boss] no awakened skill stone for theme ${monster.themeId}`);
+  const awakenedSkillId = `skill_monster_${monsterId}`;
   monsterDrops.push({ monsterId, dropContext: "HIDDEN", entryId: "awakened_essence",
     itemTemplateId: `MAT_${monster.themeId === "CANYON" ? "UNDERWATER" : monster.themeId}_ESSENCE`, itemKind: "MATERIAL", chanceBp: 10000, minQuantity: 3, maxQuantity: 5,
     minGradeOrder: "1" });

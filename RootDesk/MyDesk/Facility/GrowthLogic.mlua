@@ -57,6 +57,13 @@ script GrowthLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean HasGeneralSkill(table character, string skillId)
 		-- Returns whether the current state satisfies the general skill condition.
+		local unique = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId) == ""
+			and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(skillId) or ""
+		if unique ~= "" then
+			for _, equipped in pairs(character.skillSlots or {}) do
+				if _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(equipped) == unique then return true end
+			end
+		end
 		return _SkillLoadoutPolicyLogic:HasSkill(character, skillId, "")
 	end
 
@@ -91,7 +98,8 @@ script GrowthLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ResolveGeneralSkillGrade(table character, integer seed)
 		-- Performs resolve general skill grade within the script's declared authority.
-		local gradeRoll = self:Roll(seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_GRADE_SEED_SALT"),
+		local gradeRoll = _DeterministicRandomLogic:LegacyCharacterMixedRollV1(seed,
+			_SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_GRADE_SEED_SALT"),
 			_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE"))
 		return _SkillGrowthRuleCatalogLogic:ResolveGeneralSkillGrade(character.promotion or 0, gradeRoll)
 	end
@@ -109,7 +117,7 @@ script GrowthLogic extends Logic
 		local grade = self:ResolveGeneralSkillGrade(character, seed)
 		local context = _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
 		local candidateCount = _SkillGrowthRuleCatalogLogic:GetSystemNumber("OFFER_CANDIDATE_COUNT")
-		return _SkillSelectionPolicyLogic:BuildCandidates(character, grade, context,
+		return _SkillSelectionPolicyLogic:BuildLevelUpCandidates(character, grade, context,
 			seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_CANDIDATE_SEED_SALT"),
 			math.max(1, math.min(candidateCount, maximum)))
 	end
@@ -235,6 +243,7 @@ script GrowthLogic extends Logic
 		local instructorId = character.instructorId or ""
 		local instructor = lifecycle ~= nil and lifecycle.instructors ~= nil and lifecycle.instructors[instructorId] or nil
 		if instructor ~= nil and (instructor.inheritedSkillId or "") ~= "" then
+			local inheritedSkillId = _SkillSelectionPolicyLogic:ResolveInheritedSkillId(instructor.inheritedSkillId)
 			local chance = self:InheritedSkillChance(instructor.grade, instructor.inheritedSkillLevel or 1)
 			if inheritanceBonusBp > 0 then
 				chance = math.max(0, math.min(_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_BP_SCALE"),
@@ -242,10 +251,10 @@ script GrowthLogic extends Logic
 				result.inheritanceBoosterApplied = true
 				result.inheritanceBonusBp = inheritanceBonusBp
 			end
-			if not self:HasGeneralSkill(character, instructor.inheritedSkillId)
+			if inheritedSkillId ~= "" and not self:HasGeneralSkill(character, inheritedSkillId)
 				and self:Roll(seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("INHERITED_SKILL_SEED_SALT"),
 					_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_BP_SCALE")) < chance then
-				result.inheritedSkillId = instructor.inheritedSkillId
+				result.inheritedSkillId = inheritedSkillId
 				result.inheritedSkillLevel = instructor.inheritedSkillLevel or 1
 				result.inheritedOriginInstructorId = instructor.instructorId or instructorId
 				result.requiresSkillChoice = true

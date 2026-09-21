@@ -55,8 +55,52 @@ script RunHistoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void ReplaceData(table data)
-		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
-		self:RestorePayload(_HttpService:JSONEncode(data))
+		-- Bounds the detached history draft before publishing it inside the settlement transaction.
+		self:RestorePayload(self:BuildBoundedPayload(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildBoundedPayload(table data)
+		-- Evicts oldest complete records until both entry count and encoded storage bytes fit.
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor("RunHistory")
+		local raw = _HttpService:JSONEncode(data)
+		if descriptor == nil or descriptor.maxBytes == nil then return raw end
+		local ordered = {}
+		for id, entry in pairs(data.entries or {}) do
+			if id ~= "schemaVersion" and type(entry) == "table" then
+				table.insert(ordered, { id = id, sequence = entry.sequence or 0 })
+			end
+		end
+		table.sort(ordered, function(left, right)
+			if left.sequence == right.sequence then return left.id < right.id end
+			return left.sequence < right.sequence
+		end)
+		local count = #ordered
+		local maxEntries = math.max(1, data.maxEntries or count)
+		local encoded = _PersistencePayloadCodecLogic:EncodePayload(raw, descriptor)
+		local removed = 0
+		while encoded.ok and count > 1
+			and (count > maxEntries or encoded.storedBytes > descriptor.maxBytes) do
+			removed += 1
+			local id = ordered[removed].id
+			local entry = data.entries[id]
+			-- Archive deletion remains deferred until this history mutation is durably committed.
+			if entry.replayAvailable == true and (entry.runId or "") ~= "" then
+				data.pendingReplayDeletes = data.pendingReplayDeletes or { schemaVersion = 1 }
+				data.pendingReplayDeletes[entry.runId] = true
+			end
+			data.entries[id] = nil
+			count -= 1
+			raw = _HttpService:JSONEncode(data)
+			encoded = _PersistencePayloadCodecLogic:EncodePayload(raw, descriptor)
+		end
+		if removed > 0 then
+			log("DE-HISTORY RETENTION_APPLIED removed=" .. tostring(removed)
+				.. " entries=" .. tostring(count) .. " bytes=" .. tostring(encoded.storedBytes or 0))
+		end
+		-- Preserve the newest record and deletion receipts even if they alone cannot fit;
+		-- the coordinator will reject and roll back rather than discard settlement evidence.
+		return raw
 	end
 
 	@ExecSpace("ServerOnly")

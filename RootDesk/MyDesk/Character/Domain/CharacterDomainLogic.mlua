@@ -3,7 +3,7 @@ script CharacterDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ResolveDefaultUniqueSkillId(table character)
-		-- Repairs missing unique skills from the first-job pool with a stable per-character roll.
+		-- Repairs retired unique skills from the ten evolution families with a stable per-character roll.
 		if character == nil then
 			return ""
 		end
@@ -81,9 +81,12 @@ script CharacterDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean BackfillCharacterSkills(table character)
 		local changed = false
-		if character.uniqueSkillId == nil or character.uniqueSkillId == "" then
+		if _UniqueSkillEvolutionCatalogLogic:Get(character.uniqueSkillId or "", 1) == nil then
+			local previous = character.uniqueSkillId or ""
 			character.uniqueSkillId = self:ResolveDefaultUniqueSkillId(character)
 			changed = character.uniqueSkillId ~= "" or changed
+			log("DE-SKILL UNIQUE_MIGRATED character=" .. tostring(character.characterId or "")
+				.. " from=" .. previous .. " to=" .. character.uniqueSkillId)
 		end
 		-- Normalize persisted levels against the authored power-score ceiling without changing skill identity.
 		local maximumUniqueLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
@@ -106,11 +109,42 @@ script CharacterDomainLogic extends Logic
 				changed = true
 			end
 		end
+		if self:MigrateRetiredSlotSkills(character) then changed = true end
+		if _SkillSelectionPolicyLogic:MigratePendingLevelUpSkills(character) then changed = true end
 		if self:BackfillSlotSkillMastery(character) then
 			changed = true
 		end
 		if self:ReconcileSkillSlotUnlocks(character) then
 			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MigrateRetiredSlotSkills(table character)
+		-- Convert occupied slots deterministically, preserving mastery and existing monster skills.
+		local used, changed = {}, false
+		for _, id in pairs(character.skillSlots or {}) do
+			if _MonsterSkillCatalogLogic:Get(id) ~= nil then used[id] = true end
+		end
+		for index = 1, 5 do
+			local slot = "slot" .. tostring(index)
+			local previous = character.skillSlots[slot] or ""
+			local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or nil
+			local inheritedUnique = metadata ~= nil and metadata.source == "INHERITED"
+				and _SkillDefinitionCatalogLogic:CanonicalSkillId(previous) == ""
+				and _SkillDefinitionCatalogLogic:GetUniqueSkill(previous) ~= nil
+			if previous ~= "" and not inheritedUnique and _MonsterSkillCatalogLogic:Get(previous) == nil then
+				local replacement = _SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill(previous, used)
+				if replacement ~= "" then
+					character.skillSlots[slot] = replacement
+					used[replacement] = true
+					if metadata ~= nil then metadata.skillId = replacement end
+					changed = true
+					log("DE-SKILL SLOT_MIGRATED character=" .. tostring(character.characterId or "")
+						.. " slot=" .. slot .. " from=" .. previous .. " to=" .. replacement)
+				end
+			end
 		end
 		return changed
 	end

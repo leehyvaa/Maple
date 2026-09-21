@@ -233,6 +233,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 		local sourceRewardBp = math.max(0, math.min(basisPoints, source.rewardBp or basisPoints))
 		if entry.itemKind ~= "SKILL_STONE" then return math.floor((entry.chanceBp or 0) * sourceRewardBp / basisPoints) end
 		if source.encounterKind == "MONSTER" and sourceRewardBp < basisPoints then return 0 end
+		-- Dimensional bosses reward the defeating party and do not populate normal boss contribution.
+		if source.encounterKind == "DIMENSIONAL_BOSS" then
+			return math.floor((entry.chanceBp or 0) * sourceRewardBp / basisPoints)
+		end
 		if sourceIsBoss then
 			local contributionBp = party.bossContributionBp or 0
 			local minimum = _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP")
@@ -288,13 +292,14 @@ script ManualProgressionCargoSupportLogic extends Logic
 		local hiddenDropChanceBp = _ExplorationRuleCatalogLogic:GetInteger(
 			"MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_" .. tostring(dungeonGradeOrder))
 		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
-			if battleKey ~= "" and source.battleKey ~= battleKey then continue end
+			if battleKey == "" or source.battleKey == battleKey then
 			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"
 			local sourceMonster = _DungeonContentRepositoryLogic:GetMonsterDefinition(source.monsterId or "")
 			local sourceIsBoss = context == "HIDDEN" or source.encounterKind == "BOSS" or source.encounterKind == "HIDDEN_BOSS"
 				or (sourceMonster ~= nil and sourceMonster.monsterKind == "BOSS")
 			for entryIndex, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", context)) do
-				if (entry.minGradeOrder or 1) <= dungeonGradeOrder then
+				if (entry.minGradeOrder or 1) <= dungeonGradeOrder
+					and (source.skillBooksOnly ~= true or entry.itemKind == "SKILL_STONE") then
 				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
 				local chanceBp = self:ResolveAuthoredMonsterDropChanceBp(party, source, entry, basisPoints, snapshots, sourceIsBoss)
 					if context == "HIDDEN" then
@@ -313,6 +318,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 				end
 				end
 			end
+		end
 		end
 	end
 
