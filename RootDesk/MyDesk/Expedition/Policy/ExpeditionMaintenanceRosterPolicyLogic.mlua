@@ -313,6 +313,20 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table FindRetiredCareer(table characterMetaSnapshot, string characterId)
+		-- Returns one preserved retired career without treating it as an active roster member.
+		if characterMetaSnapshot == nil or characterId == nil or characterId == "" then
+			return nil
+		end
+		for _, entry in ipairs(characterMetaSnapshot.retiredCareers or {}) do
+			if type(entry) == "table" and entry.characterId == characterId then
+				return entry
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method table FindCharacter(table snapshot, string characterId)
 		-- Returns character for the current caller.
 		if snapshot == nil or snapshot.characters == nil then

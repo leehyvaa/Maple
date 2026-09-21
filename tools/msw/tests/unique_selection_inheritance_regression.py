@@ -203,7 +203,7 @@ class UniqueSelectionInheritance(unittest.TestCase):
     def test_retirement_claim_stores_selected_stage_as_instructor_without_downgrade(self):
         self.lua.execute('''
             _CharacterLifecycleCatalogLogic={NormalizeRetirementRewardKind=function() return 'INSTRUCTOR' end}
-            _FacilityTrainingPolicyLogic={BuildRetirementReward=function() return {} end,
+            _FacilityTrainingPolicyLogic={BuildRetirementReward=function() return {ok=true,facilityPoints=10,growthScore=20,kind='INSTRUCTOR',schemaVersion=1} end,
                 FindInstructorTendencies=function() return {'str'} end,GetInstructorGrade=function() return 'COMMON' end}
             for stage=1,4 do
                 local ch=character(4)

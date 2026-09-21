@@ -144,8 +144,16 @@ function fixture(autoState, autoMember)
     }}))
     saved, attempts, saveFails = payloads(), 0, false
 end
-function retire(reward, action)
-    return app:StartRetirementMode(owner, starter.characterId, "", reward or "CURRENCY", action or "retire-original")
+_UniqueSkillEvolutionCatalogLogic = {Get = function() return {stage = 1, stageSkillId = "legacy-skill"} end, NormalizeSelection = function() return false end}
+function _CharacterDomainLogic:MigrateRetiredSlotSkills() return false end
+function _FacilityTrainingPolicyLogic:NormalizeCharacter(character) return character end
+function _FacilityLogic:BuildRetirementCandidate(character, skillId)
+    if skillId == nil or skillId == "" then return {ok = false, code = "LEGACY_SKILL_REQUIRED"} end
+    if skillId == "ULTIMATE" then return {ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN"} end
+    return {ok = true, skillId = skillId, legacyLevel = 2, source = "UNIQUE", originInstructorId = ""}
+end
+function retire(action)
+    return app:StartRetirementMode(owner, starter.characterId, "legacy-skill", "INSTRUCTOR", action or "retire-original")
 end
 function genericRetire()
     return app:StartLifecycleJob(owner, "RETIRE", starter.characterId, "retire-generic")
@@ -168,7 +176,8 @@ class RetirementAutoOccupancyRegression(unittest.TestCase):
                     assert(pending:HasActiveJobForCharacter(starter.characterId))
                     local before = payloads()
                     local result = "{reward}" == "GENERIC" and genericRetire() or retire("{reward}")
-                    assert(not result.ok and result.code == "CHARACTER_BUSY",
+                    local expected = "{reward}" == "GENERIC" and "RETIREMENT_RULE_CHANGED" or "CHARACTER_BUSY"
+                    assert(not result.ok and result.code == expected,
                         "auto member retirement accepted: " .. tostring(result.code))
                     assertUnchanged(before)
                     assert(attempts == 0)
@@ -182,7 +191,7 @@ class RetirementAutoOccupancyRegression(unittest.TestCase):
                     assert(retire().ok)
                     local job = pending:GetData().lifecycle.jobs.JOB_1
                     assert(job.kind == "RETIRE" and job.state == "READY")
-                    assert(job.retirementRewardKind == "CURRENCY")
+                    assert(job.retirementRewardKind == "INSTRUCTOR" and job.legacySkillId == "legacy-skill")
                     assert(pending:HasActiveJobForCharacter(starter.characterId))
                     local before, count = payloads(), attempts
                     assert(retire().ok)

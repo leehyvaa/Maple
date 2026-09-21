@@ -373,31 +373,25 @@ script PendingJobSupportLogic extends Logic
 	end
 	@ExecSpace("ServerOnly")
 	method table SupportStartRetirementJob(table dataIn, PendingJobComponent pendingJobs,
-			string characterId, string legacySkillId, string retirementRewardKind,
+			string characterId, string legacySkillId,
 			string clientActionId, any characterData, any resources, any inventory)
-		-- Validates retirement choices before starting and annotating the lifecycle job.
+		-- Requires one inherited skill, then starts the instructor retirement job.
 		local data = dataIn
 		local characterDataHandle = characterData
 		local character = characterDataHandle:FindCharacter(characterId)
 		if character == nil then
 			return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false }
 		end
-		if not _FacilityLogic:IsRetirementRewardKind(retirementRewardKind) then
-			return { ok = false, code = "RETIREMENT_REWARD_INVALID", mutated = false }
-		end
-		local candidate = { ok = true, skillId = "", legacyLevel = 0, source = "NONE", originInstructorId = "" }
-		if retirementRewardKind == "INSTRUCTOR" then
-			candidate = _FacilityLogic:BuildRetirementCandidate(character, legacySkillId)
-			if not candidate.ok then
-				return { ok = false, code = candidate.code, mutated = false }
-			end
+		local candidate = _FacilityLogic:BuildRetirementCandidate(character, legacySkillId)
+		if not candidate.ok then
+			return { ok = false, code = candidate.code, mutated = false }
 		end
 		local result = self:SupportStartLifecycleJob(
 			data, pendingJobs, "RETIRE", characterId, clientActionId, characterData, resources, inventory)
 		if not result.ok or not result.mutated then
 			return result
 		end
-		result.job.retirementRewardKind = retirementRewardKind
+		result.job.retirementRewardKind = "INSTRUCTOR"
 		result.job.legacySkillId = candidate.skillId
 		result.job.legacySkillLevel = candidate.legacyLevel
 		result.job.legacySource = candidate.source
@@ -462,7 +456,7 @@ script PendingJobSupportLogic extends Logic
 		local cleanupMutated = false
 		local retirementRewardMutated = false
 		if retirementCleanup then
-			local cleanup = self:SupportApplyRetirementCleanup(result.job, squadData, inventory, resources, not result.duplicate)
+			local cleanup = self:SupportApplyRetirementCleanup(result.job, squadData, inventory, resources)
 			if not cleanup.ok then
 				return { ok = false, code = cleanup.code, mutated = false, lifecycle = lifecycle, job = result.job }
 			end
@@ -486,12 +480,10 @@ script PendingJobSupportLogic extends Logic
 			payloadJson = payloadJson, data = data }
 	end
 	@ExecSpace("ServerOnly")
-	method table SupportApplyRetirementCleanup(table job, any squadData, any inventory, any resources, boolean grantWalletReward)
-		-- Detaches a retired character from every squad and from market-facing inventory links, then
-		-- credits the wallet only for a first claim. Link removal remains safe on duplicate claims.
+	method table SupportApplyRetirementCleanup(table job, any squadData, any inventory, any resources)
+		-- Detaches a retired character from every squad and from market-facing inventory links.
 		local squadDataHandle = squadData
 		local inventoryHandle = inventory
-		local resourcesHandle = resources
 		local cleanupActionId = "retirement-cleanup:" .. tostring(job.jobId)
 		local squadResult = squadDataHandle:RemoveCharacterFromAllSquads(job.characterId, cleanupActionId)
 		local inventoryResult = inventoryHandle:DetachCharacterForMarket(job.characterId, cleanupActionId)
@@ -499,15 +491,7 @@ script PendingJobSupportLogic extends Logic
 			return { ok = false, code = "RETIREMENT_CLEANUP_FAILED", cleanupMutated = false, rewardMutated = false }
 		end
 		local cleanupMutated = squadResult.mutated == true or inventoryResult.mutated == true
-		local walletReward = job.result ~= nil and job.result.walletReward or nil
-		if walletReward == nil or not grantWalletReward then
-			return { ok = true, code = "OK", cleanupMutated = cleanupMutated, rewardMutated = false }
-		end
-		local rewardResult = resourcesHandle:AddWalletOnce("retirement-reward:" .. tostring(job.jobId), walletReward)
-		if not rewardResult.ok then
-			return { ok = false, code = "RETIREMENT_REWARD_FAILED", cleanupMutated = cleanupMutated, rewardMutated = false }
-		end
-		return { ok = true, code = "OK", cleanupMutated = cleanupMutated, rewardMutated = rewardResult.mutated == true }
+		return { ok = true, code = "OK", cleanupMutated = cleanupMutated, rewardMutated = false }
 	end
 	@ExecSpace("ServerOnly")
 	method table SupportCancelLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
@@ -622,13 +606,21 @@ script PendingJobSupportLogic extends Logic
 		if current == nil or facility == "academy" then
 			return { ok = false, code = "FACILITY_INVALID", mutated = false }
 		end
+		-- The lifecycle and resource receipt lists can expire independently.
+		if lifecycle.appliedOps[clientActionId] == true then
+			return { ok = true, code = "OK", mutated = false, lifecycle = lifecycle, level = current }
+		end
 		local costs = _FacilityLogic:GetFacilityUpgradeCost(facility, current)
 		if costs == nil then
 			return { ok = false, code = "FACILITY_MAX", mutated = false, lifecycle = lifecycle }
 		end
-		-- The lifecycle and resource receipt lists can expire independently.
-		if lifecycle.appliedOps[clientActionId] == true then
-			return { ok = true, code = "OK", mutated = false, lifecycle = lifecycle, level = current }
+		local pointCost = _FacilityLogic:GetFacilityUpgradePointCost(facility, current)
+		if pointCost == nil then
+			return { ok = false, code = "FACILITY_POINT_COST_INVALID", mutated = false, lifecycle = lifecycle }
+		end
+		local totalPoints = (lifecycle.retirementContributions or {}).totalPoints or 0
+		if pointCost > 0 and totalPoints < pointCost then
+			return { ok = false, code = "FACILITY_POINTS_LOW", mutated = false, lifecycle = lifecycle }
 		end
 		local spent = resourcesHandle:SpendWalletOnce(
 			"facility-upgrade-cost:" .. facility .. ":" .. tostring(current + 1), costs)
@@ -636,6 +628,15 @@ script PendingJobSupportLogic extends Logic
 			return { ok = false, code = spent.code, mutated = false, lifecycle = lifecycle }
 		end
 		local result = _FacilityLogic:UpgradeFacility(lifecycle, facility, clientActionId)
+		if result.ok and not result.duplicate then
+			lifecycle.retirementContributions.totalPoints = (lifecycle.retirementContributions.totalPoints or 0) - pointCost
+			log("DE-FACILITY UPGRADE_POINTS facility=" .. tostring(facility)
+				.. " cost=" .. tostring(pointCost)
+				.. " balance=" .. tostring(lifecycle.retirementContributions.totalPoints))
+		end
+		if not result.ok then
+			return { ok = false, code = result.code, mutated = false, lifecycle = lifecycle }
+		end
 		data.lifecycle = lifecycle
 		data.dataVersion += 1
 		local payloadJson = _HttpService:JSONEncode(data)

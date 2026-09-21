@@ -292,7 +292,7 @@ PersistenceRuntimePolicyCatalogLogic`, `SettlementLogic → ResourceEconomyCatal
 
 - `Grant` / `Spend` — 컴포넌트 핸들을 받아 store별 `*Once` writer로 **자체 영수증**을 남깁니다. 우편 수령과 시설 작업 비용·환불에 사용합니다.
   시설 시작은 보존된 lifecycle 영수증으로 먼저 중복을 막고, 신규 작업의 비용은 `lifecycle-job-cost:<jobId>`로 결합합니다. 시작 영수증과 재화 영수증의 정리 시점이 달라도 새 작업의 비용을 이전 요청의 영수증으로 생략하지 않습니다.
-  시설 업그레이드도 보존된 완료 영수증을 차감 전에 확인하고, `facility-upgrade-cost:<facility>:<targetLevel>`로 비용을 해당 시설의 목표 레벨에 결합합니다. 기존 시설·최대 레벨 오류와 레벨/비용의 원자 저장 경계는 유지합니다.
+  시설 업그레이드도 보존된 완료 영수증을 차감 전에 확인하고, `facility-upgrade-cost:<facility>:<targetLevel>`로 비용을 해당 시설의 목표 레벨에 결합합니다. 스카우트·치료소의 시설 포인트는 같은 PendingJobs·Resources UoW 안에서 레벨 상승이 성공한 뒤에만 `retirementContributions.totalPoints`에서 빼며, 별도 포인트 영수증은 두지 않습니다. 1→5 구간 비용은 0이고 5→6부터 양수입니다. 기존 시설·최대 레벨 오류와 레벨/비용의 원자 저장 경계는 유지합니다.
   시설 취소는 작업의 `CANCELLED` 상태로 재전송을 먼저 막고, 환불 영수증은 `lifecycle-job-refund:<jobId>`로 작업마다 구분해 다른 요청 대상의 환불을 누락하지 않습니다.
   `Spend`는 어떤 store도 쓰기 전에 전 store 지불 가능성을 먼저 증명해 부분 차감을 남기지 않습니다.
 - `ApplyToPayloads` — raw payload table에 직접 더합니다. 상점 주문처럼 **이미 외부 영수증**(`shop-purchase:<actionId>`)을
@@ -948,7 +948,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
-은퇴 수령은 PendingJobs·Characters·Squads·Inventory·Resources·GameplayFactOutbox를 같은 UoW에 포함합니다. 완료 job의 중복 수령은 소대·장비 연결 정리를 재실행할 수 있지만 재화 지급은 실행하지 않습니다. `CLAIMED` 상태가 보상 재지급을 막는 기준이므로, 재화 원장의 `retirement-reward:<jobId>` 영수증이 정리되어도 같은 은퇴 보상이 다시 지급되지 않습니다. 저장 실패 시 전체 참여 payload가 복원되어 최초 수령 경로를 다시 실행합니다.
+은퇴 수령은 PendingJobs·Characters·Squads·Inventory·Resources·GameplayFactOutbox를 같은 UoW에 포함합니다. 정상 은퇴는 전승 스킬이 있는 교관 1명과 `retirementContributions.totalPoints` 시설 포인트를 한 번만 만듭니다. 지갑 보상은 지급하지 않습니다. 완료 job의 중복 수령은 소대·장비 연결 정리를 재실행할 수 있지만 시설 포인트를 다시 주지 않습니다. `CLAIMED` 상태가 재지급을 막는 기준입니다. 저장 실패 시 전체 참여 payload가 복원되어 최초 수령 경로를 다시 실행합니다. 보상 룰을 읽지 못하면 은퇴·교관·포인트를 바꾸지 않습니다.
 
 ### 교관·은퇴기록의 충성도 폐기 (2026-09-11 재검토)
 
@@ -992,7 +992,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 성장·시설 표현은 서버 거래와 분리된다. `CharacterGrowthPresentationLogic`은 `PostSettlementGrowthQueueLogic`이 성장 확정 전후로 수집한 기본 스탯과 오퍼 레벨을 받아 아바타·숫자 릴·스프라이트 육각 그래프를 표시한다. `SkillChoiceUILogic`은 같은 화면의 오른쪽 영역만 기존 스킬 선택 경로로 전환하고 다른 모드 진입 시 원래 배치를 복구한다. `FacilityProgressPresentationLogic`은 `FacilityManagementUILogic`이 요청 ID로 일치시킨 성공 응답의 전후 시설 레벨만 사용한다. 영입은 공개 세대 번호·준비 제한 시간으로 늦은 외형 콜백을 차단한다. `ExpeditionMaintenanceLifecycleSupportLogic`은 방출 견적의 이름과 성공 응답의 `releasePayout`을 보관하여 작별 확인 → 이적자금 안내를 표시하며 추가 지급 RPC를 보내지 않는다.
 
-치료소 구현 소유권은 다음과 같다. `FacilityManagementUILogic`은 기존 SCOUT/ALL 모드와 조회·응답을 유지하며 `FacilityClinicUILogic`이 치료 슬롯·성장 선호 연결·시설 업그레이드 팝업을 표시한다. `ClinicSlotPolicyLogic`은 서버와 클라이언트가 공유하는 5슬롯 점유 정책이다. 치료 시작 Application은 지정 슬롯을 검사하고 비용과 `clinicSlotIndex`를 같은 UoW에 저장한다. 기존 시설·작업 패널은 숨겨진 호환 구조로 남으며 사용자 진입점은 치료소다. 팝업은 같은 화면 내부에서 열고, `UIScreenDismissLogic`이 바깥 화면 복귀보다 내부 팝업 닫기를 먼저 처리한다.
+치료소 구현 소유권은 다음과 같다. `FacilityManagementUILogic`은 기존 SCOUT/ALL 모드와 조회·응답을 유지하며 `FacilityClinicUILogic`이 치료 슬롯·성장 선호 연결·시설 업그레이드 팝업을 표시한다. `ClinicSlotPolicyLogic`은 서버와 클라이언트가 공유하는 5슬롯 점유 정책이다. 치료 시작 Application은 지정 슬롯을 검사하고 비용과 `clinicSlotIndex`를 같은 UoW에 저장한다. 무료 치료 비용은 `{ schemaVersion = 1 }`로 생성해 네이티브 JSONEncode의 중첩 빈 테이블 오류를 피하며, 재화 원장은 이 메타데이터를 비용에서 제외한다. 선택창은 정비 카드 템플릿을 재사용한 5열 GridView로 경상·중상만 표시하고, BuildFacilityJson은 이 대원들의 renderAppearance를 함께 제공한다. 기존 시설·작업 패널은 숨겨진 호환 구조로 남으며 사용자 진입점은 치료소다. 팝업은 같은 화면 내부에서 열고, `UIScreenDismissLogic`이 바깥 화면 복귀보다 내부 팝업 닫기를 먼저 처리한다.
 
 테스트 예약은 `ExplorationTestOverrideLogic`이 소유한다. `ArmInvasion`은 Resources의 1회 예약을 저장하고, `ConsumeInvasion`은 수동·자동 출발 UoW 안에서 예약을 해당 탐험의 고정 환경으로 옮긴다. `DimensionalInvasionDomainLogic`은 Maker에서만 첫 진행 틱 강제 발동을 적용한다. 출발 저장 실패의 예약 복원과 이미 진행 중인 탐험의 환경 불변성을 유지한다.
 
@@ -1060,7 +1060,7 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 `PrepareShell`은 등록 액션의 `OpenExclusive` 전에 새 셸의 크기·표시 상태·레이어 순서를 준비한다. 갤러리 탭은 구 `SelectTab` 프레젠테이션 경로를 우회하며, `WarehousePresentationLogic.Apply`는 비창고 화면의 크기·헤더·구 목록을 복원하지 않는다. `SelectDetailTab`은 콘텐츠만 갱신하고 `DetailDim`과 갤러리의 순서를 유지한다. `CharacterDetailUILogic.Open`은 `MEMBER_DETAIL` 데이터 조회 시 외모 루트를 켜지 않는다. 외모의 `AvatarPreview`·`StatusText` 바인딩은 `AppearanceLayout` 내부로 옮겼으며 구 컨테이너는 참조 전용이다.
 
-`MaintenanceDetailLayoutLogic`은 갤러리 필터/정렬/5열 GridView와 M 상세 탭을, `MaintenanceInstructorLayoutLogic`은 교관 갤러리·배정 선택을, `MaintenanceAppearanceLayoutLogic`은 외모 변경의 부위·후보 카드 페이지·미리보기·복귀를 소유한다. 갤러리는 구 Character/Instructor 패널을 활성화하지 않으며 목록 구성·순서가 같으면 GridView를 재생성하지 않고 보이는 셀만 갱신한다. 기존 정책/프레젠터와 CharacterMeta Bridge가 데이터와 명령을 계속 처리한다. `RequestCharacterAppearancePage`는 서버 소유 카탈로그에서 최대 12개 썸네일만 투영하며 읽기 응답은 캐릭터 스냅샷 캐시를 무효화하지 않는다. 은퇴 외형·기록은 `retiredCareers` 읽기 DTO를 사용한다. `MEMBER_DETAIL`은 정비 루트를, `APPEARANCE`는 CharacterDetail 루트를 재사용하는 등록 화면이다. 공통 이력 어댑터는 갤러리 필터·정렬·스크롤과 상세 대원·탭 및 외모 편집 상태를 기록한다. 상세의 로컬 탭은 방문을 추가하지 않는다. 외모 변경에서 돌아올 화면은 실제 이전 방문으로 결정한다. `WarehouseItemDialogLogic`의 장비 선택은 12개 페이지로 표시하며 소비 아이템 대상 선택은 기존 그리드를 유지한다.
+`MaintenanceDetailLayoutLogic`은 갤러리 필터/정렬/5열 GridView와 M 상세 탭을, `MaintenanceInstructorLayoutLogic`은 교관 갤러리·배정 선택을, `MaintenanceAppearanceLayoutLogic`은 외모 변경의 부위·후보 카드 페이지·미리보기·복귀를 소유한다. 갤러리는 구 Character/Instructor 패널을 활성화하지 않으며 목록 구성·순서가 같으면 GridView를 재생성하지 않고 보이는 셀만 갱신한다. 기존 정책/프레젠터와 CharacterMeta Bridge가 데이터와 명령을 계속 처리한다. `RequestCharacterAppearancePage`는 서버 소유 카탈로그에서 최대 12개 썸네일만 투영하며 읽기 응답은 캐릭터 스냅샷 캐시를 무효화하지 않는다. 은퇴 외형·기록은 `retiredCareers` 읽기 DTO를 사용한다. `MEMBER_DETAIL`은 정비 루트를, `APPEARANCE`는 CharacterDetail 루트를 재사용하는 등록 화면이다. 공통 이력 어댑터는 갤러리 필터·정렬·스크롤과 상세 대원·탭 및 외모 편집 상태를 기록한다. 갤러리 필터는 전체·출정 가능·부상만 복원하고, 그 외 값은 전체로 되돌린다. 상세의 로컬 탭은 방문을 추가하지 않는다. 외모 변경에서 돌아올 화면은 실제 이전 방문으로 결정한다. `WarehouseItemDialogLogic`의 장비 선택은 12개 페이지로 표시하며 소비 아이템 대상 선택은 기존 그리드를 유지한다.
 
 정비 캐릭터/교관 카드의 GridView는 재활용 셀마다 클릭 연결을 한 번만 만들고 현재 대원/교관 식별자를 갱신한다. 초상화는 AvatarGUIRendererComponent와 CostumeManagerComponent를 함께 가지며 ApplyVisible의 비동기 외형 적용과 OnClear 무효화를 사용한다.
 

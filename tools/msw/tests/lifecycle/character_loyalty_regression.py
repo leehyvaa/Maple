@@ -216,12 +216,12 @@ class CharacterLoyaltyRegressionTests(unittest.TestCase):
         self.h.load_class("FacilityStatePolicyLogic", {"NormalizeState"})
         self.lua.execute("""
             _CharacterLifecycleCatalogLogic={NormalizeRetirementRewardKind=function() return 'INSTRUCTOR' end}
-            _FacilityTrainingPolicyLogic={BuildRetirementReward=function() return {} end,
+            _FacilityTrainingPolicyLogic={BuildRetirementReward=function() return {ok=true,facilityPoints=10,growthScore=20,kind='INSTRUCTOR',schemaVersion=1} end,
                 FindInstructorTendencies=function() return {'STR'} end,GetInstructorGrade=function() return 'NORMAL' end}
             local state={assignments={},instructors={},retired={},retirementRewardTotals={instructorClaims=0}}
             local member={characterId='C1',loyalty=42,favorability={points=73},ability=60}
             local characters={C1=member,C2={characterId='C2'},C3={characterId='C3'},C4={characterId='C4'}}
-            assert(_FacilityJobDomainLogic:ClaimJob_HandleRetire(state,characters,member,{},1234).ok)
+            assert(_FacilityJobDomainLogic:ClaimJob_HandleRetire(state,characters,member,{legacySkillId='skill',retirementRewardKind='INSTRUCTOR'},1234).ok)
             assert(characters.C1==nil and member.retired and member.loyalty==nil and member.favorability==nil)
             local instructor=state.instructors.INST_C1
             assert(instructor.sourceCharacterId=='C1' and instructor.loyalty==nil and instructor.favorability==nil)

@@ -179,7 +179,11 @@ script UIScreenHistoryStateLogic extends Logic
 			if view._T.maintenanceLoading then return false end
 			view.SelectedCharacterId = state.character
 			_MaintenanceDetailLayoutLogic.Mode="GALLERY"
-			_MaintenanceDetailLayoutLogic.Filter=state.galleryFilter or "ALL"
+			local galleryFilter = state.galleryFilter
+			if galleryFilter ~= "ALL" and galleryFilter ~= "AVAILABLE" and galleryFilter ~= "INJURED" then
+				galleryFilter = "ALL"
+			end
+			_MaintenanceDetailLayoutLogic.Filter=galleryFilter
 			_MaintenanceDetailLayoutLogic.SortIndex=state.gallerySort or 1
 			_MaintenanceDetailLayoutLogic.Ascending=state.galleryAscending==true
 			_MaintenanceDetailLayoutLogic.Page=state.galleryPage or 1
@@ -198,7 +202,6 @@ script UIScreenHistoryStateLogic extends Logic
 			view.CustomSecondaryKeys = self:Copy(state.secondary)
 			view.CustomGroups = self:Copy(state.groups)
 			view:RefreshDynamicSelections()
-			if state.galleryFilter=="RETIRED" then view.SelectedCharacterId=state.character end
 			view:SelectTab(state.tab)
 			view:Render()
 			_MaintenanceDetailLayoutLogic:Control("Gallery/RosterGrid").GridViewComponent:SetScrollNormalizedPosition(UITransformAxis.Vertical,state.galleryScroll or 0)

@@ -86,12 +86,6 @@ script SkillChoiceUILogic extends Logic
 
 	property integer RetirementIndex = 1
 
-	property table RetirementRewardKinds = nil
-
-	property integer RetirementRewardIndex = 1
-
-	property string RetirementRewardKind = "INSTRUCTOR"
-
 	property string ParentReturnMode = ""
 
 	property string LevelUpSummaryText = ""
@@ -133,7 +127,7 @@ script SkillChoiceUILogic extends Logic
 			RETIREMENT = {
 				general = function() self:CycleRetirement(-1) end,
 				inherited = function() self:CycleRetirement(1) end,
-				reject = function() self:CycleRetirementReward() end,
+				reject = function() end,
 				render = function() self:RenderRetirementMode() end,
 				submit = function(slot) self:SubmitRetirementMode(slot) end
 			}
@@ -510,14 +504,13 @@ script SkillChoiceUILogic extends Logic
 	method void BindRetirementButtons()
 		-- Each authored button invokes this same selection/submit path in play verification.
 		self.RetirementHandlers = {}
-		for index = 1, 12 do
+		for index = 1, 11 do
 			local selected = index
-			local entity = self:RetirementEntity(index <= 10 and "Candidate" .. tostring(index) or index == 11 and "Confirm" or "Reward")
+			local entity = self:RetirementEntity(index <= 10 and "Candidate" .. tostring(index) or "Confirm")
 			local connection = entity:ConnectEvent(ButtonClickEvent, function()
 				_AudioCueLogic:Play("UI_CLICK_PRIMARY")
 				if selected <= 10 then self:SelectRetirementCandidate(selected)
-				elseif selected == 11 then self:SubmitRetirementMode("slot1")
-				else self:CycleRetirementReward() end
+				else self:SubmitRetirementMode("slot1") end
 			end)
 			table.insert(self.RetirementHandlers, { entity = entity, eventHandler = connection })
 		end
@@ -540,9 +533,6 @@ script SkillChoiceUILogic extends Logic
 		self.UnlockedSlotCount = #self:GetSlotButtons()
 		self.RetirementCandidates = _SkillInheritancePolicyLogic:BuildCandidates(character)
 		self.RetirementIndex = 1
-		self.RetirementRewardKinds = { "INSTRUCTOR", "FACILITY", "CURRENCY", "RECORD" }
-		self.RetirementRewardIndex = 1
-		self.RetirementRewardKind = "INSTRUCTOR"
 		self.SelectedSkillId = ""
 		for i, candidate in ipairs(self.RetirementCandidates) do
 			if candidate.allowed then
@@ -672,32 +662,6 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string RetirementRewardLabel(string rewardKind)
-		-- Updates client presentation state for retirement reward label.
-		local labels = { INSTRUCTOR = _PresentationCopyCatalogLogic:Text("ui.skillchoice.009"),
-			FACILITY = _PresentationCopyCatalogLogic:Text("ui.skillchoice.010"),
-			CURRENCY = _PresentationCopyCatalogLogic:Text("ui.skillchoice.011"),
-			RECORD = _PresentationCopyCatalogLogic:Text("ui.skillchoice.012") }
-		return labels[rewardKind] or _PresentationCopyCatalogLogic:Text("ui.skillchoice.009")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void CycleRetirementReward()
-		-- Updates client presentation state for cycle retirement reward.
-		if self.RetirementRewardKinds == nil then
-			return
-		end
-		self.RetirementRewardIndex += 1
-		if self.RetirementRewardIndex > #self.RetirementRewardKinds then
-			self.RetirementRewardIndex = 1
-		end
-		self.RetirementRewardKind = self.RetirementRewardKinds[self.RetirementRewardIndex]
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.013")
-			.. self:RetirementRewardLabel(self.RetirementRewardKind)
-		self:Render()
-	end
-
-	@ExecSpace("ClientOnly")
 	method void CycleRetirement(integer direction)
 		-- Updates client presentation state for cycle retirement.
 		if self.RetirementCandidates == nil or #self.RetirementCandidates == 0 then
@@ -806,8 +770,8 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderRetirementMode()
 		-- Shows every unlocked/equipped candidate, with fifth-grade skills disabled.
-		self.TitleText.Text = "은퇴 · 전승스킬 등록"
-		self:RetirementEntity("Guide").TextGUIRendererComponent.Text = "전승스킬을 등록할 수 있습니다. 해금한 고유스킬과 장착한 일반스킬 중 하나를 선택하세요.\n5등급 고유·일반스킬은 전승할 수 없습니다. 선택한 스킬은 등급 하락 없이 그대로 전승됩니다."
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.title")
+		self:RetirementEntity("Guide").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.guide")
 		for index = 1, 10 do
 			local candidate = self.RetirementCandidates[index]
 			local row = self:RetirementEntity("Candidate" .. tostring(index))
@@ -824,12 +788,12 @@ script SkillChoiceUILogic extends Logic
 		end
 		local candidate = self.RetirementCandidates[self.RetirementIndex]
 		self:RetirementEntity("Selected").TextGUIRendererComponent.Text = candidate ~= nil and candidate.allowed
-			and ("전승 등록: " .. self:DisplaySkillName(candidate.skillId) .. " · " .. tostring(candidate.legacyLevel) .. "등급 유지")
-			or "전승할 스킬을 선택하세요."
-		self:RetirementEntity("Reward").TextGUIRendererComponent.Text = "은퇴 보상: " .. self:RetirementRewardLabel(self.RetirementRewardKind)
+			and (_PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.selected")
+				.. self:DisplaySkillName(candidate.skillId) .. " · " .. tostring(candidate.legacyLevel))
+			or _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.unselected")
 		local confirm = self:RetirementEntity("Confirm")
-		confirm.TextGUIRendererComponent.Text = self.RetirementRewardKind == "INSTRUCTOR" and "선택한 스킬로 교관 등록" or "은퇴 보상 확정"
-		confirm.ButtonComponent.Enable = self.RetirementRewardKind ~= "INSTRUCTOR" or self.SelectedSkillId ~= ""
+		confirm.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.confirm")
+		confirm.ButtonComponent.Enable = self.SelectedSkillId ~= ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -903,8 +867,8 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SubmitRetirementMode(string slot)
-		-- Starts retirement with the selected reward and optional instructor source.
-		if self.RetirementRewardKind == "INSTRUCTOR" and self.SelectedSkillId == "" then
+		-- Starts instructor retirement after one legacy skill is selected.
+		if self.SelectedSkillId == "" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.046")
 			return
 		end
@@ -918,8 +882,8 @@ script SkillChoiceUILogic extends Logic
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.048")
 		local selected = self:RetirementEntity("Selected")
 		if isvalid(selected) then selected.TextGUIRendererComponent.Text = self.StatusText.Text end
-		_GameRequestBridgeFacilityLogic:RequestStartRetirementWithReward(bridge,self.CharacterId, self.SelectedSkillId,
-			self.RetirementRewardKind, "retire-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestStartRetirement(bridge, self.CharacterId, self.SelectedSkillId,
+			"retire-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -999,7 +963,10 @@ script SkillChoiceUILogic extends Logic
 				self:OpenNoticeAlert(envelope.code)
 				return
 			end
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.050") .. tostring(envelope.code)
+			local failure = envelope.code == "RETIREMENT_RULE_CHANGED"
+				and _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.rule_changed")
+				or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.050") .. tostring(envelope.code))
+			self.StatusText.Text = failure
 			if self.Mode == "RETIREMENT" then
 				local selected = self:RetirementEntity("Selected")
 				if isvalid(selected) then selected.TextGUIRendererComponent.Text = self.StatusText.Text end

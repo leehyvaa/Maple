@@ -26,11 +26,30 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportRenderFacilityPoints(FacilityManagementUILogic view)
+		-- Shows the authoritative facility-point balance on the shared clinic and scout header.
+		local chip = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/FacilityPointChip")
+		if not isvalid(chip) or view == nil then return end
+		local lifecycle = view.Snapshot ~= nil and view.Snapshot.lifecycle or nil
+		local points = lifecycle ~= nil and ((lifecycle.retirementContributions or {}).totalPoints or 0) or 0
+		local label = chip:GetChildByName("Label")
+		local value = chip:GetChildByName("ValueText")
+		if isvalid(label) then
+			label.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.points.label")
+		end
+		if isvalid(value) then
+			value.TextGUIRendererComponent.Text = tostring(math.floor(points))
+		end
+		chip.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportRender(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Updates client presentation state for render.
+		self:SupportRenderFacilityPoints(view)
 		if view.Snapshot == nil or view.Snapshot.lifecycle == nil then
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.081")
 			if isvalid(view.ScoutMessageTextEntity) then
@@ -111,6 +130,7 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 
 		-- Renders three stable scout slots from authoritative jobs and a real-world countdown.
 		_FacilityClinicUILogic:Render()
+		self:SupportRenderFacilityPoints(view)
 		if view.Snapshot == nil or view.Snapshot.lifecycle == nil then
 			return
 		end

@@ -212,7 +212,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 - 시설 시작 영수증이 보존된 요청은 작업 생성·비용 처리 전에 반환한다. 시작 영수증이 정리되어 신규 작업을 만드는 경우 비용은 서버 `jobId`별 `lifecycle-job-cost:<jobId>`로 차감해, 남아 있는 과거 요청의 비용 영수증이 신규 작업의 차감을 생략하지 않도록 한다. 신규 작업과 비용은 같은 트랜잭션에 저장한다.
 - 시설 업그레이드는 기존 시설·최대 레벨 검사를 유지하며, 완료 요청의 lifecycle 영수증이 남으면 비용 차감 전에 반환한다. 새 업그레이드 비용은 `facility-upgrade-cost:<facility>:<targetLevel>`로 결합해 스카우트/치료소와 각 목표 레벨을 구분하고, 시설 레벨과 함께 저장한다. 재화 영수증과 lifecycle 영수증의 정리 시점 차이로 완료 비용이 재차감되거나 다음 단계 비용이 생략되지 않도록 한다.
 - 시설 취소 환불은 서버 `jobId`별 `lifecycle-job-refund:<jobId>` 영수증으로 각 저장소에 반영한다. 다른 작업이 같은 요청 ID를 사용해도 환불이 합쳐지지 않으며, 이미 `CANCELLED`인 같은 작업은 환불 전에 반환한다. 취소 상태와 환불은 같은 트랜잭션에 저장한다.
-- 은퇴 최초 수령은 `CLAIMED` 상태·대원 제거·소대/장비 연결 정리·재화 보상·사실 outbox를 같은 UoW에 저장한다. 완료 job의 중복 수령에서는 연결 정리를 다시 실행할 수 있지만 재화 지급은 생략하므로, `retirement-reward:<jobId>` 영수증이 재화 원장에서 정리된 뒤에도 보상을 다시 주지 않는다. 저장 실패로 UoW가 복원되면 미완료 job에서 최초 수령을 재시도한다.
+- 은퇴 최초 수령은 `CLAIMED` 상태·대원 제거·교관 생성·시설 포인트 지급·소대/장비 연결 정리·사실 outbox를 같은 UoW에 저장한다. 시설 포인트의 저장 키는 `retirementContributions.totalPoints`다. 완료 job의 중복 수령에서는 연결 정리를 다시 실행할 수 있지만 포인트를 다시 주지 않는다. 저장 실패로 UoW가 복원되면 미완료 job에서 최초 수령을 재시도한다.
 - 신규 스카우트 수령 시 Inventory에 기본 힘·지능 기준 무기 1개와 장착 연결을 생성하고 Characters·PendingJobs와 같은 트랜잭션으로 저장한다. Inventory.appliedOps의 `recruit-weapon:<characterId>`가 재지급을 막으며 장비는 canonical templateId로 저장한다.
 - 소대별 자동 탐험(전략·결과 DTO) 외에 스카우트·치료·승급의 시설 수명주기 Job, 이적시장 outbox, 멱등성 보장을 위한 appliedOperationIds를 함께 포함하며, 페이로드 한도는 `PersistenceDomainData.csv`에 따라 `warnBytes = 49152 (48KB)`, `maxBytes = 65536 (64KB)`로 관리된다.
 

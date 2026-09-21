@@ -14,16 +14,16 @@ script FacilityTrainingPolicyLogic extends Logic
 		local kind = _CharacterLifecycleCatalogLogic:NormalizeRetirementRewardKind(rewardKind)
 		local growthRule = _CharacterLifecycleCatalogLogic:GetRetirementGrowthRule()
 		local rewardRule = _CharacterLifecycleCatalogLogic:GetRetirementRewardRule(kind)
-		if growthRule == nil or rewardRule == nil then
+		if growthRule == nil or rewardRule == nil or kind ~= "INSTRUCTOR" then
 			log_error("DE-DATA RETIREMENT_RULE_MISSING kind=" .. tostring(kind))
-			return { schemaVersion = 1, kind = kind, growthScore = 0 }
+			return { ok = false, code = "RETIREMENT_REWARD_RULE_MISSING", schemaVersion = 1, kind = kind, growthScore = 0 }
 		end
 		local growthScore = math.max(growthRule.growthScoreMinimum,
 			math.max(1, character.level or 1) * growthRule.levelScoreMultiplier
 			+ math.max(0, character.promotion or 0) * growthRule.promotionScoreMultiplier
 			+ math.max(0, character.ability or 0) * growthRule.abilityScoreMultiplier
 			+ math.max(0, character.potential or 0) * growthRule.potentialScoreMultiplier)
-		local reward = { schemaVersion = 1, kind = kind, growthScore = growthScore }
+		local reward = { ok = true, code = "OK", schemaVersion = 1, kind = kind, growthScore = growthScore }
 		if rewardRule.payoutMode == "SCORE_DIVISION" then
 			reward[rewardRule.resultField] = math.max(rewardRule.minimumReward,
 				math.floor(growthScore / rewardRule.scoreDivisor))

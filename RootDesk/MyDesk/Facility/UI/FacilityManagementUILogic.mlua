@@ -718,7 +718,10 @@ script FacilityManagementUILogic extends Logic
 		end
 		if operation ~= "GetLifecycle" then _FacilityClinicUILogic:OnResult(envelope.ok == true) end
 		if envelope.ok ~= true then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
+			local failure = envelope.code == "FACILITY_POINTS_LOW"
+				and _PresentationCopyCatalogLogic:Text("ui.facility.points.low")
+				or (_PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code))
+			self.StatusText.Text = failure
 			_FacilityClinicUILogic:Text("FacilityDialog/Panel/Summary", self.StatusText.Text)
 			return
 		end

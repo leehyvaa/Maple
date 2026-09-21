@@ -47,7 +47,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		grid.ItemEntity = self:Control("Gallery/RosterGrid/Template")
 		grid.OnRefresh = function(index, entity) self:RenderCard(index + 1, entity) end
 		grid.OnClear = function(index, entity) _AvatarAppearanceUILogic:ApplyVisible(entity:GetChildByName("Avatar"):GetChildByName("Portrait"),nil) end
-		for i, key in ipairs({"ALL", "AVAILABLE", "INJURED", "RETIRED"}) do
+		for i, key in ipairs({"ALL", "AVAILABLE", "INJURED"}) do
 			local selected = key
 			local e = self:Control("Gallery/Filter" .. tostring(i - 1))
 			table.insert(self.Connections, { entity = e, connection = e:ConnectEvent(ButtonClickEvent, function() self.Filter = selected; self.Page = 1; self:Render() end) })
@@ -109,16 +109,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 			local injured = character.injury ~= nil and (character.injury.severity == "LIGHT" or character.injury.severity == "HEAVY")
 			if (self.Filter == "ALL" and not retired)
 				or (self.Filter == "AVAILABLE" and not retired and not character.runLocked and not injured)
-				or (self.Filter == "INJURED" and not retired and injured)
-				or (self.Filter == "RETIRED" and retired) then table.insert(list, character) end
-		end
-		if self.Filter=="RETIRED" then
-			for _,entry in ipairs(_CharacterDetailUILogic.Snapshot ~= nil and _CharacterDetailUILogic.Snapshot.retiredCareers or {}) do
-				local character={}
-				for key,value in pairs(entry) do character[key]=value end
-				character.retired=true
-				table.insert(list,character)
-			end
+				or (self.Filter == "INJURED" and not retired and injured) then table.insert(list, character) end
 		end
 		local key = ({"level", "displayName", "promotion", "loyalty"})[self.SortIndex]
 		table.sort(list,function(a,b)
@@ -148,7 +139,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		gallery.CanvasGroupComponent.Interactable=not detail
 		if not active then return end
 		self:Control("Gallery/Instructors").Enable = instructor
-		for _,name in ipairs({"RosterGrid","Quick","Filter0","Filter1","Filter2","Filter3","Sort"}) do self:Control("Gallery/"..name).Enable = not instructor end
+		for _,name in ipairs({"RosterGrid","Quick","Filter0","Filter1","Filter2","Sort"}) do self:Control("Gallery/"..name).Enable = not instructor end
 		self.Rendering = true
 		if view.Snapshot ~= nil and self.CareerSource ~= view.Snapshot then
 			local bridge=_CharacterDetailUILogic:GetBridge()
@@ -198,7 +189,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("Gallery/Cards").Enable=false
 		self:Control("Gallery/Footer").Enable=false
 		self.Members = self:BuildMembers()
-		for i,key in ipairs({"ALL","AVAILABLE","INJURED","RETIRED"}) do
+		if self.Filter ~= "ALL" and self.Filter ~= "AVAILABLE" and self.Filter ~= "INJURED" then self.Filter = "ALL" end
+		for i,key in ipairs({"ALL","AVAILABLE","INJURED"}) do
 			self:SetGalleryButton(self:Control("Gallery/Filter"..tostring(i-1)),key==self.Filter)
 		end
 		self:Control("Gallery/Empty").Enable = #self.Members == 0
@@ -500,12 +492,17 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table SelectedCharacter()
-		-- Includes the read-only archive when the gallery's retired filter is selected.
+		-- Falls back to the retired career archive after the active roster lookup misses.
 		local view=_ExpeditionMaintenanceUILogic
 		local character=view:FindCharacter()
 		if character~=nil then return character end
-		for _,entry in ipairs(self.Members or {}) do if entry.characterId==view.SelectedCharacterId then return entry end end
-		return nil
+		local retired = _ExpeditionMaintenanceRosterPolicyLogic:FindRetiredCareer(
+			_CharacterDetailUILogic.Snapshot, view.SelectedCharacterId)
+		if retired == nil then return nil end
+		local copy = {}
+		for key, value in pairs(retired) do copy[key] = value end
+		copy.retired = true
+		return copy
 	end
 
 	@ExecSpace("ClientOnly")

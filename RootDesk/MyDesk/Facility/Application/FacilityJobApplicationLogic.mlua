@@ -305,6 +305,10 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StartLifecycleJob(Entity owner, string kind, string characterId, string clientActionId)
+		-- Retirement is not a generic lifecycle job; it requires the instructor contract.
+		if kind == "RETIRE" then
+			return self:SnapshotResult(owner, { ok = false, code = "RETIREMENT_RULE_CHANGED", mutated = false })
+		end
 		-- Starts one lifecycle job and records every affected aggregate.
 		local requestedSlot = tonumber(string.match(kind or "", "^HEAL_[A-Z]+:(%d+)$")) or 0
 		if requestedSlot > 0 then kind = string.match(kind, "^(HEAL_[A-Z]+):") end
@@ -518,19 +522,25 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StartRetirement(Entity owner, string characterId, string legacySkillId, string clientActionId)
-		-- Starts retirement through the same job application transaction boundary.
+		-- Starts instructor retirement through the same job application transaction boundary.
 		return self:StartRetirementMode(owner, characterId, legacySkillId, "INSTRUCTOR", clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table StartRetirementWithReward(Entity owner, string characterId, string legacySkillId, string rewardKind, string clientActionId)
-		-- Starts retirement with the requested data-driven reward kind.
-		return self:StartRetirementMode(owner, characterId, legacySkillId, rewardKind, clientActionId)
+		-- Keeps the old RPC callable while refusing every reward other than instructor retirement.
+		if string.upper(rewardKind or "") ~= "INSTRUCTOR" then
+			return self:SnapshotResult(owner, { ok = false, code = "RETIREMENT_RULE_CHANGED", mutated = false })
+		end
+		return self:StartRetirement(owner, characterId, legacySkillId, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table StartRetirementMode(Entity owner, string characterId, string legacySkillId, string rewardKind, string clientActionId)
-		-- Commits the retirement job and its resource cost as one transaction.
+		-- Commits instructor retirement only; older reward kinds never create a job.
+		if string.upper(rewardKind or "") ~= "INSTRUCTOR" then
+			return self:SnapshotResult(owner, { ok = false, code = "RETIREMENT_RULE_CHANGED", mutated = false })
+		end
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		-- Retirement shares the lifecycle cost pipeline, which can charge stackable items, so the
@@ -545,7 +555,7 @@ script FacilityJobApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
-		local result = pending:StartRetirementJob(characterId, legacySkillId, rewardKind, clientActionId,
+		local result = pending:StartRetirementJob(characterId, legacySkillId, clientActionId,
 			owner:GetComponent("script.CharacterDataComponent"), resources, inventory)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "RETIREMENT_START", failureDomain = "PendingJobs" })

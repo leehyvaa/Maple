@@ -536,7 +536,7 @@ script PendingJobComponent extends Component
 		else
 			local oldVersion = data.lifecycle.schemaVersion or 1
 			data.lifecycle = _FacilityLogic:NormalizeState(data.lifecycle)
-			if oldVersion < 4 then
+			if oldVersion < 5 then
 				data.dataVersion += 1
 				self:RestorePayload(_HttpService:JSONEncode(data))
 			end
@@ -583,14 +583,14 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRetirementJob(string characterId, string legacySkillId, string retirementRewardKind, string clientActionId, any characterData, any resources, any inventory)
+	method table StartRetirementJob(string characterId, string legacySkillId, string clientActionId, any characterData, any resources, any inventory)
 		-- Keeps retirement validation and lifecycle mutation inside the same support boundary.
 		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportStartRetirementJob(
-			data, self, characterId, legacySkillId, retirementRewardKind,
+			data, self, characterId, legacySkillId,
 			clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)

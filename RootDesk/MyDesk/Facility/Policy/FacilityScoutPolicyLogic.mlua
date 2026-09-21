@@ -174,7 +174,15 @@ script FacilityScoutPolicyLogic extends Logic
 		local clinicRules = {}
 		for lv = 1, _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount() do
 			for _, facility in ipairs({ "scout", "clinic" }) do
-				facilityUpgrades[facility][tostring(lv)] = _FacilityStateDomainLogic:GetFacilityUpgradeCost(facility, lv)
+				local costs = _FacilityStateDomainLogic:GetFacilityUpgradeCost(facility, lv)
+				if costs ~= nil then
+					local pointCost = _FacilityStateDomainLogic:GetFacilityUpgradePointCost(facility, lv)
+					if pointCost == nil then
+						return nil
+					end
+					costs.facilityPoints = pointCost
+				end
+				facilityUpgrades[facility][tostring(lv)] = costs
 			end
 			local state = { facilities = { scout = level, clinic = lv } }
 			clinicRules[tostring(lv)] = { light = _FacilityJobDomainLogic:GetJobRuleForState("HEAL_LIGHT", state, nil),

@@ -30,7 +30,8 @@ script FacilityJobDomainLogic extends Logic
 			if basisPoints <= 0 then return nil end
 			local duration = math.ceil((baseDuration * config.clinicDurationBp / basisPoints) / config.clinicRoundMs)
 				* config.clinicRoundMs
-			return { durationMs = duration, costs = {}, goldCost = 0, refundRate = 0 }
+			-- Native JSONEncode rejects nested empty tables; the ledger ignores this schema marker.
+			return { durationMs = duration, costs = { schemaVersion = 1 }, goldCost = 0, refundRate = 0 }
 		end
 		if kind == "PROMOTE" then
 			if character == nil then
@@ -355,7 +356,18 @@ script FacilityJobDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimJob_HandleRetire(table state, table characters, table character, table job, integer nowUtcMs)
-		-- Rechecks at removal time because another release may have changed the roster after registration.
+		-- Calculates the instructor facility-point reward before any roster or wallet mutation.
+		if (job.legacySkillId or "") == "" then
+			return { ok = false, code = "LEGACY_SKILL_REQUIRED" }
+		end
+		local taggedKind = string.upper(job.retirementRewardKind or "INSTRUCTOR")
+		if taggedKind ~= "INSTRUCTOR" then
+			return { ok = false, code = "RETIREMENT_RULE_CHANGED" }
+		end
+		local reward = _FacilityTrainingPolicyLogic:BuildRetirementReward(character, "INSTRUCTOR")
+		if reward == nil or reward.ok ~= true or type(reward.facilityPoints) ~= "number" or reward.facilityPoints < 0 then
+			return { ok = false, code = "RETIREMENT_REWARD_RULE_MISSING" }
+		end
 		if self:CountActiveMembers(characters) <= 3 then return { ok = false, code = "CHARACTER_MIN_ROSTER" } end
 		local assignedInstructorId = state.assignments[character.characterId] or character.instructorId or ""
 		if assignedInstructorId ~= "" and state.instructors[assignedInstructorId] ~= nil
@@ -368,39 +380,29 @@ script FacilityJobDomainLogic extends Logic
 		character.retired = true
 		character.loyalty = nil
 		character.favorability = nil
-		local rewardKind = _CharacterLifecycleCatalogLogic:NormalizeRetirementRewardKind(job.retirementRewardKind)
-		local reward = _FacilityTrainingPolicyLogic:BuildRetirementReward(character, rewardKind)
-		if rewardKind == "INSTRUCTOR" then
-			local instructorId = "INST_" .. character.characterId
-			local tendencyCandidates = _FacilityTrainingPolicyLogic:FindInstructorTendencies(character)
-			state.instructors[instructorId] = { instructorId = instructorId, sourceCharacterId = character.characterId,
-				displayName = character.displayName or character.name or character.characterId,
-				sourceCharacterName = character.displayName or character.name or character.characterId,
-				grade = _FacilityTrainingPolicyLogic:GetInstructorGrade(character.ability),
-					tendency = tendencyCandidates[1],
-					tendencyCandidates = tendencyCandidates,
-				inheritedSkillId = job.legacySkillId or "",
-				inheritedSkillLevel = job.legacySkillLevel or 0,
-				inheritedOriginInstructorId = job.legacyOriginInstructorId or "",
-				assignedCharacterId = "", retiredAtUtcMs = nowUtcMs }
-			state.retirementRewardTotals.instructorClaims += 1
-		elseif rewardKind == "FACILITY" then
-			state.retirementContributions.totalPoints += reward.contributionPoints or 0
-			state.retirementRewardTotals.facilityClaims += 1
-		elseif rewardKind == "CURRENCY" then
-			state.retirementRewardTotals.currencyClaims += 1
-		else
-			state.retirementRecords[character.characterId] = { schemaVersion = 1,
-				characterId = character.characterId, displayName = character.displayName or "",
-				level = character.level or 1, promotion = character.promotion or 0,
-				ability = character.ability or 0, potential = character.potential or 0,
-				recordPoints = reward.recordPoints or 0, retiredAtUtcMs = nowUtcMs }
-			state.retirementRewardTotals.recordClaims += 1
-		end
-		job.retirementRewardKind = rewardKind
+		local instructorId = "INST_" .. character.characterId
+		local tendencyCandidates = _FacilityTrainingPolicyLogic:FindInstructorTendencies(character)
+		state.instructors[instructorId] = { instructorId = instructorId, sourceCharacterId = character.characterId,
+			displayName = character.displayName or character.name or character.characterId,
+			sourceCharacterName = character.displayName or character.name or character.characterId,
+			grade = _FacilityTrainingPolicyLogic:GetInstructorGrade(character.ability),
+			tendency = tendencyCandidates[1],
+			tendencyCandidates = tendencyCandidates,
+			inheritedSkillId = job.legacySkillId or "",
+			inheritedSkillLevel = job.legacySkillLevel or 0,
+			inheritedOriginInstructorId = job.legacyOriginInstructorId or "",
+			assignedCharacterId = "", retiredAtUtcMs = nowUtcMs }
+		state.retirementContributions = state.retirementContributions or { schemaVersion = 1, totalPoints = 0 }
+		state.retirementContributions.totalPoints = (state.retirementContributions.totalPoints or 0) + reward.facilityPoints
+		state.retirementRewardTotals = state.retirementRewardTotals or { schemaVersion = 1, instructorClaims = 0 }
+		state.retirementRewardTotals.instructorClaims = (state.retirementRewardTotals.instructorClaims or 0) + 1
+		job.retirementRewardKind = "INSTRUCTOR"
 		job.result = reward
 		state.retired[character.characterId] = true
 		characters[character.characterId] = nil
+		log("DE-RETIRE CLAIM_INSTRUCTOR character=" .. tostring(character.characterId)
+			.. " points=" .. tostring(reward.facilityPoints)
+			.. " total=" .. tostring(state.retirementContributions.totalPoints))
 		return { ok = true }
 	end
 

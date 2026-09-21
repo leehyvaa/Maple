@@ -20,7 +20,7 @@ selections = {
     "MasterDataValueLogic": {"CopyValue", "Count"},
     "UniqueSkillEvolutionCatalogLogic": None,
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
-    "FacilityJobApplicationLogic": {"StartLifecycleJob", "StartRetirementMode", "ClaimLifecycleJob", "ClaimLifecycleJobMode", "CancelLifecycleJob", "AssignInstructor", "UnassignInstructor",
+    "FacilityJobApplicationLogic": {"StartLifecycleJob", "StartRetirement", "StartRetirementMode", "StartRetirementWithReward", "ClaimLifecycleJob", "ClaimLifecycleJobMode", "CancelLifecycleJob", "AssignInstructor", "UnassignInstructor",
         "FinalizeUnitOfWork", "SnapshotResult", "Result"},
     "PendingJobComponent": crud | {"EnsureLifecycle", "StartLifecycleJob",
         "AssignLifecycleInstructor", "UnassignLifecycleInstructor", "StartRetirementJob", "HasActiveJobForCharacter", "ClaimLifecycleJob", "CancelLifecycleJob"},
@@ -123,6 +123,13 @@ components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceC
     ["script.SquadDataComponent"] = squads, ["script.PlayerGameplayFactOutboxComponent"] = outbox,
     ["script.PlayerDBManagerComponent"] = manager, ["script.PlayerSaveCoordinatorComponent"] = coordinator}
 owner = {PlayerComponent = {ProfileCode = "fixture-owner"}, GetComponent = function(self, name) return components[name] end}
+function _FacilityLogic:BuildRetirementCandidate(character, skillId)
+    if skillId == nil or skillId == "" then return {ok = false, code = "LEGACY_SKILL_REQUIRED"} end
+    if skillId == "ULTIMATE" then return {ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN"} end
+    return {ok = true, skillId = skillId, legacyLevel = 2, source = "UNIQUE", originInstructorId = ""}
+end
+function _FacilityTrainingPolicyLogic:FindInstructorTendencies(character) return {"str"} end
+function _FacilityTrainingPolicyLogic:GetInstructorGrade(ability) return "NORMAL" end
 for _, component in pairs(components) do component.Entity = owner end
 _PersistenceDomainRegistryLogic.SquadsKey = "Squads"
 _PersistenceDomainRegistryLogic.GameplayFactOutboxKey = "GameplayFactOutbox"
@@ -186,34 +193,48 @@ function fixture()
     }}))
     outbox:RestorePayload("{}")
     saved, attempts, saveFails, stageFails, drainCalls = payloads(), 0, false, false, 0
-    assert(app:StartRetirementMode(owner, starter.characterId, "", "CURRENCY", "start-retire").ok)
-    assert(pending:GetData().lifecycle.jobs.JOB_1.state == "READY")
+    assert(app:StartRetirementMode(owner, starter.characterId, "legacy-skill", "INSTRUCTOR", "start-retire").ok)
+    local started = pending:GetData().lifecycle.jobs.JOB_1
+    assert(started.state == "READY" and started.retirementRewardKind == "INSTRUCTOR")
+    assert(started.legacySkillId == "legacy-skill" and started.legacySkillLevel == 2)
 end
 function claim(action) return app:ClaimLifecycleJob(owner, "JOB_1", action or "claim-original") end
 function assertClaimedOnce()
-    local job = pending:GetData().lifecycle.jobs.JOB_1
+    local lifecycle = pending:GetData().lifecycle
+    local job = lifecycle.jobs.JOB_1
     assert(job.state == "CLAIMED")
-    local reward = job.result.walletReward
-    assert(reward.expedition_token > 0 and reward.low_ore > 0)
-    for key, amount in pairs(reward) do
-        if key ~= "schemaVersion" then assert(resources:GetData().wallet[key] == amount, "wallet repeated: " .. key) end
+    assert(job.result.walletReward == nil)
+    assert(job.result.facilityPoints >= 10)
+    assert(lifecycle.retirementContributions.totalPoints == job.result.facilityPoints)
+    assert(lifecycle.retirementRewardTotals.instructorClaims == 1)
+    local records = 0
+    for key, _ in pairs(lifecycle.retirementRecords) do
+        if key ~= "schemaVersion" then records = records + 1 end
     end
+    assert(records == 0)
+    local instructor = lifecycle.instructors["INST_" .. starter.characterId]
+    assert(instructor.sourceCharacterId == starter.characterId)
+    assert(instructor.inheritedSkillId == "legacy-skill" and instructor.inheritedSkillLevel == 2)
+    assert(resources:GetData().wallet.expedition_token == 0)
+    assert(resources:GetData().wallet.low_ore == 0)
+    assert(resources:GetData().wallet.high_ore == 0)
+    assert(resources:GetData().wallet.rare_resource == 0)
     assert(characters:FindCharacter(starter.characterId) == nil)
     assert(squads:GetData().squads[1].memberIds[1] == "other-member")
     assert(inventory:GetData().equippedByCharacter[starter.characterId] == nil)
     assert(inventory:GetData().items.weapon.boundCharacterId == "")
-    assert(pending:GetData().lifecycle.retirementRewardTotals.currencyClaims == 1)
+    local facts = _HttpService:JSONDecode(outbox.PayloadJson)
+    assert(facts["lifecycle:JOB_1"].factType == "CHARACTER_RETIRE" and facts["lifecycle:JOB_1"].amount == 1)
 end
 function consumeResourceReceiptWindow()
-    local receipt = "retirement-reward:JOB_1"
-    assert(resources:GetData().appliedOps[receipt] == true)
     for index = 1, 32 do
         assert(app:StartLifecycleJob(owner, "SCOUT", "", "scout-start-" .. index).ok)
         local id = "JOB_" .. tostring(pending:GetData().lifecycle.nextSequence)
         assert(app:CancelLifecycleJob(owner, id, "scout-cancel-" .. index).ok)
     end
-    assert(resources:GetData().appliedOps[receipt] == nil, "real FIFO did not evict reward receipt")
     assert(pending:GetData().lifecycle.jobs.JOB_1.state == "CLAIMED")
+    assert(pending:GetData().lifecycle.retirementContributions.totalPoints
+        == pending:GetData().lifecycle.jobs.JOB_1.result.facilityPoints)
     assert(resources:GetData().wallet.scout_ticket == 3)
 end
 """)
@@ -300,6 +321,67 @@ class RetirementClaimRetryRegression(unittest.TestCase):
             saved = payloads()
             assert(claim().ok)
             assertClaimedOnce()
+        """)
+
+    def test_empty_skill_and_old_reward_do_not_start(self):
+        lua.execute("""
+            fixture()
+            local before = payloads()
+            local missing = app:StartRetirementMode(owner, starter.characterId, "", "INSTRUCTOR", "start-empty")
+            assert(not missing.ok and missing.code == "LEGACY_SKILL_REQUIRED")
+            local forbidden = app:StartRetirementMode(owner, starter.characterId, "ULTIMATE", "INSTRUCTOR", "start-grade5")
+            assert(not forbidden.ok and forbidden.code == "LEGACY_TOP_GRADE_FORBIDDEN")
+            for _, kind in ipairs({"CURRENCY", "FACILITY", "RECORD"}) do
+                local rejected = app:StartRetirementWithReward(owner, starter.characterId, "legacy-skill", kind, "start-" .. kind)
+                assert(not rejected.ok and rejected.code == "RETIREMENT_RULE_CHANGED", tostring(rejected.code))
+            end
+            local accepted = app:StartRetirementWithReward(owner, starter.characterId, "legacy-skill", "INSTRUCTOR", "start-retire")
+            assert(accepted.ok)
+            assert(pending:GetData().lifecycle.nextSequence == 1)
+            assertUnchanged(before)
+        """)
+
+    def test_missing_reward_rule_claims_nothing(self):
+        lua.execute("""
+            fixture()
+            local before = payloads()
+            local savedRules = _CharacterLifecycleCatalogLogic.RetirementRewardRules
+            _CharacterLifecycleCatalogLogic.RetirementRewardRules = {}
+            local result = claim("claim-missing-rule")
+            _CharacterLifecycleCatalogLogic.RetirementRewardRules = savedRules
+            assert(not result.ok and result.code == "RETIREMENT_REWARD_RULE_MISSING")
+            assertUnchanged(before)
+            security_error_logs = {}
+            assert(pending:GetData().lifecycle.jobs.JOB_1.state == "READY")
+            assert(pending:GetData().lifecycle.instructors["INST_" .. starter.characterId] == nil)
+        """)
+
+    def test_legacy_retirement_jobs_migrate_without_destroying_history(self):
+        lua.execute("""
+            local function migrate(kind, skill, stateName)
+                local state = _FacilityStatePolicyLogic:CreateState()
+                state.schemaVersion = 4
+                state.retirementContributions.totalPoints = 17.9
+                state.retirementRewardTotals.facilityClaims = 2
+                state.retirementRewardTotals.currencyClaims = 3
+                state.retirementRewardTotals.recordClaims = 4
+                state.jobs.OLD = {jobId = "OLD", kind = "RETIRE", state = stateName,
+                    retirementRewardKind = kind, legacySkillId = skill, seed = 1}
+                return _FacilityStatePolicyLogic:NormalizeState(state)
+            end
+            for _, kind in ipairs({"CURRENCY", "FACILITY", "RECORD"}) do
+                local cancelled = migrate(kind, "", "READY")
+                assert(cancelled.schemaVersion == 5)
+                assert(cancelled.jobs.OLD.state == "CANCELLED")
+                assert(cancelled.retirementContributions.totalPoints == 17)
+                assert(cancelled.retirementRewardTotals.facilityClaims == 2)
+                assert(cancelled.retirementRewardTotals.currencyClaims == 3)
+                assert(cancelled.retirementRewardTotals.recordClaims == 4)
+            end
+            local kept = migrate("INSTRUCTOR", "legacy-skill", "READY")
+            assert(kept.jobs.OLD.state == "READY")
+            local claimed = migrate("CURRENCY", "", "CLAIMED")
+            assert(claimed.jobs.OLD.state == "CLAIMED")
         """)
 
 if __name__ == "__main__":

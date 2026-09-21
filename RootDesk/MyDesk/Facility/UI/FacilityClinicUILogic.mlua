@@ -176,15 +176,29 @@ script FacilityClinicUILogic extends Logic
 		for _, key in ipairs({ "expedition_token", "low_ore", "high_ore", "rare_resource" }) do
 			if (costs[key] or 0) > 0 then table.insert(lines, self:T(key) .. " " .. tostring(wallet[key] or 0) .. " / " .. tostring(costs[key])) end
 		end
+		local pointCost = costs.facilityPoints or 0
+		if pointCost > 0 then
+			local snapshot = _FacilityManagementUILogic.Snapshot or {}
+			local points = (((snapshot.lifecycle or {}).retirementContributions or {}).totalPoints) or 0
+			table.insert(lines, self:T("facility_points") .. " " .. tostring(points) .. " / " .. tostring(pointCost))
+		end
 		return table.concat(lines, "\n")
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean Affordable(table costs)
 		-- Disables confirmation when the latest wallet cannot cover the displayed price.
-		local wallet = (_FacilityManagementUILogic.Snapshot or {}).wallet or {}
+		local snapshot = _FacilityManagementUILogic.Snapshot or {}
+		local wallet = snapshot.wallet or {}
+		local points = (((snapshot.lifecycle or {}).retirementContributions or {}).totalPoints) or 0
 		for key, amount in pairs(costs or {}) do
-			if type(amount) == "number" and key ~= "schemaVersion" and (wallet[key] or 0) < amount then return false end
+			if type(amount) == "number" and key ~= "schemaVersion" then
+				if key == "facilityPoints" then
+					if points < amount then return false end
+				elseif (wallet[key] or 0) < amount then
+					return false
+				end
+			end
 		end
 		return true
 	end
