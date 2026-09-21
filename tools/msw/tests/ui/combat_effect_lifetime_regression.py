@@ -103,6 +103,10 @@ class MissingBuffPresentation(unittest.TestCase):
             local focus=c:GetSourcePresentation('test')
             assert(#armor.casterRuid==32 and #focus.casterRuid==32)
             assert(armor.casterRuid~=focus.casterRuid)
+            source.sourceSkillId='1001003'
+            local iron=c:GetSourcePresentation('test')
+            assert(iron.casterRuid=='e9c90ecd65224980b56903dba89ef856')
+            assert(iron.casterRuid~=armor.casterRuid and iron.casterRuid~=focus.casterRuid)
             assert(armor.hitRuid=='' and focus.hitRuid=='')
             clips={{relativePath='effect',animationRuid='original'}}
             assert(c:GetSourcePresentation('test').casterRuid=='original')
