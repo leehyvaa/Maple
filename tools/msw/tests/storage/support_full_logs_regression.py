@@ -72,6 +72,54 @@ class FullLogsTests(unittest.TestCase):
             end
         ''')
 
+    def test_account_quota_survives_reconnect_and_resets_at_korean_midnight(self):
+        self.lua.execute('''
+            local data={category='BUG',body='quota test',noticeAccepted=true,noticeVersion=6,attachDiagnostics=false}
+            local app=_SupportInquiryApplicationLogic
+            local function send(n) return app:Submit(owner,{},id..tostring(n),data) end
+            now=86400000-32400000+1000
+            assert(send(1).ok)
+            now=now+29999;assert(send(2).code=='RATE_LIMITED')
+            now=now+1;assert(send(2).ok)
+            for i=3,10 do now=now+30000;assert(send(i).ok) end
+            assert(_HttpService:JSONDecode(db['quota:profile']).count==10)
+            assert(send(10).ok) -- same ticket is a read-only confirmation, even at the cap
+            now=now+30000;assert(send(11).code=='DAILY_LIMITED')
+            local other={PlayerComponent={ProfileCode='second',UserId='second'}}
+            assert(app:Submit(other,{},id..'other',data).ok)
+            local midnight=(math.floor((now+32400000)/86400000)+1)*86400000-32400000
+            now=midnight-1;assert(send(11).code=='DAILY_LIMITED')
+            now=midnight;assert(send(11).ok)
+            assert(_HttpService:JSONDecode(db['quota:profile']).count==1)
+        ''')
+
+    def test_failed_commit_does_not_consume_quota_and_corrupt_quota_fails_closed(self):
+        self.lua.execute('''
+            local data={category='BUG',body='quota failure',noticeAccepted=true,noticeVersion=6,attachDiagnostics=false}
+            fail=true
+            assert(not _SupportInquiryApplicationLogic:Submit(owner,session,id,data).ok)
+            assert(db['quota:profile']==nil)
+            fail=false;ackLost=true
+            assert(_SupportInquiryApplicationLogic:Submit(owner,session,id,data).ok)
+            assert(_HttpService:JSONDecode(db['quota:profile']).count==1)
+            assert(_SupportInquiryApplicationLogic:Submit(owner,{},id,data).ok)
+            assert(_HttpService:JSONDecode(db['quota:profile']).count==1)
+            now=now+30000;db['quota:profile']='broken'
+            assert(_SupportInquiryApplicationLogic:Submit(owner,{},id..'x',data).code=='INVALID_STORAGE')
+        ''')
+
+    def test_thirty_second_spacing_is_preserved_across_midnight(self):
+        self.lua.execute('''
+            local data={category='OTHER',body='midnight',noticeAccepted=true,noticeVersion=6,attachDiagnostics=false}
+            now=86400000-32400000-1000
+            assert(_SupportInquiryApplicationLogic:Submit(owner,{},id,data).ok)
+            now=now+1000
+            assert(_SupportInquiryApplicationLogic:Submit(owner,{},id..'b',data).code=='RATE_LIMITED')
+            now=now+29000
+            assert(_SupportInquiryApplicationLogic:Submit(owner,{},id..'b',data).ok)
+            assert(_HttpService:JSONDecode(db['quota:profile']).count==1)
+        ''')
+
     def test_all_500_and_128_survive_upload_storage_retry_and_delete(self):
         self.lua.execute('''
             local first=_SupportInquiryApplicationLogic:Upload(owner,session,id,part(1));assert(first.ok and first.upload.part==1)
@@ -85,7 +133,9 @@ class FullLogsTests(unittest.TestCase):
             assert(preview.previewOnly and preview.diagnosticTotalGroups==500)
             assert(preview.incidentTime==ticket.incidentTime and preview.clientCapturedAtUtcMs==ticket.clientCapturedAtUtcMs)
             assert(#_SupportInquiryPolicyLogic:DecodeCompact(preview.diagnosticsCompact)==15)
-            assert(_SupportInquiryStorageLogic:Delete(result.ticketId).ok and next(db)==nil)
+            assert(_SupportInquiryStorageLogic:Delete(result.ticketId).ok)
+            assert(_HttpService:JSONDecode(db['quota:profile']).count==1)
+            for key in pairs(db) do assert(key=='quota:profile') end
         ''')
 
     def test_missing_corrupt_piece_never_returns_success(self):

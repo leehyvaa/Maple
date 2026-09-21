@@ -31,7 +31,7 @@ function supportShell(b) {
   b.patchComponent(w+'/Title',T,{FontColor:{r:1,g:1,b:1,a:1},VerticalAlignment:512});
   b.upsertComponent(w,B,{...structuredClone(reference.getComponent('ScreenRoot/SafeArea/Window',B)),Transition:0});
   close(b,reference,'ScreenRoot/SafeArea/Window/CloseButton',w+'/Close');
-  b.patch(w+'/Close',{anchor:'top-right',pivot:[.5,.5],pos:[-64/scale.x,-64/scale.y],rect_size:[88,88],display_order:60});
+  b.patch(w+'/Close',{anchor:'top-right',pivot:[.5,.5],pos:[-64/scale.x,-48/scale.y],rect_size:[88,88],display_order:60});
   b.patchComponent(w+'/Close',U,{UIScale:{x:1/scale.x,y:1/scale.y,z:1}});
 }
 function operationsShell(b) {

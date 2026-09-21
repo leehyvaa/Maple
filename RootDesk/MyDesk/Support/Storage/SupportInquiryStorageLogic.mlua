@@ -4,6 +4,31 @@ script SupportInquiryStorageLogic extends Logic
 	property integer CleanupTimer = 0
 
 	@ExecSpace("ServerOnly")
+	method table CheckQuota(string profile, number now)
+		-- One account-owned record survives reconnects; the authenticated request queue
+		-- serializes submissions and Write commits this counter with the ticket atomically.
+		if not _OperatorAccountInspectionLogic:IsProfileCode(profile) then return {ok=false,code="AUTH_INVALID"} end
+		local key="quota:"..profile
+		local code,raw=_DataStorageService:GetGlobalDataStorage(self.StorageName):GetAndWait(key)
+		if code~=0 and code~=1000002 then return {ok=false,code="STORAGE_READ_FAILED"} end
+		local day=math.floor((now+32400000)/86400000)
+		local quota={schemaVersion=1,day=day,count=0,lastAcceptedUtcMs=0}
+		if code==0 and raw~=nil and raw~="" then
+			local ok,value=pcall(function() return _HttpService:JSONDecode(raw) end)
+			if not ok or type(value)~="table" or value.schemaVersion~=1
+				or not _CoreSchemaLogic:IsFiniteInteger(value.day,0,day)
+				or not _CoreSchemaLogic:IsFiniteInteger(value.count,0,10)
+				or not _CoreSchemaLogic:IsFiniteInteger(value.lastAcceptedUtcMs,0,now) then return {ok=false,code="INVALID_STORAGE"} end
+			quota=value
+			if quota.day~=day then quota.day=day quota.count=0 end
+		end
+		if quota.count>=10 then return {ok=false,code="DAILY_LIMITED"} end
+		if quota.lastAcceptedUtcMs>0 and now-quota.lastAcceptedUtcMs<30000 then return {ok=false,code="RATE_LIMITED"} end
+		quota.count=quota.count+1 quota.lastAcceptedUtcMs=now
+		return {ok=true,code="OK",key=key,value=quota}
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ReadHeader(string key)
 		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false, code="INVALID_INPUT"} end
 		local observation = nil
@@ -68,6 +93,8 @@ script SupportInquiryStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Write(table ticket)
 		-- Commit the inbox header and all evidence pieces in one native transaction.
+		local quota=self:CheckQuota(ticket.profileCode,ticket.createdAtUtcMs)
+		if not quota.ok then return quota end
 		local raw=_HttpService:JSONEncode(ticket)
 		if #raw>650000 then return {ok=false,code="INVALID_INPUT"} end
 		local tagged,manifest={},nil
@@ -94,12 +121,13 @@ script SupportInquiryStorageLogic extends Logic
 		end
 		local key=DataStorageKeyInfo(ticket.ticketId,"","inquiry")
 		local observation=nil
-		local methodName=manifest~=nil and "TransactSetByInfoAndWait" or "SetByInfoAndWait"
+		local methodName="TransactSetByInfoAndWait"
 		tagged[key]=headerRaw
+		tagged[DataStorageKeyInfo(quota.key,"","inquiry-quota")]=_HttpService:JSONEncode(quota.value)
 		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SUPPORT_WRITE",methodName,tagged,0,"",1) end)
 		local storage=_DataStorageService:GetGlobalDataStorage(self.StorageName)
 		local code=0
-		if manifest~=nil then code=storage:TransactSetByInfoAndWait(tagged) else code=storage:SetByInfoAndWait(key,headerRaw) end
+		code=storage:TransactSetByInfoAndWait(tagged)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
 		if code==0 then
 			log("DE-SUPPORT STORED bytes="..tostring(#raw).." parts="..tostring(manifest~=nil and manifest.total or 0))

@@ -74,15 +74,18 @@ b.panel(w+'/Form/CategoryMenu/List',{pos:[-345,97],rect_size:[470,360],image_rui
 });
 // No title-strip artwork in the disclosure: text, scroll viewport and close
 // button have separate bounds. Runtime sizes the card to its rendered text.
-b.panel(w+'/Form/NoticePopup',{rect_size:[1500,850],image_ruid:R.inner,color:'#FFFFFF',raycast:true,enable:false});
+b.button(w+'/Form/NoticePopup','',{rect_size:[7680,4320],image_ruid:R.inner,enable:false});
+b.patchComponent(w+'/Form/NoticePopup','MOD.Core.ButtonComponent',{Transition:0});
 b.patchComponent(w+'/Form/NoticePopup','MOD.Core.SpriteGUIRendererComponent',{Color:{r:1,g:1,b:1,a:0}});
 b.patch(w+'/Form/NoticePopup',{display_order:200});
-b.panel(w+'/Form/NoticePopup/Card',{rect_size:[1240,500],image_ruid:R.inner,color:'#FFF9EF',raycast:true});
+b.panel(w+'/Form/NoticePopup/Card',{rect_size:[1200,328],image_ruid:R.inner,color:'#FFF9EF',raycast:true});
+// Consume clicks on the card itself; only the surrounding overlay dismisses it.
+b.upsertComponent(w+'/Form/NoticePopup/Card','MOD.Core.ButtonComponent',{Enable:true,Transition:0});
 text(w+'/Form/NoticePopup/Card/Title',[0,200],[1140,44],30);
 b.patch(w+'/Form/NoticePopup/Card/Title',{enable:false});
-b.scrollLayout(w+'/Form/NoticePopup/Card/Content',{pos:[0,52],rect_size:[1140,280],layout_type:1,spacing:0,use_scroll:true,v_scroll_dir:3,scroll_bar_visible:2,padding:[0,0,0,0]});
+b.scrollLayout(w+'/Form/NoticePopup/Card/Content',{pos:[0,0],rect_size:[1140,280],layout_type:1,spacing:0,use_scroll:true,v_scroll_dir:3,scroll_bar_visible:2,padding:[0,0,0,0]});
 text(w+'/Form/NoticePopup/Card/Content/Text',[0,0],[1100,280],26);
-button(w+'/Form/NoticePopup/Card/Close',[0,-180],[260,88]);
+if(b.find(w+'/Form/NoticePopup/Card/Close')) b.remove(w+'/Form/NoticePopup/Card/Close');
 b.empty(w+'/Inbox',{rect_size:[1520,780],enable:false});
 for(let i=1;i<=5;i++)button(w+'/Inbox/Row'+i,[-536,299-(i-1)*124],[420,106]);
 button(w+'/Inbox/Refresh',[-646,-313],[210,76]);

@@ -93,6 +93,41 @@ class CaseCollectTests(unittest.TestCase):
             assert(not controls['Inbox/Export/Next'].Enable)
         ''')
 
+    def test_rate_refusal_releases_draft_but_uncertain_failure_keeps_identity(self):
+        source=(Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Support/UI/SupportInquiryUILogic.mlua').read_text(encoding='utf-8')
+        body=re.search(r'^\thandler OnResult\(UIPresentationEvent event\)\s*\n(.*?)^\tend\s*$',source,re.M|re.S).group(1)
+        self.lua.globals()._SupportInquiryUILogic.OnResult=self.lua.eval('function(self,event)\n'+body+'\nend')
+        self.lua.execute('''
+            view.ScreenRoot={Enable=true};view.RequestAction='SUBMIT';view.InboxMode=false
+            view.NoticeAccepted=true;view.Category='BUG'
+            local body=view:Control('Form/Body').TextGUIRendererInputComponent
+            local incident=view:Control('Form/IncidentTime').TextGUIRendererInputComponent
+            body.Text='original';incident.Text='5 minutes ago'
+            local responseCode='SUPPORT_UNAVAILABLE'
+            _UIPresentationEventBusLogic={
+                DecodePresentationEnvelope=function() return {clientActionId='request',ok=false,code=responseCode,payloadJson='{}'} end,
+                DecodeObject=function() return {} end}
+            view.RefreshForm=function() end
+            view.RequestId='request';view.SubmissionId='original-id';view.SubmissionJson='frozen-original'
+            local event={Topic='REQUEST_RESULT',Action='SupportInquirySUBMIT',PayloadJson='{}'}
+            view:OnResult(event)
+            assert(status=='unconfirmed' and view.SubmissionId=='original-id' and view.SubmissionJson=='frozen-original')
+            responseCode='RATE_LIMITED';view.RequestId='request'
+            view._T.uploadNextAt=123;view._T.uploadPart=2
+            view:OnResult(event)
+            assert(status=='rate_limited' and view.SubmissionJson=='' and view.SubmissionId=='')
+            assert(view._T.uploadNextAt==nil and view._T.uploadPart==nil)
+            assert(body.Text=='original' and incident.Text=='5 minutes ago' and view.NoticeAccepted)
+            body.Text='edited';view.Category='FEEDBACK'
+            _UtilLogic.NewGuid=function() return 'new-submission-id' end
+            _UtcSchedulePolicyLogic={NowUtcMs=function()return 200000 end}
+            _SupportDiagnosticLogic={Capture=function()return {compact='',rows={}} end}
+            view.SendSubmissionPart=function() end
+            view:Submit()
+            local submitted=_HttpService:JSONDecode(view.SubmissionJson)
+            assert(view.SubmissionId=='new-submission-id' and submitted.body=='edited' and submitted.category=='FEEDBACK')
+        ''')
+
     def test_revoked_access_resets_even_during_export(self):
         source=(Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Support/UI/SupportInquiryUILogic.mlua').read_text(encoding='utf-8')
         body=re.search(r'^\thandler OnResult\(UIPresentationEvent event\)\s*\n(.*?)^\tend\s*$',source,re.M|re.S).group(1)

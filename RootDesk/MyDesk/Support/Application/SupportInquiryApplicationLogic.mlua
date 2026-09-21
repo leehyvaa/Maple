@@ -20,7 +20,7 @@ script SupportInquiryApplicationLogic extends Logic
 				or not _CoreSchemaLogic:IsFiniteInteger(data.header.diagnosticGroups,1,500)
 				or data.header.diagnosticFormat~=3 or data.header.diagnosticsCompact~=nil then return {ok=false,code="INVALID_INPUT"} end
 			if now<(session.supportUploadNextAt or 0) then return {ok=false,code="RATE_LIMITED"} end
-			session.supportUploadNextAt=now+60000
+			session.supportUploadNextAt=now+30000
 			upload={id=requestId,total=data.total,bytes=data.bytes,header=data.header,parts={},expires=now+300000}
 			session.supportUpload=upload
 		end
@@ -54,8 +54,8 @@ script SupportInquiryApplicationLogic extends Logic
 		if not read.ok then return read end
 		if read.ticket ~= nil then return {ok=true,code="OK",ticketId=key} end
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
-		if now < (session.supportNextSubmitAt or 0) then return {ok=false,code="RATE_LIMITED"} end
-		session.supportNextSubmitAt=now+60000
+		-- Persistent quota and 30-second spacing are committed by storage with the ticket.
+		if now<(session.supportNextSubmitAt or 0) then return {ok=false,code="RATE_LIMITED"} end
 		local diagnostics, compact, summary = {}, "", nil
 		if data.attachDiagnostics then
 			local policy = _SupportInquiryPolicyLogic
@@ -86,7 +86,10 @@ script SupportInquiryApplicationLogic extends Logic
 		end
 		ticket=_MasterDataValueLogic:CopyJsonSafe(ticket)
 		local result=_SupportInquiryStorageLogic:Write(ticket)
-		if result.ok then pcall(function() _SupportDiscordStorageLogic:Queue(key) end) end
+		if result.ok then
+			session.supportNextSubmitAt=now+30000
+			pcall(function() _SupportDiscordStorageLogic:Queue(key) end)
+		end
 		result.ticketId=key
 		return result
 	end

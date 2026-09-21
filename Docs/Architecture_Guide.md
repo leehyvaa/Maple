@@ -4,7 +4,9 @@
 
 클라이언트 진단은 2시간·500개 묶음의 메모리 버퍼를 사용하고, 동의한 첨부의 모든 보유 묶음을 분할 전송한다. 서버 지급·거래 증거는 `OperatorAccountInspectionLogic`가 기존 영수증/계정 저장본에서 읽어 `SERVER_PERSISTED`로 구분한다. `accountinspect <ProfileCode> [purchaseId]`의 선택 인자는 `PaidCrystalReceiptStorageLogic`를 통해 영구 지급 영수증 한 건만 추가 대조한다. 클라이언트 첨부는 서버 증거로 취급하지 않는다. 상점/우편 지급 요약은 Resources.supportReceipts에 기존 원자 저장과 함께 보관한다. 선택 인자의 ref: 접두사는 요청/업무 식별자 검색이다.
 
-`SupportInquiryUILogic` → `GameRequestBridgeSupportInquiryLogic` → `SupportInquiryApplicationLogic` → `SupportInquiryStorageLogic`가 문의를 처리한다. 인증된 요청 큐와 기존 운영자 권한/감사를 재사용하고 계정 도메인 저장과 분리한다. `SupportDiagnosticLogic`의 현재 접속 메모리 기록은 문의 처리와 게임 기록 수집·이용에 동의한 뒤 전송 시 자동 첨부하며 `SupportInquiryPolicyLogic`가 서버에서도 필드를 제한한다. 발생 시점 문자열과 선택적 `clientCapturedAtUtcMs`는 UI에서 최초 전송 시 동결하고 Policy 검증 후 저장·알림·통합 기록에 전달한다. HTML 시간 필터는 PC에서만 수행한다. 계정 조회는 기존 `accountinspect` 경로로 넘긴다. 고정 문의 담당 역할과 개인정보 처리 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
+`SupportInquiryUILogic` → `GameRequestBridgeSupportInquiryLogic` → `SupportInquiryApplicationLogic` → `SupportInquiryStorageLogic`가 문의를 처리한다. 인증된 요청 큐와 기존 운영자 권한/감사를 재사용하고 계정 도메인 저장과 분리한다. `SupportDiagnosticLogic`의 현재 접속 메모리 기록은 문의 처리와 게임 기록 수집·이용에 동의한 뒤 전송 시 자동 첨부하며 `SupportInquiryPolicyLogic`가 서버에서도 필드를 제한한다. 발생 시점 문자열과 선택적 `clientCapturedAtUtcMs`는 UI에서 최초 전송 시 동결하고 Policy 검증 후 저장·알림·통합 기록에 전달한다. HTML 시간 필터는 PC에서만 수행한다. 계정 조회는 기존 `accountinspect` 경로로 넘긴다. 문의 접수 성공 UI는 동결된 제출 분류와 서버 문의 번호로 완료 안내를 준비한 뒤 홈 닫힘 전환 완료를 기다린다. `NoticePopupLogic`의 공통 큐와 확인 동작을 재사용하며, `NoticeQueuePolicyLogic`는 선택적 title/confirmText를 보존한다. 접수 안내 카드는 기존 팝업 패널과 배타적으로 표시한다. 고정 문의 담당 역할과 개인정보 처리 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
+
+문의는 계정당 30초 간격, 한국 시간 자정 기준 하루 10건으로 제한한다. 성공 접수 수와 마지막 접수 시각은 문의 저장소의 계정별 할당량 키에 문의·첨부와 원자 저장하며 재접속에도 유지한다. 중복 재확인은 횟수를 늘리지 않는다. 간격/일일 한도 거절은 원문을 유지하고 입력·동의·발송 잠금을 해제하며 각각 `ui.support.rate_limited`/`ui.support.daily_limited`를 표시한다. 응답 유실은 동일 문의 번호와 동결 원문을 유지한다.
 
 ## 전술행동·변이 난이도 경계 (2026-09-18)
 

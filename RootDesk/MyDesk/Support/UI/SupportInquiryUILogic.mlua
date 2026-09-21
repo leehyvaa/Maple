@@ -28,6 +28,8 @@ script SupportInquiryUILogic extends Logic
 	method string Copy(string key)
 		-- Keep the screen's finite locale contract explicit for validation and unknown categories.
 		local keys={privacy_hint="ui.support.privacy_hint",category_label="ui.support.category_label",body_label="ui.support.body_label",notice_detail="ui.support.notice_detail",details="ui.support.details",accept="ui.support.accept",attach="ui.support.attach",body_hint="ui.support.body_hint",
+			daily_limited="ui.support.daily_limited",rate_limited="ui.support.rate_limited",receipt_title="ui.support.receipt_title",receipt_confirm="ui.support.receipt_confirm",receipt_BUG="ui.support.receipt_BUG",
+			receipt_FEEDBACK="ui.support.receipt_FEEDBACK",receipt_PAYMENT="ui.support.receipt_PAYMENT",receipt_OTHER="ui.support.receipt_OTHER",
 			incident_label="ui.support.incident_label",incident_hint="ui.support.incident_hint",incident_guide="ui.support.incident_guide",incident_empty="ui.support.incident_empty",
 			BUG="ui.support.BUG",close="ui.support.close",empty="ui.support.empty",failed="ui.support.failed",
 			FEEDBACK="ui.support.FEEDBACK",forbidden="ui.support.forbidden",guide="ui.support.guide",
@@ -61,7 +63,7 @@ script SupportInquiryUILogic extends Logic
 		for _,category in ipairs({"BUG","FEEDBACK","PAYMENT","OTHER"}) do self:Wire("Form/CategoryMenu/List/"..category,category) end
 		self:Wire("Form/Category","CATEGORY")
 		self:Wire("Form/CategoryMenu","CATEGORY_CLOSE")
-		self:Wire("Form/NoticePopup/Card/Close","DETAILS_CLOSE")
+		self:Wire("Form/NoticePopup","DETAILS_CLOSE")
 		self:Wire("Form/Notice","NOTICE")
 		self:Wire("Form/Notice/CheckBox","NOTICE")
 		self:Wire("Form/Details","DETAILS")
@@ -82,7 +84,7 @@ script SupportInquiryUILogic extends Logic
 		if not self.ScreenRoot.Enable then return end
 		if action=="CLOSE" then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME","") return end
 		if action=="DETAILS_CLOSE" then self.NoticeExpanded=false self:RefreshForm() return end
-		if action=="DETAILS" then self.NoticeExpanded=true self.CategoryExpanded=false self:RefreshForm() return end
+		if action=="DETAILS" then self.NoticeExpanded=not self.NoticeExpanded self.CategoryExpanded=false self:RefreshForm() return end
 		if self.NoticeExpanded then return end
 		if action=="CATEGORY_CLOSE" then self.CategoryExpanded=false self:RefreshForm() return end
 		if self.RequestId ~= "" then return end
@@ -138,13 +140,11 @@ script SupportInquiryUILogic extends Logic
 		label.TextGUIRendererComponent.Text=details
 		local height=math.ceil(label.TextGUIRendererComponent:GetPreferredHeight(details,1100))+16
 		local viewportHeight=math.min(500,math.max(120,height))
-		local cardHeight=viewportHeight+144
+		local cardHeight=viewportHeight+48
 		label.UITransformComponent.RectSize=Vector2(1100,height)
-		self:Control("Form/NoticePopup/Card").UITransformComponent.RectSize=Vector2(1240,cardHeight)
+		self:Control("Form/NoticePopup/Card").UITransformComponent.RectSize=Vector2(1200,cardHeight)
 		self:Control("Form/NoticePopup/Card/Content").UITransformComponent.RectSize=Vector2(1140,viewportHeight)
-		self:Control("Form/NoticePopup/Card/Content").UITransformComponent.anchoredPosition=Vector2(0,52)
-		self:Control("Form/NoticePopup/Card/Close").TextGUIRendererComponent.Text=self:Copy("close")
-		self:Control("Form/NoticePopup/Card/Close").UITransformComponent.anchoredPosition=Vector2(0,-cardHeight/2+70)
+		self:Control("Form/NoticePopup/Card/Content").UITransformComponent.anchoredPosition=Vector2(0,0)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -305,6 +305,16 @@ script SupportInquiryUILogic extends Logic
 		local envelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
 		if envelope==nil or envelope.clientActionId ~= self.RequestId then return end
 		self.RequestId=""
+		if self.RequestAction=="SUBMIT" and not envelope.ok and (envelope.code=="RATE_LIMITED" or envelope.code=="DAILY_LIMITED") then
+			-- A confirmed pre-save refusal is not an ambiguous delivery. Preserve the draft,
+			-- but release the frozen request so category, consent and message remain editable.
+			self.SubmissionJson="" self.SubmissionId=""
+			self._T.uploadNextAt=nil self._T.uploadPart=nil
+			self:RefreshForm()
+			self:Status(envelope.code=="DAILY_LIMITED" and "daily_limited" or "rate_limited")
+			log("DE-SUPPORT SUBMIT_REJECTED code="..envelope.code.." draftEditable=true")
+			return
+		end
 		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
 		if not envelope.ok or payload==nil then
 			self._T.caseParts=nil
@@ -323,12 +333,19 @@ script SupportInquiryUILogic extends Logic
 				self._T.uploadPart=payload.upload.part+1 self._T.uploadNextAt=_UtilLogic.ElapsedSeconds+0.6
 				return
 			end
+			if type(payload.ticketId)~="string" or payload.ticketId=="" then self:Status("unconfirmed") return end
+			-- The frozen submission owns the category even when confirming an earlier retry.
+			local submitted=_HttpService:JSONDecode(self.SubmissionJson)
+			local category=submitted.category or self.Category
+			self._T.pendingReceipt={title=self:Copy("receipt_title"),message=self:Copy("receipt_"..category),
+				confirmText=self:Copy("receipt_confirm"),reason="SUPPORT_RECEIVED_"..category,dedupKey=payload.ticketId}
 			self._T.uploadNextAt=nil self._T.uploadPart=nil
 			self.SubmissionJson="" self.SubmissionId=""
 			self:Control("Form/Body").TextGUIRendererInputComponent.Text=""
 			self:Control("Form/IncidentTime").TextGUIRendererInputComponent.Text=""
 			self.AttachDiagnostics=false self.NoticeAccepted=false self:RefreshForm()
-			self:Control("Status").TextGUIRendererComponent.Text=self:Copy("sent").."\n"..tostring(payload.ticketId)
+			self:Control("Status").TextGUIRendererComponent.Text=""
+			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME","")
 		elseif self.RequestAction=="LIST" then
 			self.Rows=payload.rows or {} self.Cursor=payload.cursor or ""
 			self:RenderRows() self:Status(#self.Rows>0 and "select" or "empty")
@@ -368,6 +385,12 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Present the receipt only after the inquiry close transition has finished.
+		if self._T.pendingReceipt~=nil and _UITransitionStatusLogic:IsIdle() and not self.ScreenRoot.Enable then
+			if _UIScreenStateLogic.CurrentScreen=="PRODUCT_HOME" then
+				if _NoticePopupLogic:ShowNotice(self._T.pendingReceipt) then self._T.pendingReceipt=nil end
+			else self._T.pendingReceipt=nil end
+		end
 		-- Progress polling reuses READ authorization; the server serves this from memory only.
 		if self._T.uploadNextAt~=nil and self.ScreenRoot.Enable and not self.InboxMode and self.RequestId==""
 			and _UtilLogic.ElapsedSeconds>=self._T.uploadNextAt then self._T.uploadNextAt=nil self:SendSubmissionPart() end
@@ -398,6 +421,7 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		self._T.pendingReceipt=nil
 		self._T.uploadNextAt=nil self._T.uploadPart=nil
 		self._T.caseParts=nil
 		self._T.caseExport=nil

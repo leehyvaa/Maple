@@ -17,6 +17,8 @@ class SupportInquiryTests(unittest.TestCase):
             owner={PlayerComponent={ProfileCode='real_profile',UserId='actual_user'},_T={}}
             owner.GetComponent=function(self) return self end
             _UtcSchedulePolicyLogic={NowUtcMs=function()return now end}
+            _OperatorAccountInspectionLogic={IsProfileCode=function() return true end}
+            _CoreSchemaLogic={IsFiniteInteger=function(_,x,a,b)return type(x)=='number' and x==math.floor(x) and x>=a and x<=b end}
             _OperatorAccountInspectionLogic.IsProfileCode=function(_,v)return v=='real_profile' end
             _SupportInquiryStorageLogic={
                 Read=function(_,key) reads=reads+1; return {ok=true,ticket=tickets[key]} end,
@@ -255,15 +257,21 @@ class InquiryStorageTests(unittest.TestCase):
         self.lua.execute('''
             code=0;raw='';written={};deleted={};now=1000;writeCode=0
             _UtcSchedulePolicyLogic={NowUtcMs=function()return now end}
+            _OperatorAccountInspectionLogic={IsProfileCode=function() return true end}
+            _CoreSchemaLogic={IsFiniteInteger=function(_,x,a,b)return type(x)=='number' and x==math.floor(x) and x>=a and x<=b end}
             DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
             _DataStorageService={GetGlobalDataStorage=function(_,name)
                 assert(name=='DE_SUPPORT_INQUIRIES_V1')
                 return {GetAndWait=function()return code,raw end,
                     SetByInfoAndWait=function(_,key,value)assert(key.Tag=='inquiry');written[key.Key]=value;raw=value;return writeCode end,
+                    TransactSetByInfoAndWait=function(_,kv)
+                        for key,value in pairs(kv) do written[key.Key]=value;if key.Tag=='inquiry' then raw=value end end
+                        return writeCode
+                    end,
                     DeleteAndWait=function(_,key)deleted[key]=true;return 0 end,
                     GetPagesAndWait=function()return 0,pages end}
             end}
-            ticket={schemaVersion=1,ticketId='ticket:abc:1234567890123456',body='test',expiresAtUtcMs=10000}
+            ticket={schemaVersion=1,ticketId='ticket:abc:1234567890123456',profileCode='abc',createdAtUtcMs=now,body='test',expiresAtUtcMs=10000}
         ''')
 
     def test_both_native_missing_encodings(self):
