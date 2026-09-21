@@ -91,7 +91,7 @@ class CombatEffectLifetime(unittest.TestCase):
 class MissingBuffPresentation(unittest.TestCase):
     def test_missing_buffs_have_distinct_clips_without_overriding_source(self):
         h = create_harness()
-        h.load_class('SkillSourceCatalogLogic', only={'GetSourcePresentation'})
+        h.load_class('SkillSourceCatalogLogic', only={'GetSourcePresentation', 'GetPresentationFallback'})
         h.lua.execute('''
             local c=_SkillSourceCatalogLogic
             local source={sourceSkillKey='test',sourceSkillId='2001003',displayName='Armor',skillKind='ACTIVE'}
@@ -111,7 +111,7 @@ class MissingBuffPresentation(unittest.TestCase):
             clips={{relativePath='effect',animationRuid='original'}}
             assert(c:GetSourcePresentation('test').casterRuid=='original')
             clips={}; source.skillKind='PASSIVE'
-            assert(c:GetSourcePresentation('test').casterRuid=='')
+            assert(c:GetSourcePresentation('test').sourceKind=='PASSIVE')
             source.skillKind='ACTIVE'; source.sourceSkillId='unmapped'
             assert(c:GetSourcePresentation('test').casterRuid=='')
         ''')

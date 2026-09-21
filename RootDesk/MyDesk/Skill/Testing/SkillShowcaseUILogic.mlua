@@ -188,7 +188,7 @@ script SkillShowcaseUILogic extends Logic
 		self.ClipIndex = 0
 		self.Elapsed = 0
 		local entry = self.Filtered[self.Selected]
-		self.Clips = _SkillSourceCatalogLogic:GetAnimations(entry.sourceSkillKey)
+		self.Clips = _SkillSourceCatalogLogic:GetPresentationAnimations(entry.sourceSkillKey)
 		if entry.evolution or entry.monster then
 			self.Clips={}
 			local visual=entry.monster and _MonsterSkillCatalogLogic:GetPresentation(entry.sourceSkillKey) or _UniqueSkillEvolutionCatalogLogic:GetPresentation(entry.sourceSkillKey,1)
@@ -200,8 +200,15 @@ script SkillShowcaseUILogic extends Logic
 		local resource = #self.Clips == 0 and "연출 리소스 없음" or "연출 " .. tostring(#self.Clips) .. "개"
 		self:Label("/Status", (connected and "전투 연결됨" or "연출 확인 전용 · 전투 미연결") .. "  |  " .. resource)
 		self:Label("/Details", "원본 분류: " .. entry.jobLine .. " / " .. entry.jobBranch
-			.. "\n" .. (entry.skillKind == "PASSIVE" and "패시브 · 발동 모션을 만들지 않습니다." or "액티브 · 공통 시전 모션과 보유 이펙트를 재생합니다.")
-			.. "\n리소스 매칭: " .. entry.matchStatus .. " · 원본 ID " .. entry.sourceSkillId)
+			.. "\n" .. (entry.skillKind == "PASSIVE" and "패시브 · 시연용 연출입니다. 실제 전투의 상시 효과는 그대로 유지됩니다." or "액티브 · 공통 시전 모션과 보유 이펙트를 재생합니다.")
+			.. "\n원본 조사: " .. entry.matchStatus .. " · 원본 ID " .. entry.sourceSkillId)
+		if not entry.evolution and not entry.monster then
+			local presentation = _SkillSourceCatalogLogic:GetSourcePresentation(entry.sourceSkillKey)
+			if presentation ~= nil and presentation.presentationReference ~= nil then
+				self:Label("/Details", self:Find("/Details").TextGUIRendererComponent.Text
+					.. "\n보완 연출: " .. presentation.presentationReference)
+			end
+		end
 		if entry.evolution then
 			local rule=_UniqueSkillEvolutionCatalogLogic:Get(entry.sourceSkillKey,1)
 			self:Label("/Details",_UniqueSkillEvolutionCatalogLogic:Describe(entry.sourceSkillKey,1).."\n사용 이펙트: "..rule.visualName)
@@ -253,9 +260,6 @@ script SkillShowcaseUILogic extends Logic
 			visual.casterRuid, visual.hitRuid, visual.projectileRuid = clip.animationRuid, "", ""
 			if string.find(clip.relativePath, "hit/", 1, true) ~= nil then visual.casterRuid, visual.hitRuid = "", clip.animationRuid end
 			if clip.relativePath == "ball" then visual.casterRuid, visual.projectileRuid = "", clip.animationRuid end
-		elseif entry.skillKind == "PASSIVE" and not entry.evolution and not entry.monster then
-			self:Label("/Playback", "패시브: 능력치 효과는 실제 전투에서 확인 · 개별 클립이 있으면 선택 가능")
-			return
 		end
 		if visual.casterRuid == "" and visual.hitRuid == "" and visual.projectileRuid == "" then
 			self:Label("/Playback", #self.Clips == 0 and "보유 연출 없음 · 다른 스킬을 선택해 주세요." or "기본 시전/타격 클립 없음 · 개별 클립 버튼으로 확인하세요.")
