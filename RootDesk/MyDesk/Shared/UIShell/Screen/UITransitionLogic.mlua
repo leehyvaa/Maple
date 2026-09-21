@@ -210,6 +210,8 @@ script UITransitionLogic extends Logic
 		log("DE-UI LAYOUT_BEFORE_FADE action=" .. action)
 		fade.waitDispatch = _UIScreenStateLogic.CurrentScreen == "DUNGEON_EXPEDITION"
 			and _ExpeditionDispatchUILogic.RequestPhase == "LOADING:REFRESH"
+		fade.waitAdmin = _UIScreenStateLogic.CurrentScreen == "OPERATIONS_ADMIN"
+			and _OperationsAdminUILogic.AuthorizationRequestId ~= ""
 		local preset = _UIMotionPresetCatalogLogic:Resolve("FADE_IN", nil)
 		fade.duration = preset ~= nil and preset.durationSeconds or 0.16
 		self.State = "CROSS_FADING"
@@ -219,7 +221,7 @@ script UITransitionLogic extends Logic
 			.. " generation=" .. tostring(generation)
 			.. " deferredHomeReturn=" .. tostring(fade.deferHomeReturn)
 			.. " outgoingAlpha=" .. tostring(fade.outgoing ~= nil and fade.outgoing.startAlpha or 0))
-		if _ClientDisplaySettingsLogic:IsReducedMotion() and not fade.waitDispatch then
+		if _ClientDisplaySettingsLogic:IsReducedMotion() and not fade.waitDispatch and not fade.waitAdmin then
 			self:Finish()
 			return
 		end
@@ -234,6 +236,16 @@ script UITransitionLogic extends Logic
 		-- Writes both opacities from one progress value; neither root is disabled until completion.
 		local fade = self.CrossFade
 		if fade == nil then self:Finish(); return end
+		if fade.waitAdmin then
+			if _OperationsAdminUILogic.AuthorizationRequestId ~= "" then
+				self.StateElapsed = 0
+				return
+			end
+			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
+			fade.waitAdmin = false
+			self.StateElapsed = 0
+			log("DE-UI ADMIN_READY_BEFORE_FADE")
+		end
 		if fade.waitDispatch then
 			-- Retain the outgoing screen until refreshed cards and final geometry are ready.
 			if _ExpeditionDispatchUILogic.RequestPhase ~= "IDLE" then

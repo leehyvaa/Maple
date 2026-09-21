@@ -199,6 +199,8 @@ script OperationsAdminUILogic extends Logic
 		self.Handlers.audit = self.AuditTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("AUDIT") end)
 		self.Handlers.account = self.AccountTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("ACCOUNT") end)
 		self.Handlers.supportInbox = self.SupportInboxButton.Entity:ConnectEvent(ButtonClickEvent, function() _UIScreenStateLogic:Navigate("OPEN_SUPPORT_INBOX","") end)
+		self.Handlers.accounts = self:Control("AccountsButton"):ConnectEvent(ButtonClickEvent, function() self:OpenCommandConsole("accounts list") end)
+		self.Handlers.exportAll = self:Control("ExportAllButton"):ConnectEvent(ButtonClickEvent, function() self:OpenCommandConsole("accounts archive 1000") end)
 		self.Handlers.command = self.OpenCommandButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() self:OpenCommandConsole("") end)
 		self.Handlers.apply = self.ApplyButton.Entity:ConnectEvent(ButtonClickEvent, self.PrepareApply)
@@ -407,7 +409,7 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Hides the operator modal without disconnecting lifetime handlers.
-		self.ScreenRoot.Enable = false
+		if self.ScreenRoot ~= _UIScreenStateLogic.TransitionRetainedRoot then self.ScreenRoot.Enable = false end
 		self.ConfirmPopup.Enable = false
 		self.PendingCommand = ""
 		self.AuthorizationRequestId = ""
@@ -431,6 +433,8 @@ script OperationsAdminUILogic extends Logic
 		self.AuditTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.audit)
 		self.AccountTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.account)
 		self.SupportInboxButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.supportInbox)
+		self:Control("AccountsButton"):DisconnectEvent(ButtonClickEvent, self.Handlers.accounts)
+		self:Control("ExportAllButton"):DisconnectEvent(ButtonClickEvent, self.Handlers.exportAll)
 		self.OpenCommandButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.command)
 		self.ApplyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.apply)
 		self.DeleteButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.delete)

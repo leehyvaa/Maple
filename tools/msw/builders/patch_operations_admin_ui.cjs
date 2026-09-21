@@ -66,6 +66,7 @@ for(const [name,pos,size] of [['Top',[0,890],[3840,1130]],['Bottom',[0,-890],[38
 for (const path of dynamicLabels) {
   b.patchComponent(path,'MOD.Core.TextGUIRendererComponent',{Text:'',IsLocalizationKey:false});
 }
+require('./lib/support_screen_shells.cjs').operationsShell(b);
 b.write('ui/OperationsAdminUI.ui');
 const file='RootDesk/MyDesk/Data/Catalogs/LocalizedUIBindingData.csv';
 const lines=fs.readFileSync(file,'utf8').trimEnd().split(/\r?\n/);

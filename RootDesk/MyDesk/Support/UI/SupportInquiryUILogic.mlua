@@ -5,6 +5,8 @@ script SupportInquiryUILogic extends Logic
 	property boolean InboxMode = false
 	property boolean AttachDiagnostics = false
 	property boolean NoticeAccepted = false
+	property boolean NoticeExpanded = false
+	property boolean CategoryExpanded = false
 	property string Category = "BUG"
 	property string RequestId = ""
 	property string RequestAction = ""
@@ -25,7 +27,8 @@ script SupportInquiryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string Copy(string key)
 		-- Keep the screen's finite locale contract explicit for validation and unknown categories.
-		local keys={accept="ui.support.accept",attach="ui.support.attach",body_hint="ui.support.body_hint",
+		local keys={privacy_hint="ui.support.privacy_hint",category_label="ui.support.category_label",body_label="ui.support.body_label",notice_detail="ui.support.notice_detail",details="ui.support.details",accept="ui.support.accept",attach="ui.support.attach",body_hint="ui.support.body_hint",
+			incident_label="ui.support.incident_label",incident_hint="ui.support.incident_hint",incident_guide="ui.support.incident_guide",incident_empty="ui.support.incident_empty",
 			BUG="ui.support.BUG",close="ui.support.close",empty="ui.support.empty",failed="ui.support.failed",
 			FEEDBACK="ui.support.FEEDBACK",forbidden="ui.support.forbidden",guide="ui.support.guide",
 			inbox="ui.support.inbox",inspect="ui.support.inspect",invalid="ui.support.invalid",loaded="ui.support.loaded",
@@ -35,7 +38,8 @@ script SupportInquiryUILogic extends Logic
 			unconfirmed="ui.support.unconfirmed",unverified="ui.support.unverified",counts="ui.support.counts",
 			server_records="ui.support.server_records",not_attached="ui.support.not_attached",frozen="ui.support.frozen",
 			case_export="ui.support.case_export",case_back="ui.support.case_back",case_prev="ui.support.case_prev",case_next="ui.support.case_next",
-			case_hint="ui.support.case_hint",case_reference="ui.support.case_reference",case_purchase="ui.support.case_purchase"}
+			case_hint="ui.support.case_hint",case_complete="ui.support.case_complete",case_reference="ui.support.case_reference",case_purchase="ui.support.case_purchase",
+			case_preview="ui.support.case_preview",case_sending="ui.support.case_sending",case_sent="ui.support.case_sent",case_failed="ui.support.case_failed",case_setup="ui.support.case_setup"}
 		return _PresentationCopyCatalogLogic:Text(keys[key] or keys.OTHER)
 	end
 
@@ -54,9 +58,13 @@ script SupportInquiryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self:Wire("Close","CLOSE")
-		for _,category in ipairs({"BUG","FEEDBACK","PAYMENT","OTHER"}) do self:Wire("Form/"..category,category) end
+		for _,category in ipairs({"BUG","FEEDBACK","PAYMENT","OTHER"}) do self:Wire("Form/CategoryMenu/List/"..category,category) end
+		self:Wire("Form/Category","CATEGORY")
+		self:Wire("Form/CategoryMenu","CATEGORY_CLOSE")
+		self:Wire("Form/NoticePopup/Card/Close","DETAILS_CLOSE")
 		self:Wire("Form/Notice","NOTICE")
-		self:Wire("Form/Attach","ATTACH")
+		self:Wire("Form/Notice/CheckBox","NOTICE")
+		self:Wire("Form/Details","DETAILS")
 		self:Wire("Form/Submit","SUBMIT")
 		self:Wire("Inbox/Refresh","REFRESH")
 		self:Wire("Inbox/Next","NEXT")
@@ -73,6 +81,10 @@ script SupportInquiryUILogic extends Logic
 	method void Act(string action)
 		if not self.ScreenRoot.Enable then return end
 		if action=="CLOSE" then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME","") return end
+		if action=="DETAILS_CLOSE" then self.NoticeExpanded=false self:RefreshForm() return end
+		if action=="DETAILS" then self.NoticeExpanded=true self.CategoryExpanded=false self:RefreshForm() return end
+		if self.NoticeExpanded then return end
+		if action=="CATEGORY_CLOSE" then self.CategoryExpanded=false self:RefreshForm() return end
 		if self.RequestId ~= "" then return end
 		if action=="SUBMIT" then self:Submit() return end
 		if self.InboxMode then
@@ -91,34 +103,48 @@ script SupportInquiryUILogic extends Logic
 			return
 		end
 		if self.SubmissionJson ~= "" then return end
-		if action=="NOTICE" then self.NoticeAccepted=not self.NoticeAccepted
-		elseif action=="ATTACH" then self.AttachDiagnostics=not self.AttachDiagnostics
-		elseif _SupportInquiryPolicyLogic:IsCategory(action) then self.Category=action end
+		if action=="CATEGORY" then self.CategoryExpanded=not self.CategoryExpanded
+		elseif action=="NOTICE" then self.NoticeAccepted=not self.NoticeAccepted
+		elseif _SupportInquiryPolicyLogic:IsCategory(action) then self.Category=action self.CategoryExpanded=false end
 		self:RefreshForm()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshForm()
 		for _,category in ipairs({"BUG","FEEDBACK","PAYMENT","OTHER"}) do
-			self:Control("Form/"..category).TextGUIRendererComponent.Text=(self.Category==category and "[✓] " or "")..self:Copy(category)
+			self:Control("Form/CategoryMenu/List/"..category).TextGUIRendererComponent.Text=(self.Category==category and "[✓] " or "")..self:Copy(category)
 		end
+		self:Control("Form/CategoryLabel").TextGUIRendererComponent.Text=self:Copy("category_label")
+		self:Control("Form/Category").TextGUIRendererComponent.Text=self:Copy(self.Category)
+		self:Control("Form/Category").ButtonComponent.Enable=self.SubmissionJson=="" and self.RequestId==""
+		self:Control("Form/CategoryMenu").Enable=self.CategoryExpanded and self.SubmissionJson=="" and self.RequestId==""
+		self:Control("Form/BodyLabel").TextGUIRendererComponent.Text=self:Copy("body_label")
+		self:Control("Form/PrivacyHint").TextGUIRendererComponent.Text=self:Copy("privacy_hint")
 		self:Control("Form/Body").TextGUIRendererInputComponent.PlaceHolder=self:Copy("body_hint")
 		self:Control("Form/Body").TextGUIRendererInputComponent.Enable=self.SubmissionJson==""
+		self:Control("Form/IncidentLabel").TextGUIRendererComponent.Text=self:Copy("incident_label")
+		self:Control("Form/IncidentTime").TextGUIRendererInputComponent.PlaceHolder=self:Copy("incident_hint")
+		self:Control("Form/IncidentTime").TextGUIRendererInputComponent.Enable=self.SubmissionJson==""
+		self:Control("Form/IncidentGuide").TextGUIRendererComponent.Text=self:Copy("incident_guide")
 		self:Control("Form/Guide").TextGUIRendererComponent.Text=self:Copy("notice")
-		self:Control("Form/Notice").TextGUIRendererComponent.Text=(self.NoticeAccepted and "[✓] " or "[ ] ")..self:Copy("accept")
+		self:Control("Form/Details").TextGUIRendererComponent.Text=self:Copy("details")
+		self:Control("Form/NoticePopup").Enable=self.NoticeExpanded
+		self:Control("Form/Notice").TextGUIRendererComponent.Text=self:Copy("accept")
+		self:Control("Form/Notice/CheckBox/Mark").Enable=self.NoticeAccepted
 		self:Control("Form/Attach").TextGUIRendererComponent.Text=(self.AttachDiagnostics and "[✓] " or "[ ] ")..self:Copy("attach")
 		self:Control("Form/Submit").TextGUIRendererComponent.Text=self:Copy(self.SubmissionJson=="" and "send" or "retry")
-		local capture=_SupportDiagnosticLogic:Capture()
-		local lines={self:Copy("preview")}
-		if self.SubmissionJson ~= "" then
-			local submitted=_HttpService:JSONDecode(self.SubmissionJson)
-			capture={compact=submitted.diagnosticsCompact or "",rows=_SupportInquiryPolicyLogic:DecodeCompact(submitted.diagnosticsCompact or "")}
-			for key,value in pairs(submitted.diagnosticSummary or {}) do capture[key]=value end
-			table.insert(lines,self:Copy("frozen"))
-		end
-		if not self.AttachDiagnostics then table.insert(lines,self:Copy("not_attached")) end
-		self:AppendDiagnosticLines(lines,capture.rows,capture)
-		self:SetDetails("Form/Preview/Text",table.concat(lines,"\n"),#lines)
+		local details=self:Copy("notice_detail")
+		local label=self:Control("Form/NoticePopup/Card/Content/Text")
+		label.TextGUIRendererComponent.Text=details
+		local height=math.ceil(label.TextGUIRendererComponent:GetPreferredHeight(details,1100))+16
+		local viewportHeight=math.min(500,math.max(120,height))
+		local cardHeight=viewportHeight+144
+		label.UITransformComponent.RectSize=Vector2(1100,height)
+		self:Control("Form/NoticePopup/Card").UITransformComponent.RectSize=Vector2(1240,cardHeight)
+		self:Control("Form/NoticePopup/Card/Content").UITransformComponent.RectSize=Vector2(1140,viewportHeight)
+		self:Control("Form/NoticePopup/Card/Content").UITransformComponent.anchoredPosition=Vector2(0,52)
+		self:Control("Form/NoticePopup/Card/Close").TextGUIRendererComponent.Text=self:Copy("close")
+		self:Control("Form/NoticePopup/Card/Close").UITransformComponent.anchoredPosition=Vector2(0,-cardHeight/2+70)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -142,14 +168,26 @@ script SupportInquiryUILogic extends Logic
 	method void SetDetails(string path, string content, integer lines)
 		local entity=self:Control(path)
 		entity.TextGUIRendererComponent.Text=content
-		entity.UITransformComponent.RectSize=Vector2(entity.UITransformComponent.RectSize.x,math.max(120,lines*32+32))
+		entity.UITransformComponent.RectSize=Vector2(entity.UITransformComponent.RectSize.x,math.max(120,(lines+math.ceil(#content/120))*32+32))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Open(boolean inbox)
+		self.NoticeExpanded=false
+		self.CategoryExpanded=false
+		self._T.caseParts=nil
+		self._T.caseExport=nil
 		self.InboxMode=inbox
+		local statusTransform=self:Control("Status").UITransformComponent
+		statusTransform.anchoredPosition=inbox and Vector2(0,-427) or Vector2(0,-448)
+		statusTransform.RectSize=inbox and Vector2(1490,70) or Vector2(1420,48)
 		self.CasePage=nil self:Control("Inbox/Export").Enable=false
 		self.ScreenRoot.Enable=true
+		-- Maker can append refreshed artwork after existing controls; enforce the
+		-- header behind its title and close control on the real navigation path.
+		_UILogic:SetSiblingIndex(self:Control("ThemeHeader").UITransformComponent,1)
+		_UILogic:SetSiblingIndex(self:Control("Title").UITransformComponent,1000000)
+		_UILogic:SetSiblingIndex(self:Control("Close").UITransformComponent,1000000)
 		self:Control("Form").Enable=not inbox
 		self:Control("Inbox").Enable=inbox
 		self:Control("Title").TextGUIRendererComponent.Text=self:Copy(inbox and "inbox" or "title")
@@ -166,7 +204,8 @@ script SupportInquiryUILogic extends Logic
 		else
 			if self.SubmissionJson=="" then self.AttachDiagnostics=false self.NoticeAccepted=false end
 			self:RefreshForm()
-			self:Status(self.SubmissionJson=="" and "guide" or "unconfirmed")
+			self:Control("Status").TextGUIRendererComponent.Text=""
+			if self.SubmissionJson~="" then self:Status("unconfirmed") end
 		end
 	end
 
@@ -175,17 +214,41 @@ script SupportInquiryUILogic extends Logic
 		if self.InboxMode or self.RequestId ~= "" then return end
 		if self.SubmissionJson=="" then
 			local body=self:Control("Form/Body").TextGUIRendererInputComponent.Text or ""
+			local incidentTime=self:Control("Form/IncidentTime").TextGUIRendererInputComponent.Text or ""
+			if #incidentTime>240 then self:Status("invalid") return end
 			if not self.NoticeAccepted or #body>1800 or string.match(body,"%S")==nil then self:Status("invalid") return end
 			self.SubmissionId=_UtilLogic:NewGuid()
-			local capture=self.AttachDiagnostics and _SupportDiagnosticLogic:Capture() or {}
-			self.SubmissionJson=_HttpService:JSONEncode({category=self.Category,body=body,noticeAccepted=true,
+			self.AttachDiagnostics=true
+			local capturedAt=_UtcSchedulePolicyLogic:NowUtcMs()
+			local capture=_SupportDiagnosticLogic:Capture()
+			self.SubmissionJson=_HttpService:JSONEncode({category=self.Category,body=body,incidentTime=incidentTime,
+				clientCapturedAtUtcMs=capturedAt,noticeAccepted=true,noticeVersion=7,
 				attachDiagnostics=self.AttachDiagnostics,diagnosticFormat=3,diagnosticsCompact=capture.compact or "",
-				diagnosticSummary={omittedEvents=capture.omittedEvents or 0,evictedEvents=capture.evictedEvents or 0,
+				diagnosticGroups=#(capture.rows or {}),diagnosticSummary={omittedEvents=capture.omittedEvents or 0,evictedEvents=capture.evictedEvents or 0,
 					expiredEvents=capture.expiredEvents or 0}})
-			if #self.SubmissionJson>16384 then self.SubmissionJson="" self.SubmissionId="" self:Status("invalid") return end
+			if #self.SubmissionJson>440000 then self.SubmissionJson="" self.SubmissionId="" self:Status("invalid") return end
 		end
-		self:Request("SUBMIT",self.SubmissionJson)
+		self._T.uploadPart=1
+		self:SendSubmissionPart()
 		self:RefreshForm()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendSubmissionPart()
+		-- Keep every compact ASCII log group; each individual RPC stays within the shared envelope limit.
+		if self.SubmissionJson=="" then return end
+		if #self.SubmissionJson<=16384 then self:Request("SUBMIT",self.SubmissionJson) return end
+		local payload=_HttpService:JSONDecode(self.SubmissionJson)
+		local compact=payload.diagnosticsCompact or ""
+		payload.diagnosticsCompact=nil
+		local part=self._T.uploadPart or 1
+		local envelope={kind="SUPPORT_UPLOAD",submissionId=self.SubmissionId,part=part,total=math.ceil(#compact/6000),bytes=#compact,
+			text=string.sub(compact,(part-1)*6000+1,part*6000)}
+		if part==1 then envelope.header=payload end
+		local raw=_HttpService:JSONEncode(envelope)
+		if #raw>16384 then self:Status("invalid") return end
+		self:Request("SUBMIT",raw)
+		self:Control("Status").TextGUIRendererComponent.Text=self:Copy("loading").." "..tostring(part).." / "..tostring(envelope.total)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -195,23 +258,25 @@ script SupportInquiryUILogic extends Logic
 		if bridge==nil then self:Status("failed") return end
 		self.RequestAction=action
 		local requestId=_UtilLogic:NewGuid()
-		if action=="SUBMIT" then requestId=self.SubmissionId end
+		if action=="SUBMIT" and #self.SubmissionJson<=16384 then requestId=self.SubmissionId end
 		self.RequestId=requestId
 		self.RequestStarted=_UtilLogic.ElapsedSeconds
 		self:Status("loading")
 		log("DE-SUPPORT REQUEST action="..action.." idLength="..tostring(#requestId))
 		if action=="SUBMIT" then _GameRequestBridgeSupportInquiryLogic:RequestSubmitSupportInquiry(bridge,input,requestId)
 		elseif action=="LIST" then
+			self._T.caseExport=nil
 			self.CasePage=nil self:Control("Inbox/Export").Enable=false
 			self.SelectedTicket=nil self.SelectedTicketId="" self.Rows={}
 			self:RenderRows()
 			_GameRequestBridgeSupportInquiryLogic:RequestListSupportInquiries(bridge,input,requestId)
 		else
 			if string.sub(input,1,1)~="{" then
+				self._T.caseExport=nil
 				self.SelectedTicket=nil self.CasePage=nil self:Control("Inbox/Export").Enable=false
 				self:Control("Inbox/Reference").TextGUIRendererInputComponent.Text=""
 				self:Control("Inbox/Purchase").TextGUIRendererInputComponent.Text=""
-				self:Control("Inbox/Inspect").Enable=false self:Control("Inbox/CaseExport").Enable=false
+				self:Control("Inbox/Inspect").ButtonComponent.Enable=false self:Control("Inbox/CaseExport").ButtonComponent.Enable=false
 				self:SetDetails("Inbox/Details/Text","",1)
 			end
 			_GameRequestBridgeSupportInquiryLogic:RequestReadSupportInquiry(bridge,input,requestId)
@@ -226,9 +291,9 @@ script SupportInquiryUILogic extends Logic
 			entity.Enable=row ~= nil
 			if row ~= nil then entity.TextGUIRendererComponent.Text=self:Copy(row.category).."\n".._OperationsAdminUILogic:FormatDate(row.createdAtUtcMs).." KST" end
 		end
-		self:Control("Inbox/Inspect").Enable=self.SelectedTicket ~= nil
-		self:Control("Inbox/CaseExport").Enable=self.SelectedTicket ~= nil
-		self:Control("Inbox/Next").Enable=self.Cursor ~= ""
+		self:Control("Inbox/Inspect").ButtonComponent.Enable=self.SelectedTicket ~= nil
+		self:Control("Inbox/CaseExport").ButtonComponent.Enable=self.SelectedTicket ~= nil
+		self:Control("Inbox/Next").ButtonComponent.Enable=self.Cursor ~= ""
 		if self.SelectedTicket==nil then self:SetDetails("Inbox/Details/Text",self:Copy("select"),1) end
 	end
 
@@ -242,20 +307,39 @@ script SupportInquiryUILogic extends Logic
 		self.RequestId=""
 		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
 		if not envelope.ok or payload==nil then
-			if envelope.code=="FORBIDDEN" then self:ResetSession() end
+			self._T.caseParts=nil
+			if envelope.code=="FORBIDDEN" then self:ResetSession() self:Status("forbidden") return end
+			if self._T.caseExport~=nil or envelope.code=="DISCORD_NOT_CONFIGURED" or envelope.code=="EXPORT_SIZE_LIMIT" or envelope.code=="EXPORT_BUSY" then
+				self._T.caseExport=nil
+				self:Status(envelope.code=="DISCORD_NOT_CONFIGURED" and "case_setup" or "case_failed")
+				return
+			end
 			self:Status(envelope.code=="FORBIDDEN" and "forbidden" or (self.RequestAction=="SUBMIT" and "unconfirmed" or "failed"))
 			return
 		end
 		if self.RequestAction=="SUBMIT" then
+			if payload.upload~=nil then
+				if payload.upload.part~=self._T.uploadPart then self:Status("unconfirmed") return end
+				self._T.uploadPart=payload.upload.part+1 self._T.uploadNextAt=_UtilLogic.ElapsedSeconds+0.6
+				return
+			end
+			self._T.uploadNextAt=nil self._T.uploadPart=nil
 			self.SubmissionJson="" self.SubmissionId=""
 			self:Control("Form/Body").TextGUIRendererInputComponent.Text=""
+			self:Control("Form/IncidentTime").TextGUIRendererInputComponent.Text=""
 			self.AttachDiagnostics=false self.NoticeAccepted=false self:RefreshForm()
 			self:Control("Status").TextGUIRendererComponent.Text=self:Copy("sent").."\n"..tostring(payload.ticketId)
 		elseif self.RequestAction=="LIST" then
 			self.Rows=payload.rows or {} self.Cursor=payload.cursor or ""
 			self:RenderRows() self:Status(#self.Rows>0 and "select" or "empty")
+		elseif payload.caseExport~=nil and payload.caseExport.ticketId==self.SelectedTicketId then
+			self:ShowCaseExport(payload.caseExport)
 		elseif payload.casePage~=nil and payload.casePage.ticketId==self.SelectedTicketId then
 			self.CasePage=payload.casePage
+			if self._T.caseParts~=nil then
+				self:CollectCasePage(payload.casePage)
+				return
+			end
 			self:Control("Inbox/Export").Enable=true
 			self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=_HttpService:JSONEncode({kind="DE_SUPPORT_CASE_PART",
 				token=self.CasePage.token,part=self.CasePage.page,total=self.CasePage.total,text=self.CasePage.text})
@@ -267,39 +351,56 @@ script SupportInquiryUILogic extends Logic
 			local ticket=payload.ticket
 			self.SelectedTicket=ticket
 			local lines={self:Copy(ticket.category),_OperationsAdminUILogic:FormatDate(ticket.createdAtUtcMs).." KST",
-				ticket.ticketId,"",ticket.body,"",self:Copy("unverified")}
+				ticket.ticketId,self:Copy("incident_label")..": "..((ticket.incidentTime or "")~="" and ticket.incidentTime or self:Copy("incident_empty")),"",ticket.body,"",self:Copy("unverified")}
 			if ticket.attached then
 				local rows=(ticket.diagnosticFormat==2 or ticket.diagnosticFormat==3) and _SupportInquiryPolicyLogic:DecodeCompact(ticket.diagnosticsCompact or "")
 					or _SupportInquiryPolicyLogic:SanitizeDiagnostics(ticket.diagnostics or {})
 				self:AppendDiagnosticLines(lines,rows,ticket.diagnosticSummary)
+				if ticket.previewOnly then table.insert(lines,self:Copy("case_preview").." "..tostring(#rows).." / "..tostring(ticket.diagnosticTotalGroups)) end
 			else table.insert(lines,self:Copy("not_attached")) end
 			table.insert(lines,"") table.insert(lines,self:Copy("server_records"))
 			local _,newlines=string.gsub(ticket.body,"\n","")
 			self:SetDetails("Inbox/Details/Text",table.concat(lines,"\n"),#lines+newlines+math.ceil(#ticket.body/65))
-			self:Control("Inbox/Inspect").Enable=true self:Control("Inbox/CaseExport").Enable=true self:Status("loaded")
+			self:Control("Inbox/Inspect").ButtonComponent.Enable=true self:Control("Inbox/CaseExport").ButtonComponent.Enable=true self:Status("loaded")
 		end
 		log("DE-SUPPORT UI_RESULT action="..self.RequestAction.." rows="..tostring(#self.Rows).." ok=true")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Progress polling reuses READ authorization; the server serves this from memory only.
+		if self._T.uploadNextAt~=nil and self.ScreenRoot.Enable and not self.InboxMode and self.RequestId==""
+			and _UtilLogic.ElapsedSeconds>=self._T.uploadNextAt then self._T.uploadNextAt=nil self:SendSubmissionPart() end
+		local export=self._T.caseExport
+		if export~=nil and self.ScreenRoot.Enable and self.RequestId=="" and export.ticketId==self.SelectedTicketId
+			and _UtilLogic.ElapsedSeconds>=(self._T.exportPollAt or 0) then
+			self._T.exportPollAt=_UtilLogic.ElapsedSeconds+3
+			self:Request("READ",_HttpService:JSONEncode({kind="CASE",ticketId=export.ticketId,exportId=export.id}))
+		end
 		if self.RequestId ~= "" and _UtilLogic.ElapsedSeconds-self.RequestStarted>35 then
-			self.RequestId="" self:Status(self.RequestAction=="SUBMIT" and "unconfirmed" or "failed")
+			self.RequestId="" self._T.caseExport=nil self:Status(self.RequestAction=="SUBMIT" and "unconfirmed" or "failed")
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Drop exported case data when the authenticated UI session is reset.
+		self._T.caseParts=nil
+		self._T.uploadNextAt=nil
 		self.CasePage=nil self:Control("Inbox/Export").Enable=false
+		self._T.caseExport=nil
 		self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=""
-		self.ScreenRoot.Enable=false self.RequestId="" self.Cursor="" self.Rows={}
+		if self.ScreenRoot ~= _UIScreenStateLogic.TransitionRetainedRoot then self.ScreenRoot.Enable=false end
+		self.RequestId="" self.Cursor="" self.Rows={}
 		self.SelectedTicket=nil self.SelectedTicketId=""
 		self:SetDetails("Inbox/Details/Text","",1)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		self._T.uploadNextAt=nil self._T.uploadPart=nil
+		self._T.caseParts=nil
+		self._T.caseExport=nil
 		self.CasePage=nil
 		for _,binding in ipairs(self.Bindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent,binding.connection) end end
 		self.Bindings={}
@@ -316,9 +417,59 @@ script SupportInquiryUILogic extends Logic
 			query.page=self.CasePage.page+offset query.token=self.CasePage.token
 			if query.page<1 or query.page>self.CasePage.total then return end
 		else
+			self._T.caseParts=nil
+			self._T.caseExport=nil
+			query.delivery="DISCORD"
+			self:Control("Inbox/Export").Enable=false
+			self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=""
 			query.reference=self:Control("Inbox/Reference").TextGUIRendererInputComponent.Text or ""
 			query.purchaseId=self:Control("Inbox/Purchase").TextGUIRendererInputComponent.Text or ""
+			if query.reference=="" and query.purchaseId=="" then
+				query.mode="SUBMISSION"
+			end
 		end
 		self:Request("READ",_HttpService:JSONEncode(query))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowCaseExport(table progress)
+		-- SENT acknowledges Discord delivery only, never claims a remote PC has saved the report.
+		local pending=progress.state=="QUEUED" or progress.state=="SENDING"
+		self._T.caseExport=pending and progress or nil
+		self._T.exportPollAt=_UtilLogic.ElapsedSeconds+3
+		local key=pending and "case_sending" or (progress.state=="SENT" and "case_sent" or "case_failed")
+		self:Control("Inbox/Export").Enable=true
+		self:Control("Inbox/Export/Prev").Enable=false self:Control("Inbox/Export/Next").Enable=false
+		self:Control("Inbox/Export/Hint").TextGUIRendererComponent.Text=self:Copy(key)
+		self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=self:Copy(key).."\n"
+			..tostring(progress.sent).." / "..tostring(progress.total).."\n"..progress.id
+		self:Status(key)
+		log("DE-SUPPORT EXPORT_UI state="..progress.state.." parts="..tostring(progress.sent).."/"..tostring(progress.total))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CollectCasePage(table page)
+		-- Assemble bounded submission pages automatically; never expose an incomplete JSON as complete.
+		local parts=self._T.caseParts
+		if parts==nil then return end
+		local valid=type(page.text)=="string" and type(page.total)=="number" and page.total>=1 and page.total<=100
+			and page.page==#parts+1 and (parts.token==nil or (parts.token==page.token and parts.total==page.total))
+		if not valid or (parts.bytes or 0)+#page.text>600000 then
+			self._T.caseParts=nil self:Status("failed") return
+		end
+		parts.token=page.token parts.total=page.total parts.bytes=(parts.bytes or 0)+#page.text
+		table.insert(parts,page.text)
+		if page.page<page.total then self:RequestCase(1) return end
+		local raw=table.concat(parts)
+		self._T.caseParts=nil
+		local ok,bundle=pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(bundle)~="table" or bundle.kind~="DE_SUPPORT_CASE" then self:Status("failed") return end
+		self:Control("Inbox/Export").Enable=true
+		local field=self:Control("Inbox/Export/Text").TextGUIRendererInputComponent
+		field.CharacterLimit=600000 field.Text=raw
+		self:Control("Inbox/Export/Prev").Enable=false self:Control("Inbox/Export/Next").Enable=false
+		self:Control("Inbox/Export/Hint").TextGUIRendererComponent.Text=self:Copy("case_complete")
+		self:Status("loaded")
+		log("DE-SUPPORT CASE_ASSEMBLED bytes="..tostring(#raw).." pages="..tostring(page.total))
 	end
 end

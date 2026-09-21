@@ -1,35 +1,50 @@
 const fs=require('node:fs');
 const root='RootDesk/MyDesk/Data/Catalogs/';
 const copy={
- case_export:['조사 자료 내보내기','Export Case Evidence'],case_back:['문의로 돌아가기','Back to Inquiry'],case_prev:['이전 조각','Previous Part'],case_next:['다음 조각','Next Part'],
- case_reference:['선택: 요청·탐험·거래 ID','Optional: request / run / trade ID'],case_purchase:['선택: MSW 구매 ID','Optional: MSW purchase ID'],
+ privacy_hint:['이름, 연락처, 비밀번호 등은 문의에 적지 마세요.','Do not enter names, contact details or passwords.'],
+ category_label:['분류 :','Category:'],body_label:['문의 내용','Message'],
+ incident_label:['발생 시점 (선택)','Incident time (optional)'],
+ incident_hint:['예: 약 5분 전, 약 1시간 전, 정확하지 않아도 괜찮습니다. 모르겠으면 비워두셔도 됩니다.','e.g. about 5 minutes ago, about 1 hour ago. An estimate is fine. Leave blank if unknown.'],
+ incident_guide:['추신: 정확하지 않아도 괜찮습니다. 사건 발생 후 대략 어느 정도 시간이 지났는지 적어 주세요.','P.S. It does not need to be exact. Please estimate how much time has passed since the incident.'],
+ incident_empty:['미기재','Not provided'],
+ case_export:['통합 기록 내보내기','Export Combined Records'],case_back:['문의로 돌아가기','Back to Inquiry'],case_prev:['이전 조각','Previous Part'],case_next:['다음 조각','Next Part'],
+ case_complete:['통합 완료. 입력칸 전체를 복사해 support_case_download.html에 붙여넣고 JSON 저장.','Complete. Copy all text into support_case_download.html and save JSON.'],
+ case_sending:['통합 기록을 Discord로 전송 중입니다. PC에 자동 저장되기까지 잠시 기다려 주세요.','Sending combined records to Discord. Please wait for automatic saving on your PC.'],
+ case_sent:['Discord 전송 완료. SupportExports 폴더에서 저장된 HTML을 확인하세요.','Discord delivery complete. Check SupportExports for the saved HTML.'],
+ case_failed:['내보내기를 완료하지 못했습니다. PC/Discord 설정과 전송 상태를 확인한 뒤 다시 내보내세요.','Export did not complete. Check the PC/Discord setup and try exporting again.'],
+ case_setup:['Discord 연결 설정이 없습니다. 운영 설정 안내에 따라 해당 실행 환경의 웹훅을 등록하세요.','Discord is not configured. Register the webhook for this execution environment.'],
+ case_preview:['미리보기 / 전체 묶음 (전체 기록은 내보내기에 포함):','Preview / total groups (all retained records are included in export):'],
+ case_reference:['선택: 요청, 탐험, 거래 ID','Optional: request / run / trade ID'],case_purchase:['선택: MSW 구매 ID','Optional: MSW purchase ID'],
  case_hint:['내용을 전체 선택해 복사하고 모든 조각을 순서대로 보관하세요. 재조회 자료는 5분간 유지됩니다.','Select and copy the text. Save every part. Cached pages expire after 5 minutes.'],
  title:['문의하기','Contact Support'],inbox:['문의함','Support Inbox'],close:['닫기','Close'],
- BUG:['버그 신고','Bug Report'],FEEDBACK:['불편 사항','Feedback'],PAYMENT:['결제·보상','Purchase / Reward'],OTHER:['기타','Other'],
- body_hint:['언제 어디서 어떤 문제가 생겼는지 적어 주세요. 최대 600자. 이름·전화번호·이메일·비밀번호·결제 영수증은 적지 마세요.','Describe when and where the issue happened (up to 600 characters). Do not enter names, contacts, passwords or receipts.'],
- notice:['문의 처리를 위해 계정 코드·분류·내용·접수 시각을 운영자에게 전달하고 30일간 보관합니다. 선택 시 이번 접속의 최근 2시간·최대 500개 묶음 중 용량에 맞는 행동·오류 코드·요청/업무 ID·처리 시간·화면·버전 기록을 첨부합니다. 첨부 시 서버 응답 이력과 관련 저장 근거도 용량 한도 내에서 함께 보관합니다. PC 파일에는 저장하지 않습니다. 동의를 거부해도 게임은 이용할 수 있습니다.','For support we send your account code, category, message and time to the operator for 30 days. Optional activity covers up to 500 groups within 2 hours of this session, including action, error code, request/task IDs, timing, screen and versions within a size limit. When attached, bounded server response history and matching persisted evidence are retained too. No PC files are written. Declining does not prevent gameplay.'],
- accept:['위 문의 처리 안내를 확인하고 동의합니다','I have read and agree to the support notice'],
- attach:['선택: 최근 접속 기록 첨부 (아래에서 확인)','Optional: attach recent session activity (preview below)'],
- preview:['첨부 미리보기 · 수집 시점 기준 이전 초 / 행동 / 결과 / 반복 횟수(기간)','Attachment preview · seconds before capture / action / result / count (span)'],
+ BUG:['버그 신고','Bug Report'],FEEDBACK:['불편 사항','Feedback'],PAYMENT:['결제, 보상','Purchase / Reward'],OTHER:['기타','Other'],
+ body_hint:['어디서 어떤 문제가 생겼는지 적어 주세요. (최대 600자)','Describe where the issue happened and what went wrong (up to 600 characters).'],
+ notice:['문의 해결을 위해 계정 코드, 문의 내용, 발생 시점, 접수 시각을 30일간 보관합니다. 선택한 게임 기록은 오류 확인에 함께 이용합니다. 동의를 거부할 수 있으며, 문의 접수만 제한되고 게임 이용에는 영향이 없습니다. 개인정보나 비밀번호는 적지 마세요.','We retain your account code, inquiry, incident estimate and receipt time for 30 days to resolve your request. Optional game records help investigate errors. You may decline; only inquiry submission is unavailable, not gameplay. Do not enter personal information or passwords.'],
+ details:['자세히 보기','Details'],
+ notice_detail:['- 문의 처리를 위해 계정 코드, 문의 분야, 문의 내용, 발생 시점, 접수 시각을 수집하며, 접수 시각 기준 2시간의 게임기록을 첨부합니다.\n\n- 문의 저장본은 MSW에 30일간 보관되며, Discord를 경유해 개발자 관리 서버에 보관됩니다.\n\n- 동의를 거부할 수 있으며 문의 접수는 제한되지만 게임 이용에는 영향이 없습니다.','- To handle your inquiry, we collect your account code, category, message, incident time and receipt time, and attach game records from the two hours preceding submission.\n\n- The inquiry record is retained in MSW for 30 days and stored on a developer-managed server via Discord.\n\n- You may decline. This prevents inquiry submission but does not affect gameplay.'],
+ accept:['문의 처리에 필요한 정보와 게임 기록의 수집, 이용에 동의합니다.','I consent to collecting and using the information and game records needed to handle my inquiry.'],
+ attach:['오류 확인용 게임 기록 첨부 (선택)','Optional: attach recent session activity (preview below)'],
+ preview:['첨부 미리보기 ,  수집 시점 기준 이전 초 / 행동 / 결과 / 반복 횟수(기간)','Attachment preview ,  seconds before capture / action / result / count (span)'],
  counts:['첨부 묶음 / 용량 제외 행동 / 메모리 한도 제외 행동 / 시간 만료 행동:','Attached groups / size-omitted actions / buffer-evicted actions / expired actions:'],
  frozen:['재전송 시 최초 전송의 기록과 상대 시각을 그대로 사용합니다.','Retries keep the original captured activity and relative times.'],
  not_attached:['기록 첨부 안 함','Activity is not attached'],
- server_records:['서버 지급·거래 기록은 아래 계정 조회에서 별도로 확인합니다. 첨부 기록과 기록 출처가 다릅니다.','Inspect the account below for separate server grant and trade records. They have a different source from this attachment.'],
- send:['발송','Send'],retry:['같은 문의 재확인','Retry Same Inquiry'],refresh:['새로고침','Refresh'],next:['다음 목록','Next Page'],inspect:['서버 기록·계정 조회','Server Records / Account'],
+ server_records:['서버 지급, 거래 기록은 아래 계정 조회에서 별도로 확인합니다. 첨부 기록과 기록 출처가 다릅니다.','Inspect the account below for separate server grant and trade records. They have a different source from this attachment.'],
+ send:['발송','Send'],retry:['같은 문의 재확인','Retry Same Inquiry'],refresh:['새로고침','Refresh'],next:['다음 목록','Next Page'],inspect:['서버 기록, 계정 조회','Server Records / Account'],
  guide:['문제의 재현 방법을 적어 주세요. 접수 완료 안내를 확인해야 발송이 완료됩니다.','Include steps to reproduce. Wait for a delivery confirmation.'],
- invalid:['문의 내용과 동의를 확인해 주세요. 내용은 최대 600자·1,800바이트입니다.','Check your message and consent. Limit: 600 characters / 1,800 bytes.'],
+ invalid:['문의 내용과 동의를 확인해 주세요. 내용은 600자, 1,800바이트, 발생 시점은 80자, 240바이트까지입니다.','Check your message and consent. Message: 600 characters / 1,800 bytes. Incident estimate: 80 characters / 240 bytes.'],
  unconfirmed:['접수가 확인되지 않았습니다. 잠시 후 같은 문의 재확인을 눌러 주세요. 기존 내용을 유지해 중복 접수를 방지합니다.','Delivery is unconfirmed. Retry the same inquiry shortly. Your original message is kept to avoid duplicates.'],
  failed:['조회하지 못했습니다. 잠시 후 새로고침해 주세요.','Could not load. Refresh shortly.'],
  loading:['처리 중…','Processing…'],sent:['운영자 문의함에 접수했습니다. 문의 번호:','Delivered to the operator inbox. Inquiry ID:'],
  select:['목록에서 문의를 선택하세요. 다음 목록으로 이어서 확인할 수 있습니다.','Select an inquiry. Use Next Page to continue.'],
  empty:['이 페이지에 표시할 문의가 없습니다. 다음 목록이 있으면 이어서 확인하세요.','No inquiries on this page. Continue if Next Page is available.'],
  forbidden:['문의함 조회 권한이 없습니다.','You do not have permission to view the inbox.'],
- unverified:['첨부: 클라이언트 참고 기록 (결제 완료·위반의 증거가 아닙니다)','Attachment: client diagnostic hints (not proof of payment or misconduct)'],
+ unverified:['첨부: 클라이언트 참고 기록 (결제 완료, 위반의 증거가 아닙니다)','Attachment: client diagnostic hints (not proof of payment or misconduct)'],
  loaded:['문의 내용을 불러왔습니다. 계정 조회는 현재 저장본을 보여 줍니다.','Inquiry loaded. Account inspection shows the currently persisted data.']
 };
 function csv(v){return /[,"\n\r]/.test(v)?'"'+v.replaceAll('"','""')+'"':v;}
 const file=root+'LocaleCoreExperienceData.csv';
-let lines=fs.readFileSync(file,'utf8').trimEnd().split(/\r?\n/);const header=lines.shift();
+// Preserve quoted multiline disclosure cells when regenerating the catalog.
+let lines=fs.readFileSync(file,'utf8').match(/(?:[^\r\n"]|"(?:[^"]|"")*")+/g) || [];const header=lines.shift();
 lines=lines.filter(x=>!x.startsWith('ui.support.'));
 for(const [key,[ko,en]] of Object.entries(copy)) lines.push(['ui.support.'+key,'UI_SUPPORT_'+key.toUpperCase(),'Support inquiry',ko,en].map(csv).join(','));
 lines.sort((a,b)=>a.split(',')[0].localeCompare(b.split(',')[0],'en'));fs.writeFileSync(file,header+'\n'+lines.join('\n')+'\n');
@@ -46,7 +61,7 @@ ops=ops.filter(l=>!Object.hasOwn(opsCopy,l.split(',')[0]));
 for(const [key,[ko,en]] of Object.entries(opsCopy))ops.push([key,'OPS_ACCOUNT','Read-only server evidence',ko,en].map(csv).join(','));
 ops.sort((a,b)=>a.split(',')[0].localeCompare(b.split(',')[0],'en'));fs.writeFileSync(opsFile,oh+'\n'+ops.join('\n')+'\n');
 keys=[...new Set([...keys,...Object.keys(opsCopy)])].sort((a,b)=>a.localeCompare(b,'en'));fs.writeFileSync(keysFile,kh+'\n'+keys.join('\n')+'\n');
-const requests=[['RequestSubmitSupportInquiry',2,0.033333,136],['RequestListSupportInquiries',3,0.2,137],['RequestReadSupportInquiry',5,0.5,138]];
+const requests=[['RequestSubmitSupportInquiry',4,2,136],['RequestListSupportInquiries',3,0.2,137],['RequestReadSupportInquiry',5,0.5,138]];
 const rateFile=root+'RequestRateLimitData.csv';let rates=fs.readFileSync(rateFile,'utf8').trimEnd().split(/\r?\n/);
 for(const row of requests)if(!rates.some(l=>l.startsWith(row[0]+',')))rates.push(row.join(',')+',Support inquiry bounded endpoint,GameRequestBridgeSupportInquiryLogic');
 fs.writeFileSync(rateFile,rates.join('\n')+'\n');

@@ -29,8 +29,10 @@ class TransitionRegression(unittest.TestCase):
             _UILargeScreenLayoutLogic={PrepareCurrentLayout=function()end}
             _UITransitionStatusLogic={SetBusy=function(_,key,value)busy=value end}
             _ExpeditionDispatchUILogic={RequestPhase='IDLE'}
+            _SupportDiagnosticLogic={ObserveRoute=function()end}
+            _OperationsAdminUILogic={AuthorizationRequestId=''}
             roots={}
-            for _,name in ipairs({'HOME','A','B','PRODUCT_HOME','DUNGEON_EXPEDITION','REWARD_SUMMARY'})do
+            for _,name in ipairs({'HOME','A','B','PRODUCT_HOME','DUNGEON_EXPEDITION','REWARD_SUMMARY','OPERATIONS_ADMIN'})do
                 roots[name]={Id=name,Enable=name=='HOME',CanvasGroupComponent={GroupAlpha=1,Interactable=true}}
             end
             _EntityService={GetEntityByPath=function(_,path)return roots[path]end}
@@ -47,7 +49,7 @@ class TransitionRegression(unittest.TestCase):
             end}
             view=_UITransitionLogic; view.Ready=true
             view.Routes={OPEN_A={enabled=true},OPEN_B={enabled=true},OPEN_PRODUCT_HOME={enabled=true},
-                OPEN_DUNGEON_EXPEDITION={enabled=true},OPEN_REWARD_SUMMARY={enabled=true}}
+                OPEN_DUNGEON_EXPEDITION={enabled=true},OPEN_REWARD_SUMMARY={enabled=true},OPEN_OPERATIONS_ADMIN={enabled=true}}
             function advance(dt)
                 _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+dt
                 local copy={}; for id,cb in pairs(timers)do copy[id]=cb end
@@ -102,6 +104,24 @@ class TransitionRegression(unittest.TestCase):
             assert(roots.REWARD_SUMMARY.CanvasGroupComponent.GroupAlpha==0)
             view:Request('OPEN_REWARD_SUMMARY','LOOT'); settled('REWARD_SUMMARY')
             assert(not _UIScreenStateLogic.ImmediatePresentation)
+        ''')
+
+    def test_admin_waits_for_authorization_before_fading(self):
+        self.lua.execute('''
+            _OperationsAdminUILogic.AuthorizationRequestId='pending'
+            view:Request('OPEN_OPERATIONS_ADMIN',''); advance(0.3)
+            assert(busy and roots.HOME.CanvasGroupComponent.GroupAlpha==1)
+            assert(roots.OPERATIONS_ADMIN.CanvasGroupComponent.GroupAlpha==0)
+            _OperationsAdminUILogic.AuthorizationRequestId=''; advance(0.01); advance(0.3)
+            settled('OPERATIONS_ADMIN')
+            view:Request('OPEN_PRODUCT_HOME','')
+            local previous=1
+            for i=1,20 do
+                advance(0.02)
+                local alpha=roots.OPERATIONS_ADMIN.CanvasGroupComponent.GroupAlpha
+                assert(alpha<=previous); previous=alpha
+            end
+            settled('PRODUCT_HOME'); assert(not roots.OPERATIONS_ADMIN.Enable)
         ''')
 
     def test_timeout_clears_input_and_does_not_repeat_route(self):

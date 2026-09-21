@@ -58,7 +58,7 @@ ui('PartyStatusHudUI').patch('ScreenRoot/PlayerPartyRoot',{pos:[24,-24]});
 main('FacilityManagementUI','LIFECYCLE|SCOUT','L');
 for(const [n,s] of [['AutoExplorationUI','AUTO_EXPLORATION'],['CharacterDetailUI','CHARACTER_META'],['ExpeditionProfileUI','EXPEDITION_PROFILE'],['SkillChoiceUI','SKILL_CHOICE|RETIREMENT']]) main(n,s,'M');
 main('MagicEngravingUI','MAGIC_ENGRAVING','M','ScreenRoot/Window','CloseButton','ScreenRoot/Dimmer');
-for(const [n,s] of [['CombatReportUI','COMBAT_REPORT'],['LiveOpsEventBoardUI','LIVEOPS'],['MailboxUI','MAILBOX'],['OperationsAdminUI','OPERATIONS_ADMIN'],['OperatorCommandConsoleUI','OPERATOR_COMMAND'],['QuestAchievementUI','OBJECTIVES'],['RuleCodexUI','RULE_CODEX']]) main(n,s,'M','ScreenRoot/SafeArea/Window');
+for(const [n,s] of [['CombatReportUI','COMBAT_REPORT'],['LiveOpsEventBoardUI','LIVEOPS'],['MailboxUI','MAILBOX'],['OperationsAdminUI','OPERATIONS_ADMIN'],['OperatorCommandConsoleUI','OPERATOR_COMMAND'],['QuestAchievementUI','OBJECTIVES'],['RuleCodexUI','RULE_CODEX']]) main(n,s,n==='OperationsAdminUI'?'L':'M','ScreenRoot/SafeArea/Window');
 main('HeadquartersUI','SETTINGS','M','SettingsRoot/Window/Content','BackButton','SettingsRoot/Dim');
 clickSurface(ui('HeadquartersUI'),'SettingsRoot/Window');
 main('SkillMasteryUI','*','M','Window','CloseButton','Backdrop');
@@ -156,7 +156,10 @@ const ordered=[popups[0],...popups.slice(1),...entries.filter(e=>e.screen==='*')
 for(const e of ordered) for(const field of ['owner','target','alias','home']) if(e[field]) {const parts=e[field].split('/');if(!ui(parts[2]).find(e[field]))throw Error('Invalid '+field+' '+e[field]);}
 const q=JSON.stringify;
 const rows=ordered.map(e=>'\t\t\t{ '+['screen','owner','target','size','dim','alias','action','home'].map(k=>k+' = '+q(e[k]||'')).join(', ')+' }').join(',\n');
-for(const [name,b] of cache)if(!onlyName || name===onlyName)b.write(path.join(root,'ui',name+'.ui'));
+for(const [name,b] of cache)if(!onlyName || name===onlyName){
+  if(name==='OperationsAdminUI') require('./lib/support_screen_shells.cjs').operationsShell(b);
+  b.write(path.join(root,'ui',name+'.ui'));
+}
 const catalogPath=path.join(root,'RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenDismissCatalogLogic.mlua');
 if(onlyName){
   // Bounded UI repair must not regenerate unrelated dismiss rows from a concurrently changing tree.
