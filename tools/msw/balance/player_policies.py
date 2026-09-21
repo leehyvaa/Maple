@@ -14,7 +14,15 @@ from typing import Any, Iterable
 
 
 ACTIVE_JOB_STATES = {"RUNNING", "READY"}
-AUTO_DIRECTIVES = {"SAFE", "FAST", "TREASURE", "BOSS"}
+LEGACY_AUTO_DIRECTIVES = {"SAFE", "FAST", "TREASURE", "BOSS"}
+# AutoExplorationPolicyCatalogLogic:GetCanonicalStrategyIds() is the authored
+# strategy-plan contract used by current auto exploration.  These are not
+# AutoDirectiveData rows, but the product explicitly accepts them at the same
+# simulation entry point (IsAcceptedSimulationDirective).
+CANONICAL_AUTO_STRATEGIES = {
+    "BOSS", "MONSTER_HUNT", "TREASURE", "TREASURE_HUNTER", "BALANCE", "PARTY_HUNT",
+}
+AUTO_DIRECTIVES = LEGACY_AUTO_DIRECTIVES | CANONICAL_AUTO_STRATEGIES
 FIVE_THEME_PREFIXES = (
     "MAT_FOREST_ESSENCE",
     "MAT_RUINS_ESSENCE",

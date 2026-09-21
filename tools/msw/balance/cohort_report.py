@@ -19,7 +19,8 @@ from typing import Any
 from .catalog_snapshot import canonical, read_json, write_json
 from .cohort_runner import atomic_json, iter_account_events, verify_commit
 from .metrics import numeric_paths, summarize_target, balance_key, finite
-from .report import write_csv
+from .report import (write_csv, expedition_trace_event, account_profile_summary,
+                     account_playtime_milestones, account_wait_intervals, xp_reconciliation)
 
 
 def build_cohort_report(output: Path) -> dict[str, Any]:
@@ -36,12 +37,19 @@ def build_cohort_report(output: Path) -> dict[str, Any]:
         CREATE TABLE flows(profile TEXT, resource TEXT, reason TEXT, delta REAL);
         CREATE TABLE blockers(profile TEXT, job TEXT, domain TEXT, reason TEXT, duration REAL);
         CREATE TABLE runs(profile TEXT, dungeon TEXT, cleared INTEGER);
+        CREATE TABLE expedition_trace(profile TEXT, job TEXT, payload TEXT);
+        CREATE TABLE expedition_xp_trace(profile TEXT, job TEXT, payload TEXT);
     """)
     members = defaultdict(list)
     accounts_index = []
     levels = defaultdict(set)
     banks = set()
     evidence_accounts = []
+    profile_summary_rows = []
+    playtime_rows = []
+    wait_rows = []
+    xp_reconciliation_rows = []
+    battle_trace_rows = []
     try:
         for job in manifest["jobs"]:
             descriptor = manifest["committed"].get(job["job_id"])
@@ -63,6 +71,13 @@ def build_cohort_report(output: Path) -> dict[str, Any]:
             accounts_index.append({**job, "status": account["status"], "directory": descriptor["directory"],
                                    "semantic_sha256": descriptor["semantic_sha256"],
                                    "completed_runs": descriptor.get("completed_runs", 0)})
+            identity = {"profile_id": job["profile_id"], "seed": account.get("seed"),
+                        "replica": account.get("replica", job.get("replica")), "job_id": job["job_id"]}
+            account_expeditions = []
+            diagnostic_events = []
+            entry_ordinals = {"EXPEDITION": 0, "LEAGUE_MATCH": 0}
+            settlement_ordinals = {"EXPEDITION": 0, "LEAGUE_MATCH": 0}
+            event_sequence = 0
             with database:
                 for day in account.get("daily", []):
                     if day.get("observation_status") == "PARTIAL_DAY":
@@ -75,6 +90,8 @@ def build_cohort_report(output: Path) -> dict[str, Any]:
                         ((job["profile_id"], job["job_id"], "metrics", -1, key, value)
                          for key, value in numeric_paths(account.get("metrics", {}))))
                 for event in iter_account_events(output, descriptor):
+                    if event.get("kind") in {"EXPEDITION", "LEAGUE_MATCH", "WAIT", "DELAY", "BLOCKED"}:
+                        diagnostic_events.append(event)
                     resource = balance_key(str(event.get("resource_id", "")))
                     if event.get("kind") == "STATE_DELTA" and resource and finite(event.get("delta")):
                         database.execute("INSERT INTO flows VALUES(?,?,?,?)", (job["profile_id"], resource,
@@ -85,10 +102,37 @@ def build_cohort_report(output: Path) -> dict[str, Any]:
                         database.execute("INSERT INTO blockers VALUES(?,?,?,?,?)", (job["profile_id"], job["job_id"],
                             str(event.get("domain", "")), str(event.get("reason", "UNKNOWN")),
                             duration if finite(duration) else None))
+                    if event.get("kind") in {"EXPEDITION", "LEAGUE_MATCH"}:
+                        kind = event.get("kind")
+                        details = event.get("details") if isinstance(event.get("details"), dict) else {}
+                        if details.get("resumed") is not True:
+                            entry_ordinals[kind] += 1
+                        if event.get("delta") == 1:
+                            settlement_ordinals[kind] += 1
+                        trace, xp_rows = expedition_trace_event(identity, event, event_sequence=event_sequence,
+                            entry_ordinal=entry_ordinals[kind], settlement_ordinal=settlement_ordinals[kind])
+                        account_expeditions.append(trace)
+                        database.execute("INSERT INTO expedition_trace VALUES(?,?,?)",
+                                         (job["profile_id"], job["job_id"], canonical(trace)))
+                        database.executemany("INSERT INTO expedition_xp_trace VALUES(?,?,?)",
+                            ((job["profile_id"], job["job_id"], canonical(row)) for row in xp_rows))
+                        terminal = details.get("terminal") if isinstance(details.get("terminal"), dict) else {}
+                        for battle in terminal.get("battleTrace", []) if isinstance(terminal.get("battleTrace"), list) else []:
+                            if isinstance(battle, dict):
+                                battle_trace_rows.append({**identity, "activity_kind": kind,
+                                    "activity_event_sequence": event_sequence,
+                                    "activity_started_at_ms": details.get("started_at_ms"),
+                                    "activity_settled_at_ms": event.get("time_ms"), **battle})
+                    event_sequence += 1
                 for row in account.get("metrics", {}).get("run_history", []):
                     cleared = row.get("cleared")
                     database.execute("INSERT INTO runs VALUES(?,?,?)", (job["profile_id"], row.get("dungeon_id", ""),
                                      int(cleared) if type(cleared) is bool else None))
+            profile_summary_rows.append(account_profile_summary(account, account_expeditions))
+            diagnostic_account = {**account, "events": diagnostic_events}
+            playtime_rows.extend(account_playtime_milestones(diagnostic_account))
+            wait_rows.extend(account_wait_intervals(diagnostic_account))
+            xp_reconciliation_rows.append(xp_reconciliation(diagnostic_account))
         database.executescript("""
             CREATE INDEX observation_order ON observations(profile,kind,day,metric,value);
             CREATE INDEX flow_order ON flows(profile,resource,reason);
@@ -153,6 +197,10 @@ def build_cohort_report(output: Path) -> dict[str, Any]:
                    "population_policy": "ALL_PLANNED_ACCOUNTS_INCLUDING_ERRORS_AND_NOT_YET_RUN",
                    "quantile_method": "EXACT_ORDER_STATISTICS_DISK_BACKED_NOT_COMPLETERS_ONLY",
                    "model_uncertainty_included": False}
+        trace_rows = [json.loads(row[0]) for row in database.execute(
+            "SELECT payload FROM expedition_trace ORDER BY profile,job,rowid")]
+        xp_trace_rows = [json.loads(row[0]) for row in database.execute(
+            "SELECT payload FROM expedition_xp_trace ORDER BY profile,job,rowid")]
         database.commit(); database.close()
         os.replace(temporary, output / "summary.sqlite")
         atomic_json(output / "summary.json", summary)
@@ -173,6 +221,30 @@ def build_cohort_report(output: Path) -> dict[str, Any]:
                     "model_accuracy_status": fidelity["accuracy_status"],
                     "kernel_bank_ids": sorted(banks)} for profile in scenario["profiles"]])
         write_csv(output / "accounts.csv", accounts_index)
+        write_csv(output / "expedition_level_energy_trace.csv", trace_rows)
+        write_csv(output / "energy_timeline.csv", trace_rows)
+        write_csv(output / "expedition_xp_trace.csv", xp_trace_rows)
+        write_csv(output / "profile_summary.csv", profile_summary_rows)
+        write_csv(output / "playtime_milestones.csv", playtime_rows)
+        write_csv(output / "wait_intervals.csv", wait_rows)
+        with (output / "battle_trace.jsonl").open("w", encoding="utf-8") as stream:
+            for row in battle_trace_rows:
+                stream.write(canonical(row) + "\n")
+        atomic_json(output / "xp_reconciliation.json", {"schema_version": 1, "accounts": xp_reconciliation_rows})
+        atomic_json(output / "diagnostic_manifest.json", {
+            "schema_version": 1,
+            "snapshot_id": contract.get("snapshot_id"),
+            "scenario_hash": contract.get("scenario_hash"),
+            "scenario_id": scenario.get("id"),
+            "execution_mode": (scenario.get("runtime") or {}).get("mode", "EXACT"),
+            "tool_source_hashes": contract.get("tool_source_hashes", {}),
+            "frozen_bank_files": contract.get("frozen_bank_files", {}),
+            "time_model": scenario.get("timing", {}),
+            "profile_count": len(scenario.get("profiles", [])),
+            "planned_accounts": len(manifest.get("jobs", [])),
+            "completed_accounts": sum(row.get("status") == "COMPLETE" for row in accounts_index),
+            "comparison_kind": "SINGLE_COHORT_OBSERVATION",
+        })
         write_csv(output / "targets.csv", [{"profile_id": p["profile_id"], **row}
                   for p in summary["profiles"] for row in p["targets"]])
         write_csv(output / "daily_series.csv", [{"profile_id": p["profile_id"], **row}

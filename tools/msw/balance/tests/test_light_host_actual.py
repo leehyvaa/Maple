@@ -19,6 +19,44 @@ def semantic_domains(logical: dict[str, str]) -> dict[str, object]:
 
 
 class LightweightActualHostTests(unittest.TestCase):
+    def test_monster_hunt_light_host_matches_exact_growth_xp_energy_and_trace(self) -> None:
+        base = {
+            "start_utc_ms": 1789830000000,
+            "runtime": {"max_commands": 192, "fast_json": True},
+        }
+        exact = RuntimeAdapter(SNAPSHOT, copy.deepcopy(base))
+        exact_handle = exact.create_account(11, {"segment": "F2P"})
+        exact_before = exact.export_state(exact_handle)
+        exact_result = exact.execute_expedition(exact_handle, "DUN_LOW_FOREST", "MONSTER_HUNT", 0)
+        self.assertEqual(exact_result["status"], "OK", exact_result)
+
+        fast_scenario = copy.deepcopy(base)
+        fast_scenario["runtime"].update({
+            "mode": "BULK_FAST",
+            "quality": "PREVIEW",
+            "max_reference_battles": 192,
+        })
+        light = FastRuntimeAdapter(SNAPSHOT, fast_scenario)
+        light_handle = light.create_account(11, {"segment": "F2P"})
+        light_before = light.export_state(light_handle)
+        light_result = light.execute_expedition(light_handle, "DUN_LOW_FOREST", "MONSTER_HUNT", 0)
+        self.assertEqual(light_result["status"], "OK", light_result)
+
+        exact_after = exact.export_state(exact_handle)
+        light_after = light.export_state(light_handle)
+        self.assertEqual(light_before, exact_before)
+        self.assertEqual(light_after, exact_after)
+        self.assertEqual(light_result["terminal"], exact_result["terminal"])
+        self.assertEqual(light_result["terminal"]["expPerCharacter"], exact_result["terminal"]["expPerCharacter"])
+        self.assertEqual(light_result["terminal"]["playerMonsterKills"], exact_result["terminal"]["playerMonsterKills"])
+        self.assertEqual(light_result["terminal"]["battleTrace"], exact_result["terminal"]["battleTrace"])
+        self.assertEqual(light_result["terminal"]["expeditionProgression"], exact_result["terminal"]["expeditionProgression"])
+        self.assertEqual(light_result["timing"]["completedAtMs"], exact_result["timing"]["completedAtMs"])
+        self.assertEqual(light_result["timing"]["commandCount"], exact_result["timing"]["commandCount"])
+        self.assertEqual(light_result["timing"]["ackCount"], exact_result["timing"]["ackCount"])
+        self.assertEqual(light._handle_state(light_handle).engine_context["guidCounter"],
+                         exact._handle_state(exact_handle).engine_context["guidCounter"])
+
     def test_low_forest_light_host_matches_exact_final_state(self) -> None:
         base = {
             "start_utc_ms": 1789830000000,

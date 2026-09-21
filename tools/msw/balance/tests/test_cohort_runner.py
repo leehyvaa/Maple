@@ -79,6 +79,14 @@ class CohortTests(unittest.TestCase):
             self.assertEqual(summary["profiles"][0]["economy"]["gold"]["net"], 10)
             gold = next(row for row in summary["profiles"][0]["daily_series"] if row["metric"] == "end_snapshot.gold")
             self.assertEqual(gold["p50"], 10)
+            self.assertTrue((output / "profile_summary.csv").is_file())
+            self.assertTrue((output / "expedition_level_energy_trace.csv").is_file())
+            self.assertTrue((output / "expedition_xp_trace.csv").is_file())
+            self.assertTrue((output / "playtime_milestones.csv").is_file())
+            self.assertTrue((output / "wait_intervals.csv").is_file())
+            self.assertTrue((output / "battle_trace.jsonl").is_file())
+            self.assertTrue((output / "xp_reconciliation.json").is_file())
+            self.assertTrue((output / "diagnostic_manifest.json").is_file())
 
     def test_journal_and_in_memory_account_loop_equal(self):
         value = scenario(); value["count"] = 1; value["horizon_days"] = 1

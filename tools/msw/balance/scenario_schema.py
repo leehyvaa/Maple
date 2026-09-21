@@ -6,6 +6,7 @@ import math
 import re
 from typing import Any
 from .catalog_snapshot import InputError, canonical, digest
+from .player_policies import AUTO_DIRECTIVES
 
 TARGET_KINDS = {"RUNS", "RUN_COUNT", "EXPEDITION_RUNS", "DUNGEON_CLEARS", "DUNGEON_CLEAR_COUNT",
                 "DUNGEON_BOSS_CLEAR", "RESOURCE_AT_LEAST", "CURRENCY_AT_LEAST", "EXPEDITION_LEVEL",
@@ -148,8 +149,8 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
             maintenance = _object(profile["maintenance"], "maintenance", {"auto_skill", "auto_promote", "auto_equip", "auto_heal", "auto_engrave", "auto_inherit", "auto_claim_objectives", "auto_scout"})
             if any(not isinstance(v, bool) for v in maintenance.values()):
                 raise InputError("maintenance flags must be boolean")
-        if "policy" in profile and profile["policy"] not in {"SAFE", "FAST", "TREASURE", "BOSS"}:
-            raise InputError("Exploration policy must be an actual AutoDirectiveData id, not a growth policy")
+        if "policy" in profile and profile["policy"] not in AUTO_DIRECTIVES:
+            raise InputError("Exploration policy must be an authored legacy directive or canonical auto strategy id")
         if "scheduled_actions" in profile:
             if not isinstance(profile["scheduled_actions"], list) or len(profile["scheduled_actions"]) > 1000:
                 raise InputError("scheduled_actions must be a list with at most 1000 actions")

@@ -211,6 +211,36 @@ class NoLeagueRuntimeAdapter(FakeRuntimeAdapter):
     execute_league_match = None
 
 
+class EngineOverrunRuntimeAdapter(FakeRuntimeAdapter):
+    def execute_expedition(self, handle, dungeon_id, policy, now_ms):
+        result = super().execute_expedition(handle, dungeon_id, policy, now_ms)
+        if result.get("ok"):
+            result["timing"] = {"completedAtMs": now_ms + 6 * 60_000}
+        return result
+
+
+class LeagueLevelEnergyRuntimeAdapter(FakeRuntimeAdapter):
+    def execute_league_match(self, handle, policy, now_ms):
+        result = super().execute_league_match(handle, policy, now_ms)
+        if result.get("ok"):
+            state = handle["state"]
+            progress = state["resources"].setdefault("expeditionProgression", {"level": 1, "xp": 0})
+            before_level = int(progress.get("level", 1))
+            progress["level"] = before_level + 1
+            progress["xp"] = 0
+            state["resources"]["energy"]["current"] += 100
+            result["terminal"] = {
+                "expPerCharacter": 0,
+                "expeditionProgression": {
+                    "fromLevel": before_level,
+                    "level": before_level + 1,
+                    "gainedXp": 10,
+                    "energyGranted": 100,
+                },
+            }
+        return result
+
+
 def base_scenario(**profile_overrides):
     profile = {"id": "free", "login_windows": [{"start_minute": 60, "duration_minutes": 20}],
                "monthly_pass": False, "initial_crystals": 0, "energy_exchanges_per_day": 0,
@@ -245,6 +275,14 @@ class AccountSimulatorTests(unittest.TestCase):
         self.assertEqual(gold_delta, 28)
         self.assertEqual(account["metrics"]["dungeon_clears"], {"D-LOW": 4})
 
+    def test_canonical_monster_hunt_strategy_is_not_rejected_as_missing_legacy_csv_row(self):
+        result = self._simulate(base_scenario(policy="MONSTER_HUNT"))
+        account = result["accounts"][0]
+        self.assertEqual(account["metrics"]["completed_runs"], 4)
+        run_policy = next(row for row in account["coverage"] if row["domain"] == "run_policy")
+        self.assertEqual(run_policy["status"], "SUPPORTED")
+        self.assertEqual(run_policy["detail"], "MONSTER_HUNT")
+
     def test_virtual_time_milestone_null_and_runtime_elapsed_are_separate(self):
         result = self._simulate(base_scenario())
         account = result["accounts"][0]
@@ -255,6 +293,32 @@ class AccountSimulatorTests(unittest.TestCase):
         self.assertEqual(account["daily"][0]["assumed_active_ms"], 20 * 60_000)
         self.assertEqual(account["daily"][0]["runtime_elapsed_ms"], 4 * 1234)
         self.assertFalse(account["timing"]["runtime_elapsed_is_user_time"])
+
+    def test_engine_clock_overrun_never_becomes_declared_user_time(self):
+        result = self._simulate(base_scenario(), EngineOverrunRuntimeAdapter)
+        account = result["accounts"][0]
+        expeditions = [event for event in account["events"] if event["kind"] == "EXPEDITION"]
+        self.assertGreater(len(expeditions), 0)
+        first = expeditions[0]["details"]
+        self.assertEqual(first["user_time_ms"], 5 * 60_000)
+        self.assertEqual(first["account_clock_advance_ms"], 6 * 60_000)
+        self.assertEqual(first["engine_overrun_ms"], 60_000)
+        self.assertEqual(first["time_model_status"], "ENGINE_OVERRAN_DECLARED_USER_DURATION")
+        self.assertEqual(account["daily"][0]["assumed_active_ms"],
+                         account["metrics"]["completed_runs"] * 5 * 60_000)
+
+    def test_league_settlement_level_energy_is_observed_separately(self):
+        scenario = base_scenario(league_matches_per_day=1)
+        scenario["profiles"][0]["login_windows"] = [{"start_minute": 60, "duration_minutes": 5}]
+        scenario["timing"]["league_run_minutes"] = 5
+        result = self._simulate(scenario, LeagueLevelEnergyRuntimeAdapter)
+        account = result["accounts"][0]
+        league = next(event for event in account["events"] if event["kind"] == "LEAGUE_MATCH")
+        self.assertEqual(league["details"]["energy_evidence"]["level_energy_granted"], 100)
+        self.assertEqual(league["details"]["energy_evidence"]["before"], 100)
+        self.assertEqual(league["details"]["energy_evidence"]["after"], 190)
+        self.assertEqual(league["details"]["growth_evidence"]["expedition_level_before"], 1)
+        self.assertEqual(league["details"]["growth_evidence"]["expedition_level_after"], 2)
 
     def test_cap_loss_monthly_login_and_league_refill_are_observed_without_double_grant(self):
         scenario = base_scenario(monthly_pass=True, initial_crystals=3)

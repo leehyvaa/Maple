@@ -133,6 +133,232 @@ def write_atlas(atlas: dict, output: Path) -> None:
                                             for t in atlas["tables"] for row in t["rows"]])
 
 
+def expedition_trace_event(identity: dict[str, Any], event: dict[str, Any], *, event_sequence: int,
+                           entry_ordinal: int, settlement_ordinal: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Project one already-recorded expedition event into compact diagnostic rows.
+
+    This is observation-only: every value comes from the event emitted by the
+    authored runtime path.  Missing evidence remains empty rather than being
+    reconstructed from balance assumptions.
+    """
+    details = event.get("details") if isinstance(event.get("details"), dict) else {}
+    result = details.get("result") if isinstance(details.get("result"), dict) else {}
+    terminal = details.get("terminal") if isinstance(details.get("terminal"), dict) else {}
+    energy = details.get("energy_evidence") if isinstance(details.get("energy_evidence"), dict) else {}
+    growth = details.get("growth_evidence") if isinstance(details.get("growth_evidence"), dict) else {}
+    progression = growth.get("expedition_progression_receipt")
+    if not isinstance(progression, dict):
+        progression = terminal.get("expeditionProgression") if isinstance(terminal.get("expeditionProgression"), dict) else {}
+    base = {
+        **identity,
+        "activity_kind": event.get("kind"),
+        "event_sequence": event_sequence,
+        "activity_entry_ordinal": entry_ordinal,
+        "activity_settlement_ordinal": settlement_ordinal if event.get("delta") == 1 else None,
+        "expedition_entry_ordinal": entry_ordinal if event.get("kind") == "EXPEDITION" else None,
+        "settlement_ordinal": settlement_ordinal if event.get("kind") == "EXPEDITION" and event.get("delta") == 1 else None,
+        "league_match_ordinal": entry_ordinal if event.get("kind") == "LEAGUE_MATCH" else None,
+        "expedition_index": result.get("expeditionIndex"),
+        "dungeon_id": event.get("resource_id"),
+        "started_at_ms": details.get("started_at_ms"),
+        "settled_at_ms": event.get("time_ms") if event.get("delta") == 1 else None,
+        "user_time_ms": details.get("user_time_ms"),
+        "account_clock_advance_ms": details.get("account_clock_advance_ms"),
+        "runtime_elapsed_ms": details.get("runtime_elapsed_ms"),
+        "engine_overrun_ms": details.get("engine_overrun_ms"),
+        "time_model_status": details.get("time_model_status"),
+        "resumed": details.get("resumed"),
+        "paused": details.get("paused"),
+        "completed": event.get("delta") == 1,
+        "outcome_code": terminal.get("outcomeCode"),
+        "exit_code": terminal.get("exitCode"),
+        "player_monster_battles": terminal.get("playerMonsterBattleCount"),
+        "player_monster_battle_wins": terminal.get("playerMonsterBattleWins"),
+        "player_monster_battle_losses": terminal.get("playerMonsterBattleLosses"),
+        "player_monster_kills": terminal.get("playerMonsterKills"),
+        "reward_eligible_monster_kills": terminal.get("playerRewardEligibleMonsterKills"),
+        "repeat_monster_kills": terminal.get("playerRepeatMonsterKills"),
+        "exp_per_character": terminal.get("expPerCharacter", growth.get("exp_per_character")),
+        "xp_cargo_sources": terminal.get("xpCargoSources"),
+        "expedition_level_before": growth.get("expedition_level_before", progression.get("fromLevel")),
+        "expedition_level_after": growth.get("expedition_level_after", progression.get("level")),
+        "expedition_xp_gained": progression.get("gainedXp"),
+        "level_energy_granted": energy.get("level_energy_granted", progression.get("energyGranted")),
+        "energy_before": energy.get("before"),
+        "configured_entry_cost": energy.get("configured_entry_cost"),
+        "energy_after_settlement": energy.get("after"),
+        "energy_observed_net_delta": energy.get("observed_net_delta"),
+        "explicit_dungeon_clear": details.get("explicit_dungeon_clear"),
+        "explicit_boss_clear": details.get("explicit_boss_clear"),
+    }
+    before_rows = {str(row.get("character_id", "")): row for row in growth.get("characters_before", [])
+                   if isinstance(row, dict) and str(row.get("character_id", ""))}
+    xp_rows = []
+    for row in growth.get("characters_after", []) if isinstance(growth.get("characters_after"), list) else []:
+        if not isinstance(row, dict):
+            continue
+        character_id = str(row.get("character_id", ""))
+        prior = before_rows.get(character_id, {})
+        xp_rows.append({
+            **{key: base.get(key) for key in ("profile_id", "seed", "replica", "activity_kind", "event_sequence",
+                "expedition_entry_ordinal", "settlement_ordinal", "expedition_index", "dungeon_id",
+                "started_at_ms", "settled_at_ms", "outcome_code", "exit_code", "player_monster_kills",
+                "reward_eligible_monster_kills", "repeat_monster_kills", "exp_per_character")},
+            "character_id": character_id,
+            "level_before": prior.get("level"), "level_after": row.get("level"),
+            "promotion_before": prior.get("promotion"), "promotion_after": row.get("promotion"),
+            "exp_before": prior.get("exp"), "exp_after": row.get("exp"),
+            "overflow_exp_before": prior.get("overflow_exp"), "overflow_exp_after": row.get("overflow_exp"),
+            "pending_level_ups_before": prior.get("pending_level_ups"),
+            "pending_level_ups_after": row.get("pending_level_ups"),
+        })
+    return base, xp_rows
+
+
+def account_profile_summary(account: dict[str, Any], expedition_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    final_state = account.get("final_state") if isinstance(account.get("final_state"), dict) else {}
+    core = final_state.get("core") if isinstance(final_state.get("core"), dict) else {}
+    progression = core.get("expeditionProgression") if isinstance(core.get("expeditionProgression"), dict) else {}
+    resources = final_state.get("resources") if isinstance(final_state.get("resources"), dict) else {}
+    energy = resources.get("energy") if isinstance(resources.get("energy"), dict) else {}
+    characters = []
+    raw_characters = final_state.get("characters")
+    if isinstance(raw_characters, dict):
+        raw_characters = raw_characters.get("characters", raw_characters)
+    if isinstance(raw_characters, list):
+        characters = [row for row in raw_characters if isinstance(row, dict)]
+    first_level_energy = next((row for row in expedition_rows
+                               if isinstance(row.get("level_energy_granted"), (int, float))
+                               and row["level_energy_granted"] > 0), None)
+    next_after_level = (next((row for row in expedition_rows
+                              if first_level_energy is not None
+                              and row.get("started_at_ms") is not None
+                              and row["started_at_ms"] > first_level_energy.get("settled_at_ms", -1)), None)
+                        if first_level_energy is not None else None)
+    next_expedition_after_level = (next((row for row in expedition_rows
+                                         if first_level_energy is not None
+                                         and row.get("activity_kind") == "EXPEDITION"
+                                         and row.get("started_at_ms") is not None
+                                         and row["started_at_ms"] > first_level_energy.get("settled_at_ms", -1)), None)
+                                   if first_level_energy is not None else None)
+    checkpoint_times = {}
+    completed = [row for row in expedition_rows
+                 if row.get("activity_kind") == "EXPEDITION" and row.get("completed") is True]
+    for checkpoint in (1, 3, 5, 10):
+        checkpoint_times[f"settlement_{checkpoint}_ms"] = (completed[checkpoint - 1].get("settled_at_ms")
+                                                            if len(completed) >= checkpoint else None)
+    return {
+        "profile_id": account.get("profile_id"), "seed": account.get("seed"), "replica": account.get("replica"),
+        "status": account.get("status"),
+        "completed_runs": (account.get("metrics") or {}).get("completed_runs"),
+        "run_attempts": (account.get("metrics") or {}).get("run_attempts"),
+        **checkpoint_times,
+        "first_level_energy_settlement_ms": first_level_energy.get("settled_at_ms") if first_level_energy else None,
+        "first_level_energy_activity_kind": first_level_energy.get("activity_kind") if first_level_energy else None,
+        "first_level_energy_granted": first_level_energy.get("level_energy_granted") if first_level_energy else None,
+        "energy_after_first_level_reward": first_level_energy.get("energy_after_settlement") if first_level_energy else None,
+        "next_entry_after_level_reward_ms": next_after_level.get("started_at_ms") if next_after_level else None,
+        "next_entry_after_level_reward_kind": next_after_level.get("activity_kind") if next_after_level else None,
+        "next_entry_energy_before": next_after_level.get("energy_before") if next_after_level else None,
+        "next_expedition_after_level_reward_ms": next_expedition_after_level.get("started_at_ms") if next_expedition_after_level else None,
+        "next_expedition_energy_before": next_expedition_after_level.get("energy_before") if next_expedition_after_level else None,
+        "final_expedition_level": progression.get("level"), "final_expedition_xp": progression.get("xp"),
+        "final_energy": energy.get("current"),
+        "final_character_levels": [row.get("level") for row in characters],
+        "final_character_exp": [row.get("exp") for row in characters],
+        "final_character_promotions": [row.get("promotion", row.get("rank")) for row in characters],
+    }
+
+
+def account_wait_intervals(account: dict[str, Any]) -> list[dict[str, Any]]:
+    events = account.get("events", [])
+    delay_by_time: dict[int, list[str]] = {}
+    for event in events:
+        if event.get("kind") == "DELAY":
+            delay_by_time.setdefault(int(event.get("time_ms", 0)), []).append(str(event.get("reason", "UNKNOWN")))
+    rows = []
+    for event in events:
+        if event.get("kind") != "WAIT":
+            continue
+        details = event.get("details") if isinstance(event.get("details"), dict) else {}
+        start = details.get("from_ms")
+        duration = details.get("duration_ms")
+        end = event.get("time_ms")
+        rows.append({
+            "profile_id": account.get("profile_id"), "seed": account.get("seed"), "replica": account.get("replica"),
+            "start_ms": start, "end_ms": end, "duration_ms": duration,
+            "online": details.get("online"), "reason": event.get("reason"),
+            "concurrent_blockers_at_start": delay_by_time.get(int(start), []) if isinstance(start, (int, float)) else [],
+            "next_event": "ONLINE_TIMER_REFRESH",
+            "source": event.get("source"),
+        })
+    return rows
+
+
+def account_playtime_milestones(account: dict[str, Any]) -> list[dict[str, Any]]:
+    events = account.get("events", [])
+    milestones = account.get("milestones", {}) if isinstance(account.get("milestones"), dict) else {}
+    statuses = account.get("milestone_status", {}) if isinstance(account.get("milestone_status"), dict) else {}
+    rows = []
+    for target_id, reached_ms in milestones.items():
+        if not isinstance(reached_ms, (int, float)):
+            rows.append({"profile_id": account.get("profile_id"), "seed": account.get("seed"),
+                         "replica": account.get("replica"), "target_id": target_id,
+                         "status": statuses.get(target_id), "reached_ms": None})
+            continue
+        prior = [event for event in events if isinstance(event.get("time_ms"), (int, float)) and event["time_ms"] <= reached_ms]
+        user_ms = sum(int((event.get("details") or {}).get("user_time_ms", 0) or 0) for event in prior
+                      if event.get("kind") in {"EXPEDITION", "LEAGUE_MATCH"}
+                      and isinstance(event.get("details"), dict))
+        runtime_ms = sum(int((event.get("details") or {}).get("runtime_elapsed_ms", 0) or 0) for event in prior
+                         if event.get("kind") in {"EXPEDITION", "LEAGUE_MATCH"}
+                         and isinstance(event.get("details"), dict)
+                         and isinstance((event.get("details") or {}).get("runtime_elapsed_ms"), (int, float)))
+        rows.append({
+            "profile_id": account.get("profile_id"), "seed": account.get("seed"), "replica": account.get("replica"),
+            "target_id": target_id, "status": statuses.get(target_id), "reached_ms": int(reached_ms),
+            "game_day": int(reached_ms) // 86_400_000 + 1,
+            "cumulative_declared_user_time_ms": user_ms,
+            "cumulative_engine_elapsed_ms": runtime_ms,
+            "expedition_settlements": sum(event.get("kind") == "EXPEDITION" and event.get("delta") == 1 for event in prior),
+            "league_settlements": sum(event.get("kind") == "LEAGUE_MATCH" and event.get("delta") == 1 for event in prior),
+            "user_time_kind": "DECLARED_SCENARIO_ASSUMPTION_NOT_MEASURED",
+            "engine_elapsed_is_user_time": False,
+        })
+    return rows
+
+
+def xp_reconciliation(account: dict[str, Any]) -> dict[str, Any]:
+    rows = []
+    mismatches = []
+    for event_sequence, event in enumerate(account.get("events", [])):
+        if event.get("kind") not in {"EXPEDITION", "LEAGUE_MATCH"} or event.get("delta") != 1:
+            continue
+        details = event.get("details") if isinstance(event.get("details"), dict) else {}
+        terminal = details.get("terminal") if isinstance(details.get("terminal"), dict) else {}
+        growth = details.get("growth_evidence") if isinstance(details.get("growth_evidence"), dict) else {}
+        before = {str(row.get("character_id", "")): row for row in growth.get("characters_before", [])
+                  if isinstance(row, dict) and str(row.get("character_id", ""))}
+        after = {str(row.get("character_id", "")): row for row in growth.get("characters_after", [])
+                 if isinstance(row, dict) and str(row.get("character_id", ""))}
+        source_xp = terminal.get("expPerCharacter", growth.get("exp_per_character"))
+        participant_rows = []
+        for character_id in sorted(after):
+            participant_rows.append({"character_id": character_id, "before": before.get(character_id), "after": after[character_id]})
+        status = "OBSERVED_SOURCE_PAYOUT_AND_PERSISTED_GROWTH_TRANSITION"
+        if source_xp is None or not participant_rows:
+            status = "INCOMPLETE_EVIDENCE"
+            mismatches.append({"event_sequence": event_sequence, "reason": status})
+        rows.append({"event_sequence": event_sequence, "activity_kind": event.get("kind"),
+                     "time_ms": event.get("time_ms"), "source_exp_per_character": source_xp,
+                     "characters": participant_rows, "status": status})
+    return {"schema_version": 1, "profile_id": account.get("profile_id"), "seed": account.get("seed"),
+            "replica": account.get("replica"), "status": "PASS_OBSERVED_CHAIN" if not mismatches else "INCOMPLETE_EVIDENCE",
+            "independent_formula_recomputed": False,
+            "note": "Uses the authored settlement payout and persisted before/after growth state; it does not recreate the product XP formula in Python.",
+            "mismatches": mismatches, "activities": rows}
+
+
 def write_report(report: dict, output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     write_json(output / "report.json", report)
@@ -169,13 +395,45 @@ def write_report(report: dict, output: Path) -> None:
                                                   for p in profiles for row in p.get("dungeon_statistics", [])])
     events, daily, final, characters, resources = [], [], [], [], []
     skill_slots, equipment, engravings, stats, resource_flows, reconciliation, outcomes = [], [], [], [], [], [], []
+    expedition_energy_trace, expedition_xp_trace, profile_summary = [], [], []
+    battle_trace, playtime_milestones, wait_intervals, xp_reconciliations = [], [], [], []
     for account in report["accounts"]:
         identity = {"profile_id": account["profile_id"], "seed": account["seed"]}
+        if "replica" in account:
+            identity["replica"] = account["replica"]
         resource_flows.extend({**identity, **r} for r in account.get("resource_ledger", {}).get("flows", []))
         reconciliation.extend({**identity, **r} for r in account.get("resource_ledger", {}).get("reconciliation", []))
         outcomes.extend({**identity, "time_ms": e["time_ms"], "mode": e["kind"], "dungeon_id": e["resource_id"],
                          **(e.get("details") or {})} for e in account.get("events", [])
                         if e.get("kind") in {"EXPEDITION", "LEAGUE_MATCH"})
+        entry_ordinals = {"EXPEDITION": 0, "LEAGUE_MATCH": 0}
+        settlement_ordinals = {"EXPEDITION": 0, "LEAGUE_MATCH": 0}
+        account_expeditions = []
+        for sequence, event in enumerate(account.get("events", [])):
+            kind = event.get("kind")
+            if kind not in {"EXPEDITION", "LEAGUE_MATCH"}:
+                continue
+            details = event.get("details") if isinstance(event.get("details"), dict) else {}
+            if details.get("resumed") is not True:
+                entry_ordinals[kind] += 1
+            if event.get("delta") == 1:
+                settlement_ordinals[kind] += 1
+            trace, xp_rows = expedition_trace_event(identity, event, event_sequence=sequence,
+                                                     entry_ordinal=entry_ordinals[kind],
+                                                     settlement_ordinal=settlement_ordinals[kind])
+            expedition_energy_trace.append(trace)
+            expedition_xp_trace.extend(xp_rows)
+            account_expeditions.append(trace)
+            terminal = (event.get("details") or {}).get("terminal", {}) if isinstance(event.get("details"), dict) else {}
+            for battle in terminal.get("battleTrace", []) if isinstance(terminal, dict) and isinstance(terminal.get("battleTrace"), list) else []:
+                if isinstance(battle, dict):
+                    battle_trace.append({**identity, "activity_kind": kind, "activity_event_sequence": sequence,
+                                         "activity_started_at_ms": (event.get("details") or {}).get("started_at_ms"),
+                                         "activity_settled_at_ms": event.get("time_ms"), **battle})
+        profile_summary.append(account_profile_summary(account, account_expeditions))
+        playtime_milestones.extend(account_playtime_milestones(account))
+        wait_intervals.extend(account_wait_intervals(account))
+        xp_reconciliations.append(xp_reconciliation(account))
         events.extend({**identity, **row} for row in account.get("events", []))
         daily.extend({**identity, **row} for row in account.get("daily", []))
         for row in account.get("daily", []):
@@ -221,6 +479,24 @@ def write_report(report: dict, output: Path) -> None:
     write_csv(output / "resource_flows.csv", resource_flows)
     write_csv(output / "resource_reconciliation.csv", reconciliation)
     write_csv(output / "run_outcomes.csv", outcomes)
+    write_csv(output / "expedition_level_energy_trace.csv", expedition_energy_trace)
+    write_csv(output / "expedition_xp_trace.csv", expedition_xp_trace)
+    write_csv(output / "energy_timeline.csv", expedition_energy_trace)
+    write_csv(output / "profile_summary.csv", profile_summary)
+    write_csv(output / "playtime_milestones.csv", playtime_milestones)
+    write_csv(output / "wait_intervals.csv", wait_intervals)
+    with (output / "battle_trace.jsonl").open("w", encoding="utf-8") as stream:
+        for row in battle_trace:
+            stream.write(canonical(row) + "\n")
+    write_json(output / "xp_reconciliation.json", {"schema_version": 1, "accounts": xp_reconciliations})
+    write_json(output / "diagnostic_manifest.json", {
+        "schema_version": 1, "snapshot_id": report.get("snapshot_id"), "scenario_hash": report.get("scenario_hash"),
+        "scenario_id": report.get("scenario", {}).get("id"), "execution_mode": fidelity.get("execution_mode", "EXACT"),
+        "tool_source_hashes": report.get("execution", {}).get("tool_source_hashes", {}),
+        "kernel_bank_ids": fidelity.get("kernel_bank_ids", []), "time_model": report.get("scenario", {}).get("timing", {}),
+        "profile_count": len(report.get("scenario", {}).get("profiles", [])), "account_count": len(report.get("accounts", [])),
+        "comparison_kind": "SINGLE_SCENARIO_OBSERVATION",
+    })
     write_csv(output / "daily_resources.csv", resources)
     write_csv(output / "economy.csv", [{"profile_id": p["profile_id"], "population": p["account_count"], "resource_id": key, **row}
                                        for p in profiles for key, row in p["economy"].items()])

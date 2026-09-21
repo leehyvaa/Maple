@@ -562,10 +562,14 @@ def _run_policy(snapshot: Any, profile: dict[str, Any]) -> tuple[str | None, str
     try:
         authored = {str(row.get("directiveId", "")).upper() for row in snapshot.rows("AutoDirectiveData")}
     except (KeyError, ValueError):
-        authored = set(AUTO_DIRECTIVES)
-    if policy not in authored:
+        authored = set()
+    # Current product source accepts both persisted AutoDirectiveData ids and
+    # canonical strategy-plan ids such as MONSTER_HUNT.  Do not incorrectly
+    # reject a canonical strategy just because it is intentionally absent from
+    # the legacy CSV table.
+    if policy not in authored and policy not in AUTO_DIRECTIVES:
         return None, f"RUN_POLICY_INVALID_{policy}"
-    return policy, "AUTHORED_AUTO_DIRECTIVE"
+    return policy, "AUTHORED_AUTO_DIRECTIVE" if policy in authored else "AUTHORED_CANONICAL_AUTO_STRATEGY"
 
 
 def _skill_build_value(state: dict[str, Any], target: dict[str, Any], snapshot: Any = None) -> bool | None:
@@ -1568,13 +1572,18 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                     source_completed_ms = source_timing.get("completedAtMs", source_timing.get("pausedAtMs"))
                     if not isinstance(source_completed_ms, (int, float)):
                         source_completed_ms = cursor_ms
-                    event_ms = end_ms if paused else max(cursor_ms + planned_activity_ms, int(source_completed_ms)) if completed else cursor_ms
-                    occupied_ms = max(0, event_ms - cursor_ms) if completed or paused else 0
+                    declared_end_ms = cursor_ms + planned_activity_ms
+                    event_ms = end_ms if paused else max(declared_end_ms, int(source_completed_ms)) if completed else cursor_ms
+                    account_clock_advance_ms = max(0, event_ms - cursor_ms) if completed or paused else 0
+                    declared_user_ms = (max(0, end_ms - cursor_ms) if paused
+                                        else planned_activity_ms if completed else 0)
+                    engine_overrun_ms = (max(0, int(source_completed_ms) - declared_end_ms)
+                                         if completed else 0)
                     if completed or paused:
                         _sync_run_energy(before, state, energy_tracker, cursor_ms, event_ms,
                                          0 if resumed else expedition_energy_cost, events, day_stats)
-                        day_stats["simulated_run_time_ms"] += occupied_ms
-                        day_stats["assumed_active_ms"] += int(occupied_ms * active_fraction)
+                        day_stats["simulated_run_time_ms"] += declared_user_ms
+                        day_stats["assumed_active_ms"] += int(declared_user_ms * active_fraction)
                     if completed:
                         metrics["league_matches_completed"] += 1
                         day_stats["league_matches_completed"] += 1
@@ -1582,21 +1591,58 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                     elif not paused:
                         energy_tracker.sync(state, cursor_ms)
                     events.extend(_state_diff_events(before, state, event_ms, "LEAGUE_MATCH"))
+                    terminal = result_dict.get("terminal") if isinstance(result_dict.get("terminal"), dict) else {}
+                    before_energy = _energy_view(before)
+                    after_energy = _energy_view(state)
+                    progression_evidence = (terminal.get("expeditionProgression")
+                                            if isinstance(terminal.get("expeditionProgression"), dict) else {})
+                    growth_before = [{
+                        "character_id": str(row.get("characterId", "")),
+                        "level": row.get("level"), "promotion": row.get("promotion", row.get("rank")),
+                        "exp": row.get("exp"), "overflow_exp": row.get("overflowExp"),
+                        "pending_level_ups": int((row.get("pendingLevelUps") or {}).get("count", 0) or 0)
+                            if isinstance(row.get("pendingLevelUps"), dict) else 0,
+                    } for row in sorted(_all_characters(before), key=lambda item: str(item.get("characterId", "")))]
+                    growth_after = [{
+                        "character_id": str(row.get("characterId", "")),
+                        "level": row.get("level"), "promotion": row.get("promotion", row.get("rank")),
+                        "exp": row.get("exp"), "overflow_exp": row.get("overflowExp"),
+                        "pending_level_ups": int((row.get("pendingLevelUps") or {}).get("count", 0) or 0)
+                            if isinstance(row.get("pendingLevelUps"), dict) else 0,
+                    } for row in sorted(_all_characters(state), key=lambda item: str(item.get("characterId", "")))]
                     events.append(_event(
                         event_ms, "LEAGUE_MATCH", "league", "", 1 if completed else 0,
                         str(result_dict.get("code", result_dict.get("status", "UNKNOWN"))),
                         str(result_dict.get("source", "runtime_adapter:execute_league_match")),
-                        {"result": _safe_result(result_dict), "started_at_ms": cursor_ms,
-                         "user_time_ms": occupied_ms, "resumed": resumed, "paused": paused,
+                         {"result": _safe_result(result_dict), "started_at_ms": cursor_ms,
+                          "user_time_ms": declared_user_ms, "account_clock_advance_ms": account_clock_advance_ms,
+                          "engine_overrun_ms": engine_overrun_ms,
+                          "time_model_status": "ENGINE_OVERRAN_DECLARED_USER_DURATION" if engine_overrun_ms > 0 else "DECLARED_USER_DURATION_WITHIN_ENGINE_CLOCK",
+                          "resumed": resumed, "paused": paused,
                          "user_time_source": "scenario.timing.league_run_minutes",
-                         "runtime_elapsed_ms": actual_elapsed if isinstance(actual_elapsed, (int, float)) else None,
-                         "source_completed_at_ms": int(source_completed_ms),
-                         "source_timing": source_timing, "terminal": result_dict.get("terminal"),
-                         "host_timing_ms": result_dict.get("hostTimingMs"),
-                         "source_assertions": result_dict.get("sourceAssertions")}))
+                          "runtime_elapsed_ms": actual_elapsed if isinstance(actual_elapsed, (int, float)) else None,
+                          "source_completed_at_ms": int(source_completed_ms),
+                          "source_timing": source_timing, "terminal": result_dict.get("terminal"),
+                          "energy_evidence": {
+                              "configured_entry_cost": expedition_energy_cost,
+                              "before": before_energy.get("current"), "after": after_energy.get("current"),
+                              "observed_net_delta": ((after_energy.get("current") or 0) - (before_energy.get("current") or 0))
+                                  if isinstance(before_energy.get("current"), (int, float))
+                                  and isinstance(after_energy.get("current"), (int, float)) else None,
+                              "level_energy_granted": progression_evidence.get("energyGranted", 0),
+                          },
+                          "growth_evidence": {
+                              "exp_per_character": terminal.get("expPerCharacter"),
+                              "expedition_progression_receipt": copy.deepcopy(progression_evidence),
+                              "expedition_level_before": _expedition_level(before),
+                              "expedition_level_after": _expedition_level(state),
+                              "characters_before": growth_before, "characters_after": growth_after,
+                          },
+                          "host_timing_ms": result_dict.get("hostTimingMs"),
+                          "source_assertions": result_dict.get("sourceAssertions")}))
                     _mark_milestones(snapshot, state, targets, milestones, metrics, event_ms)
                     if paused:
-                        pending_activity = {"kind": "LEAGUE", "remaining_user_ms": max(0, planned_activity_ms - occupied_ms)}
+                        pending_activity = {"kind": "LEAGUE", "remaining_user_ms": max(0, planned_activity_ms - declared_user_ms)}
                         cursor_ms = end_ms
                         break
                     if completed:
@@ -1683,13 +1729,18 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                 source_completed_ms = source_timing.get("completedAtMs", source_timing.get("pausedAtMs"))
                 if not isinstance(source_completed_ms, (int, float)):
                     source_completed_ms = cursor_ms
-                event_ms = end_ms if paused else max(cursor_ms + planned_activity_ms, int(source_completed_ms)) if completed else cursor_ms
-                occupied_ms = max(0, event_ms - cursor_ms) if completed or paused else 0
+                declared_end_ms = cursor_ms + planned_activity_ms
+                event_ms = end_ms if paused else max(declared_end_ms, int(source_completed_ms)) if completed else cursor_ms
+                account_clock_advance_ms = max(0, event_ms - cursor_ms) if completed or paused else 0
+                declared_user_ms = (max(0, end_ms - cursor_ms) if paused
+                                    else planned_activity_ms if completed else 0)
+                engine_overrun_ms = (max(0, int(source_completed_ms) - declared_end_ms)
+                                     if completed else 0)
                 if completed or paused:
                     _sync_run_energy(before, state, energy_tracker, cursor_ms, event_ms,
                                      0 if resumed else expedition_energy_cost, events, day_stats)
-                    day_stats["simulated_run_time_ms"] += occupied_ms
-                    day_stats["assumed_active_ms"] += int(occupied_ms * active_fraction)
+                    day_stats["simulated_run_time_ms"] += declared_user_ms
+                    day_stats["assumed_active_ms"] += int(declared_user_ms * active_fraction)
                 else:
                     energy_tracker.sync(state, cursor_ms)
                 events.extend(_state_diff_events(before, state, event_ms, "EXPEDITION"))
@@ -1710,21 +1761,64 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                 if boss_cleared:
                     metrics["boss_clears"][dungeon_id] = metrics["boss_clears"].get(dungeon_id, 0) + 1
                 source = str(result_dict.get("source", "runtime_adapter:execute_expedition"))
+                terminal = result_dict.get("terminal") if isinstance(result_dict.get("terminal"), dict) else {}
+                before_energy = _energy_view(before)
+                after_energy = _energy_view(state)
+                progression_evidence = (terminal.get("expeditionProgression")
+                                        if isinstance(terminal.get("expeditionProgression"), dict) else {})
+                growth_before = [{
+                    "character_id": str(row.get("characterId", "")),
+                    "level": row.get("level"),
+                    "promotion": row.get("promotion", row.get("rank")),
+                    "exp": row.get("exp"),
+                    "overflow_exp": row.get("overflowExp"),
+                    "pending_level_ups": int((row.get("pendingLevelUps") or {}).get("count", 0) or 0)
+                        if isinstance(row.get("pendingLevelUps"), dict) else 0,
+                } for row in sorted(_all_characters(before), key=lambda item: str(item.get("characterId", "")))]
+                growth_after = [{
+                    "character_id": str(row.get("characterId", "")),
+                    "level": row.get("level"),
+                    "promotion": row.get("promotion", row.get("rank")),
+                    "exp": row.get("exp"),
+                    "overflow_exp": row.get("overflowExp"),
+                    "pending_level_ups": int((row.get("pendingLevelUps") or {}).get("count", 0) or 0)
+                        if isinstance(row.get("pendingLevelUps"), dict) else 0,
+                } for row in sorted(_all_characters(state), key=lambda item: str(item.get("characterId", "")))]
                 events.append(_event(event_ms, "EXPEDITION", "exploration", dungeon_id,
                                      1 if completed else 0, str(result_dict.get("code", result_dict.get("status", "UNKNOWN"))), source,
                                      {"result": _safe_result(result_dict), "started_at_ms": cursor_ms,
-                                      "user_time_ms": occupied_ms, "resumed": resumed, "paused": paused,
+                                      "user_time_ms": declared_user_ms, "account_clock_advance_ms": account_clock_advance_ms,
+                                      "engine_overrun_ms": engine_overrun_ms,
+                                      "time_model_status": "ENGINE_OVERRAN_DECLARED_USER_DURATION" if engine_overrun_ms > 0 else "DECLARED_USER_DURATION_WITHIN_ENGINE_CLOCK",
+                                      "resumed": resumed, "paused": paused,
                                       "user_time_source": "scenario.timing.assumed_run_minutes",
                                       "runtime_elapsed_ms": actual_elapsed if isinstance(actual_elapsed, (int, float)) else None,
                                       "source_completed_at_ms": int(source_completed_ms),
                                       "explicit_dungeon_clear": cleared, "explicit_boss_clear": boss_cleared,
                                       "source_timing": source_timing, "terminal": result_dict.get("terminal"),
+                                      "energy_evidence": {
+                                          "configured_entry_cost": expedition_energy_cost,
+                                          "before": before_energy.get("current"),
+                                          "after": after_energy.get("current"),
+                                          "observed_net_delta": ((after_energy.get("current") or 0) - (before_energy.get("current") or 0))
+                                              if isinstance(before_energy.get("current"), (int, float))
+                                              and isinstance(after_energy.get("current"), (int, float)) else None,
+                                          "level_energy_granted": progression_evidence.get("energyGranted", 0),
+                                      },
+                                      "growth_evidence": {
+                                          "exp_per_character": terminal.get("expPerCharacter"),
+                                          "expedition_progression_receipt": copy.deepcopy(progression_evidence),
+                                          "expedition_level_before": _expedition_level(before),
+                                          "expedition_level_after": _expedition_level(state),
+                                          "characters_before": growth_before,
+                                          "characters_after": growth_after,
+                                      },
                                       "host_timing_ms": result_dict.get("hostTimingMs"),
                                       "source_assertions": result_dict.get("sourceAssertions")}))
                 _mark_milestones(snapshot, state, targets, milestones, metrics, event_ms)
                 if paused:
                     pending_activity = {"kind": "EXPEDITION", "dungeon_id": dungeon_id, "policy": policy,
-                                        "remaining_user_ms": max(0, planned_activity_ms - occupied_ms)}
+                                        "remaining_user_ms": max(0, planned_activity_ms - declared_user_ms)}
                     cursor_ms = end_ms
                     break
                 if completed:
@@ -1782,6 +1876,16 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
     metrics["energy_net_expedition_outflow"] = -sum(e["delta"] for e in events
         if e.get("kind") == "STATE_DELTA" and e.get("reason") == "EXPEDITION"
         and e.get("resource_id") == "resources.energy.current" and e["delta"] < 0)
+    metrics["energy_entry_spend_observed"] = sum(
+        int((e.get("details") or {}).get("energy_evidence", {}).get("configured_entry_cost", 0) or 0)
+        for e in events if e.get("kind") == "EXPEDITION"
+        and (e.get("details") or {}).get("resumed") is not True
+        and isinstance((e.get("details") or {}).get("energy_evidence"), dict)
+        and (e.get("details") or {}).get("result", {}).get("ok") is True)
+    metrics["expedition_level_energy_granted"] = sum(
+        int((e.get("details") or {}).get("energy_evidence", {}).get("level_energy_granted", 0) or 0)
+        for e in events if e.get("kind") in {"EXPEDITION", "LEAGUE_MATCH"}
+        and isinstance((e.get("details") or {}).get("energy_evidence"), dict))
     if not control.halted:
         _mark_milestones(snapshot, state, targets, milestones, metrics, horizon_ms)
     supported_target_kinds = {

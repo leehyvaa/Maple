@@ -45,6 +45,8 @@ class CoreTests(unittest.TestCase):
     def test_strict_scenario(self):
         good = validate_scenario(scenario())
         self.assertEqual(scenario_hash(good), scenario_hash(copy.deepcopy(good)))
+        canonical = scenario(); canonical["profiles"][0]["policy"] = "MONSTER_HUNT"
+        self.assertEqual(validate_scenario(canonical)["profiles"][0]["policy"], "MONSTER_HUNT")
         bad = scenario(); bad["horizon_days"] = True
         with self.assertRaises(InputError): validate_scenario(bad)
         bad = scenario(); bad["profiles"][0]["login_windows"].append({"start_minute": 20, "duration_minutes": 30})

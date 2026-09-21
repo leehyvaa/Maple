@@ -571,6 +571,66 @@ class RuntimeAdapter:
         environment = actual_run.get("environment") or {}
         player_id = actual_run.get("playerPartyId")
         player = (actual_run.get("parties") or {}).get(player_id) or {}
+        player_battle_rows = [
+            row for row in actual_run.get("decisionTrace", [])
+            if isinstance(row, dict) and row.get("partyId") == player_id
+            and row.get("command") == "AUTO_MONSTER_BATTLE"
+        ]
+        player_replays = [
+            row for row in actual_run.get("autoBattleReplays", [])
+            if isinstance(row, dict) and row.get("partyId") == player_id
+            and isinstance(row.get("replay"), dict)
+        ]
+        player_replay_by_turn = {
+            int(row.get("turn", -1)): row["replay"] for row in player_replays
+            if isinstance(row.get("turn"), (int, float)) and not isinstance(row.get("turn"), bool)
+        }
+        battle_trace = []
+        for battle_ordinal, row in enumerate(
+                [item for item in actual_run.get("decisionTrace", [])
+                 if isinstance(item, dict) and item.get("command") == "AUTO_MONSTER_BATTLE"], 1):
+            turn = row.get("turn")
+            is_player = row.get("partyId") == player_id
+            replay = player_replay_by_turn.get(int(turn)) if is_player and isinstance(turn, (int, float)) else None
+            end_tick = None
+            reason = str(row.get("reason", ""))
+            if reason.startswith("ticks="):
+                try:
+                    end_tick = int(reason.split("=", 1)[1])
+                except ValueError:
+                    end_tick = None
+            battle_trace.append({
+                "battleOrdinal": battle_ordinal,
+                "turn": turn,
+                "partyId": row.get("partyId"),
+                "isPlayerParty": is_player,
+                "encounterKind": row.get("argument"),
+                "winner": row.get("stop"),
+                "monsterDefeated": (int(replay.get("monsterDefeated", 0) or 0)
+                                      if isinstance(replay, dict) else None),
+                "defeatedMonsterIds": (copy.deepcopy(replay.get("defeatedMonsterIds", []))
+                                       if isinstance(replay, dict) and isinstance(replay.get("defeatedMonsterIds"), list)
+                                       else None),
+                "endTick": end_tick if end_tick is not None else (replay.get("endTick") if isinstance(replay, dict) else None),
+                "sourceCallsite": "AutoExplorationCombatLogic.ResolveAutoMonsterBattle->HeadlessCombatLogic.RunBattle",
+                "evidence": "PLAYER_AUTO_BATTLE_REPLAY" if isinstance(replay, dict) else "AUTHORED_DECISION_TRACE_NO_KILL_COUNT",
+            })
+        replay_kills = sum(
+            int(row["replay"].get("monsterDefeated", 0) or 0)
+            for row in player_replays
+            if isinstance(row["replay"].get("monsterDefeated", 0), (int, float))
+            and not isinstance(row["replay"].get("monsterDefeated", 0), bool)
+        )
+        cargo = settlement.get("cargo") if isinstance(settlement.get("cargo"), dict) else {}
+        progression = (settlement.get("expeditionProgression")
+                       if isinstance(settlement.get("expeditionProgression"), dict) else {})
+        cargo_items = []
+        for item in cargo.get("items", []) if isinstance(cargo.get("items"), list) else []:
+            if not isinstance(item, dict):
+                continue
+            cargo_items.append({key: copy.deepcopy(item[key]) for key in (
+                "kind", "grade", "itemLevel", "minLevel", "quantity", "experienceValue"
+            ) if key in item})
         main_boss_defeated = environment.get("bossDefeated")
         player_boss_clear = None
         if main_boss_defeated is False:
@@ -606,6 +666,22 @@ class RuntimeAdapter:
             "bossRewardEligible": player.get("bossRewardEligible"),
             "bossObservationSource": "ACTUAL_FINAL_LOGICAL_SESSION_ENVIRONMENT_AND_PLAYER_PARTICIPANT",
             "hiddenBossDefeated": summary.get("hiddenBossDefeated") if type(summary.get("hiddenBossDefeated")) is bool else None,
+            "playerPartyId": player_id,
+            "playerMonsterBattleCount": len(player_battle_rows),
+            "playerMonsterBattleWins": sum(row.get("stop") == "PARTY" for row in player_battle_rows),
+            "playerMonsterBattleLosses": sum(row.get("stop") != "PARTY" for row in player_battle_rows),
+            "playerMonsterKills": int(player.get("monsterKills", 0) or 0),
+            "playerRewardEligibleMonsterKills": int(player.get("rewardEligibleMonsterKills", 0) or 0),
+            "playerRepeatMonsterKills": int(player.get("repeatMonsterKills", 0) or 0),
+            "playerReplayMonsterKills": replay_kills,
+            "battleTrace": battle_trace,
+            "expPerCharacter": int(cargo.get("expPerCharacter", 0) or 0),
+            "xpCargoSources": {
+                "walletRewards": copy.deepcopy(cargo.get("walletRewards", {}))
+                    if isinstance(cargo.get("walletRewards"), dict) else {},
+                "items": cargo_items,
+            },
+            "expeditionProgression": copy.deepcopy(progression),
             "cleared": cleared,
         }
         return projected
