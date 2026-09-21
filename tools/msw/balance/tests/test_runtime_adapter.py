@@ -48,6 +48,50 @@ class RuntimeAdapterConnectedTests(unittest.TestCase):
         self.assertFalse(action["supported"])
         self.assertTrue(action["statePreserved"])
 
+    def test_terminal_monster_replay_kills_exclude_rival_replays(self) -> None:
+        result = {
+            "report": {"summary": {"outcomeCode": "FAILED", "exitCode": "SUPPLY_EXHAUSTION",
+                                   "turns": 2, "combatCount": 2, "eventCount": 0,
+                                   "rivalEncounterCount": 1, "hiddenBossDefeated": False}},
+            "settlement": {"status": "COMPLETE", "cargo": {"expPerCharacter": 7},
+                           "expeditionProgression": {"gainedXp": 10}},
+        }
+        pending = {"jobs": {"AUTO:S1": {"result": result}}}
+        live = {
+            "final": {"state": "CLAIMABLE", "runState": "ACTIVE"},
+            "_logicalSession": {"run": {
+                "playerPartyId": "P1",
+                "environment": {"bossDefeated": False},
+                "parties": {"P1": {"monsterKills": 5, "rewardEligibleMonsterKills": 5,
+                                      "repeatMonsterKills": 0}},
+                "decisionTrace": [
+                    {"turn": 1, "partyId": "P1", "command": "AUTO_MONSTER_BATTLE",
+                     "argument": "MONSTER", "stop": "PARTY", "reason": "ticks=4"},
+                    {"turn": 2, "partyId": "P1", "command": "AUTO_RIVAL_BATTLE",
+                     "argument": "P2", "stop": "PARTY", "reason": "ticks=6"},
+                ],
+                "autoBattleReplays": [
+                    {"turn": 1, "partyId": "P1", "encounterKind": "MONSTER",
+                     "replay": {"monsterDefeated": 3, "defeatedMonsterIds": ["M1", "M2", "M3"], "endTick": 4}},
+                    {"turn": 2, "partyId": "P1", "encounterKind": "RIVAL",
+                     "replay": {"monsterDefeated": 2, "defeatedMonsterIds": ["R1", "R2"], "endTick": 6}},
+                    {"turn": 3, "partyId": "P1", "encounterKind": "MONSTER",
+                     "replay": {"winner": "PARTY", "monsterDefeated": 2,
+                                "defeatedMonsterIds": ["M4", "M5"], "endTick": 5}},
+                ],
+            }},
+        }
+        terminal = RuntimeAdapter._terminal_outcome(
+            live, {"_actualDomainPayloads": {"afterClaim": {"PendingJobs": json.dumps(pending)}}}, "S1")
+        self.assertEqual(terminal["playerDecisionTraceMonsterBattleCount"], 1)
+        self.assertEqual(terminal["playerMonsterBattleCount"], 2)
+        self.assertEqual(terminal["playerMonsterKills"], 5)
+        self.assertEqual(terminal["playerReplayMonsterKills"], 5)
+        self.assertEqual(len(terminal["battleTrace"]), 2)
+        self.assertEqual(terminal["battleTrace"][0]["monsterDefeated"], 3)
+        self.assertEqual(terminal["battleTrace"][1]["monsterDefeated"], 2)
+        self.assertEqual(terminal["battleTrace"][1]["evidence"], "PLAYER_AUTO_BATTLE_REPLAY_TRACE_CAP_FALLBACK")
+
     def test_fixed_baseline_low_forest_actual_once(self) -> None:
         adapter = RuntimeAdapter(self.snapshot.root, {"runtime": {"max_commands": 192}})
         handle = adapter.create_account(5, {"segment": "F2P"})

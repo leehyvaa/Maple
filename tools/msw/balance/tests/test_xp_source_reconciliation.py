@@ -53,6 +53,59 @@ def _csv_rows(name: str) -> list[dict[str, str]]:
 
 
 class XpSourceReconciliationTests(unittest.TestCase):
+    def test_level9_boundary_uses_authored_1240_requirement_and_moves_surplus_to_overflow(self) -> None:
+        levels = {int(row["level"]): int(row["requiredExp"]) for row in _csv_rows("LevelGrowthData.csv")}
+        promotions = {int(row["promotion"]): int(row["requiredExpMultiplierBp"])
+                      for row in _csv_rows("PromotionProgressionData.csv") if row["enabled"] == "true"}
+        lifecycle_rule = next(row for row in _csv_rows("CharacterLifecycleRuleData.csv")
+                              if row["enabled"] == "true")
+        scale = int(lifecycle_rule["promotionMultiplierScaleBp"])
+        round_unit = int(lifecycle_rule["promotionRequiredExpRoundUnit"])
+        self.assertEqual(levels[9], 1240)
+
+        h = create_harness()
+        repository = h.lua.table_from({
+            "EnsureLoaded": lambda _: True,
+            "GetMaxLevel": lambda _: max(levels),
+            "GetLevelGrowth": lambda _, level: h.lua.table_from({"requiredExp": levels[int(level)]}),
+        })
+        lifecycle = h.lua.table_from({
+            "GetMaxPromotion": lambda _: max(promotions),
+            "ComputeRequiredExp": lambda _, base, promotion: int(
+                ((int(base) * promotions[int(promotion)] + scale - 1) // scale + round_unit - 1)
+                // round_unit * round_unit),
+        })
+        h.lua.globals()._CharacterProgressionRepositoryLogic = repository
+        h.lua.globals()._CharacterLifecycleCatalogLogic = lifecycle
+        h.lua.globals()._SkillMasteryProgressPolicyLogic = h.lua.table_from({
+            "GrantRunMasteryExp": lambda *_: None,
+        })
+        policy = h.load_class("SettlementRewardPolicyLogic", {"RequiredExpForPromotion", "ApplyExperienceToCharacter"})
+
+        def character(exp: int):
+            return h.lua.table_from({
+                "characterId": "char-boundary", "level": 9, "promotion": 0, "exp": exp, "overflowExp": 0,
+                "pendingLevelUps": {"schemaVersion": 1, "count": 0, "offersById": {"schemaVersion": 1}},
+            }, recursive=True)
+
+        below = character(1239)
+        policy.ApplyExperienceToCharacter(policy, below, 0, "lv9-below")
+        self.assertEqual(int(below["level"]), 9)
+        self.assertEqual(int(below["exp"]), 1239)
+
+        exact = character(1239)
+        result = policy.ApplyExperienceToCharacter(policy, exact, 1, "lv9-exact")
+        self.assertEqual(int(result["gainedLevels"]), 1)
+        self.assertEqual(int(exact["level"]), 10)
+        self.assertEqual(int(exact["exp"]), 0)
+        self.assertEqual(int(exact["overflowExp"]), 0)
+        self.assertEqual(int(exact["pendingLevelUps"]["count"]), 1)
+
+        surplus = character(1239)
+        policy.ApplyExperienceToCharacter(policy, surplus, 101, "lv9-surplus")
+        self.assertEqual(int(surplus["level"]), 10)
+        self.assertEqual(int(surplus["exp"]), 0)
+        self.assertEqual(int(surplus["overflowExp"]), 100)
     def test_actual_monster_hunt_xp_matches_independent_authored_source_call(self) -> None:
         # Guard the independent source invocation against accidentally drifting to a
         # different live SettlementLogic implementation than the frozen snapshot.

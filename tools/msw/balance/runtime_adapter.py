@@ -579,6 +579,7 @@ class RuntimeAdapter:
         player_replays = [
             row for row in actual_run.get("autoBattleReplays", [])
             if isinstance(row, dict) and row.get("partyId") == player_id
+            and str(row.get("encounterKind", "")).upper() != "RIVAL"
             and isinstance(row.get("replay"), dict)
         ]
         player_replay_by_turn = {
@@ -615,6 +616,40 @@ class RuntimeAdapter:
                 "sourceCallsite": "AutoExplorationCombatLogic.ResolveAutoMonsterBattle->HeadlessCombatLogic.RunBattle",
                 "evidence": "PLAYER_AUTO_BATTLE_REPLAY" if isinstance(replay, dict) else "AUTHORED_DECISION_TRACE_NO_KILL_COUNT",
             })
+        traced_player_turns = {
+            int(row.get("turn")) for row in battle_trace
+            if row.get("isPlayerParty") is True
+            and isinstance(row.get("turn"), (int, float)) and not isinstance(row.get("turn"), bool)
+        }
+        # decisionTrace is intentionally bounded by AUTO_MAX_TRACE.  The live-auto
+        # replay archive is the stronger source for the player's completed battles,
+        # so preserve any later player battle that fell beyond the trace cap.
+        for row in player_replays:
+            turn = row.get("turn")
+            if not isinstance(turn, (int, float)) or isinstance(turn, bool) or int(turn) in traced_player_turns:
+                continue
+            replay = row["replay"]
+            battle_trace.append({
+                "battleOrdinal": 0,
+                "turn": int(turn),
+                "partyId": player_id,
+                "isPlayerParty": True,
+                "encounterKind": row.get("encounterKind"),
+                "winner": replay.get("winner"),
+                "monsterDefeated": int(replay.get("monsterDefeated", 0) or 0),
+                "defeatedMonsterIds": copy.deepcopy(replay.get("defeatedMonsterIds", []))
+                    if isinstance(replay.get("defeatedMonsterIds"), list) else None,
+                "endTick": replay.get("endTick"),
+                "sourceCallsite": "AutoExplorationCombatLogic.ResolveAutoMonsterBattle->HeadlessCombatLogic.RunBattle",
+                "evidence": "PLAYER_AUTO_BATTLE_REPLAY_TRACE_CAP_FALLBACK",
+            })
+        battle_trace.sort(key=lambda row: (
+            int(row.get("turn", 0) or 0),
+            str(row.get("partyId", "")),
+            0 if row.get("isPlayerParty") is True else 1,
+        ))
+        for ordinal, row in enumerate(battle_trace, 1):
+            row["battleOrdinal"] = ordinal
         replay_kills = sum(
             int(row["replay"].get("monsterDefeated", 0) or 0)
             for row in player_replays
@@ -629,8 +664,11 @@ class RuntimeAdapter:
             if not isinstance(item, dict):
                 continue
             cargo_items.append({key: copy.deepcopy(item[key]) for key in (
-                "kind", "grade", "itemLevel", "minLevel", "quantity", "experienceValue"
+                "templateId", "kind", "grade", "itemLevel", "minLevel", "quantity", "experienceValue",
+                "monsterId", "dropContext", "dropKey", "skillId"
             ) if key in item})
+        recovered_items = player.get("recoveredItems") if isinstance(player.get("recoveredItems"), dict) else {}
+        recovered_item_rows = recovered_items.get("rows") if isinstance(recovered_items.get("rows"), list) else []
         main_boss_defeated = environment.get("bossDefeated")
         player_boss_clear = None
         if main_boss_defeated is False:
@@ -667,9 +705,10 @@ class RuntimeAdapter:
             "bossObservationSource": "ACTUAL_FINAL_LOGICAL_SESSION_ENVIRONMENT_AND_PLAYER_PARTICIPANT",
             "hiddenBossDefeated": summary.get("hiddenBossDefeated") if type(summary.get("hiddenBossDefeated")) is bool else None,
             "playerPartyId": player_id,
-            "playerMonsterBattleCount": len(player_battle_rows),
-            "playerMonsterBattleWins": sum(row.get("stop") == "PARTY" for row in player_battle_rows),
-            "playerMonsterBattleLosses": sum(row.get("stop") != "PARTY" for row in player_battle_rows),
+            "playerDecisionTraceMonsterBattleCount": len(player_battle_rows),
+            "playerMonsterBattleCount": len(player_replays),
+            "playerMonsterBattleWins": sum(row["replay"].get("winner") == "PARTY" for row in player_replays),
+            "playerMonsterBattleLosses": sum(row["replay"].get("winner") != "PARTY" for row in player_replays),
             "playerMonsterKills": int(player.get("monsterKills", 0) or 0),
             "playerRewardEligibleMonsterKills": int(player.get("rewardEligibleMonsterKills", 0) or 0),
             "playerRepeatMonsterKills": int(player.get("repeatMonsterKills", 0) or 0),
@@ -677,9 +716,15 @@ class RuntimeAdapter:
             "battleTrace": battle_trace,
             "expPerCharacter": int(cargo.get("expPerCharacter", 0) or 0),
             "xpCargoSources": {
+                "retainedBp": cargo.get("retainedBp"),
                 "walletRewards": copy.deepcopy(cargo.get("walletRewards", {}))
                     if isinstance(cargo.get("walletRewards"), dict) else {},
+                "manaSettlement": copy.deepcopy(cargo.get("manaSettlement", {}))
+                    if isinstance(cargo.get("manaSettlement"), dict) else {},
                 "items": cargo_items,
+                "preRetentionRecoveredResources": copy.deepcopy(player.get("recoveredResources", {}))
+                    if isinstance(player.get("recoveredResources"), dict) else {},
+                "preRetentionRecoveredItems": [copy.deepcopy(row) for row in recovered_item_rows if isinstance(row, dict)],
             },
             "expeditionProgression": copy.deepcopy(progression),
             "cleared": cleared,

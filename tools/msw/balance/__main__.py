@@ -112,6 +112,12 @@ def parser() -> argparse.ArgumentParser:
     explain.add_argument("--report", required=True)
     explain.add_argument("--profile", required=True)
     explain.add_argument("--target", required=True)
+    good = sub.add_parser("good-player", help="Fast expected-value content sizing from real pre-retention hunt samples")
+    good.add_argument("--snapshot", required=True)
+    good.add_argument("--scenario", required=True)
+    good.add_argument("--reference", required=True, help="Completed cohort with current pre-retention expedition evidence")
+    good.add_argument("--safe-escape-probability", type=float, default=0.8)
+    good.add_argument("--out", required=True)
     return root
 
 
@@ -206,6 +212,13 @@ def main(argv: list[str] | None = None) -> int:
             if target is None:
                 raise InputError("Unknown report target")
             print(json.dumps({"target": target, "blockers": profile["blockers"], "coverage": report["coverage"]}, ensure_ascii=False, indent=2))
+        elif args.command == "good-player":
+            from .good_player_model import run_good_player_model
+            result = run_good_player_model(CatalogSnapshot(args.snapshot), read_json(Path(args.scenario)),
+                                           Path(args.reference), new_output(args.out),
+                                           safe_escape_probability=args.safe_escape_probability)
+            print(f"status={result['status']} safe_escape={result['safe_escape_probability']:.3f} "
+                  f"profiles={len(result['profiles'])} output={output_path(args.out)}")
         return 0
     except (InputError, ValueError, OSError, RuntimeError) as exc:
         print(f"ERROR {type(exc).__name__}: {exc}", file=sys.stderr)
