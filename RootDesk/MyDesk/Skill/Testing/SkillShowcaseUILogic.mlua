@@ -257,6 +257,15 @@ script SkillShowcaseUILogic extends Logic
 			return
 		end
 		self.Actor.motionVisual = visual
+		if visual.sourceKind == "PASSIVE" then
+			local preview = self:PassivePreview(entry)
+			local target = preview.selfTarget and self.Actor or self.Target
+			self._T.passive = true
+			local played = _PlacementCombatPresenterLogic:PlayPassiveEffect(self.Actor,target,visual,entry.sourceSkillKey,preview.eventKind)
+			self:Label("/Playback", played and "패시브 · "..preview.label.." 조건 재현 · 마나 소모 없음" or "패시브 연출을 준비하지 못했습니다.")
+			log("DE-SHOWCASE PASSIVE key="..entry.sourceSkillKey.." trigger="..preview.eventKind.." played="..tostring(played))
+			return
+		end
 		self.Actor.skillEffectConnections = {}
 		for _, effect in ipairs({self.Actor.chargeEffect, self.Actor.skillEffect}) do
 			local entity = effect
@@ -269,6 +278,28 @@ script SkillShowcaseUILogic extends Logic
 		self._T.pending = true
 		self.MotionAge = 0
 		self:Label("/Playback", "모션 준비 중…")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table PassivePreview(table entry)
+		-- Reproduce the authored trigger visually without applying effects or changing save data.
+		if entry.evolution then
+			local rule = _UniqueSkillEvolutionCatalogLogic:Get(entry.sourceSkillKey,1)
+			if rule.family == "bulwark" or rule.family == "flurry" then
+				return {eventKind="PASSIVE_START",selfTarget=true,label="전투 시작"}
+			end
+			return {eventKind="HIT",selfTarget=false,label="평타 적중 / 추가 효과 발동"}
+		end
+		local rule = _MonsterSkillCatalogLogic:Get(entry.sourceSkillKey)
+		local mode = rule.parameters.passive
+		if mode == "START_GUARD" or mode == "START_PHYSICAL" then return {eventKind="MONSTER_PROC",selfTarget=true,label="전투 시작"} end
+		if mode == "LOW_HEAL" or mode == "LOW_HEAL_SHIELD" or mode == "LOW_GUARD" or mode == "LOW_SLOW_RESIST" then
+			return {eventKind="MONSTER_PROC",selfTarget=true,label="체력 임계치 도달"}
+		end
+		if mode == "STORE" or mode == "CHASE" then return {eventKind="MONSTER_PROC",selfTarget=false,label="평타 적중"} end
+		if mode == "CURSE" then return {eventKind="MONSTER_PROC",selfTarget=false,label="피격 후 공격자에게 저주"} end
+		if mode == "SUPPORT_SHIELD" then return {eventKind="MONSTER_PROC",selfTarget=true,label="지원 스킬 사용 후 보호막"} end
+		return {eventKind="MONSTER_PROC",selfTarget=true,label="피격 / 보호막 발동"}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -295,8 +326,10 @@ script SkillShowcaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StopPlayback()
 		self._T.pending, self._T.started = false, false
+		self._T.passive = false
 		self.MotionAge = 0
 		if self.Actor ~= nil then
+			_PlacementCombatPresenterLogic:ReleasePassiveEffects(self.Actor)
 			_PlacementCombatPresenterLogic:ResetSkillEffect(self.Actor)
 			_PlacementCombatPresenterLogic:ReleaseMotion(self.Actor)
 			_AvatarMotionPresenterLogic:PlayBodyActionState(self.Actor.entity, MapleAvatarBodyActionState.Stand, true, 1)
@@ -310,6 +343,7 @@ script SkillShowcaseUILogic extends Logic
 		if not isvalid(self._T.root) or not self._T.root.EnabledInHierarchy then self:ResetSession() return end
 		self.Elapsed += delta
 		_PlacementCombatPresenterLogic:UpdateSkillProjectile(self.Actor, delta)
+		_PlacementCombatPresenterLogic:UpdatePassiveEffects(self.Actor, delta)
 		if self._T.pending or self._T.started then
 			self.MotionAge += delta
 			if self._T.pending then self:StartReadyMotion() end

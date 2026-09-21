@@ -28,7 +28,7 @@ class MonsterSkills(unittest.TestCase):
         h.lua.execute('''
             _MonsterSkillCatalogLogic.IsServer=function() return true end
             _CombatRuntimeCatalogLogic = {GetInteger=function(self,key)
-                local values={BASIS_POINTS=10000,MAX_EFFECT_DEPTH=12,DEFAULT_HEADLESS_TICK_MS=100,
+                local values={BASIS_POINTS=10000,MAX_EFFECT_DEPTH=12,DEFAULT_HEADLESS_TICK_MS=100,STEP_MS=100,
                     SHIELD_MAX_HP_BP=3000,TEMP_STATUS_MIN_BP=-8000,TEMP_STATUS_MAX_BP=8000,
                     PERCENTAGE_POINT_BP=100,MILLISECONDS_PER_SECOND=1000}
                 return values[key] or 1
@@ -77,6 +77,12 @@ class MonsterSkills(unittest.TestCase):
             end
         ''')
 
+        h.load_class('PlacementCombatManaLogic', only={'PushPassiveCue', 'SecondsToTicks'})
+        h.lua.execute('''
+            _PlacementCombatManaLogic.OnDamage=function() end
+            _PlacementCombatManaLogic.Gain=function() end
+        ''')
+
     def runlua(self, source): self.h.lua.execute(source)
 
     def test_client_showcase_loads_without_private_tables_and_shows_books(self):
@@ -114,7 +120,7 @@ class MonsterSkills(unittest.TestCase):
             ui.ResetSession=function() end;ui.Filter=function() end
             ui.Query='old';ui:Open()
             assert(#ui.Entries==106 and #sourceRows==0)
-            assert(ui.FamilyIndex==3 and ui.Tier==0 and ui.Query=='' and mock.TextGUIRendererInputComponent.Text=='')
+            assert(ui.FamilyIndex==2 and ui.Tier==0 and ui.Query=='' and mock.TextGUIRendererInputComponent.Text=='')
             ui:Open();assert(#ui.Entries==106 and #sourceRows==0,'reopen duplicated cached source rows')
         ''')
 
@@ -245,7 +251,7 @@ class MonsterSkills(unittest.TestCase):
             local ui=_SkillShowcaseUILogic
             ui.StopPlayback=function() end;ui.Label=function() end;ui.Select=function() end
             ui.Find=function() return {} end;ui.RenderList=function() end;ui.RenderControls=function() end
-            ui.Entries={};ui.FamilyIndex=3;ui.Tier=0;ui.Query=''
+            ui.Entries={};ui.FamilyIndex=2;ui.Tier=0;ui.Query=''
             for _,id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
                 local r=_MonsterSkillCatalogLogic:Get(id)
                 table.insert(ui.Entries,{monster=true,sourceSkillId=id,sourceSkillKey=id,displayName=r.name,
@@ -256,7 +262,7 @@ class MonsterSkills(unittest.TestCase):
             ui.Tier=0;ui.Query='주황버섯';ui:Filter();assert(#ui.Filtered==1)
         ''')
 
-    def test_production_catalog_registration_preserves_legacy_reward_pools(self):
+    def test_production_catalog_registration_uses_monster_reward_pools(self):
         for name in ['ValidationResultLogic','SkillCatalogCodecLogic','SkillGrowthRuleCatalogLogic',
                      'UniqueSkillEvolutionCatalogLogic','SkillDefinitionCatalogLogic']:
             self.h.load_class(name)
@@ -264,14 +270,14 @@ class MonsterSkills(unittest.TestCase):
             _SkillSourceCatalogLogic={EnsureFirstJobUniqueSkills=function() return true end,
                 GetFirstJobUnique=function() return nil end, GetFirstJobUniqueIds=function() return {} end}
             assert(_SkillDefinitionCatalogLogic:EnsureLoaded(),'combined catalog must load atomically')
-            assert(#_SkillDefinitionCatalogLogic:GetSlotSkillIds()==145)
+            assert(#_SkillDefinitionCatalogLogic:GetSlotSkillIds()==106)
             local count=0
             for _,grade in ipairs({'COMMON','RARE','EPIC','LEGENDARY','ULTIMATE'}) do
                 local pool=_SkillDefinitionCatalogLogic:GetSkillIdsByGrade(grade)
                 count=count+#pool
-                for _,id in ipairs(pool) do assert(string.sub(id,1,14)~='skill_monster_') end
+                for _,id in ipairs(pool) do assert(_MonsterSkillCatalogLogic:Get(id)~=nil) end
             end
-            assert(count==39,'legacy acquisition pools changed')
+            assert(count==197,'grade fallback pools changed')
             assert(_CombatSkillCatalogLogic:ValidateAllEffects())
             assert(_CombatSkillCatalogLogic:GetHeadlessSkill('MONSTER_mon_orange_mushroom').id=='skill_monster_mon_orange_mushroom')
         ''')
@@ -401,7 +407,7 @@ class MonsterSkills(unittest.TestCase):
         ''')
 
     def test_all_books_grant_and_learn_same_skill_once(self):
-        self.test_production_catalog_registration_preserves_legacy_reward_pools()
+        self.test_production_catalog_registration_uses_monster_reward_pools()
         for name in ['SettlementRewardSupportLogic','PlayerInventorySupportLogic','SkillLoadoutPolicyLogic']:
             self.h.load_class(name)
         self.runlua('''

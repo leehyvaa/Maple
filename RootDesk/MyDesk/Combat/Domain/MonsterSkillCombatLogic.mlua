@@ -20,8 +20,8 @@ script MonsterSkillCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Cue(table source, table target, string id, table cues, integer tick)
-		_HeadlessCombatResultLogic:PushCue(cues,{type="UNIQUE_EFFECT",eventKind="MONSTER_PROC",tick=tick,
-			unitId=source.id,sourceId=source.id,targetId=target.id,skillId=id,visualSkillId=id})
+		-- Monster book passives share the MP-free presentation channel.
+		_PlacementCombatManaLogic:PushPassiveCue(source,target,id,"MONSTER_PROC",cues,tick)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -31,8 +31,11 @@ script MonsterSkillCombatLogic extends Logic
 			physicalBp=p.valueBp,magicBp=p.passive == "START_PHYSICAL" and 0 or p.valueBp,
 			coefficientBp=0,intScale=0,maxHpHealBp=p.healBp}
 		if kind == "HEAL" then effect.maxHpRateBp=p.healBp end
+		local beforeHp, beforeShields = unit.hp, #(unit.shieldStacks or {})
 		_HeadlessCombatEffectLogic:ApplyEffect({source=unit,target=unit,effect=effect,units=units,cues=cues,tick=tick})
-		self:Cue(unit,unit,state.id,cues,tick)
+		if (kind ~= "HEAL" and kind ~= "ADD_SHIELD") or unit.hp > beforeHp or #(unit.shieldStacks or {}) > beforeShields then
+			self:Cue(unit,unit,state.id,cues,tick)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -128,6 +131,11 @@ script MonsterSkillCombatLogic extends Logic
 				if tick >= (unit.monsterHealReductionUntil or 0) then unit.monsterHealReductionBp=0 end
 				for _, state in ipairs(unit.monsterPassives or {}) do
 					local mode,p=state.p.passive,state.p
+					if mode == "LOW_SLOW_RESIST" then
+						local active = unit.hp <= unit.maxHp*.35
+						if active and not state.thresholdActive then self:Cue(unit,unit,state.id,cues,tick) end
+						state.thresholdActive = active
+					end
 					if not state.used and (mode == "START_GUARD" or mode == "START_PHYSICAL") then
 						state.used=true self:Buff(unit,state,"TEMP_DAMAGE_REDUCTION",units,cues,tick)
 					elseif unit.hp <= unit.maxHp*p.thresholdBp/10000 and tick >= state.ready then

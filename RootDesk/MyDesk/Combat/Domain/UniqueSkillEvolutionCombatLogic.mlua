@@ -56,6 +56,11 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	method void Cue(table ctx, table target, string eventKind)
 		-- Persist the exact stage identity so later evolution cannot change an old replay.
 		local state = ctx.source.evolution
+		if eventKind ~= "CAST" and eventKind ~= "AREA_END" then
+			_PlacementCombatManaLogic:PushPassiveCue(ctx.source,target or ctx.source,
+				ctx.visualSkillId or state.rule.stageSkillId,eventKind,ctx.cues,ctx.tick)
+			return
+		end
 		_HeadlessCombatResultLogic:PushCue(ctx.cues,{type="UNIQUE_EFFECT",tick=ctx.tick,
 			sourceId=ctx.source.id,unitId=ctx.source.id,targetId=target ~= nil and target.id or ctx.source.id,
 			skillId=state.rule.stageSkillId,visualSkillId=ctx.visualSkillId or state.rule.stageSkillId,familyId=state.rule.family,stage=state.rule.stage,
@@ -83,9 +88,11 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		-- Reuse healing modifiers and cap unique overheal separately from unrelated healing.
 		local unit = ctx.source
 		if not unit.alive or unit.hp <= 0 or amount <= 0 then return end
+		local before = unit.hp
 		_HeadlessCombatEffectLogic:ApplyHealKindEffect(unit,unit,
 			{kind="HEAL",baseHeal=math.floor(amount),intScale=0,coefficientBp=10000,evolutionHeal=true},
 			ctx.units,ctx.cues,ctx.tick,10000)
+		if unit.hp > before then self:Cue(ctx,unit,"HEAL") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -118,6 +125,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local p = ctx.source.evolution.rule.parameters
 		local state = self:Owned(ctx.source,target)
 		state.slowUntil = ctx.tick+self:Ticks(p.slowSec)
+		if p.slowBp > 0 then self:Cue(ctx,target,"SLOW") end
 		if p.coldMax <= 0 then return end
 		if ctx.tick >= state.expire then state.stacks=0 end
 		state.stacks=state.stacks+1
@@ -283,6 +291,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			local before=state.combo
 			state.combo=math.min(p.comboMax,state.combo+1)
 			unit.uniqueHasteBp=(unit.uniqueHasteBp or 0)+(state.combo-before)*p.comboHasteBp
+			if state.combo > before and p.comboHasteBp > 0 then self:Cue(ctx,unit,"HASTE") end
 			state.comboUntil=ctx.tick+self:Ticks(p.comboSec)
 			state.hits=(state.hits or 0)+1
 			if p.echoBp>0 and state.hits%p.echoEvery==0 then self:Damage(ctx,target,p.echoBp,"PHYSICAL","",0) end
@@ -643,6 +652,11 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			if unit.evolution~=nil then
 				if unit.alive and unit.hp>0 then
 					local ctx=self:Context(unit,units,cues,tick,rng)
+					if not unit.evolution.passiveStartShown then
+						unit.evolution.passiveStartShown = true
+						local family = unit.evolution.rule.family
+						if family == "bulwark" or family == "flurry" then self:Cue(ctx,unit,"PASSIVE_START") end
+					end
 					self:TickOwned(ctx) self:TickArea(ctx) self:TickSchedules(ctx)
 				else
 					unit.evolutionStealth=false
@@ -698,6 +712,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		table.insert(target.shieldStacks,{amount=amount,expireTick=expiry,sourceId=source.id,evolutionOwner=source.id})
 		_HeadlessCombatResultLogic:PushCue(cues,{type="SHIELD_ADD",tick=tick,sourceId=source.id,targetId=target.id,
 			amount=amount,expireTick=expiry,sourceKind="UNIQUE_VITALITY"})
+		_PlacementCombatManaLogic:PushPassiveCue(source,target,state.rule.stageSkillId,"SHIELD",cues,tick)
 	end
 
 end

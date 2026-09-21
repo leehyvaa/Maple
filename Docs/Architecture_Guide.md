@@ -1,12 +1,18 @@
 # DungeonExplorers 아키텍처·확장 가이드
 
+## 패시브 효과와 표현의 분리 (2026-09-21)
+
+`MonsterSkillCombatLogic` 및 `UniqueSkillEvolutionCombatLogic`은 실제 효과 적용 후 `PlacementCombatManaLogic:PushPassiveCue`로 `UNIQUE_EFFECT`를 발행한다. 시전자·스킬·대상별 0.75초 제한은 연출 신호에만 적용하며 MP·행동 대기열·효과 계산은 바꾸지 않는다. 상시 능력치의 첫 틱, 실제 회복·보호막, 평타 발동 효과, 저체력 조건 진입에 신호를 보완했다. `HeadlessCombatResultLogic:IsPresentationOnlyCue`는 긴 전투에서 이 신호보다 피해·사망·종료를 우선한다.
+
+`PlacementCombatPresenterLogic:PlayPassiveEffect`는 몬스터/진화 카탈로그의 원본 클립을 조회하여 액티브와 별도의 UI 스프라이트 풀(유닛당 최대 8쌍)에서 재생한다. 각 대상별 클라이언트 간격도 0.75초이며 정상 종료 이벤트 또는 8초 복구 제한으로 슬롯을 반환한다. `PASSIVE_START`는 상시 스킬 아이콘을 유지한다. `ReleasePassiveEffects`는 사망·Stop에서 대상에게 재부착된 노드까지 파괴한다. 시연도 같은 경로를 사용하되 `PassivePreview`로 발동 조건만 재현한다. 회귀 검사는 `tools/msw/tests/ui/passive_presentation_regression.py`에 있다.
+
 ## 보유 스킬 UI 연결 (2026-09-15)
 
 `SkillLoadoutUILogic` / `SkillLoadoutUI`는 `OPEN_CHARACTER_SKILLS` Navigate 경로로 여는 보유 스킬 창이다. `UIScreenCoordinatorLogic`은 부모 세션을 유지하고 `UITransitionLogic`은 부모 화면 전환 없이 자식 창을 연다. 배치 화면은 `activeRun.run.memberIds[unitIndex]`로 실제 출전 대원을 해석하며, 본부에서는 선택 대원 ID를 사용한다. 진입은 `MANAGEMENT`, `MEMBER_DETAIL`, 배치 준비 중인 `NODE`에서 허용하며, 현재 본부 버튼은 대원 상세 개요 탭의 스킬 영역 하단에 있다. `BuildCharacterSkillEntries`를 재사용해 일반 슬롯 5개와 고유 스킬을 표시한다. 스킬석 변경은 기존 `RequestUseSkillStone` → `SkillEquipmentApplicationLogic.UseSkillStone` → `PersistenceUnitOfWorkLogic` 경로를 사용한다. 새 저장 키나 무료 변경 RPC는 추가하지 않는다. 스냅샷 조회·변경 응답은 `clientActionId`로 현재 창의 요청과 일치할 때만 반영한다. 부모 화면 이탈·전투 준비 종료·세션 종료 시 창을 닫는다.
 
 ## 개발용 스킬 시연 경계 (2026-09-16)
 
-2026-09-18 현재 소스: `MonsterSkillCatalogLogic`은 플레이어용 `MonsterSkillData` 106행을 서버 정의와 클라이언트 시연에 제공한다. **몬스터 AI와 같은 정의를 공유하는 연결은 아직 없다.** `SkillDefinitionCatalogLogic`은 기존 39종과 병합하되 기존 보상 추첨 풀에는 넣지 않는다. `MonsterSkillCombatLogic`은 기존 피해/상태 경로에 플레이어용 기본 효과를 연결한다. 시연 기본 선택은 **몬스터 스킬 / 전체**이며 이름 검색과 유형 필터를 지원한다. 몬스터 106종은 서로 다른 전용 RUID를 사용한다(메이플 원본 animationclip 106종·정지 sprite 0종). [실제 매핑](plan/Monster_Skill_RUID_Mapping.md)을 참조한다. 등록·빌드·Play 상태는 [구현 기록](plan/Monster_Skill_Implementation.md)을 참조한다.
+2026-09-18 현재 소스: `MonsterSkillCatalogLogic`은 플레이어용 `MonsterSkillData` 106행을 서버 정의와 클라이언트 시연에 제공한다. **몬스터 AI와 같은 정의를 공유하는 연결은 아직 없다.** `SkillDefinitionCatalogLogic`은 과거 39종을 내부 호환용으로 유지하며 현재 선택·보상 후보는 몬스터 106종으로 제한한다. `MonsterSkillCombatLogic`은 기존 피해/상태 경로에 플레이어용 기본 효과를 연결한다. 시연 기본 선택은 **몬스터 스킬 / 전체**이며 이름 검색과 유형 필터를 지원한다. 몬스터 106종은 서로 다른 전용 RUID를 사용한다(메이플 원본 animationclip 106종·정지 sprite 0종). [실제 매핑](plan/Monster_Skill_RUID_Mapping.md)을 참조한다. 등록·빌드·Play 상태는 [구현 기록](plan/Monster_Skill_Implementation.md)을 참조한다.
 
 목표 경계: 몬스터 대표 스킬 참조 → 공통 skillId/효과 실행 → 처치 보상의 같은 스킬북 → 대원 습득·장착 → 동일 실행 경로로 연결한다. 몬스터/플레이어의 스탯·AI 선택과 표현 앵커는 분리하되 핵심 효과를 별도 버전으로 복제하지 않는다. 상태 기반 연계와 후속 스킬 선택 조건은 서버 전투가 판정한다. 시연은 몬스터/플레이어/연계 비교를 제공하되 실제 보유·저장은 변경하지 않는다. 몬스터 공통 실행·연계 통합과 Maker 검증은 [수정 기획 §8](plan/Monster_Drop_Skills_and_Synergies_Proposal.md)의 필수 미완료 작업이다.
 
@@ -16,7 +22,7 @@
 
 ## 현재 적용: 생성 고유 스킬 (2026-09-15)
 
-신규 캐릭터는 진화 고유 스킬 10계열 중 하나를 동일 가중치로 지급받습니다. 저장 ID는 `unique_v2_<family>`이며, `UniqueSkillEvolutionData.csv`의 10계열 × 4단계 = 40행을 사용합니다. 고유 Lv1~4는 1~4차에 일대일 대응하고 승급마다 +1, 최대 Lv4입니다. 기존 29종 `unique_first_job_*` 및 과거 18종 ID는 보존하고 과거 고유 Lv5는 같은 ID의 Lv4로 정규화합니다. 신규 은퇴 전승은 고유 레벨 -1로 최대 Lv3이며 이미 보유한 전승 Lv4는 유지합니다. 신규 전투 규칙·설명·단계별 이름·이펙트는 `UniqueSkillEvolutionCatalogLogic`이 제공하며 서버 효과는 `UniqueSkillEvolutionCombatLogic`이 처리합니다. 원본 시연과 별도로 스킬 시연의 **고유 진화** 필터에서 40단계를 선택할 수 있습니다. 상세 수치와 검증 상태는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조합니다.
+신규 캐릭터는 진화 고유 스킬 10계열 중 하나를 동일 가중치로 지급받습니다. 저장 ID는 `unique_v2_<family>`이며, `UniqueSkillEvolutionData.csv`의 10계열 × 4단계 = 40행을 사용합니다. 고유 Lv1~4는 1~4차에 일대일 대응하고 승급마다 +1, 최대 Lv4입니다. 기존 캐릭터의 원본·과거 고유 ID는 로그인 시 결정적인 10계열 배정으로 전환하고 고유 레벨은 Lv1~4 범위에서 보존합니다. 신규 은퇴 전승은 고유 레벨 -1로 최대 Lv3이며 이미 보유한 전승 Lv4는 유지합니다. 신규 전투 규칙·설명·단계별 이름·이펙트는 `UniqueSkillEvolutionCatalogLogic`이 제공하며 서버 효과는 `UniqueSkillEvolutionCombatLogic`이 처리합니다. 스킬 시연의 **고유 스킬** 필터에서 40단계를 선택할 수 있으며 원본 계열은 공개 시연에서 제외합니다. 상세 수치와 검증 상태는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조합니다.
 
 
 이 문서는 기능을 추가하거나 기존 코드를 고칠 때 지켜야 할 클래스 책임, 의존성 방향, 저장 경계와 데이터 소유권을 설명합니다. 에셋·스킬·던전 콘텐츠 편집 절차는 [Asset_Management_Guide.md](Asset_Management_Guide.md)를 함께 봅니다.

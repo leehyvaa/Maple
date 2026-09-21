@@ -143,6 +143,7 @@ script PlacementCombatPresenterLogic extends Logic
 		_UIFloatingIconFxLogic:CancelOwner(self.DropRoot)
 		self.DropIcons = {}
 		for _, record in pairs(self.Units or {}) do
+			self:ReleasePassiveEffects(record)
 			self:ResetSkillEffect(record)
 			self:ReleaseMotion(record)
 		end
@@ -336,6 +337,7 @@ script PlacementCombatPresenterLogic extends Logic
 				if not _CombatReplayDirectorLogic.IsPaused then
 					self:UpdateSkillProjectile(record, delta)
 					self:UpdateSkillEffectLifetime(record, delta)
+					self:UpdatePassiveEffects(record, delta)
 				end
 				self:UpdateMotion(unitId, record, delta)
 			end
@@ -671,6 +673,110 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method Entity ClonePassiveSprite(table record, Entity template, string suffix)
+		-- Clone only the existing UI sprite, keeping active skill nodes and avatar state untouched.
+		if not isvalid(template) or not isvalid(record.entity) then return nil end
+		local entity = _SpawnService:SpawnByEntity(template, suffix, Vector3(0,0,0), record.entity, false)
+		if isvalid(entity) then
+			entity.Enable = false
+			entity.SpriteGUIRendererComponent.RaycastTarget = false
+		end
+		return entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleasePassiveEffects(table record)
+		-- Clear attached hits too, including those reparented onto another actor.
+		for _, layer in ipairs(record.passiveLayers or {}) do
+			self:ResetSkillEffect(layer)
+			self:ReleaseMotion(layer)
+			if isvalid(layer.chargeEffect) then layer.chargeEffect:Destroy() end
+			if isvalid(layer.skillEffect) then layer.skillEffect:Destroy() end
+		end
+		for _, icon in pairs(record.passiveIcons or {}) do if isvalid(icon) then icon:Destroy() end end
+		record.passiveLayers, record.passiveIcons, record.passiveLast = nil, nil, nil
+		record.passiveClock = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdatePassiveEffects(table record, number delta)
+		-- Native clip completion owns lifetime; delta time also bounds missing completion events.
+		record.passiveClock = (record.passiveClock or 0) + delta
+		for _, layer in ipairs(record.passiveLayers or {}) do
+			self:UpdateSkillProjectile(layer, delta)
+			self:UpdateSkillEffectLifetime(layer, delta)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayPassiveEffect(table record, table target, table visual, string skillId, string eventKind)
+		-- A bounded pool permits simultaneous passives without replacing an active cast or swing.
+		if record.dead or not isvalid(record.entity) or visual == nil then return false end
+		if target == nil or not isvalid(target.entity) or target.dead then return false end
+		record.passiveLayers = record.passiveLayers or {}
+		record.passiveLast = record.passiveLast or {}
+		local key = skillId .. ":" .. tostring(target.entity.Id)
+		local now = record.passiveClock or 0
+		if record.passiveLast[key] ~= nil and now-record.passiveLast[key] < 0.75 then return false end
+		local layer = nil
+		for _, candidate in ipairs(record.passiveLayers) do
+			if candidate.effectAge == nil then layer = candidate break end
+		end
+		if layer == nil then
+			if #record.passiveLayers >= 8 then return false end
+			local index = tostring(#record.passiveLayers+1)
+			layer = {entity=record.entity,avatar=record.avatar,dead=false,skillEffectConnections={}}
+			layer.chargeEffect = self:ClonePassiveSprite(record,record.chargeEffect,"PassiveCharge"..index)
+			layer.skillEffect = self:ClonePassiveSprite(record,record.skillEffect,"PassiveHit"..index)
+			if not isvalid(layer.chargeEffect) or not isvalid(layer.skillEffect) then
+				if isvalid(layer.chargeEffect) then layer.chargeEffect:Destroy() end
+				if isvalid(layer.skillEffect) then layer.skillEffect:Destroy() end
+				return false
+			end
+			layer.skillEffectHomePosition = Vector2(0,36)
+			table.insert(record.passiveLayers,layer)
+			for _, entity in ipairs({layer.chargeEffect,layer.skillEffect}) do
+				local effectEntity = entity
+				local subscription = effectEntity:ConnectEvent(SpriteGUIAnimPlayerEndEvent,function(event)
+					if isvalid(effectEntity) then effectEntity.Enable = false end
+					log("DE-PASSIVE EFFECT_END skill="..tostring(layer.effectSkillId).." native=true")
+				end)
+				table.insert(layer.skillEffectConnections,{entity=effectEntity,subscription=subscription})
+			end
+		end
+		record.passiveLast[key] = now
+		self:ResetSkillEffect(layer)
+		layer.motionSkillId = skillId
+		self:PlaySkillEffectClips(layer,target,visual)
+		if eventKind == "PASSIVE_START" then self:ShowPassiveIcon(record,skillId,visual) end
+		log("DE-PASSIVE PLAY skill="..skillId.." trigger="..eventKind.." mpCost=0 motionUnchanged=true")
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPassiveIcon(table record, string skillId, table visual)
+		-- Permanent stat effects keep a small skill icon after their opening clip ends.
+		record.passiveIcons = record.passiveIcons or {}
+		if record.passiveIcons[skillId] ~= nil then return end
+		local ruid = visual.iconRuid or ""
+		if ruid == "" then return end
+		local icon = self:ClonePassiveSprite(record,record.chargeEffect,"PassiveIcon")
+		if not isvalid(icon) then return end
+		local index = 0
+		for _, _ in pairs(record.passiveIcons) do index += 1 end
+		record.passiveIcons[skillId] = icon
+		icon.UITransformComponent.AnchorsMin = Vector2(0.5,1)
+		icon.UITransformComponent.AnchorsMax = Vector2(0.5,1)
+		icon.UITransformComponent.anchoredPosition = Vector2(index*24,12)
+		icon.UITransformComponent.RectSize = Vector2(22,22)
+		icon.SpriteGUIRendererComponent.LocalScale = Vector2(1,1)
+		icon.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
+		icon.SpriteGUIRendererComponent.Color = Color(1,1,1,1)
+		icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+		icon.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PlaySkillEffectClips(table record, table target, table visual)
 		-- Stateless playback: callers own the actors, subscriptions and cleanup lifetime.
 		record.effectAge = 0
@@ -683,7 +789,7 @@ script PlacementCombatPresenterLogic extends Logic
 			local effectScale = scale * (visual.casterScale or 1)
 			local forward = record.entity.UITransformComponent.RectSize.y * (visual.casterForwardRatio or 0)
 			local origin = visual.casterOriginX or 0
-			local right = record.entity.AvatarGUIRendererComponent.FlipX
+			local right = record.avatar and record.entity.AvatarGUIRendererComponent.FlipX or (not record.avatar and record.entity.SpriteGUIRendererComponent.FlipX)
 			charge.UITransformComponent.AnchorsMin = Vector2(0.5, 0)
 			charge.UITransformComponent.AnchorsMax = Vector2(0.5, 0)
 			charge.UITransformComponent.anchoredPosition = Vector2((right and 1 or -1) * (forward - origin * effectScale),
@@ -693,7 +799,7 @@ script PlacementCombatPresenterLogic extends Logic
 			charge.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.casterRuid)
 			charge.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
 			charge.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
-			charge.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
+			charge.SpriteGUIRendererComponent.FlipX = right
 			charge.Enable = true
 		end
 		if (visual.projectileRuid or "") ~= "" and target ~= nil and not target.dead
@@ -715,7 +821,7 @@ script PlacementCombatPresenterLogic extends Logic
 			effect.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.hitRuid)
 			effect.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
 			effect.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
-			effect.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
+			effect.SpriteGUIRendererComponent.FlipX = record.avatar and record.entity.AvatarGUIRendererComponent.FlipX or (not record.avatar and record.entity.SpriteGUIRendererComponent.FlipX)
 			effect.UITransformComponent.AnchorsMin = Vector2(0.5, 0)
 			effect.UITransformComponent.AnchorsMax = Vector2(0.5, 0)
 			effect.UITransformComponent.anchoredPosition = Vector2(0,
@@ -801,14 +907,13 @@ script PlacementCombatPresenterLogic extends Logic
 			record.mp, record.maxMp = cue.mp or 0, cue.maxMp or record.maxMp
 			self:RenderBars(record)
 		elseif kind == "UNIQUE_EFFECT" and record ~= nil and not record.dead then
-			-- Passive visuals use the existing bounded effect slots and never interrupt avatar actions.
+			-- Server-confirmed effects bypass the mana/action queue and use independent sprite layers.
 			if cue.eventKind ~= "CAST" and cue.eventKind ~= "AREA_END" then
 				local visualId=cue.visualSkillId or cue.skillId or ""
-				local visual=_UniqueSkillEvolutionCatalogLogic:GetPresentation(visualId,1)
+				local visual=_MonsterSkillCatalogLogic:GetPresentation(visualId)
+					or _UniqueSkillEvolutionCatalogLogic:GetPresentation(visualId,1)
 					or _PresentationAssetCatalogLogic:GetSkillVisual(visualId)
-				if visual~=nil and record.avatar then
-					self:PlaySkillEffectClips(record,self.Units[cue.targetId],visual)
-				end
+				self:PlayPassiveEffect(record,self.Units[cue.targetId or unitId],visual,visualId,cue.eventKind or "PROC")
 			end
 		elseif kind == "MAX_HP" and record ~= nil then
 			record.maxHp=cue.maxHp record.hp=cue.hp self:RenderBars(record)
@@ -843,6 +948,7 @@ script PlacementCombatPresenterLogic extends Logic
 		elseif kind == "DEATH" and record ~= nil and not record.dead then
 			self:ShowDeathDrops(unitId, record, cue.suppressAudio == true)
 			record.hp, record.dead = 0, true
+			self:ReleasePassiveEffects(record)
 			self:ResetSkillEffect(record)
 			self:ReleaseMotion(record)
 			self:Render(record)
