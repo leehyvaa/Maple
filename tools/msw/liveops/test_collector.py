@@ -105,6 +105,27 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.archive.export_parts(folder)
 
+    def test_analytics_batch_accepts_once_and_rejects_conflicts(self):
+        event = dict(event_name='account_created', event_version=1, event_id='created-1',
+                     source_authority='SERVER_COMMITTED', occurred_at_utc_ms=10, subject_ref='user',
+                     payload=dict(created_at_utc_ms=10))
+        document = dict(kind='DE_ANALYTICS_BATCH', schemaVersion=1, batchId='batch-1', worldId='w',
+                        environment='MAKER', producerBootId='boot', events=[event])
+        first = self.archive.ingest(document)
+        self.assertEqual((first['ackId'], first['acceptedEvents'], first['duplicateEvents']), ('batch-1', 1, 0))
+        self.assertEqual(self.archive.ingest(document)['acceptedEvents'], 1)
+        other = dict(document, batchId='batch-2')
+        self.assertEqual(self.archive.ingest(other)['duplicateEvents'], 1)
+        conflict = dict(event, payload=dict(created_at_utc_ms=11))
+        with self.assertRaises(ValueError):
+            self.archive.ingest(dict(document, batchId='batch-3', events=[conflict]))
+        invalid = dict(document, batchId='batch-4', events=[dict(event, event_name='not-registered')])
+        with self.assertRaises(ValueError):
+            self.archive.ingest(invalid)
+        with self.archive.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM documents').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM event_receipts').fetchone()[0], 1)
+
     def test_http_auth_ack_and_checkpoint_without_external_network(self):
         import threading
         import urllib.request

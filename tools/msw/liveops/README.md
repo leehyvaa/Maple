@@ -60,6 +60,18 @@ python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite -
 
 공식 계약: [Discord Execute Webhook](https://github.com/discord/discord-api-docs/blob/main/developers/resources/webhook.mdx), [Rate Limits](https://github.com/discord/discord-api-docs/blob/main/developers/topics/rate-limits.mdx).
 
+## 분석기
+
+`StartAnalytics.cmd`는 프로젝트 위치에서 검증된 Python으로 로컬 분석 화면을 연다. 계산은 `analytics.py`와 SQLite가 하고, 브라우저에는 결과 페이지만 전달한다. 기존 `collector.py`의 문서·알림·구 명령은 유지한다. 새 일반 사건은 `DE_ANALYTICS_BATCH`로 같은 `/ingest`에 들어온다. 분석 패키지는 `analytics.py export`로 만들고, 원격 반출은 ingest 토큰과 다른 export 토큰을 쓴다. 고객지원 수신기 파일과 설정은 이 분석기가 읽거나 수정하지 않는다.
+
+```text
+python tools/msw/liveops/analytics.py doctor
+python tools/msw/liveops/analytics.py serve --data <analytics.sqlite>
+python tools/msw/liveops/verify_analytics.py --suite core
+```
+
+구 NDJSON 반출은 `format=LEGACY_NDJSON`이며 새 분석 패키지가 아니다.
+
 ## 검증
 
 `python tools/msw/liveops/test_collector.py`, `python tools/msw/tests/storage/liveops_durable_regression.py`, `node --test tools/msw/liveops/analysis.test.cjs`. 수집기 테스트는 임시 SQLite·로컬 HTTP·가짜 Discord 응답만 사용하며 실제 메시지를 보내지 않는다. 게시 HTTPS → 실제 Discord 경로는 설정 후 따로 확인해야 한다.

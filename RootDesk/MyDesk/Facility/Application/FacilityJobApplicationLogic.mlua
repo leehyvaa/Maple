@@ -339,6 +339,21 @@ script FacilityJobApplicationLogic extends Logic
 			pending:ReplaceData(updated)
 			log("DE-CLINIC REGISTER slot=" .. tostring(requestedSlot) .. " character=" .. characterId)
 		end
+		if result.ok and result.mutated then
+			local profile = owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode or ""
+			local healing = string.sub(kind or "", 1, 5) == "HEAL_"
+			if healing then
+				unitOfWork.analyticsEvents = { {
+					event_name = "healing_result", subject_ref = profile,
+					payload = { ["method"] = kind, outcome = "STARTED" }
+				} }
+			else
+				unitOfWork.analyticsEvents = { {
+					event_name = "growth_action_result", subject_ref = profile,
+					payload = { action_kind = kind, stage = "STARTED", target_id = characterId }
+				} }
+			end
+		end
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "LIFECYCLE_START", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)

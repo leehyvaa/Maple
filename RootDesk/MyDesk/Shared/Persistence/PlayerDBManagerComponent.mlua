@@ -154,6 +154,7 @@ script PlayerDBManagerComponent extends Component
 				return { ok = false, code = "BOOTSTRAP_PAYLOAD_INCOMPLETE", migratedKeyCount = 0 }
 			end
 			self:StageBootstrapWrites(batch, payloads, keys, "firstLogin")
+			self._T.analyticsAccountCreated = true
 			log("DE-PH3 FIRST_BOOTSTRAP characters="
 				.. tostring(#_CharacterProgressionRepositoryLogic:GetStarterRoster())
 				.. " squads=" .. tostring(_SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT"))
@@ -371,6 +372,13 @@ script PlayerDBManagerComponent extends Component
 			local core=self.Entity:GetComponent("script.PlayerCoreDataComponent"):GetData()
 			_LiveOpsObservationLogic:ObserveLogin(self.Entity,tonumber(core.createdAtUtcMs) or 0)
 			_LiveOpsActivityStorageLogic:RecordDay(self.Entity,tonumber(core.createdAtUtcMs) or 0)
+			local profile = self.Entity.PlayerComponent.ProfileCode or ""
+			_LiveOpsAnalyticsLogic:RecordCommitted("account_load_result", profile, { outcome = "OK", stage = "LOAD" })
+			_LiveOpsAnalyticsLogic:RecordCommitted("connection_observed", profile, { connection_id = "load" })
+			if self._T.analyticsAccountCreated == true then
+				_LiveOpsAnalyticsLogic:RecordCommitted("account_created", profile, { created_at_utc_ms = tonumber(core.createdAtUtcMs) or 0 })
+				self._T.analyticsAccountCreated = false
+			end
 		end)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 0, ""); self._T.loginStorageObservation = nil end)
 		log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
@@ -626,6 +634,9 @@ script PlayerDBManagerComponent extends Component
 		self.LoadComplete = false
 		self.LoadSucceeded = false
 		log_error("DE-PH3 LOAD_FAILED reason=" .. reason .. " attempt=" .. tostring(self.LoadAttempt) .. " saveCalls=0")
+		pcall(function()
+			_LiveOpsAnalyticsLogic:RecordCommitted("account_load_result", "", { outcome = "FAILED", stage = string.sub(reason or "UNKNOWN", 1, 64) })
+		end)
 		local retryable = reason == "CATALOG_NOT_READY"
 			or string.find(reason, "BATCH_GET_", 1, true) == 1
 			or string.find(reason, "LEGACY_BATCH_GET_", 1, true) == 1

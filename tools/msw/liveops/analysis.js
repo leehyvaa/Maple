@@ -80,6 +80,7 @@
  }
  function data(r,key){const d=r.domains[key];return d?.status==='READABLE'&&object(d.data)?d.data:null;}
  function entries(v){return object(v)||Array.isArray(v)?Object.entries(v).filter(([k])=>k!=='schemaVersion'):[];}
+ function characterIds(roster){const ids=new Set();for(const [,character] of entries(roster)){const id=character?.characterId;if(typeof id==='string'&&id.length>0)ids.add(id);}return ids;}
  function flatten(value,path='',out=Object.create(null),depth=0,budget={count:0}) {
    if(depth>30){out[path]='[깊이 제한]';return out;}
    if(value===null||typeof value!=='object'){out[path]=value;return out;}
@@ -95,8 +96,9 @@
    if(res){if(own(res,'gold'))count(res.gold,'Resources.gold');for(const [k,v] of entries(res.wallet))count(v,'Resources.wallet.'+k);}
    if(inv){for(const [k,v] of entries(inv.stackables)){if(typeof v==='number')count(v,'Inventory.stackables.'+k);else if(object(v)&&own(v,'quantity'))count(v.quantity,'Inventory.stackables.'+k+'.quantity');}}
    const roster=chars?.characters;
+   const knownCharacters=characterIds(roster);
    // Cross-domain observations are not atomic; missing references always require a fresh inspection.
-   if(squads&&roster){for(const [id,squad]of entries(squads.squads))for(const [,member]of entries(squad?.memberIds))if(typeof member==='string'&&!own(roster,member))add('확인 필요','SQUAD_MEMBER_MISSING','Squads.squads.'+id+'.memberIds',member+' / 재조회로 관측 시차를 확인하세요.');}
+   if(squads&&roster){for(const [id,squad]of entries(squads.squads))for(const [,member]of entries(squad?.memberIds))if(typeof member==='string'&&!knownCharacters.has(member))add('확인 필요','SQUAD_MEMBER_MISSING','Squads.squads.'+id+'.memberIds',member+' / 재조회로 관측 시차를 확인하세요.');}
    if(squads&&typeof squads.activeSquadId==='string'&&!entries(squads.squads).some(([,s])=>s?.squadId===squads.activeSquadId))add('확인 필요','ACTIVE_SQUAD_MISSING','Squads.activeSquadId',squads.activeSquadId);
    const seen=new Set();
    for(const [id,item] of entries(inv?.items)){

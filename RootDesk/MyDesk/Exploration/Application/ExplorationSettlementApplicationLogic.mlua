@@ -264,6 +264,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 				return runState:Failure("FACT_OUTBOX_STAGE_FAILED", expectedVersion)
 			end
 		end
+		if result ~= nil and result.ok and result.duplicate ~= true and data.run ~= nil then
+			local settlementRecord = data.run.settlement
+			local settlementId = settlementRecord ~= nil and settlementRecord.settlementId or runId
+			unitOfWork.analyticsEvents = { {
+				event_name = "settlement_committed",
+				subject_ref = ownerProfileCode,
+				payload = { run_id = runId, settlement_id = settlementId ~= "" and settlementId or runId, outcome = "SUCCESS" }
+			} }
+		end
 		local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 			{ reason = "SETTLEMENT_ACK", forceSave = false })
 		result.saveOk = commit.ok

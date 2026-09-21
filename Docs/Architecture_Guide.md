@@ -1135,7 +1135,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 `PersonalMailQueueStorageLogic`은 기존 `PersonalMailDeliveryLogic`에서 수신자 큐 읽기·CAS 등록을 분리한 저장 포트다. 기존 Queue 진입점은 성공 후 즉시 배달 힌트를 유지한다. 일괄 보상은 같은 저장 포트와 deliveryId 중복 방지를 사용하며 온라인 계정 변경을 직접 호출하지 않는다. 기존 로그인·우편함/주기 갱신이 큐를 반영한다.
 
-`LiveOpsObservationLogic`은 서버 응답 및 `PersistenceUnitOfWorkLogic`의 저장 결과/성공한 재화 순변화를 비권위 표본으로 모아 5분마다 저장한다. 예외는 기존 저장 결과를 바꾸지 않는다. 30일 보존 표본만 자기 namespace에서 제한적으로 정리한다. `tools/msw/liveops/index.html`은 내보낸 파일을 읽어 정렬·필터·정합성 검토·차이 분석을 수행하며 서버 접근이나 DB 쓰기를 제공하지 않는다. [운영 문서](Operations/LiveOps_Console.md)
+`LiveOpsObservationLogic`은 서버 응답 및 `PersistenceUnitOfWorkLogic`의 저장 결과/성공한 재화 순변화를 비권위 표본으로 모아 5분마다 저장한다. 예외는 기존 저장 결과를 바꾸지 않는다. 30일 보존 표본만 자기 namespace에서 제한적으로 정리한다. 일반 행동 분석은 `LiveOpsAnalyticsLogic`가 메모리 큐에만 담고, `ANALYTICS_CAPTURE_ENABLED`가 켜진 뒤에만 기존 수집기의 `DE_ANALYTICS_BATCH`로 보낸다. 기본값은 꺼짐이다. 지표 계산의 권위는 `tools/msw/liveops/analytics.py`와 SQLite이며, `StartAnalytics.cmd`가 로컬 화면을 연다. 브라우저는 집계와 페이지를 표시한다. [운영 문서](Operations/LiveOps_Console.md)
 
 후속 수집 경로 `accounts scan`은 서버의 일시적 페이지 핸들과 진행 위치를 유지하며 단계당 한 계정만 읽는다. `scan-next`의 예상 위치가 직전 단계이면 저장된 첫 조각을 재전송하고 다음 계정으로 넘어가지 않는다. 읽기 실패는 위치를 보존하고 `scan-skip`의 명시적 위치 확인 때만 실패로 기록해 넘긴다. 콘솔은 요청 ID가 일치하는 응답을 60,000자 한도 내 복사 묶음으로 모으고 복사 확인 전 추가 읽기를 멈춘다. 이 상태는 계정 세션 소유권과 무관하다.
 

@@ -1,25 +1,29 @@
 <!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Dungeon Explorers · 운영 데이터 분석</title><link rel="stylesheet" href="style.css">
-<header><span>Dungeon Explorers / 운영 도구</span><h1>저장 데이터 분석</h1><p>PC 안에서만 분석합니다. 데이터베이스 연결·수정·자동 제재 기능은 없습니다.</p></header>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<title>Dungeon Explorers · 운영 분석</title><link rel="stylesheet" href="style.css">
+<header><span id="product">Dungeon Explorers / 운영 분석</span><h1>수집 자료 분석</h1>
+<p id="banner">자료를 계산하는 곳은 이 PC의 분석 프로그램입니다. 화면은 결과만 표시합니다.</p></header>
 <main>
-<section><h2>1. 데이터 가져오기</h2><p>게임 운영 → 명령 콘솔에서 <code>accounts scan 100</code>으로 최대 100개 저장소를 순차 수집하거나 <code>accounts export 프로필코드</code>로 한 계정을 가져오세요. 수집이 복사 대기 상태가 되면 결과 전체를 이곳에 붙여넣고, 게임에서 ‘다음 페이지’를 눌러 다음 묶음을 수집하세요. <code>accounts pause</code> / <code>accounts resume</code>으로 중단·재개합니다.</p>
-<label>JSON 파일 여러 개 선택 <input id="files" type="file" accept=".json,.jsonl,.ndjson,.txt" multiple></label>
-<details><summary>복사한 JSON 붙여넣기</summary><textarea id="paste" placeholder="각 페이지의 JSON을 여기에 붙여넣으세요."></textarea><button id="import">붙여넣은 데이터 추가</button></details>
-<div class="actions"><button id="save">분석 자료 JSON 저장</button><button id="clear">화면의 데이터 지우기</button></div><p id="status" role="status">아직 가져온 데이터가 없습니다.</p><pre id="coverage"></pre><div class="table"><table id="directory"></table></div></section>
-<section><h2>2. 계정 목록과 항목별 정렬</h2><div class="filters"><label>월드 / 환경 <select id="scope"></select></label><label>프로필·이름 검색 <input id="search"></label><label><input id="onlyFlags" type="checkbox"> 이상 징후 있는 계정만</label></div>
-<div class="filters"><label>추가 비교 항목 경로 <input id="field" value="domains.Resources.data.gold" list="paths"></label><datalist id="paths"></datalist><label>최솟값 <input id="min" type="number"></label><label>최댓값 <input id="max" type="number"></label><label>검토 기준 상한 <input id="threshold" type="number"></label></div>
-<p>열 제목을 누르면 정렬합니다. 누락된 값은 빈칸으로 두며, 숫자 0으로 취급하지 않습니다.</p><div class="actions"><button id="csv">현재 목록 CSV 저장</button><button id="flagsCsv">이상 징후 CSV 저장</button></div>
-<details><summary>여러 항목의 검토 기준 저장·불러오기</summary><p>필드 경로와 숫자 상한의 JSON 객체입니다. 자동 제재에는 사용되지 않습니다.</p><textarea id="rules">{}</textarea><button id="rulesApply">규칙 적용</button><button id="rulesSave">규칙 파일 저장</button><label>규칙 불러오기 <input id="rulesFile" type="file" accept=".json"></label></details>
-<div class="table"><table id="accounts"></table></div><div class="actions"><button id="prev">이전 100개</button><span id="page"></span><button id="next">다음 100개</button></div><pre id="stats"></pre></section>
-<section><h2>3. 선택한 계정의 데이터와 변화</h2><p id="selection">목록에서 계정 코드를 누르세요.</p><div class="filters"><label>저장 영역 <select id="domain"></select></label><label>필드·값 검색 <input id="detailSearch"></label><label>이전 관측과 비교 <select id="baseline"></select></label><button id="detailCsv">선택 영역 CSV 저장</button></div>
-<div class="table"><table id="details"></table></div><h3>검토할 항목</h3><pre id="findings"></pre><h3>관측 간 차이</h3><pre id="diff"></pre></section>
-<section><h2>4. 대원·장비 등 컬렉션 비교</h2><div class="filters"><label>컬렉션 경로 <input id="collectionPath" value="domains.Characters.data.characters"></label><label>정렬 항목 <input id="collectionField" value="level"></label><button id="collectionApply">내림차순 정렬</button><button id="collectionCsv">컬렉션 CSV 저장</button></div><p>현재 계정 필터를 적용합니다. 최대 30,000항목을 수집하고 화면에는 1,000개를 표시합니다. 장비는 <code>domains.Inventory.data.items</code>를 입력하세요.</p><div class="table"><table id="collectionTable"></table></div></section>
-<section><h2>5. 운영 기록·사용량</h2><p><code>opscase help</code>로 문의·장애·출시 기록을 관리하고, <code>accounts health</code>로 현재 상태, <code>accounts history</code>로 보관 표본을 가져오세요. 보상·긴급 중단·공지는 게임 운영 화면에서 수행합니다.</p><button id="usageCsv">응답 오류 집계 CSV 저장</button><h3>활성 계정·재관측·경제 변화</h3><pre id="usage"></pre><h3>문의·사건 및 현재 서버 상태</h3><pre id="other"></pre></section>
-<section><h2>6. 품질·영향 계정·비용과 조사 경보</h2><p id="monitorCoverage"></p><div class="actions"><button id="alertsCsv">경보 CSV</button><button id="latencyCsv">응답 지연 CSV</button><button id="activityCsv">신규·활성·복귀 관측 CSV</button><button id="cohortCsv">가입 코호트 CSV</button><button id="economyCsv">경제 증감 이력 CSV</button><button id="costCsv">저장 호출·비용 CSV</button></div><h3>실패율·지연·자료 누락 경보</h3><pre id="alerts"></pre><h3>가입일을 확인할 수 있는 계정의 코호트</h3><pre id="cohorts"></pre><div class="table"><table id="quality"></table></div></section>
-<section><h2>7. 조사·보상 대상 추출</h2><p>현재 목록의 필터를 통과한 계정을 고정합니다. 준비 명령은 게임에서 확인하고 실행하며, 이 HTML은 DB에 연결하지 않습니다.</p><label>우편 템플릿 ID <input id="mailTemplate"></label><label>사건 ID <input id="targetCase"></label><button id="targetsSave">대상 목록·미리보기 명령 저장</button><p id="targetStatus"></p></section>
-<section><h2>8. 콘텐츠별 진행 결과</h2><p id="contentCoverage"></p><button id="contentCsv">던전·버전별 성공률 CSV</button><div class="table"><table id="contentStats"></table></div></section>
-<section><h2>9. 영구 거래 이력·활동일</h2><p>수집기의 NDJSON 내보내기 파일을 가져오세요. 진단 표본과 별도로 집계합니다.</p><p id="durableCoverage"></p><div class="actions"><button id="journalCsv">전체 거래 증감 CSV</button><button id="durableActivityCsv">영구 활동일 CSV</button><button id="durableCohortCsv">영구 가입 코호트 CSV</button></div><pre id="durableDaily"></pre><pre id="durableCohorts"></pre><div class="table"><table id="durableEconomy"></table></div></section>
-<footer>관측 시점의 저장 데이터이며 원자적 스냅샷이 아닙니다. 정산 대기·큰 재화량 자체는 부정행위의 증거가 아닙니다. 영수증 부재는 미지급 증거가 아닙니다. 전체 계정의 상세 수집이 끝나기 전에는 표본 분석입니다. 파일은 운영자만 접근 가능한 위치에 보관하세요.</footer>
-</main><script src="analysis.js"></script><script src="app.js"></script></html>
+<nav id="nav"></nav>
+<section>
+<div class="filters">
+<label>시작 <input id="from" type="date"></label>
+<label>끝 <input id="to" type="date"></label>
+<label>검색 <input id="query"></label>
+<button id="apply" type="button">조건 적용</button>
+<button id="csv" type="button">CSV</button>
+<button id="report" type="button">HTML 보고서</button>
+</div>
+<p id="quality" role="status"></p>
+<div class="table"><table id="grid"></table></div>
+<pre id="summary"></pre>
+</section>
+<section>
+<h2>데이터</h2>
+<label>자료 파일 <input id="file" type="file" accept=".json,.ndjson,.jsonl,.txt"></label>
+<div class="actions"><button id="demo" type="button">데모 보기</button><button id="shutdown" type="button">분석기 종료</button></div>
+<p id="dataNote">데모는 합성 자료이며 실제 사용자 기록이 아닙니다.</p>
+</section>
+</main>
+<script src="app.js"></script>

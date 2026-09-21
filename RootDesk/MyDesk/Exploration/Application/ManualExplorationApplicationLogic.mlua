@@ -111,6 +111,18 @@ script ManualExplorationApplicationLogic extends Logic
 		if not result.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 		elseif result.mutated or lockRepair.changed then
+			if result.ok and result.duplicate ~= true then
+				local startedRun = result.run
+				unitOfWork.analyticsEvents = { {
+					event_name = "expedition_entry_result",
+					subject_ref = player.ProfileCode or "",
+					payload = {
+						dungeon_id = dungeonId, mode = rewardMode,
+						run_id = startedRun ~= nil and startedRun.runId ~= "" and startedRun.runId or "UNKNOWN",
+						outcome = "STARTED"
+					}
+				} }
+			end
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "MANUAL_DISPATCH", forceSave = false })
 			if not committed.ok then
 				result.ok = false

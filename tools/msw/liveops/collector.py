@@ -42,7 +42,22 @@ class Archive:
               CREATE TABLE IF NOT EXISTS alerts(
                 id TEXT PRIMARY KEY, body TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'PENDING',
                 attempts INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL, message_id TEXT, error TEXT);
+              CREATE TABLE IF NOT EXISTS archive_meta(
+                archive_id TEXT PRIMARY KEY, schema_version INTEGER NOT NULL, migration_state TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS ingest_receipts(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, document_id TEXT NOT NULL UNIQUE,
+                canonical_hash TEXT NOT NULL, received_at REAL NOT NULL, ack_json TEXT NOT NULL,
+                order_label TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS event_receipts(
+                scope TEXT NOT NULL, event_id TEXT NOT NULL, payload_hash TEXT NOT NULL,
+                first_document_id TEXT NOT NULL, PRIMARY KEY(scope, event_id));
+              CREATE TABLE IF NOT EXISTS export_jobs(
+                export_id TEXT PRIMARY KEY, scope TEXT NOT NULL, profile TEXT NOT NULL, state TEXT NOT NULL,
+                file_id TEXT, bytes INTEGER, hash TEXT, error TEXT, expiry REAL);
+              CREATE TABLE IF NOT EXISTS maintenance_log(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, detail TEXT NOT NULL, created REAL NOT NULL);
             ''')
+            db.execute("INSERT OR IGNORE INTO archive_meta(archive_id,schema_version,migration_state) VALUES('local',2,'READY')")
 
     @contextmanager
     def connect(self):
@@ -67,6 +82,8 @@ class Archive:
                     raise ValueError('Invalid nested document')
                 self.ingest(item)
             return {'ok': True, 'ackId': doc['bundleId']}
+        if doc.get('kind') == 'DE_ANALYTICS_BATCH':
+            return self.ingest_analytics_batch(doc)
         kind = doc.get('kind')
         id_key = {'DE_ACCOUNT_EXPORT': 'exportId', 'DE_LIVEOPS_HEALTH': 'sampleId',
                   'DE_ACCOUNT_JOURNAL': 'eventId', 'DE_ACCOUNT_ACTIVITY': 'eventId',
@@ -88,6 +105,9 @@ class Archive:
                 raise ValueError('Identity collision')
             db.execute('INSERT OR IGNORE INTO documents VALUES(?,?,?,?,?,?,?)',
                        (identity, scope, kind, doc.get('profileCode', ''), doc.get('scanId', ''), now, body))
+            if db.execute('SELECT changes()').fetchone()[0]:
+                self._note_receipt(db, identity, hashlib.sha256(body.encode()).hexdigest(), now,
+                                   {'ok': True, 'ackId': doc[id_key]}, 'LIVE')
             if kind == 'DE_LIVEOPS_HEALTH':
                 for code, detail in self.detect(doc):
                     # Coalesce the same incident within a five-minute UTC bucket across instances.
@@ -98,6 +118,58 @@ class Archive:
                     db.execute('INSERT OR IGNORE INTO alerts(id,body,due) VALUES(?,?,?)',
                                (alert_id, encoded(notice), now))
         return {'ok': True, 'ackId': doc[id_key]}
+
+    def _note_receipt(self, db, document_id, digest, received, ack, label):
+        db.execute('''INSERT OR IGNORE INTO ingest_receipts(document_id,canonical_hash,received_at,ack_json,order_label)
+                      VALUES(?,?,?,?,?)''', (document_id, digest, received, encoded(ack), label))
+
+    def ingest_analytics_batch(self, doc):
+        from analytics_contracts import ContractError, canonical, sha256_text, validate_batch
+        try:
+            events = validate_batch(doc)
+        except ContractError as exc:
+            raise ValueError(exc.code) from exc
+        doc = dict(doc)
+        doc.pop('transportAcknowledged', None)
+        scope = encoded([doc['worldId'], doc['environment']])
+        identity = hashlib.sha256(encoded([scope, 'DE_ANALYTICS_BATCH', doc['batchId']]).encode()).hexdigest()
+        body = encoded(doc)
+        with self.connect() as db:
+            old = db.execute('SELECT body FROM documents WHERE id=?', (identity,)).fetchone()
+            if old:
+                if old[0] != body:
+                    raise ValueError('Identity collision')
+                stored = db.execute('SELECT ack_json FROM ingest_receipts WHERE document_id=?', (identity,)).fetchone()
+                if stored:
+                    return json.loads(stored[0])
+            accepted = 0
+            duplicate = 0
+            fresh = []
+            for event in events:
+                payload_hash = sha256_text(canonical(event))
+                previous = db.execute('SELECT payload_hash FROM event_receipts WHERE scope=? AND event_id=?',
+                                      (scope, event['event_id'])).fetchone()
+                if previous:
+                    if previous[0] != payload_hash:
+                        raise ValueError('EVENT_CONFLICT')
+                    duplicate += 1
+                else:
+                    accepted += 1
+                    fresh.append((event['event_id'], payload_hash))
+            now = time.time()
+            db.execute('INSERT OR IGNORE INTO documents VALUES(?,?,?,?,?,?,?)',
+                       (identity, scope, 'DE_ANALYTICS_BATCH', '', '', now, body))
+            for event_id, payload_hash in fresh:
+                db.execute('''INSERT INTO event_receipts(scope,event_id,payload_hash,first_document_id)
+                              VALUES(?,?,?,?)''', (scope, event_id, payload_hash, identity))
+            ack = {'ok': True, 'ackId': doc['batchId'], 'acceptedEvents': accepted,
+                   'duplicateEvents': duplicate, 'durability': 'LOCAL_COMMITTED'}
+            if accepted + duplicate != len(events):
+                raise ValueError('BATCH_COUNT')
+            self._note_receipt(db, identity, hashlib.sha256(body.encode()).hexdigest(), now, ack, 'LIVE')
+            db.execute('INSERT INTO maintenance_log(action,detail,created) VALUES(?,?,?)',
+                       ('ANALYTICS_BATCH', encoded({'accepted': accepted, 'duplicate': duplicate}), now))
+        return ack
 
     @staticmethod
     def detect(doc):
@@ -147,6 +219,7 @@ class Archive:
                 args = (encoded([world, environment]),)
             for row in db.execute(query + ' ORDER BY received,id', args):
                 out.write(row[0] + '\n')
+        print('format=LEGACY_NDJSON', flush=True)
 
     def export_parts(self, directory, world=None, environment=None, limit=40000000):
         directory = Path(directory)
@@ -254,10 +327,14 @@ def handler(archive, token):
                     self.reply(404, {'ok': False})
                     return
                 self.reply(200, result)
-            except (ValueError, KeyError, TypeError):
-                self.reply(400, {'ok': False, 'code': 'INVALID_DOCUMENT'})
+            except (ValueError, KeyError, TypeError) as exc:
+                code = str(exc)
+                known = {'IDENTITY_COLLISION': 'Identity collision', 'EVENT_CONFLICT': 'EVENT_CONFLICT',
+                         'BATCH_INVALID': 'BATCH_INVALID', 'PAYLOAD_FIELD': 'PAYLOAD_FIELD'}
+                public = next((name for name, message in known.items() if code == message), 'INVALID_DOCUMENT')
+                self.reply(400, {'ok': False, 'code': public, 'retryable': False})
             except Exception:
-                self.reply(503, {'ok': False, 'code': 'ARCHIVE_UNAVAILABLE'})
+                self.reply(503, {'ok': False, 'code': 'ARCHIVE_UNAVAILABLE', 'retryable': True})
 
         def reply(self, status, value):
             body = encoded(value).encode()
