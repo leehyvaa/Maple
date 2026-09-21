@@ -1,6 +1,6 @@
 # 게임 데이터 편집 시작점
 
-현재 플레이어용 몬스터 스킬 106종 소스는 예외적으로 `master/monster_skills.json`이 정본이다. 수정 후 `node tools/msw/builders/generate_monster_skills.cjs`로 `MonsterSkillData.csv`를 생성하고 `--check`로 일치를 확인한다. `parameters`와 Lv1 설명을 함께 수정한다. `MonsterSkillCatalogLogic`이 서버 정의에 병합하며 기존 `SkillCatalogData`·보상 등급 풀·`MonsterDropData`에는 아직 자동 추가하지 않는다.
+현재 플레이어용 몬스터 스킬 106종 소스는 예외적으로 `master/monster_skills.json`이 정본이다. 수정 후 `node tools/msw/builders/generate_monster_skills.cjs`로 `MonsterSkillData.csv`를 생성하고 `--check`로 일치를 확인한다. `parameters`와 Lv1 설명을 함께 수정한다. 연출 변경은 `Docs/plan/Monster_Skill_Active_RUID_Mapping.json`의 원본 animationclip 메타데이터도 갱신해야 하며, 생성기는 정지 이미지·RUID 중복·동일 프레임 집합과 매핑 불일치를 거부한다. `MonsterSkillCatalogLogic`이 서버 정의에 병합하며 기존 `SkillCatalogData`·보상 등급 풀·`MonsterDropData`에는 아직 자동 추가하지 않는다.
 
 목표 기획은 `Docs/plan/Monster_Drop_Skills_and_Synergies_Proposal.md`를 따른다. **몬스터 사용 skillId = 스킬북 습득 대상 = 플레이어 장착 skillId**로 통합해야 하며, 106종 등록만으로 완료가 아니다. 드롭 스킬 간 조건 연계(C01~C08)가 중심이고 S01~S14 능력치 궁합은 보조 후보다. 현재 책 드롭·습득은 코드로 연결했으며 몬스터 사용/연계 자동 행동 연결과 Maker 검증은 미완료다. 사용자 명칭은 스킬북이나 내부 `SKILL_STONE` 식별자는 아직 이행하지 않았으므로 일괄 치환하지 않는다.
 

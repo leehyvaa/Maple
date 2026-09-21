@@ -229,10 +229,10 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 이펙트는 `casterRuid`/`hitRuid`/`iconRuid`, 실제 사용 이름은 `visualName`, 출처는 `resourcePackId`, 대체 여부는 `visualStatus`에서 관리한다. 52종 animationclip의 공식 상세와 Maker 로드를 확인했다. `ALTERNATIVE` 7행은 원본 후보와 다르다. 본부 스킬 시연 → 고유 진화 → 1~4차에서 확인한다. 세부 적용표는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조한다.
 # 몬스터 기본 스킬 연출 추가 (2026-09-18)
 
-`MonsterSkillData`의 caster/hit/icon은 `master/monster_skills.json`에서 수정 후 전용 생성기를 실행한다. 현재 106행은 자체 제작 sprite 54종(CUSTOM_SPRITE)과 공식 리소스 52종(DEDICATED_RESOURCE)을 사용하며 스킬 간 RUID 중복은 없다. 실제 매핑과 출처는 Docs/plan/Monster_Skill_Active_RUID_Mapping.json을 참조한다. `MonsterVisualData.hitRuid`는 몬스터 피격 몸체이므로 타격 VFX로 사용하지 않는다. 스킬 시연의 몬스터 필터에서 확인한다. Maker에서 143개 리소스 로드와 대표 스킬 재생·종료를 확인했다.
+`MonsterSkillData`의 caster/hit/icon은 `master/monster_skills.json`에서 수정 후 전용 생성기를 실행한다. 현재 106행은 메이플 원본 animationclip 106개(MAPLE_ANIMATION)를 사용한다. 정지 sprite와 스킬 간 RUID·동일 프레임 집합 중복을 금지한다. 실제 매핑과 출처는 Docs/plan/Monster_Skill_Active_RUID_Mapping.json을 참조한다. `MonsterVisualData.hitRuid`는 몬스터 피격 몸체이므로 타격 VFX로 사용하지 않는다. 스킬 시연의 몬스터 필터에서 확인한다. 교체 시 출처 메타데이터와 프레임 목록을 매핑 JSON에 함께 갱신해야 한다. 생성기는 3개 이상 서로 다른 프레임, JSON 정합성, 중복을 검사한다. 현재 Maker 검증 결과는 Docs/plan/Monster_Skill_RUID_Mapping.md를 참조한다.
 
 수정된 목표는 몬스터가 쓰던 같은 스킬을 스킬북으로 습득하는 구조다. 최종 연출 검증은 같은 skillId의 몬스터 사용/플레이어 사용을 비교해 핵심 효과·주요 VFX를 연결하고 체형별 앵커/크기만 조정한다. 대체 클립 목록만 존재하는 상태를 동일 스킬의 양방향 시연 완료로 취급하지 않는다. 스킬 간 연계의 선행 상태와 후속 발동도 구분해 표현한다.
 
 ## 몬스터 스킬 전용 원화 등록 (2026-09-21)
 
-미매칭 48종과 출처 보류 6종의 원화는 Assets/MonsterSkillVFX에 보존한다. 162 프레임 슬롯의 고유 PNG 137개를 그룹 D3vBO의 sprite/skill에 등록했고 실제 RUID는 manifest.json 및 README.md에 기록했다. 이 RUID는 단일 sprite이며 완성 animationclip이 아니다. MonsterSkillData에 프레임 0(시전)과 프레임 1(타격·아이콘)을 적용했다. 전체 동작 클립 조립과 실제 결과 cue별 검수는 남아 있다.
+미매칭 48종과 출처 보류 6종의 원화는 Assets/MonsterSkillVFX에 보존한다. 162 프레임 슬롯의 고유 PNG 137개를 그룹 D3vBO의 sprite/skill에 등록했고 실제 RUID는 manifest.json 및 README.md에 기록했다. 이 RUID는 단일 sprite이며 완성 animationclip이 아니다. 현재 MonsterSkillData에서는 이 정지 원화를 제거하고 메이플 원본 애니메이션을 사용한다. 원화는 제작 기록으로 보존한다. 상세 전용 패키지와 실제 결과 cue별 검수는 별도 남은 작업이다.

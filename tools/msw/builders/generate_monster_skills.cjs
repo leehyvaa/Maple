@@ -22,6 +22,30 @@ for (const row of rows) {
   if (!row.casterRuid && !row.hitRuid) throw Error(`${row.skillId}: missing effect`);
 }
 const target = path.join(root,'RootDesk/MyDesk/Data/Catalogs/MonsterSkillData.csv');
+// Reject static artwork and duplicate frame sets before writing any generated file.
+const visualMapping = JSON.parse(fs.readFileSync(path.join(root,
+  'Docs/plan/Monster_Skill_Active_RUID_Mapping.json'), 'utf8'));
+const mappedSkills = new Map(visualMapping.rows.map(row => [row.skillId, row]));
+if (mappedSkills.size !== rows.length || visualMapping.rows.length !== rows.length)
+  throw Error('Monster animation mapping count mismatch');
+const frameOwners = new Map();
+for (const row of rows) {
+  const mapping = mappedSkills.get(row.skillId);
+  const frames = mapping?.source?.payload?.frames;
+  if (row.visualStatus !== 'MAPLE_ANIMATION' || mapping?.source?.type !== 'animationclip'
+      || mapping.source.id !== row.casterRuid || !Array.isArray(frames)
+      || frames.length < 3 || new Set(frames).size < 3
+      || frames.some(frame => typeof frame !== 'string' || !/^[0-9a-f]{32}$/.test(frame)))
+    throw Error(`${row.skillId}: requires a verified multi-frame Maple animation`);
+  for (const role of ['casterRuid', 'hitRuid', 'iconRuid']) {
+    if (row[role] !== mapping[role]) throw Error(`${row.skillId}: animation mapping differs (${role})`);
+    if (row[role] && row[role] !== mapping.source.id)
+      throw Error(`${row.skillId}: unverified animation role (${role})`);
+  }
+  const signature = [...new Set(frames)].sort().join(',');
+  if (frameOwners.has(signature)) throw Error(`Duplicate animation frames: ${row.skillId}`);
+  frameOwners.set(signature, row.skillId);
+}
 const dir = path.dirname(target);
 const dropsPath = path.join(dir, 'MonsterDropData.csv');
 const drops = readCsv(dropsPath);
