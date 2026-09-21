@@ -1,0 +1,90 @@
+@Logic
+script PersonalMailQueueStorageLogic extends Logic
+	property string StorageName = "DE_GENERAL_MAIL_DELIVERY_V1"
+	property integer MaxDeliveriesPerRecipient = 64
+
+	@ExecSpace("ServerOnly")
+	method table LoadState(string userId)
+		local key = "recipient:" .. userId
+		local loaded = _SharedStorageLogic:Get(self.StorageName, key)
+		if not loaded.ok or loaded.resourceExhausted then return { ok = false,
+			code = loaded.resourceExhausted and "STORAGE_READ_FAILED" or loaded.code,
+			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable } end
+		if loaded.value == "" then return { ok = true, code = "OK", key = key, raw = "", stale = loaded.stale == true, data = { schemaVersion = 2, revision = 0, deliveries = {}, receipts = { schemaVersion = 1 } } } end
+		local ok, data = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not ok or data == nil or (data.schemaVersion ~= 1 and data.schemaVersion ~= 2) or type(data.deliveries) ~= "table" then
+			_SharedStorageLogic:RecordCorrupt(self.StorageName, key, loaded.value, "PERSONAL_MAIL_STATE_INVALID")
+			return { ok = false, code = "PERSONAL_MAIL_STATE_INVALID" }
+		end
+		if data.schemaVersion == 1 then
+			local migrated = { schemaVersion = 2, revision = data.revision or 0, deliveries = {}, receipts = { schemaVersion = 1 } }
+			for _, delivery in ipairs(data.deliveries) do
+				if delivery.delivered then migrated.receipts[delivery.deliveryId] = _UtcSchedulePolicyLogic:NowUtcMs()
+				else table.insert(migrated.deliveries, delivery) end
+			end
+			data = migrated
+		end
+		data.receipts = data.receipts or { schemaVersion = 1 }
+		return { ok = true, code = "OK", key = key, raw = loaded.value, data = data, stale = loaded.stale == true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table QueueFrozen(string userId, string operationId, string deliveryId, string targetProfileCode, integer deliverAtUtcMs)
+		-- Frozen operator mail keeps a payload reference. It does not read the live template at delivery.
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if userId == "" or operationId == "" or deliveryId == "" then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
+		for attempt = 1, 3 do
+			local state = self:LoadState(userId)
+			if not state.ok then return state end
+			if state.data.receipts[deliveryId] ~= nil then
+				return { ok = false, code = "DELIVERY_BINDING_UNVERIFIED", deliveryId = deliveryId }
+			end
+			for _, delivery in ipairs(state.data.deliveries) do
+				if delivery.deliveryId == deliveryId then
+					if delivery.payloadKind ~= "FROZEN" or (delivery.operationId or "") == ""
+						or delivery.operationId ~= operationId
+						or (delivery.targetProfileCode or "") ~= (targetProfileCode or "") then
+						return { ok = false, code = "DELIVERY_ID_CONFLICT", deliveryId = deliveryId, operationId = delivery.operationId or "" }
+					end
+					return { ok = true, code = "ALREADY_QUEUED", operationId = delivery.operationId, deliveryId = deliveryId, effectState = "QUEUED" }
+				end
+			end
+			if #state.data.deliveries >= self.MaxDeliveriesPerRecipient then return { ok = false, code = "MAIL_QUEUE_FULL" } end
+			table.insert(state.data.deliveries, { deliveryId = deliveryId, operationId = operationId, payloadKind = "FROZEN",
+				targetProfileCode = targetProfileCode or "", deliverAtUtcMs = math.max(0, deliverAtUtcMs) })
+			state.data.revision = state.data.revision + 1
+			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+			if saved.ok then return { ok = true, code = "OK", revision = state.data.revision, operationId = operationId,
+				deliveryId = deliveryId, effectState = "QUEUED" } end
+			if saved.retryable == false then return { ok = false, code = saved.code, nativeCode = saved.nativeCode,
+				resourceExhausted = saved.resourceExhausted, retryable = false } end
+			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
+		end
+		return { ok = false, code = "PERSONAL_MAIL_CONFLICT" }
+	end
+
+	method table Queue(string userId, string templateId, string deliveryId, integer deliverAtUtcMs)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _MailCatalogLogic:EnsureLoaded() or userId == "" or deliveryId == ""
+			or _MailCatalogLogic.MailTemplates[templateId] == nil then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
+		local template = _MailCatalogLogic.MailTemplates[templateId]
+		for attempt = 1, 3 do
+			local state = self:LoadState(userId)
+			if not state.ok then return state end
+			if state.data.receipts[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED" } end
+			for _, delivery in ipairs(state.data.deliveries) do if delivery.deliveryId == deliveryId then return { ok = true, code = "ALREADY_QUEUED" } end end
+			if not template.enabled then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
+			if #state.data.deliveries >= self.MaxDeliveriesPerRecipient then return { ok = false, code = "PERSONAL_MAIL_QUEUE_FULL" } end
+			table.insert(state.data.deliveries, { deliveryId = deliveryId, templateId = templateId, deliverAtUtcMs = math.max(0, deliverAtUtcMs) })
+			state.data.revision += 1
+			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+			if saved.ok then
+				return { ok = true, code = "OK", revision = state.data.revision }
+			end
+			if saved.retryable == false then return { ok = false, code = saved.code,
+				nativeCode = saved.nativeCode, resourceExhausted = saved.resourceExhausted, retryable = false } end
+			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
+		end
+		return { ok = false, code = "PERSONAL_MAIL_CONFLICT" }
+	end
+end

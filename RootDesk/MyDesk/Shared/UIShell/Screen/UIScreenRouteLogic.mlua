@@ -3,6 +3,14 @@ script UIScreenRouteLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Register(table handlers)
+		handlers.OPEN_SUPPORT = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("SUPPORT")
+			_SupportInquiryUILogic:Open(false)
+		end
+		handlers.OPEN_SUPPORT_INBOX = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("SUPPORT_INBOX")
+			_SupportInquiryUILogic:Open(true)
+		end
 		handlers.OPEN_SKILL_SHOWCASE = function(payloadJson)
 			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
 			_UIScreenStateLogic:OpenExclusive("SKILL_SHOWCASE")
@@ -33,6 +41,8 @@ script UIScreenRouteLogic extends Logic
 		handlers.OPEN_OPERATIONS_ADMIN = function(payloadJson)
 			if not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then log("DE-P2 ROUTE_BLOCKED flag=OPERATOR_CONSOLE_ENABLED") return end
 			_UIScreenStateLogic:OpenExclusive("OPERATIONS_ADMIN")
+			local payload=payloadJson ~= "" and _UIPresentationEventBusLogic:DecodeObject(payloadJson,"OPEN_OPERATIONS_ADMIN") or nil
+			_OperationsAdminUILogic.PendingSupportProfile=payload ~= nil and tostring(payload.supportProfile or "") or ""
 			_OperationsAdminUILogic:Open()
 		end
 		handlers.OPEN_OPERATOR_COMMAND = function(payloadJson)

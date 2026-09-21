@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "scope": "read-only source-path review accompanying report.json",
+  "observerPath": [
+    "ManualExplorationRequestPollSupportLogic.SupportOpenAutoReplay",
+    "ManualExplorationUILogic.BeginAutoReplayViewing",
+    "ManualExplorationEventPresentationSupportLogic.SupportStartAutoReplayTimer",
+    "ManualExplorationUILogic.AdvanceAutoReplay",
+    "ManualExplorationRequestPollSupportLogic.SupportAdvanceAutoReplay",
+    "ManualExplorationUILogic.FinishAutoReplay"
+  ],
+  "speedPath": {
+    "method": "ManualExplorationUILogic.CycleAutoReplaySpeed",
+    "authoredCycle": [1, 2, 4, 1],
+    "timerRestartOnEveryActiveNonBattleSwitch": true,
+    "timerMethod": "ManualExplorationEventPresentationSupportLogic.SupportStartAutoReplayTimer",
+    "baseSecondsSource": "ManualExplorationPresentationCatalogLogic.GetSharedWalkReturnSeconds -> ExpeditionPresentationRuleData.WALK_RETURN_SECONDS",
+    "baseSeconds": 0.72,
+    "intervals": {"1x": 0.72, "2x": 0.36, "4x": 0.18},
+    "requestedEffectiveTransition": "1x -> 4x -> 2x",
+    "originalMethodTransitionActuallyExecuted": [1, 2, 4, 1, 2],
+    "scheduledIntervalsActuallyObserved": [0.72, 0.36, 0.18, 0.72, 0.36]
+  },
+  "battlePath": {
+    "actualBattleReplayRows": 0,
+    "battleBranchExecuted": false,
+    "syntheticBattleAdded": false,
+    "sourceReviewedBehavior": "When an actual AUTO_MONSTER_BATTLE row has retained cues, SupportAdvanceAutoReplay sets AutoReplayWaitingForBattle, stops the local timer, hides the map and locally navigates START_AUTO_BATTLE_REPLAY. UIScreenCoordinator RESUME_AUTO_REPLAY calls ManualExplorationUILogic.ResumeAutoReplayAfterBattle, which restores the map and restarts the local replay timer. This observer source path contains no live AUTO_ACK request.",
+    "runtimeClaim": "Not exercised because the exact current02 retained input has zero battle replay rows."
+  },
+  "serverProjection": {
+    "exactStoredGetJob": "PendingJobComponent.GetAutoJobFromData",
+    "exactCompletedRunProjection": "AutoSnapshotRetentionLogic.BuildArchiveRecord",
+    "publicJobProjection": "PendingJobComponent.ProjectAutoJobForClient(includeReplay=true)",
+    "inputDecisionTraceRows": 152,
+    "serverScrubbedReplayTraceRows": 120,
+    "observerVisibleRows": 119,
+    "reasonForDifference": "BuildArchiveRecord applies the current server scrubbed replay projection; BuildAutoReplayTrace then omits the remaining SYSTEM-only row before map playback. No trace row was fabricated by the harness."
+  },
+  "runtimeLocality": {
+    "rpcCallsPerScenario": 0,
+    "dataStorageCallsPerScenario": 0,
+    "sharedStorageCallsPerScenario": 0,
+    "terminalNavigation": "SHOW_AUTO_SETTLEMENT",
+    "nativePassClaimed": false
+  }
+}

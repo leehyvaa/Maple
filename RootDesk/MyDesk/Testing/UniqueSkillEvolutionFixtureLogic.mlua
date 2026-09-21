@@ -1,14 +1,14 @@
 @Logic
 script UniqueSkillEvolutionFixtureLogic extends Logic
 
-	@ExecSpace("Server")
+	@ExecSpace("ServerOnly")
 	method void RunDeterminism()
-		-- Maker-only RPC keeps long fixture execution on the normal server script scheduler.
+		-- Maker server-context invocation keeps fixtures off the client RPC surface.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
 		_CombatDeterminismFixtureLogic:RunDiagnostics()
 	end
 
-	@ExecSpace("Server")
+	@ExecSpace("ServerOnly")
 	method void Run()
 		-- Synthetic units only; never reads or mutates a player account.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
@@ -50,17 +50,17 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
 		 return a.hp,b.hp,c.hp,#ctx.cues,ctx.rng.drawIndex
 		end
 		for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
-		 for level=1,4 do
+		 for level=1,5 do
 		  local a,b,c,d,e=run(id,level)
 		  local aa,bb,cc,dd,ee=run(id,level)
 		  assert(a==aa and b==bb and c==cc and d==dd and e==ee,'nondeterministic '..id)
 		  log('DE-TEST EVOLUTION_STAGE '..id..' stage='..tostring(level)..' hp='..tostring(a)..' targetHp='..tostring(b)..' cues='..tostring(d))
 		 end
 		end
-		log('DE-TEST EVOLUTION_SMOKE_PASS stages=40 repeat=2')
+		log('DE-TEST EVOLUTION_SMOKE_PASS stages=50 repeat=2')
 	end
 
-	@ExecSpace("Server")
+	@ExecSpace("ServerOnly")
 	method void RunEdges()
 		-- Detached edge cases only; no account writes.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
@@ -87,7 +87,7 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
             a.resolvingSkill=nil
         end
         for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
-            for level=1,4 do
+            for level=1,5 do
                 local text=_UniqueSkillEvolutionCatalogLogic:Describe(id,level)
                 check(text~="" and not string.find(text,"{",1,true) and not string.find(text,"?",1,true),id.." description")
             end
@@ -168,13 +168,13 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
         log("DE-TEST EVOLUTION_EDGE_PASS checks="..tostring(checks))
 	end
 
-    @ExecSpace("Server")
+    @ExecSpace("ServerOnly")
     method void RunBattles()
         -- Full synthetic battle pipeline with real unit building, AI, MP, effect ticks and result serialization.
         if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
         local count=0
         for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
-            for level=1,4 do
+            for level=1,5 do
                 local snapshots=_HeadlessCombatLogic:BuildReadinessSnapshots()
                 for _,snapshot in ipairs(snapshots) do snapshot.uniqueSkillId=id snapshot.uniqueSkillLevel=level end
                 local encounter=_CombatDefinitionRepositoryLogic:BuildCombatEncounter("NORMAL")
@@ -182,7 +182,7 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
                 local b=_HeadlessCombatLogic:RunBattle(snapshots,encounter,123)
                 assert(a.winner~="INVALID" and a.budgetOk and b.budgetOk,id.." budget")
                 assert(_HeadlessCombatLogic:BuildSignature(a)==_HeadlessCombatLogic:BuildSignature(b),id.." replay")
-                assert(a.simRuleVersion=="placement-hex-56-monster-skills-v9",id.." version")
+                assert(a.simRuleVersion=="placement-hex-56-inherited-unique-v11",id.." version")
                 count=count+1
                 log("DE-TEST EVOLUTION_BATTLE "..id.." stage="..tostring(level).." cues="..tostring(#a.cues))
             end

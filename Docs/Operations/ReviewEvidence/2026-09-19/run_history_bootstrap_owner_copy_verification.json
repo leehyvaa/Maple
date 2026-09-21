@@ -1,0 +1,580 @@
+{
+  "issue_id": "RUN-HISTORY-CODEC-COMPATIBILITY-20260919",
+  "subcase": "BOOTSTRAP_COMMIT_ACK / LEGACY_OWNER_COPY",
+  "recorded_at": "2026-09-19T17:16:35.247602+09:00",
+  "phase": "REJECTED_SOURCE_MUTATION_OR_STALE_RECOPY_LOCAL_ENGINE_UNVERIFIED",
+  "product_changes": 0,
+  "branch": "feature/ui4",
+  "head": "77cff9732c4984f0be1bec7742d52005cd2dbd86",
+  "baseline": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-codec-owner-copy-20260919-ftgq1avu\\baseline.json",
+  "environment": {
+    "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
+    "execution": "Lupa Lua 5.4 host; no Maker/native IO"
+  },
+  "validation": [
+    {
+      "command": "python -B tools/msw/tests/storage/bootstrap_load_retry_regression.py BootstrapCodecRewriteRegressionTests",
+      "execution": "bfbdc6/session25817/ed216b",
+      "seconds": 46.966,
+      "exit_code": 1,
+      "methods": 7,
+      "failures": 3,
+      "test_sha256": "4244e403e37da03c495e5fae7693981686a04a41ef838f266328c55a57153964",
+      "preserved_fixture": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-codec-owner-copy-20260919-ftgq1avu\\bootstrap_failed_oracle.py",
+      "passed_reusable_methods": [
+        "test_current_codec_upgrade_commits_once_and_clean_reload_skips_write",
+        "test_failed_upgrade_blocks_requests_and_fresh_load_retries_durable_input",
+        "test_incomplete_ack_blocks_readiness_even_when_all_values_were_stored",
+        "test_partial_profiles_are_not_copied_or_merged_from_legacy_source"
+      ],
+      "failure_cause": "New copy checks incorrectly required re-encoded destination Characters JSON to retain property order. Three comparisons failed; no source-byte check failed.",
+      "failing_cases": [
+        "normal legacy copy",
+        "ERROR with all values persisted",
+        "MISSING_HISTORY ACK with no values persisted"
+      ],
+      "correction": "Only new destination assertions changed to actual Registry decode and complete logical-object equality for all 13 domains, allowing the intended publicOwnerId backfill. Exact source-byte and post-commit destination-byte comparisons remain."
+    },
+    {
+      "command": "python -B tools/msw/tests/storage/bootstrap_load_retry_regression.py BootstrapCodecRewriteRegressionTests.test_legacy_copy_coalesces_upgrade_and_preserves_source_on_clean_reload BootstrapCodecRewriteRegressionTests.test_legacy_copy_error_or_exception_recovers_from_actual_destination BootstrapCodecRewriteRegressionTests.test_legacy_copy_requires_ack_for_rewritten_and_unchanged_keys",
+      "execution": "3cd338/session88256/background completion delivered by Core.read",
+      "seconds": 18.72,
+      "exit_code": 0,
+      "methods": 3,
+      "scenarios": 9,
+      "result": "OK"
+    },
+    {
+      "command": "python -B tools/msw/tests/storage/bootstrap_load_retry_regression.py BootstrapCodecRewriteRegressionTests",
+      "execution": "ad9df0/session40418/background completion delivered by Core.read",
+      "started_at": "2026-09-19T17:24:44.339538+09:00",
+      "finished_at": "2026-09-19T17:25:29.486578+09:00",
+      "seconds": 44.861,
+      "exit_code": 0,
+      "methods": 7,
+      "scenarios": 22,
+      "result": "OK",
+      "head": "77cff9732c4984f0be1bec7742d52005cd2dbd86",
+      "head_unchanged_during_run": true,
+      "input_count": 38,
+      "inputs_unchanged_during_run": true,
+      "log": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-codec-owner-copy-20260919-ftgq1avu\\current_codec_bootstrap.log",
+      "log_sha256": "63396ecfdbd017d4b69c342f98b8a5da539611139398d740339c591e585dedee"
+    }
+  ],
+  "effective_verification": {
+    "unique_methods": 7,
+    "unique_scenarios": 22,
+    "new_methods": 4,
+    "new_scenarios": 11,
+    "existing_methods_rechecked": 3,
+    "existing_scenarios_rechecked": 11,
+    "composition": "Single final 7-method/22-case class invocation on current externally updated codec passed. Earlier attempts retained as history, not added to the count.",
+    "reuse_ast_proof": "Module-level code, initial six-method read-retry class, shared make_case, existing three methods/assertions and partial-profile method unchanged across applicable recorded runs.",
+    "final_single_class_invocation_passed": true
+  },
+  "cases": {
+    "normal": {
+      "scenarios": 1,
+      "initial_read_owners": [
+        "rewrite-profile",
+        "rewrite-user"
+      ],
+      "write_owner": "rewrite-profile",
+      "transaction_attempts": 1,
+      "stages": [
+        "legacyOwnerCopy:13",
+        "codecRewrite:1",
+        "publicOwnerId:1"
+      ],
+      "distinct_batch_keys": 13,
+      "repeat_completed_load_extra_io": 0,
+      "fresh_load_extra_reads": 1,
+      "fresh_load_extra_writes": 0
+    },
+    "error_exception": {
+      "scenarios": 4,
+      "modes": [
+        "1000004",
+        "exception"
+      ],
+      "durable_outcomes": [
+        "no values persisted",
+        "all values persisted"
+      ]
+    },
+    "incomplete_ack": {
+      "scenarios": 4,
+      "missing_keys": [
+        "RunHistory",
+        "Resources"
+      ],
+      "acknowledged_keys": 12,
+      "durable_outcomes": [
+        "no values persisted",
+        "all values persisted"
+      ],
+      "code": "BOOTSTRAP_WRITE_0"
+    },
+    "partial_profile": {
+      "scenarios": 2,
+      "missing_legacy_base_key": "Resources",
+      "source_partial_result": "LEGACY_USERID_PROFILE_PARTIAL",
+      "destination_partial_result": "PARTIAL_LEGACY_PROFILE_4",
+      "transaction_attempts": 0,
+      "source_read_when_destination_nonempty": false,
+      "history_hydrated": false
+    }
+  },
+  "recovery": {
+    "no_persistence": "Destination remains empty; fresh components re-read destination then original source and attempt one copy/rewrite (two total transaction attempts).",
+    "all_persisted": "Fresh components read destination only and perform no transaction; every already-committed destination byte is preserved despite stale legacy source.",
+    "failed_session": "No request readiness, autosave/retry timer or login hook; read LOAD_NOT_READY and mutation PROFILE_NOT_LOADED; ordinary saves blocked; terminal published kick call observed once through a port.",
+    "readiness": "Actual LoadAndBootstrap sets readiness after successful commit/finalization; not manually forced."
+  },
+  "ownership": {
+    "source": "Complete 13-key source bytes identical after normal copy, failure and fresh load. Source receives no writes/deletes; unexpected IO is recorded even if its exception is caught.",
+    "destination": "Actual final collection re-encodes all copied keys. All decoded logical objects equal source logical inputs except intended publicOwnerId backfill.",
+    "history": "All three entries, sequences, summaries/reportFacts, unknown fields, false/Unicode/escaped text and pendingReplayDeletes equal original logical input."
+  },
+  "source_references": {
+    "source_choice_staging": "PersistenceBootstrapWriteBatchLogic.mlua:81-125",
+    "deduplicate_stages": "PersistenceBootstrapWriteBatchLogic.mlua:40-67",
+    "destination_handle": "PlayerDBManagerComponent.mlua:202-214",
+    "final_collect_commit": "PlayerDBManagerComponent.mlua:254-301,79-96",
+    "ack": "PersistenceBootstrapWriteBatchLogic.mlua:128-145",
+    "contract": "Docs/GDD_Appendices/18_Technical_Design_Document.md:464-471"
+  },
+  "limitations": [
+    "Complete synthetic 13-key source with three stored histories, not full gameplay or history capacity measurement; original 5/8-key expansion still untested here.",
+    "Actual authored manager, registry, codecs, history validation, batch/ACK interpretation and gates execute. Other-domain semantic validation/migrations, expansion, lock repair and hook bodies are ports.",
+    "Native JSON serializer, storage pages/atomic outcome/ACK List, identity, timers, kick and clock are host ports. JSONEncode(table) guard retained.",
+    "Explicit all-or-none durable outcomes with uncertain responses do not prove native atomicity, visibility ordering, cross-session concurrency or actual reconnect.",
+    "Maker refresh/build/play/logs, real RPC/DataStorage and whole-project tests not executed."
+  ],
+  "document_impact": "No product behavior change by this agent. Inspected DB02:117-121, Guide:831-833, Runtime17:142-145, Technical18:464-471 agreed at review time. Only existing test README/catalog purpose expanded; separately observed external Architecture/UI documentation edits are not claimed as independently reviewed.",
+  "prior_result_reuse": {
+    "read_retry_methods": 6,
+    "read_retry_scenarios": 20,
+    "read_retry_rerun": false,
+    "read_retry_evidence": "run_history_bootstrap_commit_verification.json",
+    "read_retry_class_ast_unchanged": true,
+    "compatibility_evidence": "run_history_codec_compatibility_verification.json",
+    "compatibility_inputs_unchanged": 196,
+    "compatibility_fingerprint_field": "/input_sha256",
+    "compatibility_rerun": false,
+    "compatibility_hash_check_at": "2026-09-19T17:16:35.247602+09:00",
+    "compatibility_current_result_claimed": false,
+    "subsequent_change_note": "After the 196-input check, external codec/settlement/capacity-test edits invalidated reuse as a current full-codec result. Only the final current bootstrap class is claimed; prior history/checkpoint results remain historical."
+  },
+  "input_sha256": {
+    "Docs/Architecture_Guide.md": "b8f9ac874862799e820592481f373c3cdda26a98c1c77983bc9b9a95c22cf63f",
+    "Docs/GDD_Appendices/02_DB_Table_Spec.md": "d721d3821481e8a5aaed50b688b59094d02840a1d42215c27f0d1d6c1392f4a0",
+    "Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md": "2a36dcd2f98cdcbbbf6a741a063e6b047501fc0b0d5b3e9724a32e19c8a0dbda",
+    "Docs/GDD_Appendices/18_Technical_Design_Document.md": "982bb5c6cabce486d2ab96ac54373d97b5563abc38fdc5bd5153d539c7618d76",
+    "Docs/StateMachine_Matrix.md": "fddf1e14c30120892d38b64770ad7f1d63471f9e2c0ab4e1932917bc35262264",
+    "Environment/NativeScripts/Misc/UserDataStorage.d.mlua": "9f8e7f7d926466ea852499f77c8a250698136bc545909c544035cb47c042526f",
+    "Environment/NativeScripts/Service/HttpService.d.mlua": "7a4f5362cd2a6390de05873dfb8317dec6ee822f8570c89c9f66aad3fbeea62b",
+    "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv": "3825641469559376c15a72f60762b5b7071a3c7fa78ed751658370a387757098",
+    "RootDesk/MyDesk/Data/Catalogs/DataSetManifestData.csv": "bf669b6906292a43f4384dc844571e02aa48a516bfcf4cc9d4679e84eac07406",
+    "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "83e45bbd0a6cf1b463a331922e9be599309b702ab4d69cfaa948e1780cc15670",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceCodecAliasData.csv": "0fbd48641118e86d1bec48e3c8a93e092ccaa5f85e82b89c495851fd4de9eac2",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "ca638684328adb5afea61f842fdb6ed8d6f442a26816eb43db576b094815d55b",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+    "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "7831b2e957e4cc394fe73643a3d8df1130f54e26c4d39d61020c34f8fe314ce4",
+    "RootDesk/MyDesk/Player/AccountLoginHookRegistryLogic.mlua": "a8eac3dc81a1f3f59cd86f27c5322c67f25ffbe4dc58c434b0837be4358b7809",
+    "RootDesk/MyDesk/Player/Application/AccountMigrationLogic.mlua": "57ff189c83d6c7d019627e3c179c9f6ec7b1e691f340f15e44806ce2c52b9194",
+    "RootDesk/MyDesk/Replay/State/RunHistoryComponent.mlua": "7f54740c9d276e7c664cb69a5dd6d26f942277c219e62a5d01e9982254c25a31",
+    "RootDesk/MyDesk/Season/Domain/PaidCrystalLedgerLogic.mlua": "b2c84b4a971bc74a8dbc4118a39e74aa9ed8c718eefb3590400e100cf35c2be4",
+    "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua": "a3abae119b89477557870ab0d085a47ee0d4cb9213802b294863f969951a741b",
+    "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+    "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+    "RootDesk/MyDesk/Shared/Common/ValidationResultLogic.mlua": "7b6a739541d730f82ff2f381145453fb1110474fcfb3d2f2cf8d68137a34ac94",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "7733242de4a02fed90eb8e67cba4d16db1f96882f2315a365cd449058a22eb7d",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceBootstrapWriteBatchLogic.mlua": "bb4aa0e55569b811c46f70f0bd74c3f940655086fdf62cc3985726acac9e8233",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceCodecAliasCatalogLogic.mlua": "345dca7240cb795a4e2f1b3c3341199375c4d4de4b169c86e94c1fe3b196847f",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceDomainRegistryLogic.mlua": "2be152fc092bff48f682084e5e414fcc541bf996a5b6b39841e82f09854dface",
+    "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCacheLogic.mlua": "206cb7bcb825800f1402cd999378f9ae0a4233728cb3bd5e0f2c6d03468e9fb5",
+    "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCodecLogic.mlua": "c60b521f26fe4963c681d1a7078526e34dc0d0c22950a82e41b496aaee729bc3",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua": "344391e3186017acd77519ead999d5ce207d2a2d9a8f54daeea99342ded14090",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceTextKeyCodecLogic.mlua": "e1c13425f659e7760d559e25c8b9cb6109168fbd2ef700c4b61306c8a7957fbf",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua": "0090c812aafc376e6e849331ad927bc63637aec5a69e42928e1c3a61718c70da",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua": "e99521b6b3363702356c4354cb9c28520e6888ddddf0f0dfc0a7582ddf48fd78",
+    "tools/msw/mlua_test_harness.py": "db19947e2cb052f038d8b3185e81bd66664a1ed19ca168f1726dacb1b0d544e6",
+    "tools/msw/tests/exploration/live_auto_checkpoint_regression.py": "2e78fdc80361ec722ffbbc24202b4f8755bfc3114e562e73a4d75aa7fe6df4f0",
+    "tools/msw/tests/storage/bootstrap_load_retry_regression.py": "44c7fe0f089b0644dfaf083eaec5bcfc255852bf466bc187b590e1d57fa05748",
+    "tools/msw/tests/storage/checkpoint_decode_failure_regression.py": "3e7d50b271aa0e45db8b633ed5f55282519a7595fb0a7018371967c6db3af32a",
+    "tools/msw/tests/storage/exploration_checkpoint_archive_regression.py": "edc657ff4561bf595f4a6a1c0b2093a1157cc97fd661d42cd680048a05c8b6b9"
+  },
+  "next_boundary": "Legacy eight-key source: actual BuildExpansionPayloads adds missing current domains while CODEC_UPGRADE preserves existing history; verify final validation before a single commit, without repeating completed 13-key fault cases.",
+  "tool_notes": [
+    "session(read) unavailable in discovered tools; resumed from saved Contract/Control/Status.",
+    "session_finish direct call and its one retry rejected: requires exact active session and turn; no HELD or RELEASED state returned.",
+    "Test documentation patch initially rejected by request security-state evaluation; identical single retry succeeded.",
+    "Final follow-up input-hash/Architecture diff query and its one identical retry were blocked by request security-state evaluation; not bypassed."
+  ],
+  "earlier_input_set": {
+    "count": 37,
+    "excluded_from_current": [
+      "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua"
+    ],
+    "overrides": {
+      "Docs/Architecture_Guide.md": "788236e2d1c3e89485a83c5280e525b3ba2027ded75eceece14fbbc5c2f0c9df",
+      "RootDesk/MyDesk/Shared/Persistence/PersistenceTextKeyCodecLogic.mlua": "5d443774602942ebf73c15452f54e570cef805a54cd0098f76de1f269cc76328"
+    },
+    "note": "Reconstruct earlier 37-input fingerprint set by excluding named added paths and applying these old hashes to the current set. First failing-oracle test hash is separately recorded in validation[0]."
+  },
+  "baseline_head": "edfb239fe9e4bf8fffaf7e9bb284eba050442199",
+  "external_workspace_changes": {
+    "observed_head": "77cff9732c4984f0be1bec7742d52005cd2dbd86",
+    "observed_commit_time": "2026-09-19T17:12:31+09:00",
+    "observed_commit_subject": "refactor: UI nine-slice policy integrated into project builder",
+    "commit_by_this_agent": false,
+    "own_git_mutations": [],
+    "observed_changed_paths_not_edited_by_this_agent": [
+      "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+      "RootDesk/MyDesk/Shared/Persistence/PersistenceTextKeyCodecLogic.mlua",
+      "tools/msw/tests/storage/run_history_codec_capacity_regression.py",
+      "Docs/Architecture_Guide.md",
+      "Docs/GDD_Appendices/16_UI_Implementation_Spec.md",
+      "tools/msw/builders/lib/ui_nine_slice_policy.cjs",
+      "tools/msw/builders/patch_warehouse_blue_soft_volume.cjs"
+    ],
+    "response": "Preserved all external changes. Final check 162dec detected source hash mismatch; 3f9106/33147b confirmed real codec serializer changes, not line endings. Revalidated the bootstrap class only on current source with before/after fingerprints; this is not a review or full compatibility verification of the external changes."
+  },
+  "finalized_at": "2026-09-19T17:26:31.326691+09:00",
+  "final_checks": {
+    "status": "PARTIAL_POST_RUN_WORKSPACE_CHECKS",
+    "execution": "3eae9a",
+    "completed_before_set_assertion": {
+      "direct_inputs_match_recorded_final_run": 38,
+      "guidance_matches": 14,
+      "branch_and_head_match_recorded_final_run": true,
+      "index_empty": true,
+      "control_lines": 120,
+      "one_next_action": true,
+      "original_status_prefix_preserved": true,
+      "contract_unchanged": true,
+      "python_ast_valid": true,
+      "existing_read_retry_class_ast_preserved": true,
+      "codec_bootstrap_test_method_count": 7,
+      "single_test_catalog_registration": true,
+      "unrelated_catalog_entries_preserved": true,
+      "readme_changed_rows": 1
+    },
+    "initial_files_with_changed_bytes": 12,
+    "own_changed_initial_files": 5,
+    "observed_external_changed_initial_files": 7,
+    "stop_reason": "Initial-file comparison found four further external documentation/UI paths in addition to three already recorded external source/test changes. The overly narrow expected set assertion failed. No file was restored or removed.",
+    "remaining_limit": "Subsequent full input/diff inspection was blocked twice by request security-state evaluation. No final whole-tree diffcheck or complete review of concurrent external changes is claimed. A separate own-document check may follow without rerunning passed regressions."
+  },
+  "final_tree_completion": {
+    "status": "PASS",
+    "recorded_at": "2026-09-19T18:03:39.920085+09:00",
+    "supersedes": "Historical final_checks.remaining_limit; original measurements and partial-check record above are preserved.",
+    "baseline": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-final-tree-20260919-rddm1rw8\\baseline.json",
+    "whole_tree_snapshot": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-final-tree-20260919-rddm1rw8\\whole_tree_baseline.json",
+    "whole_tree_snapshot_sha256": "dcf9aa8d8a84aa537be1da94ab8444ce9d492abd71d475a7bf491bfe2449a0c5",
+    "scope": "Final integration and preservation checks for all Git tracked/nonignored files and recorded guidance. Not a full test-suite or Maker run.",
+    "defect": {
+      "trigger": "New ui_nine_slice_policy_regression.cjs absent from catalog and README",
+      "before_command": "node tools/msw/tests/run_architecture_review.cjs --list",
+      "before_execution": "218257",
+      "before_exit_code": 1,
+      "before_error": "Unclassified test; update test_catalog.json and README.md: tools/msw/tests/ui/ui_nine_slice_policy_regression.cjs",
+      "fix": "One ui/feature registration and README row; no runner relaxation or test removal",
+      "files": [
+        "tools/msw/tests/test_catalog.json",
+        "tools/msw/tests/README.md"
+      ]
+    },
+    "catalog_and_ui_verification": {
+      "execution": "08ab97",
+      "runner_exit_code": 0,
+      "ui_regression_exit_code": 0,
+      "ui_sections": [
+        "geometry, child/text compensation, exclusions, idempotence and Scale repair",
+        "actual warehouse authoring twice in memory without .ui writes"
+      ],
+      "registered_count": 105
+    },
+    "syntax_verification": {
+      "execution": "f6b023",
+      "python_ast_files": 2,
+      "node_check_files": 3,
+      "exit_code": 0
+    },
+    "codec_validation": {
+      "execution": "e077ed/session92622/3c94f1",
+      "methods": [
+        7,
+        4
+      ],
+      "unittest_seconds": [
+        34.247,
+        4.029
+      ],
+      "runs": [
+        {
+          "command": [
+            "python",
+            "-B",
+            "tools/msw/tests/storage/run_history_codec_capacity_regression.py"
+          ],
+          "exit_code": 0,
+          "seconds": 34.504,
+          "log": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-final-tree-20260919-rddm1rw8\\run_history_codec_capacity_regression.log",
+          "log_sha256": "411f48623a65812f115ed5f63e24f03734675b674d0e88a120cb9eab62071b0e"
+        },
+        {
+          "command": [
+            "python",
+            "-B",
+            "tools/msw/tests/storage/checkpoint_decode_failure_regression.py"
+          ],
+          "exit_code": 0,
+          "seconds": 5.174,
+          "log": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-final-tree-20260919-rddm1rw8\\checkpoint_decode_failure_regression.log",
+          "log_sha256": "337289056cd16094fa6794247b7800e50ffcdc7f5a6ef989ea438f263e43b167"
+        }
+      ],
+      "inputs_count": 220,
+      "inputs_unchanged": true,
+      "input_report": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-final-tree-20260919-rddm1rw8\\codec_checks.json",
+      "input_report_sha256": "dfd92ef4d3fbc037375fe1d8a026d10137cf8338c4784f4a101b35f002f67b38"
+    },
+    "bootstrap_reuse": {
+      "methods": 7,
+      "scenarios": 22,
+      "original_execution": "ad9df0/session40418",
+      "unchanged_inputs": 38,
+      "rerun": false
+    },
+    "pre_record_checks": {
+      "execution": "568f64/session43326",
+      "at": "2026-09-19T17:59:44.347822+09:00",
+      "checks": [
+        {
+          "name": "branch_head_preserved",
+          "ok": true,
+          "detail": "77cff9732c4984f0be1bec7742d52005cd2dbd86"
+        },
+        {
+          "name": "preexisting_index_entries_preserved",
+          "ok": true,
+          "detail": "cfffe946ef9627231321feeabc0cb8b60c3f2c3c7a07dec9280f8f6db0297c42"
+        },
+        {
+          "name": "preexisting_staged_patch_preserved",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "no_unmerged_index_entries",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "diff_check_unstaged",
+          "ok": true,
+          "detail": {
+            "exit_code": 0,
+            "output": ""
+          }
+        },
+        {
+          "name": "diff_check_staged",
+          "ok": true,
+          "detail": {
+            "exit_code": 0,
+            "output": ""
+          }
+        },
+        {
+          "name": "diff_check_combined",
+          "ok": true,
+          "detail": {
+            "exit_code": 0,
+            "output": ""
+          }
+        },
+        {
+          "name": "managed_file_inventory_preserved",
+          "ok": true,
+          "detail": {
+            "count": 9133,
+            "added": [],
+            "missing": []
+          }
+        },
+        {
+          "name": "managed_files_exist",
+          "ok": true,
+          "detail": []
+        },
+        {
+          "name": "no_unintended_file_changes",
+          "ok": true,
+          "detail": [
+            "tools/msw/tests/README.md",
+            "tools/msw/tests/test_catalog.json"
+          ]
+        },
+        {
+          "name": "prior_106_files_reconciled",
+          "ok": true,
+          "detail": {
+            "original": 106,
+            "byte_identical": 94,
+            "changed_classified": [
+              "Docs/Architecture_Guide.md",
+              "Docs/GDD_Appendices/16_UI_Implementation_Spec.md",
+              "Docs/Operations/Continuous_Review_Control.md",
+              "Docs/Operations/Continuous_Review_Status.md",
+              "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+              "RootDesk/MyDesk/Shared/Persistence/PersistenceTextKeyCodecLogic.mlua",
+              "tools/msw/builders/lib/ui_nine_slice_policy.cjs",
+              "tools/msw/builders/patch_warehouse_blue_soft_volume.cjs",
+              "tools/msw/tests/README.md",
+              "tools/msw/tests/storage/bootstrap_load_retry_regression.py",
+              "tools/msw/tests/storage/run_history_codec_capacity_regression.py",
+              "tools/msw/tests/test_catalog.json"
+            ],
+            "missing": []
+          }
+        },
+        {
+          "name": "verification_inputs_preserved",
+          "ok": true,
+          "detail": {
+            "count": 38,
+            "mismatch": []
+          }
+        },
+        {
+          "name": "guidance_preserved",
+          "ok": true,
+          "detail": 14
+        },
+        {
+          "name": "contract_preserved",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "status_both_original_prefixes_preserved",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "control_line_limit",
+          "ok": true,
+          "detail": 120
+        },
+        {
+          "name": "one_next_action",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "changed_python_json_parse",
+          "ok": true,
+          "detail": [
+            "Docs/Operations/ReviewEvidence/2026-09-19/run_history_bootstrap_owner_copy_verification.json",
+            "tools/msw/tests/storage/bootstrap_load_retry_regression.py",
+            "tools/msw/tests/storage/run_history_codec_capacity_regression.py",
+            "tools/msw/tests/test_catalog.json"
+          ]
+        },
+        {
+          "name": "existing_read_retry_class_preserved",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "codec_bootstrap_methods_preserved",
+          "ok": true,
+          "detail": [
+            "test_current_codec_upgrade_commits_once_and_clean_reload_skips_write",
+            "test_failed_upgrade_blocks_requests_and_fresh_load_retries_durable_input",
+            "test_incomplete_ack_blocks_readiness_even_when_all_values_were_stored",
+            "test_legacy_copy_coalesces_upgrade_and_preserves_source_on_clean_reload",
+            "test_legacy_copy_error_or_exception_recovers_from_actual_destination",
+            "test_legacy_copy_requires_ack_for_rewritten_and_unchanged_keys",
+            "test_partial_profiles_are_not_copied_or_merged_from_legacy_source"
+          ]
+        },
+        {
+          "name": "catalog_single_addition_preserves_all_old_entries",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "readme_single_addition_preserves_prior_text",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "all_catalog_tests_documented",
+          "ok": true,
+          "detail": []
+        },
+        {
+          "name": "actual_runner_full_catalog_validation",
+          "ok": true,
+          "detail": {
+            "exit_code": 0,
+            "registered": 105,
+            "priorities": {
+              "core": 72,
+              "feature": 18,
+              "tool": 10,
+              "maker": 5
+            }
+          }
+        },
+        {
+          "name": "index_and_head_stable_during_check",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "ok": true
+    },
+    "checker_corrections": [
+      "Use current index SHA and staged-patch SHA, not the former empty-index assumption.",
+      "Reconcile known external changes against prior baseline instead of failing on a stale exact path set.",
+      "Hash ignored guidance files directly; they are not in git ls-files.",
+      "Use Unicode escapes for the Korean next-action label across PowerShell stdin."
+    ],
+    "tool_notes": [
+      "Two combined test-capture requests were blocked by security-state evaluation; they did not execute. Subsequent ordinary CLI checks succeeded.",
+      "First Python session 27008 could not be read after identity recovery; matching Python processes were confirmed absent (1a05f2) before logged execution. Its unknown outcome is not counted.",
+      "session_finish returned HELD after implementation and verification; finishing documents and post-write check before next lifecycle call."
+    ],
+    "product_changes_this_turn": 0,
+    "git_mutations_by_agent": [],
+    "preexisting_staged_paths": 14,
+    "managed_file_count": 9133,
+    "document_impact": "No game behavior or UI asset changes. README/catalog registration and Control/Status/existing evidence only.",
+    "checker": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-final-tree-20260919-rddm1rw8\\verify_final_tree.py",
+    "post_record_checks": {
+      "at": "2026-09-19T18:04:13.263477+09:00",
+      "ok": true,
+      "checks": 25,
+      "managed_files": 9133,
+      "byte_unchanged_this_turn": 9128,
+      "modified_this_turn": [
+        "Docs/Operations/Continuous_Review_Control.md",
+        "Docs/Operations/Continuous_Review_Status.md",
+        "Docs/Operations/ReviewEvidence/2026-09-19/run_history_bootstrap_owner_copy_verification.json",
+        "tools/msw/tests/README.md",
+        "tools/msw/tests/test_catalog.json"
+      ],
+      "report": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-final-tree-20260919-rddm1rw8\\post_record_checks.json",
+      "sha256": "2d6d8649de1ff09d30cb4661244bfefc245c8c2d16c85286d926ee228a3b0e2e"
+    },
+    "final_evidence_written_at": "2026-09-19T18:04:14.481484+09:00"
+  }
+}

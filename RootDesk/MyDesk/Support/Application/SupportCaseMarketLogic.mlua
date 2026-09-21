@@ -1,0 +1,50 @@
+@Logic
+script SupportCaseMarketLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method table Read(string profileCode, table records)
+		-- Follow one account-owned listing reference; LoadState(nil) cannot initialize or settle the market.
+		local listingId=""
+		local basedOn=""
+		for _,record in ipairs(records) do
+			local value=(record.facts or {}).listingId
+			if type(value)=="string" and _SupportInquiryPolicyLogic:IsReference(value) and #value<=92 then
+				listingId=value basedOn=record.evidenceId break
+			end
+		end
+		if listingId=="" then return {status="NO_MATCHED_LISTING_REFERENCE",listingLimit=1} end
+		local out={status="READ_FAILED",source="SERVER_SHARED_MARKET",evidenceId="MARKET1",basedOn=basedOn,listingId=listingId,
+			listingLimit=1,observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),entitlements={},absenceProvesNonGrant=false,omittedEntitlements=0}
+		local read=_TransferMarketStorageLogic:LoadState(nil)
+		if not read.ok then out.status=read.code return out end
+		local state=read.state
+		if type(state)~="table" or state.schemaVersion~=1 then out.status="UNSUPPORTED_SCHEMA" return out end
+		out.durable=read.durable out.version=state.version
+		local listing=type(state.listings)=="table" and state.listings[listingId] or nil
+		if type(listing)~="table" then
+			local retired=_TransferMarketStorageLogic:ReadRetiredRecord("","retired:"..listingId)
+			if not retired.ok then out.status=retired.code return out end
+			if not retired.missing and type(retired.record)=="table" and retired.record.listingId==listingId then
+				listing=retired.record out.retired=true
+			end
+		end
+		if type(listing)=="table" then
+			out.listing=_SupportInquiryPolicyLogic:ScalarFields(listing,{"listingId","state","version","sourceType","currentBid","openingBid",
+				"auctionEndsAtUtcMs","acceptUntilUtcMs","awardedAtUtcMs","deletedReason"})
+			out.isSeller=listing.sellerProfileCode==profileCode
+			out.isCurrentBidder=listing.currentBidderProfileCode==profileCode
+		end
+		for _,kind in ipairs({"refunds","acquisitions"}) do
+			local groups=type(state[kind])=="table" and state[kind] or {}
+			for _,entry in ipairs(type(groups[profileCode])=="table" and groups[profileCode] or {}) do
+				if entry.listingId==listingId then
+					if #out.entitlements<40 then
+						local safe=_SupportInquiryPolicyLogic:ScalarFields(entry,{"entitlementId","listingId","state","amount","createdAtUtcMs","claimedAtUtcMs"})
+						safe.kind=kind table.insert(out.entitlements,safe)
+					else out.omittedEntitlements=out.omittedEntitlements+1 end
+				end
+			end
+		end
+		out.status=type(listing)=="table" and "RETAINED_SHARED_EVIDENCE" or "LISTING_NOT_RETAINED"
+		return out
+	end
+end

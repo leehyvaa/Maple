@@ -38,13 +38,20 @@ script GameRequestBridgeSupportLogic extends Logic
 	method string AuthorizeMutation(GameRequestBridgeComponent bridge, string userId, string clientActionId)
 		-- Centralizes mutation RPC caller validation for domain bridge entry points.
 		bridge._T.authorizedRequestId = clientActionId
-		return bridge:ValidateCaller(userId, clientActionId, true)
+		self:StartTiming(bridge,clientActionId)
+		local code = bridge:ValidateCaller(userId, clientActionId, true)
+		if code ~= "OK" then return code end
+		if not _OperationalRequestApplicationLogic:IsRequestAllowed(bridge._T.activeOperation or "") then return "FEATURE_DISABLED" end
+		local restriction=_OperatorRestrictionLogic:Check(bridge.Entity.PlayerComponent.ProfileCode,bridge._T.activeOperation or "")
+		if restriction~="OK" then return restriction end
+		return "OK"
 	end
 
 	@ExecSpace("ServerOnly")
 	method string AuthorizeRead(GameRequestBridgeComponent bridge, string userId, string requestId)
 		-- Centralizes read RPC caller validation for domain bridge entry points.
 		bridge._T.authorizedRequestId = requestId
+		self:StartTiming(bridge,requestId)
 		return bridge:ValidateCaller(userId, requestId, true)
 	end
 
@@ -52,7 +59,20 @@ script GameRequestBridgeSupportLogic extends Logic
 	method string AuthorizeBootstrap(GameRequestBridgeComponent bridge, string userId, string requestId)
 		-- Allows the initial load RPC before PlayerDBManager reports LoadComplete.
 		bridge._T.authorizedRequestId = requestId
+		self:StartTiming(bridge,requestId)
 		return bridge:ValidateCaller(userId, requestId, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StartTiming(GameRequestBridgeComponent bridge, string requestId)
+		-- A bounded timing cache observes requests only; it never controls authorization or account ownership.
+		local timings=bridge._T.operationTimings or {}
+		local count=0
+		for id,started in pairs(timings) do
+			if _UtilLogic.ElapsedSeconds-started>300 then timings[id]=nil else count=count+1 end
+		end
+		if count<64 and requestId~="" then timings[requestId]=_UtilLogic.ElapsedSeconds end
+		bridge._T.operationTimings=timings
 	end
 
 	-- Tracked-channel dispatch (ReceiveTrackedResult), the counterpart of DispatchMutation/DispatchRead
@@ -299,6 +319,7 @@ script GameRequestBridgeSupportLogic extends Logic
 			local executed = pcall(function()
 				if self:IsCallerBridge(work.bridge, work.userId) then
 					work.bridge._T.authorizedRequestId = ""
+					work.bridge._T.activeOperation = work.functionName
 					local manager = work.owner:GetComponent("script.PlayerDBManagerComponent")
 					local coordinator = work.owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 					if coordinator ~= nil and coordinator.Closing then return end
@@ -314,7 +335,10 @@ script GameRequestBridgeSupportLogic extends Logic
 				end
 			end)
 			-- Storage waits can outlive logout; stale handles must not interrupt queue cleanup.
-			if isvalid(work.bridge) then work.bridge._T.authorizedRequestId = "" end
+			if isvalid(work.bridge) then
+				work.bridge._T.authorizedRequestId = ""
+				work.bridge._T.activeOperation = ""
+			end
 			if not executed then
 				-- An application may have mutated memory before throwing; do not autosave uncertain state.
 				local owner = work.owner

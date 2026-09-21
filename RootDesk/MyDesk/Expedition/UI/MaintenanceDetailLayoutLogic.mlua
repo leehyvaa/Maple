@@ -47,7 +47,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		grid.ItemEntity = self:Control("Gallery/RosterGrid/Template")
 		grid.OnRefresh = function(index, entity) self:RenderCard(index + 1, entity) end
 		grid.OnClear = function(index, entity) _AvatarAppearanceUILogic:ApplyVisible(entity:GetChildByName("Avatar"):GetChildByName("Portrait"),nil) end
-		for i, key in ipairs({"ALL", "AVAILABLE", "INJURED", "RETIRED"}) do
+		for i, key in ipairs({"ALL", "AVAILABLE", "INJURED"}) do
 			local selected = key
 			local e = self:Control("Gallery/Filter" .. tostring(i - 1))
 			table.insert(self.Connections, { entity = e, connection = e:ConnectEvent(ButtonClickEvent, function() self.Filter = selected; self.Page = 1; self:Render() end) })
@@ -109,16 +109,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 			local injured = character.injury ~= nil and (character.injury.severity == "LIGHT" or character.injury.severity == "HEAVY")
 			if (self.Filter == "ALL" and not retired)
 				or (self.Filter == "AVAILABLE" and not retired and not character.runLocked and not injured)
-				or (self.Filter == "INJURED" and not retired and injured)
-				or (self.Filter == "RETIRED" and retired) then table.insert(list, character) end
-		end
-		if self.Filter=="RETIRED" then
-			for _,entry in ipairs(_CharacterDetailUILogic.Snapshot ~= nil and _CharacterDetailUILogic.Snapshot.retiredCareers or {}) do
-				local character={}
-				for key,value in pairs(entry) do character[key]=value end
-				character.retired=true
-				table.insert(list,character)
-			end
+				or (self.Filter == "INJURED" and not retired and injured) then table.insert(list, character) end
 		end
 		local key = ({"level", "displayName", "promotion", "loyalty"})[self.SortIndex]
 		table.sort(list,function(a,b)
@@ -148,7 +139,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		gallery.CanvasGroupComponent.Interactable=not detail
 		if not active then return end
 		self:Control("Gallery/Instructors").Enable = instructor
-		for _,name in ipairs({"RosterGrid","Quick","Filter0","Filter1","Filter2","Filter3","Sort"}) do self:Control("Gallery/"..name).Enable = not instructor end
+		for _,name in ipairs({"RosterGrid","Quick","Filter0","Filter1","Filter2","Sort"}) do self:Control("Gallery/"..name).Enable = not instructor end
 		self.Rendering = true
 		if view.Snapshot ~= nil and self.CareerSource ~= view.Snapshot then
 			local bridge=_CharacterDetailUILogic:GetBridge()
@@ -169,6 +160,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 		view.SpecialTabButton.Entity.Enable = false
 		local header = self:Control("WarehouseHeader")
 		header.Enable = true
+		local lsh = self:Control("LargeScreenHeader")
+		if isvalid(lsh) then lsh.Enable = false end
+		local lss = self:Control("LargeScreenSurface")
+		if isvalid(lss) then lss.Enable = false end
 		local title = self:Control("Title")
 		title.TextGUIRendererComponent.Text = "정비하기"
 		_UILargeScreenLayoutLogic:PrepareScreenTitle(window,"MANAGEMENT")
@@ -177,8 +172,9 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("TabBar").UITransformComponent.anchoredPosition = Vector2(0,340)
 		view.CharacterTabButton.Entity.UITransformComponent.anchoredPosition = Vector2(-162,0)
 		view.InstructorTabButton.Entity.UITransformComponent.anchoredPosition = Vector2(162,0)
-		view.CharacterTabButton.Entity.UITransformComponent.RectSize = Vector2(300,80)
-		view.InstructorTabButton.Entity.UITransformComponent.RectSize = Vector2(300,80)
+		-- Local size is 2.5x; the authored 0.4 scale preserves 300x80 on screen.
+		view.CharacterTabButton.Entity.UITransformComponent.RectSize = Vector2(750,200)
+		view.InstructorTabButton.Entity.UITransformComponent.RectSize = Vector2(750,200)
 		self:SetGalleryButton(view.CharacterTabButton.Entity,not instructor)
 		self:SetGalleryButton(view.InstructorTabButton.Entity,instructor)
 		self:Control("Gallery/Footer").Enable=false
@@ -193,7 +189,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("Gallery/Cards").Enable=false
 		self:Control("Gallery/Footer").Enable=false
 		self.Members = self:BuildMembers()
-		for i,key in ipairs({"ALL","AVAILABLE","INJURED","RETIRED"}) do
+		if self.Filter ~= "ALL" and self.Filter ~= "AVAILABLE" and self.Filter ~= "INJURED" then self.Filter = "ALL" end
+		for i,key in ipairs({"ALL","AVAILABLE","INJURED"}) do
 			self:SetGalleryButton(self:Control("Gallery/Filter"..tostring(i-1)),key==self.Filter)
 		end
 		self:Control("Gallery/Empty").Enable = #self.Members == 0
@@ -233,23 +230,42 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetGalleryButton(Entity entity, boolean selected)
-		-- Uses the project's existing sliced selection skins and restores both text states.
-		entity.SpriteGUIRendererComponent.ImageRUID=DataRef("50426b5b1ee44bc5a1c10355b0e9ad03")
-		entity.SpriteGUIRendererComponent.Color=Color.white
-		entity.ButtonComponent.Transition=TransitionType.None
-		entity.TextGUIRendererComponent.Font="Maple"
-		entity.TextGUIRendererComponent.FontColor=Color.FromHexCode("#FFF2CD")
-		local marker=entity:GetChildByName("Selected")
-		if isvalid(marker) then marker.Enable=selected end
+		-- HOME blue-soft-volume secondary button theme; keeps selection underline.
+		entity.SpriteGUIRendererComponent.ImageRUID = DataRef("ec1990ab72944d96b7d52caa2424fe24")
+		entity.SpriteGUIRendererComponent.Color = Color.white
+		entity.ButtonComponent.Transition = TransitionType.None
+		entity.TextGUIRendererComponent.Font = "Maple"
+		entity.TextGUIRendererComponent.FontColor = Color.white
+		local marker = entity:GetChildByName("Selected")
+		if isvalid(marker) then
+			marker.Enable = selected
+			marker.SpriteGUIRendererComponent.Color = Color.FromHexCode("#47E0B8")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetCardSelection(Entity card, boolean selected)
-		-- Highlights the frame without replacing the portrait area with a flat yellow fill.
-		card.SpriteGUIRendererComponent.Color=Color.white
-		card.SpriteGUIRendererComponent.Outline=selected
-		card.SpriteGUIRendererComponent.OutlineWidth=3
-		card.SpriteGUIRendererComponent.OutlineColor=Color.FromHexCode("#D6A42E")
+		-- Highlights the card frame with golden yellow outline.
+		card.SpriteGUIRendererComponent.Color = Color.white
+		card.SpriteGUIRendererComponent.Outline = selected
+		card.SpriteGUIRendererComponent.OutlineWidth = 4
+		card.SpriteGUIRendererComponent.OutlineColor = Color.FromHexCode("#F6C343")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetDetailButton(Entity entity, boolean selected)
+		-- Short glossy controls use their complete artwork, not sliced gradients.
+		entity.SpriteGUIRendererComponent.ImageRUID = DataRef(selected and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
+		entity.SpriteGUIRendererComponent.Type = ImageType.Simple
+		entity.SpriteGUIRendererComponent.Color = Color.white
+		-- Keep native tint transitions active so an earlier disabled tint is reset.
+		entity.ButtonComponent.Transition = TransitionType.ColorTint
+		local colors=entity.ButtonComponent.Colors
+		colors.NormalColor=Color.white
+		colors.SelectedColor=Color.white
+		colors.HighlightedColor=Color.white
+		entity.ButtonComponent.Colors=colors
+		entity.TextGUIRendererComponent.FontColor = selected and Color.FromHexCode("#20385F") or Color.white
 	end
 
 	@ExecSpace("ClientOnly")
@@ -268,16 +284,29 @@ script MaintenanceDetailLayoutLogic extends Logic
 		end
 		binding.index=index
 				if not _UIMotionLogic:IsPlaying(card) then card.CanvasGroupComponent.GroupAlpha = character.retired and 0.55 or 1 end
-				self:SetCardSelection(card,character.characterId == view.SelectedCharacterId)
-				card:GetChildByName("Band"):GetChildByName("Name").TextGUIRendererComponent.Text = view:CharacterDisplayName(character)
-				card:GetChildByName("Band"):GetChildByName("Promotion").TextGUIRendererComponent.Text = "승급 " .. tostring(character.promotion or 0)
-				card:GetChildByName("Level").TextGUIRendererComponent.Text = "Lv." .. tostring(character.level or 1)
+				self:SetCardSelection(card, character.characterId == view.SelectedCharacterId)
+				local band = card:GetChildByName("Band")
+				local nameText = band:GetChildByName("Name").TextGUIRendererComponent
+				nameText.Font = "Maple"
+				nameText.FontColor = Color.white
+				nameText.Text = view:CharacterDisplayName(character)
+				local promoText = band:GetChildByName("Promotion").TextGUIRendererComponent
+				promoText.Font = "Maple"
+				promoText.FontColor = Color.FromHexCode("#C7D2EC")
+				promoText.Text = "승급 " .. tostring(character.promotion or 0)
+				local levelText = card:GetChildByName("Level").TextGUIRendererComponent
+				levelText.Font = "Maple"
+				levelText.FontColor = Color.FromHexCode("#1E293B")
+				levelText.Text = "Lv." .. tostring(character.level or 1)
 				local injury = character.injury ~= nil and character.injury.severity or "NONE"
 				local status = character.retired and "은퇴" or (character.runLocked and "출정 중" or (injury == "LIGHT" and "경상" or (injury == "HEAVY" and "중상" or "")))
 				local badge = card:GetChildByName("Status")
 				badge.Enable = status ~= ""
-				badge:GetChildByName("Label").TextGUIRendererComponent.Text = status
-				badge.SpriteGUIRendererComponent.Color = Color.FromHexCode(injury ~= "NONE" and "#C94A3A" or "#3FB8A0")
+				local statusLabel = badge:GetChildByName("Label").TextGUIRendererComponent
+				statusLabel.Font = "Maple"
+				statusLabel.FontColor = Color.white
+				statusLabel.Text = status
+				badge.SpriteGUIRendererComponent.Color = Color.FromHexCode(injury ~= "NONE" and "#D94838" or "#3CB898")
 				local appearance = character.renderAppearance or character.appearance
 				local assigned=false
 				for _,item in pairs(view.Snapshot.lifecycle ~= nil and view.Snapshot.lifecycle.instructors or {}) do if type(item)=="table" and item.assignedCharacterId==character.characterId then assigned=true; break end end
@@ -315,9 +344,14 @@ script MaintenanceDetailLayoutLogic extends Logic
 		gallery.Enable=true
 		gallery.CanvasGroupComponent.Interactable=not detail
 		self:Control("MemberChrome").Enable=detail
+		self:Control("MemberChrome/Footer").Enable=detail and self.DetailTab=="OVERVIEW"
 		self:Control("DetailDim").Enable=detail
 		self:Control("TabBar").Enable=not detail
 		self:Control("WarehouseHeader").Enable=true
+		local lsh = self:Control("LargeScreenHeader")
+		if isvalid(lsh) then lsh.Enable = false end
+		local lss = self:Control("LargeScreenSurface")
+		if isvalid(lss) then lss.Enable = false end
 		self:Control("Title").Enable=true
 		view.CloseButton.Entity.Enable=not detail
 		view.GrowthTabButton.Entity.Enable=false
@@ -330,10 +364,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("TabBar").UITransformComponent.anchoredPosition=Vector2(0,340)
 		view.CharacterTabButton.Entity.UITransformComponent.anchoredPosition=Vector2(-162,0)
 		view.InstructorTabButton.Entity.UITransformComponent.anchoredPosition=Vector2(162,0)
-		for _,button in ipairs({view.CharacterTabButton,view.InstructorTabButton}) do button.Entity.UITransformComponent.RectSize=Vector2(300,80) end
+		for _,button in ipairs({view.CharacterTabButton,view.InstructorTabButton}) do button.Entity.UITransformComponent.RectSize=Vector2(750,200) end
 		self:SetGalleryButton(view.CharacterTabButton.Entity,true)
 		self:SetGalleryButton(view.InstructorTabButton.Entity,false)
-		for _,name in ipairs({"WarehouseHeader","Gallery","Title","CloseButton","TabBar","DetailDim","CharacterTab","GrowthTab","MemberChrome"}) do _UILogic:SetSiblingIndex(self:Control(name).UITransformComponent,1000000) end
+		for _,name in ipairs({"WarehouseHeader","Gallery","TabBar","Title","CloseButton","DetailDim","CharacterTab","GrowthTab","MemberChrome"}) do _UILogic:SetSiblingIndex(self:Control(name).UITransformComponent,1000000) end
 		for _,path in ipairs({"CharacterTab/Surface","GrowthTab/Surface","MemberChrome/Record","MemberChrome/Record/Surface"}) do _UILogic:SetSiblingIndex(self:Control(path).UITransformComponent,1) end
 		if detail then
 			view.CharacterTab.Enable=self.DetailTab=="OVERVIEW"
@@ -436,9 +470,11 @@ script MaintenanceDetailLayoutLogic extends Logic
 				break
 			end
 		end
-		for i, tab in ipairs({"OVERVIEW","GROWTH","RECORD"}) do self:Control("MemberChrome/Header/Tab"..tostring(i-1)).SpriteGUIRendererComponent.Color = Color.FromHexCode(tab == self.DetailTab and "#F5C531" or "#2B3650") end
+		for i, tab in ipairs({"OVERVIEW","GROWTH","RECORD"}) do self:SetDetailButton(self:Control("MemberChrome/Header/Tab"..tostring(i-1)),tab==self.DetailTab) end
 		if character~=nil and character.retired then self:Control("MemberChrome/Header/Tab0").ButtonComponent.Enable=false; self:Control("MemberChrome/Header/Tab1").ButtonComponent.Enable=false end
-		for _, name in ipairs({"Promote","Instructor","Retire","Release"}) do self:Control("MemberChrome/Footer/"..name).ButtonComponent.Enable = not locked and character ~= nil and not character.retired and not character.runLocked end
+		-- Reserve the same footer space on all tabs; only overview exposes actions.
+		self:Control("MemberChrome/Footer").Enable = self.DetailTab == "OVERVIEW"
+		for _, name in ipairs({"Promote","Instructor","Retire","Release"}) do self:Control("MemberChrome/Footer/"..name).ButtonComponent.Enable = self.DetailTab == "OVERVIEW" and not locked and character ~= nil and not character.retired and not character.runLocked end
 		if self.DetailTab == "GROWTH" then self:RenderGrowthControls() end
 		for _, name in ipairs({"PromotionButton","InstructorAssignButton","RetireButton","ReleaseButton","CharacterStatsText","CharacterStatusText"}) do self:Control("CharacterTab/DetailPanel/"..name).Enable = false end
 		self:Control("CharacterTab/AvatarPanel/CharacterNameText").Enable = false
@@ -456,12 +492,17 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table SelectedCharacter()
-		-- Includes the read-only archive when the gallery's retired filter is selected.
+		-- Falls back to the retired career archive after the active roster lookup misses.
 		local view=_ExpeditionMaintenanceUILogic
 		local character=view:FindCharacter()
 		if character~=nil then return character end
-		for _,entry in ipairs(self.Members or {}) do if entry.characterId==view.SelectedCharacterId then return entry end end
-		return nil
+		local retired = _ExpeditionMaintenanceRosterPolicyLogic:FindRetiredCareer(
+			_CharacterDetailUILogic.Snapshot, view.SelectedCharacterId)
+		if retired == nil then return nil end
+		local copy = {}
+		for key, value in pairs(retired) do copy[key] = value end
+		copy.retired = true
+		return copy
 	end
 
 	@ExecSpace("ClientOnly")
@@ -487,7 +528,15 @@ script MaintenanceDetailLayoutLogic extends Logic
 		if character==nil then return end
 		view.PresetPanel.Enable=true
 		local editing=view.PolicyEditorMode~="PRESET"
+		local save=self:Control("GrowthTab/CustomSaveButton")
+		save.UITransformComponent.RectSize=Vector2(editing and 352 or 544,64)
+		save.UITransformComponent.anchoredPosition=Vector2(editing and 436 or 532,-266)
+		local saveIcon=save:GetChildByName("ThemeIcon")
+		if isvalid(saveIcon) then saveIcon.UITransformComponent.anchoredPosition=Vector2(editing and -126 or -214,0) end
 		view.PresetPanel.CanvasGroupComponent.GroupAlpha=editing and 0.45 or 1
+		for _, name in ipairs({"Balanced","Offense","Survival","Exploration","Farming"}) do
+			self:SetDetailButton(self:Control("GrowthTab/PolicyPanel/PresetPanel/"..name.."PolicyButton"),not editing and character.growthPolicy.kind==string.upper(name))
+		end
 		self:Control("GrowthTab/GrowthPolicyButton").TextGUIRendererComponent.Text="커스텀 방침"
 		local groups=view.CustomGroups or {}
 		local primary,secondary={},{}
@@ -500,15 +549,19 @@ script MaintenanceDetailLayoutLogic extends Logic
 			self:Control("GrowthTab/PolicyPanel/"..({"Str","Agi","Int","Vit","Sense","Luck"})[i].."PolicyButton").Enable=false
 			for _,kind in ipairs({"Primary","Secondary"}) do
 				local e=self:Control("GrowthTab/"..kind..tostring(i-1))
-				e.CanvasGroupComponent.GroupAlpha=editing and 1 or 0.45
+				e.CanvasGroupComponent.GroupAlpha=1
 				local selected=groups[key]==string.upper(kind)
-				e.SpriteGUIRendererComponent.Color=Color.FromHexCode(selected and "#3FB8A0" or "#7C879E")
+				e.SpriteGUIRendererComponent.ImageRUID=DataRef(selected and "b109e42c22724497b5bb1c1eb1f02acd" or "ec1990ab72944d96b7d52caa2424fe24")
+				e.SpriteGUIRendererComponent.Type=ImageType.Simple
+				e.SpriteGUIRendererComponent.Color=Color.white
+				e.TextGUIRendererComponent.FontColor=Color.white
+				e.ButtonComponent.Transition=TransitionType.None
 				e.ButtonComponent.Enable=not character.retired and not character.runLocked and (kind=="Primary" or (view.CustomPrimaryKey~="" and view.CustomPrimaryKey~=key))
 			end
 			local bp=probabilities[key] or 0
 			local row=self:Control("GrowthTab/Probability"..tostring(i-1))
 			row:GetChildByName("Label").TextGUIRendererComponent.Text=_ClientDisplaySettingsLogic:StatLabel(key).."  "..string.format("%.1f",bp/math.max(1,rules.basisPointsPerPercent or 100)).."%"
-			row:GetChildByName("Fill").UITransformComponent.RectSize=Vector2(456*bp/math.max(1,rules.probabilityScale or 10000),12)
+			row:GetChildByName("Fill").UITransformComponent.RectSize=Vector2(390*bp/math.max(1,rules.probabilityScale or 10000),12)
 		end
 		view.ProbabilityText.Text=string.match(view.ProbabilityText.Text,"[^\n]+") or ""
 	end
@@ -530,6 +583,14 @@ script MaintenanceDetailLayoutLogic extends Logic
 		view:RenderDetail()
 		_CharacterPersonalityDisplaySupportLogic:ShowPersonalityTooltip(view,nil)
 		self:Control("MemberChrome/Record/Activity/Detail").TextGUIRendererComponent.Text = view.DetailText.Text
+		-- Split the existing localized presenter output, retaining its data and copy.
+		local lines={}
+		for line in string.gmatch(view.DetailText.Text,"[^\n]+") do table.insert(lines,line) end
+		self:Control("MemberChrome/Record/Activity/Detail").Enable=false
+		self:Control("MemberChrome/Record/Activity/ThemeHeading").TextGUIRendererComponent.Text=lines[1] or ""
+		for i=0,4 do self:Control("MemberChrome/Record/Activity/ThemeRow"..tostring(i).."/Label").TextGUIRendererComponent.Text=lines[i+2] or "" end
+		self:SetDetailButton(self:Control("MemberChrome/Record/Activity/Active"),view.CareerScope~="RETIRED")
+		self:SetDetailButton(self:Control("MemberChrome/Record/Activity/Retired"),view.CareerScope=="RETIRED")
 		self:Control("MemberChrome/Record/Activity/Status").TextGUIRendererComponent.Text = view.StatusText.Text
 		local tooltip = view.PersonalityTooltip
 		self:Control("MemberChrome/Record/Personality/Title").TextGUIRendererComponent.Text = tooltip:GetChildByName("Title").TextGUIRendererComponent.Text

@@ -1,0 +1,138 @@
+"""Actual clinic application/domain/UoW: free registration, gold debit, failure and replay.
+Native entity/JSON/storage and gameplay fact delivery are test ports, not Maker claims.
+"""
+import unittest
+from injury_facility_completion_regression import InjuryFacilityCompletionRegression
+
+
+class ClinicInstantRegression(InjuryFacilityCompletionRegression):
+    def setUp(self):
+        super().setUp()
+        for name, methods in {
+            "FacilityJobApplicationLogic": {"ClaimLifecycleJob", "InstantCompleteClinicJob", "ClaimLifecycleJobMode"},
+            "FacilityJobDomainLogic": {"PrepareClinicInstantCompletion", "CountActiveMembers", "ClaimJob_HandleRetire"},
+            "PendingJobComponent": {"ClaimLifecycleJob"},
+            "PendingJobSupportLogic": {"SupportClaimLifecycleJob", "SupportCommitCharacterMap"},
+            "CharacterMetaDomainLogic": {"PrepareRetirementSnapshot"},
+            "SquadDataComponent": {"Hydrate", "GetData", "CreateWorkingCopy", "ReplaceData", "RestorePayload"},
+            "PlayerGameplayFactOutboxComponent": {"Hydrate", "GetData", "CreateWorkingCopy", "ReplaceData", "RestorePayload"},
+        }.items():
+            self.h.load_class(name, methods)
+        self.lua.execute("""
+            local originalGet = owner.GetComponent
+            squads, outbox = _SquadDataComponent, _PlayerGameplayFactOutboxComponent
+            owner.GetComponent = function(self, name)
+                if name == 'script.SquadDataComponent' then return squads end
+                if name == 'script.PlayerGameplayFactOutboxComponent' then return outbox end
+                return originalGet(self, name)
+            end
+            owner.PlayerComponent = {ProfileCode = 'fixture'}
+            _PersistenceDomainRegistryLogic.SquadsKey = 'Squads'
+            _PersistenceDomainRegistryLogic.GameplayFactOutboxKey = 'GameplayFactOutbox'
+            squads.Entity, outbox.Entity = owner, owner
+            squads:Hydrate(_HttpService:JSONEncode({schemaVersion=1, dataVersion=1, squads={}}))
+            outbox:Hydrate(_HttpService:JSONEncode({schemaVersion=1, dataVersion=1, facts={}}))
+            _GameplayFactOutboxLogic = {StageLifecycle=function() return not stageFails end, Drain=function() end}
+            function readyClinic(gold)
+                DateTime.UtcNow.Elapsed = 100000
+                fixture('HEAVY', '')
+                local data = resources:CreateWorkingCopy(); data.gold=gold; resources:ReplaceData(data)
+                assert(start().ok)
+                stageFails = false
+                return payloads()
+            end
+            function instant() return app:InstantCompleteClinicJob(owner,'JOB_1','instant-request') end
+        """)
+
+    def test_prices_cover_all_level_and_promotion_steps(self):
+        self.lua.execute("""
+            local domain = _FacilityJobDomainLogic
+            local maxLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel()
+            local maxPromotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion()
+            assert(domain:GetClinicInstantGoldCost({level=1,promotion=0}) == 1000)
+            assert(domain:GetClinicInstantGoldCost({level=maxLevel,promotion=maxPromotion}) == 50000)
+            local previous = 0
+            for promotion=0,maxPromotion do for level=1,maxLevel do
+                local price = domain:GetClinicInstantGoldCost({level=level,promotion=promotion})
+                assert(price >= previous and price >= 1000 and price <= 50000)
+                previous = price
+            end end
+        """)
+
+    def test_instant_charge_completion_and_retry_are_atomic(self):
+        self.lua.execute("""
+            readyClinic(1200)
+            local result=instant(); assert(result.ok, result.code)
+            assert(resources:GetData().gold==200)
+            assert(characters:GetData().characters[1].injury.severity=='NONE')
+            assert(healJob().state=='CLAIMED')
+            local before=payloads()
+            assert(instant().ok)
+            assert(app:InstantCompleteClinicJob(owner,'JOB_1','another-request').ok)
+            assertUnchanged(before)
+        """)
+
+    def test_insufficient_gold_save_and_fact_failure_leave_treatment_intact(self):
+        self.lua.execute("""
+            local before=readyClinic(999)
+            assert(instant().code=='GOLD_LOW'); assertUnchanged(before)
+            before=readyClinic(1000)
+            saveFails=true
+            assert(instant().code=='SAVE_FAILED'); assertUnchanged(before)
+            saveFails=false; stageFails=true
+            assert(instant().code=='FACT_STAGE_FAILED'); assertUnchanged(before)
+            stageFails=false
+            assert(instant().ok); assert(resources:GetData().gold==0)
+        """)
+
+    def test_deadline_cancelled_job_and_legacy_light_are_not_charged(self):
+        self.lua.execute("""
+            readyClinic(0)
+            DateTime.UtcNow.Elapsed=healJob().completeAtUtcMs
+            assert(instant().ok); assert(resources:GetData().gold==0)
+            readyClinic(1000)
+            local data=pending:CreateWorkingCopy();data.lifecycle.jobs.JOB_1.state='CANCELLED';pending:ReplaceData(data)
+            local before=payloads()
+            assert(not instant().ok); assertUnchanged(before)
+            readyClinic(1000)
+            data=characters:CreateWorkingCopy();data.characters[1].injury.severity='NONE';characters:ReplaceData(data)
+            data=pending:CreateWorkingCopy();data.lifecycle.jobs.JOB_1.kind='HEAL_LIGHT';data.lifecycle.jobs.JOB_1.instantGoldCost=nil;pending:ReplaceData(data)
+            assert(instant().ok);assert(resources:GetData().gold==1000)
+        """)
+
+    def test_retirement_at_three_and_reserved_fourth_are_rejected(self):
+        self.lua.execute("""
+            local domain=_FacilityJobDomainLogic
+            local roster={a={characterId='a'},b={characterId='b'},c={characterId='c'}}
+            local state=_FacilityStatePolicyLogic:CreateState()
+            local result=domain:StartJob(state,roster,'RETIRE','a',1000,'retire-a')
+            assert(not result.ok and result.code=='CHARACTER_MIN_ROSTER')
+            result=domain:ClaimJob_HandleRetire(state,roster,roster.a,{jobId='old'},1000)
+            assert(not result.ok and roster.a~=nil)
+            roster.d={characterId='d'}
+            state.jobs.old={kind='RETIRE',state='READY',characterId='d',seed=1}
+            result=domain:StartJob(state,roster,'RETIRE','a',1000,'retire-a')
+            assert(not result.ok and result.code=='CHARACTER_MIN_ROSTER')
+        """)
+
+    def test_release_never_reduces_owned_roster_below_three(self):
+        self.lua.execute("""
+            fixture('NONE','')
+            local data=characters:CreateWorkingCopy()
+            data.characters={{characterId='a'},{characterId='b'},{characterId='c'}}
+            characters:ReplaceData(data)
+            local before=characters.PayloadJson
+            local result=characters:RemoveForMarket('a',data.dataVersion,'release-a',pending)
+            assert(not result.ok and result.code=='CHARACTER_MIN_ROSTER')
+            assert(characters.PayloadJson==before)
+            table.insert(data.characters,{characterId='d'})
+            characters:ReplaceData(data)
+            result=characters:RemoveForMarket('d',data.dataVersion,'release-d',pending)
+            assert(result.ok and #characters:GetData().characters==3)
+            result=characters:RemoveForMarket('a',characters:GetData().dataVersion,'release-a',pending)
+            assert(not result.ok and result.code=='CHARACTER_MIN_ROSTER')
+        """)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

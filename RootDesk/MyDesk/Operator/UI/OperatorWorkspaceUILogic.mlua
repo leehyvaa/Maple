@@ -1,0 +1,744 @@
+@Logic
+script OperatorWorkspaceUILogic extends Logic
+
+	property string PageId = "ACCOUNTS"
+	property string ProfileCode = ""
+	property string Section = "summary"
+	property string SearchMode = "name"
+	property string SearchText = ""
+	property string SortField = "expeditionLevel"
+	property string SortDirection = "desc"
+	property string Cursor = ""
+	property string SnapshotId = ""
+	property integer VisitId = 1
+	property table Rows = {}
+	property table Filters = {}
+	property string FilterOp = "gte"
+	property string SelectedKey = ""
+	property table Handlers = {}
+	property boolean Wired = false
+	property string DraftKind = ""
+	property string DraftAssetKind = ""
+	property string DraftAssetId = ""
+	property table PageStack = {}
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		return _OperationsAdminUILogic:Control(path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(string path, string value)
+		local entity = self:Control(path)
+		if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = value or "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetEnabled(string path, boolean enabled)
+		local entity = self:Control(path)
+		if isvalid(entity) then entity.Enable = enabled end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Wire(string path, string action)
+		local entity = self:Control(path)
+		if not isvalid(entity) then return end
+		local captured = action
+		self.Handlers[path] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function()
+			self:OnAction(captured)
+		end) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the workspace once. Hidden legacy controls stay disconnected from this flow.
+		if self.Wired then return end
+		self.Wired = true
+		local actions = { "BackButton", "NavAccounts", "NavCases", "NavEvents", "NavMail", "NavAudit", "NavTools", "PrimaryAction",
+			"PageHost/GridPage/SearchExact", "PageHost/GridPage/SearchName", "PageHost/GridPage/SearchButton",
+			"PageHost/GridPage/RefreshButton", "PageHost/GridPage/FilterButton", "PageHost/GridPage/PrevPage", "PageHost/GridPage/NextPage",
+			"PageHost/GridPage/HeadLevel", "PageHost/GridPage/HeadGold", "PageHost/GridPage/HeadCrystal",
+			"PageHost/ActionPage/ReviewButton", "PageHost/ActionPage/CommitButton",
+			"PageHost/ResultPage/StatusButton", "PageHost/ResultPage/AccountButton", "PageHost/ResultPage/AuditButton",
+			"PageHost/ToolsPage/Events", "PageHost/ToolsPage/Notices", "PageHost/ToolsPage/NoticeNow", "PageHost/ToolsPage/Flags",
+			"PageHost/ToolsPage/GlobalMail", "PageHost/ToolsPage/BulkMail", "PageHost/ToolsPage/Cases", "PageHost/ToolsPage/Restrict",
+			"PageHost/ToolsPage/Roles", "PageHost/ToolsPage/Export", "PageHost/ToolsPage/Diagnostics", "PageHost/ToolsPage/Tests",
+			"PageHost/ToolsPage/Console", "PageHost/GridPage/FilterEditor/Apply", "PageHost/GridPage/FilterEditor/OpGte",
+			"PageHost/GridPage/FilterEditor/OpLte", "PageHost/GridPage/FilterEditor/OpBetween" }
+		for _, action in ipairs(actions) do self:Wire(action, action) end
+		for index = 0, 9 do self:Wire("PageHost/GridPage/Section" .. tostring(index), "SECTION" .. tostring(index)) end
+		for index = 1, 3 do self:Wire("PageHost/GridPage/Row" .. tostring(index), "ROW" .. tostring(index)) end
+		log("DE-OPS WORKSPACE_WIRED")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		for _, binding in pairs(self.Handlers) do
+			if binding ~= nil and isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Handlers = {}
+		self.Wired = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Enter()
+		-- First page is the account grid. A support deep link opens that account directly.
+		self.VisitId = self.VisitId + 1
+		self.PageId = "ACCOUNTS"
+		self.Rows = {}
+		self.Cursor = ""
+		self:SetEnabled("Content", false)
+		self:SetEnabled("OpsCanvas", false)
+		self:SetEnabled("LargeScreenSurface", false)
+		self:SetEnabled("Intro", false)
+		self:SetEnabled("Tutorial", false)
+		self:SetEnabled("Invasion", false)
+		self:SetEnabled("QuickTitle", false)
+		self:SetEnabled("PageHost", true)
+		local host = self:Control("PageHost")
+		if isvalid(host) then _UILogic:SetSiblingIndex(host.UITransformComponent, 1000000) end
+		local profile = _OperationsAdminUILogic.PendingSupportProfile or ""
+		_OperationsAdminUILogic.PendingSupportProfile = ""
+		self:SetText("OpsEnv", Environment:IsPublishedPlay() and "게시 환경" or "Maker 테스트 환경")
+		self:SetText("OpsActor", "운영 도구 접근")
+		if not _OperationsAdminUILogic.CanInspectAccount then
+			self:SetText("PageHost/GridPage/Coverage", "계정 조회 권한이 없습니다. 다른 메뉴는 권한에 따라 열립니다.")
+			self:Show("TOOLS")
+			log("DE-OPS WORKSPACE_ENTER page=TOOLS blocked=ACCOUNT_READ")
+			return
+		end
+		if profile ~= "" then
+			self:OpenAccount(profile)
+			log("DE-OPS WORKSPACE_ENTER page=ACCOUNT_OVERVIEW profile=" .. profile)
+			return
+		end
+		self:Show("ACCOUNTS")
+		self:RequestAccounts("")
+		log("DE-OPS WORKSPACE_ENTER page=ACCOUNTS")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Invalidate()
+		self.VisitId = self.VisitId + 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CaptureState()
+		return { pageId = self.PageId, profile = self.ProfileCode, section = self.Section, searchMode = self.SearchMode,
+			searchText = self.SearchText, sortField = self.SortField, sortDirection = self.SortDirection,
+			cursor = self.Cursor, snapshotId = self.SnapshotId, rowKey = self.SelectedKey }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestorePageState(table state)
+		-- Restores the visit. It does not send the previous reclaim or compensation again.
+		if state == nil then return end
+		self.ProfileCode = state.profile or ""
+		self.Section = state.section or "summary"
+		self.SearchMode = state.searchMode or "name"
+		self.SearchText = state.searchText or ""
+		self.SortField = state.sortField or "expeditionLevel"
+		self.SortDirection = state.sortDirection or "desc"
+		self.Cursor = state.cursor or ""
+		self.SnapshotId = state.snapshotId or ""
+		self.SelectedKey = state.rowKey or ""
+		self.PageId = state.pageId or "ACCOUNTS"
+		self:Show(self.PageId)
+		if self.PageId == "ACCOUNTS" then self:RequestAccounts(self.Cursor)
+		elseif string.sub(self.PageId, 1, 8) == "ACCOUNT_" and self.ProfileCode ~= "" then self:RequestSection(self.Section, "") end
+		log("DE-OPS PAGE_RESTORED page=" .. self.PageId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void NavigatePage(string pageId)
+		if _UIScreenStateLogic.CurrentScreen == "OPERATIONS_ADMIN" then _UIScreenHistoryLogic:CaptureCurrent() end
+		self.PageId = pageId
+		self:Show(pageId)
+		log("DE-OPS PAGE page=" .. pageId .. " profile=" .. tostring(self.ProfileCode))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show(string pageId)
+		self.PageId = pageId
+		local grid = pageId == "ACCOUNTS" or pageId == "AUDIT" or pageId == "EVENTS" or pageId == "ANNOUNCEMENTS"
+			or pageId == "FLAGS" or pageId == "GLOBAL_MAIL" or string.sub(pageId, 1, 8) == "ACCOUNT_"
+		local action = pageId == "RECLAIM_EDIT" or pageId == "RECLAIM_REVIEW" or pageId == "COMPENSATION_EDIT"
+			or pageId == "COMPENSATION_REVIEW" or pageId == "RESTORE_REVIEW" or pageId == "RESTRICT_EDIT"
+		self:SetEnabled("PageHost/GridPage", grid)
+		self:SetEnabled("PageHost/ActionPage", action)
+		self:SetEnabled("PageHost/ResultPage", pageId == "OPERATION_RESULT")
+		self:SetEnabled("PageHost/ToolsPage", pageId == "TOOLS" or pageId == "TEST_TOOLS")
+		local account = string.sub(pageId, 1, 8) == "ACCOUNT_"
+		local list = pageId == "ACCOUNTS"
+		for index = 0, 9 do self:SetEnabled("PageHost/GridPage/Section" .. tostring(index), account) end
+		self:SetEnabled("PageHost/GridPage/Identity", account or pageId == "RECLAIM_EDIT" or pageId == "COMPENSATION_EDIT")
+		for _, name in ipairs({"SearchExact","SearchName","SearchInput","SearchLabel","SearchButton","RefreshButton","FilterButton","FilterChip"}) do
+			self:SetEnabled("PageHost/GridPage/" .. name, list or pageId == "AUDIT")
+		end
+		local titles = { ACCOUNTS = "전체 계정", ACCOUNT_OVERVIEW = "계정 개요", ACCOUNT_RESOURCES = "재화",
+			ACCOUNT_CHARACTERS = "탐험대원", ACCOUNT_INSTRUCTORS = "교관", ACCOUNT_EQUIPMENT = "장비",
+			ACCOUNT_STACKABLES = "아이템", ACCOUNT_FACILITIES = "시설", ACCOUNT_MAIL = "우편", ACCOUNT_RESTRICTIONS = "경제 작업 제한",
+			AUDIT = "운영 이력", EVENTS = "이벤트 일정", ANNOUNCEMENTS = "예약 공지", FLAGS = "기능 설정",
+			GLOBAL_MAIL = "전체 우편", RECLAIM_EDIT = "회수 작성", RECLAIM_REVIEW = "회수 검토",
+			COMPENSATION_EDIT = "개인 보상", COMPENSATION_REVIEW = "보상 검토", RESTORE_REVIEW = "회수한 자산 복원",
+			OPERATION_RESULT = "작업 결과", TOOLS = "도구·설정", TEST_TOOLS = "테스트 도구", RESTRICT_EDIT = "경제 작업 제한" }
+		self:SetText("PageTitle", titles[pageId] or pageId)
+		self:SetText("Breadcrumb", account and ("계정 관리 > " .. self.ProfileCode .. " > " .. (titles[pageId] or "")) or ("운영 관리 > " .. (titles[pageId] or pageId)))
+		self:SetText("PageHint", pageId == "ACCOUNTS" and "행을 누르면 계정 상세로 이동합니다." or "뒤로가기는 이전 운영 화면으로 돌아갑니다.")
+		if account then self:SetText("PrimaryAction", "개인 보상") else self:SetText("PrimaryAction", "새로고침") end
+		if pageId == "TOOLS" or pageId == "TEST_TOOLS" then self:SetText("PageHost/ToolsPage/Hint", pageId == "TEST_TOOLS" and "인트로, 튜토리얼, 침략, 리그 진행권, 카탈로그 새로고침은 Maker에서만 실행됩니다." or "일반 저장은 이 화면의 버튼으로 검토합니다. 고급 콘솔은 예외 경로입니다.") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Input(string path)
+		local entity = self:Control(path)
+		if not isvalid(entity) or entity.TextGUIRendererInputComponent == nil then return "" end
+		return entity.TextGUIRendererInputComponent.Text or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetInput(string path, string value)
+		local entity = self:Control(path)
+		if isvalid(entity) and entity.TextGUIRendererInputComponent ~= nil then entity.TextGUIRendererInputComponent.Text = value or "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnAction(string action)
+		if action == "BackButton" then _UIScreenHistoryLogic:Back() return end
+		if action == "NavAccounts" then self:NavigatePage("ACCOUNTS") self:RequestAccounts("") return end
+		if action == "NavCases" then _UIScreenStateLogic:Navigate("OPEN_SUPPORT_INBOX", "") return end
+		if action == "NavEvents" then self:ShowCatalog("EVENTS") return end
+		if action == "NavMail" then self:ShowCatalog("GLOBAL_MAIL") return end
+		if action == "NavAudit" then self:NavigatePage("AUDIT") self:RequestAudit("") return end
+		if action == "NavTools" then self:NavigatePage("TOOLS") return end
+		if action == "PageHost/GridPage/RefreshButton" then self:Refresh() return end
+		if action == "PrimaryAction" then
+			if string.sub(self.PageId, 1, 8) == "ACCOUNT_" then self:BeginCompensation() return end
+			self:Refresh()
+			return
+		end
+		if action == "PageHost/GridPage/SearchExact" then self.SearchMode = "exact" self:SetText("PageHint", "계정코드를 정확히 입력한 뒤 검색합니다.") return end
+		if action == "PageHost/GridPage/SearchName" then self.SearchMode = "name" self:SetText("PageHint", "원정대명에 포함된 글자로 검색합니다.") return end
+		if action == "PageHost/GridPage/SearchButton" then self.SearchText = self:Input("PageHost/GridPage/SearchInput") self.Cursor = "" self:RequestAccounts("") return end
+		if action == "PageHost/GridPage/FilterButton" then
+			local editor = self:Control("PageHost/GridPage/FilterEditor")
+			if isvalid(editor) then editor.Enable = not editor.Enable end
+			return
+		end
+		if action == "PageHost/GridPage/FilterEditor/OpGte" then self.FilterOp = "gte" return end
+		if action == "PageHost/GridPage/FilterEditor/OpLte" then self.FilterOp = "lte" return end
+		if action == "PageHost/GridPage/FilterEditor/OpBetween" then self.FilterOp = "between" return end
+		if action == "PageHost/GridPage/FilterEditor/Apply" then self:ApplyFilter() return end
+		if action == "PageHost/GridPage/PrevPage" then self:PreviousPage() return end
+		if action == "PageHost/GridPage/NextPage" then self:RequestAccounts(self.Cursor) return end
+		if action == "PageHost/GridPage/HeadLevel" then self:ToggleSort("expeditionLevel") return end
+		if action == "PageHost/GridPage/HeadGold" then self:ToggleSort("resource.gold") return end
+		if action == "PageHost/GridPage/HeadCrystal" then self:ToggleSort("resource.dimension_crystal") return end
+		if action == "PageHost/ActionPage/ReviewButton" then self:ReviewDraft() return end
+		if action == "PageHost/ActionPage/CommitButton" then self:CommitDraft() return end
+		if action == "PageHost/ResultPage/AccountButton" and self.ProfileCode ~= "" then self:OpenAccount(self.ProfileCode) return end
+		if action == "PageHost/ResultPage/AuditButton" then self:NavigatePage("AUDIT") self:RequestAudit("") return end
+		if action == "PageHost/ResultPage/StatusButton" then self:RefreshResult() return end
+		if string.sub(action, 1, 7) == "SECTION" then self:SelectSection(tonumber(string.sub(action, 8)) or 0) return end
+		if string.sub(action, 1, 3) == "ROW" then self:SelectVisibleRow(tonumber(string.sub(action, 4)) or 0) return end
+		if action == "PageHost/ToolsPage/Events" then self:ShowCatalog("EVENTS") return end
+		if action == "PageHost/ToolsPage/Notices" then self:ShowCatalog("ANNOUNCEMENTS") return end
+		if action == "PageHost/ToolsPage/Flags" then self:ShowCatalog("FLAGS") return end
+		if action == "PageHost/ToolsPage/GlobalMail" then self:ShowCatalog("GLOBAL_MAIL") return end
+		if action == "PageHost/ToolsPage/Cases" then _UIScreenStateLogic:Navigate("OPEN_SUPPORT_INBOX", "") return end
+		if action == "PageHost/ToolsPage/Console" then _OperationsAdminUILogic:OpenCommandConsole("") return end
+		if action == "PageHost/ToolsPage/Tests" then self:NavigatePage("TEST_TOOLS") return end
+		if action == "PageHost/ToolsPage/Restrict" and self.ProfileCode ~= "" then self:BeginRestriction() return end
+		if action == "PageHost/ToolsPage/Export" and self.ProfileCode ~= "" then self:BeginExport() return end
+		if action == "PageHost/ToolsPage/NoticeNow" then self:BeginNotice() return end
+		if action == "PageHost/ToolsPage/Diagnostics" then self:SetText("PageHost/ToolsPage/Hint", "진단은 일반 상세와 분리되어 있습니다. 계정 개요의 저장 상태를 먼저 확인하세요.") return end
+		if action == "PageHost/ToolsPage/Roles" then self:SetText("PageHost/ToolsPage/Hint", "역할 변경은 제작자 권한을 서버가 다시 확인합니다. 고급 콘솔의 opsrole 경로와 같은 정책입니다.") return end
+		if action == "PageHost/ToolsPage/BulkMail" then self:SetText("PageHost/ToolsPage/Hint", "선택 계정 보상은 현재 페이지의 체크가 아니라 명시적 ProfileCode 목록입니다. 최대 20명입니다.") return end
+		self:RunTool(action)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		self.Cursor = ""
+		if self.PageId == "ACCOUNTS" then self:RequestAccounts("")
+		elseif string.sub(self.PageId, 1, 8) == "ACCOUNT_" then self:RequestSection(self.Section, "")
+		elseif self.PageId == "AUDIT" then self:RequestAudit("")
+		else self:ShowCatalog(self.PageId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleSort(string field)
+		if self.SortField == field then self.SortDirection = self.SortDirection == "asc" and "desc" or "asc"
+		else self.SortField = field self.SortDirection = "desc" end
+		self.Cursor = ""
+		self:RequestAccounts("")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFilter()
+		local field = self:Input("PageHost/GridPage/FilterEditor/Field")
+		local value = self:Input("PageHost/GridPage/FilterEditor/Value")
+		if field == "" or value == "" or #self.Filters >= 10 then
+			self:SetText("PageHost/GridPage/Coverage", "필터는 열, 조건, 값이 필요하고 최대 10개입니다.")
+			return
+		end
+		local row = { field = field, value = value }
+		row["operator"] = self.FilterOp
+		table.insert(self.Filters, row)
+		self.Cursor = ""
+		self:SetText("PageHost/GridPage/FilterChip", field .. " " .. self.FilterOp .. " " .. value)
+		self:RequestAccounts("")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PreviousPage()
+		local previous = table.remove(self.PageStack)
+		self.Cursor = previous or ""
+		self:RequestAccounts(self.Cursor)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestAccounts(string cursor)
+		-- A scan cursor continues discovery. It is not a confirmed account page.
+		if not _OperationsAdminUILogic.CanInspectAccount then return end
+		local nextCursor = cursor or ""
+		if nextCursor == "" then
+			self.PageStack = {}
+		elseif string.sub(nextCursor, 1, 5) == "PAGE:" and string.sub(self.Cursor or "", 1, 5) == "PAGE:" and nextCursor ~= self.Cursor then
+			table.insert(self.PageStack, self.Cursor)
+		end
+		self.Cursor = nextCursor
+		self:SetText("PageHost/GridPage/Coverage", "전체 저장 계정을 확인하고 있습니다.")
+		_OperatorPlayerManagementUILogic:RequestDirectory(self.SearchMode, self.SearchText, self.Cursor, self.Filters, self.SortField, self.SortDirection, self.VisitId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyList(table payload, boolean ok, string code, integer visit)
+		if visit ~= self.VisitId or self.PageId ~= "ACCOUNTS" then return end
+		if not ok or payload == nil then
+			self:SetText("PageHost/GridPage/Coverage", "목록을 불러오지 못했습니다. " .. tostring(code))
+			return
+		end
+		self.SnapshotId = payload.querySnapshotId or ""
+		self.Cursor = payload.nextCursor or ""
+		local scanning = payload.provisional == true
+		if payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS" then scanning = true end
+		if scanning then
+			self.Rows = {}
+			self:BindAccountRows({})
+			self:SetText("PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
+			log("DE-OPS GRID_BIND rows=0 page=ACCOUNTS provisional=true matched=" .. tostring(payload.knownMatchedCount))
+			return
+		end
+		self.Rows = payload.rows or {}
+		self:BindAccountRows(self.Rows)
+		self:SetText("PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
+		log("DE-OPS GRID_BIND rows=" .. tostring(#self.Rows) .. " page=ACCOUNTS provisional=false")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindAccountRows(table rows)
+		local fields = { "profileCode", "expeditionName", "expeditionLevel", "gold", "dimensionCrystal", "expeditionToken", "activeCharacters", "state" }
+		local names = { "Code", "Name", "Level", "Gold", "Crystal", "Token", "Members", "State" }
+		for index = 1, 3 do
+			local row = rows[index]
+			self:SetEnabled("PageHost/GridPage/Row" .. tostring(index), row ~= nil)
+			if row ~= nil then
+				for fieldIndex, field in ipairs(fields) do
+					self:SetText("PageHost/GridPage/Row" .. tostring(index) .. "/" .. names[fieldIndex], _OperatorAccountPresenterLogic:AccountCell(row, field))
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectVisibleRow(integer index)
+		local row = self.Rows[index]
+		if row == nil then return end
+		self.SelectedKey = tostring(row.profileCode or row.id or row.eventId or row.flagId or row.operationId or "")
+		if self.PageId == "ACCOUNTS" and row.profileCode ~= nil then self:OpenAccount(row.profileCode) return end
+		if self.PageId == "AUDIT" and row.operationId ~= nil then self:OpenAudit(row.operationId) return end
+		if string.sub(self.PageId, 1, 8) == "ACCOUNT_" then self:OpenSectionRow(row) return end
+		self:SetText("PageHost/ResultPage/Body", _OperatorAccountPresenterLogic:DetailLine(row))
+		self:NavigatePage("OPERATION_RESULT")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenAccount(string profileCode)
+		self.ProfileCode = profileCode
+		self.Section = "summary"
+		self:NavigatePage("ACCOUNT_OVERVIEW")
+		self:SetText("PageHost/GridPage/Identity", "계정코드 " .. profileCode .. "  ·  마지막으로 저장된 정보입니다. 항목별 저장 시점이 다를 수 있습니다.")
+		self:RequestSection("summary", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectSection(integer index)
+		local sections = { "summary", "resources", "characters", "instructors", "equipment", "stackables", "facilities", "mail", "restrictions", "audit" }
+		local pages = { "ACCOUNT_OVERVIEW", "ACCOUNT_RESOURCES", "ACCOUNT_CHARACTERS", "ACCOUNT_INSTRUCTORS", "ACCOUNT_EQUIPMENT",
+			"ACCOUNT_STACKABLES", "ACCOUNT_FACILITIES", "ACCOUNT_MAIL", "ACCOUNT_RESTRICTIONS", "AUDIT" }
+		self.Section = sections[index + 1] or "summary"
+		if self.Section == "restrictions" then self:BeginRestriction() return end
+		if self.Section == "audit" then self:NavigatePage("AUDIT") self:RequestAudit("") return end
+		self:NavigatePage(pages[index + 1] or "ACCOUNT_OVERVIEW")
+		self:RequestSection(self.Section == "resources" and "summary" or self.Section, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestSection(string section, string cursor)
+		if self.ProfileCode == "" then return end
+		_OperatorPlayerManagementUILogic:RequestDetail(self.ProfileCode, section, cursor or "")
+		_OperatorPlayerManagementUILogic._T.detailVisit = self.VisitId
+		_OperatorPlayerManagementUILogic._T.detailPage = self.PageId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDetail(table payload, boolean ok, string code)
+		if _OperatorPlayerManagementUILogic._T.detailVisit ~= self.VisitId then return end
+		if payload ~= nil and payload.targetProfileCode ~= self.ProfileCode then return end
+		if not ok or payload == nil then
+			self:SetText("PageHost/GridPage/Coverage", "상세를 불러오지 못했습니다. " .. tostring(code))
+			return
+		end
+		local rows = payload.rows or {}
+		if self.PageId == "ACCOUNT_OVERVIEW" and rows[1] ~= nil then
+			local summary = rows[1]
+			local wallet = type(summary.resources) == "table" and type(summary.resources.wallet) == "table" and summary.resources.wallet or {}
+			local progression = type(summary.progression) == "table" and summary.progression or {}
+			local counts = type(summary.counts) == "table" and summary.counts or {}
+			rows = { { profileCode = summary.profileCode, expeditionName = summary.expeditionName,
+				expeditionLevel = progression.level, gold = type(summary.resources) == "table" and summary.resources.gold or nil,
+				dimensionCrystal = wallet.dimension_crystal, expeditionToken = wallet.expedition_token,
+				activeCharacters = counts.activeCharacters, availability = summary.availability,
+				presence = summary.presence, errors = summary.errors } }
+			self.Rows = rows
+			self:BindAccountRows(rows)
+		else
+			if self.PageId == "ACCOUNT_RESOURCES" and rows[1] ~= nil and rows[1].kind ~= "GOLD" then rows = self:ResourceRows(rows[1]) end
+			self.Rows = rows
+			self:BindDetailRows(rows)
+		end
+		local complete = payload.enumerationComplete == true and "이 분류의 마지막입니다." or "다음 항목이 있습니다."
+		self:SetText("PageHost/GridPage/Coverage", "저장된 정보입니다. 표시 " .. tostring(payload.returnedCount or #rows) .. " / 확인 " .. tostring(payload.totalKnownCount or #rows) .. ". " .. complete)
+		log("DE-OPS GRID_BIND rows=" .. tostring(#rows) .. " page=" .. self.PageId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ResourceRows(table summary)
+		local rows = {}
+		local resources = type(summary.resources) == "table" and summary.resources or summary
+		local wallet = type(resources.wallet) == "table" and resources.wallet or {}
+		table.insert(rows, { name = "메소", id = "gold", kind = "GOLD", quantity = resources.gold })
+		table.insert(rows, { name = "차원결정", id = "dimension_crystal", kind = "WALLET", quantity = wallet.dimension_crystal })
+		table.insert(rows, { name = "원정대 토큰", id = "expedition_token", kind = "WALLET", quantity = wallet.expedition_token })
+		table.insert(rows, { name = "차원결정 조각", id = "dimension_crystal_fragment", kind = "WALLET", quantity = wallet.dimension_crystal_fragment })
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindDetailRows(table rows)
+		-- Clears every cell first so an account row cannot leak into a character or event row.
+		local names = { "Code", "Name", "Level", "Gold", "Crystal", "Token", "Members", "State" }
+		for index = 1, 3 do
+			local row = rows[index]
+			local prefix = "PageHost/GridPage/Row" .. tostring(index)
+			self:SetEnabled(prefix, row ~= nil)
+			for _, name in ipairs(names) do self:SetText(prefix .. "/" .. name, "") end
+			if row ~= nil then
+				local body = type(row.value) == "table" and row.value or row
+				local id = body.characterId or body.eventId or body.flagId or body.messageId or body.campaignId
+					or body.instanceId or body.templateId or row.id or ""
+				local title = body.displayName or body.baseName or body.name or body.message or body.title or ""
+				if title == "" then title = "이름 확인 불가" end
+				local level = body.level or body.quantity or body.status or body.priority
+				self:SetText(prefix .. "/Code", tostring(id))
+				self:SetText(prefix .. "/Name", tostring(title))
+				self:SetText(prefix .. "/Level", level == nil and "" or tostring(level))
+				self:SetText(prefix .. "/State", tostring(body.roleTag or body.kind or body.enabled or ""))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenSectionRow(table row)
+		if self.PageId == "ACCOUNT_RESOURCES" or self.PageId == "ACCOUNT_EQUIPMENT" or self.PageId == "ACCOUNT_STACKABLES" then
+			self.DraftKind = "RECLAIM"
+			self.DraftAssetKind = row.kind or (self.PageId == "ACCOUNT_EQUIPMENT" and "EQUIPMENT" or "STACKABLE")
+			self.DraftAssetId = tostring(row.id or row.instanceId or "")
+			self:NavigatePage("RECLAIM_EDIT")
+			self:SetText("PageHost/ActionPage/ErrorText", "")
+			self:SetText("PageHost/ActionPage/Body", "대상 " .. self.ProfileCode .. "\n" .. _OperatorAccountPresenterLogic:DetailLine(row) .. "\n수량은 확인 시점의 숫자로 고정됩니다.")
+			self:SetInput("PageHost/ActionPage/Quantity", self.DraftAssetKind == "EQUIPMENT" and "1" or "")
+			self:SetText("PageHost/ActionPage/CommitButton", "회수 실행")
+			_OperatorPlayerManagementUILogic._T.commitActionId = ""
+			return
+		end
+		self:NavigatePage("OPERATION_RESULT")
+		self:SetText("PageHost/ResultPage/Body", _OperatorAccountPresenterLogic:DetailLine(row))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginCompensation()
+		self.DraftKind = "COMPENSATION"
+		self:SetText("PageHost/ActionPage/ErrorText", "")
+		self:NavigatePage("COMPENSATION_EDIT")
+		self:SetText("PageHost/ActionPage/Body", "대상 " .. self.ProfileCode .. "\n템플릿 ID는 수량 칸에 입력합니다. 수신 UserId는 서버가 확인합니다.")
+		self:SetText("PageHost/ActionPage/QuantityLabel", "템플릿")
+		self:SetText("PageHost/ActionPage/CommitButton", "보상 우편 보내기")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginRestriction()
+		self.DraftKind = "RESTRICT"
+		self:NavigatePage("RESTRICT_EDIT")
+		self:SetText("PageHost/ActionPage/Body", "게임 내 신규 경제 작업 제한입니다. 로그인 차단이나 플랫폼 정지가 아닙니다.\n대상 " .. self.ProfileCode .. "\n수량 칸에 MARKET, SHOP, EQUIPMENT 중 범위를 입력하고 사유를 적습니다. 0시간은 해제입니다.")
+		self:SetInput("PageHost/ActionPage/Quantity", "24")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginNotice()
+		self.DraftKind = "NOTICE"
+		self:NavigatePage("RECLAIM_EDIT")
+		self.PageId = "NOTICE_EDIT"
+		self:Show("RECLAIM_EDIT")
+		self.PageId = "NOTICE_EDIT"
+		self:SetText("PageTitle", "즉시 공지")
+		self:SetText("PageHost/ActionPage/Body", "즉시 공지는 서버가 현재 적용하는 발행 범위로 전송됩니다. 사유 칸의 문장이 공지 본문입니다.")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReviewDraft()
+		local reason = self:Input("PageHost/ActionPage/Reason")
+		local quantity = self:Input("PageHost/ActionPage/Quantity")
+		local caseId = self:Input("PageHost/ActionPage/CaseId")
+		if #reason < 4 then self:SetText("PageHost/ActionPage/ErrorText", "사유는 4자 이상이어야 합니다.") return end
+		self:SetText("PageHost/ActionPage/ErrorText", "")
+		if self.DraftKind == "RECLAIM" then
+			_OperatorPlayerManagementUILogic:RequestPreview(self.ProfileCode, self.DraftAssetKind, self.DraftAssetId, quantity, reason)
+			return
+		end
+		if self.DraftKind == "RESTORE" then
+			local bridge = _OperatorPlayerManagementUILogic:Bridge()
+			if bridge == nil then return end
+			self._T.restorePreviewRequest = "restore-preview-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+			_GameRequestBridgeFeatureLogic:RequestPreviewOperatorRestore(bridge, _HttpService:JSONEncode({
+				sourceOperationId = self._T.restoreSource or "", reason = reason }), self._T.restorePreviewRequest)
+			return
+		end
+		if self.DraftKind == "COMPENSATION" then
+			self:RequestCompensationPreview(quantity, reason, caseId)
+			return
+		end
+		if self.DraftKind == "RESTRICT" then
+			self:SubmitForm("opsrestrict", { profileCode = self.ProfileCode, scope = caseId, hours = quantity, caseId = reason })
+			return
+		end
+		if self.PageId == "NOTICE_EDIT" or self.DraftKind == "NOTICE" then
+			self:SubmitForm("notice", { message = reason })
+			return
+		end
+		self:SetText("PageHost/ActionPage/ErrorText", "이 화면에서는 검토할 작업이 없습니다.")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyPreview(table payload, boolean ok, string code)
+		if not ok or payload == nil then
+			self:SetText("PageHost/ActionPage/ErrorText", tostring(code))
+			return
+		end
+		self._T.previewId = payload.previewId
+		self._T.highRisk = payload.highRisk == true
+		_OperatorPlayerManagementUILogic._T.commitActionId = ""
+		local lines = "대상 " .. tostring(payload.targetProfileCode) .. " / " .. tostring(payload.expeditionName)
+		for _, change in ipairs(payload.changes or {}) do
+			lines = lines .. "\n" .. tostring(change.kind) .. " " .. tostring(change.id) .. "  " .. tostring(change.before) .. " -> " .. tostring(change.after)
+		end
+		lines = lines .. _OperatorOperationPresenterLogic:Impact(payload.impact, payload.changes)
+		self:NavigatePage("RECLAIM_REVIEW")
+		self:SetText("PageHost/ActionPage/Body", lines)
+		self:SetText("PageHost/ActionPage/CommitButton", "회수 실행")
+		log("DE-OPS RECLAIM_REVIEW_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CommitDraft()
+		if self._T.previewId == nil or self._T.previewId == "" then
+			self:SetText("PageHost/ActionPage/ErrorText", "먼저 서버에서 영향을 확인하세요.")
+			return
+		end
+		if self.DraftKind == "COMPENSATION" then self:CommitCompensation() return end
+		if self.DraftKind == "RESTORE" then self:CommitRestore() return end
+		_OperatorPlayerManagementUILogic:RequestCommit(self._T.previewId, self._T.highRisk == true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCommit(table payload, boolean ok, string code)
+		self:NavigatePage("OPERATION_RESULT")
+		self:SetText("PageHost/ResultPage/Body", _OperatorOperationPresenterLogic:Describe(payload, ok, code))
+		self._T.operationId = payload ~= nil and payload.operationId or ""
+		log("DE-OPS RESULT_READY code=" .. tostring(code))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestCompensationPreview(string templateId, string reason, string caseId)
+		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		if bridge == nil then return end
+		self._T.mailRequest = "mail-preview-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorCompensation(bridge, _HttpService:JSONEncode({
+			targetProfileCode = self.ProfileCode, templateId = templateId, reason = reason, caseId = caseId }), self._T.mailRequest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CommitCompensation()
+		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		if bridge == nil or self._T.mailActionId ~= nil and self._T.mailRequestInFlight == true then return end
+		if self._T.mailActionId == nil or self._T.mailActionId == "" then
+			self._T.mailActionId = "mail-commit-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		end
+		self._T.mailRequestInFlight = true
+		_GameRequestBridgeFeatureLogic:RequestCommitOperatorCompensation(bridge, _HttpService:JSONEncode({ previewId = self._T.previewId }), self._T.mailActionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SubmitForm(string actionId, table fields)
+		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		if bridge == nil then return end
+		local action = "form-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		self._T.formRequest = action
+		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({ actionId = actionId, fields = fields }), action)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginExport()
+		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		if bridge == nil or self.ProfileCode == "" then return end
+		self._T.exportRequest = "export-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		_GameRequestBridgeFeatureLogic:RequestBeginOperatorAccountExport(bridge, _HttpService:JSONEncode({ targetProfileCode = self.ProfileCode }), self._T.exportRequest)
+		self:NavigatePage("OPERATION_RESULT")
+		self:SetText("PageHost/ResultPage/Body", "선택한 계정의 읽기 전용 내보내기를 요청했습니다. 완료 전에는 전체 내보내기 완료라고 표시하지 않습니다.")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CommitRestore()
+		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		if bridge == nil then return end
+		if self._T.restoreActionId == nil or self._T.restoreActionId == "" then
+			self._T.restoreActionId = "restore-commit-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		end
+		_GameRequestBridgeFeatureLogic:RequestCommitOperatorRestore(bridge, _HttpService:JSONEncode({ previewId = self._T.previewId }), self._T.restoreActionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestAudit(string cursor)
+		_OperatorPlayerManagementUILogic:RequestAudit(cursor == "" and "" or "next-audit")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAudit(table payload, boolean ok, string code)
+		if not ok or payload == nil then
+			self:SetText("PageHost/GridPage/Coverage", tostring(code))
+			return
+		end
+		self.Rows = payload.rows or {}
+		self:BindDetailRows(self.Rows)
+		self:SetText("PageHost/GridPage/Coverage", payload.enumerationComplete and "이 운영자 원장의 마지막입니다." or "다음 감사 항목이 있습니다.")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenAudit(string operationId)
+		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		if bridge == nil then return end
+		self._T.auditDetailRequest = "audit-detail-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		_GameRequestBridgeFeatureLogic:RequestGetOperatorAuditDetail(bridge, operationId, self._T.auditDetailRequest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowCatalog(string pageId)
+		self:NavigatePage(pageId)
+		local admin = _OperationsAdminUILogic.AdminSnapshot or {}
+		local rows = {}
+		if pageId == "EVENTS" then rows = admin.events or {}
+		elseif pageId == "ANNOUNCEMENTS" then rows = admin.messages or {}
+		elseif pageId == "FLAGS" then rows = admin.flags or {}
+		elseif pageId == "GLOBAL_MAIL" then rows = admin.campaigns or {} end
+		self.Rows = rows
+		self:BindDetailRows(rows)
+		self:SetText("PageHost/GridPage/Coverage", "마지막으로 받은 운영 스냅샷입니다. 새로고침으로 권한을 다시 확인합니다.")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshResult()
+		if self._T.operationId == nil or self._T.operationId == "" then return end
+		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		if bridge == nil then return end
+		self._T.statusRequest = "status-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		_GameRequestBridgeFeatureLogic:RequestGetOperatorOperation(bridge, self._T.operationId, self._T.statusRequest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunTool(string action)
+		if self.PageId ~= "TEST_TOOLS" then return end
+		local command = ""
+		if action == "PageHost/ToolsPage/Events" then return end
+		self:SetText("PageHost/ToolsPage/Hint", "테스트 동작은 각 버튼의 서버 명령을 사용합니다. 게시 빌드에서는 거절됩니다.")
+		if command ~= "" then _OperationsAdminUILogic:OpenCommandConsole(command) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWorkspaceResult(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if event.Action == "PreviewOperatorRestore" and envelope.clientActionId == self._T.restorePreviewRequest then
+			self._T.restorePreviewRequest = ""
+			if envelope.ok and payload ~= nil then
+				self._T.previewId = payload.previewId
+				self._T.restoreActionId = ""
+				self:SetText("PageHost/ActionPage/Body", "원 회수 " .. tostring(payload.sourceOperationId) .. "\n" .. tostring(payload.notRestored))
+			else self:SetText("PageHost/ActionPage/ErrorText", tostring(envelope.code)) end
+		elseif event.Action == "CommitOperatorRestore" and envelope.clientActionId == self._T.restoreActionId then
+			self:ApplyCommit(payload, envelope.ok, envelope.code)
+		elseif event.Action == "PreviewOperatorCompensation" and envelope.clientActionId == self._T.mailRequest then
+			self._T.mailRequest = ""
+			if envelope.ok and payload ~= nil then
+				self._T.previewId = payload.previewId
+				self.DraftKind = "COMPENSATION"
+				self:NavigatePage("COMPENSATION_REVIEW")
+				self:SetText("PageHost/ActionPage/Body", "대상 " .. tostring(payload.targetProfileCode) .. "\n" .. tostring(payload.title) .. "\n" .. tostring(payload.message))
+			else self:SetText("PageHost/ActionPage/ErrorText", tostring(envelope.code)) end
+		elseif event.Action == "CommitOperatorCompensation" and envelope.clientActionId == self._T.mailActionId then
+			self._T.mailRequestInFlight = false
+			self:ApplyCommit(payload, envelope.ok, envelope.code)
+		elseif event.Action == "ExecuteOperatorForm" and envelope.clientActionId == self._T.formRequest then
+			self._T.formRequest = ""
+			self:ApplyCommit(payload, envelope.ok, envelope.code)
+		elseif event.Action == "GetOperatorAuditDetail" and envelope.clientActionId == self._T.auditDetailRequest then
+			self._T.auditDetailRequest = ""
+			self:NavigatePage("OPERATION_RESULT")
+			local intent = payload ~= nil and payload.intent or nil
+			local result = payload ~= nil and payload.result or nil
+			local actionName = tostring(intent and intent.action or "")
+			self:SetText("PageHost/ResultPage/Body", "작업 " .. tostring(payload and payload.operationId or "")
+				.. "\n요청 " .. (actionName ~= "" and actionName or "기록 없음")
+				.. "\n결과 " .. tostring(result and result.effectState or "결과 기록 없음")
+				.. (actionName == "RECLAIM_ASSETS" and "\n회수한 자산만 되돌릴 수 있습니다. 장착, 탐험, 자동 탐험, 보상, 에너지는 복구하지 않습니다." or ""))
+			if actionName == "RECLAIM_ASSETS" and result ~= nil and result.effectState == "COMMITTED" then
+				self._T.restoreSource = payload.operationId
+				self.DraftKind = "RESTORE"
+				self:NavigatePage("RESTORE_REVIEW")
+				self:SetText("PageHost/ActionPage/Body", "원 회수 " .. tostring(payload.operationId) .. "\n되돌리는 범위는 회수한 자산입니다.")
+				self:SetText("PageHost/ActionPage/CommitButton", "회수한 자산 복원")
+			end
+		elseif event.Action == "BeginOperatorAccountExport" and envelope.clientActionId == self._T.exportRequest then
+			self._T.exportRequest = ""
+			local report = payload ~= nil and payload.report or nil
+			self:SetText("PageHost/ResultPage/Body", envelope.ok and ("내보내기 조각을 받았습니다. 페이지 " .. tostring(report and report.page or "") .. " / " .. tostring(report and report.total or "")) or ("내보내기 실패 " .. tostring(envelope.code)))
+		elseif event.Action == "GetOperatorOperation" and envelope.clientActionId == self._T.statusRequest then
+			self._T.statusRequest = ""
+			local operation = payload ~= nil and payload.operation or nil
+			self:SetText("PageHost/ResultPage/Body", _OperatorOperationPresenterLogic:Describe(operation, envelope.ok, envelope.code))
+		end
+	end
+end

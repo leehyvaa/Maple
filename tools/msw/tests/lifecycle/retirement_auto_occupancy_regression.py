@@ -31,7 +31,7 @@ selections = {
     "FacilityStateDomainLogic": {"CreateState", "NormalizeState"},
     "FacilityStatePolicyLogic": None,
     "FacilityJobDomainLogic": {"GetJobRule", "GetJobRuleForState", "CountActiveScoutJobs",
-        "StartJob", "StartJob_ValidateCharacter", "StartJob_ResolveScoutSlot", "StartJob_ValidateKindRequirements"},
+        "StartJob", "StartJob_ValidateCharacter", "StartJob_ResolveScoutSlot", "StartJob_ValidateKindRequirements", "CountActiveMembers"},
     "FacilityTrainingDomainLogic": {"AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind"},
     "FacilityTrainingPolicyLogic": {"NormalizeCharacter", "AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind"},
     "FacilityScoutPolicyLogic": {"GetScoutConfig"},
@@ -40,7 +40,8 @@ selections = {
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog", "GetMaxLevel"},
-    "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount"},
+    "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
+        "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
     "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "IsRetirementRewardKind"},
     "ResourceLedgerCatalogLogic": None,
@@ -77,6 +78,10 @@ skill.SystemRules = lua.table_from({r["ruleId"]: float(r["numberValue"]) for r i
     if r["enabled"] == "true" and r["numberValue"]})
 skill.SlotUnlocks = lua.table_from([{"minPromotion": int(r["minPromotion"]), "slotCount": int(r["slotCount"])}
     for r in rows("SkillSlotUnlockData.csv") if r["enabled"] == "true"], recursive=True)
+# Retirement eligibility uses the authored unique-level ceiling during normalization.
+power = skill.ParseSkillPowerScoreData(skill, dataset("SkillPowerScoreData.csv"), skill.SystemRules)
+assert power and power.powerScores is not None
+skill.PowerScores = power.powerScores
 skill.IsReady = True
 starter = rows("StarterRosterData.csv")[0]
 g.starter = lua.table_from(starter)
@@ -134,12 +139,21 @@ function fixture(autoState, autoMember)
     characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 1, characters = {
         {characterId = starter.characterId, templateId = starter.templateId, uniqueSkillId = starter.uniqueSkillId,
             level = _CharacterProgressionRepositoryLogic:GetMaxLevel(), pendingLevelUps = {count = 0},
-            potential = 0, promotion = 0, runLockId = "", instructorId = "", retired = false}
+            potential = 0, promotion = 0, runLockId = "", instructorId = "", retired = false},
+        {characterId="reserve-1",retired=false}, {characterId="reserve-2",retired=false}, {characterId="reserve-3",retired=false}
     }}))
     saved, attempts, saveFails = payloads(), 0, false
 end
-function retire(reward, action)
-    return app:StartRetirementMode(owner, starter.characterId, "", reward or "CURRENCY", action or "retire-original")
+_UniqueSkillEvolutionCatalogLogic = {Get = function() return {stage = 1, stageSkillId = "legacy-skill"} end, NormalizeSelection = function() return false end}
+function _CharacterDomainLogic:MigrateRetiredSlotSkills() return false end
+function _FacilityTrainingPolicyLogic:NormalizeCharacter(character) return character end
+function _FacilityLogic:BuildRetirementCandidate(character, skillId)
+    if skillId == nil or skillId == "" then return {ok = false, code = "LEGACY_SKILL_REQUIRED"} end
+    if skillId == "ULTIMATE" then return {ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN"} end
+    return {ok = true, skillId = skillId, legacyLevel = 2, source = "UNIQUE", originInstructorId = ""}
+end
+function retire(action)
+    return app:StartRetirementMode(owner, starter.characterId, "legacy-skill", "INSTRUCTOR", action or "retire-original")
 end
 function genericRetire()
     return app:StartLifecycleJob(owner, "RETIRE", starter.characterId, "retire-generic")
@@ -162,7 +176,8 @@ class RetirementAutoOccupancyRegression(unittest.TestCase):
                     assert(pending:HasActiveJobForCharacter(starter.characterId))
                     local before = payloads()
                     local result = "{reward}" == "GENERIC" and genericRetire() or retire("{reward}")
-                    assert(not result.ok and result.code == "CHARACTER_BUSY",
+                    local expected = "{reward}" == "GENERIC" and "RETIREMENT_RULE_CHANGED" or "CHARACTER_BUSY"
+                    assert(not result.ok and result.code == expected,
                         "auto member retirement accepted: " .. tostring(result.code))
                     assertUnchanged(before)
                     assert(attempts == 0)
@@ -176,7 +191,7 @@ class RetirementAutoOccupancyRegression(unittest.TestCase):
                     assert(retire().ok)
                     local job = pending:GetData().lifecycle.jobs.JOB_1
                     assert(job.kind == "RETIRE" and job.state == "READY")
-                    assert(job.retirementRewardKind == "CURRENCY")
+                    assert(job.retirementRewardKind == "INSTRUCTOR" and job.legacySkillId == "legacy-skill")
                     assert(pending:HasActiveJobForCharacter(starter.characterId))
                     local before, count = payloads(), attempts
                     assert(retire().ok)

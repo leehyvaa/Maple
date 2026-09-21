@@ -39,23 +39,6 @@ script GameRequestBridgeSeasonLogic extends Logic
 	end
 
 	@ExecSpace("Server")
-	method void RequestClaimFirstEscapeReward(GameRequestBridgeComponent s, string offerId, string skillId, string clientActionId)
-		-- Verify the engine caller before accessing the client-supplied component reference.
-		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ offerId, skillId, clientActionId }) then return end
-		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimFirstEscapeReward", function()
-			local userId = callerUserId
-			_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimFirstEscapeReward", userId, clientActionId, function()
-				return _CommerceApplicationLogic:ClaimFirstEscapeReward(
-					s.Entity, offerId, skillId, clientActionId)
-			end)
-		end)
-	end
-
-
-
-	@ExecSpace("Server")
 	method void RequestGetSeason(GameRequestBridgeComponent s, string requestId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end

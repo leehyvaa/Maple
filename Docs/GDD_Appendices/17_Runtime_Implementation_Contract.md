@@ -26,7 +26,9 @@ autoRuns = PendingJobs에서 squadId별 한 개
 - 자동 탐험은 소대별로 독립 저장한다.
 - 대원이 수동 Run 또는 자동 Job에 잠겨 있으면 다른 충돌 출전을 막는다.
 - 진행 중인 소대를 열면 저장된 정지점 또는 자동 상태에서 이어간다.
-- 신규 live 자동 작업은 취소로 출전 전 상태를 복구하지 않는다. 같은 탐험을 수동으로 넘긴 뒤 정상 포기·정산하며 입장 비용을 다시 소모하지 않는다. 기존 비-live 작업의 취소 호환은 유지한다.
+- 수동·자동과 수동 탐험 속 AI 라이벌은 `ManualProgressionCargoSupportLogic`의 같은 가방 로직을 사용한다. 전투·이벤트·미니게임의 획득 행동에서 장비·스킬석·소모품·`MATERIAL`/`GATHERING_MATERIAL`을 실제 `recoveredItems`에 넣는다. 자동 라이벌 전투와 수동 NPC 충돌은 사본 안에서 양측 가방을 채운 후 같은 `BuildRivalPlunderPlan`/`ApplyRivalPlunderPlan`을 실행하며, 부분 실패는 공개하지 않는다. NPC의 미니게임·몬스터 보상도 자동 탐험과 같은 점수·전투·드롭 경로를 사용한다. `recoveredResources`/`recoveredItems`와 drop 영수증은 기존 저장 경계에 함께 기록하고 저장 성공 후 `ProjectClientCargo`로 공개한다.
+- `carriedRewardsMaterializedVersion=1`은 재료까지 포함한 공통 가방 전환을 나타낸다. 기존 `liveCarriedRewardsVersion=1`만 있는 저장은 완료본으로 오인하지 않는다. `EnsureCarriedRewardsCurrent`가 수동 재개/정산과 자동 복구에서 같은 가방을 보충하고, 자동 결과 생성은 전 파티 보상 보충 뒤 이 표식을 남긴다. 최종 지급은 실제 남은 가방과 보존율만 사용하며, 약탈로 잃은 아이템을 이력으로 다시 생성하지 않는다. 완료된 정산·과거 확정 약탈을 재분배하지 않는다. 구 저장의 약탈 outcome이 특정 아이템의 손실을 증명하는데 원본 drop 영수증이 없어 보충 시 그 아이템이 다시 생기는 경우에는 `AUTO_CARGO_LEGACY_PLUNDER_AMBIGUOUS`로 원본을 보존하고 복구를 거절한다. 이는 모든 구버전 약탈을 막는 조건이 아니다.
+- 신규 live 자동 작업은 R1 탐험 진입 팝업에서 미정산 작업을 취소할 수 있다. 취소는 PendingJob 제거를 저장한 뒤 체크포인트를 정리하며 시작 에너지는 환불하지 않는다. 완료된 `SETTLEMENT`는 기존 정산 확인 경로로 종료한다. 기존 비-live 작업은 종전 취소 자격과 시작 에너지 1회 환불 호환을 유지한다.
 
 ## 3. Run 시작과 경쟁 roster
 
@@ -79,7 +81,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 화면을 닫거나 다른 메뉴로 이동해도 이미 시작한 서버 Job·정산 상태는 유지된다.
 - 시작 시 고정 snapshot과 RUNNING Job을 저장한다. LiveAutoExplorationApplicationLogic이 같은 탐험 core를 한 행동씩 실행하고 저장 성공 뒤 공개 상태와 전투 기록을 전달한다. 미확인 전투 동안 다음 행동은 차단된다. 접속 종료·화면 이탈 중에는 마지막 저장 지점에서 대기한다. 종료 및 재생 확인 후 CLAIMABLE 정산은 확정된 체크포인트를 사용한다.
 - 결과 수령은 정산과 RunHistory 반영을 한 번만 수행한다.
-- 신규 live 작업은 `AUTO_TAKEOVER`로 같은 run·고정 입력·HP·보급·화물을 수동 인계한다. 미확인 전투가 있으면 전환을 예약하고, 다른 ActiveRun이 있으면 거절한다. 리그 인계는 현재 경기 모드 변경까지 같은 UoW로 저장한다. 신규 작업의 취소는 거절하며 기존 비-live 작업만 종전 취소·잠금 해제 규칙을 유지한다.
+- 신규 live 작업은 `AUTO_TAKEOVER`로 같은 run·고정 입력·HP·보급·화물을 수동 인계한다. 미확인 전투가 있으면 전환을 예약하고, 다른 ActiveRun이 있으면 거절한다. 리그 인계는 현재 경기 모드 변경까지 같은 UoW로 저장한다. live 미정산 작업 취소는 시작 에너지를 환불하지 않고 저장 성공 뒤 체크포인트를 정리하며, 기존 비-live 작업만 종전 시작 에너지 환불 규칙을 유지한다.
 - 기존 자동 저장은 소대별 Job 구조로 migration한다.
 
 ## 6. 노드 활동
@@ -98,6 +100,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 감각 실패는 쇠창살 또는 화살 회피 입력을 요구한다.
 - 미니게임 점수는 서버가 허용 범위와 현재 activity token을 검증해 결과로 변환한다.
 - `FARMING`과 `TREASURE_CHEST`의 공개 pending activity는 현재 `activityToken`, 서버가 계산한 `senseModifierBp`, `displayUnits.basisPointsPerPercent`·`displayUnits.minigameScoreMax`를 전달한다. Client는 이 값을 조작 보정과 점수 제출에 사용하며, 서버는 현재 token과 결과 종류·점수 범위를 다시 검증한다. `claimToken`, 함정 정의와 내부 판정 입력은 공개하지 않는다.
+- 저장된 `runtimeGraphSchemaReady`는 `nodeFunctionCooldownRuleVersion=node-function-cooldown-v3`일 때만 재개 검증의 빠른 경로에 사용할 수 있다. 규칙 버전 누락·빈 값·v1·v2는 기존 점유/쿨다운 정규화를 거치며, 함정 단계가 바뀌어도 고정 `claimToken`으로 유효한 채집 점유를 보존한다. 지원하지 않는 버전 문자열은 준비 표식과 무관하게 `RECOVERY_REQUIRED`로 거절하고, 실패한 수동 명령의 정규화·점유 변경은 원본 Run에 게시하지 않는다.
 
 ### 6.3 사건과 조우
 
@@ -121,12 +124,13 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - native physics, Client FPS, sprite frame은 판정에 관여하지 않는다.
 - 한 전투의 step 수와 replay cue 크기에 상한을 둔다.
 
-`HeadlessCombatLogic:RunBattle(combatantSnapshots, encounter, seed)`는 `InitializeBattleState → EmitBattleSpawnCues → RunBattleTickLoop → AssembleBattleResult`로 실행한다. 실제 틱 처리 순서는 [부록 18 §14.3](18_Technical_Design_Document.md#143-step과-budget)에 둔다. 전투 상한은 일반 1,800틱·보스 2,400틱이며 `TIMEOUT_WINNER=MONSTER`다. `EvaluateWinner`는 아군 전멸을 먼저 확인하므로 양 팀 전멸도 MONSTER로 판정한다.
+`HeadlessCombatLogic:RunBattle(combatantSnapshots, encounter, seed)`는 `InitializeBattleState → EmitBattleSpawnCues → RunBattleTickLoop → AssembleBattleResult`로 실행한다. 실제 틱 처리 순서는 [부록 18 §14.3](18_Technical_Design_Document.md#143-step과-budget)에 둔다. 전투 상한은 일반 1,800틱·보스 2,400틱이며 `TIMEOUT_WINNER=MONSTER`다. 틱 시작 효과 뒤와 같은 틱의 `StepUnits` 뒤에 각각 승패를 확인하여 마지막 유닛 사망이 확정된 뒤 다음 틱 효과를 실행하지 않는다. `EvaluateWinner`는 아군 전멸을 먼저 확인하므로 양 팀 전멸도 MONSTER로 판정한다.
 
 ## 8. Client replay
 
 - 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. 확정 전투는 서버가 결과와 cue를 만들고 저장을 완료한 뒤 클라이언트에 공개한다. 수동은 `pendingBattle` 참조, 자동은 진행 체크포인트와 전투 이력으로 복구하며, 저장 실패 시 새 결과를 공개하지 않는다.
 - `PlacementCombatPresenterLogic`이 56칸 보드의 아바타·몬스터, HP 바·수치, 아군 MP 바, 이동·공격·피격·사망·드롭을 표시한다. MP 숫자 텍스트는 표시하지 않는다.
+- HP 0에서는 HP 표시와 이동을 종료하고 배우는 마지막 충돌 위치에 유지한다. `DEATH`에서 기존 드롭을 한 번 시작하며 일반 몬스터는 `dieRuid`를 Onetime으로 재생한다(0.18초 유지 + 0.17초 페이드). 보스는 `SPAWN.boss`로 구분해 0.35초 유지 + 0.25초 페이드를 적용하며 사망 재생 배속은 최대 1.5배로 제한한다(최소 0.4초). 아군·라이벌 아바타는 메이플 기본 `Dead` 사망 동작을 재생한다(1초 유지 + 0.35초 페이드). 사망 시계는 네이티브 초기화 뒤 시작하며 배속·일시정지를 따른다. 동시 사망은 병렬 진행하고 `END`는 충돌 대기열과 모든 사망 연출 종료 뒤 승패 마감을 시작한다. 일반 승리 0.4초·보스 승리 0.6초·패배 1.1초 마감 후 완료 콜백을 한 번 전달하며 기존 후속 2초 대기는 더하지 않는다. 건너뛰기는 즉시 퇴장하고 화면 이탈은 진행 중인 사망을 취소한다.
 - 현재 보드 진입 시 기존 횡스크롤 배우·속도/복귀 조작을 숨긴다. 내부 재생 시간·배속 처리가 남아 있다고 숨긴 버튼을 현재 사용자 흐름으로 문서화하지 않는다.
 - `WINDUP`에서 시작한 공격을 같은 대상의 `ATTACK`에서 중복 시작하지 않는다. MP cue는 `SkillVisualData.skill_power_strike`의 동작과 대상 부착 이펙트를 재생한다.
 - 렌더 계층은 육각 칸 → 아군·몬스터 배우 → 드롭 → HP·전투 문구다. 드롭 표시 슬롯은 재사용하며 비활성/수량 0 표시는 비운다.
@@ -144,12 +148,22 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - checkpoint와 autosave는 변경 key만 저장한다.
 - 새 수동 `StartRun`은 사전 검증 이후, 이전 CLAIMED run과 연결된 미확인 리그 결과를 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 ActiveRun을 교체한다. 이미 메모리에서만 복구된 pendingSettlement도 포함하며 보존 저장 실패 시 기존 완료 run을 유지한다. 불확실한 네이티브 저장은 기존 계정 차단·재접속 재로드를 따른다.
 - Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 key를 원자 저장한 뒤 전체 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
+- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`는 실제 최종 키가 하나이며 영수증이 없는 `Resources`의 AUDIO_SETTINGS/DISPLAY_SETTINGS/MUTATION_CONFIG와 `PendingJobs`의 SCOUT_PREFERENCE/AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER만 단일 값 Batch로 저장한다. AUTO_TAKEOVER의 한 키 경로는 미확인 전투의 전환 예약뿐이며 실제 인계는 PendingJobs·ActiveRun·Characters(+League)의 Transact를 유지한다. 같은 전투에 이미 전환을 예약한 반복 요청은 버전/ActiveRun 검증 후에만 no-op 응답한다. 다른 이유·키·추가 참여자·유료 영수증은 Transact다. 단일 Batch에도 전체 ACK·generation 대조·불확실 결과 차단과 UoW 메모리 복원을 동일하게 적용한다. 요청자가 저장 모드를 선택할 수 없으며 정산·지급 원자성은 완화하지 않는다.
 - UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
 - 13개 payload 소유자는 공유 읽기 캐시 `GetData()`와 분리된 명령 사본 `CreateWorkingCopy()`를 제공한다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 자격 검사 전에 공유 캐시의 주기·milestone을 계산하며, UoW 시작 전 거절에는 rollback이 실행되지 않는다. 이후 `BuildSnapshot`은 재계산 변화가 없으면 `Store`를 생략할 수 있다. 저장된 진행·facts·core에서 파생한 캐시 계산과 실제 수령의 `Store`·UoW Commit을 구분한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
 - UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave()`를 호출한다. Closing으로 신규 작업을 차단한 뒤 진행 중 계정 작업·저장·bootstrap을 최대 30초 기다리고 남은 dirty key를 재수집해 최종 저장한다. timeout·최종 저장 실패는 오류로 기록하며, 이미 진행 중인 요청을 취소했다고 처리하지 않는다. 강제 종료의 저장 보장으로 해석하지 않는다.
 - success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
+- `LIVE_INLINE_V1` reader는 항상 유지하고 writer만 `InlineSessionWritesEnabled`로 제어한다(기본 false). 선택한 inline 원문은 다른 모든 작업을 포함한 최종 PendingJobs 한 값과 같이 커밋하며 저장 성공 전 결과·새 참조를 게시하지 않는다. 소유 저장 제출 전 실패는 그 호출에서 만든 미게시 본문만 정리한다. 실제 native 제출 여부의 서버 로컬 객체 witness는 정리 판단에만 사용하며 인스턴스 간 fencing 증거가 아니다. 제출 이후 timeout/불완전 ACK/예외는 본문을 보존하고 기존 안전 차단으로 처리한다. 다른 작업 때문에 owner가 커지면 inline 본문들을 먼저 불변 main으로 외부화한 뒤 owner를 확정하며 세대가 바뀐 초안으로 덮어쓰지 않는다.
 - DataStorage를 전투 내부 tick·렌더링 OnUpdate·짧은 animation timer에서 직접 호출하지 않는다. 자동 `AUTO_STEP`은 서버 탐험 행동 단위 요청으로, 내부 전투 tick과 달리 완료된 행동 상태를 체크포인트에 저장한다. 저장 참조와 크기 제한은 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 재접속 시 수동 정지점, 소대별 자동 Job, 정산 대기 상태를 복구한다.
+- 자동 리플레이의 닫힌 구간+tail은 총 8청크 안에서 유지하고 초과 전 전체 원문으로 합친다. player `lastCombatReplay`를 별도 이력과 공유 저장한 경우에도 읽기/응답/다음 행동 전에 독립된 원문으로 복원한다. 새 본문 준비·main 성공·PendingJobs 확정·캐시/공개·이전 참조 차집합 삭제 순서와 구/신 reader 호환을 유지한다. writer 플래그 해제는 decoder 제거나 과거 저장본 복귀 권한이 아니다.
+- 크레딧 관측은 `DiagnosticLogLogic`의 제한된 서버 메모리 버킷으로 실제 네이티브 호출과 페이지를 기록한다. 키별 UTF-8·Transact 배수의 추정치이며 실제 플랫폼 잔액이 아니다. 관측 예외는 저장/조회 결과를 바꾸지 않는다. 공용 저장의 1000005는 즉시 재시도를 중단하고 원래 코드·재시도 가능 여부를 상위 CAS 루프까지 전달한다. 정상 탐험 간격을 늦추는 예산 차단은 추가하지 않는다.
+- 개인 우편의 온라인 ingest는 계정 작업 소유권을 확보한 뒤 읽는다. 준비 전·종료 중·다른 작업 중이면 DB를 읽지 않으며 로그인 훅은 기존 bootstrap 경계에서 직접 ingest한다. 배송 CAS 이후 수신자 revision 알림은 조회 힌트일 뿐 지급 근거가 아니다. 빈 큐는 30초 재확인, 알려진 배송 기한과 처리 대기는 기존 5초 polling, 직접 우편함 조회/중복 힌트는 계정별 5초 조회 한도로 동작한다. 조회 중 새 힌트는 다음 polling에 남기고 실패·stale 읽기는 빈 큐의 정상 revision으로 확정하지 않는다. 우편 수령 영수증·첨부 원자 지급은 그대로 유지한다.
+- 명시 우편함 갱신에서 배송 읽기 실패/stale·UoW/저장 실패는 RPC 실패로 전달한다. 5초 합치기 구간에도 직전 실패를 보존하여 재요청을 false OK로 바꾸지 않는다. 시도한 갱신은 이전 30초 idle deadline을 대체하고, 신선한 읽기 성공이 오류 상태를 해제한다. 이미 개인 우편이 영속 저장된 뒤 전역 배송 ACK만 실패한 경우는 DELIVERY_ACK_DEFERRED로 구분하여 지급/영수증을 되돌리거나 성공한 개인 우편을 감추지 않는다.
+
+- 개인 배송의 5초 조회 합치기·실패 재시도와 30초 빈 큐 재확인 간격은 인스턴스 경과 시간(`UtilLogic.ElapsedSeconds`)으로 계산한다. 서버 UTC 역행·정지가 갱신을 막거나 UTC 급증이 조회 한도를 우회하지 못하게 한다. 알려진 예약 배송의 `deliverAtUtcMs`는 별도로 유지하며 실제 배송·생성·만료 판정은 기존 UTC를 사용한다. 경과 시간·다음 확인 시각은 서버 메모리 전용으로 계정 payload에 저장하지 않는다.
+
+- 저장 지연 관측은 7구간 히스토그램을 함께 출력하며 정확한 p95/p99가 아닌 구간으로만 분석한다. `Activity/Observation` 행은 계정 대기/서버 작업, payload 수집, 로그인 전체/훅, live 캐시와 stale 대체값 관측이다. native 호출·바이트·크레딧에 합산하지 않으며 겹치는 상위/하위 시간을 더하지 않는다. 계정별 또는 지역 token과 `pcall`을 사용하고 진단 실패가 저장 결과·준비 완료 상태를 바꾸지 않는다. native와 Activity의 기본 합계 버킷 상한은 128개다.
 
 ## 10. 보안·성능
 
@@ -189,7 +203,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 - 4·6·8소대 시작점과 지도 이동
 - 다수 몬스터 전투와 지도 복귀
 - 채광·자물쇠·쇠창살·화살 미니게임 입력
-- 신규 live 자동의 취소 거절·수동 인계·전투 재접속·ACK 멱등성, 기존 비-live 작업의 취소 호환과 정산 멱등성
+- 신규 live 자동의 무환불 취소·저장 후 체크포인트 정리·수동 인계·전투 재접속·ACK 멱등성, 기존 비-live 작업의 취소 환불 호환과 정산 멱등성
 - 재접속 복구와 build/runtime error 부재
 
 검증이 끝나면 Maker를 Edit mode로 종료한다. UI 진입은 `Navigate` 경로와 전환 완료·소유권 로그로 검증하며 스크린샷에서 작은 텍스트·상태를 읽었다고 판정하지 않는다. 문서만 수정한 작업은 [릴리스 런북](../Operations/Release_Runbook.md)의 문서 변경 예외에 따라 링크·소스 대조를 검증한다.
@@ -200,7 +214,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 - `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.
 - 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
-- 리플레이 스키마는 2, `simRuleVersion=placement-hex-56-monster-skills-v9`다.
+- 리플레이 스키마는 2, `simRuleVersion=placement-hex-56-inherited-unique-v11`다. v11은 고유 슬롯과 일반 슬롯의 전승 고유를 각각 독립 상태로 실행하고 MP 3을 공유해 발동 가능한 액티브를 순환 사용한다. 기존 몬스터 스킬·패시브 표현 및 모든 고유 효과의 예약·만료 시각을 빈 틱 건너뛰기에 반영한다.
 - 스키마 2 미만 또는 현재 보드 규칙 버전과 다른 구버전 리플레이는 결과만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다. 스키마가 2라는 이유만으로 현재 보드 재생 호환을 보장하지 않는다.
 - 수동 진행 런은 replay cue 스트림을 저장하지 않는다.
 - **`PATROL_BEGIN` / `PATROL_STEP` 호환 창은 2026-07-28에 닫혔다.** 서버는 v9부터 발행하지 않고,
@@ -223,14 +237,16 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 | 등급 | cue | 처리 |
 |---|---|---|
-| 미소비 evidence | `STATE`, `ATTACK_BOX`, `IFRAME_BLOCK`, `MISS` | `EMIT_EVIDENCE_CUES=0`이면 **애초에 발행하지 않는다**. 드롭도 강등도 아니다 |
-| 연출 전용 | `MOVE_TO`, `MOVE_SAMPLE`, `CHASE_TARGET`, `DETECT`, `PIERCE`, `STATUS_ADD`, `STATUS_EXPIRE`, `STATUS_DISPEL`, `SHIELD_ADD`, `SHIELD_EXPIRE` 및 켜진 evidence cue | 포화 시 강등(`degradedCues++`), `budgetOk` 불변 |
+| 미소비 evidence | `STATE`, `ATTACK_BOX` | `EMIT_EVIDENCE_CUES=0`이면 **애초에 발행하지 않는다**. 드롭도 강등도 아니다 |
+| 연출 전용 | `MISS`, `IFRAME_BLOCK`, `MOVE_TO`, `MOVE_SAMPLE`, `CHASE_TARGET`, `DETECT`, `PIERCE`, `STATUS_ADD`, `STATUS_EXPIRE`, `STATUS_DISPEL`, `SHIELD_ADD`, `SHIELD_EXPIRE` 및 켜진 evidence cue | 포화 시 강등(`degradedCues++`), `budgetOk` 불변 |
 | 예약 영역 사용 | 위 두 분류 이외의 cue. `CELL_MOVE`, `MP`, `MANA_SKILL`, `DAMAGE`, `HEAL`, `DEATH`, `END`, `SPAWN`, `WINDUP`, `PROJECTILE*`, `STATUS_TICK` 등 | 예약 구간을 사용할 수 있으나 전체 `MAX_CUES` 상한은 유지 |
 
 미소비 evidence cue를 게이트하는 근거는 계측이다. v7까지 리플레이 페이로드의 43~51%가
 `RouteReplayCue`에 분기가 없는 cue였다. 재현이 필요할 때만 플래그를 1로 올린다.
 
-따라서 연출 강등 시 모션·상태·보호막 표시 일부가 생략될 수 있지만 승패·HP·사망 시점은 보존된다. 권위 증거까지
+`MISS`·`IFRAME_BLOCK`은 기존 `type/tick/sourceId/targetId`만 전달하는 결과 표시 cue이며 디버그 플래그와 무관하게 소비한다. 완전 흡수 `BLOCK`은 기존 `DAMAGE.absorbed/amount`를 재사용한다. cue 상한·예약량·디버그 기본값은 늘리지 않는다.
+
+따라서 연출 강등 시 회피·차단·모션·상태·보호막 표시 일부가 생략될 수 있지만 승패·HP·사망 시점은 보존된다. 권위 증거까지
 넘치면 그때는 기존대로 `droppedCues`와 `CUE_BUDGET_EXHAUSTED` 오류로 남는다.
 결정론 진단의 `cueReserve` 계약이 이 우선순위를 게이트한다.
 
@@ -247,19 +263,19 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 ### 배치 좌표 계약
 
-`PlacementCombatGridLogic`의 56칸 육각 좌표가 서버·보드 공통 기준입니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 구형 `ApplyEffect`의 적 대상 효과에는 인접 칸 검사가 별도로 남아 있어 모든 효과가 무기 사거리를 공유한다고 해석하지 않습니다.
+`PlacementCombatGridLogic`의 56칸 육각 좌표가 서버·보드 공통 기준입니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 보드 위 적 대상 `ApplyEffect`도 현재 시전자의 `rangeCells`를 상한으로 육각 거리를 검사합니다. 효과 자체의 대상 규칙·조건 검사는 별도로 유지합니다.
 
 셀 ID는 위에서부터 행마다 왼쪽→오른쪽으로 1~56, 행·열 인덱스는 0부터 시작한다. 홀수 행을 오른쪽으로 이동시킨 육각 보드에서 `gridQ = column - floor(row / 2)`, `gridR = row`로 거리를 계산한다. `positionMilli`는 기존 소비자 호환 필드이며 1차원 거리를 현재 전투 판정에 사용하지 않는다. 기본 아군은 19·27·35(추가 슬롯 11·43), 적 기본 목록은 22·30·38·14·46이다.
 
 양 팀 모두 사거리 밖에서는 빈칸을 BFS로 탐색해 한 칸 이동한다. 이웃 셀은 ID 순으로 방문하고, 현재 대상의 경로가 막히면 다른 살아 있는 적으로 향하는 경로를 확인한다. 가능한 빈칸이 없으면 현재 셀을 유지한다. 좌우 영역 제한은 초기 배치에만 적용한다.
 
-### MP 시험 발동 계약
+### MP 고유 스킬 발동 계약
 
-- `PlacementCombatManaLogic`은 아군 `mp=0`, `maxMp=3`, 적 기본 `maxMp=0`으로 초기화한다.
+- `PlacementCombatManaLogic`은 아군 `mp=0`, `maxMp=3`, 적 기본 `maxMp=0`으로 초기화한다. 패시브 고유 스킬 보유자는 `maxMp=0`이며 MP 발동에 참여하지 않는다.
 - 상대 팀에 실제 HP 피해를 준 이벤트마다 공격자는 +1, 생존 피격자는 +0.5를 얻는다. 지속 피해도 포함한다. 빗나감·0 피해·보호막 전부 흡수는 충전하지 않는다.
 - `TryCast`는 기절·선딜·회복·쿨다운 처리를 지난 행동 가능한 결정에서 실행한다. MP가 가득 차면 일반 공격 선택보다 먼저 전량 소모하고 발동 횟수를 증가시킨다. 다음 행동·결정 틱을 의사결정 주기 뒤로 잡고 `RECOVERY`로 전환한다.
-- `ExecuteSkill`은 `MANA_SKILL(skillId=보유 고유 스킬 ID, targetId, castCount)` cue 및 진단 로그와 함께 `GetCombatRule`의 실제 피해·버프·약화를 적용한다. 공격·디스오더는 사거리 내 살아 있는 적이 있어야 MP를 소모하며 자기 버프는 시전자를 대상으로 한다. 연타는 동일 시전 안에서만 피격 무적을 우회하며, 시전 전 무적은 유지한다. 시간제 스탯 보정은 재시전 시 갱신하고 만료 시 해당 증감분만 복원한다. 클라이언트는 네이티브 공격/시전 모션 시작 신호에 맞춰 메이플 이름·시전자 이펙트를 표시하고, 유효한 대상이 있을 때만 해당 타격 이펙트를 표시한다. 패시브는 MP 발동에서 제외하고 서버에서 스탯·주기 회복 효과를 처리한다.
-- 일반 스킬 선택의 `MANA_SEAL` 처리를 MP 시험 발동의 침묵 보장으로 해석하지 않는다. 실제 MP 효과·콘텐츠별 최대 MP·전용 침묵·사거리·실패 환급은 후속 범위다. 외부 참고 구현의 `SkillCheck`와 동등하지 않다.
+- `ExecuteSkill`은 `MANA_SKILL(skillId=보유 고유 스킬 ID, targetId, castCount)` cue 및 진단 로그와 함께 `GetCombatRule`의 실제 피해·버프·약화를 적용한다. 공격·디스오더는 사거리 내 살아 있는 적이 있어야 MP를 소모하며 자기 버프는 시전자를 대상으로 한다. 연타는 동일 시전 안에서만 피격 무적을 우회하며, 시전 전 무적은 유지한다. 시간제 스탯 보정은 재시전 시 갱신하고 만료 시 해당 증감분만 복원한다. 클라이언트는 네이티브 모션 시작 후 충돌 시점에 타격 이펙트·숫자·HP·사망을 함께 반영한다. 같은 시전자·tick의 결과는 대상별 순서를 보존하며 충돌까지 대기하고, 독립 타격 이펙트는 사망 후에도 마무리한다. 이동·모션·투사체는 같은 배속·일시정지 정책을 사용하며 종료 결과는 대기열 소진과 사망 연출 완료 뒤 전달한다. 패시브는 MP 발동에서 제외하고 서버에서 스탯·주기 회복 효과를 처리한다.
+- `TryCast` 자체가 `MANA_SEAL`을 검사하며, 봉인 중에는 MP를 소모하지 않는다. 공격·디스오더의 대상 부재·사망·팀·사거리 검사도 MP 소모 전에 수행한다. 이 사전 거절을 효과 적용 도중의 실패 환급이나 외부 참고 구현의 `SkillCheck` 전체 이식으로 해석하지 않는다.
 
 ### 전투 진입 HP 보정 계약 (8차, D1)
 

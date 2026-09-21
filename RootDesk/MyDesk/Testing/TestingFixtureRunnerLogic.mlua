@@ -1,7 +1,7 @@
 @Logic
 script TestingFixtureRunnerLogic extends Logic
 
-	@ExecSpace("Server")
+	@ExecSpace("ServerOnly")
 	method void RunPassiveCombatFixture()
 		-- Synthetic battle state only: checks passive costs, scheduled healing, caps and death.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
@@ -38,7 +38,7 @@ script TestingFixtureRunnerLogic extends Logic
 		if failed == 0 then log(message) else log_error(message) end
 	end
 
-	@ExecSpace("Server")
+	@ExecSpace("ServerOnly")
 	method void RunFirstJobUniqueSkillFixture()
 		-- Maker-only synthetic generation: never reads or writes an account save.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
@@ -52,18 +52,18 @@ script TestingFixtureRunnerLogic extends Logic
 			seen[id] = true
 			if id ~= _CombatSkillCatalogLogic:SelectUniqueSkillId("RARE", seed) then failed += 1 end
 			if _CombatSkillCatalogLogic:GetSkillAtLevel(id, 5, 100) == nil then failed += 1 end
-			local visual = _UniqueSkillEvolutionCatalogLogic:GetPresentation(id,4)
-			if visual == nil or visual.name ~= _UniqueSkillEvolutionCatalogLogic:Get(id,4).name then failed += 1 end
-			if _UniqueSkillEvolutionCatalogLogic:Get(id,5).stage ~= 4 then failed += 1 end
+			local visual = _UniqueSkillEvolutionCatalogLogic:GetPresentation(id,5)
+			if visual == nil or visual.name ~= _UniqueSkillEvolutionCatalogLogic:Get(id,5).name then failed += 1 end
+			if _UniqueSkillEvolutionCatalogLogic:Get(id,5).stage ~= 5 then failed += 1 end
 		end
 		local roster = _CharacterDataSupportLogic:BuildStarterRoster("firstjob-fixture")
 		local retry = _CharacterDataSupportLogic:BuildStarterRoster("firstjob-fixture")
 		if not roster.ok or not retry.ok then failed += 1 end
 		for index, character in ipairs(roster.characters or {}) do
 			if not seen[character.uniqueSkillId] or character.uniqueSkillId ~= retry.characters[index].uniqueSkillId then failed += 1 end
-			character.uniqueSkillLevel = 4
+			character.uniqueSkillLevel = 5
 			local candidate = _FacilityTrainingPolicyLogic:BuildRetirementCandidate(character, character.uniqueSkillId)
-			if not candidate.ok or candidate.legacyLevel ~= 3 then failed += 1 end
+			if not candidate.ok or candidate.legacyLevel ~= 4 then failed += 1 end
 		end
 		local state = _FacilityLogic:CreateState()
 		local scout = _FacilityScoutPolicyLogic:BuildScoutCharacter(state, {}, 12345, "firstjob-fixture")
@@ -85,7 +85,7 @@ script TestingFixtureRunnerLogic extends Logic
 			existing.uniqueSkillId = "unique_guard_stance"
 			existing.uniqueSkillLevel = 5
 			_CharacterDomainLogic:BackfillCharacterSkills(existing)
-			if existing.uniqueSkillId ~= "unique_guard_stance" or existing.uniqueSkillLevel ~= 4 then failed += 1 end
+			if existing.uniqueSkillId ~= "unique_guard_stance" or existing.uniqueSkillLevel ~= 5 then failed += 1 end
 			log("DE-TEST MISSING_UNIQUE_BACKFILL completed=true failed=" .. tostring(failed))
 		end
 		-- Exercise the save gate on detached recruits; never replace a player's payload.
@@ -1348,7 +1348,7 @@ script TestingFixtureRunnerLogic extends Logic
 		return { cases = cases, failed = failed }
 	end
 
-	@ExecSpace("Server")
+	@ExecSpace("ServerOnly")
 	method void RunUniqueCombatFixture()
 		-- Synthetic units only; covers all authored levels without touching account data.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
@@ -1373,7 +1373,7 @@ script TestingFixtureRunnerLogic extends Logic
 		 return c
 		end
 		for _,id in ipairs(_SkillSourceCatalogLogic:GetFirstJobUniqueIds()) do
-		 for level=1,4 do
+		 for level=1,5 do
 		  local a=unit("C01","PARTY",19,id,level)
 		  local b=unit("M01","MONSTER",20,"",1)
 		  _PlacementCombatManaLogic:Initialize(a)

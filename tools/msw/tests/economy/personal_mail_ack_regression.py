@@ -4,7 +4,8 @@ Executes authored Ingest/LoadState, DeliverTemplate, mailbox, UTC, UoW and
 SharedStorage methods in Lua 5.4. JSON, Entity, catalog and atomic account-save
 ports are local substitutes. The global storage port compares exact raw bytes,
 can reject a CAS, insert a concurrent delivery or lose a successful ACK response.
-This is not native DataStorage, engine scheduling, actual reconnect or Maker QA.
+Online polling also executes the actual account-operation guard. Coroutine
+scheduling, JSON and native storage remain ports, not Maker or reconnect QA.
 """
 from pathlib import Path
 import sys
@@ -19,13 +20,19 @@ class PersonalMailAckRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         for name in ("GeneralMailLogic", "PlayerGeneralMailComponent",
-                     "PersonalMailDeliveryLogic", "SharedStorageLogic",
+                     "PersonalMailDeliveryLogic", "PersonalMailQueueStorageLogic", "SharedStorageLogic",
                      "UtcSchedulePolicyLogic"):
             self.h.load_class(name)
         self.lua = self.h.lua
         self.lua.execute("""
             now = 1800000000000
+            _UtilLogic.ElapsedSeconds = 100
             DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            function advanceTime(milliseconds)
+                now = now + milliseconds
+                _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + milliseconds / 1000
+                DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            end
             enabled, catalogReady = true, true
             _OperationalFlagLogic = { IsFeatureEnabled = function() return enabled end }
             _MailCatalogLogic = { EnsureLoaded = function() return catalogReady end,
@@ -124,8 +131,7 @@ class PersonalMailAckRegression(unittest.TestCase):
             exhaustAck()
             local original = persistedMail
             mail:Hydrate(persistedMail)
-            now = now + 1000
-            DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            advanceTime(1000)
             personal:Ingest(owner, "recipient")
             assert(#globalState().deliveries == 0 and globalState().receipts.first ~= nil)
             assert(saveAttempts == 1 and persistedMail == original and mail.PayloadJson == original)
@@ -164,6 +170,33 @@ class PersonalMailAckRegression(unittest.TestCase):
                     assert(mailCount() == 0 and saveAttempts == 0 and casAttempts == 0)
                     assert(#globalState().deliveries == 1 and globalState().receipts.first == nil)
                 """)
+
+    def test_queue_rejects_currently_disabled_template_before_cas(self):
+        self.lua.execute("""
+            _MailCatalogLogic.MailTemplates.TEST.enabled = false
+            _UserService = { GetUserEntityByUserId = function() return nil end }
+            local original = globalRaw
+            local result = personal:Queue("recipient", "TEST", "disabled-create", now)
+            assert(not result.ok and result.code == "PERSONAL_MAIL_INVALID")
+            assert(casAttempts == 0 and globalRaw == original)
+            assert(#globalState().deliveries == 1 and globalState().deliveries[1].deliveryId == "first")
+        """)
+
+    def test_queue_disabled_template_preserves_existing_idempotent_retries(self):
+        self.lua.execute("""
+            _MailCatalogLogic.MailTemplates.TEST.enabled = false
+            local queuedRaw = globalRaw
+            local queued = personal:Queue("recipient", "TEST", "first", now)
+            assert(queued.ok and queued.code == "ALREADY_QUEUED")
+            assert(casAttempts == 0 and globalRaw == queuedRaw)
+
+            globalRaw = _HttpService:JSONEncode({ schemaVersion = 2, revision = 2,
+                deliveries = {}, receipts = { schemaVersion = 1, first = now } })
+            local deliveredRaw = globalRaw
+            local delivered = personal:Queue("recipient", "TEST", "first", now)
+            assert(delivered.ok and delivered.code == "ALREADY_DELIVERED")
+            assert(casAttempts == 0 and globalRaw == deliveredRaw)
+        """)
 
     def test_failed_local_save_rolls_back_without_ack_and_can_retry(self):
         self.lua.execute("""
@@ -218,6 +251,409 @@ class PersonalMailAckRegression(unittest.TestCase):
             enabled = false
             personal:Ingest(owner, "recipient")
             assert(globalRaw == queued and casAttempts == 0 and saveAttempts == 1)
+        """)
+
+    def install_online_driver(self):
+        self.h.load_class("PlayerSaveCoordinatorComponent", {"RunAccountOperation"})
+        self.lua.execute("""
+            coordinator = _PlayerSaveCoordinatorComponent
+            coordinator.Entity = owner
+            -- Dirty bookkeeping remains the original fixture port; operation ownership is real.
+            coordinator.MarkDomainDirty = function() end
+            manager.RequestReady = true
+            manager.BlockUnsafeSaves = function(self, reason)
+                self.RequestReady = false; self.blocked = reason
+            end
+            _UserService = { UserEntities = { Values = { owner } },
+                GetUserEntityByUserId = function(_, id) return id == 'recipient' and owner or nil end }
+            getAttempts = 0
+            globalStorage.GetAndWait = function()
+                getAttempts = getAttempts + 1
+                return 0, globalRaw
+            end
+        """)
+
+    def test_online_poll_skips_unready_closing_and_busy_accounts_before_read(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            manager.RequestReady = false
+            personal:OnUpdate(5)
+            manager.RequestReady = true; coordinator.Closing = true
+            personal:OnUpdate(5)
+            coordinator.Closing = false; coordinator.WriteInProgress = true
+            personal:OnUpdate(5)
+            coordinator.WriteInProgress = false; coordinator.OperationInProgress = true
+            personal:OnUpdate(5)
+            assert(getAttempts == 0 and saveAttempts == 0 and casAttempts == 0)
+            coordinator.OperationInProgress = false
+            personal:OnUpdate(5)
+            assert(getAttempts == 1 and saveAttempts == 1 and casAttempts == 1)
+            assert(mailCount() == 1 and not coordinator.OperationInProgress)
+        """)
+
+    def test_online_ingest_holds_account_ownership_across_yielding_read(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            globalStorage.GetAndWait = function()
+                getAttempts = getAttempts + 1
+                coroutine.yield('NATIVE_READ_PENDING')
+                return 0, globalRaw
+            end
+            local task = coroutine.create(function() personal:TryIngestOnline(owner, 'recipient') end)
+            local ok, state = coroutine.resume(task)
+            assert(ok and state == 'NATIVE_READ_PENDING' and coordinator.OperationInProgress)
+            personal:TryIngestOnline(owner, 'recipient')
+            local competing = coordinator:RunAccountOperation('CLAIM', false, function()
+                error('claim interleaved with delivery')
+            end)
+            assert(not competing.ok and competing.code == 'ACCOUNT_BUSY')
+            assert(getAttempts == 1 and saveAttempts == 0)
+            assert(coroutine.resume(task))
+            assert(coroutine.status(task) == 'dead' and not coordinator.OperationInProgress)
+            assert(getAttempts == 1 and saveAttempts == 1 and casAttempts == 1 and mailCount() == 1)
+        """)
+
+    def test_login_hook_keeps_its_pre_request_ready_delivery_boundary(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            manager.RequestReady = false
+            personal:OnAccountLogin(owner)
+            assert(getAttempts == 1 and saveAttempts == 1 and casAttempts == 1)
+            assert(mailCount() == 1 and not manager.RequestReady)
+        """)
+
+    def test_queue_success_defers_only_ingestion_while_recipient_is_busy(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            setQueue({})
+            coordinator.OperationInProgress = true
+            local result = personal:Queue('recipient', 'TEST', 'queued-new', now)
+            assert(result.ok and #globalState().deliveries == 1)
+            assert(getAttempts == 1 and casAttempts == 1 and saveAttempts == 0)
+            coordinator.OperationInProgress = false
+            personal:OnUpdate(5)
+            assert(getAttempts == 2 and casAttempts == 2 and saveAttempts == 1)
+            assert(mailCount() == 1 and #globalState().deliveries == 0)
+        """)
+
+    def test_online_driver_rejects_wrong_recipient_and_guards_exceptions(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            personal:TryIngestOnline(owner, 'other-recipient')
+            assert(getAttempts == 0)
+            globalStorage.GetAndWait = function() error('native transport exception') end
+            personal:TryIngestOnline(owner, 'recipient')
+            assert(manager.blocked == 'ACCOUNT_OPERATION_EXCEPTION')
+            assert(not coordinator.OperationInProgress and saveAttempts == 0 and casAttempts == 0)
+        """)
+
+    def test_idle_poll_reconciles_twice_per_minute_without_user_writes(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            setQueue({})
+            personal:TryIngestOnline(owner, 'recipient')
+            for tick = 1, 12 do
+                advanceTime(5000)
+                personal:OnUpdate(5)
+            end
+            -- Initial read + two reconciliation reads, formerly initial + twelve polls.
+            assert(getAttempts == 3 and saveAttempts == 0 and casAttempts == 0)
+        """)
+
+    def test_known_future_delivery_uses_original_due_poll_not_idle_interval(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            setQueue({ delivery('scheduled', now + 10000) })
+            personal:TryIngestOnline(owner, 'recipient')
+            advanceTime(5000)
+            personal:OnUpdate(5)
+            assert(getAttempts == 1 and mailCount() == 0)
+            advanceTime(5000)
+            personal:OnUpdate(5)
+            assert(getAttempts == 2 and mailCount() == 1 and saveAttempts == 1)
+        """)
+
+    def test_peer_hint_is_coalesced_and_cannot_grant_or_force_unbounded_reads(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            setQueue({})
+            personal:TryIngestOnline(owner, 'recipient')
+            for i = 1, 40 do personal:HandleDeliveryHint('recipient', 1000 + i, false) end
+            assert(getAttempts == 1 and mailCount() == 0)
+            advanceTime(5000)
+            personal:OnUpdate(5)
+            assert(getAttempts == 2 and mailCount() == 0 and saveAttempts == 0)
+            advanceTime(5000)
+            personal:OnUpdate(5)
+            assert(getAttempts == 2, 'a forged high revision poisoned the idle schedule')
+        """)
+
+    def test_hint_during_read_is_not_lost_and_duplicate_verified_revision_is_free(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            setQueue({})
+            local captured = globalRaw
+            globalStorage.GetAndWait = function()
+                getAttempts = getAttempts + 1
+                if getAttempts == 1 then coroutine.yield('READING'); return 0, captured end
+                return 0, globalRaw
+            end
+            local task = coroutine.create(function() personal:TryIngestOnline(owner, 'recipient') end)
+            assert(coroutine.resume(task))
+            globalRaw = _HttpService:JSONEncode({ schemaVersion = 2, revision = 2,
+                deliveries = { delivery('after-read') }, receipts = { schemaVersion = 1 } })
+            personal:HandleDeliveryHint('recipient', 2, false)
+            assert(coroutine.resume(task))
+            assert(mailCount() == 0 and getAttempts == 1)
+            advanceTime(5000)
+            personal:OnUpdate(5)
+            assert(mailCount() == 1 and getAttempts == 2)
+            personal:HandleDeliveryHint('recipient', 2, false)
+            assert(getAttempts == 2 and saveAttempts == 1)
+        """)
+
+    def test_local_committed_queue_keeps_immediate_delivery_after_recent_empty_read(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            setQueue({})
+            personal:TryIngestOnline(owner, 'recipient')
+            local result = personal:Queue('recipient', 'TEST', 'immediate', now)
+            assert(result.ok and mailCount() == 1 and getAttempts == 3)
+            assert(saveAttempts == 1 and #globalState().deliveries == 0)
+        """)
+
+    def test_explicit_mailbox_read_recovers_lost_hint_without_refresh_spam(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            setQueue({})
+            personal:TryIngestOnline(owner, 'recipient')
+            advanceTime(5000)
+            setQueue({ delivery('lost-hint') })
+            coordinator.OperationInProgress = true
+            personal:RefreshForMailbox(owner, 'recipient')
+            for i = 1, 20 do personal:RefreshForMailbox(owner, 'recipient') end
+            coordinator.OperationInProgress = false
+            assert(getAttempts == 2 and mailCount() == 1 and saveAttempts == 1)
+        """)
+
+    def test_failed_refresh_does_not_cache_an_empty_mailbox(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            local originalGet = globalStorage.GetAndWait
+            globalStorage.GetAndWait = function() getAttempts = getAttempts + 1; return 1000005, '' end
+            personal:TryIngestOnline(owner, 'recipient')
+            assert(getAttempts == 1 and mailCount() == 0 and mail._T.deliveryRevision == nil)
+            globalStorage.GetAndWait = originalGet
+            advanceTime(5000)
+            personal:OnUpdate(5)
+            assert(getAttempts == 2 and mailCount() == 1)
+        """)
+
+    def test_delivery_hint_failure_does_not_undo_committed_queue(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            _UserService.GetUserEntityByUserId = function() return nil end
+            Environment.IsPublishedPlay = function() return true end
+            LiveOpsRevisionChangedEvent = function() return {} end
+            _WorldInstanceService = { RequestSendEventToAllWorldInstancesAsync = function(_, event)
+                assert(event.PolicyKey == 'GENERAL_MAIL_DELIVERY_STORAGE_NAME' and event.TargetUserId == 'recipient')
+                assert(globalState().revision == event.Revision and #globalState().deliveries == 2)
+                error('notification unavailable')
+            end }
+            local result = personal:Queue('recipient', 'TEST', 'committed', now)
+            assert(result.ok and #globalState().deliveries == 2 and saveAttempts == 0)
+        """)
+
+    def test_mailbox_dispatch_never_reopens_a_gate_closed_by_delivery_save(self):
+        self.install_online_driver()
+        self.h.load_class("GameRequestBridgeGeneralMailLogic")
+        self.lua.execute("""
+            _GameRequestBridgeSupportLogic.DispatchRead = function(_, bridge, kind, userId, requestId, invoke)
+                mailboxResponse = invoke()
+            end
+            bridge.Entity = owner
+            coordinator.OperationInProgress = true
+            manager.SaveDomainsAtomicAndWait = function(self) self.RequestReady = false; return false end
+            _GameRequestBridgeGeneralMailLogic:GetGeneralMail(bridge, 'recipient', 'request')
+            assert(not mailboxResponse.ok and mailboxResponse.code == 'PROFILE_NOT_LOADED')
+            assert(mailboxResponse.payloadJson == '' and mailCount() == 0)
+        """)
+
+    def install_mailbox_dispatch(self):
+        self.install_online_driver()
+        self.h.load_class("GameRequestBridgeGeneralMailLogic")
+        self.lua.execute("""
+            _GameRequestBridgeSupportLogic.DispatchRead = function(_, bridge, kind, userId, requestId, invoke)
+                mailboxResponse = invoke()
+            end
+            -- Authenticated dispatch and display DTO are ports; ingestion and durable receipts are real.
+            _GeneralMailLogic.BuildSnapshot = function() return { { mailId = 'display-only' } } end
+            bridge.Entity = owner
+            function requestMailbox()
+                coordinator.OperationInProgress = true
+                _GameRequestBridgeGeneralMailLogic:GetGeneralMail(bridge, 'recipient', 'request')
+                coordinator.OperationInProgress = false
+            end
+        """)
+
+    def test_explicit_read_failure_and_cooldown_remain_errors_until_fresh_recovery(self):
+        self.install_mailbox_dispatch()
+        self.lua.execute("""
+            setQueue({})
+            personal:TryIngestOnline(owner, 'recipient')
+            local nativeGet = globalStorage.GetAndWait
+            advanceTime(5000)
+            setQueue({ delivery('after-empty-read') })
+            globalStorage.GetAndWait = function() getAttempts = getAttempts + 1; return 1000005, '' end
+            requestMailbox()
+            assert(not mailboxResponse.ok and mailboxResponse.code == 'STORAGE_READ_FAILED')
+            assert(mailboxResponse.payloadJson == '' and manager.RequestReady and mailCount() == 0)
+            for i = 1, 20 do
+                requestMailbox()
+                assert(not mailboxResponse.ok and mailboxResponse.code == 'STORAGE_READ_FAILED')
+            end
+            assert(getAttempts == 2 and saveAttempts == 0)
+            globalStorage.GetAndWait = nativeGet
+            advanceTime(5000)
+            personal:OnUpdate(5)
+            assert(getAttempts == 3 and mailCount() == 1 and saveAttempts == 1)
+            requestMailbox()
+            assert(mailboxResponse.ok and mailboxResponse.code == 'OK' and getAttempts == 3)
+        """)
+
+    def test_stale_delivery_fallback_is_not_fresh_success_or_authority_to_deliver(self):
+        self.install_mailbox_dispatch()
+        self.lua.execute("""
+            local name = _SharedStorageLogic:ResolveStorageName(personal.StorageName)
+            _SharedStorageLogic.LastKnownGood[_SharedStorageLogic:CacheKey(name,'recipient:recipient')] = globalRaw
+            globalStorage.GetAndWait = function() getAttempts = getAttempts + 1; return 1000004, '' end
+            requestMailbox()
+            assert(not mailboxResponse.ok and mailboxResponse.code == 'PERSONAL_MAIL_STATE_STALE')
+            assert(mailboxResponse.payloadJson == '' and manager.RequestReady)
+            assert(getAttempts == 3 and saveAttempts == 0 and casAttempts == 0 and mailCount() == 0)
+            requestMailbox()
+            assert(not mailboxResponse.ok and getAttempts == 3)
+            assert(mail._T.deliveryRevision == nil)
+        """)
+
+    def test_queue_ack_failure_after_durable_mail_does_not_hide_successful_delivery(self):
+        self.install_mailbox_dispatch()
+        self.lua.execute("""
+            globalStorage.UpdateAndWait = function()
+                casAttempts = casAttempts + 1
+                return 1000005, ''
+            end
+            requestMailbox()
+            assert(mailboxResponse.ok and mailboxResponse.code == 'OK' and manager.RequestReady)
+            assert(getAttempts == 1 and saveAttempts == 1 and casAttempts == 1)
+            assert(mailCount() == 1 and #globalState().deliveries == 1)
+            local durable = persistedMail
+            requestMailbox()
+            assert(mailboxResponse.ok and getAttempts == 1 and mailCount() == 1 and persistedMail == durable)
+        """)
+
+    def test_clock_utc_rollback_preserves_mailbox_cooldown_and_recovery(self):
+        self.install_mailbox_dispatch()
+        self.lua.execute("""
+            setQueue({})
+            personal:TryIngestOnline(owner, 'recipient')
+            now = now - 3600000
+            DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            setQueue({ delivery('clock-backward') })
+            advanceTime(4000)
+            requestMailbox()
+            assert(getAttempts == 1 and mailCount() == 0, 'elapsed cooldown was bypassed')
+            advanceTime(1000)
+            requestMailbox()
+            assert(getAttempts == 2 and mailCount() == 1, 'UTC rollback blocked an elapsed-time refresh')
+            local stored = mail:GetData().mails['mail:personal:clock-backward']
+            assert(stored.createdAtUtcMs == now and stored.expiresAtUtcMs == now + 7 * 86400000)
+            local durable = persistedMail
+            for i = 1, 20 do requestMailbox() end
+            assert(getAttempts == 2 and saveAttempts == 1 and casAttempts == 1 and persistedMail == durable)
+        """)
+
+    def test_clock_utc_rollback_preserves_idle_lost_hint_reconciliation(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            setQueue({})
+            personal:TryIngestOnline(owner, 'recipient')
+            now = now - 3600000
+            DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            setQueue({ delivery('missed-during-clock-change') })
+            for tick = 1, 5 do advanceTime(5000); personal:OnUpdate(5) end
+            assert(getAttempts == 1 and mailCount() == 0)
+            advanceTime(5000); personal:OnUpdate(5)
+            assert(getAttempts == 2 and mailCount() == 1, 'UTC rollback stalled idle reconciliation')
+            assert(saveAttempts == 1 and casAttempts == 1 and #globalState().deliveries == 0)
+        """)
+
+    def test_clock_utc_forward_jumps_cannot_amplify_explicit_reads(self):
+        self.install_mailbox_dispatch()
+        self.lua.execute("""
+            setQueue({})
+            personal:TryIngestOnline(owner, 'recipient')
+            for i = 1, 20 do
+                now = now + 3600000
+                DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+                requestMailbox()
+            end
+            assert(getAttempts == 1, 'UTC jumps bypassed the elapsed read ceiling')
+            advanceTime(5000)
+            requestMailbox()
+            assert(getAttempts == 2 and saveAttempts == 0 and casAttempts == 0 and mailCount() == 0)
+        """)
+
+    def test_clock_frozen_utc_does_not_stall_exhaustion_recovery(self):
+        self.install_mailbox_dispatch()
+        self.lua.execute("""
+            local nativeGet = globalStorage.GetAndWait
+            globalStorage.GetAndWait = function() getAttempts = getAttempts + 1; return 1000005, '' end
+            requestMailbox()
+            assert(not mailboxResponse.ok and mailboxResponse.code == 'STORAGE_READ_FAILED')
+            for i = 1, 20 do requestMailbox() end
+            assert(getAttempts == 1 and not mailboxResponse.ok)
+            globalStorage.GetAndWait = nativeGet
+            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 5
+            personal:OnUpdate(5)
+            assert(getAttempts == 2 and mailCount() == 1, 'frozen UTC suppressed a bounded retry')
+            requestMailbox()
+            assert(mailboxResponse.ok and getAttempts == 2 and saveAttempts == 1 and casAttempts == 1)
+        """)
+
+    def test_clock_known_due_delivery_remains_utc_authoritative_after_forward_jump(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            local due = now + 600000
+            setQueue({ delivery('utc-scheduled', due) })
+            personal:TryIngestOnline(owner, 'recipient')
+            assert(getAttempts == 1 and mailCount() == 0)
+            now = due
+            DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 5
+            personal:OnUpdate(5)
+            assert(getAttempts == 2 and mailCount() == 1, 'due UTC delivery waited for the idle interval')
+            assert(mail:GetData().mails['mail:personal:utc-scheduled'].createdAtUtcMs == due)
+            assert(saveAttempts == 1 and casAttempts == 1)
+        """)
+
+    def test_clock_reconciliation_cannot_deliver_early_after_utc_rollback(self):
+        self.install_online_driver()
+        self.lua.execute("""
+            local due = now + 10000
+            setQueue({ delivery('future-after-rollback', due) })
+            personal:TryIngestOnline(owner, 'recipient')
+            now = now - 3600000
+            DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            for tick = 1, 6 do advanceTime(5000); personal:OnUpdate(5) end
+            assert(getAttempts == 2, 'UTC rollback stalled known-queue reconciliation')
+            assert(mailCount() == 0 and saveAttempts == 0 and casAttempts == 0)
+            assert(globalState().deliveries[1].deliverAtUtcMs == due)
+            now = due
+            DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 5
+            personal:OnUpdate(5)
+            assert(getAttempts == 3 and mailCount() == 1 and saveAttempts == 1 and casAttempts == 1)
         """)
 
 

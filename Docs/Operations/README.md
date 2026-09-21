@@ -48,3 +48,6 @@
 | `NPC_Command_Normalization_Review_20260913.md` | [NPC 명령 정규화](Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md) |
 | `Unstaged_Change_Review_20260913.md` | [9월 13일 첫 번째 변경 검토](Reviews/2026-09-13/Unstaged_Change_Review_20260913.md) |
 | `Loop_Unstaged_Change_Review_20260913.md` | [9월 13일 두 번째 변경 검토](Reviews/2026-09-13/Loop_Unstaged_Change_Review_20260913.md) |
+
+- [라이브 운영·읽기 전용 분석](LiveOps_Console.md) — 저장소 목록, HTML/CSV, 사건·보상·역할·게임 업무 제한
+- [라이브 운영 확장 검증 기록](LiveOps_Expansion_Plan.md)

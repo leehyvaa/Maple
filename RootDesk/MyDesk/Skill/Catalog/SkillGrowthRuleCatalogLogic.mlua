@@ -88,7 +88,7 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			or systemRules.INHERITED_SKILL_SEED_SALT < 0
 			or systemRules.INHERITED_LEVEL2_THRESHOLD < 1
 			or systemRules.INHERITED_LEVEL3_PLUS_THRESHOLD <= systemRules.INHERITED_LEVEL2_THRESHOLD
-			or systemRules.RETIREMENT_MIN_SKILL_LEVEL < 2
+			or systemRules.RETIREMENT_MIN_SKILL_LEVEL ~= 1
 			or systemRules.INHERITED_LEVEL2_FACTOR_BP < 0
 			or systemRules.INHERITED_LEVEL2_FACTOR_BP > systemRules.PROBABILITY_BP_SCALE
 			or systemRules.INHERITED_LEVEL3_PLUS_FACTOR_BP < 0
@@ -335,7 +335,7 @@ script SkillGrowthRuleCatalogLogic extends Logic
 	method any ParseSkillGradeRollData(any gradeRollData, table systemRules)
 		local gradeRollsByPromotion = {}
 		local gradeRollSortSeen = {}
-		local validGrades = { COMMON = true, RARE = true, EPIC = true, LEGENDARY = true, ULTIMATE = true }
+		local validGrades = { COMMON = true, RARE = true, EPIC = true, LEGENDARY = true }
 		for row = 1, gradeRollData:GetRowCount() do
 			local enabled = gradeRollData:GetCell(row, "enabled")
 			local promotion = tonumber(gradeRollData:GetCell(row, "promotion"))
@@ -400,11 +400,12 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			if masteryData:GetCell(row, "enabled") ~= "true" then
 				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_MASTERY_RULE_INVALID", "SkillMasteryRuleData", row, "")
 			end
-			local level = math.floor(tonumber(masteryData:GetCell(row, "masteryLevel")) or 0)
+			local level = tonumber(masteryData:GetCell(row, "masteryLevel")) or 0
 			local requiredExp = math.floor(tonumber(masteryData:GetCell(row, "requiredExp")) or -1)
 			local powerBp = math.floor(tonumber(masteryData:GetCell(row, "powerBp")) or 0)
 			local sensitiveBp = math.floor(tonumber(masteryData:GetCell(row, "sensitiveBp")) or 0)
-			if level ~= row or requiredExp < 0 or powerBp < 10000 or sensitiveBp < 10000 then
+			if level < 1 or level > maximum or level ~= math.floor(level) or levels[level] ~= nil
+				or requiredExp < 0 or powerBp < 10000 or sensitiveBp < 10000 then
 				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_MASTERY_RULE_INVALID", "SkillMasteryRuleData", row, "")
 			end
 			-- Only the ceiling may stop charging, otherwise a mid-curve zero would let one stone

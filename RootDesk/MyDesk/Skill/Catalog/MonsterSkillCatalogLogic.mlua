@@ -25,7 +25,8 @@ script MonsterSkillCatalogLogic extends Logic
 			local ok, p = pcall(function() return _HttpService:JSONDecode(data:GetCell(row,"parametersJson")) end)
 			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and not expected[monster]) or id ~= "skill_monster_"..monster or rules[id] ~= nil then return false end
 			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then return false end
-			if grade ~= "RARE" and grade ~= "EPIC" and grade ~= "ULTIMATE" then return false end
+			if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC"
+				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then return false end
 			for _, key in ipairs({"coefficientBp","hits","targets","cooldownSec","durationSec","valueBp","intervalSec","healBp","shieldBp","thresholdBp","statusBp","statusSec"}) do
 				local value = p[key]
 				if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge then return false end

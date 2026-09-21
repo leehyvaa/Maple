@@ -1,6 +1,6 @@
 // Exploration challenge presentation. Called by the canonical exploration builder,
 // or directly to patch only this subtree while preserving every bound entity UUID.
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const BASE = 'ScreenRoot/ActivityRoot/MiniGamePopup';
 const SKIN = '2860136c06ab075439721c027de365af';
 const GAUGE = 'f0911af597259044aa624a11332c0595';

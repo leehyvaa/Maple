@@ -1,5 +1,5 @@
 // Reapply the 07 HOME layout after legacy headquarters builders; preserves entity IDs.
-const {UIBuilder}=require(process.cwd()+'/.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const {UIBuilder}=require(process.cwd()+'/tools/msw/builders/lib/project_ui_builder.cjs');
 const b=UIBuilder.read('ui/HeadquartersUI.ui');
 const W='ScreenRoot/Window', H=W+'/ContentRoot/HOME';
 const T='MOD.Core.TextGUIRendererComponent', S='MOD.Core.SpriteGUIRendererComponent';

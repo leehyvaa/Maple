@@ -18,6 +18,20 @@ script OperatorCommandConsoleUILogic extends Logic
 	property number CandidateDebounceRemaining = 0
 	property table CellBindings = {}
 	property table CellIndexes = {}
+	property TextGUIRendererInputComponent ReportOutput = "1619d9e8-9db5-441b-892b-b7d6b7582924"
+	property ButtonComponent DirectoryButton = "1ca4ac5c-61d6-4e70-9704-8f0eb16ec4ad"
+	property ButtonComponent NextReportButton = "38763770-f6ec-45f7-9ec6-2a23eff36c40"
+	property string CommandRequestId = ""
+	property number CommandRequestAge = 0
+	property string NextReportCommand = ""
+	property string PendingConfirmedCommand = ""
+	property boolean Collecting = false
+	property boolean CollectPaused = false
+	property number CollectDelay = 0
+	property string CollectBuffer = ""
+	property string CollectNext = ""
+	property integer CollectBatch = 1
+	property boolean CollectNeedsCopy = false
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -34,6 +48,11 @@ script OperatorCommandConsoleUILogic extends Logic
 		self.Handlers.submit = self.CommandInput.Entity:ConnectEvent(TextInputSubmitEvent, function() self:Execute() end)
 		self.Handlers.change = self.CommandInput.Entity:ConnectEvent(TextInputValueChangeEvent, function(event) self:ScheduleCandidates(event.text or "") end)
 		self.CandidateRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateCandidateCell(index, entity) end
+		self.Handlers.directory=self.DirectoryButton.Entity:ConnectEvent(ButtonClickEvent,function() self:SetDraft("accounts list") self:Execute() end)
+		self.Handlers.nextReport=self.NextReportButton.Entity:ConnectEvent(ButtonClickEvent,function()
+			if self.Collecting then self:ContinueCollection(true) return end
+			if self.NextReportCommand~="" then self:SetDraft(self.NextReportCommand) self:Execute() end
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -41,6 +60,8 @@ script OperatorCommandConsoleUILogic extends Logic
 		-- Always revalidates this independently opened privileged surface on the server.
 		self.ScreenRoot.Enable = true
 		self.ResultText.Text = ""
+		self.ReportOutput.Text="" self.NextReportCommand="" self.CommandRequestId="" self.PendingConfirmedCommand=""
+		self.Collecting=false self.CollectPaused=true self.CollectBuffer="" self.CollectNext="" self.CollectNeedsCopy=false
 		self.AuthorizationRequestId = "commands:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
@@ -55,6 +76,15 @@ script OperatorCommandConsoleUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Advance only the operator-started read job; pause between copy batches and on every failure.
+		if self.Collecting and not self.CollectPaused and self.ScreenRoot.Enable and self.CommandRequestId=="" and self.CollectNext~="" then
+			self.CollectDelay=self.CollectDelay-delta
+			if self.CollectDelay<=0 then self:SetDraft(self.CollectNext) self:Execute() end
+		end
+		if self.CommandRequestId~="" then
+			self.CommandRequestAge=self.CommandRequestAge+delta
+			if self.CommandRequestAge>45 then self.CommandRequestId="" self.CollectPaused=true self.ResultText.Text=self:ResolveLocalized("ui.p2.command.result_timeout","Response timed out. Check the audit and job ID.") end
+		end
 		if self.CandidateDebounceRemaining <= 0 or not self.ScreenRoot.Enable then return end
 		self.CandidateDebounceRemaining -= delta
 		if self.CandidateDebounceRemaining > 0 then return end
@@ -119,13 +149,34 @@ script OperatorCommandConsoleUILogic extends Logic
 		local commandText = self.CommandInput.Text or ""
 		local bridge = self:GetBridge()
 		local keyword = string.lower(string.match(commandText, "^%S+") or "")
+		if commandText=="accounts pause" then self.CollectPaused=true return end
+		if commandText=="accounts resume" then self:ContinueCollection(false) return end
+		if commandText=="accounts copied" then self:ContinueCollection(true) return end
+		if self.Collecting and self.CollectNeedsCopy and commandText~="accounts cancel" then return end
 		if keyword == "help" then self.ResultText.Text = "Allowlisted commands: " .. tostring(#self.Candidates) return end
 		if keyword == "events" then _UIScreenStateLogic:Navigate("OPEN_LIVEOPS", "") return end
 		if bridge ~= nil and commandText ~= "" then
+			if self.CommandRequestId~="" then return end
+			if string.match(commandText,"^accounts%s+scan%s") or string.match(commandText,"^accounts%s+scan%-more%s") or string.match(commandText,"^accounts%s+export%s") then
+				self.Collecting=true self.CollectPaused=false self.CollectBuffer="" self.CollectBatch=1 self.CollectNeedsCopy=false self.CollectNext=commandText
+			elseif self.Collecting and commandText~="accounts scan-status" and not string.match(commandText,"^accounts%s+part%s") and not string.match(commandText,"^accounts%s+scan%-next%s") and not string.match(commandText,"^accounts%s+scan%-skip%s") then
+				self.Collecting=false self.CollectPaused=true
+			end
+			local mutating=keyword~="accounts" and keyword~="accountinspect"
+			if keyword=="opscase" and string.match(commandText,"^%S+%s+(%S+)")~="create" and string.match(commandText,"^%S+%s+(%S+)")~="update" then mutating=false end
+			if keyword=="opsbulk" and ({help=true,list=true,status=true})[string.match(commandText,"^%S+%s+(%S+)") or "help"] then mutating=false end
+			if mutating and self.PendingConfirmedCommand~=commandText then
+				self.PendingConfirmedCommand=commandText
+				self.ResultText.Text=self:ResolveLocalized("ui.p2.command.confirm_again","Review this command and press Execute again.")
+				self.ReportOutput.Text=commandText
+				return
+			end
+			self.PendingConfirmedCommand=""
 			table.insert(self.History, commandText)
 			while #self.History > 32 do table.remove(self.History, 1) end
 			self.HistoryIndex = #self.History + 1
-			_GameRequestBridgeFeatureLogic:RequestExecuteOperatorCommand(bridge, commandText, "command:" .. _UtilLogic:NewGuid())
+			self.CommandRequestId="command:".._UtilLogic:NewGuid() self.CommandRequestAge=0
+			_GameRequestBridgeFeatureLogic:RequestExecuteOperatorCommand(bridge, commandText, self.CommandRequestId)
 		end
 	end
 
@@ -142,6 +193,8 @@ script OperatorCommandConsoleUILogic extends Logic
 		self.AuthorizationRequestId = ""
 		self.CandidateRequestId = ""
 		self.CandidateDebounceRemaining = 0
+		self.CommandRequestId="" self.ReportOutput.Text="" self.NextReportCommand="" self.PendingConfirmedCommand=""
+		self.Collecting=false self.CollectPaused=true self.CollectBuffer="" self.CollectNext="" self.CollectNeedsCopy=false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -151,6 +204,8 @@ script OperatorCommandConsoleUILogic extends Logic
 		self.ExecuteButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.execute)
 		self.CommandInput.Entity:DisconnectEvent(TextInputSubmitEvent, self.Handlers.submit)
 		self.CommandInput.Entity:DisconnectEvent(TextInputValueChangeEvent, self.Handlers.change)
+		self.DirectoryButton.Entity:DisconnectEvent(ButtonClickEvent,self.Handlers.directory)
+		self.NextReportButton.Entity:DisconnectEvent(ButtonClickEvent,self.Handlers.nextReport)
 		for _, binding in pairs(self.CellBindings) do
 			if binding ~= nil and isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
 		end
@@ -184,10 +239,56 @@ script OperatorCommandConsoleUILogic extends Logic
 			return
 		end
 		if event.Action == "ExecuteOperatorCommand" and envelope ~= nil then
+			if self.CommandRequestId=="" or envelope.clientActionId~=self.CommandRequestId then return end
+			self.CommandRequestId=""
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			self.ResultText.Text = tostring(envelope.code) .. "\naudit=" .. tostring(payload ~= nil and payload.auditId or "")
 				.. " [" .. tostring(payload ~= nil and payload.auditState or "UNKNOWN") .. "]"
+			if not envelope.ok and self.Collecting then
+				self.CollectPaused=true
+				if payload~=nil and payload.report~=nil and payload.report.kind=="DE_ACCOUNT_SCAN" then self:ShowReport(payload) end
+			else self:ShowReport(payload or {}) end
 		else self.ResultText.Text = envelope ~= nil and tostring(envelope.code) or "INVALID_RESPONSE" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowReport(table payload)
+		-- Show plain copyable JSON only for the correlated authorized response.
+		self.NextReportCommand=""
+		local report=payload.report
+		self.ReportOutput.Text=type(report)=="table" and _HttpService:JSONEncode(report) or ""
+		if type(report)~="table" then return end
+		if report.automaticArchive==true then
+			self.Collecting=false self.CollectPaused=false self.CollectNeedsCopy=false self.CollectNext=""
+		end
+		if report.kind=="DE_ACCOUNT_DIRECTORY" and (report.cursor or "")~="" then self.NextReportCommand="accounts next "..report.cursor end
+		if report.kind=="DE_OPERATIONS_CASES" and (report.cursor or "")~="" then self.NextReportCommand="opscase list "..report.cursor end
+		if report.kind=="DE_BULK_MAIL_JOBS" and (report.cursor or "")~="" then self.NextReportCommand="opsbulk list "..report.cursor end
+		if report.kind=="DE_LIVEOPS_BUNDLE" and (report.cursor or "")~="" then self.NextReportCommand="accounts history "..report.cursor end
+		if report.kind=="DE_ACCOUNT_EXPORT_PART" and report.page<report.total then self.NextReportCommand="accounts part "..report.exportId.." "..tostring(report.page+1) end
+		if type(report.nextCommand)=="string" then self.NextReportCommand=report.nextCommand end
+		if self.Collecting then
+			self.CollectBuffer=self.CollectBuffer..self.ReportOutput.Text.."\n"
+			self.ReportOutput.Text=self.CollectBuffer
+			self.CollectNext=self.NextReportCommand self.CollectDelay=21
+			if string.match(self.CollectNext,"^accounts%s+part%s") then self.CollectDelay=6 end
+			self.CollectNeedsCopy=#self.CollectBuffer>38000 or self.CollectNext==""
+			self.CollectPaused=self.CollectPaused or self.CollectNeedsCopy
+			self.ResultText.Text=self.ResultText.Text.."\nbatch="..tostring(self.CollectBatch).." bytes="..tostring(#self.CollectBuffer)
+			if self.CollectNeedsCopy then self.ResultText.Text=self.ResultText.Text.."\nCOPY JSON -> HTML; accounts copied / Next"
+			else self.ResultText.Text=self.ResultText.Text.."\nCollecting; accounts pause / resume" end
+		end
+		log("DE-OPS REPORT_READY kind="..tostring(report.kind).." bytes="..tostring(#self.ReportOutput.Text))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ContinueCollection(boolean copied)
+		-- Explicit copy acknowledgement is the only way to discard a full output batch.
+		if not self.Collecting or self.CommandRequestId~="" then return end
+		if self.CollectNeedsCopy and not copied then return end
+		if copied then self.CollectBuffer="" self.ReportOutput.Text="" self.CollectBatch=self.CollectBatch+1 self.CollectNeedsCopy=false end
+		if self.CollectNext=="" then self.Collecting=false return end
+		self.CollectPaused=false self.CollectDelay=21
 	end
 
 	@ExecSpace("ClientOnly")

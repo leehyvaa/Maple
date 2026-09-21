@@ -1,0 +1,125 @@
+{
+  "kind": "READ_ONLY_REVIEW_RETENTION_PROBE",
+  "completedAt": "2026-09-21T18:45:09.298Z",
+  "headBefore": "81da504c7e499596b5e5660f2467eaa3243ead9f",
+  "headAfter": "81da504c7e499596b5e5660f2467eaa3243ead9f",
+  "sourceStable": true,
+  "sourceSha256": {
+    "tools/msw/liveops/analysis.js": "86c7a6371400552a1284e516d43b3437f2a53a97a6924ba2d763f00e3569271f",
+    "tools/msw/liveops/app.js": "19d08a536378820c59efcfc817bb2c96fc8f20c9431ef7a45e2ef1c23a990ee6",
+    "tools/msw/liveops/analysis.test.cjs": "94da0c8dd353e22c687b41b784fab4b737b1bd4ffac8849b215439654af69966"
+  },
+  "inputSha256": "68373c4ce4deeb3d5a5c3ca8f46e1910b538b1e55d22139673b9a6fcf159553d",
+  "controlledObservationEndUtc": "2026-09-03T00:00:00Z",
+  "result": "CURRENT_BEHAVIOR_REPRODUCED_NOT_A_FIX",
+  "cases": [
+    {
+      "version": "HEAD",
+      "results": [
+        {
+          "openedAtUtc": "2026-09-03T00:00:00.000Z",
+          "documents": 2,
+          "cohort": {
+            "scope": "review-world/MAKER",
+            "createdDay": "2026-09-01",
+            "accounts": 1,
+            "maturedD1": 1,
+            "returnedD1": 1,
+            "maturedD7": 0,
+            "returnedD7": 0,
+            "retentionD1": 1,
+            "retentionD7": null
+          },
+          "activity": {
+            "scope": "review-world/MAKER",
+            "profileCode": "review-profile",
+            "createdAtUtcMs": 1788264000000,
+            "activeDays": 2,
+            "lastActiveDayUtc": 20698,
+            "inactiveDays": 1,
+            "returnsAfter7Days": 0
+          }
+        },
+        {
+          "openedAtUtc": "2026-09-22T00:00:00.000Z",
+          "documents": 2,
+          "cohort": {
+            "scope": "review-world/MAKER",
+            "createdDay": "2026-09-01",
+            "accounts": 1,
+            "maturedD1": 1,
+            "returnedD1": 1,
+            "maturedD7": 1,
+            "returnedD7": 0,
+            "retentionD1": 1,
+            "retentionD7": 0
+          },
+          "activity": {
+            "scope": "review-world/MAKER",
+            "profileCode": "review-profile",
+            "createdAtUtcMs": 1788264000000,
+            "activeDays": 2,
+            "lastActiveDayUtc": 20698,
+            "inactiveDays": 20,
+            "returnsAfter7Days": 0
+          }
+        }
+      ]
+    },
+    {
+      "version": "WORKTREE",
+      "results": [
+        {
+          "openedAtUtc": "2026-09-03T00:00:00.000Z",
+          "documents": 2,
+          "cohort": {
+            "scope": "review-world/MAKER",
+            "createdDay": "2026-09-01",
+            "accounts": 1,
+            "maturedD1": 1,
+            "returnedD1": 1,
+            "maturedD7": 0,
+            "returnedD7": 0,
+            "retentionD1": 1,
+            "retentionD7": null
+          },
+          "activity": {
+            "scope": "review-world/MAKER",
+            "profileCode": "review-profile",
+            "createdAtUtcMs": 1788264000000,
+            "activeDays": 2,
+            "lastActiveDayUtc": 20698,
+            "inactiveDays": 1,
+            "returnsAfter7Days": 0
+          }
+        },
+        {
+          "openedAtUtc": "2026-09-22T00:00:00.000Z",
+          "documents": 2,
+          "cohort": {
+            "scope": "review-world/MAKER",
+            "createdDay": "2026-09-01",
+            "accounts": 1,
+            "maturedD1": 1,
+            "returnedD1": 1,
+            "maturedD7": 1,
+            "returnedD7": 0,
+            "retentionD1": 1,
+            "retentionD7": 0
+          },
+          "activity": {
+            "scope": "review-world/MAKER",
+            "profileCode": "review-profile",
+            "createdAtUtcMs": 1788264000000,
+            "activeDays": 2,
+            "lastActiveDayUtc": 20698,
+            "inactiveDays": 20,
+            "returnsAfter7Days": 0
+          }
+        }
+      ]
+    }
+  ],
+  "boundary": "Actual analysis.js parsing/Collection/durableAnalysis in Node VM; controlled client clock; no browser, network, game DB or product writes.",
+  "workingTreeDiff": "diff --git a/tools/msw/liveops/analysis.js b/tools/msw/liveops/analysis.js\nindex ccf115db..f8b45f67 100644\n--- a/tools/msw/liveops/analysis.js\n+++ b/tools/msw/liveops/analysis.js\n@@ -81,4 +81,5 @@\n  function data(r,key){const d=r.domains[key];return d?.status==='READABLE'&&object(d.data)?d.data:null;}\n  function entries(v){return object(v)||Array.isArray(v)?Object.entries(v).filter(([k])=>k!=='schemaVersion'):[];}\n+ function characterIds(roster){const ids=new Set();for(const [,character] of entries(roster)){const id=character?.characterId;if(typeof id==='string'&&id.length>0)ids.add(id);}return ids;}\n  function flatten(value,path='',out=Object.create(null),depth=0,budget={count:0}) {\n    if(depth>30){out[path]='[깊이 제한]';return out;}\n@@ -96,6 +97,7 @@\n    if(inv){for(const [k,v] of entries(inv.stackables)){if(typeof v==='number')count(v,'Inventory.stackables.'+k);else if(object(v)&&own(v,'quantity'))count(v.quantity,'Inventory.stackables.'+k+'.quantity');}}\n    const roster=chars?.characters;\n+   const knownCharacters=characterIds(roster);\n    // Cross-domain observations are not atomic; missing references always require a fresh inspection.\n-   if(squads&&roster){for(const [id,squad]of entries(squads.squads))for(const [,member]of entries(squad?.memberIds))if(typeof member==='string'&&!own(roster,member))add('확인 필요','SQUAD_MEMBER_MISSING','Squads.squads.'+id+'.memberIds',member+' / 재조회로 관측 시차를 확인하세요.');}\n+   if(squads&&roster){for(const [id,squad]of entries(squads.squads))for(const [,member]of entries(squad?.memberIds))if(typeof member==='string'&&!knownCharacters.has(member))add('확인 필요','SQUAD_MEMBER_MISSING','Squads.squads.'+id+'.memberIds',member+' / 재조회로 관측 시차를 확인하세요.');}\n    if(squads&&typeof squads.activeSquadId==='string'&&!entries(squads.squads).some(([,s])=>s?.squadId===squads.activeSquadId))add('확인 필요','ACTIVE_SQUAD_MISSING','Squads.activeSquadId',squads.activeSquadId);\n    const seen=new Set();"
+}

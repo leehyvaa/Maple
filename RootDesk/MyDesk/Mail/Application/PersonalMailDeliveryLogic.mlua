@@ -6,6 +6,8 @@ script PersonalMailDeliveryLogic extends Logic
 	property integer MaxDeliveryReceiptsPerRecipient = 256
 	property number PollDelta = 0
 	property number PollSeconds = 5
+	-- A missed inter-instance hint is reconciled without polling every idle recipient each tick.
+	property number ReconcileSeconds = 30
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
@@ -14,31 +16,120 @@ script PersonalMailDeliveryLogic extends Logic
 		self.PollDelta = 0
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return end
 		for _, owner in ipairs(_UserService.UserEntities.Values) do
-			if isvalid(owner) and owner.PlayerComponent ~= nil then self:Ingest(owner, owner.PlayerComponent.UserId) end
+			if isvalid(owner) and owner.PlayerComponent ~= nil then self:TryIngestOnline(owner, owner.PlayerComponent.UserId) end
 		end
 	end
 
 	@ExecSpace("ServerOnly")
-	method table LoadState(string userId)
-		local key = "recipient:" .. userId
-		local loaded = _SharedStorageLogic:Get(self.StorageName, key)
-		if not loaded.ok then return { ok = false, code = loaded.code } end
-		if loaded.value == "" then return { ok = true, code = "OK", key = key, raw = "", data = { schemaVersion = 2, revision = 0, deliveries = {}, receipts = { schemaVersion = 1 } } } end
-		local ok, data = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not ok or data == nil or (data.schemaVersion ~= 1 and data.schemaVersion ~= 2) or type(data.deliveries) ~= "table" then
-			_SharedStorageLogic:RecordCorrupt(self.StorageName, key, loaded.value, "PERSONAL_MAIL_STATE_INVALID")
-			return { ok = false, code = "PERSONAL_MAIL_STATE_INVALID" }
-		end
-		if data.schemaVersion == 1 then
-			local migrated = { schemaVersion = 2, revision = data.revision or 0, deliveries = {}, receipts = { schemaVersion = 1 } }
-			for _, delivery in ipairs(data.deliveries) do
-				if delivery.delivered then migrated.receipts[delivery.deliveryId] = _UtcSchedulePolicyLogic:NowUtcMs()
-				else table.insert(migrated.deliveries, delivery) end
+	method void TryIngestOnline(Entity owner, string userId)
+		-- Do not read delivery storage for an unloaded, closing, or busy account. Online delivery
+		-- owns the same yielding operation boundary as claims; the login hook already owns bootstrap.
+		if not isvalid(owner) or owner.PlayerComponent == nil or owner.PlayerComponent.UserId ~= userId then return end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if manager == nil or not manager.RequestReady or coordinator == nil then return end
+		if not self:ShouldRefresh(owner, false) then return end
+		coordinator:RunAccountOperation("PERSONAL_MAIL_INGEST", false, function()
+			return self:Ingest(owner, userId)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ShouldRefresh(Entity owner, boolean explicitRead)
+			-- Throttle by instance elapsed time; UTC corrections must neither stall nor amplify reads.
+			local component = owner:GetComponent("script.PlayerGeneralMailComponent")
+			if component == nil then return false end
+			local now = _UtilLogic.ElapsedSeconds
+			local last = component._T.deliveryReadAtElapsedSeconds
+			-- UI refresh and repeated hints share the existing five-second read ceiling.
+			if last ~= nil and now < last + self.PollSeconds then return false end
+			local due = component._T.deliveryNextDueUtcMs
+			return explicitRead or now >= (component._T.deliveryNextReadElapsedSeconds or 0)
+				or (due ~= nil and _UtcSchedulePolicyLogic:NowUtcMs() >= due)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefreshForMailbox(Entity owner, string userId)
+		-- The authenticated mailbox dispatcher already owns RunAccountOperation.
+		if not isvalid(owner) or owner.PlayerComponent == nil or owner.PlayerComponent.UserId ~= userId then return { ok = false, code = "NOT_OWNER" } end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if manager == nil or not manager.RequestReady or coordinator == nil or not coordinator.OperationInProgress then return { ok = false, code = "PROFILE_NOT_LOADED" } end
+		if self:ShouldRefresh(owner, true) then return self:Ingest(owner, userId) end
+		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
+		if component == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		local failure = component._T.deliveryRefreshFailure
+		-- Rate limiting an unsuccessful read must not turn the next UI request into a false success.
+		if failure ~= nil then return { ok = false, code = failure.code, nativeCode = failure.nativeCode } end
+		return { ok = true, code = "CACHED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberDeliveryRead(Entity owner, table state, integer hintGeneration)
+			-- Retain only transient refresh deadlines; actual scheduled delivery remains UTC-authoritative.
+			local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
+			if component == nil then return end
+			local now = _UtcSchedulePolicyLogic:NowUtcMs()
+			local elapsed = _UtilLogic.ElapsedSeconds
+			local nextRead, nextDue = elapsed + self.ReconcileSeconds, nil
+		-- Known scheduled deliveries retain their existing poll-time eligibility; a full mailbox or
+		-- unavailable template is retried at the old cadence rather than hidden by the idle cache.
+			for _, delivery in ipairs(state.data.deliveries) do
+				local due = delivery.deliverAtUtcMs or 0
+				if due > now then
+					nextDue = nextDue == nil and due or math.min(nextDue, due)
+				else
+					nextRead = math.min(nextRead, elapsed + self.PollSeconds)
+				end
 			end
-			data = migrated
-		end
-		data.receipts = data.receipts or { schemaVersion = 1 }
-		return { ok = true, code = "OK", key = key, raw = loaded.value, data = data }
+			if state.stale or (component._T.deliveryHintGeneration or 0) ~= hintGeneration then
+				nextRead = math.min(nextRead, elapsed + self.PollSeconds)
+			end
+			component._T.deliveryNextReadElapsedSeconds = nextRead
+			component._T.deliveryNextDueUtcMs = nextDue
+		if not state.stale then component._T.deliveryRevision = state.data.revision or 0 end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void HandleDeliveryHint(string userId, integer revision, boolean verifiedQueue)
+			-- Invalidate an online recipient's refresh deadline without treating a hint as a delivery.
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") or userId == "" or #userId > 128 or revision < 1 then return end
+		local owner = _UserService:GetUserEntityByUserId(userId)
+		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
+		if component == nil or revision <= (component._T.deliveryRevision or -1) then return end
+		component._T.deliveryHintGeneration = (component._T.deliveryHintGeneration or 0) + 1
+			component._T.deliveryNextReadElapsedSeconds = 0
+		-- The local producer has just confirmed this queue revision. Keep its existing immediate
+		-- delivery behavior; untrusted peer hints cannot bypass the refresh ceiling.
+			if verifiedQueue then component._T.deliveryReadAtElapsedSeconds = nil end
+		self:TryIngestOnline(owner, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NotifyDeliveryRevision(string userId, integer revision)
+		-- Invalidation is best effort AFTER durable queue CAS. A hint never grants an attachment.
+		self:HandleDeliveryHint(userId, revision, true)
+		if not Environment:IsPublishedPlay() then return end
+		local sent = pcall(function()
+			local event = LiveOpsRevisionChangedEvent()
+			event.PolicyKey = "GENERAL_MAIL_DELIVERY_STORAGE_NAME"
+			event.TargetUserId, event.Revision = userId, revision
+			_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync(event, function(code, sentEvent)
+				if code ~= SendEventRequestResultCode.OK then log_warning("DE-P2 PERSONAL_MAIL_NOTIFY_FAILED code=" .. tostring(code)) end
+			end)
+		end)
+		if not sent then log_warning("DE-P2 PERSONAL_MAIL_NOTIFY_FAILED code=EXCEPTION") end
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "WorldInstanceService")
+	handler OnDeliveryRevisionChanged(LiveOpsRevisionChangedEvent event)
+		if event.PolicyKey == "GENERAL_MAIL_DELIVERY_STORAGE_NAME" then self:HandleDeliveryHint(event.TargetUserId, event.Revision, false) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadState(string userId)
+		return _PersonalMailQueueStorageLogic:LoadState(userId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -52,54 +143,114 @@ script PersonalMailDeliveryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Queue(string userId, string templateId, string deliveryId, integer deliverAtUtcMs)
-		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
-		if not _MailCatalogLogic:EnsureLoaded() or userId == "" or deliveryId == ""
-			or _MailCatalogLogic.MailTemplates[templateId] == nil then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
-		for attempt = 1, 3 do
-			local state = self:LoadState(userId)
-			if not state.ok then return state end
-			if state.data.receipts[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED" } end
-			for _, delivery in ipairs(state.data.deliveries) do if delivery.deliveryId == deliveryId then return { ok = true, code = "ALREADY_QUEUED" } end end
-			if #state.data.deliveries >= self.MaxDeliveriesPerRecipient then return { ok = false, code = "PERSONAL_MAIL_QUEUE_FULL" } end
-			table.insert(state.data.deliveries, { deliveryId = deliveryId, templateId = templateId, deliverAtUtcMs = math.max(0, deliverAtUtcMs) })
-			state.data.revision += 1
-			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
-			if saved.ok then
-				local owner = _UserService:GetUserEntityByUserId(userId)
-				if isvalid(owner) then self:Ingest(owner, userId) end
-				return { ok = true, code = "OK", revision = state.data.revision }
-			end
-			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
-		end
-		return { ok = false, code = "PERSONAL_MAIL_CONFLICT" }
+		local result=_PersonalMailQueueStorageLogic:Queue(userId,templateId,deliveryId,deliverAtUtcMs)
+		if result.ok and result.code=="OK" then self:NotifyDeliveryRevision(userId,result.revision) end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
-	method void Ingest(Entity owner, string userId)
-		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return end
-		if not isvalid(owner) or userId == "" then return end
+	method table DeliverFrozen(Entity owner, table delivery)
+		-- One frozen operator mail and its delivery receipt commit together. Template mail stays on its own path.
+		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
+		if component == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }
+		})
+		if not unit.ok then return unit end
+		local data = component:CreateWorkingCopy()
+		if data == nil or type(data.mails) ~= "table" or type(data.delivered) ~= "table" then
+			_PersistenceUnitOfWorkLogic:Rollback(unit)
+			return { ok = false, code = "MAIL_DOMAIN_MISSING" }
+		end
+		local staged = _OperatorCompensationMailLogic:StageFrozen(owner, data, delivery)
+		if not staged.ok or staged.duplicate then
+			_PersistenceUnitOfWorkLogic:Rollback(unit)
+			return staged
+		end
+		component:Store(data)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OPERATOR_MAIL_DELIVER", operatorReceipt = staged.receipt })
+		if not committed.ok then return { ok = false, code = committed.code or "SAVE_FAILED" } end
+		if staged.actorProfileCode ~= "" then
+			_OperatorAccountAuditStorageLogic:Append(staged.actorProfileCode,
+				_OperatorAccountAuditStorageLogic:EventKey(staged.operationId, "RESULT", "MAIL_DELIVERED"),
+				{ phase = "RESULT", operationId = staged.operationId, action = "COMPENSATION_MAIL", effectState = "DELIVERED",
+					deliveryId = delivery.deliveryId, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+		end
+		return { ok = true, code = "DELIVERED" }
+	end
+
+	method table Ingest(Entity owner, string userId)
+			-- Read authoritative deliveries, commit the mailbox, then acknowledge the durable receipts.
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not isvalid(owner) or userId == "" then return { ok = false, code = "OWNER_NOT_FOUND" } end
+		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
+		if component == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		local hintGeneration = component._T.deliveryHintGeneration or 0
+			component._T.deliveryReadAtElapsedSeconds = _UtilLogic.ElapsedSeconds
+		-- An attempted refresh supersedes an older idle deadline; errors or ACK deferral retry
+		-- at the bounded poll cadence until RememberDeliveryRead installs a verified deadline.
+			component._T.deliveryNextReadElapsedSeconds = 0
+			component._T.deliveryNextDueUtcMs = nil
 		for attempt = 1, 3 do
 			local state = self:LoadState(userId)
-			if not state.ok then log_warning("DE-P2 PERSONAL_MAIL_LOAD_FAILED code=" .. tostring(state.code)) return end
-			local component = owner:GetComponent("script.PlayerGeneralMailComponent")
-			if component == nil then return end
+			if not isvalid(owner) or not isvalid(component) then return { ok = false, code = "OWNER_NOT_FOUND" } end
+			if not state.ok or state.stale then
+				local failure = { ok = false, code = state.stale and "PERSONAL_MAIL_STATE_STALE" or state.code, nativeCode = state.nativeCode }
+				component._T.deliveryRefreshFailure = failure
+				log_warning("DE-P2 PERSONAL_MAIL_LOAD_FAILED code=" .. tostring(failure.code))
+				return failure
+			end
+			component._T.deliveryRefreshFailure = nil
+			local changed, now = false, _UtcSchedulePolicyLogic:NowUtcMs()
+			local deliveredIds = { schemaVersion = 1 }
+			local pendingBeforeTemplates = {}
+			for _, delivery in ipairs(state.data.deliveries) do
+				if delivery.payloadKind == "FROZEN" and (delivery.deliverAtUtcMs or 0) <= now then
+					local frozen = self:DeliverFrozen(owner, delivery)
+					if frozen.ok then deliveredIds[delivery.deliveryId] = true changed = true
+					else table.insert(pendingBeforeTemplates, delivery) end
+				else table.insert(pendingBeforeTemplates, delivery) end
+			end
+			state.data.deliveries = pendingBeforeTemplates
 			local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
 				{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }
 			})
-			if not unit.ok then log_error("DE-P2 PERSONAL_MAIL_UOW_FAILED") return end
-			local changed, now = false, _UtcSchedulePolicyLogic:NowUtcMs()
-			local deliveredIds = { schemaVersion = 1 }
+			if not unit.ok then
+				if changed then
+					local pending = {}
+					for _, delivery in ipairs(state.data.deliveries) do
+						if deliveredIds[delivery.deliveryId] then state.data.receipts[delivery.deliveryId] = now
+						else table.insert(pending, delivery) end
+					end
+					state.data.deliveries = pending
+					state.data.revision = state.data.revision + 1
+					_SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+				end
+				local failure = { ok = false, code = unit.code or "PERSONAL_MAIL_UOW_FAILED" }
+				component._T.deliveryRefreshFailure = failure
+				log_error("DE-P2 PERSONAL_MAIL_UOW_FAILED")
+				return failure
+			end
 			for _, delivery in ipairs(state.data.deliveries) do
-				if (delivery.deliverAtUtcMs or 0) <= now then
+				if delivery.payloadKind ~= "FROZEN" and (delivery.deliverAtUtcMs or 0) <= now then
 					if _GeneralMailLogic:DeliverTemplate(owner, delivery.templateId, "personal:" .. delivery.deliveryId) then
 						deliveredIds[delivery.deliveryId] = true
 						changed = true
 					end
 				end
 			end
-			if not changed then _PersistenceUnitOfWorkLogic:Rollback(unit) return end
+			if not changed then
+				_PersistenceUnitOfWorkLogic:Rollback(unit)
+				self:RememberDeliveryRead(owner, state, hintGeneration)
+				return { ok = true, code = "OK" }
+			end
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "PERSONAL_MAIL_INGEST"})
-			if not committed.ok then log_error("DE-P2 PERSONAL_MAIL_SAVE_FAILED user=" .. userId) return end
+			if not committed.ok then
+				local failure = { ok = false, code = committed.code or "SAVE_FAILED" }
+				component._T.deliveryRefreshFailure = failure
+				log_error("DE-P2 PERSONAL_MAIL_SAVE_FAILED user=" .. userId)
+				return failure
+			end
 			local pending = {}
 			for _, delivery in ipairs(state.data.deliveries) do
 				if deliveredIds[delivery.deliveryId] then state.data.receipts[delivery.deliveryId] = now
@@ -110,13 +261,21 @@ script PersonalMailDeliveryLogic extends Logic
 			state.data.revision += 1
 			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
 			if saved.ok then
+				state.stale = false
+				self:RememberDeliveryRead(owner, state, hintGeneration)
 				local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
 				if bridge ~= nil then bridge:NotifyGeneralMailChanged("PERSONAL_MAIL_INGEST", state.data.revision) end
-				return
+				return { ok = true, code = "OK" }
 			end
-			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+			-- The personal mailbox already committed. Keep its receipt; defer only the delivery acknowledgement.
+			if saved.retryable == false then
+				log_warning("DE-P2 PERSONAL_MAIL_ACK_DEFERRED code=" .. tostring(saved.nativeCode or saved.code))
+				return { ok = true, code = "DELIVERY_ACK_DEFERRED", ackDeferred = true }
+			end
+			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
 		log_warning("DE-P2 PERSONAL_MAIL_INGEST_CONFLICT user=" .. userId)
+		return { ok = true, code = "DELIVERY_ACK_DEFERRED", ackDeferred = true }
 	end
 
 	@ExecSpace("ServerOnly")

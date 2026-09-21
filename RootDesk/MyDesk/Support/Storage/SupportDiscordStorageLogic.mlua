@@ -1,0 +1,214 @@
+@Logic
+script SupportDiscordStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ReadConfiguration()
+		-- Private credentials stay in server memory and are never returned by inquiry RPCs.
+		if (self._T.configUntil or 0)>_UtilLogic.ElapsedSeconds then return self._T.config or {} end
+		self._T.configUntil=_UtilLogic.ElapsedSeconds+300 self._T.config={}
+		local result=_SharedStorageLogic:Get("DE_SUPPORT_DISCORD_PRIVATE_V1","config")
+		if not result.ok or result.stale or result.value=="" then return {} end
+		local ok,cfg=pcall(function() return _HttpService:JSONDecode(result.value) end)
+		if not ok or type(cfg)~="table" or cfg.enabled~=true or cfg.worldId~=Environment.WorldId then return {} end
+		if not Environment:IsPublishedPlay() and cfg.allowMaker~=true then return {} end
+		self._T.config=cfg return cfg
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Configuration()
+		-- Inquiry notifications use only the notification webhook.
+		local cfg=self:ReadConfiguration()
+		if type(cfg.webhook)~="string" or not self:ValidWebhook(cfg.webhook) then return {} end
+		return {enabled=true,webhook=cfg.webhook}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExportConfiguration()
+		-- Never fall back to the notification channel when the log destination is absent.
+		local cfg=self:ReadConfiguration()
+		if type(cfg.exportWebhook)~="string" or not self:ValidWebhook(cfg.exportWebhook) or cfg.exportWebhook==cfg.webhook then return {} end
+		return {enabled=true,webhook=cfg.exportWebhook}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidWebhook(string url)
+		-- Credentials are restricted to the official incoming-webhook URL format.
+		return type(url)=="string" and #url<=300
+			and string.match(url,"^https://discord%.com/api/webhooks/%d+/[%w_%-]+$")~=nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Payload(table ticket)
+		-- Notifications contain inquiry details only; diagnostic records belong to log exports.
+		local embeds={{title="DungeonExplorers support / "..ticket.category,
+			description=ticket.body,fields={{name="Inquiry",value=ticket.ticketId},
+				{name="발생 시점 (유저 입력)",value=(ticket.incidentTime or "")~="" and ticket.incidentTime or "미기재"},
+				{name="Profile",value=ticket.profileCode},{name="Environment",value=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER"}},
+				footer={text="Full logs: export from the in-game operator inbox to the log channel. MSW retention: 30 days."}}}
+		-- Literal empty array avoids the engine's empty-table/object ambiguity; no mentions may ping.
+		return '{"allowed_mentions":{"parse":[]},"embeds":'.._HttpService:JSONEncode(embeds)..'}'
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Queue(string key)
+		-- A memory hint accelerates new tickets; tagged MSW records recover after restart.
+		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return end
+		self._T.pending=self._T.pending or {}
+		if #self._T.pending<100 then table.insert(self._T.pending,key) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadDiscoveryPage(integer room)
+		-- Server-local scan. The operator list keeps its own owner and five-minute cursor.
+		if room < 1 then return {ok=true, code="OK", rows={}, finished=false, deferred=true} end
+		local scan = self._T.discovery
+		if type(scan) ~= "table" or scan.pages == nil then
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+				"SUPPORT_DISCORD_DISCOVERY", "GetPagesAndWait", nil, 0, "", 1) end)
+			local code, pages = _DataStorageService:GetGlobalDataStorage(_SupportInquiryStorageLogic.StorageName):GetPagesAndWait("inquiry")
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+			if code ~= 0 or pages == nil then
+				self._T.discovery = nil
+				return {ok=false, code="STORAGE_READ_FAILED"}
+			end
+			scan = {pages=pages, offset=1, observation=observation}
+			self._T.discovery = scan
+		end
+		local rows, scanned, finished = {}, 0, false
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		while #rows < 5 and #rows < room and scanned < 50 do
+			local items = scan.pages:GetCurrentPageDatas()
+			if scan.offset > #items then
+				if scan.pages.IsLastPage then finished = true break end
+				pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(scan.observation) end)
+				local pageCode = scan.pages:LoadNextPageAndWait()
+				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(scan.observation, pageCode, "") end)
+				if pageCode ~= 0 then
+					self._T.discovery = nil
+					return {ok=false, code="STORAGE_READ_FAILED"}
+				end
+				scan.pages:MoveToNextPageAndWait()
+				scan.offset = 1
+				scanned = scanned + 1
+			else
+				local item = items[scan.offset]
+				local actionable = false
+				local key = nil
+				local success, ticket = pcall(function() return _HttpService:JSONDecode(item.Value) end)
+				if success and type(ticket) == "table" and ticket.schemaVersion == 1
+					and type(ticket.expiresAtUtcMs) == "number" and ticket.expiresAtUtcMs > now
+					and (ticket.noticeVersion == 5 or ticket.noticeVersion == 6 or ticket.noticeVersion == 7)
+					and _SupportInquiryPolicyLogic:IsTicketKey(ticket.ticketId) then
+					local state = ticket.discord
+					local settled = type(state) == "table" and (state.state == "SENT" or state.state == "BLOCKED")
+					local waiting = type(state) == "table" and (state.nextAttemptAtUtcMs or 0) > now
+					if type(state) == "table" and not settled and not waiting then
+						actionable = true
+						key = ticket.ticketId
+					end
+				end
+				if actionable and #rows >= room then break end
+				if actionable then table.insert(rows, key) end
+				scan.offset = scan.offset + 1
+				scanned = scanned + 1
+			end
+		end
+		if finished then self._T.discovery = nil end
+		return {ok=true, code="OK", rows=rows, finished=finished}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Discover()
+		-- Continues the open scan. A full pass waits before starting again; a read failure does not count as done.
+		self._T.pending = self._T.pending or {}
+		local room = 100 - #self._T.pending
+		if room < 1 then return end
+		local result = self:ReadDiscoveryPage(room)
+		if not result.ok then
+			log_warning("DE-SUPPORT DISCORD_DISCOVERY_RETRY")
+			return
+		end
+		local seen = {}
+		for _, key in ipairs(self._T.pending) do seen[key] = true end
+		for _, key in ipairs(result.rows or {}) do
+			if not seen[key] then self:Queue(key) seen[key] = true end
+		end
+		if result.finished then self._T.discoverAfter = _UtilLogic.ElapsedSeconds + 300 end
+		log("DE-SUPPORT DISCORD_DISCOVERY queued=" .. tostring(#(result.rows or {})) .. " finished=" .. tostring(result.finished == true))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Deliver(table cfg, string payload)
+		-- Native HTTP exposes the response body, not reliable status/headers; never log exceptions.
+		local ok,response=pcall(function()
+			return _HttpService:PostAndWait(cfg.webhook.."?wait=true",payload,HttpContentType.ApplicationJson)
+		end)
+		if not ok or type(response)~="string" then return {ok=false} end
+		-- Maker JSONDecode rejects Discord's ISO timestamp as UnknownToken(timestamp/Date).
+		-- Those transport timestamps are unused; replace their values before native decoding.
+		response=string.gsub(response,'("timestamp"%s*:%s*)"[^"]*"','%1null')
+		response=string.gsub(response,'("edited_timestamp"%s*:%s*)"[^"]*"','%1null')
+		local parsed,data=pcall(function() return _HttpService:JSONDecode(response) end)
+		if not parsed or type(data)~="table" then return {ok=false} end
+		if type(data.id)=="string" and string.match(data.id,"^%d+$") then return {ok=true,messageId=data.id} end
+		local delay=tonumber(data.retry_after) or 0
+		if delay~=delay then delay=0 end
+		return {ok=false,retrySeconds=math.max(0,math.min(86400,delay)),
+			blocked=data.code==10015 or data.code==50027 or data.code==50035}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Process(string key, table cfg)
+		-- CAS serializes only delivery of this business message across game instances.
+		local read=_SharedStorageLogic:Get("DE_SUPPORT_INQUIRIES_V1",key)
+		if not read.ok or read.stale or read.value=="" then return end
+		local parsed,ticket=pcall(function() return _HttpService:JSONDecode(read.value) end)
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		if not parsed or type(ticket)~="table" or ticket.ticketId~=key or (ticket.noticeVersion~=5 and ticket.noticeVersion~=6 and ticket.noticeVersion~=7)
+			or type(ticket.expiresAtUtcMs)~="number" or ticket.expiresAtUtcMs<=now then return end
+		local state=ticket.discord
+		if type(state)~="table" or state.state=="SENT" or state.state=="BLOCKED"
+			or (state.nextAttemptAtUtcMs or 0)>now then return end
+		local attempts=state.attempts or 0
+		if attempts>=6 then
+			state.state="BLOCKED"
+			_SharedStorageLogic:CompareAndSwap("DE_SUPPORT_INQUIRIES_V1",key,read.value,_HttpService:JSONEncode(ticket))
+			return
+		end
+		local payload=self:Payload(ticket)
+		ticket.discord={state="SENDING",attempts=attempts+1,nextAttemptAtUtcMs=now+120000}
+		local claimed=_HttpService:JSONEncode(ticket)
+		local claim=_SharedStorageLogic:CompareAndSwap("DE_SUPPORT_INQUIRIES_V1",key,read.value,claimed)
+		if not claim.ok then return end
+		local delivery=self:Deliver(cfg,payload)
+		local status=delivery.ok and "SENT" or ((delivery.blocked or attempts+1>=6) and "BLOCKED" or "RETRY")
+		ticket.discord={state=status,attempts=attempts+1,messageId=delivery.messageId,
+			nextAttemptAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()+math.max(60*2^attempts,delivery.retrySeconds or 0)*1000}
+		local saved=_SharedStorageLogic:CompareAndSwap("DE_SUPPORT_INQUIRIES_V1",key,claimed,_HttpService:JSONEncode(ticket))
+		log("DE-SUPPORT DISCORD state="..status.." persisted="..tostring(saved.ok))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- At most one delivery per ten seconds per instance; requests never block inquiry submission.
+		if self._T.busy or (self._T.nextTick or 0)>_UtilLogic.ElapsedSeconds then return end
+		self._T.nextTick=_UtilLogic.ElapsedSeconds+10 self._T.busy=true
+		local ok=pcall(function()
+			local cfg=self:Configuration()
+			if cfg.enabled~=true then return end
+			self._T.pending=self._T.pending or {}
+			if #self._T.pending==0 and (self._T.discoverAfter or 0)<=_UtilLogic.ElapsedSeconds then self:Discover() end
+			if #self._T.pending>0 then self:Process(table.remove(self._T.pending,1),cfg) end
+		end)
+		self._T.busy=false
+		if not ok then log_warning("DE-SUPPORT DISCORD_DEFERRED") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Pending delivery remains in MSW; discard only process-local state and secret cache.
+		self._T.config=nil self._T.configUntil=0 self._T.pending=nil
+		self._T.cursorOwner=nil self._T.cursor="" self._T.discovery=nil self._T.busy=false self._T.nextTick=0
+	end
+end

@@ -88,7 +88,7 @@ script CharacterDomainLogic extends Logic
 			log("DE-SKILL UNIQUE_MIGRATED character=" .. tostring(character.characterId or "")
 				.. " from=" .. previous .. " to=" .. character.uniqueSkillId)
 		end
-		-- Migrate the former Lv5 ceiling without changing the persisted skill identity.
+		-- Normalize persisted levels against the authored power-score ceiling without changing skill identity.
 		local maximumUniqueLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
 		if maximumUniqueLevel > 0 then
 			local level = tonumber(character.uniqueSkillLevel) or 1
@@ -98,6 +98,7 @@ script CharacterDomainLogic extends Logic
 				changed = true
 			end
 		end
+		if _UniqueSkillEvolutionCatalogLogic:NormalizeSelection(character) then changed = true end
 		if character.skillSlots == nil then
 			character.skillSlots = {}
 			changed = true
@@ -110,6 +111,7 @@ script CharacterDomainLogic extends Logic
 			end
 		end
 		if self:MigrateRetiredSlotSkills(character) then changed = true end
+		if _SkillSelectionPolicyLogic:MigratePendingLevelUpSkills(character) then changed = true end
 		if self:BackfillSlotSkillMastery(character) then
 			changed = true
 		end
@@ -129,12 +131,15 @@ script CharacterDomainLogic extends Logic
 		for index = 1, 5 do
 			local slot = "slot" .. tostring(index)
 			local previous = character.skillSlots[slot] or ""
-			if previous ~= "" and _MonsterSkillCatalogLogic:Get(previous) == nil then
+			local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or nil
+			local inheritedUnique = metadata ~= nil and metadata.source == "INHERITED"
+				and _SkillDefinitionCatalogLogic:CanonicalSkillId(previous) == ""
+				and _SkillDefinitionCatalogLogic:GetUniqueSkill(previous) ~= nil
+			if previous ~= "" and not inheritedUnique and _MonsterSkillCatalogLogic:Get(previous) == nil then
 				local replacement = _SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill(previous, used)
 				if replacement ~= "" then
 					character.skillSlots[slot] = replacement
 					used[replacement] = true
-					local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or nil
 					if metadata ~= nil then metadata.skillId = replacement end
 					changed = true
 					log("DE-SKILL SLOT_MIGRATED character=" .. tostring(character.characterId or "")
@@ -258,6 +263,10 @@ script CharacterDomainLogic extends Logic
 		end
 		if character.runLockId == nil then
 			character.runLockId = ""
+			changed = true
+		end
+		if character.injury.severity == "LIGHT" and character.runLockId == "" then
+			character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
 			changed = true
 		end
 		if character.instructorId == nil then

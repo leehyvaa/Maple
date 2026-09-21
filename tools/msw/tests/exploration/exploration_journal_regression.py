@@ -3,6 +3,8 @@
 Includes the in-project server fixture and regressions found in the 2026-09-11
 review. The UI rotation double enforces the checked-in native Vector3 contract.
 """
+import csv
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -22,10 +24,10 @@ def journal_harness():
         UITransformAxis={Vertical=1}
         _UtilLogic.ElapsedSeconds=1
         _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
-        _ExplorationRuleCatalogLogic={GetTraceTierOrder=function()
+        _ExplorationRuleCatalogLogic.GetTraceTierOrder=function()
             return {'NOT_FOUND','PRESENCE_ONLY','APPROXIMATE_AGE',
                 'EXACT_AGE_AND_DIRECTION','DIRECTION_AGE_AND_INJURY'}
-        end}
+        end
     """)
     for name, methods in (
         ("AsyncSnapshotLogic", {"CopyValue"}),
@@ -33,7 +35,8 @@ def journal_harness():
         ("ExplorationPartyHpDomainLogic", None),
         ("ManualProgressionCargoSupportLogic", {"CreateRecoveredItems", "BuildRecoveredItemKey", "BuildRecoveredItemDeltaRows"}),
         ("ManualRewardSummaryDomainLogic", {"GetOrderedResourceIds", "CreateRecoveredResources", "CaptureParty"}),
-        ("DungeonExplorationRulesLogic", {"GetTraceTierIndex"}),
+        ("DungeonExplorationRulesLogic", {"GetTraceTierIndex", "GetTraceIntelTier",
+            "GetTraceIntelTierForParty", "UpgradeTraceIntelTier", "ClampInteger"}),
         ("ExplorationJournalDomainLogic", None),
         ("ExplorationJournalPresenterLogic", None),
     ):
@@ -41,7 +44,419 @@ def journal_harness():
     return h
 
 
+def footprint_harness():
+    """Real trace/relocation/presentation bodies; unrelated rules and native UI are explicit ports."""
+    h = journal_harness()
+    for name, methods in (
+        ("ManualExplorationPartyDomainLogic", None),
+        ("ManualExplorationEnvironmentDomainLogic", {"SupportExpireEnvironmentTraces"}),
+        ("ManualExplorationCommandDomainLogic", {"ApplyMovePartyCommand"}),
+        ("ManualExplorationEncounterDomainLogic", {"ApplyEncounterRetreat"}),
+        ("DungeonEventLogic", {"SupportApplyCanonicalRevealOp"}),
+        ("RivalEncounterPolicyLogic", {"CanSenseAdjacentRival", "GetKnownRivalNodeId", "TraceIntelHasDirection"}),
+        ("PlayerRunStateClientProjectionSupportLogic", {"ProjectClientTraceIntel"}),
+    ):
+        h.load_class(name, methods)
+    with (ROOT / "RootDesk/MyDesk/Data/Catalogs/ExplorationTraceTierData.csv").open(encoding="utf-8-sig", newline="") as f:
+        tiers = [row for row in csv.DictReader(f) if row["enabled"] == "true"]
+    h.lua.globals()._ExplorationRuleCatalogLogic.GetTraceTierForDifference = lambda _, diff: next(
+        row["tierId"] for row in tiers
+        if not row["maxDifferenceInclusive"] or diff <= int(row["maxDifferenceInclusive"]))
+    h.lua.execute(r'''
+        local v = {}
+        function Vector2(x,y) return setmetatable({x=x,y=y,__type='Vector2'},v) end
+        v.__add=function(a,b) return Vector2(a.x+b.x,a.y+b.y) end
+        v.__sub=function(a,b) return Vector2(a.x-b.x,a.y-b.y) end
+        v.__mul=function(a,b) if type(a)=='number' then a,b=b,a end return Vector2(a.x*b,a.y*b) end
+        UITouchEnterEvent='enter'; UITouchExitEvent='exit'; ButtonClickEvent='click'
+        VerticalScrollBarDirection={TopToBottom=3}
+        _PersonalityPolicyLogic={GetDungeonPartyModifiers=function() return {} end}
+        _DungeonExplorationRulesLogic.GetPartyExplorationModifier=function() return 0 end
+        _DungeonExplorationRulesLogic.HashDeterministic=function() return 5000 end
+        _DungeonExplorationRulesLogic.GetPortSenseRadius=function() return 1 end
+        _DungeonExplorationRulesLogic.GetTraceDurationForTheme=function() return 5 end
+        _DungeonExplorationRulesLogic.GetMoveSupplyCost=function() return 1 end
+        _DungeonExplorationRulesLogic.GetRetreatSupplyCost=function() return 1 end
+        _ExplorationResourceDeltaDomainLogic={SetSupply=function(self,party,value) party.supply=value end}
+        _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(self,run,party) return run.playerPartyId==party.partyId end}
+        _ManualExplorationNodeDomainLogic={HandleNode=function() return 'NONE' end}
+        _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function(self,run,party)
+            return {nodeId='N2',blocked=run.retreatBlocked==true} end}
+        _ManualExplorationEnvironmentDomainLogic.ResolveMoveDestination=function(self,run,party,id) return id end
+        _ExplorationRunQueryLogic={
+            GetBestSense=function(self,party) return party.sense end,
+            GetNodeForRun=function(self,run,id) return {nodeId=id,nodeType='EMPTY'} end,
+            CountActivePartiesAtNode=function(self,run,id,except)
+                local count=0
+                for key,party in pairs(run.parties) do
+                    if key~=except and party.nodeId==id and party.state=='ACTIVE' then count=count+1 end
+                end
+                return count
+            end,
+            FindOtherPartyAtNode=function(self,run,party)
+                for key,other in pairs(run.parties) do
+                    if key~=party.partyId and other.nodeId==party.nodeId then return other end
+                end
+                return nil
+            end}
+        function squad(id,node,sense,hp)
+            return {partyId=id,nodeId=node,sense=sense,supply=10,trace=0,state='ACTIVE',
+                snapshots={{characterId=id,stats={sense=sense}}},memberHpBp={schemaVersion=2,[id]=hp or 10000},
+                discoveredNodeTypes={},visited={}}
+        end
+        function scenario()
+            local viewer=squad('P01','N1',25)
+            local mover=squad('P02','N1',10,3000)
+            mover.snapshots[1].injurySeverity='LIGHT'
+            local run={playerPartyId='P01',turn=8,elapsedTicks=20,seed=7,environment={},
+                parties={P01=viewer,P02=mover},partyOrder={'P01','P02'},
+                graph={nodeLayout={N1={x=0,y=0},N2={x=240,y=0},N3={x=480,y=0},N9={x=720,y=0}},
+                    edgeOrder={{fromNodeId='N1',toNodeId='N2'},{fromNodeId='N2',toNodeId='N3'}},
+                    adjacency={N1={'N2'},N2={'N1','N3'},N3={'N2'}}}}
+            return run,viewer,mover
+        end
+        function rawTrace(id,created,expires,from,to,hider)
+            return {partyId=id,createdTurn=created,expiresTurn=expires,fromNodeId=from,toNodeId=to,
+                hiderSense=hider or 10,condition={health='EXHAUSTED',injuryEvidence=true}}
+        end
+        function scan(run,viewer,node)
+            _ManualExplorationPartyDomainLogic:ResolveArrivalTraceIntel(run,viewer,node,viewer.lastNodeId or '')
+        end
+        function projected(run,viewer) return _ExplorationJournalDomainLogic:ProjectFootprints(run,viewer) end
+
+        -- Native UI test ports: not the Maker renderer, font rasterizer, raycaster, or layout engine.
+        function uiEntity(name)
+            local e={Name=name,Enable=true,callbacks={},children={},
+                UITransformComponent={RectSize=Vector2(100,32),anchoredPosition=Vector2(0,0)},
+                SpriteGUIRendererComponent={},CanvasGroupComponent={GroupAlpha=0}}
+            e.UITransformComponent.Entity=e
+            function e:GetChildByName(key) return self.children[key] end
+            function e:ConnectEvent(event,callback)
+                assert(self.callbacks[event]==nil,'duplicate journal subscription: '..event)
+                self.callbacks[event]=callback; return callback
+            end
+            function e:DisconnectEvent(event,callback) assert(self.callbacks[event]==callback); self.callbacks[event]=nil end
+            function e:Destroy() self.destroyed=true end
+            e.TextGUIRendererComponent={Entity=e,Text='',
+                GetPreferredWidth=function(self,text) return utf8.len(text)*10 end,
+                GetPreferredHeight=function(self,text,width)
+                    local lines=0
+                    for line in string.gmatch(text..'\n','([^\n]*)\n') do
+                        lines=lines+math.max(1,math.ceil(utf8.len(line)*10/width))
+                    end
+                    return lines*26
+                end}
+            return e
+        end
+        function setupPresenter(deferBind)
+            local p=_ExplorationJournalPresenterLogic
+            local root='/ui/ManualExplorationUI/ScreenRoot/Window'
+            local paths={}
+            local window=uiEntity('Window'); window.UITransformComponent.RectSize=Vector2(1920,1080)
+            local grid=uiEntity('Rows'); grid.UITransformComponent.RectSize=Vector2(1376,164)
+            grid.GridViewComponent={Entity=grid,TotalCount=0,position=1,CellSize=Vector2(1350,32),Spacing=Vector2(0,1),
+                GetScrollNormalizedPosition=function(self,axis) return self.position end,
+                SetScrollNormalizedPosition=function(self,axis,value) self.position=value end,
+                Refresh=function(self)
+                    self.rendered={}
+                    for index=0,self.TotalCount-1 do
+                        local row=uiEntity('Row'..index); self.OnRefresh(index,row)
+                        table.insert(self.rendered,row.TextGUIRendererComponent.Text)
+                    end
+                end}
+            local layer=uiEntity('FootprintLayer'); local template=uiEntity('Template')
+            layer.children.Template=template
+            function template:Clone(name)
+                local e=uiEntity(name); e.Parent=layer
+                e.children.Glow=uiEntity('Glow'); e.children.Glow.Enable=false
+                e.children.BloodDrop=uiEntity('BloodDrop'); e.children.BloodDrop.Enable=false
+                return e
+            end
+            local tip=uiEntity('TraceTooltip'); tip.Enable=false; tip.Parent=window
+            local content=uiEntity('Content'); content.Parent=tip
+            local text=uiEntity('Text'); text.Parent=content
+            content.children.Text=text; tip.children.Content=content
+            -- Public API mirror p382 and the reported Maker error take precedence over the
+            -- stale .d.mlua alias. A plain Lua table would silently accept VerticalDirection.
+            local scrollValues={Entity=content,position=0,VerticalScrollBarDirection=2,
+                SetScrollNormalizedPosition=function(self,axis,value) self.position=value end}
+            content.ScrollLayoutGroupComponent=setmetatable({}, {
+                __index=scrollValues,
+                __newindex=function(self,key,value)
+                    assert(scrollValues[key]~=nil,'cannot set '..key..', no such field')
+                    scrollValues[key]=value
+                end})
+            paths[root..'/Journal/Rows']=grid
+            paths[root..'/Journal/RowTemplate']=uiEntity('RowTemplate')
+            paths[root..'/Journal/Title']=uiEntity('Title')
+            paths[root..'/Journal/Latest']=uiEntity('Latest')
+            paths[root..'/MapPanel/GraphClip/GraphHost/FootprintLayer']=layer
+            paths[root..'/TraceTooltip']=tip
+            _EntityService={GetEntityByPath=function(self,path) return paths[path] end}
+            _UILogic={ScreenToLocalUIPosition=function(self,pos,transform) return pos end}
+            _ManualExplorationMapViewPolicyLogic={GetNodePosition=function(self,manual,id)
+                local pos=manual.graph.nodeLayout[id]; return Vector2(pos.x,pos.y) end}
+            if not deferBind then assert(p:Bind()) end
+            return p,paths
+        end
+        function renderProjected(run,viewer)
+            local party=copy(viewer); party.knownFootprints=projected(run,viewer)
+            _ExplorationJournalPresenterLogic:Render({runId='run'},run,party)
+        end
+        function enabledMarkerCount(p)
+            local count=0; for _,entry in pairs(p.Markers) do if entry.entity.Enable then count=count+1 end end
+            return count
+        end
+    ''')
+    return h
+
+
+def resume_harness():
+    """Actual owned response -> policy -> facade -> graph/journal -> Poll bodies.
+
+    Native UI, presentation catalogs/DTO builders, inventory/HUD sinks, navigation,
+    and pending-activity delivery are explicit observation ports, not Maker rendering.
+    """
+    h = footprint_harness()
+    for name, methods in (
+        ("ManualExplorationMapGraphPresenterLogic", None),
+        ("ManualExplorationMapGraphRequestPresenterLogic", None),
+        ("ManualExplorationRequestViewPolicyLogic", None),
+        ("ManualExplorationRequestPollSupportLogic", {"RegisterView", "GetRegisteredView", "SupportPoll"}),
+        ("ManualExplorationUILogic", {"Render", "GetPlayerParty", "SetRunInteractionEnabled", "SetNodeButtonsEnabled"}),
+    ):
+        h.load_class(name, methods)
+    h.lua.execute('''
+        journal,uiPaths=setupPresenter(true)
+        observed={header=0,nodes=0,edges=0,inventory=0,hud=0,pending=0,loading=0,warnings={},routes={}}
+        function log_warning(message) table.insert(observed.warnings,message) end
+        _LiveAutoExplorationUILogic={JobId='',HandleResult=function() return false end,Poll=function() return false end}
+        _ManualRewardSummaryHandoffLogic={Reset=function() end}
+        _UIPresentationEventBusLogic={DecodeObject=function(self,json) return _HttpService:JSONDecode(json) end}
+        _ClientDisplaySettingsLogic={ShouldLogHotPath=function() return false end}
+        _ManualExplorationPresentationCatalogLogic={GetInteger=function(self,key)
+            assert(key=='MANUAL_PARTY_COUNT_MIN' or key=='MANUAL_PARTY_COUNT_MAX')
+            return key=='MANUAL_PARTY_COUNT_MIN' and 1 or 2
+        end}
+        _ManualExplorationMapPresenterLogic={
+            EnsurePoolTemplates=function() return true end,
+            ApplyHeader=function() observed.header=observed.header+1 end,
+            RenderNodes=function(self,rows) assert(#rows==2); observed.nodes=observed.nodes+1 end,
+            RenderEdges=function(self,rows) assert(#rows==2); observed.edges=observed.edges+1 end,
+            SetNodeButtonsEnabled=function(self,manual,moves,enabled) observed.nodeInput=enabled end}
+        _ExplorationResourceDeltaPresenterLogic={Observe=function(self,id,party)
+            assert(id=='resume-run' and party.partyId=='P01') end}
+        _ManualExplorationProjectionPolicyLogic={SupportRefreshInventory=function(self,view)
+            observed.inventory=observed.inventory+1
+            observed.cargo=view:GetPlayerParty().recoveredResources.iron_ore
+        end}
+        _PartyStatusHudSinkLogic={PresentManual=function(self,party)
+            assert(party.partyId=='P01'); observed.hud=observed.hud+1 end}
+        _IllustratedLoadingLogic={Complete=function(self,kind,ticket)
+            assert(kind=='MANUAL' and ticket=='loading-ticket')
+            observed.loading=observed.loading+1
+        end}
+        _UIScreenStateLogic={Navigate=function(self,action,payload)
+            table.insert(observed.routes,{action=action,payload=payload}) end}
+        _ManualExplorationMapViewPolicyLogic.GetPlayerParty=function(self,manual)
+            return manual~=nil and manual.parties[manual.playerPartyId] or nil end
+        _ManualExplorationMapViewPolicyLogic.BuildHeader=function(self,run,manual,name)
+            return {party=self:GetPlayerParty(manual),currentNodeType='MONSTER',moves={'N2'},dungeonName=name}
+        end
+        _ManualExplorationMapViewPolicyLogic.BuildNodeDTOs=function()
+            return {{nodeId='N1'},{nodeId='N2'}} end
+        _ManualExplorationMapViewPolicyLogic.BuildEdgeDTOs=function(self,manual)
+            return manual.graph.edgeOrder end
+        resumeView=_ManualExplorationUILogic
+        local view=resumeView
+        view.Run=nil; view.Manual=nil
+        view.SessionActive=true; view.RequestPhase='LOADING:INITIAL'
+        view.PendingRequestId='resume-request'; view.RequestDeadline=50
+        view.SelectedDungeonId='forest'; view.SelectedDungeonName='Forest'; view.MapThemeRenderSignature='forest'
+        view.LoadingTicket='loading-ticket'
+        view.ScreenRoot=uiEntity('ScreenRoot'); view.InventoryRoot=uiEntity('Inventory')
+        view.InventoryRoot.Enable=false; view.InventoryButton={Enable=false}
+        view.Action1Button={Enable=false,Entity=uiEntity('Action1')}
+        view.Action2Button={Enable=false,Entity=uiEntity('Action2')}
+        view.AbandonButton=nil; view.AbandonConfirmYesButton=nil; view.AbandonConfirmNoButton=nil
+        view.EscapeButton=nil; view.ThemeBadge=nil; view.ThemeBadgeText=nil
+        view.TitleText=uiEntity('Title').TextGUIRendererComponent
+        view.StatusText=uiEntity('Status').TextGUIRendererComponent
+        view.PartyMarker=uiEntity('PartyMarker'); view.MarkerTimerId=0
+        view.NodeFunctionChoiceYesButton={Enable=false}; view.NodeFunctionChoiceNoButton={Enable=false}
+        view.InventoryOpen=false; view.NodeFunctionChoiceOpen=false; view.AbandonConfirmOpen=false
+        view.GetBridge=function() return {} end
+        view.EnsureNodeHandlers=function() end
+        view.GetPartyMarkerAvatar=function() return nil end
+        view.RenderContextActions=function(self)
+            self.Action1ContextEnabled=true; self.Action2ContextEnabled=true; self.Action1ContextVisible=true
+        end
+        view.GetNodePosition=function(self,id) return _ManualExplorationMapViewPolicyLogic:GetNodePosition(self.Manual,id) end
+        view.ApplyMapCamera=function(self,pos) journal:ApplyCamera(Vector2(-pos.x,-pos.y)); observed.camera=pos end
+        view.RenderRivalParties=function() end; view.RenderTraceIntel=function() end
+        view.RenderSquadEncounter=function() end; view.RenderNodeFunctionChoice=function() end
+        view.UpdateExplorationHudLayout=function() observed.layout=true end
+        view.PresentPendingActivityIfNeeded=function() observed.pending=observed.pending+1 end
+        _ManualExplorationMapGraphPresenterLogic:RegisterView('default',view)
+        _ManualExplorationRequestPollSupportLogic:RegisterView('default',view)
+        local manual,party=scenario()
+        party.recoveredResources={iron_ore=7}
+        party.journalSequence=1; party.explorationJournal={{nodeId='N1',kind='WAIT',details={}}}
+        party.knownFootprints={}
+        resumeRun={runId='resume-run',dungeonId='forest',manual=manual,state='ACTIVE'}
+        function deliverResume()
+            _ManualExplorationMapGraphRequestPresenterLogic:SupportHandleRequestResult('default','Load',{
+                ok=true,clientActionId='resume-request',payloadJson=_HttpService:JSONEncode({
+                    activeRun={state='ACTIVE',version=1,run=resumeRun}})})
+        end
+        function assertResumeCompleted()
+            assert(view.Run.runId=='resume-run' and view.Manual.parties.P01.nodeId=='N1')
+            assert(view.RequestPhase=='IDLE' and view.PendingRequestId=='' and view.RequestDeadline==0)
+            assert(observed.header==1 and observed.nodes==1 and observed.edges==1 and observed.camera~=nil)
+            assert(observed.inventory==1 and observed.cargo==7 and view.InventoryRoot.Enable)
+            assert(observed.layout and observed.hud==1 and observed.pending==1)
+            assert(observed.loading==1 and view.LoadingTicket=='')
+            _ManualExplorationRequestPollSupportLogic:SupportPoll('default')
+            assert(#observed.warnings==0,'normal resume must not depend on lock recovery')
+        end
+    ''')
+    return h
+
+
+class JournalResumeRegression(unittest.TestCase):
+    def test_continue_finishes_map_cargo_hud_and_loading(self):
+        h = resume_harness()
+        h.lua.execute('''
+            deliverResume(); assertResumeCompleted()
+            assert(resumeView.InventoryButton.Enable and observed.nodeInput)
+            assert(journal.Sequence==1 and #journal.Grid.rendered==1 and #journal.Handlers==3)
+            assert(#security_error_logs==0)
+            assert(uiPaths['/ui/ManualExplorationUI/ScreenRoot/Window/Journal/Title'].TextGUIRendererComponent.Text
+                =='ui.manual.journal.title - Forest')
+            deliverResume()
+            assert(observed.loading==1 and observed.inventory==1,'duplicate response was applied twice')
+        ''')
+
+    def test_native_bind_failure_is_isolated_and_next_render_retries(self):
+        h = resume_harness()
+        h.lua.execute('''
+            local scroll=uiPaths['/ui/ManualExplorationUI/ScreenRoot/Window/TraceTooltip'].children.Content.ScrollLayoutGroupComponent
+            local mt=getmetatable(scroll); local setter=mt.__newindex
+            mt.__newindex=function() error('injected native scroll setter failure') end
+            deliverResume(); assertResumeCompleted()
+            assert(resumeView.InventoryButton.Enable and observed.nodeInput and journal.Grid==nil)
+            assert(#security_error_logs==1)
+            assert(string.find(security_error_logs[1],'DE-JOURNAL RENDER_FAILED runId=resume-run',1,true))
+            assert(string.find(security_error_logs[1],'injected native scroll setter failure',1,true))
+            mt.__newindex=setter
+            resumeView:Render()
+            assert(journal.Sequence==1 and #journal.Grid.rendered==1 and #journal.Handlers==3)
+            assert(observed.inventory==2 and observed.loading==1 and #security_error_logs==1)
+        ''')
+
+    def test_journal_title_failure_cannot_abort_request_continuation(self):
+        h = resume_harness()
+        h.lua.execute('''
+            journal.SetDungeonName=function() error('injected title failure') end
+            deliverResume(); assertResumeCompleted()
+            assert(#security_error_logs==1 and string.find(security_error_logs[1],'injected title failure',1,true))
+        ''')
+
+    def test_journal_failure_does_not_override_node_choice_lock(self):
+        h = resume_harness()
+        h.lua.execute('''
+            resumeView.NodeFunctionChoiceOpen=true
+            journal.SetDungeonName=function() error('injected title failure') end
+            deliverResume(); assertResumeCompleted()
+            assert(not resumeView.InventoryButton.Enable and not observed.nodeInput)
+            assert(not resumeView.Action1Button.Enable and not resumeView.Action2Button.Enable)
+            assert(resumeView.NodeFunctionChoiceYesButton.Enable and resumeView.NodeFunctionChoiceNoButton.Enable)
+        ''')
+
+    def test_core_map_errors_are_not_swallowed_by_journal_boundary(self):
+        h = resume_harness()
+        h.lua.execute('''
+            _ManualExplorationMapPresenterLogic.RenderNodes=function() error('injected core map failure') end
+            local ok,err=pcall(deliverResume)
+            assert(not ok and string.find(err,'injected core map failure',1,true))
+            assert(observed.loading==0 and observed.pending==0 and #security_error_logs==0)
+        ''')
+
+
 class ExplorationJournalRegression(unittest.TestCase):
+    def test_bind_uses_public_scroll_property_and_remains_idempotent(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter()
+            assert(p.TooltipScroll.VerticalScrollBarDirection==VerticalScrollBarDirection.TopToBottom)
+            local ok,err=pcall(function() p.TooltipScroll.VerticalDirection=3 end)
+            assert(not ok and string.find(err,'cannot set VerticalDirection, no such field',1,true))
+            local grid,click=p.Grid,p.Latest.callbacks.click
+            assert(#p.Handlers==3 and p:Bind() and p:Bind())
+            assert(p.Grid==grid and p.Latest.callbacks.click==click and #p.Handlers==3)
+        ''')
+
+    def test_incomplete_bind_can_retry_without_a_false_ready_state(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p,paths=setupPresenter(true)
+            local root='/ui/ManualExplorationUI/ScreenRoot/Window'
+            local content=paths[root..'/TraceTooltip'].children.Content
+            local text=content.children.Text
+            content.children.Text=nil
+            assert(not p:Bind() and p.Grid==nil and #p.Handlers==0)
+            content.children.Text=text
+            local component=text.TextGUIRendererComponent
+            text.TextGUIRendererComponent=nil
+            assert(not p:Bind() and p.Grid==nil and #p.Handlers==0)
+            text.TextGUIRendererComponent=component
+            local title=paths[root..'/Journal/Title']
+            paths[root..'/Journal/Title']=nil
+            assert(not p:Bind() and p.Grid==nil and #p.Handlers==0)
+            paths[root..'/Journal/Title']=title
+            assert(p:Bind() and #p.Handlers==3)
+            p:OnEndPlay()
+            assert(p.Grid==nil and #p.Handlers==0)
+        ''')
+
+    def test_partial_event_binding_is_cleaned_before_retry(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p,paths=setupPresenter(true)
+            local tip=paths['/ui/ManualExplorationUI/ScreenRoot/Window/TraceTooltip']
+            local connect=tip.ConnectEvent
+            tip.ConnectEvent=function(self,event,callback)
+                if event==UITouchExitEvent then error('injected exit subscription failure') end
+                return connect(self,event,callback)
+            end
+            local ok,err=pcall(function() p:Bind() end)
+            assert(not ok and string.find(err,'injected exit subscription failure',1,true))
+            assert(p.Grid==nil,'partial Bind must not publish its readiness sentinel')
+            assert(#p.Handlers==2,'each successful subscription must be recorded immediately')
+            tip.ConnectEvent=connect
+            assert(p:Bind() and #p.Handlers==3)
+            local latest=p.Latest
+            p:OnEndPlay()
+            assert(next(tip.callbacks)==nil and next(latest.callbacks)==nil)
+        ''')
+
+    def test_failed_grid_refresh_does_not_commit_the_journal_sequence(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter(); p.RunId='run'
+            local run,viewer=scenario()
+            viewer.journalSequence=1
+            viewer.explorationJournal={{nodeId='N1',kind='WAIT',details={}}}
+            local refresh=p.Grid.Refresh
+            p.Grid.Refresh=function() error('injected grid refresh failure') end
+            local ok=pcall(function() renderProjected(run,viewer) end)
+            assert(not ok and p.Sequence~=1,'failed display was marked up to date')
+            p.Grid.Refresh=refresh
+            renderProjected(run,viewer)
+            assert(p.Sequence==1 and p.Grid.TotalCount==1 and #p.Grid.rendered==1)
+            assert(string.find(p.Grid.rendered[1],'N1 - ',1,true))
+        ''')
+
     def test_existing_server_fixture(self):
         h = journal_harness()
         h.load_class("ExplorationJournalFixtureLogic")
@@ -78,9 +493,9 @@ class ExplorationJournalRegression(unittest.TestCase):
                     ConnectEvent=function(self,event,callback) return callback end}
             end}
             local trace={noticeId=1, freshness='RECENT'}
-            local marker=presenter:Marker('1', trace, Vector2(10,20), 0)
+            local marker=presenter:Marker('1', {trace}, Vector2(10,20), 0, true)
             assert(marker.UITransformComponent.UIRotation.z==0)
-            assert(presenter:Marker('1', trace, Vector2(20,30), -90)==marker)
+            assert(presenter:Marker('1', {trace}, Vector2(20,30), -90, true)==marker)
             assert(marker.UITransformComponent.UIRotation.x==0)
             assert(marker.UITransformComponent.UIRotation.y==0)
             assert(marker.UITransformComponent.UIRotation.z==-90 and clones==1)
@@ -159,13 +574,298 @@ class ExplorationJournalRegression(unittest.TestCase):
             local journal=_ExplorationJournalDomainLogic
             assert(journal:CommandKind('NODE_FUNCTION_CHOICE','SKIP',party,run)=='SKIP_NODE')
             assert(journal:CommandKind('NODE_FUNCTION_CHOICE','USE',party,run)=='REST')
-            for _, command in ipairs({'REST','WATCH_REST','FULL_REST'}) do
+            for _, command in ipairs({'REST','FULL_REST'}) do
                 assert(journal:CommandKind(command,'',party,run)=='REST')
             end
+            for _, command in ipairs({'AMBUSH','AMBUSH_DEFEND'}) do
+                assert(journal:CommandKind(command,'',party,run)=='AMBUSH')
+            end
+            assert(journal:CommandKind('WAIT','',party,run)=='WAIT')
+            assert(journal:CommandKind('REMOVE_TRACE','',party,run)=='REMOVE_TRACE')
             assert(journal:CommandKind('MOVE_PARTY','N2',party,run)=='ARRIVAL')
             assert(journal:CommandKind('EVENT_CHOICE','PASS',party,run)=='EVENT')
             assert(journal:CommandKind('MINIGAME_COMPLETE','',party,run)=='MINING')
         """)
+
+
+class FootprintContractRegression(unittest.TestCase):
+    def test_empty_initial_and_final_lists_do_not_encode_empty_tables(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter(); local run,viewer=scenario()
+            local encode=_HttpService.JSONEncode
+            _HttpService.JSONEncode=function(self,value)
+                assert(next(value)~=nil,'native JSON port rejects ambiguous empty tables')
+                return encode(self,value)
+            end
+            renderProjected(run,viewer)
+            assert(enabledMarkerCount(p)==0)
+            run.traces={N1={rawTrace('P02',8,13,'N1','N2')}}; scan(run,viewer,'N1')
+            renderProjected(run,viewer); assert(enabledMarkerCount(p)>0)
+            run.traces.N1=nil
+            renderProjected(run,viewer)
+            assert(enabledMarkerCount(p)==0 and next(p.Flashes)==nil and not p.Tooltip.Enable)
+        ''')
+
+    def test_every_successful_normal_move_stamps_both_nodes_and_scans_waiter(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,mover=scenario()
+            _ManualExplorationCommandDomainLogic:ApplyMovePartyCommand(run,mover,'N2',100,'BOSS')
+            assert(#run.traces.N1==1 and #run.traces.N2==1)
+            assert(run.traces.N1[1].fromNodeId=='N1' and run.traces.N1[1].toNodeId=='N2')
+            assert(#projected(run,viewer)==1 and #viewer.explorationJournal==1)
+            assert(projected(run,viewer)[1].health=='EXHAUSTED')
+            run.turn=9
+            _ManualExplorationCommandDomainLogic:ApplyMovePartyCommand(run,mover,'N3',100,'BOSS')
+            assert(#run.traces.N2==2 and #run.traces.N3==1)
+            assert(run.traces.N2[2].fromNodeId=='N2' and run.traces.N2[2].toNodeId=='N3')
+        ''')
+
+    def test_automatic_moves_also_stamp_the_same_passage(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,mover=scenario(); run.autoMode=true
+            _ManualExplorationCommandDomainLogic:ApplyMovePartyCommand(run,mover,'N2',100,'BOSS')
+            assert(#run.traces.N1==1 and #run.traces.N2==1)
+            assert(run.traces.N1[1].condition.injuryEvidence==true)
+        ''')
+
+    def test_failed_detection_does_not_prevent_trace_creation(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,mover=scenario(); viewer.sense=1
+            _ManualExplorationCommandDomainLogic:ApplyMovePartyCommand(run,mover,'N2',100,'BOSS')
+            assert(#run.traces.N1==1 and #run.traces.N2==1)
+            assert(#projected(run,viewer)==0 and viewer.explorationJournal==nil)
+        ''')
+
+    def test_retreat_has_one_departure_trace_and_no_optional_record_flag(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,mover=scenario()
+            assert(_ManualExplorationEncounterDomainLogic:ApplyEncounterRetreat(run,mover,false,''))
+            assert(#run.traces.N1==1 and #run.traces.N2==1 and #viewer.explorationJournal==1)
+            _ManualExplorationPartyDomainLogic:AfterPartyRelocated(run,mover,'N2','N2')
+            assert(#run.traces.N1==1 and #run.traces.N2==1)
+            local blocked,v,m=scenario(); blocked.retreatBlocked=true
+            assert(not _ManualExplorationEncounterDomainLogic:ApplyEncounterRetreat(blocked,m,false,''))
+            assert(blocked.traces==nil)
+        ''')
+        source = (ROOT / "RootDesk/MyDesk/Exploration/Domain/ManualExplorationPartyDomainLogic.mlua").read_text(encoding="utf-8-sig")
+        self.assertNotIn("boolean recordTrace", source)
+
+    def test_congested_move_does_not_create_a_passage(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,mover=scenario()
+            local capacity=_ExplorationRuleCatalogLogic:GetInteger('MANUAL_NODE_CAPACITY_NORMAL')
+            for i=1,capacity do run.parties['BLOCK'..i]=squad('BLOCK'..i,'N2',1) end
+            assert(_ManualExplorationCommandDomainLogic:ApplyMovePartyCommand(run,mover,'N2',100,'BOSS')=='NODE_CONGESTED')
+            assert(mover.nodeId=='N1' and run.traces==nil)
+        ''')
+
+    def test_cleanup_is_local_and_syncs_shortened_lifetime_without_rewriting_history(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,mover=scenario()
+            run.traces={N1={rawTrace('P02',7,12,'N1','N2'),rawTrace('P03',7,12,'N1','N2')},
+                N9={rawTrace('P02',7,12,'N8','N9')}}
+            scan(run,viewer,'N1'); scan(run,viewer,'N9')
+            local history=_HttpService:JSONEncode(viewer.explorationJournal)
+            _ManualExplorationPartyDomainLogic:ReduceOwnTrace(run,mover,3)
+            assert(run.traces.N1[1].expiresTurn==9)
+            assert(run.traces.N1[2].expiresTurn==12 and run.traces.N9[1].expiresTurn==12)
+            local key=_ExplorationJournalDomainLogic:GetTraceKey(run.traces.N1[1],'N1')
+            assert(viewer.knownFootprints[key].expiresTurn==9)
+            assert(#projected(run,viewer)==3)
+            run.turn=9; _ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
+            assert(#projected(run,viewer)==2)
+            assert(_HttpService:JSONEncode(viewer.explorationJournal)==history)
+        ''')
+
+    def test_immediate_cleanup_clears_derived_rival_trace_but_keeps_proximity(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,mover=scenario()
+            run.traces={N1={rawTrace('P02',7,10,'N1','N2')}}; scan(run,viewer,'N1')
+            viewer.rivalIntelByPartyId.P02.proximity={nodeId='N2'}
+            _ManualExplorationPartyDomainLogic:ReduceOwnTrace(run,mover,3)
+            assert(#projected(run,viewer)==0)
+            assert(viewer.rivalIntelByPartyId.P02.trace==nil and viewer.lastTraceIntel==nil)
+            assert(viewer.rivalIntelByPartyId.P02.proximity.nodeId=='N2')
+            assert(#viewer.explorationJournal==1)
+        ''')
+
+    def test_remove_all_event_clears_old_observations_at_every_node(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,mover=scenario()
+            run.traces={N1={rawTrace('P02',7,12,'N1','N2')},N9={rawTrace('P02',7,12,'N8','N9')}}
+            scan(run,viewer,'N1'); scan(run,viewer,'N9')
+            assert(_DungeonEventLogic:SupportApplyCanonicalRevealOp(run,mover,{},{},{},'',10000,'REMOVE_ALL_TRACES'))
+            assert(#projected(run,viewer)==0 and viewer.rivalIntelByPartyId.P02.trace==nil)
+            assert(#viewer.explorationJournal==2)
+        ''')
+
+    def test_projection_reconciles_stale_saved_expiry_and_preserves_frozen_health(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,mover=scenario()
+            run.traces={N1={rawTrace('P02',7,12,'N1','N2')}}; scan(run,viewer,'N1')
+            mover.memberHpBp.P02=10000; mover.snapshots[1].injurySeverity='NONE'
+            local saved=_HttpService:JSONDecode(_HttpService:JSONEncode(run))
+            assert(projected(saved,saved.parties.P01)[1].health=='EXHAUSTED')
+            saved.traces.N1=nil
+            assert(#projected(saved,saved.parties.P01)==0)
+            assert(#saved.parties.P01.explorationJournal==1)
+        ''')
+
+    def test_node_scan_batches_descriptions_once_and_keeps_notice_ids_on_upgrade(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer=scenario(); viewer.sense=10
+            run.traces={N1={rawTrace('P02',6,20,'N1','N2'),rawTrace('P03',8,20,'N1','N2')}}
+            scan(run,viewer,'N1')
+            assert(viewer.journalSequence==1 and #viewer.explorationJournal[1].details.traces==2)
+            local first=projected(run,viewer); local a,b=first[1].noticeId,first[2].noticeId
+            assert(a~=b and first[1].age==nil and first[1].health==nil and first[1].multipleParties)
+            scan(run,viewer,'N1'); assert(viewer.journalSequence==1)
+            viewer.sense=25; scan(run,viewer,'N1')
+            local upgraded=projected(run,viewer)
+            assert(viewer.journalSequence==2 and viewer.explorationJournal[2].kind=='TRACE_UPGRADE')
+            assert(upgraded[1].noticeId==a and upgraded[2].noticeId==b)
+            assert(#viewer.explorationJournal[2].details.traces==2)
+            scan(run,viewer,'N1'); assert(viewer.journalSequence==2)
+            local json=_HttpService:JSONEncode(upgraded)
+            assert(not string.find(json,'P02',1,true) and not string.find(json,'hiderSense',1,true))
+            local intel=_PlayerRunStateClientProjectionSupportLogic:ProjectClientTraceIntel(viewer.lastTraceIntel)
+            assert(intel.sourceTraceKey==nil and intel.partyId==nil)
+        ''')
+
+    def test_same_squad_passages_and_unseen_squad_do_not_claim_multiple_expeditions(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer=scenario()
+            run.traces={N1={rawTrace('P02',6,20,'N1','N2'),rawTrace('P02',8,20,'N1','N2'),
+                rawTrace('SECRET',8,20,'N1','N2',100)}}
+            scan(run,viewer,'N1'); local traces=projected(run,viewer)
+            assert(#traces==2 and not traces[1].multipleParties and not traces[2].multipleParties)
+            local p=setupPresenter()
+            assert(p:TraceGroupPreamble(traces)=='ui.manual.journal.trace.multiple_passages')
+            local rows=p:BuildJournalRows(viewer.explorationJournal)
+            assert(rows[1].text=='ui.manual.journal.trace.multiple_passages')
+        ''')
+
+    def test_one_node_badge_and_one_directed_trail_explain_every_trace(self):
+        h = footprint_harness()
+        h.lua.execute(r'''
+            local p=setupPresenter(); local run,viewer=scenario()
+            run.traces={N1={rawTrace('P02',6,20,'N1','N2'),rawTrace('P03',8,20,'N1','N2')}}
+            run.traces.N1[2].condition={health='HEALTHY',injuryEvidence=false}
+            scan(run,viewer,'N1'); renderProjected(run,viewer)
+            assert(enabledMarkerCount(p)==6,'one node badge plus five shared edge steps')
+            local node=p.Markers.NODE_N1
+            assert(#node.traces==2 and node.entity.children.BloodDrop.Enable)
+            assert(not p.Markers['EDGE_N1:N2_1'].entity.children.BloodDrop.Enable)
+            node.entity.callbacks.enter({TouchPoint=Vector2(0,0)})
+            local text=p.TooltipText.Text
+            assert(string.find(text,'multiple_parties',1,true))
+            assert(string.find(text,'1. ',1,true) and string.find(text,'2. ',1,true))
+            assert(string.find(text,'health.exhausted',1,true) and string.find(text,'health.healthy',1,true))
+            local journal=table.concat(p.Grid.rendered,'\n')
+            assert(string.find(journal,'multiple_parties',1,true))
+            assert(string.find(journal,'health.exhausted',1,true) and string.find(journal,'health.healthy',1,true))
+            local entity=node.entity
+            _UtilLogic.ElapsedSeconds=2; p:OnUpdate(1)
+            assert(entity.Enable and not entity.children.Glow.Enable)
+            run.traces.N1[1].expiresTurn=8; renderProjected(run,viewer)
+            assert(p.Markers.NODE_N1.entity==entity and #p.Markers.NODE_N1.traces==1)
+            assert(not entity.children.BloodDrop.Enable and next(p.Flashes)==nil)
+            assert(not string.find(p.TooltipText.Text,'multiple_parties',1,true))
+        ''')
+
+    def test_hidden_edges_are_not_inferred_and_opposite_directions_stay_distinct(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter(); local run,viewer=scenario()
+            run.traces={N1={rawTrace('P02',6,20,'N1','N2'),rawTrace('P03',8,20,'N2','N1')}}
+            scan(run,viewer,'N1'); renderProjected(run,viewer)
+            assert(enabledMarkerCount(p)==11)
+            assert(p.Markers['EDGE_N1:N2_1'].entity.UITransformComponent.UIRotation.z==-90)
+            assert(p.Markers['EDGE_N2:N1_1'].entity.UITransformComponent.UIRotation.z==90)
+            run.graph.edgeOrder={}
+            renderProjected(run,viewer)
+            assert(enabledMarkerCount(p)==1)
+            p:ApplyCamera(Vector2(-240,-10))
+            assert(p.Layer.UITransformComponent.anchoredPosition.x==-240)
+        ''')
+
+    def test_long_tooltip_can_be_entered_scrolled_and_closed(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter(); local run,viewer=scenario(); run.traces={N1={}}
+            for i=1,20 do table.insert(run.traces.N1,rawTrace('OTHER'..i,8,20,'N1','N2')) end
+            scan(run,viewer,'N1'); renderProjected(run,viewer)
+            local mark=p.Markers.NODE_N1.entity
+            mark.callbacks.enter({TouchPoint=Vector2(930,500)})
+            assert(p.Tooltip.UITransformComponent.RectSize.y<=560)
+            assert(p.TooltipText.Entity.UITransformComponent.RectSize.y>p.TooltipScroll.Entity.UITransformComponent.RectSize.y)
+            mark.callbacks.exit({}); assert(p.TooltipHideDue>0)
+            p.Tooltip.callbacks.enter({}); assert(p.TooltipHideDue==0)
+            _UtilLogic.ElapsedSeconds=1.1; p:OnUpdate(0.1)
+            p.TooltipScroll:SetScrollNormalizedPosition(UITransformAxis.Vertical,1)
+            assert(p.TooltipScroll.position==1 and p.Tooltip.Enable)
+            assert(string.find(p.TooltipText.Text,'20. ',1,true))
+            p.Tooltip.callbacks.exit({})
+            local hideDue=p.TooltipHideDue
+            run.turn=9; renderProjected(run,viewer)
+            assert(p.TooltipHideDue==hideDue,'data refresh must not cancel a pointer-exit deadline')
+            _UtilLogic.ElapsedSeconds=2; p:OnUpdate(1)
+            assert(not p.Tooltip.Enable and p.Hovered=='')
+            p:OnEndPlay(); assert(next(mark.callbacks)==nil and mark.destroyed)
+        ''')
+
+    def test_grouped_log_wraps_without_losing_late_trace_details(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter(); p.Grid.CellSize.x=180
+            local rows=p:BuildJournalRows({{nodeId='N1',kind='TRACE',details={traces={
+                {freshness='RECENT',tier='DIRECTION_AGE_AND_INJURY',health='EXHAUSTED',injuryEvidence=true,multipleParties=true},
+                {freshness='OLD',tier='DIRECTION_AGE_AND_INJURY',health='HEALTHY',age=5,multipleParties=true}}}}})
+            local compact=''
+            for _,row in ipairs(rows) do
+                assert(p.RowText:GetPreferredWidth(p:FormatRow(row))<=180)
+                compact=compact..row.text:gsub('%s','')
+            end
+            assert(string.find(compact,'health.exhausted',1,true) and string.find(compact,'health.healthy',1,true))
+            local korean={}; p:AppendJournalLine(korean,'N1','TRACE','서로 다른 흔적들이 보인다. 여러 탐험대가 이곳을 지나간 흔적이다.')
+            for _,row in ipairs(korean) do assert(utf8.len(row.text)~=nil) end
+        ''')
+
+    def test_authored_tooltip_builder_is_scoped_and_idempotent(self):
+        js = r'''
+            const assert=require('node:assert/strict');
+            const {UIBuilder}=require('./.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+            const {patchFootprintTooltip}=require('./tools/msw/builders/patch_exploration_journal_ui.cjs');
+            const b=UIBuilder.read('ui/ManualExplorationUI.ui');
+            const tip='ScreenRoot/Window/TraceTooltip', abs='/ui/ManualExplorationUI/'+tip;
+            const unrelated=()=>JSON.stringify(b.listEntities().filter(x=>!x.path.startsWith(abs)).map(x=>b.find(x.path)));
+            const before=unrelated(); patchFootprintTooltip(b); const once=JSON.stringify(b.build());
+            patchFootprintTooltip(b); assert.equal(JSON.stringify(b.build()),once); assert.equal(unrelated(),before);
+            assert(b.hasComponent(tip,'MOD.Core.UITouchReceiveComponent'));
+            assert(b.getComponent(tip,'MOD.Core.SpriteGUIRendererComponent').RaycastTarget);
+            assert(b.hasComponent(tip+'/Content','MOD.Core.ScrollLayoutGroupComponent'));
+            assert.equal(b.getComponent(tip+'/Content','MOD.Core.ScrollLayoutGroupComponent').VerticalScrollBarDirection,3);
+            assert(b.hasComponent(tip+'/Content','MOD.Core.MaskComponent'));
+            assert(b.getComponent(tip+'/Content','MOD.Core.SpriteGUIRendererComponent').RaycastTarget);
+            assert.equal(b.getComponent(tip+'/Content/Text','MOD.Core.TextGUIRendererComponent').Overflow,0);
+            assert.equal(b.getComponent(tip+'/Content/Text','MOD.Core.UITransformComponent').ActivePlatform,255);
+            assert.equal(b.find(tip+'/Text'),null);
+            console.log('scoped tooltip builder PASS (no files written)');
+        '''
+        result = subprocess.run(["node", "-e", js], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

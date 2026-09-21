@@ -79,4 +79,179 @@ script GameRequestBridgeOperatorLogic extends Logic
 			"{\"candidates\":" .. self:EncodeCandidates(resolved.candidates) .. "}", 2, requestId, userId)
 	end
 
+	@ExecSpace("ServerOnly")
+	method void ListPlayers(GameRequestBridgeComponent bridge, string userId, string payloadJson, string requestId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("ListOperatorPlayers", false, authCode, "", "", 0, requestId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("ListOperatorPlayers", false, "ARGUMENT_INVALID", "", "", 0, requestId, userId) return end
+		local result = _OperatorPlayerDirectoryLogic:List(userId, request)
+		bridge:SendTrackedResult("ListOperatorPlayers", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GetPlayerDetail(GameRequestBridgeComponent bridge, string userId, string payloadJson, string requestId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorPlayerDetail", false, authCode, "", "", 0, requestId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("GetOperatorPlayerDetail", false, "ARGUMENT_INVALID", "", "", 0, requestId, userId) return end
+		local result = _OperatorPlayerDetailLogic:Get(userId, request)
+		bridge:SendTrackedResult("GetOperatorPlayerDetail", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PreviewReclaim(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("PreviewOperatorAssetAction", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("PreviewOperatorAssetAction", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		local result = _OperatorOperationLogic:Preview(userId, request)
+		bridge:SendTrackedResult("PreviewOperatorAssetAction", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CommitReclaim(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("CommitOperatorAction", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("CommitOperatorAction", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		request.clientActionId = clientActionId
+		local result = _OperatorOperationLogic:Commit(userId, request)
+		bridge:SendTrackedResult("CommitOperatorAction", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GetOperation(GameRequestBridgeComponent bridge, string userId, string operationId, string requestId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorOperation", false, authCode, "", "", 0, requestId, userId) return end
+		local result = _OperatorOperationLogic:GetOperation(userId, operationId)
+		bridge:SendTrackedResult("GetOperatorOperation", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CancelOperation(GameRequestBridgeComponent bridge, string userId, string operationId, string reason, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("CancelOperatorOperation", false, authCode, "", "", 0, clientActionId, userId) return end
+		local result = _OperatorOperationLogic:Cancel(userId, operationId, reason)
+		bridge:SendTrackedResult("CancelOperatorOperation", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ListAudit(GameRequestBridgeComponent bridge, string userId, string payloadJson, string requestId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("ListOperatorAudit", false, authCode, "", "", 0, requestId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("ListOperatorAudit", false, "ARGUMENT_INVALID", "", "", 0, requestId, userId) return end
+		local result = _OperatorOperationLogic:ListAudit(userId, request)
+		bridge:SendTrackedResult("ListOperatorAudit", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestoreAssets(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("RestoreOperatorAssets", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("RestoreOperatorAssets", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		local result = _OperatorOperationLogic:Restore(userId, request.sourceOperationId or "", request.reason or "")
+		bridge:SendTrackedResult("RestoreOperatorAssets", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GetWorkbench(GameRequestBridgeComponent bridge, string userId, string requestId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorWorkbench", false, authCode, "", "", 0, requestId, userId) return end
+		local result = _OperatorWorkbenchReadLogic:Get(userId)
+		bridge:SendTrackedResult("GetOperatorWorkbench", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PreviewCompensation(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("PreviewOperatorCompensation", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("PreviewOperatorCompensation", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		local result = _OperatorCompensationMailLogic:PreviewForProfile(userId, request)
+		bridge:SendTrackedResult("PreviewOperatorCompensation", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CommitCompensation(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("CommitOperatorCompensation", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("CommitOperatorCompensation", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		request.clientActionId = clientActionId
+		local result = _OperatorCompensationMailLogic:CommitPreview(userId, request)
+		bridge:SendTrackedResult("CommitOperatorCompensation", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CompensationStatus(GameRequestBridgeComponent bridge, string userId, string payloadJson, string requestId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorCompensationStatus", false, authCode, "", "", 0, requestId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("GetOperatorCompensationStatus", false, "ARGUMENT_INVALID", "", "", 0, requestId, userId) return end
+		local result = _OperatorCompensationMailLogic:StatusForActor(userId, request.targetProfileCode or "", request.deliveryId or "")
+		bridge:SendTrackedResult("GetOperatorCompensationStatus", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PreviewRestore(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("PreviewOperatorRestore", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("PreviewOperatorRestore", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		local result = _OperatorOperationLogic:PreviewRestore(userId, request)
+		bridge:SendTrackedResult("PreviewOperatorRestore", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CommitRestore(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("CommitOperatorRestore", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("CommitOperatorRestore", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		request.clientActionId = clientActionId
+		local result = _OperatorOperationLogic:CommitRestore(userId, request)
+		bridge:SendTrackedResult("CommitOperatorRestore", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AuditDetail(GameRequestBridgeComponent bridge, string userId, string operationId, string requestId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorAuditDetail", false, authCode, "", "", 0, requestId, userId) return end
+		local result = _OperatorOperationLogic:GetAuditDetail(userId, operationId)
+		bridge:SendTrackedResult("GetOperatorAuditDetail", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExecuteForm(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("ExecuteOperatorForm", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("ExecuteOperatorForm", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		local result = _OperatorCommandLogic:ExecuteStructured(userId, request)
+		bridge:SendTrackedResult("ExecuteOperatorForm", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeginExport(GameRequestBridgeComponent bridge, string userId, string payloadJson, string requestId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("BeginOperatorAccountExport", false, authCode, "", "", 0, requestId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("BeginOperatorAccountExport", false, "ARGUMENT_INVALID", "", "", 0, requestId, userId) return end
+		local result = _OperatorDataExplorerLogic:ExportAccount(userId, request.targetProfileCode or "")
+		bridge:SendTrackedResult("BeginOperatorAccountExport", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExportPart(GameRequestBridgeComponent bridge, string userId, string payloadJson, string requestId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorAccountExportPart", false, authCode, "", "", 0, requestId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("GetOperatorAccountExportPart", false, "ARGUMENT_INVALID", "", "", 0, requestId, userId) return end
+		local result = _OperatorDataExplorerLogic:ExportPart(userId, request.exportId or "", tonumber(request.page) or 1)
+		bridge:SendTrackedResult("GetOperatorAccountExportPart", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
+	end
+
 end

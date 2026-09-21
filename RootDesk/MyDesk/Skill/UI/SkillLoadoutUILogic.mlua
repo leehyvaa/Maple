@@ -96,30 +96,59 @@ script SkillLoadoutUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void AcceptSnapshot(string payloadJson)
 		-- Uses the actual run member order rather than hard-coded starter character IDs.
-		self.Snapshot = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "SKILL_LOADOUT")
-		if self.Snapshot == nil then return end
-		local run = self.Snapshot.activeRun ~= nil and self.Snapshot.activeRun.run or nil
+		local decoded = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "SKILL_LOADOUT")
+		if decoded == nil then return end
+		local run = decoded.activeRun ~= nil and decoded.activeRun.run or nil
+		local characterId = self.CharacterId
 		if self.ParentScreen == "NODE" then
-			self.CharacterId = run ~= nil and run.memberIds ~= nil and run.memberIds[self.UnitIndex] or ""
+			characterId = run ~= nil and run.memberIds ~= nil and run.memberIds[self.UnitIndex] or ""
 		end
-		self.Character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(self.Snapshot, self.CharacterId)
-		if self.Character == nil then self:Status("캐릭터 정보를 찾을 수 없습니다."); return end
+		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(decoded, characterId)
+		if character == nil then self:Status("캐릭터 정보를 찾을 수 없습니다."); return end
+		self.Snapshot = decoded
+		self.CharacterId = characterId
+		self.Character = character
 		self.Entries = _ExpeditionMaintenanceRosterPolicyLogic:BuildCharacterSkillEntries(self.Snapshot, self.Character)
-		self.Candidates = {}
-		local inventory = self.Snapshot.inventory or {}
-		local stackables = inventory.stackables or {}
-		for _, rule in ipairs((self.Snapshot.skillRules or {}).skillStoneOptions or {}) do
-			local count = stackables[rule.itemId or ""] or 0
-			if count > 0 then table.insert(self.Candidates, { rule = rule, count = count }) end
-		end
+		self:BuildCandidates()
 		self.SelectedSkillId, self.Confirming = "", false
 		self.Page = math.max(1, math.min(self.Page, math.max(1, math.ceil(#self.Candidates / 4))))
 		self:Render()
 		self:Status((self.Character.runLockId or "") ~= ""
 			and "탐험 중에는 스킬 변경이 잠겨 있습니다. 탐험 종료 후 본부에서 변경해 주세요."
-			or "일반 슬롯 선택 → 보유 스킬석 선택 → 변경 내용 확인")
+			or "고유 슬롯: 해금한 스킬 선택 · 일반 슬롯: 보유 스킬석으로 변경")
 		log("DE-UI SKILL_LOADOUT_OPEN character=" .. self.CharacterId .. " slots=" .. tostring(#self.Entries)
 			.. " stones=" .. tostring(#self.Candidates) .. " parent=" .. self.ParentScreen)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BuildCandidates()
+		-- Unique skills come from the unlocked lineage; general skills keep the existing stone inventory.
+		self.Candidates = {}
+		if self.Character == nil then return end
+		if self.SelectedSlot == 6 then
+			for _, rule in ipairs(_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(self.Character)) do
+				rule.skillId = rule.stageSkillId
+				table.insert(self.Candidates, { rule = rule, count = 1 })
+			end
+			return
+		end
+		local stackables = (self.Snapshot.inventory or {}).stackables or {}
+		for _, rule in ipairs((self.Snapshot.skillRules or {}).skillStoneOptions or {}) do
+			local count = stackables[rule.itemId or ""] or 0
+			if count > 0 then table.insert(self.Candidates, { rule = rule, count = count }) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasActiveJob()
+		-- Match facility work states while retaining authoritative revalidation on the server.
+		local jobs = self.Snapshot ~= nil and self.Snapshot.pendingJobs or {}
+		for _, job in pairs(jobs or {}) do
+			if type(job) == "table" and job.characterId == self.CharacterId
+				and (job.state == "RUNNING" or job.state == "READY" or job.state == "DISPATCHED"
+					or job.state == "CLAIMABLE" or job.state == "SIMULATING") then return true end
+		end
+		return false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -131,9 +160,11 @@ script SkillLoadoutUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectSlot(integer index)
-		-- Unique and locked slots remain inspectable, but are never replacement targets.
+		-- Switching the slot switches between lineage skills and owned monster skill stones.
 		if self.PendingId ~= "" then return end
 		self.SelectedSlot, self.SelectedSkillId, self.Confirming = index, "", false
+		self.Page = 1
+		self:BuildCandidates()
 		self:Render()
 	end
 
@@ -156,12 +187,20 @@ script SkillLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsHeadquartersSkillEditParent()
+		-- Headquarters gallery and member detail share the unique-skill edit path.
+		return self.ParentScreen == "MANAGEMENT" or self.ParentScreen == "MEMBER_DETAIL"
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean CanChange()
 		-- Mirrors the existing run lock; server validation remains authoritative.
 		local entry = self.Entries[self.SelectedSlot]
 		return self.Character ~= nil and self.Character.retired ~= true
 			and (self.Character.runLockId or "") == "" and entry ~= nil
-			and entry.isUnique ~= true and entry.locked ~= true
+			and entry.locked ~= true and (not entry.isUnique or (self:IsHeadquartersSkillEditParent()
+				and _UniqueSkillEvolutionCatalogLogic:ValidateSelection(self.Character,
+					self.SelectedSkillId, self:HasActiveJob()) == "OK"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -172,7 +211,7 @@ script SkillLoadoutUILogic extends Logic
 		for index = 1, 6 do
 			local entry = self.Entries[index]
 			local row = self:Find("Slot" .. tostring(index))
-			local prefix = index == 6 and ("고유 스킬 · Lv" .. tostring(self.Character ~= nil and (self.Character.uniqueSkillLevel or 1) or 1))
+			local prefix = index == 6 and ("고유 스킬 · " .. tostring(entry ~= nil and entry.level or 1) .. "등급")
 				or ("일반 슬롯 " .. tostring(index))
 			row.TextGUIRendererComponent.Text = prefix .. "\n" .. (entry ~= nil
 				and (entry.locked and "잠김" or entry.name) or "불러오는 중")
@@ -181,7 +220,7 @@ script SkillLoadoutUILogic extends Logic
 		end
 		local entry = self.Entries[self.SelectedSlot]
 		local detail = entry ~= nil and entry.detail or ""
-		if self.SelectedSlot == 6 then detail ..= "\n고유 스킬은 교체할 수 없습니다."
+		if self.SelectedSlot == 6 then detail ..= "\n해금한 고유스킬 중 하나를 정비하기에서 장착할 수 있습니다."
 		elseif self.Character ~= nil and (self.Character.runLockId or "") ~= "" then
 			detail ..= "\n탐험 중에는 변경이 잠겨 있습니다. 본부에서 변경해 주세요."
 		end
@@ -191,6 +230,12 @@ script SkillLoadoutUILogic extends Logic
 			detail = "선택한 스킬석 · " .. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
 				.. "\n" .. _SkillDescriptionPresenterLogic:BuildDescription(rule, 0)
 		end
+		if self.SelectedSlot == 6 and self.SelectedSkillId ~= "" then
+			detail = _UniqueSkillEvolutionCatalogLogic:Describe(self.SelectedSkillId, 1)
+		end
+		if self.SelectedSlot == 6 and (not self:IsHeadquartersSkillEditParent() or self:HasActiveJob()) then
+			detail ..= "\n본부 정비에서 활동 중이 아닌 대원만 교체할 수 있습니다."
+		end
 		self:Find("Detail").TextGUIRendererComponent.Text = detail
 		for index = 1, 4 do
 			local candidate = self.Candidates[(self.Page - 1) * 4 + index]
@@ -198,29 +243,33 @@ script SkillLoadoutUILogic extends Logic
 			button.Enable = candidate ~= nil
 			if candidate ~= nil then
 				button.TextGUIRendererComponent.Text = _PresentationAssetCatalogLogic:GetSkillDisplayName(candidate.rule.skillId)
-					.. "  ×" .. tostring(candidate.count)
+					.. (self.SelectedSlot == 6 and (" · " .. tostring(candidate.rule.stage) .. "등급"
+					.. (candidate.rule.skillId == self.Character.equippedUniqueSkillId and " [장착 중]" or ""))
+					or "  ×" .. tostring(candidate.count))
 				button.SpriteGUIRendererComponent.Color = candidate.rule.skillId == self.SelectedSkillId
 					and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
 			end
 		end
-		self:Find("StoneHeading").TextGUIRendererComponent.Text = #self.Candidates == 0
+		self:Find("StoneHeading").TextGUIRendererComponent.Text = self.SelectedSlot == 6
+			and "해금한 고유스킬 · 1개 장착 · 교체 비용 없음" or #self.Candidates == 0
 			and "보유 스킬석이 없습니다. 탐험 보상·조각 교환으로 획득할 수 있습니다."
 			or "보유 스킬석 · 변경 시 1개 사용"
 		self:Find("Page").TextGUIRendererComponent.Text = tostring(self.Page) .. " / " .. tostring(math.max(1, math.ceil(#self.Candidates / 4)))
 		local apply = self:Find("Apply")
 		apply.ButtonComponent.Enable = self:CanChange() and self.SelectedSkillId ~= "" and self.PendingId == ""
-		apply.TextGUIRendererComponent.Text = self.Confirming and "확인 · 스킬석 1개 사용" or "변경 내용 확인"
+		apply.TextGUIRendererComponent.Text = self.Confirming and (self.SelectedSlot == 6 and "확인 · 고유스킬 장착" or "확인 · 스킬석 1개 사용") or "변경 내용 확인"
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Apply()
-		-- The existing stone RPC owns cost, duplicate conversion, restrictions and atomic saving.
+		-- Confirm the selected unique stage or stone, then send its versioned server request.
 		if not self.IsOpen or self.PendingId ~= "" or not self:CanChange() or self.SelectedSkillId == "" then return end
 		if not self.Confirming then
 			self.Confirming = true
-			self:Status("슬롯 " .. tostring(self.SelectedSlot) .. ": " .. self.Entries[self.SelectedSlot].name .. " → "
+			self:Status((self.SelectedSlot == 6 and "고유 슬롯" or "슬롯 " .. tostring(self.SelectedSlot)) .. ": " .. self.Entries[self.SelectedSlot].name .. " → "
 				.. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
-				.. "\n스킬석 1개 사용 · 중복은 조각 전환 · 교체 시 숙련도 환급 규칙 적용")
+				.. (self.SelectedSlot == 6 and "\n비용 없이 장착합니다. 해금한 다른 고유스킬은 그대로 유지됩니다."
+				or "\n스킬석 1개 사용 · 중복은 조각 전환 · 교체 시 숙련도 환급 규칙 적용"))
 			self:Render()
 			return
 		end
@@ -230,6 +279,11 @@ script SkillLoadoutUILogic extends Logic
 		self.PendingId = "skill-loadout-change-" .. _UtilLogic:NewGuid()
 		self:Status("스킬 변경을 저장하는 중입니다.")
 		self:Render()
+		if self.SelectedSlot == 6 then
+			_GameRequestBridgeCharacterLogic:RequestEquipUniqueSkill(bridge, self.CharacterId, self.SelectedSkillId,
+				self.Snapshot.characterDataVersion, self.PendingId)
+			return
+		end
 		_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, self.CharacterId, self.SelectedSkillId,
 			"slot" .. tostring(self.SelectedSlot), self.Snapshot.inventory.dataVersion, self.PendingId)
 	end
@@ -248,7 +302,7 @@ script SkillLoadoutUILogic extends Logic
 		self.PendingId = ""
 		if envelope.ok then
 			self:AcceptSnapshot(envelope.payloadJson)
-			if event.Action == "UseSkillStone" then
+			if event.Action == "UseSkillStone" or event.Action == "EquipUniqueSkill" then
 				self:Status(envelope.code == "DUPLICATE_TO_FRAGMENT" and "중복 스킬석이 조각으로 전환되었습니다." or "스킬 변경을 저장했습니다.")
 				log("DE-UI SKILL_LOADOUT_SAVED character=" .. self.CharacterId)
 			end

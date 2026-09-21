@@ -1,0 +1,264 @@
+@Logic
+script SupportInquiryStorageLogic extends Logic
+	property string StorageName = "DE_SUPPORT_INQUIRIES_V1"
+	property integer CleanupTimer = 0
+
+	@ExecSpace("ServerOnly")
+	method table CheckQuota(string profile, number now)
+		-- One account-owned record survives reconnects; the authenticated request queue
+		-- serializes submissions and Write commits this counter with the ticket atomically.
+		if not _OperatorAccountInspectionLogic:IsProfileCode(profile) then return {ok=false,code="AUTH_INVALID"} end
+		local key="quota:"..profile
+		local code,raw=_DataStorageService:GetGlobalDataStorage(self.StorageName):GetAndWait(key)
+		if code~=0 and code~=1000002 then return {ok=false,code="STORAGE_READ_FAILED"} end
+		local day=math.floor((now+32400000)/86400000)
+		local quota={schemaVersion=1,day=day,count=0,lastAcceptedUtcMs=0}
+		if code==0 and raw~=nil and raw~="" then
+			local ok,value=pcall(function() return _HttpService:JSONDecode(raw) end)
+			if not ok or type(value)~="table" or value.schemaVersion~=1
+				or not _CoreSchemaLogic:IsFiniteInteger(value.day,0,day)
+				or not _CoreSchemaLogic:IsFiniteInteger(value.count,0,10)
+				or not _CoreSchemaLogic:IsFiniteInteger(value.lastAcceptedUtcMs,0,now) then return {ok=false,code="INVALID_STORAGE"} end
+			quota=value
+			if quota.day~=day then quota.day=day quota.count=0 end
+		end
+		if quota.count>=10 then return {ok=false,code="DAILY_LIMITED"} end
+		if quota.lastAcceptedUtcMs>0 and now-quota.lastAcceptedUtcMs<30000 then return {ok=false,code="RATE_LIMITED"} end
+		quota.count=quota.count+1 quota.lastAcceptedUtcMs=now
+		return {ok=true,code="OK",key=key,value=quota}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadHeader(string key)
+		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false, code="INVALID_INPUT"} end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SUPPORT_READ", "GetAndWait", nil, 1, "", 1) end)
+		local code, raw = _DataStorageService:GetGlobalDataStorage(self.StorageName):GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw or "") end)
+		if code == 1000002 or (code == 0 and (raw == nil or raw == "")) then return {ok=true, code="OK", missing=true} end
+		if code ~= 0 then return {ok=false, code="STORAGE_READ_FAILED"} end
+		local success, value = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not success or type(value) ~= "table" or value.schemaVersion ~= 1 or value.ticketId ~= key
+			or type(value.expiresAtUtcMs) ~= "number" then return {ok=false, code="INVALID_STORAGE"} end
+		return {ok=true, code="OK", ticket=value}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Read(string key)
+		-- Reconstruct all immutable evidence or fail; never return a partial successful ticket.
+		local result=self:ReadHeader(key)
+		if not result.ok or result.ticket==nil or result.ticket.blob==nil then return result end
+		local header=result.ticket
+		local manifest=header.blob
+		if not self:ValidManifest(manifest) then return {ok=false,code="INVALID_STORAGE"} end
+		local keys={}
+		for i=1,manifest.total do table.insert(keys,"supportblob:"..manifest.id..":"..tostring(i)) end
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SUPPORT_READ","BatchGetAndWait",nil,#keys,"",1) end)
+		local code,pages=_DataStorageService:GetGlobalDataStorage(self.StorageName):BatchGetAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		if code~=0 or pages==nil then return {ok=false,code="STORAGE_READ_FAILED"} end
+		local values={}
+		while true do
+			for _,item in ipairs(pages:GetCurrentPageDatas()) do values[item.KeyInfo.Key]=item.Value end
+			if pages.IsLastPage then break end
+			local nextCode=pages:LoadNextPageAndWait()
+			if nextCode~=0 then return {ok=false,code="STORAGE_READ_FAILED"} end
+			pages:MoveToNextPageAndWait()
+		end
+		local parts={}
+		for _,partKey in ipairs(keys) do
+			if type(values[partKey])~="string" then return {ok=false,code="INCOMPLETE_LOGS"} end
+			table.insert(parts,values[partKey])
+		end
+		local raw=table.concat(parts)
+		if #raw~=manifest.bytes or _SupportCaseDiscordStorageLogic:Checksum(raw)~=manifest.checksum then return {ok=false,code="INCOMPLETE_LOGS"} end
+		local ok,ticket=pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(ticket)~="table" or ticket.ticketId~=key or ticket.schemaVersion~=1 then return {ok=false,code="INVALID_STORAGE"} end
+		ticket.discord=header.discord
+		return {ok=true,code="OK",ticket=ticket}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidManifest(table manifest)
+		-- Only our own bounded attachment keys may be read or deleted.
+		return type(manifest)=="table" and type(manifest.id)=="string" and #manifest.id>=16 and #manifest.id<=64
+			and string.match(manifest.id,"^[%w%-]+$")~=nil
+			and _CoreSchemaLogic:IsFiniteInteger(manifest.total,1,18)
+			and _CoreSchemaLogic:IsFiniteInteger(manifest.bytes,1,650000)
+			and _CoreSchemaLogic:IsFiniteInteger(manifest.checksum,0,2147483646)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Write(table ticket)
+		-- Commit the inbox header and all evidence pieces in one native transaction.
+		local quota=self:CheckQuota(ticket.profileCode,ticket.createdAtUtcMs)
+		if not quota.ok then return quota end
+		local raw=_HttpService:JSONEncode(ticket)
+		if #raw>650000 then return {ok=false,code="INVALID_INPUT"} end
+		local tagged,manifest={},nil
+		local headerRaw=raw
+		if #raw>18000 then
+			local parts,offset={},1
+			while offset<=#raw do
+				local finish=math.min(#raw,offset+39999)
+				while finish<#raw and string.byte(raw,finish+1)>=128 and string.byte(raw,finish+1)<192 do finish=finish-1 end
+				table.insert(parts,string.sub(raw,offset,finish)) offset=finish+1
+			end
+			manifest={id=_UtilLogic:NewGuid(),total=#parts,bytes=#raw,checksum=_SupportCaseDiscordStorageLogic:Checksum(raw)}
+			if not self:ValidManifest(manifest) then return {ok=false,code="INVALID_INPUT"} end
+			local header={}
+			for key,value in pairs(ticket) do header[key]=value end
+			header.serverEvidence=nil header.serverResponses=nil header.diagnostics=nil
+			local lines={} for line in string.gmatch(ticket.diagnosticsCompact or "","[^\n]+") do table.insert(lines,line) end
+			header.diagnosticTotalGroups=#lines
+			while #lines>15 do table.remove(lines,1) end
+			header.diagnosticsCompact=table.concat(lines,"\n") header.previewOnly=true header.blob=manifest
+			headerRaw=_HttpService:JSONEncode(header)
+			if #headerRaw>18000 then return {ok=false,code="INVALID_INPUT"} end
+			for i,part in ipairs(parts) do tagged[DataStorageKeyInfo("supportblob:"..manifest.id..":"..tostring(i),"","inquiry-attachment")]=part end
+		end
+		local key=DataStorageKeyInfo(ticket.ticketId,"","inquiry")
+		local observation=nil
+		local methodName="TransactSetByInfoAndWait"
+		tagged[key]=headerRaw
+		tagged[DataStorageKeyInfo(quota.key,"","inquiry-quota")]=_HttpService:JSONEncode(quota.value)
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SUPPORT_WRITE",methodName,tagged,0,"",1) end)
+		local storage=_DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local code=0
+		code=storage:TransactSetByInfoAndWait(tagged)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		if code==0 then
+			log("DE-SUPPORT STORED bytes="..tostring(#raw).." parts="..tostring(manifest~=nil and manifest.total or 0))
+			return {ok=true,code="OK"}
+		end
+		local read=self:Read(ticket.ticketId)
+		if read.ok and read.ticket~=nil and read.ticket.body==ticket.body
+			and read.ticket.diagnosticsCompact==ticket.diagnosticsCompact then return {ok=true,code="OK"} end
+		return {ok=false,code="DELIVERY_UNCONFIRMED"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table List(table ownerState, string cursor)
+		-- The authenticated bridge owns this per-session cursor; storage never accesses entities.
+		local session = ownerState.supportInboxCursor
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		if cursor == "" then
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+				"SUPPORT_LIST", "GetPagesAndWait", nil, 0, "", 1) end)
+			local code, pages = _DataStorageService:GetGlobalDataStorage(self.StorageName):GetPagesAndWait("inquiry")
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+			if code ~= 0 or pages == nil then return {ok=false, code="STORAGE_READ_FAILED"} end
+			session = {pages=pages, offset=1, token="", expires=now+300000, storageObservation=observation}
+			ownerState.supportInboxCursor = session
+		elseif session == nil or session.token ~= cursor or session.expires < now then
+			return {ok=false, code="CURSOR_EXPIRED"}
+		end
+		local rows, scanned = {}, 0
+		local finished = false
+		while #rows < 5 and scanned < 50 do
+			local items = session.pages:GetCurrentPageDatas()
+			if session.offset > #items then
+				if session.pages.IsLastPage then finished=true break end
+				pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(session.storageObservation) end)
+				local pageCode = session.pages:LoadNextPageAndWait()
+				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(session.storageObservation, pageCode, "") end)
+				if pageCode ~= 0 then ownerState.supportInboxCursor=nil return {ok=false, code="STORAGE_READ_FAILED"} end
+				session.pages:MoveToNextPageAndWait()
+				session.offset=1
+			else
+				local item = items[session.offset]
+				session.offset=session.offset+1
+				scanned=scanned+1
+				local success, ticket = pcall(function() return _HttpService:JSONDecode(item.Value) end)
+				if success and type(ticket)=="table" and ticket.schemaVersion==1
+					and type(ticket.expiresAtUtcMs)=="number" and ticket.expiresAtUtcMs > now
+					and _SupportInquiryPolicyLogic:IsTicketKey(ticket.ticketId) then
+					table.insert(rows,{ticketId=ticket.ticketId,category=ticket.category,createdAtUtcMs=ticket.createdAtUtcMs})
+				end
+			end
+		end
+		session.token = finished and "" or _UtilLogic:NewGuid()
+		return {ok=true, code="OK", rows=rows, cursor=session.token}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Delete(string key)
+		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false,code="INVALID_INPUT"} end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SUPPORT_DELETE", "DeleteAndWait", nil, 1, "", 1) end)
+		local header=self:ReadHeader(key)
+		if not header.ok then return header end
+		local storage=_DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local code=0
+		if header.ticket~=nil and header.ticket.blob~=nil then
+			local manifest=header.ticket.blob
+			if not self:ValidManifest(manifest) then return {ok=false,code="INVALID_STORAGE"} end
+			local keys={key}
+			for i=1,manifest.total do table.insert(keys,"supportblob:"..manifest.id..":"..tostring(i)) end
+			code=storage:TransactDeleteAndWait(keys)
+		else code=storage:DeleteAndWait(key) end
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		return {ok=code==0 or code==1000002, code=(code==0 or code==1000002) and "OK" or "STORAGE_WRITE_FAILED"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SweepExpired()
+		if self._T.sweeping then return end
+		self._T.sweeping=true
+		local success = pcall(function()
+			local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+			if self._T.sweepPages == nil then
+				local observation = nil
+				pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+					"SUPPORT_CLEANUP_LIST", "GetPagesAndWait", nil, 0, "", 1) end)
+				local code, pages = storage:GetPagesAndWait("inquiry")
+				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+				if code ~= 0 or pages == nil then return end
+				self._T.sweepPages=pages
+				self._T.sweepOffset=1
+				self._T.sweepStorageObservation=observation
+			end
+			local pages=self._T.sweepPages
+			local items=pages:GetCurrentPageDatas()
+			local now=_UtcSchedulePolicyLogic:NowUtcMs()
+			for i=self._T.sweepOffset, math.min(#items,self._T.sweepOffset+19) do
+				local item=items[i]
+				local parsed,ticket=pcall(function() return _HttpService:JSONDecode(item.Value) end)
+				if parsed and type(ticket)=="table" and type(ticket.expiresAtUtcMs)=="number" and ticket.expiresAtUtcMs <= now
+					and _SupportInquiryPolicyLogic:IsTicketKey(item.KeyInfo.Key) then
+					local deleted=self:Delete(item.KeyInfo.Key)
+					if not deleted.ok then self._T.sweepPages=nil return end
+				end
+			end
+			self._T.sweepOffset=self._T.sweepOffset+20
+			if self._T.sweepOffset > #items then
+				if pages.IsLastPage then self._T.sweepPages=nil
+				else
+					pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(self._T.sweepStorageObservation) end)
+					local pageCode = pages:LoadNextPageAndWait()
+					pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.sweepStorageObservation, pageCode, "") end)
+					if pageCode ~= 0 then self._T.sweepPages=nil
+					else pages:MoveToNextPageAndWait() self._T.sweepOffset=1 end
+				end
+			end
+		end)
+		self._T.sweeping=false
+		if not success then self._T.sweepPages=nil log_warning("DE-SUPPORT RETENTION_RETRY") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		self.CleanupTimer=_TimerService:SetTimerRepeat(function() self:SweepExpired() end,60,30)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		if self.CleanupTimer > 0 then _TimerService:ClearTimer(self.CleanupTimer) end
+		self._T.sweepPages=nil
+		self._T.sweepStorageObservation=nil
+	end
+end

@@ -173,6 +173,7 @@ script MailboxUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Updates client presentation state for render.
+		_SupportDiagnosticLogic:ObserveTab("MAILBOX",self.CurrentSource)
 		local hasClaimable = false
 		for _, candidate in ipairs(self.Mails) do
 			if candidate.state ~= "EXPIRED" and candidate.state ~= "REVOKED" and not candidate.claimed then hasClaimable = true break end
@@ -261,7 +262,7 @@ script MailboxUILogic extends Logic
 			return
 		end
 		if self.CurrentSource == "MARKET" then
-			_GameRequestBridgeMarketLogic:RequestReadMarketMail(bridge,mail.mailId, "mail-read-" .. _UtilLogic:NewGuid())
+			_GameRequestBridgeMarketLogic:RequestReadMarketMail(bridge,mail.mailId, _SupportDiagnosticLogic:BeginRequest("ReadMarketMail", "mail-read-" .. _UtilLogic:NewGuid(), "MAIL", mail.mailId))
 		else
 			_GameRequestBridgeFeatureLogic:RequestReadGeneralMail(bridge,mail.mailId, "general-mail-read-" .. _UtilLogic:NewGuid())
 		end
@@ -273,7 +274,7 @@ script MailboxUILogic extends Logic
 		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		local bridge = self:GetBridge()
 		if self.CurrentSource == "GENERAL" and mail ~= nil and bridge ~= nil and not mail.claimed then
-			_GameRequestBridgeFeatureLogic:RequestClaimGeneralMail(bridge, mail.mailId, "general-mail-claim-" .. _UtilLogic:NewGuid())
+			_GameRequestBridgeFeatureLogic:RequestClaimGeneralMail(bridge, mail.mailId, _SupportDiagnosticLogic:BeginRequest("ClaimGeneralMail", "general-mail-claim-" .. _UtilLogic:NewGuid(), "MAIL", mail.mailId))
 		end
 	end
 
@@ -282,8 +283,7 @@ script MailboxUILogic extends Logic
 		local bridge = self:GetBridge()
 		if self.CurrentSource == "GENERAL" and bridge ~= nil then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.001")
-			_GameRequestBridgeFeatureLogic:RequestClaimAllGeneralMail(bridge,
-				"general-mail-claim-all-" .. _UtilLogic:NewGuid())
+			_GameRequestBridgeFeatureLogic:RequestClaimAllGeneralMail(bridge, _SupportDiagnosticLogic:BeginRequest("ClaimAllGeneralMail", "general-mail-claim-all-" .. _UtilLogic:NewGuid(), "", ""))
 		end
 	end
 

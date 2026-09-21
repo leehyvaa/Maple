@@ -313,6 +313,20 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table FindRetiredCareer(table characterMetaSnapshot, string characterId)
+		-- Returns one preserved retired career without treating it as an active roster member.
+		if characterMetaSnapshot == nil or characterId == nil or characterId == "" then
+			return nil
+		end
+		for _, entry in ipairs(characterMetaSnapshot.retiredCareers or {}) do
+			if type(entry) == "table" and entry.characterId == characterId then
+				return entry
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method table FindCharacter(table snapshot, string characterId)
 		-- Returns character for the current caller.
 		if snapshot == nil or snapshot.characters == nil then
@@ -496,6 +510,11 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			-- reads one DTO instead of re-deriving the slot list from the raw character.
 			local metadata = character.skillSlotMetadata ~= nil
 				and character.skillSlotMetadata["slot" .. tostring(index)] or nil
+			local inherited = _UniqueSkillEvolutionCatalogLogic:Get(skillId, metadata ~= nil and metadata.inheritedLevel or 1)
+			if not locked and inherited ~= nil then
+				name = inherited.name
+				detail = _UniqueSkillEvolutionCatalogLogic:Describe(inherited.stageSkillId, inherited.stage)
+			end
 			table.insert(entries, { name = name, detail = detail, locked = locked, isUnique = false,
 				grade = rule ~= nil and (rule.grade or "") or "", skillId = skillId,
 				slot = "slot" .. tostring(index),
@@ -503,15 +522,13 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 				masteryExp = metadata ~= nil and math.max(0, math.floor(metadata.masteryExp or 0)) or 0,
 				activeAllowed = slot.activeAllowed == true, topAllowed = slot.topAllowed == true })
 		end
-		local uniqueSkillId = character.uniqueSkillId or ""
-		local uniqueRule = uniqueSkillId ~= "" and self:FindProjectedSkillRule(rules, uniqueSkillId, true) or nil
-		local uniqueName = uniqueSkillId ~= "" and _PresentationAssetCatalogLogic:GetSkillDisplayName(_UniqueSkillEvolutionCatalogLogic:GetDisplayId(uniqueSkillId, character.uniqueSkillLevel or 1))
-			or _PresentationCopyCatalogLogic:Text("ui.skillchoice.044")
-		local uniqueDetail = uniqueSkillId ~= ""
-			and _SkillDescriptionPresenterLogic:BuildDescription(uniqueRule, character.uniqueSkillLevel or 0)
-			or _PresentationCopyCatalogLogic:Text("ui.skillchoice.044")
+		local equipped = _UniqueSkillEvolutionCatalogLogic:GetEquipped(character)
+		local uniqueSkillId = equipped ~= nil and equipped.stageSkillId or character.uniqueSkillId or ""
+		local uniqueLevel = equipped ~= nil and equipped.stage or character.uniqueSkillLevel or 1
+		local uniqueName = _PresentationAssetCatalogLogic:GetSkillDisplayName(uniqueSkillId)
+		local uniqueDetail = _UniqueSkillEvolutionCatalogLogic:Describe(uniqueSkillId, uniqueLevel)
 		table.insert(entries, { name = uniqueName, detail = uniqueDetail, locked = false, isUnique = true,
-			grade = uniqueRule ~= nil and (uniqueRule.grade or "") or "", skillId = uniqueSkillId,
+			grade = tostring(uniqueLevel), skillId = uniqueSkillId, level = uniqueLevel,
 			activeAllowed = false, topAllowed = false })
 		return entries
 	end

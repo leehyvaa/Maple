@@ -22,6 +22,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { inferRoleFromName } = require("../lib/audit_roles.cjs");
+const { stripMluaForScan } = require("../lib/audit_mlua_extract.cjs");
 
 const root = path.resolve(__dirname, "..", "..", "..");
 const sourceRoot = path.join(root, "RootDesk", "MyDesk");
@@ -71,7 +72,13 @@ if (fs.existsSync(outPath)) {
 
 const actual = new Map();
 for (const file of walk(sourceRoot).sort()) {
-  const match = fs.readFileSync(file, "utf8").match(/\bscript\s+([A-Za-z0-9_]+)\s+extends\s+/);
+  // @Struct/@Event-style authored scripts do not necessarily declare `extends`.
+  // They are still part of the architecture inventory and must keep their authored
+  // class_roles.csv rows instead of being treated as removed during --sync.
+  // Strip comments/strings first and anchor at the beginning of a source line so a
+  // documentation example cannot manufacture a registry entry.
+  const source = stripMluaForScan(fs.readFileSync(file, "utf8"));
+  const match = source.match(/^\s*script\s+([A-Za-z0-9_]+)(?:\s+extends\b)?/m);
   if (!match) continue;
   actual.set(match[1], path.relative(root, path.dirname(file)).replaceAll("\\", "/"));
 }

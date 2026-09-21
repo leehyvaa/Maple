@@ -1,4 +1,4 @@
-const {UIBuilder}=require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const {UIBuilder}=require('./lib/project_ui_builder.cjs');
 const {R}=require('./lib/dungeon_explorers_theme.cjs');
 const b=UIBuilder.read('ui/ExpeditionMaintenanceUI.ui'), h=UIBuilder.read('ui/HeadquartersUI.ui');
 const W='ScreenRoot/Window', H=W+'/ContentRoot/HOME', T='MOD.Core.TextGUIRendererComponent', X='MOD.Core.UITransformComponent';
@@ -24,8 +24,8 @@ b.patch(W+'/CharacterRail',{display_order:1199});
 for(const tab of ['EquipmentTab','GrowthItemsTab'])rect(W+'/'+tab,0,-30,1488,720);
 const E=W+'/EquipmentTab', G=W+'/GrowthItemsTab';
 rect(E+'/EquipmentGridPanel',-230,20,1008,620);b.patch(E+'/EquipmentGridPanel/CategoryBar',{enable:false});
-rect(E+'/EquipmentGridPanel/EquipmentGrid',0,0,992,600);
-rect(G+'/StorageGridPanel',-230,20,1008,620);rect(G+'/GrowthItemScroll',-230,20,992,600);b.patch(G+'/StorageCategoryBar',{enable:false});
+rect(E+'/EquipmentGridPanel/EquipmentGrid',0,0,994,600);
+rect(G+'/StorageGridPanel',-230,20,1008,620);rect(G+'/GrowthItemScroll',-230,20,998,600);b.patch(G+'/StorageCategoryBar',{enable:false});
 for(const [grid,template] of [[E+'/EquipmentGridPanel/EquipmentGrid','EquipmentGridSlot1'],[G+'/GrowthItemScroll','GrowthItemSlot1']]){
  b.patchComponent(grid,'MOD.Core.GridViewComponent',{FixedCount:8,FixedType:0,CellSize:{x:112,y:112},Spacing:{x:10,y:10},Padding:{left:8,right:8,top:8,bottom:8}});
  rect(grid+'/'+template,0,0,112,112);rect(grid+'/'+template+'/MotionContent',0,0,112,112);

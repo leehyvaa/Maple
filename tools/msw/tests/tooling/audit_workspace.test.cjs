@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { test } = require("node:test");
 const { findOrphanCodeblocks } = require("../../lib/audit_workspace.cjs");
 
@@ -35,4 +36,23 @@ test("orphan audit preserves real I/O failures", () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("class-role generator check preserves struct rows and never writes", () => {
+  const repoRoot = path.resolve(__dirname, "../../../..");
+  const rolesPath = path.join(repoRoot, "tools/msw/class_roles.csv");
+  const generatorPath = path.join(repoRoot, "tools/msw/builders/generate_class_roles.cjs");
+  const before = fs.readFileSync(rolesPath);
+  const run = spawnSync(process.execPath, [generatorPath, "--check"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0, run.stdout || run.stderr);
+  const report = JSON.parse(run.stdout);
+  assert.deepEqual(report.removedFromTree, []);
+  for (const name of ["PriorityQueue", "ScrollItem", "UICheckBoxStyleStruct", "UIRadioButtonStyleStruct",
+    "UISwitchStyleStruct", "UIToggleStyleStruct"]) {
+    assert.equal(report.removedFromTree.includes(name), false, `${name} must remain an authored role row`);
+  }
+  assert.deepEqual(fs.readFileSync(rolesPath), before, "--check must be read-only");
 });

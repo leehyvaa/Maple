@@ -301,6 +301,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local headerStatusVisible = not (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD")
 
 		local status = tostring(party.nodeId) .. _PresentationCopyCatalogLogic:Text("ui.manual.173") .. tostring(manual.turn) .. _PresentationCopyCatalogLogic:Text("ui.manual.174")
+		if (party.ambushSenseBonus or 0) > 0 then
+			status ..= " · " .. string.format(_PresentationCopyCatalogLogic:Text("ui.manual.ambush.active"), party.ambushSenseBonus)
+		end
 		local gauge = ""
 
 		return {
@@ -309,6 +312,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			dungeonName = dungeonName,
 			title = tostring(dungeonName) .. _PresentationCopyCatalogLogic:Text("ui.manual.032"),
 			status = status,
+			ambushActive = (party.ambushSenseBonus or 0) > 0,
 			gauge = gauge,
 			supply = party.supply,
 			maxSupply = party.maxSupply,

@@ -253,8 +253,10 @@ script HeadlessCombatEffectLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ApplyHealKindEffect(table sourceIn, table targetIn, table effect, table units, table cues, integer tick, integer basisPoints)
+		-- Healing cannot revive a unit awaiting this tick's death processing.
 		local source = sourceIn
 		local target = targetIn
+		if not target.alive or target.hp <= 0 then return end
 
 			local base = (effect.baseHeal
 				or 0) + (source.intStat
@@ -466,12 +468,18 @@ script HeadlessCombatEffectLogic extends Logic
 		local hitRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
 		local critRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
 		local result = _CombatFormulaLogic:ResolveDamage(source, defender, damageEffect, hitRoll, critRoll)
-		if target.evolution ~= nil and target.evolution.rule.family == "bulwark" and result.hit then
-			local unguarded = _MasterDataValueLogic:CopyValue(defender)
-			unguarded.physicalReductionBp = (unguarded.physicalReductionBp or 0) - target.evolution.reductionBp
-			unguarded.magicReductionBp = (unguarded.magicReductionBp or 0) - target.evolution.reductionBp
-			local without = _CombatFormulaLogic:ResolveDamage(source, unguarded, damageEffect, hitRoll, critRoll)
-			result.evolutionPrevented = math.max(0, without.amount - result.amount)
+		result.evolutionPreventedByStage = {}
+		if result.hit then
+			for _, state in ipairs(_UniqueSkillEvolutionCombatLogic:States(target)) do
+				if state.rule ~= nil and state.rule.family == "bulwark" then
+					local unguarded = _MasterDataValueLogic:CopyValue(defender)
+					local reduction = state.reductionBp or 0
+					unguarded.physicalReductionBp = (unguarded.physicalReductionBp or 0) - reduction
+					unguarded.magicReductionBp = (unguarded.magicReductionBp or 0) - reduction
+					local without = _CombatFormulaLogic:ResolveDamage(source, unguarded, damageEffect, hitRoll, critRoll)
+					result.evolutionPreventedByStage[state.rule.stageSkillId] = math.max(0, without.amount - result.amount)
+				end
+			end
 		end
 		return result
 	end
@@ -630,7 +638,7 @@ script HeadlessCombatEffectLogic extends Logic
 		self:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
 		_MonsterSkillCombatLogic:AfterHit(source,target,effect,units,cues,tick,rng,math.max(0,beforeHp-target.hp))
 		_UniqueSkillEvolutionCombatLogic:AfterHit(source, target, effect, units, cues, tick, rng,
-			math.max(0, beforeHp - target.hp), result.evolutionPrevented or 0)
+			math.max(0, beforeHp - target.hp), 0, result.evolutionPreventedByStage)
 	end
 
 	@ExecSpace("ServerOnly")

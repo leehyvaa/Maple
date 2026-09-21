@@ -3,20 +3,17 @@ script UIMotionPresetCatalogLogic extends Logic
 
 	property table Presets = nil
 
-	property table Colors = nil
 
 	property boolean IsReady = false
 
 	property boolean HasFailed = false
 
-	property boolean HaveColorsFailed = false
 
 	method table RequiredPresetIds()
 		-- Declares only the presets shipped code names directly; operators may add more rows freely.
 		-- Every id a .mlua spells out as a literal belongs here, otherwise disabling that row turns a
 		-- load-time refusal into a play-time MOTION_PRESET_MISSING at the moment the effect is needed.
 		return { "SCREEN_ENTER", "POP_IN", "PRESS", "QUICK_DISMISS", "FADE_IN", "FADE_OUT",
-			"CROSS_FADE_IN", "CURTAIN_OPEN", "PAGE_TURN_COVER", "PAGE_TURN_REVEAL",
 			"REWARD_POP", "SPOTLIGHT_DIM_IN", "CASCADE_ITEM", "PANEL_SETTLE",
 			"GROW_FROM_ANCHOR", "BANNER_IN", "BANNER_OUT", "SKILL_CARD_IN", "SKILL_CARD_OUT",
 			"CARD_NEXT_IN", "CARD_NEXT_OUT", "CARD_PREV_IN", "CARD_PREV_OUT",
@@ -304,63 +301,9 @@ script UIMotionPresetCatalogLogic extends Logic
 		return resolved
 	end
 
-	method boolean FailColors(string detail)
-		-- Latches the color failure for the same reason Fail latches the preset failure.
-		self.HaveColorsFailed = true
-		log_error("DE-DATA UI_MOTION_COLOR_CATALOG_INVALID " .. detail)
-		return false
-	end
-
-	method boolean EnsureColorsLoaded()
-		-- Stages and validates the motion module's own typed RGBA rows before publishing them.
-		if self.Colors ~= nil then
-			return true
-		end
-		if self.HaveColorsFailed then
-			return false
-		end
-		local dataSet = _DataService:GetTable("UIMotionColorData")
-		if dataSet == nil then
-			return self:FailColors("reason=TABLE_MISSING")
-		end
-		local colors = {}
-		for row = 1, dataSet:GetRowCount() do
-			local styleId = string.upper(dataSet:GetCell(row, "styleId") or "")
-			local enabled = self:ParseBoolean(dataSet:GetCell(row, "enabled"))
-			if styleId == "" or enabled == nil or colors[styleId] ~= nil then
-				return self:FailColors("row=" .. tostring(row))
-			end
-			if enabled then
-				local channels = { tonumber(dataSet:GetCell(row, "r")), tonumber(dataSet:GetCell(row, "g")),
-					tonumber(dataSet:GetCell(row, "b")), tonumber(dataSet:GetCell(row, "a")) }
-				for _, channel in ipairs(channels) do
-					if channel == nil or channel < 0 or channel > 1 then
-						return self:FailColors("id=" .. styleId)
-					end
-				end
-				colors[styleId] = Color(channels[1], channels[2], channels[3], channels[4])
-			end
-		end
-		self.Colors = colors
-		return true
-	end
-
-	method any GetColor(string styleId)
-		-- Returns one validated motion color, or nil with a diagnostic when the id is unknown.
-		if not self:EnsureColorsLoaded() then
-			return nil
-		end
-		local color = self.Colors[string.upper(styleId or "")]
-		if color == nil then
-			log_error("DE-UI MOTION_COLOR_MISSING id=" .. tostring(styleId))
-			return nil
-		end
-		return color
-	end
-
 	method void OnBeginPlay()
-		-- Loads the motion preset and color catalogs before any screen requests a preset.
-		if self:EnsureLoaded() and self:EnsureColorsLoaded() then
+		-- Loads the sole motion tuning catalog before any screen requests a preset.
+		if self:EnsureLoaded() then
 			log("DE-DATA UI_MOTION_PRESETS_OK count=" .. tostring(self:Count()))
 		else
 			log_error("DE-DATA UI_MOTION_PRESETS_INVALID")

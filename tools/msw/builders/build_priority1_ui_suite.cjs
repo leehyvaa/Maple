@@ -7,7 +7,7 @@ const { spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 const registry = require("./canonical_ui_registry.json");
 
 const root = path.resolve(__dirname, "..", "..", "..");

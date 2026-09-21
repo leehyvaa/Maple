@@ -167,6 +167,7 @@ class EntryLoadingRegression(unittest.TestCase):
         self.h.load_class("HeadquartersLifecycleSupportLogic", {"WarmEntryAppearances", "ScheduleEntryWarmup"})
         self.lua.execute("""
             _ExpeditionMaintenanceUILogic = {SelectedCharacterId='c099'}
+            _HeadquartersExplorationEntryLogic = {UpdateBadge=function() end}
             warmed = nil
             _AvatarAppearanceUILogic.PreloadAppearances = function(self, appearances) warmed=appearances end
             local snapshot = {characters={}, squads={{memberIds={'c020','c021','c022'}}}}
@@ -295,7 +296,10 @@ class EntryLoadingRegression(unittest.TestCase):
             local rows = 0
             _PartyStatusHudPresenterLogic = {ApplyMemberRow=function() rows=rows+1 end}
             local view = _PartyStatusHudUILogic
-            view.ScreenRoot, view.PlayerPartyRoot, view.RivalPartyRoot = {}, {}, {}
+            view.ScreenRoot = {}
+            view.PlayerPartyRoot = {GetChildByName=function() return nil end}
+            view.RivalPartyRoot = {}
+            view.ApplyExplorationLayout = function() end
             view:PresentManual({})
             assert(order[1] == map.UITransformComponent and order[2] == hud.UITransformComponent)
             assert(order[3] == dialog and rows == 3)
@@ -361,10 +365,11 @@ class EntryLoadingRegression(unittest.TestCase):
         self.h.load_class("ExpeditionMaintenanceGridPresenterLogic")
         self.lua.execute("""
             local g=_ExpeditionMaintenanceGridPresenterLogic
-            local root={CanvasGroupComponent={GroupAlpha=1}}
+            local root={CanvasGroupComponent={GroupAlpha=1},UITransformComponent={RectSize={y=620}}}
             local content={Enable=true,UITransformComponent={}}
             local entity={Id='card',Enable=true,GetChildByName=function() return content end}
-            g.GrowthItemGridView={Entity=root}
+            g.GrowthItemGridView={Entity=root,TotalCount=1,FixedCount=5,
+                CellSize={y=140},Spacing={y=8},Padding={top=0,bottom=0}}
             g.GrowthVisibleByIndex={[1]=entity}
             g.GrowthDto={slots={{itemId='a'}}}
             g.IsStorageActive=function() return true end
@@ -374,7 +379,8 @@ class EntryLoadingRegression(unittest.TestCase):
                     if e==content then assert(root.CanvasGroupComponent.GroupAlpha==1) end
                 end,
                 Cascade=function(self,e,options)
-                    assert(root.CanvasGroupComponent.GroupAlpha==1)
+                    -- Current reveal contract keeps the list hidden until card start poses are ready.
+                    assert(root.CanvasGroupComponent.GroupAlpha==0)
                     cascades=cascades+1; return #options.targets
                 end
             }
@@ -395,6 +401,7 @@ class EntryLoadingRegression(unittest.TestCase):
             g:PrepareStorageReveal()
             g.GrowthVisibleByIndex={}
             g.GrowthDto={slots={}}
+            g.GrowthItemGridView.TotalCount=0
             g:SupportScheduleStorageReveal()
             timers[g.StorageRevealTimer]()
             assert(not g.StorageRevealPending and root.CanvasGroupComponent.GroupAlpha==1)
@@ -404,10 +411,11 @@ class EntryLoadingRegression(unittest.TestCase):
         self.h.load_class("ExpeditionMaintenanceGridPresenterLogic")
         self.lua.execute("""
             local g=_ExpeditionMaintenanceGridPresenterLogic
-            local root={CanvasGroupComponent={GroupAlpha=1}}
+            local root={CanvasGroupComponent={GroupAlpha=1},UITransformComponent={RectSize={y=620}}}
             local content={Enable=true,UITransformComponent={}}
             local entity={Id='card',Enable=true,GetChildByName=function() return content end}
-            g.EquipmentGridView={Entity=root}
+            g.EquipmentGridView={Entity=root,TotalCount=1,FixedCount=5,
+                CellSize={y=140},Spacing={y=8},Padding={top=0,bottom=0}}
             g.EquipmentVisibleByIndex={[1]=entity}
             g.EquipmentGridSlots={{itemId='a'}}
             g.IsEquipmentActive=function() return true end
@@ -438,6 +446,7 @@ class EntryLoadingRegression(unittest.TestCase):
             g:PrepareEquipmentReveal()
             g.EquipmentVisibleByIndex={}
             g.EquipmentGridSlots={}
+            g.EquipmentGridView.TotalCount=0
             g:SupportScheduleEquipmentReveal()
             timers[g.EquipmentRevealTimer]()
             assert(not g.EquipmentRevealPending and root.CanvasGroupComponent.GroupAlpha==1)

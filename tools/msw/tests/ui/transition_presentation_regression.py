@@ -1,0 +1,136 @@
+"""Exercise actual transition ownership with deterministic timers and screen ports."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / '.builder-work/ui-review-deps'))
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+
+class TransitionRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('UITransitionLogic')
+        self.lua = self.h.lua
+        self.lua.execute('''
+            reduced=false; failTimer=false; timers={}; nextId=0; calls={}; busy=false
+            _UtilLogic.ElapsedSeconds=0
+            _TimerService={SetTimerRepeat=function(_,cb)
+                if failTimer then return 0 end
+                nextId=nextId+1; timers[nextId]=cb; return nextId end,
+                ClearTimer=function(_,id) timers[id]=nil end}
+            _ClientDisplaySettingsLogic={IsReducedMotion=function()return reduced end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function()return 5 end}
+            _UIMotionPresetCatalogLogic={Resolve=function()return {durationSeconds=0.2}end}
+            _UIMotionLogic={Cancel=function()end}
+            _UIPresentationMotionLogic={Cancel=function()end}
+            _UILargeScreenLayoutLogic={PrepareCurrentLayout=function()end}
+            _UITransitionStatusLogic={SetBusy=function(_,key,value)busy=value end}
+            _ExpeditionDispatchUILogic={RequestPhase='IDLE'}
+            _SupportDiagnosticLogic={ObserveRoute=function()end}
+            _OperationsAdminUILogic={AuthorizationRequestId=''}
+            roots={}
+            for _,name in ipairs({'HOME','A','B','PRODUCT_HOME','DUNGEON_EXPEDITION','REWARD_SUMMARY','OPERATIONS_ADMIN'})do
+                roots[name]={Id=name,Enable=name=='HOME',CanvasGroupComponent={GroupAlpha=1,Interactable=true}}
+            end
+            _EntityService={GetEntityByPath=function(_,path)return roots[path]end}
+            _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='HOME',ProductHomeUnderlay=false,
+                ResolvePresentationRootPath=function(_,layer,screen)return screen end,
+                ResolveModalRootPath=function(_,screen)return screen end,
+                LogOwnershipInvariant=function()end}
+            _UIScreenCoordinatorLogic={RouteImmediate=function(_,action,payload)
+                calls[action]=(calls[action]or 0)+1
+                local screen=action:gsub('OPEN_','')
+                _UIScreenStateLogic.CurrentScreen=screen
+                roots[screen].Enable=true
+                if screen=='PRODUCT_HOME' then _UIScreenStateLogic.ProductHomeUnderlay=false end
+            end}
+            view=_UITransitionLogic; view.Ready=true
+            view.Routes={OPEN_A={enabled=true},OPEN_B={enabled=true},OPEN_PRODUCT_HOME={enabled=true},
+                OPEN_DUNGEON_EXPEDITION={enabled=true},OPEN_REWARD_SUMMARY={enabled=true},OPEN_OPERATIONS_ADMIN={enabled=true}}
+            function advance(dt)
+                _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+dt
+                local copy={}; for id,cb in pairs(timers)do copy[id]=cb end
+                for _,cb in pairs(copy)do cb()end
+            end
+            function settled(screen)
+                assert(view.State=='IDLE' and not busy)
+                assert(next(timers)==nil)
+                assert(roots[screen].Enable and roots[screen].CanvasGroupComponent.GroupAlpha==1)
+                assert(roots[screen].CanvasGroupComponent.Interactable)
+            end
+        ''')
+
+    def test_duplicate_and_stale_callbacks_do_not_dispatch_again(self):
+        self.lua.execute('''
+            view:Request('OPEN_A',''); local stale=timers[1]
+            view:Request('OPEN_A',''); assert(calls.OPEN_A==1)
+            advance(0.05); view:Request('OPEN_B',''); stale()
+            advance(0.3); settled('B')
+            assert(calls.OPEN_A==1 and calls.OPEN_B==1)
+            assert(not roots.A.Enable and roots.A.CanvasGroupComponent.GroupAlpha==0)
+            view:Request('OPEN_A',''); advance(0.3); settled('A')
+        ''')
+
+    def test_deferred_home_timer_failure_dispatches_once(self):
+        self.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='A'; _UIScreenStateLogic.ProductHomeUnderlay=true
+            roots.A.Enable=true; roots.PRODUCT_HOME.Enable=true; failTimer=true
+            view:Request('OPEN_PRODUCT_HOME',''); settled('PRODUCT_HOME')
+            assert(calls.OPEN_PRODUCT_HOME==1 and not roots.A.Enable)
+        ''')
+
+    def test_reduced_motion_mid_fade_preserves_owner(self):
+        self.lua.execute('''
+            view:Request('OPEN_A',''); advance(0.05)
+            reduced=true; advance(0.01); settled('A'); assert(calls.OPEN_A==1)
+        ''')
+
+    def test_reduced_motion_still_waits_for_dispatch_data(self):
+        self.lua.execute('''
+            reduced=true; _ExpeditionDispatchUILogic.RequestPhase='LOADING:REFRESH'
+            view:Request('OPEN_DUNGEON_EXPEDITION',''); advance(0.1)
+            assert(busy and roots.HOME.Enable)
+            _ExpeditionDispatchUILogic.RequestPhase='IDLE'; advance(0.01)
+            settled('DUNGEON_EXPEDITION'); assert(calls.OPEN_DUNGEON_EXPEDITION==1)
+        ''')
+
+    def test_immediate_reward_restores_retired_opacity(self):
+        self.lua.execute('''
+            view:Request('OPEN_REWARD_SUMMARY','FINAL_SETTLEMENT'); advance(0.3)
+            view:Request('OPEN_A',''); advance(0.3)
+            assert(roots.REWARD_SUMMARY.CanvasGroupComponent.GroupAlpha==0)
+            view:Request('OPEN_REWARD_SUMMARY','LOOT'); settled('REWARD_SUMMARY')
+            assert(not _UIScreenStateLogic.ImmediatePresentation)
+        ''')
+
+    def test_admin_waits_for_authorization_before_fading(self):
+        self.lua.execute('''
+            _OperationsAdminUILogic.AuthorizationRequestId='pending'
+            view:Request('OPEN_OPERATIONS_ADMIN',''); advance(0.3)
+            assert(busy and roots.HOME.CanvasGroupComponent.GroupAlpha==1)
+            assert(roots.OPERATIONS_ADMIN.CanvasGroupComponent.GroupAlpha==0)
+            _OperationsAdminUILogic.AuthorizationRequestId=''; advance(0.01); advance(0.3)
+            settled('OPERATIONS_ADMIN')
+            view:Request('OPEN_PRODUCT_HOME','')
+            local previous=1
+            for i=1,20 do
+                advance(0.02)
+                local alpha=roots.OPERATIONS_ADMIN.CanvasGroupComponent.GroupAlpha
+                assert(alpha<=previous); previous=alpha
+            end
+            settled('PRODUCT_HOME'); assert(not roots.OPERATIONS_ADMIN.Enable)
+        ''')
+
+    def test_timeout_clears_input_and_does_not_repeat_route(self):
+        self.lua.execute('''
+            _ExpeditionDispatchUILogic.RequestPhase='LOADING:REFRESH'
+            view:Request('OPEN_DUNGEON_EXPEDITION',''); advance(6)
+            settled('DUNGEON_EXPEDITION'); assert(calls.OPEN_DUNGEON_EXPEDITION==1)
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

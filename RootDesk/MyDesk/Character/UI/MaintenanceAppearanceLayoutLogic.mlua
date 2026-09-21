@@ -24,7 +24,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		self.Connections={}
 		local view=_CharacterDetailUILogic
 		local candidate=view.AppearanceConfirmPopup:GetChildByName("Panel"):GetChildByName("ApplyCandidate")
-		table.insert(self.Connections,{entity=candidate,connection=candidate:ConnectEvent(ButtonClickEvent,function() self.ApplyPersonality=true; _CharacterAppearanceSelectionSupportLogic:ConfirmAppearanceChange(view) end)})
+		if isvalid(candidate) then candidate.Enable=false end
 		local actions={
 			Current=function() self.CurrentPreview=true; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view); self:Render() end,
 			After=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view); self:Render() end,
@@ -46,27 +46,24 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderConfirmation(string mode)
-		-- Offers the personality choice without changing the authoritative token-spend pipeline.
+		-- Pure appearance confirmation; never touches or alters personality.
 		self.ApplyPersonality=false
 		local view=_CharacterDetailUILogic
 		local candidate=view.AppearanceConfirmPopup:GetChildByName("Panel"):GetChildByName("ApplyCandidate")
-		candidate.Enable=_UIScreenStateLogic.CurrentScreen=="APPEARANCE" and mode=="APPLY"
+		if isvalid(candidate) then candidate.Enable=false end
 		if _UIScreenStateLogic.CurrentScreen=="APPEARANCE" then
-			view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text=mode=="BUY" and "구매 후 변경" or "현재 성격 유지"
+			view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text=mode=="BUY" and "구매 후 변경" or "외형 변경"
 			view.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text="취소"
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void HandleResult(string action, boolean success)
-		-- Resolves a generated personality choice only after the appearance transaction succeeds.
+		-- Appearance change is purely cosmetic; returns to previous screen on success.
 		if not success or _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
-		local view=_CharacterDetailUILogic
 		if action=="Customize" then
-			local character=view:CurrentCharacter()
-			local choice=character ~= nil and character.pendingPersonalityChoice or nil
-			if choice~=nil and choice.state=="PENDING" then view:ResolvePersonality(self.ApplyPersonality) else _MaintenanceDetailLayoutLogic:Back() end
-		elseif action=="Personality" then _MaintenanceDetailLayoutLogic:Back() end
+			_MaintenanceDetailLayoutLogic:Back()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -121,7 +118,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			tab.TextGUIRendererComponent.Text=label..(changed and " •" or "")
 			tab.ButtonComponent.Enable=not busy
 			tab.SpriteGUIRendererComponent.Color=Color.white
-			tab.SpriteGUIRendererComponent.ImageRUID=DataRef(i==self.Category and "c2660e96661c4a6e8dc8eaa17eb0655c" or "50426b5b1ee44bc5a1c10355b0e9ad03")
+			tab.SpriteGUIRendererComponent.ImageRUID=DataRef(i==self.Category and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
 			tab.ButtonComponent.Transition=TransitionType.None
 		end
 		self:Control("AppearanceLayout/Category").TextGUIRendererComponent.Text=labels[self.Category]
@@ -129,7 +126,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			local button=self:Control("AppearanceLayout/"..name)
 			local selected=(name=="Current")==self.CurrentPreview
 			button.SpriteGUIRendererComponent.Color=Color.white
-			button.SpriteGUIRendererComponent.ImageRUID=DataRef(selected and "c2660e96661c4a6e8dc8eaa17eb0655c" or "50426b5b1ee44bc5a1c10355b0e9ad03")
+			button.SpriteGUIRendererComponent.ImageRUID=DataRef(selected and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
 			button.ButtonComponent.Transition=TransitionType.None
 		end
 		self:Control("AppearanceLayout/RemoveLongcoat").Enable=view.OutfitMode=="LONGCOAT"
@@ -224,7 +221,9 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			card.Enable=option~=nil
 			if option~=nil then
 				card.ButtonComponent.Enable=not busy
-				_MaintenanceDetailLayoutLogic:SetCardSelection(card,selected==option.index)
+				card.SpriteGUIRendererComponent.ImageRUID=DataRef(selected==option.index and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
+				card.SpriteGUIRendererComponent.Color=Color.white
+				card.SpriteGUIRendererComponent.Outline=false
 				local icon=card:GetChildByName("Icon")
 				icon.Enable=option.ruid~=""
 				icon.SpriteGUIRendererComponent.ImageRUID=option.ruid~="" and "thumbnail://"..option.ruid or ""

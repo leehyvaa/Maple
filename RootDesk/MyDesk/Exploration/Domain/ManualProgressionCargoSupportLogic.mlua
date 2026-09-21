@@ -17,6 +17,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 		if item.kind == "GATHERING_MATERIAL" and templateId ~= "" then
 			return "GATHERING_MATERIAL:" .. templateId
 		end
+		if item.kind == "MATERIAL" and templateId ~= "" then return "MATERIAL:" .. templateId end
 		if item.kind == "CONSUMABLE" and templateId ~= "" then return "CONSUMABLE:" .. templateId end
 		return ""
 	end
@@ -172,7 +173,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 				if allowedResources[row.resourceId or ""] ~= true then return { ok = false, code = "REWARD_SUMMARY_RESOURCE_ID_INVALID" } end
 			elseif row.kind == "SUPPLY" then key = "SUPPLY"
 			elseif row.kind == "EQUIPMENT" or row.kind == "SKILL_STONE" or row.kind == "GATHERING_MATERIAL"
-				or row.kind == "CONSUMABLE" then
+				or row.kind == "MATERIAL" or row.kind == "CONSUMABLE" then
 				local canonicalItemKey = self:BuildRecoveredItemKey(row)
 				if canonicalItemKey == "" or row.itemKey ~= canonicalItemKey then return { ok = false, code = "REWARD_SUMMARY_ITEM_INVALID" } end
 				key = "I:" .. canonicalItemKey
@@ -198,7 +199,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 			elseif item.kind == "SKILL_STONE" then
 				local skill = _SkillDefinitionCatalogLogic:GetSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
 				item.displayName = skill ~= nil and (skill.name or item.templateId) or item.templateId
-			elseif item.kind == "GATHERING_MATERIAL" or item.kind == "CONSUMABLE" then
+			elseif item.kind == "GATHERING_MATERIAL" or item.kind == "MATERIAL" or item.kind == "CONSUMABLE" then
 				local catalog = growthItemCatalog
 				local name = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, item.templateId or "") or ""
 				item.displayName = name ~= "" and name or (item.templateId or "")
@@ -255,6 +256,23 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer ApplyMutationDropRateBonusBp(table run, integer chanceBp, integer basisPoints)
+		-- Mutation difficulty changes whether an item drops, never how many units a successful roll grants.
+		local safeChanceBp = math.max(0, math.min(basisPoints, math.floor(chanceBp or 0)))
+		local manual = run ~= nil and (run.manual
+			or (run.autoSimulation ~= nil and run.autoSimulation.run or nil)) or nil
+		local grade = string.upper(run ~= nil and (run.dungeonGrade
+			or (manual ~= nil and manual.dungeonGrade or "")) or "")
+		if grade ~= "MUTATION" then return safeChanceBp end
+		local mutationDifficulty = manual ~= nil and manual.environment ~= nil and manual.environment.mutationDifficulty
+			or (run ~= nil and run.environment ~= nil and run.environment.mutationDifficulty or nil)
+		if mutationDifficulty == nil then return safeChanceBp end
+		local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(mutationDifficulty)
+		local bonusPercent = _MutationDifficultyPolicyLogic:GetDropRateBuffPercent(score)
+		return math.min(basisPoints, math.floor(safeChanceBp * (100 + bonusPercent) / 100))
+	end
+
+	@ExecSpace("ServerOnly")
 	method void AppendAuthoredMonsterDrops(table items, table run, table party, integer retainedBp, integer basisPoints)
 		-- Keeps the settlement contract; presentation may request only one battle's sources.
 		self:AppendAuthoredMonsterDropsForBattle(items, run, party, retainedBp, basisPoints, "")
@@ -284,10 +302,11 @@ script ManualProgressionCargoSupportLogic extends Logic
 					and (source.skillBooksOnly ~= true or entry.itemKind == "SKILL_STONE") then
 				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
 				local chanceBp = self:ResolveAuthoredMonsterDropChanceBp(party, source, entry, basisPoints, snapshots, sourceIsBoss)
-				if context == "HIDDEN" then
-					chanceBp = math.floor(chanceBp * hiddenDropChanceBp / basisPoints)
-				end
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < chanceBp
+					if context == "HIDDEN" then
+						chanceBp = math.floor(chanceBp * hiddenDropChanceBp / basisPoints)
+					end
+					chanceBp = self:ApplyMutationDropRateBonusBp(run, chanceBp, basisPoints)
+					if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < chanceBp
 					and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, salt .. ":retain") then
 					local minimum = math.max(1, entry.minQuantity or 1); local maximum = math.max(minimum, entry.maxQuantity or minimum)
 					local quantity = minimum + _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. ":quantity", math.max(1, maximum - minimum + 1))
@@ -305,7 +324,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table MaterializeCombatRewards(table run, table party)
-		-- Materializes progression items that participate in carried-item retention; materials stay on settlement.
+		-- Materializes every authored inventory drop that participates in carried-item retention and rival plunder.
 		if run == nil or run.manual == nil or run.manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then return { ok = true, code = "OK", added = 0 } end
 		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
@@ -315,11 +334,13 @@ script ManualProgressionCargoSupportLogic extends Logic
 		self:AppendAuthoredMonsterDrops(authored, run, party, basisPoints, basisPoints)
 		local items = {}
 		for _, item in ipairs(authored) do
-			if item.kind == "EQUIPMENT" or item.kind == "SKILL_STONE" or item.kind == "CONSUMABLE" then
+			if item.kind == "EQUIPMENT" or item.kind == "SKILL_STONE" or item.kind == "MATERIAL"
+				or item.kind == "GATHERING_MATERIAL" or item.kind == "CONSUMABLE" then
 				table.insert(items, item)
 			end
 		end
-		local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
+			local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
+			equipmentChance = self:ApplyMutationDropRateBonusBp(run, equipmentChance, basisPoints)
 		local killCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("NORMAL_DROP_KILL_CAP")
 		for index = 1, math.min(killCap, math.max(0, party.rewardEligibleMonsterKills or 0)) do
 			local salt = "normal-equipment:" .. tostring(index)
@@ -350,6 +371,100 @@ script ManualProgressionCargoSupportLogic extends Logic
 			end
 		end
 		return { ok = true, code = "OK", added = added }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializeAutomaticRewards(table manual, table party)
+		-- AI actions carry the same items as manual commands; only their server-owned action key differs.
+		if manual == nil or manual.carriedItemRuleVersion ~= "manual-carried-items-v1" or party == nil then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local run = { runId = manual.runId, seed = manual.seed, dungeonId = manual.dungeonId,
+			dungeonGrade = manual.dungeonGrade, manual = manual }
+		local combat = self:MaterializeCombatRewards(run, party)
+		if not combat.ok then return combat end
+		local actionKey = "auto-action:" .. tostring(party.partyId) .. ":" .. tostring(manual.turn or 0)
+			.. ":" .. tostring(party.commandIndex or 0)
+		local pending = self:MaterializePendingRewards(run, party, actionKey)
+		if not pending.ok then return pending end
+		local boss = self:MaterializeBossRewards(run)
+		if not boss.ok then return boss end
+		return { ok = true, code = "OK", added = (combat.added or 0) + (pending.added or 0) + (boss.added or 0) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializeAllAutomaticRewards(table manual)
+		-- Final completion fence for AI-controlled exploration. A successful marker means every party's
+		-- authored item sources have been converted to the same persisted bag consumed by plunder/settlement.
+		if manual == nil or manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local added = 0
+		for _, partyId in ipairs(manual.partyOrder or {}) do
+			local party = manual.parties ~= nil and manual.parties[partyId] or nil
+			if party ~= nil then
+				local carried = self:MaterializeAutomaticRewards(manual, party)
+				if not carried.ok then return carried end
+				added += carried.added or 0
+			end
+		end
+		manual.carriedRewardsMaterializedVersion = 1
+		return { ok = true, code = "OK", added = added }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureCarriedRewardsCurrent(table manual)
+		-- Upgrade an unsettled run once, before either human or AI can act on its bag.
+		if manual == nil or manual.carriedItemRuleVersion ~= "manual-carried-items-v1"
+			or manual.carriedRewardsMaterializedVersion == 1 then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		local validated = self:ValidateDeferredCargoPlunderHistory(manual)
+		if not validated.ok then return validated end
+		local carried = self:MaterializeAllAutomaticRewards(manual)
+		if not carried.ok then return carried end
+		carried.mutated = true
+		return carried
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateDeferredCargoPlunderHistory(table run)
+		-- Known historical item losses require their original drop receipts. Never recreate a stolen
+		-- item from a damaged ledger. Resource-only legacy plunder has no progression-item loss to undo.
+		local lostByParty = {}
+		for battleKey, outcome in pairs(type(run.rivalPlunderAppliedKeys) == "table" and run.rivalPlunderAppliedKeys or {}) do
+			if battleKey ~= "schemaVersion" and type(outcome) == "table" and type(outcome.plan) == "table"
+				and (outcome.plan.progressionItemUnits or 0) > 0 then
+				local loserPartyId = outcome.plan.loserPartyId or ""
+				if loserPartyId ~= "" then
+					lostByParty[loserPartyId] = lostByParty[loserPartyId] or {}
+					for _, item in ipairs(outcome.plan.progressionItems or {}) do
+						local key = self:BuildRecoveredItemKey(item)
+						if key ~= "" then lostByParty[loserPartyId][key] = true end
+					end
+				end
+			end
+		end
+		for partyId, lostKeys in pairs(lostByParty) do
+			if run.parties == nil or run.parties[partyId] == nil then
+				return { ok = false, code = "AUTO_CARGO_LEGACY_PLUNDER_PARTY_MISSING" }
+			end
+			local probe = _AsyncSnapshotLogic:CopyValue(run)
+			local party = probe.parties[partyId]
+			local before = {}
+			for _, row in ipairs(type(party.recoveredItems) == "table" and (party.recoveredItems.rows or {}) or {}) do
+				before[row.itemKey or self:BuildRecoveredItemKey(row)] = row.quantity or 0
+			end
+			local carried = self:MaterializeAutomaticRewards(probe, party)
+			if not carried.ok then return carried end
+			for _, row in ipairs(type(party.recoveredItems) == "table" and (party.recoveredItems.rows or {}) or {}) do
+				local key = row.itemKey or self:BuildRecoveredItemKey(row)
+				if lostKeys[key] == true and (row.quantity or 0) > (before[key] or 0) then
+					return { ok = false, code = "AUTO_CARGO_LEGACY_PLUNDER_AMBIGUOUS" }
+				end
+			end
+		end
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")

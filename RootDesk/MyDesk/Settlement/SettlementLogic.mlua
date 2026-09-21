@@ -62,6 +62,15 @@ script SettlementLogic extends Logic
 		local convenience = firstSnapshot ~= nil and firstSnapshot.dungeonConvenience or nil
 		local multiplierBp = (run.manual ~= nil or run.autoSimulation ~= nil)
 			and convenience ~= nil and convenience.mesoMultiplierBp == 15000 and 15000 or 10000
+		local mutationDifficulty = (run.manual ~= nil and run.manual.environment ~= nil and run.manual.environment.mutationDifficulty)
+			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment ~= nil and run.autoSimulation.run.environment.mutationDifficulty)
+			or (run.environment ~= nil and run.environment.mutationDifficulty)
+		-- A missing branch of an and/or chain can be false, not nil. Only a frozen config earns mutation rewards.
+		if type(mutationDifficulty) == "table" then
+			local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(mutationDifficulty)
+			local mesoBonusPercent = _MutationDifficultyPolicyLogic:GetMesoMultiplierPercent(score)
+			multiplierBp = multiplierBp + (mesoBonusPercent * 100)
+		end
 		local finalGold = math.floor(baseMeso * multiplierBp / 10000)
 		local mesoBonus = { schemaVersion = 1, multiplierBp = multiplierBp,
 			baseMeso = baseMeso, bonusMeso = finalGold - baseMeso, totalMeso = finalGold }
@@ -100,7 +109,10 @@ script SettlementLogic extends Logic
 			log_error("DE-DATA SETTLEMENT_GRADE_MISSING grade=" .. tostring(grade))
 			return result
 		end
-		if run.manual ~= nil and recovered.schemaVersion == 2 then
+		-- Manual and auto runs both persist the same schema-v2 recovered map, so the wallet rules key
+		-- off that payload alone. Gating on run.manual dropped every mana stone for auto runs, which
+		-- also removed their meso conversion and the mana-stone experience weight.
+		if recovered.schemaVersion == 2 then
 			result.low_mana_stone = math.floor(math.max(0, recovered.low_mana_stone or 0) * retainedBp / basisPoints)
 			result.mid_mana_stone = math.floor(math.max(0, recovered.mid_mana_stone or 0) * retainedBp / basisPoints)
 			result.high_mana_stone = math.floor(math.max(0, recovered.high_mana_stone or 0) * retainedBp / basisPoints)
@@ -193,6 +205,14 @@ script SettlementLogic extends Logic
 				or (tier == "EMPOWERED" and gradeRule.bossExpEmpowered or gradeRule.bossExpStandard))) or 0
 			experience += math.floor((bossValue * contributionRateBp + math.floor(basisPoints / 2)) / basisPoints)
 		end
+		local mutationDifficulty = (run.manual ~= nil and run.manual.environment ~= nil and run.manual.environment.mutationDifficulty)
+			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment ~= nil and run.autoSimulation.run.environment.mutationDifficulty)
+			or (run.environment ~= nil and run.environment.mutationDifficulty)
+		if type(mutationDifficulty) == "table" then
+			local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(mutationDifficulty)
+			local expBonusPercent = _MutationDifficultyPolicyLogic:GetExpBuffPercent(score)
+			experience = math.floor(experience * (100 + expBonusPercent) / 100)
+		end
 		return math.max(0, experience)
 	end
 
@@ -202,10 +222,17 @@ script SettlementLogic extends Logic
 		-- Creates the resumable settlement envelope once.
 		if run.settlement ~= nil then
 			-- Existing saved cargo and operation ids are immutable across every retry.
+			-- Legacy unfinished envelopes have no historical clock: bind once on first resumed settlement.
+			if run.settlement.settlementAtUtcMs == nil and run.settlement.state ~= "COMPLETE" then
+				run.settlement.settlementAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+			end
 			return run.settlement
 		end
 		run.settlement = { schemaVersion = 1, settlementId = "settlement:" .. run.runId, state = "APPLY_RETENTION",
+			settlementAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
 			cargo = self:BuildRewardCargo(run), reportFacts = {}, appliedStages = { schemaVersion = 1 } }
+		log("DE-SETTLEMENT TIME_FIXED run=" .. tostring(run.runId)
+			.. " at=" .. tostring(run.settlement.settlementAtUtcMs))
 		return run.settlement
 	end
 

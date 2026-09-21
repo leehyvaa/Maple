@@ -359,13 +359,11 @@ script SkillDefinitionCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetSkillIdsByGrade(string grade)
-		-- Only monster skills are offered; retired rarity bands use the nearest current band.
+		-- Return only monster skills whose grade exactly matches the requested band.
 		if not self:EnsureLoaded() then
 			return {}
 		end
 		local target = string.upper(grade or "")
-		if target == "COMMON" then target = "RARE" end
-		if target == "LEGENDARY" then target = "EPIC" end
 		local ids = {}
 		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
 			if self.Skills[id].grade == target then table.insert(ids, id) end
@@ -419,8 +417,6 @@ script SkillDefinitionCatalogLogic extends Logic
 		local previous = self.Skills[canonical]
 		local kind = previous ~= nil and previous.kind or "PASSIVE"
 		local grade = previous ~= nil and previous.grade or "RARE"
-		if grade == "COMMON" then grade = "RARE" end
-		if grade == "LEGENDARY" then grade = "EPIC" end
 		local preferred, alternatives = {}, {}
 		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
 			local candidate = self.Skills[id]

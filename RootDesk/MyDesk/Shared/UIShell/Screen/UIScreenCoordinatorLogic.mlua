@@ -137,11 +137,6 @@ script UIScreenCoordinatorLogic extends Logic
 			_UIScreenStateLogic:OpenExclusive("SKILL_CHOICE")
 			_SkillChoiceUILogic:OpenLevelUpSummary(payload)
 		end
-		handlers.OPEN_FIRST_ESCAPE_REWARD = function(payloadJson)
-			local payload = _HttpService:JSONDecode(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("FIRST_ESCAPE_REWARD")
-			_SkillChoiceUILogic:OpenFirstEscape(payload)
-		end
 		handlers.OPEN_RETIREMENT = function(payloadJson)
 			local character = _HttpService:JSONDecode(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("RETIREMENT")
@@ -170,8 +165,6 @@ script UIScreenCoordinatorLogic extends Logic
 		handlers.RETURN_SKILL_PARENT = function(payloadJson)
 			if payloadJson == "RETIREMENT" then
 				coordinator:Route("OPEN_LIFECYCLE", "")
-			elseif payloadJson == "FIRST_ESCAPE" then
-				coordinator:Route("OPEN_PRODUCT_HOME", "")
 			elseif payloadJson == "LEVEL_UP_SUMMARY" then
 				_PostSettlementGrowthQueueLogic:OnSummaryConfirmed()
 			elseif payloadJson == "POST_SETTLEMENT" then
@@ -291,6 +284,7 @@ script UIScreenCoordinatorLogic extends Logic
 			if not self:ResetConflictingUiSession(action) then return end
 		end
 		routeFn(payloadJson)
+		_SupportDiagnosticLogic:ObserveRoute(action,"ROUTE_APPLIED","",0)
 		_BGMStateLogic:ApplyNavigation(action, _UIScreenStateLogic.CurrentScreen)
 		_NotificationBadgeLogic:ObserveNavigation(action)
 		_TutorialFlowLogic:ObserveNavigation(action, _UIScreenStateLogic.CurrentScreen)
@@ -298,6 +292,8 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RegisterScreenLifecycles()
+		_UIScreenRegistryLogic:Register("SUPPORT", "/ui/SupportInquiryUI/ScreenRoot", function() _SupportInquiryUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("SUPPORT_INBOX", "/ui/SupportInquiryUI/ScreenRoot", function() _SupportInquiryUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SKILL_SHOWCASE", "/ui/SkillShowcaseUI/ScreenRoot", function() _SkillShowcaseUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MINIGAME_TEST", "/ui/MiniGameTestUI/ScreenRoot", function() _MiniGameTestUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MINIGAME_TEST_RUN", "/ui/ManualExplorationUI/ScreenRoot", function() _MiniGameTestUILogic:StopPractice() end)
@@ -324,7 +320,6 @@ script UIScreenCoordinatorLogic extends Logic
 		_UIScreenRegistryLogic:Register("CHARACTER_META", "/ui/CharacterDetailUI/ScreenRoot", function() _CharacterDetailUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SHOP", "/ui/ShopUI/ScreenRoot", function() _ShopUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SKILL_CHOICE", "/ui/SkillChoiceUI/ScreenRoot", function() _SkillChoiceUILogic:ResetSession() end)
-		_UIScreenRegistryLogic:Register("FIRST_ESCAPE_REWARD", "/ui/SkillChoiceUI/ScreenRoot", function() _SkillChoiceUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("RETIREMENT", "/ui/SkillChoiceUI/ScreenRoot", function() _SkillChoiceUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("LIVEOPS", "/ui/LiveOpsEventBoardUI/ScreenRoot", function() _LiveOpsEventBoardUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("OBJECTIVES", "/ui/QuestAchievementUI/ScreenRoot", function() _QuestAchievementUILogic:ResetSession() end)

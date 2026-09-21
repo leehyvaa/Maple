@@ -19,7 +19,7 @@ class CombatEffectLifetime(unittest.TestCase):
                 ClearTimer=function(self,id) self.cleared[id]=true end,
                 SetTimerOnce=function(self,fn,delay) self.next=self.next+1; self.callbacks[self.next]=fn; return self.next end}
             p.RestoreLocomotion=function() end
-            record={entity={},dead=false,chargeEffect={Enable=true},skillEffect={Enable=true},
+            record={entity={},hp=100,dead=false,chargeEffect={Enable=true},skillEffect={Enable=true},
                 motionKind='SKILL',motionFinished=true,motionElapsed=.4,motionOneShot=true,
                 motionSkillId='test',effectAge=.4,cueText={Enable=false,TextGUIRendererComponent={}}}
             record.skillEffect.Parent=record.entity

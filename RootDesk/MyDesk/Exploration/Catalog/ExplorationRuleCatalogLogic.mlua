@@ -216,7 +216,11 @@ script ExplorationRuleCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return "LOWER"
 		end
-		return self.GradeAliases[self:Upper(grade)] or "LOWER"
+		local upper = self:Upper(grade)
+		if upper == "MUTATION" then
+			return "HIGHEST"
+		end
+		return self.GradeAliases[upper] or "LOWER"
 	end
 
 	@ExecSpace("ServerOnly")

@@ -9,6 +9,96 @@ from pathlib import Path
 from lupa.lua54 import LuaRuntime, lua_type
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Ignore strings/comments when locating block keywords; a textual replacement can
+# otherwise turn an asset name or a comment into executable control flow.
+_LUA_WORDS = re.compile(
+    r'(?P<comment>--\[(?P<ceq>=*)\[.*?\](?P=ceq)\]|--[^\n]*)'
+    r'|(?P<string>\[(?P<seq>=*)\[.*?\](?P=seq)\]|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+    r'|(?P<word>[A-Za-z_]\w*)', re.S)
+
+
+def property_initializers(text: str):
+    """Read actual scalar/table initializers, including multiline catalog tables.
+
+    Mask strings/comments only for bracket balancing; evaluate the unchanged
+    source. This deliberately does not implement the Maker type checker.
+    """
+    tokens = re.compile(_LUA_WORDS.pattern + r'|(?P<bracket>[{}\[\]()])|(?P<newline>\n)', re.S)
+    declarations = re.compile(r'^[ \t]*property[ \t]+\w+[ \t]+(\w+)[ \t]*=[ \t]*', re.M)
+    for declaration in declarations.finditer(text):
+        start, stack = declaration.end(), []
+        end = len(text)
+        for token in tokens.finditer(text, start):
+            bracket = token.group('bracket')
+            if bracket in ('{', '[', '('):
+                stack.append(bracket)
+            elif bracket in ('}', ']', ')'):
+                if not stack or stack.pop() != {'}': '{', ']': '[', ')': '('}[bracket]:
+                    raise AssertionError('Unbalanced property initializer: ' + declaration.group(1))
+            elif token.group('newline') is not None and not stack:
+                end = token.start()
+                break
+        if stack:
+            raise AssertionError('Unclosed property initializer: ' + declaration.group(1))
+        yield declaration.group(1), text[start:end].strip()
+
+
+def lower_continue(body: str) -> str:
+    """Lower for/while continue to Lua 5.4 without skipping authored statements.
+
+    An inner do block keeps the jump outside later locals' scopes and preserves
+    break/return. Repeat-until needs different local-variable semantics; refuse it
+    explicitly rather than silently emulating it incorrectly. This is not a full
+    mLua compiler.
+    """
+    if 'continue' not in body:
+        return body
+    words = [(m.group('word'), m.start(), m.end()) for m in _LUA_WORDS.finditer(body)
+             if m.group('word') is not None]
+    if not any(word == 'continue' for word, _, _ in words):
+        return body
+    prefix = '__mlua_continue_'
+    while prefix in body:
+        prefix += '_'
+    stack, edits = [], []
+    label_count = 0
+    for word, start, end in words:
+        if word in ('for', 'while', 'repeat', 'if', 'function'):
+            stack.append({'kind': word, 'body_start': None, 'label': None})
+        elif word == 'do':
+            if stack and stack[-1]['kind'] in ('for', 'while') and stack[-1]['body_start'] is None:
+                stack[-1]['body_start'] = end
+            else:
+                stack.append({'kind': 'do', 'label': None})
+        elif word in ('end', 'until'):
+            if not stack or (word == 'until') != (stack[-1]['kind'] == 'repeat'):
+                raise AssertionError('Unbalanced blocks while translating continue')
+            block = stack.pop()
+            if block['label'] is not None:
+                edits.append((block['body_start'], block['body_start'], '\n do\n'))
+                edits.append((start, start, '\n end\n ::' + block['label'] + '::\n'))
+        elif word == 'continue':
+            loop = None
+            for block in reversed(stack):
+                if block['kind'] == 'function':
+                    break  # A callback must never jump into its enclosing caller's loop.
+                if block['kind'] in ('for', 'while', 'repeat'):
+                    loop = block
+                    break
+            if loop is None or loop['kind'] == 'repeat' or loop['body_start'] is None:
+                raise AssertionError('Unsupported continue outside a for/while body')
+            if loop['label'] is None:
+                label_count += 1
+                loop['label'] = prefix + str(label_count)
+            edits.append((start, end, 'goto ' + loop['label']))
+    if stack:
+        raise AssertionError('Unbalanced blocks while translating continue')
+    for start, end, replacement in sorted(edits, reverse=True):
+        body = body[:start] + replacement + body[end:]
+    return body
+
+
 def create_harness():
     lua = LuaRuntime(unpack_returned_tuples=True, max_memory=128 * 1024 * 1024)
     classes = {}
@@ -24,7 +114,7 @@ def create_harness():
         obj = lua.table_from({'_T': lua.table()})
         lua.globals()['_' + name] = obj
         classes[name] = obj
-        for field, expression in re.findall(r'^\s*property\s+\w+\s+(\w+)\s*=\s*([^\n]+)', text, re.M):
+        for field, expression in property_initializers(text):
             obj[field] = lua.eval(expression.strip())
         for method, params, body in re.findall(r'^\tmethod\s+\w+\s+(\w+)\((.*?)\)\s*\n(.*?)^\tend\s*$', text, re.M | re.S):
             if only is not None and method not in only:
@@ -40,8 +130,8 @@ def create_harness():
                     ending = ' end'
                 return lhs + ' = ' + lhs + ' ' + op + ' (' + expression.rstrip() + ')' + ending + (' --' + comment if sep else '')
             body = re.sub(r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*([^\n]+)', assignment, body)
-            assert not re.search(r'^\s*continue\b', body, re.M), 'Unsupported continue in ' + name + ':' + method
             try:
+                body = lower_continue(body)
                 obj[method] = lua.eval('function(self' + (', ' + ', '.join(names) if names else '') + ')\n' + body + '\nend')
             except Exception as exc:
                 raise AssertionError(name + ':' + method + ': ' + str(exc)) from exc
@@ -75,6 +165,9 @@ def create_harness():
     _MasterDataValueLogic = { CopyValue = function(self, value) return copy(value) end }
     DateTime = { UtcNow = { Elapsed = 1000 } }
     Environment = { IsPublishedPlay = function() return false end }
+    -- Operational storage is a port for unrelated use-case fixtures. Live-release tests
+    -- replace it with the authored flag implementation and failing storage responses.
+    _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
     local sequence = 0
     _UtilLogic = { NewGuid = function() sequence = sequence + 1; return 'server-guid-' .. sequence end }
     _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory' }
@@ -91,7 +184,8 @@ def create_harness():
         exploration_values = {row['ruleId']: int(row['value']) for row in csv.DictReader(rows)}
     lua.globals()._ExplorationRuleCatalogLogic = lua.table_from({
         'GetInteger': lambda _, key: exploration_values[key]})
-    for name in ['DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
+    for name in ['OperationalRequestApplicationLogic', 'DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
+                 'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
                  'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
                  'TransferMarketApplicationLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
@@ -102,7 +196,7 @@ def create_harness():
     for path in (ROOT / 'RootDesk/MyDesk/Shared/Networking').glob('GameRequestBridge*Logic.mlua'):
         load_class(path.stem)
     load_class('PaidCrystalLedgerLogic', {'IsCount', 'NewLedger', 'ValidateReceipt', 'AddReceipt', 'CheckReceipt'})
-    load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader'})
+    load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader', 'ProjectClinicQuotes'})
 
     from types import SimpleNamespace
     return SimpleNamespace(lua=lua, classes=classes, load_class=load_class, compiled=lambda: compiled)

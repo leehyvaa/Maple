@@ -1,0 +1,109 @@
+@Logic
+script OperatorAccountFieldCatalogLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string SummaryStorageName()
+		-- Management projection store. This is a project namespace, not an MSW built-in service.
+		return "DE_OPERATOR_ACCOUNT_SUMMARY_V1"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string OperationStorageName()
+		-- Shared workflow documents. They never replace the actor UserDataStorage audit original.
+		return "DE_OPERATOR_OPERATIONS_V1"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer PageSizeLimit()
+		return 25
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer MaxPageSize()
+		return 50
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer MaxFilters()
+		return 10
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer MaxAssetsPerOperation()
+		return 20
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer PreviewTtlMs()
+		return 120000
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer AuditEventBytes()
+		return 24576
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FeatureOn(string flagId)
+		return _OperationalFlagLogic:IsFeatureEnabled(flagId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ParseQuantity(string value)
+		-- Positive integer text only. Display abbreviations never become a mutation input.
+		if type(value) ~= "string" or string.match(value, "^[1-9]%d*$") == nil or #value > 15 then return -1 end
+		local parsed = tonumber(value)
+		if parsed == nil or parsed ~= math.floor(parsed) or parsed < 1 or parsed > 9007199254740991 then return -1 end
+		return parsed
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SanitizeText(string value, integer limit)
+		local cleaned = (string.gsub(tostring(value or ""), "[%c<>]", " "))
+		cleaned = (string.gsub(cleaned, "^%s+", ""))
+		cleaned = (string.gsub(cleaned, "%s+$", ""))
+		if limit == nil or limit < 1 then limit = 180 end
+		return string.sub(cleaned, 1, limit)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsOperationId(string value)
+		return type(value) == "string" and #value >= 8 and #value <= 64 and string.match(value, "^[%w%-]+$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LegacyWalletDeny()
+		return { major_remedy = true, minor_remedy = true, promotion_speed_ticket = true,
+			ascension_core = true, promotion_seal = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AssetPolicy(string assetKind, string resourceId)
+		-- A catalog row does not grant reclaim. Only this explicit policy does.
+		local legacy = self:LegacyWalletDeny()
+		if assetKind == "GOLD" and resourceId == "gold" then
+			return { reclaimAllowed = true, maxPerOperation = 1000000000000, requiredCapability = "ASSET_RECLAIM_CURRENCY",
+				riskClass = "NORMAL", store = "GOLD" }
+		end
+		if assetKind == "WALLET" and type(resourceId) == "string" and string.match(resourceId, "^[%w_]+$") ~= nil
+			and not legacy[resourceId] and resourceId ~= "gold" then
+			local high = resourceId == "dimension_crystal"
+			return { reclaimAllowed = true, maxPerOperation = high and 1000000000 or 1000000000000,
+				requiredCapability = "ASSET_RECLAIM_CURRENCY", riskClass = high and "HIGH" or "NORMAL", store = "WALLET" }
+		end
+		if assetKind == "STACKABLE" and type(resourceId) == "string" and string.match(resourceId, "^[%w_]+$") ~= nil then
+			return { reclaimAllowed = true, maxPerOperation = 1000000, requiredCapability = "ASSET_RECLAIM_ITEM",
+				riskClass = "NORMAL", store = "STACKABLE" }
+		end
+		if assetKind == "EQUIPMENT" and type(resourceId) == "string" and resourceId ~= "" then
+			return { reclaimAllowed = true, maxPerOperation = 1, requiredCapability = "ASSET_RECLAIM_ITEM",
+				riskClass = "NORMAL", store = "INVENTORY", equippedCapability = "ASSET_RECLAIM_EQUIPPED" }
+		end
+		return { reclaimAllowed = false, maxPerOperation = 0, requiredCapability = "", riskClass = "DENIED", store = "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadDomains()
+		return { "PlayerCore", "Resources", "Characters", "Inventory", "PendingJobs", "ActiveRun", "GeneralMail", "League" }
+	end
+end

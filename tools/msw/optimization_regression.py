@@ -66,6 +66,52 @@ class Harness:
         self.decode_count += 1
         return self.table(json.loads(raw))
 
+    @staticmethod
+    def _property_initializer(lines, start, rhs):
+        """Collect one authored property initializer, including balanced multiline tables."""
+        pieces = [rhs]
+        depth = 0
+        quote = None
+        escaped = False
+
+        def scan(text):
+            nonlocal depth, quote, escaped
+            i = 0
+            while i < len(text):
+                ch = text[i]
+                if quote is not None:
+                    if escaped:
+                        escaped = False
+                    elif ch == "\\":
+                        escaped = True
+                    elif ch == quote:
+                        quote = None
+                    i += 1
+                    continue
+                if ch in {'"', "'"}:
+                    quote = ch
+                elif ch == "-" and i + 1 < len(text) and text[i + 1] == "-":
+                    break
+                elif ch in "{[(":
+                    depth += 1
+                elif ch in "}])":
+                    depth -= 1
+                    if depth < 0:
+                        raise AssertionError(f"unbalanced property initializer near line {start + 1}")
+                i += 1
+
+        scan(rhs)
+        end = start
+        while depth > 0:
+            end += 1
+            if end >= len(lines):
+                raise AssertionError(f"unterminated property initializer near line {start + 1}")
+            pieces.append(lines[end].strip())
+            scan(lines[end])
+        if quote is not None:
+            raise AssertionError(f"unterminated property string near line {start + 1}")
+        return "\n".join(pieces), end
+
     def load(self, name, only=None):
         existing = self.lua.globals()["_" + name]
         if existing is not None:
@@ -75,10 +121,13 @@ class Harness:
         lines = source.splitlines()
         # MSW supplies each script's transient table even without an authored property.
         chunks = [f"_{name} = {{_T={{}}}}"]
-        for line in lines:
-            prop = re.match(r"\s*property\s+\S+\s+(\w+)\s*=\s*(.*)", line)
+        p = 0
+        while p < len(lines):
+            prop = re.match(r"\s*property\s+\S+\s+(\w+)\s*=\s*(.*)", lines[p])
             if prop:
-                chunks.append(f"_{name}.{prop[1]} = {prop[2]}")
+                initializer, p = self._property_initializer(lines, p, prop[2])
+                chunks.append(f"_{name}.{prop[1]} = {initializer}")
+            p += 1
         i = 0
         while i < len(lines):
             head = re.match(r"^(\s*)(?:method\s+\w+\s+|handler\s+)(\w+)\s*\(", lines[i])

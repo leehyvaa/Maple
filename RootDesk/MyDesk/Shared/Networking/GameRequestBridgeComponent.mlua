@@ -100,7 +100,14 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void SendTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string forUserId)
+		pcall(function()
+			local measured=self._T.operationTimings or {}
+			local started=measured[clientActionId]
+			measured[clientActionId]=nil
+			_OperatorAccountInspectionLogic:ObserveOperations(self.Entity,operation,ok,code,started~=nil and math.max(0,(_UtilLogic.ElapsedSeconds-started)*1000) or -1)
+		end)
 		-- Carry the domain version with the same response, avoiding a separate out-of-order RPC.
+		pcall(function() self._T.supportResponses = _OperatorAccountInspectionLogic:CaseObserveResponse(self._T.supportResponses or {},operation,ok,code,currentVersion,clientActionId) end)
 		self:ReceiveVersionedResult(operation, ok, code, messageKey, payloadJson, currentVersion,
 			clientActionId, self:BuildSnapshotDomainStamp(), forUserId)
 	end

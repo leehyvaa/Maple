@@ -213,6 +213,16 @@ script AutoExplorationSimulationLogic extends Logic
 				currentStop = "NONE"
 			end
 		end
+		-- Rival replay publishes a deep-copy transaction and replaces nested party tables. Re-acquire
+		-- the acting party before materializing or checking for a follow-up same-node encounter.
+		party = run.parties[party.partyId]
+		if party == nil then return "AUTO_PARTY_MISSING_FAILED" end
+		if not self:IsAutoSimulationHardFailure(currentStop) then
+			-- Batch and live auto both carry rewards action-by-action. The only difference from manual
+			-- exploration is who chose the command, not when the authoritative bag changes.
+			local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, party)
+			if not carried.ok then return "AUTO_CARGO_" .. carried.code .. "_FAILED" end
+		end
 		if party.state == "ACTIVE" and currentStop == "NONE" then
 			local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 			if other ~= nil and (party.allianceId == "" or party.allianceId ~= other.allianceId) then
@@ -309,6 +319,7 @@ script AutoExplorationSimulationLogic extends Logic
 	method void ApplyFrozenDispatchParties(table run)
 		local defaultStartSupply = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_START_SUPPLY")
 		local defaultMaxSupply = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_MAX_SUPPLY")
+		local mutationDifficulty = run.environment ~= nil and run.environment.mutationDifficulty or nil
 		for index, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
 			local startNodeId = run.graph.startOrder ~= nil and run.graph.startOrder[index] or nil
@@ -323,6 +334,17 @@ script AutoExplorationSimulationLogic extends Logic
 					and (run.environment.weeklyMutation.startingSupply or defaultStartSupply) or defaultStartSupply
 				party.supply = math.min(party.maxSupply or defaultMaxSupply,
 					weeklyStart + math.floor(equipmentStart))
+				if mutationDifficulty ~= nil and mutationDifficulty.supplyShortage == true
+					and partyId == run.playerPartyId then
+					party.maxSupply = math.min(70, party.maxSupply or defaultMaxSupply)
+					party.supply = math.min(party.maxSupply, 50 + math.floor(equipmentStart))
+				end
+					if mutationDifficulty ~= nil and mutationDifficulty.rivalBuff == true
+						and partyId ~= run.playerPartyId then
+						party.mobility = (party.mobility or 1) + 1
+						local scaledRivals = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(party.snapshots or {}, 125)
+						party.snapshots = scaledRivals.combatants
+					end
 			end
 		end
 	end
@@ -358,8 +380,21 @@ script AutoExplorationSimulationLogic extends Logic
 		local layout = self:BuildDungeonLayoutSnapshotForSession(seed, dungeon, "legacy-auto:" .. tostring(seed))
 		if layout.invalid == true then return { ok = false, code = layout.code or "NODE_LAYOUT_INVALID" } end
 		local weeklySeed = 0
-		local weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(weeklySeed,
-			dungeon ~= nil and dungeon.dungeonId or "")
+		local isMutation = dungeon ~= nil and dungeon.grade == "MUTATION"
+		local weeklyMutation = {
+			schemaVersion = 1,
+			id = isMutation and "MUTATION" or "NONE",
+			weeklyModifierId = isMutation and "MUTATION" or "NONE",
+			displayName = isMutation and "변이 던전" or _SystemTextCatalogLogic:Get("dungeon.no_mutation"),
+			modifiers = {},
+			modifierCount = 0,
+			startingSupply = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY"),
+			trapDamageBp = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_TRAP_DAMAGE_BP"),
+			monsterAttackIncreased = false,
+			monsterRewardIncreased = false,
+			closureAccelerated = false,
+			restHealingReduced = false
+		}
 		local frozen = { schemaVersion = 1, dungeonLayout = layout,
 			dungeonTheme = dungeon ~= nil and dungeon.themeId or "",
 			dungeonGrade = dungeon ~= nil and dungeon.grade or "", weeklySeed = weeklySeed,
@@ -382,6 +417,9 @@ script AutoExplorationSimulationLogic extends Logic
 		local selectDoneAt = _UtilLogic.ElapsedSeconds
 		if party == nil then
 			return { ok = true, shouldContinue = false }
+		end
+		if party.ok == false then
+			return { ok = false, code = party.code, run = run, shouldContinue = false }
 		end
 		local partyId = party.partyId
 		local beforeSignature = self:BuildSchedulerProgressSignature(run, party)
@@ -607,6 +645,10 @@ script AutoExplorationSimulationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildFrozenSimulationResult(table run, table summary, string directive, table normalized)
+		local carried = _ManualProgressionCargoSupportLogic:MaterializeAllAutomaticRewards(run)
+		if not carried.ok then
+			return { ok = false, code = "AUTO_CARGO_" .. tostring(carried.code) .. "_FAILED", run = run }
+		end
 		local player = run.parties[run.playerPartyId]
 		local finishedStatePrefix = "FINISHED"
 		local winner = player ~= nil and string.sub(player.state or "", 1,
@@ -635,7 +677,7 @@ script AutoExplorationSimulationLogic extends Logic
 			.. " rivalMoves=" .. tostring(summary.rivalMoveCount)
 			.. " combat=" .. tostring(summary.combatCount)
 			.. " encounters=" .. tostring(summary.encounterCount))
-		return { ok = true, code = "OK", directive = directive, run = run,
+		return { ok = true, code = "OK", winner = winner, directive = directive, run = run,
 			signature = signature, traceCount = #run.decisionTrace, summary = summary,
 			report = run.resultReport, rivalRoster = normalized }
 	end
@@ -747,26 +789,40 @@ script AutoExplorationSimulationLogic extends Logic
 		local frozenLayout = frozenInput ~= nil and frozenInput.dungeonLayout or nil
 		local frozenValidation = self:ValidateFrozenLayoutSnapshot(frozenLayout)
 		if frozenValidation.ok ~= true then return { ok = false, code = frozenValidation.code } end
-		local selectedDungeonId = frozenLayout.dungeonId or dungeonId or ""
-		local selectedTheme = frozenInput.dungeonTheme or frozenLayout.dungeonTheme or ""
-		local selectedGrade = frozenInput.dungeonGrade or frozenLayout.dungeonGrade or ""
-		if selectedDungeonId == "" or selectedTheme == "" or selectedGrade == "" then
-			return { ok = false, code = "RECOVERY_REQUIRED" }
-		end
-		local partyCount = frozenLayout.partyCount or #frozenValidation.graph.startOrder
+			local selectedDungeonId = frozenLayout.dungeonId or dungeonId or ""
+			local selectedTheme = frozenInput.dungeonTheme or frozenLayout.dungeonTheme or ""
+			local selectedGrade = frozenInput.dungeonGrade or frozenLayout.dungeonGrade or ""
+			if selectedDungeonId == "" or selectedTheme == "" or selectedGrade == "" then
+				return { ok = false, code = "RECOVERY_REQUIRED" }
+			end
+			local initialEnvironment = _ExplorationFrozenLayoutSupportLogic:BuildFrozenInitialEnvironment(frozenInput)
+			if selectedGrade == "MUTATION" then
+				local frozenEnvironment = frozenInput.environmentSnapshot or {}
+				local plan = normalized.playerStrategyPlan or {}
+				local rawMutationDifficulty = frozenEnvironment.mutationDifficulty
+					or frozenInput.mutationDifficulty or plan.mutationDifficulty
+				local mutationDifficulty = _MutationDifficultyPolicyLogic:NormalizeConfig(
+					rawMutationDifficulty or _MutationDifficultyPolicyLogic:GetDefaultConfig())
+				initialEnvironment.mutationDifficulty = mutationDifficulty
+				initialEnvironment.weeklyMutation = _MutationDifficultyPolicyLogic:BuildEnvironmentMutation(mutationDifficulty)
+			end
+			local partyCount = frozenLayout.partyCount or #frozenValidation.graph.startOrder
 		if frozenInput ~= nil and frozenInput.championshipSharedRound == true then
 			partyCount = 1 + #(normalized.parties or {})
 		end
-		local run = _ManualExplorationRunDomainLogic:CreateRunWithGraph(
-			seed, snapshots, normalized.parties, partyCount, frozenValidation.graph,
-			_ExplorationRunVersionLogic.GraphSchemaVersion,
-			_ExplorationRunVersionLogic.RunRuleVersion,
-			_ExplorationRunVersionLogic.RunRulesVersion, selectedDungeonId, selectedTheme, selectedGrade,
-			_ExplorationFrozenLayoutSupportLogic:BuildFrozenInitialEnvironment(frozenInput))
-		if run == nil or run.ok == false then
-			return { ok = false, code = run ~= nil and run.code or "FROZEN_RUN_INVALID" }
-		end
-		run.autoMode = true
+			local run = _ManualExplorationRunDomainLogic:CreateRunWithGraph(
+				seed, snapshots, normalized.parties, partyCount, frozenValidation.graph,
+				_ExplorationRunVersionLogic.GraphSchemaVersion,
+				_ExplorationRunVersionLogic.RunRuleVersion,
+				_ExplorationRunVersionLogic.RunRulesVersion, selectedDungeonId, selectedTheme, selectedGrade,
+				initialEnvironment)
+			if run == nil or run.ok == false then
+				return { ok = false, code = run ~= nil and run.code or "FROZEN_RUN_INVALID" }
+			end
+			if frozenInput ~= nil and type(frozenInput.runId) == "string" and frozenInput.runId ~= "" then
+				run.runId = frozenInput.runId
+			end
+			run.autoMode = true
 		run.autoDirective = directive
 		run.dungeonId = selectedDungeonId
 		run.dungeonTheme = selectedTheme
@@ -781,10 +837,13 @@ script AutoExplorationSimulationLogic extends Logic
 				.. " untilAllStop=" .. tostring(frozenInput.simulateUntilAllPartiesStop == true))
 		end
 		if run.layoutRecoveryRequired == true then return { ok = false, code = "RECOVERY_REQUIRED" } end
-		_ManualExplorationRunDomainLogic:EnsureGraphSchema(run,
+		-- A partially rehydrated run must not become a live checkpoint or enter batch simulation.
+		if not _ManualExplorationRunDomainLogic:EnsureGraphSchema(run,
 			_ExplorationRunVersionLogic.GraphSchemaVersion,
 			_ExplorationRunVersionLogic.RunRuleVersion,
-			_ExplorationRunVersionLogic.RunRulesVersion)
+			_ExplorationRunVersionLogic.RunRulesVersion) then
+			return { ok = false, code = "RECOVERY_REQUIRED" }
+		end
 		run.decisionTrace = { { turn = 0, partyId = "SYSTEM", command = "AUTO_START",
 			argument = directive, stop = "NONE", reason = "FROZEN_RIVALS" } }
 		local summary = { schemaVersion = 1, playerMoveCount = 0, rivalMoveCount = 0,

@@ -4,7 +4,7 @@
 // The crop values are NOT re-authored here: they are read from the party HUD rule CSV and
 // scaled by the report row's narrower portrait box, so the two screens cannot drift apart.
 const fs = require("node:fs");
-const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 
 const RULE_CSV = "RootDesk/MyDesk/Data/Catalogs/PartyStatusHudPresentationRuleData.csv";
 const TARGET = "ui/CombatReportUI.ui";

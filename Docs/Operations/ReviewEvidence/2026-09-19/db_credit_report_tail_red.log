@@ -1,0 +1,185 @@
+✔ parser contract matches authored ReportStorageMetrics and snapshot schema fields (1.9196ms)
+✔ repeated cumulative reports use only the latest complete instance+generation window (2.8748ms)
+✔ generation reset windows are independent while older repeated windows are ignored (1.3071ms)
+✔ interleaved instances attach metrics by instance+generation (1.6819ms)
+✔ incomplete windows and orphan metrics are excluded without converting their cost to zero (0.3607ms)
+✔ unknown instance windows stay separate and do not enter dedupe-safe totals (0.3877ms)
+✔ duplicate bucket inside one report is rejected rather than double counted (0.2779ms)
+✔ empty, dropped-page, incomplete-read and unfinished conditions are explicit coverage flags (0.3699ms)
+✔ snapshot schema carries unfinished and unverified failures without invented percentiles (0.7757ms)
+✔ malformed completed counter and abnormal snapshot counters fail closed (0.4686ms)
+✔ scenario compares independent group budgets and never creates a combined rate or balance (0.5601ms)
+✔ unknown group has no budget comparison and unknown model disables budget interpretation (0.4519ms)
+✔ snapshot finite numbers reject null boolean objects and unsafe magnitude (0.3453ms)
+✔ duplicate log fields are structural errors and aggregate overflow fails closed (0.4496ms)
+✔ scenario rate overflow fails closed instead of emitting an unsafe combined number (0.399ms)
+✔ input size, CLI arguments, path range and execution errors are bounded (2.198ms)
+✔ CLI reads stdin, writes JSON only, and accepts --users (76.637ms)
+✖ snapshot counters enforce the same invariants as log counters (1.1388ms)
+✖ present histograms must be arrays with exact completed and failed sample totals (0.3757ms)
+✖ optional missing histograms do not claim availability or synthesize quantiles (0.2933ms)
+✖ latency ranges retain long tail, failures and overflow without exact percentile claims (0.2925ms)
+✖ extended native log fields preserve histograms and unverified-charge counts (0.2879ms)
+✖ malformed extended log histograms fail instead of masquerading as legacy logs (0.2808ms)
+✖ a missing bucket histogram prevents a complete group percentile report (0.2509ms)
+✖ zero-completion histograms have no fabricated latency percentile (0.2298ms)
+✖ epoch latency distributions are never pooled across generations or instances (0.322ms)
+ℹ tests 26
+ℹ suites 0
+ℹ pass 17
+ℹ fail 9
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 209.6326
+
+✖ failing tests:
+
+test at tools\msw\tests\tooling\storage_credit_report.test.cjs:385:1
+✖ snapshot counters enforce the same invariants as log counters (1.1388ms)
+  AssertionError [ERR_ASSERTION]: {"exhausted":2}
+  
+  true !== false
+  
+      at TestContext.<anonymous> (C:\DungeonExplorers\tools\msw\tests\tooling\storage_credit_report.test.cjs:390:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tools\msw\tests\tooling\storage_credit_report.test.cjs:395:1
+✖ present histograms must be arrays with exact completed and failed sample totals (0.3757ms)
+  AssertionError [ERR_ASSERTION]: latency=null
+  
+  true !== false
+  
+      at TestContext.<anonymous> (C:\DungeonExplorers\tools\msw\tests\tooling\storage_credit_report.test.cjs:401:14)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tools\msw\tests\tooling\storage_credit_report.test.cjs:407:1
+✖ optional missing histograms do not claim availability or synthesize quantiles (0.2933ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (C:\DungeonExplorers\tools\msw\tests\tooling\storage_credit_report.test.cjs:413:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tools\msw\tests\tooling\storage_credit_report.test.cjs:420:1
+✖ latency ranges retain long tail, failures and overflow without exact percentile claims (0.2925ms)
+  TypeError: Cannot read properties of undefined (reading '0')
+      at TestContext.<anonymous> (C:\DungeonExplorers\tools\msw\tests\tooling\storage_credit_report.test.cjs:429:45)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)
+
+test at tools\msw\tests\tooling\storage_credit_report.test.cjs:443:1
+✖ extended native log fields preserve histograms and unverified-charge counts (0.2879ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (C:\DungeonExplorers\tools\msw\tests\tooling\storage_credit_report.test.cjs:448:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tools\msw\tests\tooling\storage_credit_report.test.cjs:456:1
+✖ malformed extended log histograms fail instead of masquerading as legacy logs (0.2808ms)
+  AssertionError [ERR_ASSERTION]:  latency=
+  
+  true !== false
+  
+      at TestContext.<anonymous> (C:\DungeonExplorers\tools\msw\tests\tooling\storage_credit_report.test.cjs:460:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tools\msw\tests\tooling\storage_credit_report.test.cjs:464:1
+✖ a missing bucket histogram prevents a complete group percentile report (0.2509ms)
+  TypeError: Cannot read properties of undefined (reading '0')
+      at TestContext.<anonymous> (C:\DungeonExplorers\tools\msw\tests\tooling\storage_credit_report.test.cjs:471:45)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)
+
+test at tools\msw\tests\tooling\storage_credit_report.test.cjs:478:1
+✖ zero-completion histograms have no fabricated latency percentile (0.2298ms)
+  TypeError: Cannot read properties of undefined (reading '0')
+      at TestContext.<anonymous> (C:\DungeonExplorers\tools\msw\tests\tooling\storage_credit_report.test.cjs:485:37)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)
+
+test at tools\msw\tests\tooling\storage_credit_report.test.cjs:489:1
+✖ epoch latency distributions are never pooled across generations or instances (0.322ms)
+  TypeError: Cannot read properties of undefined (reading 'map')
+      at TestContext.<anonymous> (C:\DungeonExplorers\tools\msw\tests\tooling\storage_credit_report.test.cjs:497:42)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)

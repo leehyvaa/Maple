@@ -1,5 +1,7 @@
 # DungeonExplorers 배포·복구 런북
 
+출시 저장 보호의 현재 구현·세션 잠금 복구·백업 대조·지원 롤백 기준은 [Live_Release_Hardening.md](Live_Release_Hardening.md)를 함께 따른다. `account-session:v1`과 초기화 선출 카운터를 정상 접속 중 삭제하거나 초기화하지 않는다.
+
 ## Operations 문서 안내
 
 이 폴더에는 반복해서 사용하는 지침과 아직 검증해야 할 항목만 둔다. 날짜별 작업 보고·완료 기록·원본 수집 내역은 [Archive 색인](../../Archive/README.md#2026-09-11-operations-정리)에서 찾는다. 기록의 보관은 미결 과제의 완료 판정이 아니다.
@@ -255,7 +257,7 @@ PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간
 | L 화면 | 좌상단 `<`와 ESC의 복귀가 같고 HOME에서 멈춘다. 탐험 준비의 던전→대원 선택처럼 L 경로가 두 단계 이상이면 오른쪽 홈 버튼으로 HOME에 바로 돌아온다. |
 | 탐험 진행 | MANUAL_DUNGEON·AUTO_REPLAY·NODE에는 뒤로가기·홈을 표시하지 않는다. ESC는 열린 보조 창만 닫는다. |
 | M·S 창 | M은 우상단 X, M·S는 바깥 클릭과 ESC로 최상위 창을 닫는다. 창 내부 빈 공간 클릭은 유지하며, 확인·구매를 대신 실행하지 않는다. |
-| 치료소 | `OPEN_LIFECYCLE` → `MODAL/LIFECYCLE`. 빈 슬롯 +→대원 선택→확인 뒤 선택한 1~5 자리에 치료 작업과 비용 차감이 함께 반영된다. 점유 자리 재등록·6번째 등록은 거절한다. 완료 수령·취소 후 해당 자리가 비는지 확인한다. |
+| 치료소 | `OPEN_LIFECYCLE` → `MODAL/LIFECYCLE`. 빈 슬롯 +→대원 선택→확인 뒤 선택한 1~5 자리에 치료 작업과 작업 비용 스냅샷(등록 무료)이 함께 반영된다. 점유 자리 재등록·6번째 등록은 거절한다. 완료 수령·취소 후 해당 자리가 비는지 확인한다. |
 | 시설 강화 | `OPEN_SCOUT` 및 치료소의 우측 하단 업그레이드 팝업에서 보유/필요 재료를 비교한다. Lv1→2는 스카우트 토큰 400·하급 광석 40, 치료소 토큰 280·하급 광석 28이다. 팝업 X·바깥·ESC는 확정 없이 팝업만 닫는다. |
 | 창고 재료 | `OPEN_MANAGEMENT` → 창고(GROWTH_ITEMS) → 재료(MATERIAL). 광석 2종·희귀 자원 수량이 지갑과 일치하고 마나석 3종은 목록에 없다. 기존 마나석 잔액은 로드 후 0이며 정리로 메소가 증가하지 않는다. |
 | 제거 기능 | 승급 가속권 판매 상품은 비활성이고 가속 요청은 FEATURE_DISABLED다. 치료소에 교관 해제·승급 인장·초월 핵을 표시하지 않는다. |
@@ -263,3 +265,7 @@ PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간
 Maker HOME의 미니게임 테스트는 종류 선택→스탯(1~9999 정수)·등급·테마 설정→설정 적용→테스트 시작 순서다. 채광은 힘·감각, 자물쇠는 감각, 쇠창살 경로·화살 회피는 민첩·감각을 설정한다. `DE-MINIGAME_TEST CALCULATED/PREVIEW/START/COMPLETE`로 요청·실행을 구분한다. 설정 변경 시 이전 미리보기를 무효화하며, 실행 중 ESC는 테스트 타이머 정리 후 선택창으로 돌아간다. 실제 대원·보상·탐험은 변경하지 않는다.
 
 운영자 콘솔에서 `invasion`(별칭 `invasionnext`, `invasion.next`)을 입력하면 `DE-INVASION TEST_ARMED remaining=1`이 남는다. 이후 정상 출발한 수동 또는 자동 탐험 한 번에 `TEST_ATTACHED firstTick=1`과 `DE-INVASION START ... tick=1 forced=true`를 확인한다. 신규 자동 탐험은 `RUNNING` 진입 후 정상 `AUTO_STEP`으로 첫 진행 틱까지 진행한다. 출발 응답만으로 침략 시작을 확인했다고 하지 않는다. 반복 명령은 예약을 누적하지 않고 출발 실패·중복 요청은 예약을 추가 소비하지 않는다. 다음 탐험부터 기본 확률로 돌아간다. `intro`·`tutorialreset`·`invasion`은 FEATURE_ADMIN 권한과 Maker 전용 제한을 사용한다.
+
+## 라이브 운영 확장 도구 (2026-09-21)
+
+[라이브 운영·읽기 전용 분석](LiveOps_Console.md)의 accounts/opscase/opsbulk/opsrestrict/opsrole을 사용한다. 배포는 RELEASE 사건에 buildId·검증 결과·복구 참조를 기록한다. 비공개 게시 환경에서 명부 부여/철회와 계정 조회, 제한 정책 전파, 운영 계정의 결과 접근 범위를 확인한다. Maker 데이터와 게시 데이터는 분리된다. 새 관측은 5분 표본/30일 보존이므로 종료 직전 손실과 크레딧 비용을 고려한다. 기존 결제/저장 복구 검증은 유지하며 플랫폼 내부 장애를 임의 재현하는 출시 조건은 추가하지 않는다.

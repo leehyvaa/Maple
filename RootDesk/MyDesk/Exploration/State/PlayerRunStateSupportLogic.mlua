@@ -44,6 +44,12 @@ script PlayerRunStateSupportLogic extends Logic
 		if data.run.manual.layoutRecoveryRequired == true then
 			return runState:Failure("RECOVERY_REQUIRED", data.version)
 		end
+		-- Resume old bags (including authored MATERIAL drops) before any new human command or plunder.
+		if data.run.manual.carriedItemRuleVersion == "manual-carried-items-v1"
+			and data.run.manual.carriedRewardsMaterializedVersion ~= 1 then
+			local carriedRecovery = _ManualProgressionCargoSupportLogic:EnsureCarriedRewardsCurrent(data.run.manual)
+			if not carriedRecovery.ok then return runState:Failure(carriedRecovery.code, data.version) end
+		end
 		if data.run.manual.preparedCombat ~= nil and command ~= "ABANDON_RUN" then
 			if command ~= "START_COMBAT" then return runState:Failure("COMBAT_PREPARATION_REQUIRED", data.version) end
 			return self:SupportStartPreparedCombat(data, ownerEntity, runState, argument, clientActionId)
@@ -407,7 +413,7 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportStartRun(table dataIn, Entity ownerEntity, PlayerRunStateComponent runState, string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
+	method table SupportStartRun(table dataIn, Entity ownerEntity, PlayerRunStateComponent runState, string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates, table mutationDifficulty)
 		local data = dataIn
 		local squadComponentHandle = squadComponent
 		local characterDataRows = characterData
@@ -429,6 +435,14 @@ script PlayerRunStateSupportLogic extends Logic
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
 		if dungeon == nil or not dungeon.enabled then
 			return runState:Failure("DUNGEON_INVALID", data.version)
+		end
+		local frozenMutationConfig = nil
+		if dungeon.grade == "MUTATION" or mutationDifficulty ~= nil then
+			local savedResources = resourcesHandle ~= nil and resourcesHandle:GetData() or nil
+			local entry = _MutationDifficultyPolicyLogic:ResolveEntryConfig(dungeon, mutationDifficulty,
+				savedResources ~= nil and savedResources.mutationConfigs or nil, DateTime.UtcNow.Elapsed)
+			if not entry.ok then return runState:Failure(entry.code, data.version) end
+			frozenMutationConfig = entry.config
 		end
 		local squadValidation = self:SupportValidateStartRunSquad({
 				squadComponent = squadComponentHandle,
@@ -463,9 +477,13 @@ script PlayerRunStateSupportLogic extends Logic
 		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
 		manualRun.runId = runId
+		manualRun.carriedRewardsMaterializedVersion = 1
 		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manualRun)
 		if not plunderPolicy.ok then
 			return runState:Failure(plunderPolicy.code, data.version)
+		end
+		if frozenMutationConfig ~= nil then
+			manualRun.environment.mutationDifficulty = frozenMutationConfig
 		end
 		local configured = _ManualExplorationLogic:ConfigureDungeonSession(
 			manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
@@ -844,30 +862,60 @@ script PlayerRunStateSupportLogic extends Logic
 		if encounterKind == "DIMENSIONAL_BOSS" then
 			hiddenMonsterId = tostring(data.run.manual.environment.dimensionalBoss.monsterId or "")
 		end
-		local eroded = playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.eroded == true
-		local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
-			dungeonId, repositoryKind, data.run.seed + data.run.manual.turn,
-			dungeon ~= nil and dungeon.gradeOrder or 0,
-			dungeon ~= nil and dungeon.themeId or "",
-			hiddenMonsterId,
-			eroded)
-		combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
-			combatEncounter, data.run.manual.environment, encounterKind,
-			dungeon ~= nil and dungeon.gradeOrder or 0)
+			local eroded = playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.eroded == true
+			local effectiveDungeonId = dungeonId
+			local effectiveGradeOrder = dungeon ~= nil and dungeon.gradeOrder or 0
+			local mutationDifficulty = data.run.manual ~= nil and data.run.manual.environment ~= nil
+				and data.run.manual.environment.mutationDifficulty or nil
+			if string.sub(dungeonId or "", 1, 8) == "DUN_MUT_" and mutationDifficulty ~= nil and mutationDifficulty.monsterTier ~= nil then
+				effectiveDungeonId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(dungeonId, mutationDifficulty.monsterTier)
+				effectiveGradeOrder = _MutationDifficultyPolicyLogic:ResolveEncounterGradeOrder(mutationDifficulty.monsterTier)
+			end
+			local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
+				effectiveDungeonId, repositoryKind, data.run.seed + data.run.manual.turn,
+				effectiveGradeOrder,
+				dungeon ~= nil and dungeon.themeId or "",
+				hiddenMonsterId,
+				eroded)
+			combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
+				combatEncounter, data.run.manual.environment, encounterKind,
+				effectiveGradeOrder)
 		-- A dungeon boss never heals. Whatever HP the previous challenger left it at is the HP the
 		-- next expedition faces, so the persisted value overrides the freshly built spec.
 		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
 			_ManualExplorationBossDomainLogic:ApplyPersistentBossHpToEncounter(
 				data.run.manual, combatEncounter, encounterKind)
 		end
-		local mutation = data.run.manual.environment.weeklyMutation
-		if mutation ~= nil and mutation.monsterAttackIncreased == true then
-			local weeklyMonsterPowerPercent = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_MONSTER_POWER_PERCENT")
+			local mutation = data.run.manual.environment.weeklyMutation
+			-- Custom mutation difficulty owns its exact +20/+40/+80% attack scaling below. Keep the
+			-- historical weekly-mutation multiplier only for legacy runs without a custom config.
+			if mutationDifficulty == nil and mutation ~= nil and mutation.monsterAttackIncreased == true then
+				local weeklyMonsterPowerPercent = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_MONSTER_POWER_PERCENT")
 			for _, monster in ipairs(combatEncounter.monsters or {}) do
 				monster.attack = math.floor((monster.attack or 0)
 					* weeklyMonsterPowerPercent / percentFull)
 				monster.magic = math.floor((monster.magic or 0)
 					* weeklyMonsterPowerPercent / percentFull)
+			end
+		end
+		if mutationDifficulty ~= nil then
+			local defOpt = _MutationDifficultyPolicyLogic.DefOptions[mutationDifficulty.physicalDef or 0]
+			local defBonus = defOpt ~= nil and defOpt.percent or 0
+			local resOpt = _MutationDifficultyPolicyLogic.ResOptions[mutationDifficulty.magicRes or 0]
+			local resBonus = resOpt ~= nil and resOpt.percent or 0
+			local atkOpt = _MutationDifficultyPolicyLogic.AtkOptions[mutationDifficulty.monsterAtk or 0]
+			local atkBonus = atkOpt ~= nil and atkOpt.percent or 0
+			for _, monster in ipairs(combatEncounter.monsters or {}) do
+				if defBonus > 0 then
+					monster.defense = math.floor((monster.defense or 0) * (100 + defBonus) / 100)
+				end
+					if resBonus > 0 then
+						monster.resist = math.floor((monster.resist or 0) * (100 + resBonus) / 100)
+					end
+				if atkBonus > 0 then
+					monster.attack = math.floor((monster.attack or 0) * (100 + atkBonus) / 100)
+					monster.magic = math.floor((monster.magic or 0) * (100 + atkBonus) / 100)
+				end
 			end
 		end
 		return combatEncounter

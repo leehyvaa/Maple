@@ -1,0 +1,593 @@
+"""Regression coverage for live-auto cargo publication into the shared exploration bag UI.
+
+The server response, client live-result handler, manual render pass and bag projection/update
+are authored mLua methods. Unrelated map/layout/native services are explicit ports so this
+suite stays focused on the immediate-reward boundary rather than rebuilding the full UI tree.
+Grid callbacks execute the real cell renderer; a declaration-backed view guard rejects unknown
+mLua fields. Growth-item icons/names use the real catalog with a CSV-backed dataset port.
+The native sibling-order port starts from the authored bag template via UIBuilder. It checks
+occluding background/content order, not rasterization or native resource loading.
+"""
+
+import csv
+import json
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools" / "msw"))
+
+from mlua_test_harness import create_harness  # noqa: E402
+
+
+class LiveAutoBagUIRegression(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.h = create_harness()
+        cls.lua = cls.h.lua
+        cls.h.load_class("MasterDataValueLogic", {"CopyJsonSafe"})
+        cls.h.load_class("ManualExplorationApplicationLogic", {"Result", "Failure"})
+        cls.server = cls.h.load_class(
+            "LiveAutoExplorationApplicationLogic", {"BuildRun", "PendingBattle", "Response"}
+        )
+        cls.run_state = cls.h.load_class(
+            "PlayerRunStateComponent", {"BuildClientRun", "ProjectClientManual"}
+        )
+        cls.client_projection = cls.h.load_class(
+            "PlayerRunStateClientProjectionSupportLogic",
+            {
+                "ProjectClientCargo",
+                "ProjectClientPlayerParty",
+                "CopyClientSafe",
+                "ProjectClientPendingActivity",
+                "ProjectClientEncounter",
+                "ProjectClientDiscoveredNodeTypes",
+                "ProjectClientTraceIntel",
+            },
+        )
+        cls.projection_policy = cls.h.load_class(
+            "ManualExplorationProjectionPolicyLogic",
+            {
+                "ProjectClientManual",
+                "BuildClientPartyProjection",
+                "SupportClearInventoryGrid",
+                "SupportApplyInventoryCell",
+                "SupportWireInventoryGrid",
+                "SupportRefreshInventory",
+                "SupportSelectInventoryResource",
+            },
+        )
+        cls.presenter = cls.h.load_class(
+            "ManualExplorationMapGraphPresenterLogic", {"GetRegisteredView", "SupportRender"}
+        )
+        cls.view = cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty"})
+        cls.live_ui = cls.h.load_class("LiveAutoExplorationUILogic", {"HandleResult"})
+        cls.h.load_class("GrowthItemCatalogLogic", {
+            "ReadRow", "IsRowValid", "EnsureLoaded", "GetSnapshot", "Resolve",
+            "ItemIconRuid", "ItemName", "ItemDescription", "IsPlainRuid",
+        })
+        source = (ROOT / "RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua").read_text(encoding="utf-8-sig")
+        declared = set(re.findall(r"^\s*(?:property|method)\s+\w+\s+(\w+)", source, re.M))
+        cls.lua.globals().declaredViewFields = cls.lua.table_from({key: True for key in declared | {"_T"}})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/GrowthItemCatalogData.csv").open(encoding="utf-8-sig", newline="") as data:
+            cls.lua.globals().growthCatalogRows = cls.lua.table_from(list(csv.DictReader(data)), recursive=True)
+        # Read structured UI only through UIBuilder; unlike the old flat cell double this retains
+        # the actual opaque Inset and its authored order relative to Icon and Quantity.
+        template = subprocess.run(
+            ["node"], cwd=ROOT, text=True, capture_output=True, check=True, input=r'''
+            const {UIBuilder}=require('./.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+            const b=UIBuilder.read('ui/ManualExplorationUI.ui');
+            const base='ScreenRoot/Window/InventoryRoot/ItemTemplate';
+            const names=['Inset','Icon','Label','ExplorationGradeStrip','Quantity'];
+            const layers=names.map(name=>({name,order:b.find(base+'/'+name).jsonString.displayOrder}));
+            const inset=b.getComponent(base+'/Inset','MOD.Core.SpriteGUIRendererComponent');
+            if(inset.Color.a!==1) throw new Error('regression requires the authored opaque background');
+            console.log(JSON.stringify(layers.sort((a,b)=>a.order-b.order).map(x=>x.name)));
+            ''',
+        )
+        cls.lua.globals().authoredBagLayerOrder = cls.lua.table_from(json.loads(template.stdout.strip().splitlines()[-1]))
+
+    def setUp(self):
+        self.lua.execute(
+            r'''
+            _UtilLogic.ElapsedSeconds = 10
+            ButtonClickEvent = 'click'
+            Color = { FromHexCode=function(hex) return {hex=hex} end }
+            function DataRef(ruid) return {DataId=ruid, __type='DataRef'} end
+            _ItemGradePresentationLogic = {
+                ResolveGrade=function() return 'COMMON' end,
+                FrameColorHex=function() return '#FFFFFF' end
+            }
+            -- Native dataset port; the catalog loader/lookup use the authored CSV and method bodies.
+            growthCatalogReads = 0
+            _DataService = {GetTable=function(self,name)
+                assert(name=='GrowthItemCatalogData')
+                growthCatalogReads=growthCatalogReads+1
+                return {GetRowCount=function() return #growthCatalogRows end,
+                    GetCell=function(self,index,key) return growthCatalogRows[index][key] end}
+            end}
+            local growth=_GrowthItemCatalogLogic
+            growth.IsReady=false; growth.Entries=nil; growth.Prefixes=nil; growth.Fallback=nil
+            growth.IsServer=function() return false end
+            _ManualExplorationPresentationCatalogLogic = {GetRecoveredResourcePresentation=function(self,id)
+                if id=='gold' or id=='low_mana_stone' then
+                    return {assetKey=id,label=id,description='description:'..id}
+                end
+            end}
+            -- Equipment/resource art are explicit ports; growth icons come from the real catalog.
+            _PresentationAssetCatalogLogic = {
+                GetEquipmentVisual=function() return {iconImageRuid='thumbnail://'..string.rep('e',32)} end,
+                GetRuid=function(self,key) return key=='gold' and string.rep('a',32) or string.rep('b',32) end
+            }
+            function bagCell()
+                local e={Enable=true,ButtonComponent={Enable=true},callbacks={},children={},siblings={}}
+                for _,name in ipairs(authoredBagLayerOrder) do
+                    local child={Name=name,Parent=e,Enable=true,TextGUIRendererComponent={Text=''},SpriteGUIRendererComponent={}}
+                    child.UITransformComponent={Entity=child}
+                    e.children[name]=child
+                    table.insert(e.siblings,child)
+                end
+                local spriteValues={ImageRUID=DataRef('white-template')}
+                e.children.Icon.SpriteGUIRendererComponent=setmetatable({}, {
+                    __index=spriteValues,
+                    __newindex=function(self,key,value)
+                        assert(key=='ImageRUID' and value.__type=='DataRef', 'icon requires native DataRef')
+                        spriteValues[key]=value
+                    end})
+                e.children.Icon.GetChildByName=function() return nil end
+                function e:GetChildByName(name) return self.children[name] end
+                function e:ConnectEvent(event,callback)
+                    assert(self.callbacks[event]==nil, 'duplicate bag-cell handler')
+                    self.callbacks[event]=callback; return callback
+                end
+                function e:DisconnectEvent(event,callback)
+                    assert(self.callbacks[event]==callback, 'stale bag-cell handler')
+                    self.callbacks[event]=nil
+                end
+                return e
+            end
+            -- Native ordering port only: preserves one-based, clamped sibling movement semantics.
+            _UILogic={
+                GetSiblingIndex=function(self,transform)
+                    for index,child in ipairs(transform.Entity.Parent.siblings) do
+                        if child==transform.Entity then return index end
+                    end
+                    error('missing sibling')
+                end,
+                SetSiblingIndex=function(self,transform,index)
+                    local siblings=transform.Entity.Parent.siblings
+                    table.remove(siblings,self:GetSiblingIndex(transform))
+                    table.insert(siblings,math.max(1,math.min(index,#siblings+1)),transform.Entity)
+                end
+            }
+            function assertBagContentAboveBackground(cell)
+                local function index(name) return _UILogic:GetSiblingIndex(cell.children[name].UITransformComponent) end
+                assert(index('Inset')<index('Icon'),'opaque bag background covers icon')
+                assert(index('Icon')<index('ExplorationGradeStrip'),'grade strip must stay above item art')
+                assert(index('ExplorationGradeStrip')<index('Quantity'),'quantity must stay above all decorations')
+            end
+            _HeadlessCombatLogic = { SimRuleVersion = 'test-sim' }
+            _ManualExplorationLogic = { BalanceVersion = 'test-balance', ContentVersion = 'test-content' }
+            _ManualRewardSummaryDomainLogic = {
+                GetOrderedResourceIds = function() return { 'gold', 'low_mana_stone' } end
+            }
+            _TreasureChestDomainLogic = { HasKey = function() return false end }
+            _ExplorationJournalDomainLogic = { ProjectFootprints = function() return {} end }
+            _ExplorationPartyHpDomainLogic = {
+                BuildOrderedMemberHpSummary = function()
+                    return { ok = true, averageMemberHpPercent = 100, members = {} }
+                end
+            }
+            _ManualExplorationNodeFunctionLedgerSupportLogic = {
+                GetNodeFunctionStatus = function()
+                    return { applicable = false, available = false, kind = 'NONE', siteKind = 'NONE' }
+                end
+            }
+            _ManualExplorationPartyDomainLogic = {
+                IsGaugeFrozen = function() return false end,
+                GetGaugeFreezeRemainingTicks = function() return 0 end
+            }
+            _ExplorationJournalDomainLogic = { ProjectFootprints = function() return {} end }
+            _AsyncSnapshotLogic = { CopyValue = function(self, value) return copy(value) end }
+            _RivalEncounterPolicyLogic = { GetKnownRivalNodeId = function() return '' end }
+            _ExplorationRunQueryLogic = {
+                BuildAvailableMoves = function() return {} end,
+                GetNodeForRun = function() return { nodeId='N01', nodeType='MONSTER', x=0, y=0 } end
+            }
+
+            -- Keep the actual player-party/cargo projection while porting unrelated graph/HUD branches.
+            _ManualExplorationProjectionPolicyLogic.ProjectClientCombatDefeat = function()
+                return { schemaVersion = 2, latest = { plunder = {} }, injuryCauses = {} }
+            end
+            _ManualExplorationProjectionPolicyLogic.BuildClientGraphProjection = function()
+                return { graph = { schemaVersion = 1, presentationNodes = {}, presentationEdges = {} } }
+            end
+            _PlayerRunStateClientProjectionSupportLogic.BuildPlayerMemberHud = function()
+                return { schemaVersion = 1, rows = {} }
+            end
+            _PlayerRunStateClientProjectionSupportLogic.ProjectClientNodeStates = function()
+                return { schemaVersion = 1 }
+            end
+            _PlayerRunStateClientProjectionSupportLogic.ProjectClientEnvironment = function()
+                return { schemaVersion = 1 }
+            end
+
+            owner = { PlayerComponent = { ProfileCode = 'owner-profile' } }
+            activeRunReads = 0
+            runState = _PlayerRunStateComponent
+            runState.GetData = function()
+                activeRunReads = activeRunReads + 1
+                return { run = { runId = 'manual-concurrent', manual = { marker = 'manual-active' } } }
+            end
+            owner.GetComponent = function(self, name)
+                if name == 'script.PlayerRunStateComponent' then return runState end
+                return nil
+            end
+
+            job = {
+                jobId = 'auto-1', version = 1, seed = 77, squadId = 'S01', dungeonId = 'DUN_LOW_FOREST',
+                dungeonName = 'Forest', dungeonGrade = 'LOWER', dungeonTheme = 'FOREST', nodeMapId = 'map-1',
+                rewardMode = 'STANDARD', snapshot = { squadId = 'S01', memberIds = { 'C1', 'C2', 'C3' } }
+            }
+            session = {
+                jobId = 'auto-1', acknowledgedBattles = 0, finished = false,
+                run = {
+                    schemaVersion = 1, runRulesVersion = 'rules-v1', state = 'ACTIVE', turn = 1,
+                    elapsedTicks = 1, playerPartyId = 'P01', partyOrder = { 'P01' }, autoBattleReplays = {},
+                    graph = { schemaVersion = 1 }, environment = {}, currentNodeType = 'MONSTER',
+                    parties = {
+                        P01 = {
+                            partyId = 'P01', ownerKind = 'PLAYER', sourceKind = 'PLAYER', state = 'ACTIVE',
+                            nodeId = 'N01', snapshots = {}, visited = { N01 = true }, discoveredNodeTypes = {},
+                            recoveredResources = { schemaVersion = 2, gold = 3, low_mana_stone = 2 },
+                            recoveredItems = { schemaVersion = 1, appliedDropKeys = { schemaVersion = 1 }, rows = {
+                                { itemKey='EQUIPMENT:sword_1', kind='EQUIPMENT', templateId='sword_1',
+                                  itemLevel=7, displayName='Sword', quantity=1 },
+                                { itemKey='SKILL_STONE:skill_stone.fire:LOW', kind='SKILL_STONE',
+                                  templateId='skill_stone.fire', skillId='fire', grade='LOW',
+                                  displayName='Fire Stone', quantity=1 }
+                            } }
+                        }
+                    }
+                }
+            }
+
+            function serverResponse()
+                return _LiveAutoExplorationApplicationLogic:Response(owner, job, session)
+            end
+
+            refreshCalls = 0
+            navigations = {}
+            local view = _ManualExplorationUILogic
+            rawset(view,'InventoryGrowthCatalog',nil) -- each test starts with a cold view cache
+            view._T = {}
+            view.ScreenRoot = { Enable = true }
+            view.StatusText = { Text = '' }
+            view.ThemeBadge = nil
+            view.ThemeBadgeText = nil
+            view.TitleText = nil
+            view.InventoryGridView = {
+                TotalCount = 0,
+                cells = {},
+                Refresh = function(self)
+                    refreshCalls = refreshCalls + 1
+                    for index=0,self.TotalCount-1 do
+                        self.cells[index+1]=self.cells[index+1] or bagCell()
+                        self.OnRefresh(index,self.cells[index+1])
+                    end
+                end
+            }
+            view.InventoryItemTemplate = {}
+            view.InventoryCellHandlers = {}
+            view.InventoryRows = {}
+            view.InventoryDetailText = nil
+            view.SelectedInventoryResourceId = ''
+            view.InventoryRoot = { Enable = true }
+            view.RequestPhase = 'IDLE'
+            view.PendingRequestId = ''
+            view.RequestDeadline = 0
+            view.RequestTimeoutSeconds = 5
+            view.SessionActive = true
+            view.MapGraphRenderSignature = 'stable-graph'
+            view.MapDetailRenderSignature = 'stable-detail'
+            view.MarkerTimerId = 1
+            view.MoveTargets = {}
+            view.GetMapWindow = function() return { Enable = true } end
+            view.GetBridge = function() return {} end
+            view.EnsureNodeHandlers = function() end
+            view.RenderContextActions = function() end
+            view.RenderRivalParties = function() end
+            view.RenderTraceIntel = function() end
+            view.RenderSquadEncounter = function() end
+            view.RenderNodeFunctionChoice = function() end
+            view.SetRunInteractionEnabled = function() end
+            view.UpdateExplorationHudLayout = function() end
+            view.PresentPendingActivityIfNeeded = function() end
+            view.ClearPollTimer = function() end
+
+            _ManualExplorationMapGraphPresenterLogic.SupportPrepareRenderData = function() return true end
+            _ManualExplorationMapGraphPresenterLogic.BuildGraphRenderSignature = function() return 'stable-graph' end
+            _ManualExplorationMapGraphPresenterLogic.BuildDetailRenderSignature = function() return 'stable-detail' end
+            _ManualExplorationMapGraphPresenterLogic.SupportApplyPartyMarkerAppearance = function() end
+            _ManualExplorationMapGraphPresenterLogic.SupportPresentClosureWarningPopup = function() end
+            _ManualExplorationMapGraphPresenterLogic.SupportPresentInvasionActivePopup = function() end
+            _ManualExplorationMapGraphPresenterLogic.SupportPresentSupplyExhaustedPopup = function() end
+            _ManualExplorationMapGraphPresenterLogic.SupportPresentEarthquakePopup = function() end
+            _ManualExplorationMapGraphPresenterLogic.SupportPresentWorldNotificationPopup = function() end
+            _ManualExplorationMapGraphPresenterLogic.RegisteredViews = { default = view }
+
+            _ManualExplorationMapViewPolicyLogic = {
+                GetPlayerParty = function(self, manual)
+                    return manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+                end,
+                BuildHeader = function(self, run, manual)
+                    return { party = self:GetPlayerParty(manual), currentNodeType = 'MONSTER', moves = {},
+                        supply = 0, maxSupply = 0, dungeonName = run ~= nil and run.dungeonName or '' }
+                end
+            }
+            _ExplorationJournalPresenterLogic = { Render=function() end, SetDungeonName=function() end }
+            _ExplorationResourceDeltaPresenterLogic = { Observe=function() end }
+            _ManualExplorationMapPresenterLogic = { ApplyHeader=function() end }
+            _PartyStatusHudSinkLogic = { PresentManual=function() end }
+            _ClientDisplaySettingsLogic = { ShouldLogHotPath=function() return false end }
+            _PresentationCopyCatalogLogic = { Text=function(self,key) return key end }
+            _UIPresentationEventBusLogic = {
+                DecodeObject = function(self, payloadJson) return _HttpService:JSONDecode(payloadJson) end
+            }
+            _UIScreenStateLogic = {
+                Navigate = function(self, action, payload)
+                    table.insert(navigations, { action=action, payload=payload })
+                end
+            }
+
+            local live = _LiveAutoExplorationUILogic
+            live.JobId = 'auto-1'
+            live.SquadId = 'S01'
+            live.PlayingBattleId = ''
+            live.DeferredAcknowledgement = ''
+            live.DeferredTakeover = false
+            live.RecoveryAttempts = 0
+            live.RecoveryAt = 0
+            live.StepPaused = false
+            live.TakeoverRequested = false
+            live.NextStepAt = 0
+            live.RenderControls = function() end
+            live.ScheduleRecovery = function(self, view, code) self.StepPaused=true; self._T.lastRecovery=code end
+            live.Send = function(self, view, command, battleId)
+                self._T.sentCommand = command
+                self._T.sentBattleId = battleId
+            end
+            -- Lua tables otherwise accept missing mLua properties, hiding cannot-set runtime failures.
+            setmetatable(view,{__newindex=function(self,key,value)
+                assert(declaredViewFields[key], 'cannot set '..key..', no such field')
+                rawset(self,key,value)
+            end})
+            '''
+        )
+
+    def _response(self):
+        result = self.lua.globals().serverResponse()
+        self.assertTrue(result.ok)
+        return result, json.loads(result.payloadJson)
+
+    def _handle(self, result, request_id, phase="COMMAND:AUTO_STEP"):
+        view = self.view
+        view.PendingRequestId = request_id
+        view.RequestPhase = phase
+        envelope = self.lua.table_from(
+            {
+                "ok": True,
+                "code": "OK",
+                "payloadJson": result.payloadJson,
+                "clientActionId": request_id,
+            }
+        )
+        return bool(self.live_ui.HandleResult(self.live_ui, view, "ManualCommand", envelope))
+
+    @staticmethod
+    def _rows_by_key(rows):
+        result = {}
+        for row in rows:
+            key = row.get("resourceId") or row.get("itemKey")
+            result[key] = row
+        return result
+
+    def _inventory_rows(self):
+        rows = []
+        table = self.view.InventoryRows
+        for index in range(1, len(table) + 1):
+            rows.append({str(k): v for k, v in table[index].items()})
+        return rows
+
+    def test_response_and_render_publish_resource_equipment_and_skillstone_rows(self):
+        result, payload = self._response()
+        party = payload["run"]["manual"]["parties"]["P01"]
+        projected = self._rows_by_key(party["cargo"]["rows"])
+        self.assertEqual(projected["gold"]["quantity"], 3)
+        self.assertEqual(projected["low_mana_stone"]["quantity"], 2)
+        self.assertEqual(projected["EQUIPMENT:sword_1"]["quantity"], 1)
+        self.assertEqual(projected["SKILL_STONE:skill_stone.fire:LOW"]["quantity"], 1)
+
+        self.assertTrue(self._handle(result, "owned-1"))
+        rendered = self._rows_by_key(self._inventory_rows())
+        self.assertEqual(set(rendered), set(projected))
+        self.assertEqual(self.lua.globals().refreshCalls, 1)
+        self.lua.execute('''
+            local v=_ManualExplorationUILogic
+            for i,row in ipairs(v.InventoryRows) do
+                local cell=v.InventoryGridView.cells[i]
+                assert(cell.children.Icon.Enable and cell.children.Icon.SpriteGUIRendererComponent.ImageRUID.DataId~='white-template')
+                assert(cell.children.Quantity.TextGUIRendererComponent.Text==tostring(row.quantity))
+                assert(cell.callbacks.click~=nil)
+                assertBagContentAboveBackground(cell)
+            end
+            assert(growthCatalogReads==1)
+        ''')
+
+    def test_material_consumable_and_skillstone_icons_use_the_declared_catalog_cache(self):
+        self.lua.execute('''
+            session.run.parties.P01.recoveredItems.rows={
+                {kind='GATHERING_MATERIAL',templateId='luminous_bloom_forest',itemKey='bloom',quantity=2},
+                {kind='MATERIAL',templateId='MAT_FOREST_ESSENCE',itemKey='essence',quantity=3},
+                {kind='CONSUMABLE',templateId='minor_remedy',itemKey='remedy',quantity=4},
+                {kind='SKILL_STONE',templateId='skill_stone.fire',itemKey='stone',displayName='Fire',quantity=1}}
+        ''')
+        result, _ = self._response()
+        self.assertTrue(self._handle(result, "growth-icons"))
+        self.lua.execute('''
+            local v=_ManualExplorationUILogic
+            local catalog=v.InventoryGrowthCatalog
+            assert(catalog~=nil)
+            for i,row in ipairs(v.InventoryRows) do
+                if row.templateId~=nil then
+                    local cell=v.InventoryGridView.cells[i]
+                    assert(cell.children.Icon.SpriteGUIRendererComponent.ImageRUID.DataId==
+                        _GrowthItemCatalogLogic:ItemIconRuid(catalog,row.templateId))
+                end
+            end
+            v.InventoryDetailText={Text='',Entity={}}
+            for _,i in ipairs({3,6}) do
+                v.InventoryGridView.cells[i].callbacks.click()
+                assert(string.find(v.InventoryDetailText.Text,'ui.growthitem.',1,true))
+                assert(v.SelectedInventoryResourceId==v.InventoryRows[i].itemKey)
+            end
+            assert(v.InventoryGrowthCatalog==catalog and growthCatalogReads==1)
+        ''')
+
+    def test_recycled_empty_cells_clear_icon_quantity_and_click_handlers(self):
+        result, _ = self._response()
+        self.assertTrue(self._handle(result, "filled"))
+        self.lua.execute('''
+            session.run.parties.P01.recoveredItems.rows={}
+            session.run.parties.P01.recoveredResources.low_mana_stone=0
+            job.version=2
+        ''')
+        result, _ = self._response()
+        self.assertTrue(self._handle(result, "recycled"))
+        self.lua.execute('''
+            local v=_ManualExplorationUILogic
+            assert(#v.InventoryRows==1 and v.InventoryGridView.TotalCount==12)
+            for i=2,12 do
+                local cell=v.InventoryGridView.cells[i]
+                assert(not cell.children.Icon.Enable and not cell.ButtonComponent.Enable)
+                assert(cell.children.Quantity.TextGUIRendererComponent.Text=='')
+                assert(cell.callbacks.click==nil and v.InventoryCellHandlers[cell]==nil)
+            end
+            local calls=refreshCalls
+            v:Render()
+            assert(refreshCalls==calls, 'unchanged cargo should not rebuild cells')
+        ''')
+
+    def test_manual_bag_render_restores_layer_order_after_cell_reuse(self):
+        self.lua.execute('''
+            local result=serverResponse()
+            local run=_HttpService:JSONDecode(result.payloadJson).run
+            local v=_ManualExplorationUILogic
+            v.Run=run; v.Manual=run.manual
+            v:Render()
+            for i,row in ipairs(v.InventoryRows) do
+                local cell=v.InventoryGridView.cells[i]
+                assertBagContentAboveBackground(cell)
+                assert(cell.children.Icon.Enable)
+                assert(cell.children.Quantity.TextGUIRendererComponent.Text==tostring(row.quantity))
+            end
+            -- Recycled/native-normalized cells can put the opaque inset back in front.
+            local first=v.InventoryGridView.cells[1]
+            _UILogic:SetSiblingIndex(first.children.Inset.UITransformComponent,1000000)
+            v.Manual.parties[v.Manual.playerPartyId].cargo.rows[1].quantity=9
+            v:Render()
+            assert(v.InventoryGridView.cells[1]==first)
+            assertBagContentAboveBackground(first)
+            assert(first.children.Quantity.TextGUIRendererComponent.Text=='9')
+            v.InventoryGridView.OnClear(0,first)
+            assert(not first.children.Icon.Enable and first.children.Quantity.TextGUIRendererComponent.Text=='')
+            assert(first.callbacks.click==nil)
+            v.InventoryGridView.OnRefresh(0,first)
+            assertBagContentAboveBackground(first)
+            assert(first.children.Icon.Enable and first.children.Quantity.TextGUIRendererComponent.Text=='9')
+            first.callbacks.click()
+            assert(v.SelectedInventoryResourceId==v.InventoryRows[1].resourceId)
+        ''')
+
+    def test_successive_live_and_auto_load_responses_refresh_latest_cargo(self):
+        first, _ = self._response()
+        self.assertTrue(self._handle(first, "owned-1"))
+        self.lua.execute(
+            """
+            session.run.parties.P01.recoveredResources.gold = 8
+            session.run.parties.P01.recoveredItems.rows[1].quantity = 2
+            job.version = 2
+            """
+        )
+        second, _ = self._response()
+        self.assertTrue(self._handle(second, "load-2", "COMMAND:AUTO_LOAD"))
+
+        rendered = self._rows_by_key(self._inventory_rows())
+        self.assertEqual(rendered["gold"]["quantity"], 8)
+        self.assertEqual(rendered["EQUIPMENT:sword_1"]["quantity"], 2)
+        self.assertEqual(self.lua.globals().refreshCalls, 2)
+
+    def test_replay_updates_owned_run_then_ack_refreshes_the_visible_bag(self):
+        initial, _ = self._response()
+        self.assertTrue(self._handle(initial, "initial"))
+        before_refresh = self.lua.globals().refreshCalls
+        self.lua.execute(
+            """
+            session.run.parties.P01.recoveredResources.gold = 11
+            session.run.parties.P01.recoveredItems.rows[2].quantity = 3
+            session.run.autoBattleReplays = {
+                { replay = { winner='PARTY', cues = { { kind='END', timeMs=100 } } } }
+            }
+            job.version = 2
+            """
+        )
+        replay_result, replay_payload = self._response()
+        self.assertEqual(replay_payload["run"]["pendingBattleId"], "auto-1:1")
+        self.assertTrue(self._handle(replay_result, "battle-2"))
+        self.assertEqual(self.lua.globals().refreshCalls, before_refresh)
+        self.assertEqual(self.lua.globals().navigations[1].action, "START_MANUAL_REPLAY")
+
+        self.lua.execute("session.acknowledgedBattles = 1; job.version = 3")
+        ack_result, ack_payload = self._response()
+        self.assertEqual(ack_payload["run"].get("pendingBattleId", ""), "")
+        self.assertTrue(self._handle(ack_result, "ack-3", "COMMAND:AUTO_ACK_REPLAY"))
+        rendered = self._rows_by_key(self._inventory_rows())
+        self.assertEqual(rendered["gold"]["quantity"], 11)
+        self.assertEqual(rendered["SKILL_STONE:skill_stone.fire:LOW"]["quantity"], 3)
+        self.assertEqual(self.lua.globals().refreshCalls, before_refresh + 1)
+
+    def test_stale_request_is_ignored_and_concurrent_manual_state_cannot_replace_own_auto_run(self):
+        result, _ = self._response()
+        self.assertEqual(self.lua.globals().activeRunReads, 0)
+
+        self.view.Run = self.lua.table_from({"runId": "manual-concurrent"}, recursive=True)
+        self.view.Manual = self.lua.table_from(
+            {"playerPartyId": "P01", "parties": {"P01": {"cargo": {"rows": []}}}}, recursive=True
+        )
+        self.view.PendingRequestId = "current-auto"
+        self.view.RequestPhase = "COMMAND:AUTO_STEP"
+        stale = self.lua.table_from(
+            {
+                "ok": True,
+                "code": "OK",
+                "payloadJson": result.payloadJson,
+                "clientActionId": "old-auto",
+            }
+        )
+        self.assertFalse(self.live_ui.HandleResult(self.live_ui, self.view, "ManualCommand", stale))
+        self.assertEqual(self.view.Run.runId, "manual-concurrent")
+        self.assertEqual(self.lua.globals().refreshCalls, 0)
+
+        self.assertTrue(self._handle(result, "current-auto"))
+        self.assertEqual(self.view.Run.runId, "auto-1")
+        rendered = self._rows_by_key(self._inventory_rows())
+        self.assertEqual(rendered["gold"]["quantity"], 3)
+        self.assertEqual(self.lua.globals().activeRunReads, 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

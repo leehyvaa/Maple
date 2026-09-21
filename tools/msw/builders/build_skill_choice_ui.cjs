@@ -1,4 +1,4 @@
-const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 const R = {
   dim: "6dfb3edaaaf74ce5966eed140e0e09c2",
   panel: "25e9e89579644202805f535d038a9edb",

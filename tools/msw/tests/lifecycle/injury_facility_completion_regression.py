@@ -22,26 +22,27 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         for name, methods in {
-            "FacilityJobApplicationLogic": {"StartLifecycleJob", "FinalizeUnitOfWork", "SnapshotResult", "Result"},
+            "FacilityJobApplicationLogic": {"StartLifecycleJob", "FinalizeUnitOfWork", "SnapshotResult", "Result", "ClaimLifecycleJob", "InstantCompleteClinicJob", "ClaimLifecycleJobMode"},
             "PendingJobComponent": {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy",
-                                   "EnsureLifecycle", "HasActiveJobForCharacter", "StartLifecycleJob"},
-            "PendingJobSupportLogic": {"SupportStartLifecycleJob", "SupportBuildCharacterMap"},
+                                   "EnsureLifecycle", "HasActiveJobForCharacter", "StartLifecycleJob", "ClaimLifecycleJob"},
+            "PendingJobSupportLogic": {"SupportStartLifecycleJob", "SupportBuildCharacterMap", "SupportClaimLifecycleJob", "SupportCommitCharacterMap"},
             "FacilityLogic": {"CreateState", "NormalizeState", "GetJobRuleForState", "StartJob", "ClaimJob", "CancelJob"},
             "FacilityJobDomainLogic": {"GetJobRule", "GetJobRuleForState", "StartJob", "StartJob_ValidateCharacter",
-                "StartJob_ValidateKindRequirements", "RefreshJob", "ClaimJob", "CancelJob"},
+                "StartJob_ValidateKindRequirements", "RefreshJob", "ClaimJob", "CancelJob", "GetClinicInstantGoldCost", "PrepareClinicInstantCompletion", "CountActiveMembers", "ClaimJob_HandleRetire"},
             "FacilityStatePolicyLogic": None,
             "ClinicSlotPolicyLogic": {"FirstFree", "BuildSlots"},
             "FacilityStateDomainLogic": {"CreateState", "NormalizeState"},
             "FacilityTrainingPolicyLogic": {"NormalizeCharacter"},
             "CharacterDomainLogic": None,
             "CharacterDataComponent": {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy",
-                                       "FindCharacter", "GetEligibility"},
+                                       "FindCharacter", "GetEligibility", "RemoveForMarket"},
             "PlayerInventoryComponent": {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy",
                                          "SpendStackablesOnce", "AddStackablesOnce"},
             "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
-                "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog"},
-            "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetProbabilityScale"},
-            "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetUnlockedSlotCount", "GetMaximumSlotCount"},
+                "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog", "GetMaxLevel"},
+            "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetProbabilityScale", "GetLifecycleRule", "GetMaxPromotion", "CopyValue"},
+            "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetUnlockedSlotCount", "GetMaximumSlotCount",
+                "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
             "ResourceLedgerCatalogLogic": None,
             "ResourceLedgerDomainLogic": None,
             "ResourceLedgerSupportLogic": None,
@@ -63,6 +64,8 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
         assert repo.LoadLifecycleFacilityCatalog(repo, dataset("LifecycleFacilityData.csv"),
                                                  dataset("LifecycleJobData.csv"))
         repo.IsReady = True
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LevelGrowthData.csv").open(encoding="utf-8-sig") as f:
+            repo.MaxLevel = max(int(r["level"]) for r in csv.DictReader(f))
         repo.GrowthPolicies, repo.GrowthPolicyOrder = self.lua.table(), self.lua.table()
         growth = g._SkillGrowthRuleCatalogLogic
         growth.SystemRules = self.lua.table_from({
@@ -71,12 +74,17 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
         growth.SlotUnlocks = self.lua.table_from([
             {"minPromotion": int(row["minPromotion"]), "slotCount": int(row["slotCount"])}
             for row in catalog_rows("SkillSlotUnlockData.csv")], recursive=True)
+        # Treatment admission normalizes the character against the authored skill ceiling.
+        power = growth.ParseSkillPowerScoreData(growth, dataset("SkillPowerScoreData.csv"), growth.SystemRules)
+        assert power and power.powerScores is not None
+        growth.PowerScores = power.powerScores
         growth.IsReady = True
         lifecycle = g._CharacterLifecycleCatalogLogic
         lifecycle.LifecycleRule = self.lua.table_from({
             k: int(v) for k, v in catalog_rows("CharacterLifecycleRuleData.csv")[0].items()
             if k not in ("ruleSetId", "enabled")})
         lifecycle.IsReady = True
+        lifecycle.MaxPromotion = max(int(r["promotion"]) for r in catalog_rows("PromotionProgressionData.csv"))
         # These catalogs are not queried by treatment; satisfy hydrated readiness only.
         for field in ("InjuryOutcomes", "Promotions", "RetirementGrowthRule", "RetirementRewardRules"):
             lifecycle[field] = self.lua.table()
@@ -156,7 +164,9 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             function assertOneCharge()
                 local rule = _CharacterProgressionRepositoryLogic:GetLifecycleJob("HEAL_" .. selectedSeverity)
                 local wallet = resources:GetData().wallet
-                assert(wallet.expedition_token == 1000 - rule.costs.expedition_token)
+                assert(wallet.expedition_token == 1000)
+                assert(resources:GetData().gold == 0)
+                assert(rule.durationMs == 7200000 and rule.goldCost == 0)
                 assert(wallet.low_ore == 10 - (rule.costs.low_ore or 0))
                 assert(wallet.high_ore == 10 - (rule.costs.high_ore or 0))
                 assert(healJob() ~= nil and healJob().characterId == "hero")
@@ -180,8 +190,8 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
                         assert(saveAttempts == 0 and healJob() == nil)
                     """)
 
-    def test_normal_treatment_charges_once_and_completed_start_id_stays_idempotent(self):
-        for severity in ("LIGHT", "HEAVY"):
+    def test_normal_treatment_is_free_and_start_id_stays_idempotent(self):
+        for severity in ("HEAVY",):
             with self.subTest(severity=severity):
                 self.lua.globals().severity = severity
                 self.lua.execute("""
@@ -202,7 +212,7 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             with self.subTest(state=state, member=member):
                 self.lua.globals().autoState, self.lua.globals().autoMember = state, member
                 self.lua.execute("""
-                    fixture("LIGHT", autoState, autoMember)
+                    fixture("HEAVY", autoState, autoMember)
                     assert(not pending:HasActiveJobForCharacter("hero"))
                     assert(start().ok)
                     assertOneCharge()
@@ -211,7 +221,7 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
 
     def test_prewrite_rejection_keeps_job_and_costs_retryable(self):
         self.lua.execute("""
-            fixture("LIGHT", "")
+            fixture("HEAVY", "")
             local before = payloads()
             saveFails = true
             assert(start().code == "SAVE_FAILED")
@@ -224,7 +234,7 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
 
     def test_remaining_treatment_blocks_dispatch_after_external_remedy_state_change(self):
         self.lua.execute("""
-            fixture("LIGHT", "")
+            fixture("HEAVY", "")
             assert(start().ok)
             -- Input after separately reviewed UseInjuryRemedy: only Characters injury changes.
             local characterData = characters:CreateWorkingCopy()
@@ -242,7 +252,7 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             with self.subTest(terminal=terminal):
                 self.lua.globals().terminal = terminal
                 self.lua.execute("""
-                    fixture("LIGHT", "")
+                    fixture("HEAVY", "")
                     assert(start().ok)
                     local lifecycle = pending:EnsureLifecycle()
                     local member = characters:CreateWorkingCopy().characters[1]

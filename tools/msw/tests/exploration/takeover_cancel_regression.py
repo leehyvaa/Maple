@@ -17,7 +17,8 @@ for name,methods in {
  'FacilityJobApplicationLogic':{'CancelAutoExploration'},
  'PendingJobComponent':{'CancelAutoExploration'},
  'PlayerDBManagerComponent':{'SaveDomainsAtomicAndWait','BlockUnsafeSaves'},
- 'PlayerSaveCoordinatorComponent':{'Initialize','GetStorageKeys','MarkDomainDirty','MarkDomainsDirty','SnapshotGenerations','AcknowledgeSaved','IsDirty','SaveAtomicKeysAndWait','RunSerializedSave','WriteAtomicKeysAndWait','RunAccountOperation'},
+ 'LiveOpsJournalStorageLogic':{'Balances','Prepare','Write'},
+ 'PlayerSaveCoordinatorComponent':{'Initialize','GetStorageKeys','MarkDomainDirty','MarkDomainsDirty','SnapshotGenerations','AcknowledgeSaved','IsDirty','SaveAtomicKeysAndWait','RunSerializedSave','CanUseSingleKeyBatch','PrepareInlineCheckpoints','WriteAtomicKeysAndWait','CollectWritePayloads','RunAccountOperation'},
  'MasterDataValueLogic':{'ContainsEveryKey'},
 }.items(): t.base.base.extend(name,methods)
 descriptors={}
@@ -29,7 +30,7 @@ rules={r['ruleId']:int(r['numberValue']) for r in t.base.base.rows('PlayerResour
 g.cancelRules=lua.table_from(rules)
 
 for name,methods in {
- 'LiveAutoExplorationApplicationLogic':{'Execute','TakeOver','LoadSession','SaveSession','BuildRun','Response','PendingBattle'},
+ 'LiveAutoExplorationApplicationLogic':{'Execute','TakeOver','LoadSession','SaveSession','BuildRun','Response','PendingBattle','MaterializeTakeoverProgression','MaterializeDeferredCargo','RecoverDeferredCargo','ReplayReferences','DeleteSupersededReplays','LoadSegmentedReplays'},
  'ManualExplorationApplicationLogic':{'ManualCommand','Failure','Result'},
  'PlayerRunStateComponent':{'GetData','CreateWorkingCopy','RestorePayload','ReplaceData','EncodeData','Success','BuildClientRun','ValidatePayload','ValidateRunMemberIds','IsNonNegativeInteger'},
  'PlayerLeagueComponent':{'CreateWorkingCopy','RestorePayload','ReplaceData'},
@@ -39,6 +40,23 @@ for name,methods in {
  'MasterDataValueLogic':{'CopyJsonSafe'},
 }.items(): t.base.base.extend(name,methods)
 lua.execute("""
+-- Operator policy lookup is outside this cancellation fixture; no manual restriction is present.
+_OperatorRestrictionLogic={Check=function()return "OK" end}
+DataStorageKeyInfo=function(key,version,tag)return {Key=key,Tag=tag}end
+function adaptJournalStorage(native)
+ function native:TransactSetByInfoAndWait(tagged)
+  local gameValues,journals={},{}
+  for info,raw in pairs(tagged)do
+   if info.Tag=='opsjournal' then table.insert(journals,info) else gameValues[info.Key]=raw end
+  end
+  assert(#journals==1,'one journal must share this native transaction')
+  local code,keys=self:TransactSetAndWait(gameValues)
+  local infos={};for _,key in ipairs(keys or {})do table.insert(infos,{Key=key})end
+  if code==0 then table.insert(infos,journals[1])end
+  return code,infos
+ end
+ return native
+end
 function _PersistenceDomainRegistryLogic:GetDescriptor(key) return cancelDescriptors[key] end
 cancelKeys={"PendingJobs","Resources"}
 function _PersistenceDomainRegistryLogic:GetStorageKeys() return cancelKeys end
@@ -174,6 +192,9 @@ function setupTakeover(kind,mode,queued)
  rd.energy={current=100,max=100,nextRechargeAtUtcMs=0,rechargeIntervalMs=360000}
  resources:ReplaceData(rd);assert(resources:ConsumeEnergy("auto-energy:prior-start",100000).ok)
  local session={schemaVersion=1,jobId="takeover-job",acknowledgedBattles=0,finished=false,steps=2,
+  summary={schemaVersion=1,playerMoveCount=0,rivalMoveCount=0,nodeResolutionCount=0,
+   miniGameCount=0,eventCount=0,combatCount=0,encounterCount=0,cooperationCount=0,
+   rivalBattleCount=0,obstacleRetryCount=0},
   run={schemaVersion=1,runId="takeover-job",runRulesVersion="fixture",autoMode=true,liveAuto=true,
    playerPartyId="P01",state="ACTIVE",tick=12,parties={P01={state="ACTIVE",nodeId="node-1",
     supplies=17,hp=31,cargo={gold=7,exp=3},snapshots=snapshots,gauge=43}}}}
@@ -210,6 +231,7 @@ function setupTakeover(kind,mode,queued)
   if failureMode=="ACK_MISSING" then return 0,{"PendingJobs"} end
   return 0,keys
  end}
+ adaptJournalStorage(storage)
  _DataStorageService={GetUserDataStorage=function() return storage end}
 end
 function freshTakeoverLoad()

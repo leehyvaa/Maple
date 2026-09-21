@@ -592,4 +592,35 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		return _DungeonCatalogLogic:GetEncounter(encounterId)
 	end
 
+	@ExecSpace("ServerOnly")
+	method table ValidateManualReplayArchive(table archive)
+		-- Validates archive identity and recomputes the layout fingerprint before replay delivery.
+		if type(archive) ~= "table" or archive.schemaVersion ~= 1 or archive.replayKind ~= "MANUAL"
+			or type(archive.runId) ~= "string" or archive.runId == ""
+			or type(archive.graph) ~= "table" or type(archive.frozenNodeLayout) ~= "table"
+			or type(archive.frozenEncounterLayout) ~= "table" then
+			return { ok = false, code = "MANUAL_REPLAY_SCHEMA_INVALID" }
+		end
+		if type(archive.nodeLayoutVersion) ~= "number" or archive.nodeLayoutVersion < 1
+			or type(archive.layoutFingerprint) ~= "string" or archive.layoutFingerprint == "" then
+			return { ok = false, code = "MANUAL_REPLAY_LAYOUT_METADATA_INVALID" }
+		end
+		for _, nodeId in ipairs(archive.graph.nodeOrder or {}) do
+			local node = archive.frozenNodeLayout[nodeId]
+			if type(node) ~= "table" then return { ok = false, code = "MANUAL_REPLAY_NODE_MISSING" } end
+			if (node.encounterId or "") ~= ""
+				and type(archive.frozenEncounterLayout[node.encounterId]) ~= "table" then
+				return { ok = false, code = "MANUAL_REPLAY_ENCOUNTER_MISSING" }
+			end
+		end
+		local metadata = { nodeLayoutVersion = archive.nodeLayoutVersion,
+			nodeLayoutAlgorithmVersion = archive.nodeLayoutAlgorithmVersion or "" }
+		local expected = self:BuildNodeLayoutFingerprint(
+			archive.graph, archive.frozenNodeLayout, metadata)
+		if expected ~= archive.layoutFingerprint then
+			return { ok = false, code = "MANUAL_REPLAY_FINGERPRINT_MISMATCH" }
+		end
+		return { ok = true, code = "OK" }
+	end
+
 end

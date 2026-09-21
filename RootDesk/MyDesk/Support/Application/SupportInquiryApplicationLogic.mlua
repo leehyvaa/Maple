@@ -1,0 +1,113 @@
+@Logic
+script SupportInquiryApplicationLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method table Upload(Entity owner, table session, string requestId, table data)
+		-- One bounded in-memory upload per authenticated game session, with idempotent parts.
+		local policy=_SupportInquiryPolicyLogic
+		if #requestId<16 or #requestId>64 or string.match(requestId,"^[%w%-]+$")==nil
+			or not _CoreSchemaLogic:IsFiniteInteger(data.total,1,70) or not _CoreSchemaLogic:IsFiniteInteger(data.part,1,data.total)
+			or not _CoreSchemaLogic:IsFiniteInteger(data.bytes,1,policy.AttachmentBytes)
+			or data.total~=math.ceil(data.bytes/6000) or type(data.text)~="string"
+			or #data.text~=(data.part==data.total and data.bytes-(data.total-1)*6000 or 6000) then return {ok=false,code="INVALID_INPUT"} end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		local upload=session.supportUpload
+		if upload==nil or upload.id~=requestId or upload.expires<now then
+			if data.part~=1 or type(data.header)~="table" or data.header.attachDiagnostics~=true
+				or data.header.noticeAccepted~=true or (data.header.noticeVersion~=6 and data.header.noticeVersion~=7)
+				or type(data.header.body)~="string" or #data.header.body>1800
+				or not policy:ValidIncidentFields(data.header)
+				or not policy:IsCategory(data.header.category or "")
+				or not _CoreSchemaLogic:IsFiniteInteger(data.header.diagnosticGroups,1,500)
+				or data.header.diagnosticFormat~=3 or data.header.diagnosticsCompact~=nil then return {ok=false,code="INVALID_INPUT"} end
+			if now<(session.supportUploadNextAt or 0) then return {ok=false,code="RATE_LIMITED"} end
+			session.supportUploadNextAt=now+30000
+			upload={id=requestId,total=data.total,bytes=data.bytes,header=data.header,parts={},expires=now+300000}
+			session.supportUpload=upload
+		end
+		if upload.total~=data.total or upload.bytes~=data.bytes then return {ok=false,code="INVALID_INPUT"} end
+		if upload.result~=nil then return upload.result end
+		if data.part>#upload.parts+1 or (upload.parts[data.part]~=nil and upload.parts[data.part]~=data.text) then return {ok=false,code="INVALID_INPUT"} end
+		upload.parts[data.part]=data.text
+		if #upload.parts<upload.total then return {ok=true,code="OK",upload={part=data.part,total=upload.total}} end
+		local payload=upload.header
+		payload.diagnosticsCompact=table.concat(upload.parts)
+		if #payload.diagnosticsCompact~=upload.bytes then return {ok=false,code="INCOMPLETE_LOGS"} end
+		local result=self:Submit(owner,session,requestId,payload)
+		if result.ok then upload.result=result upload.parts={} upload.header=nil end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Submit(Entity owner, table session, string requestId, table data)
+		-- Accept server-owned identity and session state from the authenticated bridge.
+		if not isvalid(owner) or owner.PlayerComponent == nil then return {ok=false,code="AUTH_INVALID"} end
+		if #requestId < 16 or #requestId > 64 or string.match(requestId,"^[%w%-]+$")==nil
+			or data == nil or not _SupportInquiryPolicyLogic:IsCategory(data.category or "")
+			or type(data.body) ~= "string" or #data.body > 1800 or string.match(data.body,"%S")==nil
+			or not _SupportInquiryPolicyLogic:ValidIncidentFields(data)
+			or data.noticeAccepted ~= true or (data.noticeVersion ~= 6 and data.noticeVersion ~= 7) or (data.noticeVersion==7 and data.attachDiagnostics~=true) or type(data.attachDiagnostics) ~= "boolean" then return {ok=false,code="INVALID_INPUT"} end
+		local profile=owner.PlayerComponent.ProfileCode
+		if not _OperatorAccountInspectionLogic:IsProfileCode(profile) then return {ok=false,code="AUTH_INVALID"} end
+		local key="ticket:"..profile..":"..requestId
+		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false,code="INVALID_INPUT"} end
+		local read=_SupportInquiryStorageLogic:Read(key)
+		if not read.ok then return read end
+		if read.ticket ~= nil then return {ok=true,code="OK",ticketId=key} end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		-- Persistent quota and 30-second spacing are committed by storage with the ticket.
+		if now<(session.supportNextSubmitAt or 0) then return {ok=false,code="RATE_LIMITED"} end
+		local diagnostics, compact, summary = {}, "", nil
+		if data.attachDiagnostics then
+			local policy = _SupportInquiryPolicyLogic
+			if (data.diagnosticFormat == 2 or data.diagnosticFormat == 3) and type(data.diagnosticsCompact) == "string" then
+				if #data.diagnosticsCompact>policy.AttachmentBytes then return {ok=false,code="INVALID_INPUT"} end
+				diagnostics=policy:DecodeCompact(data.diagnosticsCompact)
+				if data.diagnosticGroups~=nil and data.diagnosticGroups~=#diagnostics then return {ok=false,code="INCOMPLETE_LOGS"} end
+			elseif type(data.diagnostics)=="table" then diagnostics=policy:SanitizeDiagnostics(data.diagnostics) end
+			local attachment=policy:BuildAttachment(diagnostics)
+			compact=attachment.compact
+			local supplied=type(data.diagnosticSummary)=="table" and data.diagnosticSummary or {}
+			summary={omittedEvents=math.min(999999,attachment.omittedEvents+policy:BoundedCount(supplied,"omittedEvents",0,999999)),
+				evictedEvents=policy:BoundedCount(supplied,"evictedEvents",0,999999),
+				expiredEvents=policy:BoundedCount(supplied,"expiredEvents",0,999999)}
+		end
+		local ticket={schemaVersion=1,ticketId=key,profileCode=profile,category=data.category,body=data.body,
+			incidentTime=data.incidentTime or "",clientCapturedAtUtcMs=data.attachDiagnostics and data.clientCapturedAtUtcMs or nil,
+			createdAtUtcMs=now,expiresAtUtcMs=now+2592000000,diagnosticsCompact=compact,diagnosticFormat=3,
+			diagnosticSummary=summary,attached=data.attachDiagnostics,noticeVersion=data.noticeVersion,
+			discord={state="PENDING",attempts=0,nextAttemptAtUtcMs=0},
+			diagnosticSource="CLIENT_UNVERIFIED_SESSION",emailStatus="NOT_CONFIGURED"}
+		if data.attachDiagnostics then
+			local captured,evidence=pcall(function() return _OperatorAccountInspectionLogic:CaseCaptureSubmission(ticket) end)
+			ticket.serverEvidence=captured and evidence or {status="CAPTURE_FAILED"}
+			local observed,responses=pcall(function() return _OperatorAccountInspectionLogic:CaseCaptureResponses(session) end)
+			ticket.serverResponses=observed and responses or {status="CAPTURE_FAILED",rows={},omitted=0}
+
+		end
+		ticket=_MasterDataValueLogic:CopyJsonSafe(ticket)
+		local result=_SupportInquiryStorageLogic:Write(ticket)
+		if result.ok then
+			session.supportNextSubmitAt=now+30000
+			pcall(function() _SupportDiscordStorageLogic:Queue(key) end)
+		end
+		result.ticketId=key
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadForOperator(Entity owner, table session, string action, string key)
+		-- Recheck capability after storage awaits; the cursor belongs to the authenticated session table.
+		local userId=owner.PlayerComponent.UserId
+		if not _OperatorAuthorizationLogic:HasCapability(userId,"SUPPORT_READ") then return {ok=false,code="FORBIDDEN"} end
+		local audit=_OperatorAuditStorageLogic:Record(userId,"SUPPORT_"..action,key,true,"ATTEMPT")
+		if audit == nil or audit.ok ~= true then return {ok=false,code="AUDIT_FAILED"} end
+		local result=nil
+		if action=="LIST" then result=_SupportInquiryStorageLogic:List(session,key)
+		elseif action=="READ" then
+			result=_SupportInquiryStorageLogic:ReadHeader(key)
+			if result.ok and (result.ticket==nil or result.ticket.expiresAtUtcMs <= _UtcSchedulePolicyLogic:NowUtcMs()) then result={ok=false,code="NOT_FOUND"} end
+		else return {ok=false,code="INVALID_INPUT"} end
+		if not _OperatorAuthorizationLogic:HasCapability(userId,"SUPPORT_READ") then return {ok=false,code="FORBIDDEN"} end
+		return result
+	end
+end

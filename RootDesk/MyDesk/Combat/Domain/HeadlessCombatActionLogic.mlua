@@ -18,7 +18,8 @@ script HeadlessCombatActionLogic extends Logic
 		self:StepUnitsBindSelectionHelpers(ctx)
 		self:StepUnitsBindMovementHelpers(ctx)
 		for _, unit in ipairs(activeUnits) do
-			if unit.alive then
+			-- 사망 플래그 갱신 전이라도 HP가 0이 된 유닛의 예약 행동은 막는다.
+			if unit.alive and unit.hp > 0 then
 				self:StepUnitsAdvanceUnit(ctx, unit)
 			end
 		end

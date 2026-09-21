@@ -207,6 +207,12 @@ script AutoExplorationEncounterLogic extends Logic
 		if txParty == txRival or txParty.partyId == txRival.partyId then
 			return { ok = false, code = "RIVAL_PLUNDER_PARTY_INVALID" }
 		end
+		-- Plunder must see the real carried bag on both sides. This runs inside the replay transaction,
+		-- so a catalog/materialization/plunder/defeat failure publishes none of these mutations.
+		local partyCargo = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(transaction, txParty)
+		if not partyCargo.ok then return { ok = false, code = "RIVAL_CARGO_" .. tostring(partyCargo.code) .. "_FAILED" } end
+		local rivalCargo = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(transaction, txRival)
+		if not rivalCargo.ok then return { ok = false, code = "RIVAL_CARGO_" .. tostring(rivalCargo.code) .. "_FAILED" } end
 		log("DE-AUTO RIVAL_REPLAY_SIDES party=" .. tostring(txParty.partyId)
 			.. " rival=" .. tostring(txRival.partyId)
 			.. " attacker=" .. tostring(txPending.attackerPartyId or "")

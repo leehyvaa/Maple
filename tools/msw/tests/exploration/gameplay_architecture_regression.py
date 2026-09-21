@@ -3,6 +3,7 @@
 Uses the shared Lua harness; this is not a substitute for Maker compilation.
 Run with PYTHONPATH pointing at a pinned lupa installation when needed.
 """
+import csv
 import sys
 import unittest
 from pathlib import Path
@@ -53,6 +54,21 @@ class GameplayArchitectureTests(unittest.TestCase):
         h = create_harness()
         h.load_class("PlacementCombatGridLogic")
         h.load_class("PlacementCombatManaLogic")
+        h.load_class("SkillSourceCatalogLogic", {"GetFirstJobUnique", "GetCombatRule"})
+        h.load_class("UniqueSkillEvolutionCombatLogic", {"Initialize"})
+        h.load_class("UniqueSkillEvolutionCatalogLogic", {"EnsureLoaded", "Get"})
+        # Grid initialization calls the real evolution initializer even for units
+        # without a unique skill. Only native CSV table access is a host port.
+        catalog = Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs"
+        with (catalog / "UniqueSkillEvolutionData.csv").open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        data_table = h.lua.table_from({
+            "GetRowCount": lambda _: len(rows),
+            "GetCell": lambda _, index, key: rows[index - 1][key],
+        })
+        h.lua.globals()._DataService = h.lua.table_from({
+            "GetTable": lambda _, name: data_table if name == "UniqueSkillEvolutionData" else None,
+        })
         h.lua.execute("""
             local grid = _PlacementCombatGridLogic
             local units = {{id='a',team='PARTY',rangeCells=3}, {id='b',team='PARTY'}, {id='c',team='PARTY'},

@@ -13,6 +13,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			end
 		end
 		view.InventoryCellHandlers = {}
+		view._T.InventoryCellRows = {}
 		if view.InventoryGridView ~= nil then
 			view.InventoryGridView.OnRefresh = nil
 			view.InventoryGridView.OnClear = nil
@@ -25,6 +26,14 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		-- Bind item identity and grade together on the recycled inventory tile.
 		local view = viewIn
 		if not isvalid(entity) then return end
+		-- Maker can normalize cloned children with the opaque Inset above Icon/Quantity.
+		-- Reapply the local back-to-front contract on every recycled cell, not just its prefab.
+		for _, layerName in ipairs({ "Inset", "Icon", "ExplorationGradeStrip", "Quantity" }) do
+			local layer = entity:GetChildByName(layerName, false)
+			if isvalid(layer) and isvalid(layer.UITransformComponent) then
+				_UILogic:SetSiblingIndex(layer.UITransformComponent, 1000000)
+			end
+		end
 		local icon = entity:GetChildByName("Icon", false)
 		local oldFrame = isvalid(icon) and icon:GetChildByName("GradeFrame", false) or nil
 		if isvalid(oldFrame) then oldFrame.Enable = false end
@@ -66,7 +75,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
 				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") .. " - " .. itemLabel
 			end
-		elseif row.kind == "GATHERING_MATERIAL" then
+		elseif row.kind == "GATHERING_MATERIAL" or row.kind == "MATERIAL" or row.kind == "CONSUMABLE" then
 			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
 			view.InventoryGrowthCatalog = catalog
 			if catalog ~= nil then
@@ -74,7 +83,8 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "")
 			end
 		end
-		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE" and row.kind ~= "GATHERING_MATERIAL" then entity.Enable = false; return end
+		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE"
+			and row.kind ~= "GATHERING_MATERIAL" and row.kind ~= "MATERIAL" and row.kind ~= "CONSUMABLE" then entity.Enable = false; return end
 		if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = tostring(row.quantity or 0) end
 		if isvalid(icon) then
 			local ruid = presentation ~= nil and _PresentationAssetCatalogLogic:GetRuid(presentation.assetKey) or itemIconRuid
@@ -92,6 +102,8 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		view.InventoryGridView.ItemEntity = view.InventoryItemTemplate
 		view.InventoryGridView.OnRefresh = function(index, entity)
 			local row = view.InventoryRows[index + 1]
+			view._T.InventoryCellRows = view._T.InventoryCellRows or {}
+			view._T.InventoryCellRows[entity] = row
 			self:SupportApplyInventoryCell(view, entity, row)
 			local previous = view.InventoryCellHandlers[entity]
 			if previous ~= nil then entity:DisconnectEvent(ButtonClickEvent, previous) end
@@ -104,6 +116,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			local connection = view.InventoryCellHandlers[entity]
 			if connection ~= nil and isvalid(entity) then entity:DisconnectEvent(ButtonClickEvent, connection) end
 			view.InventoryCellHandlers[entity] = nil
+			if view._T.InventoryCellRows ~= nil then view._T.InventoryCellRows[entity] = nil end
 			self:SupportApplyInventoryCell(view, entity, nil)
 		end
 	end
@@ -200,17 +213,28 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				table.insert(injuryCauses, cause)
 			end
 		end
-		local v2 = policy.algorithm == "player-combat-injury-v2"
+		local v2 = policy.algorithm == "player-combat-injury-v2" or policy.algorithm == "player-combat-injury-v3"
+		local members = {}
+		for _, snapshot in ipairs(playerParty ~= nil and (playerParty.snapshots or {}) or {}) do
+			local resolved = ((manual or {}).resolvedCombatInjuries or {})[(latest.battleKey or "") .. ":" .. (snapshot.characterId or "")]
+			table.insert(members, { characterId = snapshot.characterId or "",
+				displayName = snapshot.displayName or snapshot.baseName or snapshot.name or snapshot.characterId or "탐험대원",
+				severity = resolved ~= nil and resolved.severity or snapshot.injurySeverity or "NONE",
+				newInjury = resolved ~= nil })
+		end
 		return { schemaVersion = v2 and 2 or 1, policyKind = v2 and "INJURY_GATED" or "LEGACY_COUNTER",
 			count = v2 and 0 or (playerParty ~= nil and (playerParty.combatDefeatCount or 0) or 0),
 			limit = v2 and 0 or (policy.defeatLimit or 0),
 			recoveryHpBp = v2 and (policy.hpFloorBp or 0) or (policy.recoveryHpBp or 0),
 			latest = { schemaVersion = v2 and 2 or 1, kind = latest.defeatKind or "",
+				injuryResolved = v2 and latest.battleKey ~= nil and latest.battleKey ~= "",
+				members = #members > 0 and members or nil,
 				count = v2 and 0 or (latest.defeatCount or 0), destination = latest.destinationNodeId or "",
 				blocked = latest.pushbackBlocked == true, routed = latest.routed == true,
 				recoveryHpBp = v2 and (latest.hpFloorBp or 0) or (latest.recoveryHpBp or 0),
 				preExistingInjuryCount = latest.preExistingInjuryCount or 0,
 				newLightCount = latest.newLightCount or 0,
+				newHeavyCount = latest.newHeavyCount or 0,
 				injuryCause = latest.injuryCause or "", plunder = { schemaVersion = 1,
 					applied = latest.plunder ~= nil and latest.plunder.applied == true,
 					supplyAmount = latest.plunder ~= nil and (latest.plunder.supplyAmount or 0) or 0,

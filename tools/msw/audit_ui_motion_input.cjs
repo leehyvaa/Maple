@@ -19,20 +19,19 @@ const motionTargets = [
   { file: "ui/ExpeditionPresentationUI.ui", path: "/ui/ExpeditionPresentationUI/SafeArea/ResultScreen/Header", preset: "CASCADE_ITEM" },
   { file: "ui/ExpeditionPresentationUI.ui", path: "/ui/ExpeditionPresentationUI/SafeArea/ResultScreen/RewardPanel", preset: "CASCADE_ITEM" },
   { file: "ui/ExpeditionPresentationUI.ui", path: "/ui/ExpeditionPresentationUI/SafeArea/ResultScreen/ResultClaimButton", preset: "CASCADE_ITEM" },
-  { file: "ui/ExpeditionPresentationUI.ui", path: "/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", preset: "CROSS_FADE_IN" },
-  { file: "ui/CombatReportUI.ui", path: "/ui/CombatReportUI/ScreenRoot", preset: "CROSS_FADE_IN" },
+  { file: "ui/ExpeditionPresentationUI.ui", path: "/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", preset: "FADE_IN" },
+  { file: "ui/CombatReportUI.ui", path: "/ui/CombatReportUI/ScreenRoot", preset: "FADE_IN" },
   { file: "ui/CombatReportUI.ui", path: "/ui/CombatReportUI/ScreenRoot/SafeArea/Window", preset: "POP_IN" },
-  { file: "ui/RuleCodexUI.ui", path: "/ui/RuleCodexUI/ScreenRoot", preset: "CURTAIN_OPEN" },
+  { file: "ui/RuleCodexUI.ui", path: "/ui/RuleCodexUI/ScreenRoot", preset: "FADE_IN" },
   { file: "ui/RewardSummaryUI.ui", path: "/ui/RewardSummaryUI/ScreenRoot/Window", preset: "REWARD_POP" },
   { file: "ui/MotionOverlayGroup.ui", path: "/ui/MotionOverlayGroup/Banner", preset: "BANNER_IN" },
   { file: "ui/MotionOverlayGroup.ui", path: "/ui/MotionOverlayGroup/SkillCard", preset: "SKILL_CARD_IN" },
-  { file: "ui/TransitionGroup.ui", path: "/ui/TransitionGroup/TransitionRoot/Backdrop", preset: "PAGE_TURN_COVER" },
 ];
 
 function readPresetChannels() {
   const csv = fs.readFileSync("RootDesk/MyDesk/Data/Catalogs/UIMotionPresetData.csv", "utf8");
   const lines = csv.split(/\r?\n/).filter(Boolean);
-  const header = lines[0].split(",");
+  const header = lines[0].replace(/^\uFEFF/, "").split(",");
   const idIndex = header.indexOf("presetId");
   const channelsIndex = header.indexOf("channels");
   const channels = new Map();
@@ -85,6 +84,7 @@ for (const file of files) {
   for (const entity of componentTargets) {
     const component = builder.getComponent(entity.path, MOTION_COMPONENT);
     const channels = presetChannels.get(component.PresetId);
+    if (!channels) failures.push(`${file}:MOTION_PRESET_MISSING:${entity.path}:preset=${component.PresetId}`);
     if (channels?.has("ALPHA") && builder.getComponent(entity.path, CANVAS) == null) {
       failures.push(`${file}:MOTION_ALPHA_WITHOUT_CANVAS:${entity.path}:preset=${component.PresetId}`);
     }

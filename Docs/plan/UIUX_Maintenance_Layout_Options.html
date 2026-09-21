@@ -188,7 +188,7 @@
         <tr><td>이름 변경 (`RenameButton` + 입력)</td><td>기록 모달 좌하</td><td>기록 탭 하단 또는 좌측 열 이름 옆 ✎</td></tr>
         <tr><td>성격 배지 + 툴팁 (`PersonalityBadge`, 툴팁 3텍스트)</td><td>기록 모달</td><td>상세 좌측 열 이름 아래 칩. 툴팁 유지</td></tr>
         <tr><td>외형 10슬롯 ‹ › (`HairPrev/Next`… `WingValueText`) + 한벌옷 모드</td><td>기록 모달 우측</td><td><b>외모 변경 패널</b>(D1/D2)로 분리</td></tr>
-        <tr><td>외형 저장 + 확인 팝업 + 성격 유지/적용 (`SaveAppearanceButton`, `PersonalityKeep/Apply`)</td><td>기록 모달</td><td>외모 패널 푸터 + S 확인 팝업</td></tr>
+        <tr><td>외형 저장 + 확인 팝업 (`SaveAppearanceButton`)</td><td>기록 모달</td><td>외모 패널 푸터 + S 확인 팝업 (성격 불변)</td></tr>
         <tr><td>교관 순환·확정 (`InstructorCycleButton`, `InstructorConfirmButton`)</td><td>기록 모달</td><td>상세 푸터 '교관 배정' → 소형 선택 팝오버</td></tr>
         <tr><td>교관 탭: 교관 레일 · 등급 · 성향 · 전승 스킬 · 원본 대원 · 배정/해제</td><td>교관 탭</td><td><b>B</b> 교관 카드 + 상세 + 배정 대상 선택</td></tr>
       </table>
@@ -217,7 +217,7 @@
     <div class="fnode M" style="left:1026px;top:20px;width:290px"><div class="n">외모 변경 <span class="tag M">M</span> D1 / <span class="tag L">L</span> D2</div><div class="d">좌 미리보기(현재 ↔ 변경 후 토글, 되돌리기)<br>우 10부위 ‹ › 또는 후보 그리드<br>한벌옷 모드 토글 · 보유 변경권 · 비용<br>푸터: 취소 · <b>저장</b></div></div>
     <div class="varrow" style="left:1170px;top:150px;height:50px"></div><div class="alabel" style="left:1180px;top:165px">저장</div>
 
-    <div class="fnode S" style="left:1026px;top:206px;width:290px"><div class="n">외형 저장 확인 <span class="tag S">S</span></div><div class="d">보유/소모 문구 + "성격이 다시 정해질 수 있습니다"<br>버튼: 성격 유지 · 새 성격 적용 · 취소</div></div>
+    <div class="fnode S" style="left:1026px;top:206px;width:290px"><div class="n">외형 저장 확인 <span class="tag S">S</span></div><div class="d">보유/소모 문구 확인<br>버튼: 외형 변경 · 취소 (성격 불변)</div></div>
 
     <div class="varrow" style="left:794px;top:130px;height:60px"></div>
     <div class="fnode S" style="left:624px;top:196px;width:340px"><div class="n">상세 내부 S 팝업들</div><div class="d">승급 확인(요구 레벨 + 비용 6행) · 은퇴/방출 확인(대사 인용) · 교관 배정 팝오버(‹ › 순환 + 확정) · 스킬 툴팁 · 성격 툴팁 · 이름 변경 입력</div></div>
@@ -553,7 +553,7 @@
       <div class="mkwrap" style="width:720px;height:405px">
         <div class="mk" style="transform:scale(0.375)" id="mk-d1-confirm"></div>
       </div>
-      <p class="cap"><b>저장 확인 S</b> 960×640 — 제목 '외형을 저장할까요?' 36u. 본문: 보유/소모 문구(`AppearanceConfirmOwnedText`) + '외형이 바뀌면 성격이 다시 정해질 수 있습니다'(`AppearanceConfirmMessage`). 버튼 3개 한 줄: <b>성격 유지</b> 슬레이트 · <b>새 성격 적용</b> 골드 · 취소 고스트(`PersonalityKeep/Apply`, `ConfirmNo`). 취소는 모달로 되돌아가며 편집 상태 유지.</p>
+      <p class="cap"><b>저장 확인 S</b> 960×640 — 제목 '외형을 저장할까요?' 36u. 본문: 보유/소모 문구(`AppearanceConfirmOwnedText` · `AppearanceConfirmMessage`). 버튼: <b>외형 변경</b> 골드 · 취소 고스트(`AppearanceConfirmYesButton` · `AppearanceConfirmNoButton`). 외형 변경은 순수 외형만 변경하며 성격에 영향을 주지 않는다. 취소는 모달로 되돌아가며 편집 상태 유지.</p>
     </div>
   </div>
   <div class="box" style="margin-top:6px">
@@ -1076,10 +1076,9 @@ function c1frame(L, sel) {
   L.push(B(sx + 80, sy + 124, 800, 120, 'paper2'));
   L.push(B(sx + 100, sy + 136, 760, 40, 'txt l f26', '보유 변경권 3 → 저장 후 2', 'padding-left:0'));
   L.push(B(sx + 100, sy + 184, 760, 40, 'txt l f26', '변경 부위 3곳 · 한벌옷 모드', 'padding-left:0'));
-  L.push(B(sx + 80, sy + 276, 800, 120, 'txt c f28', '외형이 바뀌면 성격이 <b>다시 정해질 수</b> 있습니다.<br>지금 성격(고결함)을 유지할지 고르세요.', 'line-height:1.5'));
-  L.push(B(sx + 60, sy + 460, 260, 88, 'slate c f28', '성격 유지'));
-  L.push(B(sx + 350, sy + 460, 260, 88, 'gold c f28', '새 성격 적용'));
-  L.push(B(sx + 640, sy + 460, 260, 88, 'ghost c f28', '취소'));
+  L.push(B(sx + 80, sy + 276, 800, 120, 'txt c f28', '선택한 외형으로 변경합니다.<br>외형 변경은 성격 및 능력치에 영향을 주지 않습니다.', 'line-height:1.5'));
+  L.push(B(sx + 160, sy + 460, 300, 88, 'gold c f28', '외형 변경'));
+  L.push(B(sx + 500, sy + 460, 300, 88, 'ghost c f28', '취소'));
   mount('mk-d1-confirm', L);
 })();
 

@@ -27,16 +27,9 @@ script ExpeditionHeaderUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void UpdateExperienceRing(number fill)
 		local polygon = self.ExperienceFill.Entity.PolygonGUIRendererComponent
-		polygon.Enable = fill > 0
-		polygon.Points:Clear()
-		if fill <= 0 then return end
-		if fill < 1 then polygon.Points:Add(Vector2(0,0)) end
-		local segments = math.max(2,math.ceil(fill*96))
-		local last = fill >= 1 and segments-1 or segments
-		for index=0,last do
-			local angle = math.pi/2 - (index/segments)*fill*math.pi*2
-			polygon.Points:Add(Vector2(math.cos(angle)*39,math.sin(angle)*39))
-		end
+		polygon.Enable = false
+		self.ExperienceFill.Enable = true
+		self.ExperienceFill.FillAmount = math.max(0, math.min(1, fill))
 	end
 
 	@ExecSpace("ClientOnly")

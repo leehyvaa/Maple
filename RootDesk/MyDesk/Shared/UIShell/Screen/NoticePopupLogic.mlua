@@ -72,6 +72,13 @@ script NoticePopupLogic extends Logic
 		if isvalid(self.CancelEntity) and self.CancelHandler == nil then
 			self.CancelHandler = self.CancelEntity:ConnectEvent(ButtonClickEvent, self.HandleCancel)
 		end
+		if self._T.receiptConnection == nil then
+			local button = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/ReceiptCard/Confirm")
+			if isvalid(button) then
+				self._T.receiptButton = button
+				self._T.receiptConnection = button:ConnectEvent(ButtonClickEvent, self.HandleConfirm)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -119,6 +126,7 @@ script NoticePopupLogic extends Logic
 			return
 		end
 
+		self:RenderReceipt(notice)
 		local text = tostring(notice.message or "")
 		if self.MessageEntity.TextComponent ~= nil then
 			self.MessageEntity.TextComponent.Text = text
@@ -155,6 +163,31 @@ script NoticePopupLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HandleConfirm()
 		self:CompleteCurrent("CONFIRM")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderReceipt(table notice)
+		-- A separate card avoids changing the layout of existing single/two-button notices.
+		local base = "/ui/PopupGroup/PopupBack/"
+		local card = _EntityService:GetEntityByPath(base .. "ReceiptCard")
+		local regular = _EntityService:GetEntityByPath(base .. "PopupPanel")
+		local receipt = string.sub(notice.reason or "", 1, 17) == "SUPPORT_RECEIVED_" and (notice.title or "") ~= ""
+		if not isvalid(card) then return end
+		card.Enable = receipt
+		if isvalid(regular) then regular.Enable = not receipt end
+		if not receipt then return end
+		local title = _EntityService:GetEntityByPath(base .. "ReceiptCard/Title")
+		local message = _EntityService:GetEntityByPath(base .. "ReceiptCard/Message")
+		local confirm = self._T.receiptButton
+		title.TextGUIRendererComponent.Text = notice.title
+		message.TextGUIRendererComponent.Text = notice.message
+		local height = math.max(160, math.ceil(message.TextGUIRendererComponent:GetPreferredHeight(notice.message, 1000)) + 16)
+		card.UITransformComponent.RectSize = Vector2(1120, height + 244)
+		message.UITransformComponent.RectSize = Vector2(1000, height)
+		message.UITransformComponent.anchoredPosition = Vector2(0, 0)
+		confirm.TextGUIRendererComponent.Text = notice.confirmText
+		confirm.ButtonComponent.Enable = true
+		log("DE-SUPPORT RECEIPT_RENDER reason=" .. notice.reason .. " bodyHeight=" .. tostring(height))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -285,6 +318,11 @@ script NoticePopupLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Release the receipt button together with the shared popup handlers.
+		if isvalid(self._T.receiptButton) and self._T.receiptConnection ~= nil then
+			self._T.receiptButton:DisconnectEvent(ButtonClickEvent, self._T.receiptConnection)
+		end
+		self._T.receiptButton = nil self._T.receiptConnection = nil
 		if self.TransitionTimerId > 0 then
 			_TimerService:ClearTimer(self.TransitionTimerId)
 			self.TransitionTimerId = 0

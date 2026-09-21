@@ -1,0 +1,254 @@
+{
+  "issueId": "NODE-CLAIM-REHYDRATION-20260918",
+  "utc": "2026-09-17T21:28:47.609364+00:00",
+  "head": "d9a26eb63f7a630a2eeff9912c876cd410d002ea",
+  "branch": "feature/ui4",
+  "verdict": "FIXED: persisted schema readiness no longer bypasses cooldown version migration/refusal",
+  "reproduction": {
+    "sessionId": 64272,
+    "completionChunk": "64897e",
+    "probe": {
+      "utc": "2026-09-17T21:21:08.724112+00:00",
+      "results": [
+        {
+          "kind": "rehydrated fixed claim",
+          "inputVersion": "node-function-cooldown-v3",
+          "cachedReady": false,
+          "result": {
+            "version": "node-function-cooldown-v3",
+            "activityPreserved": true,
+            "claimPreserved": true,
+            "accepted": true,
+            "siteTokenPreserved": true,
+            "ready": true
+          },
+          "expected": true
+        },
+        {
+          "kind": "rehydrated fixed claim",
+          "inputVersion": "node-function-cooldown-v3",
+          "cachedReady": true,
+          "result": {
+            "version": "node-function-cooldown-v3",
+            "activityPreserved": true,
+            "claimPreserved": true,
+            "accepted": true,
+            "siteTokenPreserved": true,
+            "ready": true
+          },
+          "expected": true
+        },
+        {
+          "kind": "rehydrated fixed claim",
+          "inputVersion": "node-function-cooldown-v2",
+          "cachedReady": false,
+          "result": {
+            "version": "node-function-cooldown-v3",
+            "activityPreserved": true,
+            "claimPreserved": true,
+            "accepted": true,
+            "siteTokenPreserved": true,
+            "ready": true
+          },
+          "expected": true
+        },
+        {
+          "kind": "rehydrated fixed claim",
+          "inputVersion": "node-function-cooldown-v2",
+          "cachedReady": true,
+          "result": {
+            "version": "node-function-cooldown-v2",
+            "activityPreserved": true,
+            "claimPreserved": true,
+            "accepted": true,
+            "siteTokenPreserved": true,
+            "ready": true
+          },
+          "expected": false
+        },
+        {
+          "kind": "rehydrated fixed claim",
+          "inputVersion": "node-function-cooldown-v1",
+          "cachedReady": false,
+          "result": {
+            "version": "node-function-cooldown-v3",
+            "activityPreserved": true,
+            "claimPreserved": true,
+            "accepted": true,
+            "siteTokenPreserved": true,
+            "ready": true
+          },
+          "expected": true
+        },
+        {
+          "kind": "rehydrated fixed claim",
+          "inputVersion": "node-function-cooldown-v1",
+          "cachedReady": true,
+          "result": {
+            "version": "node-function-cooldown-v1",
+            "activityPreserved": true,
+            "claimPreserved": true,
+            "accepted": true,
+            "siteTokenPreserved": true,
+            "ready": true
+          },
+          "expected": false
+        },
+        {
+          "kind": "rehydrated fixed claim",
+          "inputVersion": "",
+          "cachedReady": false,
+          "result": {
+            "version": "node-function-cooldown-v3",
+            "activityPreserved": true,
+            "claimPreserved": true,
+            "accepted": true,
+            "siteTokenPreserved": true,
+            "ready": true
+          },
+          "expected": true
+        },
+        {
+          "kind": "rehydrated fixed claim",
+          "inputVersion": "",
+          "cachedReady": true,
+          "result": {
+            "version": "",
+            "activityPreserved": true,
+            "claimPreserved": true,
+            "accepted": true,
+            "siteTokenPreserved": true,
+            "ready": true
+          },
+          "expected": false
+        },
+        {
+          "kind": "unsupported version command",
+          "cachedReady": false,
+          "result": {
+            "unchanged": true,
+            "claim": true,
+            "serializedReady": true,
+            "ok": false,
+            "code": "RECOVERY_REQUIRED",
+            "phase": "TRAP"
+          },
+          "expected": true
+        },
+        {
+          "kind": "unsupported version command",
+          "cachedReady": true,
+          "result": {
+            "unchanged": false,
+            "claim": true,
+            "serializedReady": true,
+            "ok": true,
+            "code": "OK",
+            "phase": "SITE"
+          },
+          "expected": false
+        }
+      ],
+      "sourceSha256": "9a795b3d8b49fdeacb2a9277725c22c564b5e701d454f93ae7fa27fab5e5a2df",
+      "ports": "Native JSON/GUID and sense/trap selection, unrelated environment and party backfills, command environment update. Actual guard, fixed claim migration, activity producer/phase transition, payload EncodeData/Hydrate and command copy-on-success execute."
+    },
+    "inputQualification": "Older/future version strings and cached-ready values are explicit saved-input variants on authored activity/claim checkpoints, not a claim that a live account currently contains these values."
+  },
+  "regressionBefore": {
+    "sessionId": 40199,
+    "completionChunk": "196968",
+    "methods": 6,
+    "inputCases": 27,
+    "assertionErrors": 15,
+    "exitCode": 1,
+    "rawLog": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-claim-rehydrate-review-3w32nf7y\\regression_before.log",
+    "rawLogSha256": "2d9a95d6b6845bf813868b5dc76504e6ae5f2d6cc4318e4f48add2d4a2ed9429",
+    "testSha256": "eb6ca23d9cde162560457570369d153f8da9688158a0a2ea604de4050da2503a"
+  },
+  "regressionAfter": {
+    "newClaimRegression": {
+      "command": "tools\\msw\\tests\\exploration\\node_claim_rehydration_regression.py",
+      "exitCode": 0,
+      "stdout": "",
+      "stderr": "test_current_cached_schema_keeps_fast_path_and_normal_phase_transition (__main__.NodeClaimRehydrationRegression.test_current_cached_schema_keeps_fast_path_and_normal_phase_transition) ... ok\ntest_failed_submission_after_migration_does_not_publish_partial_cleanup (__main__.NodeClaimRehydrationRegression.test_failed_submission_after_migration_does_not_publish_partial_cleanup) ... ok\ntest_legacy_activity_token_and_hydrated_missing_phase_token_keep_valid_claim (__main__.NodeClaimRehydrationRegression.test_legacy_activity_token_and_hydrated_missing_phase_token_keep_valid_claim) ... ok\ntest_stale_legacy_claims_are_checked_even_with_persisted_readiness (__main__.NodeClaimRehydrationRegression.test_stale_legacy_claims_are_checked_even_with_persisted_readiness) ... ok\ntest_supported_versions_keep_fixed_activity_and_eroded_combat_claims (__main__.NodeClaimRehydrationRegression.test_supported_versions_keep_fixed_activity_and_eroded_combat_claims) ... ok\ntest_unsupported_version_rejects_command_before_phase_or_claim_mutation (__main__.NodeClaimRehydrationRegression.test_unsupported_version_rejects_command_before_phase_or_claim_mutation) ... ok\n\n----------------------------------------------------------------------\nRan 6 tests in 1.954s\n\nOK\n"
+    },
+    "existingMinigamePersistence": {
+      "command": "tools/msw/tests/exploration/minigame_persistence_regression.py",
+      "exitCode": 0,
+      "stdout": "",
+      "stderr": "test_committed_timeout_reloads_storage_and_deduplicates_both_phases (__main__.MinigamePersistenceRegression.test_committed_timeout_reloads_storage_and_deduplicates_both_phases) ... ok\ntest_incomplete_ack_and_exception_restore_without_unsafe_retry (__main__.MinigamePersistenceRegression.test_incomplete_ack_and_exception_restore_without_unsafe_retry) ... ok\ntest_lost_success_response_does_not_repeat_site_rewards (__main__.MinigamePersistenceRegression.test_lost_success_response_does_not_repeat_site_rewards) ... ok\ntest_prewrite_codec_failure_allows_safe_same_action_retry (__main__.MinigamePersistenceRegression.test_prewrite_codec_failure_allows_safe_same_action_retry) ... ok\ntest_rotated_token_accepts_current_site_once_and_rejects_stale_token (__main__.MinigamePersistenceRegression.test_rotated_token_accepts_current_site_once_and_rejects_stale_token) ... ok\ntest_trap_and_site_timeout_restore_whole_snapshot_and_block_replay (__main__.MinigamePersistenceRegression.test_trap_and_site_timeout_restore_whole_snapshot_and_block_replay) ... ok\n\n----------------------------------------------------------------------\nRan 6 tests in 1.853s\n\nOK\n"
+    },
+    "npcAndArchitecture": [
+      {
+        "command": [
+          "C:\\Users\\k05n1\\AppData\\Local\\Programs\\Python\\Python313\\python.exe",
+          "-B",
+          "tools/msw/tests/exploration/npc_command_normalization_regression.py"
+        ],
+        "exitCode": 0,
+        "stdout": "",
+        "stderr": "test_forced_exit_decisions_reach_party_local_terminal_states (__main__.NpcCommandNormalizationRegression.test_forced_exit_decisions_reach_party_local_terminal_states) ... ok\ntest_hide_strategy_dispatches_ambush (__main__.NpcCommandNormalizationRegression.test_hide_strategy_dispatches_ambush) ... ok\ntest_movement_and_legacy_aliases_keep_existing_contract (__main__.NpcCommandNormalizationRegression.test_movement_and_legacy_aliases_keep_existing_contract) ... ok\ntest_nonmove_commands_ignore_stale_movement_targets (__main__.NpcCommandNormalizationRegression.test_nonmove_commands_ignore_stale_movement_targets) ... ok\ntest_pending_encounter_preserves_each_selected_action (__main__.NpcCommandNormalizationRegression.test_pending_encounter_preserves_each_selected_action) ... ok\n\n----------------------------------------------------------------------\nRan 5 tests in 10.093s\n\nOK\n"
+      },
+      {
+        "command": [
+          "node",
+          "tools/msw/architecture_contract_regression.cjs"
+        ],
+        "exitCode": 0,
+        "stdout": "{\n  \"ok\": true,\n  \"scripts\": 578,\n  \"payloadOwners\": 13,\n  \"registeredScreens\": 34,\n  \"supportContracts\": 70,\n  \"failures\": []\n}\n",
+        "stderr": ""
+      }
+    ],
+    "pythonMethodsPassed": 17,
+    "allCommandsExitZero": true
+  },
+  "change": {
+    "product": "EnsureGraphSchema cached fast-path additionally requires node-function-cooldown-v3; all other method bodies unchanged.",
+    "fixture": "Existing normalized NPC checkpoint now includes the current cooldown version from ExplorationRunVersionLogic. Five test method ASTs unchanged; no success stub or assertion changed.",
+    "newRegression": "tools/msw/tests/exploration/node_claim_rehydration_regression.py",
+    "docs": [
+      "Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md",
+      "Docs/Architecture_Guide.md"
+    ],
+    "registration": [
+      "tools/msw/tests/test_catalog.json",
+      "tools/msw/tests/README.md"
+    ]
+  },
+  "adjacentFailure": "A stale v2 claim is cleaned on the command copy, then invalid phase-token submission fails. The original Run and hydrated payload retain the original version/claim; current-v3 successful phase transition keeps its fixed claim and cached fast-path.",
+  "inputHashes": {
+    "RootDesk/MyDesk/Exploration/ManualExplorationLogic.mlua": "ec33380fa7bfc5cf0b7f9b4a677c96a628a0fa2ee2910832a2610c826e87d90a",
+    "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+    "RootDesk/MyDesk/Shared/Storage/AsyncSnapshotLogic.mlua": "76d1b008be7b4401f61a1c9be00a7ccfea837816f536a3fcc274a7a30c9202be",
+    "RootDesk/MyDesk/Exploration/Domain/DimensionalInvasionDomainLogic.mlua": "2addb31c0b3f7fb4e7908eee7ec715f8fc82c4298632a8e48243544cd5465280",
+    "RootDesk/MyDesk/Exploration/Domain/ExplorationResourceDeltaDomainLogic.mlua": "430717963853220d2e26abcf838aeda993220eb97528e456bb0c6939ae0df8e6",
+    "RootDesk/MyDesk/Exploration/Domain/ExplorationRunQueryLogic.mlua": "ab4b20bb7d4b3f343bab6cb9d4bb964f409824115ee8f314a5062feb3a394f05",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationActivityDomainLogic.mlua": "d2504003259123ebbc06666cdeec8768cf9304cc3967fd899603221bc1298fd9",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationCommandDomainLogic.mlua": "07afb651e1e70b870edec66e8a39e7f5d011481c13c31fc122028b4ebc841ef6",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationNodeDomainLogic.mlua": "4850c096b895691cb1d26a22b59b94bef3921459e6a42d079197b1c7bcbbcc41",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationNodeFunctionLedgerSupportLogic.mlua": "02766a6ec100af85904e3a5a516ff0995c5269ee429bb8b565c84b2b08f64e8e",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationNodeStatusSupportLogic.mlua": "9cc6c79c705328910f951b0165289457b7670beaa80f76fe9a664bcf52ce4d0b",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationRunDomainLogic.mlua": "920885424866690738fb4cc733a7bd76c61769ab4d4e3e33333232e62035ebe8",
+    "RootDesk/MyDesk/Exploration/State/PlayerRunStateComponent.mlua": "6d0b0460f97d07174ad356016346904108712eb1426c0e802798eb29221dd80a",
+    "RootDesk/MyDesk/Exploration/Util/ExplorationRunVersionLogic.mlua": "4047391de1caef9d5035c3e00e8eb182d810ff8a4398fcb9e6c3ba5ac8b24d7a",
+    "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "83e45bbd0a6cf1b463a331922e9be599309b702ab4d69cfaa948e1780cc15670",
+    "tools/msw/tests/exploration/node_claim_rehydration_regression.py": "eb6ca23d9cde162560457570369d153f8da9688158a0a2ea604de4050da2503a",
+    "tools/msw/tests/exploration/npc_command_normalization_regression.py": "2b25e2c8c4f6db7bae05dc5636fa01dd037412ace90ac31a080f2532f2a208c0",
+    "tools/msw/tests/exploration/minigame_persistence_regression.py": "9a63f151bbc717fb03fcae5a103121b0a1c41c23a6431e6f6ba90d705ebf52a7",
+    "tools/msw/mlua_test_harness.py": "db19947e2cb052f038d8b3185e81bd66664a1ed19ca168f1726dacb1b0d544e6"
+  },
+  "allFingerprintedInputs": 775,
+  "fullLocalChecks": {
+    "path": "C:\\Users\\k05n1\\AppData\\Local\\Temp\\de-claim-rehydrate-review-3w32nf7y\\final_checks.json",
+    "sha256": "3d2e2b978e3553d335291245dd6905ef444fb655d0d3d0232005af9ccb99349c"
+  },
+  "integrity": {
+    "duringFinalChecksChanges": [],
+    "sourceInversePatchMatchesBefore": true,
+    "newTestUnchangedBeforeAfter": true,
+    "existingNpcTestMethodsUnchanged": 5,
+    "docsAndRegistrationInsertionOnlyVerified": true,
+    "priorChangedFiles": 51
+  },
+  "portsAndLimits": "Native JSON/GUID and sense/trap selection, unrelated environment and party backfills, command environment update. Actual guard, fixed claim migration, activity producer/phase transition, payload EncodeData/Hydrate and command copy-on-success execute. No Maker, actual storage/RPC/reconnect, full graph/party backfill validation or full host/release audit. Existing minigame test uses its documented storage/snapshot/graph ports."
+}

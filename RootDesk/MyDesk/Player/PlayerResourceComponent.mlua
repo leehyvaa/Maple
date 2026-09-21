@@ -147,15 +147,6 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table OfferFirstNormalEscapeRewardOnce(string settlementId, table run)
-		-- Delegates first-escape reward offers to settlement reward support.
-		local data = self:CreateWorkingCopy()
-		local result = _SettlementRewardSupportLogic:SupportOfferFirstNormalEscapeRewardOnce(data, settlementId, run)
-		self:ApplySupportPayload(result)
-		return result
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ResolveBossMaterialPityOnce(string settlementId, boolean eligible, string grade, table walletRewards)
 		-- Delegates boss material pity resolution to settlement reward support.
 		local data = self:CreateWorkingCopy()
@@ -303,6 +294,14 @@ script PlayerResourceComponent extends Component
 	method table SetDisplaySettings(boolean reducedMotion)
 		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportSetDisplaySettings(data, reducedMotion)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetMutationConfig(string themeOrDungeonId, table config)
+		local data = self:CreateWorkingCopy()
+		local result = _PlayerResourceSupportLogic:SupportSetMutationConfig(data, themeOrDungeonId, config)
 		self:ApplySupportPayload(result)
 		return result
 	end

@@ -1,0 +1,302 @@
+@Logic
+script OperatorCompensationMailLogic extends Logic
+
+	property table Previews = {}
+
+	@ExecSpace("ServerOnly")
+	method table SnapshotTemplate(string templateId)
+		if not _MailCatalogLogic:EnsureLoaded() then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
+		local template = _MailCatalogLogic.MailTemplates[templateId]
+		if template == nil or not template.enabled then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
+		return { ok = true, code = "OK", payload = { title = template.title or "", message = template.message or "",
+			sender = template.sender or "", attachmentJson = template.attachmentJson or "{}",
+			retentionDays = template.retentionDays or 7, sourceTemplateId = templateId } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StorePayload(string operationId, table payload, string targetProfileCode, string recipientUserId)
+		payload.kind = "DE_OPERATOR_MAIL_PAYLOAD"
+		payload.schemaVersion = 1
+		payload.operationId = operationId
+		payload.targetProfileCode = targetProfileCode or ""
+		payload["targetUserId"] = recipientUserId or ""
+		return _OperatorOperationStorageLogic:WriteNew(_OperatorOperationStorageLogic:MailKey(operationId), "opmail", payload)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RequireMailAuthority(string operatorUserId)
+		-- Compensation mail, including an operator's own account, uses the normal mail capability.
+		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId, "GENERAL_MAIL_WRITE") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_COMPENSATION_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveRecipient(string recipientUserId, string suppliedProfile)
+		-- Confirms the live profile before any reward is frozen. A supplied profile cannot override it.
+		local resolved = suppliedProfile or ""
+		local online = _UserService:GetUserEntityByUserId(recipientUserId)
+		if isvalid(online) and online.PlayerComponent ~= nil then
+			local liveProfile = online.PlayerComponent.ProfileCode or ""
+			if resolved ~= "" and liveProfile ~= resolved then return { ok = false, code = "TARGET_IDENTITY_MISMATCH" } end
+			if resolved == "" then resolved = liveProfile end
+		end
+		return { ok = true, code = "OK", profileCode = resolved }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SameApproval(table stored, table requested, string recipientUserId, string resolvedProfile, string actorProfileCode)
+		-- Compares the approved reward only. Storage metadata and JSON key order are not a new reward.
+		local function sameValue(left, right)
+			if type(left) ~= type(right) then return false end
+			if type(left) ~= "table" then return left == right end
+			for key, value in pairs(left) do
+				if not sameValue(value, right[key]) then return false end
+			end
+			for key, _ in pairs(right) do
+				if left[key] == nil then return false end
+			end
+			return true
+		end
+		local function sameJson(leftText, rightText)
+			local leftOk, leftValue = pcall(function() return _HttpService:JSONDecode(leftText or "") end)
+			local rightOk, rightValue = pcall(function() return _HttpService:JSONDecode(rightText or "") end)
+			if not leftOk or not rightOk or type(leftValue) ~= "table" or type(rightValue) ~= "table" then return false end
+			return sameValue(leftValue, rightValue)
+		end
+		if stored == nil or requested == nil then return false end
+		if (stored.targetUserId or "") ~= recipientUserId then return false end
+		if (stored.actorProfileCode or "") ~= actorProfileCode then return false end
+		local storedProfile = stored.targetProfileCode or ""
+		if storedProfile ~= "" and resolvedProfile ~= "" and storedProfile ~= resolvedProfile then return false end
+		if (tonumber(stored.retentionDays) or 0) ~= (tonumber(requested.retentionDays) or 0) then return false end
+		return (stored.title or "") == (requested.title or "")
+			and (stored.message or "") == (requested.message or "")
+			and (stored.sender or "") == (requested.sender or "")
+			and (stored.sourceTemplateId or "") == (requested.sourceTemplateId or "")
+			and sameJson(stored.attachmentJson, requested.attachmentJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadFrozenBinding(string recipientUserId, string deliveryId)
+		-- Reads one recipient queue. It does not scan every account.
+		local state = _PersonalMailQueueStorageLogic:LoadState(recipientUserId)
+		if not state.ok then return state end
+		if state.data.receipts[deliveryId] ~= nil then
+			return { ok = false, code = "DELIVERY_BINDING_UNVERIFIED", deliveryId = deliveryId }
+		end
+		local existing = nil
+		for _, delivery in ipairs(state.data.deliveries or {}) do
+			if delivery.deliveryId == deliveryId then existing = delivery break end
+		end
+		if existing == nil then return { ok = true, code = "ABSENT", deliveryId = deliveryId } end
+		if existing.payloadKind ~= "FROZEN" or (existing.operationId or "") == "" then
+			return { ok = false, code = "DELIVERY_ID_CONFLICT", deliveryId = deliveryId, operationId = existing.operationId or "" }
+		end
+		local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:MailKey(existing.operationId))
+		if not loaded.ok or loaded.missing then
+			return { ok = false, code = "MAIL_PAYLOAD_UNAVAILABLE", operationId = existing.operationId, deliveryId = deliveryId }
+		end
+		return { ok = true, code = "FOUND", operationId = existing.operationId, deliveryId = deliveryId, delivery = existing, payload = loaded.data }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordUnconfirmed(table actor, string operationId, string deliveryId, string code)
+		-- A new intent that did not become the queued reward is not a confirmed payout.
+		_OperatorAccountAuditStorageLogic:Append(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "RESULT", "QUEUE"),
+			{ phase = "RESULT", operationId = operationId, action = "COMPENSATION_MAIL", effectState = "UNCONFIRMED",
+				deliveryId = deliveryId, code = code, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ConfirmedExisting(string operationId, string deliveryId, string recipientUserId)
+		-- Returns the reward that is already bound to this recipient and delivery id.
+		log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId .. " recipient=" .. recipientUserId
+			.. " delivery=" .. deliveryId .. " audit=existing")
+		return { ok = true, code = "QUEUE_CONFIRMED", operationId = operationId, effectState = "QUEUE_CONFIRMED",
+			auditState = "EXISTING", deliveryId = deliveryId, idempotent = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table QueueFrozen(string operatorUserId, string recipientUserId, string targetProfileCode, table payload, string deliveryId)
+		-- Freezes the approved reward. Later template edits do not change this delivery.
+		local authority = self:RequireMailAuthority(operatorUserId)
+		if not authority.ok then return authority end
+		if recipientUserId == "" or type(deliveryId) ~= "string" or #deliveryId < 8 or #deliveryId > 80
+			or string.match(deliveryId, "^[%w%:%-]+$") == nil then return { ok = false, code = "MAIL_IDENTITY_INVALID" } end
+		local actor = _OperatorAccountAuditStorageLogic:ResolveActor(operatorUserId)
+		if not actor.ok then return actor end
+		local recipient = self:ResolveRecipient(recipientUserId, targetProfileCode or "")
+		if not recipient.ok then return recipient end
+		local resolvedProfile = recipient.profileCode
+		authority = self:RequireMailAuthority(operatorUserId)
+		if not authority.ok then return authority end
+		local binding = self:ReadFrozenBinding(recipientUserId, deliveryId)
+		if not binding.ok then return binding end
+		if binding.code == "FOUND" then
+			local queuedProfile = binding.delivery.targetProfileCode or ""
+			if queuedProfile ~= "" and resolvedProfile ~= "" and queuedProfile ~= resolvedProfile then
+				return { ok = false, code = "DELIVERY_ID_CONFLICT", operationId = binding.operationId, deliveryId = deliveryId }
+			end
+			if not self:SameApproval(binding.payload, payload, recipientUserId, resolvedProfile, actor.profileCode) then
+				return { ok = false, code = "DELIVERY_ID_CONFLICT", operationId = binding.operationId, deliveryId = deliveryId }
+			end
+			return self:ConfirmedExisting(binding.operationId, deliveryId, recipientUserId)
+		end
+		local operationId = _UtilLogic:NewGuid()
+		payload.actorProfileCode = actor.profileCode
+		local intent = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", ""),
+			{ phase = "INTENT", operationId = operationId, action = "COMPENSATION_MAIL", actor = { profileCode = actor.profileCode, userId = operatorUserId },
+				target = { profileCode = resolvedProfile, userId = recipientUserId }, payload = payload, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+		if not intent.ok then return { ok = false, code = "AUDIT_UNAVAILABLE" } end
+		local stored = self:StorePayload(operationId, payload, resolvedProfile, recipientUserId)
+		if not stored.ok then return { ok = false, code = stored.code, operationId = operationId, effectState = "INTENT_COMMITTED" } end
+		local queued = _PersonalMailQueueStorageLogic:QueueFrozen(recipientUserId, operationId, deliveryId, resolvedProfile, _UtcSchedulePolicyLogic:NowUtcMs())
+		if queued.ok and queued.operationId == operationId and (queued.code == "OK" or queued.code == "ALREADY_QUEUED") then
+			local result = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "RESULT", "QUEUE"),
+				{ phase = "RESULT", operationId = operationId, action = "COMPENSATION_MAIL", effectState = "QUEUE_CONFIRMED", deliveryId = deliveryId,
+					atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+			log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId .. " recipient=" .. recipientUserId
+				.. " delivery=" .. deliveryId .. " audit=" .. tostring(result.ok))
+			return { ok = true, code = "QUEUE_CONFIRMED", operationId = operationId, effectState = "QUEUE_CONFIRMED",
+				auditState = result.ok and "RESULT_COMMITTED" or "RESULT_PENDING", deliveryId = deliveryId }
+		end
+		local failureCode = queued.code or "PERSONAL_MAIL_CONFLICT"
+		if failureCode == "DELIVERY_ID_CONFLICT" then
+			local again = self:ReadFrozenBinding(recipientUserId, deliveryId)
+			if again.ok and again.code == "FOUND"
+				and self:SameApproval(again.payload, payload, recipientUserId, resolvedProfile, actor.profileCode) then
+				local againProfile = again.delivery.targetProfileCode or ""
+				if againProfile == "" or resolvedProfile == "" or againProfile == resolvedProfile then
+					self:RecordUnconfirmed(actor, operationId, deliveryId, failureCode)
+					return self:ConfirmedExisting(again.operationId, deliveryId, recipientUserId)
+				end
+			end
+		end
+		self:RecordUnconfirmed(actor, operationId, deliveryId, failureCode)
+		return { ok = false, code = failureCode, operationId = operationId, effectState = "UNCONFIRMED", deliveryId = deliveryId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table QueueFromCommand(string operatorUserId, table tokens)
+		-- Personal operator mail always uses the frozen payload. A disabled flag blocks the send.
+		local targetUserId = tokens[2] or ""
+		local templateId = tokens[3] or ""
+		local deliveryId = tokens[4] or ""
+		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_COMPENSATION_MAIL_ENABLED") then
+			return { ok = false, code = "FEATURE_DISABLED" }
+		end
+		local snapshot = self:SnapshotTemplate(templateId)
+		if not snapshot.ok then return snapshot end
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(deliveryId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+		return self:QueueFrozen(operatorUserId, targetUserId, "", snapshot.payload, deliveryId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StageFrozen(Entity owner, table mailData, table delivery)
+		local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:MailKey(delivery.operationId or ""))
+		if not loaded.ok or loaded.missing then return { ok = false, code = "MAIL_PAYLOAD_UNAVAILABLE" } end
+		local payload = loaded.data
+		if payload.targetUserId ~= "" and payload.targetUserId ~= owner.PlayerComponent.UserId then return { ok = false, code = "MAIL_IDENTITY_INVALID" } end
+		if payload.targetProfileCode ~= "" and payload.targetProfileCode ~= owner.PlayerComponent.ProfileCode then return { ok = false, code = "TARGET_IDENTITY_MISMATCH" } end
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		local activeCount = 0
+		for mailId, mail in pairs(mailData.mails or {}) do
+			if mailId ~= "schemaVersion" and not mail.revoked and (mail.expiresAtUtcMs or 0) > now then activeCount = activeCount + 1 end
+		end
+		if activeCount >= _GeneralMailLogic.MaxMailboxEntries then return { ok = false, code = "MAILBOX_FULL" } end
+		local deliveryId = delivery.deliveryId or ""
+		if mailData.delivered[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED", duplicate = true } end
+		local mailId = "mail:" .. deliveryId
+		local retention = math.max(1, math.floor(tonumber(payload.retentionDays) or 7))
+		mailData.mails[mailId] = { mailId = mailId, templateId = payload.sourceTemplateId or "", title = payload.title or "",
+			message = payload.message or "", sender = payload.sender or "", attachmentJson = payload.attachmentJson or "{}",
+			createdAtUtcMs = now, expiresAtUtcMs = now + retention * 86400000, read = false, claimed = false, revoked = false,
+			payloadKind = "FROZEN", operatorOperationId = payload.operationId, operatorActorProfileCode = payload.actorProfileCode or "" }
+		mailData.delivered[deliveryId] = now
+		local receipt = _OperatorOperationReceiptLogic:Build(owner.PlayerComponent.ProfileCode, payload.operationId, "MAIL_DELIVERED",
+			{ deliveryId = deliveryId, mailId = mailId, atUtcMs = now })
+		if not receipt.ok then return receipt end
+		return { ok = true, code = "OK", receipt = receipt, operationId = payload.operationId, actorProfileCode = payload.actorProfileCode or "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DescribeDelivery(string recipientUserId, string deliveryId, table mailbox)
+		-- Reports one confirmed stage. Queued, delivered, and claimed are never combined.
+		local state = _PersonalMailQueueStorageLogic:LoadState(recipientUserId)
+		if not state.ok then return state end
+		local mail = nil
+		if mailbox ~= nil and type(mailbox.mails) == "table" then mail = mailbox.mails["mail:" .. deliveryId] end
+		if mail ~= nil and mail.claimed == true then return { ok = true, code = "OK", stage = "CLAIMED", deliveryId = deliveryId } end
+		if mail ~= nil then return { ok = true, code = "OK", stage = "DELIVERED", deliveryId = deliveryId } end
+		for _, delivery in ipairs(state.data.deliveries or {}) do
+			if delivery.deliveryId == deliveryId then return { ok = true, code = "OK", stage = "QUEUED", deliveryId = deliveryId } end
+		end
+		if state.data.receipts[deliveryId] ~= nil then return { ok = true, code = "OK", stage = "DELIVERED", deliveryId = deliveryId } end
+		return { ok = false, code = "DELIVERY_NOT_FOUND", deliveryId = deliveryId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveProfile(string profileCode)
+		-- The live profile must match before a reward is frozen. A display name is never a recipient.
+		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+		local found = _UserService:GetUserByProfileCode(profileCode)
+		if found == nil or found.ProfileCode ~= profileCode or (found.UserId or "") == "" then
+			return { ok = false, code = "PROFILE_USER_ID_UNRESOLVED", targetProfileCode = profileCode }
+		end
+		return { ok = true, code = "OK", profileCode = found.ProfileCode, userId = found.UserId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PreviewForProfile(string operatorUserId, table request)
+		-- Freezes the template that the operator is reviewing. A later template edit does not replace it.
+		local authority = self:RequireMailAuthority(operatorUserId)
+		if not authority.ok then return authority end
+		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local resolved = self:ResolveProfile(request.targetProfileCode or "")
+		if not resolved.ok then return resolved end
+		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", 180)
+		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local snapshot = self:SnapshotTemplate(request.templateId or "")
+		if not snapshot.ok then return snapshot end
+		local previewId = _UtilLogic:NewGuid()
+		local deliveryId = "mail-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		local payload = snapshot.payload
+		payload.operatorReason = reason
+		payload.caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80)
+		self.Previews[previewId] = { actorUserId = operatorUserId, recipientUserId = resolved.userId, targetProfileCode = resolved.profileCode,
+			templateId = request.templateId, payload = payload, deliveryId = deliveryId,
+			expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs() }
+		return { ok = true, code = "OK", previewId = previewId, deliveryId = deliveryId, targetProfileCode = resolved.profileCode,
+			title = payload.title, message = payload.message, attachmentJson = payload.attachmentJson,
+			retentionDays = payload.retentionDays, expiresAtUtcMs = self.Previews[previewId].expires }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitPreview(string operatorUserId, table request)
+		-- Sends the approved frozen payload. It does not read the template again.
+		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local preview = self.Previews[request.previewId or ""]
+		if preview == nil or preview.actorUserId ~= operatorUserId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
+			return { ok = false, code = "PREVIEW_STALE" }
+		end
+		local clientActionId = request.clientActionId or ""
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local result = self:QueueFrozen(operatorUserId, preview.recipientUserId, preview.targetProfileCode, preview.payload, preview.deliveryId)
+		if result.ok then self.Previews[request.previewId] = nil end
+		result.targetProfileCode = preview.targetProfileCode
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StatusForActor(string operatorUserId, string targetProfileCode, string deliveryId)
+		-- Reports one delivery for the resolved account. It does not queue another reward.
+		local authority = self:RequireMailAuthority(operatorUserId)
+		if not authority.ok then return authority end
+		local resolved = self:ResolveProfile(targetProfileCode)
+		if not resolved.ok then return resolved end
+		local described = self:DescribeDelivery(resolved.userId, deliveryId, nil)
+		described.targetProfileCode = resolved.profileCode
+		return described
+	end
+end

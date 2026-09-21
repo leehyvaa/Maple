@@ -6,10 +6,10 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 	property table Stages = nil
 
 	method boolean EnsureLoaded()
-		-- Publish all forty definitions atomically; a missing stage must block the generation pool.
+		-- Publish all fifty definitions atomically; a missing stage must block the generation pool.
 		if self.Families ~= nil then return true end
 		local data = _DataService:GetTable("UniqueSkillEvolutionData")
-		if data == nil or data:GetRowCount() ~= 40 then return false end
+		if data == nil or data:GetRowCount() ~= 50 then return false end
 		local families, stages, orders, familyOrders = {}, {}, {}, {}
 		local required = {
 			vitality={"healHpBp","healMagicBp","thresholdBp","regenHpBp","regenSec","durationSec","hpBonusBp","hasteBp","auraBp","lifestealBp","overhealBp","shieldCapBp","radius","targets"},
@@ -31,7 +31,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			local order = tonumber(data:GetCell(row, "sortOrder"))
 			local id = data:GetCell(row, "stageSkillId")
 			local mode = data:GetCell(row, "activationMode")
-			if not allowed[family] or stage == nil or stage < 1 or stage > 4 or stage ~= math.floor(stage)
+			if not allowed[family] or stage == nil or stage < 1 or stage > 5 or stage ~= math.floor(stage)
 				or order == nil or order < 1 or order > 10 or order ~= math.floor(order)
 				or id ~= "unique_v2_" .. family .. "_s" .. tostring(math.floor(stage))
 				or stages[id] ~= nil or data:GetCell(row, "enabled") ~= "true"
@@ -75,10 +75,10 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		for index = 1, 10 do
 			local family = families[orders[index] or ""]
 			if family == nil then return false end
-			for stage = 1, 4 do if family[stage] == nil then return false end end
+			for stage = 1, 5 do if family[stage] == nil then return false end end
 		end
 		self.Families, self.Order, self.Stages = families, orders, stages
-		log("DE-UNIQUE CATALOG_READY families=10 stages=40 maxLevel=4")
+		log("DE-UNIQUE CATALOG_READY families=10 stages=50 maxLevel=5")
 		return true
 	end
 
@@ -89,13 +89,67 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		if stage ~= nil then return _MasterDataValueLogic:CopyValue(stage) end
 		local family = self.Families[id or ""]
 		if family == nil then return nil end
-		return _MasterDataValueLogic:CopyValue(family[math.max(1, math.min(4, math.floor(level or 1)))])
+		return _MasterDataValueLogic:CopyValue(family[math.max(1, math.min(5, math.floor(level or 1)))])
 	end
 
 	method table GetIds()
 		-- Equal weight, stable authored order, no silent partial fallback on failed validation.
 		if not self:EnsureLoaded() then return {} end
 		return _MasterDataValueLogic:CopyValue(self.Order)
+	end
+
+	method integer GetUnlockedLevel(table character)
+		-- Preserve every previously unlocked stage, including legacy promotion/level mismatches.
+		return math.max(1, math.min(5, math.floor(math.max(tonumber(character.uniqueSkillLevel) or 1,
+			(tonumber(character.promotion) or 0) + 1))))
+	end
+
+	method table GetEquipped(table character)
+		-- An absent selection keeps the skill used before the selection feature was introduced.
+		local unlocked = self:GetUnlockedLevel(character)
+		local family = self:Get(character.uniqueSkillId or "", unlocked)
+		if family == nil then return nil end
+		local selected = self:Get(character.equippedUniqueSkillId or "", 1)
+		if selected ~= nil and selected.id == family.id and selected.stage <= unlocked
+			and selected.stageSkillId == character.equippedUniqueSkillId then return selected end
+		return self:Get(family.id, math.max(1, math.min(unlocked, tonumber(character.uniqueSkillLevel) or 1)))
+	end
+
+	method boolean NormalizeSelection(table character)
+		-- Store the family, highest unlocked stage and equipped stage independently.
+		local equipped = self:GetEquipped(character)
+		if equipped == nil then return false end
+		local unlocked = self:GetUnlockedLevel(character)
+		local changed = character.uniqueSkillId ~= equipped.id or character.uniqueSkillLevel ~= unlocked
+			or character.equippedUniqueSkillId ~= equipped.stageSkillId
+		character.uniqueSkillId = equipped.id
+		character.uniqueSkillLevel = unlocked
+		character.equippedUniqueSkillId = equipped.stageSkillId
+		return changed
+	end
+
+	method table GetUnlockedSkills(table character)
+		-- Return independently selectable skills in lineage order, without granting general slots.
+		local result = {}
+		local family = self:Get(character.uniqueSkillId or "", 1)
+		if family == nil then return result end
+		for stage = 1, self:GetUnlockedLevel(character) do table.insert(result, self:Get(family.id, stage)) end
+		return result
+	end
+
+	method string ValidateSelection(table character, string skillId, boolean hasActiveJob)
+		-- Authority checks are shared by the server mutation and the maintenance UI.
+		if character == nil then return "CHARACTER_NOT_FOUND" end
+		if character.retired == true then return "CHARACTER_RETIRED" end
+		if (character.runLockId or "") ~= "" then return "CHARACTER_RUN_LOCKED" end
+		if hasActiveJob then return "CHARACTER_JOB_LOCKED" end
+		local rule = self:Get(skillId, 1)
+		local family = self:Get(character.uniqueSkillId or "", 1)
+		if rule == nil or family == nil or rule.stageSkillId ~= skillId or rule.id ~= family.id then
+			return "UNIQUE_SKILL_INVALID"
+		end
+		if rule.stage > self:GetUnlockedLevel(character) then return "UNIQUE_SKILL_LOCKED" end
+		return "OK"
 	end
 
 	method table GetPresentation(string id, integer level)
@@ -122,7 +176,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			if value==nil then return "?" end
 			return string.format("%g",percent=="%" and value/100 or value)
 		end)
-		return rule.name.." · "..tostring(rule.stage).."차 (Lv"..tostring(rule.stage).."/4)\n"..body
+		return rule.name.." · "..tostring(rule.stage).."단계 (Lv"..tostring(rule.stage).."/5)\n"..body
 			..(rule.activationMode=="PASSIVE" and "\n패시브: MP·행동 비용 없음." or "\n발동 조건 충족 시 MP 3을 소모해 자동 시전.")
 	end
 end

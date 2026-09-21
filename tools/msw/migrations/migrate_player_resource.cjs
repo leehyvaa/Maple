@@ -4,7 +4,7 @@ const componentPath = "RootDesk/MyDesk/Player/PlayerResourceComponent.mlua";
 const supportPath = "RootDesk/MyDesk/Player/PlayerResourceSupportLogic.mlua";
 
 const keepOnComponent = new Set(["Hydrate", "GetData"]);
-const keepBodyOnComponent = new Set(["MigrateToCurrent", "OfferFirstNormalEscapeRewardOnce", "ResolveBossMaterialPityOnce"]);
+const keepBodyOnComponent = new Set(["MigrateToCurrent", "ResolveBossMaterialPityOnce"]);
 
 let component = fs.readFileSync(componentPath, "utf8").replace(/\r\n/g, "\n");
 let support = fs.readFileSync(supportPath, "utf8").replace(/\r\n/g, "\n");

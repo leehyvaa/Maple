@@ -1,4 +1,4 @@
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 function patchHeaderLayout(b) {
   const root='ScreenRoot/Window', command=root+'/CommandPanel', header=root+'/HeaderStatus';
   // One non-rendering layout root keeps the resource bindings and delta templates intact.
@@ -23,6 +23,24 @@ function patchHeaderLayout(b) {
   b.patch(target,{anchor:'top-right',pivot:[1,1],pos:[-122,-18],rect_size:[190,88],display_order:1500});
   return b;
 }
+function patchFootprintTooltip(b) {
+  const tip='ScreenRoot/Window/TraceTooltip', content=tip+'/Content';
+  // Patch this subtree independently: do not restore the older full-screen layout on existing UIs.
+  if (!b.find(tip)) b.panel(tip,{rect_size:[660,230],color:'#211B15',alpha:0.98,raycast:true,enable:false,display_order:2600});
+  b.patch(tip,{rect_size:[660,230],enable:false});
+  b.patchComponent(tip,'MOD.Core.SpriteGUIRendererComponent',{RaycastTarget:true});
+  b.upsertComponent(tip,'MOD.Core.UITouchReceiveComponent',{Enable:true});
+  if (b.find(tip+'/Text')) b.remove(tip+'/Text');
+  b.scrollLayout(content,{anchor:'top-left',pos:[16,-16],rect_size:[628,198],layout_type:1,spacing:0,padding:[0,0,0,0],v_scroll_dir:3});
+  b.upsertComponent(content,'MOD.Core.SpriteGUIRendererComponent',{
+    ...b.getComponent(tip,'MOD.Core.SpriteGUIRendererComponent'),RaycastTarget:true,Color:{r:1,g:1,b:1,a:0}
+  });
+  b.patchComponent(content,'MOD.Core.ScrollLayoutGroupComponent',{ChildAlignment:0,ScrollBarVisible:1,ScrollBarThickness:10});
+  b.upsertComponent(content,'MOD.Core.MaskComponent',{Enable:true,Shape:0,Padding:{left:0,right:0,top:0,bottom:0},Softness:{x:0,y:0}});
+  b.text(content+'/Text','',{anchor:'top-left',pos:[0,0],rect_size:[612,198],size:21,color:'#F3E5CA',alignment:0,overflow:0});
+  b.patchComponent(content+'/Text','MOD.Core.TextGUIRendererComponent',{IsRichText:false,BestFit:false,SizeFit:false});
+  return b;
+}
 function patchJournal(b) {
   patchHeaderLayout(b);
   const root='ScreenRoot/Window', map=root+'/MapPanel', graph=map+'/GraphClip/GraphHost';
@@ -42,11 +60,14 @@ function patchJournal(b) {
   b.sprite(graph+'/FootprintLayer/Template/Glow',{rect_size:[50,58],image_ruid:'d6472fa501f54833b037f1af514594f6',sprite_type:0,color:'#FFF7CF',alpha:1,raycast:false,enable:false});
   b.upsertComponent(graph+'/FootprintLayer/Template/Glow','MOD.Core.CanvasGroupComponent',{GroupAlpha:0,BlocksRaycasts:false,Interactable:false});
   b.polygon(graph+'/FootprintLayer/Template/BloodDrop',{pos:[22,-7],rect_size:[16,22],points:[[0,11],[-6,1],[-7,-3],[-5,-8],[0,-10],[5,-8],[7,-3],[6,1]],color:'#C94B4B',enable:false});
-  b.panel(root+'/TraceTooltip',{rect_size:[520,230],color:'#211B15',alpha:0.98,raycast:false,enable:false,display_order:2600});
-  b.text(root+'/TraceTooltip/Text','',{rect_size:[490,206],size:21,color:'#F3E5CA',alignment:3,overflow:1});
+  patchFootprintTooltip(b);
   return b;
 }
-module.exports={patchJournal,patchHeaderLayout};
-if(require.main===module) patchJournal(UIBuilder.read('ui/ManualExplorationUI.ui')).write('ui/ManualExplorationUI.ui',{
-  bind:{mlua:'RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua',props:{AbandonButton:'ScreenRoot/Window/AbandonButton'}}
-});
+module.exports={patchJournal,patchHeaderLayout,patchFootprintTooltip};
+if(require.main===module) {
+  const b=UIBuilder.read('ui/ManualExplorationUI.ui');
+  if(process.argv.includes('--footprints-only')) patchFootprintTooltip(b).write('ui/ManualExplorationUI.ui');
+  else patchJournal(b).write('ui/ManualExplorationUI.ui',{
+    bind:{mlua:'RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua',props:{AbandonButton:'ScreenRoot/Window/AbandonButton'}}
+  });
+}

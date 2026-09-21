@@ -59,6 +59,17 @@ script GameRequestBridgeFeatureLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestClaimObjectiveChoice(GameRequestBridgeComponent s, string objectiveId, string choiceId, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ objectiveId, choiceId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimObjectiveChoice", function()
+			_GameRequestBridgeObjectiveLogic:ClaimObjectiveChoice(s, callerUserId, objectiveId, choiceId, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestClaimAllObjectives(GameRequestBridgeComponent s, string kind, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
@@ -199,6 +210,94 @@ script GameRequestBridgeFeatureLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestListOperatorPlayers(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestListOperatorPlayers", function()
+			_GameRequestBridgeOperatorLogic:ListPlayers(s, callerUserId, payloadJson, requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetOperatorPlayerDetail(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorPlayerDetail", function()
+			_GameRequestBridgeOperatorLogic:GetPlayerDetail(s, callerUserId, payloadJson, requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPreviewOperatorAssetAction(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPreviewOperatorAssetAction", function()
+			_GameRequestBridgeOperatorLogic:PreviewReclaim(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCommitOperatorAction(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCommitOperatorAction", function()
+			_GameRequestBridgeOperatorLogic:CommitReclaim(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetOperatorOperation(GameRequestBridgeComponent s, string operationId, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ operationId, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorOperation", function()
+			_GameRequestBridgeOperatorLogic:GetOperation(s, callerUserId, operationId, requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCancelOperatorOperation(GameRequestBridgeComponent s, string operationId, string reason, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ operationId, reason, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCancelOperatorOperation", function()
+			_GameRequestBridgeOperatorLogic:CancelOperation(s, callerUserId, operationId, reason, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestListOperatorAudit(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestListOperatorAudit", function()
+			_GameRequestBridgeOperatorLogic:ListAudit(s, callerUserId, payloadJson, requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestRestoreOperatorAssets(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestRestoreOperatorAssets", function()
+			_GameRequestBridgeOperatorLogic:RestoreAssets(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestAcceptQuest(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
@@ -217,6 +316,116 @@ script GameRequestBridgeFeatureLogic extends Logic
 		local callerUserId = senderUserId
 		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestAbandonQuest", function()
 			_GameRequestBridgeObjectiveLogic:MutateQuest(s, callerUserId, objectiveId, "Abandon", clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetOperatorWorkbench(GameRequestBridgeComponent s, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorWorkbench", function()
+			_GameRequestBridgeOperatorLogic:GetWorkbench(s, callerUserId, requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPreviewOperatorCompensation(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPreviewOperatorCompensation", function()
+			_GameRequestBridgeOperatorLogic:PreviewCompensation(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCommitOperatorCompensation(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCommitOperatorCompensation", function()
+			_GameRequestBridgeOperatorLogic:CommitCompensation(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetOperatorCompensationStatus(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorCompensationStatus", function()
+			_GameRequestBridgeOperatorLogic:CompensationStatus(s, callerUserId, payloadJson, requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPreviewOperatorRestore(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPreviewOperatorRestore", function()
+			_GameRequestBridgeOperatorLogic:PreviewRestore(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCommitOperatorRestore(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCommitOperatorRestore", function()
+			_GameRequestBridgeOperatorLogic:CommitRestore(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetOperatorAuditDetail(GameRequestBridgeComponent s, string operationId, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ operationId, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorAuditDetail", function()
+			_GameRequestBridgeOperatorLogic:AuditDetail(s, callerUserId, operationId, requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestExecuteOperatorForm(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestExecuteOperatorForm", function()
+			_GameRequestBridgeOperatorLogic:ExecuteForm(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestBeginOperatorAccountExport(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestBeginOperatorAccountExport", function()
+			_GameRequestBridgeOperatorLogic:BeginExport(s, callerUserId, payloadJson, requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetOperatorAccountExportPart(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorAccountExportPart", function()
+			_GameRequestBridgeOperatorLogic:ExportPart(s, callerUserId, payloadJson, requestId)
 		end)
 	end
 

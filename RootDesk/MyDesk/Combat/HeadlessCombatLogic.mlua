@@ -55,7 +55,7 @@ script HeadlessCombatLogic extends Logic
 		self.MaxUnits = _CombatRuntimeCatalogLogic:GetInteger("MAX_UNITS")
 		self.MaxProjectiles = _CombatRuntimeCatalogLogic:GetInteger("MAX_PROJECTILES")
 		self.MaxEffectDepth = _CombatRuntimeCatalogLogic:GetInteger("MAX_EFFECT_DEPTH")
-		self.SimRuleVersion = "placement-hex-56-monster-skills-v9"
+		self.SimRuleVersion = "placement-hex-56-inherited-unique-v11"
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		local units = self:BuildUnits(combatantSnapshots, encounter)
 		_PlacementCombatGridLogic:InitializeUnits(units, combatantSnapshots)
@@ -100,7 +100,7 @@ script HeadlessCombatLogic extends Logic
 			_HeadlessCombatResultLogic:PushCue(cues, { type = "SPAWN", tick = 0, unitId = unit.id, team = unit.team,
 				cell = unit.cell, rangeCells = unit.rangeCells, displayName = unit.displayName or "",
 				monsterId = unit.monsterId or "", positionMilli = unit.positionMilli, maxHp = unit.maxHp,
-				currentHp = unit.hp,
+				currentHp = unit.hp, boss = unit.boss == true,
 				mp = unit.mp or 0, maxMp = unit.maxMp or 0,
 				basicMotion = unit.basicSkill ~= nil and unit.basicSkill.id == "BASIC_MAGIC" and "heal"
 					or (unit.ranged and "shoot1" or "swingO1"),
@@ -137,7 +137,13 @@ script HeadlessCombatLogic extends Logic
 			end
 			if self:IsBattleActionStepDue(units, tick, moveStepMaxTicks) then
 				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
-				_HeadlessCombatResultLogic:MarkDeaths(units, cues, tick)
+				-- Actions can kill the last unit on either team. Resolve that terminal state on the
+				-- same tick so later status/projectile wakes cannot change an already-finished battle.
+				winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
+				if winner ~= "TIMEOUT" then
+					endTick = tick
+					break
+				end
 				-- Retired horizontal MOVE_TO producer; CELL_MOVE is emitted by the grid.
 				-- self:EmitMovementGoalCues(units, cues, tick, movementCueInterval, moveStepMaxTicks)
 			end
@@ -204,6 +210,12 @@ script HeadlessCombatLogic extends Logic
 		local nextTick = maxTicks + 1
 		for _, unit in ipairs(units) do
 			if unit.alive then
+				if unit.evolution ~= nil then
+					nextTick = math.min(nextTick,
+						_UniqueSkillEvolutionCombatLogic:FindNextRelevantTick(unit, currentTick, maxTicks))
+				end
+				nextTick = math.min(nextTick,
+					_MonsterSkillCombatLogic:FindNextRelevantTick(unit, currentTick, maxTicks))
 				for _, buff in pairs(unit.uniqueTimedBonuses or {}) do
 					nextTick = math.min(nextTick, math.max(currentTick + 1, buff.expireTick))
 				end

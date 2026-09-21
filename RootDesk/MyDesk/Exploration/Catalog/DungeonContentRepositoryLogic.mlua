@@ -138,7 +138,11 @@ script DungeonContentRepositoryLogic extends Logic
 		if not self:EnsureLoaded() then
 			return {}
 		end
-		local pool = self.DungeonMonsterPools[dungeonId]
+		local resolvedId = dungeonId
+		if string.sub(resolvedId or "", 1, 8) == "DUN_MUT_" then
+			resolvedId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(resolvedId, "HIGHEST")
+		end
+		local pool = self.DungeonMonsterPools[resolvedId]
 		if pool == nil then
 			return {}
 		end
@@ -149,13 +153,21 @@ script DungeonContentRepositoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetDungeonHiddenBossPool(string dungeonId)
 		if not self:EnsureLoaded() then return {} end
-		return _MasterDataValueLogic:CopyValue(self.DungeonHiddenBossPools[dungeonId] or {})
+		local resolvedId = dungeonId
+		if string.sub(resolvedId or "", 1, 8) == "DUN_MUT_" then
+			resolvedId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(resolvedId, "HIGHEST")
+		end
+		return _MasterDataValueLogic:CopyValue(self.DungeonHiddenBossPools[resolvedId] or {})
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetDungeonDimensionalBossPool(string dungeonId)
 		if not self:EnsureLoaded() then return {} end
-		return _MasterDataValueLogic:CopyValue(self.DungeonDimensionalBossPools[dungeonId] or {})
+		local resolvedId = dungeonId
+		if string.sub(resolvedId or "", 1, 8) == "DUN_MUT_" then
+			resolvedId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(resolvedId, "HIGHEST")
+		end
+		return _MasterDataValueLogic:CopyValue(self.DungeonDimensionalBossPools[resolvedId] or {})
 	end
 
 	@ExecSpace("ServerOnly")

@@ -109,6 +109,10 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             """
             _PresentationCopyCatalogLogic = { Text = function(self,key) return key end }
             _IllustratedLoadingLogic = { Complete = function() end }
+            _HeadquartersExplorationEntryLogic = { ResetSession = function() end }
+            _UITransitionStatusLogic = { IsIdle = function() return true end }
+            _UIScreenHistoryLogic = { CaptureCurrent = function() end }
+            _WarehouseItemDialogLogic = { Close = function() end }
             _FeatureClientLogic = { ApplySnapshot = function() end }
             _HeadquartersLifecycleSupportLogic.ScheduleEntryWarmup = function() end
             _HeadquartersNavigationSupportLogic = { RefreshResourceHud = function() end, Navigate = function() end }
@@ -161,6 +165,11 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             view.Navigate = function(self, screen, state, push)
                 _HeadquartersNavigationSupportLogic:Navigate(self, screen, state, push)
             end
+            _UIScreenDismissLogic = {Back=function()
+                -- Port the completed shared-history dispatch: OpenVisit routes HOME through
+                -- OPEN_PRODUCT_HOME, whose coordinator handler calls the authored HQ Open/Navigate path.
+                _HeadquartersUILogic:Open('HOME')
+            end}
             view.GetBridge = function() return {} end
             view.RefreshResourceHud = function(self)
                 _test_home_refreshes = _test_home_refreshes + 1

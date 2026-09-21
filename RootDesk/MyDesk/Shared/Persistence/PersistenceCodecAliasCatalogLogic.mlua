@@ -5,9 +5,15 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 
 	property string LegacyCharactersCodecId = "CHARACTERS_TEXT_KEYS_2"
 
-	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_3"
+	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_4"
+
+	property string NextActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_5"
+
+	property string PreviousActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_3"
 
 	property string LegacyActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_2"
+
+	property string RunHistoryCodecId = "RUN_HISTORY_TEXT_KEYS_1"
 
 	-- Alias rows describe current text-key codecs and frozen legacy decodable codecs.
 
@@ -36,11 +42,17 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 				.. tostring(#self.OrderedByCodec[self.CharactersCodecId])
 				.. " legacyCharacters=" .. tostring(#self.OrderedByCodec[self.LegacyCharactersCodecId])
 				.. " activeRun=" .. tostring(#self.OrderedByCodec[self.ActiveRunCodecId])
+				.. " nextActiveRun=" .. tostring(#self.OrderedByCodec[self.NextActiveRunCodecId])
+				.. " previousActiveRun=" .. tostring(#self.OrderedByCodec[self.PreviousActiveRunCodecId])
 				.. " legacyActiveRun=" .. tostring(#self.OrderedByCodec[self.LegacyActiveRunCodecId])
+				.. " runHistory=" .. tostring(#self.OrderedByCodec[self.RunHistoryCodecId])
 				.. " fingerprints=" .. tostring(self.FingerprintsByCodec[self.CharactersCodecId])
 				.. "," .. tostring(self.FingerprintsByCodec[self.LegacyCharactersCodecId])
 				.. "," .. tostring(self.FingerprintsByCodec[self.ActiveRunCodecId])
+				.. "," .. tostring(self.FingerprintsByCodec[self.NextActiveRunCodecId])
+				.. "," .. tostring(self.FingerprintsByCodec[self.PreviousActiveRunCodecId])
 				.. "," .. tostring(self.FingerprintsByCodec[self.LegacyActiveRunCodecId])
+				.. "," .. tostring(self.FingerprintsByCodec[self.RunHistoryCodecId])
 				.. " source=PersistenceCodecAliasData")
 		else
 			log_error("DE-DATA PERSISTENCE_CODEC_ALIASES_INVALID code=" .. tostring(self.LastErrorCode))
@@ -97,37 +109,55 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 			[self.CharactersCodecId] = true,
 			[self.LegacyCharactersCodecId] = true,
 			[self.ActiveRunCodecId] = true,
-			[self.LegacyActiveRunCodecId] = true
+			[self.NextActiveRunCodecId] = true,
+			[self.PreviousActiveRunCodecId] = true,
+			[self.LegacyActiveRunCodecId] = true,
+			[self.RunHistoryCodecId] = true
 		}
 		local ordered = {
 			[self.CharactersCodecId] = {},
 			[self.LegacyCharactersCodecId] = {},
 			[self.ActiveRunCodecId] = {},
-			[self.LegacyActiveRunCodecId] = {}
+			[self.NextActiveRunCodecId] = {},
+			[self.PreviousActiveRunCodecId] = {},
+			[self.LegacyActiveRunCodecId] = {},
+			[self.RunHistoryCodecId] = {}
 		}
 		local seenPropertyByCodec = {
 			[self.CharactersCodecId] = {},
 			[self.LegacyCharactersCodecId] = {},
 			[self.ActiveRunCodecId] = {},
-			[self.LegacyActiveRunCodecId] = {}
+			[self.NextActiveRunCodecId] = {},
+			[self.PreviousActiveRunCodecId] = {},
+			[self.LegacyActiveRunCodecId] = {},
+			[self.RunHistoryCodecId] = {}
 		}
 		local seenOrderByCodec = {
 			[self.CharactersCodecId] = {},
 			[self.LegacyCharactersCodecId] = {},
 			[self.ActiveRunCodecId] = {},
-			[self.LegacyActiveRunCodecId] = {}
+			[self.NextActiveRunCodecId] = {},
+			[self.PreviousActiveRunCodecId] = {},
+			[self.LegacyActiveRunCodecId] = {},
+			[self.RunHistoryCodecId] = {}
 		}
 		local rowCounts = {
 			[self.CharactersCodecId] = 0,
 			[self.LegacyCharactersCodecId] = 0,
 			[self.ActiveRunCodecId] = 0,
-			[self.LegacyActiveRunCodecId] = 0
+			[self.NextActiveRunCodecId] = 0,
+			[self.PreviousActiveRunCodecId] = 0,
+			[self.LegacyActiveRunCodecId] = 0,
+			[self.RunHistoryCodecId] = 0
 		}
 		local maximumOrders = {
 			[self.CharactersCodecId] = 0,
 			[self.LegacyCharactersCodecId] = 0,
 			[self.ActiveRunCodecId] = 0,
-			[self.LegacyActiveRunCodecId] = 0
+			[self.NextActiveRunCodecId] = 0,
+			[self.PreviousActiveRunCodecId] = 0,
+			[self.LegacyActiveRunCodecId] = 0,
+			[self.RunHistoryCodecId] = 0
 		}
 		for row = 1, data:GetRowCount() do
 			local codecId = data:GetCell(row, "codecId") or ""
@@ -183,6 +213,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 	method boolean IsCurrentCodec(string codecId)
 		-- Returns whether the current state satisfies the current codec condition.
 		return codecId == self.CharactersCodecId or codecId == self.ActiveRunCodecId
+			or codecId == self.RunHistoryCodecId
 	end
 
 	@ExecSpace("ServerOnly")
@@ -195,6 +226,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 	method boolean IsWritable(string codecId)
 		-- Returns true only for current writable codecs.
 		return codecId == self.CharactersCodecId or codecId == self.ActiveRunCodecId
+			or codecId == self.RunHistoryCodecId
 	end
 
 	@ExecSpace("ServerOnly")

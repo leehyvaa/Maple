@@ -2,7 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 const { R } = require("./lib/dungeon_explorers_theme.cjs");
 const { applySimpleFantasyTheme } = require("./lib/apply_simplefantasy_theme.cjs");
 const registry = require("./canonical_ui_registry.json");

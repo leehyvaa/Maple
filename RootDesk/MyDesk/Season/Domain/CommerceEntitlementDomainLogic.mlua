@@ -305,6 +305,9 @@ script CommerceEntitlementDomainLogic extends Logic
 		-- Bind idempotency to the exact product and quantity. Reusing an action ID
 		-- with a different batch must never inherit the first successful response.
 		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(resourceData, opKey, fingerprint, nil)
+		_PlayerResourceSupportLogic:SupportAppendReceipt(resourceData,{kind="SHOP_PURCHASE",requestId=operationId,
+			subjectId=productId,currencyKey=product.currencyKey,totalPrice=totalPrice,quantity=totalGrantQuantity,
+			grantItemId=product.grantItemId,grantKind=product.grantKind,atUtcMs=nowUtcMs})
 		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
 			productId = product.productId, displayName = product.displayName,
@@ -323,75 +326,6 @@ script CommerceEntitlementDomainLogic extends Logic
 			return ""
 		end
 		return _PresentationAssetCatalogLogic:GetRuid("COSMETIC." .. cosmeticId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ClaimFirstEscapeRewardState(table resourceDataIn, table inventoryDataIn, string offerId, string skillId, string operationId, integer nowUtcMs)
-		local resourceData = resourceDataIn
-		local inventoryData = inventoryDataIn
-		-- Claims one of the three server-owned starter stones. The client supplies IDs
-		-- only; eligibility, choices, quantity, and reward destination remain authoritative.
-		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
-		if not ensured.ok then
-			return { ok = false, code = ensured.code, mutated = false }
-		end
-		if inventoryData == nil or inventoryData.stackables == nil then
-			return { ok = false, code = "INVENTORY_NOT_READY", mutated = false }
-		end
-		resourceData.rewardClaims = resourceData.rewardClaims or { schemaVersion = 1 }
-		resourceData.pendingRewards = resourceData.pendingRewards or { schemaVersion = 1 }
-		resourceData.appliedOps = resourceData.appliedOps or { schemaVersion = 1 }
-		inventoryData.appliedOps = inventoryData.appliedOps or { schemaVersion = 1 }
-		local operationKey = "first-escape-claim:" .. operationId
-		local priorSkillId = resourceData.appliedOps[operationKey]
-		if priorSkillId ~= nil and priorSkillId ~= false then
-			if priorSkillId ~= skillId then
-				return { ok = false, code = "OPERATION_ID_REUSED", mutated = false }
-			end
-			return { ok = true, code = "OK", mutated = false, duplicate = true, selectedSkillId = skillId }
-		end
-		if resourceData.rewardClaims.FIRST_NORMAL_ESCAPE == true then
-			return { ok = true, code = "OK", mutated = false, duplicate = true,
-				selectedSkillId = resourceData.rewardClaims.firstNormalEscapeSkillId or "" }
-		end
-		local pending = resourceData.pendingRewards.firstNormalEscape
-		if pending == nil or pending.state ~= "PENDING" then
-			return { ok = false, code = "FIRST_ESCAPE_REWARD_NOT_PENDING", mutated = false }
-		end
-		if pending.offerId ~= offerId then
-			return { ok = false, code = "FIRST_ESCAPE_OFFER_MISMATCH", mutated = false }
-		end
-		local allowed = false
-		for _, candidate in ipairs(pending.choices or {}) do
-			if candidate == skillId then
-				allowed = true
-				break
-			end
-		end
-		if not allowed then
-			return { ok = false, code = "FIRST_ESCAPE_CHOICE_INVALID", mutated = false }
-		end
-		local canonical = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId)
-		if canonical == "" then
-			return { ok = false, code = "SKILL_NOT_FOUND", mutated = false }
-		end
-		local inventoryOperation = "first-escape-inventory:" .. pending.offerId
-		if inventoryData.appliedOps[inventoryOperation] ~= true then
-			local stackableId = "skill_stone." .. canonical
-			inventoryData.stackables[stackableId] = (inventoryData.stackables[stackableId] or 0) + 1
-			inventoryData.appliedOps[inventoryOperation] = true
-			inventoryData.dataVersion = (inventoryData.dataVersion or 1) + 1
-			inventoryData.lastActionId = operationId
-		end
-		pending.state = "CLAIMED"
-		pending.selectedSkillId = canonical
-		pending.claimedAtUtcMs = nowUtcMs
-		resourceData.rewardClaims.FIRST_NORMAL_ESCAPE = true
-		resourceData.rewardClaims.firstNormalEscapeSkillId = canonical
-		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(resourceData, operationKey, canonical, nil)
-		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
-		return { ok = true, code = "OK", mutated = true, duplicate = false,
-			selectedSkillId = canonical, grantLabel = _SystemTextCatalogLogic:Get("commerce.first_escape_skill_stone") }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -35,6 +35,13 @@ script AccountMigrationLogic extends Logic
 		end
 		local characterData = characters:CreateWorkingCopy()
 		local inventoryData = inventory:CreateWorkingCopy()
+		-- A comparison belongs to the connection that claimed the promotion. A crashed client cannot
+		-- send a close RPC, so finish its unchosen candidates before the next login becomes writable.
+		if self:CloseUnresolvedPromotionChoices(characterData) > 0 then
+			characterData.dataVersion = (characterData.dataVersion or 1) + 1
+			characters:ReplaceData(characterData)
+			charResult.changed = true
+		end
 		if _SkillProjectionDomainLogic:FoldLegacyCharacterFragmentBalances(characterData, inventoryData) then
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
 			inventoryData.dataVersion = (inventoryData.dataVersion or 1) + 1
@@ -70,6 +77,25 @@ script AccountMigrationLogic extends Logic
 			table.insert(keys, _PersistenceDomainRegistryLogic.ActiveRunKey)
 		end
 		return { ok = true, code = "OK", changedCount = #keys, keys = keys, values = values }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CloseUnresolvedPromotionChoices(table data)
+		-- Login-only recovery, never snapshot/cosmetic normalization. Explicit saved choices survive.
+		local closed = 0
+		for _, character in ipairs(data ~= nil and (data.characters or {}) or {}) do
+			local choice = character.pendingPersonalityChoice
+			if choice ~= nil and choice.state == "PENDING" then
+				character.personalityTag = choice.currentTag or character.personalityTag or ""
+				choice.state = "RESOLVED"
+				choice.appliedCandidate = false
+				choice.operationId = "promotion-default-keep:" .. tostring(character.characterId)
+					.. ":" .. tostring(choice.promotion or character.promotion or 0)
+				choice.resolutionReason = "CONNECTION_CLOSED"
+				closed += 1
+			end
+		end
+		return closed
 	end
 
 end

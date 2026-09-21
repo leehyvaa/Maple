@@ -1,0 +1,469 @@
+@Logic
+script OperatorAccountInspectionLogic extends Logic
+
+	-- A projection of persisted bytes only. Never hydrate, migrate, repair or settle a target.
+	@ExecSpace("ServerOnly")
+	method boolean IsProfileCode(string value)
+		return _OperatorInspectionPolicyLogic:IsProfileCode(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Scalar(table data, string key)
+		local value = data[key]
+		if type(value) ~= "string" and type(value) ~= "number" and type(value) ~= "boolean" then return "?" end
+		-- Operator text must not interpret stored rich text, control characters or unbounded values.
+		local sanitized = string.gsub(tostring(value), "[<>%c]", "_")
+		local limit=(key=="id" or key=="requestId" or key=="operationId" or key=="purchaseId") and 120 or (key=="items" and 512 or 96)
+		return string.sub(sanitized, 1, limit)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EconomicSummary(table value)
+		-- Project amounts only from saved settlement summaries, never from the live catalog.
+		local summary=type(value.summary)=="table" and value.summary or nil
+		local settlement=type(value.settlement)=="table" and value.settlement or nil
+		if settlement==nil and type(value.result)=="table" and type(value.result.settlement)=="table" then settlement=value.result.settlement end
+		if summary==nil and settlement~=nil then summary=settlement.cargo end
+		if type(summary)~="table" then return "" end
+			local parts={"amountMeaning="..(type(value.summary)=="table" and "RECORDED_HISTORY_REWARD" or "PLANNED_CARGO_NOT_PROOF_OF_GRANT"),
+				self:Fields(summary,{"recordedAtUtcMs","gold","expPerCharacter","retainedBp","explorationScore","rewardMode"})}
+		local count=0
+		for key,amount in pairs(type(summary.walletRewards)=="table" and summary.walletRewards or {}) do
+			if key~="schemaVersion" and type(amount)=="number" and count<20 then
+				count=count+1 table.insert(parts,"wallet."..self:Scalar({id=tostring(key)},"id").."="..tostring(amount))
+			end
+		end
+		local items=type(summary.items)=="table" and summary.items or {}
+		for index=1,math.min(20,#items) do
+			if type(items[index])=="table" then
+				table.insert(parts,"rewardItem["..tostring(index).."]\n"..self:Fields(items[index],{"kind","templateId","skillId","quantity"}))
+			end
+		end
+		table.insert(parts,"rewardItemsOmitted="..tostring(math.max(0,#items-20)))
+		return table.concat(parts,"\n")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SettlementEvidence(table row)
+			-- Describe retained server evidence without authorizing compensation or assuming absence means failure.
+			local result = type(row.result)=="table" and row.result or {}
+			local settlement = type(row.settlement)=="table" and row.settlement or result.settlement
+			local parts = {self:Fields(row,{"state","claimEvidenceVersion","claimState","requestId","seed","dungeonId",
+				"contentVersion","balanceVersion","runRulesVersion","replayAvailable","replayStorageKey","snapshotStorageKey",
+				"snapshotPurgeAtUtcMs","nodeLayoutVersion","layoutFingerprint"})}
+			if row.claimEvidenceVersion==1 and row.claimState=="COMPLETE" then
+				table.insert(parts,"evidence=COMPLETED_CLAIM_RECORDED")
+			elseif type(settlement)=="table" then
+				table.insert(parts,"evidence="..(settlement.state=="COMPLETE" and "COMPLETED_SETTLEMENT_RECORDED" or "SETTLEMENT_CHECKPOINT_RECORDED"))
+			else table.insert(parts,"evidence=RETAINED_RECORD_ONLY") end
+			if type(settlement)=="table" then
+				table.insert(parts,"settlement."..self:Fields(settlement,{"state","settlementId","settlementAtUtcMs"}))
+				local stages=type(settlement.appliedStages)=="table" and settlement.appliedStages or {}
+				for _,stage in ipairs({"APPLY_RETENTION","GRANT_INVENTORY","GRANT_RESOURCES","GRANT_EXPERIENCE","CREATE_LEVELUP_OFFERS","APPLY_INJURIES","UPDATE_HISTORY"}) do
+					if stages[stage]~=nil then table.insert(parts,"applied."..stage.."="..self:Scalar(stages,stage)) end
+				end
+			end
+			table.insert(parts,self:Fields(result,{"snapshotStorageKey","snapshotPurgeAtUtcMs","signature","traceCount"}))
+			table.insert(parts,"replayArchive=NOT_LOADED_OR_VALIDATED\nautomaticCompensationAllowed=false")
+			return table.concat(parts,"\n")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Fields(table data, table keys)
+		local lines = {}
+		for _, key in ipairs(keys) do
+			if data[key] ~= nil then table.insert(lines, key .. "=" .. self:Scalar(data, key)) end
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Collection(table rows, string name, table data, string field, table fields)
+		local collection = data[field]
+		if type(collection) ~= "table" then
+			table.insert(rows, { label = name, detail = "FIELD_UNAVAILABLE" })
+			return
+		end
+		local keys = {}
+		for key, _ in pairs(collection) do if key ~= "schemaVersion" then table.insert(keys, tostring(key)) end end
+		table.sort(keys)
+		table.insert(rows, { label = name, detail = "storedCount=" .. tostring(#keys) .. "\nsampleLimit=20\norder=ID_ASC" })
+		for index = 1, math.min(20, #keys) do
+			local key = keys[index]
+			local value = collection[key]
+			if value == nil then value = collection[tonumber(key)] end
+			local detail = "id=" .. self:Scalar({ id = key }, "id")
+			if type(value) == "table" then
+				detail = detail .. "\n" .. self:Fields(value, fields)
+				if type(value.injury) == "table" then detail = detail .. "\ninjury=" .. self:Scalar(value.injury, "severity") end
+				if type(value.result) == "table" then detail = detail .. "\nresult=" .. self:Scalar(value.result, "status") end
+					detail=detail.."\n"..self:EconomicSummary(value)
+					if field=="entries" or field=="jobs" then detail=detail.."\n"..self:SettlementEvidence(value) end
+			else detail = detail .. "\nvalue=" .. self:Scalar({ value = value }, "value") end
+			table.insert(rows, { label = name .. " / " .. tostring(index), detail = detail })
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReceiptCollection(table rows, string name, table data, string field, string orderField, table fields)
+		-- Inspect existing durable receipts without rewriting or inventing missing history.
+		local collection=data[field]
+		if type(collection) ~= "table" then
+			table.insert(rows,{label=name,detail="source=SERVER_PERSISTED\ncoverage=FIELD_UNAVAILABLE\nabsenceIsNotProofOfNonPayment=true"})
+			return
+		end
+		local keys, indexed, unindexed, count = {}, {}, {}, 0
+		local order=type(data[orderField])=="table" and data[orderField] or {}
+		for index=#order,1,-1 do
+			local id=order[index]
+			if type(id)=="string" and id~="schemaVersion" and collection[id]~=nil and not indexed[id] then
+				indexed[id]=true table.insert(keys,id)
+			end
+		end
+		for id,_ in pairs(collection) do
+			if id~="schemaVersion" then count=count+1 if not indexed[id] then table.insert(unindexed,tostring(id)) end end
+		end
+		table.sort(unindexed)
+		for _,id in ipairs(unindexed) do table.insert(keys,id) end
+		table.insert(rows,{label=name,detail="source=SERVER_PERSISTED\ncoverage=RETAINED_RECEIPTS_ONLY\nstoredCount="..tostring(count)
+			.."\nsampleLimit=20\norder=REVERSE_INSERTION_THEN_UNINDEXED_ID\nabsenceIsNotProofOfNonPayment=true"})
+		for index=1,math.min(20,#keys) do
+			local id=keys[index]
+			local value=collection[id]
+			if value==nil then value=collection[tonumber(id)] end
+			local detail="source=SERVER_PERSISTED\nid="..self:Scalar({id=id},"id")
+			if type(value)=="table" then detail=detail.."\n"..self:Fields(value,fields)
+			else detail=detail.."\nreceiptValue="..self:Scalar({value=value},"value") end
+			table.insert(rows,{label=name.." / "..tostring(index),detail=detail})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Project(table rows, string key, table data)
+		-- Economic evidence is projected solely from server storage, never inquiry attachments.
+		if key == "PlayerCore" then
+			local ledger=data.paidCrystalLedger
+			if type(ledger)=="table" then
+				table.insert(rows,{label="SERVER / payment grant totals",detail="source=SERVER_PERSISTED\n"
+					..self:Fields(ledger,{"schemaVersion","coverage","coverageStartedUtcMs","receiptCount",
+						"totalBaseQuantity","totalBonusQuantity","totalGrantedQuantity","benefitEpoch"})
+					.."\nmeaning=GAME_GRANT_TOTALS_NOT_PAYMENT_PROVIDER_STATUS\nindependentReceipts=USE_PURCHASE_ID_LOOKUP"})
+				self:ReceiptCollection(rows,"SERVER / legacy payment receipts",ledger,"legacyReceipts","",{
+					"schemaVersion","purchaseId","productId","purchasedAtUtcMs","baseQuantity","bonusQuantity","grantedQuantity","grantKind","expiresAtUtcMs"})
+			else table.insert(rows,{label="SERVER / payment grant totals",detail="coverage=FIELD_UNAVAILABLE\nabsenceIsNotProofOfNonPayment=true"}) end
+		elseif key == "Resources" then
+			self:ReceiptCollection(rows,"SERVER / recent economic summaries",data,"supportReceipts","",{
+				"kind","status","requestId","subjectId","currencyKey","totalPrice","quantity","grantItemId","grantKind","items","equipmentCount","atUtcMs"})
+			table.insert(rows, { label = "Resources / balances", detail = self:Fields(data, { "gold", "energy", "crystal", "paidCrystal", "dataVersion" }) })
+			self:Collection(rows, "Resources.wallet", data, "wallet", {})
+			self:ReceiptCollection(rows,"SERVER / trade and grant receipts",data,"financialOps","financialOpOrder",{
+				"kind","status","operationId","listingId","amount","debit","marketVersion","marketAckPending","resultCode","code","createdAtUtcMs"})
+			self:ReceiptCollection(rows,"SERVER / applied operations",data,"appliedOps","appliedOpOrder",{
+				"kind","status","operationId","purchaseId","productId","amount","grantedQuantity","purchasedAtUtcMs","marketAckPending"})
+		elseif key == "RunHistory" then
+			self:Collection(rows,"SERVER / settlement history",data,"entries",{
+				"settlementId","runId","settlementAtUtcMs","settlementOutcome","rewardMode","balanceVersion","contentVersion"})
+		elseif key == "Characters" then
+			self:Collection(rows, "Characters", data, "characters", { "characterId", "level", "promotion", "retired", "runLockId" })
+		elseif key == "Inventory" then
+			self:Collection(rows, "Inventory.items", data, "items", { "itemInstanceId", "templateId", "level" })
+			self:Collection(rows, "Inventory.stackables", data, "stackables", {})
+		elseif key == "ActiveRun" then
+			local run = data.run
+			table.insert(rows, { label = "ActiveRun / settlement", detail = type(run) == "table" and
+					self:Fields(run, { "runId", "state", "version", "settlementOutcome", "startedAtUtcMs", "endedAtUtcMs" })
+					.."\n"..self:SettlementEvidence(run).."\n"..self:EconomicSummary(run) or "FIELD_UNAVAILABLE" })
+		elseif key == "PendingJobs" then
+			self:Collection(rows, "PendingJobs.jobs", data, "jobs", { "jobId", "kind", "state", "squadId", "startedAtUtcMs", "completeAtUtcMs" })
+			self:Collection(rows, "PendingJobs.marketReleaseOutbox", data, "marketReleaseOutbox", { "listingId", "state", "createdAtUtcMs" })
+			if type(data.lifecycle) == "table" then
+				self:Collection(rows, "PendingJobs.lifecycle", data.lifecycle, "jobs", { "jobId", "kind", "state", "characterId", "completeAtUtcMs" })
+			end
+		elseif key == "GeneralMail" then
+			self:Collection(rows, "GeneralMail.mails", data, "mails", { "mailId", "templateId", "claimed", "revoked", "expiresAtUtcMs" })
+			self:ReceiptCollection(rows,"SERVER / mail claims (UTC ms)",data,"claimed","",{})
+		elseif key == "GameplayFactOutbox" then
+			self:Collection(rows, "GameplayFactOutbox.pending", data, "pending", { "factId", "kind", "occurredAtUtcMs", "sourceId" })
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InspectDomain(string key, string raw)
+		return _OperatorInspectionPolicyLogic:InspectDomain(key,raw)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadStored(string profileCode)
+		-- Read-only default view, with no target account hydration.
+		return self:ReadStoredMatching(profileCode,"")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MatchesReference(string id, table row, string reference)
+			-- Match exact identifiers or an operation-key suffix, never arbitrary substring search.
+			if reference=="" then return false end
+		if id==reference or string.sub(id,-#reference-1)==":"..reference then return true end
+		for _,key in ipairs({"requestId","operationId","runId","jobId","mailId","listingId","settlementId","subjectId"}) do
+			local value=row[key]
+			if type(value)=="string" and (value==reference or string.sub(value,-#reference-1)==":"..reference) then return true end
+			end
+			local result=type(row.result)=="table" and row.result or {}
+			for _,nested in ipairs({type(row.settlement)=="table" and row.settlement or {},result,
+				type(result.settlement)=="table" and result.settlement or {}}) do
+				for _,key in ipairs({"settlementId","runId","jobId","requestId"}) do
+					if nested[key]==reference then return true end
+				end
+			end
+			return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ProjectMatching(table rows, string domain, table data, string reference)
+		-- Search retained records before sampling, without fetching replay archives or shared ledgers.
+		local fields={"kind","status","requestId","operationId","runId","jobId","mailId","listingId","settlementId",
+			"subjectId","resultCode","amount","debit","marketAckPending","currencyKey","totalPrice","quantity",
+			"grantItemId","grantKind","items","equipmentCount","atUtcMs","settlementAtUtcMs","settlementOutcome"}
+		local collections={financialOps=true,appliedOps=true,supportReceipts=true,entries=true,jobs=true,claimed=true,mails=true,marketReleaseOutbox=true}
+		if type(data.run)=="table" then collections.run=true end
+		local found=0
+		for field,_ in pairs(collections) do
+			local source=field=="run" and {run=data.run} or data[field]
+			if type(source)=="table" then for id,value in pairs(source) do
+				local row=type(value)=="table" and value or {}
+				if id~="schemaVersion" and self:MatchesReference(tostring(id),row,reference) and found<20 then
+					found=found+1
+					local detail="source=SERVER_PERSISTED\nid="..self:Scalar({id=tostring(id)},"id").."\n"..self:Fields(row,fields)
+					if type(value)~="table" then detail=detail.."\nreceiptValue="..self:Scalar({value=value},"value") end
+					if type(row.result)=="table" then detail=detail.."\n"..self:Fields(row.result,{"status","code","runId"}) end
+					if type(row.settlement)=="table" then detail=detail.."\n"..self:Fields(row.settlement,{"settlementId","settlementAtUtcMs","stage"}) end
+						detail=detail.."\n"..self:EconomicSummary(row)
+						detail=detail.."\n"..self:SettlementEvidence(row)
+					table.insert(rows,{label="SERVER / reference / "..domain.."."..field,detail=detail})
+				end
+			end end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadStoredMatching(string profileCode, string reference)
+		local keys = { "PlayerCore", "Resources", "Characters", "Inventory", "ActiveRun", "PendingJobs", "GeneralMail", "GameplayFactOutbox" }
+		table.insert(keys,"RunHistory")
+		local read = _SharedStorageLogic:ReadAccountInspectionKeys(profileCode, keys)
+		if not read.ok then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		local rows, present, readable = {}, 0, 0
+		table.insert(rows,{label="SERVER / evidence coverage",detail="source=SERVER_PERSISTED\nclientDiagnosticsIncluded=false"
+			.."\ncoverage=RETAINED_ACCOUNT_RECORDS_ONLY\nfullTransactionHistory=false\nsharedMarketLedger=NOT_LOADED"
+			.."\nindependentPaymentReceipts=NOT_LOADED\nabsenceIsNotProofOfNonPayment=true\nobservationIsNotAtomicSnapshot=true"})
+		for _, key in ipairs(keys) do
+			local raw = read.values[key]
+			if raw ~= nil then present = present + 1 end
+			local success, result = pcall(function() return self:InspectDomain(key, raw) end)
+			if not success then result = { status = "DECODE_FAILED" } end
+			local status = result.status
+			table.insert(rows, { label = key .. " / " .. status, detail = self:Fields(result,
+				{ "status", "schemaVersion", "dataVersion", "expectedCodecId", "legacy" }) })
+			if status == "READABLE" then
+				readable=readable+1
+				if reference=="" then self:Project(rows,key,result.data) else self:ProjectMatching(rows,key,result.data,reference) end
+			end
+		end
+		return { ok = true, code = present == 0 and "ACCOUNT_STORAGE_EMPTY" or (readable == #keys and "OK" or "ACCOUNT_PARTIAL"),
+			account = { profileCode = profileCode, observedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
+						source = "PERSISTED_ONLY", reportVersion = 3, rows = rows } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadPaymentReceipt(string profileCode, string purchaseId)
+		-- Read one immutable game-grant receipt; never query or change platform payment state.
+		local key=_PaidCrystalLedgerLogic:ReceiptKey(purchaseId)
+		local read=_PaidCrystalReceiptStorageLogic:ReadReceipt(profileCode,key)
+		if not read.ok then return {status="READ_FAILED"} end
+		if not read.found then return {status="NOT_FOUND",detail="absenceIsNotProofOfNonPayment=true\nlegacyReceiptsMayExist=true"} end
+		if type(read.raw)~="string" or #read.raw>4000 then return {status="INVALID_RECEIPT"} end
+		local receipt=_HttpService:JSONDecode(read.raw)
+		if not _PaidCrystalLedgerLogic:ValidateReceipt(receipt) or receipt.ownerProfileCode~=profileCode
+			or receipt.purchaseId~=purchaseId then return {status="INVALID_RECEIPT"} end
+		return {status="GAME_GRANT_RECORDED",detail=self:Fields(receipt,{"schemaVersion","purchaseId","productId",
+			"purchasedAtUtcMs","baseQuantity","bonusQuantity","grantedQuantity","firstPurchaseBonus",
+			"grantKind","durationMs","expiresAtUtcMs","benefitEpoch","resetEpoch"})}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InspectWithReceipt(string operatorUserId, string profileCode, string purchaseId)
+		-- The existing audited accountinspect command owns this optional exact-ID lookup.
+		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId,"ACCOUNT_READ") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		if #purchaseId<1 or #purchaseId>120 or string.match(purchaseId,"^[%w_:%-%.]+$")==nil then return {ok=false,code="PURCHASE_ID_INVALID"} end
+		if string.sub(purchaseId,1,4)=="ref:" then
+			if not self:IsProfileCode(profileCode) or #purchaseId<=4 then return {ok=false,code="PROFILE_CODE_INVALID"} end
+			local success,result=pcall(function() return self:ReadStoredMatching(profileCode,string.sub(purchaseId,5)) end)
+			if not _OperatorAuthorizationLogic:HasCapability(operatorUserId,"ACCOUNT_READ") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+			if not success then return {ok=false,code="ACCOUNT_READ_FAILED"} end
+			if result.ok then
+				local matches=0 for _,row in ipairs(result.account.rows) do if string.sub(row.label,1,18)=="SERVER / reference" then matches=matches+1 end end
+				table.insert(result.account.rows,1,{label="SERVER / reference lookup",detail="matches="..tostring(matches).."\ncoverage=RETAINED_ONLY\nabsenceIsNotProofOfNonPayment=true"})
+			end
+			return result
+		end
+		local result=self:Inspect(operatorUserId,profileCode)
+		if not result.ok then return result end
+		local success,receipt=pcall(function() return self:ReadPaymentReceipt(profileCode,purchaseId) end)
+		if not success then receipt={status="READ_OR_DECODE_FAILED"} end
+		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId,"ACCOUNT_READ") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		result.account.paymentReceiptStatus=receipt.status
+		table.insert(result.account.rows,1,{label="SERVER / payment receipt / "..receipt.status,
+			detail="source=SERVER_PERSISTED\nstatus="..receipt.status.."\n"..(receipt.detail or "")
+				.."\nmeaning=GAME_GRANT_NOT_PROVIDER_REFUND_STATUS"})
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Inspect(string operatorUserId, string profileCode)
+		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId, "ACCOUNT_READ") then return { ok = false, code = "CAPABILITY_FORBIDDEN" } end
+		if not self:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+		local success, result = pcall(function() return self:ReadStored(profileCode) end)
+		if not success then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		-- Storage awaits can yield while permissions are revoked. Do not return a stale authorization.
+		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId, "ACCOUNT_READ") then return { ok = false, code = "CAPABILITY_FORBIDDEN" } end
+		return result
+	end
+	@ExecSpace("ServerOnly")
+	method string CaseEncode(table value)
+		-- MSW rejects empty Lua tables; use the project's JSON-safe optional-branch contract.
+		return _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(value) or {empty=true})
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseObserveResponse(table rows, string operation, boolean ok, string code, integer version, string requestId)
+		-- Server memory only; response issuance is not a durable grant receipt or client delivery proof.
+		if string.sub(operation,1,14)=="SupportInquiry" then return rows end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		table.insert(rows,{operation=string.sub(operation,1,80),ok=ok,code=string.sub(code,1,80),version=version,
+			requestId=string.sub(requestId,1,120),atUtcMs=now,build=_SupportInquiryPolicyLogic.BuildId})
+		while #rows>128 or (#rows>0 and rows[1].atUtcMs<now-7200000) do table.remove(rows,1) end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseCaptureResponses(table session)
+		-- Retain every response in the current 128-entry/two-hour buffer, without byte-based omissions.
+		local rows={}
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		local source=session.supportResponses or {}
+		for i=#source,1,-1 do
+			if source[i].atUtcMs>=now-7200000 then
+				table.insert(rows,source[i])
+			end
+		end
+		return {source="SERVER_SESSION_RESPONSE",rows=rows,omitted=math.max(0,#source-#rows),isGrantProof=false}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseReferences(table ticket, string reference)
+		-- Prefer the operator's exact reference, then failed client requests; report the bounded scope.
+		local refs,seen={},{}
+		if _SupportInquiryPolicyLogic:IsReference(reference) then return {reference} end
+		local rows=_SupportInquiryPolicyLogic:DecodeCompact(ticket.diagnosticsCompact or "")
+		for pass=1,2 do
+			for _,row in ipairs(rows) do
+				local failure=row.status=="FAILED" or row.status=="ERROR" or row.status=="TIMEOUT" or row.phase=="TIMEOUT"
+				if (pass==1 and failure) or (pass==2 and not failure) then
+					for _,value in ipairs({row.requestId or "",row.subjectId or ""}) do
+						if #refs<32 and _SupportInquiryPolicyLogic:IsReference(value) and not seen[value] then seen[value]=true table.insert(refs,value) end
+					end
+				end
+			end
+		end
+		return refs
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseRecord(string domain, string field, string id, table row, table matches)
+		-- Separate retained completion evidence from a planned reward and unfinished stages.
+		local inspector=self
+		local result=type(row.result)=="table" and row.result or {}
+		local settlement=type(row.settlement)=="table" and row.settlement or result.settlement
+		local fact=_SupportInquiryPolicyLogic:ScalarFields(row,{"kind","status","requestId","operationId","runId","jobId","mailId","listingId","settlementId",
+			"subjectId","resultCode","amount","debit","marketAckPending","currencyKey","totalPrice","quantity","grantItemId","grantKind",
+			"atUtcMs","createdAtUtcMs","settlementAtUtcMs","settlementOutcome","state","claimEvidenceVersion","claimState","seed",
+			"dungeonId","contentVersion","balanceVersion","runRulesVersion","build","replayStorageKey","snapshotStorageKey","snapshotPurgeAtUtcMs"})
+		local verdict="REVIEW_REQUIRED"
+		for _,key in ipairs({"snapshotStorageKey","snapshotPurgeAtUtcMs","signature","traceCount"}) do
+			if fact[key]==nil and (type(result[key])=="string" or type(result[key])=="number") then fact[key]=result[key] end
+		end
+		if row.claimEvidenceVersion==1 and row.claimState=="COMPLETE" then verdict="GRANT_RECORDED_CHECK_BEFORE_COMPENSATION"
+		elseif type(settlement)=="table" then
+			verdict=settlement.state=="COMPLETE" and "GRANT_RECORDED_CHECK_BEFORE_COMPENSATION" or "RESUME_OR_REPAIR_BEFORE_COMPENSATION"
+		elseif field=="supportReceipts" and row.status=="COMMITTED_WITH_ACCOUNT" then verdict="GRANT_RECORDED_CHECK_BEFORE_COMPENSATION"
+		end
+		return {source="SERVER_PERSISTED",domain=domain,collection=field,recordId=id,matchedReferences=matches,facts=fact,
+			settlementEvidence=inspector:SettlementEvidence(row),economicEvidence=inspector:EconomicSummary(row),
+			assessment=verdict,automaticCompensationAllowed=false}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseCollect(table ticket, string reference)
+		-- One account batch, independent of the number of client rows. No hydration, repair or writes.
+		local keys={"PlayerCore","Resources","Characters","Inventory","ActiveRun","PendingJobs","GeneralMail","GameplayFactOutbox","RunHistory"}
+		local refs=self:CaseReferences(ticket,reference)
+		local out={observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),source="SERVER_PERSISTED",domains={},records={},references=refs,
+			unmatchedReferences={},omittedRecords=0,referenceLimit=32,recordLimit=80,observationIsAtomic=false,absenceProvesNonGrant=false}
+		local read=_SharedStorageLogic:ReadAccountInspectionKeys(ticket.profileCode,keys)
+		if not read.ok then out.status="READ_FAILED" return out end
+		out.status="OK"
+		local matched={}
+		for _,domain in ipairs(keys) do
+			local success,decoded=pcall(function() return self:InspectDomain(domain,read.values[domain]) end)
+			if not success then decoded={status="DECODE_FAILED"} end
+			table.insert(out.domains,{domain=domain,status=decoded.status,dataVersion=decoded.dataVersion,schemaVersion=decoded.schemaVersion})
+			if decoded.status~="READABLE" then out.status="PARTIAL" else
+				local data=decoded.data
+				for _,field in ipairs({"financialOps","appliedOps","supportReceipts","entries","jobs","claimed","mails","marketReleaseOutbox","run"}) do
+					local collection=field=="run" and {run=data.run} or data[field]
+					if type(collection)=="table" then
+						local ids={} for id,_ in pairs(collection) do if id~="schemaVersion" then table.insert(ids,tostring(id)) end end table.sort(ids)
+						for _,id in ipairs(ids) do
+							local value=collection[id] or collection[tonumber(id)]
+							local row=type(value)=="table" and value or {}
+							local matches={}
+							for _,ref in ipairs(refs) do if self:MatchesReference(id,row,ref) then table.insert(matches,ref) matched[ref]=true end end
+							if #matches>0 then
+								if #out.records<80 then
+									local record=self:CaseRecord(domain,field,id,row,matches)
+									record.evidenceId="S"..tostring(#out.records+1)
+									if type(value)~="table" then record.scalarReceipt=value end
+									if field=="claimed" and type(value)=="number" and value>0 then record.assessment="MAIL_CLAIM_RECORDED_CHECK_BEFORE_COMPENSATION" end
+									table.insert(out.records,record)
+								else out.omittedRecords=out.omittedRecords+1 end
+							end
+						end
+					end
+				end
+			end
+		end
+		for _,ref in ipairs(refs) do if not matched[ref] then table.insert(out.unmatchedReferences,ref) end end
+		return out
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaseCaptureSubmission(table ticket)
+		-- Freeze bounded persisted evidence with the existing inquiry write before retained receipts rotate out.
+		-- With no request/task reference there can be no matching record; avoid decoding entire accounts.
+		if #self:CaseReferences(ticket,"")==0 then
+			return {status="NO_REFERENCES",source="SERVER_PERSISTED",observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()}
+		end
+		local success,result=pcall(function() return self:CaseCollect(ticket,"") end)
+		if not success then return {status="READ_FAILED",source="SERVER_PERSISTED"} end
+		while #self:CaseEncode(result)>4000 and #result.records>0 do
+			table.remove(result.records) result.omittedRecords=result.omittedRecords+1
+		end
+		if #self:CaseEncode(result)>4000 then return {status="CAPTURE_LIMIT",source="SERVER_PERSISTED",observedAtUtcMs=result.observedAtUtcMs} end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveOperations(Entity owner, string operation, boolean succeeded, string resultCode, number elapsedMs)
+		-- Forward non-authoritative response statistics through the existing evidence facade.
+		_LiveOpsObservationLogic:ObserveTimed(owner,operation,succeeded,resultCode,elapsedMs)
+	end
+
+end

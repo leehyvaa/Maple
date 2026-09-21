@@ -131,45 +131,28 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner,
 			"manual-replay:" .. tostring(run.runId), archiveValue)
-		if not saved.ok then return { ok = false, code = "MANUAL_REPLAY_SAVE_" .. tostring(saved.code), byteCount = byteCount } end
+		if not saved.ok then
+			-- A prior claim attempt may have saved this run before its aggregate commit failed.
+			local readOk, retained = pcall(function() return self:LoadManualReplay(owner, run.runId) end)
+			if not readOk or retained == nil or retained.ok ~= true then
+				return { ok = false, code = "MANUAL_REPLAY_SAVE_" .. tostring(saved.code), byteCount = byteCount }
+			end
+			log("DE-MANUAL REPLAY_ARCHIVE_REUSED run=" .. tostring(run.runId))
+		end
 		return { ok = true, code = "OK", storageKey = "manual-replay:" .. tostring(run.runId), byteCount = byteCount }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ValidateManualReplayArchive(table archive)
-		-- Validates archive identity and recomputes the layout fingerprint before replay delivery.
-		if type(archive) ~= "table" or archive.schemaVersion ~= 1 or archive.replayKind ~= "MANUAL"
-			or type(archive.runId) ~= "string" or archive.runId == ""
-			or type(archive.graph) ~= "table" or type(archive.frozenNodeLayout) ~= "table"
-			or type(archive.frozenEncounterLayout) ~= "table" then
-			return { ok = false, code = "MANUAL_REPLAY_SCHEMA_INVALID" }
-		end
-		if type(archive.nodeLayoutVersion) ~= "number" or archive.nodeLayoutVersion < 1
-			or type(archive.layoutFingerprint) ~= "string" or archive.layoutFingerprint == "" then
-			return { ok = false, code = "MANUAL_REPLAY_LAYOUT_METADATA_INVALID" }
-		end
-		for _, nodeId in ipairs(archive.graph.nodeOrder or {}) do
-			local node = archive.frozenNodeLayout[nodeId]
-			if type(node) ~= "table" then return { ok = false, code = "MANUAL_REPLAY_NODE_MISSING" } end
-			if (node.encounterId or "") ~= ""
-				and type(archive.frozenEncounterLayout[node.encounterId]) ~= "table" then
-				return { ok = false, code = "MANUAL_REPLAY_ENCOUNTER_MISSING" }
-			end
-		end
-		local metadata = { nodeLayoutVersion = archive.nodeLayoutVersion,
-			nodeLayoutAlgorithmVersion = archive.nodeLayoutAlgorithmVersion or "" }
-		local expected = _DungeonExplorationRulesSupportLogic:BuildNodeLayoutFingerprint(
-			archive.graph, archive.frozenNodeLayout, metadata)
-		if expected ~= archive.layoutFingerprint then
-			return { ok = false, code = "MANUAL_REPLAY_FINGERPRINT_MISMATCH" }
-		end
-		return { ok = true, code = "OK" }
+		return _DungeonExplorationRulesSupportLogic:ValidateManualReplayArchive(archive)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table LoadManualReplay(Entity owner, string runId)
 		-- Loads one retained manual replay through the storage port and returns only a validated DTO.
-		if runId == nil or runId == "" or string.find(runId, ":") ~= nil then
+		-- A manual takeover preserves the server-generated auto:<guid> identity.
+		if runId == nil or runId == "" or (string.find(runId, ":") ~= nil
+			and string.match(runId, "^auto:[^:]+$") == nil) then
 			return { ok = false, code = "MANUAL_REPLAY_ID_INVALID" }
 		end
 		local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, "manual-replay:" .. runId)
@@ -182,6 +165,10 @@ script ExplorationSettlementApplicationLogic extends Logic
 				.. " code=" .. tostring(validation.code))
 			return validation
 		end
+		-- A valid layout does not bind this stored archive to the requested run.
+		if loaded.value.runId ~= runId then
+			return { ok = false, code = "MANUAL_REPLAY_ID_MISMATCH" }
+		end
 		return { ok = true, code = "OK", replay = _MasterDataValueLogic:CopyJsonSafe(loaded.value),
 			payloadJson = _HttpService:JSONEncode({ schemaVersion = 1, replay = loaded.value }) }
 	end
@@ -191,6 +178,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		-- Claims rewards and character progression through one server-authoritative transaction.
 		local runState, resources = owner:GetComponent("script.PlayerRunStateComponent"), owner:GetComponent("script.PlayerResourceComponent")
 		local characters, inventory = owner:GetComponent("script.CharacterDataComponent"), owner:GetComponent("script.PlayerInventoryComponent")
+		---@type RunHistoryComponent
 		local history = owner:GetComponent("script.RunHistoryComponent")
 		local factOutbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
@@ -220,6 +208,18 @@ script ExplorationSettlementApplicationLogic extends Logic
 			result.duplicate = true
 			result.reportFacts = data.run.settlement.reportFacts
 		else
+			-- Drain only earlier committed evictions, before this claim creates a new reservation.
+			local historyData = history:GetData()
+			if historyData ~= nil and historyData.pendingReplayDeletes ~= nil then
+				local historyPayload = history.PayloadJson
+				local cleanupOk = pcall(function()
+					_SettlementRewardSupportLogic:SupportProcessPendingReplayDeletes(owner, history)
+				end)
+				if not cleanupOk then
+					history:RestorePayload(historyPayload)
+					log_warning("DE-MANUAL REPLAY_RETENTION_DEFERRED")
+				end
+			end
 			local replayArchive = self:SaveManualReplayArchive(owner, data.run)
 			local manual = data.run.manual
 			if manual ~= nil then manual.replayAvailable = replayArchive.ok == true
@@ -227,7 +227,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 			if not replayArchive.ok then log_warning("DE-MANUAL REPLAY_ARCHIVE_SKIPPED run="
 				.. tostring(data.run.runId) .. " code=" .. tostring(replayArchive.code)
 				.. " bytes=" .. tostring(replayArchive.byteCount or 0)) end
-			local settlement = _SettlementLogic:ResumeAll(data.run, {
+				if data.run.manual ~= nil and data.run.manual.carriedItemRuleVersion == "manual-carried-items-v1"
+					and data.run.manual.carriedRewardsMaterializedVersion ~= 1 then
+					local carriedRecovery = _ManualProgressionCargoSupportLogic:EnsureCarriedRewardsCurrent(data.run.manual)
+					if not carriedRecovery.ok then
+						_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+						return runState:Failure(carriedRecovery.code, data.version)
+					end
+				end
+				local settlement = _SettlementLogic:ResumeAll(data.run, {
 				resources = resources,
 				inventory = inventory,
 				characters = characters,
@@ -239,6 +247,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			else
 				core:GrantExpeditionExperience(settlement.settlement, data.run.rewardMode or "STANDARD")
 				result = runState:CommitRunClaim(data, clientActionId, settlement)
+				if result.ok then self:RecordClaimEvidence(history, settlement.settlement, clientActionId, {}) end
 				characters:ClearRunLock(runId)
 				result.gold = resources:GetData().gold
 			end
@@ -248,11 +257,21 @@ script ExplorationSettlementApplicationLogic extends Logic
 			if not result.duplicate and (data.run.rewardMode or "STANDARD") ~= "PRACTICE"
 				and not _GameplayFactOutboxLogic:Stage(owner, "manual-clear:" .. runId, "DUNGEON_CLEAR", 1,
 				_HttpService:JSONEncode({ subjectProfileCode = ownerProfileCode,
+					occurredAtUtcMs = data.run.settlement.settlementAtUtcMs,
 					dimensions = { runId = runId }, sourceOperationId = clientActionId,
 					sourceFactOrdinal = 0, sourceVersion = result.version or expectedVersion })) then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 				return runState:Failure("FACT_OUTBOX_STAGE_FAILED", expectedVersion)
 			end
+		end
+		if result ~= nil and result.ok and result.duplicate ~= true and data.run ~= nil then
+			local settlementRecord = data.run.settlement
+			local settlementId = settlementRecord ~= nil and settlementRecord.settlementId or runId
+			unitOfWork.analyticsEvents = { {
+				event_name = "settlement_committed",
+				subject_ref = ownerProfileCode,
+				payload = { run_id = runId, settlement_id = settlementId ~= "" and settlementId or runId, outcome = "SUCCESS" }
+			} }
 		end
 		local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 			{ reason = "SETTLEMENT_ACK", forceSave = false })
@@ -270,6 +289,24 @@ script ExplorationSettlementApplicationLogic extends Logic
 			_GameplayFactOutboxLogic:Drain(owner)
 		end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordClaimEvidence(RunHistoryComponent history, table settlement, string requestId, table replay)
+			-- Save the first completed claim reference inside the existing account transaction only.
+			if history == nil or settlement == nil or settlement.state ~= "COMPLETE" then return end
+			local data = history:CreateWorkingCopy()
+			local entry = (data.entries or {})[settlement.settlementId]
+			if type(entry) ~= "table" or entry.claimEvidenceVersion == 1 then return end
+			entry.claimEvidenceVersion = 1
+			entry.claimState = "COMPLETE"
+			entry.requestId = string.sub(requestId or "", 1, 120)
+			if replay ~= nil and type(replay.storageKey)=="string" and replay.storageKey~="" then
+				entry.snapshotStorageKey = replay.storageKey
+				entry.snapshotPurgeAtUtcMs = replay.purgeAtUtcMs
+			end
+			data.dataVersion = (data.dataVersion or 0) + 1
+			history:ReplaceData(data)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -300,9 +337,12 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		-- Keep Component handles inside one table so the public settlement contract is serializable.
 		local settled = _SettlementLogic:ResumeAll(simulationResult.run, domains)
+		-- Persist the same envelope when a resumable settlement pauses; never rebuild its clock/cargo.
+		job.settlement = simulationResult.run.settlement
 		if not settled.ok then
 			self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
 			if settled.code == "BLOCKED_USER_CHOICE" then
+				pending:ReplaceData(data)
 				return { result = { ok = false, code = settled.code, mutated = true, job = job }, refreshed = refreshed }
 			end
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -322,11 +362,14 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if (job.dispatchStorageKey or "") ~= "" then
 			frozenSnapshot = _AutoSnapshotRetentionLogic:LoadArchive(owner, job.dispatchStorageKey)
 		end
-		if frozenSnapshot == nil then
-			self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
-			return { ok = false, result = { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_MISSING", mutated = false, job = job } }
-		end
-		local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
+			if frozenSnapshot == nil then
+				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+				return { ok = false, result = { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_MISSING", mutated = false, job = job } }
+			end
+			-- Carried-drop rolls and final settlement use the same persisted job identity. This also
+			-- upgrades legacy dispatch archives that predate a serialized runId without rewriting them.
+			frozenSnapshot.runId = job.jobId
+			local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
 		local simulation = nil
 		if job.liveAuto == true then
 			local loaded = _LiveAutoExplorationApplicationLogic:LoadSession(owner, job)
@@ -336,6 +379,12 @@ script ExplorationSettlementApplicationLogic extends Logic
 				return { ok = false, result = { ok = false, code = "AUTO_NOT_FINISHED", mutated = false, job = job } }
 			end
 			local session = loaded.value
+			-- Older finished jobs may reach ClaimAuto without first reopening their live bag.
+			local carried = _LiveAutoExplorationApplicationLogic:MaterializeDeferredCargo(session, job)
+			if not carried.ok then
+				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+				return { ok = false, result = { ok = false, code = carried.code, mutated = false, job = job } }
+			end
 			simulation = _AutoExplorationSimulationLogic:BuildFrozenSimulationResult(session.run, session.summary, job.directive, session.normalized)
 		else
 			simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,
@@ -347,9 +396,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		local run = { schemaVersion = 1, runId = job.jobId, seed = job.seed,
 			dungeonId = job.dungeonId, dungeonName = job.dungeonName,
+			contentVersion = frozenSnapshot.contentVersion, balanceVersion = frozenSnapshot.balanceVersion,
+			runRulesVersion = frozenSnapshot.runRulesVersion or simulation.run.runRulesVersion,
 			winner = simulation.winner, state = "FINISHED_UNCLAIMED",
 			rewardMode = job.rewardMode or "STANDARD", memberIds = job.snapshot.memberIds,
-			combatantSnapshots = frozenSnapshot.combatants,
+			combatantSnapshots = frozenSnapshot.combatants, settlement = job.settlement,
 			combat = { status = "COMPLETE", endTick = simulation.run.turn }, autoSimulation = simulation }
 		return { ok = true, run = run, frozenSnapshot = frozenSnapshot, simulation = simulation }
 	end
@@ -385,8 +436,10 @@ script ExplorationSettlementApplicationLogic extends Logic
 			snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
 			replay = archive.record.replay or { schemaVersion = 1,
 				dungeonId = job.dungeonId, dungeonName = job.dungeonName } })
+		job.settlement = nil
 		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
-		pending:MarkAppliedOperation(data, clientActionId)
+			pending:MarkAppliedOperation(data, clientActionId)
+			self:RecordClaimEvidence(domains.history, settled.settlement, clientActionId, archive)
 		data.dataVersion += 1
 		pending:ReplaceData(data)
 		local result = { ok = true, code = settled.code, mutated = true, job = job }
@@ -404,7 +457,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 			if responseJob ~= nil and responseJob.result ~= nil and responseJob.result.replay == nil
 				and (responseJob.snapshotStorageKey or "") ~= "" then
 				local archived = _AutoSnapshotRetentionLogic:LoadArchive(owner, responseJob.snapshotStorageKey)
-				if archived ~= nil then
+				-- A valid archive can still belong to another job; bind both direct and chunked detail before publishing.
+				if archived ~= nil and archived.explorationId == result.job.jobId
+					and archived.storageKey == responseJob.snapshotStorageKey then
 					responseJob.result.replay = archived.replay
 				end
 			end
@@ -423,6 +478,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			local factId = result.job ~= nil and result.job.jobId or jobId
 			if not _GameplayFactOutboxLogic:Stage(owner, "auto-clear:" .. tostring(factId), "DUNGEON_CLEAR", 1,
 				_HttpService:JSONEncode({ dimensions = { jobId = tostring(factId) },
+					occurredAtUtcMs = result.job.result.settlement.settlementAtUtcMs,
 					sourceOperationId = "auto-settle:" .. tostring(factId), sourceFactOrdinal = 0,
 					sourceVersion = result.job ~= nil and (result.job.version or 1) or 1 })) then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)

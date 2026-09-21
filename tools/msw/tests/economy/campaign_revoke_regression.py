@@ -262,6 +262,60 @@ class CampaignRevokeRegression(unittest.TestCase):
             assert(storedMail().mails["mail:campaign:first"].revoked and not coordinator:IsDirty())
         """)
 
+    def test_disabled_template_cannot_create_campaign_but_existing_retry_is_kept(self):
+        self.lua.execute("""
+            _MailCatalogLogic.MailTemplates.TEST.enabled = false
+            for index = 1, 64 do
+                local result = campaign:Register("TEST", "disabled-" .. tostring(index))
+                assert(not result.ok and result.code == "MAIL_CAMPAIGN_INVALID")
+            end
+            assert(globalRaw == oldRaw and casCalls == 0 and accountWrites == 0)
+            local retry = campaign:Register("TEST", "first")
+            assert(retry.ok and retry.code == "ALREADY_REGISTERED" and retry.revision == 1)
+            assert(globalRaw == oldRaw and casCalls == 0 and accountWrites == 0)
+            _MailCatalogLogic.MailTemplates.TEST.enabled = true
+            local enabledResult = campaign:Register("TEST", "enabled-second")
+            assert(enabledResult.ok and enabledResult.code == "OK" and casCalls == 1)
+            assert(#_HttpService:JSONDecode(globalRaw).campaigns == 2)
+            assert(storedMail().mails["mail:campaign:enabled-second"] ~= nil)
+        """)
+
+    def test_revocation_scan_is_linear_and_preserves_mail_identity_and_terminal_states(self):
+        self.lua.execute("""
+            local draft = mail:CreateWorkingCopy()
+            draft.mails = {schemaVersion = 1}
+            local data, reads = {campaigns = {}}, 0
+            for index = 1, 64 do
+                table.insert(data.campaigns, setmetatable({campaignId = "indexed-" .. tostring(index)}, {
+                    __index = function(self, key)
+                        if key == "revoked" then reads = reads + 1 return true end
+                    end
+                }))
+            end
+            for index = 1, 100 do
+                local id = index <= 64 and "mail:campaign:indexed-" .. tostring(index)
+                    or "mail:personal:unrelated-" .. tostring(index)
+                -- Legacy map keys need not be the authoritative row mailId.
+                draft.mails["legacy-key-" .. tostring(index)] = {
+                    mailId = id, createdAtUtcMs = now, expiresAtUtcMs = now + 86400000,
+                    claimed = index % 5 == 0, revoked = index % 7 == 0
+                }
+            end
+            mail:Store(draft)
+            campaign:ReconcileCampaigns(owner, data)
+            local updated = mail:GetData()
+            for index = 1, 100 do
+                local row = updated.mails["legacy-key-" .. tostring(index)]
+                local expected = index % 7 == 0 or (index <= 64 and index % 5 ~= 0)
+                assert(row.revoked == expected, "revocation state drift at " .. tostring(index))
+                assert(row.claimed == (index % 5 == 0))
+            end
+            assert(reads <= 64, "campaign rescans: " .. tostring(reads))
+            local once = mail.PayloadJson
+            campaign:ReconcileCampaigns(owner, data)
+            assert(mail.PayloadJson == once, "repeat reconciliation changed terminal state")
+        """)
+
     def test_feature_disabled_keeps_login_optional(self):
         self.lua.execute("""
             enabled, readCode = false, 1000004

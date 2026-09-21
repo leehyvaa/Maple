@@ -1,0 +1,56 @@
+@Logic
+script OperatorPlayerDetailLogic extends Logic
+
+	property table Snapshots = {}
+
+	@ExecSpace("ServerOnly")
+	method table Get(string userId, table request)
+		-- Section pages share one persisted read. A newer selection cannot reuse another account's snapshot.
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		local profileCode = request.targetProfileCode or ""
+		local section = request.section or "summary"
+		if section == "diagnostic" and not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_RAW_READ") then
+			section = "summary"
+		end
+		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+		local allowed = { summary = true, characters = true, instructors = true, equipment = true, stackables = true,
+			facilities = true, mail = true, diagnostic = true }
+		if not allowed[section] then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local bucket = self.Snapshots[userId]
+		local snapshotId = request.snapshotId or ""
+		if bucket == nil or bucket.profileCode ~= profileCode or bucket.snapshotId ~= snapshotId or snapshotId == ""
+			or (bucket.expires or 0) < _UtilLogic.ElapsedSeconds then
+			if snapshotId ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
+			if not read.ok then return { ok = false, code = read.code } end
+			if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+			bucket = { snapshotId = _UtilLogic:NewGuid(), profileCode = profileCode, read = read,
+				expires = _UtilLogic.ElapsedSeconds + 120, source = "PERSISTED_PER_DOMAIN" }
+			self.Snapshots[userId] = bucket
+		end
+		if section == "diagnostic" then
+			local versions = {}
+			for key, domain in pairs(bucket.read.domains) do
+				versions[key] = { status = domain.status, schemaVersion = domain.schemaVersion, dataVersion = domain.dataVersion,
+					byteCount = domain.byteCount, legacy = domain.legacy == true }
+			end
+			return { ok = true, code = "OK", snapshotId = bucket.snapshotId, targetProfileCode = profileCode,
+				section = section, source = bucket.source, rows = { versions }, totalKnownCount = 1, returnedCount = 1,
+				nextCursor = "", enumerationComplete = true }
+		end
+		local page = _OperatorAccountReadAdapterLogic:SectionRows(bucket.read, section, request.cursor or "", tonumber(request.pageSize) or 25)
+		if not page.ok then return page end
+		page.snapshotId = bucket.snapshotId
+		page.targetProfileCode = profileCode
+		page.section = section
+		page.source = bucket.source
+		page.observedAtUtcMs = bucket.read.observedAtUtcMs
+		log("DE-OPS CREDIT operation=PLAYER_DETAIL functionGroup=OPERATOR_READ nativeMethod=BatchGetAndWait keyCount=UNMEASURED requestBytes=UNMEASURED responseBytes=UNMEASURED nativePageCalls=0 retryCount=0 durationMs=UNMEASURED cacheHit="
+			.. tostring((request.snapshotId or "") ~= "") .. " accountCount=1 operatorCount=1 instanceCount=1 x4Enabled=UNMEASURED sourceRevision=UNMEASURED coverage="
+			.. tostring(page.enumerationComplete))
+		log("DE-OPS PLAYER_DETAIL section=" .. section .. " rows=" .. tostring(page.returnedCount)
+			.. " total=" .. tostring(page.totalKnownCount) .. " complete=" .. tostring(page.enumerationComplete))
+		return page
+	end
+end

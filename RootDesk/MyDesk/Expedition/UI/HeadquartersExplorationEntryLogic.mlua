@@ -176,13 +176,13 @@ script HeadquartersExplorationEntryLogic extends Logic
 			if (self.Run.pendingBattleId or "") ~= "" then
 				self:BeginRequest("ACK_REPLAY")
 				_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, self.Run.runId, "ACK_BATTLE_REPLAY",
-					self.Run.pendingBattleId, version, self.RequestId)
+					self.Run.pendingBattleId, version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", self.RequestId, "RUN", self.Run.runId))
 			elseif active.state == "FINISHED_UNCLAIMED" then
 				self:BeginRequest("CLAIM")
-				_GameRequestBridgeExplorationLogic:RequestClaimResult(bridge, self.Run.runId, version, self.RequestId)
+				_GameRequestBridgeExplorationLogic:RequestClaimResult(bridge, self.Run.runId, version, _SupportDiagnosticLogic:BeginRequest("ClaimResult", self.RequestId, "RUN", self.Run.runId))
 			else
 				self:BeginRequest("ABANDON")
-				_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, self.Run.runId, "ABANDON_RUN", "", version, self.RequestId)
+				_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, self.Run.runId, "ABANDON_RUN", "", version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", self.RequestId, "RUN", self.Run.runId))
 			end
 		elseif self.Job ~= nil then
 			local squadId = self.Job.snapshot.squadId
@@ -254,7 +254,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 				if bridge == nil then self:Fail("LOAD_NOT_READY") return end
 				self:BeginRequest("CANCEL_RECOVERY")
 				_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, self.Run.runId, "CANCEL_RUN", "",
-					envelope.currentVersion, self.RequestId)
+					envelope.currentVersion, _SupportDiagnosticLogic:BeginRequest("ManualCommand", self.RequestId, "RUN", self.Run.runId))
 				return
 			end
 			self:Fail(envelope.code)

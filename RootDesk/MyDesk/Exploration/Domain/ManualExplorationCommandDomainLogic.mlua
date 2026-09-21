@@ -4,8 +4,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetCommandAllowList()
 		-- Returns the complete Phase 7 command vocabulary without obsolete SCOUT_NODE.
-		return { MOVE_PARTY = true, USE_NODE = true, SKIP_NODE = true, REST = true, WATCH_REST = true,
-			FULL_REST = true, AMBUSH_DEFEND = true, WAIT = true,
+		return { MOVE_PARTY = true, USE_NODE = true, SKIP_NODE = true, REST = true,
+			FULL_REST = true, AMBUSH = true, AMBUSH_DEFEND = true, WAIT = true,
 			REMOVE_TRACE = true, ENCOUNTER_CHOICE = true, EVENT_CHOICE = true, EMERGENCY_ESCAPE = true,
 			OPEN_REST_PORTS = true, USE_CENTRAL_GATE = true, CLOSE_DUNGEON = true, RESOLVE_BOSS_TICK = true, ROUT = true,
 			MINIGAME_COMPLETE = true, NODE_FUNCTION_CHOICE = true, ABANDON_RUN = true }
@@ -206,14 +206,12 @@ script ManualExplorationCommandDomainLogic extends Logic
 			if not restResult.ok then return restResult end
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartRestCooldown(run, party, party.nodeId)
 			stop = "USER_CHOICE"
-		elseif command == "WATCH_REST" then
-			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "WATCH")
-			if not restResult.ok then return restResult end
+		elseif command == "AMBUSH" or command == "AMBUSH_DEFEND" then
+			local ambushResult = _ManualExplorationPartyDomainLogic:ApplyAmbush(run, party)
+			if not ambushResult.ok then return ambushResult end
 		elseif command == "FULL_REST" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "FULL")
 			if not restResult.ok then return restResult end
-		elseif command == "AMBUSH_DEFEND" then
-			party.defensePrepared = true
 		elseif command == "WAIT" then
 			party.trace = math.max(0, party.trace
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WAIT_TRACE_REDUCTION"))
@@ -269,7 +267,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 			run.environment.closureWarning = true
 			log("DE-GDD10 CLOSE_DUNGEON_NOOP reason=EDGE_CLOSE_RETIRED turn=" .. tostring(run.turn))
 		elseif command == "RESOLVE_BOSS_TICK" then
-			_ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			local advanced = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			if advanced ~= nil and advanced.ok == false then
+				return { ok = false, code = advanced.code or "DUNGEON_TICK_FAILED" }
+			end
 			stop = "BOSS_SESSION_WAITING"
 		elseif command == "ROUT" then
 			_BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, "ROUT")
@@ -365,6 +366,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 			if prepared ~= nil and prepared.interrupted == true then
 				return { ok = true, code = "OK", run = run, stopReason = "REPLAY" }
 			end
+			if prepared ~= nil and prepared.ok == false then
+				return self:Failure(prepared.code or "ACTION_GAUGE_PREPARE_FAILED", run)
+			end
 			party.actionGauge = math.max(0, (party.actionGauge or gaugeReady) - gaugeReady)
 			party.commandIndex += 1
 			run.turn += 1
@@ -378,7 +382,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		end
 		local stop = actionResult.stop
 		if consumesTurn then
-			if command ~= "REST" and command ~= "WATCH_REST" and command ~= "FULL_REST" then
+			if command ~= "REST" and command ~= "FULL_REST" then
 				local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
 					party, run.dungeonTheme or "", command)
 				if not themeResult.ok then return self:Failure(themeResult.code, run) end
@@ -386,7 +390,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 			_ManualExplorationPartyDomainLogic:ApplyExhaustionIfNeeded(run, party)
 			_ManualExplorationEncounterDomainLogic:UpdateAlliances(run, party.partyId)
 		end
-		_ManualExplorationEnvironmentDomainLogic:UpdateEnvironment(run)
+		local environmentResult = _ManualExplorationEnvironmentDomainLogic:UpdateEnvironment(run)
+		if environmentResult ~= nil and environmentResult.ok == false then
+			return self:Failure(environmentResult.code or "ENVIRONMENT_UPDATE_FAILED", run)
+		end
 		-- FINISHED is a persisted-state protocol prefix; derive its width from the protocol token.
 		local finishedStatePrefix = "FINISHED"
 		local isPlayerParty = _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party)
@@ -451,7 +458,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		party.lastMoveActualNodeId = destinationNodeId
 		local arrivedNode = _ExplorationRunQueryLogic:GetNodeForRun(run, destinationNodeId)
 		party.discoveredNodeTypes[destinationNodeId] = arrivedNode ~= nil and arrivedNode.nodeType or "UNKNOWN"
-		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destinationNodeId, party.lastNodeId, true)
+		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destinationNodeId, party.lastNodeId)
 		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 		if other ~= nil then
 			-- A squad collision always precedes the destination node function. Boss nodes are exempt.

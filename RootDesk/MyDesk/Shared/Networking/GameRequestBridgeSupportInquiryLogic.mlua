@@ -1,0 +1,65 @@
+@Logic
+script GameRequestBridgeSupportInquiryLogic extends Logic
+	@ExecSpace("Server")
+	method void RequestSubmitSupportInquiry(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Authenticate the caller and use the shared request/response authorization boundary.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({payloadJson,requestId}) then return end
+		local userId=senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s,userId,"RequestSubmitSupportInquiry",function()
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(s,"SupportInquirySUBMIT",userId,requestId,function()
+				return self:Process(s,"SUBMIT",payloadJson,requestId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestListSupportInquiries(GameRequestBridgeComponent s, string cursor, string requestId)
+		-- A caller-owned cursor is passed only after authentication and rate limiting.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({cursor,requestId}) then return end
+		local userId=senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s,userId,"RequestListSupportInquiries",function()
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(s,"SupportInquiryLIST",userId,requestId,function()
+				return self:Process(s,"LIST",cursor,requestId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestReadSupportInquiry(GameRequestBridgeComponent s, string ticketId, string requestId)
+		-- The application additionally requires support-read capability for this private record.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ticketId,requestId}) then return end
+		local userId=senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s,userId,"RequestReadSupportInquiry",function()
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(s,"SupportInquiryREAD",userId,requestId,function()
+				return self:Process(s,"READ",ticketId,requestId)
+			end)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Process(GameRequestBridgeComponent bridge, string action, string input, string requestId)
+		-- Keep support storage failures isolated from gameplay saves; never accept session state over RPC.
+		local success,result=pcall(function()
+			if action=="SUBMIT" then
+				local data=_RequestPayloadCodecLogic:DecodeRequestJson(input)
+				if data~=nil and data.kind=="SUPPORT_UPLOAD" then
+					if type(data.submissionId)~="string" then return {ok=false,code="INVALID_INPUT"} end
+					return _SupportInquiryApplicationLogic:Upload(bridge.Entity,bridge._T,data.submissionId,data)
+				end
+				return _SupportInquiryApplicationLogic:Submit(bridge.Entity,bridge._T,requestId,data)
+			elseif action=="READ" and #input<=1024 and string.sub(input,1,1)=="{" then
+				local query=_RequestPayloadCodecLogic:DecodeRequestJson(input)
+				if type(query)~="table" or query.kind~="CASE" then return {ok=false,code="INVALID_INPUT"} end
+				return _SupportCaseEvidenceLogic:Read(bridge.Entity,bridge._T,query)
+			elseif #input <= 100 then return _SupportInquiryApplicationLogic:ReadForOperator(bridge.Entity,bridge._T,action,input)
+			else return {ok=false,code="INVALID_INPUT"} end
+		end)
+		if not success or type(result) ~= "table" or type(result.ok) ~= "boolean" or type(result.code) ~= "string" then
+			return {ok=false,code="SUPPORT_UNAVAILABLE"}
+		end
+		return result
+	end
+end

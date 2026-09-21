@@ -1,0 +1,100 @@
+{
+  "issue_id": "MANUAL-REPLAY-ID-BINDING-20260919",
+  "scope": "Authored manual archive save/load/validation and fingerprint with host JSON/user-storage/Entity ports; no Maker, native RPC, rendering or real account corruption observed.",
+  "python": "3.13.14",
+  "head": "edfb239fe9e4bf8fffaf7e9bb284eba050442199",
+  "verdict": "Confirmed request/archive identity mismatch; fixed with a four-line guard after existing schema/fingerprint validation. Final five-method regression passes. Local scope complete; engine verification remains unperformed.",
+  "tool_records": {"before": "a81f2b", "after": "115042", "final_source": "dddc85", "documentation_and_diff": "9e8184"},
+  "code_evidence": ["ExplorationSettlementApplicationLogic.SaveManualReplayArchive:107-135 constructs key and body from the same runId", "ValidateManualReplayArchive:139-166 checks shape and layout, while BuildNodeLayoutFingerprint:479-491 excludes runId", "RequestGetManualReplay:322-339 authenticates the caller, then forwards the reader result without another identity check", "LoadManualReplay:185-188 now rejects a valid archive whose runId differs from the request"],
+  "reopen_when": "A new counterexample, relevant source/input change or verification defect affects this request/archive identity boundary.",
+  "next_review": "Trace malformed JSON in a direct manual archive through LoadUserJson, LoadManualReplay and RunRequest to determine the tracked failure response and stored-byte preservation. No conclusion yet.",
+  "before": {
+    "at": "2026-09-19T08:26:24.274269+09:00",
+    "command": "python -B tools/msw/tests/storage/manual_replay_identity_regression.py",
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "test_another_valid_run_under_requested_key_is_not_delivered (__main__.ManualReplayIdentityRegression.test_another_valid_run_under_requested_key_is_not_delivered) ... ERROR\ntest_existing_schema_and_fingerprint_failures_remain_closed (__main__.ManualReplayIdentityRegression.test_existing_schema_and_fingerprint_failures_remain_closed) ... ok\ntest_invalid_request_ids_do_not_access_storage (__main__.ManualReplayIdentityRegression.test_invalid_request_ids_do_not_access_storage) ... ok\ntest_matching_archive_roundtrip_preserves_owner_partition_and_bytes (__main__.ManualReplayIdentityRegression.test_matching_archive_roundtrip_preserves_owner_partition_and_bytes) ... ok\ntest_missing_or_failed_read_does_not_publish_or_rewrite (__main__.ManualReplayIdentityRegression.test_missing_or_failed_read_does_not_publish_or_rewrite) ... ok\n\n======================================================================\nERROR: test_another_valid_run_under_requested_key_is_not_delivered (__main__.ManualReplayIdentityRegression.test_another_valid_run_under_requested_key_is_not_delivered)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\storage\\manual_replay_identity_regression.py\", line 114, in test_another_valid_run_under_requested_key_is_not_delivered\n    self.lua.execute('''\n    ~~~~~~~~~~~~~~~~^^^^\n        local a=saveRun(owner,'run-a','DUNGEON_A')\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    ...<7 lines>...\n        assert(matching.ok and matching.replay.runId=='run-b' and matching.replay.dungeonId=='DUNGEON_B')\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    ''')\n    ^^^^\n  File \"lupa/lua54.pyx\", line 441, in lupa.lua54.LuaRuntime.execute\n  File \"lupa/lua54.pyx\", line 1872, in lupa.lua54.run_lua\n  File \"lupa/lua54.pyx\", line 1886, in lupa.lua54.call_lua\n  File \"lupa/lua54.pyx\", line 1913, in lupa.lua54.execute_lua_call\n  File \"lupa/lua54.pyx\", line 1794, in lupa.lua54.raise_lua_error\nlupa.lua54.LuaError: [string \"<python>\"]:55: expected MANUAL_REPLAY_ID_MISMATCH, got ok=true code=OK\nstack traceback:\n\t[string \"<python>\"]:7: in main chunk\n\t[string \"<python>\"]:55: in function 'assertFailure'\n\t[C]: in function 'assert'\n\n----------------------------------------------------------------------\nRan 5 tests in 2.092s\n\nFAILED (errors=1)\n",
+    "sha256": {
+      "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "baf71e3b653489e1d6c21ad5556ec4c8ba7a443d4d5eef40d870981bd87fcf8a",
+      "RootDesk/MyDesk/Shared/Storage/SharedEndgameStorageLogic.mlua": "86344fc00fd2eddd17ae2c6d191dcfab90d9e871de10551ce839f275354d119f",
+      "RootDesk/MyDesk/Exploration/Domain/DungeonExplorationRulesSupportLogic.mlua": "4aa510a78814dffe5378d0d19a5295021a514405184d67b9743cd79743948e48",
+      "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+      "RootDesk/MyDesk/Exploration/Util/ExplorationRunVersionLogic.mlua": "4047391de1caef9d5035c3e00e8eb182d810ff8a4398fcb9e6c3ba5ac8b24d7a",
+      "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua": "82c010376e9e20ddfeb43ceb56380ac6eb4196f72cd9a95691a5fa88111fecf9",
+      "tools/msw/tests/storage/manual_replay_identity_regression.py": "e06949c7fcc57ecc8ff5837b0265b09f51fa47f38659e838353611ab009a98fe",
+      "tools/msw/mlua_test_harness.py": "db19947e2cb052f038d8b3185e81bd66664a1ed19ca168f1726dacb1b0d544e6",
+      "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "83e45bbd0a6cf1b463a331922e9be599309b702ab4d69cfaa948e1780cc15670",
+      "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+      "Environment/NativeScripts/Misc/UserDataStorage.d.mlua": "9f8e7f7d926466ea852499f77c8a250698136bc545909c544035cb47c042526f"
+    }
+  },
+  "after": {
+    "at": "2026-09-19T08:27:16.840483+09:00",
+    "command": "python -B tools/msw/tests/storage/manual_replay_identity_regression.py",
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "test_another_valid_run_under_requested_key_is_not_delivered (__main__.ManualReplayIdentityRegression.test_another_valid_run_under_requested_key_is_not_delivered) ... ok\ntest_existing_schema_and_fingerprint_failures_remain_closed (__main__.ManualReplayIdentityRegression.test_existing_schema_and_fingerprint_failures_remain_closed) ... ok\ntest_invalid_request_ids_do_not_access_storage (__main__.ManualReplayIdentityRegression.test_invalid_request_ids_do_not_access_storage) ... ok\ntest_matching_archive_roundtrip_preserves_owner_partition_and_bytes (__main__.ManualReplayIdentityRegression.test_matching_archive_roundtrip_preserves_owner_partition_and_bytes) ... ok\ntest_missing_or_failed_read_does_not_publish_or_rewrite (__main__.ManualReplayIdentityRegression.test_missing_or_failed_read_does_not_publish_or_rewrite) ... ok\n\n----------------------------------------------------------------------\nRan 5 tests in 1.675s\n\nOK\n",
+    "sha256": {
+      "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "71a3dcd698c0f47d26fcfe444ea7abf1efd6848d1e94a210ae66f8634cd1d41d",
+      "RootDesk/MyDesk/Shared/Storage/SharedEndgameStorageLogic.mlua": "86344fc00fd2eddd17ae2c6d191dcfab90d9e871de10551ce839f275354d119f",
+      "RootDesk/MyDesk/Exploration/Domain/DungeonExplorationRulesSupportLogic.mlua": "4aa510a78814dffe5378d0d19a5295021a514405184d67b9743cd79743948e48",
+      "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+      "RootDesk/MyDesk/Exploration/Util/ExplorationRunVersionLogic.mlua": "4047391de1caef9d5035c3e00e8eb182d810ff8a4398fcb9e6c3ba5ac8b24d7a",
+      "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua": "82c010376e9e20ddfeb43ceb56380ac6eb4196f72cd9a95691a5fa88111fecf9",
+      "tools/msw/tests/storage/manual_replay_identity_regression.py": "e06949c7fcc57ecc8ff5837b0265b09f51fa47f38659e838353611ab009a98fe",
+      "tools/msw/mlua_test_harness.py": "db19947e2cb052f038d8b3185e81bd66664a1ed19ca168f1726dacb1b0d544e6",
+      "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "83e45bbd0a6cf1b463a331922e9be599309b702ab4d69cfaa948e1780cc15670",
+      "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+      "Environment/NativeScripts/Misc/UserDataStorage.d.mlua": "9f8e7f7d926466ea852499f77c8a250698136bc545909c544035cb47c042526f"
+    },
+    "changed_inputs": [
+      "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua"
+    ]
+  },
+  "final_source": {
+    "at": "2026-09-19T08:28:34.323802+09:00",
+    "reason": "Final patch indentation matches the existing method; verify the exact final source.",
+    "command": "python -B tools/msw/tests/storage/manual_replay_identity_regression.py",
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "test_another_valid_run_under_requested_key_is_not_delivered (__main__.ManualReplayIdentityRegression.test_another_valid_run_under_requested_key_is_not_delivered) ... ok\ntest_existing_schema_and_fingerprint_failures_remain_closed (__main__.ManualReplayIdentityRegression.test_existing_schema_and_fingerprint_failures_remain_closed) ... ok\ntest_invalid_request_ids_do_not_access_storage (__main__.ManualReplayIdentityRegression.test_invalid_request_ids_do_not_access_storage) ... ok\ntest_matching_archive_roundtrip_preserves_owner_partition_and_bytes (__main__.ManualReplayIdentityRegression.test_matching_archive_roundtrip_preserves_owner_partition_and_bytes) ... ok\ntest_missing_or_failed_read_does_not_publish_or_rewrite (__main__.ManualReplayIdentityRegression.test_missing_or_failed_read_does_not_publish_or_rewrite) ... ok\n\n----------------------------------------------------------------------\nRan 5 tests in 1.664s\n\nOK\n",
+    "sha256": {
+      "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "5b43d258399ec06d7b68878aeaae1da8c4d9719da7fa346debe8119df2d4cdf3",
+      "RootDesk/MyDesk/Shared/Storage/SharedEndgameStorageLogic.mlua": "86344fc00fd2eddd17ae2c6d191dcfab90d9e871de10551ce839f275354d119f",
+      "RootDesk/MyDesk/Exploration/Domain/DungeonExplorationRulesSupportLogic.mlua": "4aa510a78814dffe5378d0d19a5295021a514405184d67b9743cd79743948e48",
+      "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+      "RootDesk/MyDesk/Exploration/Util/ExplorationRunVersionLogic.mlua": "4047391de1caef9d5035c3e00e8eb182d810ff8a4398fcb9e6c3ba5ac8b24d7a",
+      "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua": "82c010376e9e20ddfeb43ceb56380ac6eb4196f72cd9a95691a5fa88111fecf9",
+      "tools/msw/tests/storage/manual_replay_identity_regression.py": "e06949c7fcc57ecc8ff5837b0265b09f51fa47f38659e838353611ab009a98fe",
+      "tools/msw/mlua_test_harness.py": "db19947e2cb052f038d8b3185e81bd66664a1ed19ca168f1726dacb1b0d544e6",
+      "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "83e45bbd0a6cf1b463a331922e9be599309b702ab4d69cfaa948e1780cc15670",
+      "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+      "Environment/NativeScripts/Misc/UserDataStorage.d.mlua": "9f8e7f7d926466ea852499f77c8a250698136bc545909c544035cb47c042526f"
+    },
+    "only_product_change_is_four_line_guard": true,
+    "prior_checkpoint_inputs_unchanged_except_manual_only_guard": true,
+    "prior_checkpoint_regressions_rerun": false,
+    "catalog_and_readme_entry_count": 1,
+    "diff_check_passed": true,
+    "index_empty": true,
+    "contract_unchanged": true,
+    "working_tree": [
+      " M Docs/Architecture_Guide.md",
+      " M Docs/GDD_Appendices/02_DB_Table_Spec.md",
+      " M Docs/Operations/Continuous_Review_Control.md",
+      " M Docs/Operations/Continuous_Review_Status.md",
+      " M RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+      " M RootDesk/MyDesk/Shared/Storage/AutoSnapshotRetentionLogic.mlua",
+      " M RootDesk/MyDesk/Shared/Storage/ExplorationCheckpointStorageLogic.mlua",
+      " M tools/msw/tests/README.md",
+      " M tools/msw/tests/test_catalog.json",
+      "?? Docs/Operations/ReviewEvidence/2026-09-19/auto_archive_detail_binding_verification.json",
+      "?? Docs/Operations/ReviewEvidence/2026-09-19/manual_replay_identity_verification.json",
+      "?? tools/msw/tests/storage/auto_archive_detail_binding_regression.py",
+      "?? tools/msw/tests/storage/manual_replay_identity_regression.py"
+    ]
+  }
+}

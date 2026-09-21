@@ -77,13 +77,13 @@ marker(defeat, "battleKey, \"HIDDEN_BOSS\", \"HIDDEN_BOSS_FAILURE\"", "MANUAL_HI
 marker(autoRival, "ApplyPlayerRegularCombatDefeat", "AUTO_RIVAL_COMMON_DEFEAT");
 marker(autoCombat, "ApplyPlayerRegularCombatDefeat", "AUTO_MONSTER_COMMON_DEFEAT");
 marker(settlement, "SupportApplyResolvedCombatInjuries", "SETTLEMENT_RESOLVED_V2");
-marker(settlement, "cause ~= \"RIVAL_DEFEAT\" and cause ~= \"MONSTER_DEFEAT\"",
+marker(settlement, "cause == \"RIVAL_DEFEAT\" or cause == \"MONSTER_DEFEAT\"",
   "SETTLEMENT_NO_V2_DOUBLE_ROLL");
 marker(settlement, "run.rewardMode == \"PRACTICE\"", "PRACTICE_ISOLATION");
-marker(injuryRules, "RIVAL_DEFEAT,2500,2500,true", "RIVAL_BASE_RISK_PRESERVED");
-marker(injuryRules, "MONSTER_DEFEAT,2500,2500,true", "MONSTER_BASE_RISK_PRESERVED");
-marker(injuryRules, "BOSS_FAILURE,5000,5500,true", "BOSS_BASE_RISK_PRESERVED");
-marker(injuryRules, "HIDDEN_BOSS_FAILURE,5000,5500,true", "HIDDEN_BOSS_BASE_RISK_PRESERVED");
+marker(injuryRules, "RIVAL_DEFEAT,5000,3000,true", "RIVAL_BASE_RISK_PRESERVED");
+marker(injuryRules, "MONSTER_DEFEAT,5000,3000,true", "MONSTER_BASE_RISK_PRESERVED");
+marker(injuryRules, "BOSS_FAILURE,5000,7000,true", "BOSS_BASE_RISK_PRESERVED");
+marker(injuryRules, "HIDDEN_BOSS_FAILURE,5000,7000,true", "HIDDEN_BOSS_BASE_RISK_PRESERVED");
 marker(autoRules, "RIVAL_LOSS_SUPPLY_DAMAGE,12,", "LEGACY_AUTO_SUPPLY_RULE_PRESERVED");
 
 // Behavioral coverage executes the actual mLua methods in optimization_regression.py.

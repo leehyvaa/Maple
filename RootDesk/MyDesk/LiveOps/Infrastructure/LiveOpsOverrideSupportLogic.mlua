@@ -22,15 +22,18 @@ script LiveOpsOverrideSupportLogic extends Logic
 		local storageName = _SharedStoragePolicyCatalogLogic:GetString(policyKey)
 		if storageName == "" then return { ok = false, code = "STORAGE_POLICY_MISSING" } end
 		local loaded = _SharedStorageLogic:Get(storageName, stateKey)
-		if not loaded.ok then return { ok = false, code = loaded.code } end
+		if not loaded.ok then return { ok = false, code = loaded.code, nativeCode = loaded.nativeCode,
+			resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable } end
 		if loaded.value == "" then return { ok = true, storageName = storageName, raw = "",
+			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted,
 			data = { schemaVersion = 1, revision = 0, items = { schemaVersion = 1 } } } end
 		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
 		if not decodedOk or decoded == nil or decoded.schemaVersion ~= 1 or type(decoded.items) ~= "table" then
 			_SharedStorageLogic:RecordCorrupt(storageName, stateKey, loaded.value, "LIVEOPS_OVERRIDE_INVALID")
 			return { ok = false, code = "LIVEOPS_OVERRIDE_INVALID" }
 		end
-		return { ok = true, storageName = storageName, raw = loaded.value, data = decoded }
+		return { ok = true, storageName = storageName, raw = loaded.value, data = decoded,
+			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -39,12 +42,17 @@ script LiveOpsOverrideSupportLogic extends Logic
 		for attempt = 1, 3 do
 			local state = self:Load(policyKey, stateKey)
 			if not state.ok then return state end
+			-- A stale display snapshot must not start another mutation after read-credit exhaustion.
+			if state.resourceExhausted then return { ok = false, code = "STORAGE_READ_FAILED",
+				nativeCode = state.nativeCode, resourceExhausted = true, retryable = false } end
 			if remove then state.data.items[itemId] = { deleted = true } else state.data.items[itemId] = item end
 			state.data.revision = (state.data.revision or 0) + 1
 			local saved = _SharedStorageLogic:CompareAndSwap(state.storageName, stateKey, state.raw,
 				_HttpService:JSONEncode(state.data))
 			if saved.ok then return { ok = true, code = "OK", revision = state.data.revision } end
-			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+			if saved.retryable == false then return { ok = false, code = saved.code,
+				nativeCode = saved.nativeCode, resourceExhausted = saved.resourceExhausted, retryable = false } end
+			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
 		return { ok = false, code = "LIVEOPS_OVERRIDE_CONFLICT" }
 	end

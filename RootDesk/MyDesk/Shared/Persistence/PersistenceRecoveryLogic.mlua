@@ -1,0 +1,240 @@
+@Logic
+script PersistenceRecoveryLogic extends Logic
+
+	property string ReleaseId = "launch-safety-20260920"
+
+	method integer Fingerprint(string raw)
+		local hash = 17
+		for index = 1, #raw do hash = (hash * 31 + string.byte(raw, index)) % 2147483647 end
+		return hash
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadSnapshot(table context, table manifest)
+			if type(manifest) ~= "table" or manifest.schemaVersion ~= 1 or manifest.complete ~= true
+				or manifest.releaseId ~= self.ReleaseId or type(manifest.entries) ~= "table"
+				or #manifest.entries < 1 or #manifest.entries > 512 or type(manifest.roots) ~= "table"
+				or #manifest.roots < 1 then return { ok = false, code = "BACKUP_MANIFEST_INVALID" } end
+			local roots = {}
+			for _, key in ipairs(manifest.roots) do
+				if type(key) ~= "string" or key == "" or roots[key] then return { ok = false, code = "BACKUP_MANIFEST_INVALID" } end
+				roots[key] = true
+			end
+			local required = context.requiredRoots or _PersistenceDomainRegistryLogic:GetStorageKeys()
+			for _, key in ipairs(required) do
+				if not roots[key] then return { ok = false, code = "BACKUP_ROOT_MISSING" } end
+			end
+			local values = {}
+			for _, entry in ipairs(manifest.entries) do
+				if type(entry) ~= "table" or type(entry.sourceKey) ~= "string" or entry.sourceKey == "" or type(entry.backupKey) ~= "string"
+				or string.sub(entry.backupKey, 1, 14) ~= "recovery-data:" or values[entry.sourceKey] ~= nil then
+				return { ok = false, code = "BACKUP_MANIFEST_INVALID" }
+			end
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+				"RECOVERY_COPY_READ", "GetAndWait", nil, 1, "", 1) end)
+			local code, raw = context.storage:GetAndWait(entry.backupKey)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw) end)
+			if code ~= 0 or type(raw) ~= "string" or #raw ~= entry.bytes
+				or self:Fingerprint(raw) ~= entry.fingerprint then return { ok = false, code = "BACKUP_COPY_MISSING" } end
+			values[entry.sourceKey] = raw
+		end
+			for _, key in ipairs(manifest.roots) do
+				if values[key] == nil then return { ok = false, code = "BACKUP_ROOT_MISSING" } end
+			end
+			local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(values, manifest.roots)
+			if not decoded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
+			local graph = { values = values, keys = {}, visited = {}, snapshotOnly = true }
+			for _, key in ipairs(manifest.roots) do
+				local parsed, value = pcall(function() return _HttpService:JSONDecode(decoded.values[key]) end)
+				if not parsed or type(value) ~= "table" then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
+				local checked = self:CollectReferences(graph, value, 0)
+				if not checked.ok then return checked end
+			end
+		-- This is a review candidate only. Paid receipt and shared market/mail evidence must be
+		-- reconciled before a separate, offline repair writes any account root.
+		return { ok = true, values = values, requiresExternalReconciliation = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RehearseInMaker(Entity owner)
+		-- Restores to isolated keys, never to the live account roots. Exact bytes are checked
+		-- through the native storage API; paid/shared reconciliation remains a release procedure.
+		if Environment:IsPublishedPlay() then return { ok = false, code = "MAKER_ONLY" } end
+		local storage = _SharedStorageLogic:GetUserStorage(owner)
+		local manifestObservation = nil
+		pcall(function() manifestObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"RECOVERY_MANIFEST_READ", "GetAndWait", nil, 1, "", 1) end)
+		local code, raw = storage:GetAndWait("recovery:" .. self.ReleaseId)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(manifestObservation, code, raw) end)
+		if code ~= 0 or raw == nil or raw == "" then return { ok = false, code = "BACKUP_MANIFEST_READ_FAILED" } end
+		local manifest = _HttpService:JSONDecode(raw)
+		local snapshot = self:ReadSnapshot({ storage = storage }, manifest)
+		if not snapshot.ok then return snapshot end
+		local prefix = "recovery-test:" .. _UtilLogic:NewGuid() .. ":"
+		local index = 0
+		for _, value in pairs(snapshot.values) do
+			index += 1
+			local key = prefix .. tostring(index)
+			local writeObservation = nil
+			pcall(function() writeObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"RECOVERY_REHEARSAL_WRITE", "SetAndWait", { [key] = value }, 1, "", 1) end)
+			local written = storage:SetAndWait(key, value)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(writeObservation, written, "") end)
+			if written ~= 0 then return { ok = false, code = "REHEARSAL_WRITE_FAILED" } end
+			local readObservation = nil
+			pcall(function() readObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"RECOVERY_REHEARSAL_READ", "GetAndWait", nil, 1, "", 1) end)
+			local readCode, restored = storage:GetAndWait(key)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(readObservation, readCode, restored) end)
+			if readCode ~= 0 or restored ~= value then return { ok = false, code = "REHEARSAL_VERIFY_FAILED" } end
+		end
+		log("DE-PERSIST RECOVERY_REHEARSAL_OK keys=" .. tostring(index) .. " target=isolated-maker-keys")
+		return { ok = true, keyCount = index }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadSource(table context, string key)
+			if context.values[key] ~= nil then return { ok = true, raw = context.values[key] } end
+			if context.snapshotOnly then return { ok = false, code = "BACKUP_SOURCE_MISSING" } end
+		if #context.keys >= 512 then return { ok = false, code = "BACKUP_KEY_LIMIT" } end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"RECOVERY_SOURCE_READ", "GetAndWait", nil, 1, "", 1) end)
+		local code, raw = context.storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw) end)
+		if code ~= 0 or type(raw) ~= "string" or raw == "" then return { ok = false, code = "BACKUP_SOURCE_MISSING" } end
+		context.values[key] = raw
+		table.insert(context.keys, key)
+		return { ok = true, raw = raw }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectReferences(table context, table value, integer depth)
+		if depth > 80 then return { ok = false, code = "BACKUP_DEPTH_LIMIT" } end
+		if value.kind == "LIVE_INLINE_V1" then
+			if type(value.body) ~= "string" or value.body == "" or #value.body > 32768 then return { ok = false, code = "BACKUP_INLINE_INVALID" } end
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ActiveRunKey)
+			local decoded = _PersistencePayloadCodecLogic:DecodePayload(value.body, descriptor)
+			if not decoded.ok or #decoded.logicalJson > 196608 then return { ok = false, code = "BACKUP_INLINE_INVALID" } end
+			local body = _HttpService:JSONDecode(decoded.logicalJson)
+			if type(body) ~= "table" then return { ok = false, code = "BACKUP_INLINE_INVALID" } end
+			local result = self:CollectReferences(context, body, depth + 1)
+			if not result.ok then return result end
+		end
+		if type(value.prefix) == "string" and string.sub(value.prefix, 1, 23) == "exploration-checkpoint:" then
+			local checked = _ExplorationCheckpointStorageLogic:CollectReferenceKeys({ value })
+			if not checked.ok then return checked end
+			local identity = tostring(value.count) .. ":" .. tostring(value.bytes)
+			if context.visited[value.prefix] ~= nil and context.visited[value.prefix] ~= identity then
+				return { ok = false, code = "BACKUP_REFERENCE_CONFLICT" }
+			end
+			if not context.visited[value.prefix] then
+				context.visited[value.prefix] = identity
+				local chunks = {}
+				for _, key in ipairs(checked.keys) do
+					local read = self:ReadSource(context, key)
+					if not read.ok then return read end
+					table.insert(chunks, read.raw)
+				end
+				local decoded = _ExplorationCheckpointStorageLogic:DecodeValue(table.concat(chunks), value)
+				if not decoded.ok then return decoded end
+				local result = self:CollectReferences(context, decoded.value, depth + 1)
+				if not result.ok then return result end
+			end
+		end
+		-- Manual replay bodies and unacknowledged battles are also outside the account roots.
+		local archiveKey = nil
+		if type(value.storageKey) == "string" and string.sub(value.storageKey, 1, 14) == "battle-replay:" then archiveKey = value.storageKey end
+		if (value.replayKind == "MANUAL" or value.replayAvailable == true) and type(value.runId) == "string" then archiveKey = "manual-replay:" .. value.runId end
+		if archiveKey ~= nil and not context.visited[archiveKey] then
+			context.visited[archiveKey] = true
+			local read = self:ReadSource(context, archiveKey)
+			if not read.ok then return read end
+			local ok, decoded = pcall(function() return _HttpService:JSONDecode(read.raw) end)
+			if not ok or type(decoded) ~= "table" then return { ok = false, code = "BACKUP_ARCHIVE_INVALID" } end
+			local result = self:CollectReferences(context, decoded, depth + 1)
+			if not result.ok then return result end
+		end
+		for _, child in pairs(value) do
+			if type(child) == "table" then
+				local result = self:CollectReferences(context, child, depth + 1)
+				if not result.ok then return result end
+			end
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Preserve(table storageContext, table rootKeys)
+		-- One immutable pre-migration graph per release. Never overwrites an earlier backup.
+		-- A manifest is published only after every copied byte was acknowledged and read back.
+		local originals = storageContext.originalPayloads
+		if originals == nil or next(originals) == nil then return { ok = true, skipped = true } end
+		local storage = storageContext.storage
+		if not Environment:IsPublishedPlay() then log("DE-SAFETY BACKUP_STAGE manifest-read") end
+		local manifestKey = "recovery:" .. self.ReleaseId
+		local manifestObservation = nil
+		pcall(function() manifestObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"RECOVERY_MANIFEST_READ", "GetAndWait", nil, 1, "", 1) end)
+		local readCode, retained = storage:GetAndWait(manifestKey)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(manifestObservation, readCode, retained) end)
+		if readCode ~= 0 and readCode ~= 1000002 then return { ok = false, code = "BACKUP_MANIFEST_READ_FAILED" } end
+		if retained ~= nil and retained ~= "" then
+			local valid, manifest = pcall(function() return _HttpService:JSONDecode(retained) end)
+			if not valid or type(manifest) ~= "table" or manifest.schemaVersion ~= 1
+				or manifest.releaseId ~= self.ReleaseId or manifest.complete ~= true then return { ok = false, code = "BACKUP_MANIFEST_INVALID" } end
+				local verified = self:ReadSnapshot({ storage = storage, requiredRoots = rootKeys }, manifest)
+			if not verified.ok then return verified end
+			return { ok = true, retained = true }
+		end
+		local context = { storage = storageContext.sourceStorage or storage, values = {}, keys = {}, visited = {} }
+		for _, key in ipairs(rootKeys) do
+			local raw = originals[key]
+			if type(raw) ~= "string" or raw == "" then return { ok = false, code = "BACKUP_ROOT_MISSING" } end
+			context.values[key] = raw
+			table.insert(context.keys, key)
+		end
+		local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(originals, rootKeys)
+		if not Environment:IsPublishedPlay() then log("DE-SAFETY BACKUP_STAGE roots-decoded") end
+		if not decoded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
+		for _, key in ipairs(rootKeys) do
+			local value = _HttpService:JSONDecode(decoded.values[key])
+			local result = self:CollectReferences(context, value, 0)
+			if not result.ok then return result end
+		end
+		local prefix = "recovery-data:" .. _UtilLogic:NewGuid() .. ":"
+		if not Environment:IsPublishedPlay() then log("DE-SAFETY BACKUP_STAGE references-collected keys=" .. tostring(#context.keys)) end
+		local manifest = { schemaVersion = 1, releaseId = self.ReleaseId, complete = true,
+			createdAtUtcMs = DateTime.UtcNow.Elapsed, roots = rootKeys, entries = {},
+			requiresExternalReconciliation = true }
+		for index, key in ipairs(context.keys) do
+			local backupKey = prefix .. tostring(index)
+			local raw = context.values[key]
+			local writeObservation = nil
+			pcall(function() writeObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"RECOVERY_COPY_WRITE", "SetAndWait", { [backupKey] = raw }, 1, "", 1) end)
+			local code = storage:SetAndWait(backupKey, raw)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(writeObservation, code, "") end)
+			if code ~= 0 then return { ok = false, code = "BACKUP_COPY_FAILED" } end
+			local readObservation = nil
+			pcall(function() readObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"RECOVERY_COPY_READ", "GetAndWait", nil, 1, "", 1) end)
+			local verifyCode, verified = storage:GetAndWait(backupKey)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(readObservation, verifyCode, verified) end)
+			if verifyCode ~= 0 or verified ~= raw then return { ok = false, code = "BACKUP_VERIFY_FAILED" } end
+			table.insert(manifest.entries, { sourceKey = key, backupKey = backupKey, bytes = #raw, fingerprint = self:Fingerprint(raw) })
+		end
+		local manifestRaw = _HttpService:JSONEncode(manifest)
+		if #manifestRaw > 290000 then return { ok = false, code = "BACKUP_MANIFEST_LIMIT" } end
+		local publishObservation = nil
+		pcall(function() publishObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"RECOVERY_MANIFEST_WRITE", "SetAndWait", { [manifestKey] = manifestRaw }, 1, "", 1) end)
+		local saved = storage:SetAndWait(manifestKey, manifestRaw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(publishObservation, saved, "") end)
+		if saved ~= 0 then return { ok = false, code = "BACKUP_MANIFEST_COMMIT_FAILED" } end
+		log("DE-PERSIST RECOVERY_SNAPSHOT_READY release=" .. self.ReleaseId .. " keys=" .. tostring(#context.keys))
+		return { ok = true }
+	end
+
+end

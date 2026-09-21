@@ -4,6 +4,49 @@ script DiagnosticLogLogic extends Logic
 	property string ServerChannels = ""
 	property string ClientChannels = ""
 	property integer ChannelBudget = 200
+	property boolean StorageMetricsEnabled = true
+	property integer StorageMetricBucketLimit = 128
+	property table StorageMetricSites = {
+		PLAYER_ATOMIC = true, PLAYER_DIRTY = true, BOOTSTRAP_WRITE = true,
+		BOOTSTRAP_READ = true, LEGACY_BOOTSTRAP_READ = true, PAID_RECEIPT_READ = true,
+		SHARED_GET = true, SHARED_SET = true, SHARED_CAS = true,
+		CHECKPOINT_WRITE = true, CHECKPOINT_READ = true, CHECKPOINT_DELETE = true,
+		USER_JSON_WRITE = true, USER_JSON_READ = true, USER_JSON_DELETE = true,
+		SNAPSHOT_PUBLISH = true, SNAPSHOT_INDEX_WRITE = true, SNAPSHOT_DELETE = true,
+		SNAPSHOT_QUERY = true, SNAPSHOT_INDEX_QUERY = true, SNAPSHOT_STALE_DELETE = true,
+		ALLIANCE_EXISTS = true, ALLIANCE_CREATE = true, ALLIANCE_READ = true, ALLIANCE_CAS = true,
+		SEASON_READ = true, SEASON_CAS = true,
+		MARKET_RECEIPT_READ = true, MARKET_RECEIPT_WRITE = true, MARKET_READ = true,
+		MARKET_INIT = true, MARKET_INIT_READ = true, MARKET_CAS = true,
+		CHAMPIONS_WRITE = true, CHAMPIONS_MANIFEST_READ = true, CHAMPIONS_PART_READ = true,
+		CHAMPIONS_DELETE_READ = true, CHAMPIONS_DELETE = true,
+		ACCOUNT_QUEUE = true, ACCOUNT_OPERATION = true, PAYLOAD_COLLECTION = true,
+		LOGIN_TOTAL = true, LOGIN_HOOKS = true, LIVE_SESSION_HIT = true,
+		LIVE_SESSION_MISS = true, SHARED_STALE_FALLBACK = true,
+		SESSION_READ = true, SESSION_INITIALIZE = true, SESSION_ACQUIRE = true, SESSION_RELEASE = true,
+		INITIALIZER_ELECTION = true, SHARED_INITIALIZE = true,
+		RECOVERY_MANIFEST_READ = true, RECOVERY_SOURCE_READ = true, RECOVERY_COPY_WRITE = true,
+		RECOVERY_COPY_READ = true, RECOVERY_MANIFEST_WRITE = true,
+		RECOVERY_REHEARSAL_READ = true, RECOVERY_REHEARSAL_WRITE = true,
+		SUPPORT_READ = true, SUPPORT_WRITE = true, SUPPORT_LIST = true,
+		SUPPORT_DELETE = true, SUPPORT_CLEANUP_LIST = true,
+		ACCOUNT_INSPECTION_READ = true, AUDIT_INDEX_WRITE = true,
+		AUDIT_INDEX_READ = true, AUDIT_PARTITION_READ = true,
+		LIVEOPS_LIST = true, LIVEOPS_RECORD = true, LIVEOPS_STORAGE = true
+	}
+	property table StorageMetricReasons = {
+		MANUAL_COMMAND = true, LEGACY_CHOOSE_NODE = true, MANUAL_DISPATCH = true,
+		MANUAL_CANCEL_BEFORE_ACTION = true, MANUAL_RECOVERY_DISCARD = true,
+		AUTO_STEP = true, AUTO_ACK_REPLAY = true, AUTO_TAKEOVER = true,
+		AUTO_DISPATCH = true, AUTO_SETTLEMENT = true, AUTO_SETTLEMENT_ACK = true,
+		AUTO_CANCEL = true, AUTO_CARGO_RECOVERY = true, AUTO_LAZY_READY = true,
+		SETTLEMENT_ACK = true, LOAD_RUN_LOCK_RECONCILE = true, USER_LEAVE = true,
+		PERIODIC_5M_SERIALIZED = true, AUDIO_SETTINGS = true, DISPLAY_SETTINGS = true, SCOUT_PREFERENCE = true,
+		MUTATION_CONFIG = true, PERSONAL_MAIL_INGEST = true, GLOBAL_MAIL_REGISTER = true,
+		GLOBAL_MAIL_REVOKE = true, LIFECYCLE_START = true, LIFECYCLE_CLAIM = true,
+		LIFECYCLE_CANCEL = true, LIFECYCLE_LAZY_READY = true, LIFECYCLE_FACILITY_UPGRADE = true,
+		RETIREMENT_START = true, RETIREMENT_CLAIM = true
+	}
 
 	@ExecSpace("ServerOnly")
 	method void ConfigureServer(string channels)
@@ -43,5 +86,290 @@ script DiagnosticLogLogic extends Logic
 		if count >= self.ChannelBudget then return false end
 		self._T.clientCounts[channel] = count + 1
 		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer StorageValueCredits(integer byteCount)
+		-- Model one value, including an empty/missing value; this is not a platform balance query.
+		return math.max(1, math.ceil(math.max(0, byteCount) / 4000))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StorageMethodSpec(string methodName)
+		-- Keep operation groups explicit; Sortable scalar writes and deletes are not string-byte reads.
+		if methodName == "Activity" then return { group = "Observation", kind = "ACTIVITY" } end
+		if methodName == "GetAndWait" then return { group = "Get", kind = "READ" } end
+		if methodName == "BatchGetAndWait" then return { group = "Get", kind = "BATCH_READ" } end
+		if methodName == "GetSortedAndWait" then return { group = "ListSorted", kind = "SORTED" } end
+		-- Global/User/Creator GetPages only; Sortable GetPages belongs to ListSorted instead.
+		if methodName == "GetPagesAndWait" then return { group = "List", kind = "LIST" } end
+		if methodName == "DeleteAndWait" or methodName == "BatchDeleteAndWait" then
+			return { group = "Delete", kind = "DELETE" }
+		end
+		if methodName == "SortableSetAndWait" or methodName == "IncreaseAndWait" then
+			return { group = "Set", kind = "SCALAR" }
+		end
+		if methodName == "SetAndWait" or methodName == "BatchSetAndWait"
+			or methodName == "SetByInfoAndWait" or methodName == "UpdateAndWait" then
+			return { group = "Set", kind = "WRITE", multiplier = 1 }
+		end
+		if methodName == "TransactSetAndWait" or methodName == "TransactSetByInfoAndWait" then
+			return { group = "Set", kind = "WRITE", multiplier = 2 }
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ConfigureStorageMetrics(boolean enabled)
+		-- Server-internal observation only: no RPC, storage I/O, admission control, or gameplay reset.
+		self.StorageMetricsEnabled = enabled
+		self._T.storageMetricGeneration = (self._T.storageMetricGeneration or 0) + 1
+		self._T.storageMetricState = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeginStorageObservation(string siteId, string methodName, table values, integer requestedKeyCount, string reason, integer attemptNumber)
+		-- Called inside a caller-owned pcall; inspect final write bytes without retaining keys or values.
+		if not self.StorageMetricsEnabled then return nil end
+		local spec = self:StorageMethodSpec(methodName)
+		if spec == nil then return nil end
+		local site = self.StorageMetricSites[siteId] == true and siteId or "OTHER"
+		local category = self.StorageMetricReasons[reason or ""] == true and reason or "OTHER"
+		local now = _UtilLogic.ElapsedSeconds or 0
+		local state = self._T.storageMetricState
+		if state == nil then
+			state = { startedAt = now, buckets = {}, order = {}, generation = self._T.storageMetricGeneration or 0 }
+			self._T.storageMetricState = state
+		end
+		local bucketId = site .. "|" .. methodName .. "|" .. category
+		local bucket = state.buckets[bucketId]
+		if bucket == nil then
+			-- Reserve native methods plus the zero-I/O activity overflow inside the same total cap.
+			if #state.order >= math.max(15, math.min(256, self.StorageMetricBucketLimit)) - 15 then
+				site, category = "OTHER", "OTHER"
+				bucketId = "OTHER|" .. methodName .. "|OTHER"
+				bucket = state.buckets[bucketId]
+			end
+			if bucket == nil then
+				bucket = { site = site, methodName = methodName, group = spec.group, reason = category,
+					attempts = 0, completions = 0, failures = 0, exhausted = 0, notFound = 0, knownRetries = 0,
+					pageLoads = 0, requestedKeys = 0, observedKeys = 0, missingKeys = 0,
+					writeBytes = 0, returnedBytes = 0, attemptedModelCredits = 0,
+					incompleteReads = 0, unverifiedChargeAttempts = 0, lastResultCode = 0, lastErrorCode = 0,
+					elapsedMs = 0, maxElapsedMs = 0,
+					latency = { 0, 0, 0, 0, 0, 0, 0 }, errors = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } }
+				state.buckets[bucketId] = bucket
+				table.insert(state.order, bucketId)
+			end
+		end
+		local count, bytes, credits = math.max(0, requestedKeyCount or 0), 0, 0
+		if spec.kind == "WRITE" then
+			count = 0
+			for _, raw in pairs(values or {}) do
+				if type(raw) ~= "string" then return nil end
+				count += 1
+				bytes += #raw
+				credits += self:StorageValueCredits(#raw) * spec.multiplier
+			end
+		elseif spec.kind == "ACTIVITY" then count, credits = 0, 0
+		elseif spec.kind == "READ" then count, credits = 1, 1
+		elseif spec.kind == "BATCH_READ" then credits = math.min(25, count)
+		elseif spec.kind == "SORTED" or spec.kind == "LIST" then count, credits = 0, 1
+		elseif spec.kind == "SCALAR" then count, credits = 1, 1
+		else credits = count end
+		local accounted = spec.kind == "BATCH_READ" and math.min(25, count) or count
+		bucket.attempts += 1
+		if (attemptNumber or 1) > 1 then bucket.knownRetries += 1 end
+		bucket.requestedKeys += accounted
+		bucket.writeBytes += bytes
+		bucket.attemptedModelCredits += credits
+		if spec.kind == "BATCH_READ" then bucket.incompleteReads += 1 end
+		return { generation = state.generation, bucket = bucket, kind = spec.kind,
+			requestedCount = count, accountedCount = accounted, observedCount = 0,
+			startedAt = now, pending = true, lastCode = -1, readComplete = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinishStorageObservation(table observation, integer resultCode, string returnedValue)
+		-- Never changes the native result; failed attempts retain an estimate, not a claim of actual billing.
+		local state = self._T.storageMetricState
+		if observation == nil or state == nil or observation.generation ~= state.generation
+			or not observation.pending then return end
+		observation.pending = false
+		observation.lastCode = resultCode
+		local bucket = observation.bucket
+		bucket.completions += 1
+		bucket.lastResultCode = resultCode
+		local elapsed = math.max(0, ((_UtilLogic.ElapsedSeconds or observation.startedAt) - observation.startedAt) * 1000)
+		bucket.elapsedMs += elapsed
+		bucket.maxElapsedMs = math.max(bucket.maxElapsedMs, elapsed)
+		local index = 7
+		for position, boundary in ipairs({ 10, 50, 100, 250, 1000, 10000 }) do
+			if elapsed <= boundary then index = position; break end
+		end
+		bucket.latency[index] += 1
+		if resultCode ~= 0 then
+			bucket.failures += 1
+			if observation.kind ~= "ACTIVITY" then bucket.unverifiedChargeAttempts += 1 end
+			bucket.lastErrorCode = resultCode
+			local errorIndex = 10
+			for position, code in ipairs({ 1000000, 1000001, 1000002, 1000003, 1000004, 1000005, 1000006, 2000000, 2147483647 }) do
+				if resultCode == code then errorIndex = position; break end
+			end
+			bucket.errors[errorIndex] += 1
+			if resultCode == 1000005 then bucket.exhausted += 1 end
+			if resultCode == 1000002 then bucket.notFound += 1 end
+		end
+		if observation.kind == "READ" then
+			if resultCode == 0 and type(returnedValue) == "string" then
+				bucket.returnedBytes += #returnedValue
+				bucket.observedKeys += 1
+				bucket.attemptedModelCredits += self:StorageValueCredits(#returnedValue) - 1
+			elseif resultCode == 1000002 then bucket.missingKeys += 1 end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveStorageReadPage(table observation, any rows, boolean isLastPage)
+		-- Observe the page the caller already fetched; missing-key counts become known only at full exhaustion.
+		local state = self._T.storageMetricState
+		if observation == nil or state == nil or observation.generation ~= state.generation
+			or observation.pending or observation.lastCode ~= 0 or observation.readComplete
+			or observation.kind ~= "BATCH_READ" then return end
+		local count, bytes, extra = 0, 0, 0
+		for _, item in pairs(rows or {}) do
+			local raw = item.Value
+			if type(raw) ~= "string" then return end
+			count += 1
+			bytes += #raw
+			extra += self:StorageValueCredits(#raw) - 1
+		end
+		local bucket = observation.bucket
+		observation.observedCount += count
+		bucket.observedKeys += count
+		bucket.returnedBytes += bytes
+		bucket.attemptedModelCredits += extra
+		local accounted = math.max(observation.accountedCount, observation.observedCount)
+		if isLastPage then accounted = math.max(accounted, observation.requestedCount) end
+		bucket.requestedKeys += accounted - observation.accountedCount
+		bucket.attemptedModelCredits += accounted - observation.accountedCount
+		observation.accountedCount = accounted
+		if isLastPage then
+			observation.readComplete = true
+			bucket.incompleteReads -= 1
+			bucket.missingKeys += math.max(0, observation.requestedCount - observation.observedCount)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeginStoragePageObservation(table observation)
+		-- Count only an actual caller-issued next-page load; Move after prefetch is not another request.
+		local state = self._T.storageMetricState
+		if observation == nil or state == nil or observation.generation ~= state.generation
+			or observation.pending or observation.readComplete then return end
+		local bucket = observation.bucket
+		local count, credits = 0, 0
+		if observation.kind == "BATCH_READ" then
+			count = math.min(25, math.max(0, observation.requestedCount - observation.accountedCount))
+			credits = count
+		elseif observation.kind == "SORTED" or observation.kind == "LIST" then credits = 1
+		else return end
+		observation.accountedCount += count
+		bucket.attempts += 1
+		bucket.pageLoads += 1
+		bucket.requestedKeys += count
+		bucket.attemptedModelCredits += credits
+		observation.startedAt = _UtilLogic.ElapsedSeconds or 0
+		observation.pending = true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TrackStorageReadPages(table observation, any pages)
+		-- Associate the actual page object, not a global current-request label; weak keys never retain native payloads.
+		local state = self._T.storageMetricState
+		if observation == nil or pages == nil or state == nil or observation.generation ~= state.generation
+			or (observation.kind ~= "BATCH_READ" and observation.kind ~= "LIST") or observation.lastCode ~= 0 then return end
+		state.reads = state.reads or setmetatable({}, { __mode = "k" })
+		local count = 0
+		for previous, entry in pairs(state.reads) do
+			if entry.readComplete or entry.lastCode ~= 0 then state.reads[previous] = nil
+			else count += 1 end
+		end
+		if count >= 128 then
+			state.droppedPageObservations = (state.droppedPageObservations or 0) + 1
+			return
+		end
+		state.reads[pages] = observation
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindStorageReadObservation(any pages)
+		-- A consumer obtains only its own request context; lookup never reads or advances a native page.
+		local state = self._T.storageMetricState
+		if state == nil or state.reads == nil then return nil end
+		return state.reads[pages]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StorageMetricsSnapshot()
+		-- Return a detached bounded snapshot with static labels and numbers only; no values or identifiers escape.
+		local state = self._T.storageMetricState
+		local result = { schemaVersion = 1, model = "MSW_CREDIT_ESTIMATE_4000_V1", buckets = {},
+			windowSeconds = 0, actualPlatformBalanceKnown = false, droppedPageObservations = 0,
+			instanceToken = 0, instanceTokenKnown = false, generation = self._T.storageMetricGeneration or 0 }
+		pcall(function()
+			local instanceId = _WorldInstanceService.WorldInstanceId
+			if type(instanceId) == "string" and instanceId ~= "" then
+				result.instanceToken = _DeterministicRandomLogic:HashV1(7351, instanceId)
+				result.instanceTokenKnown = true
+			end
+		end)
+		if state == nil then return result end
+		result.windowSeconds = math.max(0, (_UtilLogic.ElapsedSeconds or state.startedAt) - state.startedAt)
+		result.droppedPageObservations = state.droppedPageObservations or 0
+		for _, bucketId in ipairs(state.order) do
+			local copied = {}
+			for key, value in pairs(state.buckets[bucketId]) do
+				if type(value) == "table" then
+					local list = {}
+					for index, numberValue in ipairs(value) do list[index] = numberValue end
+					copied[key] = list
+				else copied[key] = value end
+			end
+			table.insert(result.buckets, copied)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportStorageMetrics()
+		-- Explicit server diagnostic dump, independent of Maker detail channels; never a periodic DB write.
+		local snapshot = self:StorageMetricsSnapshot()
+		log("DE-STORAGE METRIC_WINDOW seconds=" .. tostring(snapshot.windowSeconds)
+			.. " buckets=" .. tostring(#snapshot.buckets) .. " droppedPages=" .. tostring(snapshot.droppedPageObservations)
+			.. " instance=" .. tostring(snapshot.instanceToken) .. " instanceKnown=" .. tostring(snapshot.instanceTokenKnown)
+			.. " generation=" .. tostring(snapshot.generation) .. " model=" .. snapshot.model .. " actualBalanceKnown=false")
+		for _, bucket in ipairs(snapshot.buckets) do
+			log("DE-STORAGE METRIC instance=" .. tostring(snapshot.instanceToken) .. " generation=" .. tostring(snapshot.generation)
+				.. " site=" .. bucket.site .. " method=" .. bucket.methodName
+				.. " group=" .. bucket.group .. " reason=" .. bucket.reason .. " calls=" .. tostring(bucket.attempts)
+				.. " completed=" .. tostring(bucket.completions) .. " pages=" .. tostring(bucket.pageLoads)
+				.. " estimatedCredits=" .. tostring(bucket.attemptedModelCredits)
+				.. " writeBytes=" .. tostring(bucket.writeBytes) .. " returnedBytes=" .. tostring(bucket.returnedBytes)
+				.. " missing=" .. tostring(bucket.missingKeys) .. " incompleteReads=" .. tostring(bucket.incompleteReads)
+				.. " failures=" .. tostring(bucket.failures) .. " exhausted=" .. tostring(bucket.exhausted)
+				.. " knownRetries=" .. tostring(bucket.knownRetries) .. " lastCode=" .. tostring(bucket.lastResultCode)
+				.. " lastError=" .. tostring(bucket.lastErrorCode)
+				.. " elapsedMs=" .. tostring(bucket.elapsedMs) .. " maxElapsedMs=" .. tostring(bucket.maxElapsedMs)
+				.. " latency=" .. table.concat(bucket.latency, ",") .. " errors=" .. table.concat(bucket.errors, ",")
+				.. " unverifiedCharges=" .. tostring(bucket.unverifiedChargeAttempts))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release only observation state; delayed completions cannot repopulate a later observation window.
+		self._T.storageMetricGeneration = (self._T.storageMetricGeneration or 0) + 1
+		self._T.storageMetricState = nil
 	end
 end

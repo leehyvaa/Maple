@@ -203,7 +203,14 @@ script SharedEndgameStorageSupportLogic extends Logic
 			return { ok = true, code = "OK", rows = rows }
 		end
 		local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(port.snapshotStorageName)
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SNAPSHOT_QUERY", "BatchGetAndWait", nil, #keys, "", 1) end)
 		local code, pages = storage:BatchGetAndWait(keys)
+		pcall(function()
+			_DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "")
+			_DiagnosticLogLogic:TrackStorageReadPages(storageObservation, pages)
+		end)
 		if code ~= 0 or pages == nil then
 			return { ok = false, code = "SNAPSHOT_QUERY_" .. tostring(code), snapshots = {} }
 		end
@@ -223,7 +230,11 @@ script SharedEndgameStorageSupportLogic extends Logic
 			end
 		end
 		if #staleKeys > 0 then
-			powerIndex:BatchDeleteAndWait(staleKeys)
+			local deleteObservation = nil
+			pcall(function() deleteObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"SNAPSHOT_STALE_DELETE", "BatchDeleteAndWait", nil, #staleKeys, "", 1) end)
+			local deleteCode = powerIndex:BatchDeleteAndWait(staleKeys)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(deleteObservation, deleteCode, "") end)
 		end
 		return { ok = true, code = "OK", rows = rows }
 	end

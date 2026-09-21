@@ -47,7 +47,7 @@
 | 액티브 | `CombatSkillCatalogLogic` → `MONSTER_STRIKE` → `MonsterSkillCombatLogic` → 기존 명중·피해·방어·보호막·상태·정산 경로 |
 | 패시브 | 장착 스냅샷의 modifiers → 전투 유닛별 발동 상태 → 전투 시작/틱/직접 피격/기본 공격/지원 행동 종료 |
 | 시각 | `MonsterSkillCatalogLogic:GetPresentation` → 스킬 시연 및 `PlacementCombatPresenterLogic` |
-| 리플레이 | `placement-hex-56-monster-skills-v9`; 이전 버전은 결과만 표시 |
+| 리플레이 | `placement-hex-56-inherited-unique-v11`; 이전 버전은 결과만 표시 |
 
 ## 선행 구현의 기본 효과 정책 — 공유 정의 대조 필요
 

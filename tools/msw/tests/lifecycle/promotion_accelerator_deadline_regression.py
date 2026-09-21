@@ -1,8 +1,10 @@
-"""Promotion acceleration at the authoritative completion deadline.
+"""Promotion acceleration compatibility at the authoritative completion deadline.
 
-Runs authored application, PendingJobs, facility normalization/catalogs, wallet debit,
-and UoW methods. JSON, entity, clock, CSV hydration, snapshot and atomic storage are
-local ports. This is not a Maker/native storage or RPC timing integration test.
+The legacy behavioral cases exercise the retained lower-level PendingJobs path through
+a test-local UoW wrapper that reproduces the retired Application transaction boundary.
+A separate test calls the current authored Application directly and verifies its
+FEATURE_DISABLED/no-spend contract. JSON, entity, clock, CSV hydration, snapshot and
+atomic storage are local ports. This is not a Maker/native storage or RPC timing test.
 """
 from pathlib import Path
 import csv
@@ -102,7 +104,18 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
                 saveAttempts, saveFails, saved = 0, false, payloads()
             end
             function accelerate(jobId, actionId)
-                return app:AcceleratePromotionJob(owner, jobId or "JOB_1", actionId or "speed-one")
+                local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+                    { target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+                    { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+                })
+                if not unitOfWork.ok then
+                    return app:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+                end
+                local result = pending:AcceleratePromotionJob(
+                    jobId or "JOB_1", actionId or "speed-one", resources)
+                app:FinalizeUnitOfWork(unitOfWork, result,
+                    { reason = "PROMOTION_ACCELERATE", failureDomain = "PendingJobs" })
+                return app:SnapshotResult(owner, result)
             end
             function assertOneCharge(expectedDeadline)
                 local job = pending:GetData().lifecycle.jobs.JOB_1
@@ -113,6 +126,20 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
                 assert(resources:GetData().appliedOps["promotion-speed-cost:speed-one"] == true)
                 for key, value in pairs(payloads()) do assert(saved[key] == value, key .. " not saved") end
             end
+        """)
+
+    def test_current_application_is_disabled_without_ticket_or_save(self):
+        self.lua.execute("""
+            fixture(86400000)
+            local before = payloads()
+            local deadline = pending:GetData().lifecycle.jobs.JOB_1.completeAtUtcMs
+            local tickets = resources:GetData().wallet.promotion_speed_ticket
+            local result = app:AcceleratePromotionJob(owner, "JOB_1", "current-disabled")
+            assert(not result.ok and result.code == "FEATURE_DISABLED")
+            assertUnchanged(before)
+            assert(pending:GetData().lifecycle.jobs.JOB_1.completeAtUtcMs == deadline)
+            assert(resources:GetData().wallet.promotion_speed_ticket == tickets)
+            assert(saveAttempts == 0)
         """)
 
     def test_elapsed_or_exact_deadline_rejects_without_ticket_or_save(self):

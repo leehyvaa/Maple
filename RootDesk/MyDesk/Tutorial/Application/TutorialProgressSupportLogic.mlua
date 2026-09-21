@@ -28,6 +28,10 @@ script TutorialProgressSupportLogic extends Logic
 				resource:RestorePayload(previousPayload)
 				return { ok = false, code = "SAVE_FAILED", payloadJson = "{}", version = 1 }
 			end
+			pcall(function()
+				_LiveOpsAnalyticsLogic:RecordCommitted("growth_action_result", owner.PlayerComponent.ProfileCode or "", {
+					action_kind = "TUTORIAL_GRANT", stage = "CLAIMED", target_id = "starter" })
+			end)
 		end
 		log("DE-TUTORIAL GRANT_OK generation=" .. tostring(currentGeneration))
 		return { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode({ tutorialState = state }), version = 1 }
@@ -61,6 +65,10 @@ script TutorialProgressSupportLogic extends Logic
 			resource:RestorePayload(previousPayload)
 			return { ok = false, code = "SAVE_FAILED", payloadJson = "{}", version = 1 }
 		end
+		pcall(function()
+			_LiveOpsAnalyticsLogic:RecordCommitted("tutorial_step_committed", owner.PlayerComponent.ProfileCode or "", {
+				flow = flowId, step = stepId, skipped = skipped and 1 or 0, generation = serverGeneration })
+		end)
 		return { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode({ tutorialState = state }), version = 1 }
 	end
 end

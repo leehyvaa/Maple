@@ -43,7 +43,11 @@ script ExplorationJournalDomainLogic extends Logic
 		end
 		local supply = after.supply - before.supply
 		if supply ~= 0 then table.insert(rows, { kind = "SUPPLY", quantity = supply }) end
-		self:Append(run, party, nodeId, kind, { rows = #rows > 0 and rows or nil })
+		local details = { rows = #rows > 0 and rows or nil }
+		if (kind == "RIVAL_LOSS" or kind == "MONSTER_LOSS") and run.lastCombatDefeat ~= nil then
+			details.defeat = _ManualExplorationProjectionPolicyLogic:ProjectClientCombatDefeat(run, party).latest
+		end
+		self:Append(run, party, nodeId, kind, details)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -54,7 +58,8 @@ script ExplorationJournalDomainLogic extends Logic
 		if command == "MINIGAME_COMPLETE" then return "MINING" end
 		if command == "EVENT_CHOICE" then return "EVENT" end
 		if command == "MOVE_PARTY" then return "ARRIVAL" end
-		if command == "REST" or command == "WATCH_REST" or command == "FULL_REST" then return "REST" end
+		if command == "REST" or command == "FULL_REST" then return "REST" end
+		if command == "AMBUSH" or command == "AMBUSH_DEFEND" then return "AMBUSH" end
 		if command == "USE_NODE" or command == "NODE_FUNCTION_CHOICE" then
 			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, beforeParty.nodeId)
 			if node ~= nil and (node.nodeType == "REST" or node.nodeType == "PORT") then return "REST" end
@@ -64,14 +69,27 @@ script ExplorationJournalDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ObserveTrace(table run, table party, table trace, string tier, string nodeId)
-		-- Remembers each discovered footprint independently, never reconstructing unseen rival routes.
-		if party.partyId ~= run.playerPartyId or run.autoMode == true then return end
-		party.knownFootprints = party.knownFootprints or {}
-		local key = tostring(trace.partyId) .. ":" .. nodeId .. ":" .. tostring(trace.createdTurn or 0)
+		-- Standalone observation; node scans batch discoveries through RememberTrace instead.
+		local changed = self:RememberTrace(run, party, trace, tier, nodeId)
+		if changed ~= "" then self:AppendTraceDiscovery(run, party, nodeId, changed) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetTraceKey(table trace, string nodeId)
+		-- Keeps the persisted observation-key contract, including pre-existing saved runs.
+		return tostring(trace.partyId) .. ":" .. nodeId .. ":" .. tostring(trace.createdTurn or 0)
 			.. ":" .. tostring(trace.fromNodeId or "") .. ":" .. tostring(trace.toNodeId or "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RememberTrace(table run, table party, table trace, string tier, string nodeId)
+		-- Remembers each discovered footprint independently, never reconstructing unseen rival routes.
+		if party.partyId ~= run.playerPartyId or run.autoMode == true or tier == "NOT_FOUND" then return "" end
+		party.knownFootprints = party.knownFootprints or {}
+		local key = self:GetTraceKey(trace, nodeId)
 		local previous = party.knownFootprints[key]
 		local rank = _DungeonExplorationRulesLogic:GetTraceTierIndex(tier)
-		if previous ~= nil and rank <= (previous.rank or 0) then return end
+		if previous ~= nil and rank <= (previous.rank or 0) then return "" end
 		local direction = tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
 		local ageKnown = direction or tier == "APPROXIMATE_AGE"
 		local age = math.max(0, (run.turn or 0) - (trace.createdTurn or 0))
@@ -82,12 +100,68 @@ script ExplorationJournalDomainLogic extends Logic
 			age = ageKnown and age or nil, freshness = ageKnown and (age <= 2 and "RECENT" or "OLD") or "UNKNOWN",
 			fromNodeId = direction and (trace.fromNodeId or "") or "",
 			toNodeId = direction and (trace.toNodeId or "") or "" }
-		self:Append(run, party, nodeId, previous == nil and "TRACE" or "TRACE_UPGRADE", {
-			tier = tier, freshness = observed.freshness, age = direction and age or nil,
-			fromNodeId = observed.fromNodeId, toNodeId = observed.toNodeId,
-			health = observed.health, injuryEvidence = observed.injuryEvidence })
-		observed.noticeId = previous ~= nil and previous.noticeId or (party.journalSequence or 0)
+		if previous == nil then
+			-- Multiple discoveries share one log event, so notice identities need their own sequence.
+			party.footprintSequence = math.max(party.footprintSequence or 0, party.journalSequence or 0) + 1
+			observed.noticeId = party.footprintSequence
+		else observed.noticeId = previous.noticeId end
 		party.knownFootprints[key] = observed
+		return previous == nil and "TRACE" or "TRACE_UPGRADE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AppendTraceDiscovery(table run, table party, string nodeId, string kind)
+		-- One immutable log snapshot per changed scan, with every currently known trace at this node.
+		local traces = {}
+		for _, trace in ipairs(self:ProjectFootprints(run, party)) do
+			if trace.nodeId == nodeId then table.insert(traces, trace) end
+		end
+		if #traces == 1 then self:Append(run, party, nodeId, kind, traces[1])
+		elseif #traces > 1 then self:Append(run, party, nodeId, kind, { traces = traces }) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildLiveTraceIndex(table run)
+		-- Source traces own existence/lifetime. Observations only own what was learned at creation.
+		local live = {}
+		for nodeId, traces in pairs(run.traces or {}) do
+			if type(traces) == "table" then
+				for _, trace in ipairs(traces) do
+					if (trace.expiresTurn or 0) > (run.turn or 0) then
+						local key = self:GetTraceKey(trace, nodeId)
+						if live[key] == nil or trace.expiresTurn > live[key].expiresTurn then live[key] = trace end
+					end
+				end
+			end
+		end
+		return live
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SyncTraceLifetime(table run, table source, string nodeId, integer expiresTurn)
+		-- Invalidates only existing observations/intel; never creates knowledge or rewrites history.
+		local key = self:GetTraceKey(source, nodeId)
+		for _, observer in pairs(run.parties or {}) do
+			if type(observer) == "table" then
+				local known = observer.knownFootprints ~= nil and observer.knownFootprints[key] or nil
+				if known ~= nil then known.expiresTurn = expiresTurn end
+				local intel = observer.rivalIntelByPartyId ~= nil and observer.rivalIntelByPartyId[source.partyId] or nil
+				local trace = intel ~= nil and intel.trace or nil
+				local matches = trace ~= nil and (trace.sourceTraceKey == key or (trace.sourceTraceKey == nil
+					and trace.nodeId == nodeId and trace.traceCreatedTurn == source.createdTurn
+					and ((trace.toNodeId or "") == "" or ((trace.toNodeId or "") == (source.toNodeId or "")
+						and (trace.fromNodeId or "") == (source.fromNodeId or "")))))
+				if matches then
+					trace.expiresTurn = expiresTurn
+					if expiresTurn <= (run.turn or 0) then intel.trace = nil end
+				end
+				local last = observer.lastTraceIntel
+				if expiresTurn <= (run.turn or 0) and last ~= nil and (last.sourceTraceKey == key
+					or (matches and last.sourceTraceKey == nil and last.partyId == source.partyId)) then
+					observer.lastTraceIntel = nil
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -95,8 +169,14 @@ script ExplorationJournalDomainLogic extends Logic
 		-- Highest tier exposes coarse historical condition only; identity and strength stay private.
 		local result = {}
 		if run == nil or party == nil then return result end
-		for _, trace in pairs(party.knownFootprints or {}) do
-			if (trace.expiresTurn or 0) > (run.turn or 0) then
+		local live = self:BuildLiveTraceIndex(run)
+		local firstPartyByNode, multipleByNode = {}, {}
+		for key, trace in pairs(party.knownFootprints or {}) do
+			local source = live[key]
+			if source ~= nil then
+				local first = firstPartyByNode[trace.nodeId]
+				if first ~= nil and first ~= source.partyId then multipleByNode[trace.nodeId] = true end
+				firstPartyByNode[trace.nodeId] = source.partyId
 				local direction = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
 				local age = trace.createdTurn ~= nil and math.max(0, (run.turn or 0) - trace.createdTurn) or nil
 				table.insert(result, { noticeId = trace.noticeId, nodeId = trace.nodeId, tier = trace.tier,
@@ -107,6 +187,7 @@ script ExplorationJournalDomainLogic extends Logic
 					toNodeId = direction and trace.toNodeId or "" })
 			end
 		end
+		for _, trace in ipairs(result) do trace.multipleParties = multipleByNode[trace.nodeId] == true or nil end
 		table.sort(result, function(a, b) return a.noticeId < b.noticeId end)
 		return result
 	end

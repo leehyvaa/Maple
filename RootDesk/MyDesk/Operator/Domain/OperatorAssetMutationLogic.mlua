@@ -1,0 +1,251 @@
+@Logic
+script OperatorAssetMutationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer CountMap(table collection)
+		local count = 0
+		if type(collection) ~= "table" then return 0 end
+		for key, _ in pairs(collection) do
+			if key ~= "schemaVersion" then count = count + 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EquippedOwner(table inventory, string instanceId)
+		if type(inventory) ~= "table" or type(inventory.equippedByCharacter) ~= "table" or instanceId == "" then return "" end
+		for characterId, slots in pairs(inventory.equippedByCharacter) do
+			if characterId ~= "schemaVersion" and type(slots) == "table" then
+				if slots.weapon == instanceId or slots.armor == instanceId or slots.accessory == instanceId then
+					return tostring(characterId)
+				end
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TextContainsId(table value, string instanceId)
+		if instanceId == "" or type(value) ~= "table" then return false end
+		local encoded = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(value) or { schemaVersion = 1 })
+		return string.find(encoded, instanceId, 1, true) ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadBalance(table resources, table inventory, string kind, string assetId)
+		-- Missing stored values stay missing. They are not compared as zero.
+		if kind == "GOLD" then
+			if type(resources) ~= "table" or type(resources.gold) ~= "number" then return nil end
+			return resources.gold
+		end
+		if kind == "WALLET" then
+			if type(resources) ~= "table" or type(resources.wallet) ~= "table" or type(resources.wallet[assetId]) ~= "number" then return nil end
+			return resources.wallet[assetId]
+		end
+		if kind == "STACKABLE" then
+			if type(inventory) ~= "table" or type(inventory.stackables) ~= "table" or type(inventory.stackables[assetId]) ~= "number" then return nil end
+			return inventory.stackables[assetId]
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Evaluate(table resources, table inventory, table activeRun, table pendingJobs, table assets, boolean allowEquipped)
+		-- Pure check. Callers persist only after this plan is still true at the save boundary.
+		-- Equipment run locks are checked by BlockedEquipment so this signature stays within the call limit.
+		if type(assets) ~= "table" or #assets < 1 or #assets > _OperatorAccountFieldCatalogLogic:MaxAssetsPerOperation() then
+			return { ok = false, code = "ASSET_NOT_FOUND" }
+		end
+		local changes = {}
+		local seen = {}
+		local highRisk = false
+		local domains = {}
+		for _, asset in ipairs(assets) do
+			local kind = tostring(asset.kind or "")
+			local assetId = tostring(asset.id or "")
+			local key = kind .. ":" .. assetId
+			if seen[key] then return { ok = false, code = "ASSET_NOT_FOUND" } end
+			seen[key] = true
+			local policy = _OperatorAccountFieldCatalogLogic:AssetPolicy(kind, assetId)
+			if not policy.reclaimAllowed then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+			local quantity = _OperatorAccountFieldCatalogLogic:ParseQuantity(tostring(asset.quantity or ""))
+			if quantity < 1 or quantity > policy.maxPerOperation then return { ok = false, code = "ARGUMENT_INVALID" } end
+			if policy.riskClass == "HIGH" then highRisk = true end
+			if kind == "EQUIPMENT" then
+				if type(inventory) ~= "table" or type(inventory.items) ~= "table" or type(inventory.items[assetId]) ~= "table" then
+					return { ok = false, code = "ASSET_NOT_FOUND" }
+				end
+				local equipped = self:EquippedOwner(inventory, assetId)
+				local beforeItem = _HttpService:JSONDecode(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(inventory.items[assetId])))
+				table.insert(changes, { kind = kind, id = assetId, quantity = quantity, before = "1", after = "0",
+					requested = tostring(quantity), actual = "1", snapshot = beforeItem, equippedOwner = equipped,
+					wasLocked = inventory.items[assetId].locked == true })
+				domains.Inventory = true
+			else
+				local before = self:ReadBalance(resources, inventory, kind, assetId)
+				if before == nil then return { ok = false, code = "ASSET_NOT_FOUND" } end
+				if before < quantity then return { ok = false, code = "INSUFFICIENT_ASSET", id = assetId, before = before } end
+				table.insert(changes, { kind = kind, id = assetId, quantity = quantity, before = tostring(before),
+					after = tostring(before - quantity), requested = tostring(quantity), actual = tostring(quantity) })
+				if kind == "STACKABLE" then domains.Inventory = true else domains.Resources = true end
+			end
+		end
+		local domainKeys = {}
+		if domains.Resources then table.insert(domainKeys, "Resources") end
+		if domains.Inventory then table.insert(domainKeys, "Inventory") end
+		return { ok = true, code = "OK", changes = changes, highRisk = highRisk, domainKeys = domainKeys }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CharacterRows(table characterTable)
+		local rows = {}
+		if type(characterTable) ~= "table" then return rows end
+		local source = type(characterTable.characters) == "table" and characterTable.characters or characterTable
+		if source[1] ~= nil then
+			for _, character in ipairs(source) do
+				if type(character) == "table" then table.insert(rows, character) end
+			end
+		else
+			for key, character in pairs(source) do
+				if key ~= "schemaVersion" and type(character) == "table" then table.insert(rows, character) end
+			end
+		end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildReclaimImpact(table inventory, table characterTable, table activeRun, table pendingJobs, table changes)
+		-- Forecast only. Callers apply the same ids later and must not treat this as a mutation.
+		local owners = {}
+		local wouldUnlock = false
+		local wouldUnequip = false
+		for _, change in ipairs(changes or {}) do
+			if change.kind == "EQUIPMENT" then
+				if change.wasLocked == true then wouldUnlock = true end
+				if change.equippedOwner ~= nil and change.equippedOwner ~= "" then
+					owners[change.equippedOwner] = true
+					wouldUnequip = true
+				end
+			end
+		end
+		local endedRunId = ""
+		local endedJobs = {}
+		local seenJob = {}
+		local run = type(activeRun) == "table" and activeRun.run or nil
+		for _, character in ipairs(self:CharacterRows(characterTable)) do
+			local characterId = character.characterId or ""
+			if owners[characterId] then
+				local runLockId = character.runLockId or ""
+				if runLockId ~= "" then endedRunId = runLockId end
+				if type(run) == "table" then
+					for _, memberId in ipairs(run.memberIds or {}) do
+						if memberId == characterId and run.runId ~= nil and run.runId ~= "" then endedRunId = run.runId end
+					end
+				end
+				if type(pendingJobs) == "table" and type(pendingJobs.jobs) == "table" then
+					for key, job in pairs(pendingJobs.jobs) do
+						if key ~= "schemaVersion" and type(job) == "table" and not seenJob[key] then
+							local hit = job.characterId == characterId
+							if type(job.snapshot) == "table" then
+								for _, memberId in ipairs(job.snapshot.memberIds or {}) do
+									if memberId == characterId then hit = true end
+								end
+							end
+							if hit and (string.sub(tostring(key), 1, 5) == "AUTO:" or job.jobType == "AUTO_EXPLORATION") then
+								seenJob[key] = true
+								table.insert(endedJobs, tostring(key))
+							end
+						end
+					end
+				end
+			end
+		end
+		if type(run) == "table" and run.runId ~= nil and run.runId ~= "" then
+			for ownerId, _ in pairs(owners) do
+				for _, memberId in ipairs(run.memberIds or {}) do
+					if memberId == ownerId then endedRunId = run.runId end
+				end
+			end
+		end
+		return { wouldUnlock = wouldUnlock, wouldUnequip = wouldUnequip, endedRunId = endedRunId, endedJobs = endedJobs,
+			rewardPolicy = "NO_REWARD", energyPolicy = "NO_REFUND" }
+	end
+
+	method table ReleaseForReclaim(table inventory, table characterTable, table activeRun, table pendingJobs, table changes)
+		-- Applies the pure forecast. It does not pay the run or refund energy.
+		local impact = self:BuildReclaimImpact(inventory, characterTable, activeRun, pendingJobs, changes)
+		local endedRunId = impact.endedRunId or ""
+		local endedJobs = impact.endedJobs or {}
+		if type(pendingJobs) == "table" and type(pendingJobs.jobs) == "table" then
+			for _, key in ipairs(endedJobs) do pendingJobs.jobs[key] = nil end
+		end
+		if endedRunId ~= "" and type(activeRun) == "table" then
+			activeRun.state = "NONE"
+			if type(activeRun.run) == "table" then activeRun.run.state = "NONE" end
+			if activeRun.dataVersion ~= nil then activeRun.dataVersion = activeRun.dataVersion + 1 end
+			for _, character in ipairs(self:CharacterRows(characterTable)) do
+				if character.runLockId == endedRunId then character.runLockId = "" end
+			end
+			if characterTable ~= nil and characterTable.dataVersion ~= nil then characterTable.dataVersion = characterTable.dataVersion + 1 end
+		end
+		if #endedJobs > 0 and pendingJobs ~= nil and pendingJobs.dataVersion ~= nil then
+			pendingJobs.dataVersion = pendingJobs.dataVersion + 1
+		end
+		for _, change in ipairs(changes or {}) do
+			if change.kind == "EQUIPMENT" then
+				change.endedRunId = endedRunId
+				change.endedJobs = endedJobs
+			end
+		end
+		local domainKeys = {}
+		if endedRunId ~= "" then
+			table.insert(domainKeys, "ActiveRun")
+			table.insert(domainKeys, "Characters")
+		end
+		if #endedJobs > 0 then table.insert(domainKeys, "PendingJobs") end
+		impact.domainKeys = domainKeys
+		return impact
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Apply(table resources, table inventory, table activeRun, table pendingJobs, table evaluated, boolean allowEquipped)
+		-- Re-checks the same safety rules, then mutates the detached copies.
+		if evaluated == nil or not evaluated.ok then return { ok = false, code = "PREVIEW_STALE" } end
+		local again = self:Evaluate(resources, inventory, activeRun, pendingJobs, self:AssetsFromChanges(evaluated.changes), allowEquipped)
+		if not again.ok then return again end
+		for _, change in ipairs(evaluated.changes) do
+			if change.kind == "GOLD" then resources.gold = resources.gold - change.quantity
+			elseif change.kind == "WALLET" then resources.wallet[change.id] = resources.wallet[change.id] - change.quantity
+			elseif change.kind == "STACKABLE" then
+				local nextValue = inventory.stackables[change.id] - change.quantity
+				if nextValue == 0 then inventory.stackables[change.id] = nil else inventory.stackables[change.id] = nextValue end
+			elseif change.kind == "EQUIPMENT" then
+				if type(inventory.items) == "table" and type(inventory.items[change.id]) == "table" then
+					inventory.items[change.id].locked = false
+				end
+				if type(inventory.equippedByCharacter) == "table" then
+					for characterId, slots in pairs(inventory.equippedByCharacter) do
+						if characterId ~= "schemaVersion" and type(slots) == "table" then
+							if slots.weapon == change.id then slots.weapon = "" end
+							if slots.armor == change.id then slots.armor = "" end
+							if slots.accessory == change.id then slots.accessory = "" end
+						end
+					end
+				end
+				inventory.items[change.id] = nil
+			else return { ok = false, code = "ASSET_NOT_FOUND" } end
+		end
+		if resources ~= nil and resources.dataVersion ~= nil then resources.dataVersion = resources.dataVersion + 1 end
+		if inventory ~= nil and inventory.dataVersion ~= nil then inventory.dataVersion = inventory.dataVersion + 1 end
+		return { ok = true, code = "OK", changes = again.changes, domainKeys = again.domainKeys }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AssetsFromChanges(table changes)
+		local assets = {}
+		for _, change in ipairs(changes or {}) do
+			table.insert(assets, { kind = change.kind, id = change.id, quantity = change.requested or tostring(change.quantity) })
+		end
+		return assets
+	end
+end

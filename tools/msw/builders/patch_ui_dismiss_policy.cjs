@@ -2,10 +2,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../../..');
-const { UIBuilder } = require(path.join(root, '.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs'));
+const { UIBuilder } = require(path.join(root, 'tools/msw/builders/lib/project_ui_builder.cjs'));
 const T = 'MOD.Core.UITransformComponent', S = 'MOD.Core.SpriteGUIRendererComponent';
 const B = 'MOD.Core.ButtonComponent', X = 'MOD.Core.TextGUIRendererComponent';
 const cache = new Map(), entries = [];
+const onlyIndex = process.argv.indexOf('--only');
+const onlyName = onlyIndex >= 0 ? process.argv[onlyIndex + 1] : '';
 function ui(name) { if (!cache.has(name)) cache.set(name, UIBuilder.read(path.join(root, 'ui', name + '.ui'))); return cache.get(name); }
 const shop = ui('ShopUI');
 const skin = structuredClone(shop.getComponent('ScreenRoot/Window/CloseButton', S));
@@ -34,6 +36,7 @@ function clickSurface(b,p) {
   if(!b.hasComponent(p,S)) b.upsertComponent(p,S,{...skin,Color:{r:0,g:0,b:0,a:0},RaycastTarget:true});
   b.patchComponent(p,S,{RaycastTarget:true});
   b.upsertComponent(p,B,{...button,Transition:0,KeyCode:0});
+  if(b.hasComponent(p,"MOD.Core.CanvasGroupComponent")) b.patchComponent(p,"MOD.Core.CanvasGroupComponent",{Interactable:true,BlocksRaycasts:true});
 }
 function main(n,screen,size,win='ScreenRoot/Window',target='CloseButton',dim='ScreenRoot/Dim') {
   const b=ui(n),p=win+'/'+target;
@@ -53,9 +56,9 @@ ui('LeagueEntryUI').patch('ScreenRoot/Window/HeaderText',{pos:[228,-46]});
 ui('ExpeditionDispatchUI').patch('ScreenRoot/Window/Title',{pos:[228,-42]});
 ui('PartyStatusHudUI').patch('ScreenRoot/PlayerPartyRoot',{pos:[24,-24]});
 main('FacilityManagementUI','LIFECYCLE|SCOUT','L');
-for(const [n,s] of [['AutoExplorationUI','AUTO_EXPLORATION'],['CharacterDetailUI','CHARACTER_META'],['ExpeditionProfileUI','EXPEDITION_PROFILE'],['SkillChoiceUI','SKILL_CHOICE|FIRST_ESCAPE_REWARD|RETIREMENT']]) main(n,s,'M');
+for(const [n,s] of [['AutoExplorationUI','AUTO_EXPLORATION'],['CharacterDetailUI','CHARACTER_META'],['ExpeditionProfileUI','EXPEDITION_PROFILE'],['SkillChoiceUI','SKILL_CHOICE|RETIREMENT']]) main(n,s,'M');
 main('MagicEngravingUI','MAGIC_ENGRAVING','M','ScreenRoot/Window','CloseButton','ScreenRoot/Dimmer');
-for(const [n,s] of [['CombatReportUI','COMBAT_REPORT'],['LiveOpsEventBoardUI','LIVEOPS'],['MailboxUI','MAILBOX'],['OperationsAdminUI','OPERATIONS_ADMIN'],['OperatorCommandConsoleUI','OPERATOR_COMMAND'],['QuestAchievementUI','OBJECTIVES'],['RuleCodexUI','RULE_CODEX']]) main(n,s,'M','ScreenRoot/SafeArea/Window');
+for(const [n,s] of [['CombatReportUI','COMBAT_REPORT'],['LiveOpsEventBoardUI','LIVEOPS'],['MailboxUI','MAILBOX'],['OperationsAdminUI','OPERATIONS_ADMIN'],['OperatorCommandConsoleUI','OPERATOR_COMMAND'],['QuestAchievementUI','OBJECTIVES'],['RuleCodexUI','RULE_CODEX']]) main(n,s,n==='OperationsAdminUI'?'L':'M','ScreenRoot/SafeArea/Window');
 main('HeadquartersUI','SETTINGS','M','SettingsRoot/Window/Content','BackButton','SettingsRoot/Dim');
 clickSurface(ui('HeadquartersUI'),'SettingsRoot/Window');
 main('SkillMasteryUI','*','M','Window','CloseButton','Backdrop');
@@ -85,6 +88,8 @@ popup('PopupGroup','PopupBack','','PopupBack','PopupBack/PopupPanel','NOTICE_CAN
 popup('ShopUI','ScreenRoot/ConfirmPopup','ScreenRoot/ConfirmPopup/Panel/NoButton','ScreenRoot/ConfirmPopup/Dim','ScreenRoot/ConfirmPopup/Panel');
 popup('CharacterDetailUI','ScreenRoot/AppearanceConfirm','ScreenRoot/AppearanceConfirm/Panel/NoButton','ScreenRoot/AppearanceConfirm/Dim','ScreenRoot/AppearanceConfirm/Panel');
 popup('ExpeditionDispatchUI','ScreenRoot/ManualEmergencyConfirmRoot','ScreenRoot/ManualEmergencyConfirmRoot/Window/NoButton','ScreenRoot/ManualEmergencyConfirmRoot/Dim','ScreenRoot/ManualEmergencyConfirmRoot/Window');
+ui('MutationDifficultyEditUI').patch('ScreenRoot',{enable:false});
+popup('MutationDifficultyEditUI','ScreenRoot','ScreenRoot/Window/CancelButton','ScreenRoot/Dimmer','ScreenRoot/Window');
 for(const name of ['AbandonConfirmRoot','NodeFunctionChoiceRoot']) popup('ManualExplorationUI','ScreenRoot/'+name,'ScreenRoot/'+name+'/Window/NoButton','ScreenRoot/'+name+'/Dim','ScreenRoot/'+name+'/Window');
 popup('ManualExplorationUI','ScreenRoot/EventRoot','','ScreenRoot/EventRoot/Dim','ScreenRoot/EventRoot/Window','EVENT_DISMISS');
 popup('ManualExplorationUI','ScreenRoot/EncounterRoot','','ScreenRoot/EncounterRoot/Dim','ScreenRoot/EncounterRoot/Window','ENCOUNTER_DISMISS');
@@ -141,10 +146,38 @@ for(const e of entries.filter(e=>e.size==='L')) {
   e.home=home;
 }
 // NoticePopup is globally above all screen-local popups.
+// Support owns its authored close button. Preserve both screen routes on full regeneration.
+if (fs.existsSync(path.join(root,'ui','SupportInquiryUI.ui'))) {
+  for (const screen of ['SUPPORT','SUPPORT_INBOX']) entries.push({screen,
+    owner:'/ui/SupportInquiryUI/ScreenRoot/Window',target:'/ui/SupportInquiryUI/ScreenRoot/Window/Close',
+    size:'M',dim:'/ui/SupportInquiryUI/ScreenRoot/Dim'});
+}
 const ordered=[popups[0],...popups.slice(1),...entries.filter(e=>e.screen==='*'),...entries.filter(e=>e.screen!=='*')];
 for(const e of ordered) for(const field of ['owner','target','alias','home']) if(e[field]) {const parts=e[field].split('/');if(!ui(parts[2]).find(e[field]))throw Error('Invalid '+field+' '+e[field]);}
-for(const [name,b] of cache)b.write(path.join(root,'ui',name+'.ui'));
 const q=JSON.stringify;
 const rows=ordered.map(e=>'\t\t\t{ '+['screen','owner','target','size','dim','alias','action','home'].map(k=>k+' = '+q(e[k]||'')).join(', ')+' }').join(',\n');
-fs.writeFileSync(path.join(root,'RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenDismissCatalogLogic.mlua'),'@Logic\nscript UIScreenDismissCatalogLogic extends Logic\n\n\t@ExecSpace("ClientOnly")\n\tmethod table GetEntries()\n\t\t-- Generated by tools/msw/builders/patch_ui_dismiss_policy.cjs. Popup order precedes screens.\n\t\treturn {\n'+rows+'\n\t\t}\n\tend\n\nend\n');
+for(const [name,b] of cache)if(!onlyName || name===onlyName){
+  if(name==='OperationsAdminUI') require('./lib/support_screen_shells.cjs').operationsShell(b);
+  b.write(path.join(root,'ui',name+'.ui'));
+}
+const catalogPath=path.join(root,'RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenDismissCatalogLogic.mlua');
+if(onlyName){
+  // Bounded UI repair must not regenerate unrelated dismiss rows from a concurrently changing tree.
+  const owned=ordered.find(e=>e.owner.startsWith('/ui/'+onlyName+'/'));
+  if(!owned)throw Error('No dismiss entry owned by '+onlyName);
+  const row='\t\t\t{ '+['screen','owner','target','size','dim','alias','action','home'].map(k=>k+' = '+q(owned[k]||'')).join(', ')+' },';
+  let current=fs.readFileSync(catalogPath,'utf8');
+  const escaped=owned.owner.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const existing=new RegExp('^\\t\\t\\t\\{ screen = .*owner = "'+escaped+'".*\\},\\r?$', 'm');
+  if(existing.test(current)) current=current.replace(existing,row);
+  else {
+    const anchor='\t\t\t{ screen = "*", owner = "/ui/ManualExplorationUI/ScreenRoot/AbandonConfirmRoot"';
+    const at=current.indexOf(anchor);
+    if(at<0)throw Error('Dismiss catalog insertion anchor missing');
+    current=current.slice(0,at)+row+'\n'+current.slice(at);
+  }
+  fs.writeFileSync(catalogPath,current);
+}else{
+  fs.writeFileSync(catalogPath,'@Logic\nscript UIScreenDismissCatalogLogic extends Logic\n\n\t@ExecSpace("ClientOnly")\n\tmethod table GetEntries()\n\t\t-- Generated by tools/msw/builders/patch_ui_dismiss_policy.cjs. Popup order precedes screens.\n\t\treturn {\n'+rows+'\n\t\t}\n\tend\n\nend\n');
+}
 console.log('Dismiss catalog:',ordered.length,'entries;',cache.size,'UI files');

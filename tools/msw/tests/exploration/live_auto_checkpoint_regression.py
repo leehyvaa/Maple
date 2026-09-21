@@ -73,7 +73,12 @@ class LiveAutoCheckpointRegression(unittest.TestCase):
                 directive='SAFE',dungeonId='DUN_LOW_FOREST',dungeonName='Forest',
                 snapshot={squadId='S01',memberIds={'C001','C002','C003'}},
                 entryEnergyOperationId='charged-once'}
-            session={schemaVersion=1,jobId=job.jobId,steps=0,summary={count=0},normalized={count=0},
+            -- Persist the actual CreateFrozenSession summary shape even though this
+            -- fixture's action port does not consume the production counters.
+            session={schemaVersion=1,jobId=job.jobId,steps=0,
+                summary={schemaVersion=1,playerMoveCount=0,rivalMoveCount=0,nodeResolutionCount=0,
+                    miniGameCount=0,eventCount=0,combatCount=0,encounterCount=0,cooperationCount=0,
+                    rivalBattleCount=0,obstacleRetryCount=0},normalized={count=0},
                 acknowledgedBattles=0,run=copy(initial.run.manual)}
             session.run.autoMode=true
             session.run.liveAuto=true
@@ -262,6 +267,28 @@ class LiveAutoCheckpointRegression(unittest.TestCase):
         r = self.lua.eval("_LiveAutoExplorationApplicationLogic:Execute(owner,'auto-1','AUTO_STEP','{',1,'invalid')")
         self.assertFalse(r.ok)
         self.assertEqual(r.code, 'INVALID_PAYLOAD')
+
+
+    def test_live_cache_observation_does_not_advance_or_rewrite_the_run(self):
+        self.h.classes.pop('DiagnosticLogLogic', None)
+        self.h.load_class('DiagnosticLogLogic')
+        self.lua.execute('''
+            _UtilLogic.ElapsedSeconds=100
+            _DiagnosticLogLogic:ConfigureStorageMetrics(true)
+            local before=pending.PayloadJson
+            assert(_LiveAutoExplorationApplicationLogic:LoadSession(owner,job).ok)
+            assert(_LiveAutoExplorationApplicationLogic:LoadSession(owner,job).ok)
+            pending._T={}
+            assert(_LiveAutoExplorationApplicationLogic:LoadSession(owner,job).ok)
+            local hits,misses=0,0
+            for _,row in ipairs(_DiagnosticLogLogic:StorageMetricsSnapshot().buckets) do
+                assert(row.group=='Observation' and row.attemptedModelCredits==0)
+                if row.site=='LIVE_SESSION_HIT' then hits=hits+row.attempts end
+                if row.site=='LIVE_SESSION_MISS' then misses=misses+row.attempts end
+            end
+            assert(hits==1 and misses==2)
+            assert(simulateCalls==0 and checkpointSerial==1 and pending.PayloadJson==before)
+        ''')
 
 
 if __name__ == '__main__':

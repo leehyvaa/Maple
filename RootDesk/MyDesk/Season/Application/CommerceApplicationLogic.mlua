@@ -107,14 +107,6 @@ script CommerceApplicationLogic extends Logic
 			table.insert(walletRows, { walletKey = tostring(row.walletKey or ""),
 				label = tostring(row.label or ""), amount = tonumber(tostring(row.amount or 0)) or 0 })
 		end
-		local firstEscape = snapshot.firstEscapeReward
-		local firstEscapeChoices = {}
-		for _, skillId in ipairs(firstEscape ~= nil and firstEscape.choices or {}) do
-			local safeId = tostring(skillId or "")
-			if safeId ~= "" then
-				table.insert(firstEscapeChoices, safeId)
-			end
-		end
 		return {
 			ok = snapshot.ok == true, code = tostring(snapshot.code or ""),
 			serverNowUtcMs = tonumber(tostring(snapshot.serverNowUtcMs or 0)) or 0,
@@ -130,9 +122,7 @@ script CommerceApplicationLogic extends Logic
 			-- a missing collection as an empty list.
 			autoJobs = #autoRows > 0 and autoRows or nil,
 			wallet = clientWallet, walletRows = #walletRows > 0 and walletRows or nil,
-			rosterCapacity = tonumber(tostring(snapshot.rosterCapacity or 0)) or 0,
-			firstEscapeReward = firstEscape ~= nil and #firstEscapeChoices > 0 and {
-				offerId = tostring(firstEscape.offerId or ""), state = "PENDING", choices = firstEscapeChoices } or nil
+			rosterCapacity = tonumber(tostring(snapshot.rosterCapacity or 0)) or 0
 		}
 	end
 
@@ -298,43 +288,6 @@ script CommerceApplicationLogic extends Logic
 				result = self:BuildClientResult(result) }),
 			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
-
-	@ExecSpace("ServerOnly")
-	method table ClaimFirstEscapeReward(Entity owner, string offerId, string skillId, string clientActionId)
-		-- Executes claim first escape reward and returns a stable operation result.
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
-			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
-		})
-		if not unitOfWork.ok then
-			return self:Result(owner, { ok = false, code = unitOfWork.code })
-		end
-		local resourceData = resources:CreateWorkingCopy()
-		local inventoryData = inventory:CreateWorkingCopy()
-		local result = _CommerceEntitlementLogic:ClaimFirstEscapeRewardState(resourceData, inventoryData,
-			offerId, skillId, clientActionId, DateTime.UtcNow.Elapsed)
-		if result.ok and result.mutated then
-			resources:ReplaceData(resourceData)
-			inventory:ReplaceData(inventoryData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "FIRST_ESCAPE_REWARD", forceSave = false })
-			result.saveOk = committed.ok
-			if not result.saveOk then
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
-			end
-			log("DE-ECON FIRST_ESCAPE_CLAIM skill=" .. skillId .. " code=" .. result.code
-				.. " saveOk=" .. tostring(result.saveOk == true))
-		end
-		return self:Result(owner, result)
-	end
-
-
-
-
 
 	@ExecSpace("ServerOnly")
 	method table ApplyTrustedEntitlement(Entity owner, string entitlementId, string productKind, integer quantity, integer expiresAtUtcMs, string cosmeticId)

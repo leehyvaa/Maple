@@ -1,9 +1,23 @@
 @Logic
 script OperatorAuthorizationLogic extends Logic
+	-- Explicit creator support role, authorized by the project owner. No economy mutation rights.
+	property string SupportOwnerProfileCode = "QlJpXE"
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSupportOwner(string userId)
+		local owner=_UserService:GetUserEntityByUserId(userId)
+		return isvalid(owner) and owner.PlayerComponent ~= nil and self.SupportOwnerProfileCode ~= ""
+			and owner.PlayerComponent.ProfileCode == self.SupportOwnerProfileCode
+	end
 	@ExecSpace("ServerOnly")
 	method table LoadEntry(string userId)
 		if userId == nil or userId == "" then return nil end
 		if not Environment:IsPublishedPlay() then return { enabled = true, capabilities = { ALL = true } } end
+		if self:IsSupportOwner(userId) then
+			local configured=_OperatorRosterStorageLogic:Load(userId)
+			if configured~=nil then return configured end
+			return {enabled=true,capabilities={OPERATOR_READ=true,ACCOUNT_READ=true,SUPPORT_READ=true}}
+		end
 		return _OperatorRosterStorageLogic:Load(userId)
 	end
 
@@ -21,6 +35,8 @@ script OperatorAuthorizationLogic extends Logic
 		if entry == nil then return false end
 		return entry.capabilities.ALL == true or entry.capabilities[capability] == true
 	end
+
+
 
 	@ExecSpace("ServerOnly")
 	method table ProvisionForPublished(string userId, table capabilities)

@@ -1,110 +1,6 @@
 @Logic
 script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
-	property table CueHandlers = nil
-
-	@ExecSpace("ClientOnly")
-	method void OnBeginPlay()
-		-- Registers stable replay cue routes once for the world session.
-		local moveHandler = function(facade, cue)
-			facade:ApplyMoveCue(cue)
-		end
-		local positionHandler = function(facade, cue)
-			_ExpeditionReplayCuePresenterLogic:ApplyAuthoritativePositionCue(facade:BuildReplayContext(), cue)
-		end
-		local targetHandler = function(facade, cue)
-			_ExpeditionReplayCuePresenterLogic:ApplyTargetCue(facade:BuildReplayContext(), cue)
-		end
-		local attackHandler = function(facade, cue)
-			facade:ApplyAttackCue(cue)
-		end
-		local damageHandler = function(facade, cue)
-			facade:ApplyDamageCue(cue)
-		end
-		self.CueHandlers = {
-			spawn = function(facade, cue) facade:ApplySpawnCue(cue) end,
-			move_to = function(facade, cue)
-				_ExpeditionReplayCuePresenterLogic:ApplyMoveGoalCue(facade:BuildReplayContext(), cue)
-			end,
-			move = moveHandler,
-			move_sample = moveHandler,
-			teleport = positionHandler,
-			knockback = positionHandler,
-			forced_move = positionHandler,
-			y_offset = positionHandler,
-			detect = targetHandler,
-			chase_target = targetHandler,
-			taunt = function(facade, cue)
-				_ExpeditionReplayCuePresenterLogic:ApplyTauntCue(facade:BuildReplayContext(), cue)
-			end,
-			attack = attackHandler,
-			windup = attackHandler,
-			attack_box = function(facade, cue)
-				-- Authoritative hit-box evidence has no client-owned target selection or motion.
-			end,
-			projectile = function(facade, cue) facade:ApplyProjectileCue(cue) end,
-			projectile_impact = function(facade, cue)
-				_ExpeditionReplayCuePresenterLogic:ApplyProjectileImpactCue(facade:BuildReplayContext(), cue)
-			end,
-			pierce = function(facade, cue)
-				_ExpeditionReplayPiercePresenterLogic:ApplyPierceCue(facade:BuildReplayContext(), cue)
-			end,
-			damage = damageHandler,
-			status_tick = damageHandler,
-			heal = function(facade, cue) facade:ApplyHealCue(cue) end,
-			status_add = function(facade, cue)
-				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
-					cue.targetId or cue.unitId or "",
-					cue.statusId or "",
-					"ADD",
-					facade.CombatPresentationKind or "")
-			end,
-			status_expire = function(facade, cue)
-				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
-					cue.targetId or cue.unitId or "",
-					cue.statusId or "",
-					"EXPIRE",
-					facade.CombatPresentationKind or "")
-			end,
-			status_dispel = function(facade, cue)
-				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
-					cue.targetId or cue.unitId or "",
-					cue.statusId or "",
-					"DISPEL",
-					facade.CombatPresentationKind or "")
-			end,
-			shield_add = function(facade, cue)
-				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
-					cue.targetId or cue.unitId or "",
-					"SHIELD",
-					"ADD",
-					facade.CombatPresentationKind or "")
-			end,
-			shield_expire = function(facade, cue)
-				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
-					cue.targetId or cue.unitId or "",
-					"SHIELD",
-					"EXPIRE",
-					facade.CombatPresentationKind or "")
-			end,
-			death = function(facade, cue) facade:ApplyDeathCue(cue) end,
-			["end"] = function(facade, cue)
-				facade:CompleteCombatReplay(cue.winner or "UNKNOWN", cue.tick or 0)
-			end
-		}
-		log("DE-U8 REPLAY_CUE_DISPATCH_READY routes=" .. tostring(self:CountReplayCueHandlers()))
-	end
-
-	@ExecSpace("ClientOnly")
-	method integer CountReplayCueHandlers()
-		-- Counts the registered cue aliases for readiness and regression evidence.
-		local count = 0
-		for _, _ in pairs(self.CueHandlers or {}) do
-			count += 1
-		end
-		return count
-	end
-
 	@ExecSpace("ClientOnly")
 	method void ClearPostCombatTransitionTimer(any facade)
 		local facadeView = facade
@@ -114,13 +10,6 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		facadeView.PostCombatTransitionTimerId = 0
 	end
 
-	@ExecSpace("ClientOnly")
-	method void ClearReplayAvatarState(any facade)
-		-- Revokes every avatar-appearance gate through one replay-lifecycle boundary. The facade and
-		-- the cached context share one record map, so this no longer has to clear two places.
-		local facadeView = facade
-		_ExpeditionReplayUnitStateLogic:ClearAppearanceReady(facadeView:BuildReplayContext())
-	end
 
 	@ExecSpace("ClientOnly")
 	method void ReleaseCombatPresentation(any facade, string reason)
@@ -130,53 +19,10 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		_PlacementCombatPresenterLogic:Stop()
 		self:ClearPostCombatTransitionTimer(facade)
 		_CombatReplayDirectorLogic:StopReplay()
-		facadeView:InvalidateReplaySession()
-		_MonsterNodeCombatFSMLogic:Stop()
-		self:StopMotionInterpolation(facade)
-		-- Session teardown is one ledger traversal. Four calls in a row was the shape that let a leak
-		-- in: forgetting one left that family running with nothing pointing at it.
-		local clearedTimers = facadeView:ClearAllReplayTimers()
-		self:ClearReplayAvatarState(facade)
-		if facadeView.TransientTimerId > 0 then
-			_TimerService:ClearTimer(facadeView.TransientTimerId)
-		end
-		facadeView.TransientTimerId = 0
-		if facadeView.EffectTimerId > 0 then
-			_TimerService:ClearTimer(facadeView.EffectTimerId)
-		end
-		facadeView.EffectTimerId = 0
-		if facadeView.CombatIntroTimerId > 0 then
-			_TimerService:ClearTimer(facadeView.CombatIntroTimerId)
-		end
-		facadeView.CombatIntroTimerId = 0
 		facadeView:SetCombatPresentation(false)
-		local partyActors = { facadeView.GuardianAvatar, facadeView.ScoutAvatar, facadeView.MageAvatar }
-		local rivalActors = { facadeView.Rival1Avatar, facadeView.Rival2Avatar, facadeView.Rival3Avatar, facadeView.Rival4Avatar, facadeView.Rival5Avatar }
-		local transientEntities = { facadeView.SkillEffectEntity, facadeView.ArrowProjectileEntity,
-			facadeView.MagicProjectileEntity, facadeView.AmbushSlash }
-		for _, entity in ipairs(partyActors) do
-			if isvalid(entity) then entity.Enable = false end
-		end
-		for _, entity in ipairs(rivalActors) do
-			if isvalid(entity) then entity.Enable = false end
-		end
-		for _, entity in ipairs(transientEntities) do
-			if isvalid(entity) then entity.Enable = false end
-		end
-		local rivalHp = { facadeView.SlimeHP, facadeView.Monster2HP, facadeView.Monster3HP, facadeView.Monster4HP, facadeView.Monster5HP }
-		for _, entity in ipairs(rivalHp) do
-			if isvalid(entity) then entity.Enable = false end
-		end
 		if isvalid(facadeView.BattlePanel) then facadeView.BattlePanel.Enable = false end
-		if isvalid(facadeView.AvatarStage) then facadeView.AvatarStage.Enable = false end
 		if isvalid(facadeView.MainWindow) then facadeView.MainWindow.Enable = false end
 		if isvalid(facadeView.NodeScreen) then facadeView.NodeScreen.Enable = false end
-		if facadeView.ReplayExitButton ~= nil and isvalid(facadeView.ReplayExitButton.Entity) then
-			facadeView.ReplayExitButton.Entity.Enable = false
-		end
-		if facadeView.SpeedButton ~= nil and isvalid(facadeView.SpeedButton.Entity) then
-			facadeView.SpeedButton.Entity.Enable = false
-		end
 		-- MANUAL returns via RESUME_MANUAL → PresentManual; do not Release PartyStatusHud here.
 		-- Full exploration exit leaves Release to ManualExploration SupportClose.
 		if owner == "MANUAL" then
@@ -185,108 +31,16 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		facadeView.ReplayComplete = false
 		facadeView.ReplayOwner = ""
 		facadeView.CombatPresentationKind = "MONSTER"
-		facadeView.CombatIntroHideOpponents = false
-		facadeView.ReplayContextDirty = true
-		local partyDisabled = true
-		local rivalDisabled = true
-		for _, entity in ipairs(partyActors) do
-			if isvalid(entity) and entity.Enable then partyDisabled = false end
-		end
-		for _, entity in ipairs(rivalActors) do
-			if isvalid(entity) and entity.Enable then rivalDisabled = false end
-		end
 		log("DE-PRESENTATION COMBAT_STAGE_RELEASED reason=" .. tostring(reason)
 			.. " owner=" .. tostring(owner)
-			.. " clearedTimers=" .. tostring(clearedTimers)
-			.. " liveTimers=" .. tostring(_ExpeditionReplayTimerLedgerLogic:CountLive(facadeView:BuildReplayContext()))
-			.. " stage=" .. tostring(isvalid(facadeView.AvatarStage) and facadeView.AvatarStage.Enable or false)
-			.. " battlePanel=" .. tostring(isvalid(facadeView.BattlePanel) and facadeView.BattlePanel.Enable or false)
-			.. " partyActors=" .. tostring(partyDisabled)
-			.. " rivalActors=" .. tostring(rivalDisabled))
+			.. " battlePanel=" .. tostring(isvalid(facadeView.BattlePanel) and facadeView.BattlePanel.Enable or false))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BeginCombatReplay(any facade, table replay)
-		-- Retired horizontal stage bootstrap retained for later deletion.
-		--[=[
-		---@type ExpeditionPresentationUILogic
+		-- Starts the placement presenter with a single completion boundary.
 		local facadeView = facade
 		self:ClearPostCombatTransitionTimer(facade)
-		_MonsterNodeCombatFSMLogic:Stop()
-		self:StopMotionInterpolation(facade)
-		if facadeView.CombatIntroTimerId > 0 then
-			_TimerService:ClearTimer(facadeView.CombatIntroTimerId)
-		end
-		facadeView.CombatIntroTimerId = 0
-		if facadeView.AvatarPreloadTimeoutTimerId > 0 then
-			_TimerService:ClearTimer(facadeView.AvatarPreloadTimeoutTimerId)
-		end
-		facadeView.AvatarPreloadTimeoutTimerId = 0
-		facadeView.AvatarGateResolved = false
-		facadeView.CombatPresentationKind = string.upper(replay.presentationKind or "MONSTER")
-		facadeView.CombatIntroHideOpponents = replay.ambushAgainstPlayer == true
-		facadeView.AmbushSlash.Enable = false
-		facadeView:SetScreen("NODE")
-		facadeView:SetCombatPresentation(true)
-		facadeView.BattlePanel.Enable = true
-		-- Keep replay actors and controls hidden: the hex board is the active combat view.
-		facadeView.AvatarStage.Enable = false
-		facadeView.ReplayExitButton.Entity.Enable = false
-		facadeView.SpeedButton.Entity.Enable = false
-		if facadeView.ReplayOwner == "MANUAL" then
-			_PartyStatusHudSinkLogic:EnterManualReplay("BEGIN", facadeView.CombatPresentationKind)
-		end
-		local context = facadeView:BuildReplayContext()
-		-- Camera reset before stage build. This call used to sit inside
-		-- ExpeditionReplayCueSupportLogic:BuildPrepareReplay, where it closed a 5-class
-		-- DEPENDENCY_SCC (Intro -> CuePresenter -> CueSupport -> Hit/Pierce -> Intro). Camera reset is a
-		-- session concern, and this class already owns the session and already calls Intro
-		-- (UpdateCameraAndRender), so hoisting it here removes the cycle without adding an edge.
-		-- Order is preserved: ResetCamera writes a fresh cameraState, drops the unit records, and
-		-- repositions the three parallax layers, and nothing BuildPrepareReplay did before the old
-		-- call site read either. BuildPrepareReplay drops the same records again - idempotent.
-		_ExpeditionCombatIntroPresenterLogic:ResetCamera(context)
-		_ExpeditionReplayCueSupportLogic:BuildPrepareReplay(context, replay)
-		facadeView:SyncReplayContext(context)
-		local partyEntities = { facadeView.GuardianAvatar, facadeView.ScoutAvatar, facadeView.MageAvatar }
-		for index = 1, 3 do
-			partyEntities[index].Enable = false
-		end
-		local rivalActors = { facadeView.Rival1Avatar, facadeView.Rival2Avatar, facadeView.Rival3Avatar, facadeView.Rival4Avatar }
-		for _, entity in ipairs(rivalActors) do
-			if isvalid(entity) then entity.Enable = false end
-		end
-		local appearances = {}
-		for _, cue in ipairs(replay.cues or {}) do
-			local cueType = string.lower(cue.type or "")
-			if cueType == "spawn" then
-				if cue.appearance ~= nil then
-					table.insert(appearances, cue.appearance)
-				end
-			else
-				break
-			end
-		end
-		local capturedSessionGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
-		local capturedReplayGeneration = context.replayGeneration or 0
-		local timeoutSeconds = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_AVATAR_PRELOAD_TIMEOUT_SECONDS")
-		if timeoutSeconds <= 0 then timeoutSeconds = 1.8 end
-		facadeView.AvatarPreloadTimeoutTimerId = _TimerService:SetTimerOnce(function()
-			facadeView.AvatarPreloadTimeoutTimerId = 0
-			self:ResolveAvatarPreloadGate(facade, capturedSessionGeneration, capturedReplayGeneration, "TIMEOUT")
-		end, timeoutSeconds)
-		log("DE-AVATAR PRELOAD_BATCH_BEGIN count=" .. tostring(#appearances)
-			.. " timeout=" .. tostring(timeoutSeconds) .. " replayGen=" .. tostring(capturedReplayGeneration))
-		_AvatarAppearanceUILogic:PreloadAppearancesDetailed(appearances, function(result)
-			self:ResolveAvatarPreloadGate(facade, capturedSessionGeneration, capturedReplayGeneration,
-				(result ~= nil and result.ok == true) and "SUCCESS" or "DEGRADED")
-		end)
-		]=]
-		local facadeView = facade
-		self:ClearPostCombatTransitionTimer(facade)
-		self:StopMotionInterpolation(facade)
-		_MonsterNodeCombatFSMLogic:Stop()
-		facadeView:ClearAllReplayTimers()
 		facadeView.CombatPresentationKind = string.upper(replay.presentationKind or "MONSTER")
 		facadeView:SetScreen("NODE")
 		facadeView:SetCombatPresentation(true)
@@ -298,51 +52,14 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			facade.ReplayComplete = true
 			self:SchedulePostCombatTransition(facade)
 		end)
-		if replay.simRuleVersion ~= "placement-hex-56-monster-skills-v9" then
-			-- Persisted horizontal battles retain their result; never invent cell positions or rerun rewards.
+		if replay.simRuleVersion ~= "placement-hex-56-inherited-unique-v11" then
+			-- Older timing rules retain their result; never resimulate a saved battle or rerun rewards.
 			_CombatReplayDirectorLogic:StopReplay()
 			_PlacementCombatPresenterLogic:ApplyCue(facade, {type = "END", winner = replay.winner, tick = replay.endTick})
 			log("DE-PLACEMENT LEGACY_RESULT_ONLY")
 			return
 		end
 		_CombatReplayDirectorLogic:ContinueStartupAfterReady()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ResolveAvatarPreloadGate(any facade, integer capturedSessionGeneration, integer capturedReplayGeneration, string outcome)
-		local facadeView = facade
-		if facadeView.AvatarGateResolved == true then
-			return
-		end
-		if capturedSessionGeneration ~= _AvatarAppearanceUILogic:GetSessionGeneration() then
-			log("DE-AVATAR GATE_DROPPED_STALE_SESSION captured=" .. tostring(capturedSessionGeneration)
-				.. " current=" .. tostring(_AvatarAppearanceUILogic:GetSessionGeneration()))
-			return
-		end
-		local context = facadeView:BuildReplayContext()
-		if not _ExpeditionReplayCuePresenterLogic:IsReplayGenerationCurrent(context, capturedReplayGeneration) then
-			log("DE-AVATAR GATE_DROPPED_STALE_REPLAY captured=" .. tostring(capturedReplayGeneration))
-			return
-		end
-		if facadeView.AvatarPreloadTimeoutTimerId > 0 then
-			_TimerService:ClearTimer(facadeView.AvatarPreloadTimeoutTimerId)
-			facadeView.AvatarPreloadTimeoutTimerId = 0
-		end
-		facadeView.AvatarGateResolved = true
-		log("DE-AVATAR AVATAR_GATE_RELEASE outcome=" .. tostring(outcome)
-			.. " replayGen=" .. tostring(capturedReplayGeneration))
-		self:StartMotionInterpolation(facade)
-		_CombatReplayDirectorLogic:ContinueStartupAfterReady()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void BeginMonsterNodeCombatFSM(any facade)
-		local facadeView = facade
-		if facadeView.CombatPresentationKind ~= "MONSTER" then
-			return
-		end
-		_MonsterNodeCombatFSMLogic:Start(facade)
-		self:StartMotionInterpolation(facade)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -354,6 +71,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			return
 		end
 		facadeView.ManualPostCombatTransitionClaimed = true
+		_ManualCombatOutcomePresenterLogic:ArmReturn()
 		self:ClearPostCombatTransitionTimer(facade)
 		self:ReleaseCombatPresentation(facade, "MANUAL_TRANSITION_" .. tostring(reason))
 		if not _ManualRewardSummaryHandoffLogic:PresentStaged() then
@@ -366,7 +84,9 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		local facadeView = facade
 		self:ClearPostCombatTransitionTimer(facade)
 		local completedOwner = facadeView.ReplayOwner
-		facadeView.PostCombatTransitionTimerId = _TimerService:SetTimerOnce(function()
+		-- Placement already consumed its closing time after the last impact/death.
+		local transitionDelay = _PlacementCombatPresenterLogic.OutroFinished and 0.01 or facadeView.PostCombatTransitionSeconds
+		local transition = function()
 			facadeView.PostCombatTransitionTimerId = 0
 			if not facadeView.ReplayComplete or facadeView.ReplayOwner ~= completedOwner then
 				return
@@ -378,84 +98,19 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			self:ReleaseCombatPresentation(facade, "POST_COMBAT_" .. completedOwner)
 			if not Environment:IsPublishedPlay() then
 				log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
-					.. " delay=" .. tostring(facadeView.PostCombatTransitionSeconds))
+					.. " delay=" .. tostring(transitionDelay))
 			end
 			if completedOwner == "AUTO" then
 				_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
 				return
 			end
 			facadeView:OnNodeExit()
-		end, facadeView.PostCombatTransitionSeconds)
-		if facadeView.PostCombatTransitionTimerId == 0 then
-			log_error("DE-PRESENTATION POST_COMBAT_TIMER_FAILED")
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void BeginMonsterNodeReplayCombat(any facade)
-		local facadeView = facade
-		if facadeView.CombatPresentationKind ~= "MONSTER" then
-			return
+		facadeView.PostCombatTransitionTimerId = _TimerService:SetTimerOnce(transition, transitionDelay)
+		if facadeView.PostCombatTransitionTimerId <= 0 then
+			log_warning("DE-PRESENTATION POST_COMBAT_TIMER_FAILED")
+			transition()
 		end
-		self:StartMotionInterpolation(facade)
-		if not Environment:IsPublishedPlay() then
-			log("DE-REPLAY REPLAY_MOTION_ACTIVE")
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void StartMotionInterpolation(any facade)
-		-- Retired horizontal movement timer, retained for later deletion.
-		--[=[
-		local facadeView = facade
-		self:StopMotionInterpolation(facade)
-		facadeView.MotionLastTime = _UtilLogic.ElapsedSeconds
-		facadeView.MotionTimerId = _TimerService:SetTimerRepeat(facadeView.UpdateMotionInterpolation,
-			_ExpeditionPresentationRuleCatalogLogic:GetNumber("MOTION_TICK_SECONDS"), 0)
-		if facadeView.MotionTimerId == 0 then
-			log_error("DE-PRESENTATION MOTION_TIMER_FAILED")
-		end
-		if not Environment:IsPublishedPlay() then
-			log("DE-PRESENTATION MOTION_INTERPOLATION source=ExpeditionPresentationRuleData")
-		end
-		]=]
-		self:StopMotionInterpolation(facade)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void StopMotionInterpolation(any facade)
-		local facadeView = facade
-		if facadeView.MotionTimerId > 0 then
-			_TimerService:ClearTimer(facadeView.MotionTimerId)
-		end
-		facadeView.MotionTimerId = 0
-		facadeView.MotionLastTime = 0
-	end
-
-	@ExecSpace("ClientOnly")
-	method void UpdateMotionInterpolation(any facade)
-		local facadeView = facade
-		local context = facadeView:BuildReplayContext()
-		local previousTime = facadeView.MotionLastTime
-		local nextTime = _ExpeditionReplayMotionPresenterLogic:UpdateMotionInterpolation(
-			context, previousTime)
-		local delta = nextTime - previousTime
-		if delta <= 0 or delta > _ExpeditionPresentationRuleCatalogLogic:GetNumber("MOTION_DELTA_MAX") then
-			delta = _ExpeditionPresentationRuleCatalogLogic:GetNumber("MOTION_TICK_SECONDS")
-		end
-		_ExpeditionCombatIntroPresenterLogic:UpdateCameraAndRender(context, delta)
-		facadeView.MotionLastTime = nextTime
-	end
-
-	@ExecSpace("ClientOnly")
-	method void CompleteCombatReplay(any facade, string winner, integer tick)
-		local facadeView = facade
-		_MonsterNodeCombatFSMLogic:Stop()
-		self:StopMotionInterpolation(facade)
-		local context = facadeView:BuildReplayContext()
-		_ExpeditionReplayCuePresenterLogic:CompleteCombatReplay(context, winner, tick)
-		facadeView:SyncReplayContext(context)
-		self:SchedulePostCombatTransition(facade)
 	end
 
 	-- Navigation facade is the typed presentation view passed straight to support entries (R-2).
@@ -505,14 +160,10 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		end
 		if event.Action == "BEGIN" then
 			facadeView:BeginCombatReplay(payload)
-		elseif event.Action == "MONSTER_FSM_START" then
-			-- Retired horizontal monster FSM.
-		elseif event.Action == "MONSTER_FSM_COMBAT" then
-			-- Retired horizontal replay motion.
 		elseif event.Action == "INTRO" then
-			-- Retired horizontal intro; board actors already occupy their cells.
+			_PlacementCombatPresenterLogic:BeginIntro(payload)
 		elseif event.Action == "INTRO_END" then
-			-- Board playback uses the existing replay clock without stage animation.
+			_PlacementCombatPresenterLogic:EndIntro()
 		elseif event.Action == "CUE" then
 			self:RouteReplayCue(facade, payload)
 		end
@@ -520,9 +171,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RouteReplayCue(any facade, table cue)
-		-- Retired horizontal dispatcher: retained handlers are never invoked.
-		-- local routeHandler = self.CueHandlers[string.lower(cue.type or "")]
-		-- if routeHandler ~= nil then routeHandler(facade, cue) end
+		-- One current dispatcher owns all combat result presentation.
 		_PlacementCombatPresenterLogic:ApplyCue(facade, cue)
 	end
 

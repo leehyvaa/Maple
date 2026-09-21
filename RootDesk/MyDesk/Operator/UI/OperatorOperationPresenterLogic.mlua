@@ -1,0 +1,55 @@
+@Logic
+script OperatorOperationPresenterLogic extends Logic
+
+	method string Describe(table payload, boolean ok, string code)
+		-- Effect and audit are separate. A missing audit result is not a failed reclaim.
+		if payload == nil then return "응답을 해석하지 못했습니다. 코드 " .. tostring(code) end
+		local effect = tostring(payload.effectState or "")
+		local audit = tostring(payload.auditState or "")
+		local operationId = tostring(payload.operationId or "")
+		if code == "WAITING_TARGET" or effect == "WAITING_TARGET" then
+			return "요청이 기록되었습니다. 대상이 처리 가능한 시점에 실행됩니다.\n작업 " .. operationId .. "\n완료로 표시하지 않습니다."
+		end
+		if effect == "COMMITTED" and audit == "RESULT_PENDING" then
+			return "대상 반영은 확인되었습니다. 운영자 감사기록의 결과 저장은 확인 중입니다.\n작업 " .. operationId .. "\n다시 회수하지 마세요."
+		end
+		if effect == "COMMITTED" and (audit == "RESULT_COMMITTED" or ok) then
+			return "자산 반영과 감사 결과를 확인했습니다.\n작업 " .. operationId
+		end
+		if code == "REVIEW_REQUIRED" or effect == "REVIEW_REQUIRED" then
+			return "대상 상태가 달라 재검토가 필요합니다. 승인한 내용과 다른 장착 해제나 탐험 종료는 실행하지 않았습니다."
+		end
+		if code == "QUEUE_CONFIRMED" or effect == "QUEUE_CONFIRMED" then
+			return "보상 우편 발송 대기열 등록을 확인했습니다. 우편함 반영이나 수령 완료는 아닙니다.\n작업 " .. operationId
+		end
+		if code == "PREVIEW_STALE" then return "검토 정보가 만료되었거나 달라졌습니다. 최신 정보를 불러와 다시 확인하세요." end
+		if code == "RESTORE_SOURCE_UNCOMMITTED" then return "원 회수의 반영 영수증이 없어 자산을 되돌리지 않았습니다." end
+		if code == "RESTORE_ALREADY_BOUND" then return "이 회수는 이미 복원 작업에 연결되어 있습니다. 같은 자산을 다시 더하지 않습니다.\n작업 " .. operationId end
+		if code == "CANCELED" or effect == "CANCELED" then return "실행 전에 취소된 작업입니다.\n작업 " .. operationId end
+		if effect == "UNKNOWN" or code == "OPERATION_OUTCOME_UNKNOWN" then
+			return "처리 여부를 확인하지 못했습니다. 자동으로 다시 실행하지 않습니다.\n작업 " .. operationId
+		end
+		return "코드 " .. tostring(code) .. "\n효과 " .. effect .. "\n감사 " .. audit .. "\n작업 " .. operationId
+	end
+
+	method string Impact(table impact, table changes)
+		if type(impact) ~= "table" then return "" end
+		local lines = ""
+		if impact.wouldUnequip == true then lines = lines .. "\n장착을 해제합니다." end
+		if impact.wouldUnlock == true then lines = lines .. "\n잠금을 해제합니다." end
+		if impact.endedRunId ~= nil and impact.endedRunId ~= "" then
+			lines = lines .. "\n탐험 " .. tostring(impact.endedRunId) .. " 을 보상 없이 종료합니다."
+		end
+		if type(impact.endedJobs) == "table" and #impact.endedJobs > 0 then
+			lines = lines .. "\n자동 탐험 작업 " .. tostring(#impact.endedJobs) .. "건을 제거합니다. 에너지는 환급하지 않습니다."
+		end
+		if lines == "" then
+			for _, change in ipairs(changes or {}) do
+				if change.kind == "EQUIPMENT" and ((change.forecastRunId or "") ~= "" or change.wouldUnequip == true) then
+					return self:Impact({ endedRunId = change.forecastRunId, wouldUnequip = change.wouldUnequip, wouldUnlock = change.wouldUnlock, endedJobs = change.forecastJobs }, {})
+				end
+			end
+		end
+		return lines
+	end
+end

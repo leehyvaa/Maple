@@ -1,5 +1,5 @@
 const fs = require("node:fs");
-const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 
 const R = {
   panel: "46e8524818bb4962b4192a59305ed9df", large: "4451f62837514c69853fe9feea7c34ac",

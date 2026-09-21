@@ -277,7 +277,7 @@ class MonsterSkills(unittest.TestCase):
                 count=count+#pool
                 for _,id in ipairs(pool) do assert(_MonsterSkillCatalogLogic:Get(id)~=nil) end
             end
-            assert(count==197,'grade fallback pools changed')
+            assert(count==106,'each monster skill must belong to exactly one grade pool')
             assert(_CombatSkillCatalogLogic:ValidateAllEffects())
             assert(_CombatSkillCatalogLogic:GetHeadlessSkill('MONSTER_mon_orange_mushroom').id=='skill_monster_mon_orange_mushroom')
         ''')

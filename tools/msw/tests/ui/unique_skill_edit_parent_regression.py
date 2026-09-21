@@ -1,0 +1,229 @@
+"""Headquarters member detail can change an unlocked unique skill.
+
+The catalog and SkillLoadoutUILogic methods are the authored implementation.
+UI widgets, navigation, and the request bridge are explicit test ports.
+"""
+import csv
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import create_harness
+
+
+class UniqueSkillEditParentRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        self.h.load_class("UniqueSkillEvolutionCatalogLogic")
+        source = (ROOT / "RootDesk/MyDesk/Skill/UI/SkillLoadoutUILogic.mlua").read_text(encoding="utf-8-sig")
+        self.h.load_class("SkillLoadoutUILogic", {
+            "Find", "Bind", "OnBeginPlay", "OpenRoute", "Reload", "AcceptSnapshot",
+            "BuildCandidates", "HasActiveJob", "Status", "SelectSlot", "SelectStone",
+            "TurnPage", "IsHeadquartersSkillEditParent", "CanChange", "Apply", "Close",
+            "OnUpdate", "OnEndPlay"})
+        render = re.search(r"method void Render\(\)\n(.*?)\n\tend", source, re.S).group(1)
+        render = re.sub(r"(\w+)\s*\.\.=\s*", r"\1 = \1 .. ", render)
+        self.lua.globals()._SkillLoadoutUILogic.Render = self.lua.eval("function(self)\n" + render + "\nend")
+        result = re.search(r"handler OnResult\(UIPresentationEvent event\)\n(.*?)\n\tend", source, re.S).group(1)
+        self.lua.globals()._SkillLoadoutUILogic.OnResult = self.lua.eval(
+            "function(self, event)\n" + result + "\nend")
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/UniqueSkillEvolutionData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        dataset = self.lua.table_from({"GetRowCount": lambda _: len(rows),
+                                      "GetCell": lambda _, index, key: rows[index - 1][key]})
+        self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda _, name: dataset})
+        self.lua.execute(r"""
+            assert(_UniqueSkillEvolutionCatalogLogic:EnsureLoaded())
+            view = _SkillLoadoutUILogic
+            uniqueCalls, stoneCalls, loadCalls = {}, {}, 0
+            function Color(r, g, b, a) return {r=r, g=g, b=b, a=a} end
+            widgets = {}
+            function view:Find(path)
+                if widgets[path] == nil then
+                    widgets[path] = {Enable=true, TextGUIRendererComponent={Text=""},
+                        SpriteGUIRendererComponent={}, ButtonComponent={Enable=false}}
+                end
+                return widgets[path]
+            end
+            view.Root = {Enable=false}
+            view.PendingId = ""
+            view.Handlers = {}
+            snapshot = {characterDataVersion=4, pendingJobs={},
+                inventory={stackables={stone=2}, dataVersion=9},
+                skillRules={skillStoneOptions={{skillId="skill_stone_demo", itemId="stone"}}},
+                character={characterId="fixture-character", uniqueSkillId="unique_v2_vitality",
+                    uniqueSkillLevel=3, promotion=2, runLockId="", retired=false,
+                    equippedUniqueSkillId="unique_v2_vitality_s1"},
+                activeRun={run={memberIds={"fixture-character"}}}}
+            _UIScreenStateLogic = {CurrentScreen="MEMBER_DETAIL"}
+            _PlacementCombatPresenterLogic = {Preparing=true, StartPending=false}
+            _UIPresentationEventBusLogic = {
+                DecodeObject=function(_, raw, kind)
+                    if kind == "OPEN_CHARACTER_SKILLS" then
+                        if _UIScreenStateLogic.CurrentScreen == "NODE" then return {unitIndex=1} end
+                        return {characterId="fixture-character"}
+                    end
+                    if kind == "SKILL_LOADOUT" then return snapshot end
+                end,
+                DecodePresentationEnvelope=function()
+                    return {ok=true, clientActionId=view.PendingId, payloadJson="{}", code="OK"}
+                end}
+            _ExpeditionMaintenanceRosterPolicyLogic = {
+                FindCharacter=function(_, snap, id)
+                    if snap.character ~= nil and snap.character.characterId == id then return snap.character end
+                    return nil
+                end,
+                BuildCharacterSkillEntries=function()
+                    local entries = {}
+                    for index = 1, 5 do
+                        entries[index] = {isUnique=false, locked=false, name="slot" .. tostring(index), detail="detail"}
+                    end
+                    entries[6] = {isUnique=true, locked=false, name="unique", detail="unique", level=1}
+                    return entries
+                end,
+                FindProjectedSkillRule=function() return {skillId="skill_stone_demo"} end}
+            _PresentationAssetCatalogLogic = {GetSkillDisplayName=function(_, id) return id end}
+            _SkillDescriptionPresenterLogic = {BuildDescription=function() return "desc" end}
+            bridge = {RequestLoadCached=function(_, id, force) loadCalls = loadCalls + 1 end}
+            _UserService = {}
+            _UserService.LocalPlayer = {GetComponent=function(_, name)
+                if name == "script.GameRequestBridgeComponent" then return bridge end
+            end}
+            _GameRequestBridgeCharacterLogic = {
+                RequestEquipUniqueSkill=function(_, target, characterId, skillId, version, actionId)
+                    table.insert(uniqueCalls, {characterId=characterId, skillId=skillId, version=version, actionId=actionId})
+                end,
+                RequestUseSkillStone=function(_, target, characterId, skillId, slot, version, actionId)
+                    table.insert(stoneCalls, {characterId=characterId, skillId=skillId, slot=slot, version=version, actionId=actionId})
+                end}
+            function openAndLoad(screen)
+                view:Close()
+                view.PendingId = ""
+                snapshot.character.runLockId = ""
+                snapshot.character.retired = false
+                snapshot.pendingJobs = {}
+                _UIScreenStateLogic.CurrentScreen = screen
+                view:OpenRoute("{}")
+                assert(view.ParentScreen == screen and view.PendingId ~= "" and #uniqueCalls == 0)
+                view:Apply()
+                assert(#uniqueCalls == 0 and #stoneCalls == 0)
+                view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+                assert(view.PendingId == "" and view.CharacterId == "fixture-character")
+            end
+            function selectUnique(skillId)
+                view:SelectSlot(6)
+                local index = nil
+                for position, candidate in ipairs(view.Candidates) do
+                    if candidate.rule.skillId == skillId then index = position end
+                end
+                assert(index ~= nil and index <= 4)
+                view:SelectStone(index)
+                view:Render()
+            end
+        """)
+
+    def test_member_detail_apply_sends_one_versioned_unique_request(self):
+        self.lua.execute(r"""
+            openAndLoad("MEMBER_DETAIL")
+            selectUnique("unique_v2_vitality_s1")
+            assert(_UniqueSkillEvolutionCatalogLogic:ValidateSelection(view.Character, view.SelectedSkillId, false) == "OK")
+            assert(view:CanChange())
+            assert(widgets.Apply.ButtonComponent.Enable)
+            view:Apply()
+            assert(view.Confirming and #uniqueCalls == 0)
+            view:Apply()
+            assert(#uniqueCalls == 1)
+            assert(uniqueCalls[1].characterId == "fixture-character")
+            assert(uniqueCalls[1].skillId == "unique_v2_vitality_s1")
+            assert(uniqueCalls[1].version == 4)
+            assert(string.find(uniqueCalls[1].actionId, "skill-loadout-change-", 1, true) == 1)
+            view:Apply()
+            assert(#uniqueCalls == 1)
+        """)
+
+    def test_management_allows_and_node_blocks_unique_change(self):
+        self.lua.execute(r"""
+            openAndLoad("MANAGEMENT")
+            selectUnique("unique_v2_vitality_s1")
+            assert(view:CanChange() and widgets.Apply.ButtonComponent.Enable)
+            openAndLoad("NODE")
+            selectUnique("unique_v2_vitality_s1")
+            assert(not view:CanChange() and not widgets.Apply.ButtonComponent.Enable)
+            assert(string.find(widgets.Detail.TextGUIRendererComponent.Text, "본부 정비에서", 1, true) ~= nil)
+            view:Apply()
+            assert(#uniqueCalls == 0)
+        """)
+
+    def test_activity_locks_and_unapproved_selection_stay_blocked(self):
+        self.lua.execute(r"""
+            openAndLoad("MEMBER_DETAIL")
+            selectUnique("unique_v2_vitality_s1")
+            snapshot.character.runLockId = "run-1"
+            view:Render()
+            assert(not view:CanChange())
+            snapshot.character.runLockId = ""
+            snapshot.character.retired = true
+            view:Render()
+            assert(not view:CanChange())
+            snapshot.character.retired = false
+            snapshot.pendingJobs = {{characterId="fixture-character", state="RUNNING"}}
+            view:Render()
+            assert(view:HasActiveJob() and not view:CanChange())
+            snapshot.pendingJobs = {}
+            view.Entries[6].locked = true
+            view:Render()
+            assert(not view:CanChange())
+            view.Entries[6].locked = false
+            view.SelectedSkillId = "unique_v2_vitality_s5"
+            view:Render()
+            assert(_UniqueSkillEvolutionCatalogLogic:ValidateSelection(view.Character, view.SelectedSkillId, false) ~= "OK")
+            assert(not view:CanChange())
+            view:Apply()
+            assert(#uniqueCalls == 0)
+        """)
+
+    def test_general_slot_keeps_the_skill_stone_request(self):
+        self.lua.execute(r"""
+            openAndLoad("MEMBER_DETAIL")
+            view:SelectSlot(1)
+            view:SelectStone(1)
+            view:Render()
+            assert(view:CanChange() and view.SelectedSkillId == "skill_stone_demo")
+            view:Apply()
+            view:Apply()
+            assert(#stoneCalls == 1 and #uniqueCalls == 0)
+            assert(stoneCalls[1].slot == "slot1" and stoneCalls[1].version == 9)
+            assert(stoneCalls[1].skillId == "skill_stone_demo")
+        """)
+
+    def test_late_or_foreign_response_does_not_replace_the_current_selection(self):
+        self.lua.execute(r"""
+            openAndLoad("MEMBER_DETAIL")
+            selectUnique("unique_v2_vitality_s1")
+            local selected, characterId = view.SelectedSkillId, view.CharacterId
+            view.PendingId = "skill-loadout-load-old"
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
+                return {ok=true, clientActionId="someone-else", payloadJson="{}", code="OK"}
+            end
+            view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+            assert(view.SelectedSkillId == selected and view.CharacterId == characterId and view.PendingId == "skill-loadout-load-old")
+
+            view.CharacterId = "other-character"
+            view.SelectedSkillId = "keep-current"
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
+                return {ok=true, clientActionId=view.PendingId, payloadJson="{}", code="OK"}
+            end
+            view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+            assert(view.CharacterId == "other-character" and view.SelectedSkillId == "keep-current")
+            assert(view.Character.characterId == "fixture-character")
+
+            view.IsOpen = false
+            view.PendingId = "skill-loadout-load-closed"
+            view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+            assert(view.SelectedSkillId == "keep-current" and view.PendingId == "skill-loadout-load-closed")
+        """)

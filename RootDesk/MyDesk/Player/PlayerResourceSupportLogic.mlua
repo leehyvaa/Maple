@@ -2,6 +2,27 @@
 script PlayerResourceSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method void SupportAppendReceipt(table data, table receipt)
+		-- Ancillary evidence shares the caller's existing atomic save; it never authorizes a grant.
+		local rows=type(data.supportReceipts)=="table" and data.supportReceipts or {}
+		local clean={}
+		for _,key in ipairs({"kind","requestId","subjectId","currencyKey","totalPrice","quantity","grantItemId","grantKind","atUtcMs","items","equipmentCount","build"}) do
+			local value=receipt[key]
+			if type(value)=="number" and value==value and value~=math.huge and value~=-math.huge then clean[key]=value
+			elseif type(value)=="string" and #value<=512 then clean[key]=value end
+		end
+		clean.status="COMMITTED_WITH_ACCOUNT"
+		table.insert(rows,clean)
+		while #rows>20 do table.remove(rows,1) end
+		while #rows>0 and #_HttpService:JSONEncode(rows)>3500 do table.remove(rows,1) end
+		data.supportReceipts=rows
+		local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor("Resources")
+		local maxBytes=descriptor~=nil and descriptor.maxBytes or 30720
+		while #rows>0 and #_HttpService:JSONEncode(data)>maxBytes do table.remove(rows,1) end
+		if #rows==0 then data.supportReceipts=nil end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms player-resource aggregate support is registered before mutations begin.
 		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PLAYER_RESOURCE_SUPPORT_READY") end
@@ -272,8 +293,6 @@ script PlayerResourceSupportLogic extends Logic
 			or not self:SupportValidateVersionedTable(data.financialOps)
 			or not self:SupportValidateVersionedTable(data.energySpendAmounts)
 			or not self:SupportValidateVersionedTable(data.energyRefunds)
-			or not self:SupportValidateVersionedTable(data.rewardClaims)
-			or not self:SupportValidateVersionedTable(data.pendingRewards)
 			or not self:SupportValidateVersionedTable(data.progressionPity)
 			or not self:SupportValidateVersionedTable(data.tutorialState)
 			or not self:SupportValidateVersionedTable(data.audioSettings)
@@ -365,6 +384,29 @@ script PlayerResourceSupportLogic extends Logic
 		data.dataVersion = (data.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, displaySettings = data.displaySettings,
 			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportSetMutationConfig(table data, string themeOrDungeonId, table config)
+		-- Validate before mutation and avoid another durable write when the selected settings did not change.
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local themeKey = _MutationDifficultyPolicyLogic:ResolveThemeKey(themeOrDungeonId)
+		if themeKey == "" then return { ok = false, code = "MUTATION_THEME_INVALID", mutated = false } end
+		local checked = _MutationDifficultyPolicyLogic:ValidateConfig(config)
+		if not checked.ok then return { ok = false, code = checked.code, mutated = false } end
+		local normalized = checked.config
+		if type(data.mutationConfigs) == "table"
+			and _MutationDifficultyPolicyLogic:ConfigEquals(data.mutationConfigs[themeKey], normalized) then
+			return { ok = true, code = "OK", mutated = false, themeKey = themeKey,
+				mutationConfigs = data.mutationConfigs }
+		end
+		data.mutationConfigs = _MutationDifficultyPolicyLogic:NormalizeConfigMap(data.mutationConfigs)
+		data.mutationConfigs[themeKey] = normalized
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, themeKey = themeKey,
+			mutationConfigs = data.mutationConfigs, payloadJson = self:SupportEncodePayload(data) }
 	end
 
 	@ExecSpace("ServerOnly")

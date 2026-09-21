@@ -27,8 +27,8 @@ selections = {
     "CharacterDataComponent": crud,
     "PlayerInventoryComponent": crud,
     "FacilityLogic": {"CreateState", "NormalizeState", "StartJob", "GetJobRuleForState",
-        "AssignInstructor", "UnassignInstructor", "UpgradeFacility", "GetFacilityUpgradeCost", "CancelJob"},
-    "FacilityStateDomainLogic": {"CreateState", "NormalizeState", "UpgradeFacility", "GetFacilityUpgradeCost"},
+        "AssignInstructor", "UnassignInstructor", "UpgradeFacility", "GetFacilityUpgradeCost", "GetFacilityUpgradePointCost", "CancelJob"},
+    "FacilityStateDomainLogic": {"CreateState", "NormalizeState", "UpgradeFacility", "GetFacilityUpgradeCost", "GetFacilityUpgradePointCost"},
     "FacilityStatePolicyLogic": None,
     "FacilityJobDomainLogic": {"GetJobRule", "GetJobRuleForState", "CountActiveScoutJobs",
         "StartJob", "CancelJob", "StartJob_ValidateCharacter", "StartJob_ResolveScoutSlot", "StartJob_ValidateKindRequirements"},
@@ -40,7 +40,8 @@ selections = {
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog"},
-    "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount"},
+    "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
+        "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
     "ResourceLedgerCatalogLogic": None,
     "ResourceLedgerDomainLogic": {"WithGold", "MergeInto", "Classify", "ResolveStore"},
@@ -77,6 +78,11 @@ skill.SystemRules = lua.table_from({r["ruleId"]: float(r["numberValue"]) for r i
     if r["enabled"] == "true" and r["numberValue"]})
 skill.SlotUnlocks = lua.table_from([{"minPromotion": int(r["minPromotion"]), "slotCount": int(r["slotCount"])}
     for r in rows("SkillSlotUnlockData.csv") if r["enabled"] == "true"], recursive=True)
+# Instructor assignment normalizes unique levels using the authored power ceiling.
+# Use the real parser and complete CSV instead of substituting that normalization.
+power = skill.ParseSkillPowerScoreData(skill, dataset("SkillPowerScoreData.csv"), skill.SystemRules)
+assert power and power.powerScores is not None
+skill.PowerScores = power.powerScores
 skill.IsReady = True
 starter = rows("StarterRosterData.csv")[0]
 g.starter = lua.table_from(starter)
@@ -117,9 +123,13 @@ function manager:SaveDomainsAtomicAndWait(keys, reason)
     for _, key in ipairs(keys) do saved[key] = payloads()[key] end
     return true
 end
+_UniqueSkillEvolutionCatalogLogic = {Get = function() return {stage = 1, stageSkillId = "legacy-skill"} end, NormalizeSelection = function() return false end}
+function _CharacterDomainLogic:MigrateRetiredSlotSkills() return false end
+function _FacilityTrainingPolicyLogic:NormalizeCharacter(character) return character end
 function fixture()
     DateTime.UtcNow.Elapsed = 100000
     local state = _FacilityStatePolicyLogic:CreateState()
+    state.retirementContributions.totalPoints = 350
     state.instructors.INSTRUCTOR_1 = {instructorId = "INSTRUCTOR_1", assignedCharacterId = "",
         tendency = "BALANCED", tendencyResolved = true}
     pending:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1,
@@ -216,7 +226,7 @@ class FacilityUpgradeRetryRegression(unittest.TestCase):
             local maximum = _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount()
             for level = 1, maximum - 1 do paidUpgrade("scout", "level-up-" .. tostring(level)) end
             local before = payloads()
-            local result = upgrade("scout", "level-up-" .. tostring(maximum - 1))
+            local result = upgrade("scout", "level-up-" .. tostring(maximum))
             assert(not result.ok and result.code == "FACILITY_MAX", tostring(result.code))
             assertUnchanged(before)
         """)
@@ -239,8 +249,10 @@ class FacilityUpgradeRetryRegression(unittest.TestCase):
             saveFails = false
             paidUpgrade("scout", "failed-upgrade")
             local wallet = resources.PayloadJson
+            local points = pending:GetData().lifecycle.retirementContributions.totalPoints
             assert(upgrade("scout", "failed-upgrade").ok)
             assert(resources.PayloadJson == wallet)
+            assert(pending:GetData().lifecycle.retirementContributions.totalPoints == points)
             assert(pending:GetData().lifecycle.facilities.scout == 2)
         """)
 
@@ -262,6 +274,45 @@ class FacilityUpgradeRetryRegression(unittest.TestCase):
             assert(not upgrade("academy", "invalid-upgrade").ok)
             assertUnchanged(before)
             assert(attempts == 0)
+        """)
+
+    def test_facility_points_start_at_level_five_and_roll_back_together(self):
+        lua.execute("""
+            local function setLevel(facility, level, points, token)
+                local data = pending:CreateWorkingCopy()
+                data.lifecycle.facilities[facility] = level
+                data.lifecycle.retirementContributions.totalPoints = points
+                pending:ReplaceData(data)
+                local resourcesData = resources:CreateWorkingCopy()
+                resourcesData.wallet.expedition_token = token
+                resources:ReplaceData(resourcesData)
+                saved = payloads()
+            end
+            for _, facility in ipairs({"scout", "clinic"}) do
+                setLevel(facility, 4, 30, 100000)
+                local before = pending:GetData().lifecycle.retirementContributions.totalPoints
+                paidUpgrade(facility, facility .. "-free-points")
+                assert(pending:GetData().lifecycle.retirementContributions.totalPoints == before)
+                setLevel(facility, 5, 29, 100000)
+                local short = upgrade(facility, facility .. "-short")
+                assert(not short.ok and short.code == "FACILITY_POINTS_LOW", tostring(short.code))
+                assert(pending:GetData().lifecycle.facilities[facility] == 5)
+                assert(pending:GetData().lifecycle.retirementContributions.totalPoints == 29)
+                setLevel(facility, 5, 30, 0)
+                local poor = upgrade(facility, facility .. "-poor-wallet")
+                assert(not poor.ok and string.sub(poor.code, 1, 13) == "RESOURCE_LOW_")
+                assert(pending:GetData().lifecycle.facilities[facility] == 5)
+                assert(pending:GetData().lifecycle.retirementContributions.totalPoints == 30)
+                setLevel(facility, 5, 30, 100000)
+                paidUpgrade(facility, facility .. "-paid-points")
+                assert(pending:GetData().lifecycle.facilities[facility] == 6)
+                assert(pending:GetData().lifecycle.retirementContributions.totalPoints == 0)
+            end
+            assert(_FacilityLogic:GetFacilityUpgradePointCost("scout", 5) == 30)
+            assert(_FacilityLogic:GetFacilityUpgradePointCost("clinic", 6) == 45)
+            assert(_FacilityLogic:GetFacilityUpgradePointCost("scout", 9) == 120)
+            assert(_FacilityLogic:GetFacilityUpgradePointCost("scout", 10) == nil)
+            assert(_CharacterProgressionRepositoryLogic:GetLifecycleFacility(1).facilityPointCost == 0)
         """)
 
 if __name__ == "__main__":

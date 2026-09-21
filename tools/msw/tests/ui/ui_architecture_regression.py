@@ -151,6 +151,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             _test_sink_last_handlers = 'unset'
             _PresentationCopyCatalogLogic = { Text = function(self, key) return key end }
             _IllustratedLoadingLogic = { Complete = function() end }
+            _HeadquartersExplorationEntryLogic = { ResetSession = function() end }
             _ExpeditionMaintenanceInteractionSupportLogic = {
                 SupportCancelEquipmentConfirm = function() end
             }

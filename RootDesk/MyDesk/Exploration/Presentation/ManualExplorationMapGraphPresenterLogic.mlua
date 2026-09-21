@@ -49,6 +49,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				selection.dungeonName or view.SelectedDungeonName)
 			view.SelectedSquadId = selection.squadId or view.SelectedSquadId
 			view.LoadingTicket = selection.loadingTicket or ""
+			view.MutationDifficulty = selection.mutationDifficulty
 		end
 		view:ApplyDungeonTheme()
 		view.SessionActive = true
@@ -180,6 +181,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRender(string sessionKey)
+		-- Keeps auxiliary journal failures from aborting the authoritative map and request continuation.
 		if not self:SupportPrepareRenderData(sessionKey) then return end
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
@@ -189,12 +191,18 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			return
 		end
 		local party = header.party
-		_ExplorationJournalPresenterLogic:Render(view.Run, view.Manual, party)
+		local journalOk, journalError = pcall(function()
+			_ExplorationJournalPresenterLogic:Render(view.Run, view.Manual, party)
+			_ExplorationJournalPresenterLogic:SetDungeonName(tostring(header.dungeonName or ""))
+		end)
+		if not journalOk then
+			log_error("DE-JOURNAL RENDER_FAILED runId=" .. tostring(view.Run ~= nil and view.Run.runId or "")
+				.. " error=" .. tostring(journalError))
+		end
 		_ExplorationResourceDeltaPresenterLogic:Observe(tostring(view.Run ~= nil and view.Run.runId or "manual"), party)
 		view.Manual.currentNodeType = header.currentNodeType
 		view.MoveTargets = header.moves
 		_ManualExplorationMapPresenterLogic:ApplyHeader(header, view.TitleText, view.StatusText, view.HeaderStatusRoot, view.HeaderSupplyText, view.HeaderMobilityText, view.HeaderClosureText, view.HeaderPortText)
-		_ExplorationJournalPresenterLogic:SetDungeonName(tostring(header.dungeonName or ""))
 		if isvalid(view.ThemeBadge) then view.ThemeBadge.Enable = false end
 		-- The journal now owns the dungeon title.
 		if isvalid(view.TitleText) and isvalid(view.TitleText.Entity) then
@@ -758,7 +766,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		-- Authoritative finished state only. Do not open settlement from leaked stopReason=SETTLEMENT
 		-- while the outer run is still playable (stale / rejected finalize payloads).
-		if view.Run.state == "FINISHED_UNCLAIMED" then
+		if view.Run.state == "FINISHED_UNCLAIMED" and not _ManualCombatOutcomePresenterLogic:DeferSettlement() then
 			view:ClearPollTimer()
 			view.SessionActive = false
 			view.ScreenRoot.Enable = false

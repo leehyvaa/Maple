@@ -1,0 +1,212 @@
+@Logic
+script ManualCombatOutcomePresenterLogic extends Logic
+	property table Pending = nil
+	property table Origins = {}
+	property table Seen = {}
+	property string RunId = ""
+	property table Active = {}
+	property number NoticeRemaining = 0
+	property integer Serial = 0
+	property boolean AwaitSettlement = false
+	property Entity EffectLayer = "24046665-23e5-4470-809e-adb5853785b6"
+	property Entity EffectTemplate = "6e1e268a-f9ef-44b3-8638-6c9106173290"
+	property Entity Notice = "6c608e82-3f1c-4b80-be98-4cb0a08a947a"
+
+	method string ItemKey(table row)
+		-- Uses the bag's stable resource/item identity, including skill-stone grade.
+		return row.resourceId ~= nil and ("RESOURCE_ITEM:" .. row.resourceId) or row.itemKey or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string InjuryText(table defeat)
+		-- Describes committed injuries, never treating combat HP zero as an injury roll.
+		if defeat == nil or defeat.injuryResolved ~= true then return "부상 결과는 탐험 정산에서 확인할 수 있습니다." end
+		local injured = {}
+		for _, person in ipairs(defeat.members or {}) do
+			if person.severity == "LIGHT" or person.severity == "HEAVY" then
+				table.insert(injured, tostring(person.displayName or "탐험대원") .. " "
+					.. (person.severity == "HEAVY" and "중상" or "경상")
+					.. (person.newInjury == true and " (이번 전투)" or " (기존 부상)"))
+			end
+		end
+		return #injured > 0 and ("부상: " .. table.concat(injured, " · ")) or "부상자 없음"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string NextActionText(table defeat)
+		-- Distinguishes a lost encounter from the expedition's forced exit.
+		if defeat == nil then return "전투 분석에서 대원별 전투 기록을 확인할 수 있습니다." end
+		if defeat.routed == true then return "탐험대가 패퇴했습니다. 정산에서 부상과 회수 물자를 확인하세요." end
+		if defeat.blocked == true then return "물러날 빈 노드가 없습니다. 대원 상태를 확인하고 다음 행동을 선택하세요." end
+		return "" .. tostring(defeat.destination or "") .. " 노드로 후퇴합니다. 대원 상태를 확인하고 탐험을 이어가세요."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CaptureOrigins(ManualExplorationUILogic view)
+		-- Captures bag positions before recycling removes a fully stolen stack.
+		self.Origins = {}
+		if not isvalid(self.EffectLayer) then return end
+		for entity, row in pairs(view._T.InventoryCellRows or {}) do
+			if isvalid(entity) and row ~= nil then
+				local position = self.EffectLayer.UITransformComponent:ToLocalPoint(entity.UITransformComponent.WorldPosition)
+				self.Origins[self:ItemKey(row)] = { x = position.x, y = position.y }
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageCommand(ManualExplorationUILogic view, table plan, table result)
+		-- Attaches presentation-only injury facts to this replay; no replay persistence or extra RPC.
+		if result.replay == nil or plan.action ~= "REPLAY" then return end
+		local runId = view.Run ~= nil and (view.Run.runId or "") or ""
+		self:UseRun(runId)
+		self:CaptureOrigins(view)
+		self.Pending = nil
+		if result.replay.winner == "PARTY" then return end
+		local defeat = view.Manual ~= nil and view.Manual.combatDefeat ~= nil and view.Manual.combatDefeat.latest or nil
+		local party = view:GetPlayerParty()
+		local key = plan.ownedClientActionId or ""
+		if key == "" then key = "defeat:" .. tostring(party ~= nil and party.journalSequence or 0) end
+		self.Pending = { key = key, runId = runId, defeat = defeat, rows = {}, ready = false }
+		local payload = _HttpService:JSONDecode(plan.payloadJson)
+		if payload ~= nil and payload.replay ~= nil then
+			payload.replay.defeatPresentation = defeat
+			plan.payloadJson = _HttpService:JSONEncode(payload)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ArmReturn()
+		-- Only the completed replay handoff releases the pending map feedback.
+		if self.Pending ~= nil then self.Pending.ready = true end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean DeferSettlement()
+		-- A routed expedition still shows committed cargo losses on the map before settlement.
+		if self.AwaitSettlement then return true end
+		if self.Pending == nil or not self.Pending.ready or #(self.Pending.rows or {}) == 0 then return false end
+		self.AwaitSettlement = true
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean StageLoss(table summary)
+		-- Receives only a validated, owned, signed summary from the existing reward handoff.
+		local view = _ManualExplorationUILogic
+		if view.Run == nil or view.Run.runId ~= summary.runId then return false end
+		self:UseRun(summary.runId)
+		local pending = self.Pending or { runId = summary.runId }
+		pending.key = summary.sourceActionId
+		pending.rows = {}
+		for _, row in ipairs(summary.rows or {}) do
+			if row.kind ~= "SUPPLY" and (row.quantity or 0) < 0 then table.insert(pending.rows, row) end
+		end
+		pending.ready = true
+		self.Pending = pending
+		log("DE-LOSS STAGED rows=" .. tostring(#pending.rows) .. " action=" .. tostring(pending.key))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UseRun(string runId)
+		-- Retains duplicate protection across map/replay reopening, but never across runs.
+		if self.RunId == runId then return end
+		self:ClearVisuals()
+		self.Pending = nil self.Origins = {} self.Seen = {} self.RunId = runId self.AwaitSettlement = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearVisuals()
+		-- Releases only this presenter's clones and notification, without touching the real inventory.
+		for _, effect in ipairs(self.Active) do
+			if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
+		end
+		self.Active = {} self.NoticeRemaining = 0
+		if isvalid(self.Notice) then self.Notice.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SpawnLoss(ManualExplorationUILogic view, table row, integer index)
+		-- Animates a separate icon and a large red signed quantity; remaining stacks stay real.
+		if not isvalid(self.EffectTemplate) or not isvalid(self.EffectLayer) then return end
+		self.Serial += 1
+		local entity = _SpawnService:SpawnByEntity(self.EffectTemplate, "LostItem" .. tostring(self.Serial), Vector3.zero, self.EffectLayer, true)
+		if not isvalid(entity) then return end
+		_ManualExplorationProjectionPolicyLogic:SupportApplyInventoryCell(view, entity, row)
+		local position = self.Origins[self:ItemKey(row)]
+		-- Offscreen/reconnected rows leave from the visible top of the bag, never from offscreen.
+		if position == nil or position.y < -200 or position.y > 260 then
+			position = { x = -124 + ((index - 1) % 3) * 124, y = 220 - (math.floor((index - 1) / 3) % 3) * 124 }
+		end
+		entity.UITransformComponent.anchoredPosition = Vector2(position.x, position.y)
+		entity.CanvasGroupComponent.GroupAlpha = 1
+		local quantity = entity:GetChildByName("Quantity")
+		quantity.TextGUIRendererComponent.Text = tostring(row.quantity)
+		quantity.TextGUIRendererComponent.FontColor = Color(1, 0.16, 0.2, 1)
+		quantity.TextGUIRendererComponent.FontSize = 44
+		entity.Enable = true
+		_UILogic:SetSiblingIndex(entity.UITransformComponent, 1000000)
+		table.insert(self.Active, { entity = entity, age = 0, x = position.x, y = position.y, key = self:ItemKey(row) })
+		log("DE-LOSS CREATE key=" .. self:ItemKey(row) .. " quantity=" .. tostring(row.quantity))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Waits for visible map ownership and completed transition before consuming feedback once.
+		local view = _ManualExplorationUILogic
+		local visible = view.SessionActive and isvalid(view.ScreenRoot) and view.ScreenRoot.Enable
+			and _UIScreenStateLogic.CurrentScreen == "MANUAL_DUNGEON"
+			and _UITransitionStatusLogic:IsIdle()
+			and not _PlacementCombatPresenterLogic.Active
+		if view.Run ~= nil and self.RunId ~= "" and view.Run.runId ~= self.RunId then self:UseRun(view.Run.runId) end
+		if not visible then
+			if #self.Active > 0 or self.NoticeRemaining > 0 then self:ClearVisuals() end
+			return
+		end
+		local pending = self.Pending
+		if pending ~= nil and pending.ready and view.Run ~= nil and pending.runId == view.Run.runId then
+			self.Pending = nil
+			if self.Seen[pending.key] ~= true then
+				self.Seen[pending.key] = true
+				if isvalid(self.Notice) then
+					local text = pending.defeat ~= nil and self:InjuryText(pending.defeat) or "잃은 물자를 탐험 로그에서 확인하세요."
+					self.Notice:GetChildByName("Text").TextGUIRendererComponent.Text = pending.defeat ~= nil
+						and ("전투 패배 · " .. text .. "\n" .. self:NextActionText(pending.defeat)) or text
+					self.Notice.Enable = true self.Notice.CanvasGroupComponent.GroupAlpha = 1
+					self.NoticeRemaining = 5
+					log("DE-LOSS INJURY_NOTICE text=" .. text)
+				end
+				for index, row in ipairs(pending.rows or {}) do self:SpawnLoss(view, row, index) end
+			end
+		end
+		for index = #self.Active, 1, -1 do
+			local effect = self.Active[index]
+			effect.age += delta
+			local t = math.min(1, effect.age / 1.25)
+			if not isvalid(effect.entity) or t >= 1 then
+				if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
+				table.remove(self.Active, index)
+				log("DE-LOSS DESTROY key=" .. effect.key)
+			else
+				effect.entity.UITransformComponent.anchoredPosition = Vector2(effect.x, effect.y + 108 * t)
+				effect.entity.CanvasGroupComponent.GroupAlpha = 1 - t * t
+			end
+		end
+		if self.NoticeRemaining > 0 then
+			self.NoticeRemaining = math.max(0, self.NoticeRemaining - delta)
+			self.Notice.CanvasGroupComponent.GroupAlpha = math.min(1, self.NoticeRemaining / 0.4)
+			if self.NoticeRemaining == 0 then self.Notice.Enable = false end
+		end
+		if self.AwaitSettlement and self.Pending == nil and #self.Active == 0 then
+			self.AwaitSettlement = false
+			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Retires queued work and duplicate history with the client session.
+		self:ClearVisuals() self.Pending = nil self.Seen = {} self.Origins = {} self.RunId = "" self.AwaitSettlement = false
+	end
+end

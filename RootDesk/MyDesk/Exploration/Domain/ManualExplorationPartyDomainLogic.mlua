@@ -63,16 +63,47 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ReduceOwnTrace(table run, table party, integer turns)
-		-- Implements the ReduceOwnTrace responsibility behind the manual exploration facade.
-		for _, nodeTraces in pairs(run.traces or {}) do
-			if type(nodeTraces) == "table" then
-				for _, trace in ipairs(nodeTraces) do
-					if trace.partyId == party.partyId then
-						trace.expiresTurn = math.max(run.turn, (trace.expiresTurn or run.turn) - turns)
-					end
+		-- Ordinary cleanup affects only this squad's traces at its current node.
+		local nodeTraces = run.traces ~= nil and run.traces[party.nodeId or ""] or nil
+		if type(nodeTraces) ~= "table" then return end
+		local surviving = {}
+		local curTurn = run.turn or 0
+		for _, trace in ipairs(nodeTraces) do
+			if trace.partyId == party.partyId then
+				trace.expiresTurn = (trace.expiresTurn or curTurn) - math.max(0, turns)
+				if trace.expiresTurn > curTurn then
+					table.insert(surviving, trace)
+					_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, party.nodeId, trace.expiresTurn)
+				else
+					_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, party.nodeId, curTurn)
 				end
+			else
+				table.insert(surviving, trace)
 			end
 		end
+		run.traces[party.nodeId or ""] = surviving
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyAmbush(table run, table party)
+		-- Recover HP and adopt a non-stacking, node-scoped sensing stance.
+		if run == nil or party == nil then return { ok = false, code = "ARGUMENT_MISSING" } end
+		-- Exhaustion attenuates tactical healing, while custom mutation recoveryReduction is REST-node-only.
+		local baseBp = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_HP_HEAL_BP")
+		local appliedBp = self:ApplyRecoveryAttenuation(run, party, baseBp, "AMBUSH")
+		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
+		if type(hpResult) ~= "table" or hpResult.ok ~= true then
+			return type(hpResult) == "table" and hpResult or { ok = false, code = "AMBUSH_HP_APPLY_FAILED" }
+		end
+		party.ambushBuff = nil
+		party.ambushNodeId = party.nodeId
+		-- Re-evaluate nearby squads and traces immediately without moving or opening a battle.
+		self:ResolveArrivalTraceIntel(run, party, party.nodeId, party.lastNodeId or "")
+		self:RefreshProximityIntelAfterRelocation(run, party)
+		log("DE-MANUAL AMBUSH party=" .. tostring(party.partyId) .. " nodeId=" .. tostring(party.nodeId)
+			.. " hpRecovered=" .. tostring(appliedBp) .. "bp senseBonus="
+			.. tostring(_ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_SENSE_FLAT")))
+		return { ok = true, code = "OK", hpResult = hpResult, appliedBp = appliedBp }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -144,6 +175,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		-- trace being examined, so it is one read per relocation instead of one per trace.
 		local personalityBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(
 			moverParty.snapshots or {}).traceCheckBonusBp or 0
+		local discoveryKind = ""
 
 		for _, trace in ipairs(traces) do
 			if trace.partyId ~= moverParty.partyId and (trace.expiresTurn or 0) > (run.turn or 0) then
@@ -159,7 +191,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 				end
 
 				if tier ~= "NOT_FOUND" then
-					_ExplorationJournalDomainLogic:ObserveTrace(run, moverParty, trace, tier, targetNodeId)
+					local changed = _ExplorationJournalDomainLogic:RememberTrace(run, moverParty, trace, tier, targetNodeId)
+					if changed == "TRACE" or (discoveryKind == "" and changed ~= "") then discoveryKind = changed end
 					local targetPartyId = trace.partyId
 					local existingIntel = moverParty.rivalIntelByPartyId[targetPartyId]
 					if existingIntel == nil then
@@ -183,6 +216,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 					local exposedTo = hasDirection and (trace.toNodeId or "") or ""
 					existingIntel.trace = {
 						schemaVersion = 1,
+						sourceTraceKey = _ExplorationJournalDomainLogic:GetTraceKey(trace, targetNodeId),
 						tier = tier,
 						nodeId = targetNodeId,
 						fromNodeId = exposedFrom,
@@ -195,6 +229,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 					moverParty.lastTraceIntel = {
 						partyId = trace.partyId,
+						sourceTraceKey = _ExplorationJournalDomainLogic:GetTraceKey(trace, targetNodeId),
 						tier = tier,
 						fromNodeId = exposedFrom,
 						toNodeId = exposedTo,
@@ -224,6 +259,9 @@ script ManualExplorationPartyDomainLogic extends Logic
 					end
 				end
 			end
+		end
+		if discoveryKind ~= "" then
+			_ExplorationJournalDomainLogic:AppendTraceDiscovery(run, moverParty, targetNodeId, discoveryKind)
 		end
 	end
 
@@ -319,15 +357,21 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AfterPartyRelocated(table run, table moverParty, string targetNodeId, string previousNodeId, boolean recordTrace)
+	method void AfterPartyRelocated(table run, table moverParty, string targetNodeId, string previousNodeId)
+		-- Every actual node change leaves arrival AND departure traces; failed/no-op moves do not.
 		if run == nil or moverParty == nil or targetNodeId == nil or targetNodeId == "" then return end
 		moverParty.nodeId = targetNodeId
 		if moverParty.visited == nil then
 			moverParty.visited = { schemaVersion = 1 }
 		end
 		moverParty.visited[targetNodeId] = true
-		if recordTrace and previousNodeId ~= nil and previousNodeId ~= "" and previousNodeId ~= targetNodeId then
+		if previousNodeId ~= nil and previousNodeId ~= "" and previousNodeId ~= targetNodeId then
+			moverParty.ambushBuff = nil
+			moverParty.ambushNodeId = nil
+			moverParty.defensePrepared = nil
+			moverParty.lastNodeId = previousNodeId
 			self:RecordPartyTrace(run, moverParty, "MOVE")
+			self:ResolveDepartureTrace(run, moverParty, previousNodeId)
 		end
 		if previousNodeId ~= targetNodeId then
 			moverParty.collapseLastRelocationTick = run.elapsedTicks or 0
@@ -383,11 +427,19 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer ApplyRecoveryAttenuation(table run, table party, integer healingBp)
-		-- Applies weekly reduced-rest and exhaustion healing multipliers to one recovery amount.
+	method integer ApplyRecoveryAttenuation(table run, table party, integer healingBp, string recoveryKind)
+		-- Custom mutation recoveryReduction affects REST-node maintenance only. Legacy weekly runs
+		-- keep their historical 70% recovery contract; exhaustion still affects every HP recovery here.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local adjustedBp = healingBp
-		if run.environment.weeklyMutation ~= nil and run.environment.weeklyMutation.restHealingReduced == true then
+		local environment = run ~= nil and run.environment or nil
+		local mutationDifficulty = environment ~= nil and environment.mutationDifficulty or nil
+		if type(mutationDifficulty) == "table" then
+			if recoveryKind == "REST_NODE" and mutationDifficulty.recoveryReduction == true then
+				adjustedBp = math.floor(adjustedBp / 2)
+			end
+		elseif environment ~= nil and environment.weeklyMutation ~= nil
+			and environment.weeklyMutation.restHealingReduced == true and recoveryKind ~= "AMBUSH" then
 			adjustedBp = math.floor(adjustedBp
 				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REST_HEALING_PERCENT")
 				/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"))
@@ -405,7 +457,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		local baseBp = node ~= nil and node.nodeType == "REST"
 			and frozen.policy.restNodeHealBp or frozen.policy.normalHealBp
-		local appliedBp = self:ApplyRecoveryAttenuation(run, party, baseBp)
+		local appliedBp = self:ApplyRecoveryAttenuation(run, party, baseBp, "WAIT")
 		local result = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
 		if result.ok then
 			log("DE-MANUAL WAIT_HEAL nodeType=" .. tostring(node ~= nil and node.nodeType or "UNKNOWN")
@@ -419,9 +471,9 @@ script ManualExplorationPartyDomainLogic extends Logic
 		local party = partyIn
 		-- Applies rest recovery and arms the next-combat ambush modifier when the rest was unsafe.
 		-- Returns a structured HP envelope so the caller can propagate member-HP failures.
-		local restMode = restKind == "WATCH" and "WATCH_REST" or (restKind == "FULL" and "FULL_REST" or "REST_NODE")
+		local restMode = restKind == "FULL" and "FULL_REST" or "REST_NODE"
 		local healingBp = _DungeonExplorationRulesLogic:GetThemeRestHealingBp(run.dungeonTheme or "", restMode)
-		local appliedBp = self:ApplyRecoveryAttenuation(run, party, healingBp)
+		local appliedBp = self:ApplyRecoveryAttenuation(run, party, healingBp, restMode)
 		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
 		if not hpResult.ok then return hpResult end
 		if restKind == "REST_NODE" then
@@ -433,11 +485,6 @@ script ManualExplorationPartyDomainLogic extends Logic
 			end
 			party.trace = math.max(0, party.trace
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_TRACE_REDUCTION"))
-		elseif restKind == "WATCH" then
-			local watchAmbushPp = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
-				party.snapshots or {}, "MODIFY_WATCH_REST_AMBUSH_PP", run.dungeonTheme or "", "AMBUSH")
-			party.ambushBonusBp = _DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(
-				run.dungeonTheme or "", true, watchAmbushPp < 0)
 		else
 			party.ambushBonusBp = _DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(run.dungeonTheme or "", false, false)
 		end

@@ -65,11 +65,17 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 		if run.weeklySeed == nil then
 			run.weeklySeed = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
 		end
-		if run.environment.weeklyMutation == nil then
-			run.environment.weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(run.weeklySeed,
-				run.dungeonId or "DUN_LOW_FOREST")
-		end
-		if run.environment.invasionActive == nil then
+			if run.dungeonGrade == "MUTATION" then
+				-- Old/in-flight mutation runs may predate the persisted custom config. Normalize and freeze a
+				-- complete config so resume and takeover cannot silently lose difficulty/reward semantics.
+				local mutationDifficulty = _MutationDifficultyPolicyLogic:NormalizeConfig(
+					run.environment.mutationDifficulty or _MutationDifficultyPolicyLogic:GetDefaultConfig())
+				run.environment.mutationDifficulty = mutationDifficulty
+				run.environment.weeklyMutation = _MutationDifficultyPolicyLogic:BuildEnvironmentMutation(mutationDifficulty)
+			elseif run.environment.weeklyMutation == nil then
+				run.environment.weeklyMutation = _MutationDifficultyPolicyLogic:BuildEnvironmentMutation(nil)
+			end
+			if run.environment.invasionActive == nil then
 			run.environment.invasionActive = run.environment.collapseActive == true
 				or run.environment.suddenCollapseTriggered == true
 		end

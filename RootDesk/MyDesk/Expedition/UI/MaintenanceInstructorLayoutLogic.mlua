@@ -30,6 +30,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 			["Empty"] = function() _UIScreenStateLogic:Navigate("OPEN_SCOUT","") end,
 			["Detail/Assign"] = function() _ExpeditionMaintenanceUILogic:AssignSelectedInstructor() end,
 			["Detail/Unassign"] = function() _ExpeditionMaintenanceUILogic:UnassignSelectedInstructor() end,
+			["Detail/Record"] = function() self:OpenSourceRecord() end,
 			["Sort"] = function() self.Ascending = not self.Ascending; self:Render() end,
 			["MemberPrevious"] = function() self.MemberPage = math.max(1,self.MemberPage-1); self:Render() end,
 			["MemberNext"] = function() self.MemberPage += 1; self:Render() end
@@ -159,6 +160,14 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		self:Control("Detail/Unassign").TextGUIRendererComponent.Text="배정 해제"
 		self:Control("Detail/Assign").ButtonComponent.Enable=dto.canAssign and selectedAvailable
 		self:Control("Detail/Unassign").ButtonComponent.Enable=dto.canUnassign
+		local record = self:Control("Detail/Record")
+		if isvalid(record) then
+			record.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.instructor.record")
+			local sourceId = item ~= nil and (item.sourceCharacterId or "") or ""
+			local career = sourceId ~= "" and _ExpeditionMaintenanceRosterPolicyLogic:FindRetiredCareer(
+				_CharacterDetailUILogic.Snapshot, sourceId) or nil
+			record.ButtonComponent.Enable = career ~= nil
+		end
 		self:Control("MemberPrevious").ButtonComponent.Enable=self.MemberPage>1
 		self:Control("MemberNext").ButtonComponent.Enable=self.MemberPage<math.ceil(#self.Candidates/6)
 		self:Control("MemberPrevious").Enable=item~=nil and #self.Candidates>6
@@ -198,6 +207,18 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		card:GetChildByName("Instructor").Enable=false
 		self:ApplyPortrait(card:GetChildByName("Avatar"):GetChildByName("Portrait"),item)
 		self._T.cardRefreshes-=1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenSourceRecord()
+		-- Opens the instructor's preserved career on the existing member record tab.
+		local view = _ExpeditionMaintenanceUILogic
+		local item = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(view.Snapshot, view.SelectedInstructorId)
+		local sourceId = item ~= nil and (item.sourceCharacterId or "") or ""
+		if sourceId == "" then return end
+		local career = _ExpeditionMaintenanceRosterPolicyLogic:FindRetiredCareer(_CharacterDetailUILogic.Snapshot, sourceId)
+		if career == nil then return end
+		_UIScreenStateLogic:Navigate("OPEN_MEMBER_DETAIL", _HttpService:JSONEncode({ characterId = sourceId, tab = "RECORD" }))
 	end
 
 	@ExecSpace("ClientOnly")

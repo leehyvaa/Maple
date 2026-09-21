@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "same_time_three_budgets",
+  "description": "동일 접속시간·동일 초기 시드에서 무료/에너지/각인 투자 시나리오 비교. 금액대 분류가 아닌 명시적 유한 결정 예산.",
+  "horizon_days": 7,
+  "seed": 11,
+  "count": 3,
+  "start_utc_ms": 1789830000000,
+  "paired_initial_conditions": true,
+  "timing": {"assumed_run_minutes": 5, "active_fraction": 0.5, "maintenance_minutes": 0,
+             "evidence": "DESIGNER_ASSUMPTION_NOT_MEASURED_PLAYTIME"},
+  "runtime": {"max_commands": 192},
+  "energy_exchange": {"enabled": true, "mode": "SCENARIO_RULE", "crystal_cost": 1, "energy_gain": 100,
+                      "evidence": "USER_REQUESTED_1_CRYSTAL_FOR_100_ENERGY_NOT_VERIFIED_LIVE_FEATURE"},
+  "profiles": [
+    {"id": "free", "login_windows": [{"start_minute": 540, "duration_minutes": 30}, {"start_minute": 1260, "duration_minutes": 30}],
+     "monthly_pass": false, "initial_crystals": 0, "energy_exchanges_per_day": 0,
+     "policy": "SAFE", "target_dungeon_id": "DUN_LOW_FOREST",
+     "maintenance": {"auto_skill": true, "auto_promote": true, "auto_equip": false}},
+    {"id": "energy_budget", "login_windows": [{"start_minute": 540, "duration_minutes": 30}, {"start_minute": 1260, "duration_minutes": 30}],
+     "monthly_pass": true, "initial_crystals": 20, "energy_exchanges_per_day": 1,
+     "policy": "SAFE", "target_dungeon_id": "DUN_LOW_FOREST",
+     "maintenance": {"auto_skill": true, "auto_promote": true, "auto_equip": false},
+     "evidence": "유한 초기 결정 20개와 월정액 보유라는 비교 조건. 실제 결제액 또는 반복 구매를 가정하지 않음."},
+    {"id": "larger_budget", "login_windows": [{"start_minute": 540, "duration_minutes": 30}, {"start_minute": 1260, "duration_minutes": 30}],
+     "monthly_pass": true, "initial_crystals": 200, "energy_exchanges_per_day": 2,
+     "policy": "SAFE", "target_dungeon_id": "DUN_LOW_FOREST",
+     "maintenance": {"auto_skill": true, "auto_promote": true, "auto_equip": true, "auto_engrave": true, "auto_inherit": true},
+     "engraving_targets": [{"character_id": "char-guardian", "slot": "WEAPON", "socket_index": 1, "option_type": "STAT_STR", "min_tier": "T3", "protect_downgrade": true}],
+     "purchase_policy": {"reserve_crystals": 20},
+     "evidence": "유한 초기 결정 200개. 수호 대원 무기 첫 소켓 힘 T3가 예시 투자 목표이며, 강등 보호에 메소가 부족하면 정제는 대기."}
+  ],
+  "targets": [
+    {"id": "settle10", "kind": "RUNS", "value": 10},
+    {"id": "expedition3", "kind": "EXPEDITION_LEVEL", "value": 3},
+    {"id": "level10", "kind": "CHARACTER_LEVEL", "value": 10},
+    {"id": "promotion1", "kind": "CHARACTER_PROMOTION", "value": 1},
+    {"id": "promotion2", "kind": "CHARACTER_PROMOTION", "value": 2},
+    {"id": "guardian_str_t3", "kind": "ENGRAVING_BUILD", "character_id": "char-guardian", "slot": "WEAPON", "options": ["STAT_STR"], "min_tier": "T3"},
+    {"id": "diamond", "kind": "LEAGUE_TIER", "tier_id": "DIAMOND"}
+  ],
+  "report_days": [1, 3, 7]
+}

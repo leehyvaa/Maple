@@ -1,0 +1,139 @@
+@Logic
+script LiveOpsAnalyticsLogic extends Logic
+
+	property number FlushSeconds = 15
+	property number AccDelta = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Keeps the capture queue in memory. It does not write a new account ledger.
+		self._T.queue = {}
+		self._T.bytes = 0
+		self._T.seq = 0
+		self._T.boot = _UtilLogic:NewGuid()
+		self._T.drops = 0
+		self._T.inflight = false
+		self._T.windowStart = 0
+		self._T.windowAttempts = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Enabled()
+		-- The catalog default is off. A failed flag read stays off.
+		local ok, value = pcall(function()
+			return _OperationalFlagLogic:IsFeatureEnabled("ANALYTICS_CAPTURE_ENABLED")
+		end)
+		return ok and value == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordCommitted(string eventName, string subjectRef, table payload)
+		-- Copies primitive fields now so a later mutation cannot rewrite the queued event.
+		if not self:Enabled() then return end
+		if eventName == "" then return end
+		local copy = {}
+		for key, value in pairs(payload or {}) do
+			if type(key) == "string" and (type(value) == "string" or type(value) == "number") then
+				if type(value) == "string" and #value > 128 then value = string.sub(value, 1, 128) end
+				copy[key] = value
+			end
+		end
+		local encoded = _HttpService:JSONEncode(copy)
+		if #self._T.queue >= 4096 or self._T.bytes + #encoded > 4194304 then
+			self._T.drops = (self._T.drops or 0) + 1
+			return
+		end
+		self._T.seq = (self._T.seq or 0) + 1
+		table.insert(self._T.queue, {
+			event_name = eventName,
+			event_version = 1,
+			event_id = self._T.boot .. ":" .. tostring(self._T.seq),
+			source_authority = "SERVER_COMMITTED",
+			occurred_at_utc_ms = _UtcSchedulePolicyLogic:NowUtcMs(),
+			subject_ref = subjectRef or "",
+			payload = copy,
+			queued_at = _UtcSchedulePolicyLogic:NowUtcMs(),
+			bytes = #encoded
+		})
+		self._T.bytes = self._T.bytes + #encoded
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveCommit(table unitOfWork, string reason, boolean saved)
+		-- Runs after the original save attempt and never changes that result.
+		if not self:Enabled() or unitOfWork == nil then return end
+		if saved ~= true then
+			self:RecordCommitted("command_observed", "", {
+				phase = "SERVER_RESULT", attempt_id = reason ~= "" and reason or "UNKNOWN", outcome = "FAILED"
+			})
+			unitOfWork.analyticsEvents = nil
+			return
+		end
+		local events = unitOfWork.analyticsEvents
+		unitOfWork.analyticsEvents = nil
+		if type(events) ~= "table" then return end
+		for _, item in ipairs(events) do
+			if type(item) == "table" and type(item.event_name) == "string" then
+				self:RecordCommitted(item.event_name, item.subject_ref or "", item.payload or {})
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Flushes outside business locks. PostAndWait stays on this timer, not inside a save.
+		self.AccDelta = self.AccDelta + delta
+		if self.AccDelta < self.FlushSeconds then return end
+		self.AccDelta = 0
+		self:Flush()
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Flush()
+		if self._T.inflight == true or self._T.queue == nil or #self._T.queue == 0 then return end
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		if now - (self._T.windowStart or 0) >= 60000 then
+			self._T.windowStart = now
+			self._T.windowAttempts = 0
+		end
+		if (self._T.windowAttempts or 0) >= 8 then return end
+		local kept = {}
+		local batch = {}
+		local bytes = 0
+		for _, item in ipairs(self._T.queue) do
+			if now - (item.queued_at or now) > 600000 then
+				self._T.drops = (self._T.drops or 0) + 1
+			elseif #batch < 128 and bytes < 65536 then
+				table.insert(batch, {
+					event_name = item.event_name, event_version = 1, event_id = item.event_id,
+					source_authority = item.source_authority, occurred_at_utc_ms = item.occurred_at_utc_ms,
+					subject_ref = item.subject_ref, payload = item.payload
+				})
+				bytes = bytes + (item.bytes or 0)
+			else
+				table.insert(kept, item)
+			end
+		end
+		if #batch == 0 then
+			self._T.queue = kept
+			return
+		end
+		self._T.inflight = true
+		self._T.windowAttempts = (self._T.windowAttempts or 0) + 1
+		local document = {
+			kind = "DE_ANALYTICS_BATCH", schemaVersion = 1,
+			batchId = self._T.boot .. ":batch:" .. tostring(self._T.seq),
+			worldId = Environment.WorldId,
+			environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			producerBootId = self._T.boot, events = batch
+		}
+		local sent = false
+		pcall(function() sent = _LiveOpsTransportStorageLogic:Send(document) == true end)
+		self._T.inflight = false
+		if sent then
+			self._T.queue = kept
+			self._T.bytes = 0
+			for _, item in ipairs(kept) do self._T.bytes = self._T.bytes + (item.bytes or 0) end
+		end
+	end
+end

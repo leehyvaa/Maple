@@ -40,7 +40,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 				payloadJson = target.PayloadJson or ""
 			})
 		end
-		return { ok = true, code = "OK", manager = manager, entries = entries }
+		return { ok = true, code = "OK", manager = manager, entries = entries, observationId = _UtilLogic:NewGuid() }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -90,13 +90,20 @@ script PersistenceUnitOfWorkLogic extends Logic
 		end
 		unitOfWork.manager:MarkDomainsDirty(keys)
 		local saved = false
+		if commitOptions.paidReceipt ~= nil and commitOptions.operatorReceipt ~= nil then
+			return { ok = false, code = "PERSISTENCE_RECEIPT_CONFLICT", mutated = false, changedEntries = changed }
+		end
 		if commitOptions.paidReceipt ~= nil then
 			saved = unitOfWork.manager:SavePaidCrystalAndWait(keys, reason, commitOptions.paidReceipt)
+		elseif commitOptions.operatorReceipt ~= nil then
+			saved = unitOfWork.manager:SaveOperatorReceiptAndWait(keys, reason, commitOptions.operatorReceipt)
 		else
 			-- A business transaction always commits its participant keys atomically.
 			-- Independent periodic dirty flushes remain a coordinator responsibility.
 			saved = unitOfWork.manager:SaveDomainsAtomicAndWait(keys, reason)
 		end
+		pcall(function() _LiveOpsObservationLogic:ObserveCommit(unitOfWork,reason,saved) end)
+		pcall(function() _LiveOpsAnalyticsLogic:ObserveCommit(unitOfWork,reason,saved) end)
 		if not saved then
 			self:Rollback(unitOfWork)
 			return { ok = false, code = "SAVE_FAILED", mutated = false, changedEntries = changed }

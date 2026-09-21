@@ -4,7 +4,7 @@
 // since it belongs to that file's entity tree and to its uiEntityMax budget.
 const path = require("node:path");
 const { UIBuilder } = require(path.join(process.cwd(),
-  ".agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs"));
+  "tools/msw/builders/lib/project_ui_builder.cjs"));
 
 const MAX_SLOTS = 5;
 const ROW_HEIGHT = 74;

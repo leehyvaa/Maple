@@ -799,11 +799,23 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		if avoidTokens == nil and (raw.avoidToken or "") ~= "" then
 			avoidTokens = { raw.avoidToken }
 		end
+		-- Carry the flat JSON DTO without a mutable alias. Difficulty validation/defaults belong to entry policy,
+		-- not the strategy catalog; the authoritative start path replaces this copy with its validated config.
+		local mutationDifficulty = nil
+		if type(raw.mutationDifficulty) == "table" then
+			mutationDifficulty = {}
+			for key, value in pairs(raw.mutationDifficulty) do
+				if type(key) == "string" and (type(value) == "string" or type(value) == "number" or type(value) == "boolean") then
+					mutationDifficulty[key] = value
+				end
+			end
+		end
 		return { schemaVersion = 1, strategyId = raw.strategyId,
 			huntTokens = self:NormalizeTokenList(huntTokens),
 			avoidTokens = self:NormalizeTokenList(avoidTokens),
 			cooperateTokens = self:NormalizeTokenList(raw.cooperateTokens),
-			aggressiveFarming = raw.aggressiveFarming == true }
+			aggressiveFarming = raw.aggressiveFarming == true,
+			mutationDifficulty = mutationDifficulty }
 	end
 
 	@ExecSpace("ServerOnly")

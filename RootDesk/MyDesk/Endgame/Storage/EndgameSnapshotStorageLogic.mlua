@@ -30,17 +30,25 @@ script EndgameSnapshotStorageLogic extends Logic
 		end
 		local attemptBudget = math.max(1, maxAttempts)
 		local indexCode = 0
+		local attempts = 0
 		for attempt = 1, attemptBudget do
+			attempts = attempt
+			local storageObservation = nil
+			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"SNAPSHOT_INDEX_WRITE", "SortableSetAndWait", nil, 1, "", attempt) end)
 			indexCode = powerIndex:SetAndWait(snapshotId, math.max(0, power))
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, indexCode, "") end)
 			if indexCode == 0 then
 				return { ok = true, code = "OK", durable = true, attempts = attempt }
 			end
+			if indexCode == 1000005 then break end
 			-- C-6: an immediate rewrite of the same key is the least likely to clear a transient
 			-- failure, and this loop runs while a snapshot body is already durable but unreachable.
-			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+			if attempt < attemptBudget then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
 		return { ok = false, code = "SNAPSHOT_INDEX_SAVE_" .. tostring(indexCode), durable = true,
-			attempts = attemptBudget }
+			attempts = attempts, nativeCode = indexCode, resourceExhausted = indexCode == 1000005,
+			retryable = indexCode ~= 1000005 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -51,7 +59,11 @@ script EndgameSnapshotStorageLogic extends Logic
 			log_error("DE-PUBLIC SNAPSHOT_ORPHAN_RETAINED reason=storage_unavailable")
 			return false
 		end
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SNAPSHOT_DELETE", "DeleteAndWait", nil, 1, "", 1) end)
 		local deleteCode = storage:DeleteAndWait(snapshotId)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, deleteCode, "") end)
 		if deleteCode ~= 0 then
 			log_error("DE-PUBLIC SNAPSHOT_ORPHAN_RETAINED code=" .. tostring(deleteCode))
 			return false

@@ -8,24 +8,106 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer FindStateNextRelevantTick(table unit, integer currentTick, integer maxTicks)
+		-- Report this owner's effect deadlines without mutating its queues or consuming RNG.
+		-- Completed pulses and retained, inactive state must not disable empty-tick skipping.
+		local nextTick = maxTicks + 1
+		local state = unit.evolution
+		if state == nil or not unit.alive or unit.hp <= 0 then return nextTick end
+		local rule, p = state.rule, state.rule.parameters
+		local consider = function(tick)
+			if tick ~= nil then nextTick = math.min(nextTick, math.max(currentTick + 1, tick)) end
+		end
+		local considerPeriodic = function(effect)
+			if effect == nil then return end
+			if effect.nextTick <= effect.expire then consider(effect.nextTick) end
+			consider(effect.expire)
+		end
+		for _, event in ipairs(state.events) do consider(event.tick) end
+		for _, owned in pairs(state.owned) do
+			if (rule.family == "ignition" or rule.family == "venom") and owned.stacks > 0 then
+				considerPeriodic(owned)
+			elseif rule.family == "shadow" and owned.marked then
+				consider(owned.expire)
+			elseif rule.family == "frost" and (owned.slowUntil or 0) > currentTick then
+				consider(owned.slowUntil)
+			end
+		end
+		considerPeriodic(state.area)
+		for _, field in ipairs(state.fields or {}) do considerPeriodic(field) end
+		considerPeriodic(state.link)
+		if rule.family == "vitality" and state.nextPulse ~= nil then
+			if (p.regenHpBp > 0 and state.nextPulse <= (state.regenUntil or 0))
+				or (p.auraBp > 0 and state.nextPulse <= (state.auraUntil or 0)) then
+				consider(state.nextPulse)
+			end
+		elseif rule.family == "bulwark" then
+			consider(state.stanceUntil)
+		elseif rule.family == "flurry" and state.combo > 0 then
+			consider(state.comboUntil)
+		elseif rule.family == "shadow" and (state.stealthUntil or 0) > currentTick then
+			consider(state.stealthUntil)
+		end
+		return nextTick
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean Initialize(table unit)
-		-- Mutable state belongs to this combat unit, never to this singleton.
+		-- One mutable state per exact skill; the native slot and inherited slots share one MP pool.
+		unit.evolutions = {}
+		unit.evolutionCastCursor = 1
+		local seen = {}
 		local rule = _UniqueSkillEvolutionCatalogLogic:Get(unit.uniqueSkillId or "", unit.uniqueSkillLevel or 1)
-		if rule == nil then return false end
-		unit.evolution = {rule=rule, baseHp=unit.maxHp, owned={}, events={}, sequence=0, combo=0,
-			charge=0, stored=0, cooldown=0, lastAction="", chargeRoots={}}
-		unit.uniqueCombatRule = rule
-		unit.uniquePassive = rule.activationMode == "PASSIVE"
+		if rule ~= nil then self:AddState(unit, rule) seen[rule.stageSkillId] = true end
+		for _, id in ipairs(unit.inheritedUniqueSkillIds or {}) do
+			local inherited = _UniqueSkillEvolutionCatalogLogic:Get(id, 1)
+			if inherited ~= nil and inherited.stage <= 4 and not seen[inherited.stageSkillId] then
+				self:AddState(unit, inherited) seen[inherited.stageSkillId] = true
+			end
+		end
+		unit.evolution = unit.evolutions[1]
+		if unit.evolution == nil then return false end
+		unit.uniqueCombatRule = unit.evolution.rule
+		unit.uniquePassive = true
+		for _, state in ipairs(unit.evolutions) do
+			if state.rule.activationMode ~= "PASSIVE" then unit.uniquePassive = false end
+		end
 		unit.maxMp = unit.team == "PARTY" and not unit.uniquePassive and 3 or 0
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddState(table unit, table rule)
+		-- Each stage owns its charges, scheduled effects and buff key independently.
+		local state = {rule=rule, key=rule.stageSkillId, baseHp=unit.maxHp, owned={}, events={}, sequence=0, combo=0,
+			charge=0, stored=0, cooldown=0, lastAction="", chargeRoots={}}
+		table.insert(unit.evolutions, state)
 		local p = rule.parameters
 		if rule.family == "bulwark" then
 			unit.physicalReductionBp = (unit.physicalReductionBp or 0) + p.reductionBp
 			unit.magicReductionBp = (unit.magicReductionBp or 0) + p.reductionBp
-			unit.evolution.reductionBp = p.reductionBp
+			state.reductionBp = p.reductionBp
 		elseif rule.family == "flurry" then
 			unit.uniqueHasteBp = (unit.uniqueHasteBp or 0) + p.hasteBp
 		end
-		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table States(table unit)
+		-- Keep single-state fixtures and older in-memory combatants compatible.
+		return unit.evolutions or (unit.evolution ~= nil and {unit.evolution} or {})
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer FindNextRelevantTick(table unit, integer currentTick, integer maxTicks)
+		-- Every inherited periodic effect participates in simulation deadline skipping.
+		local original, nextTick = unit.evolution, maxTicks + 1
+		for _, state in ipairs(self:States(unit)) do
+			unit.evolution = state
+			nextTick = math.min(nextTick, self:FindStateNextRelevantTick(unit, currentTick, maxTicks))
+		end
+		unit.evolution = original
+		return nextTick
 	end
 
 	@ExecSpace("ServerOnly")
@@ -173,6 +255,22 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	end
 	@ExecSpace("ServerOnly")
 	method boolean TryCast(table ctx, table unit)
+		-- Start at the next slot, skip unmet conditions, and advance only after one successful cast.
+		if unit.team ~= "PARTY" or not unit.alive or unit.hp <= 0 or unit.cell == nil
+			or (unit.maxMp or 0) <= 0 or (unit.mp or 0) < unit.maxMp then return false end
+		local states, original = self:States(unit), unit.evolution
+		for offset = 0, #states - 1 do
+			local index = ((unit.evolutionCastCursor or 1) - 1 + offset) % #states + 1
+			unit.evolution = states[index]
+			local cast = self:TryCastState(ctx, unit)
+			unit.evolution = original
+			if cast then unit.evolutionCastCursor = index % #states + 1 return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TryCastState(table ctx, table unit)
 		-- Conditions run before payment. Failed casts preserve all MP and the pending action.
 		local state=unit.evolution
 		if state==nil or state.rule.activationMode=="PASSIVE" or unit.statuses.MANA_SEAL~=nil then return false end
@@ -203,7 +301,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		end
 		unit.mp=0 unit.manaSkillCasts=(unit.manaSkillCasts or 0)+1
 		state.sequence=state.sequence+1
-		localCtx.rootActionId=unit.id..":unique:"..tostring(state.sequence)
+		localCtx.rootActionId=unit.id..":"..state.rule.stageSkillId..":"..tostring(state.sequence)
 		ctx.pushCue({type="MP",tick=ctx.tick,unitId=unit.id,mp=0,maxMp=unit.maxMp})
 		ctx.pushCue({type="MANA_SKILL",tick=ctx.tick,unitId=unit.id,targetId=target.id,
 			skillId=rule.stageSkillId,stage=rule.stage,castCount=unit.manaSkillCasts})
@@ -227,7 +325,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		if rule.family=="vitality" then
 			if p.hpBonusBp>0 then
 				local bonus=math.floor(state.baseHp*p.hpBonusBp/10000)
-				_PlacementCombatManaLogic:ApplyTimedBonus(unit,"UNIQUE_VITALITY",{maxHp=bonus,uniqueHasteBp=p.hasteBp},ctx.tick+self:Ticks(p.durationSec))
+				_PlacementCombatManaLogic:ApplyTimedBonus(unit,"UNIQUE_VITALITY:"..rule.stageSkillId,{maxHp=bonus,uniqueHasteBp=p.hasteBp},ctx.tick+self:Ticks(p.durationSec))
 				state.buffUntil=ctx.tick+self:Ticks(p.durationSec)
 				_HeadlessCombatResultLogic:PushCue(ctx.cues,{type="MAX_HP",tick=ctx.tick,unitId=unit.id,maxHp=unit.maxHp,hp=unit.hp})
 			end
@@ -239,7 +337,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			state.nextPulse=ctx.tick+self:Ticks(1)
 		elseif rule.family=="bulwark" then
 			local delta=p.stanceReductionBp-p.reductionBp
-			_PlacementCombatManaLogic:ApplyTimedBonus(unit,"UNIQUE_BULWARK",{physicalReductionBp=delta,magicReductionBp=delta},ctx.tick+self:Ticks(p.durationSec))
+			_PlacementCombatManaLogic:ApplyTimedBonus(unit,"UNIQUE_BULWARK:"..rule.stageSkillId,{physicalReductionBp=delta,magicReductionBp=delta},ctx.tick+self:Ticks(p.durationSec))
 			state.reductionBp=p.stanceReductionBp
 			state.stanceUntil=ctx.tick+self:Ticks(p.durationSec)
 			state.stanceRoot=ctx.rootActionId
@@ -315,7 +413,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				if target.statuses.STUN~=nil and target.statuses.STUN.sourceId==unit.id then target.statuses.STUN=nil end
 				for _, enemy in ipairs(self:Enemies(ctx,target.cell,p.radius,p.shatterTargets)) do
 					self:Damage(ctx,enemy,p.shatterBp,"MAGICAL","ICE",0)
-					if rule.stage==4 and enemy.id~=target.id then self:Cold(ctx,enemy) end
+						if rule.stage>=4 and enemy.id~=target.id then self:Cold(ctx,enemy) end
 				end
 			else self:Cold(ctx,target) end
 		elseif family=="lightning" then self:Lightning(ctx,target)
@@ -372,12 +470,12 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void BeginAction(table unit, table skill, integer tick)
+	method void BeginStateAction(table unit, table skill, integer tick)
 		-- Freeze an action token on the skill copy, including projectiles landing after another cast.
 		local state=unit.evolution
 		if state==nil then return end
 		state.sequence=state.sequence+1
-		skill.evolutionRoot=unit.id..":"..tostring(state.sequence)
+		skill.evolutionRoot=unit.id..":"..state.rule.stageSkillId..":"..tostring(state.sequence)
 		state.lastAction=skill.evolutionRoot
 		local p=state.rule.parameters
 		if state.rule.family=="shadow" and skill.id==unit.basicSkill.id and (state.stealthUntil or 0)>tick then
@@ -411,37 +509,32 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ModifyDamage(table source, table effect)
-		-- Called on a borrowed effect copy only; never mutate an authored skill definition.
-		local skill=source.resolvingSkill
-		if effect.evolutionDerived~=true and skill~=nil then
-			if skill.evolutionAmbush and source.evolution~=nil then
-				local p=source.evolution.rule.parameters
-				effect.coefficientBp=math.floor((effect.coefficientBp or 10000)*(10000+p.ambushBp)/10000)
-				effect.ignorePhysicalReductionBp=(effect.ignorePhysicalReductionBp or 0)+p.pierceBp
-			end
-			if (skill.evolutionBoostBp or 0)>0 then
-				effect.coefficientBp=math.floor((effect.coefficientBp or 10000)*(10000+skill.evolutionBoostBp)/10000)
+		-- Apply each frozen action bonus once, then the shared weaken modifier once.
+		local skill = source.resolvingSkill
+		if effect.evolutionDerived ~= true and skill ~= nil then
+			for _, state in ipairs(self:States(source)) do
+				local action = skill.evolutionActions ~= nil and skill.evolutionActions[state.rule.stageSkillId] or skill
+				if action ~= nil then
+					local p = state.rule.parameters
+					if action.evolutionAmbush and state.rule.family == "shadow" then
+						effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 + p.ambushBp) / 10000)
+						effect.ignorePhysicalReductionBp = (effect.ignorePhysicalReductionBp or 0) + p.pierceBp
+					end
+					if state.rule.family == "resonance" and (action.evolutionBoostBp or 0) > 0 then
+						effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 + action.evolutionBoostBp) / 10000)
+					end
+				end
 			end
 		end
-		effect.coefficientBp=math.floor((effect.coefficientBp or 10000)*(10000-(source.evolutionWeakenBp or 0))/10000)
+		effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 - (source.evolutionWeakenBp or 0)) / 10000)
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AfterHit(table source, table target, table effect, table units, table cues, integer tick, table rng, number actualHp, number prevented)
+	method void AfterStateHit(table source, table target, table effect, table units, table cues, integer tick, table rng, number actualHp, number prevented)
 		-- Only root direct damage enters proc handlers. A reflected/echo/periodic hit cannot recurse.
 		if effect.evolutionDerived==true then return end
 		local skill=source.resolvingSkill or {}
 		local root=skill.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(skill.id or "")
-		if target.evolution~=nil and target.evolution.rule.family=="bulwark" and target.hp>0 then
-			local state,p=target.evolution,target.evolution.rule.parameters
-			local cap=(state.stanceUntil or 0)>tick and p.stanceCapBp or p.storeCapBp
-			state.stored=math.min(math.floor(state.baseHp*cap/10000),state.stored+math.floor(prevented*p.storeBp/10000))
-			if p.reflectBp>0 and actualHp>0 then
-				local ctx=self:Context(target,units,cues,tick,rng) ctx.rootActionId=root
-				ctx.reflection=true
-				self:Damage(ctx,source,0,"PHYSICAL","",math.floor(actualHp*p.reflectBp/10000))
-			end
-		end
 		if source.evolution==nil or source.hp<=0 then return end
 		local state=source.evolution
 		local ctx=self:Context(source,units,cues,tick,rng) ctx.rootActionId=root
@@ -450,7 +543,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			local mark=state.owned[target.id]
 			if mark~=nil and mark.marked and mark.expire>tick then
 				local amount=(mark.amount or 0)+math.floor(actualHp*p.markBp/10000)
-				mark.amount=state.rule.stage==4 and math.min(amount,math.floor(state.baseHp*p.markCapBp/10000)) or amount
+					mark.amount=state.rule.stage>=4 and math.min(amount,math.floor(state.baseHp*p.markCapBp/10000)) or amount
 				if target.hp<=0 then self:ShadowKill(ctx,mark) end
 			end
 		end
@@ -532,7 +625,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		if area==nil then return end
 		if ctx.tick>=area.nextTick and ctx.tick<=area.expire then
 			area.nextTick=ctx.tick+self:Ticks(1)
-			if rule.family=="gravity" and rule.stage==4 and ctx.tick==area.start+self:Ticks(p.pullSec) then self:Pull(ctx,area.cell) end
+				if rule.family=="gravity" and rule.stage>=4 and ctx.tick==area.start+self:Ticks(p.pullSec) then self:Pull(ctx,area.cell) end
 			for _, target in ipairs(self:Enemies(ctx,area.cell,p.radius,rule.family=="gravity" and p.finishTargets or p.targets)) do
 				if rule.family=="frost" then self:Cold(ctx,target)
 				else
@@ -649,52 +742,66 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	method void Tick(table units, table cues, integer tick, table rng)
 		-- Owner death cancels all future events; debuff aggregates are recomputed without stale deltas.
 		for _, unit in ipairs(units) do
-			if unit.evolution~=nil then
-				if unit.alive and unit.hp>0 then
-					local ctx=self:Context(unit,units,cues,tick,rng)
-					if not unit.evolution.passiveStartShown then
-						unit.evolution.passiveStartShown = true
-						local family = unit.evolution.rule.family
-						if family == "bulwark" or family == "flurry" then self:Cue(ctx,unit,"PASSIVE_START") end
+			local original = unit.evolution
+			for _, state in ipairs(self:States(unit)) do
+				unit.evolution = state
+				if unit.evolution~=nil then
+					if unit.alive and unit.hp>0 then
+						local ctx=self:Context(unit,units,cues,tick,rng)
+						if not unit.evolution.passiveStartShown then
+							unit.evolution.passiveStartShown = true
+							local family = unit.evolution.rule.family
+							if family == "bulwark" or family == "flurry" then self:Cue(ctx,unit,"PASSIVE_START") end
+						end
+						self:TickOwned(ctx) self:TickArea(ctx) self:TickSchedules(ctx)
+					else
+						unit.evolutionStealth=false
+						for _, target in ipairs(units) do
+							local stun=target.statuses.STUN
+							if stun~=nil and stun.sourceId==unit.id and unit.evolution.rule.family=="frost" then target.statuses.STUN=nil end
+						end
+						unit.evolution.owned={} unit.evolution.events={} unit.evolution.area=nil
+						unit.evolution.fields={} unit.evolution.link=nil unit.evolution.stored=0
 					end
-					self:TickOwned(ctx) self:TickArea(ctx) self:TickSchedules(ctx)
-				else
-					unit.evolutionStealth=false
-					for _, target in ipairs(units) do
-						local stun=target.statuses.STUN
-						if stun~=nil and stun.sourceId==unit.id and unit.evolution.rule.family=="frost" then target.statuses.STUN=nil end
-					end
-					unit.evolution.owned={} unit.evolution.events={} unit.evolution.area=nil
-					unit.evolution.fields={} unit.evolution.link=nil unit.evolution.stored=0
 				end
+			end
+			unit.evolution = original
+			unit.evolutionStealth = false
+			for _, state in ipairs(self:States(unit)) do
+				if unit.alive and unit.hp > 0 and (state.stealthUntil or 0) > tick then unit.evolutionStealth = true end
 			end
 		end
 		for _, unit in ipairs(units) do
 			unit.evolutionWeakenBp=0 unit.evolutionHealReductionBp=0 unit.evolutionSlowBp=0 unit.evolutionPressureBp=0
 		end
 		for _, source in ipairs(units) do
-			if source.evolution~=nil and source.alive and source.hp>0 then
-				local state=source.evolution local rule,p=state.rule,state.rule.parameters
-				for _, target in ipairs(units) do
-					local owned=state.owned[target.id]
-					if owned~=nil and rule.family=="venom" and owned.expire>tick then
-						target.evolutionWeakenBp=math.max(target.evolutionWeakenBp,owned.stacks*p.weakenBp)
-						target.evolutionHealReductionBp=math.max(target.evolutionHealReductionBp,owned.stacks*p.healReductionBp)
-					elseif owned~=nil and rule.family=="frost" and (owned.slowUntil or 0)>tick then
-						target.evolutionSlowBp=math.max(target.evolutionSlowBp,p.slowBp)
-					end
-					if state.area~=nil and rule.family=="gravity" and target.team~=source.team and target.cell~=nil
-						and _PlacementCombatGridLogic:Distance(state.area.cell,target.cell)<=p.radius then
-						target.evolutionSlowBp=math.max(target.evolutionSlowBp,p.slowBp)
-						target.evolutionPressureBp=target.evolutionPressureBp+(owned~=nil and owned.pressure or 0)*p.pressureBp
+			local original = source.evolution
+			for _, state in ipairs(self:States(source)) do
+				source.evolution = state
+				if source.evolution~=nil and source.alive and source.hp>0 then
+					local state=source.evolution local rule,p=state.rule,state.rule.parameters
+					for _, target in ipairs(units) do
+						local owned=state.owned[target.id]
+						if owned~=nil and rule.family=="venom" and owned.expire>tick then
+							target.evolutionWeakenBp=math.max(target.evolutionWeakenBp,owned.stacks*p.weakenBp)
+							target.evolutionHealReductionBp=math.max(target.evolutionHealReductionBp,owned.stacks*p.healReductionBp)
+						elseif owned~=nil and rule.family=="frost" and (owned.slowUntil or 0)>tick then
+							target.evolutionSlowBp=math.max(target.evolutionSlowBp,p.slowBp)
+						end
+						if state.area~=nil and rule.family=="gravity" and target.team~=source.team and target.cell~=nil
+							and _PlacementCombatGridLogic:Distance(state.area.cell,target.cell)<=p.radius then
+							target.evolutionSlowBp=math.max(target.evolutionSlowBp,p.slowBp)
+							target.evolutionPressureBp=target.evolutionPressureBp+(owned~=nil and owned.pressure or 0)*p.pressureBp
+						end
 					end
 				end
 			end
+			source.evolution = original
 		end
 	end
 
 	@ExecSpace("ServerOnly")
-	method void Overheal(table source, table target, number overheal, table cues, integer tick)
+	method void StateOverheal(table source, table target, number overheal, table cues, integer tick)
 		-- Unique vitality shields have a separate per-owner cap inside the shared global cap.
 		if source.evolution==nil or source.evolution.rule.family~="vitality" or source.id~=target.id then return end
 		local state=source.evolution
@@ -702,17 +809,92 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		if p.overhealBp<=0 or overheal<=0 then return end
 		local current=0
 		for _, shield in ipairs(target.shieldStacks) do
-			if shield.evolutionOwner==source.id and shield.expireTick>tick then current=current+shield.amount end
+			if shield.evolutionOwner==source.id and shield.evolutionSkillId==state.rule.stageSkillId and shield.expireTick>tick then current=current+shield.amount end
 		end
 		local amount=math.max(0,math.min(math.floor(overheal*p.overhealBp/10000),
 			math.floor(state.baseHp*p.shieldCapBp/10000)-current,
 			_HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target)))
 		if amount<=0 then return end
 		local expiry=tick+self:Ticks(p.durationSec)
-		table.insert(target.shieldStacks,{amount=amount,expireTick=expiry,sourceId=source.id,evolutionOwner=source.id})
+		table.insert(target.shieldStacks,{amount=amount,expireTick=expiry,sourceId=source.id,evolutionOwner=source.id,evolutionSkillId=state.rule.stageSkillId})
 		_HeadlessCombatResultLogic:PushCue(cues,{type="SHIELD_ADD",tick=tick,sourceId=source.id,targetId=target.id,
 			amount=amount,expireTick=expiry,sourceKind="UNIQUE_VITALITY"})
 		_PlacementCombatManaLogic:PushPassiveCue(source,target,state.rule.stageSkillId,"SHIELD",cues,tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeginAction(table unit, table skill, integer tick)
+		-- Freeze per-skill action metadata so inherited families cannot overwrite one another.
+		local original = unit.evolution
+		local actions = {}
+		for index, state in ipairs(self:States(unit)) do
+			unit.evolution = state
+			local action = {id=skill.id, grade=skill.grade, effect=skill.effect}
+			self:BeginStateAction(unit, action, tick)
+			actions[state.rule.stageSkillId] = action
+			if index == 1 then
+				for _, key in ipairs({"evolutionRoot","evolutionAmbush","evolutionBoostBp","evolutionReplayBp","evolutionOffense"}) do
+					skill[key] = action[key]
+				end
+			end
+		end
+		skill.evolutionActions = actions
+		unit.evolution = original
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterHit(table source, table target, table effect, table units, table cues, integer tick, table rng, number actualHp, number prevented, table preventedByStage)
+		-- Defense procs run once per defender skill; offense procs run once per attacking skill.
+		-- A per-stage map owns bulwark storage. The single number remains only for a lone bulwark
+		-- call that did not receive that map.
+		if effect.evolutionDerived == true then return end
+		local originalTarget = target.evolution
+		local skill = source.resolvingSkill or {}
+		local root = skill.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(skill.id or "")
+		local legacyBulwarks = 0
+		if preventedByStage == nil then
+			for _, candidate in ipairs(self:States(target)) do
+				if candidate.rule.family == "bulwark" then legacyBulwarks = legacyBulwarks + 1 end
+			end
+		end
+		for _, state in ipairs(self:States(target)) do
+			target.evolution = state
+			if target.evolution~=nil and target.evolution.rule.family=="bulwark" and target.hp>0 then
+				local state,p=target.evolution,target.evolution.rule.parameters
+				local stagePrevented = 0
+				if preventedByStage ~= nil then
+					stagePrevented = preventedByStage[state.rule.stageSkillId] or 0
+				elseif legacyBulwarks == 1 then
+					stagePrevented = prevented or 0
+				end
+				local cap=(state.stanceUntil or 0)>tick and p.stanceCapBp or p.storeCapBp
+				state.stored=math.min(math.floor(state.baseHp*cap/10000),state.stored+math.floor(stagePrevented*p.storeBp/10000))
+				if p.reflectBp>0 and actualHp>0 then
+					local ctx=self:Context(target,units,cues,tick,rng) ctx.rootActionId=root
+					ctx.reflection=true
+					self:Damage(ctx,source,0,"PHYSICAL","",math.floor(actualHp*p.reflectBp/10000))
+				end
+			end
+		end
+		target.evolution = originalTarget
+		local originalSource, originalSkill = source.evolution, source.resolvingSkill
+		for _, state in ipairs(self:States(source)) do
+			source.evolution = state
+			source.resolvingSkill = skill.evolutionActions ~= nil and skill.evolutionActions[state.rule.stageSkillId] or skill
+			self:AfterStateHit(source, target, effect, units, cues, tick, rng, actualHp, prevented)
+		end
+		source.evolution, source.resolvingSkill = originalSource, originalSkill
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Overheal(table source, table target, number overheal, table cues, integer tick)
+		-- Each inherited vitality stage retains its own shield cap and expiry.
+		local original = source.evolution
+		for _, state in ipairs(self:States(source)) do
+			source.evolution = state
+			self:StateOverheal(source, target, overheal, cues, tick)
+		end
+		source.evolution = original
 	end
 
 end

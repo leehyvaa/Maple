@@ -112,8 +112,9 @@ script GrowthApplicationLogic extends Logic
 		end
 		local instructor = lifecycle ~= nil and lifecycle.instructors ~= nil
 			and lifecycle.instructors[character.instructorId or ""] or nil
-		if instructor == nil or (instructor.inheritedSkillId or "") == ""
-			or _GrowthLogic:HasGeneralSkill(character, instructor.inheritedSkillId) then
+		local inheritedSkillId = instructor ~= nil
+			and _SkillSelectionPolicyLogic:ResolveInheritedSkillId(instructor.inheritedSkillId or "") or ""
+		if inheritedSkillId == "" or _GrowthLogic:HasGeneralSkill(character, inheritedSkillId) then
 			return { ok = false, code = "INHERITANCE_NOT_ELIGIBLE" }
 		end
 		if (resources:GetData().wallet.inheritance_booster or 0) < 1 then

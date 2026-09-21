@@ -1,0 +1,223 @@
+@Logic
+script MutationDifficultyPolicyLogic extends Logic
+
+	-- Points by monster tier
+	property table TierPoints = {
+		LOWER = 0,
+		INTERMEDIATE = 2,
+		UPPER = 5,
+		HIGHEST = 9
+	}
+
+	-- Tier names for display
+	property table TierDisplayNames = {
+		LOWER = "하급",
+		INTERMEDIATE = "중급",
+		UPPER = "상급",
+		HIGHEST = "최상급"
+	}
+
+	-- Buff values and points for physical defense, magic resistance, and monster attack
+	property table DefOptions = {
+		[0] = { percent = 0, points = 0, label = "없음 (+0%)" },
+		[1] = { percent = 30, points = 1, label = "+30% (1점)" },
+		[2] = { percent = 50, points = 2, label = "+50% (2점)" },
+		[3] = { percent = 100, points = 3, label = "+100% (3점)" }
+	}
+
+	property table ResOptions = {
+		[0] = { percent = 0, points = 0, label = "없음 (+0%)" },
+		[1] = { percent = 30, points = 1, label = "+30% (1점)" },
+		[2] = { percent = 50, points = 2, label = "+50% (2점)" },
+		[3] = { percent = 100, points = 3, label = "+100% (3점)" }
+	}
+
+	property table AtkOptions = {
+		[0] = { percent = 0, points = 0, label = "없음 (+0%)" },
+		[1] = { percent = 20, points = 1, label = "+20% (1점)" },
+		[2] = { percent = 40, points = 2, label = "+40% (2점)" },
+		[3] = { percent = 80, points = 3, label = "+80% (3점)" }
+	}
+
+	method table GetDefaultConfig()
+		-- Returns default mutation difficulty configuration.
+		return {
+			schemaVersion = 1,
+			monsterTier = "UPPER",
+			supplyShortage = false,     -- +3 pts: start supply 50, max supply 70
+			trapOverload = false,       -- +2 pts: trap damage 200%
+			recoveryReduction = false,  -- +2 pts: rest heal -50%
+			physicalDef = 0,            -- 0~3 (+0%, +30%, +50%, +100%)
+			magicRes = 0,               -- 0~3 (+0%, +30%, +50%, +100%)
+			monsterAtk = 0,             -- 0~3 (+0%, +20%, +40%, +80%)
+			rivalBuff = false           -- +2 pts: rival CP +25%, speed +1
+		}
+	end
+
+	method integer ComputeTotalScore(table configIn)
+		-- Calculates total difficulty score from selected options.
+		local config = self:NormalizeConfig(configIn)
+		local score = 0
+		score += self.TierPoints[config.monsterTier or "UPPER"] or 0
+		if config.supplyShortage == true then score += 3 end
+		if config.trapOverload == true then score += 2 end
+		if config.recoveryReduction == true then score += 2 end
+		local defOpt = self.DefOptions[config.physicalDef or 0] or self.DefOptions[0]
+		score += defOpt.points
+		local resOpt = self.ResOptions[config.magicRes or 0] or self.ResOptions[0]
+		score += resOpt.points
+		local atkOpt = self.AtkOptions[config.monsterAtk or 0] or self.AtkOptions[0]
+		score += atkOpt.points
+		if config.rivalBuff == true then score += 2 end
+		return score
+	end
+
+	method integer GetExpBuffPercent(integer score)
+		-- Returns EXP buff percent: +5% per difficulty point.
+		return math.max(0, score * 5)
+	end
+
+	method integer GetDropRateBuffPercent(integer score)
+		-- Returns drop rate buff percent: +3% per difficulty point.
+		return math.max(0, score * 3)
+	end
+
+	method integer GetMesoMultiplierPercent(integer score)
+		-- Returns extra Meso bonus percent: +4% per difficulty point.
+		return math.max(0, score * 4)
+	end
+
+	method string FormatRewardSummary(integer score)
+		-- Formats a compact reward bonus string for the right detail panel.
+		local exp = self:GetExpBuffPercent(score)
+		local drop = self:GetDropRateBuffPercent(score)
+		local meso = self:GetMesoMultiplierPercent(score)
+		return "[난이도 " .. tostring(score) .. "점] EXP +" .. tostring(exp) .. "% · 드롭 +" .. tostring(drop) .. "% · 메소 +" .. tostring(meso) .. "%"
+	end
+
+	method string ResolveEncounterDungeonId(string mutationDungeonId, string monsterTier)
+		-- Maps a mutation dungeon and chosen monster tier to the corresponding base dungeon for monster pools.
+		local themePrefix = ""
+		if mutationDungeonId == "DUN_MUT_FOREST" then themePrefix = "FOREST"
+		elseif mutationDungeonId == "DUN_MUT_LAVA" then themePrefix = "LAVA"
+		elseif mutationDungeonId == "DUN_MUT_SNOW" then themePrefix = "SNOW"
+		elseif mutationDungeonId == "DUN_MUT_RUINS" then themePrefix = "RUINS"
+		elseif mutationDungeonId == "DUN_MUT_UNDERWATER" then themePrefix = "UNDERWATER"
+		else themePrefix = "FOREST" end
+
+		local tierCode = "UP"
+		if monsterTier == "LOWER" then tierCode = "LOW"
+		elseif monsterTier == "INTERMEDIATE" then tierCode = "MID"
+		elseif monsterTier == "UPPER" then tierCode = "UP"
+		elseif monsterTier == "HIGHEST" then tierCode = "TOP"
+		end
+
+		return "DUN_" .. tierCode .. "_" .. themePrefix
+	end
+
+	method integer ResolveEncounterGradeOrder(string monsterTier)
+		-- Maps the selected mutation monster tier to the canonical base-dungeon stat scaling order.
+		if monsterTier == "LOWER" then return 1 end
+		if monsterTier == "INTERMEDIATE" then return 2 end
+		if monsterTier == "HIGHEST" then return 4 end
+		return 3
+	end
+
+	method string ResolveThemeKey(string keyIn)
+		-- Normalizes a mutation dungeon ID or theme string to canonical theme identifier.
+		local key = type(keyIn) == "string" and string.upper(keyIn) or ""
+		if key == "DUN_MUT_FOREST" or key == "FOREST" then return "FOREST"
+		elseif key == "DUN_MUT_LAVA" or key == "DUN_MUT_VOLCANO" or key == "LAVA" or key == "VOLCANO" then return "LAVA"
+		elseif key == "DUN_MUT_SNOW" or key == "SNOW" then return "SNOW"
+		elseif key == "DUN_MUT_RUINS" or key == "RUINS" then return "RUINS"
+		elseif key == "DUN_MUT_UNDERWATER" or key == "DUN_MUT_CANYON" or key == "CANYON" or key == "UNDERWATER" then return "CANYON"
+		end
+		return ""
+	end
+
+	method table NormalizeConfig(table savedConfig)
+		-- Recover saved settings into a detached, bounded v1 DTO; unrecognized data is never frozen into a run.
+		local result = self:GetDefaultConfig()
+		if type(savedConfig) ~= "table" then return result end
+		for key, defaultValue in pairs(result) do
+			if type(savedConfig[key]) == type(defaultValue) then result[key] = savedConfig[key] end
+		end
+		if self.DefOptions[result.physicalDef] == nil then result.physicalDef = 0 end
+		if self.ResOptions[result.magicRes] == nil then result.magicRes = 0 end
+		if self.AtkOptions[result.monsterAtk] == nil then result.monsterAtk = 0 end
+		if self.TierPoints[result.monsterTier] == nil then result.monsterTier = "UPPER" end
+		result.schemaVersion = 1
+		return result
+	end
+
+	method table ValidateConfig(table candidate)
+		-- Reject unsupported network choices instead of silently granting a different difficulty/reward contract.
+		if type(candidate) ~= "table" then return { ok = false, code = "MUTATION_CONFIG_INVALID" } end
+		local normalized = self:NormalizeConfig(candidate)
+		for key, value in pairs(candidate) do
+			if normalized[key] == nil or value ~= normalized[key] then
+				return { ok = false, code = "MUTATION_CONFIG_INVALID" }
+			end
+		end
+		return { ok = true, code = "OK", config = normalized }
+	end
+
+	method boolean ConfigEquals(table stored, table normalized)
+		-- Compare the flat configuration without JSON encoding or retaining aliases to mutable input.
+		if type(stored) ~= "table" or type(normalized) ~= "table" then return false end
+		for key, value in pairs(normalized) do if stored[key] ~= value then return false end end
+		for key, _ in pairs(stored) do if normalized[key] == nil then return false end end
+		return true
+	end
+
+	method table NormalizeConfigMap(table saved)
+		-- Keep only five canonical themes, with deterministic canonical-key precedence over historical aliases.
+		local result = { schemaVersion = 1 }
+		if type(saved) ~= "table" then return result end
+		local keys = {}
+		for key, value in pairs(saved) do
+			if type(key) == "string" and type(value) == "table" and self:ResolveThemeKey(key) ~= "" then
+				table.insert(keys, key)
+			end
+		end
+		table.sort(keys)
+		for _, key in ipairs(keys) do
+			local theme = self:ResolveThemeKey(key)
+			if result[theme] == nil or key == theme then result[theme] = self:NormalizeConfig(saved[key]) end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveEntryConfig(table dungeon, table requested, table savedConfigs, integer nowUtcMs)
+		-- Repeat this gate before mutation: client visibility is not authorization and existing runs stay frozen.
+		if dungeon == nil or dungeon.enabled ~= true then return { ok = false, code = "DUNGEON_INVALID" } end
+		if dungeon.grade ~= "MUTATION" then
+			return { ok = requested == nil, code = requested == nil and "OK" or "MUTATION_CONFIG_NOT_ALLOWED" }
+		end
+		if not _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, nowUtcMs) then
+			return { ok = false, code = "MUTATION_DUNGEON_CLOSED" }
+		end
+		if requested ~= nil then return self:ValidateConfig(requested) end
+		local saved = self:NormalizeConfigMap(savedConfigs)
+		return { ok = true, code = "OK", config = self:NormalizeConfig(saved[self:ResolveThemeKey(dungeon.dungeonId)]) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEnvironmentMutation(table configIn)
+		-- One compatibility snapshot for both entry paths; custom attack scaling must not activate the old weekly multiplier.
+		local config = configIn ~= nil and self:NormalizeConfig(configIn) or nil
+		local mutationId = config ~= nil and "MUTATION" or "NONE"
+		return { schemaVersion = 1, id = mutationId, weeklyModifierId = mutationId,
+			displayName = config ~= nil and ("변이 던전 (" .. tostring(self:ComputeTotalScore(config)) .. "점)")
+				or _SystemTextCatalogLogic:Get("dungeon.no_mutation"),
+			modifiers = {}, modifierCount = 0,
+			startingSupply = config ~= nil and config.supplyShortage == true and 50
+				or _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY"),
+			trapDamageBp = config ~= nil and config.trapOverload == true and 20000
+				or _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_TRAP_DAMAGE_BP"),
+			monsterAttackIncreased = false, monsterRewardIncreased = false, closureAccelerated = false,
+			restHealingReduced = config ~= nil and config.recoveryReduction == true }
+	end
+
+end

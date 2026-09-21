@@ -26,6 +26,7 @@ script CharacterDataSupportLogic extends Logic
 		local skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
 		local skillMastery = { slot1 = 1, slot2 = 1, slot3 = 1, slot4 = 1, slot5 = 1 }
 		local generalSkillIds = {}
+		local inheritedUniqueSkillIds = {}
 		local slotSkillScore = 0
 		local inheritedMaximum = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("INHERITED_LEVEL")
 		local masteryMaximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
@@ -35,6 +36,10 @@ script CharacterDataSupportLogic extends Logic
 			if skillSlots[key] ~= "" then
 				table.insert(generalSkillIds, skillSlots[key])
 				local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[key] or nil
+				if metadata ~= nil and metadata.source == "INHERITED" then
+					local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillSlots[key], metadata.inheritedLevel or 1)
+					if unique ~= nil and unique.stage <= 4 then table.insert(inheritedUniqueSkillIds, unique.stageSkillId) end
+				end
 				-- A locked slot is masked to empty above, so its mastery stays neutral and cannot
 				-- leak scaling into combat for a skill this promotion rank cannot use yet.
 				skillMastery[key] = metadata ~= nil and math.max(1,
@@ -53,11 +58,13 @@ script CharacterDataSupportLogic extends Logic
 			end
 		end
 		return { skillSlots = skillSlots, skillMastery = skillMastery, generalSkillIds = generalSkillIds,
+			inheritedUniqueSkillIds = inheritedUniqueSkillIds,
 			slotSkillScore = slotSkillScore, unlockedSlots = unlockedSlots }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCombatantSnapshotCore(table character, table stats, table skillContext, integer injuryPowerBp)
+		local equipped = _UniqueSkillEvolutionCatalogLogic:GetEquipped(character)
 		return {
 			schemaVersion = 1,
 			characterId = character.characterId,
@@ -75,9 +82,10 @@ script CharacterDataSupportLogic extends Logic
 			skillSlots = skillContext.skillSlots,
 			skillMastery = skillContext.skillMastery,
 			generalSkillIds = skillContext.generalSkillIds,
+			inheritedUniqueSkillIds = skillContext.inheritedUniqueSkillIds or {},
 			activeSkillSlotCount = skillContext.unlockedSlots,
-			uniqueSkillId = character.uniqueSkillId or "",
-			uniqueSkillLevel = character.uniqueSkillLevel or 1,
+			uniqueSkillId = equipped ~= nil and equipped.stageSkillId or character.uniqueSkillId or "",
+			uniqueSkillLevel = equipped ~= nil and equipped.stage or character.uniqueSkillLevel or 1,
 			roleTag = character.roleTag or character.roleKey or "",
 			rangeTag = character.rangeTag or "",
 			roleLabel = character.roleLabel or character.roleTag or character.roleKey or "",
@@ -136,7 +144,7 @@ script CharacterDataSupportLogic extends Logic
 		local hpBeforePassives = snapshot.maxHp
 		local personalityDefinition = _PersonalityPolicyLogic:GetDefinition(character.personalityTag or "")
 		snapshot = _CombatSkillCatalogLogic:ApplyEquippedPassives(snapshot, generalSkillIds,
-			character.uniqueSkillId or "", character.uniqueSkillLevel or 1, personalityDefinition.luckySkillEffectBp or 0)
+			snapshot.uniqueSkillId or "", snapshot.uniqueSkillLevel or 1, personalityDefinition.luckySkillEffectBp or 0)
 		snapshot.stats = _PersonalityPolicyLogic:ClampPracticalStats(snapshot.stats)
 		local maxHpRateBp = math.floor((snapshot.maxHp or hpBeforePassives) * probabilityScale
 			/ math.max(1, hpBeforePassives))
@@ -176,7 +184,8 @@ script CharacterDataSupportLogic extends Logic
 		local matchingStatSum = character.stats.str + character.stats.agi + character.stats.int
 			+ character.stats.vit + character.stats.sense + character.stats.luck
 		local uniqueMaximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL"))
-		local uniqueSkillLevel = math.max(1, math.min(uniqueMaximum, character.uniqueSkillLevel or 1))
+		local equipped = _UniqueSkillEvolutionCatalogLogic:GetEquipped(character)
+		local uniqueSkillLevel = math.max(1, math.min(uniqueMaximum, equipped ~= nil and equipped.stage or character.uniqueSkillLevel or 1))
 		local uniqueSkillScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(uniqueSkillLevel))
 		local snapshot = self:BuildCombatantSnapshotCore(character, stats, skillContext, injuryPowerBp)
 		snapshot = inventoryHandle:ProjectCombatSnapshot(characterId, snapshot)

@@ -1,0 +1,68 @@
+@Logic
+script OperatorAccountPresenterLogic extends Logic
+
+	method string GroupDigits(string text)
+		-- Display grouping only. Mutation requests keep the raw integer text.
+		local digits = string.match(text or "", "^-?(%d+)$")
+		if digits == nil then return text or "" end
+		local sign = string.sub(text, 1, 1) == "-" and "-" or ""
+		local grouped = ""
+		while #digits > 3 do
+			grouped = "," .. string.sub(digits, -3) .. grouped
+			digits = string.sub(digits, 1, #digits - 3)
+		end
+		return sign .. digits .. grouped
+	end
+
+	method string Missing(string value, string availability)
+		if value == nil or value == "nil" then
+			if availability == "READ" then return "0" end
+			return "확인 불가"
+		end
+		return value
+	end
+
+	method string AccountCell(table row, string field)
+		if row == nil then return "" end
+		local availability = type(row.availability) == "table" and row.availability or {}
+		if field == "profileCode" then return tostring(row.profileCode or "") end
+		if field == "expeditionName" then
+			local name = row.expeditionName
+			if name == nil or name == "" then return "이름 없음" end
+			return tostring(name)
+		end
+		if field == "expeditionLevel" then return self:Missing(row.expeditionLevel == nil and nil or tostring(row.expeditionLevel), row.progressionLegacy and "UNAVAILABLE" or "READ") end
+		if field == "gold" then return self:GroupDigits(self:Missing(row.gold == nil and nil or tostring(row.gold), availability.gold)) end
+		if field == "dimensionCrystal" then return self:GroupDigits(self:Missing(row.dimensionCrystal == nil and nil or tostring(row.dimensionCrystal), availability.gold)) end
+		if field == "expeditionToken" then return self:GroupDigits(self:Missing(row.expeditionToken == nil and nil or tostring(row.expeditionToken), availability.gold)) end
+		if field == "activeCharacters" then return self:Missing(row.activeCharacters == nil and nil or tostring(row.activeCharacters), availability.activeCharacters) end
+		if field == "state" then
+			if row.presence == "UNCONFIRMED" then return "접속 미확인" end
+			if type(row.errors) == "table" and #row.errors > 0 then return "일부 읽기 실패" end
+			return "저장 정보"
+		end
+		local value = row[field]
+		if value == nil then return "확인 불가" end
+		return tostring(value)
+	end
+
+	method string Coverage(table payload)
+		if payload == nil then return "조회 결과가 없습니다." end
+		local coverage = payload.coverage or {}
+		local matched = tostring(payload.knownMatchedCount or 0)
+		if coverage.state == "SCAN_IN_PROGRESS" or payload.provisional == true then
+			return "전체 저장 계정을 확인하고 있습니다. 현재 확인한 계정 중 조건 일치 " .. matched .. "개입니다."
+		end
+		if payload.exactResult == true then return "조회가 끝났습니다. 조건 일치 " .. matched .. "개입니다." end
+		return "조회는 끝났지만 일부 계정을 읽지 못했습니다. 일치 " .. matched .. "개를 전체 수로 확정하지 않습니다."
+	end
+
+	method string DetailLine(table row)
+		if row == nil then return "이름 확인 불가" end
+		local body = type(row.value) == "table" and row.value or row
+		local name = body.displayName or body.baseName or body.name or body.title or body.expeditionName or ""
+		local id = body.characterId or body.instanceId or body.eventId or row.id or body.profileCode or ""
+		if name == nil or name == "" then return "이름 확인 불가  " .. tostring(id) end
+		return tostring(name) .. "  " .. tostring(id)
+	end
+end

@@ -39,7 +39,14 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 						run.stopReason = "REPLAY"
 						return "REPLAY"
 					end
-					_AutoExplorationCombatLogic:ResolveAutoMonsterBattle(run, party, run.dungeonId or "", { combatCount = 0 })
+					local combat = _AutoExplorationCombatLogic:ResolveAutoMonsterBattle(run, party,
+						run.dungeonId or "", { combatCount = 0 })
+					if combat ~= "NONE" and combat ~= "SETTLEMENT" and combat ~= "BOSS_SESSION_WAITING"
+						and combat ~= "COMBAT_DEFEAT_PUSHBACK" then
+						log_error("DE-NPC DIMENSIONAL_BOSS_NODE_BATTLE_FAILED party=" .. tostring(party.partyId)
+							.. " code=" .. tostring(combat))
+						return combat or "DIMENSIONAL_BOSS_COMBAT_FAILED"
+					end
 					_DimensionalInvasionDomainLogic:ApplyFailureLoss(run, party)
 					if dimensional.defeated == true then break end
 				end
@@ -68,6 +75,9 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 
 		local targetNodeId = self:ChooseNextNode(run, dimensional, currentNodeId)
 		local stopReason = self:ApplyMoveAndResolveCollision(run, dimensional, currentNodeId, targetNodeId)
+		if stopReason ~= "NONE" and stopReason ~= "REPLAY" then
+			return { ok = false, code = stopReason, stopReason = "SIMULATION_ERROR" }
+		end
 
 		return { ok = true, stopReason = stopReason }
 	end

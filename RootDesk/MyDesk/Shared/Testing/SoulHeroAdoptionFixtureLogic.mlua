@@ -152,14 +152,12 @@ script SoulHeroAdoptionFixtureLogic extends Logic
 			or _UIPresentationWidgetMotionLogic:ResolvePortraitRole("RIGHT", "RIGHT") ~= "SPEAKER" then
 			return "PORTRAIT_TURN"
 		end
-		_UIPresentationMotionLogic.MotionTokens = {}
-		_UIPresentationMotionLogic.MotionTimers = { gone = 0 }
-		_UIPresentationMotionLogic.OriginalStates = { gone = { scale = 1 } }
-		_UIPresentationMotionLogic.PortraitRestStates = { gone = { position = 1 } }
-		_UIPresentationMotionLogic:AbortMotionKey("gone")
-		if _UIPresentationMotionLogic.OriginalStates["gone"] ~= nil
-			or _UIPresentationMotionLogic.MotionTimers["gone"] ~= nil
-			or _UIPresentationMotionLogic.PortraitRestStates["gone"] ~= nil then
+		_UIMotionRunnerSupportLogic:EnsureLedger()
+		_UIMotionRunnerSupportLogic.Captured.gone = { scale = 1 }
+		_UIMotionRunnerSupportLogic.Prepared.gone = "SCREEN_ENTER"
+		_UIMotionRunnerSupportLogic:Forget("gone")
+		if _UIMotionRunnerSupportLogic.Captured.gone ~= nil
+			or _UIMotionRunnerSupportLogic.Prepared.gone ~= nil then
 			return "MOTION_ABORT"
 		end
 		_UIPresentationWidgetMotionLogic.MotionTokens = {}

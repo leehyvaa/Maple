@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const file = 'ui/MiniGameTestUI.ui';
 const b = fs.existsSync(file) ? UIBuilder.read(file) : new UIBuilder('MiniGameTestUI', 75, true);
 const hq = UIBuilder.read('ui/HeadquartersUI.ui');

@@ -18,7 +18,7 @@
 | `MAX_EQUIPPED_ACTIVE` | 3 | 최대 액티브 스킬 장착 가능 개수 = `activeAllowed` 슬롯 수 (1·3·5번) |
 | `MAX_EQUIPPED_TOP` | 1 | 최대 궁극 스킬 장착 가능 개수 = `topAllowed` 슬롯 수 (5번) |
 | `UNIQUE_SKILL_INITIAL_LEVEL` | 1 | 생성 시 고유 스킬 레벨 |
-| `UNIQUE_SKILL_MAX_LEVEL` | 4 | 고유 스킬 최대 레벨 = `SkillPowerScoreData`의 `UNIQUE_LEVEL` 행 수 (3차 승급에 Lv4 도달, 4차 승급에도 Lv4 유지) |
+| `UNIQUE_SKILL_MAX_LEVEL` | 5 | 고유 스킬 최대 레벨 = `SkillPowerScoreData`의 `UNIQUE_LEVEL` 행 수 (4차 승급 완료 시 Lv5 도달) |
 | `INHERITED_SKILL_MAX_LEVEL` | 4 | 전승 스킬 최대 레벨. `SkillPowerScoreData`의 `INHERITED_LEVEL` 행 수 = `SkillGradeEconomyData`의 `retirementLegacyLevel` 최댓값(전설 4) |
 | `INHERITED_SKILL_UNIQUE_LEVEL_DELTA` | -1 | 고유 스킬 전승 시 레벨 감소량 |
 | `INHERITED_SKILL_REINHERIT_LEVEL_DELTA` | -1 | 전승 스킬 재전승 시 레벨 감소량 |
@@ -155,9 +155,10 @@
 | `FINAL_EVASION_CAP` | 30% |
 | `DEFAULT_AMBUSH_BONUS` | +15% |
 | `FOREST_AMBUSH_BONUS` | +30% |
-| `WATCH_REST_AMBUSH_BONUS` | +5% |
-| `FOREST_WATCH_REST_AMBUSH_BONUS` | +10% |
-| `WATCH_MAGIC_AMBUSH_REDUCTION` | -5% |
+| `TACTICAL_AMBUSH_HP_HEAL_BP` | 500 bp (5%) |
+| `TACTICAL_AMBUSH_SENSE_FLAT` | 감지 +10 (현재 노드 한정·중첩 불가) |
+| `TACTICAL_REMOVE_TRACE_TURNS` | 3턴 (현재 노드) |
+| `WATCH_MAGIC_DAMAGE_REDUCTION` | 5% |
 | `STATUS_EFFECT_TYPES` | 기절/마나봉인/약화/취약/둔화 |
 | `STATUS_DEFENSE_MODE` | 지속시간 감소 |
 | `STATUS_DURATION_REDUCTION_CAP` | 80% |
@@ -215,6 +216,17 @@
 | 최상급 | 6,200~8,500 | 390틱 | 없음 |
 
 ## 탐험 스탯 판정
+
+### 이벤트 노드 선택지
+
+| 키 | 값 |
+|----|---:|
+| `EVENT_CHECK_BASE_BP` | 2000 (최소 20%) |
+| `EVENT_CHECK_RECOMMENDED_BP` | 7000 (권장 스탯에서 70%) |
+| `EVENT_CHECK_SOFT_CAP_BP` | 8000 (80%부터 증가폭 감소) |
+| `EVENT_CHECK_CEILING_BP` | 9500 (도달하지 않는 점근 상한; 최대 표시 94.99%) |
+
+던전 등급·선택지 난이도·테마를 반영한 권장치에 대한 스탯 비율로 계산합니다. 아래 공통 판정은 함정·장애물·자동 미니게임에 계속 적용합니다.
 
 ### 공통 판정
 
@@ -297,7 +309,7 @@
 | `INJURY_RESIST_FROM_VITALITY_MAX` | 40% |
 | `INJURY_RESIST_FINAL_MAX` | 60% |
 | `INJURY_RATE_TRAP_MAJOR_FAIL` | 15% |
-| `INJURY_RATE_PARTY_COMBAT_DEFEAT` | 25% |
+| `INJURY_RATE_PARTY_COMBAT_DEFEAT` | 50% |
 | `INJURY_RATE_EMERGENCY_ESCAPE` | 30% |
 | `INJURY_RATE_SUPPLY_RETIRE` | 40% |
 | `INJURY_RATE_BOSS_FAIL` | 50% |
@@ -309,11 +321,13 @@
 | 원인 | 경상 | 중상 |
 |------|-----:|-----:|
 | 함정/미니게임 큰 실패 | 90% | 10% |
-| 파티 조우 패배 | 75% | 25% |
+| 일반 몬스터·라이벌 패배 | 70% | 30% |
 | 비상 탈출 | 100% | 0% |
 | 보급 고갈 | 100% | 0% |
-| 보스 실패 | 45% | 55% |
+| 보스·히든·차원 보스 패배 | 30% | 70% |
 | 던전 폐쇄 | 40% | 60% |
+
+신규 v3 전투 패배에서 정상 대원의 무저항 최종 분포는 일반 몬스터·라이벌 패배가 경상 35%·중상 15%·무부상 50%, 보스·히든·차원 보스 패배가 경상 15%·중상 35%·무부상 50%다. 위 심각도 표는 부상 발생 조건부 비율이다. VIT·LUK·장비 저항으로 전체 부상 확률을 줄이며 경상 대원의 확정 중상에는 저항을 적용하지 않는다. 기존 v1/v2 세션은 저장된 규칙을 유지한다. 경상은 던전 밖으로 나오는 정산에서 자연 회복한다.
 
 ## 수동·자동 탐험 에너지 / 행동 단위 자동 탐험
 
@@ -431,6 +445,10 @@
 
 ### 최초 테스트 합격 기준
 
+`BalanceTargetData.csv`는 목표 정의이며 실측 결과가 아니다. `ContentValidatorLogic:ValidateBalanceTargets()`는 행의 범위·중복·필수값만 검사한다. `hardGate=true`도 해당 목표를 실제 달성했다는 의미가 아니다. 아래 확률·성장·경제 목표는 현재 전투·부상·무료 치료 규칙으로 시나리오를 실행해 별도로 검증해야 한다.
+
+`DAILY_NORMAL_REWARD_RUNS`는 기존 식별자를 유지하되, 의미를 **자연 회복 에너지의 하루 탐험 환산량**으로 정리한다. 86,400,000ms / 360,000ms / 10 = 24회분이며 실제 완료 횟수·일일 제한·평균 유저 행동 목표가 아니다. 자연 회복 상한 도달로 버려지는 회복량, 시작 보유 에너지, 레벨업 지급은 별도 계산한다.
+
 | 항목 | 목표 범위 | 범위 밖일 때 우선 조정 |
 | --- | --- | --- |
 | 시작 소대 하급 정상 종료율(참고 합계) | 75~85% | 이 값만으로 원인을 판단하거나 수치를 조정하지 않음 |
@@ -444,8 +462,8 @@
 | 외곽 파밍 AI 보스 진입률 | 5% 이하 | 중심·보스 페널티 |
 | 일반 스킬 첫 획득 | 0승급 Lv3까지 100% | 보호 규칙 정상 적용 |
 | 한 캐릭터 전체 생애 일반 스킬 제안 | 11~15개 | 획득률·실패 보정 |
-| 경상 발생률/성공 탐험 | 캐릭터당 3~8% | 원인별 부상률/체력 저항 |
-| 중상 발생률/성공 탐험 | 캐릭터당 0.5~2% | 패배·보스 실패 비중 |
+| 경상 발생률/성공 탐험 | 기존 목표 캐릭터당 3~8%, 현행 재검증 필요 | 던전 내 발생과 정산 후 잔존을 구분. 정산 후 경상 잔존은 0% |
+| 중상 발생률/성공 탐험 | 기존 목표 캐릭터당 0.5~2%, 현행 재검증 필요 | v3 패배·경상 악화 규칙과 성공 탐험 표본 조건으로 검증 |
 | 7일 주요 재화 순저축률 | 8~20% | 비용보다 먼저 과다 드롭 원인 확인 |
 | 수동 탐험 평균 보상 우위 | 자동 대비 5~15% | 미니게임 배율·위험 선택 보상 |
 | 같은 레벨 무속성 무기 30초 평타 DPS 편차 | 15% 이하 | 무기 기본 공격력 우선 조정 |
@@ -481,9 +499,9 @@ AI_PATH_SUPPLY_WEIGHT = 1.2
 AI_PATH_TIME_WEIGHT = 1.5
 AI_SCORE_TIE_EPSILON = 1.0
 BOSS_RECOMMENDED_POWER_BY_GRADE
-REWARD_CHARGE_MAX = 4
-REWARD_CHARGE_REGEN_SEC = 21600
-AUTO_REWARDED_RUN_CHARGE_COST = 0
+ENERGY_MAX = 100 (자연 회복 상한; 보유 상한 아님)
+ENERGY_RECHARGE_INTERVAL_MS = 360000
+ENERGY_COST_PER_EXPEDITION = 10 (수동/자동 STANDARD 공통)
 LUCK_MAX_ADDED_RATE_PP = 15
 REST_PORT_OPEN_TICK_BY_GRADE
 INJURY_SEVERITY_RATE_BY_CAUSE
@@ -545,7 +563,7 @@ DAILY_ECONOMY_TARGETS
 
 | 키 | 위치 | 값 | 역할 |
 |---|---|---:|---|
-| `EMIT_EVIDENCE_CUES` | `CombatRuntimeRuleData.csv` | 0 | 어떤 프리젠터도 소비하지 않는 디버그 cue(`STATE`/`ATTACK_BOX`/`STATUS_ADD`/`STATUS_EXPIRE`/`IFRAME_BLOCK`/`MISS`) 발행 여부. 평소 0, 디싱크 재현 시에만 1. |
+| `EMIT_EVIDENCE_CUES` | `CombatRuntimeRuleData.csv` | 0 | 어떤 프리젠터도 소비하지 않는 디버그 cue(`STATE`/`ATTACK_BOX`) 발행 여부. 평소 0, 디싱크 재현 시에만 1. `MISS`/`IFRAME_BLOCK`은 이 플래그와 무관한 예산 제한 결과 표시 cue다. |
 | `MOVEMENT_CUE_INTERVAL_TICKS` | `CombatRuntimeRuleData.csv` | 4 | 의미 변경: 주기 스냅샷 간격 → **유닛당 `MOVE_TO` 최소 간격**. 목표 기반 이동 cue의 발행률 상한이다. |
 
 `MOVE_SAMPLE`(전 유닛 좌표 스냅샷)은 v8에서 `MOVE_TO`(유닛 1명의 목표 좌표)로 대체됐다.

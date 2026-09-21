@@ -64,6 +64,20 @@ script GameRequestBridgeFacilityLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestInstantCompleteClinicJob(GameRequestBridgeComponent s, string jobId, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ jobId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestInstantCompleteClinicJob", function()
+			-- Routes lifecycle-job claim through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "InstantCompleteClinicJob", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:InstantCompleteClinicJob(s.Entity, jobId, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestUpgradeLifecycleFacility(GameRequestBridgeComponent s, string facility, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end

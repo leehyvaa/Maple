@@ -1,0 +1,146 @@
+@Logic
+script OperatorOperationStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string Name()
+		return _OperatorAccountFieldCatalogLogic:OperationStorageName()
+	end
+
+	@ExecSpace("ServerOnly")
+	method string JobKey(string operationId)
+		return "op:" .. operationId
+	end
+
+	@ExecSpace("ServerOnly")
+	method string InboxKey(string profileCode)
+		return "inbox:" .. profileCode
+	end
+
+	@ExecSpace("ServerOnly")
+	method string MailKey(string operationId)
+		return "opmail:" .. operationId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Read(string key)
+		local loaded = _SharedStorageLogic:Get(self:Name(), key)
+		if not loaded.ok or loaded.stale then return { ok = false, code = "STORAGE_READ_FAILED", stale = loaded.stale == true,
+			resourceExhausted = loaded.resourceExhausted == true } end
+		if loaded.value == "" then return { ok = true, code = "MISSING", missing = true, raw = "", data = nil } end
+		local success, data = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not success or type(data) ~= "table" then return { ok = false, code = "RECORD_INVALID" } end
+		return { ok = true, code = "OK", missing = false, raw = loaded.value, data = data }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table WriteNew(string key, string tag, table record)
+		-- First insert only. A timeout is re-read; it is not treated as permission to mint another job.
+		local existing = self:Read(key)
+		if not existing.ok then return existing end
+		local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(record) or { schemaVersion = 1 })
+		if #raw > 30000 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
+		if not existing.missing then
+			if existing.raw == raw then return { ok = true, code = "OK", data = existing.data, raw = raw } end
+			return { ok = false, code = "STORAGE_CONFLICT", data = existing.data, raw = existing.raw }
+		end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("OPERATOR_JOB_WRITE", "SetByInfoAndWait", { [key] = raw }, 1, "", 1) end)
+		local code = _DataStorageService:GetGlobalDataStorage(self:Name()):SetByInfoAndWait(DataStorageKeyInfo(key, "", tag), raw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		local confirmed = self:Read(key)
+		if confirmed.ok and confirmed.raw == raw then return { ok = true, code = "OK", data = confirmed.data, raw = raw } end
+		if code ~= 0 then return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", nativeCode = code, uncertain = true,
+			resourceExhausted = code == 1000005 } end
+		return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", uncertain = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Transition(string key, string expectedRaw, table record)
+		local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(record) or { schemaVersion = 1 })
+		if #raw > 30000 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
+		local saved = _SharedStorageLogic:CompareAndSwap(self:Name(), key, expectedRaw, raw)
+		if saved.ok then return { ok = true, code = "OK", raw = raw, data = record } end
+		if saved.conflict then return { ok = false, code = "STORAGE_CONFLICT", conflict = true } end
+		return { ok = false, code = saved.resourceExhausted and "AUDIT_UNAVAILABLE" or "OPERATION_OUTCOME_UNKNOWN",
+			uncertain = saved.retryable ~= true, resourceExhausted = saved.resourceExhausted == true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ProvenTerminal(string profileCode, string operationId)
+		-- A stored cancel, or a completed job with a committed audit result, may leave the inbox.
+		local loaded = self:Read(self:JobKey(operationId))
+		if not loaded.ok or loaded.missing or type(loaded.data) ~= "table" then return false end
+		local data = loaded.data
+		if data.kind ~= "DE_OPERATOR_OPERATION" or data.schemaVersion ~= 1 then return false end
+		if data.id ~= operationId or data.targetProfileCode ~= profileCode then return false end
+		if data.state == "CANCELED" then return true end
+		if data.state == "COMPLETED" and data.auditState == "RESULT_COMMITTED" then return true end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnlinkInbox(string profileCode, string operationId)
+		-- Removes one proven terminal id. Job bodies, audit rows, and receipts stay.
+		if not self:ProvenTerminal(profileCode, operationId) then return { ok = false, code = "INBOX_KEEP", kept = true } end
+		local key = self:InboxKey(profileCode)
+		for _ = 1, 3 do
+			local loaded = self:Read(key)
+			if not loaded.ok then return loaded end
+			if loaded.missing or type(loaded.data) ~= "table" or type(loaded.data.operationIds) ~= "table" then
+				return { ok = true, code = "OK", absent = true }
+			end
+			local ids = {}
+			local found = false
+			for _, id in ipairs(loaded.data.operationIds) do
+				if id == operationId then found = true
+				else table.insert(ids, id) end
+			end
+			if not found then return { ok = true, code = "OK", absent = true } end
+			local record = { kind = "DE_OPERATOR_INBOX", schemaVersion = 1, profileCode = profileCode, operationIds = ids }
+			local moved = self:Transition(key, loaded.raw, record)
+			if moved.ok then
+				log("DE-OPS INBOX_UNLINK profile=" .. profileCode .. " operation=" .. operationId)
+				return { ok = true, code = "OK" }
+			end
+			if not moved.conflict then return moved end
+		end
+		return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", uncertain = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LinkInbox(string profileCode, string operationId)
+		-- Open-work references only. A duplicate link is a no-op. Terminal ids are pruned only to free a slot.
+		local key = self:InboxKey(profileCode)
+		for _ = 1, 3 do
+			local loaded = self:Read(key)
+			if not loaded.ok then return loaded end
+			local ids = {}
+			local present = false
+			if not loaded.missing and type(loaded.data) == "table" and type(loaded.data.operationIds) == "table" then
+				for _, id in ipairs(loaded.data.operationIds) do
+					if id == operationId then present = true
+					else table.insert(ids, id) end
+				end
+			end
+			if present then return { ok = true, code = "OK" } end
+			if #ids >= 32 then
+				local kept = {}
+				for _, id in ipairs(ids) do
+					if not self:ProvenTerminal(profileCode, id) then table.insert(kept, id) end
+				end
+				ids = kept
+			end
+			if #ids >= 32 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
+			table.insert(ids, operationId)
+			local record = { kind = "DE_OPERATOR_INBOX", schemaVersion = 1, profileCode = profileCode, operationIds = ids }
+			if loaded.missing then
+				local created = self:WriteNew(key, "inbox", record)
+				if created.ok or created.code ~= "STORAGE_CONFLICT" then return created end
+			else
+				local moved = self:Transition(key, loaded.raw, record)
+				if moved.ok or not moved.conflict then return moved end
+			end
+		end
+		return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", uncertain = true }
+	end
+end

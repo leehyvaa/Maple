@@ -1,0 +1,19 @@
+"use strict";
+
+const native = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { applyPolicy } = require("./ui_nine_slice_policy.cjs");
+
+class UIBuilder extends native.UIBuilder {
+  static load(filepath) {
+    const builder = native.UIBuilder.load(filepath);
+    Object.setPrototypeOf(builder, UIBuilder.prototype);
+    return builder;
+  }
+  static read(filepath) { return UIBuilder.load(filepath); }
+  write(filepath, options) {
+    applyPolicy(this);
+    return super.write(filepath, options);
+  }
+}
+
+module.exports = { ...native, UIBuilder };

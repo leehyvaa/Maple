@@ -287,9 +287,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local destination = chosen.nodeId
 		local prevNode = party.nodeId
 		party.lastNodeId = prevNode
-		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destination, prevNode, true)
-		-- Footprints stay on the abandoned node so whoever is still standing there can notice them.
-		_ManualExplorationPartyDomainLogic:ResolveDepartureTrace(run, party, prevNode)
+		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destination, prevNode)
 		party.deferredNodeFunction = false
 		party.deferredNodeId = ""
 		-- The retreat moved this party off the encounter node. Leaving the reason set makes the next
@@ -445,7 +443,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ResolveNpcSquadCollision(table runIn, table entrantIn)
+	method table ResolveNpcSquadCollision(table runIn, table entrantIn)
 		local run = runIn
 		local entrant = entrantIn
 		-- Implements the ResolveNpcSquadCollision responsibility behind the manual exploration facade.
@@ -453,15 +451,13 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, entrant)
 		if other == nil or other.partyId == run.playerPartyId
 			or _AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run) then
-			return
+			return { ok = true, code = "OK" }
 		end
 		local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 			"NPC_COLLISION:" .. entrant.partyId .. ":" .. other.partyId) % bpFull
 		local cooperationChanceBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COOPERATION_BASE_BP")
-		if run.environment.cooperationTrace == nil then
-			run.environment.cooperationTrace = {}
-		end
 		if roll < cooperationChanceBp then
+			if run.environment.cooperationTrace == nil then run.environment.cooperationTrace = {} end
 			local low = entrant.partyId < other.partyId and entrant.partyId or other.partyId
 			local high = entrant.partyId < other.partyId and other.partyId or entrant.partyId
 			local allianceId = "A:" .. low .. ":" .. high
@@ -478,11 +474,24 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		elseif roll < cooperationChanceBp + math.floor((bpFull - cooperationChanceBp)
 			/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_NEUTRAL_SPLIT_DIVISOR")) then
 			local prevNode = entrant.nodeId
-			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, entrant, entrant.lastNodeId, prevNode, false)
+			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, entrant, entrant.lastNodeId, prevNode)
 			entrant.deferredNodeFunction = false
 		else
 			local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
 			if isSymmetry then
+				-- NPC-vs-NPC combat is not exempt from carried cargo. Resolve the entire attack on a copy so
+				-- materialization, plunder and defeat either publish together or not at all.
+				local transaction = _AsyncSnapshotLogic:CopyValue(run)
+				local txEntrant = transaction.parties[entrant.partyId]
+				local txOther = transaction.parties[other.partyId]
+				local entrantCargo = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(transaction, txEntrant)
+				if not entrantCargo.ok then return { ok = false, code = "RIVAL_CARGO_" .. tostring(entrantCargo.code) .. "_FAILED" } end
+				local otherCargo = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(transaction, txOther)
+				if not otherCargo.ok then return { ok = false, code = "RIVAL_CARGO_" .. tostring(otherCargo.code) .. "_FAILED" } end
+				local policy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(transaction)
+				if not policy.ok then return policy end
+				_ManualRewardSummaryDomainLogic:EnsureRecoveredResources(txEntrant)
+				_ManualRewardSummaryDomainLogic:EnsureRecoveredResources(txOther)
 				local lowId = entrant.partyId < other.partyId and entrant.partyId or other.partyId
 				local highId = entrant.partyId < other.partyId and other.partyId or entrant.partyId
 				local battleKey = "npc-rival-proxy:v1:" .. tostring(math.floor(run.turn or 0))
@@ -492,22 +501,34 @@ script ManualExplorationEncounterDomainLogic extends Logic
 					.. ":" .. tostring(math.floor(entrant.commandIndex or 0))
 					.. ":" .. tostring(math.floor(other.commandIndex or 0))
 				local scoreRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ROLL_RANGE")
-				local powerEntrant = _ExplorationRunQueryLogic:PartyPower(entrant)
-				local powerOther = _ExplorationRunQueryLogic:PartyPower(other)
+				local powerEntrant = _ExplorationRunQueryLogic:PartyPower(txEntrant)
+				local powerOther = _ExplorationRunQueryLogic:PartyPower(txOther)
 				local rollEntrant = _DeterministicRandomLogic:HashV1(run.seed or 0, battleKey .. ":ROLL:" .. entrant.partyId) % scoreRange
 				local rollOther = _DeterministicRandomLogic:HashV1(run.seed or 0, battleKey .. ":ROLL:" .. other.partyId) % scoreRange
 				local scoreEntrant = powerEntrant + rollEntrant
 				local scoreOther = powerOther + rollOther
-				local winner = scoreEntrant > scoreOther and entrant
-					or (scoreOther > scoreEntrant and other
-						or (entrant.partyId < other.partyId and entrant or other))
-				local loser = winner == entrant and other or entrant
-				_ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(loser, -10000)
-				_ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
-					run, loser, battleKey, "RIVAL", "RIVAL_DEFEAT", { schemaVersion = 1, applied = false })
+				local winner = scoreEntrant > scoreOther and txEntrant
+					or (scoreOther > scoreEntrant and txOther
+						or (txEntrant.partyId < txOther.partyId and txEntrant or txOther))
+				local loser = winner == txEntrant and txOther or txEntrant
+				local planned = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(
+					transaction, winner, loser, battleKey)
+				if not planned.ok then return planned end
+				local transferred = _ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(
+					transaction, winner, loser, planned.plan)
+				if not transferred.ok then return transferred end
+				local hpResult = _ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(loser, -10000)
+				if not hpResult.ok then return hpResult end
+				local defeat = _ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
+					transaction, loser, battleKey, "RIVAL", "RIVAL_DEFEAT", transferred.summary)
+				if not defeat.ok then return defeat end
 				winner.resourceScore = (winner.resourceScore or 0)
 					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COLLISION_WIN_RESOURCE")
-				_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, winner, "RIVAL", "RIVAL_WIN")
+				_ManualExplorationPartyDomainLogic:FreezeActionGauge(transaction, winner, "RIVAL", "RIVAL_WIN")
+				local keys = {}
+				for key, _ in pairs(run) do table.insert(keys, key) end
+				for _, key in ipairs(keys) do run[key] = nil end
+				for key, value in pairs(transaction) do run[key] = _AsyncSnapshotLogic:CopyValue(value) end
 			else
 				local scoreRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ROLL_RANGE")
 				local entrantScore = _ExplorationRunQueryLogic:PartyPower(entrant) + ((run.seed + run.turn
@@ -522,6 +543,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, winner, "RIVAL", "RIVAL_WIN")
 			end
 		end
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -35,6 +35,17 @@ script GameRequestBridgeObjectiveLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string EncodeRewardChoices(table choices)
+		local encoded = {}
+		for _, choice in ipairs(choices or {}) do
+			table.insert(encoded, "{\"choiceId\":" .. self:EncodeString(choice.choiceId or "")
+				.. ",\"itemId\":" .. self:EncodeString(choice.itemId or "")
+				.. ",\"amount\":" .. self:EncodeNumber(choice.amount or 0) .. "}")
+		end
+		return "[" .. table.concat(encoded, ",") .. "]"
+	end
+
+	@ExecSpace("ServerOnly")
 	method string EncodeRow(table row)
 		-- Field-by-field encoding keeps engine-backed nested tables out of JSONEncode.
 		return "{\"objectiveId\":" .. self:EncodeString(row.objectiveId or "")
@@ -50,9 +61,11 @@ script GameRequestBridgeObjectiveLogic extends Logic
 			.. ",\"cycle\":" .. self:EncodeString(row.cycle or "")
 			.. ",\"parentObjectiveId\":" .. self:EncodeString(row.parentObjectiveId or "")
 			.. ",\"step\":" .. self:EncodeNumber(row.step)
-			.. ",\"prerequisiteIds\":" .. self:EncodeStringArray(row.prerequisiteIds)
-			.. ",\"rewardJson\":" .. self:EncodeString(row.rewardJson or "{}")
-			.. ",\"claimCount\":" .. self:EncodeNumber(row.claimCount)
+				.. ",\"prerequisiteIds\":" .. self:EncodeStringArray(row.prerequisiteIds)
+				.. ",\"rewardJson\":" .. self:EncodeString(row.rewardJson or "{}")
+				.. ",\"rewardChoices\":" .. self:EncodeRewardChoices(row.rewardChoices)
+				.. ",\"selectedChoiceId\":" .. self:EncodeString(row.selectedChoiceId or "")
+				.. ",\"claimCount\":" .. self:EncodeNumber(row.claimCount)
 			.. ",\"accepted\":" .. self:EncodeBoolean(row.accepted == true)
 			.. ",\"tracked\":" .. self:EncodeBoolean(row.tracked == true)
 			.. ",\"repeatable\":" .. self:EncodeBoolean(row.repeatable == true)
@@ -90,6 +103,16 @@ script GameRequestBridgeObjectiveLogic extends Logic
 		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimObjective", userId, clientActionId, function()
 			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
 			local result = _ObjectiveProgressLogic:Claim(bridge.Entity, objectiveId, clientActionId)
+			result.payloadJson = "{\"requestId\":" .. self:EncodeString(clientActionId) .. ",\"result\":" .. (result.payloadJson or "{}") .. "}"
+			return result
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClaimObjectiveChoice(GameRequestBridgeComponent bridge, string userId, string objectiveId, string choiceId, string clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimObjectiveChoice", userId, clientActionId, function()
+			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
+			local result = _ObjectiveProgressLogic:ClaimChoice(bridge.Entity, objectiveId, choiceId, clientActionId)
 			result.payloadJson = "{\"requestId\":" .. self:EncodeString(clientActionId) .. ",\"result\":" .. (result.payloadJson or "{}") .. "}"
 			return result
 		end)

@@ -76,7 +76,10 @@ script FacilityJobApplicationLogic extends Logic
 		local nowUtcMs = DateTime.UtcNow.Elapsed
 		local strategyPlan = nil
 		if strategyPlanJson ~= nil and strategyPlanJson ~= "" then
-			strategyPlan = _HttpService:JSONDecode(strategyPlanJson)
+			strategyPlan = _RequestPayloadCodecLogic:DecodeRequestJson(strategyPlanJson)
+			if strategyPlan == nil then
+				return self:Result({ ok = false, code = "INVALID_PAYLOAD", mutated = false }, "", 0)
+			end
 		end
 		local autoStartRequest = { squadId = squadId, dungeonId = dungeonId,
 			directive = directive, clientActionId = clientActionId,
@@ -302,6 +305,10 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StartLifecycleJob(Entity owner, string kind, string characterId, string clientActionId)
+		-- Retirement is not a generic lifecycle job; it requires the instructor contract.
+		if kind == "RETIRE" then
+			return self:SnapshotResult(owner, { ok = false, code = "RETIREMENT_RULE_CHANGED", mutated = false })
+		end
 		-- Starts one lifecycle job and records every affected aggregate.
 		local requestedSlot = tonumber(string.match(kind or "", "^HEAL_[A-Z]+:(%d+)$")) or 0
 		if requestedSlot > 0 then kind = string.match(kind, "^(HEAL_[A-Z]+):") end
@@ -332,6 +339,21 @@ script FacilityJobApplicationLogic extends Logic
 			pending:ReplaceData(updated)
 			log("DE-CLINIC REGISTER slot=" .. tostring(requestedSlot) .. " character=" .. characterId)
 		end
+		if result.ok and result.mutated then
+			local profile = owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode or ""
+			local healing = string.sub(kind or "", 1, 5) == "HEAL_"
+			if healing then
+				unitOfWork.analyticsEvents = { {
+					event_name = "healing_result", subject_ref = profile,
+					payload = { ["method"] = kind, outcome = "STARTED" }
+				} }
+			else
+				unitOfWork.analyticsEvents = { {
+					event_name = "growth_action_result", subject_ref = profile,
+					payload = { action_kind = kind, stage = "STARTED", target_id = characterId }
+				} }
+			end
+		end
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "LIFECYCLE_START", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
@@ -339,6 +361,16 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimLifecycleJob(Entity owner, string jobId, string clientActionId)
+		return self:ClaimLifecycleJobMode(owner, jobId, clientActionId, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InstantCompleteClinicJob(Entity owner, string jobId, string clientActionId)
+		return self:ClaimLifecycleJobMode(owner, jobId, clientActionId, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimLifecycleJobMode(Entity owner, string jobId, string clientActionId, boolean instantClinic)
 		-- Claims one lifecycle job and atomically releases retirement roster/equipment links.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
@@ -361,6 +393,24 @@ script FacilityJobApplicationLogic extends Logic
 		-- not perform this mutation before the application snapshot is taken.
 		local characterData = characters:CreateWorkingCopy()
 		local pendingData = pending:CreateWorkingCopy()
+		if instantClinic then
+			local byId = {}
+			for _, character in ipairs(characterData.characters or {}) do byId[character.characterId] = character end
+			local accelerated = _FacilityJobDomainLogic:PrepareClinicInstantCompletion(
+				pendingData.lifecycle, byId, jobId, DateTime.UtcNow.Elapsed)
+			if accelerated.ok and accelerated.goldCost > 0 then
+				local spent = resources:SpendGoldOnce("clinic-instant:" .. jobId, accelerated.goldCost)
+				if not spent.ok then accelerated = spent end
+			end
+			if not accelerated.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:SnapshotResult(owner, { ok = false, code = accelerated.code, mutated = false })
+			end
+			if accelerated.changed then
+				pendingData.dataVersion = (pendingData.dataVersion or 1) + 1
+				pending:ReplaceData(pendingData)
+			end
+		end
 		local prepared = _CharacterMetaDomainLogic:PrepareRetirementSnapshot(characterData, pendingData,
 			jobId, owner.PlayerComponent.ProfileCode)
 		if not prepared.ok then
@@ -372,6 +422,10 @@ script FacilityJobApplicationLogic extends Logic
 			characters:ReplaceData(characterData)
 		end
 		local result = pending:ClaimLifecycleJob(jobId, clientActionId, characters, squads, inventory, resources)
+		if instantClinic and not result.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:SnapshotResult(owner, { ok = false, code = result.code, mutated = false })
+		end
 		if result.ok and result.retirementCleanup then
 			local currentCharacterData = characters:CreateWorkingCopy()
 			local currentPendingData = pending:CreateWorkingCopy()
@@ -483,19 +537,25 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StartRetirement(Entity owner, string characterId, string legacySkillId, string clientActionId)
-		-- Starts retirement through the same job application transaction boundary.
+		-- Starts instructor retirement through the same job application transaction boundary.
 		return self:StartRetirementMode(owner, characterId, legacySkillId, "INSTRUCTOR", clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table StartRetirementWithReward(Entity owner, string characterId, string legacySkillId, string rewardKind, string clientActionId)
-		-- Starts retirement with the requested data-driven reward kind.
-		return self:StartRetirementMode(owner, characterId, legacySkillId, rewardKind, clientActionId)
+		-- Keeps the old RPC callable while refusing every reward other than instructor retirement.
+		if string.upper(rewardKind or "") ~= "INSTRUCTOR" then
+			return self:SnapshotResult(owner, { ok = false, code = "RETIREMENT_RULE_CHANGED", mutated = false })
+		end
+		return self:StartRetirement(owner, characterId, legacySkillId, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table StartRetirementMode(Entity owner, string characterId, string legacySkillId, string rewardKind, string clientActionId)
-		-- Commits the retirement job and its resource cost as one transaction.
+		-- Commits instructor retirement only; older reward kinds never create a job.
+		if string.upper(rewardKind or "") ~= "INSTRUCTOR" then
+			return self:SnapshotResult(owner, { ok = false, code = "RETIREMENT_RULE_CHANGED", mutated = false })
+		end
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		-- Retirement shares the lifecycle cost pipeline, which can charge stackable items, so the
@@ -510,7 +570,7 @@ script FacilityJobApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
-		local result = pending:StartRetirementJob(characterId, legacySkillId, rewardKind, clientActionId,
+		local result = pending:StartRetirementJob(characterId, legacySkillId, clientActionId,
 			owner:GetComponent("script.CharacterDataComponent"), resources, inventory)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "RETIREMENT_START", failureDomain = "PendingJobs" })

@@ -11,6 +11,10 @@ script AutoSnapshotRetentionLogic extends Logic
 
 	property integer MaxSummaryHistory = 0
 
+	-- One expired detached detail per ordinary call bounds cleanup I/O without
+	-- delaying gameplay, shortening retention or discarding queued references.
+	property integer MaxDetachedPurgesPerCleanup = 1
+
 	@ExecSpace("ServerOnly")
 	method void EnsurePolicy()
 		-- Ensures the policy contract is loaded and valid before use.
@@ -241,6 +245,8 @@ script AutoSnapshotRetentionLogic extends Logic
 		end
 		local load = _SharedEndgameStorageLogic:LoadUserJson(owner, storageKey)
 		if load.ok and type(load.value) == "table" and load.value.detailCheckpoint ~= nil then
+			-- Stored JSON must satisfy the reference parameter type before crossing the script call boundary.
+			if type(load.value.detailCheckpoint) ~= "table" then return nil end
 			local detail = _ExplorationCheckpointStorageLogic:Load(owner, load.value.detailCheckpoint)
 			local archive = detail.ok and detail.value.archive or nil
 			if type(archive) ~= "table" or archive.explorationId ~= load.value.explorationId
@@ -259,14 +265,65 @@ script AutoSnapshotRetentionLogic extends Logic
 		-- Keeps the manifest retryable when chunk deletion fails during retention cleanup.
 		local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, storageKey)
 		if not loaded.ok then
-			if loaded.code == "USER_JSON_LOAD_1000002" then return { ok = true, code = "OK" } end
+			if loaded.missing == true or loaded.code == "USER_JSON_LOAD_1000002" then return { ok = true, code = "OK" } end
 			return loaded
 		end
+		if type(loaded.value) ~= "table" then
+			return { ok = false, code = "AUTO_ARCHIVE_DELETE_SCHEMA" }
+		end
+		-- A retained key is not authority to delete a different archive's chunks.
+		if string.sub(storageKey or "", 1, 14) == "auto-snapshot:"
+			and (loaded.value.storageKey ~= storageKey
+				or loaded.value.explorationId ~= string.sub(storageKey, 15)) then
+			return { ok = false, code = "AUTO_ARCHIVE_DELETE_IDENTITY" }
+		end
+		if string.sub(storageKey or "", 1, 14) == "auto-snapshot:"
+			and loaded.value.schemaVersion ~= 1 and loaded.value.schemaVersion ~= 2
+			and loaded.value.schemaVersion ~= 3 then
+			return { ok = false, code = "AUTO_ARCHIVE_DELETE_SCHEMA" }
+		end
 		if loaded.value.detailCheckpoint ~= nil
-			and not _ExplorationCheckpointStorageLogic:Delete(owner, loaded.value.detailCheckpoint) then
+			and (type(loaded.value.detailCheckpoint) ~= "table"
+				or not _ExplorationCheckpointStorageLogic:Delete(owner, loaded.value.detailCheckpoint)) then
 			return { ok = false, code = "AUTO_ARCHIVE_CHUNK_DELETE_FAILED" }
 		end
 		return _SharedEndgameStorageLogic:DeleteUserJson(owner, storageKey)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RetainAcknowledgedDetail(table data, table job)
+		-- Move only the known key's deadline into the SAME PendingJobs ACK commit.
+		-- The archive body, payout receipts and configured retention never change.
+		if job.snapshotRetained ~= true then return { ok = true, code = "OK" } end
+		local jobId = job.jobId
+		local deadline = job.snapshotPurgeAtUtcMs
+		if type(jobId) ~= "string" or jobId == "" or #jobId > 86
+			or job.snapshotStorageKey ~= "auto-snapshot:" .. jobId
+			or type(deadline) ~= "number" or deadline ~= deadline or deadline <= 0
+			or deadline > 9007199254740991 or math.floor(deadline) ~= deadline then
+			return { ok = false, code = "AUTO_ARCHIVE_RETENTION_REFERENCE_INVALID" }
+		end
+		if data.autoSnapshotArchive ~= nil and type(data.autoSnapshotArchive) ~= "table" then
+			return { ok = false, code = "AUTO_ARCHIVE_RETENTION_REFERENCE_INVALID" }
+		end
+		self:EnsureBuckets(data)
+		local existing = data.autoSnapshotArchive[jobId]
+		if existing ~= nil then
+			-- Preserve every field of an old embedded record; never overwrite it
+			-- with a compact reference or reinterpret an unknown/colliding record.
+			if type(existing) ~= "table" or existing.purgeAtUtcMs ~= deadline
+				or (existing.kind ~= nil and existing.kind ~= "AUTO_DETAIL_REF_V1")
+				or (existing.kind ~= "AUTO_DETAIL_REF_V1"
+					and existing.storageKey ~= job.snapshotStorageKey) then
+				return { ok = false, code = "AUTO_ARCHIVE_RETENTION_REFERENCE_CONFLICT" }
+			end
+			if existing.kind ~= "AUTO_DETAIL_REF_V1" then existing.retainedDetail = true end
+		else
+			-- The dictionary key is the original job identity; its immutable native
+			-- storage key is derived only after checking that exact binding above.
+			data.autoSnapshotArchive[jobId] = { kind = "AUTO_DETAIL_REF_V1", purgeAtUtcMs = deadline }
+		end
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -291,20 +348,67 @@ script AutoSnapshotRetentionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Cleanup(Entity owner, table data, integer nowUtcMs)
 		-- Purges expired summaries and confirms detail deletion before clearing retention state.
+		if (data.autoSnapshotArchive ~= nil and type(data.autoSnapshotArchive) ~= "table")
+			or (data.autoResultHistory ~= nil and type(data.autoResultHistory) ~= "table")
+			or (data.jobs ~= nil and type(data.jobs) ~= "table") then
+			return { schemaVersion = 1, changed = false, purgedCount = 0, failedDeleteCount = 1 }
+		end
 		self:EnsureBuckets(data)
 		local purged = 0
 		local failedDeletes = 0
+		local detachedAttempts = 0
+		local cleanupFailed = false
 		for jobId, record in pairs(data.autoSnapshotArchive) do
-			if jobId ~= "schemaVersion" and (record.purgeAtUtcMs or 0) <= nowUtcMs then
-				data.autoResultHistory[jobId] = { schemaVersion = 1, explorationId = jobId,
-					completedAtUtcMs = record.completedAtUtcMs or 0, resultSummary = record.resultSummary or {},
-					reportSummary = record.report ~= nil and record.report.summary or {} }
+			local detached = type(record) == "table"
+				and (record.kind == "AUTO_DETAIL_REF_V1" or (record.kind == nil and record.retainedDetail == true))
+			local remove = false
+			if jobId ~= "schemaVersion" and detached then
+				local deadline = record.purgeAtUtcMs
+				local valid = type(jobId) == "string" and jobId ~= "" and #jobId <= 86
+					and type(deadline) == "number" and deadline == deadline and deadline > 0
+					and deadline <= 9007199254740991 and math.floor(deadline) == deadline
+					and (record.kind == "AUTO_DETAIL_REF_V1"
+						or record.storageKey == "auto-snapshot:" .. jobId)
+				local pinned = false
+				for _, current in pairs(data.jobs or {}) do
+					if type(current) == "table" and current.jobId == jobId then pinned = true end
+				end
+				if valid and not pinned and deadline <= nowUtcMs
+					and detachedAttempts < self.MaxDetachedPurgesPerCleanup then
+					detachedAttempts += 1
+					local callOk, deleted = pcall(function()
+						return self:DeleteArchive(owner, "auto-snapshot:" .. jobId)
+					end)
+					if callOk and type(deleted) == "table" and deleted.ok == true then
+						remove = true
+					else
+						-- Stop this cleanup pass on any failed/uncertain native result.
+						-- In particular, 1000005 must not trigger another key attempt.
+						failedDeletes += 1
+						cleanupFailed = true
+					end
+				elseif not valid then
+					failedDeletes += 1
+				end
+			elseif jobId ~= "schemaVersion" and type(record) == "table" and record.kind == nil
+				and (record.purgeAtUtcMs or 0) <= nowUtcMs then
+				remove = true
+			end
+			if remove then
+				if record.kind ~= "AUTO_DETAIL_REF_V1" then
+					data.autoResultHistory[jobId] = { schemaVersion = 1, explorationId = jobId,
+						completedAtUtcMs = record.completedAtUtcMs or 0, resultSummary = record.resultSummary or {},
+						reportSummary = record.report ~= nil and record.report.summary or {} }
+				end
 				data.autoSnapshotArchive[jobId] = nil
 				purged += 1
 			end
+			if cleanupFailed then break end
 		end
 		for key, job in pairs(data.jobs or {}) do
-			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.state == "SETTLEMENT"
+			if cleanupFailed then break end
+			if key ~= "schemaVersion" and type(job) == "table"
+				and job.jobType == "AUTO_EXPLORATION" and job.state == "SETTLEMENT"
 				and job.snapshotRetained == true and (job.snapshotPurgeAtUtcMs or 0) <= nowUtcMs then
 				local storageKey = job.snapshotStorageKey or ""
 				local deleteSucceeded = false
@@ -325,6 +429,7 @@ script AutoSnapshotRetentionLogic extends Logic
 					purged += 1
 				else
 					failedDeletes += 1
+					cleanupFailed = true
 				end
 			end
 		end

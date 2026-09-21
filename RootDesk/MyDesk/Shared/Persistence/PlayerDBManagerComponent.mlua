@@ -1,6 +1,7 @@
 @Component
 script PlayerDBManagerComponent extends Component
 	property boolean RequestReady = false
+	property boolean UnsafeSession = false
 
 	property boolean LoadComplete = false
 
@@ -47,6 +48,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- Releases runtime resources owned by player db manager component.
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		if self.LoadRetryTimerId > 0 then
 			_TimerService:ClearTimer(self.LoadRetryTimerId)
 		end
@@ -78,6 +80,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CommitBootstrapWrites(table storageContext, table batch)
 		-- Commits every staged bootstrap mutation in a single transaction so login writes stay at one.
+		batch.ownerWriteAttempted = false
 		if batch.invalid == true or batch.validated ~= true or #batch.keys > 20 then
 			return { ok = false, code = "BOOTSTRAP_BATCH_INVALID", transacts = 0 }
 		end
@@ -89,7 +92,15 @@ script PlayerDBManagerComponent extends Component
 		if _PersistenceBootstrapWriteBatchLogic:IsEmpty(batch) then
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, 0, nil, 0)
 		else
+			local backup = _PersistenceRecoveryLogic:Preserve(storageContext, self:GetStorageKeys())
+			if not backup.ok then return { ok = false, code = backup.code, transacts = 0 } end
+			if not isvalid(self) or not isvalid(self.Entity) then return { ok = false, code = "BOOTSTRAP_OWNER_GONE", transacts = 0 } end
+			local storageObservation = nil
+			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"BOOTSTRAP_WRITE", "TransactSetAndWait", batch.values, 0, "", 1) end)
+			batch.ownerWriteAttempted = true
 			local code, committedKeys = storageContext.storage:TransactSetAndWait(batch.values)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, code, committedKeys, 1)
 		end
 		self.LoginBootstrapWriteCalls += (outcome.transacts or 0)
@@ -131,7 +142,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table MigrateBootstrapPayloads(table storageContext, table payloads, table keys, table legacyKeys,
 			string ownerProfileCode)
-		-- Bootstraps first login or expands missing keys for returning profiles.
+		-- Creates only genuinely empty profiles; returning profiles must retain every required domain.
 		local batch = storageContext.batch
 		local foundCount = self:CountPayloads(payloads, keys)
 		local migratedKeyCount = 0
@@ -143,34 +154,19 @@ script PlayerDBManagerComponent extends Component
 				return { ok = false, code = "BOOTSTRAP_PAYLOAD_INCOMPLETE", migratedKeyCount = 0 }
 			end
 			self:StageBootstrapWrites(batch, payloads, keys, "firstLogin")
+			self._T.analyticsAccountCreated = true
 			log("DE-PH3 FIRST_BOOTSTRAP characters="
 				.. tostring(#_CharacterProgressionRepositoryLogic:GetStarterRoster())
 				.. " squads=" .. tostring(_SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT"))
 				.. " keys=" .. tostring(#keys))
 		else
-			local legacyFound = self:CountPayloads(payloads, legacyKeys)
-			if legacyFound ~= #legacyKeys then
-				return { ok = false, code = "PARTIAL_LEGACY_PROFILE_" .. tostring(legacyFound), migratedKeyCount = 0 }
+			-- An unversioned partial account is not evidence of an old account. Never replace
+			-- missing possessions/jobs/mail with defaults. Future domain introductions must use
+			-- an explicit account-format migration with a known required-key set.
+			if foundCount ~= #keys then
+				return { ok = false, code = "ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED", migratedKeyCount = 0 }
 			end
-			local expansion = self:BuildExpansionPayloads()
-			local missingValues = {}
-			local missingKeys = {}
-			for key, value in pairs(expansion) do
-				if payloads[key] == nil or payloads[key] == "" then
-					missingValues[key] = value
-					table.insert(missingKeys, key)
-					migratedKeyCount += 1
-				end
-			end
-			if migratedKeyCount > 0 then
-				self:StageBootstrapWrites(batch, missingValues, missingKeys, "expansion")
-				for key, value in pairs(missingValues) do
-					payloads[key] = value
-				end
-				log("DE-PH3 STORAGE_MIGRATION_OK fromKeys=" .. tostring(foundCount)
-					.. " addedKeys=" .. tostring(migratedKeyCount)
-					.. " targetKeys=" .. tostring(#keys))
-			end
+
 		end
 		return { ok = true, payloads = payloads, migratedKeyCount = migratedKeyCount }
 	end
@@ -178,9 +174,12 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void LoadAndBootstrap()
 		-- Coordinates idempotent account load, staged migration, hydration, and post-load activation.
+		local coordinator = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if self.UnsafeSession or (coordinator ~= nil and coordinator.Closing) then return end
 		if self.IsLoading or self.LoadComplete then
 			return
 		end
+		pcall(function() self._T.loginStorageObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_TOTAL", "Activity", nil, 0, "", 1) end)
 		self.LoadAttempt += 1
 		self.RequestReady = false
 		self.IsLoading = true
@@ -218,6 +217,8 @@ script PlayerDBManagerComponent extends Component
 			return
 		end
 		local payloads = loaded.payloads
+		storageContext.originalPayloads = {}
+		for key, raw in pairs(payloads) do storageContext.originalPayloads[key] = raw end
 		local migrated = self:MigrateBootstrapPayloads(storageContext, payloads, keys, legacyKeys, player.ProfileCode)
 		if not migrated.ok then
 			self:FailLoad(migrated.code)
@@ -289,12 +290,32 @@ script PlayerDBManagerComponent extends Component
 		if not self:HydrateDomains(decodedPayloads) then
 			return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" }
 		end
-		local validated = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, batch.keys)
-		if not validated.ok then return { ok = false, code = validated.code } end
-		batch.values = validated.values
-		batch.validated = true
-		log("DE-PERSIST BOOTSTRAP_VALIDATED domains=" .. tostring(#keys))
-		local committed = self:CommitBootstrapWrites(storageContext, batch)
+		local inlinePreparation, inlinePending = nil, nil
+		for _, key in ipairs(batch.keys) do
+			if key == _PersistenceDomainRegistryLogic.PendingJobsKey then
+				local pending = self.Entity:GetComponent("script.PendingJobComponent")
+				if pending ~= nil and pending.PrepareInlineCheckpointsForPersistence ~= nil then
+					local prepared = pending:PrepareInlineCheckpointsForPersistence()
+					if not prepared.ok then return { ok = false, code = prepared.code } end
+					inlinePreparation, inlinePending = prepared, pending
+					decodedPayloads[key] = pending.PayloadJson
+				end
+				break
+			end
+		end
+		batch.ownerWriteAttempted = false
+		local completed, committed = pcall(function()
+			local validated = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, batch.keys)
+			if not validated.ok then return { ok = false, code = validated.code } end
+			batch.values = validated.values
+			batch.validated = true
+			log("DE-PERSIST BOOTSTRAP_VALIDATED domains=" .. tostring(#keys))
+			return self:CommitBootstrapWrites(storageContext, batch)
+		end)
+		if batch.ownerWriteAttempted ~= true and inlinePending ~= nil then
+			inlinePending:DiscardInlinePreparation(inlinePreparation)
+		end
+		if not completed then error(committed) end
 		if not committed.ok then
 			return { ok = false, code = committed.code }
 		end
@@ -334,7 +355,10 @@ script PlayerDBManagerComponent extends Component
 		local canContinue = function()
 			return isvalid(self) and isvalid(owner) and self.LoadComplete and self.LoadSucceeded
 		end
+		local hookObservation = nil
+		pcall(function() hookObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_HOOKS", "Activity", nil, 0, "", 1) end)
 		local hooksSucceeded = _AccountLoginHookRegistryLogic:RunLogin(owner, canContinue)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(hookObservation, hooksSucceeded and 0 or 1, "") end)
 		-- A hook may already have blocked unsafe saves or lost its owner while storage was pending.
 		-- Preserve that terminal outcome instead of reopening readiness or replacing its reason.
 		if not isvalid(self) or not isvalid(owner) or not self.LoadComplete or not self.LoadSucceeded then return end
@@ -344,9 +368,34 @@ script PlayerDBManagerComponent extends Component
 		end
 		self:EnsureAutosaveTimer()
 		self.RequestReady = true
+		pcall(function()
+			local core=self.Entity:GetComponent("script.PlayerCoreDataComponent"):GetData()
+			_LiveOpsObservationLogic:ObserveLogin(self.Entity,tonumber(core.createdAtUtcMs) or 0)
+			_LiveOpsActivityStorageLogic:RecordDay(self.Entity,tonumber(core.createdAtUtcMs) or 0)
+			local profile = self.Entity.PlayerComponent.ProfileCode or ""
+			_LiveOpsAnalyticsLogic:RecordCommitted("account_load_result", profile, { outcome = "OK", stage = "LOAD" })
+			_LiveOpsAnalyticsLogic:RecordCommitted("connection_observed", profile, { connection_id = "load" })
+			if self._T.analyticsAccountCreated == true then
+				_LiveOpsAnalyticsLogic:RecordCommitted("account_created", profile, { created_at_utc_ms = tonumber(core.createdAtUtcMs) or 0 })
+				self._T.analyticsAccountCreated = false
+			end
+		end)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 0, ""); self._T.loginStorageObservation = nil end)
 		log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
 			.. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
 			.. " storage=ProfileCode owner=ProfileCode")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Retry daily telemetry after a transient failure and record UTC rollover while online.
+		self._T.opsActivityAge=(self._T.opsActivityAge or 0)+delta
+		if self._T.opsActivityAge<60 or not self.RequestReady then return end
+		self._T.opsActivityAge=0
+		pcall(function()
+			local core=self.Entity:GetComponent("script.PlayerCoreDataComponent"):GetData()
+			_LiveOpsActivityStorageLogic:RecordDay(self.Entity,tonumber(core.createdAtUtcMs) or 0)
+		end)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -554,9 +603,19 @@ script PlayerDBManagerComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SaveOperatorReceiptAndWait(table keys, string reason, table operatorReceipt)
+		-- Persists an operator effect and its target receipt in the loaded account transaction.
+		if not self.LoadComplete or not self.LoadSucceeded then return false end
+		return self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveOperatorReceiptAndWait(keys, reason, operatorReceipt)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void BlockUnsafeSaves(string reason)
 		-- An uncertain write outcome must be resolved by a fresh load, never a stale autosave.
+		self.UnsafeSession = true
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		self.RequestReady = false
+		pcall(function() _LiveOpsObservationLogic:Observe(self.Entity,"SAVE_BLOCKED",false,reason) end)
 		self.LoadComplete = false
 		self.LoadSucceeded = false
 		self.IsLoading = false
@@ -568,11 +627,16 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void FailLoad(string reason)
 		-- Resets load state, schedules an eligible jittered retry, or escalates a terminal failure.
+		if string.find(reason, "BOOTSTRAP_WRITE_", 1, true) == 1 or reason == "BOOTSTRAP_EXCEPTION" then self.UnsafeSession = true end
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		self.RequestReady = false
 		self.IsLoading = false
 		self.LoadComplete = false
 		self.LoadSucceeded = false
 		log_error("DE-PH3 LOAD_FAILED reason=" .. reason .. " attempt=" .. tostring(self.LoadAttempt) .. " saveCalls=0")
+		pcall(function()
+			_LiveOpsAnalyticsLogic:RecordCommitted("account_load_result", "", { outcome = "FAILED", stage = string.sub(reason or "UNKNOWN", 1, 64) })
+		end)
 		local retryable = reason == "CATALOG_NOT_READY"
 			or string.find(reason, "BATCH_GET_", 1, true) == 1
 			or string.find(reason, "LEGACY_BATCH_GET_", 1, true) == 1

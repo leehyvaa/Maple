@@ -16,6 +16,7 @@ script QuestAchievementUILogic extends Logic
 	property table Milestones = {}
 	property table Bindings = {}
 	property table CellRows = {}
+	property table ChoiceIndexes = {}
 	property string Kind = "QUEST"
 	property string PendingRequestId = ""
 	property string PendingClaimId = ""
@@ -80,6 +81,7 @@ script QuestAchievementUILogic extends Logic
 		self.Kind = kind == "ACHIEVEMENT" and "ACHIEVEMENT" or "QUEST"
 		self.ScreenRoot.Enable = true
 		self.PendingRequestId, self.PendingClaimId = "", ""
+		self.ChoiceIndexes = {}
 		_UIScreenRequestSessionLogic:Close(self.RequestSession)
 		self.RequestSession = _UIScreenRequestSessionLogic:Begin()
 		self.Rows = {}
@@ -137,7 +139,7 @@ script QuestAchievementUILogic extends Logic
 			if row.kind == "ACHIEVEMENT" then total += 1 if row.state == "CLAIMED" then claimed += 1 end end
 			if row.kind == self.Kind then
 				if row.factType == "DAILY_POINTS" then table.insert(self.Milestones, row) else table.insert(self.VisibleRows, row) end
-				if row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0 then claimable += 1 end
+				if row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0 and #(row.rewardChoices or {}) == 0 then claimable += 1 end
 			end
 		end
 		table.sort(self.Milestones, function(a, b) return a.targetValue < b.targetValue end)
@@ -171,8 +173,32 @@ script QuestAchievementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table CurrentChoice(table row)
+		-- Completed rewards display the server-confirmed choice, not a stale local preview index.
+		local choices = row ~= nil and (row.rewardChoices or {}) or {}
+		if #choices == 0 then return nil end
+		local index = self.ChoiceIndexes[row.objectiveId] or 1
+		if (row.selectedChoiceId or "") ~= "" and (row.state == "CLAIMED" or self.ChoiceIndexes[row.objectiveId] == nil) then
+			for candidateIndex, choice in ipairs(choices) do
+				if choice.choiceId == row.selectedChoiceId then index = candidateIndex break end
+			end
+		end
+		index = math.max(1, math.min(#choices, index))
+		self.ChoiceIndexes[row.objectiveId] = index
+		return { choice = choices[index], index = index, count = #choices }
+	end
+
+	@ExecSpace("ClientOnly")
 	method string RewardText(table row)
 		-- Preview the same attachment JSON that the server grants through its ledger.
+		local selected = self:CurrentChoice(row)
+		if selected ~= nil then
+			local skillId = selected.choice.choiceId or ""
+			local label = _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId)
+			if label == "" then label = _GrowthItemCatalogLogic:ItemName(_GrowthItemCatalogLogic:GetSnapshot(), selected.choice.itemId or "") end
+			return label .. " " .. tostring(selected.choice.amount or 1)
+				.. "  [" .. tostring(selected.index) .. "/" .. tostring(selected.count) .. "]"
+		end
 		local reward = _UIPresentationEventBusLogic:DecodeObject(row.rewardJson or "{}", "OBJECTIVE_REWARD") or {}
 		local items = {}
 		for _, sourceKey in ipairs({ "items", "wallet", "stackables" }) do
@@ -192,7 +218,15 @@ script QuestAchievementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Preview(table row)
-		-- Reward previews are available before completion and do not mutate progress.
+		-- Choice rewards reuse the row Reward button as an inline selector; ordinary rewards open preview copy.
+		local selected = self:CurrentChoice(row)
+		if selected ~= nil and row.state ~= "CLAIMED" then
+			if self.PendingClaimId ~= "" or self.PendingRequestId ~= ""
+				or not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
+			self.ChoiceIndexes[row.objectiveId] = (selected.index % selected.count) + 1
+			self:FilterRows(false)
+			return
+		end
 		_NoticePopupLogic:Show(self:Localized(row.title) .. "\n\n" .. self:RewardText(row), "OBJECTIVE_REWARD_PREVIEW")
 	end
 
@@ -217,12 +251,14 @@ script QuestAchievementUILogic extends Logic
 		entity:GetChildByName("Description").TextGUIRendererComponent.Text = self:Localized(row.description)
 		entity:GetChildByName("Progress").TextGUIRendererComponent.Text = tostring(row.value) .. " / " .. tostring(row.targetValue)
 		local fill = entity:GetChildByName("Gauge"):GetChildByName("Fill")
-		fill.UITransformComponent.RectSize = Vector2(540 * math.max(0, math.min(1, row.value / math.max(1, row.targetValue))), 10)
+		fill.UITransformComponent.RectSize = Vector2(448 * math.max(0, math.min(1, row.value / math.max(1, row.targetValue))), 10)
 		fill.Enable = row.value > 0
 		local preview, claim = entity:GetChildByName("Reward"), entity:GetChildByName("Claim")
 		local daily = (row.activityPoints or 0) > 0
 		preview.TextGUIRendererComponent.Text = daily and ("+" .. tostring(row.activityPoints) .. self:Copy("points")) or self:RewardText(row)
-		preview.ButtonComponent.Enable = not daily
+		preview.ButtonComponent.Enable = not daily and (#(row.rewardChoices or {}) == 0
+			or (self.PendingClaimId == "" and self.PendingRequestId == ""
+				and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)))
 		self.CellRows[preview.Id], self.CellRows[claim.Id] = row, row
 		self:Bind(preview, "PREVIEW") self:Bind(claim, "CLAIM")
 		local copyKey = row.state == "CLAIMED" and "claimed" or (row.state == "COMPLETABLE" and (daily and "completed" or "claim_short") or "in_progress")
@@ -239,10 +275,16 @@ script QuestAchievementUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.PendingClaimId = "objective:" .. _UtilLogic:NewGuid()
-		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "ClaimObjective", self.PendingClaimId) then self.PendingClaimId = "" return end
+		local selected = self:CurrentChoice(row)
+		local action = selected ~= nil and "ClaimObjectiveChoice" or "ClaimObjective"
+		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, action, self.PendingClaimId) then self.PendingClaimId = "" return end
 		self.RequestElapsed = 0
 		self:FilterRows(false)
-		_GameRequestBridgeFeatureLogic:RequestClaimObjective(bridge, row.objectiveId, self.PendingClaimId)
+		if selected ~= nil then
+			_GameRequestBridgeFeatureLogic:RequestClaimObjectiveChoice(bridge, row.objectiveId, selected.choice.choiceId or "", self.PendingClaimId)
+		else
+			_GameRequestBridgeFeatureLogic:RequestClaimObjective(bridge, row.objectiveId, self.PendingClaimId)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -291,7 +333,8 @@ script QuestAchievementUILogic extends Logic
 	handler OnRequestResult(UIPresentationEvent event)
 		-- Ignore responses from older popup sessions and refresh after any claim outcome.
 		if event.Topic ~= "REQUEST_RESULT" or not self.ScreenRoot.Enable then return end
-		if event.Action ~= "GetObjectives" and event.Action ~= "ClaimObjective" and event.Action ~= "ClaimAllObjectives" then return end
+		if event.Action ~= "GetObjectives" and event.Action ~= "ClaimObjective"
+			and event.Action ~= "ClaimObjectiveChoice" and event.Action ~= "ClaimAllObjectives" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil then return end
 		local expected = event.Action == "GetObjectives" and self.PendingRequestId or self.PendingClaimId

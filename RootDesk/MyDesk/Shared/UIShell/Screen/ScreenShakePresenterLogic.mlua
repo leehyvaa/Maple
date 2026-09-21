@@ -114,6 +114,20 @@ script ScreenShakePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean PlayLocalGated(Entity target, string shakeKey)
+		-- Combat UI uses the camera policy without moving a camera behind the fixed board.
+		if not isvalid(target) or target.UITransformComponent == nil then return false end
+		local definition = _ScreenShakeCatalogLogic:GetDefinition(shakeKey)
+		local now = _UtilLogic.ElapsedSeconds
+		if definition == nil or not self:WouldAccept(shakeKey, now) then return false end
+		if self:ResolveIntensity(definition) <= 0 or _ClientDisplaySettingsLogic:IsReducedMotion() then return false end
+		self:RememberPlay(shakeKey, now)
+		self:PlayLocal(target, shakeKey)
+		log("DE-SHAKE LOCAL_PLAYED key=" .. shakeKey .. " target=" .. target.Name)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PlayLocal(Entity target, string shakeKey)
 		-- Jitters one UI transform in place. Callers must opt in; UI errors are not auto-wired.
 		if not isvalid(target) or target.UITransformComponent == nil then

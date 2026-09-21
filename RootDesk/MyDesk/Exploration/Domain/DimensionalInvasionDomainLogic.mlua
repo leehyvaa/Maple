@@ -86,20 +86,27 @@ script DimensionalInvasionDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void Advance(table run)
+	method table Advance(table run)
 		-- One roll per run, early deterministic reveal, then simultaneous neighbor expansion every 30 ticks.
-		if run == nil or run.environment == nil or run.state == "TIMEOUT" then return end
+		if run == nil or run.environment == nil or run.state == "TIMEOUT" then return { ok = true } end
 		local env = run.environment
 		local tick = math.max(0, run.elapsedTicks or 0)
 		if env.invasionActive ~= true then
 			local forced = not Environment:IsPublishedPlay() and env.testForceInvasion == true and tick >= 1
 			if not forced and not _DungeonExplorationRulesLogic:ShouldTriggerInvasion(run.seed, tick, false,
-				_ExplorationRuleCatalogLogic:GetInteger("INVASION_CHANCE_BP")) then return end
-			local pool = _DungeonContentRepositoryLogic:GetDungeonDimensionalBossPool(run.dungeonId or "")
+				_ExplorationRuleCatalogLogic:GetInteger("INVASION_CHANCE_BP")) then return { ok = true } end
+				local encounterDungeonId = run.dungeonId or ""
+				local mutationDifficulty = env.mutationDifficulty
+				if string.sub(encounterDungeonId, 1, 8) == "DUN_MUT_"
+					and mutationDifficulty ~= nil and mutationDifficulty.monsterTier ~= nil then
+					encounterDungeonId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(
+						encounterDungeonId, mutationDifficulty.monsterTier)
+				end
+				local pool = _DungeonContentRepositoryLogic:GetDungeonDimensionalBossPool(encounterDungeonId)
 			local nodeId = self:ChooseCornerNode(run)
 			if #pool == 0 or nodeId == "" then
 				log_error("DE-INVASION SPAWN_DATA_MISSING dungeon=" .. tostring(run.dungeonId))
-				return
+				return { ok = false, code = "INVASION_SPAWN_DATA_MISSING" }
 			end
 			local picked = pool[1]
 			local hp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
@@ -112,7 +119,11 @@ script DimensionalInvasionDomainLogic extends Logic
 			run.graph.dimensionalBossNodeId = nodeId
 			self:ErodeNode(run, nodeId, tick)
 			log("DE-INVASION START node=" .. nodeId .. " tick=" .. tostring(tick) .. " forced=" .. tostring(forced))
-			_ManualExplorationDimensionalBossDomainLogic:ApplyMoveAndResolveCollision(run, env.dimensionalBoss, nodeId, nodeId)
+			local collision = _ManualExplorationDimensionalBossDomainLogic:ApplyMoveAndResolveCollision(
+				run, env.dimensionalBoss, nodeId, nodeId)
+			if collision ~= "NONE" and collision ~= "REPLAY" then
+				return { ok = false, code = collision or "INVASION_SPAWN_COMBAT_FAILED" }
+			end
 		end
 		if env.erodedNodes == nil then
 			-- Migrate already-active saved events using the boss's current position.
@@ -132,6 +143,7 @@ script DimensionalInvasionDomainLogic extends Logic
 		for _, id in ipairs(run.graph.nodeOrder or {}) do
 			if pending[id] == true then self:ErodeNode(run, id, tick) end
 		end
+		return { ok = true }
 	end
 
 	@ExecSpace("ServerOnly")

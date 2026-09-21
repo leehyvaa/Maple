@@ -1,0 +1,7 @@
+{
+  "sourcePath": "RootDesk/MyDesk/Exploration/Application/LiveAutoExplorationApplicationLogic.mlua",
+  "sourceSha256": "517a1b3b4a2e2be3a44a55fce78a468caf49668d7882ccddcf128d264c9fc335",
+  "saveSessionBody": "\t\t-- Rewrites battle history only when a battle is added; ordinary actions persist its immutable reference.\n\t\tlocal replays = session.run.autoBattleReplays or {}\n\t\tif #replays > 0 and (session.battleReplayCheckpoint == nil or session.savedBattleReplayCount ~= #replays) then\n\t\t\tlocal archive = _ExplorationCheckpointStorageLogic:Save(owner, {\n\t\t\t\tschemaVersion = 1, jobId = session.jobId, replays = replays })\n\t\t\tif not archive.ok then return archive end\n\t\t\tsession.battleReplayCheckpoint = archive.reference\n\t\t\tsession.savedBattleReplayCount = #replays\n\t\tend\n\t\tlocal stored = _AsyncSnapshotLogic:CopyValue(session)\n\t\tstored.run.autoBattleReplays = nil\n\t\treturn _ExplorationCheckpointStorageLogic:Save(owner, stored)\n",
+  "scope": "Exact pre-segmentation authored body for same-input comparison; not a second authoritative writer.",
+  "bodySha256": "631e8323047986943da3d85392f5634a7538f2cb4b27e99d295ec4038275dbf3"
+}

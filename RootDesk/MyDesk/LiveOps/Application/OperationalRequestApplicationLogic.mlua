@@ -1,0 +1,23 @@
+@Logic
+script OperationalRequestApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRequestAllowed(string operation)
+		-- Only new economic work is gated here. Paid delivery, refunds, job/run settlement,
+		-- market mailbox recovery and operator commands retain their existing idempotent paths.
+		local flags = {
+			RequestReleaseCharacter = "MARKET_NEW_WORK_ENABLED", RequestPlaceTransferBid = "MARKET_NEW_WORK_ENABLED",
+			RequestPurchaseShopProduct = "SHOP_NEW_PURCHASES_ENABLED",
+			RequestApplyMagicEngraving = "EQUIPMENT_MUTATIONS_ENABLED", RequestApplyChaosEngraving = "EQUIPMENT_MUTATIONS_ENABLED",
+			RequestApplyTargetedEngraving = "EQUIPMENT_MUTATIONS_ENABLED", RequestApplyEngravingRefine = "EQUIPMENT_MUTATIONS_ENABLED",
+			RequestPrepareChaosEngraving = "EQUIPMENT_MUTATIONS_ENABLED", RequestInheritEngraving = "EQUIPMENT_MUTATIONS_ENABLED",
+			RequestDismantleEquipment = "EQUIPMENT_MUTATIONS_ENABLED", RequestExchangeDimensionFragments = "EQUIPMENT_MUTATIONS_ENABLED",
+			RequestClaimObjective = "REWARD_CLAIMS_ENABLED", RequestClaimAllObjectives = "REWARD_CLAIMS_ENABLED",
+			RequestClaimObjectiveChoice = "REWARD_CLAIMS_ENABLED", RequestClaimGeneralMail = "REWARD_CLAIMS_ENABLED",
+			RequestClaimAllGeneralMail = "REWARD_CLAIMS_ENABLED", RequestGrantStarterBundle = "REWARD_CLAIMS_ENABLED"
+		}
+		local flag = flags[operation]
+		return flag == nil or _OperationalFlagLogic:IsFeatureEnabled(flag)
+	end
+
+end

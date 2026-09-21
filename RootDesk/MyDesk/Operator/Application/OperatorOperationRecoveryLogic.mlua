@@ -1,0 +1,62 @@
+@Logic
+script OperatorOperationRecoveryLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Login applies reserved work before gameplay requests are accepted. It does not turn RequestReady on.
+		_AccountLoginHookRegistryLogic:RegisterOrdered("OPERATOR_ACTION", 450, function(owner) self:OnAccountLogin(owner) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnAccountLogin(Entity owner)
+		if not isvalid(owner) or owner.PlayerComponent == nil then return end
+		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_RESERVED_ACTION_ENABLED")
+			and not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_ASSET_RECLAIM_ENABLED") then return end
+		local profileCode = owner.PlayerComponent.ProfileCode or ""
+		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(profileCode))
+		if not inbox.ok or inbox.missing or type(inbox.data.operationIds) ~= "table" then return end
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil or save.RequestReady or save.Closing or save.WriteInProgress or save.OperationInProgress then return end
+		save.OperationInProgress = true
+		pcall(function()
+			for _, operationId in ipairs(inbox.data.operationIds) do
+				local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
+				if loaded.ok and not loaded.missing and loaded.data.targetProfileCode == profileCode then
+					local state = loaded.data.state
+					if state == "READY" or state == "WAITING_TARGET" then
+						if _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_RESERVED_ACTION_ENABLED") then
+							_OperatorOperationLogic:ApplyReserved(owner, loaded.data, loaded.raw)
+						end
+					elseif state == "EFFECT_COMMITTED_AUDIT_PENDING" or state == "EXECUTION_RESERVED" or state == "UNKNOWN" then
+						local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, "RECLAIM"))
+						if receipt.ok and not receipt.missing then _OperatorOperationLogic:CopyResult(loaded.data, loaded.raw, receipt.value) end
+					elseif state == "CANCELED" or (state == "COMPLETED" and loaded.data.auditState == "RESULT_COMMITTED") then
+						_OperatorOperationStorageLogic:UnlinkInbox(profileCode, operationId)
+					end
+				end
+				if not isvalid(owner) then break end
+			end
+		end)
+		if isvalid(save) then save.OperationInProgress = false end
+		log("DE-OPS LOGIN_RECOVERY profile=" .. profileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "WorldInstanceService")
+	handler OnOperatorHint(LiveOpsRevisionChangedEvent event)
+		-- Hints never carry amounts. The durable job is the only execution source.
+		if event.PolicyKey ~= "OPERATOR_PLAYER_ACTION" or event.TargetUserId == "" then return end
+		local owner = _UserService:GetUserEntityByUserId(event.TargetUserId)
+		if not isvalid(owner) or owner.PlayerComponent == nil then return end
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil or not save.RequestReady then return end
+		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(owner.PlayerComponent.ProfileCode))
+		if not inbox.ok or inbox.missing then return end
+		for _, operationId in ipairs(inbox.data.operationIds or {}) do
+			local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
+			if loaded.ok and not loaded.missing and (loaded.data.state == "READY" or loaded.data.state == "WAITING_TARGET") then
+				_OperatorOperationLogic:ExecuteOnline(owner, loaded.data, loaded.raw)
+			end
+		end
+	end
+end

@@ -59,6 +59,91 @@ script SkillSelectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ResolveLevelUpSkillId(string skillId)
+		-- Preserve legacy offer rights through deterministic monster conversion, capped at grade four.
+		if skillId == nil or skillId == "" then return "" end
+		local resolved = _SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill(skillId, {})
+		local skill = _MonsterSkillCatalogLogic:Get(resolved)
+		if skill == nil then return "" end
+		if skill.grade ~= "ULTIMATE" then return resolved end
+		local pool = _SkillDefinitionCatalogLogic:GetSkillIdsByGrade("LEGENDARY")
+		if #pool == 0 then return "" end
+		local seed = _CharacterGenerationCatalogLogic:StableHash("level-up-skill-migration:" .. skillId)
+		return pool[seed % #pool + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveInheritedSkillId(string skillId)
+		-- Unique-origin inheritance is an explicit exception to the monster-only general pool.
+		if skillId == nil or skillId == "" then return "" end
+		if _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId) == ""
+			and _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId) ~= nil then return skillId end
+		local resolved = _SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill(skillId, {})
+		local skill = _MonsterSkillCatalogLogic:Get(resolved)
+		return skill ~= nil and skill.grade ~= "ULTIMATE" and resolved or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MigratePendingLevelUpSkills(table character)
+		-- Normalize only unresolved offers; completed choices remain historical records.
+		local pending = character.pendingLevelUps
+		local changed = false
+		for _, offer in pairs(pending ~= nil and pending.offersById or {}) do
+			if type(offer) == "table" and offer.state == "SKILL_CHOICE" and offer.result ~= nil then
+				local result = offer.result
+				for _, key in ipairs({ "generalSkillId", "generalSkillId2" }) do
+					local previous = result[key] or ""
+					local resolved = self:ResolveLevelUpSkillId(previous)
+					if resolved ~= "" and previous ~= resolved then result[key] = resolved changed = true end
+				end
+				local inherited = result.inheritedSkillId or ""
+				local resolvedInherited = self:ResolveInheritedSkillId(inherited)
+				if resolvedInherited ~= "" and inherited ~= resolvedInherited then
+					result.inheritedSkillId = resolvedInherited changed = true
+				end
+				for index, previous in ipairs(result.generalSkillCandidates or {}) do
+					local resolved = self:ResolveLevelUpSkillId(previous)
+					if resolved ~= "" and previous ~= resolved then
+						result.generalSkillCandidates[index] = resolved changed = true
+					end
+				end
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildLevelUpCandidates(table character, string grade, table context, integer seed, integer maximum)
+		-- Draw equally from the rolled monster-skill grade; level-up never offers the top grade.
+		if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC" and grade ~= "LEGENDARY" then
+			return {}
+		end
+		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
+			or not _MonsterSkillCatalogLogic:EnsureLoaded()
+			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then return {} end
+		context = context or _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
+		local pool = {}
+		for _, skillId in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
+			local skill = _MonsterSkillCatalogLogic:Get(skillId)
+			if skill ~= nil and skill.grade == grade
+				and not _SkillLoadoutPolicyLogic:HasSkill(character, skillId, "") then
+				local eligibility = _SkillLoadoutPolicyLogic:MeetsRequirements(character, skillId, context)
+				if eligibility.ok and _SkillLoadoutPolicyLogic:HasSlotForSkill(character, eligibility.skill) then
+					table.insert(pool, skillId)
+				end
+			end
+		end
+		local chosen = {}
+		local stride = _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_CANDIDATE_DRAW_STRIDE")
+		for draw = 1, math.min(math.max(0, maximum), #pool) do
+			local index = _DeterministicRandomLogic:LegacyCharacterMixedRollV1(seed, draw * stride, #pool) + 1
+			table.insert(chosen, pool[index])
+			table.remove(pool, index)
+		end
+		return chosen
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildCandidates(table character, string grade, table context, integer seed, integer maximum)
 		-- Builds and draws an eligible weighted offer while following authored grade fallback links.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()

@@ -60,10 +60,6 @@ script MarketCatalogLogic extends Logic
 			{ key = "RELEASE_PAYOUT_MAX", unit = "GOLD", minimum = 1, maximum = 1000000000 },
 			{ key = "RELEASE_PAYOUT_BASE", unit = "GOLD", minimum = 0, maximum = 1000000000 },
 			{ key = "RELEASE_PAYOUT_SCORE_FACTOR", unit = "MULTIPLIER", minimum = 0, maximum = 1000000 },
-			{ key = "AUCTION_PRICE_MIN", unit = "GOLD", minimum = 0, maximum = 1000000000 },
-			{ key = "AUCTION_PRICE_MAX", unit = "GOLD", minimum = 1, maximum = 1000000000 },
-			{ key = "AUCTION_PRICE_BASE", unit = "GOLD", minimum = 0, maximum = 1000000000 },
-			{ key = "AUCTION_PRICE_SCORE_FACTOR", unit = "MULTIPLIER", minimum = 0, maximum = 1000000 },
 			{ key = "BID_INCREMENT_MIN", unit = "GOLD", minimum = 1, maximum = 1000000000 },
 			{ key = "BID_INCREMENT_BP", unit = "BASIS_POINTS", minimum = 1, maximum = 10000 },
 			{ key = "BID_AMOUNT_MAX", unit = "GOLD", minimum = 1, maximum = 1000000000 },
@@ -88,13 +84,11 @@ script MarketCatalogLogic extends Logic
 		if rules.RELEASE_PAYOUT_MIN.value > rules.RELEASE_PAYOUT_MAX.value then
 			return nil
 		end
-		if rules.AUCTION_PRICE_MIN.value > rules.AUCTION_PRICE_MAX.value then
-			return nil
-		end
 		if rules.RELEASE_PAYOUT_BASE.value > rules.RELEASE_PAYOUT_MAX.value then
 			return nil
 		end
-		if rules.AUCTION_PRICE_BASE.value > rules.AUCTION_PRICE_MAX.value then
+		-- Even the highest opening price must remain a legal first bid.
+		if rules.RELEASE_PAYOUT_MAX.value * 2 > rules.BID_AMOUNT_MAX.value then
 			return nil
 		end
 		if rules.BID_INCREMENT_MIN.value > rules.BID_AMOUNT_MAX.value then

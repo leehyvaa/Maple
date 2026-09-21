@@ -1,5 +1,8 @@
 @Logic
 script FacilityManagementUILogic extends Logic
+	property string PendingUpgradeId = ""
+	property string PendingUpgradeFacility = ""
+	property table PendingUpgradeSnapshot = nil
 	-- Support entry contract: facility lifecycle support logic receives this facade as a typed view (R-2).
 
 	property Entity ScreenRoot = "2c167433-39ba-4cae-8a3b-6db99f0d076e"
@@ -278,13 +281,22 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowScoutReveal(table reveal)
-		-- Preloads the recruit before exposing the gacha-style result popup.
+		-- Keeps a bounded loading state, then reveals the confirmed recruit and abilities together.
 		if reveal == nil or not isvalid(self.ScoutRevealOverlayEntity) then
 			return
 		end
 		self.ScoutRevealSerial += 1
 		local requestSerial = self.ScoutRevealSerial
-		self.ScoutRevealOverlayEntity.Enable = false
+		self._T.scoutRevealFinished = 0
+		self.ScoutRevealOverlayEntity.Enable = true
+		if isvalid(self.ScoutRevealStatsEntity) then
+			self.ScoutRevealStatsEntity.Enable = true
+			self.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = "새 대원을 맞이하는 중…"
+		end
+		if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) end
+		self.ScoutRevealTimerId = _TimerService:SetTimerOnce(function()
+			self:PresentScoutReveal(reveal, requestSerial, false)
+		end, 3)
 		if isvalid(self.ScoutRevealAvatarEntity) then
 			self.ScoutRevealAvatarEntity.Enable = false
 		end
@@ -429,11 +441,12 @@ script FacilityManagementUILogic extends Logic
 	method void Upgrade(string facility)
 		-- Updates client presentation state for upgrade.
 		local bridge = self:GetBridge()
-		if bridge == nil then
-			return
-		end
+		if bridge == nil or self.PendingUpgradeId ~= "" then return end
+		self.PendingUpgradeFacility = facility
+		self.PendingUpgradeSnapshot = self.Snapshot
+		self.PendingUpgradeId = "facility-" .. facility .. "-" .. _UtilLogic:NewGuid()
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.027")
-		_GameRequestBridgeFacilityLogic:RequestUpgradeLifecycleFacility(bridge, facility, "facility-" .. facility .. "-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestUpgradeLifecycleFacility(bridge, facility, self.PendingUpgradeId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -690,16 +703,25 @@ script FacilityManagementUILogic extends Logic
 		end
 		local operation = event.Action
 		local watched = operation == "GetLifecycle" or operation == "StartLifecycleJob"
-			or operation == "ClaimLifecycleJob" or operation == "CancelLifecycleJob"
+			or operation == "ClaimLifecycleJob" or operation == "InstantCompleteClinicJob" or operation == "CancelLifecycleJob"
 			or operation == "AcceleratePromotion"
 			or operation == "UpgradeLifecycleFacility"
 			or operation == "UnassignLifecycleInstructor" or operation == "SetScoutPreference"
 		if not watched then
 			return
 		end
+		local upgradeFacility, upgradeBefore = "", nil
+		if operation == "UpgradeLifecycleFacility" then
+			if self.PendingUpgradeId == "" or tostring(envelope.clientActionId or "") ~= self.PendingUpgradeId then return end
+			upgradeFacility, upgradeBefore = self.PendingUpgradeFacility, self.PendingUpgradeSnapshot
+			self.PendingUpgradeId = "" self.PendingUpgradeFacility = "" self.PendingUpgradeSnapshot = nil
+		end
 		if operation ~= "GetLifecycle" then _FacilityClinicUILogic:OnResult(envelope.ok == true) end
 		if envelope.ok ~= true then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
+			local failure = envelope.code == "FACILITY_POINTS_LOW"
+				and _PresentationCopyCatalogLogic:Text("ui.facility.points.low")
+				or (_PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code))
+			self.StatusText.Text = failure
 			_FacilityClinicUILogic:Text("FacilityDialog/Panel/Summary", self.StatusText.Text)
 			return
 		end
@@ -712,6 +734,11 @@ script FacilityManagementUILogic extends Logic
 		self.PendingScoutClaimJobId = ""
 		if payload.scoutOnly == true and self.OpenMode ~= "SCOUT" then return end
 		self.Snapshot = payload
+		if upgradeFacility ~= "" then
+			local beforeLevels = ((upgradeBefore or {}).lifecycle or {}).facilities or {}
+			local afterLevels = (payload.lifecycle or {}).facilities or {}
+			_FacilityProgressPresentationLogic:Show(upgradeFacility, beforeLevels[upgradeFacility] or 1, afterLevels[upgradeFacility] or 1, upgradeBefore, payload)
+		end
 		if payload.scoutOnly == true then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.114")
 			self:RenderScoutSlots()
@@ -744,6 +771,16 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		-- Invalidates pending presentation when screen ownership changes.
+		if isvalid(self.ScoutRevealOverlayEntity) then self.ScoutRevealOverlayEntity.Enable = false end
+		if isvalid(self.ScoutRevealAvatarEntity) then
+			self.ScoutRevealAvatarEntity.Enable = false
+			_UIPresentationMotionLogic:Cancel(self.ScoutRevealAvatarEntity)
+		end
+		if isvalid(self.ScoutRevealStatsEntity) then _UIPresentationMotionLogic:Cancel(self.ScoutRevealStatsEntity) end
+		self.PendingUpgradeId = "" self.PendingUpgradeFacility = "" self.PendingUpgradeSnapshot = nil
+		self.ScoutRevealSerial += 1
+		_FacilityProgressPresentationLogic:Clear()
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.

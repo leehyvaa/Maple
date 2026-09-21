@@ -1,5 +1,10 @@
 @Logic
 script ManualExplorationUILogic extends Logic
+	@ExecSpace("ClientOnly")
+	method string TrackDiagnosticRequest(string action, string requestId, string subjectKind, string subjectId)
+		-- Keep diagnostic side effects owned by the UI rather than its request-plan presenter.
+		return _SupportDiagnosticLogic:BeginRequest(action,requestId,subjectKind,subjectId)
+	end
 	property string LoadingTicket = ""
 	-- Support entry contract: presenter/poll support logics receive this facade as a typed view.
 	-- Facade delegation index:
@@ -49,6 +54,9 @@ script ManualExplorationUILogic extends Logic
 	property string ClosedEdgesPopupSignature = ""
 	property string ClosedEdgesPopupRunId = ""
 	property boolean ClosedEdgesPopupShown = false
+	property boolean TacticalMenuOpen = false
+	property table TacticalEntities = nil
+	property table MutationDifficulty = nil
 	property ButtonComponent InventoryButton = "f5c5043c-1af9-484c-970a-577322266de8"
 	property Entity InventoryRoot = "9cd8e707-c1da-4b3e-b7a0-7629b43404b9"
 	property ButtonComponent InventoryCloseButton = "26c6d5c5-5ba8-4748-9b52-9267608eee51"
@@ -144,6 +152,7 @@ script ManualExplorationUILogic extends Logic
 	property any PendingRivalOrigins = nil
 	property boolean InventoryOpen = false
 	property any InventoryRows = nil
+	property table InventoryGrowthCatalog = nil
 	property any InventoryCellHandlers = nil
 	property string SelectedInventoryResourceId = ""
 	property string LastTraceNoticeKey = ""
@@ -672,6 +681,73 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationMapPresenterLogic:ApplyContextActions(dto, self.Action1Button, self.Action2Button, self.EscapeButton, self.Action1CooldownText, self.Action2CooldownText)
 	end
 	@ExecSpace("ClientOnly")
+	method void EnsureTacticalMenu()
+		if self.TacticalEntities ~= nil and #self.TacticalEntities == 3 then
+			local allValid = true
+			for _, ent in ipairs(self.TacticalEntities) do
+				if not isvalid(ent) then allValid = false break end
+			end
+			if allValid then return end
+		end
+		if not isvalid(self.Action2Button) or not isvalid(self.Action2Button.Entity) then return end
+		local parent = self.Action2Button.Entity.Parent
+		if not isvalid(parent) then return end
+
+		self.TacticalEntities = {}
+		local configs = {
+			{ name = "TacticalCampBtn", x = -170, label = "ui.manual.tactical_camp", defaultText = "야영하기", cmd = "WAIT" },
+			{ name = "TacticalAmbushBtn", x = -70, label = "ui.manual.tactical_ambush", defaultText = "매복하기", cmd = "AMBUSH" },
+			{ name = "TacticalTraceBtn", x = 30, label = "ui.manual.tactical_trace", defaultText = "흔적지우기", cmd = "REMOVE_TRACE" },
+		}
+
+		for _, cfg in ipairs(configs) do
+			local clone = self.Action2Button.Entity:Clone(cfg.name)
+			if isvalid(clone) then
+				clone.UITransformComponent.RectSize = Vector2(95, 44)
+				clone.UITransformComponent.anchoredPosition = Vector2(cfg.x, -88)
+				local textComp = clone.TextGUIRendererComponent
+				if isvalid(textComp) then
+					local text = _PresentationCopyCatalogLogic:Text(cfg.label)
+					textComp.Text = (text ~= nil and text ~= "") and text or cfg.defaultText
+					textComp.FontSize = 18
+				end
+				clone.Enable = false
+				local btnComp = clone.ButtonComponent
+				if isvalid(btnComp) then
+					clone:ConnectEvent(ButtonClickEvent, function()
+						self:CloseTacticalMenu()
+						self:SendCommand(cfg.cmd, "")
+					end)
+				end
+				table.insert(self.TacticalEntities, clone)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleTacticalMenu()
+		self:EnsureTacticalMenu()
+		if self.TacticalEntities == nil or #self.TacticalEntities == 0 then return end
+		self.TacticalMenuOpen = not self.TacticalMenuOpen
+		for _, ent in ipairs(self.TacticalEntities) do
+			if isvalid(ent) then
+				ent.Enable = self.TacticalMenuOpen
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseTacticalMenu()
+		if not self.TacticalMenuOpen and (self.TacticalEntities == nil or #self.TacticalEntities == 0) then return end
+		self.TacticalMenuOpen = false
+		for _, ent in ipairs(self.TacticalEntities or {}) do
+			if isvalid(ent) then
+				ent.Enable = false
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ContextAction1()
 		-- Advances replay on demand, or executes the ordinary first context action.
 		if self.AutoReplayActive then
@@ -682,6 +758,7 @@ script ManualExplorationUILogic extends Logic
 			return
 		end
 		if not self.Action1ContextEnabled or self.Action1ContextVisible == false then return end
+		self:CloseTacticalMenu()
 		local route = _ManualExplorationMapViewPolicyLogic:ResolveContextCommand(self.Manual, 1)
 		if route.enabled == false then return end
 		self:SendCommand(route.command, route.argument)
@@ -696,6 +773,11 @@ script ManualExplorationUILogic extends Logic
 		if not self.Action2ContextEnabled then return end
 		local route = _ManualExplorationMapViewPolicyLogic:ResolveContextCommand(self.Manual, 2)
 		if route.enabled == false then return end
+		if route.command == "WAIT" then
+			self:ToggleTacticalMenu()
+			return
+		end
+		self:CloseTacticalMenu()
 		self:SendCommand(route.command, route.argument)
 	end
 	@ExecSpace("ClientOnly")
@@ -721,6 +803,7 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void MoveToNode(string targetNodeId)
 		-- Updates client presentation state for move to node.
+		self:CloseTacticalMenu()
 		local plan = _ManualExplorationMapViewPolicyLogic:PlanMove(self.Run, self.Manual, self.RequestPhase,
 			self.MoveTargets, targetNodeId)
 		if not plan.accepted then

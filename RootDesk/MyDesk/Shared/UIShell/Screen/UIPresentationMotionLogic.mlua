@@ -1,274 +1,56 @@
 @Logic
 script UIPresentationMotionLogic extends Logic
 
-	property table MotionTokens = nil
-	property table MotionTimers = nil
-	property table OriginalStates = nil
-	property table PreparedStates = nil
-	property table PortraitRestStates = nil
-
-	method void EnsureRuntimeState()
-		-- Guarantees tables exist regardless of script OnBeginPlay lifecycle order.
-		if self.MotionTokens == nil then self.MotionTokens = {} end
-		if self.MotionTimers == nil then self.MotionTimers = {} end
-		if self.OriginalStates == nil then self.OriginalStates = {} end
-		if self.PreparedStates == nil then self.PreparedStates = {} end
-		if self.PortraitRestStates == nil then self.PortraitRestStates = {} end
-	end
-
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Confirms transform/alpha-separated motion presets are ready for screen and widget callers.
-		self:EnsureRuntimeState()
-		log("DE-UI MOTION_READY presets=SCREEN_ENTER,POP_IN,PRESS,PORTRAIT")
-	end
-
-	method void AbortMotionKey(string key)
-		-- Drops in-flight motion when the target is already gone so restore cannot run on a dead entity.
-		self:EnsureRuntimeState()
-		if self.MotionTokens ~= nil then
-			self.MotionTokens[key] = (self.MotionTokens[key] or 0) + 1
-		end
-		local timerId = self.MotionTimers ~= nil and self.MotionTimers[key] or nil
-		if timerId ~= nil and timerId > 0 then
-			_TimerService:ClearTimer(timerId)
-		end
-		if self.MotionTimers ~= nil then
-			self.MotionTimers[key] = nil
-		end
-		if self.OriginalStates ~= nil then
-			self.OriginalStates[key] = nil
-		end
-		if self.PreparedStates ~= nil then
-			self.PreparedStates[key] = nil
-		end
-		if self.PortraitRestStates ~= nil then
-			self.PortraitRestStates[key] = nil
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method Entity ResolveAlphaTarget(Entity transformTarget, Entity alphaTarget)
-		-- Uses only an explicit alpha entity or the transform target's own CanvasGroup. Never walks parents.
-		if isvalid(alphaTarget) and alphaTarget.CanvasGroupComponent ~= nil then
-			return alphaTarget
-		end
-		if isvalid(transformTarget) and transformTarget.CanvasGroupComponent ~= nil then
-			return transformTarget
-		end
-		return nil
-	end
-
-	@ExecSpace("ClientOnly")
-	method void RestoreOriginal(Entity target, table original)
-		-- Restores every captured field so a cancelled motion cannot leave scale, alpha, or tint dirty.
-		if original == nil or not isvalid(target) then
-			return
-		end
-		if target.UITransformComponent ~= nil then
-			if original.scale ~= nil then
-				target.UITransformComponent.UIScale = original.scale
-			end
-			if original.position ~= nil then
-				target.UITransformComponent.anchoredPosition = original.position
-			end
-		end
-		if original.canvas ~= nil then
-			original.canvas.GroupAlpha = original.alpha
-			if original.interactable ~= nil then
-				original.canvas.Interactable = original.interactable
-			end
-		end
-		if original.colorTarget ~= nil and original.color ~= nil then
-			original.colorTarget.Color = original.color
-		end
+		-- Keeps old call sites compatible while presets and execution belong to UIMotionLogic.
+		log("DE-UI MOTION_READY runner=UIMotionRunnerSupportLogic")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Cancel(Entity target)
-		-- Stops the in-flight motion for one entity and restores captured transform/alpha/tint/interactable.
-		if not isvalid(target) then
-			return
-		end
-		self:EnsureRuntimeState()
-		local key = tostring(target.Id)
-		local original = self.OriginalStates[key]
-		self.MotionTokens[key] = (self.MotionTokens[key] or 0) + 1
-		local timerId = self.MotionTimers[key]
-		if timerId ~= nil and timerId > 0 then
-			_TimerService:ClearTimer(timerId)
-		end
-		self.MotionTimers[key] = nil
-		self:RestoreOriginal(target, original)
-		self.OriginalStates[key] = nil
-		self.PreparedStates[key] = nil
+		-- Cancels the shared preset runner and any widget-specific pose on this target.
+		_UIMotionLogic:Cancel(target)
+		_UIPresentationWidgetMotionLogic:Cancel(target)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PrepareScreenEnter(Entity target)
-		-- Applies the hidden/oversized first frame before a route enables its target root.
-		if not isvalid(target) or target.UITransformComponent == nil then
-			return
-		end
-		self:EnsureRuntimeState()
-		self:Cancel(target)
-		if _ClientDisplaySettingsLogic:IsReducedMotion() then
-			return
-		end
-		local key = tostring(target.Id)
-		local transform = target.UITransformComponent
-		local originalScale = Vector3(transform.UIScale.x, transform.UIScale.y, transform.UIScale.z)
-		local original = { scale = originalScale }
-		local alphaEntity = self:ResolveAlphaTarget(target, nil)
-		local canvas = isvalid(alphaEntity) and alphaEntity.CanvasGroupComponent or nil
-		if canvas ~= nil then
-			original.canvas = canvas
-			original.alpha = canvas.GroupAlpha
-			original.interactable = canvas.Interactable
-		end
-		self.OriginalStates[key] = original
-		self.PreparedStates[key] = true
-		transform.UIScale = Vector3(originalScale.x * 1.06, originalScale.y * 1.06, originalScale.z)
-		if canvas ~= nil then
-			canvas.GroupAlpha = 0
-			canvas.Interactable = false
-		end
-		log("DE-UI SCREEN_ENTER_PREPARED target=" .. tostring(target.Id))
+		-- Uses the same catalog and capture as the later SCREEN_ENTER playback.
+		local preset = _UIMotionPresetCatalogLogic:Resolve("SCREEN_ENTER", nil)
+		_UIMotionRunnerSupportLogic:Prepare(target, nil, preset)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Play(Entity target, string presetKey)
-		-- Plays a named preset on one transform. Alpha is applied only when that entity owns a CanvasGroup.
-		self:PlayWithAlphaTarget(target, nil, presetKey)
+		-- Compatibility entry: no independent values, timers, or transform capture.
+		_UIMotionLogic:Play(target, presetKey)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PlayWithAlphaTarget(Entity transformTarget, Entity alphaTarget, string presetKey)
-		-- Separates scale motion from alpha so child PRESS/POP_IN cannot fade an ancestor UIGroup.
-		if not isvalid(transformTarget) or transformTarget.UITransformComponent == nil then
-			return
-		end
-		self:EnsureRuntimeState()
-		local key = tostring(transformTarget.Id)
-		local transform = transformTarget.UITransformComponent
-		local prepared = presetKey == "SCREEN_ENTER" and self.PreparedStates[key] == true
-		local original = nil
-		local canvas = nil
-		local token = 0
-		if prepared then
-			self.PreparedStates[key] = nil
-			original = self.OriginalStates[key]
-			canvas = original ~= nil and original.canvas or nil
-			token = self.MotionTokens[key] or 0
-		else
-			self:Cancel(transformTarget)
-			token = self.MotionTokens[key]
-			local originalScale = Vector3(transform.UIScale.x, transform.UIScale.y, transform.UIScale.z)
-			original = { scale = originalScale }
-			if presetKey ~= "PRESS" then
-				local alphaEntity = self:ResolveAlphaTarget(transformTarget, alphaTarget)
-				if isvalid(alphaEntity) then
-					canvas = alphaEntity.CanvasGroupComponent
-				end
-			end
-			if canvas ~= nil then
-				original.canvas = canvas
-				original.alpha = canvas.GroupAlpha
-				original.interactable = canvas.Interactable
-			end
-			self.OriginalStates[key] = original
-		end
-		local originalScale = original.scale
-		local startScale = 1.06
-		local duration = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_SCREEN_ENTER_SECONDS")
-		if presetKey == "POP_IN" then
-			startScale = 0.92
-			duration = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_POP_IN_SECONDS")
-		elseif presetKey == "PRESS" then
-			startScale = 0.94
-			duration = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_PRESS_SECONDS")
-		end
-		if duration <= 0 then
-			duration = 0.18
-		end
-		if _ClientDisplaySettingsLogic:IsReducedMotion() or duration <= 0 then
-			self:RestoreOriginal(transformTarget, original)
-			self.OriginalStates[key] = nil
-			return
-		end
-		transform.UIScale = Vector3(originalScale.x * startScale, originalScale.y * startScale, originalScale.z)
-		if canvas ~= nil then
-			canvas.GroupAlpha = 0
-			canvas.Interactable = false
-		end
-		local elapsed = 0
-		local previous = _UtilLogic.ElapsedSeconds
-		local timerId = 0
-		timerId = _TimerService:SetTimerRepeat(function()
-			if self.MotionTokens[key] ~= token then
-				_TimerService:ClearTimer(timerId)
-				return
-			end
-			if not isvalid(transformTarget) then
-				self:AbortMotionKey(key)
-				return
-			end
-			local now = _UtilLogic.ElapsedSeconds
-			elapsed += math.max(0, now - previous)
-			previous = now
-			local t = math.min(1, elapsed / duration)
-			local eased = 1 - (1 - t) * (1 - t) * (1 - t)
-			local scale = startScale + (1 - startScale) * eased
-			transform.UIScale = Vector3(originalScale.x * scale, originalScale.y * scale, originalScale.z)
-			if canvas ~= nil then
-				canvas.GroupAlpha = original.alpha * eased
-			end
-			if t >= 1 then
-				self:RestoreOriginal(transformTarget, original)
-				self.MotionTimers[key] = nil
-				self.OriginalStates[key] = nil
-				_TimerService:ClearTimer(timerId)
-			end
-		end, 1 / 60)
-		self.MotionTimers[key] = timerId
+		-- Keeps explicit alpha ownership without walking up the UI hierarchy.
+		_UIMotionLogic:PlayWithAlpha(transformTarget, alphaTarget, presetKey, nil)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PlayPortraitRole(Entity target, string slot, string role)
-		-- Delegates speaker/listener posing so this shell stays inside the UISHELL line budget.
+		-- Retains the distinct speaker/listener pose policy.
 		_UIPresentationWidgetMotionLogic:PlayPortraitRole(target, slot, role)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PlayLocalShake(Entity target, number intensity, number duration)
-		-- Delegates local panel jitter. Camera shake stays on ScreenShakePresenterLogic.
+		-- Retains target-local shake under the shared importance and cooldown policy.
 		_UIPresentationWidgetMotionLogic:PlayLocalShake(target, intensity, duration)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PresentRoot(string path)
-		-- Animates the supplied root without consulting navigation state.
-		if path == "" then
-			return
-		end
+		-- Resolves the owned root and forwards its entrance to the preset runner.
+		if path == "" then return end
 		local target = _EntityService:GetEntityByPath(path)
-		if isvalid(target) then
-			self:Play(target, "SCREEN_ENTER")
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		-- Clears motion timers so a later play session cannot inherit in-flight tokens.
-		for _, timerId in pairs(self.MotionTimers or {}) do
-			if timerId ~= nil and timerId > 0 then
-				_TimerService:ClearTimer(timerId)
-			end
-		end
-		self.MotionTimers = {}
-		self.OriginalStates = {}
-		self.PreparedStates = {}
-		self.PortraitRestStates = {}
+		if isvalid(target) then self:Play(target, "SCREEN_ENTER") end
 	end
 
 end

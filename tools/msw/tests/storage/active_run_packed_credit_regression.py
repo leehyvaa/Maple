@@ -1,0 +1,290 @@
+"""Reader-first ActiveRun packed-wire regression against authored persistence mLua.
+
+The product payload/text codec and checkpoint Save/Load bodies execute unchanged.
+Native JSON/DataStorage are the existing checkpoint regression host ports. This
+does not claim Maker/native performance or change the writer rollout flag.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import sys
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools/msw/tests/exploration"))
+
+import checkpoint_decode_failure_regression as checkpoint_fixture
+
+
+PACKED = "ACTIVE_RUN_PACKED_8191_1"
+V3 = "ACTIVE_RUN_TEXT_KEYS_3"
+V4 = "ACTIVE_RUN_TEXT_KEYS_4"
+V5 = "ACTIVE_RUN_TEXT_KEYS_5"
+
+
+def compact(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+class ActiveRunPackedCreditRegression(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        checkpoint_fixture.CheckpointDecodeFailureRegression.setUpClass()
+        cls.h = checkpoint_fixture.CheckpointDecodeFailureRegression.h
+        cls.lua = checkpoint_fixture.CheckpointDecodeFailureRegression.lua
+
+    def setUp(self):
+        checkpoint_fixture.CheckpointDecodeFailureRegression.setUp(self)
+        codec = self.lua.globals()._PersistencePayloadCodecLogic
+        codec.EnableActiveRunV4Writes = True
+        codec.EnableActiveRunV5Writes = False
+        codec.EnableActiveRunPacked8191Writes = False
+        self.raw = compact({
+            "schemaVersion": 1,
+            "run": {"runId": "packed-regression", "futureRepeatedBody": "ABCD" * 9000},
+            "memberIds": ["C1", "C2", "C3"],
+        })
+        self.lua.execute(r'''
+            function forcePacked8191(raw)
+                local text=_PersistenceTextKeyCodecLogic
+                local compressed=text:Packed8191Compress(raw)
+                assert(compressed.ok,compressed.code)
+                local encoded=text:Packed8191Base64Encode(compressed.value)
+                assert(encoded.ok,encoded.code)
+                local checksum=text:Packed8191Adler32(raw)
+                return '{"checksum":'..tostring(checksum)
+                    ..',"data":"'..encoded.value
+                    ..'","rawBytes":'..tostring(#raw)
+                    ..',"schemaVersion":1,"storageCodec":"ACTIVE_RUN_PACKED_8191_1"}'
+            end
+        ''')
+
+    def descriptor(self, codec_id=V4):
+        return self.lua.table_from({"domainKey": "ActiveRun", "codecId": codec_id, "schemaVersion": 1})
+
+    @property
+    def payload(self):
+        return self.lua.globals()._PersistencePayloadCodecLogic
+
+    @property
+    def text(self):
+        return self.lua.globals()._PersistenceTextKeyCodecLogic
+
+    def encode_current(self, raw=None):
+        return self.payload.EncodePayload(self.payload, raw or self.raw, self.descriptor())
+
+    def decode_current(self, raw):
+        return self.payload.DecodePayload(self.payload, raw, self.descriptor())
+
+    def text_encode(self, codec_id):
+        result = self.text.EncodePayload(self.text, self.raw, self.descriptor(codec_id))
+        self.assertTrue(result.ok, result.code)
+        return str(result.storedJson)
+
+    def force_pack(self, raw):
+        return str(self.lua.globals().forcePacked8191(raw))
+
+    def assert_logical_equal(self, decoded, expected=None):
+        self.assertTrue(decoded.ok, decoded.code)
+        self.assertEqual(json.loads(str(decoded.logicalJson)), json.loads(expected or self.raw))
+
+    def test_writer_default_off_then_packed_positive_is_exact_old_wire_wrapper(self):
+        self.assertFalse(bool(self.payload.EnableActiveRunPacked8191Writes))
+        baseline = self.encode_current()
+        self.assertTrue(baseline.ok, baseline.code)
+        self.assertEqual(json.loads(str(baseline.storedJson))["storageCodec"], V4)
+
+        self.payload.EnableActiveRunPacked8191Writes = True
+        packed = self.encode_current()
+        self.assertTrue(packed.ok, packed.code)
+        wrapper = json.loads(str(packed.storedJson))
+        self.assertEqual(wrapper["storageCodec"], PACKED)
+        self.assertLess(math.ceil(int(packed.storedBytes) / 4000),
+                        math.ceil(int(baseline.storedBytes) / 4000))
+
+        expanded = self.text.DecodeActiveRunPacked8191(
+            self.text, self.lua.table_from(wrapper, recursive=True))
+        self.assertTrue(expanded.ok, expanded.code)
+        self.assertEqual(str(expanded.value), str(baseline.storedJson))
+        self.assertEqual(json.loads(str(expanded.value))["storageCodec"], V4)
+        self.assert_logical_equal(self.decode_current(str(packed.storedJson)))
+
+        # Writer rollback alone never removes reader support or requests a rewrite.
+        self.payload.EnableActiveRunPacked8191Writes = False
+        rollback = self.decode_current(str(packed.storedJson))
+        self.assert_logical_equal(rollback)
+        self.assertFalse(bool(rollback.needsRewrite))
+        self.assertEqual(str(rollback.rewriteReason), "NONE")
+
+    def test_packed_reader_preserves_v3_v4_v5_inner_migration_semantics(self):
+        inner_v3 = self.text_encode(V3)
+        inner_v4 = self.text_encode(V4)
+        inner_v5 = self.text_encode(V5)
+        outer = {codec: self.force_pack(raw) for codec, raw in (
+            (V3, inner_v3), (V4, inner_v4), (V5, inner_v5))}
+
+        self.payload.EnableActiveRunPacked8191Writes = False
+        self.payload.EnableActiveRunV5Writes = False
+
+        # Normal current reader: v3 still asks for the same v4 upgrade; v4/v5 do not downgrade.
+        v3 = self.decode_current(outer[V3])
+        self.assert_logical_equal(v3)
+        self.assertTrue(bool(v3.needsRewrite))
+        self.assertEqual(str(v3.rewriteReason), "CODEC_UPGRADE")
+        for codec_id in (V4, V5):
+            decoded = self.decode_current(outer[codec_id])
+            self.assert_logical_equal(decoded)
+            self.assertFalse(bool(decoded.needsRewrite), codec_id)
+            self.assertEqual(str(decoded.rewriteReason), "NONE")
+
+        # Pausing the v4 writer retains the historical v3 reader-first semantics through packing.
+        self.payload.EnableActiveRunV4Writes = False
+        v3_rollback = self.decode_current(outer[V3])
+        self.assert_logical_equal(v3_rollback)
+        self.assertFalse(bool(v3_rollback.needsRewrite))
+        self.assertEqual(str(v3_rollback.rewriteReason), "NONE")
+
+    def test_corruption_bounds_and_nested_or_wrong_descriptor_fail_closed(self):
+        self.payload.EnableActiveRunPacked8191Writes = True
+        positive = self.encode_current()
+        self.assertTrue(positive.ok)
+        wrapper = json.loads(str(positive.storedJson))
+        self.assertEqual(wrapper["storageCodec"], PACKED)
+
+        cases = []
+        extra = dict(wrapper); extra["future"] = 1
+        cases.append((extra, "PERSIST_ACTIVE_RUN_PACKED_ENVELOPE_FIELDS"))
+        negative = dict(wrapper); negative["rawBytes"] = -1
+        cases.append((negative, "PERSIST_ACTIVE_RUN_PACKED_DECODE_LIMIT"))
+        noncanonical = dict(wrapper); noncanonical.update(data="AB==", rawBytes=1, checksum=1)
+        cases.append((noncanonical, "PERSIST_ACTIVE_RUN_PACKED_BASE64_NONCANONICAL"))
+        corrupted = dict(wrapper)
+        corrupted["data"] = ("A" if corrupted["data"][0] != "A" else "B") + corrupted["data"][1:]
+        cases.append((corrupted, None))
+        for value, expected in cases:
+            with self.subTest(expected=expected):
+                result = self.decode_current(compact(value))
+                self.assertFalse(result.ok)
+                self.assertFalse(bool(result.needsRewrite))
+                self.assertEqual(str(result.logicalJson), "")
+                if expected is not None:
+                    self.assertEqual(str(result.code), expected)
+                else:
+                    self.assertTrue(str(result.code).startswith("PERSIST_ACTIVE_RUN_PACKED_"))
+
+        huge = {"storageCodec": PACKED, "schemaVersion": 1, "rawBytes": 1,
+                "checksum": 1, "data": "A" * 280000}
+        result = self.decode_current(compact(huge))
+        self.assertFalse(result.ok)
+        self.assertEqual(str(result.code), "PERSIST_ACTIVE_RUN_PACKED_ENVELOPE_LIMIT")
+
+        # A second valid packed layer expands to PACKED, which the inner whitelist forbids.
+        nested = self.force_pack(str(positive.storedJson))
+        result = self.decode_current(nested)
+        self.assertFalse(result.ok)
+        self.assertEqual(str(result.code), "PERSIST_ACTIVE_RUN_PACKED_INNER_CODEC")
+
+        # Packed wire belongs only to the public ActiveRun descriptor.
+        for other in ("PASS_THROUGH", "CHARACTERS_TEXT_KEYS_3", "RUN_HISTORY_ROWS_1"):
+            result = self.payload.DecodePayload(self.payload, str(positive.storedJson), self.descriptor(other))
+            self.assertFalse(result.ok, other)
+            self.assertEqual(str(result.code), "PERSIST_CODEC_UNSUPPORTED")
+
+    def test_raw_fallback_preserves_small_no_tier_gain_and_over_cap_wires(self):
+        small_raw = compact({"schemaVersion": 1, "run": {"runId": "small"}})
+        self.payload.EnableActiveRunPacked8191Writes = False
+        small_baseline = self.encode_current(small_raw)
+        self.payload.EnableActiveRunPacked8191Writes = True
+        small_packed_mode = self.encode_current(small_raw)
+        self.assertTrue(small_baseline.ok and small_packed_mode.ok)
+        self.assertEqual(str(small_packed_mode.storedJson), str(small_baseline.storedJson))
+        self.assertEqual(json.loads(str(small_packed_mode.storedJson))["storageCodec"], V4)
+
+        # The 280000 evidence cap is never widened to hide a late body: product returns its old wire.
+        oversized_raw = compact({"schemaVersion": 1, "futurePayload": "Z" * 300000})
+        self.payload.EnableActiveRunPacked8191Writes = False
+        oversized_baseline = self.encode_current(oversized_raw)
+        self.payload.EnableActiveRunPacked8191Writes = True
+        oversized_packed_mode = self.encode_current(oversized_raw)
+        self.assertTrue(oversized_baseline.ok and oversized_packed_mode.ok)
+        self.assertGreater(len(str(oversized_baseline.storedJson)), 280000)
+        self.assertEqual(str(oversized_packed_mode.storedJson), str(oversized_baseline.storedJson))
+        self.assertEqual(json.loads(str(oversized_packed_mode.storedJson))["storageCodec"], V4)
+
+        # Other writer descriptors are byte-identical while the ActiveRun packed gate is on.
+        passthrough = '{"schemaVersion":1,"value":"unchanged"}'
+        other = self.payload.EncodePayload(self.payload, passthrough, self.descriptor("PASS_THROUGH"))
+        self.assertTrue(other.ok)
+        self.assertEqual(str(other.storedJson), passthrough)
+
+    def test_v5_writer_can_pack_and_packed_reader_survives_v5_and_pack_rollbacks(self):
+        self.payload.EnableActiveRunV5Writes = True
+        self.payload.EnableActiveRunPacked8191Writes = True
+        packed_v5 = self.encode_current()
+        self.assertTrue(packed_v5.ok, packed_v5.code)
+        wrapper = json.loads(str(packed_v5.storedJson))
+        self.assertEqual(wrapper["storageCodec"], PACKED)
+        expanded = self.text.DecodeActiveRunPacked8191(
+            self.text, self.lua.table_from(wrapper, recursive=True))
+        self.assertTrue(expanded.ok)
+        self.assertEqual(json.loads(str(expanded.value))["storageCodec"], V5)
+
+        self.payload.EnableActiveRunV5Writes = False
+        self.payload.EnableActiveRunPacked8191Writes = False
+        rollback = self.decode_current(str(packed_v5.storedJson))
+        self.assert_logical_equal(rollback)
+        self.assertFalse(bool(rollback.needsRewrite))
+        self.assertEqual(str(rollback.rewriteReason), "NONE")
+
+    def test_checkpoint_cold_load_preserves_exact_prepack_wire_and_stored_chunk(self):
+        self.lua.globals().packedColdRaw = self.raw
+        self.lua.execute(r'''
+            local payload=_PersistencePayloadCodecLogic
+            payload.EnableActiveRunV5Writes=false
+            payload.EnableActiveRunV4Writes=true
+            payload.EnableActiveRunPacked8191Writes=false
+            packedColdValue=_HttpService:JSONDecode(packedColdRaw)
+            packedColdBaseline=_ExplorationCheckpointStorageLogic:EncodeValue(packedColdValue)
+            assert(packedColdBaseline.ok)
+
+            local text=_PersistenceTextKeyCodecLogic
+            packedColdActualTry=text.TryEncodeActiveRunPacked8191
+            packedColdObservedInner=''
+            text.TryEncodeActiveRunPacked8191=function(self,raw)
+                packedColdObservedInner=raw
+                return packedColdActualTry(self,raw)
+            end
+            payload.EnableActiveRunPacked8191Writes=true
+            packedColdSaved=_ExplorationCheckpointStorageLogic:Save(owner,packedColdValue)
+            text.TryEncodeActiveRunPacked8191=packedColdActualTry
+            assert(packedColdSaved.ok and packedColdSaved.reference.count==1)
+            packedColdKey=packedColdSaved.reference.prefix..':1'
+            packedColdStored=records[packedColdKey]
+            packedColdStoredBefore=packedColdStored
+            local outer=_HttpService:JSONDecode(packedColdStored)
+            assert(outer.storageCodec=='ACTIVE_RUN_PACKED_8191_1')
+            local expanded=text:DecodeActiveRunPacked8191(outer)
+            assert(expanded.ok and expanded.value==packedColdObservedInner)
+            assert(packedColdObservedInner==packedColdBaseline.storedJson)
+
+            -- Cold/rollback read: no writer flag or in-memory encoded value is required.
+            payload.EnableActiveRunPacked8191Writes=false
+            collectgarbage('collect')
+            packedColdLoaded=_ExplorationCheckpointStorageLogic:Load(owner,packedColdSaved.reference)
+            assert(packedColdLoaded.ok)
+            assert(records[packedColdKey]==packedColdStoredBefore)
+            packedColdLoadedJson=_HttpService:JSONEncode(packedColdLoaded.value)
+        ''')
+        self.assertEqual(json.loads(str(self.lua.globals().packedColdLoadedJson)), json.loads(self.raw))
+        self.assertEqual(str(self.lua.globals().packedColdObservedInner),
+                         str(self.lua.globals().packedColdBaseline.storedJson))
+        self.assertEqual(str(self.lua.globals().packedColdStored),
+                         str(self.lua.globals().packedColdStoredBefore))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

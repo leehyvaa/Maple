@@ -56,8 +56,28 @@ script ObjectiveCatalogLogic extends Logic
 			local reward = self:DecodeTable(rewardJson, "{}")
 			local badRewardEntry = _ResourceLedgerCatalogLogic:FindInvalidAttachmentEntry(reward)
 			if badRewardEntry ~= "" then return { ok = false, code = "OBJECTIVE_REWARD_ITEM_INVALID:" .. id .. ":" .. badRewardEntry } end
+			local rewardChoices = self:DecodeTable(data:GetCell(row, "rewardChoicesJson") or "[]", "[]")
+			local seenChoiceIds = {}
+			for _, choice in ipairs(rewardChoices) do
+				local choiceId = type(choice) == "table" and tostring(choice.choiceId or "") or ""
+				local itemId = type(choice) == "table" and tostring(choice.itemId or "") or ""
+				local amount = type(choice) == "table" and tonumber(choice.amount) or nil
+				local attachment = { items = {} }
+				attachment.items[itemId] = amount
+				local dynamicSkillId = _ResourceLedgerCatalogLogic:DynamicStackableSkillId(itemId)
+				if choiceId == "" or itemId == "" or amount == nil or amount < 1 or amount ~= math.floor(amount) or seenChoiceIds[choiceId]
+					or _ResourceLedgerCatalogLogic:FindInvalidAttachmentEntry(attachment) ~= "" then
+					return { ok = false, code = "OBJECTIVE_REWARD_CHOICE_INVALID:" .. id }
+				end
+				if dynamicSkillId ~= "" and _SkillDefinitionCatalogLogic:GetSkill(dynamicSkillId) == nil then
+					return { ok = false, code = "OBJECTIVE_REWARD_CHOICE_INVALID:" .. id }
+				end
+				seenChoiceIds[choiceId] = true
+				choice.choiceId, choice.itemId, choice.amount = choiceId, itemId, amount
+			end
 			local item = { objectiveId = id, kind = data:GetCell(row, "kind") or "", title = data:GetCell(row, "title") or "", description = data:GetCell(row, "description") or "",
-					conditions = conditions, cycle = data:GetCell(row, "cycle") or "NONE", rewardJson = rewardJson, prerequisiteIds = prerequisites,
+					conditions = conditions, cycle = data:GetCell(row, "cycle") or "NONE", rewardJson = rewardJson,
+					rewardChoices = rewardChoices, eligibilityKey = data:GetCell(row, "eligibilityKey") or "", prerequisiteIds = prerequisites,
 					activityPoints = math.floor(tonumber(data:GetCell(row, "activityPoints")) or 0),
 				parentObjectiveId = data:GetCell(row, "parentObjectiveId") or "", step = math.floor(tonumber(data:GetCell(row, "step")) or 0),
 				startUtcMs = math.floor(tonumber(data:GetCell(row, "startUtcMs")) or 0), endUtcMs = math.floor(tonumber(data:GetCell(row, "endUtcMs")) or 0),

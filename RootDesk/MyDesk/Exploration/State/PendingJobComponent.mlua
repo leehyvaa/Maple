@@ -335,7 +335,8 @@ script PendingJobComponent extends Component
 			autoStartRequest.squadComponent,
 			autoStartRequest.characterData,
 			autoStartRequest.inventory,
-			autoStartRequest.resources)
+			autoStartRequest.resources,
+			autoStartRequest.strategyPlan)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -483,10 +484,17 @@ script PendingJobComponent extends Component
 		if job.jobId ~= jobId then
 			return { ok = false, code = "AUTO_JOB_CHANGED", mutated = false, job = job }
 		end
-		if job.state ~= "SETTLEMENT" then
-			return { ok = false, code = "AUTO_JOB_NOT_SETTLED", mutated = false, job = job }
+		-- Legacy blocked settlements must remain available for RefreshAutoExploration to repair.
+			if job.state ~= "SETTLEMENT" or job.result == nil or job.result.status ~= "COMPLETE" then
+				return { ok = false, code = "AUTO_JOB_NOT_SETTLED", mutated = false, job = job }
+			end
+		if job.snapshotRetained == true then
+			local retention = _AutoSnapshotRetentionLogic:RetainAcknowledgedDetail(data, job)
+			if not retention.ok then
+				return { ok = false, code = retention.code, mutated = false, job = job }
+			end
 		end
-		data.jobs[key] = nil
+			data.jobs[key] = nil
 		self:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
 		self:RestorePayload(_HttpService:JSONEncode(data))
@@ -528,7 +536,7 @@ script PendingJobComponent extends Component
 		else
 			local oldVersion = data.lifecycle.schemaVersion or 1
 			data.lifecycle = _FacilityLogic:NormalizeState(data.lifecycle)
-			if oldVersion < 4 then
+			if oldVersion < 5 then
 				data.dataVersion += 1
 				self:RestorePayload(_HttpService:JSONEncode(data))
 			end
@@ -575,14 +583,14 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRetirementJob(string characterId, string legacySkillId, string retirementRewardKind, string clientActionId, any characterData, any resources, any inventory)
+	method table StartRetirementJob(string characterId, string legacySkillId, string clientActionId, any characterData, any resources, any inventory)
 		-- Keeps retirement validation and lifecycle mutation inside the same support boundary.
 		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportStartRetirementJob(
-			data, self, characterId, legacySkillId, retirementRewardKind,
+			data, self, characterId, legacySkillId,
 			clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
@@ -689,10 +697,123 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table PrepareInlineCheckpointsForPersistence()
+		-- Saving other jobs must not lose capacity merely because a live checkpoint was inlined.
+		-- Called under the coordinator write guard (or exclusive bootstrap), never by client RPC.
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.PendingJobsKey)
+		if descriptor == nil or descriptor.codecId ~= "PASS_THROUGH"
+			or #self.PayloadJson <= math.min(descriptor.warnBytes, descriptor.maxBytes) then return { ok = true } end
+		local originalPayload = self.PayloadJson
+		local data = self:CreateWorkingCopy()
+		if type(data) ~= "table" or type(data.jobs) ~= "table" then return { ok = false, code = "PERSIST_PAYLOAD_INVALID" } end
+		local keys = {}
+		for key, job in pairs(data.jobs) do
+			if type(job) == "table" and type(job.liveCheckpoint) == "table"
+				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil) then table.insert(keys, key) end
+		end
+		if #keys == 0 then return { ok = true } end
+			table.sort(keys)
+			local created = {}
+			local completed, result = pcall(function()
+				-- Validate every retained body before any write: an early stop must not hide
+				-- a malformed later job. None of these detached candidates is owner authority.
+				local references, bodyCredits = {}, {}
+				local remainingCredits = 0
+				for _, key in ipairs(keys) do
+					local job = data.jobs[key]
+					local valid = _LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(job.liveCheckpoint, job.jobId)
+					if not valid.ok then return valid end
+					references[key] = job.liveCheckpoint
+					bodyCredits[key] = math.max(1, math.ceil(#job.liveCheckpoint.body / 4000))
+					remainingCredits += bodyCredits[key]
+				end
+				-- An exact whole-owner lower bound, including OTHER jobs, receipts and text
+				-- escaping. Omit only these references; do not invent physical GUID sizes.
+				local omittedCredits = 0
+				if #keys > 1 then
+					for _, key in ipairs(keys) do data.jobs[key].liveCheckpoint = nil end
+					omittedCredits = math.max(1, math.ceil(#_HttpService:JSONEncode(data) / 4000))
+					for _, key in ipairs(keys) do data.jobs[key].liveCheckpoint = references[key] end
+				end
+				local preparedPayload = nil
+				for _, key in ipairs(keys) do
+					local job = data.jobs[key]
+					local saved = _ExplorationCheckpointStorageLogic:SaveEncoded(self.Entity, job.liveCheckpoint.body)
+					if not saved.ok then return saved end
+					table.insert(created, saved.reference)
+					job.liveCheckpoint = saved.reference
+					remainingCredits -= bodyCredits[key]
+					preparedPayload = _HttpService:JSONEncode(data)
+					-- A Transact owner costs twice a Batch owner. Only stop when retaining the
+					-- remaining inline bodies cannot exceed even the all-external lower bound
+					-- under that stricter multiplier. Already prepared bodies cancel on both
+					-- sides. Otherwise keep the former all-external escape, with the same caps.
+					if remainingCredits > 0 and #preparedPayload <= math.min(descriptor.warnBytes, descriptor.maxBytes)
+						and 2 * math.max(1, math.ceil(#preparedPayload / 4000)) <= 2 * omittedCredits + remainingCredits then
+						break
+					end
+				end
+				-- A yielded preparation cannot overwrite a later dirty mutation, even in a standalone flush.
+				if self.PayloadJson ~= originalPayload then return { ok = false, code = "PERSIST_GENERATION_CHANGED" } end
+				-- The owner is still the only authority. Do not mutate its draft on partial preparation.
+				self:RestorePayload(preparedPayload)
+			return { ok = true, createdReferences = created, originalPayload = originalPayload,
+				preparedPayload = self.PayloadJson }
+		end)
+		if not completed or not result.ok then
+			for _, reference in ipairs(created) do
+				_ExplorationCheckpointStorageLogic:DiscardUnpublished(self.Entity, reference)
+			end
+			if not completed then error(result) end
+			return result
+		end
+		-- If the following owner commit is uncertain, these prepared bodies MUST remain recoverable.
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscardInlinePreparation(table prepared)
+		-- Only callers that have NOT submitted the owner write may use this cleanup.
+		if prepared == nil or prepared.createdReferences == nil or #prepared.createdReferences == 0 then return end
+		if self.PayloadJson ~= prepared.preparedPayload then
+			-- A later local mutation could still name a prepared body. Preserve it rather than guess.
+			log_warning("DE-PERSIST INLINE_PREPARATION_CLEANUP_DEFERRED")
+			return
+		end
+		self:RestorePayload(prepared.originalPayload)
+		for _, reference in ipairs(prepared.createdReferences) do
+			_ExplorationCheckpointStorageLogic:DiscardUnpublished(self.Entity, reference)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateInlineCheckpoint(table reference, string jobId)
+		-- Keep ONE positive validation of an immutable raw string, not a decoded mutable game state.
+		-- Shape and identity are always rechecked. A changed body/owner cannot reuse this witness.
+		if not _LiveAutoExplorationApplicationLogic:IsInlineCheckpoint(reference)
+			or type(jobId) ~= "string" or jobId == "" then return false end
+		local cached = self._T.inlineCheckpointValidation
+		if cached ~= nil and cached.body == reference.body and cached.jobId == jobId then return true end
+		local decoded = _LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(reference, jobId)
+		if not decoded.ok then return false end
+		self._T.inlineCheckpointValidation = { body = reference.body, jobId = jobId }
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
 		-- Validates payload before dependent work continues.
 		local data = self:CreateWorkingCopy()
-		return data ~= nil and data.schemaVersion == 1 and data.jobs ~= nil
+		if data == nil or data.schemaVersion ~= 1 or type(data.jobs) ~= "table" then return false end
+		for _, job in pairs(data.jobs) do
+			if type(job) == "table" and type(job.liveCheckpoint) == "table"
+				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil) then
+				-- Inline data is authoritative state, not opaque metadata that may bypass hydration checks.
+				if job.liveAuto ~= true or type(job.jobId) ~= "string" then return false end
+				if not self:ValidateInlineCheckpoint(job.liveCheckpoint, job.jobId) then return false end
+			end
+		end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

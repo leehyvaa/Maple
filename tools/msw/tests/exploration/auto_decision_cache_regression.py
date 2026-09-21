@@ -42,7 +42,7 @@ def build_harness():
     h.load_class('AutoExplorationEncounterLogic',{'ResolveActingDirective','ResolveAutoEncounter','ChooseEncounterActionDetail','BuildCooperationResponseContext'})
     h.load_class('RivalEncounterPolicyLogic',{'GetEncounterDirectiveScores','AddScores','ChooseEncounterActionDetail','SupportScoreEncounterActions','SupportSelectEncounterActionFromScores','BuildCooperationResponseContext'})
     h.load_class('ManualExplorationCommandDomainLogic',{'ApplyMovePartyCommand'})
-    h.load_class('ManualExplorationPartyDomainLogic',{'AfterPartyRelocated'})
+    h.load_class('ManualExplorationPartyDomainLogic',{'AfterPartyRelocated','ResolveDepartureTrace'})
     h.load_class('ManualExplorationEncounterDomainLogic',{'PrepareSquadEncounter'})
     lua.globals().scalar=lua.table_from(scalar)
     base={d:{a:scores['ENCOUNTER_BASE',d,a,'DEFAULT'] for a in ('ATTACK','COOPERATE','RETREAT')} for d in ('SAFE','FAST','TREASURE','BOSS')}
@@ -74,6 +74,15 @@ def build_harness():
     _ExplorationResourceDeltaDomainLogic={SetSupply=function(_,p,v)p.supply=v end}
     _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(_,r,p)return p.partyId==r.playerPartyId end}
     _ManualExplorationPartyDomainLogic.RecordPartyTrace=function()end
+    -- Departure dispatch is actual code; trace persistence remains the existing trace port.
+    -- exploration_journal_regression.py exercises the real writers, scans, and lifetime projection.
+    _ManualExplorationPartyDomainLogic.RecordPartyTraceAt=function()end
+    -- These route-only fixtures earn no loot. The cargo boundary is a checked no-op port;
+    -- live_auto_bag_rewards_regression.py owns materialization/storage assertions.
+    _ManualProgressionCargoSupportLogic={MaterializeAutomaticRewards=function(_,run,party)
+     assert((party.rewardEligibleMonsterKills or 0)==0 and (party.pendingEquipmentRewardRolls or 0)==0)
+     return {ok=true,mutated=false}
+    end}
     _ManualExplorationPartyDomainLogic.ResolveArrivalTraceIntel=function()end
     _ManualExplorationPartyDomainLogic.RefreshProximityIntelAfterRelocation=function()end
     _ManualExplorationEncounterDomainLogic.BuildSquadEncounterIntel=function()return {} end

@@ -1,4 +1,4 @@
-const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 
 const OUTPUT = "ui/RewardSummaryUI.ui";
 // defaultShow=true: this is a concrete screen UIGroup (like every other screen .ui),

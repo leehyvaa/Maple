@@ -8,8 +8,6 @@ script UIViewportLayoutLogic extends Logic
 	property Entity LoadingBackdrop = "927a266c-a821-4d2e-a433-f689d232374c"
 	property Entity LoadingArtwork = "b71717f2-be97-4835-bcdc-f37033bc8b87"
 	property Entity StartupBlackout = "e59e4b30-87b5-4677-98c4-78f2826dfddc"
-	property Entity TransitionRoot = "fba4db08-ac19-4e93-8020-de5962d982f8"
-	property Entity TransitionBackdrop = "7dd94d7a-426f-4dca-b2b1-5965333143ab"
 	property string ViewportKey = ""
 	property number PollElapsed = 0
 	property integer SettlePasses = 0
@@ -35,8 +33,7 @@ script UIViewportLayoutLogic extends Logic
 	method void RefreshLayout()
 		if not isvalid(self.Background) or not isvalid(self.HomeWindow)
 			or not isvalid(self.LoadingRoot) or not isvalid(self.LoadingBackdrop)
-			or not isvalid(self.LoadingArtwork) or not isvalid(self.StartupBlackout)
-			or not isvalid(self.TransitionRoot) or not isvalid(self.TransitionBackdrop) then return end
+			or not isvalid(self.LoadingArtwork) or not isvalid(self.StartupBlackout) then return end
 		local width = _UILogic.ScreenWidth
 		local height = _UILogic.ScreenHeight
 		if width <= 0 or height <= 0 then return end
@@ -57,7 +54,6 @@ script UIViewportLayoutLogic extends Logic
 			self:FitHome()
 			self:FitDesign(self.LoadingRoot)
 			self:FitLoadingChrome()
-			self:CoverScreen(self.TransitionRoot, 0)
 			-- Reapply coverage after the engine has propagated the new parent transforms.
 			self.SettlePasses = 2
 			log("DE-UI VIEWPORT screen=" .. tostring(width) .. "x" .. tostring(height)
@@ -69,7 +65,6 @@ script UIViewportLayoutLogic extends Logic
 		self:CoverScreen(self.LoadingBackdrop, 64)
 		self:CoverScreen(self.LoadingArtwork, 0)
 		self:CoverScreen(self.StartupBlackout, 64)
-		self:CoverScreen(self.TransitionBackdrop, 64)
 		self.SettlePasses -= 1
 	end
 

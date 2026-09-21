@@ -174,6 +174,9 @@ class MailWorkingCopyRegression(unittest.TestCase):
             local result = _GeneralMailLogic:Claim(owner, "legacy", "different")
             assert(result.ok and result.code == "ALREADY_CLAIMED")
             assert(balance() == 25 and saveAttempts == 1)
+            local receipts=resources:GetData().supportReceipts
+            assert(#receipts==1 and receipts[1].kind=='MAIL_GRANT' and receipts[1].requestId=='mail:legacy:first')
+            assert(string.find(receipts[1].items,'gold=25',1,true))
         """)
 
     def test_array_claim_all_records_real_mail_id_and_survives_reload(self):
@@ -215,9 +218,11 @@ class MailWorkingCopyRegression(unittest.TestCase):
                     assert(balance() == 0 and not mail:GetData().mails.legacy.claimed)
                     saveFails = false
                     assert(claim().ok and balance() == 25)
+                    assert(#resources:GetData().supportReceipts==1)
                     mail:Hydrate(saved.GeneralMail)
                     resources:Hydrate(saved.Resources)
                     assert(claim().ok and balance() == 25)
+                    assert(#resources:GetData().supportReceipts==1)
                 """)
 
 

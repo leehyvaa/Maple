@@ -23,7 +23,7 @@ def extend(name, methods):
         g["_" + name] = existing
 
 selections = {
-    "FacilityJobApplicationLogic": {"ClaimLifecycleJob"},
+    "FacilityJobApplicationLogic": {"ClaimLifecycleJob", "ClaimLifecycleJobMode"},
     "PendingJobComponent": {"ClaimLifecycleJob"},
     "PendingJobSupportLogic": {"SupportClaimLifecycleJob", "SupportCommitCharacterMap"},
     "SquadDataComponent": base.crud,

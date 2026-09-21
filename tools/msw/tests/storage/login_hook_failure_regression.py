@@ -30,6 +30,7 @@ class LoginHookFailureRegression(unittest.TestCase):
             "HandleTerminalLoadFailure",
             "MarkDomainsDirty",
         })
+        cls.h.load_class("LiveOpsJournalStorageLogic")
         cls.h.load_class("PlayerSaveCoordinatorComponent")
         cls.h.load_class("GameplayFactOutboxLogic", {
             "Stage", "Append", "Drain", "OnAccountLogin",
@@ -137,14 +138,17 @@ class LoginHookFailureRegression(unittest.TestCase):
             }
             manager.Entity, coordinator.Entity, outbox.Entity = owner, owner, owner
             outbox:Hydrate(outbox:BuildDefaultPayload())
+            DataStorageKeyInfo=function(key,version,tag)return {Key=key,Tag=tag}end
             writes, storage_code, incomplete_ack = 0, 0, false
             _DataStorageService = { GetUserDataStorage = function(self, profile)
                 assert(profile == "login-test-profile")
-                return { TransactSetAndWait = function(self, values)
+                return { TransactSetByInfoAndWait = function(self, tagged)
+                    local values,infos={},{}
+                    for key,raw in pairs(tagged)do values[key.Key]=raw;table.insert(infos,key)end
                     writes = writes + 1
                     assert(values.GameplayFactOutbox ~= nil)
                     if storage_code ~= 0 then return storage_code, nil end
-                    return 0, incomplete_ack and {} or {"GameplayFactOutbox"}
+                    return 0, incomplete_ack and {} or infos
                 end }
             end }
             registry = _AccountLoginHookRegistryLogic
@@ -349,13 +353,15 @@ class LoginHookFailureRegression(unittest.TestCase):
             durable = {GameplayFactOutbox=outbox.PayloadJson,
                 QuestProgress=quests.PayloadJson, AchievementProgress=achievements.PayloadJson}
             _DataStorageService.GetUserDataStorage = function()
-                return {TransactSetAndWait=function(self, values)
+                return {TransactSetByInfoAndWait=function(self, tagged)
+                    local values,infos={},{}
+                    for key,raw in pairs(tagged)do values[key.Key]=raw;table.insert(infos,key)end
                     writes = writes + 1
                     if save_failure == "ERROR" then return 1000001, nil end
                     if save_failure == "EXCEPTION" then error("injected backlog save exception") end
                     local keys = {}
                     for key, value in pairs(values) do durable[key] = value table.insert(keys, key) end
-                    return 0, save_failure == "ACK" and {} or keys
+                    return 0, save_failure == "ACK" and {} or infos
                 end}
             end
             function fill_attendance_backlog()
@@ -528,7 +534,7 @@ class LoginHookFailureRegression(unittest.TestCase):
         self.prepare_objective_read()
         self.lua.execute("""
             _DataStorageService.GetUserDataStorage = function()
-                return {TransactSetAndWait=function()
+                return {TransactSetByInfoAndWait=function()
                     writes = writes + 1
                     error("injected native save exception")
                 end}

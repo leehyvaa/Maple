@@ -35,6 +35,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		fill.Enable = fill:IsDrawable()
 		outline.Enable = fill.Enable
+		self:RenderRadarSurface(radar,stats,maximum)
 		radar:GetChildByName("ScaleLabel", false).TextGUIRendererComponent.Text =
 			"눈금 0–" .. tostring(maximum) .. "  ·  장비·특성 반영"
 		local derived = dto.derivedStats
@@ -59,6 +60,49 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		log("DE-MAINT CHARACTER_STATS character=" .. tostring(dto.characterId)
 			.. " scale=" .. tostring(maximum) .. " drawable=" .. tostring(fill.Enable)
 			.. " axes=" .. table.concat(values, ",") .. " details=" .. table.concat(detailValues, ","))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRadarSurface(Entity radar, table stats, number maximum)
+		-- Deterministic scan rows and edges share the same scale as the labels.
+		-- These screen-space sprites remain visible above modal sprite panels.
+		if not isvalid(radar:GetChildByName("ThemeFill0",false)) then return end
+		local points={}
+		for i,key in ipairs({"str","agi","int","vit","sense","luck"}) do
+			local ratio=math.min(1,math.max(0,tonumber(stats[key]) or 0)/maximum)
+			local angle=math.pi/2+(i-1)*math.pi/3
+			points[i]=Vector2(math.cos(angle)*110*ratio,math.sin(angle)*110*ratio)
+		end
+		for i=0,109 do
+			local y=-109+i*2
+			local crossings={}
+			for j=1,6 do
+				local a,b=points[j],points[j%6+1]
+				if (a.y<=y and b.y>y) or (b.y<=y and a.y>y) then
+					table.insert(crossings,a.x+(y-a.y)*(b.x-a.x)/(b.y-a.y))
+				end
+			end
+			table.sort(crossings)
+			-- A concave radar can intersect a scan row four times. Keep the
+			-- two disjoint spans separate so a low stat retains its inward notch.
+			for span,prefix in ipairs({"ThemeFill","ThemeFillAlt"}) do
+				local row=radar:GetChildByName(prefix..tostring(i),false)
+				local left,right=crossings[span*2-1],crossings[span*2]
+				row.Enable=left~=nil and right~=nil
+				if row.Enable then
+					row.UITransformComponent.anchoredPosition=Vector2((left+right)/2,y)
+					row.UITransformComponent.RectSize=Vector2(math.max(0.01,right-left),2)
+				end
+			end
+		end
+		for i=1,6 do
+			local a,b=points[i],points[i%6+1]
+			local dx,dy=b.x-a.x,b.y-a.y
+			local edge=radar:GetChildByName("ThemeEdge"..tostring(i-1),false).UITransformComponent
+			edge.anchoredPosition=Vector2((a.x+b.x)/2,(a.y+b.y)/2)
+			edge.RectSize=Vector2(math.max(0.01,math.sqrt(dx*dx+dy*dy)),2)
+			edge.ZRotation=math.deg(math.atan(dy,dx))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -204,7 +248,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			quantity.TextGUIRendererComponent.Text = tostring(slot.count or 0)
 		else content.TextGUIRendererComponent.Text = tostring(slot.count or 0) end
 		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
-			selected and frameRuids.active or frameRuids.inactive)
+			selected and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
 		if isvalid(icon) then
 			-- Toggle the icon sprite so a recycled tile never leaks the previous item's art.
 			local hasIcon = (slot.iconRuid or "") ~= ""
@@ -223,8 +267,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			return
 		end
 		local frameRuids = {
-			active = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.ACTIVE"),
-			inactive = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.INACTIVE")
+			active = "4852d4d4985b4351baaed0b8c4e4e7f9",
+			inactive = "6b142026b5db472c9b6b73395cf6d120"
 		}
 		self:ApplyGrowthSlotTile(entity.ButtonComponent, slot, selected, frameRuids)
 	end
@@ -238,9 +282,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if not isvalid(entity) or not isvalid(entity.SpriteGUIRendererComponent) then
 			return
 		end
-		local assetKey = selected and "UI.SELECTION.ACTIVE" or "UI.SELECTION.INACTIVE"
 		entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
-			_PresentationAssetCatalogLogic:GetRuid(assetKey))
+			selected and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -355,12 +398,13 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		if isvalid(levelBadge) then
 			levelBadge.Enable = true
+			levelBadge.SpriteGUIRendererComponent.ImageRUID = DataRef("9f4c4c2e795a4e4b9d003730bf8748ce")
 			local label = levelBadge:GetChildByName("Label")
 			label.TextGUIRendererComponent.Text = "Lv."..tostring(slot.equipmentLevel or 1)
 		end
 		button.Entity.Enable = true
 		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
-			slot.selected == true and frameRuids.active or frameRuids.inactive)
+			slot.selected == true and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
 		if isvalid(equippedBadge) then
 			equippedBadge.Enable = slot.isEquipped == true or (slot.ownerName or "") ~= ""
 		end
@@ -388,8 +432,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			return
 		end
 		local frameRuids = {
-			active = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.ACTIVE"),
-			inactive = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.INACTIVE")
+			active = "4852d4d4985b4351baaed0b8c4e4e7f9",
+			inactive = "6b142026b5db472c9b6b73395cf6d120"
 		}
 		self:ApplyEquipmentGridTile(entity.ButtonComponent, slot, frameRuids)
 	end
@@ -402,9 +446,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		local content = entity:GetChildByName("MotionContent", false)
 		if not isvalid(content) then content = entity end
-		local assetKey = selected and "UI.SELECTION.ACTIVE" or "UI.SELECTION.INACTIVE"
 		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
-			_PresentationAssetCatalogLogic:GetRuid(assetKey))
+			selected and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
 	end
 
 	@ExecSpace("ClientOnly")

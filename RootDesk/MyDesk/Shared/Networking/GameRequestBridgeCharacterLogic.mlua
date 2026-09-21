@@ -204,6 +204,20 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestEquipUniqueSkill(GameRequestBridgeComponent s, string characterId, string skillId, integer expectedVersion, string clientActionId)
+		-- Validate the engine caller and serialize the selection through the existing mutation boundary.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, skillId, expectedVersion, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestEquipUniqueSkill", function()
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "EquipUniqueSkill", callerUserId, clientActionId, function()
+				return _SkillEquipmentApplicationLogic:EquipUniqueSkill(s.Entity, characterId, skillId, expectedVersion, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestUseMasteryStones(GameRequestBridgeComponent s, string characterId, table spends, integer expectedInventoryVersion, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end

@@ -1,4 +1,4 @@
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const b = UIBuilder.read('ui/ManualExplorationUI.ui');
 const root = 'ScreenRoot/Window/HeaderStatus';
 for (const chip of ['SupplyChip', 'MobilityChip']) {

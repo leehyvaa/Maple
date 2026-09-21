@@ -1,5 +1,5 @@
 // Reapply after the screen builders and patch_ui_dismiss_policy.cjs.
-const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 for (const name of ['ManualExplorationUI', 'FacilityManagementUI', 'AutoExplorationUI']) {
   const b = UIBuilder.read(`ui/${name}.ui`);
   const w = 'ScreenRoot/Window';

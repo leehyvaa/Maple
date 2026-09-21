@@ -5,6 +5,13 @@ script PlacementCombatPresenterLogic extends Logic
 	property boolean Active = false
 	property boolean Preparing = false
 	property boolean StartPending = false
+	property boolean IntroVisible = false
+	property boolean OutroStarted = false
+	property boolean OutroFinished = false
+	property boolean OutroArmed = false
+	property number OutroRemaining = 0
+	property table DefeatPresentation = nil
+	property Entity OutcomePanel = "dcfbb389-da18-47a2-ba96-74f730dd79c1"
 	property table Units = nil
 	property table Timers = {}
 	property integer Generation = 0
@@ -14,6 +21,11 @@ script PlacementCombatPresenterLogic extends Logic
 	property Entity DropRoot = "8226f0bd-e9a2-41c8-ac79-2c6865e4ee83"
 	property Entity DropTemplate = "037ea8b4-cb58-4e81-a626-ddb02ac32402"
 	property table Moves = nil
+	property table ImpactJobs = {}
+	property table ImpactQueues = {}
+	property table ImpactEffects = {}
+	property table PendingEnd = nil
+	property boolean ApplyingImpact = false
 	property number CellMoveSeconds = 0.25
 	property number CasterEffectHeightRatio = 0
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
@@ -41,7 +53,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local neutral = Color(1, 1, 1, 0.65)
 		local available = Color(0.3, 0.92, 0.68, 1)
 		local current = Color(1, 0.78, 0.3, 1)
-		local occupied = Color(0.4, 0.46, 0.54, 1)
+		local occupied = Color(0.45, 0.72, 1, 1)
 		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local hex = self:Find("/GridSurface/Cell" .. tostring(index) .. "/HexImage")
 			if isvalid(hex) then hex.SpriteGUIRendererComponent.Color = neutral end
@@ -58,7 +70,7 @@ script PlacementCombatPresenterLogic extends Logic
 			local guide = self:Find("/Guide")
 			if isvalid(guide) then
 				guide.TextGUIRendererComponent.Text = self.StartPending and "전투 시작 중..."
-					or (show and "민트: 배치 가능 · 금색: 현재 위치 · 회색: 아군 점유" or "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작")
+					or (show and "대원을 끌어 이동 · 다른 대원 자리에 놓으면 자리 교환" or "대원을 끌어서 배치 · 겹쳐 놓으면 자리 교환 · 짧게 누르면 스킬 정보")
 			end
 		end
 	end
@@ -67,10 +79,62 @@ script PlacementCombatPresenterLogic extends Logic
 	method void RenderBars(table record)
 		-- Keep HP numbers and render party mana only as a blue gauge.
 		if not isvalid(record.hpText) then return end
+		self:RenderHealthTrail(record)
 		self:RenderBar(record.hpText:GetChildByName("HPBar"), record.hp, record.maxHp, Color(0.25, 0.95, 0.42, 1))
 		if record.team == "PARTY" then
 			self:RenderManaBar(record.hpText:GetChildByName("MPBar"), record.mp, record.maxMp)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshStartButton()
+		-- Keep the submitted action visible while locking duplicate requests.
+		local button = self:Find("/StartBattleButton")
+		if not isvalid(button) then return end
+		button.Enable = self.Preparing
+		button.ButtonComponent.Enable = not self.StartPending
+		button.TextGUIRendererComponent.Text = self.StartPending and "시작 중..." or "전투 시작"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderHealthTrail(table record)
+		-- Clone only the authored pixel fill; retain one delayed layer per occupied slot.
+		local bar = record.hpText:GetChildByName("HPBar")
+		if not isvalid(bar) then return end
+		local fill = bar:GetChildByName("Fill")
+		if not isvalid(fill) then return end
+		if not isvalid(record.hpTrail) then
+			record.hpTrail = fill:Clone("DamageTrail")
+			record.hpTrail.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(1, 0.64, 0.22, 1))
+			_UILogic:SetSiblingIndex(record.hpTrail.UITransformComponent, 1)
+		end
+		local ratio = record.maxHp > 0 and math.max(0, math.min(1, record.hp / record.maxHp)) or 0
+		if record.hpTrailTarget == nil or record.hpTrailMax ~= record.maxHp
+			or ratio > record.hpTrailTarget or _ClientDisplaySettingsLogic:IsReducedMotion() then
+			record.hpTrailRatio = ratio
+			record.hpTrailElapsed = 0.4
+		elseif ratio < record.hpTrailTarget then
+			record.hpTrailFrom = record.hpTrailRatio
+			record.hpTrailElapsed = 0
+		end
+		record.hpTrailMax, record.hpTrailTarget = record.maxHp, ratio
+		self:UpdateHealthTrail(record, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateHealthTrail(table record, number delta)
+		-- The replay clock owns pause/speed; healing and max-HP changes settle immediately.
+		if not isvalid(record.hpTrail) then return end
+		record.hpTrailElapsed = math.min(0.4, record.hpTrailElapsed + delta)
+		local progress = math.max(0, math.min(1, (record.hpTrailElapsed - 0.1) / 0.3))
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			record.hpTrailElapsed = 0.4
+			progress = 1
+		end
+		local target = record.hpTrailTarget
+		record.hpTrailRatio = math.max(target, (record.hpTrailFrom or target) * (1 - progress) + target * progress)
+		record.hpTrail.Enable = record.visualGone ~= true and record.hpTrailRatio > target
+		record.hpTrail.UITransformComponent.RectSize = Vector2(104 * record.hpTrailRatio, 6)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -110,6 +174,10 @@ script PlacementCombatPresenterLogic extends Logic
 			local cell = self:Find("/GridSurface/Cell" .. tostring(index))
 			if isvalid(cell) then _UILogic:SetSiblingIndex(cell.UITransformComponent, 1000000) end
 		end
+		for _, name in ipairs({"DragShadow", "DragTarget"}) do
+			local marker = self:Find("/GridSurface/" .. name)
+			if isvalid(marker) then _UILogic:SetSiblingIndex(marker.UITransformComponent, 1000000) end
+		end
 		for _, name in ipairs({"GuardianAvatar", "ScoutAvatar", "MageAvatar", "PartyAvatar4", "PartyAvatar5",
 			"EnemySlime1", "EnemySlime2", "EnemySlime3", "EnemySlime4", "EnemySlime5",
 			"RivalAvatar1", "RivalAvatar2", "RivalAvatar3", "RivalAvatar4", "RivalAvatar5"}) do
@@ -126,23 +194,34 @@ script PlacementCombatPresenterLogic extends Logic
 		log("DE-PLACEMENT LAYERS_READY cellsBelowActors=true labelsAboveActors=true")
 	end
 
-	@ExecSpace("ClientOnly")
-	method void HideLegacy(ExpeditionPresentationUILogic facade)
-		-- Horizontal actors/effects remain authored for deletion, but cannot render behind the board.
-		if isvalid(facade.AvatarStage) then facade.AvatarStage.Enable = false end
-		if isvalid(facade.BattlePanel) then
-			for _, child in pairs(facade.BattlePanel.Children) do
-				if child.Name ~= "PlacementBoardRoot" then child.Enable = false end
-			end
-		end
-	end
 
 	@ExecSpace("ClientOnly")
 	method void Stop()
+		-- Clear emphasis before an actor is reused by another replay.
+		_PlacementCombatDragLogic:Reset()
+		self:EndIntro()
+		_UIPresentationWidgetMotionLogic:Cancel(self:Find("/GridSurface"))
+		self.OutroStarted, self.OutroFinished = false, false
+		self.OutroArmed = false
+		self.OutroRemaining = 0
+		self.DefeatPresentation = nil
+		if isvalid(self.OutcomePanel) then self.OutcomePanel.Enable = false end
+		for _, effect in ipairs(self.ImpactEffects) do
+			if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
+		end
+		self.ImpactJobs, self.ImpactQueues, self.ImpactEffects = {}, {}, {}
+		self.PendingEnd = nil
+		self.ApplyingImpact = false
 		-- Every delayed cue is generation-scoped, including callbacks from a previous battle.
+		_DamageNumberPresenterLogic:CancelParent(self:Find("/GridSurface"))
 		_UIFloatingIconFxLogic:CancelOwner(self.DropRoot)
 		self.DropIcons = {}
 		for _, record in pairs(self.Units or {}) do
+			record.deathPending = false
+			if isvalid(record.hpTrail) then _EntityService:Destroy(record.hpTrail) end
+			record.deathElapsed = nil
+			if record.dead and isvalid(record.entity) then record.entity.Enable = false end
+			self:ResetHitTint(record)
 			self:ReleasePassiveEffects(record)
 			self:ResetSkillEffect(record)
 			self:ReleaseMotion(record)
@@ -170,9 +249,9 @@ script PlacementCombatPresenterLogic extends Logic
 		self:Stop()
 		self.Active = true
 		self.CompletionCallback = onCompleted
+		self.DefeatPresentation = replay.defeatPresentation
 		self.PartyCount, self.MonsterCount = 0, 0
 		facade.ReplayComplete = false
-		self:HideLegacy(facade)
 		self:PrepareBoardGraphics()
 		self:PrepareDrops(replay)
 		local selector = self:Find("/UnitSelector")
@@ -189,7 +268,43 @@ script PlacementCombatPresenterLogic extends Logic
 		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "전투 중 · 아군과 몬스터가 이동하며 교전합니다" end
 		local zone = self:Find("/GridSurface/ZoneLabel")
 		if isvalid(zone) then zone.Enable = false end
-		log("DE-PLACEMENT REPLAY_BEGIN legacyHidden=true rule=" .. tostring(replay.simRuleVersion))
+		log("DE-PLACEMENT REPLAY_BEGIN renderer=PLACEMENT rule=" .. tostring(replay.simRuleVersion))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginIntro(table intro)
+		-- Reuse the board guide: one message, with no toast or camera interruption.
+		if not self.Active or self.IntroVisible then return end
+		self.IntroVisible = true
+		local text = _PresentationCopyCatalogLogic:Text("ui.combat.intro.normal")
+		if intro.boss == true then
+			text = _PresentationCopyCatalogLogic:Text("ui.combat.intro.boss") .. " · " .. tostring(intro.bossName or "")
+		end
+		local surprise = ""
+		if intro.ambushAgainstPlayer == true then surprise = _PresentationCopyCatalogLogic:Text("ui.combat.intro.surprised")
+		elseif intro.ambushByPlayer == true then surprise = _PresentationCopyCatalogLogic:Text("ui.combat.intro.surprise") end
+		if surprise ~= "" then text = intro.boss == true and (text .. " · " .. surprise) or surprise end
+		local guide = self:Find("/Guide")
+		if isvalid(guide) then guide.TextGUIRendererComponent.Text = text end
+		for _, record in pairs(self.Units or {}) do
+			if record.boss and isvalid(record.entity) and not record.avatar then
+				record.entity.SpriteGUIRendererComponent.Color = Color(1, 0.75, 0.4, 1)
+			end
+		end
+		log("DE-PLACEMENT INTRO_SHOW text=" .. text .. " boss=" .. tostring(intro.boss))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndIntro()
+		-- Restore shared actors and labels on completion, skip, stop, and reuse.
+		if not self.IntroVisible then return end
+		self.IntroVisible = false
+		for _, record in pairs(self.Units or {}) do
+			if record.boss then self:ResetHitTint(record) end
+		end
+		local guide = self:Find("/Guide")
+		if isvalid(guide) then guide.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.combat.intro.running") end
+		log("DE-PLACEMENT INTRO_HIDE")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -231,7 +346,7 @@ script PlacementCombatPresenterLogic extends Logic
 		-- The dedicated sibling layer outlives the corpse; duplicate death cues cannot relaunch it.
 		if record.team ~= "MONSTER" or record.avatar or skipped then return end
 		local icons = self.DropIcons[unitId] or {}
-		local point = _PlacementCombatGridLogic:Cell(record.cell)
+		local point = record.deathPosition or _PlacementCombatGridLogic:Cell(record.cell)
 		local origin = Vector2(point.x, point.y + 22)
 		for index, ruid in ipairs(icons) do
 			-- 32px icons land almost touching (2px gap), with a narrow shared-origin fan.
@@ -257,10 +372,9 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		self.Active, self.Preparing = false, true
 		facade.SelectedPlacementUnit = 0
-		local button = self:Find("/StartBattleButton")
-		if isvalid(button) then button.Enable = true end
+		self:RefreshStartButton()
 		local guide = self:Find("/Guide")
-		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작" end
+		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "대원을 끌어서 배치 · 겹쳐 놓으면 자리 교환 · 짧게 누르면 스킬 정보" end
 		facade:RefreshPlacementBoard()
 		log("DE-PLACEMENT PREPARATION_READY waitingForStart=true actors=" .. tostring(self.PartyCount))
 	end
@@ -268,15 +382,15 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StartPreparedBattle()
 		-- Submit final cells atomically with the versioned manual command; lock repeated clicks.
-		if not self.Preparing or self.StartPending then return end
+		if not self.Preparing or self.StartPending or _PlacementCombatDragLogic.Drag ~= nil then return end
 		if _SkillLoadoutUILogic.IsOpen then return end
 		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
 		if view == nil or view.Run == nil or view.RequestPhase ~= "IDLE" then return end
 		local facade = _ExpeditionPresentationUILogic
+		_PlacementCombatDragLogic:Reset()
 		self.StartPending = true
 		self:RefreshPlacementHighlights()
-		local button = self:Find("/StartBattleButton")
-		if isvalid(button) then button.Enable = false end
+		self:RefreshStartButton()
 		view:SendCommand("START_COMBAT", _HttpService:JSONEncode({facade.GuardianPlacementCell,
 			facade.ScoutPlacementCell, facade.MagePlacementCell}))
 		log("DE-PLACEMENT START_REQUESTED")
@@ -287,17 +401,22 @@ script PlacementCombatPresenterLogic extends Logic
 		-- HP updates must not snap an actor out of an in-flight cell movement.
 		local point = _PlacementCombatGridLogic:Cell(record.cell)
 		local position = Vector2(point.x, point.y)
-		if isvalid(record.entity) and self.Moves ~= nil and self.Moves[record.entity.Id] ~= nil then
+		if record.deathPosition ~= nil then
+			position = record.deathPosition
+		elseif isvalid(record.entity) and self.Moves ~= nil and self.Moves[record.entity.Id] ~= nil then
 			position = record.entity.UITransformComponent.anchoredPosition
-			if record.hp <= 0 then self.Moves[record.entity.Id] = nil end
+		end
+		if record.hp <= 0 and isvalid(record.entity) then
+			record.deathPosition = position
+			self.Moves[record.entity.Id] = nil
 		end
 		self:WriteActorPosition(record.entity, record.hpText, record.cueText, position)
 		if isvalid(record.entity) then
-			record.entity.Enable = record.hp > 0
+			record.entity.Enable = record.visualGone ~= true
 		end
 		if isvalid(record.hpText) then
 			record.hpText.TextGUIRendererComponent.Text = tostring(record.hp) .. "/" .. tostring(record.maxHp)
-			record.hpText.Enable = record.hp > 0
+			record.hpText.Enable = record.visualGone ~= true
 		end
 		self:RenderBars(record)
 	end
@@ -333,22 +452,47 @@ script PlacementCombatPresenterLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Frame-delta interpolation stays smooth and respects replay pause/speed changes.
 		if self.Active then
-			for unitId, record in pairs(self.Units or {}) do
-				if not _CombatReplayDirectorLogic.IsPaused then
-					self:UpdateSkillProjectile(record, delta)
-					self:UpdateSkillEffectLifetime(record, delta)
-					self:UpdatePassiveEffects(record, delta)
+			local rate = _CombatReplayDirectorLogic.IsPaused and 0 or math.max(0.01, _CombatReplayDirectorLogic.Speed)
+			if self.OutroStarted then
+				if self.OutroArmed and not self.OutroFinished and rate > 0 then
+					self.OutroRemaining = math.max(0, self.OutroRemaining - delta * math.min(rate, 1.5))
+					if self.OutroRemaining == 0 then self:FinishOutro() end
 				end
-				self:UpdateMotion(unitId, record, delta)
+				return
 			end
+			self:UpdateImpacts(delta * rate, rate)
+			for unitId, record in pairs(self.Units or {}) do
+				if not isvalid(record.entity) then
+					record.deathPending = false
+					record.deathElapsed = nil
+					continue
+				end
+				local deathRate = record.boss and record.deathPending and math.min(rate, 1.5) or rate
+				if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = rate
+				else record.entity.SpriteGUIRendererComponent.PlayRate = deathRate end
+				if isvalid(record.chargeEffect) then record.chargeEffect.SpriteGUIRendererComponent.PlayRate = rate end
+				if isvalid(record.skillEffect) then record.skillEffect.SpriteGUIRendererComponent.PlayRate = rate end
+				for _, layer in ipairs(record.passiveLayers or {}) do
+					if isvalid(layer.chargeEffect) then layer.chargeEffect.SpriteGUIRendererComponent.PlayRate = rate end
+					if isvalid(layer.skillEffect) then layer.skillEffect.SpriteGUIRendererComponent.PlayRate = rate end
+				end
+				if rate > 0 then
+					self:UpdateSkillProjectile(record, delta * rate)
+					self:UpdateSkillEffectLifetime(record, delta * rate)
+					self:UpdatePassiveEffects(record, delta * rate)
+				end
+				self:UpdateMotion(unitId, record, delta * rate)
+				self:UpdateHealthTrail(record, delta * rate)
+				self:UpdateDeath(unitId, record, delta * deathRate)
+			end
+			if rate > 0 then self:DrainImpacts(false) end
 		end
 		if self.Preparing and self.StartPending then
 			local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
 			if view ~= nil and view.RequestPhase == "IDLE" then
 				self.StartPending = false
 				self:RefreshPlacementHighlights()
-				local button = self:Find("/StartBattleButton")
-				if isvalid(button) then button.Enable = true end
+				self:RefreshStartButton()
 			end
 		end
 		for key, move in pairs(self.Moves or {}) do
@@ -380,6 +524,10 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ReleaseMotion(table record)
+		if isvalid(record.entity) then
+			if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = 1
+			else record.entity.SpriteGUIRendererComponent.PlayRate = 1 end
+		end
 		-- Disconnect native playback observers before reusing actors in another battle.
 		if isvalid(record.motionBody) and record.motionConnection ~= nil then
 			record.motionBody:DisconnectEvent(ActionStateChangedEvent, record.motionConnection)
@@ -428,7 +576,7 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RestoreLocomotion(table record)
 		-- Resume the current movement instead of flashing idle between consecutive actions.
-		if record.dead or not isvalid(record.entity) then return end
+		if record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
 		if record.avatar then
 			_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity,
 				record.moving and MapleAvatarBodyActionState.Walk or MapleAvatarBodyActionState.Stand, false, 1)
@@ -437,10 +585,10 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void UpdateMotion(string unitId, table record, number delta)
-		-- Native one-shots run at authored speed; replay speed only changes cue arrival.
+		-- Motion, flight and result waiting share the replay-scaled clock.
 		if not isvalid(record.entity) then return end
 		local paused = _CombatReplayDirectorLogic.IsPaused
-		if paused or record.dead or record.motionKind == nil then return end
+		if paused or record.dead or record.hp <= 0 or record.motionKind == nil then return end
 		record.motionElapsed += delta
 		-- Missing weapon/clip can produce a looping preset with no completion signal.
 		local timeout = record.motionOneShot and 3 or 0.9
@@ -457,17 +605,18 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		local pending = record.pendingMotion
 		record.pendingMotion = nil
-		if pending ~= nil then self:RequestMotion(unitId, record, pending.kind, pending.targetId, pending.skillId)
+		if pending ~= nil then self:RequestMotion(unitId, record, pending.kind, pending.targetId, pending.skillId, pending.impact)
 		else self:RestoreLocomotion(record) end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RequestMotion(string unitId, table record, string kind, string targetId, string skillId)
+	method void RequestMotion(string unitId, table record, string kind, string targetId, string skillId, table impact)
 		-- Keep one pending action, prioritizing the MP skill, so cues cannot cut a swing short.
-		if record.dead or not isvalid(record.entity) then return end
+		if record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
+		if impact ~= nil and impact.started then self:RestoreLocomotion(record) return end
 		if record.motionKind ~= nil then
 			if record.pendingMotion == nil or kind == "SKILL" or record.pendingMotion.kind ~= "SKILL" then
-				record.pendingMotion = {kind = kind, targetId = targetId, skillId = skillId or ""}
+				record.pendingMotion = {kind = kind, targetId = targetId, skillId = skillId or "", impact = impact}
 			end
 			return
 		end
@@ -475,8 +624,9 @@ script PlacementCombatPresenterLogic extends Logic
 		local generation = self.Generation
 		local visual = kind == "SKILL" and (_MonsterSkillCatalogLogic:GetPresentation(skillId or "") or _UniqueSkillEvolutionCatalogLogic:GetPresentation(skillId or "",1)
 			or _SkillSourceCatalogLogic:GetFirstJobPresentation(skillId or "")) or nil
-		if generation ~= self.Generation or record.dead or not isvalid(record.entity) then return end
+		if generation ~= self.Generation or record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
 		record.motionVisual = visual
+		record.motionImpact = impact
 		self:ObserveMotion(record)
 		record.motionKind, record.motionElapsed = kind, 0
 		record.motionSkillId = skillId or ""
@@ -495,7 +645,6 @@ script PlacementCombatPresenterLogic extends Logic
 			self:MonsterState(record, "attack")
 			record.motionOneShot = true
 		end
-		if kind == "ATTACK" then self:ShowCue(unitId, "공격", Color(1, 0.87, 0.35, 1)) end
 		if not Environment:IsPublishedPlay() then log("DE-MOTION BEGIN unit=" .. unitId .. " kind=" .. kind) end
 	end
 
@@ -515,10 +664,11 @@ script PlacementCombatPresenterLogic extends Logic
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
 		local record = {entity = entity, cell = cue.cell or _PlacementCombatGridLogic:DefaultCell(cue.team, index),
+			displayName = cue.displayName or cue.unitId or "탐험대원",
 			basicMotion = cue.basicMotion or "swingO1",
 			mp = cue.mp or 0, maxMp = cue.maxMp or (party and _PlacementCombatManaLogic.MaxMp or 0),
 			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, avatar = avatar,
-			team = cue.team, monsterId = cue.monsterId or "", dead = false,
+			team = cue.team, monsterId = cue.monsterId or "", dead = false, boss = cue.boss == true,
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(index)),
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(index))}
 		self.Units[cue.unitId] = record
@@ -561,7 +711,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local visual = record.visual or {}
 		local ruid = visual[state] or visual.stand or ""
 		local renderer = record.entity.SpriteGUIRendererComponent
-		if state == "attack" then
+		if state == "attack" or state == "die" then
 			-- A repeated attack may reuse the same RUID; reset synchronously before playback.
 			if record.monsterState == "attack" then renderer.ImageRUID = DataRef("") end
 			renderer.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
@@ -652,6 +802,12 @@ script PlacementCombatPresenterLogic extends Logic
 			-- Explicit one-shots also work when the avatar's weapon preset would loop in alert.
 			played = _AvatarMotionPresenterLogic:PlayCustomAction(record.entity,
 				visual.coreAction, visual.coreAction, SpriteAnimClipPlayType.Onetime, 1)
+		else
+			-- Sprite monsters have no avatar start event; start their shared skill effect with the attack.
+			self:MonsterState(record, "attack")
+			record.motionOneShot = true
+			self:StartSkillEffects(record)
+			played = true
 		end
 		if not played then
 			record.pendingSkillVisual = nil
@@ -666,7 +822,13 @@ script PlacementCombatPresenterLogic extends Logic
 		if pending == nil or record.dead then return end
 		record.pendingSkillVisual = nil
 		local visual = pending.visual
-		self:PlaySkillEffectClips(record, self.Units[pending.targetId], visual)
+		if record.motionImpact ~= nil then
+			self:StartImpact(record.motionImpact)
+			local chargeOnly = {}
+			for key, value in pairs(visual) do chargeOnly[key] = value end
+			chargeOnly.projectileRuid, chargeOnly.hitRuid = "", ""
+			self:PlaySkillEffectClips(record, nil, chargeOnly)
+		else self:PlaySkillEffectClips(record, self.Units[pending.targetId], visual) end
 		self:ShowCue(pending.unitId, visual.name .. "!", Color(0.45, 0.85, 1, 1))
 		log("DE-MANA SKILL_MOTION_SYNC unit=" .. pending.unitId .. " skill=" .. record.motionSkillId
 			.. " name=" .. visual.name .. " source=native-one-shot")
@@ -881,15 +1043,165 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method Entity CreateImpactEffect(table target, string ruid, boolean loop)
+		if target == nil or not isvalid(target.entity) or ruid == "" then return nil end
+		local effect = _SpawnService:SpawnByEntity(self.DropTemplate, "SkillImpact", Vector3(0, 0, 0), self:Find("/GridSurface"), false)
+		if not isvalid(effect) then return nil end
+		local transform = effect.UITransformComponent
+		transform.AnchorsMin, transform.AnchorsMax, transform.Pivot = Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector2(0.5, 0.5)
+		transform.RectSize = Vector2(160, 160)
+		transform.UIScale = Vector3(1, 1, 1)
+		transform.anchoredPosition = target.entity.UITransformComponent.anchoredPosition + Vector2(0, target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
+		local renderer = effect.SpriteGUIRendererComponent
+		renderer.Enable, renderer.RaycastTarget = true, false
+		renderer.Type = ImageType.Simple
+		renderer.Color = Color.white
+		renderer.LocalScale = Vector2(1, 1)
+		renderer.PreserveSprite = PreserveSpriteType.NativeSize
+		renderer.ImageRUID = DataRef(ruid)
+		renderer.AnimClipPlayType = loop and SpriteAnimClipPlayType.Loop or SpriteAnimClipPlayType.Onetime
+		effect.Enable = true
+		_UILogic:SetSiblingIndex(transform, 1000000)
+		if not loop then
+			effect:ConnectEvent(SpriteGUIAnimPlayerEndEvent, function(event)
+				if isvalid(effect) then _EntityService:Destroy(effect) end
+			end)
+		end
+		table.insert(self.ImpactEffects, {entity = effect, remaining = 4})
+		return effect
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartImpact(table job)
+		if job.started then return end
+		job.started, job.elapsed = true, 0
+		local source, target = self.Units[job.sourceId], self.Units[job.targetId]
+		local visual = job.visual
+		job.duration = visual ~= nil and (visual.projectileRuid or "") ~= "" and 0.3 or 0
+		if job.duration > 0 and source ~= nil and target ~= nil then
+			job.effect = self:CreateImpactEffect(source, visual.projectileRuid, true)
+			if isvalid(job.effect) then
+				job.start = job.effect.UITransformComponent.anchoredPosition
+				job.finish = target.entity.UITransformComponent.anchoredPosition + Vector2(0, target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
+				job.effect.SpriteGUIRendererComponent.FlipX = job.finish.x >= job.start.x
+			end
+		end
+		if job.duration == 0 then job.ready = true end
+		if not Environment:IsPublishedPlay() then log("DE-IMPACT START source=" .. job.sourceId .. " flight=" .. tostring(job.duration)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean QueueImpact(ExpeditionPresentationUILogic facade, table cue)
+		-- Result cues stop changing the board once the closing sequence owns it.
+		local kind = string.upper(cue.type or "")
+		if self.OutroStarted then
+			if kind == "END" and cue.suppressAudio == true then self:FinishOutro() end
+			return true
+		end
+		if cue.suppressAudio == true then
+			for unitId, record in pairs(self.Units) do
+				if record.deathPending then self:FinishDeath(unitId, record) end
+			end
+			for _, job in pairs(self.ImpactJobs) do
+				job.started, job.ready = true, true
+				if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+			end
+			self:DrainImpacts(true)
+			return false
+		end
+		if kind == "END" then
+			self.PendingEnd = {facade = facade, cue = cue}
+			self:DrainImpacts(false)
+			return true
+		end
+		local result = kind == "DAMAGE" or kind == "STATUS_TICK" or kind == "HEAL" or kind == "MAX_HP"
+			or kind == "MISS" or kind == "IFRAME_BLOCK" or kind == "DEATH"
+		if not result then return false end
+		local targetId = cue.unitId or cue.targetId or ""
+		local job = self.ImpactJobs[(cue.sourceId or "") .. ":" .. tostring(cue.tick)]
+		local queue = self.ImpactQueues[targetId]
+		if job == nil and (queue == nil or #queue == 0) then return false end
+		if queue == nil then queue = {} self.ImpactQueues[targetId] = queue end
+		table.insert(queue, {facade = facade, cue = cue, job = job})
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DrainImpacts(boolean skipped)
+		local waiting = false
+		for targetId, queue in pairs(self.ImpactQueues) do
+			while #queue > 0 do
+				local entry = queue[1]
+				if entry.job ~= nil and not entry.job.ready then break end
+				table.remove(queue, 1)
+				local job, target = entry.job, self.Units[targetId]
+				if not skipped and job ~= nil and not job.hits[targetId] then
+					job.hits[targetId] = true
+					if job.visual ~= nil then self:CreateImpactEffect(target, job.visual.hitRuid or "", false) end
+				end
+				self.ApplyingImpact = true
+				local appliedCue = entry.cue
+				if skipped then
+					appliedCue = {}
+					for key, value in pairs(entry.cue) do appliedCue[key] = value end
+					appliedCue.suppressAudio = true
+				end
+				self:ApplyCue(entry.facade, appliedCue)
+				self.ApplyingImpact = false
+				if not Environment:IsPublishedPlay() then log("DE-IMPACT APPLY target=" .. targetId .. " kind=" .. entry.cue.type .. " hp=" .. tostring(target ~= nil and target.hp or -1)) end
+			end
+			if #queue > 0 then waiting = true end
+		end
+		for _, record in pairs(self.Units) do
+			if record.deathPending then waiting = true end
+		end
+		if not waiting and self.PendingEnd ~= nil then
+			local ending = self.PendingEnd
+			self.PendingEnd = nil
+			self.ApplyingImpact = true
+			self:ApplyCue(ending.facade, ending.cue)
+			self.ApplyingImpact = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateImpacts(number delta, number rate)
+		for _, job in pairs(self.ImpactJobs) do
+			if not job.ready then
+				job.elapsed += delta
+				-- A replaced basic motion or missing native start must never swallow a result.
+				if not job.started and job.elapsed >= 0.9 then self:StartImpact(job) end
+				if job.started then
+					local progress = job.duration == 0 and 1 or math.min(1, job.elapsed / job.duration)
+					if isvalid(job.effect) then job.effect.UITransformComponent.anchoredPosition = job.start + (job.finish - job.start) * progress end
+					if progress >= 1 then
+						job.ready = true
+						if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+					end
+				end
+			end
+		end
+		for index = #self.ImpactEffects, 1, -1 do
+			local effect = self.ImpactEffects[index]
+			effect.remaining -= delta
+			if not isvalid(effect.entity) or effect.remaining <= 0 then
+				if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
+				table.remove(self.ImpactEffects, index)
+			else effect.entity.SpriteGUIRendererComponent.PlayRate = rate end
+		end
+		if delta > 0 then self:DrainImpacts(false) end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyCue(ExpeditionPresentationUILogic facade, table cue)
 		-- Plays authoritative combat cues with the equipped unique skill identity.
 		if not self.Active then return end
-		self:HideLegacy(facade)
 		local kind = string.upper(cue.type or "")
+		if not self.ApplyingImpact and self:QueueImpact(facade, cue) then return end
 		if kind == "SPAWN" then self:Spawn(facade, cue) return end
 		local unitId = cue.unitId or cue.targetId or ""
 		local record = self.Units[unitId]
-		if kind == "CELL_MOVE" and record ~= nil and not record.dead then
+		if kind == "CELL_MOVE" and record ~= nil and not record.dead and record.hp > 0 then
 			local right = _PlacementCombatGridLogic:Cell(cue.cell).x >= _PlacementCombatGridLogic:Cell(record.cell).x
 			record.cell = cue.cell
 			record.moving = true
@@ -918,7 +1230,12 @@ script PlacementCombatPresenterLogic extends Logic
 		elseif kind == "MAX_HP" and record ~= nil then
 			record.maxHp=cue.maxHp record.hp=cue.hp self:RenderBars(record)
 		elseif kind == "MANA_SKILL" and record ~= nil and not record.dead then
-			self:RequestMotion(unitId, record, "SKILL", cue.targetId or "", cue.skillId or "")
+			local key = unitId .. ":" .. tostring(cue.tick)
+			local job = {sourceId = unitId, targetId = cue.targetId or "", elapsed = 0,
+				visual = _UniqueSkillEvolutionCatalogLogic:GetPresentation(cue.skillId or "", 1)
+					or _SkillSourceCatalogLogic:GetFirstJobPresentation(cue.skillId or ""), hits = {}}
+			self.ImpactJobs[key] = job
+			self:RequestMotion(unitId, record, "SKILL", cue.targetId or "", cue.skillId or "", job)
 		elseif kind == "WINDUP" or kind == "ATTACK" then
 			local source = self.Units[cue.sourceId]
 			if source ~= nil and not source.dead then
@@ -930,36 +1247,201 @@ script PlacementCombatPresenterLogic extends Logic
 				end
 				source.windupTarget = kind == "WINDUP" and cue.targetId or nil
 				local monster = _MonsterSkillCatalogLogic:Get(cue.skillId or "")
-				self:RequestMotion(cue.sourceId, source, monster ~= nil and "SKILL" or "ATTACK", cue.targetId or "", monster ~= nil and monster.id or "")
+				self:RequestMotion(cue.sourceId, source, monster ~= nil and "SKILL" or "ATTACK", cue.targetId or "", monster ~= nil and monster.id or "", nil)
 			end
 		elseif kind == "DAMAGE" or kind == "STATUS_TICK" or kind == "HEAL" then
-			if record ~= nil then
+			if record ~= nil and not record.dead then
 				record.hp = math.max(0, cue.remainingHp or record.hp)
 				self:Render(record)
-				self:ShowCue(unitId, (kind == "HEAL" and "+" or "-") .. tostring(cue.amount or 0),
-					kind == "HEAL" and Color(0.35, 1, 0.6, 1) or Color(1, 0.35, 0.25, 1))
+				if cue.suppressAudio == true then self:UpdateHealthTrail(record, 1) end
+				if kind == "HEAL" then
+					_DamageNumberPresenterLogic:PlayHealAt(record.entity, record.cueText, self:Find("/GridSurface"), cue.amount or 0)
+				else self:PresentHit(unitId, record, cue) end
 				if record.team == "PARTY" then _PartyStatusHudSinkLogic:ApplyReplayHpCue(unitId, record.hp, record.maxHp, facade.CombatPresentationKind) end
 			end
+		elseif kind == "MISS" or kind == "IFRAME_BLOCK" then
+			if record ~= nil and not record.dead then self:PresentHit(unitId, record, cue) end
 		elseif kind == "STATUS_ADD" or kind == "STATUS_EXPIRE" or kind == "STATUS_DISPEL"
 			or kind == "SHIELD_ADD" or kind == "SHIELD_EXPIRE" then
 			local status = (kind == "SHIELD_ADD" or kind == "SHIELD_EXPIRE") and "SHIELD" or (cue.statusId or "")
 			local action = (kind == "STATUS_ADD" or kind == "SHIELD_ADD") and "ADD" or "EXPIRE"
 			_PartyStatusHudSinkLogic:ApplyReplayStatusCue(unitId, status, action, facade.CombatPresentationKind)
 		elseif kind == "DEATH" and record ~= nil and not record.dead then
-			self:ShowDeathDrops(unitId, record, cue.suppressAudio == true)
-			record.hp, record.dead = 0, true
+			self:BeginDeath(unitId, record, cue.suppressAudio == true)
+		elseif kind == "END" then
+			self:BeginOutro(cue)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginOutro(table cue)
+		-- DrainImpacts admits END only after every committed hit and parallel death finishes.
+		if self.OutroStarted then return end
+		local generation = self.Generation
+		self.OutroStarted = true
+		local boss = false
+		local fallen = {}
+		for _, record in pairs(self.Units or {}) do
+			boss = boss or record.boss == true
+			self:UpdateHealthTrail(record, 1)
+			if record.team == "PARTY" and record.dead then table.insert(fallen, record.displayName or "탐험대원") end
 			self:ReleasePassiveEffects(record)
 			self:ResetSkillEffect(record)
 			self:ReleaseMotion(record)
-			self:Render(record)
-			if isvalid(record.cueText) then record.cueText.Enable = false end
-		elseif kind == "END" then
-			local guide = self:Find("/Guide")
-			if isvalid(guide) then guide.TextGUIRendererComponent.Text = cue.winner == "PARTY" and "전투 승리" or "전투 종료" end
-			local completed = self.CompletionCallback
-			self.CompletionCallback = nil
-			if completed ~= nil then completed() end
-			log("DE-PLACEMENT REPLAY_END winner=" .. tostring(cue.winner) .. " legacyHidden=true")
+			record.moving = false
+			self:RestoreLocomotion(record)
+		end
+		self.Moves = {}
+		for _, effect in ipairs(self.ImpactEffects) do
+			if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
+		end
+		self.ImpactEffects = {}
+		if generation ~= self.Generation or not self.Active then return end
+		local won = cue.winner == "PARTY"
+		local lost = cue.winner == "MONSTER" or cue.winner == "RIVAL"
+		local title = won and (boss and "보스 격파 · VICTORY" or "전투 승리") or (lost and "전투 패배" or "전투 종료")
+		local detail = won and (boss and "보스를 쓰러뜨렸습니다. 전리품을 확인하세요." or "전리품을 확인하고 탐험을 이어가세요.") or ""
+		if lost then
+			if self.DefeatPresentation ~= nil then
+				detail = _ManualCombatOutcomePresenterLogic:InjuryText(self.DefeatPresentation) .. "\n"
+					.. _ManualCombatOutcomePresenterLogic:NextActionText(self.DefeatPresentation)
+			elseif #fallen > 0 then detail = "전투불능: " .. table.concat(fallen, " · ") .. "\n전투 분석에서 대원별 전투 기록을 확인할 수 있습니다."
+			else detail = "전투 기록에서 종료 결과를 확인할 수 있습니다." end
+		end
+		local guide = self:Find("/Guide")
+		if isvalid(guide) then guide.TextGUIRendererComponent.Text = title end
+		if isvalid(self.OutcomePanel) then
+			self.OutcomePanel:GetChildByName("Title").TextGUIRendererComponent.Text = title
+			self.OutcomePanel:GetChildByName("Title").TextGUIRendererComponent.FontColor = won and Color(1, 0.84, 0.38, 1) or Color(1, 0.42, 0.4, 1)
+			self.OutcomePanel:GetChildByName("Detail").TextGUIRendererComponent.Text = detail
+			self.OutcomePanel.Enable = true
+			_UILogic:SetSiblingIndex(self.OutcomePanel.UITransformComponent, 1000000)
+		end
+		self.OutroRemaining = won and (boss and 0.6 or 0.4) or 1.1
+		self.OutroArmed = true
+		log("DE-OUTRO BEGIN winner=" .. tostring(cue.winner) .. " boss=" .. tostring(boss) .. " detail=" .. detail)
+		if cue.suppressAudio == true then self:FinishOutro() return end
+		_AudioCueLogic:Play(won and "UI_REWARD_FANFARE" or "UI_NOTICE_BANNER")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishOutro()
+		-- Claims completion before invoking code that can navigate or replace this replay.
+		if self.OutroFinished then return end
+		self.OutroFinished = true
+		self.OutroRemaining = 0
+		local completed = self.CompletionCallback
+		self.CompletionCallback = nil
+		log("DE-OUTRO COMPLETE")
+		if completed ~= nil then completed() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginDeath(string unitId, table record, boolean skipped)
+		if record.dead then return end
+		local generation = self.Generation
+		record.deathPending = true
+		record.hp, record.dead = 0, true
+		local hitKey = "hit:" .. unitId
+		if (self.Timers[hitKey] or 0) > 0 then _TimerService:ClearTimer(self.Timers[hitKey]) end
+		self.Timers[hitKey] = nil
+		self:ResetHitTint(record)
+		self:ReleasePassiveEffects(record)
+		self:ResetSkillEffect(record)
+		self:ReleaseMotion(record)
+		self:Render(record)
+		if isvalid(record.cueText) then record.cueText.Enable = false end
+		-- Rewards were already decided by the server; launch their existing layer once, now.
+		self:ShowDeathDrops(unitId, record, skipped)
+		if generation ~= self.Generation or not record.deathPending then return end
+		if skipped or not isvalid(record.entity) then self:FinishDeath(unitId, record) return end
+		record.deathHold = record.avatar and 1 or (record.boss and 0.35 or 0.18)
+		record.deathFade = record.avatar and 0.35 or (record.boss and 0.25 or 0.17)
+		if record.avatar then
+			-- Native Dead owns the Maple ghost/gravestone sequence on this display avatar.
+			_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Dead, true, 1)
+		else
+			self:MonsterState(record, "die")
+			_ExpeditionReplayCueSupportLogic:PlayMonsterSfx(record.monsterId, "die")
+		end
+		-- Arm the clock last: native resource/action setup can yield between assignments.
+		if generation ~= self.Generation or not record.deathPending then return end
+		record.deathElapsed = 0
+		log("DE-DEATH BEGIN unit=" .. unitId .. " avatar=" .. tostring(record.avatar)
+			.. " hold=" .. tostring(record.deathHold) .. " fade=" .. tostring(record.deathFade))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateDeath(string unitId, table record, number delta)
+		if record.deathElapsed == nil or delta <= 0 then return end
+		record.deathElapsed += delta
+		if not isvalid(record.entity) or record.deathElapsed >= record.deathHold + record.deathFade then
+			self:FinishDeath(unitId, record)
+			return
+		end
+		local alpha = 1 - math.max(0, record.deathElapsed - record.deathHold) / record.deathFade
+		if record.avatar then record.entity.AvatarGUIRendererComponent.Color = Color(1, 1, 1, alpha)
+		else record.entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, alpha) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishDeath(string unitId, table record)
+		record.deathPending = false
+		record.deathElapsed = nil
+		record.visualGone = true
+		if isvalid(record.hpText) then record.hpText.Enable = false end
+		if isvalid(record.entity) then record.entity.Enable = false end
+		log("DE-DEATH FINISH unit=" .. unitId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetHitTint(table record)
+		-- Tint feedback never owns attack playback, movement, or death state.
+		if not isvalid(record.entity) then return end
+		if record.avatar then record.entity.AvatarGUIRendererComponent.Color = Color.white
+		else record.entity.SpriteGUIRendererComponent.Color = Color.white end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentHit(string unitId, table record, table cue)
+		-- Consume semantic results on board actors without re-entering the legacy replay dispatcher.
+		local outcome = _DamageNumberPresenterLogic:ResolveOutcome(cue)
+		local parent = self:Find("/GridSurface")
+		local played = false
+		if outcome == "MISS" or outcome == "BLOCK" then
+			played = _DamageNumberPresenterLogic:PlayOutcomeText(record.entity, record.cueText, parent, outcome)
+		else
+			played = _DamageNumberPresenterLogic:PlayAt(record.entity, self.DropTemplate, parent, cue)
+		end
+		if not played then
+			self:ShowCue(unitId, (outcome == "MISS" or outcome == "BLOCK") and outcome or tostring(cue.amount or 0),
+				outcome == "CRITICAL" and Color(0.85, 0.5, 1, 1) or Color(1, 0.65, 0.25, 1))
+		end
+		-- No damage reaction or hit sound for avoidance, full absorption, or a lethal hit.
+		if outcome ~= "MISS" and outcome ~= "BLOCK" and (cue.amount or 0) > 0 and record.hp > 0 then
+			local tint = outcome == "CRITICAL" and Color(1, 0.65, 0.95, 1) or Color(1, 0.65, 0.65, 1)
+			if record.avatar then record.entity.AvatarGUIRendererComponent.Color = tint
+			else record.entity.SpriteGUIRendererComponent.Color = tint end
+			local key = "hit:" .. unitId
+			if (self.Timers[key] or 0) > 0 then _TimerService:ClearTimer(self.Timers[key]) end
+			local generation = self.Generation
+			self.Timers[key] = _TimerService:SetTimerOnce(function()
+				if generation ~= self.Generation then return end
+				self.Timers[key] = nil
+				self:ResetHitTint(record)
+			end, math.min(0.15, _ExpeditionPresentationRuleCatalogLogic:GetNumber("HIT_RETURN_SECONDS")))
+			if not record.avatar and cue.suppressAudio ~= true then
+				_ExpeditionReplayCueSupportLogic:PlayMonsterSfx(record.monsterId, "damage")
+			end
+		end
+		if outcome ~= "MISS" and outcome ~= "BLOCK" and (cue.amount or 0) > 0 and cue.suppressAudio ~= true then
+			local shakeKey = _ScreenShakePresenterLogic:ResolveHitShakeKey(cue.critical == true, cue.bossImpact == true)
+			if shakeKey ~= "" then _ScreenShakePresenterLogic:PlayLocalGated(parent, shakeKey) end
+		end
+		if _DamageNumberPresenterLogic.TraceEnabled then
+			log("DE-PLACEMENT HIT_PRESENTED target=" .. unitId .. " outcome=" .. outcome
+				.. " amount=" .. tostring(cue.amount or 0) .. " absorbed=" .. tostring(cue.absorbed or 0)
+				.. " played=" .. tostring(played) .. " motion=" .. tostring(record.motionKind))
 		end
 	end
 

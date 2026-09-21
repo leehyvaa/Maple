@@ -1,0 +1,131 @@
+test_clock_utc_rollback_preserves_mailbox_cooldown_and_recovery (__main__.PersonalMailAckRegression.test_clock_utc_rollback_preserves_mailbox_cooldown_and_recovery) ... ERROR
+test_clock_utc_rollback_preserves_idle_lost_hint_reconciliation (__main__.PersonalMailAckRegression.test_clock_utc_rollback_preserves_idle_lost_hint_reconciliation) ... ERROR
+test_clock_utc_forward_jumps_cannot_amplify_explicit_reads (__main__.PersonalMailAckRegression.test_clock_utc_forward_jumps_cannot_amplify_explicit_reads) ... ERROR
+test_clock_frozen_utc_does_not_stall_exhaustion_recovery (__main__.PersonalMailAckRegression.test_clock_frozen_utc_does_not_stall_exhaustion_recovery) ... ERROR
+test_clock_known_due_delivery_remains_utc_authoritative_after_forward_jump (__main__.PersonalMailAckRegression.test_clock_known_due_delivery_remains_utc_authoritative_after_forward_jump) ... ok
+test_clock_reconciliation_cannot_deliver_early_after_utc_rollback (__main__.PersonalMailAckRegression.test_clock_reconciliation_cannot_deliver_early_after_utc_rollback) ... ERROR
+
+======================================================================
+ERROR: test_clock_utc_rollback_preserves_mailbox_cooldown_and_recovery (__main__.PersonalMailAckRegression.test_clock_utc_rollback_preserves_mailbox_cooldown_and_recovery)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\economy\personal_mail_ack_regression.py", line 568, in test_clock_utc_rollback_preserves_mailbox_cooldown_and_recovery
+    self.lua.execute("""
+    ~~~~~~~~~~~~~~~~^^^^
+        setQueue({})
+        ^^^^^^^^^^^^
+    ...<14 lines>...
+        assert(getAttempts == 2 and saveAttempts == 1 and casAttempts == 1 and persistedMail == durable)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    """)
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:12: UTC rollback blocked an elapsed-time refresh
+stack traceback:
+	[string "<python>"]:12: in main chunk
+	[C]: in function 'assert'
+
+======================================================================
+ERROR: test_clock_utc_rollback_preserves_idle_lost_hint_reconciliation (__main__.PersonalMailAckRegression.test_clock_utc_rollback_preserves_idle_lost_hint_reconciliation)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\economy\personal_mail_ack_regression.py", line 589, in test_clock_utc_rollback_preserves_idle_lost_hint_reconciliation
+    self.lua.execute("""
+    ~~~~~~~~~~~~~~~~^^^^
+        setQueue({})
+        ^^^^^^^^^^^^
+    ...<8 lines>...
+        assert(saveAttempts == 1 and casAttempts == 1 and #globalState().deliveries == 0)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    """)
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:10: UTC rollback stalled idle reconciliation
+stack traceback:
+	[string "<python>"]:10: in main chunk
+	[C]: in function 'assert'
+
+======================================================================
+ERROR: test_clock_utc_forward_jumps_cannot_amplify_explicit_reads (__main__.PersonalMailAckRegression.test_clock_utc_forward_jumps_cannot_amplify_explicit_reads)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\economy\personal_mail_ack_regression.py", line 604, in test_clock_utc_forward_jumps_cannot_amplify_explicit_reads
+    self.lua.execute("""
+    ~~~~~~~~~~~~~~~~^^^^
+        setQueue({})
+        ^^^^^^^^^^^^
+    ...<9 lines>...
+        assert(getAttempts == 2 and saveAttempts == 0 and casAttempts == 0 and mailCount() == 0)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    """)
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:9: UTC jumps bypassed the elapsed read ceiling
+stack traceback:
+	[string "<python>"]:9: in main chunk
+	[C]: in function 'assert'
+
+======================================================================
+ERROR: test_clock_frozen_utc_does_not_stall_exhaustion_recovery (__main__.PersonalMailAckRegression.test_clock_frozen_utc_does_not_stall_exhaustion_recovery)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\economy\personal_mail_ack_regression.py", line 620, in test_clock_frozen_utc_does_not_stall_exhaustion_recovery
+    self.lua.execute("""
+    ~~~~~~~~~~~~~~~~^^^^
+        local nativeGet = globalStorage.GetAndWait
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<10 lines>...
+        assert(mailboxResponse.ok and getAttempts == 2 and saveAttempts == 1 and casAttempts == 1)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    """)
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:11: frozen UTC suppressed a bounded retry
+stack traceback:
+	[string "<python>"]:11: in main chunk
+	[C]: in function 'assert'
+
+======================================================================
+ERROR: test_clock_reconciliation_cannot_deliver_early_after_utc_rollback (__main__.PersonalMailAckRegression.test_clock_reconciliation_cannot_deliver_early_after_utc_rollback)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\economy\personal_mail_ack_regression.py", line 653, in test_clock_reconciliation_cannot_deliver_early_after_utc_rollback
+    self.lua.execute("""
+    ~~~~~~~~~~~~~~~~^^^^
+        local due = now + 10000
+        ^^^^^^^^^^^^^^^^^^^^^^^
+    ...<12 lines>...
+        assert(getAttempts == 3 and mailCount() == 1 and saveAttempts == 1 and casAttempts == 1)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    """)
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:8: UTC rollback stalled known-queue reconciliation
+stack traceback:
+	[string "<python>"]:8: in main chunk
+	[C]: in function 'assert'
+
+----------------------------------------------------------------------
+Ran 6 tests in 10.069s
+
+FAILED (errors=5)

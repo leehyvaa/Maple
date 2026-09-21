@@ -16,6 +16,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			if actor == nil then
 				break
 			end
+			if actor.ok == false then return actor end
 			if actor.kind == "DIMENSIONAL_BOSS" then
 				local stepResult = self:SupportAdvanceDimensionalBossStep(run, partyId, graphSchemaVersion, runRuleVersion, runRulesVersion)
 				if stepResult.ok ~= true then
@@ -121,8 +122,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				return { ok = false, code = fired.code, run = run, stopReason = run.stopReason }
 			end
 			npc = run.parties[npc.partyId]
-			self:SupportResolveNpcStopReason(run, npc, fired)
-			return { ok = true }
+				local resolved = self:SupportResolveNpcStopReason(run, npc, fired)
+				if not resolved.ok then return resolved end
+				return { ok = true }
 		end
 		-- While the node function is deferred and still on cooldown/busy, the NPC stays put and
 		-- waits in place; moving away would clear the defer and strand the node function behind a
@@ -142,8 +144,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 					return { ok = false, code = waitResult.code, run = run, stopReason = run.stopReason }
 				end
 				npc = run.parties[npc.partyId]
-				self:SupportResolveNpcStopReason(run, npc, waitResult)
-				return { ok = true }
+					local resolved = self:SupportResolveNpcStopReason(run, npc, waitResult)
+					if not resolved.ok then return resolved end
+					return { ok = true }
 			end
 		end
 		local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(runRuleVersion or run.runRuleVersion or "")
@@ -229,8 +232,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		if command ~= "MOVE_PARTY" or result.stopReason ~= "NONE" then
 			self:SupportClearNpcStrategyObjective(npc)
 		end
-		self:SupportResolveNpcStopReason(run, npc, result)
-		return { ok = true }
+			local resolved = self:SupportResolveNpcStopReason(run, npc, result)
+			if not resolved.ok then return resolved end
+			return { ok = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -287,7 +291,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		if command == "ENCOUNTER_CHOICE" then
 			self:SupportClearNpcStrategyObjective(npc); return { command = command, argument = argument }
 		end
-		if command == "WAIT" or command == "RESOLVE_BOSS_TICK" or command == "WATCH_REST"
+		if command == "WAIT" or command == "RESOLVE_BOSS_TICK" or command == "AMBUSH" or command == "REMOVE_TRACE"
 			or command == "USE_CENTRAL_GATE" or command == "OPEN_REST_PORTS"
 			or command == "EMERGENCY_ESCAPE" or command == "ROUT" then
 			self:SupportClearNpcStrategyObjective(npc); return { command = command, argument = "" }
@@ -301,56 +305,60 @@ script ManualExplorationSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportResolveNpcStopReason(table run, table npc, table result)
+	method table SupportResolveNpcStopReason(table run, table npc, table result)
+		-- NPCs in a manual run use the same authoritative outcomes and bag as AI-controlled runs.
 		if result.stopReason == "NODE_FUNCTION_COOLDOWN" or result.stopReason == "NODE_FUNCTION_BUSY" then
 			-- Not an error: the node function is unavailable this turn. The defer already kept the
 			-- NPC at the node; the next scheduler observation auto-fires when the cooldown expires.
 			run.stopReason = "NONE"
 		elseif result.stopReason == "MINIGAME" then
-			local minigamePhaseLimit = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_MINIGAME_PHASE_LIMIT")
-			local minigameScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_MINIGAME_SCORE")
-			for phaseIndex = 1, minigamePhaseLimit do
-				if npc.pendingActivity == nil or npc.pendingActivity.kind ~= "FARMING" then
-					break
-				end
-				local miniResult = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run,
-					npc,
-					tostring(npc.pendingActivity.activityToken)
-					.. ":" .. npc.pendingActivity.miniGameKind .. ":"
-					.. tostring(minigameScore))
-				if not miniResult.ok or not miniResult.continueMiniGame then
-					break
-				end
+			local miniStop = _AutoExplorationCombatLogic:ResolveAutoMiniGame(run, npc, { miniGameCount = 0 })
+			if miniStop ~= "NONE" then
+				return { ok = false, code = miniStop, run = run, stopReason = "SIMULATION_ERROR" }
 			end
 			run.stopReason = "NONE"
 		elseif result.stopReason == "EVENT_PRESENTATION" then
 			local npcEventChoice = npc.pendingActivity ~= nil and npc.pendingActivity.triggerAvailable == true
 				and "ACTIVATE_TRIGGER" or "AUTO"
-			_ManualExplorationActivityDomainLogic:ResolveEventActivity(run, npc, npcEventChoice)
-			run.stopReason = "NONE"
+			local eventResult = _ManualExplorationActivityDomainLogic:ResolveEventActivity(run, npc, npcEventChoice)
+			if eventResult == nil or eventResult.ok ~= true then
+				return { ok = false, code = eventResult ~= nil and eventResult.code or "EVENT_FAILED",
+					run = run, stopReason = "SIMULATION_ERROR" }
+			end
+			local eventStop = eventResult.stopReason or "NONE"
+			if eventStop == "REPLAY" or eventStop == "MINIGAME" or eventStop == "NPC_SQUAD_COLLISION"
+				or eventStop == "SETTLEMENT" then
+				return self:SupportResolveNpcStopReason(run, run.parties[npc.partyId], { stopReason = eventStop })
+			end
+			run.stopReason = eventStop
 		elseif result.stopReason == "REPLAY" then
-			local survived = (_ExplorationRunQueryLogic:PartyPower(npc) + ((run.seed + run.turn
-				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_TURN_WEIGHT"))
-				% _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_ROLL_RANGE")))
-				>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_THRESHOLD")
-			-- Off-screen NPC squads have no rendered replay, so boss resolution falls back to the
-			-- deterministic power proxy for their share of the shared boss HP.
-			local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, npc, survived)
-			if battleResolved == nil or battleResolved.ok ~= true then
-				log_error("DE-NPC NODE_BATTLE_RESOLVE_FAILED party=" .. tostring(npc.partyId)
-					.. " code=" .. tostring(battleResolved ~= nil and battleResolved.code or "NIL"))
-				run.stopReason = "NONE"
-				return
+			-- NPC parties use the same headless combat, drop-source recording and carried-item materializer
+			-- as automatic/player parties. Off-screen only suppresses presentation; it does not change loot.
+			local combat = _AutoExplorationCombatLogic:ResolveAutoMonsterBattle(run, npc, run.dungeonId or "",
+				{ combatCount = 0 })
+			if combat ~= "NONE" and combat ~= "SETTLEMENT" and combat ~= "BOSS_SESSION_WAITING"
+				and combat ~= "COMBAT_DEFEAT_PUSHBACK" then
+				log_error("DE-NPC COMBAT_RESOLVE_FAILED party=" .. tostring(npc.partyId)
+					.. " code=" .. tostring(combat))
+				return { ok = false, code = combat, run = run, stopReason = "SIMULATION_ERROR" }
 			end
-			if not survived and npc.bossEngaged ~= true then
-				local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
-				if not isSymmetry then
-					npc.state = "DEFEATED"
+			if combat == "SETTLEMENT" then
+				local playerParty = run.parties ~= nil and run.parties[run.playerPartyId] or nil
+				if run.state == "TIMEOUT"
+					or _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(playerParty, run) then
+					run.stopReason = "SETTLEMENT"
+				else
+					run.stopReason = "NONE"
 				end
+			else
+				run.stopReason = "NONE"
 			end
-			run.stopReason = "NONE"
 		elseif result.stopReason == "NPC_SQUAD_COLLISION" then
-			_ManualExplorationEncounterDomainLogic:ResolveNpcSquadCollision(run, npc)
+			local collision = _ManualExplorationEncounterDomainLogic:ResolveNpcSquadCollision(run, npc)
+			if collision ~= nil and collision.ok == false then
+				return { ok = false, code = collision.code, run = run, stopReason = "SIMULATION_ERROR" }
+			end
+			npc = run.parties[npc.partyId]
 			if npc.deferredNodeFunction ~= true then
 				npc.deferredNodeReason = ""
 			end
@@ -371,6 +379,13 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				run.stopReason = "NONE"
 			end
 		end
+		npc = run.parties[npc.partyId]
+		local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, npc)
+		if not carried.ok then
+			return { ok = false, code = "NPC_CARGO_" .. tostring(carried.code) .. "_FAILED",
+				run = run, stopReason = "SIMULATION_ERROR" }
+		end
+		return { ok = true, code = "OK", run = run, stopReason = run.stopReason }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -488,6 +503,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 			guard += 1
 			local advanceResult = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			if advanceResult ~= nil and advanceResult.ok == false then
+				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
+			end
 			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
 				run.stopReason = "REPLAY"
 				return nil
@@ -537,6 +555,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			end
 			guard += 1
 			local advanceResult = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			if advanceResult ~= nil and advanceResult.ok == false then
+				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
+			end
 			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
 				run.stopReason = "REPLAY"
 				return nil
@@ -583,6 +604,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			end
 			guard += 1
 			local advanceResult = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			if advanceResult ~= nil and advanceResult.ok == false then
+				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
+			end
 			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
 				run.stopReason = "REPLAY"
 				return nil

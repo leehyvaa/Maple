@@ -250,6 +250,7 @@ script CharacterMetaApplicationLogic extends Logic
 				ability = character.ability or 0, potential = character.potential or 0, stats = character.stats,
 				uniqueSkillId = character.uniqueSkillId or "", uniqueSkillGrade = character.uniqueSkillGrade or "",
 				uniqueSkillLevel = character.uniqueSkillLevel or 1, growthPolicy = character.growthPolicy,
+				equippedUniqueSkillId = character.equippedUniqueSkillId or "",
 				injury = character.injury,
 				personalityTag = (character.personalityTag == "CHARISMATIC" and "NOBLE" or (character.personalityTag == "CUNNING" and "KEEN" or (character.personalityTag or ""))),
 				roleTag = character.roleTag or "",
@@ -465,13 +466,14 @@ script CharacterMetaApplicationLogic extends Logic
 				else
 					local trimmed, replaced = string.gsub(displayName, "^%s*(.-)%s*$", "%1")
 					code = _CharacterMetaDomainLogic:ValidateBaseName(data, characterId, trimmed)
+					local spent = nil
 					if code == "OK" then
-						-- One rename ticket per committed change. Retrying the same operationId
-						-- cannot double spend because the wallet receipt guards the deduction.
-						local spent = resources:SpendWalletOnce("rename:" .. operationId, { rename_token = 1 })
+						-- The wallet receipt can outlive the mixed character-meta history.
+						-- Only a fresh debit may apply the name change, not a successful replay.
+						spent = resources:SpendWalletOnce("rename:" .. operationId, { rename_token = 1 })
 						if not spent.ok then code = spent.code end
 					end
-					if code == "OK" then
+					if code == "OK" and spent ~= nil and spent.mutated == true then
 						_CharacterMetaDomainLogic:ApplyRename(data, character, trimmed, operationId)
 						characters:ReplaceData(data)
 						local committed = self:CommitUnitOfWork(unitOfWork,
@@ -597,7 +599,9 @@ script CharacterMetaApplicationLogic extends Logic
 						local spent = resources:SpendWalletOnce("appearance:" .. operationId, { appearance_token = 1 })
 						if not spent.ok then
 							code = spent.code
-						else
+						elseif spent.mutated == true then
+							-- A retained wallet receipt also suppresses the appearance mutation
+							-- after the character-meta receipt has left its bounded history.
 							local previousAppearance = character.appearance or {}
 							character.appearance = _CharacterMetaDomainLogic:BuildAppearanceFromSelection(
 								owner.PlayerComponent.ProfileCode, characterId, selection,

@@ -15,7 +15,7 @@ class CheckpointArchiveRegression(unittest.TestCase):
     def setUpClass(cls):
         cls.h = create_harness()
         cls.lua = cls.h.lua
-        cls.h.load_class('MasterDataValueLogic', {'CopyValue', 'CopyJsonSafe'})
+        cls.h.load_class('MasterDataValueLogic', {'CopyValue', 'CopyJsonSafe', 'ContainsEveryKey'})
         cls.h.load_class('ExplorationCheckpointStorageLogic')
         cls.h.load_class('AutoSnapshotRetentionLogic', {'SaveArchive', 'LoadArchive', 'DeleteArchive'})
 

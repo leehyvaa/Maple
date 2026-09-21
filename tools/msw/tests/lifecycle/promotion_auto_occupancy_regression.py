@@ -34,7 +34,8 @@ selections = {
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog", "GetMaxLevel"},
-    "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount"},
+    "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
+        "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
     "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetMaxPromotion"},
     "ResourceLedgerCatalogLogic": None,
@@ -76,6 +77,10 @@ skill.SystemRules = lua.table_from({r["ruleId"]: float(r["numberValue"]) for r i
     if r["enabled"] == "true" and r["numberValue"]})
 skill.SlotUnlocks = lua.table_from([{"minPromotion": int(r["minPromotion"]), "slotCount": int(r["slotCount"])}
     for r in rows("SkillSlotUnlockData.csv") if r["enabled"] == "true"], recursive=True)
+# Promotion eligibility invokes the real unique-level normalization before charging.
+power = skill.ParseSkillPowerScoreData(skill, dataset("SkillPowerScoreData.csv"), skill.SystemRules)
+assert power and power.powerScores is not None
+skill.PowerScores = power.powerScores
 skill.IsReady = True
 g.starter = lua.table_from(rows("StarterRosterData.csv")[0])
 life = g._CharacterLifecycleCatalogLogic

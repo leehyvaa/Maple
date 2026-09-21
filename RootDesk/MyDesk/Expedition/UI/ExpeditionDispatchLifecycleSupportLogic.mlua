@@ -137,6 +137,18 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				-- Invokes SelectGrade with the value captured for this button.
 				view:SelectGrade("HIGHEST")
 			end)
+		if isvalid(view.MutationButton) then
+			view.Handlers.mutation = _UIScreenStateLogic:BindClick(view.Handlers, view.MutationButton.Entity,
+				function()
+					view:SelectGrade("MUTATION")
+				end)
+		end
+		if isvalid(view.EditDifficultyButton) then
+			view.Handlers.editDifficulty = _UIScreenStateLogic:BindClick(view.Handlers, view.EditDifficultyButton.Entity,
+				function()
+					view:OpenDifficultyEdit()
+				end)
+		end
 		view.Handlers.dungeon1 = _UIScreenStateLogic:BindClick(view.Handlers, view.Dungeon1Button.Entity,
 			function()
 				-- Invokes SelectDungeon with the value captured for this button.
@@ -284,6 +296,13 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.024")
 				.. pageSuffix)
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.025"))
+		if isvalid(view.MutationButton) then
+			view:SetButtonText(view.MutationButton,
+				grade == "MUTATION"
+					and (_PresentationCopyCatalogLogic:Text("ui.dispatch.094")
+					.. pageSuffix)
+					or _PresentationCopyCatalogLogic:Text("ui.dispatch.094"))
+		end
 		for index, button in ipairs(dungeonButtons) do
 			view:RenderDungeonButton(button, index)
 		end
@@ -304,6 +323,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.SessionActive = false
 		view._T.dispatchReadId = ""
 		view._T.dispatchReadScope = ""
+		view._T.pendingMutationTheme = ""
+		_MutationDifficultyEditUILogic:Close()
 		_UIScreenRequestSessionLogic:Close(view._T.dispatchSession)
 		view._T.dispatchSession = _UIScreenRequestSessionLogic:Begin()
 		view:CancelMemberCascade()
@@ -327,6 +348,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.SessionActive = false
 		view.RosterAvatarsReady = false
 		view.RequestPhase = "IDLE"
+		view._T.pendingMutationTheme = ""
+		_MutationDifficultyEditUILogic:Close()
 		if view.AvatarRevealTimerId > 0 then
 			_TimerService:ClearTimer(view.AvatarRevealTimerId)
 		end
@@ -436,6 +459,28 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			_ExpeditionDispatchRosterViewSupportLogic:ApplyPresetResult(view, envelope)
 			return
 		end
+		local ownsMutationConfig = operation == "SetMutationConfig"
+			and view.RequestPhase == "COMMAND:MUTATION_CONFIG"
+		if ownsMutationConfig then
+			if not _UIScreenRequestSessionLogic:Accept(view._T.dispatchSession, operation, envelope.clientActionId) then return end
+			view.RequestPhase = "IDLE"
+			view._T.pendingMutationTheme = ""
+			if envelope.ok ~= true then
+				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code)
+				view:RefreshDungeonSelection()
+				return
+			end
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+			if type(payload) ~= "table" or type(payload.mutationConfigs) ~= "table" then
+				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
+				view:RefreshDungeonSelection()
+				return
+			end
+			view:ApplyMutationConfigs(payload.mutationConfigs)
+			if view.Snapshot ~= nil then view.Snapshot.mutationConfigs = view.MutationConfigs end
+			log("DE-DISPATCH MUTATION_CONFIG_CONFIRMED")
+			return
+		end
 		local decodedDispatchPayload = nil
 		if operation == "GetDispatchData" then
 			if (view._T.dispatchReadId or "") == "" or envelope.clientActionId ~= view._T.dispatchReadId then return end
@@ -492,8 +537,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			end
 			view.RequestPhase = "COMMAND:CLAIM_MANUAL_EMERGENCY"
 			_GameRequestBridgeExplorationLogic:RequestClaimResult(claimBridge,
-				view.PendingManualEmergencyRunId, envelope.currentVersion,
-				"dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid())
+				view.PendingManualEmergencyRunId, envelope.currentVersion, _SupportDiagnosticLogic:BeginRequest("ClaimResult", "dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid(), "RUN", view.PendingManualEmergencyRunId))
 			log("DE-DISPATCH MANUAL_EMERGENCY_ABANDONED runId=" .. tostring(view.PendingManualEmergencyRunId)
 				.. " version=" .. tostring(envelope.currentVersion))
 			return
@@ -538,6 +582,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
 			return
 		end
+		view:ApplyMutationConfigs(view.Snapshot.mutationConfigs or { schemaVersion = 1 })
 		if not view:LoadCatalog() then
 			view.RequestPhase = "IDLE"
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")

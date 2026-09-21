@@ -182,7 +182,8 @@ script ExplorationPartyHpDomainLogic extends Logic
 		local parts = { tostring(party.memberHpBp ~= nil),
 			tostring(party.memberHpBp ~= nil and party.memberHpBp.schemaVersion or "nil"),
 			tostring(party.averageMemberHpPercent), tostring(party.hpPercent),
-			tostring(party.ambushBonusBp) }
+			tostring(party.ambushBonusBp), tostring(party.ambushBuff == true),
+			tostring(party.ambushNodeId), tostring(party.nodeId) }
 		for _, characterId in ipairs(canonical.orderedIds) do
 			table.insert(parts, characterId)
 			table.insert(parts, tostring(party.memberHpBp ~= nil
@@ -352,6 +353,7 @@ script ExplorationPartyHpDomainLogic extends Logic
 			return { ok = false, code = "MEMBER_HP_AMBUSH_INVALID" }
 		end
 		local snapshots = _AsyncSnapshotLogic:CopyValue(hpPlan.snapshots)
+		-- Tactical ambush only changes exploration sensing. Surprise damage is decided by encounter detection.
 		for _, snapshot in ipairs(snapshots) do
 			snapshot.currentHpBp = hpPlan.memberHpBp[snapshot.characterId]
 			snapshot.modifiers = snapshot.modifiers or {}

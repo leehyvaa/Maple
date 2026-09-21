@@ -72,18 +72,180 @@ script SharedStorageLogic extends Logic
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 		if storage == nil then return { ok = false, code = "STORAGE_UNAVAILABLE", value = "" } end
+		local lastNativeCode = 0
 		for attempt = 1, 3 do
+			local storageObservation = nil
+			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"SHARED_GET", "GetAndWait", nil, 1, "", attempt) end)
 			local errorCode, value = storage:GetAndWait(key)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, errorCode, value) end)
+			lastNativeCode = errorCode
 			if errorCode == 0 or errorCode == self:MissingCode() then
 				local resolved = errorCode == self:MissingCode() and "" or (value or "")
 				self.LastKnownGood[self:CacheKey(storageName, key)] = resolved
 				return { ok = true, code = "OK", value = resolved, missing = errorCode == self:MissingCode() }
 			end
+			-- Exhaustion is not a transient transport retry; retain stale/failed evidence for the caller.
+			if errorCode == 1000005 then break end
 			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
 		local fallback = self.LastKnownGood[self:CacheKey(storageName, key)]
-		if fallback ~= nil then return { ok = true, code = "LAST_KNOWN_GOOD", value = fallback, stale = true } end
-		return { ok = false, code = "STORAGE_READ_FAILED", value = "", retryable = true }
+		if fallback ~= nil then
+			pcall(function()
+				local observation = _DiagnosticLogLogic:BeginStorageObservation("SHARED_STALE_FALLBACK", "Activity", nil, 0, "", 1)
+				_DiagnosticLogLogic:FinishStorageObservation(observation, 0, "")
+			end)
+		end
+		if fallback ~= nil then return { ok = true, code = "LAST_KNOWN_GOOD", value = fallback, stale = true,
+			nativeCode = lastNativeCode, resourceExhausted = lastNativeCode == 1000005,
+			retryable = lastNativeCode ~= 1000005 } end
+		return { ok = false, code = "STORAGE_READ_FAILED", value = "", nativeCode = lastNativeCode,
+			resourceExhausted = lastNativeCode == 1000005, retryable = lastNativeCode ~= 1000005 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method any GetUserStorage(Entity owner)
+		return _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadAccountInspectionKeys(string profileCode, table keys)
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"ACCOUNT_INSPECTION_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
+		local code, pages = storage:BatchGetAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		if code ~= 0 or pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
+		return _MasterDataValueLogic:ReadStoragePages(pages)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadAccountDirectoryPages()
+		-- Returns a native read cursor without opening any account domain or session keys.
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_LIST","GetPagesAndWait",nil,0,"",1) end)
+		local code,pages=_DataStorageService:GetUserDataStoragePagesAndWait()
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") _DiagnosticLogLogic:TrackStorageReadPages(observation,pages) end)
+		return {code=code,pages=pages}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadLiveOpsPages(string storageName, string tag)
+		-- Only dedicated operation records are enumerable through this port.
+		local tags={DE_OPERATOR_CASES_V1="case",DE_OPERATOR_BULK_MAIL_V1="job",DE_LIVEOPS_OBSERVATIONS_V1="sample"}
+		if tags[storageName]~=tag then return {code=-1} end
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_LIST","GetPagesAndWait",nil,0,"",1) end)
+		local code,pages=_DataStorageService:GetGlobalDataStorage(storageName):GetPagesAndWait(tag)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") _DiagnosticLogLogic:TrackStorageReadPages(observation,pages) end)
+		return {code=code,pages=pages}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadLiveOpsRecord(string storageName, string key, string id)
+		-- Read a typed operation record without interpreting its human workflow state.
+		local tags={DE_OPERATOR_CASES_V1="case",DE_OPERATOR_BULK_MAIL_V1="job"}
+		local tag=tags[storageName]
+		if tag==nil or key~=tag..":"..id or #id<8 or #id>64 or string.match(id,"^[%w%-]+$")==nil then return {ok=false,code="RECORD_ID_INVALID"} end
+		local loaded=self:Get(storageName,key)
+		if not loaded.ok or loaded.stale then return {ok=false,code="RECORD_READ_FAILED"} end
+		local ok,data=pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not ok or type(data)~="table" or data.schemaVersion~=1 or data.id~=id then return {ok=false,code="RECORD_INVALID"} end
+		return {ok=true,raw=loaded.value,data=data}
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer WriteLiveOpsRecord(string storageName, string key, string tag, string raw)
+		-- Callers own immutable GUID creation or retry the exact same observation bytes.
+		local tags={DE_OPERATOR_CASES_V1="case",DE_OPERATOR_BULK_MAIL_V1="job",DE_LIVEOPS_OBSERVATIONS_V1="sample"}
+		if tags[storageName]~=tag or string.sub(key,1,#tag+1)~=tag..":" or #raw>30000 then return -1 end
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_RECORD","SetByInfoAndWait",{[key]=raw},1,"",1) end)
+		local code=_DataStorageService:GetGlobalDataStorage(storageName):SetByInfoAndWait(DataStorageKeyInfo(key,"",tag),raw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		return code
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer DeleteLiveOpsObservation(string key)
+		-- Retention never accepts an account namespace or an arbitrary global storage name.
+		if string.sub(key,1,7)~="sample:" then return -1 end
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_RECORD","DeleteAndWait",nil,1,"",1) end)
+		local code=_DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_OBSERVATIONS_V1"):DeleteAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		return code
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReserveOperatorAuditSequence(string storageName, string day)
+		local index = _DataStorageService:GetSortableDataStorage(storageName .. "_INDEX_V2")
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"AUDIT_INDEX_WRITE", "IncreaseAndWait", nil, 1, "", 1) end)
+		local code, sequence = index:IncreaseAndWait(day, 1)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		return { ok = code == 0, code = "AUDIT_INDEX_FAILED", nativeCode = code, sequence = sequence,
+			resourceExhausted = code == 1000005, retryable = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadOperatorAuditPartition(string storageName, string day, integer maxRecords)
+		local counter = _DataStorageService:GetSortableDataStorage(storageName .. "_INDEX_V2")
+		local indexObservation = nil
+		pcall(function() indexObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"AUDIT_INDEX_READ", "GetAndWait", nil, 1, "", 1) end)
+		local code, count = counter:GetAndWait(day)
+		-- The Sortable integer is one scalar, not a serialized account payload.
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(indexObservation, code, "") end)
+		if code ~= 0 or count == nil or count < 1 then return { ok = false } end
+		local keys = {}
+		local upper = math.min(count, maxRecords)
+		for sequence = upper, math.max(1, upper - 49), -1 do table.insert(keys, day .. ":record:" .. tostring(sequence)) end
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"AUDIT_PARTITION_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
+		local readCode, pages = storage:BatchGetAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, readCode, "") end)
+		if readCode ~= 0 or pages == nil then return { ok = false } end
+		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
+		local read = _MasterDataValueLogic:ReadStoragePages(pages)
+		read.keys = keys
+		return read
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ElectInitializer(string storageName, string key)
+		if storageName ~= "DE_LIVEOPS_INIT_V1" then
+			return { ok = false, code = "INITIALIZER_NAMESPACE_INVALID" }
+		end
+		local storage = _DataStorageService:GetSortableDataStorage(storageName)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"INITIALIZER_ELECTION", "IncreaseAndWait", nil, 1, "", 1) end)
+		local code, ticket = storage:IncreaseAndWait(key, 1)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		return { ok = code == 0 and ticket == 1, nativeCode = code }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetOnce(string storageName, string key, string value)
+		-- For a uniquely elected initializer only. Retrying an unconditional Set after a timeout
+		-- could overwrite another server's newer CAS result.
+		local maxBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
+		if maxBytes <= 0 or #value > maxBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE" } end
+		storageName = self:ResolveStorageName(storageName)
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		if storage == nil then return { ok = false, code = "STORAGE_UNAVAILABLE" } end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SHARED_INITIALIZE", "SetAndWait", { [key] = value }, 1, "", 1) end)
+		local code = storage:SetAndWait(key, value)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		return { ok = code == 0, code = code == 0 and "OK" or "STORAGE_WRITE_FAILED", nativeCode = code }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -95,12 +257,20 @@ script SharedStorageLogic extends Logic
 		if self:ShouldInjectFailure("SET") then return { ok = false, code = "STORAGE_WRITE_FAILED", retryable = true, injected = true } end
 		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 		if storage == nil then return { ok = false, code = "STORAGE_UNAVAILABLE" } end
+		local lastNativeCode = 0
 		for attempt = 1, 3 do
+			local storageObservation = nil
+			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"SHARED_SET", "SetAndWait", { value }, 1, "", attempt) end)
 			local errorCode = storage:SetAndWait(key, value)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, errorCode, "") end)
+			lastNativeCode = errorCode
 			if errorCode == 0 then self.LastKnownGood[self:CacheKey(storageName, key)] = value or "" return { ok = true, code = "OK" } end
+			if errorCode == 1000005 then break end
 			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
-		return { ok = false, code = "STORAGE_WRITE_FAILED", retryable = true }
+		return { ok = false, code = "STORAGE_WRITE_FAILED", nativeCode = lastNativeCode,
+			resourceExhausted = lastNativeCode == 1000005, retryable = lastNativeCode ~= 1000005 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -112,10 +282,16 @@ script SharedStorageLogic extends Logic
 		if self:ShouldInjectFailure("CAS") then return { ok = false, code = "STORAGE_UPDATE_FAILED", retryable = true, value = "", injected = true } end
 		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 		if storage == nil then return { ok = false, code = "STORAGE_UNAVAILABLE", value = "" } end
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"SHARED_CAS", "UpdateAndWait", { newValue }, 1, "", 1) end)
 		local errorCode, value = storage:UpdateAndWait(key, expectedValue or "", newValue)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, errorCode, "") end)
 		if errorCode == 0 then self.LastKnownGood[self:CacheKey(storageName, key)] = newValue or "" return { ok = true, code = "OK", value = value or "" } end
-		if errorCode == self:ConflictCode() then return { ok = false, code = "STORAGE_CONFLICT", conflict = true, retryable = true, value = value or "" } end
-		return { ok = false, code = "STORAGE_UPDATE_FAILED", retryable = true, value = value or "" }
+		if errorCode == self:ConflictCode() then return { ok = false, code = "STORAGE_CONFLICT", conflict = true,
+			nativeCode = errorCode, retryable = true, value = value or "" } end
+		return { ok = false, code = "STORAGE_UPDATE_FAILED", nativeCode = errorCode,
+			resourceExhausted = errorCode == 1000005, retryable = errorCode ~= 1000005, value = value or "" }
 	end
 
 end

@@ -92,9 +92,34 @@ script UILargeScreenLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PrepareReferenceChrome(string screen)
+		-- Background-only artwork belongs before controls, including Maker-normalized imports.
+		local rootPath = screen == "SETTINGS" and "/ui/HeadquartersUI/SettingsRoot/Window/Content"
+			or (screen == "OBJECTIVES" and "/ui/QuestAchievementUI/ScreenRoot/SafeArea/Window" or "")
+		if rootPath ~= "" then
+			local root = _EntityService:GetEntityByPath(rootPath)
+			for _, name in ipairs({"ThemeHeader", "ThemeAudioPanel"}) do
+				local decoration = isvalid(root) and root:GetChildByName(name) or nil
+				if isvalid(decoration) then _UILogic:SetSiblingIndex(decoration.UITransformComponent, 1) end
+			end
+		end
+		if screen == "SCOUT" or screen == "LIFECYCLE" then
+			local root = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window")
+			local header = root:GetChildByName("ThemeScoutHeader")
+			if isvalid(header) then
+				header.Enable = screen == "SCOUT"
+				_UILogic:SetSiblingIndex(header.UITransformComponent, 1)
+			end
+			local icon = root:GetChildByName("CloseButton"):GetChildByName("ThemeIcon")
+			if isvalid(icon) then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(screen == "SCOUT" and "80c82c8b7b484fe1bcdecaf0027f1811" or "9a38cb652d0b4cc889ae187b8f4dffda") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PrepareChrome()
 		-- Bind header widths and navigation to safe edges, independently of body padding.
 		local screen = self:GetLayoutScreen()
+		self:PrepareReferenceChrome(screen)
 		local safe = _UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
 		if screen=="PRODUCT_HOME" then self:PrepareHomeChrome() return end
 		for _, entry in ipairs(self.Entries or {}) do
@@ -129,17 +154,27 @@ script UILargeScreenLayoutLogic extends Logic
 				ht.anchoredPosition=Vector2(0,0)
 				ht.RectSize=Vector2(safe.x/t.UIScale.x,ht.RectSize.y)
 			end
+			local wh=owner:GetChildByName("WarehouseHeader")
+			if isvalid(wh) then
+				_UILogic:SetSiblingIndex(wh.UITransformComponent, 2)
+				local wt=wh.UITransformComponent
+				wt.AlignmentOption=AlignmentType.TopCenter
+				wt.Pivot=Vector2(0.5,1)
+				wt.anchoredPosition=Vector2(0,12)
+				wt.RectSize=Vector2(math.max(2600, (safe.x/t.UIScale.x)*1.35), wt.RectSize.y)
+			end
 			for i,name in ipairs({"CloseButton","BackButton","DismissBackButton","DismissHomeButton"}) do
 				if name=="BackButton" and isvalid(owner:GetChildByName("CloseButton")) then continue end
 				local button=owner:GetChildByName(name)
 				if isvalid(button) then
 					local bt=button.UITransformComponent
-					local inset=name=="DismissHomeButton" and 172 or 68
+					local inset=name=="DismissHomeButton" and 172 or 72
 					bt.AlignmentOption=AlignmentType.Center
 					bt.Pivot=Vector2(0.5,0.5)
-					bt.UIScale=Vector3(1/t.UIScale.x,1/t.UIScale.y,1)
+					local s=math.min(1/t.UIScale.x,1/t.UIScale.y)
+					bt.UIScale=Vector3(s,s,1)
 					bt.anchoredPosition=Vector2((-safe.x/2+inset-t.anchoredPosition.x)/t.UIScale.x,
-						(safe.y/2-68-t.anchoredPosition.y)/t.UIScale.y)
+						(safe.y/2-60-t.anchoredPosition.y)/t.UIScale.y)
 				end
 			end
 			self:PrepareScreenTitle(owner,screen)
@@ -250,7 +285,14 @@ script UILargeScreenLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareHomeChrome()
+		-- Reserve eight gold digits and keep the capsule outline outside all icons.
 		local owner=_UIViewportLayoutLogic.HomeWindow
+		-- Maker can retain an earlier sibling order after workspace refresh.
+		local facility = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/FacilityPanel")
+		if isvalid(facility) then
+			local title = facility:GetChildByName("Title")
+			if isvalid(title) then _UILogic:SetSiblingIndex(title.UITransformComponent, 9) end
+		end
 		_UILogic:SetSiblingIndex(owner:GetChildByName("HeaderBg").UITransformComponent,1)
 		for _,name in ipairs({"ResourceChip"}) do
 			local chip=owner:GetChildByName(name)
@@ -262,24 +304,46 @@ script UILargeScreenLayoutLogic extends Logic
 		local f=owner.UITransformComponent.UIScale.y
 		local right=safe.x/2
 		self:PlaceChrome(owner,owner:GetChildByName("SettingsButton"),right-68,y,88,88,1)
-		self:PlaceChrome(owner,owner:GetChildByName("LiveOpsButton"),right-324,y,88,88,1)
+		self:PlaceChrome(owner,owner:GetChildByName("LiveOpsButton"),right-324,y,104,104,1)
 		local mail=_EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/MailboxButton")
 		self:PlaceChrome(owner,mail,right-196,y,88,88,1)
 		self:PlaceChrome(owner,owner:GetChildByName("ExpeditionHeader"),left+24+225*f,y,450,88,f)
 		-- Identity at the safe left edge, resources centered, utility buttons at the right.
 		local resourceOrigin=-44*f
-		self:PlaceChrome(owner,owner:GetChildByName("ResourceChip"),resourceOrigin+44*f,y,632,72,f)
+		self:PlaceChrome(owner,owner:GetChildByName("ResourceChip"),resourceOrigin+44*f,y,720,72,f)
 		for _,item in ipairs({
-			{name="MesoIcon",x=-245,width=34,height=34},
-			{name="ResourceHudText",x=-148,width=140,height=50},
-			{name="EnergyIcon",x=-45,width=38,height=38},
-			{name="EnergyHudText",x=72,width=180,height=50},
-			{name="DimensionCrystalIcon",x=215,width=38,height=38},
-			{name="DimensionCrystalHudText",x=295,width=106,height=50}
+			{name="MesoIcon",x=-260,width=46,height=46},
+			{name="ResourceHudText",x=-131,width=190,height=50},
+			{name="EnergyIcon",x=4,width=46,height=46},
+			{name="EnergyHudText",x=122,width=168,height=50},
+			{name="DimensionCrystalIcon",x=257,width=46,height=46},
+			{name="DimensionCrystalHudText",x=340,width=100,height=50}
 		}) do
 			self:PlaceChrome(owner,owner:GetChildByName(item.name),resourceOrigin+item.x*f,y,item.width,item.height,f)
 		end
 		self:PlaceChrome(owner,owner:GetChildByName("StateText"),right-470,y,156,40,1)
+		local home = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME")
+		if isvalid(home) then
+			for _,name in ipairs({"ManagementButton","ManualButton","WarehouseButton","ShopButton","ScoutButton"}) do
+				self:CenterHomeNavigation(home:GetChildByName(name))
+			end
+		end
+		self:CenterHomeNavigation(owner:GetChildByName("ObjectivesButton"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CenterHomeNavigation(Entity button)
+		-- Keep labels near the button center with a fixed 24px gap after responsive layout.
+		if not isvalid(button) or button.TextGUIRendererComponent == nil then return end
+		local icon = button:GetChildByName("ThemeIcon")
+		if not isvalid(icon) then return end
+		local text = button.TextGUIRendererComponent
+		local width = text:GetPreferredWidth(text.Text) - text.Padding.left - text.Padding.right
+		if width <= 0 then return end
+		local textCenter = (text.Padding.left - text.Padding.right) / 2
+		local iconOffset = 0
+		if button.Name == "ManagementButton" then iconOffset = 10 end
+		icon.UITransformComponent.anchoredPosition = Vector2(textCenter - width / 2 - 24 - icon.UITransformComponent.RectSize.x / 2 + iconOffset, 0)
 	end
 
 	@ExecSpace("ClientOnly")

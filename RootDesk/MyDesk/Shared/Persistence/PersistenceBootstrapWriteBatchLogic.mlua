@@ -82,7 +82,14 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		-- Loads the stable-owner account and stages a one-time legacy-owner copy when needed.
 		local player = storageContext.player
 		local storage = storageContext.storage
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"BOOTSTRAP_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
 		local errorCode, pages = storage:BatchGetAndWait(keys)
+		pcall(function()
+			_DiagnosticLogLogic:FinishStorageObservation(storageObservation, errorCode, "")
+			_DiagnosticLogLogic:TrackStorageReadPages(storageObservation, pages)
+		end)
 		if errorCode ~= 0 or pages == nil then
 			return { ok = false, code = "BATCH_GET_" .. tostring(errorCode) }
 		end
@@ -94,7 +101,14 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		local foundCount = self:CountPresentPayloads(payloads, keys)
 		if foundCount == 0 and storageContext.legacyStorage ~= nil then
 			local legacyStorage = storageContext.legacyStorage
+			local legacyObservation = nil
+			pcall(function() legacyObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"LEGACY_BOOTSTRAP_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
 			local legacyCode, legacyPages = legacyStorage:BatchGetAndWait(keys)
+			pcall(function()
+				_DiagnosticLogLogic:FinishStorageObservation(legacyObservation, legacyCode, "")
+				_DiagnosticLogLogic:TrackStorageReadPages(legacyObservation, legacyPages)
+			end)
 			if legacyCode ~= 0 or legacyPages == nil then
 				return { ok = false, code = "LEGACY_BATCH_GET_" .. tostring(legacyCode) }
 			end
@@ -117,6 +131,7 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 				end
 				self:Stage(storageContext.batch, legacyPayloads, copiedKeys, "legacyOwnerCopy")
 				payloads = legacyPayloads
+				storageContext.sourceStorage = legacyStorage
 				foundCount = legacyCount
 				log("DE-DATA STORAGE_OWNER_MIGRATED legacy-owner-to-stable-owner keys="
 					.. tostring(legacyCount))

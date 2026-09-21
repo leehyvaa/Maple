@@ -60,6 +60,7 @@ script GameRequestBridgeSessionLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({}) then return end
 		local callerUserId = senderUserId
 		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestStartupSmokeAfterLoad", function()
+			if _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, callerUserId, _UtilLogic:NewGuid()) ~= "OK" then return end
 			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
 			if manager == nil or not manager.LoadSucceeded or not manager.RequestReady then return end
 			_TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()

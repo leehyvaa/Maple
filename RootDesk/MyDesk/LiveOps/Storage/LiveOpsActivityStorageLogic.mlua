@@ -1,0 +1,68 @@
+@Logic
+script LiveOpsActivityStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean RecordDay(Entity owner, number createdAtUtcMs)
+		-- A durable UTC activity marker is independent of the bounded diagnostic response sample.
+		if not isvalid(owner) or owner.PlayerComponent==nil then return false end
+		local profile=owner.PlayerComponent.ProfileCode
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		local day=math.floor(now/86400000)
+		self._T.days=self._T.days or {} self._T.retry=self._T.retry or {}
+		if self._T.days[profile]==day then return true end
+		if (self._T.retry[profile] or 0)>now then return false end
+		self._T.retry[profile]=now+30000
+		local key="opsactivity:"..tostring(day)
+		local storage=_DataStorageService:GetUserDataStorage(profile)
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","GetAndWait",nil,1,"",1) end)
+		local code,raw=storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,raw) end)
+		if code==0 and type(raw)=="string" and raw~="" then
+			local decoded,previous=pcall(function() return _HttpService:JSONDecode(raw) end)
+			if not decoded or type(previous)~="table" or previous.kind~="DE_ACCOUNT_ACTIVITY"
+				or previous.profileCode~=profile or previous.dayUtc~=day then return false end
+			self._T.days[profile]=day return true
+		end
+		if code~=0 and code~=1000002 then log_warning("DE-OPS ACTIVITY_DEFERRED") return false end
+		local data={kind="DE_ACCOUNT_ACTIVITY",schemaVersion=1,eventId=profile..":"..tostring(day),profileCode=profile,
+			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			dayUtc=day,atUtcMs=day*86400000,createdAtUtcMs=createdAtUtcMs,coverage="DURABLE_UTC_ACTIVE_DAY"}
+		local activityRaw=_HttpService:JSONEncode(data)
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","SetByInfoAndWait",{[key]=activityRaw},1,"",1) end)
+		code=storage:SetByInfoAndWait(DataStorageKeyInfo(key,"","opsactivity"),activityRaw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		if code~=0 then log_warning("DE-OPS ACTIVITY_DEFERRED") return false end
+		self._T.days[profile]=day
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Bound only the local lookup cache; account readiness and day rollover belong to the owner component.
+		self._T.age=(self._T.age or 0)+delta
+		if self._T.age<300 or self._T.busy then return end
+		self._T.age=0 self._T.busy=true
+		local ok=pcall(function()
+			local present={}
+			for _,owner in ipairs(_UserService.UserEntities.Values) do
+				if isvalid(owner) and owner.PlayerComponent~=nil then
+					present[owner.PlayerComponent.ProfileCode]=true
+
+				end
+			end
+			for profile,_ in pairs(self._T.days or {}) do
+				if not present[profile] then self._T.days[profile]=nil self._T.retry[profile]=nil end
+			end
+		end)
+		self._T.busy=false
+		if not ok then log_warning("DE-OPS ACTIVITY_ROLLOVER_DEFERRED") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Durable markers survive; memory only avoids repeated daily writes.
+		self._T.days={} self._T.retry={} self._T.age=0 self._T.busy=false
+	end
+end

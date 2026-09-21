@@ -1,4 +1,4 @@
-const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 
 const R = {
   panel:"25e9e89579644202805f535d038a9edb", paper:"c24adedc9faa457daf4e4aae7cd663bb",
@@ -192,9 +192,10 @@ b.panel("ScreenRoot/EventRoot/Dim",{anchor:"stretch",color:"#071108",alpha:0.82,
 b.panel("ScreenRoot/EventRoot/Window",{rect_size:[1240,800],color:"#2E2015",alpha:1,raycast:true});
 b.sprite("ScreenRoot/EventRoot/Window/Forest",{anchor:"stretch",image_ruid:R.forest,color:"#9AC49A",raycast:false});
 b.panel("ScreenRoot/EventRoot/Window/Shade",{anchor:"stretch",color:"#101A10",alpha:0.48,raycast:false});
-b.sprite("ScreenRoot/EventRoot/Window/EventFx",{pos:[0,90],rect_size:[620,390],image_ruid:R.eventFx,color:"#FFFFFF",raycast:false});
+b.sprite("ScreenRoot/EventRoot/Window/EventFx",{pos:[0,185],rect_size:[400,130],image_ruid:R.eventFx,color:"#FFFFFF",raycast:false});
 text("ScreenRoot/EventRoot/Window/EventTitle","숲의 룬 제단",{anchor:"top-center",pos:[0,-66],rect_size:[900,80],size:46,bold:true,color:"#FFF1C8",outline:true,outline_color:"#17351D",outline_width:4});
-text("ScreenRoot/EventRoot/Window/EventLog","오래된 룬이 빛나며 숲의 기억을 보여 줍니다.",{anchor:"bottom-center",pos:[0,190],rect_size:[1040,150],size:30,bold:true,color:"#FFFFFF",outline:true,outline_color:"#102010",outline_width:3});
+text("ScreenRoot/EventRoot/Window/EventLog","오래된 룬이 빛나며 숲의 기억을 보여 줍니다.",{anchor:"bottom-center",pos:[0,180],rect_size:[1080,330],size:26,bold:true,color:"#FFFFFF",outline:true,outline_color:"#102010",outline_width:3});
+b.patchComponent("ScreenRoot/EventRoot/Window/EventLog", "MOD.Core.TextGUIRendererComponent", {VerticalAlignment:256});
 button("ScreenRoot/EventRoot/Window/ContinueButton","기억을 확인하고 계속",{anchor:"bottom-center",pos:[0,62],rect_size:[380,96],image_ruid:R.ok,font_size:27});
 button("ScreenRoot/EventRoot/Window/PassButton","아니오",{anchor:"bottom-center",pos:[140,62],rect_size:[240,94],font_size:30,enable:false});
 

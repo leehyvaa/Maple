@@ -23,23 +23,15 @@ script FacilityJobDomainLogic extends Logic
 			local light = kind == "HEAL_LIGHT"
 			local base = self:GetJobRule(kind)
 			local baseDuration = base.durationMs
-			local baseToken = base.costs.expedition_token
-			local oreKey = light and "low_ore" or "high_ore"
-			local oreAmount = base.costs[oreKey]
 			local lv = state.facilities.clinic
 			local config = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(lv)
-			if config == nil then
-				return nil
-			end
+			if config == nil then return nil end
 			local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
-			if basisPoints <= 0 then
-				return nil
-			end
+			if basisPoints <= 0 then return nil end
 			local duration = math.ceil((baseDuration * config.clinicDurationBp / basisPoints) / config.clinicRoundMs)
 				* config.clinicRoundMs
-			local costs = { expedition_token = math.ceil(baseToken * config.clinicCostBp / basisPoints) }
-			costs[oreKey] = math.ceil(oreAmount * config.clinicCostBp / basisPoints)
-			return { durationMs = duration, costs = costs, goldCost = base.goldCost or 0, refundRate = base.refundRate }
+			-- Native JSONEncode rejects nested empty tables; the ledger ignores this schema marker.
+			return { durationMs = duration, costs = { schemaVersion = 1 }, goldCost = 0, refundRate = 0 }
 		end
 		if kind == "PROMOTE" then
 			if character == nil then
@@ -149,11 +141,72 @@ script FacilityJobDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer GetClinicInstantGoldCost(table character)
+		-- Prices progression continuously across promotion resets; never consumes clinic materials.
+		if character == nil then return 0 end
+		local rule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		local maxLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel()
+		local maxPromotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion()
+		if rule == nil or maxLevel < 1 then return 0 end
+		local promotion = math.max(0, math.min(maxPromotion, math.floor(character.promotion or character.rank or 0)))
+		local level = math.max(1, math.min(maxLevel, math.floor(character.level or 1)))
+		local progress = promotion * maxLevel + level - 1
+		local maximum = math.max(1, maxPromotion * maxLevel + maxLevel - 1)
+		return math.min(rule.clinicInstantMaxGold, rule.clinicInstantBaseGold
+			+ math.ceil((rule.clinicInstantMaxGold - rule.clinicInstantBaseGold) * progress / maximum / 100) * 100)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareClinicInstantCompletion(table state, table characters, string jobId, number nowUtcMs)
+		-- Operates on the application's working copy, inside the gold/character/job transaction.
+		local job = state ~= nil and (state.jobs or {})[jobId] or nil
+		if job == nil then return { ok = false, code = "JOB_NOT_FOUND" } end
+		if job.kind ~= "HEAL_HEAVY" and job.kind ~= "HEAL_LIGHT" then return { ok = false, code = "JOB_KIND_INVALID" } end
+		if job.state == "CLAIMED" then return { ok = true, goldCost = 0, changed = false } end
+		if job.state ~= "RUNNING" and job.state ~= "READY" then return { ok = false, code = "JOB_NOT_READY" } end
+		if job.state == "READY" or nowUtcMs >= job.completeAtUtcMs then
+			return { ok = true, goldCost = 0, changed = false }
+		end
+		local character = characters[job.characterId]
+		if character == nil or character.retired == true or (character.runLockId or "") ~= "" then
+			return { ok = false, code = "CHARACTER_BUSY" }
+		end
+		-- Old LIGHT jobs can be closed for free after natural healing; do not charge for no benefit.
+		local severity = (character.injury or {}).severity or "NONE"
+		local price = severity == "HEAVY" and (job.instantGoldCost or self:GetClinicInstantGoldCost(character)) or 0
+		if not _CoreSchemaLogic:IsFiniteInteger(price, 0, 50000) or (severity == "HEAVY" and price < 1000) then
+			return { ok = false, code = "CLINIC_PRICE_INVALID" }
+		end
+		job.instantGoldCost = price
+		job.instantCompletedAtUtcMs = nowUtcMs
+		job.completeAtUtcMs = nowUtcMs
+		job.state = "READY"
+		return { ok = true, goldCost = price, changed = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountActiveMembers(table characters)
+		-- Counts owned expedition members, excluding retired instructor/history records.
+		local count = 0
+		for _, character in pairs(characters or {}) do
+			if type(character) == "table" and character.retired ~= true then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
 	method table StartJob(table state, table characters, string kind, string characterId, integer nowUtcMs, string operationId)
 		-- Executes the preserved StartJob contract inside this bounded service.
 		state = _FacilityStatePolicyLogic:NormalizeState(state)
 		if state.appliedOps[operationId] == true then
 			return { ok = true, code = "OK", duplicate = true, state = state }
+		end
+		if kind == "RETIRE" then
+			local reserved = 0
+			for _, job in pairs(state.jobs or {}) do
+				if type(job) == "table" and job.kind == "RETIRE" and (job.state == "RUNNING" or job.state == "READY") then reserved += 1 end
+			end
+			if self:CountActiveMembers(characters) - reserved <= 3 then return { ok = false, code = "CHARACTER_MIN_ROSTER", state = state } end
 		end
 		local character = characters[characterId]
 		local characterResult = self:StartJob_ValidateCharacter(state, kind, characterId, character)
@@ -193,6 +246,9 @@ script FacilityJobDomainLogic extends Logic
 			claimOperationId = "", cancelOperationId = "",
 			seed = _DeterministicRandomLogic:LegacyFacilityJobSeedV1(nowUtcMs, state.nextSequence),
 			scoutSlotIndex = scoutSlotIndex, clinicSlotIndex = clinicSlotIndex }
+		if kind == "HEAL_HEAVY" or kind == "HEAL_LIGHT" then
+			state.jobs[jobId].instantGoldCost = self:GetClinicInstantGoldCost(character)
+		end
 		state.appliedOps[operationId] = true
 		return { ok = true, code = "OK", duplicate = false, state = state, job = state.jobs[jobId] }
 	end
@@ -271,6 +327,9 @@ script FacilityJobDomainLogic extends Logic
 		if lifecycleRule == nil or maximumUniqueSkillLevel < 1 then
 			return { ok = false, code = "LIFECYCLE_RULE_INVALID" }
 		end
+		_UniqueSkillEvolutionCatalogLogic:NormalizeSelection(character)
+		local unlockedAfterPromotion = math.min(maximumUniqueSkillLevel,
+			math.max(character.uniqueSkillLevel, character.promotion + 2))
 		character.promotion += 1
 		character.potential = math.min(lifecycleRule.promotionPotentialCap,
 			character.potential + _FacilityTrainingPolicyLogic:GetPotentialGain(character.potential))
@@ -281,7 +340,8 @@ script FacilityJobDomainLogic extends Logic
 			-- Overflow already granted run mastery at settlement; only consume the banked character XP.
 			_SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, 0, "promotion-overflow:" .. job.jobId)
 		end
-		character.uniqueSkillLevel = math.min(maximumUniqueSkillLevel, character.uniqueSkillLevel + 1)
+		-- Overflow experience can normalize the character again; never unlock twice in that path.
+		character.uniqueSkillLevel = unlockedAfterPromotion
 		local candidateTag = _FacilityScoutPolicyLogic:RollPersonalityTag(
 			_DeterministicRandomLogic:LegacyFacilityPersonalitySeedV1(job.seed, 1))
 		if candidateTag == (character.personalityTag or "") then
@@ -296,7 +356,19 @@ script FacilityJobDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimJob_HandleRetire(table state, table characters, table character, table job, integer nowUtcMs)
-		-- Ends active-member progression before converting the retiree into a reward or instructor.
+		-- Calculates the instructor facility-point reward before any roster or wallet mutation.
+		if (job.legacySkillId or "") == "" then
+			return { ok = false, code = "LEGACY_SKILL_REQUIRED" }
+		end
+		local taggedKind = string.upper(job.retirementRewardKind or "INSTRUCTOR")
+		if taggedKind ~= "INSTRUCTOR" then
+			return { ok = false, code = "RETIREMENT_RULE_CHANGED" }
+		end
+		local reward = _FacilityTrainingPolicyLogic:BuildRetirementReward(character, "INSTRUCTOR")
+		if reward == nil or reward.ok ~= true or type(reward.facilityPoints) ~= "number" or reward.facilityPoints < 0 then
+			return { ok = false, code = "RETIREMENT_REWARD_RULE_MISSING" }
+		end
+		if self:CountActiveMembers(characters) <= 3 then return { ok = false, code = "CHARACTER_MIN_ROSTER" } end
 		local assignedInstructorId = state.assignments[character.characterId] or character.instructorId or ""
 		if assignedInstructorId ~= "" and state.instructors[assignedInstructorId] ~= nil
 			and state.instructors[assignedInstructorId].assignedCharacterId == character.characterId then
@@ -308,39 +380,29 @@ script FacilityJobDomainLogic extends Logic
 		character.retired = true
 		character.loyalty = nil
 		character.favorability = nil
-		local rewardKind = _CharacterLifecycleCatalogLogic:NormalizeRetirementRewardKind(job.retirementRewardKind)
-		local reward = _FacilityTrainingPolicyLogic:BuildRetirementReward(character, rewardKind)
-		if rewardKind == "INSTRUCTOR" then
-			local instructorId = "INST_" .. character.characterId
-			local tendencyCandidates = _FacilityTrainingPolicyLogic:FindInstructorTendencies(character)
-			state.instructors[instructorId] = { instructorId = instructorId, sourceCharacterId = character.characterId,
-				displayName = character.displayName or character.name or character.characterId,
-				sourceCharacterName = character.displayName or character.name or character.characterId,
-				grade = _FacilityTrainingPolicyLogic:GetInstructorGrade(character.ability),
-					tendency = tendencyCandidates[1],
-					tendencyCandidates = tendencyCandidates,
-				inheritedSkillId = job.legacySkillId or "",
-				inheritedSkillLevel = job.legacySkillLevel or 0,
-				inheritedOriginInstructorId = job.legacyOriginInstructorId or "",
-				assignedCharacterId = "", retiredAtUtcMs = nowUtcMs }
-			state.retirementRewardTotals.instructorClaims += 1
-		elseif rewardKind == "FACILITY" then
-			state.retirementContributions.totalPoints += reward.contributionPoints or 0
-			state.retirementRewardTotals.facilityClaims += 1
-		elseif rewardKind == "CURRENCY" then
-			state.retirementRewardTotals.currencyClaims += 1
-		else
-			state.retirementRecords[character.characterId] = { schemaVersion = 1,
-				characterId = character.characterId, displayName = character.displayName or "",
-				level = character.level or 1, promotion = character.promotion or 0,
-				ability = character.ability or 0, potential = character.potential or 0,
-				recordPoints = reward.recordPoints or 0, retiredAtUtcMs = nowUtcMs }
-			state.retirementRewardTotals.recordClaims += 1
-		end
-		job.retirementRewardKind = rewardKind
+		local instructorId = "INST_" .. character.characterId
+		local tendencyCandidates = _FacilityTrainingPolicyLogic:FindInstructorTendencies(character)
+		state.instructors[instructorId] = { instructorId = instructorId, sourceCharacterId = character.characterId,
+			displayName = character.displayName or character.name or character.characterId,
+			sourceCharacterName = character.displayName or character.name or character.characterId,
+			grade = _FacilityTrainingPolicyLogic:GetInstructorGrade(character.ability),
+			tendency = tendencyCandidates[1],
+			tendencyCandidates = tendencyCandidates,
+			inheritedSkillId = job.legacySkillId or "",
+			inheritedSkillLevel = job.legacySkillLevel or 0,
+			inheritedOriginInstructorId = job.legacyOriginInstructorId or "",
+			assignedCharacterId = "", retiredAtUtcMs = nowUtcMs }
+		state.retirementContributions = state.retirementContributions or { schemaVersion = 1, totalPoints = 0 }
+		state.retirementContributions.totalPoints = (state.retirementContributions.totalPoints or 0) + reward.facilityPoints
+		state.retirementRewardTotals = state.retirementRewardTotals or { schemaVersion = 1, instructorClaims = 0 }
+		state.retirementRewardTotals.instructorClaims = (state.retirementRewardTotals.instructorClaims or 0) + 1
+		job.retirementRewardKind = "INSTRUCTOR"
 		job.result = reward
 		state.retired[character.characterId] = true
 		characters[character.characterId] = nil
+		log("DE-RETIRE CLAIM_INSTRUCTOR character=" .. tostring(character.characterId)
+			.. " points=" .. tostring(reward.facilityPoints)
+			.. " total=" .. tostring(state.retirementContributions.totalPoints))
 		return { ok = true }
 	end
 

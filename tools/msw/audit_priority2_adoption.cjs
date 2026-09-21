@@ -184,7 +184,7 @@ const operatorCommand = read("RootDesk/MyDesk/Operator/Application/OperatorComma
 if (!operatorCommand.includes("BuildAuditTarget") || !operatorCommand.includes("requiredCapability")) failures.push("OPERATOR_CAPABILITY_OR_REDACTION_MISSING");
 if (!operatorCommand.includes("ServerHandlers") || operatorCommand.includes('keyword == "notice"')) failures.push("OPERATOR_HANDLER_REGISTRY_MISSING");
 const operatorAudit = read("RootDesk/MyDesk/Operator/Storage/OperatorAuditStorageLogic.mlua");
-if (!operatorAudit.includes("MaxRecordsPerDay") || !operatorAudit.includes("CompareAndSwap")
+if (!operatorAudit.includes("MaxRecordsPerDay") || !operatorAudit.includes("ReserveOperatorAuditSequence") || !adapter.includes("IncreaseAndWait") || !operatorAudit.includes("SetOnce")
   || !operatorAudit.includes("method string DayKey") || operatorAudit.includes("table.remove(data.records, 1)")) failures.push("OPERATOR_AUDIT_NOT_DURABLE_PARTITIONED");
 const operatorConsole = read("RootDesk/MyDesk/Operator/UI/OperatorCommandConsoleUILogic.mlua");
 if (!operatorConsole.includes("CandidateDebounceRemaining") || !operatorConsole.includes("CandidateRequestId")
