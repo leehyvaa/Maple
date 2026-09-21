@@ -1869,6 +1869,20 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         'allRetainedArchiveData': branches['external']['coldRetainedArchive']['archiveSha256']
             == branches[alternative]['coldRetainedArchive']['archiveSha256'],
     }
+    if source_timing_factory is not None:
+        left_timing = branches['external']['sourceTiming']
+        right_timing = branches[alternative]['sourceTiming']
+        equality['sameSourceLogicalWallTime'] = left_timing['sourceLogicalWallSeconds'] \
+            == right_timing['sourceLogicalWallSeconds']
+        equality['sameSourceCommandKindsAndTimes'] = (
+            left_timing['commandKinds'] == right_timing['commandKinds']
+            and left_timing['commandTimesSeconds'] == right_timing['commandTimesSeconds'])
+        if compare_packed_8191 and branches['external']['battleCount'] == 0:
+            # Without separate combat references, even the pre-compression main
+            # wire must be byte-identical at every actual durable boundary.
+            equality['everyNoncombatPrepackBodyByteIdentical'] = [
+                (row['kind'], row['beforePackingWireSha256']) for row in left_timing['bodyRows']
+            ] == [(row['kind'], row['beforePackingWireSha256']) for row in right_timing['bodyRows']]
     if not all(equality.values()):
         left, right = private_branches['external'], private_branches[alternative]
         differences = {

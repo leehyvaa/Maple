@@ -1,0 +1,62 @@
+Evidence-only proposal. DO NOT apply automatically.
+Target source captured by experiment SHA-256:
+1bf60b9849b82d15d6d9117b3a3d00741e97c11bca4981bd01dfcbeac9870596
+
+--- a/RootDesk/MyDesk/Shared/Persistence/PersistenceTextKeyCodecLogic.mlua
++++ b/RootDesk/MyDesk/Shared/Persistence/PersistenceTextKeyCodecLogic.mlua
+@@
+-			peakPositions = math.max(peakPositions, totalPositions)
+-			peakBucketPositions = math.max(peakBucketPositions, #bucket)
++			if totalPositions > peakPositions then peakPositions = totalPositions end
++			if #bucket > peakBucketPositions then peakBucketPositions = #bucket end
+@@
+ 									if prefixEqual then
+ 										local length = minMatch
+ 										local limit = math.min(maxMatch, #raw - index + 1)
+-										while length < limit do
++										-- Short prefix collisions are cheaper on the existing byte path. Only
++										-- use a 16-byte C string equality after eight bytes already match.
++										while length < limit and length < 8 do
+ 											if not compareByte(candidate + length, index + length) then break end
+ 											if comparisonLimitHit then break end
+ 											length = length + 1
+ 										end
++										while length < limit and not comparisonLimitHit do
++											local remaining = limit - length
++											local budget = maxComparisons - comparisons
++											if budget <= 0 then
++												comparisonLimitHit = true
++												break
++											end
++											if remaining >= 16 and budget >= 16 then
++												-- Charge the whole C-side block comparison. If unequal, the
++												-- byte resolver is charged again, so the 1M work cap remains
++												-- conservative rather than hiding mismatch-resolution work.
++												comparisons = comparisons + 16
++												local left = string.sub(raw, candidate + length, candidate + length + 15)
++												local right = string.sub(raw, index + length, index + length + 15)
++												if left == right then
++													length = length + 16
++												else
++													local mismatch = false
++													for offset = 0, 15 do
++														if not compareByte(candidate + length, index + length) then
++															mismatch = true
++															break
++														end
++														length = length + 1
++													end
++													if mismatch then break end
++												end
++											else
++												if not compareByte(candidate + length, index + length) then break end
++												if comparisonLimitHit then break end
++												length = length + 1
++											end
+ 										end
+ 										if comparisonLimitHit then break end
+
+No codec ID, envelope, Base64, checksum, decoder, writer flag, DB key, window,
+candidate count, bucket count, bucket queue depth, decoded cap, stream cap,
+match encoding, gameplay timing, ACK or save semantics change in this proposal.
+

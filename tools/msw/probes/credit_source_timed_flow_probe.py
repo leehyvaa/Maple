@@ -131,8 +131,19 @@ class NonCombatCadence:
                         assert decoded.ok, decoded.code
                         value = json.loads(str(decoded.logicalJson))
                         kind = "Main" if isinstance(value.get("run"), dict) else "Replay"
+                        outer = json.loads(str(raw))
+                        original_wire = str(raw)
+                        if outer.get("storageCodec") == "ACTIVE_RUN_PACKED_8191_1":
+                            text_codec = self.g._PersistenceTextKeyCodecLogic
+                            expanded = text_codec.DecodeActiveRunPacked8191(
+                                text_codec, self.case.lua.table_from(outer, recursive=True))
+                            assert expanded.ok, expanded.code
+                            original_wire = str(expanded.value)
                         self.body_rows.append({"atSeconds": self.t, "kind": kind, "storedBytes": int(size),
                                                "storedSha256": hashlib.sha256(str(raw).encode("utf-8")).hexdigest(),
+                                               "storageCodec": outer.get("storageCodec"),
+                                               "beforePackingWireBytes": len(original_wire.encode("utf-8")),
+                                               "beforePackingWireSha256": hashlib.sha256(original_wire.encode("utf-8")).hexdigest(),
                                                "logicalSha256": digest(value)})
                 if (self.evidence_dir is not None and group == "Set" and raw is not None
                         and kind in ("Main", "PendingJobs") and len(self.commands) in (0, 47, 95)):
@@ -177,6 +188,8 @@ class NonCombatCadence:
             "zeroServiceLatencyIsDemandUpperModelNotNativeThroughputProof": True,
             "sourceWaitPerResponseSeconds": self.response_wait_ms / 1000.0, "activeWindow": [0.0, self.t],
             "commands": len(self.commands), "successfulSteps": sum(c["ok"] for c in self.commands),
+            "commandTimesSeconds": [c["atSeconds"] for c in self.commands],
+            "commandKinds": [c["command"] for c in self.commands],
             "ownerCommits": sum(c["ownerChanged"] for c in self.commands),
             "battles": 0, "battleAcks": 0,
             "stepsPerMinute": len(self.commands) * 60 / self.t if self.t else None,
