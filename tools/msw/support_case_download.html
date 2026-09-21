@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>문의 통합 기록 저장</title>
+<style>body{font:17px/1.7 system-ui,sans-serif;background:#f3f5f8;color:#182338;max-width:900px;margin:40px auto;padding:0 24px}main{background:white;border:1px solid #dce2eb;border-radius:16px;padding:28px}h1{margin-top:0;font-size:28px}textarea{box-sizing:border-box;width:100%;height:260px;padding:14px;border:1px solid #9aa8bc;border-radius:8px;font:14px/1.5 monospace}button{padding:12px 18px;border:0;border-radius:8px;margin:12px 8px 0 0;font:inherit;background:#2459c4;color:white;cursor:pointer}button:disabled{background:#8791a3;cursor:default}.secondary{background:#e9edf4;color:#182338}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f8;padding:16px;max-height:260px;overflow:auto}#status{font-weight:600}small{color:#536176}</style>
+<main><h1>문의 기록을 JSON 한 파일로</h1>
+<p>게임의 <b>운영 문의함 → 문의 선택 → 통합 기록 내보내기</b>에서 ID 입력칸을 비워 두세요. 통합 완료 후 출력칸을 클릭하고 <b>Ctrl+A → Ctrl+C</b>로 복사해 아래에 붙여넣으세요.</p>
+<label for="input">복사한 통합 기록 또는 조사 자료 조각</label><textarea id="input" spellcheck="false" placeholder="여기에 Ctrl+V"></textarea>
+<div><button id="add">자료 확인</button><button id="save" disabled>JSON 파일 저장</button><button id="reset" class="secondary">초기화</button></div>
+<p id="status" role="status">자료를 붙여넣으세요.</p><pre id="preview" hidden></pre>
+<p>저장한 <b>support-문의번호.json</b> 파일 하나를 LLM에 첨부하고 “근거를 인용해 원인과 추가 확인 항목을 분석해줘”라고 요청하세요. 문의 본문에 개인정보가 있는지 먼저 확인하세요.</p>
+<small>이 도구는 PC 안에서만 처리하며 서버로 전송하거나 계정 DB를 변경하지 않습니다. 서버 기록은 게임이 수집한 응답·저장 근거이며 MSW 엔진 전체 로그가 아닙니다. 요청·구매 ID를 입력한 심화 조회는 모든 조각을 차례로 추가해야 합니다. 창을 닫으면 입력 자료가 사라집니다.</small></main>
+<script src="support_case_download.js"></script><script>
+'use strict';
+const el = id => document.getElementById(id);
+let assembler = SupportCaseDownload.createAssembler();
+el('add').onclick = () => {
+  try {
+    const state = assembler.add(el('input').value);
+    el('save').disabled = !state.complete;
+    el('status').textContent = state.complete ? '통합 완료. JSON 파일을 저장할 수 있습니다.' : `조각 ${state.received} / ${state.total} 수집 — 다음 조각을 붙여넣으세요.`;
+    el('input').value = '';
+    if (state.complete) {
+      const b = assembler.result().bundle;
+      el('preview').hidden = false;
+      el('preview').textContent = `문의: ${b.caseId}\n유저 기록: ${(b.clientTimeline || []).length}개\n현재 DB: ${(b.serverEvidence || {}).status || '미상'}\n\n${(b.inquiry || {}).body || '심화 조회: 문의 본문은 포함되지 않음'}`;
+    }
+  } catch (error) { el('status').textContent = '확인 실패: ' + error.message; }
+};
+el('save').onclick = () => {
+  const result = assembler.result();
+  const url = URL.createObjectURL(new Blob([result.text], {type:'application/json;charset=utf-8'}));
+  const link = document.createElement('a'); link.href = url; link.download = result.filename;
+  document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+el('reset').onclick = () => { assembler = SupportCaseDownload.createAssembler(); el('input').value = ''; el('save').disabled = true; el('preview').hidden = true; el('preview').textContent = ''; el('status').textContent = '초기화했습니다. 새 문의를 붙여넣으세요.'; };
+</script></html>

@@ -1,4 +1,6 @@
-# 운영 자료 수집기와 Discord 연결
+# 선택형 운영 자료 수집기와 Discord 연결
+
+문의·신고 알림은 이제 MSW에서 Discord로 직접 전송한다. 아래 수집기 설치는 문의 알림에 필요하지 않으며 외부 자료 자동 보관·장애 집계 알림을 선택할 때만 사용한다. 직접 전송 설정은 [문의 안내](../../../Docs/Operations/Support_Inquiries.md)의 직접 전송 절을 따른다.
 
 `index.html`은 파일만 읽는 분석 화면이다. `collector.py`는 게임이 전송한 자료를 SQLite에 보관하고 장애 알림을 Discord 웹훅으로 보낸다. 수집기에는 MSW 계정·DB 접근 자격 증명이나 게임 데이터 변경 API가 없다. Python 표준 라이브러리만 사용한다.
 
@@ -61,3 +63,7 @@ python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite -
 ## 검증
 
 `python tools/msw/liveops/test_collector.py`, `python tools/msw/tests/storage/liveops_durable_regression.py`, `node --test tools/msw/liveops/analysis.test.cjs`. 수집기 테스트는 임시 SQLite·로컬 HTTP·가짜 Discord 응답만 사용하며 실제 메시지를 보내지 않는다. 게시 HTTPS → 실제 Discord 경로는 설정 후 따로 확인해야 한다.
+
+문의 HTML 수신기는 `StartSupportExports.cmd` 최초 한 번으로 Windows 로그인 자동 실행을 설치합니다. 상태/실제 저장은 `SupportExports/.receiver.log`에서 확인합니다. 이 수신기는 Discord를 읽기만 하며 기존 장애 알림 수집기·Cloudflare 설정을 변경하지 않습니다.
+
+문의 알림은 `DE_DISCORD_WEBHOOK_URL`의 **알림 채널**, 통합 기록 내보내기/HTML 수신은 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 **로그 채널**을 사용합니다. MSW 비밀 설정도 `webhook`·`exportWebhook`을 각각 등록합니다. 로그 전용 설정이 없으면 알림 채널로 대체하지 않습니다.
