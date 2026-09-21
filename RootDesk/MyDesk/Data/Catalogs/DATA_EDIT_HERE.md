@@ -6,7 +6,7 @@
 
 ### 운영 계정 조회 (2026-09-20)
 
-운영 계정 조회는 `CommandDefinitionData.csv`의 `ACCOUNT_INSPECT` / `accountinspect` 명령과 `LocaleOperationsData.csv`의 `ui.p2.admin2.*` 문구를 사용한다. 필수 권한은 `ACCOUNT_READ`, `isMutation=false`이며 ProfileCode와 선택적 구매 ID(최대 인자 2개)를 받는다. 구매 ID는 기존 영구 지급 영수증 한 건의 조회에만 쓴다. 조회에 지급/정산/계정 저장 동작을 추가하지 않는다. 조회 안내와 감사 저장 계약은 `Docs/Operations/Account_Inspection.md`에 있다.
+운영 계정 조회 화면은 `patch_operations_admin_ui.cjs`가 한글 본문으로 작성한다. `accountinspect` 명령과 `ui.p2.admin2.*` 문구는 구 컨트롤·진단용으로만 남는다. 필수 권한은 `ACCOUNT_READ`, `isMutation=false`이며 ProfileCode와 선택적 구매 ID(최대 인자 2개)를 받는다. 구매 ID는 기존 영구 지급 영수증 한 건의 조회에만 쓴다. 조회에 지급/정산/계정 저장 동작을 추가하지 않는다. 조회 안내와 감사 저장 계약은 `Docs/Operations/Account_Inspection.md`에 있다.
 
 ### 폐지된 치료제 (2026-09-20)
 
@@ -273,7 +273,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 
 ## 출시 보안 정책과 판매 종료 상품
 
-RequestRateLimitData는 실제 서비스 Server RPC 선언과 functionName/logicName 집합이 일치해야 합니다. 새 RPC나 선언 Logic 이동·삭제 시 이 매핑과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. 현재 표는 152행이며 외모 후보 페이지 조회 `RequestCharacterAppearancePage`는 `GameRequestBridgeCharacterLogic` 소유, maxCalls=6/refillPerSecond=3입니다. 운영 화면의 신규 조회·변경 RPC 10개도 같은 표에 있습니다. sortOrder는 행 수와 별개인 고유 값입니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
+RequestRateLimitData는 실제 서비스 Server RPC 선언과 functionName/logicName 집합이 일치해야 합니다. 새 RPC나 선언 Logic 이동·삭제 시 이 매핑과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. 현재 표는 152행이며 외모 후보 페이지 조회 `RequestCharacterAppearancePage`는 `GameRequestBridgeCharacterLogic` 소유, maxCalls=6/refillPerSecond=3입니다. 운영 화면의 신규 조회·변경 RPC 18개(140~157)도 같은 표에 있습니다. sortOrder는 행 수와 별개인 고유 값입니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
 
 PersistenceRuntimePolicyData의 RPC_TOTAL_MAX_CALLS(기본 80)와 RPC_TOTAL_REFILL_PER_SECOND(기본 40)는 계정 총량 token bucket의 용량/초당 충전량입니다. 함수별 제한과 함께 적용됩니다. 표는 16행이며 수치 조정 후 정상 화면 전환·조회 burst가 막히지 않는지 Maker/Private Release에서 확인해야 합니다. 로컬 보안 검사는 node tools/msw/audit_security_hardening.cjs로 실행합니다.
 
@@ -399,7 +399,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 
 ### 치료소·스카우트 시설 분리 (2026-09-14)
 
-시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 비용·시간 확인 → 확인 순서로 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨 및 보유/필요 재료를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급 가속권 사용·판매와 시설 화면의 교관 해제를 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
+시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급 가속권 사용·판매와 시설 화면의 교관 해제를 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
 
 ### 치료소·스카우트 데이터 저작 계약
 

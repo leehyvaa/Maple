@@ -2098,7 +2098,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 기존 `DiagnosticLogLogic` 자체는 추가 DB 호출을 만들지 않는다. 새 `LiveOpsObservationLogic`이 계측과 서버 응답 그룹/성공 UoW의 재화 순변화를 제한된 5분 표본으로 별도 저장한다. 표본 크기·개수 상한, 30일 만료와 지연 정리, 종료 직전 손실 가능성이 있다. 현재 창은 인스턴스 범위이며 전체 서비스 전수 지표/과금 크레딧 총계가 아니다. 직렬화는 기존 `MasterDataValueLogic.CopyJsonSafe`의 빈 선택 분기 생략 계약을 사용하며 해당 리더가 기본 빈 컬렉션을 복원한다. [세부 계약](../Operations/LiveOps_Console.md)
 
-관측 표본에 서버 승인→응답 지연 구간, 오류 그룹당 최대 10개 영향 계정, 성공 계정 로드와 확인된 생성 시각을 추가한다. `PlayerCore.createdAtUtcMs`는 신규 생성 때만 최초 저장에 포함하는 선택 필드이며 기존 schemaVersion 2/코덱과 과거 계정의 미상 값을 유지한다. HTML의 가입 코호트는 해당 UTC 관측일이 끝난 계정만 D1/D7 분모에 넣고, 비용 누계는 같은 인스턴스/세대의 최신 표본을 사용한다. 보존 RunHistory 정산은 settlementId로 중복 제거하고 던전·콘텐츠/밸런스 버전을 나누어 집계한다.
+관측 표본에 서버 승인→응답 지연 구간, 오류 그룹당 최대 10개 영향 계정, 성공 계정 로드와 확인된 생성 시각을 추가한다. `PlayerCore.createdAtUtcMs`는 신규 생성 때만 최초 저장에 포함하는 선택 필드이며 기존 schemaVersion 2/코덱과 과거 계정의 미상 값을 유지한다. 분석 화면의 가입 코호트는 PC 시각이나 "UTC 관측일 종료"가 아니라 확인된 관측 종료(`observationEndUtcMsExclusive`)와 근거(`coverageBasis` METADATA/OPERATOR_CONFIRMED/UNKNOWN)로 D1/D7 분모를 정하고, 근거가 없으면 미산정으로 표시한다. 비용 누계는 같은 인스턴스/세대의 최신 표본을 사용한다. 보존 RunHistory 정산은 settlementId로 중복 제거하고 던전·콘텐츠/밸런스 버전을 나누어 집계한다.
 
 ### 영구 운영 기록·외부 수집 (2026-09-21)
 

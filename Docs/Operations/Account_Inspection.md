@@ -4,9 +4,9 @@
 
 유저는 **본부 → 설정 → 문의용 계정 코드**에서 본인의 MSW `PlayerComponent.ProfileCode`를 확인한다. `코드 선택`은 입력란을 활성화하며 클립보드 복사 완료를 의미하지 않는다. PC에서는 입력란 선택 후 Ctrl+A, Ctrl+C로 직접 복사하도록 안내한다. 현재 확인한 MSW API에는 자동 클립보드 복사 API가 없어 자동 복사 버튼은 제공하지 않는다. 모바일의 텍스트 선택·복사 동작은 실기기 확인이 필요하다. 코드가 아직 동기화되지 않았으면 확인 중 안내를 표시하며 버튼 또는 설정 재진입으로 다시 읽는다. 입력란을 수정하더라도 계정 식별자를 변경하거나 저장하지 않으며 입력 종료 시 원래 코드로 복원한다. 닉네임이나 UserId로 대체하지 않는다.
 
-본부 **운영 → 계정 조회**에서 대상의 **ProfileCode**를 입력하고 조회한다. 이 개별 조회 화면은 닉네임 검색이나 외부 웹 DB 접속을 제공하지 않는다. 전체 저장소 목록과 13개 도메인 내보내기는 별도 `accounts` 명령을 사용한다([라이브 운영·분석](LiveOps_Console.md)). ProfileCode는 현재 `PlayerDBManagerComponent`가 사용하는 저장 컨테이너 식별자이며 `UserId`와 구분한다. 대상이 오프라인이어도 조회할 수 있다. 기존 UserId 저장소만 남은 계정은 이 화면에서 자동 이관하지 않는다.
+본부 **운영 → 계정 조회**는 전체 계정 표를 기본 페이지로 연다. '계정코드 정확히' 또는 '원정대명 포함'으로 검색하고 행을 선택해 상세를 본다. 이 화면은 외부 웹 DB 접속을 제공하지 않는다. 전체 저장소 열거는 이 계정 표가 순회하며, 13개 도메인 일괄 내보내기는 별도 `accounts` 명령을 함께 사용한다([라이브 운영·분석](LiveOps_Console.md)). ProfileCode는 현재 `PlayerDBManagerComponent`가 사용하는 저장 컨테이너 식별자이며 `UserId`와 구분한다. 대상이 오프라인이어도 조회할 수 있다. 기존 UserId 저장소만 남은 계정은 이 화면에서 자동 이관하지 않는다.
 
-게시 환경에서는 운영자 명부의 `OPERATOR_READ`와 `ACCOUNT_READ` 권한이 필요하다(`ALL` 포함). `OPERATOR_READ`만 가진 운영자는 계정 조회 탭을 받지 못한다. Maker에서는 기존 운영 권한 정책에 따라 개발용 권한을 사용한다. Maker와 게시 월드의 DataStorage는 별개다.
+게시 환경에서는 운영자 명부의 `OPERATOR_READ`와 `ACCOUNT_READ` 권한이 필요하다(`ALL` 포함). `OPERATOR_READ`만 가진 운영자는 계정 표 대신 권한 안내가 표시된 도구 페이지를 받는다. Maker에서는 기존 운영 권한 정책에 따라 개발용 권한을 사용한다. Maker와 게시 월드의 DataStorage는 별개다.
 
 ## 조회 계약
 
@@ -31,7 +31,7 @@
 3. 관련 작업 상태와 남아 있는 수령 기록을 대조하고 감사 ID를 문의 기록에 남긴다. 표본 범위 밖이거나 공유 원장/결제 확인이 필요하면 이 화면의 결과만으로 보상하지 않는다.
 4. 이 도구는 진단용이다. 재화 임의 변경·계정 JSON 덮어쓰기·복구는 제공하지 않는다. 기존 개인 우편 등 별도 운영 명령을 실행할 때는 해당 명령의 권한·중복 방지 계약을 따른다.
 
-호스트 회귀: `tools/msw/tests/storage/operator_account_inspection_regression.py`. Maker 검증은 `Navigate("OPEN_OPERATIONS_ADMIN", "")` 전환 완료 후 입력/조회 버튼과 동일한 `PrepareApply()` 경로로 수행한다. 실제 게시 명부 권한 및 게시 저장소 검증은 별도 게시 환경에서 수행해야 한다.
+호스트 회귀: `tools/msw/tests/storage/operator_account_inspection_regression.py`. Maker 검증은 `Navigate("OPEN_OPERATIONS_ADMIN", "")` 전환 완료 후 계정 표의 검색 버튼(`PageHost/GridPage/SearchButton`)과 동일한 `OperatorPlayerManagementUILogic:RequestDirectory` 경로로 수행한다. 실제 게시 명부 권한 및 게시 저장소 검증은 별도 게시 환경에서 수행해야 한다.
 
 ## 검증 기록 (2026-09-20)
 
