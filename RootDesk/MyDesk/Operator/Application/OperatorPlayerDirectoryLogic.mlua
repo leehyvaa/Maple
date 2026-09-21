@@ -1,0 +1,306 @@
+@Logic
+script OperatorPlayerDirectoryLogic extends Logic
+
+	property table Queries = {}
+	property table PendingSummaries = {}
+	property table NextScanAt = {}
+
+	@ExecSpace("ServerOnly")
+	method boolean Allowed(string userId)
+		return _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ")
+			and _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FieldValue(table summary, string field)
+		if summary == nil then return nil end
+		if field == "profileCode" then return summary.profileCode end
+		if field == "expeditionName" then return summary.expeditionName end
+		if field == "expeditionLevel" then return summary.progression.level end
+		if field == "facilityPoints" then return summary.facilityPoints end
+		if string.sub(field, 1, 9) == "resource." then
+			local id = string.sub(field, 10)
+			if id == "gold" then return summary.resources.gold end
+			if id == "energy" then return summary.resources.energyStored end
+			return summary.resources.wallet[id]
+		end
+		if string.sub(field, 1, 9) == "facility." then return summary.facilities[string.sub(field, 10)] end
+		if string.sub(field, 1, 6) == "count." then return summary.counts[string.sub(field, 7)] end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CompareNumber(number value, string compareOp, string raw, boolean includeUnknown)
+		if value == nil then return compareOp == "isMissing" end
+		if compareOp == "exists" then return true end
+		if compareOp == "isMissing" then return false end
+		local expected = tonumber(raw)
+		if expected == nil then return false end
+		if compareOp == "eq" or compareOp == "equals" then return value == expected end
+		if compareOp == "neq" then return value ~= expected end
+		if compareOp == "gte" then return value >= expected end
+		if compareOp == "lte" then return value <= expected end
+		if compareOp == "gt" then return value > expected end
+		if compareOp == "lt" then return value < expected end
+		if compareOp == "between" then
+			local colon = string.find(raw or "", ":", 1, true)
+			if colon == nil then return false end
+			local left = tonumber(string.sub(raw, 1, colon - 1))
+			local right = tonumber(string.sub(raw, colon + 1))
+			if left == nil or right == nil then return false end
+			return value >= left and value <= right
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CompareText(string value, string compareOp, string raw, boolean includeUnknown)
+		if value == nil or value == "" then return compareOp == "isMissing" end
+		if compareOp == "exists" then return true end
+		if compareOp == "isMissing" then return false end
+		if raw == nil then return false end
+		if compareOp == "equals" or compareOp == "eq" then return value == raw end
+		if compareOp == "prefix" then return string.sub(value, 1, #raw) == raw end
+		if compareOp == "contains" then return string.find(value, raw, 1, true) ~= nil end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Matches(table summary, table request)
+		-- Unknown numbers are excluded unless the caller explicitly includes them.
+		local includeUnknown = request.includeUnknown == true
+		local searchField = request.searchField or ""
+		local searchValue = request.searchValue or ""
+		if searchField == "profileCode" and searchValue ~= "" then
+			if summary.profileCode ~= searchValue then return false end
+		elseif searchField == "expeditionName" and searchValue ~= "" then
+			if not self:CompareText(summary.expeditionName, request.searchOperator or "contains", searchValue, includeUnknown) then return false end
+		end
+		for _, filter in ipairs(request.filters or {}) do
+			local value = self:FieldValue(summary, filter.field or "")
+			local compareOp = filter["operator"] or ""
+			local numeric = type(value) == "number" or compareOp == "gte" or compareOp == "lte" or compareOp == "gt" or compareOp == "lt" or compareOp == "between"
+			local passed = numeric and self:CompareNumber(type(value) == "number" and value or nil, compareOp, tostring(filter.value or ""), includeUnknown)
+				or self:CompareText(type(value) == "string" and value or nil, compareOp, tostring(filter.value or ""), includeUnknown)
+			if not passed then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PublicRow(table summary)
+		local wallet = summary.resources.wallet or {}
+		return { profileCode = summary.profileCode, expeditionName = summary.expeditionName,
+			expeditionLevel = summary.progression.level, expeditionXp = summary.progression.xp,
+			progressionLegacy = summary.progression.legacy == true, gold = summary.resources.gold,
+			dimensionCrystal = wallet.dimension_crystal, expeditionToken = wallet.expedition_token,
+			dimensionCrystalFragment = wallet.dimension_crystal_fragment, energyStored = summary.resources.energyStored,
+			energyCalculated = nil, scoutLevel = summary.facilities.scout, clinicLevel = summary.facilities.clinic,
+			facilityPoints = summary.facilityPoints, activeCharacters = summary.counts.activeCharacters,
+			instructors = summary.counts.instructors, equipmentInstances = summary.counts.equipmentInstances,
+			stackableKinds = summary.counts.stackableKinds, publicOwnerId = summary.publicOwnerId,
+			errors = summary.errors, observedAtUtcMs = summary.observedAtUtcMs, presence = summary.presence,
+			nameCoverage = summary.nameCoverage }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ObservedUserId(string profileCode)
+		local summary = self.PendingSummaries[profileCode]
+		if summary == nil then return "" end
+		return summary.observedUserId or ""
+	end
+
+	method void RememberSummary(table summary)
+		if summary == nil or summary.profileCode == nil then return end
+		self.PendingSummaries[summary.profileCode] = summary
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NoteAccountChanged(Entity owner)
+		-- Best-effort memory projection after a confirmed save. It does not read storage or roll the save back.
+		if not isvalid(owner) or owner.PlayerComponent == nil then return end
+		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return end
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		if core == nil or core:GetData() == nil then return end
+		local coreData = core:GetData()
+		local resourceData = resources ~= nil and resources:GetData() or nil
+		local characterData = characters ~= nil and characters:GetData() or nil
+		local inventoryData = inventory ~= nil and inventory:GetData() or nil
+		local pendingData = pending ~= nil and pending:GetData() or nil
+		local lifecycle = type(pendingData) == "table" and type(pendingData.lifecycle) == "table" and pendingData.lifecycle or nil
+		local facilities = type(lifecycle) == "table" and type(lifecycle.facilities) == "table" and lifecycle.facilities or {}
+		local progression = type(coreData.expeditionProgression) == "table" and coreData.expeditionProgression or nil
+		self:RememberSummary({ kind = "DE_OPERATOR_ACCOUNT_SUMMARY", schemaVersion = 1, profileCode = owner.PlayerComponent.ProfileCode,
+			observedUserId = owner.PlayerComponent.UserId,
+			publicOwnerId = coreData.publicOwnerId, expeditionName = coreData.expeditionName,
+			progression = { level = progression and progression.level or nil, xp = progression and progression.xp or nil, legacy = progression == nil },
+			resetEpoch = coreData.resetEpoch, resources = { gold = type(resourceData) == "table" and resourceData.gold or nil,
+				wallet = _OperatorAccountReadAdapterLogic:NumberMap(type(resourceData) == "table" and resourceData.wallet or nil),
+				energyStored = type(resourceData) == "table" and type(resourceData.energy) == "table" and resourceData.energy.current or nil },
+			facilities = { scout = facilities.scout, clinic = facilities.clinic, academy = facilities.academy },
+			facilityPoints = type(lifecycle) == "table" and type(lifecycle.retirementContributions) == "table" and lifecycle.retirementContributions.totalPoints or nil,
+			counts = { activeCharacters = _OperatorAssetMutationLogic:CountMap(type(characterData) == "table" and characterData.characters or nil),
+				instructors = _OperatorAssetMutationLogic:CountMap(type(lifecycle) == "table" and lifecycle.instructors or nil),
+				equipmentInstances = _OperatorAssetMutationLogic:CountMap(type(inventoryData) == "table" and inventoryData.items or nil),
+				stackableKinds = _OperatorAssetMutationLogic:CountMap(type(inventoryData) == "table" and inventoryData.stackables or nil) },
+			errors = {}, observedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), nameCoverage = "DISPLAY_NAME_UNCONFIRMED", presence = "CURRENT_INSTANCE" })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Coverage(table query)
+		return { state = query.complete and "SCAN_COMPLETE" or "SCAN_IN_PROGRESS", scanStartedAtUtcMs = query.startedAt,
+			scanFinishedAtUtcMs = query.finishedAt, discoveredStores = query.discovered, verifiedAccounts = query.verified,
+			readFailures = query.failures, summariesReady = #query.matches, enumerationComplete = query.complete == true,
+			atomicSnapshot = false, sourceConsistency = "PER_ACCOUNT_SUMMARY_NOT_GLOBAL_ATOMIC_SNAPSHOT",
+			normalization = "LUA_PLAIN_SUBSTRING_NO_UNICODE_NFC" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SortMatches(table matches, string field, string direction)
+		table.sort(matches, function(a, b)
+			local left = self:FieldValue(a, field)
+			local right = self:FieldValue(b, field)
+			if left == right or left == nil or right == nil then return a.profileCode < b.profileCode end
+			if direction == "asc" then return left < right end
+			return left > right
+		end)
+		return matches
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ScanBudget(table query, integer budget)
+		local pages = query.pages
+		local consumed, steps = 0, 0
+		while consumed < budget and steps < 40 do
+			steps = steps + 1
+			local items = pages:GetCurrentPageDatas()
+			if query.offset > #items then
+				if pages.IsLastPage then query.complete = true query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs() return end
+				local code = pages:LoadNextPageAndWait()
+				if code ~= 0 then query.failures = query.failures + 1 query.complete = false return end
+				pages:MoveToNextPageAndWait()
+				query.offset = 1
+				items = pages:GetCurrentPageDatas()
+			end
+			if query.offset > #items then query.complete = true query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs() return end
+			local id = items[query.offset].UserId
+			query.offset = query.offset + 1
+			query.discovered = query.discovered + 1
+			if _OperatorInspectionPolicyLogic:IsProfileCode(id) then
+				consumed = consumed + 1
+				local read = _OperatorAccountReadAdapterLogic:ReadDomains(id)
+				if not read.ok then
+					if read.code == "TARGET_NOT_VERIFIED" then query.skipped = (query.skipped or 0) + 1
+					else query.failures = query.failures + 1 end
+				else
+					query.verified = query.verified + 1
+					local built = _OperatorAccountReadAdapterLogic:BuildSummary(read)
+					if built.ok and self:Matches(built.summary, query.request) then
+						table.insert(query.matches, built.summary)
+						self:RememberSummary(built.summary)
+					elseif not built.ok then query.failures = query.failures + 1 end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table List(string userId, table request)
+		-- Reject before any account read when the caller cannot see the directory.
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if type(request.filters) == "table" and #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then
+			return { ok = false, code = "ARGUMENT_INVALID" }
+		end
+		local pageSize = tonumber(request.pageSize) or _OperatorAccountFieldCatalogLogic:PageSizeLimit()
+		pageSize = math.max(1, math.min(_OperatorAccountFieldCatalogLogic:MaxPageSize(), math.floor(pageSize)))
+		local now = _UtilLogic.ElapsedSeconds
+		if now < (self.NextScanAt[userId] or 0) then return { ok = false, code = "RATE_LIMITED" } end
+		local query = self.Queries[userId]
+		local cursor = request.cursor or ""
+		if cursor == "" or query == nil or query.cursor ~= cursor then
+			if cursor ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			query = { cursor = _UtilLogic:NewGuid(), request = request, matches = {}, offset = 1, discovered = 0,
+				verified = 0, failures = 0, rowIndex = 1, complete = false, startedAt = _UtcSchedulePolicyLogic:NowUtcMs(),
+				actorUserId = userId }
+			if request.searchField == "profileCode" and request.searchValue ~= nil and request.searchValue ~= "" then
+				if not _OperatorInspectionPolicyLogic:IsProfileCode(request.searchValue) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+				local read = _OperatorAccountReadAdapterLogic:ReadDomains(request.searchValue)
+				query.discovered = 1
+				query.complete = true
+				query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs()
+				if read.ok then
+					query.verified = 1
+					local built = _OperatorAccountReadAdapterLogic:BuildSummary(read)
+					if built.ok and self:Matches(built.summary, request) then table.insert(query.matches, built.summary) end
+				elseif read.code ~= "TARGET_NOT_VERIFIED" then query.failures = 1 end
+			else
+				local listing = _SharedStorageLogic:ReadAccountDirectoryPages()
+				if listing.code ~= 0 or listing.pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = listing.code } end
+				query.pages = listing.pages
+				self:ScanBudget(query, 8)
+			end
+			if query.complete then self:SortMatches(query.matches, request.sortField or "profileCode", request.sortDirection or "asc") end
+			self.Queries[userId] = query
+			self.NextScanAt[userId] = now + 2
+		elseif not self:Allowed(userId) then
+			self.Queries[userId] = nil
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		else
+			if not query.complete and #query.matches < query.rowIndex + pageSize - 1 then self:ScanBudget(query, 8) end
+			if query.complete then self:SortMatches(query.matches, request.sortField or "profileCode", request.sortDirection or "asc") end
+			self.NextScanAt[userId] = now + 2
+		end
+		if not self:Allowed(userId) then self.Queries[userId] = nil return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local rows = {}
+		local lastIndex = math.min(#query.matches, query.rowIndex + pageSize - 1)
+		for index = query.rowIndex, lastIndex do table.insert(rows, self:PublicRow(query.matches[index])) end
+		local more = lastIndex < #query.matches or not query.complete
+		if more then query.rowIndex = lastIndex + 1 query.cursor = _UtilLogic:NewGuid() else query.cursor = "" end
+		local response = { ok = true, code = "OK", rows = rows, querySnapshotId = query.cursor ~= "" and query.cursor or "COMPLETE",
+			nextCursor = query.cursor, coverage = self:Coverage(query), knownMatchedCount = #query.matches,
+			totalMatchedCount = query.complete and query.failures == 0 and #query.matches or nil,
+			globalSortComplete = query.complete == true, exactResult = query.complete == true and query.failures == 0 }
+		log("DE-OPS PLAYER_DIRECTORY rows=" .. tostring(#rows) .. " matched=" .. tostring(#query.matches)
+			.. " complete=" .. tostring(query.complete) .. " failures=" .. tostring(query.failures))
+		return response
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		self._T.summaryAge = (self._T.summaryAge or 0) + delta
+		if self._T.summaryAge < 60 or self._T.summaryBusy then return end
+		self._T.summaryAge = 0
+		local profileCode = nil
+		for key, _ in pairs(self.PendingSummaries) do profileCode = key break end
+		if profileCode == nil then return end
+		local summary = self.PendingSummaries[profileCode]
+		self.PendingSummaries[profileCode] = nil
+		self._T.summaryBusy = true
+		pcall(function()
+			local key = "summary:" .. profileCode
+			local storage = _DataStorageService:GetGlobalDataStorage(_OperatorAccountFieldCatalogLogic:SummaryStorageName())
+			local code, existing = storage:GetAndWait(key)
+			if code == 0 and type(existing) == "string" and existing ~= "" then
+				local decoded, previous = pcall(function() return _HttpService:JSONDecode(existing) end)
+				if decoded and type(previous) == "table" and previous.resetEpoch == summary.resetEpoch
+					and (previous.observedAtUtcMs or 0) > (summary.observedAtUtcMs or 0) then
+					log("DE-OPS SUMMARY_STALE_SKIPPED profile=" .. profileCode)
+					return
+				end
+			elseif code ~= 0 and code ~= _SharedStorageLogic:MissingCode() then
+				log_warning("DE-OPS SUMMARY_READ_FAILED code=" .. tostring(code))
+				return
+			end
+			local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(summary) or { schemaVersion = 1 })
+			storage:SetByInfoAndWait(DataStorageKeyInfo(key, "", "summary"), raw)
+			log("DE-OPS SUMMARY_WRITE profile=" .. profileCode .. " bytes=" .. tostring(#raw))
+		end)
+		self._T.summaryBusy = false
+	end
+end

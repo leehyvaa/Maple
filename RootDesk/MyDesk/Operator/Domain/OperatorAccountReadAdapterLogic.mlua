@@ -1,0 +1,163 @@
+@Logic
+script OperatorAccountReadAdapterLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ReadDomains(string profileCode)
+		-- Persisted bytes only. This path does not hydrate, migrate, normalize, or save the target.
+		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+		local keys = _OperatorAccountFieldCatalogLogic:ReadDomains()
+		local read = _SharedStorageLogic:ReadAccountInspectionKeys(profileCode, keys)
+		if not read.ok then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		local domains = {}
+		for _, key in ipairs(keys) do
+			local raw = read.values[key]
+			local success, result = pcall(function() return _OperatorInspectionPolicyLogic:InspectDomain(key, raw) end)
+			if not success then result = { status = "DECODE_FAILED" } end
+			result.byteCount = type(raw) == "string" and #raw or 0
+			domains[key] = result
+		end
+		local core = domains.PlayerCore
+		if core == nil or core.status ~= "READABLE" or type(core.data) ~= "table" or core.data.ownerProfileCode ~= profileCode then
+			return { ok = false, code = "TARGET_NOT_VERIFIED", domains = domains }
+		end
+		return { ok = true, code = "OK", profileCode = profileCode, domains = domains,
+			observedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SortedIds(table collection)
+		local ids = {}
+		if type(collection) ~= "table" then return ids end
+		for key, _ in pairs(collection) do
+			if key ~= "schemaVersion" then table.insert(ids, tostring(key)) end
+		end
+		table.sort(ids)
+		return ids
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PageCollection(table collection, string cursor, integer pageSize)
+		local ids = self:SortedIds(collection)
+		local size = pageSize
+		if size == nil or size < 1 then size = _OperatorAccountFieldCatalogLogic:PageSizeLimit() end
+		if size > _OperatorAccountFieldCatalogLogic:MaxPageSize() then size = _OperatorAccountFieldCatalogLogic:MaxPageSize() end
+		local startIndex = 1
+		if cursor ~= nil and cursor ~= "" then
+			local found = false
+			for index, id in ipairs(ids) do
+				if id == cursor then startIndex = index + 1 found = true break end
+			end
+			if not found then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+		end
+		local rows = {}
+		local last = ""
+		local stopIndex = math.min(#ids, startIndex + size - 1)
+		for index = startIndex, stopIndex do
+			last = ids[index]
+			local value = collection[last]
+			if value == nil then value = collection[tonumber(last)] end
+			table.insert(rows, { id = last, value = value })
+		end
+		local complete = stopIndex >= #ids
+		return { ok = true, code = "OK", totalKnownCount = #ids, returnedCount = #rows, rows = rows,
+			nextCursor = complete and "" or last, enumerationComplete = complete }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NumberMap(table source)
+		local copy = {}
+		if type(source) ~= "table" then return copy end
+		for key, value in pairs(source) do
+			if key ~= "schemaVersion" and type(value) == "number" and value == math.floor(value) then copy[tostring(key)] = value end
+		end
+		return copy
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSummary(table read)
+		-- Display projection. Reclaim never spends from this copy.
+		if read == nil or not read.ok then return { ok = false, code = read and read.code or "ACCOUNT_READ_FAILED" } end
+		local core = read.domains.PlayerCore.data
+		local resources = read.domains.Resources.status == "READABLE" and read.domains.Resources.data or nil
+		local characters = read.domains.Characters.status == "READABLE" and read.domains.Characters.data or nil
+		local inventory = read.domains.Inventory.status == "READABLE" and read.domains.Inventory.data or nil
+		local pending = read.domains.PendingJobs.status == "READABLE" and read.domains.PendingJobs.data or nil
+		local lifecycle = type(pending) == "table" and type(pending.lifecycle) == "table" and pending.lifecycle or nil
+		local progression = type(core.expeditionProgression) == "table" and core.expeditionProgression or nil
+		local projected = nil
+		if progression ~= nil then
+			local success, value = pcall(function() return _ExpeditionProgressionDomainLogic:Project(core) end)
+			if success then projected = value end
+		end
+		local errors = {}
+		local versions = {}
+		for key, domain in pairs(read.domains) do
+			versions[key] = { status = domain.status, schemaVersion = domain.schemaVersion, dataVersion = domain.dataVersion, byteCount = domain.byteCount }
+			if domain.status ~= "READABLE" and domain.status ~= "MISSING" then table.insert(errors, key .. ":" .. tostring(domain.status)) end
+		end
+		table.sort(errors)
+		local facilities = type(lifecycle) == "table" and type(lifecycle.facilities) == "table" and lifecycle.facilities or {}
+		local points = type(lifecycle) == "table" and type(lifecycle.retirementContributions) == "table"
+			and lifecycle.retirementContributions.totalPoints or nil
+		local summary = { kind = "DE_OPERATOR_ACCOUNT_SUMMARY", schemaVersion = 1, profileCode = read.profileCode,
+			publicOwnerId = core.publicOwnerId, expeditionName = core.expeditionName, expeditionNameConfigured = core.expeditionName ~= nil,
+			progression = { level = projected and projected.level or nil, xp = projected and projected.xp or nil,
+				requiredXp = projected and projected.requiredXp or nil, legacy = progression == nil },
+			resetEpoch = core.resetEpoch, resources = { gold = type(resources) == "table" and resources.gold or nil,
+				wallet = self:NumberMap(type(resources) == "table" and resources.wallet or nil),
+				energyStored = type(resources) == "table" and type(resources.energy) == "table" and resources.energy.current or nil },
+			facilities = { scout = facilities.scout, clinic = facilities.clinic, academy = facilities.academy },
+			facilityPoints = points, counts = { activeCharacters = self:SortedCount(type(characters) == "table" and characters.characters or nil),
+				instructors = self:SortedCount(type(lifecycle) == "table" and lifecycle.instructors or nil),
+				equipmentInstances = self:SortedCount(type(inventory) == "table" and inventory.items or nil),
+				stackableKinds = self:SortedCount(type(inventory) == "table" and inventory.stackables or nil) },
+			sourceVersions = versions, errors = errors, observedAtUtcMs = read.observedAtUtcMs,
+			nameCoverage = "DISPLAY_NAME_UNCONFIRMED", presence = "UNCONFIRMED" }
+		return { ok = true, code = "OK", summary = summary }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SortedCount(table collection)
+		return #self:SortedIds(collection)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SectionRows(table read, string section, string cursor, integer pageSize)
+		if read == nil or not read.ok then return { ok = false, code = "TARGET_NOT_VERIFIED" } end
+		local characters = read.domains.Characters.status == "READABLE" and read.domains.Characters.data or nil
+		local inventory = read.domains.Inventory.status == "READABLE" and read.domains.Inventory.data or nil
+		local pending = read.domains.PendingJobs.status == "READABLE" and read.domains.PendingJobs.data or nil
+		local lifecycle = type(pending) == "table" and pending.lifecycle or nil
+		local mail = read.domains.GeneralMail.status == "READABLE" and read.domains.GeneralMail.data or nil
+		if section == "summary" then
+			local built = self:BuildSummary(read)
+			return { ok = built.ok, code = built.code, rows = built.ok and { built.summary } or {}, totalKnownCount = built.ok and 1 or 0,
+				returnedCount = built.ok and 1 or 0, nextCursor = "", enumerationComplete = true }
+		end
+		if section == "characters" then
+			if characters == nil or type(characters.characters) ~= "table" then return { ok = false, code = "ACCOUNT_READ_FAILED", status = characters == nil and read.domains.Characters.status or "FIELD_UNAVAILABLE" } end
+			return self:PageCollection(characters.characters, cursor, pageSize)
+		end
+		if section == "instructors" then
+			if type(lifecycle) ~= "table" or type(lifecycle.instructors) ~= "table" then return { ok = false, code = "ACCOUNT_READ_FAILED", status = lifecycle == nil and read.domains.PendingJobs.status or "FIELD_UNAVAILABLE" } end
+			return self:PageCollection(lifecycle.instructors, cursor, pageSize)
+		end
+		if section == "equipment" then
+			if inventory == nil or type(inventory.items) ~= "table" then return { ok = false, code = "ACCOUNT_READ_FAILED", status = inventory == nil and read.domains.Inventory.status or "FIELD_UNAVAILABLE" } end
+			return self:PageCollection(inventory.items, cursor, pageSize)
+		end
+		if section == "stackables" then
+			if inventory == nil or type(inventory.stackables) ~= "table" then return { ok = false, code = "ACCOUNT_READ_FAILED", status = inventory == nil and read.domains.Inventory.status or "FIELD_UNAVAILABLE" } end
+			return self:PageCollection(inventory.stackables, cursor, pageSize)
+		end
+		if section == "facilities" then
+			if lifecycle == nil then return { ok = false, code = "ACCOUNT_READ_FAILED", status = read.domains.PendingJobs.status } end
+			return self:PageCollection(lifecycle.facilities, cursor, pageSize)
+		end
+		if section == "mail" then
+			if mail == nil then return { ok = false, code = "ACCOUNT_READ_FAILED", status = read.domains.GeneralMail.status } end
+			return self:PageCollection(mail.mails, cursor, pageSize)
+		end
+		return { ok = false, code = "OPERATOR_FORBIDDEN" }
+	end
+end

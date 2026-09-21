@@ -1,0 +1,158 @@
+@Logic
+script OperatorAssetMutationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer CountMap(table collection)
+		local count = 0
+		if type(collection) ~= "table" then return 0 end
+		for key, _ in pairs(collection) do
+			if key ~= "schemaVersion" then count = count + 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EquippedOwner(table inventory, string instanceId)
+		if type(inventory) ~= "table" or type(inventory.equippedByCharacter) ~= "table" or instanceId == "" then return "" end
+		for characterId, slots in pairs(inventory.equippedByCharacter) do
+			if characterId ~= "schemaVersion" and type(slots) == "table" then
+				if slots.weapon == instanceId or slots.armor == instanceId or slots.accessory == instanceId then
+					return tostring(characterId)
+				end
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TextContainsId(table value, string instanceId)
+		if instanceId == "" or type(value) ~= "table" then return false end
+		local encoded = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(value) or { schemaVersion = 1 })
+		return string.find(encoded, instanceId, 1, true) ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadBalance(table resources, table inventory, string kind, string assetId)
+		-- Missing stored values stay missing. They are not compared as zero.
+		if kind == "GOLD" then
+			if type(resources) ~= "table" or type(resources.gold) ~= "number" then return nil end
+			return resources.gold
+		end
+		if kind == "WALLET" then
+			if type(resources) ~= "table" or type(resources.wallet) ~= "table" or type(resources.wallet[assetId]) ~= "number" then return nil end
+			return resources.wallet[assetId]
+		end
+		if kind == "STACKABLE" then
+			if type(inventory) ~= "table" or type(inventory.stackables) ~= "table" or type(inventory.stackables[assetId]) ~= "number" then return nil end
+			return inventory.stackables[assetId]
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Evaluate(table resources, table inventory, table activeRun, table pendingJobs, table assets, boolean allowEquipped)
+		-- Pure check. Callers persist only after this plan is still true at the save boundary.
+		-- Equipment run locks are checked by BlockedEquipment so this signature stays within the call limit.
+		if type(assets) ~= "table" or #assets < 1 or #assets > _OperatorAccountFieldCatalogLogic:MaxAssetsPerOperation() then
+			return { ok = false, code = "ASSET_NOT_FOUND" }
+		end
+		local changes = {}
+		local seen = {}
+		local highRisk = false
+		local domains = {}
+		for _, asset in ipairs(assets) do
+			local kind = tostring(asset.kind or "")
+			local assetId = tostring(asset.id or "")
+			local key = kind .. ":" .. assetId
+			if seen[key] then return { ok = false, code = "ASSET_NOT_FOUND" } end
+			seen[key] = true
+			local policy = _OperatorAccountFieldCatalogLogic:AssetPolicy(kind, assetId)
+			if not policy.reclaimAllowed then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+			local quantity = _OperatorAccountFieldCatalogLogic:ParseQuantity(tostring(asset.quantity or ""))
+			if quantity < 1 or quantity > policy.maxPerOperation then return { ok = false, code = "ARGUMENT_INVALID" } end
+			if policy.riskClass == "HIGH" then highRisk = true end
+			if kind == "EQUIPMENT" then
+				if type(inventory) ~= "table" or type(inventory.items) ~= "table" or type(inventory.items[assetId]) ~= "table" then
+					return { ok = false, code = "ASSET_NOT_FOUND" }
+				end
+				if inventory.items[assetId].locked == true then return { ok = false, code = "ASSET_IN_USE" } end
+				local equipped = self:EquippedOwner(inventory, assetId)
+				if equipped ~= "" and not allowEquipped then return { ok = false, code = "ASSET_IN_USE", equippedOwner = equipped } end
+				if self:TextContainsId(type(activeRun) == "table" and activeRun.run or nil, assetId)
+					or self:TextContainsId(type(pendingJobs) == "table" and pendingJobs.marketReleaseOutbox or nil, assetId) then
+					return { ok = false, code = "ASSET_IN_USE" }
+				end
+				local beforeItem = _HttpService:JSONDecode(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(inventory.items[assetId])))
+				table.insert(changes, { kind = kind, id = assetId, quantity = quantity, before = "1", after = "0",
+					requested = tostring(quantity), actual = "1", snapshot = beforeItem, equippedOwner = equipped })
+				domains.Inventory = true
+			else
+				local before = self:ReadBalance(resources, inventory, kind, assetId)
+				if before == nil then return { ok = false, code = "ASSET_NOT_FOUND" } end
+				if before < quantity then return { ok = false, code = "INSUFFICIENT_ASSET", id = assetId, before = before } end
+				table.insert(changes, { kind = kind, id = assetId, quantity = quantity, before = tostring(before),
+					after = tostring(before - quantity), requested = tostring(quantity), actual = tostring(quantity) })
+				if kind == "STACKABLE" then domains.Inventory = true else domains.Resources = true end
+			end
+		end
+		local domainKeys = {}
+		if domains.Resources then table.insert(domainKeys, "Resources") end
+		if domains.Inventory then table.insert(domainKeys, "Inventory") end
+		return { ok = true, code = "OK", changes = changes, highRisk = highRisk, domainKeys = domainKeys }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BlockedEquipment(table inventory, table characterTable, table assets, boolean allowEquipped)
+		-- Equipped members locked into a run cannot be stripped. Inventory remains the equip reference.
+		for _, asset in ipairs(assets or {}) do
+			if asset.kind == "EQUIPMENT" then
+				local equipped = self:EquippedOwner(inventory, tostring(asset.id or ""))
+				if equipped ~= "" and not allowEquipped then return "ASSET_IN_USE" end
+				if equipped ~= "" and type(characterTable) == "table" and type(characterTable.characters) == "table" then
+					local character = characterTable.characters[equipped]
+					if type(character) == "table" and character.runLockId ~= nil and character.runLockId ~= "" then return "ASSET_IN_USE" end
+				end
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Apply(table resources, table inventory, table activeRun, table pendingJobs, table evaluated, boolean allowEquipped)
+		-- Re-checks the same safety rules, then mutates the detached copies.
+		if evaluated == nil or not evaluated.ok then return { ok = false, code = "PREVIEW_STALE" } end
+		local again = self:Evaluate(resources, inventory, activeRun, pendingJobs, self:AssetsFromChanges(evaluated.changes), allowEquipped)
+		if not again.ok then return again end
+		for _, change in ipairs(evaluated.changes) do
+			if change.kind == "GOLD" then resources.gold = resources.gold - change.quantity
+			elseif change.kind == "WALLET" then resources.wallet[change.id] = resources.wallet[change.id] - change.quantity
+			elseif change.kind == "STACKABLE" then
+				local nextValue = inventory.stackables[change.id] - change.quantity
+				if nextValue == 0 then inventory.stackables[change.id] = nil else inventory.stackables[change.id] = nextValue end
+			elseif change.kind == "EQUIPMENT" then
+				if allowEquipped and type(inventory.equippedByCharacter) == "table" then
+					for characterId, slots in pairs(inventory.equippedByCharacter) do
+						if characterId ~= "schemaVersion" and type(slots) == "table" then
+							if slots.weapon == change.id then slots.weapon = "" end
+							if slots.armor == change.id then slots.armor = "" end
+							if slots.accessory == change.id then slots.accessory = "" end
+						end
+					end
+				end
+				inventory.items[change.id] = nil
+			else return { ok = false, code = "ASSET_NOT_FOUND" } end
+		end
+		if resources ~= nil and resources.dataVersion ~= nil then resources.dataVersion = resources.dataVersion + 1 end
+		if inventory ~= nil and inventory.dataVersion ~= nil then inventory.dataVersion = inventory.dataVersion + 1 end
+		return { ok = true, code = "OK", changes = again.changes, domainKeys = again.domainKeys }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AssetsFromChanges(table changes)
+		local assets = {}
+		for _, change in ipairs(changes or {}) do
+			table.insert(assets, { kind = change.kind, id = change.id, quantity = change.requested or tostring(change.quantity) })
+		end
+		return assets
+	end
+end

@@ -1,0 +1,143 @@
+@Logic
+script OperatorAccountAuditStorageLogic extends Logic
+
+	property table Queries = {}
+
+	@ExecSpace("ServerOnly")
+	method table ResolveActor(string userId)
+		-- The authenticated bridge user is the only actor. Client-supplied ids are not accepted here.
+		local owner = _UserService:GetUserEntityByUserId(userId)
+		if not isvalid(owner) or owner.PlayerComponent == nil then return { ok = false, code = "ACTOR_NOT_ONLINE" } end
+		local profileCode = owner.PlayerComponent.ProfileCode or ""
+		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "ACTOR_PROFILE_INVALID" } end
+		local displayName = ""
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		if core ~= nil and core.GetExpeditionProfile ~= nil then
+			local profile = core:GetExpeditionProfile()
+			displayName = profile.name or ""
+		end
+		return { ok = true, code = "OK", userId = userId, profileCode = profileCode, displayName = displayName }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EventKey(string operationId, string phase, string suffix)
+		if phase == "INTENT" then return "opsadm:v1:" .. operationId .. ":INTENT" end
+		if phase == "BIND" then return "opsadm:v1:bind:" .. suffix end
+		if phase == "EXECUTION_PREPARED" then return "opsadm:v1:" .. operationId .. ":EXECUTION_PREPARED:" .. suffix end
+		return "opsadm:v1:" .. operationId .. ":RESULT:" .. suffix
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadKey(string profileCode, string key)
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("OPERATOR_AUDIT_READ", "GetAndWait", nil, 1, "", 1) end)
+		local code, value = storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		if code == _SharedStorageLogic:MissingCode() then return { ok = true, code = "MISSING", value = "", missing = true } end
+		if code ~= 0 then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 } end
+		return { ok = true, code = "OK", value = value or "", missing = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Append(string profileCode, string key, table record)
+		-- Append-only from the application. A different payload for the same key is a conflict, not an overwrite.
+		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) or string.sub(key, 1, 10) ~= "opsadm:v1:" then
+			return { ok = false, code = "AUDIT_UNAVAILABLE" }
+		end
+		record.kind = "DE_OPERATOR_AUDIT"
+		record.schemaVersion = 1
+		record.profileCode = profileCode
+		local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(record) or { schemaVersion = 1 })
+		if #raw > _OperatorAccountFieldCatalogLogic:AuditEventBytes() or #key > 120 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
+		local existing = self:ReadKey(profileCode, key)
+		if not existing.ok then return existing end
+		if not existing.missing then
+			if existing.value == raw then return { ok = true, code = "OK", duplicate = true } end
+			return { ok = false, code = "PREVIEW_STALE" }
+		end
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("OPERATOR_AUDIT_WRITE", "SetByInfoAndWait", { [key] = raw }, 1, "", 1) end)
+		local code = storage:SetByInfoAndWait(DataStorageKeyInfo(key, "", "opsadm"), raw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		if code ~= 0 then
+			local confirmed = self:ReadKey(profileCode, key)
+			if confirmed.ok and confirmed.value == raw then return { ok = true, code = "OK" } end
+			return { ok = false, code = code == 1000005 and "AUDIT_UNAVAILABLE" or "AUDIT_UNAVAILABLE",
+				nativeCode = code, resourceExhausted = code == 1000005, uncertain = true }
+		end
+		local written = self:ReadKey(profileCode, key)
+		if not written.ok or written.value ~= raw then return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", uncertain = true } end
+		log("DE-OPS AUDIT_APPEND key=" .. key .. " bytes=" .. tostring(#raw))
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MatchesRecord(table record, table request)
+		-- Period bounds are UTC milliseconds. The caller converts a KST range before this comparison.
+		if request.operationId ~= nil and request.operationId ~= "" and record.operationId ~= request.operationId then return false end
+		if request.action ~= nil and request.action ~= "" and record.action ~= request.action then return false end
+		if request.targetProfileCode ~= nil and request.targetProfileCode ~= "" then
+			local target = type(record.target) == "table" and record.target.profileCode or ""
+			if target ~= request.targetProfileCode then return false end
+		end
+		if request.caseId ~= nil and request.caseId ~= "" then
+			local caseId = type(record.reason) == "table" and record.reason.caseId or ""
+			if caseId ~= request.caseId then return false end
+		end
+		local at = record.atUtcMs or 0
+		if request.fromUtcMs ~= nil and at < request.fromUtcMs then return false end
+		if request.toUtcMs ~= nil and at > request.toUtcMs then return false end
+		if request.status ~= nil and request.status ~= "" and record.effectState ~= request.status and record.phase ~= request.status then return false end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table List(string profileCode, table request)
+		-- Pages the operator's own audit tag. A short page is not reported as a complete history.
+		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+		local query = self.Queries[profileCode]
+		local cursor = request.cursor or ""
+		if cursor == "" or query == nil or query.cursor ~= cursor then
+			if cursor ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			local storage = _DataStorageService:GetUserDataStorage(profileCode)
+			local code, pages = storage:GetPagesAndWait("opsadm")
+			if code ~= 0 or pages == nil then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 } end
+			query = { pages = pages, offset = 1, cursor = _UtilLogic:NewGuid(), matches = {}, returned = 0, complete = false }
+			self.Queries[profileCode] = query
+		end
+		local items = query.pages:GetCurrentPageDatas()
+		if query.offset > #items then
+			if query.pages.IsLastPage then query.complete = true
+			else
+				local code = query.pages:LoadNextPageAndWait()
+				if code ~= 0 then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, uncertain = true } end
+				query.pages:MoveToNextPageAndWait()
+				query.offset = 1
+				items = query.pages:GetCurrentPageDatas()
+				if query.offset > #items and query.pages.IsLastPage then query.complete = true end
+			end
+		end
+		local scanned = 0
+		while query.offset <= #items and scanned < 25 do
+			local item = items[query.offset]
+			query.offset = query.offset + 1
+			scanned = scanned + 1
+			local decoded, record = pcall(function() return _HttpService:JSONDecode(item.Value or "") end)
+			if decoded and type(record) == "table" and record.kind == "DE_OPERATOR_AUDIT" and self:MatchesRecord(record, request) then
+				table.insert(query.matches, { operationId = record.operationId or "", phase = record.phase or "",
+					action = record.action or "", effectState = record.effectState or "", atUtcMs = record.atUtcMs or 0,
+					targetProfileCode = type(record.target) == "table" and record.target.profileCode or "" })
+			end
+		end
+		if query.offset > #items and query.pages.IsLastPage then query.complete = true end
+		local rows = {}
+		for index = (query.returned or 0) + 1, #query.matches do table.insert(rows, query.matches[index]) end
+		query.returned = #query.matches
+		query.cursor = query.complete and "" or _UtilLogic:NewGuid()
+		log("DE-OPS AUDIT_PAGE rows=" .. tostring(#rows) .. " complete=" .. tostring(query.complete))
+		return { ok = true, code = "OK", rows = rows, nextCursor = query.cursor, enumerationComplete = query.complete == true,
+			knownCount = #query.matches, totalCount = query.complete and #query.matches or nil }
+	end
+end

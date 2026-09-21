@@ -149,6 +149,36 @@ script PersonalMailDeliveryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table DeliverFrozen(Entity owner, table delivery)
+		-- One frozen operator mail and its delivery receipt commit together. Template mail stays on its own path.
+		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
+		if component == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }
+		})
+		if not unit.ok then return unit end
+		local data = component:CreateWorkingCopy()
+		if data == nil or type(data.mails) ~= "table" or type(data.delivered) ~= "table" then
+			_PersistenceUnitOfWorkLogic:Rollback(unit)
+			return { ok = false, code = "MAIL_DOMAIN_MISSING" }
+		end
+		local staged = _OperatorCompensationMailLogic:StageFrozen(owner, data, delivery)
+		if not staged.ok or staged.duplicate then
+			_PersistenceUnitOfWorkLogic:Rollback(unit)
+			return staged
+		end
+		component:Store(data)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OPERATOR_MAIL_DELIVER", operatorReceipt = staged.receipt })
+		if not committed.ok then return { ok = false, code = committed.code or "SAVE_FAILED" } end
+		if staged.actorProfileCode ~= "" then
+			_OperatorAccountAuditStorageLogic:Append(staged.actorProfileCode,
+				_OperatorAccountAuditStorageLogic:EventKey(staged.operationId, "RESULT", "MAIL_DELIVERED"),
+				{ phase = "RESULT", operationId = staged.operationId, action = "COMPENSATION_MAIL", effectState = "DELIVERED",
+					deliveryId = delivery.deliveryId, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+		end
+		return { ok = true, code = "DELIVERED" }
+	end
+
 	method table Ingest(Entity owner, string userId)
 			-- Read authoritative deliveries, commit the mailbox, then acknowledge the durable receipts.
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
@@ -171,19 +201,38 @@ script PersonalMailDeliveryLogic extends Logic
 				return failure
 			end
 			component._T.deliveryRefreshFailure = nil
+			local changed, now = false, _UtcSchedulePolicyLogic:NowUtcMs()
+			local deliveredIds = { schemaVersion = 1 }
+			local pendingBeforeTemplates = {}
+			for _, delivery in ipairs(state.data.deliveries) do
+				if delivery.payloadKind == "FROZEN" and (delivery.deliverAtUtcMs or 0) <= now then
+					local frozen = self:DeliverFrozen(owner, delivery)
+					if frozen.ok then deliveredIds[delivery.deliveryId] = true changed = true
+					else table.insert(pendingBeforeTemplates, delivery) end
+				else table.insert(pendingBeforeTemplates, delivery) end
+			end
+			state.data.deliveries = pendingBeforeTemplates
 			local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
 				{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }
 			})
 			if not unit.ok then
+				if changed then
+					local pending = {}
+					for _, delivery in ipairs(state.data.deliveries) do
+						if deliveredIds[delivery.deliveryId] then state.data.receipts[delivery.deliveryId] = now
+						else table.insert(pending, delivery) end
+					end
+					state.data.deliveries = pending
+					state.data.revision = state.data.revision + 1
+					_SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+				end
 				local failure = { ok = false, code = unit.code or "PERSONAL_MAIL_UOW_FAILED" }
 				component._T.deliveryRefreshFailure = failure
 				log_error("DE-P2 PERSONAL_MAIL_UOW_FAILED")
 				return failure
 			end
-			local changed, now = false, _UtcSchedulePolicyLogic:NowUtcMs()
-			local deliveredIds = { schemaVersion = 1 }
 			for _, delivery in ipairs(state.data.deliveries) do
-				if (delivery.deliverAtUtcMs or 0) <= now then
+				if delivery.payloadKind ~= "FROZEN" and (delivery.deliverAtUtcMs or 0) <= now then
 					if _GeneralMailLogic:DeliverTemplate(owner, delivery.templateId, "personal:" .. delivery.deliveryId) then
 						deliveredIds[delivery.deliveryId] = true
 						changed = true

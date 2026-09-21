@@ -1,0 +1,57 @@
+@Logic
+script OperatorOperationReceiptLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string Key(string operationId, string effectKind)
+		return "opsreceipt:v1:" .. operationId .. ":" .. effectKind
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidKey(string key)
+		return type(key) == "string" and string.match(key, "^opsreceipt:v1:[%w%-]+:[%w_]+$") ~= nil and #key <= 100
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Normalize(table operatorReceipt)
+		if operatorReceipt == nil then return {} end
+		if type(operatorReceipt.key) == "string" then return { operatorReceipt } end
+		if type(operatorReceipt.entries) == "table" then return operatorReceipt.entries end
+		return nil
+	end
+
+	method table Build(string profileCode, string operationId, string effectKind, table body)
+		-- The receipt is the target-side outbox. It is not a substitute for the operator audit original.
+		if not self:ValidKey(self:Key(operationId, effectKind)) then return { ok = false, code = "RECEIPT_INVALID" } end
+		body.kind = "DE_OPERATOR_RECEIPT"
+		body.schemaVersion = 1
+		body.operationId = operationId
+		body.effectKind = effectKind
+		body.ownerProfileCode = profileCode
+		local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(body) or { schemaVersion = 1 })
+		if #raw > 24000 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
+		return { ok = true, code = "OK", key = self:Key(operationId, effectKind), raw = raw }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBatch(table entries)
+		if type(entries) ~= "table" or #entries < 1 or #entries > 12 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
+		local total = 0
+		for _, entry in ipairs(entries) do
+			if not self:ValidKey(entry.key) or type(entry.raw) ~= "string" then return { ok = false, code = "RECEIPT_INVALID" } end
+			total = total + #entry.raw
+		end
+		if total > 48000 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
+		return { ok = true, code = "OK", entries = entries }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Read(string profileCode, string key)
+		if not self:ValidKey(key) then return { ok = false, code = "RECEIPT_INVALID" } end
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local code, value = storage:GetAndWait(key)
+		if code == _SharedStorageLogic:MissingCode() then return { ok = true, code = "MISSING", missing = true, value = "" } end
+		if code ~= 0 then return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", nativeCode = code, uncertain = true,
+			resourceExhausted = code == 1000005 } end
+		return { ok = true, code = "OK", missing = false, value = value or "" }
+	end
+end

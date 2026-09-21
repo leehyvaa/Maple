@@ -90,8 +90,13 @@ script PersistenceUnitOfWorkLogic extends Logic
 		end
 		unitOfWork.manager:MarkDomainsDirty(keys)
 		local saved = false
+		if commitOptions.paidReceipt ~= nil and commitOptions.operatorReceipt ~= nil then
+			return { ok = false, code = "PERSISTENCE_RECEIPT_CONFLICT", mutated = false, changedEntries = changed }
+		end
 		if commitOptions.paidReceipt ~= nil then
 			saved = unitOfWork.manager:SavePaidCrystalAndWait(keys, reason, commitOptions.paidReceipt)
+		elseif commitOptions.operatorReceipt ~= nil then
+			saved = unitOfWork.manager:SaveOperatorReceiptAndWait(keys, reason, commitOptions.operatorReceipt)
 		else
 			-- A business transaction always commits its participant keys atomically.
 			-- Independent periodic dirty flushes remain a coordinator responsibility.

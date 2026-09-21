@@ -1,0 +1,233 @@
+@Logic
+script OperatorPlayerManagementUILogic extends Logic
+
+	property string ListRequestId = ""
+	property string DetailRequestId = ""
+	property string PreviewRequestId = ""
+	property string CommitRequestId = ""
+	property string SelectedProfile = ""
+	property string SnapshotId = ""
+	property string NextCursor = ""
+	property string ActiveSection = "summary"
+	property number RequestStarted = 0
+	property TextGUIRendererComponent IdentityText = "bd408b7d-8393-47c8-872f-aebc7a5291bf"
+	property TextGUIRendererComponent ColumnText = "247c1d8c-e011-4ed7-90c2-a849975f6fb6"
+	property string AuditRequestId = ""
+	property string NextAuditCursor = ""
+
+	@ExecSpace("ClientOnly")
+	method string Encode(table value)
+		return _HttpService:JSONEncode(value)
+	end
+
+	@ExecSpace("ClientOnly")
+	method GameRequestBridgeComponent Bridge()
+		local player = _UserService.LocalPlayer
+		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestList(string searchText, string cursor)
+		-- Account-tab search. code: prefixes an exact ProfileCode. next continues the server cursor.
+		if not _OperationsAdminUILogic.CanInspectAccount then return end
+		local bridge = self:Bridge()
+		if bridge == nil then return end
+		local text = searchText or ""
+		if text == "next" then cursor = self.NextCursor text = "" end
+		local field, compareOp, value = "", "contains", ""
+		if string.sub(text, 1, 5) == "code:" then field, compareOp, value = "profileCode", "equals", string.sub(text, 6)
+		elseif text ~= "" then field, value = "expeditionName", text end
+		self.ListRequestId = "player-list:" .. _UtilLogic:NewGuid()
+		self.RequestStarted = _UtilLogic.ElapsedSeconds
+		self.SelectedProfile = field == "profileCode" and value or self.SelectedProfile
+		_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode({ searchField = field, searchOperator = compareOp,
+			searchValue = value, pageSize = 25, cursor = cursor or "", sortField = "expeditionLevel", sortDirection = "desc" }), self.ListRequestId)
+		_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_loading")
+		log("DE-OPS PLAYER_LIST_REQUEST cursor=" .. tostring(cursor ~= ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestDetail(string profileCode, string section, string cursor)
+		local bridge = self:Bridge()
+		if bridge == nil or profileCode == nil or profileCode == "" then return end
+		self.SelectedProfile = profileCode
+		self.ActiveSection = section or "summary"
+		self.DetailRequestId = "player-detail:" .. _UtilLogic:NewGuid()
+		self.RequestStarted = _UtilLogic.ElapsedSeconds
+		_GameRequestBridgeFeatureLogic:RequestGetOperatorPlayerDetail(bridge, self:Encode({ targetProfileCode = profileCode,
+			section = self.ActiveSection, snapshotId = cursor == "" and self.SnapshotId or self.SnapshotId, cursor = cursor or "" }), self.DetailRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestPreview(string profileCode, string kind, string assetId, string quantity, string reasonText)
+		local bridge = self:Bridge()
+		if bridge == nil then return end
+		self.PreviewRequestId = "player-preview:" .. _UtilLogic:NewGuid()
+		self.RequestStarted = _UtilLogic.ElapsedSeconds
+		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAssetAction(bridge, self:Encode({ targetProfileCode = profileCode, reason = reasonText,
+			allowEquipped = false, acknowledgeHighRisk = false, assets = { { kind = kind, id = assetId, quantity = quantity } } }), self.PreviewRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestCommit(string previewId, boolean acknowledgeHighRisk)
+		local bridge = self:Bridge()
+		if bridge == nil or previewId == nil or previewId == "" then return end
+		self.CommitRequestId = "player-commit:" .. _UtilLogic:NewGuid()
+		self.RequestStarted = _UtilLogic.ElapsedSeconds
+		_GameRequestBridgeFeatureLogic:RequestCommitOperatorAction(bridge, self:Encode({ previewId = previewId, acknowledgeHighRisk = acknowledgeHighRisk }), self.CommitRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Cell(string value)
+		local text = tostring(value or "-")
+		if text == "nil" then return "-" end
+		return text
+	end
+
+	method void HideTable()
+		if isvalid(self.IdentityText) then self.IdentityText.Entity.Enable = false end
+		if isvalid(self.ColumnText) then self.ColumnText.Entity.Enable = false end
+	end
+
+	method void ShowTable(table rows)
+		-- Identity stays fixed. The remaining numeric columns sit in the horizontal scroller.
+		local identity = "계정코드 | 원정대명 | 레벨"
+		local columns = "메소 | 차원결정 | 원정대토큰 | 조각 | 스카우트 | 치료소 | 대원 | 교관"
+		for _, row in ipairs(rows or {}) do
+			local name = row.expeditionName
+			if name == nil or name == "" then name = "(이름 없음)" end
+			identity = identity .. "\n" .. self:Cell(row.profileCode) .. " | " .. name .. " | " .. self:Cell(row.expeditionLevel)
+			columns = columns .. "\n" .. self:Cell(row.gold) .. " | " .. self:Cell(row.dimensionCrystal) .. " | " .. self:Cell(row.expeditionToken)
+				.. " | " .. self:Cell(row.dimensionCrystalFragment) .. " | " .. self:Cell(row.scoutLevel) .. " | " .. self:Cell(row.clinicLevel)
+				.. " | " .. self:Cell(row.activeCharacters) .. " | " .. self:Cell(row.instructors)
+		end
+		if isvalid(self.IdentityText) then
+			self.IdentityText.Entity.Enable = true
+			self.IdentityText.Text = identity
+		end
+		if isvalid(self.ColumnText) then
+			self.ColumnText.Entity.Enable = true
+			self.ColumnText.Text = columns
+		end
+	end
+
+	method string RowLabel(table row)
+		local name = row.expeditionName
+		if name == nil or name == "" then name = "(이름 없음)" end
+		local level = row.expeditionLevel == nil and "?" or tostring(row.expeditionLevel)
+		return tostring(row.profileCode) .. " | " .. tostring(name) .. " | Lv" .. level
+			.. " | gold=" .. tostring(row.gold) .. " | crystal=" .. tostring(row.dimensionCrystal)
+	end
+
+	method void RequestAudit(string mode)
+		local bridge = self:Bridge()
+		if bridge == nil then return end
+		local cursor = mode == "next-audit" and self.NextAuditCursor or ""
+		self.AuditRequestId = "player-audit:" .. _UtilLogic:NewGuid()
+		self.RequestStarted = _UtilLogic.ElapsedSeconds
+		_GameRequestBridgeFeatureLogic:RequestListOperatorAudit(bridge, self:Encode({ cursor = cursor }), self.AuditRequestId)
+		_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_loading")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPlayerList(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ListOperatorPlayers" or self.ListRequestId == "" then return end
+		if _OperationsAdminUILogic.CurrentTab ~= "ACCOUNT" or not _OperationsAdminUILogic.ScreenRoot.Enable then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.clientActionId ~= self.ListRequestId then return end
+		self.ListRequestId = ""
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if not envelope.ok or payload == nil then
+			_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_failed") .. " : " .. tostring(envelope.code)
+			return
+		end
+		local rows = {}
+		for _, row in ipairs(payload.rows or {}) do
+			table.insert(rows, { label = self:RowLabel(row), profileCode = row.profileCode, detail = self:RowLabel(row) })
+		end
+		self.NextCursor = payload.nextCursor or ""
+		local coverage = payload.coverage or {}
+		_OperationsAdminUILogic.GridRows = rows
+		_OperationsAdminUILogic.GridRecyclerEntity.RecycleScrollView:SetTotalCount(#rows, false)
+		_OperationsAdminUILogic.StatusText.Text = "검색 " .. tostring(coverage.state or "") .. " 일치 " .. tostring(payload.knownMatchedCount or #rows)
+			.. (payload.exactResult and " 전체확정" or " 진행/부분") .. (self.NextCursor ~= "" and " / next" or "")
+		self:ShowTable(payload.rows or {})
+		if #rows > 0 then _OperationsAdminUILogic:SelectRow(1) end
+		log("DE-OPS PLAYER_LIST_READY rows=" .. tostring(#rows) .. " complete=" .. tostring(payload.globalSortComplete))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPlayerDetail(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorPlayerDetail" or self.DetailRequestId == "" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.clientActionId ~= self.DetailRequestId then return end
+		self.DetailRequestId = ""
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if not envelope.ok or payload == nil or payload.targetProfileCode ~= self.SelectedProfile then
+			_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_failed")
+			return
+		end
+		self.SnapshotId = payload.snapshotId or self.SnapshotId
+		_OperationsAdminUILogic.AccountDetail.Text = "기준=PERSISTED_PER_DOMAIN\nsection=" .. tostring(payload.section)
+			.. "\nshown=" .. tostring(payload.returnedCount) .. "/" .. tostring(payload.totalKnownCount)
+			.. "\ncomplete=" .. tostring(payload.enumerationComplete) .. "\n" .. (_HttpService:JSONEncode(payload.rows or {}) or "")
+		log("DE-OPS PLAYER_DETAIL_READY section=" .. tostring(payload.section) .. " rows=" .. tostring(payload.returnedCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPreview(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "PreviewOperatorAssetAction" or self.PreviewRequestId == "" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.clientActionId ~= self.PreviewRequestId then return end
+		self.PreviewRequestId = ""
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if not envelope.ok or payload == nil then
+			_OperationsAdminUILogic.StatusText.Text = tostring(envelope.code)
+			return
+		end
+		self._T.previewId = payload.previewId
+		self._T.highRisk = payload.highRisk == true
+		_OperationsAdminUILogic.AccountDetail.Text = "미리보기 " .. tostring(payload.previewId) .. "\n" .. (_HttpService:JSONEncode(payload.changes or {}) or "")
+			.. "\n확정은 commit"
+		log("DE-OPS RECLAIM_PREVIEW_READY id=" .. tostring(payload.previewId))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnCommit(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "CommitOperatorAction" or self.CommitRequestId == "" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.clientActionId ~= self.CommitRequestId then return end
+		self.CommitRequestId = ""
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		_OperationsAdminUILogic.StatusText.Text = tostring(envelope.code) .. " / " .. tostring(payload and payload.effectState or "")
+			.. " / " .. tostring(payload and payload.auditState or "")
+		log("DE-OPS RECLAIM_COMMIT_READY code=" .. tostring(envelope.code))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAudit(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ListOperatorAudit" or self.AuditRequestId == "" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.clientActionId ~= self.AuditRequestId then return end
+		self.AuditRequestId = ""
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if not envelope.ok or payload == nil then
+			_OperationsAdminUILogic.StatusText.Text = tostring(envelope.code)
+			return
+		end
+		local lines = "운영 이력 완료=" .. tostring(payload.enumerationComplete)
+		for _, row in ipairs(payload.rows or {}) do
+			lines = lines .. "\n" .. tostring(row.operationId) .. " | " .. tostring(row.action) .. " | " .. tostring(row.effectState)
+				.. " | " .. tostring(row.targetProfileCode)
+		end
+		self.NextAuditCursor = payload.nextCursor or ""
+		_OperationsAdminUILogic.AccountDetail.Text = lines
+		_OperationsAdminUILogic.StatusText.Text = payload.enumerationComplete and "이력 전체" or "이력 진행 / next-audit"
+		log("DE-OPS AUDIT_READY rows=" .. tostring(payload.knownCount))
+	end
+end

@@ -231,18 +231,25 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean SaveAtomicKeysAndWait(table keys, string reason)
 		-- Serializes storage writes so an earlier autosave cannot overwrite a completed purchase.
-		return self:RunSerializedSave(keys, reason, nil, true)
+		return self:RunSerializedSave(keys, reason, nil, true, nil)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean SavePaidCrystalAndWait(table keys, string reason, table receipt)
 		-- The immutable receipt is an extra key in the SAME transaction as balance and lifetime totals.
 		if not _PaidCrystalLedgerLogic:ValidateReceipt(receipt) then return false end
-		return self:RunSerializedSave(keys, reason, receipt, true)
+		return self:RunSerializedSave(keys, reason, receipt, true, nil)
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean RunSerializedSave(table keys, string reason, table receipt, boolean atomic)
+	method boolean SaveOperatorReceiptAndWait(table keys, string reason, table operatorReceipt)
+		-- Operator effect and its target receipt share one account transaction. This is not a paid-crystal receipt.
+		if operatorReceipt == nil then return false end
+		return self:RunSerializedSave(keys, reason, nil, true, operatorReceipt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunSerializedSave(table keys, string reason, table receipt, boolean atomic, table operatorReceipt)
 		-- Rejects overlapping writes before serialization; callers retain dirty data for retry.
 		if not isvalid(self) or not isvalid(self.Entity) then return false end
 		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
@@ -251,7 +258,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		self.WriteInProgress = true
 		local executed, saved = pcall(function()
-			if atomic then return self:WriteAtomicKeysAndWait(keys, reason, receipt) end
+			if atomic then return self:WriteAtomicKeysAndWait(keys, reason, receipt, operatorReceipt) end
 			return self:WriteDirtyAndWait(reason)
 		end)
 		self.WriteInProgress = false
@@ -357,7 +364,7 @@ script PlayerSaveCoordinatorComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean WriteAtomicKeysAndWait(table keys, string reason, table receipt)
+	method boolean WriteAtomicKeysAndWait(table keys, string reason, table receipt, table operatorReceipt)
 		-- Commits the complete participant set after validation. Reviewed single-value writes use
 		-- a one-key Batch with the SAME complete-ACK, generation and uncertain-outcome protections.
 		if keys == nil or #keys == 0 then
@@ -383,10 +390,17 @@ script PlayerSaveCoordinatorComponent extends Component
 			values[receiptKey] = rawReceipt
 			table.insert(committedKeys, receiptKey)
 		end
+		local operatorKeys = _OperatorOperationReceiptLogic:Normalize(operatorReceipt)
+		if operatorReceipt ~= nil and operatorKeys == nil then return false end
+		for _, entry in ipairs(operatorKeys or {}) do
+			if type(entry.raw) ~= "string" or not _OperatorOperationReceiptLogic:ValidKey(entry.key) or values[entry.key] ~= nil then return false end
+			values[entry.key] = entry.raw
+			table.insert(committedKeys, entry.key)
+		end
 		if #committedKeys > 20 then return false end
 		local journal=_LiveOpsJournalStorageLogic:Prepare(self.Entity,self._T.liveOpsBalances or {},keys,reason)
 		if not journal.ok then log_error("DE-OPS JOURNAL_PREPARE_FAILED") return false end
-		local singleKeyBatch=self:CanUseSingleKeyBatch(committedKeys,reason,receipt) and journal.changeCount==0
+		local singleKeyBatch=self:CanUseSingleKeyBatch(committedKeys,reason,receipt) and journal.changeCount==0 and operatorReceipt == nil
 		if not singleKeyBatch then
 			if #committedKeys>19 then return false end
 			table.insert(committedKeys,journal.key)
@@ -421,6 +435,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		self:AcknowledgeSaved(successKeys, savedGenerations)
 		self._T.liveOpsBalances=journal.balances
+		pcall(function() _OperatorPlayerDirectoryLogic:NoteAccountChanged(self.Entity) end)
 		log("DE-PH3 ATOMIC_SAVE_OK reason="
 			.. reason
 			.. " keys="
@@ -442,7 +457,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		if self.OperationInProgress then return false end
 		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
 		if manager == nil or not manager.RequestReady then return false end
-		return self:RunSerializedSave({}, reason, nil, false)
+		return self:RunSerializedSave({}, reason, nil, false, nil)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -459,7 +474,7 @@ script PlayerSaveCoordinatorComponent extends Component
 			end
 			local journal=_LiveOpsJournalStorageLogic:Prepare(self.Entity,self._T.liveOpsBalances or {},keys,reason)
 			if not journal.ok then return false end
-			if journal.changeCount>0 then return self:WriteAtomicKeysAndWait(keys,reason,nil) end
+			if journal.changeCount>0 then return self:WriteAtomicKeysAndWait(keys,reason,nil,nil) end
 		end
 		if #keys == 0 then
 			return true

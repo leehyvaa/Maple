@@ -85,7 +85,15 @@ script OperatorBulkMailLogic extends Logic
 		local reserved=self:Save(loaded)
 		if not reserved.ok then return {ok=false,code=reserved.code} end
 		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
-		local ok,result=pcall(function() return _PersonalMailQueueStorageLogic:Queue(target.userId,loaded.data.templateId,target.deliveryId,loaded.data.createdAtUtcMs) end)
+		local ok, result
+		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_COMPENSATION_MAIL_ENABLED") then
+			ok, result = true, { ok = false, code = "FEATURE_DISABLED" }
+		else
+			local payload = { title = frozen.title or "", message = frozen.message or "", sender = frozen.sender or "",
+				attachmentJson = frozen.attachmentJson or "{}", retentionDays = frozen.retentionDays or 7,
+				sourceTemplateId = loaded.data.templateId }
+			ok, result = pcall(function() return _OperatorCompensationMailLogic:QueueFrozen(userId, target.userId, "", payload, target.deliveryId) end)
+		end
 		if ok and result.ok then target.status="QUEUED" target.code=result.code
 		else
 			target.code=ok and result.code or "EXCEPTION"

@@ -261,6 +261,11 @@ script OperationsAdminUILogic extends Logic
 		self:ConfigureForm()
 		if #self.GridRows > 0 then self:SelectRow(1)
 		else self:NewEntry() self.StatusText.Text = self:Copy("empty_" .. tab) end
+		if tab == "ACCOUNT" and self.CanInspectAccount and self.PendingSupportProfile == "" then
+			_OperatorPlayerManagementUILogic:RequestList("", "")
+		elseif tab ~= "ACCOUNT" then
+			_OperatorPlayerManagementUILogic:HideTable()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -295,6 +300,9 @@ script OperationsAdminUILogic extends Logic
 		if row == nil then return end
 		if self.CurrentTab == "ACCOUNT" then
 			self.SelectedIndex = index
+			if row.profileCode ~= nil and row.profileCode ~= "" then
+				_OperatorPlayerManagementUILogic:RequestDetail(row.profileCode, _OperatorPlayerManagementUILogic.ActiveSection or "summary", "")
+			end
 			local detail = row.detail or ""
 			if string.sub(row.label or "", 1, 6) == "SERVER" then detail = string.gsub(detail, "\n", " | ") end
 			self.AccountDetail.Text = detail
@@ -361,7 +369,32 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareApply()
-		if self.CurrentTab == "ACCOUNT" then self:RequestAccount() return end
+		if self.CurrentTab == "ACCOUNT" then
+			local text = self.KeyInput.Text or ""
+			local value = self.ValueInput.Text or ""
+			if value == "diag" then self:RequestAccount() return end
+			if text == "audit" or text == "next-audit" then
+				_OperatorPlayerManagementUILogic:RequestAudit(text)
+				return
+			end
+			if text == "commit" then
+				_OperatorPlayerManagementUILogic:RequestCommit(_OperatorPlayerManagementUILogic._T.previewId or "", true)
+				return
+			end
+			if string.sub(value, 1, 8) == "reclaim " then
+				local kind, assetId, quantity, reasonText = string.match(value, "^reclaim (%w+) (%w+) (%d+) (.+)$")
+				if kind == nil then self.StatusText.Text = self:Copy("invalid_profile") return end
+				_OperatorPlayerManagementUILogic:RequestPreview(_OperatorPlayerManagementUILogic.SelectedProfile, kind, assetId, quantity, reasonText)
+				return
+			end
+			local sections = { summary = true, characters = true, instructors = true, equipment = true, stackables = true, facilities = true, mail = true }
+			if sections[text] and _OperatorPlayerManagementUILogic.SelectedProfile ~= "" then
+				_OperatorPlayerManagementUILogic:RequestDetail(_OperatorPlayerManagementUILogic.SelectedProfile, text, "")
+				return
+			end
+			_OperatorPlayerManagementUILogic:RequestList(text, "")
+			return
+		end
 		self.PendingCommand = self:BuildCommandDraft()
 		if self.PendingCommand == "" then return end
 		local summary = self:Copy("review_" .. self.CurrentTab)
@@ -473,9 +506,10 @@ script OperationsAdminUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self:SelectTab(self.CanInspectAccount and "ACCOUNT" or "EVENT")
 		if self.CanInspectAccount and self.PendingSupportProfile ~= "" then
-			self.KeyInput.Text=self.PendingSupportProfile
-			self.PendingSupportProfile=""
-			self:RequestAccount()
+			local profile = self.PendingSupportProfile
+			self.PendingSupportProfile = ""
+			self.KeyInput.Text = "code:" .. profile
+			_OperatorPlayerManagementUILogic:RequestList("code:" .. profile, "")
 		end
 		log("DE-OPS READY rows=" .. tostring(#self.GridRows))
 	end

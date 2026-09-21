@@ -59,7 +59,13 @@ script LiveOpsJournalStorageLogic extends Logic
 		-- Preserve native atomicity and expose normalized ACK keys to the existing save coordinator.
 		local tagged={}
 		local count=1
-		for key,value in pairs(values) do if key~=journal.key then tagged[DataStorageKeyInfo(key,"","")]=value count=count+1 end end
+		for key, value in pairs(values) do
+			if key ~= journal.key then
+				local tag = string.sub(key, 1, 14) == "opsreceipt:v1:" and "opsreceipt" or ""
+				tagged[DataStorageKeyInfo(key, "", tag)] = value
+				count = count + 1
+			end
+		end
 		if count>20 then return {code=-1,keys={}} end
 		tagged[DataStorageKeyInfo(journal.key,"","opsjournal")]=journal.raw
 		local observation=nil

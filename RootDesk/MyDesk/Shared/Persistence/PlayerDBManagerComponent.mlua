@@ -595,6 +595,13 @@ script PlayerDBManagerComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SaveOperatorReceiptAndWait(table keys, string reason, table operatorReceipt)
+		-- Persists an operator effect and its target receipt in the loaded account transaction.
+		if not self.LoadComplete or not self.LoadSucceeded then return false end
+		return self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveOperatorReceiptAndWait(keys, reason, operatorReceipt)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void BlockUnsafeSaves(string reason)
 		-- An uncertain write outcome must be resolved by a fresh load, never a stale autosave.
 		self.UnsafeSession = true

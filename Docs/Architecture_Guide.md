@@ -998,7 +998,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 ### 운영 관리 폼
 
-`OperationsAdminUILogic`은 변경 탭의 입력값을 검증해 기존 운영 명령 초안으로 변환한다. 한국 시간 입력은 MSW DateTime의 0001년 기준과 Unix 1970년 기준의 차이를 보정한다. 검토 팝업에서 `OPEN_OPERATOR_COMMAND`로 초안을 전달하며 서버의 권한·명령 검증·감사 저장은 우회하지 않는다. 테스트 바로가기는 서버가 반환한 후보 명령에 한해 표시한다. 계정 조회 탭은 `accountinspect <ProfileCode> [purchaseId]` 읽기 명령을 기존 추적 RPC로 호출한다. 서버는 `ACCOUNT_READ` 권한과 감사 기록 성공을 확인한 뒤 `OperatorAccountInspectionLogic`에서 지정된 9개 저장 키(RunHistory 포함)와 선택적으로 지정한 구매 ID의 영구 지급 영수증 한 건을 읽고 허용된 필드만 반환한다. 대상 로그인·마이그레이션·복구·정산·저장 경로는 호출하지 않는다. 화면 종료·탭 전환·응답 시간 초과 뒤의 늦은 결과는 버린다. UI 작성기는 `tools/msw/builders/patch_operations_admin_ui.cjs`와 후속 `patch_operator_account_ui.cjs`다. 조회 범위·운영 절차는 `Docs/Operations/Account_Inspection.md`를 따른다.
+`OperationsAdminUILogic`은 변경 탭의 입력값을 검증해 기존 운영 명령 초안으로 변환한다. 한국 시간 입력은 MSW DateTime의 0001년 기준과 Unix 1970년 기준의 차이를 보정한다. 검토 팝업에서 `OPEN_OPERATOR_COMMAND`로 초안을 전달하며 서버의 권한·명령 검증·감사 저장은 우회하지 않는다. 테스트 바로가기는 서버가 반환한 후보 명령에 한해 표시한다. 계정 탭의 기본 조회는 `OperatorPlayerDirectoryLogic` / `OperatorPlayerDetailLogic`의 읽기 전용 목록·상세다. 식별 열은 고정이고 재화·시설 열은 가로로 스크롤한다. `audit`는 실행 운영자의 `opsadm` 원장을 페이지로 읽는다. 값 입력에 `diag`를 넣으면 기존 `accountinspect <ProfileCode> [purchaseId]` 진단 명령을 그대로 호출한다. 개인 보상과 일괄 우편은 보상 플래그가 꺼져 있으면 기존 템플릿 큐로 우회하지 않고 거절한다. 서버는 `ACCOUNT_READ` 권한과 감사 기록 성공을 확인한 뒤 `OperatorAccountInspectionLogic`에서 지정된 9개 저장 키(RunHistory 포함)와 선택적으로 지정한 구매 ID의 영구 지급 영수증 한 건을 읽고 허용된 필드만 반환한다. 대상 로그인·마이그레이션·복구·정산·저장 경로는 호출하지 않는다. 화면 종료·탭 전환·응답 시간 초과 뒤의 늦은 결과는 버린다. UI 작성기는 `tools/msw/builders/patch_operations_admin_ui.cjs`와 후속 `patch_operator_account_ui.cjs`다. 조회 범위·운영 절차는 `Docs/Operations/Account_Inspection.md`를 따른다.
 
 ### 탐험 정산 기록 표시 (2026-09-14)
 

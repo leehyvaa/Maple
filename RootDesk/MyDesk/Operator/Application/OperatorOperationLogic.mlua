@@ -1,0 +1,340 @@
+@Logic
+script OperatorOperationLogic extends Logic
+
+	property table Previews = {}
+	property table PendingAudit = {}
+
+	@ExecSpace("ServerOnly")
+	method void NotifyOtherInstances(string profileCode)
+		-- The event carries only a routing hint. The durable job remains the execution source.
+		local userId = _OperatorPlayerDirectoryLogic:ObservedUserId(profileCode)
+		if userId == "" then
+			log("DE-OPS HINT_SKIPPED reason=USER_ID_UNCONFIRMED")
+			return
+		end
+		local sent = pcall(function()
+			local event = LiveOpsRevisionChangedEvent()
+			event.PolicyKey = "OPERATOR_PLAYER_ACTION"
+			event.TargetUserId = userId
+			event.Revision = 1
+			_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync(event, function(code, sentEvent)
+				if code ~= SendEventRequestResultCode.OK then log_warning("DE-OPS HINT_FAILED code=" .. tostring(code)) end
+			end)
+		end)
+		if not sent then log_warning("DE-OPS HINT_FAILED code=EXCEPTION") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method Entity FindOwner(string profileCode)
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(owner) and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode == profileCode then return owner end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RequireReclaim(string userId, table assets, boolean allowEquipped)
+		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_ASSET_RECLAIM_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		for _, asset in ipairs(assets or {}) do
+			local policy = _OperatorAccountFieldCatalogLogic:AssetPolicy(tostring(asset.kind or ""), tostring(asset.id or ""))
+			if not policy.reclaimAllowed or not _OperatorAuthorizationLogic:HasCapability(userId, policy.requiredCapability) then
+				return { ok = false, code = "OPERATOR_FORBIDDEN" }
+			end
+			if asset.kind == "EQUIPMENT" and not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_EQUIPMENT_RECLAIM_ENABLED") then
+				return { ok = false, code = "FEATURE_DISABLED" }
+			end
+			if allowEquipped and not _OperatorAuthorizationLogic:HasCapability(userId, "ASSET_RECLAIM_EQUIPPED") then
+				return { ok = false, code = "OPERATOR_FORBIDDEN" }
+			end
+			if allowEquipped and not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_EQUIPPED_RECLAIM_ENABLED") then
+				return { ok = false, code = "FEATURE_DISABLED" }
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Preview(string userId, table request)
+		-- Server plan only. Summary rows and client balances are not spent from here.
+		-- Run-lock rejection happens before Evaluate so the mutation signature stays stable.
+		local assets = request.assets or {}
+		local allowEquipped = request.allowEquipped == true
+		local gate = self:RequireReclaim(userId, assets, allowEquipped)
+		if not gate.ok then return gate end
+		local actor = _OperatorAccountAuditStorageLogic:ResolveActor(userId)
+		if not actor.ok then return actor end
+		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", 180)
+		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local profileCode = request.targetProfileCode or ""
+		local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
+		if not read.ok then return { ok = false, code = read.code } end
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local characterTable = read.domains.Characters.status == "READABLE" and read.domains.Characters.data or nil
+		local blocked = _OperatorAssetMutationLogic:BlockedEquipment(read.domains.Inventory.data, characterTable, assets, allowEquipped)
+		if blocked ~= "" then return { ok = false, code = blocked } end
+		local evaluated = _OperatorAssetMutationLogic:Evaluate(read.domains.Resources.data, read.domains.Inventory.data,
+			read.domains.ActiveRun.status == "READABLE" and read.domains.ActiveRun.data or nil,
+			read.domains.PendingJobs.status == "READABLE" and read.domains.PendingJobs.data or nil, assets, allowEquipped)
+		if not evaluated.ok then return evaluated end
+		local previewId = _UtilLogic:NewGuid()
+		local operationId = _UtilLogic:NewGuid()
+		local plan = { action = "RECLAIM_ASSETS", targetProfileCode = profileCode, assets = assets, reason = reason,
+			caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80), allowEquipped = allowEquipped,
+			highRisk = evaluated.highRisk, changes = evaluated.changes, domainKeys = evaluated.domainKeys,
+			resetEpoch = read.domains.PlayerCore.data.resetEpoch, operationId = operationId }
+		self.Previews[previewId] = { actorUserId = userId, actorProfileCode = actor.profileCode, expires = _UtcSchedulePolicyLogic:NowUtcMs()
+			+ _OperatorAccountFieldCatalogLogic:PreviewTtlMs(), plan = plan }
+		log("DE-OPS RECLAIM_PREVIEW id=" .. previewId .. " target=" .. profileCode .. " lines=" .. tostring(#assets))
+		return { ok = true, code = "OK", previewId = previewId, operationId = operationId, expiresAtUtcMs = self.Previews[previewId].expires,
+			highRisk = evaluated.highRisk, changes = evaluated.changes, targetProfileCode = profileCode,
+			expeditionName = read.domains.PlayerCore.data.expeditionName }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Resume(string userId, string operationId)
+		local job = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
+		if not job.ok then return job end
+		if job.missing then
+			local actor = _OperatorAccountAuditStorageLogic:ResolveActor(userId)
+			if not actor.ok then return { ok = false, code = "AUDIT_RESULT_PENDING", operationId = operationId } end
+			local intent = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", ""))
+			if not intent.ok or intent.missing then return { ok = false, code = "AUDIT_RESULT_PENDING", operationId = operationId } end
+			local success, data = pcall(function() return _HttpService:JSONDecode(intent.value) end)
+			if not success or type(data) ~= "table" or data.action ~= "RECLAIM_ASSETS" then return { ok = false, code = "AUDIT_RESULT_PENDING", operationId = operationId } end
+			local rebuilt = { kind = "DE_OPERATOR_OPERATION", schemaVersion = 1, id = operationId, action = data.action, state = "READY",
+				actorUserId = userId, actorProfileCode = actor.profileCode, targetProfileCode = data.target.profileCode,
+				plan = { action = data.action, targetProfileCode = data.target.profileCode, assets = data.assets, reason = data.reason.text,
+					caseId = data.reason.caseId, allowEquipped = data.allowEquipped == true, changes = data.changes, resetEpoch = data.resetEpoch, operationId = operationId },
+				intentKey = _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", ""), auditState = "INTENT_COMMITTED", revision = 1 }
+			local published = _OperatorOperationStorageLogic:WriteNew(_OperatorOperationStorageLogic:JobKey(operationId), "op", rebuilt)
+			if not published.ok then return { ok = false, code = published.code, operationId = operationId, effectState = "INTENT_COMMITTED" } end
+			local linked = _OperatorOperationStorageLogic:LinkInbox(rebuilt.targetProfileCode, operationId)
+			if not linked.ok then return { ok = false, code = linked.code, operationId = operationId, effectState = "INTENT_COMMITTED" } end
+			job = { ok = true, data = rebuilt, raw = published.raw }
+		end
+		if job.data.actorUserId ~= userId and not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_ALL_READ") then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
+		local owner = self:FindOwner(job.data.targetProfileCode)
+		if owner ~= nil and (job.data.state == "READY" or job.data.state == "WAITING_TARGET") then
+			return self:ExecuteOnline(owner, job.data, job.raw)
+		end
+		return { ok = true, code = "OK", operationId = operationId, effectState = job.data.state, auditState = job.data.auditState or "PENDING" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Commit(string userId, table request)
+		local preview = self.Previews[request.previewId or ""]
+		if preview == nil or preview.actorUserId ~= userId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
+			return { ok = false, code = "PREVIEW_STALE" }
+		end
+		local clientActionId = request.clientActionId or ""
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local actor = _OperatorAccountAuditStorageLogic:ResolveActor(userId)
+		if not actor.ok then return actor end
+		local bindKey = _OperatorAccountAuditStorageLogic:EventKey("", "BIND", clientActionId)
+		local bound = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, bindKey)
+		if not bound.ok then return bound end
+		if not bound.missing then
+			local success, data = pcall(function() return _HttpService:JSONDecode(bound.value) end)
+			if success and type(data) == "table" and data.operationId ~= nil then return self:Resume(userId, data.operationId) end
+			return { ok = false, code = "PREVIEW_STALE" }
+		end
+		local plan = preview.plan
+		local gate = self:RequireReclaim(userId, plan.assets, plan.allowEquipped)
+		if not gate.ok then return gate end
+		if plan.highRisk and request.acknowledgeHighRisk ~= true then return { ok = false, code = "PREVIEW_STALE" } end
+		local operationId = plan.operationId
+		local intent = { phase = "INTENT", operationId = operationId, action = plan.action, actor = { profileCode = actor.profileCode, userId = userId,
+			displayName = actor.displayName }, target = { profileCode = plan.targetProfileCode }, reason = { text = plan.reason, caseId = plan.caseId },
+			assets = plan.assets, allowEquipped = plan.allowEquipped, changes = plan.changes, resetEpoch = plan.resetEpoch, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
+			worldId = Environment.WorldId, environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER" }
+		local intentKey = _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", "")
+		local savedIntent = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, intentKey, intent)
+		if not savedIntent.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", auditState = "FAILED" } end
+		local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey, { phase = "BIND", operationId = operationId, clientActionId = clientActionId })
+		if not boundWrite.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = operationId } end
+		local job = { kind = "DE_OPERATOR_OPERATION", schemaVersion = 1, id = operationId, action = plan.action, state = "READY",
+			actorUserId = userId, actorProfileCode = actor.profileCode, targetProfileCode = plan.targetProfileCode, plan = plan,
+			intentKey = intentKey, auditState = "INTENT_COMMITTED", revision = 1 }
+		local published = _OperatorOperationStorageLogic:WriteNew(_OperatorOperationStorageLogic:JobKey(operationId), "op", job)
+		if not published.ok then return { ok = false, code = published.code, operationId = operationId, effectState = "INTENT_COMMITTED", auditState = "INTENT_COMMITTED" } end
+		local linked = _OperatorOperationStorageLogic:LinkInbox(plan.targetProfileCode, operationId)
+		if not linked.ok then return { ok = false, code = linked.code, operationId = operationId, effectState = "INTENT_COMMITTED", auditState = "INTENT_COMMITTED" } end
+		self.Previews[request.previewId] = nil
+		local owner = self:FindOwner(plan.targetProfileCode)
+		if owner == nil then
+			job.state = "WAITING_TARGET"
+			local waiting = _OperatorOperationStorageLogic:Transition(_OperatorOperationStorageLogic:JobKey(operationId), published.raw, job)
+			self:NotifyOtherInstances(plan.targetProfileCode)
+			log("DE-OPS RECLAIM_WAITING operation=" .. operationId .. " published=" .. tostring(waiting.ok))
+			return { ok = true, code = "WAITING_TARGET", operationId = operationId, effectState = "WAITING_TARGET", auditState = "INTENT_COMMITTED" }
+		end
+		return self:ExecuteOnline(owner, job, published.raw)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExecuteOnline(Entity owner, table job, string raw)
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil then return { ok = false, code = "PROFILE_NOT_LOADED", operationId = job.id } end
+		return save:RunAccountOperation("OPERATOR_RECLAIM", true, function()
+			return self:ApplyReserved(owner, job, raw)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyReserved(Entity owner, table job, string raw)
+		-- Runs only inside the account operation boundary the caller already entered.
+		local key = _OperatorOperationStorageLogic:JobKey(job.id)
+		if job.state ~= "EXECUTION_RESERVED" then
+			job.state = "EXECUTION_RESERVED"
+			job.revision = (job.revision or 1) + 1
+			local reserved = _OperatorOperationStorageLogic:Transition(key, raw, job)
+			if not reserved.ok then return { ok = false, code = reserved.uncertain and "OPERATION_OUTCOME_UNKNOWN" or "STORAGE_CONFLICT", operationId = job.id } end
+			raw = reserved.raw
+		end
+		local receiptKey = _OperatorOperationReceiptLogic:Key(job.id, "RECLAIM")
+		local existing = _OperatorOperationReceiptLogic:Read(owner.PlayerComponent.ProfileCode, receiptKey)
+		if not existing.ok then return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", operationId = job.id, effectState = "UNKNOWN" } end
+		if not existing.missing then return self:CopyResult(job, raw, existing.value) end
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local run = owner:GetComponent("script.PlayerRunStateComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		if core == nil or resources == nil or inventory == nil then return { ok = false, code = "ACCOUNT_READ_FAILED", operationId = job.id } end
+		local coreData = core:GetData()
+		if coreData == nil or coreData.resetEpoch ~= job.plan.resetEpoch then
+			job.state = "REVIEW_REQUIRED"
+			_OperatorOperationStorageLogic:Transition(key, raw, job)
+			return { ok = false, code = "TARGET_RESET_EPOCH_CHANGED", operationId = job.id, effectState = "REVIEW_REQUIRED" }
+		end
+		local resourceData = resources:CreateWorkingCopy()
+		local inventoryData = inventory:CreateWorkingCopy()
+		local runData = run ~= nil and run:GetData() or nil
+		local pendingData = pending ~= nil and pending:GetData() or nil
+		local characterData = owner:GetComponent("script.CharacterDataComponent")
+		local characterTable = characterData ~= nil and characterData:GetData() or nil
+		local blocked = _OperatorAssetMutationLogic:BlockedEquipment(inventoryData, characterTable, job.plan.assets, job.plan.allowEquipped)
+		if blocked ~= "" then
+			job.state = "REVIEW_REQUIRED"
+			_OperatorOperationStorageLogic:Transition(key, raw, job)
+			return { ok = false, code = blocked, operationId = job.id, effectState = "REVIEW_REQUIRED" }
+		end
+		local evaluated = _OperatorAssetMutationLogic:Evaluate(resourceData, inventoryData, runData, pendingData, job.plan.assets, job.plan.allowEquipped)
+		if not evaluated.ok then
+			job.state = "REVIEW_REQUIRED"
+			_OperatorOperationStorageLogic:Transition(key, raw, job)
+			return { ok = false, code = evaluated.code, operationId = job.id, effectState = "REVIEW_REQUIRED" }
+		end
+		local prepared = _OperatorAccountAuditStorageLogic:Append(job.actorProfileCode, _OperatorAccountAuditStorageLogic:EventKey(job.id, "EXECUTION_PREPARED", "1"),
+			{ phase = "EXECUTION_PREPARED", operationId = job.id, changes = evaluated.changes, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+		if not prepared.ok then
+			job.state = "REVIEW_REQUIRED"
+			_OperatorOperationStorageLogic:Transition(key, raw, job)
+			return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = job.id, effectState = "REVIEW_REQUIRED" }
+		end
+		local again = _OperatorAssetMutationLogic:Apply(resourceData, inventoryData, runData, pendingData, evaluated, job.plan.allowEquipped)
+		if not again.ok then
+			job.state = "REVIEW_REQUIRED"
+			_OperatorOperationStorageLogic:Transition(key, raw, job)
+			return { ok = false, code = again.code, operationId = job.id, effectState = "REVIEW_REQUIRED" }
+		end
+		local participants = {}
+		for _, domainKey in ipairs(again.domainKeys) do
+			local target = domainKey == "Resources" and resources or inventory
+			table.insert(participants, { target = target, domainKey = domainKey })
+		end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not unit.ok then return { ok = false, code = unit.code or "ACCOUNT_BUSY", operationId = job.id } end
+		local safeResources = _MasterDataValueLogic:CopyJsonSafe(resourceData)
+		local safeInventory = _MasterDataValueLogic:CopyJsonSafe(inventoryData)
+		if again.domainKeys[1] == "Resources" or again.domainKeys[2] == "Resources" then resources:RestorePayload(_HttpService:JSONEncode(safeResources)) end
+		if again.domainKeys[1] == "Inventory" or again.domainKeys[2] == "Inventory" then inventory:RestorePayload(_HttpService:JSONEncode(safeInventory)) end
+		local receipt = _OperatorOperationReceiptLogic:Build(owner.PlayerComponent.ProfileCode, job.id, "RECLAIM",
+			{ changes = again.changes, actorProfileCode = job.actorProfileCode, resetEpoch = coreData.resetEpoch })
+		if not receipt.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = receipt.code, operationId = job.id } end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OPERATOR_RECLAIM", operatorReceipt = receipt })
+		if not committed.ok then
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			local uncertain = manager ~= nil and manager.UnsafeSession == true
+			job.state = uncertain and "UNKNOWN" or "REVIEW_REQUIRED"
+			_OperatorOperationStorageLogic:Transition(key, raw, job)
+			return { ok = false, code = uncertain and "OPERATION_OUTCOME_UNKNOWN" or "SAVE_FAILED", operationId = job.id, effectState = job.state }
+		end
+		job.plan.changes = again.changes
+		return self:CopyResult(job, raw, receipt.raw)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CopyResult(table job, string raw, string receiptRaw)
+		local result = { phase = "RESULT", operationId = job.id, action = job.action, effectState = "COMMITTED", changes = job.plan.changes,
+			targetReceiptKey = _OperatorOperationReceiptLogic:Key(job.id, "RECLAIM"), atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() }
+		local saved = _OperatorAccountAuditStorageLogic:Append(job.actorProfileCode, _OperatorAccountAuditStorageLogic:EventKey(job.id, "RESULT", "RECLAIM"), result)
+		job.auditState = saved.ok and "RESULT_COMMITTED" or "RESULT_PENDING"
+		job.state = saved.ok and "COMPLETED" or "EFFECT_COMMITTED_AUDIT_PENDING"
+		job.receiptRaw = string.sub(receiptRaw or "", 1, 200)
+		local moved = _OperatorOperationStorageLogic:Transition(_OperatorOperationStorageLogic:JobKey(job.id), raw, job)
+		if not saved.ok then table.insert(self.PendingAudit, { operationId = job.id, actorProfileCode = job.actorProfileCode, result = result }) end
+		log("DE-OPS RECLAIM_RESULT operation=" .. job.id .. " audit=" .. job.auditState .. " jobWrite=" .. tostring(moved.ok))
+		return { ok = saved.ok, code = saved.ok and "COMPLETED" or "AUDIT_RESULT_PENDING", operationId = job.id,
+			effectState = "COMMITTED", auditState = job.auditState }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetOperation(string userId, string operationId)
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(operationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local job = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
+		if not job.ok or job.missing then return { ok = false, code = job.missing and "TARGET_NOT_VERIFIED" or job.code } end
+		if job.data.actorUserId ~= userId and not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_ALL_READ") then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
+		return { ok = true, code = "OK", operation = { id = job.data.id, state = job.data.state, auditState = job.data.auditState,
+			action = job.data.action, targetProfileCode = job.data.targetProfileCode } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Cancel(string userId, string operationId, string reason)
+		local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
+		if not loaded.ok or loaded.missing then return { ok = false, code = loaded.missing and "TARGET_NOT_VERIFIED" or loaded.code } end
+		if loaded.data.actorUserId ~= userId then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		if loaded.data.state ~= "READY" and loaded.data.state ~= "WAITING_TARGET" then
+			return { ok = true, code = loaded.data.state == "COMPLETED" and "OPERATION_ALREADY_APPLIED" or "OPERATION_OUTCOME_UNKNOWN",
+				effectState = loaded.data.state }
+		end
+		loaded.data.state = "CANCELED"
+		loaded.data.cancelReason = _OperatorAccountFieldCatalogLogic:SanitizeText(reason or "", 180)
+		local moved = _OperatorOperationStorageLogic:Transition(_OperatorOperationStorageLogic:JobKey(operationId), loaded.raw, loaded.data)
+		if not moved.ok then return { ok = false, code = moved.uncertain and "OPERATION_OUTCOME_UNKNOWN" or "STORAGE_CONFLICT" } end
+		return { ok = true, code = "CANCELED", operationId = operationId, effectState = "CANCELED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ListAudit(string userId, table request)
+		-- Own ledger is the actor database. Another operator's ledger needs the all-audit capability.
+		local own = _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_SELF_READ")
+		local all = _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_ALL_READ")
+		if not own and not all then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local actor = _OperatorAccountAuditStorageLogic:ResolveActor(userId)
+		if not actor.ok then return actor end
+		local profileCode = actor.profileCode
+		if request.actorProfileCode ~= nil and request.actorProfileCode ~= "" and request.actorProfileCode ~= profileCode then
+			if not all then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+			if not _OperatorInspectionPolicyLogic:IsProfileCode(request.actorProfileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+			profileCode = request.actorProfileCode
+		end
+		return _OperatorAccountAuditStorageLogic:List(profileCode, request)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		self._T.auditAge = (self._T.auditAge or 0) + delta
+		if self._T.auditAge < 30 or #self.PendingAudit < 1 then return end
+		self._T.auditAge = 0
+		local pending = table.remove(self.PendingAudit, 1)
+		local saved = _OperatorAccountAuditStorageLogic:Append(pending.actorProfileCode,
+			_OperatorAccountAuditStorageLogic:EventKey(pending.operationId, "RESULT", "RECLAIM"), pending.result)
+		if not saved.ok and not saved.resourceExhausted then table.insert(self.PendingAudit, pending) end
+		if saved.resourceExhausted then table.insert(self.PendingAudit, pending) end
+	end
+end
