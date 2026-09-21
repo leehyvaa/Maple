@@ -962,14 +962,14 @@ custom AttackComponent
 
 headless 실행 순서(`HeadlessCombatLogic:RunBattleTickLoop`):
 
-1. `AdvanceTick`: 상태 틱 → 기존 고유 버프 만료·재생 → 보호막 만료 → 진화 고유 효과 → 예약 투사체 착탄.
+1. `AdvanceTick`: 상태 틱 → 기존 고유 버프 만료·재생 → 보호막 만료 → 몬스터 스킬 시간 효과 → 진화 고유 효과 → 예약 투사체 착탄.
 2. `EvaluateWinner`: 사망 반영 후 생존 팀 판정.
 3. 행동 시점이면 안정된 유닛 순서로 `StepUnits`, 이후 `EvaluateWinner`가 사망을 반영하고 같은 틱의 승패를 판정한다. 한 팀이 전멸하면 그 틱에서 종료하며 이후 예약 효과를 실행하지 않는다. 양 팀 전멸 시 기존 MONSTER 우선 판정은 유지한다.
 4. 양 팀이 생존한 경우에만 `FindNextRelevantBattleTick`으로 다음 필요한 틱에 진행. 상한 도달 시 `TIMEOUT_WINNER` 적용 후 END cue와 결과 조립.
 
 시간 단위는 고정 50ms지만 비어 있는 틱을 전부 순회하지 않는다. 모든 유닛의 효과를 모아 동시 적용하는 별도 intent 큐는 현재 실행 순서가 아니다. 보드·행동·MP의 상세 경계는 [부록 17](17_Runtime_Implementation_Contract.md)을 따른다.
 
-`UniqueSkillEvolutionCombatLogic:FindNextRelevantTick`은 유닛이 소유한 예약 타격, 주기 회복·피해, 영역·연결·표식 및 상태 만료의 다음 시각을 읽기 전용으로 계산한다. `HeadlessCombatLogic:FindNextRelevantBattleTick`은 이 시각을 기존 행동·상태·보호막·투사체 시각과 함께 비교한다. 따라서 아무도 행동하지 않는 동안에도 생명력 재생은 1초마다 5회, 메아리는 데이터의 0.2초 간격에 실행된다. 재시전으로 교체되거나 완료된 일정·사망한 소유자의 일정은 추가 틱을 만들지 않으며, 고유 스킬이 있다는 이유만으로 매 틱 폴링하지 않는다.
+`UniqueSkillEvolutionCombatLogic:FindNextRelevantTick`은 유닛이 소유한 예약 타격, 주기 회복·피해, 영역·연결·표식 및 상태 만료의 다음 시각을 읽기 전용으로 계산한다. `MonsterSkillCombatLogic:FindNextRelevantTick`은 지속 피해의 다음 발동·만료, 걸려 있는 회복 감소의 종료, 조건이 맞는 저체력 패시브의 다음 처리 시각만 같은 방식으로 읽는다. `HeadlessCombatLogic:FindNextRelevantBattleTick`은 이 시각을 기존 행동·상태·보호막·투사체 시각과 함께 비교한다. 몬스터 스킬만 있는 유닛도 포함하며, 해당 시간 효과가 없으면 건너뛰기 간격은 그대로다. 따라서 아무도 행동하지 않는 동안에도 생명력 재생은 1초마다 5회, 메아리는 데이터의 0.2초 간격에 실행된다. 재시전으로 교체되거나 완료된 일정·사망한 소유자의 일정은 추가 틱을 만들지 않으며, 고유 스킬이 있다는 이유만으로 매 틱 폴링하지 않는다.
 
 ### 14.4 행동 상태
 

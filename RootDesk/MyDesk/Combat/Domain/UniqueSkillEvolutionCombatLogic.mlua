@@ -843,18 +843,32 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AfterHit(table source, table target, table effect, table units, table cues, integer tick, table rng, number actualHp, number prevented)
+	method void AfterHit(table source, table target, table effect, table units, table cues, integer tick, table rng, number actualHp, number prevented, table preventedByStage)
 		-- Defense procs run once per defender skill; offense procs run once per attacking skill.
+		-- A per-stage map owns bulwark storage. The single number remains only for a lone bulwark
+		-- call that did not receive that map.
 		if effect.evolutionDerived == true then return end
 		local originalTarget = target.evolution
 		local skill = source.resolvingSkill or {}
 		local root = skill.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(skill.id or "")
+		local legacyBulwarks = 0
+		if preventedByStage == nil then
+			for _, candidate in ipairs(self:States(target)) do
+				if candidate.rule.family == "bulwark" then legacyBulwarks = legacyBulwarks + 1 end
+			end
+		end
 		for _, state in ipairs(self:States(target)) do
 			target.evolution = state
 			if target.evolution~=nil and target.evolution.rule.family=="bulwark" and target.hp>0 then
 				local state,p=target.evolution,target.evolution.rule.parameters
+				local stagePrevented = 0
+				if preventedByStage ~= nil then
+					stagePrevented = preventedByStage[state.rule.stageSkillId] or 0
+				elseif legacyBulwarks == 1 then
+					stagePrevented = prevented or 0
+				end
 				local cap=(state.stanceUntil or 0)>tick and p.stanceCapBp or p.storeCapBp
-				state.stored=math.min(math.floor(state.baseHp*cap/10000),state.stored+math.floor(prevented*p.storeBp/10000))
+				state.stored=math.min(math.floor(state.baseHp*cap/10000),state.stored+math.floor(stagePrevented*p.storeBp/10000))
 				if p.reflectBp>0 and actualHp>0 then
 					local ctx=self:Context(target,units,cues,tick,rng) ctx.rootActionId=root
 					ctx.reflection=true

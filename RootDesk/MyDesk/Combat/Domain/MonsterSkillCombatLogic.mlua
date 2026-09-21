@@ -125,6 +125,38 @@ script MonsterSkillCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer FindNextRelevantTick(table unit, integer currentTick, integer maxTicks)
+		-- Read the next monster deadline without changing HP, queues, RNG, or dot timers.
+		local nextTick = maxTicks + 1
+		if unit == nil or unit.alive ~= true or (unit.hp or 0) <= 0 then return nextTick end
+		local function consider(tick)
+			if tick ~= nil then nextTick = math.min(nextTick, math.max(currentTick + 1, tick)) end
+		end
+		if (unit.monsterHealReductionBp or 0) > 0 then consider(unit.monsterHealReductionUntil or 0) end
+		for _, dot in pairs(unit.monsterDots or {}) do
+			if dot ~= nil then
+				consider(dot.nextTick)
+				consider(dot.expireTick)
+			end
+		end
+		for _, state in ipairs(unit.monsterPassives or {}) do
+			local mode, p = state.p.passive, state.p
+			if mode == "LOW_SLOW_RESIST" then
+				local active = unit.hp <= unit.maxHp * .35
+				if active ~= (state.thresholdActive == true) then consider(currentTick + 1) end
+			elseif (mode == "START_GUARD" or mode == "START_PHYSICAL") and not state.used then
+				consider(currentTick + 1)
+			elseif (mode == "LOW_HEAL" or mode == "LOW_HEAL_SHIELD") and not state.used
+				and unit.hp <= unit.maxHp * p.thresholdBp / 10000 then
+				consider(state.ready or 0)
+			elseif mode == "LOW_GUARD" and unit.hp <= unit.maxHp * p.thresholdBp / 10000 then
+				consider(state.ready or 0)
+			end
+		end
+		return nextTick
+	end
+
+	@ExecSpace("ServerOnly")
 	method void Tick(table units, table cues, integer tick, table rng)
 		for _, unit in ipairs(units) do
 			if unit.alive and unit.hp>0 then
