@@ -10,7 +10,7 @@ Maker Play 본부의 **스킬 시연**에서 같은 씬의 별도 화면으로 �
 
 ## 현재 적용: 생성 고유 스킬 (2026-09-15)
 
-신규 캐릭터는 진화 고유 스킬 10계열 중 하나를 동일 가중치로 지급받습니다. 저장 ID는 `unique_v2_<family>`이며, `UniqueSkillEvolutionData.csv`의 10계열 × 4단계 = 40행을 사용합니다. 고유 Lv1~4는 1~4차에 일대일 대응하고 승급마다 +1, 최대 Lv4입니다. 기존 29종 `unique_first_job_*` 및 과거 18종 ID는 보존하고 과거 고유 Lv5는 같은 ID의 Lv4로 정규화합니다. 신규 은퇴 전승은 고유 레벨 -1로 최대 Lv3이며 이미 보유한 전승 Lv4는 유지합니다. 신규 전투 규칙·설명·단계별 이름·이펙트는 `UniqueSkillEvolutionCatalogLogic`이 제공하며 서버 효과는 `UniqueSkillEvolutionCombatLogic`이 처리합니다. 원본 시연과 별도로 스킬 시연의 **고유 진화** 필터에서 40단계를 선택할 수 있습니다. 상세 수치와 검증 상태는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조합니다.
+신규 캐릭터는 진화 고유 스킬 10계열 중 하나를 동일 가중치로 지급받습니다. 저장 ID는 `unique_v2_<family>`이며, `UniqueSkillEvolutionData.csv`의 10계열 × 4단계 = 40행을 사용합니다. 고유 Lv1~4는 1~4차에 일대일 대응하고 승급마다 +1, 최대 Lv4입니다. 기존 캐릭터의 `unique_first_job_*` 및 과거 고유 스킬은 로그인 마이그레이션에서 10계열 중 하나로 전환합니다. 캐릭터 식별자로 결정하므로 재접속해도 재추첨하지 않으며 기존 고유 레벨은 Lv1~4 범위에서 유지합니다. 신규 은퇴 전승은 고유 레벨 -1로 최대 Lv3이며 이미 보유한 전승 Lv4는 유지합니다. 신규 전투 규칙·설명·단계별 이름·이펙트는 `UniqueSkillEvolutionCatalogLogic`이 제공하며 서버 효과는 `UniqueSkillEvolutionCombatLogic`이 처리합니다. 스킬 시연은 **고유 스킬** 40단계와 **몬스터 스킬** 106종만 표시합니다. 전사·궁수·도적·마법사·해적 원본 계열 목록은 제거했습니다. 상세 수치와 검증 상태는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조합니다.
 
 
 > **문서 역할**: 전체 게임 흐름과 핵심 의도를 빠르게 파악하는 상위 기획서

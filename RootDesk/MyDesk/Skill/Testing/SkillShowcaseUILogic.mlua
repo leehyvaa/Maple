@@ -18,7 +18,7 @@ script SkillShowcaseUILogic extends Logic
 	property table Actor = nil
 	property table Target = nil
 	property table Handlers = nil
-	property table Families = {"전체", "고유 진화", "몬스터 스킬", "전사", "마법사", "궁수", "도적", "해적"}
+	property table Families = {"고유 스킬", "몬스터 스킬"}
 
 	@ExecSpace("ClientOnly")
 	method Entity Find(string suffix)
@@ -41,7 +41,7 @@ script SkillShowcaseUILogic extends Logic
 			Family = function()
 				self.FamilyIndex = self.FamilyIndex % #self.Families + 1
 				self.ShowDropInfo = false
-				if self.FamilyIndex == 3 then self.Tier = 0 end
+				if self.FamilyIndex == 2 then self.Tier = 0 end
 				self:Filter()
 			end,
 			PreviousPage = function() self.Page = math.max(1, self.Page - 1) self:RenderList() end,
@@ -60,7 +60,7 @@ script SkillShowcaseUILogic extends Logic
 		for index = 0, 4 do
 			local tier = index
 			_UIScreenStateLogic:BindClick(self.Handlers, self:Find("/Tier" .. tostring(index)), function()
-				if tier == 4 and self.FamilyIndex == 3 then
+				if tier == 4 and self.FamilyIndex == 2 then
 					self.ShowDropInfo = not self.ShowDropInfo
 					self:RenderMonsterDetails()
 				else
@@ -89,22 +89,25 @@ script SkillShowcaseUILogic extends Logic
 		self.Query = ""
 		self.ShowDropInfo = false
 		self:Find("/Search").TextGUIRendererInputComponent.Text = ""
+		self:Find("/Search").TextGUIRendererInputComponent.PlaceHolder = "스킬 이름 또는 몬스터 이름 검색"
+		self:Label("/Subtitle", "고유 스킬 · 몬스터 스킬의 효과와 애니메이션 확인")
+		self:Label("/Footnote", "시연 결과는 저장되지 않습니다. 고유 스킬은 성장 단계별로 확인할 수 있습니다.")
 		self.IsOpen = true
 		self._T.root = self:Find("")
 		self._T.root.Enable = true
-		self.Entries = _MasterDataValueLogic:CopyValue(_SkillSourceCatalogLogic:GetAll())
+		self.Entries = {}
 		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
 			local rule = _MonsterSkillCatalogLogic:Get(id)
 			table.insert(self.Entries,{monster=true,sourceSkillKey=id,sourceSkillId=id,monsterName=rule.monsterName,
 				displayName=rule.name,family="몬스터 스킬",jobLine="1차",jobBranch=rule.monsterId,
 				skillKind=rule.kind,animationCount=2,matchStatus=rule.visualStatus,grade=rule.grade})
 		end
-		self.FamilyIndex, self.Tier = 3, 0
+		self.FamilyIndex, self.Tier = 2, 0
 		for _, id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
 			for stage=1,4 do
 				local rule=_UniqueSkillEvolutionCatalogLogic:Get(id,stage)
 				table.insert(self.Entries,{evolution=true,sourceSkillKey=rule.stageSkillId,sourceSkillId=rule.stageSkillId,
-					displayName=rule.name,family="고유 진화",jobLine=tostring(stage).."차 진화",jobBranch=rule.family,
+					displayName=rule.name,family="고유 스킬",jobLine=tostring(stage).."차 진화",jobBranch=rule.family,
 					skillKind=rule.activationMode,animationCount=2,matchStatus=rule.visualStatus})
 			end
 		end
@@ -130,7 +133,7 @@ script SkillShowcaseUILogic extends Logic
 				or self.Tier == 2 and entry.skillKind == "PASSIVE" or self.Tier == 3 and entry.grade == "ULTIMATE")
 				or not entry.monster and (self.Tier == 0 or tier == self.Tier)
 			if tier >= 1 and tier <= 4 and tierMatch
-				and ((self.FamilyIndex == 1 and not entry.evolution) or entry.family == family)
+				and entry.family == family
 				and (query == "" or string.find(string.lower(entry.displayName .. " " .. entry.sourceSkillId .. " " .. (entry.monsterName or "")), query, 1, true) ~= nil) then
 				local key = tostring(tier) .. ":" .. (entry.sourceSkillId ~= "" and entry.sourceSkillId or entry.sourceSkillKey)
 				if not seen[key] then table.insert(self.Filtered, entry) seen[key] = true end
@@ -138,7 +141,7 @@ script SkillShowcaseUILogic extends Logic
 		end
 		self.Page, self.Selected, self.ClipIndex = 1, 0, 0
 		self.Clips = {}
-		self:Label("/Family", ((family=="고유 진화" or family=="몬스터 스킬") and "보기: " or "원본 계열: ") .. family .. " >")
+		self:Label("/Family", "보기: " .. family .. " >")
 		for tier = 0, 4 do
 			self:Label("/Tier" .. tostring(tier), (self.Tier == tier and "● " or "") .. (tier == 0 and "전체" or tostring(tier) .. "차"))
 			if family == "몬스터 스킬" then
@@ -188,7 +191,7 @@ script SkillShowcaseUILogic extends Logic
 		self.ClipIndex = 0
 		self.Elapsed = 0
 		local entry = self.Filtered[self.Selected]
-		self.Clips = _SkillSourceCatalogLogic:GetPresentationAnimations(entry.sourceSkillKey)
+		self.Clips = {}
 		if entry.evolution or entry.monster then
 			self.Clips={}
 			local visual=entry.monster and _MonsterSkillCatalogLogic:GetPresentation(entry.sourceSkillKey) or _UniqueSkillEvolutionCatalogLogic:GetPresentation(entry.sourceSkillKey,1)
@@ -196,19 +199,8 @@ script SkillShowcaseUILogic extends Logic
 			if visual.hitRuid~="" then table.insert(self.Clips,{relativePath="hit/0",animationRuid=visual.hitRuid}) end
 		end
 		self:Label("/SkillName", entry.displayName)
-		local connected = entry.monster or entry.evolution or _SkillSourceCatalogLogic:GetFirstJobUnique("unique_first_job_" .. entry.sourceSkillId) ~= nil
 		local resource = #self.Clips == 0 and "연출 리소스 없음" or "연출 " .. tostring(#self.Clips) .. "개"
-		self:Label("/Status", (connected and "전투 연결됨" or "연출 확인 전용 · 전투 미연결") .. "  |  " .. resource)
-		self:Label("/Details", "원본 분류: " .. entry.jobLine .. " / " .. entry.jobBranch
-			.. "\n" .. (entry.skillKind == "PASSIVE" and "패시브 · 시연용 연출입니다. 실제 전투의 상시 효과는 그대로 유지됩니다." or "액티브 · 공통 시전 모션과 보유 이펙트를 재생합니다.")
-			.. "\n원본 조사: " .. entry.matchStatus .. " · 원본 ID " .. entry.sourceSkillId)
-		if not entry.evolution and not entry.monster then
-			local presentation = _SkillSourceCatalogLogic:GetSourcePresentation(entry.sourceSkillKey)
-			if presentation ~= nil and presentation.presentationReference ~= nil then
-				self:Label("/Details", self:Find("/Details").TextGUIRendererComponent.Text
-					.. "\n보완 연출: " .. presentation.presentationReference)
-			end
-		end
+		self:Label("/Status", "전투 연결됨  |  " .. resource)
 		if entry.evolution then
 			local rule=_UniqueSkillEvolutionCatalogLogic:Get(entry.sourceSkillKey,1)
 			self:Label("/Details",_UniqueSkillEvolutionCatalogLogic:Describe(entry.sourceSkillKey,1).."\n사용 이펙트: "..rule.visualName)
@@ -253,8 +245,7 @@ script SkillShowcaseUILogic extends Logic
 		self.Elapsed = 0
 		local entry = self.Filtered[self.Selected]
 		local visual = entry.monster and _MonsterSkillCatalogLogic:GetPresentation(entry.sourceSkillKey)
-			or entry.evolution and _UniqueSkillEvolutionCatalogLogic:GetPresentation(entry.sourceSkillKey,1)
-			or _SkillSourceCatalogLogic:GetSourcePresentation(entry.sourceSkillKey)
+			or _UniqueSkillEvolutionCatalogLogic:GetPresentation(entry.sourceSkillKey,1)
 		local clip = self.Clips[self.ClipIndex]
 		if clip ~= nil then
 			visual.casterRuid, visual.hitRuid, visual.projectileRuid = clip.animationRuid, "", ""
