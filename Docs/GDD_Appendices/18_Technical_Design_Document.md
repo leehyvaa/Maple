@@ -2103,3 +2103,12 @@ SpawnByModelId parent는 nil이 아니다.
 ### 영구 운영 기록·외부 수집 (2026-09-21)
 
 `PlayerSaveCoordinatorComponent`는 검토된 비재화 단일 키 Batch를 제외한 업무 원자 저장에 `opsjournal:<GUID>` 1개를 함께 확정한다. 유료 지급은 Resources·PlayerCore·PaidCrystalV1 영수증·opsjournal의 동일 TransactSetByInfoAndWait이며 기존 성공 키 전체 확인·불확실 저장 차단을 유지한다. 재화 변경 dirty 저장도 이 경로를 사용한다. 이력은 전체 숫자 잔액 경로의 거래별 순증감이고 원 요청의 모든 세부 행동/플랫폼 승인 내역은 아니다. UTC 활동일은 opsactivity 태그의 별도 일별 자료다. 이 두 태그는 기존 13개 도메인 로드나 schemaVersion을 바꾸지 않는다. 외부 ACK 후 자기 이력만 삭제하며, 미전송 이력은 남아 저장량이 증가할 수 있다. 진단 표본의 30일 만료와 다르다. 서버 비밀 설정·원자 저장 추가 비용·Discord 재시도·확인 응답 유실 한계는 [수집기 계약](../../tools/msw/liveops/README.md)을 따른다.
+
+
+### 문의 직접 알림 (2026-09-21)
+
+운영 문의함의 **통합 기록 내보내기**는 공식 HttpService로 Discord **로그 채널**에만 조각을 전송한다. Windows 로그인 시 자동 실행되는 PC 봇이 이를 읽어 루트 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 문의·유저가 적은 발생 시점·유저 기록·서버 근거·원본 JSON을 포함한 HTML 하나를 저장한다. HTML에서 최초 전송 기준 분 단위 구간으로 유저/서버 응답 로그를 함께 좁히고 선택 구간 JSON을 저장할 수 있다. 원본 전체는 보존하며 클라이언트 시계와 구버전 시간 환산은 미검증/근사로 표시한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 기존 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 누락/충돌 자료는 완성 파일로 저장하지 않는다. 게임의 SENT는 Discord 수신 확인이고 PC 저장은 도우미의 SAVED로 구분한다. Cloudflare와 MSW 엔진 전체 로그는 사용하지 않는다. 봇 권한·게시 환경 설정과 검증 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
+
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부와 운영자 Discord 전송과 통합 내보내기 시 PC 보관·별도 사본 삭제를 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic이 서버 전용 `config.webhook`으로 **알림 채널**에 문의 내용만 발송하며(진단 로그 제외), 기존 수집기의 장애 집계 알림과 구분한다. 과거 문의는 소급 전송하지 않는다. 외부 수집기는 문의 알림에 필수가 아니다. 한도·재시도·Maker/게시 설정은 Docs/Operations/Support_Inquiries.md의 직접 전송 절을 따른다.
+
+Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebhook`은 통합 기록 내보내기용이다. 내보내기는 로그 웹훅이 없으면 실패하며 알림 웹훅으로 대체하지 않는다. PC 수신기는 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 로그 채널만 읽는다. 두 설정은 Maker/게시 저장소에 각각 등록한다.

@@ -135,3 +135,16 @@ Maker에서는 실제 계정 목록·13도메인 상세 내보내기와 Navigate
 `opsbulk run <jobId> <revision>`을 확인 실행하면 고정 대상 작업을 60초 간격 한 단계씩 자동 진행한다. 재시작 시 저장된 automatic 작업을 다시 찾고 매 단계 최신 권한과 감사를 확인한다. pause/resume, UNKNOWN 증거 대조, 템플릿 변경 거절, 명확한 사전 실패만 retry하는 경계를 유지한다. 증거 없는 UNKNOWN은 작업을 PAUSED로 남겨 반복 지급을 막는다. QUEUED는 수령 완료를 뜻하지 않는다.
 
 영구 opsjournal은 기존 원자 저장과 함께 남기는 거래별 순증감 이력이며 표본 20건 제한과 별개다. 활동일은 opsactivity로 별도 보존한다. HTML의 영구 기록 영역에서 재화/활동/가입 코호트를 조회·CSV로 내보낸다. 30일 진단 표본과 이 영구 자료를 합산하지 않는다. 추가 크레딧·외부 보관 ACK 후 정리·Discord 비밀 설정·분할 파일 내보내기·웹훅 오류 재개는 [수집기 사용법](../../tools/msw/liveops/README.md)을 따른다.
+
+
+### 문의 Discord 직접 전송 (2026-09-21)
+
+`SupportDiscordStorageLogic`은 문의 저장 후 MSW 서버의 공식 HttpService에서 Discord로 직접 전송한다. 로컬 수집기·Cloudflare·상시 PC 실행은 이 알림에 필요하지 않다. 웹훅은 서버 전용 GlobalDataStorage `DE_SUPPORT_DISCORD_PRIVATE_V1`의 `config`에 `{enabled:true,worldId:실제월드ID,allowMaker:false,webhook:알림채널비밀URL,exportWebhook:로그채널비밀URL}`로 등록한다. Maker와 게시 저장소는 별개이며 설정을 따로 등록한다. 코드·클라이언트·로그에 URL을 넣지 않는다.
+
+새 문의는 안내 버전 5 동의를 요구하고 같은 저장본에 `discord` 상태를 PENDING으로 기록한다. 이전 안내의 문의는 소급 전송하지 않는다. 10초 주기로 최대 한 건을 처리하고 문의 태그의 제한된 목록을 순회해 재시작 후 재발견한다. 비활성/미설정이면 저장된 문의는 그대로 남는다. CAS는 문의 알림에만 적용하고 계정 세션 소유권과 무관하다. PENDING/RETRY → SENDING → SENT이며 일시 실패는 60초부터 지연을 늘려 최대 6회 시도한다. 중단된 SENDING도 120초 후 재시도 대상이다. 한도 초과·확인 가능한 영구 오류는 BLOCKED로 남겨 운영자가 조사한다. 활성 월드 인스턴스가 없으면 실행도 멈추며 다음 인스턴스에서 다시 발견한다. Discord 수신 후 ACK/상태 저장 유실 시 중복 가능성은 있어 문의 번호로 대조한다.
+
+알림 채널 메시지에는 문의 번호·계정 코드·분류·본문·실행 환경만 포함하며 진단 로그는 포함하지 않는다. 통합 기록 내보내기는 로그 채널 전용 `exportWebhook`으로만 전송한다. 전체 계정 DB·서버 근거 원문·비밀 설정은 보내지 않는다. 멘션은 비활성이다. 전체 근거는 기존 운영 문의함에서 읽는다. MSW 문의는 30일 보관하며, 큰 문의의 원문은 분할 저장하고 발송 상태는 18,000바이트 이하 헤더에 보관한다. Discord 사본의 삭제는 운영자 책임이며 MSW 만료 삭제와 연동되지 않는다.
+
+수신 확인에는 `wait=true`의 메시지 ID를 사용한다. 네이티브 API가 HTTP 상태/헤더를 직접 제공하지 않으므로 모든 4xx/429 구분을 보장하지 않는다. JSON 응답으로 제공된 retry_after는 반영한다. Maker의 JSONDecode가 Discord timestamp를 Date 토큰으로 거절하므로, 사용하지 않는 timestamp/edited_timestamp 값을 null로 치환해 해석한다. 실패 예외나 응답 원문은 기록하지 않는다.
+
+자료 보관·분석은 MSW 저장본을 필요할 때 기존 accounts export/scan → JSON 복사 → 로컬 HTML/CSV로 이용할 수 있다. 외부 SQLite 수집기와 accounts archive는 선택 기능으로 남으며 문의 직접 알림의 필수 구성 요소가 아니다. 거래·활동 이력을 무기한 쌓는 운영 정책은 별도 용량/보존 검토가 필요하다.

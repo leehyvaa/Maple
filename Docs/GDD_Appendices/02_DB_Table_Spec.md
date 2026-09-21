@@ -2,9 +2,9 @@
 
 ## 문의 전용 저장 (2026-09-20)
 
-선택적 클라이언트 첨부는 `diagnosticFormat=3`, `diagnosticsCompact`(9,000바이트 이내), 제외/만료 수치 `diagnosticSummary`로 저장하며 문의 JSON은 18,000바이트 이내다. 구형 `diagnostics` 배열은 읽기 호환을 유지한다. 계정 조회는 기존 서버 지급/거래/우편 수령 자료와 별도 구매 ID의 영구 영수증 한 건을 읽을 수 있다. 문의 30일 보관을 게임 영수증 정리 규칙에 적용하지 않는다. Resources.supportReceipts 선택 필드를 기존 저장에 동봉하며 schemaVersion과 원자적 지급 경계를 유지한다.
+선택적 클라이언트 첨부는 `diagnosticFormat=3`, `diagnosticsCompact`(500묶음 전체, 최대 420,000바이트), 교체/만료 수치 `diagnosticSummary`로 저장한다. 큰 문의는 전체 JSON 최대 650,000바이트를 40,000바이트 이하 조각과 18,000바이트 이하 목록 헤더로 나누어 네이티브 원자 저장한다. 구형 `diagnostics` 배열은 읽기 호환을 유지한다. 계정 조회는 기존 서버 지급/거래/우편 수령 자료와 별도 구매 ID의 영구 영수증 한 건을 읽을 수 있다. 문의 30일 보관을 게임 영수증 정리 규칙에 적용하지 않는다. Resources.supportReceipts 선택 필드를 기존 저장에 동봉하며 schemaVersion과 원자적 지급 경계를 유지한다.
 
-`SupportInquiryStorageLogic`는 계정 도메인과 별도인 `DE_SUPPORT_INQUIRIES_V1`에 태그 `inquiry`로 단일 문의를 저장한다. 발신 ProfileCode는 서버가 인증한 플레이어에서 얻고 요청 GUID로 같은 문의 재시도를 식별한다. 선택적 접속 기록은 허용 필드만 저장한다. 30일 만료 시 조회에서 제외하고 실행 중 정리 타이머로 플랫폼 삭제를 수행한다. 저장/페이지/권한/삭제 지연 계약은 [문의 운영 문서](../Operations/Support_Inquiries.md)를 따른다. 문의 실패가 기존 계정 도메인 저장을 차단해서는 안 된다.
+`SupportInquiryStorageLogic`는 계정 도메인과 별도인 `DE_SUPPORT_INQUIRIES_V1`에 태그 `inquiry`로 단일 문의를 저장한다. 발신 ProfileCode는 서버가 인증한 플레이어에서 얻고 요청 GUID로 같은 문의 재시도를 식별한다. 동의 후 자동 첨부한 접속 기록은 허용 필드만 저장한다. 문의의 `incidentTime`은 선택 문자열(최대 240 UTF-8 바이트)이고, `clientCapturedAtUtcMs`는 첨부한 문의에만 기록하는 미검증 클라이언트 수집 시각이다. 두 필드는 생략 가능한 schemaVersion 1 확장이며 구버전 저장본을 재작성하지 않는다. 분할 저장 헤더/원문과 재시도에서도 보존한다. 30일 만료 시 조회에서 제외하고 실행 중 정리 타이머로 플랫폼 삭제를 수행한다. 저장/페이지/권한/삭제 지연 계약은 [문의 운영 문서](../Operations/Support_Inquiries.md)를 따른다. 문의 실패가 기존 계정 도메인 저장을 차단해서는 안 된다.
 
 ## 운영 계정 조회와 감사 기록 (2026-09-20)
 
@@ -477,7 +477,7 @@ manifest의 `detailCheckpoint`가 존재하지만 테이블이 아니면 체크�
 
 ### 진단 상세·경제 증거 연결 (2026-09-20)
 
-문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 선택 첨부한다. 2시간/500묶음/9,000바이트 제한과 opt-in을 유지한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
+문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 통합 동의 후 자동 첨부한다. 2시간/500묶음의 수집 범위와 통합 동의 opt-in을 유지하며 보유한 모든 묶음을 분할 전송·저장한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
 
 Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 요약(최대 20건, JSON 3,500바이트)을 기존 저장에 동봉한다. 계정 마이그레이션·기본값 생성·별도 저장 호출은 추가하지 않는다. 누락된 과거 기록은 재구성하지 않는다. 이 보조 필드는 지급/중복 방지 판정에 사용하지 않는다. 저장 실패 시 기존 UoW와 함께 롤백된다. 상세 계약과 빌드 ID 생성 절차는 문의 운영 문서의 format 3 절을 따른다.
 
@@ -494,8 +494,15 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 조사 근거 동봉 (2026-09-21)
 
-기존 문의 schemaVersion=1에 선택적 `serverEvidence`(4,000바이트), `serverResponses`(행 2,000바이트), noticeVersion=4가 추가된다. 첨부 동의 시에만 관련 계정 저장본을 조회해 문의의 기존 Write에 동봉한다. 새 계정 도메인/자동 복구/행동별 저장 호출은 없다. 문의 18,000바이트·30일 보관을 유지하며 조회 크레딧은 추가될 수 있다. 운영 CASE 자료는 5분 세션 캐시로만 유지한다. 접수 근거와 현재 근거는 동일 시점의 원자 스냅샷이 아니다. 상세 계약은 `Docs/Operations/Support_Inquiries.md` 참조.
+기존 문의 schemaVersion=1에 선택적 `serverEvidence`(4,000바이트), `serverResponses`(최근 2시간의 보유 128행 전체), noticeVersion=6(기존 5 호환)과 `discord` 발송 상태를 보관한다. 첨부 동의와 요청/업무 참조가 있으면 관련 계정 저장본을 조회해 문의의 기존 Write에 동봉한다. 참조가 없으면 NO_REFERENCES로 표시해 불필요한 디코딩을 생략한다. 새 계정 도메인/자동 복구/행동별 저장 호출은 없다. 문의 전체 최대 650,000바이트·30일 보관을 적용하며 조회 크레딧은 추가될 수 있다. 운영 CASE 수동 페이지 자료는 5분 세션 캐시이며 Discord 내보내기는 최대 1시간의 제한된 메모리 작업으로 유지한다. 접수 근거와 현재 근거는 동일 시점의 원자 스냅샷이 아니다. 상세 계약은 `Docs/Operations/Support_Inquiries.md` 참조.
 
 ## 운영 분석 전용 보존 키 (2026-09-21)
 
 같은 ProfileCode UserDataStorage에 `opsjournal:<GUID>`(tag=opsjournal), `opsactivity:<UTC day>`(tag=opsactivity)를 추가한다. 13개 canonical 계정 도메인/기존 schemaVersion과 별개다. opsjournal은 일반 업무 원자 저장에 동봉하고 저장된 재화 숫자 경로의 순증감을 남긴다. opsactivity는 일별 접속·활동을 기록하며 기존 가입일을 추정하지 않는다. 외부 수집 ACK 후 전용 자료만 정리하고 게임 영수증은 삭제하지 않는다. 추가 키·바이트/일별 읽기·쓰기 비용이 있으며 수집기 비활성 시 이력이 누적된다. [세부 계약](../../tools/msw/liveops/README.md).
+
+
+### 문의 직접 알림 (2026-09-21)
+
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부와 운영자 Discord 전송과 통합 내보내기 시 PC 보관·별도 사본 삭제를 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic이 서버 전용 `config.webhook`으로 **알림 채널**에 문의 내용만 발송하며(진단 로그 제외), 기존 수집기의 장애 집계 알림과 구분한다. 과거 문의는 소급 전송하지 않는다. 외부 수집기는 문의 알림에 필수가 아니다. 한도·재시도·Maker/게시 설정은 Docs/Operations/Support_Inquiries.md의 직접 전송 절을 따른다.
+
+Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebhook`은 통합 기록 내보내기용이다. 내보내기는 로그 웹훅이 없으면 실패하며 알림 웹훅으로 대체하지 않는다. PC 수신기는 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 로그 채널만 읽는다. 두 설정은 Maker/게시 저장소에 각각 등록한다.

@@ -2,9 +2,9 @@
 
 ## 문의 UI
 
-진단 메모리는 기록/캡처/30초 정리 → 2시간 만료 제거·500묶음 우선순위 제한 → 9,000바이트 첨부 캡처 → 전송 후 동일 캡처 재확인 → 접속 종료 시 제거 순서다. 클라이언트 참고 기록과 서버 지급/거래 기록은 서로 다른 출처다. 계정 조회의 선택적 구매 ID는 `GAME_GRANT_RECORDED / NOT_FOUND / READ_FAILED / READ_OR_DECODE_FAILED / INVALID_RECEIPT`로 구분하고 조회 중 권한 철회 시 전체 결과를 차단한다.
+진단 메모리는 기록/캡처/30초 정리 → 2시간 만료 제거·500묶음 우선순위 제한 → 보유 로그 전체 첨부 캡처·분할 업로드 → 전송 후 동일 캡처 재확인 → 접속 종료 시 제거 순서다. 클라이언트 참고 기록과 서버 지급/거래 기록은 서로 다른 출처다. 계정 조회의 선택적 구매 ID는 `GAME_GRANT_RECORDED / NOT_FOUND / READ_FAILED / READ_OR_DECODE_FAILED / INVALID_RECEIPT`로 구분하고 조회 중 권한 철회 시 전체 결과를 차단한다.
 
-`OPEN_SUPPORT`는 `MODAL/SUPPORT`, `OPEN_SUPPORT_INBOX`는 `MODAL/SUPPORT_INBOX`를 소유하며 하나의 `SupportInquiryUI`에서 작성/운영 패널을 전환한다. 제출은 작성 → 안내 동의 → 선택적 첨부 → 전송 대기 → 접수 완료 또는 동일 문의 재확인으로 진행한다. 응답 유실 시 번호·원문을 유지한다. 화면 종료는 진행 응답 소유권·조회 내용·커서를 폐기한다. 운영 문의의 계정 조회 전환은 `OPEN_OPERATIONS_ADMIN`에서 서버 권한 확인 후 `ACCOUNT` 조회를 시작한다.
+`OPEN_SUPPORT`는 `MODAL/SUPPORT`, `OPEN_SUPPORT_INBOX`는 `MODAL/SUPPORT_INBOX`를 소유하며 하나의 `SupportInquiryUI`에서 작성/운영 패널을 전환한다. 제출은 작성 → 안내 동의 → 게임 기록 자동 첨부 → 전송 대기 → 접수 완료 또는 동일 문의 재확인으로 진행한다. 응답 유실 시 번호·원문·발생 시점·최초 첨부 수집 시각을 유지한다. 접수 성공 시 내용과 발생 시점 입력칸을 비운다. 화면 종료는 진행 응답 소유권·조회 내용·커서를 폐기한다. 문의 루트의 CanvasGroup을 공통 전환기가 관리하며, 닫기 한 번으로 홈 전환과 문의 루트 비활성화를 함께 완료한다. 운영 문의의 계정 조회 전환은 `OPEN_OPERATIONS_ADMIN`에서 서버 권한 확인 후 `ACCOUNT` 조회를 시작한다.
 
 ## 탐험 결산 시각
 
@@ -570,7 +570,7 @@ live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료할 수 
 
 ### 진단 상세·경제 증거 연결 (2026-09-20)
 
-문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 선택 첨부한다. 2시간/500묶음/9,000바이트 제한과 opt-in을 유지한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
+문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 통합 동의 후 자동 첨부한다. 2시간/500묶음의 수집 범위와 통합 동의 opt-in을 유지하며 보유한 모든 묶음을 분할 전송·저장한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
 
 Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 요약(최대 20건, JSON 3,500바이트)을 기존 저장에 동봉한다. 계정 마이그레이션·기본값 생성·별도 저장 호출은 추가하지 않는다. 누락된 과거 기록은 재구성하지 않는다. 이 보조 필드는 지급/중복 방지 판정에 사용하지 않는다. 저장 실패 시 기존 UoW와 함께 롤백된다. 상세 계약과 빌드 ID 생성 절차는 문의 운영 문서의 format 3 절을 따른다.
 
@@ -586,6 +586,8 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 
 ### 문의 CASE 내보내기 (2026-09-21)
+
+운영 문의함의 **통합 기록 내보내기**는 공식 HttpService로 Discord **로그 채널**에만 조각을 전송한다. Windows 로그인 시 자동 실행되는 PC 봇이 이를 읽어 루트 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 문의·유저 기록·서버 근거·원본 JSON을 포함한 HTML 하나를 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 기존 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 누락/충돌 자료는 완성 파일로 저장하지 않는다. 게임의 SENT는 Discord 수신 확인이고 PC 저장은 도우미의 SAVED로 구분한다. Cloudflare와 MSW 엔진 전체 로그는 사용하지 않는다. 봇 권한·게시 환경 설정과 검증 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
 
 SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 → 페이지 조회 → 돌아가기. 생성은 SUPPORT_READ+ACCOUNT_READ와 감사 성공 후 진행한다. 페이지 토큰은 문의/세션에 묶이고 5분 후 CASE_EXPIRED가 된다. 선택 변경·세션 종료·권한 거부 때 UI 자료를 지운다. READ 실패나 자료 없음은 지급 없음 상태가 아니다. 게임 계정의 정산 상태를 전이시키지 않는다.
 
@@ -606,3 +608,12 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 계정 세션 상태 전이나 플랫폼 제재를 추가하지 않는다. [명령·보존 계약](Operations/LiveOps_Console.md)
 
 자동 수집 `accounts archive`: READY → 정확한 외부 ACK 후 다음 계정 → COMPLETE/LIMIT_REACHED. 읽기 실패는 PAUSED이며 동일 scanId 재실행은 외부 checkpoint로 이미 보관한 계정을 건너뛴다. 검증 실패/명시 skip은 별도 실패 레코드다. 자동 보상 `run`은 automatic/authorizedBy를 저장하고 60초마다 권한·감사·revision을 재검사한다. UNKNOWN 증거 부재는 PAUSED 수동 조사이며 자동 재지급하지 않는다. Discord 큐는 PENDING → IN_FLIGHT → SENT/RETRY/BLOCKED이고 재시작 후 미완료 건을 재개한다. 이는 외부 알림·게임 업무 상태이며 MSW 계정 세션 상태가 아니다.
+
+
+### 문의 직접 알림 (2026-09-21)
+
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부와 운영자 Discord 전송과 통합 내보내기 시 PC 보관·별도 사본 삭제를 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic이 서버 전용 `config.webhook`으로 **알림 채널**에 문의 내용만 발송하며(진단 로그 제외), 기존 수집기의 장애 집계 알림과 구분한다. 과거 문의는 소급 전송하지 않는다. 외부 수집기는 문의 알림에 필수가 아니다. 한도·재시도·Maker/게시 설정은 Docs/Operations/Support_Inquiries.md의 직접 전송 절을 따른다.
+
+Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebhook`은 통합 기록 내보내기용이다. 내보내기는 로그 웹훅이 없으면 실패하며 알림 웹훅으로 대체하지 않는다. PC 수신기는 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 로그 채널만 읽는다. 두 설정은 Maker/게시 저장소에 각각 등록한다.
+
+문의하기(`SUPPORT`)는 임무 패널과 같은 M 팝업으로 홈을 유지하고, 닫을 때 홈을 다시 페이드인하지 않는다. 운영탭(`OPERATIONS_ADMIN`)은 창고와 같은 L 화면·전체 배경·상단 제목·좌상단 뒤로가기를 사용하며 바깥 클릭으로 닫지 않는다. 서버 권한 조회와 레이아웃 준비가 끝난 뒤 운영 화면 페이드를 시작한다. 두 화면의 종료 중 루트 표시 상태는 공통 전환기가 소유한다.

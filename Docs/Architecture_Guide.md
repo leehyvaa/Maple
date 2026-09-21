@@ -2,9 +2,9 @@
 
 ## 문의 접수 경계 (2026-09-20)
 
-클라이언트 진단은 2시간·500개 묶음의 메모리 버퍼와 9,000바이트 선택적 첨부로 제한한다. 서버 지급·거래 증거는 `OperatorAccountInspectionLogic`가 기존 영수증/계정 저장본에서 읽어 `SERVER_PERSISTED`로 구분한다. `accountinspect <ProfileCode> [purchaseId]`의 선택 인자는 `PaidCrystalReceiptStorageLogic`를 통해 영구 지급 영수증 한 건만 추가 대조한다. 클라이언트 첨부는 서버 증거로 취급하지 않는다. 상점/우편 지급 요약은 Resources.supportReceipts에 기존 원자 저장과 함께 보관한다. 선택 인자의 ref: 접두사는 요청/업무 식별자 검색이다.
+클라이언트 진단은 2시간·500개 묶음의 메모리 버퍼를 사용하고, 동의한 첨부의 모든 보유 묶음을 분할 전송한다. 서버 지급·거래 증거는 `OperatorAccountInspectionLogic`가 기존 영수증/계정 저장본에서 읽어 `SERVER_PERSISTED`로 구분한다. `accountinspect <ProfileCode> [purchaseId]`의 선택 인자는 `PaidCrystalReceiptStorageLogic`를 통해 영구 지급 영수증 한 건만 추가 대조한다. 클라이언트 첨부는 서버 증거로 취급하지 않는다. 상점/우편 지급 요약은 Resources.supportReceipts에 기존 원자 저장과 함께 보관한다. 선택 인자의 ref: 접두사는 요청/업무 식별자 검색이다.
 
-`SupportInquiryUILogic` → `GameRequestBridgeSupportInquiryLogic` → `SupportInquiryApplicationLogic` → `SupportInquiryStorageLogic`가 문의를 처리한다. 인증된 요청 큐와 기존 운영자 권한/감사를 재사용하고 계정 도메인 저장과 분리한다. `SupportDiagnosticLogic`의 현재 접속 메모리 기록은 명시적으로 첨부한 경우에만 전송하며 `SupportInquiryPolicyLogic`가 서버에서도 필드를 제한한다. 계정 조회는 기존 `accountinspect` 경로로 넘긴다. 고정 문의 담당 역할과 개인정보 처리 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
+`SupportInquiryUILogic` → `GameRequestBridgeSupportInquiryLogic` → `SupportInquiryApplicationLogic` → `SupportInquiryStorageLogic`가 문의를 처리한다. 인증된 요청 큐와 기존 운영자 권한/감사를 재사용하고 계정 도메인 저장과 분리한다. `SupportDiagnosticLogic`의 현재 접속 메모리 기록은 문의 처리와 게임 기록 수집·이용에 동의한 뒤 전송 시 자동 첨부하며 `SupportInquiryPolicyLogic`가 서버에서도 필드를 제한한다. 발생 시점 문자열과 선택적 `clientCapturedAtUtcMs`는 UI에서 최초 전송 시 동결하고 Policy 검증 후 저장·알림·통합 기록에 전달한다. HTML 시간 필터는 PC에서만 수행한다. 계정 조회는 기존 `accountinspect` 경로로 넘긴다. 고정 문의 담당 역할과 개인정보 처리 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
 
 ## 전술행동·변이 난이도 경계 (2026-09-18)
 
@@ -1090,7 +1090,7 @@ ManualRewardSummaryHandoffLogic은 현재 run의 FINISHED_UNCLAIMED 및 runId/ve
 
 ### 진단 상세·경제 증거 연결 (2026-09-20)
 
-문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 선택 첨부한다. 2시간/500묶음/9,000바이트 제한과 opt-in을 유지한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
+문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 통합 동의 후 자동 첨부한다. 2시간/500묶음의 수집 범위와 통합 동의 opt-in을 유지하며 보유한 모든 묶음을 분할 전송·저장한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
 
 Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 요약(최대 20건, JSON 3,500바이트)을 기존 저장에 동봉한다. 계정 마이그레이션·기본값 생성·별도 저장 호출은 추가하지 않는다. 누락된 과거 기록은 재구성하지 않는다. 이 보조 필드는 지급/중복 방지 판정에 사용하지 않는다. 저장 실패 시 기존 UoW와 함께 롤백된다. 상세 계약과 빌드 ID 생성 절차는 문의 운영 문서의 format 3 절을 따른다.
 
@@ -1107,7 +1107,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 조사 자료 조합 (2026-09-21)
 
-기존 문의 READ RPC의 CASE 분기는 `SupportCaseEvidenceLogic`으로 권한·감사 후 진입한다. 클라이언트 진단, 서버 응답 메모리, 접수 시점과 현재 저장 근거를 출처별로 묶고 관련 아카이브/시장 자료를 읽는다. 대상 계정 hydrate·migration·write·정산은 호출하지 않는다. `tools/msw/support_case_review.py`는 외부 연결 없는 조립/검토 자료 생성기이며 지급 실행기가 아니다. 상세 한도·조회 비용·판정 경계는 `Docs/Operations/Support_Inquiries.md`를 따른다.
+운영 문의함의 **통합 기록 내보내기**는 공식 HttpService로 Discord **로그 채널**에만 조각을 전송한다. Windows 로그인 시 자동 실행되는 PC 봇이 이를 읽어 루트 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 문의·유저 기록·서버 근거·원본 JSON을 포함한 HTML 하나를 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 기존 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 누락/충돌 자료는 완성 파일로 저장하지 않는다. 게임의 SENT는 Discord 수신 확인이고 PC 저장은 도우미의 SAVED로 구분한다. Cloudflare와 MSW 엔진 전체 로그는 사용하지 않는다. 봇 권한·게시 환경 설정과 검증 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
 
 문의 근거 수집은 기존 `OperatorAccountInspectionLogic.Case*`에 모아 Application 간 호출과 Bridge 역참조를 피한다. `SupportCaseReplayLogic`/`SupportCaseMarketLogic`은 읽기 파사드이며 수동 아카이브 검증은 `DungeonExplorationRulesSupportLogic.ValidateManualReplayArchive`를 공유한다. 기존 `ExplorationSettlementApplicationLogic.ValidateManualReplayArchive`는 이 규칙에 위임한다.
 
@@ -1123,4 +1123,11 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 `GameRequestBridgeSupportLogic.StartTiming` → `GameRequestBridgeComponent.SendTrackedResult` → 기존 계정 조사 파사드는 서버 처리 시간을 관측한다. `PlayerDBManagerComponent`의 성공 로드만 `ObserveLogin`에 전달한다. `AccountInitializationLogic`은 실제 새 계정에만 선택 필드 `PlayerCore.createdAtUtcMs`를 추가하며 기존 계정을 마이그레이션하거나 추가 저장하지 않는다. `PersistenceUnitOfWorkLogic.Begin`의 관측 ID는 성공 전후 경제 표본에 연결한다. HTML은 보존 표본 ID 중복 제거와 인스턴스/세대별 최신 저장 누계 선택을 적용한다.
 
-운영 영구 자료는 `LiveOpsJournalStorageLogic`(원자 저장의 opsjournal)·`LiveOpsActivityStorageLogic`(일별 opsactivity)으로 진단 표본과 분리한다. 활동일은 로드 완료한 PlayerDBManagerComponent가 최초 접속 및 온라인 UTC 날짜 전환에 기록한다. `LiveOpsTransportStorageLogic`은 서버 전용 비밀 설정으로 외부 읽기 전용 SQLite 수집기에 전송한다. 정확한 ACK 후 자체 분석 이력만 정리한다. `accounts archive`는 수집기 checkpoint로 재열거를 재개하고, `opsbulk run`은 저장 작업의 revision CAS와 매 단계 권한/감사로 자동 진행한다. Discord 전송은 외부 수집기의 영구 재시도 큐가 담당한다. [연결·비용·보존 계약](../tools/msw/liveops/README.md).
+운영 영구 자료는 `LiveOpsJournalStorageLogic`(원자 저장의 opsjournal)·`LiveOpsActivityStorageLogic`(일별 opsactivity)으로 진단 표본과 분리한다. 활동일은 로드 완료한 PlayerDBManagerComponent가 최초 접속 및 온라인 UTC 날짜 전환에 기록한다. `LiveOpsTransportStorageLogic`은 서버 전용 비밀 설정으로 선택형 외부 SQLite 수집기에 전송한다. 정확한 ACK 후 자체 분석 이력만 정리한다. `accounts archive`는 수집기 checkpoint로 재열거를 재개하고, `opsbulk run`은 저장 작업의 revision CAS와 매 단계 권한/감사로 자동 진행한다. 외부 수집기의 Discord 기능은 장애 집계 알림용이며, 문의 알림은 `SupportDiscordStorageLogic`이 MSW에서 직접 보낸다. [연결·비용·보존 계약](../tools/msw/liveops/README.md).
+
+
+### 문의 직접 알림 (2026-09-21)
+
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부와 운영자 Discord 전송과 통합 내보내기 시 PC 보관·별도 사본 삭제를 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic이 서버 전용 `config.webhook`으로 **알림 채널**에 문의 내용만 발송하며(진단 로그 제외), 기존 수집기의 장애 집계 알림과 구분한다. 과거 문의는 소급 전송하지 않는다. 외부 수집기는 문의 알림에 필수가 아니다. 한도·재시도·Maker/게시 설정은 Docs/Operations/Support_Inquiries.md의 직접 전송 절을 따른다.
+
+Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebhook`은 통합 기록 내보내기용이다. 내보내기는 로그 웹훅이 없으면 실패하며 알림 웹훅으로 대체하지 않는다. PC 수신기는 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 로그 채널만 읽는다. 두 설정은 Maker/게시 저장소에 각각 등록한다.
