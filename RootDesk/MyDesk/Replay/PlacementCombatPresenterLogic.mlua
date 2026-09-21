@@ -468,7 +468,7 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		-- Catalog loading can yield on first use; start the motion clock only after it finishes.
 		local generation = self.Generation
-		local visual = kind == "SKILL" and (_UniqueSkillEvolutionCatalogLogic:GetPresentation(skillId or "",1)
+		local visual = kind == "SKILL" and (_MonsterSkillCatalogLogic:GetPresentation(skillId or "") or _UniqueSkillEvolutionCatalogLogic:GetPresentation(skillId or "",1)
 			or _SkillSourceCatalogLogic:GetFirstJobPresentation(skillId or "")) or nil
 		if generation ~= self.Generation or record.dead or not isvalid(record.entity) then return end
 		record.motionVisual = visual
@@ -795,7 +795,8 @@ script PlacementCombatPresenterLogic extends Logic
 					return
 				end
 				source.windupTarget = kind == "WINDUP" and cue.targetId or nil
-				self:RequestMotion(cue.sourceId, source, "ATTACK", cue.targetId or "", "")
+				local monster = _MonsterSkillCatalogLogic:Get(cue.skillId or "")
+				self:RequestMotion(cue.sourceId, source, monster ~= nil and "SKILL" or "ATTACK", cue.targetId or "", monster ~= nil and monster.id or "")
 			end
 		elseif kind == "DAMAGE" or kind == "STATUS_TICK" or kind == "HEAL" then
 			if record ~= nil then

@@ -1,0 +1,41 @@
+// Skills come from master/monster_skills.json; only authored monster book drops are linked here.
+const fs = require('fs');
+const path = require('path');
+const {serializeCsv, readCsv, existingTextFormat} = require('./dataset_generation_support.cjs');
+const {syncMonsterSkillDrops} = require('./lib/monster_skill_drops.cjs');
+const root = path.resolve(__dirname, '../../..');
+const data = JSON.parse(fs.readFileSync(path.join(root, 'master/monster_skills.json'), 'utf8'));
+const headers = ['skillId','monsterId','displayName','monsterName','kind','grade','cooldownSec','selector','parametersJson','description','synergy','casterRuid','hitRuid','iconRuid','visualName','visualStatus','dropSummary'];
+const rows = data.map(x => ({...x, parametersJson:JSON.stringify(x.parameters)}));
+if (rows.length !== 106 || new Set(rows.map(x=>x.monsterId)).size !==106) throw Error('Expected 106 unique monsters');
+const target = path.join(root,'RootDesk/MyDesk/Data/Catalogs/MonsterSkillData.csv');
+const dir = path.dirname(target);
+const dropsPath = path.join(dir, 'MonsterDropData.csv');
+const drops = readCsv(dropsPath);
+const nextDrops = syncMonsterSkillDrops(readCsv(path.join(dir, 'MonsterFullData.csv')).rows, data, drops.rows);
+for (const row of rows) {
+  const books = nextDrops.filter(d => d.monsterId === row.monsterId && d.itemKind === 'SKILL_STONE')
+    .sort((a,b) => (a.dropContext === 'BASE' ? 0 : Number(a.minGradeOrder)) - (b.dropContext === 'BASE' ? 0 : Number(b.minGradeOrder)));
+  row.dropSummary = books.map(d => {
+    const context = d.dropContext === 'BASE' ? '기본' : d.entryId === 'awakened_skill_stone' ? '히든 추가' : '히든';
+    const gate = Number(d.minGradeOrder) > 1 ? ` · ${['','하급','중급','상급','최상급'][Number(d.minGradeOrder)]} 이상` : '';
+    const quantity = d.minQuantity === d.maxQuantity ? d.minQuantity : `${d.minQuantity}~${d.maxQuantity}`;
+    return `${context} ${Number(d.chanceBp)/100}% · ${quantity}권${gate}`;
+  }).join('\n');
+}
+const output = serializeCsv(headers, rows);
+const manifestPath = path.join(dir, 'DataSetManifestData.csv');
+const manifest = readCsv(manifestPath);
+const nextManifest = manifest.rows.map(row => row.dataSetName === 'MonsterDropData'
+  ? {...row, minRows: String(nextDrops.length)} : row);
+const outputs = [
+  [target, output],
+  [dropsPath, serializeCsv(drops.headers, nextDrops, existingTextFormat(dropsPath))],
+  [manifestPath, serializeCsv(manifest.headers, nextManifest, existingTextFormat(manifestPath))],
+];
+for (const [file, content] of outputs) {
+  if (process.argv.includes('--check')) {
+    if (fs.readFileSync(file,'utf8') !== content) throw Error(path.basename(file) + ' differs from authored rules');
+  } else if (fs.readFileSync(file,'utf8') !== content) fs.writeFileSync(file,content);
+}
+console.log(`MonsterSkillData: ${rows.length} definitions ${process.argv.includes('--check')?'verified':'written'}`);

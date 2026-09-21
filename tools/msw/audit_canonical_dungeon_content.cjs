@@ -131,7 +131,7 @@ const expectedCounts = {
   DungeonHiddenBossPoolData: 20,
   DungeonDimensionalBossPoolData: 20,
   // Ordinary drops plus twelve invaders and five legacy dimensional boss definitions.
-  MonsterDropData: 703,
+  MonsterDropData: 720,
   EventData: 65,
   EventChoiceData: 69,
   EventPoolData: 300,
@@ -232,6 +232,7 @@ const skillCatalog = readCsv("SkillCatalogData");
 const canonicalSlotSkillIds = new Set(skillCatalog
   .filter((row) => row.enabled === "true" && row.skillClass === "SLOT")
   .map((row) => row.skillId));
+for (const row of readCsv("MonsterSkillData")) canonicalSlotSkillIds.add(row.skillId);
 const dropKeys = new Set();
 const baseDropCoverage = new Set();
 const hiddenDropCoverage = new Set();
@@ -274,7 +275,7 @@ for (const row of data.MonsterDropData) {
   if (row.dropContext === "BASE") baseDropCoverage.add(row.monsterId); else hiddenDropCoverage.add(row.monsterId);
   if (row.itemKind === "SKILL_STONE") {
     const skillId = row.itemTemplateId.startsWith("skill_stone.") ? row.itemTemplateId.slice(12) : "";
-    check(canonicalSlotSkillIds.has(skillId), `${row.monsterId} invalid skill stone ${row.itemTemplateId}`);
+    check(canonicalSlotSkillIds.has(skillId) && skillId === `skill_monster_${row.monsterId}`, `${row.monsterId} invalid skill stone ${row.itemTemplateId}`);
     if (row.dropContext === "BASE") baseSkillStoneCoverage.add(row.monsterId);
     else hiddenSkillStoneCoverage.add(row.monsterId);
   }
@@ -284,7 +285,7 @@ for (const monsterId of monsterIds) {
   const grade = Number(monsterId.match(/^invader_g([1-4])_/)?.[1] || 0);
   const invasionBoss = monsterId.startsWith("boss_dimensional_");
   if (grade || invasionBoss) {
-    const rows = data.MonsterDropData.filter(row => row.monsterId === monsterId);
+    const rows = data.MonsterDropData.filter(row => row.monsterId === monsterId && row.itemKind !== "SKILL_STONE");
     const quantity = invasionBoss ? 1 : [0, 3, 5, 10, 15][grade];
     check(rows.length === 1, monsterId + " must have exactly one invasion drop");
     const row = rows[0] || {};
@@ -293,9 +294,8 @@ for (const monsterId of monsterIds) {
       && Number(row.chanceBp) === (invasionBoss ? 10000 : 500)
       && Number(row.minQuantity) === quantity && Number(row.maxQuantity) === quantity,
       monsterId + " invasion drop contract invalid");
-  } else {
-    check(baseSkillStoneCoverage.has(monsterId), monsterId + " missing BASE skill stone");
   }
+  check(baseSkillStoneCoverage.has(monsterId), monsterId + " missing BASE skill stone");
 }
 for (let grade = 1; grade <= 4; grade++) {
   const roster = monsters.filter(row => row.monsterId.startsWith("invader_g" + grade + "_"));

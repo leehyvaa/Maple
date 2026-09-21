@@ -54,7 +54,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 독립 시전자·표적 준비 | SKILL_SHOWCASE |
+| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 독립 시전자·표적 준비, 기본 몬스터 스킬 106종 필터 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 필터·검색·스킬·클립 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 연출 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 반복/자동 순회 | 5초 간격 현재 스킬/다음 스킬 재생 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 정지 | 반복·순회 해제, 모션·이펙트 구독 정리 | SKILL_SHOWCASE |
@@ -510,3 +510,7 @@ live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료할 수 
 | APPEARANCE | 후보 카드 | 인덱스 변경 후 서버 검증 미리보기 | 저장되지 않은 변경 후 외모 |
 | APPEARANCE | 취소/완료 | 실제 직전 방문 복원 | 갤러리 또는 같은 대원·같은 상세 탭 |
 | MEMBER_DETAIL | 뒤로가기 | 열린 확인 창 우선 닫기, 이후 L 방문 스택 복귀 | 이전 갤러리/진입 화면 |
+
+2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착은 로컬 검증했고 Maker 검증 및 몬스터 공유 실행·연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
+
+스킬 시연의 몬스터 보기: `OPEN_SKILL_SHOWCASE` 진입 시 전체 106종·빈 검색어·효과 설명으로 시작한다. `획득 정보` ↔ `효과 설명`은 `ShowDropInfo`만 전환하며 선택·재생 상태는 유지한다. 액티브/패시브/궁극 필터와 계열 변경은 효과 설명으로 돌아온다.

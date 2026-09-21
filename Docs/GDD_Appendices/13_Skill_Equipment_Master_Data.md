@@ -39,7 +39,11 @@
 | `BUFF_REFRESH_RULE` | 강한 수치 우선, 지속시간 갱신 | 동일 effect_id 기준 |
 
 
-### 1.2 일반 슬롯 스킬 39종
+### 1.2 기존 일반 슬롯 스킬 39종
+
+2026-09-18 현재 소스: 아래 기존 39종에 플레이어용 `MonsterSkillData` 106종(액티브 78·패시브 13·궁극 15)을 병합해 서버 일반 슬롯 정의는 총 145종이다. 이 수는 몬스터 사용과 스킬북 획득까지 완료된 개수가 아니다. 기존 보상 풀·스킬석 드롭은 아직 유지되며 Maker 등록/빌드/플레이도 미검증이다.
+
+목표 기획은 **몬스터 실제 사용 스킬 = 드롭 스킬북의 습득 대상 = 플레이어 장착 스킬**이다. 같은 skillId·핵심 효과를 공유하고, 획득 스킬들의 선행 상태와 후속 효과로 시너지를 구성한다. 106종은 실제 몬스터 패턴과 대조·통합해야 하며 특수 패턴 없는 29종도 몬스터 쪽 발동 구현이 필수다. 사용자 명칭은 스킬북이고, 기존 `SKILL_STONE` 저장 ID 재사용/이행은 별도 호환성 작업이다. [수정 기획](../plan/Monster_Drop_Skills_and_Synergies_Proposal.md)과 [현 구현 기록](../plan/Monster_Skill_Implementation.md)을 참조한다.
 
 `쿨타임 -`는 패시브입니다. 공격 스킬에 별도 속성이 없으면 기존 규칙대로 무기 속성을 적용합니다.
 
@@ -455,3 +459,5 @@ Maker Play에서 본부의 **스킬 시연** 버튼으로 같은 씬의 `SkillSh
 원본 대조: `SkillSourceData.csv`의 `sourceUrl`·`levelFactsJson`과 [Magician Skills](https://en.wikibooks.org/wiki/MapleStory/Magician_Guide/Skills). 수집된 매직 아머 행에는 매직 가드 설명이 중복되어 있으므로 복제하지 않고 원래 물리 방어 계열로 연결했다. 직업 계열은 출처 메타데이터로만 남기며 사용자 툴팁에는 표시하지 않는다.
 
 검증: Maker Play의 서버에서 `_TestingFixtureRunnerLogic:RunUniqueCombatFixture()`를 실행한다. 저장 데이터를 수정하지 않는 합성 유닛으로 29종×Lv1~4, 연타·기존 무적·버프 갱신/만료·광역 대상 제한·사거리 실패 시 MP 보존·포커스·매직 가드·물리 약화·공격/스킬 재사용시간을 검사하며 `DE-TEST UNIQUE_COMBAT checks=437 failed=0`이 성공 기준이다. 기존 `RunFirstJobUniqueSkillFixture()`는 배정·전승·저장 호환을 검사한다.
+
+2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착은 로컬 검증했고 Maker 검증 및 몬스터 공유 실행·연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.

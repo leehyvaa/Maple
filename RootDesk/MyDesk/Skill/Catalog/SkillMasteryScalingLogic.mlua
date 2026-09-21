@@ -144,6 +144,11 @@ script SkillMasteryScalingLogic extends Logic
 			scaled[key] = value
 		end
 		local kind = tostring(node.kind or "")
+		if kind == "MONSTER_STRIKE" then
+			scaled.parameters = _MasterDataValueLogic:CopyValue(node.parameters)
+			self:ApplyFields(scaled.parameters,{"coefficientBp","dotBp","healBp","shieldBp"},powerBp)
+			self:ApplyFields(scaled.parameters,{"valueBp","statusBp","hitBonusBp","ignorePhysicalReductionBp"},sensitiveBp)
+		end
 		self:ApplyFields(scaled, self:PowerFields()[kind], powerBp)
 		self:ApplyFields(scaled, self:SensitiveFields()[kind], sensitiveBp)
 		if self:BonusStatKinds()[kind] == true and type(node.bonusStats) == "table" then

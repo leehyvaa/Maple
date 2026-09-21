@@ -617,6 +617,14 @@ script SettlementRewardSupportLogic extends Logic
 		for index, monsterId in ipairs(defeatedMonsterIds) do
 			if _DimensionalInvasionDomainLogic:IsInvadingMonster(monsterId) then
 				_DimensionalInvasionDomainLogic:RecordMonsterDrop(run, party, battleKey, index, monsterId)
+				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
+					encounterKind = pending.encounterKind or "MONSTER", battleKey = battleKey, sourceIndex = index,
+					rewardBp = rewardBp, skillBooksOnly = true })
+			elseif pending.encounterKind == "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
+				-- Crystal currency is paid by ResolveDimensionalBossBattle; only the book uses this path.
+				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
+					encounterKind = "DIMENSIONAL_BOSS", battleKey = battleKey, sourceIndex = index,
+					rewardBp = rewardBp, skillBooksOnly = true })
 			elseif pending.encounterKind ~= "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
 			table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = context,
 				encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,

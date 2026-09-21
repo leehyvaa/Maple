@@ -192,6 +192,18 @@ script SkillDefinitionCatalogLogic extends Logic
 		if not self:EnsureLoaded_ParseAliasRows(aliasData, staged) then
 			return false
 		end
+		if not _MonsterSkillCatalogLogic:EnsureLoaded() then return false end
+		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
+			local rule = _MonsterSkillCatalogLogic:Get(id)
+			if staged.Skills[id] ~= nil then return false end
+			local alias = "MONSTER_" .. rule.monsterId
+			rule.legacyAlias = alias
+			staged.Skills[id] = rule
+			table.insert(staged.SkillOrder,id)
+			staged.SlotAliasToSkillId[alias] = id
+			staged.SkillIdToPrimaryAlias[id] = alias
+			-- Acquisition is a separate rollout: existing grade reward pools remain authored.
+		end
 		if not self:ValidateState(staged) then
 			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_STATE_INVALID", "SkillCatalogData", 0, "")
 		end

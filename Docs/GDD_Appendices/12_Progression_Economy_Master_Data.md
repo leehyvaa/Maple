@@ -354,6 +354,7 @@ PRACTICE = 에너지 미소비
 | `dt_boss_high` | 하급 20~28, 상급 14~20 | 2~3 | 65% | 75% | 없음 |
 | `dt_boss_top` | 하급 28~36, 상급 24~32 | 4~6 | 80% | 장비 1개 확정 | 없음 |
 
+- 2026-09-18 대표 스킬북 연결: 몬스터 106종 모두 `skill_stone.skill_monster_<monsterId>`를 드롭한다. BASE는 위 표의 종류와 `sourceGradeOrder` 기준 확률로 1권을 판정한다. 별도 확률이 없던 침공 12종·차원 보스 5종도 동일 기준을 적용한다. HIDDEN의 기존 확률·수량·등급 제한은 유지하되 같은 대표 책을 지급한다. 최상급 히든은 BASE+HIDDEN 2행으로 최대 3권이다. 행운·기여도·히든 배율·회수 보존을 적용한 최종 확률과 구분한다. 상세는 `Docs/plan/Monster_Skill_Implementation.md`를 따른다.
 - 위 스킬석 확률은 `MonsterDropData.csv`의 개별 몬스터 `SKILL_STONE` 행에 직접 기록하는 기본 저작 기준입니다. 실제 스킬 ID도 `skill_stone.<canonical skillId>`로 같은 행이 소유합니다.
 - `SettlementProgressionGradeData.csv`는 몬스터 스킬석 확률을 소유하지 않습니다. `normalSkillStoneChanceBp`/`bossSkillStoneChanceBp`는 호환 스키마상 0으로 유지하며, 장비의 `normalEquipmentChanceBp`/`bossEquipmentChanceBp`, 슬롯·레벨 가중치는 계속 공통 규칙으로 사용합니다.
 

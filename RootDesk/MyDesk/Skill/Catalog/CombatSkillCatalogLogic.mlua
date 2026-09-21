@@ -12,7 +12,7 @@ script CombatSkillCatalogLogic extends Logic
 	method void OnBeginPlay()
 		-- Initializes combat skill catalog logic and its owned runtime resources.
 		if self:EnsureLoaded() and self:ValidateAllEffects() then
-			log("DE-GDD09 COMBAT_SKILL_DATA_OK slot=39 unique=18 operators=" .. tostring(self:Count(self.SupportedOps)))
+			log("DE-GDD09 COMBAT_SKILL_DATA_OK slot=" .. tostring(#_SkillDefinitionCatalogLogic:GetSlotSkillIds()) .. " operators=" .. tostring(self:Count(self.SupportedOps)))
 		else
 			log_error("DE-GDD09 COMBAT_SKILL_DATA_INVALID")
 		end
@@ -29,6 +29,7 @@ script CombatSkillCatalogLogic extends Logic
 			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
 		end
 		self.SupportedOps = {
+			MONSTER_STRIKE = true, MONSTER_PASSIVE = true,
 			DAMAGE = true, PIERCE_DAMAGE = true, HEAL = true, SHIELD = true, CHAIN_DAMAGE = true, MULTI_HIT_DAMAGE = true,
 			TAUNT = true, REPOSITION = true,
 			APPLY_STATUS = true, DISPEL_ONE_STATUS = true,
@@ -318,6 +319,7 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string HeadlessTargetRule(string selector)
+		if selector == "SEALED_ENEMY" then return "SEALED_ENEMY" end
 		-- Performs headless target rule within the script's declared authority.
 		if selector == "SELF" then
 			return "SELF"
@@ -556,6 +558,9 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildHeadlessEffect(table sourceEffect)
+		if sourceEffect.op == "MONSTER_STRIKE" then
+			return {kind="MONSTER_STRIKE",skillId=sourceEffect.skillId,parameters=self:CopyValue(sourceEffect.parameters)}
+		end
 		-- Builds headless effect from validated input without changing authority.
 		local damage = self:BuildHeadlessDamageEffects(sourceEffect)
 		if damage ~= nil then
@@ -706,6 +711,13 @@ script CombatSkillCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyPassiveEffect(table snapshotIn, table effect)
 		local snapshot = snapshotIn
+		if effect.op == "MONSTER_PASSIVE" then
+			snapshot.modifiers = snapshot.modifiers or {}
+			snapshot.modifiers.monsterPassives = snapshot.modifiers.monsterPassives or {}
+			for _, existing in ipairs(snapshot.modifiers.monsterPassives) do if existing.skillId == effect.skillId then return end end
+			table.insert(snapshot.modifiers.monsterPassives,self:CopyValue(effect))
+			return
+		end
 		-- Performs apply passive effect within the script's declared authority.
 		if effect.op == "MODIFY_DAMAGE_REDUCTION" then
 			snapshot.physicalReductionBp = (snapshot.physicalReductionBp

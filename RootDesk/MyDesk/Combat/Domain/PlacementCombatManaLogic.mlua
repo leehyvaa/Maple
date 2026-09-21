@@ -7,6 +7,7 @@ script PlacementCombatManaLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Initialize(table unit)
+		_MonsterSkillCombatLogic:Initialize(unit)
 		-- Passives are always on and never enter the MP action queue.
 		unit.mp = 0
 		unit.manaSkillCasts = 0
@@ -151,6 +152,7 @@ script PlacementCombatManaLogic extends Logic
 			self:ExecuteDamage(ctx, unit, target, rule)
 		else
 			self:ExecuteSupport(ctx, unit, target, rule)
+			_MonsterSkillCombatLogic:AfterAction(unit,{targetRule="SELF"},ctx.units,ctx.cues,ctx.tick)
 		end
 		log("DE-MANA SKILL_RESOLVED skill=" .. unit.uniqueSkillId .. " kind=" .. rule.kind)
 	end

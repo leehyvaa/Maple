@@ -200,6 +200,9 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		ctx.pushCue({type="MANA_SKILL",tick=ctx.tick,unitId=unit.id,targetId=target.id,
 			skillId=rule.stageSkillId,stage=rule.stage,castCount=unit.manaSkillCasts})
 		self:Cast(localCtx,target)
+		if rule.family == "vitality" or rule.family == "bulwark" or rule.family == "shadow" then
+			_MonsterSkillCombatLogic:AfterAction(unit,{targetRule="SELF"},ctx.units,ctx.cues,ctx.tick)
+		end
 		unit.decisionSkill,unit.decisionTargetId=nil,""
 		unit.nextActionTick=ctx.tick+ctx.decisionIntervalTicks
 		unit.nextDecisionTick=unit.nextActionTick
@@ -382,6 +385,10 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ReplayAllowed(table effect)
+		if effect ~= nil and effect.kind == "MONSTER_STRIKE" then
+			local p = effect.parameters or {}
+			return (p.coefficientBp or 0)>0 and p.support == nil and p.knockback ~= true and p.movement ~= true
+		end
 		-- Strict allowlist: no healing, movement, channels, summons, or effect-generated recursion.
 		if effect==nil then return false end
 		if effect.kind=="DAMAGE" then return true end
