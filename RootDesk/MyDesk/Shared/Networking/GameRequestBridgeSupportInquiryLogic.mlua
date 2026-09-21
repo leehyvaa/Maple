@@ -44,7 +44,12 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 		-- Keep support storage failures isolated from gameplay saves; never accept session state over RPC.
 		local success,result=pcall(function()
 			if action=="SUBMIT" then
-				return _SupportInquiryApplicationLogic:Submit(bridge.Entity,bridge._T,requestId,_RequestPayloadCodecLogic:DecodeRequestJson(input))
+				local data=_RequestPayloadCodecLogic:DecodeRequestJson(input)
+				if data~=nil and data.kind=="SUPPORT_UPLOAD" then
+					if type(data.submissionId)~="string" then return {ok=false,code="INVALID_INPUT"} end
+					return _SupportInquiryApplicationLogic:Upload(bridge.Entity,bridge._T,data.submissionId,data)
+				end
+				return _SupportInquiryApplicationLogic:Submit(bridge.Entity,bridge._T,requestId,data)
 			elseif action=="READ" and #input<=1024 and string.sub(input,1,1)=="{" then
 				local query=_RequestPayloadCodecLogic:DecodeRequestJson(input)
 				if type(query)~="table" or query.kind~="CASE" then return {ok=false,code="INVALID_INPUT"} end

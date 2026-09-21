@@ -4,7 +4,7 @@ script SupportInquiryStorageLogic extends Logic
 	property integer CleanupTimer = 0
 
 	@ExecSpace("ServerOnly")
-	method table Read(string key)
+	method table ReadHeader(string key)
 		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false, code="INVALID_INPUT"} end
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
@@ -20,20 +20,95 @@ script SupportInquiryStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table Read(string key)
+		-- Reconstruct all immutable evidence or fail; never return a partial successful ticket.
+		local result=self:ReadHeader(key)
+		if not result.ok or result.ticket==nil or result.ticket.blob==nil then return result end
+		local header=result.ticket
+		local manifest=header.blob
+		if not self:ValidManifest(manifest) then return {ok=false,code="INVALID_STORAGE"} end
+		local keys={}
+		for i=1,manifest.total do table.insert(keys,"supportblob:"..manifest.id..":"..tostring(i)) end
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SUPPORT_READ","BatchGetAndWait",nil,#keys,"",1) end)
+		local code,pages=_DataStorageService:GetGlobalDataStorage(self.StorageName):BatchGetAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		if code~=0 or pages==nil then return {ok=false,code="STORAGE_READ_FAILED"} end
+		local values={}
+		while true do
+			for _,item in ipairs(pages:GetCurrentPageDatas()) do values[item.KeyInfo.Key]=item.Value end
+			if pages.IsLastPage then break end
+			local nextCode=pages:LoadNextPageAndWait()
+			if nextCode~=0 then return {ok=false,code="STORAGE_READ_FAILED"} end
+			pages:MoveToNextPageAndWait()
+		end
+		local parts={}
+		for _,partKey in ipairs(keys) do
+			if type(values[partKey])~="string" then return {ok=false,code="INCOMPLETE_LOGS"} end
+			table.insert(parts,values[partKey])
+		end
+		local raw=table.concat(parts)
+		if #raw~=manifest.bytes or _SupportCaseDiscordStorageLogic:Checksum(raw)~=manifest.checksum then return {ok=false,code="INCOMPLETE_LOGS"} end
+		local ok,ticket=pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(ticket)~="table" or ticket.ticketId~=key or ticket.schemaVersion~=1 then return {ok=false,code="INVALID_STORAGE"} end
+		ticket.discord=header.discord
+		return {ok=true,code="OK",ticket=ticket}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidManifest(table manifest)
+		-- Only our own bounded attachment keys may be read or deleted.
+		return type(manifest)=="table" and type(manifest.id)=="string" and #manifest.id>=16 and #manifest.id<=64
+			and string.match(manifest.id,"^[%w%-]+$")~=nil
+			and _CoreSchemaLogic:IsFiniteInteger(manifest.total,1,18)
+			and _CoreSchemaLogic:IsFiniteInteger(manifest.bytes,1,650000)
+			and _CoreSchemaLogic:IsFiniteInteger(manifest.checksum,0,2147483646)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Write(table ticket)
-		local raw = _HttpService:JSONEncode(ticket)
-		if #raw > 18000 then return {ok=false, code="INVALID_INPUT"} end
-		local key = DataStorageKeyInfo(ticket.ticketId, "", "inquiry")
-		local observation = nil
-		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
-			"SUPPORT_WRITE", "SetByInfoAndWait", {raw}, 1, "", 1) end)
-		local code = _DataStorageService:GetGlobalDataStorage(self.StorageName):SetByInfoAndWait(key, raw)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
-		if code == 0 then return {ok=true, code="OK"} end
-		-- A lost write acknowledgement is not proof of non-delivery. Retry the same ticket ID.
-		local read = self:Read(ticket.ticketId)
-		if read.ok and read.ticket ~= nil and read.ticket.body == ticket.body then return {ok=true, code="OK"} end
-		return {ok=false, code="DELIVERY_UNCONFIRMED"}
+		-- Commit the inbox header and all evidence pieces in one native transaction.
+		local raw=_HttpService:JSONEncode(ticket)
+		if #raw>650000 then return {ok=false,code="INVALID_INPUT"} end
+		local tagged,manifest={},nil
+		local headerRaw=raw
+		if #raw>18000 then
+			local parts,offset={},1
+			while offset<=#raw do
+				local finish=math.min(#raw,offset+39999)
+				while finish<#raw and string.byte(raw,finish+1)>=128 and string.byte(raw,finish+1)<192 do finish=finish-1 end
+				table.insert(parts,string.sub(raw,offset,finish)) offset=finish+1
+			end
+			manifest={id=_UtilLogic:NewGuid(),total=#parts,bytes=#raw,checksum=_SupportCaseDiscordStorageLogic:Checksum(raw)}
+			if not self:ValidManifest(manifest) then return {ok=false,code="INVALID_INPUT"} end
+			local header={}
+			for key,value in pairs(ticket) do header[key]=value end
+			header.serverEvidence=nil header.serverResponses=nil header.diagnostics=nil
+			local lines={} for line in string.gmatch(ticket.diagnosticsCompact or "","[^\n]+") do table.insert(lines,line) end
+			header.diagnosticTotalGroups=#lines
+			while #lines>15 do table.remove(lines,1) end
+			header.diagnosticsCompact=table.concat(lines,"\n") header.previewOnly=true header.blob=manifest
+			headerRaw=_HttpService:JSONEncode(header)
+			if #headerRaw>18000 then return {ok=false,code="INVALID_INPUT"} end
+			for i,part in ipairs(parts) do tagged[DataStorageKeyInfo("supportblob:"..manifest.id..":"..tostring(i),"","inquiry-attachment")]=part end
+		end
+		local key=DataStorageKeyInfo(ticket.ticketId,"","inquiry")
+		local observation=nil
+		local methodName=manifest~=nil and "TransactSetByInfoAndWait" or "SetByInfoAndWait"
+		tagged[key]=headerRaw
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SUPPORT_WRITE",methodName,tagged,0,"",1) end)
+		local storage=_DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local code=0
+		if manifest~=nil then code=storage:TransactSetByInfoAndWait(tagged) else code=storage:SetByInfoAndWait(key,headerRaw) end
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		if code==0 then
+			log("DE-SUPPORT STORED bytes="..tostring(#raw).." parts="..tostring(manifest~=nil and manifest.total or 0))
+			return {ok=true,code="OK"}
+		end
+		local read=self:Read(ticket.ticketId)
+		if read.ok and read.ticket~=nil and read.ticket.body==ticket.body
+			and read.ticket.diagnosticsCompact==ticket.diagnosticsCompact then return {ok=true,code="OK"} end
+		return {ok=false,code="DELIVERY_UNCONFIRMED"}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -87,7 +162,17 @@ script SupportInquiryStorageLogic extends Logic
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
 			"SUPPORT_DELETE", "DeleteAndWait", nil, 1, "", 1) end)
-		local code = _DataStorageService:GetGlobalDataStorage(self.StorageName):DeleteAndWait(key)
+		local header=self:ReadHeader(key)
+		if not header.ok then return header end
+		local storage=_DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local code=0
+		if header.ticket~=nil and header.ticket.blob~=nil then
+			local manifest=header.ticket.blob
+			if not self:ValidManifest(manifest) then return {ok=false,code="INVALID_STORAGE"} end
+			local keys={key}
+			for i=1,manifest.total do table.insert(keys,"supportblob:"..manifest.id..":"..tostring(i)) end
+			code=storage:TransactDeleteAndWait(keys)
+		else code=storage:DeleteAndWait(key) end
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		return {ok=code==0 or code==1000002, code=(code==0 or code==1000002) and "OK" or "STORAGE_WRITE_FAILED"}
 	end

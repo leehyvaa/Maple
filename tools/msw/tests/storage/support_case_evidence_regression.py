@@ -94,12 +94,42 @@ class SupportCaseTests(unittest.TestCase):
             assert(case:Read(owner,session,{ticketId=ticket.ticketId,token=out.casePage.token,page=1}).code=='CASE_EXPIRED')
         ''')
 
+    def test_capture_without_references_skips_account_decoding(self):
+        self.lua.execute('''timeline={}; local out=_OperatorAccountInspectionLogic:CaseCaptureSubmission(ticket)
+            assert(out.status=='NO_REFERENCES' and reads==0)''')
+
+    def test_submission_export_includes_frozen_records_without_account_reads(self):
+        self.lua.execute('''
+            ticket.attached=true; timeline={{requestId='r1',status='TIMEOUT'}}
+            ticket.serverEvidence={status='PARTIAL',observedAtUtcMs=now-100}
+            ticket.serverResponses={status='CAPTURED',rows={{requestId='r1',code='OK'}}}
+            local out=case:Read(owner,session,{ticketId=ticket.ticketId,mode='SUBMISSION'})
+            assert(out.ok and reads==0 and audits==1)
+            local b=_HttpService:JSONDecode(out.casePage.text)
+            assert(b.inquiry.body=='PRIVATE_TEXT' and b.clientTimeline[1].evidenceId=='C1')
+            assert(b.serverResponses.rows[1].requestId=='r1' and b.submissionEvidence.status=='PARTIAL')
+            assert(b.serverEvidence.status=='CURRENT_ACCOUNT_NOT_REQUESTED' and not b.profileCode)
+            assert(not b.constraints.fullEngineLogsIncluded and b.constraints.freeTextIncluded)
+            allowed=false
+            assert(case:Read(owner,session,{ticketId=ticket.ticketId,token=out.casePage.token}).code=='FORBIDDEN')
+        ''')
+
+    def test_submission_opt_out_excludes_even_injected_diagnostics(self):
+        self.lua.execute('''
+            ticket.attached=false; timeline={{requestId='SECRET'}}
+            ticket.serverResponses={secret='SECRET'}; ticket.serverEvidence={secret='SECRET'}
+            local b=case:BuildSubmission(ticket)
+            local raw=_OperatorAccountInspectionLogic:CaseEncode(b)
+            assert(not string.find(raw,'SECRET',1,true) and reads==0)
+            assert(b.serverResponses.status=='NOT_ATTACHED' and b.submissionEvidence.status=='NOT_ATTACHED')
+        ''')
+
     def test_capture_and_response_bounds(self):
         self.lua.execute('''
             for i=1,150 do session.supportResponses=_OperatorAccountInspectionLogic:CaseObserveResponse(session.supportResponses or {},'Claim',false,'SAVE_FAILED',2,'request-'..i) end
             assert(#session.supportResponses==128 and reads==0)
             local responses=_OperatorAccountInspectionLogic:CaseCaptureResponses(session)
-            assert(#_HttpService:JSONEncode(responses.rows)<=2000 and responses.omitted>0 and not responses.isGrantProof)
+            assert(#responses.rows==128 and responses.omitted==0 and not responses.isGrantProof)
             now=now+7200001; assert(#_OperatorAccountInspectionLogic:CaseCaptureResponses(session).rows==0)
             saved.Resources={supportReceipts={}}; timeline={}
             for i=1,50 do saved.Resources.supportReceipts[i]={requestId='r'..i,status='COMMITTED_WITH_ACCOUNT'}; table.insert(timeline,{requestId='r'..i}) end
@@ -163,6 +193,7 @@ class SupportCaseTests(unittest.TestCase):
 
     def test_native_empty_table_json_constraint(self):
         self.lua.execute('''
+            timeline={{requestId='empty-evidence-request',status='TIMEOUT'}}
             local original=_HttpService.JSONEncode
             _HttpService.JSONEncode=function(s,value)
                 local function check(t)

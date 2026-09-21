@@ -26,8 +26,19 @@ class SupportInquiryTests(unittest.TestCase):
             _OperatorAuditStorageLogic={Record=function(_,user,action,key,ok,code)
                 assert(type(ok)=='boolean' and code=='ATTEMPT');return {ok=audits} end}
             request='12345678-1234-1234-1234-123456789012'
-            data={category='BUG',body='synthetic report',noticeAccepted=true,attachDiagnostics=false,
+            data={category='BUG',body='synthetic report',noticeAccepted=true,noticeVersion=6,attachDiagnostics=false,
                 profileCode='spoofed',diagnostics={{action='OPEN_SHOP',status='OPEN',secondsAgo=1,email='private'}}}
+        ''')
+
+    def test_combined_consent_version_seven_requires_and_preserves_attachment(self):
+        self.lua.execute('''
+            data.noticeVersion=7
+            assert(_SupportInquiryApplicationLogic:Submit(owner,owner._T,request,data).code=='INVALID_INPUT')
+            data.attachDiagnostics=true; data.noticeAccepted=false
+            assert(_SupportInquiryApplicationLogic:Submit(owner,owner._T,request,data).code=='INVALID_INPUT')
+            data.noticeAccepted=true
+            local r=_SupportInquiryApplicationLogic:Submit(owner,owner._T,request,data)
+            assert(r.ok and tickets[r.ticketId].noticeVersion==7 and tickets[r.ticketId].attached)
         ''')
 
     def test_server_identity_and_opt_out(self):
@@ -35,6 +46,32 @@ class SupportInquiryTests(unittest.TestCase):
             assert(r.ok and writes==1)
             local t=tickets[r.ticketId]
             assert(t.profileCode=='real_profile' and t.diagnosticsCompact=='' and t.diagnosticSummary==nil and t.expiresAtUtcMs==now+2592000000)
+        ''')
+
+    def test_incident_time_survives_opt_out_retry_and_submission_export(self):
+        self.lua.execute('''data.incidentTime='약 5분 전';data.clientCapturedAtUtcMs=99900
+            local a=_SupportInquiryApplicationLogic:Submit(owner,owner._T,request,data)
+            local t=tickets[a.ticketId]
+            assert(t.incidentTime=='약 5분 전' and t.clientCapturedAtUtcMs==nil)
+            data.incidentTime='changed'
+            assert(_SupportInquiryApplicationLogic:Submit(owner,owner._T,request,data).ok)
+            assert(tickets[a.ticketId].incidentTime=='약 5분 전')
+            local b=_SupportCaseEvidenceLogic:BuildSubmission(t)
+            assert(b.inquiry.incidentTime=='약 5분 전')
+        ''')
+
+    def test_invalid_incident_and_clock_rejected_before_storage(self):
+        self.lua.execute('''
+            for _,value in ipairs({false,{},241,string.rep('a',241)}) do
+                data.incidentTime=value
+                assert(_SupportInquiryApplicationLogic:Submit(owner,owner._T,request,data).code=='INVALID_INPUT')
+            end
+            data.incidentTime=''
+            for _,value in ipairs({false,{},'1',-1,0,0/0,math.huge,1.5}) do
+                data.clientCapturedAtUtcMs=value
+                assert(_SupportInquiryApplicationLogic:Submit(owner,owner._T,request,data).code=='INVALID_INPUT')
+            end
+            assert(reads==0 and writes==0)
         ''')
 
     def test_allowlist_discards_untrusted_fields(self):
@@ -97,7 +134,7 @@ class SupportInquiryTests(unittest.TestCase):
             d:Record('ClaimResult','FAILED');d:Record('PAYMENT_PROMPT','REQUEST')
             for i=1,1000 do _UtilLogic.ElapsedSeconds=i;d:Record(i%2==0 and 'OPEN_SHOP' or 'OPEN_MANUAL','OPEN') end
             local memory=d:Snapshot(); assert(#memory==500 and d.EvictedEvents==502)
-            local capture=d:Capture(); assert(#capture.compact<=9000 and capture.omittedEvents>0)
+            local capture=d:Capture(); assert(#capture.rows==500 and capture.omittedEvents==0)
             assert(capture.rows[1].action=='ClaimResult' and capture.rows[2].action=='PAYMENT_PROMPT')
             local raw=_HttpService:JSONEncode({category='BUG',body=string.rep('한',600),noticeAccepted=true,
                 attachDiagnostics=true,diagnosticFormat=2,diagnosticsCompact=capture.compact,
@@ -172,7 +209,7 @@ class DetailedDiagnosticTests(unittest.TestCase):
             local invalid=_SupportInquiryPolicyLogic:CleanDetail({requestId=string.rep('x',121),code='private text @ email',elapsedMs=0/0})
             assert(invalid.requestId==nil and invalid.code==nil and invalid.elapsedMs==0)
             for i=1,1000 do d:RecordDetail('ClaimResult','FAILED',{requestId='id-'..i,code='FAIL',subjectId='run-'..i}) end
-            a=d:Capture();assert(#d.Entries==500 and #a.compact<=9000 and a.omittedEvents>0)
+            a=d:Capture();assert(#d.Entries==500 and #a.rows==500 and a.omittedEvents==0)
         ''')
 
 class EconomicEvidenceTests(unittest.TestCase):

@@ -345,14 +345,13 @@ script OperatorAccountInspectionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CaseCaptureResponses(table session)
-		-- Retain recent response/error evidence with an explicit byte/window bound.
+		-- Retain every response in the current 128-entry/two-hour buffer, without byte-based omissions.
 		local rows={}
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		local source=session.supportResponses or {}
 		for i=#source,1,-1 do
 			if source[i].atUtcMs>=now-7200000 then
 				table.insert(rows,source[i])
-				if #self:CaseEncode(rows)>2000 then table.remove(rows) break end
 			end
 		end
 		return {source="SERVER_SESSION_RESPONSE",rows=rows,omitted=math.max(0,#source-#rows),isGrantProof=false}
@@ -448,6 +447,10 @@ script OperatorAccountInspectionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CaseCaptureSubmission(table ticket)
 		-- Freeze bounded persisted evidence with the existing inquiry write before retained receipts rotate out.
+		-- With no request/task reference there can be no matching record; avoid decoding entire accounts.
+		if #self:CaseReferences(ticket,"")==0 then
+			return {status="NO_REFERENCES",source="SERVER_PERSISTED",observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()}
+		end
 		local success,result=pcall(function() return self:CaseCollect(ticket,"") end)
 		if not success then return {status="READ_FAILED",source="SERVER_PERSISTED"} end
 		while #self:CaseEncode(result)>4000 and #result.records>0 do
