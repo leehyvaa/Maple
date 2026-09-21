@@ -109,6 +109,17 @@ script SkillSourceCatalogLogic extends Logic
 				visual.projectileRuid = clip.animationRuid
 			end
 		end
+		-- These legacy active buffs have no animation in the current source packs.
+		-- Use distinct Maple clips for presentation only; keep source facts and combat rules intact.
+		if source.skillKind == "ACTIVE" and visual.casterRuid == "" and visual.hitRuid == "" then
+			if source.sourceSkillId == "2001003" then
+				visual.casterRuid = "52f2a28c2bd44ce3990fc6899158ce7b" -- Psychic Shield / effect, 10 frames.
+				visual.presentationReference = "싸이킥 실드"
+			elseif source.sourceSkillId == "3001003" then
+				visual.casterRuid = "203e6f14e7914724aa53a0b429f4d0ed" -- Rope Connect / aim, 4 frames.
+				visual.presentationReference = "로프 커넥트 조준점"
+			end
+		end
 		-- Lucky Seven's source frames use an off-image X pivot (~104-111px).
 		-- Rebase the source pivot before scaling and moving the flash in front of the caster.
 		if source.sourceSkillId == "4001344" then
