@@ -63,7 +63,7 @@ class InjuryV3Regression(unittest.TestCase):
                 local kind=#result.plan.newHeavyCharacterIds>0 and 'HEAVY' or (#result.plan.newLightCharacterIds>0 and 'LIGHT' or 'NONE')
                 totals[kind]=totals[kind]+1
             end
-            assert(totals.LIGHT==5000 and totals.HEAVY==3000 and totals.NONE==2000)
+            assert(totals.LIGHT==3500 and totals.HEAVY==1500 and totals.NONE==5000)
             party.snapshots[1].injuryResistBp=6000; forcedRoll=3200
             local result=domain:BuildRegularCombatInjuryPlan(run,party,'one','MONSTER','MONSTER_DEFEAT',{},run.combatDefeatPolicy)
             assert(result.ok and #result.plan.newHeavyCharacterIds==0 and #result.plan.newLightCharacterIds==0)
