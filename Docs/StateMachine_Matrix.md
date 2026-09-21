@@ -498,7 +498,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 | 현재 상태 | 입력·조건 | 결과 |
 |---|---|---|
-| LIFECYCLE 빈 슬롯 | + | 같은 화면 내부 FacilityDialog SELECT, 대원 6명씩 페이지 표시 |
+| LIFECYCLE 빈 슬롯 | + | 같은 화면 내부 FacilityDialog SELECT, 경상·중상 대원만 아바타 5열 스크롤 그리드 표시(경상은 자연 회복 안내, 중상만 치료 선택) |
 | SELECT | 중상 대원 선택·무료 등록 확인 | 서버 검증·비용 차감 없이 슬롯 저장 후 RUNNING |
 | RUNNING | 완료 시각 도달 후 조회 갱신 | READY, 수령 전까지 슬롯 점유 |
 | RUNNING | 메소 즉시완료 확인 | 서버 견적 차감·치료 수령을 같은 UoW로 확정, CLAIMED·슬롯 해제. 이미 자연 완료되었으면 무료 |

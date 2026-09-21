@@ -99,6 +99,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string BuildFacilityJson(Entity owner)
+		-- Projects appearances for occupied beds and injured picker cards only.
 		local result = _HttpService:JSONDecode(self:BuildScoutJson(owner))
 		result.scoutOnly = false
 		result.gold = owner:GetComponent("script.PlayerResourceComponent"):GetData().gold
@@ -114,7 +115,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			local row = { characterId = character.characterId, displayName = character.displayName,
 				level = character.level, promotion = character.promotion, potential = character.potential,
 				injury = character.injury, retired = character.retired, runLockId = character.runLockId }
-			if patients[character.characterId] then
+			local injury = (character.injury or {}).severity or "NONE"
+			if patients[character.characterId] or (not character.retired and (injury == "LIGHT" or injury == "HEAVY")) then
 				if inventoryData == nil then inventoryData = owner:GetComponent("script.PlayerInventoryComponent"):GetData() end
 				row.renderAppearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance, character.characterId, inventoryData, character.templateId)
 			end
