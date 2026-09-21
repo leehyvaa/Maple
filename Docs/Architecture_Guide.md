@@ -26,7 +26,7 @@
 
 ## 보유 스킬 UI 연결 (2026-09-15)
 
-`SkillLoadoutUILogic` / `SkillLoadoutUI`는 `OPEN_CHARACTER_SKILLS` Navigate 경로로 여는 보유 스킬 창이다. `UIScreenCoordinatorLogic`은 부모 세션을 유지하고 `UITransitionLogic`은 부모 화면 전환 없이 자식 창을 연다. 배치 화면은 `activeRun.run.memberIds[unitIndex]`로 실제 출전 대원을 해석하며, 본부에서는 선택 대원 ID를 사용한다. 진입은 `MANAGEMENT`, `MEMBER_DETAIL`, 배치 준비 중인 `NODE`에서 허용하며, 현재 본부 버튼은 대원 상세 개요 탭의 스킬 영역 하단에 있다. `BuildCharacterSkillEntries`를 재사용해 일반 슬롯 5개와 고유 스킬을 표시한다. 스킬석 변경은 기존 `RequestUseSkillStone` → `SkillEquipmentApplicationLogic.UseSkillStone` → `PersistenceUnitOfWorkLogic` 경로를 사용한다. 새 저장 키나 무료 변경 RPC는 추가하지 않는다. 스냅샷 조회·변경 응답은 `clientActionId`로 현재 창의 요청과 일치할 때만 반영한다. 부모 화면 이탈·전투 준비 종료·세션 종료 시 창을 닫는다.
+`SkillLoadoutUILogic` / `SkillLoadoutUI`는 `OPEN_CHARACTER_SKILLS` Navigate 경로로 여는 보유 스킬 창이다. `UIScreenCoordinatorLogic`은 부모 세션을 유지하고 `UITransitionLogic`은 부모 화면 전환 없이 자식 창을 연다. 배치 화면은 `activeRun.run.memberIds[unitIndex]`로 실제 출전 대원을 해석하며, 본부에서는 선택 대원 ID를 사용한다. 진입은 `MANAGEMENT`, `MEMBER_DETAIL`, 배치 준비 중인 `NODE`에서 허용하며, 현재 본부 버튼은 대원 상세 개요 탭의 스킬 영역 하단에 있다. `BuildCharacterSkillEntries`를 재사용해 일반 슬롯 5개와 고유 스킬을 표시한다. 스킬석 변경은 기존 `RequestUseSkillStone` → `SkillEquipmentApplicationLogic.UseSkillStone` → `PersistenceUnitOfWorkLogic` 경로를 사용한다. 고유 슬롯 교체는 `MANAGEMENT`와 `MEMBER_DETAIL`에서만 `RequestEquipUniqueSkill`로 보내며, `NODE`와 출전·시설 작업 잠금은 막는다. 새 저장 키나 무료 일반 슬롯 변경 RPC는 추가하지 않는다. 스냅샷 조회·변경 응답은 `clientActionId`로 현재 창의 요청과 일치할 때만 반영한다. 부모 화면 이탈·전투 준비 종료·세션 종료 시 창을 닫는다.
 
 ## 개발용 스킬 시연 경계 (2026-09-16)
 

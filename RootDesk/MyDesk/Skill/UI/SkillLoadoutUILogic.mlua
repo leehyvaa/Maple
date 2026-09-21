@@ -96,14 +96,18 @@ script SkillLoadoutUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void AcceptSnapshot(string payloadJson)
 		-- Uses the actual run member order rather than hard-coded starter character IDs.
-		self.Snapshot = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "SKILL_LOADOUT")
-		if self.Snapshot == nil then return end
-		local run = self.Snapshot.activeRun ~= nil and self.Snapshot.activeRun.run or nil
+		local decoded = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "SKILL_LOADOUT")
+		if decoded == nil then return end
+		local run = decoded.activeRun ~= nil and decoded.activeRun.run or nil
+		local characterId = self.CharacterId
 		if self.ParentScreen == "NODE" then
-			self.CharacterId = run ~= nil and run.memberIds ~= nil and run.memberIds[self.UnitIndex] or ""
+			characterId = run ~= nil and run.memberIds ~= nil and run.memberIds[self.UnitIndex] or ""
 		end
-		self.Character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(self.Snapshot, self.CharacterId)
-		if self.Character == nil then self:Status("캐릭터 정보를 찾을 수 없습니다."); return end
+		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(decoded, characterId)
+		if character == nil then self:Status("캐릭터 정보를 찾을 수 없습니다."); return end
+		self.Snapshot = decoded
+		self.CharacterId = characterId
+		self.Character = character
 		self.Entries = _ExpeditionMaintenanceRosterPolicyLogic:BuildCharacterSkillEntries(self.Snapshot, self.Character)
 		self:BuildCandidates()
 		self.SelectedSkillId, self.Confirming = "", false
@@ -183,12 +187,18 @@ script SkillLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsHeadquartersSkillEditParent()
+		-- Headquarters gallery and member detail share the unique-skill edit path.
+		return self.ParentScreen == "MANAGEMENT" or self.ParentScreen == "MEMBER_DETAIL"
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean CanChange()
 		-- Mirrors the existing run lock; server validation remains authoritative.
 		local entry = self.Entries[self.SelectedSlot]
 		return self.Character ~= nil and self.Character.retired ~= true
 			and (self.Character.runLockId or "") == "" and entry ~= nil
-			and entry.locked ~= true and (not entry.isUnique or (self.ParentScreen == "MANAGEMENT"
+			and entry.locked ~= true and (not entry.isUnique or (self:IsHeadquartersSkillEditParent()
 				and _UniqueSkillEvolutionCatalogLogic:ValidateSelection(self.Character,
 					self.SelectedSkillId, self:HasActiveJob()) == "OK"))
 	end
@@ -223,7 +233,7 @@ script SkillLoadoutUILogic extends Logic
 		if self.SelectedSlot == 6 and self.SelectedSkillId ~= "" then
 			detail = _UniqueSkillEvolutionCatalogLogic:Describe(self.SelectedSkillId, 1)
 		end
-		if self.SelectedSlot == 6 and (self.ParentScreen ~= "MANAGEMENT" or self:HasActiveJob()) then
+		if self.SelectedSlot == 6 and (not self:IsHeadquartersSkillEditParent() or self:HasActiveJob()) then
 			detail ..= "\n본부 정비에서 활동 중이 아닌 대원만 교체할 수 있습니다."
 		end
 		self:Find("Detail").TextGUIRendererComponent.Text = detail
