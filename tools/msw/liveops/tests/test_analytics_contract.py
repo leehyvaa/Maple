@@ -1,14 +1,19 @@
 """Contract tests for the analytics engine. Expected values are written here, not copied from production output."""
+import csv
 import hashlib
+import io
 import json
 import os
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import unittest
 import urllib.request
 import sys
+import zipfile
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -284,6 +289,146 @@ class PackageTests(unittest.TestCase):
         names = __import__('zipfile').ZipFile(package).namelist()
         self.assertFalse(any('support' in name.lower() for name in names))
         self.assertNotIn(SECRET, Path(package).read_text(encoding='latin1'))
+
+    def test_package_contains_its_html_scripts_and_demo_dependency(self):
+        class ScriptSources(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.sources = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag == 'script':
+                    source = dict(attrs).get('src')
+                    if source:
+                        self.sources.append(source)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'liveops.sqlite'
+            from collector import Archive
+            Archive(source).ingest(batch('packaged', [
+                event('account_created', 'created', 'synthetic-user', 10, {'created_at_utc_ms': 10}),
+            ]))
+            package = root / 'out.zip'
+            build_package(source, package, 'ANALYTICS', SECRET, 'w', 'MAKER', ROOT)
+            verify_package(package)
+            extracted = root / 'extracted'
+            with zipfile.ZipFile(package) as archive:
+                parser = ScriptSources()
+                parser.feed(archive.read('app/index.html').decode('utf-8'))
+                for script in parser.sources:
+                    with self.subTest(script=script):
+                        self.assertIn('app/' + script, archive.namelist())
+                archive.extractall(extracted)
+            # A fresh interpreter prevents the checkout's imports from hiding a
+            # missing module in the actual downloadable package.
+            completed = subprocess.run([
+                sys.executable, '-I', '-B', '-c',
+                "import sys; from pathlib import Path; sys.path.insert(0, str(Path.cwd())); "
+                "from analytics_demo import build_demo; from analytics_store import open_ready; "
+                "build_demo('synthetic.sqlite'); db = open_ready('synthetic.sqlite'); "
+                "assert db.execute('SELECT COUNT(*) FROM users').fetchone()[0] == 1; db.close()",
+            ], cwd=extracted / 'app', capture_output=True, text=True, timeout=15)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+
+
+class HttpReportRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        path = self.root / 'analytics.sqlite'
+        items = [{'id': f'character-{index:03d}', 'level': index} for index in range(135)]
+        document = {
+            'kind': 'DE_ACCOUNT_EXPORT', 'schemaVersion': 1, 'exportId': 'synthetic-collection',
+            'worldId': 'w', 'environment': 'MAKER', 'profileCode': 'synthetic-owner',
+            'observedAtUtcMs': 10, 'complete': True,
+            'domains': {'Characters': {'status': 'READABLE', 'data': {'characters': items}}},
+        }
+        import_documents(path, [document], 'OWNER_INSPECTION', SECRET, as_of=10)
+        from analytics_http import Viewer, make_handler
+        from http.server import ThreadingHTTPServer
+        self.viewer = Viewer(self.root, path, idle_seconds=0)
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.viewer))
+        self.viewer.server = self.server
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.stop_server)
+
+    def stop_server(self):
+        self.server.shutdown()
+        self.thread.join(timeout=5)
+        self.server.server_close()
+
+    def request(self, route, payload):
+        request = urllib.request.Request(
+            f'http://127.0.0.1:{self.server.server_port}' + route,
+            data=json.dumps(payload).encode('utf-8'),
+            headers={'Content-Type': 'application/json', 'X-Analytics-Capability': self.viewer.capability},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return json.load(response)
+
+    def test_screen_pages_stay_bounded_without_missing_or_duplicate_rows(self):
+        payload = {'metric_id': 'collection', 'filters': {}, 'page_size': 100}
+        first = self.request('/api/query', payload)
+        self.assertEqual(first['matched'], 135)
+        self.assertEqual(len(first['rows']), 100)
+        second = self.request('/api/query', dict(payload, cursor=first['next_cursor']))
+        self.assertEqual(len(second['rows']), 35)
+        self.assertIsNone(second['next_cursor'])
+        self.assertEqual([row['item_id'] for row in first['rows'] + second['rows']],
+                         [f'character-{index:03d}' for index in reversed(range(135))])
+
+    def test_csv_exports_all_rows_even_with_a_display_cursor(self):
+        for paging in ({}, {'page_size': 10, 'cursor': '100'}):
+            with self.subTest(paging=paging):
+                result = self.request('/api/reports/create', {
+                    'metric_id': 'collection', 'filters': {}, 'format': 'csv', **paging,
+                })
+                rows = list(csv.DictReader(io.StringIO(result['body'])))
+                self.assertEqual(len(rows), 135)
+                self.assertEqual([row['item_id'] for row in rows],
+                                 [f'character-{index:03d}' for index in reversed(range(135))])
+
+    def test_csv_exports_the_complete_filtered_result(self):
+        result = self.request('/api/reports/create', {
+            'metric_id': 'collection', 'filters': {'min_value': 10, 'max_value': 130}, 'format': 'csv',
+        })
+        rows = list(csv.DictReader(io.StringIO(result['body'])))
+        self.assertEqual([row['item_id'] for row in rows],
+                         [f'character-{index:03d}' for index in reversed(range(10, 131))])
+
+    def test_html_exports_all_rows_not_only_a_preview(self):
+        class ReportRows(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.in_pre = False
+                self.value = ''
+                self.rows = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag == 'pre':
+                    self.in_pre = True
+                    self.value = ''
+
+            def handle_data(self, value):
+                if self.in_pre:
+                    self.value += value
+
+            def handle_endtag(self, tag):
+                if tag == 'pre':
+                    self.in_pre = False
+                    value = json.loads(self.value)
+                    if isinstance(value, dict) and 'item_id' in value:
+                        self.rows.append(value['item_id'])
+
+        result = self.request('/api/reports/create', {
+            'metric_id': 'collection', 'filters': {}, 'format': 'html',
+        })
+        parser = ReportRows()
+        parser.feed(result['body'])
+        self.assertEqual(parser.rows, [f'character-{index:03d}' for index in reversed(range(135))])
 
 
 class HttpTests(unittest.TestCase):

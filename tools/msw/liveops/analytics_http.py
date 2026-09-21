@@ -34,16 +34,18 @@ class Viewer:
     def touch(self):
         self.last_seen = time.time()
 
-    def query(self, payload, cancel=None):
+    def query(self, payload, cancel=None, *, paginate=True):
         if self.data_path is None:
             raise ContractError('NO_DATASET')
         db = open_ready(self.data_path)
         try:
             result = calculate(db, payload.get('metric_id'), payload.get('filters') or {}, cancel)
-            page, nxt, total = page_rows(result, int(payload.get('page_size') or 100), payload.get('cursor'))
-            result['rows'] = page
-            result['next_cursor'] = nxt
-            result['matched'] = total
+            # Display pagination must not truncate a report of the same query.
+            if paginate:
+                page, nxt, total = page_rows(result, int(payload.get('page_size') or 100), payload.get('cursor'))
+                result['rows'] = page
+                result['next_cursor'] = nxt
+                result['matched'] = total
             return result
         finally:
             db.close()
@@ -114,7 +116,7 @@ def make_handler(viewer):
                     self._send(200, viewer.query(loads_strict(raw)))
                     return
                 if path == '/api/reports/create':
-                    result = viewer.query(loads_strict(raw))
+                    result = viewer.query(loads_strict(raw), paginate=False)
                     kind = (loads_strict(raw).get('format') or 'csv')
                     text = result_csv(result) if kind == 'csv' else html_report(result) if kind == 'html' else canonical(result['filters'])
                     self._send(200, {'ok': True, 'format': kind, 'body': text, 'quality_flags': result['quality_flags']})

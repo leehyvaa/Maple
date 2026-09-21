@@ -2,7 +2,7 @@
 
 문의·신고 알림은 이제 MSW에서 Discord로 직접 전송한다. 아래 수집기 설치는 문의 알림에 필요하지 않으며 외부 자료 자동 보관·장애 집계 알림을 선택할 때만 사용한다. 직접 전송 설정은 [문의 안내](../../../Docs/Operations/Support_Inquiries.md)의 직접 전송 절을 따른다.
 
-`index.html`은 파일만 읽는 분석 화면이다. `collector.py`는 게임이 전송한 자료를 SQLite에 보관하고 장애 알림을 Discord 웹훅으로 보낸다. 수집기에는 MSW 계정·DB 접근 자격 증명이나 게임 데이터 변경 API가 없다. Python 표준 라이브러리만 사용한다.
+`index.html`은 로컬 분석 프로그램(`analytics.py serve`)이 제공하는 분석 결과 화면이다. 계산은 Python·SQLite(`analytics.py`·`analytics_metrics.py`)가 담당하고 브라우저는 결과만 표시한다. `collector.py`는 게임이 전송한 문서(계정·거래·활동과 새 `DE_ANALYTICS_BATCH` 등)를 SQLite에 보관하고 장애 알림을 Discord 웹훅으로 보낸다. 수집기에는 MSW 계정·DB 접근 자격 증명이나 게임 데이터 변경 API가 없다. Python 표준 라이브러리만 사용한다.
 
 ## 연결 설정
 
@@ -36,7 +36,7 @@ python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite -
 python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite --export-directory <새로운-빈-폴더> --world <월드ID> --environment PUBLISHED
 ```
 
-분할 파일은 최대 약 40 MB의 NDJSON이다. HTML에서 선택한 파일들을 가져온다. HTML의 전체 메모리 한도를 넘는 자료는 기간·조사 범위별 SQLite 조회로 좁혀야 한다. 원본 SQLite는 별도로 유지한다. 한 파일이 필요하면 `--export <파일.ndjson>`을 사용한다. 같은 파일로 내보내면 덮어쓰므로 분석 결과와 다른 경로를 사용한다. 실행 중 백업은 SQLite backup 기능을 사용하거나 수집기를 중지한 후 DB와 WAL을 함께 보관한다.
+구 분할 파일은 최대 약 40 MB의 NDJSON이며 `format=LEGACY_NDJSON`인 구 형식이지 새 분석 패키지가 아니다. 새 분석은 `python tools/msw/liveops/analytics.py import --input <ndjson> --output <analytics.sqlite>`로 가져온 뒤 `analytics.py serve`로 열거나 `analytics.py export`로 만든 패키지를 사용한다. 화면의 **자료 파일** 입력은 단일 JSON/분석 패키지용이며 영구 자료 리텐션 화면만 로컬 NDJSON을 직접 읽는다. 자료 전체를 브라우저 메모리에 올리지 않고 기간·범위별 SQLite 조회로 좁힌다. 원본 SQLite는 별도로 유지한다. 한 파일이 필요하면 `--export <파일.ndjson>`을 사용한다. 같은 파일로 내보내면 덮어쓰므로 분석 결과와 다른 경로를 사용한다. 실행 중 백업은 SQLite backup 기능을 사용하거나 수집기를 중지한 후 DB와 WAL을 함께 보관한다.
 
 ## 기록과 비용
 
@@ -63,6 +63,10 @@ python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite -
 ## 분석기
 
 `StartAnalytics.cmd`는 프로젝트 위치에서 검증된 Python으로 로컬 분석 화면을 연다. 계산은 `analytics.py`와 SQLite가 하고, 브라우저에는 결과 페이지만 전달한다. 기존 `collector.py`의 문서·알림·구 명령은 유지한다. 새 일반 사건은 `DE_ANALYTICS_BATCH`로 같은 `/ingest`에 들어온다. 분석 패키지는 `analytics.py export`로 만들고, 원격 반출은 ingest 토큰과 다른 export 토큰을 쓴다. 고객지원 수신기 파일과 설정은 이 분석기가 읽거나 수정하지 않는다.
+
+화면 조회의 기본 100행 제한과 커서는 표시용이다. CSV·HTML 보고서는 같은 필터로 계산한 **전체 결과**를 반출하며 표시 페이지나 커서 때문에 잘리지 않는다. 현재 반출은 결과를 메모리에서 만드는 방식이며, 대용량 스트리밍 반출 성능을 검증했다는 뜻은 아니다.
+
+분석 ZIP에는 HTML이 참조하는 `analysis.js`와 데모 버튼의 `analytics_demo.py`도 포함한다. 패키지 파일 허용 목록은 실제 배포 파일 목록과 일치시키며 임의 파일 허용으로 넓히지 않는다. 데모는 계속 `SYNTHETIC_TEST_ONLY`로 표시한다.
 
 ```text
 python tools/msw/liveops/analytics.py doctor

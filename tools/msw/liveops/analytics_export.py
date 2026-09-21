@@ -15,8 +15,8 @@ from analytics_store import connect, import_documents, meta_map, open_ready
 
 APP_FILES = (
     'analytics.py', 'analytics_store.py', 'analytics_metrics.py', 'analytics_http.py',
-    'analytics_export.py', 'analytics_contracts.py', 'event_catalog.json', 'metric_catalog.json',
-    'index.html', 'app.js', 'style.css',
+    'analytics_export.py', 'analytics_contracts.py', 'analytics_demo.py', 'event_catalog.json', 'metric_catalog.json',
+    'index.html', 'analysis.js', 'app.js', 'style.css',
 )
 MAX_UNCOMPRESSED = 2 * 1024 * 1024 * 1024
 READ_CHUNK = 1024 * 1024
@@ -147,10 +147,7 @@ def _safe_zip_name(name):
         'startanalytics.cmd', 'readme_ko.txt', 'manifest.json', 'manifest.sha256',
         'data/analytics.sqlite',
     }
-    allowed.update('app/' + item.lower() for item in (
-        'analytics.py', 'analytics_store.py', 'analytics_metrics.py', 'analytics_http.py',
-        'analytics_export.py', 'analytics_contracts.py', 'event_catalog.json', 'metric_catalog.json',
-        'index.html', 'app.js', 'style.css'))
+    allowed.update('app/' + item.lower() for item in APP_FILES)
     if lowered not in allowed:
         raise ContractError('ZIP_UNLISTED_FILE')
     return name.replace('\\', '/')
@@ -205,7 +202,7 @@ def export_sqlite_from_package(package, destination):
 
 def html_report(result):
     rows = result.get('rows') or []
-    body = ''.join('<pre>' + html_escape(canonical(row)) + '</pre>' for row in rows[:50])
+    body = ''.join('<pre>' + html_escape(canonical(row)) + '</pre>' for row in rows)
     summary = html_escape(canonical(result.get('summary')))
     flags = html_escape(','.join(result.get('quality_flags') or []))
     return f'''<!doctype html><meta charset="utf-8"><title>분석 보고서</title>
