@@ -75,16 +75,11 @@ script OperatorAssetMutationLogic extends Logic
 				if type(inventory) ~= "table" or type(inventory.items) ~= "table" or type(inventory.items[assetId]) ~= "table" then
 					return { ok = false, code = "ASSET_NOT_FOUND" }
 				end
-				if inventory.items[assetId].locked == true then return { ok = false, code = "ASSET_IN_USE" } end
 				local equipped = self:EquippedOwner(inventory, assetId)
-				if equipped ~= "" and not allowEquipped then return { ok = false, code = "ASSET_IN_USE", equippedOwner = equipped } end
-				if self:TextContainsId(type(activeRun) == "table" and activeRun.run or nil, assetId)
-					or self:TextContainsId(type(pendingJobs) == "table" and pendingJobs.marketReleaseOutbox or nil, assetId) then
-					return { ok = false, code = "ASSET_IN_USE" }
-				end
 				local beforeItem = _HttpService:JSONDecode(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(inventory.items[assetId])))
 				table.insert(changes, { kind = kind, id = assetId, quantity = quantity, before = "1", after = "0",
-					requested = tostring(quantity), actual = "1", snapshot = beforeItem, equippedOwner = equipped })
+					requested = tostring(quantity), actual = "1", snapshot = beforeItem, equippedOwner = equipped,
+					wasLocked = inventory.items[assetId].locked == true })
 				domains.Inventory = true
 			else
 				local before = self:ReadBalance(resources, inventory, kind, assetId)
@@ -102,19 +97,93 @@ script OperatorAssetMutationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string BlockedEquipment(table inventory, table characterTable, table assets, boolean allowEquipped)
-		-- Equipped members locked into a run cannot be stripped. Inventory remains the equip reference.
-		for _, asset in ipairs(assets or {}) do
-			if asset.kind == "EQUIPMENT" then
-				local equipped = self:EquippedOwner(inventory, tostring(asset.id or ""))
-				if equipped ~= "" and not allowEquipped then return "ASSET_IN_USE" end
-				if equipped ~= "" and type(characterTable) == "table" and type(characterTable.characters) == "table" then
-					local character = characterTable.characters[equipped]
-					if type(character) == "table" and character.runLockId ~= nil and character.runLockId ~= "" then return "ASSET_IN_USE" end
+	method table CharacterRows(table characterTable)
+		local rows = {}
+		if type(characterTable) ~= "table" then return rows end
+		local source = type(characterTable.characters) == "table" and characterTable.characters or characterTable
+		if source[1] ~= nil then
+			for _, character in ipairs(source) do
+				if type(character) == "table" then table.insert(rows, character) end
+			end
+		else
+			for key, character in pairs(source) do
+				if key ~= "schemaVersion" and type(character) == "table" then table.insert(rows, character) end
+			end
+		end
+		return rows
+	end
+
+	method table ReleaseForReclaim(table inventory, table characterTable, table activeRun, table pendingJobs, table changes)
+		-- Reclaim clears lock, equipment, and the expedition using that member. It does not pay the run.
+		local owners = {}
+		for _, change in ipairs(changes or {}) do
+			if change.kind == "EQUIPMENT" and change.equippedOwner ~= nil and change.equippedOwner ~= "" then
+				owners[change.equippedOwner] = true
+			end
+		end
+		local endedRunId = ""
+		local endedJobs = {}
+		local run = type(activeRun) == "table" and activeRun.run or nil
+		for _, character in ipairs(self:CharacterRows(characterTable)) do
+			local characterId = character.characterId or ""
+			if owners[characterId] then
+				local runLockId = character.runLockId or ""
+				if runLockId ~= "" then endedRunId = runLockId end
+				if type(run) == "table" then
+					for _, memberId in ipairs(run.memberIds or {}) do
+						if memberId == characterId and run.runId ~= nil and run.runId ~= "" then endedRunId = run.runId end
+					end
+				end
+				if type(pendingJobs) == "table" and type(pendingJobs.jobs) == "table" then
+					for key, job in pairs(pendingJobs.jobs) do
+						if key ~= "schemaVersion" and type(job) == "table" then
+							local hit = job.characterId == characterId
+							if type(job.snapshot) == "table" then
+								for _, memberId in ipairs(job.snapshot.memberIds or {}) do
+									if memberId == characterId then hit = true end
+								end
+							end
+							if hit and (string.sub(tostring(key), 1, 5) == "AUTO:" or job.jobType == "AUTO_EXPLORATION") then
+								pendingJobs.jobs[key] = nil
+								table.insert(endedJobs, tostring(key))
+							end
+						end
+					end
 				end
 			end
 		end
-		return ""
+		if type(run) == "table" and run.runId ~= nil and run.runId ~= "" then
+			for ownerId, _ in pairs(owners) do
+				for _, memberId in ipairs(run.memberIds or {}) do
+					if memberId == ownerId then endedRunId = run.runId end
+				end
+			end
+		end
+		if endedRunId ~= "" and type(activeRun) == "table" then
+			activeRun.state = "NONE"
+			if type(activeRun.run) == "table" then activeRun.run.state = "NONE" end
+			if activeRun.dataVersion ~= nil then activeRun.dataVersion = activeRun.dataVersion + 1 end
+			for _, character in ipairs(self:CharacterRows(characterTable)) do
+				if character.runLockId == endedRunId then character.runLockId = "" end
+			end
+			if characterTable ~= nil and characterTable.dataVersion ~= nil then characterTable.dataVersion = characterTable.dataVersion + 1 end
+		end
+		if #endedJobs > 0 and pendingJobs ~= nil and pendingJobs.dataVersion ~= nil then
+			pendingJobs.dataVersion = pendingJobs.dataVersion + 1
+		end
+		for _, change in ipairs(changes or {}) do
+			if change.kind == "EQUIPMENT" then
+				change.endedRunId = endedRunId
+				change.endedJobs = endedJobs
+			end
+		end
+		local domainKeys = {}
+		if endedRunId ~= "" then
+			table.insert(domainKeys, "ActiveRun")
+			table.insert(domainKeys, "Characters")
+		end
+		if #endedJobs > 0 then table.insert(domainKeys, "PendingJobs") end
+		return { endedRunId = endedRunId, endedJobs = endedJobs, domainKeys = domainKeys }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -130,7 +199,10 @@ script OperatorAssetMutationLogic extends Logic
 				local nextValue = inventory.stackables[change.id] - change.quantity
 				if nextValue == 0 then inventory.stackables[change.id] = nil else inventory.stackables[change.id] = nextValue end
 			elseif change.kind == "EQUIPMENT" then
-				if allowEquipped and type(inventory.equippedByCharacter) == "table" then
+				if type(inventory.items) == "table" and type(inventory.items[change.id]) == "table" then
+					inventory.items[change.id].locked = false
+				end
+				if type(inventory.equippedByCharacter) == "table" then
 					for characterId, slots in pairs(inventory.equippedByCharacter) do
 						if characterId ~= "schemaVersion" and type(slots) == "table" then
 							if slots.weapon == change.id then slots.weapon = "" end

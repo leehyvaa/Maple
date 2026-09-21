@@ -46,6 +46,7 @@ script OperationsAdminUILogic extends Logic
 	property integer SelectedIndex = 0
 	property table ExtraBindings = {}
 	property boolean ToggleValue = true
+	property boolean PendingPlayerCommit = false
 	property table FieldLabels = {}
 
 	@ExecSpace("ClientOnly")
@@ -165,6 +166,7 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ReviewCommand(string draft, string explanation)
+		if draft ~= "player-commit" then self.PendingPlayerCommit = false end
 		self.PendingCommand = draft
 		self:Control("ConfirmPopup/Message").TextGUIRendererComponent.Text = explanation .. "\n\n" .. self:Copy("review_note")
 		self.ConfirmPopup.Enable = true
@@ -206,7 +208,11 @@ script OperationsAdminUILogic extends Logic
 		self.Handlers.apply = self.ApplyButton.Entity:ConnectEvent(ButtonClickEvent, self.PrepareApply)
 		self.Handlers.delete = self.DeleteButton.Entity:ConnectEvent(ButtonClickEvent, self.PrepareDelete)
 		self.Handlers.confirm = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.ConfirmApply)
-		self.Handlers.cancel = self.CancelButton.Entity:ConnectEvent(ButtonClickEvent, function() self.ConfirmPopup.Enable = false end)
+		self.Handlers.cancel = self.CancelButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			self.ConfirmPopup.Enable = false
+			self.PendingPlayerCommit = false
+			self.PendingCommand = ""
+		end)
 		self.GridRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateGridCell(index, entity) end
 		self:WireExtra("New", "NEW")
 		self:WireExtra("Content/Editor/Toggle", "TOGGLE")
@@ -373,12 +379,54 @@ script OperationsAdminUILogic extends Logic
 			local text = self.KeyInput.Text or ""
 			local value = self.ValueInput.Text or ""
 			if value == "diag" then self:RequestAccount() return end
-			if text == "audit" or text == "next-audit" then
+			if text == "audit" or text == "next-audit" or string.sub(text, 1, 6) == "audit " then
 				_OperatorPlayerManagementUILogic:RequestAudit(text)
+				return
+			end
+			if text == "filter clear" then
+				_OperatorPlayerManagementUILogic.Filters = {}
+				_OperatorPlayerManagementUILogic.NextCursor = ""
+				_OperatorPlayerManagementUILogic:RequestList("", "")
+				return
+			end
+			if string.sub(text, 1, 7) == "filter " then
+				local field = string.match(text, "^filter (%S+)")
+				local compareOp = string.match(text, "^filter %S+ (%S+)")
+				local filterValue = string.match(text, "^filter %S+ %S+ (.+)$")
+				if field == nil or compareOp == nil or filterValue == nil or #_OperatorPlayerManagementUILogic.Filters >= 10 then self.StatusText.Text = self:Copy("invalid_profile") return end
+				local row = { field = field, value = filterValue }
+				row["operator"] = compareOp
+				table.insert(_OperatorPlayerManagementUILogic.Filters, row)
+				_OperatorPlayerManagementUILogic.NextCursor = ""
+				_OperatorPlayerManagementUILogic:RequestList("", "")
+				return
+			end
+			if string.sub(text, 1, 5) == "cols " then
+				for name in string.gmatch(string.sub(text, 6), "[^, ]+") do
+					_OperatorPlayerManagementUILogic:ToggleColumn(name)
+				end
+				_OperatorPlayerManagementUILogic:ShowTable(_OperatorPlayerManagementUILogic.LastRows or {})
+				return
+			end
+			if string.sub(text, 1, 5) == "sort " then
+				local field = string.match(text, "^sort (%S+)")
+				local direction = string.match(text, "^sort %S+ (%S+)$")
+				if field == nil or direction == nil then self.StatusText.Text = self:Copy("invalid_profile") return end
+				_OperatorPlayerManagementUILogic.SortField = field
+				_OperatorPlayerManagementUILogic.SortDirection = direction
+				_OperatorPlayerManagementUILogic.NextCursor = ""
+				_OperatorPlayerManagementUILogic:RequestList("", "")
 				return
 			end
 			if text == "commit" then
 				_OperatorPlayerManagementUILogic:RequestCommit(_OperatorPlayerManagementUILogic._T.previewId or "", true)
+				return
+			end
+			if string.sub(value, 1, 8) == "restore " then
+				local operationId = string.match(value, "^restore (%S+)")
+				local reasonText = string.match(value, "^restore %S+ (.+)$")
+				if operationId == nil or reasonText == nil then self.StatusText.Text = self:Copy("invalid_profile") return end
+				_OperatorPlayerManagementUILogic:RequestRestore(operationId, reasonText)
 				return
 			end
 			if string.sub(value, 1, 8) == "reclaim " then
@@ -408,6 +456,13 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ConfirmApply()
+		if self.PendingPlayerCommit then
+			self.PendingPlayerCommit = false
+			self.PendingCommand = ""
+			self.ConfirmPopup.Enable = false
+			_OperatorPlayerManagementUILogic:RequestCommit(_OperatorPlayerManagementUILogic._T.previewId or "", _OperatorPlayerManagementUILogic._T.highRisk == true)
+			return
+		end
 		if self.PendingCommand == "" then return end
 		local draft = self.PendingCommand
 		self.PendingCommand = ""
@@ -445,6 +500,7 @@ script OperationsAdminUILogic extends Logic
 		if self.ScreenRoot ~= _UIScreenStateLogic.TransitionRetainedRoot then self.ScreenRoot.Enable = false end
 		self.ConfirmPopup.Enable = false
 		self.PendingCommand = ""
+		self.PendingPlayerCommit = false
 		self.AuthorizationRequestId = ""
 		self.AccountRequestId = ""
 		self.AccountProfileCode = ""

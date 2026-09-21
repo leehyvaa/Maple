@@ -33,21 +33,13 @@ script OperatorOperationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RequireReclaim(string userId, table assets, boolean allowEquipped)
+	method table RequireReclaim(string userId, table assets)
+		-- Lock, equipment, and an active expedition do not block reclaim. The effect clears them.
 		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_ASSET_RECLAIM_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		for _, asset in ipairs(assets or {}) do
 			local policy = _OperatorAccountFieldCatalogLogic:AssetPolicy(tostring(asset.kind or ""), tostring(asset.id or ""))
 			if not policy.reclaimAllowed or not _OperatorAuthorizationLogic:HasCapability(userId, policy.requiredCapability) then
 				return { ok = false, code = "OPERATOR_FORBIDDEN" }
-			end
-			if asset.kind == "EQUIPMENT" and not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_EQUIPMENT_RECLAIM_ENABLED") then
-				return { ok = false, code = "FEATURE_DISABLED" }
-			end
-			if allowEquipped and not _OperatorAuthorizationLogic:HasCapability(userId, "ASSET_RECLAIM_EQUIPPED") then
-				return { ok = false, code = "OPERATOR_FORBIDDEN" }
-			end
-			if allowEquipped and not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_EQUIPPED_RECLAIM_ENABLED") then
-				return { ok = false, code = "FEATURE_DISABLED" }
 			end
 		end
 		return { ok = true, code = "OK" }
@@ -58,8 +50,7 @@ script OperatorOperationLogic extends Logic
 		-- Server plan only. Summary rows and client balances are not spent from here.
 		-- Run-lock rejection happens before Evaluate so the mutation signature stays stable.
 		local assets = request.assets or {}
-		local allowEquipped = request.allowEquipped == true
-		local gate = self:RequireReclaim(userId, assets, allowEquipped)
+		local gate = self:RequireReclaim(userId, assets)
 		if not gate.ok then return gate end
 		local actor = _OperatorAccountAuditStorageLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
@@ -69,17 +60,14 @@ script OperatorOperationLogic extends Logic
 		local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
 		if not read.ok then return { ok = false, code = read.code } end
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
-		local characterTable = read.domains.Characters.status == "READABLE" and read.domains.Characters.data or nil
-		local blocked = _OperatorAssetMutationLogic:BlockedEquipment(read.domains.Inventory.data, characterTable, assets, allowEquipped)
-		if blocked ~= "" then return { ok = false, code = blocked } end
 		local evaluated = _OperatorAssetMutationLogic:Evaluate(read.domains.Resources.data, read.domains.Inventory.data,
 			read.domains.ActiveRun.status == "READABLE" and read.domains.ActiveRun.data or nil,
-			read.domains.PendingJobs.status == "READABLE" and read.domains.PendingJobs.data or nil, assets, allowEquipped)
+			read.domains.PendingJobs.status == "READABLE" and read.domains.PendingJobs.data or nil, assets, true)
 		if not evaluated.ok then return evaluated end
 		local previewId = _UtilLogic:NewGuid()
 		local operationId = _UtilLogic:NewGuid()
 		local plan = { action = "RECLAIM_ASSETS", targetProfileCode = profileCode, assets = assets, reason = reason,
-			caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80), allowEquipped = allowEquipped,
+			caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80), allowEquipped = true,
 			highRisk = evaluated.highRisk, changes = evaluated.changes, domainKeys = evaluated.domainKeys,
 			resetEpoch = read.domains.PlayerCore.data.resetEpoch, operationId = operationId }
 		self.Previews[previewId] = { actorUserId = userId, actorProfileCode = actor.profileCode, expires = _UtcSchedulePolicyLogic:NowUtcMs()
@@ -141,7 +129,7 @@ script OperatorOperationLogic extends Logic
 			return { ok = false, code = "PREVIEW_STALE" }
 		end
 		local plan = preview.plan
-		local gate = self:RequireReclaim(userId, plan.assets, plan.allowEquipped)
+		local gate = self:RequireReclaim(userId, plan.assets)
 		if not gate.ok then return gate end
 		if plan.highRisk and request.acknowledgeHighRisk ~= true then return { ok = false, code = "PREVIEW_STALE" } end
 		local operationId = plan.operationId
@@ -215,13 +203,7 @@ script OperatorOperationLogic extends Logic
 		local pendingData = pending ~= nil and pending:GetData() or nil
 		local characterData = owner:GetComponent("script.CharacterDataComponent")
 		local characterTable = characterData ~= nil and characterData:GetData() or nil
-		local blocked = _OperatorAssetMutationLogic:BlockedEquipment(inventoryData, characterTable, job.plan.assets, job.plan.allowEquipped)
-		if blocked ~= "" then
-			job.state = "REVIEW_REQUIRED"
-			_OperatorOperationStorageLogic:Transition(key, raw, job)
-			return { ok = false, code = blocked, operationId = job.id, effectState = "REVIEW_REQUIRED" }
-		end
-		local evaluated = _OperatorAssetMutationLogic:Evaluate(resourceData, inventoryData, runData, pendingData, job.plan.assets, job.plan.allowEquipped)
+		local evaluated = _OperatorAssetMutationLogic:Evaluate(resourceData, inventoryData, runData, pendingData, job.plan.assets, true)
 		if not evaluated.ok then
 			job.state = "REVIEW_REQUIRED"
 			_OperatorOperationStorageLogic:Transition(key, raw, job)
@@ -234,23 +216,43 @@ script OperatorOperationLogic extends Logic
 			_OperatorOperationStorageLogic:Transition(key, raw, job)
 			return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = job.id, effectState = "REVIEW_REQUIRED" }
 		end
-		local again = _OperatorAssetMutationLogic:Apply(resourceData, inventoryData, runData, pendingData, evaluated, job.plan.allowEquipped)
+		local release = _OperatorAssetMutationLogic:ReleaseForReclaim(inventoryData, characterTable, runData, pendingData, evaluated.changes)
+		local again = _OperatorAssetMutationLogic:Apply(resourceData, inventoryData, runData, pendingData, evaluated, true)
 		if not again.ok then
 			job.state = "REVIEW_REQUIRED"
 			_OperatorOperationStorageLogic:Transition(key, raw, job)
 			return { ok = false, code = again.code, operationId = job.id, effectState = "REVIEW_REQUIRED" }
 		end
+		for _, domainKey in ipairs(release.domainKeys or {}) do table.insert(again.domainKeys, domainKey) end
 		local participants = {}
+		local seen = {}
 		for _, domainKey in ipairs(again.domainKeys) do
-			local target = domainKey == "Resources" and resources or inventory
-			table.insert(participants, { target = target, domainKey = domainKey })
+			if not seen[domainKey] then
+				seen[domainKey] = true
+				local target = nil
+				if domainKey == "Resources" then target = resources
+				elseif domainKey == "Inventory" then target = inventory
+				elseif domainKey == "Characters" then target = characterData
+				elseif domainKey == "ActiveRun" then target = run
+				elseif domainKey == "PendingJobs" then target = pending end
+				if target == nil then
+					return { ok = false, code = "ACCOUNT_READ_FAILED", operationId = job.id }
+				end
+				table.insert(participants, { target = target, domainKey = domainKey })
+			end
 		end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unit.ok then return { ok = false, code = unit.code or "ACCOUNT_BUSY", operationId = job.id } end
-		local safeResources = _MasterDataValueLogic:CopyJsonSafe(resourceData)
-		local safeInventory = _MasterDataValueLogic:CopyJsonSafe(inventoryData)
-		if again.domainKeys[1] == "Resources" or again.domainKeys[2] == "Resources" then resources:RestorePayload(_HttpService:JSONEncode(safeResources)) end
-		if again.domainKeys[1] == "Inventory" or again.domainKeys[2] == "Inventory" then inventory:RestorePayload(_HttpService:JSONEncode(safeInventory)) end
+		local function publish(target, data)
+			if target ~= nil and data ~= nil then
+				target:RestorePayload(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(data)))
+			end
+		end
+		if seen.Resources then publish(resources, resourceData) end
+		if seen.Inventory then publish(inventory, inventoryData) end
+		if seen.Characters then publish(characterData, characterTable) end
+		if seen.ActiveRun then publish(run, runData) end
+		if seen.PendingJobs then publish(pending, pendingData) end
 		local receipt = _OperatorOperationReceiptLogic:Build(owner.PlayerComponent.ProfileCode, job.id, "RECLAIM",
 			{ changes = again.changes, actorProfileCode = job.actorProfileCode, resetEpoch = coreData.resetEpoch })
 		if not receipt.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = receipt.code, operationId = job.id } end
@@ -276,6 +278,7 @@ script OperatorOperationLogic extends Logic
 		job.receiptRaw = string.sub(receiptRaw or "", 1, 200)
 		local moved = _OperatorOperationStorageLogic:Transition(_OperatorOperationStorageLogic:JobKey(job.id), raw, job)
 		if not saved.ok then table.insert(self.PendingAudit, { operationId = job.id, actorProfileCode = job.actorProfileCode, result = result }) end
+		log("DE-OPS CREDIT operation=RECLAIM functionGroup=OPERATOR_WRITE nativeMethod=TransactSetByInfoAndWait keyCount=UNMEASURED requestBytes=UNMEASURED responseBytes=UNMEASURED nativePageCalls=1 retryCount=0 durationMs=UNMEASURED cacheHit=false accountCount=1 operatorCount=1 instanceCount=1 x4Enabled=UNMEASURED sourceRevision=UNMEASURED coverage=COMMITTED")
 		log("DE-OPS RECLAIM_RESULT operation=" .. job.id .. " audit=" .. job.auditState .. " jobWrite=" .. tostring(moved.ok))
 		return { ok = saved.ok, code = saved.ok and "COMPLETED" or "AUDIT_RESULT_PENDING", operationId = job.id,
 			effectState = "COMMITTED", auditState = job.auditState }
@@ -307,6 +310,102 @@ script OperatorOperationLogic extends Logic
 		local moved = _OperatorOperationStorageLogic:Transition(_OperatorOperationStorageLogic:JobKey(operationId), loaded.raw, loaded.data)
 		if not moved.ok then return { ok = false, code = moved.uncertain and "OPERATION_OUTCOME_UNKNOWN" or "STORAGE_CONFLICT" } end
 		return { ok = true, code = "CANCELED", operationId = operationId, effectState = "CANCELED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Restore(string userId, string sourceOperationId, string reasonText)
+		-- Puts a previously reclaimed snapshot back. This is a new operation, not an edit of the old audit.
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(sourceOperationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_ASSET_RECLAIM_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "ASSET_RECLAIM_ITEM")
+			and not _OperatorAuthorizationLogic:HasCapability(userId, "ASSET_RECLAIM_CURRENCY") then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
+		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(reasonText or "", 180)
+		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local actor = _OperatorAccountAuditStorageLogic:ResolveActor(userId)
+		if not actor.ok then return actor end
+		local loaded = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(sourceOperationId, "INTENT", ""))
+		if not loaded.ok or loaded.missing then return { ok = false, code = "ASSET_NOT_FOUND" } end
+		local decoded, intent = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not decoded or type(intent) ~= "table" or intent.action ~= "RECLAIM_ASSETS" or type(intent.changes) ~= "table" then
+			return { ok = false, code = "ASSET_NOT_FOUND" }
+		end
+		local targetProfile = type(intent.target) == "table" and intent.target.profileCode or ""
+		local owner = self:FindOwner(targetProfile)
+		if owner == nil then return { ok = false, code = "PROFILE_NOT_LOADED", targetProfileCode = targetProfile } end
+		local operationId = _UtilLogic:NewGuid()
+		local saved = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", ""),
+			{ phase = "INTENT", operationId = operationId, action = "RESTORE_ASSETS", correctionOf = sourceOperationId,
+				actor = { profileCode = actor.profileCode, userId = userId }, target = { profileCode = targetProfile },
+				reason = { text = reason }, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+		if not saved.ok then return { ok = false, code = "AUDIT_UNAVAILABLE" } end
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil then return { ok = false, code = "PROFILE_NOT_LOADED" } end
+		return save:RunAccountOperation("OPERATOR_RESTORE", true, function()
+			return self:ApplyRestore(owner, operationId, actor.profileCode, intent.changes)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyRestore(Entity owner, string operationId, string actorProfileCode, table changes)
+		-- Reinserts the audited snapshot. An instance that is already present stops the whole correction.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if resources == nil or inventory == nil then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		local resourceData = resources:CreateWorkingCopy()
+		local inventoryData = inventory:CreateWorkingCopy()
+		if type(resourceData) ~= "table" or type(inventoryData) ~= "table" then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		local touchedResources, touchedInventory = false, false
+		for _, change in ipairs(changes or {}) do
+			if change.kind == "EQUIPMENT" then
+				if type(change.snapshot) ~= "table" or type(inventoryData.items) ~= "table" or inventoryData.items[change.id] ~= nil then
+					return { ok = false, code = "ASSET_NOT_FOUND" }
+				end
+				local safe = _MasterDataValueLogic:CopyJsonSafe(change.snapshot)
+				local copied, copy = pcall(function() return _HttpService:JSONDecode(_HttpService:JSONEncode(safe)) end)
+				if not copied or type(copy) ~= "table" then return { ok = false, code = "ASSET_NOT_FOUND" } end
+				copy.locked = false
+				inventoryData.items[change.id] = copy
+				touchedInventory = true
+			elseif change.kind == "GOLD" then
+				resourceData.gold = (resourceData.gold or 0) + (change.quantity or 0)
+				touchedResources = true
+			elseif change.kind == "WALLET" then
+				if type(resourceData.wallet) ~= "table" then return { ok = false, code = "ASSET_NOT_FOUND" } end
+				resourceData.wallet[change.id] = (resourceData.wallet[change.id] or 0) + (change.quantity or 0)
+				touchedResources = true
+			elseif change.kind == "STACKABLE" then
+				if type(inventoryData.stackables) ~= "table" then return { ok = false, code = "ASSET_NOT_FOUND" } end
+				inventoryData.stackables[change.id] = (inventoryData.stackables[change.id] or 0) + (change.quantity or 0)
+				touchedInventory = true
+			end
+		end
+		if not touchedResources and not touchedInventory then return { ok = false, code = "ASSET_NOT_FOUND" } end
+		local participants = {}
+		if touchedResources then
+			resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+			table.insert(participants, { target = resources, domainKey = "Resources" })
+		end
+		if touchedInventory then
+			inventoryData.dataVersion = (inventoryData.dataVersion or 1) + 1
+			table.insert(participants, { target = inventory, domainKey = "Inventory" })
+		end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not unit.ok then return unit end
+		if touchedResources then resources:RestorePayload(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(resourceData))) end
+		if touchedInventory then inventory:RestorePayload(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(inventoryData))) end
+		local receipt = _OperatorOperationReceiptLogic:Build(owner.PlayerComponent.ProfileCode, operationId, "RESTORE",
+			{ changes = changes, actorProfileCode = actorProfileCode })
+		if not receipt.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = receipt.code } end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OPERATOR_RESTORE", operatorReceipt = receipt })
+		if not committed.ok then return { ok = false, code = "SAVE_FAILED", operationId = operationId } end
+		local result = _OperatorAccountAuditStorageLogic:Append(actorProfileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "RESULT", "RESTORE"),
+			{ phase = "RESULT", operationId = operationId, action = "RESTORE_ASSETS", effectState = "COMMITTED", atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+		log("DE-OPS CREDIT operation=RESTORE functionGroup=OPERATOR_WRITE nativeMethod=TransactSetByInfoAndWait keyCount=UNMEASURED requestBytes=UNMEASURED responseBytes=UNMEASURED nativePageCalls=1 retryCount=0 durationMs=UNMEASURED cacheHit=false accountCount=1 operatorCount=1 instanceCount=1 x4Enabled=UNMEASURED sourceRevision=UNMEASURED coverage=COMMITTED")
+		log("DE-OPS RESTORE_RESULT operation=" .. operationId .. " audit=" .. tostring(result.ok))
+		return { ok = true, code = result.ok and "COMPLETED" or "AUDIT_RESULT_PENDING", operationId = operationId,
+			effectState = "COMMITTED", auditState = result.ok and "RESULT_COMMITTED" or "RESULT_PENDING" }
 	end
 
 	@ExecSpace("ServerOnly")

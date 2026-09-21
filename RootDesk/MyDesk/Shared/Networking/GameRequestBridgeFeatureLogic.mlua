@@ -287,6 +287,17 @@ script GameRequestBridgeFeatureLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestRestoreOperatorAssets(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestRestoreOperatorAssets", function()
+			_GameRequestBridgeOperatorLogic:RestoreAssets(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestAcceptQuest(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end

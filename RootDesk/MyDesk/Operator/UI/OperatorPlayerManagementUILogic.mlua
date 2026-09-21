@@ -12,8 +12,14 @@ script OperatorPlayerManagementUILogic extends Logic
 	property number RequestStarted = 0
 	property TextGUIRendererComponent IdentityText = "bd408b7d-8393-47c8-872f-aebc7a5291bf"
 	property TextGUIRendererComponent ColumnText = "247c1d8c-e011-4ed7-90c2-a849975f6fb6"
+	property string RestoreRequestId = ""
 	property string AuditRequestId = ""
 	property string NextAuditCursor = ""
+	property table Filters = {}
+	property table Columns = {}
+	property table LastRows = {}
+	property string SortField = "expeditionLevel"
+	property string SortDirection = "desc"
 
 	@ExecSpace("ClientOnly")
 	method string Encode(table value)
@@ -40,8 +46,11 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.ListRequestId = "player-list:" .. _UtilLogic:NewGuid()
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		self.SelectedProfile = field == "profileCode" and value or self.SelectedProfile
-		_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode({ searchField = field, searchOperator = compareOp,
-			searchValue = value, pageSize = 25, cursor = cursor or "", sortField = "expeditionLevel", sortDirection = "desc" }), self.ListRequestId)
+		local payload = { searchField = field, searchValue = value, pageSize = 25, cursor = cursor or "",
+			sortField = self.SortField, sortDirection = self.SortDirection }
+		payload["searchOperator"] = compareOp
+		if #self.Filters > 0 then payload.filters = self.Filters end
+		_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode(payload), self.ListRequestId)
 		_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_loading")
 		log("DE-OPS PLAYER_LIST_REQUEST cursor=" .. tostring(cursor ~= ""))
 	end
@@ -65,7 +74,18 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.PreviewRequestId = "player-preview:" .. _UtilLogic:NewGuid()
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAssetAction(bridge, self:Encode({ targetProfileCode = profileCode, reason = reasonText,
-			allowEquipped = false, acknowledgeHighRisk = false, assets = { { kind = kind, id = assetId, quantity = quantity } } }), self.PreviewRequestId)
+			acknowledgeHighRisk = false, assets = { { kind = kind, id = assetId, quantity = quantity } } }), self.PreviewRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestRestore(string sourceOperationId, string reasonText)
+		local bridge = self:Bridge()
+		if bridge == nil then return end
+		self.RestoreRequestId = "player-restore:" .. _UtilLogic:NewGuid()
+		self.RequestStarted = _UtilLogic.ElapsedSeconds
+		_GameRequestBridgeFeatureLogic:RequestRestoreOperatorAssets(bridge, self:Encode({
+			sourceOperationId = sourceOperationId, reason = reasonText }), self.RestoreRequestId)
+		_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_loading")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -84,22 +104,69 @@ script OperatorPlayerManagementUILogic extends Logic
 		return text
 	end
 
+	@ExecSpace("ClientOnly")
+	method string GroupDigits(string text)
+		local digits = string.match(text, "^-?(%d+)$")
+		if digits == nil then return text end
+		local sign = string.sub(text, 1, 1) == "-" and "-" or ""
+		local grouped = ""
+		while #digits > 3 do
+			grouped = "," .. string.sub(digits, -3) .. grouped
+			digits = string.sub(digits, 1, #digits - 3)
+		end
+		return sign .. digits .. grouped
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PadCell(string value, boolean alignRight)
+		-- Numbers are ASCII, so the pad width is a character count. Titles stay left of the divider.
+		local text = alignRight and self:GroupDigits(self:Cell(value)) or self:Cell(value)
+		if not alignRight then return text .. " | " end
+		local width = 12
+		if #text >= width then return text .. " | " end
+		return string.rep(" ", width - #text) .. text .. " | "
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureColumns()
+		if self.Columns.gold ~= nil then return end
+		self.Columns = { gold = true, dimensionCrystal = true, expeditionToken = true, dimensionCrystalFragment = true,
+			scoutLevel = true, clinicLevel = true, activeCharacters = true, instructors = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleColumn(string name)
+		self:EnsureColumns()
+		if self.Columns[name] == nil then return end
+		self.Columns[name] = not self.Columns[name]
+	end
+
 	method void HideTable()
 		if isvalid(self.IdentityText) then self.IdentityText.Entity.Enable = false end
 		if isvalid(self.ColumnText) then self.ColumnText.Entity.Enable = false end
 	end
 
 	method void ShowTable(table rows)
-		-- Identity stays fixed. The remaining numeric columns sit in the horizontal scroller.
+		-- Identity stays fixed. Chosen numeric columns sit in the horizontal scroller, right aligned.
+		self:EnsureColumns()
+		local order = {
+			{ id = "gold", title = "메소" }, { id = "dimensionCrystal", title = "차원결정" },
+			{ id = "expeditionToken", title = "원정대토큰" }, { id = "dimensionCrystalFragment", title = "조각" },
+			{ id = "scoutLevel", title = "스카우트" }, { id = "clinicLevel", title = "치료소" },
+			{ id = "activeCharacters", title = "대원" }, { id = "instructors", title = "교관" } }
 		local identity = "계정코드 | 원정대명 | 레벨"
-		local columns = "메소 | 차원결정 | 원정대토큰 | 조각 | 스카우트 | 치료소 | 대원 | 교관"
+		local columns = ""
+		for _, column in ipairs(order) do
+			if self.Columns[column.id] then columns = columns .. self:PadCell(column.title, false) end
+		end
 		for _, row in ipairs(rows or {}) do
 			local name = row.expeditionName
 			if name == nil or name == "" then name = "(이름 없음)" end
 			identity = identity .. "\n" .. self:Cell(row.profileCode) .. " | " .. name .. " | " .. self:Cell(row.expeditionLevel)
-			columns = columns .. "\n" .. self:Cell(row.gold) .. " | " .. self:Cell(row.dimensionCrystal) .. " | " .. self:Cell(row.expeditionToken)
-				.. " | " .. self:Cell(row.dimensionCrystalFragment) .. " | " .. self:Cell(row.scoutLevel) .. " | " .. self:Cell(row.clinicLevel)
-				.. " | " .. self:Cell(row.activeCharacters) .. " | " .. self:Cell(row.instructors)
+			columns = columns .. "\n"
+			for _, column in ipairs(order) do
+				if self.Columns[column.id] then columns = columns .. self:PadCell(row[column.id], true) end
+			end
 		end
 		if isvalid(self.IdentityText) then
 			self.IdentityText.Entity.Enable = true
@@ -120,12 +187,34 @@ script OperatorPlayerManagementUILogic extends Logic
 	end
 
 	method void RequestAudit(string mode)
+		-- KST text is converted to UTC before the server compares audit timestamps.
 		local bridge = self:Bridge()
 		if bridge == nil then return end
-		local cursor = mode == "next-audit" and self.NextAuditCursor or ""
+		local request = { cursor = "" }
+		if mode == "next-audit" then request.cursor = self.NextAuditCursor
+		else
+			local fromText = string.match(mode or "", "from:(%d%d%d%d%-%d%d%-%d%d %d%d:%d%d)")
+			local toText = string.match(mode or "", "to:(%d%d%d%d%-%d%d%-%d%d %d%d:%d%d)")
+			if fromText ~= nil then
+				local parsed = _OperationsAdminUILogic:ParseDate(fromText)
+				if parsed < 0 then _OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("invalid_date") return end
+				request.fromUtcMs = parsed
+			end
+			if toText ~= nil then
+				local parsed = _OperationsAdminUILogic:ParseDate(toText)
+				if parsed < 0 then _OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("invalid_date") return end
+				request.toUtcMs = parsed
+			end
+			request.targetProfileCode = string.match(mode or "", "target:(%S+)") or ""
+			request.caseId = string.match(mode or "", "case:(%S+)") or ""
+			request.action = string.match(mode or "", "action:(%S+)") or ""
+			request.actorProfileCode = string.match(mode or "", "actor:(%S+)") or ""
+			request.status = string.match(mode or "", "status:(%S+)") or ""
+			request.operationId = string.match(mode or "", "operation:(%S+)") or ""
+		end
 		self.AuditRequestId = "player-audit:" .. _UtilLogic:NewGuid()
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
-		_GameRequestBridgeFeatureLogic:RequestListOperatorAudit(bridge, self:Encode({ cursor = cursor }), self.AuditRequestId)
+		_GameRequestBridgeFeatureLogic:RequestListOperatorAudit(bridge, self:Encode(request), self.AuditRequestId)
 		_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_loading")
 	end
 
@@ -147,6 +236,7 @@ script OperatorPlayerManagementUILogic extends Logic
 			table.insert(rows, { label = self:RowLabel(row), profileCode = row.profileCode, detail = self:RowLabel(row) })
 		end
 		self.NextCursor = payload.nextCursor or ""
+		self.LastRows = payload.rows or {}
 		local coverage = payload.coverage or {}
 		_OperationsAdminUILogic.GridRows = rows
 		_OperationsAdminUILogic.GridRecyclerEntity.RecycleScrollView:SetTotalCount(#rows, false)
@@ -190,9 +280,30 @@ script OperatorPlayerManagementUILogic extends Logic
 		end
 		self._T.previewId = payload.previewId
 		self._T.highRisk = payload.highRisk == true
-		_OperationsAdminUILogic.AccountDetail.Text = "미리보기 " .. tostring(payload.previewId) .. "\n" .. (_HttpService:JSONEncode(payload.changes or {}) or "")
-			.. "\n확정은 commit"
+		local lines = "회수 확인\n대상 " .. tostring(payload.targetProfileCode) .. " / " .. tostring(payload.expeditionName)
+		for _, change in ipairs(payload.changes or {}) do
+			lines = lines .. "\n" .. tostring(change.kind) .. " " .. tostring(change.id)
+				.. "  " .. tostring(change.before) .. " -> " .. tostring(change.after)
+			if change.equippedOwner ~= nil and change.equippedOwner ~= "" then lines = lines .. " / 장착해제 " .. tostring(change.equippedOwner) end
+			if change.wasLocked == true then lines = lines .. " / 잠금해제" end
+		end
+		lines = lines .. "\n잠금을 풀고 장착을 해제한 뒤, 그 대원의 탐험은 보상 없이 종료하고 회수합니다."
+		_OperationsAdminUILogic.PendingPlayerCommit = true
+		_OperationsAdminUILogic:ReviewCommand("player-commit", lines)
 		log("DE-OPS RECLAIM_PREVIEW_READY id=" .. tostring(payload.previewId))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRestore(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "RestoreOperatorAssets" or self.RestoreRequestId == "" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.clientActionId ~= self.RestoreRequestId then return end
+		self.RestoreRequestId = ""
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		_OperationsAdminUILogic.StatusText.Text = tostring(envelope.code) .. " / " .. tostring(payload and payload.effectState or "")
+			.. " / " .. tostring(payload and payload.operationId or "")
+		log("DE-OPS RESTORE_READY code=" .. tostring(envelope.code))
 	end
 
 	@ExecSpace("ClientOnly")

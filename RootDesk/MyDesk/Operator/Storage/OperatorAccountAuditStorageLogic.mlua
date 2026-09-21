@@ -104,8 +104,10 @@ script OperatorAccountAuditStorageLogic extends Logic
 			local storage = _DataStorageService:GetUserDataStorage(profileCode)
 			local code, pages = storage:GetPagesAndWait("opsadm")
 			if code ~= 0 or pages == nil then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 } end
-			query = { pages = pages, offset = 1, cursor = _UtilLogic:NewGuid(), matches = {}, returned = 0, complete = false }
+			query = { pages = pages, offset = 1, cursor = _UtilLogic:NewGuid(), matches = {}, returned = 0, complete = false, request = request }
 			self.Queries[profileCode] = query
+		else
+			request = query.request or request
 		end
 		local items = query.pages:GetCurrentPageDatas()
 		if query.offset > #items then
@@ -136,6 +138,9 @@ script OperatorAccountAuditStorageLogic extends Logic
 		for index = (query.returned or 0) + 1, #query.matches do table.insert(rows, query.matches[index]) end
 		query.returned = #query.matches
 		query.cursor = query.complete and "" or _UtilLogic:NewGuid()
+		log("DE-OPS CREDIT operation=LIST_AUDIT functionGroup=OPERATOR_READ nativeMethod=GetPagesAndWait keyCount=UNMEASURED requestBytes=UNMEASURED responseBytes=UNMEASURED nativePageCalls=1 retryCount=0 durationMs=UNMEASURED cacheHit="
+			.. tostring((request.cursor or "") ~= "") .. " accountCount=1 operatorCount=1 instanceCount=1 x4Enabled=UNMEASURED sourceRevision=UNMEASURED coverage="
+			.. tostring(query.complete))
 		log("DE-OPS AUDIT_PAGE rows=" .. tostring(#rows) .. " complete=" .. tostring(query.complete))
 		return { ok = true, code = "OK", rows = rows, nextCursor = query.cursor, enumerationComplete = query.complete == true,
 			knownCount = #query.matches, totalCount = query.complete and #query.matches or nil }

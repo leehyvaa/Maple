@@ -62,17 +62,27 @@ class OperatorPlayerManagementTests(unittest.TestCase):
             assert(directory:Matches(summary, named) == false)
         ''')
 
-    def test_locked_or_exploring_equipment_is_not_reclaimed(self):
+    def test_reclaim_unlocks_unequips_and_ends_the_expedition_without_reward(self):
         self.h.lua.execute('''
-            local inventory = { items = { sword = { locked = true, templateId = "SWORD" } }, equippedByCharacter = {} }
-            local locked = mutation:Evaluate({ gold = 1, wallet = {} }, inventory, nil, nil,
-                { { kind = "EQUIPMENT", id = "sword", quantity = "1" } }, true, nil)
-            assert(locked.code == "ASSET_IN_USE")
-            inventory.items.sword.locked = false
-            inventory.equippedByCharacter.hero = { weapon = "sword", armor = "", accessory = "" }
-            local running = mutation:BlockedEquipment(inventory, { characters = { hero = { runLockId = "run-1" } } },
-                { { kind = "EQUIPMENT", id = "sword" } }, true)
-            assert(running == "ASSET_IN_USE")
+            _MasterDataValueLogic.CopyJsonSafe = function(_, value) return value end
+            local inventory = { items = { sword = { locked = true, templateId = "SWORD" } },
+                equippedByCharacter = { hero = { weapon = "sword", armor = "", accessory = "" } } }
+            local evaluated = mutation:Evaluate({ gold = 1, wallet = {} }, inventory, nil, nil,
+                { { kind = "EQUIPMENT", id = "sword", quantity = "1" } }, true)
+            assert(evaluated.ok and evaluated.changes[1].wasLocked and evaluated.changes[1].equippedOwner == "hero")
+            assert(evaluated.changes[1].snapshot.templateId == "SWORD" and evaluated.changes[1].snapshot.locked == true)
+            evaluated.changes[1].snapshot.locked = false
+            assert(inventory.items.sword.locked == true)
+            local characters = { characters = { { characterId = "hero", runLockId = "run-9" } }, dataVersion = 1 }
+            local activeRun = { state = "ACTIVE_WAITING_INPUT", dataVersion = 1,
+                run = { runId = "run-9", state = "ACTIVE_WAITING_INPUT", memberIds = { "hero" } } }
+            local pending = { jobs = { ["AUTO:squad"] = { jobType = "AUTO_EXPLORATION", snapshot = { memberIds = { "hero" } } } }, dataVersion = 1 }
+            local release = mutation:ReleaseForReclaim(inventory, characters, activeRun, pending, evaluated.changes)
+            assert(release.endedRunId == "run-9" and activeRun.state == "NONE" and activeRun.run.state == "NONE")
+            assert(characters.characters[1].runLockId == "")
+            assert(pending.jobs["AUTO:squad"] == nil)
+            local applied = mutation:Apply({ gold = 1, wallet = {} }, inventory, nil, nil, evaluated, true)
+            assert(applied.ok and inventory.items.sword == nil and inventory.equippedByCharacter.hero.weapon == "")
         ''')
 
     def test_audit_period_and_target_filters_do_not_invent_matches(self):

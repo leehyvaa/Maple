@@ -211,6 +211,9 @@ script ExplorationCheckpointStorageLogic extends Logic
 		local collected = self:CollectReferenceKeys(references)
 		if not collected.ok then return false end
 		if #collected.keys == 0 then return true end
+		for _, key in ipairs(collected.keys) do
+			if string.sub(key, 1, 10) == "opsadm:v1:" or string.sub(key, 1, 14) == "opsreceipt:v1:" then return false end
+		end
 		local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(

@@ -146,4 +146,14 @@ script GameRequestBridgeOperatorLogic extends Logic
 		bridge:SendTrackedResult("ListOperatorAudit", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
 	end
 
+	@ExecSpace("ServerOnly")
+	method void RestoreAssets(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("RestoreOperatorAssets", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("RestoreOperatorAssets", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		local result = _OperatorOperationLogic:Restore(userId, request.sourceOperationId or "", request.reason or "")
+		bridge:SendTrackedResult("RestoreOperatorAssets", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
 end
