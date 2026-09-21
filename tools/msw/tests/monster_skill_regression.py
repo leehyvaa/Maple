@@ -202,6 +202,25 @@ class MonsterSkills(unittest.TestCase):
             assert(a.statuses.SLOW.expireTick==31,a.statuses.SLOW.expireTick)
         ''')
 
+    def test_visual_ruids_are_exclusive_and_duplicate_is_rejected(self):
+        self.runlua('''
+            local owners={}
+            for _,id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
+                local r=_MonsterSkillCatalogLogic:Get(id)
+                for _,key in ipairs({'casterRuid','hitRuid','iconRuid'}) do
+                    local value=r[key]
+                    if value~='' then
+                        assert(owners[value]==nil or owners[value]==id)
+                        owners[value]=id
+                    end
+                end
+            end
+            _MonsterSkillCatalogLogic.Rules=nil
+        ''')
+        rows = self.rows['MonsterSkillData']
+        rows[1]['iconRuid'] = rows[0]['casterRuid']
+        self.runlua("assert(not _MonsterSkillCatalogLogic:EnsureLoaded());assert(_MonsterSkillCatalogLogic.Rules==nil)")
+
     def test_catalog_atomic_reject_and_copy(self):
         self.runlua('''
             local a=_MonsterSkillCatalogLogic:GetIds();a[1]='BAD';assert(_MonsterSkillCatalogLogic:GetIds()[1]~='BAD')

@@ -59,3 +59,15 @@
 필수 후속 작업은 몬스터의 공통 스킬 사용 연결, 획득 스킬 간 시너지 실행, 전용 VFX 중간 프레임·역할별 클립 제작, 결과 cue·지속·종료 연결, 본부 스킬 시연과 실제 전투 검증이다. UI 검증 진입은 `_UIScreenStateLogic:Navigate("OPEN_SKILL_SHOWCASE", "")`를 따른다.
 
 현재 리소스 업로드 도구에는 animationclip 생성 기능이 없고 Maker 입력 도구는 Play 입력만 지원한다. 공식 가이드의 AnimationClip Editor 타임라인 조립·업로드는 수행하지 못했다. 새 sprite RUID를 완성 클립으로 간주하지 않는다. 이전 작업 당시의 Maker 도구 미연결 기록과 현재 도구의 기능 제한도 구분한다.
+
+## 후속: 실제 RUID 중복 제거 및 적용
+
+2026-09-21: 몬스터 드롭 스킬 106종의 caster/hit/icon을 실제 교체했다. 자체 제작 sprite 54종과 공식 리소스 52종을 사용하며, 실제 사용 RUID는 143개다. 서로 다른 몬스터 스킬 사이의 RUID 중복은 0건이며 기존 SkillVisualData·UniqueSkillEvolutionData와의 교집합도 0건이다. 같은 스킬 안의 역할 간 재사용은 허용한다. 패시브 13종은 hitRuid가 비어 있다.
+
+자체 제작 리소스는 단일 sprite이며 프레임 0을 시전, 프레임 1을 타격(액티브만)·아이콘에 사용한다. 프레임 2를 포함한 연속 애니메이션이나 기획의 전체 시전·유지·종료 패키지를 완성했다는 의미는 아니다. 몬스터 AI의 공통 스킬 실행 연결과 실제 전투의 모든 결과 cue 검증은 남아 있다.
+
+Maker Refresh/build: 오류 0, 기존 경고 17. Play에서 카탈로그 106종 로드·중복 없음, 143개 리소스의 타입 및 실제 로드 완료를 확인했다. Navigate(OPEN_SKILL_SHOWCASE) 진입, 버섯 드롭킥 새 RUID 재생 및 Charge/Hit 종료 로그를 확인했다. 전체 106종의 화면 품질을 개별 실사한 것은 아니다.
+
+정본·생성 CSV·런타임 카탈로그·시연 설명을 갱신했다. 생성기와 카탈로그는 다른 스킬의 시전/타격/아이콘 RUID 재사용을 거부한다. 일반·고유 스킬 상호 간 및 원본 참고 클립의 중복 제거는 이 106종 작업에 포함하지 않았다.
+
+최종 로컬 검증: monster_skill_regression.py 20개 통과(중복 RUID의 원자적 거부 포함), generate_monster_skills.cjs --check 통과, git diff --check 통과.

@@ -5,6 +5,7 @@ const read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const write=(p,s)=>fs.writeFileSync(path.join(root,p),s);
 const manifestPath='Assets/MonsterSkillVFX/manifest.json';
 const m=JSON.parse(read(manifestPath));
+if(m.runtimeApplied) throw new Error('Artwork research is already applied. Maintain Monster_Skill_Active_RUID_Mapping.json and the current mapping document; do not regenerate pre-application research.');
 assert.equal(m.rows.length,54);
 for(const r of m.rows)for(const f of r.frames)assert.match(f.ruid||'',/^[0-9a-f]{32}$/);
 const ids=new Set(m.rows.flatMap(r=>r.frames.map(f=>f.ruid)));

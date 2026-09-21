@@ -8,6 +8,19 @@ const data = JSON.parse(fs.readFileSync(path.join(root, 'master/monster_skills.j
 const headers = ['skillId','monsterId','displayName','monsterName','kind','grade','cooldownSec','selector','parametersJson','description','synergy','casterRuid','hitRuid','iconRuid','visualName','visualStatus','dropSummary'];
 const rows = data.map(x => ({...x, parametersJson:JSON.stringify(x.parameters)}));
 if (rows.length !== 106 || new Set(rows.map(x=>x.monsterId)).size !==106) throw Error('Expected 106 unique monsters');
+// One skill owns its whole visual identity, including cross-role reuse.
+const visualOwners = new Map();
+for (const row of rows) {
+  for (const key of ['casterRuid','hitRuid','iconRuid']) {
+    const ruid = row[key];
+    if (!ruid) continue;
+    if (!/^[0-9a-f]{32}$/.test(ruid)) throw Error(`${row.skillId}: invalid ${key}`);
+    const owner = visualOwners.get(ruid);
+    if (owner && owner !== row.skillId) throw Error(`Duplicate visual: ${owner} / ${row.skillId} (${key})`);
+    visualOwners.set(ruid, row.skillId);
+  }
+  if (!row.casterRuid && !row.hitRuid) throw Error(`${row.skillId}: missing effect`);
+}
 const target = path.join(root,'RootDesk/MyDesk/Data/Catalogs/MonsterSkillData.csv');
 const dir = path.dirname(target);
 const dropsPath = path.join(dir, 'MonsterDropData.csv');

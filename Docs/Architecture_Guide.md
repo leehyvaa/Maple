@@ -6,7 +6,7 @@
 
 ## 개발용 스킬 시연 경계 (2026-09-16)
 
-2026-09-18 현재 소스: `MonsterSkillCatalogLogic`은 플레이어용 `MonsterSkillData` 106행을 서버 정의와 클라이언트 시연에 제공한다. **몬스터 AI와 같은 정의를 공유하는 연결은 아직 없다.** `SkillDefinitionCatalogLogic`은 기존 39종과 병합하되 기존 보상 추첨 풀에는 넣지 않는다. `MonsterSkillCombatLogic`은 기존 피해/상태 경로에 플레이어용 기본 효과를 연결한다. 시연 기본 선택은 **몬스터 스킬 / 전체**이며 이름 검색과 유형 필터를 지원한다. 신규 클립은 대체 연출이다. 등록·빌드·Play 상태는 [구현 기록](plan/Monster_Skill_Implementation.md)을 참조한다.
+2026-09-18 현재 소스: `MonsterSkillCatalogLogic`은 플레이어용 `MonsterSkillData` 106행을 서버 정의와 클라이언트 시연에 제공한다. **몬스터 AI와 같은 정의를 공유하는 연결은 아직 없다.** `SkillDefinitionCatalogLogic`은 기존 39종과 병합하되 기존 보상 추첨 풀에는 넣지 않는다. `MonsterSkillCombatLogic`은 기존 피해/상태 경로에 플레이어용 기본 효과를 연결한다. 시연 기본 선택은 **몬스터 스킬 / 전체**이며 이름 검색과 유형 필터를 지원한다. 몬스터 106종은 서로 다른 전용 RUID를 사용한다(자체 sprite 54종·공식 리소스 52종). [실제 매핑](plan/Monster_Skill_RUID_Mapping.md)을 참조한다. 등록·빌드·Play 상태는 [구현 기록](plan/Monster_Skill_Implementation.md)을 참조한다.
 
 목표 경계: 몬스터 대표 스킬 참조 → 공통 skillId/효과 실행 → 처치 보상의 같은 스킬북 → 대원 습득·장착 → 동일 실행 경로로 연결한다. 몬스터/플레이어의 스탯·AI 선택과 표현 앵커는 분리하되 핵심 효과를 별도 버전으로 복제하지 않는다. 상태 기반 연계와 후속 스킬 선택 조건은 서버 전투가 판정한다. 시연은 몬스터/플레이어/연계 비교를 제공하되 실제 보유·저장은 변경하지 않는다. 몬스터 공통 실행·연계 통합과 Maker 검증은 [수정 기획 §8](plan/Monster_Drop_Skills_and_Synergies_Proposal.md)의 필수 미완료 작업이다.
 

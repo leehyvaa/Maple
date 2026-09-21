@@ -1,8 +1,8 @@
 # 몬스터 스킬 106종 구현 기록
 
-> 2026-09-18 후속 시각 기획: [몬스터 스킬 106종 전용 이펙트 기획](Monster_Skill_Unique_VFX_Plan.md). 이름·현재 효과에 맞춘 비중복 연출을 설계했으며, 2026-09-21 현재 54종의 원화 sprite 137개를 제작·등록했다. 완성 클립·코드 적용은 미완료다. 현재 대체 연출의 구현 상태와 구분한다.
+> 2026-09-21: 몬스터 드롭 스킬 106종의 caster/hit/icon을 실제 교체했다. 자체 제작 sprite 54종과 공식 리소스 52종을 사용하며, 실제 사용 RUID는 143개다. 서로 다른 몬스터 스킬 사이의 RUID 중복은 0건이며 기존 SkillVisualData·UniqueSkillEvolutionData와의 교집합도 0건이다. 같은 스킬 안의 역할 간 재사용은 허용한다. 패시브 13종은 hitRuid가 비어 있다. [현재 매핑](Monster_Skill_RUID_Mapping.md).
 
-2026-09-18 · **플레이어 스킬·스킬북 드롭 연결 구현 / 몬스터 공유 실행·연계 흐름 미완료 / Maker 미검증**
+2026-09-18 · **플레이어 스킬·스킬북 드롭 연결 구현 / 몬스터 공유 실행·연계 흐름 미완료 / Maker 리소스·시연 진입 검증**
 
 ## 사용자 의도 정정 — 목표와 현재 구현의 차이
 
@@ -27,7 +27,7 @@
 
 ## 스킬 시연 사용
 
-1. Maker가 신규 `MonsterSkillCatalogLogic.mlua`, `MonsterSkillCombatLogic.mlua`, `MonsterSkillData.userdataset`을 등록한 뒤 Refresh 및 빌드 로그를 확인한다. `.codeblock`은 직접 생성·편집하지 않았으므로 **Maker 등록 확인이 필요하다.**
+1. Maker가 신규 `MonsterSkillCatalogLogic.mlua`, `MonsterSkillCombatLogic.mlua`, `MonsterSkillData.userdataset`을 등록한 뒤 Refresh 및 빌드 로그를 확인한다. `.codeblock`은 직접 생성·편집하지 않았으므로 2026-09-21 Refresh/build와 카탈로그 로드로 등록을 확인했다.
 2. Maker Play에서 본부의 **스킬 시연** 버튼으로 진입한다. 검증 자동화도 `_UIScreenStateLogic:Navigate("OPEN_SKILL_SHOWCASE", "")`를 사용한다.
 3. 처음에는 **몬스터 스킬 / 전체** 106개가 열린다. 액티브·패시브·궁극 필터, 스킬명·몬스터명·ID 검색, 페이지, 이전/다음, 반복·자동 순회, 개별 클립을 지원한다.
 4. 설명에는 출처 몬스터, Lv1 기본 효과·발동 조건·재사용, 추천 조합, 재사용한 이펙트 이름을 표시한다. 패시브도 발동 시의 연출을 볼 수 있다.
@@ -64,7 +64,11 @@
 
 ## 이펙트 상태
 
-106개 모두 `ALTERNATIVE`다. 현재 검증된 기존 고유 진화 데이터의 caster/hit/icon RUID를 재사용했고, 몬스터의 피격 몸체 RUID를 공격 이펙트로 오용하지 않았다. **106개 고유 몬스터 원본 이펙트를 확보한 상태가 아니다.** 54종의 전용 원화 프레임은 Assets/MonsterSkillVFX에 제작·등록했으나, 도약·투사체·꼬리·주먹 등 전체 동작 클립과 실행 연결은 남아 있다. 현재 게임 시연은 공통 시전 동작과 대체 클립으로 비교한다. 실제 Maker 재생 품질은 미확인이다.
+2026-09-21: 몬스터 드롭 스킬 106종의 caster/hit/icon을 실제 교체했다. 자체 제작 sprite 54종과 공식 리소스 52종을 사용하며, 실제 사용 RUID는 143개다. 서로 다른 몬스터 스킬 사이의 RUID 중복은 0건이며 기존 SkillVisualData·UniqueSkillEvolutionData와의 교집합도 0건이다. 같은 스킬 안의 역할 간 재사용은 허용한다. 패시브 13종은 hitRuid가 비어 있다.
+
+자체 제작 리소스는 단일 sprite이며 프레임 0을 시전, 프레임 1을 타격(액티브만)·아이콘에 사용한다. 프레임 2를 포함한 연속 애니메이션이나 기획의 전체 시전·유지·종료 패키지를 완성했다는 의미는 아니다. 몬스터 AI의 공통 스킬 실행 연결과 실제 전투의 모든 결과 cue 검증은 남아 있다.
+
+Maker Refresh/build: 오류 0, 기존 경고 17. Play에서 카탈로그 106종 로드·중복 없음, 143개 리소스의 타입 및 실제 로드 완료를 확인했다. Navigate(OPEN_SKILL_SHOWCASE) 진입, 버섯 드롭킥 새 RUID 재생 및 Charge/Hit 종료 로그를 확인했다. 전체 106종의 화면 품질을 개별 실사한 것은 아니다.
 
 ## 검증
 
@@ -76,11 +80,11 @@
 - [x] 연쇄 대상 수, 회복 억제, 빈칸 밀치기, 숙련도 정본 불변성, 카탈로그 원자 실패, 시연 검색/유형 필터.
 - [x] 실제 서버 정의 로더에서 145개 등록 및 기존 39개 보상 풀 보존.
 - [x] 기존 장비 사거리 회귀 테스트 1개 통과, manifest 행 수 및 재사용 RUID의 원본 데이터 참조 확인, `git diff --check` 통과.
-- [ ] Maker 신규 파일 등록, Refresh/build logs, Play/normal logs.
+- [x] Maker 등록, Refresh/build logs, Play/normal logs(2026-09-21).
 - [ ] Navigate 진입 후 목록 106개·시연 반복/종료·UI 설명 잘림·실제 클립 재생 확인.
 - [ ] 실제 장착 대원으로 전투, 리플레이, 전체 고유 조합 및 장시간 밸런스 검증.
 
-로컬 테스트: `python tools/msw/tests/monster_skill_regression.py`. 데이터 서비스·난수/피해 공식 등의 포트는 테스트 대역을 사용하며, 스킬 정의 로더·디스패처·피해 적용·보호막·상태·발동 메서드는 실제 소스다. 네이티브 타입 검사나 Maker 플레이 성공을 뜻하지 않는다. 현재 연결 도구에 Maker Refresh/Play/로그 도구가 없어 해당 검증을 실행하지 못했다.
+로컬 테스트: `python tools/msw/tests/monster_skill_regression.py`. 데이터 서비스·난수/피해 공식 등의 포트는 테스트 대역을 사용하며, 스킬 정의 로더·디스패처·피해 적용·보호막·상태·발동 메서드는 실제 소스다. 네이티브 타입 검사나 Maker 플레이 성공을 뜻하지 않는다. 초기 구현 당시에는 Maker 도구가 없었다. 2026-09-21 후속 검증 결과는 위 이펙트 상태를 참조한다.
 
 ## 스킬북 드롭 연결 — 2026-09-18
 
@@ -101,13 +105,13 @@ BASE는 성공 시 1권이다. 히든의 기존 추가 행은 60/75/90/100%·상
 
 `generate_monster_skills.cjs`는 스킬 정의와 대표 책 연결, BASE 확률, 드롭 행 수를 함께 동기화한다. HIDDEN 세부값과 비스킬 보상은 기존 CSV 저작값을 유지한다. `DungeonContentRepositoryLoaderLogic`과 `ContentValidatorLogic`은 신규 카탈로그를 인정하고 출처 몬스터와 책의 skillId 불일치를 거부한다.
 
-로컬 검증은 카탈로그·확률 경계·히든 등급 제한·침공 재화 중복 방지·106종 지급 및 같은 스킬 습득을 대상으로 한다. Maker 도구가 연결되지 않아 Refresh·빌드·Play·실제 저장 검증은 수행하지 못했다.
+로컬 검증은 카탈로그·확률 경계·히든 등급 제한·침공 재화 중복 방지·106종 지급 및 같은 스킬 습득을 대상으로 한다. 드롭 구현 당시 Maker 도구가 연결되지 않아 실행 검증을 하지 못했다. 후속 리소스 검증은 실제 저장·드롭 획득 검증을 대신하지 않는다.
 
 검증 결과: `monster_skill_regression.py` 18개 검사 통과(기존 13 + 드롭/습득 5), `audit_canonical_dungeon_content.cjs` 통과, `dimensional_invasion_regression.cjs` 통과, 생성기 `--check` 통과. 기존 비스킬 보상 599행은 변경 전 데이터와 동일하다. `git diff --check` 통과. 모두 로컬 검사이며 Maker 실행 증거는 아니다.
 
 ### 시연 클라이언트 연결 수정
 
-`MonsterSkillCatalogLogic.EnsureLoaded`의 `MonsterFullData` 대조는 서버에서만 수행한다. 클라이언트는 공개 `MonsterSkillData`만 읽어 106종을 표시한다. 서버 전용 드롭 표는 공개하지 않고, 생성기가 실제 스킬북 행에서 확률·수량·등급 제한만 `dropSummary`에 투영한다. `SkillShowcaseUILogic`은 원본 목록을 복사하여 재진입 시 캐시 중복을 방지한다. 새 정보 보기는 재생·보유·저장을 변경하지 않는다. 로컬 검사 19개 및 생성기 정합 검사 통과; Maker 화면/연출 재생은 미검증이다.
+`MonsterSkillCatalogLogic.EnsureLoaded`의 `MonsterFullData` 대조는 서버에서만 수행한다. 클라이언트는 공개 `MonsterSkillData`만 읽어 106종을 표시한다. 서버 전용 드롭 표는 공개하지 않고, 생성기가 실제 스킬북 행에서 확률·수량·등급 제한만 `dropSummary`에 투영한다. `SkillShowcaseUILogic`은 원본 목록을 복사하여 재진입 시 캐시 중복을 방지한다. 새 정보 보기는 재생·보유·저장을 변경하지 않는다. 후속 중복 거부 검사 포함 로컬 검사 20개 및 생성기 정합 검사 통과. Maker 시연 진입·대표 연출 재생을 확인했으며 전체 화면의 개별 품질 검수는 남아 있다.
 
 ## 누적 작업 기록
 

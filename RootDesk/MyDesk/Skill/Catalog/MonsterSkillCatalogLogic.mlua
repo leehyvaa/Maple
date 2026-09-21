@@ -10,7 +10,7 @@ script MonsterSkillCatalogLogic extends Logic
 		local data = _DataService:GetTable("MonsterSkillData")
 		if data == nil or data:GetRowCount() < 1 then return false end
 		local validateMonsters = self:IsServer()
-		local expected, rules, order = {}, {}, {}
+		local expected, rules, order, visualOwners = {}, {}, {}, {}
 		if validateMonsters then
 			local monsters = _DataService:GetTable("MonsterFullData")
 			if monsters == nil or data:GetRowCount() ~= monsters:GetRowCount() then return false end
@@ -55,6 +55,13 @@ script MonsterSkillCatalogLogic extends Logic
 			for _, key in ipairs({"casterRuid","hitRuid","iconRuid"}) do
 				local ruid = data:GetCell(row,key) or ""
 				if ruid ~= "" and (#ruid ~= 32 or string.match(ruid,"^[0-9a-f]+$") == nil) then return false end
+				if ruid ~= "" then
+					if visualOwners[ruid] ~= nil and visualOwners[ruid] ~= id then
+						log_error("DE-MONSTER-SKILL DUPLICATE_VISUAL skill="..id.." owner="..visualOwners[ruid])
+						return false
+					end
+					visualOwners[ruid] = id
+				end
 			end
 			local tags = {"monster",kind == "PASSIVE" and "passive" or "active"}
 			if grade == "ULTIMATE" then table.insert(tags,"ultimate") end
@@ -63,7 +70,7 @@ script MonsterSkillCatalogLogic extends Logic
 				target_selector=data:GetCell(row,"selector"),target_params={hitType=p.targets > 1 and not p.chain and "AREA" or "SINGLE",maxTargets=p.targets},
 				effects={{op=kind == "PASSIVE" and "MONSTER_PASSIVE" or "MONSTER_STRIKE",skillId=id,parameters=p}},
 				description=data:GetCell(row,"description"),synergy=data:GetCell(row,"synergy"),casterRuid=data:GetCell(row,"casterRuid"),
-				hitRuid=data:GetCell(row,"hitRuid"),iconRuid=data:GetCell(row,"iconRuid"),visualName=data:GetCell(row,"visualName"),visualStatus="ALTERNATIVE",
+				hitRuid=data:GetCell(row,"hitRuid"),iconRuid=data:GetCell(row,"iconRuid"),visualName=data:GetCell(row,"visualName"),visualStatus=data:GetCell(row,"visualStatus"),
 				dropSummary=data:GetCell(row,"dropSummary") or ""}
 			rules[id] = rule table.insert(order,id) expected[monster] = nil
 		end
@@ -95,6 +102,6 @@ script MonsterSkillCatalogLogic extends Logic
 		local rule = self:Get(id)
 		if rule == nil then return "" end
 		return rule.monsterName.." · "..(rule.kind == "PASSIVE" and "패시브" or rule.grade == "ULTIMATE" and "궁극" or "액티브")
-			.."\nLv1 기준: "..rule.description.."\n대체 연출: "..rule.visualName.."\n추천 조합: "..rule.synergy.." (추가 시너지 미적용)"
+			.."\nLv1 기준: "..rule.description.."\n전용 연출: "..rule.visualName.."\n추천 조합: "..rule.synergy.." (추가 시너지 미적용)"
 	end
 end
