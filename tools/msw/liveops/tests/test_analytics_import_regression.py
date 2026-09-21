@@ -143,7 +143,7 @@ class ImportRegressionTests(unittest.TestCase):
         payload = path.read_bytes()
         for private in (PROFILE, NICKNAME, SAVE_ONLY, SECRET):
             with self.subTest(private=private):
-                self.assertNotIn(private.encode('utf-8'), payload)
+                self.assertFalse(private.encode('utf-8') in payload, 'Private value remains in analytics SQLite')
         self.assertEqual(documents, before)
         scope = canonical(['w', 'MAKER'])
         subjects = list(db.execute('SELECT subject_key,display_label FROM users'))
@@ -180,7 +180,7 @@ class ImportRegressionTests(unittest.TestCase):
             data = zipped.read('data/analytics.sqlite')
             for private in (PROFILE, NICKNAME, SAVE_ONLY, SECRET):
                 with self.subTest(private=private):
-                    self.assertNotIn(private.encode('utf-8'), data)
+                    self.assertFalse(private.encode('utf-8') in data, 'Private value remains in packaged SQLite')
 
 
 if __name__ == '__main__':
