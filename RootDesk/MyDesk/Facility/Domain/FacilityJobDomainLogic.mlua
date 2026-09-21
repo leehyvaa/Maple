@@ -326,6 +326,9 @@ script FacilityJobDomainLogic extends Logic
 		if lifecycleRule == nil or maximumUniqueSkillLevel < 1 then
 			return { ok = false, code = "LIFECYCLE_RULE_INVALID" }
 		end
+		_UniqueSkillEvolutionCatalogLogic:NormalizeSelection(character)
+		local unlockedAfterPromotion = math.min(maximumUniqueSkillLevel,
+			math.max(character.uniqueSkillLevel, character.promotion + 2))
 		character.promotion += 1
 		character.potential = math.min(lifecycleRule.promotionPotentialCap,
 			character.potential + _FacilityTrainingPolicyLogic:GetPotentialGain(character.potential))
@@ -336,7 +339,8 @@ script FacilityJobDomainLogic extends Logic
 			-- Overflow already granted run mastery at settlement; only consume the banked character XP.
 			_SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, 0, "promotion-overflow:" .. job.jobId)
 		end
-		character.uniqueSkillLevel = math.min(maximumUniqueSkillLevel, character.uniqueSkillLevel + 1)
+		-- Overflow experience can normalize the character again; never unlock twice in that path.
+		character.uniqueSkillLevel = unlockedAfterPromotion
 		local candidateTag = _FacilityScoutPolicyLogic:RollPersonalityTag(
 			_DeterministicRandomLogic:LegacyFacilityPersonalitySeedV1(job.seed, 1))
 		if candidateTag == (character.personalityTag or "") then

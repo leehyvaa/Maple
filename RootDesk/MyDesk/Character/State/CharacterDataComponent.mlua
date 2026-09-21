@@ -80,6 +80,9 @@ script CharacterDataComponent extends Component
 		if character.displayName ~= nil and type(character.displayName) ~= "string" then
 			return false
 		end
+		if character.equippedUniqueSkillId ~= nil and type(character.equippedUniqueSkillId) ~= "string" then
+			return false
+		end
 		if character.baseName ~= nil and type(character.baseName) ~= "string" then
 			return false
 		end
@@ -468,6 +471,34 @@ script CharacterDataComponent extends Component
 				return
 			end
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EquipUniqueSkill(string characterId, string skillId, integer expectedVersion, string clientActionId, boolean hasActiveJob)
+		-- A selection changes neither the lineage nor its unlock history and is versioned with the roster.
+		local data = self:CreateWorkingCopy()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0 } end
+		if data.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion }
+		end
+		local character = nil
+		for _, entry in ipairs(data.characters or {}) do
+			if entry.characterId == characterId then character = entry break end
+		end
+		local code = _UniqueSkillEvolutionCatalogLogic:ValidateSelection(character, skillId, hasActiveJob)
+		if code ~= "OK" then return { ok = false, code = code, version = data.dataVersion } end
+		if character.equippedUniqueSkillId == skillId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
+		end
+		character.equippedUniqueSkillId = skillId
+		character.equipmentVersion = (character.equipmentVersion or 0) + 1
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		self:RestorePayload(_HttpService:JSONEncode(data))
+		return { ok = true, code = "OK", version = data.dataVersion, mutated = true }
 	end
 
 	@ExecSpace("ServerOnly")

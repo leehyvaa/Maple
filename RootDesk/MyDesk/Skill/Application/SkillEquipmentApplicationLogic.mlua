@@ -24,6 +24,31 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table EquipUniqueSkill(Entity owner, string characterId, string skillId, integer expectedVersion, string clientActionId)
+		-- Reuse roster persistence and the existing account operation guard; never charge a skill stone.
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local jobs = owner:GetComponent("script.PendingJobComponent")
+		if characters == nil or jobs == nil then
+			return self:Result(owner, { ok = false, code = "DOMAIN_MISSING", version = expectedVersion })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then return self:Result(owner, unitOfWork) end
+		local result = characters:EquipUniqueSkill(characterId, skillId, expectedVersion, clientActionId,
+			jobs:HasActiveJobForCharacter(characterId))
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "UNIQUE_SKILL_EQUIP", forceSave = false })
+			if not committed.ok then
+				return self:Result(owner, { ok = false, code = "SAVE_FAILED", version = expectedVersion })
+			end
+			log("DE-SKILL UNIQUE_EQUIPPED skill=" .. skillId .. " version=" .. tostring(result.version))
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildSkillContext(table character, any inventory)
 		local inventoryHandle = inventory
 		-- Builds skill context from validated input without changing authority.

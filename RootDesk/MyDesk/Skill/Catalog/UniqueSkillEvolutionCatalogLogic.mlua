@@ -98,6 +98,60 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		return _MasterDataValueLogic:CopyValue(self.Order)
 	end
 
+	method integer GetUnlockedLevel(table character)
+		-- Preserve every previously unlocked stage, including legacy promotion/level mismatches.
+		return math.max(1, math.min(5, math.floor(math.max(tonumber(character.uniqueSkillLevel) or 1,
+			(tonumber(character.promotion) or 0) + 1))))
+	end
+
+	method table GetEquipped(table character)
+		-- An absent selection keeps the skill used before the selection feature was introduced.
+		local unlocked = self:GetUnlockedLevel(character)
+		local family = self:Get(character.uniqueSkillId or "", unlocked)
+		if family == nil then return nil end
+		local selected = self:Get(character.equippedUniqueSkillId or "", 1)
+		if selected ~= nil and selected.id == family.id and selected.stage <= unlocked
+			and selected.stageSkillId == character.equippedUniqueSkillId then return selected end
+		return self:Get(family.id, math.max(1, math.min(unlocked, tonumber(character.uniqueSkillLevel) or 1)))
+	end
+
+	method boolean NormalizeSelection(table character)
+		-- Store the family, highest unlocked stage and equipped stage independently.
+		local equipped = self:GetEquipped(character)
+		if equipped == nil then return false end
+		local unlocked = self:GetUnlockedLevel(character)
+		local changed = character.uniqueSkillId ~= equipped.id or character.uniqueSkillLevel ~= unlocked
+			or character.equippedUniqueSkillId ~= equipped.stageSkillId
+		character.uniqueSkillId = equipped.id
+		character.uniqueSkillLevel = unlocked
+		character.equippedUniqueSkillId = equipped.stageSkillId
+		return changed
+	end
+
+	method table GetUnlockedSkills(table character)
+		-- Return independently selectable skills in lineage order, without granting general slots.
+		local result = {}
+		local family = self:Get(character.uniqueSkillId or "", 1)
+		if family == nil then return result end
+		for stage = 1, self:GetUnlockedLevel(character) do table.insert(result, self:Get(family.id, stage)) end
+		return result
+	end
+
+	method string ValidateSelection(table character, string skillId, boolean hasActiveJob)
+		-- Authority checks are shared by the server mutation and the maintenance UI.
+		if character == nil then return "CHARACTER_NOT_FOUND" end
+		if character.retired == true then return "CHARACTER_RETIRED" end
+		if (character.runLockId or "") ~= "" then return "CHARACTER_RUN_LOCKED" end
+		if hasActiveJob then return "CHARACTER_JOB_LOCKED" end
+		local rule = self:Get(skillId, 1)
+		local family = self:Get(character.uniqueSkillId or "", 1)
+		if rule == nil or family == nil or rule.stageSkillId ~= skillId or rule.id ~= family.id then
+			return "UNIQUE_SKILL_INVALID"
+		end
+		if rule.stage > self:GetUnlockedLevel(character) then return "UNIQUE_SKILL_LOCKED" end
+		return "OK"
+	end
+
 	method table GetPresentation(string id, integer level)
 		-- Resolve only catalogued resource keys, keeping original reference names separate.
 		local rule = self:Get(id, level)

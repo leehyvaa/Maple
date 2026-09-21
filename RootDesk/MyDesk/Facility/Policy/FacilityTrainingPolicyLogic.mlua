@@ -277,64 +277,14 @@ script FacilityTrainingPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildRetirementCandidate(table character, string skillId)
-		-- Executes the preserved BuildRetirementCandidate contract inside this bounded service.
+		-- Select one owned skill without lowering its grade; the shared list also drives the UI.
 		character = self:NormalizeCharacter(character)
-		if skillId == nil or skillId == "" then
-			return { ok = false, code = "LEGACY_SKILL_REQUIRED" }
-		end
-		local minimumSkillLevel = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("RETIREMENT_MIN_SKILL_LEVEL"))
-		if minimumSkillLevel < 2 then
-			return { ok = false, code = "RETIREMENT_SKILL_RULE_INVALID" }
-		end
-		if skillId == character.uniqueSkillId then
-			if character.uniqueSkillLevel < minimumSkillLevel then
-				return { ok = false, code = "UNIQUE_SKILL_LEVEL_LOW" }
-			end
-			local maximumUniqueLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
-			local maximumLegacyLevel = maximumUniqueLevel - 1
-			if maximumLegacyLevel < 1 then
-				return { ok = false, code = "UNIQUE_SKILL_RULE_INVALID" }
-			end
-			return { ok = true, code = "OK", skillId = skillId, source = "UNIQUE",
-				legacyLevel = math.min(maximumLegacyLevel, character.uniqueSkillLevel - 1) }
-		end
-		local ownedSlot = ""
-		local maximumSlotCount = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount()
-		for i = 1, maximumSlotCount do
-			local slot = "slot" .. tostring(i)
-			if character.skillSlots[slot] == skillId then
-				ownedSlot = slot
-				break
-			end
-		end
-		if ownedSlot == "" then
-			return { ok = false, code = "LEGACY_SKILL_NOT_OWNED" }
-		end
-		local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[ownedSlot] or nil
-		if metadata ~= nil and metadata.source == "INHERITED" then
-			local inheritedLevel = metadata.inheritedLevel or 0
-			if inheritedLevel < minimumSkillLevel then
-				return { ok = false, code = "INHERITED_SKILL_LEVEL_LOW" }
-			end
-			local legacyLevel = math.max(0, inheritedLevel - 1)
-			return { ok = true, code = "OK", skillId = skillId, source = "INHERITED", legacyLevel = legacyLevel,
-				originInstructorId = metadata.originInstructorId or "", sourceSlot = ownedSlot }
-		end
-			local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
-		if skill == nil then
+		local candidate = _SkillInheritancePolicyLogic:SelectCandidate(character, skillId)
+		if candidate.ok and _MonsterSkillCatalogLogic:Get(candidate.skillId) == nil
+			and _SkillDefinitionCatalogLogic:GetUniqueSkill(candidate.skillId) == nil then
 			return { ok = false, code = "LEGACY_SKILL_INVALID" }
 		end
-			local economy = _SkillEconomyCatalogLogic:GetGradeEconomyRule(skill.grade)
-		local legacyLevel = economy ~= nil and (economy.retirementLegacyLevel or 0) or 0
-		if legacyLevel <= 0 then
-			return { ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN" }
-		end
-		return { ok = true,
-			code = "OK",
-			skillId = skill.id,
-			source = "SLOT",
-			legacyLevel = legacyLevel,
-			sourceSlot = ownedSlot }
+		return candidate
 	end
 
 end
