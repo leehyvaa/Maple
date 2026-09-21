@@ -80,6 +80,16 @@ CLAIMABLE 전이는 보존 대상이다. `Shared/Storage/ExplorationCheckpointSt
 새 회귀는 만료 1ms 전 거부, 정확한 만료 시각의 READY 확정, 수령 및 중복 방지를 원본과 대조한다.
 7일 공개 원장에 READY delta가 없다는 사실은 별도로 남기며, 수령 성공에서 그 delta를 만들어내지 않는다.
 
+## 보물상자 원본 의존성
+
+`RuntimeAdapter._live_dependency_patch`는 원본 scheduler restore 이후 missing global만 확인해
+`TreasureChestUnlockSupportLogic`과 `TreasureChestRewardCatalogLogic`을 frozen source loader로 연결한다.
+전자는 `ResolveMiniGame → ParseUnlockArgument → TreasureChestDomainLogic.ResolveUnlock` 경로이고,
+후자는 같은 도메인의 `GetReward` 요청에서 원본 `TreasureChestRewardData`를 검증·조회한다.
+지원 클래스만 연결하면 실제 보상 지급 때 카탈로그 누락이 남으므로 두 진입을 각각 검증한다.
+원본 데이터 오류를 기본 보상으로 대체하지 않으며 기존 global/table도 덮어쓰지 않는다.
+직접 원본 메서드 회귀의 synthetic 입력은 자연 30일의 보물상자 처리 증거와 구분한다.
+
 ## 원문 변환 캐시와 실행 상태의 분리
 
 `source_recipe_cache.py`는 고정 `tools/msw/mlua_test_harness.py`의 정확한 두 regex 경계만

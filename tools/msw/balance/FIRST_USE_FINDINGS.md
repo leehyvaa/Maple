@@ -10,6 +10,9 @@
 같은 기준의 별도 재실행도 `baseline_replay_check.json`에서 세 계정 모두 일치했다.
 전체 workflow의 인수 여부는 해당 폴더의 최종 `workflow_result.json`과 recorder 종료 기록으로 판단한다.
 이 관측 문서 자체가 이후 sweep·정밀 재검증·agent-pack의 실행 완료를 대신하지 않는다.
+이후 동일 동결 도구로 일곱 보고서 workflow의 parent/child exit 0과
+`PASS_BOUNDED_FIRST_USE_EXACT_VALIDATION`까지 실제 회수했다. 상세 버전·해시와 인수 한계는
+`ACCELERATION_VALIDATION.md`의 「첫 사용 전체 workflow 실제 인수」에 기록했다.
 
 기준 snapshot:
 `327805e6ac4bfc6880ee0a4663e366b085dc5ce623b43d19102b654eba7aae62`
@@ -77,3 +80,18 @@ free/energy의 첫날에는 치료 시작 뒤 `SELECTED_CHARACTER_JOB_LOCKED`가
 1프로필당 1seed인 작은 사례이므로 모집단 P90이나 권장 운영값을 도출하지 않는다.
 이 기록이 보여 주는 기획상의 결과는 **이 고정 2일 조건에서 10 → 9가 에너지 순소모는 줄였지만
 탐험·리그·성장 관측치는 늘리지 않았다는 것**이다.
+
+## 별도 자연 30일 관측: 첫 승급이 없었던 이유
+
+보물상자 호스트 의존성을 수정한 뒤 원래 7일 입력을 30일로 확장한 별도 경량 실행도 완료했다.
+3계정의 탐험은 각각 34회, 리그 완료는 각각 26회이며 최종 대원 9명 모두 레벨 7/승급 0이었다.
+이 실행은 위 2일 EXACT 후보 비교와 다른 검증이며 후보의 30일 효과를 측정한 것은 아니다.
+
+원본 최대 레벨은 10이고 자동 승급 정책은 그 레벨부터 승급 요청을 만든다.
+따라서 30일에 승급이 없었던 직접 원인은 레벨 자격 미도달이다.
+첫 승급은 원본상 메소 5,000만 필요하고 재료가 없으므로, 이 사례를 첫 승급 재료 공급 부족의
+증거로 사용할 수 없다. 후속 승급에는 별도 재료가 필요하지만 이번에는 그 경로에 도달하지 않았다.
+승급 목표는 정상 CENSORED이며, 실제 승급 호스트 요청이 0건이므로 그 실행 경로는 미검증이다.
+
+상세 원본 조건과 계정별 수치는
+`runs/acceleration_treasure_regression_20260921_02/month30_promotion_boundary_read_review_v1.json`에 있다.

@@ -75,9 +75,13 @@ python -B -X utf8 -m tools.msw.balance cohort --snapshot tools/msw/balance/runs/
 
 ## 사용 범위 밖
 
-같은 입력의 30일 확장에서는 보물상자 실행 경계의 호스트 오류와 별도 워커 충돌이 실제 관측됐다.
-2일 EXACT 및 7일 경량 경로의 성공을 30일 무중단 실행 보증으로 확대하지 않는다.
-실패 원문은 `runs/acceleration_natural_month_20260921_01/terminal_review_v1.json`에 보존한다.
+같은 입력의 첫 30일 확장에서는 보물상자 호스트 의존성 누락과 별도 워커 충돌이 관측됐다.
+누락된 원본 지원 클래스와 보상 카탈로그를 연결한 후, 같은 입력의 새 30일 실행은
+3계정 모두 완료했다. 탐험 102회/리그 78회, 세 원장 PASS이며 세 프로필 모두 최종 레벨 7이다.
+출력은 `runs/acceleration_post_treasure_20260921_01/natural_month_cohort_01`에 있다.
+수정 후 원래 7일 입력도 이전 검증본과 세 프로필의 의미상 상태·원장 해시가 정확히 일치했다.
+다만 과거 native 워커 충돌의 원인은 확정하지 못했으며, 새 30일 1회의 성공을 반복 무중단 보증으로 확대하지 않는다.
+과거 실패 원문은 `runs/acceleration_natural_month_20260921_01/terminal_review_v1.json`에 그대로 보존한다.
 
 이 경로는 수천 계정의 장기 성장 분포, 반복 승급, 전체 리그 시즌, 계정 내부 crash/resume,
 인접 상태·다른 난수의 근사 정확도 또는 W2/W3·10배 속도를 인수하지 않는다.

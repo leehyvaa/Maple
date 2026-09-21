@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import copy
+import faulthandler
 import gzip
 import hashlib
 import json
@@ -157,10 +158,12 @@ def _publish_account(job: dict[str, Any], account: dict[str, Any], attempt: Path
     public["resource_ledger"]["flows_file"] = {"path": flow_path.name, "sha256": file_hash(flow_path)}
     public["resource_ledger"].pop("flows", None)
     atomic_json(attempt / "account.json", public)
+    artifact_names = ["account.json", "events.jsonl.gz", "resource_flows.jsonl.gz"]
+    if (attempt / "ATTEMPT_STARTED.json").is_file():
+        artifact_names.append("ATTEMPT_STARTED.json")
     descriptor = {**job, "status": account["status"], "contract_hash": _WORKER["contract_hash"],
                   "directory": str(attempt.relative_to(_WORKER["output"]).as_posix()),
-                  "files": {name: file_hash(attempt / name) for name in
-                            ("account.json", "events.jsonl.gz", "resource_flows.jsonl.gz")},
+                  "files": {name: file_hash(attempt / name) for name in artifact_names},
                   "semantic_sha256": semantic_digest.hexdigest(), "event_count": event_count,
                   "completed_runs": account.get("metrics", {}).get("completed_runs", 0),
                   "league_matches_completed": account.get("metrics", {}).get("league_matches_completed", 0),
@@ -177,6 +180,19 @@ def _run_job(job: dict[str, Any]) -> dict[str, Any]:
     job_root = ctx["output"] / "accounts" / job["job_id"]
     job_root.mkdir(parents=True, exist_ok=True)
     attempt = Path(tempfile.mkdtemp(prefix="attempt-", dir=job_root))
+    profile = ctx["scenario"]["profiles"][job["profile_index"]]
+    atomic_json(attempt / "ATTEMPT_STARTED.json", {
+        "schema_version": 1,
+        "status": "STARTED_NOT_COMMITTED",
+        "diagnostic_scope": "UNCOMMITTED_DIAGNOSTIC_NOT_POPULATION_RESULT",
+        "job": copy.deepcopy(job),
+        "profile": {"id": profile["id"], "index": job["profile_index"]},
+        "contract_hash": ctx["contract_hash"],
+        "worker_pid": os.getpid(),
+        "python_version": platform.python_version(),
+        "faulthandler_enabled": faulthandler.is_enabled(),
+        "host_wall_time_unix_ms": time.time_ns() // 1_000_000,
+    })
     options = ctx["options"]
     started = time.perf_counter()
     journals = []

@@ -285,3 +285,208 @@ OS에는 Python worker의 access violation(0xc0000005)이 기록됐지만 PID와
 `terminal_review_host_ledger_distinction_v2.json`이다. 활동 감사도 exit 4이며
 `INCOMPLETE_OR_ERROR_EVIDENCE_AUDIT`, complete=0, incomplete/error=3, integrity_errors=[]다.
 이 실행은 첫 사용 EXACT workflow와 동시였고 W2/W3·속도·전체 시즌·장기 안정성 인수 자료가 아니다.
+
+## 첫 사용 전체 workflow 실제 인수
+
+`runs/acceleration_first_use_20260921_01/actual/workflow_result.json`의 최종 상태는
+**PASS_BOUNDED_FIRST_USE_EXACT_VALIDATION**이다. session 93009의 실제 parent/child 종료를 모두 회수했고
+둘 다 exit 0이었다. 별도 recorder는 `RECORDER_INTEGRITY_PASS`이고 시작·종료 도구/입력 해시가 같다.
+처음 helper import가 실패했던 session 83794는 child 미시작 preflight 실패로 보존했고,
+이를 gameplay 실행이나 성공한 새 검증으로 세지 않았다.
+
+기준, 10→9 후보, 기준 별도 재실행, sweep의 기준/9/8, 후보 별도 EXACT 재실행까지
+**7개 보고서 × 3프로필 = 21회 계정 실행**을 회수했다. 독립 유저 21명이 아니다.
+각 보고서는 모두 계정 COMPLETE, 원장 PASS, host unknown=false이며 탐험 정산은 무료/에너지/각인별
+2/2/4회였다. 기준 A/A와 후보 별도 재실행 모두 `PASS_IDENTICAL_BASELINE_REPLAY`였다.
+명시한 hard 목표 3개는 PASS, 정산 6회/첫 승급의 soft 목표 6개는 OBSERVED FAIL을 유지했다.
+9/8 sweep의 FEASIBLE은 명시 hard 목표만의 판정이고, 목표 전체 달성이나 권장 운영값을 뜻하지 않는다.
+agent-pack은 `READY_FOR_EVIDENCE_BASED_AGENT_REVIEW`이며 원문 의도·수치 근거를 연결했다.
+
+workflow wall-time은 3610.4209134s, recorder wall-time은 3613.625s다.
+다른 검증과 동시 실행됐으므로 단독 성능·10배 가속·대량 처리량 인수로 쓰지 않는다.
+EXACT 실행에 모델 bank는 사용하지 않았고 model_hashes={}를 명시했다.
+
+workflow_result SHA256:
+`6a38afb3d3ea9464b6713655617e63f0047a75880a095fd22a6ac28058ebb92d`
+
+종료 후 `validated_source_archive/`에 이 실행의 도구 42/테스트 35/시나리오 14개,
+총 91개 원문 bytes를 별도 보관했다. 시작=종료=복사본 해시 일치를 확인했으며,
+archive manifest SHA256은 `6419efdb6da178713524af1eca66365e4977785f93cc7edef02234408ed9e02b`다.
+이 보관본은 재실행 결과가 아니며, 이후 장기 경로 수정본과 이번 검증 버전을 구분하기 위한 기록이다.
+
+이번 인수는 보물상자 지원 클래스 추가 수정 전의 2일 EXACT 범위다.
+30일 워커 충돌, 전체 시즌, 반복 승급, W2/W3, 넓은 근사 정확도, 계정 내부 임의 시점 재개를
+이 인수에 포함하지 않는다. 실제 기획 질문의 관측 해석은 `FIRST_USE_FINDINGS.md`에 있다.
+
+## 보물상자 누락 분리 및 워커 진단 보강
+
+`runs/acceleration_treasure_dependency_20260921_01/probe_result_v2.json`의 원본 호스트 재현에서
+누락된 것은 `ParseUnlockArgument` 하나가 아니라 `_TreasureChestUnlockSupportLogic` global 전체였다.
+정확한 frozen probe는 baseline 내부 사본(SHA `8844cae2160c21a1af982c4ea5e936a28f2455b5ea1d5c820266c003090b0056`)이다.
+root의 shared probe를 수정하자는 초기 draft는 철회했고 실제 적용하지 않았다.
+수정은 `runtime_adapter.py`의 기존 load-if-missing 목록에 원본 지원 클래스를 연결하는 방식이다.
+보물상자 reward/token 규칙이나 기존 global을 덮어쓰지 않는다.
+
+원인 분리용 consumed-node 호출은 원본의 `NODE_CONSUMED` 거부를 확인한 음성/진입 검사이며,
+자연 보물상자 보상 성공이 아니다. 최종 원본 보상·중복 방지 회귀와 실제 자연 실행은 별도 기록한다.
+
+수정 전 별도 단일 각인 프로필 11일 prefix를
+`runs/acceleration_worker_crash_prime_20260921_01/`에서 `-X faulthandler`, workers=1로 실행했다.
+session 22310 / child PID 23584는 **exit 0 / 175.9360413s / 1계정 COMPLETE / 탐험 15회 / 리그 10회**였다.
+전투는 193회(재사용 13/원본 180), 최대 관측 worker lifetime working set은 637,374,464 bytes였다.
+도구·입력·bank 해시는 시작/종료가 같았고 stderr는 비어 있었다.
+단일 프로필·11일에 한정해 충돌이 재현되지 않은 것이며 30일/다중 워커 충돌의 해결 증거가 아니다.
+
+`cohort_runner.py`는 이제 게임 호출 전에 `ATTEMPT_STARTED.json`에 실제 job/profile/PID,
+Python 버전, faulthandler 활성 여부와 호스트 wall-clock 밀리초를 기록한다.
+상태는 `STARTED_NOT_COMMITTED`이며 진단 자료이지 완료 계정 결과가 아니다.
+완료 시 파일 해시에만 포함하며 계정 의미 해시·원장·재시도·UNKNOWN 판정을 바꾸지 않는다.
+faulthandler를 전역에서 켜거나 끄지 않으며 게임/server 시각도 바꾸지 않는다.
+
+새 storage 진단 3개와 기존 cohort 5개의 집중 회귀는 **8 tests / 0.682s / OK / exit 0**이었다.
+자료는 `runs/acceleration_worker_metadata_20260921_01/validation_01/`에 있다.
+게임 호출 전 기록 존재, 예외 전파와 no-COMMITTED/UNKNOWN 보존, 기록 변조 거부,
+PID/호스트 시각 차이가 계정 의미 해시를 바꾸지 않음을 확인했다.
+이 변경은 충돌의 프로필 귀속을 돕는 진단 보강이며 native 충돌 자체의 수정이라고 부르지 않는다.
+
+보물상자 집중 회귀는 `runs/acceleration_treasure_regression_20260921_02/`에 기록했다.
+첫 실행은 5 tests / 31.454s / exit 1이었다. 지원 클래스는 연결됐지만 실제 보상 카탈로그가
+호스트에 없어 2개 검사가 실패했으며, 테스트 fixture에 수동 주입하지 않고 실제 호스트 로더를 보강했다.
+두 번째 실행은 5 tests / 31.111s / exit 1이었다. 원본 지급은 성공했으나 새 테스트가
+반환 객체에 없는 보상 필드를 참조했다. 원본 `party.lastTreasureChestReward`와 실제 재고 변화 대조로
+테스트를 정정했으며 키 소비·노드 소비·중복 미지급 검사를 유지했다.
+
+최종 실행은 **5 tests / 26.891s / OK / exit 0**이다. 원본 토큰/종류/점수 경계, 기존 global 보존,
+실제 원본 보상·키 소비·노드 소비, 동일 토큰 재요청의 지급 상태 불변, missing dependency의 호스트 실패를 검증했다.
+원본 자원 ID와 지급 record를 사용하며 고정 성공 stub나 보상 기본값을 넣지 않았다.
+세 실행의 실패와 성공 원문은 각각 별도 보존돼 있다. 이는 synthetic 직접 메서드 회귀이며
+자연 30일/다중 워커 성공을 대신하지 않는다.
+
+최종 도구 SHA256: `runtime_adapter.py`
+`33f3fc7d7520f10ae9a43f1cc65bb1feb52fd0b89615e4534511daa2db52d8de`,
+`cohort_runner.py` `6fa4c751bc172125198667364fcca29efb2ffe47499683ea931ab4a5489808ee`.
+새 테스트 SHA256: `test_treasure_host_dependencies.py`
+`b5357c0bff586ad9a60ae00a697a762f589fd111482fa8cbb3a1b3c0294546dd`,
+`test_worker_attempt_diagnostics.py` `332b44ae4dc6f1b11654d633b14b07208defab1033b8dfc8447da86f91d98c89`.
+
+## 보물상자 수정 후 자연 30일 — 3계정 완료
+
+`runs/acceleration_post_treasure_20260921_01/natural_month_cohort_01`은 원래 실패한 30일 입력을
+변경하지 않고 새 계정·새 출력으로 실행한 결과다. 기존 오류 계정을 복구하거나 재시도하지 않았다.
+session 8926 / child PID 26384의 실제 종료는 **exit 0 / wrapper 476.5886501s**였다.
+cohort 내부 invocation은 471.8828336s이며 3/3 COMPLETE, 오류 계정 0이었다.
+recorder는 `runs/acceleration_autoheal_repair_20260921_01/natural_month_post_treasure_01/`에 있다.
+시작·종료의 도구·테스트·시나리오와 명시 입력/bank SHA가 같고 `accepted_frozen_execution=true`다.
+
+실제 작업량은 탐험 정산 **102회**, 리그 완료 **78회**, 전투 **1,331회**다.
+전투 재사용은 **72회(5.4095%)**, 원본 보충은 **1,259회**다. wrapper 전체 시간으로 나눈
+관측 처리량은 탐험 정산 약 12.84회/분, 리그 완료 약 9.82회/분이다.
+사전 계산 비용은 이 시간에 포함되지 않았고 같은 작업의 EXACT 대조 시간도 없으므로 가속 배수를 산출하지 않는다.
+최대 관측 단일 worker lifetime peak는 925,630,464 bytes(882.75 MiB)이며,
+동시 전체 메모리 peak는 측정하지 않았다. lifetime peak를 더해 동시 메모리인 것처럼 보고하지 않는다.
+
+| 프로필 | 탐험 정산 | 리그 완료/시도 | 치료 시작/수령 완료 | 최종 세 대원 | 승급 |
+|---|---:|---:|---:|---|---:|
+| free | 34 | 26/30 | 29/29 | 각각 레벨 7, 경험치 760, 부상 없음 | 0 |
+| energy_budget | 34 | 26/30 | 29/29 | 각각 레벨 7, 경험치 760, 부상 없음 | 0 |
+| engraving_budget | 34 | 26/30 | 20/20 | 각각 레벨 7, 경험치 676, 부상 없음 | 0 |
+
+세 원장은 모두 PASS, 최종 상태는 OBSERVED_AT_HORIZON, host_state_unknown=false다.
+관측 기간과 의미 있는 활동일은 각각 90계정-일이지만, 탐험/리그 완료가 있는 날은 78계정-일이다.
+정상 부상/작업 잠금 및 LEVELUP_PENDING 치료 거부는 오류로 숨기거나 재화를 추가해 제거하지 않았다.
+공개 events에는 치료 READY delta가 없으므로 여전히 NOT_OBSERVED/null로 남긴다.
+치료 수령과 HEAVY→NONE은 관측됐으며, 정확한 READY 시각은 별도 원본 단위 회귀의 범위다.
+
+세 계정의 탐험은 모두 DUN_LOW_FOREST이며 던전 전환은 0회다.
+리그는 첫 시즌 생성 뒤 BRONZE/REGULAR/currentRound=27, seasonIndex=1,
+seasonHistory 항목 0으로 끝났다. 따라서 전체 시즌·반복 승급·던전 전환을 완료했다고 부르지 않는다.
+settlement_6, level_2, expedition_2는 REACHED이고 promotion_1과 diamond는 CENSORED다.
+이 새 성공 실행에는 UNKNOWN 목표가 없지만, 과거 실패 실행의 UNKNOWN은 그대로 보존한다.
+
+free의 이전 오류 시각 1415400000ms에서 새 committed EXPEDITION은 OK/completed=true이며
+원본 scheduler/Advance/정산 실행이 기록돼 있다. 원장에도 실제 탐험 순변화가 있다.
+다만 공개 출력에 TreasureChest/ResolveMiniGame 식별자가 없어, 그 순변화를 보물상자 보상에
+직접 귀속시키지는 않는다. 보물상자 보상·중복 방지는 원본 직접 메서드 회귀에서 별도로 검증했다.
+
+감사는 기존 activity_audit CLI로 실행했고 **exit 0 / 2.2800333s / COMPLETE_EVIDENCE_AUDIT**였다.
+모든 COMMITTED의 metadata/account/events/flows 파일 해시가 실제 bytes와 같으며 integrity_errors=[]다.
+`runs/acceleration_worker_metadata_20260921_01/month30_audit_summary.json`에 세 프로필 상세를 기록했다.
+감사 원문 SHA는 `8b545624feff2786785a14b79c6f6e7d8320e70add14a75ba2d75c7396885c4f`,
+요약 SHA는 `11a56b117d4d76acd7951a89611577b8027dafb8d5696e5d0657176d0f0fb14f`다.
+
+이 30일 실행에서 과거 native worker 충돌은 재현되지 않았다. 그 충돌의 원인을 수정했다고
+확정한 것은 아니며, W2/W3·반복 안정성·10배·다른 상태 근사 정확도 인수로 확대하지 않는다.
+
+## 수정 전후 7일 회귀 — 상태·원장 정확 일치
+
+같은 원래 7일 입력을 새 도구로 실행한 session 10333은 **exit 0 / 147.7023562s**,
+3계정 COMPLETE / 탐험 28회 / 리그 19회였다. 시작·종료 해시는 같았다.
+출력은 `runs/acceleration_post_treasure_20260921_01/natural_week_cohort_01`이고,
+recorder는 `runs/acceleration_autoheal_repair_20260921_01/natural_week_post_treasure_01/`이다.
+이 실행은 새 전체 회귀와 동시였으므로 이전 128.0698s와 단독 속도 비교를 하지 않는다.
+
+기존 accepted `natural_week_cohort_02`와 새 계정 3개를 읽기 대조한 결과,
+6계정의 COMMITTED/원장/host 상태가 모두 정상이며 세 프로필 모두
+**semantic_sha256 및 resource_flows.jsonl.gz SHA256이 정확히 같았다**.
+semantic_value는 host_timing_ms/hostTimingMs만 제외하며 게임 시각과 경제 필드를 제외하지 않는다.
+
+scenario, snapshot, bank는 같지만 도구의 runtime_adapter.py와 cohort_runner.py 두 파일이 다르다.
+따라서 계약 해시는 다르며 `CROSS_VERSION_SOURCE_REGRESSION_SAME_INPUT`으로 기록했다.
+동일 도구의 paired-input 계약을 우회하거나 이번 비교를 다른 상태 근사 정확도 인증으로 부르지 않았다.
+근거는 `runs/acceleration_treasure_regression_20260921_02/week_postfix_parity_v1.json`,
+SHA `a1e72407fc9c7b1667299641f19f41c186ed5324d74d11389bfa674e6d238d9f`다.
+
+### 30일의 승급 미달성 원인
+
+완료 계정과 원본 표를 읽기 대조했다. auto_promote는 세 프로필 모두 true지만
+`player_policies.plan_maintenance`는 원본 최대 레벨인 **10**에 도달한 뒤에만
+승급 작업·재화 조건을 검사한다. 최종 9대원은 모두 레벨 7이고 START_PROMOTION 요청은 0건이다.
+따라서 이번 승급 미관측은 **승급 자격에 도달하기 전 관측 기간 종료**이며 호스트 실행 오류가 아니다.
+동시에 승급 호스트 경로 자체를 이번 30일 실행이 검증한 것도 아니다.
+
+첫 승급 PROMOTE_0의 원본 비용은 메소 5,000, 재료 없음, 소요시간 0이다.
+세 계정의 마지막 메소는 각각 66,665 / 99,984 / 97,390이지만 자격 레벨 검사 뒤의
+재화 검사까지 진입하지 않았다. 후속 승급 재료가 부족할 수 있다는 별도 관측으로
+첫 승급이 없었던 원인을 설명하지 않는다. 미래 승급 시점도 이 결과에서 확정하지 않는다.
+근거는 `runs/acceleration_treasure_regression_20260921_02/month30_promotion_boundary_read_review_v1.json`,
+SHA `08b6da668d5f302dc8626bfe3e138384984ef7980b7c52576010c426bfc0c2ac`다.
+
+## 최종 수정본 표준 전체 회귀 — 228 PASS
+
+session 47411 / child PID 13828의 새 표준 단일 프로세스 discovery를 종료까지 회수했다.
+결과는 **228 tests / 1251.640s / OK / parent·child exit 0**이며 recorder wall-time은 1252.6650260s다.
+이전 220개에 새 보물상자 5개와 워커 진단 3개를 포함한 마지막 수정본의 결과다.
+실제 child 명령은 다음과 같으며 `run_parallel.py`가 아니다.
+
+```powershell
+python -B -X utf8 -X faulthandler -m unittest discover -s tools/msw/balance/tests -p "test_*.py" -v
+```
+
+기록은 `runs/acceleration_autoheal_repair_20260921_01/full_regression_02/`이다.
+guard는 BEFORE_CHILD_PROCESS_START에 캡처됐고 도구/테스트/JSON 시나리오 91개 및 명시 입력은
+시작·종료 해시가 같았다. `accepted_frozen_execution=true`다.
+stderr SHA는 `e3bc9083a6993decd4b1b05b54fab2f800e16425a052a8c370e35e42c7590a2a`,
+finish receipt SHA는 `f794313ea0ff064a01463615510dbc4355699f2551c304f3abc0f20c6ec34ba6`다.
+stdout의 감사 출력 INPUT_ERROR 2개는 예상된 음성 테스트이며, 마지막 원본 문자열 대조는
+582 mLua / 7,712 methods / 15,424 compound calls였다.
+초반에 별도 7일 cohort와 겹쳐 실행했으므로 시간을 단독 벤치마크나 이전 회귀 대비 가속 배수로 쓰지 않는다.
+
+마지막 읽기 전용 인수 검사 session 79535는 **exit 0 / PASS_EVIDENCE_INTEGRITY**였다.
+보호한 과거 31파일, baseline 1,749파일, 이전 첫 사용 원문 archive와 workflow receipt의 고정 SHA를 검증했다.
+새 7일/30일 cohort의 계약/입력/도구/COMMITTED/원장/완료/host-known 조건도 모두 같은 최종 회귀판과 일치했다.
+이전 첫 사용판 대비 도구 변경은 runtime_adapter.py, cohort_runner.py 두 파일이며,
+새 테스트 파일은 test_treasure_host_dependencies.py, test_worker_attempt_diagnostics.py 두 개다.
+
+최종 인수 JSON은 `runs/acceleration_post_treasure_20260921_01/final_evidence_v1.json`,
+SHA `8f4e5c3817efc3dfa943a5f8b721d1699b549f74e0afc9c4ffdde5bd97d21b3e`다.
+이 검사는 완료된 증거를 읽은 것이며 새로운 플레이/근사 정확도 실험이 아니다.
+
+session 32886은 이 인수 JSON의 실제 소스 91파일을 별도 `validated_source_archive/`에 보관했고 exit 0이었다.
+archive manifest SHA는 `a444e5f92272dc22441aba553234c35a1f771aee4338b016f191f618b968cc32`다.
+현재 archive는 전체 회귀가 해시한 42도구/37테스트/12 JSON 시나리오이고,
+이전 첫 사용 archive의 91개는 42도구/35테스트/14 JSON·TXT 시나리오다. 같은 파일 구성이라는 뜻은 아니다.
+두 archive 모두 원문 보존이지 그 사본을 다시 실행한 결과나 독립 배포 패키지는 아니다.
+
+첫 사용의 일곱 보고서 전체 workflow는 이전 archive판에서 완료했고, 이후 최소 호스트 수정판은
+228개 전체 회귀와 7일/30일 실제 실행 및 7일 교차 버전 정확 일치로 검증했다.
+최신 판에서 일곱 보고서 workflow 전체를 다시 실행했다고 기록하지 않는다.

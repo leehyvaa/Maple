@@ -627,6 +627,8 @@ class RuntimeAdapter:
             for name in (
                 "ManualExplorationRivalPlunderPolicyLogic",
                 "ManualExplorationActivitySupportLogic",
+                "TreasureChestUnlockSupportLogic",
+                "TreasureChestRewardCatalogLogic",
             ):
                 if g["_" + name] is None:
                     case.h.load_class(name)
