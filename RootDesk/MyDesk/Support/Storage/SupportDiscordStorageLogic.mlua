@@ -58,14 +58,84 @@ script SupportDiscordStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadDiscoveryPage(integer room)
+		-- Server-local scan. The operator list keeps its own owner and five-minute cursor.
+		if room < 1 then return {ok=true, code="OK", rows={}, finished=false, deferred=true} end
+		local scan = self._T.discovery
+		if type(scan) ~= "table" or scan.pages == nil then
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+				"SUPPORT_DISCORD_DISCOVERY", "GetPagesAndWait", nil, 0, "", 1) end)
+			local code, pages = _DataStorageService:GetGlobalDataStorage(_SupportInquiryStorageLogic.StorageName):GetPagesAndWait("inquiry")
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+			if code ~= 0 or pages == nil then
+				self._T.discovery = nil
+				return {ok=false, code="STORAGE_READ_FAILED"}
+			end
+			scan = {pages=pages, offset=1, observation=observation}
+			self._T.discovery = scan
+		end
+		local rows, scanned, finished = {}, 0, false
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		while #rows < 5 and #rows < room and scanned < 50 do
+			local items = scan.pages:GetCurrentPageDatas()
+			if scan.offset > #items then
+				if scan.pages.IsLastPage then finished = true break end
+				pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(scan.observation) end)
+				local pageCode = scan.pages:LoadNextPageAndWait()
+				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(scan.observation, pageCode, "") end)
+				if pageCode ~= 0 then
+					self._T.discovery = nil
+					return {ok=false, code="STORAGE_READ_FAILED"}
+				end
+				scan.pages:MoveToNextPageAndWait()
+				scan.offset = 1
+				scanned = scanned + 1
+			else
+				local item = items[scan.offset]
+				local actionable = false
+				local key = nil
+				local success, ticket = pcall(function() return _HttpService:JSONDecode(item.Value) end)
+				if success and type(ticket) == "table" and ticket.schemaVersion == 1
+					and type(ticket.expiresAtUtcMs) == "number" and ticket.expiresAtUtcMs > now
+					and (ticket.noticeVersion == 5 or ticket.noticeVersion == 6 or ticket.noticeVersion == 7)
+					and _SupportInquiryPolicyLogic:IsTicketKey(ticket.ticketId) then
+					local state = ticket.discord
+					local settled = type(state) == "table" and (state.state == "SENT" or state.state == "BLOCKED")
+					local waiting = type(state) == "table" and (state.nextAttemptAtUtcMs or 0) > now
+					if type(state) == "table" and not settled and not waiting then
+						actionable = true
+						key = ticket.ticketId
+					end
+				end
+				if actionable and #rows >= room then break end
+				if actionable then table.insert(rows, key) end
+				scan.offset = scan.offset + 1
+				scanned = scanned + 1
+			end
+		end
+		if finished then self._T.discovery = nil end
+		return {ok=true, code="OK", rows=rows, finished=finished}
+	end
+
+	@ExecSpace("ServerOnly")
 	method void Discover()
-		-- Reuse the bounded, observed inquiry cursor; no session ownership or server election.
-		self._T.cursorOwner=self._T.cursorOwner or {}
-		local result=_SupportInquiryStorageLogic:List(self._T.cursorOwner,self._T.cursor or "")
-		if not result.ok then self._T.cursor="" return end
-		for _,row in ipairs(result.rows or {}) do self:Queue(row.ticketId) end
-		self._T.cursor=result.cursor or ""
-		if self._T.cursor=="" then self._T.discoverAfter=_UtilLogic.ElapsedSeconds+300 end
+		-- Continues the open scan. A full pass waits before starting again; a read failure does not count as done.
+		self._T.pending = self._T.pending or {}
+		local room = 100 - #self._T.pending
+		if room < 1 then return end
+		local result = self:ReadDiscoveryPage(room)
+		if not result.ok then
+			log_warning("DE-SUPPORT DISCORD_DISCOVERY_RETRY")
+			return
+		end
+		local seen = {}
+		for _, key in ipairs(self._T.pending) do seen[key] = true end
+		for _, key in ipairs(result.rows or {}) do
+			if not seen[key] then self:Queue(key) seen[key] = true end
+		end
+		if result.finished then self._T.discoverAfter = _UtilLogic.ElapsedSeconds + 300 end
+		log("DE-SUPPORT DISCORD_DISCOVERY queued=" .. tostring(#(result.rows or {})) .. " finished=" .. tostring(result.finished == true))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -139,6 +209,6 @@ script SupportDiscordStorageLogic extends Logic
 	method void OnEndPlay()
 		-- Pending delivery remains in MSW; discard only process-local state and secret cache.
 		self._T.config=nil self._T.configUntil=0 self._T.pending=nil
-		self._T.cursorOwner=nil self._T.cursor="" self._T.busy=false self._T.nextTick=0
+		self._T.cursorOwner=nil self._T.cursor="" self._T.discovery=nil self._T.busy=false self._T.nextTick=0
 	end
 end
