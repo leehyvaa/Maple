@@ -1,0 +1,115 @@
+test_bootstrap_preserves_replay_route_across_repeated_hud_results (__main__.LiveReplayUIRegression.test_bootstrap_preserves_replay_route_across_repeated_hud_results) ... ok
+test_failed_ack_reloads_then_retries_without_replaying_or_advancing (__main__.LiveReplayUIRegression.test_failed_ack_reloads_then_retries_without_replaying_or_advancing) ... ERROR
+test_failed_manual_ack_requests_durable_detail_instead_of_locked_map (__main__.LiveReplayUIRegression.test_failed_manual_ack_requests_durable_detail_instead_of_locked_map) ... ok
+test_help_return_does_not_ack_an_unplayed_battle (__main__.LiveReplayUIRegression.test_help_return_does_not_ack_an_unplayed_battle) ... ok
+test_hidden_map_does_not_advance (__main__.LiveReplayUIRegression.test_hidden_map_does_not_advance) ... ok
+test_invalid_success_payload_stops_automatic_steps (__main__.LiveReplayUIRegression.test_invalid_success_payload_stops_automatic_steps) ... ok
+test_manual_command_blocked_by_pending_battle_reloads_its_replay (__main__.LiveReplayUIRegression.test_manual_command_blocked_by_pending_battle_reloads_its_replay) ... ok
+test_recovery_is_bounded_and_loading_does_not_reset_failure_count (__main__.LiveReplayUIRegression.test_recovery_is_bounded_and_loading_does_not_reset_failure_count) ... ERROR
+test_replay_completion_is_queued_until_takeover_request_finishes (__main__.LiveReplayUIRegression.test_replay_completion_is_queued_until_takeover_request_finishes) ... ERROR
+test_takeover_click_during_request_is_preserved (__main__.LiveReplayUIRegression.test_takeover_click_during_request_is_preserved) ... ERROR
+
+======================================================================
+ERROR: test_failed_ack_reloads_then_retries_without_replaying_or_advancing (__main__.LiveReplayUIRegression.test_failed_ack_reloads_then_retries_without_replaying_or_advancing)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\ui\live_auto_replay_ui_regression.py", line 76, in test_failed_ack_reloads_then_retries_without_replaying_or_advancing
+    self.lua.execute('''
+    ~~~~~~~~~~~~~~~~^^^^
+        live.DeferredAcknowledgement='job:1';view.RequestPhase='COMMAND:AUTO_ACK_REPLAY'
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<8 lines>...
+        assert(#routes==0)
+        ^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:12: attempt to index a nil value (global '_SupportDiagnosticLogic')
+stack traceback:
+	[string "<python>"]:6: in main chunk
+	[string "<python>"]:13: in method 'Poll'
+	[string "<python>"]:12: in method 'Send'
+
+======================================================================
+ERROR: test_recovery_is_bounded_and_loading_does_not_reset_failure_count (__main__.LiveReplayUIRegression.test_recovery_is_bounded_and_loading_does_not_reset_failure_count)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\ui\live_auto_replay_ui_regression.py", line 100, in test_recovery_is_bounded_and_loading_does_not_reset_failure_count
+    self.lua.execute('''
+    ~~~~~~~~~~~~~~~~^^^^
+        for i=1,4 do
+        ^^^^^^^^^^^^
+    ...<14 lines>...
+        assert(live.RecoveryAt==0 and #requests==count and live.StepPaused)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:12: attempt to index a nil value (global '_SupportDiagnosticLogic')
+stack traceback:
+	[string "<python>"]:7: in main chunk
+	[string "<python>"]:13: in method 'Poll'
+	[string "<python>"]:12: in method 'Send'
+
+======================================================================
+ERROR: test_replay_completion_is_queued_until_takeover_request_finishes (__main__.LiveReplayUIRegression.test_replay_completion_is_queued_until_takeover_request_finishes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\ui\live_auto_replay_ui_regression.py", line 41, in test_replay_completion_is_queued_until_takeover_request_finishes
+    self.lua.execute('''
+    ~~~~~~~~~~~~~~~~^^^^
+        live:Resume(view)
+        ^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+        assert(#requests==1 and requests[1].command=='AUTO_ACK_REPLAY')
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:12: attempt to index a nil value (global '_SupportDiagnosticLogic')
+stack traceback:
+	[string "<python>"]:5: in main chunk
+	[string "<python>"]:18: in method 'Poll'
+	[string "<python>"]:12: in method 'Send'
+
+======================================================================
+ERROR: test_takeover_click_during_request_is_preserved (__main__.LiveReplayUIRegression.test_takeover_click_during_request_is_preserved)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\ui\live_auto_replay_ui_regression.py", line 90, in test_takeover_click_during_request_is_preserved
+    self.lua.execute('''
+    ~~~~~~~~~~~~~~~~^^^^
+        view.RequestPhase='COMMAND:AUTO_STEP'
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<4 lines>...
+        assert(#requests==1 and requests[1].command=='AUTO_TAKEOVER')
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:12: attempt to index a nil value (global '_SupportDiagnosticLogic')
+stack traceback:
+	[string "<python>"]:6: in main chunk
+	[string "<python>"]:16: in method 'Poll'
+	[string "<python>"]:12: in method 'Send'
+
+----------------------------------------------------------------------
+Ran 10 tests in 19.003s
+
+FAILED (errors=4)

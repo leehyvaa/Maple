@@ -1,0 +1,2257 @@
+diff --git a/Docs/Architecture_Guide.md b/Docs/Architecture_Guide.md
+index 7219b13e..27b5def8 100644
+--- a/Docs/Architecture_Guide.md
++++ b/Docs/Architecture_Guide.md
+@@ -1000,7 +1000,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선
+ 
+ ### 운영 관리 화면
+ 
+-`OPEN_OPERATIONS_ADMIN`은 `OperatorWorkspaceUILogic`의 전폭 `PageHost`로 연다. 기본 페이지는 계정 표다. 계정코드 정확 검색과 원정대명 포함 검색, 필터, 정렬, 이전/다음은 `OperatorPlayerDirectoryLogic.List`의 고정 `querySnapshotId`와 스캔 커서·완료 후 페이지 커서를 사용한다. 스캔이 끝나기 전에는 확정 계정 행을 반환하지 않고 `SCAN_IN_PROGRESS`와 다음 스캔 커서만 남긴다. 정렬은 검색을 만든 조건으로 한 번만 하며, 그 다음 응답부터 첫 페이지를 교체한다. 진행 중 응답의 빈 목록은 계정 행으로 선택할 수 없다. 행을 누르면 `OperatorPlayerDetailLogic` 분류 표로 본문이 바뀌고, 첫 행을 자동으로 열지 않는다. `OperatorPlayerManagementUILogic`은 `SnapshotId`를 `SnapshotProfileCode`와 함께 저장하고, 요청 계정이 같을 때만 재사용한다. `SNAPSHOT_EXPIRED`는 그 계정의 빈 스냅샷으로 최대 1회 다시 읽으며, 다른 오류는 다시 요청하지 않는다. 화면을 닫으면 진행 중 상세 요청과 스냅샷을 함께 버린다. 회수는 수량·사유를 적은 뒤 `PreviewOperatorAssetAction`의 영향 계산을 보여주고 `player-commit-` 형식의 고정 `clientActionId`로 확정한다. 검토에 없던 탐험 종료나 장착 해제가 실행 직전에 필요해지면 `REVIEW_REQUIRED`로 되돌린다. 개인 보상은 ProfileCode로 수신자를 확인하고 템플릿을 미리보기에 고정한 뒤 `QueueFrozen`으로 보낸다. 자산 복원은 작업·소유자·효과 종류가 일치하는 원 회수의 `RECLAIM` 영수증을 검증하고 그 영수증의 실제 회수 수량·장비 스냅샷으로 미리보기와 실행을 구성한다. 과거 미리보기의 INTENT 스냅샷은 복원값으로 사용하지 않는다. 복원 바인딩은 작업 ID를 고정할 뿐 완료 증거가 아니다. 미완료 복원은 같은 ID로 계정 작업 경계 안에서 재시도하고, `RESTORE` 영수증이 확인되면 자산은 다시 더하지 않고 결과 감사만 확인·보완한다. 영수증 조회 실패를 미완료로 간주하여 재지급하지 않는다. 장착·탐험·자동 탐험·보상·에너지는 복구하지 않는다. 운영 이력은 실행 운영자의 `opsadm` 원장을 작업 단위로 읽고, 상세는 INTENT와 RESULT를 함께 보여 준다. 이벤트·공지·플래그·제한·즉시 공지는 `ExecuteOperatorForm`이 기존 명령 권한과 감사를 그대로 호출한다. 고급 콘솔과 테스트 도구는 도구 페이지에만 있다. 화면 작성의 단일 기준은 `tools/msw/builders/patch_operations_admin_ui.cjs`다. 구 계정/표 패치는 이 빌더로 위임한다. 진단용 `accountinspect`와 저장 키 범위는 `Docs/Operations/Account_Inspection.md`를 따른다.
++`OPEN_OPERATIONS_ADMIN`은 `OperatorWorkspaceUILogic`의 전폭 `PageHost`로 연다. 기본 페이지는 계정 표다. 계정코드 정확 검색과 원정대명 포함 검색, 필터, 정렬, 이전/다음은 `OperatorPlayerDirectoryLogic.List`의 고정 `querySnapshotId`와 스캔 커서·완료 후 페이지 커서를 사용한다. 스캔이 끝나기 전에는 확정 계정 행을 반환하지 않고 `SCAN_IN_PROGRESS`와 다음 스캔 커서만 남긴다. 정렬은 검색을 만든 조건으로 한 번만 하며, 그 다음 응답부터 첫 페이지를 교체한다. 진행 중 응답의 빈 목록은 계정 행으로 선택할 수 없다. 행을 누르면 `OperatorPlayerDetailLogic` 분류 표로 본문이 바뀌고, 첫 행을 자동으로 열지 않는다. `OperatorPlayerManagementUILogic`은 `SnapshotId`를 `SnapshotProfileCode`와 함께 저장하고, 요청 계정이 같을 때만 재사용한다. `SNAPSHOT_EXPIRED`는 그 계정의 빈 스냅샷으로 최대 1회 다시 읽으며, 다른 오류는 다시 요청하지 않는다. 화면을 닫으면 진행 중 상세 요청과 스냅샷을 함께 버린다. 회수는 수량·사유를 적은 뒤 `PreviewOperatorAssetAction`의 영향 계산을 보여주고 `player-commit-` 형식의 고정 `clientActionId`로 확정한다. 미리보기 표는 속성 테이블이라 항목을 넣은 뒤 테이블 전체를 다시 저장한다. 감사 키가 비어 있으면 없는 기록으로 보고 새 회수 기록을 쓴다. 검토에 없던 탐험 종료나 장착 해제가 실행 직전에 필요해지면 `REVIEW_REQUIRED`로 되돌린다. 개인 보상은 ProfileCode로 수신자를 확인하고, 운영 스냅샷의 우편 제목을 고른 템플릿을 미리보기에 고정한 뒤 `QueueFrozen`으로 보낸다. Maker 비게시 플레이는 회수·장비 회수·장착 중 회수·보상 우편·예약 작업 플래그를 켠 것으로 본다. 게시 CSV 기본값은 바꾸지 않는다. 자산 복원은 작업·소유자·효과 종류가 일치하는 원 회수의 `RECLAIM` 영수증을 검증하고 그 영수증의 실제 회수 수량·장비 스냅샷으로 미리보기와 실행을 구성한다. 과거 미리보기의 INTENT 스냅샷은 복원값으로 사용하지 않는다. 복원 바인딩은 작업 ID를 고정할 뿐 완료 증거가 아니다. 미완료 복원은 같은 ID로 계정 작업 경계 안에서 재시도하고, `RESTORE` 영수증이 확인되면 자산은 다시 더하지 않고 결과 감사만 확인·보완한다. 영수증 조회 실패를 미완료로 간주하여 재지급하지 않는다. 장착·탐험·자동 탐험·보상·에너지는 복구하지 않는다. 운영 이력은 실행 운영자의 `opsadm` 원장을 작업 단위로 읽고, 상세는 INTENT와 RESULT를 함께 보여 준다. 이벤트·공지·플래그·제한·즉시 공지는 `ExecuteOperatorForm`이 기존 명령 권한과 감사를 그대로 호출한다. 고급 콘솔과 테스트 도구는 도구 페이지에만 있다. 화면 작성의 단일 기준은 `tools/msw/builders/patch_operations_admin_ui.cjs`다. 구 계정/표 패치는 이 빌더로 위임한다. 진단용 `accountinspect`와 저장 키 범위는 `Docs/Operations/Account_Inspection.md`를 따른다.
+ 
+ `OperatorPlayerDirectoryLogic.List`는 공통 JSON 봉투 검증 뒤에도 필터 컨테이너·원소·필드 타입을 별도로 검증한다. 잘못된 필터는 조회를 시작하기 전에 `ARGUMENT_INVALID`로 반환하여 요청 큐의 예외 처리와 계정 저장 차단으로 번지지 않게 한다. 필터 생략·빈 배열과 정상 숫자/문자열 조건, 권한·페이지 커서 정책은 유지한다. 공통 요청 큐의 불확실 상태 저장 보호를 완화하지 않는다.
+ 
+@@ -1149,6 +1149,8 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 
+ 
+ `Importer._from_batch_event`는 검증된 사건 공통 필드의 실행·접속·작업 식별자와 발생기 순번·빌드·레벨·모드를 보존한다. 성장 사실의 `run_id`와 활동창의 `connection_id`도 이 변환된 사건 참조에 연결하고, 부재 값은 미상으로 유지한다.
+ 
++`Importer._gross`는 동일 scope·거래·재화의 항목을 합칠 때 뒤늦게 관측된 시작/종료 잔액으로 비어 있는 값만 보완한다. 이미 확인한 잔액과 gross/net 합산·재전송 중복 제거는 유지하며, 관측되지 않은 잔액을 만들지 않는다. 따라서 잔액을 가진 항목이 나중에 들어왔다는 이유로 거래별 검산이 미상으로 빠지지 않는다.
++
+ 후속 수집 경로 `accounts scan`은 서버의 일시적 페이지 핸들과 진행 위치를 유지하며 단계당 한 계정만 읽는다. `scan-next`의 예상 위치가 직전 단계이면 저장된 첫 조각을 재전송하고 다음 계정으로 넘어가지 않는다. 읽기 실패는 위치를 보존하고 `scan-skip`의 명시적 위치 확인 때만 실패로 기록해 넘긴다. 콘솔은 요청 ID가 일치하는 응답을 60,000자 한도 내 복사 묶음으로 모으고 복사 확인 전 추가 읽기를 멈춘다. 이 상태는 계정 세션 소유권과 무관하다.
+ 
+ `GameRequestBridgeSupportLogic.StartTiming` → `GameRequestBridgeComponent.SendTrackedResult` → 기존 계정 조사 파사드는 서버 처리 시간을 관측한다. `PlayerDBManagerComponent`의 성공 로드만 `ObserveLogin`에 전달한다. `AccountInitializationLogic`은 실제 새 계정에만 선택 필드 `PlayerCore.createdAtUtcMs`를 추가하며 기존 계정을 마이그레이션하거나 추가 저장하지 않는다. `PersistenceUnitOfWorkLogic.Begin`의 관측 ID는 성공 전후 경제 표본에 연결한다. 분석 화면은 `analytics.py`·SQLite의 지표 결과를 표시하고, 영구 거래·활동 자료의 리텐션은 확인된 관측 종료(`observationEndUtcMsExclusive`/`coverageBasis`)를 기준으로 계산한다. 레거시 표본 중복 제거·비용 누계 함수는 `analysis.js`에 남아 있으나 현재 화면에는 연결되지 않는다.
+diff --git a/Docs/GDD_Appendices/16_UI_Implementation_Spec.md b/Docs/GDD_Appendices/16_UI_Implementation_Spec.md
+index 5f12e15c..e064e131 100644
+--- a/Docs/GDD_Appendices/16_UI_Implementation_Spec.md
++++ b/Docs/GDD_Appendices/16_UI_Implementation_Spec.md
+@@ -696,7 +696,7 @@ HeadquartersUIViewBindingLogic의 설정 항목 8개는 SettingsRoot의 현재 U
+ 
+ ### 운영 관리 화면
+ 
+-- `OperationsAdminUI`는 L 화면이다. 상단에는 환경, 운영자, 뒤로, 게임으로 돌아가기가 있고 그 아래 계정·문의·이벤트·우편·이력·도구 메뉴가 있다. 본문 `PageHost`는 한 페이지만 켠다. 구 좌우 편집 폼과 테스트 바로가기는 일반 경로에서 꺼 둔다.
++- `OperationsAdminUI`는 L 화면이다. 상단에는 환경, 운영자, 뒤로, 게임으로 돌아가기가 있고 그 아래 계정·문의·이벤트·우편·이력·도구 메뉴가 있다. 본문 `PageHost`는 한 페이지만 켠다. 열 제목은 페이지마다 바뀌고, 개인 보상은 우편 제목 목록에서 고른다. 기능·역할·제한·전체 우편·테스트 도구는 각 버튼이 작성 화면을 연다. 구 좌우 편집 폼과 테스트 바로가기는 일반 경로에서 꺼 둔다.
+ - 기본 페이지는 계정 표다. 계정코드 정확 검색과 원정대명 포함 검색을 버튼으로 고르고, 필터·머리글 정렬·이전/다음은 서버의 전체 검색 범위에 적용한다. 전체 확인이 끝나기 전에는 계정 행을 그리지 않고 진행 문구와 다음 스캔만 남긴다. 확인이 끝나면 정렬된 첫 페이지로 표를 바꾼다. 행을 누르면 그 계정코드의 상세로 본문 전체가 바뀐다. 상세 스냅샷은 발급된 계정에만 다시 쓰이고, 다른 계정이나 만료는 빈 스냅샷으로 한 번만 다시 읽는다. 목록이 도착해도 첫 행을 자동으로 열지 않는다.
+ - 서버가 돌려준 25행 배치는 현재 세 행 컨트롤에서 빠짐없이 나누어 표시한다. 같은 배치의 이전/다음은 추가 조회하지 않고, 배치 끝에서만 현재 화면의 계정·상세·감사 커서를 사용한다. 재화 네 번째 행과 운영 스냅샷의 추가 행도 같은 표시 규칙을 따른다. 마지막 페이지의 다음은 조회를 처음부터 재시작하지 않는다.
+ - 감사 이력의 검색은 작업 ID 정확 검색이며 계정명·숫자 범위 필터와 혼용하지 않는다. 작업의 의도·결과가 서로 다른 저장 페이지에 있을 수 있으므로 스캔 중에는 확정 행 없이 다음 커서를 유지하고, 병합 완료 후 상태·대상이 확정된 결과를 최대 25행씩 받는다. 마지막 결과 배치를 받은 뒤에만 원장의 마지막이라고 표시한다. 이미 읽은 감사 배치의 이전/다음은 받은 행을 재사용하고 소진한 서버 커서를 다시 보내지 않는다.
+diff --git a/RootDesk/MyDesk/LiveOps/Application/OperationalFlagLogic.mlua b/RootDesk/MyDesk/LiveOps/Application/OperationalFlagLogic.mlua
+index 1094ec66..7370f1ac 100644
+--- a/RootDesk/MyDesk/LiveOps/Application/OperationalFlagLogic.mlua
++++ b/RootDesk/MyDesk/LiveOps/Application/OperationalFlagLogic.mlua
+@@ -108,8 +108,10 @@ script OperationalFlagLogic extends Logic
+ 	@ExecSpace("ServerOnly")
+ 	method boolean IsFeatureEnabled(string flagId)
+ 		-- Keeps the audited operator console available in Maker while published worlds still obey the flag.
+-		if flagId == "OPERATOR_CONSOLE_ENABLED" and not Environment:IsPublishedPlay() then return true end
+-		if flagId == "OPERATOR_PLAYER_DIRECTORY_ENABLED" and not Environment:IsPublishedPlay() then return true end
++		if not Environment:IsPublishedPlay() and (flagId == "OPERATOR_CONSOLE_ENABLED" or flagId == "OPERATOR_PLAYER_DIRECTORY_ENABLED"
++			or flagId == "OPERATOR_ASSET_RECLAIM_ENABLED" or flagId == "OPERATOR_EQUIPMENT_RECLAIM_ENABLED"
++			or flagId == "OPERATOR_EQUIPPED_RECLAIM_ENABLED" or flagId == "OPERATOR_COMPENSATION_MAIL_ENABLED"
++			or flagId == "OPERATOR_RESERVED_ACTION_ENABLED") then return true end
+ 		if not _LiveOpsCatalogLogic:EnsureLoaded() then return false end
+ 		local flag = _LiveOpsCatalogLogic.Flags[flagId]
+ 		if flag == nil or not flag.enabled then return false end
+diff --git a/RootDesk/MyDesk/Operator/Application/OperatorCommandLogic.mlua b/RootDesk/MyDesk/Operator/Application/OperatorCommandLogic.mlua
+index b31bafe2..1c51c6df 100644
+--- a/RootDesk/MyDesk/Operator/Application/OperatorCommandLogic.mlua
++++ b/RootDesk/MyDesk/Operator/Application/OperatorCommandLogic.mlua
+@@ -235,7 +235,14 @@ script OperatorCommandLogic extends Logic
+ 		table.sort(flags, function(a, b) return a.flagId < b.flagId end)
+ 		table.sort(messages, function(a, b) return a.messageId < b.messageId end)
+ 		local campaigns = _GlobalMailCampaignLogic:LoadCampaigns().campaigns or {}
+-		return { events = events, flags = flags, messages = messages, campaigns = campaigns,
++		local mailTemplates = {}
++		if _MailCatalogLogic:EnsureLoaded() then
++			for id, template in pairs(_MailCatalogLogic.MailTemplates or {}) do
++				if template.enabled == true then table.insert(mailTemplates, { templateId = id, title = template.title, sender = template.sender, retentionDays = template.retentionDays }) end
++			end
++			table.sort(mailTemplates, function(a, b) return a.title < b.title end)
++		end
++		return { events = events, flags = flags, messages = messages, campaigns = campaigns, mailTemplates = mailTemplates,
+ 			audit = _OperatorAuditStorageLogic:BuildSnapshot(), eventRevision = _LiveOpsCatalogLogic.EventStorageRevision,
+ 			announcementRevision = _LiveOpsCatalogLogic.AnnouncementStorageRevision }
+ 	end
+diff --git a/RootDesk/MyDesk/Operator/Application/OperatorCompensationMailLogic.mlua b/RootDesk/MyDesk/Operator/Application/OperatorCompensationMailLogic.mlua
+index 9e129b4c..420df3cb 100644
+--- a/RootDesk/MyDesk/Operator/Application/OperatorCompensationMailLogic.mlua
++++ b/RootDesk/MyDesk/Operator/Application/OperatorCompensationMailLogic.mlua
+@@ -265,9 +265,11 @@ script OperatorCompensationMailLogic extends Logic
+ 		local payload = snapshot.payload
+ 		payload.operatorReason = reason
+ 		payload.caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80)
+-		self.Previews[previewId] = { actorUserId = operatorUserId, recipientUserId = resolved.userId, targetProfileCode = resolved.profileCode,
++		local stored = self.Previews
++		stored[previewId] = { actorUserId = operatorUserId, recipientUserId = resolved.userId, targetProfileCode = resolved.profileCode,
+ 			templateId = request.templateId, payload = payload, deliveryId = deliveryId,
+ 			expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs() }
++		self.Previews = stored
+ 		return { ok = true, code = "OK", previewId = previewId, deliveryId = deliveryId, targetProfileCode = resolved.profileCode,
+ 			title = payload.title, message = payload.message, attachmentJson = payload.attachmentJson,
+ 			retentionDays = payload.retentionDays, expiresAtUtcMs = self.Previews[previewId].expires }
+@@ -284,7 +286,11 @@ script OperatorCompensationMailLogic extends Logic
+ 		local clientActionId = request.clientActionId or ""
+ 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+ 		local result = self:QueueFrozen(operatorUserId, preview.recipientUserId, preview.targetProfileCode, preview.payload, preview.deliveryId)
+-		if result.ok then self.Previews[request.previewId] = nil end
++		if result.ok then
++			local stored = self.Previews
++			stored[request.previewId] = nil
++			self.Previews = stored
++		end
+ 		result.targetProfileCode = preview.targetProfileCode
+ 		return result
+ 	end
+diff --git a/RootDesk/MyDesk/Operator/Application/OperatorOperationLogic.mlua b/RootDesk/MyDesk/Operator/Application/OperatorOperationLogic.mlua
+index 4e629bc7..87a24f7e 100644
+--- a/RootDesk/MyDesk/Operator/Application/OperatorOperationLogic.mlua
++++ b/RootDesk/MyDesk/Operator/Application/OperatorOperationLogic.mlua
+@@ -67,7 +67,8 @@ script OperatorOperationLogic extends Logic
+ 			runData, pendingData, assets, true)
+ 		if not evaluated.ok then return evaluated end
+ 		local impact = _OperatorAssetMutationLogic:BuildReclaimImpact(read.domains.Inventory.data, characterData, runData, pendingData, evaluated.changes)
+-		local disclosedRisk = evaluated.highRisk or impact.endedRunId ~= "" or impact.wouldUnequip == true
++		local endedRunId = impact.endedRunId or ""
++		local disclosedRisk = evaluated.highRisk == true or endedRunId ~= "" or impact.wouldUnequip == true
+ 		for _, change in ipairs(evaluated.changes) do
+ 			if change.kind == "EQUIPMENT" then
+ 				change.forecastRunId = impact.endedRunId
+@@ -82,8 +83,8 @@ script OperatorOperationLogic extends Logic
+ 			caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80), allowEquipped = true,
+ 			highRisk = disclosedRisk, changes = evaluated.changes, domainKeys = evaluated.domainKeys, impact = impact,
+ 			resetEpoch = read.domains.PlayerCore.data.resetEpoch, operationId = operationId }
+-		self.Previews[previewId] = { actorUserId = userId, actorProfileCode = actor.profileCode, expires = _UtcSchedulePolicyLogic:NowUtcMs()
+-			+ _OperatorAccountFieldCatalogLogic:PreviewTtlMs(), plan = plan }
++		self:RememberPreview(previewId, { actorUserId = userId, actorProfileCode = actor.profileCode, expires = _UtcSchedulePolicyLogic:NowUtcMs()
++			+ _OperatorAccountFieldCatalogLogic:PreviewTtlMs(), plan = plan })
+ 		log("DE-OPS RECLAIM_PREVIEW id=" .. previewId .. " target=" .. profileCode .. " lines=" .. tostring(#assets))
+ 		return { ok = true, code = "OK", previewId = previewId, operationId = operationId, expiresAtUtcMs = self.Previews[previewId].expires,
+ 			highRisk = disclosedRisk, changes = evaluated.changes, impact = impact, targetProfileCode = profileCode,
+@@ -149,6 +150,9 @@ script OperatorOperationLogic extends Logic
+ 	method table Commit(string userId, table request)
+ 		local preview = self.Previews[request.previewId or ""]
+ 		if preview == nil or preview.actorUserId ~= userId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
++			local stored = 0
++			for key, entry in pairs(self.Previews or {}) do if key ~= nil and entry ~= nil then stored = stored + 1 end end
++			log("DE-OPS PREVIEW_MISS id=" .. tostring(request.previewId) .. " stored=" .. tostring(stored))
+ 			return { ok = false, code = "PREVIEW_STALE" }
+ 		end
+ 		local clientActionId = request.clientActionId or ""
+@@ -158,9 +162,10 @@ script OperatorOperationLogic extends Logic
+ 		local bindKey = _OperatorAccountAuditStorageLogic:EventKey("", "BIND", clientActionId)
+ 		local bound = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, bindKey)
+ 		if not bound.ok then return bound end
+-		if not bound.missing then
++		if not bound.missing and (bound.value or "") ~= "" then
+ 			local success, data = pcall(function() return _HttpService:JSONDecode(bound.value) end)
+ 			if success and type(data) == "table" and data.operationId ~= nil then return self:Resume(userId, data.operationId) end
++			log("DE-OPS PREVIEW_BIND_REJECT id=" .. tostring(request.previewId))
+ 			return { ok = false, code = "PREVIEW_STALE" }
+ 		end
+ 		local plan = preview.plan
+@@ -174,7 +179,7 @@ script OperatorOperationLogic extends Logic
+ 			worldId = Environment.WorldId, environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER" }
+ 		local intentKey = _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", "")
+ 		local savedIntent = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, intentKey, intent)
+-		if not savedIntent.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", auditState = "FAILED" } end
++		if not savedIntent.ok then return { ok = false, code = savedIntent.code or "AUDIT_UNAVAILABLE", auditState = "FAILED", nativeCode = savedIntent.nativeCode } end
+ 		local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey, { phase = "BIND", operationId = operationId, clientActionId = clientActionId })
+ 		if not boundWrite.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = operationId } end
+ 		local job = { kind = "DE_OPERATOR_OPERATION", schemaVersion = 1, id = operationId, action = plan.action, state = "READY",
+@@ -187,7 +192,7 @@ script OperatorOperationLogic extends Logic
+ 			local code = linked.code == "AUDIT_CAPACITY_EXCEEDED" and linked.code or "INBOX_LINK_PENDING"
+ 			return { ok = false, code = code, operationId = operationId, effectState = "READY", auditState = "INTENT_COMMITTED" }
+ 		end
+-		self.Previews[request.previewId] = nil
++		self:ForgetPreview(request.previewId)
+ 		local owner = self:FindOwner(plan.targetProfileCode)
+ 		if owner == nil then
+ 			job.state = "WAITING_TARGET"
+@@ -573,8 +578,8 @@ script OperatorOperationLogic extends Logic
+ 		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", 180)
+ 		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
+ 		local previewId = _UtilLogic:NewGuid()
+-		self.Previews[previewId] = { actorUserId = userId, expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs(),
+-			kind = "RESTORE", sourceOperationId = sourceOperationId, reason = reason, targetProfileCode = targetProfile }
++		self:RememberPreview(previewId, { actorUserId = userId, expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs(),
++			kind = "RESTORE", sourceOperationId = sourceOperationId, reason = reason, targetProfileCode = targetProfile })
+ 		return { ok = true, code = "OK", previewId = previewId, sourceOperationId = sourceOperationId, targetProfileCode = targetProfile,
+ 			changes = sourceReceipt.data.changes, expiresAtUtcMs = self.Previews[previewId].expires,
+ 			notRestored = "장착 관계, 탐험, 자동 탐험, 보상, 에너지는 되돌리지 않습니다. 장비는 잠금 해제 상태로 돌아갑니다." }
+@@ -590,7 +595,7 @@ script OperatorOperationLogic extends Logic
+ 		local clientActionId = request.clientActionId or ""
+ 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+ 		local result = self:Restore(userId, preview.sourceOperationId, preview.reason)
+-		if result.ok then self.Previews[request.previewId] = nil end
++		if result.ok then self:ForgetPreview(request.previewId) end
+ 		return result
+ 	end
+ 
+@@ -623,6 +628,21 @@ script OperatorOperationLogic extends Logic
+ 		return _OperatorAccountAuditStorageLogic:List(profileCode, request)
+ 	end
+ 
++	@ExecSpace("ServerOnly")
++	method void RememberPreview(string previewId, table entry)
++		-- Property tables keep the value only when the whole table is written back.
++		local stored = self.Previews
++		stored[previewId] = entry
++		self.Previews = stored
++	end
++
++	@ExecSpace("ServerOnly")
++	method void ForgetPreview(string previewId)
++		local stored = self.Previews
++		stored[previewId] = nil
++		self.Previews = stored
++	end
++
+ 	@ExecSpace("ServerOnly")
+ 	method void OnUpdate(number delta)
+ 		self._T.auditAge = (self._T.auditAge or 0) + delta
+diff --git a/RootDesk/MyDesk/Operator/Storage/OperatorAccountAuditStorageLogic.mlua b/RootDesk/MyDesk/Operator/Storage/OperatorAccountAuditStorageLogic.mlua
+index 340cba7e..f79f6e49 100644
+--- a/RootDesk/MyDesk/Operator/Storage/OperatorAccountAuditStorageLogic.mlua
++++ b/RootDesk/MyDesk/Operator/Storage/OperatorAccountAuditStorageLogic.mlua
+@@ -34,7 +34,7 @@ script OperatorAccountAuditStorageLogic extends Logic
+ 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("OPERATOR_AUDIT_READ", "GetAndWait", nil, 1, "", 1) end)
+ 		local code, value = storage:GetAndWait(key)
+ 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+-		if code == _SharedStorageLogic:MissingCode() then return { ok = true, code = "MISSING", value = "", missing = true } end
++		if code == _SharedStorageLogic:MissingCode() or value == nil or value == "" then return { ok = true, code = "MISSING", value = "", missing = true } end
+ 		if code ~= 0 then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 } end
+ 		return { ok = true, code = "OK", value = value or "", missing = false }
+ 	end
+diff --git a/RootDesk/MyDesk/Operator/UI/OperatorOperationPresenterLogic.mlua b/RootDesk/MyDesk/Operator/UI/OperatorOperationPresenterLogic.mlua
+index b84e6ef1..5f88fb40 100644
+--- a/RootDesk/MyDesk/Operator/UI/OperatorOperationPresenterLogic.mlua
++++ b/RootDesk/MyDesk/Operator/UI/OperatorOperationPresenterLogic.mlua
+@@ -5,6 +5,7 @@ script OperatorOperationPresenterLogic extends Logic
+ 		-- Effect and audit are separate. A missing audit result is not a failed reclaim.
+ 		if payload == nil then return "응답을 해석하지 못했습니다. 코드 " .. tostring(code) end
+ 		local effect = tostring(payload.effectState or "")
++		if ok and effect == "" and (code == "OK" or code == "" or code == nil) then return "요청이 반영되었습니다." end
+ 		local audit = tostring(payload.auditState or "")
+ 		local operationId = tostring(payload.operationId or "")
+ 		if code == "WAITING_TARGET" or effect == "WAITING_TARGET" then
+@@ -22,6 +23,9 @@ script OperatorOperationPresenterLogic extends Logic
+ 		if code == "QUEUE_CONFIRMED" or effect == "QUEUE_CONFIRMED" then
+ 			return "보상 우편 발송 대기열 등록을 확인했습니다. 우편함 반영이나 수령 완료는 아닙니다.\n작업 " .. operationId
+ 		end
++		if code == "FEATURE_DISABLED" then return "이 기능이 꺼져 있어 실행하지 않았습니다. Maker 테스트에서는 운영 회수·보상 기능을 켠 상태로 봅니다." end
++		if code == "AUDIT_UNAVAILABLE" then return "운영 기록을 저장하지 못해 실행하지 않았습니다. 메소는 빼지 않았습니다." end
++		if code == "ACCOUNT_BUSY" then return "계정이 저장 중이라 회수하지 못했습니다. 잠시 뒤 다시 실행하세요. 메소는 빼지 않았습니다." end
+ 		if code == "PREVIEW_STALE" then return "검토 정보가 만료되었거나 달라졌습니다. 최신 정보를 불러와 다시 확인하세요." end
+ 		if code == "RESTORE_SOURCE_UNCOMMITTED" then return "원 회수의 반영 영수증이 없어 자산을 되돌리지 않았습니다." end
+ 		if code == "RESTORE_ALREADY_BOUND" then return "이 회수는 이미 복원 작업에 연결되어 있습니다. 같은 자산을 다시 더하지 않습니다.\n작업 " .. operationId end
+diff --git a/RootDesk/MyDesk/Operator/UI/OperatorWorkspaceUILogic.mlua b/RootDesk/MyDesk/Operator/UI/OperatorWorkspaceUILogic.mlua
+index e2426cb8..c0585eaf 100644
+--- a/RootDesk/MyDesk/Operator/UI/OperatorWorkspaceUILogic.mlua
++++ b/RootDesk/MyDesk/Operator/UI/OperatorWorkspaceUILogic.mlua
+@@ -158,7 +158,8 @@ script OperatorWorkspaceUILogic extends Logic
+ 		self.SelectedKey = state.rowKey or ""
+ 		self.PageId = state.pageId or "ACCOUNTS"
+ 		local draftPages = { RECLAIM_EDIT = "RECLAIM", RECLAIM_REVIEW = "RECLAIM", COMPENSATION_EDIT = "COMPENSATION",
+-			COMPENSATION_REVIEW = "COMPENSATION", RESTORE_REVIEW = "RESTORE" }
++			COMPENSATION_REVIEW = "COMPENSATION", COMPENSATION_PICK = "COMPENSATION", RESTORE_REVIEW = "RESTORE",
++			FLAG_EDIT = "FLAG", ROLE_EDIT = "ROLE", BULK_EDIT = "BULK", NOTICE_EDIT = "NOTICE", GLOBAL_MAIL_EDIT = "MAIL" }
+ 		if draftPages[self.PageId] ~= nil then
+ 			-- Restore the editable input, never its approval or mutation request id.
+ 			self.DraftKind = draftPages[self.PageId]
+@@ -185,7 +186,9 @@ script OperatorWorkspaceUILogic extends Logic
+ 	method void NavigatePage(string pageId)
+ 		if _UIScreenStateLogic.CurrentScreen == "OPERATIONS_ADMIN" then _UIScreenHistoryLogic:CaptureCurrent() end
+ 		if pageId ~= "RECLAIM_EDIT" and pageId ~= "RECLAIM_REVIEW" and pageId ~= "COMPENSATION_EDIT"
+-			and pageId ~= "COMPENSATION_REVIEW" and pageId ~= "RESTORE_REVIEW" and pageId ~= "RESTRICT_EDIT" then self:ResetDraft() end
++			and pageId ~= "COMPENSATION_REVIEW" and pageId ~= "COMPENSATION_PICK" and pageId ~= "RESTORE_REVIEW"
++			and pageId ~= "RESTRICT_EDIT" and pageId ~= "FLAG_EDIT" and pageId ~= "ROLE_EDIT"
++			and pageId ~= "BULK_EDIT" and pageId ~= "NOTICE_EDIT" and pageId ~= "GLOBAL_MAIL_EDIT" then self:ResetDraft() end
+ 		if pageId ~= self.PageId then self:ResetGrid() end
+ 		self.PageId = pageId
+ 		self:Show(pageId)
+@@ -196,9 +199,10 @@ script OperatorWorkspaceUILogic extends Logic
+ 	method void Show(string pageId)
+ 		self.PageId = pageId
+ 		local grid = pageId == "ACCOUNTS" or pageId == "AUDIT" or pageId == "EVENTS" or pageId == "ANNOUNCEMENTS"
+-			or pageId == "FLAGS" or pageId == "GLOBAL_MAIL" or string.sub(pageId, 1, 8) == "ACCOUNT_"
++			or pageId == "FLAGS" or pageId == "GLOBAL_MAIL" or pageId == "COMPENSATION_PICK" or string.sub(pageId, 1, 8) == "ACCOUNT_"
+ 		local action = pageId == "RECLAIM_EDIT" or pageId == "RECLAIM_REVIEW" or pageId == "COMPENSATION_EDIT"
+ 			or pageId == "COMPENSATION_REVIEW" or pageId == "RESTORE_REVIEW" or pageId == "RESTRICT_EDIT"
++			or pageId == "FLAG_EDIT" or pageId == "ROLE_EDIT" or pageId == "BULK_EDIT" or pageId == "NOTICE_EDIT" or pageId == "GLOBAL_MAIL_EDIT"
+ 		self:SetEnabled("PageHost/GridPage", grid)
+ 		self:SetEnabled("PageHost/ActionPage", action)
+ 		self:SetEnabled("PageHost/ResultPage", pageId == "OPERATION_RESULT")
+@@ -207,9 +211,10 @@ script OperatorWorkspaceUILogic extends Logic
+ 		local list = pageId == "ACCOUNTS"
+ 		for index = 0, 9 do self:SetEnabled("PageHost/GridPage/Section" .. tostring(index), account) end
+ 		self:SetEnabled("PageHost/GridPage/Identity", account or pageId == "RECLAIM_EDIT" or pageId == "COMPENSATION_EDIT")
+-		for _, name in ipairs({"SearchInput","SearchLabel","SearchButton","RefreshButton"}) do
++		for _, name in ipairs({"SearchInput","SearchLabel","SearchButton"}) do
+ 			self:SetEnabled("PageHost/GridPage/" .. name, list or pageId == "AUDIT")
+ 		end
++		self:SetEnabled("PageHost/GridPage/RefreshButton", list or pageId == "AUDIT")
+ 		for _, name in ipairs({"SearchExact","SearchName","FilterButton","FilterChip"}) do
+ 			self:SetEnabled("PageHost/GridPage/" .. name, list)
+ 		end
+@@ -221,13 +226,96 @@ script OperatorWorkspaceUILogic extends Logic
+ 			ACCOUNT_STACKABLES = "아이템", ACCOUNT_FACILITIES = "시설", ACCOUNT_MAIL = "우편", ACCOUNT_RESTRICTIONS = "경제 작업 제한",
+ 			AUDIT = "운영 이력", EVENTS = "이벤트 일정", ANNOUNCEMENTS = "예약 공지", FLAGS = "기능 설정",
+ 			GLOBAL_MAIL = "전체 우편", RECLAIM_EDIT = "회수 작성", RECLAIM_REVIEW = "회수 검토",
+-			COMPENSATION_EDIT = "개인 보상", COMPENSATION_REVIEW = "보상 검토", RESTORE_REVIEW = "회수한 자산 복원",
+-			OPERATION_RESULT = "작업 결과", TOOLS = "도구·설정", TEST_TOOLS = "테스트 도구", RESTRICT_EDIT = "경제 작업 제한" }
++			COMPENSATION_EDIT = "개인 보상", COMPENSATION_PICK = "보상 우편 선택", COMPENSATION_REVIEW = "보상 검토", RESTORE_REVIEW = "회수한 자산 복원",
++			OPERATION_RESULT = "작업 결과", TOOLS = "도구·설정", TEST_TOOLS = "테스트 도구", RESTRICT_EDIT = "경제 작업 제한",
++			FLAG_EDIT = "기능 값 변경", ROLE_EDIT = "운영 역할", BULK_EDIT = "선택 계정 보상", NOTICE_EDIT = "즉시 공지", GLOBAL_MAIL_EDIT = "전체 우편" }
+ 		self:SetText("PageTitle", titles[pageId] or pageId)
+ 		self:SetText("Breadcrumb", account and ("계정 관리 > " .. self.ProfileCode .. " > " .. (titles[pageId] or "")) or ("운영 관리 > " .. (titles[pageId] or pageId)))
+-		self:SetText("PageHint", pageId == "ACCOUNTS" and "행을 누르면 계정 상세로 이동합니다." or "뒤로가기는 이전 운영 화면으로 돌아갑니다.")
+-		if account then self:SetText("PrimaryAction", "개인 보상") else self:SetText("PrimaryAction", "새로고침") end
+-		if pageId == "TOOLS" or pageId == "TEST_TOOLS" then self:SetText("PageHost/ToolsPage/Hint", pageId == "TEST_TOOLS" and "인트로, 튜토리얼, 침략, 리그 진행권, 카탈로그 새로고침은 Maker에서만 실행됩니다." or "일반 저장은 이 화면의 버튼으로 검토합니다. 고급 콘솔은 예외 경로입니다.") end
++		local hints = { ACCOUNTS = "행을 누르면 그 계정의 개요로 이동합니다.", ACCOUNT_OVERVIEW = "분류 버튼을 누르면 그 내용으로 바뀝니다. 개인 보상은 오른쪽 버튼입니다.", ACCOUNT_RESOURCES = "재화를 누르면 회수 작성으로 이동합니다. 한 화면에는 3행입니다.",
++			ACCOUNT_CHARACTERS = "이름과 레벨을 확인합니다. 12명 이상은 다음으로 봅니다.", COMPENSATION_PICK = "우편 제목을 누르면 그 템플릿으로 작성합니다.",
++			FLAGS = "기능을 누르면 켤지 끌지 정하는 화면으로 이동합니다.", EVENTS = "일정 상태를 확인합니다. 수정은 고급 콘솔의 예외 경로입니다.",
++			GLOBAL_MAIL = "등록된 전체 우편을 누르면 발송 취소 작성으로 이동합니다. 새 발송은 오른쪽 버튼입니다." }
++		self:SetText("PageHint", hints[pageId] or "뒤로가기는 이전 운영 화면으로 돌아갑니다.")
++		local primary = account or pageId == "GLOBAL_MAIL"
++		self:SetEnabled("PrimaryAction", primary)
++		if account then self:SetText("PrimaryAction", "개인 보상")
++		elseif pageId == "GLOBAL_MAIL" then self:SetText("PrimaryAction", "새 전체 우편") end
++		self:ApplyHeaders(pageId)
++		self:ApplySections()
++		self:ApplyToolLabels(pageId)
++		self:PlaceGrid(account)
++	end
++
++	@ExecSpace("ClientOnly")
++	method void PlaceGrid(boolean account)
++		-- Account pages keep room for the classification buttons. Other lists start higher so the first row is not stranded at the bottom.
++		local columns = { { "HeadCode", -700 }, { "HeadName", -470 }, { "HeadLevel", -250 }, { "HeadGold", -90 }, { "HeadCrystal", 120 }, { "HeadToken", 320 }, { "HeadMembers", 490 }, { "HeadState", 680 } }
++		local compact = not account and self.PageId ~= "ACCOUNTS" and self.PageId ~= "AUDIT"
++		local headY = compact and 180 or -10
++		local rowStart = compact and 90 or -72
++		for _, column in ipairs(columns) do
++			local head = self:Control("PageHost/GridPage/" .. column[1])
++			if isvalid(head) and head.UITransformComponent ~= nil then head.UITransformComponent.anchoredPosition = Vector2(column[2], headY) end
++		end
++		for index = 1, 3 do
++			local row = self:Control("PageHost/GridPage/Row" .. tostring(index))
++			if isvalid(row) and row.UITransformComponent ~= nil then row.UITransformComponent.anchoredPosition = Vector2(0, rowStart - (index - 1) * 76) end
++		end
++	end
++
++	@ExecSpace("ClientOnly")
++	method void ApplyHeaders(string pageId)
++		local heads = { "", "", "", "", "", "", "", "" }
++		if pageId == "ACCOUNTS" or pageId == "ACCOUNT_OVERVIEW" then heads = { "계정코드", "원정대명", "레벨", "메소", "차원결정", "토큰", "대원", "상태" }
++		elseif pageId == "ACCOUNT_RESOURCES" then heads = { "", "이름", "보유량", "", "", "", "", "종류" }
++		elseif pageId == "ACCOUNT_CHARACTERS" then heads = { "대원 ID", "이름", "레벨", "역할", "등급", "잠재력", "경험치", "상태" }
++		elseif pageId == "ACCOUNT_EQUIPMENT" then heads = { "장비 ID", "이름", "강화", "잠금", "", "", "", "상태" }
++		elseif pageId == "ACCOUNT_STACKABLES" then heads = { "아이템 ID", "이름", "수량", "", "", "", "", "종류" }
++		elseif pageId == "ACCOUNT_INSTRUCTORS" or pageId == "ACCOUNT_FACILITIES" or pageId == "ACCOUNT_MAIL" then heads = { "ID", "이름", "수량/레벨", "", "", "", "", "상태" }
++		elseif pageId == "AUDIT" then heads = { "작업 ID", "동작", "결과", "", "", "", "", "상태" }
++		elseif pageId == "EVENTS" then heads = { "이벤트 ID", "이름", "상태", "", "", "", "", "사용" }
++		elseif pageId == "ANNOUNCEMENTS" then heads = { "공지 ID", "내용", "우선순위", "", "", "", "", "사용" }
++		elseif pageId == "FLAGS" then heads = { "기능 ID", "이름", "현재 값", "", "", "", "", "구분" }
++		elseif pageId == "GLOBAL_MAIL" then heads = { "캠페인 ID", "템플릿", "등록 시각", "", "", "", "", "상태" }
++		elseif pageId == "COMPENSATION_PICK" then heads = { "템플릿 ID", "우편 제목", "보관일", "", "", "", "", "보낸 이" } end
++		local names = { "HeadCode", "HeadName", "HeadLevel", "HeadGold", "HeadCrystal", "HeadToken", "HeadMembers", "HeadState" }
++		for index, name in ipairs(names) do self:SetText("PageHost/GridPage/" .. name, heads[index] or "") end
++	end
++
++	@ExecSpace("ClientOnly")
++	method void ApplySections()
++		local labels = { "개요", "재화", "대원", "교관", "장비", "아이템", "시설", "우편", "제한", "이력" }
++		local sections = { "summary", "resources", "characters", "instructors", "equipment", "stackables", "facilities", "mail", "restrictions", "audit" }
++		for index = 0, 9 do
++			local mark = sections[index + 1] == self.Section and "● " or ""
++			self:SetText("PageHost/GridPage/Section" .. tostring(index), mark .. labels[index + 1])
++		end
++	end
++
++	@ExecSpace("ClientOnly")
++	method void ApplyToolLabels(string pageId)
++		local tools = pageId == "TEST_TOOLS"
++		self:SetText("PageHost/ToolsPage/Events", tools and "인트로 다시 보기" or "이벤트 일정")
++		self:SetText("PageHost/ToolsPage/Notices", tools and "튜토리얼 다시 시작" or "예약 공지")
++		self:SetText("PageHost/ToolsPage/NoticeNow", tools and "다음 탐험 침략" or "즉시 공지")
++		self:SetText("PageHost/ToolsPage/Flags", tools and "리그 진행권" or "기능 설정")
++		self:SetText("PageHost/ToolsPage/GlobalMail", tools and "카탈로그 새로고침" or "전체 우편")
++		self:SetText("PageHost/ToolsPage/Tests", tools and "도구로 돌아가기" or "테스트 도구")
++		if pageId == "TOOLS" or pageId == "TEST_TOOLS" then
++			self:SetText("PageHost/ToolsPage/Hint", tools and "위 다섯 버튼은 Maker에서만 실행됩니다. 게시 빌드에서는 서버가 거절합니다." or "각 버튼이 해당 작성 화면을 엽니다. 고급 콘솔은 예외 경로입니다.")
++		end
++	end
++
++	@ExecSpace("ClientOnly")
++	method string Reason(string code)
++		if code == "FEATURE_DISABLED" then return "이 기능이 꺼져 있어 실행할 수 없습니다." end
++		if code == "PREVIEW_REQUIRED" then return "먼저 서버에서 영향을 확인하세요." end
++		if code == "TARGET_ABSENT" then return "대상 계정을 찾지 못했습니다." end
++		if code == "INSUFFICIENT_AVAILABLE" then return "보유량보다 많이 회수할 수 없습니다." end
++		if code == "FORBIDDEN" or code == "CAPABILITY_FORBIDDEN" then return "이 계정의 권한으로 실행할 수 없습니다." end
++		if code == "ARGUMENT_INVALID" then return "입력값 형식이 맞지 않습니다." end
++		if code == nil or code == "" or code == "OK" then return "" end
++		return "처리하지 못했습니다. (" .. tostring(code) .. ")"
+ 	end
+ 
+ 	@ExecSpace("ClientOnly")
+@@ -281,9 +369,11 @@ script OperatorWorkspaceUILogic extends Logic
+ 		if action == "PageHost/GridPage/RefreshButton" then self:Refresh() return end
+ 		if action == "PrimaryAction" then
+ 			if string.sub(self.PageId, 1, 8) == "ACCOUNT_" then self:BeginCompensation() return end
++			if self.PageId == "GLOBAL_MAIL" then self:BeginGlobalMail() return end
+ 			self:Refresh()
+ 			return
+ 		end
++		if self.PageId == "TEST_TOOLS" then self:RunTool(action) return end
+ 		if action == "PageHost/GridPage/SearchExact" then self.SearchMode = "exact" self:SetText("PageHint", "계정코드를 정확히 입력한 뒤 검색합니다.") return end
+ 		if action == "PageHost/GridPage/SearchName" then self.SearchMode = "name" self:SetText("PageHint", "원정대명에 포함된 글자로 검색합니다.") return end
+ 		if action == "PageHost/GridPage/SearchButton" then
+@@ -327,13 +417,24 @@ script OperatorWorkspaceUILogic extends Logic
+ 		if action == "PageHost/ToolsPage/Cases" then _UIScreenStateLogic:Navigate("OPEN_SUPPORT_INBOX", "") return end
+ 		if action == "PageHost/ToolsPage/Console" then _OperationsAdminUILogic:OpenCommandConsole("") return end
+ 		if action == "PageHost/ToolsPage/Tests" then self:NavigatePage("TEST_TOOLS") return end
+-		if action == "PageHost/ToolsPage/Restrict" and self.ProfileCode ~= "" then self:BeginRestriction() return end
+-		if action == "PageHost/ToolsPage/Export" and self.ProfileCode ~= "" then self:BeginExport() return end
++		if action == "PageHost/ToolsPage/Restrict" then
++			if self.ProfileCode == "" then self:SetText("PageHost/ToolsPage/Hint", "먼저 계정 관리에서 계정을 연 뒤 경제 제한을 작성하세요.") return end
++			self:BeginRestriction()
++			return
++		end
++		if action == "PageHost/ToolsPage/Export" then
++			if self.ProfileCode == "" then self:SetText("PageHost/ToolsPage/Hint", "먼저 계정 관리에서 내보낼 계정을 여세요.") return end
++			self:BeginExport()
++			return
++		end
+ 		if action == "PageHost/ToolsPage/NoticeNow" then self:BeginNotice() return end
+-		if action == "PageHost/ToolsPage/Diagnostics" then self:SetText("PageHost/ToolsPage/Hint", "진단은 일반 상세와 분리되어 있습니다. 계정 개요의 저장 상태를 먼저 확인하세요.") return end
+-		if action == "PageHost/ToolsPage/Roles" then self:SetText("PageHost/ToolsPage/Hint", "역할 변경은 제작자 권한을 서버가 다시 확인합니다. 고급 콘솔의 opsrole 경로와 같은 정책입니다.") return end
+-		if action == "PageHost/ToolsPage/BulkMail" then self:SetText("PageHost/ToolsPage/Hint", "선택 계정 보상은 현재 페이지의 체크가 아니라 명시적 ProfileCode 목록입니다. 최대 20명입니다.") return end
+-		self:RunTool(action)
++		if action == "PageHost/ToolsPage/Diagnostics" then
++			if self.ProfileCode == "" then self:SetText("PageHost/ToolsPage/Hint", "진단은 연 계정의 개요에 표시됩니다. 먼저 계정을 여세요.") return end
++			self:OpenAccount(self.ProfileCode)
++			return
++		end
++		if action == "PageHost/ToolsPage/Roles" then self:BeginRole() return end
++		if action == "PageHost/ToolsPage/BulkMail" then self:BeginBulk() return end
+ 	end
+ 
+ 	@ExecSpace("ClientOnly")
+@@ -427,6 +528,8 @@ script OperatorWorkspaceUILogic extends Logic
+ 	method void BindGrid()
+ 		if self.PageId == "ACCOUNTS" or self.PageId == "ACCOUNT_OVERVIEW" then self:BindAccountRows(self.Rows)
+ 		else self:BindDetailRows(self.Rows) end
++		self:SetEnabled("PageHost/GridPage/Row4", false)
++		self:SetEnabled("PageHost/GridPage/Row5", false)
+ 		self:SetEnabled("PageHost/GridPage/PrevPage", self.RowOffset > 0 or #self.PageStack > 0)
+ 		self:SetEnabled("PageHost/GridPage/NextPage", self.RowOffset + 3 < #self.Rows or #self.ForwardPages > 0 or self.Cursor ~= "")
+ 	end
+@@ -473,7 +576,7 @@ script OperatorWorkspaceUILogic extends Logic
+ 		if visit ~= self.VisitId or self.PageId ~= "ACCOUNTS" then return end
+ 		if not ok or payload == nil then
+ 			self._T.nextGridPage = nil
+-			self:SetText("PageHost/GridPage/Coverage", "목록을 불러오지 못했습니다. " .. tostring(code))
++			self:SetText("PageHost/GridPage/Coverage", "목록을 불러오지 못했습니다. " .. self:Reason(code))
+ 			return
+ 		end
+ 		self.SnapshotId = payload.querySnapshotId or ""
+@@ -513,8 +616,11 @@ script OperatorWorkspaceUILogic extends Logic
+ 		self.SelectedKey = tostring(row.profileCode or row.id or row.eventId or row.flagId or row.operationId or "")
+ 		if self.PageId == "ACCOUNTS" and row.profileCode ~= nil then self:OpenAccount(row.profileCode) return end
+ 		if self.PageId == "AUDIT" and row.operationId ~= nil then self:OpenAudit(row.operationId) return end
++		if self.PageId == "COMPENSATION_PICK" then self:OpenCompensationTemplate(row) return end
++		if self.PageId == "FLAGS" then self:OpenFlag(row) return end
++		if self.PageId == "GLOBAL_MAIL" then self:OpenCampaign(row) return end
+ 		if string.sub(self.PageId, 1, 8) == "ACCOUNT_" then self:OpenSectionRow(row) return end
+-		self:SetText("PageHost/ResultPage/Body", _OperatorAccountPresenterLogic:DetailLine(row))
++		self:SetText("PageHost/ResultPage/Body", self:ReadableRow(row))
+ 		self:NavigatePage("OPERATION_RESULT")
+ 	end
+ 
+@@ -556,7 +662,7 @@ script OperatorWorkspaceUILogic extends Logic
+ 		if payload ~= nil and payload.targetProfileCode ~= self.ProfileCode then return end
+ 		if not ok or payload == nil then
+ 			self._T.nextGridPage = nil
+-			self:SetText("PageHost/GridPage/Coverage", "상세를 불러오지 못했습니다. " .. tostring(code))
++			self:SetText("PageHost/GridPage/Coverage", "상세를 불러오지 못했습니다. " .. self:Reason(code))
+ 			return
+ 		end
+ 		local rows = payload.rows or {}
+@@ -575,7 +681,7 @@ script OperatorWorkspaceUILogic extends Logic
+ 		end
+ 		self:AcceptGridRows(rows, payload.nextCursor or "")
+ 		local complete = payload.enumerationComplete == true and "이 분류의 마지막입니다." or "다음 항목이 있습니다."
+-		self:SetText("PageHost/GridPage/Coverage", "저장된 정보입니다. 표시 " .. tostring(payload.returnedCount or #rows) .. " / 확인 " .. tostring(payload.totalKnownCount or #rows) .. ". " .. complete)
++		self:SetText("PageHost/GridPage/Coverage", "저장된 정보입니다. 확인 " .. tostring(payload.totalKnownCount or #rows) .. "건. 한 화면 3행, 이전·다음으로 이동합니다. " .. complete)
+ 		log("DE-OPS GRID_BIND rows=" .. tostring(#rows) .. " page=" .. self.PageId)
+ 	end
+ 
+@@ -601,20 +707,151 @@ script OperatorWorkspaceUILogic extends Logic
+ 			self:SetEnabled(prefix, row ~= nil)
+ 			for _, name in ipairs(names) do self:SetText(prefix .. "/" .. name, "") end
+ 			if row ~= nil then
+-				local body = type(row.value) == "table" and row.value or row
+-				local id = body.characterId or body.eventId or body.flagId or body.messageId or body.campaignId
+-					or body.instanceId or body.templateId or body.operationId or row.id or ""
+-				local title = body.displayName or body.baseName or body.name or body.message or body.title or body.action or ""
+-				if title == "" then title = "이름 확인 불가" end
+-				local level = body.level or body.quantity or body.status or body.priority
+-				self:SetText(prefix .. "/Code", tostring(id))
+-				self:SetText(prefix .. "/Name", tostring(title))
+-				self:SetText(prefix .. "/Level", level == nil and "" or tostring(level))
+-				self:SetText(prefix .. "/State", tostring(body.effectState or body.roleTag or body.kind or body.enabled or ""))
++				local cells = self:DetailCells(row)
++				self:SetText(prefix .. "/Code", cells[1])
++				self:SetText(prefix .. "/Name", cells[2])
++				self:SetText(prefix .. "/Level", cells[3])
++				self:SetText(prefix .. "/Gold", cells[4])
++				self:SetText(prefix .. "/Crystal", cells[5])
++				self:SetText(prefix .. "/Token", cells[6])
++				self:SetText(prefix .. "/Members", cells[7])
++				self:SetText(prefix .. "/State", cells[8])
+ 			end
+ 		end
+ 	end
+ 
++	@ExecSpace("ClientOnly")
++	method table DetailCells(table row)
++		local function cell(value)
++			if value == nil then return "" end
++			return tostring(value)
++		end
++		local body = type(row.value) == "table" and row.value or row
++		local pageId = self.PageId
++		local cells = { "", "", "", "", "", "", "", "" }
++		if pageId == "ACCOUNT_RESOURCES" then
++			local kind = cell(body.kind)
++			if kind == "GOLD" then kind = "메소" elseif kind == "WALLET" then kind = "지갑" end
++			cells[2] = cell(body.name)
++			cells[3] = cell(body.quantity)
++			cells[8] = kind
++		elseif pageId == "ACCOUNT_CHARACTERS" then
++			cells[1] = cell(body.characterId or row.id)
++			cells[2] = cell(body.displayName or body.baseName)
++			if cells[2] == "" then cells[2] = "이름 확인 불가" end
++			cells[3] = cell(body.level)
++			cells[4] = self:RoleName(cell(body.roleTag))
++			cells[5] = cell(body.uniqueSkillGrade or body.grade)
++			cells[6] = cell(body.potential)
++			cells[7] = cell(body.exp)
++			cells[8] = body.retired == true and "은퇴" or "활동"
++		elseif pageId == "ACCOUNT_EQUIPMENT" then
++			cells[1] = cell(body.instanceId or row.id)
++			cells[2] = cell(body.displayName or body.name or body.templateId)
++			cells[3] = cell(body.enhanceLevel or body.enhance)
++			cells[4] = body.locked == true and "잠김" or ""
++			cells[8] = cell(body.effectState or body.equipped)
++		elseif pageId == "ACCOUNT_STACKABLES" then
++			cells[1] = cell(body.templateId or row.id)
++			cells[2] = cell(body.displayName or body.name or body.templateId)
++			cells[3] = cell(body.quantity or body.count)
++			cells[8] = cell(body.kind)
++		elseif pageId == "EVENTS" then
++			cells[1] = cell(body.eventId)
++			cells[2] = cell(body.eventId)
++			cells[3] = self:EventStatus(math.floor(tonumber(body.status) or 0))
++			cells[8] = body.enabled == true and "사용" or "꺼짐"
++		elseif pageId == "ANNOUNCEMENTS" then
++			cells[1] = cell(body.messageId)
++			cells[2] = cell(body.message)
++			cells[3] = cell(body.priority)
++			cells[8] = body.enabled == true and "사용" or "꺼짐"
++		elseif pageId == "FLAGS" then
++			cells[1] = cell(body.flagId)
++			cells[2] = self:FlagName(cell(body.flagId))
++			cells[3] = cell(body.value)
++			cells[8] = body.clientSync == true and "클라이언트 표시" or "서버 전용"
++		elseif pageId == "GLOBAL_MAIL" then
++			cells[1] = cell(body.campaignId)
++			cells[2] = cell(body.templateId)
++			cells[3] = cell(body.createdAtUtcMs)
++			cells[8] = body.revoked == true and "취소됨" or "등록됨"
++		elseif pageId == "COMPENSATION_PICK" then
++			cells[1] = cell(body.templateId)
++			cells[2] = cell(body.title)
++			cells[3] = cell(body.retentionDays)
++			cells[8] = cell(body.sender)
++		elseif pageId == "AUDIT" then
++			cells[1] = cell(body.operationId or row.operationId or row.id)
++			cells[2] = cell(body.action)
++			cells[3] = cell(body.effectState or body.code or body.status)
++			cells[8] = cell(body.target or body.ok)
++		else
++			cells[1] = cell(body.characterId or body.instanceId or body.templateId or body.operationId or row.id)
++			cells[2] = cell(body.displayName or body.baseName or body.name or body.message or body.title)
++			if cells[2] == "" then cells[2] = cells[1] ~= "" and cells[1] or "이름 확인 불가" end
++			cells[3] = cell(body.level or body.quantity or body.status)
++			cells[8] = cell(body.effectState or body.roleTag or body.kind or body.enabled)
++		end
++		return cells
++	end
++
++	@ExecSpace("ClientOnly")
++	method string RoleName(string roleTag)
++		if roleTag == "FRONTLINE" then return "전열" end
++		if roleTag == "MAGE" then return "마법" end
++		if roleTag == "SCOUT" then return "정찰" end
++		if roleTag == "RANGER" then return "원거리" end
++		if roleTag == "HEALER" then return "치유" end
++		if roleTag == "SUPPORT" then return "지원" end
++		return roleTag
++	end
++
++	@ExecSpace("ClientOnly")
++	method string EventStatus(integer status)
++		if status == 1 then return "시작 전" end
++		if status == 2 then return "미리보기" end
++		if status == 3 then return "진행 중" end
++		if status == 4 then return "종료 유예" end
++		if status == 5 then return "종료" end
++		return "상태 " .. tostring(status)
++	end
++
++	@ExecSpace("ClientOnly")
++	method string FlagName(string flagId)
++		if flagId == "OPERATOR_CONSOLE_ENABLED" then return "운영 화면" end
++		if flagId == "OPERATOR_PLAYER_DIRECTORY_ENABLED" then return "계정 목록" end
++		if flagId == "OPERATOR_ASSET_RECLAIM_ENABLED" then return "재화·아이템 회수" end
++		if flagId == "OPERATOR_EQUIPMENT_RECLAIM_ENABLED" then return "장비 회수" end
++		if flagId == "OPERATOR_EQUIPPED_RECLAIM_ENABLED" then return "장착 중 회수" end
++		if flagId == "OPERATOR_COMPENSATION_MAIL_ENABLED" then return "보상 우편" end
++		if flagId == "OPERATOR_RESERVED_ACTION_ENABLED" then return "예약 작업" end
++		if flagId == "LIVEOPS_ENABLED" then return "라이브 운영" end
++		if flagId == "EVENT_BOARD_ENABLED" then return "이벤트 게시판" end
++		if flagId == "GM_MESSAGE_ENABLED" then return "운영 공지" end
++		if flagId == "OBJECTIVES_ENABLED" then return "임무" end
++		if flagId == "GENERAL_MAIL_ENABLED" then return "우편" end
++		if flagId == "DIALOG_ENABLED" then return "대화" end
++		return flagId
++	end
++
++	@ExecSpace("ClientOnly")
++	method string ReadableRow(table row)
++		local cells = self:DetailCells(row)
++		return cells[2] .. "\n" .. cells[1] .. "\n" .. cells[3] .. "\n" .. cells[8]
++	end
++
++	@ExecSpace("ClientOnly")
++	method void SetFieldLabels(string quantity, string reason, string caseLabel)
++		self:SetText("PageHost/ActionPage/QuantityLabel", quantity)
++		self:SetText("PageHost/ActionPage/ReasonLabel", reason)
++		self:SetText("PageHost/ActionPage/CaseLabel", caseLabel)
++		self:SetText("PageHost/ActionPage/ErrorText", "")
++		for _, name in ipairs({ "Quantity", "QuantityLabel", "Reason", "ReasonLabel", "CaseId", "CaseLabel", "ReviewButton" }) do
++			self:SetEnabled("PageHost/ActionPage/" .. name, true)
++		end
++	end
++
+ 	@ExecSpace("ClientOnly")
+ 	method void OpenSectionRow(table row)
+ 		if self.PageId == "ACCOUNT_RESOURCES" or self.PageId == "ACCOUNT_EQUIPMENT" or self.PageId == "ACCOUNT_STACKABLES" then
+@@ -624,10 +861,15 @@ script OperatorWorkspaceUILogic extends Logic
+ 			self.DraftAssetKind = row.kind or (self.PageId == "ACCOUNT_EQUIPMENT" and "EQUIPMENT" or "STACKABLE")
+ 			self.DraftAssetId = tostring(row.id or row.instanceId or "")
+ 			self:NavigatePage("RECLAIM_EDIT")
+-			self:SetText("PageHost/ActionPage/ErrorText", "")
+-			self:SetText("PageHost/ActionPage/Body", "대상 " .. self.ProfileCode .. "\n" .. _OperatorAccountPresenterLogic:DetailLine(row) .. "\n수량은 확인 시점의 숫자로 고정됩니다.")
+-			self:SetInput("PageHost/ActionPage/Quantity", self.DraftAssetKind == "EQUIPMENT" and "1" or "")
++			self.DraftKind = "RECLAIM"
++			self._T.draftTarget = self.ProfileCode
++			self:SetFieldLabels("수량", "사유", "문의 번호")
++			self:SetText("PageHost/ActionPage/Body", "대상 " .. self.ProfileCode .. "\n" .. self:ReadableRow(row) .. "\n수량은 확인 시점의 숫자로 고정됩니다. 서버에서 영향 확인 뒤에만 회수합니다.")
++			self:SetInput("PageHost/ActionPage/Quantity", self.DraftAssetKind == "EQUIPMENT" and "1" or "1")
++			self:SetInput("PageHost/ActionPage/Reason", "")
++			self:SetText("PageHost/ActionPage/ReviewButton", "서버에서 영향 확인")
+ 			self:SetText("PageHost/ActionPage/CommitButton", "회수 실행")
++			self:SetEnabled("PageHost/ActionPage/CommitButton", true)
+ 			_OperatorPlayerManagementUILogic._T.commitActionId = ""
+ 			return
+ 		end
+@@ -637,35 +879,146 @@ script OperatorWorkspaceUILogic extends Logic
+ 
+ 	@ExecSpace("ClientOnly")
+ 	method void BeginCompensation()
++		local templates = (_OperationsAdminUILogic.AdminSnapshot or {}).mailTemplates or {}
++		if #templates == 0 then
++			self:NavigatePage("OPERATION_RESULT")
++			self:SetText("PageHost/ResultPage/Body", "보낼 수 있는 우편 템플릿이 없습니다. 운영 화면을 닫았다가 다시 연 뒤 시도하세요.")
++			return
++		end
+ 		self:ResetDraft()
++		self:NavigatePage("COMPENSATION_PICK")
+ 		self.DraftKind = "COMPENSATION"
+ 		self._T.draftTarget = self.ProfileCode
+-		self:SetText("PageHost/ActionPage/ErrorText", "")
++		self:ResetGrid()
++		self:AcceptGridRows(templates, "")
++		self:SetText("PageHost/GridPage/Coverage", "우편 제목을 누르면 작성 화면으로 이동합니다.")
++	end
++
++	@ExecSpace("ClientOnly")
++	method void OpenCompensationTemplate(table row)
++		local body = type(row.value) == "table" and row.value or row
++		local templateId = tostring(body.templateId or "")
+ 		self:NavigatePage("COMPENSATION_EDIT")
+-		self:SetText("PageHost/ActionPage/Body", "대상 " .. self.ProfileCode .. "\n템플릿 ID는 수량 칸에 입력합니다. 수신 UserId는 서버가 확인합니다.")
+-		self:SetText("PageHost/ActionPage/QuantityLabel", "템플릿")
++		self.DraftKind = "COMPENSATION"
++		self.DraftAssetId = templateId
++		self._T.draftTarget = self.ProfileCode
++		self:SetFieldLabels("템플릿", "사유", "문의 번호")
++		self:SetInput("PageHost/ActionPage/Quantity", templateId)
++		self:SetInput("PageHost/ActionPage/Reason", "")
++		self:SetText("PageHost/ActionPage/Body", "대상 " .. self.ProfileCode .. "\n" .. tostring(body.title or templateId) .. "\n보낸 이 " .. tostring(body.sender or "") .. "\n보관 " .. tostring(body.retentionDays or "") .. "일\n서버에서 영향 확인 뒤에만 보냅니다.")
++		self:SetText("PageHost/ActionPage/ReviewButton", "서버에서 영향 확인")
+ 		self:SetText("PageHost/ActionPage/CommitButton", "보상 우편 보내기")
++		self:SetEnabled("PageHost/ActionPage/CommitButton", true)
++	end
++
++	@ExecSpace("ClientOnly")
++	method void OpenFlag(table row)
++		local body = type(row.value) == "table" and row.value or row
++		local flagId = tostring(body.flagId or "")
++		local current = tostring(body.value or "")
++		self:ResetDraft()
++		self:NavigatePage("FLAG_EDIT")
++		self.DraftKind = "FLAG"
++		self.DraftAssetId = flagId
++		self:SetFieldLabels("새 값", "확인 사유", "사용 안 함")
++		self:SetInput("PageHost/ActionPage/Quantity", current == "true" and "false" or "true")
++		self:SetInput("PageHost/ActionPage/Reason", "")
++		self:SetEnabled("PageHost/ActionPage/CaseId", false)
++		self:SetEnabled("PageHost/ActionPage/CaseLabel", false)
++		self:SetText("PageHost/ActionPage/Body", self:FlagName(flagId) .. "\n" .. flagId .. "\n현재 값 " .. current .. "\n새 값 칸에는 true 또는 false를 적습니다. 확인 사유는 4자 이상입니다. 아래 버튼을 누르면 바로 저장합니다.")
++		self:SetText("PageHost/ActionPage/ReviewButton", "이 값으로 저장")
++		self:SetEnabled("PageHost/ActionPage/CommitButton", false)
++	end
++
++	@ExecSpace("ClientOnly")
++	method void OpenCampaign(table row)
++		local body = type(row.value) == "table" and row.value or row
++		local campaignId = tostring(body.campaignId or "")
++		self:ResetDraft()
++		self:NavigatePage("GLOBAL_MAIL_EDIT")
++		self.DraftKind = "MAIL_REVOKE"
++		self.DraftAssetId = campaignId
++		self:SetFieldLabels("사용 안 함", "확인 사유", "사용 안 함")
++		self:SetInput("PageHost/ActionPage/Reason", "")
++		self:SetEnabled("PageHost/ActionPage/Quantity", false)
++		self:SetEnabled("PageHost/ActionPage/QuantityLabel", false)
++		self:SetEnabled("PageHost/ActionPage/CaseId", false)
++		self:SetEnabled("PageHost/ActionPage/CaseLabel", false)
++		self:SetText("PageHost/ActionPage/Body", "캠페인 " .. campaignId .. "\n템플릿 " .. tostring(body.templateId or "") .. "\n발송 등록을 취소합니다. 이미 받은 우편은 회수하지 않습니다. 확인 사유는 4자 이상입니다.")
++		self:SetText("PageHost/ActionPage/ReviewButton", "발송 취소")
++		self:SetEnabled("PageHost/ActionPage/CommitButton", false)
++	end
++
++	@ExecSpace("ClientOnly")
++	method void BeginGlobalMail()
++		self:ResetDraft()
++		self:NavigatePage("GLOBAL_MAIL_EDIT")
++		self.DraftKind = "MAIL"
++		self:SetFieldLabels("템플릿 ID", "캠페인 ID", "사용 안 함")
++		self:SetInput("PageHost/ActionPage/Quantity", "")
++		self:SetInput("PageHost/ActionPage/CaseId", "")
++		self:SetInput("PageHost/ActionPage/Reason", "")
++		self:SetText("PageHost/ActionPage/Body", "전체 우편은 수신 가능한 계정에 발송됩니다. 템플릿 ID는 개인 보상 목록의 ID와 같습니다. 캠페인 ID는 비워도 됩니다. 아래 버튼을 누르면 바로 발송합니다.")
++		self:SetText("PageHost/ActionPage/ReviewButton", "전체 발송")
++		self:SetEnabled("PageHost/ActionPage/CommitButton", false)
++	end
++
++	@ExecSpace("ClientOnly")
++	method void BeginRole()
++		self:ResetDraft()
++		self:NavigatePage("ROLE_EDIT")
++		self.DraftKind = "ROLE"
++		self:SetFieldLabels("역할", "사유", "대상 UserId")
++		self:SetInput("PageHost/ActionPage/Quantity", "READ")
++		self:SetInput("PageHost/ActionPage/CaseId", "self")
++		self:SetInput("PageHost/ActionPage/Reason", "")
++		self:SetText("PageHost/ActionPage/Body", "역할은 READ, SUPPORT, OPERATIONS, PLAYER_OPS, AUDITOR, REVOKE 중 하나입니다. 대상에 self를 적으면 현재 운영자입니다. 사유는 8자 이상입니다. 제작자만 저장할 수 있습니다.")
++		self:SetText("PageHost/ActionPage/ReviewButton", "역할 저장")
++		self:SetEnabled("PageHost/ActionPage/CommitButton", false)
++	end
++
++	@ExecSpace("ClientOnly")
++	method void BeginBulk()
++		self:ResetDraft()
++		self:NavigatePage("BULK_EDIT")
++		self.DraftKind = "BULK"
++		self:SetFieldLabels("템플릿 ID", "계정코드 목록", "사건 번호")
++		self:SetInput("PageHost/ActionPage/Quantity", "")
++		self:SetInput("PageHost/ActionPage/Reason", self.ProfileCode)
++		self:SetInput("PageHost/ActionPage/CaseId", "")
++		self:SetText("PageHost/ActionPage/Body", "계정코드는 쉼표로 구분하고 최대 20명입니다. 템플릿 ID는 개인 보상 목록과 같습니다. 아래 버튼을 누르면 발송 준비를 만듭니다. 바로 우편함에 넣지 않습니다.")
++		self:SetText("PageHost/ActionPage/ReviewButton", "발송 준비")
++		self:SetEnabled("PageHost/ActionPage/CommitButton", false)
+ 	end
+ 
+ 	@ExecSpace("ClientOnly")
+ 	method void BeginRestriction()
+ 		self:ResetDraft()
+-		self.DraftKind = "RESTRICT"
+ 		self:NavigatePage("RESTRICT_EDIT")
+-		self:SetText("PageHost/ActionPage/Body", "게임 내 신규 경제 작업 제한입니다. 로그인 차단이나 플랫폼 정지가 아닙니다.\n대상 " .. self.ProfileCode .. "\n수량 칸에 MARKET, SHOP, EQUIPMENT 중 범위를 입력하고 사유를 적습니다. 0시간은 해제입니다.")
++		self.DraftKind = "RESTRICT"
++		self:SetFieldLabels("제한 시간", "사유", "범위")
+ 		self:SetInput("PageHost/ActionPage/Quantity", "24")
++		self:SetInput("PageHost/ActionPage/CaseId", "MARKET")
++		self:SetInput("PageHost/ActionPage/Reason", "")
++		self:SetText("PageHost/ActionPage/Body", "게임 안 신규 거래만 제한합니다. 로그인 차단이 아닙니다.\n대상 " .. self.ProfileCode .. "\n범위는 MARKET, SHOP, EQUIPMENT 입니다. 시간은 0부터 720까지이며 0은 즉시 만료입니다. 사유는 8자 이상입니다.")
++		self:SetText("PageHost/ActionPage/ReviewButton", "제한 적용")
++		self:SetEnabled("PageHost/ActionPage/CommitButton", false)
+ 	end
+ 
+ 	@ExecSpace("ClientOnly")
+ 	method void BeginNotice()
+ 		self:ResetDraft()
++		self:NavigatePage("NOTICE_EDIT")
+ 		self.DraftKind = "NOTICE"
+-		self:NavigatePage("RECLAIM_EDIT")
+-		self.PageId = "NOTICE_EDIT"
+-		self:Show("RECLAIM_EDIT")
+-		self.PageId = "NOTICE_EDIT"
+-		self:SetText("PageTitle", "즉시 공지")
+-		self:SetText("PageHost/ActionPage/Body", "즉시 공지는 서버가 현재 적용하는 발행 범위로 전송됩니다. 사유 칸의 문장이 공지 본문입니다.")
++		self:SetFieldLabels("사용 안 함", "공지 문장", "사용 안 함")
++		self:SetInput("PageHost/ActionPage/Reason", "")
++		self:SetEnabled("PageHost/ActionPage/Quantity", false)
++		self:SetEnabled("PageHost/ActionPage/QuantityLabel", false)
++		self:SetEnabled("PageHost/ActionPage/CaseId", false)
++		self:SetEnabled("PageHost/ActionPage/CaseLabel", false)
++		self:SetText("PageHost/ActionPage/Body", "공지 문장 칸의 내용이 즉시 공지로 나갑니다. 4자 이상이어야 합니다. 아래 버튼을 누르면 바로 전송합니다.")
++		self:SetText("PageHost/ActionPage/ReviewButton", "공지 보내기")
++		self:SetEnabled("PageHost/ActionPage/CommitButton", false)
+ 	end
+ 
+ 	@ExecSpace("ClientOnly")
+@@ -675,7 +1028,12 @@ script OperatorWorkspaceUILogic extends Logic
+ 		local reason = self:Input("PageHost/ActionPage/Reason")
+ 		local quantity = self:Input("PageHost/ActionPage/Quantity")
+ 		local caseId = self:Input("PageHost/ActionPage/CaseId")
+-		if #reason < 4 then self:SetText("PageHost/ActionPage/ErrorText", "사유는 4자 이상이어야 합니다.") return end
++		local minimum = (self.DraftKind == "ROLE" or self.DraftKind == "RESTRICT") and 8 or 4
++		if #reason < minimum then
++			local label = self.DraftKind == "BULK" and "계정코드" or (self.DraftKind == "NOTICE" and "공지 문장" or "사유")
++			self:SetText("PageHost/ActionPage/ErrorText", label .. "는 " .. tostring(minimum) .. "자 이상이어야 합니다.")
++			return
++		end
+ 		self:SetText("PageHost/ActionPage/ErrorText", "")
+ 		if self.DraftKind == "RECLAIM" then
+ 			_OperatorPlayerManagementUILogic:RequestPreview(self.ProfileCode, self.DraftAssetKind, self.DraftAssetId, quantity, reason)
+@@ -690,17 +1048,37 @@ script OperatorWorkspaceUILogic extends Logic
+ 			return
+ 		end
+ 		if self.DraftKind == "COMPENSATION" then
+-			self:RequestCompensationPreview(quantity, reason, caseId)
++			self:RequestCompensationPreview(self.DraftAssetId, reason, caseId)
+ 			return
+ 		end
+ 		if self.DraftKind == "RESTRICT" then
+ 			self:SubmitForm("opsrestrict", { profileCode = self.ProfileCode, scope = caseId, hours = quantity, caseId = reason })
+ 			return
+ 		end
+-		if self.PageId == "NOTICE_EDIT" or self.DraftKind == "NOTICE" then
++		if self.DraftKind == "NOTICE" then
+ 			self:SubmitForm("notice", { message = reason })
+ 			return
+ 		end
++		if self.DraftKind == "FLAG" then
++			self:SubmitForm("flag", { flagId = self.DraftAssetId, value = quantity })
++			return
++		end
++		if self.DraftKind == "ROLE" then
++			self:SubmitForm("opsrole", { target = caseId, role = quantity, reason = reason })
++			return
++		end
++		if self.DraftKind == "BULK" then
++			self:SubmitForm("opsbulk", { verb = "prepare-profiles", arg1 = quantity, arg2 = caseId, arg3 = reason })
++			return
++		end
++		if self.DraftKind == "MAIL" then
++			self:SubmitForm("mailglobal", { templateId = quantity, campaignId = caseId })
++			return
++		end
++		if self.DraftKind == "MAIL_REVOKE" then
++			self:SubmitForm("mailrevoke", { campaignId = self.DraftAssetId })
++			return
++		end
+ 		self:SetText("PageHost/ActionPage/ErrorText", "이 화면에서는 검토할 작업이 없습니다.")
+ 	end
+ 
+@@ -710,7 +1088,7 @@ script OperatorWorkspaceUILogic extends Logic
+ 		if self.PageId ~= "RECLAIM_EDIT" and self.PageId ~= "RECLAIM_REVIEW" then return end
+ 		if not ok or payload == nil then
+ 			self:ClearApproval()
+-			self:SetText("PageHost/ActionPage/ErrorText", tostring(code))
++			self:SetText("PageHost/ActionPage/ErrorText", self:Reason(code))
+ 			return
+ 		end
+ 		if payload.targetProfileCode ~= self.ProfileCode then return end
+@@ -721,7 +1099,9 @@ script OperatorWorkspaceUILogic extends Logic
+ 		_OperatorPlayerManagementUILogic._T.commitActionId = ""
+ 		local lines = "대상 " .. tostring(payload.targetProfileCode) .. " / " .. tostring(payload.expeditionName)
+ 		for _, change in ipairs(payload.changes or {}) do
+-			lines = lines .. "\n" .. tostring(change.kind) .. " " .. tostring(change.id) .. "  " .. tostring(change.before) .. " -> " .. tostring(change.after)
++			local label = tostring(change.id)
++			if label == "gold" then label = "메소" elseif label == "dimension_crystal" then label = "차원결정" elseif label == "expedition_token" then label = "원정대 토큰" elseif label == "dimension_crystal_fragment" then label = "차원결정 조각" end
++			lines = lines .. "\n" .. label .. "  " .. tostring(change.before) .. " -> " .. tostring(change.after)
+ 		end
+ 		lines = lines .. _OperatorOperationPresenterLogic:Impact(payload.impact, payload.changes)
+ 		self:NavigatePage("RECLAIM_REVIEW")
+@@ -855,11 +1235,18 @@ script OperatorWorkspaceUILogic extends Logic
+ 
+ 	@ExecSpace("ClientOnly")
+ 	method void RunTool(string action)
+-		if self.PageId ~= "TEST_TOOLS" then return end
++		if action == "PageHost/ToolsPage/Tests" then self:NavigatePage("TOOLS") return end
+ 		local command = ""
+-		if action == "PageHost/ToolsPage/Events" then return end
+-		self:SetText("PageHost/ToolsPage/Hint", "테스트 동작은 각 버튼의 서버 명령을 사용합니다. 게시 빌드에서는 거절됩니다.")
+-		if command ~= "" then _OperationsAdminUILogic:OpenCommandConsole(command) end
++		if action == "PageHost/ToolsPage/Events" then command = "intro"
++		elseif action == "PageHost/ToolsPage/Notices" then command = "tutorialreset"
++		elseif action == "PageHost/ToolsPage/NoticeNow" then command = "invasion"
++		elseif action == "PageHost/ToolsPage/Flags" then command = "leagueticket"
++		elseif action == "PageHost/ToolsPage/GlobalMail" then command = "reloadcatalog"
++		else
++			self:SetText("PageHost/ToolsPage/Hint", "이 버튼은 도구 화면에서 사용합니다.")
++			return
++		end
++		self:SubmitForm(command, {})
+ 	end
+ 
+ 	@ExecSpace("ClientOnly")
+@@ -879,7 +1266,7 @@ script OperatorWorkspaceUILogic extends Logic
+ 				self._T.approvedTarget = self.ProfileCode
+ 				self._T.restoreActionId = ""
+ 				self:SetText("PageHost/ActionPage/Body", "원 회수 " .. tostring(payload.sourceOperationId) .. "\n" .. tostring(payload.notRestored))
+-			else self:SetText("PageHost/ActionPage/ErrorText", tostring(envelope.code)) end
++			else self:SetText("PageHost/ActionPage/ErrorText", self:Reason(envelope.code)) end
+ 		elseif event.Action == "CommitOperatorRestore" and envelope.clientActionId == self._T.restoreActionId then
+ 			self:ApplyCommit(payload, envelope.ok, envelope.code)
+ 		elseif event.Action == "PreviewOperatorCompensation" and envelope.clientActionId == self._T.mailRequest then
+@@ -895,7 +1282,7 @@ script OperatorWorkspaceUILogic extends Logic
+ 				self.DraftKind = "COMPENSATION"
+ 				self:NavigatePage("COMPENSATION_REVIEW")
+ 				self:SetText("PageHost/ActionPage/Body", "대상 " .. tostring(payload.targetProfileCode) .. "\n" .. tostring(payload.title) .. "\n" .. tostring(payload.message))
+-			else self:SetText("PageHost/ActionPage/ErrorText", tostring(envelope.code)) end
++			else self:SetText("PageHost/ActionPage/ErrorText", self:Reason(envelope.code)) end
+ 		elseif event.Action == "CommitOperatorCompensation" and envelope.clientActionId == self._T.mailActionId then
+ 			self._T.mailRequestInFlight = false
+ 			self:ApplyCommit(payload, envelope.ok, envelope.code)
+diff --git a/RootDesk/MyDesk/Shared/Networking/GameRequestBridgeOperatorLogic.mlua b/RootDesk/MyDesk/Shared/Networking/GameRequestBridgeOperatorLogic.mlua
+index 42a13ec7..50ea6b73 100644
+--- a/RootDesk/MyDesk/Shared/Networking/GameRequestBridgeOperatorLogic.mlua
++++ b/RootDesk/MyDesk/Shared/Networking/GameRequestBridgeOperatorLogic.mlua
+@@ -26,7 +26,8 @@ script GameRequestBridgeOperatorLogic extends Logic
+ 			elseif kind == "flags" then table.insert(encoded, "{\"flagId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.flagId or "") .. ",\"value\":" .. _GameRequestBridgeSupportLogic:JsonString(row.value or "") .. ",\"clientSync\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.clientSync == true) .. "}")
+ 			elseif kind == "messages" then table.insert(encoded, "{\"messageId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.messageId or "") .. ",\"message\":" .. _GameRequestBridgeSupportLogic:JsonString(row.message or "") .. ",\"priority\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.priority) .. ",\"startUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.startUtcMs) .. ",\"endUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.endUtcMs) .. ",\"intervalSeconds\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.intervalSeconds) .. ",\"showSeconds\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.showSeconds) .. ",\"enabled\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.enabled == true) .. "}")
+ 			elseif kind == "campaigns" then table.insert(encoded, "{\"campaignId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.campaignId or "") .. ",\"templateId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.templateId or "") .. ",\"createdAtUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.createdAtUtcMs) .. ",\"revoked\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.revoked == true) .. "}")
+-			elseif kind == "audit" then table.insert(encoded, "{\"recordId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.recordId or "") .. ",\"action\":" .. _GameRequestBridgeSupportLogic:JsonString(row.action or "") .. ",\"target\":" .. _GameRequestBridgeSupportLogic:JsonString(row.target or "") .. ",\"ok\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.ok == true) .. ",\"code\":" .. _GameRequestBridgeSupportLogic:JsonString(row.code or "") .. ",\"atUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.atUtcMs) .. "}") end
++			elseif kind == "audit" then table.insert(encoded, "{\"recordId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.recordId or "") .. ",\"action\":" .. _GameRequestBridgeSupportLogic:JsonString(row.action or "") .. ",\"target\":" .. _GameRequestBridgeSupportLogic:JsonString(row.target or "") .. ",\"ok\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.ok == true) .. ",\"code\":" .. _GameRequestBridgeSupportLogic:JsonString(row.code or "") .. ",\"atUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.atUtcMs) .. "}")
++			elseif kind == "mailTemplates" then table.insert(encoded, "{\"templateId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.templateId or "") .. ",\"title\":" .. _GameRequestBridgeSupportLogic:JsonString(row.title or "") .. ",\"sender\":" .. _GameRequestBridgeSupportLogic:JsonString(row.sender or "") .. ",\"retentionDays\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.retentionDays) .. "}") end
+ 		end
+ 		return "[" .. table.concat(encoded, ",") .. "]"
+ 	end
+@@ -41,7 +42,8 @@ script GameRequestBridgeOperatorLogic extends Logic
+ 			.. ",\"flags\":" .. self:EncodeAdminArray("flags", admin.flags)
+ 			.. ",\"messages\":" .. self:EncodeAdminArray("messages", admin.messages)
+ 			.. ",\"campaigns\":" .. self:EncodeAdminArray("campaigns", admin.campaigns)
+-			.. ",\"audit\":" .. self:EncodeAdminArray("audit", admin.audit) .. "}" end
++			.. ",\"audit\":" .. self:EncodeAdminArray("audit", admin.audit)
++			.. ",\"mailTemplates\":" .. self:EncodeAdminArray("mailTemplates", admin.mailTemplates) .. "}" end
+ 		return "{\"candidates\":" .. self:EncodeCandidates(resolved.candidates) .. ",\"admin\":" .. adminJson .. "}"
+ 	end
+ 
+diff --git a/tools/msw/balance/fast_runtime_adapter.py b/tools/msw/balance/fast_runtime_adapter.py
+index 410063a5..99a28555 100644
+--- a/tools/msw/balance/fast_runtime_adapter.py
++++ b/tools/msw/balance/fast_runtime_adapter.py
+@@ -109,6 +109,11 @@ class FastRuntimeAdapter(RuntimeAdapter):
+         }
+         self._fast_handles: dict[int, dict[str, Any]] = {}
+         self._active_fast_bucket: dict[str, Any] | None = None
++        # League uses a temporary authored squad.  Keep the lightweight scheduler
++        # batching there, but do not cross the Lua/Python battle-provider boundary:
++        # league battles stay source-exact while ordinary expeditions remain eligible
++        # for source/cache/model battle acceleration.
++        self._force_source_battle_depth = 0
+ 
+     def create_account(self, seed: int, profile: dict) -> object:
+         recipe_before = self.source_recipe_cache_statistics()
+@@ -317,6 +322,9 @@ class FastRuntimeAdapter(RuntimeAdapter):
+     @contextlib.contextmanager
+     def _live_dependency_patch(self, squad_id: str | None = None) -> Iterator[None]:
+         with super()._live_dependency_patch(squad_id):
++            if self._force_source_battle_depth > 0:
++                yield
++                return
+             base_prepare = self._authored._prepare_account_components
+ 
+             def prepare(case: Any, staged_account: dict[str, Any]) -> dict[str, Any]:
+@@ -476,5 +484,9 @@ class FastRuntimeAdapter(RuntimeAdapter):
+                              *, online_until_ms: int | None = None) -> dict[str, Any]:
+         bucket = self._fast_handles[id(handle)]
+         before = self.battle_statistics()
+-        result = super().execute_league_match(handle, policy, now_ms, online_until_ms=online_until_ms)
++        self._force_source_battle_depth += 1
++        try:
++            result = super().execute_league_match(handle, policy, now_ms, online_until_ms=online_until_ms)
++        finally:
++            self._force_source_battle_depth -= 1
+         return self._decorate_result(result, before, bucket)
+diff --git a/tools/msw/balance/good_player_model.py b/tools/msw/balance/good_player_model.py
+index c6309ebd..fed73a9b 100644
+--- a/tools/msw/balance/good_player_model.py
++++ b/tools/msw/balance/good_player_model.py
+@@ -101,6 +101,14 @@ def _item_xp(item: dict[str, Any], equipment_exp: list[int], grade_exp: dict[str
+     return 0
+ 
+ 
++def _is_monster_skill_stone(item: dict[str, Any]) -> bool:
++    if str(item.get("kind", "")) != "SKILL_STONE":
++        return False
++    skill_id = str(item.get("skillId", "") or "")
++    template_id = str(item.get("templateId", "") or "")
++    return skill_id.startswith("skill_monster_") or template_id.startswith("skill_stone.skill_monster_")
++
++
+ def _resource_xp(resources: dict[str, Any], weights: dict[str, int]) -> int:
+     return sum(max(0, int(resources.get(resource_id, 0) or 0)) * weight
+                for resource_id, weight in weights.items())
+@@ -133,6 +141,9 @@ def estimate_safe_xp(terminal: dict[str, Any], *, resource_weights: dict[str, in
+                            if isinstance(item, dict) and item.get("kind") == "EQUIPMENT")
+     pre_skill_xp = sum(_item_xp(item, equipment_exp, grade_exp) for item in pre_items
+                        if isinstance(item, dict) and item.get("kind") == "SKILL_STONE")
++    pre_monster_skill_xp = sum(_item_xp(item, equipment_exp, grade_exp) for item in pre_items
++                               if isinstance(item, dict) and _is_monster_skill_stone(item))
++    pre_other_skill_xp = max(0, pre_skill_xp - pre_monster_skill_xp)
+     pre_other_item_xp = sum(_item_xp(item, equipment_exp, grade_exp) for item in pre_items
+                             if isinstance(item, dict) and item.get("kind") not in {"EQUIPMENT", "SKILL_STONE"})
+     promotion_material_units = sum(max(0, int(item.get("quantity", 1) or 0)) for item in pre_items
+@@ -148,6 +159,8 @@ def estimate_safe_xp(terminal: dict[str, Any], *, resource_weights: dict[str, in
+         "pre_retention_resource_xp": pre_resource_xp,
+         "pre_retention_equipment_xp": pre_equipment_xp,
+         "pre_retention_skill_stone_xp": pre_skill_xp,
++        "pre_retention_monster_skill_stone_xp": pre_monster_skill_xp,
++        "pre_retention_non_monster_skill_stone_xp": pre_other_skill_xp,
+         "pre_retention_other_item_xp": pre_other_item_xp,
+         "pre_retention_promotion_material_units": promotion_material_units,
+         "safe_exit_xp": full_component + residual,
+@@ -158,6 +171,34 @@ def estimate_safe_xp(terminal: dict[str, Any], *, resource_weights: dict[str, in
+     }
+ 
+ 
++def _trace_role_kills(terminal: dict[str, Any], snapshot: CatalogSnapshot | None = None,
++                      dungeon_id: str = "") -> dict[str, int]:
++    """Count only actually recorded player defeats, preserving observed encounter roles."""
++    result = {"NORMAL": 0, "ELITE": 0, "BOSS": 0}
++    monster_roles: dict[str, str] = {}
++    if snapshot is not None and dungeon_id:
++        for pool_row in snapshot.rows("DungeonMonsterPoolData"):
++            if str(pool_row.get("dungeonId", "")) != dungeon_id:
++                continue
++            role = str(pool_row.get("monsterRole", "")).upper()
++            if role in result:
++                monster_roles[str(pool_row.get("monsterId", ""))] = role
++    trace = terminal.get("battleTrace") if isinstance(terminal.get("battleTrace"), list) else []
++    for row in trace:
++        if not isinstance(row, dict) or row.get("isPlayerParty") is not True:
++            continue
++        defeated = row.get("defeatedMonsterIds")
++        if not isinstance(defeated, list):
++            continue
++        kind = str(row.get("encounterKind", "")).upper()
++        fallback_role = "BOSS" if "BOSS" in kind else "ELITE" if kind == "ELITE" else "NORMAL"
++        for monster_id in defeated:
++            if not isinstance(monster_id, str) or not monster_id:
++                continue
++            result[monster_roles.get(monster_id, fallback_role)] += 1
++    return result
++
++
+ def _iter_reference_expeditions(reference: Path):
+     manifest_path = reference / "cohort_manifest.json"
+     if not manifest_path.is_file():
+@@ -192,12 +233,18 @@ def build_reference_rows(snapshot: CatalogSnapshot, reference: Path, safe_escape
+         pre_mana_gold = sum(max(0, int(pre_resources.get(resource_id, 0) or 0)) * rate
+                             for resource_id, rate in mana_rates.items())
+         expected = safe_escape_probability * estimate["safe_exit_xp"] + (1.0 - safe_escape_probability) * estimate["actual_xp"]
++        dungeon_id = str(event.get("resource_id", "") or "")
++        role_kills = _trace_role_kills(terminal, snapshot, dungeon_id)
+         rows.append({
+             "job_id": job["job_id"], "profile_id": job["profile_id"], "replica": job["replica"],
+-            "exit_code": terminal.get("exitCode"), "monster_battles": terminal.get("playerMonsterBattleCount"),
++            "dungeon_id": dungeon_id,
++            "outcome_code": terminal.get("outcomeCode"), "exit_code": terminal.get("exitCode"),
++            "monster_battles": terminal.get("playerMonsterBattleCount"),
+             "monster_kills": terminal.get("playerMonsterKills"),
+             "reward_eligible_kills": terminal.get("playerRewardEligibleMonsterKills"),
+             "repeat_kills": terminal.get("playerRepeatMonsterKills"),
++            "normal_kills": role_kills["NORMAL"], "elite_kills": role_kills["ELITE"],
++            "boss_kills": role_kills["BOSS"],
+             **estimate, "pre_retention_mana_gold": pre_mana_gold,
+             "expected_xp_80_safe": expected,
+         })
+@@ -379,6 +426,114 @@ def _dungeons(snapshot: CatalogSnapshot) -> list[dict[str, Any]]:
+     return sorted(rows, key=lambda row: (row["recommended_power"], row["dungeon_id"]))
+ 
+ 
++def _observed_role_kill_totals(samples: list[dict[str, Any]]) -> dict[str, float]:
++    return {
++        role: sum(max(0.0, float(row.get(field, 0) or 0)) for row in samples)
++        for role, field in (("NORMAL", "normal_kills"), ("ELITE", "elite_kills"), ("BOSS", "boss_kills"))
++    }
++
++
++def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[str, Any], *,
++                                       observed_reward_eligible_kills: float,
++                                       observed_monster_battles: float,
++                                       observed_role_kills: dict[str, float],
++                                       grade_exp: dict[str, int]) -> dict[str, Any]:
++    """Project authored BASE monster drops without creating any additional kill budget.
++
++    Encounter intensity is anchored to the reference sample.  DungeonMonsterPoolData
++    changes only which authored monster receives that already-observed kill budget;
++    MonsterDropData supplies the corresponding chance, quantity and grade gate.
++    MonsterEncounterPoolData is intentionally excluded because the checked-in rows
++    are event START_MONSTER_ENCOUNTER pools, not the normal dungeon combat pool.
++    """
++    observed_kills = max(0.0, float(observed_reward_eligible_kills))
++    observed_battles = max(0.0, float(observed_monster_battles))
++    if observed_kills <= 0 or observed_battles <= 0:
++        return {
++            "source_kills": 0.0,
++            "kills_per_battle": 0.0,
++            "expected_skill_stone_xp": 0.0,
++            "expected_materials": {},
++            "expected_drop_units": 0.0,
++        }
++
++    kills_per_battle = observed_kills / observed_battles
++    # Keeping both observed quantities in the calculation makes the provenance
++    # explicit while algebraically preserving the measured kill count exactly.
++    kill_budget = min(observed_kills, observed_battles * kills_per_battle)
++    pools: dict[str, list[dict[str, Any]]] = defaultdict(list)
++    dungeon_id = str(dungeon["dungeon_id"])
++    for row in snapshot.rows("DungeonMonsterPoolData"):
++        if str(row.get("dungeonId", "")) != dungeon_id:
++            continue
++        role = str(row.get("monsterRole", "")).upper()
++        if role in {"NORMAL", "ELITE", "BOSS"}:
++            pools[role].append({"monster_id": str(row["monsterId"]), "weight": int(row["weight"])})
++
++    drops_by_monster: dict[str, list[dict[str, Any]]] = defaultdict(list)
++    for row in snapshot.rows("MonsterDropData"):
++        if str(row.get("dropContext", "")).upper() != "BASE":
++            continue
++        drops_by_monster[str(row["monsterId"])].append(row)
++
++    role_total = sum(max(0.0, float(observed_role_kills.get(role, 0.0) or 0.0))
++                     for role in ("NORMAL", "ELITE", "BOSS"))
++    role_shares = ({"NORMAL": 1.0, "ELITE": 0.0, "BOSS": 0.0} if role_total <= 0 else {
++        role: max(0.0, float(observed_role_kills.get(role, 0.0) or 0.0)) / role_total
++        for role in ("NORMAL", "ELITE", "BOSS")
++    })
++
++    material_units: dict[str, float] = defaultdict(float)
++    skill_xp = 0.0
++    drop_units = 0.0
++    source_kills = 0.0
++    grade_order = int(dungeon["grade_order"])
++    monster_skill_xp = float(grade_exp.get("", 0))
++    for role, role_share in role_shares.items():
++        pool = pools.get(role) or []
++        if role_share <= 0 or not pool:
++            continue
++        total_weight = sum(max(0, int(row["weight"])) for row in pool)
++        if total_weight <= 0:
++            continue
++        role_kills = kill_budget * role_share
++        source_kills += role_kills
++        for monster in pool:
++            monster_kills = role_kills * int(monster["weight"]) / total_weight
++            for entry in drops_by_monster.get(monster["monster_id"], []):
++                if int(entry.get("minGradeOrder", 1) or 1) > grade_order:
++                    continue
++                chance = max(0, min(10000, int(entry.get("chanceBp", 0) or 0))) / 10000.0
++                minimum = max(1, int(entry.get("minQuantity", 1) or 1))
++                maximum = max(minimum, int(entry.get("maxQuantity", minimum) or minimum))
++                units = monster_kills * chance * ((minimum + maximum) / 2.0)
++                drop_units += units
++                kind = str(entry.get("itemKind", ""))
++                template_id = str(entry.get("itemTemplateId", ""))
++                if kind == "SKILL_STONE" and role != "BOSS":
++                    # MonsterDropData materializes these items without a grade, so
++                    # settlement XP uses the product's configured lowest-grade fallback.
++                    # Boss skill stones additionally depend on contribution bands; without
++                    # a target-dungeon contribution sample, omitting them is conservative.
++                    skill_xp += units * monster_skill_xp
++                elif kind == "MATERIAL" and template_id.startswith("MAT_") and "_ESSENCE" in template_id:
++                    material_units[template_id] += units
++
++    return {
++        "source_kills": source_kills,
++        "kills_per_battle": kills_per_battle,
++        "expected_skill_stone_xp": skill_xp,
++        "expected_materials": dict(material_units),
++        "expected_drop_units": drop_units,
++    }
++
++
++def _expected_run_xp(safe_exit_xp: float, observed_failure_xp: float,
++                     safe_escape_probability: float) -> float:
++    return (safe_escape_probability * max(0.0, float(safe_exit_xp))
++            + (1.0 - safe_escape_probability) * max(0.0, float(observed_failure_xp)))
++
++
+ def _choose_dungeon(dungeons: list[dict[str, Any]], party_power: float) -> dict[str, Any]:
+     eligible = [row for row in dungeons if row["recommended_power"] <= party_power]
+     return eligible[-1] if eligible else dungeons[0]
+@@ -572,6 +727,27 @@ def _session_start_minute(profile: dict[str, Any]) -> int:
+     return int(windows[0].get("start_minute", 540)) if windows else 540
+ 
+ 
++def _session_has_energy(energy: float, energy_cost: int) -> bool:
++    """A competent-player session continues until the current energy is exhausted."""
++    return energy + 1e-9 >= energy_cost
++
++
++def _advance_expedition_account_progression(account_level: int, account_xp: int, *,
++                                            award: int, step: int) -> tuple[int, int, int]:
++    """Apply authored expedition XP and return same-session level energy reward."""
++    before = account_level
++    account_xp += award
++    while account_xp >= account_level * step:
++        account_xp -= account_level * step
++        account_level += 1
++    return account_level, account_xp, (account_level - before) * 100
++
++
++def _promotion_completes_before_day_end(complete_at_ms: int, day_end_ms: int) -> bool:
++    """Promotion completion is available only once its authored wait has elapsed."""
++    return complete_at_ms < day_end_ms
++
++
+ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile: dict[str, Any],
+                     reference_rows: list[dict[str, Any]], safe_escape_probability: float,
+                     reference: Path) -> dict[str, Any]:
+@@ -579,28 +755,33 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
+     if not samples:
+         raise InputError(f"No reference expeditions for profile {profile['id']}")
+     mean_safe_xp = sum(float(row["safe_exit_xp"]) for row in samples) / len(samples)
+-    mean_actual_xp = sum(float(row["actual_xp"]) for row in samples) / len(samples)
++    failure_samples = [row for row in samples if str(row.get("outcome_code", "")).upper() == "FAILED"]
++    if not failure_samples:
++        raise InputError(f"No observed failure expeditions for profile {profile['id']}")
++    mean_failure_xp = sum(float(row["actual_xp"]) for row in failure_samples) / len(failure_samples)
+     mean_kills = sum(float(row.get("monster_kills") or 0) for row in samples) / len(samples)
+     mean_battles = sum(float(row.get("monster_battles") or 0) for row in samples) / len(samples)
+     mean_eligible_kills = sum(float(row.get("reward_eligible_kills") or 0) for row in samples) / len(samples)
+     mean_ungraded_stones = sum(float(row.get("ungraded_skill_stones") or 0) for row in samples) / len(samples)
+-    mean_base_without_equipment = sum(float(row["safe_exit_xp"] - row["pre_retention_equipment_xp"])
+-                                      for row in samples) / len(samples)
+-    mean_failure_ratio = sum((float(row["actual_xp"]) / max(1.0, float(row["safe_exit_xp"])))
+-                             for row in samples) / len(samples)
+-    mean_retained_bp = sum(float(row.get("retained_bp") or 0) for row in samples) / len(samples)
+-    mean_material_units = sum(float(row.get("pre_retention_promotion_material_units") or 0)
+-                              for row in samples) / len(samples)
++    mean_reference_nondungeon_xp = sum(
++        float(row.get("non_retention_component", 0) or 0)
++        + float(row.get("pre_retention_resource_xp", 0) or 0)
++        + float(row.get("pre_retention_non_monster_skill_stone_xp", 0) or 0)
++        + float(row.get("pre_retention_other_item_xp", 0) or 0)
++        for row in samples) / len(samples)
++    observed_role_kills = _observed_role_kill_totals(samples)
++    mean_retained_bp = sum(float(row.get("retained_bp") or 0) for row in failure_samples) / len(failure_samples)
+     mean_safe_mana_gold = sum(float(row.get("pre_retention_mana_gold") or 0) for row in samples) / len(samples)
+     party_reward = next((row for row in snapshot.rows("SettlementRewardData") if row.get("outcome") == "PARTY"), None)
+     base_gold = int(party_reward.get("baseGold", 0) or 0) if isinstance(party_reward, dict) else 0
+     retention_factor = safe_escape_probability + (1.0 - safe_escape_probability) * (mean_retained_bp / 10000.0)
+     expected_gold_per_run = (mean_safe_mana_gold + base_gold) * retention_factor
+-    expected_material_units_per_tier = mean_material_units * retention_factor
+ 
+-    _, equipment_exp, _ = _settlement_rules(snapshot)
++    _, equipment_exp, grade_exp = _settlement_rules(snapshot)
+     grade_rules = _grade_rules(snapshot)
+     dungeons = _dungeons(snapshot)
++    drop_kill_cap = _number_rule(snapshot, "NORMAL_DROP_KILL_CAP")
++    projected_eligible_kills = min(float(drop_kill_cap), max(0.0, mean_eligible_kills))
+     initial_state = _reference_initial_state(reference, profile["id"])
+     power_context = _initial_power_context(initial_state)
+     initial_equipment_power = sum(power_context["initial_slots"]["ARMOR"] + power_context["initial_slots"]["ACCESSORY"]) \
+@@ -642,6 +823,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
+     materials: dict[str, float] = defaultdict(float)
+     gold = 0.0
+     max_promotion = max(promotion_multipliers)
++    expected_xp_total = 0.0
+     rows = []
+     for day in range(int(scenario["horizon_days"])):
+         if day in set(profile.get("absent_days", [])):
+@@ -650,7 +832,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
+         day_end = start_ms + (day + 1) * DAY_MS
+         if active_promotion_job is not None:
+             complete_at = int(active_promotion_job["complete_at_ms"])
+-            if complete_at >= day_end:
++            if not _promotion_completes_before_day_end(complete_at, day_end):
+                 continue
+             current_time = max(current_time, complete_at)
+             previous_rank = promotion
+@@ -695,7 +877,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
+                 energy += exchanges * gain
+ 
+         session_runs = 0
+-        while energy >= energy_cost:
++        while _session_has_energy(energy, energy_cost):
+                 before_energy = energy
+                 energy -= energy_cost
+                 run_count += 1
+@@ -726,11 +908,19 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
+                     previous_dungeon = dungeon["dungeon_id"]
+                 normalized_grade = GRADE_ALIASES.get(dungeon["grade"].upper(), dungeon["grade"].upper())
+                 grade_rule = grade_rules[normalized_grade]
+-                equip_xp = mean_eligible_kills * grade_rule["equipment_chance"] \
++                loot_projection = _expected_dungeon_loot_projection(
++                    snapshot, dungeon,
++                    observed_reward_eligible_kills=projected_eligible_kills,
++                    observed_monster_battles=mean_battles,
++                    observed_role_kills=observed_role_kills,
++                    grade_exp=grade_exp,
++                )
++                equip_xp = projected_eligible_kills * grade_rule["equipment_chance"] \
+                     * _mean_equipment_xp(snapshot, normalized_grade, equipment_exp)
+-                safe_xp = mean_base_without_equipment + equip_xp
+-                unsafe_xp = safe_xp * mean_failure_ratio
+-                run_xp = safe_escape_probability * safe_xp + (1.0 - safe_escape_probability) * unsafe_xp
++                safe_xp = mean_reference_nondungeon_xp + loot_projection["expected_skill_stone_xp"] + equip_xp
++                unsafe_xp = mean_failure_xp
++                run_xp = _expected_run_xp(safe_xp, unsafe_xp, safe_escape_probability)
++                expected_xp_total += run_xp
+ 
+                 # Every participating member receives the same expected settlement XP.
+                 # Growth uses the authored promotion multiplier and Lv10 overflow contract.
+@@ -749,34 +939,26 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
+                                            "time_ms": current_time + run_ms,
+                                            "playtime_ms": playtime_ms + run_ms}
+ 
+-                before_account = account_level
+-                account_xp += account_xp_award
+-                while account_xp >= account_level * account_step:
+-                    account_xp -= account_level * account_step
+-                    account_level += 1
+-                level_gain = account_level - before_account
+-                granted = level_gain * 100
++                account_level, account_xp, granted = _advance_expedition_account_progression(
++                    account_level, account_xp, award=account_xp_award, step=account_step)
+                 if granted:
+                     energy += granted
+                     account_level_energy_total += granted
+                     if energy >= energy_cap:
+                         recharge_credit_ms = 0
+ 
+-                expected_equipment_rolls = mean_eligible_kills * grade_rule["equipment_chance"] * retention_factor
++                expected_equipment_rolls = projected_eligible_kills * grade_rule["equipment_chance"] * retention_factor
+                 for drop in _equipment_drop_distribution(snapshot, normalized_grade):
+                     expected_equipment_counts[(drop["slot"], drop["family"], drop["power"])] += \
+                         expected_equipment_rolls * drop["probability"]
+                 equipment_power = _expected_equipment_power(power_context, expected_equipment_counts)
+ 
+-                # Competent-player settlement projection: retained promotion materials and
+-                # mana-derived meso are expectation values from the same real-run sample.
++                for resource_id, full_retention_units in loot_projection["expected_materials"].items():
++                    materials[resource_id] += full_retention_units * retention_factor
++
++                # Mana-derived meso remains calibrated to the reference run. Promotion
++                # materials above come from the target dungeon's authored monster table.
+                 gold += expected_gold_per_run
+-                prefix = _theme_material_prefix(dungeon["theme"])
+-                materials[prefix] += expected_material_units_per_tier
+-                if dungeon["grade_order"] >= 2:
+-                    materials[prefix + "_MID"] += expected_material_units_per_tier
+-                if dungeon["grade_order"] >= 3:
+-                    materials[prefix + "_UP"] += expected_material_units_per_tier
+ 
+                 promotion_started = None
+                 if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
+@@ -833,6 +1015,10 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
+                     "dungeon_reason": dungeon_reason,
+                     "recommended_power": dungeon["recommended_power"], "party_power": round(party_power, 3),
+                     "expected_character_xp": round(run_xp, 6), "safe_exit_xp": round(safe_xp, 6),
++                    "unsafe_observed_failure_xp": round(unsafe_xp, 6),
++                    "expected_monster_skill_stone_xp": round(loot_projection["expected_skill_stone_xp"], 6),
++                    "expected_monster_drop_material_units": round(sum(loot_projection["expected_materials"].values()), 6),
++                    "projected_reward_eligible_kills": round(loot_projection["source_kills"], 6),
+                     "character_level": char_level, "character_exp": round(char_exp, 6),
+                     "character_overflow_exp": round(char_overflow, 6), "promotion": promotion,
+                     "expected_equipment_power": round(equipment_power, 3),
+@@ -857,18 +1043,26 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
+                 if active_promotion_job is not None:
+                     break
+ 
++    final_slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
++    final_stat_power = power_context["base_stat_power"] + stat_points_gained_total * 10
++    final_party_power = (final_stat_power + _unique_power(snapshot, promotion, member_count)
++                         + final_slot_skill_power + equipment_power)
+     return {
+         "profile_id": profile["id"], "reference_run_count": len(samples),
+         "safe_escape_probability": safe_escape_probability,
+-        "mean_observed_failure_xp": mean_actual_xp, "reference_mean_safe_exit_xp": mean_safe_xp,
++        "mean_observed_failure_xp": mean_failure_xp, "reference_mean_safe_exit_xp": mean_safe_xp,
++        "mean_expected_xp_per_run": round(
++            _expected_run_xp(mean_safe_xp, mean_failure_xp, safe_escape_probability), 6),
++        "projected_mean_expected_xp_per_run": round(expected_xp_total / run_count, 6) if run_count else 0.0,
+         "mean_monster_battles": mean_battles, "mean_reward_eligible_kills": mean_eligible_kills,
++        "projected_reward_eligible_kills_per_run": projected_eligible_kills,
+         "mean_monster_kills": mean_kills, "projected_runs": run_count,
+         "mean_ungraded_skill_stones": mean_ungraded_stones,
+         "final_character_level": char_level, "final_character_exp": round(char_exp, 6),
+         "final_character_overflow_exp": round(char_overflow, 6), "final_promotion": promotion,
+         "career_levelups_per_character": career_levelups,
+         "stat_points_gained_party": stat_points_gained_total,
+-        "final_expected_slot_skill_power_party": round(_expected_slot_skill_power(skill_distribution) * member_count, 3),
++        "final_expected_slot_skill_power_party": round(final_slot_skill_power, 3),
+         "final_member_ability_potential": [{"character_id": row["character_id"],
+                                              "ability": row["ability"], "potential": row["potential"]}
+                                             for row in growth_members],
+@@ -878,11 +1072,15 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
+         "final_energy": energy, "level_energy_granted_total": account_level_energy_total,
+         "remaining_crystals": crystals, "total_playtime_ms": playtime_ms,
+         "total_playtime_minutes": round(playtime_ms / MINUTE_MS, 3),
++        "total_playtime_hours": round(playtime_ms / (60 * MINUTE_MS), 3),
+         "initial_party_power": round(power_context["base_stat_power"] + power_context["unique_power"] + initial_equipment_power, 3),
++        "final_party_power": round(final_party_power, 3),
+         "final_expected_equipment_power": round(equipment_power, 3),
+         "final_expected_gold": round(gold, 3),
+         "final_expected_materials": {key: round(value, 3) for key, value in sorted(materials.items())},
+         "dungeon_transitions": dungeon_transitions,
++        "promotion_material_detours": [row for row in dungeon_transitions
++                                       if row.get("reason") == "PROMOTION_MATERIAL_DEFICIT"],
+         "promotion_events": promotion_events,
+         "promotion_projection": "THREE_MEMBER_EXPECTED_COST_PARALLEL_DURATION_MODEL",
+         "run_rows": rows,
+@@ -914,11 +1112,13 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str,
+         "notes": [
+             "Monster hunting yield comes from actual runtime reference expeditions before retention.",
+             "The 80% safe-exit assumption changes retention only; it does not fabricate kills or drops.",
++            "Target-dungeon monster drops use DungeonMonsterPoolData weights plus MonsterDropData chance/quantity/grade gates while preserving the observed reference battle and reward-eligible-kill budget; event-only MonsterEncounterPoolData is not extrapolated across dungeons.",
++            "The unsafe 20% branch uses the observed failed-reference XP expectation directly instead of scaling each target dungeon's safe-exit XP.",
+             "Skill stones whose carried item grade is empty use the product's lowest settlement-grade fallback (LOW, currently 60 XP).",
+             "Login-window duration is ignored: each play session spends all currently available energy, including same-session +100 expedition-level rewards.",
+             "Equipment upgrades use the authored normal-equipment chance, slot/level weights and EquipmentCatalogData powerScore as an expected-inventory approximation.",
+             "Before every run, the model selects the highest-recommended-power enabled dungeon that the current expected party power meets.",
+-            "General slot-skill matching power is conservatively excluded from the mathematical power projection; unique skill power and level stat growth are included.",
++            "General slot-skill matching power is included as an expected-value projection using authored slot unlocks, level offer chance/fail-streak rules, and the conservative minimum offered grade.",
+             "Promotion costs use three members' authored gold/material requirements; competent-player scheduling assumes the three member jobs share one authored duration in parallel.",
+             "Promotion resets level but preserves accumulated stat growth, increases unique-skill matching power, and consumes bounded Lv10 overflow on completion.",
+         ],
+diff --git a/tools/msw/balance/runtime_adapter.py b/tools/msw/balance/runtime_adapter.py
+index 50188ab4..d827768a 100644
+--- a/tools/msw/balance/runtime_adapter.py
++++ b/tools/msw/balance/runtime_adapter.py
+@@ -264,6 +264,11 @@ class RuntimeAdapter:
+         self._bootstrap = self._modules.import_module("credit_connected_bootstrap_probe")
+         self._authored = self._modules.import_module("credit_authored_exploration_flow_probe")
+         self._settlement = self._modules.import_module("credit_connected_settlement_probe")
++        # Import the dispatch host port while no snapshot scope is active.  Importing
++        # it lazily from inside execute_expedition's active _modules.scope() would
++        # recursively enter _SnapshotModuleRuntime.scope and temporarily reshuffle
++        # the same flat probe modules that own the in-flight Lua case.
++        self._dispatch_ports = self._modules.import_module("credit_connected_dispatch_ports")
+         self._install_harness_source_index()
+         self._enabled_dungeons = self._read_enabled_dungeons()
+         self._verified_dungeons: set[str] = set()
+@@ -300,7 +305,7 @@ class RuntimeAdapter:
+         snapshot_names = {Path(relative).name for relative in self.snapshot.manifest.get("files", {})}
+         for compatibility_class in (
+                 "MonsterSkillCatalogLogic", "SkillSelectionPolicyLogic", "LiveOpsJournalStorageLogic",
+-                "OperatorOperationReceiptLogic"):
++                "OperatorOperationReceiptLogic", "MonsterSkillCombatLogic", "LiveOpsAnalyticsLogic"):
+             if compatibility_class + ".mlua" not in snapshot_names:
+                 continue
+             compatibility = self._bootstrap._reload(case, compatibility_class)
+@@ -314,7 +319,8 @@ class RuntimeAdapter:
+                     return {Key=key, Scope=scope or '', Tag=tag or ''}
+                 end
+             end
+-            if _DataStorageService.__balanceOriginalGetUserDataStorage == nil then
++            if _DataStorageService ~= nil and _DataStorageService.GetUserDataStorage ~= nil
++                    and _DataStorageService.__balanceOriginalGetUserDataStorage == nil then
+                 _DataStorageService.__balanceOriginalGetUserDataStorage = _DataStorageService.GetUserDataStorage
+                 _DataStorageService.GetUserDataStorage = function(self, id)
+                     local storage = self:__balanceOriginalGetUserDataStorage(id)
+@@ -340,6 +346,62 @@ class RuntimeAdapter:
+             end
+         ''')
+ 
++    @contextlib.contextmanager
++    def _authored_case_compatibility_patch(self) -> Iterator[None]:
++        """Install snapshot compatibility on every transient authored Lua case.
++
++        The connected probes construct independent cases for dispatch and authored
++        live execution instead of reusing the bootstrap case.  Keep those shared
++        probes frozen and wrap only their case factories for the duration of one
++        adapter expedition.  Current-only dependencies are still gated by the
++        snapshot manifest inside ``_install_bootstrap_snapshot_compatibility``.
++
++        Dispatch installs its connected storage ports *after* fixture ``setUp``;
++        re-run the compatibility installer after that port activation so the
++        current ``TransactSetByInfoAndWait`` API is layered over the final user
++        storage handle rather than over the fixture handle it replaces.
++        """
++        dispatch_cls = self._authored.full_flow.dispatch_fixture.AutoStartSchemaRetryRegression
++        original_dispatch_setup = dispatch_cls.setUp
++        live_cls = self._authored.cycle_probe.live_fixture.LiveAutoCheckpointRegression
++        original_live_setup = live_cls.setUp
++        original_prepare_cycle = self._authored.cycle_probe.prepare_cycle
++        dispatch_ports = self._dispatch_ports
++        original_install_dispatch_ports = dispatch_ports.install_dispatch_ports
++
++        def compatible_dispatch_setup(case: Any) -> None:
++            original_dispatch_setup(case)
++            self._install_bootstrap_snapshot_compatibility(case)
++
++        def compatible_live_setup(case: Any) -> None:
++            original_live_setup(case)
++            # prepare_cycle performs an initial authored PendingJobs commit before
++            # it returns the case to its caller.  Install current-only dependencies
++            # immediately after fixture creation so that first save sees them.
++            self._install_bootstrap_snapshot_compatibility(case)
++
++        def compatible_prepare_cycle(*args: Any, **kwargs: Any) -> Any:
++            case = original_prepare_cycle(*args, **kwargs)
++            self._install_bootstrap_snapshot_compatibility(case)
++            return case
++
++        def compatible_install_dispatch_ports(case: Any, initial_stores: dict[str, Any]) -> dict[str, Any]:
++            result = original_install_dispatch_ports(case, initial_stores)
++            self._install_bootstrap_snapshot_compatibility(case)
++            return result
++
++        dispatch_cls.setUp = compatible_dispatch_setup
++        live_cls.setUp = compatible_live_setup
++        self._authored.cycle_probe.prepare_cycle = compatible_prepare_cycle
++        dispatch_ports.install_dispatch_ports = compatible_install_dispatch_ports
++        try:
++            yield
++        finally:
++            dispatch_cls.setUp = original_dispatch_setup
++            live_cls.setUp = original_live_setup
++            self._authored.cycle_probe.prepare_cycle = original_prepare_cycle
++            dispatch_ports.install_dispatch_ports = original_install_dispatch_ports
++
+     def capabilities(self) -> dict[str, Any]:
+         authored_actions = [
+             "ACK_LEAGUE_SETTLEMENT", "BEGIN_LEAGUE_MATCH", "CANCEL_LIFECYCLE_JOB",
+@@ -879,7 +941,7 @@ class RuntimeAdapter:
+         dispatch_ms = float(active.get("dispatchMs", 0.0)) if active is not None else 0.0
+         live_ms = settlement_ms = 0.0
+ 
+-        with self._modules.scope(), self._native_random_scope(state):
++        with self._modules.scope(), self._native_random_scope(state), self._authored_case_compatibility_patch():
+             if active is None:
+                 try:
+                     phase_started = time.perf_counter()
+diff --git a/tools/msw/balance/tests/test_good_player_model.py b/tools/msw/balance/tests/test_good_player_model.py
+index d926a278..a5216122 100644
+--- a/tools/msw/balance/tests/test_good_player_model.py
++++ b/tools/msw/balance/tests/test_good_player_model.py
+@@ -2,7 +2,31 @@ from __future__ import annotations
+ 
+ import unittest
+ 
+-from tools.msw.balance.good_player_model import estimate_safe_xp
++from tools.msw.balance.good_player_model import (
++    _advance_skill_state,
++    _advance_expedition_account_progression,
++    _apply_expected_character_xp,
++    _apply_level_stat_points,
++    _choose_dungeon,
++    _choose_material_farm_dungeon,
++    _expected_dungeon_loot_projection,
++    _expected_equipment_power,
++    _expected_run_xp,
++    _expected_slot_skill_power,
++    _promotion_completes_before_day_end,
++    _session_has_energy,
++    _session_start_minute,
++    _trace_role_kills,
++    estimate_safe_xp,
++)
++
++
++class FakeSnapshot:
++    def __init__(self, **tables):
++        self.tables = tables
++
++    def rows(self, name):
++        return self.tables.get(name, [])
+ 
+ 
+ class GoodPlayerModelTests(unittest.TestCase):
+@@ -44,6 +68,187 @@ class GoodPlayerModelTests(unittest.TestCase):
+         self.assertEqual(result["safe_exit_xp"], 67)
+         self.assertEqual(result["ungraded_skill_stones"], 1)
+ 
++    def test_safe_xp_separates_monster_skill_stones_from_other_skill_rewards(self) -> None:
++        terminal = {
++            "expPerCharacter": 0,
++            "xpCargoSources": {
++                "retainedBp": 3000,
++                "walletRewards": {}, "manaSettlement": {"rows": []}, "items": [],
++                "preRetentionRecoveredResources": {},
++                "preRetentionRecoveredItems": [
++                    {"kind": "SKILL_STONE", "skillId": "skill_monster_mon_slime", "quantity": 1},
++                    {"kind": "SKILL_STONE", "skillId": "skill_weakening_mark", "quantity": 2},
++                ],
++            },
++        }
++        result = estimate_safe_xp(terminal, resource_weights={"low_mana_stone": 7},
++                                  equipment_exp=[30], grade_exp={"": 60, "LOW": 60})
++        self.assertEqual(result["pre_retention_monster_skill_stone_xp"], 60)
++        self.assertEqual(result["pre_retention_non_monster_skill_stone_xp"], 120)
++        self.assertEqual(result["pre_retention_skill_stone_xp"], 180)
++
++    def test_dungeon_loot_projection_uses_target_pool_grade_gates_and_observed_kill_budget(self) -> None:
++        snapshot = FakeSnapshot(
++            DungeonMonsterPoolData=[
++                {"dungeonId": "D2", "monsterId": "A", "monsterRole": "NORMAL", "weight": "100"},
++                {"dungeonId": "D2", "monsterId": "B", "monsterRole": "NORMAL", "weight": "100"},
++                {"dungeonId": "D2", "monsterId": "E", "monsterRole": "ELITE", "weight": "100"},
++            ],
++            MonsterDropData=[
++                {"monsterId": "A", "dropContext": "BASE", "itemTemplateId": "MAT_RUINS_ESSENCE",
++                 "itemKind": "MATERIAL", "chanceBp": "10000", "minQuantity": "1", "maxQuantity": "1", "minGradeOrder": "1"},
++                {"monsterId": "A", "dropContext": "BASE", "itemTemplateId": "MAT_RUINS_ESSENCE_MID",
++                 "itemKind": "MATERIAL", "chanceBp": "10000", "minQuantity": "1", "maxQuantity": "1", "minGradeOrder": "2"},
++                {"monsterId": "A", "dropContext": "BASE", "itemTemplateId": "skill_stone.skill_monster_A",
++                 "itemKind": "SKILL_STONE", "chanceBp": "10000", "minQuantity": "1", "maxQuantity": "1", "minGradeOrder": "1"},
++                {"monsterId": "B", "dropContext": "BASE", "itemTemplateId": "MAT_RUINS_ESSENCE",
++                 "itemKind": "MATERIAL", "chanceBp": "5000", "minQuantity": "1", "maxQuantity": "3", "minGradeOrder": "1"},
++                {"monsterId": "B", "dropContext": "BASE", "itemTemplateId": "MAT_RUINS_ESSENCE_UP",
++                 "itemKind": "MATERIAL", "chanceBp": "10000", "minQuantity": "9", "maxQuantity": "9", "minGradeOrder": "3"},
++                {"monsterId": "E", "dropContext": "BASE", "itemTemplateId": "MAT_RUINS_ESSENCE",
++                 "itemKind": "MATERIAL", "chanceBp": "10000", "minQuantity": "2", "maxQuantity": "2", "minGradeOrder": "1"},
++                {"monsterId": "E", "dropContext": "BASE", "itemTemplateId": "MAT_RUINS_ESSENCE_MID",
++                 "itemKind": "MATERIAL", "chanceBp": "10000", "minQuantity": "2", "maxQuantity": "2", "minGradeOrder": "2"},
++                {"monsterId": "E", "dropContext": "BASE", "itemTemplateId": "skill_stone.skill_monster_E",
++                 "itemKind": "SKILL_STONE", "chanceBp": "5000", "minQuantity": "1", "maxQuantity": "1", "minGradeOrder": "1"},
++            ],
++        )
++        result = _expected_dungeon_loot_projection(
++            snapshot, {"dungeon_id": "D2", "grade_order": 2},
++            observed_reward_eligible_kills=4, observed_monster_battles=2,
++            observed_role_kills={"NORMAL": 3, "ELITE": 1, "BOSS": 0}, grade_exp={"": 60},
++        )
++        self.assertAlmostEqual(result["source_kills"], 4.0)
++        self.assertAlmostEqual(result["kills_per_battle"], 2.0)
++        self.assertAlmostEqual(result["expected_materials"]["MAT_RUINS_ESSENCE"], 5.0)
++        self.assertAlmostEqual(result["expected_materials"]["MAT_RUINS_ESSENCE_MID"], 3.5)
++        self.assertNotIn("MAT_RUINS_ESSENCE_UP", result["expected_materials"])
++        self.assertAlmostEqual(result["expected_skill_stone_xp"], 120.0)
++
++    def test_dungeon_loot_projection_never_invents_kills_without_observed_battles(self) -> None:
++        snapshot = FakeSnapshot(
++            DungeonMonsterPoolData=[
++                {"dungeonId": "D1", "monsterId": "A", "monsterRole": "NORMAL", "weight": "100"},
++            ],
++            MonsterDropData=[
++                {"monsterId": "A", "dropContext": "BASE", "itemTemplateId": "MAT_FOREST_ESSENCE",
++                 "itemKind": "MATERIAL", "chanceBp": "10000", "minQuantity": "99", "maxQuantity": "99", "minGradeOrder": "1"},
++            ],
++        )
++        result = _expected_dungeon_loot_projection(
++            snapshot, {"dungeon_id": "D1", "grade_order": 1},
++            observed_reward_eligible_kills=4, observed_monster_battles=0,
++            observed_role_kills={"NORMAL": 4}, grade_exp={"": 60},
++        )
++        self.assertEqual(result["source_kills"], 0.0)
++        self.assertEqual(result["expected_materials"], {})
++
++    def test_reference_trace_classifies_elite_minions_by_actual_dungeon_pool_identity(self) -> None:
++        snapshot = FakeSnapshot(DungeonMonsterPoolData=[
++            {"dungeonId": "D1", "monsterId": "normal_a", "monsterRole": "NORMAL", "weight": "100"},
++            {"dungeonId": "D1", "monsterId": "elite_a", "monsterRole": "ELITE", "weight": "35"},
++        ])
++        terminal = {"battleTrace": [
++            {"isPlayerParty": True, "encounterKind": "ELITE",
++             "defeatedMonsterIds": ["elite_a", "normal_a", "normal_a"]},
++            {"isPlayerParty": False, "encounterKind": "ELITE", "defeatedMonsterIds": ["elite_a"]},
++        ]}
++        self.assertEqual(_trace_role_kills(terminal, snapshot, "D1"),
++                         {"NORMAL": 2, "ELITE": 1, "BOSS": 0})
++
++    def test_expected_run_xp_uses_observed_failure_sample_directly(self) -> None:
++        self.assertAlmostEqual(_expected_run_xp(300, 20, 0.8), 244.0)
++        self.assertNotAlmostEqual(_expected_run_xp(300, 20, 0.8), 300 * (0.8 + 0.2 * (20 / 100)))
++
++    def test_level10_overflow_is_bounded_by_next_promotion_entry_requirement(self) -> None:
++        level, exp, overflow, gained = _apply_expected_character_xp(
++            10, 0.0, 0.0, 0, 9999.0, {1: 100, 10: 0}, {0: 10000, 1: 12000})
++        self.assertEqual((level, exp, gained), (10, 0.0, []))
++        self.assertEqual(overflow, 120.0)
++
++    def test_slot_skill_expected_state_preserves_probability_mass_and_unlock_boundary(self) -> None:
++        snapshot = FakeSnapshot(
++            SkillSlotUnlockData=[{"minPromotion": "0", "slotCount": "1", "enabled": "true"}],
++            SkillGradeRollData=[{"promotion": "0", "sortOrder": "1", "grade": "LOW", "enabled": "true"}],
++            SkillPowerScoreData=[{"sourceKind": "SLOT_GRADE", "sourceKey": "LOW", "powerScore": "10"}],
++            LevelGrowthData=[{"level": "2", "generalSkillChance": "50"}],
++        )
++        result = _advance_skill_state(snapshot, {(0, (0, 0, 0, 0, 0)): 1.0}, 0, 2)
++        self.assertAlmostEqual(sum(result.values()), 1.0)
++        self.assertAlmostEqual(_expected_slot_skill_power(result), 5.0)
++        self.assertTrue(all(slots[1:] == (0, 0, 0, 0) for (_fail, slots) in result))
++
++    def test_login_duration_is_ignored_for_session_start(self) -> None:
++        short = {"login_windows": [{"start_minute": 540, "duration_minutes": 1}]}
++        long = {"login_windows": [{"start_minute": 540, "duration_minutes": 180}]}
++        self.assertEqual(_session_start_minute(short), 540)
++        self.assertEqual(_session_start_minute(long), 540)
++
++    def test_session_spends_energy_until_below_cost(self) -> None:
++        energy = 35.0
++        runs = 0
++        while _session_has_energy(energy, 10):
++            energy -= 10
++            runs += 1
++        self.assertEqual(runs, 3)
++        self.assertEqual(energy, 5.0)
++
++    def test_expedition_level_plus100_energy_is_available_same_session(self) -> None:
++        energy = 10.0
++        self.assertTrue(_session_has_energy(energy, 10))
++        energy -= 10
++        level, xp, granted = _advance_expedition_account_progression(1, 90, award=10, step=100)
++        energy += granted
++        self.assertEqual((level, xp, granted), (2, 0, 100))
++        self.assertTrue(_session_has_energy(energy, 10))
++
++    def test_potential_cap_limits_level_stat_gain(self) -> None:
++        members = [
++            {"ability": 69, "potential": 70},
++            {"ability": 70, "potential": 70},
++            {"ability": 40, "potential": 75},
++        ]
++        gained = _apply_level_stat_points(members, 1)
++        self.assertEqual(gained, 3)
++        self.assertEqual([row["ability"] for row in members], [70, 70, 42])
++
++    def test_expected_equipment_power_is_monotonic_with_additional_better_drops(self) -> None:
++        context = {
++            "initial_slots": {"ARMOR": [10.0], "ACCESSORY": [10.0]},
++            "weapons": [{"character_id": "c1", "family": "SWORD", "power": 10.0}],
++        }
++        before = _expected_equipment_power(context, {})
++        after = _expected_equipment_power(context, {
++            ("ARMOR", "OTHER", 20.0): 1.0,
++            ("ACCESSORY", "OTHER", 30.0): 1.0,
++            ("WEAPON", "SWORD", 40.0): 1.0,
++        })
++        self.assertGreaterEqual(after, before)
++
++    def test_recommended_power_selects_highest_eligible_dungeon(self) -> None:
++        dungeons = [
++            {"dungeon_id": "LOW", "recommended_power": 100},
++            {"dungeon_id": "MID", "recommended_power": 200},
++            {"dungeon_id": "UP", "recommended_power": 300},
++        ]
++        self.assertEqual(_choose_dungeon(dungeons, 250)["dungeon_id"], "MID")
++
++    def test_material_deficit_detours_to_highest_accessible_matching_theme_grade(self) -> None:
++        dungeons = [
++            {"dungeon_id": "FOREST_LOW", "theme": "FOREST", "grade_order": 1, "recommended_power": 100},
++            {"dungeon_id": "FOREST_MID", "theme": "FOREST", "grade_order": 2, "recommended_power": 200},
++            {"dungeon_id": "FOREST_UP", "theme": "FOREST", "grade_order": 3, "recommended_power": 300},
++        ]
++        job = {"costs": {"MAT_FOREST_ESSENCE_MID": 10}}
++        chosen = _choose_material_farm_dungeon(
++            dungeons, 250, {"MAT_FOREST_ESSENCE_MID": 0.0}, job, 3)
++        self.assertIsNotNone(chosen)
++        self.assertEqual(chosen["dungeon_id"], "FOREST_MID")
++
++    def test_promotion_wait_does_not_complete_before_authored_deadline(self) -> None:
++        self.assertFalse(_promotion_completes_before_day_end(86_400_000, 86_400_000))
++        self.assertTrue(_promotion_completes_before_day_end(86_399_999, 86_400_000))
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/tools/msw/builders/lib/operator_workspace_shell.cjs b/tools/msw/builders/lib/operator_workspace_shell.cjs
+index 6cbd6dae..6355c3d1 100644
+--- a/tools/msw/builders/lib/operator_workspace_shell.cjs
++++ b/tools/msw/builders/lib/operator_workspace_shell.cjs
+@@ -73,7 +73,7 @@ function author(b) {
+   b.textInput(host + '/GridPage/SearchInput', { pos: [-40, 90], rect_size: [520, 88], font_size: 24, placeholder: '', char_limit: 64, bg_color: WHITE });
+   b.patchComponent(host + '/GridPage/SearchInput', 'MOD.Core.TextGUIRendererInputComponent', { Text: '', AutoClear: false });
+   b.patchComponent(host + '/GridPage/SearchInput', T, { Font: 'Maple', FontSize: 24, IsLocalizationKey: false, FontColor: rgba(INK) });
+-  text(host + '/GridPage/SearchLabel', '검색어', [-360, 140], [160, 32], MUTED, 'left', 21);
++  text(host + '/GridPage/SearchLabel', '검색어', [-40, 148], [240, 32], MUTED, 'left', 21);
+   button(host + '/GridPage/SearchButton', '검색', [300, 90], [140, 88], 'primary');
+   button(host + '/GridPage/RefreshButton', '새로고침', [470, 90], [180, 88], 'secondary');
+   button(host + '/GridPage/FilterButton', '필터', [680, 90], [140, 88], 'secondary');
+@@ -87,13 +87,13 @@ function author(b) {
+   });
+   for (const extra of ['Row4', 'Row5']) if (b.find(host + '/GridPage/' + extra)) b.remove(host + '/GridPage/' + extra);
+   for (let row = 1; row <= 3; row += 1) {
+-    const y = -80 - (row - 1) * 88;
+-    button(host + '/GridPage/Row' + row, '', [0, y], [1640, 88], 'row');
++    const y = -72 - (row - 1) * 76;
++    button(host + '/GridPage/Row' + row, '', [0, y], [1640, 72], 'row');
+     columns.forEach(([name, , x, width, align]) => text(host + '/GridPage/Row' + row + '/' + name, '', [x, 0], [width - 12, 64], INK, align, 24));
+   }
+-  text(host + '/GridPage/Coverage', '계정을 확인하고 있습니다.', [-360, -300], [900, 48], MUTED, 'left', 21);
+-  button(host + '/GridPage/PrevPage', '이전', [360, -300], [160, 88], 'secondary');
+-  button(host + '/GridPage/NextPage', '다음', [560, -300], [160, 88], 'secondary');
++  text(host + '/GridPage/Coverage', '계정을 확인하고 있습니다.', [-360, -340], [900, 40], MUTED, 'left', 21);
++  button(host + '/GridPage/PrevPage', '이전', [360, -340], [160, 72], 'secondary');
++  button(host + '/GridPage/NextPage', '다음', [560, -340], [160, 72], 'secondary');
+   b.panel(host + '/GridPage/FilterEditor', { pos: [0, 80], rect_size: [1640, 180], color: '#EFF6FF', alpha: 1, enable: false });
+   b.textInput(host + '/GridPage/FilterEditor/Field', { pos: [-560, 20], rect_size: [280, 88], font_size: 22, placeholder: '', char_limit: 40, bg_color: WHITE });
+   b.textInput(host + '/GridPage/FilterEditor/Value', { pos: [40, 20], rect_size: [360, 88], font_size: 22, placeholder: '', char_limit: 40, bg_color: WHITE });
+@@ -135,7 +135,7 @@ function author(b) {
+     ['Roles', '역할', -520, -80], ['Export', '계정 데이터 내보내기', -140, -80], ['Diagnostics', '진단', 280, -80], ['Tests', '테스트 도구', 600, -80],
+     ['Console', '고급 콘솔', 0, -220],
+   ];
+-  tools.forEach(([name, label, x, y]) => button(host + '/ToolsPage/' + name, label, [x, y], [320, 88], name === 'Console' || name === 'Tests' ? 'secondary' : 'primary'));
++  tools.forEach(([name, label, x, y]) => button(host + '/ToolsPage/' + name, label, [x, y], [320, 88], name === 'Console' ? 'secondary' : 'primary'));
+   text(host + '/ToolsPage/Hint', '테스트 도구는 Maker에서만 동작합니다. 게시 빌드에서는 서버가 거절합니다.', [0, -320], [1400, 48], MUTED, 'center', 21);
+   if (b.find(w + '/StatusText')) {
+     b.patch(w + '/StatusText', { pos: [0, -470], rect_size: [1600, 40] });
+diff --git a/tools/msw/liveops/README.md b/tools/msw/liveops/README.md
+index d8ea9cac..24a44bf2 100644
+--- a/tools/msw/liveops/README.md
++++ b/tools/msw/liveops/README.md
+@@ -82,10 +82,18 @@ python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite -
+ 
+ 경제 잔액 검산은 **같은 scope·거래·재화**의 `opening + inflow - outflow = closing`을 검사한다. 자원별 `identity_ok`는 이 거래별 결과를 요약하며, 확인된 불일치가 하나라도 있으면 false, 선택 거래 전체의 gross·양끝 잔액을 검증할 수 있으면 true, 나머지는 미상이다. 여러 거래나 계정의 입출금 합계를 마지막 거래의 잔액과 비교하지 않는다. 자원 행의 `opening`/`closing`은 선택 거래가 하나일 때만 그 거래의 값을 표시하고, 여러 거래이면 미상으로 두어 전체 보유량으로 오인하지 않게 한다. gross/net 합계·NET_ONLY 구분·기간 필터와 거래별 검산 상세는 유지한다.
+ 
++같은 거래의 gross 항목이 다른 순서나 배치로 들어와도, 뒤늦게 관측된 `opening`/`closing`은 아직 비어 있는 잔액만 보완한다. 이미 확인한 값과 0은 유지하며 관측되지 않은 잔액을 추측하지 않는다. 이전 분석 SQLite에서 이 잔액이 누락된 경우에는 원본 반출 자료를 다시 가져오거나 패키지를 재생성해야 복구된다. 기존 분석 파일과 수집 원본은 자동 변경하지 않는다.
++
++동일 `scope + transaction_id + resource_id`로 명시적으로 연결된 원장과 gross 상세는 하나의 거래다. 원장이 먼저·중간·나중에 도착해도 원장의 확정 `net`과 알려진 잔액을 우선하며, 상세 legs의 순변화를 원장에 다시 더하지 않는다. 상세가 일부만 관측되어도 원장 net은 유지하고 기존 잔액 검산으로 불일치를 드러낸다. ID가 다른 기록을 시각·금액만으로 연결하지 않는다. 이 수정 전에 중복 집계된 분석 SQLite도 원본 자료를 다시 가져오거나 패키지를 재생성해야 복구된다.
++
+ 시장 이전의 양쪽 관측도 `scope + transfer_id`로 연결한다. 서로 다른 월드·환경에 있는 같은 ID의 BUY/SELL을 한 거래로 합치지 않으며, 각 범위에 한쪽만 있으면 보존식은 UNKNOWN으로 남긴다.
+ 
+ 분석 ZIP에는 HTML이 참조하는 `analysis.js`와 데모 버튼의 `analytics_demo.py`도 포함한다. 패키지 파일 허용 목록은 실제 배포 파일 목록과 일치시키며 임의 파일 허용으로 넓히지 않는다. 데모는 계속 `SYNTHETIC_TEST_ONLY`로 표시한다.
+ 
++새로 생성하는 분석 자료의 `package_id`는 **최종 논리 데이터 지문 + schema/adapter/metric 버전 + 반출 profile/식별 정책 + 고정된 분석 기준시각**으로 구분한다. 파일명이나 수용 건수만 같은 서로 다른 자료에 같은 ID를 부여하지 않는다. 모든 가져오기 품질 집계를 기록한 다음 지문을 저장하므로 `logical_fingerprint`는 완성된 DB와 일치한다. 같은 자료와 분석 조건을 다른 파일명으로 재생성해도 ID는 유지되며, 실제 반출 작업의 `export_id`와는 별개다. 기존 분석 파일의 ID·지문은 자동 변경하지 않으므로 이 수정 전 자료의 정확한 식별 정보가 필요하면 원본에서 재생성한다.
++
++전체 반출은 일관된 수집 DB 복사본의 문서를 하나씩 읽어 기존 importer로 전달한다. 변환 전에 모든 원천 문서를 Python 목록으로 한꺼번에 적재하지 않으며, 범위를 잘라 메모리를 줄이지도 않는다. 이 변경은 해당 선행 전체 적재만 제거한 것이며 ZIP 해시·검증 등 나머지 경로의 전체 메모리 상한이나 대규모 반출 성능을 보장하지 않는다.
++
+ 기본 `ANALYTICS` 가져오기·반출은 SQLite에 쓰기 **전에** 사건 카탈로그와 문서 종류별 허용 필드로 원천 기록을 재구성한다. `raw_records`에도 원문 ProfileCode·닉네임·계정 `domains` 전체를 복사하지 않는다. 사용자 키는 기존 scope별 HMAC을 유지하고, 사건·실행·거래·대원·스냅샷 참조는 같은 키와 별도 `reference-v1` namespace로 변환하여 기록 간 연결을 유지한다. metadata의 `identity_policy_version=HMAC_SCOPE_V1`으로 구분한다. 원본 수집 DB와 명시적 `OWNER_INSPECTION` 계정 상세 조회는 그대로 유지하므로 제한된 운영 자료로 취급한다.
+ 
+ **이 수정 전에 생성한 ANALYTICS 파일은 자동 정화되지 않는다.** 기존 파일에도 원문 식별자나 전체 계정 저장 자료가 포함될 수 있으므로 일반 공유 자료로 취급하지 말고, 보관 중인 원본에서 수정된 도구로 다시 생성한다. 기배포 파일의 삭제·회수나 기존 파일 덮어쓰기는 이 코드 수정이 수행하지 않는다.
+@@ -137,6 +145,12 @@ python tools/msw/liveops/verify_analytics.py --suite core
+ 
+ `test_analytics_journey_windows_regression.py`는 같은 가져오기 경계에서 사용자별 활동창 합집합·여러 사용자 합산·식별자 없는 관측 분리, 접속 중복·사용자 필터, 신규 여정의 미완료 관측창·정확한 만료·기간 조건을 검사한다. 기존 핵심 검사에 포함하며 합성 사건과 임시 DB만 사용한다.
+ 
++`test_analytics_economy_order_regression.py`는 실제 가져오기·SQLite·경제 조회를 연결해 gross 항목의 순서/배치가 달라도 잔액과 불일치 검산이 보존되는지 확인한다. 정상 순서·미상 잔액·재전송 중복 방지와 두 반출 profile을 포함하며 같은 핵심 검사에 등록한다.
++
++`test_analytics_economy_journal_regression.py`는 같은 거래의 원장·상세 도착 순열, 확정 net/잔액 우선순위, 상세 일부 누락, 0·음수 순변화, 재전송과 다른 ID·재화·scope 분리를 검사한다. 두 반출 profile 및 JSON/NDJSON 가져오기를 실제 SQLite 경제 조회까지 연결하며 같은 핵심 검사에 등록한다.
++
++`test_analytics_dataset_identity_regression.py`는 같은 파일명·건수의 다른 자료, 관측 기준시각·profile 차이, 재생성 안정성, 최종 품질 집계를 포함한 지문과 manifest·재개봉 DB·조회·HTML 보고서의 ID 일치를 검사한다. `test_analytics_export_streaming_regression.py`는 원천 문서가 importer 준비 후 순회되는지, 전체 행과 수집 원본이 보존되는지, 순회 중 실패가 이전 정상 ZIP을 덮어쓰지 않는지 검사한다. 두 파일은 같은 핵심 검사에 포함하며 합성 문서·임시 SQLite·ZIP만 사용한다.
++
+ 문의 HTML 수신기는 `StartSupportExports.cmd` 최초 한 번으로 Windows 로그인 자동 실행을 설치합니다. 상태/실제 저장은 `SupportExports/.receiver.log`에서 확인합니다. 이 수신기는 Discord를 읽기만 하며 기존 장애 알림 수집기·Cloudflare 설정을 변경하지 않습니다.
+ 
+ 문의 알림은 `DE_DISCORD_WEBHOOK_URL`의 **알림 채널**, 통합 기록 내보내기/HTML 수신은 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 **로그 채널**을 사용합니다. MSW 비밀 설정도 `webhook`·`exportWebhook`을 각각 등록합니다. 로그 전용 설정이 없으면 알림 채널로 대체하지 않습니다.
+diff --git a/tools/msw/liveops/analytics_export.py b/tools/msw/liveops/analytics_export.py
+index 7814f312..bc13707a 100644
+--- a/tools/msw/liveops/analytics_export.py
++++ b/tools/msw/liveops/analytics_export.py
+@@ -72,7 +72,7 @@ def build_package(source_db, output_zip, profile, secret, world, environment, ap
+     started = int(time.time() * 1000)
+     backup_database(source_db, snapshot)
+     analytics_path = data_dir / 'analytics.sqlite'
+-    documents = list(_documents_from_archive(snapshot, world, environment))
++    documents = _documents_from_archive(snapshot, world, environment)
+     imported = import_documents(analytics_path, documents, profile, secret, world, environment)
+     completed = int(time.time() * 1000)
+     app_dir = Path(app_dir or Path(__file__).resolve().parent)
+diff --git a/tools/msw/liveops/analytics_store.py b/tools/msw/liveops/analytics_store.py
+index 0998421c..393e6d76 100644
+--- a/tools/msw/liveops/analytics_store.py
++++ b/tools/msw/liveops/analytics_store.py
+@@ -256,6 +256,17 @@ def meta_map(db):
+ 
+ def mark_ready(db, package_id, as_of):
+     fingerprint = logical_fingerprint(db)
++    if package_id is None:
++        metadata = meta_map(db)
++        # Final facts and analysis context identify a dataset; its filename and
++        # import counts do not. Keep wall-clock publication time out of the ID.
++        context = [metadata.get(key, '') for key in (
++            'schema_version', 'adapter_version', 'metric_version',
++            'profile', 'identity_policy_version')]
++        package_id = sha256_text(canonical([
++            'ANALYTICS_DATASET_V1', fingerprint, context,
++            as_of if as_of is not None else '',
++        ]))[:32]
+     _meta(db, {
+         'completion_state': 'READY',
+         'package_id': package_id,
+@@ -263,6 +274,7 @@ def mark_ready(db, package_id, as_of):
+         'logical_fingerprint': fingerprint,
+         'finalized_at_ms': int(time.time() * 1000),
+     })
++    return package_id
+ 
+ 
+ def logical_fingerprint(db):
+@@ -516,10 +528,19 @@ class Importer:
+         direction = payload['direction']
+         amount = payload['amount']
+         signed = amount if direction == 'IN' else -amount if direction == 'OUT' else 0
++        # A linked journal already supplies the authoritative net. Gross legs
++        # explain that transaction; even later legs must not add its net again.
+         db.execute('''INSERT INTO economy_transactions(scope,transaction_id,subject_key,resource_id,net,opening,closing,coverage,occurred_at_ms,source_ref,transfer_id)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(scope,transaction_id,resource_id) DO UPDATE SET
+-                      net=COALESCE(economy_transactions.net,0)+excluded.net,
++                      net=CASE WHEN EXISTS (
++                          SELECT 1 FROM raw_records r
++                          WHERE r.source_ref=economy_transactions.source_ref
++                          AND r.source_kind='DE_ACCOUNT_JOURNAL'
++                      ) THEN economy_transactions.net
++                      ELSE COALESCE(economy_transactions.net,0)+excluded.net END,
++                      opening=COALESCE(economy_transactions.opening,excluded.opening),
++                      closing=COALESCE(economy_transactions.closing,excluded.closing),
+                       coverage='GROSS' ''',
+                    (scope, payload['transaction_id'], event.get('subject_key'), payload['resource_id'], signed,
+                     payload.get('opening'), payload.get('closing'), 'GROSS', event.get('occurred_at_ms'), event['source_ref'], payload.get('transfer_id')))
+@@ -620,8 +641,15 @@ class Importer:
+             if not isinstance(change, dict) or isinstance(change.get('delta'), bool) or not isinstance(change.get('delta'), int):
+                 continue
+             path = change.get('path') or 'UNKNOWN'
+-            db.execute('''INSERT OR IGNORE INTO economy_transactions(scope,transaction_id,subject_key,resource_id,net,opening,closing,coverage,occurred_at_ms,source_ref)
+-                          VALUES(?,?,?,?,?,?,?,?,?,?)''',
++            # Gross details may arrive first. Preserve their legs/coverage, but
++            # use this exact journal identity for net and known balance values.
++            db.execute('''INSERT INTO economy_transactions(scope,transaction_id,subject_key,resource_id,net,opening,closing,coverage,occurred_at_ms,source_ref)
++                          VALUES(?,?,?,?,?,?,?,?,?,?)
++                          ON CONFLICT(scope,transaction_id,resource_id) DO UPDATE SET
++                          net=excluded.net,
++                          opening=COALESCE(excluded.opening,economy_transactions.opening),
++                          closing=COALESCE(excluded.closing,economy_transactions.closing),
++                          source_ref=excluded.source_ref''',
+                        (scope, self.reference(scope, doc.get('eventId')), subject, path, change['delta'], change.get('before') if isinstance(change.get('before'), int) else None,
+                         change.get('after') if isinstance(change.get('after'), int) else None, 'NET_ONLY', when, identity))
+         self.ensure_user(db, scope, subject, None, False, when, None, True, label)
+@@ -726,13 +754,12 @@ class Importer:
+         try:
+             if meta_map(db).get('completion_state') != 'BUILDING':
+                 raise ContractError('DATASET_STATE')
+-            package_id = sha256_text(canonical([self.output.name, self.counts, meta_map(db).get('logical_fingerprint', '')]))[:32]
+             _meta(db, {'completion_state': 'VALIDATING', 'profile': self.profile,
+                        'identity_policy_version': 'HMAC_SCOPE_V1' if self.profile == 'ANALYTICS' else 'OWNER_INSPECTION_V1'})
+-            mark_ready(db, package_id, self.as_of if self.as_of is not None else '')
+             for reason, count in self.counts.items():
+                 db.execute('INSERT INTO quality_intervals(scope,channel,reason,count,note) VALUES(?,?,?,?,?)',
+                            ('', 'import', reason.upper(), count, ''))
++            package_id = mark_ready(db, None, self.as_of)
+             db.commit()
+         except Exception:
+             db.close()
+diff --git a/tools/msw/liveops/verify_analytics.py b/tools/msw/liveops/verify_analytics.py
+index d02c43d4..4a532fe3 100644
+--- a/tools/msw/liveops/verify_analytics.py
++++ b/tools/msw/liveops/verify_analytics.py
+@@ -24,9 +24,13 @@ def main(argv=None):
+     if args.suite in ('core', 'migration', 'package', 'all'):
+         results.append(run([sys.executable, '-B', '-m', 'unittest', 'tests.test_analytics_contract',
+                             'tests.test_analytics_import_regression', 'tests.test_analytics_query_regression',
++                            'tests.test_analytics_dataset_identity_regression',
++                            'tests.test_analytics_export_streaming_regression',
+                             'tests.test_analytics_export_regression', 'tests.test_analytics_remote_regression',
+                             'tests.test_analytics_viewer_regression',
+                             'tests.test_analytics_collection_economy_regression',
++                            'tests.test_analytics_economy_order_regression',
++                            'tests.test_analytics_economy_journal_regression',
+                             'tests.test_analytics_population_regression',
+                             'tests.test_analytics_storage_metrics_regression',
+                             'tests.test_analytics_journey_windows_regression',
+diff --git a/tools/msw/tests/ui/live_auto_replay_ui_regression.py b/tools/msw/tests/ui/live_auto_replay_ui_regression.py
+index c786ce84..118c7757 100644
+--- a/tools/msw/tests/ui/live_auto_replay_ui_regression.py
++++ b/tools/msw/tests/ui/live_auto_replay_ui_regression.py
+@@ -10,6 +10,8 @@ from mlua_test_harness import create_harness
+ class LiveReplayUIRegression(unittest.TestCase):
+     def setUp(self):
+         self.h=create_harness(); self.lua=self.h.lua
++        self.h.load_class('SupportInquiryPolicyLogic')
++        self.h.load_class('SupportDiagnosticLogic')
+         self.h.load_class('LiveAutoExplorationUILogic')
+         self.lua.execute('''
+             live=_LiveAutoExplorationUILogic
+@@ -37,6 +39,20 @@ class LiveReplayUIRegression(unittest.TestCase):
+             end
+         ''')
+ 
++    def test_request_dispatch_records_real_diagnostic_without_capture_failure(self):
++        self.lua.execute('''
++            view.RequestPhase='IDLE'
++            live:Send(view,'AUTO_TAKEOVER','')
++            assert(#requests==1)
++            local diagnostic=_SupportDiagnosticLogic
++            assert(diagnostic._T==nil or diagnostic._T.captureFailed~=true)
++            assert(#diagnostic.Entries==1)
++            local row=diagnostic.Entries[1]
++            assert(row.action=='ManualCommand' and row.status=='REQUEST')
++            assert(row.detail.subjectKind=='JOB' and row.detail.subjectId=='job')
++            assert(row.detail.requestId==view.PendingRequestId)
++        ''')
++
+     def test_replay_completion_is_queued_until_takeover_request_finishes(self):
+         self.lua.execute('''
+             live:Resume(view)
+diff --git a/ui/OperationsAdminUI.ui b/ui/OperationsAdminUI.ui
+index c58abe9d..72d1cc48 100644
+--- a/ui/OperationsAdminUI.ui
++++ b/ui/OperationsAdminUI.ui
+@@ -20701,19 +20701,19 @@
+               },
+               "MobileOnly": false,
+               "OffsetMax": {
+-                "x": -280,
+-                "y": 156
++                "x": 80,
++                "y": 164
+               },
+               "OffsetMin": {
+-                "x": -440,
+-                "y": 124
++                "x": -160,
++                "y": 132
+               },
+               "Pivot": {
+                 "x": 0.5,
+                 "y": 0.5
+               },
+               "RectSize": {
+-                "x": 160,
++                "x": 240,
+                 "y": 32
+               },
+               "UIMode": 1,
+@@ -20724,8 +20724,8 @@
+               },
+               "UIVersion": 2,
+               "anchoredPosition": {
+-                "x": -360,
+-                "y": 140
++                "x": -40,
++                "y": 148
+               },
+               "Position": {
+                 "x": 0,
+@@ -23536,7 +23536,7 @@
+               },
+               "OffsetMin": {
+                 "x": -820,
+-                "y": -124
++                "y": -108
+               },
+               "Pivot": {
+                 "x": 0.5,
+@@ -23544,7 +23544,7 @@
+               },
+               "RectSize": {
+                 "x": 1640,
+-                "y": 88
++                "y": 72
+               },
+               "UIMode": 1,
+               "UIScale": {
+@@ -23555,7 +23555,7 @@
+               "UIVersion": 2,
+               "anchoredPosition": {
+                 "x": 0,
+-                "y": -80
++                "y": -72
+               },
+               "Position": {
+                 "x": 0,
+@@ -25292,11 +25292,11 @@
+               "MobileOnly": false,
+               "OffsetMax": {
+                 "x": 820,
+-                "y": -124
++                "y": -112
+               },
+               "OffsetMin": {
+                 "x": -820,
+-                "y": -212
++                "y": -184
+               },
+               "Pivot": {
+                 "x": 0.5,
+@@ -25304,7 +25304,7 @@
+               },
+               "RectSize": {
+                 "x": 1640,
+-                "y": 88
++                "y": 72
+               },
+               "UIMode": 1,
+               "UIScale": {
+@@ -25315,7 +25315,7 @@
+               "UIVersion": 2,
+               "anchoredPosition": {
+                 "x": 0,
+-                "y": -168
++                "y": -148
+               },
+               "Position": {
+                 "x": 0,
+@@ -27052,11 +27052,11 @@
+               "MobileOnly": false,
+               "OffsetMax": {
+                 "x": 820,
+-                "y": -212
++                "y": -188
+               },
+               "OffsetMin": {
+                 "x": -820,
+-                "y": -300
++                "y": -260
+               },
+               "Pivot": {
+                 "x": 0.5,
+@@ -27064,7 +27064,7 @@
+               },
+               "RectSize": {
+                 "x": 1640,
+-                "y": 88
++                "y": 72
+               },
+               "UIMode": 1,
+               "UIScale": {
+@@ -27075,7 +27075,7 @@
+               "UIVersion": 2,
+               "anchoredPosition": {
+                 "x": 0,
+-                "y": -256
++                "y": -224
+               },
+               "Position": {
+                 "x": 0,
+@@ -28812,11 +28812,11 @@
+               "MobileOnly": false,
+               "OffsetMax": {
+                 "x": 90,
+-                "y": -276
++                "y": -320
+               },
+               "OffsetMin": {
+                 "x": -810,
+-                "y": -324
++                "y": -360
+               },
+               "Pivot": {
+                 "x": 0.5,
+@@ -28824,7 +28824,7 @@
+               },
+               "RectSize": {
+                 "x": 900,
+-                "y": 48
++                "y": 40
+               },
+               "UIMode": 1,
+               "UIScale": {
+@@ -28835,7 +28835,7 @@
+               "UIVersion": 2,
+               "anchoredPosition": {
+                 "x": -360,
+-                "y": -300
++                "y": -340
+               },
+               "Position": {
+                 "x": 0,
+@@ -29002,11 +29002,11 @@
+               "MobileOnly": false,
+               "OffsetMax": {
+                 "x": 440,
+-                "y": -256
++                "y": -304
+               },
+               "OffsetMin": {
+                 "x": 280,
+-                "y": -344
++                "y": -376
+               },
+               "Pivot": {
+                 "x": 0.5,
+@@ -29014,7 +29014,7 @@
+               },
+               "RectSize": {
+                 "x": 160,
+-                "y": 88
++                "y": 72
+               },
+               "UIMode": 1,
+               "UIScale": {
+@@ -29025,7 +29025,7 @@
+               "UIVersion": 2,
+               "anchoredPosition": {
+                 "x": 360,
+-                "y": -300
++                "y": -340
+               },
+               "Position": {
+                 "x": 0,
+@@ -29242,11 +29242,11 @@
+               "MobileOnly": false,
+               "OffsetMax": {
+                 "x": 640,
+-                "y": -256
++                "y": -304
+               },
+               "OffsetMin": {
+                 "x": 480,
+-                "y": -344
++                "y": -376
+               },
+               "Pivot": {
+                 "x": 0.5,
+@@ -29254,7 +29254,7 @@
+               },
+               "RectSize": {
+                 "x": 160,
+-                "y": 88
++                "y": 72
+               },
+               "UIMode": 1,
+               "UIScale": {
+@@ -29265,7 +29265,7 @@
+               "UIVersion": 2,
+               "anchoredPosition": {
+                 "x": 560,
+-                "y": -300
++                "y": -340
+               },
+               "Position": {
+                 "x": 0,
+@@ -37694,9 +37694,9 @@
+               "SortingLayer": "UI",
+               "StartFrameIndex": 0,
+               "Color": {
+-                "r": 1,
+-                "g": 1,
+-                "b": 1,
++                "r": 0.11372549019607843,
++                "g": 0.3058823529411765,
++                "b": 0.8470588235294118,
+                 "a": 1
+               },
+               "DropShadow": false,
+@@ -37787,9 +37787,9 @@
+               "ConstraintY": 100,
+               "Font": "Maple",
+               "FontColor": {
+-                "r": 0.2,
+-                "g": 0.2549019607843137,
+-                "b": 0.3333333333333333,
++                "r": 1,
++                "g": 1,
++                "b": 1,
+                 "a": 1
+               },
+               "FontSize": 22,

@@ -1,0 +1,77 @@
+{
+  "scope": [
+    "tools/msw/liveops/collector.py",
+    "tools/msw/liveops/analytics_remote.py",
+    "tools/msw/liveops/analytics_export.py",
+    "tools/msw/liveops/analytics_http.py"
+  ],
+  "source_commits": ["8586f35c6fa9d15f2f078ceb0502291763f6f824", "80fd28da89923b2bbca5788edc71809c9a0a7ba4", "84de296bb934e6c71c4e68436ebb830f2a102ec3"],
+  "streaming_fix": {
+    "problem": "build_package eagerly materialized the complete scoped snapshot with list(_documents_from_archive(...)) before the real importer started",
+    "change": "pass the existing _documents_from_archive generator directly to import_documents",
+    "before_git_blob": "7814f3122ef7cac770160819b5efeabe3f08d0c3",
+    "before_sha256": "2D60E8370B33949787FC34D433E44E9B5441EF60EB0C3FA7AD916C4E7465F386",
+    "after_sha256": "B47A4C1E23F4F88E380F6459E3518E63FB5103E5678506D2D6F3ADD33CF7A0B7",
+    "test_sha256": "B435D7367857A63FA7F6B677A53405F9F1BB751F3822F6463B5AEC5F4D8EC7CC",
+    "before_copy": "NOT_CREATED_TOOL_SECURITY_BLOCK; committed HEAD plus baseline hashes used as prime-approved provenance"
+  },
+  "validation_session": 87121,
+  "validation": [
+    {
+      "command": "python -m unittest -v test_collector",
+      "workdir": "C:/DungeonExplorers/tools/msw/liveops",
+      "exit": 0,
+      "tests": 12,
+      "seconds": 0.969,
+      "log": "test_collector.log"
+    },
+    {
+      "command": "python -m unittest -v tests.test_analytics_remote_regression",
+      "workdir": "C:/DungeonExplorers/tools/msw/liveops",
+      "exit": 0,
+      "tests": 13,
+      "seconds": 5.895,
+      "log": "test_analytics_remote_regression.log"
+    },
+    {
+      "command": "python -m unittest -v tests.test_analytics_export_regression",
+      "workdir": "C:/DungeonExplorers/tools/msw/liveops",
+      "exit": 0,
+      "tests": 13,
+      "seconds": 2.034,
+      "log": "test_analytics_export_regression.log"
+    },
+    {
+      "command": "python -m unittest -v tests.test_analytics_viewer_regression",
+      "workdir": "C:/DungeonExplorers/tools/msw/liveops",
+      "exit": 0,
+      "tests": 10,
+      "seconds": 7.1,
+      "log": "test_analytics_viewer_regression.log"
+    }
+  ],
+  "streaming_red": {
+    "command": "python -m unittest -v tests.test_analytics_export_streaming_regression",
+    "workdir": "C:/DungeonExplorers/tools/msw/liveops",
+    "session": 38934,
+    "exit": 1,
+    "tests": 2,
+    "seconds": 0.587,
+    "failures": 1,
+    "observed": "[False, False, False] != [True, True, True]",
+    "log": "streaming_red.log"
+  },
+  "streaming_green": {
+    "command": "python -m unittest -v tests.test_analytics_export_streaming_regression",
+    "workdir": "C:/DungeonExplorers/tools/msw/liveops",
+    "session": 58704,
+    "exit": 0,
+    "tests": 2,
+    "seconds": 1.088,
+    "log": "streaming_green.log"
+  },
+  "baseline_tests": 48,
+  "post_fix_focused_tests": 2,
+  "result": "PASS",
+  "note": "The four baseline logs preserve their unittest Ran/OK summaries; PowerShell merged stderr and prepended NativeCommandError formatting despite exit 0. The new streaming RED/GREEN logs were captured through cmd redirection without that wrapper. Per prime instruction, the completed 48-test baseline was not rerun after the one-line fix; only the distinct focused streaming regression was rerun GREEN."
+}

@@ -1,0 +1,382 @@
+--- a/tools/msw/liveops/analytics_store.py
++++ b/tools/msw/liveops/analytics_store.py
+@@ -256,6 +256,17 @@
+ 
+ def mark_ready(db, package_id, as_of):
+     fingerprint = logical_fingerprint(db)
++    if package_id is None:
++        metadata = meta_map(db)
++        # Final facts and analysis context identify a dataset; its filename and
++        # import counts do not. Keep wall-clock publication time out of the ID.
++        context = [metadata.get(key, '') for key in (
++            'schema_version', 'adapter_version', 'metric_version',
++            'profile', 'identity_policy_version')]
++        package_id = sha256_text(canonical([
++            'ANALYTICS_DATASET_V1', fingerprint, context,
++            as_of if as_of is not None else '',
++        ]))[:32]
+     _meta(db, {
+         'completion_state': 'READY',
+         'package_id': package_id,
+@@ -263,6 +274,7 @@
+         'logical_fingerprint': fingerprint,
+         'finalized_at_ms': int(time.time() * 1000),
+     })
++    return package_id
+ 
+ 
+ def logical_fingerprint(db):
+@@ -742,13 +754,12 @@
+         try:
+             if meta_map(db).get('completion_state') != 'BUILDING':
+                 raise ContractError('DATASET_STATE')
+-            package_id = sha256_text(canonical([self.output.name, self.counts, meta_map(db).get('logical_fingerprint', '')]))[:32]
+             _meta(db, {'completion_state': 'VALIDATING', 'profile': self.profile,
+                        'identity_policy_version': 'HMAC_SCOPE_V1' if self.profile == 'ANALYTICS' else 'OWNER_INSPECTION_V1'})
+-            mark_ready(db, package_id, self.as_of if self.as_of is not None else '')
+             for reason, count in self.counts.items():
+                 db.execute('INSERT INTO quality_intervals(scope,channel,reason,count,note) VALUES(?,?,?,?,?)',
+                            ('', 'import', reason.upper(), count, ''))
++            package_id = mark_ready(db, None, self.as_of)
+             db.commit()
+         except Exception:
+             db.close()
+--- a/tools/msw/liveops/analytics_export.py
++++ b/tools/msw/liveops/analytics_export.py
+@@ -72,7 +72,7 @@
+     started = int(time.time() * 1000)
+     backup_database(source_db, snapshot)
+     analytics_path = data_dir / 'analytics.sqlite'
+-    documents = list(_documents_from_archive(snapshot, world, environment))
++    documents = _documents_from_archive(snapshot, world, environment)
+     imported = import_documents(analytics_path, documents, profile, secret, world, environment)
+     completed = int(time.time() * 1000)
+     app_dir = Path(app_dir or Path(__file__).resolve().parent)
+--- a/tools/msw/liveops/verify_analytics.py
++++ b/tools/msw/liveops/verify_analytics.py
+@@ -24,6 +24,8 @@
+     if args.suite in ('core', 'migration', 'package', 'all'):
+         results.append(run([sys.executable, '-B', '-m', 'unittest', 'tests.test_analytics_contract',
+                             'tests.test_analytics_import_regression', 'tests.test_analytics_query_regression',
++                            'tests.test_analytics_dataset_identity_regression',
++                            'tests.test_analytics_export_streaming_regression',
+                             'tests.test_analytics_export_regression', 'tests.test_analytics_remote_regression',
+                             'tests.test_analytics_viewer_regression',
+                             'tests.test_analytics_collection_economy_regression',
+--- a/tools/msw/liveops/README.md
++++ b/tools/msw/liveops/README.md
+@@ -90,6 +90,10 @@
+ 
+ 분석 ZIP에는 HTML이 참조하는 `analysis.js`와 데모 버튼의 `analytics_demo.py`도 포함한다. 패키지 파일 허용 목록은 실제 배포 파일 목록과 일치시키며 임의 파일 허용으로 넓히지 않는다. 데모는 계속 `SYNTHETIC_TEST_ONLY`로 표시한다.
+ 
++새로 생성하는 분석 자료의 `package_id`는 **최종 논리 데이터 지문 + schema/adapter/metric 버전 + 반출 profile/식별 정책 + 고정된 분석 기준시각**으로 구분한다. 파일명이나 수용 건수만 같은 서로 다른 자료에 같은 ID를 부여하지 않는다. 모든 가져오기 품질 집계를 기록한 다음 지문을 저장하므로 `logical_fingerprint`는 완성된 DB와 일치한다. 같은 자료와 분석 조건을 다른 파일명으로 재생성해도 ID는 유지되며, 실제 반출 작업의 `export_id`와는 별개다. 기존 분석 파일의 ID·지문은 자동 변경하지 않으므로 이 수정 전 자료의 정확한 식별 정보가 필요하면 원본에서 재생성한다.
++
++전체 반출은 일관된 수집 DB 복사본의 문서를 하나씩 읽어 기존 importer로 전달한다. 변환 전에 모든 원천 문서를 Python 목록으로 한꺼번에 적재하지 않으며, 범위를 잘라 메모리를 줄이지도 않는다. 이 변경은 해당 선행 전체 적재만 제거한 것이며 ZIP 해시·검증 등 나머지 경로의 전체 메모리 상한이나 대규모 반출 성능을 보장하지 않는다.
++
+ 기본 `ANALYTICS` 가져오기·반출은 SQLite에 쓰기 **전에** 사건 카탈로그와 문서 종류별 허용 필드로 원천 기록을 재구성한다. `raw_records`에도 원문 ProfileCode·닉네임·계정 `domains` 전체를 복사하지 않는다. 사용자 키는 기존 scope별 HMAC을 유지하고, 사건·실행·거래·대원·스냅샷 참조는 같은 키와 별도 `reference-v1` namespace로 변환하여 기록 간 연결을 유지한다. metadata의 `identity_policy_version=HMAC_SCOPE_V1`으로 구분한다. 원본 수집 DB와 명시적 `OWNER_INSPECTION` 계정 상세 조회는 그대로 유지하므로 제한된 운영 자료로 취급한다.
+ 
+ **이 수정 전에 생성한 ANALYTICS 파일은 자동 정화되지 않는다.** 기존 파일에도 원문 식별자나 전체 계정 저장 자료가 포함될 수 있으므로 일반 공유 자료로 취급하지 말고, 보관 중인 원본에서 수정된 도구로 다시 생성한다. 기배포 파일의 삭제·회수나 기존 파일 덮어쓰기는 이 코드 수정이 수행하지 않는다.
+@@ -145,6 +149,8 @@
+ 
+ `test_analytics_economy_journal_regression.py`는 같은 거래의 원장·상세 도착 순열, 확정 net/잔액 우선순위, 상세 일부 누락, 0·음수 순변화, 재전송과 다른 ID·재화·scope 분리를 검사한다. 두 반출 profile 및 JSON/NDJSON 가져오기를 실제 SQLite 경제 조회까지 연결하며 같은 핵심 검사에 등록한다.
+ 
++`test_analytics_dataset_identity_regression.py`는 같은 파일명·건수의 다른 자료, 관측 기준시각·profile 차이, 재생성 안정성, 최종 품질 집계를 포함한 지문과 manifest·재개봉 DB·조회·HTML 보고서의 ID 일치를 검사한다. `test_analytics_export_streaming_regression.py`는 원천 문서가 importer 준비 후 순회되는지, 전체 행과 수집 원본이 보존되는지, 순회 중 실패가 이전 정상 ZIP을 덮어쓰지 않는지 검사한다. 두 파일은 같은 핵심 검사에 포함하며 합성 문서·임시 SQLite·ZIP만 사용한다.
++
+ 문의 HTML 수신기는 `StartSupportExports.cmd` 최초 한 번으로 Windows 로그인 자동 실행을 설치합니다. 상태/실제 저장은 `SupportExports/.receiver.log`에서 확인합니다. 이 수신기는 Discord를 읽기만 하며 기존 장애 알림 수집기·Cloudflare 설정을 변경하지 않습니다.
+ 
+ 문의 알림은 `DE_DISCORD_WEBHOOK_URL`의 **알림 채널**, 통합 기록 내보내기/HTML 수신은 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 **로그 채널**을 사용합니다. MSW 비밀 설정도 `webhook`·`exportWebhook`을 각각 등록합니다. 로그 전용 설정이 없으면 알림 채널로 대체하지 않습니다.
+--- a/tools/msw/liveops/tests/test_analytics_dataset_identity_regression.py
++++ b/tools/msw/liveops/tests/test_analytics_dataset_identity_regression.py
+@@ -0,0 +1,169 @@
++"""Dataset provenance through real imports, queries and package round trips.
++
++Only synthetic registered documents and temporary SQLite files are used. The
++contract is identity of final logical data plus its analysis context, not the
++output filename or the number of imported records.
++"""
++import copy
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++
++from analytics_contracts import ContractError, DAY_MS
++from analytics_export import build_package, export_sqlite_from_package, html_report
++from analytics_http import Viewer
++from analytics_metrics import calculate
++from analytics_store import import_documents, logical_fingerprint, meta_map, open_ready
++from collector import Archive
++
++
++SECRET = 'dataset-identity-synthetic-test-key-32'
++
++
++def document(subject='synthetic-user', created=100):
++    return {
++        'kind': 'DE_ANALYTICS_BATCH', 'schemaVersion': 1, 'batchId': 'synthetic-batch',
++        'worldId': 'test-world', 'environment': 'MAKER', 'producerBootId': 'test-boot',
++        'events': [{'event_name': 'account_created', 'event_version': 1,
++                    'event_id': 'created', 'source_authority': 'SERVER_COMMITTED',
++                    'subject_ref': subject, 'occurred_at_utc_ms': created,
++                    'payload': {'created_at_utc_ms': created}}],
++    }
++
++
++class DatasetIdentityRegressionTests(unittest.TestCase):
++    def setUp(self):
++        temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(temporary.cleanup)
++        self.root = Path(temporary.name)
++
++    def load(self, directory, documents, *, filename='analytics.sqlite',
++             profile='ANALYTICS', as_of=100):
++        path = self.root / directory / filename
++        imported = import_documents(path, documents, profile, SECRET, as_of=as_of)
++        db = open_ready(path)
++        self.addCleanup(db.close)
++        return path, imported, db
++
++    def test_different_corpora_with_equal_filename_and_counts_have_distinct_ids(self):
++        _, first, one = self.load('a', [document('synthetic-a')])
++        _, second, two = self.load('b', [document('synthetic-b')])
++        self.assertEqual(first['counts'], second['counts'])
++        self.assertNotEqual(logical_fingerprint(one), logical_fingerprint(two))
++        self.assertNotEqual(first['package_id'], second['package_id'])
++
++    def test_saved_fingerprint_includes_final_import_quality_records(self):
++        _, imported, db = self.load('final', [document()])
++        quality = {row['reason']: row['count'] for row in db.execute(
++            "SELECT reason,count FROM quality_intervals WHERE channel='import'")}
++        self.assertEqual(quality, {key.upper(): value for key, value in imported['counts'].items()})
++        self.assertEqual(meta_map(db)['logical_fingerprint'], logical_fingerprint(db))
++
++    def test_identical_data_is_stable_across_filename_and_finalization_time(self):
++        with patch('analytics_store.time.time', return_value=1000):
++            _, first, one = self.load('first', [document()], filename='first.sqlite')
++        with patch('analytics_store.time.time', return_value=2000):
++            _, second, two = self.load('second', [document()], filename='renamed.sqlite')
++        self.assertNotEqual(meta_map(one)['finalized_at_ms'], meta_map(two)['finalized_at_ms'])
++        self.assertEqual(logical_fingerprint(one), logical_fingerprint(two))
++        self.assertEqual(first['package_id'], second['package_id'])
++
++    def test_changed_as_of_changes_identity_when_retention_maturity_changes(self):
++        _, first, one = self.load('early', [document()], as_of=100)
++        _, second, two = self.load('late', [document()], as_of=2 * DAY_MS)
++        self.assertEqual(logical_fingerprint(one), logical_fingerprint(two))
++        self.assertEqual(calculate(one, 'retention')['rows'][0]['d1'], 'IMMATURE')
++        self.assertEqual(calculate(two, 'retention')['rows'][0]['d1'], 0)
++        self.assertNotEqual(first['package_id'], second['package_id'])
++
++    def test_profile_remains_part_of_identity_even_with_no_subject_records(self):
++        _, first, one = self.load('analytics', [], profile='ANALYTICS')
++        _, second, two = self.load('owner', [], profile='OWNER_INSPECTION')
++        self.assertEqual(logical_fingerprint(one), logical_fingerprint(two))
++        self.assertNotEqual(meta_map(one)['identity_policy_version'], meta_map(two)['identity_policy_version'])
++        self.assertNotEqual(first['package_id'], second['package_id'])
++
++    def test_quality_changes_are_reflected_without_duplicating_user_facts(self):
++        source = document()
++        _, first, one = self.load('once', [source])
++        _, second, two = self.load('retried', [source, copy.deepcopy(source)])
++        self.assertEqual(second['counts']['duplicate'], 1)
++        self.assertEqual(calculate(one, 'overview')['summary']['new_users'], 1)
++        self.assertEqual(calculate(two, 'overview')['summary']['new_users'], 1)
++        self.assertNotEqual(first['package_id'], second['package_id'])
++        self.assertEqual(meta_map(two)['logical_fingerprint'], logical_fingerprint(two))
++
++    def test_viewer_and_html_report_use_the_current_dataset_identity(self):
++        first_path, first, _ = self.load('first', [document('synthetic-a')])
++        second_path, second, _ = self.load('second', [document('synthetic-b')])
++        viewer = Viewer(ROOT, first_path, idle_seconds=0)
++        before = viewer.query({'metric_id': 'overview'})
++        viewer.data_path = second_path
++        after = viewer.query({'metric_id': 'overview'})
++        self.assertEqual(before['package_id'], first['package_id'])
++        self.assertEqual(after['package_id'], second['package_id'])
++        self.assertNotEqual(before['package_id'], after['package_id'])
++        self.assertIn('package=' + after['package_id'], html_report(after))
++
++    def test_package_manifest_reopened_database_and_report_share_final_identity(self):
++        identities = []
++        for index in range(2):
++            source = self.root / f'collector-{index}.sqlite'
++            Archive(source).ingest(document(f'synthetic-{index}'))
++            original = source.read_bytes()
++            package = self.root / f'package-{index}.zip'
++            built = build_package(source, package, 'ANALYTICS', SECRET, 'test-world', 'MAKER', ROOT)
++            self.assertEqual(source.read_bytes(), original)
++            destination = self.root / f'reopened-{index}.sqlite'
++            reopened = export_sqlite_from_package(package, destination)
++            db = open_ready(destination)
++            try:
++                metadata = meta_map(db)
++                result = calculate(db, 'overview')
++                identity = built['manifest']['package_id']
++                self.assertEqual(reopened['manifest']['package_id'], identity)
++                self.assertEqual(metadata['package_id'], identity)
++                self.assertEqual(result['package_id'], identity)
++                self.assertEqual(metadata['logical_fingerprint'], logical_fingerprint(db))
++                identities.append(identity)
++            finally:
++                db.close()
++        self.assertNotEqual(identities[0], identities[1])
++
++    def test_failed_import_preserves_previous_ready_file_and_identity(self):
++        path, imported, db = self.load('preserved', [document()])
++        db.close()
++        original = path.read_bytes()
++        invalid = document()
++        invalid['events'][0]['payload']['created_at_utc_ms'] = 'invalid-time'
++        with self.assertRaises(ContractError):
++            import_documents(path, [invalid], 'ANALYTICS', SECRET)
++        self.assertEqual(path.read_bytes(), original)
++        reopened = open_ready(path)
++        try:
++            self.assertEqual(meta_map(reopened)['package_id'], imported['package_id'])
++        finally:
++            reopened.close()
++
++    def test_input_and_ready_data_are_not_mutated_by_queries(self):
++        source = document()
++        original = copy.deepcopy(source)
++        _, imported, db = self.load('readonly', [source])
++        self.assertEqual(source, original)
++        before = logical_fingerprint(db)
++        metadata = meta_map(db)
++        self.assertEqual(metadata['completion_state'], 'READY')
++        self.assertEqual(metadata['package_id'], imported['package_id'])
++        for metric in ('overview', 'retention', 'data_status'):
++            calculate(db, metric)
++        self.assertEqual(logical_fingerprint(db), before)
++        self.assertEqual(meta_map(db), metadata)
++
++
++if __name__ == '__main__':
++    unittest.main()
+--- a/tools/msw/liveops/tests/test_analytics_export_streaming_regression.py
++++ b/tools/msw/liveops/tests/test_analytics_export_streaming_regression.py
+@@ -0,0 +1,88 @@
++"""Focused regressions for streaming collector snapshots into analytics packages."""
++import hashlib
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++
++import analytics_export as exports
++from analytics_store import open_ready
++from collector import Archive
++
++
++SECRET = 'synthetic-streaming-secret-value-32chars'
++
++
++class StreamingExportRegressionTests(unittest.TestCase):
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temp.cleanup)
++        self.root = Path(self.temp.name)
++        self.source = self.root / 'collector.sqlite'
++        self.archive = Archive(self.source)
++        for index in range(3):
++            self.archive.ingest({
++                'kind': 'DE_ACCOUNT_JOURNAL',
++                'schemaVersion': 1,
++                'eventId': f'journal-{index}',
++                'worldId': 'w',
++                'environment': 'MAKER',
++                'profileCode': f'user-{index}',
++                'atUtcMs': 10 + index,
++                'changes': [{'path': 'gold', 'before': index, 'after': index + 1, 'delta': 1}],
++            })
++
++    def test_build_streams_snapshot_rows_into_real_importer_and_retains_all_rows(self):
++        output = self.root / 'streamed.zip'
++        source_before = hashlib.sha256(self.source.read_bytes()).hexdigest()
++        partial = output.with_suffix('.work') / 'data' / 'analytics.sqlite.partial'
++        observed_partial = []
++        original = exports._documents_from_archive
++
++        def observed_documents(*args, **kwargs):
++            for document in original(*args, **kwargs):
++                observed_partial.append(partial.is_file())
++                yield document
++
++        with patch.object(exports, '_documents_from_archive', side_effect=observed_documents):
++            result = exports.build_package(self.source, output, 'ANALYTICS', SECRET, 'w', 'MAKER')
++
++        self.assertEqual(observed_partial, [True, True, True])
++        self.assertTrue(result['ok'])
++        self.assertEqual(exports.verify_package(output)['completion_state'], 'FINALIZED')
++        extracted = self.root / 'extracted.sqlite'
++        exports.export_sqlite_from_package(output, extracted)
++        db = open_ready(extracted)
++        try:
++            self.assertEqual(db.execute('SELECT COUNT(*) FROM raw_records').fetchone()[0], 3)
++        finally:
++            db.close()
++        self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), source_before)
++
++    def test_stream_failure_keeps_previous_verified_final_and_source_unchanged(self):
++        output = self.root / 'existing.zip'
++        exports.build_package(self.source, output, 'ANALYTICS', SECRET, 'w', 'MAKER')
++        final_before = output.read_bytes()
++        source_before = hashlib.sha256(self.source.read_bytes()).hexdigest()
++        original = exports._documents_from_archive
++
++        def interrupted_documents(*args, **kwargs):
++            iterator = iter(original(*args, **kwargs))
++            yield next(iterator)
++            raise RuntimeError('synthetic interrupted snapshot stream')
++
++        with patch.object(exports, '_documents_from_archive', side_effect=interrupted_documents):
++            with self.assertRaisesRegex(RuntimeError, 'synthetic interrupted snapshot stream'):
++                exports.build_package(self.source, output, 'ANALYTICS', SECRET, 'w', 'MAKER')
++
++        self.assertEqual(output.read_bytes(), final_before)
++        self.assertEqual(exports.verify_package(output)['completion_state'], 'FINALIZED')
++        self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), source_before)
++
++
++if __name__ == '__main__':
++    unittest.main()
+--- a/tools/msw/tests/ui/live_auto_replay_ui_regression.py
++++ b/tools/msw/tests/ui/live_auto_replay_ui_regression.py
+@@ -10,6 +10,8 @@
+ class LiveReplayUIRegression(unittest.TestCase):
+     def setUp(self):
+         self.h=create_harness(); self.lua=self.h.lua
++        self.h.load_class('SupportInquiryPolicyLogic')
++        self.h.load_class('SupportDiagnosticLogic')
+         self.h.load_class('LiveAutoExplorationUILogic')
+         self.lua.execute('''
+             live=_LiveAutoExplorationUILogic
+@@ -35,6 +37,20 @@
+                 return live:HandleResult(view,'ManualCommand',{ok=ok,code=code,
+                     clientActionId=view.PendingRequestId,payloadJson=_HttpService:JSONEncode(payload or {schemaVersion=1})})
+             end
++        ''')
++
++    def test_request_dispatch_records_real_diagnostic_without_capture_failure(self):
++        self.lua.execute('''
++            view.RequestPhase='IDLE'
++            live:Send(view,'AUTO_TAKEOVER','')
++            assert(#requests==1)
++            local diagnostic=_SupportDiagnosticLogic
++            assert(diagnostic._T==nil or diagnostic._T.captureFailed~=true)
++            assert(#diagnostic.Entries==1)
++            local row=diagnostic.Entries[1]
++            assert(row.action=='ManualCommand' and row.status=='REQUEST')
++            assert(row.detail.subjectKind=='JOB' and row.detail.subjectId=='job')
++            assert(row.detail.requestId==view.PendingRequestId)
+         ''')
+ 
+     def test_replay_completion_is_queued_until_takeover_request_finishes(self):

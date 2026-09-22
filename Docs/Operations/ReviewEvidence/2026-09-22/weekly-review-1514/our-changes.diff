@@ -1,0 +1,243 @@
+--- before/tools/msw/liveops/app.js
++++ after/tools/msw/liveops/app.js
+@@ -7,6 +7,14 @@
+ ];
+ const $ = id => document.getElementById(id);
+ let token = (location.hash || '').replace(/^#/, '');
++try {
++  // The fragment is removed below; keep this tab's capability across reloads.
++  // A new launch URL replaces any capability left by an earlier server process.
++  if (token) sessionStorage.setItem('de-analytics-capability', token);
++  else token = sessionStorage.getItem('de-analytics-capability') || '';
++} catch (_error) {
++  // Storage may be disabled. The entry fragment still authorizes this page.
++}
+ let screen = 'overview';
+ let generation = 0;
+ let pageState = null;
+--- before/tools/msw/liveops/verify_analytics.py
++++ after/tools/msw/liveops/verify_analytics.py
+@@ -28,6 +28,7 @@
+                             'tests.test_analytics_export_streaming_regression',
+                             'tests.test_analytics_export_regression', 'tests.test_analytics_remote_regression',
+                             'tests.test_analytics_viewer_regression',
++                            'tests.test_analytics_viewer_session_regression',
+                             'tests.test_analytics_collection_economy_regression',
+                             'tests.test_analytics_economy_order_regression',
+                             'tests.test_analytics_economy_journal_regression',
+--- before/tools/msw/liveops/README.md
++++ after/tools/msw/liveops/README.md
+@@ -63,6 +63,8 @@
+ ## 분석기
+ 
+ `StartAnalytics.cmd`는 프로젝트 위치에서 검증된 Python으로 로컬 분석 화면을 연다. 계산은 `analytics.py`와 SQLite가 하고, 브라우저에는 결과 페이지만 전달한다. 기존 `collector.py`의 문서·알림·구 명령은 유지한다. 새 일반 사건은 `DE_ANALYTICS_BATCH`로 같은 `/ingest`에 들어온다. 분석 패키지는 `analytics.py export`로 만들고, 원격 반출은 ingest 토큰과 다른 export 토큰을 쓴다. 고객지원 수신기 파일과 설정은 이 분석기가 읽거나 수정하지 않는다.
++
++최초 진입의 로컬 인증값은 URL 기록에서 제거하고 같은 탭의 `sessionStorage`에 보관하여 새로고침 뒤에도 조회·보고서 생성을 이어간다. 새 실행 URL의 인증값이 이전 값보다 우선하며, 만료된 값이나 인증값 없는 접근은 서버가 계속 거절한다. 브라우저가 세션 저장소 접근을 막으면 최초 진입 페이지의 메모리 인증은 유지하지만 새로고침 후 인증 유지는 보장하지 않는다. 인증값을 영구 `localStorage`·쿠키·쿼리 문자열에 저장하지 않는다.
+ 
+ 화면 조회는 100행씩 **이전 페이지·다음 페이지**로 이동한다. 페이지 이동은 조회를 시작한 필터를 유지하며, 조건 적용·화면 전환·새 파일 열기는 첫 페이지부터 시작한다. 다음 페이지 조회가 실패하면 현재 페이지를 유지해 다시 시도할 수 있고, 이전 조회의 늦은 성공·오류가 새 조회 결과를 덮어쓰지 않는다. CSV·HTML 보고서는 같은 필터로 계산한 **전체 결과**를 반출하며 표시 페이지나 커서 때문에 잘리지 않는다. 현재 반출은 결과를 메모리에서 만드는 방식이며, 대용량 스트리밍 반출 성능을 검증했다는 뜻은 아니다.
+ 
+@@ -141,6 +143,8 @@
+ 
+ `test_analytics_viewer_regression.py`도 같은 핵심 검사에 포함한다. 실제 파일 업로드·가져오기·조회 HTTP와 `app.js` 이벤트 처리를 연결해 NDJSON·pretty JSON/배열, 불량 입력의 기존 자료 보존, 135행 전체 페이지 탐색, 필터·파일 전환과 늦은 응답을 검사한다. DOM은 Node 시험 포트이며 실제 브라우저 렌더링 검증은 아니다.
+ 
++`test_analytics_viewer_session_regression.py`는 새 `app.js` 실행 컨텍스트와 실제 로컬 HTTP를 연결해 최초 인증·URL 정리·새로고침 후 조회/보고서·새 실행 인증값 우선·인증 없는 별도 탭/만료값 거절·저장소 비활성 시 최초 진입을 검사한다. 같은 핵심 검사에 포함하며 DOM·탭 저장소는 명시적인 Node 시험 포트다.
++
+ `test_analytics_population_regression.py`와 `test_analytics_storage_metrics_regression.py`는 실제 가져오기·SQLite·지표 계산으로 반복 대원 성장/행동의 인원 중복, 기간·XP 합계 보존, 여러 서버/월드의 누적 요청 분리, 세대 변경·역전·불완전 표본을 검사한다. 합성 사건·진단 표본과 임시 DB만 사용하며 운영 계정·실제 플랫폼 과금 검증은 아니다.
+ 
+ `test_analytics_journey_windows_regression.py`는 같은 가져오기 경계에서 사용자별 활동창 합집합·여러 사용자 합산·식별자 없는 관측 분리, 접속 중복·사용자 필터, 신규 여정의 미완료 관측창·정확한 만료·기간 조건을 검사한다. 기존 핵심 검사에 포함하며 합성 사건과 임시 DB만 사용한다.
+--- before/tools/msw/liveops/tests/test_analytics_viewer_session_regression.py
++++ after/tools/msw/liveops/tests/test_analytics_viewer_session_regression.py
+@@ -0,0 +1,193 @@
++"""Exercise viewer authentication across fresh app.js contexts and real HTTP.
++
++The DOM, history, and tab storage are explicit Node host ports, not a claim of
++browser rendering. Every query/report reaches the production loopback handler
++and a temporary, importer-created dataset. No installed viewer data is opened.
++"""
++import subprocess
++import sys
++import tempfile
++import threading
++import unittest
++from http.server import ThreadingHTTPServer
++from pathlib import Path
++
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++
++from analytics_http import Viewer, make_handler
++from analytics_store import import_documents
++
++
++FRONTEND = r'''
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++const assert = require('node:assert/strict');
++const [root, origin, capability, scenario] = process.argv.slice(1);
++const source = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
++const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
++class Element {
++  constructor() { this.children = []; this.dataset = {}; this.value = ''; this.textContent = ''; this.disabled = false; }
++  append(...items) { this.children.push(...items); }
++  replaceChildren(...items) { this.children = items; }
++}
++function tabStorage() {
++  const values = new Map();
++  return {
++    getItem(key) { return values.has(key) ? values.get(key) : null; },
++    setItem(key, value) { values.set(key, String(value)); }
++  };
++}
++async function boot(fragment, storage) {
++  const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(match => [match[1], new Element()]));
++  const location = new URL('/?view=local' + fragment, origin);
++  const history = [];
++  const requests = [];
++  const globals = {
++    document: {getElementById: id => elements[id] || null, createElement: () => new Element()},
++    location,
++    history: {replaceState(state, unused, url) { history.push({state, url}); location.href = new URL(url, location).href; }},
++    window: {}, setInterval() {}, Blob, URL,
++    async fetch(route, options) {
++      const response = await fetch(new URL(route, origin), {
++        ...options, headers: {...options?.headers, Connection: 'close'}
++      });
++      requests.push({route, header: options?.headers?.['X-Analytics-Capability'], status: response.status});
++      return response;
++    }
++  };
++  Object.defineProperty(globals, 'localStorage', {get() { throw Error('Persistent storage must not be used'); }});
++  if (storage === 'denied') {
++    Object.defineProperty(globals, 'sessionStorage', {get() { throw Error('Storage disabled by the host'); }});
++  } else if (storage !== 'missing') {
++    globals.sessionStorage = storage;
++  }
++  const context = vm.createContext(globals);
++  vm.runInContext(source, context);
++  for (let i = 0; i < 500 && elements.nav.children.length !== 12; i++) {
++    await new Promise(resolve => setTimeout(resolve, 10));
++  }
++  assert.equal(elements.nav.children.length, 12, 'application startup must finish');
++  return {context, location, history, requests};
++}
++async function query(page) {
++  const result = await vm.runInContext("api('/api/query', {metric_id: 'overview', filters: {}})", page.context);
++  assert.equal(result.summary.new_users, 1, 'authorized query must read the actual imported dataset');
++  return result;
++}
++function cleanUrl(page) {
++  assert.equal(page.location.hash, '');
++  assert.equal(page.location.search, '?view=local');
++  assert.ok(!page.location.href.includes(capability), 'capability must not remain in the URL');
++  assert.ok(page.history.every(item => !JSON.stringify(item).includes(capability)), 'history entries must not retain the capability');
++}
++async function unauthorized(page) {
++  await assert.rejects(() => query(page));
++  assert.ok(page.requests.some(request => request.route === '/api/query' && request.status === 403),
++            'the real handler, not a client-side stub, must reject an unauthorized tab');
++}
++async function main() {
++  if (scenario === 'launch') {
++    const page = await boot('#' + capability, tabStorage());
++    await query(page);
++    cleanUrl(page);
++    assert.ok(page.requests.some(request => request.route === '/api/query' && request.header === capability));
++  } else if (scenario === 'reload') {
++    const storage = tabStorage();
++    const first = await boot('#' + capability, storage);
++    await query(first);
++    cleanUrl(first);
++    // Reload discards all JS variables. Only the cleaned URL and tab storage survive.
++    const reloaded = await boot(first.location.hash, storage);
++    await query(reloaded);
++    cleanUrl(reloaded);
++    const report = await vm.runInContext("api('/api/reports/create', {metric_id: 'overview', filters: {}, format: 'csv'})", reloaded.context);
++    assert.equal(report.ok, true);
++    assert.ok(report.body.includes('account_created'));
++  } else if (scenario === 'rotate') {
++    const storage = tabStorage();
++    await unauthorized(await boot('#expired-synthetic-capability', storage));
++    const relaunched = await boot('#' + capability, storage);
++    await query(relaunched);
++    cleanUrl(relaunched);
++    await query(await boot(relaunched.location.hash, storage));
++  } else if (scenario === 'empty_tab') {
++    await query(await boot('#' + capability, tabStorage()));
++    await unauthorized(await boot('', tabStorage()));
++  } else if (scenario === 'expired') {
++    const storage = tabStorage();
++    await unauthorized(await boot('#expired-synthetic-capability', storage));
++    await unauthorized(await boot('', storage));
++  } else if (scenario === 'denied' || scenario === 'missing') {
++    const page = await boot('#' + capability, scenario);
++    await query(page);
++    cleanUrl(page);
++  } else {
++    throw Error('Unknown test scenario');
++  }
++}
++main().catch(error => { console.error(error); process.exitCode = 1; });
++'''
++
++
++class ViewerSessionRegressionTests(unittest.TestCase):
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temp.cleanup)
++        root = Path(self.temp.name)
++        dataset = root / 'session.sqlite'
++        document = {
++            'kind': 'DE_ANALYTICS_BATCH', 'schemaVersion': 1, 'batchId': 'session-test',
++            'worldId': 'session-test-world', 'environment': 'MAKER', 'producerBootId': 'session-test-boot',
++            'events': [{'event_name': 'account_created', 'event_version': 1,
++                        'event_id': 'synthetic-account', 'subject_ref': 'synthetic-user',
++                        'source_authority': 'SERVER_COMMITTED', 'occurred_at_utc_ms': 10,
++                        'payload': {'created_at_utc_ms': 10}}],
++        }
++        import_documents(dataset, [document], 'ANALYTICS', 'session-regression-synthetic-key-32', as_of=20)
++        self.viewer = Viewer(root, dataset, idle_seconds=0)
++        self.server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.viewer))
++        self.viewer.server = self.server
++        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
++        self.thread.start()
++        self.addCleanup(self.stop_server)
++
++    def stop_server(self):
++        self.server.shutdown()
++        self.thread.join(timeout=5)
++        self.server.server_close()
++
++    def frontend(self, scenario):
++        result = subprocess.run(
++            ['node', '-e', FRONTEND, str(ROOT), f'http://127.0.0.1:{self.server.server_port}',
++             self.viewer.capability, scenario],
++            capture_output=True, text=True, encoding='utf-8', timeout=20,
++        )
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++
++    def test_initial_fragment_authorizes_requests_and_leaves_no_url_secret(self):
++        self.frontend('launch')
++
++    def test_reload_preserves_queries_and_reports_after_the_fragment_is_removed(self):
++        self.frontend('reload')
++
++    def test_new_launch_replaces_an_expired_capability_for_later_reloads(self):
++        self.frontend('rotate')
++
++    def test_independent_empty_tab_cannot_reuse_another_tabs_authentication(self):
++        self.frontend('empty_tab')
++
++    def test_expired_capability_still_fails_server_authorization(self):
++        self.frontend('expired')
++
++    def test_storage_access_denied_does_not_break_fragment_launch(self):
++        self.frontend('denied')
++
++    def test_missing_storage_api_does_not_break_fragment_launch(self):
++        self.frontend('missing')
++
++
++if __name__ == '__main__':
++    unittest.main()
