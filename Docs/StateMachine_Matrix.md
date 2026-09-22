@@ -110,8 +110,10 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 독립 시전자·표적 준비, 기본 몬스터 스킬 106종 필터 | SKILL_SHOWCASE |
-| SKILL_SHOWCASE | 필터·검색·스킬·클립 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 연출 | SKILL_SHOWCASE |
+| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 106종 필터 | SKILL_SHOWCASE |
+| SKILL_SHOWCASE | 필터·검색·스킬 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 사용 대기 | SKILL_SHOWCASE |
+| SKILL_SHOWCASE | 시전자·표적 배치 또는 배치 초기화 | 반복·재생 정리, 진영별 배치 칸 갱신 | SKILL_SHOWCASE |
+| SKILL_SHOWCASE | 스킬 사용·클립 선택 | 현재 배치에서 공용 모션·이펙트 재생 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 반복/자동 순회 | 5초 간격 현재 스킬/다음 스킬 재생 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 정지 | 반복·순회 해제, 모션·이펙트 구독 정리 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 본부로 돌아가기 또는 화면 이탈 | ResetSession으로 임시 연출 정리, 서버 명령 없음 | PRODUCT_HOME 또는 요청 화면 |

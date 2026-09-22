@@ -433,7 +433,8 @@ Lv1 일반 / Lv2 희귀 / Lv3 영웅 / Lv4 전설 / **Lv5 궁극**. 4차 승급�
 Maker Play에서 본부의 **스킬 시연** 버튼으로 같은 씬의 `SkillShowcaseUI`를 연다. `OPEN_SKILL_SHOWCASE` → `SKILL_SHOWCASE` 경로이며 배포 환경에서는 진입할 수 없다.
 
 - 보기 필터는 고유 스킬·몬스터 스킬만 제공한다. 고유 스킬은 1~4단계, 몬스터 스킬은 액티브·패시브·궁극·획득 정보로 확인한다. 목록은 10개씩 페이지 이동한다.
-- 스킬 선택·이전/다음·다시 재생, 5초 간격 반복/자동 순회, 정지, 개별 클립 선택을 제공한다. 연출은 `UniqueSkillEvolutionCatalogLogic`과 `MonsterSkillCatalogLogic`에서 가져온다.
+- 시연 전용 4열×3행 육각형 배치판을 표시한다. 네이티브 도형의 불투명 채움색과 3px 테두리로 칸을 구분하고, 점유 칸을 밝게 강조한다. 파란 칸 클릭·드래그는 시전자, 붉은 칸 클릭·드래그는 표적을 옮긴다. 반대 진영·판 밖 배치는 거부하고 마지막 유효 칸을 유지한다. `배치 초기화`는 중앙 대치 위치로 되돌린다.
+- 스킬 선택·이전/다음은 자동 재생하지 않고 배치 준비로 전환한다. `스킬 사용`, 5초 간격 반복/자동 순회, 정지, 개별 클립 선택을 제공한다. 연출은 `UniqueSkillEvolutionCatalogLogic`과 `MonsterSkillCatalogLogic`에서 가져온다.
 - 독립 UI 아바타와 공통 `PlacementCombatPresenterLogic:PlaySkillEffectClips`를 사용한다. 시연은 서버 명령·저장·스킬 지급·피해/버프 계산을 수행하지 않고 화면 이탈·정지·재선택 시 이벤트 구독을 정리한다.
 - 원본 계열 카탈로그와 이전 RUID 조사 자료는 과거 저장·리플레이 해석용 내부 자료다. 현재 시연·생성·선택 목록이나 필수 시작 로드에는 포함하지 않는다.
 - 보유 캐릭터 전환은 `CharacterDomainLogic:BackfillCharacterSkills` → `CharacterDataComponent:MigrateToCurrent` → 기존 계정 부트스트랩 저장 배치로 반영한다. 일반 슬롯의 `skillSlotMetadata.skillId`도 함께 바꾸어 숙련도 초기화를 방지한다. 재실행은 변경이 없는 멱등 처리다.

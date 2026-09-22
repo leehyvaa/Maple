@@ -19,6 +19,12 @@ script SkillShowcaseUILogic extends Logic
 	property table Target = nil
 	property table Handlers = nil
 	property table Families = {"고유 스킬", "몬스터 스킬"}
+	property number BoardScale = 1
+	property integer BoardColumns = 4
+	property integer BoardRows = 3
+	property integer CasterCell = 6
+	property integer TargetCell = 7
+	property table BoardHandlers = nil
 
 	@ExecSpace("ClientOnly")
 	method Entity Find(string suffix)
@@ -33,6 +39,7 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Bind the catalog and the isolated miniature deployment board once per session.
 		self.Handlers = {}
 		self:Find("").Enable = false
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
@@ -54,6 +61,7 @@ script SkillShowcaseUILogic extends Logic
 			Cycle = function() self.CycleMode = self.CycleMode == 2 and 0 or 2 self.Elapsed = 0 self:RenderControls() end,
 			Clip = function() self.ClipIndex = (self.ClipIndex + 1) % (#(self.Clips or {}) + 1) self:RenderControls() self:Play() end
 		}
+		actions.ResetPlacement = function() self:ResetPlacement() end
 		for name, callback in pairs(actions) do
 			_UIScreenStateLogic:BindClick(self.Handlers, self:Find("/" .. name), callback)
 		end
@@ -79,18 +87,20 @@ script SkillShowcaseUILogic extends Logic
 		self.Handlers.search = self:Find("/Search"):ConnectEvent(TextInputValueChangeEvent, function(event)
 			self.Query = event.text or "" if self.IsOpen then self:Filter() end
 		end)
+		self:BindBoard()
 		log("DE-SHOWCASE READY makerOnly=true")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Open()
+		-- Enter through navigation and keep all placement state inside the showcase.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
 		self:ResetSession()
 		self.Query = ""
 		self.ShowDropInfo = false
 		self:Find("/Search").TextGUIRendererInputComponent.Text = ""
 		self:Find("/Search").TextGUIRendererInputComponent.PlaceHolder = "스킬 이름 또는 몬스터 이름 검색"
-		self:Label("/Subtitle", "고유 스킬 · 몬스터 스킬의 효과와 애니메이션 확인")
+		self:Label("/Subtitle", "작은 전투판에 배치하고 선택한 스킬을 사용해 보세요.")
 		self:Label("/Footnote", "시연 결과는 저장되지 않습니다. 고유 스킬은 성장 단계별로 확인할 수 있습니다.")
 		self.IsOpen = true
 		self._T.root = self:Find("")
@@ -116,12 +126,172 @@ script SkillShowcaseUILogic extends Logic
 			chargeEffect = actor:GetChildByName("Charge"), skillEffect = actor:GetChildByName("Hit"),
 			skillEffectHomePosition = Vector2(0, 36)}
 		self.Target = {entity = self:Find("/Stage/Target"), avatar = true, dead = false}
+		self:ResetPlacement()
 		self:Filter()
 		log("DE-SHOWCASE OPEN sources=" .. tostring(#self.Entries) .. " isolated=true")
 	end
 
 	@ExecSpace("ClientOnly")
+	method void BindBoard()
+		-- One raycast surface avoids overlapping rectangular hit areas on adjacent hexes.
+		local board = self:Find("/Stage")
+		self.BoardHandlers = {}
+		local bindings = {
+			{eventType = UITouchDownEvent, callback = function(event) self:BeginPlacement(event.TouchId, event.TouchPoint) end},
+			{eventType = UITouchDragEvent, callback = function(event) self:DragPlacement(event.TouchId, event.TouchPoint) end},
+			{eventType = UITouchUpEvent, callback = function(event) self:EndPlacement(event.TouchId, event.TouchPoint) end},
+			{eventType = UITouchEndDragEvent, callback = function()
+				if self._T.boardDrag ~= nil then self._T.boardDrag = nil self:RenderPlacement() end
+			end}
+		}
+		for _, binding in ipairs(bindings) do
+			local subscription = board:ConnectEvent(binding.eventType, binding.callback)
+			table.insert(self.BoardHandlers, {entity = board, eventType = binding.eventType, subscription = subscription})
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 BoardPoint(integer cell)
+		-- Center a showcase-only 4 x 3 board using the combat board's hex spacing.
+		local column = (cell - 1) % self.BoardColumns
+		local row = math.floor((cell - 1) / self.BoardColumns)
+		local x = (column - (self.BoardColumns - 1) / 2) * 137.75 + (row % 2 - 0.5) * 68.15
+		local y = ((self.BoardRows - 1) / 2 - row) * 83.375
+		return Vector2(x * self.BoardScale, y * self.BoardScale - 40)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsEnemyCell(integer cell)
+		-- The right two columns belong to the target; the left two belong to the caster.
+		return cell >= 1 and cell <= self.BoardColumns * self.BoardRows and (cell - 1) % self.BoardColumns >= self.BoardColumns / 2
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer BoardCell(Vector2 point)
+		-- Select the nearest hex only inside the finite board's own cell footprint.
+		local best, distance = 0, 1000000000
+		for cell = 1, self.BoardColumns * self.BoardRows do
+			local center = self:BoardPoint(cell)
+			local dx, dy = math.abs(point.x - center.x), math.abs(point.y - center.y)
+			local halfWidth, halfHeight = 73.4135 * self.BoardScale, 60.175 * self.BoardScale
+			if dx <= halfWidth and dy <= halfHeight and 2 * dx / halfWidth + dy / halfHeight <= 2 then
+				local squared = dx * dx + dy * dy
+				if squared < distance then best, distance = cell, squared end
+			end
+		end
+		return best
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetPlacement()
+		-- Restore the central opposing slots without changing the selected skill.
+		self.CycleMode = 0
+		self._T.boardDrag = nil
+		self:StopPlayback()
+		self.CasterCell = 6
+		self.TargetCell = 7
+		self:RenderPlacement()
+		self:RenderControls()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPlacement()
+		-- Keep the hexes under the actors, and actors in depth order by their foot position.
+		if self.Actor == nil or self.Target == nil then return end
+		for cell = 1, self.BoardColumns * self.BoardRows do
+			local tile = self:Find("/Stage/Cell" .. tostring(cell))
+			if isvalid(tile) then
+				tile.UITransformComponent.anchoredPosition = self:BoardPoint(cell)
+				local occupied = cell == self.CasterCell or cell == self.TargetCell
+				local enemy = self:IsEnemyCell(cell)
+				-- Opaque native polygons remain visible without loading a tile sprite.
+				if occupied then
+					tile.PolygonGUIRendererComponent.Color = enemy and Color(0.75, 0.32, 0.36, 1) or Color(0.16, 0.51, 0.72, 1)
+				else
+					tile.PolygonGUIRendererComponent.Color = enemy and Color(0.38, 0.18, 0.23, 1) or Color(0.10, 0.28, 0.42, 1)
+				end
+			end
+		end
+		local casterPoint, targetPoint = self:BoardPoint(self.CasterCell), self:BoardPoint(self.TargetCell)
+		self.Actor.entity.UITransformComponent.anchoredPosition = casterPoint
+		self.Target.entity.UITransformComponent.anchoredPosition = targetPoint
+		self.Actor.entity.AvatarGUIRendererComponent.FlipX = targetPoint.x >= casterPoint.x
+		self.Target.entity.AvatarGUIRendererComponent.FlipX = casterPoint.x >= targetPoint.x
+		local back = casterPoint.y >= targetPoint.y and self.Actor.entity or self.Target.entity
+		local front = back == self.Actor.entity and self.Target.entity or self.Actor.entity
+		_UILogic:SetSiblingIndex(back.UITransformComponent, 1000000)
+		_UILogic:SetSiblingIndex(front.UITransformComponent, 1000000)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlaceOnBoard(boolean enemy, integer cell)
+		-- Reject off-board and opposite-team drops; a failed drop retains the last valid slot.
+		if not self.IsOpen or cell < 1 or cell > self.BoardColumns * self.BoardRows then return false end
+		if self:IsEnemyCell(cell) ~= enemy then return false end
+		if enemy then self.TargetCell = cell else self.CasterCell = cell end
+		self:RenderPlacement()
+		self:Label("/Playback", "배치 완료 · 스킬 사용을 눌러 현재 위치에서 시연하세요.")
+		log("DE-SHOWCASE PLACE role=" .. (enemy and "target" or "caster") .. " cell=" .. tostring(cell))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginPlacement(integer touchId, Vector2 screenPoint)
+		-- Picking an avatar preserves the grab offset; empty cells place their own team's actor.
+		if not self.IsOpen or self.Actor == nil or self.Target == nil or self._T.boardDrag ~= nil then return end
+		if touchId < -1 then return end
+		local point = _UILogic:ScreenToLocalUIPosition(screenPoint, self:Find("/Stage").UITransformComponent)
+		local candidates = {self.Actor, self.Target}
+		if self:BoardPoint(self.CasterCell).y >= self:BoardPoint(self.TargetCell).y then
+			candidates = {self.Target, self.Actor}
+		end
+		for _, record in ipairs(candidates) do
+			local enemy = record == self.Target
+			local foot = self:BoardPoint(enemy and self.TargetCell or self.CasterCell)
+			local size = record.entity.UITransformComponent.RectSize
+			if math.abs(point.x - foot.x) <= size.x / 2 and point.y >= foot.y and point.y <= foot.y + size.y then
+				self.CycleMode = 0
+				self:StopPlayback()
+				self:RenderControls()
+				self._T.boardDrag = {touchId = touchId, enemy = enemy, offsetX = point.x - foot.x, offsetY = point.y - foot.y}
+				return
+			end
+		end
+		local cell = self:BoardCell(point)
+		if cell == 0 then return end
+		self.CycleMode = 0
+		self:StopPlayback()
+		self:RenderControls()
+		local enemy = self:IsEnemyCell(cell)
+		self:PlaceOnBoard(enemy, cell)
+		self._T.boardDrag = {touchId = touchId, enemy = enemy, offsetX = 0, offsetY = 0}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DragPlacement(integer touchId, Vector2 screenPoint)
+		-- Snap across valid hexes while dragging; never move onto the other team's half.
+		local drag = self._T.boardDrag
+		if not self.IsOpen or drag == nil or drag.touchId ~= touchId then return end
+		local point = _UILogic:ScreenToLocalUIPosition(screenPoint, self:Find("/Stage").UITransformComponent)
+		point = Vector2(point.x - drag.offsetX, point.y - drag.offsetY)
+		local cell = self:BoardCell(point)
+		local current = drag.enemy and self.TargetCell or self.CasterCell
+		if cell ~= current then self:PlaceOnBoard(drag.enemy, cell) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndPlacement(integer touchId, Vector2 screenPoint)
+		-- Finish only the pointer that owns this placement gesture.
+		local drag = self._T.boardDrag
+		if drag == nil or drag.touchId ~= touchId then return end
+		self:DragPlacement(touchId, screenPoint)
+		self._T.boardDrag = nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Filter()
+		-- Cancel an in-flight placement before rebuilding the selectable catalog.
+		self._T.boardDrag = nil
 		self:StopPlayback()
 		self.Filtered = {}
 		local seen = {}
@@ -184,6 +354,7 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Select(integer index)
+		-- Select a skill without starting it before the user has arranged the board.
 		if not self.IsOpen or #(self.Filtered or {}) == 0 then return end
 		self:StopPlayback()
 		self.Selected = (index - 1) % #self.Filtered + 1
@@ -208,7 +379,8 @@ script SkillShowcaseUILogic extends Logic
 		if entry.monster then
 			self:RenderMonsterDetails()
 		end
-		self:RenderList() self:RenderControls() self:Play()
+		self:RenderList() self:RenderControls()
+		self:Label("/Playback", "배치 준비 · 파란 칸에 시전자, 붉은 칸에 표적 배치 → 스킬 사용")
 		log("DE-SHOWCASE SELECT key=" .. entry.sourceSkillKey .. " tier=" .. entry.jobLine .. " clips=" .. tostring(#self.Clips))
 	end
 
@@ -232,6 +404,8 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderControls()
+		-- Name the primary action as a skill use and retain optional repeat controls.
+		self:Label("/Play", "스킬 사용")
 		self:Label("/Repeat", self.CycleMode == 1 and "반복 재생 ●" or "반복 재생")
 		self:Label("/Cycle", self.CycleMode == 2 and "자동 순회 ●" or "자동 순회")
 		local clip = (self.Clips or {})[self.ClipIndex]
@@ -240,8 +414,11 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Play()
-		if not self.IsOpen or self.Selected == 0 then return end
+		-- Use the battle's shared motion/effect pipeline at the chosen board positions.
+		if not self.IsOpen or self.Selected == 0 or self.Actor == nil or self.Target == nil then return end
+		self._T.boardDrag = nil
 		self:StopPlayback()
+		self:RenderPlacement()
 		self.Elapsed = 0
 		local entry = self.Filtered[self.Selected]
 		local visual = entry.monster and _MonsterSkillCatalogLogic:GetPresentation(entry.sourceSkillKey)
@@ -257,6 +434,8 @@ script SkillShowcaseUILogic extends Logic
 			return
 		end
 		self.Actor.motionVisual = visual
+		log("DE-SHOWCASE CAST casterCell=" .. tostring(self.CasterCell) .. " targetCell=" .. tostring(self.TargetCell)
+			.. " key=" .. entry.sourceSkillKey)
 		if visual.sourceKind == "PASSIVE" then
 			local preview = self:PassivePreview(entry)
 			local target = preview.selfTarget and self.Actor or self.Target
@@ -325,7 +504,9 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StopPlayback()
+		-- Cancel callbacks and effects before a placement edit, recast or screen exit.
 		self._T.pending, self._T.started = false, false
+		self._T.boardDrag = nil
 		self._T.passive = false
 		self.MotionAge = 0
 		if self.Actor ~= nil then
@@ -339,6 +520,7 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- 배치된 시연 액터의 연출과 반복·자동 순회를 갱신한다.
 		if not self.IsOpen then return end
 		if not isvalid(self._T.root) or not self._T.root.EnabledInHierarchy then self:ResetSession() return end
 		self.Elapsed += delta
@@ -351,12 +533,15 @@ script SkillShowcaseUILogic extends Logic
 		end
 		if self.CycleMode > 0 and self.Elapsed >= 5 then
 			self.Elapsed = 0
-			if self.CycleMode == 2 then self:Select(self.Selected + 1) else self:Play() end
+			if self.CycleMode == 2 then self:Select(self.Selected + 1) end
+			self:Play()
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		-- Discard only local showcase state; expedition deployment is never touched.
+		self._T.boardDrag = nil
 		self.IsOpen = false
 		self.CycleMode = 0
 		self:StopPlayback()
@@ -368,7 +553,12 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Release board input as well as existing catalog subscriptions.
 		self:ResetSession()
+		for _, binding in ipairs(self.BoardHandlers or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(binding.eventType, binding.subscription) end
+		end
+		self.BoardHandlers = nil
 		_UIScreenStateLogic:UnbindAll(self.Handlers)
 		if self.Handlers ~= nil and self.Handlers.search ~= nil then
 			self:Find("/Search"):DisconnectEvent(TextInputValueChangeEvent, self.Handlers.search)
