@@ -118,7 +118,7 @@ class MonsterSkills(unittest.TestCase):
             local mock={TextGUIRendererInputComponent={Text='old'},GetChildByName=function() return {} end}
             ui.Find=function() return mock end
             ui.ResetSession=function() end;ui.Filter=function() end
-            ui.ResetPlacement=function() end -- Board input is covered by skill_showcase_board_regression.py.
+            ui.InitializeBoardVisuals=function() end; ui.ResetPlacement=function() end -- Board input is covered by skill_showcase_board_regression.py.
             ui.Query='old';ui:Open()
             assert(#ui.Entries==106 and #sourceRows==0)
             assert(ui.FamilyIndex==2 and ui.Tier==0 and ui.Query=='' and mock.TextGUIRendererInputComponent.Text=='')

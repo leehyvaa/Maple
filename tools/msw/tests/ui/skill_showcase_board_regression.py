@@ -7,7 +7,7 @@ from mlua_test_harness import create_harness
 class ShowcaseBoard(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()
-        self.h.lua.execute('Vector2=function(x,y) return {x=x,y=y} end; Color=function(...) return {...} end')
+        self.h.lua.execute('Vector2=function(x,y) return {x=x,y=y} end; Color=function(...) return {...} end; LinePoint=function(p,c,w) return {Position=p,Color=c,Width=w} end')
         self.h.load_class('SkillShowcaseUILogic')
         self.h.lua.execute('''
             ui=_SkillShowcaseUILogic; ui.IsOpen=true
@@ -28,6 +28,26 @@ class ShowcaseBoard(unittest.TestCase):
     def runlua(self,s): self.h.lua.execute(s)
     def test_all_twelve_cell_centers_round_trip(self):
         self.runlua('for i=1,12 do assert(ui:BoardCell(ui:BoardPoint(i))==i) end; assert(ui:BoardCell(Vector2(1000,1000))==0)')
+    def test_hex_bounds_do_not_overlap_and_gaps_do_not_accept_drops(self):
+        self.runlua('''
+            local w,h=146.827*ui.BoardScale,120.35*ui.BoardScale
+            for i=1,12 do
+                local a=ui:BoardPoint(i)
+                assert(math.abs(a.y)+h/2<=225)
+                assert(a.y+159.8<=225)
+                for j=i+1,12 do
+                    local b=ui:BoardPoint(j)
+                    local dx,dy=math.abs(a.x-b.x),math.abs(a.y-b.y)
+                    assert(dx>w or dy>h or dx/(w/2)+2*dy/(h/2)>4)
+                end
+            end
+            assert(ui:BoardPoint(5).x-ui:BoardPoint(1).x==66)
+            assert(ui:BoardPoint(9).x==ui:BoardPoint(1).x)
+            local a,b=ui:BoardPoint(1),ui:BoardPoint(2)
+            assert(ui:BoardCell(Vector2((a.x+b.x)/2,a.y))==0)
+            b=ui:BoardPoint(5)
+            assert(ui:BoardCell(Vector2((a.x+b.x)/2,(a.y+b.y)/2))==0)
+        ''')
     def test_team_boundaries_and_saved_positions(self):
         self.runlua('''
             assert(ui:PlaceOnBoard(false,1)); assert(ui:PlaceOnBoard(true,12))
@@ -70,14 +90,59 @@ class ShowcaseBoard(unittest.TestCase):
             ui._T.root={EnabledInHierarchy=true};ui.CycleMode=2
             ui:OnUpdate(5);assert(calls.play==1 and ui.Selected==1)
         ''')
-    def test_empty_and_occupied_cells_stay_opaque(self):
+    def test_open_rebuilds_missing_native_geometry_and_orders_background_first(self):
+        self.runlua('''
+            local function list()
+                return {Count=0,Clear=function(self) self.Count=0 end,
+                    Add=function(self,p) self.Count=self.Count+1; self[self.Count]=p end}
+            end
+            nodes['/Stage/Background']=entity()
+            local order={}
+            _UILogic.SetSiblingIndex=function(self,tr,index) order[tr]=index end
+            for i=1,12 do
+                local tile=nodes['/Stage/Cell'..i]
+                tile.PolygonGUIRendererComponent.Points=list()
+                tile.PolygonGUIRendererComponent.IsDrawable=function(self) return self.Points.Count==6 end
+                nodes['/Stage/Cell'..i..'/Border']={}
+                for edge=1,6 do
+                    nodes['/Stage/Cell'..i..'/Border/Edge'..edge]={PolygonGUIRendererComponent={Points=list(),
+                        IsDrawable=function(self) return self.Points.Count==4 end}}
+                end
+            end
+            ui:InitializeBoardVisuals(); ui:InitializeBoardVisuals(); ui:RenderPlacement()
+            assert(order[nodes['/Stage/Background'].UITransformComponent]==1)
+            for i=1,12 do
+                local tile=nodes['/Stage/Cell'..i]
+                local border=nodes['/Stage/Cell'..i..'/Border']
+                assert(tile.Enable and border.Enable)
+                assert(tile.PolygonGUIRendererComponent.Points.Count==6)
+                for edge=1,6 do
+                    local strip=nodes['/Stage/Cell'..i..'/Border/Edge'..edge]
+                    local renderer=strip.PolygonGUIRendererComponent
+                    assert(strip.Enable and renderer.Enable and renderer.Points.Count==4)
+                    assert(renderer.Color[1]==1 and renderer.Color[4]==1)
+                    local nextStrip=nodes['/Stage/Cell'..i..'/Border/Edge'..(edge%6+1)].PolygonGUIRendererComponent
+                    assert(renderer.Points[2].x==nextStrip.Points[1].x and renderer.Points[2].y==nextStrip.Points[1].y)
+                    assert(renderer.Points[3].x==nextStrip.Points[4].x and renderer.Points[3].y==nextStrip.Points[4].y)
+                    local a,z=renderer.Points[1],renderer.Points[2]
+                    local q=renderer.Points[4]
+                    local thickness=math.abs((z.x-a.x)*(q.y-a.y)-(z.y-a.y)*(q.x-a.x))/math.sqrt((z.x-a.x)^2+(z.y-a.y)^2)
+                    assert(thickness>=6)
+                end
+                assert(order[tile.UITransformComponent]==i+1)
+                assert(order[ui.Actor.entity.UITransformComponent]>order[tile.UITransformComponent])
+            end
+        ''')
+    def test_empty_and_occupied_cells_have_no_fill(self):
         self.runlua('''
             ui:RenderPlacement()
-            for i=1,12 do assert(nodes['/Stage/Cell'..i].PolygonGUIRendererComponent.Color[4]==1) end
-            local occupied=nodes['/Stage/Cell6'].PolygonGUIRendererComponent.Color[2]
-            ui:PlaceOnBoard(false,1)
-            assert(nodes['/Stage/Cell6'].PolygonGUIRendererComponent.Color[2]<occupied)
-            assert(nodes['/Stage/Cell1'].PolygonGUIRendererComponent.Color[2]==occupied)
+            ui:PlaceOnBoard(false,1); ui:PlaceOnBoard(true,12)
+            for i=1,12 do
+                local fill=nodes['/Stage/Cell'..i].PolygonGUIRendererComponent
+                assert(fill.Color[4]==0 and fill.Enable==false)
+            end
+            ui:ResetPlacement()
+            for i=1,12 do assert(nodes['/Stage/Cell'..i].PolygonGUIRendererComponent.Enable==false) end
         ''')
     def test_stop_cancels_drag_and_native_start(self):
         self.runlua('''

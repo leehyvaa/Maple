@@ -19,7 +19,7 @@ script SkillShowcaseUILogic extends Logic
 	property table Target = nil
 	property table Handlers = nil
 	property table Families = {"고유 스킬", "몬스터 스킬"}
-	property number BoardScale = 1
+	property number BoardScale = 0.85
 	property integer BoardColumns = 4
 	property integer BoardRows = 3
 	property integer CasterCell = 6
@@ -126,9 +126,54 @@ script SkillShowcaseUILogic extends Logic
 			chargeEffect = actor:GetChildByName("Charge"), skillEffect = actor:GetChildByName("Hit"),
 			skillEffectHomePosition = Vector2(0, 36)}
 		self.Target = {entity = self:Find("/Stage/Target"), avatar = true, dead = false}
+		self:InitializeBoardVisuals()
 		self:ResetPlacement()
 		self:Filter()
 		log("DE-SHOWCASE OPEN sources=" .. tostring(#self.Entries) .. " isolated=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InitializeBoardVisuals()
+		-- Build six solid edge strips per hex so thin line meshes cannot break at corners.
+		local background = self:Find("/Stage/Background")
+		if isvalid(background) then _UILogic:SetSiblingIndex(background.UITransformComponent, 1) end
+		local width, height = 73.4135 * self.BoardScale, 60.175 * self.BoardScale
+		local innerScale = 1 - 0.11 / self.BoardScale
+		local points = {Vector2(0, height), Vector2(-width, height / 2), Vector2(-width, -height / 2),
+			Vector2(0, -height), Vector2(width, -height / 2), Vector2(width, height / 2)}
+		local drawable = 0
+		for cell = 1, self.BoardColumns * self.BoardRows do
+			local tile = self:Find("/Stage/Cell" .. tostring(cell))
+			local border = self:Find("/Stage/Cell" .. tostring(cell) .. "/Border")
+			if isvalid(tile) and isvalid(border) then
+				local polygon = tile.PolygonGUIRendererComponent
+				polygon.Points:Clear()
+				for _, point in ipairs(points) do
+					polygon.Points:Add(point)
+				end
+				for edge = 1, 6 do
+					local strip = self:Find("/Stage/Cell" .. tostring(cell) .. "/Border/Edge" .. tostring(edge))
+					if isvalid(strip) then
+						local startPoint, endPoint = points[edge], points[edge % 6 + 1]
+						local renderer = strip.PolygonGUIRendererComponent
+						renderer.Points:Clear()
+						renderer.Points:Add(startPoint)
+						renderer.Points:Add(endPoint)
+						renderer.Points:Add(Vector2(endPoint.x * innerScale, endPoint.y * innerScale))
+						renderer.Points:Add(Vector2(startPoint.x * innerScale, startPoint.y * innerScale))
+						renderer.Color = Color(1, 1, 1, 1)
+						renderer.Enable, strip.Enable = true, true
+						if renderer:IsDrawable() then drawable += 1 end
+					end
+				end
+				polygon.Enable = false
+				tile.Enable, border.Enable = true, true
+				_UILogic:SetSiblingIndex(tile.UITransformComponent, cell + 1)
+			end
+		end
+		log("DE-SHOWCASE BOARD cells=" .. tostring(self.BoardColumns * self.BoardRows) .. " drawableEdges=" .. tostring(drawable)
+			.. " order=background,cells,actors")
+		if drawable ~= self.BoardColumns * self.BoardRows * 6 then log_error("DE-SHOWCASE BOARD missing geometry") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -152,12 +197,12 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Vector2 BoardPoint(integer cell)
-		-- Center a showcase-only 4 x 3 board using the combat board's hex spacing.
+		-- Stagger alternate rows by half a cell pitch, matching a point-up hex battle board.
 		local column = (cell - 1) % self.BoardColumns
 		local row = math.floor((cell - 1) / self.BoardColumns)
-		local x = (column - (self.BoardColumns - 1) / 2) * 137.75 + (row % 2 - 0.5) * 68.15
-		local y = ((self.BoardRows - 1) / 2 - row) * 83.375
-		return Vector2(x * self.BoardScale, y * self.BoardScale - 40)
+		local x = (column - (self.BoardColumns - 1) / 2) * 132 + (row % 2 - 0.5) * 66
+		local y = ((self.BoardRows - 1) / 2 - row) * 84
+		return Vector2(x, y - 50)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -174,7 +219,7 @@ script SkillShowcaseUILogic extends Logic
 			local center = self:BoardPoint(cell)
 			local dx, dy = math.abs(point.x - center.x), math.abs(point.y - center.y)
 			local halfWidth, halfHeight = 73.4135 * self.BoardScale, 60.175 * self.BoardScale
-			if dx <= halfWidth and dy <= halfHeight and 2 * dx / halfWidth + dy / halfHeight <= 2 then
+			if dx <= halfWidth and dy <= halfHeight and dx / halfWidth + 2 * dy / halfHeight <= 2 then
 				local squared = dx * dx + dy * dy
 				if squared < distance then best, distance = cell, squared end
 			end
@@ -202,14 +247,9 @@ script SkillShowcaseUILogic extends Logic
 			local tile = self:Find("/Stage/Cell" .. tostring(cell))
 			if isvalid(tile) then
 				tile.UITransformComponent.anchoredPosition = self:BoardPoint(cell)
-				local occupied = cell == self.CasterCell or cell == self.TargetCell
-				local enemy = self:IsEnemyCell(cell)
-				-- Opaque native polygons remain visible without loading a tile sprite.
-				if occupied then
-					tile.PolygonGUIRendererComponent.Color = enemy and Color(0.75, 0.32, 0.36, 1) or Color(0.16, 0.51, 0.72, 1)
-				else
-					tile.PolygonGUIRendererComponent.Color = enemy and Color(0.38, 0.18, 0.23, 1) or Color(0.10, 0.28, 0.42, 1)
-				end
+				-- Keep every hex hollow, including occupied cells; only the white border is drawn.
+				tile.PolygonGUIRendererComponent.Color = Color(1, 1, 1, 0)
+				tile.PolygonGUIRendererComponent.Enable = false
 			end
 		end
 		local casterPoint, targetPoint = self:BoardPoint(self.CasterCell), self:BoardPoint(self.TargetCell)
@@ -380,7 +420,7 @@ script SkillShowcaseUILogic extends Logic
 			self:RenderMonsterDetails()
 		end
 		self:RenderList() self:RenderControls()
-		self:Label("/Playback", "배치 준비 · 파란 칸에 시전자, 붉은 칸에 표적 배치 → 스킬 사용")
+		self:Label("/Playback", "배치 준비 · 왼쪽 두 열에 시전자, 오른쪽 두 열에 표적 배치 → 스킬 사용")
 		log("DE-SHOWCASE SELECT key=" .. entry.sourceSkillKey .. " tier=" .. entry.jobLine .. " clips=" .. tostring(#self.Clips))
 	end
 
