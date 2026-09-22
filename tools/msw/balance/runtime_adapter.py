@@ -264,6 +264,11 @@ class RuntimeAdapter:
         self._bootstrap = self._modules.import_module("credit_connected_bootstrap_probe")
         self._authored = self._modules.import_module("credit_authored_exploration_flow_probe")
         self._settlement = self._modules.import_module("credit_connected_settlement_probe")
+        # Import the dispatch host port while no snapshot scope is active.  Importing
+        # it lazily from inside execute_expedition's active _modules.scope() would
+        # recursively enter _SnapshotModuleRuntime.scope and temporarily reshuffle
+        # the same flat probe modules that own the in-flight Lua case.
+        self._dispatch_ports = self._modules.import_module("credit_connected_dispatch_ports")
         self._install_harness_source_index()
         self._enabled_dungeons = self._read_enabled_dungeons()
         self._verified_dungeons: set[str] = set()
@@ -300,7 +305,7 @@ class RuntimeAdapter:
         snapshot_names = {Path(relative).name for relative in self.snapshot.manifest.get("files", {})}
         for compatibility_class in (
                 "MonsterSkillCatalogLogic", "SkillSelectionPolicyLogic", "LiveOpsJournalStorageLogic",
-                "OperatorOperationReceiptLogic"):
+                "OperatorOperationReceiptLogic", "MonsterSkillCombatLogic", "LiveOpsAnalyticsLogic"):
             if compatibility_class + ".mlua" not in snapshot_names:
                 continue
             compatibility = self._bootstrap._reload(case, compatibility_class)
@@ -314,7 +319,8 @@ class RuntimeAdapter:
                     return {Key=key, Scope=scope or '', Tag=tag or ''}
                 end
             end
-            if _DataStorageService.__balanceOriginalGetUserDataStorage == nil then
+            if _DataStorageService ~= nil and _DataStorageService.GetUserDataStorage ~= nil
+                    and _DataStorageService.__balanceOriginalGetUserDataStorage == nil then
                 _DataStorageService.__balanceOriginalGetUserDataStorage = _DataStorageService.GetUserDataStorage
                 _DataStorageService.GetUserDataStorage = function(self, id)
                     local storage = self:__balanceOriginalGetUserDataStorage(id)
@@ -339,6 +345,62 @@ class RuntimeAdapter:
                 end
             end
         ''')
+
+    @contextlib.contextmanager
+    def _authored_case_compatibility_patch(self) -> Iterator[None]:
+        """Install snapshot compatibility on every transient authored Lua case.
+
+        The connected probes construct independent cases for dispatch and authored
+        live execution instead of reusing the bootstrap case.  Keep those shared
+        probes frozen and wrap only their case factories for the duration of one
+        adapter expedition.  Current-only dependencies are still gated by the
+        snapshot manifest inside ``_install_bootstrap_snapshot_compatibility``.
+
+        Dispatch installs its connected storage ports *after* fixture ``setUp``;
+        re-run the compatibility installer after that port activation so the
+        current ``TransactSetByInfoAndWait`` API is layered over the final user
+        storage handle rather than over the fixture handle it replaces.
+        """
+        dispatch_cls = self._authored.full_flow.dispatch_fixture.AutoStartSchemaRetryRegression
+        original_dispatch_setup = dispatch_cls.setUp
+        live_cls = self._authored.cycle_probe.live_fixture.LiveAutoCheckpointRegression
+        original_live_setup = live_cls.setUp
+        original_prepare_cycle = self._authored.cycle_probe.prepare_cycle
+        dispatch_ports = self._dispatch_ports
+        original_install_dispatch_ports = dispatch_ports.install_dispatch_ports
+
+        def compatible_dispatch_setup(case: Any) -> None:
+            original_dispatch_setup(case)
+            self._install_bootstrap_snapshot_compatibility(case)
+
+        def compatible_live_setup(case: Any) -> None:
+            original_live_setup(case)
+            # prepare_cycle performs an initial authored PendingJobs commit before
+            # it returns the case to its caller.  Install current-only dependencies
+            # immediately after fixture creation so that first save sees them.
+            self._install_bootstrap_snapshot_compatibility(case)
+
+        def compatible_prepare_cycle(*args: Any, **kwargs: Any) -> Any:
+            case = original_prepare_cycle(*args, **kwargs)
+            self._install_bootstrap_snapshot_compatibility(case)
+            return case
+
+        def compatible_install_dispatch_ports(case: Any, initial_stores: dict[str, Any]) -> dict[str, Any]:
+            result = original_install_dispatch_ports(case, initial_stores)
+            self._install_bootstrap_snapshot_compatibility(case)
+            return result
+
+        dispatch_cls.setUp = compatible_dispatch_setup
+        live_cls.setUp = compatible_live_setup
+        self._authored.cycle_probe.prepare_cycle = compatible_prepare_cycle
+        dispatch_ports.install_dispatch_ports = compatible_install_dispatch_ports
+        try:
+            yield
+        finally:
+            dispatch_cls.setUp = original_dispatch_setup
+            live_cls.setUp = original_live_setup
+            self._authored.cycle_probe.prepare_cycle = original_prepare_cycle
+            dispatch_ports.install_dispatch_ports = original_install_dispatch_ports
 
     def capabilities(self) -> dict[str, Any]:
         authored_actions = [
@@ -879,7 +941,7 @@ class RuntimeAdapter:
         dispatch_ms = float(active.get("dispatchMs", 0.0)) if active is not None else 0.0
         live_ms = settlement_ms = 0.0
 
-        with self._modules.scope(), self._native_random_scope(state):
+        with self._modules.scope(), self._native_random_scope(state), self._authored_case_compatibility_patch():
             if active is None:
                 try:
                     phase_started = time.perf_counter()

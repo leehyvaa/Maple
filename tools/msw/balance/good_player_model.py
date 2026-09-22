@@ -101,6 +101,14 @@ def _item_xp(item: dict[str, Any], equipment_exp: list[int], grade_exp: dict[str
     return 0
 
 
+def _is_monster_skill_stone(item: dict[str, Any]) -> bool:
+    if str(item.get("kind", "")) != "SKILL_STONE":
+        return False
+    skill_id = str(item.get("skillId", "") or "")
+    template_id = str(item.get("templateId", "") or "")
+    return skill_id.startswith("skill_monster_") or template_id.startswith("skill_stone.skill_monster_")
+
+
 def _resource_xp(resources: dict[str, Any], weights: dict[str, int]) -> int:
     return sum(max(0, int(resources.get(resource_id, 0) or 0)) * weight
                for resource_id, weight in weights.items())
@@ -133,6 +141,9 @@ def estimate_safe_xp(terminal: dict[str, Any], *, resource_weights: dict[str, in
                            if isinstance(item, dict) and item.get("kind") == "EQUIPMENT")
     pre_skill_xp = sum(_item_xp(item, equipment_exp, grade_exp) for item in pre_items
                        if isinstance(item, dict) and item.get("kind") == "SKILL_STONE")
+    pre_monster_skill_xp = sum(_item_xp(item, equipment_exp, grade_exp) for item in pre_items
+                               if isinstance(item, dict) and _is_monster_skill_stone(item))
+    pre_other_skill_xp = max(0, pre_skill_xp - pre_monster_skill_xp)
     pre_other_item_xp = sum(_item_xp(item, equipment_exp, grade_exp) for item in pre_items
                             if isinstance(item, dict) and item.get("kind") not in {"EQUIPMENT", "SKILL_STONE"})
     promotion_material_units = sum(max(0, int(item.get("quantity", 1) or 0)) for item in pre_items
@@ -148,6 +159,8 @@ def estimate_safe_xp(terminal: dict[str, Any], *, resource_weights: dict[str, in
         "pre_retention_resource_xp": pre_resource_xp,
         "pre_retention_equipment_xp": pre_equipment_xp,
         "pre_retention_skill_stone_xp": pre_skill_xp,
+        "pre_retention_monster_skill_stone_xp": pre_monster_skill_xp,
+        "pre_retention_non_monster_skill_stone_xp": pre_other_skill_xp,
         "pre_retention_other_item_xp": pre_other_item_xp,
         "pre_retention_promotion_material_units": promotion_material_units,
         "safe_exit_xp": full_component + residual,
@@ -156,6 +169,34 @@ def estimate_safe_xp(terminal: dict[str, Any], *, resource_weights: dict[str, in
                                       if isinstance(item, dict) and item.get("kind") == "SKILL_STONE"
                                       and not str(item.get("grade", ""))),
     }
+
+
+def _trace_role_kills(terminal: dict[str, Any], snapshot: CatalogSnapshot | None = None,
+                      dungeon_id: str = "") -> dict[str, int]:
+    """Count only actually recorded player defeats, preserving observed encounter roles."""
+    result = {"NORMAL": 0, "ELITE": 0, "BOSS": 0}
+    monster_roles: dict[str, str] = {}
+    if snapshot is not None and dungeon_id:
+        for pool_row in snapshot.rows("DungeonMonsterPoolData"):
+            if str(pool_row.get("dungeonId", "")) != dungeon_id:
+                continue
+            role = str(pool_row.get("monsterRole", "")).upper()
+            if role in result:
+                monster_roles[str(pool_row.get("monsterId", ""))] = role
+    trace = terminal.get("battleTrace") if isinstance(terminal.get("battleTrace"), list) else []
+    for row in trace:
+        if not isinstance(row, dict) or row.get("isPlayerParty") is not True:
+            continue
+        defeated = row.get("defeatedMonsterIds")
+        if not isinstance(defeated, list):
+            continue
+        kind = str(row.get("encounterKind", "")).upper()
+        fallback_role = "BOSS" if "BOSS" in kind else "ELITE" if kind == "ELITE" else "NORMAL"
+        for monster_id in defeated:
+            if not isinstance(monster_id, str) or not monster_id:
+                continue
+            result[monster_roles.get(monster_id, fallback_role)] += 1
+    return result
 
 
 def _iter_reference_expeditions(reference: Path):
@@ -192,12 +233,18 @@ def build_reference_rows(snapshot: CatalogSnapshot, reference: Path, safe_escape
         pre_mana_gold = sum(max(0, int(pre_resources.get(resource_id, 0) or 0)) * rate
                             for resource_id, rate in mana_rates.items())
         expected = safe_escape_probability * estimate["safe_exit_xp"] + (1.0 - safe_escape_probability) * estimate["actual_xp"]
+        dungeon_id = str(event.get("resource_id", "") or "")
+        role_kills = _trace_role_kills(terminal, snapshot, dungeon_id)
         rows.append({
             "job_id": job["job_id"], "profile_id": job["profile_id"], "replica": job["replica"],
-            "exit_code": terminal.get("exitCode"), "monster_battles": terminal.get("playerMonsterBattleCount"),
+            "dungeon_id": dungeon_id,
+            "outcome_code": terminal.get("outcomeCode"), "exit_code": terminal.get("exitCode"),
+            "monster_battles": terminal.get("playerMonsterBattleCount"),
             "monster_kills": terminal.get("playerMonsterKills"),
             "reward_eligible_kills": terminal.get("playerRewardEligibleMonsterKills"),
             "repeat_kills": terminal.get("playerRepeatMonsterKills"),
+            "normal_kills": role_kills["NORMAL"], "elite_kills": role_kills["ELITE"],
+            "boss_kills": role_kills["BOSS"],
             **estimate, "pre_retention_mana_gold": pre_mana_gold,
             "expected_xp_80_safe": expected,
         })
@@ -377,6 +424,114 @@ def _dungeons(snapshot: CatalogSnapshot) -> list[dict[str, Any]]:
             for row in snapshot.rows("DungeonCatalogData")
             if str(row.get("enabled", "true")).lower() == "true" and str(row.get("grade", "")).upper() != "MUTATION"]
     return sorted(rows, key=lambda row: (row["recommended_power"], row["dungeon_id"]))
+
+
+def _observed_role_kill_totals(samples: list[dict[str, Any]]) -> dict[str, float]:
+    return {
+        role: sum(max(0.0, float(row.get(field, 0) or 0)) for row in samples)
+        for role, field in (("NORMAL", "normal_kills"), ("ELITE", "elite_kills"), ("BOSS", "boss_kills"))
+    }
+
+
+def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[str, Any], *,
+                                       observed_reward_eligible_kills: float,
+                                       observed_monster_battles: float,
+                                       observed_role_kills: dict[str, float],
+                                       grade_exp: dict[str, int]) -> dict[str, Any]:
+    """Project authored BASE monster drops without creating any additional kill budget.
+
+    Encounter intensity is anchored to the reference sample.  DungeonMonsterPoolData
+    changes only which authored monster receives that already-observed kill budget;
+    MonsterDropData supplies the corresponding chance, quantity and grade gate.
+    MonsterEncounterPoolData is intentionally excluded because the checked-in rows
+    are event START_MONSTER_ENCOUNTER pools, not the normal dungeon combat pool.
+    """
+    observed_kills = max(0.0, float(observed_reward_eligible_kills))
+    observed_battles = max(0.0, float(observed_monster_battles))
+    if observed_kills <= 0 or observed_battles <= 0:
+        return {
+            "source_kills": 0.0,
+            "kills_per_battle": 0.0,
+            "expected_skill_stone_xp": 0.0,
+            "expected_materials": {},
+            "expected_drop_units": 0.0,
+        }
+
+    kills_per_battle = observed_kills / observed_battles
+    # Keeping both observed quantities in the calculation makes the provenance
+    # explicit while algebraically preserving the measured kill count exactly.
+    kill_budget = min(observed_kills, observed_battles * kills_per_battle)
+    pools: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    dungeon_id = str(dungeon["dungeon_id"])
+    for row in snapshot.rows("DungeonMonsterPoolData"):
+        if str(row.get("dungeonId", "")) != dungeon_id:
+            continue
+        role = str(row.get("monsterRole", "")).upper()
+        if role in {"NORMAL", "ELITE", "BOSS"}:
+            pools[role].append({"monster_id": str(row["monsterId"]), "weight": int(row["weight"])})
+
+    drops_by_monster: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in snapshot.rows("MonsterDropData"):
+        if str(row.get("dropContext", "")).upper() != "BASE":
+            continue
+        drops_by_monster[str(row["monsterId"])].append(row)
+
+    role_total = sum(max(0.0, float(observed_role_kills.get(role, 0.0) or 0.0))
+                     for role in ("NORMAL", "ELITE", "BOSS"))
+    role_shares = ({"NORMAL": 1.0, "ELITE": 0.0, "BOSS": 0.0} if role_total <= 0 else {
+        role: max(0.0, float(observed_role_kills.get(role, 0.0) or 0.0)) / role_total
+        for role in ("NORMAL", "ELITE", "BOSS")
+    })
+
+    material_units: dict[str, float] = defaultdict(float)
+    skill_xp = 0.0
+    drop_units = 0.0
+    source_kills = 0.0
+    grade_order = int(dungeon["grade_order"])
+    monster_skill_xp = float(grade_exp.get("", 0))
+    for role, role_share in role_shares.items():
+        pool = pools.get(role) or []
+        if role_share <= 0 or not pool:
+            continue
+        total_weight = sum(max(0, int(row["weight"])) for row in pool)
+        if total_weight <= 0:
+            continue
+        role_kills = kill_budget * role_share
+        source_kills += role_kills
+        for monster in pool:
+            monster_kills = role_kills * int(monster["weight"]) / total_weight
+            for entry in drops_by_monster.get(monster["monster_id"], []):
+                if int(entry.get("minGradeOrder", 1) or 1) > grade_order:
+                    continue
+                chance = max(0, min(10000, int(entry.get("chanceBp", 0) or 0))) / 10000.0
+                minimum = max(1, int(entry.get("minQuantity", 1) or 1))
+                maximum = max(minimum, int(entry.get("maxQuantity", minimum) or minimum))
+                units = monster_kills * chance * ((minimum + maximum) / 2.0)
+                drop_units += units
+                kind = str(entry.get("itemKind", ""))
+                template_id = str(entry.get("itemTemplateId", ""))
+                if kind == "SKILL_STONE" and role != "BOSS":
+                    # MonsterDropData materializes these items without a grade, so
+                    # settlement XP uses the product's configured lowest-grade fallback.
+                    # Boss skill stones additionally depend on contribution bands; without
+                    # a target-dungeon contribution sample, omitting them is conservative.
+                    skill_xp += units * monster_skill_xp
+                elif kind == "MATERIAL" and template_id.startswith("MAT_") and "_ESSENCE" in template_id:
+                    material_units[template_id] += units
+
+    return {
+        "source_kills": source_kills,
+        "kills_per_battle": kills_per_battle,
+        "expected_skill_stone_xp": skill_xp,
+        "expected_materials": dict(material_units),
+        "expected_drop_units": drop_units,
+    }
+
+
+def _expected_run_xp(safe_exit_xp: float, observed_failure_xp: float,
+                     safe_escape_probability: float) -> float:
+    return (safe_escape_probability * max(0.0, float(safe_exit_xp))
+            + (1.0 - safe_escape_probability) * max(0.0, float(observed_failure_xp)))
 
 
 def _choose_dungeon(dungeons: list[dict[str, Any]], party_power: float) -> dict[str, Any]:
@@ -572,6 +727,27 @@ def _session_start_minute(profile: dict[str, Any]) -> int:
     return int(windows[0].get("start_minute", 540)) if windows else 540
 
 
+def _session_has_energy(energy: float, energy_cost: int) -> bool:
+    """A competent-player session continues until the current energy is exhausted."""
+    return energy + 1e-9 >= energy_cost
+
+
+def _advance_expedition_account_progression(account_level: int, account_xp: int, *,
+                                            award: int, step: int) -> tuple[int, int, int]:
+    """Apply authored expedition XP and return same-session level energy reward."""
+    before = account_level
+    account_xp += award
+    while account_xp >= account_level * step:
+        account_xp -= account_level * step
+        account_level += 1
+    return account_level, account_xp, (account_level - before) * 100
+
+
+def _promotion_completes_before_day_end(complete_at_ms: int, day_end_ms: int) -> bool:
+    """Promotion completion is available only once its authored wait has elapsed."""
+    return complete_at_ms < day_end_ms
+
+
 def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile: dict[str, Any],
                     reference_rows: list[dict[str, Any]], safe_escape_probability: float,
                     reference: Path) -> dict[str, Any]:
@@ -579,28 +755,33 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     if not samples:
         raise InputError(f"No reference expeditions for profile {profile['id']}")
     mean_safe_xp = sum(float(row["safe_exit_xp"]) for row in samples) / len(samples)
-    mean_actual_xp = sum(float(row["actual_xp"]) for row in samples) / len(samples)
+    failure_samples = [row for row in samples if str(row.get("outcome_code", "")).upper() == "FAILED"]
+    if not failure_samples:
+        raise InputError(f"No observed failure expeditions for profile {profile['id']}")
+    mean_failure_xp = sum(float(row["actual_xp"]) for row in failure_samples) / len(failure_samples)
     mean_kills = sum(float(row.get("monster_kills") or 0) for row in samples) / len(samples)
     mean_battles = sum(float(row.get("monster_battles") or 0) for row in samples) / len(samples)
     mean_eligible_kills = sum(float(row.get("reward_eligible_kills") or 0) for row in samples) / len(samples)
     mean_ungraded_stones = sum(float(row.get("ungraded_skill_stones") or 0) for row in samples) / len(samples)
-    mean_base_without_equipment = sum(float(row["safe_exit_xp"] - row["pre_retention_equipment_xp"])
-                                      for row in samples) / len(samples)
-    mean_failure_ratio = sum((float(row["actual_xp"]) / max(1.0, float(row["safe_exit_xp"])))
-                             for row in samples) / len(samples)
-    mean_retained_bp = sum(float(row.get("retained_bp") or 0) for row in samples) / len(samples)
-    mean_material_units = sum(float(row.get("pre_retention_promotion_material_units") or 0)
-                              for row in samples) / len(samples)
+    mean_reference_nondungeon_xp = sum(
+        float(row.get("non_retention_component", 0) or 0)
+        + float(row.get("pre_retention_resource_xp", 0) or 0)
+        + float(row.get("pre_retention_non_monster_skill_stone_xp", 0) or 0)
+        + float(row.get("pre_retention_other_item_xp", 0) or 0)
+        for row in samples) / len(samples)
+    observed_role_kills = _observed_role_kill_totals(samples)
+    mean_retained_bp = sum(float(row.get("retained_bp") or 0) for row in failure_samples) / len(failure_samples)
     mean_safe_mana_gold = sum(float(row.get("pre_retention_mana_gold") or 0) for row in samples) / len(samples)
     party_reward = next((row for row in snapshot.rows("SettlementRewardData") if row.get("outcome") == "PARTY"), None)
     base_gold = int(party_reward.get("baseGold", 0) or 0) if isinstance(party_reward, dict) else 0
     retention_factor = safe_escape_probability + (1.0 - safe_escape_probability) * (mean_retained_bp / 10000.0)
     expected_gold_per_run = (mean_safe_mana_gold + base_gold) * retention_factor
-    expected_material_units_per_tier = mean_material_units * retention_factor
 
-    _, equipment_exp, _ = _settlement_rules(snapshot)
+    _, equipment_exp, grade_exp = _settlement_rules(snapshot)
     grade_rules = _grade_rules(snapshot)
     dungeons = _dungeons(snapshot)
+    drop_kill_cap = _number_rule(snapshot, "NORMAL_DROP_KILL_CAP")
+    projected_eligible_kills = min(float(drop_kill_cap), max(0.0, mean_eligible_kills))
     initial_state = _reference_initial_state(reference, profile["id"])
     power_context = _initial_power_context(initial_state)
     initial_equipment_power = sum(power_context["initial_slots"]["ARMOR"] + power_context["initial_slots"]["ACCESSORY"]) \
@@ -642,6 +823,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     materials: dict[str, float] = defaultdict(float)
     gold = 0.0
     max_promotion = max(promotion_multipliers)
+    expected_xp_total = 0.0
     rows = []
     for day in range(int(scenario["horizon_days"])):
         if day in set(profile.get("absent_days", [])):
@@ -650,7 +832,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         day_end = start_ms + (day + 1) * DAY_MS
         if active_promotion_job is not None:
             complete_at = int(active_promotion_job["complete_at_ms"])
-            if complete_at >= day_end:
+            if not _promotion_completes_before_day_end(complete_at, day_end):
                 continue
             current_time = max(current_time, complete_at)
             previous_rank = promotion
@@ -695,7 +877,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 energy += exchanges * gain
 
         session_runs = 0
-        while energy >= energy_cost:
+        while _session_has_energy(energy, energy_cost):
                 before_energy = energy
                 energy -= energy_cost
                 run_count += 1
@@ -726,11 +908,19 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     previous_dungeon = dungeon["dungeon_id"]
                 normalized_grade = GRADE_ALIASES.get(dungeon["grade"].upper(), dungeon["grade"].upper())
                 grade_rule = grade_rules[normalized_grade]
-                equip_xp = mean_eligible_kills * grade_rule["equipment_chance"] \
+                loot_projection = _expected_dungeon_loot_projection(
+                    snapshot, dungeon,
+                    observed_reward_eligible_kills=projected_eligible_kills,
+                    observed_monster_battles=mean_battles,
+                    observed_role_kills=observed_role_kills,
+                    grade_exp=grade_exp,
+                )
+                equip_xp = projected_eligible_kills * grade_rule["equipment_chance"] \
                     * _mean_equipment_xp(snapshot, normalized_grade, equipment_exp)
-                safe_xp = mean_base_without_equipment + equip_xp
-                unsafe_xp = safe_xp * mean_failure_ratio
-                run_xp = safe_escape_probability * safe_xp + (1.0 - safe_escape_probability) * unsafe_xp
+                safe_xp = mean_reference_nondungeon_xp + loot_projection["expected_skill_stone_xp"] + equip_xp
+                unsafe_xp = mean_failure_xp
+                run_xp = _expected_run_xp(safe_xp, unsafe_xp, safe_escape_probability)
+                expected_xp_total += run_xp
 
                 # Every participating member receives the same expected settlement XP.
                 # Growth uses the authored promotion multiplier and Lv10 overflow contract.
@@ -749,34 +939,26 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                                            "time_ms": current_time + run_ms,
                                            "playtime_ms": playtime_ms + run_ms}
 
-                before_account = account_level
-                account_xp += account_xp_award
-                while account_xp >= account_level * account_step:
-                    account_xp -= account_level * account_step
-                    account_level += 1
-                level_gain = account_level - before_account
-                granted = level_gain * 100
+                account_level, account_xp, granted = _advance_expedition_account_progression(
+                    account_level, account_xp, award=account_xp_award, step=account_step)
                 if granted:
                     energy += granted
                     account_level_energy_total += granted
                     if energy >= energy_cap:
                         recharge_credit_ms = 0
 
-                expected_equipment_rolls = mean_eligible_kills * grade_rule["equipment_chance"] * retention_factor
+                expected_equipment_rolls = projected_eligible_kills * grade_rule["equipment_chance"] * retention_factor
                 for drop in _equipment_drop_distribution(snapshot, normalized_grade):
                     expected_equipment_counts[(drop["slot"], drop["family"], drop["power"])] += \
                         expected_equipment_rolls * drop["probability"]
                 equipment_power = _expected_equipment_power(power_context, expected_equipment_counts)
 
-                # Competent-player settlement projection: retained promotion materials and
-                # mana-derived meso are expectation values from the same real-run sample.
+                for resource_id, full_retention_units in loot_projection["expected_materials"].items():
+                    materials[resource_id] += full_retention_units * retention_factor
+
+                # Mana-derived meso remains calibrated to the reference run. Promotion
+                # materials above come from the target dungeon's authored monster table.
                 gold += expected_gold_per_run
-                prefix = _theme_material_prefix(dungeon["theme"])
-                materials[prefix] += expected_material_units_per_tier
-                if dungeon["grade_order"] >= 2:
-                    materials[prefix + "_MID"] += expected_material_units_per_tier
-                if dungeon["grade_order"] >= 3:
-                    materials[prefix + "_UP"] += expected_material_units_per_tier
 
                 promotion_started = None
                 if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
@@ -833,6 +1015,10 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     "dungeon_reason": dungeon_reason,
                     "recommended_power": dungeon["recommended_power"], "party_power": round(party_power, 3),
                     "expected_character_xp": round(run_xp, 6), "safe_exit_xp": round(safe_xp, 6),
+                    "unsafe_observed_failure_xp": round(unsafe_xp, 6),
+                    "expected_monster_skill_stone_xp": round(loot_projection["expected_skill_stone_xp"], 6),
+                    "expected_monster_drop_material_units": round(sum(loot_projection["expected_materials"].values()), 6),
+                    "projected_reward_eligible_kills": round(loot_projection["source_kills"], 6),
                     "character_level": char_level, "character_exp": round(char_exp, 6),
                     "character_overflow_exp": round(char_overflow, 6), "promotion": promotion,
                     "expected_equipment_power": round(equipment_power, 3),
@@ -857,18 +1043,26 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 if active_promotion_job is not None:
                     break
 
+    final_slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
+    final_stat_power = power_context["base_stat_power"] + stat_points_gained_total * 10
+    final_party_power = (final_stat_power + _unique_power(snapshot, promotion, member_count)
+                         + final_slot_skill_power + equipment_power)
     return {
         "profile_id": profile["id"], "reference_run_count": len(samples),
         "safe_escape_probability": safe_escape_probability,
-        "mean_observed_failure_xp": mean_actual_xp, "reference_mean_safe_exit_xp": mean_safe_xp,
+        "mean_observed_failure_xp": mean_failure_xp, "reference_mean_safe_exit_xp": mean_safe_xp,
+        "mean_expected_xp_per_run": round(
+            _expected_run_xp(mean_safe_xp, mean_failure_xp, safe_escape_probability), 6),
+        "projected_mean_expected_xp_per_run": round(expected_xp_total / run_count, 6) if run_count else 0.0,
         "mean_monster_battles": mean_battles, "mean_reward_eligible_kills": mean_eligible_kills,
+        "projected_reward_eligible_kills_per_run": projected_eligible_kills,
         "mean_monster_kills": mean_kills, "projected_runs": run_count,
         "mean_ungraded_skill_stones": mean_ungraded_stones,
         "final_character_level": char_level, "final_character_exp": round(char_exp, 6),
         "final_character_overflow_exp": round(char_overflow, 6), "final_promotion": promotion,
         "career_levelups_per_character": career_levelups,
         "stat_points_gained_party": stat_points_gained_total,
-        "final_expected_slot_skill_power_party": round(_expected_slot_skill_power(skill_distribution) * member_count, 3),
+        "final_expected_slot_skill_power_party": round(final_slot_skill_power, 3),
         "final_member_ability_potential": [{"character_id": row["character_id"],
                                              "ability": row["ability"], "potential": row["potential"]}
                                             for row in growth_members],
@@ -878,11 +1072,15 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         "final_energy": energy, "level_energy_granted_total": account_level_energy_total,
         "remaining_crystals": crystals, "total_playtime_ms": playtime_ms,
         "total_playtime_minutes": round(playtime_ms / MINUTE_MS, 3),
+        "total_playtime_hours": round(playtime_ms / (60 * MINUTE_MS), 3),
         "initial_party_power": round(power_context["base_stat_power"] + power_context["unique_power"] + initial_equipment_power, 3),
+        "final_party_power": round(final_party_power, 3),
         "final_expected_equipment_power": round(equipment_power, 3),
         "final_expected_gold": round(gold, 3),
         "final_expected_materials": {key: round(value, 3) for key, value in sorted(materials.items())},
         "dungeon_transitions": dungeon_transitions,
+        "promotion_material_detours": [row for row in dungeon_transitions
+                                       if row.get("reason") == "PROMOTION_MATERIAL_DEFICIT"],
         "promotion_events": promotion_events,
         "promotion_projection": "THREE_MEMBER_EXPECTED_COST_PARALLEL_DURATION_MODEL",
         "run_rows": rows,
@@ -914,11 +1112,13 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str, 
         "notes": [
             "Monster hunting yield comes from actual runtime reference expeditions before retention.",
             "The 80% safe-exit assumption changes retention only; it does not fabricate kills or drops.",
+            "Target-dungeon monster drops use DungeonMonsterPoolData weights plus MonsterDropData chance/quantity/grade gates while preserving the observed reference battle and reward-eligible-kill budget; event-only MonsterEncounterPoolData is not extrapolated across dungeons.",
+            "The unsafe 20% branch uses the observed failed-reference XP expectation directly instead of scaling each target dungeon's safe-exit XP.",
             "Skill stones whose carried item grade is empty use the product's lowest settlement-grade fallback (LOW, currently 60 XP).",
             "Login-window duration is ignored: each play session spends all currently available energy, including same-session +100 expedition-level rewards.",
             "Equipment upgrades use the authored normal-equipment chance, slot/level weights and EquipmentCatalogData powerScore as an expected-inventory approximation.",
             "Before every run, the model selects the highest-recommended-power enabled dungeon that the current expected party power meets.",
-            "General slot-skill matching power is conservatively excluded from the mathematical power projection; unique skill power and level stat growth are included.",
+            "General slot-skill matching power is included as an expected-value projection using authored slot unlocks, level offer chance/fail-streak rules, and the conservative minimum offered grade.",
             "Promotion costs use three members' authored gold/material requirements; competent-player scheduling assumes the three member jobs share one authored duration in parallel.",
             "Promotion resets level but preserves accumulated stat growth, increases unique-skill matching power, and consumes bounded Lv10 overflow on completion.",
         ],
