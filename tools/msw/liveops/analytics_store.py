@@ -256,6 +256,17 @@ def meta_map(db):
 
 def mark_ready(db, package_id, as_of):
     fingerprint = logical_fingerprint(db)
+    if package_id is None:
+        metadata = meta_map(db)
+        # Final facts and analysis context identify a dataset; its filename and
+        # import counts do not. Keep wall-clock publication time out of the ID.
+        context = [metadata.get(key, '') for key in (
+            'schema_version', 'adapter_version', 'metric_version',
+            'profile', 'identity_policy_version')]
+        package_id = sha256_text(canonical([
+            'ANALYTICS_DATASET_V1', fingerprint, context,
+            as_of if as_of is not None else '',
+        ]))[:32]
     _meta(db, {
         'completion_state': 'READY',
         'package_id': package_id,
@@ -263,6 +274,7 @@ def mark_ready(db, package_id, as_of):
         'logical_fingerprint': fingerprint,
         'finalized_at_ms': int(time.time() * 1000),
     })
+    return package_id
 
 
 def logical_fingerprint(db):
@@ -516,10 +528,19 @@ class Importer:
         direction = payload['direction']
         amount = payload['amount']
         signed = amount if direction == 'IN' else -amount if direction == 'OUT' else 0
+        # A linked journal already supplies the authoritative net. Gross legs
+        # explain that transaction; even later legs must not add its net again.
         db.execute('''INSERT INTO economy_transactions(scope,transaction_id,subject_key,resource_id,net,opening,closing,coverage,occurred_at_ms,source_ref,transfer_id)
                       VALUES(?,?,?,?,?,?,?,?,?,?,?)
                       ON CONFLICT(scope,transaction_id,resource_id) DO UPDATE SET
-                      net=COALESCE(economy_transactions.net,0)+excluded.net,
+                      net=CASE WHEN EXISTS (
+                          SELECT 1 FROM raw_records r
+                          WHERE r.source_ref=economy_transactions.source_ref
+                          AND r.source_kind='DE_ACCOUNT_JOURNAL'
+                      ) THEN economy_transactions.net
+                      ELSE COALESCE(economy_transactions.net,0)+excluded.net END,
+                      opening=COALESCE(economy_transactions.opening,excluded.opening),
+                      closing=COALESCE(economy_transactions.closing,excluded.closing),
                       coverage='GROSS' ''',
                    (scope, payload['transaction_id'], event.get('subject_key'), payload['resource_id'], signed,
                     payload.get('opening'), payload.get('closing'), 'GROSS', event.get('occurred_at_ms'), event['source_ref'], payload.get('transfer_id')))
@@ -620,8 +641,15 @@ class Importer:
             if not isinstance(change, dict) or isinstance(change.get('delta'), bool) or not isinstance(change.get('delta'), int):
                 continue
             path = change.get('path') or 'UNKNOWN'
-            db.execute('''INSERT OR IGNORE INTO economy_transactions(scope,transaction_id,subject_key,resource_id,net,opening,closing,coverage,occurred_at_ms,source_ref)
-                          VALUES(?,?,?,?,?,?,?,?,?,?)''',
+            # Gross details may arrive first. Preserve their legs/coverage, but
+            # use this exact journal identity for net and known balance values.
+            db.execute('''INSERT INTO economy_transactions(scope,transaction_id,subject_key,resource_id,net,opening,closing,coverage,occurred_at_ms,source_ref)
+                          VALUES(?,?,?,?,?,?,?,?,?,?)
+                          ON CONFLICT(scope,transaction_id,resource_id) DO UPDATE SET
+                          net=excluded.net,
+                          opening=COALESCE(excluded.opening,economy_transactions.opening),
+                          closing=COALESCE(excluded.closing,economy_transactions.closing),
+                          source_ref=excluded.source_ref''',
                        (scope, self.reference(scope, doc.get('eventId')), subject, path, change['delta'], change.get('before') if isinstance(change.get('before'), int) else None,
                         change.get('after') if isinstance(change.get('after'), int) else None, 'NET_ONLY', when, identity))
         self.ensure_user(db, scope, subject, None, False, when, None, True, label)
@@ -726,13 +754,12 @@ class Importer:
         try:
             if meta_map(db).get('completion_state') != 'BUILDING':
                 raise ContractError('DATASET_STATE')
-            package_id = sha256_text(canonical([self.output.name, self.counts, meta_map(db).get('logical_fingerprint', '')]))[:32]
             _meta(db, {'completion_state': 'VALIDATING', 'profile': self.profile,
                        'identity_policy_version': 'HMAC_SCOPE_V1' if self.profile == 'ANALYTICS' else 'OWNER_INSPECTION_V1'})
-            mark_ready(db, package_id, self.as_of if self.as_of is not None else '')
             for reason, count in self.counts.items():
                 db.execute('INSERT INTO quality_intervals(scope,channel,reason,count,note) VALUES(?,?,?,?,?)',
                            ('', 'import', reason.upper(), count, ''))
+            package_id = mark_ready(db, None, self.as_of)
             db.commit()
         except Exception:
             db.close()

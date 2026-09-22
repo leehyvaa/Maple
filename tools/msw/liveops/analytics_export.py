@@ -72,7 +72,7 @@ def build_package(source_db, output_zip, profile, secret, world, environment, ap
     started = int(time.time() * 1000)
     backup_database(source_db, snapshot)
     analytics_path = data_dir / 'analytics.sqlite'
-    documents = list(_documents_from_archive(snapshot, world, environment))
+    documents = _documents_from_archive(snapshot, world, environment)
     imported = import_documents(analytics_path, documents, profile, secret, world, environment)
     completed = int(time.time() * 1000)
     app_dir = Path(app_dir or Path(__file__).resolve().parent)

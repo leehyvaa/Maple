@@ -1149,6 +1149,8 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 `Importer._from_batch_event`는 검증된 사건 공통 필드의 실행·접속·작업 식별자와 발생기 순번·빌드·레벨·모드를 보존한다. 성장 사실의 `run_id`와 활동창의 `connection_id`도 이 변환된 사건 참조에 연결하고, 부재 값은 미상으로 유지한다.
 
+`Importer._gross`는 동일 scope·거래·재화의 항목을 합칠 때 뒤늦게 관측된 시작/종료 잔액으로 비어 있는 값만 보완한다. 이미 확인한 잔액과 gross/net 합산·재전송 중복 제거는 유지하며, 관측되지 않은 잔액을 만들지 않는다. 따라서 잔액을 가진 항목이 나중에 들어왔다는 이유로 거래별 검산이 미상으로 빠지지 않는다.
+
 후속 수집 경로 `accounts scan`은 서버의 일시적 페이지 핸들과 진행 위치를 유지하며 단계당 한 계정만 읽는다. `scan-next`의 예상 위치가 직전 단계이면 저장된 첫 조각을 재전송하고 다음 계정으로 넘어가지 않는다. 읽기 실패는 위치를 보존하고 `scan-skip`의 명시적 위치 확인 때만 실패로 기록해 넘긴다. 콘솔은 요청 ID가 일치하는 응답을 60,000자 한도 내 복사 묶음으로 모으고 복사 확인 전 추가 읽기를 멈춘다. 이 상태는 계정 세션 소유권과 무관하다.
 
 `GameRequestBridgeSupportLogic.StartTiming` → `GameRequestBridgeComponent.SendTrackedResult` → 기존 계정 조사 파사드는 서버 처리 시간을 관측한다. `PlayerDBManagerComponent`의 성공 로드만 `ObserveLogin`에 전달한다. `AccountInitializationLogic`은 실제 새 계정에만 선택 필드 `PlayerCore.createdAtUtcMs`를 추가하며 기존 계정을 마이그레이션하거나 추가 저장하지 않는다. `PersistenceUnitOfWorkLogic.Begin`의 관측 ID는 성공 전후 경제 표본에 연결한다. 분석 화면은 `analytics.py`·SQLite의 지표 결과를 표시하고, 영구 거래·활동 자료의 리텐션은 확인된 관측 종료(`observationEndUtcMsExclusive`/`coverageBasis`)를 기준으로 계산한다. 레거시 표본 중복 제거·비용 누계 함수는 `analysis.js`에 남아 있으나 현재 화면에는 연결되지 않는다.

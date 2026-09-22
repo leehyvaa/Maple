@@ -7,6 +7,14 @@ const screens = [
 ];
 const $ = id => document.getElementById(id);
 let token = (location.hash || '').replace(/^#/, '');
+try {
+  // The fragment is removed below; keep this tab's capability across reloads.
+  // A new launch URL replaces any capability left by an earlier server process.
+  if (token) sessionStorage.setItem('de-analytics-capability', token);
+  else token = sessionStorage.getItem('de-analytics-capability') || '';
+} catch (_error) {
+  // Storage may be disabled. The entry fragment still authorizes this page.
+}
 let screen = 'overview';
 let generation = 0;
 let pageState = null;

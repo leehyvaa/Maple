@@ -64,6 +64,8 @@ python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite -
 
 `StartAnalytics.cmd`는 프로젝트 위치에서 검증된 Python으로 로컬 분석 화면을 연다. 계산은 `analytics.py`와 SQLite가 하고, 브라우저에는 결과 페이지만 전달한다. 기존 `collector.py`의 문서·알림·구 명령은 유지한다. 새 일반 사건은 `DE_ANALYTICS_BATCH`로 같은 `/ingest`에 들어온다. 분석 패키지는 `analytics.py export`로 만들고, 원격 반출은 ingest 토큰과 다른 export 토큰을 쓴다. 고객지원 수신기 파일과 설정은 이 분석기가 읽거나 수정하지 않는다.
 
+최초 진입의 로컬 인증값은 URL 기록에서 제거하고 같은 탭의 `sessionStorage`에 보관하여 새로고침 뒤에도 조회·보고서 생성을 이어간다. 새 실행 URL의 인증값이 이전 값보다 우선하며, 만료된 값이나 인증값 없는 접근은 서버가 계속 거절한다. 브라우저가 세션 저장소 접근을 막으면 최초 진입 페이지의 메모리 인증은 유지하지만 새로고침 후 인증 유지는 보장하지 않는다. 인증값을 영구 `localStorage`·쿠키·쿼리 문자열에 저장하지 않는다.
+
 화면 조회는 100행씩 **이전 페이지·다음 페이지**로 이동한다. 페이지 이동은 조회를 시작한 필터를 유지하며, 조건 적용·화면 전환·새 파일 열기는 첫 페이지부터 시작한다. 다음 페이지 조회가 실패하면 현재 페이지를 유지해 다시 시도할 수 있고, 이전 조회의 늦은 성공·오류가 새 조회 결과를 덮어쓰지 않는다. CSV·HTML 보고서는 같은 필터로 계산한 **전체 결과**를 반출하며 표시 페이지나 커서 때문에 잘리지 않는다. 현재 반출은 결과를 메모리에서 만드는 방식이며, 대용량 스트리밍 반출 성능을 검증했다는 뜻은 아니다.
 
 개요의 신규 수·성장/에너지·경제·기술 품질의 요청 집계는 사건/거래 시각, 계정 목록은 스냅샷 관측 시각에 `[from_utc_ms, to_utc_ms)` 조건을 적용한다. 시작만 또는 종료만 지정할 수 있으며, 기간이 지정된 경우 시각 미상 자료는 그 기간에 포함하지 않는다. 경제의 합계·거래 검산·이전 내역은 같은 기간과 재화로 선택한 거래를 사용하고, 선택된 거래의 입출금 항목은 일부만 잘라내지 않는다. 기간을 지원하지 않는 컬렉션·데이터 관리 탭은 화면에 날짜가 남아 있어도 날짜 조건을 전송하지 않는다. 다른 탭으로 돌아가면 입력한 날짜를 다시 적용하며 서버의 미지원 필터 거절은 유지한다.
@@ -82,9 +84,17 @@ python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite -
 
 경제 잔액 검산은 **같은 scope·거래·재화**의 `opening + inflow - outflow = closing`을 검사한다. 자원별 `identity_ok`는 이 거래별 결과를 요약하며, 확인된 불일치가 하나라도 있으면 false, 선택 거래 전체의 gross·양끝 잔액을 검증할 수 있으면 true, 나머지는 미상이다. 여러 거래나 계정의 입출금 합계를 마지막 거래의 잔액과 비교하지 않는다. 자원 행의 `opening`/`closing`은 선택 거래가 하나일 때만 그 거래의 값을 표시하고, 여러 거래이면 미상으로 두어 전체 보유량으로 오인하지 않게 한다. gross/net 합계·NET_ONLY 구분·기간 필터와 거래별 검산 상세는 유지한다.
 
+같은 거래의 gross 항목이 다른 순서나 배치로 들어와도, 뒤늦게 관측된 `opening`/`closing`은 아직 비어 있는 잔액만 보완한다. 이미 확인한 값과 0은 유지하며 관측되지 않은 잔액을 추측하지 않는다. 이전 분석 SQLite에서 이 잔액이 누락된 경우에는 원본 반출 자료를 다시 가져오거나 패키지를 재생성해야 복구된다. 기존 분석 파일과 수집 원본은 자동 변경하지 않는다.
+
+동일 `scope + transaction_id + resource_id`로 명시적으로 연결된 원장과 gross 상세는 하나의 거래다. 원장이 먼저·중간·나중에 도착해도 원장의 확정 `net`과 알려진 잔액을 우선하며, 상세 legs의 순변화를 원장에 다시 더하지 않는다. 상세가 일부만 관측되어도 원장 net은 유지하고 기존 잔액 검산으로 불일치를 드러낸다. ID가 다른 기록을 시각·금액만으로 연결하지 않는다. 이 수정 전에 중복 집계된 분석 SQLite도 원본 자료를 다시 가져오거나 패키지를 재생성해야 복구된다.
+
 시장 이전의 양쪽 관측도 `scope + transfer_id`로 연결한다. 서로 다른 월드·환경에 있는 같은 ID의 BUY/SELL을 한 거래로 합치지 않으며, 각 범위에 한쪽만 있으면 보존식은 UNKNOWN으로 남긴다.
 
 분석 ZIP에는 HTML이 참조하는 `analysis.js`와 데모 버튼의 `analytics_demo.py`도 포함한다. 패키지 파일 허용 목록은 실제 배포 파일 목록과 일치시키며 임의 파일 허용으로 넓히지 않는다. 데모는 계속 `SYNTHETIC_TEST_ONLY`로 표시한다.
+
+새로 생성하는 분석 자료의 `package_id`는 **최종 논리 데이터 지문 + schema/adapter/metric 버전 + 반출 profile/식별 정책 + 고정된 분석 기준시각**으로 구분한다. 파일명이나 수용 건수만 같은 서로 다른 자료에 같은 ID를 부여하지 않는다. 모든 가져오기 품질 집계를 기록한 다음 지문을 저장하므로 `logical_fingerprint`는 완성된 DB와 일치한다. 같은 자료와 분석 조건을 다른 파일명으로 재생성해도 ID는 유지되며, 실제 반출 작업의 `export_id`와는 별개다. 기존 분석 파일의 ID·지문은 자동 변경하지 않으므로 이 수정 전 자료의 정확한 식별 정보가 필요하면 원본에서 재생성한다.
+
+전체 반출은 일관된 수집 DB 복사본의 문서를 하나씩 읽어 기존 importer로 전달한다. 변환 전에 모든 원천 문서를 Python 목록으로 한꺼번에 적재하지 않으며, 범위를 잘라 메모리를 줄이지도 않는다. 이 변경은 해당 선행 전체 적재만 제거한 것이며 ZIP 해시·검증 등 나머지 경로의 전체 메모리 상한이나 대규모 반출 성능을 보장하지 않는다.
 
 기본 `ANALYTICS` 가져오기·반출은 SQLite에 쓰기 **전에** 사건 카탈로그와 문서 종류별 허용 필드로 원천 기록을 재구성한다. `raw_records`에도 원문 ProfileCode·닉네임·계정 `domains` 전체를 복사하지 않는다. 사용자 키는 기존 scope별 HMAC을 유지하고, 사건·실행·거래·대원·스냅샷 참조는 같은 키와 별도 `reference-v1` namespace로 변환하여 기록 간 연결을 유지한다. metadata의 `identity_policy_version=HMAC_SCOPE_V1`으로 구분한다. 원본 수집 DB와 명시적 `OWNER_INSPECTION` 계정 상세 조회는 그대로 유지하므로 제한된 운영 자료로 취급한다.
 
@@ -133,9 +143,17 @@ python tools/msw/liveops/verify_analytics.py --suite core
 
 `test_analytics_viewer_regression.py`도 같은 핵심 검사에 포함한다. 실제 파일 업로드·가져오기·조회 HTTP와 `app.js` 이벤트 처리를 연결해 NDJSON·pretty JSON/배열, 불량 입력의 기존 자료 보존, 135행 전체 페이지 탐색, 필터·파일 전환과 늦은 응답을 검사한다. DOM은 Node 시험 포트이며 실제 브라우저 렌더링 검증은 아니다.
 
+`test_analytics_viewer_session_regression.py`는 새 `app.js` 실행 컨텍스트와 실제 로컬 HTTP를 연결해 최초 인증·URL 정리·새로고침 후 조회/보고서·새 실행 인증값 우선·인증 없는 별도 탭/만료값 거절·저장소 비활성 시 최초 진입을 검사한다. 같은 핵심 검사에 포함하며 DOM·탭 저장소는 명시적인 Node 시험 포트다.
+
 `test_analytics_population_regression.py`와 `test_analytics_storage_metrics_regression.py`는 실제 가져오기·SQLite·지표 계산으로 반복 대원 성장/행동의 인원 중복, 기간·XP 합계 보존, 여러 서버/월드의 누적 요청 분리, 세대 변경·역전·불완전 표본을 검사한다. 합성 사건·진단 표본과 임시 DB만 사용하며 운영 계정·실제 플랫폼 과금 검증은 아니다.
 
 `test_analytics_journey_windows_regression.py`는 같은 가져오기 경계에서 사용자별 활동창 합집합·여러 사용자 합산·식별자 없는 관측 분리, 접속 중복·사용자 필터, 신규 여정의 미완료 관측창·정확한 만료·기간 조건을 검사한다. 기존 핵심 검사에 포함하며 합성 사건과 임시 DB만 사용한다.
+
+`test_analytics_economy_order_regression.py`는 실제 가져오기·SQLite·경제 조회를 연결해 gross 항목의 순서/배치가 달라도 잔액과 불일치 검산이 보존되는지 확인한다. 정상 순서·미상 잔액·재전송 중복 방지와 두 반출 profile을 포함하며 같은 핵심 검사에 등록한다.
+
+`test_analytics_economy_journal_regression.py`는 같은 거래의 원장·상세 도착 순열, 확정 net/잔액 우선순위, 상세 일부 누락, 0·음수 순변화, 재전송과 다른 ID·재화·scope 분리를 검사한다. 두 반출 profile 및 JSON/NDJSON 가져오기를 실제 SQLite 경제 조회까지 연결하며 같은 핵심 검사에 등록한다.
+
+`test_analytics_dataset_identity_regression.py`는 같은 파일명·건수의 다른 자료, 관측 기준시각·profile 차이, 재생성 안정성, 최종 품질 집계를 포함한 지문과 manifest·재개봉 DB·조회·HTML 보고서의 ID 일치를 검사한다. `test_analytics_export_streaming_regression.py`는 원천 문서가 importer 준비 후 순회되는지, 전체 행과 수집 원본이 보존되는지, 순회 중 실패가 이전 정상 ZIP을 덮어쓰지 않는지 검사한다. 두 파일은 같은 핵심 검사에 포함하며 합성 문서·임시 SQLite·ZIP만 사용한다.
 
 문의 HTML 수신기는 `StartSupportExports.cmd` 최초 한 번으로 Windows 로그인 자동 실행을 설치합니다. 상태/실제 저장은 `SupportExports/.receiver.log`에서 확인합니다. 이 수신기는 Discord를 읽기만 하며 기존 장애 알림 수집기·Cloudflare 설정을 변경하지 않습니다.
 
