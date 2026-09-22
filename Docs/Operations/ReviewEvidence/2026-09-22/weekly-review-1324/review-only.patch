@@ -1,0 +1,646 @@
+--- before/Docs/Architecture_Guide.md
++++ after/Docs/Architecture_Guide.md
+@@ -1002,6 +1002,8 @@
+ 
+ `OPEN_OPERATIONS_ADMIN`은 `OperatorWorkspaceUILogic`의 전폭 `PageHost`로 연다. 기본 페이지는 계정 표다. 계정코드 정확 검색과 원정대명 포함 검색, 필터, 정렬, 이전/다음은 `OperatorPlayerDirectoryLogic.List`의 고정 `querySnapshotId`와 스캔 커서·완료 후 페이지 커서를 사용한다. 스캔이 끝나기 전에는 확정 계정 행을 반환하지 않고 `SCAN_IN_PROGRESS`와 다음 스캔 커서만 남긴다. 정렬은 검색을 만든 조건으로 한 번만 하며, 그 다음 응답부터 첫 페이지를 교체한다. 진행 중 응답의 빈 목록은 계정 행으로 선택할 수 없다. 행을 누르면 `OperatorPlayerDetailLogic` 분류 표로 본문이 바뀌고, 첫 행을 자동으로 열지 않는다. `OperatorPlayerManagementUILogic`은 `SnapshotId`를 `SnapshotProfileCode`와 함께 저장하고, 요청 계정이 같을 때만 재사용한다. `SNAPSHOT_EXPIRED`는 그 계정의 빈 스냅샷으로 최대 1회 다시 읽으며, 다른 오류는 다시 요청하지 않는다. 화면을 닫으면 진행 중 상세 요청과 스냅샷을 함께 버린다. 회수는 수량·사유를 적은 뒤 `PreviewOperatorAssetAction`의 영향 계산을 보여주고 `player-commit-` 형식의 고정 `clientActionId`로 확정한다. 검토에 없던 탐험 종료나 장착 해제가 실행 직전에 필요해지면 `REVIEW_REQUIRED`로 되돌린다. 개인 보상은 ProfileCode로 수신자를 확인하고 템플릿을 미리보기에 고정한 뒤 `QueueFrozen`으로 보낸다. 자산 복원은 작업·소유자·효과 종류가 일치하는 원 회수의 `RECLAIM` 영수증을 검증하고 그 영수증의 실제 회수 수량·장비 스냅샷으로 미리보기와 실행을 구성한다. 과거 미리보기의 INTENT 스냅샷은 복원값으로 사용하지 않는다. 복원 바인딩은 작업 ID를 고정할 뿐 완료 증거가 아니다. 미완료 복원은 같은 ID로 계정 작업 경계 안에서 재시도하고, `RESTORE` 영수증이 확인되면 자산은 다시 더하지 않고 결과 감사만 확인·보완한다. 영수증 조회 실패를 미완료로 간주하여 재지급하지 않는다. 장착·탐험·자동 탐험·보상·에너지는 복구하지 않는다. 운영 이력은 실행 운영자의 `opsadm` 원장을 작업 단위로 읽고, 상세는 INTENT와 RESULT를 함께 보여 준다. 이벤트·공지·플래그·제한·즉시 공지는 `ExecuteOperatorForm`이 기존 명령 권한과 감사를 그대로 호출한다. 고급 콘솔과 테스트 도구는 도구 페이지에만 있다. 화면 작성의 단일 기준은 `tools/msw/builders/patch_operations_admin_ui.cjs`다. 구 계정/표 패치는 이 빌더로 위임한다. 진단용 `accountinspect`와 저장 키 범위는 `Docs/Operations/Account_Inspection.md`를 따른다.
+ 
++`OperatorPlayerDirectoryLogic.List`는 공통 JSON 봉투 검증 뒤에도 필터 컨테이너·원소·필드 타입을 별도로 검증한다. 잘못된 필터는 조회를 시작하기 전에 `ARGUMENT_INVALID`로 반환하여 요청 큐의 예외 처리와 계정 저장 차단으로 번지지 않게 한다. 필터 생략·빈 배열과 정상 숫자/문자열 조건, 권한·페이지 커서 정책은 유지한다. 공통 요청 큐의 불확실 상태 저장 보호를 완화하지 않는다.
++
+ 작업 단위 감사 목록은 `OperatorAccountAuditStorageLogic.List`가 태그의 전체 페이지를 확인한 뒤 INTENT·BIND·RESULT를 합쳐 필터링한다. 먼저 읽은 단계만으로 확정 행을 반환하지 않으며, 스캔 중에는 다음 커서를 유지한다. 작업 시각은 기존 규칙대로 INTENT 시각을 우선한다. 스캔 완료 후 결과는 최대 25행씩 반환하고, 남은 결과까지 모두 전달한 응답에서만 `enumerationComplete=true`와 빈 커서를 보낸다. 원본 단계별 조회는 기존 스트리밍 방식을 유지하며, 페이지 읽기 실패는 같은 커서로 재시도한다.
+ 
+ 회수 결과의 복구는 `OperatorOperationLogic.CopyResult`가 작업·효과·대상·운영자가 일치하는 `RECLAIM` 영수증을 검증한 뒤 실제 회수 전후 값과 장비 스냅샷을 사용한다. 대상 저장 직후 중단되어 작업 본문에 이전 미리보기만 남아 있어도 그 값을 실제 결과로 복사하지 않는다. 감사 저장 뒤 작업 완료 저장만 실패한 경우에는 `EnsureReclaimAudit`가 기존 원장의 식별자와 실제 변경 내역을 대조해 같은 결과를 재사용한다. 기록 시각·JSON 키 순서 차이로 불변 원장을 다시 쓰지 않으며, 조회 실패나 다른 변경 내역은 성공으로 인정하지 않는다. 주기적 감사 재시도도 같은 경계를 사용하고 기존 원장은 덮어쓰지 않는다.
+--- before/RootDesk/MyDesk/Operator/Application/OperatorPlayerDirectoryLogic.mlua
++++ after/RootDesk/MyDesk/Operator/Application/OperatorPlayerDirectoryLogic.mlua
+@@ -233,8 +233,17 @@
+ 		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+ 		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+ 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
+-		if type(request.filters) == "table" and #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then
+-			return { ok = false, code = "ARGUMENT_INVALID" }
++		if request.filters ~= nil then
++			if type(request.filters) ~= "table" or #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then
++				return { ok = false, code = "ARGUMENT_INVALID" }
++			end
++			for _, filter in ipairs(request.filters) do
++				if type(filter) ~= "table"
++					or (filter.field ~= nil and type(filter.field) ~= "string")
++					or (filter["operator"] ~= nil and type(filter["operator"]) ~= "string") then
++					return { ok = false, code = "ARGUMENT_INVALID" }
++				end
++			end
+ 		end
+ 		local pageSize = tonumber(request.pageSize) or _OperatorAccountFieldCatalogLogic:PageSizeLimit()
+ 		pageSize = math.max(1, math.min(_OperatorAccountFieldCatalogLogic:MaxPageSize(), math.floor(pageSize)))
+--- before/tools/msw/liveops/README.md
++++ after/tools/msw/liveops/README.md
+@@ -70,6 +70,10 @@
+ 
+ 성장 목표의 도달·미도달·고레벨 첫 관측 미상은 선택 기간의 **고유 사용자** 기준이다. 같은 사용자의 여러 대원이 목표를 넘거나 이후 XP 기록이 반복되어도 도달 인원을 늘리지 않는다. 기간 안에 확인된 목표 통과가 있으면 이후 고레벨 관측을 별도 미상 사용자로 다시 빼지 않는다. 기간 밖의 통과 기록으로 기간 안의 도달을 만들어내지는 않는다. XP 원천량·반영량·상한 손실은 계속 모든 개별 변경량을 합산하며, 사용자 식별자가 없는 XP도 수치 근거는 유지하되 인원에는 포함하지 않는다. 행동 경로의 `users`도 같은 전이를 반복한 횟수가 아니라 해당 전이가 관측된 고유 사용자 수다.
+ 
++신규 여정에서 `window_ms`를 지정하면 첫 단계에 진입했지만 아직 완료하지 못한 사용자 중, 저장된 `as_of`가 첫 단계 시각 + 관측창보다 이른 사용자를 `immature_users`로 센다. 이미 완료했거나 관측창이 끝난 사용자는 여기에 넣지 않고, 첫 단계 미관측이나 관측창 미지정에 임의의 마감 시각을 만들지 않는다. 단계 도달 인원과 전환율은 관측값 그대로이며 보고서를 여는 날짜로 미성숙 여부를 바꾸지 않는다.
++
++활동창의 `union_ms`는 **같은 월드·환경·사용자** 안에서 겹친 접속 구간을 합친 뒤 사용자별 시간을 더한다. 두 사용자가 동시에 각각 60초 활동하면 합계는 120초이며, 같은 사용자의 중복·겹친 접속은 한 번만 센다. `raw_sum_ms`는 원시 관측 합계를 유지한다. 사용자 식별자가 없는 창은 `unattributed_raw_ms`와 미상 관측 수로 분리하고, 그런 창만 있으면 사용자 시간은 0이 아닌 미상이다. 이 구간 합계를 실제 집중 시간이라고 해석하지 않는다.
++
+ 기술 품질의 `storage_delta`는 **동일 월드·환경·서버 인스턴스·세대**에서 비교 가능한 누적 표본 차분만 합산한다. 네이티브 저장 요청 버킷 전체를 합치되 I/O가 없는 `Activity` 관측은 제외한다. 기간 시작 전 기준 표본은 같은 서버의 직전 표본만 사용한다. 버킷 생략·페이지 관측 유실이 있는 표본은 완전한 누계로 쓰지 않고 비교를 끊으며, 생산자 미상·기준 부재·세대 변경·누계 역전은 품질 사유와 `storage_unresolved_intervals`에 남긴다. 비교 가능한 구간이 하나도 없으면 0이 아닌 미상이고, 같은 누계인 정상 두 표본의 차분은 0이다. `storage_compared_intervals`는 실제 비교한 구간 수이며, 이 값은 플랫폼 청구 크레딧이나 전체 서버 비용이 아니다.
+ 
+ 저장 표본은 기존 SQLite 스키마의 `producer`에 `storage:<instanceToken>`을 기록해 분리한다. 이전 분석 SQLite의 `producer=storage`는 서버 식별과 전체 버킷 합계가 이미 누락되어 있으므로 새 계산에서 생산자 미상으로 제외한다. 원본 수집 DB·반출 자료를 다시 가져오거나 새 패키지를 생성해야 복구할 수 있으며, 원본과 기존 분석 파일을 자동 변경하지 않는다.
+@@ -131,6 +135,8 @@
+ 
+ `test_analytics_population_regression.py`와 `test_analytics_storage_metrics_regression.py`는 실제 가져오기·SQLite·지표 계산으로 반복 대원 성장/행동의 인원 중복, 기간·XP 합계 보존, 여러 서버/월드의 누적 요청 분리, 세대 변경·역전·불완전 표본을 검사한다. 합성 사건·진단 표본과 임시 DB만 사용하며 운영 계정·실제 플랫폼 과금 검증은 아니다.
+ 
++`test_analytics_journey_windows_regression.py`는 같은 가져오기 경계에서 사용자별 활동창 합집합·여러 사용자 합산·식별자 없는 관측 분리, 접속 중복·사용자 필터, 신규 여정의 미완료 관측창·정확한 만료·기간 조건을 검사한다. 기존 핵심 검사에 포함하며 합성 사건과 임시 DB만 사용한다.
++
+ 문의 HTML 수신기는 `StartSupportExports.cmd` 최초 한 번으로 Windows 로그인 자동 실행을 설치합니다. 상태/실제 저장은 `SupportExports/.receiver.log`에서 확인합니다. 이 수신기는 Discord를 읽기만 하며 기존 장애 알림 수집기·Cloudflare 설정을 변경하지 않습니다.
+ 
+ 문의 알림은 `DE_DISCORD_WEBHOOK_URL`의 **알림 채널**, 통합 기록 내보내기/HTML 수신은 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 **로그 채널**을 사용합니다. MSW 비밀 설정도 `webhook`·`exportWebhook`을 각각 등록합니다. 로그 전용 설정이 없으면 알림 채널로 대체하지 않습니다.
+--- before/tools/msw/liveops/analytics_metrics.py
++++ after/tools/msw/liveops/analytics_metrics.py
+@@ -94,6 +94,7 @@
+     converted_time = []
+     incomplete = 0
+     immature = 0
++    as_of = _as_of(db)
+     for events in by_user.values():
+         cursor_at = None
+         first_at = None
+@@ -114,6 +115,10 @@
+             reached[index] += 1
+         if ok and len(steps) > 1:
+             converted_time.append(cursor_at - first_at if cursor_at is not None and first_at is not None else None)
++        elif first_at is not None and window is not None and as_of is not None and as_of < first_at + window:
++            # Only an entered, unfinished funnel can still have observation time
++            # remaining. Use the saved cutoff, not the date the report is opened.
++            immature += 1
+     base = reached[0]
+     output = []
+     for index, step in enumerate(steps):
+@@ -449,18 +454,32 @@
+     if filters.get('subject_key'):
+         clauses.append('subject_key=?')
+         args.append(filters['subject_key'])
+-    intervals = [(row['start_ms'], row['end_ms']) for row in db.execute(
+-        f'SELECT start_ms,end_ms FROM activity_windows WHERE {" AND ".join(clauses)} ORDER BY start_ms,id', args)]
+-    merged = []
+-    for start, end in intervals:
++    by_user = {}
++    raw = unattributed = unknown = 0
++    for row in db.execute(
++        f'SELECT scope,subject_key,start_ms,end_ms FROM activity_windows WHERE {" AND ".join(clauses)} ORDER BY start_ms,id', args):
++        start, end = row['start_ms'], row['end_ms']
++        raw += end - start
++        if not row['subject_key']:
++            # Preserve the observation, but do not invent an owner or merge it
++            # with a known user's time merely because the clocks overlap.
++            unattributed += end - start
++            unknown += 1
++            continue
++        merged = by_user.setdefault((row['scope'], row['subject_key']), [])
+         if not merged or start > merged[-1][1]:
+             merged.append([start, end])
+         else:
+             merged[-1][1] = max(merged[-1][1], end)
+-    union = sum(end - start for start, end in merged)
+-    raw = sum(end - start for start, end in intervals)
+-    return envelope(db, 'activity_windows', filters, ['UNION_NOT_SUM'] if raw != union else [],
+-                    {'union_ms': union, 'raw_sum_ms': raw}, [{'union_ms': union}])
++    union = sum(end - start for merged in by_user.values() for start, end in merged)
++    flags = ['UNION_NOT_SUM'] if raw - unattributed != union else []
++    if unknown:
++        flags.append('ACTIVITY_SUBJECT_UNKNOWN')
++    if unknown and not by_user:
++        union = None
++    return envelope(db, 'activity_windows', filters, flags,
++                    {'union_ms': union, 'raw_sum_ms': raw, 'unattributed_raw_ms': unattributed},
++                    [{'union_ms': union}], observed_users=len(by_user), unknown_count=unknown)
+ 
+ 
+ def version_compare(db, filters, cancel=None):
+--- /dev/null
++++ after/tools/msw/liveops/tests/test_analytics_journey_windows_regression.py
+@@ -0,0 +1,162 @@
++"""Exercise funnel maturity and per-user time through the real import boundary.
++
++Only synthetic registered events and temporary SQLite files are used. Expected
++counts follow the existing analytics plan's user/time-window contracts.
++"""
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++
++from analytics_metrics import calculate
++from analytics_store import import_documents, logical_fingerprint, open_ready
++
++
++def event(name, identity, subject, when, payload, **extra):
++    return dict(event_name=name, event_version=1, event_id=identity,
++                source_authority='CLIENT_REPORTED' if name == 'activity_window' else 'SERVER_COMMITTED',
++                subject_ref=subject, occurred_at_utc_ms=when, payload=payload, **extra)
++
++
++def batch(identity, events, world='test-world'):
++    return dict(kind='DE_ANALYTICS_BATCH', schemaVersion=1, batchId=identity,
++                worldId=world, environment='MAKER', producerBootId='test-boot', events=events)
++
++
++def window(identity, subject, start, end, connection='connection'):
++    return event('activity_window', identity, subject, end,
++                 dict(start_ms=start, end_ms=end, active_ms=end - start,
++                      watching_ms=0, idle_ms=0, unknown_ms=0), connection_id=connection)
++
++
++def created(subject, when):
++    return event('account_created', 'created-' + subject, subject, when,
++                 dict(created_at_utc_ms=when))
++
++
++def started(subject, when):
++    return event('expedition_entry_result', 'started-' + subject, subject, when,
++                 dict(dungeon_id='d', mode='STANDARD', run_id='run-' + subject, outcome='STARTED'))
++
++
++class JourneyWindowRegressionTests(unittest.TestCase):
++    def setUp(self):
++        temp = tempfile.TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        self.path = Path(temp.name) / 'analytics.sqlite'
++
++    def load(self, documents, as_of=1000):
++        import_documents(self.path, documents, 'ANALYTICS',
++                         'journey-window-regression-key-32chars', as_of=as_of)
++        self.db = open_ready(self.path)
++        self.addCleanup(self.db.close)
++
++    def funnel(self, **filters):
++        return calculate(self.db, 'journey_funnel',
++                         dict(steps=['account_created', 'expedition_started'], **filters))
++
++    def test_two_users_playing_simultaneously_keep_both_users_time(self):
++        self.load([batch('two-users', [window('a', 'u', 0, 60), window('b', 'v', 0, 60)])])
++        result = calculate(self.db, 'activity_windows')
++        self.assertEqual(result['summary']['union_ms'], 120)
++        self.assertEqual(result['summary']['raw_sum_ms'], 120)
++        self.assertNotIn('UNION_NOT_SUM', result['quality_flags'])
++
++    def test_overlapping_connections_for_one_user_are_still_unioned(self):
++        self.load([batch('one-user', [window('a', 'u', 0, 60, 'c1'), window('b', 'u', 30, 90, 'c2')])])
++        result = calculate(self.db, 'activity_windows')
++        self.assertEqual(result['summary']['union_ms'], 90)
++        self.assertEqual(result['summary']['raw_sum_ms'], 120)
++        self.assertIn('UNION_NOT_SUM', result['quality_flags'])
++
++    def test_reconnected_user_union_is_added_to_other_users_time(self):
++        self.load([batch('mixed-users', [window('a', 'u', 0, 60, 'c1'),
++                                        window('b', 'u', 30, 90, 'c2'), window('c', 'v', 0, 60)])])
++        result = calculate(self.db, 'activity_windows')
++        self.assertEqual(result['summary']['union_ms'], 150)
++        self.assertEqual(result['summary']['raw_sum_ms'], 180)
++
++    def test_same_profile_in_separate_worlds_is_not_one_time_owner(self):
++        self.load([batch('a', [window('w', 'u', 0, 60)], world='world-a'),
++                   batch('b', [window('w', 'u', 0, 60)], world='world-b')])
++        self.assertEqual(calculate(self.db, 'activity_windows')['summary']['union_ms'], 120)
++
++    def test_subject_filter_retains_single_user_union_and_does_not_mutate_data(self):
++        self.load([batch('filter', [window('a', 'u', 0, 60), window('b', 'u', 30, 90),
++                                   window('c', 'v', 0, 60)])])
++        subject = self.db.execute('SELECT subject_key FROM activity_windows WHERE end_ms=90').fetchone()[0]
++        before = logical_fingerprint(self.db)
++        result = calculate(self.db, 'activity_windows', {'subject_key': subject})
++        self.assertEqual(result['summary']['union_ms'], 90)
++        self.assertEqual(result['summary']['raw_sum_ms'], 120)
++        self.assertEqual(logical_fingerprint(self.db), before)
++
++    def test_reversed_arrival_and_duplicate_event_do_not_add_time(self):
++        first = window('a', 'u', 0, 60)
++        self.load([batch('order', [window('b', 'u', 30, 90), window('c', 'v', 0, 60), first]),
++                   batch('retry', [first])])
++        result = calculate(self.db, 'activity_windows')
++        self.assertEqual(result['summary']['union_ms'], 150)
++        self.assertEqual(result['summary']['raw_sum_ms'], 180)
++        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM activity_windows').fetchone()[0], 3)
++
++    def test_unidentified_windows_are_not_invented_users(self):
++        self.load([batch('unknown', [window('a', 'u', 0, 60), window('b', None, 60, 120)])])
++        result = calculate(self.db, 'activity_windows')
++        self.assertEqual(result['summary']['union_ms'], 60)
++        self.assertEqual(result['summary']['raw_sum_ms'], 120)
++        self.assertEqual(result['summary']['unattributed_raw_ms'], 60)
++        self.assertEqual(result['unknown_count'], 1)
++        self.assertIn('ACTIVITY_SUBJECT_UNKNOWN', result['quality_flags'])
++
++    def test_only_unidentified_windows_leave_user_time_unknown(self):
++        self.load([batch('only-unknown', [window('a', None, 0, 60), window('b', '', 30, 90)])])
++        result = calculate(self.db, 'activity_windows')
++        self.assertIsNone(result['summary']['union_ms'])
++        self.assertEqual(result['summary']['raw_sum_ms'], 120)
++        self.assertEqual(result['summary']['unattributed_raw_ms'], 120)
++        self.assertEqual(result['unknown_count'], 2)
++
++    def test_unconverted_user_with_open_window_is_immature(self):
++        self.load([batch('recent', [created('u', 100)])], as_of=150)
++        result = self.funnel(window_ms=100)
++        self.assertEqual([row['users'] for row in result['rows']], [1, 0])
++        self.assertEqual(result['summary']['immature_users'], 1)
++
++    def test_completed_and_expired_users_are_not_immature(self):
++        self.load([batch('maturity', [created('old', 10), created('recent', 100),
++                                     created('done', 100), started('done', 120)])], as_of=150)
++        result = self.funnel(window_ms=100)
++        self.assertEqual([row['users'] for row in result['rows']], [3, 1])
++        self.assertEqual(result['summary']['immature_users'], 1)
++        self.assertEqual(result['summary']['median_converted_ms'], 20)
++
++    def test_exact_window_end_is_mature(self):
++        self.load([batch('deadline', [created('u', 100)])], as_of=200)
++        self.assertEqual(self.funnel(window_ms=100)['summary']['immature_users'], 0)
++
++    def test_no_declared_window_does_not_invent_a_maturity_deadline(self):
++        self.load([batch('no-window', [created('u', 100)])], as_of=150)
++        self.assertEqual(self.funnel()['summary']['immature_users'], 0)
++
++    def test_user_without_first_step_is_not_in_the_maturity_population(self):
++        self.load([batch('missing-first', [created('new', 100), started('legacy', 110)])], as_of=150)
++        result = self.funnel(window_ms=100)
++        self.assertEqual([row['users'] for row in result['rows']], [1, 0])
++        self.assertEqual(result['summary']['immature_users'], 1)
++
++    def test_period_filter_and_repeated_query_preserve_maturity(self):
++        self.load([batch('period', [created('old', 10), created('new', 100), created('outside', 200)])], as_of=150)
++        before = logical_fingerprint(self.db)
++        result = self.funnel(window_ms=100, from_utc_ms=100, to_utc_ms=200)
++        self.assertEqual([row['users'] for row in result['rows']], [1, 0])
++        self.assertEqual(result['summary']['immature_users'], 1)
++        self.assertEqual(result, self.funnel(window_ms=100, from_utc_ms=100, to_utc_ms=200))
++        self.assertEqual(logical_fingerprint(self.db), before)
++
++
++if __name__ == '__main__':
++    unittest.main()
+--- before/tools/msw/liveops/verify_analytics.py
++++ after/tools/msw/liveops/verify_analytics.py
+@@ -29,6 +29,7 @@
+                             'tests.test_analytics_collection_economy_regression',
+                             'tests.test_analytics_population_regression',
+                             'tests.test_analytics_storage_metrics_regression',
++                            'tests.test_analytics_journey_windows_regression',
+                             'test_collector.py']))
+     if args.suite in ('performance', 'all'):
+         results.append(run([sys.executable, str(ROOT / 'tests' / 'performance_probe.py'), '--events', str(args.events)]))
+--- before/tools/msw/tests/README.md
++++ after/tools/msw/tests/README.md
+@@ -107,6 +107,7 @@
+ | [operator_audit_grouping_regression.py](storage/operator_audit_grouping_regression.py) | 기능 | 실제 감사 목록의 INTENT/BIND/RESULT 순서·분할 페이지 병합, 최종 상태·대상·기간 필터, 25행 결과 페이지·조회 실패 커서 보존·개별 기록 조회 호환; native 저장 페이지/JSON은 포트 |
+ | [operator_player_management_regression.py](storage/operator_player_management_regression.py) | 기능 | 계정 요약의 누락 재화·범위 필터·정렬 동점, 회수 전 장착·탐험 보존과 감사 기간 필터; native 저장은 포트 |
+ | [operator_player_read_contract_regression.py](storage/operator_player_read_contract_regression.py) | 기능 | 목록 스캔 중 확정 행을 소비하지 않고 완료 후 정렬 페이지를 중복 없이 반환, 상세 스냅샷은 발급 계정에만 재사용하고 만료는 1회 재조회; 화면 선택·응답 처리와 native 저장은 포트 |
++| [operator_directory_input_regression.py](storage/operator_directory_input_regression.py) | 핵심 | 실제 JSON 해석·운영자 계정 목록·요청 큐에서 잘못된 필터를 ARGUMENT_INVALID로 반환하며 예외/저장차단/조회 시작이 없고 정상 필터·조회 흐름은 보존; native JSON·엔티티·저장 페이지는 포트 |
+ | [support_discord_discovery_regression.py](storage/support_discord_discovery_regression.py) | 핵심 | 저장된 문의 알림 복구가 5분 운영자 커서와 분리되어 뒤쪽 대기 건까지 도달, SENT 재발송 없음, 10초 간격·읽기 실패·힌트 공존·비활성 후 재발견; 외부 HTTP는 포트 |
+ | [support_inquiry_regression.py](storage/support_inquiry_regression.py) | 기능 | 문의 발신 계정 고정·첨부 선택/허용 목록·재시도 중복 방지·호출 제한·권한/감사 실패·키 100바이트 경계·빈 키/저장 ACK 유실·만료 삭제·계정별 커서·응답 형식/예외 격리·2시간/500묶음·중요 기록 우선·9KB 첨부·위조 필드 제거·요청/오류/시간초과/늦은 응답·당시 상점 금액 요약과 한도 |
+ | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
+--- /dev/null
++++ after/tools/msw/tests/storage/operator_directory_input_regression.py
+@@ -0,0 +1,326 @@
++"""Operator directory rejects malformed filter shapes at the request boundary."""
++
++import sys
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[4]
++sys.path.insert(0, str(ROOT / "tools/msw"))
++
++from mlua_test_harness import create_harness
++
++
++class OperatorDirectoryInputRegressionTests(unittest.TestCase):
++    def setUp(self):
++        self.h = create_harness()
++        self.h.load_class("RequestPayloadCodecLogic", {"IsRequestEnvelope", "DecodeRequestJson"})
++        self.h.load_class(
++            "GameRequestBridgeSupportLogic",
++            {"AuthorizeRead", "ConsumeRequestToken", "AdmitRequest", "IsCallerBridge", "RunRequest"},
++        )
++        self.h.load_class("GameRequestBridgeOperatorLogic", {"ListPlayers"})
++        self.h.load_class("PlayerSaveCoordinatorComponent", {"RunAccountOperation"})
++        self.h.load_class("OperatorAccountFieldCatalogLogic")
++        self.h.load_class("OperatorInspectionPolicyLogic", {"IsProfileCode"})
++        self.h.load_class("OperatorPlayerDirectoryLogic")
++        self.h.lua.execute(
++            r'''
++            _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
++            _OperatorAuthorizationLogic = { HasCapability = function() return true end }
++            _PersistenceRuntimePolicyCatalogLogic = {
++                GetRequestRateLimitSpec = function(_, name)
++                    if name == "RequestListOperatorPlayers" then
++                        return { maxCalls = 100, refillPerSecond = 100 }
++                    end
++                    return nil
++                end,
++                GetInteger = function(_, key)
++                    if key == "RPC_TOTAL_MAX_CALLS" then return 100 end
++                    if key == "RPC_TOTAL_REFILL_PER_SECOND" then return 100 end
++                    return 0
++                end
++            }
++            DateTime = { UtcNow = { Elapsed = 100000 } }
++            _UtilLogic.ElapsedSeconds = 100
++            _UtcSchedulePolicyLogic = { NowUtcMs = function() return 100000 end }
++
++            summaries = {}
++            directoryEntries = {}
++            directoryReads = 0
++            blockedSaves = 0
++            blockedReasons = {}
++            lastEnvelope = nil
++
++            for index = 1, 10 do
++                local profile = string.format("PROFILE%02d", index)
++                summaries[profile] = {
++                    profileCode = profile,
++                    expeditionName = "Team" .. tostring(index),
++                    progression = { level = index, xp = index * 10 },
++                    resources = { gold = index * 100, wallet = {}, energyStored = 10 },
++                    facilities = {},
++                    counts = {},
++                    errors = {},
++                    observedAtUtcMs = 100000,
++                    availability = "PERSISTED"
++                }
++                table.insert(directoryEntries, { UserId = profile })
++            end
++
++            _OperatorAccountReadAdapterLogic = {
++                ReadDomains = function(_, profile)
++                    local summary = summaries[profile]
++                    if summary == nil then return { ok = false, code = "TARGET_NOT_VERIFIED" } end
++                    return { ok = true, summary = summary, observedAtUtcMs = 100000, domains = {} }
++                end,
++                BuildSummary = function(_, read)
++                    return { ok = true, summary = read.summary }
++                end
++            }
++
++            _SharedStorageLogic = {
++                ReadAccountDirectoryPages = function()
++                    directoryReads = directoryReads + 1
++                    return {
++                        code = 0,
++                        pages = {
++                            IsLastPage = true,
++                            GetCurrentPageDatas = function() return directoryEntries end,
++                            LoadNextPageAndWait = function() return 0 end,
++                            MoveToNextPageAndWait = function() end
++                        }
++                    }
++                end
++            }
++
++            manager = {
++                RequestReady = true,
++                BlockUnsafeSaves = function(_, reason)
++                    blockedSaves = blockedSaves + 1
++                    table.insert(blockedReasons, reason)
++                    manager.RequestReady = false
++                end
++            }
++            coordinator = nil
++            owner = {
++                Id = "operator-owner",
++                PlayerComponent = { UserId = "operator" },
++                GetComponent = function(_, name)
++                    if name == "script.GameRequestBridgeComponent" then return bridge end
++                    if name == "script.PlayerDBManagerComponent" then return manager end
++                    if name == "script.PlayerSaveCoordinatorComponent" then return coordinator end
++                    return nil
++                end
++            }
++            coordinator = setmetatable({
++                Entity = owner,
++                OperationInProgress = false,
++                WriteInProgress = false,
++                Closing = false
++            }, { __index = _PlayerSaveCoordinatorComponent })
++            bridge = {
++                Entity = owner,
++                _T = {},
++                ValidateCaller = function() return "OK" end,
++                EncodeJsonSafe = function(_, value) return _HttpService:JSONEncode(value) end,
++                SendTrackedResult = function(_, action, ok, code, messageKey, payloadJson, version, requestId, userId)
++                    lastEnvelope = {
++                        action = action,
++                        ok = ok,
++                        code = code,
++                        payloadJson = payloadJson,
++                        requestId = requestId,
++                        userId = userId
++                    }
++                end
++            }
++            _UserService = {
++                GetUserEntityByUserId = function(_, userId)
++                    if userId == "operator" then return owner end
++                    return nil
++                end
++            }
++            isvalid = function(value) return value ~= nil end
++
++            function resetRequestState()
++                blockedSaves = 0
++                blockedReasons = {}
++                directoryReads = 0
++                lastEnvelope = nil
++                manager.RequestReady = true
++                coordinator.OperationInProgress = false
++                coordinator.WriteInProgress = false
++                coordinator.Closing = false
++                _OperatorPlayerDirectoryLogic.Queries = {}
++                _OperatorPlayerDirectoryLogic.NextScanAt = {}
++                _GameRequestBridgeSupportLogic._T.requestQueues = {}
++                _GameRequestBridgeSupportLogic._T.requestRateBuckets = {}
++                _UtilLogic.ElapsedSeconds = 100
++                DateTime.UtcNow.Elapsed = 100000
++            end
++
++            function dispatch(request, requestId)
++                local raw = _HttpService:JSONEncode(request)
++                _GameRequestBridgeSupportLogic:RunRequest(
++                    bridge,
++                    "operator",
++                    "RequestListOperatorPlayers",
++                    function()
++                        _GameRequestBridgeOperatorLogic:ListPlayers(
++                            bridge,
++                            "operator",
++                            raw,
++                            requestId or "directory-request"
++                        )
++                    end
++                )
++                return lastEnvelope
++            end
++            '''
++        )
++
++    def test_filter_container_type_is_rejected_without_query_or_unsafe_save(self):
++        self.h.lua.execute(
++            r'''
++            resetRequestState()
++            local envelope = dispatch({ filters = "not-a-filter-list" }, "bad-container")
++            assert(envelope ~= nil, "request threw instead of returning a result")
++            assert(envelope.ok == false and envelope.code == "ARGUMENT_INVALID", tostring(envelope.code))
++            assert(blockedSaves == 0, tostring(blockedSaves))
++            assert(directoryReads == 0, tostring(directoryReads))
++            '''
++        )
++
++    def test_filter_element_type_is_rejected_without_query_or_unsafe_save(self):
++        self.h.lua.execute(
++            r'''
++            resetRequestState()
++            local envelope = dispatch({ filters = { 7 } }, "bad-element")
++            assert(envelope ~= nil, "request threw instead of returning a result")
++            assert(envelope.ok == false and envelope.code == "ARGUMENT_INVALID", tostring(envelope.code))
++            assert(blockedSaves == 0, tostring(blockedSaves))
++            assert(directoryReads == 0, tostring(directoryReads))
++            '''
++        )
++
++    def test_filter_field_and_operator_types_are_rejected_before_query(self):
++        self.h.lua.execute(
++            r'''
++            resetRequestState()
++            local badField = dispatch({
++                filters = { { field = {}, ["operator"] = "eq", value = "x" } }
++            }, "bad-field")
++            assert(badField ~= nil, "field type threw instead of returning a result")
++            assert(badField.ok == false and badField.code == "ARGUMENT_INVALID", tostring(badField.code))
++            assert(blockedSaves == 0 and directoryReads == 0)
++
++            resetRequestState()
++            local badOperator = dispatch({
++                filters = { { field = "expeditionName", ["operator"] = {}, value = "Team" } }
++            }, "bad-operator")
++            assert(badOperator ~= nil, "operator type threw instead of returning a result")
++            assert(badOperator.ok == false and badOperator.code == "ARGUMENT_INVALID", tostring(badOperator.code))
++            assert(blockedSaves == 0 and directoryReads == 0)
++            '''
++        )
++
++    def test_real_account_operation_still_blocks_an_application_exception(self):
++        self.h.lua.execute(
++            r'''
++            resetRequestState()
++            _GameRequestBridgeSupportLogic:RunRequest(
++                bridge,
++                "operator",
++                "RequestListOperatorPlayers",
++                function() error("negative-control") end
++            )
++            assert(blockedSaves == 1, tostring(blockedSaves))
++            assert(#blockedReasons == 1 and blockedReasons[1] == "ACCOUNT_OPERATION_EXCEPTION",
++                tostring(blockedReasons[1]))
++            assert(manager.RequestReady == false)
++            '''
++        )
++
++    def test_valid_empty_numeric_text_filters_and_cursors_keep_working(self):
++        self.h.lua.execute(
++            r'''
++            resetRequestState()
++            local noFilters = dispatch({
++                searchField = "profileCode",
++                searchValue = "PROFILE01",
++                pageSize = 3
++            }, "nil-filters")
++            assert(noFilters ~= nil and noFilters.ok, tostring(noFilters and noFilters.code))
++            local noFiltersBody = _HttpService:JSONDecode(noFilters.payloadJson)
++            assert(#noFiltersBody.rows == 1 and noFiltersBody.rows[1].profileCode == "PROFILE01")
++
++            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 3
++            DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 3000
++            _OperatorPlayerDirectoryLogic.Queries = {}
++            _OperatorPlayerDirectoryLogic.NextScanAt = {}
++            local emptyFilters = dispatch({
++                searchField = "profileCode",
++                searchValue = "PROFILE02",
++                filters = {},
++                pageSize = 3
++            }, "empty-filters")
++            assert(emptyFilters ~= nil and emptyFilters.ok, tostring(emptyFilters and emptyFilters.code))
++            local emptyBody = _HttpService:JSONDecode(emptyFilters.payloadJson)
++            assert(#emptyBody.rows == 1 and emptyBody.rows[1].profileCode == "PROFILE02")
++
++            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 3
++            DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 3000
++            _OperatorPlayerDirectoryLogic.Queries = {}
++            _OperatorPlayerDirectoryLogic.NextScanAt = {}
++            local filtered = dispatch({
++                filters = {
++                    { field = "expeditionLevel", ["operator"] = "gte", value = "1" },
++                    { field = "expeditionName", ["operator"] = "contains", value = "Team" }
++                },
++                sortField = "profileCode",
++                sortDirection = "asc",
++                pageSize = 3
++            }, "filtered-scan-1")
++            assert(filtered ~= nil and filtered.ok, tostring(filtered and filtered.code))
++            local scanBody = _HttpService:JSONDecode(filtered.payloadJson)
++            assert(scanBody.provisional == true and string.sub(scanBody.nextCursor or "", 1, 5) == "SCAN:")
++
++            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 3
++            DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 3000
++            local pageOne = dispatch({
++                filters = {
++                    { field = "expeditionLevel", ["operator"] = "gte", value = "1" },
++                    { field = "expeditionName", ["operator"] = "contains", value = "Team" }
++                },
++                sortField = "profileCode",
++                sortDirection = "asc",
++                pageSize = 3,
++                cursor = scanBody.nextCursor
++            }, "filtered-scan-2")
++            assert(pageOne ~= nil and pageOne.ok, tostring(pageOne and pageOne.code))
++            local pageOneBody = _HttpService:JSONDecode(pageOne.payloadJson)
++            assert(#pageOneBody.rows == 3 and pageOneBody.rows[1].profileCode == "PROFILE01")
++            assert(string.sub(pageOneBody.nextCursor or "", 1, 5) == "PAGE:")
++
++            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 3
++            DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 3000
++            local pageTwo = dispatch({
++                filters = {
++                    { field = "expeditionLevel", ["operator"] = "gte", value = "1" },
++                    { field = "expeditionName", ["operator"] = "contains", value = "Team" }
++                },
++                sortField = "profileCode",
++                sortDirection = "asc",
++                pageSize = 3,
++                cursor = pageOneBody.nextCursor
++            }, "filtered-page-2")
++            assert(pageTwo ~= nil and pageTwo.ok, tostring(pageTwo and pageTwo.code))
++            local pageTwoBody = _HttpService:JSONDecode(pageTwo.payloadJson)
++            assert(#pageTwoBody.rows == 3 and pageTwoBody.rows[1].profileCode == "PROFILE04")
++            assert(blockedSaves == 0, tostring(blockedSaves))
++            '''
++        )
++
++
++if __name__ == "__main__":
++    unittest.main()
+--- before/tools/msw/tests/test_catalog.json
++++ after/tools/msw/tests/test_catalog.json
+@@ -149,6 +149,12 @@
+       "purpose": "계정 목록은 스캔이 끝난 뒤 정렬 결과를 한 번씩만 페이지로 주고, 상세 스냅샷은 발급 계정에만 재사용하며 만료는 한 번만 다시 읽음"
+     },
+     {
++      "file": "tools/msw/tests/storage/operator_directory_input_regression.py",
++      "group": "storage",
++      "priority": "core",
++      "purpose": "실제 JSON 요청 해석·운영자 목록·요청 큐에서 잘못된 필터를 예외/저장차단 없이 거절하고 정상 필터와 조회 흐름을 보존; native JSON·엔티티·저장 페이지는 포트"
++    },
++    {
+       "file": "tools/msw/tests/ui/operator_workspace_regression.py",
+       "group": "ui",
+       "priority": "core",

@@ -1,0 +1,191 @@
+test_all_filters_remain_bound_to_the_original_query (__main__.OperatorAuditGroupingTests.test_all_filters_remain_bound_to_the_original_query) ... ok
+test_binding_before_other_phases_does_not_publish_a_blank_operation (__main__.OperatorAuditGroupingTests.test_binding_before_other_phases_does_not_publish_a_blank_operation) ... ERROR
+test_empty_or_unrelated_records_do_not_create_operations (__main__.OperatorAuditGroupingTests.test_empty_or_unrelated_records_do_not_create_operations) ... ok
+test_intent_then_result_has_the_committed_state (__main__.OperatorAuditGroupingTests.test_intent_then_result_has_the_committed_state) ... ERROR
+test_internal_scan_budget_and_result_pages_do_not_drop_or_duplicate_rows (__main__.OperatorAuditGroupingTests.test_internal_scan_budget_and_result_pages_do_not_drop_or_duplicate_rows) ... ERROR
+test_native_page_failure_preserves_the_cursor_and_merged_phases (__main__.OperatorAuditGroupingTests.test_native_page_failure_preserves_the_cursor_and_merged_phases) ... ERROR
+test_period_filter_uses_the_merged_intent_time (__main__.OperatorAuditGroupingTests.test_period_filter_uses_the_merged_intent_time) ... ERROR
+test_phases_on_different_native_pages_are_merged_before_delivery (__main__.OperatorAuditGroupingTests.test_phases_on_different_native_pages_are_merged_before_delivery) ... ERROR
+test_result_then_intent_has_the_target_and_intent_time (__main__.OperatorAuditGroupingTests.test_result_then_intent_has_the_target_and_intent_time) ... ERROR
+test_uncompleted_intent_is_not_hidden_or_invented_as_committed (__main__.OperatorAuditGroupingTests.test_uncompleted_intent_is_not_hidden_or_invented_as_committed) ... ok
+test_ungrouped_reads_keep_streaming_individual_phases (__main__.OperatorAuditGroupingTests.test_ungrouped_reads_keep_streaming_individual_phases) ... ok
+
+======================================================================
+ERROR: test_binding_before_other_phases_does_not_publish_a_blank_operation (__main__.OperatorAuditGroupingTests.test_binding_before_other_phases_does_not_publish_a_blank_operation)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\storage\operator_audit_grouping_regression.py", line 121, in test_binding_before_other_phases_does_not_publish_a_blank_operation
+    self.h.lua.execute(r'''
+    ~~~~~~~~~~~~~~~~~~^^^^^
+        seed({{phase('op-1', 'BIND', 1001), phase('op-1', 'INTENT', 1000),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+        expectCommitted(rows[1], 'op-1')
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:77: operation action was published before INTENT
+stack traceback:
+	[string "<python>"]:6: in main chunk
+	[string "<python>"]:77: in function 'expectCommitted'
+	[C]: in function 'assert'
+
+======================================================================
+ERROR: test_intent_then_result_has_the_committed_state (__main__.OperatorAuditGroupingTests.test_intent_then_result_has_the_committed_state)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\storage\operator_audit_grouping_regression.py", line 105, in test_intent_then_result_has_the_committed_state
+    self.h.lua.execute(r'''
+    ~~~~~~~~~~~~~~~~~~^^^^^
+        seed({{phase('op-1', 'INTENT', 1000), phase('op-1', 'RESULT', 2000)}})
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        expectCommitted(rows[1], 'op-1')
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:78: completed operation lost its RESULT state
+stack traceback:
+	[string "<python>"]:5: in main chunk
+	[string "<python>"]:78: in function 'expectCommitted'
+	[C]: in function 'assert'
+
+======================================================================
+ERROR: test_internal_scan_budget_and_result_pages_do_not_drop_or_duplicate_rows (__main__.OperatorAuditGroupingTests.test_internal_scan_budget_and_result_pages_do_not_drop_or_duplicate_rows)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\storage\operator_audit_grouping_regression.py", line 171, in test_internal_scan_budget_and_result_pages_do_not_drop_or_duplicate_rows
+    self.h.lua.execute(r'''
+    ~~~~~~~~~~~~~~~~~~^^^^^
+        local records = {}
+        ^^^^^^^^^^^^^^^^^^
+    ...<18 lines>...
+        assert(nativeReads == 1 and nativeLoads == 0, 'result paging must not restart native enumeration')
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:77: operation action was published before INTENT
+stack traceback:
+	[string "<python>"]:13: in main chunk
+	[string "<python>"]:77: in function 'expectCommitted'
+	[C]: in function 'assert'
+
+======================================================================
+ERROR: test_native_page_failure_preserves_the_cursor_and_merged_phases (__main__.OperatorAuditGroupingTests.test_native_page_failure_preserves_the_cursor_and_merged_phases)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\storage\operator_audit_grouping_regression.py", line 195, in test_native_page_failure_preserves_the_cursor_and_merged_phases
+    self.h.lua.execute(r'''
+    ~~~~~~~~~~~~~~~~~~^^^^^
+        seed({{phase('op-1', 'INTENT', 1000)}, {phase('op-1', 'RESULT', 2000)}})
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<14 lines>...
+        assert(nativeReads == 1 and nativeLoads == 2)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:78: completed operation lost its RESULT state
+stack traceback:
+	[string "<python>"]:16: in main chunk
+	[string "<python>"]:78: in function 'expectCommitted'
+	[C]: in function 'assert'
+
+======================================================================
+ERROR: test_period_filter_uses_the_merged_intent_time (__main__.OperatorAuditGroupingTests.test_period_filter_uses_the_merged_intent_time)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\storage\operator_audit_grouping_regression.py", line 141, in test_period_filter_uses_the_merged_intent_time
+    self.h.lua.execute(r'''
+    ~~~~~~~~~~~~~~~~~~^^^^^
+        seed({{phase('op-1', 'RESULT', 2000)}, {phase('op-1', 'INTENT', 1000)}})
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        local rows = collect({groupByOperation=true, fromUtcMs=1500, toUtcMs=2500})
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        assert(#rows == 0, 'RESULT timestamp must not admit an operation outside its INTENT period')
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:4: RESULT timestamp must not admit an operation outside its INTENT period
+stack traceback:
+	[string "<python>"]:4: in main chunk
+	[C]: in function 'assert'
+
+======================================================================
+ERROR: test_phases_on_different_native_pages_are_merged_before_delivery (__main__.OperatorAuditGroupingTests.test_phases_on_different_native_pages_are_merged_before_delivery)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\storage\operator_audit_grouping_regression.py", line 130, in test_phases_on_different_native_pages_are_merged_before_delivery
+    self.h.lua.execute(r'''
+    ~~~~~~~~~~~~~~~~~~^^^^^
+        seed({{phase('op-1', 'INTENT', 1000)}, {phase('op-1', 'RESULT', 2000)}})
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        assert(nativeReads == 1 and nativeLoads == 1)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:78: completed operation lost its RESULT state
+stack traceback:
+	[string "<python>"]:5: in main chunk
+	[string "<python>"]:78: in function 'expectCommitted'
+	[C]: in function 'assert'
+
+======================================================================
+ERROR: test_result_then_intent_has_the_target_and_intent_time (__main__.OperatorAuditGroupingTests.test_result_then_intent_has_the_target_and_intent_time)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\DungeonExplorers\tools\msw\tests\storage\operator_audit_grouping_regression.py", line 113, in test_result_then_intent_has_the_target_and_intent_time
+    self.h.lua.execute(r'''
+    ~~~~~~~~~~~~~~~~~~^^^^^
+        seed({{phase('op-1', 'RESULT', 2000), phase('op-1', 'INTENT', 1000)}})
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        expectCommitted(rows[1], 'op-1')
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ''')
+    ^^^^
+  File "lupa/lua54.pyx", line 441, in lupa.lua54.LuaRuntime.execute
+  File "lupa/lua54.pyx", line 1872, in lupa.lua54.run_lua
+  File "lupa/lua54.pyx", line 1886, in lupa.lua54.call_lua
+  File "lupa/lua54.pyx", line 1913, in lupa.lua54.execute_lua_call
+  File "lupa/lua54.pyx", line 1794, in lupa.lua54.raise_lua_error
+lupa.lua54.LuaError: [string "<python>"]:79: operation target was published before INTENT
+stack traceback:
+	[string "<python>"]:5: in main chunk
+	[string "<python>"]:79: in function 'expectCommitted'
+	[C]: in function 'assert'
+
+----------------------------------------------------------------------
+Ran 11 tests in 18.712s
+
+FAILED (errors=7)

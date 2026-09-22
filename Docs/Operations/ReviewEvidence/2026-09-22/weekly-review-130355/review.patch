@@ -1,0 +1,515 @@
+--- a/tools/msw/liveops/analytics_metrics.py
++++ b/tools/msw/liveops/analytics_metrics.py
+@@ -254,20 +254,27 @@
+     target = filters.get('target_level')
+     where, args = _time_where(filters)
+     xp_rows = list(db.execute(f"SELECT * FROM growth_changes WHERE kind='CHARACTER_XP' AND {where}", args))
+-    reached = 0
+-    unknown_reach = 0
++    reached_subjects = set()
++    high_subjects = set()
+     subjects = set()
+     source = applied = 0
+     for row in xp_rows:
+-        subjects.add(row['subject_key'])
+         source += row['source_amount'] or 0
+         applied += row['applied'] or 0
++        if not row['subject_key']:
++            continue
++        subject = (row['scope'], row['subject_key'])
++        subjects.add(subject)
+         if target is None or row['before_value'] is None:
+-            unknown_reach += 0
++            continue
+         elif row['before_value'] >= target:
+-            unknown_reach += 1
++            high_subjects.add(subject)
+         elif row['after_value'] is not None and row['after_value'] >= target:
+-            reached += 1
++            reached_subjects.add(subject)
++    # User counts share one population even when several characters level up.
++    # A later high-level change cannot erase an observed crossing in this period.
++    reached = len(reached_subjects)
++    unknown_reach = len(high_subjects - reached_subjects)
+     energy = []
+     balance = None
+     for row in db.execute(f"SELECT payload_json FROM events WHERE event_name='energy_change_observed' AND {where} ORDER BY occurred_at_ms,id", args):
+@@ -389,21 +396,50 @@
+             committed += 1
+         if payload.get('phase') == 'CLIENT_RESPONSE':
+             client_only += 1
+-    points = list(db.execute('''SELECT generation,observed_at_ms,cumulative FROM metric_windows
+-                                WHERE producer='storage' AND cumulative IS NOT NULL ORDER BY observed_at_ms,id'''))
++    points = list(db.execute('''SELECT scope,producer,generation,observed_at_ms,cumulative FROM metric_windows
++                                WHERE producer='storage' OR producer LIKE 'storage:%'
++                                ORDER BY observed_at_ms,id'''))
+     delta = 0
+-    previous = None
++    intervals = 0
++    unresolved = 0
++    previous = {}
++    flags = set()
+     for point in points:
+-        inside = True
+-        if filters.get('from_utc_ms') is not None and (point['observed_at_ms'] or 0) < filters['from_utc_ms']:
+-            inside = False
+-        if filters.get('to_utc_ms') is not None and (point['observed_at_ms'] or 0) >= filters['to_utc_ms']:
+-            inside = False
+-        if previous and previous['generation'] == point['generation'] and inside:
+-            delta += (point['cumulative'] or 0) - (previous['cumulative'] or 0)
+-        previous = point
+-    return envelope(db, 'technical_quality', filters, ['CLIENT_RESPONSE_IS_NOT_COMMIT'] if client_only else [], {
+-        'server_committed_ok': committed, 'client_responses': client_only, 'storage_delta': delta,
++        when = point['observed_at_ms']
++        if when is None:
++            flags.add('STORAGE_TIME_UNKNOWN')
++            continue
++        key = (point['scope'], point['producer'])
++        prior = previous.get(key)
++        previous[key] = point
++        if filters.get('from_utc_ms') is not None and when < filters['from_utc_ms']:
++            continue
++        if filters.get('to_utc_ms') is not None and when >= filters['to_utc_ms']:
++            continue
++        reason = None
++        if point['producer'] in ('storage', 'storage:unknown'):
++            # Old projections discarded instance identity and all but one bucket.
++            reason = 'STORAGE_PRODUCER_UNKNOWN'
++        elif point['cumulative'] is None:
++            reason = 'STORAGE_SNAPSHOT_INCOMPLETE'
++        elif prior is None or prior['cumulative'] is None:
++            reason = 'STORAGE_BASELINE_MISSING'
++        elif prior['generation'] != point['generation']:
++            reason = 'STORAGE_GENERATION_CHANGED'
++        elif point['cumulative'] < prior['cumulative']:
++            reason = 'STORAGE_COUNTER_REVERSED'
++        if reason:
++            flags.add(reason)
++            unresolved += 1
++            continue
++        delta += point['cumulative'] - prior['cumulative']
++        intervals += 1
++    if client_only:
++        flags.add('CLIENT_RESPONSE_IS_NOT_COMMIT')
++    return envelope(db, 'technical_quality', filters, sorted(flags), {
++        'server_committed_ok': committed, 'client_responses': client_only,
++        'storage_delta': delta if intervals else None,
++        'storage_compared_intervals': intervals, 'storage_unresolved_intervals': unresolved,
+     }, rows)
+ 
+ 
+@@ -493,10 +529,12 @@
+     rows = _events(db, [row['event_name'] for row in db.execute('SELECT DISTINCT event_name FROM events')], filters, cancel)
+     by_user = {}
+     for row in rows:
+-        by_user.setdefault(row['subject_key'], []).append(row['event_name'])
++        if row['subject_key']:
++            by_user.setdefault((row['scope'], row['subject_key']), []).append(row['event_name'])
+     edges = {}
+     for names in by_user.values():
+-        for left, right in zip(names, names[1:]):
++        # The catalog declares users, not how many times one user repeats an edge.
++        for left, right in set(zip(names, names[1:])):
+             edges.setdefault(f'{left}->{right}', 0)
+             edges[f'{left}->{right}'] += 1
+     return envelope(db, 'paths', filters, [], {}, [{'edge': key, 'users': value} for key, value in sorted(edges.items())],
+--- a/tools/msw/liveops/analytics_store.py
++++ b/tools/msw/liveops/analytics_store.py
+@@ -385,7 +385,7 @@
+             'DE_ACCOUNT_ACTIVITY': ('atUtcMs', 'dayUtc', 'createdAtUtcMs'),
+             'DE_ACCOUNT_EXPORT': ('observedAtUtcMs', 'complete'),
+             'DE_ACCOUNT_EXPORT_FAILURE': ('observedAtUtcMs', 'code'),
+-            'DE_LIVEOPS_HEALTH': ('observedAtUtcMs', 'droppedGroups', 'droppedProfiles', 'economyOmitted', 'loginOmitted'),
++            'DE_LIVEOPS_HEALTH': ('observedAtUtcMs', 'droppedGroups', 'droppedProfiles', 'economyOmitted', 'loginOmitted', 'omittedStorageBuckets'),
+         }[kind]
+         for key in fields:
+             if key in doc and isinstance(doc[key], (str, int, bool)):
+@@ -410,8 +410,12 @@
+             if isinstance(storage, dict):
+                 safe['storage'] = {
+                     'generation': storage.get('generation') if isinstance(storage.get('generation'), int) else None,
+-                    'buckets': [{'attempts': row['attempts']} for row in (storage.get('buckets') or [])
+-                                if isinstance(row, dict) and isinstance(row.get('attempts'), int)],
++                    'instanceToken': storage.get('instanceToken') if type(storage.get('instanceToken')) is int else None,
++                    'instanceTokenKnown': storage.get('instanceTokenKnown') is True,
++                    'droppedPageObservations': storage.get('droppedPageObservations') if type(storage.get('droppedPageObservations')) is int else None,
++                    'buckets': [{key: row[key] for key in ('attempts', 'methodName', 'group')
++                                 if key in row and isinstance(row[key], (int, str))}
++                                for row in (storage.get('buckets') or []) if isinstance(row, dict)],
+                 }
+         # Account domains are deliberately not raw-exported in ANALYTICS.
+         # The existing typed projections retain their numeric collection facts.
+@@ -692,14 +696,30 @@
+                        (scope, group.get('operation'), None, doc.get('observedAtUtcMs'), None, group.get('successes') or 0,
+                         group.get('failures') or 0, 0, None, group.get('latencyCount') or 0, identity))
+         storage = doc.get('storage') or {}
+-        if isinstance(storage, dict) and isinstance(storage.get('generation'), int):
++        if isinstance(storage, dict) and type(storage.get('generation')) is int:
++            token = storage.get('instanceToken')
++            known = storage.get('instanceTokenKnown') is True and type(token) is int
++            producer = f'storage:{token}' if known else 'storage:unknown'
++            buckets = storage.get('buckets')
++            if buckets == {}:  # Native JSON may encode an empty Lua table as {}.
++                buckets = []
++            complete = (isinstance(buckets, list) and doc.get('omittedStorageBuckets', 0) == 0
++                        and storage.get('droppedPageObservations', 0) == 0)
+             attempts = 0
+-            for bucket in storage.get('buckets') or []:
+-                if isinstance(bucket, dict) and isinstance(bucket.get('attempts'), int):
+-                    attempts = bucket['attempts']
++            for bucket in buckets if isinstance(buckets, list) else []:
++                if not isinstance(bucket, dict):
++                    complete = False
++                elif bucket.get('methodName') == 'Activity':
++                    continue  # Local timing observations issue no storage request.
++                elif (bucket.get('group') not in ('Get', 'Set', 'Delete', 'List', 'ListSorted')
++                      or type(bucket.get('attempts')) is not int or bucket['attempts'] < 0):
++                    complete = False
++                else:
++                    attempts += bucket['attempts']
+             db.execute('''INSERT INTO metric_windows(scope,producer,generation,observed_at_ms,cumulative,successes,failures,unknown_count,latency_bucket,latency_count,source_ref)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+-                       (scope, 'storage', storage.get('generation'), doc.get('observedAtUtcMs'), attempts, 0, 0, 0, None, 0, identity))
++                       (scope, producer, storage['generation'], doc.get('observedAtUtcMs'),
++                        attempts if complete and known else None, 0, 0, 0 if complete and known else 1, None, 0, identity))
+ 
+     def finish(self):
+         db = connect(self.partial)
+--- a/tools/msw/liveops/README.md
++++ b/tools/msw/liveops/README.md
+@@ -68,6 +68,12 @@
+ 
+ 개요의 신규 수·성장/에너지·경제·기술 품질의 요청 집계는 사건/거래 시각, 계정 목록은 스냅샷 관측 시각에 `[from_utc_ms, to_utc_ms)` 조건을 적용한다. 시작만 또는 종료만 지정할 수 있으며, 기간이 지정된 경우 시각 미상 자료는 그 기간에 포함하지 않는다. 경제의 합계·거래 검산·이전 내역은 같은 기간과 재화로 선택한 거래를 사용하고, 선택된 거래의 입출금 항목은 일부만 잘라내지 않는다. 기간을 지원하지 않는 컬렉션·데이터 관리 탭은 화면에 날짜가 남아 있어도 날짜 조건을 전송하지 않는다. 다른 탭으로 돌아가면 입력한 날짜를 다시 적용하며 서버의 미지원 필터 거절은 유지한다.
+ 
++성장 목표의 도달·미도달·고레벨 첫 관측 미상은 선택 기간의 **고유 사용자** 기준이다. 같은 사용자의 여러 대원이 목표를 넘거나 이후 XP 기록이 반복되어도 도달 인원을 늘리지 않는다. 기간 안에 확인된 목표 통과가 있으면 이후 고레벨 관측을 별도 미상 사용자로 다시 빼지 않는다. 기간 밖의 통과 기록으로 기간 안의 도달을 만들어내지는 않는다. XP 원천량·반영량·상한 손실은 계속 모든 개별 변경량을 합산하며, 사용자 식별자가 없는 XP도 수치 근거는 유지하되 인원에는 포함하지 않는다. 행동 경로의 `users`도 같은 전이를 반복한 횟수가 아니라 해당 전이가 관측된 고유 사용자 수다.
++
++기술 품질의 `storage_delta`는 **동일 월드·환경·서버 인스턴스·세대**에서 비교 가능한 누적 표본 차분만 합산한다. 네이티브 저장 요청 버킷 전체를 합치되 I/O가 없는 `Activity` 관측은 제외한다. 기간 시작 전 기준 표본은 같은 서버의 직전 표본만 사용한다. 버킷 생략·페이지 관측 유실이 있는 표본은 완전한 누계로 쓰지 않고 비교를 끊으며, 생산자 미상·기준 부재·세대 변경·누계 역전은 품질 사유와 `storage_unresolved_intervals`에 남긴다. 비교 가능한 구간이 하나도 없으면 0이 아닌 미상이고, 같은 누계인 정상 두 표본의 차분은 0이다. `storage_compared_intervals`는 실제 비교한 구간 수이며, 이 값은 플랫폼 청구 크레딧이나 전체 서버 비용이 아니다.
++
++저장 표본은 기존 SQLite 스키마의 `producer`에 `storage:<instanceToken>`을 기록해 분리한다. 이전 분석 SQLite의 `producer=storage`는 서버 식별과 전체 버킷 합계가 이미 누락되어 있으므로 새 계산에서 생산자 미상으로 제외한다. 원본 수집 DB·반출 자료를 다시 가져오거나 새 패키지를 생성해야 복구할 수 있으며, 원본과 기존 분석 파일을 자동 변경하지 않는다.
++
+ 장비 컬렉션은 실제 저장 필드 `itemInstanceId`와 `powerScore`를 읽는다. 전투력 값이 없는 자료는 기록된 `equipmentLevel`을 사용하며, 구 형식의 `itemId`/`id`와 `power`/`level`도 지원한다. ANALYTICS에서는 장비 인스턴스 ID에도 기존 참조 HMAC을 적용한다. 이 값은 정렬·수치 범위 검색·전체 CSV에 동일하게 사용되며, 값이 없으면 미상으로 남긴다. 이미 생성된 분석 SQLite에는 누락된 필드가 자동 복구되지 않으므로 원본 계정 반출 자료를 다시 가져오거나 새 패키지를 생성해야 한다.
+ 
+ 경제 잔액 검산은 **같은 scope·거래·재화**의 `opening + inflow - outflow = closing`을 검사한다. 자원별 `identity_ok`는 이 거래별 결과를 요약하며, 확인된 불일치가 하나라도 있으면 false, 선택 거래 전체의 gross·양끝 잔액을 검증할 수 있으면 true, 나머지는 미상이다. 여러 거래나 계정의 입출금 합계를 마지막 거래의 잔액과 비교하지 않는다. 자원 행의 `opening`/`closing`은 선택 거래가 하나일 때만 그 거래의 값을 표시하고, 여러 거래이면 미상으로 두어 전체 보유량으로 오인하지 않게 한다. gross/net 합계·NET_ONLY 구분·기간 필터와 거래별 검산 상세는 유지한다.
+@@ -123,6 +129,8 @@
+ 
+ `test_analytics_viewer_regression.py`도 같은 핵심 검사에 포함한다. 실제 파일 업로드·가져오기·조회 HTTP와 `app.js` 이벤트 처리를 연결해 NDJSON·pretty JSON/배열, 불량 입력의 기존 자료 보존, 135행 전체 페이지 탐색, 필터·파일 전환과 늦은 응답을 검사한다. DOM은 Node 시험 포트이며 실제 브라우저 렌더링 검증은 아니다.
+ 
++`test_analytics_population_regression.py`와 `test_analytics_storage_metrics_regression.py`는 실제 가져오기·SQLite·지표 계산으로 반복 대원 성장/행동의 인원 중복, 기간·XP 합계 보존, 여러 서버/월드의 누적 요청 분리, 세대 변경·역전·불완전 표본을 검사한다. 합성 사건·진단 표본과 임시 DB만 사용하며 운영 계정·실제 플랫폼 과금 검증은 아니다.
++
+ 문의 HTML 수신기는 `StartSupportExports.cmd` 최초 한 번으로 Windows 로그인 자동 실행을 설치합니다. 상태/실제 저장은 `SupportExports/.receiver.log`에서 확인합니다. 이 수신기는 Discord를 읽기만 하며 기존 장애 알림 수집기·Cloudflare 설정을 변경하지 않습니다.
+ 
+ 문의 알림은 `DE_DISCORD_WEBHOOK_URL`의 **알림 채널**, 통합 기록 내보내기/HTML 수신은 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 **로그 채널**을 사용합니다. MSW 비밀 설정도 `webhook`·`exportWebhook`을 각각 등록합니다. 로그 전용 설정이 없으면 알림 채널로 대체하지 않습니다.
+--- a/tools/msw/liveops/verify_analytics.py
++++ b/tools/msw/liveops/verify_analytics.py
+@@ -27,6 +27,8 @@
+                             'tests.test_analytics_export_regression', 'tests.test_analytics_remote_regression',
+                             'tests.test_analytics_viewer_regression',
+                             'tests.test_analytics_collection_economy_regression',
++                            'tests.test_analytics_population_regression',
++                            'tests.test_analytics_storage_metrics_regression',
+                             'test_collector.py']))
+     if args.suite in ('performance', 'all'):
+         results.append(run([sys.executable, str(ROOT / 'tests' / 'performance_probe.py'), '--events', str(args.events)]))
+--- a/tools/msw/liveops/tests/test_analytics_contract.py
++++ b/tools/msw/liveops/tests/test_analytics_contract.py
+@@ -217,11 +217,15 @@
+     def test_f11_storage_delta_and_union_windows(self):
+         points = [(1, 1, 10), (2, 1, 15), (3, 1, 18), (4, 2, 0), (5, 2, 4)]
+         db_path = self.output
+-        import_documents(db_path, [batch('empty', [event('account_created', 'c', 'u', 10, {'created_at_utc_ms': 10})])], 'ANALYTICS', SECRET, as_of=100)
++        documents = [batch('empty', [event('account_created', 'c', 'u', 10, {'created_at_utc_ms': 10})])]
++        for observed, generation, cumulative in points:
++            documents.append({'kind': 'DE_LIVEOPS_HEALTH', 'schemaVersion': 1,
++                              'sampleId': f'p{observed}', 'worldId': 'w', 'environment': 'MAKER',
++                              'observedAtUtcMs': observed, 'omittedStorageBuckets': 0,
++                              'storage': {'generation': generation, 'instanceToken': 1, 'instanceTokenKnown': True,
++                                          'buckets': [{'methodName': 'GetAndWait', 'group': 'Get', 'attempts': cumulative}]}})
++        import_documents(db_path, documents, 'ANALYTICS', SECRET, as_of=100)
+         db = sqlite3.connect(db_path)
+-        for observed, generation, cumulative in points:
+-            db.execute('''INSERT INTO metric_windows(scope,producer,generation,observed_at_ms,cumulative,successes,failures,unknown_count,latency_bucket,latency_count,source_ref)
+-                          VALUES(?,?,?,?,?,0,0,0,NULL,0,?)''', ('scope', 'storage', generation, observed, cumulative, f'p{observed}'))
+         for start, end in ((0, 60), (0, 60), (60, 120)):
+             db.execute('''INSERT INTO activity_windows(scope,subject_key,connection_id,start_ms,end_ms,active_ms,watching_ms,idle_ms,unknown_ms,source_ref)
+                           VALUES(?,?,?,?,?,0,0,0,0,?)''', ('scope', 'u', 'c', start, end, f'w{start}-{end}'))
+--- /dev/null
++++ b/tools/msw/liveops/tests/test_analytics_population_regression.py
+@@ -0,0 +1,146 @@
++"""Import real event contracts and count users, not repeated character changes.
++
++All identities and event values are synthetic test inputs; no game account or
++collector database is accessed. XP amounts remain change-grain totals.
++"""
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++
++from analytics_metrics import calculate
++from analytics_store import import_documents, logical_fingerprint, open_ready
++
++
++def event(name, identity, subject, when, payload):
++    return {'event_name': name, 'event_version': 1, 'event_id': identity,
++            'source_authority': 'SERVER_COMMITTED', 'subject_ref': subject,
++            'occurred_at_utc_ms': when, 'payload': payload}
++
++
++def xp(identity, subject, character, before, after, when=100):
++    return event('character_xp_committed', identity, subject, when, {
++        'character_id': character, 'source_xp': 30, 'applied_xp': 25,
++        'level_before': before, 'level_after': after})
++
++
++def batch(identity, events, world='test-world'):
++    return {'kind': 'DE_ANALYTICS_BATCH', 'schemaVersion': 1, 'batchId': identity,
++            'worldId': world, 'environment': 'MAKER', 'producerBootId': 'test-boot',
++            'events': events}
++
++
++def run_events(subject, run, when):
++    return [event('expedition_entry_result', run + ':start', subject, when, {
++                'dungeon_id': 'd', 'mode': 'STANDARD', 'run_id': run, 'outcome': 'STARTED'}),
++            event('settlement_committed', run + ':settle', subject, when + 1, {
++                'run_id': run, 'settlement_id': run + ':receipt', 'outcome': 'SUCCESS'})]
++
++
++class PopulationRegressionTests(unittest.TestCase):
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temp.cleanup)
++        self.path = Path(self.temp.name) / 'analytics.sqlite'
++
++    def load(self, documents):
++        import_documents(self.path, documents, 'ANALYTICS',
++                         'population-regression-test-key-32', as_of=1000)
++        self.db = open_ready(self.path)
++        self.addCleanup(self.db.close)
++
++    def growth(self, filters=None):
++        return calculate(self.db, 'growth_energy', dict(filters or {}, target_level=10))
++
++    def test_two_characters_reaching_are_one_user_but_both_xp_changes_count(self):
++        self.load([batch('multi-character', [xp('a', 'u', 'c1', 9, 10), xp('b', 'u', 'c2', 9, 10)])])
++        result = self.growth()
++        self.assertEqual(result['observed_users'], 1)
++        self.assertEqual(result['summary']['reached'], 1)
++        self.assertEqual(result['summary']['not_reached'], 0)
++        self.assertEqual(result['rows'][0]['reached'], 1)
++        self.assertEqual((result['summary']['source_xp'], result['summary']['applied_xp'],
++                          result['summary']['capped_xp']), (60, 50, 10))
++
++    def test_known_reach_is_not_reclassified_by_later_high_level_changes(self):
++        self.load([batch('later-xp', [xp('a', 'u', 'c', 9, 10), xp('b', 'u', 'c', 10, 11, 110),
++                                     xp('c', 'u', 'c', 11, 12, 120), xp('low', 'v', 'd', 2, 3)])])
++        result = self.growth()
++        self.assertEqual(result['summary']['reached'], 1)
++        self.assertEqual(result['summary']['already_high_unknown_reach'], 0)
++        self.assertEqual(result['summary']['not_reached'], 1)
++        self.assertNotIn('HIGH_LEVEL_FIRST_SEEN_IS_NOT_REACH_DATE', result['quality_flags'])
++
++    def test_repeated_high_level_observations_exclude_only_one_unknown_user(self):
++        self.load([batch('already-high', [xp('a', 'u', 'c', 10, 11), xp('b', 'u', 'c', 11, 12),
++                                         xp('low', 'v', 'd', 2, 3)])])
++        result = self.growth()
++        self.assertEqual(result['summary']['reached'], 0)
++        self.assertEqual(result['summary']['already_high_unknown_reach'], 1)
++        self.assertEqual(result['summary']['not_reached'], 1)
++        self.assertIn('HIGH_LEVEL_FIRST_SEEN_IS_NOT_REACH_DATE', result['quality_flags'])
++
++    def test_out_of_order_input_does_not_change_reach_classification(self):
++        self.load([batch('reversed', [xp('later', 'u', 'c', 10, 11, 110),
++                                     xp('first', 'u', 'c', 9, 10, 100)])])
++        result = self.growth()
++        self.assertEqual(result['summary']['reached'], 1)
++        self.assertEqual(result['summary']['already_high_unknown_reach'], 0)
++
++    def test_period_population_is_not_repaired_with_out_of_period_reach(self):
++        self.load([batch('period', [xp('old', 'u', 'c', 9, 10, 99), xp('high', 'u', 'c', 10, 11, 100),
++                                   xp('high-again', 'u', 'c', 11, 12, 150),
++                                   xp('low', 'v', 'd', 1, 2, 150), xp('outside', 'v', 'd', 9, 10, 200)])])
++        before = logical_fingerprint(self.db)
++        result = self.growth({'from_utc_ms': 100, 'to_utc_ms': 200})
++        self.assertEqual(result['observed_users'], 2)
++        self.assertEqual((result['summary']['reached'], result['summary']['already_high_unknown_reach'],
++                          result['summary']['not_reached']), (0, 1, 1))
++        self.assertEqual(result['summary']['source_xp'], 90)
++        self.assertEqual(logical_fingerprint(self.db), before)
++
++    def test_missing_subject_is_not_a_user_but_xp_evidence_is_preserved(self):
++        self.load([batch('no-subject', [xp('anonymous', None, 'c', 9, 10)])])
++        result = self.growth()
++        self.assertEqual(result['observed_users'], 0)
++        self.assertEqual(result['summary']['reached'], 0)
++        self.assertEqual(result['summary']['source_xp'], 30)
++
++    def test_repeated_run_transition_counts_its_user_only_once(self):
++        self.load([batch('repeat-runs', run_events('u', 'r1', 100) + run_events('u', 'r2', 110))])
++        result = calculate(self.db, 'paths')
++        counts = {row['edge']: row['users'] for row in result['rows']}
++        self.assertEqual(result['observed_users'], 1)
++        self.assertEqual(counts['expedition_entry_result->settlement_committed'], 1)
++        self.assertEqual(counts['settlement_committed->expedition_entry_result'], 1)
++
++    def test_shared_transition_counts_each_of_two_users_not_four_runs(self):
++        self.load([batch('shared-runs', run_events('u', 'r1', 100) + run_events('u', 'r2', 110)
++                         + run_events('v', 'r3', 100) + run_events('v', 'r4', 110))])
++        result = calculate(self.db, 'paths')
++        self.assertEqual(result['observed_users'], 2)
++        self.assertTrue(all(row['users'] == 2 for row in result['rows']))
++
++    def test_path_period_and_duplicate_import_keep_the_same_users(self):
++        events = run_events('u', 'r1', 100) + run_events('u', 'r2', 110) + run_events('v', 'r3', 200)
++        self.load([batch('period', events), batch('retry', events)])
++        before = logical_fingerprint(self.db)
++        result = calculate(self.db, 'paths', {'from_utc_ms': 100, 'to_utc_ms': 200})
++        self.assertEqual(result['observed_users'], 1)
++        self.assertTrue(all(row['users'] == 1 for row in result['rows']))
++        self.assertEqual(logical_fingerprint(self.db), before)
++
++    def test_same_profile_in_different_worlds_is_two_users(self):
++        self.load([batch('first', [xp('a', 'u', 'c', 9, 10)] + run_events('u', 'r', 110), 'world-a'),
++                   batch('second', [xp('a', 'u', 'c', 9, 10)] + run_events('u', 'r', 110), 'world-b')])
++        self.assertEqual(self.growth()['summary']['reached'], 2)
++        result = calculate(self.db, 'paths')
++        self.assertEqual(result['observed_users'], 2)
++        self.assertTrue(all(row['users'] == 2 for row in result['rows']))
++
++
++if __name__ == '__main__':
++    unittest.main()
+--- /dev/null
++++ b/tools/msw/liveops/tests/test_analytics_storage_metrics_regression.py
+@@ -0,0 +1,129 @@
++"""Real health-document import and query, with synthetic diagnostic snapshots.
++
++The shapes follow DiagnosticLogLogic.StorageMetricsSnapshot and the explicit
++omittedStorageBuckets field in LiveOpsObservationLogic.Snapshot. No native I/O
++or platform billing is measured by these tests.
++"""
++import copy
++import json
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++
++from analytics_metrics import calculate
++from analytics_store import import_documents, logical_fingerprint, open_ready
++
++
++def health(identity, when, counts, instance=101, generation=1, world='w', omitted=0):
++    methods = [('GetAndWait', 'Get'), ('TransactSetByInfoAndWait', 'Set'), ('Activity', 'Observation')]
++    return {'kind': 'DE_LIVEOPS_HEALTH', 'schemaVersion': 1, 'sampleId': identity,
++            'worldId': world, 'environment': 'MAKER', 'observedAtUtcMs': when,
++            'groups': [], 'omittedStorageBuckets': omitted,
++            'storage': {'schemaVersion': 1, 'generation': generation,
++                        'instanceToken': instance, 'instanceTokenKnown': instance is not None,
++                        'buckets': [dict(methodName=method, group=group, attempts=count)
++                                    for (method, group), count in zip(methods, counts)]}}
++
++
++class StorageMetricRegressionTests(unittest.TestCase):
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temp.cleanup)
++        self.path = Path(self.temp.name) / 'analytics.sqlite'
++
++    def load(self, documents):
++        self.documents = copy.deepcopy(documents)
++        import_documents(self.path, documents, 'ANALYTICS', 'storage-metric-synthetic-key-32', as_of=1000)
++        self.assertEqual(documents, self.documents)
++        self.db = open_ready(self.path)
++        self.addCleanup(self.db.close)
++
++    def quality(self, filters=None):
++        return calculate(self.db, 'technical_quality', filters)
++
++    def test_sums_native_buckets_and_excludes_zero_io_activity(self):
++        self.load([health('a', 100, [10, 20, 100]), health('b', 200, [15, 27, 900])])
++        totals = [row[0] for row in self.db.execute('SELECT cumulative FROM metric_windows ORDER BY observed_at_ms')]
++        self.assertEqual(totals, [30, 42])
++        self.assertEqual(self.quality()['summary']['storage_delta'], 12)
++
++    def test_new_bucket_does_not_reset_the_total_to_that_bucket(self):
++        self.load([health('a', 100, [10]), health('b', 200, [12, 1])])
++        self.assertEqual(self.quality()['summary']['storage_delta'], 3)
++
++    def test_interleaved_servers_are_independent_cumulative_streams(self):
++        self.load([health('a1', 100, [10], instance=101), health('b1', 110, [100], instance=202),
++                   health('a2', 200, [15], instance=101), health('b2', 210, [107], instance=202)])
++        self.assertEqual(self.quality()['summary']['storage_delta'], 12)
++
++    def test_same_instance_token_in_different_worlds_is_not_one_stream(self):
++        self.load([health('a1', 100, [10], world='a'), health('b1', 110, [100], world='b'),
++                   health('a2', 200, [15], world='a'), health('b2', 210, [107], world='b')])
++        self.assertEqual(self.quality()['summary']['storage_delta'], 12)
++
++    def test_period_uses_each_streams_own_prior_baseline_and_is_read_only(self):
++        self.load([health('a1', 90, [10], instance=101), health('b1', 95, [100], instance=202),
++                   health('a2', 100, [15], instance=101), health('b2', 150, [107], instance=202),
++                   health('excluded', 200, [1000], instance=101)])
++        before = logical_fingerprint(self.db)
++        self.assertEqual(self.quality({'from_utc_ms': 100, 'to_utc_ms': 200})['summary']['storage_delta'], 12)
++        self.assertEqual(logical_fingerprint(self.db), before)
++
++    def test_generation_changes_and_counter_reversal_are_not_negative_usage(self):
++        self.load([health('a', 100, [10]), health('b', 110, [15]),
++                   health('reset', 120, [0], generation=2), health('c', 130, [4], generation=2),
++                   health('reversed', 140, [2], generation=2), health('d', 150, [5], generation=2)])
++        result = self.quality()
++        self.assertEqual(result['summary']['storage_delta'], 12)
++        self.assertIn('STORAGE_GENERATION_CHANGED', result['quality_flags'])
++        self.assertIn('STORAGE_COUNTER_REVERSED', result['quality_flags'])
++
++    def test_truncated_snapshot_does_not_create_a_false_drop_or_rebound(self):
++        self.load([health('a', 100, [10, 20]), health('cut', 110, [15], omitted=1),
++                   health('b', 120, [20, 30]), health('c', 130, [22, 31])])
++        result = self.quality()
++        self.assertEqual(result['summary']['storage_delta'], 3)
++        self.assertIn('STORAGE_SNAPSHOT_INCOMPLETE', result['quality_flags'])
++
++    def test_unknown_producer_is_not_joined_across_samples(self):
++        self.load([health('a', 100, [10], instance=None), health('b', 110, [100], instance=None)])
++        result = self.quality()
++        self.assertIsNone(result['summary']['storage_delta'])
++        self.assertIn('STORAGE_PRODUCER_UNKNOWN', result['quality_flags'])
++
++    def test_dropped_page_observations_and_malformed_counts_are_incomplete(self):
++        dropped = health('dropped', 110, [15])
++        dropped['storage']['droppedPageObservations'] = 1
++        malformed = health('invalid', 120, [True])
++        self.load([health('a', 100, [10]), dropped, malformed])
++        result = self.quality()
++        self.assertIsNone(result['summary']['storage_delta'])
++        self.assertIn('STORAGE_SNAPSHOT_INCOMPLETE', result['quality_flags'])
++        totals = [row[0] for row in self.db.execute('SELECT cumulative FROM metric_windows ORDER BY observed_at_ms')]
++        self.assertEqual(totals, [10, None, None])
++
++    def test_baseline_absence_is_unknown_but_equal_complete_samples_mean_zero(self):
++        self.load([health('a', 100, [10]), health('b', 110, [10])])
++        result = self.quality({'to_utc_ms': 110})
++        self.assertIsNone(result['summary']['storage_delta'])
++        self.assertIn('STORAGE_BASELINE_MISSING', result['quality_flags'])
++        self.assertEqual(self.quality({'from_utc_ms': 110})['summary']['storage_delta'], 0)
++
++    def test_safe_raw_retains_only_typed_producer_and_bucket_evidence(self):
++        doc = health('a', 100, [10, 20, 30], omitted=2)
++        doc['storage']['private_field'] = 'DO_NOT_EXPORT_PRIVATE_VALUE'
++        self.load([doc])
++        raw = json.loads(self.db.execute('SELECT body_json FROM raw_records').fetchone()[0])
++        self.assertEqual(raw.get('omittedStorageBuckets'), 2)
++        self.assertEqual(raw['storage'].get('instanceToken'), 101)
++        self.assertIs(raw['storage'].get('instanceTokenKnown'), True)
++        self.assertEqual(raw['storage']['buckets'][2].get('methodName'), 'Activity')
++        self.assertNotIn('DO_NOT_EXPORT_PRIVATE_VALUE', json.dumps(raw))
++
++
++if __name__ == '__main__':
++    unittest.main()
