@@ -67,7 +67,8 @@ script OperatorOperationLogic extends Logic
 			runData, pendingData, assets, true)
 		if not evaluated.ok then return evaluated end
 		local impact = _OperatorAssetMutationLogic:BuildReclaimImpact(read.domains.Inventory.data, characterData, runData, pendingData, evaluated.changes)
-		local disclosedRisk = evaluated.highRisk or impact.endedRunId ~= "" or impact.wouldUnequip == true
+		local endedRunId = impact.endedRunId or ""
+		local disclosedRisk = evaluated.highRisk == true or endedRunId ~= "" or impact.wouldUnequip == true
 		for _, change in ipairs(evaluated.changes) do
 			if change.kind == "EQUIPMENT" then
 				change.forecastRunId = impact.endedRunId
@@ -82,8 +83,8 @@ script OperatorOperationLogic extends Logic
 			caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80), allowEquipped = true,
 			highRisk = disclosedRisk, changes = evaluated.changes, domainKeys = evaluated.domainKeys, impact = impact,
 			resetEpoch = read.domains.PlayerCore.data.resetEpoch, operationId = operationId }
-		self.Previews[previewId] = { actorUserId = userId, actorProfileCode = actor.profileCode, expires = _UtcSchedulePolicyLogic:NowUtcMs()
-			+ _OperatorAccountFieldCatalogLogic:PreviewTtlMs(), plan = plan }
+		self:RememberPreview(previewId, { actorUserId = userId, actorProfileCode = actor.profileCode, expires = _UtcSchedulePolicyLogic:NowUtcMs()
+			+ _OperatorAccountFieldCatalogLogic:PreviewTtlMs(), plan = plan })
 		log("DE-OPS RECLAIM_PREVIEW id=" .. previewId .. " target=" .. profileCode .. " lines=" .. tostring(#assets))
 		return { ok = true, code = "OK", previewId = previewId, operationId = operationId, expiresAtUtcMs = self.Previews[previewId].expires,
 			highRisk = disclosedRisk, changes = evaluated.changes, impact = impact, targetProfileCode = profileCode,
@@ -149,6 +150,9 @@ script OperatorOperationLogic extends Logic
 	method table Commit(string userId, table request)
 		local preview = self.Previews[request.previewId or ""]
 		if preview == nil or preview.actorUserId ~= userId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
+			local stored = 0
+			for key, entry in pairs(self.Previews or {}) do if key ~= nil and entry ~= nil then stored = stored + 1 end end
+			log("DE-OPS PREVIEW_MISS id=" .. tostring(request.previewId) .. " stored=" .. tostring(stored))
 			return { ok = false, code = "PREVIEW_STALE" }
 		end
 		local clientActionId = request.clientActionId or ""
@@ -158,9 +162,10 @@ script OperatorOperationLogic extends Logic
 		local bindKey = _OperatorAccountAuditStorageLogic:EventKey("", "BIND", clientActionId)
 		local bound = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, bindKey)
 		if not bound.ok then return bound end
-		if not bound.missing then
+		if not bound.missing and (bound.value or "") ~= "" then
 			local success, data = pcall(function() return _HttpService:JSONDecode(bound.value) end)
 			if success and type(data) == "table" and data.operationId ~= nil then return self:Resume(userId, data.operationId) end
+			log("DE-OPS PREVIEW_BIND_REJECT id=" .. tostring(request.previewId))
 			return { ok = false, code = "PREVIEW_STALE" }
 		end
 		local plan = preview.plan
@@ -174,7 +179,7 @@ script OperatorOperationLogic extends Logic
 			worldId = Environment.WorldId, environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER" }
 		local intentKey = _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", "")
 		local savedIntent = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, intentKey, intent)
-		if not savedIntent.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", auditState = "FAILED" } end
+		if not savedIntent.ok then return { ok = false, code = savedIntent.code or "AUDIT_UNAVAILABLE", auditState = "FAILED", nativeCode = savedIntent.nativeCode } end
 		local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey, { phase = "BIND", operationId = operationId, clientActionId = clientActionId })
 		if not boundWrite.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = operationId } end
 		local job = { kind = "DE_OPERATOR_OPERATION", schemaVersion = 1, id = operationId, action = plan.action, state = "READY",
@@ -187,7 +192,7 @@ script OperatorOperationLogic extends Logic
 			local code = linked.code == "AUDIT_CAPACITY_EXCEEDED" and linked.code or "INBOX_LINK_PENDING"
 			return { ok = false, code = code, operationId = operationId, effectState = "READY", auditState = "INTENT_COMMITTED" }
 		end
-		self.Previews[request.previewId] = nil
+		self:ForgetPreview(request.previewId)
 		local owner = self:FindOwner(plan.targetProfileCode)
 		if owner == nil then
 			job.state = "WAITING_TARGET"
@@ -573,8 +578,8 @@ script OperatorOperationLogic extends Logic
 		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", 180)
 		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local previewId = _UtilLogic:NewGuid()
-		self.Previews[previewId] = { actorUserId = userId, expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs(),
-			kind = "RESTORE", sourceOperationId = sourceOperationId, reason = reason, targetProfileCode = targetProfile }
+		self:RememberPreview(previewId, { actorUserId = userId, expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs(),
+			kind = "RESTORE", sourceOperationId = sourceOperationId, reason = reason, targetProfileCode = targetProfile })
 		return { ok = true, code = "OK", previewId = previewId, sourceOperationId = sourceOperationId, targetProfileCode = targetProfile,
 			changes = sourceReceipt.data.changes, expiresAtUtcMs = self.Previews[previewId].expires,
 			notRestored = "장착 관계, 탐험, 자동 탐험, 보상, 에너지는 되돌리지 않습니다. 장비는 잠금 해제 상태로 돌아갑니다." }
@@ -590,7 +595,7 @@ script OperatorOperationLogic extends Logic
 		local clientActionId = request.clientActionId or ""
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local result = self:Restore(userId, preview.sourceOperationId, preview.reason)
-		if result.ok then self.Previews[request.previewId] = nil end
+		if result.ok then self:ForgetPreview(request.previewId) end
 		return result
 	end
 
@@ -621,6 +626,21 @@ script OperatorOperationLogic extends Logic
 			profileCode = request.actorProfileCode
 		end
 		return _OperatorAccountAuditStorageLogic:List(profileCode, request)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberPreview(string previewId, table entry)
+		-- Property tables keep the value only when the whole table is written back.
+		local stored = self.Previews
+		stored[previewId] = entry
+		self.Previews = stored
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ForgetPreview(string previewId)
+		local stored = self.Previews
+		stored[previewId] = nil
+		self.Previews = stored
 	end
 
 	@ExecSpace("ServerOnly")

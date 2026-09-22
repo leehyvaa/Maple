@@ -235,7 +235,14 @@ script OperatorCommandLogic extends Logic
 		table.sort(flags, function(a, b) return a.flagId < b.flagId end)
 		table.sort(messages, function(a, b) return a.messageId < b.messageId end)
 		local campaigns = _GlobalMailCampaignLogic:LoadCampaigns().campaigns or {}
-		return { events = events, flags = flags, messages = messages, campaigns = campaigns,
+		local mailTemplates = {}
+		if _MailCatalogLogic:EnsureLoaded() then
+			for id, template in pairs(_MailCatalogLogic.MailTemplates or {}) do
+				if template.enabled == true then table.insert(mailTemplates, { templateId = id, title = template.title, sender = template.sender, retentionDays = template.retentionDays }) end
+			end
+			table.sort(mailTemplates, function(a, b) return a.title < b.title end)
+		end
+		return { events = events, flags = flags, messages = messages, campaigns = campaigns, mailTemplates = mailTemplates,
 			audit = _OperatorAuditStorageLogic:BuildSnapshot(), eventRevision = _LiveOpsCatalogLogic.EventStorageRevision,
 			announcementRevision = _LiveOpsCatalogLogic.AnnouncementStorageRevision }
 	end

@@ -265,9 +265,11 @@ script OperatorCompensationMailLogic extends Logic
 		local payload = snapshot.payload
 		payload.operatorReason = reason
 		payload.caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80)
-		self.Previews[previewId] = { actorUserId = operatorUserId, recipientUserId = resolved.userId, targetProfileCode = resolved.profileCode,
+		local stored = self.Previews
+		stored[previewId] = { actorUserId = operatorUserId, recipientUserId = resolved.userId, targetProfileCode = resolved.profileCode,
 			templateId = request.templateId, payload = payload, deliveryId = deliveryId,
 			expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs() }
+		self.Previews = stored
 		return { ok = true, code = "OK", previewId = previewId, deliveryId = deliveryId, targetProfileCode = resolved.profileCode,
 			title = payload.title, message = payload.message, attachmentJson = payload.attachmentJson,
 			retentionDays = payload.retentionDays, expiresAtUtcMs = self.Previews[previewId].expires }
@@ -284,7 +286,11 @@ script OperatorCompensationMailLogic extends Logic
 		local clientActionId = request.clientActionId or ""
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local result = self:QueueFrozen(operatorUserId, preview.recipientUserId, preview.targetProfileCode, preview.payload, preview.deliveryId)
-		if result.ok then self.Previews[request.previewId] = nil end
+		if result.ok then
+			local stored = self.Previews
+			stored[request.previewId] = nil
+			self.Previews = stored
+		end
 		result.targetProfileCode = preview.targetProfileCode
 		return result
 	end

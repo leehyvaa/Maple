@@ -73,7 +73,7 @@ function author(b) {
   b.textInput(host + '/GridPage/SearchInput', { pos: [-40, 90], rect_size: [520, 88], font_size: 24, placeholder: '', char_limit: 64, bg_color: WHITE });
   b.patchComponent(host + '/GridPage/SearchInput', 'MOD.Core.TextGUIRendererInputComponent', { Text: '', AutoClear: false });
   b.patchComponent(host + '/GridPage/SearchInput', T, { Font: 'Maple', FontSize: 24, IsLocalizationKey: false, FontColor: rgba(INK) });
-  text(host + '/GridPage/SearchLabel', '검색어', [-360, 140], [160, 32], MUTED, 'left', 21);
+  text(host + '/GridPage/SearchLabel', '검색어', [-40, 148], [240, 32], MUTED, 'left', 21);
   button(host + '/GridPage/SearchButton', '검색', [300, 90], [140, 88], 'primary');
   button(host + '/GridPage/RefreshButton', '새로고침', [470, 90], [180, 88], 'secondary');
   button(host + '/GridPage/FilterButton', '필터', [680, 90], [140, 88], 'secondary');
@@ -87,13 +87,13 @@ function author(b) {
   });
   for (const extra of ['Row4', 'Row5']) if (b.find(host + '/GridPage/' + extra)) b.remove(host + '/GridPage/' + extra);
   for (let row = 1; row <= 3; row += 1) {
-    const y = -80 - (row - 1) * 88;
-    button(host + '/GridPage/Row' + row, '', [0, y], [1640, 88], 'row');
+    const y = -72 - (row - 1) * 76;
+    button(host + '/GridPage/Row' + row, '', [0, y], [1640, 72], 'row');
     columns.forEach(([name, , x, width, align]) => text(host + '/GridPage/Row' + row + '/' + name, '', [x, 0], [width - 12, 64], INK, align, 24));
   }
-  text(host + '/GridPage/Coverage', '계정을 확인하고 있습니다.', [-360, -300], [900, 48], MUTED, 'left', 21);
-  button(host + '/GridPage/PrevPage', '이전', [360, -300], [160, 88], 'secondary');
-  button(host + '/GridPage/NextPage', '다음', [560, -300], [160, 88], 'secondary');
+  text(host + '/GridPage/Coverage', '계정을 확인하고 있습니다.', [-360, -340], [900, 40], MUTED, 'left', 21);
+  button(host + '/GridPage/PrevPage', '이전', [360, -340], [160, 72], 'secondary');
+  button(host + '/GridPage/NextPage', '다음', [560, -340], [160, 72], 'secondary');
   b.panel(host + '/GridPage/FilterEditor', { pos: [0, 80], rect_size: [1640, 180], color: '#EFF6FF', alpha: 1, enable: false });
   b.textInput(host + '/GridPage/FilterEditor/Field', { pos: [-560, 20], rect_size: [280, 88], font_size: 22, placeholder: '', char_limit: 40, bg_color: WHITE });
   b.textInput(host + '/GridPage/FilterEditor/Value', { pos: [40, 20], rect_size: [360, 88], font_size: 22, placeholder: '', char_limit: 40, bg_color: WHITE });
@@ -135,7 +135,7 @@ function author(b) {
     ['Roles', '역할', -520, -80], ['Export', '계정 데이터 내보내기', -140, -80], ['Diagnostics', '진단', 280, -80], ['Tests', '테스트 도구', 600, -80],
     ['Console', '고급 콘솔', 0, -220],
   ];
-  tools.forEach(([name, label, x, y]) => button(host + '/ToolsPage/' + name, label, [x, y], [320, 88], name === 'Console' || name === 'Tests' ? 'secondary' : 'primary'));
+  tools.forEach(([name, label, x, y]) => button(host + '/ToolsPage/' + name, label, [x, y], [320, 88], name === 'Console' ? 'secondary' : 'primary'));
   text(host + '/ToolsPage/Hint', '테스트 도구는 Maker에서만 동작합니다. 게시 빌드에서는 서버가 거절합니다.', [0, -320], [1400, 48], MUTED, 'center', 21);
   if (b.find(w + '/StatusText')) {
     b.patch(w + '/StatusText', { pos: [0, -470], rect_size: [1600, 40] });

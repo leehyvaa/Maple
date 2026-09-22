@@ -10,6 +10,8 @@ from mlua_test_harness import create_harness
 class LiveReplayUIRegression(unittest.TestCase):
     def setUp(self):
         self.h=create_harness(); self.lua=self.h.lua
+        self.h.load_class('SupportInquiryPolicyLogic')
+        self.h.load_class('SupportDiagnosticLogic')
         self.h.load_class('LiveAutoExplorationUILogic')
         self.lua.execute('''
             live=_LiveAutoExplorationUILogic
@@ -35,6 +37,20 @@ class LiveReplayUIRegression(unittest.TestCase):
                 return live:HandleResult(view,'ManualCommand',{ok=ok,code=code,
                     clientActionId=view.PendingRequestId,payloadJson=_HttpService:JSONEncode(payload or {schemaVersion=1})})
             end
+        ''')
+
+    def test_request_dispatch_records_real_diagnostic_without_capture_failure(self):
+        self.lua.execute('''
+            view.RequestPhase='IDLE'
+            live:Send(view,'AUTO_TAKEOVER','')
+            assert(#requests==1)
+            local diagnostic=_SupportDiagnosticLogic
+            assert(diagnostic._T==nil or diagnostic._T.captureFailed~=true)
+            assert(#diagnostic.Entries==1)
+            local row=diagnostic.Entries[1]
+            assert(row.action=='ManualCommand' and row.status=='REQUEST')
+            assert(row.detail.subjectKind=='JOB' and row.detail.subjectId=='job')
+            assert(row.detail.requestId==view.PendingRequestId)
         ''')
 
     def test_replay_completion_is_queued_until_takeover_request_finishes(self):
