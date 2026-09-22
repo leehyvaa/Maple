@@ -83,6 +83,8 @@ const monsters = monsterRows.map((row) => {
   const attackIntervalMs = integerField(row.attackIntervalMs, `${row.monsterId}.attackIntervalMs`);
   return {
     id: row.monsterId,
+    experience_by_dungeon_grade: Object.fromEntries(["LOW", "MID", "HIGH", "TOP"].map(grade =>
+      [grade, integerField(row["experience" + grade], `${row.monsterId}.experience${grade}`)])),
     name: row.displayName,
     grade: row.sourceGrade,
     theme,

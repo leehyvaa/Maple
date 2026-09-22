@@ -355,6 +355,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			view.AbandonButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.abandon_button")
 			view.Handlers.abandon = view.AbandonButton.Entity:ConnectEvent(ButtonClickEvent, function()
 				if view.RequestPhase ~= "IDLE" or view.AutoReplayActive then return end
+				view._T.BagDiscard = nil
 				if isvalid(view.AbandonConfirmRoot) then
 					if isvalid(view.AbandonConfirmTitle) then
 						view.AbandonConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.manual.abandon_title")
@@ -376,6 +377,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		if isvalid(view.AbandonConfirmYesButton) and isvalid(view.AbandonConfirmYesButton.Entity) then
 			view.Handlers.abandonYes = view.AbandonConfirmYesButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				if _ManualExplorationBagUILogic:ResolveDiscard(view, true) then return end
 				if isvalid(view.AbandonConfirmRoot) then
 					view.AbandonConfirmRoot.Enable = false
 					view.AbandonConfirmOpen = false
@@ -386,6 +388,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		if isvalid(view.AbandonConfirmNoButton) and isvalid(view.AbandonConfirmNoButton.Entity) then
 			view.Handlers.abandonNo = view.AbandonConfirmNoButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				if _ManualExplorationBagUILogic:ResolveDiscard(view, false) then return end
 				if isvalid(view.AbandonConfirmRoot) then
 					view.AbandonConfirmRoot.Enable = false
 					view.AbandonConfirmOpen = false
@@ -539,6 +542,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		view:ClearPresentationTimers()
+		_ManualExplorationBagUILogic:CancelDrag(view)
+		view._T.BagDiscard = nil
+		if isvalid(view.AbandonConfirmRoot) then view.AbandonConfirmRoot.Enable = false end
+		view.AbandonConfirmOpen = false
 		if isvalid(view.ScreenRoot) then
 			view.ScreenRoot.Enable = false
 		end

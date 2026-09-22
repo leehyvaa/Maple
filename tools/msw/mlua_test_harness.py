@@ -184,7 +184,7 @@ def create_harness():
         exploration_values = {row['ruleId']: int(row['value']) for row in csv.DictReader(rows)}
     lua.globals()._ExplorationRuleCatalogLogic = lua.table_from({
         'GetInteger': lambda _, key: exploration_values[key]})
-    for name in ['OperationalRequestApplicationLogic', 'DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
+    for name in ['DungeonExperienceLogic', 'OperationalRequestApplicationLogic', 'DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
                  'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
                  'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',

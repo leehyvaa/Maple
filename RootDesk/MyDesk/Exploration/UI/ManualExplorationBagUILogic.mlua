@@ -1,0 +1,162 @@
+@Logic
+script ManualExplorationBagUILogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method boolean CanEdit(ManualExplorationUILogic view)
+		-- Replays and unresolved activities cannot mutate the carried bag.
+		local party = view:GetPlayerParty()
+		return view.SessionActive and not view.AutoReplayActive and view.RequestPhase == "IDLE"
+			and _LiveAutoExplorationUILogic.JobId == ""
+			and (view.Manual == nil or view.Manual.preparedCombat == nil)
+			and not view.AbandonConfirmOpen and not view.NodeFunctionChoiceOpen
+			and party ~= nil and party.state == "ACTIVE"
+			and party.bossEngaged ~= true and party.pendingNodeBattle == nil
+			and (party.pendingActivity == nil or party.pendingActivity.kind == "NONE")
+			and (party.pendingEncounter == nil or party.pendingEncounter.kind ~= "SQUAD")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Contains(Entity entity, Vector2 point)
+		-- Hit-test in the target's local coordinate space, including safe-area scaling.
+		if not isvalid(entity) or not entity.EnabledInHierarchy then return false end
+		local transform = entity.UITransformComponent
+		if not isvalid(transform) then return false end
+		local localPoint = _UILogic:ScreenToLocalUIPosition(point, transform)
+		local size = transform.RectSize; local pivot = transform.Pivot
+		return localPoint.x >= -size.x * pivot.x and localPoint.x <= size.x * (1 - pivot.x)
+			and localPoint.y >= -size.y * pivot.y and localPoint.y <= size.y * (1 - pivot.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCell(ManualExplorationUILogic view, Entity entity)
+		-- Disconnect recycled touch subscriptions before their item identity changes.
+		local bindings = view._T.BagTouchHandlers or {}
+		for _, connection in ipairs(bindings[entity] or {}) do
+			if isvalid(entity) then entity:DisconnectEvent(connection.eventType, connection.callback) end
+		end
+		bindings[entity] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireCell(ManualExplorationUILogic view, Entity entity, table row)
+		-- All three pointer phases use the same touch id; a second finger cannot finish a drag.
+		self:ClearCell(view, entity)
+		if row == nil then return end
+		view._T.BagTouchHandlers = view._T.BagTouchHandlers or {}
+		local connections = {}
+		table.insert(connections, { eventType = UITouchDownEvent, callback = entity:ConnectEvent(UITouchDownEvent, function(event)
+			self:BeginDrag(view, entity, row, event.TouchId, event.TouchPoint)
+		end) })
+		table.insert(connections, { eventType = UITouchDragEvent, callback = entity:ConnectEvent(UITouchDragEvent, function(event)
+			self:MoveDrag(view, event.TouchId, event.TouchPoint)
+		end) })
+		table.insert(connections, { eventType = UITouchUpEvent, callback = entity:ConnectEvent(UITouchUpEvent, function(event)
+			self:EndDrag(view, event.TouchId, event.TouchPoint)
+		end) })
+		table.insert(connections, { eventType = UITouchEndDragEvent, callback = entity:ConnectEvent(UITouchEndDragEvent, function(event)
+			self:EndDrag(view, event.TouchId, event.TouchPoint)
+		end) })
+		view._T.BagTouchHandlers[entity] = connections
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginDrag(ManualExplorationUILogic view, Entity entity, table row, integer touchId, Vector2 point)
+		-- Retain the server version at pointer-down so an incoming update cancels a stale gesture.
+		if not self:CanEdit(view) or view._T.BagDrag ~= nil or touchId < -1 then return end
+		view._T.BagDrag = { row = row, entity = entity, touchId = touchId, origin = point,
+			version = view.Run.version, moved = false }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MoveDrag(ManualExplorationUILogic view, integer touchId, Vector2 point)
+		-- A separate ghost avoids moving recycled GridView cells or losing their input receiver.
+		local drag = view._T.BagDrag
+		if drag == nil or drag.touchId ~= touchId then return end
+		if not self:CanEdit(view) or view.Run.version ~= drag.version then self:CancelDrag(view); return end
+		local dx = point.x - drag.origin.x; local dy = point.y - drag.origin.y
+		if not drag.moved and dx * dx + dy * dy < 64 then return end
+		drag.moved = true
+		view.InventoryGridView.UseScroll = false
+		view:SetRunInteractionEnabled(false)
+		local ghost = view.ScreenRoot:GetChildByName("BagDragGhost", false)
+		if isvalid(ghost) then
+			ghost.Enable = true
+			ghost.UITransformComponent.anchoredPosition = _UILogic:ScreenToLocalUIPosition(point, view.ScreenRoot.UITransformComponent)
+			_UILogic:SetSiblingIndex(ghost.UITransformComponent, 1000000)
+			local icon = ghost:GetChildByName("Icon", false)
+			local source = drag.entity:GetChildByName("Icon", false)
+			if isvalid(icon) and isvalid(source) then icon.SpriteGUIRendererComponent.ImageRUID = source.SpriteGUIRendererComponent.ImageRUID end
+		end
+		local trash = view.InventoryRoot:GetChildByName("Trash", false)
+		if isvalid(trash) then trash.SpriteGUIRendererComponent.Color = self:Contains(trash, point)
+			and Color.FromHexCode("#B64335") or Color.FromHexCode("#664E42") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelDrag(ManualExplorationUILogic view)
+		-- Restore scrolling and input even when a response or screen transition interrupts the gesture.
+		view._T.BagDrag = nil
+		if isvalid(view.InventoryGridView) then view.InventoryGridView.UseScroll = true end
+		local ghost = isvalid(view.ScreenRoot) and view.ScreenRoot:GetChildByName("BagDragGhost", false) or nil
+		if isvalid(ghost) then ghost.Enable = false end
+		local trash = isvalid(view.InventoryRoot) and view.InventoryRoot:GetChildByName("Trash", false) or nil
+		if isvalid(trash) then trash.SpriteGUIRendererComponent.Color = Color.FromHexCode("#664E42") end
+		view:SetRunInteractionEnabled(view.SessionActive and view.RequestPhase == "IDLE")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndDrag(ManualExplorationUILogic view, integer touchId, Vector2 point)
+		-- Drop on trash asks for consent; drop on another occupied tile swaps the two types.
+		local drag = view._T.BagDrag
+		if drag == nil or drag.touchId ~= touchId then return end
+		self:CancelDrag(view)
+		if not drag.moved or not self:CanEdit(view) or view.Run.version ~= drag.version then return end
+		local trash = view.InventoryRoot:GetChildByName("Trash", false)
+		if self:Contains(trash, point) then self:AskDiscard(view, drag.row); return end
+		if not self:Contains(view.InventoryGridView.Entity, point) then return end
+		for entity, row in pairs(view._T.InventoryCellRows or {}) do
+			if row.bagKey ~= drag.row.bagKey and self:Contains(entity, point) then
+				view:SendCommand("BAG_SWAP", _HttpService:JSONEncode({ sourceKey = drag.row.bagKey, targetKey = row.bagKey }))
+				log("DE-BAG DROP_SWAP source=" .. tostring(drag.row.bagKey) .. " target=" .. tostring(row.bagKey))
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AskDiscard(ManualExplorationUILogic view, table row)
+		-- Reuse the existing modal owner and wired yes/no buttons for a whole-type discard.
+		if not self:CanEdit(view) or not isvalid(view.AbandonConfirmRoot) then return end
+		view._T.BagDiscard = { key = row.bagKey, version = view.Run.version }
+		local name = row.displayName or ""
+		if row.resourceId ~= nil then
+			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(row.resourceId)
+			if presentation ~= nil then name = presentation.label end
+		end
+		if name == "" then name = "선택한 아이템" end
+		view.AbandonConfirmTitle.Text = "버리시겠습니까?"
+		view.AbandonConfirmBody.Text = name .. " " .. tostring(row.quantity or 0) .. "개를 모두 버립니다.\n버린 아이템은 되찾을 수 없습니다.\n누적 경험치는 그대로 유지됩니다."
+		view.AbandonConfirmYesButton.Entity.TextGUIRendererComponent.Text = "예 (Y)"
+		view.AbandonConfirmNoButton.Entity.TextGUIRendererComponent.Text = "아니요 (N)"
+		view.AbandonConfirmRoot.Enable = true; view.AbandonConfirmOpen = true
+		_UILogic:SetSiblingIndex(view.AbandonConfirmRoot.UITransformComponent, 1000000)
+		view:SetRunInteractionEnabled(true)
+		log("DE-BAG DISCARD_PROMPT key=" .. tostring(row.bagKey) .. " quantity=" .. tostring(row.quantity))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ResolveDiscard(ManualExplorationUILogic view, boolean confirmed)
+		-- No local deletion: only the versioned server response may replace the visible bag.
+		local pending = view._T.BagDiscard
+		if pending == nil then return false end
+		view._T.BagDiscard = nil
+		view.AbandonConfirmRoot.Enable = false; view.AbandonConfirmOpen = false
+		view:SetRunInteractionEnabled(view.RequestPhase == "IDLE")
+		if confirmed and view.Run ~= nil and view.Run.version == pending.version and self:CanEdit(view) then
+			view:SendCommand("BAG_DISCARD", _HttpService:JSONEncode({ sourceKey = pending.key }))
+		elseif confirmed then view.StatusText.Text = "가방 내용이 변경되었습니다. 다시 선택해 주세요." end
+		log("DE-BAG DISCARD_DECISION confirmed=" .. tostring(confirmed))
+		return true
+	end
+
+end

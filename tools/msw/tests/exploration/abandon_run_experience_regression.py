@@ -47,6 +47,10 @@ class AbandonRunExperienceTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        self.h.load_class("DungeonExperienceLogic")
+        self.h.load_class("ManualProgressionCargoSupportLogic")
+        self.h.load_class("ManualRewardSummaryDomainLogic", {"GetOrderedResourceIds"})
+        self.h.load_class("TreasureChestDomainLogic", {"HasKey"})
         self.h.load_class("ManualExplorationCommandDomainLogic", {
             "GetCommandAllowList", "ValidateApplyCommandPreconditions",
             "ResolvePendingActivityGateCode", "ExecuteApplyCommandAction",
@@ -122,6 +126,11 @@ class AbandonRunExperienceTests(unittest.TestCase):
                 end
                 local manual={playerPartyId='P', parties={P=party}, environment=env,
                     state='ACTIVE', turn=1, elapsedTicks=10, decisionTrace={}, dungeonGrade='LOWER'}
+                local bossXp=kind=='DIMENSIONAL' and fixtureGrade.bossExpDimensional
+                    or (kind=='HIDDEN' and fixtureGrade.bossExpHidden
+                    or (kind=='STANDARD' and fixtureGrade.bossExpStandard or 0))
+                party.dungeonExperience={schemaVersion=1,total=120+bossXp,
+                    mining=80,monster=40,boss=bossXp,appliedKeys={}}
                 local before=copy(party)
                 local result=_ManualExplorationCommandDomainLogic:ApplyCommand(
                     manual, 'P', command, '', 3, 'rules', 'rules')
@@ -176,7 +185,7 @@ class AbandonRunExperienceTests(unittest.TestCase):
     def test_abandon_without_boss_keeps_zero_experience(self):
         self.lua.globals().verifyAbandon("NONE", False)
 
-    def test_other_exits_keep_existing_resource_and_boss_experience(self):
+    def test_other_exits_retain_accumulated_activity_experience_once(self):
         for command in ("USE_CENTRAL_GATE", "EMERGENCY_ESCAPE", "ROUT"):
             with self.subTest(command=command):
                 self.lua.globals().exitCommand = command
@@ -187,9 +196,9 @@ class AbandonRunExperienceTests(unittest.TestCase):
                     local expectedBoss=eroded and fixtureGrade.bossExpDimensional
                         or fixtureGrade.bossExpStandard
                     local retainedOre=exitCommand=='USE_CENTRAL_GATE' and 10
-                        or (exitCommand=='EMERGENCY_ESCAPE' and 5 or 0)
+                        or (exitCommand=='EMERGENCY_ESCAPE' and 10 or 0)
                     assert(result.cargo.walletRewards.low_ore==retainedOre)
-                    local expected=expectedBoss + retainedOre*fixtureStructures.RESOURCE_EXP_WEIGHTS.low_ore
+                    local expected=math.floor((120+expectedBoss)*result.cargo.retainedBp/10000)
                     assert(result.cargo.expPerCharacter==expected,
                         exitCommand..' changed existing XP: '..tostring(result.cargo.expPerCharacter)
                             ..' expected '..tostring(expected))

@@ -7,7 +7,9 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		local view = viewIn
 		if view == nil then return end
 		view._T.InventoryCargoSignature = nil
+		_ManualExplorationBagUILogic:CancelDrag(view)
 		for entity, connection in pairs(view.InventoryCellHandlers or {}) do
+			_ManualExplorationBagUILogic:ClearCell(view, entity)
 			if isvalid(entity) and connection ~= nil then
 				entity:DisconnectEvent(ButtonClickEvent, connection)
 			end
@@ -28,7 +30,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		if not isvalid(entity) then return end
 		-- Maker can normalize cloned children with the opaque Inset above Icon/Quantity.
 		-- Reapply the local back-to-front contract on every recycled cell, not just its prefab.
-		for _, layerName in ipairs({ "Inset", "Icon", "ExplorationGradeStrip", "Quantity" }) do
+		for _, layerName in ipairs({ "Inset", "Icon", "ExplorationGradeStrip", "Quantity", "EscapeRank" }) do
 			local layer = entity:GetChildByName(layerName, false)
 			if isvalid(layer) and isvalid(layer.UITransformComponent) then
 				_UILogic:SetSiblingIndex(layer.UITransformComponent, 1000000)
@@ -52,6 +54,16 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		end
 		if entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = "" end
 		local quantity = entity:GetChildByName("Quantity", false)
+		local rank = entity:GetChildByName("EscapeRank", false)
+		if isvalid(rank) then
+			rank.Enable = row ~= nil
+			if row ~= nil then
+				rank.TextGUIRendererComponent.Text = row.runScoped == true and "던전용"
+					or ((row.emergencyRetained == true and "회수 " or "제외 ") .. tostring(row.escapeRank or ""))
+				rank.TextGUIRendererComponent.FontColor = row.emergencyRetained == true
+					and Color.FromHexCode("#285D40") or Color.FromHexCode("#AB382E")
+			end
+		end
 		if row == nil then
 			entity.Enable = true
 			if isvalid(icon) then icon.Enable = false end
@@ -105,6 +117,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			view._T.InventoryCellRows = view._T.InventoryCellRows or {}
 			view._T.InventoryCellRows[entity] = row
 			self:SupportApplyInventoryCell(view, entity, row)
+			_ManualExplorationBagUILogic:WireCell(view, entity, row)
 			local previous = view.InventoryCellHandlers[entity]
 			if previous ~= nil then entity:DisconnectEvent(ButtonClickEvent, previous) end
 			if row ~= nil then
@@ -113,6 +126,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			end
 		end
 		view.InventoryGridView.OnClear = function(index, entity)
+			_ManualExplorationBagUILogic:ClearCell(view, entity)
 			local connection = view.InventoryCellHandlers[entity]
 			if connection ~= nil and isvalid(entity) then entity:DisconnectEvent(ButtonClickEvent, connection) end
 			view.InventoryCellHandlers[entity] = nil

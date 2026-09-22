@@ -1,6 +1,136 @@
 @Logic
 script ManualProgressionCargoSupportLogic extends Logic
 
+	@ExecSpace("ServerOnly")
+	method table BuildOrderedBagRows(table party)
+		-- One canonical type order drives the bag, drag commands and emergency settlement.
+		local rows = {}; local byKey = {}
+		local recovered = party ~= nil and (party.recoveredResources or {}) or {}
+		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+			local quantity = math.max(0, math.floor(recovered[resourceId] or 0))
+			if quantity > 0 then
+				local row = { bagKey = "R:" .. resourceId, resourceId = resourceId, quantity = quantity }
+				table.insert(rows, row); byKey[row.bagKey] = row
+			end
+		end
+		if _TreasureChestDomainLogic:HasKey(party) then
+			local row = { bagKey = "R:treasure_key", resourceId = "treasure_key", quantity = 1, runScoped = true }
+			table.insert(rows, row); byKey[row.bagKey] = row
+		end
+		for _, item in ipairs(party ~= nil and type(party.recoveredItems) == "table" and (party.recoveredItems.rows or {}) or {}) do
+			local key = self:BuildRecoveredItemKey(item)
+			local quantity = math.max(0, math.floor(item.quantity or 0))
+			if key ~= "" and quantity > 0 then
+				local bagKey = "I:" .. key
+				if byKey[bagKey] ~= nil then
+					byKey[bagKey].quantity += quantity
+				else
+					local row = { bagKey = bagKey, itemKey = key, kind = item.kind,
+						templateId = item.templateId, skillId = item.skillId, grade = item.grade,
+						itemLevel = item.itemLevel, displayName = item.displayName or "", quantity = quantity }
+					table.insert(rows, row); byKey[bagKey] = row
+				end
+			end
+		end
+		local ordered = {}; local seen = {}
+		for _, key in ipairs(party ~= nil and (party.cargoOrder or {}) or {}) do
+			if byKey[key] ~= nil and not seen[key] then table.insert(ordered, byKey[key]); seen[key] = true end
+		end
+		for _, row in ipairs(rows) do
+			if not seen[row.bagKey] then table.insert(ordered, row); seen[row.bagKey] = true end
+		end
+		local rank = 0
+		for _, row in ipairs(ordered) do
+			if row.runScoped ~= true then
+				rank = rank + 1
+				row.escapeRank = rank
+				row.emergencyRetained = rank <= 10
+			end
+		end
+		return ordered
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyBagCommand(table manual, string command, string argument)
+		-- The caller checks owner, run version and action id inside the existing ActiveRun transaction.
+		local party = manual ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil or party.state ~= "ACTIVE" or manual.autoMode == true then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		if party.bossEngaged == true or party.pendingNodeBattle ~= nil
+			or (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD")
+			or (party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE") then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		local request = _RequestPayloadCodecLogic:DecodeRequestJson(argument)
+		if type(request) ~= "table" or type(request.sourceKey) ~= "string" then
+			return { ok = false, code = "BAG_ITEM_INVALID" }
+		end
+		local rows = self:BuildOrderedBagRows(party); local source = nil; local target = nil
+		for index, row in ipairs(rows) do
+			if row.bagKey == request.sourceKey then source = index end
+			if row.bagKey == request.targetKey then target = index end
+		end
+		if source == nil then return { ok = false, code = "BAG_ITEM_STALE" } end
+		if command == "BAG_SWAP" then
+			if target == nil or source == target then return { ok = false, code = "BAG_ITEM_STALE" } end
+			rows[source], rows[target] = rows[target], rows[source]
+		elseif command == "BAG_DISCARD" then
+			local row = rows[source]
+			if row.runScoped == true then
+				party.treasureKey.held = false
+			elseif row.resourceId ~= nil then
+				party.recoveredResources[row.resourceId] = 0
+			else
+				local kept = {}
+				for _, item in ipairs(party.recoveredItems.rows or {}) do
+					if self:BuildRecoveredItemKey(item) ~= row.itemKey then table.insert(kept, item) end
+				end
+				party.recoveredItems.rows = #kept > 0 and kept or nil
+			end
+			table.remove(rows, source)
+		else return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
+		local order = {}
+		for _, row in ipairs(rows) do table.insert(order, row.bagKey) end
+		party.cargoOrder = #order > 0 and order or nil
+		log("DE-BAG COMMAND command=" .. command .. " types=" .. tostring(#rows) .. " turn=" .. tostring(manual.turn))
+		return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEmergencyBagSelection(table party)
+		-- Select whole types, never units; dungeon-only keys do not occupy a take-home slot.
+		local selected = {}; local kept = {}; local discarded = {}; local count = 0
+		for _, row in ipairs(self:BuildOrderedBagRows(party)) do
+			if row.runScoped ~= true then
+				count += 1
+				if count <= 10 then selected[row.bagKey] = true; table.insert(kept, row)
+				else table.insert(discarded, row) end
+			end
+		end
+		local receipt = { schemaVersion = 1, typeLimit = 10, keptTypeCount = math.min(10, count), discardedTypeCount = math.max(0, count - 10) }
+		if #kept > 0 then receipt.kept = kept end
+		if #discarded > 0 then receipt.discarded = discarded end
+		return { selected = selected, receipt = receipt }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FilterEmergencyBag(table party, table selected)
+		-- Work on a copy: the immutable settlement receipt retains the original loss audit.
+		local filtered = _AsyncSnapshotLogic:CopyValue(party)
+		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+			if filtered.recoveredResources ~= nil and selected["R:" .. resourceId] ~= true then filtered.recoveredResources[resourceId] = 0 end
+		end
+		if type(filtered.recoveredItems) == "table" then
+			local kept = {}
+			for _, row in ipairs(filtered.recoveredItems.rows or {}) do
+				if selected["I:" .. self:BuildRecoveredItemKey(row)] == true then table.insert(kept, row) end
+			end
+			filtered.recoveredItems.rows = #kept > 0 and kept or nil
+		end
+		return filtered
+	end
+
 	method table CreateRecoveredItems()
 		-- Creates a persistence-safe carried-item ledger; empty row arrays are omitted for MSW JSON encoding.
 		return { schemaVersion = 1, appliedDropKeys = { schemaVersion = 1 } }

@@ -179,7 +179,7 @@
 - **히든 보스 처치는 히든 테이블과 함께 그 몬스터의 `BASE` 테이블도 굴립니다.** 즉 히든 전용 4종 외에 던전 난이도에 맞는 일반 장비·재료도 지급됩니다. 등급 적합성은 정산 등급(`normalEquipmentChanceBp`)과 `MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP` 가산으로 결정됩니다.
 - 일반 드롭은 전투 승리 시 실제 쓰러진 `monsterId`에 기반하여 전투 완료 직후 인-런 카고(`recoveredItems`)에 적재하고 보상 요약 팝업을 표시합니다. 첫 처치는 기준 확률, 2회차 이후 재처치는 50% 배율을 적용합니다.
 - 침략 전용 일반/엘리트는 전투 승패와 무관하게 실제 처치한 개체마다 5%로 파편 3/5/10/15개를 `recoveredResources.dimension_crystal_fragment`에 적재합니다. 행운·재처치 배율은 적용하지 않으며 battle key 중복 처리를 차단합니다. 차원 침략자 보스는 일반 드롭 루프에서 제외하고 `ResolveDimensionalBossBattle`이 `recoveredResources.dimension_crystal` 1개를 한 번 지급합니다. 이 보상도 침식 지점의 탐험 실패 시 전량 소실됩니다.
-- 몬스터별 경험치 값은 저장하지 않습니다. 회수된 자원/아이템과 보스 티어 성과만 탐험 종료 시 경험치로 환산합니다.
+- 일반/정예 경험치는 `MonsterFullData.experienceLOW/MID/HIGH/TOP`에 저장하며 현재 던전 등급으로 조회합니다. `master/monsters.json`의 `experience_by_dungeon_grade`와 생성기를 동기화합니다. 보스 행의 네 값은 0이며 보스는 `SettlementProgressionGradeData`의 티어별 경험치를 별도 누적합니다. 전리품은 경험치를 주지 않습니다.
 
 ### 1.4 몬스터 노드 편성 규칙
 

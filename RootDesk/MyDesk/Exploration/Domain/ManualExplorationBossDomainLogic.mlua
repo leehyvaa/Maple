@@ -223,6 +223,7 @@ script ManualExplorationBossDomainLogic extends Logic
 			party.lastBossTier = "HIDDEN"
 			party.bossContributionBp = bpFull
 			party.bossRewardEligible = true
+			_DungeonExperienceLogic:RecordBoss(run, party, "HIDDEN", bpFull)
 			party.resourceScore = (party.resourceScore or 0) + resourceScore
 			party.rareResourceCount = (party.rareResourceCount or 0) + rareResource
 			local itemBundle = _ManualRewardSummaryDomainLogic:BuildHiddenBossResourceBundle(rareResource)
@@ -282,6 +283,7 @@ script ManualExplorationBossDomainLogic extends Logic
 			dimensional.defeatedByPartyId = party.partyId
 			run.environment.dimensionalBossDefeated = true
 			party.lastBossTier = "DIMENSIONAL"
+			_DungeonExperienceLogic:RecordBoss(run, party, "DIMENSIONAL", 10000)
 			_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, { dimension_crystal = 1 })
 			party.dimensionalBossReward = { schemaVersion = 2, dimensionCrystal = 1 }
 			log("DE-INVASION BOSS_DEFEATED crystal=1 erosionContinues=" .. tostring(run.environment.invasionActive == true))
@@ -594,6 +596,7 @@ script ManualExplorationBossDomainLogic extends Logic
 				participant.lastBossTier = (run.environment ~= nil and run.environment.bossTier or "STANDARD")
 				if won then
 					if entry.rewardEligible then
+						_DungeonExperienceLogic:RecordBoss(run, participant, participant.lastBossTier, contributionBp)
 						local rawScore = math.max(rewardEligibleMinScore,
 							math.floor(rewardFullScore * contributionBp / bpFull))
 						local awardedScore = math.floor(rawScore * bossTierMultiplierBp / bpFull)

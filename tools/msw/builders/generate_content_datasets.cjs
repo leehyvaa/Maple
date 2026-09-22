@@ -149,6 +149,9 @@ const supportedMonsterOperations = new Set([
 ]);
 
 for (const monster of monstersSource) {
+  for (const grade of ["LOW", "MID", "HIGH", "TOP"]) {
+    requiredNumber(monster.experience_by_dungeon_grade?.[grade], `${monster.id}.experience_by_dungeon_grade.${grade}`, { integer: true, min: 0, max: 100000000 });
+  }
   assert(validMonsterGrades.has(monster.grade), `monster ${monster.id} has invalid grade ${monster.grade}`);
   assert(validRanks.has(monster.rank), `monster ${monster.id} has invalid rank ${monster.rank}`);
   assert(validMonsterThemes.has(monster.theme), `monster ${monster.id} has invalid theme ${monster.theme}`);
@@ -213,6 +216,7 @@ const runtimeThemeBySource = {
 };
 const monsters = monstersSource.map((monster) => ({
   monsterId: monster.id,
+  ...Object.fromEntries(["LOW", "MID", "HIGH", "TOP"].map(grade => ["experience" + grade, monster.experience_by_dungeon_grade[grade]])),
   displayName: monster.name,
   sourceGrade: monster.grade,
   sourceGradeOrder: gradeOrderBySource[monster.grade],
@@ -555,7 +559,7 @@ const generatedTables = new Map([
 ]);
 for (const [name, rows] of generatedTables) requireMinimum(manifest, name, rows);
 
-queueCsv("MonsterFullData.csv", ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey"], monsters);
+queueCsv("MonsterFullData.csv", ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey", "experienceLOW", "experienceMID", "experienceHIGH", "experienceTOP"], monsters);
 queueCsv("MonsterEncounterPoolData.csv", ["poolId", "encounterId", "encounterWeight", "slotOrder", "monsterId", "minCount", "maxCount"], monsterEncounterRows);
 queueCsv("DungeonCatalogData.csv", ["dungeonId", "grade", "gradeOrder", "themeId", "displayName", "recommendedPower", "nodeMapId", "nodeCount", "durationMs", "environmentSummary", "enabled"], dungeons);
 queueCsv("DungeonMonsterPoolData.csv", ["dungeonId", "monsterId", "monsterRole", "weight"], dungeonMonsterPoolRows);

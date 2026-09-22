@@ -169,34 +169,10 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientCargo(table party)
-		-- Projects only the local squad's recovered item counts in canonical presentation order.
-		-- Empty rows are omitted: MSW JSONEncode rejects bare `{}` as LuaTableToJsonType.UnknownType.
-		local rows = {}
+		-- The server bag order is shared with emergency escape selection.
+		local rows = _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)
 		local totalItems = 0
-		local recovered = type(party) == "table" and party.recoveredResources or nil
-		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
-			local quantity = math.max(0, math.floor(type(recovered) == "table"
-				and (recovered[resourceId] or 0) or 0))
-			if quantity > 0 then
-				table.insert(rows, { resourceId = resourceId, quantity = quantity })
-				totalItems += quantity
-			end
-		end
-		-- Run-scoped session state, not a recovered resource: a presentation row only, so it never
-		-- reaches settlement (it must not leave the dungeon) yet still lists as a carried item.
-		if _TreasureChestDomainLogic:HasKey(party) then
-			table.insert(rows, { resourceId = "treasure_key", quantity = 1, runScoped = true }); totalItems += 1
-		end
-		for _, item in ipairs(type(party) == "table" and type(party.recoveredItems) == "table"
-			and (party.recoveredItems.rows or {}) or {}) do
-			local quantity = math.max(0, math.floor(item.quantity or 0))
-			if quantity > 0 then
-				table.insert(rows, { itemKey = item.itemKey or "", kind = item.kind or "", templateId = item.templateId or "",
-					skillId = item.skillId or "", grade = item.grade or "", itemLevel = item.itemLevel or 0,
-					displayName = item.displayName or "", quantity = quantity })
-				totalItems += quantity
-			end
-		end
+		for _, row in ipairs(rows) do totalItems += row.quantity or 0 end
 		local cargo = { schemaVersion = 2, totalItems = totalItems }
 		if #rows > 0 then
 			cargo.rows = rows

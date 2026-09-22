@@ -62,6 +62,12 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		
 		local cooperationContext = nil
+		if command == "BAG_SWAP" or command == "BAG_DISCARD" then
+			local bagResult = _ManualProgressionCargoSupportLogic:ApplyBagCommand(data.run.manual, command, argument)
+			if not bagResult.ok then return runState:Failure(bagResult.code, data.version) end
+			-- Sorting and discarding consume neither dungeon time nor supply and cannot trigger NPC actions.
+			return self:SupportBuildManualCommandResult(data, runState, bagResult, nil, command, clientActionId)
+		end
 		if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE" then
 			local proposer = data.run.manual.parties[data.run.manual.playerPartyId]
 			local pending = proposer ~= nil and proposer.pendingEncounter or nil

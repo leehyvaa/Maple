@@ -355,6 +355,12 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local sourceGradeOrder = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterData, row, "sourceGradeOrder", 1, 4)
 			local themeId = _DungeonContentRepositoryParseLogic:NormalizeContentTheme(_DungeonContentRepositoryParseLogic:ReadRequiredString(monsterData, row, "themeId"), state.ContentThemeAliases)
 			local monsterKind = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterData, row, "monsterKind")
+			local experienceByGrade = {}
+			for _, grade in ipairs({ "LOW", "MID", "HIGH", "TOP" }) do
+				local value = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterData, row, "experience" .. grade, 0, 100000000)
+				if value == nil then return _ValidationResultLogic:Fail("DE-DATA MONSTER_XP_INVALID", "MonsterFullData", row, "experience" .. grade) end
+				experienceByGrade[grade] = value
+			end
 			local hp = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterData, row, "hp", 1, 100000000)
 			local attack = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterData, row, "attack", 1, 1000000)
 			local damageType = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterData, row, "damageType")
@@ -382,7 +388,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			end
 			state.Monsters[monsterId] = { monsterId = monsterId, displayName = displayName,
 				sourceGrade = sourceGrade, sourceGradeOrder = sourceGradeOrder, themeId = themeId,
-				monsterKind = monsterKind, hp = hp, attack = attack, damageType = damageType,
+				monsterKind = monsterKind, experienceByGrade = experienceByGrade, hp = hp, attack = attack, damageType = damageType,
 				attackKind = damageType == "MAGIC" and "RANGED" or "MELEE", attackIntervalMs = attackIntervalMs,
 				physicalReductionBp = physicalReductionBp, magicReductionBp = magicReductionBp,
 				dodgeBp = dodgeBp, elementDefense = elementDefense, basicAttack = basicAttack,

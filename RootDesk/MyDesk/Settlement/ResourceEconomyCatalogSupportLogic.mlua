@@ -81,7 +81,7 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 		for _, field in ipairs({ "normalSkillStoneChanceBp", "normalEquipmentChanceBp", "bossSkillStoneChanceBp",
 			"bossEquipmentChanceBp", "bossEquipmentFloorBp", "lowOreNumerator", "lowOreDenominator", "highOreNumerator",
 			"highOreDenominator", "promotionSealChanceBp", "ascensionCoreChanceBp",
-			"extraPromotionSealChanceBp", "skillStoneExperience", "bossExpStandard",
+			"extraPromotionSealChanceBp", "miningExpMin", "miningExpMax", "miningExpMaxBonusBp", "bossExpStandard",
 			"bossExpEmpowered", "bossExpHidden", "bossExpDimensional" }) do
 			entry[field] = tonumber(gradeData:GetCell(row, field))
 		end
@@ -108,12 +108,15 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 		for _, field in ipairs({ "normalSkillStoneChanceBp", "normalEquipmentChanceBp", "bossSkillStoneChanceBp",
 			"bossEquipmentChanceBp", "bossEquipmentFloorBp", "lowOreNumerator", "lowOreDenominator", "highOreNumerator",
 			"highOreDenominator", "promotionSealChanceBp", "ascensionCoreChanceBp",
-			"extraPromotionSealChanceBp", "skillStoneExperience", "bossExpStandard",
+			"extraPromotionSealChanceBp", "miningExpMin", "miningExpMax", "miningExpMaxBonusBp", "bossExpStandard",
 			"bossExpEmpowered", "bossExpHidden", "bossExpDimensional" }) do
 			if entry[field] == nil or entry[field] < 0 or entry[field] ~= math.floor(entry[field]) then
 				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
 					dataSet = "SettlementProgressionGradeData", row = row, column = field }
 			end
+		end
+		if entry.miningExpMax < entry.miningExpMin or entry.miningExpMaxBonusBp > 2000 then
+			return { ok = false, code = "DE-DATA MINING_XP_INVALID", dataSet = "SettlementProgressionGradeData", row = row, column = "miningExpMax" }
 		end
 		if entry.lowOreDenominator < 1 or entry.highOreDenominator < 1 then
 			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
@@ -209,8 +212,7 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 					dataSet = "SettlementRuleData", row = 0, column = ruleId }
 			end
 		end
-		for _, ruleId in ipairs({ "BOSS_DROP_RATE_BANDS", "BOSS_EXP_RATE_BANDS", "EQUIPMENT_EXP_BY_LEVEL",
-			"RESOURCE_EXP_WEIGHTS" }) do
+		for _, ruleId in ipairs({ "BOSS_DROP_RATE_BANDS", "BOSS_EXP_RATE_BANDS" }) do
 			if jsonRules[ruleId] == nil then
 				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",
 					dataSet = "SettlementRuleData", row = 0, column = ruleId }

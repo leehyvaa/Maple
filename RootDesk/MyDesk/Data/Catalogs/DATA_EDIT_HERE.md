@@ -82,9 +82,9 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 수동 탐험 화면 테마·선 굵기·색·캐릭터 좌표·미니게임 경로와 연출 수치 | `ManualPresentationRuleData.csv`, `ManualThemeColorData.csv`, `ManualActorLayoutData.csv`, `ManualMiniGamePatternData.csv`, `ManualStyleColorData.csv` |
 | 몬스터·조우·던전별 이벤트·히든 보스·함정 | `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `MonsterEncounterPoolData.csv`, `MonsterDropData.csv`, `DungeonHiddenBossPoolData.csv`, `EventData.csv`, `EventChoiceData.csv`, `EventPoolData.csv`, `TrapData.csv` |
 | 전투 시뮬레이션 한계·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격 기본값·단위 변환·역할 별칭 | `CombatRuntimeRuleData.csv`, `CombatRoleAliasData.csv` |
-| 마나석 자동 환전 | `SettlementRuleData.csv`의 `MANA_STONE_EXCHANGE_RATES` (하급/중급/상급 100/1,000/10,000 메소). 보전율 적용 후 수량을 환전하고 cargo 영수증으로 경험치 수량을 보존한다 |
+| 마나석 자동 환전 | `SettlementRuleData.csv`의 `MANA_STONE_EXCHANGE_RATES` (하급/중급/상급 100/1,000/10,000 메소). 보전율 적용 후 수량을 환전하고 cargo 영수증으로 환전 수량을 보존한다. 마나석은 경험치를 주지 않는다 |
 | 상위 등급 마나석 추가 드롭 | `ExplorationNumericRuleData.csv`의 `MANA_STONE_GRADE_UP_DROP_CHANCE_BP` (현재 400bp, 허용 300~500bp). 하급/중급 몬스터 대상이며 보상 감쇠 전투는 제외 |
-| 정산·경험치 환산 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
+| 정산·활동 경험치 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
 | 계수 자원·상점·entitlement 검증·월정액·보상 | `ResourceLedgerData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `CommerceRuleData.csv`, `ChampionsRewardData.csv` |
 | 탐험 에너지(자연 회복 상한·회복 간격·출격 비용) | `PlayerResourceRuleData.csv`. `HIGH_ASCENSION_CORE_PITY_FAILURES`는 구 카탈로그 검증 호환값으로만 남고 실제 지급에는 사용하지 않음 |
 | 밸런스 검증 목표 | `BalanceTargetData.csv`. `DAILY_NORMAL_REWARD_RUNS`는 자연 회복의 탐험 환산량(현재 24회분/일)이며 실제 완료 횟수나 일일 제한이 아님. 식별자는 유지하고 `unit=RUN_EQUIVALENTS_PER_DAY`로 구분. 다른 확률·성장·저축 목표는 실측값이 아니며 부록 08의 검증 조건 참고 |
@@ -191,7 +191,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 - `DungeonMonsterPoolData.csv`: 던전별 일반/정예/일반 보스 후보와 가중치.
 - `DungeonHiddenBossPoolData.csv`: 던전별 히든 보스 후보와 가중치. 후보 몬스터는 같은 테마의 `BOSS`여야 합니다.
-- `MonsterDropData.csv`: 몬스터별 `BASE`/`HIDDEN` 아이템 드롭. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 이 파일이 특정 스킬과 확률을 직접 소유합니다. 일반 던전 몬스터는 `BASE` 스킬석 행이 필요하고 히든 보스 후보는 `HIDDEN` 스킬석 행도 필요합니다. 확률은 basis point(`10000=100%`)이며 몬스터별 경험치 열은 만들지 않습니다. 장비 확률·슬롯·레벨 분포는 여기로 옮기지 말고 `SettlementProgressionGradeData.csv`의 공통 장비 규칙을 유지합니다.
+- `MonsterDropData.csv`: 몬스터별 `BASE`/`HIDDEN` 아이템 드롭. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 이 파일이 특정 스킬과 확률을 직접 소유합니다. 일반 던전 몬스터는 `BASE` 스킬석 행이 필요하고 히든 보스 후보는 `HIDDEN` 스킬석 행도 필요합니다. 확률은 basis point(`10000=100%`)이며 일반/정예 경험치는 드롭과 분리된 `MonsterFullData.experienceLOW/MID/HIGH/TOP`으로 설정합니다. 장비 확률·슬롯·레벨 분포는 여기로 옮기지 말고 `SettlementProgressionGradeData.csv`의 공통 장비 규칙을 유지합니다.
   - 숙련의 돌도 이 파일이 소유합니다: `entryId=mastery_stone`, `itemTemplateId=mastery_stone`, `itemKind=MATERIAL`. 일반 몬스터는 `BASE` 1200bp로 1개, 히든 보스는 `HIDDEN` 10000bp로 2~4개입니다. 등급 분화가 없으므로 행은 몬스터당 하나입니다.
 - `EventPoolData.csv`: `dungeonId`별 공용/테마 이벤트 목록. 던전마다 A/B 봉인 이벤트를 정확히 하나씩 포함합니다.
 - 이벤트 선택지 확률은 `ExplorationNumericRuleData.csv`의 `EVENT_CHECK_BASE_BP=2000`, `EVENT_CHECK_RECOMMENDED_BP=7000`, `EVENT_CHECK_SOFT_CAP_BP=8000`, `EVENT_CHECK_CEILING_BP=9500`으로 조정합니다. 권장 스탯은 던전 등급·선택지 난이도·테마를 반영하며, 80% 이후에는 점근식으로 증가폭이 감소합니다. `EventChoiceData.csv`의 `stat`·`aggregation`은 실제 판정과 UI 안내에 함께 사용합니다(`HIGHEST` 최댓값, `AVERAGE` 및 기존 `SENSE_THREE_MEMBER` 평균, `SUM`/`TOTAL` 총합). 총합은 권장치에도 인원수를 곱합니다. 안내 문구는 `LocaleAdventureData.csv`의 `ui.manual.event.check.*`·`ui.manual.event.aggregate.*`에서 수정합니다.
@@ -466,3 +466,16 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 ### 고유스킬 선택과 전승 (2026-09-21)
 
 `UniqueSkillEvolutionData`의 10계통×5단계에서 승급마다 하나를 해금한다. 계통 ID·최고 해금 단계·장착 단계 ID는 각각 `uniqueSkillId`·`uniqueSkillLevel`·`equippedUniqueSkillId`로 저장한다. `RETIREMENT_MIN_SKILL_LEVEL=1`: 은퇴 시 해금한 고유 또는 장착한 일반 중 1~4등급을 그대로 전승하며 5등급은 제외한다. `RequestEquipUniqueSkill` 속도 제한과 `DataSetManifestData` 행 수를 함께 유지한다. 전승 액티브/혼합은 기본 고유와 공유 MP 3을 사용하고 발동 가능한 항목을 순환한다.
+
+
+## 활동 경험치 조정 (2026-09-22)
+
+- 일반/정예 1마리: `MonsterFullData.csv`의 `experienceLOW/MID/HIGH/TOP`. 현재 던전 등급 기준 0~100,000,000 정수. `master/monsters.json`의 `experience_by_dungeon_grade`와 함께 수정합니다. 보스 행은 0이며 별도 티어 규칙을 씁니다.
+- 채광 1단계: `SettlementProgressionGradeData.csv`의 `miningExpMin/miningExpMax` 및 `miningExpMaxBonusBp`(0~2000, 2000=최고 성적 1.2배). 기본 범위는 하급 30~50, 중급 110~180, 상급 320~520, 최상급 800~1300입니다.
+- 보스: 같은 표의 `bossExpStandard/Empowered/Hidden/Dimensional`과 `SettlementRuleData.BOSS_EXP_RATE_BANDS`.
+- `skillStoneExperience=0`은 사용하지 않는 호환 열입니다. `RESOURCE_EXP_WEIGHTS`·`EQUIPMENT_EXP_BY_LEVEL`은 비활성 폐기 규칙입니다. 자원·장비·스킬석은 경험치를 주지 않습니다.
+- 누적 후 최종 탈출 보존율만큼 지급합니다. 수치는 초기 튜닝값이며 부록 12 §1.3과 시뮬레이터로 검증합니다.
+
+### 비상 탈출 (2026-09-22)
+
+`ExplorationNumericRuleData.MANUAL_ESCAPE_RETAINED_REWARD_BP=10000`은 경험치와 선택된 종류의 전량 보전을 뜻합니다. 아이템은 `ManualProgressionCargoSupportLogic`의 서버 가방 순서 상위 10종류만 회수합니다. 종류별 수량 차감률로 50%를 다시 적용하지 않습니다. 마나석도 선택된 종류만 환전되며 버리기는 경험치를 차감하지 않습니다.
