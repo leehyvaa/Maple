@@ -290,6 +290,56 @@ class RuntimeAdapter:
                 result.add(dungeon_id)
         return result
 
+    def _install_bootstrap_snapshot_compatibility(self, case: Any) -> None:
+        """Install authored dependencies/native ports added after the shared bootstrap probe.
+
+        The balance runtime may execute older frozen snapshots as well as the current
+        project snapshot.  Only load classes that are actually present in that
+        snapshot and keep engine-port shims local to this offline host.
+        """
+        snapshot_names = {Path(relative).name for relative in self.snapshot.manifest.get("files", {})}
+        for compatibility_class in (
+                "MonsterSkillCatalogLogic", "SkillSelectionPolicyLogic", "LiveOpsJournalStorageLogic",
+                "OperatorOperationReceiptLogic"):
+            if compatibility_class + ".mlua" not in snapshot_names:
+                continue
+            compatibility = self._bootstrap._reload(case, compatibility_class)
+            if compatibility.IsServer is None:
+                compatibility.IsServer = lambda _: True
+        if "LiveOpsJournalStorageLogic.mlua" not in snapshot_names:
+            return
+        case.lua.execute(r'''
+            if DataStorageKeyInfo == nil then
+                function DataStorageKeyInfo(key, scope, tag)
+                    return {Key=key, Scope=scope or '', Tag=tag or ''}
+                end
+            end
+            if _DataStorageService.__balanceOriginalGetUserDataStorage == nil then
+                _DataStorageService.__balanceOriginalGetUserDataStorage = _DataStorageService.GetUserDataStorage
+                _DataStorageService.GetUserDataStorage = function(self, id)
+                    local storage = self:__balanceOriginalGetUserDataStorage(id)
+                    if storage.TransactSetByInfoAndWait == nil then
+                        function storage:TransactSetByInfoAndWait(tagged)
+                            local values, byKey = {}, {}
+                            for info, raw in pairs(tagged or {}) do
+                                local key = info.Key or ''
+                                values[key] = raw
+                                byKey[key] = info
+                            end
+                            local code, keys = self:TransactSetAndWait(values)
+                            if code ~= 0 then return code, {} end
+                            local saved = {}
+                            for _, key in ipairs(keys or {}) do
+                                table.insert(saved, byKey[key] or DataStorageKeyInfo(key, '', ''))
+                            end
+                            return code, saved
+                        end
+                    end
+                    return storage
+                end
+            end
+        ''')
+
     def capabilities(self) -> dict[str, Any]:
         authored_actions = [
             "ACK_LEAGUE_SETTLEMENT", "BEGIN_LEAGUE_MATCH", "CANCEL_LIFECYCLE_JOB",
@@ -375,6 +425,7 @@ class RuntimeAdapter:
 
         with self._modules.scope():
             case = self._bootstrap.bootstrap_case(profile=profile_code)
+            self._install_bootstrap_snapshot_compatibility(case)
             g = case.lua.globals()
             context = {
                 "utcMs": int(g.DateTime.UtcNow.Elapsed),

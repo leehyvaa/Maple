@@ -42,6 +42,7 @@ def produce_replays(hit_points: int, count: int) -> list[dict]:
     h, lua = case.h, case.lua
     h.load_class("MasterDataValueLogic", {"CopyJsonSafe", "CopyValue"})
     h.load_class("HeadlessCombatEngagementLogic")
+    h.load_class("MonsterSkillCombatLogic")
     h.classes.pop("HeadlessCombatLogic")
     h.load_class("HeadlessCombatLogic", {
         "RunBattleTickLoop", "IsBattleActionStepDue", "FindNextRelevantBattleTick",
@@ -137,6 +138,7 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
     h.classes.pop("MasterDataValueLogic", None)
     h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "IsInteger", "ContainsEveryKey"})
     h.load_class("LiveOpsJournalStorageLogic")
+    h.load_class("OperatorOperationReceiptLogic", {"Normalize", "ValidKey"})
     h.load_class("PlayerSaveCoordinatorComponent")
     h.load_class("PlayerDBManagerComponent", {"SaveDomainsAtomicAndWait", "MarkDomainsDirty", "BlockUnsafeSaves"})
     h.load_class("PersistenceBootstrapWriteBatchLogic", {"ReportAutosaveWriteBudget", "EvaluateAutosaveWriteBudget"})

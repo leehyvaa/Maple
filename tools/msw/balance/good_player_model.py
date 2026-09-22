@@ -444,6 +444,68 @@ def _unique_power(snapshot: CatalogSnapshot, promotion: int, member_count: int) 
     return 0
 
 
+def _slot_unlock_count(snapshot: CatalogSnapshot, promotion: int) -> int:
+    unlocked = 0
+    for row in sorted(snapshot.rows("SkillSlotUnlockData"), key=lambda item: int(item["minPromotion"])):
+        if str(row.get("enabled", "true")).lower() != "true":
+            continue
+        if promotion >= int(row["minPromotion"]):
+            unlocked = int(row["slotCount"])
+    return unlocked
+
+
+def _minimum_slot_skill_power(snapshot: CatalogSnapshot, promotion: int) -> int:
+    grade_rows = [row for row in snapshot.rows("SkillGradeRollData")
+                  if str(row.get("enabled", "true")).lower() == "true"
+                  and int(row["promotion"]) == promotion]
+    if not grade_rows:
+        return 0
+    grade_rows.sort(key=lambda row: int(row["sortOrder"]))
+    grade = str(grade_rows[0]["grade"]).upper()
+    for row in snapshot.rows("SkillPowerScoreData"):
+        if row.get("sourceKind") == "SLOT_GRADE" and str(row.get("sourceKey", "")).upper() == grade:
+            return int(row["powerScore"])
+    return 0
+
+
+def _level_skill_chance(snapshot: CatalogSnapshot, level: int) -> float:
+    for row in snapshot.rows("LevelGrowthData"):
+        if int(row["level"]) == level:
+            return float(row.get("generalSkillChance", 0) or 0) / 100.0
+    return 0.0
+
+
+def _advance_skill_state(snapshot: CatalogSnapshot, distribution: dict[tuple[int, tuple[int, ...]], float],
+                         promotion: int, resolved_level: int) -> dict[tuple[int, tuple[int, ...]], float]:
+    """Expected auto-skill state using authored offer chance/fail-streak and a conservative minimum grade."""
+    unlocked = _slot_unlock_count(snapshot, promotion)
+    offered_power = _minimum_slot_skill_power(snapshot, promotion)
+    base = _level_skill_chance(snapshot, resolved_level)
+    result: dict[tuple[int, tuple[int, ...]], float] = defaultdict(float)
+    for (fail_streak, slots), probability in distribution.items():
+        bonus = 0.20 if fail_streak >= 3 else 0.10 if fail_streak >= 2 else 0.0
+        success = min(1.0, max(0.0, base + bonus))
+        result[(min(3, fail_streak + 1), slots)] += probability * (1.0 - success)
+        if success <= 0:
+            continue
+        updated = list(slots)
+        target = None
+        for index in range(unlocked):
+            if updated[index] <= 0:
+                target = index
+                break
+        if target is None and unlocked > 0:
+            target = 0  # DEFAULT_REPLACEMENT_SLOT_INDEX = 1.
+        if target is not None:
+            updated[target] = max(updated[target], offered_power)
+        result[(0, tuple(updated))] += probability * success
+    return dict(result)
+
+
+def _expected_slot_skill_power(distribution: dict[tuple[int, tuple[int, ...]], float]) -> float:
+    return sum(probability * sum(slots) for (_fail, slots), probability in distribution.items())
+
+
 def _potential_gain(snapshot: CatalogSnapshot, potential: int) -> int:
     for row in snapshot.rows("PotentialGrowthData"):
         if int(row["minPotential"]) <= potential < int(row["maxPotentialExclusive"]):
@@ -564,6 +626,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     career_levelups = 0
     stat_points_gained_total = 0
     growth_members = [dict(row) for row in power_context["growth_members"]]
+    skill_distribution: dict[tuple[int, tuple[int, ...]], float] = {(0, (0, 0, 0, 0, 0)): 1.0}
     run_count = 0
     milestones: dict[str, Any] = {"level2": None, "level5": None, "level9": None, "level10": None}
     account_level_energy_total = 0
@@ -601,6 +664,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 char_level, char_exp, char_overflow, promotion, 0.0, level_curve, promotion_multipliers)
             career_levelups += len(overflow_levels)
             stat_points_gained_total += _apply_level_stat_points(growth_members, len(overflow_levels))
+            for resolved_level in overflow_levels:
+                skill_distribution = _advance_skill_state(snapshot, skill_distribution, promotion, resolved_level)
             promotion_events.append({"kind": "PROMOTION_COMPLETE", "promotion_from": previous_rank,
                                      "promotion_to": promotion, "day": day + 1,
                                      "time_ms": current_time, "playtime_ms": playtime_ms,
@@ -638,7 +703,9 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
 
                 # Level and gear power use the same source units as product matching power.
                 stat_power = power_context["base_stat_power"] + stat_points_gained_total * 10
-                party_power = stat_power + _unique_power(snapshot, promotion, member_count) + equipment_power
+                slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
+                party_power = (stat_power + _unique_power(snapshot, promotion, member_count)
+                               + slot_skill_power + equipment_power)
                 dungeon_reason = "HIGHEST_RECOMMENDED_POWER"
                 dungeon = _choose_dungeon(dungeons, party_power)
                 if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
@@ -672,6 +739,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     level_curve, promotion_multipliers)
                 career_levelups += len(gained_levels)
                 stat_points_gained_total += _apply_level_stat_points(growth_members, len(gained_levels))
+                for resolved_level in gained_levels:
+                    skill_distribution = _advance_skill_state(snapshot, skill_distribution, promotion, resolved_level)
                 for reached_level in gained_levels:
                     key = f"level{reached_level}"
                     if key in milestones and milestones[key] is None:
@@ -746,6 +815,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                                     level_curve, promotion_multipliers)
                                 career_levelups += len(overflow_levels)
                                 stat_points_gained_total += _apply_level_stat_points(growth_members, len(overflow_levels))
+                                for resolved_level in overflow_levels:
+                                    skill_distribution = _advance_skill_state(snapshot, skill_distribution, promotion, resolved_level)
                                 promotion_events.append({"kind": "PROMOTION_COMPLETE",
                                                          "promotion_from": previous_rank,
                                                          "promotion_to": promotion, "day": day + 1,
@@ -765,6 +836,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     "character_level": char_level, "character_exp": round(char_exp, 6),
                     "character_overflow_exp": round(char_overflow, 6), "promotion": promotion,
                     "expected_equipment_power": round(equipment_power, 3),
+                    "expected_slot_skill_power_party": round(_expected_slot_skill_power(skill_distribution) * member_count, 3),
                     "expected_gold": round(gold, 3),
                     "energy_before": before_energy, "energy_after": energy,
                     "expedition_level": account_level, "expedition_xp": account_xp,
@@ -796,6 +868,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         "final_character_overflow_exp": round(char_overflow, 6), "final_promotion": promotion,
         "career_levelups_per_character": career_levelups,
         "stat_points_gained_party": stat_points_gained_total,
+        "final_expected_slot_skill_power_party": round(_expected_slot_skill_power(skill_distribution) * member_count, 3),
         "final_member_ability_potential": [{"character_id": row["character_id"],
                                              "ability": row["ability"], "potential": row["potential"]}
                                             for row in growth_members],
