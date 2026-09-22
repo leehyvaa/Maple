@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -304,12 +305,15 @@ class DiscordWorker:
         return state
 
 
-def handler(archive, token):
+def handler(archive, token, export_service=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_POST(self):
+            if self.path in ('/exports/request', '/exports/status'):
+                self.export_request()
+                return
             if not hmac.compare_digest(self.headers.get('Authorization', '').encode('utf-8'), ('Bearer ' + token).encode('utf-8')):
                 self.reply(401, {'ok': False})
                 return
@@ -335,6 +339,93 @@ def handler(archive, token):
                 self.reply(400, {'ok': False, 'code': public, 'retryable': False})
             except Exception:
                 self.reply(503, {'ok': False, 'code': 'ARCHIVE_UNAVAILABLE', 'retryable': True})
+
+        def export_allowed(self):
+            if export_service is None:
+                self.reply(404, {'ok': False, 'code': 'EXPORT_DISABLED'})
+                return False
+            if not export_service.authorized(self.headers.get('Authorization')):
+                self.reply(401, {'ok': False, 'code': 'EXPORT_AUTH'})
+                return False
+            return True
+
+        def export_request(self):
+            if not self.export_allowed():
+                return
+            from analytics_contracts import ContractError, loads_strict
+            try:
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 2 <= size <= 4096:
+                    raise ContractError('EXPORT_REQUEST_SIZE')
+                self.connection.settimeout(20)
+                payload = loads_strict(self.rfile.read(size))
+                if self.path == '/exports/request':
+                    result = export_service.request(payload)
+                else:
+                    if not isinstance(payload, dict) or set(payload) != {'fileId'}:
+                        raise ContractError('EXPORT_FILE_ID')
+                    result = export_service.status(payload['fileId'])
+                self.reply(200, result)
+            except ContractError as exc:
+                self.reply(409 if exc.retryable else 400, {'ok': False, 'code': exc.code, 'retryable': exc.retryable})
+            except (ValueError, TypeError):
+                self.reply(400, {'ok': False, 'code': 'EXPORT_REQUEST_INVALID'})
+            except Exception:
+                self.reply(503, {'ok': False, 'code': 'EXPORT_UNAVAILABLE', 'retryable': True})
+
+        def do_GET(self):
+            if not self.path.startswith('/exports/file/'):
+                self.reply(404, {'ok': False})
+                return
+            if not self.export_allowed():
+                return
+            from analytics_contracts import ContractError
+            try:
+                path, status = export_service.file(self.path[len('/exports/file/'):])
+                size = status['bytes']
+                start, end = 0, size - 1
+                requested = self.headers.get('Range')
+                if requested is not None:
+                    interval = re.fullmatch(r'bytes=(\d*)-(\d*)', requested)
+                    if interval and any(interval.groups()):
+                        first, last = interval.groups()
+                        if first:
+                            start = int(first)
+                            end = min(int(last), size - 1) if last else size - 1
+                        else:
+                            start = max(0, size - int(last)) if int(last) > 0 else size
+                    else:
+                        start = size
+                    if start >= size or start > end:
+                        self.send_response(416)
+                        self.send_header('Content-Range', f'bytes */{size}')
+                        self.send_header('Content-Length', '0')
+                        self.end_headers()
+                        return
+                with path.open('rb') as source:
+                    self.send_response(206 if requested is not None else 200)
+                    self.send_header('Content-Type', 'application/zip')
+                    self.send_header('Content-Length', str(end - start + 1))
+                    self.send_header('Accept-Ranges', 'bytes')
+                    self.send_header('ETag', '"' + status['sha256'] + '"')
+                    self.send_header('Cache-Control', 'no-store')
+                    if requested is not None:
+                        self.send_header('Content-Range', f'bytes {start}-{end}/{size}')
+                    self.end_headers()
+                    source.seek(start)
+                    remaining = end - start + 1
+                    while remaining:
+                        chunk = source.read(min(1024 * 1024, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+            except ContractError as exc:
+                self.reply(409, {'ok': False, 'code': exc.code})
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+            except OSError:
+                self.close_connection = True
 
         def reply(self, status, value):
             body = encoded(value).encode()
@@ -376,6 +467,12 @@ def main():
     if len(token) < 32:
         parser.error('DE_LIVEOPS_INGEST_TOKEN must contain at least 32 random characters')
     worker = DiscordWorker(archive, os.environ.get('DE_DISCORD_WEBHOOK_URL', ''))
+    from analytics_contracts import ContractError
+    from analytics_remote import configured_exports
+    try:
+        exports = configured_exports(archive, token)
+    except ContractError as exc:
+        parser.error(exc.code)
     stop = threading.Event()
     def run():
         while not stop.wait(5):
@@ -384,7 +481,15 @@ def main():
             except Exception:
                 print('Alert worker deferred; archive unavailable', flush=True)
     threading.Thread(target=run, daemon=True).start()
-    server = ThreadingHTTPServer(('127.0.0.1', args.port), handler(archive, token))
+    if exports is not None:
+        def export_worker():
+            while not stop.wait(0.5):
+                try:
+                    exports.tick()
+                except Exception:
+                    print('Export worker deferred; archive unavailable', flush=True)
+        threading.Thread(target=export_worker, daemon=True).start()
+    server = ThreadingHTTPServer(('127.0.0.1', args.port), handler(archive, token, exports))
     print(f'LiveOps collector listening on loopback:{args.port}; Discord={"enabled" if worker.url else "disabled"}', flush=True)
     try:
         server.serve_forever()

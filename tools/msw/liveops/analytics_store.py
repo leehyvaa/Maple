@@ -28,7 +28,8 @@ REFERENCE_FIELDS = {
 def analytics_reference(secret, scope, value):
     if value is None or value == '':
         return value
-    return 'ref:' + subject_key(secret, canonical(['reference-v1', scope]), str(value))
+    # Full 64-character digest also fits the catalog's character/connection IDs.
+    return subject_key(secret, canonical(['reference-v1', scope]), str(value))
 
 
 DDL = '''
@@ -384,7 +385,7 @@ class Importer:
             'DE_ACCOUNT_ACTIVITY': ('atUtcMs', 'dayUtc', 'createdAtUtcMs'),
             'DE_ACCOUNT_EXPORT': ('observedAtUtcMs', 'complete'),
             'DE_ACCOUNT_EXPORT_FAILURE': ('observedAtUtcMs', 'code'),
-            'DE_LIVEOPS_HEALTH': ('observedAtUtcMs', 'droppedGroups', 'droppedProfiles', 'economyOmitted', 'loginOmitted'),
+            'DE_LIVEOPS_HEALTH': ('observedAtUtcMs', 'droppedGroups', 'droppedProfiles', 'economyOmitted', 'loginOmitted', 'omittedStorageBuckets'),
         }[kind]
         for key in fields:
             if key in doc and isinstance(doc[key], (str, int, bool)):
@@ -409,8 +410,12 @@ class Importer:
             if isinstance(storage, dict):
                 safe['storage'] = {
                     'generation': storage.get('generation') if isinstance(storage.get('generation'), int) else None,
-                    'buckets': [{'attempts': row['attempts']} for row in (storage.get('buckets') or [])
-                                if isinstance(row, dict) and isinstance(row.get('attempts'), int)],
+                    'instanceToken': storage.get('instanceToken') if type(storage.get('instanceToken')) is int else None,
+                    'instanceTokenKnown': storage.get('instanceTokenKnown') is True,
+                    'droppedPageObservations': storage.get('droppedPageObservations') if type(storage.get('droppedPageObservations')) is int else None,
+                    'buckets': [{key: row[key] for key in ('attempts', 'methodName', 'group')
+                                 if key in row and isinstance(row[key], (int, str))}
+                                for row in (storage.get('buckets') or []) if isinstance(row, dict)],
                 }
         # Account domains are deliberately not raw-exported in ANALYTICS.
         # The existing typed projections retain their numeric collection facts.
@@ -488,12 +493,13 @@ class Importer:
                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
                        (scope, subject, payload.get('character_id'), 'CHARACTER_XP', payload.get('level_before'), payload.get('level_after'),
                         payload.get('applied_xp'), payload.get('source_xp'), (payload.get('source_xp') or 0) - (payload.get('applied_xp') or 0),
-                        when, payload.get('run_id'), event['source_ref']))
+                        when, payload.get('run_id') or event.get('run_id'), event['source_ref']))
         if name == 'expedition_progress_committed':
             db.execute('''INSERT INTO growth_changes(scope,subject_key,target_id,kind,before_value,after_value,applied,source_amount,capped,occurred_at_ms,run_id,source_ref)
                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
                        (scope, subject, 'expedition', 'EXPEDITION_LEVEL', payload.get('level_before'), payload.get('level_after'),
-                        payload.get('levelup_count'), None, None, when, payload.get('run_id'), event['source_ref']))
+                        payload.get('levelup_count'), None, None, when,
+                        payload.get('run_id') or event.get('run_id'), event['source_ref']))
         if name == 'activity_window':
             db.execute('''INSERT INTO activity_windows(scope,subject_key,connection_id,start_ms,end_ms,active_ms,watching_ms,idle_ms,unknown_ms,source_ref)
                           VALUES(?,?,?,?,?,?,?,?,?,?)''',
@@ -587,12 +593,20 @@ class Importer:
         when = event.get('occurred_at_utc_ms')
         if when is not None and (self.as_of is None or when > self.as_of):
             self.as_of = when
+        payload = event.get('payload') or {}
         self.add_event(db, {
             'scope': scope, 'event_id': event['event_id'], 'subject_key': subject, 'display_label': label,
             'event_name': event['event_name'], 'event_version': event['event_version'], 'occurred_at_ms': when,
             'received_at_ms': when or 0, 'authority': event['source_authority'],
-            'producer_boot_id': self.reference(scope, doc.get('producerBootId')), 'run_id': (event.get('payload') or {}).get('run_id'),
-            'balance_version': event.get('balance_version'), 'source_ref': source_ref, 'payload': event.get('payload') or {},
+            # Preserve the registered envelope after profile conversion; using
+            # only payload loses growth/run and activity/connection joins.
+            'producer_boot_id': event.get('producer_boot_id') or self.reference(scope, doc.get('producerBootId')),
+            'producer_seq': event.get('producer_seq'),
+            'connection_id': event.get('connection_id') or payload.get('connection_id'),
+            'run_id': payload.get('run_id') or event.get('run_id'),
+            'operation_id': event.get('operation_id'), 'build_id': event.get('build_id'),
+            'level_at_event': event.get('level_at_event'), 'play_mode': event.get('play_mode'),
+            'balance_version': event.get('balance_version'), 'source_ref': source_ref, 'payload': payload,
         })
 
     def _journal(self, db, doc, scope, identity):
@@ -652,10 +666,13 @@ class Importer:
         for item in sequence:
             if not isinstance(item, dict):
                 continue
-            power = item.get('power') if isinstance(item.get('power'), int) else item.get('level') if isinstance(item.get('level'), int) else None
+            # BuildInventoryItem's persisted names come first; keep older export
+            # aliases readable, without substituting a guessed numeric value.
+            power = next((item[key] for key in ('powerScore', 'power', 'equipmentLevel', 'level')
+                          if isinstance(item.get(key), int)), None)
             db.execute('''INSERT INTO collection_items(scope,snapshot_id,subject_key,item_kind,item_id,sort_value,label,source_ref)
                           VALUES(?,?,?,?,?,?,?,?)''',
-                       (scope, snapshot_id, subject, 'equipment', self.reference(scope, str(item.get('itemId') or item.get('id') or '')), power, '', identity))
+                       (scope, snapshot_id, subject, 'equipment', self.reference(scope, str(item.get('itemInstanceId') or item.get('itemId') or item.get('id') or '')), power, '', identity))
         history = ((domains.get('RunHistory') or {}).get('data') or {}).get('entries') or {}
         entries = history.values() if isinstance(history, dict) else []
         for entry in entries:
@@ -679,14 +696,30 @@ class Importer:
                        (scope, group.get('operation'), None, doc.get('observedAtUtcMs'), None, group.get('successes') or 0,
                         group.get('failures') or 0, 0, None, group.get('latencyCount') or 0, identity))
         storage = doc.get('storage') or {}
-        if isinstance(storage, dict) and isinstance(storage.get('generation'), int):
+        if isinstance(storage, dict) and type(storage.get('generation')) is int:
+            token = storage.get('instanceToken')
+            known = storage.get('instanceTokenKnown') is True and type(token) is int
+            producer = f'storage:{token}' if known else 'storage:unknown'
+            buckets = storage.get('buckets')
+            if buckets == {}:  # Native JSON may encode an empty Lua table as {}.
+                buckets = []
+            complete = (isinstance(buckets, list) and doc.get('omittedStorageBuckets', 0) == 0
+                        and storage.get('droppedPageObservations', 0) == 0)
             attempts = 0
-            for bucket in storage.get('buckets') or []:
-                if isinstance(bucket, dict) and isinstance(bucket.get('attempts'), int):
-                    attempts = bucket['attempts']
+            for bucket in buckets if isinstance(buckets, list) else []:
+                if not isinstance(bucket, dict):
+                    complete = False
+                elif bucket.get('methodName') == 'Activity':
+                    continue  # Local timing observations issue no storage request.
+                elif (bucket.get('group') not in ('Get', 'Set', 'Delete', 'List', 'ListSorted')
+                      or type(bucket.get('attempts')) is not int or bucket['attempts'] < 0):
+                    complete = False
+                else:
+                    attempts += bucket['attempts']
             db.execute('''INSERT INTO metric_windows(scope,producer,generation,observed_at_ms,cumulative,successes,failures,unknown_count,latency_bucket,latency_count,source_ref)
                           VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
-                       (scope, 'storage', storage.get('generation'), doc.get('observedAtUtcMs'), attempts, 0, 0, 0, None, 0, identity))
+                       (scope, producer, storage['generation'], doc.get('observedAtUtcMs'),
+                        attempts if complete and known else None, 0, 0, 0 if complete and known else 1, None, 0, identity))
 
     def finish(self):
         db = connect(self.partial)

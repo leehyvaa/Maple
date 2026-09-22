@@ -1,6 +1,7 @@
 """Contract tests for the analytics engine. Expected values are written here, not copied from production output."""
 import csv
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -173,7 +174,13 @@ class AnalyticsContractTests(unittest.TestCase):
         self.load([batch('econ', gross + transfer), net_only], as_of=base + 1)
         result = calculate(self.db, 'economy')
         identities = result['summary']['identities']
-        self.assertTrue(any(row['transaction_id'] == 't1' and row['ok'] for row in identities))
+        # The ledger identity must still join after ANALYTICS pseudonymization;
+        # derive the expected HMAC independently of the importer's helper.
+        scope = json.dumps(['w', 'MAKER'], separators=(',', ':'))
+        reference_scope = json.dumps(['reference-v1', scope], separators=(',', ':'))
+        reference_input = json.dumps([reference_scope, 't1'], separators=(',', ':')).encode('utf-8')
+        transaction_id = hmac.new(SECRET.encode('utf-8'), reference_input, hashlib.sha256).hexdigest()
+        self.assertTrue(any(row['transaction_id'] == transaction_id and row['ok'] for row in identities))
         self.assertTrue(any(row['conservation'] == 'CHECKED' and row['burn'] == 5 and row['mint'] == 0 for row in result['summary']['transfers']))
         self.assertGreater(next(row['net_only'] for row in result['rows'] if row['resource_id'] == 'gold'), 0)
 
@@ -210,11 +217,15 @@ class AnalyticsContractTests(unittest.TestCase):
     def test_f11_storage_delta_and_union_windows(self):
         points = [(1, 1, 10), (2, 1, 15), (3, 1, 18), (4, 2, 0), (5, 2, 4)]
         db_path = self.output
-        import_documents(db_path, [batch('empty', [event('account_created', 'c', 'u', 10, {'created_at_utc_ms': 10})])], 'ANALYTICS', SECRET, as_of=100)
-        db = sqlite3.connect(db_path)
+        documents = [batch('empty', [event('account_created', 'c', 'u', 10, {'created_at_utc_ms': 10})])]
         for observed, generation, cumulative in points:
-            db.execute('''INSERT INTO metric_windows(scope,producer,generation,observed_at_ms,cumulative,successes,failures,unknown_count,latency_bucket,latency_count,source_ref)
-                          VALUES(?,?,?,?,?,0,0,0,NULL,0,?)''', ('scope', 'storage', generation, observed, cumulative, f'p{observed}'))
+            documents.append({'kind': 'DE_LIVEOPS_HEALTH', 'schemaVersion': 1,
+                              'sampleId': f'p{observed}', 'worldId': 'w', 'environment': 'MAKER',
+                              'observedAtUtcMs': observed, 'omittedStorageBuckets': 0,
+                              'storage': {'generation': generation, 'instanceToken': 1, 'instanceTokenKnown': True,
+                                          'buckets': [{'methodName': 'GetAndWait', 'group': 'Get', 'attempts': cumulative}]}})
+        import_documents(db_path, documents, 'ANALYTICS', SECRET, as_of=100)
+        db = sqlite3.connect(db_path)
         for start, end in ((0, 60), (0, 60), (60, 120)):
             db.execute('''INSERT INTO activity_windows(scope,subject_key,connection_id,start_ms,end_ms,active_ms,watching_ms,idle_ms,unknown_ms,source_ref)
                           VALUES(?,?,?,?,?,0,0,0,0,?)''', ('scope', 'u', 'c', start, end, f'w{start}-{end}'))

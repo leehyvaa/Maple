@@ -9,6 +9,8 @@ const $ = id => document.getElementById(id);
 let token = (location.hash || '').replace(/^#/, '');
 let screen = 'overview';
 let generation = 0;
+let pageState = null;
+let pageLoading = false;
 if (token) history.replaceState(null, '', location.pathname + location.search);
 const headers = () => ({'Content-Type': 'application/json', 'X-Analytics-Capability': token});
 async function api(path, body) {
@@ -24,7 +26,8 @@ function dayMs(value, end) {
   return end ? utc + 86400000 : utc;
 }
 function filters() {
-  const value = {from_utc_ms: dayMs($('from').value, false), to_utc_ms: dayMs($('to').value, true)};
+  const value = ['collection', 'data_status', 'activity_windows'].includes(screen) ? {} :
+    {from_utc_ms: dayMs($('from').value, false), to_utc_ms: dayMs($('to').value, true)};
   Object.keys(value).forEach(key => value[key] === undefined && delete value[key]);
   if (screen === 'accounts' || screen === 'collection') {
     if ($('query').value) value.query = $('query').value;
@@ -48,14 +51,45 @@ function table(rows) {
   });
   grid.append(body);
 }
-async function render() {
+function updatePageControls() {
+  $('previousPage').disabled = pageLoading || !pageState || pageState.index === 0;
+  $('nextPage').disabled = pageLoading || !pageState || pageState.nextCursor == null;
+  $('pageStatus').textContent = pageState ? `${pageState.index + 1}페이지` : '';
+}
+async function loadPage(query, cursors, index) {
   const current = ++generation;
-  const result = await api('/api/query', {metric_id: screen, filters: filters(), page_size: 100});
-  if (current !== generation) return;
-  const flags = (result.quality_flags || []).join(', ') || '추가 품질 표시 없음';
-  $('quality').textContent = `기준 ${result.as_of ?? '미상'} · 버전 ${result.metric_version} · ${flags} · 전체 ${result.matched ?? result.rows.length}행 중 이 페이지`;
-  $('summary').textContent = JSON.stringify(result.summary, null, 2);
-  table(result.rows);
+  pageLoading = true;
+  updatePageControls();
+  try {
+    const result = await api('/api/query', {...query, cursor: cursors[index]});
+    if (current !== generation) return;
+    // Advance only after success. A failed next-page read can retry from the
+    // same displayed page, with the filters that produced its cursor.
+    pageState = {query, cursors, index, nextCursor: result.next_cursor};
+    const flags = (result.quality_flags || []).join(', ') || '추가 품질 표시 없음';
+    $('quality').textContent = `기준 ${result.as_of ?? '미상'} · 버전 ${result.metric_version} · ${flags} · 전체 ${result.matched ?? result.rows.length}행 중 이 페이지`;
+    $('summary').textContent = JSON.stringify(result.summary, null, 2);
+    table(result.rows);
+  } catch (error) {
+    if (current === generation) throw error;
+  } finally {
+    if (current === generation) {
+      pageLoading = false;
+      updatePageControls();
+    }
+  }
+}
+async function render() {
+  pageState = null;
+  return loadPage({metric_id: screen, filters: filters(), page_size: 100}, [null], 0);
+}
+async function changePage(step) {
+  if (pageLoading || !pageState) return;
+  const index = pageState.index + step;
+  if (index < 0 || (step > 0 && pageState.nextCursor == null)) return;
+  const cursors = pageState.cursors.slice();
+  if (step > 0) cursors[index] = pageState.nextCursor;
+  return loadPage(pageState.query, cursors, index);
 }
 function setup(ready) {
   const nav = $('nav');
@@ -66,6 +100,8 @@ function setup(ready) {
     nav.append(button);
   });
   $('apply').onclick = () => render().catch(show);
+  $('previousPage').onclick = () => changePage(-1).catch(show);
+  $('nextPage').onclick = () => changePage(1).catch(show);
   $('csv').onclick = () => api('/api/reports/create', {metric_id: screen, filters: filters(), format: 'csv'}).then(save).catch(show);
   $('report').onclick = () => api('/api/reports/create', {metric_id: screen, filters: filters(), format: 'html'}).then(payload => save(payload, 'report.html', 'text/html')).catch(show);
   $('demo').onclick = () => api('/api/dataset/open', {kind: 'demo'}).then(() => { $('banner').textContent = 'SYNTHETIC_TEST_ONLY 데모 자료입니다.'; return render(); }).catch(show);

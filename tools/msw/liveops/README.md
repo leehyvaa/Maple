@@ -36,7 +36,7 @@ python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite -
 python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite --export-directory <새로운-빈-폴더> --world <월드ID> --environment PUBLISHED
 ```
 
-구 분할 파일은 최대 약 40 MB의 NDJSON이며 `format=LEGACY_NDJSON`인 구 형식이지 새 분석 패키지가 아니다. 새 분석은 `python tools/msw/liveops/analytics.py import --input <ndjson> --output <analytics.sqlite>`로 가져온 뒤 `analytics.py serve`로 열거나 `analytics.py export`로 만든 패키지를 사용한다. 화면의 **자료 파일** 입력은 단일 JSON/분석 패키지용이며 영구 자료 리텐션 화면만 로컬 NDJSON을 직접 읽는다. 자료 전체를 브라우저 메모리에 올리지 않고 기간·범위별 SQLite 조회로 좁힌다. 원본 SQLite는 별도로 유지한다. 한 파일이 필요하면 `--export <파일.ndjson>`을 사용한다. 같은 파일로 내보내면 덮어쓰므로 분석 결과와 다른 경로를 사용한다. 실행 중 백업은 SQLite backup 기능을 사용하거나 수집기를 중지한 후 DB와 WAL을 함께 보관한다.
+구 분할 파일은 최대 약 40 MB의 NDJSON이며 `format=LEGACY_NDJSON`인 구 형식이지 새 분석 패키지가 아니다. 새 분석은 `python tools/msw/liveops/analytics.py import --input <ndjson> --output <analytics.sqlite>`로 가져온 뒤 `analytics.py serve`로 열거나 `analytics.py export`로 만든 패키지를 사용한다. 화면의 **자료 파일** 입력은 기존 8 MiB 요청 한도 안의 단일 JSON·JSON 배열·NDJSON/JSONL을 받는다. 여러 줄의 NDJSON은 기존 가져오기 경로의 행당 2,100,000바이트 제한과 문서 검증을 적용하며, 중간 행이 잘못되면 이전에 열었던 분석 자료를 유지한다. 더 큰 NDJSON은 위 CLI 가져오기를 사용하고, ZIP 패키지는 압축을 풀어 포함된 `StartAnalytics.cmd`로 연다. 별도의 영구 자료 리텐션 화면도 로컬 NDJSON을 직접 읽는다. 집계 조회는 자료 전체를 브라우저로 전달하지 않고 기간·범위별 SQLite 조회로 좁힌다. 원본 SQLite는 별도로 유지한다. 한 파일이 필요하면 `--export <파일.ndjson>`을 사용한다. 같은 파일로 내보내면 덮어쓰므로 분석 결과와 다른 경로를 사용한다. 실행 중 백업은 SQLite backup 기능을 사용하거나 수집기를 중지한 후 DB와 WAL을 함께 보관한다.
 
 ## 기록과 비용
 
@@ -64,9 +64,35 @@ python tools/msw/liveops/collector.py --database <보관폴더>/liveops.sqlite -
 
 `StartAnalytics.cmd`는 프로젝트 위치에서 검증된 Python으로 로컬 분석 화면을 연다. 계산은 `analytics.py`와 SQLite가 하고, 브라우저에는 결과 페이지만 전달한다. 기존 `collector.py`의 문서·알림·구 명령은 유지한다. 새 일반 사건은 `DE_ANALYTICS_BATCH`로 같은 `/ingest`에 들어온다. 분석 패키지는 `analytics.py export`로 만들고, 원격 반출은 ingest 토큰과 다른 export 토큰을 쓴다. 고객지원 수신기 파일과 설정은 이 분석기가 읽거나 수정하지 않는다.
 
-화면 조회의 기본 100행 제한과 커서는 표시용이다. CSV·HTML 보고서는 같은 필터로 계산한 **전체 결과**를 반출하며 표시 페이지나 커서 때문에 잘리지 않는다. 현재 반출은 결과를 메모리에서 만드는 방식이며, 대용량 스트리밍 반출 성능을 검증했다는 뜻은 아니다.
+화면 조회는 100행씩 **이전 페이지·다음 페이지**로 이동한다. 페이지 이동은 조회를 시작한 필터를 유지하며, 조건 적용·화면 전환·새 파일 열기는 첫 페이지부터 시작한다. 다음 페이지 조회가 실패하면 현재 페이지를 유지해 다시 시도할 수 있고, 이전 조회의 늦은 성공·오류가 새 조회 결과를 덮어쓰지 않는다. CSV·HTML 보고서는 같은 필터로 계산한 **전체 결과**를 반출하며 표시 페이지나 커서 때문에 잘리지 않는다. 현재 반출은 결과를 메모리에서 만드는 방식이며, 대용량 스트리밍 반출 성능을 검증했다는 뜻은 아니다.
+
+개요의 신규 수·성장/에너지·경제·기술 품질의 요청 집계는 사건/거래 시각, 계정 목록은 스냅샷 관측 시각에 `[from_utc_ms, to_utc_ms)` 조건을 적용한다. 시작만 또는 종료만 지정할 수 있으며, 기간이 지정된 경우 시각 미상 자료는 그 기간에 포함하지 않는다. 경제의 합계·거래 검산·이전 내역은 같은 기간과 재화로 선택한 거래를 사용하고, 선택된 거래의 입출금 항목은 일부만 잘라내지 않는다. 기간을 지원하지 않는 컬렉션·데이터 관리 탭은 화면에 날짜가 남아 있어도 날짜 조건을 전송하지 않는다. 다른 탭으로 돌아가면 입력한 날짜를 다시 적용하며 서버의 미지원 필터 거절은 유지한다.
+
+성장 목표의 도달·미도달·고레벨 첫 관측 미상은 선택 기간의 **고유 사용자** 기준이다. 같은 사용자의 여러 대원이 목표를 넘거나 이후 XP 기록이 반복되어도 도달 인원을 늘리지 않는다. 기간 안에 확인된 목표 통과가 있으면 이후 고레벨 관측을 별도 미상 사용자로 다시 빼지 않는다. 기간 밖의 통과 기록으로 기간 안의 도달을 만들어내지는 않는다. XP 원천량·반영량·상한 손실은 계속 모든 개별 변경량을 합산하며, 사용자 식별자가 없는 XP도 수치 근거는 유지하되 인원에는 포함하지 않는다. 행동 경로의 `users`도 같은 전이를 반복한 횟수가 아니라 해당 전이가 관측된 고유 사용자 수다.
+
+신규 여정에서 `window_ms`를 지정하면 첫 단계에 진입했지만 아직 완료하지 못한 사용자 중, 저장된 `as_of`가 첫 단계 시각 + 관측창보다 이른 사용자를 `immature_users`로 센다. 이미 완료했거나 관측창이 끝난 사용자는 여기에 넣지 않고, 첫 단계 미관측이나 관측창 미지정에 임의의 마감 시각을 만들지 않는다. 단계 도달 인원과 전환율은 관측값 그대로이며 보고서를 여는 날짜로 미성숙 여부를 바꾸지 않는다.
+
+활동창의 `union_ms`는 **같은 월드·환경·사용자** 안에서 겹친 접속 구간을 합친 뒤 사용자별 시간을 더한다. 두 사용자가 동시에 각각 60초 활동하면 합계는 120초이며, 같은 사용자의 중복·겹친 접속은 한 번만 센다. `raw_sum_ms`는 원시 관측 합계를 유지한다. 사용자 식별자가 없는 창은 `unattributed_raw_ms`와 미상 관측 수로 분리하고, 그런 창만 있으면 사용자 시간은 0이 아닌 미상이다. 이 구간 합계를 실제 집중 시간이라고 해석하지 않는다.
+
+기술 품질의 `storage_delta`는 **동일 월드·환경·서버 인스턴스·세대**에서 비교 가능한 누적 표본 차분만 합산한다. 네이티브 저장 요청 버킷 전체를 합치되 I/O가 없는 `Activity` 관측은 제외한다. 기간 시작 전 기준 표본은 같은 서버의 직전 표본만 사용한다. 버킷 생략·페이지 관측 유실이 있는 표본은 완전한 누계로 쓰지 않고 비교를 끊으며, 생산자 미상·기준 부재·세대 변경·누계 역전은 품질 사유와 `storage_unresolved_intervals`에 남긴다. 비교 가능한 구간이 하나도 없으면 0이 아닌 미상이고, 같은 누계인 정상 두 표본의 차분은 0이다. `storage_compared_intervals`는 실제 비교한 구간 수이며, 이 값은 플랫폼 청구 크레딧이나 전체 서버 비용이 아니다.
+
+저장 표본은 기존 SQLite 스키마의 `producer`에 `storage:<instanceToken>`을 기록해 분리한다. 이전 분석 SQLite의 `producer=storage`는 서버 식별과 전체 버킷 합계가 이미 누락되어 있으므로 새 계산에서 생산자 미상으로 제외한다. 원본 수집 DB·반출 자료를 다시 가져오거나 새 패키지를 생성해야 복구할 수 있으며, 원본과 기존 분석 파일을 자동 변경하지 않는다.
+
+장비 컬렉션은 실제 저장 필드 `itemInstanceId`와 `powerScore`를 읽는다. 전투력 값이 없는 자료는 기록된 `equipmentLevel`을 사용하며, 구 형식의 `itemId`/`id`와 `power`/`level`도 지원한다. ANALYTICS에서는 장비 인스턴스 ID에도 기존 참조 HMAC을 적용한다. 이 값은 정렬·수치 범위 검색·전체 CSV에 동일하게 사용되며, 값이 없으면 미상으로 남긴다. 이미 생성된 분석 SQLite에는 누락된 필드가 자동 복구되지 않으므로 원본 계정 반출 자료를 다시 가져오거나 새 패키지를 생성해야 한다.
+
+경제 잔액 검산은 **같은 scope·거래·재화**의 `opening + inflow - outflow = closing`을 검사한다. 자원별 `identity_ok`는 이 거래별 결과를 요약하며, 확인된 불일치가 하나라도 있으면 false, 선택 거래 전체의 gross·양끝 잔액을 검증할 수 있으면 true, 나머지는 미상이다. 여러 거래나 계정의 입출금 합계를 마지막 거래의 잔액과 비교하지 않는다. 자원 행의 `opening`/`closing`은 선택 거래가 하나일 때만 그 거래의 값을 표시하고, 여러 거래이면 미상으로 두어 전체 보유량으로 오인하지 않게 한다. gross/net 합계·NET_ONLY 구분·기간 필터와 거래별 검산 상세는 유지한다.
+
+시장 이전의 양쪽 관측도 `scope + transfer_id`로 연결한다. 서로 다른 월드·환경에 있는 같은 ID의 BUY/SELL을 한 거래로 합치지 않으며, 각 범위에 한쪽만 있으면 보존식은 UNKNOWN으로 남긴다.
 
 분석 ZIP에는 HTML이 참조하는 `analysis.js`와 데모 버튼의 `analytics_demo.py`도 포함한다. 패키지 파일 허용 목록은 실제 배포 파일 목록과 일치시키며 임의 파일 허용으로 넓히지 않는다. 데모는 계속 `SYNTHETIC_TEST_ONLY`로 표시한다.
+
+기본 `ANALYTICS` 가져오기·반출은 SQLite에 쓰기 **전에** 사건 카탈로그와 문서 종류별 허용 필드로 원천 기록을 재구성한다. `raw_records`에도 원문 ProfileCode·닉네임·계정 `domains` 전체를 복사하지 않는다. 사용자 키는 기존 scope별 HMAC을 유지하고, 사건·실행·거래·대원·스냅샷 참조는 같은 키와 별도 `reference-v1` namespace로 변환하여 기록 간 연결을 유지한다. metadata의 `identity_policy_version=HMAC_SCOPE_V1`으로 구분한다. 원본 수집 DB와 명시적 `OWNER_INSPECTION` 계정 상세 조회는 그대로 유지하므로 제한된 운영 자료로 취급한다.
+
+**이 수정 전에 생성한 ANALYTICS 파일은 자동 정화되지 않는다.** 기존 파일에도 원문 식별자나 전체 계정 저장 자료가 포함될 수 있으므로 일반 공유 자료로 취급하지 말고, 보관 중인 원본에서 수정된 도구로 다시 생성한다. 기배포 파일의 삭제·회수나 기존 파일 덮어쓰기는 이 코드 수정이 수행하지 않는다.
+
+탐험 입장·종료·정산 기록은 도착 순서가 달라도 같은 실행으로 연결한다. 늦은 입장 기록은 누락된 시작 시각·던전·버전·모드만 보완하며, 이미 확인된 종료 결과나 정산 시각을 초기화하지 않는다. 입장 기록 자체가 없으면 그 정보는 미상으로 유지한다.
+
+사건 공통 필드의 실행·접속·작업 ID와 발생기 순번·빌드·당시 레벨·플레이 모드도 분석 테이블로 전달한다. 성장 기록의 실행 ID와 활동창의 접속 ID는 같은 profile별 변환값으로 연결하며, 수집되지 않은 값은 만들지 않는다. 사건별 발생기 ID가 없을 때만 배치의 발생기 ID를 사용한다.
 
 ```text
 python tools/msw/liveops/analytics.py doctor
@@ -76,9 +102,40 @@ python tools/msw/liveops/verify_analytics.py --suite core
 
 구 NDJSON 반출은 `format=LEGACY_NDJSON`이며 새 분석 패키지가 아니다.
 
+### 원격 분석 패키지 다운로드
+
+기존 수집기의 `/exports/request`, `/exports/status`, `/exports/file/<opaque-id>` 경로를 사용한다. **설정하지 않으면 반출 API는 비활성**이며 기존 ingest·checkpoint·Discord 동작은 유지된다. 별도 서버나 공개 관리자 사이트를 추가하지 않는다.
+
+수집 호스트에 아래 비밀 환경 변수를 설정한 뒤 같은 `collector.py`를 실행한다. 토큰과 가명화 키 파일은 저장소·패키지·공유 폴더 밖에서 관리한다.
+
+| 환경 변수 | 값 |
+|---|---|
+| `DE_LIVEOPS_EXPORT_TOKEN` | 무작위 32자 이상. **ingest 토큰과 같으면 시작을 거절한다.** |
+| `DE_LIVEOPS_EXPORT_WORLD_ID` | 반출을 허용할 월드 ID 하나 |
+| `DE_LIVEOPS_EXPORT_ENVIRONMENT` | `MAKER` 또는 `PUBLISHED` 하나 |
+| `DE_LIVEOPS_SUBJECT_KEY_FILE` | 기존 가명화 키 파일 경로. 내용은 32자 이상이어야 한다. |
+| `DE_LIVEOPS_EXPORT_DIRECTORY` | 반출 사본 전용 폴더. 생략하면 수집 DB 옆 `analytics_exports` |
+| `DE_LIVEOPS_EXPORT_PROFILES` | 기본 `ANALYTICS`. 계정 상세 반출을 명시적으로 허용할 때만 `ANALYTICS,OWNER_INSPECTION` |
+
+요청에서 다른 월드·환경·미허용 profile·파일 경로를 지정할 수 없다. 수집 DB당 수집기 프로세스 하나를 운영하며, 반출 작업은 한 번에 하나를 만들고 대기 슬롯 하나만 더 허용한다. 재시작 때 중단된 생성은 실패 처리하고 이미 완성된 파일은 유지한다. 완성 후 한 시간이 지난 **반출 사본과 임시 작업 폴더만** 정리하며 원본 문서·게임 저장소를 삭제하지 않는다. 원본 저장 폴더와 마찬가지로 반출 폴더도 서비스 계정·승인된 운영자만 읽게 한다.
+
+고정 월드·환경·허용 profile을 바꾸고 재시작하면 새 설정으로 처리할 수 없는 과거 대기는 실패 처리한다. 대기 작업도 기한이 지나면 슬롯을 해제한다. 실패 상태를 저장하는 도중 DB가 잠시 끊겨도 해당 작업의 상태 기록을 다음 작업 전에 재시도하며, 성공한 READY 저장의 응답만 유실된 경우에는 검증된 파일을 삭제하지 않는다.
+
+운영자 PC의 비공개 설정 JSON에는 `origin`(경로 없는 HTTPS 원점), `export_token`, `worldId`, `environment`, `profile`을 넣고 `DownloadAnalytics.cmd <설정파일> <저장폴더>`를 실행한다. 외부 HTTPS 연결과 인증서는 기존 역방향 프록시에서 제공해야 한다. 이 코드가 HTTPS 호스트를 생성하거나 운영 설정을 자동 변경하지 않는다.
+
+다운로드 중단 후 같은 명령은 저장한 작업 ID로 재개한다. `analytics.fetch.json`과 `.part.identity.json`에는 범위·파일 ID·hash만 보존하고 토큰은 기록하지 않는다. 파일 ID/hash가 다른 임시 파일은 이어 붙이지 않으며, Range 요청을 무시한 전체 응답은 처음부터 쓴다. 자동 redirect는 자격 증명 전송 전에 거절한다. ZIP의 실제 파일 목록과 manifest를 양방향 대조하고 hash·패키지 검증까지 통과한 뒤에만 `analytics.zip`을 교체한다. 실패한 새 다운로드가 기존 정상 ZIP을 덮어쓰지 않는다.
+
 ## 검증
 
 `python tools/msw/liveops/test_collector.py`, `python tools/msw/tests/storage/liveops_durable_regression.py`, `node --test tools/msw/liveops/analysis.test.cjs`. 수집기 테스트는 임시 SQLite·로컬 HTTP·가짜 Discord 응답만 사용하며 실제 메시지를 보내지 않는다. 게시 HTTPS → 실제 Discord 경로는 설정 후 따로 확인해야 한다.
+
+`verify_analytics.py --suite core`에는 `test_analytics_export_regression.py`와 `test_analytics_remote_regression.py`도 포함한다. 누락 ZIP·기존 파일 보존·이어받기·redirect·반출 권한/범위·대기 상한·실패/재시작·만료 사본 정리와 실제 collector→fetch 연결을 임시 SQLite·loopback HTTP로 검증한다. 이 결과는 운영 HTTPS·실제 비밀키 설정·대용량 처리 성능 검증을 대신하지 않는다.
+
+`test_analytics_viewer_regression.py`도 같은 핵심 검사에 포함한다. 실제 파일 업로드·가져오기·조회 HTTP와 `app.js` 이벤트 처리를 연결해 NDJSON·pretty JSON/배열, 불량 입력의 기존 자료 보존, 135행 전체 페이지 탐색, 필터·파일 전환과 늦은 응답을 검사한다. DOM은 Node 시험 포트이며 실제 브라우저 렌더링 검증은 아니다.
+
+`test_analytics_population_regression.py`와 `test_analytics_storage_metrics_regression.py`는 실제 가져오기·SQLite·지표 계산으로 반복 대원 성장/행동의 인원 중복, 기간·XP 합계 보존, 여러 서버/월드의 누적 요청 분리, 세대 변경·역전·불완전 표본을 검사한다. 합성 사건·진단 표본과 임시 DB만 사용하며 운영 계정·실제 플랫폼 과금 검증은 아니다.
+
+`test_analytics_journey_windows_regression.py`는 같은 가져오기 경계에서 사용자별 활동창 합집합·여러 사용자 합산·식별자 없는 관측 분리, 접속 중복·사용자 필터, 신규 여정의 미완료 관측창·정확한 만료·기간 조건을 검사한다. 기존 핵심 검사에 포함하며 합성 사건과 임시 DB만 사용한다.
 
 문의 HTML 수신기는 `StartSupportExports.cmd` 최초 한 번으로 Windows 로그인 자동 실행을 설치합니다. 상태/실제 저장은 `SupportExports/.receiver.log`에서 확인합니다. 이 수신기는 Discord를 읽기만 하며 기존 장애 알림 수집기·Cloudflare 설정을 변경하지 않습니다.
 

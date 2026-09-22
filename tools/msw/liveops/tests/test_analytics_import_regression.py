@@ -1,6 +1,7 @@
 """Importer regressions using synthetic records, never a live account/database."""
 import copy
 import hashlib
+import hmac
 import itertools
 import json
 import sqlite3
@@ -13,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from analytics_contracts import canonical, subject_key
+from analytics_contracts import canonical, subject_key, validate_batch
 from analytics_export import build_package, verify_package
 from analytics_metrics import calculate
 from analytics_store import import_documents, open_ready
@@ -90,6 +91,14 @@ def private_documents():
                  }}},
                  'PrivateSave': {'data': {'unrestricted': SAVE_ONLY}},
              }),
+        dict(common, kind='DE_ACCOUNT_EXPORT_FAILURE', eventId=PROFILE + ':failure',
+             observedAtUtcMs=101, code='READ_FAILED', private_extra=SAVE_ONLY),
+        dict(common, kind='DE_LIVEOPS_HEALTH', sampleId=PROFILE + ':health',
+             observedAtUtcMs=102, profiles={PROFILE: {'nickname': NICKNAME}},
+             groups=[dict(operation='SAVE', code='OK', successes=1, failures=0,
+                          latencyCount=1, latencyTotalMs=5, private_extra=SAVE_ONLY)],
+             storage=dict(generation=1, private_extra=SAVE_ONLY,
+                          buckets=[dict(attempts=1, profileCode=PROFILE)])),
     ]
 
 
@@ -136,6 +145,56 @@ class ImportRegressionTests(unittest.TestCase):
         self.assertIsNone(run['dungeon_id'])
         self.assertEqual(run['outcome'], 'DEFEAT')
 
+    def test_envelope_references_reach_events_growth_and_activity_for_both_profiles(self):
+        scope = canonical(['w', 'MAKER'])
+        run_id = PROFILE + ':run'
+        connection_id = PROFILE + ':connection'
+        operation_id = PROFILE + ':operation'
+        boot_id = PROFILE + ':event-boot'
+        entries = [run_events()[0],
+                   event('character_xp_committed', PROFILE + ':xp-linked', 40,
+                         dict(character_id=PROFILE + ':character', source_xp=10, applied_xp=10,
+                              level_before=1, level_after=2), run_id=run_id,
+                         operation_id=operation_id, connection_id=connection_id,
+                         producer_boot_id=boot_id, producer_seq=0, build_id='build-test',
+                         level_at_event=0, play_mode='STANDARD'),
+                   event('expedition_progress_committed', PROFILE + ':progress-linked', 41,
+                         dict(level_before=1, level_after=2, levelup_count=1), run_id=run_id),
+                   event('activity_window', PROFILE + ':window-linked', 50,
+                         dict(start_ms=40, end_ms=50, active_ms=10, watching_ms=0, idle_ms=0,
+                              unknown_ms=0), connection_id=connection_id)]
+        documents = [batch('envelope-references', entries)]
+        before = copy.deepcopy(documents)
+        for profile in ('ANALYTICS', 'OWNER_INSPECTION'):
+            with self.subTest(profile=profile):
+                _, db = self.load(documents, name=profile, profile=profile)
+
+                def expected_reference(value):
+                    if profile == 'OWNER_INSPECTION':
+                        return value
+                    message = canonical([canonical(['reference-v1', scope]), value]).encode('utf-8')
+                    return hmac.new(SECRET.encode('utf-8'), message, hashlib.sha256).hexdigest()
+
+                xp = db.execute("SELECT * FROM events WHERE event_name='character_xp_committed'").fetchone()
+                for field, value in (('run_id', run_id), ('connection_id', connection_id),
+                                     ('operation_id', operation_id), ('producer_boot_id', boot_id)):
+                    with self.subTest(field=field):
+                        self.assertEqual(xp[field], expected_reference(value))
+                self.assertEqual((xp['producer_seq'], xp['level_at_event'], xp['build_id'], xp['play_mode']),
+                                 (0, 0, 'build-test', 'STANDARD'))
+                self.assertEqual([row[0] for row in db.execute('SELECT run_id FROM growth_changes')],
+                                 [expected_reference(run_id), expected_reference(run_id)])
+                self.assertEqual(db.execute('SELECT connection_id FROM activity_windows').fetchone()[0],
+                                 expected_reference(connection_id))
+                raw = json.loads(db.execute('SELECT body_json FROM raw_records').fetchone()[0])
+                self.assertEqual(raw['events'][1]['run_id'], xp['run_id'])
+                self.assertEqual(raw['events'][1]['connection_id'], xp['connection_id'])
+                entry = db.execute("SELECT * FROM events WHERE event_name='expedition_entry_result'").fetchone()
+                self.assertEqual(entry['producer_boot_id'], expected_reference(PROFILE + ':boot'))
+                self.assertIsNone(entry['connection_id'])
+                self.assertIsNone(entry['operation_id'])
+        self.assertEqual(documents, before)
+
     def test_analytics_does_not_write_identifiers_or_full_save_even_to_raw(self):
         documents = private_documents()
         before = copy.deepcopy(documents)
@@ -152,6 +211,18 @@ class ImportRegressionTests(unittest.TestCase):
         self.assertEqual(db.execute('SELECT SUM(net) FROM economy_transactions').fetchone()[0], 10)
         self.assertEqual(db.execute('SELECT COUNT(*) FROM runs').fetchone()[0], 1)
         raw = [json.loads(row[0]) for row in db.execute('SELECT body_json FROM raw_records')]
+        safe_batch = next(item for item in raw if item['kind'] == 'DE_ANALYTICS_BATCH')
+        validate_batch(safe_batch)
+        for item in safe_batch['events']:
+            self.assertEqual(item['subject_ref'], subjects[0][0])
+        safe_entry = next(item for item in safe_batch['events'] if item['event_name'] == 'expedition_entry_result')
+        self.assertEqual(safe_entry['payload']['run_id'], db.execute('SELECT run_id FROM runs').fetchone()[0])
+        safe_xp = next(item for item in safe_batch['events'] if item['event_name'] == 'character_xp_committed')
+        character_id = db.execute("SELECT item_id FROM collection_items WHERE item_kind='character'").fetchone()[0]
+        self.assertEqual(safe_xp['payload']['character_id'], character_id)
+        self.assertEqual(db.execute('SELECT target_id FROM growth_changes').fetchone()[0], character_id)
+        self.assertEqual(db.execute('SELECT successes FROM metric_windows WHERE producer=?', ('SAVE',)).fetchone()[0], 1)
+        self.assertEqual(db.execute("SELECT count FROM quality_intervals WHERE reason='EXPLICIT_FAILURE'").fetchone()[0], 1)
         exported = next(item for item in raw if item['kind'] == 'DE_ACCOUNT_EXPORT')
         self.assertNotIn('domains', exported)
         self.assertNotIn('private_extra', exported)
@@ -160,7 +231,7 @@ class ImportRegressionTests(unittest.TestCase):
         documents = private_documents()
         _, db = self.load(documents, profile='OWNER_INSPECTION')
         raw = json.loads(db.execute("SELECT body_json FROM raw_records WHERE source_kind='DE_ACCOUNT_EXPORT'").fetchone()[0])
-        self.assertEqual(raw, documents[-1])
+        self.assertEqual(raw, next(item for item in documents if item['kind'] == 'DE_ACCOUNT_EXPORT'))
         self.assertEqual(db.execute('SELECT display_label FROM users').fetchone()[0], PROFILE)
         self.assertEqual(db.execute("SELECT item_id FROM collection_items WHERE item_kind='character'").fetchone()[0],
                          PROFILE + ':character')

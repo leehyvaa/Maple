@@ -43,6 +43,17 @@ def _payload(row):
     return json.loads(row['payload_json'])
 
 
+def _time_where(filters, column='occurred_at_ms'):
+    """Half-open period predicate; column names come only from internal callers."""
+    clauses = ['1=1']
+    args = []
+    for key, comparison in (('from_utc_ms', '>='), ('to_utc_ms', '<')):
+        if filters.get(key) is not None:
+            clauses.append(f'{column}{comparison}?')
+            args.append(filters[key])
+    return ' AND '.join(clauses), args
+
+
 def _events(db, names, filters, cancel=None):
     clauses = ['event_name IN (%s)' % ','.join('?' for _ in names)]
     args = list(names)
@@ -83,6 +94,7 @@ def journey_funnel(db, filters, cancel=None):
     converted_time = []
     incomplete = 0
     immature = 0
+    as_of = _as_of(db)
     for events in by_user.values():
         cursor_at = None
         first_at = None
@@ -103,6 +115,10 @@ def journey_funnel(db, filters, cancel=None):
             reached[index] += 1
         if ok and len(steps) > 1:
             converted_time.append(cursor_at - first_at if cursor_at is not None and first_at is not None else None)
+        elif first_at is not None and window is not None and as_of is not None and as_of < first_at + window:
+            # Only an entered, unfinished funnel can still have observation time
+            # remaining. Use the saved cutoff, not the date the report is opened.
+            immature += 1
     base = reached[0]
     output = []
     for index, step in enumerate(steps):
@@ -241,24 +257,32 @@ def content_outcomes(db, filters, cancel=None):
 
 def growth_energy(db, filters, cancel=None):
     target = filters.get('target_level')
-    xp_rows = list(db.execute("SELECT * FROM growth_changes WHERE kind='CHARACTER_XP'"))
-    reached = 0
-    unknown_reach = 0
+    where, args = _time_where(filters)
+    xp_rows = list(db.execute(f"SELECT * FROM growth_changes WHERE kind='CHARACTER_XP' AND {where}", args))
+    reached_subjects = set()
+    high_subjects = set()
     subjects = set()
     source = applied = 0
     for row in xp_rows:
-        subjects.add(row['subject_key'])
         source += row['source_amount'] or 0
         applied += row['applied'] or 0
+        if not row['subject_key']:
+            continue
+        subject = (row['scope'], row['subject_key'])
+        subjects.add(subject)
         if target is None or row['before_value'] is None:
-            unknown_reach += 0
+            continue
         elif row['before_value'] >= target:
-            unknown_reach += 1
+            high_subjects.add(subject)
         elif row['after_value'] is not None and row['after_value'] >= target:
-            reached += 1
+            reached_subjects.add(subject)
+    # User counts share one population even when several characters level up.
+    # A later high-level change cannot erase an observed crossing in this period.
+    reached = len(reached_subjects)
+    unknown_reach = len(high_subjects - reached_subjects)
     energy = []
     balance = None
-    for row in db.execute("SELECT payload_json FROM events WHERE event_name='energy_change_observed' ORDER BY occurred_at_ms,id"):
+    for row in db.execute(f"SELECT payload_json FROM events WHERE event_name='energy_change_observed' AND {where} ORDER BY occurred_at_ms,id", args):
         payload = json.loads(row['payload_json'])
         energy.append(payload)
         balance = payload.get('after')
@@ -278,13 +302,20 @@ def growth_energy(db, filters, cancel=None):
 
 def economy(db, filters, cancel=None):
     resource_filter = filters.get('resource_ids')
-    transactions = list(db.execute('SELECT * FROM economy_transactions'))
-    legs = list(db.execute('SELECT * FROM economy_legs'))
+    where, args = _time_where(filters, 't.occurred_at_ms')
+    if resource_filter:
+        where += ' AND t.resource_id IN (%s)' % ','.join('?' for _ in resource_filter)
+        args.extend(resource_filter)
+    transactions = list(db.execute(f'SELECT t.* FROM economy_transactions t WHERE {where} ORDER BY t.rowid', args))
+    # Select at transaction grain, then keep every leg of that same transaction.
+    # Totals, identity checks, and transfers must use the same selected population.
+    legs = list(db.execute(f'''SELECT l.* FROM economy_legs l
+                              JOIN economy_transactions t ON t.scope=l.scope
+                              AND t.transaction_id=l.transaction_id AND t.resource_id=l.resource_id
+                              WHERE {where} ORDER BY l.rowid''', args))
     by_resource = {}
     flags = []
     for row in transactions:
-        if resource_filter and row['resource_id'] not in resource_filter:
-            continue
         item = by_resource.setdefault(row['resource_id'], {'resource_id': row['resource_id'], 'net': 0, 'gross_in': 0,
                                                            'gross_out': 0, 'gross_transactions': 0, 'net_only': 0,
                                                            'opening': row['opening'], 'closing': row['closing']})
@@ -295,10 +326,10 @@ def economy(db, filters, cancel=None):
             flags.append('NET_ONLY')
         else:
             item['gross_transactions'] += 1
-            if row['opening'] is not None:
-                item['opening'] = row['opening']
-            if row['closing'] is not None:
-                item['closing'] = row['closing']
+        if item['gross_transactions'] + item['net_only'] > 1:
+            # Transaction balances are not a population's opening/closing stock.
+            item['opening'] = None
+            item['closing'] = None
     for leg in legs:
         item = by_resource.get(leg['resource_id'])
         if item is None:
@@ -311,7 +342,7 @@ def economy(db, filters, cancel=None):
     for leg in legs:
         if not leg['transfer_id']:
             continue
-        bucket = transfers.setdefault(leg['transfer_id'], {'buy': False, 'sell': False, 'fee': 0})
+        bucket = transfers.setdefault((leg['scope'], leg['transfer_id']), {'buy': False, 'sell': False, 'fee': 0})
         if leg['cause'] == 'BUY':
             bucket['buy'] = True
         elif leg['cause'] == 'SELL':
@@ -319,7 +350,7 @@ def economy(db, filters, cancel=None):
         elif leg['cause'] == 'FEE':
             bucket['fee'] += leg['amount']
     transfer_rows = []
-    for transfer_id, bucket in transfers.items():
+    for (_scope, transfer_id), bucket in transfers.items():
         if bucket['buy'] and bucket['sell']:
             transfer_rows.append({'transfer_id': transfer_id, 'mint': 0, 'burn': bucket['fee'], 'conservation': 'CHECKED'})
         else:
@@ -328,22 +359,28 @@ def economy(db, filters, cancel=None):
     identities = []
     per_txn = {}
     for leg in legs:
-        bucket = per_txn.setdefault((leg['transaction_id'], leg['resource_id']), {'in': 0, 'out': 0})
+        bucket = per_txn.setdefault((leg['scope'], leg['transaction_id'], leg['resource_id']), {'in': 0, 'out': 0})
         if leg['direction'] == 'IN':
             bucket['in'] += leg['amount']
         elif leg['direction'] == 'OUT':
             bucket['out'] += leg['amount']
+    resource_checks = {}
     for row in transactions:
         if row['coverage'] != 'GROSS' or row['opening'] is None or row['closing'] is None:
             continue
-        bucket = per_txn.get((row['transaction_id'], row['resource_id']), {'in': 0, 'out': 0})
-        identities.append({'transaction_id': row['transaction_id'], 'ok': row['opening'] + bucket['in'] - bucket['out'] == row['closing']})
+        bucket = per_txn.get((row['scope'], row['transaction_id'], row['resource_id']), {'in': 0, 'out': 0})
+        ok = row['opening'] + bucket['in'] - bucket['out'] == row['closing']
+        identities.append({'transaction_id': row['transaction_id'], 'ok': ok})
+        resource_checks.setdefault(row['resource_id'], []).append(ok)
     for item in by_resource.values():
-        if item['opening'] is not None and item['closing'] is not None and item['gross_transactions']:
-            expected = item['opening'] + item['gross_in'] - item['gross_out']
-            item['identity_ok'] = expected == item['closing']
-            if not item['identity_ok']:
-                flags.append('BALANCE_IDENTITY_MISMATCH')
+        checks = resource_checks.get(item['resource_id'], [])
+        # Validate at the declared transaction grain, then summarize. Missing
+        # balances stay unknown; a known failure cannot cancel against another.
+        if False in checks:
+            item['identity_ok'] = False
+            flags.append('BALANCE_IDENTITY_MISMATCH')
+        elif checks and len(checks) == item['gross_transactions'] and not item['net_only']:
+            item['identity_ok'] = True
         else:
             item['identity_ok'] = None
         if item['net_only'] and not item['gross_transactions']:
@@ -356,28 +393,58 @@ def technical_quality(db, filters, cancel=None):
     rows = []
     committed = 0
     client_only = 0
-    for row in db.execute("SELECT payload_json,authority FROM events WHERE event_name='command_observed'"):
+    where, args = _time_where(filters)
+    for row in db.execute(f"SELECT payload_json,authority FROM events WHERE event_name='command_observed' AND {where} ORDER BY id", args):
         payload = json.loads(row['payload_json'])
         rows.append({'phase': payload.get('phase'), 'outcome': payload.get('outcome'), 'authority': row['authority']})
         if payload.get('phase') == 'SERVER_RESULT' and payload.get('outcome') == 'OK' and row['authority'] == 'SERVER_COMMITTED':
             committed += 1
         if payload.get('phase') == 'CLIENT_RESPONSE':
             client_only += 1
-    points = list(db.execute('''SELECT generation,observed_at_ms,cumulative FROM metric_windows
-                                WHERE producer='storage' AND cumulative IS NOT NULL ORDER BY observed_at_ms,id'''))
+    points = list(db.execute('''SELECT scope,producer,generation,observed_at_ms,cumulative FROM metric_windows
+                                WHERE producer='storage' OR producer LIKE 'storage:%'
+                                ORDER BY observed_at_ms,id'''))
     delta = 0
-    previous = None
+    intervals = 0
+    unresolved = 0
+    previous = {}
+    flags = set()
     for point in points:
-        inside = True
-        if filters.get('from_utc_ms') is not None and (point['observed_at_ms'] or 0) < filters['from_utc_ms']:
-            inside = False
-        if filters.get('to_utc_ms') is not None and (point['observed_at_ms'] or 0) >= filters['to_utc_ms']:
-            inside = False
-        if previous and previous['generation'] == point['generation'] and inside:
-            delta += (point['cumulative'] or 0) - (previous['cumulative'] or 0)
-        previous = point
-    return envelope(db, 'technical_quality', filters, ['CLIENT_RESPONSE_IS_NOT_COMMIT'] if client_only else [], {
-        'server_committed_ok': committed, 'client_responses': client_only, 'storage_delta': delta,
+        when = point['observed_at_ms']
+        if when is None:
+            flags.add('STORAGE_TIME_UNKNOWN')
+            continue
+        key = (point['scope'], point['producer'])
+        prior = previous.get(key)
+        previous[key] = point
+        if filters.get('from_utc_ms') is not None and when < filters['from_utc_ms']:
+            continue
+        if filters.get('to_utc_ms') is not None and when >= filters['to_utc_ms']:
+            continue
+        reason = None
+        if point['producer'] in ('storage', 'storage:unknown'):
+            # Old projections discarded instance identity and all but one bucket.
+            reason = 'STORAGE_PRODUCER_UNKNOWN'
+        elif point['cumulative'] is None:
+            reason = 'STORAGE_SNAPSHOT_INCOMPLETE'
+        elif prior is None or prior['cumulative'] is None:
+            reason = 'STORAGE_BASELINE_MISSING'
+        elif prior['generation'] != point['generation']:
+            reason = 'STORAGE_GENERATION_CHANGED'
+        elif point['cumulative'] < prior['cumulative']:
+            reason = 'STORAGE_COUNTER_REVERSED'
+        if reason:
+            flags.add(reason)
+            unresolved += 1
+            continue
+        delta += point['cumulative'] - prior['cumulative']
+        intervals += 1
+    if client_only:
+        flags.add('CLIENT_RESPONSE_IS_NOT_COMMIT')
+    return envelope(db, 'technical_quality', filters, sorted(flags), {
+        'server_committed_ok': committed, 'client_responses': client_only,
+        'storage_delta': delta if intervals else None,
+        'storage_compared_intervals': intervals, 'storage_unresolved_intervals': unresolved,
     }, rows)
 
 
@@ -387,18 +454,32 @@ def activity_windows(db, filters, cancel=None):
     if filters.get('subject_key'):
         clauses.append('subject_key=?')
         args.append(filters['subject_key'])
-    intervals = [(row['start_ms'], row['end_ms']) for row in db.execute(
-        f'SELECT start_ms,end_ms FROM activity_windows WHERE {" AND ".join(clauses)} ORDER BY start_ms,id', args)]
-    merged = []
-    for start, end in intervals:
+    by_user = {}
+    raw = unattributed = unknown = 0
+    for row in db.execute(
+        f'SELECT scope,subject_key,start_ms,end_ms FROM activity_windows WHERE {" AND ".join(clauses)} ORDER BY start_ms,id', args):
+        start, end = row['start_ms'], row['end_ms']
+        raw += end - start
+        if not row['subject_key']:
+            # Preserve the observation, but do not invent an owner or merge it
+            # with a known user's time merely because the clocks overlap.
+            unattributed += end - start
+            unknown += 1
+            continue
+        merged = by_user.setdefault((row['scope'], row['subject_key']), [])
         if not merged or start > merged[-1][1]:
             merged.append([start, end])
         else:
             merged[-1][1] = max(merged[-1][1], end)
-    union = sum(end - start for start, end in merged)
-    raw = sum(end - start for start, end in intervals)
-    return envelope(db, 'activity_windows', filters, ['UNION_NOT_SUM'] if raw != union else [],
-                    {'union_ms': union, 'raw_sum_ms': raw}, [{'union_ms': union}])
+    union = sum(end - start for merged in by_user.values() for start, end in merged)
+    flags = ['UNION_NOT_SUM'] if raw - unattributed != union else []
+    if unknown:
+        flags.append('ACTIVITY_SUBJECT_UNKNOWN')
+    if unknown and not by_user:
+        union = None
+    return envelope(db, 'activity_windows', filters, flags,
+                    {'union_ms': union, 'raw_sum_ms': raw, 'unattributed_raw_ms': unattributed},
+                    [{'union_ms': union}], observed_users=len(by_user), unknown_count=unknown)
 
 
 def version_compare(db, filters, cancel=None):
@@ -425,8 +506,9 @@ def version_compare(db, filters, cancel=None):
 def accounts(db, filters, cancel=None):
     query = filters.get('query') or ''
     rows = []
-    for row in db.execute('''SELECT display_label,subject_key,observed_at_ms,export_id,read_status FROM account_snapshots
-                             ORDER BY observed_at_ms,id'''):
+    where, args = _time_where(filters, 'observed_at_ms')
+    for row in db.execute(f'''SELECT display_label,subject_key,observed_at_ms,export_id,read_status FROM account_snapshots
+                             WHERE {where} ORDER BY observed_at_ms,id''', args):
         label = row['display_label'] or ''
         if query and query not in label and query not in (row['subject_key'] or ''):
             continue
@@ -466,10 +548,12 @@ def paths(db, filters, cancel=None):
     rows = _events(db, [row['event_name'] for row in db.execute('SELECT DISTINCT event_name FROM events')], filters, cancel)
     by_user = {}
     for row in rows:
-        by_user.setdefault(row['subject_key'], []).append(row['event_name'])
+        if row['subject_key']:
+            by_user.setdefault((row['scope'], row['subject_key']), []).append(row['event_name'])
     edges = {}
     for names in by_user.values():
-        for left, right in zip(names, names[1:]):
+        # The catalog declares users, not how many times one user repeats an edge.
+        for left, right in set(zip(names, names[1:])):
             edges.setdefault(f'{left}->{right}', 0)
             edges[f'{left}->{right}'] += 1
     return envelope(db, 'paths', filters, [], {}, [{'edge': key, 'users': value} for key, value in sorted(edges.items())],
@@ -485,7 +569,8 @@ def overview(db, filters, cancel=None):
     for row in retain['rows']:
         if row.get('d1') not in (None, 'IMMATURE'):
             mature.append({'cohort_day': row['cohort_day'], 'd1': row['d1'], 'd7': row.get('d7')})
-    created = db.execute("SELECT COUNT(*) FROM events WHERE event_name='account_created'").fetchone()[0]
+    where, args = _time_where(filters)
+    created = db.execute(f"SELECT COUNT(*) FROM events WHERE event_name='account_created' AND {where}", args).fetchone()[0]
     return envelope(db, 'overview', filters, funnel['quality_flags'] + retain['quality_flags'], {
         'new_users': created,
         'funnel': funnel['rows'],

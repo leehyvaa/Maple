@@ -1,6 +1,7 @@
 """Loopback analytics viewer. It serves only its own files and read-only queries."""
 import json
 import secrets
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -153,7 +154,18 @@ def make_handler(viewer):
                 text = raw.decode('utf-8')
                 destination = viewer.root / 'data' / 'opened.sqlite'
                 destination.parent.mkdir(exist_ok=True)
-                import_json_text(destination, text, 'ANALYTICS', viewer.subject_secret)
+                try:
+                    import_json_text(destination, text, 'ANALYTICS', viewer.subject_secret)
+                except ContractError as exc:
+                    if exc.code != 'JSON_INVALID' or not text.strip():
+                        raise
+                    # The file chooser accepts line-delimited collector exports
+                    # too. Keep pretty JSON on its original path and reuse the
+                    # bounded NDJSON importer without publishing partial data.
+                    with tempfile.TemporaryDirectory(prefix='viewer-import-', dir=destination.parent) as folder:
+                        source = Path(folder) / 'input.ndjson'
+                        source.write_bytes(raw)
+                        import_ndjson(destination, source, 'ANALYTICS', viewer.subject_secret)
                 viewer.data_path = destination
                 self._send(200, {'ok': True, 'dataset': 'opened'})
                 return
