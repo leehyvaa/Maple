@@ -34,7 +34,7 @@ script OperatorAccountAuditStorageLogic extends Logic
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("OPERATOR_AUDIT_READ", "GetAndWait", nil, 1, "", 1) end)
 		local code, value = storage:GetAndWait(key)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
-		if code == _SharedStorageLogic:MissingCode() or value == nil or value == "" then return { ok = true, code = "MISSING", value = "", missing = true } end
+		if code == _SharedStorageLogic:MissingCode() or (code == 0 and (value == nil or value == "")) then return { ok = true, code = "MISSING", value = "", missing = true } end
 		if code ~= 0 then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 } end
 		return { ok = true, code = "OK", value = value or "", missing = false }
 	end

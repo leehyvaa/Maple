@@ -273,7 +273,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 
 ## 출시 보안 정책과 판매 종료 상품
 
-RequestRateLimitData는 실제 서비스 Server RPC 선언과 functionName/logicName 집합이 일치해야 합니다. 새 RPC나 선언 Logic 이동·삭제 시 이 매핑과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. 현재 표는 152행이며 외모 후보 페이지 조회 `RequestCharacterAppearancePage`는 `GameRequestBridgeCharacterLogic` 소유, maxCalls=6/refillPerSecond=3입니다. 운영 화면의 신규 조회·변경 RPC 18개(140~157)도 같은 표에 있습니다. sortOrder는 행 수와 별개인 고유 값입니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
+RequestRateLimitData는 실제 서비스 Server RPC 선언과 functionName/logicName 집합이 일치해야 합니다. 새 RPC나 선언 Logic 이동·삭제 시 이 매핑과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. 현재 표는 153행이며 외모 후보 페이지 조회 `RequestCharacterAppearancePage`는 `GameRequestBridgeCharacterLogic` 소유, maxCalls=6/refillPerSecond=3입니다. 운영 화면의 조회·변경 RPC 19개(140~158)도 같은 표에 있습니다. `RequestExecuteOperatorForm`은 목록→상세→저장을 연속 사용할 수 있도록 maxCalls=4/refillPerSecond=1이며, 권한·감사·중복 요청 방지는 그대로 적용합니다. sortOrder는 행 수와 별개인 고유 값입니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
 
 PersistenceRuntimePolicyData의 RPC_TOTAL_MAX_CALLS(기본 80)와 RPC_TOTAL_REFILL_PER_SECOND(기본 40)는 계정 총량 token bucket의 용량/초당 충전량입니다. 함수별 제한과 함께 적용됩니다. 표는 16행이며 수치 조정 후 정상 화면 전환·조회 burst가 막히지 않는지 Maker/Private Release에서 확인해야 합니다. 로컬 보안 검사는 node tools/msw/audit_security_hardening.cjs로 실행합니다.
 
@@ -417,7 +417,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 
 ### 운영 관리 화면 문구
 
-현재 운영 화면의 제목·버튼·표 머리글은 `patch_operations_admin_ui.cjs`가 한글 본문으로 넣는다. `IsLocalizationKey`는 꺼 둔다. 기존 `ui.p2.admin2.*` 키는 남아 있는 구 컨트롤용이며, 새 PageHost의 완성 조건이 아니다. 구 `Label0`~`Label6`은 비활성 편집 폼 안에 남아 있고 일반 경로에서 보이지 않는다. 일정 저장값은 계속 Unix UTC 밀리초다.
+현재 운영 화면의 제목·버튼·표 머리글은 `patch_operations_admin_ui.cjs`가 한글 본문으로 넣는다. `IsLocalizationKey`는 꺼 둔다. 이벤트·예약 공지·기능·전체 우편은 `Content/Editor`의 `Label0`~`Label6`과 기존 `ui.p2.admin2.*` 문구를 사용하는 목록/편집기로 연다. 단계 안내와 최종 확인은 콘솔 이동 없이 같은 화면에서 실행하는 흐름을 설명한다. 일정 입력은 한국 시간이며 저장값은 계속 Unix UTC 밀리초다. 예약 공지의 서버 전달 순서는 시작/종료/반복 간격/표시 시간/우선순위/본문이다. 우편 템플릿의 제목·본문·보낸 이·보관 기간은 운영 조회 응답에 포함되며, 전체 우편과 선택 계정 보상에서 템플릿을 골라 사용한다.
 
 ### 창고 장비 표시 데이터 (2026-09-14)
 

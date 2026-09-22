@@ -20,13 +20,16 @@ class OperatorFormPayloadTests(unittest.TestCase):
         self.h = create_harness()
         self.lua = self.h.lua
         for name in ("OperatorCommandLogic", "OperatorCatalogLogic",
-                     "MasterDataValueLogic", "OperatorRestrictionLogic",
+                     "MasterDataValueLogic", "OperatorRestrictionLogic", "OperatorOperationPresenterLogic",
                      "OperatorInspectionPolicyLogic", "OperatorCaseManagementLogic"):
             self.h.load_class(name)
         self.h.load_class("OperatorWorkspaceUILogic", {
             "OnAction", "BeginNotice", "BeginRestriction", "Input", "SetInput",
-            "ReviewDraft", "ClearApproval", "ResetDraft", "SubmitForm",
+            "ReviewDraft", "ClearApproval", "ResetDraft", "SubmitForm", "SetFieldLabels", "SetEnabled",
         })
+        self.h.load_class("OperationsAdminUILogic", {"BuildCommandDraft", "PrepareApply", "ConfirmApply",
+            "ReviewCommand", "PrepareDelete", "FindMailTemplate"})
+        self.h.load_class("LiveOpsCatalogLogic", {"UpsertAnnouncement"})
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/CommandDefinitionData.csv").open(
                 encoding="utf-8-sig", newline="") as stream:
             self.lua.globals().commandRows = self.lua.table_from(
@@ -63,11 +66,12 @@ class OperatorFormPayloadTests(unittest.TestCase):
                 table.insert(campaigns, { template = template, campaign = campaign })
                 return { ok = true, code = "OK" }
             end }
-            _LiveOpsCatalogLogic = { UpsertAnnouncement = function(_, id, first, last, priority, interval, seconds, message)
-                scheduleResult = { id = id, first = first, last = last,
-                    priority = priority, interval = interval, seconds = seconds, message = message }
+            _LiveOpsCatalogLogic.MutateOverride = function(_, storageName, kind, id, row, remove)
+                assert(kind == "announcements" and not remove)
+                scheduleResult = { id = id, first = row.startUtcMs, last = row.endUtcMs,
+                    priority = row.priority, interval = row.intervalSeconds, seconds = row.showSeconds, message = row.message }
                 return { ok = true, code = "OK" }
-            end }
+            end
             stored = { ["policies:v1"] = _HttpService:JSONEncode({ schemaVersion = 1, profiles = {} }) }
             _SharedStorageLogic = {
                 Get = function(_, name, key) return { ok = true, value = stored[key] or "" } end,
@@ -95,6 +99,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
             end
             _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm = function(_, b, raw, id)
                 _GameRequestBridgeOperatorLogic:ExecuteForm(b, "operator", raw, id)
+                workspace._T.formRequest = "" -- this synchronous transport delivered its response above
             end
             _OperatorPlayerManagementUILogic = {
                 _T = {}, CommitRequestId = "", PreviewRequestId = "",
@@ -122,6 +127,80 @@ class OperatorFormPayloadTests(unittest.TestCase):
                 workspace:SetInput("PageHost/ActionPage/Reason", reason)
                 workspace:OnAction("PageHost/ActionPage/ReviewButton")
             end
+            admin, fields = _OperationsAdminUILogic, {}
+            admin.Copy = function(_, key) return key end
+            admin.Control = workspace.Control
+            admin.Field = function(_, index)
+                fields[index] = fields[index] or { Text = "" }
+                return fields[index]
+            end
+            admin.ParseDate = function(_, value) return tonumber(value) or -1 end
+            admin.StatusText = { Text = "" }
+            admin.ConfirmPopup = { Enable = false, UITransformComponent = {} }
+            controls["ConfirmPopup/Message"] = { TextGUIRendererComponent = { Text = "" } }
+            _UILogic = { SetSiblingIndex = function() end }
+            admin.KeyInput = admin:Field(0)
+            admin.ValueInput = admin:Field(1)
+            function configure_admin(tab, values, labels)
+                admin.CurrentTab = tab
+                admin.FieldLabels = labels
+                admin.SelectedIndex = 0
+                admin.PendingPlayerCommit = false
+                admin.PendingCommand = ""
+                admin.PendingFormAction = ""
+                admin.ConfirmPopup.Enable = false
+                for i, value in ipairs(values) do admin:Field(i-1).Text = value end
+            end
+        ''')
+
+    def test_restored_notice_editor_preserves_priority_interval_duration_and_literal_text(self):
+        self.lua.execute(r'''
+            configure_admin("MESSAGE", { "notice-1", "1000", "9000", "900", "8", "10", '보상 "두 개" | 확인' },
+                { "message_id", "start", "end", "interval", "duration", "priority", "message_text" })
+            admin:PrepareApply()
+            assert(admin.ConfirmPopup.Enable and scheduleResult == nil, "review executed a mutation")
+            assert(admin.PendingFormFields.schedule == '1000|9000|900|8|10|보상 "두 개" | 확인')
+            admin:Field(3).Text = "changed after review"
+            admin:ConfirmApply()
+            assert(response.ok and scheduleResult.priority == 10 and scheduleResult.interval == 900 and scheduleResult.seconds == 8)
+            assert(scheduleResult.message == '보상 "두 개" | 확인')
+            local audits = #auditEvents
+            admin:ConfirmApply()
+            assert(#auditEvents == audits, "confirmation submitted twice")
+        ''')
+
+    def test_admin_wire_payload_preserves_reward_amount_for_review(self):
+        self.h.load_class("GameRequestBridgeOperatorLogic", {"EncodeAdminArray"})
+        self.lua.execute(r'''
+            local attachment = '{"items":{"gold":1000}}'
+            local raw = _GameRequestBridgeOperatorLogic:EncodeAdminArray("mailTemplates", {
+                { templateId = "welcome", title = "지원", attachmentJson = attachment, retentionDays = 30 } })
+            local decoded = _HttpService:JSONDecode(raw)
+            assert(decoded[1].attachmentJson == attachment)
+            local summary = _OperatorOperationPresenterLogic:MailAttachments(decoded[1].attachmentJson)
+            assert(summary:find("1000"), "review silently dropped the actual reward")
+        ''')
+
+    def test_restored_mail_editor_uses_selected_template_and_campaign_as_separate_fields(self):
+        self.lua.execute(r'''
+            admin.AdminSnapshot = { mailTemplates = { { templateId = "welcome", title = "환영 우편" } } }
+            configure_admin("MAIL", { "campaign-2026", "welcome" }, { "campaign_id", "template_id" })
+            admin:PrepareApply()
+            assert(admin.ConfirmPopup.Enable and #campaigns == 0)
+            admin:ConfirmApply()
+            assert(response.ok and #campaigns == 1)
+            assert(campaigns[1].template == "welcome" and campaigns[1].campaign == "campaign-2026")
+            configure_admin("MAIL", { "campaign-2", "missing" }, { "campaign_id", "template_id" })
+            admin:PrepareApply(); admin:ConfirmApply()
+            assert(#campaigns == 1 and not admin.ConfirmPopup.Enable)
+        ''')
+
+    def test_invalid_schedule_stays_in_editor_without_mutation(self):
+        self.lua.execute(r'''
+            configure_admin("MESSAGE", { "notice-1", "9000", "1000", "900", "8", "10", "message" },
+                { "message_id", "start", "end", "interval", "duration", "priority", "message_text" })
+            admin:PrepareApply(); admin:ConfirmApply()
+            assert(not admin.ConfirmPopup.Enable and scheduleResult == nil and #auditEvents == 0)
         ''')
 
     def test_ui_notice_preserves_quotes_spaces_and_unicode_through_actual_rpc(self):

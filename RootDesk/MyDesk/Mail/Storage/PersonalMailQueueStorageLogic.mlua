@@ -4,6 +4,15 @@ script PersonalMailQueueStorageLogic extends Logic
 	property integer MaxDeliveriesPerRecipient = 64
 
 	@ExecSpace("ServerOnly")
+	method string EncodeState(table data)
+		-- MSW JSONEncode cannot infer an empty Lua table's kind; preserve the required array explicitly.
+		local deliveries = "[]"
+		if #(data.deliveries or {}) > 0 then deliveries = _HttpService:JSONEncode(data.deliveries) end
+		return '{"schemaVersion":2,"revision":' .. tostring(math.floor(data.revision or 0))
+			.. ',"deliveries":' .. deliveries .. ',"receipts":' .. _HttpService:JSONEncode(data.receipts or { schemaVersion = 1 }) .. '}'
+	end
+
+	@ExecSpace("ServerOnly")
 	method table LoadState(string userId)
 		local key = "recipient:" .. userId
 		local loaded = _SharedStorageLogic:Get(self.StorageName, key)
@@ -53,7 +62,9 @@ script PersonalMailQueueStorageLogic extends Logic
 			table.insert(state.data.deliveries, { deliveryId = deliveryId, operationId = operationId, payloadKind = "FROZEN",
 				targetProfileCode = targetProfileCode or "", deliverAtUtcMs = math.max(0, deliverAtUtcMs) })
 			state.data.revision = state.data.revision + 1
-			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+			local saved = nil
+			if state.raw == "" then saved = _SharedStorageLogic:InitializeMailDocument(self.StorageName, state.key, self:EncodeState(state.data))
+			else saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, self:EncodeState(state.data)) end
 			if saved.ok then return { ok = true, code = "OK", revision = state.data.revision, operationId = operationId,
 				deliveryId = deliveryId, effectState = "QUEUED" } end
 			if saved.retryable == false then return { ok = false, code = saved.code, nativeCode = saved.nativeCode,
@@ -77,7 +88,9 @@ script PersonalMailQueueStorageLogic extends Logic
 			if #state.data.deliveries >= self.MaxDeliveriesPerRecipient then return { ok = false, code = "PERSONAL_MAIL_QUEUE_FULL" } end
 			table.insert(state.data.deliveries, { deliveryId = deliveryId, templateId = templateId, deliverAtUtcMs = math.max(0, deliverAtUtcMs) })
 			state.data.revision += 1
-			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+			local saved = nil
+			if state.raw == "" then saved = _SharedStorageLogic:InitializeMailDocument(self.StorageName, state.key, self:EncodeState(state.data))
+			else saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, self:EncodeState(state.data)) end
 			if saved.ok then
 				return { ok = true, code = "OK", revision = state.data.revision }
 			end

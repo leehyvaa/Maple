@@ -265,6 +265,17 @@ script GameRequestBridgeFeatureLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestResumeOperatorOperation(GameRequestBridgeComponent s, string operationId, string requestId)
+		-- Authenticate the caller before resuming the stored, previously approved operation.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ operationId, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestResumeOperatorOperation", function()
+			_GameRequestBridgeOperatorLogic:ResumeOperation(s, callerUserId, operationId, requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestCancelOperatorOperation(GameRequestBridgeComponent s, string operationId, string reason, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end

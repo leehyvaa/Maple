@@ -222,7 +222,7 @@ script PersonalMailDeliveryLogic extends Logic
 					end
 					state.data.deliveries = pending
 					state.data.revision = state.data.revision + 1
-					_SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+					_SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _PersonalMailQueueStorageLogic:EncodeState(state.data))
 				end
 				local failure = { ok = false, code = unit.code or "PERSONAL_MAIL_UOW_FAILED" }
 				component._T.deliveryRefreshFailure = failure
@@ -257,7 +257,7 @@ script PersonalMailDeliveryLogic extends Logic
 			state.data.deliveries = pending
 			self:CompactReceipts(state.data.receipts)
 			state.data.revision += 1
-			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _PersonalMailQueueStorageLogic:EncodeState(state.data))
 			if saved.ok then
 				state.stale = false
 				self:RememberDeliveryRead(owner, state, hintGeneration)

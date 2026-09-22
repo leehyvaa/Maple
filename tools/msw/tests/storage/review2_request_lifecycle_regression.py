@@ -143,6 +143,37 @@ class RequestLifecycleRegression(unittest.TestCase):
             assert(logs:find('ACCOUNT_OPERATION_EXCEPTION reason=REGRESSION', 1, true))
         """)
 
+    def test_operator_self_reclaim_and_restore_enter_target_boundary_once(self):
+        self.lua.execute("""
+            for _, request in ipairs({'RequestCommitOperatorAction', 'RequestCommitOperatorRestore', 'RequestResumeOperatorOperation'}) do
+                local applied = false
+                support:RunRequest(bridge, 'review-user', request, function()
+                    assert(not coordinator.OperationInProgress, 'actor lock must not nest target lock')
+                    local result = coordinator:RunAccountOperation('OPERATOR_TARGET', true, function()
+                        assert(coordinator.OperationInProgress)
+                        applied = true
+                        return {ok=true}
+                    end)
+                    assert(result.ok)
+                end)
+                assert(applied and not coordinator.OperationInProgress)
+                assert(next(support._T.requestQueues) == nil)
+            end
+            support:RunRequest(bridge, 'review-user', 'RequestBuyItem', function()
+                assert(coordinator.OperationInProgress, 'ordinary account writes stay serialized')
+            end)
+        """)
+
+    def test_operator_target_request_exception_still_blocks_unsafe_save(self):
+        self.lua.execute("""
+            support:RunRequest(bridge, 'review-user', 'RequestCommitOperatorAction', function()
+                error('private operator request')
+            end)
+            assert(blocked == 1 and not manager.RequestReady)
+            assert(next(support._T.requestQueues) == nil)
+            assert(not table.concat(security_error_logs, '|'):find('private operator request', 1, true))
+        """)
+
     def test_save_exception_does_not_stringify_error_objects_or_leak_payloads(self):
         self.lua.execute("""
             local details = {"private save payload", setmetatable({}, {

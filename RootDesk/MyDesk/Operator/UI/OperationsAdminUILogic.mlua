@@ -38,6 +38,9 @@ script OperationsAdminUILogic extends Logic
 	property string AuthorizationRequestId = ""
 	property string CurrentTab = "EVENT"
 	property string PendingCommand = ""
+	property string PendingFormAction = ""
+	property table PendingFormFields = {}
+	property boolean SnapshotRefresh = false
 	property table GridRows = {}
 	property table AdminSnapshot = {}
 	property table AuthorizedCommandCandidates = {}
@@ -114,10 +117,10 @@ script OperationsAdminUILogic extends Logic
 		end
 		local toggle = self:Control("Content/Editor/Toggle")
 		toggle.Enable = tab == "EVENT" or tab == "FLAG"
-		toggle.UITransformComponent.anchoredPosition = Vector2(150, tab == "EVENT" and -127 or 81)
+		toggle.UITransformComponent.anchoredPosition = Vector2(126, tab == "EVENT" and -104 or 132)
 		self:SetToggle(true)
 		self.BodyText.Text = self:Copy("guide_" .. tab)
-		self.StatusText.Text = self:Copy("steps")
+		self.StatusText.Text = "① 목록 선택 또는 새로 작성  →  ② 내용 확인  →  ③ 확인 후 실행"
 		self.ApplyButton.Entity.Enable = tab ~= "AUDIT"
 		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("review")
 		self.AccountDetail.Entity.Enable = tab == "ACCOUNT"
@@ -134,6 +137,11 @@ script OperationsAdminUILogic extends Logic
 		self:Control("New").TextGUIRendererComponent.Text = self:Copy("new_" .. tab)
 		self.ConfirmPopup.Enable = false
 		self.PendingCommand = ""
+		self.PendingFormAction = ""
+		self.PendingFormFields = {}
+		self:Control("Content/Editor/TemplatePicker").Enable = tab == "MAIL"
+		self:Control("Content/Editor/TemplateSummary").Enable = tab == "MAIL"
+		self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = "등록된 템플릿을 선택하면 제목·보낸 이·보관 기간을 확인할 수 있습니다."
 	end
 
 	@ExecSpace("ClientOnly")
@@ -168,8 +176,9 @@ script OperationsAdminUILogic extends Logic
 	method void ReviewCommand(string draft, string explanation)
 		if draft ~= "player-commit" then self.PendingPlayerCommit = false end
 		self.PendingCommand = draft
-		self:Control("ConfirmPopup/Message").TextGUIRendererComponent.Text = explanation .. "\n\n" .. self:Copy("review_note")
+		self:Control("ConfirmPopup/Message").TextGUIRendererComponent.Text = explanation .. "\n\n아직 적용되지 않았습니다. 아래 ‘확인 후 실행’을 누르면 서버에서 권한과 입력을 검사한 뒤 처리합니다."
 		self.ConfirmPopup.Enable = true
+		_UILogic:SetSiblingIndex(self.ConfirmPopup.UITransformComponent, 1000000)
 		log("DE-OPS REVIEW tab=" .. self.CurrentTab .. " draftReady=" .. tostring(draft ~= ""))
 	end
 
@@ -282,6 +291,9 @@ script OperationsAdminUILogic extends Logic
 		elseif self.CurrentTab == "MESSAGE" then self.PendingCommand = "messagedelete " .. row.key
 		elseif self.CurrentTab == "MAIL" and row.revoked ~= true then self.PendingCommand = "mailrevoke " .. row.key
 		else return end
+		if self.CurrentTab == "EVENT" then self.PendingFormAction = "eventdelete" self.PendingFormFields = { eventId = row.key }
+		elseif self.CurrentTab == "MESSAGE" then self.PendingFormAction = "messagedelete" self.PendingFormFields = { messageId = row.key }
+		else self.PendingFormAction = "mailrevoke" self.PendingFormFields = { campaignId = row.key } end
 		self:ReviewCommand(self.PendingCommand, self:Copy("delete_" .. self.CurrentTab) .. "\n" .. row.key)
 	end
 
@@ -319,17 +331,22 @@ script OperationsAdminUILogic extends Logic
 		self.SelectedIndex = index
 		self.KeyInput.Text = row.key or ""
 		if self.CurrentTab == "EVENT" or self.CurrentTab == "MESSAGE" then
-			local i = 1
-			local pattern = self.CurrentTab == "EVENT" and "[^,]+" or "[^|]+"
-			for part in string.gmatch(row.value, pattern) do
+			local delimiter = self.CurrentTab == "EVENT" and "," or "|"
+			local count = self.CurrentTab == "EVENT" and 5 or 6
+			local rest = row.value or ""
+			for i = 1, count do
+				local boundary = i < count and string.find(rest, delimiter, 1, true) or nil
+				local part = boundary ~= nil and string.sub(rest, 1, boundary - 1) or rest
+				rest = boundary ~= nil and string.sub(rest, boundary + 1) or ""
 				if self.CurrentTab == "EVENT" and i == 5 then self:SetToggle(part == "true")
 				elseif (self.CurrentTab == "EVENT" and i <= 4) or (self.CurrentTab == "MESSAGE" and i <= 2) then self:Field(i).Text = self:FormatDate(tonumber(part) or 0)
 				elseif i <= 6 then self:Field(i).Text = part end
-				i = i + 1
 			end
 		elseif self.CurrentTab == "FLAG" then self:SetToggle(row.value == "true")
 		elseif self.CurrentTab == "MAIL" then
 			self.ValueInput.Text = row.value
+			self:Control("Content/Editor/TemplatePicker").Enable = false
+			self:UpdateTemplateSummary()
 			self.ApplyButton.Entity.Enable = false
 			self.BodyText.Text = self:Copy(row.revoked and "mail_revoked" or "mail_active")
 		else self.BodyText.Text = row.detail end
@@ -369,7 +386,8 @@ script OperationsAdminUILogic extends Logic
 			table.insert(numbers, value)
 		end
 		local message = self:Field(6).Text or ""
-		if message == "" or string.find(message, '[|\\"\r\n]') ~= nil then self.StatusText.Text = self:Copy("invalid_message") return "" end
+		if message == "" or string.find(message, '[\r\n]') ~= nil then self.StatusText.Text = "공지 내용은 비워 둘 수 없으며 한 줄로 입력해야 합니다." return "" end
+		-- LiveOpsCatalogLogic contract: start | end | interval | duration | priority | message.
 		return "messageupsert " .. key .. " \"" .. tostring(times[1]) .. "|" .. tostring(times[2]) .. "|" .. tostring(numbers[1]) .. "|" .. tostring(numbers[2]) .. "|" .. tostring(numbers[3]) .. "|" .. message .. "\""
 	end
 
@@ -444,13 +462,30 @@ script OperationsAdminUILogic extends Logic
 			return
 		end
 		self.PendingCommand = self:BuildCommandDraft()
+		self.PendingFormAction = ""
+		self.PendingFormFields = {}
 		if self.PendingCommand == "" then return end
+		local key = self.KeyInput.Text or ""
+		local schedule = string.match(self.PendingCommand, '"(.+)"$') or ""
+		if self.CurrentTab == "EVENT" then self.PendingFormAction = "eventupsert" self.PendingFormFields = { eventId = key, schedule = schedule }
+		elseif self.CurrentTab == "MESSAGE" then self.PendingFormAction = "messageupsert" self.PendingFormFields = { messageId = key, schedule = schedule }
+		elseif self.CurrentTab == "FLAG" then self.PendingFormAction = "flag" self.PendingFormFields = { flagId = key, value = tostring(self.ToggleValue) }
+		elseif self.CurrentTab == "MAIL" then
+			local template = self:FindMailTemplate(self.ValueInput.Text or "")
+			if template == nil then self.StatusText.Text = "우편 템플릿 선택에서 등록된 우편을 골라 주세요." self.PendingCommand = "" return end
+			self.PendingFormAction = "mailglobal" self.PendingFormFields = { templateId = self.ValueInput.Text, campaignId = key }
+		end
 		local summary = self:Copy("review_" .. self.CurrentTab)
 		for i, label in ipairs(self.FieldLabels) do
 			local value = label == "enabled" and self:Copy(self.ToggleValue and "on_short" or "off_short") or self:Field(i-1).Text
 			summary = summary .. "\n" .. self:Copy(label) .. ": " .. value
 		end
-		self.StatusText.Text = self:Copy("steps")
+		self.StatusText.Text = "① 목록 선택 또는 새로 작성  →  ② 내용 확인  →  ③ 확인 후 실행"
+		if self.CurrentTab == "MAIL" then
+			local template = self:FindMailTemplate(self.ValueInput.Text)
+			if template ~= nil then summary = summary .. "\n우편 제목: " .. tostring(template.title) .. "\n대상: 전체 유저"
+				.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) end
+		end
 		self:ReviewCommand(self.PendingCommand, summary)
 	end
 
@@ -465,9 +500,46 @@ script OperationsAdminUILogic extends Logic
 		end
 		if self.PendingCommand == "" then return end
 		local draft = self.PendingCommand
+		local action = self.PendingFormAction
+		local fields = self.PendingFormFields
 		self.PendingCommand = ""
+		self.PendingFormAction = ""
+		self.PendingFormFields = {}
 		self.ConfirmPopup.Enable = false
-		self:OpenCommandConsole(draft)
+		if action ~= "" then _OperatorWorkspaceUILogic:SubmitForm(action, fields)
+		else self:OpenCommandConsole(draft) end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method table FindMailTemplate(string templateId)
+		for _, row in ipairs(self.AdminSnapshot.mailTemplates or {}) do
+			if row.templateId == templateId then return row end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateTemplateSummary()
+		local template = self:FindMailTemplate(self.ValueInput.Text or "")
+		local summary = "이 발송의 우편 템플릿 정보를 찾지 못했습니다."
+		if template ~= nil then
+			summary = "우편 제목  " .. tostring(template.title or "") .. "\n보낸 이  " .. tostring(template.sender or "")
+				.. "  ·  보관 " .. tostring(template.retentionDays or "") .. "일"
+				.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) .. "\n" .. tostring(template.message or "")
+		end
+		self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = summary
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshSnapshot()
+		if self.AuthorizationRequestId ~= "" then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.SnapshotRefresh = true
+		self.AuthorizationRequestId = "admin-refresh:" .. _UtilLogic:NewGuid()
+		self.StatusText.Text = "최신 운영 정보와 권한을 다시 확인하고 있습니다."
+		_GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -482,6 +554,7 @@ script OperationsAdminUILogic extends Logic
 		-- Opens the audited operator surface without bypassing authorization on mutations.
 		self.ScreenRoot.Enable = false
 		if isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = false end
+		self.SnapshotRefresh = false
 		self.AuthorizationRequestId = "admin-auth:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
@@ -560,9 +633,16 @@ script OperationsAdminUILogic extends Logic
 		self:Control("Tutorial").Enable = false
 		self:Control("Invasion").Enable = false
 		self.CanInspectAccount = allowed.accountinspect == true
-		self.AccountTab.Entity.Enable = self.CanInspectAccount
+		self.AccountTab.Entity.Enable = false
 		self.ScreenRoot.Enable = true
-		_OperatorWorkspaceUILogic:Enter()
+		if self.SnapshotRefresh then
+			self.SnapshotRefresh = false
+			-- Applying a response must not issue another refresh or replace an unrelated form.
+			local page = _OperatorWorkspaceUILogic.PageId
+			if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
+				_OperatorWorkspaceUILogic:Show(page)
+			end
+		else _OperatorWorkspaceUILogic:Enter() end
 		log("DE-OPS READY page=" .. _OperatorWorkspaceUILogic.PageId)
 	end
 

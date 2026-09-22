@@ -323,7 +323,13 @@ script GameRequestBridgeSupportLogic extends Logic
 					local manager = work.owner:GetComponent("script.PlayerDBManagerComponent")
 					local coordinator = work.owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 					if coordinator ~= nil and coordinator.Closing then return end
-					if manager ~= nil and manager.RequestReady and coordinator ~= nil then
+					-- These applications enter the TARGET account boundary themselves. Holding the
+					-- actor boundary here deadlocks self-service and reciprocal operator requests.
+					local targetOwned = work.functionName == "RequestCommitOperatorAction" or work.functionName == "RequestCommitOperatorRestore"
+						or work.functionName == "RequestResumeOperatorOperation"
+					if targetOwned then
+						work.invoke()
+					elseif manager ~= nil and manager.RequestReady and coordinator ~= nil then
 						coordinator:RunAccountOperation(work.functionName, true, function()
 							work.invoke()
 							return { ok = true }

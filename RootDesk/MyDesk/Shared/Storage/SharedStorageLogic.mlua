@@ -232,6 +232,22 @@ script SharedStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table InitializeMailDocument(string storageName, string key, string value)
+		-- Elect one creator of a shared mail document, never an account/session owner.
+		local prefix = ""
+		if storageName == "DE_GLOBAL_MAIL_V1" and key == "campaigns" then prefix = "global:"
+		elseif storageName == "DE_GENERAL_MAIL_DELIVERY_V1" and string.sub(key, 1, 10) == "recipient:" then prefix = "queue:"
+		else return { ok = false, code = "MAIL_INITIALIZER_SCOPE_INVALID", retryable = false } end
+		if #value > _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES") then return { ok = false, code = "PAYLOAD_TOO_LARGE", retryable = false } end
+		local counter = _DataStorageService:GetSortableDataStorage("DE_MAIL_INIT_V1")
+		local code, ticket = counter:IncreaseAndWait(prefix .. key, 1)
+		if code ~= 0 or ticket ~= 1 then return { ok = false, code = "MAIL_INITIALIZATION_PENDING", nativeCode = code, retryable = false } end
+		local saved = self:SetOnce(storageName, key, value)
+		if not saved.ok then return { ok = false, code = "MAIL_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode, retryable = false } end
+		return saved
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SetOnce(string storageName, string key, string value)
 		-- For a uniquely elected initializer only. Retrying an unconditional Set after a timeout
 		-- could overwrite another server's newer CAS result.

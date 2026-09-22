@@ -21,6 +21,9 @@ const simpleAssets = new Set(blue.assets.filter(a =>
   ["slot-empty", "slot-selected", "slot-dark", "chip-navy", "panel-row-ivory"].includes(a.id)).map(a => a.ruid));
 const blueWindow = blue.assets.find(a => a.id === "panel-window").ruid;
 function usesWholeImage(entity, sprite) {
+  if (entity.path.startsWith('/ui/OperationsAdminUI/')
+      && (blueButtons.has(sprite.ImageRUID.DataId)
+        || sprite.ImageRUID.DataId === blue.assets.find(a => a.id === 'panel-row').ruid)) return true;
   if (/^\/ui\/ExpeditionDispatchUI\/.*\/Dungeon[1-5]Button$/.test(entity.path)
     || entity.path === '/ui/HeadquartersUI/SettingsRoot/Window/Content/ReducedMotionButton') return false;
   if (/^\/ui\/(ShopUI|TransferMarketUI|FacilityManagementUI|QuestAchievementUI|ExpeditionDispatchUI)\//.test(entity.path)

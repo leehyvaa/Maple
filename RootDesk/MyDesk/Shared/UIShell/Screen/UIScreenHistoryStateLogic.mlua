@@ -140,6 +140,8 @@ script UIScreenHistoryStateLogic extends Logic
 		elseif screen == "LIFECYCLE" then
 			pending.beforeData = _FacilityManagementUILogic.Snapshot
 			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_LIFECYCLE", "")
+		elseif screen == "OPERATIONS_ADMIN" then
+			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_OPERATIONS_ADMIN", "")
 		elseif screen == "SQUAD" then
 			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_SQUAD_FORMATION", _HttpService:JSONEncode({squadId = state.squadId}))
 		elseif screen == "LEAGUE_MATCH_SETTLEMENT" or screen == "LEAGUE_STANDINGS_TRANSITION" then
@@ -280,6 +282,9 @@ script UIScreenHistoryStateLogic extends Logic
 			_ExpeditionFormationPresenterLogic:RenderFormation(view)
 		elseif screen == "OPERATIONS_ADMIN" then
 			if _UIScreenStateLogic.CurrentScreen ~= "OPERATIONS_ADMIN" then return false end
+			-- Enter initializes the workspace after server authorization; restore after it completes.
+			local view = _OperationsAdminUILogic
+			if view.AuthorizationRequestId ~= "" or not isvalid(view.ScreenRoot) or not view.ScreenRoot.Enable then return false end
 			_OperatorWorkspaceUILogic:RestorePageState(state)
 		end
 		return true

@@ -162,6 +162,43 @@ class OperatorReclaimRecoveryTests(unittest.TestCase):
             assert(resources:GetData().gold == 140 and resultWrites == 1)
         ''')
 
+    def test_native_empty_success_is_missing_but_failed_empty_reads_are_not(self):
+        self.h.lua.execute(r'''
+            local nativeCode, nativeValue = 0, ''
+            _DataStorageService.GetUserDataStorage = function()
+                return {GetAndWait=function() return nativeCode, nativeValue end}
+            end
+            local key = receipt:Key('blank-read', 'RECLAIM')
+            for _, code in ipairs({0, 1000002, 1000004, 1000005, 1000006}) do
+                nativeCode = code
+                local read = receipt:Read('target-profile', key)
+                local auditRead = audit:ReadKey('actor-profile', 'ops-test')
+                if code == 0 or code == 1000002 then
+                    assert(read.ok and read.missing)
+                    assert(auditRead.ok and auditRead.missing)
+                else
+                    assert(not read.ok and not read.missing)
+                    assert(not auditRead.ok and not auditRead.missing)
+                end
+            end
+        ''')
+
+    def test_manual_reconcile_never_reapplies_an_uncertain_effect(self):
+        self.h.lua.execute(r'''
+            seed(false)
+            local loaded = jobs:Read('op:reclaim-test-1')
+            loaded.data.state = 'EXECUTION_RESERVED'
+            globalStore['op:reclaim-test-1'] = _HttpService:JSONEncode(loaded.data)
+            local result = ops:Resume('actor-user', 'reclaim-test-1')
+            assert(not result.ok and result.code == 'OPERATION_OUTCOME_UNKNOWN')
+            assert(saveCalls == 0 and resources:GetData().gold == 150)
+            interrupted(false)
+            local recovered = ops:Resume('actor-user', 'reclaim-test-1')
+            assert(recovered.ok)
+            assertFinished()
+            assert(resources:GetData().gold == 140)
+        ''')
+
     def test_login_after_target_commit_uses_actual_balances_not_preview(self):
         self.h.lua.execute(r'''
             interrupted(false)

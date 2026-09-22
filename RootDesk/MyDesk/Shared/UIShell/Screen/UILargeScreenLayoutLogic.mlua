@@ -120,6 +120,8 @@ script UILargeScreenLayoutLogic extends Logic
 		-- Bind header widths and navigation to safe edges, independently of body padding.
 		local screen = self:GetLayoutScreen()
 		self:PrepareReferenceChrome(screen)
+		-- Operations owns a compact header and a sidebar back action.
+		if screen == "OPERATIONS_ADMIN" then return end
 		local safe = _UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
 		if screen=="PRODUCT_HOME" then self:PrepareHomeChrome() return end
 		for _, entry in ipairs(self.Entries or {}) do
@@ -233,6 +235,7 @@ script UILargeScreenLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareScreenTitle(Entity owner, string screen)
+		if screen == "OPERATIONS_ADMIN" then return end
 		local safe=_UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
 		local f=math.max(0.01,math.min(1,safe.x/1920,safe.y/1080))
 		local y=safe.y/2-64*f

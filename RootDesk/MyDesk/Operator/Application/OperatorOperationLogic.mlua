@@ -111,6 +111,8 @@ script OperatorOperationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Resume(string userId, string operationId)
+		-- Resume an approved job; uncertain effects are reconciled from receipts only.
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(operationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local job = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
 		if not job.ok then return job end
 		if job.missing then
@@ -139,8 +141,15 @@ script OperatorOperationLogic extends Logic
 		end
 		local ensured = self:EnsureInbox(job.data)
 		if not ensured.ok then return ensured end
+		if job.data.state == "EXECUTION_RESERVED" or job.data.state == "UNKNOWN" or job.data.state == "EFFECT_COMMITTED_AUDIT_PENDING" then
+			local receipt = self:ReadEffectReceipt(job.data.targetProfileCode, operationId, "RECLAIM", job.data.actorProfileCode)
+			if not receipt.ok or receipt.missing then return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", operationId = operationId, effectState = job.data.state } end
+			return self:CopyResult(job.data, job.raw, receipt.value)
+		end
 		local owner = self:FindOwner(job.data.targetProfileCode)
 		if owner ~= nil and (job.data.state == "READY" or job.data.state == "WAITING_TARGET") then
+			local gate = self:RequireReclaim(userId, job.data.plan.assets)
+			if not gate.ok then return gate end
 			return self:ExecuteOnline(owner, job.data, job.raw)
 		end
 		return { ok = true, code = "OK", operationId = operationId, effectState = job.data.state, auditState = job.data.auditState or "PENDING" }

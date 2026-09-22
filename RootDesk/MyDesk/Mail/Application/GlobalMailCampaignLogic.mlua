@@ -77,7 +77,9 @@ script GlobalMailCampaignLogic extends Logic
 			if #data.campaigns >= 64 then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
 			table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId, createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false })
 			data.revision += 1
-			local committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
+			local committed = nil
+			if state.raw == "" then committed = _SharedStorageLogic:InitializeMailDocument(self.StorageName, self.StorageKey, _HttpService:JSONEncode(data))
+			else committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data)) end
 			if committed.ok then
 				for _, owner in ipairs(_UserService.UserEntities.Values) do
 					self:ReconcileCampaigns(owner, data)

@@ -22,12 +22,13 @@ script OperatorCommandLogic extends Logic
 	end
 
 	method table ExecuteAnnouncementUpsert(table tokens)
+		-- The first five separators delimit schedule fields; remaining pipes belong to the literal message.
 		local parts = self:SplitSpec(tokens[3] or "", "|")
-		if #parts ~= 6 then return { ok = false, code = "ANNOUNCEMENT_SPEC_INVALID" } end
+		if #parts < 6 then return { ok = false, code = "ANNOUNCEMENT_SPEC_INVALID" } end
 		return _LiveOpsCatalogLogic:UpsertAnnouncement(tokens[2] or "",
 			_UtcSchedulePolicyLogic:ParseUtcMs(parts[1]), _UtcSchedulePolicyLogic:ParseUtcMs(parts[2]),
 			math.floor(tonumber(parts[3]) or 0), math.floor(tonumber(parts[4]) or 0),
-			math.floor(tonumber(parts[5]) or 0), parts[6])
+			math.floor(tonumber(parts[5]) or 0), table.concat(parts, "|", 6))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -238,7 +239,7 @@ script OperatorCommandLogic extends Logic
 		local mailTemplates = {}
 		if _MailCatalogLogic:EnsureLoaded() then
 			for id, template in pairs(_MailCatalogLogic.MailTemplates or {}) do
-				if template.enabled == true then table.insert(mailTemplates, { templateId = id, title = template.title, sender = template.sender, retentionDays = template.retentionDays }) end
+				if template.enabled == true then table.insert(mailTemplates, { templateId = id, title = template.title, message = template.message, sender = template.sender, retentionDays = template.retentionDays, attachmentJson = template.attachmentJson }) end
 			end
 			table.sort(mailTemplates, function(a, b) return a.title < b.title end)
 		end

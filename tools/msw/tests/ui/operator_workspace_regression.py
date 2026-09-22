@@ -30,7 +30,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             end
             function visible_codes()
                 local rows = {}
-                for index = 1, 3 do
+                for index = 1, workspace.VisibleRows do
                     local path = "PageHost/GridPage/Row" .. index
                     if controls[path] ~= nil and controls[path].Enable then
                         table.insert(rows, controls[path .. "/Code"].TextGUIRendererComponent.Text)
@@ -102,6 +102,111 @@ class OperatorWorkspaceTests(unittest.TestCase):
             end
         ''')
 
+    def test_case_frontend_create_update_and_bulk_link_need_no_console(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            local calls = 0
+            _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm = function(_, b, raw, id)
+                calls = calls + 1
+                submittedForm, submittedId = _HttpService:JSONDecode(raw), id
+            end
+            workspace:OnAction("NavCases")
+            assert(workspace.PageId == "CASE_LIST" and submittedForm.fields.verb == "list")
+            deliver_workspace("ExecuteOperatorForm", submittedId, { report = { rows = {}, cursor = "" } })
+            workspace:OnAction("CATEGORY3")
+            workspace:SetInput("PageHost/ActionPage/Reason", "QA 사건 | 공백 보존")
+            workspace:SetInput("PageHost/ActionPage/CaseId", "QA reference")
+            workspace:OnAction("PageHost/ActionPage/ReviewButton")
+            assert(submittedForm.fields.verb == "create" and submittedForm.fields.arg3 == "QA 사건 | 공백 보존")
+            local count = calls
+            deliver_workspace("ExecuteOperatorForm", submittedId, { report = { id = "case-12345", record = {
+                id = "case-12345", title = "QA 사건 | 공백 보존", status = "OPEN", severity = "NORMAL", revision = 1 } } })
+            assert(calls == count, "creation caused an unnecessary immediate detail RPC")
+            assert(workspace.PageId == "CASE_FIELDS" and #workspace.Rows == 10)
+            workspace:OnAction("ROW1")
+            workspace:OnAction("MAIL_TEMPLATE_PICK")
+            assert(workspace:Input("PageHost/ActionPage/Reason") == "INVESTIGATING")
+            workspace:OnAction("PageHost/ActionPage/ReviewButton")
+            assert(submittedForm.fields.arg2 == "1" and submittedForm.fields.arg3 == "status")
+            deliver_workspace("ExecuteOperatorForm", submittedId, { report = { id = "case-12345", revision = 2, status = "INVESTIGATING" } })
+            assert(workspace._T.caseRecord.revision == 2 and workspace._T.caseRecord.status == "INVESTIGATING")
+            workspace:OnAction("PrimaryAction")
+            assert(workspace.PageId == "BULK_EDIT")
+            assert(workspace:Input("PageHost/ActionPage/CaseId") == "case-12345")
+        ''')
+
+    def test_case_fields_are_all_accessible_with_full_values(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            local evidence = string.rep("x", 1500)
+            workspace:ShowCase({ id = "case-12345", title = "QA", status = "OPEN", severity = "HIGH", revision = 7, evidence = evidence })
+            local fields = {}
+            for _, row in ipairs(workspace.Rows) do fields[row.id] = true end
+            for _, field in ipairs({"status","severity","category","assignee","incidentId","affectedProfiles","evidence","resolution","prevention","note"}) do assert(fields[field]) end
+            workspace:OnAction("PageHost/GridPage/NextPage")
+            workspace:OnAction("ROW2")
+            assert(workspace.PageId == "CASE_EDIT" and workspace._T.caseField == "evidence")
+            assert(workspace:Input("PageHost/ActionPage/Reason") == evidence)
+            assert(workspace:Control("PageHost/ActionPage/Reason").TextGUIRendererInputComponent.CharacterLimit == 1800)
+            workspace:BeginCase()
+            assert(workspace._T.caseRecord == nil, "new case retained previous identity")
+        ''')
+
+    def test_case_rows_show_human_labels_and_stale_list_cannot_replace_an_editor(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm = function(_, b, raw, id) submittedId = id end
+            workspace:OnAction("NavCases")
+            local old = submittedId
+            workspace:OnAction("CATEGORY3")
+            deliver_workspace("ExecuteOperatorForm", old, { report = { rows = {{ id = "old" }}, cursor = "" } })
+            assert(workspace.PageId == "CASE_CREATE" and #workspace.Rows == 0)
+            workspace.PageId = "CASE_LIST"
+            local cells = workspace:DetailCells({ id = "case-12345", title = "QA", kind = "INCIDENT", status = "INVESTIGATING", severity = "HIGH", revision = 2 })
+            assert(cells[3] == "장애" and cells[4] == "조사 중" and cells[5] == "높음")
+        ''')
+
+    def test_bulk_jobs_can_be_reopened_and_run_with_the_observed_revision(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm = function(_, b, raw, id)
+                submittedForm, submittedId = _HttpService:JSONDecode(raw), id
+            end
+            workspace:NavigatePage("BULK_JOBS"); workspace:RequestBulkJobs("")
+            assert(submittedForm.actionId == "opsbulk" and submittedForm.fields.verb == "list")
+            deliver_workspace("ExecuteOperatorForm", submittedId, { report = {
+                kind = "DE_BULK_MAIL_JOBS", rows = { { id = "job1", templateId = "mail", revision = 3, status = "READY", counts = {} } }, cursor = "" } })
+            assert(visible_codes()[1] == "job1")
+            workspace:SelectVisibleRow(1)
+            assert(submittedForm.fields.verb == "status" and submittedForm.fields.arg1 == "job1")
+            deliver_workspace("ExecuteOperatorForm", submittedId, { report = {
+                id = "job1", templateId = "mail", revision = 4, status = "READY", targets = { { status = "PENDING" } } } })
+            assert(workspace:Control("PageHost/ResultPage/BulkRun").Enable)
+            workspace:OnAction("PageHost/ResultPage/BulkRun")
+            assert(submittedForm.fields.verb == "run" and submittedForm.fields.arg1 == "job1" and submittedForm.fields.arg2 == "4")
+            deliver_workspace("ExecuteOperatorForm", submittedId, { report = {
+                id = "job1", templateId = "mail", revision = 5, status = "READY", targets = { { status = "UNKNOWN" } } } })
+            assert(not workspace:Control("PageHost/ResultPage/BulkRun").Enable, "uncertain targets offered blind execution")
+            assert(workspace:Control("PageHost/ResultPage/BulkStatus").Enable)
+        ''')
+
+    def test_bulk_template_selection_preserves_recipients_and_case(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            admin.AdminSnapshot = { mailTemplates = { { templateId = "mail", title = "Mail" } } }
+            admin.KeyInput = { Text = "" }
+            workspace:BeginBulk()
+            workspace:SetInput("PageHost/ActionPage/Reason", "PROFILE01,PROFILE02")
+            workspace:SetInput("PageHost/ActionPage/CaseId", "case-123")
+            workspace:OnAction("MAIL_TEMPLATE_PICK")
+            assert(workspace.PageId == "MAIL_TEMPLATE_PICK" and #workspace.Rows == 1)
+            workspace:OnAction("ROW1")
+            assert(workspace.PageId == "BULK_EDIT")
+            assert(workspace:Input("PageHost/ActionPage/Quantity") == "mail")
+            assert(workspace:Input("PageHost/ActionPage/Reason") == "PROFILE01,PROFILE02")
+            assert(workspace:Input("PageHost/ActionPage/CaseId") == "case-123")
+        ''')
+
     def test_visible_account_pages_cover_all_rows_including_server_boundaries(self):
         self.h.lua.execute(r'''
             for _, count in ipairs({ 0, 1, 3, 4, 8, 25, 26, 51 }) do
@@ -134,15 +239,15 @@ class OperatorWorkspaceTests(unittest.TestCase):
             local reads = readCount
             click_next()
             assert(ui.ListRequestId == "", "local page issued a server request")
-            assert(visible_codes()[1] == "PROFILE23")
+            assert(visible_codes()[1] == "PROFILE21")
             workspace:OnAction("PageHost/GridPage/PrevPage")
             assert(table.concat(visible_codes(), ",") == first and readCount == reads)
-            for page = 1, 8 do click_next() end
-            assert(visible_codes()[1] == "PROFILE02")
+            for page = 1, 4 do click_next() end
+            assert(visible_codes()[1] == "PROFILE06")
             click_next(); deliver_list()
             assert(visible_codes()[1] == "PROFILE01")
             workspace:OnAction("PageHost/GridPage/PrevPage")
-            assert(visible_codes()[1] == "PROFILE02")
+            assert(visible_codes()[1] == "PROFILE06")
             click_next(); deliver_list()
             assert(visible_codes()[1] == "PROFILE01")
             _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 3
@@ -155,18 +260,75 @@ class OperatorWorkspaceTests(unittest.TestCase):
         self.h.lua.execute(r'''
             install(1, "normal")
             local rows = {}
-            for index = 1, 4 do rows[index] = { id = "item" .. index, value = { name = "Item" .. index } } end
-            show_detail("equipment", rows, "item4")
+            for index = 1, 6 do rows[index] = { id = "item" .. index, value = { name = "Item" .. index } } end
+            show_detail("equipment", rows, "item6")
             local listBefore, detailBefore = listCalls, detailCalls
             click_next()
-            assert(visible_codes()[1] == "item4", "fourth equipment row is inaccessible")
+            assert(visible_codes()[1] == "item6", "sixth equipment row is inaccessible")
             assert(listCalls == listBefore and detailCalls == detailBefore)
             workspace:SelectVisibleRow(1)
-            assert(workspace.DraftAssetId == "item4", "selected a hidden earlier asset")
-            show_detail("equipment", rows, "item4")
+            assert(workspace.DraftAssetId == "item6", "selected a hidden earlier asset")
+            show_detail("equipment", rows, "item6")
             click_next(); click_next()
             assert(listCalls == listBefore, "detail next requested account directory")
             assert(detailCalls == detailBefore + 1 and lastDetailRequest.section == "equipment")
+        ''')
+
+    def test_argumentless_tools_do_not_encode_empty_native_tables(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm = function(_, b, raw, id)
+                submittedForm = _HttpService:JSONDecode(raw)
+            end
+            local encode = _HttpService.JSONEncode
+            _HttpService.JSONEncode = function(self, value)
+                assert(value.fields == nil or next(value.fields) ~= nil,
+                    "native JSONEncode cannot infer empty fields")
+                return encode(self, value)
+            end
+            workspace:SubmitForm("reloadcatalog", {})
+            assert(submittedForm.actionId == "reloadcatalog" and submittedForm.fields == nil)
+            workspace._T.restoreInFlight = true
+            workspace:ResetDraft()
+            assert(not workspace._T.restoreInFlight, "leaving a restore must not lock later drafts")
+        ''')
+
+    def test_catalog_response_does_not_refresh_again_or_replace_another_form(self):
+        read_contract.bind_handlers(self.h, "OperationsAdminUILogic")
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
+                return { clientActionId = "refresh-test", ok = true, payloadJson = "snapshot" }
+            end
+            _UIPresentationEventBusLogic.DecodeObject = function()
+                return { admin = { events = {} }, candidates = {} }
+            end
+            admin.AccountTab = { Entity = {} }; admin.ScreenRoot = {}
+            local shown = ""
+            workspace.Show = function(_, page) shown = page end
+            workspace.ShowCatalog = function() error("response requested another refresh") end
+            for _, page in ipairs({ "EVENTS", "CASE_EDIT" }) do
+                shown = ""; workspace.PageId = page
+                admin.AuthorizationRequestId = "refresh-test"; admin.SnapshotRefresh = true
+                admin:OnAuthorizationResult({ Topic = "REQUEST_RESULT", Action = "GetOperatorCommands" })
+                assert(shown == (page == "EVENTS" and "EVENTS" or ""))
+                assert(admin.AuthorizationRequestId == "" and not admin.SnapshotRefresh)
+            end
+        ''')
+
+    def test_global_template_return_preserves_new_campaign_without_refresh(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            admin.KeyInput = { Text = "old-campaign" }; admin.ValueInput = { Text = "" }
+            admin.SelectTab = function(self, tab) self.CurrentTab = tab end
+            admin.NewEntry = function(self) self.KeyInput.Text = ""; self.ValueInput.Text = "" end
+            admin.UpdateTemplateSummary = function() end
+            admin.RefreshSnapshot = function() error("template return must not refresh and erase draft") end
+            workspace._T.mailPickerKind = "GLOBAL"
+            workspace._T.mailCampaignDraft = "new-campaign"
+            workspace:UseMailTemplate({ templateId = "welcome" })
+            assert(workspace.PageId == "GLOBAL_MAIL")
+            assert(admin.KeyInput.Text == "new-campaign" and admin.ValueInput.Text == "welcome")
         ''')
 
     def test_resources_and_catalogs_keep_their_fourth_row(self):
@@ -174,23 +336,24 @@ class OperatorWorkspaceTests(unittest.TestCase):
             install(1, "normal"); workspace:OpenAccount("PROFILE01"); deliver_detail()
             workspace:SelectSection(1); deliver_detail()
             local lists, details = listCalls, detailCalls
-            click_next()
-            assert(visible_codes()[1] == "dimension_crystal_fragment")
+            assert(workspace:Control("PageHost/GridPage/Row4").Enable)
             assert(listCalls == lists and detailCalls == details)
-            workspace:SelectVisibleRow(1)
+            workspace:SelectVisibleRow(4)
             assert(workspace.DraftAssetId == "dimension_crystal_fragment")
             workspace:OpenAccount("PROFILE01"); deliver_detail()
             workspace:SelectSection(1); deliver_detail()
             workspace:Refresh()
             assert(lastDetailRequest.section == "summary", "resource refresh queried an unsupported section")
             deliver_detail()
+            admin.SelectTab = function(self, tab) self.CurrentTab = tab; self.GridRows = self.AdminSnapshot.events end
+            local snapshotRequests = 0
+            admin.RefreshSnapshot = function(self) snapshotRequests = snapshotRequests + 1 end
             admin.AdminSnapshot = { events = {
                 { eventId = "event1" }, { eventId = "event2" }, { eventId = "event3" }, { eventId = "event4" } } }
             workspace:ShowCatalog("EVENTS")
-            click_next()
-            assert(visible_codes()[1] == "event4")
-            local before = listCalls; click_next()
-            assert(listCalls == before, "catalog last page issued a directory request")
+            assert(snapshotRequests == 1, "catalog re-entry must request fresh saved state")
+            assert(admin.CurrentTab == "EVENT" and #admin.GridRows == 4)
+            assert(controls.Content.Enable and not controls.PageHost.Enable, "catalog editor was not restored")
         ''')
 
     def test_audit_paging_does_not_request_accounts(self):
@@ -204,8 +367,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             _GameRequestBridgeFeatureLogic.RequestListOperatorAudit = function(_, b, raw, id)
                 auditCalls = auditCalls + 1; auditPayload = _HttpService:JSONDecode(raw)
             end
-            click_next()
-            assert(visible_codes()[1] == "audit4" and auditCalls == 0)
+            assert(visible_codes()[4] == "audit4" and auditCalls == 0)
             click_next()
             assert(listCalls == lists and auditCalls == 1 and auditPayload.cursor == "audit-next")
         ''')
@@ -270,6 +432,9 @@ class OperatorWorkspaceTests(unittest.TestCase):
             local id = sentCommitId
             assert(commitCalls == 1 and sentCommit.previewId == "approved-PROFILE01")
             workspace:CommitDraft()
+            assert(commitCalls == 1, "in-flight click submitted the same mutation twice")
+            ui.CommitRequestId = ""
+            workspace:CommitDraft()
             assert(commitCalls == 2 and sentCommitId == id)
             local state = workspace:CaptureState()
             workspace:RestorePageState(state)
@@ -279,6 +444,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
 
     def test_compensation_approval_is_owned_by_the_current_draft(self):
         self.h.lua.execute(r'''
+            admin.AdminSnapshot = { mailTemplates = { { templateId = "template", title = "Mail" } } }
             install(2, "normal"); approve_reclaim("PROFILE01")
             workspace:BeginCompensation()
             mailCommits = 0
@@ -292,7 +458,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
             deliver_workspace("PreviewOperatorCompensation", old,
                 { previewId = "old-mail", targetProfileCode = "PROFILE01", title = "Old" })
             workspace:CommitDraft()
-            assert(mailCommits == 0 and workspace.PageId == "COMPENSATION_EDIT")
+            assert(mailCommits == 0 and workspace.PageId == "COMPENSATION_PICK")
+            workspace:OpenCompensationTemplate({ templateId = "template", title = "New" })
             workspace:RequestCompensationPreview("template", "reason", "case")
             deliver_workspace("PreviewOperatorCompensation", mailPreviewId,
                 { previewId = "new-mail", targetProfileCode = "PROFILE02", title = "New" })
@@ -325,6 +492,9 @@ class OperatorWorkspaceTests(unittest.TestCase):
                 previewId = "restore-approved", targetProfileCode = "PROFILE02", sourceOperationId = "reclaim-source" })
             workspace:CommitDraft()
             local id = restoreCommitId
+            workspace:CommitDraft()
+            assert(restoreCommits == 1, "duplicate click sent a second in-flight restore")
+            workspace._T.restoreInFlight = false
             workspace:CommitDraft()
             assert(restoreCommits == 2 and restoreCommitId == id and restoreCommit.previewId == "restore-approved")
         ''')
@@ -371,6 +541,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             workspace:SetInput("PageHost/ActionPage/CaseId", "MARKET")
             workspace:ReviewDraft()
             assert(submittedForm.actionId == "opsrestrict" and submittedForm.fields.profileCode == "PROFILE01")
+            deliver_workspace("ExecuteOperatorForm", workspace._T.formRequest, { code = "OK" }, true)
             workspace:BeginNotice()
             workspace:SetInput("PageHost/ActionPage/Reason", "announcement")
             workspace:ReviewDraft()
@@ -430,7 +601,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(auditCalls == 2 and auditPayload.cursor == "single-use-cursor")
             audit_response({ { operationId = "audit5" } }, "")
             workspace:PreviousPage()
-            assert(visible_codes()[1] == "audit4")
+            assert(visible_codes()[1] == "audit1")
             click_next()
             assert(visible_codes()[1] == "audit5" and auditCalls == 2, "consumed audit cursor was sent again")
             local state = workspace:CaptureState()
@@ -466,6 +637,105 @@ class OperatorWorkspaceTests(unittest.TestCase):
             workspace:ApplyAudit({ rows = {}, nextCursor = "" }, true, "OK")
             workspace:PreviousPage()
             assert(visible_codes()[1] == "audit1", "empty filtered audit pages erased navigation history")
+        ''')
+
+
+    def test_filters_are_reversible_and_reject_reversed_ranges(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            workspace.PageId = "ACCOUNTS"
+            workspace:OnAction("PageHost/GridPage/FilterEditor/ChooseField")
+            workspace:SetInput("PageHost/GridPage/FilterEditor/Value", "0")
+            workspace:ApplyFilter()
+            assert(#workspace.Filters == 1)
+            workspace:OnAction("PageHost/GridPage/FilterEditor/Clear")
+            assert(#workspace.Filters == 0 and workspace:Control("PageHost/GridPage/FilterChip").TextGUIRendererComponent.Text == "")
+            workspace.FilterOp = "between"
+            workspace:SetInput("PageHost/GridPage/FilterEditor/Value", "20,10")
+            workspace:ApplyFilter()
+            assert(#workspace.Filters == 0, "invalid interval became an active filter")
+        ''')
+
+    def test_export_exposes_every_part_and_ignores_late_results(self):
+        self.h.lua.execute(r'''
+            install(1, "normal"); workspace.ProfileCode = "PROFILE01"
+            _GameRequestBridgeFeatureLogic.RequestBeginOperatorAccountExport = function(_, b, raw, id) exportId = id end
+            _GameRequestBridgeFeatureLogic.RequestGetOperatorAccountExportPart = function(_, b, raw, id)
+                partRequest = _HttpService:JSONDecode(raw); exportId = id
+            end
+            workspace:BeginExport()
+            assert(workspace.PageId == "ACCOUNT_EXPORT")
+            deliver_workspace("BeginOperatorAccountExport", exportId, { report = { exportId = "export1", page = 1, total = 2, data = "6162" } })
+            assert(workspace:Input("PageHost/ExportPage/Data"):find("6162"))
+            workspace:OnAction("PageHost/ExportPage/Next")
+            assert(partRequest.page == 2 and partRequest.exportId == "export1")
+            deliver_workspace("GetOperatorAccountExportPart", exportId, { report = { exportId = "export1", page = 2, total = 2, data = "6364" } })
+            assert(not workspace:Control("PageHost/ExportPage/Next").Enable)
+            assert(workspace:Control("PageHost/ExportPage/Prev").Enable)
+            workspace:OnAction("PageHost/ExportPage/Prev")
+            local late = exportId
+            workspace:NavigatePage("TOOLS")
+            deliver_workspace("GetOperatorAccountExportPart", late, { report = { page = 1, total = 2, data = "bad" } })
+            assert(workspace.PageId == "TOOLS" and not workspace:Input("PageHost/ExportPage/Data"):find("bad"))
+        ''')
+
+    def test_restriction_read_does_not_submit_the_draft(self):
+        self.h.lua.execute(r'''
+            install(1, "normal"); workspace.ProfileCode = "PROFILE01"
+            _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm = function(_, b, raw, id)
+                submittedForm, submittedId = _HttpService:JSONDecode(raw), id
+            end
+            workspace:BeginRestriction()
+            workspace:OnAction("PageHost/ActionPage/ReadRestriction")
+            assert(submittedForm.fields.scope == "read" and submittedForm.fields.hours == nil)
+            deliver_workspace("ExecuteOperatorForm", submittedId, { report = { revision = 2, rules = {} } })
+            assert(workspace.PageId == "RESTRICT_EDIT" and workspace.DraftKind == "RESTRICT")
+            assert(workspace:Control("PageHost/ActionPage/Body").TextGUIRendererComponent.Text:find("MARKET"))
+        ''')
+
+    def test_bulk_refresh_queries_bulk_jobs(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm = function(_, b, raw, id)
+                submittedForm = _HttpService:JSONDecode(raw)
+            end
+            workspace:NavigatePage("BULK_JOBS")
+            workspace:Refresh()
+            assert(submittedForm.actionId == "opsbulk" and submittedForm.fields.verb == "list")
+        ''')
+
+    def test_delivery_status_and_pending_cancel_use_the_result_identity(self):
+        self.h.lua.execute(r'''
+            install(1, "normal"); workspace.ProfileCode = "PROFILE01"
+            _GameRequestBridgeFeatureLogic.RequestGetOperatorCompensationStatus = function(_, b, raw, id)
+                deliveryStatus = _HttpService:JSONDecode(raw)
+            end
+            _GameRequestBridgeFeatureLogic.RequestCancelOperatorOperation = function(_, b, id, reason, request)
+                canceledOperation = id
+            end
+            workspace:ApplyCommit({ operationId = "op1", deliveryId = "delivery1", effectState = "QUEUE_CONFIRMED" }, true, "QUEUE_CONFIRMED")
+            workspace:OnAction("PageHost/ResultPage/StatusButton")
+            assert(deliveryStatus.targetProfileCode == "PROFILE01" and deliveryStatus.deliveryId == "delivery1")
+            workspace:OnAction("PageHost/ResultPage/CancelPending")
+            assert(canceledOperation == nil)
+            workspace:ApplyCommit({ operationId = "op2", effectState = "WAITING_TARGET" }, true, "WAITING_TARGET")
+            assert(workspace:Control("PageHost/ResultPage/CancelPending").Enable)
+            workspace:OnAction("PageHost/ResultPage/CancelPending")
+            assert(canceledOperation == "op2")
+        ''')
+
+    def test_restore_reinitializes_hidden_fields_and_buttons(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            workspace:BeginNotice()
+            workspace._T.auditDetailRequest = "audit-detail"
+            deliver_workspace("GetOperatorAuditDetail", "audit-detail", {
+                operationId = "reclaim-source", intent = { action = "RECLAIM_ASSETS", target = { profileCode = "PROFILE01" } },
+                result = { effectState = "COMMITTED" } })
+            assert(workspace:Control("PageHost/ActionPage/Reason").Enable)
+            assert(workspace:Control("PageHost/ActionPage/CommitButton").Enable)
+            assert(not workspace:Control("PageHost/ActionPage/Quantity").Enable)
+            assert(workspace:Input("PageHost/ActionPage/Reason") == "")
         ''')
 
 
