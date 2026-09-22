@@ -15,8 +15,23 @@ class RunHistorySizeRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.lua.globals().canonical = lambda raw: json.dumps(json.loads(raw), sort_keys=True)
         for name in ['RunHistoryComponent', 'PersistencePayloadCodecLogic',
+                     'PersistenceTextKeyCodecLogic', 'PersistenceCodecAliasCatalogLogic',
+                     'MasterDataValueLogic', 'ValidationResultLogic',
                      'PlayerSaveCoordinatorComponent', 'SettlementRewardSupportLogic']:
             self.h.load_class(name)
+        tables = {}
+
+        def get_table(_, name):
+            if name not in tables:
+                with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (name + '.csv')).open(
+                        encoding='utf-8-sig', newline='') as source:
+                    rows = list(csv.DictReader(source))
+                tables[name] = self.h.lua.table_from({
+                    'GetRowCount': lambda _: len(rows),
+                    'GetCell': lambda _, index, key: rows[index - 1].get(key, '')})
+            return tables[name]
+
+        self.h.lua.globals()._DataService = self.h.lua.table_from({'GetTable': get_table})
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(
                 encoding='utf-8-sig', newline='') as source:
             descriptor = next(r for r in csv.DictReader(source) if r['domainKey'] == 'RunHistory')
@@ -34,15 +49,21 @@ class RunHistorySizeRegression(unittest.TestCase):
                 local data={schemaVersion=1,dataVersion=1,maxEntries=20,nextSequence=n,
                     entries={schemaVersion=1}}
                 for i=1,n do data.entries['settlement-'..i]={sequence=i,runId='run-'..i,
-                    replayAvailable=true,reportFacts={{code='report.test',text=string.rep('한',width)}}} end
+                    -- Distinct descriptions keep this a byte-limit test after shared-row compression.
+                    replayAvailable=true,reportFacts={{code='report.test',text=string.rep('한',width)..tostring(i)}}} end
                 return data
             end
             function entryCount(data)
                 local n=0;for k in pairs(data.entries) do if k~='schemaVersion' then n=n+1 end end
                 return n
             end
+            function stored(raw)
+                local encoded=_PersistencePayloadCodecLogic:EncodePayload(raw,historyDescriptor)
+                assert(encoded.ok,encoded.code)
+                return encoded.storedJson
+            end
             function fits(raw)
-                return #_PlayerSaveCoordinatorComponent:BuildByteReport({RunHistory=raw},
+                return #_PlayerSaveCoordinatorComponent:BuildByteReport({RunHistory=stored(raw)},
                     {'RunHistory'}).overLimitKeys==0
             end
         ''')
@@ -53,10 +74,12 @@ class RunHistorySizeRegression(unittest.TestCase):
     def test_reported_byte_size_retains_newest_complete_records(self):
         self.runlua('''
             local data=makeHistory(20,450)
+            data.entries['settlement-1'].padding=''
+            local base=#stored(_HttpService:JSONEncode(data))
+            assert(base<30884,base)
+            data.entries['settlement-1'].padding=string.rep('x',30884-base)
             local raw=_HttpService:JSONEncode(data)
-            data.entries['settlement-1'].padding=string.rep('x',30884-#raw-13)
-            raw=_HttpService:JSONEncode(data)
-            assert(#raw==30884,#raw)
+            assert(#stored(raw)==30884,#stored(raw))
             assert(not fits(raw))
             local latest=_HttpService:JSONEncode(data.entries['settlement-20'])
             history:ReplaceData(data)

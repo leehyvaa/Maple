@@ -93,6 +93,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
+| [liveops_analytics_queue_regression.py](storage/liveops_analytics_queue_regression.py) | 기능 | 실제 분석 이벤트 생산자·전송 로직→실제 SQLite 수집기의 분할 배치 ID·ACK 유실 재시도·HTTP 대기 중 신규 사건 보존·전체 UTF-8 64KiB 경계·만료 바이트 회수·시도 한도; native HTTP/clock은 명시적 포트이며 외부 전송·Maker 실행 없음 |
 | [live_inline_checkpoint_credit_regression.py](storage/live_inline_checkpoint_credit_regression.py) | 핵심 | PendingJobs 안의 정확한 inline 원문/신원/크기, 전투·ACK·cold reconnect·불확실한 저장 보호, 다른 작업으로 인한 외부화·dirty/세대, owner 미제출 본문 정리와 native 제출 보존, 전환 예약 Batch·실제 인계 Transact·반복 예약 no-op·최종 크기 비교; native와 일부 스케줄러/수집은 포트 |
 | [live_release_safety_regression.py](storage/live_release_safety_regression.py) | 핵심 | 별도 출시 보호 작업의 운영 플래그·미래 schema·누락 도메인·불변 backup graph·session ownership; native 저장은 포트이며 실제 세션 수명 보장은 별도 |
 | [active_run_codec_credit_regression.py](storage/active_run_codec_credit_regression.py) | 핵심 | 과거 v4 호환 표본과 현재 v5 후보의 무손실 3→2크레딧 경계, 기존 v2/v3/v4 사전 불변·손상 거절·reader-first 기본 비활성 및 rollback 재작성 반복 방지; native JSON/IO와 입력 일부는 포트 |
@@ -102,8 +103,11 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [storage_credit_exhaustion_regression.py](storage/storage_credit_exhaustion_regression.py) | 핵심 | 공유 Get/Set/CAS·전투력 인덱스의 1000005 재시도 중단과 원래 오류, 일반 timeout/충돌 처리·소모적인 마지막 대기 제거·상위 작업 재시도 경계, 운영 감사 번호 발급/불변 레코드 저장 실패 시 재시도 중단; native IO/clock은 포트 |
 | [operator_account_inspection_regression.py](storage/operator_account_inspection_regression.py) | 핵심 | 계정 조회 권한·감사 선행·대상 저장 쓰기 금지, 누락/빈 값/미래 형식/페이지 실패, 표본/필드 제한, 늦은 UI 응답 차단, 감사 번호 재사용 금지·기존 일일 기록 읽기·최근 서버 영수증 표본·구매 ID 대조/권한 철회·ref 식별자 검색 |
 | [operator_operation_inbox_regression.py](storage/operator_operation_inbox_regression.py) | 핵심 | 회수 작업 inbox의 취소·완료 참조 정리, 미처리 32건 상한, 연결 누락 재시도, 로그인 1회 적용, 감사·작업 본문 보존; native 저장·권한·엔티티는 포트 |
+| [operator_reclaim_recovery_regression.py](storage/operator_reclaim_recovery_regression.py) | 핵심 | 실제 회수·영수증·감사·UoW·로그인 복구의 대상 커밋 후 중단, 실제 잔액/장비 스냅샷, 감사 후 작업 CAS 유실·시각 변경·동일 결과 재사용·오염/조회 실패 보존; native 저장·최종 트랜잭션은 포트 |
+| [operator_audit_grouping_regression.py](storage/operator_audit_grouping_regression.py) | 기능 | 실제 감사 목록의 INTENT/BIND/RESULT 순서·분할 페이지 병합, 최종 상태·대상·기간 필터, 25행 결과 페이지·조회 실패 커서 보존·개별 기록 조회 호환; native 저장 페이지/JSON은 포트 |
 | [operator_player_management_regression.py](storage/operator_player_management_regression.py) | 기능 | 계정 요약의 누락 재화·범위 필터·정렬 동점, 회수 전 장착·탐험 보존과 감사 기간 필터; native 저장은 포트 |
 | [operator_player_read_contract_regression.py](storage/operator_player_read_contract_regression.py) | 기능 | 목록 스캔 중 확정 행을 소비하지 않고 완료 후 정렬 페이지를 중복 없이 반환, 상세 스냅샷은 발급 계정에만 재사용하고 만료는 1회 재조회; 화면 선택·응답 처리와 native 저장은 포트 |
+| [operator_directory_input_regression.py](storage/operator_directory_input_regression.py) | 핵심 | 실제 JSON 해석·운영자 계정 목록·요청 큐에서 잘못된 필터를 ARGUMENT_INVALID로 반환하며 예외/저장차단/조회 시작이 없고 정상 필터·조회 흐름은 보존; native JSON·엔티티·저장 페이지는 포트 |
 | [support_discord_discovery_regression.py](storage/support_discord_discovery_regression.py) | 핵심 | 저장된 문의 알림 복구가 5분 운영자 커서와 분리되어 뒤쪽 대기 건까지 도달, SENT 재발송 없음, 10초 간격·읽기 실패·힌트 공존·비활성 후 재발견; 외부 HTTP는 포트 |
 | [support_inquiry_regression.py](storage/support_inquiry_regression.py) | 기능 | 문의 발신 계정 고정·첨부 선택/허용 목록·재시도 중복 방지·호출 제한·권한/감사 실패·키 100바이트 경계·빈 키/저장 ACK 유실·만료 삭제·계정별 커서·응답 형식/예외 격리·2시간/500묶음·중요 기록 우선·9KB 첨부·위조 필드 제거·요청/오류/시간초과/늦은 응답·당시 상점 금액 요약과 한도 |
 | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
@@ -182,6 +186,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
 | [abandon_run_experience_regression.py](exploration/abandon_run_experience_regression.py) | 핵심 | 탐험 포기 시 경험치 제외 |
+| [monster_skill_duration_regression.py](exploration/monster_skill_duration_regression.py) | 핵심 | 실제 전투 런타임 CSV의 50ms 시뮬레이션 틱에 맞춘 초 단위 스킬·상태 지속시간과 재제어 간격, 100ms 스킬 투영 기본값과의 구분 |
 | [auto_manual_reward_parity_regression.py](exploration/auto_manual_reward_parity_regression.py) | 핵심 | 같은 탐험 run의 수동·자동 정산 보상 동일성·마나석 환전 |
 | [combat_healing_liveness_regression.py](exploration/combat_healing_liveness_regression.py) | 핵심 | 라이벌의 같은 틱 치명타 뒤 단일·광역 회복에 의한 부활 차단, 정상 회복·초과 회복 보호막 보존 |
 | [combat_evolution_deadline_regression.py](exploration/combat_evolution_deadline_regression.py) | 핵심 | 실제 CSV·시전·피해와 정수 틱 기준 실행을 대조해 진화 예약·만료 시각, 재시전·사망 취소·빈 틱 건너뛰기와 구버전 결과 보존 검증 |
@@ -219,6 +224,9 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
+| [operator_form_payload_regression.py](ui/operator_form_payload_regression.py) | 핵심 | 실제 운영 폼·RPC·명령 카탈로그를 연결해 공백·따옴표 원문, 필수 인자 위치, 사건 수정 값과 권한·감사·기존 콘솔·저장 실패 재시도 보존; native UI/전송/저장은 포트 |
+| [shop_request_ownership_regression.py](ui/shop_request_ownership_regression.py) | 핵심 | 실제 상점 요청·응답의 ID 소유권·이전 방문 지연 응답 차단·네이티브 결제 알림과 일반 구매 대기 상태 분리·무기 수령 응답 호환; UI/전송은 포트 |
+| [operator_workspace_regression.py](ui/operator_workspace_regression.py) | 핵심 | 운영 표의 실제 세 행과 선택·이전/다음 버튼으로 전체 서버 배치·상세·감사·재화·이벤트를 조회, 현재 대상/작성에만 회수·보상·복원 승인 적용, 이탈·늦은 응답·검토 실패·동일 요청 재시도 보호; native UI/저장/전송은 명시적 포트 |
 | [loading_resolution_regression.py](ui/loading_resolution_regression.py) | 기능 | 로딩 해상도 처리 |
 | [live_auto_replay_ui_regression.py](ui/live_auto_replay_ui_regression.py) | 핵심 | 전투 ACK·수동 전환 요청 보존과 실패 복구 |
 | [live_auto_bag_ui_regression.py](ui/live_auto_bag_ui_regression.py) | 핵심 | 자동 가방 Response→HandleResult→Render의 실제 행 갱신, 전투 ACK 후 갱신·요청 소유권 |
@@ -270,6 +278,20 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [unstaged_change_review_runtime_20260913.lua](maker/unstaged_change_review_runtime_20260913.lua) | Maker | 2026-09-13 수정 검증 스니펫 |
 
 ## 추가·통합 규칙
+
+2026-09-22 주간 리뷰: 미등록된 기존 검사 12개를 실행 목록에 연결했다. 루트의 `level_up_monster_skill_regression.py`·`unique_selection_inheritance_regression.py`는 `lifecycle/`, `monster_skill_regression.py`는 `exploration/`, `monster_animation_regression.cjs`는 `tooling/`으로 옮기고 경로 깊이만 보정했다. 나머지는 기존 위치를 유지한다. `storage/operator_compensation_contract_regression.py`는 직접 실행 시 실제 9개 unittest가 실행되도록 진입점을 추가했다. 목록의 기능 폴더 일치·미등록 거절 검사는 완화하지 않는다.
+
+| 추가 등록 검사 | 기능·목적 |
+|---|---|
+| [inherited_unique_combat_regression.py](exploration/inherited_unique_combat_regression.py), [monster_skill_regression.py](exploration/monster_skill_regression.py) | 전승 단계·공용 마나, 몬스터 스킬·드롭·습득 |
+| [level_up_monster_skill_regression.py](lifecycle/level_up_monster_skill_regression.py), [unique_selection_inheritance_regression.py](lifecycle/unique_selection_inheritance_regression.py) | 레벨업 스킬 후보, 고유 선택·승급·은퇴 전승 |
+| [operator_compensation_contract_regression.py](storage/operator_compensation_contract_regression.py), [run_history_size_regression.py](storage/run_history_size_regression.py) | 개인 보상 배송 계약, 탐험 기록 저장 크기 |
+| [combat_effect_lifetime_regression.py](ui/combat_effect_lifetime_regression.py), [passive_presentation_regression.py](ui/passive_presentation_regression.py), [skill_presentation_coverage_regression.py](ui/skill_presentation_coverage_regression.py), [skill_retirement_regression.py](ui/skill_retirement_regression.py), [unique_skill_edit_parent_regression.py](ui/unique_skill_edit_parent_regression.py) | 이펙트 수명·패시브·스킬 표시·폐기 스킬 이관·대원 상세 변경 |
+| [monster_animation_regression.cjs](tooling/monster_animation_regression.cjs) | 원본 애니메이션·RUID 매핑 |
+
+기존 `storage/support_case_download_regression.cjs`·`support_case_html_regression.py`·`support_case_timeline_regression.cjs`는 실제 위치에 맞게 `storage`로 분류했다. `combat_death_presentation_regression.py`와 `first_escape_objective_regression.py`는 현재 호출되는 실제 메서드의 누락된 로드 의존성과 명시적 호스트 시계/오류 기록 포트만 보완하며 기존 판정은 유지한다.
+
+`ui/unique_skill_edit_parent_regression.py`도 직접 실행 진입점을 연결해 기존 5개 검사가 실제로 실행되도록 했다. `storage/run_history_size_regression.py`는 현재 `RUN_HISTORY_ROWS_1` 코덱과 실제 별칭 CSV를 로드하고, 압축 전 JSON이 아닌 실제 저장 바이트로 크기를 판정한다. 서로 다른 기록 설명으로 공유 행 압축 이후에도 크기 초과를 재현하며, 30,884바이트 입력·오래된 기록 퇴거·삭제 영수증 보존·단일 초과 기록 보존·실패 시 롤백 검사를 유지한다. 제품 코덱이나 저장 한도는 변경하지 않았다.
 
 2026-09-19 DB 크레딧 후속 검사: `storage_credit_observation_regression.py`는 Activity와 실제 I/O의 분리·stale 대체값·실제 진단 출력의 지연 히스토그램 전달을 검사한다. `storage_credit_integration_regression.py`는 계정 대기/작업·payload 수집·로그인 전체/훅 시간도 실제 orchestration과 명시적 시계 포트로 검증한다. `storage_credit_report.test.cjs`는 카운터/히스토그램 모순 거절, 구형 입력, 인스턴스/세대별 백분위 구간과 Activity의 native 비용 제외를 검사한다. 이 값들은 플랫폼 과금·Maker·클라이언트 종단간 지연을 검증한 것이 아니다.
 

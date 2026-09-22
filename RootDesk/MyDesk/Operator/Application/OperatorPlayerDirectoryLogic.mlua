@@ -233,8 +233,17 @@ script OperatorPlayerDirectoryLogic extends Logic
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
-		if type(request.filters) == "table" and #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then
-			return { ok = false, code = "ARGUMENT_INVALID" }
+		if request.filters ~= nil then
+			if type(request.filters) ~= "table" or #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then
+				return { ok = false, code = "ARGUMENT_INVALID" }
+			end
+			for _, filter in ipairs(request.filters) do
+				if type(filter) ~= "table"
+					or (filter.field ~= nil and type(filter.field) ~= "string")
+					or (filter["operator"] ~= nil and type(filter["operator"]) ~= "string") then
+					return { ok = false, code = "ARGUMENT_INVALID" }
+				end
+			end
 		end
 		local pageSize = tonumber(request.pageSize) or _OperatorAccountFieldCatalogLogic:PageSizeLimit()
 		pageSize = math.max(1, math.min(_OperatorAccountFieldCatalogLogic:MaxPageSize(), math.floor(pageSize)))

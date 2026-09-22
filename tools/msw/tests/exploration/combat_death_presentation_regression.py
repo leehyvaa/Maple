@@ -13,7 +13,7 @@ class DeathPresentationRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class("PlacementCombatPresenterLogic", {
             "BeginDeath", "UpdateDeath", "FinishDeath", "Render", "ResetHitTint",
-            "QueueImpact", "DrainImpacts", "MonsterState"})
+            "QueueImpact", "DrainImpacts", "MonsterState", "ReleasePassiveEffects"})
         self.lua = self.h.lua
         self.lua.execute("""
             function isvalid(e) return e ~= nil end

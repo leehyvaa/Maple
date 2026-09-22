@@ -73,6 +73,11 @@ _OperatorOperationReceiptLogic = {
   end,
   Build=function(_, profile, id, kind, body)
     local key = kind .. ':' .. id
+    body.kind = 'DE_OPERATOR_RECEIPT'
+    body.schemaVersion = 1
+    body.operationId = id
+    body.effectKind = kind
+    body.ownerProfileCode = profile
     local raw = _HttpService:JSONEncode(body)
     receipts[profile .. ':' .. key] = raw
     return {ok=true, raw=raw}
@@ -127,6 +132,12 @@ function contains(list, wanted)
   return false
 end
 
+function committedReceipt(job)
+  -- This inbox-only port carries the producer envelope; effect/audit recovery has its own real-source suite.
+  return _OperatorOperationReceiptLogic:Build(job.targetProfileCode, job.id, 'RECLAIM',
+    {actorProfileCode=job.actorProfileCode, changes=job.plan.changes or {}, resetEpoch=job.plan.resetEpoch}).raw
+end
+
 resetStore()
 for i=1,32 do
   local created = commitTo('review-cancel', i)
@@ -148,7 +159,7 @@ for i=1,32 do
   local created = commitTo('review-done', i)
   assert(created.ok, created.code)
   local job = storage:Read('op:' .. created.operationId)
-  local copied = ops:CopyResult(job.data, job.raw, 'receipt')
+  local copied = ops:CopyResult(job.data, job.raw, committedReceipt(job.data))
   assert(copied.ok and copied.code=='COMPLETED', copied.code)
   assert(storage:Read('op:' .. created.operationId).data.state=='COMPLETED')
 end
@@ -277,7 +288,7 @@ local pending = commitTo('review-audit', 1)
 assert(pending.ok, pending.code)
 local pendingJob = storage:Read('op:' .. pending.operationId)
 auditFails = true
-local unaudited = ops:CopyResult(pendingJob.data, pendingJob.raw, 'receipt')
+local unaudited = ops:CopyResult(pendingJob.data, pendingJob.raw, committedReceipt(pendingJob.data))
 assert(not unaudited.ok and unaudited.code=='AUDIT_RESULT_PENDING', unaudited.code)
 assert(contains(inboxIds('review-audit'), pending.operationId))
 auditFails = false
@@ -286,7 +297,7 @@ swapHook = function(key, expected, raw)
   if string.sub(key, 1, 3)=='op:' then return {ok=false, conflict=false} end
   return nil
 end
-local unmoved = ops:CopyResult(blocked.data, blocked.raw, 'receipt')
+local unmoved = ops:CopyResult(blocked.data, blocked.raw, committedReceipt(blocked.data))
 swapHook = nil
 local stored = storage:Read('op:' .. pending.operationId)
 assert(stored.data.state ~= 'COMPLETED', stored.data.state)

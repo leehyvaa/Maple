@@ -227,3 +227,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
             assert(view.SelectedSkillId == "keep-current" and view.PendingId == "skill-loadout-load-closed")
         """)
+
+
+if __name__ == "__main__":
+    unittest.main()

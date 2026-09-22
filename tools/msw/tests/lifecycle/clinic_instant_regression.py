@@ -110,9 +110,15 @@ class ClinicInstantRegression(InjuryFacilityCompletionRegression):
             result=domain:ClaimJob_HandleRetire(state,roster,roster.a,{jobId='old'},1000)
             assert(not result.ok and roster.a~=nil)
             roster.d={characterId='d'}
-            state.jobs.old={kind='RETIRE',state='READY',characterId='d',seed=1}
+            -- A reserved retirement must satisfy the current instructor-only
+            -- contract; an obsolete job is correctly canceled before counting.
+            local legacySkillId=_UniqueSkillEvolutionCatalogLogic:GetIds()[1]
+            assert(_UniqueSkillEvolutionCatalogLogic:Get(legacySkillId,1)~=nil)
+            state.jobs.old={kind='RETIRE',state='READY',characterId='d',seed=1,
+                retirementRewardKind='INSTRUCTOR',legacySkillId=legacySkillId}
             result=domain:StartJob(state,roster,'RETIRE','a',1000,'retire-a')
             assert(not result.ok and result.code=='CHARACTER_MIN_ROSTER')
+            assert(state.jobs.old.state=='READY')
         """)
 
     def test_release_never_reduces_owned_roster_below_three(self):

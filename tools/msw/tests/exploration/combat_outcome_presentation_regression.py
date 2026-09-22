@@ -12,7 +12,7 @@ class CombatOutcomeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('ManualCombatOutcomePresenterLogic', None)
-        self.h.load_class('PlacementCombatPresenterLogic', {'BeginOutro', 'FinishOutro', 'OnUpdate', 'UpdateHealthTrail', 'QueueImpact'})
+        self.h.load_class('PlacementCombatPresenterLogic', {'BeginOutro', 'FinishOutro', 'OnUpdate', 'UpdateHealthTrail', 'QueueImpact', 'ReleasePassiveEffects'})
         self.h.load_class('ManualExplorationProjectionPolicyLogic', {'ProjectClientCombatDefeat'})
         self.h.load_class('ManualRewardSummaryHandoffLogic', {'PresentStaged', 'Consume'})
         self.h.lua.execute('''

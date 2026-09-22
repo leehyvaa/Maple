@@ -105,7 +105,7 @@ script OperatorAccountAuditStorageLogic extends Logic
 			local code, pages = storage:GetPagesAndWait("opsadm")
 			if code ~= 0 or pages == nil then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 } end
 			query = { pages = pages, offset = 1, cursor = _UtilLogic:NewGuid(), matches = {}, returned = 0, complete = false,
-				request = request, merged = {}, matchOrder = {}, emitted = {} }
+				request = request, merged = {}, matchOrder = {}, groupedFinalized = false }
 			self.Queries[profileCode] = query
 		else
 			request = query.request or request
@@ -146,11 +146,6 @@ script OperatorAccountAuditStorageLogic extends Logic
 						merged.targetProfileCode = record.target.profileCode
 					end
 					if type(record.reason) == "table" then merged.reason = record.reason end
-					if not query.emitted[id] and self:MatchesRecord(merged, request) then
-						query.emitted[id] = true
-						table.insert(query.matches, { operationId = id, phase = "OPERATION", action = merged.action,
-							effectState = merged.effectState, atUtcMs = merged.atUtcMs, targetProfileCode = merged.targetProfileCode })
-					end
 				elseif self:MatchesRecord(record, request) then
 					table.insert(query.matches, { operationId = record.operationId or "", phase = record.phase or "",
 						action = record.action or "", effectState = record.effectState or "", atUtcMs = record.atUtcMs or 0,
@@ -159,15 +154,32 @@ script OperatorAccountAuditStorageLogic extends Logic
 			end
 		end
 		if query.offset > #items and query.pages.IsLastPage then query.complete = true end
+		-- INTENT, BIND, and RESULT can arrive in any page/order. Do not publish or
+		-- filter an operation until its remaining phases have been enumerated.
+		if request.groupByOperation == true and query.complete and not query.groupedFinalized then
+			for _, id in ipairs(query.matchOrder) do
+				local merged = query.merged[id]
+				if self:MatchesRecord(merged, request) then
+					table.insert(query.matches, { operationId = id, phase = "OPERATION", action = merged.action,
+						effectState = merged.effectState, atUtcMs = merged.atUtcMs, targetProfileCode = merged.targetProfileCode })
+				end
+			end
+			query.groupedFinalized = true
+		end
 		local rows = {}
-		for index = (query.returned or 0) + 1, #query.matches do table.insert(rows, query.matches[index]) end
-		query.returned = #query.matches
-		query.cursor = query.complete and "" or _UtilLogic:NewGuid()
+		local pageEnd = #query.matches
+		if request.groupByOperation == true then
+			pageEnd = math.min(pageEnd, (query.returned or 0) + _OperatorAccountFieldCatalogLogic:PageSizeLimit())
+		end
+		for index = (query.returned or 0) + 1, pageEnd do table.insert(rows, query.matches[index]) end
+		query.returned = pageEnd
+		local enumerationComplete = query.complete and query.returned >= #query.matches
+		query.cursor = enumerationComplete and "" or _UtilLogic:NewGuid()
 		log("DE-OPS CREDIT operation=LIST_AUDIT functionGroup=OPERATOR_READ nativeMethod=GetPagesAndWait keyCount=UNMEASURED requestBytes=UNMEASURED responseBytes=UNMEASURED nativePageCalls=1 retryCount=0 durationMs=UNMEASURED cacheHit="
 			.. tostring((request.cursor or "") ~= "") .. " accountCount=1 operatorCount=1 instanceCount=1 x4Enabled=UNMEASURED sourceRevision=UNMEASURED coverage="
-			.. tostring(query.complete))
-		log("DE-OPS AUDIT_PAGE rows=" .. tostring(#rows) .. " complete=" .. tostring(query.complete))
-		return { ok = true, code = "OK", rows = rows, nextCursor = query.cursor, enumerationComplete = query.complete == true,
+			.. tostring(enumerationComplete))
+		log("DE-OPS AUDIT_PAGE rows=" .. tostring(#rows) .. " complete=" .. tostring(enumerationComplete))
+		return { ok = true, code = "OK", rows = rows, nextCursor = query.cursor, enumerationComplete = enumerationComplete,
 			knownCount = #query.matches, totalCount = query.complete and #query.matches or nil, scope = "ACTOR_LEDGER" }
 	end
 

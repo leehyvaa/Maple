@@ -316,3 +316,7 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             assert(queued.effectState == "QUEUE_CONFIRMED")
             assert(delivered.stage ~= "QUEUED" and claimed.stage ~= "DELIVERED" and claimed.stage ~= "QUEUED")
         """)
+
+
+if __name__ == "__main__":
+    unittest.main()

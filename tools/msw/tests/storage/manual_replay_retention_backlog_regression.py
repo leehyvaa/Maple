@@ -17,7 +17,7 @@ import manual_claim_archive_retry_regression as fixture
 ROOT = fixture.ROOT
 
 
-def connect_history_codec(h):
+def connect_history_codec(h, bind_storage=True):
     """Exercise current history encode/decode while keeping old logical fixtures."""
     from checkpoint_decode_failure_regression import connect_actual_codec
 
@@ -46,6 +46,15 @@ def connect_history_codec(h):
             assert(result.ok,result.code)
             return result.logicalJson
         end
+    ''')
+    if bind_storage:
+        connect_history_storage(h)
+
+
+def connect_history_storage(h):
+    """Bind the already-loaded history codec to the fixture's native storage port."""
+    lua = h.lua
+    lua.execute(r'''
         durableStored={}
         local checkpoint=checkpointDomains
         checkpointDomains=function()
@@ -91,9 +100,11 @@ class _ManualReplayRetentionBacklogBase(unittest.TestCase):
             "Initialize", "GetStorageKeys", "MarkDomainDirty", "MarkDomainsDirty", "IsDirty",
             "SnapshotGenerations", "AcknowledgeSaved", "BuildByteReport", "SaveAtomicKeysAndWait",
             "RunSerializedSave", "CanUseSingleKeyBatch", "PrepareInlineCheckpoints",
-            "GetAtomicOwnerWriteWitness", "WriteAtomicKeysAndWait"})
+            "GetAtomicOwnerWriteWitness", "CollectWritePayloads", "WriteAtomicKeysAndWait"})
         selections["PlayerDBManagerComponent"] = {
             "MarkDomainsDirty", "SaveDomainsAtomicAndWait", "BlockUnsafeSaves"}
+        selections["LiveOpsJournalStorageLogic"] = {"Balances", "Prepare", "Write"}
+        selections["OperatorOperationReceiptLogic"] = {"Normalize"}
         cls.actual = {}
         for name, methods in selections.items():
             previous = cls.h.classes.pop(name, None)
@@ -134,10 +145,11 @@ class _ManualReplayRetentionBacklogBase(unittest.TestCase):
             self.lua.globals()["_" + name] = obj
             for method, function in methods.items():
                 obj[method] = function
+        connect_history_codec(self.h, bind_storage=False)
         self.lua.execute(fixture.SETUP)
         prefix, seed = PORTS.split("for index=1,retentionLimit do")
         self.lua.execute(prefix)
-        connect_history_codec(self.h)
+        connect_history_storage(self.h)
         self.lua.execute("for index=1,retentionLimit do" + seed)
 
 class ManualReplayRetentionBacklogRegression(_ManualReplayRetentionBacklogBase):
@@ -203,6 +215,9 @@ _CharacterLifecycleCatalogLogic.GetLifecycleRule=function() return {historyMaxEn
 resources.PrepareForPersistence=function() end
 coordinator:Initialize()
 deleteAttempts={};deleteFailure=false;throwAfterDelete=false;commitFails=false;missingDeletes=0
+DataStorageKeyInfo=function(key,version,tag)
+ return {Key=key,Version=version,Tag=tag}
+end
 local factory=_DataStorageService.GetUserDataStorage
 _DataStorageService.GetUserDataStorage=function(self,profile)
  local store=factory(self,profile)
@@ -212,6 +227,30 @@ _DataStorageService.GetUserDataStorage=function(self,profile)
   local keys={}
   for key,raw in pairs(values) do durable[key]=raw;table.insert(keys,key) end
   return 0,keys
+ end
+ store.TransactSetByInfoAndWait=function(self,tagged)
+  local values,extras,infoByKey={},{},{}
+  for info,raw in pairs(tagged) do
+   assert(type(info)=='table' and type(info.Key)=='string' and info.Key~='','invalid DataStorageKeyInfo')
+   assert(infoByKey[info.Key]==nil,'duplicate DataStorageKeyInfo key')
+   infoByKey[info.Key]=info
+   if retentionDescriptors[info.Key]~=nil then values[info.Key]=raw else extras[info.Key]=raw end
+  end
+  local code,keys=self:TransactSetAndWait(values)
+  local saved={}
+  for _,key in ipairs(keys or {}) do
+   local info=infoByKey[key]
+   assert(info~=nil,'unexpected transaction ACK key')
+   table.insert(saved,info)
+  end
+  if code==0 then
+   records[profile]=records[profile] or {}
+   for key,raw in pairs(extras) do
+    records[profile][key]=raw
+    table.insert(saved,infoByKey[key])
+   end
+  end
+  return code,saved
  end
  store.DeleteAndWait=function(_,key)
   local saved=_HttpService:JSONDecode(durable.RunHistory)

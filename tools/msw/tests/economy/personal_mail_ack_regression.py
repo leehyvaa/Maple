@@ -6,6 +6,9 @@ ports are local substitutes. The global storage port compares exact raw bytes,
 can reject a CAS, insert a concurrent delivery or lose a successful ACK response.
 Online polling also executes the actual account-operation guard. Coroutine
 scheduling, JSON and native storage remain ports, not Maker or reconnect QA.
+Frozen operator mail also runs through actual staging, target receipts, UoW,
+delivery-status lookup and bulk reconciliation; account-save and audit I/O
+are explicit fixtures. Queue ACKs must follow durable mailbox receipts.
 """
 from pathlib import Path
 import sys
@@ -96,7 +99,8 @@ class PersonalMailAckRegression(unittest.TestCase):
                     local durable = _HttpService:JSONDecode(persistedMail)
                     for id in pairs(nextState.receipts) do
                         if id ~= "schemaVersion" then
-                            assert(durable.delivered["personal:" .. id] ~= nil,
+                            local receiptId = frozenDeliveryIds and frozenDeliveryIds[id] and id or "personal:" .. id
+                            assert(durable.delivered[receiptId] ~= nil,
                                 "ACK preceded durable account receipt")
                         end
                     end
@@ -124,6 +128,227 @@ class PersonalMailAckRegression(unittest.TestCase):
                 assert(saveAttempts == 1 and mailCount() == 1)
                 assert(#globalState().deliveries == 1 and globalState().receipts.first == nil)
             end
+        """)
+
+    def install_frozen_delivery(self):
+        """Keep delivery, mailbox, UoW, shared CAS and operator receipt code real.
+
+        Authored frozen payloads enter through the native storage fixture. Only
+        the manager's atomic account-save and operator-audit I/O remain ports.
+        """
+        for name in ("OperatorCompensationMailLogic", "OperatorOperationStorageLogic",
+                     "OperatorOperationReceiptLogic", "OperatorAccountFieldCatalogLogic",
+                     "OperatorBulkMailLogic"):
+            self.h.load_class(name)
+        self.h.load_class("MasterDataValueLogic", {"CopyJsonSafe", "CopyValue"})
+        self.lua.execute("""
+            owner.PlayerComponent.ProfileCode = 'recipient-profile'
+            frozenDeliveryIds, frozenPayloads, operatorReceipts, failedFrozenIds = {}, {}, {}, {}
+            local queueGet = globalStorage.GetAndWait
+            globalStorage.GetAndWait = function(self, key)
+                if string.sub(key, 1, 7) == 'opmail:' then return 0, frozenPayloads[key] or '' end
+                return queueGet(self, key)
+            end
+            function frozenDelivery(id, at)
+                local operationId = 'operation-' .. id
+                frozenDeliveryIds[id] = true
+                frozenPayloads['opmail:' .. operationId] = _HttpService:JSONEncode({
+                    kind='DE_OPERATOR_MAIL_PAYLOAD', schemaVersion=1, operationId=operationId,
+                    targetUserId='recipient', targetProfileCode='recipient-profile', actorProfileCode='operator-profile',
+                    title='Frozen reward', message='Fixture', sender='Operator', retentionDays=7,
+                    sourceTemplateId='TEST', attachmentJson='{"gold":25}'})
+                return {deliveryId=id, operationId=operationId, payloadKind='FROZEN',
+                    targetProfileCode='recipient-profile', deliverAtUtcMs=at or now}
+            end
+            function manager:SaveOperatorReceiptAndWait(keys, reason, receipt)
+                saveAttempts = saveAttempts + 1
+                assert(#keys == 1 and keys[1] == 'GeneralMail' and reason == 'OPERATOR_MAIL_DELIVER')
+                local body = _HttpService:JSONDecode(receipt.raw)
+                assert(body.effectKind == 'MAIL_DELIVERED' and body.ownerProfileCode == 'recipient-profile')
+                local staged = mail:GetData()
+                assert(staged.delivered[body.deliveryId] ~= nil)
+                assert(staged.mails[body.mailId].operatorOperationId == body.operationId)
+                if saveFails or failedFrozenIds[body.deliveryId] then return false end
+                persistedMail = mail.PayloadJson
+                operatorReceipts[receipt.key] = receipt.raw
+                return true
+            end
+            _OperatorAccountAuditStorageLogic = {
+                EventKey=function(_, id, phase, suffix) return id .. ':' .. phase .. ':' .. suffix end,
+                Append=function() return {ok=true, code='OK'} end}
+            _OperatorAuthorizationLogic = {HasCapability=function(_, actor, capability)
+                return actor == 'operator' and capability == 'GENERAL_MAIL_WRITE' end}
+        """)
+
+    def test_frozen_delivery_retains_shared_receipt_and_delivery_status(self):
+        self.install_frozen_delivery()
+        self.lua.execute("""
+            setQueue({frozenDelivery('frozen-first')})
+            assert(personal:Ingest(owner, 'recipient').ok)
+            assert(mailCount() == 1 and saveAttempts == 1 and casAttempts == 1)
+            assert(operatorReceipts['opsreceipt:v1:operation-frozen-first:MAIL_DELIVERED'] ~= nil)
+            assert(#globalState().deliveries == 0)
+            local described = _OperatorCompensationMailLogic:DescribeDelivery('recipient', 'frozen-first', nil)
+            assert(described.ok and described.stage == 'DELIVERED', 'saved frozen delivery was reported missing')
+            assert(globalState().receipts['frozen-first'] ~= nil, 'frozen delivery left no shared ACK receipt')
+            local before = globalRaw
+            local retry = _PersonalMailQueueStorageLogic:QueueFrozen('recipient', 'replacement-operation',
+                'frozen-first', 'recipient-profile', now)
+            assert(not retry.ok and retry.code == 'DELIVERY_BINDING_UNVERIFIED')
+            assert(globalRaw == before and casAttempts == 1, 'completed delivery was queued again')
+        """)
+
+    def test_frozen_delivery_reconciles_uncertain_bulk_target_from_shared_receipt(self):
+        self.install_frozen_delivery()
+        self.lua.execute("""
+            setQueue({frozenDelivery('bulk-first')})
+            assert(personal:Ingest(owner, 'recipient').ok)
+            local loaded = {data={id='bulk-job-fixture', revision=1, status='READY',
+                targets={{userId='recipient', deliveryId='bulk-first', status='UNKNOWN'}}}}
+            local saves = 0
+            _OperatorBulkMailLogic.Save = function(_, current)
+                saves = saves + 1
+                assert(current == loaded and current.data.status == 'COMPLETE')
+                return {ok=true, code='OK'}
+            end
+            local result = _OperatorBulkMailLogic:Reconcile('operator', loaded, 1)
+            assert(result.ok and loaded.data.targets[1].status == 'QUEUED',
+                'delivered bulk target lost the evidence required for reconciliation')
+            assert(saves == 1 and mailCount() == 1 and saveAttempts == 1)
+        """)
+
+    def test_frozen_full_mailbox_acknowledges_saved_mail_but_keeps_new_delivery(self):
+        self.install_frozen_delivery()
+        self.lua.execute("""
+            local first = frozenDelivery('frozen-first')
+            local second = frozenDelivery('frozen-second')
+            setQueue({first, second})
+            assert(personal:DeliverFrozen(owner, first).ok)
+            local original = persistedMail
+            _GeneralMailLogic.MaxMailboxEntries = 1
+            mail:Hydrate(persistedMail)
+            assert(personal:Ingest(owner, 'recipient').ok)
+            local state = globalState()
+            assert(#state.deliveries == 1 and state.deliveries[1].deliveryId == 'frozen-second',
+                'full mailbox blocked acknowledgement of an already saved frozen delivery')
+            assert(state.receipts['frozen-first'] ~= nil and state.receipts['frozen-second'] == nil)
+            assert(mailCount() == 1 and saveAttempts == 1 and persistedMail == original)
+        """)
+
+    def test_frozen_mixed_batch_acknowledges_only_durable_due_deliveries(self):
+        self.install_frozen_delivery()
+        self.lua.execute("""
+            setQueue({frozenDelivery('frozen-good'), frozenDelivery('frozen-failed'),
+                delivery('template-good'), frozenDelivery('frozen-future', now + 10000)})
+            failedFrozenIds['frozen-failed'] = true
+            assert(personal:Ingest(owner, 'recipient').ok)
+            local state = globalState()
+            assert(mailCount() == 2 and saveAttempts == 3 and casAttempts == 1)
+            assert(state.receipts['frozen-good'] ~= nil and state.receipts['template-good'] ~= nil)
+            assert(state.receipts['frozen-failed'] == nil and state.receipts['frozen-future'] == nil)
+            assert(#state.deliveries == 2 and state.deliveries[1].deliveryId == 'frozen-failed'
+                and state.deliveries[2].deliveryId == 'frozen-future')
+            assert(operatorReceipts['opsreceipt:v1:operation-frozen-good:MAIL_DELIVERED'] ~= nil)
+            assert(operatorReceipts['opsreceipt:v1:operation-frozen-failed:MAIL_DELIVERED'] == nil)
+        """)
+
+    def test_frozen_failed_account_save_keeps_queue_and_retries_once(self):
+        self.install_frozen_delivery()
+        self.lua.execute("""
+            setQueue({frozenDelivery('frozen-first')})
+            local original, queued = persistedMail, globalRaw
+            saveFails = true
+            personal:Ingest(owner, 'recipient')
+            assert(saveAttempts == 1 and casAttempts == 0 and mailCount() == 0)
+            assert(mail.PayloadJson == original and persistedMail == original and globalRaw == queued)
+            assert(next(operatorReceipts) == nil)
+            saveFails = false
+            assert(personal:Ingest(owner, 'recipient').ok)
+            assert(saveAttempts == 2 and mailCount() == 1 and casAttempts == 1)
+            assert(globalState().receipts['frozen-first'] ~= nil and #globalState().deliveries == 0)
+        """)
+
+    def test_frozen_ack_exhaustion_and_full_mailbox_reload_never_redeliver(self):
+        self.install_frozen_delivery()
+        self.lua.execute("""
+            setQueue({frozenDelivery('frozen-first'), frozenDelivery('frozen-second')})
+            _GeneralMailLogic.MaxMailboxEntries = 1
+            assert(_SharedStorageLogic:ConfigureFailureInjection('CAS', 3))
+            local first = personal:Ingest(owner, 'recipient')
+            assert(first.ok and first.code == 'DELIVERY_ACK_DEFERRED')
+            assert(mailCount() == 1 and saveAttempts == 1 and #globalState().deliveries == 2)
+            assert(globalState().receipts['frozen-first'] == nil)
+            local original = persistedMail
+            mail:Hydrate(persistedMail)
+            assert(personal:Ingest(owner, 'recipient').ok)
+            local state = globalState()
+            assert(#state.deliveries == 1 and state.deliveries[1].deliveryId == 'frozen-second')
+            assert(state.receipts['frozen-first'] ~= nil and state.receipts['frozen-second'] == nil)
+            assert(mailCount() == 1 and saveAttempts == 1 and persistedMail == original and mail.PayloadJson == original)
+        """)
+
+    def test_frozen_ack_conflict_and_lost_response_preserve_one_delivery(self):
+        for mode in ('concurrent_append', 'lost_ack_response'):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.install_frozen_delivery()
+                self.lua.globals().ackMode = mode
+                self.lua.execute("""
+                    setQueue({frozenDelivery('frozen-first')})
+                    concurrentAppend = ackMode == 'concurrent_append'
+                    loseAckResponse = ackMode == 'lost_ack_response'
+                    assert(personal:Ingest(owner, 'recipient').ok)
+                    local original = persistedMail
+                    mail:Hydrate(persistedMail)
+                    assert(personal:Ingest(owner, 'recipient').ok)
+                    local state = globalState()
+                    assert(state.receipts['frozen-first'] ~= nil)
+                    if ackMode == 'concurrent_append' then
+                        assert(#state.deliveries == 1 and state.deliveries[1].deliveryId == 'concurrent')
+                        assert(state.receipts.concurrent == nil and casAttempts == 2)
+                    else assert(#state.deliveries == 0 and casAttempts == 1) end
+                    assert(mailCount() == 1 and saveAttempts == 1 and persistedMail == original)
+                """)
+
+    def test_frozen_committed_receipt_survives_following_uow_refusal(self):
+        self.install_frozen_delivery()
+        self.lua.execute("""
+            setQueue({frozenDelivery('frozen-first'), delivery('template-pending')})
+            local saveFrozen = manager.SaveOperatorReceiptAndWait
+            manager.SaveOperatorReceiptAndWait = function(self, keys, reason, receipt)
+                local saved = saveFrozen(self, keys, reason, receipt)
+                if saved then manager.LoadSucceeded = false end
+                return saved
+            end
+            local result = personal:Ingest(owner, 'recipient')
+            assert(not result.ok and result.code == 'PERSISTENCE_NOT_READY')
+            local state = globalState()
+            assert(mailCount() == 1 and saveAttempts == 1 and casAttempts == 1)
+            assert(state.receipts['frozen-first'] ~= nil and state.receipts['template-pending'] == nil)
+            assert(#state.deliveries == 1 and state.deliveries[1].deliveryId == 'template-pending')
+        """)
+
+    def test_frozen_mail_survives_later_template_rollback_and_ack_retry(self):
+        self.install_frozen_delivery()
+        self.lua.execute("""
+            setQueue({frozenDelivery('frozen-first'), delivery('template-pending')})
+            local saveTemplate = manager.SaveDomainsAtomicAndWait
+            manager.SaveDomainsAtomicAndWait = function()
+                saveAttempts = saveAttempts + 1
+                return false
+            end
+            local queued = globalRaw
+            local failed = personal:Ingest(owner, 'recipient')
+            assert(not failed.ok and failed.code == 'SAVE_FAILED')
+            assert(mailCount() == 1 and saveAttempts == 2 and casAttempts == 0 and globalRaw == queued)
+            assert(mail.PayloadJson == persistedMail and mail:GetData().delivered['frozen-first'] ~= nil)
+            assert(mail:GetData().delivered['personal:template-pending'] == nil)
+            manager.SaveDomainsAtomicAndWait = saveTemplate
+            assert(personal:Ingest(owner, 'recipient').ok)
+            local state = globalState()
+            assert(mailCount() == 2 and saveAttempts == 3 and casAttempts == 1)
+            assert(#state.deliveries == 0 and state.receipts['frozen-first'] ~= nil
+                and state.receipts['template-pending'] ~= nil)
         """)
 
     def test_ack_exhaustion_and_reload_do_not_redeliver(self):

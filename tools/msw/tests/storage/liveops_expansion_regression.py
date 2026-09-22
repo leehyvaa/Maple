@@ -187,17 +187,22 @@ class LiveOpsTests(unittest.TestCase):
         ''')
 
     def test_bulk_persists_unknown_before_queue_and_cannot_double_step(self):
+        self.h.load_class('OperatorAccountFieldCatalogLogic', {'FeatureOn'})
         self.lua.execute('''local b=_OperatorBulkMailLogic
+            _OperationalFlagLogic={IsFeatureEnabled=function(_,flag)return flag=='OPERATOR_COMPENSATION_MAIL_ENABLED' end}
             local template={enabled=true,id='mail'};local calls=0
             local raw=_HttpService:JSONEncode({schemaVersion=1,id='job-test-1234',revision=1,status='READY',templateId='mail',
-                templateJson=_HttpService:JSONEncode(template),createdAtUtcMs=1000000,targets={{userId='target',deliveryId='fixed',status='PENDING'}}})
+                templateJson=_HttpService:JSONEncode(template),createdAtUtcMs=1000000,targets={{userId='target',deliveryId='fixed-delivery',status='PENDING'}}})
             _SharedStorageLogic.Get=function()return {ok=true,value=raw}end
             _SharedStorageLogic.CompareAndSwap=function(_,storage,key,expected,nextRaw)
                 if expected~=raw then return {ok=false,code='CAS_CONFLICT'} end
                 raw=nextRaw;writes=writes+1;return {ok=true}end
             _MailCatalogLogic={EnsureLoaded=function()return true end,MailTemplates={mail=template}}
-            _PersonalMailQueueStorageLogic={Queue=function()
-                assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='OK'}end}
+            -- The bulk job delegates approved rewards to the frozen compensation boundary.
+            _OperatorCompensationMailLogic={QueueFrozen=function(_,actor,recipient,profile,payload,id)
+                assert(actor=='op' and recipient=='target' and profile=='' and id=='fixed-delivery')
+                assert(payload.sourceTemplateId=='mail' and payload.attachmentJson=='{}' and payload.retentionDays==7)
+                assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='QUEUE_CONFIRMED'}end}
             local r=b:Execute('op',{'opsbulk','step','job-test-1234','1'})
             assert(r.ok and r.report.status=='COMPLETE' and calls==1 and writes==2)
             assert(b:Execute('op',{'opsbulk','step','job-test-1234','1'}).code=='JOB_REVISION_CONFLICT')
@@ -205,10 +210,12 @@ class LiveOpsTests(unittest.TestCase):
         ''')
 
     def test_automatic_bulk_rediscovers_approved_job_and_runs_real_cas_step(self):
+        self.h.load_class('OperatorAccountFieldCatalogLogic', {'FeatureOn'})
         self.lua.execute('''local b=_OperatorBulkMailLogic
+            _OperationalFlagLogic={IsFeatureEnabled=function(_,flag)return flag=='OPERATOR_COMPENSATION_MAIL_ENABLED' end}
             local template={id='mail',enabled=true};local calls=0;local audits=0
             local raw=_HttpService:JSONEncode({schemaVersion=1,kind='DE_BULK_MAIL_JOB',id='job-auto-1234',revision=1,status='READY',templateId='mail',
-                templateJson=_HttpService:JSONEncode(template),createdAtUtcMs=1000000,targets={{userId='target',deliveryId='fixed',status='PENDING'}}})
+                templateJson=_HttpService:JSONEncode(template),createdAtUtcMs=1000000,targets={{userId='target',deliveryId='fixed-delivery',status='PENDING'}}})
             _SharedStorageLogic.Get=function()return {ok=true,value=raw}end
             _SharedStorageLogic.CompareAndSwap=function(_,storage,key,expected,value)
                 if expected~=raw then return {ok=false,code='CAS_CONFLICT'}end
@@ -216,8 +223,10 @@ class LiveOpsTests(unittest.TestCase):
             _SharedStorageLogic.ReadLiveOpsPages=function()return {code=0,pages={IsLastPage=true,
                 GetCurrentPageDatas=function()return {{KeyInfo={Key='job:job-auto-1234'},Value=raw}}end}}end
             _MailCatalogLogic={EnsureLoaded=function()return true end,MailTemplates={mail=template}}
-            _PersonalMailQueueStorageLogic={Queue=function()
-                assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='OK'}end}
+            _OperatorCompensationMailLogic={QueueFrozen=function(_,actor,recipient,profile,payload,id)
+                assert(actor=='op' and recipient=='target' and profile=='' and id=='fixed-delivery')
+                assert(payload.sourceTemplateId=='mail' and payload.attachmentJson=='{}' and payload.retentionDays==7)
+                assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='QUEUE_CONFIRMED'}end}
             _OperatorAuditStorageLogic={Record=function()audits=audits+1;return {ok=true}end}
             assert(b:Execute('op',{'opsbulk','run','job-auto-1234','1'}).ok)
             b:OnEndPlay();assert(next(b.AutomaticJobs)==nil)

@@ -199,14 +199,15 @@ script OperatorCompensationMailLogic extends Logic
 		local payload = loaded.data
 		if payload.targetUserId ~= "" and payload.targetUserId ~= owner.PlayerComponent.UserId then return { ok = false, code = "MAIL_IDENTITY_INVALID" } end
 		if payload.targetProfileCode ~= "" and payload.targetProfileCode ~= owner.PlayerComponent.ProfileCode then return { ok = false, code = "TARGET_IDENTITY_MISMATCH" } end
+		-- An already committed delivery needs only its queue ACK, not another mailbox slot.
+		local deliveryId = delivery.deliveryId or ""
+		if mailData.delivered[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED", duplicate = true } end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local activeCount = 0
 		for mailId, mail in pairs(mailData.mails or {}) do
 			if mailId ~= "schemaVersion" and not mail.revoked and (mail.expiresAtUtcMs or 0) > now then activeCount = activeCount + 1 end
 		end
 		if activeCount >= _GeneralMailLogic.MaxMailboxEntries then return { ok = false, code = "MAILBOX_FULL" } end
-		local deliveryId = delivery.deliveryId or ""
-		if mailData.delivered[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED", duplicate = true } end
 		local mailId = "mail:" .. deliveryId
 		local retention = math.max(1, math.floor(tonumber(payload.retentionDays) or 7))
 		mailData.mails[mailId] = { mailId = mailId, templateId = payload.sourceTemplateId or "", title = payload.title or "",

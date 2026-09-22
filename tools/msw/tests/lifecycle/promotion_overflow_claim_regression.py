@@ -9,7 +9,7 @@ No Maker, native persistence, real-time wait or full growth-choice flow runs.
 import unittest
 import promotion_auto_occupancy_regression as base
 
-ROOT, h, lua, g, rows = base.ROOT, base.h, base.lua, base.g, base.rows
+ROOT, h, lua, g, rows, dataset = base.ROOT, base.h, base.lua, base.g, base.rows, base.dataset
 csv_inputs = base.csv_inputs
 
 def extend(name, methods):
@@ -32,11 +32,24 @@ selections = {
     "FacilityLogic": {"ClaimJob"},
     "FacilityJobDomainLogic": {"RefreshJob", "ClaimJob", "ClaimJob_HandlePromote"},
     "FacilityTrainingPolicyLogic": {"GetPotentialGain"},
+    "CharacterDomainLogic": {"ResolveDefaultUniqueSkillId", "MigrateRetiredSlotSkills"},
+    "SkillSelectionPolicyLogic": {"ResolveLevelUpSkillId", "ResolveInheritedSkillId", "MigratePendingLevelUpSkills"},
+    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "Get", "GetIds"},
+    "CharacterGenerationCatalogLogic": {"IsValidRuid", "ParseGenerationRulesFromData", "ValidateGenerationRulePolicy",
+        "LoadGenerationRules", "LoadReservedNameRules", "LoadScoutBandCatalog", "LoadNamePoolCatalog",
+        "LoadAvatarCategoryPolicies", "LoadAvatarPartPools", "LoadAvatarPoolCatalog", "EnsureLoaded",
+        "GetRuleInteger", "GetRosterBaseCapacity", "GetRosterMaxExtraSlots", "StableHash"},
+    "CharacterAvatarPartCatalogSupportLogic": {"IsValidOutfitSet", "ParseRows", "BuildIndexes", "ValidatePools", "Load"},
+    "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
+    "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
+        "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState", "CanonicalSkillId", "ResolveRetiredSlotSkill"},
     "CharacterProgressionRepositoryLogic": {"GetLevelGrowth", "ResolvePotentialGain"},
     "CharacterLifecycleCatalogLogic": {"GetLifecycleRule", "GetPromotionRule", "ComputeRequiredExp", "CopyValue"},
     "SkillGrowthRuleCatalogLogic": {"GetMaximumPowerScoreLevel", "GetSystemNumber", "GetMasteryLevel"},
-    "SkillCatalogCodecLogic": {"CopyValue"},
-    "DeterministicRandomLogic": {"LegacyFacilityPersonalitySeedV1"},
+    "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell", "CopyValue"},
+    "DeterministicRandomLogic": {"LegacyFacilityPersonalitySeedV1", "GetLegacyCharacterGenerationVersion",
+        "GetLegacyCharacterGenerationPolicyFingerprintV1", "Djb2HashFromSeedV1", "Djb2HashV1", "LegacyCharacterHashV1"},
     "FacilityScoutPolicyLogic": {"RollPersonalityTag"},
     "SettlementRewardPolicyLogic": {"ApplyExperienceToCharacter", "RequiredExpForPromotion"},
     "FixedPointMathLogic": {"BasisPointsFull"},
@@ -57,6 +70,29 @@ skill.PowerScores = lua.table_from({r["sourceKind"] + ":" + r["sourceKey"]: int(
     for r in rows("SkillPowerScoreData.csv") if r["enabled"] == "true"})
 skill.MasteryLevels = lua.table_from({int(r["masteryLevel"]): numbers(r) for r in rows("SkillMasteryRuleData.csv")
     if r["enabled"] == "true"}, recursive=True)
+catalog_data = {
+    "UniqueSkillEvolutionData": dataset("UniqueSkillEvolutionData.csv"),
+    "MonsterSkillData": dataset("MonsterSkillData.csv"),
+    "MonsterFullData": dataset("MonsterFullData.csv"),
+    "SkillCatalogData": dataset("SkillCatalogData.csv"),
+    "SkillAliasData": dataset("SkillAliasData.csv"),
+    "CharacterNamePoolData": dataset("CharacterNamePoolData.csv"),
+    "AvatarPartPoolData": dataset("AvatarPartPoolData.csv"),
+    "AvatarPartCategoryData": dataset("AvatarPartCategoryData.csv"),
+    "CharacterGenerationRuleData": dataset("CharacterGenerationRuleData.csv"),
+    "ScoutGenerationBandData": dataset("ScoutGenerationBandData.csv"),
+    "CharacterReservedNameData": dataset("CharacterReservedNameData.csv"),
+}
+g._DataService = lua.table_from({"GetTable": lambda _, name: catalog_data.get(name)})
+generation = g._CharacterGenerationCatalogLogic
+assert generation.EnsureLoaded(generation)
+unique = g._UniqueSkillEvolutionCatalogLogic
+assert unique.EnsureLoaded(unique)
+monster = g._MonsterSkillCatalogLogic
+monster.IsServer = lambda _: True
+assert monster.EnsureLoaded(monster)
+assert g._SkillDefinitionCatalogLogic.EnsureLoaded(g._SkillDefinitionCatalogLogic)
+assert g._CombatSkillCatalogLogic.EnsureLoaded(g._CombatSkillCatalogLogic)
 g.slotSkillId = next(r["skillId"] for r in rows("SkillCatalogData.csv")
     if r["skillClass"] == "SLOT" and r["enabled"] == "true")
 

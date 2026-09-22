@@ -43,10 +43,15 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetProbabilityScale", "GetLifecycleRule", "GetMaxPromotion", "CopyValue"},
             "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetUnlockedSlotCount", "GetMaximumSlotCount",
                 "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
+            "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
+            "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+            "MonsterSkillCatalogLogic": {"EnsureLoaded", "Get"},
+            "CharacterGenerationCatalogLogic": {"EnsureLoaded", "GetRuleInteger", "GetRosterBaseCapacity", "GetRosterMaxExtraSlots", "StableHash"},
+            "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
             "ResourceLedgerCatalogLogic": None,
             "ResourceLedgerDomainLogic": None,
             "ResourceLedgerSupportLogic": None,
-            "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
+            "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1", "Djb2HashFromSeedV1", "Djb2HashV1", "LegacyCharacterHashV1"},
         }.items():
             self.h.load_class(name, methods)
         self.lua = self.h.lua
@@ -79,6 +84,26 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
         assert power and power.powerScores is not None
         growth.PowerScores = power.powerScores
         growth.IsReady = True
+        generation = g._CharacterGenerationCatalogLogic
+        generation.Rules = self.lua.table_from({
+            row["ruleId"]: int(row["numberValue"])
+            for row in catalog_rows("CharacterGenerationRuleData.csv")})
+        generation.IsReady = True
+        catalog_data = {
+            "UniqueSkillEvolutionData": dataset("UniqueSkillEvolutionData.csv"),
+            "MonsterSkillData": dataset("MonsterSkillData.csv"),
+            "MonsterFullData": dataset("MonsterFullData.csv"),
+        }
+        g._DataService = self.lua.table_from({
+            "GetTable": lambda _, name: catalog_data.get(name)})
+        unique = g._UniqueSkillEvolutionCatalogLogic
+        assert unique.EnsureLoaded(unique)
+        monster = g._MonsterSkillCatalogLogic
+        monster.IsServer = lambda _: True
+        assert monster.EnsureLoaded(monster)
+        # Legacy fixture ids now follow the authored migration path, whose selection pool is the
+        # validated unique-evolution catalog above. No combat-effect catalog state is needed here.
+        g._CombatSkillCatalogLogic.IsReady = True
         lifecycle = g._CharacterLifecycleCatalogLogic
         lifecycle.LifecycleRule = self.lua.table_from({
             k: int(v) for k, v in catalog_rows("CharacterLifecycleRuleData.csv")[0].items()

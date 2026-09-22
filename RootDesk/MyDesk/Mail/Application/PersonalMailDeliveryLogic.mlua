@@ -203,15 +203,13 @@ script PersonalMailDeliveryLogic extends Logic
 			component._T.deliveryRefreshFailure = nil
 			local changed, now = false, _UtcSchedulePolicyLogic:NowUtcMs()
 			local deliveredIds = { schemaVersion = 1 }
-			local pendingBeforeTemplates = {}
+			-- Keep completed frozen deliveries until the shared ACK below records their receipts.
 			for _, delivery in ipairs(state.data.deliveries) do
 				if delivery.payloadKind == "FROZEN" and (delivery.deliverAtUtcMs or 0) <= now then
 					local frozen = self:DeliverFrozen(owner, delivery)
-					if frozen.ok then deliveredIds[delivery.deliveryId] = true changed = true
-					else table.insert(pendingBeforeTemplates, delivery) end
-				else table.insert(pendingBeforeTemplates, delivery) end
+					if frozen.ok then deliveredIds[delivery.deliveryId] = true changed = true end
+				end
 			end
-			state.data.deliveries = pendingBeforeTemplates
 			local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
 				{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }
 			})

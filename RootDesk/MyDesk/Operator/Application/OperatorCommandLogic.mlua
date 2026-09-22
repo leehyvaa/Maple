@@ -270,33 +270,41 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ExecuteStructured(string userId, table request)
-		-- Typed fields become the existing allowlisted command. The client never supplies the command string.
+		-- Preserve literal field boundaries; only the advanced console parses command text.
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if request.fields ~= nil and type(request.fields) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local action = request.actionId or ""
 		local fields = request.fields or {}
-		local commandText = ""
-		if action == "eventupsert" then commandText = "eventupsert " .. tostring(fields.eventId or "") .. " \"" .. tostring(fields.schedule or "") .. "\""
-		elseif action == "eventdelete" then commandText = "eventdelete " .. tostring(fields.eventId or "")
-		elseif action == "messageupsert" then commandText = "messageupsert " .. tostring(fields.messageId or "") .. " \"" .. tostring(fields.schedule or "") .. "\""
-		elseif action == "messagedelete" then commandText = "messagedelete " .. tostring(fields.messageId or "")
-		elseif action == "notice" then commandText = "notice \"" .. tostring(fields.message or "") .. "\""
-		elseif action == "flag" then commandText = "flag " .. tostring(fields.flagId or "") .. " " .. tostring(fields.value or "")
-		elseif action == "mailglobal" then commandText = "mailglobal " .. tostring(fields.templateId or "") .. " " .. tostring(fields.campaignId or "")
-		elseif action == "mailrevoke" then commandText = "mailrevoke " .. tostring(fields.campaignId or "")
-		elseif action == "opscase" then commandText = "opscase " .. tostring(fields.verb or "help") .. " " .. tostring(fields.arg1 or "") .. " " .. tostring(fields.arg2 or "") .. " " .. tostring(fields.arg3 or "")
-		elseif action == "opsrestrict" then commandText = "opsrestrict " .. tostring(fields.profileCode or "") .. " " .. tostring(fields.scope or "") .. " " .. tostring(fields.hours or "") .. " " .. tostring(fields.caseId or "")
-		elseif action == "opsrole" then commandText = "opsrole " .. tostring(fields.target or "") .. " " .. tostring(fields.role or "") .. " " .. tostring(fields.reason or "")
-		elseif action == "opsbulk" then commandText = "opsbulk " .. tostring(fields.verb or "help") .. " " .. tostring(fields.arg1 or "") .. " " .. tostring(fields.arg2 or "") .. " " .. tostring(fields.arg3 or "")
-		elseif action == "intro" or action == "tutorialreset" or action == "invasion" or action == "reloadcatalog" then commandText = action
-		elseif action == "leagueticket" then commandText = "leagueticket"
+		local tokens = {}
+		if action == "eventupsert" then tokens = { action, tostring(fields.eventId or ""), tostring(fields.schedule or "") }
+		elseif action == "eventdelete" then tokens = { action, tostring(fields.eventId or "") }
+		elseif action == "messageupsert" then tokens = { action, tostring(fields.messageId or ""), tostring(fields.schedule or "") }
+		elseif action == "messagedelete" then tokens = { action, tostring(fields.messageId or "") }
+		elseif action == "notice" then tokens = { action, tostring(fields.message or "") }
+		elseif action == "flag" then tokens = { action, tostring(fields.flagId or ""), tostring(fields.value or "") }
+		elseif action == "mailglobal" then tokens = { action, tostring(fields.templateId or ""), tostring(fields.campaignId or "") }
+		elseif action == "mailrevoke" then tokens = { action, tostring(fields.campaignId or "") }
+		elseif action == "opscase" then tokens = { action, tostring(fields.verb or "help"), tostring(fields.arg1 or ""), tostring(fields.arg2 or ""), tostring(fields.arg3 or ""), tostring(fields.arg4 or "") }
+		elseif action == "opsrestrict" then tokens = { action, tostring(fields.profileCode or ""), tostring(fields.scope or ""), tostring(fields.hours or ""), tostring(fields.caseId or "") }
+		elseif action == "opsrole" then tokens = { action, tostring(fields.target or ""), tostring(fields.role or ""), tostring(fields.reason or "") }
+		elseif action == "opsbulk" then tokens = { action, tostring(fields.verb or "help"), tostring(fields.arg1 or ""), tostring(fields.arg2 or ""), tostring(fields.arg3 or "") }
+		elseif action == "intro" or action == "tutorialreset" or action == "invasion" or action == "reloadcatalog" then tokens = { action }
+		elseif action == "leagueticket" then tokens = { action }
 		else return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
-		return self:ExecuteForUser(userId, commandText)
+		-- Omitted trailing arguments stay optional; a missing interior field must not shift its neighbor.
+		while #tokens > 1 and tokens[#tokens] == "" do table.remove(tokens) end
+		return self:ExecuteTokens(userId, tokens)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ExecuteForUser(string userId, string commandText)
+		-- Keep the existing console syntax, sharing every authorization and audit gate with typed forms.
+		return self:ExecuteTokens(userId, self:Tokenize(commandText))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExecuteTokens(string userId, table tokens)
 		-- Validates and executes one allowlisted operator command for its authenticated player owner.
-		local tokens = self:Tokenize(commandText)
 		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then return self:Finish(userId, nil, tokens, { ok = false, code = "FEATURE_DISABLED" }) end
 		if not _OperatorAuthorizationLogic:IsAuthorized(userId) then return self:Finish(userId, nil, tokens, { ok = false, code = "FORBIDDEN" }) end
 		if not _OperatorCatalogLogic:EnsureLoaded() then return self:Finish(userId, nil, tokens, { ok = false, code = "COMMAND_CATALOG_INVALID" }) end

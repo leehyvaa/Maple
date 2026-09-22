@@ -317,6 +317,10 @@ script OperatorPlayerManagementUILogic extends Logic
 		if tostring(envelope.code) == "SNAPSHOT_EXPIRED" and currentSelection then
 			self.SnapshotId = ""
 			self.SnapshotProfileCode = ""
+			-- A fresh snapshot starts from its first batch, not the old grid's page history.
+			if _OperatorWorkspaceUILogic ~= nil and _OperatorWorkspaceUILogic.ResetGrid ~= nil then
+				_OperatorWorkspaceUILogic:ResetGrid()
+			end
 			if self._T.detailRetryUsed ~= true then
 				self._T.detailRetryUsed = true
 				log("DE-OPS PLAYER_DETAIL_SNAPSHOT_RETRY profile=" .. tostring(self.SelectedProfile))
@@ -349,6 +353,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if not envelope.ok or payload == nil then
 			_OperationsAdminUILogic.StatusText.Text = tostring(envelope.code)
+			_OperatorWorkspaceUILogic:ApplyPreview(nil, false, tostring(envelope.code))
 			return
 		end
 		self._T.previewId = payload.previewId

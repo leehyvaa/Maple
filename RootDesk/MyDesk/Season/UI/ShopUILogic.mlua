@@ -167,6 +167,10 @@ script ShopUILogic extends Logic
 
 	property boolean PurchaseInFlight = false
 
+	property string PendingGetShopId = ""
+
+	property string PendingPurchaseId = ""
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		_ShopUIViewBindingLogic:Bind(self)
@@ -349,6 +353,8 @@ script ShopUILogic extends Logic
 		self.SelectedProductId = ""
 		self.SelectedQuantity = 1
 		self.PurchaseInFlight = false
+		self.PendingGetShopId = ""
+		self.PendingPurchaseId = ""
 		self:CloseConfirmPopup()
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.001")
 		self:BringChromeForward()
@@ -397,6 +403,8 @@ script ShopUILogic extends Logic
 		-- Closes the owning client UI surface.
 		self.ScreenRoot.Enable = false
 		self.PurchaseInFlight = false
+		self.PendingGetShopId = ""
+		self.PendingPurchaseId = ""
 		self:CloseConfirmPopup()
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
@@ -413,7 +421,9 @@ script ShopUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.003")
-		_GameRequestBridgeSeasonLogic:RequestGetShop(bridge, "shop-get-" .. _UtilLogic:NewGuid())
+		local requestId = "shop-get-" .. _UtilLogic:NewGuid()
+		self.PendingGetShopId = requestId
+		_GameRequestBridgeSeasonLogic:RequestGetShop(bridge, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -750,7 +760,10 @@ script ShopUILogic extends Logic
 		self:CloseConfirmPopup()
 		self:Render()
 		log("DE-SHOP ORDER_REQUEST product=" .. product.productId .. " quantity=" .. tostring(quantity))
-		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, product.productId, quantity, _SupportDiagnosticLogic:BeginRequest("PurchaseShop", "shop-buy-" .. _UtilLogic:NewGuid(), "PRODUCT", product.productId))
+		local requestId = _SupportDiagnosticLogic:BeginRequest("PurchaseShop", "shop-buy-" .. _UtilLogic:NewGuid(), "PRODUCT", product.productId)
+		self.PendingGetShopId = ""
+		self.PendingPurchaseId = requestId
+		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, product.productId, quantity, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -977,6 +990,15 @@ script ShopUILogic extends Logic
 		if operation ~= "GetShop" and operation ~= "PurchaseShop" and operation ~= "WorldShopCrystal" and operation ~= "ClaimStarterWeapon" then
 			return
 		end
+		if operation == "GetShop" then
+			local expectedId = tostring(self.PendingGetShopId or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			self.PendingGetShopId = ""
+		elseif operation == "PurchaseShop" then
+			local expectedId = tostring(self.PendingPurchaseId or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			self.PendingPurchaseId = ""
+		end
 		if operation == "ClaimStarterWeapon" then _StarterWeaponUILogic.Waiting = false end
 		if envelope.ok ~= true then
 			if operation == "PurchaseShop" then
@@ -996,12 +1018,17 @@ script ShopUILogic extends Logic
 			self:Render()
 			return
 		end
+		if operation == "PurchaseShop" or operation == "WorldShopCrystal" or operation == "ClaimStarterWeapon" then
+			self.PendingGetShopId = ""
+		end
 		self.Snapshot = payload.shop
 		self:RebuildVisibleProducts()
 		if operation == "PurchaseShop" or operation == "WorldShopCrystal" then
 			local result = payload.result or {}
-			self.PurchaseInFlight = false
-			self:CloseConfirmPopup()
+			if operation == "PurchaseShop" then
+				self.PurchaseInFlight = false
+				self:CloseConfirmPopup()
+			end
 			local resultProduct = { productId = tostring(result.productId or "") }
 			if result.grantKind == "MONTHLY" then
 				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.monthly_purchased")
@@ -1015,8 +1042,10 @@ script ShopUILogic extends Logic
 						or _PresentationCopyCatalogLogic:Text("ui.shop.034"))
 					.. _PresentationCopyCatalogLogic:Text("ui.shop.035") .. tostring(result.orderQuantity or 1)
 			end
-			self.SelectedProductId = ""
-			self.SelectedQuantity = 1
+			if operation == "PurchaseShop" then
+				self.SelectedProductId = ""
+				self.SelectedQuantity = 1
+			end
 		elseif operation == "ClaimStarterWeapon" then
 			self.StatusText.Text = "선택한 7레벨 무기를 창고에 지급했습니다."
 		else
@@ -1044,6 +1073,9 @@ script ShopUILogic extends Logic
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
 		-- This screen owns no session timer, so routing away releases nothing.
+		self.PendingGetShopId = ""
+		self.PendingPurchaseId = ""
+		self.PurchaseInFlight = false
 	end
 
 end

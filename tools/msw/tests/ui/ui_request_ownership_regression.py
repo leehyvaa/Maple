@@ -72,6 +72,9 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
     def setUp(self):
         self.harness = create_harness()
         self.lua = self.harness.lua
+        # Keep the authored diagnostic wrapper's request-ID passthrough and
+        # failure isolation; diagnostic capture itself is not this fixture's subject.
+        self.harness.load_class("SupportDiagnosticLogic", {"BeginRequest"})
         self.hq = self.harness.load_class(
             "HeadquartersUILogic",
             {"OnBeginPlay", "EnsureInitialized", "Open", "ResetSession", "HandleHeadquartersLeagueResult"},
@@ -111,6 +114,8 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _IllustratedLoadingLogic = { Complete = function() end }
             _HeadquartersExplorationEntryLogic = { ResetSession = function() end }
             _UITransitionStatusLogic = { IsIdle = function() return true end }
+            -- Motion playback is outside this request-ownership fixture.
+            _UIPresentationMotionLogic = { Cancel = function() end }
             _UIScreenHistoryLogic = { CaptureCurrent = function() end }
             _WarehouseItemDialogLogic = { Close = function() end }
             _FeatureClientLogic = { ApplySnapshot = function() end }
@@ -505,6 +510,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         view.ReleaseConfirm = self.lua.table_from({"Enable": False})
         view.PromotionConfirmPopup = self.lua.table_from({"Enable": False})
         view.ReleaseConfirmButton = self.lua.table_from({"Entity": self.lua.table_from({"Enable": True})})
+        view.ReleaseCancelButton = self.lua.table_from({"Entity": self.lua.table_from({"Enable": True})})
         view.ReleaseTitleText = self.lua.table_from({"Text": ""})
         view.ReleaseQuoteText = self.lua.table_from({"Text": ""})
         view.StatusText = self.lua.table_from({"Text": ""})
