@@ -1133,7 +1133,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 조사 자료 조합 (2026-09-21)
 
-운영 문의함의 **통합 기록 내보내기**는 공식 HttpService로 Discord **로그 채널**에만 조각을 전송한다. Windows 로그인 시 자동 실행되는 PC 봇이 이를 읽어 루트 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 문의·유저 기록·서버 근거·원본 JSON을 포함한 HTML 하나를 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 기존 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 누락/충돌 자료는 완성 파일로 저장하지 않는다. 게임의 SENT는 Discord 수신 확인이고 PC 저장은 도우미의 SAVED로 구분한다. Cloudflare와 MSW 엔진 전체 로그는 사용하지 않는다. 봇 권한·게시 환경 설정과 검증 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
+운영 문의함의 **통합 기록 내보내기**는 공식 HttpService와 LiveOps HTTPS 설정으로 Oracle 수집기에 전송한다. 수집기는 분석 문서와 분리된 `support.sqlite`에 export ID 단위로 원자 저장하며 동일 재시도는 멱등 처리하고 충돌은 거절한다. `DownloadSupportExports.cmd`가 인증된 목록·파일 API에서 새 자료를 내려받아 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 원본 JSON과 HTML을 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 길이·체크섬·SHA-256·스키마 검증 전에는 저장 완료나 PC 커서를 전진시키지 않는다. 게임의 STORED는 Oracle 로컬 커밋이고 PC 저장은 다운로드 도구의 SAVED로 구분한다. Discord에는 문의 알림만 보내며 MSW 엔진 전체 로그는 사용하지 않는다.
 
 문의 근거 수집은 기존 `OperatorAccountInspectionLogic.Case*`에 모아 Application 간 호출과 Bridge 역참조를 피한다. `SupportCaseReplayLogic`/`SupportCaseMarketLogic`은 읽기 파사드이며 수동 아카이브 검증은 `DungeonExplorationRulesSupportLogic.ValidateManualReplayArchive`를 공유한다. 기존 `ExplorationSettlementApplicationLogic.ValidateManualReplayArchive`는 이 규칙에 위임한다.
 
@@ -1162,9 +1162,9 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 직접 알림 (2026-09-21)
 
-문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부와 운영자 Discord 전송과 통합 내보내기 시 PC 보관·별도 사본 삭제를 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic이 서버 전용 `config.webhook`으로 **알림 채널**에 문의 내용만 발송하며(진단 로그 제외), 기존 수집기의 장애 집계 알림과 구분한다. 과거 문의는 소급 전송하지 않는다. 외부 수집기는 문의 알림에 필수가 아니다. 한도·재시도·Maker/게시 설정은 Docs/Operations/Support_Inquiries.md의 직접 전송 절을 따른다.
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 통합 기록은 운영자가 명시적으로 내보낼 때 Oracle로 전송한다.
 
-Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebhook`은 통합 기록 내보내기용이다. 내보내기는 로그 웹훅이 없으면 실패하며 알림 웹훅으로 대체하지 않는다. PC 수신기는 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 로그 채널만 읽는다. 두 설정은 Maker/게시 저장소에 각각 등록한다.
+경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
 
 2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착은 로컬 검증했고 Maker 검증 및 몬스터 공유 실행·연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
 

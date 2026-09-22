@@ -54,12 +54,12 @@ class CaseCollectTests(unittest.TestCase):
             assert(status=='failed' and controls['Inbox/Export/Text']==nil)
         ''')
 
-    def test_default_export_requests_discord_and_frozen_submission(self):
+    def test_default_export_requests_oracle_and_frozen_submission(self):
         self.lua.execute('''
             view.SelectedTicket={}; view.SelectedTicketId='ticket:fixture'; view.RequestId=''
             view.Request=function(_,action,raw) query=_HttpService:JSONDecode(raw); assert(action=='READ') end
             authoredRequestCase(view,0)
-            assert(query.kind=='CASE' and query.delivery=='DISCORD' and query.mode=='SUBMISSION')
+            assert(query.kind=='CASE' and query.delivery=='ORACLE' and query.mode=='SUBMISSION')
             assert(view._T.caseParts==nil)
         ''')
 
@@ -83,12 +83,12 @@ class CaseCollectTests(unittest.TestCase):
             v:Submit();assert(v.SubmissionJson==raw and captures==1)
         ''')
 
-    def test_progress_distinguishes_discord_delivery_from_pc_save(self):
+    def test_progress_distinguishes_oracle_storage_from_pc_download(self):
         self.lua.execute('''
             _UtilLogic.ElapsedSeconds=1
             view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='SENDING',sent=1,total=4})
             assert(view._T.caseExport~=nil and status=='case_sending')
-            view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='SENT',sent=4,total=4})
+            view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='STORED',sent=1,total=1})
             assert(view._T.caseExport==nil and status=='case_sent')
             assert(not controls['Inbox/Export/Next'].Enable)
         ''')

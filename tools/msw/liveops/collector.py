@@ -4,6 +4,8 @@ No MSW credentials or write API. Bind behind a TLS reverse proxy for published w
 Secrets are environment variables; response bodies and logs never echo credentials.
 """
 import argparse
+import base64
+import binascii
 from contextlib import contextmanager
 import hashlib
 import hmac
@@ -17,6 +19,17 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+
+SUPPORT_MAX_BYTES = 1200000
+
+
+def support_checksum(raw):
+    """Match the bounded transport checksum used by the authored mLua sender."""
+    value = 0
+    for byte in raw:
+        value = (value * 131 + byte) % 2147483647
+    return value
 
 
 def encoded(value):
@@ -249,6 +262,127 @@ class Archive:
                 out.close()
 
 
+class SupportArchive:
+    """Separate durable store for operator-exported support cases.
+
+    Support bodies never enter the analytics document table or analytics ZIPs.  The
+    game-side export id is the idempotency key, and a conflicting retry fails closed.
+    """
+
+    def __init__(self, filename):
+        self.filename = str(filename)
+        Path(filename).parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as db:
+            db.executescript('''
+              CREATE TABLE IF NOT EXISTS support_cases(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                export_id TEXT NOT NULL UNIQUE,
+                scope TEXT NOT NULL,
+                ticket_id TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                received REAL NOT NULL,
+                bytes INTEGER NOT NULL,
+                checksum INTEGER NOT NULL,
+                sha256 TEXT NOT NULL,
+                body TEXT NOT NULL);
+              CREATE INDEX IF NOT EXISTS support_scope_seq ON support_cases(scope,seq);
+            ''')
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.filename, timeout=15)
+        try:
+            db.execute('PRAGMA journal_mode=WAL')
+            db.execute('PRAGMA synchronous=FULL')
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def validate(document):
+        if not isinstance(document, dict) or document.get('kind') != 'DE_SUPPORT_CASE_EXPORT' \
+                or document.get('schemaVersion') != 1:
+            raise ValueError('SUPPORT_DOCUMENT')
+        export_id = document.get('exportId')
+        ticket_id = document.get('ticketId')
+        world = document.get('worldId')
+        environment = document.get('environment')
+        body_encoded = document.get('bodyBase64')
+        if not isinstance(export_id, str) or re.fullmatch(r'[A-Za-z0-9_-]{16,80}', export_id) is None:
+            raise ValueError('SUPPORT_IDENTITY')
+        if not isinstance(ticket_id, str) or not 1 <= len(ticket_id) <= 160:
+            raise ValueError('SUPPORT_IDENTITY')
+        if not isinstance(world, str) or not 1 <= len(world) <= 128 \
+                or environment not in ('MAKER', 'PUBLISHED'):
+            raise ValueError('SUPPORT_SCOPE')
+        if not isinstance(body_encoded, str) or len(body_encoded) > 1600000:
+            raise ValueError('SUPPORT_BODY')
+        try:
+            raw = base64.b64decode(body_encoded, validate=True)
+            body = raw.decode('utf-8')
+        except (ValueError, TypeError, binascii.Error, UnicodeError) as exc:
+            raise ValueError('SUPPORT_BODY') from exc
+        if not 1 <= len(raw) <= SUPPORT_MAX_BYTES or document.get('bytes') != len(raw) \
+                or type(document.get('checksum')) is not int \
+                or document['checksum'] != support_checksum(raw):
+            raise ValueError('SUPPORT_INTEGRITY')
+        try:
+            bundle = json.loads(body)
+        except (ValueError, TypeError) as exc:
+            raise ValueError('SUPPORT_BODY') from exc
+        if not isinstance(bundle, dict) or bundle.get('kind') != 'DE_SUPPORT_CASE' \
+                or bundle.get('schemaVersion') != 1 \
+                or not isinstance(bundle.get('caseId'), str) or not bundle['caseId']:
+            raise ValueError('SUPPORT_BODY')
+        return export_id, ticket_id, world, environment, body, raw, bundle['caseId']
+
+    def ingest(self, document):
+        export_id, ticket_id, world, environment, body, raw, case_id = self.validate(document)
+        scope = encoded([world, environment])
+        digest = hashlib.sha256(raw).hexdigest()
+        received = time.time()
+        identity = (scope, ticket_id, case_id, len(raw), document['checksum'], digest, body)
+        with self.connect() as db:
+            previous = db.execute('''SELECT scope,ticket_id,case_id,bytes,checksum,sha256,body
+                                     FROM support_cases WHERE export_id=?''', (export_id,)).fetchone()
+            if previous is not None and tuple(previous) != identity:
+                raise ValueError('SUPPORT_CONFLICT')
+            if previous is None:
+                db.execute('''INSERT INTO support_cases(
+                    export_id,scope,ticket_id,case_id,received,bytes,checksum,sha256,body)
+                    VALUES(?,?,?,?,?,?,?,?,?)''',
+                           (export_id, scope, ticket_id, case_id, received, len(raw),
+                            document['checksum'], digest, body))
+        return {'ok': True, 'ackId': export_id, 'bytes': len(raw), 'sha256': digest,
+                'durability': 'LOCAL_COMMITTED'}
+
+    def list(self, world, environment, after=0, limit=100):
+        if not isinstance(world, str) or not world or environment not in ('MAKER', 'PUBLISHED'):
+            raise ValueError('SUPPORT_SCOPE')
+        if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError('SUPPORT_CURSOR')
+        scope = encoded([world, environment])
+        with self.connect() as db:
+            rows = db.execute('''SELECT seq,export_id,ticket_id,case_id,received,bytes,sha256
+                                 FROM support_cases WHERE scope=? AND seq>? ORDER BY seq LIMIT ?''',
+                              (scope, after, limit)).fetchall()
+        cases = [dict(seq=row[0], exportId=row[1], ticketId=row[2], caseId=row[3],
+                      receivedAtUtcMs=round(row[4] * 1000), bytes=row[5], sha256=row[6])
+                 for row in rows]
+        return {'ok': True, 'cases': cases, 'nextCursor': cases[-1]['seq'] if cases else after}
+
+    def file(self, export_id):
+        if not isinstance(export_id, str) or re.fullmatch(r'[A-Za-z0-9_-]{16,80}', export_id) is None:
+            raise ValueError('SUPPORT_IDENTITY')
+        with self.connect() as db:
+            row = db.execute('SELECT body,bytes,sha256,case_id FROM support_cases WHERE export_id=?',
+                             (export_id,)).fetchone()
+        if row is None:
+            raise KeyError('SUPPORT_NOT_FOUND')
+        return row[0].encode('utf-8'), {'bytes': row[1], 'sha256': row[2], 'caseId': row[3]}
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -305,12 +439,15 @@ class DiscordWorker:
         return state
 
 
-def handler(archive, token, export_service=None):
+def handler(archive, token, export_service=None, support_archive=None, support_download_token=''):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_POST(self):
+            if self.path == '/support/exports/list':
+                self.support_list()
+                return
             if self.path in ('/exports/request', '/exports/status'):
                 self.export_request()
                 return
@@ -324,7 +461,13 @@ def handler(archive, token, export_service=None):
                 self.connection.settimeout(20)
                 payload = json.loads(self.rfile.read(size))
                 if self.path == '/ingest':
-                    result = archive.ingest(payload)
+                    if isinstance(payload, dict) and payload.get('kind') == 'DE_SUPPORT_CASE_EXPORT':
+                        if support_archive is None:
+                            self.reply(404, {'ok': False, 'code': 'SUPPORT_DISABLED'})
+                            return
+                        result = support_archive.ingest(payload)
+                    else:
+                        result = archive.ingest(payload)
                 elif self.path == '/checkpoint':
                     result = archive.checkpoint(payload['worldId'], payload['environment'], payload['scanId'], payload['profileCode'])
                 else:
@@ -335,7 +478,10 @@ def handler(archive, token, export_service=None):
                 code = str(exc)
                 known = {'IDENTITY_COLLISION': 'Identity collision', 'EVENT_CONFLICT': 'EVENT_CONFLICT',
                          'BATCH_INVALID': 'BATCH_INVALID', 'PAYLOAD_FIELD': 'PAYLOAD_FIELD'}
-                public = next((name for name, message in known.items() if code == message), 'INVALID_DOCUMENT')
+                support_codes = {'SUPPORT_DOCUMENT', 'SUPPORT_IDENTITY', 'SUPPORT_SCOPE', 'SUPPORT_BODY',
+                                 'SUPPORT_INTEGRITY', 'SUPPORT_CONFLICT'}
+                public = code if code in support_codes else next(
+                    (name for name, message in known.items() if code == message), 'INVALID_DOCUMENT')
                 self.reply(400, {'ok': False, 'code': public, 'retryable': False})
             except Exception:
                 self.reply(503, {'ok': False, 'code': 'ARCHIVE_UNAVAILABLE', 'retryable': True})
@@ -373,7 +519,44 @@ def handler(archive, token, export_service=None):
             except Exception:
                 self.reply(503, {'ok': False, 'code': 'EXPORT_UNAVAILABLE', 'retryable': True})
 
+        def support_allowed(self):
+            if support_archive is None or len(support_download_token) < 32:
+                self.reply(404, {'ok': False, 'code': 'SUPPORT_DOWNLOAD_DISABLED'})
+                return False
+            expected = ('Bearer ' + support_download_token).encode('utf-8')
+            if not hmac.compare_digest(self.headers.get('Authorization', '').encode('utf-8'), expected):
+                self.reply(401, {'ok': False, 'code': 'SUPPORT_AUTH'})
+                return False
+            return True
+
+        def support_list(self):
+            if not self.support_allowed():
+                return
+            try:
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 2 <= size <= 4096:
+                    raise ValueError('SUPPORT_REQUEST_SIZE')
+                self.connection.settimeout(20)
+                payload = json.loads(self.rfile.read(size))
+                if not isinstance(payload, dict):
+                    raise ValueError('SUPPORT_REQUEST')
+                allowed = {'worldId', 'environment', 'after', 'limit'}
+                if set(payload) - allowed or not {'worldId', 'environment'} <= set(payload):
+                    raise ValueError('SUPPORT_REQUEST')
+                result = support_archive.list(payload['worldId'], payload['environment'],
+                                              payload.get('after', 0), payload.get('limit', 100))
+                self.reply(200, result)
+            except (ValueError, TypeError, KeyError) as exc:
+                code = str(exc)
+                public = code if code in {'SUPPORT_SCOPE', 'SUPPORT_CURSOR'} else 'SUPPORT_REQUEST'
+                self.reply(400, {'ok': False, 'code': public})
+            except Exception:
+                self.reply(503, {'ok': False, 'code': 'SUPPORT_UNAVAILABLE', 'retryable': True})
+
         def do_GET(self):
+            if self.path.startswith('/support/exports/file/'):
+                self.support_file()
+                return
             if not self.path.startswith('/exports/file/'):
                 self.reply(404, {'ok': False})
                 return
@@ -427,6 +610,28 @@ def handler(archive, token, export_service=None):
             except OSError:
                 self.close_connection = True
 
+        def support_file(self):
+            if not self.support_allowed():
+                return
+            try:
+                raw, status = support_archive.file(self.path[len('/support/exports/file/'):])
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Content-Length', str(len(raw)))
+                self.send_header('ETag', '"' + status['sha256'] + '"')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                self.wfile.write(raw)
+            except KeyError:
+                self.reply(404, {'ok': False, 'code': 'SUPPORT_NOT_FOUND'})
+            except ValueError as exc:
+                self.reply(400, {'ok': False, 'code': str(exc)})
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+            except Exception:
+                self.reply(503, {'ok': False, 'code': 'SUPPORT_UNAVAILABLE', 'retryable': True})
+
         def reply(self, status, value):
             body = encoded(value).encode()
             self.send_response(status)
@@ -473,6 +678,15 @@ def main():
         exports = configured_exports(archive, token)
     except ContractError as exc:
         parser.error(exc.code)
+    support_token = os.environ.get('DE_SUPPORT_DOWNLOAD_TOKEN', '')
+    if support_token and len(support_token) < 32:
+        parser.error('DE_SUPPORT_DOWNLOAD_TOKEN must contain at least 32 random characters')
+    if support_token and (hmac.compare_digest(support_token, token)
+                          or hmac.compare_digest(support_token, os.environ.get('DE_LIVEOPS_EXPORT_TOKEN', ''))):
+        parser.error('DE_SUPPORT_DOWNLOAD_TOKEN must differ from ingest and analytics export tokens')
+    support_database = os.environ.get(
+        'DE_SUPPORT_DATABASE', str(Path(args.database).with_name('support.sqlite')))
+    support_archive = SupportArchive(support_database)
     stop = threading.Event()
     def run():
         while not stop.wait(5):
@@ -489,8 +703,10 @@ def main():
                 except Exception:
                     print('Export worker deferred; archive unavailable', flush=True)
         threading.Thread(target=export_worker, daemon=True).start()
-    server = ThreadingHTTPServer(('127.0.0.1', args.port), handler(archive, token, exports))
-    print(f'LiveOps collector listening on loopback:{args.port}; Discord={"enabled" if worker.url else "disabled"}', flush=True)
+    server = ThreadingHTTPServer(('127.0.0.1', args.port),
+                                 handler(archive, token, exports, support_archive, support_token))
+    print(f'LiveOps collector listening on loopback:{args.port}; Discord={"enabled" if worker.url else "disabled"}; '
+          f'SupportDownload={"enabled" if support_token else "disabled"}', flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

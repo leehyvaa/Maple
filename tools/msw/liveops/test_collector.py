@@ -1,8 +1,9 @@
 import json
+import base64
 import tempfile
 import unittest
 from pathlib import Path
-from collector import Archive, DiscordWorker, webhook_url
+from collector import Archive, DiscordWorker, SupportArchive, handler, support_checksum, webhook_url
 
 
 class CollectorTests(unittest.TestCase):
@@ -131,7 +132,6 @@ class CollectorTests(unittest.TestCase):
         import urllib.request
         import urllib.error
         from http.server import ThreadingHTTPServer
-        from collector import handler
         server = ThreadingHTTPServer(('127.0.0.1', 0), handler(self.archive, 'x' * 32))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -142,6 +142,51 @@ class CollectorTests(unittest.TestCase):
                 self.assertEqual(json.load(response)['ackId'], self.doc['sampleId'])
             with self.assertRaises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(urllib.request.Request(url, data=b'{}'), timeout=3)
+            self.assertEqual(error.exception.code, 401)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(3)
+
+    def test_support_archive_is_separate_idempotent_and_download_authenticated(self):
+        import threading
+        import urllib.request
+        import urllib.error
+        from http.server import ThreadingHTTPServer
+        support = SupportArchive(Path(self.temp.name) / 'support.sqlite')
+        bundle = {'kind': 'DE_SUPPORT_CASE', 'schemaVersion': 1, 'caseId': 'case-1',
+                  'inquiry': {'body': 'private'}}
+        body = json.dumps(bundle, ensure_ascii=False, separators=(',', ':'))
+        raw = body.encode('utf-8')
+        document = dict(kind='DE_SUPPORT_CASE_EXPORT', schemaVersion=1,
+                        exportId='support-export-0001', ticketId='ticket:profile:one',
+                        worldId='world', environment='MAKER', bytes=len(raw),
+                        checksum=support_checksum(raw), bodyBase64=base64.b64encode(raw).decode())
+        server = ThreadingHTTPServer(('127.0.0.1', 0),
+                                     handler(self.archive, 'i' * 32, None, support, 's' * 32))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            origin = f'http://127.0.0.1:{server.server_port}'
+            ingest = urllib.request.Request(origin + '/ingest', data=json.dumps(document).encode(),
+                                            headers={'Authorization': 'Bearer ' + 'i' * 32})
+            with urllib.request.urlopen(ingest, timeout=3) as response:
+                self.assertEqual(json.load(response)['durability'], 'LOCAL_COMMITTED')
+            with self.archive.connect() as db:
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM documents').fetchone()[0], 0)
+            request = urllib.request.Request(origin + '/support/exports/list',
+                                             data=json.dumps({'worldId': 'world', 'environment': 'MAKER'}).encode(),
+                                             headers={'Authorization': 'Bearer ' + 's' * 32})
+            with urllib.request.urlopen(request, timeout=3) as response:
+                listed = json.load(response)
+            self.assertEqual(listed['cases'][0]['exportId'], document['exportId'])
+            file_request = urllib.request.Request(origin + '/support/exports/file/' + document['exportId'],
+                                                  headers={'Authorization': 'Bearer ' + 's' * 32})
+            with urllib.request.urlopen(file_request, timeout=3) as response:
+                self.assertEqual(json.load(response), bundle)
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(urllib.request.Request(
+                    origin + '/support/exports/file/' + document['exportId']), timeout=3)
             self.assertEqual(error.exception.code, 401)
         finally:
             server.shutdown()

@@ -1,9 +1,12 @@
 @Logic
 script SupportCaseDiscordStorageLogic extends Logic
 
+	-- The class name is retained for existing scene/codeblock references.  Full case
+	-- exports now go to the private Oracle archive; Discord remains notification-only.
+
 	@ExecSpace("ServerOnly")
 	method string Base64(string raw)
-		-- ASCII transport preserves arbitrary UTF-8 byte boundaries through Discord text messages.
+		-- Bounded ASCII avoids JSON re-escaping a 1.2MB case beyond the 2.1MB HTTP limit.
 		local alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 		local out={}
 		for i=1,#raw,3 do
@@ -19,7 +22,7 @@ script SupportCaseDiscordStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method number Checksum(string raw)
-		-- Non-cryptographic transport integrity only; never a server authenticity proof.
+		-- Non-cryptographic transport integrity only; the Oracle archive also records SHA-256.
 		local hash=0
 		for i=1,#raw do hash=(hash*131+string.byte(raw,i))%2147483647 end
 		return hash
@@ -27,19 +30,19 @@ script SupportCaseDiscordStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table View(table job)
-		-- Public progress contains neither webhook credentials nor the exported evidence.
+		-- Public progress contains neither archive credentials nor exported evidence.
 		return {ok=true,code="OK",caseExport={id=job.id,ticketId=job.ticketId,state=job.state,
-			sent=job.part-1,total=job.total,code=job.code or "OK"}}
+			sent=job.state=="STORED" and 1 or 0,total=1,code=job.code or "OK"}}
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Queue(string userId, string ticketId, string raw, number expiresAt)
-		-- Operator-triggered export only; memory queue is bounded independently of account storage.
+		-- Operator-triggered export only; memory is bounded independently of account storage.
 		if not _SupportCaseEvidenceLogic:Allowed(userId) then return {ok=false,code="FORBIDDEN"} end
 		if #raw<1 or #raw>1200000 then return {ok=false,code="EXPORT_SIZE_LIMIT"} end
-			local cfg=_SupportDiscordStorageLogic:ExportConfiguration()
+		local cfg=_LiveOpsTransportStorageLogic:Configuration()
 		if not _SupportCaseEvidenceLogic:Allowed(userId) then return {ok=false,code="FORBIDDEN"} end
-		if cfg.enabled~=true then return {ok=false,code="DISCORD_NOT_CONFIGURED"} end
+		if cfg.enabled~=true then return {ok=false,code="ARCHIVE_NOT_CONFIGURED"} end
 		self._T.jobs=self._T.jobs or {}
 		local count=0
 		for _,job in pairs(self._T.jobs) do
@@ -55,10 +58,9 @@ script SupportCaseDiscordStorageLogic extends Logic
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		local id=_UtilLogic:NewGuid()
 		local job={id=id,userId=userId,ticketId=ticketId,raw=raw,bytes=#raw,checksum=self:Checksum(raw),
-			part=1,total=math.ceil(#raw/2700),state="QUEUED",attempts=0,nextAt=0,
-			expires=math.min(now+3600000,expiresAt),created=now,webhook=cfg.webhook}
+			state="QUEUED",attempts=0,nextAt=0,expires=math.min(now+3600000,expiresAt),created=now}
 		self._T.jobs[id]=job
-		log("DE-SUPPORT EXPORT_QUEUED id="..id.." parts="..tostring(job.total))
+		log("DE-SUPPORT ARCHIVE_QUEUED id="..id.." bytes="..tostring(job.bytes))
 		return self:View(job)
 	end
 
@@ -72,51 +74,42 @@ script SupportCaseDiscordStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string Payload(table job)
-		-- 2700 raw bytes become at most 3600 embed characters, below Discord's 4096 limit.
-		local part=string.sub(job.raw,(job.part-1)*2700+1,job.part*2700)
-		local meta={exportId=job.id,worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
-			part=job.part,total=job.total,bytes=job.bytes,checksum=job.checksum}
-		local body={content="DE_SUPPORT_EXPORT_V1 ".._HttpService:JSONEncode(meta),
-			embeds={{title="Support export "..tostring(job.part).."/"..tostring(job.total),description=self:Base64(part)}}}
-		local json=_HttpService:JSONEncode(body)
-		return '{"allowed_mentions":{"parse":[]},'..string.sub(json,2)
+	method table Document(table job)
+		return {schemaVersion=1,kind="DE_SUPPORT_CASE_EXPORT",exportId=job.id,ticketId=job.ticketId,
+			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			bytes=job.bytes,checksum=job.checksum,bodyBase64=self:Base64(job.raw)}
 	end
 
 	@ExecSpace("ServerOnly")
 	method void Process(table job)
-		-- Recheck access/config before each send; failed/partial deliveries never become SENT.
+		-- Exact export-id ACK makes retries idempotent; only a durable Oracle commit becomes STORED.
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		if now>=job.expires or not _SupportCaseEvidenceLogic:Allowed(job.userId) then
-			job.state="FAILED" job.code="EXPIRED_OR_FORBIDDEN" job.raw=nil job.webhook=nil return
+			job.state="FAILED" job.code="EXPIRED_OR_FORBIDDEN" job.raw=nil return
 		end
-			local cfg=_SupportDiscordStorageLogic:ExportConfiguration()
-		if cfg.enabled~=true or cfg.webhook~=job.webhook or not _SupportCaseEvidenceLogic:Allowed(job.userId) then
-			job.state="FAILED" job.code="DISCORD_NOT_CONFIGURED" job.raw=nil job.webhook=nil return
+		local cfg=_LiveOpsTransportStorageLogic:Configuration()
+		if cfg.enabled~=true or not _SupportCaseEvidenceLogic:Allowed(job.userId) then
+			job.state="FAILED" job.code="ARCHIVE_NOT_CONFIGURED" job.raw=nil return
 		end
 		job.state="SENDING"
-		local delivered=_SupportDiscordStorageLogic:Deliver(cfg,self:Payload(job))
-		if delivered.ok then
-			log("DE-SUPPORT EXPORT_PART id="..job.id.." part="..tostring(job.part).." messageId="..delivered.messageId)
-			job.part=job.part+1 job.attempts=0
-			if job.part>job.total then
-				job.state="SENT" job.raw=nil job.webhook=nil job.expires=now+600000
-				log("DE-SUPPORT EXPORT_SENT id="..job.id.." parts="..tostring(job.total))
-			end
+		local delivered=_LiveOpsTransportStorageLogic:Send(self:Document(job))
+		if delivered then
+			job.state="STORED" job.raw=nil job.expires=now+600000
+			log("DE-SUPPORT ARCHIVE_STORED id="..job.id.." bytes="..tostring(job.bytes))
 		else
 			job.attempts=job.attempts+1
-			job.nextAt=_UtilLogic.ElapsedSeconds+math.max(10*2^(job.attempts-1),delivered.retrySeconds or 0)
+			job.nextAt=_UtilLogic.ElapsedSeconds+math.min(600,10*2^(job.attempts-1))
 			self._T.nextTick=math.max(self._T.nextTick or 0,job.nextAt)
-			if delivered.blocked or job.attempts>=6 then
-				job.state="FAILED" job.code="DISCORD_SEND_FAILED" job.raw=nil job.webhook=nil
-				log_warning("DE-SUPPORT EXPORT_FAILED id="..job.id)
+			if job.attempts>=6 then
+				job.state="FAILED" job.code="ARCHIVE_SEND_FAILED" job.raw=nil
+				log_warning("DE-SUPPORT ARCHIVE_FAILED id="..job.id)
 			end
 		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
-			-- Protocol budgets: 4 queued exports, 1.2MB each, one HTTP request per 3 seconds per instance.
+		-- Four bounded jobs, with one outbound archive attempt per three seconds per instance.
 		if self._T.busy or (self._T.nextTick or 0)>_UtilLogic.ElapsedSeconds then return end
 		self._T.nextTick=_UtilLogic.ElapsedSeconds+3
 		local selected=nil
@@ -130,14 +123,14 @@ script SupportCaseDiscordStorageLogic extends Logic
 		local ok=pcall(function() self:Process(selected) end)
 		self._T.busy=false
 		if not ok then
-			selected.state="FAILED" selected.code="EXPORT_FAILED" selected.raw=nil selected.webhook=nil
-			log_warning("DE-SUPPORT EXPORT_FAILED id="..selected.id)
+			selected.state="FAILED" selected.code="EXPORT_FAILED" selected.raw=nil
+			log_warning("DE-SUPPORT ARCHIVE_FAILED id="..selected.id)
 		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
-		-- Export jobs are transient: after a server stop, explicitly export again; no account recovery protocol.
+		-- Completed data is durable on Oracle; unfinished memory jobs are explicitly re-exported.
 		self._T.jobs=nil self._T.busy=false self._T.nextTick=0
 	end
 end

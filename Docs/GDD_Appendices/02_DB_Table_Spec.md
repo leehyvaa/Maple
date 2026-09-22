@@ -504,7 +504,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 조사 근거 동봉 (2026-09-21)
 
-기존 문의 schemaVersion=1에 선택적 `serverEvidence`(4,000바이트), `serverResponses`(최근 2시간의 보유 128행 전체), noticeVersion=6(기존 5 호환)과 `discord` 발송 상태를 보관한다. 첨부 동의와 요청/업무 참조가 있으면 관련 계정 저장본을 조회해 문의의 기존 Write에 동봉한다. 참조가 없으면 NO_REFERENCES로 표시해 불필요한 디코딩을 생략한다. 새 계정 도메인/자동 복구/행동별 저장 호출은 없다. 문의 전체 최대 650,000바이트·30일 보관을 적용하며 조회 크레딧은 추가될 수 있다. 운영 CASE 수동 페이지 자료는 5분 세션 캐시이며 Discord 내보내기는 최대 1시간의 제한된 메모리 작업으로 유지한다. 접수 근거와 현재 근거는 동일 시점의 원자 스냅샷이 아니다. 상세 계약은 `Docs/Operations/Support_Inquiries.md` 참조.
+기존 문의 schemaVersion=1에 선택적 `serverEvidence`(4,000바이트), `serverResponses`(최근 2시간의 보유 128행 전체), noticeVersion=6(기존 5 호환)과 `discord` 알림 발송 상태를 보관한다. 첨부 동의와 요청/업무 참조가 있으면 관련 계정 저장본을 조회해 문의의 기존 Write에 동봉한다. 참조가 없으면 NO_REFERENCES로 표시해 불필요한 디코딩을 생략한다. 새 계정 도메인/자동 복구/행동별 저장 호출은 없다. 문의 전체 최대 650,000바이트·30일 보관을 적용하며 조회 크레딧은 추가될 수 있다. 운영 CASE 수동 페이지 자료는 5분 세션 캐시이며 Oracle 내보내기는 최대 1시간의 제한된 메모리 작업으로 유지한다. 접수 근거와 현재 근거는 동일 시점의 원자 스냅샷이 아니다. 상세 계약은 `Docs/Operations/Support_Inquiries.md` 참조.
 
 ## 운영 분석 전용 보존 키 (2026-09-21)
 
@@ -513,7 +513,11 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 직접 알림 (2026-09-21)
 
-문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부와 운영자 Discord 전송과 통합 내보내기 시 PC 보관·별도 사본 삭제를 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic이 서버 전용 `config.webhook`으로 **알림 채널**에 문의 내용만 발송하며(진단 로그 제외), 기존 수집기의 장애 집계 알림과 구분한다. 과거 문의는 소급 전송하지 않는다. 외부 수집기는 문의 알림에 필수가 아니다. 한도·재시도·Maker/게시 설정은 Docs/Operations/Support_Inquiries.md의 직접 전송 절을 따른다.
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 통합 기록은 운영자가 명시적으로 내보낼 때 Oracle로 전송한다.
+
+경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
+
+
 ## 활동 경험치 장부와 정산 (2026-09-22)
 
 수동·자동의 논리 탐험 파티에 선택적 `dungeonExperience={schemaVersion=1,total,mining,monster,boss,appliedKeys}`를 저장합니다. 활동 확정과 누적·중복 방지 키는 같은 기존 작업 사본·체크포인트·UoW로 저장합니다. 별도 저장 호출은 추가하지 않습니다. 기존 JSON·텍스트 키·압축 코덱은 미등록 키를 그대로 보존하므로 기존 사전 슬롯을 변경하지 않습니다.

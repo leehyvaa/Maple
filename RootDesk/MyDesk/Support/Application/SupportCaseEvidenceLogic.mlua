@@ -71,7 +71,8 @@ script SupportCaseEvidenceLogic extends Logic
 			if type(input.exportId)~="string" then return {ok=false,code="INVALID_INPUT"} end
 			return _SupportCaseDiscordStorageLogic:Status(userId,input.ticketId,input.exportId)
 		end
-		if input.delivery~=nil and input.delivery~="DISCORD" then return {ok=false,code="INVALID_INPUT"} end
+		-- Legacy DISCORD requests are accepted but are routed to the Oracle archive; no full logs go to Discord.
+		if input.delivery~=nil and input.delivery~="ORACLE" and input.delivery~="DISCORD" then return {ok=false,code="INVALID_INPUT"} end
 		local page=tonumber(input.page) or 1
 		if page<1 or page%1~=0 then return {ok=false,code="INVALID_INPUT"} end
 		local cached=session.supportCase
@@ -96,7 +97,7 @@ script SupportCaseEvidenceLogic extends Logic
 			local bundle=input.mode=="SUBMISSION" and self:BuildSubmission(read.ticket) or self:Build(read.ticket,reference,purchaseId)
 			if not self:Allowed(userId) then return {ok=false,code="FORBIDDEN"} end
 			local raw=_OperatorAccountInspectionLogic:CaseEncode(bundle)
-			if input.delivery=="DISCORD" then
+			if input.delivery=="ORACLE" or input.delivery=="DISCORD" then
 				return _SupportCaseDiscordStorageLogic:Queue(userId,input.ticketId,raw,read.ticket.expiresAtUtcMs)
 			end
 			if #raw>4000000 then

@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-powershell -NoProfile -ExecutionPolicy Bypass -File "tools/msw/liveops/start-support-exports.ps1"
+call "%~dp0DownloadSupportExports.cmd"
 pause

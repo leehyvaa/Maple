@@ -81,8 +81,13 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Act(string action)
+		-- Inbox dismissal restores the management visit that opened it.
 		if not self.ScreenRoot.Enable then return end
-		if action=="CLOSE" then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME","") return end
+		if action=="CLOSE" then
+			if self.InboxMode then _UIScreenHistoryLogic:Back()
+			else _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME","") end
+			return
+		end
 		if action=="DETAILS_CLOSE" then self.NoticeExpanded=false self:RefreshForm() return end
 		if action=="DETAILS" then self.NoticeExpanded=not self.NoticeExpanded self.CategoryExpanded=false self:RefreshForm() return end
 		if self.NoticeExpanded then return end
@@ -319,9 +324,9 @@ script SupportInquiryUILogic extends Logic
 		if not envelope.ok or payload==nil then
 			self._T.caseParts=nil
 			if envelope.code=="FORBIDDEN" then self:ResetSession() self:Status("forbidden") return end
-			if self._T.caseExport~=nil or envelope.code=="DISCORD_NOT_CONFIGURED" or envelope.code=="EXPORT_SIZE_LIMIT" or envelope.code=="EXPORT_BUSY" then
+			if self._T.caseExport~=nil or envelope.code=="ARCHIVE_NOT_CONFIGURED" or envelope.code=="EXPORT_SIZE_LIMIT" or envelope.code=="EXPORT_BUSY" then
 				self._T.caseExport=nil
-				self:Status(envelope.code=="DISCORD_NOT_CONFIGURED" and "case_setup" or "case_failed")
+				self:Status(envelope.code=="ARCHIVE_NOT_CONFIGURED" and "case_setup" or "case_failed")
 				return
 			end
 			self:Status(envelope.code=="FORBIDDEN" and "forbidden" or (self.RequestAction=="SUBMIT" and "unconfirmed" or "failed"))
@@ -443,7 +448,7 @@ script SupportInquiryUILogic extends Logic
 		else
 			self._T.caseParts=nil
 			self._T.caseExport=nil
-			query.delivery="DISCORD"
+			query.delivery="ORACLE"
 			self:Control("Inbox/Export").Enable=false
 			self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=""
 			query.reference=self:Control("Inbox/Reference").TextGUIRendererInputComponent.Text or ""
@@ -457,11 +462,11 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowCaseExport(table progress)
-		-- SENT acknowledges Discord delivery only, never claims a remote PC has saved the report.
+		-- STORED acknowledges a durable Oracle commit; the PC copy remains an explicit download.
 		local pending=progress.state=="QUEUED" or progress.state=="SENDING"
 		self._T.caseExport=pending and progress or nil
 		self._T.exportPollAt=_UtilLogic.ElapsedSeconds+3
-		local key=pending and "case_sending" or (progress.state=="SENT" and "case_sent" or "case_failed")
+		local key=pending and "case_sending" or ((progress.state=="STORED" or progress.state=="SENT") and "case_sent" or "case_failed")
 		self:Control("Inbox/Export").Enable=true
 		self:Control("Inbox/Export/Prev").Enable=false self:Control("Inbox/Export/Next").Enable=false
 		self:Control("Inbox/Export/Hint").TextGUIRendererComponent.Text=self:Copy(key)

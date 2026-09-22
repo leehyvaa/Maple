@@ -155,6 +155,8 @@ python tools/msw/liveops/verify_analytics.py --suite core
 
 `test_analytics_dataset_identity_regression.py`는 같은 파일명·건수의 다른 자료, 관측 기준시각·profile 차이, 재생성 안정성, 최종 품질 집계를 포함한 지문과 manifest·재개봉 DB·조회·HTML 보고서의 ID 일치를 검사한다. `test_analytics_export_streaming_regression.py`는 원천 문서가 importer 준비 후 순회되는지, 전체 행과 수집 원본이 보존되는지, 순회 중 실패가 이전 정상 ZIP을 덮어쓰지 않는지 검사한다. 두 파일은 같은 핵심 검사에 포함하며 합성 문서·임시 SQLite·ZIP만 사용한다.
 
-문의 HTML 수신기는 `StartSupportExports.cmd` 최초 한 번으로 Windows 로그인 자동 실행을 설치합니다. 상태/실제 저장은 `SupportExports/.receiver.log`에서 확인합니다. 이 수신기는 Discord를 읽기만 하며 기존 장애 알림 수집기·Cloudflare 설정을 변경하지 않습니다.
+문의 알림은 `DE_SUPPORT_DISCORD_PRIVATE_V1/config`의 `webhook`으로 Discord **알림 채널**에 계속 전송합니다. 전체 진단 기록은 Discord로 보내지 않습니다. 운영 문의함의 **통합 기록 내보내기**는 기존 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`의 HTTPS 원점과 ingest token으로 `/ingest`에 `DE_SUPPORT_CASE_EXPORT`를 보내며, 수집기는 분석 문서와 분리된 `support.sqlite`에 원자 저장합니다.
 
-문의 알림은 `DE_DISCORD_WEBHOOK_URL`의 **알림 채널**, 통합 기록 내보내기/HTML 수신은 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 **로그 채널**을 사용합니다. MSW 비밀 설정도 `webhook`·`exportWebhook`을 각각 등록합니다. 로그 전용 설정이 없으면 알림 채널로 대체하지 않습니다.
+수집 호스트에는 ingest·분석 다운로드 토큰과 다른 `DE_SUPPORT_DOWNLOAD_TOKEN`(무작위 32자 이상)을 설정합니다. 운영자 PC의 `%LOCALAPPDATA%\DungeonExplorers\LiveOps\support-remote.json`에는 `origin`, `support_download_token`, `worldId`, `environment`만 넣습니다. `DownloadSupportExports.cmd` 또는 호환 진입점 `StartSupportExports.cmd`를 실행하면 아직 받지 않은 문의를 `SupportExports/MAKER|PUBLISHED/`의 원본 JSON과 오프라인 HTML로 저장합니다. 커서는 `SupportExports/.oracle-fetch.json`에 남지만 토큰은 기록하지 않습니다. 서버의 정확한 길이·SHA-256과 JSON 스키마를 확인한 뒤에만 커서를 전진합니다.
+
+기존 `support_case_receiver.py`와 Discord 로그 채널 수신기는 과거 `DE_SUPPORT_EXPORT_V1` 메시지 복구용으로만 남습니다. 신규 내보내기에는 Discord 봇, Message Content Intent, `exportWebhook`, `DE_DISCORD_EXPORT_WEBHOOK_URL`이 필요하지 않습니다.
