@@ -1,8 +1,8 @@
 """Fast expected-value content sizing for a competent player.
 
 This model intentionally does not replay combat or mutate product state.  It
-uses source-authored XP tables plus pre-retention cargo observed from real
-runtime expeditions, then applies an explicit safe-escape probability.  Its
+uses source-authored XP tables plus activity receipts observed from real
+runtime expeditions (legacy snapshots retain cargo XP), then applies an explicit safe-escape probability. Its
 purpose is content-length planning, not certification of the automatic AI.
 """
 from __future__ import annotations
@@ -22,10 +22,48 @@ from .scenario_schema import validate_scenario
 
 DAY_MS = 86_400_000
 MINUTE_MS = 60_000
+GAME_DAY_OFFSET_MS = 18_000_000
 GRADE_ALIASES = {"LOWER": "LOW", "INTERMEDIATE": "MID", "UPPER": "HIGH", "HIGHEST": "TOP"}
 
 
+def _uses_activity_xp(snapshot: CatalogSnapshot) -> bool:
+    rows = snapshot.rows("SettlementProgressionGradeData")
+    return bool(rows and "miningExpMin" in rows[0])
+
+
+def _expected_activity_xp(snapshot: CatalogSnapshot, dungeon: dict[str, Any], samples: list[dict[str, Any]],
+                          retained: bool = False) -> float:
+    """Reweight observed activity counts; never infer experience from recovered cargo."""
+    grade = GRADE_ALIASES.get(dungeon["grade"].upper(), dungeon["grade"].upper())
+    monsters = {row["monsterId"]: row for row in snapshot.rows("MonsterFullData")}
+    pool = [row for row in snapshot.rows("DungeonMonsterPoolData") if row["dungeonId"] == dungeon["dungeon_id"]]
+    role_values = {}
+    for role in ("NORMAL", "ELITE"):
+        choices = [row for row in pool if row["monsterRole"] == role]
+        weight = sum(float(row["weight"]) for row in choices)
+        role_values[role] = sum(float(row["weight"]) * int(monsters[row["monsterId"]]["experience" + grade])
+                                for row in choices) / weight if weight else 0
+    grades = {row["grade"]: row for row in snapshot.rows("SettlementProgressionGradeData")}
+    dungeon_grades = {row["dungeonId"]: GRADE_ALIASES.get(row["grade"], row["grade"])
+                      for row in snapshot.rows("DungeonCatalogData")}
+    target = grades[grade]
+    total = 0.0
+    for sample in samples:
+        source = grades[dungeon_grades[sample["dungeon_id"]]]
+        mining_scale = (int(target["miningExpMin"]) + int(target["miningExpMax"])) / max(
+            1, int(source["miningExpMin"]) + int(source["miningExpMax"]))
+        boss_scale = int(target["bossExpStandard"]) / max(1, int(source["bossExpStandard"]))
+        xp = (float(sample.get("normal_kills", 0)) * role_values["NORMAL"]
+              + float(sample.get("elite_kills", 0)) * role_values["ELITE"]
+              + float(sample.get("mining_xp", 0)) * mining_scale
+              + float(sample.get("boss_xp", 0)) * boss_scale)
+        total += xp * (float(sample["retained_bp"]) / 10000 if retained else 1)
+    return total / max(1, len(samples))
+
+
 def _settlement_rules(snapshot: CatalogSnapshot) -> tuple[dict[str, int], list[int], dict[str, int]]:
+    if _uses_activity_xp(snapshot):
+        return {}, [0] * 10, {"": 0, "LOW": 0, "MID": 0, "HIGH": 0, "TOP": 0}
     resource_weights: dict[str, int] = {}
     equipment_exp: list[int] = []
     for row in snapshot.rows("SettlementRuleData"):
@@ -85,6 +123,51 @@ def _player_resource_rule(snapshot: CatalogSnapshot, rule_id: str) -> int:
     raise InputError(f"Missing PlayerResourceRuleData rule {rule_id}")
 
 
+def _exploration_numeric_rule(snapshot: CatalogSnapshot, rule_id: str) -> int:
+    for row in snapshot.rows("ExplorationNumericRuleData"):
+        if row.get("ruleId") == rule_id:
+            return int(row["value"])
+    raise InputError(f"Missing ExplorationNumericRuleData rule {rule_id}")
+
+
+def _commerce_rule(snapshot: CatalogSnapshot, rule_id: str) -> int:
+    for row in snapshot.rows("CommerceRuleData"):
+        if row.get("ruleId") == rule_id:
+            return int(row["integerValue"])
+    raise InputError(f"Missing CommerceRuleData rule {rule_id}")
+
+
+def _monthly_pass_terms(snapshot: CatalogSnapshot) -> dict[str, int]:
+    product = next((row for row in snapshot.rows("ShopProductData")
+                    if row.get("productId") == "CASH_MONTHLY_PASS"
+                    and str(row.get("enabled", "true")).lower() == "true"
+                    and row.get("grantKind") == "MONTHLY"), None)
+    if product is None:
+        raise InputError("monthly_pass profile requires enabled CASH_MONTHLY_PASS")
+    duration_ms = int(product.get("grantDurationMs", 0) or 0)
+    if duration_ms <= 0:
+        raise InputError("CASH_MONTHLY_PASS must have positive grantDurationMs")
+    return {
+        "duration_ms": duration_ms,
+        "daily_crystals": _commerce_rule(snapshot, "MONTHLY_DAILY_CRYSTAL_QUANTITY"),
+        "meso_multiplier_bp": _commerce_rule(snapshot, "MONTHLY_MESO_MULTIPLIER_BP"),
+    }
+
+
+def _game_day_index(now_ms: int) -> int:
+    # Mirrors UtcSchedulePolicyLogic.GetGameDayIndex for Unix-epoch timestamps.
+    return (max(0, int(now_ms)) + GAME_DAY_OFFSET_MS) // DAY_MS
+
+
+def _apply_monthly_daily_grant(balance: int, now_ms: int, expires_at_ms: int,
+                               last_grant_day: int, daily_quantity: int) -> tuple[int, int, int]:
+    day = _game_day_index(now_ms)
+    if int(expires_at_ms) <= int(now_ms) or last_grant_day >= day:
+        return balance, last_grant_day, 0
+    quantity = max(0, int(daily_quantity))
+    return balance + quantity, day, quantity
+
+
 def _item_xp(item: dict[str, Any], equipment_exp: list[int], grade_exp: dict[str, int]) -> int:
     quantity = max(0, int(item.get("quantity", 1) or 0))
     if quantity == 0:
@@ -129,6 +212,18 @@ def estimate_safe_xp(terminal: dict[str, Any], *, resource_weights: dict[str, in
                      equipment_exp: list[int], grade_exp: dict[str, int]) -> dict[str, Any]:
     """Estimate 100%-retention XP from source evidence without inventing drops."""
     xp_sources = terminal.get("xpCargoSources") if isinstance(terminal.get("xpCargoSources"), dict) else {}
+    receipt = xp_sources.get("experienceSettlement") or {}
+    if receipt.get("ruleVersion") == "dungeon-activity-xp-v1":
+        total = int(receipt["accumulated"])
+        granted = int(receipt["granted"])
+        if granted != total * int(receipt["retainedBp"]) // 10000 or granted != int(terminal["expPerCharacter"]):
+            raise InputError("활동 경험치 누적값과 탈출 정산값이 일치하지 않습니다")
+        return {"actual_xp": granted, "safe_exit_xp": total, "retained_bp": receipt["retainedBp"],
+                "mining_xp": int(receipt["mining"]), "monster_xp": int(receipt["monster"]),
+                "boss_xp": int(receipt["boss"]), "non_retention_component": 0,
+                "pre_retention_resource_xp": 0, "pre_retention_equipment_xp": 0,
+                "pre_retention_skill_stone_xp": 0, "ungraded_skill_stones": 0,
+                "experience_rule": "dungeon-activity-xp-v1"}
     pre_resources = xp_sources.get("preRetentionRecoveredResources")
     pre_items = xp_sources.get("preRetentionRecoveredItems")
     if not isinstance(pre_resources, dict) or not isinstance(pre_items, list):
@@ -199,6 +294,117 @@ def _trace_role_kills(terminal: dict[str, Any], snapshot: CatalogSnapshot | None
     return result
 
 
+def _player_won_battle_kill_counts(terminal: dict[str, Any]) -> list[int]:
+    result = []
+    trace = terminal.get("battleTrace") if isinstance(terminal.get("battleTrace"), list) else []
+    for row in trace:
+        if not isinstance(row, dict) or row.get("isPlayerParty") is not True:
+            continue
+        if str(row.get("winner", "")).upper() != "PARTY":
+            continue
+        defeated = row.get("defeatedMonsterIds")
+        if isinstance(defeated, list):
+            count = sum(1 for monster_id in defeated if isinstance(monster_id, str) and monster_id)
+            if count > 0:
+                result.append(count)
+    return result
+
+
+def _infer_repeat_battle_count(terminal: dict[str, Any]) -> float:
+    """Infer repeated wins from exact replay kill groups; use an observed-ratio fallback only if ambiguous."""
+    counts = _player_won_battle_kill_counts(terminal)
+    wins = max(0, int(terminal.get("playerMonsterBattleWins", len(counts)) or 0))
+    repeat_kills = max(0, int(terminal.get("playerRepeatMonsterKills", 0) or 0))
+    total_kills = max(0, int(terminal.get("playerMonsterKills", sum(counts)) or 0))
+    if repeat_kills <= 0 or wins <= 0:
+        return 0.0
+    if total_kills > 0 and repeat_kills >= total_kills:
+        return float(wins)
+    # Each authored repeat flag belongs to a whole monster battle, so solve against
+    # the real per-battle defeated groups exported by the replay fallback.
+    possibilities: dict[int, set[int]] = {0: {0}}
+    for count in counts:
+        updated = {key: set(value) for key, value in possibilities.items()}
+        for subtotal, battle_counts in possibilities.items():
+            key = subtotal + count
+            if key <= repeat_kills:
+                updated.setdefault(key, set()).update(value + 1 for value in battle_counts)
+        possibilities = updated
+    exact = possibilities.get(repeat_kills, set())
+    if len(exact) == 1:
+        return float(next(iter(exact)))
+    # Ambiguous/truncated traces stay grounded in the observed repeat-kill share.
+    return float(wins) * repeat_kills / max(1, total_kills)
+
+
+def _split_battle_resource_units(snapshot: CatalogSnapshot, total_units: int) -> dict[str, float]:
+    resource_ids = ("low_mana_stone", "mid_mana_stone", "high_mana_stone")
+    weights = (
+        _exploration_numeric_rule(snapshot, "MANUAL_ITEM_BATTLE_LOW_MANA_WEIGHT_BP"),
+        _exploration_numeric_rule(snapshot, "MANUAL_ITEM_BATTLE_MID_MANA_WEIGHT_BP"),
+        _exploration_numeric_rule(snapshot, "MANUAL_ITEM_BATTLE_HIGH_MANA_WEIGHT_BP"),
+    )
+    total_weight = sum(weights)
+    if total_weight <= 0:
+        raise InputError("Manual battle mana weights must be positive")
+    units = max(0, int(total_units))
+    floors = [units * weight // total_weight for weight in weights]
+    remainders = [units * weight % total_weight for weight in weights]
+    remaining = units - sum(floors)
+    # Product SplitBattleResourceUnits says exact ties favor rarer stones.
+    order = sorted(range(len(resource_ids)), key=lambda index: (remainders[index], index), reverse=True)
+    for index in order[:remaining]:
+        floors[index] += 1
+    return {resource_id: float(quantity) for resource_id, quantity in zip(resource_ids, floors)}
+
+
+def _battle_resource_bundle(snapshot: CatalogSnapshot, reward_bp: int) -> dict[str, float]:
+    full_bp = _exploration_numeric_rule(snapshot, "MANUAL_BP_FULL")
+    min_units = _exploration_numeric_rule(snapshot, "MANUAL_MIN_REWARD_UNITS")
+    base_units = _exploration_numeric_rule(snapshot, "MANUAL_ITEM_REWARD_UNITS_PER_ELIGIBLE_NODE")
+    total_units = max(min_units, math.floor(base_units * max(0, int(reward_bp)) / max(1, full_bp)))
+    return _split_battle_resource_units(snapshot, total_units)
+
+
+def _expected_target_mana_resources(snapshot: CatalogSnapshot, dungeon: dict[str, Any], *,
+                                    observed_full_reward_battles: float,
+                                    observed_repeat_battles: float,
+                                    observed_reward_eligible_kills: float,
+                                    observed_role_kills: dict[str, float]) -> dict[str, float]:
+    """Project authored battle mana to a target dungeon without copying LOW_FOREST cargo."""
+    full_bp = _exploration_numeric_rule(snapshot, "MANUAL_BP_FULL")
+    repeat_bp = _exploration_numeric_rule(snapshot, "MANUAL_MONSTER_REPEAT_REWARD_BP")
+    result = defaultdict(float)
+    for resource_id, quantity in _battle_resource_bundle(snapshot, full_bp).items():
+        result[resource_id] += max(0.0, observed_full_reward_battles) * quantity
+    for resource_id, quantity in _battle_resource_bundle(snapshot, repeat_bp).items():
+        result[resource_id] += max(0.0, observed_repeat_battles) * quantity
+
+    pool = [row for row in snapshot.rows("DungeonMonsterPoolData")
+            if str(row.get("dungeonId", "")) == dungeon["dungeon_id"]]
+    monsters = {str(row.get("monsterId", "")): row for row in snapshot.rows("MonsterFullData")}
+    grade_up_chance = _exploration_numeric_rule(snapshot, "MANA_STONE_GRADE_UP_DROP_CHANCE_BP") / max(1, full_bp)
+    role_total = sum(max(0.0, float(value)) for value in observed_role_kills.values())
+    role_shares = {role: max(0.0, float(value)) / role_total for role, value in observed_role_kills.items()} \
+        if role_total > 0 else {"NORMAL": 1.0}
+    for role, role_share in role_shares.items():
+        role_pool = [row for row in pool if str(row.get("monsterRole", "")).upper() == role]
+        if not role_pool or role_share <= 0:
+            continue
+        pool_weight = sum(max(0, int(row.get("weight", 0) or 0)) for row in role_pool)
+        if pool_weight <= 0:
+            continue
+        for row in role_pool:
+            weight = max(0, int(row.get("weight", 0) or 0)) / pool_weight
+            monster = monsters.get(str(row.get("monsterId", ""))) or {}
+            grade_order = int(monster.get("sourceGradeOrder", 0) or 0)
+            resource_id = "mid_mana_stone" if grade_order == 1 else "high_mana_stone" if grade_order == 2 else ""
+            if resource_id:
+                result[resource_id] += (max(0.0, observed_reward_eligible_kills)
+                                        * role_share * weight * grade_up_chance)
+    return dict(result)
+
+
 def _iter_reference_expeditions(reference: Path):
     manifest_path = reference / "cohort_manifest.json"
     if not manifest_path.is_file():
@@ -219,12 +425,19 @@ def _iter_reference_expeditions(reference: Path):
 
 
 def build_reference_rows(snapshot: CatalogSnapshot, reference: Path, safe_escape_probability: float) -> list[dict[str, Any]]:
+    if _uses_activity_xp(snapshot):
+        reference_manifest = read_json(reference / "cohort_manifest.json")
+        if reference_manifest.get("contract", {}).get("snapshot_id") != snapshot.snapshot_id:
+            raise InputError("활동 경험치 기준 자료와 현재 DB가 다릅니다. 변경한 DB로 실제 탐험 기준 자료를 다시 생성하세요.")
     resource_weights, equipment_exp, grade_exp = _settlement_rules(snapshot)
     mana_rates = {str(k): int(v) for k, v in _settlement_json_rule(snapshot, "MANA_STONE_EXCHANGE_RATES").items()}
     rows = []
     for job, event in _iter_reference_expeditions(reference):
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
         terminal = details.get("terminal") if isinstance(details.get("terminal"), dict) else {}
+        if _uses_activity_xp(snapshot) and (terminal.get("xpCargoSources", {}).get("experienceSettlement", {})
+                                         .get("ruleVersion") != "dungeon-activity-xp-v1"):
+            raise InputError("이전 전리품 환산 방식의 결과입니다. 활동 경험치 방식으로 기준 시뮬레이션을 다시 실행하세요.")
         estimate = estimate_safe_xp(terminal, resource_weights=resource_weights,
                                     equipment_exp=equipment_exp, grade_exp=grade_exp)
         xp_sources = terminal.get("xpCargoSources") if isinstance(terminal.get("xpCargoSources"), dict) else {}
@@ -235,14 +448,19 @@ def build_reference_rows(snapshot: CatalogSnapshot, reference: Path, safe_escape
         expected = safe_escape_probability * estimate["safe_exit_xp"] + (1.0 - safe_escape_probability) * estimate["actual_xp"]
         dungeon_id = str(event.get("resource_id", "") or "")
         role_kills = _trace_role_kills(terminal, snapshot, dungeon_id)
+        repeat_battles = _infer_repeat_battle_count(terminal)
+        monster_battle_wins = max(0, int(terminal.get("playerMonsterBattleWins", 0) or 0))
         rows.append({
             "job_id": job["job_id"], "profile_id": job["profile_id"], "replica": job["replica"],
             "dungeon_id": dungeon_id,
             "outcome_code": terminal.get("outcomeCode"), "exit_code": terminal.get("exitCode"),
             "monster_battles": terminal.get("playerMonsterBattleCount"),
+            "monster_battle_wins": monster_battle_wins,
             "monster_kills": terminal.get("playerMonsterKills"),
             "reward_eligible_kills": terminal.get("playerRewardEligibleMonsterKills"),
             "repeat_kills": terminal.get("playerRepeatMonsterKills"),
+            "full_reward_battles": max(0.0, monster_battle_wins - repeat_battles),
+            "repeat_battles": repeat_battles,
             "normal_kills": role_kills["NORMAL"], "elite_kills": role_kills["ELITE"],
             "boss_kills": role_kills["BOSS"],
             **estimate, "pre_retention_mana_gold": pre_mana_gold,
@@ -761,23 +979,22 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     mean_failure_xp = sum(float(row["actual_xp"]) for row in failure_samples) / len(failure_samples)
     mean_kills = sum(float(row.get("monster_kills") or 0) for row in samples) / len(samples)
     mean_battles = sum(float(row.get("monster_battles") or 0) for row in samples) / len(samples)
+    mean_full_reward_battles = sum(float(row.get("full_reward_battles") or 0) for row in samples) / len(samples)
+    mean_repeat_battles = sum(float(row.get("repeat_battles") or 0) for row in samples) / len(samples)
     mean_eligible_kills = sum(float(row.get("reward_eligible_kills") or 0) for row in samples) / len(samples)
     mean_ungraded_stones = sum(float(row.get("ungraded_skill_stones") or 0) for row in samples) / len(samples)
     mean_reference_nondungeon_xp = sum(
         float(row.get("non_retention_component", 0) or 0)
-        + float(row.get("pre_retention_resource_xp", 0) or 0)
         + float(row.get("pre_retention_non_monster_skill_stone_xp", 0) or 0)
         + float(row.get("pre_retention_other_item_xp", 0) or 0)
         for row in samples) / len(samples)
     observed_role_kills = _observed_role_kill_totals(samples)
     mean_retained_bp = sum(float(row.get("retained_bp") or 0) for row in failure_samples) / len(failure_samples)
-    mean_safe_mana_gold = sum(float(row.get("pre_retention_mana_gold") or 0) for row in samples) / len(samples)
     party_reward = next((row for row in snapshot.rows("SettlementRewardData") if row.get("outcome") == "PARTY"), None)
     base_gold = int(party_reward.get("baseGold", 0) or 0) if isinstance(party_reward, dict) else 0
     retention_factor = safe_escape_probability + (1.0 - safe_escape_probability) * (mean_retained_bp / 10000.0)
-    expected_gold_per_run = (mean_safe_mana_gold + base_gold) * retention_factor
-
-    _, equipment_exp, grade_exp = _settlement_rules(snapshot)
+    resource_weights, equipment_exp, grade_exp = _settlement_rules(snapshot)
+    mana_rates = {str(k): int(v) for k, v in _settlement_json_rule(snapshot, "MANA_STONE_EXCHANGE_RATES").items()}
     grade_rules = _grade_rules(snapshot)
     dungeons = _dungeons(snapshot)
     drop_kill_cap = _number_rule(snapshot, "NORMAL_DROP_KILL_CAP")
@@ -797,6 +1014,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     account_step = _number_rule(snapshot, "EXPEDITION_LEVEL_XP_STEP")
     run_ms = int(round(float(scenario["timing"]["assumed_run_minutes"]) * MINUTE_MS))
     start_ms = int(scenario.get("start_utc_ms", 0))
+    monthly_terms = _monthly_pass_terms(snapshot) if profile.get("monthly_pass") is True else None
+    monthly_expires_at_ms = start_ms + monthly_terms["duration_ms"] if monthly_terms is not None else 0
 
     energy = float(energy_cap)
     recharge_credit_ms = 0
@@ -813,6 +1032,12 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     account_level_energy_total = 0
     playtime_ms = 0
     crystals = int(profile.get("initial_crystals", 0) or 0)
+    monthly_last_grant_day = -1
+    monthly_crystals_granted = 0
+    if monthly_terms is not None:
+        crystals, monthly_last_grant_day, granted_monthly = _apply_monthly_daily_grant(
+            crystals, start_ms, monthly_expires_at_ms, monthly_last_grant_day, monthly_terms["daily_crystals"])
+        monthly_crystals_granted += granted_monthly
     exchange_rule = scenario.get("energy_exchange") or {}
     expected_equipment_counts: dict[tuple[str, str, float], float] = defaultdict(float)
     equipment_power = float(initial_equipment_power)
@@ -830,6 +1055,10 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
             continue
         current_time = start_ms + day * DAY_MS + _session_start_minute(profile) * MINUTE_MS
         day_end = start_ms + (day + 1) * DAY_MS
+        if monthly_terms is not None:
+            crystals, monthly_last_grant_day, granted_monthly = _apply_monthly_daily_grant(
+                crystals, current_time, monthly_expires_at_ms, monthly_last_grant_day, monthly_terms["daily_crystals"])
+            monthly_crystals_granted += granted_monthly
         if active_promotion_job is not None:
             complete_at = int(active_promotion_job["complete_at_ms"])
             if not _promotion_completes_before_day_end(complete_at, day_end):
@@ -915,10 +1144,23 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     observed_role_kills=observed_role_kills,
                     grade_exp=grade_exp,
                 )
+                target_mana_resources = _expected_target_mana_resources(
+                    snapshot, dungeon,
+                    observed_full_reward_battles=mean_full_reward_battles,
+                    observed_repeat_battles=mean_repeat_battles,
+                    observed_reward_eligible_kills=projected_eligible_kills,
+                    observed_role_kills=observed_role_kills,
+                )
+                target_resource_xp = sum(target_mana_resources.get(resource_id, 0.0) * weight
+                                         for resource_id, weight in resource_weights.items())
                 equip_xp = projected_eligible_kills * grade_rule["equipment_chance"] \
                     * _mean_equipment_xp(snapshot, normalized_grade, equipment_exp)
-                safe_xp = mean_reference_nondungeon_xp + loot_projection["expected_skill_stone_xp"] + equip_xp
+                safe_xp = (mean_reference_nondungeon_xp + target_resource_xp
+                           + loot_projection["expected_skill_stone_xp"] + equip_xp)
                 unsafe_xp = mean_failure_xp
+                if _uses_activity_xp(snapshot):
+                    safe_xp = _expected_activity_xp(snapshot, dungeon, samples)
+                    unsafe_xp = _expected_activity_xp(snapshot, dungeon, failure_samples, retained=True)
                 run_xp = _expected_run_xp(safe_xp, unsafe_xp, safe_escape_probability)
                 expected_xp_total += run_xp
 
@@ -956,9 +1198,11 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 for resource_id, full_retention_units in loot_projection["expected_materials"].items():
                     materials[resource_id] += full_retention_units * retention_factor
 
-                # Mana-derived meso remains calibrated to the reference run. Promotion
-                # materials above come from the target dungeon's authored monster table.
-                gold += expected_gold_per_run
+                target_mana_gold = sum(target_mana_resources.get(resource_id, 0.0) * rate
+                                       for resource_id, rate in mana_rates.items())
+                meso_multiplier_bp = (monthly_terms["meso_multiplier_bp"]
+                                      if monthly_terms is not None and current_time < monthly_expires_at_ms else 10000)
+                gold += (target_mana_gold + base_gold) * retention_factor * meso_multiplier_bp / 10000.0
 
                 promotion_started = None
                 if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
@@ -1017,6 +1261,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     "expected_character_xp": round(run_xp, 6), "safe_exit_xp": round(safe_xp, 6),
                     "unsafe_observed_failure_xp": round(unsafe_xp, 6),
                     "expected_monster_skill_stone_xp": round(loot_projection["expected_skill_stone_xp"], 6),
+                    "expected_mana_resource_xp": round(target_resource_xp, 6),
+                    "expected_mana_resources": {key: round(value, 6) for key, value in target_mana_resources.items()},
                     "expected_monster_drop_material_units": round(sum(loot_projection["expected_materials"].values()), 6),
                     "projected_reward_eligible_kills": round(loot_projection["source_kills"], 6),
                     "character_level": char_level, "character_exp": round(char_exp, 6),
@@ -1027,6 +1273,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     "energy_before": before_energy, "energy_after": energy,
                     "expedition_level": account_level, "expedition_xp": account_xp,
                     "level_energy_granted": granted,
+                    "monthly_meso_multiplier_bp": meso_multiplier_bp,
                 })
                 current_time += run_ms
                 playtime_ms += run_ms
@@ -1054,7 +1301,10 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         "mean_expected_xp_per_run": round(
             _expected_run_xp(mean_safe_xp, mean_failure_xp, safe_escape_probability), 6),
         "projected_mean_expected_xp_per_run": round(expected_xp_total / run_count, 6) if run_count else 0.0,
-        "mean_monster_battles": mean_battles, "mean_reward_eligible_kills": mean_eligible_kills,
+        "mean_monster_battles": mean_battles,
+        "mean_full_reward_battles": round(mean_full_reward_battles, 6),
+        "mean_repeat_battles": round(mean_repeat_battles, 6),
+        "mean_reward_eligible_kills": mean_eligible_kills,
         "projected_reward_eligible_kills_per_run": projected_eligible_kills,
         "mean_monster_kills": mean_kills, "projected_runs": run_count,
         "mean_ungraded_skill_stones": mean_ungraded_stones,
@@ -1070,7 +1320,12 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         "first_level9": milestones["level9"], "first_level10": milestones["level10"],
         "final_expedition_level": account_level, "final_expedition_xp": account_xp,
         "final_energy": energy, "level_energy_granted_total": account_level_energy_total,
-        "remaining_crystals": crystals, "total_playtime_ms": playtime_ms,
+        "remaining_crystals": crystals,
+        "monthly_pass_modelled": monthly_terms is not None,
+        "monthly_pass_daily_crystals_granted": monthly_crystals_granted,
+        "monthly_pass_expires_at_ms": monthly_expires_at_ms if monthly_terms is not None else None,
+        "monthly_pass_meso_multiplier_bp": monthly_terms["meso_multiplier_bp"] if monthly_terms is not None else 10000,
+        "total_playtime_ms": playtime_ms,
         "total_playtime_minutes": round(playtime_ms / MINUTE_MS, 3),
         "total_playtime_hours": round(playtime_ms / (60 * MINUTE_MS), 3),
         "initial_party_power": round(power_context["base_stat_power"] + power_context["unique_power"] + initial_equipment_power, 3),
@@ -1110,15 +1365,18 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str, 
         "combat_replayed_per_projection_run": False,
         "source_reward_numbers_invented": False,
         "notes": [
-            "Monster hunting yield comes from actual runtime reference expeditions before retention.",
+            "Monster hunting intensity comes from actual runtime reference expeditions before retention.",
             "The 80% safe-exit assumption changes retention only; it does not fabricate kills or drops.",
+            "활동 경험치 규칙에서는 실제 처치 관측량과 대상 던전의 몬스터별 경험치를 사용합니다. 자원·장비·스킬석은 경험치를 주지 않습니다.",
             "Target-dungeon monster drops use DungeonMonsterPoolData weights plus MonsterDropData chance/quantity/grade gates while preserving the observed reference battle and reward-eligible-kill budget; event-only MonsterEncounterPoolData is not extrapolated across dungeons.",
-            "The unsafe 20% branch uses the observed failed-reference XP expectation directly instead of scaling each target dungeon's safe-exit XP.",
-            "Skill stones whose carried item grade is empty use the product's lowest settlement-grade fallback (LOW, currently 60 XP).",
+            "활동 경험치의 실패 분기는 실패 표본의 처치량과 각 표본의 탈출 보존율을 대상 던전 경험치에 적용합니다.",
+            "채광·보스의 등급 간 예측은 기준 표본 경험치에 DB 등급별 기본값 비율을 적용한 근사이며 전투 재실행 결과가 아닙니다.",
             "Login-window duration is ignored: each play session spends all currently available energy, including same-session +100 expedition-level rewards.",
             "Equipment upgrades use the authored normal-equipment chance, slot/level weights and EquipmentCatalogData powerScore as an expected-inventory approximation.",
             "Before every run, the model selects the highest-recommended-power enabled dungeon that the current expected party power meets.",
             "General slot-skill matching power is included as an expected-value projection using authored slot unlocks, level offer chance/fail-streak rules, and the conservative minimum offered grade.",
+            "Profiles with monthly_pass=true receive the authored purchase-day/daily crystal grants until expiry and the authored regular-exploration meso multiplier while active.",
+            "Engraving maintenance/upgrade power is not projected by this specialized growth-sizing model; the engraving_budget label therefore does not imply engraving-inclusive matching power.",
             "Promotion costs use three members' authored gold/material requirements; competent-player scheduling assumes the three member jobs share one authored duration in parallel.",
             "Promotion resets level but preserves accumulated stat growth, increases unique-skill matching power, and consumes bounded Lv10 overflow on completion.",
         ],

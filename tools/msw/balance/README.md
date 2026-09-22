@@ -1,5 +1,17 @@
 # 성장·경제·플레이타임 분석 도구
 
+## 활동 경험치 전환 (2026-09-22)
+
+루트의 `SimulationReports/index.html`은 한글 성장 밸런스 연구실이다. `SimulationReports/새로고침.cmd` 또는 `python -B -m tools.msw.balance.workbench`로 현재 입력 자료를 다시 만든다. 날짜별 예상 성장과 DB 수치 조정을 제공하며 저장한 JSON은 기존 `overlay` 명령과 호환된다. 화면 계산은 행동량 가정을 적용하는 수학적 예상이며 실제 전투·에너지·장비·부상 시뮬레이션은 아니다.
+
+새 규칙은 채광·몬스터·보스 경험치를 `dungeonExperience`에 누적한 뒤 탈출 보존율을 한 번 적용한다. `runtime_adapter`는 `xpCargoSources.experienceSettlement`와 원본 활동 장부를 함께 내보낸다. 옛 스냅샷은 원래 규칙을 유지하며 새 `DungeonExperienceLogic`을 혼합하지 않는다.
+
+`good_player_model`은 새 규칙에서 전리품 경험치를 계산하지 않는다. 기준 코호트와 분석 스냅샷이 다르면 재실행하도록 거부한다. 동일 스냅샷 내 등급 확장은 관측 처치량과 몬스터 풀 가중치, 채광·보스 기본량 비율을 이용하는 근사다. 경험치 DB를 바꾼 후보는 실제 탐험 기준 자료부터 재생성한다. 기존 10일·30일 코호트는 새 규칙의 검증 자료가 아니다.
+
+사용자가 최종 결과를 확인하는 고정 진입점은 프로젝트 루트의
+[`SimulationReports/index.html`](../../../SimulationReports/index.html)입니다. 새 최종 보고서를 전달할 때
+이 목록을 함께 갱신합니다. 원본 실행 결과와 상세 파일은 기존 `runs/` 경로에 보존합니다.
+
 이 폴더는 **운영 게임과 분리된 호스트 분석 도구**입니다. 현재 mLua와 CSV를 읽기 전용 스냅샷으로 고정하고,
 실제 계정 생성·탐험·정산·성장 메서드를 호출하여 가상 계정의 상태를 이어갑니다.
 CSV 숫자만 합산한 결과를 플레이 검증이라고 부르지 않습니다. Native MSW/Maker 실행 결과도 아닙니다.

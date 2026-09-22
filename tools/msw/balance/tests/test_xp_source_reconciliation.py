@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -16,6 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.msw.balance.runtime_adapter import RuntimeAdapter
+from tools.msw.balance.catalog_snapshot import CatalogSnapshot
 from tools.msw.mlua_test_harness import create_harness
 
 
@@ -107,15 +109,18 @@ class XpSourceReconciliationTests(unittest.TestCase):
         self.assertEqual(int(surplus["exp"]), 0)
         self.assertEqual(int(surplus["overflowExp"]), 100)
     def test_actual_monster_hunt_xp_matches_independent_authored_source_call(self) -> None:
+        scratch = tempfile.TemporaryDirectory(prefix="activity-xp-source-")
+        self.addCleanup(scratch.cleanup)
+        current = CatalogSnapshot.capture(ROOT, Path(scratch.name) / "inputs")
         # Guard the independent source invocation against accidentally drifting to a
         # different live SettlementLogic implementation than the frozen snapshot.
         relative = Path("RootDesk/MyDesk/Settlement/SettlementLogic.mlua")
-        frozen = SNAPSHOT / relative
+        frozen = current.root / relative
         live = ROOT / relative
         self.assertEqual(hashlib.sha256(frozen.read_bytes()).digest(), hashlib.sha256(live.read_bytes()).digest())
 
         scenario = {"start_utc_ms": 1789830000000, "runtime": {"max_commands": 192, "fast_json": True}}
-        adapter = CapturingRuntimeAdapter(SNAPSHOT, scenario)
+        adapter = CapturingRuntimeAdapter(current.root, scenario)
         handle = adapter.create_account(11, {"initial_crystals": 0, "monthly_pass": False})
         result = adapter.execute_expedition(handle, "DUN_LOW_FOREST", "MONSTER_HUNT", 0)
         self.assertEqual(result.get("status"), "OK", result)
@@ -147,6 +152,7 @@ class XpSourceReconciliationTests(unittest.TestCase):
         # SettlementLogic.ComputeCargoExperience from source. Python supplies only
         # the frozen catalog ports; it does not reproduce the XP formula.
         h = create_harness()
+        h.load_class("DungeonExperienceLogic")
         resource = h.load_class("ResourceEconomyCatalogLogic", {"ResolveSettlementContributionRateBp"})
         resource.GetSettlementNumber = lambda _, key: number_rules[str(key)]
         resource.GetSettlementJson = lambda _, key: h.lua.table_from(copy.deepcopy(json_rules[str(key)]), recursive=True)

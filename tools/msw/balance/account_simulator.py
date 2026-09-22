@@ -1577,7 +1577,9 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                     account_clock_advance_ms = max(0, event_ms - cursor_ms) if completed or paused else 0
                     declared_user_ms = (max(0, end_ms - cursor_ms) if paused
                                         else planned_activity_ms if completed else 0)
-                    engine_overrun_ms = (max(0, int(source_completed_ms) - declared_end_ms)
+                    if completed and resumed and declared_user_ms == 0:
+                        declared_user_ms = min(account_clock_advance_ms, max(0, end_ms - cursor_ms))
+                    engine_overrun_ms = (max(0, int(source_completed_ms) - (cursor_ms + declared_user_ms))
                                          if completed else 0)
                     if completed or paused:
                         _sync_run_energy(before, state, energy_tracker, cursor_ms, event_ms,
@@ -1734,7 +1736,9 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                 account_clock_advance_ms = max(0, event_ms - cursor_ms) if completed or paused else 0
                 declared_user_ms = (max(0, end_ms - cursor_ms) if paused
                                     else planned_activity_ms if completed else 0)
-                engine_overrun_ms = (max(0, int(source_completed_ms) - declared_end_ms)
+                if completed and resumed and declared_user_ms == 0:
+                    declared_user_ms = min(account_clock_advance_ms, max(0, end_ms - cursor_ms))
+                engine_overrun_ms = (max(0, int(source_completed_ms) - (cursor_ms + declared_user_ms))
                                      if completed else 0)
                 if completed or paused:
                     _sync_run_energy(before, state, energy_tracker, cursor_ms, event_ms,

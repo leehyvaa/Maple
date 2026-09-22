@@ -9,10 +9,15 @@ from tools.msw.balance.good_player_model import (
     _apply_level_stat_points,
     _choose_dungeon,
     _choose_material_farm_dungeon,
+    _apply_monthly_daily_grant,
     _expected_dungeon_loot_projection,
     _expected_equipment_power,
     _expected_run_xp,
     _expected_slot_skill_power,
+    _expected_target_mana_resources,
+    _game_day_index,
+    _infer_repeat_battle_count,
+    _monthly_pass_terms,
     _promotion_completes_before_day_end,
     _session_has_energy,
     _session_start_minute,
@@ -155,6 +160,90 @@ class GoodPlayerModelTests(unittest.TestCase):
         ]}
         self.assertEqual(_trace_role_kills(terminal, snapshot, "D1"),
                          {"NORMAL": 2, "ELITE": 1, "BOSS": 0})
+
+    def test_repeat_battle_count_uses_actual_player_replay_kill_groups(self) -> None:
+        terminal = {
+            "playerMonsterBattleWins": 3,
+            "playerMonsterKills": 11,
+            "playerRepeatMonsterKills": 3,
+            "battleTrace": [
+                {"isPlayerParty": True, "winner": "PARTY", "defeatedMonsterIds": ["a"] * 4},
+                {"isPlayerParty": True, "winner": "PARTY", "defeatedMonsterIds": ["b"] * 4},
+                {"isPlayerParty": True, "winner": "PARTY", "defeatedMonsterIds": ["c"] * 3},
+                {"isPlayerParty": False, "winner": "PARTY", "defeatedMonsterIds": ["x"] * 3},
+            ],
+        }
+        self.assertEqual(_infer_repeat_battle_count(terminal), 1.0)
+
+    def test_target_mana_projection_uses_authored_battle_split_and_monster_grade_up(self) -> None:
+        common_rules = [
+            {"ruleId": "MANUAL_BP_FULL", "value": "10000"},
+            {"ruleId": "MANUAL_MIN_REWARD_UNITS", "value": "1"},
+            {"ruleId": "MANUAL_ITEM_REWARD_UNITS_PER_ELIGIBLE_NODE", "value": "10"},
+            {"ruleId": "MANUAL_ITEM_BATTLE_LOW_MANA_WEIGHT_BP", "value": "7000"},
+            {"ruleId": "MANUAL_ITEM_BATTLE_MID_MANA_WEIGHT_BP", "value": "2500"},
+            {"ruleId": "MANUAL_ITEM_BATTLE_HIGH_MANA_WEIGHT_BP", "value": "500"},
+            {"ruleId": "MANUAL_MONSTER_REPEAT_REWARD_BP", "value": "5000"},
+            {"ruleId": "MANA_STONE_GRADE_UP_DROP_CHANCE_BP", "value": "400"},
+        ]
+        snapshot = FakeSnapshot(
+            ExplorationNumericRuleData=common_rules,
+            DungeonMonsterPoolData=[
+                {"dungeonId": "LOW", "monsterId": "low_mon", "monsterRole": "NORMAL", "weight": "100"},
+                {"dungeonId": "MID", "monsterId": "mid_mon", "monsterRole": "NORMAL", "weight": "100"},
+            ],
+            MonsterFullData=[
+                {"monsterId": "low_mon", "sourceGradeOrder": "1"},
+                {"monsterId": "mid_mon", "sourceGradeOrder": "2"},
+            ],
+        )
+        kwargs = {
+            "observed_full_reward_battles": 2.0,
+            "observed_repeat_battles": 1.0,
+            "observed_reward_eligible_kills": 8.0,
+            "observed_role_kills": {"NORMAL": 11, "ELITE": 0, "BOSS": 0},
+        }
+        low = _expected_target_mana_resources(snapshot, {"dungeon_id": "LOW"}, **kwargs)
+        mid = _expected_target_mana_resources(snapshot, {"dungeon_id": "MID"}, **kwargs)
+        # Two full bundles (7/2/1) plus one repeat bundle (4/1/0).
+        self.assertAlmostEqual(low["low_mana_stone"], 18.0)
+        self.assertAlmostEqual(low["high_mana_stone"], 2.0)
+        self.assertAlmostEqual(low["mid_mana_stone"], 5.0 + 8 * 0.04)
+        self.assertAlmostEqual(mid["mid_mana_stone"], 5.0)
+        self.assertAlmostEqual(mid["high_mana_stone"], 2.0 + 8 * 0.04)
+
+    def test_monthly_pass_terms_daily_grant_and_expiry_match_authored_rules(self) -> None:
+        snapshot = FakeSnapshot(
+            CommerceRuleData=[
+                {"ruleId": "MONTHLY_DAILY_CRYSTAL_QUANTITY", "integerValue": "2"},
+                {"ruleId": "MONTHLY_MESO_MULTIPLIER_BP", "integerValue": "15000"},
+            ],
+            ShopProductData=[
+                {"productId": "CASH_MONTHLY_PASS", "grantKind": "MONTHLY",
+                 "grantDurationMs": str(30 * 86_400_000), "enabled": "true"},
+            ],
+        )
+        terms = _monthly_pass_terms(snapshot)
+        self.assertEqual(terms, {
+            "duration_ms": 30 * 86_400_000,
+            "daily_crystals": 2,
+            "meso_multiplier_bp": 15000,
+        })
+        start = 10 * 86_400_000
+        expiry = start + terms["duration_ms"]
+        balance, last_day, granted = _apply_monthly_daily_grant(20, start, expiry, -1, 2)
+        self.assertEqual((balance, granted), (22, 2))
+        same_balance, same_day, same_grant = _apply_monthly_daily_grant(
+            balance, start + 60_000, expiry, last_day, 2)
+        self.assertEqual((same_balance, same_day, same_grant), (22, last_day, 0))
+        next_balance, next_day, next_grant = _apply_monthly_daily_grant(
+            balance, start + 86_400_000, expiry, last_day, 2)
+        self.assertEqual((next_balance, next_grant), (24, 2))
+        self.assertGreater(next_day, last_day)
+        expired_balance, expired_day, expired_grant = _apply_monthly_daily_grant(
+            next_balance, expiry, expiry, next_day, 2)
+        self.assertEqual((expired_balance, expired_day, expired_grant), (24, next_day, 0))
+        self.assertEqual(_game_day_index(start + 86_400_000), _game_day_index(start) + 1)
 
     def test_expected_run_xp_uses_observed_failure_sample_directly(self) -> None:
         self.assertAlmostEqual(_expected_run_xp(300, 20, 0.8), 244.0)

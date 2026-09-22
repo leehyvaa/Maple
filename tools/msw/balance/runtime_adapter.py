@@ -829,6 +829,8 @@ class RuntimeAdapter:
             "battleTrace": battle_trace,
             "expPerCharacter": int(cargo.get("expPerCharacter", 0) or 0),
             "xpCargoSources": {
+                "experienceSettlement": copy.deepcopy(cargo.get("experienceSettlement", {})),
+                "dungeonExperience": copy.deepcopy(player.get("dungeonExperience", {})),
                 "retainedBp": cargo.get("retainedBp"),
                 "walletRewards": copy.deepcopy(cargo.get("walletRewards", {}))
                     if isinstance(cargo.get("walletRewards"), dict) else {},
@@ -859,11 +861,14 @@ class RuntimeAdapter:
             original(case)
             g = case.lua.globals()
             for name in (
+                "DungeonExperienceLogic",
                 "ManualExplorationRivalPlunderPolicyLogic",
                 "ManualExplorationActivitySupportLogic",
                 "TreasureChestUnlockSupportLogic",
                 "TreasureChestRewardCatalogLogic",
             ):
+                if name == "DungeonExperienceLogic" and "miningExpMin" not in self.snapshot.rows("SettlementProgressionGradeData")[0]:
+                    continue  # Frozen legacy snapshots keep their original loot-XP contract.
                 if g["_" + name] is None:
                     case.h.load_class(name)
             if self.fast_json:
