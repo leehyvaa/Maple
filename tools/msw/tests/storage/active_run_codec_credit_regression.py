@@ -148,6 +148,8 @@ class ActiveRunCodecCreditRegression(unittest.TestCase):
         cls.checkpoint_case.setUp()
         cls.h = cls.checkpoint_case.h
         cls.lua = cls.checkpoint_case.lua
+        # This suite pins alias dictionaries independently of the outer packed writer.
+        cls.lua.globals()._PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes = False
 
         # Build the production-shaped high-water sample once. The fixture's storage is a
         # port, but CreateFrozenSession, Initialize and the saved session shape are authored.
@@ -163,6 +165,25 @@ class ActiveRunCodecCreditRegression(unittest.TestCase):
 
     def descriptor(self, codec_id):
         return self.lua.table_from({"domainKey": "ActiveRun", "codecId": codec_id, "schemaVersion": 1})
+
+    def test_activity_experience_ledger_roundtrip_and_duplicate_fence(self):
+        payload = json.loads(self.frozen_logical)
+        payload["activityXpProbe"] = {"cargoOrder": ["I:EQUIPMENT:eq11", "R:low_mana_stone"], "dungeonExperience": {"schemaVersion": 1, "total": 701,
+            "mining": 101, "monster": 420, "boss": 180,
+            "appliedKeys": {"mining:N03:1": True, "battle:run:P01:N15:4": True, "boss:MAIN": True}}}
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        codec = self.lua.globals()._PersistencePayloadCodecLogic
+        previous = codec.EnableActiveRunPacked8191Writes
+        try:
+            for packed in (False, True):
+                codec.EnableActiveRunPacked8191Writes = packed
+                encoded = self.encode_current(raw)
+                self.assertTrue(encoded.ok, encoded.code)
+                decoded = self.decode_current(encoded.storedJson)
+                self.assertTrue(decoded.ok, decoded.code)
+                self.assertEqual(json.loads(decoded.logicalJson), payload)
+        finally:
+            codec.EnableActiveRunPacked8191Writes = previous
 
     def encode_text(self, raw, codec_id):
         codec = self.lua.globals()._PersistenceTextKeyCodecLogic

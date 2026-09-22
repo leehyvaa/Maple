@@ -451,7 +451,7 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
                         local keyCount=0;for key in pairs(event.values) do assert(key=='PendingJobs');keyCount=keyCount+1 end
                         assert(keyCount==1)
                     else checkpointWrites=checkpointWrites+1 end
-                elseif event.method=='TransactSetAndWait' then transacts=transacts+1
+                elseif event.method=='TransactSetAndWait' or event.method=='TransactSetByInfoAndWait' then transacts=transacts+1
                 elseif event.method=='BatchDeleteAndWait' then checkpointDeletes=checkpointDeletes+1 end
             end
             assert(batches==1 and transacts==0,'reservation was not the reviewed one-key batch')
@@ -484,7 +484,7 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             for index=ioBefore+1,#cycleIo do
                 local event=cycleIo[index]
                 if event.method=='BatchSetAndWait' and event.values.PendingJobs~=nil then ownerBatches=ownerBatches+1 end
-                if event.method=='TransactSetAndWait' then transacts=transacts+1 end
+                if event.method=='TransactSetAndWait' or event.method=='TransactSetByInfoAndWait' then transacts=transacts+1 end
                 if event.method=='BatchDeleteAndWait' then deletes=deletes+1 end
             end
             assert(ownerBatches==1 and transacts==0 and deletes==0)
@@ -509,14 +509,18 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             local transacts,ownerBatches,checkpointSets,checkpointDeletes=0,0,0,0
             for index=ioBefore+1,#cycleIo do
                 local event=cycleIo[index]
-                if event.method=='TransactSetAndWait' then
+                if event.method=='TransactSetByInfoAndWait' then
                     transacts=transacts+1
-                    local count=0
+                    local count,journals=0,0
                     for key in pairs(event.values) do
-                        assert(key=='PendingJobs' or key=='ActiveRun' or key=='Characters')
-                        count=count+1
+                        if string.sub(key,1,11)=='opsjournal:' then
+                            journals=journals+1
+                        else
+                            assert(key=='PendingJobs' or key=='ActiveRun' or key=='Characters')
+                            count=count+1
+                        end
                     end
-                    assert(count==3,'real takeover lost a transactional participant')
+                    assert(count==3 and journals==1,'real takeover lost a transactional participant or journal')
                 elseif event.method=='BatchSetAndWait' then
                     if event.values.PendingJobs~=nil then ownerBatches=ownerBatches+1
                     else checkpointSets=checkpointSets+1 end
@@ -617,14 +621,18 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
                         coordinator:MarkDomainDirty('PendingJobs')
                         assert(coordinator:SaveDirtyAndWait('PERIODIC'))
                     end
-                    local prepared,ownerWrites,writeCredits=0,0,0
+                    local prepared,ownerWrites,writeCredits,journalCredits=0,0,0,0
                     for index=ioBefore+1,#cycleIo do
                         local event=cycleIo[index]
-                        local multiplier=event.method=='TransactSetAndWait' and 2 or 1
-                        if event.method=='BatchSetAndWait' or event.method=='TransactSetAndWait' then
-                            for _,bytes in pairs(event.values) do
+                        local transactional=event.method=='TransactSetAndWait' or event.method=='TransactSetByInfoAndWait'
+                        local multiplier=transactional and 2 or 1
+                        if event.method=='BatchSetAndWait' or transactional then
+                            for key,bytes in pairs(event.values) do
                                 -- cycleIo retains final UTF-8 byte counts, not payload strings.
                                 writeCredits=writeCredits+multiplier*math.max(1,math.ceil(bytes/4000))
+                                if string.sub(key,1,11)=='opsjournal:' then
+                                    journalCredits=journalCredits+multiplier*math.max(1,math.ceil(bytes/4000))
+                                end
                             end
                             if event.values.PendingJobs then ownerWrites=ownerWrites+1
                             else prepared=prepared+1 end
@@ -648,7 +656,7 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
                         end
                     end
                     local multiplier=spillMode=='atomic' and 2 or 1
-                    local lower=bodyCredits+multiplier*math.max(1,math.ceil(#_HttpService:JSONEncode(without)/4000))
+                    local lower=bodyCredits+multiplier*math.max(1,math.ceil(#_HttpService:JSONEncode(without)/4000))+journalCredits
                     assert(writeCredits<=lower,'fewer calls increased modeled Set credits')
                     pending._T={}
                     partialSpillBefore=before;partialSpillAfter={}
@@ -774,7 +782,9 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             local result=_PersistenceUnitOfWorkLogic:Commit(work,{reason='FACILITY_UPGRADE'})
             assert(not result.ok and pending.PayloadJson==before and cycleRecords.PendingJobs==before)
             assert(inlineJob().liveCheckpoint.kind=='LIVE_INLINE_V1')
-            for index=calls+1,#cycleIo do assert(cycleIo[index].method~='TransactSetAndWait') end
+            for index=calls+1,#cycleIo do
+                assert(cycleIo[index].method~='TransactSetAndWait' and cycleIo[index].method~='TransactSetByInfoAndWait')
+            end
         ''')
 
     def test_overflow_owner_uncertainty_retains_the_prepared_main_for_recovery(self):
@@ -900,6 +910,97 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             assert(pending:ValidatePayload() and calls==3)
         ''')
 
+    def test_compressed_large_logical_body_inlines_and_cold_restores_exact_retained_text(self):
+        self.lua.execute('''
+            _PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes=true
+            local job=inlineJob()
+            local session=inlineSession()
+            session.retainedText=string.rep('x',33000)
+            job.liveCheckpoint=_ExplorationCheckpointStorageLogic:Save(owner,session).reference
+            pending:ReplaceData({schemaVersion=1,dataVersion=1,jobs={['AUTO:S01']=job}})
+            assert(coordinator:SaveAtomicKeysAndWait({'PendingJobs'},'AUTO_STEP'))
+            pending._T={}
+            inlineMove('compressed-large-body')
+            local reference=inlineJob().liveCheckpoint
+            assert(reference.kind=='LIVE_INLINE_V1' and #reference.body<=32768)
+            restoreTestConnection()
+            assert(inlineSession().retainedText==string.rep('x',33000))
+        ''')
+
+    def test_extended_body_keeps_one_owner_ack_and_survives_writer_rollback_cold_load(self):
+        # Size-boundary fixture only. Actual gameplay costs are measured by the full-flow probe.
+        self.lua.execute('''
+            _PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes=false
+            local job=inlineJob()
+            local session=inlineSession()
+            session.retainedText=string.rep('x',33000)
+            session.retainedUnknown={flag=false,zero=0,list={1,2,3}}
+            job.liveCheckpoint=_ExplorationCheckpointStorageLogic:Save(owner,session).reference
+            pending:ReplaceData({schemaVersion=1,dataVersion=1,jobs={['AUTO:S01']=job}})
+            assert(coordinator:SaveAtomicKeysAndWait({'PendingJobs'},'AUTO_STEP'))
+            pending._T={}
+            local before=#cycleIo
+            inlineMove('extended-inline')
+            local ref=inlineJob().liveCheckpoint
+            assert(ref.kind=='LIVE_INLINE_V1' and #ref.body>32768 and #ref.body<=49152)
+            assert(#pending.PayloadJson<=cycleDescriptors.PendingJobs.warnBytes)
+            local writes=0
+            for index=before+1,#cycleIo do
+                if cycleIo[index].method=='BatchSetAndWait' then writes=writes+1 end
+            end
+            assert(writes==1,'extended checkpoint did not use the single durable owner')
+            _LiveAutoExplorationApplicationLogic.InlineSessionBodyLimitBytes=32768
+            _LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled=false
+            pending._T={}
+            local restored=inlineSession()
+            assert(restored.retainedText==session.retainedText)
+            assert(restored.retainedUnknown.flag==false and restored.retainedUnknown.zero==0)
+            assert(restored.retainedUnknown.list[3]==3)
+            assert(pending:ValidatePayload(),'reader was incorrectly tied to writer rollback')
+            -- A positive cached witness must never bypass the hard reader bound.
+            assert(not pending:ValidateInlineCheckpoint({kind='LIVE_INLINE_V1',
+                body=string.rep('x',49153)},job.jobId))
+            inlineMove('extended-rollback')
+            assert(inlineJob().liveCheckpoint.prefix~=nil)
+            assert(inlineSession().retainedText==session.retainedText)
+        ''')
+
+    def test_extended_body_respects_final_owner_capacity_with_unrelated_jobs(self):
+        self.lua.execute('''
+            _PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes=false
+            local job=inlineJob()
+            local session=inlineSession()
+            session.retainedText=string.rep('x',33000)
+            job.liveCheckpoint=_ExplorationCheckpointStorageLogic:Save(owner,session).reference
+            local data={schemaVersion=1,dataVersion=1,jobs={['AUTO:S01']=job},
+                unrelatedReceipt=string.rep('r',17000)}
+            pending:ReplaceData(data)
+            assert(coordinator:SaveAtomicKeysAndWait({'PendingJobs'},'AUTO_STEP'))
+            pending._T={}
+            inlineMove('extended-capacity')
+            assert(inlineJob().liveCheckpoint.prefix~=nil,'whole-owner limit was bypassed')
+            assert(pending:CreateWorkingCopy().unrelatedReceipt==data.unrelatedReceipt)
+            assert(inlineSession().retainedText==session.retainedText)
+            assert(#pending.PayloadJson<=cycleDescriptors.PendingJobs.warnBytes)
+        ''')
+
+    def test_extended_body_lost_ack_keeps_recovery_and_does_not_repeat_battle(self):
+        self.lua.execute('''
+            _PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes=false
+            local job=inlineJob()
+            local session=inlineSession()
+            session.retainedText=string.rep('x',33000)
+            job.liveCheckpoint=_ExplorationCheckpointStorageLogic:Save(owner,session).reference
+            pending:ReplaceData({schemaVersion=1,dataVersion=1,jobs={['AUTO:S01']=job}})
+            assert(coordinator:SaveAtomicKeysAndWait({'PendingJobs'},'AUTO_STEP'))
+            pending._T={}
+        ''')
+        self.test_lost_owner_ack_recovers_same_battle_without_second_execution()
+        self.lua.execute('''
+            assert(#inlineJob().liveCheckpoint.body>32768)
+            assert(#inlineSession().retainedText==33000)
+        ''')
+
     def test_oversized_or_unbound_session_falls_back_without_changing_its_state(self):
         for mode in ('large-body', 'missing-run-id'):
             with self.subTest(mode=mode):
@@ -908,7 +1009,10 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
                 self.lua.execute('''
                     local job=inlineJob()
                     local session=inlineSession()
-                    if fallbackMode=='large-body' then session.retainedText=string.rep('x',33000)
+                    if fallbackMode=='large-body' then
+                        -- Exercise the wire-size limit independently of lossless compression.
+                        _PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes=false
+                        session.retainedText=string.rep('x',49153)
                     else session.run.runId=nil end
                     job.liveCheckpoint=_ExplorationCheckpointStorageLogic:Save(owner,session).reference
                     pending:ReplaceData({schemaVersion=1,dataVersion=1,jobs={['AUTO:S01']=job}})
@@ -917,7 +1021,7 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
                     inlineMove('fallback')
                     assert(inlineJob().liveCheckpoint.prefix and inlineJob().liveCheckpoint.kind==nil)
                     local restored=inlineSession()
-                    if fallbackMode=='large-body' then assert(#restored.retainedText==33000)
+                    if fallbackMode=='large-body' then assert(#restored.retainedText==49153)
                     else assert(restored.run.runId==nil) end
                 ''')
 

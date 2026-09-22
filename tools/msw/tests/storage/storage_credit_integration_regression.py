@@ -318,6 +318,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         ''')
 
     def install_coordinator(self):
+        self.h.load_class("OperatorOperationReceiptLogic")
         self.h.load_class("LiveOpsJournalStorageLogic")
         self.h.load_class("PlayerSaveCoordinatorComponent")
         self.h.load_class("PersistenceBootstrapWriteBatchLogic")
@@ -337,9 +338,11 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             _PersistenceDomainRegistryLogic.PlayerCoreKey='PlayerCore'
             _PersistenceDomainRegistryLogic.ResourcesKey='Resources'
             _PersistenceDomainRegistryLogic.PendingJobsKey='PendingJobs'
-            _PersistenceDomainRegistryLogic.GetStorageKeys=function()return {'Resources','PlayerCore','PendingJobs'} end
+            _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
+            _PersistenceDomainRegistryLogic.GetStorageKeys=function()return {'Resources','PlayerCore','PendingJobs','ActiveRun'} end
             _PersistenceDomainRegistryLogic.GetDescriptor=function()return {warnBytes=100000,maxBytes=200000} end
             payloads={Resources=string.rep('r',4000),PlayerCore=string.rep('c',4001),PendingJobs=string.rep('j',4001)}
+            payloads.ActiveRun=string.rep('a',8001)
             _PersistenceDomainRegistryLogic.CollectPayloadsResult=function(_,entity,keys)
                 local values={}
                 for _,key in ipairs(keys) do values[key]=payloads[key] end
@@ -488,6 +491,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         cases = [("Resources", reason, 1) for reason in ("AUDIO_SETTINGS", "DISPLAY_SETTINGS", "MUTATION_CONFIG")]
         cases += [("PendingJobs", reason, 2) for reason in
                   ("SCOUT_PREFERENCE", "AUTO_STEP", "AUTO_ACK_REPLAY", "AUTO_TAKEOVER")]
+        cases += [("ActiveRun", "MANUAL_COMMAND", 3)]
         for key, reason, expected in cases:
             with self.subTest(key=key, reason=reason):
                 self.install_coordinator()
@@ -514,6 +518,10 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             assert(sent['PaidCrystalV1:purchase-test']~=nil)
             assert(not coordinator:CanUseSingleKeyBatch({'Resources'},'AUDIO_SETTINGS',receipt))
             assert(not coordinator:CanUseSingleKeyBatch({},'AUDIO_SETTINGS',nil))
+            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun'},'MANUAL_CANCEL_BEFORE_ACTION',nil))
+            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun'},'MANUAL_RECOVERY_DISCARD',nil))
+            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun','Resources'},'MANUAL_COMMAND',nil))
+            assert(not coordinator:CanUseSingleKeyBatch({'Resources'},'MANUAL_COMMAND',nil))
         """)
 
     def test_reviewed_batch_incomplete_ack_and_ambiguous_outcomes_keep_write_block(self):
@@ -567,6 +575,51 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             assert(not result.ok and resources.PayloadJson=='{"gold":10}' and not manager.RequestReady)
             assert(stored.Resources=='{"gold":20}', 'memory rollback must not pretend to undo uncertain durable write')
         """)
+
+    def test_manual_checkpoint_batch_uncertainty_preserves_durable_receipt_and_blocks_retry(self):
+        for failure in ('missing_ack', 'timeout', 'partial', 'exception'):
+            with self.subTest(failure=failure):
+                self.install_coordinator()
+                self.h.load_class('PersistenceUnitOfWorkLogic')
+                self.lua.globals().failureKind = failure
+                self.lua.execute('''
+                    local before='{"schemaVersion":1,"version":7,"lastAction":"old","cargo":{"gold":3}}'
+                    local after='{"schemaVersion":1,"version":8,"lastAction":"once","cargo":{"gold":9}}'
+                    local state={PayloadJson=before,RestorePayload=function(self,raw)self.PayloadJson=raw end}
+                    local resolve=owner.GetComponent
+                    owner.GetComponent=function(self,name)
+                        if name=='script.PlayerRunStateComponent' then return state end
+                        return resolve(self,name)
+                    end
+                    _PersistenceDomainRegistryLogic.GetDescriptor=function()
+                        return {componentType='script.PlayerRunStateComponent',warnBytes=100000,maxBytes=200000}
+                    end
+                    _PersistenceDomainRegistryLogic.CollectPayloadsResult=function()
+                        return {ok=true,values={ActiveRun=state.PayloadJson}}
+                    end
+                    manager.MarkDomainsDirty=function(_,keys)coordinator:MarkDomainsDirty(keys)end
+                    manager.SaveDomainsAtomicAndWait=function(_,keys,reason)
+                        return coordinator:SaveAtomicKeysAndWait(keys,reason)
+                    end
+                    storage.BatchSetAndWait=function(_,values)
+                        batchWrites=batchWrites+1
+                        stored.ActiveRun=values.ActiveRun -- lost response AFTER the complete one-value commit
+                        if failureKind=='exception' then error('lost native response') end
+                        if failureKind=='missing_ack' then return 0,{} end
+                        return failureKind=='partial' and 1000006 or 1000004,{'ActiveRun'}
+                    end
+                    local work=_PersistenceUnitOfWorkLogic:Begin(owner,{{target=state,domainKey='ActiveRun'}})
+                    assert(work.ok)
+                    state.PayloadJson=after
+                    local result=_PersistenceUnitOfWorkLogic:Commit(work,{reason='MANUAL_COMMAND'})
+                    assert(not result.ok and state.PayloadJson==before and stored.ActiveRun==after,'memory/durable split')
+                    assert(not manager.RequestReady and coordinator:IsDirty(),'uncertain commit lost its save gate or dirty generation')
+                    assert(not coordinator:SaveDirtyAndWait('USER_LEAVE'))
+                    assert(not coordinator:SaveAtomicKeysAndWait({'ActiveRun'},'MANUAL_COMMAND'))
+                    assert(batchWrites==1 and transactWrites==0)
+                    local cold=_HttpService:JSONDecode(stored.ActiveRun)
+                    assert(cold.version==8 and cold.lastAction=='once' and cold.cargo.gold==9)
+                ''')
 
     def test_native_error_and_exception_keep_unsafe_save_gate(self):
         for throw_native in (False, True):
@@ -683,7 +736,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                     manager.GetLegacyStorageKeys=function()return {} end
                     manager.LoadBootstrapStoragePayloads=function()
                         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.25
-                        return {ok=true,payloads={Resources='{}',PlayerCore='{}',PendingJobs='{}'}}
+                        return {ok=true,payloads={Resources='{}',PlayerCore='{}',PendingJobs='{}',ActiveRun='{}'}}
                     end
                     manager.MigrateBootstrapPayloads=function(_,context,values)
                         return {ok=true,payloads=values,migratedKeyCount=0}

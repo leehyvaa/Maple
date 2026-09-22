@@ -7,8 +7,12 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	property boolean ReplaySegmentsEnabled = true
 	-- Decoder support is unconditional; disable only this writer during a compatible rollback.
 	property boolean ReplayBodyReuseEnabled = true
-	-- Reader-first rollout: enable only after all live writers understand owned inline checkpoints.
-	property boolean InlineSessionWritesEnabled = false
+	-- Complete owner/body commits share one key when the exact size and credit proof permit it.
+	-- Readers remain enabled during writer rollback; all deployed readers must support LIVE_INLINE_V1.
+	property boolean InlineSessionWritesEnabled = true
+	-- Reader accepts the bounded v1 body even when this server rolls the writer back.
+	-- Final PendingJobs JSON must still fit its 49152-byte warning limit and credit proof.
+	property integer InlineSessionBodyLimitBytes = 49152
 
 	@ExecSpace("ServerOnly")
 	method table Initialize(Entity owner, table job, table frozen)
@@ -193,7 +197,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		end
 		prepared.storedJson = encoded.storedJson
 		-- A bounded raw codec string avoids a second JSON representation changing stored scalar semantics.
-		if #encoded.storedJson <= 32768 and encoded.logicalBytes <= 196608 then
+		if #encoded.storedJson <= math.min(49152, self.InlineSessionBodyLimitBytes)
+			and encoded.logicalBytes <= 196608 then
 			local reference = { kind = "LIVE_INLINE_V1", body = encoded.storedJson }
 			local pending = owner:GetComponent("script.PendingJobComponent")
 			local valid = false
@@ -249,7 +254,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	method boolean IsInlineCheckpoint(table reference)
 		-- The tagged form is disjoint from physical references, including unknown future fields.
 		if type(reference) ~= "table" or reference.kind ~= "LIVE_INLINE_V1"
-			or type(reference.body) ~= "string" or #reference.body < 1 or #reference.body > 32768 then return false end
+			or type(reference.body) ~= "string" or #reference.body < 1 or #reference.body > 49152 then return false end
 		for key, _ in pairs(reference) do
 			if key ~= "kind" and key ~= "body" then return false end
 		end

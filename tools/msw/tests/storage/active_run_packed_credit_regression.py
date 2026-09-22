@@ -7,10 +7,13 @@ does not claim Maker/native performance or change the writer rollout flag.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import math
 import sys
 import unittest
+import zlib
 from pathlib import Path
 
 
@@ -92,7 +95,127 @@ class ActiveRunPackedCreditRegression(unittest.TestCase):
         self.assertTrue(decoded.ok, decoded.code)
         self.assertEqual(json.loads(str(decoded.logicalJson)), json.loads(expected or self.raw))
 
-    def test_writer_default_off_then_packed_positive_is_exact_old_wire_wrapper(self):
+    def test_validated_json_fast_path_preserves_strings_unknown_fields_and_unicode_prefixes(self):
+        original = self.text.EncodeJsonTable
+        calls = []
+
+        def tracked(target, data):
+            calls.append(True)
+            return original(target, data)
+
+        self.text.EncodeJsonTable = tracked
+        try:
+            raw = compact({"schemaVersion": 1, "run": {"runId": "문자열 검증",
+                "unknown": {"hp": 12, "text": '"hp":99,\\끝', "empty": {},
+                            "values": [False, 0, -3.125, "~@!`", "$1"]}}})
+            encoded = self.encode_current(raw)
+            self.assertTrue(encoded.ok, encoded.code)
+            self.assertEqual(calls, [], "ordinary JSON repeated a recursive serialization")
+            self.assert_logical_equal(self.decode_current(encoded.storedJson), raw)
+
+            # Escaped prefixes are excluded without changing the stored JSON. Cover
+            # escaped keys, surrogate pairs and literal backslashes too.
+            for escaped in (
+                r'{"schemaVersion":1,"run":{"text":"\u0024\u0031","hp":2}}',
+                r'{"schemaVersion":1,"run":{"\u0068p":2,"text":"\ud83d\ude00"}}',
+                r'{"schemaVersion":1,"run":{"text":"\u0024\u007e\u0040\u0021\u0060","literal":"\\u0024"}}',
+            ):
+                calls.clear()
+                encoded = self.encode_current(escaped)
+                self.assertTrue(encoded.ok, encoded.code)
+                self.assertEqual(calls, [])
+                self.assert_logical_equal(self.decode_current(encoded.storedJson), escaped)
+        finally:
+            self.text.EncodeJsonTable = original
+
+    def test_span_match_preserves_frozen_bytewise_streams_and_work_accounting(self):
+        self.lua.execute('''
+            function spanInspect(raw)
+                local text=_PersistenceTextKeyCodecLogic
+                local packed=text:Packed8191Compress(raw)
+                assert(packed.ok,packed.code)
+                assert(packed.comparisons<=1000000 and packed.bucketCount<=4096)
+                assert(packed.peakPositions<=16384 and packed.peakBucketPositions<=4)
+                local encoded=text:Packed8191Base64Encode(packed.value)
+                local decoded=text:Packed8191Decompress(packed.value,#raw,text:Packed8191Adler32(raw))
+                assert(encoded.ok and decoded.ok and decoded.value==raw)
+                return _HttpService:JSONEncode({wire=encoded.value,comparisons=packed.comparisons,
+                    bucketCount=packed.bucketCount,peakPositions=packed.peakPositions,
+                    peakBucketPositions=packed.peakBucketPositions})
+            end
+        ''')
+        samples = [('ABCD:0123456789:' * 19000)[:size] for size in
+                   (1, 2, 3, 7, 8, 9, 15, 16, 17, 264, 265, 266, 8190, 8191, 8192, 280000)]
+        samples += ['abcdefgh' * 37 + 'abcdefgh'[:offset] + 'X' + 'abcdefgh' * 70
+                    for offset in range(8)]
+        observed = [json.loads(str(self.lua.globals().spanInspect(raw))) for raw in samples]
+        digest = hashlib.sha256(json.dumps(observed, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        # Frozen from the previous byte-at-a-time compressor, including exact work counts.
+        self.assertEqual(digest, '2105fd5958407699cf07dbc7ee64ff9bdfd5613457f0dabfe80f92c3840ee318')
+
+    def test_canonical_reader_avoids_leaf_serialization_and_keeps_generic_compatibility(self):
+        raw = compact({"schemaVersion": 1, "run": {"runId": "reader", "hp": 12,
+            "unknown": {"text": 'quoted "hp":23 and slash\\', "empty": {}, "flag": False},
+            "sequence": [0, -3.125, "unchanged"]}})
+        wire = str(self.encode_current(raw).storedJson)
+        original = self.text.EncodeJsonTable
+        calls = []
+
+        def tracked(target, data):
+            calls.append(True)
+            return original(target, data)
+
+        self.text.EncodeJsonTable = tracked
+        try:
+            self.assert_logical_equal(self.decode_current(wire), raw)
+            self.assertEqual(calls, [], "canonical read serialized every scalar again")
+            envelope = json.loads(wire)
+            variants = [
+                json.dumps(envelope, ensure_ascii=True, indent=2),
+                compact(dict(reversed(list(envelope.items())))),
+                wire[:-1] + ',"futureEnvelopeMetadata":1}',
+                wire[:-1] + ',"payload":' + compact(envelope["payload"]) + '}',
+                wire.replace('"$1"', r'"\u00241"'),
+            ]
+            for variant in variants:
+                calls.clear()
+                self.assert_logical_equal(self.decode_current(variant), raw)
+                self.assertTrue(calls, "noncanonical/escaped wire skipped the generic reader")
+        finally:
+            self.text.EncodeJsonTable = original
+
+    def test_batched_checksum_and_base64_match_independent_standard_libraries(self):
+        # Binary data is passed inside Lua so the host UTF-8 bridge cannot alter it.
+        self.lua.execute('''
+            function standardInspect(size)
+                local parts={}
+                for index=1,size do parts[index]=string.char((index*73+19)%256) end
+                local raw=table.concat(parts)
+                local text=_PersistenceTextKeyCodecLogic
+                local encoded=text:Packed8191Base64Encode(raw)
+                assert(encoded.ok)
+                if size>0 then
+                    local decoded=text:Packed8191Base64Decode(encoded.value)
+                    assert(decoded.ok and decoded.value==raw)
+                    local compressed=text:Packed8191Compress(raw)
+                    assert(compressed.ok)
+                    local restored=text:Packed8191Decompress(compressed.value,size,text:Packed8191Adler32(raw))
+                    assert(restored.ok and restored.value==raw)
+                    local rejected=text:Packed8191Decompress(compressed.value,size,(text:Packed8191Adler32(raw)+1)%4294967296)
+                    assert(not rejected.ok and rejected.code=='CHECKSUM')
+                end
+                return _HttpService:JSONEncode({checksum=text:Packed8191Adler32(raw),wire=encoded.value})
+            end
+        ''')
+        for size in (0, 1, 2, 3, 7, 8, 9, 255, 256, 511, 512, 513,
+                     8190, 8191, 8192, 65535, 210000):
+            with self.subTest(size=size):
+                raw = bytes((index * 73 + 19) % 256 for index in range(1, size + 1))
+                actual = json.loads(str(self.lua.globals().standardInspect(size)))
+                self.assertEqual(actual["checksum"], zlib.adler32(raw))
+                self.assertEqual(actual["wire"], base64.b64encode(raw).decode("ascii"))
+
+    def test_writer_rollback_then_packed_positive_is_exact_old_wire_wrapper(self):
         self.assertFalse(bool(self.payload.EnableActiveRunPacked8191Writes))
         baseline = self.encode_current()
         self.assertTrue(baseline.ok, baseline.code)

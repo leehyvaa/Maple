@@ -284,6 +284,11 @@ script PlayerSaveCoordinatorComponent extends Component
 			return reason == "SCOUT_PREFERENCE" or reason == "AUTO_STEP"
 				or reason == "AUTO_ACK_REPLAY" or reason == "AUTO_TAKEOVER"
 		end
+		if keys[1] == _PersistenceDomainRegistryLogic.ActiveRunKey then
+			-- Command state, RNG, cargo, version and replay receipt live in this one value.
+			-- Cancelling/refunding, settlement and any extra participant still use Transact.
+			return reason == "MANUAL_COMMAND"
+		end
 		return false
 	end
 

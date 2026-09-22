@@ -30,16 +30,41 @@ script ExplorationBattleReplayPersistenceLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Load(Entity owner, table run)
 		-- Only the authoritative run can select the replay record; clients never supply storage keys.
+		local runState = owner ~= nil and owner:GetComponent("script.PlayerRunStateComponent") or nil
+		local runtime = runState ~= nil and runState._T or nil
 		local pending = run ~= nil and run.pendingBattle or nil
-		if pending == nil then return { ok = true, code = "OK" } end
+		if pending == nil then
+			if runtime ~= nil then runtime.pendingBattleReplay = nil end
+			return { ok = true, code = "OK" }
+		end
+		local profileCode = owner ~= nil and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode or ""
+		local cached = runtime ~= nil and runtime.pendingBattleReplay or nil
+		if cached ~= nil and profileCode ~= "" and cached.profileCode == profileCode
+			and cached.runId == run.runId and cached.battleId == pending.battleId
+			and cached.storageKey == pending.storageKey and type(cached.replay) == "table" then
+			return { ok = true, code = "OK", replay = _MasterDataValueLogic:CopyValue(cached.replay) }
+		end
+		-- One immutable record per player entity, with detached responses. RestorePayload clears
+		-- this slot on ACK, hydration and rollback. An in-flight read cannot republish a cleared slot.
+		local candidate = { profileCode = profileCode, runId = run.runId,
+			battleId = pending.battleId, storageKey = pending.storageKey }
+		if runtime ~= nil then runtime.pendingBattleReplay = candidate end
 		local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, pending.storageKey or "")
-		if not loaded.ok then return loaded end
+		if not loaded.ok then
+			if runtime ~= nil and runtime.pendingBattleReplay == candidate then runtime.pendingBattleReplay = nil end
+			return loaded
+		end
 		local record = loaded.value
 		if record.schemaVersion ~= 1 or record.runId ~= run.runId
 			or record.battleId ~= pending.battleId or type(record.replay) ~= "table" then
+			if runtime ~= nil and runtime.pendingBattleReplay == candidate then runtime.pendingBattleReplay = nil end
 			return { ok = false, code = "BATTLE_REPLAY_INVALID" }
 		end
-		return { ok = true, code = "OK", replay = record.replay }
+		candidate.replay = record.replay
+		if runtime ~= nil and runtime.pendingBattleReplay == candidate then
+			log("DE-BATTLE REPLAY_CACHED run=" .. run.runId .. " battle=" .. pending.battleId)
+		end
+		return { ok = true, code = "OK", replay = _MasterDataValueLogic:CopyValue(record.replay) }
 	end
 
 	@ExecSpace("ServerOnly")

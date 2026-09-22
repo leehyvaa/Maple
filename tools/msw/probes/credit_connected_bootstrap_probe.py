@@ -47,12 +47,14 @@ BOOTSTRAP_CLASSES = (
     'AccountLoginHookRegistryLogic', 'GameplayFactOutboxLogic',
     'GeneralMailLogic', 'GlobalMailCampaignLogic', 'PersonalMailDeliveryLogic',
     'PersistenceBootstrapWriteBatchLogic', 'PersistenceRecoveryLogic',
-    'PersistenceSessionOwnershipLogic', 'PlayerSaveCoordinatorComponent',
+    'PersistenceSessionOwnershipLogic', 'LiveOpsJournalStorageLogic',
+    'OperatorOperationReceiptLogic', 'PlayerSaveCoordinatorComponent',
     'PlayerDBManagerComponent',
 )
 
 
 NATIVE_PORTS = r'''
+    DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
     bootPhase='WORLD_START'
     bootIo={};bootTimers={};bootLogs={};bootKickCount=0;bootFailure=nil
     local serial=0
@@ -162,7 +164,7 @@ NATIVE_PORTS = r'''
                 assert(type(raw)=='string' and #raw<=300000 and #key<=100)
                 table.insert(keys,key)
             end
-            if method=='TransactSetAndWait' then assert(#keys<=20) end
+            if method=='TransactSetAndWait' or method=='TransactSetByInfoAndWait' then assert(#keys<=20) end
             local fail=injected(method)
             local code=fail and bootFailure.code or 0
             bootRecord(method,name,values,keys,code)
@@ -173,6 +175,14 @@ NATIVE_PORTS = r'''
         end
         function result:BatchSetAndWait(values)return write('BatchSetAndWait',values)end
         function result:TransactSetAndWait(values)return write('TransactSetAndWait',values)end
+        function result:TransactSetByInfoAndWait(tagged)
+            local values={}
+            for info,raw in pairs(tagged) do values[info.Key]=raw end
+            local code,keys=write('TransactSetByInfoAndWait',values)
+            local infos={}
+            for _,key in ipairs(keys) do table.insert(infos,{Key=key}) end
+            return code,infos
+        end
         function result:SetAndWait(key,raw)local code=write('SetAndWait',{[key]=raw});return code end
         function result:UpdateAndWait(key,expected,raw)
             assert(#raw<=50000)

@@ -153,7 +153,7 @@ def summarize_storage_events(events: list[dict]) -> dict:
         else:
             value = sum(max(1, (int(size) + 3999) // 4000)
                         for size in event.get("values", {}).values())
-        if method == "TransactSetAndWait":
+        if method in ("TransactSetAndWait", "TransactSetByInfoAndWait"):
             value *= 2
         totals[group] += value
         phase = by_phase.setdefault(
@@ -1708,7 +1708,8 @@ def build_actual_retention_report(*, strategy: str = 'FAST', max_commands: int =
 
 def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int = 192,
                                   active_run_v5: bool = False, source_timing_factory=None,
-                                  compare_packed_8191: bool = False) -> dict:
+                                  compare_packed_8191: bool = False,
+                                  compare_optimized: bool = False, compare_inline_capacity: bool = False) -> dict:
     """Pair current writers through real bootstrap, authored play, settlement and cold load.
 
     This is a separate trace; it never upgrades the historic composite or its
@@ -1762,15 +1763,26 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
     # so an inline admission/changed number of storage GUIDs cannot hide a delta.
     branch_modes = [('external', False, False), ('packed', False, True)] if compare_packed_8191 \
         else [('external', False, False), ('inline', True, False)]
+    if compare_optimized:
+        branch_modes = [('external', False, False), ('optimized', True, True)]
+    if compare_inline_capacity:
+        branch_modes = [('previous_inline', True, True), ('expanded_inline', True, True)]
+    baseline = branch_modes[0][0]
     alternative = branch_modes[1][0]
     for name, inline, packed in branch_modes:
         branch_dispatch = dict(dispatch)
         branch_context = copy.deepcopy(dispatch_context)
         branch_dispatch['_engineContext'] = branch_context
         branch_dispatch['_activeRunPacked8191Writes'] = packed
+        if compare_inline_capacity:
+            branch_dispatch['_inlineSessionBodyLimitBytes'] = 32768 if name == baseline else 49152
         timing = source_timing_factory(name) if source_timing_factory is not None else None
         live = authored.run_authored_live(branch_dispatch, max_commands=max_commands, inline_writer=inline,
                                          include_cold_reconnect=False, source_timing=timing)
+        observed_globals = live['_case'].lua.globals()
+        if bool(observed_globals._PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes) != packed \
+                or bool(observed_globals._LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled) != inline:
+            raise AssertionError('lifecycle comparison writer selectors changed during account hydration')
         settled = settlement_probe.measure_connected_settlement(corpus,
             max_commands=max_commands, supplied_front=(branch_dispatch, live, live['_case']),
             include_diagnostics=False)
@@ -1832,6 +1844,7 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         branches[name] = {
             'mode': 'actual-13-domain-' + name,
             'inlineWriterEnabled': inline, 'packed8191WriterEnabled': packed,
+            'inlineBodyLimitBytes': int(observed_globals._LiveAutoExplorationApplicationLogic.InlineSessionBodyLimitBytes),
             'totals': _connected_cost(common, branch_cost),
             'cycleOnlyTotals': _connected_cost(dispatch_cost, branch_cost),
             'commonCosts': common, 'branchCosts': branch_cost, 'byPhase': phases,
@@ -1860,31 +1873,31 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
                                   'logical': final_logical, 'records': final_records, 'stores': cold['_stores'],
                                   'case': cold_case, 'engineContext': branch_context}
     equality = {
-        'all13FinalLogicalDomains': branches['external']['logicalSha256'] == branches[alternative]['logicalSha256'],
-        'allPublicResponses': branches['external']['publicRepliesSha256'] == branches[alternative]['publicRepliesSha256'],
-        'sameCommands': branches['external']['commandCount'] == branches[alternative]['commandCount'],
-        'sameActualJob': private_branches['external']['live']['jobId'] == private_branches[alternative]['live']['jobId'],
-        'sameLiveRngAndSession': private_branches['external']['live']['_logicalSession']
+        'all13FinalLogicalDomains': branches[baseline]['logicalSha256'] == branches[alternative]['logicalSha256'],
+        'allPublicResponses': branches[baseline]['publicRepliesSha256'] == branches[alternative]['publicRepliesSha256'],
+        'sameCommands': branches[baseline]['commandCount'] == branches[alternative]['commandCount'],
+        'sameActualJob': private_branches[baseline]['live']['jobId'] == private_branches[alternative]['live']['jobId'],
+        'sameLiveRngAndSession': private_branches[baseline]['live']['_logicalSession']
             == private_branches[alternative]['live']['_logicalSession'],
-        'allRetainedArchiveData': branches['external']['coldRetainedArchive']['archiveSha256']
+        'allRetainedArchiveData': branches[baseline]['coldRetainedArchive']['archiveSha256']
             == branches[alternative]['coldRetainedArchive']['archiveSha256'],
     }
     if source_timing_factory is not None:
-        left_timing = branches['external']['sourceTiming']
+        left_timing = branches[baseline]['sourceTiming']
         right_timing = branches[alternative]['sourceTiming']
         equality['sameSourceLogicalWallTime'] = left_timing['sourceLogicalWallSeconds'] \
             == right_timing['sourceLogicalWallSeconds']
         equality['sameSourceCommandKindsAndTimes'] = (
             left_timing['commandKinds'] == right_timing['commandKinds']
             and left_timing['commandTimesSeconds'] == right_timing['commandTimesSeconds'])
-        if compare_packed_8191 and branches['external']['battleCount'] == 0:
+        if compare_packed_8191 and branches[baseline]['battleCount'] == 0:
             # Without separate combat references, even the pre-compression main
             # wire must be byte-identical at every actual durable boundary.
             equality['everyNoncombatPrepackBodyByteIdentical'] = [
                 (row['kind'], row['beforePackingWireSha256']) for row in left_timing['bodyRows']
             ] == [(row['kind'], row['beforePackingWireSha256']) for row in right_timing['bodyRows']]
     if not all(equality.values()):
-        left, right = private_branches['external'], private_branches[alternative]
+        left, right = private_branches[baseline], private_branches[alternative]
         differences = {
             'live': _difference_meta(left['live']['_publicReplies'], right['live']['_publicReplies']),
             'claim': _difference_meta(_response_value(left['settlement']['_successResponse']),
@@ -1895,8 +1908,10 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         raise AssertionError('actual lifecycle alternatives changed authoritative work: '
                              + json.dumps({'equality': equality, 'differences': differences}, sort_keys=True))
     for group in ('Get', 'Set', 'Delete', 'ListSorted'):
-        if branches[alternative]['totals'][group] > branches['external']['totals'][group]:
-            raise AssertionError(alternative + ' increased complete-path ' + group + ' cost')
+        if branches[alternative]['totals'][group] > branches[baseline]['totals'][group]:
+            raise AssertionError(alternative + ' increased complete-path ' + group + ' cost: '
+                                 + json.dumps({name: {'totals': row['totals'], 'byPhase': row['byPhase']}
+                                               for name, row in branches.items()}, sort_keys=True))
     after_hashes = producer_hashes()
     changed = sorted(key for key in before_hashes.keys() | after_hashes.keys()
                      if before_hashes.get(key) != after_hashes.get(key))
@@ -1911,16 +1926,18 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         'accountContinuityProven': True, 'automaticAccountBoundariesConnected': True,
         'fullFlowComplete': False, 'hostOnly': True, 'nativeDataStorageExecuted': False,
         'operationalPassClaimed': False, 'activeRunV5Writes': active_run_v5,
-        'comparisonKind': 'PACKED_8191_EXTERNAL_VS_EXTERNAL' if compare_packed_8191 else 'EXTERNAL_VS_INLINE',
+        'comparisonKind': ('INLINE_CAPACITY_32768_VS_49152' if compare_inline_capacity else
+                           'EXTERNAL_VS_PACKED_INLINE' if compare_optimized else
+                           'PACKED_8191_EXTERNAL_VS_EXTERNAL' if compare_packed_8191 else 'EXTERNAL_VS_INLINE'),
         'common': {'firstLogin': bootstrap.public(initial), 'preDispatchExtraReconnects': 0,
                    'dispatchCosts': dispatch_cost,
                    'dispatchSharedStorage': dispatch['storage']['connectedSharedStorage'],
                    'dispatchCostEvidence': dispatch['costEvidence'], 'totals': common},
-        'comparisons': [{'input': 'actual-initial-account-' + strategy, 'before': branches['external'],
+        'comparisons': [{'input': 'actual-initial-account-' + strategy, 'before': branches[baseline],
                          'after': branches[alternative]}],
         'equality': equality,
         'transportByteEquality': {
-            'claimPayload': branches['external']['claimPayloadRawSha256'] == branches[alternative]['claimPayloadRawSha256'],
+            'claimPayload': branches[baseline]['claimPayloadRawSha256'] == branches[alternative]['claimPayloadRawSha256'],
             'comparisonContract': 'full parsed JSON and complete envelope equality; raw transport order recorded separately'},
         'normalAndFailureBranchesSeparated': True,
         'creditModel': {'perKey': 'max(1,ceil(UTF8Bytes/4000))', 'transactMultiplier': 2,
@@ -1937,15 +1954,37 @@ def main() -> None:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--actual-lifecycle", action="store_true",
                         help="execute the separate actual 13-domain bootstrap/play/settlement/cold pair")
+    parser.add_argument("--compare-optimized", action="store_true",
+                        help="compare the same complete lifecycle with external writes vs packed/inline writes")
+    parser.add_argument("--compare-inline-capacity", action="store_true",
+                        help="compare packed inline body limits 32768 vs 49152 through the same lifecycle")
+    parser.add_argument("--sorted-host-json", action="store_true",
+                        help="use sorted object keys in the host JSON port for reproducible codec cost comparisons")
     parser.add_argument("--active-run-v5", action="store_true",
                         help="host-only reader-first validation: enable the next ActiveRun writer after codec load")
     parser.add_argument("--directive", choices=('SAFE', 'FAST', 'TREASURE', 'BOSS'), default='BOSS',
                         help="explicit authored directive for the actual lifecycle; no seed or reward selection")
     args = parser.parse_args()
-    report = (build_actual_lifecycle_report(strategy=args.directive, active_run_v5=args.active_run_v5)
+    if args.compare_optimized and not args.actual_lifecycle:
+        parser.error('--compare-optimized requires --actual-lifecycle')
+    if args.compare_inline_capacity and (not args.actual_lifecycle or args.compare_optimized):
+        parser.error('--compare-inline-capacity requires --actual-lifecycle without --compare-optimized')
+    if args.sorted_host_json:
+        # Object order is an explicit engine port, not authored gameplay. Each Lua VM
+        # otherwise supplies a different hash iteration order, confounding small codec
+        # deltas. Keep ordinary tests/defaults unchanged and disclose this model below.
+        import mlua_test_harness as host_harness
+        from types import SimpleNamespace
+        host_harness.json = SimpleNamespace(
+            loads=json.loads,
+            dumps=lambda *values, **options: json.dumps(*values, **(options | {'sort_keys': True})))
+    report = (build_actual_lifecycle_report(strategy=args.directive, active_run_v5=args.active_run_v5,
+                                          compare_optimized=args.compare_optimized,
+                                          compare_inline_capacity=args.compare_inline_capacity)
               if args.actual_lifecycle else build_report(args.replay_log))
     if args.actual_lifecycle:
         report = {key: value for key, value in report.items() if not key.startswith('_')}
+        report['hostJsonObjectOrder'] = 'SORTED_KEYS' if args.sorted_host_json else 'LUA_TABLE_ITERATION'
     if args.output:
         output = args.output.resolve()
         evidence_root = (ROOT / "Docs/Operations/ReviewEvidence").resolve()

@@ -295,6 +295,8 @@ def _prepare_account_components(case: Any, staged_account: dict[str, dict[str, s
 
 def _install_actual_dispatch_save_pipeline(case: Any) -> None:
     """Replace the start fixture's raw-copy manager with current manager/coordinator bodies."""
+    _reload(case, "LiveOpsJournalStorageLogic")
+    _reload(case, "OperatorOperationReceiptLogic")
     _reload(case, "PlayerSaveCoordinatorComponent")
     _reload(case, "PlayerDBManagerComponent", {
         "SaveDomainsAtomicAndWait", "MarkDomainDirty", "MarkDomainsDirty", "BlockUnsafeSaves",
@@ -562,6 +564,16 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
                 assert(#keys<=20)
                 return 0,keys
             end
+            DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
+            function storage:TransactSetByInfoAndWait(tagged)
+                local values={}
+                for info,raw in pairs(tagged) do values[info.Key]=raw end
+                local code,keys=self:TransactSetAndWait(values)
+                connectedStorageIo[#connectedStorageIo].method='TransactSetByInfoAndWait'
+                local infos={}
+                for _,key in ipairs(keys) do table.insert(infos,{Key=key}) end
+                return code,infos
+            end
             function storage:BatchGetAndWait(keys)
                 local values,rows={},{}
                 for _,key in ipairs(keys) do
@@ -648,10 +660,10 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         storage_io = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.connectedStorageIo)))
         native_host_storage = _storage_summary(storage_io)
         owner_transactions = [row for row in storage_io
-                              if row["method"] == "TransactSetAndWait"
+                              if row["method"] == "TransactSetByInfoAndWait"
                               and {"PendingJobs", "Resources"}.issubset(row.get("values", {}))]
         if len(owner_transactions) != 1:
-            raise AssertionError("expected exactly one actual owner TransactSetAndWait")
+            raise AssertionError("expected exactly one actual owner TransactSetByInfoAndWait")
         checkpoint = {
             "storedBytes": len(stored_checkpoint.encode("utf-8")),
             "storedCredits": sum(value_credits(records[key]) for key in checkpoint_keys),
@@ -797,6 +809,8 @@ def _restore_authored_scheduler(case: Any) -> None:
         "DungeonCombatCatalogLogic",
         "HeadlessCombatLoadoutCatalogLogic",
         "CombatSkillCatalogLogic",
+        "MonsterSkillCatalogLogic",
+        "MonsterSkillCombatLogic",
         "SkillMasteryScalingLogic",
         "CombatFormulaLogic",
         "CombatColliderLogic",
@@ -817,6 +831,7 @@ def _restore_authored_scheduler(case: Any) -> None:
         "SkillEconomyCatalogLogic",
         "SkillGrowthRuleCatalogLogic",
         "SkillDefinitionCatalogLogic",
+        "SkillSelectionPolicyLogic",
         "CharacterLifecycleCatalogLogic",
         "GrowthItemCatalogLogic",
         "ResourceLedgerCatalogLogic",
@@ -897,6 +912,7 @@ def _restore_authored_scheduler(case: Any) -> None:
     # PresentationAssetCatalogLogic; the Lua harness has no engine Logic base.
     case.lua.globals()._PresentationAssetCatalogLogic.IsServer = lambda _: True
     case.lua.globals()._GrowthItemCatalogLogic.IsServer = lambda _: True
+    case.lua.globals()._MonsterSkillCatalogLogic.IsServer = lambda _: True
 
 
 def _storage_summary(events: list[dict]) -> dict:
@@ -911,7 +927,7 @@ def _storage_summary(events: list[dict]) -> dict:
             credits = len(event.get("keys", []))
         else:
             credits = sum(max(1, math.ceil(int(size) / 4000)) for size in event.get("values", {}).values())
-            if method == "TransactSetAndWait":
+            if method in ("TransactSetAndWait", "TransactSetByInfoAndWait"):
                 credits *= 2
         totals[group] += credits
         phase = by_phase.setdefault(event.get("phase", ""), {"Get": 0, "Set": 0, "Delete": 0, "calls": 0})
@@ -1065,6 +1081,13 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
         live_account = _prepare_account_components(case, account_bridge)
         if live_account["squadId"] != dispatch["squadId"]:
             raise AssertionError("live account active squad changed after dispatch handoff")
+    # Account hydration reloads the codec class. Apply the comparison selectors
+    # afterwards so the baseline cannot silently inherit the current writer default.
+    full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
+    full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
+    if "_inlineSessionBodyLimitBytes" in dispatch:
+        case.lua.globals()._LiveAutoExplorationApplicationLogic.InlineSessionBodyLimitBytes = int(
+            dispatch["_inlineSessionBodyLimitBytes"])
     lua, g = case.lua, case.lua.globals()
     g.authoredPendingInput = dispatch["_pending"]
     g.authoredResourcesInput = dispatch["_resources"]
@@ -1412,6 +1435,8 @@ def run_authored_takeover(dispatch: dict, *, max_commands: int = 192) -> dict:
     live_account = _prepare_account_components(case, account_bridge)
     if live_account["squadId"] != dispatch["squadId"]:
         raise AssertionError("takeover account active squad changed after dispatch handoff")
+    full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
+    full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
 
     lua, g = case.lua, case.lua.globals()
     g.authoredPendingInput = dispatch["_pending"]

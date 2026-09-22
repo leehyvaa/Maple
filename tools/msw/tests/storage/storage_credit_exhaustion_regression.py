@@ -285,7 +285,7 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
         ''')
 
     def test_global_mail_register_exhaustion_stops_outer_loop(self):
-        self.install_outer_retry_ports("", 1000002)
+        self.install_outer_retry_ports('{"schemaVersion":1,"revision":0,"campaigns":[]}')
         self.sequence("update_codes", [1000005, 0, 0])
         result = self.global_mail.Register(self.global_mail, "tpl", "campaign-a")
         self.assert_exhausted(result, "STORAGE_UPDATE_FAILED")
@@ -306,7 +306,7 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
         self.assertEqual(self.counts()["waits"], 2)
 
     def test_personal_mail_queue_exhaustion_stops_outer_loop(self):
-        self.install_outer_retry_ports("", 1000002)
+        self.install_outer_retry_ports('{"schemaVersion":2,"revision":0,"deliveries":[],"receipts":{"schemaVersion":1}}')
         self.sequence("update_codes", [1000005, 0, 0])
         result = self.personal_mail.Queue(
             self.personal_mail, "user-a", "tpl", "delivery-a", 0
@@ -373,7 +373,7 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
         self.assertEqual(self.counts()["waits"], 0)
 
     def test_liveops_mutate_exhaustion_stops_outer_loop(self):
-        self.install_outer_retry_ports("", 1000002)
+        self.install_outer_retry_ports('{"schemaVersion":1,"revision":0,"items":{"schemaVersion":1}}')
         self.sequence("update_codes", [1000005, 0, 0])
         result = self.liveops.Mutate(
             self.liveops, "LIVEOPS_CONFIG_STORAGE_NAME", "state", "item-a",
@@ -385,7 +385,7 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
         self.assertEqual(self.counts()["waits"], 0)
 
     def test_liveops_mutate_conflict_keeps_three_outer_attempts(self):
-        self.install_outer_retry_ports("", 1000002)
+        self.install_outer_retry_ports('{"schemaVersion":1,"revision":0,"items":{"schemaVersion":1}}')
         self.sequence("update_codes", [2000000, 2000000, 2000000])
         result = self.liveops.Mutate(
             self.liveops, "LIVEOPS_CONFIG_STORAGE_NAME", "state", "item-a",
@@ -396,6 +396,67 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
         self.assertEqual(self.counts()["get"], 3)
         self.assertEqual(self.counts()["update"], 3)
         self.assertEqual(self.counts()["waits"], 2)
+
+    def install_liveops_creation_ports(self, ticket=1):
+        self.install_outer_retry_ports("", 1000002)
+        self.lua.globals().initialization_ticket = ticket
+        self.lua.execute('''
+            _DataStorageService.GetSortableDataStorage=function(_,name)
+                assert(name=='DE_LIVEOPS_INIT_V1')
+                return {IncreaseAndWait=function(_,key,delta)
+                    assert(key=='override:test-store:state' and delta==1)
+                    return 0,initialization_ticket
+                end}
+            end
+            native.UpdateAndWait=function()
+                update_calls=update_calls+1
+                return 1000002,''
+            end
+            native.SetAndWait=function(_,key,value)
+                set_calls=set_calls+1
+                created_value=value
+                return nextCode(set_codes,set_calls,0)
+            end
+        ''')
+
+    def create_liveops_item(self):
+        return self.liveops.Mutate(self.liveops, "LIVEOPS_CONFIG_STORAGE_NAME",
+                                   "state", "item-a", self.lua.table_from({"enabled": True}), False)
+
+    def test_liveops_first_write_uses_elected_creation_not_update(self):
+        self.install_liveops_creation_ports()
+        result = self.create_liveops_item()
+        self.assertTrue(result.ok)
+        self.assertEqual(result.revision, 1)
+        self.assertEqual(self.counts()["set"], 1)
+        self.assertEqual(self.counts()["update"], 0)
+        self.assertTrue(self.lua.eval('_HttpService:JSONDecode(created_value).items["item-a"].enabled'))
+
+    def test_liveops_non_elected_writer_never_overwrites(self):
+        self.install_liveops_creation_ports(ticket=2)
+        result = self.create_liveops_item()
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, "LIVEOPS_INITIALIZATION_PENDING")
+        self.assertEqual(self.counts()["set"], 0)
+        self.assertEqual(self.counts()["update"], 0)
+
+    def test_liveops_uncertain_creation_does_not_retry_unconditional_set(self):
+        self.install_liveops_creation_ports()
+        self.sequence("set_codes", [1000004, 0])
+        result = self.create_liveops_item()
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, "LIVEOPS_INITIALIZATION_UNCONFIRMED")
+        self.assertEqual(self.counts()["set"], 1)
+        self.assertEqual(self.counts()["update"], 0)
+        self.assertEqual(self.counts()["waits"], 0)
+
+    def test_liveops_missing_update_error_is_not_reported_as_conflict(self):
+        self.install_outer_retry_ports('{"schemaVersion":1,"revision":1,"items":{"schemaVersion":1}}')
+        self.sequence("update_codes", [1000002, 1000002, 1000002])
+        result = self.create_liveops_item()
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, "STORAGE_UPDATE_FAILED")
+        self.assertEqual(result.nativeCode, 1000002)
 
     def install_audit_append_ports(self):
         self.install_outer_retry_ports("", 1000002)
@@ -408,6 +469,61 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
                 end}
             end
         ''')
+
+    def test_mail_initializer_creates_only_elected_scoped_document(self):
+        self.lua.execute('''
+            election_ticket=1
+            _DataStorageService.GetSortableDataStorage=function(_,name)
+                assert(name=='DE_MAIL_INIT_V1')
+                return {IncreaseAndWait=function() return 0,election_ticket end}
+            end
+            _DataStorageService.GetGlobalDataStorage=function() return native end
+        ''')
+        result = self.shared.InitializeMailDocument(self.shared, "DE_GLOBAL_MAIL_V1", "campaigns", "payload")
+        self.assertTrue(result.ok)
+        self.assertEqual(self.counts()["set"], 1)
+        self.lua.globals().election_ticket = 2
+        result = self.shared.InitializeMailDocument(self.shared, "DE_GENERAL_MAIL_DELIVERY_V1", "recipient:test", "payload")
+        self.assertFalse(result.ok)
+        self.assertEqual(self.counts()["set"], 1)
+        result = self.shared.InitializeMailDocument(self.shared, "account", "session", "payload")
+        self.assertEqual(result.code, "MAIL_INITIALIZER_SCOPE_INVALID")
+        self.assertEqual(self.counts()["set"], 1)
+
+    def test_mail_initializer_timeout_never_repeats_set(self):
+        self.lua.execute('''
+            _DataStorageService.GetSortableDataStorage=function()
+                return {IncreaseAndWait=function() return 0,1 end}
+            end
+            _DataStorageService.GetGlobalDataStorage=function() return native end
+        ''')
+        self.sequence("set_codes", [1000004, 0])
+        result = self.shared.InitializeMailDocument(self.shared, "DE_GLOBAL_MAIL_V1", "campaigns", "payload")
+        self.assertEqual(result.code, "MAIL_INITIALIZATION_UNCONFIRMED")
+        self.assertEqual(self.counts()["set"], 1)
+        self.assertEqual(self.counts()["waits"], 0)
+
+    def test_empty_delivery_queue_encodes_with_native_empty_table_rejection(self):
+        queue = self.h.load_class("PersonalMailQueueStorageLogic")
+        self.lua.execute('''
+            original_encode=_HttpService.JSONEncode
+            _HttpService.JSONEncode=function(self,value)
+                local function rejectEmpty(item)
+                    if type(item)~='table' then return end
+                    assert(next(item)~=nil,'LuaTableToJsonType.UnknownType')
+                    for _,child in pairs(item) do rejectEmpty(child) end
+                end
+                rejectEmpty(value)
+                return original_encode(self,value)
+            end
+        ''')
+        state = self.lua.eval('{schemaVersion=2,revision=4,deliveries={},receipts={schemaVersion=1,delivered=123}}')
+        encoded = queue.EncodeState(queue, state)
+        import json
+        decoded = json.loads(encoded)
+        self.assertEqual(decoded["deliveries"], [])
+        self.assertEqual(decoded["receipts"]["delivered"], 123)
+        self.assertEqual(decoded["revision"], 4)
 
     def test_operator_audit_append_exhaustion_stops_without_retry(self):
         self.install_audit_append_ports()

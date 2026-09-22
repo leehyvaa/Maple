@@ -443,11 +443,21 @@ RunHistory는 `RUN_HISTORY_TEXT_KEYS_1`의 68개 고정 속성 별칭을 재사�
 
 ### 탐험 전투 재생과 분할 체크포인트
 
+`PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes=true`가 현재 기본값이다. ActiveRun의 기존 v4 별칭 JSON을 무손실 압축하되 실제 4000바이트 단위 크레딧 구간이 낮아질 때만 `ACTIVE_RUN_PACKED_8191_1`을 선택한다. 작은 값·압축 이득이 없는 값·작업량/크기 상한을 넘는 값은 기존 형식을 유지한다. 입력 상한 280000바이트, 탐색 창 8191바이트, 후보 4개와 작업량 1000000 제한을 유지한다. 읽을 때 envelope 필드·길이·체크섬·Base64·내부 코덱을 검증하고 중첩 포장이나 다른 도메인으로의 사용을 거부한다. 체크섬은 손상 검출용이며 권한 판정을 대신하지 않는다. writer를 끄더라도 이미 저장된 packed 값을 읽는 reader는 유지한다. v4 writer는 유지하고 v5 writer는 비활성 상태다.
+
+`PersistenceTextKeyCodecLogic.EncodePayload`는 JSON·schema 검증을 마친 원문에서 별칭 키를 치환한다. 모든 값을 Lua로 재직렬화하는 중복 작업을 없애되 알 수 없는 필드·문자열·숫자·배열을 보존한다. ASCII Unicode escape에 숨은 별칭 접두사는 별도의 검사 문자열에서 확인하며 저장 원문의 escape는 바꾸지 않는다. 저장 시점·확정 순서·RNG·화물·중복 명령 영수증은 이 최적화로 변경하지 않는다.
+
+압축 검색은 가능한 구간에서 `string.byte`로 8바이트를 함께 읽고 기존 순서대로 비교한다. 첫 불일치에서 멈추며 바이트별 비교 횟수·작업량 상한·출력 형식은 기존과 같다. 구간 끝 또는 작업량 한계 부근은 기존 1바이트 경로를 사용한다. 사전의 최대 크기 집계는 단순 비교로 처리하여 반복 `math.max` 호출을 줄인다.
+
+체크섬도 8바이트씩 합산하고 Base64 인코딩은 한 번에 3바이트를 읽어 64개 문자 표를 재사용한다. 복원기는 256개 바이트 문자를 재사용하며 512바이트마다 Adler 합을 나머지 연산으로 줄인다. 정수 정밀도·기존 체크섬·압축 바이트열·오류 검사는 유지한다. `DecodePayload`는 현재 writer의 정확한 헤더인 경우 payload JSON 구간을 따로 파싱해 검증한 뒤 그 원문에서 별칭을 복원하여 스칼라마다 다시 직렬화하는 비용을 줄인다. 비표준 헤더·추가/중복 envelope 필드·Unicode escape가 있는 저장본은 기존 `EncodeJsonTable` 경로로 처리한다.
+
 수동 전투의 ActiveRun.run.pendingBattle은 battleId와 서버 전용 storageKey를 보관한다. 재생 원문은 `battle-replay:<battleId>`에 먼저 저장하고, 참조와 전투 결과를 같은 ActiveRun commit으로 확정한 뒤 공개한다. 원문은 JSON-safe 정규화 후 290000바이트 이하만 허용하며 ACK commit 성공 후 삭제한다. ACK는 `lastAcknowledgedBattleId`를 남기고 피해·화물 변경을 반복하지 않는다.
+
+`ExplorationBattleReplayPersistenceLogic.Load`는 플레이어 엔티티의 `PlayerRunStateComponent._T.pendingBattleReplay` 한 항목에 읽기·schema/runId/battleId 검증을 통과한 불변 기록을 보관한다. ProfileCode·runId·battleId·storageKey가 모두 일치하는 재조회만 DB 읽기를 생략하며 결과는 항상 분리 복사한다. 실패는 재조회하고, `RestorePayload`가 ACK·재수화·롤백 때 캐시를 제거한다. 동일 JSON 복원도 제거 대상이며 제거 전 시작된 읽기가 뒤늦게 캐시를 복원하지 않는다. 캐시는 영속 데이터가 아니며 기존 키·크기 한도·저장/ACK 순서·보상 계약은 유지한다.
 
 자동 진행은 `PendingJobs`의 소대별 job에 있는 `liveCheckpoint`에 `{prefix, count, bytes}` 참조를 보관한다. `ExplorationCheckpointStorageLogic`은 `exploration-checkpoint:` 접두사의 불변 레코드에 UTF-8 경계를 지킨 280000바이트 이하 청크를 최대 8개 저장한다. 새 본문 저장 성공 후 소유 aggregate의 참조를 commit하며, 조회는 청크 개수·누락·총 바이트 수·코덱을 검증한다. 교체된 참조는 commit 뒤 정리한다. 저장 도중 서버가 비정상 종료되어 어떤 aggregate도 참조하지 않는 임시 레코드는 남을 수 있으며 자동 청소는 미구현이다. 이 레코드는 탐험 복원·보상 판정에 사용하지 않는다.
 
-추가 읽기 형식은 정확히 두 필드인 `{kind="LIVE_INLINE_V1", body=<ActiveRun codec 원문 문자열>}`이다. `InlineSessionWritesEnabled=false`가 소스 기본값이며 기존 reader가 정리되기 전에는 writer를 켜지 않는다. 원문은 1~32768 UTF-8 바이트, 복원 논리 JSON은 196608바이트 이하이고 jobId/runId·schema·요약 카운터·전투 확인/구간/참조·마지막 본문 binding을 검증한다. 클라이언트에는 inline 원문과 물리 참조를 모두 보내지 않는다. PendingJobs의 warn/max(49152/65536B)는 늘리지 않는다. 최종 owner의 다른 작업·영수증과 JSON 문자열 escape를 포함해 저장 비용/크기를 비교하고 적합하지 않으면 기존 물리 main을 쓴다.
+추가 읽기 형식은 정확히 두 필드인 `{kind="LIVE_INLINE_V1", body=<ActiveRun codec 원문 문자열>}`이다. `InlineSessionWritesEnabled=true`, `InlineSessionBodyLimitBytes=49152`가 소스 기본값이다. reader 상한은 49152바이트로 고정하고 writer 상한만 낮출 수 있다. 배포 대상의 reader는 49152바이트까지의 LIVE_INLINE_V1을 지원해야 하며 writer 롤백 중에도 reader를 유지한다. 원문은 1~49152 UTF-8 바이트, 복원 논리 JSON은 196608바이트 이하이고 jobId/runId·schema·요약 카운터·전투 확인/구간/참조·마지막 본문 binding을 검증한다. 클라이언트에는 inline 원문과 물리 참조를 모두 보내지 않는다. PendingJobs의 warn/max(49152/65536B)는 늘리지 않는다. 최종 owner의 다른 작업·영수증과 JSON 문자열 escape를 포함해 저장 비용/크기를 비교하고 적합하지 않으면 기존 물리 main을 쓴다. 실제 허용 본문은 최종 owner 메타데이터가 차지하는 만큼 reader 상한보다 작다.
 
 다른 시설·스카우트 등의 저장이 owner 경고/최대 한도를 넘기면 coordinator/독점 bootstrap 안에서 inline 본문들을 불변 main으로 준비하고, 준비 중의 원래 PayloadJson이 바뀌지 않았을 때만 owner 초안을 교체한다. 소유 저장을 시도하지 않았고 현재 초안이 정확히 준비한 초안인 경우에만 원문 복원 후 새 main을 정리한다. 소유 저장 결과가 불확실하거나 후속 변경이 있으면 준비 본문을 보존한다. 단일 양성 validation memo는 동일 raw body와 jobId에서만 decode를 재사용하며 형식 검사는 매번 수행한다. 복구 snapshot과 오프라인 inventory도 inline body 내부의 replay 참조를 따라간다. writer를 끄더라도 inline reader는 제거하지 않는다.
 
