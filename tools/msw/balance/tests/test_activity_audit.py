@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -123,6 +124,31 @@ class ActivityAuditTests(unittest.TestCase):
             account_path.write_text(account_path.read_text(encoding="utf-8") + " ", encoding="utf-8")
             with self.assertRaisesRegex(InputError, "hash mismatch"):
                 audit_cohort(root)
+
+    def test_input_invalidated_cohort_is_not_a_complete_evidence_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            source_status = "INVALIDATED_INPUT_CHANGED_DURING_EXECUTION"
+            self._publish(root, _base_account(), status=source_status)
+            result = audit_cohort(root)
+        self.assertEqual(result["status"], "INVALID_EVIDENCE_INTEGRITY")
+        self.assertIn(source_status, result["integrity_errors"])
+        self.assertEqual(result["source"]["cohort_status"], source_status)
+        # Valid shard hashes still permit diagnostic observations, not approval
+        # of a run whose source/tool/bank contract changed during execution.
+        self.assertEqual(result["profiles"][0]["completed_expeditions"], 1)
+
+    def test_cli_rejects_invalidated_input_without_rewriting_source_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name) / "cohort"
+            self._publish(root, _base_account(), status="INVALIDATED_INPUT_CHANGED_DURING_EXECUTION")
+            manifest = root / "cohort_manifest.json"
+            before = manifest.read_bytes()
+            destination = root.parent / "audit.json"
+            self.assertEqual(main([str(root), "--output", str(destination)]), 4)
+            self.assertEqual(json.loads(destination.read_text(encoding="utf-8"))["status"],
+                             "INVALID_EVIDENCE_INTEGRITY")
+            self.assertEqual(manifest.read_bytes(), before)
 
     def test_parent_error_descriptor_stays_unknown_and_has_no_final_ledger(self) -> None:
         with tempfile.TemporaryDirectory() as name:

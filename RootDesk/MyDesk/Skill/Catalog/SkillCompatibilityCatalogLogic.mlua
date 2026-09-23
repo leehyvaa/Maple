@@ -52,7 +52,11 @@ script SkillCompatibilityCatalogLogic extends Logic
 			elseif migrationRuleId == "LEGACY_SLOT_V1" then legacySlot[sourceId] = true end
 		end
 		for sourceId, targetId in pairs(aliases) do
-			if sourceClass[targetId] ~= nil and sourceClass[targetId] ~= sourceClass[sourceId] then
+			if sourceClass[targetId] == nil then
+				log_error("DE-SKILL COMPATIBILITY_ALIAS_TARGET_MISSING source=" .. tostring(sourceId))
+				return false
+			end
+			if sourceClass[targetId] ~= sourceClass[sourceId] then
 				log_error("DE-SKILL COMPATIBILITY_ALIAS_CLASS_MISMATCH source=" .. tostring(sourceId))
 				return false
 			end

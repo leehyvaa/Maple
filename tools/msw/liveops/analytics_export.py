@@ -25,9 +25,35 @@ MAX_UNCOMPRESSED = 2 * 1024 * 1024 * 1024
 READ_CHUNK = 1024 * 1024
 
 
+def _sqlite_source_paths(source):
+    source = Path(source).resolve()
+    return tuple(Path(str(source) + suffix) for suffix in ('', '-wal', '-shm', '-journal'))
+
+
+def _within(path, parent):
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def _assert_export_source_safe(source, output_zip):
+    output_zip = Path(output_zip)
+    output = output_zip.resolve()
+    partial = output_zip.with_suffix(output_zip.suffix + '.partial').resolve()
+    work = output_zip.with_suffix('.work').resolve()
+    for protected in _sqlite_source_paths(source):
+        if protected == output or protected == partial or _within(protected, work):
+            raise ContractError('EXPORT_SOURCE_COLLISION')
+
+
 def backup_database(source, destination):
     source = Path(source)
     destination = Path(destination)
+    destination_resolved = destination.resolve()
+    if destination_resolved in _sqlite_source_paths(source):
+        raise ContractError('BACKUP_SOURCE_COLLISION')
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists():
         destination.unlink()
@@ -60,6 +86,7 @@ def _documents_from_archive(path, world, environment):
 
 
 def build_package(source_db, output_zip, profile, secret, world, environment, app_dir=None):
+    _assert_export_source_safe(source_db, output_zip)
     output_zip = Path(output_zip)
     work = output_zip.with_suffix('.work')
     if work.exists():
@@ -123,7 +150,7 @@ def build_package(source_db, output_zip, profile, secret, world, environment, ap
     payload_files = [path for path in work.rglob('*') if path.is_file()]
     for path in payload_files:
         relative = path.relative_to(work).as_posix()
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        digest = _file_hash(path)
         manifest['files'].append({'path': relative, 'bytes': path.stat().st_size, 'sha256': digest})
     manifest_bytes = canonical(manifest).encode('utf-8')
     (work / 'manifest.json').write_bytes(manifest_bytes)
@@ -193,8 +220,16 @@ def verify_package(path):
             item = listed.get(info.filename)
             if item is None:
                 raise ContractError('ZIP_UNLISTED')
-            payload = archive.read(info.filename)
-            if len(payload) != item['bytes'] or hashlib.sha256(payload).hexdigest() != item['sha256']:
+            digest = hashlib.sha256()
+            size = 0
+            with archive.open(info) as payload:
+                while True:
+                    chunk = payload.read(READ_CHUNK)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    digest.update(chunk)
+            if size != item['bytes'] or digest.hexdigest() != item['sha256']:
                 raise ContractError('FILE_HASH')
         if 'data/analytics.sqlite' not in listed:
             raise ContractError('DATA_MISSING')
@@ -202,12 +237,19 @@ def verify_package(path):
 
 
 def export_sqlite_from_package(package, destination):
-    manifest = verify_package(package)
+    package_resolved = Path(package).resolve()
     destination = Path(destination)
-    with zipfile.ZipFile(package) as archive:
-        payload = archive.read('data/analytics.sqlite')
     partial = destination.with_suffix(destination.suffix + '.partial')
-    partial.write_bytes(payload)
+    if package_resolved in {destination.resolve(), partial.resolve()}:
+        raise ContractError('EXPORT_SOURCE_COLLISION')
+    manifest = verify_package(package)
+    with zipfile.ZipFile(package) as archive:
+        with archive.open('data/analytics.sqlite') as source, partial.open('wb') as target:
+            while True:
+                chunk = source.read(READ_CHUNK)
+                if not chunk:
+                    break
+                target.write(chunk)
     db = open_ready(partial)
     db.close()
     os.replace(partial, destination)

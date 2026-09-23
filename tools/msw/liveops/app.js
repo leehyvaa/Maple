@@ -6,6 +6,8 @@ const screens = [
   ['accounts', '사용자·계정'], ['collection', '컬렉션'], ['data_status', '데이터 관리']
 ];
 const $ = id => document.getElementById(id);
+const bannerElement = $('banner');
+const defaultBanner = bannerElement ? bannerElement.textContent : '';
 let token = (location.hash || '').replace(/^#/, '');
 try {
   // The fragment is removed below; keep this tab's capability across reloads.
@@ -110,19 +112,32 @@ function setup(ready) {
   $('apply').onclick = () => render().catch(show);
   $('previousPage').onclick = () => changePage(-1).catch(show);
   $('nextPage').onclick = () => changePage(1).catch(show);
-  $('csv').onclick = () => api('/api/reports/create', {metric_id: screen, filters: filters(), format: 'csv'}).then(save).catch(show);
-  $('report').onclick = () => api('/api/reports/create', {metric_id: screen, filters: filters(), format: 'html'}).then(payload => save(payload, 'report.html', 'text/html')).catch(show);
-  $('demo').onclick = () => api('/api/dataset/open', {kind: 'demo'}).then(() => { $('banner').textContent = 'SYNTHETIC_TEST_ONLY 데모 자료입니다.'; return render(); }).catch(show);
+  $('csv').onclick = () => createReport('csv');
+  $('report').onclick = () => createReport('html', 'report.html', 'text/html');
+  $('demo').onclick = () => api('/api/dataset/open', {kind: 'demo'}).then(payload => { setDatasetLabel(payload.label); return render(); }).catch(show);
   $('shutdown').onclick = () => api('/api/shutdown', {}).catch(show);
   $('file').onchange = () => {
     const file = $('file').files[0];
     if (!file) return;
     fetch('/api/dataset/open', {method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Analytics-Capability': token}, body: file})
-      .then(response => response.json()).then(payload => { if (!payload.ok) throw Error(payload.message || payload.code); return render(); }).catch(show);
+      .then(response => response.json()).then(payload => { if (!payload.ok) throw Error(payload.message || payload.code); setDatasetLabel(payload.label); return render(); }).catch(show);
   };
   setInterval(() => { if (token) fetch('/api/heartbeat', {method: 'POST', headers: headers(), body: '{}'}); }, 20000);
   if (ready) render().catch(show);
   else $('quality').textContent = '자료를 열거나 데모 보기를 누르세요.';
+}
+function currentReportQuery(format) {
+  if (!pageState || pageState.query.metric_id !== screen) throw Error('현재 화면 조회가 완료된 뒤 보고서를 저장하세요.');
+  return {metric_id: pageState.query.metric_id, filters: {...pageState.query.filters}, format};
+}
+function createReport(format, name, type) {
+  let query;
+  try { query = currentReportQuery(format); }
+  catch (error) { show(error); return; }
+  api('/api/reports/create', query).then(payload => save(payload, name, type)).catch(show);
+}
+function setDatasetLabel(label) {
+  $('banner').textContent = label === 'SYNTHETIC_TEST_ONLY' ? 'SYNTHETIC_TEST_ONLY 데모 자료입니다.' : label && label !== 'UNKNOWN' ? label : defaultBanner;
 }
 function save(payload, name, type) {
   const blob = new Blob([payload.body], {type: type || 'text/csv;charset=utf-8'});
@@ -131,7 +146,7 @@ function save(payload, name, type) {
 }
 function show(error) { $('quality').textContent = error.message || String(error); }
 fetch('/api/health').then(response => response.json()).then(payload => {
-  if (payload.label && payload.label !== 'UNKNOWN') $('banner').textContent = payload.label;
+  setDatasetLabel(payload.label);
   setup(payload.ready === true);
 }).catch(show);
 

@@ -7,15 +7,15 @@ purpose is content-length planning, not certification of the automatic AI.
 """
 from __future__ import annotations
 
-import gzip
 import json
 import math
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from .catalog_snapshot import CatalogSnapshot, InputError, read_json, write_json
+from .cohort_runner import file_hash, iter_account_events, verify_commit
 from .report import write_csv
 from .scenario_schema import validate_scenario
 
@@ -405,34 +405,78 @@ def _expected_target_mana_resources(snapshot: CatalogSnapshot, dungeon: dict[str
     return dict(result)
 
 
-def _iter_reference_expeditions(reference: Path):
+def _validated_reference_manifest(reference: Path) -> dict[str, Any]:
     manifest_path = reference / "cohort_manifest.json"
     if not manifest_path.is_file():
         raise InputError("Good-player reference must be a completed cohort directory")
     manifest = read_json(manifest_path)
     if manifest.get("status") != "COMPLETE_WITH_DECLARED_ASSUMPTIONS":
         raise InputError("Good-player reference cohort must be complete")
-    for job in manifest.get("jobs", []):
-        descriptor = (manifest.get("committed") or {}).get(job["job_id"])
+    jobs = manifest.get("jobs")
+    committed = manifest.get("committed")
+    if not isinstance(jobs, list) or not jobs or not isinstance(committed, dict):
+        raise InputError("Reference cohort must contain planned jobs and committed shards")
+    for job in jobs:
+        if not isinstance(job, dict) or not isinstance(job.get("job_id"), str) or not job["job_id"]:
+            raise InputError("Reference cohort contains an invalid planned job")
+        descriptor = committed.get(job["job_id"])
         if not isinstance(descriptor, dict):
             raise InputError("Reference cohort has an uncommitted planned account")
-        event_path = reference / descriptor["directory"] / "events.jsonl.gz"
-        with gzip.open(event_path, "rt", encoding="utf-8") as stream:
-            for line in stream:
-                event = json.loads(line)["event"]
-                if event.get("kind") == "EXPEDITION" and event.get("delta") == 1:
-                    yield job, event
+        directory = descriptor.get("directory")
+        files = descriptor.get("files")
+        event_count = descriptor.get("event_count")
+        if not isinstance(directory, str) or not directory.strip():
+            raise InputError("Reference cohort committed shard requires a directory")
+        if not isinstance(files, dict) or any(
+                not isinstance(files.get(name), str) or not files[name].strip()
+                for name in ("account.json", "events.jsonl.gz")):
+            raise InputError("Reference cohort committed shard requires account and event hashes")
+        if isinstance(event_count, bool) or not isinstance(event_count, int) or event_count < 0:
+            raise InputError("Reference cohort committed shard requires a nonnegative event_count")
+        verify_commit(reference, descriptor)
+    return manifest
 
 
-def build_reference_rows(snapshot: CatalogSnapshot, reference: Path, safe_escape_probability: float) -> list[dict[str, Any]]:
+def _reference_manifest_identity(reference: Path) -> tuple[dict[str, Any], str]:
+    manifest_path = reference / "cohort_manifest.json"
+    if not manifest_path.is_file():
+        raise InputError("Good-player reference must be a completed cohort directory")
+    manifest_hash = file_hash(manifest_path)
+    manifest = _validated_reference_manifest(reference)
+    if not manifest_path.is_file() or file_hash(manifest_path) != manifest_hash:
+        raise InputError("Reference cohort manifest changed during validation")
+    return manifest, manifest_hash
+
+
+def _verify_reference_unchanged(reference: Path, expected_manifest_hash: str) -> dict[str, Any]:
+    manifest_path = reference / "cohort_manifest.json"
+    if not manifest_path.is_file() or file_hash(manifest_path) != expected_manifest_hash:
+        raise InputError("Reference cohort manifest changed during projection")
+    manifest = _validated_reference_manifest(reference)
+    if not manifest_path.is_file() or file_hash(manifest_path) != expected_manifest_hash:
+        raise InputError("Reference cohort manifest changed during projection")
+    return manifest
+
+
+def _iter_reference_expeditions(reference: Path, manifest: dict[str, Any] | None = None):
+    manifest = manifest if manifest is not None else _validated_reference_manifest(reference)
+    for job in manifest["jobs"]:
+        descriptor = manifest["committed"][job["job_id"]]
+        for event in iter_account_events(reference, descriptor):
+            if event.get("kind") == "EXPEDITION" and event.get("delta") == 1:
+                yield job, event
+
+
+def build_reference_rows(snapshot: CatalogSnapshot, reference: Path, safe_escape_probability: float,
+                         reference_manifest: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    reference_manifest = reference_manifest if reference_manifest is not None else _validated_reference_manifest(reference)
     if _uses_activity_xp(snapshot):
-        reference_manifest = read_json(reference / "cohort_manifest.json")
         if reference_manifest.get("contract", {}).get("snapshot_id") != snapshot.snapshot_id:
             raise InputError("활동 경험치 기준 자료와 현재 DB가 다릅니다. 변경한 DB로 실제 탐험 기준 자료를 다시 생성하세요.")
     resource_weights, equipment_exp, grade_exp = _settlement_rules(snapshot)
     mana_rates = {str(k): int(v) for k, v in _settlement_json_rule(snapshot, "MANA_STONE_EXCHANGE_RATES").items()}
     rows = []
-    for job, event in _iter_reference_expeditions(reference):
+    for job, event in _iter_reference_expeditions(reference, reference_manifest):
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
         terminal = details.get("terminal") if isinstance(details.get("terminal"), dict) else {}
         if _uses_activity_xp(snapshot) and (terminal.get("xpCargoSources", {}).get("experienceSettlement", {})
@@ -471,14 +515,16 @@ def build_reference_rows(snapshot: CatalogSnapshot, reference: Path, safe_escape
     return rows
 
 
-def _reference_initial_state(reference: Path, profile_id: str) -> dict[str, Any]:
-    manifest = read_json(reference / "cohort_manifest.json")
+def _reference_initial_state(reference: Path, profile_id: str,
+                             reference_manifest: dict[str, Any] | None = None) -> dict[str, Any]:
+    manifest = reference_manifest if reference_manifest is not None else _validated_reference_manifest(reference)
     for job in manifest.get("jobs", []):
         if job.get("profile_id") != profile_id:
             continue
         descriptor = (manifest.get("committed") or {}).get(job["job_id"])
         if not isinstance(descriptor, dict):
             continue
+        verify_commit(reference, descriptor)
         account = read_json(reference / descriptor["directory"] / "account.json")
         state = account.get("initial_state")
         if isinstance(state, dict):
@@ -945,6 +991,25 @@ def _session_start_minute(profile: dict[str, Any]) -> int:
     return int(windows[0].get("start_minute", 540)) if windows else 540
 
 
+def _session_starts(scenario: dict[str, Any], profile: dict[str, Any]):
+    """Yield validated daily session starts using the account simulator's calendar rules."""
+    ordinary_windows = profile.get("login_windows") or []
+    calendar_start = scenario.get("start_utc_ms")
+    start_ms = int(calendar_start or 0)
+    absent_days = set(profile.get("absent_days", []))
+    for day in range(int(scenario["horizon_days"])):
+        if day in absent_days:
+            continue
+        weekend = False
+        if isinstance(calendar_start, int):
+            calendar_date = datetime.fromtimestamp(calendar_start / 1000, timezone.utc) + timedelta(
+                days=day, minutes=int(scenario.get("calendar_timezone_offset_minutes", 540)))
+            weekend = calendar_date.weekday() >= 5
+        windows = profile.get("weekend_login_windows", ordinary_windows) if weekend else ordinary_windows
+        for window in sorted(windows or [], key=lambda row: int(row.get("start_minute", 0))):
+            yield day, start_ms + day * DAY_MS + int(window["start_minute"]) * MINUTE_MS
+
+
 def _session_has_energy(energy: float, energy_cost: int) -> bool:
     """A competent-player session continues until the current energy is exhausted."""
     return energy + 1e-9 >= energy_cost
@@ -968,7 +1033,7 @@ def _promotion_completes_before_day_end(complete_at_ms: int, day_end_ms: int) ->
 
 def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile: dict[str, Any],
                     reference_rows: list[dict[str, Any]], safe_escape_probability: float,
-                    reference: Path) -> dict[str, Any]:
+                    reference: Path, reference_manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     samples = [row for row in reference_rows if row["profile_id"] == profile["id"]]
     if not samples:
         raise InputError(f"No reference expeditions for profile {profile['id']}")
@@ -999,7 +1064,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     dungeons = _dungeons(snapshot)
     drop_kill_cap = _number_rule(snapshot, "NORMAL_DROP_KILL_CAP")
     projected_eligible_kills = min(float(drop_kill_cap), max(0.0, mean_eligible_kills))
-    initial_state = _reference_initial_state(reference, profile["id"])
+    initial_state = _reference_initial_state(reference, profile["id"], reference_manifest)
     power_context = _initial_power_context(initial_state)
     initial_equipment_power = sum(power_context["initial_slots"]["ARMOR"] + power_context["initial_slots"]["ACCESSORY"]) \
         + sum(row["power"] for row in power_context["weapons"])
@@ -1014,6 +1079,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     account_step = _number_rule(snapshot, "EXPEDITION_LEVEL_XP_STEP")
     run_ms = int(round(float(scenario["timing"]["assumed_run_minutes"]) * MINUTE_MS))
     start_ms = int(scenario.get("start_utc_ms", 0))
+    horizon_end_ms = start_ms + int(scenario["horizon_days"]) * DAY_MS
     monthly_terms = _monthly_pass_terms(snapshot) if profile.get("monthly_pass") is True else None
     monthly_expires_at_ms = start_ms + monthly_terms["duration_ms"] if monthly_terms is not None else 0
 
@@ -1050,10 +1116,13 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     max_promotion = max(promotion_multipliers)
     expected_xp_total = 0.0
     rows = []
-    for day in range(int(scenario["horizon_days"])):
-        if day in set(profile.get("absent_days", [])):
+    exchange_day = -1
+    energy_exchanges_remaining = 0
+    for day, current_time in _session_starts(scenario, profile):
+        if current_time < previous_time:
+            # A spend-all-energy session may cover a later scheduled login.
+            # Do not rewind the clock or grant that login's resources twice.
             continue
-        current_time = start_ms + day * DAY_MS + _session_start_minute(profile) * MINUTE_MS
         day_end = start_ms + (day + 1) * DAY_MS
         if monthly_terms is not None:
             crystals, monthly_last_grant_day, granted_monthly = _apply_monthly_daily_grant(
@@ -1096,17 +1165,22 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         previous_time = current_time
 
         exchanges = 0
+        if day != exchange_day:
+            energy_exchanges_remaining = int(profile.get("energy_exchanges_per_day", 0) or 0)
+            exchange_day = day
         if exchange_rule.get("enabled") is True:
-            per_day = int(profile.get("energy_exchanges_per_day", 0) or 0)
             cost = int(exchange_rule.get("crystal_cost", 0) or 0)
             gain = int(exchange_rule.get("energy_gain", 0) or 0)
-            if cost > 0 and gain > 0:
-                exchanges = min(per_day, crystals // cost)
+            if cost > 0 and gain > 0 and energy_exchanges_remaining > 0:
+                exchanges = min(energy_exchanges_remaining, crystals // cost)
+                energy_exchanges_remaining -= exchanges
                 crystals -= exchanges * cost
                 energy += exchanges * gain
 
         session_runs = 0
-        while _session_has_energy(energy, energy_cost):
+        # Only complete expeditions belong to the observation period. This also
+        # bounds sessions whose regeneration replenishes their entire entry cost.
+        while current_time + run_ms <= horizon_end_ms and _session_has_energy(energy, energy_cost):
                 before_energy = energy
                 energy -= energy_cost
                 run_count += 1
@@ -1348,8 +1422,10 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str, 
         raise InputError("safe_escape_probability must be within 0..1")
     scenario = validate_scenario(scenario_source, snapshot)
     snapshot.verify()
-    reference_rows = build_reference_rows(snapshot, reference, safe_escape_probability)
-    profiles = [project_profile(snapshot, scenario, profile, reference_rows, safe_escape_probability, reference)
+    reference_manifest, reference_manifest_hash = _reference_manifest_identity(reference)
+    reference_rows = build_reference_rows(snapshot, reference, safe_escape_probability, reference_manifest)
+    profiles = [project_profile(snapshot, scenario, profile, reference_rows, safe_escape_probability, reference,
+                                reference_manifest)
                 for profile in scenario["profiles"]]
     report = {
         "schema_version": 1,
@@ -1372,6 +1448,7 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str, 
             "활동 경험치의 실패 분기는 실패 표본의 처치량과 각 표본의 탈출 보존율을 대상 던전 경험치에 적용합니다.",
             "채광·보스의 등급 간 예측은 기준 표본 경험치에 DB 등급별 기본값 비율을 적용한 근사이며 전투 재실행 결과가 아닙니다.",
             "Login-window duration is ignored: each play session spends all currently available energy, including same-session +100 expedition-level rewards.",
+            "Only expeditions completing within the observation horizon are projected; a continuing session skips overlapping later login windows instead of rewinding the clock.",
             "Equipment upgrades use the authored normal-equipment chance, slot/level weights and EquipmentCatalogData powerScore as an expected-inventory approximation.",
             "Before every run, the model selects the highest-recommended-power enabled dungeon that the current expected party power meets.",
             "General slot-skill matching power is included as an expected-value projection using authored slot unlocks, level offer chance/fail-streak rules, and the conservative minimum offered grade.",
@@ -1382,6 +1459,9 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str, 
         ],
         "profiles": [{k: v for k, v in row.items() if k != "run_rows"} for row in profiles],
     }
+    # Do not publish mixed inputs under the original content-addressed snapshot ID.
+    snapshot.verify()
+    _verify_reference_unchanged(reference, reference_manifest_hash)
     output.mkdir(parents=True, exist_ok=True)
     write_json(output / "good_player_report.json", report)
     write_csv(output / "reference_runs.csv", reference_rows)

@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -114,6 +115,8 @@ class Archive:
         body = encoded(doc)
         now = time.time()
         with self.connect() as db:
+            # Serialize identity checks with the writes they authorize.
+            db.execute('BEGIN IMMEDIATE')
             old = db.execute('SELECT body FROM documents WHERE id=?', (identity,)).fetchone()
             if old and old[0] != body:
                 raise ValueError('Identity collision')
@@ -149,6 +152,8 @@ class Archive:
         identity = hashlib.sha256(encoded([scope, 'DE_ANALYTICS_BATCH', doc['batchId']]).encode()).hexdigest()
         body = encoded(doc)
         with self.connect() as db:
+            # A concurrent retry must see both the committed body and receipts.
+            db.execute('BEGIN IMMEDIATE')
             old = db.execute('SELECT body FROM documents WHERE id=?', (identity,)).fetchone()
             if old:
                 if old[0] != body:
@@ -225,6 +230,10 @@ class Archive:
             return db.execute("UPDATE alerts SET state='RETRY',due=? WHERE state='BLOCKED'", (time.time(),)).rowcount
 
     def export(self, destination, world=None, environment=None):
+        source = Path(self.filename).resolve()
+        output = Path(destination).resolve()
+        if output in {Path(str(source) + suffix) for suffix in ('', '-wal', '-shm', '-journal')}:
+            raise ValueError('EXPORT_SOURCE_COLLISION')
         # Streaming NDJSON keeps large archives usable without loading them into memory.
         with self.connect() as db, open(destination, 'w', encoding='utf-8', newline='\n') as out:
             query, args = 'SELECT body FROM documents', ()
@@ -274,6 +283,9 @@ class SupportArchive:
         Path(filename).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.executescript('''
+              CREATE TABLE IF NOT EXISTS support_meta(
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS support_cases(
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 export_id TEXT NOT NULL UNIQUE,
@@ -287,6 +299,9 @@ class SupportArchive:
                 body TEXT NOT NULL);
               CREATE INDEX IF NOT EXISTS support_scope_seq ON support_cases(scope,seq);
             ''')
+            db.execute("INSERT OR IGNORE INTO support_meta(key,value) VALUES('store_id',?)",
+                       (secrets.token_hex(16),))
+            self._store_id(db)
 
     @contextmanager
     def connect(self):
@@ -298,6 +313,13 @@ class SupportArchive:
                 yield db
         finally:
             db.close()
+
+    @staticmethod
+    def _store_id(db):
+        row = db.execute("SELECT value FROM support_meta WHERE key='store_id'").fetchone()
+        if row is None or re.fullmatch(r'[0-9a-f]{32}', row[0] or '') is None:
+            raise RuntimeError('SUPPORT_STORE_ID')
+        return row[0]
 
     @staticmethod
     def validate(document):
@@ -344,6 +366,7 @@ class SupportArchive:
         received = time.time()
         identity = (scope, ticket_id, case_id, len(raw), document['checksum'], digest, body)
         with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
             previous = db.execute('''SELECT scope,ticket_id,case_id,bytes,checksum,sha256,body
                                      FROM support_cases WHERE export_id=?''', (export_id,)).fetchone()
             if previous is not None and tuple(previous) != identity:
@@ -364,13 +387,15 @@ class SupportArchive:
             raise ValueError('SUPPORT_CURSOR')
         scope = encoded([world, environment])
         with self.connect() as db:
+            store_id = self._store_id(db)
             rows = db.execute('''SELECT seq,export_id,ticket_id,case_id,received,bytes,sha256
                                  FROM support_cases WHERE scope=? AND seq>? ORDER BY seq LIMIT ?''',
                               (scope, after, limit)).fetchall()
         cases = [dict(seq=row[0], exportId=row[1], ticketId=row[2], caseId=row[3],
                       receivedAtUtcMs=round(row[4] * 1000), bytes=row[5], sha256=row[6])
                  for row in rows]
-        return {'ok': True, 'cases': cases, 'nextCursor': cases[-1]['seq'] if cases else after}
+        return {'ok': True, 'storeId': store_id, 'cases': cases,
+                'nextCursor': cases[-1]['seq'] if cases else after}
 
     def file(self, export_id):
         if not isinstance(export_id, str) or re.fullmatch(r'[A-Za-z0-9_-]{16,80}', export_id) is None:

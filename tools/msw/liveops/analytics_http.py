@@ -123,7 +123,10 @@ def make_handler(viewer):
                     self._send(200, {'ok': True, 'format': kind, 'body': text, 'quality_flags': result['quality_flags']})
                     return
                 if path == '/api/dataset/open':
-                    self._open(raw)
+                    # Imports share staging paths. Hold ownership through
+                    # publication so another request cannot replace that DB.
+                    with viewer.lock:
+                        self._open(raw)
                     return
                 if path == '/api/jobs/cancel':
                     job_id = loads_strict(raw).get('job_id')
@@ -167,7 +170,8 @@ def make_handler(viewer):
                         source.write_bytes(raw)
                         import_ndjson(destination, source, 'ANALYTICS', viewer.subject_secret)
                 viewer.data_path = destination
-                self._send(200, {'ok': True, 'dataset': 'opened'})
+                viewer.profile_label = 'UNKNOWN'
+                self._send(200, {'ok': True, 'dataset': 'opened', 'label': viewer.profile_label})
                 return
             payload = loads_strict(raw)
             kind = payload.get('kind')
@@ -187,7 +191,8 @@ def make_handler(viewer):
                 destination = viewer.root / 'data' / 'package.sqlite'
                 export_sqlite_from_package(source, destination)
                 viewer.data_path = destination
-                self._send(200, {'ok': True, 'dataset': 'package'})
+                viewer.profile_label = 'UNKNOWN'
+                self._send(200, {'ok': True, 'dataset': 'package', 'label': viewer.profile_label})
                 return
             raise ContractError('OPEN_UNSUPPORTED')
 

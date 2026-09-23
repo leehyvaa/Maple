@@ -17,6 +17,7 @@ TABLES = ("MonsterFullData", "SettlementProgressionGradeData", "LevelGrowthData"
 def publish(snapshot: CatalogSnapshot, output: Path) -> None:
     payload = {"snapshotId": snapshot.snapshot_id, "generatedAt": datetime.now().isoformat(timespec="seconds"),
                "ruleVersion": "dungeon-activity-xp-v1", "tables": {name: snapshot.rows(name) for name in TABLES}}
+    snapshot.verify()
     if "miningExpMin" not in payload["tables"]["SettlementProgressionGradeData"][0]:
         raise ValueError("Activity experience catalogs are required")
     output.mkdir(parents=True, exist_ok=True)

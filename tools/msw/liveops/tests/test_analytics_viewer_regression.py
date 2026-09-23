@@ -11,14 +11,16 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from analytics_http import Viewer, make_handler
-from analytics_store import import_documents
+from analytics_store import Importer, import_documents, open_ready
 
 
 SECRET = 'viewer-regression-synthetic-secret-32'
@@ -206,6 +208,88 @@ class ViewerRegressionTests(unittest.TestCase):
         self.assertEqual(status, 400, result)
         self.assertEqual(result['code'], 'PAYLOAD_FIELD')
         self.assertEqual(self.viewer.data_path, self.initial)
+
+    def overlapping_uploads(self, second_invalid=False):
+        # Pause only the scheduling boundary after the first real import has
+        # committed its staging DB. Both requests still use the production HTTP
+        # handler, importer, validation, SQLite and final file replacement.
+        first_staged = threading.Event()
+        second_staged = threading.Event()
+        first_published = threading.Event()
+        second_arrived = threading.Event()
+        published_events = []
+        real_finish = Importer.finish
+        real_touch = self.viewer.touch
+
+        def touch():
+            if first_staged.is_set() and not first_published.is_set():
+                second_arrived.set()
+            real_touch()
+
+        def finish(importer):
+            if not first_staged.is_set():
+                first_staged.set()
+                try:
+                    if not second_arrived.wait(3):
+                        raise AssertionError('Second HTTP request did not arrive')
+                    # A correctly serialized second request cannot stage yet.
+                    # Without serialization it replaces this very staging DB.
+                    second_staged.wait(1)
+                    result = real_finish(importer)
+                    db = open_ready(importer.output)
+                    try:
+                        published_events.extend(row[0] for row in db.execute(
+                            'SELECT occurred_at_ms FROM events ORDER BY occurred_at_ms'))
+                    finally:
+                        db.close()
+                    return result
+                finally:
+                    first_published.set()
+            second_staged.set()
+            if not first_published.wait(3):
+                raise AssertionError('First publication did not finish')
+            return real_finish(importer)
+
+        first_document = created('first')
+        first_document['events'][0]['occurred_at_utc_ms'] = 11
+        first_document['events'][0]['payload']['created_at_utc_ms'] = 11
+        second = [created('second-one'), created('second-two')]
+        for document, when in zip(second, (22, 33)):
+            document['events'][0]['occurred_at_utc_ms'] = when
+            document['events'][0]['payload']['created_at_utc_ms'] = when
+        if second_invalid:
+            second[1]['events'][0]['payload']['token'] = 'synthetic-forbidden-field'
+        with patch.object(Importer, 'finish', finish), patch.object(self.viewer, 'touch', touch):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                first = pool.submit(self.upload, json.dumps(first_document))
+                self.assertTrue(first_staged.wait(3), 'First import did not stage')
+                later = pool.submit(self.upload, json.dumps(second))
+                first_response = first.result(timeout=10)
+                second_response = later.result(timeout=10)
+        self.assertEqual(first_response[0], 200, first_response)
+        self.assertEqual(published_events, [11],
+                         'A successful upload published another request\'s data')
+        return second_response
+
+    def test_overlapping_uploads_publish_only_their_own_complete_dataset(self):
+        status, result = self.overlapping_uploads()
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.new_users(), 2)
+        db = open_ready(self.viewer.data_path)
+        try:
+            self.assertEqual([row[0] for row in db.execute(
+                'SELECT occurred_at_ms FROM events ORDER BY occurred_at_ms')], [22, 33])
+        finally:
+            db.close()
+
+    def test_overlapping_invalid_upload_preserves_first_success_and_allows_retry(self):
+        status, result = self.overlapping_uploads(second_invalid=True)
+        self.assertEqual(status, 400, result)
+        self.assertEqual(result['code'], 'PAYLOAD_FIELD')
+        self.assertEqual(self.new_users(), 1)
+        status, result = self.upload(json.dumps(created('retry')))
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.new_users(), 1)
 
     def frontend(self, assertions):
         script = FRONTEND + assertions + '\n}\nmain().catch(error => { console.error(error); process.exitCode = 1; });\n'

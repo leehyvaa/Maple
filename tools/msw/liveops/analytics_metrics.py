@@ -88,8 +88,13 @@ def journey_funnel(db, filters, cancel=None):
     names = ['account_created', 'controls_ready', 'expedition_entry_result', 'settlement_committed', 'expedition_terminal']
     rows = _events(db, names, {k: filters[k] for k in filters if k in ('from_utc_ms', 'to_utc_ms')}, cancel)
     by_user = {}
+    unattributed = 0
     for row in rows:
-        by_user.setdefault(row['subject_key'], []).append(row)
+        if not row['subject_key']:
+            # Missing owners are separate observations, not one shared user.
+            unattributed += 1
+            continue
+        by_user.setdefault((row['scope'], row['subject_key']), []).append(row)
     reached = [0 for _ in steps]
     converted_time = []
     incomplete = 0
@@ -128,10 +133,14 @@ def journey_funnel(db, filters, cancel=None):
             'from_first': None if base == 0 else reached[index] / base,
             'from_previous': None if index == 0 or reached[index - 1] == 0 else reached[index] / reached[index - 1],
         })
-    return envelope(db, 'journey_funnel', filters, ['ORDER_INCOMPLETE'] if incomplete else [], {
+    flags = ['ORDER_INCOMPLETE'] if incomplete else []
+    if unattributed:
+        flags.append('FUNNEL_SUBJECT_UNKNOWN')
+    return envelope(db, 'journey_funnel', filters, flags, {
         'incomplete_users': incomplete, 'immature_users': immature,
+        'unattributed_events': unattributed,
         'median_converted_ms': _median([v for v in converted_time if v is not None]),
-    }, output, observed_users=base)
+    }, output, observed_users=base, unknown_count=unattributed)
 
 
 def _match_step(events, step, after, first_at, window, first_run):
@@ -212,29 +221,43 @@ def content_outcomes(db, filters, cancel=None):
     if filters.get('balance_versions'):
         clauses.append('balance_version IN (%s)' % ','.join('?' for _ in filters['balance_versions']))
         args.extend(filters['balance_versions'])
+    period_filtered = filters.get('from_utc_ms') is not None or filters.get('to_utc_ms') is not None
+    excluded_unknown_time = 0
+    excluded_legacy_time_unknown = 0
+    if period_filtered:
+        unknown = db.execute(f'''SELECT COUNT(*) total,
+                                 SUM(CASE WHEN mode='LEGACY_RUN_HISTORY' THEN 1 ELSE 0 END) legacy
+                                 FROM runs WHERE {" AND ".join(clauses)} AND started_at_ms IS NULL''', args).fetchone()
+        excluded_unknown_time = unknown['total'] or 0
+        excluded_legacy_time_unknown = unknown['legacy'] or 0
     if filters.get('from_utc_ms') is not None:
-        clauses.append('(started_at_ms IS NULL OR started_at_ms>=?)')
+        clauses.append('started_at_ms>=?')
         args.append(filters['from_utc_ms'])
     if filters.get('to_utc_ms') is not None:
-        clauses.append('(started_at_ms IS NULL OR started_at_ms<?)')
+        clauses.append('started_at_ms<?')
         args.append(filters['to_utc_ms'])
     known = {'SUCCESS', 'DEFEAT', 'ESCAPE', 'CANCEL'}
     grouped = {}
     replays = db.execute("SELECT COUNT(*) FROM events WHERE event_name='replay_observation'").fetchone()[0]
     for row in db.execute(f'SELECT * FROM runs WHERE {" AND ".join(clauses)}', args):
         if row['mode'] == 'LEGACY_RUN_HISTORY':
-            key = ('LEGACY', row['dungeon_id'] or 'UNKNOWN')
+            key = ('LEGACY', row['dungeon_id'] or 'UNKNOWN', row['balance_version'] or 'UNKNOWN')
         else:
             key = (row['dungeon_id'] or 'UNKNOWN', row['balance_version'] or 'UNKNOWN')
         item = grouped.setdefault(key, {'dungeon_id': row['dungeon_id'], 'balance_version': row['balance_version'],
                                         'starts': 0, 'success': 0, 'defeat': 0, 'escape': 0, 'cancel': 0,
-                                        'unknown': 0, 'open': 0, 'legacy': row['mode'] == 'LEGACY_RUN_HISTORY'})
-        item['starts'] += 1
+                                        'unknown': 0, 'open': 0, 'legacy': row['mode'] == 'LEGACY_RUN_HISTORY',
+                                        '_started_success': 0})
+        started = row['started_at_ms'] is not None
+        if started:
+            item['starts'] += 1
         outcome = row['outcome'] or 'UNKNOWN'
         if not row['terminal_known']:
             item['open'] += 1
         elif outcome == 'SUCCESS':
             item['success'] += 1
+            if started:
+                item['_started_success'] += 1
         elif outcome == 'DEFEAT':
             item['defeat'] += 1
         elif outcome == 'ESCAPE':
@@ -245,14 +268,22 @@ def content_outcomes(db, filters, cancel=None):
             item['unknown'] += 1
         known_count = item['success'] + item['defeat'] + item['escape'] + item['cancel']
         item['terminal_success_rate'] = None if known_count == 0 else item['success'] / known_count
-        item['start_success_rate'] = None if item['starts'] == 0 else item['success'] / item['starts']
+        item['start_success_rate'] = None if item['starts'] == 0 else item['_started_success'] / item['starts']
     flags = []
     if replays:
         flags.append('REPLAY_EXCLUDED_FROM_RUNS')
     if any(item['legacy'] for item in grouped.values()):
         flags.append('LEGACY_RETAINED_SETTLEMENTS')
-    return envelope(db, 'content_outcomes', filters, flags, {'replay_observations': replays, 'known_outcomes': sorted(known)},
-                    list(grouped.values()))
+    if excluded_unknown_time:
+        flags.append('RUN_TIME_UNKNOWN_EXCLUDED')
+    rows = list(grouped.values())
+    for item in rows:
+        item.pop('_started_success', None)
+    return envelope(db, 'content_outcomes', filters, flags,
+                    {'replay_observations': replays, 'known_outcomes': sorted(known),
+                     'excluded_unknown_time': excluded_unknown_time,
+                     'excluded_legacy_time_unknown': excluded_legacy_time_unknown},
+                    rows, unknown_count=excluded_unknown_time)
 
 
 def growth_energy(db, filters, cancel=None):
@@ -342,7 +373,15 @@ def economy(db, filters, cancel=None):
     for leg in legs:
         if not leg['transfer_id']:
             continue
-        bucket = transfers.setdefault((leg['scope'], leg['transfer_id']), {'buy': False, 'sell': False, 'fee': 0})
+        key = (leg['scope'], leg['transfer_id'], leg['resource_id'])
+        bucket = transfers.setdefault(key, {'buy': False, 'sell': False, 'fee': 0,
+                                            'in': 0, 'out': 0, 'valid': True})
+        expected_direction = {'BUY': 'OUT', 'SELL': 'IN', 'FEE': 'OUT'}.get(leg['cause'])
+        if (leg['direction'] != expected_direction or not isinstance(leg['amount'], int)
+                or leg['amount'] < 0):
+            bucket['valid'] = False
+            continue
+        bucket[leg['direction'].lower()] += leg['amount']
         if leg['cause'] == 'BUY':
             bucket['buy'] = True
         elif leg['cause'] == 'SELL':
@@ -350,12 +389,19 @@ def economy(db, filters, cancel=None):
         elif leg['cause'] == 'FEE':
             bucket['fee'] += leg['amount']
     transfer_rows = []
-    for (_scope, transfer_id), bucket in transfers.items():
-        if bucket['buy'] and bucket['sell']:
-            transfer_rows.append({'transfer_id': transfer_id, 'mint': 0, 'burn': bucket['fee'], 'conservation': 'CHECKED'})
-        else:
-            transfer_rows.append({'transfer_id': transfer_id, 'mint': None, 'burn': None, 'conservation': 'UNKNOWN'})
+    for (_scope, transfer_id, resource_id), bucket in transfers.items():
+        row = {'transfer_id': transfer_id, 'resource_id': resource_id,
+               'mint': None, 'burn': None, 'conservation': 'UNKNOWN'}
+        if not bucket['valid'] or not (bucket['buy'] and bucket['sell']):
             flags.append('CONSERVATION_UNKNOWN')
+        elif bucket['in'] - bucket['out'] != -bucket['fee']:
+            # FEE is already an OUT leg. Merely observing both sides cannot
+            # certify a transfer whose actual flow differs from that fee.
+            row['conservation'] = 'MISMATCH'
+            flags.append('CONSERVATION_MISMATCH')
+        else:
+            row.update(mint=0, burn=bucket['fee'], conservation='CHECKED')
+        transfer_rows.append(row)
     identities = []
     per_txn = {}
     for leg in legs:
@@ -569,13 +615,14 @@ def overview(db, filters, cancel=None):
     for row in retain['rows']:
         if row.get('d1') not in (None, 'IMMATURE'):
             mature.append({'cohort_day': row['cohort_day'], 'd1': row['d1'], 'd7': row.get('d7')})
-    where, args = _time_where(filters)
-    created = db.execute(f"SELECT COUNT(*) FROM events WHERE event_name='account_created' AND {where}", args).fetchone()[0]
+    # Use the same known, distinct users as the first funnel step, not event rows.
+    created = funnel['observed_users']
     return envelope(db, 'overview', filters, funnel['quality_flags'] + retain['quality_flags'], {
         'new_users': created,
+        'unattributed_events': funnel['summary']['unattributed_events'],
         'funnel': funnel['rows'],
         'retention': mature,
-    }, funnel['rows'], observed_users=created)
+    }, funnel['rows'], observed_users=created, unknown_count=funnel['unknown_count'])
 
 
 def data_status(db, filters, cancel=None):

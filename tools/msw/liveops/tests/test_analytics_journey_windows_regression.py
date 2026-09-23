@@ -42,6 +42,22 @@ def started(subject, when):
                  dict(dungeon_id='d', mode='STANDARD', run_id='run-' + subject, outcome='STARTED'))
 
 
+def full_journey(subject, identity='journey'):
+    first_run = identity + '-run-1'
+    return [
+        event('account_created', identity + '-created', subject, 100,
+              dict(created_at_utc_ms=100)),
+        event('controls_ready', identity + '-ready', subject, 110,
+              dict(screen_id='HOME', client_elapsed_ms=10)),
+        event('expedition_entry_result', identity + '-start-1', subject, 120,
+              dict(dungeon_id='d', mode='STANDARD', run_id=first_run, outcome='STARTED')),
+        event('settlement_committed', identity + '-settled', subject, 130,
+              dict(run_id=first_run, settlement_id=identity + '-receipt', outcome='SUCCESS')),
+        event('expedition_entry_result', identity + '-start-2', subject, 140,
+              dict(dungeon_id='d', mode='STANDARD', run_id=identity + '-run-2', outcome='STARTED')),
+    ]
+
+
 class JourneyWindowRegressionTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -156,6 +172,80 @@ class JourneyWindowRegressionTests(unittest.TestCase):
         self.assertEqual(result['summary']['immature_users'], 1)
         self.assertEqual(result, self.funnel(window_ms=100, from_utc_ms=100, to_utc_ms=200))
         self.assertEqual(logical_fingerprint(self.db), before)
+
+    def test_missing_null_and_empty_subjects_cannot_form_a_funnel_user(self):
+        rows = full_journey(None, 'missing')
+        for row in rows:
+            row.pop('subject_ref')
+        rows += full_journey(None, 'null') + full_journey('', 'empty')
+        self.load([batch('unidentified', rows)], as_of=150)
+        before = logical_fingerprint(self.db)
+        result = calculate(self.db, 'journey_funnel', {'window_ms': 100})
+        self.assertEqual(result['observed_users'], 0)
+        self.assertEqual([row['users'] for row in result['rows']], [0] * 5)
+        self.assertTrue(all(row['from_first'] is None for row in result['rows']))
+        self.assertEqual(result['summary']['immature_users'], 0)
+        self.assertIsNone(result['summary']['median_converted_ms'])
+        self.assertEqual(result['unknown_count'], 15)
+        self.assertEqual(result['summary']['unattributed_events'], 15)
+        self.assertIn('FUNNEL_SUBJECT_UNKNOWN', result['quality_flags'])
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM events').fetchone()[0], 15)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM users').fetchone()[0], 0)
+        self.assertEqual(logical_fingerprint(self.db), before)
+
+    def test_overview_and_funnel_share_known_unique_user_population(self):
+        rows = full_journey('known', 'known') + full_journey(None, 'unknown')
+        rows.append(event('account_created', 'known-created-again', 'known', 101,
+                          dict(created_at_utc_ms=100)))
+        self.load([batch('mixed', rows)])
+        result = calculate(self.db, 'journey_funnel')
+        overview = calculate(self.db, 'overview')
+        self.assertEqual(result['observed_users'], 1)
+        self.assertEqual([row['users'] for row in result['rows']], [1] * 5)
+        self.assertEqual(result['summary']['median_converted_ms'], 40)
+        self.assertEqual(overview['summary']['new_users'], 1)
+        self.assertEqual(overview['observed_users'], 1)
+        self.assertEqual(overview['unknown_count'], 5)
+        self.assertEqual(overview['summary']['unattributed_events'], 5)
+        self.assertIn('FUNNEL_SUBJECT_UNKNOWN', overview['quality_flags'])
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM events').fetchone()[0], 11)
+
+    def test_unidentified_steps_from_different_worlds_are_not_joined(self):
+        rows = full_journey(None)
+        self.load([batch('created-world', rows[:1], world='world-a'),
+                   batch('other-world', rows[1:], world='world-b')])
+        result = calculate(self.db, 'journey_funnel')
+        self.assertEqual([row['users'] for row in result['rows']], [0] * 5)
+        self.assertEqual(result['unknown_count'], 5)
+
+    def test_unattributed_count_uses_the_same_half_open_period(self):
+        self.load([batch('period-unknown', full_journey(None))])
+        before = logical_fingerprint(self.db)
+        filters = dict(from_utc_ms=100, to_utc_ms=130)
+        for metric in ('journey_funnel', 'overview'):
+            with self.subTest(metric=metric):
+                result = calculate(self.db, metric, filters)
+                self.assertEqual(result['observed_users'], 0)
+                self.assertEqual(result['unknown_count'], 3)
+                self.assertEqual(result['summary']['unattributed_events'], 3)
+                self.assertEqual(calculate(self.db, metric, filters), result)
+        empty = calculate(self.db, 'journey_funnel', dict(from_utc_ms=200, to_utc_ms=300))
+        self.assertEqual(empty['unknown_count'], 0)
+        self.assertNotIn('FUNNEL_SUBJECT_UNKNOWN', empty['quality_flags'])
+        self.assertEqual(logical_fingerprint(self.db), before)
+
+    def test_known_scopes_and_retransmissions_keep_existing_funnel_counts(self):
+        rows = full_journey('same-profile')
+        self.load([batch('first', rows, world='world-a'),
+                   batch('retry', rows, world='world-a'),
+                   batch('other-world', rows, world='world-b')])
+        for metric in ('journey_funnel', 'overview'):
+            with self.subTest(metric=metric):
+                result = calculate(self.db, metric)
+                self.assertEqual(result['observed_users'], 2)
+                self.assertEqual([row['users'] for row in result['rows']], [2] * 5)
+                self.assertEqual(result['unknown_count'], 0)
+                self.assertNotIn('FUNNEL_SUBJECT_UNKNOWN', result['quality_flags'])
 
 
 if __name__ == '__main__':

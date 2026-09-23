@@ -181,7 +181,10 @@ class AnalyticsContractTests(unittest.TestCase):
         reference_input = json.dumps([reference_scope, 't1'], separators=(',', ':')).encode('utf-8')
         transaction_id = hmac.new(SECRET.encode('utf-8'), reference_input, hashlib.sha256).hexdigest()
         self.assertTrue(any(row['transaction_id'] == transaction_id and row['ok'] for row in identities))
-        self.assertTrue(any(row['conservation'] == 'CHECKED' and row['burn'] == 5 and row['mint'] == 0 for row in result['summary']['transfers']))
+        # OUT 100 + IN 95 + a separate OUT 5 loses 10, not the declared fee 5.
+        self.assertTrue(any(row['conservation'] == 'MISMATCH' and row['burn'] is None
+                            and row['mint'] is None for row in result['summary']['transfers']))
+        self.assertIn('CONSERVATION_MISMATCH', result['quality_flags'])
         self.assertGreater(next(row['net_only'] for row in result['rows'] if row['resource_id'] == 'gold'), 0)
 
     def test_f08_energy_and_f09_xp(self):

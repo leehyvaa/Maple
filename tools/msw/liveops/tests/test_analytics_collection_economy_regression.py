@@ -231,7 +231,8 @@ class CollectionEconomyRegressionTests(unittest.TestCase):
         _, db = self.load([batch('one-world', rows)])
         result = calculate(db, 'economy')
         self.assertEqual(result['summary']['transfers'],
-                         [{'transfer_id': 'shared-transfer-id', 'mint': 0, 'burn': 5, 'conservation': 'CHECKED'}])
+                         [{'transfer_id': 'shared-transfer-id', 'resource_id': 'gold',
+                           'mint': 0, 'burn': 5, 'conservation': 'CHECKED'}])
         self.assertEqual(result['rows'][0]['net'], -5)
         self.assertNotIn('CONSERVATION_UNKNOWN', result['quality_flags'])
 

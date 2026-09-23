@@ -50,6 +50,25 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(exports.verify_package(self.package)['completion_state'], 'FINALIZED')
         self.assertEqual(self.source.read_bytes(), before)
 
+    def test_extract_rejects_source_package_as_output_or_staging_file(self):
+        for mode in ('output', 'partial'):
+            with self.subTest(mode=mode):
+                destination = self.root / f'extracted-{mode}.sqlite'
+                package = self.root / f'extract-source-{mode}.zip'
+                if mode == 'partial':
+                    package = destination.with_suffix(destination.suffix + '.partial')
+                package.write_bytes(self.package.read_bytes())
+                before = hashlib.sha256(package.read_bytes()).hexdigest()
+                if mode == 'output':
+                    destination = package
+
+                with self.assertRaisesRegex(ContractError, '^EXPORT_SOURCE_COLLISION$'):
+                    exports.export_sqlite_from_package(package, destination)
+
+                self.assertEqual(hashlib.sha256(package.read_bytes()).hexdigest(), before)
+                self.assertEqual(exports.verify_package(package)['completion_state'], 'FINALIZED')
+                self.assertFalse(destination.exists() and destination != package)
+
     def test_manifest_payload_must_actually_exist_in_zip(self):
         for missing in ('data/analytics.sqlite', 'app/analytics.py', 'app/app.js'):
             with self.subTest(missing=missing):

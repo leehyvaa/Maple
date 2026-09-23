@@ -20,6 +20,7 @@ from support_case_html import save_report
 
 
 MAX_BYTES = 1200000
+STORE_ID = re.compile(r'[0-9a-f]{32}')
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -119,15 +120,32 @@ def read_state(path, config):
         value = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError, TypeError):
         value = {}
-    scope = [config['world'], config['environment']]
+    # SQLite seq values are local to one collector database.  A host migration or
+    # restore can restart them, so a cursor from another origin must never carry over.
+    scope = [config['origin'], config['world'], config['environment']]
     if not isinstance(value, dict) or value.get('scope') != scope or type(value.get('cursor')) is not int:
         return {'scope': scope, 'cursor': 0}
-    return {'scope': scope, 'cursor': max(0, value['cursor'])}
+    state = {'scope': scope, 'cursor': max(0, value['cursor'])}
+    store_id = value.get('storeId')
+    if isinstance(store_id, str) and STORE_ID.fullmatch(store_id):
+        state['storeId'] = store_id
+    else:
+        # Legacy state has no server identity.  Rescan once instead of trusting
+        # a database-local sequence value whose source can no longer be proven.
+        state['cursor'] = 0
+    return state
 
 
 def write_state(path, state):
     atomic_bytes(path, json.dumps(state, ensure_ascii=False, sort_keys=True,
                                   separators=(',', ':')).encode('utf-8'))
+
+
+def listing_store_id(listing):
+    store_id = listing.get('storeId') if isinstance(listing, dict) else None
+    if not isinstance(store_id, str) or STORE_ID.fullmatch(store_id) is None:
+        raise RuntimeError('Support server store identity is missing or invalid')
+    return store_id
 
 
 def download(config_path, output):
@@ -138,8 +156,21 @@ def download(config_path, output):
     state = read_state(state_path, config)
     client = Client(config)
     saved = []
+    first_page = True
     while True:
-        listing = client.list(state['cursor'])
+        requested_after = state['cursor']
+        listing = client.list(requested_after)
+        store_id = listing_store_id(listing)
+        bound_store_id = state.get('storeId')
+        if bound_store_id != store_id:
+            if not first_page:
+                raise RuntimeError('Support store changed during download')
+            state = {'scope': state['scope'], 'cursor': 0, 'storeId': store_id}
+            write_state(state_path, state)
+            if requested_after != 0:
+                listing = client.list(0)
+                if listing_store_id(listing) != store_id:
+                    raise RuntimeError('Support store changed during download')
         cases = listing['cases']
         for metadata in cases:
             seq = metadata.get('seq')
@@ -157,6 +188,7 @@ def download(config_path, output):
             state['cursor'] = seq
             write_state(state_path, state)
             print(f'SAVED {report}', flush=True)
+        first_page = False
         if len(cases) < 100:
             break
     if not saved:

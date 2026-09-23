@@ -272,6 +272,8 @@ def run_cohort(snapshot_root: Path, scenario: dict[str, Any], output: Path, *, w
     manifest_path = output / "cohort_manifest.json"
     if resume:
         manifest = read_json(manifest_path)
+        if manifest.get("status") == "INVALIDATED_INPUT_CHANGED_DURING_EXECUTION":
+            raise InputError("Resume rejected: prior cohort was invalidated by input changes; rerun into a fresh output directory")
         if manifest.get("contract_hash") != contract_hash or manifest.get("contract") != contract:
             raise InputError("Resume rejected: source/scenario/tool/bank/budget contract changed")
         for descriptor in manifest["committed"].values():
@@ -299,11 +301,14 @@ def run_cohort(snapshot_root: Path, scenario: dict[str, Any], output: Path, *, w
             raise InputError("Recovered account commit has a different frozen input contract")
         verify_commit(output, descriptor)
         previous = manifest["committed"].get(key)
-        if previous and previous.get("semantic_sha256") != descriptor.get("semantic_sha256"):
+        if previous and previous.get("directory") and previous.get("semantic_sha256") != descriptor.get("semantic_sha256"):
             raise InputError("Conflicting committed attempts for the same logical account")
-        if not previous:
+        if not previous or not previous.get("directory"):
             manifest["committed"][key] = descriptor
-    pending = [job for job in manifest["jobs"] if job["job_id"] not in manifest["committed"]]
+    # Worker errors are diagnostic placeholders, not committed account shards.
+    # Recover a verified shard first; otherwise retry from the original seed.
+    pending = [job for job in manifest["jobs"]
+               if not manifest["committed"].get(job["job_id"], {}).get("directory")]
     selected = pending if max_accounts is None else pending[:max_accounts]
     manifest["status"] = "RUNNING"
     atomic_json(manifest_path, manifest)
@@ -349,7 +354,12 @@ def run_cohort(snapshot_root: Path, scenario: dict[str, Any], output: Path, *, w
     errors = sum(row["status"] != "COMPLETE" for row in manifest["committed"].values())
     manifest["status"] = ("PARTIAL_EXECUTION_ERRORS" if complete and errors else
                           "COMPLETE_WITH_DECLARED_ASSUMPTIONS" if complete else "PAUSED_COHORT_WORK_BUDGET")
-    snapshot.verify()
+    try:
+        snapshot.verify()
+    except InputError:
+        manifest["status"] = "INVALIDATED_INPUT_CHANGED_DURING_EXECUTION"
+        atomic_json(manifest_path, manifest)
+        raise
     if tool_hashes() != contract["tool_source_hashes"] or _bank_files(snapshot.root, scenario) != contract["frozen_bank_files"]:
         manifest["status"] = "INVALIDATED_INPUT_CHANGED_DURING_EXECUTION"
     manifest["planned_accounts"] = len(manifest["jobs"])

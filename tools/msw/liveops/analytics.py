@@ -32,6 +32,16 @@ def doctor():
 
 def _import(args):
     source = Path(args.input)
+    output = Path(args.output)
+    protected = {source.resolve()}
+    if args.subject_key:
+        protected.add(Path(args.subject_key).resolve())
+    destinations = {
+        output.resolve(),
+        output.with_suffix(output.suffix + '.partial').resolve(),
+    }
+    if destinations & protected:
+        raise ContractError('IMPORT_OUTPUT_COLLISION')
     secret = Path(args.subject_key).read_text(encoding='utf-8').strip() if args.subject_key else ''
     if args.profile == 'ANALYTICS' and len(secret) < 32:
         raise ContractError('SUBJECT_KEY_UNAVAILABLE')
