@@ -1,5 +1,9 @@
 # DungeonExplorers 아키텍처·확장 가이드
 
+## 라이브 콘텐츠 확장 경계 (2026-09-23)
+
+던전 추가는 `master/live_dungeon_catalog.json`에 지원된 등급·그래프를 재사용해 행을 넣는다. `master/dungeons.json`은 옛 reference라 생성기가 읽지 않는다. 몬스터와 대표 일반 스킬은 1:1이고 개수 리터럴로 막지 않는다. 고유 스킬은 `familyId`가 소유 식별자이고 `behaviorKey`가 전투 분기이며 계열은 5단계다. 구형 이관은 `SkillCompatibilityCatalogLogic`과 `SkillLegacyPoolData`의 고정 후보만 사용한다. 목록에 없는 비어 있지 않은 스킬 ID는 `CONTENT_REFERENCE_UNRESOLVED`로 로드를 멈추고 앞 대원을 저장하지 않는다. 소모품 사용은 `ItemUseCatalogLogic`이 기존 정책을 가리키고, 숙련의 돌과 같은 MASTERY는 `UseMasteryItem`이 요청한 itemId만 차감한다. 장비 옵션은 `EquipmentOptionContractLogic`이 전투·탐험 소비 계약을 로딩 때 검사한다. `STATUS_DURATION_REDUCTION_RATE`는 전체 상태이상 지속시간 감소이므로 value만 필수이며 status를 요구하지 않는다. `ENVIRONMENT_DAMAGE_RATE`의 theme은 선택값으로, 생략하면 모든 환경에 적용하고 지정하면 알려진 테마인지 검사한다. 진행 중 탐험의 자동→수동 인계는 저장된 시작 버전을 유지하고, 버전이 없으면 `LEGACY_UNKNOWN`이다. 이 절의 검증은 호스트 회귀이며 Maker 빌드·배포 검증이 아니다.
+
 ## 문의 접수 경계 (2026-09-20)
 
 클라이언트 진단은 2시간·500개 묶음의 메모리 버퍼를 사용하고, 동의한 첨부의 모든 보유 묶음을 분할 전송한다. 서버 지급·거래 증거는 `OperatorAccountInspectionLogic`가 기존 영수증/계정 저장본에서 읽어 `SERVER_PERSISTED`로 구분한다. `accountinspect <ProfileCode> [purchaseId]`의 선택 인자는 `PaidCrystalReceiptStorageLogic`를 통해 영구 지급 영수증 한 건만 추가 대조한다. 클라이언트 첨부는 서버 증거로 취급하지 않는다. 상점/우편 지급 요약은 Resources.supportReceipts에 기존 원자 저장과 함께 보관한다. 선택 인자의 ref: 접두사는 요청/업무 식별자 검색이다.
@@ -974,7 +978,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 ### 차원 침략 권위 경계
 
-`DimensionalInvasionDomainLogic`은 런별 시작 판정·모서리 생성·침식 시각·확산·실패 전리품 소실을 소유합니다. `ExplorationRunQueryLogic.GetNodeForRun`은 불변 frozenNodeLayout 위에 침식 MONSTER 기능을 투영하고, 보스 생존과 무관하게 침식을 유지합니다. `ManualExplorationDimensionalBossDomainLogic`은 기존 행동 게이지와 무작위 배회를 사용합니다. 전용 몬스터 드롭은 `MonsterDropData`의 고정 5%/등급 수량을 읽고 battle key 중복 처리를 차단합니다. 보스 결정은 `ResolveDimensionalBossBattle`에서 1회 지급합니다. `SettlementLogic.BuildRewardCargo`는 invasionCargoLost를 모든 자원·전리품의 0% 보존율로 적용합니다. `ResourceExchangeApplicationLogic`은 기존 요청 bridge와 PersistenceUnitOfWork를 통해 파편 100개 차감·결정 1개 지급과 중복 적용 기록을 같은 Resources UoW로 처리합니다. `RequestExchangeDimensionFragments`는 Character bridge 정책에 등록되어 소유권·요청 제한·계정 직렬화를 거칩니다. 저장 실패는 파편·결정·중복 적용 기록을 함께 복구하며, 중복 요청은 현재 자원 버전을 반환합니다. `ManualProgressionCargoSupportLogic.ValidateSummaryV4Contract`는 파편·결정 자원 행을 허용합니다. 침략 처치는 일반 장비 추첨용 `rewardEligibleMonsterKills`에 더하지 않으며, `SettlementLogic.ComputeCargoExperience`는 `dimensionalBoss.defeatedByPartyId`가 일치하는 소대에만 차원 보스 경험치를 적용합니다. 일반 보스 기여도와 장비 보상 자격은 변경하지 않습니다.
+`DimensionalInvasionDomainLogic`은 런별 시작 판정·모서리 생성·침식 시각·확산·실패 전리품 소실을 소유합니다. `ExplorationRunQueryLogic.GetNodeForRun`은 불변 frozenNodeLayout 위에 침식 MONSTER 기능을 투영하고, 보스 생존과 무관하게 침식을 유지합니다. `ManualExplorationDimensionalBossDomainLogic`은 기존 행동 게이지와 무작위 배회를 사용합니다. 전용 몬스터 드롭은 `MonsterDropData`의 고정 5%/등급 수량을 읽고 battle key 중복 처리를 차단합니다. 보스 결정은 `ResolveDimensionalBossBattle`에서 1회 지급합니다. `SettlementLogic.BuildRewardCargo`는 invasionCargoLost를 모든 자원·전리품의 0% 보존율로 적용합니다. `ResourceExchangeApplicationLogic`은 기존 요청 bridge와 PersistenceUnitOfWork를 통해 파편 100개 차감·결정 1개 지급과 중복 적용 기록을 같은 Resources UoW로 처리합니다. `RequestExchangeDimensionFragments`는 Character bridge 정책에 등록되어 소유권·요청 제한·계정 직렬화를 거칩니다. 저장 실패는 파편·결정·중복 적용 기록을 함께 복구하며, 중복 요청은 현재 자원 버전을 반환합니다. `ManualProgressionCargoSupportLogic.ValidateSummaryV4Contract`는 파편·결정 자원 행을 허용합니다. 침략 처치는 일반 장비 추첨용 `rewardEligibleMonsterKills`에 더하지 않으며, 신규 Run의 차원 보스 경험치는 공유 처치 영수증의 자격 파티에 `DungeonExperienceLogic.RecordBoss`로 적립합니다. `defeatedByPartyId`는 보상 조건이 아닙니다. 구형 저장분의 단일 처치 파티 서술은 그 런에만 남습니다. 일반 보스 기여도와 장비 보상 자격은 변경하지 않습니다.
 
 `SettlementLogic.ComputeCargoExperience`는 신규 cargo를 생성할 때 `party.exitCause == "ABANDON_RUN"`이면 보스 처치 경험치를 포함한 캐릭터 탐험 경험치를 0으로 확정합니다. 보스 기여도·처치 소유권은 보존하며, 다른 종료 방식의 `invasionCargoLost`나 보존율 0에 이 포기 규칙을 적용하지 않습니다. `EnsureSettlement`는 이미 생성된 settlement cargo를 재시도 때 그대로 재사용하므로 저장된 경험치를 소급 재계산하지 않습니다. 별도 COMPLETE 정산 정책인 계정 원정대 XP에는 영향을 주지 않습니다.
 
@@ -992,7 +996,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급 가속권 사용·판매와 시설 화면의 교관 해제를 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
 
-성장·시설 표현은 서버 거래와 분리된다. `CharacterGrowthPresentationLogic`은 `PostSettlementGrowthQueueLogic`이 성장 확정 전후로 수집한 기본 스탯과 오퍼 레벨을 받아 아바타·숫자 릴·스프라이트 육각 그래프를 표시한다. `SkillChoiceUILogic`은 같은 화면의 오른쪽 영역만 기존 스킬 선택 경로로 전환하고 다른 모드 진입 시 원래 배치를 복구한다. `FacilityProgressPresentationLogic`은 `FacilityManagementUILogic`이 요청 ID로 일치시킨 성공 응답의 전후 시설 레벨만 사용한다. 영입은 공개 세대 번호·준비 제한 시간으로 늦은 외형 콜백을 차단한다. `ExpeditionMaintenanceLifecycleSupportLogic`은 방출 견적의 이름과 성공 응답의 `releasePayout`을 보관하여 작별 확인 → 이적자금 안내를 표시하며 추가 지급 RPC를 보내지 않는다.
+성장·시설 표현은 서버 거래와 분리된다. `CharacterGrowthPresentationLogic`은 `PostSettlementGrowthQueueLogic`이 성장 확정 전후로 수집한 기본 스탯과 오퍼 레벨을 받아 아바타·숫자 릴·스프라이트 육각 그래프를 표시한다. 성장 큐는 `RequestLoadCached`와 `ResolveLevelUp` 호출 전에 각 요청 ID를 소유하고, 같은 `clientActionId`의 응답만 대기 상태와 스냅샷을 소비한다. `SkillChoiceUILogic`은 같은 화면의 오른쪽 영역만 기존 스킬 선택 경로로 전환하고 다른 모드 진입 시 원래 배치를 복구한다. `FacilityProgressPresentationLogic`은 `FacilityManagementUILogic`이 요청 ID로 일치시킨 성공 응답의 전후 시설 레벨만 사용한다. 영입은 공개 세대 번호·준비 제한 시간으로 늦은 외형 콜백을 차단한다. `ExpeditionMaintenanceLifecycleSupportLogic`은 방출 견적의 이름과 성공 응답의 `releasePayout`을 보관하여 작별 확인 → 이적자금 안내를 표시하며 추가 지급 RPC를 보내지 않는다.
 
 치료소 구현 소유권은 다음과 같다. `FacilityManagementUILogic`은 기존 SCOUT/ALL 모드와 조회·응답을 유지하며 `FacilityClinicUILogic`이 치료 슬롯·성장 선호 연결·시설 업그레이드 팝업을 표시한다. `ClinicSlotPolicyLogic`은 서버와 클라이언트가 공유하는 5슬롯 점유 정책이다. 치료 시작 Application은 지정 슬롯을 검사하고 비용과 `clinicSlotIndex`를 같은 UoW에 저장한다. 무료 치료 비용은 `{ schemaVersion = 1 }`로 생성해 네이티브 JSONEncode의 중첩 빈 테이블 오류를 피하며, 재화 원장은 이 메타데이터를 비용에서 제외한다. 선택창은 정비 카드 템플릿을 재사용한 5열 GridView로 경상·중상만 표시하고, BuildFacilityJson은 이 대원들의 renderAppearance를 함께 제공한다. 기존 시설·작업 패널은 숨겨진 호환 구조로 남으며 사용자 진입점은 치료소다. 팝업은 같은 화면 내부에서 열고, `UIScreenDismissLogic`이 바깥 화면 복귀보다 내부 팝업 닫기를 먼저 처리한다.
 
@@ -1139,15 +1143,21 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ## 라이브 운영 조회·분석 경계 (2026-09-21)
 
-`OperatorDataExplorerLogic`은 공식 사용자 저장소 페이지 API와 13개 도메인 읽기 허용 목록을 사용한다. `OperatorInspectionPolicyLogic`의 순수 형식 검증을 기존 계정 조회와 공유하고 네이티브 저장 접근은 `SharedStorageLogic`의 제한된 포트를 거친다. `OperatorCaseManagementLogic`·`OperatorBulkMailLogic`·`OperatorRestrictionLogic`은 별도 운영 저장소의 사건, 고정 우편 작업, 공유 게임 정책을 CAS로 갱신한다. `OperatorCommandLogic.ManageRole`은 고정 제작자만 역할을 명시 지정한다. 기존 서버 허용 목록·시도/결과 감사를 공통 진입점으로 유지한다.
+`OperatorDataExplorerLogic`은 공식 사용자 저장소 페이지 API와 13개 도메인 읽기 허용 목록을 사용한다. `OperatorInspectionPolicyLogic`의 순수 형식 검증을 기존 계정 조회와 공유하고 네이티브 저장 접근은 `SharedStorageLogic`의 제한된 포트를 거친다. `OperatorCaseManagementLogic`·`OperatorBulkMailLogic`·`OperatorRestrictionLogic`은 별도 운영 저장소의 사건, 고정 우편 작업, 공유 게임 정책을 CAS로 갱신한다. `OperatorCommandLogic.ManageRole`은 고정 제작자만 역할을 명시 지정한다. 기존 서버 허용 목록·시도/결과 감사를 공통 진입점으로 유지한다. `OperationsAdminUI`는 1840×1000 기준 L 화면(Blue Soft Volume)으로 계정 표 5행과 업무별 폼 실행을 제공하며, `OperatorOperationLogic.Resume`은 승인 작업 재개(`RequestResumeOperatorOperation`, RPC 158)와 영수증 조정을 소유해 대상 계정 경계에서 멱등성을 보장한다.
+
+`OperatorOperationStorageLogic`은 운영 작업 인박스의 최초 생성자만 `DE_OPERATOR_INBOX_INIT_V1`에서 선택한다. 운영 작업 저장소·대상 프로필 범위의 빈 인박스를 한 번 생성한 뒤, 첫 작업을 포함한 모든 참조 추가는 최신 문서에 대한 기존 CAS 경로를 사용한다. 경쟁자가 먼저 추가한 참조를 오래된 최초 본문으로 덮지 않으며, 생성 성공 뒤 선출값을 다시 0으로 만들지 않는다. 확실히 거절된 저장과 최신 조회로 확인한 미존재만 재선출을 허용하고, 결과가 불명확한 최초 쓰기는 무조건 재전송하지 않는다. 선출 또는 최초 저장 결과가 불명확하고 문서도 확인되지 않는 경우에는 성공으로 응답하거나 자동 재초기화가 가능하다고 보장하지 않는다. 이는 공용 업무 문서 초기화이며 계정 세션·소유권 잠금이 아니다.
 
 `PersonalMailQueueStorageLogic`은 기존 `PersonalMailDeliveryLogic`에서 수신자 큐 읽기·CAS 등록을 분리한 저장 포트다. 기존 Queue 진입점은 성공 후 즉시 배달 힌트를 유지한다. 일괄 보상은 같은 저장 포트와 deliveryId 중복 방지를 사용하며 온라인 계정 변경을 직접 호출하지 않는다. 기존 로그인·우편함/주기 갱신이 큐를 반영한다.
+
+문의 quota·분할 본문, 운영 계정 목록·요약·감사·영수증, 우편 최초 생성자 선출의 실제 저장 호출은 기존 `DiagnosticLogLogic`의 예외 격리 관측으로 집계한다. 목록의 다음 페이지는 같은 조회 문맥을 이어 쓰며, 문의 본문 바이트는 호출자가 이미 읽은 페이지에서만 계산한다. 문의 삭제는 헤더 검증을 통과해 실제 삭제를 호출할 때만 기록하고, 조각 동반 삭제는 실제 `TransactDeleteAndWait`와 키 수를 기록한다. 그 추정 비용은 보존 공식 문서 p1045의 Transact/Batch 2배 모델이며 최신 플랫폼 과금 검증을 뜻하지 않는다. 진단 버킷 상한·비식별 값만의 출력·기존 저장 결과·재시도·ACK 경계는 유지한다.
 
 `LiveOpsObservationLogic`은 서버 응답 및 `PersistenceUnitOfWorkLogic`의 저장 결과/성공한 재화 순변화를 비권위 표본으로 모아 5분마다 저장한다. 예외는 기존 저장 결과를 바꾸지 않는다. 30일 보존 표본만 자기 namespace에서 제한적으로 정리한다. 일반 행동 분석은 `LiveOpsAnalyticsLogic`가 메모리 큐에만 담고, `ANALYTICS_CAPTURE_ENABLED`가 켜진 뒤에만 기존 수집기의 `DE_ANALYTICS_BATCH`로 보낸다. 기본값은 꺼짐이다. 지표 계산의 권위는 `tools/msw/liveops/analytics.py`와 SQLite이며, `StartAnalytics.cmd`가 로컬 화면을 연다. 브라우저는 집계와 페이지를 표시한다. [운영 문서](Operations/LiveOps_Console.md)
 
 분석 큐는 사건 순번과 별개의 배치 순번을 사용하고, ACK 확인 전에는 같은 배치 ID·본문으로 재시도한다. 전송 중 들어온 사건은 현재 큐에서 ACK에 포함된 사건 ID만 제거해 보존한다. 분할은 최대 128건과 전체 JSON 봉투의 UTF-8 65,536바이트를 함께 적용하며 수집기의 기존 단일 사건 예외는 유지한다. 10분을 초과한 사건은 큐와 바이트 집계에서 함께 제거하고, 만료로 재시도 본문이 달라지면 새 배치 ID를 발급한다. 큐·재시도는 메모리에만 있고 기존 분당 8회 시도 한도와 업무 저장 경계는 바꾸지 않는다.
 
 `analytics_store.Importer`는 기본 `ANALYTICS` 자료를 저장하기 전에 문서별 허용 필드와 가명 참조로 구성하며 `raw_records`에도 전체 계정 도메인·원문 계정 식별자를 남기지 않는다. `OWNER_INSPECTION`과 원본 수집 DB는 기존 운영자 상세 자료로 분리한다. `HMAC_SCOPE_V1` 이전 반출물은 자동 변환되지 않아 원본에서 재생성해야 한다. 탐험 사실 투영은 늦은 입장 기록으로 누락된 입장 정보만 보완하고 이미 확인한 종료·정산 결과를 보존한다.
+
+`DE_ACCOUNT_EXPORT`의 중복 판정은 가명 원천 기록의 `source_content_hmac`으로 비공개 도메인의 내용 변경도 구분한다. 기존 가명화 키와 scope별 `document-content-v1` namespace를 사용하며 원문 도메인이나 비밀키를 저장하지 않는다. 같은 반출 ID의 대원·장비·탐험 결과가 달라지면 `DOCUMENT_CONFLICT`로 중단하고 이전 READY 파일을 보존한다. 동일 본문 재전송과 새 ID의 정상 반출은 유지하며, 기존 SQLite 스키마·계정 저장·수집 원본은 변경하지 않는다.
 
 `Importer._from_batch_event`는 검증된 사건 공통 필드의 실행·접속·작업 식별자와 발생기 순번·빌드·레벨·모드를 보존한다. 성장 사실의 `run_id`와 활동창의 `connection_id`도 이 변환된 사건 참조에 연결하고, 부재 값은 미상으로 유지한다.
 
@@ -1164,7 +1174,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 통합 기록은 운영자가 명시적으로 내보낼 때 Oracle로 전송한다.
 
-경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
+경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 통합 기록 내보내기 문서는 `DE_SUPPORT_CASE_EXPORT` 프로토콜을 사용해 Oracle 수집기의 `/ingest`로 전송되어 `support.sqlite`에 원자 저장되며, PC에서는 `DownloadSupportExports.cmd`와 `support_remote.py`가 인증된 `DE_SUPPORT_DOWNLOAD_TOKEN`으로 원본 JSON 및 HTML을 내려받는다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
 
 2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착은 로컬 검증했고 Maker 검증 및 몬스터 공유 실행·연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
 

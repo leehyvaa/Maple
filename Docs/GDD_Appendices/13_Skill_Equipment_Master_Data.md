@@ -1,5 +1,9 @@
 # 부록 13. 스킬 · 장비 마스터 데이터
 
+## 확장 계약 (2026-09-23)
+
+현재 제품은 고유 10계열×5단계와 몬스터 스킬 106종이다. 그 숫자는 로더 상한이 아니다. `familyId`는 소유·전승·연출 식별자이고 `behaviorKey`가 전투 분기다. 새 계열은 구현된 behavior를 재사용할 수 있으며 상태 키는 `stageSkillId`를 유지한다. `generationEnabled=false`와 `acquisitionEnabled=false`는 신규 후보에서만 제외한다. 구형 이관은 `SkillLegacyPoolData`의 고정 순서를 쓴다. 장비 옵션은 `EquipmentOptionContractLogic`이 전투 op와 탐험 전용 op의 필수 필드를 로딩 때 검사한다. 숙련 소모품은 `ItemUseData`의 MASTERY가 `MASTERY_STONE_EXP`를 가리키고, 서버는 요청한 itemId만 차감한다.
+
 ## 패시브 발동 연출 (2026-09-21)
 
 패시브는 마나가 없어도 효과가 적용되는 순간에 연출한다. `MANA_SKILL`이나 시전 동작을 요청하지 않으므로 이동·평타·액티브 스킬 동작을 끊지 않는다.

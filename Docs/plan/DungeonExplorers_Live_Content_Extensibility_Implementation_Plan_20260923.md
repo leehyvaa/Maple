@@ -1,0 +1,878 @@
+# DungeonExplorers 라이브 콘텐츠 확장성 구현 개선 계획서
+
+- 문서 버전: 1.0
+- 작성일: 2026-09-23 (KST)
+- 대상 저장소: `C:\DungeonExplorers`
+- 코드 검토 기준 HEAD: `14a6978f5a1b0b3f6cddf068bacc7ae85f839d1d`
+- 목적: 던전·몬스터·재료·장비·소모품·던전 기믹·고유 스킬·일반 스킬을 반복 추가할 때, 기존 게임과 저장 데이터를 훼손하지 않고 작은 범위의 데이터/동작 구현으로 확장할 수 있게 한다.
+- 이 문서는 구현 지시서다. 아래 신규 파일·열·메서드·오류 코드는 **제안 계약**이며 이미 존재하거나 실행 검증을 통과했다는 뜻이 아니다.
+- 검토 방식: 현재 소스·CSV·생성기·기존 테스트 경로를 읽어 작성했다. 이번 계획서 작성에서 제품 코드 수정, 테스트 실행, Maker 실행, 게시·배포는 하지 않았다.
+
+## 0. 구현 에이전트에게 주는 최상위 실행 계약
+
+### 0.1 최종 목표
+
+현재 게임의 콘텐츠와 플레이 결과를 유지하면서 다음을 달성한다.
+
+1. 기존 등급·테마에 던전을 더 넣을 때 생성기 안의 던전 목록을 수정하지 않는다.
+2. 정상적인 N번째 몬스터와 대응 일반 스킬을 추가할 때 106 같은 고정 총개수를 수정하지 않는다.
+3. 기존 동작을 재사용하는 고유 스킬 계열을 추가할 때 공통 전투 코드의 계열 ID 분기를 수정하지 않는다.
+4. 새 재료·소모품이 등록·보유되어 있는데도 목록에 누락되는 일을 막는다. 기존 사용 동작을 재사용하는 소모품은 데이터와 표시 리소스로 추가한다.
+5. 지원하지 않는 장비 옵션·스킬 동작·기믹은 제작/로딩 단계에서 정확한 위치를 포함한 오류로 거절한다.
+6. 새 콘텐츠 추가, 획득 중단, 업데이트, 호환 가능한 롤백에서 소유 ID·수량·숙련도·진행 상태를 임의로 바꾸지 않는다.
+7. 새 콘텐츠의 정의→검증→화면→획득→사용/전투→저장→재접속 연결을 격리된 추가 테스트로 증명한다.
+
+**카탈로그 로드 성공만으로 완료 처리하지 않는다.** 원장에 등록됐다는 사실, 화면에 보인다는 사실, 실제 효과가 실행된다는 사실, 저장 후 복원된다는 사실은 각각 검증한다.
+
+### 0.2 유지할 기획과 이번 작업의 비목표
+
+| 반드시 유지할 것 | 이번 작업에서 하지 않을 것 |
+|---|---|
+| 몬스터 1종 ↔ 대표 일반 스킬 1개라는 현행 공유 스킬 모델 | 몬스터와 무관한 일반 스킬 체계나 1몬스터 다중 스킬 체계 신설 |
+| 고유 스킬 계열당 5단계, 전승·승급·슬롯·MP 현행 규칙 | 6단계, 새 등급, 새 장비 슬롯, 새로운 전투 규칙 도입 |
+| 기존 몬스터·스킬·장비 수치, 획득 확률, 경험치, 재화량 | 밸런스 임의 조정, 상한을 크게 올려 문제를 숨기는 수정 |
+| 원장, 기존 UoW, 영수증, 요청 권한·중복 방지 | 별도 지갑/인벤토리/저장 시스템, 범용 관리자 우회 지급 |
+| 실제 서버·월드·세션 수명은 MSW 책임 | 자체 계정 lease/TTL·세션 잠금·강제 소유권 인계 |
+| 현재 출시 콘텐츠 ID와 호환 별칭 | ID 개명·재번호화·다른 뜻으로 재사용 |
+| 기존 콘텐츠를 정식 업데이트로 전달하는 방식 | 실행 중 월드에 CSV를 즉시 주입하는 핫 리로드 서비스 |
+| 기믹의 기존 효과 조합과 실제 실행 코드 | 범용 스크립트 언어/플러그인 엔진/원격 코드 실행기 |
+| 폐기된 치료제·승급 가속권 등의 비활성 상태 | 목록 일반화를 핑계로 폐기된 콘텐츠 재노출·재판매·재사용 |
+
+### 0.3 작업 허용 범위와 금지 사항
+
+- 실제 구현은 이 계획의 해당 제품 코드, 데이터, 생성기, 테스트, 관련 정본 문서에 한정한다.
+- Git 커밋·푸시·게시·배포·실계정 데이터 수정은 이 계획만으로 승인된 것으로 해석하지 않는다. 로컬 구현·검증·검토 가능한 결과까지 완성한다.
+- 시작 시 `git status --short`, `git diff --stat`, `git rev-parse HEAD`를 확인한다. 계획 작성 당시 이미 수정돼 있던 두 파일은 타작업이므로 덮어쓰지 않는다.
+  - `RootDesk/MyDesk/Operator/Catalog/OperatorAccountFieldCatalogLogic.mlua`
+  - `RootDesk/MyDesk/Operator/Storage/OperatorOperationReceiptLogic.mlua`
+- `AGENTS.md`와 실제 제공되는 MSW 스킬·빌더·검증 절차를 먼저 따른다. 도구가 없으면 없다고 기록하고 공식 엔진 실행을 했다고 주장하지 않는다.
+- 새 `.mlua`의 등록 메타데이터와 새 `.userdataset`의 UUID는 프로젝트의 지원 저작 절차로 만든다. 기존 UUID와 배포된 codec alias 사전을 재작성하지 않는다.
+- `Archive/`, `.ai-bridge/`, 기존 ReviewEvidence·스냅샷·테스트 원본은 수정하지 않는다. 새 증거는 새 경로에 기록한다.
+- 실패를 없애기 위한 테스트 삭제·assertion 완화·고정 기대 개수 단순 증감·readiness 우회·성공 stub은 금지한다.
+- 제품 데이터에 시험용 몬스터·던전·스킬·아이템을 남기지 않는다. 추가 콘텐츠는 격리 fixture/임시 입력으로 검증한다.
+- 이 문서의 라인은 기준 HEAD의 위치다. 현재 코드가 달라졌으면 메서드와 실제 호출자를 찾아 같은 문제인지 확인한다. 이미 해결된 부분은 재구현하지 말고 근거와 테스트를 남긴다.
+
+### 0.4 완료 보고의 필수 형식
+
+각 작업은 `구현 완료 / 호스트 검증 완료 / Maker 미검증 / 차단 사유`를 따로 표시한다. “완료”라는 한 단어로 섞지 않는다. 최종 보고에는 실제 변경 파일, 데이터 의미 변화 여부, 실행 명령·종료 코드·테스트 개수, 미실행 항목, 남은 운영 승인 사항을 포함한다.
+
+---
+
+## 1. 현재 구현에서 확인된 사실과 목표 변경
+
+아래 `.mlua` 경로는 `RootDesk/MyDesk/` 기준이다.
+
+| ID | 확인한 현재 사실과 근거 | 목표 |
+|---|---|---|
+| F01 | `tools/msw/builders/generate_content_datasets.cjs:239–312,328–350`: 던전을 4등급×5테마 코드 배열에서 생성하고 그 집합으로 풀 FK를 검사 | 던전 정의를 정본 데이터로 이동; ID는 불투명 식별자로 취급 |
+| F02 | `tools/msw/lib/audit_master_data.cjs:158–176`: 생성 결과와 현재 CSV의 차이를 실패 처리 | 검증을 제거하지 않고 새 정본으로 재생성 일치를 유지 |
+| F03 | `Expedition/UI/ExpeditionDispatchUILogic.mlua:223–249`: 기존 등급 bucket은 고정, 각 bucket의 던전은 순회 | 기존 등급 내 추가 던전의 전체 노출 검증; 새 등급 자체는 비목표 |
+| F04 | `Skill/Catalog/MonsterSkillCatalogLogic.mlua:15–26,76–78`: 몬스터와 스킬 1:1 관계 | 의도된 관계 유지; 실제 ID 집합으로 완전성 검증 |
+| F05 | `generate_monster_skills.cjs:7–10`, `Data/Catalogs/DataSetManifestData.csv:186`: 106 고정 | 총개수 리터럴 제거; 정본에서 예상 개수 산출 |
+| F06 | `UniqueSkillEvolutionCatalogLogic.mlua:12–38,51–81`, manifest:185: 50행·10계열 고정 | 계열 수는 데이터 기반, 5단계 및 필수 매개변수 검증은 유지 |
+| F07 | `Combat/Domain/UniqueSkillEvolutionCombatLogic.mlua:80–92,384–429,682–703`: family 이름별 실행 분기 | 저장/표시 identity와 실행 behavior 분리 |
+| F08 | `ExpeditionMaintenanceGrowthItemPolicyLogic.mlua:315–333,388–400`: 재료는 카탈로그 순회, 소모품은 특정 묶음만 추가 | 공통 보유 목록 생성 후 사용 가능성·전용 흐름 부가 |
+| F09 | `ExpeditionMaintenanceActionControllerLogic.mlua:131–190`: 사용 종류별 명시적 분기 | 명시적 안전 분기는 유지하되 콘텐츠 ID와 사용 종류를 분리 |
+| F10 | `EquipmentCatalogLogic.mlua:226–230,268–306`: 옵션 op 존재 검사보다 실제 요구 필드가 많음 | 전투/탐험 옵션별 타입·필수 필드·범위·소비자 검증 |
+| F11 | `Character/Domain/CharacterDomainLogic.mlua:82–101,125–150`: 미해석 스킬을 기본/다른 스킬로 전환 | 알려진 과거 이관과 알 수 없는 현재/미래 ID 분리 |
+| F12 | `CharacterDomainLogic.mlua:5–13`: 구 고유 스킬 이관이 현재 선택 풀을 사용; `SkillDefinitionCatalogLogic.mlua:412–433`도 현재 몬스터 풀에서 대체 | 콘텐츠 추가 전후 미완료 구형 이관의 결과가 달라지지 않도록 과거 정책을 고정 |
+| F13 | `ManualExplorationRunDomainLogic.mlua:290–305`, `ExplorationFrozenLayoutSupportLogic.mlua:5–39,124–142`: 맵/배치 동결 보호 | 기존 보호 보존 |
+| F14 | `DungeonEventLogic.mlua:112–147`, `DungeonCombatCatalogLogic.mlua:465–505`: 이후 이벤트/몬스터 후보는 현재 카탈로그 조회 | 부분 동결 정책을 명시하고 복구/버전/참조 실패를 검사 |
+| F15 | `LiveAutoExplorationApplicationLogic.mlua:529–542`: 자동 탐험 envelope의 content/balance version을 현재 상수에서 구성 | 시작 당시 버전과 이후 사용 버전을 혼동하지 않도록 투영 수정 |
+| F16 | `build_dungeon_hidden_boss_data.cjs:17–107,161–174,176–241`: ID별 문구·보스 목록과 여러 CSV 직접 쓰기 | 문구/보스 선택을 데이터로 이동; 작성 원본을 다른 생성기가 덮지 못하도록 소유권 정리 |
+| F17 | `build_event_effect_data.cjs:139–171`: EventEffectData→선택지 효과 생성; 일반 생성기는 master/events의 배열도 사용 | 이벤트 선택지 효과는 한 정본에서만 생성 |
+
+유지할 기반: `ResourceLedgerCatalogLogic`, `PersistenceUnitOfWorkLogic`, `ProjectReadinessLogic`, `ContentValidatorLogic`, 저장된 탐험 그래프, 현재 유효 스킬 ID를 보존하는 경로. 이들을 통째로 교체하지 않는다.
+
+---
+
+## 2. 목표 구조와 데이터 소유권
+
+### 2.1 기본 흐름
+
+```text
+사람이 수정하는 정본
+  → 부작용 없는 메모리 생성 계획
+  → 타입/ID/FK/동작/리소스/호환성 검증
+  → 변경 파일 목록·차이 보고
+  → 명시적인 로컬 publish
+  → Maker 반영·빌드·플레이 검증
+  → 별도 승인된 배포
+
+런타임: Catalog/Repository → 기존 Domain/Policy → 기존 Application/UoW → 기존 저장
+화면: 서버의 공개 DTO + 공개 표시 Catalog → 목록/상세/전용 사용 흐름
+```
+
+이 문서의 생성기 `--publish`는 **로컬 파일 반영**이다. 게임 서비스 게시 승인이나 무중단 교체를 의미하지 않는다.
+
+### 2.2 정본/산출물 소유권 계약
+
+| 영역 | 사람이 편집할 정본 | 생성/소비 계약 |
+|---|---|---|
+| 던전 정의 | 신규 `master/dungeons.json` | `DungeonCatalogData.csv` 생성. 기존 두 가지 출력 순서는 명시적 순서 필드로 보존 |
+| 몬스터 정의·조우 | 기존 `master/monsters.json` | `MonsterFullData`, `MonsterEncounterPoolData` 생성 유지 |
+| 던전 몬스터 풀 | 기존 `master/dungeon_monster_pools.json` | `DungeonMonsterPoolData` 생성 유지 |
+| 히든 보스 후보 | 신규 던전 정본의 `hiddenBossPool` | `DungeonHiddenBossPoolData` 생성. 현재 후보·가중치·이동력 그대로 이관 |
+| 차원 보스 후보 | 기존 `DungeonDimensionalBossPoolData.csv` | 이번에는 직접 편집 정본으로 유지. 다른 생성기가 덮지 않음 |
+| 봉인 A/B 문구 | 기존 `LocaleAdventureData.csv` | 던전 정본에는 문구 키만 기록. 문자열 복제 사전 제거 |
+| 이벤트/선택지 메타데이터 | 기존 `master/events.json` | 이벤트·선택지 기본 열 생성 |
+| 이벤트 선택지 효과 | 기존 `EventEffectData.csv` | 네 JSON 효과 열을 생성. master/events의 선택지 효과 배열을 독립 편집 원본으로 쓰지 않음 |
+| 함정 효과 | 기존 `master/events.json`의 traps | 이벤트 선택지 효과와 구분하여 현행 소유권 유지 |
+| 이벤트 풀 | 기존 테마 가중치·이벤트 선언 + 던전 정본 | 기존 선택 정책을 보존해 `EventPoolData` 생성; 던전 ID 문자열로 소속 판단하지 않음 |
+| 몬스터 드롭 전체 | 기존 `MonsterDropData.csv` | **직접 작성 정본으로 통일.** 스킬/히든 생성기는 읽고 검증만 하며 전체 드롭을 재작성하지 않음 |
+| 일반 스킬 | 기존 `master/monster_skills.json` | `MonsterSkillData` 생성. dropSummary는 드롭 정본에서 산출 |
+| 고유 스킬 | 기존 `UniqueSkillEvolutionData.csv` | 직접 편집 유지; behaviorKey/generationEnabled 추가 |
+| 장비 | 기존 `EquipmentCatalogData.csv`와 보조 표시·별칭 표 | 소유권을 새 장비 DB로 옮기지 않음. 필요한 기존 reference 동기화 유지 |
+| 재료·소모품 보관 | 기존 `ResourceLedgerData.csv` | GOLD/WALLET/STACKABLE 물리 저장 위치의 단독 권위 |
+| 아이템 표시 | 기존 `GrowthItemCatalogData.csv`, 로케일 | 이름·아이콘·설명·표시 분류의 단독 권위 |
+| 아이템 사용 | 신규 `ItemUseData.csv` | 사용 종류와 기존 정책 참조. 지급·차감은 기존 원장/UoW |
+
+`MonsterDropData` 정본 통일은 의도된 제작 절차 변경이다. 기존 `syncMonsterSkillDrops`의 역할별 기본 행 작성 기능이 필요하면 **명시적 초안 생성**으로만 남긴다. 일반 빌드 중 기존 확률·수량·등급 조건을 다시 계산해 덮지 않는다. 신규 몬스터는 해당 스킬북 행도 정본에 작성해야 하며 누락은 검증 실패다.
+
+새 `master/` 파일은 `master/manifest.json`의 역할·해시·스키마 계약에 등록한다. 위임된 생성 함수 때문에 현재 감사의 단일 파일 문자열 검사와 어긋나면 실제 읽기 경로에 맞춰 검사 대상을 좁게 보완한다. 미등록 입력·생성 결과 일치 검증을 삭제하지 않는다.
+
+### 2.3 생성기의 공통 계약
+
+신규 제안 함수 `buildContentPlan(input)`은 파일을 쓰지 않고 다음 형태의 결과를 반환한다.
+
+```text
+{ outputs: Map<relativePath, UTF8 content>, diagnostics: [], counts: {}, sourceFiles: [] }
+```
+
+- `--dry-run`: 정본과 예상 결과의 차이 보고, 파일 쓰기 0, 유효한 변경 계획이면 exit 0.
+- `--check`: 정본 검증 후 생성 대상에 차이가 있으면 exit 1. 전체 워킹트리 변경 0.
+- `--staging-dir <dir>`: 로컬 대상 폴더에만 산출, 실제 카탈로그 디렉터리 변경 0.
+- `--publish`: 메모리 계획 전체 검증 후 기존 `dataset_generation_support.cjs`의 반영 경로 사용.
+- 인수 없음은 dry-run. 현재 인수 없는 실행이 쓰기인 스크립트는 이 계약으로 바꾸고 모든 호출자·문서를 함께 고친다.
+- import만으로 실행/쓰기/로그 폭주를 일으키지 않는다. CLI 진입부를 `require.main === module`로 분리한다.
+- 동일 파일을 여러 생성 함수가 서로 다른 내용으로 소유하면 실패한다. 합성 순서로 우연히 마지막 쓰기가 이기는 구조는 금지한다.
+- 현재 helper는 파일별 교체와 예외 시 복원을 제공한다. 이를 OS 장애/프로세스 강제 종료까지 포함한 다중 파일 원자 교체라고 주장하지 않는다. Maker 반영과 배포는 `--check` 통과한 완성 묶음으로만 수행한다.
+- MINIMUM 하한을 현재 결과에 무조건 맞춰 낮추지 않는다. EXACT 수가 늘어나는 것은 검증된 정본 증가에서 산출하되, 기존 ID 삭제 여부는 별도 호환성 비교로 검사한다.
+
+---
+
+## 3. 단계와 의존성
+
+| 작업 | 선행 | 산출물 | 완료 조건 요약 |
+|---|---|---|---|
+| P00 기준선·범위 확정 | 없음 | baseline inventory·소유권 표·선택 테스트 결과 | 실제 현재 상태와 타작업을 구분 |
+| P01 소유 ID·이관 보호 | P00 | 스킬 해석/이관 분리·호환성 감사 | unknown ID 무변경, 구형 이관 안정성 |
+| P02 생성기 소유권·부작용 정리 | P00 | 순수 plan 함수·공통 CLI·드롭 정본화 | check 무쓰기, 반복 생성 불변 |
+| P03 던전 추가 데이터화 | P02 | dungeons 정본·문구/보스 연결 | 같은 등급·테마의 추가 던전 end-to-end |
+| P04 몬스터·일반 스킬 총개수 해제 | P01,P02 | 집합 검증·manifest 동기화 | N+1 추가, 누락/중복 거절 |
+| P05 고유 identity/behavior 분리 | P01,P02 | behaviorKey·동적 계열 수·생성 자격 | 11번째 재사용 계열, 기존 전투 동등 |
+| P06 아이템 목록·사용 확장 | P01,P02 | 공통 목록·ItemUseData·사용 adapter | 새 보유 소모품 노출 및 기존 효과 재사용 |
+| P07 장비 옵션 계약 | P00 | 옵션별 검증·양쪽 소비자 커버리지 | 오타/필드 누락 거절, 기존 장비 동등 |
+| P08 기믹 추가 계약 | P02,P03 | 지원 동작 일치 검사·기믹 저작 가이드 | 기존 효과 조합 추가 및 unknown 거절 |
+| P09 진행 중 탐험·버전 의미 | P01,P03,P04,P05 | 부분 동결 정책·복구 경계·버전 투영 | old run + new content 복구 검증 |
+| P10 통합 인수·문서·배포 준비 | P01~P09 | 통합 fixture·전체 결과·체크리스트 | 요구사항별 증거, 미검증 명시 |
+
+P02와 P01, P07은 파일 소유권을 분리해 병렬 처리할 수 있다. `DataSetManifestData.csv`, `master/manifest.json`, `test_catalog.json`, `ProjectReadinessLogic`, 공통 생성기 진입점은 한 명이 최종 통합한다. 같은 파일을 여러 에이전트가 동시에 편집하지 않는다.
+
+---
+
+## 4. P00 — 기준선과 작업 증거
+
+### 4.1 시작 작업
+
+1. 현재 HEAD/status를 기록하고 관련 파일 해시를 수집한다. 기존 dirty 변경을 작업 전 사본으로 보존하되 수정하지 않는다.
+2. 현재 던전·몬스터·스킬·장비·원장 ID 집합, 정렬 순서, 핵심 숫자 필드를 JSON으로 추출한다. 현재 행 수를 수동으로 적는 대신 실제 CSV를 파싱한다.
+3. 생성 대상/직접 저작 표/호환 reference를 구분한다. 보조 생성기까지 읽어 누가 같은 파일을 쓰는지 기록한다.
+4. `tools/msw/tests/test_catalog.json`과 `tests/README.md`에서 관련 회귀를 확인하고 선택 실행한다. 기존 실패와 이 작업의 신규 실패를 분리한다.
+5. 기존 정상 콘텐츠의 대표 전투·획득·정산 입력과 결과를 보존한다. 실제 제품 메서드와 현재 CSV를 사용한 호스트 결과인지, Maker 결과인지 표시한다.
+
+### 4.2 기준선 산출물
+
+새 경로 예: `Docs/Operations/ReviewEvidence/<실제 작업일>/live-content-extensibility/<session>/`.
+
+`baseline.json`에는 HEAD, 시작/종료 시각, 입력 파일 해시, ID 집합/순서, 선택 테스트 명령, exit, 실제 테스트 개수, 기존 실패, 타작업 파일을 기록한다. stdout/stderr 원문은 별도 보존한다. 비밀키·계정 원문·개인정보를 넣지 않는다.
+
+호환성 ID 기준선은 개발 중 현재 자료라는 상태와 실제 게시된 자료라는 상태를 구분한다. 아직 게시하지 않은 콘텐츠를 `released`라고 표기하지 않는다. 검증 대상과 비교 기준을 같은 현재 데이터로 동시에 자동 갱신해 삭제 검사를 무력화하지 않는다.
+
+---
+
+## 5. P01 — 콘텐츠 ID·획득 중단·구형 이관·롤백 보호
+
+### 5.1 최소 수정 위치
+
+- `Character/Domain/CharacterDomainLogic.mlua`: `BackfillCharacterSkills`, `MigrateRetiredSlotSkills`, `ResolveDefaultUniqueSkillId`.
+- `Skill/Catalog/SkillDefinitionCatalogLogic.mlua`: `ResolveRetiredSlotSkill`, 별칭 해석.
+- `Skill/Catalog/UniqueSkillEvolutionCatalogLogic.mlua`, `MonsterSkillCatalogLogic.mlua`.
+- `Skill/Domain/SkillProjectionDomainLogic.mlua`: 스킬북 ID 정규화.
+- 실제 Characters/Inventory decode→migration→hydrate 호출부. 필요 시 `PlayerDBManagerComponent`의 기존 실패 전파 경계를 사용한다.
+- 신규 제안: `Skill/Catalog/SkillCompatibilityCatalogLogic.mlua`, `Data/Catalogs/SkillCompatibilityData.csv` 및 등록 메타데이터. 대체 가능한 기존 호환 카탈로그가 있으면 그곳에 책임을 확장하고 중복 클래스를 만들지 않는다.
+
+### 5.2 해석 순서
+
+저장된 스킬은 다음 순서로 해석한다.
+
+```text
+카탈로그 준비 실패 → 전체 작업 실패, 기존 원문/저장 보존
+현재 정의 존재 → 동일 ID 유지(획득 금지여도 소유 정의는 유지)
+명시적 alias 존재 → 지정된 canonical ID로만 정규화
+알려진 과거 ID + 버전 있는 이관 규칙 → 해당 구형 규칙 실행
+빈 값 + 해당 과거 스키마의 공식 기본값 이관 → 검증된 기본값 규칙
+그 밖의 비어 있지 않은 ID → CONTENT_REFERENCE_UNRESOLVED, 자동 재배정 금지
+```
+
+검증은 작업용 사본에서, 첫 파괴적 이관 이전에 한다. 앞 대원 몇 명을 바꾼 뒤 뒤 대원의 unknown에서 실패해 부분 사본을 게시하면 안 된다. 실패 시 기존 load/save 차단을 사용하고 정상 계정처럼 저장하지 않는다. 신규 캐릭터 생성의 정상 추첨과 저장 복구의 fallback은 다른 경로로 유지한다.
+
+### 5.3 호환 데이터의 제안 열
+
+`skillClass, sourceId, resolutionKind, targetId, migrationRuleId, maintainerNote`
+
+- `skillClass`: `UNIQUE_FAMILY`, `UNIQUE_STAGE`, `SLOT`.
+- `resolutionKind`: 직접 ID 별칭인 `ALIAS`, 기존 알고리즘을 적용하는 `LEGACY_POLICY`.
+- ALIAS는 `targetId` 필수. 동일 ID, 순환, 모호한 중복, 다른 스킬 종류로의 암묵 변환은 거절한다.
+- LEGACY_POLICY는 구현된 `migrationRuleId` 필수. 알 수 없는 문자열을 함수명으로 실행하지 않는다.
+- stage alias는 계열/단계 의미를 명시적으로 보존한다. 단계 변화·다대일 보상 변환은 이번 범위 밖이며 별도 기획/이관 계약 없이는 등록하지 않는다.
+- 기존 alias가 충분한 ID는 신규 표에 중복 정의하지 않는다. 진화형 고유 ID를 다루지 못하는 현재 공백만 보완한다.
+
+### 5.4 구형 이관 결과가 후보 추가로 바뀌지 않게 한다
+
+현재 구 고유 이관은 대원별 seed와 현재 고유 후보 풀, 구 일반 이관은 과거 종류/등급과 현재 몬스터 스킬 후보 풀에 의존한다. 단순히 unknown만 차단하고 후보 수를 늘리면 미이관 계정의 결과가 달라질 수 있다.
+
+- P00에서 **기존 정책의 후보 순서와 필터 결과를 그대로 보존**한 호환 자료를 만든다.
+- `LEGACY_UNIQUE_V1`, `LEGACY_SLOT_V1` 같은 이름은 제안이다. 해당 버전은 최초 고정된 후보 ID 순서와 기존 해시 입력·필터·중복 제외 규칙을 사용한다.
+- 정상 신규 획득은 현재 활성 풀을 사용한다. 이관만 과거 풀을 사용한다.
+- 알려진 과거 ID는 실제 과거/호환 카탈로그와 fixture에서 추출한다. 접두사가 비슷하다는 이유만으로 모든 미해석 ID를 과거 스킬로 인정하지 않는다.
+- 현재 이미 이관된 ID는 다시 이관하지 않는다. 11번째 고유/107번째 몬스터가 생겨도 같은 구형 입력의 결과가 동일해야 한다.
+- 반환 bool이 false일 때 “변경 없음”과 “해석 실패”가 혼동되지 않게 한다. 기존 public signature를 무리하게 바꾸기보다 선행 결과형 preflight를 추가하고 호출 사슬에서 실패를 전달한다.
+
+### 5.5 정의 유지와 신규 획득 자격을 분리한다
+
+- 고유: `UniqueSkillEvolutionData`에 제안 열 `generationEnabled`를 추가한다. 계열의 모든 단계에서 같은 값이어야 한다. 정의 조회는 포함, 신규 생성 후보만 필터한다.
+- 일반: `master/monster_skills.json`과 생성 CSV에 제안 필드 `acquisitionEnabled`를 추가한다. 신규 선택·신규 드롭 결정에서 적용하되, 보유 스킬·스킬북 해석에서는 삭제하지 않는다.
+- 몬스터 등장 중단은 출현 풀에서 제외한다. 정의와 대응 스킬의 1:1 집합은 보존한다.
+- 장비는 기존 `dropEnabled`를 재사용한다. 신규 획득 중단을 `enabled=false` 또는 정의 삭제로 대체하지 않는다.
+- 이미 확정된 보상/우편/구매 영수증의 이행은 새 획득 후보 추첨과 다르다. 확정 시점의 지급 약속은 기존 영수증·보상 본문을 존중한다. 현재 acquisition flag 때문에 이미 확정된 보상을 무조건 거절하지 않는다.
+- 새 긴급 사용 차단 기능까지 공통 시스템으로 신설하지 않는다. 기존 운영 플래그가 소유한 경계는 유지한다.
+
+### 5.6 호환성 검사 도구
+
+신규 제안 `tools/msw/lib/content_compatibility.cjs`를 기존 감사/통합 생성기에 연결한다. 이전 기준선과 후보의 차이를 다음처럼 보고한다.
+
+`ADDITION / PRESENTATION_ONLY / BALANCE_CHANGE / ACQUISITION_STOP / IDENTITY_BREAK / UNKNOWN_REFERENCE`
+
+`IDENTITY_BREAK` 예: 소유 ID 삭제·재사용, 원장 store 변경, 명시 이관 없는 장비 슬롯 의미 변경, 기존 codec alias 재번호화. 표시 이름과 정상적인 밸런스 수치 차이를 무조건 identity break로 오판하지 않는다. 변경 종류 판정에 필요한 실제 필드와 예외는 문서화한다.
+
+### 5.7 인수 테스트
+
+| ID | 입력 | 기대 결과 |
+|---|---|---|
+| ID01 | 현재 고유/일반 ID를 가진 계정 | ID·숙련도·전승 출처 불변 |
+| ID02 | 정의는 존재하고 신규 획득만 금지 | 보유 해석 유지, 새 후보에서 제외 |
+| ID03 | 미등록 `unique_v2_...` / 일반 ID | 명시 오류, 랜덤/기본 재배정 0, 저장 0 |
+| ID04 | 검증된 구형 ID | 기존 이관 결과와 동일 |
+| ID05 | ID04 입력에 신규 계열/몬스터 추가 | 이관 결과 동일, 신규 획득 풀만 증가 |
+| ID06 | alias 및 canonical 스킬북을 함께 보유 | 정의된 규칙에 따른 수량 보존, 두 번째 로그인 추가 합산 0 |
+| ID07 | alias 순환/타입 불일치/존재하지 않는 target | 시작 검증 거절 |
+| ID08 | 여러 대원 중 마지막 ID만 unknown | 앞 대원·Inventory까지 원본 유지 |
+| ID09 | 새 ID 지급 후 호환 묶음을 포함한 롤백 후보 | 소유 ID 그대로 복원 |
+| ID10 | 새 ID를 모르는 구 바이너리/자료로의 롤백 | 배포 전 호환성 실패. 낡은 바이너리가 새 동작을 이해한다고 주장하지 않음 |
+
+---
+
+## 6. P02 — 생성기 소유권과 공통 검증
+
+### 6.1 수정 대상
+
+`generate_content_datasets.cjs`, `generate_monster_skills.cjs`, `build_dungeon_hidden_boss_data.cjs`, `build_event_effect_data.cjs`, 관련 `builders/lib/`, `lib/audit_master_data.cjs`, `audit_canonical_dungeon_content.cjs`, `DataSetManifestData.csv`, `master/manifest.json`과 실제 호출자.
+
+### 6.2 구현 순서
+
+1. 각 스크립트의 읽기/쓰기/실행 진입부를 분리한다. 핵심 생성 함수는 입력 객체를 받아 결과를 반환한다.
+2. 공통 CSV 파서와 `existingTextFormat`을 사용해 BOM·개행·인용·열 순서를 보존한다.
+3. `MonsterDropData.csv`는 직접 저작 원본으로 고정한다. 히든 생성기의 전체 드롭 재구성과 스킬 생성기의 암묵 드롭 갱신을 제거한다. 현재 행을 삭제·재계산하지 않는다.
+4. 대표 스킬북의 1:1 연결, BASE/HIDDEN 커버리지, 등급 조건, 확률·수량·침략 전용 계약은 현재 validator와 동일하게 검사한다.
+5. 신규 선택지 목록을 먼저 메모리에서 만든 뒤 `EventEffectData`를 그 목록에 대해 검사하고 네 효과 JSON 열을 생성한다. 기존 출력 CSV에 아직 신규 choiceId가 없다는 이유로 실패하면 안 된다.
+6. `master/events.json`의 **선택지** 효과 배열은 파생 reference로 전환하거나 제거해 독립 편집을 막는다. traps의 효과 배열과 혼동하지 않는다. 관련 schema·감사·문서를 같은 작업에서 수정한다.
+7. 공통 완성 plan에서 manifest 자기 행 수, 신규 표 등록, EXACT 예상 수를 산출한다. MINIMUM 삭제 보호는 유지한다.
+8. 동일 입력으로 두 번 실행해 두 번째 변경 0을 확인한다. 검사 명령은 출력 생성과 구별한다.
+
+### 6.3 실패/인수 기준
+
+- 드롭 한 행을 사람이 추가한 뒤 다른 생성기를 실행해도 그 행·확률·수량은 유지된다.
+- 이벤트 효과를 한 정본에서 수정하면 모든 생성 경로가 같은 효과 배열을 산출한다.
+- 모든 생성/검사 import와 `--check` 전후 전체 입력 해시가 같다.
+- 잘못된 후반 입력 때문에 일부 파일만 먼저 수정되지 않는다. write 도중 정상 예외를 주입한 경우 helper의 복원 결과도 검사한다.
+- 기존 콘텐츠를 그대로 이관한 첫 결과는 허용된 신규 열/명세 외에는 동일하다. 의미가 같아도 순서 변경은 RNG/이관 영향부터 검증한다.
+- 실제 신규 정본 증가 없이 누락된 산출물에 맞춰 expected count를 낮추는 동작은 없어야 한다.
+
+---
+
+## 7. P03 — 던전 정본 데이터화와 전체 연결
+
+### 7.1 신규 던전 정본의 계약
+
+신규 `master/dungeons.json`의 최상위는 `{ "schemaVersion": 1, "dungeons": [...] }`이다. 항목의 필수 필드는 다음과 같다.
+
+| 필드 | 타입/규칙 | 권위 |
+|---|---|---|
+| dungeonId | 비어 있지 않은 고유 string | 기존 영구 ID 그대로 |
+| catalogOrder | 양의 고유 정수 | 현행 DungeonCatalogData 행 순서 |
+| eventPoolOrder | 양의 고유 정수 | 현행 이벤트/봉인 풀의 별도 출력 순서 |
+| grade, gradeOrder | 현재 지원 등급/순서 | 기존 데이터와 동일 |
+| themeId | ContentThemeData의 canonical ID | 코드 고정 theme 배열 금지 |
+| displayName, environmentSummary | 현재 문자열 | 표시용; 기존 로케일 연결 유지 |
+| recommendedPower, nodeCount, durationMs | 기존 계약의 정수·범위 | 임의 재계산 금지 |
+| nodeMapId | 실제 graph FK | graph nodeCount와 일치 |
+| enabled | boolean | 신규 입장/노출 자격; 정의 삭제와 별개 |
+| hiddenBossPool | `{monsterId,weight,mobility}` 배열 | 현재 후보를 그대로 복사 |
+| hiddenSealLocaleKeys | A/B 각각의 기존 locale key | 문구는 LocaleAdventureData에만 존재 |
+
+새 필드의 형식상 예시로 실제 게임 수치를 지어내지 않는다. 최초 JSON은 현재 CSV에서 추출하고 기존 문자열·숫자·순서를 대조한다. `CANYON`과 호환 ID의 `UNDERWATER`를 일괄 개명하지 않는다.
+
+### 7.2 생성기 변경
+
+- `dungeonGrades`, `dungeonThemes`, `legacyThemeOrder`의 콘텐츠 목록을 source 데이터 순회로 대체한다. 지원 등급의 의미/공식은 현행 규칙 카탈로그에 남긴다.
+- 원본 테마명은 `ContentThemeData.aliasesCsv`와 canonical ID로 정규화한다. VOLCANO/LAVA, GLACIER/SNOW, UNDERWATER/CANYON 관계를 두 벌로 관리하지 않는다.
+- 봉인 이벤트 ID가 기존 형식에서 파생되더라도 소속 확인은 명시적인 dungeonId 관계로 한다. substring includes와 dungeonId split으로 등급/테마를 추정하지 않는다.
+- 기존 `messages`와 `CANONICAL_HIDDEN_BOSS`의 값을 새 정본/로케일로 이동한다. 스크립트 실행이 다른 로케일 키를 삭제하지 않게 한다.
+- 새로운 던전에 필요한 모든 풀과 graph·표시 참조를 한 번에 검사한다. 첫 누락만 감추지 말고 보고서에는 가능한 독립 오류를 모아 제공한다.
+
+### 7.3 런타임·화면 확인
+
+`DungeonCatalogLogic/Loader/Parse`, `DungeonContentRepository*`, 서버 dungeon DTO, `ExpeditionDispatchUILogic` 및 실제 목록 렌더러, `LeagueDungeonSelectionPolicyLogic`을 추적한다.
+
+- 기존 등급 bucket 내부의 모든 활성 던전을 순회한다.
+- 카드 슬롯 수에 맞춰 끝을 자르지 않는다. 기존 스크롤/페이지 재사용으로 실제 전 항목 접근성을 증명한다.
+- 선택 상태는 행 index보다 dungeonId로 유지한다. 재정렬·상세 닫기·재접속에서 다른 던전을 잘못 선택하지 않는다.
+- 마지막 추가 던전의 서버 시작 요청에서 같은 dungeonId가 사용되는지 확인한다.
+- 신규 grade를 기존 bucket에 억지로 넣거나 자동으로 하급 처리하지 않는다. 지원하지 않는 grade는 명시적으로 거절한다.
+
+### 7.4 필수 테스트
+
+`DUN01`: 같은 기존 등급·테마에 두 번째 던전 추가 → 코드 상수 변경 없이 생성/로드/목록/선택/시작 성공.
+
+`DUN02`: underscore가 여러 개인 신규 ID 및 서로 접두사가 겹치는 두 ID → A/B 이벤트가 다른 던전에 섞이지 않음.
+
+`DUN03`: monster/event/hidden/dimensional pool 각각 누락, graph FK 오류, nodeCount 불일치 → 해당 dungeonId와 원인 표시, 실제 카탈로그 반영 0.
+
+`DUN04`: UI의 기존 한 화면 용량보다 많은 던전 → 마지막 항목까지 접근/선택 가능.
+
+`DUN05`: 신규 던전 없이 기존 정본 이관 → 기존 모든 던전 ID·순서·후보·가중치·그래프 선택 동일.
+
+`DUN06`: 이전 던전 비활성화 → 신규 선택은 제외되지만 기존 run을 다른 던전으로 바꾸지 않음.
+
+---
+
+## 8. P04 — 몬스터·일반 스킬의 임의 개수 추가
+
+### 8.1 구현 계약
+
+- 생성기의 `rows.length !== 106` 검사를 삭제하고 다음 두 집합을 대조한다.
+  - MonsterFullData의 **보존된 전체 몬스터 정의 ID**.
+  - MonsterSkill 정본의 monsterId.
+- 길이만 같음을 검사하지 않는다. A가 빠지고 B가 중복된 같은 행 수도 거절한다.
+- `skillId = skill_monster_<monsterId>` 규칙과 1:1 모델은 유지한다.
+- 로더는 임시 maps를 완성·검증한 뒤 한 번에 게시한다. 중간 실패가 이전 valid cache를 부분 덮지 않게 한다.
+- manifest의 MonsterSkill EXACT count는 검증된 정본에서 산출한다. 기존 ID 삭제 검사를 P01에서 별도로 적용한다.
+- 패시브/상태/대상 선택의 지원 목록과 수치 상한은 유지한다. 총개수 해제와 실행 안전 상한 해제를 혼동하지 않는다.
+- dropSummary는 현재 드롭 정본에서 읽어 생성한다. 실제 보상 판정은 여전히 서버 드롭 데이터가 소유한다.
+- `acquisitionEnabled=false`는 신규 후보/획득 결정에서만 제외한다. 개수 일치 검사나 현재 소유 정의 조회에서 행 자체를 빼지 않는다.
+- 일반 레벨업 후보, 스킬북 표시·습득·중복 보상·장착, 숙련도, 전승, 시연의 현재 경로에 새 유효 ID가 도달하는지 확인한다.
+
+### 8.2 리소스 검증
+
+현재 animationclip 원본 매핑·중복 RUID·동일 프레임 집합 거절 규칙을 약화하지 않는다. 실제 107번째 콘텐츠의 고유 리소스 검증에는 실제 확인된 리소스가 필요하다. 호스트 fixture의 가짜 32자리 ID는 형식/연결 단위 시험용일 뿐 Maker 애니메이션 검증 근거가 아니다.
+
+### 8.3 테스트
+
+- `MON01`: N+1, N+3 정의·대응 스킬·드롭·표시 fixture 추가 → 정상 전체 연결.
+- `MON02`: 동일 개수지만 한 monsterId 누락/중복 → 거절.
+- `MON03`: 잘못된 skillId prefix/대상 FK/드롭 스킬 연결 → 거절.
+- `MON04`: passive/status/selector 미지원, NaN/무한대/음수/상한 위반 → 거절.
+- `MON05`: 획득 중단 후 기존 스킬과 스킬북·숙련도 보존; 신규 후보에서는 제외.
+- `MON06`: 몬스터 사용과 플레이어 장착이 같은 스킬 정의를 읽음. 기존처럼 등록만 확인하고 실제 공유 실행을 확인하지 않은 채 완료 처리하지 않음.
+- `MON07`: 현재 N개만으로 before/after 실행 → 수치·대상·드롭·RNG 소비 동일.
+
+---
+
+## 9. P05 — 고유 스킬의 계열 ID와 행동 분리
+
+### 9.1 데이터·조회 계약
+
+`UniqueSkillEvolutionData.csv`에 `behaviorKey`, `generationEnabled`를 추가한다. 기존 10계열은 `behaviorKey = 기존 familyId`로 초기화한다. 다른 필드·수치는 그대로 둔다.
+
+- `familyId`: 소유·선택·전승·표시상의 계열 식별자.
+- `stageSkillId`: 실제 단계 식별자. 기존 규칙과 ID 유지.
+- `behaviorKey`: 구현된 행동 종류. 처음에는 현행 10종의 동작만 지원.
+- `generationEnabled`: 신규 대원 생성 후보 자격. 보유 정의 조회와 무관.
+- 각 계열은 stage 1~5 정확히 한 행씩. `sortOrder`는 양의 계열별 일관/고유 값이며 1~10 상한은 제거한다. gap을 허용하고 오름차순 정렬하면 나중에 비활성화 때문에 재번호화할 필요가 없다.
+- `required[family]`를 행동 계약의 `required[behaviorKey]`로 이동한다. 아무 family 이름이나 지원되는 행동인 것처럼 취급하지 않는다.
+- 정렬 키를 map index로 사용한 뒤 그대로 ipairs에 넘기지 않는다. sortOrder에 gap이 있어도 반환 후보 배열은 1부터 이어지는 dense array로 만든다. 정렬용 키와 배열 인덱스는 별개다.
+- `GetIds()`의 기존 의미를 호출자별로 확인한다. 전체 정의 조회와 신규 생성 후보용 `GetGenerationIds()`를 분리하며, 명시된 호출자만 새 필터를 사용한다.
+- 단계/계열 혼합, 중복 stage, 미지원 behavior, 필수 매개변수 누락은 카탈로그 전체 검증 실패다.
+
+### 9.2 전투 코드 변경 범위
+
+`UniqueSkillEvolutionCombatLogic`에서 조건 분기를 두 종류로 분류한 뒤 수정한다.
+
+| 분기 종류 | 변경 |
+|---|---|
+| 능력치·시전·적중·주기·종료·사망·초과 회복 등의 행동 선택 | `rule.behaviorKey` 사용 |
+| 저장 키·소유자·cue familyId·stageSkillId·전승 슬롯·설명·해금 | 기존 identity 유지 |
+
+`rule.family` 전체 문자열 치환은 금지한다. 특히 per-owner/per-stage 상태 key를 behaviorKey로 바꾸면 같은 동작을 쓰는 서로 다른 계열이나 전승 단계가 상태를 공유하게 된다.
+
+현행 명시적 branch 구조를 behaviorKey로 재연결하는 것이 첫 목표다. 검증된 동작들을 전부 새로운 플러그인 계층으로 옮기는 대규모 재작성은 하지 않는다. 새 고유 동작을 만들 때 필요한 hook 목록은 `initialize / cast / hit / tick / expire / death / cleanup` 중 실제 사용하는 것만 책임표로 남긴다.
+
+### 9.3 동등성 테스트
+
+- 기존 10계열×5단계를 실제 전투 처리로 비교한다. passive/active/mixed, 시작 효과, 적중, 지속 피해, 만료, 사망, 전승, 동시 보유, 공동 MP를 포함한다.
+- 비교 대상: 대상 ID, 확정 피해/회복, HP/상태, 시전·예약 tick, 비용, RNG 호출 순서, 기여도, 종료 결과. 허용한 신규 진단 필드만 명시적으로 제외한다.
+- 11번째 fixture 계열이 기존 behavior를 참조해 실행되되 기존 계열과 state·cooldown·stack·owner가 섞이지 않아야 한다.
+- 11번째 계열의 identity가 다르므로 cue ID까지 동일해야 한다고 요구하지 않는다. 같은 행동 매개변수에 대해 전투 의미가 같은지 비교한다.
+- 신규 계열은 제품 데이터에 남기지 않는다. 데이터 증가 없이 refactor한 상태에서 기존 추첨 결과가 그대로여야 한다.
+- P01의 구형 이관 풀 고정 테스트를 반드시 함께 실행한다.
+
+---
+
+## 10. P06 — 재료·소모품 공통 목록과 데이터 기반 사용
+
+### 10.1 목록 생성을 먼저 정상화한다
+
+`ExpeditionMaintenanceGrowthItemPolicyLogic:BuildGrowthItemView`를 “현재 지원 기능별 pushSlot”에서 다음 순서로 바꾼다.
+
+1. 공개된 표시 카탈로그와 실제 보유 wallet/stackables를 기준으로 itemId를 수집한다.
+2. EXACT→가장 긴 PREFIX→FALLBACK 순서로 표시 정의를 찾는다. 현재 Resolve의 prefix 순회를 최장 일치로 보장하고 동률 중복은 로딩에서 거절한다.
+3. 표시 가능한 양수 보유 항목만 category에 맞게 생성한다. 0개 항목·NONE 분류·명시적 폐기 항목은 기존 정책대로 숨긴다.
+4. 원장의 저장 위치와 표시 quantitySource가 일치하는지는 서버에서 검증한다. 클라이언트가 ServerOnly 원장을 직접 읽지 않는다.
+5. 생성된 각 항목에 별도로 use descriptor와 사용 가능성, 대상 필요 여부, 비활성 이유를 붙인다.
+6. 최종 정렬은 sortOrder, itemId. 같은 아이템은 정확히 한 번 표시한다.
+
+현재 특수 Append 메서드는 필요한 전용 상태만 보강하는 adapter로 남기거나 공통 보강 함수로 통합한다. 특수 adapter에 등록되지 않았다는 이유로 등록된 보유 아이템이 사라지면 안 된다.
+
+`BuildGrowthItemView`의 character nil 조기 반환도 분리한다. 계정용 재료/변경권/파편은 선택 대원이 없어도 목록을 볼 수 있어야 한다. 대원이 필요한 사용 버튼만 비활성화한다.
+
+### 10.2 사용 카탈로그 제안
+
+신규 `Data/Catalogs/ItemUseData.csv`와 `Inventory/Catalog/ItemUseCatalogLogic.mlua`를 추가한다. 새 메타데이터와 readiness/manifest 등록을 포함한다.
+
+필수 열:
+
+`itemId, matchMode, useKind, targetKind, parameterSource, parameterKey, enabled, maintainerNote`
+
+| 필드 | 허용 의미 |
+|---|---|
+| itemId/matchMode | EXACT 또는 승인된 동적 스킬북 PREFIX. 임의 정규식/코드 평가 금지 |
+| useKind | 처음에는 현재 존재하는 사용 흐름만 등록: MASTERY, AWAKENING, ENGRAVING, SKILL_BOOK, FRAGMENT_EXCHANGE, DIMENSION_FRAGMENT, EXPEDITION_RENAME, NONE 등 |
+| targetKind | ACCOUNT, CHARACTER, CHARACTER_SKILL_SLOTS, EQUIPMENT. useKind별 허용 조합 검증 |
+| parameterSource | 구현된 소유 카탈로그를 가리키는 enum. 클래스명/메서드명 자유 입력 아님 |
+| parameterKey | 그 소유 카탈로그의 실제 규칙 키/ID. 비용·효과 수치를 복사하지 않음 |
+| enabled | 사용 연결 자격. false는 정의/잔액 삭제가 아님 |
+
+초기 구현에서 MASTERY의 parameterSource는 `SKILL_SYSTEM_RULE`, parameterKey는 `MASTERY_STONE_EXP`로 고정된 참조 계약을 사용한다. NONE은 parameterSource도 `NONE`, parameterKey는 빈 값이다. 나머지 useKind의 source/key는 실제 기존 소유 카탈로그 메서드를 대조해 명시적으로 등록하며, 자유 문자열을 동적으로 호출하지 않는다.
+
+`ResourceLedgerData.effectKind`를 범용 실행 엔진으로 확대하지 않는다. 현재 폐기된 HEAL_INJURY를 이 개선으로 다시 활성화하지 않는다.
+
+### 10.3 이번 구현에서 반드시 완성할 데이터 재사용 사례
+
+**숙련의 돌 MASTERY를 최초의 동일 효과 재사용 경로로 삼는다.** 이유는 현재 실제 구현이 있고, `GetStoneItemId`만 단일 ID로 고정돼 있으며 효과 수치는 기존 `MASTERY_STONE_EXP`가 소유하기 때문이다.
+
+관련 실제 경로:
+
+- `Skill/Policy/SkillMasteryProgressPolicyLogic.mlua`: `GetStoneItemId`, `GetStoneExp`, `PlanStoneSpend`, `ApplyStoneSpendPlan`.
+- `Inventory/PlayerInventoryComponent.mlua`: `UseMasteryStones`.
+- `Skill/Application/SkillEquipmentApplicationLogic.mlua:450–493`: 기존 UoW orchestration.
+- `Skill/UI/SkillMasteryUILogic.mlua`, 실제 `RequestUseMasteryStones` Bridge/route.
+
+구현은 다음을 만족한다.
+
+1. 기존 `mastery_stone` 호출은 기존 의미 그대로 동작한다.
+2. 사용 대상을 itemId로 받는 공통 내부 경로를 만든다. 서버가 ItemUseCatalog에서 MASTERY와 기존 규칙 참조를 확인하고, **요청한 그 itemId**를 차감한다.
+3. 테스트용 두 번째 itemId는 같은 MASTERY 규칙을 참조한다. 원장·표시·사용 데이터만 추가해 같은 효과를 낼 수 있어야 한다. 새 숙련도 등급이나 보상 정책은 만들지 않는다.
+4. 기존 숙련도 창에 itemId 문맥을 전달하고, 취소하면 차감하지 않는다. 여러 슬롯 분배·초과 경험치·환급 규칙은 그대로 둔다.
+5. API 입력 호환이 필요하면 새 서버 RPC를 추가하고 기존 RPC는 기존 itemId를 지정하는 adapter로 유지한다. 플랫폼이 지원하지 않는 임의 optional RPC 인자를 가정하지 않는다.
+6. 새 application이 필요하면 기존 application을 호출하지 않는다. 두 application은 공통 inventory/policy를 사용하고 UoW는 각 요청에서 한 번만 연다.
+7. EXPEDITION_RENAME·ENGRAVING 같은 전용 편집형은 기존 화면/확인 흐름으로 이동한다. 현재 존재하지 않는 범용 사용 효과를 흉내 내지 않는다.
+
+이 단계의 완료는 “임의의 새로운 소모 효과도 모두 데이터로 된다”가 아니다. **기존 MASTERY 동작을 신규 아이템이 데이터로 재사용하며, 나머지 기존 흐름의 연결과 표시도 보존된다**는 것이다. 새 효과는 새 useKind 처리기가 필요하다.
+
+### 10.4 서버 실행 안전 계약
+
+서버 입력은 itemId, 대상 식별자/슬롯 분배, 기대 버전, 요청 ID로 제한한다. 클라이언트가 useKind·경험치·가격·수량 효과·메서드명을 권위 있게 지정할 수 없다.
+
+`권한/계정 준비 → 카탈로그 해석 → 기존 완료 영수증 확인 → 기대 버전/대상/잔액/잠금 검증 → 작업 계획 → 차감+효과+완료 표식 한 UoW → 저장 성공 → 응답`을 기존 요청 정책에 맞춰 구현한다. 검증 과정에서 정상 재시도보다 stale version을 먼저 거절하지 않도록 기존 멱등성 순서를 확인한다.
+
+새 경로의 요청 ID가 다른 itemId/대상/분배로 재사용되면 성공 재생이나 추가 효과가 아니라 충돌로 거절한다. 필요한 입력 결합 정보는 기존 인벤토리 작업 영수증 구조에서 bounded하게 보관하고 별도 무한 영수증 DB를 만들지 않는다. 구형 boolean 영수증을 임의의 새 입력 결합 영수증처럼 해석하지 않는다.
+
+### 10.5 테스트
+
+| ID | 시험 | 기대 |
+|---|---|---|
+| ITEM01 | 신규 MATERIAL 양수 보유, 표시/원장 추가 | 목록·수량·이름·아이콘 표시, 저장 구조 변경 없음 |
+| ITEM02 | 신규 CONSUMABLE 표시/보유만 추가, useKind=NONE | 누락 없이 표시, 사용 불가 이유 명시 |
+| ITEM03 | 기존과 다른 itemId의 MASTERY | 데이터만 추가해 목록→기존 창→서버 효과→저장 성공 |
+| ITEM04 | ITEM03 사용 후 | 요청한 아이템만 차감, mastery_stone 등 다른 잔액 불변 |
+| ITEM05 | 대원 미선택/빈 roster | 계정 아이템 목록 표시; 대원용 사용만 거절 |
+| ITEM06 | EXACT/PREFIX 겹침·여러 prefix | 최장 일치, 중복 슬롯 없음 |
+| ITEM07 | store/quantitySource 불일치·사용 규칙 FK 오류 | 시작 검증 실패 |
+| ITEM08 | 중복 요청/응답 유실/재로그인 재시도 | 차감·효과 1회 |
+| ITEM09 | 같은 요청 ID에 다른 item/대상/분배 | 충돌, 추가 차감·효과 0 |
+| ITEM10 | 저장 실패·부족 잔액·잠긴/은퇴 대원·잘못된 슬롯 | 잔액·숙련도·영수증 원복/불변 |
+| ITEM11 | 창 닫기·취소·늦은 응답 | 잘못된 대상 적용·새 화면 덮기 없음 |
+| ITEM12 | 폐기 치료제/가속권, 기본 0개 아이템 | 재노출·사용·판매·기본 지급 변화 없음 |
+
+---
+
+## 11. P07 — 장비 옵션의 명시적 계약
+
+### 11.1 구현
+
+신규 제안 `Inventory/Catalog/EquipmentOptionContractLogic.mlua` 또는 기존 동등 책임에 지원 op와 검증을 모은다. 카탈로그→도메인 역참조를 만들지 않는다.
+
+1. 현재 EquipmentCatalogData의 모든 optionsJson을 파싱해 실제 op와 필드 집합을 추출한다.
+2. 전투 소비자 `EquipmentCatalogLogic:ApplyOption`뿐 아니라 `BuildEquipmentExplorationModifiers`와 각 탐험 소비자를 확인한다.
+3. op마다 필수 필드, 허용 추가 필드, 숫자 단위/range, enum, 소비 영역을 정의한다.
+4. 카탈로그 로딩에서 JSON의 배열 구조, 각 원소 table, 정확한 op, 필수 필드/타입을 검증한다. object를 배열로 오인해 ipairs가 0회 실행되는 경우도 거절한다.
+5. 알 수 없는 op를 masterOptions에 저장한 뒤 효과가 있는 척 통과시키지 않는다. 원인 포함 오류를 반환한다.
+6. 현재 정상 옵션의 수치·중첩·반올림·소비 시점은 변경하지 않는다. 문서와 코드가 다르면 실제 현재 동작을 비교 기준으로 하고 발견된 별도 밸런스/기획 결함은 분리 보고한다.
+
+최소 확정 예: STAT_FLAT은 `stat`이 지원된 스탯 키이고 `value`가 허용된 유한 숫자여야 한다. 다른 옵션의 부호/상한은 현재 게임 계약에서 추출한다. 모든 숫자에 일괄 0~10000을 적용하지 않는다. rate, percentage point, basis point는 구분한다.
+
+### 11.2 테스트
+
+`EQ01`: 기존 모든 옵션과 장비의 BuildInventoryItem 결과 before/after 의미 동일.
+
+`EQ02`: 같은 기존 옵션 조합으로 신규 장비 템플릿 추가→드롭/보상 획득→창고 표시→장착→전투/탐험 적용→재접속.
+
+`EQ03`: op 오타, STAT_FLAT.stat 누락/오타, string 숫자, NaN/무한대, 잘못된 element, 잘못된 배열 구조→정확한 templateId·option index·field 오류.
+
+`EQ04`: 실제 탐험 전용 옵션을 정상 입력으로 허용하고 실제 탐험 결과까지 검사. ApplyOption에 없다는 이유만으로 거절하지 않음.
+
+`EQ05`: dropEnabled=false인 과거 장비는 기존 소유/표시/장착을 유지하되 새 드롭에서 제외.
+
+`EQ06`: 기존 저장 장비의 bonuses를 현재 카탈로그 수치로 자동 재생성하지 않음. 전체 소유 장비 재산출은 별도 기획 변경이다.
+
+---
+
+## 12. P08 — 기믹의 지원 계약과 새 효과 추가 절차
+
+### 12.1 이번 범위의 구현
+
+이벤트 효과, 환경 기믹, 노드 의미를 하나의 범용 시스템으로 합치지 않는다. 다음 세 경계를 각각 정리한다.
+
+- 이벤트/함정 op: 기존 `builders/lib/event_effect_ops.cjs`와 실제 `DungeonEventLogic` 처리의 일치 검사.
+- 환경: 현재 장애물/지진/안개 선언과 `ManualExplorationEnvironmentDomainLogic` 처리 계약 검사.
+- 노드: 현재 nodeType↔handlerKind 매핑과 frozen layout 허용 의미의 일치 검사.
+
+현재 중복된 허용 종류를 공유할 소규모 계약 함수/카탈로그를 둔다. 다만 호스트 JS와 mLua를 문자열 복사로 맞췄다는 것만으로 실행 연결을 증명하지 않는다. 각 지원 동작을 실제 메서드로 한 번 이상 실행하는 테스트를 추가한다.
+
+### 12.2 필수 가드
+
+- 신규 op가 선언에 있는데 실제 처리기가 없다면 `UNSUPPORTED_EVENT_OPERATION`으로 거절한다. 성공으로 기록하고 아무 효과도 없는 처리를 허용하지 않는다.
+- runtime의 마지막 dispatcher도 미지원 op를 명시적으로 실패시킨다. 앞선 op가 작업용 사본을 바꾼 경우 상위 명령 실패 경로가 사본을 게시하지 않는지 확인한다.
+- 잘못된 nodeType/handlerKind는 로더와 복구에서 거절한다. 기존 frozen 버전을 새 버전 목록으로 오해해 파괴적 정규화하지 않는다.
+- 효과의 발동 조건을 콘텐츠 ID로 특별 취급하는 기존 코드를 찾는다. 예를 들어 지진 이벤트의 실행 가능 여부는 특정 eventId가 아니라 해당 이벤트의 검증된 효과/조건으로 판단하도록 좁게 옮긴다. 새 이름의 같은 지진 효과도 같은 사전 조건을 적용받아야 한다.
+- `extraJson`이 op·필수 열·이미 작성한 값의 의미를 몰래 덮는 경우는 입력 충돌로 거절한다. 기존 정상 사용과 배열 중첩 표현을 먼저 확인한다.
+- 확률 선택·효과 적용 순서·부작용 성공 시점을 기존대로 유지한다.
+
+### 12.3 새 기믹 구현자가 따라야 할 체크리스트
+
+`정의/매개변수 → 지원 계약 → 서버 실행 → 자동 탐험 대응 → 클라이언트 상태/설명 → 시작/종료/취소/복구 → 시험 등록`을 문서화한다. 기존 동작 재조합과 진짜 새 동작을 구분한다. 새 기능을 계획서 구현 중 임의로 발명하지 않는다.
+
+### 12.4 테스트
+
+- `GIM01`: 기존 효과를 조합한 새 이벤트→선택/비용/성공/실패/중대 실패 반영.
+- `GIM02`: 새 eventId의 기존 지진 효과→기존 지진 중복/불가능 조건 동일.
+- `GIM03`: 미지원 op/handler/필수 필드 누락→부작용 전에 거절 또는 작업용 사본 폐기.
+- `GIM04`: 앞 op 성공 후 뒤 op 실패→정산/저장/실제 run 부분 변경 없음.
+- `GIM05`: 같은 입력에서 수동과 자동의 효과 계약 동일; 자동이 신규 op를 무시하지 않음.
+- `GIM06`: 진행 중 저장→재접속→만료/복구→중복 발동·효과 영구 잔존 없음.
+
+---
+
+## 13. P09 — 진행 중 탐험의 패치 정책과 버전 기록
+
+### 13.1 기본 정책: 현재 부분 동결 동작을 보존한다
+
+이번 개선의 기본 정책 이름은 제안 값 `LAYOUT_FROZEN_UNRESOLVED_LIVE_V1`이다.
+
+| 대상 | 기본 정책 |
+|---|---|
+| 시작 때 확정된 graph/node/encounter 배치, 이미 저장한 대원 snapshot | 저장된 값 사용 |
+| 이미 확정한 전투 결과·보상·선택지·예약 효과 | 저장된 결과/본문 및 해당 기존 계약 사용. 재추첨 금지 |
+| 아직 선택하지 않은 다음 이벤트/몬스터 후보 | 현재 서버가 사용 중인 검증된 카탈로그 조회 유지 |
+| 이미 별도 frozen policy가 있는 부상/회복/환경 등 | 그 기존 policy를 존중하며 live 값으로 덮지 않음 |
+
+이 정책은 현재 부분 동결을 명시하는 것이며, 모든 미래 전투를 출발 시점으로 고정하는 새 모델이 아니다. “패치를 새 탐험부터만 적용”하는 전면 동결은 별도 요구가 생기기 전에는 구현하지 않는다.
+
+### 13.2 버전과 실제 자료를 연결한다
+
+- 기존 `contentVersion`, `balanceVersion`, `runRulesVersion`, `simRuleVersion`의 목적을 문서화한다. 단순 문자열 보관은 구버전 코드 실행 보장이 아니다.
+- 신규 제안 `ContentBuildData.csv` 1행은 검증된 콘텐츠 묶음의 재현 가능한 `contentBundleId`와 지원 정책 식별자를 담는다. 기존 동등한 빌드 메타데이터가 있으면 재사용한다.
+- 해시는 정렬된 입력 경로와 정규화된 의미 데이터에서 계산한다. 생성 시각·자기 해시 파일·출력 해시를 재귀적으로 포함하지 않는다. 동일 입력이면 동일 ID다.
+- 신규 run에 시작 bundle ID를 기존 초기 저장과 함께 기록한다. 이를 위해 별도 주기 저장/원격 조회/카탈로그 전체 저장을 추가하지 않는다.
+- 자동→수동 인계와 `BuildRun`은 저장된 시작 버전을 우선 사용한다. 현재 상수로 이전 시작 버전을 덮지 않는다.
+- 과거 입력에 버전 근거가 없으면 `LEGACY_UNKNOWN`처럼 미상으로 표시한다. 현재 값을 과거 값으로 소급 대입하지 않는다.
+- 이후 live 카탈로그에서 생성한 사건/전투에는 필요 최소한의 사용 bundle 근거를 기존 상세 기록에 동봉한다. 전투 판정·RNG·매 틱 저장량을 늘리지 않는다.
+
+### 13.3 복구 실패 경계
+
+기존 run이 필요로 하는 정의가 없어지는 배포는 호환성 감사에서 막는 것이 우선이다. runtime에서도 미해석 참조가 발견되면 명시 오류로 진행을 중단하고 원래 run/checkpoint/보상/영수증을 보존한다. 하급 숲·기본 몬스터·다른 스킬을 조용히 대신 넣어 복구 성공으로 만들지 않는다.
+
+기존 엔진/전투에서 의도된 비복구 fallback까지 모두 삭제하지 않는다. **이전 저장의 콘텐츠 참조 누락을 정상 신규 기본값으로 오인하는 경로**만 보호한다.
+
+### 13.4 호환 가능한 롤백
+
+- R0: 현재 정본의 호환 기준선 및 reader 지원 상태 확보.
+- R1: reader·명시 이관·오류 보존 경로를 먼저 준비한다. 아직 신규 의미를 쓰지 않는다.
+- R2: 신규 정의와 작성 경로 검증 후 획득/입장을 허용한다. 실제 서비스 게시에는 별도 승인 필요.
+- R3: 문제 시 신규 획득/입장을 중단하고, 이미 소유된 정의와 보상 이행은 유지한다.
+- 롤백 후보는 새 소유 ID를 해석할 자료와 reader를 포함한 **호환 rollback build**여야 한다. 과거 Git commit으로 되돌리기만 해서는 안전이 보장되지 않는다.
+- 새 behavior를 모르는 과거 바이너리에 정의 CSV만 더해 호환됐다고 판정하지 않는다. 호환 코드가 없으면 그 롤백을 차단하고 forward fix를 준비한다.
+- 코드/CSV 배포 방식·월드 수명은 플랫폼의 실제 지원 범위에서 확인한다. 이 계획은 실행 중 모든 인스턴스 동시 교체를 가정하지 않는다.
+
+### 13.5 테스트
+
+`RUN01`: V1 run 저장→V2에 새 던전만 추가→기존 배치·보유·미확정 상태 복원.
+
+`RUN02`: V1 run 저장→동일 던전의 미래 event/monster pool을 V2에서 변경→저장 배치는 동일, 이후 새 선택은 명시한 live 정책대로 동작.
+
+`RUN03`: V1에서 이미 확정된 전투/선택지/보상→V2에서 재접속/재시도→재계산·재추첨·재지급 없음.
+
+`RUN04`: 자동 시작→체크포인트→V2 복구→수동 인계→정산→시작 버전이 현재 상수로 바뀌지 않음.
+
+`RUN05`: 정의 누락/미지원 policy/손상 참조→원래 payload·체크포인트·에너지·보상 보존, SAVE 성공 오표기 없음.
+
+`RUN06`: 신규 부가 필드 없는 구형 run→미상 표기를 유지하면서 기존 지원 복구 수행.
+
+`RUN07`: 현재 codec으로 저장/재로드→신규 필드 보존·크기 측정. 기존 alias 변경 없음; 지원하지 않는 형식이면 reader-first 새 버전 도입 후 재검증.
+
+---
+
+## 14. 오류 보고, 성능, 데이터 오염 방지
+
+### 14.1 오류 결과의 제안 형식
+
+```json
+{
+  "ok": false,
+  "code": "EQUIPMENT_OPTION_FIELD_REQUIRED",
+  "dataset": "EquipmentCatalogData",
+  "row": 12,
+  "entityId": "<실제 templateId>",
+  "field": "optionsJson[2].stat",
+  "message": "STAT_FLAT requires a supported stat key"
+}
+```
+
+이 예시의 행 번호/ID는 설명용이다. 실제 보고는 파서의 행·필드에서 만든다. 운영자에게 원인을 찾을 정보를 제공하되 전체 계정 payload·비밀값을 로그에 넣지 않는다. 화면에는 로케일 오류 문구를 쓰고 서버 상세는 검토 로그에 둔다.
+
+### 14.2 성능 계약
+
+- 카탈로그는 로드 때 인덱스를 만들고 루프마다 `_DataService:GetTable`을 호출하지 않는다.
+- 목록 렌더에서는 snapshot 한 번 취득 후 조회한다. 아이템 하나마다 전체 카탈로그 재복사 금지.
+- 고유 행동 분리는 RNG 호출 수·예약 수·전투 tick 수를 증가시키지 않아야 한다.
+- 모든 run에 전체 던전/몬스터/스킬 카탈로그를 저장하지 않는다.
+- 새로운 아이템 추가로 기본 stackable key가 증가하는 기존 동작을 숨기지 말고 Inventory/Resources 실제 저장 바이트를 측정한다. 기능과 무관한 희소 저장 전면 개편은 하지 않는다.
+- baseline N, 격리 2N 콘텐츠 입력에서 로드 시간·목록 생성 시간·catalog 조회 수·저장 바이트를 함께 기록한다. 모델 계정·입력 크기를 명시하고 실제 라이브 부하 결과로 포장하지 않는다.
+- 기존 저장 warning/max 한도는 늘리지 않는다. 초과하면 필수 데이터와 추가 진단의 책임을 분리해 해결한다.
+
+### 14.3 무변경 조건
+
+최종 제품 데이터에는 새로운 플레이 콘텐츠를 남기지 않는다. 고유/일반 스킬의 기존 이름·매개변수·효과, 장비 능력치·가격·드롭 확률, 던전 보상·경험치, 계정 최초 지급은 기준선과 동일해야 한다. 허용 차이는 정본 위치, 신규 확장 열/메타데이터, 명시된 오류 처리 및 누락된 보유 소모품 표시/기존 사용 흐름 연결이다.
+
+---
+
+## 15. 통합 검증 설계와 정확한 실행 방식
+
+### 15.1 기존 테스트를 재사용한다
+
+다음은 작성 시 실제 존재를 확인한 경로다. 구현 시작 시 현재 위치와 실행 계약을 다시 확인한다.
+
+```powershell
+python -B tools/msw/tests/storage/content_manifest_startup_regression.py
+python -B tools/msw/tests/exploration/monster_skill_regression.py
+python -B tools/msw/tests/exploration/monster_skill_scheduler_regression.py
+python -B tools/msw/tests/exploration/monster_skill_duration_regression.py
+python -B tools/msw/tests/lifecycle/level_up_monster_skill_regression.py
+python -B tools/msw/tests/lifecycle/unique_selection_inheritance_regression.py
+python -B tools/msw/tests/exploration/inherited_unique_combat_regression.py
+python -B tools/msw/tests/ui/skill_retirement_regression.py
+python -B tools/msw/tests/exploration/frozen_session_schema_regression.py
+python -B tools/msw/tests/lifecycle/retired_remedy_regression.py
+```
+
+수정한 메서드의 필요한 의존성을 실제 하네스에 로드한다. 제품 메서드를 성공 stub으로 바꾸지 않는다. 테스트의 고정 총개수 assertion은 현재 fixture의 결과 검증인지 확장 자체를 막는 계약인지 구분한다. 기본 콘텐츠 106/50을 보존하는 fixture assertion은 유지할 수 있지만, 확장 가능한 전체 로더의 상한으로 쓰면 안 된다.
+
+### 15.2 신규 집중 테스트 파일 제안
+
+기존 테스트로 충분한 사례는 거기에 추가한다. 아래 이름은 아직 없는 **신규 제안**이다.
+
+| 경로 | 포함 요구사항 | 등록 그룹/중요도 |
+|---|---|---|
+| `tests/storage/content_identity_compatibility_regression.py` | ID01~ID10, 부분 이관 원본 보호 | storage/core |
+| `tests/tooling/content_generation_extensibility.test.cjs` | 무쓰기·단일 소유권·N+1·정본 일치·중도 실패 | tooling/tool |
+| `tests/exploration/dungeon_catalog_extension_regression.py` | DUN01~DUN06의 서버 경로 | exploration/core |
+| `tests/ui/dungeon_extension_visibility_regression.py` | 전 항목 노출·선택 ID·상세 복귀 | ui/feature |
+| `tests/exploration/unique_behavior_extension_regression.py` | 10×5 동등성·11번째 행동 재사용·상태 격리 | exploration/core |
+| `tests/economy/consumable_use_catalog_regression.py` | ITEM03~ITEM10·원자 차감 | economy/core |
+| `tests/ui/owned_item_catalog_visibility_regression.py` | ITEM01/02/05/06/11/12 | ui/feature |
+| `tests/economy/equipment_option_contract_regression.py` | EQ01~EQ06 | economy/core |
+| `tests/exploration/gimmick_extension_contract_regression.py` | GIM01~GIM06 | exploration/core |
+| `tests/exploration/content_patch_resume_regression.py` | RUN01~RUN07 | exploration/core |
+
+실제 경로 앞에는 `tools/msw/`를 붙인다. 모든 신규 파일을 `tools/msw/tests/test_catalog.json`에 `file/group/priority/purpose`로 등록하고 README를 업데이트한다. `tests/` 바로 아래에 무분류 파일을 추가하지 않는다.
+
+### 15.3 통합 추가 fixture
+
+같은 격리 데이터 묶음에 다음을 넣는다.
+
+- 기존 등급·테마의 추가 던전 1개.
+- 기존 동작을 쓰는 몬스터와 대응 스킬 1쌍.
+- 기존 behavior를 재사용하는 고유 계열 1개/5단계.
+- 기존 옵션을 조합한 장비 1개.
+- 재료 1개, 기존 MASTERY를 재사용하는 소모품 1개.
+- 기존 op 조합의 이벤트 1개와 그 풀 연결.
+
+정의만 복사한 가짜 성숙 계정으로 전체 흐름 검증을 대체하지 않는다. 시작 계정은 기존 정식 bootstrap을 사용하고 신규 항목 지급은 격리된 서버 보상/시험 경로로 실행한다. native IO/clock/resource가 포트이면 결과에 명시한다. fixture는 라이브 콘텐츠나 실제 리소스 검증으로 간주하지 않는다.
+
+통합 순서: bootstrap→목록→던전 선택→전투/이벤트→획득→정산→창고→아이템 사용/장착→저장→cold 재로드→동일 요청 재시도→기존 run 복구. 각 단계에서 앞 단계의 실제 결과를 다음 입력으로 사용한다.
+
+### 15.4 단계별 명령
+
+기존 생성기의 현재 지원 명령:
+
+```powershell
+node tools/msw/builders/generate_content_datasets.cjs --dry-run
+node tools/msw/builders/generate_monster_skills.cjs --check
+node tools/msw/audit_canonical_dungeon_content.cjs
+```
+
+P02 구현 이후에는 공통 `--check` 계약으로 검사한다. 아직 지원하지 않는 `--check`를 기존 도구에 전달하고 성공했다고 보고하지 않는다. dry-run의 exit 0은 생성 차이가 없다는 뜻이 아니므로 changed 목록을 함께 확인한다.
+
+그룹 검증:
+
+```powershell
+node tools/msw/tests/run_architecture_review.cjs --suite economy --list
+node tools/msw/tests/run_architecture_review.cjs --suite storage
+node tools/msw/tests/run_architecture_review.cjs --suite lifecycle
+node tools/msw/tests/run_architecture_review.cjs --suite exploration
+node tools/msw/tests/run_architecture_review.cjs --suite ui
+node tools/msw/tests/run_architecture_review.cjs --suite tooling
+```
+
+통합 마감 때 관련 코드 편집을 멈춘 뒤:
+
+```powershell
+node tools/msw/tests/run_architecture_review.cjs --suite core
+node tools/msw/audit_release.cjs
+node tools/msw/tests/run_architecture_review.cjs
+```
+
+기능 검사를 편집마다 전체 반복 실행하지 않는다. 집중 회귀→관련 그룹→최종 전체 순서로 진행한다. 마지막 전체 실행 중 소스가 변하면 시작/종료 해시를 기록하고 영향을 받은 범위만 재검증한다. 명령의 실제 종료와 전체 결과를 회수한 뒤 완료 판정한다.
+
+### 15.5 Maker/실제 반영 검증
+
+호스트 통과와 별개다. 지원되는 도구가 있는 환경에서 Stop→Refresh→Build log→Play→normal log와 `PROJECT_READY`를 확인한다. UI 진입은 프로젝트가 요구하는 실제 Navigate 경로를 사용한다.
+
+격리된 시험 환경에서 추가 항목의 화면 노출, 대상 선택, 실제 애니메이션, 사용 후 수량/효과, 재접속, 자동→수동 인계를 검증한다. 도구 전달 성공만으로 화면/저장 성공을 주장하지 않는다. 불가능한 검증은 `NOT_RUN`으로 남기되 로컬 구현과 가능한 회귀는 끝낸다. 실계정 지급·게시·배포는 별도 승인 없이 하지 않는다.
+
+---
+
+## 16. 앞으로 콘텐츠를 추가하는 사람의 작업 절차
+
+### 16.1 새 던전
+
+`master/dungeons.json` 행→실제 graph/기존 graph 재사용→몬스터 풀→차원 보스 풀→이벤트/히든 후보→A/B 로케일 키→선택/맵/로딩 리소스→check→노출/출발/복구 시험. 지원된 기존 grade/theme만 쓰는 추가에 공통 제품 코드를 수정하지 않는다.
+
+### 16.2 새 몬스터와 대표 일반 스킬
+
+`master/monsters.json`→외형/로케일→등장 풀→`master/monster_skills.json`→실제 검증된 전용 스킬 리소스→`MonsterDropData`의 BASE 및 필요한 HIDDEN 행→check→몬스터 실행/스킬북 획득/플레이어 장착/재접속. 개수 상수 수정 없음.
+
+### 16.3 새 고유 계열
+
+5단계 정의·behaviorKey·필수 매개변수·generationEnabled·표시→check→신규 생성/단계 선택/전승/전투 상태 격리. 기존 behavior 재사용이면 전투 ID 분기를 추가하지 않는다. 새 behavior면 별도 행동 구현과 전용 회귀를 추가한다.
+
+### 16.4 새 재료
+
+원장 store/category/초기량→표시 카탈로그/로케일→획득처→기존 사용처의 규칙 연결→보유 목록/비용 미리보기/차감·재접속. 기존 플레이어에게 지급하지 않을 항목의 initialAmount는 0으로 시작한다. 현재 Inventory 이관은 누락된 key에 initialAmount를 채우므로 새 key에 양수 초기량을 주면 기존 계정에도 반영될 수 있다. 이번에 추가하는 시험 외 신규 항목은 명시적 지급 승인 없이는 0을 유지하고 기존 계정의 미승인 지급 0을 검사한다.
+
+### 16.5 새 장비
+
+EquipmentCatalog→필요 alias·EquipmentData·Visual·로케일 및 기존 reference→dropEnabled와 실제 획득처→옵션 계약 검사→장착/전투/탐험/분해/재접속. 새 슬롯/새 op는 별도 구현이다.
+
+### 16.6 새 소모품
+
+원장→표시→ItemUseData의 지원 useKind와 기존 parameter 참조→획득처→목록/전용 대상 선택→서버 사용→차감/효과/실패 복원/재시도. 신규 목록용 ID 분기와 기존 효과용 ID 분기를 추가하지 않는다.
+
+### 16.7 새 기믹/이벤트
+
+기존 효과 재조합이면 메타데이터·EventEffectData·풀·로케일을 작성한다. 새 op/환경/노드 종류이면 지원 계약, 실제 서버 처리, 자동 처리, 화면 상태, 저장/취소/복구, 전용 회귀를 함께 추가한다. 미구현 종류를 데이터에 먼저 등록해 성공처럼 통과시키지 않는다.
+
+---
+
+## 17. 정본 문서 갱신과 인계 산출물
+
+관련 구현이 바뀐 부분만 다음 문서를 갱신한다.
+
+- `Docs/Architecture_Guide.md`: 정본→생성→검증→실행 책임, 새 catalog/application의 의존 방향.
+- `Docs/GDD_Appendices/02_DB_Table_Spec.md`: 새 부가 필드/ID 호환/실제 저장 변경이 있는 부분.
+- `Docs/GDD_Appendices/13_Skill_Equipment_Master_Data.md`: behavior/옵션/아이템 사용 계약.
+- `Docs/GDD_Appendices/14_Monster_Event_Master_Data.md`: 몬스터-스킬 관계, 드롭 정본, 이벤트 효과 권위.
+- `Docs/GDD_Appendices/15_Dungeon_Map_Data_Spec.md`: 던전 정본, 추가 절차, 부분 동결.
+- `Data/Catalogs/DATA_EDIT_HERE.md`, `ASSET_EDIT_HERE.md`: 사람이 실제로 수정할 파일과 금지된 산출물 수정.
+- `Docs/Operations/Live_Content_Update_Runbook.md` (신규 제안): check·시험·승인·획득 중단·호환 rollback 절차.
+- `tools/msw/tests/test_catalog.json`, `tests/README.md`: 실제 새 검사 등록.
+
+최종 인계에는 다음 표를 작성한다.
+
+| 요구사항 | 구현 파일/메서드 | 테스트 ID | 명령/exit/개수 | 증거 경로 | Maker 상태 |
+|---|---|---|---|---|---|
+| F01~F17 및 P01~P09 | 실제 값 | 실제 값 | 실제 값 | 실제 값 | PASS/NOT_RUN/FAILED |
+
+추가 첨부: 생성 전후 ID 집합 diff, 허용된 CSV 열/메타데이터 diff, 기존 전투 동등성 결과, 미해석 ID/저장 실패의 원본 보존 결과, fixture가 제품 데이터에 남지 않았다는 검사, Git 최종 status, 미완료 목록.
+
+---
+
+## 18. 최종 완료 게이트
+
+다음 모두를 충족해야 이 계획의 **로컬 구현·호스트 검증 완료**라고 보고한다.
+
+- [ ] 던전 생성기의 4×5 콘텐츠 목록 의존이 제거되고 같은 grade/theme의 추가 던전이 코드 변경 없이 연결된다.
+- [ ] 106/10/50 총개수 상한이 사라졌지만 1:1/5단계/필수 매개변수/리소스 완전성은 유지된다.
+- [ ] 고유 identity와 behavior가 분리되고 기존 10×5 행동의 동등성이 증명된다.
+- [ ] 구형 이관의 후보 풀을 신규 콘텐츠 증가가 바꾸지 않는다.
+- [ ] 알 수 없는 소유 스킬 ID를 임의 기본값으로 바꾸지 않으며 부분 이관/저장이 없다.
+- [ ] 보유 재료/소모품이 목록에서 누락되지 않고 폐기 콘텐츠는 부활하지 않는다.
+- [ ] 신규 itemId가 기존 MASTERY 동작을 데이터로 재사용하며 요청한 아이템만 정확히 차감한다.
+- [ ] 재시도·저장 실패·다른 입력의 동일 요청 ID 사용이 검증됐다.
+- [ ] 장비 전투/탐험 옵션의 지원·필수 필드·타입 검증이 실제 소비자와 일치한다.
+- [ ] 이벤트/기믹 지원 선언과 실제 실행이 일치하고 미지원 동작이 성공 처리되지 않는다.
+- [ ] 진행 중 탐험의 부분 동결 정책, 시작/사용 버전, 참조 실패 원본 보존이 확인됐다.
+- [ ] 생성기는 단일 정본·check 무쓰기·반복 생성 불변·명시 publish를 지킨다.
+- [ ] 신규 테스트가 정식 실행 목록에 등록되고 집중/관련/최종 전체 결과가 회수됐다.
+- [ ] 기존 데이터 수치와 보상·RNG·소유 정보의 허용 외 변경이 없다.
+- [ ] 시험 콘텐츠·임시 파일·비밀정보가 제품 데이터에 남지 않았다.
+- [ ] 관련 정본 문서와 실제 실행 명령이 최신화됐다.
+- [ ] Git 커밋·게시·실계정 쓰기를 하지 않았으며 별도 승인 사항을 표시했다.
+
+Maker/실제 배포 검증이 남았으면 위 완료 표현 뒤에 **“Maker/배포 검증 미완료”**를 반드시 붙인다. 장기·대량 실측을 하지 않았다면 그 성능·운영 안정성까지 검증했다고 확대하지 않는다.
+
+## 19. 에이전트용 시작 프롬프트
+
+```text
+C:\DungeonExplorers에서 아래 계획서를 읽고 실제 구현·검증을 진행해라.
+Docs/plan/DungeonExplorers_Live_Content_Extensibility_Implementation_Plan_20260923.md
+
+계획서는 전면 재설계가 아니라 기존 동작을 보존하는 콘텐츠 확장성 개선 계약이다.
+현재 저장소와 AGENTS.md를 먼저 확인하고 P00부터 진행해라.
+이미 해결된 항목은 중복 구현하지 말고 현재 근거와 회귀로 확인해라.
+
+몬스터 1종=대표 일반 스킬 1개, 고유 계열당 5단계, 기존 밸런스·보상·MP·전승 규칙을 유지해라.
+기존 원장/UoW/codec/영수증/진행 중 탐험 보호를 재사용하고 106·10·50 총개수 고정만 제거해라.
+정본/생성물 소유권, 소유 ID 호환과 구형 이관 안정성, 소모품 실제 사용 연결을 빠뜨리지 마라.
+신규 표·메서드 이름은 계획서의 제안이며 동등한 기존 책임이 있으면 재사용해라.
+미지원 기능을 성공 stub으로 덮거나 테스트·검증기·저장 한도를 완화하지 마라.
+신규 콘텐츠 증명은 격리 fixture로 하고 시험 데이터를 제품 카탈로그에 남기지 마라.
+타작업 dirty 파일·원본 증거·Archive·과거 codec alias를 덮어쓰지 마라.
+
+P01~P09를 단계별 집중 회귀로 검증하고 P10에서 관련 그룹과 최종 전체 결과를 회수해라.
+실행 명령·exit·실제 테스트 수·stdout/stderr·입력 해시·미실행 범위를 남겨라.
+호스트 검증을 Maker/배포 검증으로 포장하지 마라.
+Git 커밋/푸시/서비스 게시/실계정 쓰기는 하지 마라.
+최종 보고는 요구사항별 구현 파일·테스트·증거·남은 검증을 표로 작성해라.
+```

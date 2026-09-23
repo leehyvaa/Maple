@@ -159,7 +159,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 각 시설 업그레이드는 `RequestUpgradeLifecycleFacility(bridge, facility, clientActionId)`의 `facility=scout/clinic`을 사용한다. 팝업 비용은 서버 `facilityRules.facilityUpgrades[facility][현재 레벨 문자열]`, 치료 무료 등록·기간은 `clinicRules[레벨 문자열].heavy`, 즉시완료 견적은 작업의 `instantGoldCost`를 표시한다. 서버가 비용·레벨·저장 성공을 확정한다.
 - 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`의 진입점은 호환용으로 남지만 Application은 `FEATURE_DISABLED`를 반환하고 가속권을 소비하지 않는다. 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
 - 승급 성격 선택: `RequestResolvePromotionChoice(characterId, decision, clientActionId)`로 승급 완료 후 추첨된 성격 후보에 대해 기존 성격 유지(`KEEP`) 또는 새 성격 적용(`APPLY`)을 확정한다. 팝업은 `PromotionPersonalityPopup`이 소유한다.
-- 보유 스킬 조회 및 슬롯 변경: `OPEN_CHARACTER_SKILLS` 화면 라우트로 `SkillLoadoutUI`를 열고, 일반 슬롯 스킬석 장착은 `RequestUseSkillStone(characterId, skillId, targetSlot, clientActionId)`을 호출한다.
+- 보유 스킬 조회 및 슬롯 변경: `OPEN_CHARACTER_SKILLS` 화면 라우트로 `SkillLoadoutUI`를 열고, 일반 슬롯 스킬석 장착은 `RequestUseSkillStone(characterId, skillId, targetSlot, clientActionId)`을 호출한다. 정비하기 대원 상세의 고유 슬롯 교체(무료)는 `RequestEquipUniqueSkill(characterId, skillId, clientActionId)`을 호출하며, 전투 준비 화면의 고유 슬롯은 조회만 가능하다.
 - Maker 전용 스킬 시연실: `OPEN_SKILL_SHOWCASE` 라우트로 `SkillShowcaseUI`를 연다.
 - 방출 견적과 방출 확정
 - 이름·외형·성격·교관 성향 변경
@@ -215,10 +215,24 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`: 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기는 기존 모드로 재개합니다.
 - `RequestAcknowledgeLeagueSettlement(settlementId, clientActionId)`: 경기 완료 후 2단계 연출(매치 결산 → 12팀 순위 변동)이 끝난 정산 결과를 클라이언트가 확인(ACK)하고, `pendingSettlement`를 해제하며 시즌 종료 라운드일 경우 롤오버를 진행합니다.
 
-### 5.10 운영자 관리 콘솔
+### 5.10 운영자 관리 워크스페이스 및 고객 문의
 
 - `RequestGetOperatorCandidates(prefix, requestId)`: 운영자 권한을 검증하고 등록된 허용 명령어 키워드 및 자동완성 후보 목록을 반환합니다.
 - `RequestExecuteOperatorCommand(commandText, clientActionId)`: 운영자 권한을 검증하고 허용된 화이트리스트 명령어를 서버에서 실행합니다 (`tutorialreset`, `leagueticket` 등).
+- `OperationsAdminUI` (L 화면) 워크스페이스 RPC:
+  - 계정 디렉터리 및 상세: `RequestListOperatorPlayers(queryJson, requestId)`, `RequestGetOperatorPlayerDetail(targetProfileCode, requestId)`
+  - 자산 회수 미리보기 및 실행: `RequestPreviewOperatorAssetAction(payloadJson, requestId)`, `RequestCommitOperatorAction(payloadJson, clientActionId)`
+  - 개인 보상 미리보기 및 발송: `RequestPreviewOperatorCompensation(payloadJson, requestId)`, `RequestCommitOperatorCompensation(payloadJson, clientActionId)`, `RequestGetOperatorCompensationStatus(operationId, requestId)`
+  - 자산 복원 미리보기 및 실행: `RequestPreviewOperatorRestore(payloadJson, requestId)`, `RequestCommitOperatorRestore(payloadJson, clientActionId)`, `RequestRestoreOperatorAssets(payloadJson, clientActionId)`
+  - 작업 조회·취소·재개: `RequestGetOperatorOperation(operationId, requestId)`, `RequestCancelOperatorOperation(operationId, clientActionId)`, `RequestResumeOperatorOperation(operationId, clientActionId)` (재개 및 영수증 조정, RPC 158)
+  - 감사 이력 조회: `RequestListOperatorAudit(queryJson, requestId)`, `RequestGetOperatorAuditDetail(auditId, requestId)`
+  - 폼 실행 (이벤트·공지·우편·기능): `RequestExecuteOperatorForm(formId, actionType, payloadJson, clientActionId)`
+  - 계정 내보내기: `RequestBeginOperatorAccountExport(exportConfigJson, clientActionId)`, `RequestGetOperatorAccountExportPart(exportId, partIndex, requestId)`
+- 게임 내 고객 문의 접수 및 조회 (`SupportInquiryUI`):
+  - `RequestSubmitSupportInquiry(category, content, incidentDetails, consentIntegration, clientActionId)`: 서버 유효성 및 호출 제한(계정당 30초, 분당 2회)을 검증하고 문의를 접수한다.
+  - `RequestListSupportInquiries(requestId)`: 내 접수 문의 목록을 조회한다.
+  - `RequestReadSupportInquiry(inquiryId, requestId)`: 특정 문의 상세 및 처리 상태를 조회한다.
+
 
 ## 6. 오류와 복구
 

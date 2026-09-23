@@ -182,7 +182,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `SEALED (0/2)` | 던전 전용 A 또는 B 이벤트가 이벤트 노드에서 선정됨 | 해당 trigger ID가 아직 전역 미발동 | Run의 `triggerIds`/`triggerEvents`에 종류별 1회 기록, 모든 소대에 던전별 알림 key 게시 | `SEALED (1/2)` |
 | `SEALED (1/2)` | 남은 종류의 이벤트가 선정됨 | A와 B가 모두 참, 히든 보스 미처치 | `DungeonHiddenBossPoolData`에서 `{ monsterId, mobility }` 동결, 스폰 노드에 오버레이 배치, 광역 혼란 적용 및 이동 액터 활성화 | `AWAKENED` |
 | `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 원정대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
-| `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 다른 소대가 교전 중이지 않음; 이동 충돌은 해당 파티의 기존 노드 전투·조우를 덮어쓰지 않음 | 같은 `pendingNodeBattle`·`battleKey` 생성. 플레이어는 `REPLAY` 대기, NPC는 공통 자동 전투 결과 적용. 드롭은 전용 `HIDDEN` context와 해당 몬스터의 `BASE` context를 함께 굴린다 | `ENGAGED` |
+| `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 구형 Run은 다른 소대가 교전 중이면 거절. 신규 `SHARED_INCREMENTAL_V1`은 빈 슬롯이 있으면 같은 전투에 합류하고, 기존 노드 전투·조우는 덮어쓰지 않음 | 신규 Run은 `TryJoin`으로 슬롯을 배정하고 증분 전투에 유닛을 추가한다. 구형 Run은 `pendingNodeBattle`을 만든다. 드롭은 `HIDDEN`과 `BASE`를 함께 남긴다 | `ENGAGED` |
 | `ENGAGED` | 전투 패배 / 도주 | Run 미종료 | 보스 잔여 HP 보존, `FAILED` 기록 후 다시 틱마다 게이지 충전 및 노드 순찰/추격 재개 | `FAILED` |
 | `FAILED` | 행동 게이지 충전 및 이동 처리 | 잔여 HP > 0 | 인접 원정대 추격 또는 순찰 이동을 지속 | `AWAKENED` |
 | `ENGAGED` | 전투 승리 | battle key 미처리 | 히든 드롭 원본 기록, 전역 처치 기록, 보스 이동 액터 영구 비활성화 | `DEFEATED` |
@@ -456,7 +456,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 ### 차원 침략 상태
 
-`invasionActive=false → true`는 런당 1% 초반 판정으로 한 번 발생합니다. `erodedNodes[nodeId]=침식틱`은 해제되지 않으며 30틱 후 인접 노드로 전파됩니다. 보스는 `active → ENGAGED → DEFEATED/FAILED`로 전이하고, DEFEATED여도 invasionActive와 확산은 유지됩니다. 침식 노드의 일반·긴급·게이트 탈출 명령은 INVASION_ESCAPE_BLOCKED로 거절합니다. 해당 지점에서 실패로 종료되면 invasionCargoLost=true, retainedRewardBp=0을 고정합니다. 창고 교환 도메인은 파편 부족 시 무변경, 성공 시 100:1 변경과 operation receipt를 함께 처리하며 재요청은 무변경 성공입니다. 교환 요청은 Character bridge의 소유권·rate 정책을 거치고, 저장 실패 시 두 잔액과 receipt를 함께 복구합니다. 중복 요청은 자원을 다시 차감하지 않고 현재 dataVersion으로 응답합니다. 보스 경험치의 DIMENSIONAL 티어는 처치 소대 ID가 일치할 때만 적용하며, 다른 소대의 처치는 자신의 일반 보스 경험치를 승격하지 않습니다.
+`invasionActive=false → true`는 런당 1% 초반 판정으로 한 번 발생합니다. `erodedNodes[nodeId]=침식틱`은 해제되지 않으며 30틱 후 인접 노드로 전파됩니다. 보스는 `active → ENGAGED → DEFEATED/FAILED`로 전이하고, DEFEATED여도 invasionActive와 확산은 유지됩니다. 침식 노드의 일반·긴급·게이트 탈출 명령은 INVASION_ESCAPE_BLOCKED로 거절합니다. 해당 지점에서 실패로 종료되면 invasionCargoLost=true, retainedRewardBp=0을 고정합니다. 창고 교환 도메인은 파편 부족 시 무변경, 성공 시 100:1 변경과 operation receipt를 함께 처리하며 재요청은 무변경 성공입니다. 교환 요청은 Character bridge의 소유권·rate 정책을 거치고, 저장 실패 시 두 잔액과 receipt를 함께 복구합니다. 중복 요청은 자원을 다시 차감하지 않고 현재 dataVersion으로 응답합니다. 신규 Run의 차원 보스 경험치는 공유 영수증의 자격 파티에 적립합니다. 막타 소대 ID는 조건이 아닙니다. 결정은 총 1개를 최대잔여법으로 나누고, 이미 진행 중인 침식은 처치 후에도 계속됩니다.
 
 수동 게이지 대기·시뮬레이션 중 차원 침략자 보스와 교전하면 `HasPendingPlayerBattle`이 `REPLAY` 정지점을 우선합니다. 전투가 열린 뒤에는 대기 중 이동을 실행하거나 추가 틱을 진행하지 않습니다.
 

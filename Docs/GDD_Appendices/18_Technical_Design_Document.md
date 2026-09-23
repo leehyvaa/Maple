@@ -694,7 +694,7 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
 - 차원 결정 상점은 `dimension_crystal`, 원정대 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·전승 보조제·외형 변경권을 제공한다. 경상·중상 치료제는 판매·신규 지급·표시·사용을 폐지하고 기존 저장 ID만 호환용으로 보존한다.
-- `dimension_crystal`은 유료 충전과 게임 내 무료 획득이 같은 지갑 잔액을 사용한다. 차원 침략자 보스 처치로 1개를 획득하거나 창고에서 `dimension_crystal_fragment` 100개를 1개로 교환한다. 무료 획득·교환은 유료 구매 영수증을 생성하지 않는다.
+- `dimension_crystal`은 유료 충전과 게임 내 무료 획득이 같은 지갑 잔액을 사용한다. 차원 침략자 보스 처치의 결정 총량은 1개이고, 자격 파티의 기여도 최대잔여법으로 한 파티가 받는다. 창고에서는 `dimension_crystal_fragment` 100개를 1개로 교환한다. 무료 획득·교환은 유료 구매 영수증을 생성하지 않는다.
 - 월정액과 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
 - 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `CommerceApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.
 - WorldShop 콜백은 현재 판매 상태를 조회하기 전에 영구 영수증과 기존 지급 결과를 대조한다. MonetizationCatalogLogic은 disabled CHARGE 정의를 PaidShopProductById에 보존하되 일반 판매 목록에는 노출하지 않는다. 미지의 SKU는 거절하며, 기존 SKU ID를 재사용하거나 과거 지급 수량을 변경하지 않는다.
@@ -856,6 +856,8 @@ return delta + version
 `ManualExplorationRunDomainLogic.AdvanceDungeonTick`의 순서는 다음과 같다.
 
 ~~~text
+신규 공유 보스전이 살아 있으면 Run 시계는 `SharedBossClockSupportLogic` 하나다. 전투 50ms마다 모든 활성 보스를 한 스텝만 진행하고, 1000ms마다 `elapsedTicks`를 1만 올린다. 참가자 수나 보스 수로 틱을 더하지 않는다. 활성 보스가 없으면 아래 입력 기반 진행을 유지한다.
+
 elapsedTicks + 1
 → UpdateDungeonGlobalClocks (폐쇄·보스 세션 시계, TIMEOUT이면 즉시 반환)
 → 활동 가능 소대 게이지 충전

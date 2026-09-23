@@ -1,5 +1,9 @@
 # 부록 02. 플레이어 데이터 모델과 저장 계약
 
+## 콘텐츠 확장 저장 (2026-09-23)
+
+`SkillCompatibilityData`와 `SkillLegacyPoolData`는 구형 스킬 이관 규칙과 고정 후보 순서만 담는다. 라이브 풀이 늘어도 이 표를 다시 생성하지 않는다. 알 수 없는 소유 스킬 ID는 `CONTENT_REFERENCE_UNRESOLVED`로 로드를 멈추고 앞 대원 저장을 하지 않는다. `ItemUseData`는 사용 종류와 기존 정책 키만 가리키며 잔액은 기존 원장에 남는다. `ContentBuildData` 1행은 콘텐츠 묶음 id와 부분 동결 정책 id다. 진행 중 탐험에 버전이 없으면 `LEGACY_UNKNOWN`이며 현재 상수로 소급하지 않는다. `UniqueSkillEvolutionData`의 `behaviorKey`·`generationEnabled`, `MonsterSkillData`의 `acquisitionEnabled`는 정의 유지와 신규 획득을 분리한다.
+
 ## 문의 전용 저장 (2026-09-20)
 
 선택적 클라이언트 첨부는 `diagnosticFormat=3`, `diagnosticsCompact`(500묶음 전체, 최대 420,000바이트), 교체/만료 수치 `diagnosticSummary`로 저장한다. 큰 문의는 전체 JSON 최대 650,000바이트를 40,000바이트 이하 조각과 18,000바이트 이하 목록 헤더로 나누어 네이티브 원자 저장한다. 구형 `diagnostics` 배열은 읽기 호환을 유지한다. 계정 조회는 기존 서버 지급/거래/우편 수령 자료와 별도 구매 ID의 영구 영수증 한 건을 읽을 수 있다. 문의 30일 보관을 게임 영수증 정리 규칙에 적용하지 않는다. Resources.supportReceipts 선택 필드를 기존 저장에 동봉하며 schemaVersion과 원자적 지급 경계를 유지한다.
