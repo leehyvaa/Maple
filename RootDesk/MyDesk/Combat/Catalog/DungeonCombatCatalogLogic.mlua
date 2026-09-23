@@ -335,7 +335,7 @@ script DungeonCombatCatalogLogic extends Logic
 		local fallbackKind = (encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS") and "BOSS" or "NORMAL"
 		local fallback = _CombatDefinitionRepositoryLogic:BuildCombatEncounter(fallbackKind)
 		log_warning("DE-COMBAT ENCOUNTER_FALLBACK tier=" .. tostring(encounterKind)
-			.. " seed=" .. tostring(seed) .. " eroded=" .. tostring(eroded == true) .. " reason=" .. tostring(reason))
+			.. " eroded=" .. tostring(eroded == true) .. " reason=" .. tostring(reason))
 		local fallbackMonsters = fallback.monsters or {}
 		if #fallbackMonsters < 1 then
 			return { kind = encounterKind, themeId = themeId or "", monsters = {} }
@@ -413,10 +413,8 @@ script DungeonCombatCatalogLogic extends Logic
 			hp = math.max(1, math.floor(hp * invasionBp / basisPoints))
 			attack = math.max(1, math.floor(attack * invasionBp / basisPoints))
 		end
-		local skills = self:BuildCanonicalMonsterSkills(definition)
 		local basicAttack = _MasterDataValueLogic:CopyValue(definition.basicAttack or {})
 		if selection.monsterRole ~= "DIMENSIONAL_BOSS" then
-			for _, skill in ipairs(skills) do self:ApplyThemeAttackElement(skill.effect, themeElement) end
 			basicAttack.element = themeElement
 			basicAttack.element_ratio = themeElement ~= "" and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_THEME_ELEMENT_SHARE_BP") / basisPoints or 0
 		end
@@ -455,9 +453,9 @@ script DungeonCombatCatalogLogic extends Logic
 				and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_THEME_ELEMENT_SHARE_BP") or 0,
 			basicAttack = basicAttack,
 			canonicalPatterns = definition.patterns,
+			bookSkillId = "skill_monster_" .. contentId,
 			dropTableId = definition.dropTableId,
-			skill = skills[1],
-			skills = skills
+			skills = {}
 		}
 	end
 
@@ -530,7 +528,7 @@ script DungeonCombatCatalogLogic extends Logic
 		end
 		log("DE-COMBAT ENCOUNTER_POOL dungeon=" .. dungeonId .. " tier=" .. encounterKind
 			.. " eroded=" .. tostring(eroded == true)
-			.. " seed=" .. tostring(seed) .. " monsters=" .. table.concat(selected, ","))
+			.. " monsters=" .. table.concat(selected, ","))
 		return { kind = encounterKind, dungeonId = dungeonId, themeId = themeId, monsters = monsters }
 	end
 

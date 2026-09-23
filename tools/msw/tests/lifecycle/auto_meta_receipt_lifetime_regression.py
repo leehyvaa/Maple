@@ -22,9 +22,6 @@ selections = {
         "HasAppliedOperation", "MarkAppliedOperation", "NormalizeAppliedOperations", "NormalizeAutoExplorationState",
         "ProjectAutoJobForClient", "RefreshAutoExploration"},
     "MasterDataValueLogic": {"CopyJsonSafe", "IsInteger"},
-    "PersistencePayloadCodecLogic": {"EncodePayload", "IsWritable"},
-    "PersistenceTextKeyCodecLogic": {"EncodePayload", "ChooseAliasPrefix", "EncodeJsonTable",
-        "EncodeHistoryValue", "IsRowSequence"},
     "PersistenceCodecAliasCatalogLogic": {"EnsureLoaded", "GetDeclaredRowCount", "FailLoad",
         "BuildLookupMaps", "GetAliasKeyByProperty", "GetFingerprint"},
     "PlayerSaveCoordinatorComponent": {"BuildByteReport"},
@@ -36,6 +33,11 @@ if "method boolean PruneSettledAutoRunIds(" in meta_source:
     selections["CharacterMetaDomainLogic"].add("PruneSettledAutoRunIds")
 for name, methods in selections.items():
     base.base.extend(name, methods)
+
+# Stored-byte limits use the complete current codec, including account packing.
+# A partial method list would miss helper calls and bypass the production writer flags.
+for name in ("PersistenceRecordShapeCodecLogic", "PersistenceTextKeyCodecLogic", "PersistencePayloadCodecLogic"):
+    h.load_class(name)
 
 
 def dataset(name):

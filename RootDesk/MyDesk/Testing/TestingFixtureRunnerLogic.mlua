@@ -19,7 +19,7 @@ script TestingFixtureRunnerLogic extends Logic
 		if quick.mp ~= 0 or #cues ~= 0 or _PlacementCombatManaLogic:TryCast({}, quick) then failed += 1 end
 		if quick.manaSkillCasts ~= 0 or quick.nextActionTick ~= nil then failed += 1 end
 		local due = heal.nextPassiveHealTick
-		if _HeadlessCombatLogic:FindNextRelevantBattleTick({heal}, {}, due - 1, 10000, 1) ~= due then failed += 1 end
+		if _HeadlessCombatLogic:FindNextRelevantBattleTick({heal}, {}, due - 1, 10000, 1, {}) ~= due then failed += 1 end
 		_PlacementCombatManaLogic:TickPassives({heal}, cues, due - 1)
 		if heal.hp ~= 50 then failed += 1 end
 		_PlacementCombatManaLogic:TickPassives({heal}, cues, due)
@@ -1462,6 +1462,27 @@ script TestingFixtureRunnerLogic extends Logic
 		check(recover.cooldownUntil.active==188,"passive active cooldown")
 		self:RunPassiveCombatFixture()
 		log("DE-TEST UNIQUE_COMBAT checks="..tostring(checks).." failed="..tostring(failed))
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildMiniGameTestPreview(string kind, integer primary, integer sense, string grade, string theme)
+		-- Builds a synthetic preview only after the owned bridge has authenticated and validated the request.
+		if kind == "LOCKPICK" then sense = primary end
+		local snapshots = {}
+		for index = 1, 3 do
+			table.insert(snapshots, { characterId = "practice-" .. tostring(index), personalityApplied = true,
+				stats = { str = primary, agi = primary, int = primary, sense = sense }, explorationModifiers = {} })
+		end
+		local envelope = _DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(
+			1, 1, "practice", kind, snapshots, grade, theme, 0)
+		if envelope == nil then return "" end
+		envelope.grade = grade
+		envelope.theme = theme
+		envelope.basisPointsPerPercent = _DungeonExplorationRulesSupportLogic:BasisPointsPerPercent()
+		log("DE-MINIGAME_TEST CALCULATED kind=" .. kind .. " primary=" .. tostring(envelope.primaryStat)
+			.. " sense=" .. tostring(envelope.senseValue) .. " required=" .. tostring(envelope.requiredStat)
+			.. " threshold=" .. tostring(envelope.inputThreshold) .. " senseBp=" .. tostring(envelope.senseModifierBp))
+		return _HttpService:JSONEncode(envelope)
 	end
 
 end

@@ -51,6 +51,60 @@ script SkillCompatibilityCatalogLogic extends Logic
 			if migrationRuleId == "LEGACY_UNIQUE_V1" then legacyUnique[sourceId] = true
 			elseif migrationRuleId == "LEGACY_SLOT_V1" then legacySlot[sourceId] = true end
 		end
+		if not self:RejectAliasGraph(aliases, sourceClass) then return false end
+		local poolRows = self:ReadLegacyPool(pool)
+		if poolRows == nil then return false end
+		local uniqueCandidates, slotCandidates = poolRows.unique, poolRows.slot
+		local denseUnique, denseSlot = {}, {}
+		for index = 1, #uniqueCandidates do
+			if uniqueCandidates[index] == nil then return false end
+			table.insert(denseUnique, uniqueCandidates[index])
+		end
+		for index = 1, #slotCandidates do
+			if slotCandidates[index] == nil then return false end
+			table.insert(denseSlot, slotCandidates[index])
+		end
+		if #denseUnique < 1 or #denseSlot < 1 then return false end
+		self.LegacyUnique = legacyUnique
+		self.LegacySlot = legacySlot
+		self.UniqueCandidates = denseUnique
+		self.SlotCandidates = denseSlot
+		log("DE-SKILL COMPATIBILITY_READY uniqueSources=" .. tostring(#denseUnique)
+			.. " slotCandidates=" .. tostring(#denseSlot))
+		return true
+	end
+
+	method table ReadLegacyPool(any pool)
+		-- Keeps the frozen candidate order. A gap or unknown rule rejects the catalog.
+		local uniqueCandidates, slotCandidates = {}, {}
+		local seenUniqueOrder, seenSlotOrder = {}, {}
+		for row = 1, pool:GetRowCount() do
+			local ruleId = pool:GetCell(row, "ruleId")
+			local order = tonumber(pool:GetCell(row, "sortOrder"))
+			local candidateId = pool:GetCell(row, "candidateId")
+			if order == nil or order < 1 or order ~= math.floor(order) or candidateId == nil or candidateId == "" then
+				log_error("DE-SKILL LEGACY_POOL_ROW_INVALID row=" .. tostring(row))
+				return nil
+			end
+			if ruleId == "LEGACY_UNIQUE_V1" then
+				if seenUniqueOrder[order] then return nil end
+				seenUniqueOrder[order] = true
+				uniqueCandidates[order] = candidateId
+			elseif ruleId == "LEGACY_SLOT_V1" then
+				if seenSlotOrder[order] then return nil end
+				seenSlotOrder[order] = true
+				slotCandidates[order] = { candidateId = candidateId, kind = pool:GetCell(row, "kind"),
+					grade = pool:GetCell(row, "grade") }
+			else
+				log_error("DE-SKILL LEGACY_POOL_RULE_UNKNOWN row=" .. tostring(row))
+				return nil
+			end
+		end
+		return { unique = uniqueCandidates, slot = slotCandidates }
+	end
+
+	method boolean RejectAliasGraph(table aliases, table sourceClass)
+		-- An alias target must be another declared row, of the same class, with no cycle.
 		for sourceId, targetId in pairs(aliases) do
 			if sourceClass[targetId] == nil then
 				log_error("DE-SKILL COMPATIBILITY_ALIAS_TARGET_MISSING source=" .. tostring(sourceId))
@@ -70,46 +124,6 @@ script SkillCompatibilityCatalogLogic extends Logic
 				cursor = aliases[cursor]
 			end
 		end
-		local uniqueCandidates, slotCandidates = {}, {}
-		local seenUniqueOrder, seenSlotOrder = {}, {}
-		for row = 1, pool:GetRowCount() do
-			local ruleId = pool:GetCell(row, "ruleId")
-			local order = tonumber(pool:GetCell(row, "sortOrder"))
-			local candidateId = pool:GetCell(row, "candidateId")
-			if order == nil or order < 1 or order ~= math.floor(order) or candidateId == nil or candidateId == "" then
-				log_error("DE-SKILL LEGACY_POOL_ROW_INVALID row=" .. tostring(row))
-				return false
-			end
-			if ruleId == "LEGACY_UNIQUE_V1" then
-				if seenUniqueOrder[order] then return false end
-				seenUniqueOrder[order] = true
-				uniqueCandidates[order] = candidateId
-			elseif ruleId == "LEGACY_SLOT_V1" then
-				if seenSlotOrder[order] then return false end
-				seenSlotOrder[order] = true
-				slotCandidates[order] = { candidateId = candidateId, kind = pool:GetCell(row, "kind"),
-					grade = pool:GetCell(row, "grade") }
-			else
-				log_error("DE-SKILL LEGACY_POOL_RULE_UNKNOWN row=" .. tostring(row))
-				return false
-			end
-		end
-		local denseUnique, denseSlot = {}, {}
-		for index = 1, #uniqueCandidates do
-			if uniqueCandidates[index] == nil then return false end
-			table.insert(denseUnique, uniqueCandidates[index])
-		end
-		for index = 1, #slotCandidates do
-			if slotCandidates[index] == nil then return false end
-			table.insert(denseSlot, slotCandidates[index])
-		end
-		if #denseUnique < 1 or #denseSlot < 1 then return false end
-		self.LegacyUnique = legacyUnique
-		self.LegacySlot = legacySlot
-		self.UniqueCandidates = denseUnique
-		self.SlotCandidates = denseSlot
-		log("DE-SKILL COMPATIBILITY_READY uniqueSources=" .. tostring(#denseUnique)
-			.. " slotCandidates=" .. tostring(#denseSlot))
 		return true
 	end
 

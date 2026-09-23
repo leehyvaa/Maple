@@ -191,16 +191,52 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			standoffHalfGap, standoffSpacing, entryMinHp, basicAttackDefaultIntervalMs, projectileSpeedMilliPerTick,
 			defaultUnitStat, monsterDefaultDefense, monsterDefaultResist, partyDodgeCapBp, partyAgiDodgePerPointBp,
 			defaultCriticalDamageBp, starts)
-		self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints)
+		if not self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints) then
+			return nil
+		end
 		table.sort(units, function(a, b) return a.stableIndex < b.stableIndex end)
 		return units
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AppendMonsterUnits(table units, table encounter, string encounterKind, integer standoffHalfGap, integer standoffSpacing, integer basisPoints)
+	method table ResolveMonsterBookLoadout(table spec)
+		local monsterId = spec.monsterId or ""
+		local bookId = spec.bookSkillId or ""
+		if bookId == "" then
+			-- Old frozen runs and non-catalog rivals retain their authored snapshot.
+			return {skill = spec.skill, skills = spec.skills or {spec.skill}, modifiers = spec.modifiers or {}}
+		end
+		if bookId ~= "skill_monster_" .. monsterId then
+			log_error("DE-MONSTER-SKILL BOOK_LINK_INVALID id=" .. bookId)
+			return nil
+		end
+		local book = _SkillDefinitionCatalogLogic:GetSkill(bookId)
+		if book == nil or book.monsterId ~= monsterId then
+			log_error("DE-MONSTER-SKILL BOOK_MISSING id=" .. bookId)
+			return nil
+		end
+		local modifiers = _MasterDataValueLogic:CopyValue(spec.modifiers or {})
+		if book.kind == "PASSIVE" then
+			local snapshot = {modifiers = modifiers}
+			for _, effect in ipairs(book.effects or {}) do
+				_CombatSkillCatalogLogic:ApplyPassiveEffect(snapshot, effect)
+			end
+			return {skill = nil, skills = {}, modifiers = snapshot.modifiers}
+		end
+		local skill = _CombatSkillCatalogLogic:GetHeadlessSkill(bookId)
+		if skill == nil then
+			log_error("DE-MONSTER-SKILL RUNTIME_MISSING id=" .. bookId)
+			return nil
+		end
+		return {skill = skill, skills = {skill}, modifiers = modifiers}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AppendMonsterUnits(table units, table encounter, string encounterKind, integer standoffHalfGap, integer standoffSpacing, integer basisPoints)
 		-- A party-only encounter (fixture smoke rows, escort setups) carries no monsters table,
 		-- so read it through an explicit empty default instead of indexing nil.
 		local monsterSpecs = encounter.monsters or {}
+		local stagedMonsters = {}
 		local themeDefense = nil
 		if encounterKind == "DIMENSIONAL_BOSS" or (encounter.themeId or "") ~= "" then
 			themeDefense = _DungeonCombatCatalogLogic:BuildThemeElementDefense(encounter.themeId or "", encounterKind)
@@ -229,13 +265,15 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				local centeredOffset = math.floor((2 * index - count - 1) * monsterSpawnSpacing / 2)
 				positionMilli = monsterCenterX + centeredOffset
 			end
-			local monsterSkills = spec.skills or { spec.skill }
+			local bookLoadout = self:ResolveMonsterBookLoadout(spec)
+			if bookLoadout == nil then return false end
+			local monsterSkills = bookLoadout.skills
 			local monsterSkillSources = {}
 			for skillIndex = 1, #monsterSkills do
 				table.insert(monsterSkillSources, "MONSTER")
 			end
 			local monsterBasicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildMonsterBasicSkill(spec)
-			table.insert(units, {
+			table.insert(stagedMonsters, {
 				id = spec.id,
 					monsterId = spec.monsterId or spec.id,
 					team = "MONSTER",
@@ -254,7 +292,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				vulnerableBp = basisPoints, element = themeDefense ~= nil and "" or (spec.element or ""),
 				attackElement = spec.attackElement or "",
 				elementShareBp = spec.elementShareBp or 0,
-					modifiers = spec.modifiers or {},
+					modifiers = bookLoadout.modifiers,
 				positionMilli = positionMilli,
 				encounterKind = encounterKind,
 				dungeonTheme = encounter.themeId or "",
@@ -273,12 +311,14 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				lastHitTick = -1000000, aggroLockUntilTick = 0, aggroLockSourceId = "",
 				damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0, protectionDone = 0,
 				statuses = {}, shieldStacks = {},
-				skill = spec.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
+				skill = bookLoadout.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
 				attackIntervalMs = spec.attackIntervalMs or defaultAttackIntervalMs,
 				basicSkill = monsterBasicSkill, boss = spec.boss == true,
 				appearanceCode = spec.appearanceCode, appearance = spec.appearance
 			})
 		end
+		for _, monster in ipairs(stagedMonsters) do table.insert(units, monster) end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

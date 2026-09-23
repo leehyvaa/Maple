@@ -38,6 +38,8 @@ class LiveAutoCheckpointRegression(unittest.TestCase):
                 end,
                 Delete=function(_,owner,ref) if ref then checkpointRecords[ref.prefix]=nil end end,
             }
+            -- Keep authored schema/record helpers while controlling only storage I/O.
+            setmetatable(_ExplorationCheckpointStorageLogic, {__index=actualCheckpointStorage})
             pending={_T={},PayloadJson=''}
             pending.CreateWorkingCopy=function(self)return _HttpService:JSONDecode(self.PayloadJson) end
             pending.ReplaceData=function(self,data)self.PayloadJson=_HttpService:JSONEncode(data) end

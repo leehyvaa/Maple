@@ -590,6 +590,32 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
             assert(books == 1)
         """)
 
+    def test_boss_acts_once_per_tick_and_overkill_is_not_contribution(self):
+        self.lua.execute("""
+            run = makeRun()
+            _SharedBossEncounterDomainLogic:TryJoin(run, 'P01', 'boss:MAIN:11', { bossKind = 'MAIN', hp = 5, maxHp = 5 })
+            _SharedBossEncounterDomainLogic:TryJoin(run, 'P02', 'boss:MAIN:11', { bossKind = 'MAIN', manageNode = false })
+            _SharedBossEncounterDomainLogic:TryJoin(run, 'P03', 'boss:MAIN:11', { bossKind = 'MAIN', manageNode = false })
+            local bossSteps = 0
+            _HeadlessCombatLogic = { AdvanceBattleTo = function(self, state, target)
+                state.currentTick = target
+                local bosses = 0
+                for _, unit in ipairs(state.units or {}) do if unit.boss == true then bosses = bosses + 1 end end
+                bossSteps = bosses
+                return { status = 'RUNNING', winner = 'TIMEOUT', endTick = target }
+            end }
+            _SharedBossClockSupportLogic:AdvanceAuthority(run, 50)
+            assert(bossSteps == 1)
+            local encounter = run.environment.bossEncounters['boss:MAIN:11']
+            local boss = encounter.bossUnit
+            local source = { partyId = 'P01', ownerPartyId = 'P01', bossCombatMode = 'SHARED_BOSS',
+                contributionLedger = encounter.contributionLedger }
+            _SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, boss, 'DAMAGE', 1)
+            assert(encounter.contributionLedger.P01.damage == 1)
+            _SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, boss, 'DAMAGE', 0)
+            assert(encounter.contributionLedger.P01.damage == 1)
+        """)
+
     def test_same_tick_arrivals_fill_slots_by_gauge_then_mobility(self):
         self.lua.execute("""
             run = makeRun()

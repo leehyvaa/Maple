@@ -25,6 +25,7 @@ class MonsterSkills(unittest.TestCase):
                      'HeadlessCombatDamageResolutionLogic','CombatColliderLogic','PlacementCombatGridLogic',
                      'HeadlessCombatTargetSelectionLogic','SkillShowcaseUILogic']:
             h.load_class(name)
+        h.load_class('HeadlessCombatUnitTargetLogic', only={'ResolveMonsterBookLoadout'})
         h.lua.execute('''
             _MonsterSkillCatalogLogic.IsServer=function() return true end
             _CombatRuntimeCatalogLogic = {GetInteger=function(self,key)
@@ -42,9 +43,12 @@ class MonsterSkills(unittest.TestCase):
                 IsBossPatternImpact=function() return false end}
             _PlacementCombatManaLogic={OnDamage=function() end, Gain=function() end}
             _UniqueSkillEvolutionCombatLogic={AfterHit=function() end}
-            _HeadlessCombatUnitTargetLogic={GetUnitById=function(self,units,id)
+            _HeadlessCombatUnitTargetLogic.GetUnitById=function(self,units,id)
                 for _,u in ipairs(units) do if u.id==id then return u end end
-            end,PickByRule=function(self,...) return _HeadlessCombatTargetSelectionLogic:PickByRule(...) end}
+            end
+            _HeadlessCombatUnitTargetLogic.PickByRule=function(self,...)
+                return _HeadlessCombatTargetSelectionLogic:PickByRule(...)
+            end
             _CombatFormulaLogic={MulBp=function(self,n,bp) return math.floor(n*bp/10000) end,
                 ReduceStatusDuration=function(self,n,u) return math.max(1,math.floor(n*(10000-(u.statusReductionBp or 0))/10000)) end}
             -- Deterministic formula port: damage application, shields, passives, statuses and dispatcher remain production methods.
@@ -144,6 +148,93 @@ class MonsterSkills(unittest.TestCase):
                 end
             end
             assert(active==93 and passive==13)
+        ''')
+
+    def test_mon06_monster_and_player_use_the_same_book_definition_in_combat(self):
+        self.runlua('''
+            local ids=_MonsterSkillCatalogLogic:GetIds()
+            local frozen=_HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                monsterId='mon_slime',skill={id='OLD_PATTERN'},skills={{id='OLD_PATTERN'}}})
+            assert(#frozen.skills==1 and frozen.skill.id=='OLD_PATTERN')
+            for _,id in ipairs(ids) do
+                local book=_SkillDefinitionCatalogLogic:GetSkill(id)
+                local loadout=_HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                    monsterId=book.monsterId,bookSkillId=id,skill={id='OLD_PATTERN'},skills={{id='OLD_PATTERN'}}})
+                assert(loadout~=nil,id)
+                if book.kind=='ACTIVE' then
+                    local equipped=_CombatSkillCatalogLogic:GetHeadlessSkill(id)
+                    assert(#loadout.skills==1 and loadout.skill.id==id,id)
+                    assert(loadout.skills[1].effect.skillId==equipped.effect.skillId,id)
+                    assert(loadout.skills[1].effect.parameters.coefficientBp==equipped.effect.parameters.coefficientBp,id)
+                else
+                    assert(#loadout.skills==0 and loadout.skill==nil,id)
+                    assert(#loadout.modifiers.monsterPassives==1,id)
+                    assert(loadout.modifiers.monsterPassives[1].skillId==book.effects[1].skillId,id)
+                end
+            end
+            setup()
+            local active=_HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({monsterId='mon_orange_mushroom',
+                bookSkillId='skill_monster_mon_orange_mushroom'})
+            b.resolvingSkill=active.skill
+            _HeadlessCombatEffectLogic:ApplyEffect({source=b,target=a,effect=active.skill.effect,
+                units=units,cues=cues,tick=1,rng={}})
+            assert(a.hp==890,a.hp)
+            setup()
+            local passive=_HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({monsterId='mon_slime',
+                bookSkillId='skill_monster_mon_slime'})
+            b.modifiers=passive.modifiers
+            _MonsterSkillCombatLogic:Initialize(b)
+            _HeadlessCombatEffectLogic:ApplyDamageKindEffect(a,b,
+                {kind='DAMAGE',coefficientBp=20000,damageType='PHYSICAL'},units,{},cues,1,{},10000)
+            assert(b.hp==800 and b.shieldStacks[1].amount==60,b.hp)
+        ''')
+
+    def test_mon06_real_monster_assembly_replaces_legacy_patterns(self):
+        self.h.classes.pop('HeadlessCombatUnitTargetLogic')
+        self.h.load_class('HeadlessCombatUnitTargetLogic',
+                          only={'ResolveMonsterBookLoadout', 'AppendMonsterUnits'})
+        self.h.load_class('DungeonCombatCatalogLogic', only={'BuildDungeonMonsterFromDefinition'})
+        self.runlua('''
+            _CombatSpatialCatalogLogic={GetInteger=function() return 1 end}
+            _DimensionalInvasionDomainLogic={IsInvadingMonster=function() return false end}
+            _HeadlessCombatLoadoutCatalogLogic={BuildMonsterBasicSkill=function()
+                return {id='BASIC',targetRule='NEAREST'} end}
+            local source={sourceGradeOrder=1,hp=1000,attack=100,attackKind='MELEE',
+                damageType='PHYSICAL',monsterKind='NORMAL',basicAttack={selector='NEAREST_ENEMY'}}
+            local activeSpec=_DungeonCombatCatalogLogic:BuildDungeonMonsterFromDefinition(source,
+                {monsterId='mon_orange_mushroom',monsterRole='NORMAL'},1,1,'')
+            local passiveSpec=_DungeonCombatCatalogLogic:BuildDungeonMonsterFromDefinition(source,
+                {monsterId='mon_slime',monsterRole='NORMAL'},2,1,'')
+            assert(activeSpec.bookSkillId=='skill_monster_mon_orange_mushroom' and #activeSpec.skills==0)
+            assert(passiveSpec.bookSkillId=='skill_monster_mon_slime' and #passiveSpec.skills==0)
+            local units={}
+            _HeadlessCombatUnitTargetLogic:AppendMonsterUnits(units,
+                {monsters={activeSpec,passiveSpec}},'MONSTER',1000,500,10000)
+            assert(#units==2)
+            assert(#units[1].skills==1 and units[1].skill.id=='skill_monster_mon_orange_mushroom')
+            assert(units[1].skills[1].effect.skillId=='skill_monster_mon_orange_mushroom')
+            assert(#units[2].skills==0 and units[2].skill==nil)
+            assert(units[2].modifiers.monsterPassives[1].skillId=='skill_monster_mon_slime')
+            for _,bookId in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
+                local book=_MonsterSkillCatalogLogic:Get(bookId)
+                local spec=_DungeonCombatCatalogLogic:BuildDungeonMonsterFromDefinition(source,
+                    {monsterId=book.monsterId,monsterRole='NORMAL'},1,1,'')
+                local assembled={}
+                assert(_HeadlessCombatUnitTargetLogic:AppendMonsterUnits(assembled,
+                    {monsters={spec}},'MONSTER',1000,500,10000),bookId)
+                assert(#assembled==1,bookId)
+                if book.kind=='ACTIVE' then
+                    assert(#assembled[1].skills==1 and assembled[1].skills[1].id==bookId,bookId)
+                else
+                    assert(#assembled[1].skills==0 and assembled[1].modifiers.monsterPassives[1].skillId==bookId,bookId)
+                end
+            end
+            local invalid={id='M03',monsterId='mon_slime',bookSkillId='skill_monster_mon_wrong',
+                maxHp=1000,attack=100}
+            local retained={}
+            assert(not _HeadlessCombatUnitTargetLogic:AppendMonsterUnits(retained,
+                {monsters={activeSpec,invalid}},'MONSTER',1000,500,10000))
+            assert(#retained==0,'invalid book must not publish a partial monster team')
         ''')
 
     def test_multi_hit_and_iframe_and_miss(self):
@@ -294,7 +385,7 @@ class MonsterSkills(unittest.TestCase):
             dropState={Monsters={},DungeonHiddenBossPools={},DungeonDimensionalBossPools={}}
             local data=_DataService:GetTable('MonsterFullData')
             for row=1,data:GetRowCount() do
-                dropState.Monsters[data:GetCell(row,'monsterId')]={monsterKind=data:GetCell(row,'monsterKind')}
+                dropState.Monsters[data:GetCell(row,'monsterId')]={monsterKind=data:GetCell(row,'monsterKind'), experienceByGrade={}}
             end
             assert(_DungeonContentRepositoryLoaderLogic:BuildMonsterDropEntries(dropState,
                 _DataService:GetTable('MonsterDropData'),_DataService:GetTable('SkillCatalogData')).ok)
@@ -305,6 +396,7 @@ class MonsterSkills(unittest.TestCase):
             _ExplorationRuleCatalogLogic={GetInteger=function() return 10000 end}
             _DungeonExplorationRulesLogic={GetRareRewardChanceBp=function(self,s,c) return c end}
             _ResourceEconomyCatalogLogic={GetSettlementNumber=function() return 1000 end,
+                NormalizeSettlementGrade=function(self, grade) return string.upper(grade or "") end,
                 ResolveSettlementContributionRateBp=function() return 10000 end}
             _SettlementRewardPolicyLogic={StableRewardRoll=function(self,run,salt,range)
                 if string.find(salt,':quantity',1,true) then return 0 end

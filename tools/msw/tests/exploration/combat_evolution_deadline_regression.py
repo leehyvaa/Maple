@@ -115,7 +115,8 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
             function evolutionObservation()
                 local observation = {units={},cues={},rngDrawIndex=rng.drawIndex}
                 for _, unit in ipairs(units) do
-                    table.insert(observation.units, {id=unit.id,hp=unit.hp,maxHp=unit.maxHp,cell=unit.cell,
+                    table.insert(observation.units, {id=unit.id,hp=unit.hp,maxHp=unit.maxHp,
+                        mp=unit.mp or 0,maxMp=unit.maxMp or 0,cell=unit.cell,
                         haste=unit.uniqueHasteBp or 0,stealth=unit.evolutionStealth==true,
                         weaken=unit.evolutionWeakenBp or 0,healReduction=unit.evolutionHealReductionBp or 0,
                         slow=unit.evolutionSlowBp or 0,pressure=unit.evolutionPressureBp or 0})

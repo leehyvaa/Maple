@@ -31,6 +31,31 @@ def bind_tables(harness, tables):
 
 
 class Acceptance(unittest.TestCase):
+    def test_double_unique_family_catalog_keeps_dense_generation_order_with_gaps(self):
+        h = create_harness()
+        unique = read_rows("UniqueSkillEvolutionData")
+        originals = list(unique)
+        families = list(dict.fromkeys(row["familyId"] for row in originals))
+        for row in originals:
+            clone = dict(row)
+            clone["familyId"] = "fixture_" + row["familyId"]
+            clone["stageSkillId"] = "unique_v2_" + clone["familyId"] + "_s" + row["stage"]
+            clone["sortOrder"] = str(101 + families.index(row["familyId"]))
+            clone["behaviorKey"] = row["familyId"]
+            unique.append(clone)
+        bind_tables(h, {"UniqueSkillEvolutionData": unique})
+        h.load_class("UniqueSkillEvolutionCatalogLogic", only={
+            "EnsureLoaded", "Get", "GetIds", "GetGenerationIds"})
+        result = h.lua.eval("""function()
+            assert(_UniqueSkillEvolutionCatalogLogic:EnsureLoaded())
+            local all=_UniqueSkillEvolutionCatalogLogic:GetIds()
+            local offered=_UniqueSkillEvolutionCatalogLogic:GetGenerationIds()
+            return {#all,#offered,all[11],all[20],
+                _UniqueSkillEvolutionCatalogLogic:Get("unique_v2_fixture_vitality_s5").behaviorKey}
+        end""")()
+        self.assertEqual(list(result.values()), [20, 20, "unique_v2_fixture_vitality",
+                                                  "unique_v2_fixture_resonance", "vitality"])
+
     def test_id01_current_unique_is_unchanged_and_id03_unknown_is_rejected(self):
         h = create_harness()
         bind_tables(h, {

@@ -18,7 +18,8 @@ for name,methods in {
  'PendingJobComponent':{'CancelAutoExploration'},
  'PlayerDBManagerComponent':{'SaveDomainsAtomicAndWait','BlockUnsafeSaves'},
  'LiveOpsJournalStorageLogic':{'Balances','Prepare','Write'},
- 'PlayerSaveCoordinatorComponent':{'Initialize','GetStorageKeys','MarkDomainDirty','MarkDomainsDirty','SnapshotGenerations','AcknowledgeSaved','IsDirty','SaveAtomicKeysAndWait','RunSerializedSave','CanUseSingleKeyBatch','PrepareInlineCheckpoints','WriteAtomicKeysAndWait','CollectWritePayloads','RunAccountOperation'},
+ 'OperatorOperationReceiptLogic':{'Normalize'},
+ 'PlayerSaveCoordinatorComponent':{'Initialize','GetStorageKeys','MarkDomainDirty','MarkDomainsDirty','SnapshotGenerations','AcknowledgeSaved','IsDirty','SaveAtomicKeysAndWait','RunSerializedSave','CanUseSingleKeyBatch','PrepareInlineCheckpoints','WriteAtomicKeysAndWait','CollectWritePayloads','RunAccountOperation','IncludeBufferedExploration','GetDirtyKeys','ConfirmExplorationPreparation'},
  'MasterDataValueLogic':{'ContainsEveryKey'},
 }.items(): t.base.base.extend(name,methods)
 descriptors={}
@@ -241,13 +242,17 @@ function freshTakeoverLoad()
 end
 """)
 
+checkpoint_storage_port = g._ExplorationCheckpointStorageLogic
 for name, methods in {
+    "ExplorationCheckpointStorageLogic": {"ExpandRunRecords", "RunRecordReferences"},
     "PlayerRunStateComponent": {"ReconcileMemberIdentities", "CancelBeforeFirstAction", "Failure"},
     "PlayerRunStateSupportLogic": {"SupportCancelBeforeFirstAction"},
     "CharacterDataComponent": {"ClearRunLock"},
     "ExplorationBattleReplayPersistenceLogic": {"Prepare"},
 }.items():
     t.base.base.extend(name, methods)
+for method in ("Load", "Save", "Delete"):
+    g._ExplorationCheckpointStorageLogic[method] = checkpoint_storage_port[method]
 lua.execute("""
 local actualRewardRefund=resources.RefundConsumedRewardCharge
 function resources:RefundConsumedRewardCharge(consume,refund,now)

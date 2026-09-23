@@ -274,7 +274,10 @@ function makeFrozenInput()
  security_error_logs={};savedCheckpoints={};dispatchWrites={};writeAttempts=0;checkpointFails=false;simulationSteps=0
  pending=setmetatable({_T={}},{__index=_PendingJobComponent})
  owner={PlayerComponent={ProfileCode='fixture-owner'},
-  GetComponent=function(self,name) assert(name=='script.PendingJobComponent');return pending end}
+  GetComponent=function(self,name)
+   if name=='script.PlayerSaveCoordinatorComponent' then return nil end -- This fixture exercises the legacy full-session writer.
+   assert(name=='script.PendingJobComponent');return pending
+  end}
  local nodes={N1={nodeId='N1',nodeType='START',deterministicSalt=1},
   N2={nodeId='N2',nodeType='START',deterministicSalt=2},
   N3={nodeId='N3',nodeType='BOSS',deterministicSalt=3},

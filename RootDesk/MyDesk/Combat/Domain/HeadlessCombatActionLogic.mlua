@@ -445,7 +445,7 @@ script HeadlessCombatActionLogic extends Logic
 	method boolean StepUnitsAdvanceUnitHandleCooldown(table ctx, table unit)
 		-- Cooldown wakeup. This is the only window where retreat is legal, and tryRetreat keeps
 		-- the target inside the attack box so the next ready ctx.tick can fire without re-approaching.
-		if ctx.tick >= unit.nextActionTick then
+		if unit.nextActionTick == nil or ctx.tick >= unit.nextActionTick then
 			return false
 		end
 		local waitTarget = ctx.resolveMovementTarget(unit)
@@ -483,6 +483,10 @@ script HeadlessCombatActionLogic extends Logic
 		if actionSkill == nil or assignedTargetMissing
 			or (target ~= nil and not target.alive) or decisionDue then
 			actionSkill = ctx.selectAction(unit)
+			if actionSkill == nil then
+				unit.nextDecisionTick = ctx.tick + ctx.decisionIntervalTicks
+				return
+			end
 			target = ctx.selectTarget(unit, actionSkill.targetRule)
 			unit.decisionSkill = actionSkill
 			unit.decisionTargetId = target ~= nil and target.id or ""

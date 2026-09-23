@@ -277,13 +277,16 @@ script HeadquartersLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyFeatureVisibility(HeadquartersUILogic view)
-		-- Keeps the remaining product-home shortcuts visible below the facility buttons.
-		-- Route guards still block a click when the matching feature flag is off.
+		-- Keeps regular product-home shortcuts visible below the facility buttons.
+		-- The operator shortcut stays hidden until the server authorization snapshot allows it.
 		local visible = view.CurrentScreen == "HOME"
 		local visibleCount = 0
 		for _, binding in ipairs(view.Handlers.featureRoutes or {}) do
 			if binding ~= nil and isvalid(binding.entity) then
-				binding.entity.Enable = visible and (binding.developerOnly ~= true or not Environment:IsPublishedPlay())
+				local operatorAuthorized = binding.flagId ~= "OPERATOR_CONSOLE_ENABLED"
+					or _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED")
+				binding.entity.Enable = visible and operatorAuthorized
+					and (binding.developerOnly ~= true or not Environment:IsPublishedPlay())
 				if binding.entity.Enable then visibleCount += 1 end
 			end
 		end
