@@ -470,7 +470,8 @@ script SkillEquipmentApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
 		end
-		local result = inventory:UseMasteryStones(character, spends, expectedInventoryVersion, clientActionId)
+		local result = inventory:UseMasteryItem(character, _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
+			spends, expectedInventoryVersion, clientActionId)
 		if result.ok and result.mutated then
 			data.dataVersion += 1
 			characters:ReplaceData(data)
@@ -487,6 +488,50 @@ script SkillEquipmentApplicationLogic extends Logic
 					.. " spent=" .. tostring(result.spent)
 					.. " levelsGained=" .. tostring(result.levelsGained)
 					.. " balance=" .. tostring(result.balance))
+			end
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UseMasteryItem(Entity owner, string characterId, string itemId, table spends,
+		integer expectedInventoryVersion, string clientActionId)
+		-- Same unit of work as the original stone path, spending the requested item id.
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local data = characters:CreateWorkingCopy()
+		local character = self:FindCharacterInData(data, characterId)
+		if character == nil then
+			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion })
+		end
+		if character.retired == true then
+			return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED", version = expectedInventoryVersion })
+		end
+		if (character.runLockId or "") ~= "" then
+			return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED", version = expectedInventoryVersion })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
+		local result = inventory:UseMasteryItem(character, itemId, spends, expectedInventoryVersion, clientActionId)
+		if result.ok and result.mutated then
+			data.dataVersion += 1
+			characters:ReplaceData(data)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "MASTERY_STONE_USE", forceSave = false })
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedInventoryVersion
+				log_error("DE-SKILL MASTERY_ITEM_SAVE_FAILED character=" .. characterId .. " item=" .. tostring(itemId))
+			else
+				log("DE-SKILL MASTERY_ITEM_USED character=" .. characterId .. " item=" .. tostring(itemId)
+					.. " spent=" .. tostring(result.spent) .. " balance=" .. tostring(result.balance))
 			end
 		end
 		return self:Result(owner, result)

@@ -190,6 +190,16 @@ script ManualExplorationBossDomainLogic extends Logic
 	method table ResolveHiddenBossBattle(table runIn, table partyIn, boolean won)
 		local run = runIn
 		local party = partyIn
+		-- Shared encounters settle from the measured ledger, not a single winner flag.
+		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			and _SharedBossEncounterDomainLogic ~= nil
+			and _SharedBossEncounterDomainLogic:OwnsBoss(run, "HIDDEN") then
+			if won then
+				return _SharedBossEncounterDomainLogic:FinalizeDefeat(run,
+					_SharedBossEncounterDomainLogic:InstanceId(run, "HIDDEN"), "legacy-hidden")
+			end
+			return { ok = true, code = "SHARED_BOSS_DELEGATED", settled = false }
+		end
 		-- Implements the ResolveHiddenBossBattle responsibility behind the manual exploration facade.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local resourceScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_RESOURCE_SCORE")
@@ -257,6 +267,15 @@ script ManualExplorationBossDomainLogic extends Logic
 	method table ResolveDimensionalBossBattle(table runIn, table partyIn, boolean won)
 		local run = runIn
 		local party = partyIn
+		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			and _SharedBossEncounterDomainLogic ~= nil
+			and _SharedBossEncounterDomainLogic:OwnsBoss(run, "DIMENSIONAL") then
+			if won then
+				return _SharedBossEncounterDomainLogic:FinalizeDefeat(run,
+					_SharedBossEncounterDomainLogic:InstanceId(run, "DIMENSIONAL"), "legacy-dimensional")
+			end
+			return { ok = true, code = "SHARED_BOSS_DELEGATED", settled = false }
+		end
 		local dimensional = run.environment.dimensionalBoss
 		if dimensional == nil then
 			log_error("DE-GDD10 DIMENSIONAL_BOSS_RESOLVE_FAILED code=DIMENSIONAL_BOSS_MISSING party="
@@ -302,6 +321,15 @@ script ManualExplorationBossDomainLogic extends Logic
 	method boolean RegisterBossParticipant(table runIn, table partyIn)
 		local run = runIn
 		local party = partyIn
+		-- Shared incremental runs join one battle instead of opening a ten-tick result session.
+		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
+			if _SharedBossEncounterDomainLogic == nil then
+				log_error("DE-BOSS SHARED_RUNTIME_MISSING")
+				return false
+			end
+			local joined = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, party, "MAIN", {})
+			return joined.joined == true
+		end
 		-- Implements the RegisterBossParticipant responsibility behind the manual exploration facade.
 		local maxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES")
 		local durationTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
@@ -398,6 +426,15 @@ script ManualExplorationBossDomainLogic extends Logic
 	method void ResolveSharedBossSession(table runIn, table resolvingPartyIn, boolean won)
 		local run = runIn
 		local resolvingParty = resolvingPartyIn
+		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			and _SharedBossEncounterDomainLogic ~= nil
+			and _SharedBossEncounterDomainLogic:OwnsBoss(run, "MAIN") then
+			if won then
+				_SharedBossEncounterDomainLogic:FinalizeDefeat(run,
+					_SharedBossEncounterDomainLogic:InstanceId(run, "MAIN"), "legacy-main")
+			end
+			return
+		end
 		-- Headless combat resolves an individual squad's battle data, while the shared session keeps
 		-- its original ten-tick clock alive so eligible late arrivals can still join.
 		self:RegisterBossParticipant(run, resolvingParty)

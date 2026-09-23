@@ -21,7 +21,11 @@ script HeadlessCombatEngagementLogic extends Logic
 			return nil
 		end
 		local locked = self:GetAliveUnitById(units, source.aggroLockSourceId)
-		if locked == nil or locked.team == source.team then
+		local sameSide = locked ~= nil and locked.team == source.team
+		if sameSide and _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+			sameSide = _SharedBossCombatPolicyLogic:IsAlly(source, locked)
+		end
+		if locked == nil or sameSide then
 			source.aggroLockSourceId = ""
 			source.aggroLockUntilTick = 0
 			return nil
@@ -35,7 +39,11 @@ script HeadlessCombatEngagementLogic extends Logic
 		if source.cell ~= nil then return _PlacementCombatGridLogic:NearestEnemy(units, source) end
 		local nearest = nil
 		for _, candidate in ipairs(units) do
-			if candidate.alive and candidate.team ~= source.team then
+			local hostile = candidate.team ~= source.team
+			if _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+				hostile = _SharedBossCombatPolicyLogic:IsHostile(source, candidate)
+			end
+			if candidate.alive and hostile then
 				local distance = math.abs(candidate.positionMilli - source.positionMilli)
 				if nearest == nil
 					or distance < math.abs(nearest.positionMilli - source.positionMilli)

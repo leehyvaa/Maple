@@ -365,8 +365,8 @@ script SkillDefinitionCatalogLogic extends Logic
 		end
 		local target = string.upper(grade or "")
 		local ids = {}
-		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
-			if self.Skills[id].grade == target then table.insert(ids, id) end
+		for _, id in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds()) do
+			if self.Skills[id] ~= nil and self.Skills[id].grade == target then table.insert(ids, id) end
 		end
 		return ids
 	end
@@ -414,12 +414,16 @@ script SkillDefinitionCatalogLogic extends Logic
 		if not self:EnsureLoaded() then return "" end
 		local canonical = self:CanonicalSkillId(skillId)
 		if _MonsterSkillCatalogLogic:Get(canonical) ~= nil then return canonical end
-		local previous = self.Skills[canonical]
+		if not _SkillCompatibilityCatalogLogic:IsKnownLegacySlot(skillId)
+			and not _SkillCompatibilityCatalogLogic:IsKnownLegacySlot(canonical) then
+			return ""
+		end
+		local previous = self.Skills[canonical ~= "" and canonical or skillId]
 		local kind = previous ~= nil and previous.kind or "PASSIVE"
 		local grade = previous ~= nil and previous.grade or "RARE"
 		local preferred, alternatives = {}, {}
-		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
-			local candidate = self.Skills[id]
+		for _, candidate in ipairs(_SkillCompatibilityCatalogLogic:GetLegacySlotCandidates()) do
+			local id = candidate.candidateId
 			if candidate.kind == kind and (excluded == nil or not excluded[id])
 				and (candidate.grade ~= "ULTIMATE" or grade == "ULTIMATE") then
 				table.insert(alternatives, id)

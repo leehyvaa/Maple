@@ -66,7 +66,9 @@ script MonsterSkillCatalogLogic extends Logic
 			end
 			local tags = {"monster",kind == "PASSIVE" and "passive" or "active"}
 			if grade == "ULTIMATE" then table.insert(tags,"ultimate") end
+			local acquisitionText = data:GetCell(row, "acquisitionEnabled")
 			local rule = {id=id,skillId=id,name=data:GetCell(row,"displayName"),monsterId=monster,monsterName=data:GetCell(row,"monsterName"),
+				acquisitionEnabled=acquisitionText ~= "false",
 				kind=kind,grade=grade,parameters=p,tags=tags,requirements={},cooldown_sec=p.cooldownSec,
 				target_selector=data:GetCell(row,"selector"),target_params={hitType=p.targets > 1 and not p.chain and "AREA" or "SINGLE",maxTargets=p.targets},
 				effects={{op=kind == "PASSIVE" and "MONSTER_PASSIVE" or "MONSTER_STRIKE",skillId=id,parameters=p}},
@@ -90,6 +92,16 @@ script MonsterSkillCatalogLogic extends Logic
 	method table GetIds()
 		if not self:EnsureLoaded() then return {} end
 		return _MasterDataValueLogic:CopyValue(self.Order)
+	end
+
+	method table GetAcquisitionIds()
+		-- New offers and new drops. Owned skill rows stay in Get and GetIds.
+		if not self:EnsureLoaded() then return {} end
+		local ids = {}
+		for _, id in ipairs(self.Order) do
+			if self.Rules[id].acquisitionEnabled ~= false then table.insert(ids, id) end
+		end
+		return ids
 	end
 
 	method table GetPresentation(string id)

@@ -181,7 +181,11 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 		local candidateDistance = 2147483647
 		local sourceDistance = 2147483647
 		for _, enemy in ipairs(units or {}) do
-			if enemy.alive and enemy.team ~= source.team then
+			local hostile = enemy.team ~= source.team
+			if _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+				hostile = _SharedBossCombatPolicyLogic:IsHostile(source, enemy)
+			end
+			if enemy.alive and hostile then
 				candidateDistance = math.min(candidateDistance,
 					candidate.cell ~= nil and _PlacementCombatGridLogic:Distance(candidate.cell, enemy.cell)
 					or math.abs(candidate.positionMilli - enemy.positionMilli))

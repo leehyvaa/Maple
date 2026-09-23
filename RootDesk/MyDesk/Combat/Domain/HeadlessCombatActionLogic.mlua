@@ -9,6 +9,18 @@ script HeadlessCombatActionLogic extends Logic
 		self.CombatConstsScratch = combatConsts
 	end
 
+	method table PushCombatConsts(table combatConsts)
+		-- Saves the previous frozen constants and installs this battle's copy.
+		local frame = { consts = self.CombatConstsScratch }
+		self.CombatConstsScratch = combatConsts
+		return frame
+	end
+
+	method void PopCombatConsts(table frame)
+		-- Restores frozen constants after an interleaved battle returns.
+		self.CombatConstsScratch = frame ~= nil and frame.consts or nil
+	end
+
 	@ExecSpace("ServerOnly")
 	method void StepUnits(table activeUnits, table units, table projectiles, table cues, integer tick, table rng, table coverage)
 		-- Keep the per-unit FSM in one invocation. Reflected cross-Logic calls inside this hot
@@ -94,13 +106,29 @@ script HeadlessCombatActionLogic extends Logic
 				end
 				local desiredTeam = (skill.targetRule == "ALLY_LOWEST_HP" or skill.targetRule == "ALL_ALLIES")
 					and unit.team or (unit.team == "PARTY" and "MONSTER" or "PARTY")
+				if unit.bossCombatMode == "SHARED_BOSS" and _SharedBossCombatPolicyLogic ~= nil then
+					for _, candidate in ipairs(ctx.units) do
+						local match = candidate.alive and candidate.hp * ctx.basisPoints < candidate.maxHp * thresholdBp
+						if match and desiredTeam == unit.team then
+							match = _SharedBossCombatPolicyLogic:IsAlly(unit, candidate)
+						elseif match then
+							match = _SharedBossCombatPolicyLogic:IsHostile(unit, candidate)
+						end
+						if match then return true end
+					end
+					return false
+				end
 				return ctx.hasAllyBelow(desiredTeam, thresholdBp)
 			end
 			if condition.average_hp_rate_below ~= nil then
 				local currentHp = 0
 				local maximumHp = 0
 				for _, candidate in ipairs(ctx.units) do
-					if candidate.alive and candidate.team == unit.team then
+					local ally = candidate.alive and candidate.team == unit.team
+					if ally and _SharedBossCombatPolicyLogic ~= nil and unit.bossCombatMode == "SHARED_BOSS" then
+						ally = _SharedBossCombatPolicyLogic:IsAlly(unit, candidate)
+					end
+					if ally then
 						currentHp += candidate.hp
 						maximumHp += candidate.maxHp
 					end
@@ -331,7 +359,11 @@ script HeadlessCombatActionLogic extends Logic
 						units = ctx.units, projectiles = ctx.projectiles, cues = ctx.cues, tick = ctx.tick, rng = ctx.rng, coverage = ctx.coverage, depth = 1 })
 				elseif targetRule == "ALL_ALLIES" then
 					for _, candidate in ipairs(ctx.units) do
-						if candidate.alive and candidate.team == unit.team then
+						local ally = candidate.alive and candidate.team == unit.team
+						if ally and _SharedBossCombatPolicyLogic ~= nil and unit.bossCombatMode == "SHARED_BOSS" then
+							ally = _SharedBossCombatPolicyLogic:IsAlly(unit, candidate)
+						end
+						if ally then
 							_HeadlessCombatEffectLogic:ApplyEffect({ source = unit, target = candidate,
 								effect = pendingSkill.effect, units = ctx.units, projectiles = ctx.projectiles,
 								cues = ctx.cues, tick = ctx.tick, rng = ctx.rng, coverage = ctx.coverage, depth = 1 })

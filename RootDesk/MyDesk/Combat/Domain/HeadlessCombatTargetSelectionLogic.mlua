@@ -84,7 +84,15 @@ script HeadlessCombatTargetSelectionLogic extends Logic
 		-- Picks one deterministic random target using stableIndex order without sorting.
 		local candidateCount = 0
 		for _, unit in ipairs(units) do
-			if unit.alive and unit.team == desiredTeam then
+			local accept = unit.alive and unit.team == desiredTeam
+			if accept and _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+				if desiredTeam == source.team then
+					accept = _SharedBossCombatPolicyLogic:IsAlly(source, unit)
+				else
+					accept = _SharedBossCombatPolicyLogic:IsHostile(source, unit)
+				end
+			end
+			if accept then
 				candidateCount += 1
 			end
 		end
@@ -96,7 +104,15 @@ script HeadlessCombatTargetSelectionLogic extends Logic
 		for _ = 1, pickIndex do
 			local best = nil
 			for _, unit in ipairs(units) do
-				if unit.alive and unit.team == desiredTeam then
+				local accept = unit.alive and unit.team == desiredTeam
+				if accept and _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+					if desiredTeam == source.team then
+						accept = _SharedBossCombatPolicyLogic:IsAlly(source, unit)
+					else
+						accept = _SharedBossCombatPolicyLogic:IsHostile(source, unit)
+					end
+				end
+				if accept then
 					if chosen == nil or unit.stableIndex > chosen.stableIndex then
 						if best == nil or unit.stableIndex < best.stableIndex then
 							best = unit
@@ -170,10 +186,13 @@ script HeadlessCombatTargetSelectionLogic extends Logic
 		end
 		local best = nil
 		for _, unit in ipairs(units) do
-			if unit.alive and unit.team == desiredTeam then
-				if best == nil or self:IsBetterTarget(unit, best, source, rule) then
-					best = unit
-				end
+			local accept = unit.alive and unit.team == desiredTeam
+			if accept and source.bossCombatMode == "SHARED_BOSS" and _SharedBossCombatPolicyLogic ~= nil then
+				accept = desiredTeam == source.team and _SharedBossCombatPolicyLogic:IsAlly(source, unit)
+					or desiredTeam ~= source.team and _SharedBossCombatPolicyLogic:IsHostile(source, unit)
+			end
+			if accept and (best == nil or self:IsBetterTarget(unit, best, source, rule)) then
+				best = unit
 			end
 		end
 		return best

@@ -1,0 +1,135 @@
+@Logic
+script SharedBossClockSupportLogic extends Logic
+
+	method table RejectClientTickAuthority(table run, integer clientTicks)
+		-- Playback speed, ACK, and client tick counts do not move the dungeon clock.
+		return { ok = true, code = "CLIENT_TICKS_IGNORED",
+			elapsedTicks = run ~= nil and (run.elapsedTicks or 0) or 0, ignored = clientTicks or 0 }
+	end
+
+	method boolean ClosureDue(table run)
+		-- The next dungeon tick would close the dungeon, so it wins over a same-instant hit.
+		local collapse = run ~= nil and run.environment ~= nil and run.environment.collapseTick or nil
+		if collapse == nil then return false end
+		return (run.elapsedTicks or 0) + 1 >= collapse
+	end
+
+	method void ChargeLooseGauges(table run)
+		-- Test fallback when the full dungeon tick domain is not loaded.
+		local maxGauge = 299
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true then
+				party.actionGauge = math.min(maxGauge, (party.actionGauge or 0) + (party.mobility or 0))
+			end
+		end
+	end
+
+	method void ResolveExternalRoutes(table run)
+		-- Spends a ready gauge on an authored route. The player is never given an automatic action.
+		local ready = 100
+		if _ExplorationRuleCatalogLogic ~= nil then
+			ready = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
+		end
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			local route = party ~= nil and party.sharedBossRoute or nil
+			if party ~= nil and party.bossEngaged ~= true and party.state == "ACTIVE"
+				and route ~= nil and #route > 0 and (party.actionGauge or 0) >= ready then
+				local step = table.remove(route, 1)
+				party.actionGauge = math.max(0, (party.actionGauge or 0) - ready)
+				party.externalActionCount = (party.externalActionCount or 0) + 1
+				if step == "JOIN" or (type(step) == "table" and step.action == "JOIN") then
+					local bossKind = type(step) == "table" and (step.bossKind or "MAIN") or "MAIN"
+					local bossInstanceId = type(step) == "table" and step.bossInstanceId
+						or _SharedBossEncounterDomainLogic:InstanceId(run, bossKind)
+					_SharedBossEncounterDomainLogic:TryJoin(run, party.partyId, bossInstanceId, {
+						bossKind = bossKind,
+						requestId = party.partyId .. ":route:" .. tostring(party.externalActionCount),
+						chargeCongestion = false,
+						manageNode = false,
+						nodeId = party.nodeId,
+						hp = run.environment ~= nil and run.environment.bossHp or nil,
+						maxHp = run.environment ~= nil and run.environment.bossMaxHp or nil
+					})
+				elseif type(step) == "table" and step.nodeId ~= nil then
+					party.nodeId = step.nodeId
+				end
+				log("DE-BOSS EXTERNAL_ACTION party=" .. party.partyId
+					.. " count=" .. tostring(party.externalActionCount)
+					.. " tick=" .. tostring(run.elapsedTicks or 0))
+			elseif party ~= nil and party.partyId ~= run.playerPartyId and party.bossEngaged ~= true
+				and party.state == "ACTIVE" and (party.actionGauge or 0) >= ready
+				and _ManualExplorationSimulationDomainLogic ~= nil then
+				party.actionGauge = math.max(0, (party.actionGauge or 0) - ready)
+				party.externalActionCount = (party.externalActionCount or 0) + 1
+				_ManualExplorationSimulationDomainLogic:SupportAdvanceNpcPartyStep(run, party,
+					run.playerPartyId or "", run.graphSchemaVersion or 0, run.runRuleVersion or "", run.runRulesVersion or "")
+				log("DE-BOSS EXTERNAL_AI party=" .. party.partyId .. " tick=" .. tostring(run.elapsedTicks or 0))
+			end
+		end
+	end
+
+	method void ApplyDungeonBoundary(table run)
+		-- One dungeon tick for the whole run, including every open boss fight.
+		run.clock.inAuthorityAdvance = true
+		local result = nil
+		if _ManualExplorationRunDomainLogic ~= nil then
+			result = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+		else
+			run.elapsedTicks = (run.elapsedTicks or 0) + 1
+			self:ChargeLooseGauges(run)
+		end
+		run.clock.inAuthorityAdvance = false
+		if result ~= nil and result.timeout == true then run.state = "TIMEOUT" end
+		if run.state ~= "TIMEOUT" then self:ResolveExternalRoutes(run) end
+	end
+
+	method table AdvanceAuthority(table run, integer deltaMs)
+		-- Converts combat milliseconds into dungeon ticks once, regardless of boss or party count.
+		if run == nil or deltaMs == nil or deltaMs <= 0 then
+			return { ok = false, code = "CLOCK_IDLE", dungeonTicks = 0 }
+		end
+		if not _SharedBossEncounterDomainLogic:IsEnabled(run)
+			or not _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then
+			return { ok = true, code = "NO_ACTIVE_BOSS", dungeonTicks = 0, elapsedTicks = run.elapsedTicks or 0 }
+		end
+		run.clock = run.clock or { subTickMs = 0, combatDebtMs = 0, advanceSequence = 0, drive = false }
+		local clock = run.clock
+		clock.drive = true
+		local beforeTicks = run.elapsedTicks or 0
+		local stepMs = 50
+		if _CombatRuntimeCatalogLogic ~= nil then
+			local configured = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+			if configured ~= nil and configured > 0 then stepMs = configured end
+		end
+		clock.combatDebtMs = (clock.combatDebtMs or 0) + deltaMs
+		local guard = 0
+		while clock.combatDebtMs >= stepMs and guard < 20000 and run.state ~= "TIMEOUT" do
+			guard += 1
+			clock.combatDebtMs -= stepMs
+			local nextSub = (clock.subTickMs or 0) + stepMs
+			local boundary = nextSub >= 1000
+			if boundary and self:ClosureDue(run) then
+				clock.subTickMs = nextSub - 1000
+				self:ApplyDungeonBoundary(run)
+			else
+				_SharedBossEncounterDomainLogic:AdvanceActiveCombats(run, 1)
+				clock.subTickMs = nextSub
+				if clock.subTickMs >= 1000 then
+					clock.subTickMs -= 1000
+					self:ApplyDungeonBoundary(run)
+				end
+			end
+			clock.advanceSequence = (clock.advanceSequence or 0) + 1
+		end
+		clock.drive = _SharedBossEncounterDomainLogic:HasActiveEncounter(run)
+		local gained = (run.elapsedTicks or 0) - beforeTicks
+		log("DE-BOSS CLOCK_ADVANCE ms=" .. tostring(deltaMs) .. " ticks=" .. tostring(gained)
+			.. " subMs=" .. tostring(clock.subTickMs or 0)
+			.. " elapsed=" .. tostring(run.elapsedTicks or 0))
+		return { ok = true, code = "OK", dungeonTicks = gained, subTickMs = clock.subTickMs or 0,
+			elapsedTicks = run.elapsedTicks or 0, steps = guard }
+	end
+
+end

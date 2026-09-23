@@ -56,6 +56,9 @@ script HeadlessCombatEffectLogic extends Logic
 		if target == nil then
 			return
 		end
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source, target, effect) then
+			return
+		end
 		if source.cell ~= nil and target.team ~= source.team then
 			local q, r = source.gridQ - target.gridQ, source.gridR - target.gridR
 			if math.max(math.abs(q), math.abs(r), math.abs(q + r)) > (source.rangeCells or 1) then return end
@@ -136,7 +139,11 @@ script HeadlessCombatEffectLogic extends Logic
 				or _CombatSpatialCatalogLogic:GetInteger("DEFAULT_MAX_TARGETS"))
 			local candidates = {}
 			for _, candidate in ipairs(units) do
-				if candidate.alive and candidate.team ~= source.team
+				local hostile = candidate.team ~= source.team
+				if _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+					hostile = _SharedBossCombatPolicyLogic:IsHostile(source, candidate)
+				end
+				if candidate.alive and hostile
 					and ((source.cell ~= nil and _PlacementCombatGridLogic:Distance(source.cell, candidate.cell) == 1)
 					or (source.cell == nil and math.abs(candidate.positionMilli - source.positionMilli) <= radiusMilli)) then
 					table.insert(candidates, candidate)
@@ -270,7 +277,11 @@ script HeadlessCombatEffectLogic extends Logic
 			if (effect.partyLuckScaleBp or 0) > 0 then
 				local partyLuck = 0
 				for _, candidate in ipairs(units) do
-					if candidate.alive and candidate.team == source.team then
+					local ally = candidate.alive and candidate.team == source.team
+					if ally and _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+						ally = _SharedBossCombatPolicyLogic:IsAlly(source, candidate)
+					end
+					if ally then
 						partyLuck += (candidate.stats or {}).luck or 0
 						partyLuck += (candidate.modifiers or {}).partyLuckCalcFlat or 0
 					end
@@ -294,7 +305,10 @@ script HeadlessCombatEffectLogic extends Logic
 			amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - math.max(target.evolutionHealReductionBp or 0,target.monsterHealReductionBp or 0)))
 			local before = target.hp
 			target.hp = math.min(target.maxHp, target.hp + amount)
-			source.healingDone = (source.healingDone or 0) + (target.hp - before)
+				source.healingDone = (source.healingDone or 0) + (target.hp - before)
+				if _SharedBossCombatPolicyLogic ~= nil then
+					_SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, target, "HEAL", target.hp - before)
+				end
 			_HeadlessCombatResultLogic:PushCue(cues,
 				{ type = "HEAL",
 				tick = tick,
@@ -348,7 +362,12 @@ script HeadlessCombatEffectLogic extends Logic
 				projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1 })
 			local nextTarget = nil
 			for _, candidate in ipairs(units) do
-				if candidate.alive and candidate.team == chainTarget.team and visited[candidate.id] ~= true
+				local sameSide = candidate.team == chainTarget.team
+				if _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+					sameSide = _SharedBossCombatPolicyLogic:IsAlly(chainTarget, candidate)
+						or _SharedBossCombatPolicyLogic:IsHostile(source, candidate)
+				end
+				if candidate.alive and sameSide and visited[candidate.id] ~= true
 					and (source.cell == nil or _PlacementCombatGridLogic:Distance(source.cell, candidate.cell) == 1) then
 					if nextTarget == nil
 						or math.abs(candidate.positionMilli
@@ -379,6 +398,8 @@ script HeadlessCombatEffectLogic extends Logic
 					or _CombatSpatialCatalogLogic:GetInteger("PROJECTILE_DEFAULT_SPEED_PER_TICK")))
 				local flightTicks = math.max(1, math.floor((distance + speed - 1) / speed))
 				table.insert(projectiles, { sourceId = source.id, targetId = target.id,
+					boundPartyId = source.committedAttackPartyId or target.partyId or "",
+					sourcePartyId = source.partyId or "",
 					launchPositionMilli = source.positionMilli, landingCell = target.cell,
 					landingPositionMilli = target.positionMilli,
 					sourceBodyWidthMilli = source.bodyWidthMilli,
@@ -488,7 +509,12 @@ script HeadlessCombatEffectLogic extends Logic
 	method void ApplyDamageKindHitResult(table source, table target, table effect, table units, table cues, integer tick,
 		table result)
 		-- Applies resolved damage and credits effective shield absorption to each shield provider.
-		target.lastHitTick = tick
+		local beforeHp = target.hp or 0
+		if _SharedBossCombatPolicyLogic ~= nil then
+			_SharedBossCombatPolicyLogic:WriteLastHitTick(target, source, tick)
+		else
+			target.lastHitTick = tick
+		end
 		local remaining = result.amount
 		for _, shield in ipairs(target.shieldStacks) do
 			if remaining > 0 and shield.amount > 0 then
@@ -515,6 +541,12 @@ script HeadlessCombatEffectLogic extends Logic
 				mp = target.mp, maxMp = target.maxMp })
 		end
 		target.hp = math.max(0, target.hp - remaining)
+		local appliedHp = math.max(0, beforeHp - target.hp)
+		if _SharedBossCombatPolicyLogic ~= nil and appliedHp > 0 and target.boss == true then
+			_SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, target, "DAMAGE", appliedHp)
+		elseif _SharedBossCombatPolicyLogic ~= nil and source ~= nil and source.boss == true then
+			_SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, target, "TANK", appliedHp + (result.absorbed or 0))
+		end
 		target.threat += result.amount
 		source.damageDealt = (source.damageDealt or 0) + remaining
 		target.damageTaken = (target.damageTaken or 0) + remaining
@@ -622,7 +654,11 @@ script HeadlessCombatEffectLogic extends Logic
 	method void ApplyDamageKindEffect(table sourceIn, table targetIn, table effect, table units, table projectiles, table cues, integer tick, table rng, integer basisPoints)
 		local source = sourceIn
 		local target = targetIn
-		if effect.ignoreHitIFrame ~= true and tick - (target.lastHitTick or -1000000) < (target.hitIFrameTicks or 0) then
+		local lastHitTick = target.lastHitTick or -1000000
+		if _SharedBossCombatPolicyLogic ~= nil then
+			lastHitTick = _SharedBossCombatPolicyLogic:ReadLastHitTick(target, source)
+		end
+		if effect.ignoreHitIFrame ~= true and tick - lastHitTick < (target.hitIFrameTicks or 0) then
 				_HeadlessCombatResultLogic:PushCue(cues, { type = "IFRAME_BLOCK", tick = tick,
 					sourceId = source.id, targetId = target.id })
 				return
@@ -634,9 +670,13 @@ script HeadlessCombatEffectLogic extends Logic
 		end
 		local beforeHp = target.hp
 		target.monsterHitSerial = (target.monsterHitSerial or 0) + 1
-		_MonsterSkillCombatLogic:BeforeHit(source,target,effect,result,units,cues,tick)
+		if _MonsterSkillCombatLogic ~= nil then
+			_MonsterSkillCombatLogic:BeforeHit(source,target,effect,result,units,cues,tick)
+		end
 		self:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
-		_MonsterSkillCombatLogic:AfterHit(source,target,effect,units,cues,tick,rng,math.max(0,beforeHp-target.hp))
+		if _MonsterSkillCombatLogic ~= nil then
+			_MonsterSkillCombatLogic:AfterHit(source,target,effect,units,cues,tick,rng,math.max(0,beforeHp-target.hp))
+		end
 		_UniqueSkillEvolutionCombatLogic:AfterHit(source, target, effect, units, cues, tick, rng,
 			math.max(0, beforeHp - target.hp), 0, result.evolutionPreventedByStage)
 	end

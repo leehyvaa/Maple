@@ -95,6 +95,33 @@ script AutoExplorationCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ResolveSharedAutoBoss(table run, table party, string encounterKind, table summary)
+		-- Automatic expeditions use the same shared battle and the same run clock as manual play.
+		local bossKind = encounterKind == "HIDDEN_BOSS" and "HIDDEN" or (encounterKind == "DIMENSIONAL_BOSS" and "DIMENSIONAL" or "MAIN")
+		local bossInstanceId = _SharedBossEncounterDomainLogic:InstanceId(run, bossKind)
+		local joined = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, party, bossKind, {
+			requestId = party.partyId .. ":auto:" .. tostring(party.commandIndex or 0) .. ":" .. bossKind
+		})
+		if joined.joined ~= true and joined.code ~= "ALREADY_JOINED" then
+			return joined.code or "SHARED_BOSS_JOIN_FAILED"
+		end
+		local guard = 0
+		while guard < 2400 do
+			guard += 1
+			local encounter = _SharedBossEncounterDomainLogic:GetEncounter(run, bossInstanceId)
+			if encounter == nil or encounter.state ~= "ENGAGED" then break end
+			local info = encounter.participantsByParty[party.partyId]
+			if info == nil or info.active ~= true then break end
+			_SharedBossClockSupportLogic:AdvanceAuthority(run, 1000)
+		end
+		if summary ~= nil then summary.combatCount = (summary.combatCount or 0) + 1 end
+		local encounter = _SharedBossEncounterDomainLogic:GetEncounter(run, bossInstanceId)
+		party.lastSharedBossHandoff = _SharedBossEncounterDomainLogic:DescribeHandoff(run)
+		if encounter ~= nil and encounter.settlementReceipt ~= nil then return "NONE" end
+		return "BOSS_SESSION_WAITING"
+	end
+
+	@ExecSpace("ServerOnly")
 	method string ResolveAutoMonsterBattle(table runIn, table partyIn, string dungeonId, table summary)
 		local run = runIn
 		local party = partyIn
@@ -109,6 +136,18 @@ script AutoExplorationCombatLogic extends Logic
 		local duplicate = _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(run, monsterBattleKey)
 		if duplicate ~= nil then return duplicate.stopReason or "NONE" end
 		local encounterKind = (pendingBattleKind == "HIDDEN_BOSS" or pendingBattleKind == "DIMENSIONAL_BOSS") and pendingBattleKind or "NORMAL"
+		if node ~= nil and node.encounterId ~= nil and node.encounterId ~= "" and encounterKind == "NORMAL" then
+			local encounterRow = _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId)
+			if encounterRow ~= nil and encounterRow.mobTier == "BOSS" then encounterKind = "BOSS" end
+		end
+		if (encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS")
+			and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
+			if _SharedBossEncounterDomainLogic == nil or _SharedBossClockSupportLogic == nil then
+				log_error("DE-BOSS SHARED_RUNTIME_MISSING")
+				return "SHARED_BOSS_RUNTIME_MISSING"
+			end
+			return self:ResolveSharedAutoBoss(run, party, encounterKind, summary)
+		end
 		if node ~= nil and node.encounterId ~= nil and node.encounterId ~= "" then
 			local encounterRow = _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId)
 			if encounterRow ~= nil and encounterRow.mobTier ~= nil and encounterRow.mobTier ~= ""

@@ -178,7 +178,11 @@ script PlacementCombatManaLogic extends Logic
 		local targets = { target }
 		if (rule.targets or 1) > 1 then
 			for _, candidate in ipairs(ctx.units) do
-				if candidate.id ~= target.id and candidate.team ~= unit.team and candidate.alive and candidate.hp > 0
+				local hostile = candidate.team ~= unit.team
+				if _SharedBossCombatPolicyLogic ~= nil and unit.bossCombatMode == "SHARED_BOSS" then
+					hostile = _SharedBossCombatPolicyLogic:IsHostile(unit, candidate)
+				end
+				if candidate.id ~= target.id and hostile and candidate.alive and candidate.hp > 0
 					and _PlacementCombatGridLogic:Distance(unit.cell, candidate.cell) <= (unit.rangeCells or 1) then
 					table.insert(targets, candidate)
 				end
@@ -187,7 +191,11 @@ script PlacementCombatManaLogic extends Logic
 		local previous = unit.resolvingSkill
 		unit.resolvingSkill = { id = unit.uniqueSkillId, tags = {} }
 		for index = 1, math.min(rule.targets or 1, #targets) do
-			local blocked = ctx.tick - (targets[index].lastHitTick or -1000000) < (targets[index].hitIFrameTicks or 0)
+			local lastHit = targets[index].lastHitTick or -1000000
+			if _SharedBossCombatPolicyLogic ~= nil then
+				lastHit = _SharedBossCombatPolicyLogic:ReadLastHitTick(targets[index], unit)
+			end
+			local blocked = ctx.tick - lastHit < (targets[index].hitIFrameTicks or 0)
 			for hit = 1, rule.hits do
 				if targets[index].hp > 0 and (hit == 1 or not blocked) then
 					_HeadlessCombatEffectLogic:ApplyEffect({ source = unit, target = targets[index],

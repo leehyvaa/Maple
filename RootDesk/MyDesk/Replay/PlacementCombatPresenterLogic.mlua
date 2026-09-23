@@ -650,13 +650,30 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Spawn(ExpeditionPresentationUILogic facade, table cue)
+		local slotId = cue.boss == true and 0 or (cue.slotId or cue.bossSlot or 0)
 		local party = cue.team == "PARTY"
+		if slotId > 0 then party = true end
 		local index = 0
-		if party then self.PartyCount += 1 index = self.PartyCount
-		else self.MonsterCount += 1 index = self.MonsterCount end
+		if slotId == 2 then
+			self._T.sharedBossRightCount = (self._T.sharedBossRightCount or 0) + 1
+			index = self._T.sharedBossRightCount
+		elseif slotId == 3 then
+			self._T.sharedBossBottomCount = (self._T.sharedBossBottomCount or 0) + 1
+			index = self._T.sharedBossBottomCount
+		elseif party then
+			self.PartyCount += 1
+			index = self.PartyCount
+		else
+			self.MonsterCount += 1
+			index = self.MonsterCount
+		end
 		local avatar = party or cue.appearance ~= nil
 		local entity = nil
-		if party then
+		if slotId == 2 then
+			entity = self:Find("/GridSurface/RivalAvatar" .. tostring(index))
+		elseif slotId == 3 then
+			entity = self:Find("/GridSurface/PartyAvatar" .. tostring(3 + index))
+		elseif party then
 			entity = index <= 3 and facade:GetPlacementAvatar(index) or self:Find("/GridSurface/PartyAvatar" .. tostring(index))
 		else
 			entity = self:Find("/GridSurface/" .. (avatar and "RivalAvatar" or "EnemySlime") .. tostring(index))
@@ -691,6 +708,22 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		self:ResetSkillEffect(record)
 		entity.Enable = true
+		local slotId = cue.boss == true and 0 or (cue.slotId or cue.bossSlot or 0)
+		if slotId > 0 or cue.boss == true then
+			local anchor = cue.presentationAnchor
+			if anchor == nil and _SharedBossCombatPolicyLogic ~= nil then
+				anchor = _SharedBossCombatPolicyLogic:PresentationAnchor(slotId)
+			end
+			if anchor ~= nil and entity.UITransformComponent ~= nil then
+				local boardW, boardH = 800, 500
+				local offset = ((cue.memberIndex or 1) - 1) * 36
+				entity.UITransformComponent.anchoredPosition = Vector2(
+					((anchor.x or 0.5) - 0.5) * boardW + offset,
+					(0.5 - (anchor.y or 0.5)) * boardH)
+			end
+			record.slotId = slotId
+			log("DE-PLACEMENT BOSS_SLOT id=" .. tostring(cue.unitId) .. " slot=" .. tostring(slotId))
+		end
 		if avatar then
 			if cue.appearance ~= nil then _AvatarAppearanceUILogic:Apply(entity, cue.appearance) end
 			entity.UITransformComponent.RectSize = Vector2(122.4, 159.8)

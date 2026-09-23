@@ -7,6 +7,14 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		return _PlacementCombatManaLogic:SecondsToTicks(seconds)
 	end
 
+	method string BehaviorKey(table rule)
+		-- Behavior selection only. Persisted family and stage ids stay on the rule.
+		if rule == nil then return "" end
+		local key = rule.behaviorKey
+		if key == nil or key == "" then return rule.family or "" end
+		return key
+	end
+
 	@ExecSpace("ServerOnly")
 	method integer FindStateNextRelevantTick(table unit, integer currentTick, integer maxTicks)
 		-- Report this owner's effect deadlines without mutating its queues or consuming RNG.
@@ -25,27 +33,27 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		end
 		for _, event in ipairs(state.events) do consider(event.tick) end
 		for _, owned in pairs(state.owned) do
-			if (rule.family == "ignition" or rule.family == "venom") and owned.stacks > 0 then
+			if (self:BehaviorKey(rule) == "ignition" or self:BehaviorKey(rule) == "venom") and owned.stacks > 0 then
 				considerPeriodic(owned)
-			elseif rule.family == "shadow" and owned.marked then
+			elseif self:BehaviorKey(rule) == "shadow" and owned.marked then
 				consider(owned.expire)
-			elseif rule.family == "frost" and (owned.slowUntil or 0) > currentTick then
+			elseif self:BehaviorKey(rule) == "frost" and (owned.slowUntil or 0) > currentTick then
 				consider(owned.slowUntil)
 			end
 		end
 		considerPeriodic(state.area)
 		for _, field in ipairs(state.fields or {}) do considerPeriodic(field) end
 		considerPeriodic(state.link)
-		if rule.family == "vitality" and state.nextPulse ~= nil then
+		if self:BehaviorKey(rule) == "vitality" and state.nextPulse ~= nil then
 			if (p.regenHpBp > 0 and state.nextPulse <= (state.regenUntil or 0))
 				or (p.auraBp > 0 and state.nextPulse <= (state.auraUntil or 0)) then
 				consider(state.nextPulse)
 			end
-		elseif rule.family == "bulwark" then
+		elseif self:BehaviorKey(rule) == "bulwark" then
 			consider(state.stanceUntil)
-		elseif rule.family == "flurry" and state.combo > 0 then
+		elseif self:BehaviorKey(rule) == "flurry" and state.combo > 0 then
 			consider(state.comboUntil)
-		elseif rule.family == "shadow" and (state.stealthUntil or 0) > currentTick then
+		elseif self:BehaviorKey(rule) == "shadow" and (state.stealthUntil or 0) > currentTick then
 			consider(state.stealthUntil)
 		end
 		return nextTick
@@ -83,11 +91,11 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			charge=0, stored=0, cooldown=0, lastAction="", chargeRoots={}}
 		table.insert(unit.evolutions, state)
 		local p = rule.parameters
-		if rule.family == "bulwark" then
+		if self:BehaviorKey(rule) == "bulwark" then
 			unit.physicalReductionBp = (unit.physicalReductionBp or 0) + p.reductionBp
 			unit.magicReductionBp = (unit.magicReductionBp or 0) + p.reductionBp
 			state.reductionBp = p.reductionBp
-		elseif rule.family == "flurry" then
+		elseif self:BehaviorKey(rule) == "flurry" then
 			unit.uniqueHasteBp = (unit.uniqueHasteBp or 0) + p.hasteBp
 		end
 	end
@@ -121,7 +129,11 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		-- Stable nearest-first ordering also resolves all area and chain ties.
 		local result = {}
 		for _, target in ipairs(ctx.units) do
-			if target.team ~= ctx.source.team and target.alive and target.hp > 0 and target.cell ~= nil
+			local hostile = target.team ~= ctx.source.team
+			if _SharedBossCombatPolicyLogic ~= nil and ctx.source.bossCombatMode == "SHARED_BOSS" then
+				hostile = _SharedBossCombatPolicyLogic:IsHostile(ctx.source, target)
+			end
+			if hostile and target.alive and target.hp > 0 and target.cell ~= nil
 				and _PlacementCombatGridLogic:Distance(center, target.cell) <= radius then table.insert(result,target) end
 		end
 		table.sort(result,function(a,b)
@@ -275,7 +287,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local state=unit.evolution
 		if state==nil or state.rule.activationMode=="PASSIVE" or unit.statuses.MANA_SEAL~=nil then return false end
 		local rule,p=state.rule,state.rule.parameters
-		local family=rule.family
+		local family=self:BehaviorKey(rule)
 		local target=unit
 		local localCtx=self:Context(unit,ctx.units,ctx.cues,ctx.tick,ctx.rng)
 		if family=="vitality" then
@@ -306,7 +318,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		ctx.pushCue({type="MANA_SKILL",tick=ctx.tick,unitId=unit.id,targetId=target.id,
 			skillId=rule.stageSkillId,stage=rule.stage,castCount=unit.manaSkillCasts})
 		self:Cast(localCtx,target)
-		if rule.family == "vitality" or rule.family == "bulwark" or rule.family == "shadow" then
+		if self:BehaviorKey(rule) == "vitality" or self:BehaviorKey(rule) == "bulwark" or self:BehaviorKey(rule) == "shadow" then
 			_MonsterSkillCombatLogic:AfterAction(unit,{targetRule="SELF"},ctx.units,ctx.cues,ctx.tick)
 		end
 		unit.decisionSkill,unit.decisionTargetId=nil,""
@@ -322,7 +334,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local unit=ctx.source
 		local state=unit.evolution
 		local rule,p=state.rule,state.rule.parameters
-		if rule.family=="vitality" then
+		if self:BehaviorKey(rule)=="vitality" then
 			if p.hpBonusBp>0 then
 				local bonus=math.floor(state.baseHp*p.hpBonusBp/10000)
 				_PlacementCombatManaLogic:ApplyTimedBonus(unit,"UNIQUE_VITALITY:"..rule.stageSkillId,{maxHp=bonus,uniqueHasteBp=p.hasteBp},ctx.tick+self:Ticks(p.durationSec))
@@ -335,16 +347,16 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			state.auraMagic=unit.magic
 			state.pulseRoot=ctx.rootActionId
 			state.nextPulse=ctx.tick+self:Ticks(1)
-		elseif rule.family=="bulwark" then
+		elseif self:BehaviorKey(rule)=="bulwark" then
 			local delta=p.stanceReductionBp-p.reductionBp
 			_PlacementCombatManaLogic:ApplyTimedBonus(unit,"UNIQUE_BULWARK:"..rule.stageSkillId,{physicalReductionBp=delta,magicReductionBp=delta},ctx.tick+self:Ticks(p.durationSec))
 			state.reductionBp=p.stanceReductionBp
 			state.stanceUntil=ctx.tick+self:Ticks(p.durationSec)
 			state.stanceRoot=ctx.rootActionId
-		elseif rule.family=="shadow" then
+		elseif self:BehaviorKey(rule)=="shadow" then
 			state.stealthUntil=ctx.tick+self:Ticks(p.durationSec) unit.evolutionStealth=true
 			state.cooldown=ctx.tick+self:Ticks(p.cooldownSec)
-		elseif rule.family=="venom" then
+		elseif self:BehaviorKey(rule)=="venom" then
 			local poison=state.owned[target.id]
 			local stacks=poison.stacks
 			poison.stacks=0 poison.expire=0
@@ -355,9 +367,9 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 					self:AddDot(ctx,nearby,math.max(1,math.floor(stacks/2))) spreadCount=spreadCount+1
 				end
 			end
-		elseif rule.family=="gravity" or rule.family=="frost" then
+		elseif self:BehaviorKey(rule)=="gravity" or self:BehaviorKey(rule)=="frost" then
 			state.area={cell=target.cell,start=ctx.tick,expire=ctx.tick+self:Ticks(p.durationSec),nextTick=ctx.tick+self:Ticks(1),magic=unit.magic,rootActionId=ctx.rootActionId}
-			if rule.family=="gravity" then
+			if self:BehaviorKey(rule)=="gravity" then
 				for _, status in pairs(state.owned) do status.pressure=0 end
 				self:Pull(ctx,target.cell)
 				if rule.stage==1 then state.area=nil end
@@ -381,7 +393,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local unit=ctx.source
 		local state=unit.evolution
 		local rule,p=state.rule,state.rule.parameters
-		local family=rule.family
+		local family=self:BehaviorKey(rule)
 		if family=="flurry" then
 			if ctx.tick>=(state.comboUntil or 0) then
 				unit.uniqueHasteBp=(unit.uniqueHasteBp or 0)-state.combo*p.comboHasteBp state.combo=0
@@ -478,9 +490,9 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		skill.evolutionRoot=unit.id..":"..state.rule.stageSkillId..":"..tostring(state.sequence)
 		state.lastAction=skill.evolutionRoot
 		local p=state.rule.parameters
-		if state.rule.family=="shadow" and skill.id==unit.basicSkill.id and (state.stealthUntil or 0)>tick then
+		if self:BehaviorKey(state.rule)=="shadow" and skill.id==unit.basicSkill.id and (state.stealthUntil or 0)>tick then
 			skill.evolutionAmbush=true state.ambushAction=skill.evolutionRoot state.stealthUntil=0 unit.evolutionStealth=false
-		elseif state.rule.family=="resonance" and p.chargeMax>0 and state.charge>=p.chargeMax
+		elseif self:BehaviorKey(state.rule)=="resonance" and p.chargeMax>0 and state.charge>=p.chargeMax
 			and skill.id~=unit.basicSkill.id and skill.grade~="ULTIMATE" and self:ReplayAllowed(skill.effect) then
 			state.charge=0 skill.evolutionBoostBp=p.boostBp skill.evolutionReplayBp=p.replayBp
 			skill.evolutionOffense={}
@@ -516,11 +528,11 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				local action = skill.evolutionActions ~= nil and skill.evolutionActions[state.rule.stageSkillId] or skill
 				if action ~= nil then
 					local p = state.rule.parameters
-					if action.evolutionAmbush and state.rule.family == "shadow" then
+					if action.evolutionAmbush and self:BehaviorKey(state.rule) == "shadow" then
 						effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 + p.ambushBp) / 10000)
 						effect.ignorePhysicalReductionBp = (effect.ignorePhysicalReductionBp or 0) + p.pierceBp
 					end
-					if state.rule.family == "resonance" and (action.evolutionBoostBp or 0) > 0 then
+					if self:BehaviorKey(state.rule) == "resonance" and (action.evolutionBoostBp or 0) > 0 then
 						effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 + action.evolutionBoostBp) / 10000)
 					end
 				end
@@ -539,7 +551,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local state=source.evolution
 		local ctx=self:Context(source,units,cues,tick,rng) ctx.rootActionId=root
 		local p=state.rule.parameters
-		if state.rule.family=="shadow" then
+		if self:BehaviorKey(state.rule)=="shadow" then
 			local mark=state.owned[target.id]
 			if mark~=nil and mark.marked and mark.expire>tick then
 				local amount=(mark.amount or 0)+math.floor(actualHp*p.markBp/10000)
@@ -547,11 +559,11 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				if target.hp<=0 then self:ShadowKill(ctx,mark) end
 			end
 		end
-		if target.hp<=0 and state.rule.family=="ignition" then self:SpreadFire(ctx,target) end
+		if target.hp<=0 and self:BehaviorKey(state.rule)=="ignition" then self:SpreadFire(ctx,target) end
 		if skill.id==(source.basicSkill or {}).id and state.lastProcAction~=root then
 			state.lastProcAction=root
 			self:OnBasicHit(ctx,target,effect)
-		elseif state.rule.family=="resonance" and (skill.evolutionReplayBp or 0)>0 and target.hp>0 then
+		elseif self:BehaviorKey(state.rule)=="resonance" and (skill.evolutionReplayBp or 0)>0 and target.hp>0 then
 			self:Schedule(ctx,target,p.replayDelaySec,math.floor((effect.coefficientBp or 10000)*p.replayBp/10000),
 				effect.damageType or "PHYSICAL",effect.element or "","REPLAY")
 			local event=state.events[#state.events]
@@ -594,17 +606,17 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			if status~=nil then
 				if target.hp<=0 or not target.alive then
 					state.owned[target.id]=nil
-				elseif rule.family=="ignition" or rule.family=="venom" then
+				elseif self:BehaviorKey(rule)=="ignition" or self:BehaviorKey(rule)=="venom" then
 					if status.stacks>0 and ctx.tick<=status.expire and ctx.tick>=status.nextTick then
 						status.nextTick=ctx.tick+self:Ticks(1)
 						local magic=unit.magic unit.magic=status.magic or magic
 						ctx.rootActionId=(status.rootActionId or unit.id)..":dot:"..target.id..":"..tostring(ctx.tick)
-						self:Damage(ctx,target,p.dotBp*status.stacks,"MAGICAL",rule.family=="ignition" and "FIRE" or "EARTH",0)
+						self:Damage(ctx,target,p.dotBp*status.stacks,"MAGICAL",self:BehaviorKey(rule)=="ignition" and "FIRE" or "EARTH",0)
 						unit.magic=magic ctx.rootActionId=nil
-						if target.hp<=0 and rule.family=="ignition" then self:SpreadFire(ctx,target) end
+						if target.hp<=0 and self:BehaviorKey(rule)=="ignition" then self:SpreadFire(ctx,target) end
 					end
 					if ctx.tick>=status.expire then status.stacks=0 end
-				elseif rule.family=="shadow" and status.marked and ctx.tick>=status.expire then
+				elseif self:BehaviorKey(rule)=="shadow" and status.marked and ctx.tick>=status.expire then
 					local amount=status.amount or 0
 					status.amount=0
 					ctx.rootActionId=(status.rootActionId or unit.id)..":mark"
@@ -625,9 +637,9 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		if area==nil then return end
 		if ctx.tick>=area.nextTick and ctx.tick<=area.expire then
 			area.nextTick=ctx.tick+self:Ticks(1)
-				if rule.family=="gravity" and rule.stage>=4 and ctx.tick==area.start+self:Ticks(p.pullSec) then self:Pull(ctx,area.cell) end
-			for _, target in ipairs(self:Enemies(ctx,area.cell,p.radius,rule.family=="gravity" and p.finishTargets or p.targets)) do
-				if rule.family=="frost" then self:Cold(ctx,target)
+				if self:BehaviorKey(rule)=="gravity" and rule.stage>=4 and ctx.tick==area.start+self:Ticks(p.pullSec) then self:Pull(ctx,area.cell) end
+			for _, target in ipairs(self:Enemies(ctx,area.cell,p.radius,self:BehaviorKey(rule)=="gravity" and p.finishTargets or p.targets)) do
+				if self:BehaviorKey(rule)=="frost" then self:Cold(ctx,target)
 				else
 					local owned=self:Owned(ctx.source,target)
 					if p.pressureBp>0 then owned.pressure=math.min(p.pressureMax,owned.pressure+1) end
@@ -636,7 +648,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		end
 		if ctx.tick>=area.expire then
 			ctx.rootActionId=(area.rootActionId or ctx.source.id)..":area_end"
-			if rule.family=="gravity" and p.explodeBp>0 then
+			if self:BehaviorKey(rule)=="gravity" and p.explodeBp>0 then
 				local magic=ctx.source.magic ctx.source.magic=area.magic
 				for _, target in ipairs(self:Enemies(ctx,area.cell,p.radius,p.finishTargets)) do
 					self:Damage(ctx,target,p.explodeBp+self:Owned(ctx.source,target).pressure*p.pressureDamageBp,"MAGICAL","",0)
@@ -655,7 +667,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		-- Process insertion order; scheduled hits freeze offense, validate targets and never revive.
 		local unit,state=ctx.source,ctx.source.evolution
 		local rule,p=state.rule,state.rule.parameters
-		if rule.family=="shadow" and ctx.tick>=(state.stealthUntil or 0) then unit.evolutionStealth=false end
+		if self:BehaviorKey(rule)=="shadow" and ctx.tick>=(state.stealthUntil or 0) then unit.evolutionStealth=false end
 		local pending=state.events state.events={}
 		for _, event in ipairs(pending) do
 			if event.tick>ctx.tick then table.insert(state.events,event)
@@ -679,7 +691,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			end
 		end
 		ctx.rootActionId=nil
-		if rule.family=="vitality" and ctx.tick>=(state.nextPulse or 2147483647) then
+		if self:BehaviorKey(rule)=="vitality" and ctx.tick>=(state.nextPulse or 2147483647) then
 			state.nextPulse=ctx.tick+self:Ticks(1)
 			if ctx.tick<=(state.regenUntil or 0) and p.regenHpBp>0 then self:Heal(ctx,state.baseHp*p.regenHpBp/10000) end
 			if ctx.tick<=(state.auraUntil or 0) and p.auraBp>0 then
@@ -691,13 +703,13 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				end
 				unit.magic=magic ctx.rootActionId=nil
 			end
-		elseif rule.family=="bulwark" and state.stanceUntil~=nil and ctx.tick>=state.stanceUntil then
+		elseif self:BehaviorKey(rule)=="bulwark" and state.stanceUntil~=nil and ctx.tick>=state.stanceUntil then
 			state.stanceUntil=nil state.reductionBp=p.reductionBp
 			local amount=state.stored state.stored=0
 			ctx.rootActionId=(state.stanceRoot or unit.id)..":stance_end"
 			if amount>0 then for _, target in ipairs(self:Enemies(ctx,unit.cell,p.radius,p.targets)) do self:Damage(ctx,target,0,"PHYSICAL","",amount) end end
 			ctx.rootActionId=nil
-		elseif rule.family=="flurry" and state.combo>0 and ctx.tick>=(state.comboUntil or 0) then
+		elseif self:BehaviorKey(rule)=="flurry" and state.combo>0 and ctx.tick>=(state.comboUntil or 0) then
 			unit.uniqueHasteBp=(unit.uniqueHasteBp or 0)-state.combo*p.comboHasteBp state.combo=0
 		end
 		self:TickFieldsAndLinks(ctx)
@@ -750,7 +762,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 						local ctx=self:Context(unit,units,cues,tick,rng)
 						if not unit.evolution.passiveStartShown then
 							unit.evolution.passiveStartShown = true
-							local family = unit.evolution.rule.family
+							local family = self:BehaviorKey(unit.evolution.rule)
 							if family == "bulwark" or family == "flurry" then self:Cue(ctx,unit,"PASSIVE_START") end
 						end
 						self:TickOwned(ctx) self:TickArea(ctx) self:TickSchedules(ctx)
@@ -758,7 +770,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 						unit.evolutionStealth=false
 						for _, target in ipairs(units) do
 							local stun=target.statuses.STUN
-							if stun~=nil and stun.sourceId==unit.id and unit.evolution.rule.family=="frost" then target.statuses.STUN=nil end
+							if stun~=nil and stun.sourceId==unit.id and self:BehaviorKey(unit.evolution.rule)=="frost" then target.statuses.STUN=nil end
 						end
 						unit.evolution.owned={} unit.evolution.events={} unit.evolution.area=nil
 						unit.evolution.fields={} unit.evolution.link=nil unit.evolution.stored=0
@@ -782,13 +794,17 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 					local state=source.evolution local rule,p=state.rule,state.rule.parameters
 					for _, target in ipairs(units) do
 						local owned=state.owned[target.id]
-						if owned~=nil and rule.family=="venom" and owned.expire>tick then
+						if owned~=nil and self:BehaviorKey(rule)=="venom" and owned.expire>tick then
 							target.evolutionWeakenBp=math.max(target.evolutionWeakenBp,owned.stacks*p.weakenBp)
 							target.evolutionHealReductionBp=math.max(target.evolutionHealReductionBp,owned.stacks*p.healReductionBp)
-						elseif owned~=nil and rule.family=="frost" and (owned.slowUntil or 0)>tick then
+						elseif owned~=nil and self:BehaviorKey(rule)=="frost" and (owned.slowUntil or 0)>tick then
 							target.evolutionSlowBp=math.max(target.evolutionSlowBp,p.slowBp)
 						end
-						if state.area~=nil and rule.family=="gravity" and target.team~=source.team and target.cell~=nil
+						local gravityHostile = target.team ~= source.team
+						if _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+							gravityHostile = _SharedBossCombatPolicyLogic:IsHostile(source, target)
+						end
+						if state.area~=nil and self:BehaviorKey(rule)=="gravity" and gravityHostile and target.cell~=nil
 							and _PlacementCombatGridLogic:Distance(state.area.cell,target.cell)<=p.radius then
 							target.evolutionSlowBp=math.max(target.evolutionSlowBp,p.slowBp)
 							target.evolutionPressureBp=target.evolutionPressureBp+(owned~=nil and owned.pressure or 0)*p.pressureBp
@@ -803,7 +819,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void StateOverheal(table source, table target, number overheal, table cues, integer tick)
 		-- Unique vitality shields have a separate per-owner cap inside the shared global cap.
-		if source.evolution==nil or source.evolution.rule.family~="vitality" or source.id~=target.id then return end
+		if source.evolution==nil or self:BehaviorKey(source.evolution.rule)~="vitality" or source.id~=target.id then return end
 		local state=source.evolution
 		local p=state.rule.parameters
 		if p.overhealBp<=0 or overheal<=0 then return end
@@ -854,12 +870,12 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local legacyBulwarks = 0
 		if preventedByStage == nil then
 			for _, candidate in ipairs(self:States(target)) do
-				if candidate.rule.family == "bulwark" then legacyBulwarks = legacyBulwarks + 1 end
+				if self:BehaviorKey(candidate.rule) == "bulwark" then legacyBulwarks = legacyBulwarks + 1 end
 			end
 		end
 		for _, state in ipairs(self:States(target)) do
 			target.evolution = state
-			if target.evolution~=nil and target.evolution.rule.family=="bulwark" and target.hp>0 then
+			if target.evolution~=nil and self:BehaviorKey(target.evolution.rule)=="bulwark" and target.hp>0 then
 				local state,p=target.evolution,target.evolution.rule.parameters
 				local stagePrevented = 0
 				if preventedByStage ~= nil then

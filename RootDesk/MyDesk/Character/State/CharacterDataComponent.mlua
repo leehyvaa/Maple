@@ -172,6 +172,12 @@ script CharacterDataComponent extends Component
 			changed = true
 		end
 		data.characters = data.characters or {}
+		for _, character in ipairs(data.characters) do
+			local preflight = _CharacterDomainLogic:PreflightCharacterSkills(character)
+			if not preflight.ok then
+				return { ok = false, code = preflight.code, skillId = preflight.skillId, changed = false }
+			end
+		end
 		local uniqueSkillBackfills = 0
 		for _, character in ipairs(data.characters) do
 			local missingUniqueSkill = character.uniqueSkillId == nil or character.uniqueSkillId == ""

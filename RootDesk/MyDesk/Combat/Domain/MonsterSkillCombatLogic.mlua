@@ -82,7 +82,11 @@ script MonsterSkillCombatLogic extends Logic
 			if not primary then coefficient=math.floor(coefficient*(p.secondaryBp or 10000)/10000) end
 			if p.chain then coefficient=math.floor(coefficient * .8^(index-1)) end
 			if p.coefficientBp > 0 then
-				local blocked = tick-(victim.lastHitTick or -1000000)<(victim.hitIFrameTicks or 0)
+				local lastHit = victim.lastHitTick or -1000000
+				if _SharedBossCombatPolicyLogic ~= nil then
+					lastHit = _SharedBossCombatPolicyLogic:ReadLastHitTick(victim, source)
+				end
+				local blocked = tick-lastHit<(victim.hitIFrameTicks or 0)
 				for hit=1,p.hits do
 					if not blocked and victim.hp>0 then
 						local serial = victim.monsterHitSerial or 0

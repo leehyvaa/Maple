@@ -23,6 +23,8 @@ script CombatReplayDirectorLogic extends Logic
 
 	property boolean IsPaused = false
 
+	property boolean WaitingForChunk = false
+
 	@ExecSpace("ClientOnly")
 	method void StartReplay(string payloadJson)
 		-- Validates replay data and publishes a begin message without knowing a concrete UI.
@@ -169,8 +171,39 @@ script CombatReplayDirectorLogic extends Logic
 			self.CueIndex += 1
 		end
 		if self.CueIndex > #cues then
+			if self.ReplayData.streamMode == "LIVE" and self.ReplayData.terminal ~= true then
+				self.WaitingForChunk = true
+				if self.TimerId > 0 and _TimerService ~= nil then
+					_TimerService:ClearTimer(self.TimerId)
+					self.TimerId = 0
+				end
+				log("DE-PRESENTATION WAITING_FOR_CHUNK")
+				return
+			end
 			self:StopReplay()
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AppendReplayCues(string payloadJson)
+		-- Appends a live boss chunk without replaying the intro or ending a quiet gap.
+		local payload = _HttpService:JSONDecode(payloadJson)
+		local incoming = payload.cues or {}
+		if self.ReplayData == nil or self.ReplayData.cues == nil then return end
+		local seen = {}
+		for _, cue in ipairs(self.ReplayData.cues) do
+			if cue.sequence ~= nil then seen[cue.sequence] = true end
+		end
+		for _, cue in ipairs(incoming) do
+			if cue.sequence == nil or seen[cue.sequence] ~= true then
+				table.insert(self.ReplayData.cues, cue)
+				if cue.sequence ~= nil then seen[cue.sequence] = true end
+			end
+		end
+		if payload.terminal == true then self.ReplayData.terminal = true end
+		self.WaitingForChunk = false
+		log("DE-PRESENTATION CHUNK_APPEND cues=" .. tostring(#self.ReplayData.cues))
+		if self.CombatStarted == true then self:ScheduleTick() end
 	end
 
 	@ExecSpace("ClientOnly")

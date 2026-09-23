@@ -41,7 +41,30 @@ class Retirement(unittest.TestCase):
             c.CanonicalSkillId = function(self,id) return definitions[id] and id or "" end
             _MonsterSkillCatalogLogic = {
                 GetIds=function() return monsterIds end,
+                GetAcquisitionIds=function() return monsterIds end,
+                EnsureLoaded=function() return true end,
                 Get=function(self,id) return monsters[id] end }
+            _SkillCompatibilityCatalogLogic = {
+                EnsureLoaded=function() return true end,
+                IsKnownLegacySlot=function(self,id) return id~="" and definitions[id]~=nil and monsters[id]==nil end,
+                IsKnownLegacyUnique=function(self,id) return id~="" and id~=nil end,
+                GetLegacySlotCandidates=function()
+                    local rows={}
+                    for _, id in ipairs(monsterIds) do
+                        local monster=monsters[id]
+                        table.insert(rows,{candidateId=id, kind=monster.kind, grade=monster.grade})
+                    end
+                    return rows
+                end,
+                ResolveLegacyUnique=function(self, character)
+                    local seed=_CharacterGenerationCatalogLogic:StableHash("unique-first-job-backfill:"
+                        ..(character.characterId or "")..":"..(character.templateId or "")
+                        ..":"..(character.baseName or character.displayName or ""))
+                    local index=seed % #families
+                    if index<0 then index=index+#families end
+                    return families[index+1]
+                end
+            }
             _CharacterGenerationCatalogLogic = {StableHash=function(self,s)
                 local n=0 for i=1,#s do n=(n*31+s:byte(i))%100000 end return n end}
             families={"unique_v2_vitality","unique_v2_bulwark","unique_v2_flurry","unique_v2_ignition",

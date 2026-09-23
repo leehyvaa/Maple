@@ -26,8 +26,9 @@ class LevelUpMonsterSkills(unittest.TestCase):
                 'GetCell': lambda _, i, k: rows[i-1].get(k, '')})
 
         h.lua.globals()._DataService = h.lua.table_from({'GetTable': table})
-        for name in ['ValidationResultLogic', 'SkillCatalogCodecLogic',
+        for name in ['ValidationResultLogic', 'SkillCatalogCodecLogic', 'MasterDataValueLogic',
                      'MonsterSkillCatalogLogic', 'UniqueSkillEvolutionCatalogLogic',
+                     'SkillCompatibilityCatalogLogic',
                      'SkillDefinitionCatalogLogic', 'SkillGrowthRuleCatalogLogic',
                      'SkillLoadoutPolicyLogic', 'SkillSelectionPolicyLogic',
                      'DeterministicRandomLogic', 'GrowthLogic', 'GrowthChoiceLogic', 'SkillEconomyCatalogLogic']:
@@ -37,6 +38,7 @@ class LevelUpMonsterSkills(unittest.TestCase):
             _MonsterSkillCatalogLogic.IsServer=function() return true end
             _SkillSourceCatalogLogic={EnsureFirstJobUniqueSkills=function() return true end,
                 GetFirstJobUnique=function() return nil end,GetFirstJobUniqueIds=function() return {} end}
+            assert(_SkillCompatibilityCatalogLogic:EnsureLoaded())
             assert(_SkillDefinitionCatalogLogic:EnsureLoaded())
             assert(_SkillGrowthRuleCatalogLogic:EnsureLoaded())
             function character(promotion)

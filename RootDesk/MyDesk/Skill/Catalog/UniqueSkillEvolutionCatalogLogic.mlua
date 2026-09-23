@@ -3,15 +3,16 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 
 	property table Families = nil
 	property table Order = nil
+	property table GenerationOrder = nil
 	property table Stages = nil
 
 	method boolean EnsureLoaded()
-		-- Publish all fifty definitions atomically; a missing stage must block the generation pool.
+		-- Publish every complete family atomically. A missing stage blocks the whole catalog.
 		if self.Families ~= nil then return true end
 		local data = _DataService:GetTable("UniqueSkillEvolutionData")
-		if data == nil or data:GetRowCount() ~= 50 then return false end
+		if data == nil or data:GetRowCount() < 5 then return false end
 		local families, stages, orders, familyOrders = {}, {}, {}, {}
-		local required = {
+		local behaviorRequired = {
 			vitality={"healHpBp","healMagicBp","thresholdBp","regenHpBp","regenSec","durationSec","hpBonusBp","hasteBp","auraBp","lifestealBp","overhealBp","shieldCapBp","radius","targets"},
 			bulwark={"reductionBp","reflectBp","storeBp","storeCapBp","stanceReductionBp","stanceCapBp","durationSec","radius","targets"},
 			flurry={"hasteBp","comboHasteBp","comboMax","comboSec","echoEvery","echoBp","cloneBp","durationSec","cooldownSec"},
@@ -23,16 +24,23 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			gravity={"radius","targets","durationSec","slowBp","pressureBp","pressureMax","explodeBp","pressureDamageBp","pullSec","finishTargets"},
 			resonance={"echoBp","echoCount","echoDelaySec","chargeMax","boostBp","replayBp","replayDelaySec"},
 		}
-		local allowed = {vitality=true, bulwark=true, flurry=true, ignition=true, frost=true,
+		local supportedBehavior = {vitality=true, bulwark=true, flurry=true, ignition=true, frost=true,
 			lightning=true, venom=true, shadow=true, gravity=true, resonance=true}
 		for row = 1, data:GetRowCount() do
 			local family = data:GetCell(row, "familyId")
+			local behaviorKey = data:GetCell(row, "behaviorKey")
+			if behaviorKey == nil or behaviorKey == "" then behaviorKey = family end
+			local generationText = data:GetCell(row, "generationEnabled")
+			local generationEnabled = generationText == nil or generationText == "" or generationText == "true"
+			if generationText == "false" then generationEnabled = false end
+			if generationText ~= nil and generationText ~= "" and generationText ~= "true" and generationText ~= "false" then return false end
 			local stage = tonumber(data:GetCell(row, "stage"))
 			local order = tonumber(data:GetCell(row, "sortOrder"))
 			local id = data:GetCell(row, "stageSkillId")
 			local mode = data:GetCell(row, "activationMode")
-			if not allowed[family] or stage == nil or stage < 1 or stage > 5 or stage ~= math.floor(stage)
-				or order == nil or order < 1 or order > 10 or order ~= math.floor(order)
+			if family == nil or family == "" or not supportedBehavior[behaviorKey]
+				or stage == nil or stage < 1 or stage > 5 or stage ~= math.floor(stage)
+				or order == nil or order < 1 or order ~= math.floor(order)
 				or id ~= "unique_v2_" .. family .. "_s" .. tostring(math.floor(stage))
 				or stages[id] ~= nil or data:GetCell(row, "enabled") ~= "true"
 				or (mode ~= "ACTIVE" and mode ~= "PASSIVE" and mode ~= "MIXED") then return false end
@@ -48,7 +56,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 				if key=="echoCount" and (value<1 or value>2 or value~=math.floor(value)) then return false end
 				if key=="echoEvery" and (value<1 or value~=math.floor(value)) then return false end
 			end
-			for _, key in ipairs(required[family]) do if parameters[key] == nil then return false end end
+			for _, key in ipairs(behaviorRequired[behaviorKey]) do if parameters[key] == nil then return false end end
 			if familyOrders[family] ~= nil and familyOrders[family] ~= order then return false end
 			familyOrders[family] = order
 			for _, key in ipairs({"casterRuid","hitRuid"}) do
@@ -62,7 +70,8 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			families[familyId] = families[familyId] or {}
 			if orders[order] ~= nil and orders[order] ~= familyId then return false end
 			orders[order] = familyId
-			local rule = { id=familyId, family=family, stage=stage, stageSkillId=id, name=name,
+			local rule = { id=familyId, family=family, behaviorKey=behaviorKey, generationEnabled=generationEnabled,
+				stage=stage, stageSkillId=id, name=name,
 				kind="EVOLUTION", sourceKind=mode, activationMode=mode, parameters=parameters,
 				descriptionTemplate=data:GetCell(row,"descriptionTemplate"), effects={}, generation_grade="COMMON", combatEffectStatus="CONNECTED",
 				effectReference=data:GetCell(row,"effectReference"), casterRuid=data:GetCell(row,"casterRuid"),
@@ -72,13 +81,25 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			families[familyId][stage] = rule
 			stages[id] = rule
 		end
-		for index = 1, 10 do
-			local family = families[orders[index] or ""]
+		local dense, generation, orderKeys = {}, {}, {}
+		for order, _ in pairs(orders) do table.insert(orderKeys, order) end
+		table.sort(orderKeys)
+		for _, order in ipairs(orderKeys) do
+			local familyId = orders[order]
+			local family = families[familyId]
 			if family == nil then return false end
 			for stage = 1, 5 do if family[stage] == nil then return false end end
+			local enabled = family[1].generationEnabled == true
+			for stage = 2, 5 do
+				if family[stage].generationEnabled ~= family[1].generationEnabled then return false end
+			end
+			table.insert(dense, familyId)
+			if enabled then table.insert(generation, familyId) end
 		end
-		self.Families, self.Order, self.Stages = families, orders, stages
-		log("DE-UNIQUE CATALOG_READY families=10 stages=50 maxLevel=5")
+		if #dense < 1 then return false end
+		self.Families, self.Order, self.GenerationOrder, self.Stages = families, dense, generation, stages
+		log("DE-UNIQUE CATALOG_READY families=" .. tostring(#dense) .. " stages=" .. tostring(data:GetRowCount())
+			.. " generation=" .. tostring(#generation) .. " maxLevel=5")
 		return true
 	end
 
@@ -93,9 +114,15 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 	end
 
 	method table GetIds()
-		-- Equal weight, stable authored order, no silent partial fallback on failed validation.
+		-- Every defined family, including ones closed to new generation. Dense from sortOrder.
 		if not self:EnsureLoaded() then return {} end
 		return _MasterDataValueLogic:CopyValue(self.Order)
+	end
+
+	method table GetGenerationIds()
+		-- Families a new character may roll. Owned definitions stay on GetIds.
+		if not self:EnsureLoaded() then return {} end
+		return _MasterDataValueLogic:CopyValue(self.GenerationOrder)
 	end
 
 	method integer GetUnlockedLevel(table character)
