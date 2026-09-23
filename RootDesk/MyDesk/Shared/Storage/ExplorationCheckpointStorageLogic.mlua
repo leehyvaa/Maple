@@ -2,6 +2,313 @@
 script ExplorationCheckpointStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method boolean SameTableValue(table left, table right)
+		-- Exact bounded equality avoids relying on JSON object-key iteration order when sharing immutable data.
+		local remaining = 200000
+		local function equal(a, b, depth)
+			remaining -= 1
+			if remaining < 0 or depth > 32 or type(a) ~= type(b) then return false end
+			if type(a) ~= "table" then return a == b end
+			for key, value in pairs(a) do if not equal(value, b[key], depth + 1) then return false end end
+			for key, _ in pairs(b) do if a[key] == nil then return false end end
+			return true
+		end
+		return equal(left, right, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FixedRunFields()
+		-- Only these frozen input branches can be omitted; unknown/new fields stay in the current checkpoint.
+		return { "graph", "frozenNodeLayout", "frozenEncounterLayout", "frozenDungeonDefinition",
+			"nodeSemanticVersion", "nodeLayoutVersion", "nodeLayoutAlgorithmVersion", "layoutSeed",
+			"layoutFingerprint", "selectedStartNodeId", "roleCounts", "restSpacing", "partyOrder" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PackFixedRun(Entity owner, table session, table stored)
+		-- Share exact frozen branches, never regenerate them from a seed or the current content catalog.
+		local fixed = session._fixedRunSnapshot
+		local reference = session.fixedRunCheckpoint
+		local created = nil
+		if reference ~= nil and fixed == nil then
+			local loaded = self:Load(owner, reference)
+			if not loaded.ok then return loaded end
+			fixed = loaded.value
+		end
+		if reference == nil then
+			fixed = { schemaVersion = 1, kind = "EXPLORATION_FIXED_RUN_V1", jobId = session.jobId,
+				run = {}, parties = {}, normalized = _MasterDataValueLogic:CopyValue(stored.normalized) }
+			for _, key in ipairs(self:FixedRunFields()) do fixed.run[key] = _MasterDataValueLogic:CopyValue(stored.run[key]) end
+			for id, party in pairs(stored.run.parties or {}) do
+				if type(party) == "table" and type(party.snapshots) == "table" then
+					fixed.parties[id] = _MasterDataValueLogic:CopyValue(party.snapshots)
+				end
+			end
+			local saved = self:Save(owner, fixed)
+			if not saved.ok then return saved end
+			reference, created = saved.reference, saved.reference
+		end
+		if type(fixed) ~= "table" or fixed.kind ~= "EXPLORATION_FIXED_RUN_V1"
+			or fixed.schemaVersion ~= 1 or fixed.jobId ~= session.jobId
+			or type(fixed.run) ~= "table" or type(fixed.parties) ~= "table" then
+			return { ok = false, code = "CHECKPOINT_FIXED_MISMATCH" }
+		end
+		local remaining = 200000
+		local function equal(left, right, depth)
+			remaining -= 1
+			if remaining < 0 or depth > 32 or type(left) ~= type(right) then return false end
+			if type(left) ~= "table" then return left == right end
+			for key, value in pairs(left) do if not equal(value, right[key], depth + 1) then return false end end
+			for key, _ in pairs(right) do if left[key] == nil then return false end end
+			return true
+		end
+		local omitted = { run = {}, parties = {} }
+		for _, key in ipairs(self:FixedRunFields()) do
+			if stored.run[key] ~= nil and equal(stored.run[key], fixed.run[key], 0) then
+				table.insert(omitted.run, key); stored.run[key] = nil
+			end
+		end
+		for id, party in pairs(stored.run.parties or {}) do
+			if type(party) == "table" and party.snapshots ~= nil and equal(party.snapshots, fixed.parties[id], 0) then
+				table.insert(omitted.parties, id); party.snapshots = nil
+			end
+		end
+		if stored.normalized ~= nil and equal(stored.normalized, fixed.normalized, 0) then
+			omitted.normalized = true; stored.normalized = nil
+		end
+		stored.fixedRunCheckpoint, stored.fixedRunOmissions = reference, omitted
+		session.fixedRunCheckpoint, session._fixedRunSnapshot = reference, fixed
+		return { ok = true, unpublishedFixed = created }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateFixedRunReference(table session)
+		-- Validate the compact envelope before native reads; only server-selected fields may be restored.
+		if type(session.fixedRunCheckpoint) ~= "table" or type(session.fixedRunOmissions) ~= "table"
+			or not self:CollectReferenceKeys({ session.fixedRunCheckpoint }).ok then return false end
+		local omitted = session.fixedRunOmissions
+		if type(omitted.run) ~= "table" or type(omitted.parties) ~= "table"
+			or (omitted.normalized ~= nil and omitted.normalized ~= true) then return false end
+		local allowed, seen = {}, {}
+		for _, key in ipairs(self:FixedRunFields()) do allowed[key] = true end
+		for index, key in pairs(omitted.run) do
+			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #omitted.run
+				or not allowed[key] or seen[key] or session.run[key] ~= nil then return false end
+			seen[key] = true
+		end
+		seen = {}
+		for index, id in pairs(omitted.parties) do
+			local party = type(session.run.parties) == "table" and session.run.parties[id] or nil
+			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #omitted.parties
+				or type(id) ~= "string" or seen[id] or type(party) ~= "table" or party.snapshots ~= nil then return false end
+			seen[id] = true
+		end
+		return omitted.normalized ~= true or session.normalized == nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExpandFixedRun(Entity owner, table session)
+		-- Restore the exact independent logical state before validation, simulation or client projection.
+		if session.fixedRunOmissions == nil then return { ok = true } end
+		if type(session.run) ~= "table" or not self:ValidateFixedRunReference(session) then
+			return { ok = false, code = "CHECKPOINT_FIXED_INVALID" }
+		end
+		local loaded = self:Load(owner, session.fixedRunCheckpoint)
+		if not loaded.ok then return loaded end
+		local fixed = loaded.value
+		if type(fixed) ~= "table" or fixed.schemaVersion ~= 1 or fixed.kind ~= "EXPLORATION_FIXED_RUN_V1"
+			or fixed.jobId ~= session.jobId or type(fixed.run) ~= "table" or type(fixed.parties) ~= "table" then
+			return { ok = false, code = "CHECKPOINT_FIXED_MISMATCH" }
+		end
+		for _, key in ipairs(session.fixedRunOmissions.run) do
+			if fixed.run[key] == nil then return { ok = false, code = "CHECKPOINT_FIXED_MISSING" } end
+			session.run[key] = _MasterDataValueLogic:CopyValue(fixed.run[key])
+		end
+		for _, id in ipairs(session.fixedRunOmissions.parties) do
+			if type(fixed.parties[id]) ~= "table" then return { ok = false, code = "CHECKPOINT_FIXED_MISSING" } end
+			session.run.parties[id].snapshots = _MasterDataValueLogic:CopyValue(fixed.parties[id])
+		end
+		if session.fixedRunOmissions.normalized then
+			if type(fixed.normalized) ~= "table" then return { ok = false, code = "CHECKPOINT_FIXED_MISSING" } end
+			session.normalized = _MasterDataValueLogic:CopyValue(fixed.normalized)
+		end
+		session.fixedRunOmissions = nil
+		session._fixedRunSnapshot = fixed
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean DenseRecordRows(table rows, integer expected)
+		-- Stored histories are dense arrays; holes or extra keys must never silently disappear.
+		if type(rows) ~= "table" or expected < 0 or expected > 16384 or #rows ~= expected then return false end
+		local count = 0
+		for key, row in pairs(rows) do
+			if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > expected or type(row) ~= "table" then return false end
+			count += 1
+		end
+		return count == expected
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunRecordReferences(table session)
+		-- One bounded family of immutable records, independent of player battle archive ownership.
+		local references = {}
+		for _, segment in ipairs(session.runRecordManifest ~= nil and session.runRecordManifest.segments or {}) do
+			table.insert(references, segment.reference)
+		end
+		return references
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateRunRecordManifest(table session, boolean packed)
+		-- Validate every index and reference before storage access or restoration into the game state.
+		local manifest = session.runRecordManifest
+		if type(manifest) ~= "table" or manifest.schemaVersion ~= 1 or type(session.run) ~= "table"
+			or type(session.run.parties) ~= "table" or type(manifest.traceCount) ~= "number"
+			or manifest.traceCount < 0 or manifest.traceCount > 16384 or manifest.traceCount % 1 ~= 0
+			or type(manifest.segments) ~= "table" or #manifest.segments < 1 or #manifest.segments > 8
+			or not self:DenseRecordRows(manifest.segments, #manifest.segments)
+			or (manifest.partySegments ~= nil and type(manifest.partySegments) ~= "table")
+			or (packed and session.run.decisionTrace ~= nil) then return false end
+		for key, _ in pairs(manifest) do
+			if key ~= "schemaVersion" and key ~= "traceCount" and key ~= "segments" and key ~= "partySegments" then return false end
+		end
+		local count, references, seen = 0, {}, {}
+		for _, segment in ipairs(manifest.segments) do
+			if segment.firstTraceIndex ~= count + 1 or type(segment.traceCount) ~= "number"
+				or segment.traceCount < 0 or segment.traceCount % 1 ~= 0
+				or segment.traceCount > manifest.traceCount - count or type(segment.reference) ~= "table" then return false end
+			for key, _ in pairs(segment) do
+				if key ~= "firstTraceIndex" and key ~= "traceCount" and key ~= "reference" then return false end
+			end
+			for key, _ in pairs(segment.reference) do
+				if key ~= "prefix" and key ~= "count" and key ~= "bytes" then return false end
+			end
+			if type(segment.reference.prefix) ~= "string" or seen[segment.reference.prefix] then return false end
+			seen[segment.reference.prefix] = true
+			count += segment.traceCount
+			table.insert(references, segment.reference)
+		end
+		if count ~= manifest.traceCount or not self:CollectReferenceKeys(references).ok then return false end
+		local parties = 0
+		for id, index in pairs(manifest.partySegments or {}) do
+			local party = session.run.parties[id]
+			if type(id) ~= "string" or type(party) ~= "table" or type(index) ~= "number"
+				or index % 1 ~= 0 or index < 1 or index > #manifest.segments
+				or (packed and party.lastCombatReplay ~= nil)
+				or (id == session.run.playerPartyId and session.playerLastCombatReplayIndex ~= nil) then return false end
+			parties += 1
+			if parties > 64 then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PackRunRecords(Entity owner, table session, table stored)
+		-- Persist only appended trace rows and changed completed battles. Exact prefix comparison permits reuse.
+		local trace = stored.run.decisionTrace
+		if type(trace) ~= "table" then
+			if session.runRecordManifest ~= nil then return { ok = false, code = "CHECKPOINT_RECORD_MISMATCH" } end
+			return { ok = true }
+		end
+		if not self:DenseRecordRows(trace, #trace) then return { ok = false, code = "CHECKPOINT_RECORD_INVALID" } end
+		local parties = {}
+		for id, party in pairs(stored.run.parties or {}) do
+			if type(party) == "table" and type(party.lastCombatReplay) == "table" then parties[id] = party.lastCombatReplay end
+		end
+		-- Dispatch has only its start row. Keep it in the initial main body instead of buying a one-credit key.
+		if session.steps == 0 and session.runRecordManifest == nil and #trace <= 1 and next(parties) == nil then
+			return { ok = true }
+		end
+		local prior = session._runRecordSnapshot
+		local manifest = session.runRecordManifest
+		if manifest ~= nil and (not self:ValidateRunRecordManifest(session, false) or type(prior) ~= "table") then
+			return { ok = false, code = "CHECKPOINT_RECORD_MISMATCH" }
+		end
+		local reuse = manifest ~= nil and #prior.trace <= #trace
+		if reuse then
+			local prefix = {}
+			for index = 1, #prior.trace do prefix[index] = trace[index] end
+			reuse = #prior.trace == manifest.traceCount and self:SameTableValue(prefix, prior.trace)
+		end
+		local segments = reuse and _MasterDataValueLogic:CopyValue(manifest.segments) or {}
+		local bindings, changed, tail = {}, {}, {}
+		local first = reuse and manifest.traceCount + 1 or 1
+		for index = first, #trace do table.insert(tail, trace[index]) end
+		for id, replay in pairs(parties) do
+			if reuse and (manifest.partySegments or {})[id] ~= nil and type(prior.parties[id]) == "table"
+				and self:SameTableValue(replay, prior.parties[id]) then bindings[id] = manifest.partySegments[id]
+			else changed[id] = replay end
+		end
+		local created = nil
+		if #tail > 0 or next(changed) ~= nil then
+			local body = { schemaVersion = 1, kind = "EXPLORATION_RUN_RECORDS_V1", jobId = session.jobId,
+				firstTraceIndex = first, trace = tail, parties = changed }
+			local encoded = self:EncodeValue(body)
+			if not encoded.ok then return encoded end
+			local remaining = 8
+			for _, segment in ipairs(segments) do remaining -= segment.reference.count end
+			if #encoded.storedJson > remaining * 280000 - math.max(0, remaining - 1) * 3 then
+				-- Consolidate before writing; the old owner keeps its complete, independent record chain.
+				segments, bindings, changed, first = {}, {}, parties, 1
+				body.firstTraceIndex, body.trace, body.parties = 1, trace, parties
+				encoded = self:EncodeValue(body)
+				if not encoded.ok then return encoded end
+			end
+			local saved = self:SaveEncoded(owner, encoded.storedJson)
+			if not saved.ok then return saved end
+			created = saved.reference
+			table.insert(segments, { firstTraceIndex = first, traceCount = #body.trace, reference = created })
+			for id, _ in pairs(changed) do bindings[id] = #segments end
+		end
+		if #segments == 0 then
+			stored.runRecordManifest, session.runRecordManifest, session._runRecordSnapshot = nil, nil, nil
+			return { ok = true }
+		end
+		stored.runRecordManifest = { schemaVersion = 1, traceCount = #trace, segments = segments, partySegments = bindings }
+		stored.run.decisionTrace = nil
+		for id, _ in pairs(bindings) do stored.run.parties[id].lastCombatReplay = nil end
+		if not self:ValidateRunRecordManifest(stored, true) then
+			if created ~= nil then self:DiscardUnpublished(owner, created) end
+			return { ok = false, code = "CHECKPOINT_RECORD_INVALID" }
+		end
+		session.runRecordManifest = _MasterDataValueLogic:CopyValue(stored.runRecordManifest)
+		session._runRecordSnapshot = { trace = _MasterDataValueLogic:CopyValue(trace), parties = _MasterDataValueLogic:CopyValue(parties) }
+		return { ok = true, unpublishedRecord = created }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExpandRunRecords(Entity owner, table session)
+		-- Restore exact saved records without RNG, current catalogs, replay truncation or client input.
+		if session.runRecordManifest == nil then return { ok = true } end
+		local function failure() return { ok = false, code = "CHECKPOINT_RECORD_MISMATCH" } end
+		if not self:ValidateRunRecordManifest(session, true) then return failure() end
+		local loaded = self:LoadMany(owner, self:RunRecordReferences(session))
+		if not loaded.ok then return loaded end
+		local manifest, trace, parties = session.runRecordManifest, {}, {}
+		for index, body in ipairs(loaded.values) do
+			local segment = manifest.segments[index]
+			if type(body) ~= "table" or body.schemaVersion ~= 1 or body.kind ~= "EXPLORATION_RUN_RECORDS_V1"
+				or body.jobId ~= session.jobId or body.firstTraceIndex ~= segment.firstTraceIndex
+				or not self:DenseRecordRows(body.trace or {}, segment.traceCount)
+				or (body.parties ~= nil and type(body.parties) ~= "table") then return failure() end
+			for _, row in ipairs(body.trace or {}) do table.insert(trace, row) end
+			for id, sourceIndex in pairs(manifest.partySegments or {}) do
+				if sourceIndex == index then
+					if type((body.parties or {})[id]) ~= "table" then return failure() end
+					parties[id] = body.parties[id]
+				end
+			end
+		end
+		if #trace ~= manifest.traceCount then return failure() end
+		for id, _ in pairs(manifest.partySegments or {}) do if parties[id] == nil then return failure() end end
+		session.run.decisionTrace = _MasterDataValueLogic:CopyValue(trace)
+		for id, replay in pairs(parties) do session.run.parties[id].lastCombatReplay = _MasterDataValueLogic:CopyValue(replay) end
+		session._runRecordSnapshot = { trace = trace, parties = parties }
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Save(Entity owner, table value)
 		-- Writes immutable chunks first; the owning aggregate publishes their reference only after all succeed.
 		local encoded = self:EncodeValue(value)

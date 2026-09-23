@@ -172,7 +172,7 @@ script ManualExplorationApplicationLogic extends Logic
 		end
 		if result.ok and result.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "LEGACY_CHOOSE_NODE", forceSave = false })
+				{ reason = "LEGACY_CHOOSE_NODE", forceSave = false, deferExploration = true })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -251,15 +251,16 @@ script ManualExplorationApplicationLogic extends Logic
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			return self:Failure(prepared.code, "", expectedVersion)
 		end
-		local commitPerformed, commitSucceeded = false, false
+		local commitPerformed, commitSucceeded, commitDeferred = false, false, false
 		if result.ok and (result.mutated or result.requiresSave == true or identityRepair.changed) then
 			commitPerformed = true
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = result.recoveryDiscarded == true and "MANUAL_RECOVERY_DISCARD" or (command == "CANCEL_RUN"
 					and "MANUAL_CANCEL_BEFORE_ACTION" or "MANUAL_COMMAND"),
-				forceSave = result.requiresSave == true
+				forceSave = result.requiresSave == true, deferExploration = true
 			})
 			commitSucceeded = committed.ok
+			commitDeferred = committed.deferred == true
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -275,7 +276,7 @@ script ManualExplorationApplicationLogic extends Logic
 			end
 		end
 		if commitSucceeded and command == "ACK_BATTLE_REPLAY" and previousBattle ~= nil then
-			_SharedEndgameStorageLogic:DeleteUserJson(owner, previousBattle.storageKey)
+			_ExplorationBattleReplayPersistenceLogic:Retire(owner, previousBattle.storageKey, commitDeferred)
 			log("DE-BATTLE REPLAY_ACK_COMMITTED run=" .. runId .. " battle=" .. previousBattle.battleId)
 		end
 		if rewardSummaryCandidate ~= nil then

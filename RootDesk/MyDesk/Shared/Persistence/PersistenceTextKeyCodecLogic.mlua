@@ -751,7 +751,13 @@ script PersistenceTextKeyCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table TryEncodeActiveRunPacked8191(string raw)
-		local codec = "ACTIVE_RUN_PACKED_8191_1"
+		-- Preserve the original ActiveRun entry point and exact wire representation.
+		return self:TryEncodePacked8191(raw, "ACTIVE_RUN_PACKED_8191_1")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TryEncodePacked8191(string raw, string codec)
+		-- Share bounded byte compression; domain selection belongs to the payload boundary.
 		local rawBytes = type(raw) == "string" and #raw or 0
 		if type(raw) ~= "string" then return { ok = false, code = "RAW_TYPE" } end
 		if rawBytes < 1 then
@@ -805,6 +811,13 @@ script PersistenceTextKeyCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DecodeActiveRunPacked8191(table envelope)
+		-- Preserve the original reader, including its strict codec identity.
+		return self:DecodePacked8191(envelope, "ACTIVE_RUN_PACKED_8191_1")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodePacked8191(table envelope, string codec)
+		-- Validate one bounded envelope before expanding; never recursively unpack here.
 		if type(envelope) ~= "table" then return { ok = false, code = "ENVELOPE_TYPE" } end
 		local count = 0
 		for key, _ in pairs(envelope) do
@@ -815,7 +828,7 @@ script PersistenceTextKeyCodecLogic extends Logic
 			end
 		end
 		if count ~= 5 then return { ok = false, code = "ENVELOPE_FIELDS" } end
-		if envelope.storageCodec ~= "ACTIVE_RUN_PACKED_8191_1" then return { ok = false, code = "CODEC" } end
+		if envelope.storageCodec ~= codec then return { ok = false, code = "CODEC" } end
 		if type(envelope.schemaVersion) ~= "number" or envelope.schemaVersion % 1 ~= 0
 			or envelope.schemaVersion ~= 1 then return { ok = false, code = "SCHEMA" } end
 		if type(envelope.rawBytes) ~= "number" or envelope.rawBytes % 1 ~= 0

@@ -17,10 +17,18 @@ script ExplorationBattleReplayPersistenceLogic extends Logic
 			return { ok = false, code = "BATTLE_REPLAY_TOO_LARGE" }
 		end
 		local storageKey = "battle-replay:" .. battleId
-		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner, storageKey, record)
-		if not saved.ok then return saved end
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local buffered = coordinator ~= nil and coordinator.BufferExplorationEnabled == true
+		if not buffered then
+			local saved = _SharedEndgameStorageLogic:SaveUserJson(owner, storageKey, record)
+			if not saved.ok then return saved end
+		end
 		data.run.pendingBattle = { battleId = battleId, storageKey = storageKey }
 		runState:RestorePayload(runState:EncodeData(data, "MANUAL_COMMAND"))
+		if buffered then
+			runState._T.bufferedBattleReplay = { profileCode = owner.PlayerComponent.ProfileCode,
+				runId = data.run.runId, battleId = battleId, storageKey = storageKey, record = record, needsSave = true }
+		end
 		result.run = runState:BuildClientRun(data.run)
 		result.pendingBattleId = battleId
 		log("DE-BATTLE REPLAY_STAGED run=" .. data.run.runId .. " battle=" .. battleId)
@@ -38,6 +46,11 @@ script ExplorationBattleReplayPersistenceLogic extends Logic
 			return { ok = true, code = "OK" }
 		end
 		local profileCode = owner ~= nil and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode or ""
+		local buffered = runtime ~= nil and runtime.bufferedBattleReplay or nil
+		if buffered ~= nil and buffered.profileCode == profileCode and buffered.runId == run.runId
+			and buffered.battleId == pending.battleId and buffered.storageKey == pending.storageKey then
+			return { ok = true, code = "OK", replay = _MasterDataValueLogic:CopyValue(buffered.record.replay) }
+		end
 		local cached = runtime ~= nil and runtime.pendingBattleReplay or nil
 		if cached ~= nil and profileCode ~= "" and cached.profileCode == profileCode
 			and cached.runId == run.runId and cached.battleId == pending.battleId
@@ -65,6 +78,52 @@ script ExplorationBattleReplayPersistenceLogic extends Logic
 			log("DE-BATTLE REPLAY_CACHED run=" .. run.runId .. " battle=" .. pending.battleId)
 		end
 		return { ok = true, code = "OK", replay = _MasterDataValueLogic:CopyValue(record.replay) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FlushPending(Entity owner)
+		-- A new replay is immutable and must exist before ActiveRun can publish its reference.
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		if runState == nil then return { ok = true } end
+		local buffered = runState._T.bufferedBattleReplay
+		if buffered == nil or buffered.needsSave ~= true then return { ok = true } end
+		local data = runState:GetData()
+		local run = data ~= nil and data.run or nil
+		local pending = run ~= nil and run.pendingBattle or nil
+		if pending == nil or pending.storageKey ~= buffered.storageKey then return { ok = true } end
+		if run.runId ~= buffered.runId or pending.battleId ~= buffered.battleId
+			or owner.PlayerComponent.ProfileCode ~= buffered.profileCode then
+			return { ok = false, code = "BATTLE_REPLAY_INVALID" }
+		end
+		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner, buffered.storageKey, buffered.record)
+		if saved.ok then buffered.needsSave = false end
+		return saved
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Retire(Entity owner, string storageKey, boolean deferred)
+		-- A buffered ACK must not delete a replay still referenced by the last durable ActiveRun.
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local buffered = runState._T.bufferedBattleReplay
+		if buffered ~= nil and buffered.storageKey == storageKey and buffered.needsSave == true then return end
+		if not deferred then _SharedEndgameStorageLogic:DeleteUserJson(owner, storageKey); return end
+		runState._T.retiredBattleReplayKeys = runState._T.retiredBattleReplayKeys or {}
+		runState._T.retiredBattleReplayKeys[storageKey] = true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DeleteRetired(Entity owner)
+		-- Only a confirmed ActiveRun write can retire older presentation records.
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		if runState == nil or runState._T.retiredBattleReplayKeys == nil then return end
+		local data = runState:GetData()
+		local pending = data ~= nil and data.run ~= nil and data.run.pendingBattle or nil
+		for key, _ in pairs(runState._T.retiredBattleReplayKeys) do
+			if pending == nil or pending.storageKey ~= key then
+				local deleted = _SharedEndgameStorageLogic:DeleteUserJson(owner, key)
+				if deleted.ok then runState._T.retiredBattleReplayKeys[key] = nil end
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")

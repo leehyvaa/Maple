@@ -210,7 +210,7 @@ def _install_healing_application(case: Any) -> None:
         "Result", "SnapshotResult", "FinalizeUnitOfWork", "StartLifecycleJob",
         "ClaimLifecycleJob", "ClaimLifecycleJobMode",
     })
-    settlement_probe._extend(case, "GameplayFactOutboxLogic", {"Stage", "Drain", "StageLifecycle"})
+    settlement_probe._extend(case, "GameplayFactOutboxLogic", {"Stage", "Drain", "PrepareDrain", "StageLifecycle"})
     settlement_probe._extend(case, "PlayerDBManagerComponent", {
         "BuildClientSnapshotJson", "BuildExpeditionHeader"})
     settlement_probe._extend(case, "PlayerClientSnapshotProjectorLogic", None)

@@ -354,7 +354,7 @@ def _install_settlement_products(case: Any) -> None:
                                          "FinalizeUnitOfWork", "Result"},
         "AutoSnapshotRetentionLogic": {"EnsurePolicy", "EnsureBuckets", "ProjectReplayNodeLayout",
             "BuildArchiveRecord", "BuildScrubbedReplayParties", "BuildScrubbedReplayDecisionTrace",
-            "Archive", "SaveArchive", "LoadArchive", "DeleteArchive", "RetainAcknowledgedDetail",
+            "Archive", "SaveArchive", "LoadArchive", "DeleteArchive", "ValidateReplayManifest", "RetainAcknowledgedDetail",
             "TrimSummaryHistory", "Cleanup"},
         "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson", "DeleteUserJson",
             "EnsurePolicy", "EnsureMakerCaches", "IsDurableRelease", "AppendIndexedSnapshotKeys",
@@ -368,7 +368,7 @@ def _install_settlement_products(case: Any) -> None:
         "LiveOpsCatalogLogic": None,
         "OperationalFlagLogic": None,
         "ObjectiveCatalogLogic": None,
-        "GameplayFactOutboxLogic": {"Stage", "Drain"},
+        "GameplayFactOutboxLogic": {"Stage", "Drain", "PrepareDrain"},
         "ObjectiveProgressLogic": None,
         "PlayerResourceSupportLogic": {"SupportAddWalletOnce", "SupportAddGoldOnce"},
         "CharacterMetaDomainSupportLogic": None,
@@ -406,6 +406,8 @@ def _install_exact_account(case: Any, live: dict[str, Any], dispatch: dict[str, 
                            shared_stores: dict[str, dict[str, str]]) -> None:
     lua, g = case.lua, case.lua.globals()
     _install_settlement_products(case)
+    g._ExplorationSettlementApplicationLogic.CombineAutoFactsEnabled = bool(dispatch.get('_combineAutoFacts', True))
+    g.owner.GetComponent(g.owner, 'script.PendingJobComponent').CompactSettledCheckpointsEnabled = bool(dispatch.get('_compactSettledCheckpoints', True))
     lua.execute(r'''
         -- Observe product-internal duplicate/mutated flags before their stable RPC
         -- envelopes intentionally omit them. These wrappers call the current methods

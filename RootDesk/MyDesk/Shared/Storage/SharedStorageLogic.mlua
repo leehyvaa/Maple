@@ -274,6 +274,46 @@ script SharedStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table InitializeOperatorRoster(string storageName, string key, string value)
+		-- Elect exactly one creator for the shared roster document. This is game-data
+		-- initialization only; it does not model account sessions or server ownership.
+		if storageName ~= "DE_OPERATOR_ROSTER_V1" or string.sub(key, 1, 7) ~= "roster:" then
+			return { ok = false, code = "ROSTER_INITIALIZER_SCOPE_INVALID", retryable = false }
+		end
+		local electionKey = "operator-roster:" .. key
+		local elected = self:ElectInitializer("DE_LIVEOPS_INIT_V1", electionKey)
+		if not elected.ok then
+			local confirmed = self:Get(storageName, key)
+			if confirmed.ok and confirmed.stale ~= true and confirmed.value ~= "" then
+				return { ok = true, code = "OK", created = false, reconciled = true }
+			end
+			return { ok = false, code = elected.nativeCode == 0 and "ROSTER_INITIALIZATION_PENDING"
+				or "ROSTER_INITIALIZER_UNAVAILABLE", nativeCode = elected.nativeCode,
+				retryable = elected.nativeCode == 0 }
+		end
+		local saved = self:SetOnce(storageName, key, value)
+		if saved.ok then return { ok = true, code = "OK", created = true } end
+		local confirmed = self:Get(storageName, key)
+		if confirmed.ok and confirmed.stale ~= true and confirmed.value ~= "" then
+			return { ok = true, code = "OK", created = false, reconciled = true }
+		end
+		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
+			and confirmed.missing == true and confirmed.value == "" then
+			local counter = _DataStorageService:GetSortableDataStorage("DE_LIVEOPS_INIT_V1")
+			local resetObservation = nil
+			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
+			local resetCode = counter:SetAndWait(electionKey, 0)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+			return { ok = false, code = "ROSTER_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
+				resourceExhausted = true, retryable = false, initializerReset = resetCode == 0,
+				initializerResetNativeCode = resetCode }
+		end
+		return { ok = false, code = "ROSTER_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
+			resourceExhausted = saved.nativeCode == 1000005, retryable = false }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SetOnce(string storageName, string key, string value)
 		-- For a uniquely elected initializer only. Retrying an unconditional Set after a timeout
 		-- could overwrite another server's newer CAS result.

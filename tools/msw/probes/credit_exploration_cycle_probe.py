@@ -121,7 +121,7 @@ def produce_frozen_session() -> dict:
 
 
 def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_session: dict | None = None,
-                  inline: bool = False):
+                  inline: bool = False, buffered: bool = False, fixed: bool = False):
     """Use authored storage/coordinator/UoW with explicitly ported domain collection.
 
     The fixture provides a known session and public projection. Its one-battle
@@ -161,17 +161,26 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
         assert hashlib.sha256(old['saveSessionBody'].encode()).hexdigest() == old['bodySha256']
         lua.globals()._LiveAutoExplorationApplicationLogic.SaveSession = lua.eval(
             'function(self,owner,session)\n' + old['saveSessionBody'] + '\nend')
+    # Existing per-action durability regressions explicitly retain their old writer contract.
+    # Buffered integration tests and production cost probes opt into the new contract here.
+    lua.globals().cycleBufferExploration = buffered
+    lua.globals().cycleFixedSession = fixed
     lua.execute(CYCLE_PORTS)
     # Include the actual aggregate validators/overflow escape in BOTH measured modes.
     # Other domain payload collection and native I/O remain the explicitly documented ports.
     h.load_class('PendingJobComponent', {'ValidatePayload', 'ValidateInlineCheckpoint',
-                                       'PrepareInlineCheckpointsForPersistence', 'DiscardInlinePreparation',
+                                       'PrepareInlineCheckpointsForPersistence', 'PrepareInlineOverflow', 'PrepareSettledInline',
+                                       'ConfirmBufferedCheckpoints', 'DiscardInlinePreparation',
                                        'ProjectAutoJobForClient'})
     lua.execute('''
         pending.Entity=owner
         pending.ValidatePayload=_PendingJobComponent.ValidatePayload
         pending.ValidateInlineCheckpoint=_PendingJobComponent.ValidateInlineCheckpoint
         pending.PrepareInlineCheckpointsForPersistence=_PendingJobComponent.PrepareInlineCheckpointsForPersistence
+        pending.PrepareInlineOverflow=_PendingJobComponent.PrepareInlineOverflow
+        pending.PrepareSettledInline=_PendingJobComponent.PrepareSettledInline
+        pending.CompactSettledCheckpointsEnabled=true
+        pending.ConfirmBufferedCheckpoints=_PendingJobComponent.ConfirmBufferedCheckpoints
         pending.DiscardInlinePreparation=_PendingJobComponent.DiscardInlinePreparation
         pending.ProjectAutoJobForClient=_PendingJobComponent.ProjectAutoJobForClient
         local collect=_PersistenceDomainRegistryLogic.CollectPayloadsResult
@@ -275,6 +284,8 @@ CYCLE_PORTS = r'''
     end
     setmetatable(coordinator,{__index=_PlayerSaveCoordinatorComponent})
     coordinator.Entity=owner;coordinator._T={};coordinator:Initialize()
+    coordinator.BufferExplorationEnabled=cycleBufferExploration==true
+    _LiveAutoExplorationApplicationLogic.FixedSessionWritesEnabled=cycleFixedSession==true
     setmetatable(manager,{__index=_PlayerDBManagerComponent})
     manager.RequestReady=true;manager._T={};manager.Entity=owner
     manager.MarkDomainsDirty=_PlayerDBManagerComponent.MarkDomainsDirty
@@ -285,6 +296,9 @@ CYCLE_PORTS = r'''
     if cycleInitialSession then
         session=copy(cycleInitialSession)
         session.jobId=job.jobId;session.run.runId=job.jobId
+        -- This excluded setup fixture has its own identity. The connected runner replaces
+        -- these records with the exact dispatch records before any measured command.
+        session.fixedRunCheckpoint=nil;session.fixedRunOmissions=nil;session._fixedRunSnapshot=nil
         job.snapshot.memberIds={}
         for _,member in ipairs(session.run.parties[session.run.playerPartyId].snapshots) do
             table.insert(job.snapshot.memberIds,member.characterId)

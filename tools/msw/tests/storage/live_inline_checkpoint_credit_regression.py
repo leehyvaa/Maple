@@ -907,9 +907,11 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             reference.body='{'
             assert(not pending:ValidateInlineCheckpoint(reference,'auto-1') and calls==3)
             local cache=pending._T.inlineCheckpointValidation
-            local count=0;for key in pairs(cache) do assert(key=='body' or key=='jobId');count=count+1 end
-            assert(count==2 and #cache.body<=32768)
-            assert(pending:ValidatePayload() and calls==3)
+            local count=0;for key in pairs(cache) do assert(key=='kind' or key=='body' or key=='jobId');count=count+1 end
+            assert(count==3 and cache.kind=='LIVE_INLINE_V1' and #cache.body<=49152)
+            reference=copy(inlineJob().liveCheckpoint);reference.kind='LIVE_INLINE_V2'
+            assert(not pending:ValidateInlineCheckpoint(reference,'auto-1') and calls==4)
+            assert(pending:ValidatePayload() and calls==4)
         ''')
 
     def test_compressed_large_logical_body_inlines_and_cold_restores_exact_retained_text(self):

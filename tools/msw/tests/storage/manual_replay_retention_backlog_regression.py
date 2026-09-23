@@ -100,6 +100,7 @@ class _ManualReplayRetentionBacklogBase(unittest.TestCase):
             "Initialize", "GetStorageKeys", "MarkDomainDirty", "MarkDomainsDirty", "IsDirty",
             "SnapshotGenerations", "AcknowledgeSaved", "BuildByteReport", "SaveAtomicKeysAndWait",
             "RunSerializedSave", "CanUseSingleKeyBatch", "PrepareInlineCheckpoints",
+            "IncludeBufferedExploration", "GetDirtyKeys", "ConfirmExplorationPreparation",
             "GetAtomicOwnerWriteWitness", "CollectWritePayloads", "WriteAtomicKeysAndWait"})
         selections["PlayerDBManagerComponent"] = {
             "MarkDomainsDirty", "SaveDomainsAtomicAndWait", "BlockUnsafeSaves"}

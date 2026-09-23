@@ -112,8 +112,8 @@ script PersistenceRecoveryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CollectReferences(table context, table value, integer depth)
 		if depth > 80 then return { ok = false, code = "BACKUP_DEPTH_LIMIT" } end
-		if value.kind == "LIVE_INLINE_V1" then
-			if type(value.body) ~= "string" or value.body == "" or #value.body > 32768 then return { ok = false, code = "BACKUP_INLINE_INVALID" } end
+		if value.kind == "LIVE_INLINE_V1" or value.kind == "LIVE_INLINE_V2" or value.kind == "LIVE_INLINE_V3" then
+			if type(value.body) ~= "string" or value.body == "" or #value.body > 49152 then return { ok = false, code = "BACKUP_INLINE_INVALID" } end
 			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ActiveRunKey)
 			local decoded = _PersistencePayloadCodecLogic:DecodePayload(value.body, descriptor)
 			if not decoded.ok or #decoded.logicalJson > 196608 then return { ok = false, code = "BACKUP_INLINE_INVALID" } end

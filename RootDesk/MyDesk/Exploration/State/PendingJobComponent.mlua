@@ -5,6 +5,7 @@ script PendingJobComponent extends Component
 	-- C-5 decode memo; see PersistencePayloadCacheLogic for the shared-table contract.
 	property string CachedJson = ""
 	property any CachedData = nil
+	property boolean CompactSettledCheckpointsEnabled = true
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
@@ -130,6 +131,7 @@ script PendingJobComponent extends Component
 		local snapshot = projected.snapshot or {}
 		if projected.liveAuto == true then
 			projected.liveCheckpoint = nil
+			projected.replayArchiveOwnsLiveChunks = nil
 			projected.seed = nil
 			projected.dispatchStorageKey = nil
 			projected.snapshotStorageKey = nil
@@ -698,6 +700,120 @@ script PendingJobComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table PrepareInlineCheckpointsForPersistence()
+		-- Materialize server-only progress before ANY PendingJobs write, including unrelated business commits.
+		local prepared = { ok = true, originalPayload = self.PayloadJson,
+			preparedPayload = self.PayloadJson, createdReferences = {}, buffered = {} }
+		local completed, result = pcall(function()
+			local data = self:CreateWorkingCopy()
+			for _, job in pairs(data ~= nil and data.jobs or {}) do
+				local cached = type(job) == "table" and self._T.liveAutoSessions ~= nil
+					and self._T.liveAutoSessions[job.jobId] or nil
+				local reference = type(job) == "table" and job.liveCheckpoint or nil
+				local matches = cached ~= nil and type(reference) == "table"
+					and ((_LiveAutoExplorationApplicationLogic:IsInlineCheckpoint(reference) and cached.inlineKind == reference.kind and cached.inlineBody == reference.body)
+						or (reference.kind == nil and cached.inlineBody == nil and cached.prefix == reference.prefix))
+				if matches and cached.buffered == true then
+					local session = _AsyncSnapshotLogic:CopyValue(cached.value)
+					local previousReplays = _LiveAutoExplorationApplicationLogic:ReplayReferences(session)
+					local previousRecords = _ExplorationCheckpointStorageLogic:RunRecordReferences(session)
+					local saved = _LiveAutoExplorationApplicationLogic:SaveSessionForJob(self.Entity, session, data, job)
+					if not saved.ok then return saved end
+					if saved.reference.kind == nil then table.insert(prepared.createdReferences, saved.reference) end
+					if saved.unpublishedReplay ~= nil then table.insert(prepared.createdReferences, saved.unpublishedReplay) end
+					if saved.unpublishedFixed ~= nil then table.insert(prepared.createdReferences, saved.unpublishedFixed) end
+					if saved.unpublishedRecord ~= nil then table.insert(prepared.createdReferences, saved.unpublishedRecord) end
+					table.insert(prepared.buffered, { jobId = job.jobId, cached = cached, value = session,
+						oldReference = reference, oldReplays = previousReplays, oldRecords = previousRecords })
+					job.liveCheckpoint = saved.reference
+				end
+			end
+			if self.PayloadJson ~= prepared.originalPayload then return { ok = false, code = "PERSIST_GENERATION_CHANGED" } end
+			if #prepared.buffered > 0 then self:ReplaceData(data) end
+			prepared.preparedPayload = self.PayloadJson
+			local overflow = self:PrepareInlineOverflow()
+			if not overflow.ok then return overflow end
+			for _, reference in ipairs(overflow.createdReferences or {}) do table.insert(prepared.createdReferences, reference) end
+			prepared.preparedPayload = self.PayloadJson
+			return prepared
+		end)
+		if not completed or not result.ok then
+			self:DiscardInlinePreparation(prepared)
+			if not completed then error(result) end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ConfirmBufferedCheckpoints(table prepared)
+		-- Publish new cache bindings and release old bodies only after the owner key is confirmed durable.
+		if self.PayloadJson ~= prepared.preparedPayload then return end
+		local data = self:CreateWorkingCopy()
+		for _, item in ipairs(prepared.buffered or {}) do
+			local reference = nil
+			for _, job in pairs(data.jobs or {}) do
+				if type(job) == "table" and job.jobId == item.jobId then reference = job.liveCheckpoint end
+			end
+			if reference ~= nil and self._T.liveAutoSessions[item.jobId] == item.cached then
+				self._T.liveAutoSessions[item.jobId] = { prefix = reference.prefix,
+					inlineKind = reference.kind, inlineBody = reference.body, value = item.value }
+				if item.oldReference.kind == nil and item.oldReference.prefix ~= reference.prefix then
+					_ExplorationCheckpointStorageLogic:Delete(self.Entity, item.oldReference)
+				end
+				_LiveAutoExplorationApplicationLogic:DeleteSupersededReplays(self.Entity, item.oldReplays,
+					_LiveAutoExplorationApplicationLogic:ReplayReferences(item.value))
+				_LiveAutoExplorationApplicationLogic:DeleteSupersededReplays(self.Entity, item.oldRecords,
+					_ExplorationCheckpointStorageLogic:RunRecordReferences(item.value))
+			end
+		end
+		if #(prepared.buffered or {}) > 0 then log("DE-PERSIST EXPLORATION_CHECKPOINT_SAVED jobs=" .. tostring(#prepared.buffered)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareSettledInline(table prepared)
+		-- Called only by the AUTO_SETTLEMENT transaction (2x per-key cost), before owner submission.
+		-- Freeze a completed body once only when the exact whole-owner credit saving pays for that write.
+		if not self.CompactSettledCheckpointsEnabled then return { ok = true } end
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.PendingJobsKey)
+		if descriptor == nil or descriptor.codecId ~= "PASS_THROUGH" then return { ok = true } end
+		local original = self.PayloadJson
+		local data = self:CreateWorkingCopy()
+		local changed = false
+		for _, job in pairs(data.jobs or {}) do
+			local reference = type(job) == "table" and job.liveCheckpoint or nil
+			if type(job) == "table" and job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE"
+				and _LiveAutoExplorationApplicationLogic:IsInlineCheckpoint(reference) then
+				local decoded = _LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(reference, job.jobId)
+				if not decoded.ok then return decoded end
+				local before = #_HttpService:JSONEncode(data)
+				-- Every actual physical reference is smaller than this conservative JSON envelope.
+				job.liveCheckpoint = { prefix = string.rep("x", 98), count = 8, bytes = 2240000 }
+				local after = #_HttpService:JSONEncode(data)
+				job.liveCheckpoint = reference
+				local savedCredits = 2 * (math.max(1, math.ceil(before / 4000)) - math.max(1, math.ceil(after / 4000)))
+				if savedCredits > math.max(1, math.ceil(#reference.body / 4000)) then
+					local saved = _ExplorationCheckpointStorageLogic:SaveEncoded(self.Entity, reference.body)
+					if not saved.ok then return saved end
+					table.insert(prepared.createdReferences, saved.reference)
+					local cached = self._T.liveAutoSessions ~= nil and self._T.liveAutoSessions[job.jobId] or nil
+					if cached ~= nil and cached.inlineKind == reference.kind and cached.inlineBody == reference.body then
+						table.insert(prepared.buffered, { jobId = job.jobId, cached = cached, value = cached.value, oldReference = reference })
+					end
+					job.liveCheckpoint = saved.reference
+					changed = true
+				end
+			end
+		end
+		if self.PayloadJson ~= original then return { ok = false, code = "PERSIST_GENERATION_CHANGED" } end
+		if changed then
+			self:ReplaceData(data)
+			prepared.preparedPayload = self.PayloadJson
+			log("DE-PERSIST SETTLED_CHECKPOINT_DETACHED")
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareInlineOverflow()
 		-- Saving other jobs must not lose capacity merely because a live checkpoint was inlined.
 		-- Called under the coordinator write guard (or exclusive bootstrap), never by client RPC.
 		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.PendingJobsKey)
@@ -774,14 +890,14 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void DiscardInlinePreparation(table prepared)
 		-- Only callers that have NOT submitted the owner write may use this cleanup.
-		if prepared == nil or prepared.createdReferences == nil or #prepared.createdReferences == 0 then return end
+		if prepared == nil or prepared.originalPayload == nil then return end
 		if self.PayloadJson ~= prepared.preparedPayload then
 			-- A later local mutation could still name a prepared body. Preserve it rather than guess.
 			log_warning("DE-PERSIST INLINE_PREPARATION_CLEANUP_DEFERRED")
 			return
 		end
 		self:RestorePayload(prepared.originalPayload)
-		for _, reference in ipairs(prepared.createdReferences) do
+		for _, reference in ipairs(prepared.createdReferences or {}) do
 			_ExplorationCheckpointStorageLogic:DiscardUnpublished(self.Entity, reference)
 		end
 	end
@@ -789,14 +905,14 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean ValidateInlineCheckpoint(table reference, string jobId)
 		-- Keep ONE positive validation of an immutable raw string, not a decoded mutable game state.
-		-- Shape and identity are always rechecked. A changed body/owner cannot reuse this witness.
+		-- Shape and identity are always rechecked. A changed kind/body/owner cannot reuse this witness.
 		if not _LiveAutoExplorationApplicationLogic:IsInlineCheckpoint(reference)
 			or type(jobId) ~= "string" or jobId == "" then return false end
 		local cached = self._T.inlineCheckpointValidation
-		if cached ~= nil and cached.body == reference.body and cached.jobId == jobId then return true end
+		if cached ~= nil and cached.kind == reference.kind and cached.body == reference.body and cached.jobId == jobId then return true end
 		local decoded = _LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(reference, jobId)
 		if not decoded.ok then return false end
-		self._T.inlineCheckpointValidation = { body = reference.body, jobId = jobId }
+		self._T.inlineCheckpointValidation = { kind = reference.kind, body = reference.body, jobId = jobId }
 		return true
 	end
 

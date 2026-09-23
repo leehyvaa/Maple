@@ -340,7 +340,12 @@ script ManualExplorationRunDomainLogic extends Logic
 	method table ConfigureDungeonSession(table runIn, string dungeonId, string themeId, string grade)
 		-- Freezes all dungeon-wide modifiers in the run so reconnects and auto/manual playback stay deterministic.
 		local run = runIn
-		run.dungeonId = dungeonId or "DUN_LOW_FOREST"
+		local requestedDungeonId = dungeonId or ""
+		if requestedDungeonId ~= "" and _DungeonCatalogLogic:GetDungeon(requestedDungeonId) == nil then
+			log_error("DE-MANUAL DUNGEON_REFERENCE_UNRESOLVED dungeon=" .. requestedDungeonId)
+			return { ok = false, code = "CONTENT_REFERENCE_UNRESOLVED" }
+		end
+		run.dungeonId = requestedDungeonId ~= "" and requestedDungeonId or "DUN_LOW_FOREST"
 		run.dungeonTheme = themeId or "FOREST"
 		run.dungeonGrade = grade or "LOWER"
 		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId)

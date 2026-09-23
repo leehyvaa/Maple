@@ -1,8 +1,8 @@
 @Logic
 script LiveAutoExplorationApplicationLogic extends Logic
 
-	-- Storage representation only: small histories keep the legacy cumulative shape.
-	property integer ReplaySegmentThresholdBytes = 16000
+	-- Reuse confirmed prefixes from the third 4000-byte boundary, including compact record bodies.
+	property integer ReplaySegmentThresholdBytes = 12000
 	-- A reader-compatible rollout/rollback can turn off new segmented writes without losing old data.
 	property boolean ReplaySegmentsEnabled = true
 	-- Decoder support is unconditional; disable only this writer during a compatible rollback.
@@ -13,6 +13,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	-- Reader accepts the bounded v1 body even when this server rolls the writer back.
 	-- Final PendingJobs JSON must still fit its 49152-byte warning limit and credit proof.
 	property integer InlineSessionBodyLimitBytes = 49152
+	property boolean FixedSessionWritesEnabled = true
+	property boolean RunRecordWritesEnabled = true
 
 	@ExecSpace("ServerOnly")
 	method table Initialize(Entity owner, table job, table frozen)
@@ -36,6 +38,11 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		job.state = "RUNNING"
 		job.liveCheckpoint = saved.reference
 		job.transitionTrace = { { state = "RUNNING", atUtcMs = job.startedAtUtcMs } }
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		if pending ~= nil then
+			pending._T.liveAutoSessions = pending._T.liveAutoSessions or {}
+			pending._T.liveAutoSessions[job.jobId] = { prefix = saved.reference.prefix, value = session }
+		end
 		return { ok = true, code = "OK" }
 	end
 
@@ -127,7 +134,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		-- Do not deep-copy a potentially multi-megabyte replay only to discard that copy.
 		local stored = {}
 		for key, value in pairs(session) do
-			if key ~= "run" then stored[key] = _AsyncSnapshotLogic:CopyValue(value) end
+			if key ~= "run" and key ~= "_fixedRunSnapshot" and key ~= "_runRecordSnapshot" then stored[key] = _AsyncSnapshotLogic:CopyValue(value) end
 		end
 		stored.run = {}
 		for key, value in pairs(session.run) do
@@ -147,7 +154,29 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		stored.playerLastCombatReplayIndex = replayBinding
 		stored.battleReplayCheckpoint, stored.savedBattleReplayCount = reference, savedCount
 		stored.battleReplaySegments = segments
-		return { ok = true, value = stored, unpublishedReplay = unpublishedReplay }
+		local fixed = { ok = true }
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if self.FixedSessionWritesEnabled and coordinator ~= nil and coordinator.BufferExplorationEnabled == true then
+			fixed = _ExplorationCheckpointStorageLogic:PackFixedRun(owner, session, stored)
+			if not fixed.ok then
+				if unpublishedReplay ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, unpublishedReplay) end
+				return fixed
+			end
+		end
+		local records = { ok = true }
+		if self.RunRecordWritesEnabled and coordinator ~= nil and coordinator.BufferExplorationEnabled == true then
+			records = _ExplorationCheckpointStorageLogic:PackRunRecords(owner, session, stored)
+			if not records.ok then
+				if unpublishedReplay ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, unpublishedReplay) end
+				if fixed.unpublishedFixed ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, fixed.unpublishedFixed) end
+				return records
+			end
+		else
+			-- Compatible writer rollback keeps full logical records in the main body.
+			stored.runRecordManifest, session.runRecordManifest, session._runRecordSnapshot = nil, nil, nil
+		end
+		return { ok = true, value = stored, unpublishedReplay = unpublishedReplay,
+			unpublishedFixed = fixed.unpublishedFixed, unpublishedRecord = records.unpublishedRecord }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -165,6 +194,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			if prepared.unpublishedReplay ~= nil then
 				_ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedReplay)
 			end
+			if prepared.unpublishedFixed ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedFixed) end
+			if prepared.unpublishedRecord ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedRecord) end
 			if not completed then error(saved) end
 			return saved
 		end
@@ -173,13 +204,16 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			session.savedBattleReplayCount = prepared.value.savedBattleReplayCount
 			session.battleReplaySegments = prepared.value.battleReplaySegments
 		end
+		saved.unpublishedReplay = prepared.unpublishedReplay
+		saved.unpublishedFixed = prepared.unpublishedFixed
+		saved.unpublishedRecord = prepared.unpublishedRecord
 		return saved
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SaveSessionForJob(Entity owner, table session, table data, table job)
 		-- Called only by the reviewed one-owner AUTO_STEP/ACK path, with FINAL job metadata.
-		-- Each action is still durably committed before response; no delayed/batched game actions.
+		-- Ordinary actions call this at a checkpoint; terminal and business boundaries call it immediately.
 		if self.InlineSessionWritesEnabled ~= true then return self:SaveSession(owner, session) end
 		-- Do not silently invent an identity for older/incomplete sessions merely to optimize them.
 		if type(session.run) ~= "table" or session.run.runId ~= job.jobId then return self:SaveSession(owner, session) end
@@ -193,13 +227,16 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			if prepared.unpublishedReplay ~= nil then
 				_ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedReplay)
 			end
+			if prepared.unpublishedFixed ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedFixed) end
+			if prepared.unpublishedRecord ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedRecord) end
 			return encoded
 		end
 		prepared.storedJson = encoded.storedJson
 		-- A bounded raw codec string avoids a second JSON representation changing stored scalar semantics.
 		if #encoded.storedJson <= math.min(49152, self.InlineSessionBodyLimitBytes)
 			and encoded.logicalBytes <= 196608 then
-			local reference = { kind = "LIVE_INLINE_V1", body = encoded.storedJson }
+			local reference = { kind = prepared.value.runRecordManifest ~= nil and "LIVE_INLINE_V3"
+				or (prepared.value.fixedRunOmissions ~= nil and "LIVE_INLINE_V2" or "LIVE_INLINE_V1"), body = encoded.storedJson }
 			local pending = owner:GetComponent("script.PendingJobComponent")
 			local valid = false
 			if pending ~= nil and pending.ValidateInlineCheckpoint ~= nil then
@@ -209,6 +246,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 				if prepared.unpublishedReplay ~= nil then
 					_ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedReplay)
 				end
+				if prepared.unpublishedFixed ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedFixed) end
+				if prepared.unpublishedRecord ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedRecord) end
 				return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
 			end
 			local original = job.liveCheckpoint
@@ -237,6 +276,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 				if prepared.unpublishedReplay ~= nil then
 					_ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedReplay)
 				end
+				if prepared.unpublishedFixed ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedFixed) end
+				if prepared.unpublishedRecord ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, prepared.unpublishedRecord) end
 				error(selected)
 			end
 				if selected then
@@ -244,7 +285,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 					session.savedBattleReplayCount = prepared.value.savedBattleReplayCount
 					session.battleReplaySegments = prepared.value.battleReplaySegments
 					return { ok = true, code = "OK", reference = reference, ownerJson = ownerJson,
-						unpublishedReplay = prepared.unpublishedReplay }
+					unpublishedReplay = prepared.unpublishedReplay, unpublishedFixed = prepared.unpublishedFixed,
+					unpublishedRecord = prepared.unpublishedRecord }
 				end
 		end
 		return self:WritePreparedSession(owner, session, prepared)
@@ -253,7 +295,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsInlineCheckpoint(table reference)
 		-- The tagged form is disjoint from physical references, including unknown future fields.
-		if type(reference) ~= "table" or reference.kind ~= "LIVE_INLINE_V1"
+		if type(reference) ~= "table" or (reference.kind ~= "LIVE_INLINE_V1" and reference.kind ~= "LIVE_INLINE_V2" and reference.kind ~= "LIVE_INLINE_V3")
 			or type(reference.body) ~= "string" or #reference.body < 1 or #reference.body > 49152 then return false end
 		for key, _ in pairs(reference) do
 			if key ~= "kind" and key ~= "body" then return false end
@@ -281,10 +323,16 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if value.schemaVersion ~= 1 or value.jobId ~= jobId or type(value.run) ~= "table"
 			or value.run.runId ~= jobId
 			or value.run.autoBattleReplays ~= nil or type(value.summary) ~= "table"
-			or value.summary.schemaVersion ~= 1 or type(value.normalized) ~= "table"
+			or value.summary.schemaVersion ~= 1 or (type(value.normalized) ~= "table" and value.fixedRunOmissions == nil)
 			or type(value.run.parties) ~= "table" or type(value.run.playerPartyId) ~= "string"
 			or type(value.run.parties[value.run.playerPartyId]) ~= "table"
 			or (value.finished ~= nil and type(value.finished) ~= "boolean") then return failure() end
+		if reference.kind == "LIVE_INLINE_V2" and not _ExplorationCheckpointStorageLogic:ValidateFixedRunReference(value) then return failure() end
+		if reference.kind == "LIVE_INLINE_V1" and value.fixedRunOmissions ~= nil then return failure() end
+		if reference.kind == "LIVE_INLINE_V3" then
+			if not _ExplorationCheckpointStorageLogic:ValidateRunRecordManifest(value, true) then return failure() end
+			if value.fixedRunOmissions ~= nil and not _ExplorationCheckpointStorageLogic:ValidateFixedRunReference(value) then return failure() end
+		elseif value.runRecordManifest ~= nil then return failure() end
 		local function count(number)
 			return type(number) == "number" and number >= 0 and number < math.huge and number % 1 == 0
 		end
@@ -418,11 +466,12 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		if pending == nil or type(job.liveCheckpoint) ~= "table" then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
 		local reference = job.liveCheckpoint
+		local archiveOwnsReplays = job.state == "SETTLEMENT" and job.replayArchiveOwnsLiveChunks == true
 		local inline = reference.kind ~= nil or reference.body ~= nil
 		if inline and not self:IsInlineCheckpoint(reference) then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
 		pending._T.liveAutoSessions = pending._T.liveAutoSessions or {}
 		local cached = pending._T.liveAutoSessions[job.jobId]
-		local matches = cached ~= nil and ((inline and cached.inlineBody == reference.body)
+		local matches = cached ~= nil and ((inline and cached.inlineKind == reference.kind and cached.inlineBody == reference.body)
 			or (not inline and cached.inlineBody == nil and cached.prefix == reference.prefix))
 		pcall(function()
 			local site = matches and "LIVE_SESSION_HIT" or "LIVE_SESSION_MISS"
@@ -434,9 +483,15 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			if inline then loaded = self:DecodeInlineCheckpoint(reference, job.jobId)
 			else loaded = _ExplorationCheckpointStorageLogic:Load(owner, reference) end
 			if not loaded.ok then return loaded end
+			if loaded.value.fixedRunOmissions ~= nil then
+				local expanded = _ExplorationCheckpointStorageLogic:ExpandFixedRun(owner, loaded.value)
+				if not expanded.ok then return expanded end
+			end
 			if loaded.value.jobId ~= job.jobId or loaded.value.run == nil then
 				return { ok = false, code = "CHECKPOINT_JOB_MISMATCH" }
 			end
+			local records = _ExplorationCheckpointStorageLogic:ExpandRunRecords(owner, loaded.value)
+			if not records.ok then return records end
 			-- Storage validates the JSON envelope; live commands require the summary
 			-- produced by CreateFrozenSession before any action or cache publication.
 			local summary = loaded.value.summary
@@ -461,6 +516,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 				end
 			end
 			local replayBinding = loaded.value.playerLastCombatReplayIndex
+			if archiveOwnsReplays then replayBinding = nil end
 			if replayBinding ~= nil then
 				local run = loaded.value.run
 				local player = type(run.parties) == "table" and run.parties[run.playerPartyId] or nil
@@ -472,7 +528,10 @@ script LiveAutoExplorationApplicationLogic extends Logic
 					return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" }
 				end
 			end
-			if loaded.value.battleReplaySegments ~= nil then
+			if archiveOwnsReplays then
+				loaded.value.run.autoBattleReplays = {}
+				loaded.value.playerLastCombatReplayIndex = nil
+			elseif loaded.value.battleReplaySegments ~= nil then
 				local archive = self:LoadSegmentedReplays(owner, loaded.value)
 				if not archive.ok then return archive end
 				loaded.value.run.autoBattleReplays = archive.replays
@@ -496,10 +555,16 @@ script LiveAutoExplorationApplicationLogic extends Logic
 				run.parties[run.playerPartyId].lastCombatReplay = _AsyncSnapshotLogic:CopyValue(last.replay)
 				loaded.value.playerLastCombatReplayIndex = nil
 			end
-			cached = { prefix = reference.prefix, inlineBody = inline and reference.body or nil, value = loaded.value }
+			cached = { prefix = reference.prefix, inlineKind = reference.kind, inlineBody = inline and reference.body or nil, value = loaded.value }
 			pending._T.liveAutoSessions[job.jobId] = cached
 		end
-		return { ok = true, code = "OK", value = _AsyncSnapshotLogic:CopyValue(cached.value) }
+		local value = _AsyncSnapshotLogic:CopyValue(cached.value)
+		if archiveOwnsReplays then
+			value.run.autoBattleReplays = {}
+			local player = value.run.parties[value.run.playerPartyId]
+			if player ~= nil then player.lastCombatReplay = nil end
+		end
+		return { ok = true, code = "OK", value = value }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -507,7 +572,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		-- Called only after terminal removal commits; archives used by run history have separate ownership.
 		local loaded = self:LoadSession(owner, job)
 		if loaded.ok then
-			self:DeleteSupersededReplays(owner, self:ReplayReferences(loaded.value), {})
+			if job.replayArchiveOwnsLiveChunks ~= true then self:DeleteSupersededReplays(owner, self:ReplayReferences(loaded.value), {}) end
+			if loaded.value.fixedRunCheckpoint ~= nil then _ExplorationCheckpointStorageLogic:Delete(owner, loaded.value.fixedRunCheckpoint) end
+			self:DeleteSupersededReplays(owner, _ExplorationCheckpointStorageLogic:RunRecordReferences(loaded.value), {})
 		else
 			log_warning("DE-AUTO CHECKPOINT_CLEANUP_DEFERRED code=" .. tostring(loaded.code))
 			-- A corrupt/mismatched pointer is not authority to delete another run's main.
@@ -545,9 +612,13 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			patchPolicyId = (manual.patchPolicyId ~= nil and manual.patchPolicyId ~= "") and manual.patchPolicyId or "LEGACY_UNKNOWN",
 			startActionId = job.jobId, entryChargeOperationId = job.entryEnergyOperationId or "",
 			settlementId = "claim:" .. job.jobId, rewardAmount = 0, rewardMode = job.rewardMode or "STANDARD",
-			winner = "PENDING", currentNodeId = player.nodeId, squadId = job.squadId or job.snapshot.squadId,
-			memberIds = job.snapshot.memberIds, dungeonId = job.dungeonId, dungeonName = job.dungeonName,
-			dungeonGrade = job.dungeonGrade, dungeonTheme = job.dungeonTheme, nodeMapId = job.nodeMapId,
+			winner = "PENDING", currentNodeId = player.nodeId, 			squadId = job.squadId or job.snapshot.squadId,
+			memberIds = job.snapshot.memberIds,
+			dungeonId = (manual.dungeonId ~= nil and manual.dungeonId ~= "") and manual.dungeonId or job.dungeonId,
+			dungeonName = job.dungeonName,
+			dungeonGrade = (manual.dungeonGrade ~= nil and manual.dungeonGrade ~= "") and manual.dungeonGrade or job.dungeonGrade,
+			dungeonTheme = (manual.dungeonTheme ~= nil and manual.dungeonTheme ~= "") and manual.dungeonTheme or job.dungeonTheme,
+			nodeMapId = (manual.nodeMapId ~= nil and manual.nodeMapId ~= "") and manual.nodeMapId or job.nodeMapId,
 			combat = { status = "PENDING" }, manual = manual }
 	end
 
@@ -626,6 +697,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		-- A serialized cargo migration does not invalidate the command that owned its original version.
 		if recovered.mutated and expectedVersion == versionBeforeRecovery then expectedVersion = job.version end
 		local oldBattleReplayReferences = self:ReplayReferences(session)
+		local oldRunRecordReferences = _ExplorationCheckpointStorageLogic:RunRecordReferences(session)
 		if command == "AUTO_LOAD" or job.lastLiveAction == clientActionId then return self:Response(owner, job, session) end
 		if job.state == "SETTLEMENT" then return self:Response(owner, job, session) end
 		if job.version ~= expectedVersion then return _ManualExplorationApplicationLogic:Failure("VERSION_CONFLICT", "", job.version) end
@@ -670,7 +742,18 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		job.pendingBattleId = nextBattle ~= nil and nextBattle.battleId or ""
 		if session.finished and self:PendingBattle(session) == nil then job.state = "CLAIMABLE" end
 		data.dataVersion += 1
-			local preparedOwnerJson, unpublishedReplay = nil, nil
+		if not session.finished and _PersistenceUnitOfWorkLogic:CanBufferExploration(work, command) then
+			pending:ReplaceData(data)
+			local staged = _PersistenceUnitOfWorkLogic:Commit(work,
+				{ reason = command, forceSave = false, deferExploration = true })
+			if not staged.ok then return _ManualExplorationApplicationLogic:Failure("SAVE_FAILED", "", expectedVersion) end
+			pending._T.liveAutoSessions[job.jobId] = { prefix = oldReference.prefix,
+				inlineKind = oldReference.kind, inlineBody = oldReference.body,
+				value = session, buffered = true }
+			log("DE-AUTO LIVE_BUFFERED command=" .. command .. " run=" .. jobId .. " version=" .. tostring(job.version))
+			return self:Response(owner, job, session)
+		end
+			local preparedOwnerJson, unpublishedReplay, unpublishedFixed, unpublishedRecord = nil, nil, nil, nil
 			if command ~= "AUTO_TAKEOVER" then
 				local saved = self:SaveSessionForJob(owner, session, data, job)
 				if not saved.ok then
@@ -680,6 +763,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 				job.liveCheckpoint = saved.reference
 				preparedOwnerJson = saved.ownerJson
 				unpublishedReplay = saved.unpublishedReplay
+				unpublishedFixed = saved.unpublishedFixed
+				unpublishedRecord = saved.unpublishedRecord
 			end
 			-- The bounded candidate above already encoded this exact final draft. No intervening mutation.
 			if preparedOwnerJson ~= nil then pending:RestorePayload(preparedOwnerJson)
@@ -697,21 +782,29 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			end)
 			if not commitCompleted or not committed.ok then
 				local ownerUnattempted = false
-				if unpublishedReplay ~= nil and ownerWriteWitness ~= nil and coordinator ~= nil
+				if (unpublishedReplay ~= nil or unpublishedFixed ~= nil or unpublishedRecord ~= nil) and ownerWriteWitness ~= nil and coordinator ~= nil
 					and coordinator.GetAtomicOwnerWriteWitness ~= nil then
 					local read, current = pcall(function() return coordinator:GetAtomicOwnerWriteWitness() end)
 					ownerUnattempted = read and current == ownerWriteWitness
 				end
-				if ownerUnattempted then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, unpublishedReplay) end
+				if ownerUnattempted then
+					if unpublishedReplay ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, unpublishedReplay) end
+					if unpublishedFixed ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, unpublishedFixed) end
+					if unpublishedRecord ~= nil then _ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, unpublishedRecord) end
+				end
 				if not commitCompleted then error(committed) end
 				return _ManualExplorationApplicationLogic:Failure("SAVE_FAILED", "", expectedVersion)
 			end
-		pending._T.liveAutoSessions[job.jobId] = { prefix = job.liveCheckpoint.prefix,
-			inlineBody = job.liveCheckpoint.kind == "LIVE_INLINE_V1" and job.liveCheckpoint.body or nil, value = session }
-		if oldReference.kind == nil and oldReference.prefix ~= job.liveCheckpoint.prefix then
-			_ExplorationCheckpointStorageLogic:Delete(owner, oldReference)
+		-- A reservation may flush earlier buffered progress inside the coordinator. Keep its confirmed binding.
+		if command ~= "AUTO_TAKEOVER" then
+			pending._T.liveAutoSessions[job.jobId] = { prefix = job.liveCheckpoint.prefix,
+				inlineKind = job.liveCheckpoint.kind, inlineBody = job.liveCheckpoint.body, value = session }
+			if oldReference.kind == nil and oldReference.prefix ~= job.liveCheckpoint.prefix then
+				_ExplorationCheckpointStorageLogic:Delete(owner, oldReference)
+			end
+			self:DeleteSupersededReplays(owner, oldBattleReplayReferences, self:ReplayReferences(session))
+			self:DeleteSupersededReplays(owner, oldRunRecordReferences, _ExplorationCheckpointStorageLogic:RunRecordReferences(session))
 		end
-		self:DeleteSupersededReplays(owner, oldBattleReplayReferences, self:ReplayReferences(session))
 		log("DE-AUTO LIVE_COMMITTED command=" .. command .. " run=" .. jobId .. " version=" .. tostring(job.version))
 		return self:Response(owner, job, session)
 	end
@@ -786,6 +879,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "AUTO_TAKEOVER", forceSave = false })
 		if not committed.ok then return _ManualExplorationApplicationLogic:Failure("SAVE_FAILED", "", job.version) end
 		self:DeleteSupersededReplays(owner, self:ReplayReferences(session), {})
+		if session.fixedRunCheckpoint ~= nil then _ExplorationCheckpointStorageLogic:Delete(owner, session.fixedRunCheckpoint) end
+		self:DeleteSupersededReplays(owner, _ExplorationCheckpointStorageLogic:RunRecordReferences(session), {})
 		if job.liveCheckpoint.kind == nil then _ExplorationCheckpointStorageLogic:Delete(owner, job.liveCheckpoint) end
 		pending._T.liveAutoSessions[job.jobId] = nil
 		log("DE-AUTO TAKEOVER_COMMITTED run=" .. job.jobId .. " version=" .. tostring(active.version))
@@ -853,6 +948,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey } })
 		if not work.ok then return work end
 		local oldReference = job.liveCheckpoint
+		local oldRecords = _ExplorationCheckpointStorageLogic:RunRecordReferences(session)
+		local oldReplays = self:ReplayReferences(session)
 		local saved = self:SaveSession(owner, session)
 		if not saved.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return saved end
 		job.liveCheckpoint = saved.reference
@@ -865,6 +962,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if oldReference.kind == nil and oldReference.prefix ~= job.liveCheckpoint.prefix then
 			_ExplorationCheckpointStorageLogic:Delete(owner, oldReference)
 		end
+		self:DeleteSupersededReplays(owner, oldRecords, _ExplorationCheckpointStorageLogic:RunRecordReferences(session))
+		self:DeleteSupersededReplays(owner, oldReplays, self:ReplayReferences(session))
 		return recovered
 	end
 

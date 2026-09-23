@@ -30,6 +30,8 @@ from credit_capacity_scenario import producer_hashes, PRODUCER_MANIFEST_KIND
 
 
 BOOTSTRAP_CLASSES = (
+    'SkillCompatibilityCatalogLogic', 'ItemUseCatalogLogic', 'ContentBuildCatalogLogic',
+    'EquipmentOptionContractLogic',
     'StorageRetryBackoffLogic',
     'CharacterRelationshipCatalogLogic', 'MasterDataRepositoryLogic',
     'GrowthPolicyRulesLogic', 'SkillCatalogIntegrityPolicyLogic', 'SkillCatalogSupportLogic',
@@ -506,7 +508,8 @@ def run_mail_enabled_scenario() -> dict:
     case = bootstrap_case(mail_enabled_fixture=True)
     first = load_once(case)
     if not first['requestReady'] or not first['generalMailEnabled']:
-        raise AssertionError('mail-enabled first login rejected: ' + canonical(public(first)))
+        raise AssertionError('mail-enabled first login rejected: ' + canonical(public(first))
+                             + '\n' + canonical(first['_logs'][-12:]))
     first_mail = _component_json(case, 'script.PlayerGeneralMailComponent')
     first_achievements = _component_json(case, 'script.PlayerAchievementProgressComponent')
     first_resources = _component_json(case, 'script.PlayerResourceComponent')

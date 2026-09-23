@@ -670,6 +670,8 @@ script PlayerRunStateComponent extends Component
 		local advanced = _SharedBossClockSupportLogic:AdvanceAuthority(manual, stepMs)
 		if advanced ~= nil and ((advanced.dungeonTicks or 0) > 0 or manual.elapsedTicks ~= before) then
 			self:ReplaceData(data)
+			local coordinator = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+			if coordinator ~= nil then coordinator:MarkDomainDirty(_PersistenceDomainRegistryLogic.ActiveRunKey) end
 			log("DE-BOSS SERVER_CLOCK elapsed=" .. tostring(manual.elapsedTicks or 0)
 				.. " subMs=" .. tostring(advanced.subTickMs or 0))
 		end

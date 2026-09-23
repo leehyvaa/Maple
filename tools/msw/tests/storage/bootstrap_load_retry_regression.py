@@ -275,8 +275,9 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                 assert(id=='rewrite-user' and reason==KickReason.WorldError);rewrite_kicks=rewrite_kicks+1
             end}
             _TimerService={SetTimerRepeat=function(_,callback,interval,delay)
-                assert(interval==rewrite_policy.AUTOSAVE_INTERVAL_SECONDS and delay==interval)
-                table.insert(rewrite_timers,{kind='autosave',callback=callback});return #rewrite_timers
+                local kind=interval==30 and 'exploration' or 'autosave'
+                assert((interval==30 or interval==rewrite_policy.AUTOSAVE_INTERVAL_SECONDS) and delay==interval)
+                table.insert(rewrite_timers,{kind=kind,callback=callback});return #rewrite_timers
             end,SetTimerOnce=function(_,callback,delay)
                 table.insert(rewrite_timers,{kind='retry',callback=callback});return #rewrite_timers
             end,ClearTimer=function() end}
@@ -394,7 +395,8 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                 assert(rewrite_manager.LoadComplete and rewrite_manager.LoadSucceeded and rewrite_manager.RequestReady)
                 assert(not rewrite_manager.IsLoading and rewrite_manager.LoadRetryTimerId==0)
                 assert(rewrite_hooks==#_AccountLoginHookRegistryLogic.RequiredHookIds)
-                assert(#rewrite_timers==1 and rewrite_timers[1].kind=='autosave')
+                assert(#rewrite_timers==2 and rewrite_timers[1].kind=='exploration'
+                    and rewrite_timers[2].kind=='autosave')
                 assert(_GameRequestBridgeSupportLogic:AuthorizeRead(rewrite_bridge,'rewrite-user',
                     'rewrite-read-002')=='OK')
                 assert(_HttpService:JSONDecode(rewrite_durable.RunHistory).storageCodec=='RUN_HISTORY_ROWS_1')

@@ -1,6 +1,36 @@
 @Component
 script PlayerSaveCoordinatorComponent extends Component
 
+	property boolean BufferExplorationEnabled = true
+	property number ExplorationCheckpointIntervalSeconds = 30
+
+	@ExecSpace("ServerOnly")
+	method void SaveExplorationCheckpoint()
+		-- Timed saves share the business/leave write guard; unchanged exploration costs nothing.
+		if self.Closing or self.OperationInProgress or self.WriteInProgress then return end
+		for _, key in ipairs(self:GetDirtyKeys()) do
+			if key == _PersistenceDomainRegistryLogic.ActiveRunKey
+				or key == _PersistenceDomainRegistryLogic.PendingJobsKey then
+				self:SaveDirtySerialized("EXPLORATION_CHECKPOINT")
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table IncludeBufferedExploration(table keys)
+		-- A business receipt cannot become durable while its preceding exploration remains only in RAM.
+		local result, seen = {}, {}
+		for _, key in ipairs(keys or {}) do table.insert(result, key); seen[key] = true end
+		for _, key in ipairs(self:GetDirtyKeys()) do
+			if not seen[key] and (key == _PersistenceDomainRegistryLogic.ActiveRunKey
+				or key == _PersistenceDomainRegistryLogic.PendingJobsKey) then
+				table.insert(result, key); seen[key] = true
+			end
+		end
+		return result
+	end
+
 	property table DomainGenerations = nil
 
 	property table SavedDomainGenerations = nil
@@ -258,7 +288,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		self.WriteInProgress = true
 		local executed, saved = pcall(function()
-			if atomic then return self:WriteAtomicKeysAndWait(keys, reason, receipt, operatorReceipt) end
+			if atomic then return self:WriteAtomicKeysAndWait(self:IncludeBufferedExploration(keys), reason, receipt, operatorReceipt) end
 			return self:WriteDirtyAndWait(reason)
 		end)
 		self.WriteInProgress = false
@@ -293,13 +323,30 @@ script PlayerSaveCoordinatorComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PrepareInlineCheckpoints(table keys)
+	method table PrepareInlineCheckpoints(table keys, boolean compactSettled)
 		-- Representation-only overflow escape; it cannot publish a new owner or bypass its atomic ACK.
+		for _, key in ipairs(keys) do
+			if key == _PersistenceDomainRegistryLogic.ActiveRunKey then
+				local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
+				if runState ~= nil and runState._T ~= nil and runState._T.bufferedBattleReplay ~= nil then
+					local replay = _ExplorationBattleReplayPersistenceLogic:FlushPending(self.Entity)
+					if not replay.ok then return replay end
+				end
+			end
+		end
 		for _, key in ipairs(keys) do
 			if key == _PersistenceDomainRegistryLogic.PendingJobsKey then
 				local pending = self.Entity:GetComponent("script.PendingJobComponent")
 				if pending ~= nil and pending.PrepareInlineCheckpointsForPersistence ~= nil then
 					local prepared = pending:PrepareInlineCheckpointsForPersistence()
+					if prepared.ok and compactSettled then
+						local completed, compacted = pcall(function() return pending:PrepareSettledInline(prepared) end)
+						if not completed or not compacted.ok then
+							pending:DiscardInlinePreparation(prepared)
+							if not completed then error(compacted) end
+							return compacted
+						end
+					end
 					if not prepared.ok then
 						log_warning("DE-PERSIST INLINE_PREPARE_FAILED code=" .. tostring(prepared.code))
 						return prepared
@@ -375,7 +422,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		if keys == nil or #keys == 0 then
 			return true
 		end
-		local inlinePreparation = self:PrepareInlineCheckpoints(keys)
+		local inlinePreparation = self:PrepareInlineCheckpoints(keys, reason == "AUTO_SETTLEMENT")
 		if not inlinePreparation.ok then return false end
 		local ownerAttempted = false
 		local completed, result = pcall(function()
@@ -386,7 +433,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local committedKeys = {}
 		for _, key in ipairs(keys) do table.insert(committedKeys, key) end
 		if receipt ~= nil then
-			if #keys ~= 2 or values[_PersistenceDomainRegistryLogic.ResourcesKey] == nil
+			if #keys < 2 or values[_PersistenceDomainRegistryLogic.ResourcesKey] == nil
 				or values[_PersistenceDomainRegistryLogic.PlayerCoreKey] == nil
 				or receipt.ownerProfileCode ~= self.Entity.PlayerComponent.ProfileCode then return false end
 			local receiptKey = _PaidCrystalLedgerLogic:ReceiptKey(receipt.purchaseId)
@@ -439,6 +486,7 @@ script PlayerSaveCoordinatorComponent extends Component
 			return false
 		end
 		self:AcknowledgeSaved(successKeys, savedGenerations)
+		self:ConfirmExplorationPreparation(inlinePreparation, successKeys, savedGenerations)
 		self._T.liveOpsBalances=journal.balances
 		pcall(function() _OperatorPlayerDirectoryLogic:NoteAccountChanged(self.Entity) end)
 		log("DE-PH3 ATOMIC_SAVE_OK reason="
@@ -484,7 +532,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		if #keys == 0 then
 			return true
 		end
-		local inlinePreparation = self:PrepareInlineCheckpoints(keys)
+		local inlinePreparation = self:PrepareInlineCheckpoints(keys, false)
 		if not inlinePreparation.ok then return false end
 		local ownerAttempted = false
 		local completed, result = pcall(function()
@@ -512,6 +560,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local completeAck = code == 0 and _MasterDataValueLogic:ContainsEveryKey(successKeys, keys)
 		if completeAck or code == 1000006 then
 			self:AcknowledgeSaved(successKeys, savedGenerations)
+			self:ConfirmExplorationPreparation(inlinePreparation, successKeys, savedGenerations)
 		elseif code ~= 1000005 and code ~= 1000003 and code ~= 1000002 then
 			self.Entity:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("BATCH_COMMIT_UNCERTAIN")
 		end
@@ -527,6 +576,24 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		if not completed then error(result) end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ConfirmExplorationPreparation(table prepared, any successKeys, table generations)
+		-- Cleanup is strictly after this save's successful key and matching generation acknowledgement.
+		for index = 1, #(successKeys or {}) do
+			local key = successKeys[index]
+			if generations[key] == self.DomainGenerations[key] then
+				if key == _PersistenceDomainRegistryLogic.PendingJobsKey and prepared.target ~= nil and prepared.buffered ~= nil then
+					prepared.target:ConfirmBufferedCheckpoints(prepared)
+				elseif key == _PersistenceDomainRegistryLogic.ActiveRunKey then
+					local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
+					if runState ~= nil and runState._T ~= nil and runState._T.retiredBattleReplayKeys ~= nil then
+						_ExplorationBattleReplayPersistenceLogic:DeleteRetired(self.Entity)
+					end
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")

@@ -520,6 +520,8 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         full_flow.connect_actual_codec(h)
         full_flow.configure_active_run_v5(case, getattr(codec, "active_run_v5", False))
         full_flow.configure_active_run_packed_8191(case, getattr(codec, "active_run_packed_8191", False))
+        full_flow.configure_storage_formats(case, getattr(codec, "account_packed_8191", True),
+                                            getattr(codec, "record_shapes", True))
         g.connectedActiveRunDescriptor = lua.table_from(codec.rows["ActiveRun"], recursive=True)
         actual_outbox = staged_account["logical"]["GameplayFactOutbox"]
         g.connectedLoginOutbox = actual_outbox
@@ -641,6 +643,14 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             raise AssertionError("full-account checkpoint reference byte count changed")
         checkpoint_logical = codec.decode("ActiveRun", stored_checkpoint)
         checkpoint_session = json.loads(checkpoint_logical)
+        if checkpoint_session.get('fixedRunOmissions') is not None:
+            # Preserve the raw chunk witness above, then use the production reader to restore frozen inputs.
+            loaded = g._LiveAutoExplorationApplicationLogic.LoadSession(
+                g._LiveAutoExplorationApplicationLogic, g.owner, case.lua.table_from(active, recursive=True))
+            if not loaded.ok:
+                raise AssertionError('dispatch fixed checkpoint failed: ' + str(loaded.code))
+            checkpoint_logical = str(g._HttpService.JSONEncode(g._HttpService, loaded.value))
+            checkpoint_session = json.loads(checkpoint_logical)
         if checkpoint_session.get("jobId") != job_id or checkpoint_session.get("run", {}).get("runId") != job_id:
             raise AssertionError("full-account checkpoint identity does not match published job")
         dispatch_records = {str(key): str(value) for key, value in g.dispatchRecords.items()}
@@ -720,6 +730,8 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             "_engineContext": engine_context,
             "_activeRunV5Writes": bool(getattr(codec, "active_run_v5", False)),
             "_activeRunPacked8191Writes": bool(getattr(codec, "active_run_packed_8191", False)),
+            "_accountPacked8191Writes": bool(getattr(codec, "account_packed_8191", True)),
+            "_recordShapeWrites": bool(getattr(codec, "record_shapes", True)),
         }
         if dispatch_ports is not None:
             port_summary = dispatch_port_module.summarize_dispatch_ports(dispatch_ports)
@@ -957,6 +969,8 @@ def _storage_summary(events: list[dict]) -> dict:
 
 PHYSICAL_SESSION_KEYS = {
     "battleReplayCheckpoint", "battleReplaySegments", "savedBattleReplayCount",
+    "fixedRunCheckpoint", "fixedRunOmissions", "_fixedRunSnapshot",
+    "runRecordManifest", "_runRecordSnapshot",
 }
 
 
@@ -1059,7 +1073,8 @@ def _settlement_boundary(job: dict[str, Any], resources_raw: str,
 
 def run_authored_live(dispatch: dict, *, max_commands: int = 192,
                       legacy_writer: bool = False, inline_writer: bool = False,
-                      include_cold_reconnect: bool = True, source_timing=None) -> dict:
+                      include_cold_reconnect: bool = True, source_timing=None,
+                      buffered: bool = False, fixed: bool = False) -> dict:
     """Run actual Execute->Advance->SimulateFrozenSnapshotStep until CLAIMABLE."""
     if max_commands < 1:
         raise ValueError("max_commands must be positive")
@@ -1069,9 +1084,12 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
     # No synthetic combat replay is supplied: any replay must be produced by the
     # authored scheduler/combat path itself.
     case = cycle_probe.prepare_cycle([], initial_session=initial_session,
-                                     baseline=legacy_writer, inline=inline_writer)
+                                     baseline=legacy_writer, inline=inline_writer,
+                                     buffered=buffered, fixed=fixed)
     full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
     full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
+    full_flow.configure_storage_formats(case, bool(dispatch.get("_accountPacked8191Writes", True)),
+                                        bool(dispatch.get("_recordShapeWrites", True)))
     engine_context = dispatch.get('_engineContext')
     _install_connected_engine_context(case, engine_context)
     _restore_authored_scheduler(case)
@@ -1085,11 +1103,18 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
     # afterwards so the baseline cannot silently inherit the current writer default.
     full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
     full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
+    full_flow.configure_storage_formats(case, bool(dispatch.get("_accountPacked8191Writes", True)),
+                                        bool(dispatch.get("_recordShapeWrites", True)))
     if "_inlineSessionBodyLimitBytes" in dispatch:
         case.lua.globals()._LiveAutoExplorationApplicationLogic.InlineSessionBodyLimitBytes = int(
             dispatch["_inlineSessionBodyLimitBytes"])
     lua, g = case.lua, case.lua.globals()
     g.authoredPendingInput = dispatch["_pending"]
+    g.owner.GetComponent(g.owner, 'script.PlayerSaveCoordinatorComponent').BufferExplorationEnabled = buffered
+    g._LiveAutoExplorationApplicationLogic.FixedSessionWritesEnabled = fixed
+    g._LiveAutoExplorationApplicationLogic.RunRecordWritesEnabled = bool(dispatch.get('_runRecordWrites', True))
+    if '_replaySegmentThresholdBytes' in dispatch:
+        g._LiveAutoExplorationApplicationLogic.ReplaySegmentThresholdBytes = int(dispatch['_replaySegmentThresholdBytes'])
     g.authoredResourcesInput = dispatch["_resources"]
     g.authoredJobId = dispatch["jobId"]
     g.authoredSquadId = dispatch["squadId"]
@@ -1375,6 +1400,7 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
         },
         "settlementBoundary": settlement_boundary,
         "storage": _storage_summary(events),
+        "_storageEvents": events,
         "sourceTiming": source_timing.report() if source_timing is not None else None,
         "ports": port_rows,
         "accountBridge": ({
@@ -1429,6 +1455,8 @@ def run_authored_takeover(dispatch: dict, *, max_commands: int = 192) -> dict:
     case = cycle_probe.prepare_cycle([], initial_session=initial_session, baseline=False, inline=False)
     full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
     full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
+    full_flow.configure_storage_formats(case, bool(dispatch.get("_accountPacked8191Writes", True)),
+                                        bool(dispatch.get("_recordShapeWrites", True)))
     engine_context = dispatch.get("_engineContext")
     _install_connected_engine_context(case, engine_context)
     _restore_authored_scheduler(case)
@@ -1437,6 +1465,8 @@ def run_authored_takeover(dispatch: dict, *, max_commands: int = 192) -> dict:
         raise AssertionError("takeover account active squad changed after dispatch handoff")
     full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
     full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
+    full_flow.configure_storage_formats(case, bool(dispatch.get("_accountPacked8191Writes", True)),
+                                        bool(dispatch.get("_recordShapeWrites", True)))
 
     lua, g = case.lua, case.lua.globals()
     g.authoredPendingInput = dispatch["_pending"]

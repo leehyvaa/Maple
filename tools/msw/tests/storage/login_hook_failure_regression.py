@@ -31,9 +31,10 @@ class LoginHookFailureRegression(unittest.TestCase):
             "MarkDomainsDirty",
         })
         cls.h.load_class("LiveOpsJournalStorageLogic")
+        cls.h.load_class("OperatorOperationReceiptLogic", {"Normalize"})
         cls.h.load_class("PlayerSaveCoordinatorComponent")
         cls.h.load_class("GameplayFactOutboxLogic", {
-            "Stage", "Append", "Drain", "OnAccountLogin",
+            "Stage", "Append", "Drain", "PrepareDrain", "OnAccountLogin",
         })
         cls.h.load_class("PlayerGameplayFactOutboxComponent")
         cls.h.load_class("MasterDataValueLogic", {
@@ -83,9 +84,14 @@ class LoginHookFailureRegression(unittest.TestCase):
                 assert(id == "login-test-user" and reason == KickReason.WorldError)
                 kicked = kicked + 1
             end }
-            timer_calls, timers_cleared = 0, {}
+            timer_calls, exploration_timer_calls, timers_cleared = 0, 0, {}
             _TimerService = {
                 SetTimerRepeat = function(self, callback, interval, delay)
+                    if interval == 30 then
+                        assert(delay == 30)
+                        exploration_timer_calls = exploration_timer_calls + 1
+                        return 42
+                    end
                     assert(interval == 300 and delay == 300)
                     timer_calls = timer_calls + 1
                     return 100 + timer_calls

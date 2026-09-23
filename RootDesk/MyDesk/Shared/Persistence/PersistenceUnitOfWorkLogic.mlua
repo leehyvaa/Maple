@@ -40,7 +40,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 				payloadJson = target.PayloadJson or ""
 			})
 		end
-		return { ok = true, code = "OK", manager = manager, entries = entries, observationId = _UtilLogic:NewGuid() }
+		return { ok = true, code = "OK", owner = owner, manager = manager, entries = entries, observationId = _UtilLogic:NewGuid() }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -67,6 +67,22 @@ script PersistenceUnitOfWorkLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean CanBufferExploration(table unitOfWork, string reason)
+		-- Only reviewed, single-domain ordinary progress may acknowledge server memory before storage.
+		if unitOfWork == nil or not unitOfWork.ok or #unitOfWork.entries ~= 1 then return false end
+		local coordinator = unitOfWork.owner ~= nil and unitOfWork.owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+		if coordinator == nil or coordinator.BufferExplorationEnabled ~= true then return false end
+		local entry = unitOfWork.entries[1]
+		if entry.domainKey == _PersistenceDomainRegistryLogic.PendingJobsKey then
+			return reason == "AUTO_STEP" or reason == "AUTO_ACK_REPLAY"
+		end
+		if entry.domainKey ~= _PersistenceDomainRegistryLogic.ActiveRunKey
+			or (reason ~= "MANUAL_COMMAND" and reason ~= "LEGACY_CHOOSE_NODE") then return false end
+		local data = entry.target:GetData()
+		return data ~= nil and (data.state == "ACTIVE" or data.state == "ACTIVE_WAITING_INPUT")
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Commit(table unitOfWork, table commitOptions)
 		-- Marks only mutated aggregates dirty, persists once, and restores every participant atomically on failure.
 		commitOptions = commitOptions or {}
@@ -89,6 +105,12 @@ script PersistenceUnitOfWorkLogic extends Logic
 			return { ok = true, code = "OK", mutated = false, changedEntries = changed }
 		end
 		unitOfWork.manager:MarkDomainsDirty(keys)
+		if commitOptions.deferExploration == true and not forceSave
+			and commitOptions.paidReceipt == nil and commitOptions.operatorReceipt == nil
+			and self:CanBufferExploration(unitOfWork, reason) then
+			return { ok = true, code = "OK", mutated = #changed > 0,
+				deferred = true, changedEntries = changed }
+		end
 		local saved = false
 		if commitOptions.paidReceipt ~= nil and commitOptions.operatorReceipt ~= nil then
 			return { ok = false, code = "PERSISTENCE_RECEIPT_CONFLICT", mutated = false, changedEntries = changed }

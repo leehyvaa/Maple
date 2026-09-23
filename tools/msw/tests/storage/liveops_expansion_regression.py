@@ -246,27 +246,40 @@ class LiveOpsTests(unittest.TestCase):
             assert(job.targets[1].status=='PENDING' and job.revision==2)
         ''')
 
-    def test_creator_role_is_explicit_and_revoke_serializes_without_empty_tables(self):
+    def test_bootstrap_owner_requires_explicit_roster_and_role_changes_require_security_admin(self):
         self.h.load_class('OperatorAuthorizationLogic')
         self.h.load_class('OperatorCommandLogic', {'ManageRole'})
         self.lua.execute('''local auth=_OperatorAuthorizationLogic
-            local entity={PlayerComponent={ProfileCode=auth.SupportOwnerProfileCode}}
+            local owner={PlayerComponent={ProfileCode=auth.BootstrapOwnerProfileCode}}
+            local stranger={PlayerComponent={ProfileCode='stranger-profile'}}
             isvalid=function(v)return v~=nil end
-            _UserService={GetUserEntityByUserId=function(_,id)return id=='creator' and entity or nil end}
+            _UserService={GetUserEntityByUserId=function(_,id)
+                if id=='creator' then return owner end
+                if id=='stranger' then return stranger end
+                return nil
+            end}
             Environment.IsPublishedPlay=function()return true end
-            _OperatorRosterStorageLogic={StorageName='roster',Load=function()return nil end}
-            assert(auth:HasCapability('creator','ACCOUNT_READ'))
-            assert(not auth:HasCapability('creator','GENERAL_MAIL_WRITE'))
-            assert(_OperatorCommandLogic:ManageRole('stranger',{'opsrole','self','OPERATIONS','reason123'}).code=='CREATOR_ONLY')
-            local raw=''
-            _SharedStorageLogic.Get=function()return {ok=true,value=raw}end
-            _SharedStorageLogic.SetOnce=function(_,s,k,value)raw=value;return {ok=true}end
-            _SharedStorageLogic.CompareAndSwap=function(_,s,k,old,value)assert(old==raw);raw=value;return {ok=true}end
+            local rosterActive=true
+            _OperatorRosterStorageLogic={
+                EnsureBootstrap=function(_,profile)assert(profile==auth.BootstrapOwnerProfileCode);return {ok=true}end,
+                Load=function(_,userId,profile)
+                    if rosterActive and userId=='creator' and profile==auth.BootstrapOwnerProfileCode then
+                        return {enabled=true,roles={SECURITY_ADMIN=true,OPERATIONS=true}}
+                    end
+                    return nil
+                end,
+                ApplyRoleChange=function(_,actor,subject,role,reason)
+                    assert(actor==auth.BootstrapOwnerProfileCode and subject==actor and reason=='reason123')
+                    if role=='REVOKE' then return {ok=false,code='LAST_SECURITY_ADMIN'} end
+                    return {ok=true,code='OK',securityAdminCount=1,revision=2}
+                end}
+            assert(auth:HasCapability('creator','SECURITY_ADMIN'))
+            assert(auth:HasCapability('creator','GENERAL_MAIL_WRITE'))
+            assert(_OperatorCommandLogic:ManageRole('stranger',{'opsrole','self','OPERATIONS','reason123'}).code=='SECURITY_ADMIN_REQUIRED')
             assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','self','OPERATIONS','reason123'}).ok)
-            assert(_HttpService:JSONDecode(raw).capabilities.GENERAL_MAIL_WRITE)
-            assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','self','REVOKE','reason123'}).ok)
-            local revoked=_HttpService:JSONDecode(raw)
-            assert(revoked.enabled==false and revoked.capabilities==nil)
+            assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','self','REVOKE','reason123'}).code=='LAST_SECURITY_ADMIN')
+            rosterActive=false
+            assert(not auth:HasCapability('creator','ACCOUNT_READ'))
         ''')
 
     def test_case_native_encoder_rejects_empty_branches_but_create_is_safe(self):

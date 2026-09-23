@@ -1,5 +1,6 @@
 @Logic
 script ExplorationSettlementApplicationLogic extends Logic
+	property boolean CombineAutoFactsEnabled = true
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
@@ -406,6 +407,18 @@ script ExplorationSettlementApplicationLogic extends Logic
 				return { ok = false, result = { ok = false, code = carried.code, mutated = false, job = job } }
 			end
 			simulation = _AutoExplorationSimulationLogic:BuildFrozenSimulationResult(session.run, session.summary, job.directive, session.normalized)
+			if simulation.ok and simulation.run == session.run and session.savedBattleReplayCount == #(session.run.autoBattleReplays or {})
+				and session.battleReplayCheckpoint ~= nil then
+				local parts, first = {}, 1
+				for _, segment in ipairs(session.battleReplaySegments or {}) do
+					table.insert(parts, _MasterDataValueLogic:CopyValue(segment))
+					first += segment.replayCount
+				end
+				table.insert(parts, { firstReplayIndex = first, replayCount = session.savedBattleReplayCount - first + 1,
+					reference = _MasterDataValueLogic:CopyValue(session.battleReplayCheckpoint) })
+				simulation.liveReplayManifest = { schemaVersion = 1, jobId = job.jobId,
+					replayCount = session.savedBattleReplayCount, parts = parts }
+			end
 		else
 			simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,
 				frozenSnapshot.combatants, job.directive, rivalRoster, job.dungeonId, frozenSnapshot)
@@ -508,6 +521,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 		local payloadChanged = #_PersistenceUnitOfWorkLogic:ChangedEntries(unitOfWork) > 0
 		if payloadChanged and (result.ok or result.mutated or refreshed.mutated) then
 			local saveReason = (result.ok or result.mutated) and "AUTO_SETTLEMENT" or "AUTO_LAZY_READY"
+			local combined = false
+			if result.ok and domains.combinedFacts == true then
+				local completed, prepared = pcall(function() return _GameplayFactOutboxLogic:PrepareDrain(unitOfWork) end)
+				if not completed or not prepared.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return self:AutoEnvelope({ ok = false, code = "FACT_OUTBOX_PREPARE_FAILED", mutated = false }, "")
+				end
+				combined = true
+			end
 			local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				{ reason = saveReason, forceSave = false })
 			result.saveOk = commit.ok
@@ -518,7 +540,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 				result.job = nil
 				log_error("DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs")
 			elseif result.ok then
-				_GameplayFactOutboxLogic:Drain(owner)
+				if combined then log("DE-P2 FACTS_COMMITTED_WITH_AUTO_SETTLEMENT")
+				else _GameplayFactOutboxLogic:Drain(owner) end
 			end
 		elseif payloadChanged then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -548,7 +571,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		local domains = { pending = pending, resources = resources, inventory = inventory,
 			characters = characters, history = history, core = core }
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+		local participants = {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
@@ -556,7 +579,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
 			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
 			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
-		})
+		}
+		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
+		local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
+		if self.CombineAutoFactsEnabled and quests ~= nil and achievements ~= nil then
+			table.insert(participants, { target = quests, domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey })
+			table.insert(participants, { target = achievements, domainKey = _PersistenceDomainRegistryLogic.AchievementProgressKey })
+			domains.combinedFacts = true
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:AutoEnvelope({ ok = false, code = unitOfWork.code }, "")
 		end

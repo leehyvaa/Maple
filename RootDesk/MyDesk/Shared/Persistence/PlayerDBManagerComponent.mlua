@@ -18,6 +18,7 @@ script PlayerDBManagerComponent extends Component
 	property integer LoadRetryTimerId = 0
 
 	property integer AutosaveTimerId = 0
+	property integer ExplorationAutosaveTimerId = 0
 
 	property integer LoginBootstrapWriteCalls = 0
 
@@ -57,6 +58,8 @@ script PlayerDBManagerComponent extends Component
 		end
 		self.LoadRetryTimerId = 0
 		self.AutosaveTimerId = 0
+		if self.ExplorationAutosaveTimerId > 0 then _TimerService:ClearTimer(self.ExplorationAutosaveTimerId) end
+		self.ExplorationAutosaveTimerId = 0
 	end
 
 	@ExecSpace("ServerOnly")
@@ -383,7 +386,7 @@ script PlayerDBManagerComponent extends Component
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 0, ""); self._T.loginStorageObservation = nil end)
 		log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
 			.. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
-			.. " storage=ProfileCode owner=ProfileCode")
+			.. " storage=canonical owner=canonical")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -401,6 +404,16 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void EnsureAutosaveTimer()
 		-- Ensures the autosave timer contract is loaded and valid before use.
+		local coordinator = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if self.ExplorationAutosaveTimerId == 0 and coordinator ~= nil and coordinator.BufferExplorationEnabled then
+			local period = math.max(30, coordinator.ExplorationCheckpointIntervalSeconds)
+			self.ExplorationAutosaveTimerId = _TimerService:SetTimerRepeat(function()
+				if self.LoadComplete and self.LoadSucceeded and self.RequestReady then
+					coordinator:SaveExplorationCheckpoint()
+				end
+			end, period, period)
+			if self.ExplorationAutosaveTimerId == 0 then log_error("DE-PERSIST EXPLORATION_TIMER_FAILED") end
+		end
 		if self.AutosaveTimerId > 0 then
 			return
 		end
@@ -441,15 +454,11 @@ script PlayerDBManagerComponent extends Component
 		local legacyKeys = decodedPayloads.legacyKeys or {}
 		local unwrappedKeys = decodedPayloads.unwrappedKeys or {}
 		local legacyCount = #legacyKeys
-		local profileToken = _DeterministicRandomLogic:HashV1(7349, profileCode or "")
-		local sessionToken = _DeterministicRandomLogic:HashV1(7351, _WorldInstanceService.WorldInstanceId or "")
 		local profileState = "REWRITE_COMPLETE"
 		if legacyCount > 0 then
 			profileState = "LEGACY_PENDING"
 		end
 		log("DE-PERSIST CODEC_PROFILE_CENSUS state=" .. profileState
-			.. " profile=" .. tostring(profileToken)
-			.. " session=" .. tostring(sessionToken)
 			.. " keys=" .. tostring(keyCount)
 			.. " legacy=" .. tostring(legacyCount)
 			.. " unwrapped=" .. tostring(#unwrappedKeys)
