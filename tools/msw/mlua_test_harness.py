@@ -128,6 +128,13 @@ def create_harness():
                 if expression.rstrip().endswith(' end'):
                     expression = expression.rstrip()[:-4]
                     ending = ' end'
+                # A numeric RHS can be followed by another same-line assignment
+                # (e.g. count += 1 changed = true). Keep that statement outside
+                # the arithmetic parentheses; do not interpret it as RHS text.
+                following = re.fullmatch(r'\s*([+-]?\d+(?:\.\d+)?)(\s+[A-Za-z_]\w*\s*=\s*[^=].*)', expression)
+                if following:
+                    expression = following.group(1)
+                    ending = following.group(2) + ending
                 return lhs + ' = ' + lhs + ' ' + op + ' (' + expression.rstrip() + ')' + ending + (' --' + comment if sep else '')
             body = re.sub(r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*([^\n]+)', assignment, body)
             try:

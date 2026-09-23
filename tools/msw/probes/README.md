@@ -14,6 +14,56 @@ python -B tools/msw/probes/credit_completion_probe.py --output Docs/Operations/R
 
 ## 탐험 저장·세션 순서·지속 용량
 
+`credit_dual_codec_probe.py --output <새 임시 JSON 경로>`는 현재 출정 압축·기록 분리를 유지한
+동일한 계정에서 `EnableAccountPacked8191Writes`와 `EnableRecordShapeWrites`를 함께 껐을 때와
+켰을 때를 비교한다. 전투 prefix 재사용 기준은 변경 전 16,000B와 현재 12,000B를 각각 명시한다.
+13개 도메인·공개 응답·난수/세션·보존 기록·명령 시각의 동등성과
+출정→진행→정산→ACK→퇴장→콜드 로드의 비용을 기록한다. 함수 그룹별 증감과 원본 저장
+이벤트를 남기므로 Set 절감에 Delete 증가를 합쳐 숨기지 않는다. 모델상의 탐험 진행 시간과
+전체 수명주기를 구별하며, 실제 과금·실제 클라이언트 쾌적함·10크레딧/분 달성의 증거는 아니다.
+
+`credit_buffered_exploration_probe.py --output <새 임시 JSON 경로>`는 현재 13도메인 계정의
+출정→실제 자동 진행→정산/사실 처리→ACK→퇴장→재접속/정산 기록 읽기를 연결한다.
+같은 현재 출정본에서 매 명령 저장과 메모리/고정 입력 저장을 비교하며 과거 Git 개정판과의 비교는 아니다.
+실제 30초 체크포인트 메서드를 호출하고, 단계 간격은 1.25초 응답 대기와 0.1초 poll을 반영한
+1.3초로 둔다. 전투 ACK 대기는 0초인 **수요 상한 모델**이므로 실제 전투 재생 시간·native 처리량을 뜻하지 않는다.
+최종 13개 도메인·공개 응답·전투/난수·보존 기록·명령 시각을 대조하고 소스 변경 시 판정을 거절한다.
+기존 순수 명령 출력 연속성 지표는 타이머의 저장 표현 변경을 제외하며, 그 변경은 별도 checkpointAttempts에 남는다.
+
+같은 도구의 `--compare-records`는 양쪽 모두 30초 버퍼 저장·고정 입력 분리를 사용하고,
+진행 기록 분리·완료 checkpoint 외부화·정산 사실 단일 commit의 세 writer만 비교한다.
+`creditDeltas`에 Get/Set/Delete/ListSorted 차이를 별도로 기록한다. 불변 기록 분리에 따른
+Delete 증가는 별도 예산의 명시적 교환 비용이며 Set 절감에 숨겨 합산하지 않는다.
+10 Set/유저/분 충족은 결과로 판단하며, 이 표본이나 native 대기 0 모델만으로 보장하지 않는다.
+
+### 저장 구조 개편의 사전 비용 판정
+
+`credit_persistence_representation_probe.py`는 위 연결 실행에서 출정과 실제 체크포인트 저장 시점의
+논리 상태·원문·불변 기록을 수집한다. 수집 자체의 추가 I/O가 없음을 검사하며,
+현재 제품 설정과 같이 **출정부터** `Packed8191WritesEnabled`를 켠다.
+`credit_full_flow_probe.py`의 `current_dispatch_writer=True`가 이 선택이다.
+기존 비교 모드의 공통 출정은 역사적 비교를 위해 압축을 끈 기본값을 유지하므로,
+그 총비용을 현재 제품 설정의 총비용으로 인용하지 않는다.
+
+`credit_persistence_candidate_probe.py`는 수집한 합성 입력에서 누적 after-image와
+배열 행/전투 actor 템플릿 표현을 만들고 원본 복원 후 기존 mLua 코덱을 호스트에서 실행해 바이트를 센다.
+체크포인트 본문과 각 기록에 가장 작은 후보를 선택한 **낙관적 부분합**이며,
+owner·출정/정산/ACK·기준본 쓰기/통합·보관·실패 재시도 비용을 완결해서 계산하지 않는다.
+부분합이 목표를 넘어가면 이 후보의 전면 전환을 중단하는 근거로만 사용한다.
+모든 저장 구조의 달성 불가능성이나 native 과금·처리량을 입증하지 않는다.
+
+```powershell
+$creditProbeDir = Join-Path ([System.IO.Path]::GetTempPath()) ('msw-credit-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $creditProbeDir | Out-Null
+python -B tools/msw/probes/credit_persistence_representation_probe.py --output "$creditProbeDir/representation.json" --fixture "$creditProbeDir/fixture.json"
+python -B tools/msw/probes/credit_persistence_candidate_probe.py --fixture "$creditProbeDir/fixture.json" --output "$creditProbeDir/candidates.json"
+python -B tools/msw/tests/tooling/persistence_candidate_probe_regression.py
+```
+
+출력 파일은 새 경로만 허용한다. fixture는 합성 계정의 전체 논리 값이므로 일반 보고에는 크기·해시·판정만 인용한다.
+제품 DataStorage에 접근하거나 Writer를 전환하지 않는다. 2026-09-24 시도는
+[사전 비용 기준 미충족](../../../Docs/Operations/Reviews/2026-09-24/Credit_Persistence_Redesign_Feasibility.md)으로 제품 이행에 들어가지 않았다.
+
 `credit_exploration_cycle_probe.py`는 실제 전투 출력과 현재 SaveSession/코덱/coordinator를 연결한다. move/battle/ACK/cold reconnect/terminal cleanup을 같은 입력으로 비교하며, 생성 동결 세션 옵션도 사용한다. producer가 보관하는 `lastCombatReplay`까지 포함한다. 스케줄러의 비전투 효과·일부 계정 수집·native JSON/저장/시계는 명시적 포트이고, 초기 계정/전체 로그인 훅·에너지 출발·보상/RunHistory/fact 정산은 비교 밖이다. 해당 구간을 포함한 전체 게임 비용으로 표현하지 않는다.
 
 ```powershell

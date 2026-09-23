@@ -20,7 +20,8 @@ const OUT = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
 const MONSTER_SOURCE = path.join(ROOT, "master/monsters.json");
 const EVENT_SOURCE = path.join(ROOT, "master/events.json");
 const DUNGEON_MONSTER_POOL_SOURCE = path.join(ROOT, "master/dungeon_monster_pools.json");
-const generationMode = parseGenerationArgs(process.argv.slice(2), { rootDir: ROOT, liveDir: OUT });
+function runContentGenerator(argv = []) {
+const generationMode = parseGenerationArgs(argv, { rootDir: ROOT, liveDir: OUT });
 const outputs = new Map();
 const manifest = readManifest(OUT);
 const expectedCoreVersion = readExpectedCoreVersion(ROOT);
@@ -35,6 +36,18 @@ function assert(condition, message) {
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf8"));
+}
+
+function hydrateChoiceEffects(choices) {
+  const { buildEventChoicePlan } = require("./build_event_effect_data.cjs");
+  const effectTable = readCsv(path.join(OUT, "EventEffectData.csv"));
+  const choiceTable = readCsv(path.join(OUT, "EventChoiceData.csv"));
+  const plan = buildEventChoicePlan(effectTable, { ...choiceTable, rows: choices });
+  const columns = ["costJson", "successJson", "failureJson", "majorFailureJson"];
+  for (const choice of plan.rebuilt) {
+    for (const column of columns) validateEventOperations(JSON.parse(choice[column]), `${choice.choiceId}.${column}`);
+  }
+  return plan.rebuilt;
 }
 
 function queueCsv(name, headers, rows) {
@@ -343,11 +356,8 @@ for (const event of eventsSource) {
   });
   event.choices.forEach((choice, index) => {
     assert(typeof choice.id === "string" && choice.id.length > 0, `${event.id} has an empty choice id`);
-    assert(Array.isArray(choice.cost) && Array.isArray(choice.success) && Array.isArray(choice.failure), `${event.id}:${choice.id} has malformed operation lists`);
-    validateEventOperations(choice.cost, `${event.id}:${choice.id}.cost`);
-    validateEventOperations(choice.success, `${event.id}:${choice.id}.success`);
-    validateEventOperations(choice.failure, `${event.id}:${choice.id}.failure`);
-    validateEventOperations(choice.major_failure || [], `${event.id}:${choice.id}.major_failure`);
+    assert(["cost", "success", "failure", "major_failure"].every((key) => choice[key] === undefined),
+      `${event.id}:${choice.id} must author effects only in EventEffectData`);
     const check = choice.check || {};
     if (choice.check !== null) {
       assert(typeof check.stat === "string" && check.stat.length > 0, `${event.id}:${choice.id} check.stat is required`);
@@ -366,10 +376,10 @@ for (const event of eventsSource) {
       aggregation: choice.check === null ? "NONE" : basisToAggregation(check.basis),
       difficulty: check.difficulty || "NONE",
       majorFailEnabled: check.major_fail_enabled === true,
-      costJson: JSON.stringify(choice.cost),
-      successJson: JSON.stringify(choice.success),
-      failureJson: JSON.stringify(choice.failure),
-      majorFailureJson: JSON.stringify(choice.major_failure || []),
+      costJson: "[]",
+      successJson: "[]",
+      failureJson: "[]",
+      majorFailureJson: "[]",
       localeKey: `event.choice.${event.id}.${choice.id}`,
     });
   });
@@ -394,6 +404,8 @@ for (const dungeon of legacyOrderedDungeons) {
 }
 requireMinimum(manifest, "EventChoiceData", choices);
 uniqueBy(choices, "choiceId", "event choice");
+const choicesWithEffects = hydrateChoiceEffects(choices);
+choices.splice(0, choices.length, ...choicesWithEffects);
 for (const choice of choices) assert(eventIds.has(choice.eventId), `${choice.choiceId} references missing event ${choice.eventId}`);
 
 const commonEventIds = events.filter((event) => event.poolKind === "COMMON").map((event) => event.eventId);
@@ -538,3 +550,8 @@ console.log(JSON.stringify({
   refs: "ok",
   generation,
 }, null, 2));
+return generation;
+}
+
+if (require.main === module) runContentGenerator(process.argv.slice(2));
+module.exports = { runContentGenerator };

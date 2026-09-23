@@ -1,7 +1,9 @@
 // Skills come from master/monster_skills.json. MonsterDropData is read and validated, not rewritten.
 const fs = require("fs");
 const path = require("path");
-const { serializeCsv, readCsv, existingTextFormat } = require("./dataset_generation_support.cjs");
+const {
+  serializeCsv, readCsv, existingTextFormat, parseGenerationArgs, finalizeOutputs,
+} = require("./dataset_generation_support.cjs");
 const { validateMonsterSkillDrops } = require("./lib/monster_skill_drops.cjs");
 
 const headers = ["skillId", "monsterId", "displayName", "monsterName", "kind", "grade", "cooldownSec", "selector", "parametersJson", "description", "synergy", "casterRuid", "hitRuid", "iconRuid", "visualName", "visualStatus", "dropSummary", "acquisitionEnabled"];
@@ -88,27 +90,30 @@ function buildMonsterSkillRows(root) {
 
 function runMonsterSkillGenerator(argv) {
   const root = path.resolve(__dirname, "../../..");
-  const mode = argv.includes("--publish") ? "publish" : (argv.includes("--check") ? "check" : "dry-run");
-  if ([argv.includes("--publish"), argv.includes("--check"), argv.includes("--dry-run")].filter(Boolean).length > 1) {
-    throw Error("Choose only one of --dry-run, --check, or --publish");
-  }
   const { rows, dir } = buildMonsterSkillRows(root);
+  const mode = parseGenerationArgs(argv.slice(2), { rootDir: root, liveDir: dir });
   const target = path.join(dir, "MonsterSkillData.csv");
   const output = serializeCsv(headers, rows, existingTextFormat(target));
-  const current = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
-  const changed = current !== output;
-  if (mode === "check" && changed) throw Error("MonsterSkillData.csv differs from authored rules");
-  if (mode === "publish" && changed) fs.writeFileSync(target, output);
   const manifestPath = path.join(dir, "DataSetManifestData.csv");
   const manifest = readCsv(manifestPath);
+  const declarations = manifest.rows.filter((row) => row.dataSetName === "MonsterSkillData");
+  if (declarations.length !== 1 || declarations[0].cardinalityMode !== "EXACT") {
+    throw Error("MonsterSkillData must have one EXACT manifest declaration");
+  }
   const nextManifest = manifest.rows.map((row) => row.dataSetName === "MonsterSkillData"
     ? { ...row, minRows: String(rows.length) } : row);
   const manifestOutput = serializeCsv(manifest.headers, nextManifest, existingTextFormat(manifestPath));
-  const manifestChanged = fs.readFileSync(manifestPath, "utf8") !== manifestOutput;
-  if (mode === "check" && manifestChanged) throw Error("DataSetManifestData.csv MonsterSkillData count differs");
-  if (mode === "publish" && manifestChanged) fs.writeFileSync(manifestPath, manifestOutput);
-  console.log(`MonsterSkillData: ${rows.length} definitions ${mode === "publish" ? "written" : "verified"} changed=${changed || manifestChanged}`);
-  return { count: rows.length, changed: changed || manifestChanged, mode };
+  const generation = finalizeOutputs({
+    liveDir: dir,
+    outputs: new Map([
+      ["MonsterSkillData.csv", output],
+      ["DataSetManifestData.csv", manifestOutput],
+    ]),
+    mode,
+    label: "monster-skills",
+  });
+  console.log(`MonsterSkillData: ${rows.length} definitions mode=${mode.mode} changed=${generation.changed.join(",") || "none"}`);
+  return { count: rows.length, changed: generation.changed.length > 0, mode: mode.mode };
 }
 
 if (typeof module !== "undefined") {

@@ -52,8 +52,27 @@ demand(body(support,'RunRequest').includes(':AdmitRequest('),'application RPC to
 const admit=body(support,'AdmitRequest');
 demand(admit.includes('spec == nil') && admit.includes('buckets.total') && admit.includes('buckets.functions'),'fallback must deny missing policy and enforce total/per-function budgets');
 demand(body(read('RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua'),'OnUserLeave').includes(':ReleaseRequestState('),'request queue/rate state must be released on leave');
-const roster=body(read('RootDesk/MyDesk/Operator/Storage/OperatorRosterStorageLogic.mlua'),'Load');
-demand(roster.includes('loaded.stale == true'),'operator permissions can use stale cache');
+const rosterSource=read('RootDesk/MyDesk/Operator/Storage/OperatorRosterStorageLogic.mlua');
+const rosterDocument=body(rosterSource,'LoadDocument');
+demand(rosterDocument.includes('loaded.stale == true'),'operator permissions can use stale cache');
+const rosterMutation=body(rosterSource,'ApplyRoleChange');
+demand(rosterMutation.includes('SECURITY_ADMIN_REQUIRED')
+  && rosterMutation.includes('ApplySecurityAdminGrant')
+  && rosterMutation.includes('ApplySecurityAdminRevoke')
+  && rosterMutation.includes('ApplyOtherRoleChange')
+  && rosterMutation.includes(':CompareAndSwap('),
+  'operator governance must be revocable, dual-approved and CAS serialized');
+demand(rosterSource.includes('LAST_SECURITY_ADMIN')
+  && rosterSource.includes('ADMIN_APPROVAL_PENDING')
+  && rosterSource.includes('ADMIN_REVOKE_APPROVAL_PENDING')
+  && rosterSource.includes('pending.requestedByProfileCode')
+  && body(rosterSource,'ApplySecurityAdminGrant').includes('IsActiveEntry(requester'),
+  'operator admin approval must require two active administrators and protect the last administrator');
+const operatorAuthorization=read('RootDesk/MyDesk/Operator/Policy/OperatorAuthorizationLogic.mlua');
+demand(operatorAuthorization.includes('EnsureBootstrap(profileCode)')
+  && !operatorAuthorization.includes('creatorReadFallback')
+  && !operatorAuthorization.includes('return {enabled=true,capabilities='),
+  'creator identity must be one-time bootstrap only');
 const application=read('RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua');
 const bid=body(application,'PlaceBid');
 demand(bid.includes('BeginMarketBid') && !bid.includes('SpendGoldOnce'),'market bid must atomically persist durable intent');

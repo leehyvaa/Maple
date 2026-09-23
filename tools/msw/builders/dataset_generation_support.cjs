@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
+const { types } = require("node:util");
 
 function invariant(condition, message) {
   if (!condition) throw new Error(message);
@@ -193,7 +194,7 @@ function parseGenerationArgs(argv, options) {
 }
 
 function normalizedOutputEntries(liveDir, outputs) {
-  invariant(outputs instanceof Map, "outputs must be a Map of relative paths to content");
+  invariant(types.isMap(outputs), "outputs must be a Map of relative paths to content");
   const resolvedLiveDir = path.resolve(liveDir);
   return [...outputs.entries()].map(([relativePath, content]) => {
     invariant(typeof relativePath === "string" && relativePath !== "", "output path is required");

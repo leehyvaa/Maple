@@ -5,7 +5,16 @@
   "required": ["schema_version", "master_data_version", "events", "traps", "event_pools", "trap_pools"],
   "properties": {
     "schema_version": { "const": "1.1.0" }, "master_data_version": { "type": "string" },
-    "events": { "type": "array", "items": { "type": "object", "required": ["id", "name", "pool", "weight", "choices"] } },
+    "events": { "type": "array", "items": {
+      "type": "object", "required": ["id", "name", "pool", "weight", "choices"],
+      "properties": { "choices": { "type": "array", "items": {
+        "type": "object", "required": ["id", "nature", "check"],
+        "not": { "anyOf": [
+          { "required": ["cost"] }, { "required": ["success"] },
+          { "required": ["failure"] }, { "required": ["major_failure"] }
+        ] }
+      } } }
+    } },
     "traps": { "type": "array", "items": { "type": "object", "required": ["id", "name", "weight", "check", "failure", "major_failure"] } },
     "event_pools": { "type": "array", "items": { "type": "object", "required": ["id", "common_event_ids", "theme_event_ids"] } },
     "trap_pools": { "type": "array", "items": { "type": "object", "required": ["id", "entries"] } }

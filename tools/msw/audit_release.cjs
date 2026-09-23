@@ -28,8 +28,34 @@ const ui=walk(path.join(root,"ui"),[".ui"]);
 const datasets=walk(path.join(root,"RootDesk","MyDesk","Data"),[".userdataset"]);
 const localeDatasets=walk(path.join(root,"RootDesk","MyDesk","Data"),[".localedataset"]);
 const csv=walk(path.join(root,"RootDesk","MyDesk","Data"),[".csv"]);
-const mswTools=walk(path.join(root,"tools","msw"),[".cjs",".js",".mjs"]);
+// Balance run inputs are immutable copies of older tool revisions, not authored
+// generator sources. Auditing them as live tools produces false direct-write
+// violations and lets historical snapshots dominate the release result.
+const mswTools=walk(path.join(root,"tools","msw"),[".cjs",".js",".mjs"])
+  .filter(file=>!path.relative(root,file).replaceAll("\\","/").startsWith("tools/msw/balance/runs/"));
 const failures=[];
+const logCalls=text=>{
+  const calls=[];
+  const pattern=/\blog(?:_error|_warning)?\s*\(/g;
+  for(const match of text.matchAll(pattern)){
+    let depth=0,quote="",escaped=false,end=match.index;
+    for(let index=match.index;index<text.length;index++){
+      const char=text[index];
+      if(quote){
+        if(escaped)escaped=false;
+        else if(char==="\\")escaped=true;
+        else if(char===quote)quote="";
+      }else if(char==='"'||char==="'")quote=char;
+      else if(char==="(")depth++;
+      else if(char===")"){
+        depth--;
+        if(depth===0){end=index+1;break;}
+      }
+    }
+    calls.push({source:text.slice(match.index,end),index:match.index});
+  }
+  return calls;
+};
 
 // Milestone labels are not part of the production naming contract. The only
 // allowed old value is the read-time squad alias required to migrate existing saves.
@@ -307,7 +333,13 @@ for(const file of mlua){
   const relativeFile=path.relative(root,file).replaceAll("\\","/");
   // `token` was matched as a bare substring, so gameplay currencies named `tokens` tripped the gate.
   // Only real secret identifiers and secret-shaped literals count as sensitive.
-  if(/log(?:_error)?\([^\n]*(PayloadJson|profileCode|ProfileCode|(?:auth|session|access|refresh|bearer|csrf|Auth|Session|Access|Refresh|Bearer|Csrf)[Tt]oken|\bbearer\b|["'][0-9a-fA-F]{32,}["']|seed\s*=)/.test(t))failures.push(`SENSITIVE_LOG:${path.relative(root,file)}`);
+  const sensitiveLog=/(PayloadJson|profileCode|ProfileCode|userId|UserId|purchaseId|PurchaseId|(?:auth|session|access|refresh|bearer|csrf|Auth|Session|Access|Refresh|Bearer|Csrf)[Tt]oken|\bbearer\b|["'][0-9a-fA-F]{32,}["']|seed\s*=)/;
+  for(const call of logCalls(t)){
+    const sensitiveMatch=call.source.match(sensitiveLog);
+    if(sensitiveMatch===null)continue;
+    const line=t.slice(0,call.index).split(/\r?\n/).length;
+    failures.push(`SENSITIVE_LOG:${path.relative(root,file)}:${line}:${sensitiveMatch[0]}`);
+  }
   if(/SetTimerRepeat\(/.test(t)&&!/ClearTimer\(/.test(t))failures.push(`TIMER_CLEANUP:${path.relative(root,file)}`);
   if(/["'](?:thumbnail:\/\/)?[0-9a-f]{32}["']/i.test(t)&&!packageRuidLiteralFiles.has(relativeFile))failures.push(`RUID_LITERAL:${path.relative(root,file)}`);
   if(/["']char-(?:guardian|scout|mage)["']|리온|로빈|루미|EQ_STARTER_/i.test(t))failures.push(`LEGACY_CONTENT_LITERAL:${path.relative(root,file)}`);
@@ -911,6 +943,7 @@ const regressionScripts=[
   ["audit_weapon_sources.cjs","WEAPON_SOURCE_AUDIT_FAILED"],
   ["weapon_launch_regression.cjs","WEAPON_LAUNCH_REGRESSION_FAILED"],
   ["audit_skill_sources.cjs","SKILL_SOURCE_AUDIT_FAILED"],
+  ["audit_skill_presentation_coverage.cjs","SKILL_PRESENTATION_COVERAGE_AUDIT_FAILED"],
   ["audit_builder_header_drift.cjs","BUILDER_HEADER_DRIFT_AUDIT_FAILED"],
   // Deleting a method while a self-call to it survives is not a build error in mlua - it is an
   // LIA-1115 Info among hundreds and an LEA-2011 at runtime. It shipped that way twice.

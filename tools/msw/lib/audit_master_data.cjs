@@ -90,6 +90,10 @@ function runMasterDataAudit({ root }) {
   const generatorText = fs.existsSync(path.join(root, GENERATOR))
     ? fs.readFileSync(path.join(root, GENERATOR), "utf8")
     : "";
+  const monsterGeneratorPath = "tools/msw/builders/generate_monster_skills.cjs";
+  const monsterGeneratorText = fs.existsSync(path.join(root, monsterGeneratorPath))
+    ? fs.readFileSync(path.join(root, monsterGeneratorPath), "utf8")
+    : "";
   if (generatorText === "") failures.push(`MASTER_GENERATOR_MISSING:${GENERATOR}`);
 
   const declaredFiles = new Map();
@@ -113,7 +117,7 @@ function runMasterDataAudit({ root }) {
 
     const role = String(entry.role || "");
     if (!ROLES.has(role)) { failures.push(`MASTER_ROLE_UNDECLARED:${declared}:${role || "<none>"}`); continue; }
-    const readByGenerator = generatorText.includes(declared);
+    const readByGenerator = generatorText.includes(declared) || monsterGeneratorText.includes(declared);
     if (role === "generator-input" && !readByGenerator) failures.push(`MASTER_ROLE_INPUT_UNREAD:${declared}`);
     if (role === "reference" && readByGenerator) failures.push(`MASTER_ROLE_REFERENCE_CONSUMED:${declared}`);
   }
@@ -174,6 +178,14 @@ function runMasterDataAudit({ root }) {
         driftedCsv = changed.length;
         for (const name of changed) failures.push(`MASTER_CSV_DRIFT:${name}`);
       }
+    }
+  }
+  if (monsterGeneratorText !== "") {
+    try {
+      execFileSync(process.execPath,
+        [path.join(root, monsterGeneratorPath), "--check"], { cwd: root, stdio: "pipe" });
+    } catch {
+      failures.push("MASTER_GENERATOR_FAILED:generate_monster_skills");
     }
   }
 

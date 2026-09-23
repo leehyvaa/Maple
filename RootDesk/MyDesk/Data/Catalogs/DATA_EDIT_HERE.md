@@ -12,17 +12,19 @@
 
 `minor_remedy`·`major_remedy`는 신규 지급·판매·창고 표시·사용을 폐지했다. `ShopProductData`, `EntitlementProductData`, `GrowthItemCatalogData` 행은 비활성이고 퀘스트 보상에서도 제거했다. `ResourceLedgerData`의 두 ID는 구 저장 지갑·미수령 보상 호환용 `LEGACY` 항목으로만 유지하며 초기 지급·Maker 최소 지급·치료 효과는 없다. 기존 수량을 임의로 삭제하거나 ID를 재사용하지 않는다. 치료는 경상 귀환 회복 및 중상 치료소(무료 시간 치료 / 메소 즉시완료)를 사용한다.
 
-일반 슬롯용 몬스터 스킬 정본은 `master/monster_skills.json`이다. 현재 제품 행 수는 106이지만 그 숫자는 상한이 아니다. 수정 후 `node tools/msw/builders/generate_monster_skills.cjs --check`로 `MonsterSkillData.csv` 일치를 확인하고, 반영은 `--publish`다. 인수 없는 실행은 쓰지 않는다. `MonsterDropData.csv`는 직접 작성 정본이며 이 생성기는 읽고 스킬북 연결만 검사한다. `parameters`와 Lv1 설명을 함께 수정한다. 연출 변경은 `Docs/plan/Monster_Skill_Active_RUID_Mapping.json`의 원본 animationclip 메타데이터도 갱신해야 하며, 생성기는 정지 이미지·RUID 중복·동일 프레임 집합과 매핑 불일치를 거부한다. `acquisitionEnabled=false`는 신규 후보에서만 빠지고 보유 정의에서는 빠지지 않는다. `SkillCatalogData`는 구형 저장 ID 호환 정의로 유지한다.
+일반 슬롯용 몬스터 스킬 정본은 `master/monster_skills.json`이다. 이 파일은 `master/manifest.json`에 `generator-input`으로 등록되어 있으며, 전용 JSON Schema와 SHA-256도 감사 대상이다. 현재 제품 행 수는 106이지만 그 숫자는 상한이 아니다. 수정 후 `node tools/msw/builders/generate_monster_skills.cjs --check`로 `MonsterSkillData.csv`와 manifest 기대 수의 일치를 확인하고, 반영은 `--publish`다. 두 산출물은 완성 후 공통 staging/복원 경로로 함께 반영하며, 인수 없는 실행은 쓰지 않는다. `MonsterDropData.csv`는 직접 작성 정본이며 이 생성기는 읽고 스킬북 연결만 검사한다. `parameters`와 Lv1 설명을 함께 수정한다. 연출 변경은 `Docs/plan/Monster_Skill_Active_RUID_Mapping.json`의 원본 animationclip 메타데이터도 갱신해야 하며, 생성기는 정지 이미지·RUID 중복·동일 프레임 집합과 매핑 불일치를 거부한다. `acquisitionEnabled=false`는 신규 후보에서만 빠지고 보유 정의에서는 빠지지 않는다. `SkillCatalogData`는 구형 저장 ID 호환 정의로 유지한다.
 
-고유스킬은 `UniqueSkillEvolutionData.csv`의 10종 × Lv1~5 = 50행을 유지한다(0~4승급). 몬스터 스킬은 궁극 15종을 제외하고 `MonsterFullData.sourceGradeOrder`를 따라 1~4등급으로 분류하며, 현재 1~5등급 수는 44·23·17·7·15종이다. 레벨업 등급 확률은 `SkillGradeRollData.csv` 10행이 소유한다. 본인 등급 80% / +1등급 15% / +2등급 5%이고, 4등급 초과 확률은 4등급에 합산한다. 레벨업 후보는 같은 등급 몬스터 스킬을 동일 확률로 뽑으며 5등급 행은 로더에서도 금지한다. 교관 전수는 1~4등급 몬스터 스킬과 고유스킬을 허용하는 예외다. 고유 전승은 일반 슬롯에서도 ID·전수 레벨·출처를 보존하며 몬스터 스킬로 바꾸지 않는다. 구 저장의 일반 선택 대기 후보만 1~4등급 몬스터 스킬로 정규화한다.
+현재 고유스킬은 `UniqueSkillEvolutionData.csv`의 10종 × Lv1~5 = 50행이다(0~4승급). 신규 계열도 계열마다 Lv1~5를 모두 작성한다. 몬스터 스킬은 궁극 15종을 제외하고 `MonsterFullData.sourceGradeOrder`를 따라 1~4등급으로 분류하며, 현재 1~5등급 수는 44·23·17·7·15종이다. 레벨업 등급 확률은 `SkillGradeRollData.csv` 10행이 소유한다. 본인 등급 80% / +1등급 15% / +2등급 5%이고, 4등급 초과 확률은 4등급에 합산한다. 레벨업 후보는 같은 등급 몬스터 스킬을 동일 확률로 뽑으며 5등급 행은 로더에서도 금지한다. 교관 전수는 1~4등급 몬스터 스킬과 고유스킬을 허용하는 예외다. 고유 전승은 일반 슬롯에서도 ID·전수 레벨·출처를 보존하며 몬스터 스킬로 바꾸지 않는다. 구 저장의 일반 선택 대기 후보만 1~4등급 몬스터 스킬로 정규화한다.
 
-목표 기획은 `Docs/plan/Monster_Drop_Skills_and_Synergies_Proposal.md`를 따른다. **몬스터 사용 skillId = 스킬북 습득 대상 = 플레이어 장착 skillId**로 통합해야 하며, 106종 등록만으로 완료가 아니다. 드롭 스킬 간 조건 연계(C01~C08)가 중심이고 S01~S14 능력치 궁합은 보조 후보다. 현재 책 드롭·습득은 코드로 연결했으며 몬스터 사용/연계 자동 행동 연결과 Maker 검증은 미완료다. 사용자 명칭은 스킬북이나 내부 `SKILL_STONE` 식별자는 아직 이행하지 않았으므로 일괄 치환하지 않는다.
+목표 기획은 `Docs/plan/Monster_Drop_Skills_and_Synergies_Proposal.md`를 따른다. **몬스터 사용 skillId = 스킬북 습득 대상 = 플레이어 장착 skillId**다. 신규 전투 명세의 `bookSkillId`가 같은 정의의 액티브/패시브 실행을 연결하며, 저장된 구형 run에는 이 필드를 소급 추가하지 않는다. 드롭 스킬 간 조건 연계(C01~C08)가 중심이고 S01~S14 능력치 궁합은 보조 후보다. 책 드롭·습득과 공통 정의 실행은 호스트에서 검증했으나 조건 연계와 Maker 실전투 검증은 미완료다. 사용자 명칭은 스킬북이나 내부 `SKILL_STONE` 식별자는 아직 이행하지 않았으므로 일괄 치환하지 않는다.
 
 운영 수치나 콘텐츠를 바꿀 때는 먼저 이 폴더의 `.csv`를 수정합니다. `.mlua`에 ID별 `if`나 숫자를 추가하지 않습니다. 같은 이름의 `.userdataset`은 Maker가 데이터셋을 식별하는 메타데이터이므로, 기존 행을 고칠 때는 수정하지 않습니다.
 
 전체 DB를 한눈에 보려면 프로젝트 루트에서 `node tools/msw/inventory/data_inventory.cjs --summary`를 실행합니다. category별 데이터셋, CSV 경로, PK, 실제/기준 행 수, `cardinalityMode`, `serverOnly`, 유지보수 설명과 LocaleDataSet 언어 목록이 JSON으로 출력됩니다. 열까지 보려면 `--summary`를 빼고, 예를 들어 시스템 표만 보려면 `--category=SYSTEM`, 한 표만 보려면 `--name=SkillCatalogData`를 붙입니다.
 
 `DataSetManifestData.csv`에서 `MINIMUM`은 실제 행 수가 `minRows` 이상이면 되는 확장형 콘텐츠 표, `EXACT`는 실제 행 수가 정확히 `minRows`여야 하는 고정 규칙 표입니다. `EXACT` 표의 행을 의도적으로 추가·삭제할 때는 manifest의 `minRows`도 같은 변경에서 갱신합니다.
+
+`UniqueSkillEvolutionData`·`MonsterSkillData`·`ItemUseData`는 콘텐츠 확장이 가능한 `EXACT` 표입니다. 현재 값 50·106·92는 상한이 아니라 현재 묶음의 기대 행 수입니다. 신규 고유 계열(5행)·몬스터 스킬·사용 아이템을 추가할 때 검증된 결과의 행 수로 `minRows`를 갱신하고, 기존 ID가 삭제되지 않았는지 별도로 확인합니다. `MonsterSkillData`의 행 수는 `generate_monster_skills.cjs --publish`가 정본으로부터 동기화합니다. 나머지 두 표는 직접 작성 표이므로 같은 변경에서 manifest 행을 수정합니다.
 
 `MINIMUM` 표도 기획상 의도적인 삭제로 실제 행 수가 기존 하한보다 작아지면, 남은 유효 행을 확인한 뒤 해당 `minRows`와 `maintainerNote`를 함께 갱신합니다. 누락 데이터를 숨기기 위한 자동 하향 조정이나 더미 행 추가는 금지합니다. `ExplorationActionRuleData.csv`는 경계휴식의 전술행동 통합으로 `GUARDED_REST`·`WATCH_REST`를 제거한 현재 29행이며 하한도 29입니다. 선언 불일치는 플레이어 저장을 읽기 전 시작 검증을 차단합니다. `python -B tools/msw/tests/storage/content_manifest_startup_regression.py`는 실제 시작 검증 메서드에 전체 CSV를 전달하며 `core`·`storage`·전체 호스트 검사에 포함됩니다. Maker 데이터 반영·Play 검증은 별도입니다.
 
@@ -152,7 +154,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 유저에게 아이템을 복구해 줄 때는 우편을 씁니다.
 
 1. `GeneralMailTemplateData.csv`에 행을 추가하고 `attachmentJson`을 `{"items":{"<itemId>":<수량>, ...}}`로 씁니다. 통을 나눠 쓰지 않습니다 — 메소·재화·창고 아이템을 한 맵에 섞어도 원장이 각각 제 위치로 보냅니다.
-2. 장비 인스턴스는 세는 자원이 아니므로 따로 씁니다: `{"equipment":[{"templateId":"<...>"}]}`. 한 첨부에 `items`와 `equipment`를 함께 둘 수 있습니다.
+2. 장비 인스턴스는 세는 자원이 아니므로 따로 씁니다: `{"equipment":[{"templateId":"<...>"}]}`. 한 첨부에 `items`와 `equipment`를 함께 둘 수 있습니다. `equipment`는 빠진 인덱스가 없는 배열이어야 하고 각 행의 `templateId`는 장비 카탈로그의 등록 ID 또는 호환 별칭이어야 합니다. 객체형·잘못된 행·없는 템플릿은 `MAIL_ATTACHMENT_EQUIPMENT_INVALID:<우편 templateId>:<오류 항목>`으로 로드를 거부합니다. 이미 보관된 우편도 실제 지급 전에 같은 검사를 적용해, 잘못된 첨부는 자산 지급과 수령 완료 기록을 남기지 않습니다.
 3. 전체 대상은 운영자 명령 `MAIL_GLOBAL <templateId> <campaignId>`, **한 사람 대상은 `MAIL_USER <userId> <templateId> <deliveryId>`**입니다(`mailuser`, `mail.user`). 오프라인 유저도 큐에 들어가므로 접속을 기다릴 필요가 없고, `deliveryId`가 중복 발송 방지 키입니다.
 4. 원장에 없는 ID를 적으면 `MailCatalogLogic`이 `MAIL_ATTACHMENT_ITEM_INVALID:<templateId>:<itemId>`로 카탈로그 로드를 거부합니다. 수량이 문자열·음수·소수인 경우도 같은 코드에 `<itemId>#amount` 형태로 걸립니다. 잘못 보낸 우편이 수령 단계에서만 실패하는 상황을 막습니다.
 
@@ -199,6 +201,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 - `EventEffectData.csv`: **선택지 효과의 작성 권위.** 한 행이 효과 하나입니다.
 - `EventChoiceData.csv`의 `costJson`·`successJson`·`failureJson`·`majorFailureJson` 4열은 **생성 산출물이므로 직접 수정하지 않습니다.** 수정해도 다음 번 빌드에서 덮어쓰여집니다.
+- `master/events.json`의 선택지에는 효과 배열을 두지 않습니다. 선택지의 식별자·판정 메타데이터만 유지하며 `generate_content_datasets.cjs`도 `EventEffectData.csv`에서 네 효과 열을 채웁니다. 함정의 `failure`·`major_failure`는 별도 원본이므로 그대로 둡니다.
 
 ### 이벤트 효과 수정 절차
 
@@ -217,7 +220,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 허용 op 32종과 각각의 필수 열은 부록 14의 이벤트 효과 표에 정본이 있습니다. 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
 `WEIGHTED_REWARD`는 하위 효과 행이 `parentSeq`로 부모 `seq`를 가리키고 `weight`로 추첨 가중치를 가집니다.
 
-라이브 던전 정의는 `master/live_dungeon_catalog.json`이다. 기존의 `master/dungeons.json`은 다른 ID 체계의 reference라 덮어쓰지 않는다. 히든 보스 후보와 A/B 로케일 키는 던전 정본에 있고, 문구 문자열은 `LocaleAdventureData.csv`에만 있다. `build_dungeon_hidden_boss_data.cjs`는 더 이상 CSV를 쓰지 않는다. `MonsterDropData.csv`도 그 스크립트나 스킬 생성기가 다시 계산해 덮지 않는다. 반영은 `node tools/msw/builders/generate_content_datasets.cjs --check` 이후의 명시적 `--publish`와 `node tools/msw/audit_canonical_dungeon_content.cjs`다.
+라이브 던전 정의는 `master/live_dungeon_catalog.json`이다. 기존의 `master/dungeons.json`은 다른 ID 체계의 reference라 덮어쓰지 않는다. 히든 보스 후보와 A/B 로케일 키는 던전 정본에 있고, 문구 문자열은 `LocaleAdventureData.csv`에만 있다. `build_dungeon_hidden_boss_data.cjs`는 읽기 전용 호환 검사로만 남았으며 CSV를 쓰지 않는다. `MonsterDropData.csv`도 그 스크립트나 스킬 생성기가 다시 계산해 덮지 않는다. 반영은 `node tools/msw/builders/generate_content_datasets.cjs --check` 이후의 명시적 `--publish`와 `node tools/msw/audit_canonical_dungeon_content.cjs`다.
 
 봉인 이벤트(`evt_hidden_seal_*`) 80행은 그 및더가 생성합니다. 던전을 추가할 때는 CSV를 직접 늘리지 말고 및더의 `messages` 사전에 ko/en 문구 2줄을 추가한 뒤 재생성합니다.
 
@@ -273,7 +276,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 
 ## 출시 보안 정책과 판매 종료 상품
 
-RequestRateLimitData는 실제 서비스 Server RPC 선언과 functionName/logicName 집합이 일치해야 합니다. 새 RPC나 선언 Logic 이동·삭제 시 이 매핑과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. 현재 표는 153행이며 외모 후보 페이지 조회 `RequestCharacterAppearancePage`는 `GameRequestBridgeCharacterLogic` 소유, maxCalls=6/refillPerSecond=3입니다. 운영 화면의 조회·변경 RPC 19개(140~158)도 같은 표에 있습니다. `RequestExecuteOperatorForm`은 목록→상세→저장을 연속 사용할 수 있도록 maxCalls=4/refillPerSecond=1이며, 권한·감사·중복 요청 방지는 그대로 적용합니다. sortOrder는 행 수와 별개인 고유 값입니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
+RequestRateLimitData는 실제 서비스 Server RPC 선언과 functionName/logicName 집합이 일치해야 합니다. 새 RPC나 선언 Logic 이동·삭제 시 이 매핑과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. 현재 표는 155행이며 `RequestUseMasteryItem`은 `GameRequestBridgeCharacterLogic`, Maker 전용 미니게임 미리보기 `RequestCalculateMiniGameTest`는 `GameRequestBridgeSessionLogic` 소유입니다. 외모 후보 페이지 조회 `RequestCharacterAppearancePage`는 `GameRequestBridgeCharacterLogic` 소유, maxCalls=6/refillPerSecond=3입니다. 운영 화면의 조회·변경 RPC 19개(140~158)도 같은 표에 있습니다. `RequestExecuteOperatorForm`은 목록→상세→저장을 연속 사용할 수 있도록 maxCalls=4/refillPerSecond=1이며, 권한·감사·중복 요청 방지는 그대로 적용합니다. sortOrder는 행 수와 별개인 고유 값입니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
 
 PersistenceRuntimePolicyData의 RPC_TOTAL_MAX_CALLS(기본 80)와 RPC_TOTAL_REFILL_PER_SECOND(기본 40)는 계정 총량 token bucket의 용량/초당 충전량입니다. 함수별 제한과 함께 적용됩니다. 표는 16행이며 수치 조정 후 정상 화면 전환·조회 burst가 막히지 않는지 Maker/Private Release에서 확인해야 합니다. 로컬 보안 검사는 node tools/msw/audit_security_hardening.cjs로 실행합니다.
 
@@ -321,7 +324,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 ### 테마별 몬스터 약점 (2026-09-10)
 
-순환 상성은 사용하지 않습니다. 숲=바람(WIND), 용암=얼음(ICE), 설원=화염(FIRE), 협곡=땅(EARTH), 유적=없음입니다. 해당 던전의 모든 일반·엘리트·일반 보스·히든 보스에 같은 약점을 적용합니다. 차원 침략자 보스는 테마에 관계없이 모든 속성 중립입니다. 몬스터 속성 기획에는 테마별 약점 하나만 존재하며 약점 외 속성은 중립입니다. 약점은 속성 피해 부분만 기존 배율 2배로 계산합니다(총 피해 100, 속성 비중 30%라면 130). 테마 공격은 용암=화염, 설원=얼음, 숲=땅, 협곡=바람입니다. 일반·엘리트·일반 보스·히든 보스의 기본 공격과 피해 패턴에 해당 테마 속성을 적용하며 속성 비중은 기존 테마 비중을 따릅니다. 유적 기본 공격은 무속성이고 차원 침략자 보스 패턴은 이 테마 공격 덮어쓰기에서 제외합니다.
+순환 상성은 사용하지 않습니다. 숲=바람(WIND), 용암=얼음(ICE), 설원=화염(FIRE), 협곡=땅(EARTH), 유적=없음입니다. 해당 던전의 모든 일반·엘리트·일반 보스·히든 보스에 같은 약점을 적용합니다. 차원 침략자 보스는 테마에 관계없이 모든 속성 중립입니다. 몬스터 속성 기획에는 테마별 약점 하나만 존재하며 약점 외 속성은 중립입니다. 약점은 속성 피해 부분만 기존 배율 2배로 계산합니다(총 피해 100, 속성 비중 30%라면 130). 테마 공격은 용암=화염, 설원=얼음, 숲=땅, 협곡=바람입니다. 신규 run의 기본 공격에는 해당 테마 속성을 적용하고, 스킬북 효과는 몬스터·플레이어 공통 정의의 속성을 그대로 사용합니다. 기존 저장 run의 별도 패턴은 시작 당시 명세를 유지합니다.
 
 `ContentThemeData.csv.weakElement`는 FIRE/ICE/WIND/EARTH 중 하나이며 RUINS는 빈 값입니다. `combatElement`는 공격 속성 필드이므로 약점 설정에 사용하지 않습니다. 등장 테마가 원본 몬스터 테마와 달라도 등장 테마가 우선합니다. 차원 침략자 보스 중립 규칙은 역할 판정으로 강제합니다.
 
@@ -387,7 +390,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 - `ExplorationNumericRuleData.csv`: INVASION_CHANCE_BP=100, TRIGGER_TICK_RANGE=20, EROSION_INTERVAL_TICKS=30, MONSTER_STAT_BP=15000, ELITE_CHANCE_BP=2000, FRAGMENT_EXCHANGE_COST=100(모두 INVASION_ 접두사). 드롭 확률·수량은 MonsterDropData 단일 권위입니다.
 - `ResourceLedgerData.csv`의 `dimension_crystal_fragment`는 WALLET/MATERIAL입니다. `GrowthItemCatalogData.csv`는 `kind=DIMENSION_FRAGMENT`, `storageCategory=MATERIAL`, `quantitySource=WALLET`과 아이템명·아이콘·설명을 소유합니다. 창고 정책은 `dimension_crystal_fragment` 아이템 ID를 교환 슬롯으로 분류합니다. 비용은 `INVASION_FRAGMENT_EXCHANGE_COST=100`에서 읽으며 1회 결정 1개를 지급합니다. 일반 드롭의 행운·반복 처치 배율은 침략 전용 드롭에 적용하지 않습니다.
 - 전용 일반·엘리트에도 등장 던전 테마의 약점·공격 속성을 적용합니다. 중립 및 원본 패턴 보존은 역할이 `DIMENSIONAL_BOSS`인 보스에게만 적용합니다.
-- 신규 교환 RPC는 `RequestRateLimitData.csv`에 같은 함수명과 소유 로직을 등록하고 `DataSetManifestData` 행 수를 맞춰야 합니다. `RequestExchangeDimensionFragments`의 소유자는 `GameRequestBridgeCharacterLogic`이며 정책은 maxCalls=3/refillPerSecond=0.5입니다. Maker 시작 검사 요청도 `GameRequestBridgeSessionLogic`에 등록합니다. `PersistenceRuntimePolicyCatalogLogic.LoadRequestRateLimitSpecs`는 GameRequestBridge 계열 소유자만 허용하므로 fixture 로직 이름을 직접 등록하지 않습니다. 검증 기록은 `Docs/plan/Dimensional_Invasion_20260912.md`를 따릅니다.
+- 신규 교환 RPC는 `RequestRateLimitData.csv`에 같은 함수명과 소유 로직을 등록하고 `DataSetManifestData` 행 수를 맞춰야 합니다. `RequestExchangeDimensionFragments`의 소유자는 `GameRequestBridgeCharacterLogic`이며 정책은 maxCalls=3/refillPerSecond=0.5입니다. Maker 시작 검사와 미니게임 미리보기 요청도 `GameRequestBridgeSessionLogic`에 등록합니다. `PersistenceRuntimePolicyCatalogLogic.LoadRequestRateLimitSpecs`는 GameRequestBridge 계열 소유자만 허용하므로 fixture 로직 이름을 직접 등록하지 않습니다. 검증 기록은 `Docs/plan/Dimensional_Invasion_20260912.md`를 따릅니다.
 
 ### 원정대 개척 패키지 등록
 
@@ -427,7 +430,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 
 `UniqueSkillEvolutionData.csv`는 10계열 × 5단계 = 50행이다. 고유 레벨 상한은 Lv5이며 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 1~5행을 사용한다. stage 5(`_s5`)는 향후 Lv5 전용 디자인의 독립 교체 지점이며 현재는 같은 계열 stage 4의 수치·설명·연출을 그대로 복제한다. 전승 상한 Lv4는 별도 `INHERITED_LEVEL`로 유지한다.
 
-밸런스는 `parametersJson`, 이름은 `displayName`, 설명은 `descriptionTemplate`에서 편집한다. `{key}`는 그대로, `{key%}`는 BP÷100으로 출력한다. 상위 단계 행은 이전 기능을 포함한 누적 수치이며 별도 하위 핸들러를 실행하지 않는다. 계열/단계/정렬 순서와 50행 개수는 로더가 검증한다.
+밸런스는 `parametersJson`, 이름은 `displayName`, 설명은 `descriptionTemplate`에서 편집한다. `{key}`는 그대로, `{key%}`는 BP÷100으로 출력한다. 상위 단계 행은 이전 기능을 포함한 누적 수치이며 별도 하위 핸들러를 실행하지 않는다. 로더는 계열별 5단계·필수 매개변수·정렬 순서를 검증하며, 총 50행을 상한으로 두지 않는다. 신규 계열을 추가하면 `DataSetManifestData.csv`의 `UniqueSkillEvolutionData` EXACT 기대 행 수도 함께 갱신한다.
 
 이펙트는 `casterRuid`/`hitRuid`/`iconRuid`, 실제 사용 이름은 `visualName`, 출처는 `resourcePackId`, 대체 여부는 `visualStatus`에서 관리한다. 기존 1~4단계 리소스 검증 결과를 유지하며, 현재 5단계는 4단계 리소스를 의도적으로 재사용한다. 세부 적용표는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조한다.
 
@@ -457,9 +460,9 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ## 라이브 운영 명령 (2026-09-21)
 
-`CommandDefinitionData.csv`에 accounts/opscase/opsbulk/opsrestrict/opsrole을 추가했다. handlerId·권한·게시 허용·인자 수는 서버 명령 계약이다. 현재 manifest EXACT 행 수는 22다. helpKey는 `LocaleOperationsData.csv`와 `ContentLocaleKeys.csv`에 함께 등록한다. `tools/msw/liveops/update_catalogs.py`는 이번 5개 명령의 도움말과 행 수를 동기화한다. 보상 작업에 사용 중인 우편 템플릿은 대상 배달 완료 전에 변경하지 않는다.
+`CommandDefinitionData.csv`에 accounts/opscase/opsbulk/opsrestrict/opsrole을 추가했다. handlerId·권한·게시 허용·인자 수는 서버 명령 계약이다. `opsrole` 대상은 UserId가 아니라 ProfileCode이며 SECURITY_ADMIN 권한이 필요하다. READ/SUPPORT/OPERATIONS/PLAYER_OPS/AUDITOR는 한 관리자로 지정하고, 첫 공동 SECURITY_ADMIN은 즉시 등록한다. 보안 관리자가 두 명 이상이면 다음 SECURITY_ADMIN과 활성 관리자 해임은 서로 다른 두 관리자가 7일 안에 같은 대상·역할 명령을 해야 확정된다. SECURITY_REVOKE는 관리자 직위만, REVOKE는 모든 역할을 해제하며 마지막 활성 관리자는 보호한다. 현재 manifest EXACT 행 수는 22다. helpKey는 `LocaleOperationsData.csv`와 `ContentLocaleKeys.csv`에 함께 등록한다. `tools/msw/liveops/update_catalogs.py`는 이번 5개 명령의 도움말과 행 수를 동기화한다. 보상 작업에 사용 중인 우편 템플릿은 대상 배달 완료 전에 변경하지 않는다.
 
-2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착은 로컬 검증했고 Maker 검증 및 몬스터 공유 실행·연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
+2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착과 신규 전투의 스킬북 공통 정의 실행은 호스트 회귀로 확인했다. Maker 실전투 검증과 조건 연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
 
 몬스터 시연 공개 정보: `MonsterSkillData.dropSummary`는 `generate_monster_skills.cjs`가 `MonsterDropData`의 스킬북 행만 읽어 생성하는 표시 전용 요약이다. 직접 편집하지 않는다. 실제 판정은 서버 전용 `MonsterDropData`가 소유한다. 클라이언트 `MonsterSkillCatalogLogic`은 서버 전용 `MonsterFullData`를 읽지 않으며 서버에서만 ID 완전성을 대조한다.
 

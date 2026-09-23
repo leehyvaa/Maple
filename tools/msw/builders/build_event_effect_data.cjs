@@ -7,9 +7,10 @@
 //   node tools/msw/builders/build_event_effect_data.cjs            # dry run (reports drift)
 //   node tools/msw/builders/build_event_effect_data.cjs --publish  # writes EventChoiceData.csv
 
-const fs = require("node:fs");
 const path = require("node:path");
-const { readCsv, serializeCsv, existingTextFormat, invariant } = require("./dataset_generation_support.cjs");
+const {
+  readCsv, serializeCsv, existingTextFormat, invariant, parseGenerationArgs, finalizeOutputs,
+} = require("./dataset_generation_support.cjs");
 const { OPS, PHASES, PHASE_TO_COLUMN, isKnownOp } = require("./lib/event_effect_ops.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -165,21 +166,18 @@ const rebuilt = choiceTable.rows.map((choice) => {
 }
 
 function runEventEffectBuilder(argv) {
+  const mode = parseGenerationArgs(argv.slice(2), { rootDir: ROOT, liveDir: DATA });
   const effectTable = readCsv(path.join(DATA, "EventEffectData.csv"));
   const choiceTable = readCsv(path.join(DATA, "EventChoiceData.csv"));
   const plan = buildEventChoicePlan(effectTable, choiceTable);
-  const target = path.join(DATA, "EventChoiceData.csv");
-  if (argv.includes("--publish")) {
-    fs.writeFileSync(target, plan.text, "utf8");
-    console.log(`EVENT_EFFECT_BUILD_PUBLISHED choices=${plan.rebuilt.length} effectRows=${plan.effectRows}`);
-  } else if (argv.includes("--check")) {
-    if (fs.readFileSync(target, "utf8") !== plan.text || plan.drift.length > 0) {
-      throw new Error(`EVENT_EFFECT_CHECK_FAILED drift=${plan.drift.length}`);
-    }
-    console.log(`EVENT_EFFECT_BUILD_CHECK choices=${plan.rebuilt.length} effectRows=${plan.effectRows} drift=0`);
-  } else {
-    console.log(`EVENT_EFFECT_BUILD_DRYRUN choices=${plan.rebuilt.length} effectRows=${plan.effectRows} contentDrift=${plan.drift.length}`);
-  }
+  if (mode.mode === "check" && plan.drift.length > 0) throw new Error(`EVENT_EFFECT_CHECK_FAILED drift=${plan.drift.length}`);
+  const generation = finalizeOutputs({
+    liveDir: DATA,
+    outputs: new Map([["EventChoiceData.csv", plan.text]]),
+    mode,
+    label: "event-effects",
+  });
+  console.log(`EVENT_EFFECT_BUILD mode=${mode.mode} choices=${plan.rebuilt.length} effectRows=${plan.effectRows} changed=${generation.changed.length}`);
   return plan;
 }
 

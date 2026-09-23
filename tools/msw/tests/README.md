@@ -85,11 +85,25 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 `tooling/credit_connected_dispatch_regression.py`는 실제 출정의 공유 snapshot 조회·NPC 보완·게시와 개인 archive 저장을 실행한다. 계정 도메인과 공유 저장 map을 이어 받고 Get/Set/Delete/ListSorted를 독립 집계한다. 과거 조각의 재구성 archive 비용과 실제 포트 비용을 동시에 더하지 않는다.
 
+`tooling/persistence_candidate_probe_regression.py`는 미채택 저장 표현 조사 도구의 비교 기준을 검사한다. bool과 숫자·키 없음과 null을 구별하고, 배열 변경·250개 결정적 혼합 입력·전투 cue 순서와 미지 필드를 손실 없이 복원하며 입력을 바꾸지 않는지 확인한다. 예약 표식 충돌은 거절한다. 호스트 시제품 5개 검사이며 제품 Writer·장애 복구·Maker 검증을 대신하지 않는다.
+
 **핵심**은 `core`, **기능**은 해당 기능 변경 시, **도구**는 관련 도구 변경 시,
 **Maker**는 지정된 Maker MCP 실행 환경에서 검증한다는 뜻이다.
 
 
 ### 저장·로그인·요청 수명 — `storage`
+
+탐험 체크포인트 변경은 `exploration_buffered_checkpoint_regression.py`,
+`manual_buffered_replay_regression.py`, `auto_archive_replay_reuse_regression.py`에서
+메모리 진행·서버 메모리 폐기 후 저장본 복원·일반/종료/금전 저장 경계·재시도·전환 예약·
+백업 참조·원문 재사용·보존 만료를 검증한다. 네이티브 I/O와 명시된 스케줄러/owner ACK는
+호스트 포트이므로 Maker 실행 및 게시 크레딧 잔액 관측과 구분한다.
+
+`exploration_run_records_regression.py`는 의사결정·완료 리플레이의 무손실 분리와
+8구간/청크 경계, 본문 누락·다른 job, 응답 유실, writer 롤백, 백업·수동 인계를 검사한다.
+완료 inline 본문의 비용 조건부 외부화와 미게시 정리/불확실 owner 보존도 포함한다.
+`fact_outbox_working_copy_regression.py`는 원본 재화·퀘스트·업적·outbox의 단일 commit,
+실패 시 전체 복원, 재시도 후 중복 적용 방지와 참여자 누락 거절을 함께 검증한다.
 
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
@@ -97,6 +111,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [live_inline_checkpoint_credit_regression.py](storage/live_inline_checkpoint_credit_regression.py) | 핵심 | PendingJobs 안의 정확한 inline 원문/신원/크기, 전투·ACK·cold reconnect·불확실한 저장 보호, 다른 작업으로 인한 외부화·dirty/세대, owner 미제출 본문 정리와 native 제출 보존, 전환 예약 Batch·실제 인계 Transact·반복 예약 no-op·최종 크기 비교; native와 일부 스케줄러/수집은 포트 |
 | [live_release_safety_regression.py](storage/live_release_safety_regression.py) | 핵심 | 별도 출시 보호 작업의 운영 플래그·미래 schema·누락 도메인·불변 backup graph·session ownership; native 저장은 포트이며 실제 세션 수명 보장은 별도 |
 | [active_run_codec_credit_regression.py](storage/active_run_codec_credit_regression.py) | 핵심 | 과거 v4 호환 표본과 현재 v5 후보의 무손실 3→2크레딧 경계, 기존 v2/v3/v4 사전 불변·손상 거절·reader-first 기본 비활성 및 rollback 재작성 반복 방지; native JSON/IO와 입력 일부는 포트 |
+| [account_packed_credit_regression.py](storage/account_packed_credit_regression.py) | 핵심 | 계정 세 도메인의 기존 wire 완전 복원·Writer 중단·도메인/schema/중첩/손상 거부·4K 비용 선택; native JSON/IO는 포트 |
+| [record_shape_codec_regression.py](storage/record_shape_codec_regression.py) | 핵심 | 불변 기록의 모든 필드·숫자 표기·빈 배열/객체·null 보존, Writer 중단과 손상 사전/참조/출력 상한 거부; native JSON/IO는 포트 |
 | [replay_segment_credit_regression.py](storage/replay_segment_credit_regression.py) | 핵심 | 실제 전투 출력·동결 세션의 구간/중복 본문 저장과 기존 누적 저장 비교, 상태/공개 DTO·8청크·단일 배치 재접속, 부분 ACK/순서/손상/컴팩션/인계/reader 롤백, 마지막 전투의 정확한 재사용·독립 복원·불일치 보존과 삭제 ACK; 스케줄러·일부 계정 의미·native IO/JSON은 포트 |
 | [storage_credit_observation_regression.py](storage/storage_credit_observation_regression.py) | 핵심 | 실제 진단 helper의 키별 UTF-8 바이트·4,000B 경계·Transact 2배·부재 키/페이지 추정, 비식별·128개 버킷 한도·generation 재설정과 계측 예외 격리; native JSON/clock/IO는 포트 |
 | [storage_credit_observation_gaps_regression.py](storage/storage_credit_observation_gaps_regression.py) | 핵심 | 문의 quota·분할 조회·실제 삭제 키/메서드, 우편 선출, 운영 목록 다음 페이지·요약·감사·영수증의 관측 누락과 삭제 전 읽기 실패의 가짜 삭제 방지; 계측 예외 시 기존 I/O 결과·호출 수 보존, native IO/clock/page는 포트 |
@@ -290,7 +306,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [level_up_monster_skill_regression.py](lifecycle/level_up_monster_skill_regression.py), [unique_selection_inheritance_regression.py](lifecycle/unique_selection_inheritance_regression.py) | 레벨업 스킬 후보, 고유 선택·승급·은퇴 전승 |
 | [operator_compensation_contract_regression.py](storage/operator_compensation_contract_regression.py), [run_history_size_regression.py](storage/run_history_size_regression.py) | 개인 보상 배송 계약, 탐험 기록 저장 크기 |
 | [combat_effect_lifetime_regression.py](ui/combat_effect_lifetime_regression.py), [passive_presentation_regression.py](ui/passive_presentation_regression.py), [skill_presentation_coverage_regression.py](ui/skill_presentation_coverage_regression.py), [skill_retirement_regression.py](ui/skill_retirement_regression.py), [unique_skill_edit_parent_regression.py](ui/unique_skill_edit_parent_regression.py) | 이펙트 수명·패시브·스킬 표시·폐기 스킬 이관·대원 상세 변경 |
-| [content_identity_compatibility_regression.py](storage/content_identity_compatibility_regression.py), [content_generation_extensibility.test.cjs](tooling/content_generation_extensibility.test.cjs), [content_extensibility_acceptance_regression.py](exploration/content_extensibility_acceptance_regression.py), [equipment_option_contract_regression.py](economy/equipment_option_contract_regression.py), [consumable_use_catalog_regression.py](economy/consumable_use_catalog_regression.py) | 소유 ID 미해석·던전/몬스터 확장·장비 옵션·소모품 차감·기믹·시작 버전 |
+| [content_identity_compatibility_regression.py](storage/content_identity_compatibility_regression.py), [content_generation_extensibility.test.cjs](tooling/content_generation_extensibility.test.cjs), [content_extensibility_acceptance_regression.py](exploration/content_extensibility_acceptance_regression.py), [dungeon_catalog_extension_regression.py](exploration/dungeon_catalog_extension_regression.py), [unique_behavior_extension_regression.py](exploration/unique_behavior_extension_regression.py), [gimmick_extension_contract_regression.py](exploration/gimmick_extension_contract_regression.py), [content_patch_resume_regression.py](exploration/content_patch_resume_regression.py), [owned_item_catalog_visibility_regression.py](ui/owned_item_catalog_visibility_regression.py), [equipment_option_contract_regression.py](economy/equipment_option_contract_regression.py), [consumable_use_catalog_regression.py](economy/consumable_use_catalog_regression.py) | 소유 ID 미해석·던전/몬스터 확장·10계열 전투 동등성·장비 옵션·소모품 차감·기믹·시작 버전 |
+| [shared_boss_incremental_regression.py](exploration/shared_boss_incremental_regression.py), [operator_reward_boundary_regression.py](storage/operator_reward_boundary_regression.py), [mail_initialization_recovery_regression.py](storage/mail_initialization_recovery_regression.py), [storage_credit_observation_gaps_regression.py](storage/storage_credit_observation_gaps_regression.py), [exploration_buffered_checkpoint_regression.py](storage/exploration_buffered_checkpoint_regression.py), [auto_archive_replay_reuse_regression.py](storage/auto_archive_replay_reuse_regression.py), [manual_buffered_replay_regression.py](storage/manual_buffered_replay_regression.py), [post_settlement_growth_response_regression.py](ui/post_settlement_growth_response_regression.py), [support_inbox_return_regression.py](ui/support_inbox_return_regression.py) | 병렬 작업 회귀를 실행 목록에 올려 스위트가 분류 누락으로 멈추지 않게 함 |
 | [monster_animation_regression.cjs](tooling/monster_animation_regression.cjs) | 원본 애니메이션·RUID 매핑 |
 
 기존 `storage/support_case_download_regression.cjs`·`support_case_html_regression.py`·`support_case_timeline_regression.cjs`는 실제 위치에 맞게 `storage`로 분류했다. `combat_death_presentation_regression.py`와 `first_escape_objective_regression.py`는 현재 호출되는 실제 메서드의 누락된 로드 의존성과 명시적 호스트 시계/오류 기록 포트만 보완하며 기존 판정은 유지한다.
