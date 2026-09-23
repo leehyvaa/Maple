@@ -43,4 +43,27 @@ function baseChance(monster) {
   if (!chance) throw Error('Unknown monster kind/grade: ' + monster.monsterId);
   return chance;
 }
-module.exports = {syncMonsterSkillDrops, baseChance};
+function validateMonsterSkillDrops(monsters, skills, drops) {
+  const skillByMonster = new Map(skills.map((skill) => [skill.monsterId, skill.skillId]));
+  const monsterIds = new Set(monsters.map((monster) => monster.monsterId));
+  if (skillByMonster.size !== monsters.length) throw Error("Monster skill coverage mismatch");
+  const baseSeen = new Set();
+  for (const row of drops) {
+    if (row.itemKind !== "SKILL_STONE") continue;
+    const skillId = skillByMonster.get(row.monsterId);
+    if (!monsterIds.has(row.monsterId) || !skillId) throw Error("Unknown monster skill drop: " + row.monsterId);
+    if (row.itemTemplateId !== "skill_stone." + skillId) {
+      throw Error("Skillbook link mismatch: " + row.monsterId + " " + row.entryId);
+    }
+    if (row.dropContext === "BASE") {
+      if (baseSeen.has(row.monsterId)) throw Error("Duplicate BASE skillbook: " + row.monsterId);
+      baseSeen.add(row.monsterId);
+    }
+  }
+  for (const monster of monsters) {
+    if (!baseSeen.has(monster.monsterId)) throw Error("Missing BASE skillbook: " + monster.monsterId);
+  }
+  return drops;
+}
+
+module.exports = {syncMonsterSkillDrops, validateMonsterSkillDrops, baseChance};

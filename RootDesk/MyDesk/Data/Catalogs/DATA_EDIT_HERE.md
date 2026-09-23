@@ -12,7 +12,7 @@
 
 `minor_remedy`·`major_remedy`는 신규 지급·판매·창고 표시·사용을 폐지했다. `ShopProductData`, `EntitlementProductData`, `GrowthItemCatalogData` 행은 비활성이고 퀘스트 보상에서도 제거했다. `ResourceLedgerData`의 두 ID는 구 저장 지갑·미수령 보상 호환용 `LEGACY` 항목으로만 유지하며 초기 지급·Maker 최소 지급·치료 효과는 없다. 기존 수량을 임의로 삭제하거나 ID를 재사용하지 않는다. 치료는 경상 귀환 회복 및 중상 치료소(무료 시간 치료 / 메소 즉시완료)를 사용한다.
 
-일반 슬롯용 몬스터 스킬 106종 소스는 예외적으로 `master/monster_skills.json`이 정본이다. 수정 후 `node tools/msw/builders/generate_monster_skills.cjs`로 `MonsterSkillData.csv`와 `MonsterDropData.csv`의 스킬북 드롭 행을 생성하고 `--check`로 일치를 확인한다. `parameters`와 Lv1 설명을 함께 수정한다. 연출 변경은 `Docs/plan/Monster_Skill_Active_RUID_Mapping.json`의 원본 animationclip 메타데이터도 갱신해야 하며, 생성기는 정지 이미지·RUID 중복·동일 프레임 집합과 매핑 불일치를 거부한다. `MonsterSkillCatalogLogic`이 서버 정의에 병합하고 일반 슬롯·등급별 보상 후보는 이 106종만 사용한다. `SkillCatalogData`는 구형 저장 ID 호환 정의로 유지한다.
+일반 슬롯용 몬스터 스킬 정본은 `master/monster_skills.json`이다. 현재 제품 행 수는 106이지만 그 숫자는 상한이 아니다. 수정 후 `node tools/msw/builders/generate_monster_skills.cjs --check`로 `MonsterSkillData.csv` 일치를 확인하고, 반영은 `--publish`다. 인수 없는 실행은 쓰지 않는다. `MonsterDropData.csv`는 직접 작성 정본이며 이 생성기는 읽고 스킬북 연결만 검사한다. `parameters`와 Lv1 설명을 함께 수정한다. 연출 변경은 `Docs/plan/Monster_Skill_Active_RUID_Mapping.json`의 원본 animationclip 메타데이터도 갱신해야 하며, 생성기는 정지 이미지·RUID 중복·동일 프레임 집합과 매핑 불일치를 거부한다. `acquisitionEnabled=false`는 신규 후보에서만 빠지고 보유 정의에서는 빠지지 않는다. `SkillCatalogData`는 구형 저장 ID 호환 정의로 유지한다.
 
 고유스킬은 `UniqueSkillEvolutionData.csv`의 10종 × Lv1~5 = 50행을 유지한다(0~4승급). 몬스터 스킬은 궁극 15종을 제외하고 `MonsterFullData.sourceGradeOrder`를 따라 1~4등급으로 분류하며, 현재 1~5등급 수는 44·23·17·7·15종이다. 레벨업 등급 확률은 `SkillGradeRollData.csv` 10행이 소유한다. 본인 등급 80% / +1등급 15% / +2등급 5%이고, 4등급 초과 확률은 4등급에 합산한다. 레벨업 후보는 같은 등급 몬스터 스킬을 동일 확률로 뽑으며 5등급 행은 로더에서도 금지한다. 교관 전수는 1~4등급 몬스터 스킬과 고유스킬을 허용하는 예외다. 고유 전승은 일반 슬롯에서도 ID·전수 레벨·출처를 보존하며 몬스터 스킬로 바꾸지 않는다. 구 저장의 일반 선택 대기 후보만 1~4등급 몬스터 스킬로 정규화한다.
 
@@ -217,7 +217,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 허용 op 32종과 각각의 필수 열은 부록 14의 이벤트 효과 표에 정본이 있습니다. 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
 `WEIGHTED_REWARD`는 하위 효과 행이 `parentSeq`로 부모 `seq`를 가리키고 `weight`로 추첨 가중치를 가집니다.
 
-위 파생 표와 알림을 재구성할 때는 `node tools/msw/builders/build_dungeon_hidden_boss_data.cjs`를 실행한 뒤 `node tools/msw/audit_canonical_dungeon_content.cjs`로 FK·커버리지·A/B 구성을 검사합니다.
+라이브 던전 정의는 `master/live_dungeon_catalog.json`이다. 기존의 `master/dungeons.json`은 다른 ID 체계의 reference라 덮어쓰지 않는다. 히든 보스 후보와 A/B 로케일 키는 던전 정본에 있고, 문구 문자열은 `LocaleAdventureData.csv`에만 있다. `build_dungeon_hidden_boss_data.cjs`는 더 이상 CSV를 쓰지 않는다. `MonsterDropData.csv`도 그 스크립트나 스킬 생성기가 다시 계산해 덮지 않는다. 반영은 `node tools/msw/builders/generate_content_datasets.cjs --check` 이후의 명시적 `--publish`와 `node tools/msw/audit_canonical_dungeon_content.cjs`다.
 
 봉인 이벤트(`evt_hidden_seal_*`) 80행은 그 및더가 생성합니다. 던전을 추가할 때는 CSV를 직접 늘리지 말고 및더의 `messages` 사전에 ko/en 문구 2줄을 추가한 뒤 재생성합니다.
 
@@ -355,7 +355,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 - `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
-- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 10계통/50단계와 `MonsterSkillData` 106종이다.
+- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData`와 `MonsterSkillData`다. 현재 제품은 고유 10계열×5단계와 몬스터 스킬 106종이며, 로더는 그 개수를 상한으로 두지 않는다. 계열은 5단계와 `behaviorKey` 필수 매개변수를 유지하고 `generationEnabled`로 신규 생성만 제한한다. 구형 이관 후보는 `SkillLegacyPoolData`에 고정되어 있어 계열이나 몬스터를 늘려도 같은 구형 입력의 결과가 바뀌지 않는다.
 - 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 10계열로 전환한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
@@ -379,7 +379,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `invasion.next`)을 실행하면 다음 수동·자동 탐험 1회의 첫 진행 틱에 차원 침략이 확정 발생한다. 반복 입력은 1회 예약을 유지하며 진행 중인 탐험에는 적용하지 않는다. 출발 실패·중복 요청은 예약을 소모하지 않고, 다음 출발 성공 시 소모한 뒤 이후 탐험은 기본 확률로 돌아간다.
 
-- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 106행, `MonsterDropData` 703행입니다. `ExplorationNumericRuleData` 315행, `CombatRuntimeRuleData` 93행, `AutoExplorationScoreRuleData` 159행이며 `DataSetManifestData`와 함께 검사합니다.
+- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 106행, `MonsterDropData` 703행입니다. `ExplorationNumericRuleData` 326행, `CombatRuntimeRuleData` 93행, `AutoExplorationScoreRuleData` 159행이며 `DataSetManifestData`와 함께 검사합니다. 공유 보스 슬롯·틱 환산·위협 전환은 `SHARED_BOSS_*` 행입니다.
 
 - 몬스터 원본: `master/monsters.json`의 invader_g1~g4_scout/raider/elite 각 등급 3종. 생성된 `MonsterFullData.csv`를 런타임이 읽습니다. 원본 HP·공격력에 INVASION_MONSTER_STAT_BP=15000을 한 번 적용합니다.
 - `MonsterDropData.csv`: 침략 일반·엘리트는 BASE의 dimension_crystal_fragment MATERIAL 500bp, minQuantity=maxQuantity=등급별 3/5/10/15. boss_dimensional_*는 BASE dimension_crystal CURRENCY 10000bp·1개입니다. 이 전용 행들은 기존 스킬석·숙련의 돌 드롭 커버리지 예외이며 다른 드롭을 섞지 않습니다.

@@ -223,8 +223,11 @@ script EquipmentCatalogLogic extends Logic
 				or entry.power_score == nil or entry.power_score <= 0 or type(entry.options) ~= "table" then
 				return nil
 			end
-			for _, option in ipairs(entry.options) do
-				if type(option) ~= "table" or type(option.op) ~= "string" or option.op == "" then
+			for key, _ in pairs(entry.options) do
+				if type(key) ~= "number" then return nil end
+			end
+			for index, option in ipairs(entry.options) do
+				if not _EquipmentOptionContractLogic:ValidateOption(templateId, index, option) then
 					return nil
 				end
 			end

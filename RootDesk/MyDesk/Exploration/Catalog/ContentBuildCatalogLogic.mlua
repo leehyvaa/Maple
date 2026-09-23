@@ -1,0 +1,41 @@
+@Logic
+script ContentBuildCatalogLogic extends Logic
+
+	property string ContentBundleId = ""
+	property string PatchPolicyId = ""
+	property boolean IsReady = false
+
+	method boolean EnsureLoaded()
+		-- One authored bundle row. Missing data stays unknown instead of borrowing today's constant.
+		if self.IsReady then return true end
+		local data = _DataService:GetTable("ContentBuildData")
+		if data == nil or data:GetRowCount() ~= 1 then
+			log_error("DE-CONTENT BUILD_ROW_COUNT_INVALID")
+			return false
+		end
+		local bundleId = data:GetCell(1, "contentBundleId") or ""
+		local policyId = data:GetCell(1, "patchPolicyId") or ""
+		if bundleId == "" or policyId == "" then
+			log_error("DE-CONTENT BUILD_ROW_INVALID")
+			return false
+		end
+		self.ContentBundleId = bundleId
+		self.PatchPolicyId = policyId
+		self.IsReady = true
+		log("DE-CONTENT BUILD_READY policy=" .. policyId)
+		return true
+	end
+
+	method string GetContentBundleId()
+		-- Returns the authored bundle id, or an explicit unknown marker when the catalog is absent.
+		if not self:EnsureLoaded() then return "LEGACY_UNKNOWN" end
+		return self.ContentBundleId
+	end
+
+	method string GetPatchPolicyId()
+		-- Names the current partial-freeze policy. It does not freeze future combats at departure.
+		if not self:EnsureLoaded() then return "LEGACY_UNKNOWN" end
+		return self.PatchPolicyId
+	end
+
+end

@@ -9,9 +9,8 @@ function table(name) {
   return readCsv(path.join(OUT, `${name}.csv`));
 }
 
-function write(name, headers, rows) {
-  const target = path.join(OUT, `${name}.csv`);
-  fs.writeFileSync(target, serializeCsv(headers, rows, existingTextFormat(target, { bom: true })), "utf8");
+function write(name) {
+  throw new Error(`REFUSING_WRITE ${name}: dungeon canonical data owns hidden-boss pools and MonsterDropData is hand-authored`);
 }
 
 const messages = {

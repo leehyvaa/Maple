@@ -461,16 +461,38 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table UseMasteryStones(table characterIn, table spends, integer expectedVersion, string operationId)
+		-- Existing callers spend the original mastery stone id.
+		return self:UseMasteryItem(characterIn, _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
+			spends, expectedVersion, operationId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string MasterySpendFingerprint(string itemId, table character, table spends)
+		-- Bounded comparison key for one request. It is not a second inventory.
+		local parts = { itemId or "", character ~= nil and (character.characterId or "") or "" }
+		for _, spend in ipairs(spends or {}) do
+			table.insert(parts, tostring(spend.slot or "") .. ":" .. tostring(spend.count or 0))
+		end
+		return table.concat(parts, "|")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UseMasteryItem(table characterIn, string itemId, table spends, integer expectedVersion, string operationId)
 		local character = characterIn
-		-- Spends mastery stones across several slots as one atomic operation: the popup lets the
-		-- player distribute stones over every row and press confirm once, so splitting this into
-		-- per-slot requests would make each one race the previous one's version bump. The totals
-		-- are revalidated here rather than trusted, because the popup previews the spend locally.
+		-- Spends the requested mastery item. Experience still comes from MASTERY_STONE_EXP.
 		local data = self:CreateWorkingCopy()
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
-		if data.appliedOps[operationId] == true then
+		local fingerprint = self:MasterySpendFingerprint(itemId, character, spends)
+		local binding = data.itemUseBindings ~= nil and data.itemUseBindings[operationId] or nil
+		if data.appliedOps[operationId] == true and type(binding) ~= "table" then
+			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
+		end
+		if type(binding) == "table" then
+			if binding.fingerprint ~= fingerprint then
+				return { ok = false, code = "REQUEST_CONFLICT", mutated = false, version = data.dataVersion }
+			end
 			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
 		end
 		if data.dataVersion ~= expectedVersion then
@@ -479,11 +501,16 @@ script PlayerInventoryComponent extends Component
 		if character == nil then
 			return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
+		local use = _ItemUseCatalogLogic:Resolve(itemId)
+		if use == nil or use.enabled ~= true or use.useKind ~= "MASTERY"
+			or use.parameterSource ~= "SKILL_SYSTEM_RULE" or use.parameterKey ~= "MASTERY_STONE_EXP" then
+			return { ok = false, code = "ITEM_USE_REJECTED", mutated = false, version = data.dataVersion }
+		end
 		local planned = _SkillMasteryProgressPolicyLogic:PlanStoneSpend(character, spends)
 		if not planned.ok then
 			return { ok = false, code = planned.code, mutated = false, version = data.dataVersion }
 		end
-		local stoneId = _SkillMasteryProgressPolicyLogic:GetStoneItemId()
+		local stoneId = itemId
 		if (data.stackables[stoneId] or 0) < planned.total then
 			return { ok = false, code = "MASTERY_STONE_LOW", mutated = false, version = data.dataVersion,
 				balance = data.stackables[stoneId] or 0 }
@@ -494,6 +521,8 @@ script PlayerInventoryComponent extends Component
 		end
 		data.stackables[stoneId] -= planned.total
 		data.appliedOps[operationId] = true
+		data.itemUseBindings = data.itemUseBindings or { schemaVersion = 1 }
+		data.itemUseBindings[operationId] = { itemId = itemId, fingerprint = fingerprint }
 		data.dataVersion += 1
 		data.lastActionId = operationId
 		self:RestorePayload(_HttpService:JSONEncode(data))

@@ -163,15 +163,19 @@ function parseGenerationArgs(argv, options) {
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--dry-run") {
-      invariant(!selected, "Choose only one of --dry-run, --staging-dir, or --publish");
+      invariant(!selected, "Choose only one of --dry-run, --check, --staging-dir, or --publish");
       selected = true;
       mode = "dry-run";
+    } else if (arg === "--check") {
+      invariant(!selected, "Choose only one of --dry-run, --check, --staging-dir, or --publish");
+      selected = true;
+      mode = "check";
     } else if (arg === "--publish") {
-      invariant(!selected, "Choose only one of --dry-run, --staging-dir, or --publish");
+      invariant(!selected, "Choose only one of --dry-run, --check, --staging-dir, or --publish");
       selected = true;
       mode = "publish";
     } else if (arg === "--staging-dir") {
-      invariant(!selected, "Choose only one of --dry-run, --staging-dir, or --publish");
+      invariant(!selected, "Choose only one of --dry-run, --check, --staging-dir, or --publish");
       invariant(argv[index + 1], "--staging-dir requires a path");
       selected = true;
       mode = "staging";
@@ -248,7 +252,10 @@ function publishTransaction(liveDir, entries, label) {
 
 function finalizeOutputs(options) {
   const entries = normalizedOutputEntries(options.liveDir, options.outputs);
-  if (options.mode.mode === "staging") {
+  if (options.mode.mode === "check") {
+    const changed = entries.filter((entry) => entry.changed).map((entry) => entry.relativePath);
+    if (changed.length > 0) throw new Error(`CHECK_DIFF ${changed.join(",")}`);
+  } else if (options.mode.mode === "staging") {
     writeStagingDirectory(options.mode.stagingDir, entries);
   } else if (options.mode.mode === "publish") {
     publishTransaction(options.liveDir, entries, options.label || "dataset-generation");

@@ -136,10 +136,8 @@ function buildOperation(row, childrenBySeq) {
   return operation;
 }
 
-const effectTable = readCsv(path.join(DATA, "EventEffectData.csv"));
-const choiceTable = readCsv(path.join(DATA, "EventChoiceData.csv"));
-
-const { childrenBySeq } = validateEffectTable(effectTable, choiceTable);
+function buildEventChoicePlan(effectTable, choiceTable) {
+  const { childrenBySeq } = validateEffectTable(effectTable, choiceTable);
 
 const byChoicePhase = new Map();
 for (const row of effectTable.rows) {
@@ -159,16 +157,31 @@ const rebuilt = choiceTable.rows.map((choice) => {
   return next;
 });
 
-const target = path.join(DATA, "EventChoiceData.csv");
-const text = serializeCsv(choiceTable.headers, rebuilt, existingTextFormat(target, { bom: true }));
-const drift = rebuilt.filter((row, index) => Object.values(PHASE_TO_COLUMN)
-  .some((column) => JSON.stringify(JSON.parse(row[column] || "[]")) !== JSON.stringify(JSON.parse(choiceTable.rows[index][column] || "[]"))));
-
-if (process.argv.includes("--publish")) {
-  fs.writeFileSync(target, text, "utf8");
-  console.log(`EVENT_EFFECT_BUILD_PUBLISHED choices=${rebuilt.length} effectRows=${effectTable.rows.length}`);
-} else {
-  console.log(`EVENT_EFFECT_BUILD_DRYRUN choices=${rebuilt.length} effectRows=${effectTable.rows.length} contentDrift=${drift.length}`);
+  const target = path.join(DATA, "EventChoiceData.csv");
+  const text = serializeCsv(choiceTable.headers, rebuilt, existingTextFormat(target, { bom: true }));
+  const drift = rebuilt.filter((row, index) => Object.values(PHASE_TO_COLUMN)
+    .some((column) => JSON.stringify(JSON.parse(row[column] || "[]")) !== JSON.stringify(JSON.parse(choiceTable.rows[index][column] || "[]"))));
+  return { text, drift, rebuilt, effectRows: effectTable.rows.length };
 }
 
-module.exports = { validateEffectTable };
+function runEventEffectBuilder(argv) {
+  const effectTable = readCsv(path.join(DATA, "EventEffectData.csv"));
+  const choiceTable = readCsv(path.join(DATA, "EventChoiceData.csv"));
+  const plan = buildEventChoicePlan(effectTable, choiceTable);
+  const target = path.join(DATA, "EventChoiceData.csv");
+  if (argv.includes("--publish")) {
+    fs.writeFileSync(target, plan.text, "utf8");
+    console.log(`EVENT_EFFECT_BUILD_PUBLISHED choices=${plan.rebuilt.length} effectRows=${plan.effectRows}`);
+  } else if (argv.includes("--check")) {
+    if (fs.readFileSync(target, "utf8") !== plan.text || plan.drift.length > 0) {
+      throw new Error(`EVENT_EFFECT_CHECK_FAILED drift=${plan.drift.length}`);
+    }
+    console.log(`EVENT_EFFECT_BUILD_CHECK choices=${plan.rebuilt.length} effectRows=${plan.effectRows} drift=0`);
+  } else {
+    console.log(`EVENT_EFFECT_BUILD_DRYRUN choices=${plan.rebuilt.length} effectRows=${plan.effectRows} contentDrift=${plan.drift.length}`);
+  }
+  return plan;
+}
+
+if (require.main === module) runEventEffectBuilder(process.argv);
+module.exports = { validateEffectTable, buildEventChoicePlan, runEventEffectBuilder };
