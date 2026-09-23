@@ -89,17 +89,25 @@ UNKNOWN은 중단·불확실 결과다. reconcile은 현재 큐/보존 영수증
 opsrestrict <ProfileCode> read
 opsrestrict <ProfileCode> MARKET 24 "case-id 확인된 사유"
 opsrestrict <ProfileCode> MARKET 0 "case-id 해제 사유"
-opsrole self OPERATIONS "출시 운영 담당 지정"
-opsrole <UserId> READ "조회 담당자 지정"
-opsrole <UserId> SUPPORT "문의 담당자 지정"
-opsrole <UserId> REVOKE "담당 업무 종료"
+opsrole <친구 ProfileCode> SECURITY_ADMIN "공동 개발 관리자 지정"
+opsrole <ProfileCode> READ "조회 담당자 지정"
+opsrole <ProfileCode> SUPPORT "문의 담당자 지정"
+opsrole <ProfileCode> OPERATIONS "라이브 운영 담당자 지정"
+opsrole <ProfileCode> PLAYER_OPS "계정 조치 담당자 지정"
+opsrole <ProfileCode> AUDITOR "운영 감사 담당자 지정"
+opsrole <ProfileCode> SECURITY_REVOKE "보안 관리자 직위 해제"
+opsrole <ProfileCode> REVOKE "담당 업무 전체 종료"
 ```
 
 게임 제한은 MARKET/SHOP/EQUIPMENT의 지정된 **신규 업무**에만 적용하며 0시간은 해제, 최대 720시간이다. 증거·사유를 남기고 재확인한다. 다른 인스턴스 정책 캐시는 최대 30초 뒤 반영된다. 유료 지급·정산·우편 수령·복구는 제한 대상이 아니다. 로그인 금지·강제 퇴장·플랫폼 제재 기능이 아니다.
 
-고정 제작자 ProfileCode `QlJpXE`만 역할을 지정한다. 기본 고정 역할은 OPERATOR_READ/ACCOUNT_READ/SUPPORT_READ이며 변경 권한은 명시적으로 부여해야 한다. READ는 이 3개, SUPPORT는 SUPPORT_WRITE 추가, OPERATIONS는 문의 변경·개인/공용 우편·운영 플래그/공지/이벤트·게임 업무 제한을 추가한다. REVOKE는 명부 권한을 끈다. 고정 제작자는 조회 기본 역할이 남으며 그 역할 자체를 제거하려면 설정 변경 배포가 필요하다. 오래되거나 실패한 명부 읽기로 변경 권한을 인정하지 않는다. Maker의 개발 권한과 게시 권한은 다르다.
+게시 환경에서 최초 제작자 ProfileCode `QlJpXE`가 운영 기능을 처음 요청하면 공유 `roster:v2` 명부가 자동 생성되고 해당 계정이 `SECURITY_ADMIN + OPERATIONS`가 된다. 이 값은 최초 생성에만 쓰인다. 명부가 존재하면 제작자도 저장된 역할만 따르며 `REVOKE` 뒤 자동 복구되거나 소스 폴백으로 권한을 얻지 않는다. 기존 v1 사용자별 명부는 해당 운영자가 로그인할 때 ProfileCode 기준 v2 항목으로 자동 이관한다.
 
-모든 명령은 기존 서버 허용 목록·권한·시도/결과 감사 경계를 통과한다. 감사 기록이 시작되지 않으면 명령을 실행하지 않는다. 콘솔 변경 명령은 같은 내용을 두 번 실행해 확인한다. 각 업무 자료에는 담당자·시각·사유/참조가 남는다. 감사 결과가 PENDING이면 실제 업무가 실패했다고 단정하거나 다시 지급하지 않는다.
+첫 공동 `SECURITY_ADMIN`은 제작자가 위 명령을 한 번 실행하면 즉시 등록된다. 보안 관리자가 이미 두 명 이상인 상태에서 새 보안 관리자를 추가하면 첫 명령은 `ADMIN_APPROVAL_PENDING`을 반환하고, **7일 안에 다른 SECURITY_ADMIN이 같은 대상에 같은 명령을 실행**해야 등록된다. 활성 보안 관리자의 `SECURITY_REVOKE` 또는 전체 `REVOKE`도 첫 명령이 `ADMIN_REVOKE_APPROVAL_PENDING`을 반환하며 다른 보안 관리자의 같은 명령으로 확정한다. 따라서 탈취된 관리자 한 명만으로 다른 관리자를 제거하거나 새 관리자를 만들 수 없다. 같은 관리자가 반복해도 승인 수가 늘지 않으며, 첫 승인자가 그 전에 해임·만료되면 승인은 새 첫 요청으로 다시 시작한다. `SECURITY_REVOKE`는 보안 관리자 직위만 제거하고 기존 운영 역할은 유지한다. `REVOKE`는 모든 역할을 중지한다. 마지막 활성 SECURITY_ADMIN의 직위 해제·전체 해임은 `LAST_SECURITY_ADMIN`으로 거절된다.
+
+READ는 기본 조회, SUPPORT는 문의 변경, OPERATIONS는 문의·우편·플래그·공지·이벤트·게임 업무 제한, PLAYER_OPS는 보상 우편·자산 회수, AUDITOR는 전체 감사·원본 계정 조회 권한이다. SECURITY_ADMIN은 이 권한과 역할 관리 권한을 모두 가진다. 일반 역할 지정은 한 명의 SECURITY_ADMIN으로 충분하며 대상의 기존 일반 역할을 새 역할로 교체한다. 오래되거나 실패한 명부 읽기로 권한을 인정하지 않는다. Maker의 개발 권한과 게시 권한은 다르다.
+
+모든 명령은 기존 서버 허용 목록·권한·시도/결과 감사 경계를 통과한다. 감사 기록이 시작되지 않으면 명령을 실행하지 않는다. 변경 뒤에는 결과 코드와 현재 상태를 다시 조회해 확인한다. SECURITY_ADMIN 승격·해임의 두 번째 승인은 위 규칙대로 다른 관리자가 수행한다. 각 업무 자료에는 담당자·시각·사유/참조가 남는다. 감사 결과가 PENDING이면 실제 업무가 실패했다고 단정하거나 다시 지급하지 않는다.
 
 ## 감시·비용·보존
 

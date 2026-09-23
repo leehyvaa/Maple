@@ -54,7 +54,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | QuestProgress | 공식 퀘스트 진행·주기·보상 수령 상태 |
 | AchievementProgress | 업적 진행·주기·보상 수령 상태 |
 | GeneralMail | 일반·전역 우편과 읽음·수령 상태 |
-| GameplayFactOutbox | 도메인 commit 뒤 퀘스트·업적에 전달할 bounded gameplay fact outbox |
+| GameplayFactOutbox | 사실 전달·중복 방지용 bounded gameplay fact outbox. 자동 정산은 보상과 동일 commit에 반영 가능 |
 | League | 원정대 리그 시즌·순위·고정 상대 로스터·진행권·열린 경기 계약 |
 
 로그인 시 PlayerDBManager가 위 key를 일괄 로드해 메모리 cache를 만들고, 모든 migration과 교차 검증이 끝난 뒤에만 load gate를 연다.
@@ -159,6 +159,8 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 | ActiveRun / GameplayFactOutbox | DRAIN | 진행/보상/전달 중 작업을 먼저 종료 또는 정산 |
 | Squads / RunHistory / QuestProgress / AchievementProgress / GeneralMail / League | REVIEW | 정책 확정 전 자동 삭제 불가 |
 
+GeneralMail의 `REVIEW`는 계정 리셋 정책 분류다. 운영 중 저장 경계는 별도로 고정되어 있다. 활성 우편과 welcome/global campaign 배송 증거는 보존하고, 수령·만료·철회된 표시용 본문은 30일·최대 32건·GeneralMail 24,576바이트 경고 한도 안에서 가장 오래된 항목부터 정리한다. personal/frozen 로컬 배송 영수증은 공유 배송 큐에서 ACK되어 pending 목록에서 빠진 뒤에만 제거한다. 신규 우편이 표시 이력을 정리한 뒤에도 경고 한도를 넘으면 저장 전에 `MAILBOX_STORAGE_LIMIT`로 거절한다.
+
 ### 4.7 향후 리셋 구현 과제 (미구현)
 
 계정/도메인/이력 구분에 더해 `PersistenceRecoveryLogic`가 변경을 저장하는 로그인 마이그레이션 전에 릴리스별 원본을 보관한다. 원본 도메인과 참조 체크포인트·리플레이를 별도 키에 복사하고 재조회한 뒤 manifest를 마지막에 저장한다. 실패하면 계정 마이그레이션은 저장하지 않는다. 전체 계정·오프라인 계정 일괄 적용, 리셋 ID별 진행 원장, 중단 후 재개, 우편 재지급의 중복 방지는 별도 구현 대상이다. `ReadSnapshot`은 복구 검토용 원본을 반환하며, 결제·전역 시장·우편 기록을 대조하지 않고 과거 계정을 덮는 기능은 제공하지 않는다. 절차와 검증 범위는 `Docs/Operations/Live_Release_Hardening.md`를 따른다.
@@ -209,7 +211,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 ### 5.4 PendingJobs
 
 - 자동 탐험은 소대별 항목으로 저장한다.
-- dungeonId, 지침, 출전 대원 snapshot 참조, 시작 시각 `startedAtUtcMs`, 상태, 결과 참조를 가진다. 신규 자동 탐험은 RUNNING/result.PENDING 및 `liveAuto=true`로 저장한다. `liveCheckpoint`는 서버 전용 분할 저장 참조이고 `pendingBattleId`·`takeoverRequested`·`lastLiveAction`·`version`으로 재생 확인과 전환을 제어한다. `completeAtUtcMs` 없이 행동마다 고정 snapshot의 진행 상태를 저장하며 완료 후 CLAIMABLE이 된다.
+- dungeonId, 지침, 출전 대원 snapshot 참조, 시작 시각 `startedAtUtcMs`, 상태, 결과 참조를 가진다. 신규 자동 탐험은 RUNNING/result.PENDING 및 `liveAuto=true`로 저장한다. `liveCheckpoint`는 서버 전용 inline 본문 또는 분할 저장 참조이고 `pendingBattleId`·`takeoverRequested`·`lastLiveAction`·`version`으로 재생 확인과 전환을 제어한다. `completeAtUtcMs` 없이 행동마다 고정 snapshot의 진행 상태를 서버 메모리에 반영한다. 변경분은 주기·업무·퇴장 저장으로 확정하며 종료 저장과 재생 확인 후 CLAIMABLE이 된다.
 - 신규 live 자동 작업은 취소로 초기화하지 않는다. 수동 인계는 미확인 전투가 없는 미종료 상태에서 `PendingJobs` 항목 제거·`ActiveRun` 생성·대원 잠금을 함께 저장하며, 리그 작업이면 현재 경기 모드도 같은 트랜잭션으로 변경한다. 기존 비-live 자동 작업에만 종전 취소 규칙을 적용한다.
 - 완료·수령·취소는 동일 action의 재요청으로 두 번 적용되지 않는다.
 - 치료 `HEAL_LIGHT`·`HEAL_HEAVY`는 `RUNNING`·`READY` 동안 슬롯을 점유한다. `ClinicSlotPolicyLogic`이 최대 5개를 관리하고, 수령·취소로 빈자리를 만든다. 슬롯 번호가 없는 과거 작업은 `jobId` 순서로 빈자리에 배치하며 기존 작업을 삭제하지 않는다. 클라이언트가 지정한 자리와 서버 작업 생성 결과를 같은 PendingJobs 저장에 반영한다.
@@ -445,7 +447,29 @@ RunHistory의 summary는 빈 보상 하위 테이블을 생략하는 JSON-safe �
 
 RunHistory는 `RUN_HISTORY_TEXT_KEYS_1`의 68개 고정 속성 별칭을 재사용한다. 현재 `RUN_HISTORY_ROWS_1` 저장은 reportFacts·summary.items의 반복 행 설명과 숫자 값을 분리한 `rowFormat=1`과 별칭만 적용한 `rowFormat=0` 중 작은 쪽을 선택한다. 논리 schemaVersion=1·최근 20건·summary와 전체 reportFacts·삭제 예약은 그대로 유지하며 클라이언트에는 복원된 논리 JSON을 전달한다. 기존 별칭 없는 JSON은 DecodePayloads/HydrateLogical 경로에서 `UNWRAPPED`, 기존 TEXT_KEYS_1 wrapper는 `CODEC_UPGRADE` 재작성 대상으로 분류한다. 새 형식의 행 참조·별칭 지문·논리 크기 검증에 실패하면 부트스트랩은 상태 반영·저장 배치 진행 전에 중단한다. 새로운 저장은 코덱 적용 후 크기로 경고 24576/최대 30720바이트를 검사하며, 여전히 한도를 넘는 내용은 생략하지 않고 저장 실패와 기존 UoW 복원으로 처리한다. 이 코덱은 가능한 모든 보상 조합의 크기 상한을 보장하지 않는다.
 
+### 계정 도메인의 무손실 압축
+
+`PersistencePayloadCodecLogic.EnableAccountPacked8191Writes=true`는 Inventory / Characters / AchievementProgress의 기존 저장 문자열을 공용 Packed8191 엔진으로 압축한다. 저장 키·논리 schema·registry의 public codecId는 유지하고, 실제 `ceil(UTF8Bytes/4000)` 값이 감소할 때만 각각 `INVENTORY_PACKED_8191_1` / `CHARACTERS_PACKED_8191_1` / `ACHIEVEMENT_PROGRESS_PACKED_8191_1` 포장을 선택한다. Characters는 기존 별칭 JSON을, 나머지는 기존 원문 JSON을 압축한다. 추가 키·읽기·트랜잭션 분할은 없다.
+
+Reader는 도메인과 내부 코덱·schema를 대조하고 기존 Packed8191의 필드·체크섬·Base64·크기/작업 제한을 유지한다. 다른 도메인, 재귀 포장, 손상 입력은 로드 실패로 처리한다. Writer를 끄더라도 새 값을 계속 읽으며, 포장 유무만으로 로그인 재작성을 요구하지 않는다. 기존 데이터는 정상적인 dirty 저장 시에만 새 표현으로 바뀐다. 운영 조회·복구도 공용 DecodePayload 경로를 사용한다.
+
 ### 탐험 전투 재생과 분할 체크포인트
+
+`EnableRecordShapeWrites=true`는 확정된 `EXPLORATION_RUN_RECORDS_V1`, 자동 전투 묶음, 수동 단일 전투 본문의 반복 속성 구조·문자열을 본문 내부 사전에 저장한다. `PersistenceRecordShapeCodecLogic`의 `EXPLORATION_RECORD_SHAPES_1`과 그 Packed8191 포장 `EXPLORATION_RECORD_PACKED_8191_1`을 기존 표현과 비교하여 크레딧 구간이 낮아질 때만 사용한다. 공용 ActiveRun Reader에서 원래 JSON으로 복원한 뒤 기존 job/run binding과 상태 검증을 수행한다. 일반 진행·고정 입력·계정 상태에는 구조 사전을 적용하지 않는다.
+
+JSON 문법은 네이티브 파서로 검증하고, 사전 변환은 원문 토큰으로 수행하여 미등록 필드·이벤트 순서·숫자 표기·문자열 escape·null·빈 배열/객체를 보존한다. 입력/출력 최대 280000바이트, 최대 80000노드, Reader 깊이 64/Writer 깊이 60, 512개 구조, 구조별 256개 키, 키 토큰 1024바이트, 공유 문자열 4096개로 제한한다. 사전 인덱스·키 중복·필드 수·펼친 크기·최종 기록 종류를 검사하며 제한 초과 Writer는 기존 표현을 유지한다. 새 Reader는 두 Writer 플래그를 꺼도 유지한다. 저장 빈도·30초 체크포인트·보상 원자성·영수증과 불확실 저장 차단은 변경하지 않는다.
+
+`BufferExplorationEnabled=true`인 일반 수동·자동 진행은 서버 메모리에서 처리한다. 변경분은 30초 타이머·업무 저장·UserLeaveEvent에서 저장한다. 출정 비용·종료·수동 전환·정산·영수증은 즉시 저장하며 다른 업무에도 dirty 탐험을 포함한다. 서버 장애는 마지막 성공한 체크포인트로 되돌아간 뒤 같은 던전을 이어가는 계약이다. 실패/지연 시 30초보다 더 되돌아갈 수 있다.
+
+`FixedSessionWritesEnabled=true`는 자동 세션의 `EXPLORATION_FIXED_RUN_V1` 본문을 별도 불변 청크에 저장한다. graph·동결 레이아웃/정의·파티 순서/스냅샷·normalized 중 현재 값과 정확히 같은 필드만 `fixedRunOmissions`로 표시한다. 달라진 값과 알 수 없는 필드는 진행 본문에 남긴다. 읽기는 jobId/형식/참조를 검증하고 저장 원문으로 복원하며, 누락 시 재생성하지 않고 실패한다. 수동 ActiveRun의 전체 진행 본문은 기존 코덱을 유지한다. writer를 꺼도 V2·고정 본문 reader는 유지한다.
+
+`RunRecordWritesEnabled=true`와 버퍼 진행이 켜져 있으면 `runRecordManifest`가 `EXPLORATION_RUN_RECORDS_V1` 불변 본문을 참조한다. 각 구간은 `jobId`, `firstTraceIndex`, 새 `decisionTrace` 행, 변경된 파티 `lastCombatReplay`를 보존한다. 저장된 앞부분과 정확히 같은 경우에만 재사용하며, 기존 행 변경·최대 8구간/총 8청크 초과 시 전체 기록을 새 독립 본문으로 합친다. trace는 dense 배열 최대 16384행, 파티 binding은 최대 64개이며 누락·다른 job·잘못된 순서·중복 prefix는 복원 전에 차단한다. 서버 전용 `_runRecordSnapshot`은 영속 본문·클라이언트 응답에서 제외한다. 내용 축약·재시뮬레이션은 없으며 수동 인계 시 전체를 복원한다. 새 본문 → 소유 체크포인트 성공 뒤 이전 참조 차집합을 삭제하고, 저장 응답이 불확실하면 양쪽을 남긴다. writer를 꺼도 V3 reader는 유지한다.
+
+출정 직후 steps=0·기록 최대 1행·완료 파티 리플레이 없음·이전 기록 참조 없음이면 시작 기록을 초기 main에 유지해 별도 키의 최소 1크레딧을 쓰지 않는다. 다음 진행 저장부터 분리할 수 있다. 빈 선택 필드의 생략은 기존 `CopyJsonSafe` 계약을 따르며 보존 비교는 그 저장 대상 논리값을 기준으로 한다.
+
+`CompactSettledCheckpointsEnabled=true`는 AUTO_SETTLEMENT Transact에서만 완료 inline 본문을 외부화한다. 본문 1회 저장 비용보다 최종 PendingJobs의 2배 과금 절감량이 큰 경우에만 기존 물리 참조로 바꾼다. 본문은 그대로이며, 소유 저장 전에 실패하면 미게시 본문만 정리하고 소유 저장 결과가 불확실하면 복구용으로 보존한다. `CombineAutoFactsEnabled=true`는 QuestProgress·AchievementProgress를 자동 정산 UoW에 포함해 `PrepareDrain`의 진행도·중복 영수증을 보상과 한 트랜잭션에 저장한다. 정산 재요청의 재지급 방지와 다른 업무의 별도 Drain은 유지한다.
+
+자동 정산은 이미 저장된 전체 전투 구간을 `liveReplayManifest`로 재사용한다. 직접 기록은 schemaVersion=4이며 큰 기록의 schemaVersion=3 manifest에도 같은 참조를 보관한다. `LoadArchive`는 기존 schemaVersion=2 논리 결과를 복원한다. 정산 owner commit과 `replayArchiveOwnsLiveChunks` 인계를 함께 확정하고, 이후 live SETTLEMENT는 archive 소유 이력에 의존하지 않는다. 일반 ACK는 전투 청크를 남기며 기존 7일 보존 종료에 archive가 정리한다. 삭제 실패 시 manifest를 보존한다.
 
 `PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes=true`가 현재 기본값이다. ActiveRun의 기존 v4 별칭 JSON을 무손실 압축하되 실제 4000바이트 단위 크레딧 구간이 낮아질 때만 `ACTIVE_RUN_PACKED_8191_1`을 선택한다. 작은 값·압축 이득이 없는 값·작업량/크기 상한을 넘는 값은 기존 형식을 유지한다. 입력 상한 280000바이트, 탐색 창 8191바이트, 후보 4개와 작업량 1000000 제한을 유지한다. 읽을 때 envelope 필드·길이·체크섬·Base64·내부 코덱을 검증하고 중첩 포장이나 다른 도메인으로의 사용을 거부한다. 체크섬은 손상 검출용이며 권한 판정을 대신하지 않는다. writer를 끄더라도 이미 저장된 packed 값을 읽는 reader는 유지한다. v4 writer는 유지하고 v5 writer는 비활성 상태다.
 
@@ -455,23 +479,23 @@ RunHistory는 `RUN_HISTORY_TEXT_KEYS_1`의 68개 고정 속성 별칭을 재사�
 
 체크섬도 8바이트씩 합산하고 Base64 인코딩은 한 번에 3바이트를 읽어 64개 문자 표를 재사용한다. 복원기는 256개 바이트 문자를 재사용하며 512바이트마다 Adler 합을 나머지 연산으로 줄인다. 정수 정밀도·기존 체크섬·압축 바이트열·오류 검사는 유지한다. `DecodePayload`는 현재 writer의 정확한 헤더인 경우 payload JSON 구간을 따로 파싱해 검증한 뒤 그 원문에서 별칭을 복원하여 스칼라마다 다시 직렬화하는 비용을 줄인다. 비표준 헤더·추가/중복 envelope 필드·Unicode escape가 있는 저장본은 기존 `EncodeJsonTable` 경로로 처리한다.
 
-수동 전투의 ActiveRun.run.pendingBattle은 battleId와 서버 전용 storageKey를 보관한다. 재생 원문은 `battle-replay:<battleId>`에 먼저 저장하고, 참조와 전투 결과를 같은 ActiveRun commit으로 확정한 뒤 공개한다. 원문은 JSON-safe 정규화 후 290000바이트 이하만 허용하며 ACK commit 성공 후 삭제한다. ACK는 `lastAcknowledgedBattleId`를 남기고 피해·화물 변경을 반복하지 않는다.
+수동 전투의 ActiveRun.run.pendingBattle은 battleId와 서버 전용 storageKey를 보관한다. 일반 진행은 서버 메모리의 결과·원문으로 응답한다. ActiveRun을 저장할 때 필요한 `battle-replay:<battleId>` 원문을 먼저 저장한 뒤 참조와 전투 결과를 확정한다. 원문은 JSON-safe 정규화 후 290000바이트 이하만 허용하며 ACK를 반영한 ActiveRun 저장 확인 후 삭제한다. 아직 저장하지 않은 원문은 ACK 뒤 DB에 만들지 않는다. ACK는 `lastAcknowledgedBattleId`를 남기고 피해·화물 변경을 반복하지 않는다.
 
-`ExplorationBattleReplayPersistenceLogic.Load`는 플레이어 엔티티의 `PlayerRunStateComponent._T.pendingBattleReplay` 한 항목에 읽기·schema/runId/battleId 검증을 통과한 불변 기록을 보관한다. ProfileCode·runId·battleId·storageKey가 모두 일치하는 재조회만 DB 읽기를 생략하며 결과는 항상 분리 복사한다. 실패는 재조회하고, `RestorePayload`가 ACK·재수화·롤백 때 캐시를 제거한다. 동일 JSON 복원도 제거 대상이며 제거 전 시작된 읽기가 뒤늦게 캐시를 복원하지 않는다. 캐시는 영속 데이터가 아니며 기존 키·크기 한도·저장/ACK 순서·보상 계약은 유지한다.
+`ExplorationBattleReplayPersistenceLogic.Load`는 플레이어 엔티티의 `PlayerRunStateComponent._T.pendingBattleReplay` 한 항목에 읽기·schema/runId/battleId 검증을 통과한 불변 기록을 보관한다. ProfileCode·runId·battleId·storageKey가 모두 일치하는 재조회만 DB 읽기를 생략하며 결과는 항상 분리 복사한다. 실패는 재조회하고, `RestorePayload`가 ACK·재수화·롤백 때 캐시를 제거한다. 동일 JSON 복원도 제거 대상이며 제거 전 시작된 읽기가 뒤늦게 캐시를 복원하지 않는다. 캐시는 영속 데이터가 아니며 기존 키·크기 한도·보상 계약은 유지한다. 별도 `_T.bufferedBattleReplay`도 동일한 신원 대조를 거쳐 응답하며 저장 시 선저장한다.
 
 자동 진행은 `PendingJobs`의 소대별 job에 있는 `liveCheckpoint`에 `{prefix, count, bytes}` 참조를 보관한다. `ExplorationCheckpointStorageLogic`은 `exploration-checkpoint:` 접두사의 불변 레코드에 UTF-8 경계를 지킨 280000바이트 이하 청크를 최대 8개 저장한다. 새 본문 저장 성공 후 소유 aggregate의 참조를 commit하며, 조회는 청크 개수·누락·총 바이트 수·코덱을 검증한다. 교체된 참조는 commit 뒤 정리한다. 저장 도중 서버가 비정상 종료되어 어떤 aggregate도 참조하지 않는 임시 레코드는 남을 수 있으며 자동 청소는 미구현이다. 이 레코드는 탐험 복원·보상 판정에 사용하지 않는다.
 
-추가 읽기 형식은 정확히 두 필드인 `{kind="LIVE_INLINE_V1", body=<ActiveRun codec 원문 문자열>}`이다. `InlineSessionWritesEnabled=true`, `InlineSessionBodyLimitBytes=49152`가 소스 기본값이다. reader 상한은 49152바이트로 고정하고 writer 상한만 낮출 수 있다. 배포 대상의 reader는 49152바이트까지의 LIVE_INLINE_V1을 지원해야 하며 writer 롤백 중에도 reader를 유지한다. 원문은 1~49152 UTF-8 바이트, 복원 논리 JSON은 196608바이트 이하이고 jobId/runId·schema·요약 카운터·전투 확인/구간/참조·마지막 본문 binding을 검증한다. 클라이언트에는 inline 원문과 물리 참조를 모두 보내지 않는다. PendingJobs의 warn/max(49152/65536B)는 늘리지 않는다. 최종 owner의 다른 작업·영수증과 JSON 문자열 escape를 포함해 저장 비용/크기를 비교하고 적합하지 않으면 기존 물리 main을 쓴다. 실제 허용 본문은 최종 owner 메타데이터가 차지하는 만큼 reader 상한보다 작다.
+inline 형식은 정확히 두 필드인 `{kind="LIVE_INLINE_V1", "LIVE_INLINE_V2" 또는 "LIVE_INLINE_V3", body=<ActiveRun codec 원문 문자열>}`이다. V2는 별도 고정 입력, V3는 별도 진행 기록도 참조하며 V1은 기존 전체 본문이다. `InlineSessionWritesEnabled=true`, `InlineSessionBodyLimitBytes=49152`가 소스 기본값이다. reader 상한은 49152바이트로 고정하고 writer 상한만 낮출 수 있다. 배포 대상의 reader는 49152바이트까지의 LIVE_INLINE_V1/V2/V3를 지원해야 하며 writer 롤백 중에도 reader를 유지한다. 원문은 1~49152 UTF-8 바이트, 복원 논리 JSON은 196608바이트 이하이고 jobId/runId·schema·요약 카운터·전투 확인/구간/참조·마지막 본문 binding을 검증한다. 클라이언트에는 inline 원문과 물리 참조를 모두 보내지 않는다. PendingJobs의 warn/max(49152/65536B)는 늘리지 않는다. 최종 owner의 다른 작업·영수증과 JSON 문자열 escape를 포함해 저장 비용/크기를 비교하고 적합하지 않으면 기존 물리 main을 쓴다. 실제 허용 본문은 최종 owner 메타데이터가 차지하는 만큼 reader 상한보다 작다.
 
-다른 시설·스카우트 등의 저장이 owner 경고/최대 한도를 넘기면 coordinator/독점 bootstrap 안에서 inline 본문들을 불변 main으로 준비하고, 준비 중의 원래 PayloadJson이 바뀌지 않았을 때만 owner 초안을 교체한다. 소유 저장을 시도하지 않았고 현재 초안이 정확히 준비한 초안인 경우에만 원문 복원 후 새 main을 정리한다. 소유 저장 결과가 불확실하거나 후속 변경이 있으면 준비 본문을 보존한다. 단일 양성 validation memo는 동일 raw body와 jobId에서만 decode를 재사용하며 형식 검사는 매번 수행한다. 복구 snapshot과 오프라인 inventory도 inline body 내부의 replay 참조를 따라간다. writer를 끄더라도 inline reader는 제거하지 않는다.
+다른 시설·스카우트 등의 저장이 owner 경고/최대 한도를 넘기면 coordinator/독점 bootstrap 안에서 inline 본문들을 불변 main으로 준비하고, 준비 중의 원래 PayloadJson이 바뀌지 않았을 때만 owner 초안을 교체한다. 소유 저장을 시도하지 않았고 현재 초안이 정확히 준비한 초안인 경우에만 원문 복원 후 새 main을 정리한다. 소유 저장 결과가 불확실하거나 후속 변경이 있으면 준비 본문을 보존한다. 단일 양성 validation memo는 동일 kind·raw body·jobId에서만 decode를 재사용하며 형식 검사는 매번 수행한다. 복구 snapshot은 V1/V2/V3 inline body 내부의 고정 입력·전투·진행 기록 참조까지 따라간다. 오프라인 inventory는 지원하지 않는 V2/V3/codec 입력을 발견하면 후보를 보류하며 삭제를 허가하지 않는다. writer를 끄더라도 inline reader는 제거하지 않는다.
 
 `ExplorationCheckpointStorageLogic.Delete`는 삭제 키를 만들기 전에 참조 테이블·접두사·키 길이·청크 수·총 바이트를 검사한다. `prefix`는 `exploration-checkpoint:`로 시작하는 98바이트 이하 문자열, `count`는 1~8의 정수, `bytes`는 1~count×280000의 정수여야 한다. 잘못된 필드는 false를 반환하고 삭제 요청을 보내지 않는다. BatchDelete 성공 코드도 요청한 전체 키의 ACK를 확인하며 불완전 ACK는 정리 실패다. nil 참조와 기존 부재 코드의 멱등 처리, 상세 정리 실패 시 manifest 보존은 유지한다. bytes 형식 검사는 특정 탐험의 소유권 증명이 아니다. `DeleteSession`은 소유 세션 로드/검증이 실패하면 main 삭제도 보류한다.
 
 청크 재조립 뒤 코덱·JSON 해석에서 예외가 발생하면 `Load`는 `CHECKPOINT_INVALID`를 반환하며 본문이나 참조를 삭제하지 않는다. 코덱이 명시적으로 거절한 경우는 기존 `PERSIST_CODEC_*` 오류를 그대로 반환한다. 진행 세션·별도 전투 이력은 실패 후보를 캐시에 게시하지 않고, 분할 정산 상세 조회는 실패를 기존 nil 결과로 전달하며 manifest와 청크를 보존한다.
 
-자동 진행 체크포인트에는 `battleReplayCheckpoint`와 `savedBattleReplayCount`를 저장한다. 작은 이력은 `{schemaVersion=1, jobId, replays}` 누적 본문을 유지한다. `ReplaySegmentsEnabled=true`일 때 이전 본문이 16000바이트 이상이면 완료된 prefix를 `battleReplaySegments`의 `{firstReplayIndex, replayCount, reference}` 행으로 재사용하고 새 전투만 tail에 기록할 수 있다. tail은 선택적 `firstReplayIndex`를 보관한다. 닫힌 구간 최대 7개와 tail을 합쳐 **리플레이 전체 청크 합계 최대 8개**다. 합계 상한을 넘으면 전체 이력을 새 누적 본문으로 합치며 기록을 자르지 않는다. main 세션 청크 한도 8개는 별개다.
+자동 진행 체크포인트에는 `battleReplayCheckpoint`와 `savedBattleReplayCount`를 저장한다. 작은 이력은 `{schemaVersion=1, jobId, replays}` 누적 본문을 유지한다. `ReplaySegmentsEnabled=true`일 때 이전 본문이 12000바이트 이상이면 완료된 prefix를 `battleReplaySegments`의 `{firstReplayIndex, replayCount, reference}` 행으로 재사용하고 새 전투만 tail에 기록할 수 있다. tail은 선택적 `firstReplayIndex`를 보관한다. 닫힌 구간 최대 7개와 tail을 합쳐 **리플레이 전체 청크 합계 최대 8개**다. 합계 상한을 넘으면 전체 이력을 새 누적 본문으로 합치며 기록을 자르지 않는다. main 세션 청크 한도 8개는 별개다.
 
-복원은 main 조회 후 모든 리플레이 참조를 검증하고 한 BatchGet으로 읽는다. dense 구간·첫 index·누적 개수·중복 prefix·청크 합계를 I/O 전에 검사하고, 본문의 schema/job/index/개수와 UTF-8 총 바이트·코덱을 확인한 뒤 전체 논리 이력을 복원한다. 잘못된 후보는 캐시에 게시하지 않는다. 새 replay → 새 main 성공 → PendingJobs commit → 캐시/결과 공개 → 이전 참조 차집합 삭제 순서이며, 계속 사용 중인 prefix는 삭제하지 않는다. main 저장 전 실패한 새 준비 본문만 별도로 정리하고, owner commit 결과가 불확실하면 참조를 추측해 삭제하지 않는다.
+복원은 main 조회 후 모든 리플레이 참조를 검증하고 한 BatchGet으로 읽는다. dense 구간·첫 index·누적 개수·중복 prefix·청크 합계를 I/O 전에 검사하고, 본문의 schema/job/index/개수와 UTF-8 총 바이트·코덱을 확인한 뒤 전체 논리 이력을 복원한다. 잘못된 후보는 캐시에 게시하지 않는다. 영속화는 새 replay → 새 main 성공 → PendingJobs commit → 저장 캐시 갱신 → 이전 참조 차집합 삭제 순서이며, 계속 사용 중인 prefix는 삭제하지 않는다. main 저장 전 실패한 새 준비 본문만 별도로 정리하고, owner commit 결과가 불확실하면 참조를 추측해 삭제하지 않는다.
 
 `ReplayBodyReuseEnabled=true`는 player의 `lastCombatReplay`와 마지막 player replay가 정확히 같은 경우에만 main의 중복 본문 대신 `playerLastCombatReplayIndex`를 저장한다. 비교는 깊이 32/방문 100000 상한이며 다르거나 상한에 도달하면 원문을 인라인 유지한다. 복원은 index/소유 party/이력 개수/인라인 충돌을 검증하고 독립 복사본의 `lastCombatReplay`를 되살린 뒤 저장 전용 index를 제거한다. 게임 상태·후속 행동·수동 인계에는 전체 원문이 전달된다. 해시·seed·현재 규칙 재시뮬레이션으로 본문을 대체하지 않는다.
 
@@ -481,7 +505,7 @@ reader-first 릴리스는 `PersistencePayloadCodecLogic.EnableActiveRunV4Writes=
 
 `tools/msw/probes/credit_checkpoint_inventory.py`는 계정의 전체 논리 root·보조 manifest·청크 export와 준비/불확실/읽기 pin을 받아 참조를 추적하는 오프라인 도구다. 누락/불완전/모순 입력이면 후보를 보류하고, 출력은 항상 `deletionAuthorized=false`다. 운영 API나 삭제 기능은 없다. namespace 전체 inventory와 보조 manifest 조회 비용은 별도 계측하며, 늦은 native 쓰기·진행 중 읽기가 없다는 사실은 export 플래그만으로 증명되지 않는다. 자동 고아 GC는 도입하지 않았다.
 
-자동 정산 상세가 290000바이트를 넘는 경우 `auto-snapshot:*` 키에는 `{schemaVersion=3, explorationId, storageKey, purgeAtUtcMs, detailCheckpoint}` manifest를 저장한다. `detailCheckpoint`는 `{schemaVersion=1, archive=<기존 상세>}`를 가리킨다. 기존 작은 정산 기록과 출발 snapshot은 종전 형식으로 읽고 쓴다. 청크는 각각 280000바이트 이하·최대 8개이며, 정리 실패 시 manifest를 보존한다. 전투 원문도 크기 검사 전에 JSON-safe 정규화를 수행해 비어 있는 선택 필드의 native JSONEncode 오류를 막는다.
+자동 정산 상세가 290000바이트를 넘거나, `CompressArchiveWritesEnabled=true`에서 기존 체크포인트 압축 본문과 manifest의 합계 크레딧이 직접 저장보다 작을 경우 `auto-snapshot:*` 키에는 `{schemaVersion=3, explorationId, storageKey, purgeAtUtcMs, detailCheckpoint}` manifest를 저장한다. `detailCheckpoint`는 `{schemaVersion=1, archive=<기존 상세>}`를 가리킨다. 기존 작은 정산 기록과 출발 snapshot은 종전 형식으로 읽고 쓴다. 청크는 각각 280000바이트 이하·최대 8개이며, 정리 실패 시 manifest를 보존한다. 전투 원문도 크기 검사 전에 JSON-safe 정규화를 수행해 비어 있는 선택 필드의 native JSONEncode 오류를 막는다.
 
 `ClaimAutoFinalizeResponse`가 별도 정산 상세에서 리플레이를 보충할 때는 직접·분할 저장 모두 복원한 `explorationId`가 현재 작업의 `jobId`와 같고 `storageKey`가 작업에서 선택한 조회 키와 같은지 확인한다. 불일치하거나 식별자가 없으면 그 리플레이만 응답에 붙이지 않는다. 완료된 정산·요약과 저장 원문/참조는 이 검사로 변경하지 않는다. 출발 snapshot도 사용하는 공통 `LoadArchive`에 정산 상세 스키마를 일괄 강제하지는 않는다.
 

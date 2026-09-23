@@ -150,7 +150,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 자동 탐험은 시작 요청에서 고정 snapshot과 RUNNING Job을 저장한다. 인증된 RequestManualCommand에 AUTO_LOAD·AUTO_STEP·AUTO_ACK_REPLAY·AUTO_TAKEOVER를 보내 저장된 작업을 진행한다. CLAIMABLE 수령은 완료된 체크포인트만 정산한다. 신규 Job에는 예약 완료 시각 `completeAtUtcMs`가 없으며 현실 시간 대기 상품이 아니다. 결과와 정산 가능 여부는 서버가 확정한다.
 
-이 명령은 `runId` 자리에 서버 job ID, `argument`에 `{squadId, battleId}` JSON, 기존 `expectedVersion`·`clientActionId`를 전달한다. `battleId`는 재생 확인 대상이며 그 외에는 빈 문자열을 사용한다. 서버는 소유자·작업·소대·버전과 전투 ID를 검증하고, 클라이언트가 보낸 HP·보상·시드·저장 참조를 진행 근거로 사용하지 않는다. `AUTO_LOAD`는 저장된 상태를 조회하며, 인계 응답이 유실되어도 같은 ID의 수동 Run으로 복구한다. `AUTO_STEP`은 미확인 전투·종료 상태·서버의 다음 행동 허용 시각 이전에는 진행하지 않는다. `AUTO_TAKEOVER`는 미확인 전투가 있으면 예약하고, 확인 완료 후 미종료 탐험만 인계한다. 수동 전투 ACK도 저장된 대기 표시만 해제하며 피해·화물을 재적용하지 않는다.
+이 명령은 `runId` 자리에 서버 job ID, `argument`에 `{squadId, battleId}` JSON, 기존 `expectedVersion`·`clientActionId`를 전달한다. `battleId`는 재생 확인 대상이며 그 외에는 빈 문자열을 사용한다. 서버는 소유자·작업·소대·버전과 전투 ID를 검증하고, 클라이언트가 보낸 HP·보상·시드·저장 참조를 진행 근거로 사용하지 않는다. `AUTO_LOAD`는 서버 메모리의 현재 상태 또는 저장본에서 복원한 상태를 조회하며, 인계 응답이 유실되어도 같은 ID의 수동 Run으로 복구한다. `AUTO_STEP`은 미확인 전투·종료 상태·서버의 다음 행동 허용 시각 이전에는 진행하지 않는다. 일반 진행은 메모리에 반영하고 주기 저장하며, 종료·수동 인계·계정 정산은 즉시 저장한다. `AUTO_TAKEOVER`는 미확인 전투가 있으면 예약하고, 확인 완료 후 미종료 탐험만 인계한다. 수동 전투 ACK도 서버의 대기 표시만 해제하며 피해·화물을 재적용하지 않는다.
 
 ### 5.4 대원·시설·성장
 

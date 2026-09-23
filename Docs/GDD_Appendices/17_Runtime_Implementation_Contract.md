@@ -79,7 +79,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 - 파견 시 소대, dungeon, 지침과 경쟁 roster를 snapshot으로 고정한다. 완료 예정 시각을 기다리는 방식은 사용하지 않는다.
 - 화면을 닫거나 다른 메뉴로 이동해도 이미 시작한 서버 Job·정산 상태는 유지된다.
-- 시작 시 고정 snapshot과 RUNNING Job을 저장한다. LiveAutoExplorationApplicationLogic이 같은 탐험 core를 한 행동씩 실행하고 저장 성공 뒤 공개 상태와 전투 기록을 전달한다. 미확인 전투 동안 다음 행동은 차단된다. 접속 종료·화면 이탈 중에는 마지막 저장 지점에서 대기한다. 종료 및 재생 확인 후 CLAIMABLE 정산은 확정된 체크포인트를 사용한다.
+- 시작 시 고정 snapshot과 RUNNING Job을 저장한다. LiveAutoExplorationApplicationLogic이 같은 탐험 core를 한 행동씩 실행하고 일반 진행은 서버 메모리 반영 뒤 공개 상태와 전투 기록을 전달한다. 변경분은 30초 주기·업무·퇴장 시 저장하고 종료·수동 전환·정산은 즉시 저장한다. 미확인 전투 동안 다음 행동은 차단된다. 접속 종료·화면 이탈 중에는 현재 상태에서 대기한다. 서버 장애 시 마지막 성공한 체크포인트로 돌아가 이어간다. 종료 및 재생 확인 후 CLAIMABLE 정산은 확정된 체크포인트를 사용한다.
 - 결과 수령은 정산과 RunHistory 반영을 한 번만 수행한다.
 - 신규 live 작업은 `AUTO_TAKEOVER`로 같은 run·고정 입력·HP·보급·화물을 수동 인계한다. 미확인 전투가 있으면 전환을 예약하고, 다른 ActiveRun이 있으면 거절한다. 리그 인계는 현재 경기 모드 변경까지 같은 UoW로 저장한다. live 미정산 작업 취소는 시작 에너지를 환불하지 않고 저장 성공 뒤 체크포인트를 정리하며, 기존 비-live 작업만 종전 시작 에너지 환불 규칙을 유지한다.
 - 기존 자동 저장은 소대별 Job 구조로 migration한다.
@@ -153,8 +153,8 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 13개 payload 소유자는 공유 읽기 캐시 `GetData()`와 분리된 명령 사본 `CreateWorkingCopy()`를 제공한다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 자격 검사 전에 공유 캐시의 주기·milestone을 계산하며, UoW 시작 전 거절에는 rollback이 실행되지 않는다. 이후 `BuildSnapshot`은 재계산 변화가 없으면 `Store`를 생략할 수 있다. 저장된 진행·facts·core에서 파생한 캐시 계산과 실제 수령의 `Store`·UoW Commit을 구분한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
 - UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave()`를 호출한다. Closing으로 신규 작업을 차단한 뒤 진행 중 계정 작업·저장·bootstrap을 최대 30초 기다리고 남은 dirty key를 재수집해 최종 저장한다. timeout·최종 저장 실패는 오류로 기록하며, 이미 진행 중인 요청을 취소했다고 처리하지 않는다. 강제 종료의 저장 보장으로 해석하지 않는다.
 - success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
-- `LIVE_INLINE_V1` reader는 항상 유지하고 writer만 `InlineSessionWritesEnabled`로 제어한다(기본 true). 선택한 inline 원문은 다른 모든 작업을 포함한 최종 PendingJobs 한 값과 같이 커밋하며 저장 성공 전 결과·새 참조를 게시하지 않는다. 소유 저장 제출 전 실패는 그 호출에서 만든 미게시 본문만 정리한다. 실제 native 제출 여부의 서버 로컬 객체 witness는 정리 판단에만 사용하며 인스턴스 간 fencing 증거가 아니다. 제출 이후 timeout/불완전 ACK/예외는 본문을 보존하고 기존 안전 차단으로 처리한다. 다른 작업 때문에 owner가 커지면 inline 본문들을 먼저 불변 main으로 외부화한 뒤 owner를 확정하며 세대가 바뀐 초안으로 덮어쓰지 않는다.
-- DataStorage를 전투 내부 tick·렌더링 OnUpdate·짧은 animation timer에서 직접 호출하지 않는다. 자동 `AUTO_STEP`은 서버 탐험 행동 단위 요청으로, 내부 전투 tick과 달리 완료된 행동 상태를 체크포인트에 저장한다. 저장 참조와 크기 제한은 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
+- `LIVE_INLINE_V1/V2/V3` reader는 항상 유지하고 writer만 `InlineSessionWritesEnabled`로 제어한다(기본 true). V2는 정확히 같은 고정 입력을, V3는 누적 의사결정·완료 파티 전투 기록도 별도 불변 본문으로 분리한다. 기록은 잘라내거나 재시뮬레이션하지 않으며 8구간/총 8청크 한도를 넘으면 새 전체 본문으로 합친다. 선택한 inline 원문은 다른 모든 작업을 포함한 최종 PendingJobs 한 값과 같이 커밋하며, 저장 확인 전에는 이전 저장본이 참조하는 본문을 삭제하지 않는다. 일반 진행 결과는 서버 메모리에서 응답한다. 소유 저장 제출 전 실패는 그 호출에서 만든 미게시 본문만 정리한다. 실제 native 제출 여부의 서버 로컬 객체 witness는 정리 판단에만 사용하며 인스턴스 간 fencing 증거가 아니다. 제출 이후 timeout/불완전 ACK/예외는 본문을 보존하고 기존 안전 차단으로 처리한다. 다른 작업 때문에 owner가 커지면 inline 본문들을 먼저 불변 main으로 외부화한 뒤 owner를 확정하며 세대가 바뀐 초안으로 덮어쓰지 않는다.
+- DataStorage를 전투 내부 tick·렌더링 OnUpdate·짧은 animation timer에서 직접 호출하지 않는다. 자동 `AUTO_STEP`은 서버 탐험 행동 단위 요청으로, 일반 행동 상태는 메모리에 반영하고 변경분을 주기 체크포인트에 저장한다. 저장 참조와 크기 제한은 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 재접속 시 수동 정지점, 소대별 자동 Job, 정산 대기 상태를 복구한다.
 - 자동 리플레이의 닫힌 구간+tail은 총 8청크 안에서 유지하고 초과 전 전체 원문으로 합친다. player `lastCombatReplay`를 별도 이력과 공유 저장한 경우에도 읽기/응답/다음 행동 전에 독립된 원문으로 복원한다. 새 본문 준비·main 성공·PendingJobs 확정·캐시/공개·이전 참조 차집합 삭제 순서와 구/신 reader 호환을 유지한다. writer 플래그 해제는 decoder 제거나 과거 저장본 복귀 권한이 아니다.
 - 크레딧 관측은 `DiagnosticLogLogic`의 제한된 서버 메모리 버킷으로 실제 네이티브 호출과 페이지를 기록한다. 키별 UTF-8·Transact 배수의 추정치이며 실제 플랫폼 잔액이 아니다. 관측 예외는 저장/조회 결과를 바꾸지 않는다. 공용 저장의 1000005는 즉시 재시도를 중단하고 원래 코드·재시도 가능 여부를 상위 CAS 루프까지 전달한다. 정상 탐험 간격을 늦추는 예산 차단은 추가하지 않는다.
@@ -307,7 +307,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다.
 
-2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착은 로컬 검증했고 Maker 검증 및 몬스터 공유 실행·연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
+2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착과 신규 전투의 스킬북 공통 정의 실행은 호스트 회귀로 확인했다. Maker 실전투 검증과 조건 연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
 
 
 ## 활동 경험치 장부와 정산 (2026-09-22)

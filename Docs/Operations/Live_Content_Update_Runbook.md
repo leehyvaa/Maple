@@ -12,7 +12,7 @@ node tools/msw/builders/generate_content_datasets.cjs --dry-run
 
 `--check` 또는 dry-run은 제품 CSV를 쓰지 않는다. 쓰기 반영은 명시적 `--publish`만 한다. `generate_content_datasets.cjs`는 현재 로케일 키 정렬 진단이 있으면 생성 비교 전에 실패한다. 그 실패는 던전 정본 바이트와 별도로 기록한다.
 
-`build_dungeon_hidden_boss_data.cjs`는 CSV를 쓰지 않는다. 실행하면 `REFUSING_WRITE`로 멈춘다.
+`build_dungeon_hidden_boss_data.cjs`는 읽기 전용 호환 진입점이다. 인수 없이 또는 `--check`로 실행하면 단일 콘텐츠 생성기의 `--check`를 수행하며, `--publish`는 거절한다. 히든 보스 포함 콘텐츠 반영은 `generate_content_datasets.cjs --publish`만 사용한다.
 
 ## 추가 순서
 
@@ -21,9 +21,9 @@ node tools/msw/builders/generate_content_datasets.cjs --dry-run
 3. 고유 계열: `UniqueSkillEvolutionData.csv`에 5단계, 기존 `behaviorKey`, `generationEnabled`를 넣는다. 새 행동이면 전투 분기와 전용 회귀가 따로 필요하다.
 4. 재료·소모품: 원장, 표시 카탈로그, `ItemUseData.csv`. 기존 계정에 줄 초기량은 0이다. MASTERY는 `SKILL_SYSTEM_RULE` / `MASTERY_STONE_EXP`만 재사용한다.
 5. 장비: 기존 옵션 계약에 맞는 `optionsJson`. 새 op는 `EquipmentOptionContractLogic`과 소비 코드를 함께 추가하기 전에는 거절된다.
-6. 기믹: 기존 op 재조합은 `EventEffectData.csv`만 수정한다. 미지원 op는 `UNSUPPORTED_EVENT_OPERATION`이다.
+6. 기믹: 기존 op 재조합은 `EventEffectData.csv`만 수정한다. `master/events.json`의 선택지에는 효과 배열을 넣지 않는다. `generate_content_datasets.cjs`는 이 표에서 효과 열을 생성하며 미지원 op는 거절한다. 런타임 미지원 op는 `UNSUPPORTED_EVENT_OPERATION`이다.
 
-구형 이관 풀 `SkillLegacyPoolData.csv`는 현재 라이브 목록으로 다시 생성하지 않는다.
+구형 이관 풀 `SkillLegacyPoolData.csv`는 현재 라이브 목록으로 다시 생성하지 않는다. `SkillCompatibilityData`의 ALIAS는 대상 행이 있어야 하고, 순환과 스킬 분류 불일치는 로드가 거절한다. 저장 run의 dungeonId를 카탈로그가 해석하지 못하면 `ConfigureDungeonSession`은 `CONTENT_REFERENCE_UNRESOLVED`를 반환하고 그 run 필드를 바꾸지 않는다. `BuildRun`은 저장된 `manual.dungeonId`와 시작 버전을 현재 상수보다 먼저 쓴다.
 
 ## 호스트에서 아직 증명하지 않는 것
 

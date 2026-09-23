@@ -11,21 +11,21 @@
 ### 1.1 몬스터 피해 공식
 
 ```text
-몬스터 패턴 원피해 = monster.attack × pattern.coefficient
+저장된 구형 run의 몬스터 패턴 원피해 = monster.attack × pattern.coefficient
 주 피해 적용 후 피해 = 원피해 × 대상의 물리/마법 방어 보정 × 기타 보정
-차원 침략자 보스는 원본 pattern.element_ratio를 사용하며, 그 외 테마 던전 몬스터는 테마 combatElement와 공통 테마 비중으로 속성 피해를 분할합니다.
+구형 run의 차원 침략자 보스는 원본 pattern.element_ratio를 사용합니다. 신규 run의 기본 공격에는 테마 combatElement를 적용하고, 스킬북 효과의 속성은 MonsterSkillData 정의를 사용합니다.
 ```
 
 - 몬스터 공격은 별도 표기가 없으면 치명타가 없습니다.
-- `attack_interval`은 기본 공격 간격입니다. 액티브 패턴 쿨타임은 별도입니다.
+- `attack_interval`은 기본 공격 간격입니다. 신규 run의 액티브 스킬북 쿨타임은 MonsterSkillData 정의를 따릅니다.
 - 보스의 광역 공격은 각 캐릭터에게 표기 계수의 피해를 개별 적용합니다.
 - 보스는 내부 전투에서 120초가 지나도 승패가 나지 않으면 실패로 처리합니다. 일반/엘리트 전투 제한은 90초입니다.
 
 ### 1.2 핵심 몬스터 표와 런타임 카탈로그
 
-몬스터 속성 기획은 등장 던전의 테마별 약점 하나로 통일합니다. 숲=바람, 용암(화산)=얼음, 설원(빙하)=화염, 협곡=땅이며 유적과 차원 침략자 보스는 약점이 없습니다. 일반·엘리트·일반 보스·히든 보스에 동일하게 적용하고 약점 외 속성은 모두 중립입니다. 아래 표의 약점은 표기된 테마 기준이며, 실제 출현 시에는 `ContentThemeData.weakElement`와 차원 침략자 보스 여부가 권위입니다. 약점은 속성 피해 부분에만 2배를 적용합니다. 침략 전용 일반·엘리트도 `NORMAL`/`ELITE` 역할이므로 등장 던전의 테마 약점과 공격 속성을 적용합니다. 속성 중립·원본 패턴 보존 예외는 `DIMENSIONAL_BOSS` 보스에게만 적용합니다.
+몬스터 속성 기획은 등장 던전의 테마별 약점 하나로 통일합니다. 숲=바람, 용암(화산)=얼음, 설원(빙하)=화염, 협곡=땅이며 유적과 차원 침략자 보스는 약점이 없습니다. 일반·엘리트·일반 보스·히든 보스에 동일하게 적용하고 약점 외 속성은 모두 중립입니다. 아래 표의 약점은 표기된 테마 기준이며, 실제 출현 시에는 `ContentThemeData.weakElement`와 차원 침략자 보스 여부가 권위입니다. 약점은 속성 피해 부분에만 2배를 적용합니다. 침략 전용 일반·엘리트도 `NORMAL`/`ELITE` 역할이므로 등장 던전의 테마 약점과 기본 공격 속성을 적용합니다. 기존 저장 run의 별도 패턴과 달리 신규 run의 스킬북은 몬스터·플레이어 공통 정의의 속성을 그대로 사용합니다.
 
-아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 하급 테마 몬스터·역할별 변형·침략 전용 일반/엘리트 12종을 포함한 전체 106개 정의의 현재 수치와 스킬은 `MonsterFullData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스와 전용 기동력(`mobility`)은 `DungeonHiddenBossPoolData.csv`, 차원 침략자는 `DungeonDimensionalBossPoolData.csv`에서 독립적으로 편집합니다(§1.2.1 배정 규칙 참조).
+아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 하급 테마 몬스터·역할별 변형·침략 전용 일반/엘리트 12종을 포함한 전체 106개 정의의 HP·공격력과 기존 패턴은 `MonsterFullData.csv`, 신규 전투에서 몬스터와 플레이어가 공통 실행하는 스킬은 `MonsterSkillData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스와 전용 기동력(`mobility`)은 `DungeonHiddenBossPoolData.csv`, 차원 침략자는 `DungeonDimensionalBossPoolData.csv`에서 독립적으로 편집합니다(§1.2.1 배정 규칙 참조).
 
 각 몬스터는 `MonsterVisualData.csv`의 `modelId`(공식 리소스 팩 ID, 예: `mob/0210100.img`)를 기준으로 스프라이트·애니메이션·사운드 에셋이 통합 관리됩니다. 전투 리플레이 모션은 `stand/move/hit/die`만 사용하므로 `attackRuid` 열을 추가하지 않습니다. attack/damage/die는 SFX 열(`attackSfxRuid`·`damageSfxRuid`·`dieSfxRuid`)입니다.
 
@@ -317,6 +317,7 @@ graph TD
 선택지의 효과는 `EventEffectData.csv`가 **작성 권위**이고, `EventChoiceData.csv`의
 `costJson`·`successJson`·`failureJson`·`majorFailureJson` 4열은
 `build_event_effect_data.cjs`가 만드는 **생성 산출물**입니다. JSON 열을 직접 손으로 고치지 마세요.
+`master/events.json`의 선택지는 ID·판정 메타데이터만 보유하며 효과 배열을 중복 저장하지 않습니다. 함정 효과 배열은 별도의 원본으로 유지합니다.
 
 - 한 행이 효과 하나입니다. `phase`는 `COST`·`SUCCESS`·`FAILURE`·`MAJOR_FAILURE`.
 - 같은 `choiceId`+`phase` 안에서는 `seq` 오름차순으로 적용되며, 첫 실패에서 중단됩니다.
@@ -478,7 +479,7 @@ graph TD
 | `pool_forest_low_inner` | `enc_orange_alpha` | 40 | `mon_orange_mushroom` 3 + `mon_horned_mushroom` 1 |
 | `pool_forest_low_inner` | `enc_green_coven` | 35 | `mon_green_mushroom` 2 + `mon_slime` 1~2 |
 
-일반 이벤트 원본은 `master/events.json`이며 생성기가 일반 이벤트 19종에 던전별 A/B 40종을 합쳐 이벤트 59종·선택지 63개·던전 이벤트 풀 참조 260개를 만듭니다. 몬스터 확장, 던전별 후보, 히든 보스, 차원 침략자, 몬스터별 드롭은 각각 `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `DungeonHiddenBossPoolData.csv`, `DungeonDimensionalBossPoolData.csv`, `MonsterDropData.csv`가 현재 권위입니다. 런타임 `DungeonContentRepositoryLogic`은 타입·중복·FK·던전별 풀 범위와 BASE/HIDDEN 드롭 커버리지를 모두 검증한 뒤에만 게시합니다.
+일반 이벤트 메타데이터 원본은 `master/events.json`이며 현재 생성 결과는 이벤트 65종·선택지 69개·던전 이벤트 풀 참조 300개입니다. 선택지 효과는 `EventEffectData.csv`가 소유합니다. 몬스터 확장, 던전별 후보, 히든 보스, 차원 침략자, 몬스터별 드롭은 각각 `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `DungeonHiddenBossPoolData.csv`, `DungeonDimensionalBossPoolData.csv`, `MonsterDropData.csv`가 현재 권위입니다. 런타임 `DungeonContentRepositoryLogic`은 타입·중복·FK·던전별 풀 범위와 BASE/HIDDEN 드롭 커버리지를 모두 검증한 뒤에만 게시합니다.
 
 
 ---

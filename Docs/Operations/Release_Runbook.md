@@ -206,7 +206,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 | 수동 런 저장 결정 기록 | `ExplorationNumericRuleData` · `MANUAL_DECISION_TRACE_MAX_ROWS` | 256 | 수동 탐험 run에 영속하는 trace 행 상한 |
 | 자동 시뮬 스텝 | `AutoExplorationScalarRuleData` · `AUTO_MAX_STEPS` | 96 | 자동 탐험 1회 시뮬레이션 최대 스텝 |
 | 수동 명령 후 NPC 진행 | `ExplorationNumericRuleData` · `MANUAL_RUN_ADVANCE_MAX_STEPS` | 500 | 수동 탐험에서 명령 1회 후 서버가 진행하는 최대 스텝 |
-| Server RPC 함수별 제한 | `RequestRateLimitData` | 실제 선언과 동일한 행 집합의 `maxCalls`/`refillPerSecond` (현재 153행; 운영자 RPC 19개 140~158 포함) | functionName/logicName 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
+| Server RPC 함수별 제한 | `RequestRateLimitData` | 실제 선언과 동일한 행 집합의 `maxCalls`/`refillPerSecond` (현재 155행; 운영자 RPC 19개 140~158 포함) | functionName/logicName 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
 | Server RPC 총량 제한 | `PersistenceRuntimePolicyData` · `RPC_TOTAL_MAX_CALLS`/`RPC_TOTAL_REFILL_PER_SECOND` | 용량 80 / 초당 40 충전 | 함수별 한도와 별도로 적용. 계정 요청 FIFO 대기는 최대 16개 |
 | 개인 도메인 저장 상한 | `PersistenceRuntimePolicyData` · `DATASTORAGE_SET_MAX_BYTES` | 300000 | MSW DataStorage set UTF-8 문자열 공식 상한 |
 | 수동 미확인 전투 기록 | `ExplorationBattleReplayPersistenceLogic.Prepare` | 290000 bytes | JSON-safe 정규화 후 검사. 초과 시 결과 공개 차단 |
@@ -268,4 +268,4 @@ Maker HOME의 미니게임 테스트는 종류 선택→스탯(1~9999 정수)·�
 
 ## 라이브 운영 확장 도구 (2026-09-21)
 
-[라이브 운영·읽기 전용 분석](LiveOps_Console.md)의 accounts/opscase/opsbulk/opsrestrict/opsrole을 사용한다. 배포는 RELEASE 사건에 buildId·검증 결과·복구 참조를 기록한다. 비공개 게시 환경에서 명부 부여/철회와 계정 조회, 제한 정책 전파, 운영 계정의 결과 접근 범위를 확인한다. Maker 데이터와 게시 데이터는 분리된다. 새 관측은 5분 표본/30일 보존이므로 종료 직전 손실과 크레딧 비용을 고려한다. 기존 결제/저장 복구 검증은 유지하며 플랫폼 내부 장애를 임의 재현하는 출시 조건은 추가하지 않는다.
+[라이브 운영·읽기 전용 분석](LiveOps_Console.md)의 accounts/opscase/opsbulk/opsrestrict/opsrole을 사용한다. 최초 제작자 로그인과 운영 기능 접근으로 `roster:v2`가 자동 생성되는지 확인한 뒤, 제작자가 친구의 ProfileCode에 `SECURITY_ADMIN`을 한 번 부여해 공동 관리자 등록을 끝낸다. 세 번째 보안 관리자부터의 승격과 활성 보안 관리자 해임은 서로 다른 기존 관리자 두 명의 7일 내 승인을 확인한다. `SECURITY_REVOKE`의 운영 역할 보존, `REVOKE`의 전체 해임, 마지막 보안 관리자 보호도 비공개 게시 환경에서 확인한다. 배포는 RELEASE 사건에 buildId·검증 결과·복구 참조를 기록한다. 계정 조회, 제한 정책 전파, 운영 계정의 결과 접근 범위를 확인하며 Maker 데이터와 게시 데이터는 분리한다. 새 관측은 5분 표본/30일 보존이므로 종료 직전 손실과 크레딧 비용을 고려한다. 기존 결제/저장 복구 검증은 유지하며 플랫폼 내부 장애를 임의 재현하는 출시 조건은 추가하지 않는다.

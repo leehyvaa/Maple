@@ -4,7 +4,7 @@
 > 대상 프로젝트: DungeonExplorers
 > 기준 맵: map/map01.map
 > 최종 갱신: 2026-09-11 (전투 문서 통합·현행 계약 대조)
-> 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 던전 규모별 13·18·21노드 그래프를 사용하며, 신규 자동 탐험은 행동별 저장·확정 전투 재생을 거쳐 진행하고 수동 인계를 지원한다. 완료 아카이브의 결정 trace 요약 재생은 별도 경로다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
+> 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 던전 규모별 13·18·21노드 그래프를 사용하며, 신규 자동 탐험은 서버 메모리 진행·주기 저장·확정 전투 재생을 거쳐 진행하고 수동 인계를 지원한다. 완료 아카이브의 결정 trace 요약 재생은 별도 경로다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
 > mLua 작성·리뷰 기준: [부록 19. Dungeon Explorers mLua 코딩 컨벤션](19_mLua_Coding_Convention.md)
 
 ## 0. 문서 목적과 최종 결정
@@ -486,8 +486,10 @@ LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revis
 | QuestProgress | 퀘스트 진행·주기·보상 수령 | bounded |
 | AchievementProgress | 업적 진행·주기·보상 수령 | bounded |
 | GeneralMail | 일반·전역 우편·읽음·수령 상태 | bounded |
-| GameplayFactOutbox | commit 이후 전달할 bounded gameplay fact | bounded |
+| GameplayFactOutbox | 사실 전달·중복 방지. 자동 정산은 보상과 동일 commit에 반영 가능 | bounded |
 | League | 원정대 리그 시즌·순위·고정 로스터·진행권·pendingMatch·pendingSettlement | bounded |
+
+GeneralMail은 활성 우편과 welcome/global campaign 중복 방지 증거를 보존한다. terminal 표시 이력은 30일·최대 32건이며, 24KiB 경고 한도에 가까우면 가장 오래된 terminal 본문부터 정리한다. personal/frozen 로컬 배송 영수증은 공유 배송 큐 ACK 확인 뒤 제거한다. 활성 본문만으로 경고 한도를 넘는 신규 배송은 커밋 전에 거절한다.
 
 공식 API 제약:
 
@@ -518,7 +520,7 @@ UserEnter
 플레이 중
   → 메모리 상태만 변경
   → domain key generation 증가 + dirty
-  → 약 300초 단위 dirty-only BatchSetAndWait(현재 SaveDirtySerialized 경로)
+  → 일반 dirty-only 저장 300초, 변경된 탐험은 별도 30초 타이머로 SaveDirtySerialized
   → successKeys와 savedGeneration이 일치한 key만 dirty 해제
 
 UserLeaveEvent
@@ -532,9 +534,11 @@ UserLeaveEvent
 
 `FailLoad`의 제한 재시도는 현재 ProfileCode 주소의 `BATCH_GET_*`와 구주소 이관의 `LEGACY_BATCH_GET_*`에 동일하게 적용한다(다음 페이지 조회 포함). `1000005` 크레딧 소진은 재시도하지 않으며, 시도 상한·대기 비활성화·타이머 예약 실패의 종료 처리를 유지한다. 부분 계정·payload 해석·bootstrap 저장 오류는 이 읽기 재시도 대상이 아니다.
 
-원자 저장의 검증·소유권·실패 처리는 유지하되, 최종 키 하나/영수증 없음 조건의 설정 4종(AUDIO_SETTINGS, DISPLAY_SETTINGS, MUTATION_CONFIG, SCOUT_PREFERENCE)과 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER 및 ActiveRun의 MANUAL_COMMAND를 coordinator의 키별 allowlist에 따라 단일 Batch로 저장한다. 경제 이력 changeCount=0과 운영 영수증 없음도 검사하며 수동 취소·환불·정산은 제외한다. AUTO_TAKEOVER의 한 키 저장은 미확인 전투 중의 예약이며, ACK 후 실제 인계는 PendingJobs·ActiveRun·Characters(+League)를 Transact로 확정한다. 현재 버전/ActiveRun 검증 뒤 같은 전투의 이미 켜진 예약은 반복 변경·저장을 생략한다. 다른 키·여러 참여자·미검토 이유·결제는 Transact다.
+`BufferExplorationEnabled=true`에서 단일 도메인의 일반 수동 명령·미종료 AUTO_STEP/ACK는 서버 메모리에 반영하고 dirty 세대를 남긴다. 30초 주기 및 UserLeaveEvent에서 저장하며, 업무 원자 저장에도 dirty ActiveRun/PendingJobs를 포함한다. 출정 비용·종료·정산·수동 전환·계정 영수증은 지연하지 않는다. 아래 단일 키 Batch 규칙은 실제 영속화할 때 적용한다. 원자 저장의 검증·소유권·실패 처리는 유지하되, 최종 키 하나/영수증 없음 조건의 설정 4종(AUDIO_SETTINGS, DISPLAY_SETTINGS, MUTATION_CONFIG, SCOUT_PREFERENCE)과 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER 및 ActiveRun의 MANUAL_COMMAND를 coordinator의 키별 allowlist에 따라 단일 Batch로 저장한다. 경제 이력 changeCount=0과 운영 영수증 없음도 검사하며 수동 취소·환불·정산은 제외한다. AUTO_TAKEOVER의 한 키 저장은 미확인 전투 중의 예약이며, ACK 후 실제 인계는 PendingJobs·ActiveRun·Characters(+League)를 Transact로 확정한다. 현재 버전/ActiveRun 검증 뒤 같은 전투의 이미 켜진 예약은 반복 변경·저장을 생략한다. 다른 키·여러 참여자·미검토 이유·결제는 Transact다.
 
-기본 true인 `InlineSessionWritesEnabled`가 켜져 있으면, AUTO_STEP/ACK의 준비된 main 원문을 LIVE_INLINE_V1로 최종 PendingJobs에 넣어 별도 main 저장/삭제를 줄일 수 있다. 원문 `min(49152, InlineSessionBodyLimitBytes)`B(writer 기본 49152)·복원 논리 196608B·전체 owner 경고/최대 한도 및 다른 작업 비용을 모두 검사한다. 최종 owner 값의 비용이 별도 owner 최소 1 + main 비용보다 이미 작거나 같으면 선택 결과가 달라질 수 없으므로 비교용 두 번째 전체 JSONEncode만 생략한다. 큰 다른 작업이 있으면 기존 정확한 omitted-reference 비교를 실행한다. 실제 값·필드·receipt·validation을 생략하지 않는다. replay 선저장 → owner 확정 → 캐시/결과 공개 → 이전 참조 차집합 정리와 행동 주기는 유지한다. reader는 writer를 32768로 낮추거나 끄는 롤백에도 49152B까지 검증한다. PendingJobs 경고/최대 한도 자체는 변경하지 않는다.
+기본 true인 `InlineSessionWritesEnabled`가 켜져 있으면, AUTO_STEP/ACK의 준비된 main 원문을 LIVE_INLINE_V1, 고정 입력을 분리한 LIVE_INLINE_V2 또는 진행 기록도 분리한 LIVE_INLINE_V3로 최종 PendingJobs에 넣어 별도 main 저장/삭제를 줄일 수 있다. 원문 `min(49152, InlineSessionBodyLimitBytes)`B(writer 기본 49152)·복원 논리 196608B·전체 owner 경고/최대 한도 및 다른 작업 비용을 모두 검사한다. 최종 owner 값의 비용이 별도 owner 최소 1 + main 비용보다 이미 작거나 같으면 선택 결과가 달라질 수 없으므로 비교용 두 번째 전체 JSONEncode만 생략한다. 큰 다른 작업이 있으면 기존 정확한 omitted-reference 비교를 실행한다. 실제 값·필드·receipt·validation을 생략하지 않는다. 영속화의 replay 선저장 → owner 확인 → 저장 캐시 갱신 → 이전 참조 정리와 기존 행동 주기를 유지한다. 일반 진행 응답은 서버 메모리를 사용한다. reader는 writer를 32768로 낮추거나 끄는 롤백에도 49152B까지 검증한다. PendingJobs 경고/최대 한도 자체는 변경하지 않는다.
+
+진행 기록은 `ExplorationCheckpointStorageLogic.PackRunRecords/ExpandRunRecords`가 이전 trace의 정확한 prefix와 변경된 완료 파티 리플레이만 분리·복원한다. `runRecordManifest`의 최대 8구간/총 8청크 한도를 넘으면 새 전체 본문으로 합치며 이전 저장본은 소유 저장의 성공 확인까지 보존한다. `PrepareSettledInline`은 AUTO_SETTLEMENT의 2배 과금 절감이 본문 선저장 비용보다 클 때만 완료 checkpoint를 물리 참조로 바꾼다. 자동 정산의 `PrepareDrain`은 QuestProgress·AchievementProgress·GameplayFactOutbox 참여자 소유권을 확인한 뒤 원본 보상 UoW 안에서 사실을 반영한다. 오류 시 전체 UoW를 복원하고 비활성 기능의 사실은 pending으로 보존한다. 30초 시도 주기·게임 진행·기록 보관 기간·보상 원자성은 유지한다.
 
 `DiagnosticLogLogic`은 직접 storage 호출·페이지의 키별 바이트/추정 크레딧/호출과 완료/오류/지연을 최대 128개 기본 버킷 안에서 관측한다. `ReportStorageMetrics`의 누적 로그와 `StorageMetricsSnapshot` JSON은 `tools/msw/storage_credit_report.cjs`로 오프라인 분석한다. 인스턴스/세대별 반복 덤프를 중복 합산하지 않으며 기간이 맞지 않는 창의 분당 소비를 임의 합치지 않는다. `--users`는 운영자가 준 월드 전체 접속자 수의 독립 그룹 예산 시나리오일 뿐 운영 합격·잔액 증거가 아니다. 계측은 추가 DB 요청을 하지 않고, native 결과를 바꾸지 않도록 격리한다. 캐시·정리·재시도까지 포함한 실제 출시 부하/지연 검증은 별도 배포 관문이다.
 
@@ -789,7 +793,7 @@ SETTLING → SETTLEMENT_BLOCKED | COMPLETED
 | RESOLVE_BOSS_TICK | boss active | combat delta |
 | ACK_BATTLE_REPLAY | 소유 run·version·pendingBattle ID 일치 | 전투 대기 참조 해제, 결과 재적용 없음 |
 | AUTO_LOAD | 소유 job ID·squadId 일치 | 저장된 자동 상태 또는 인계된 수동 Run 조회 |
-| AUTO_STEP | RUNNING, 미확인 전투 없음, 서버 다음 행동 시각 경과 | 다음 탐험 행동 저장·공개 |
+| AUTO_STEP | RUNNING, 미확인 전투 없음, 서버 다음 행동 시각 경과 | 일반 행동은 서버 메모리 반영 후 공개, 종료는 즉시 저장 확인 후 공개 |
 | AUTO_ACK_REPLAY | 현재 미확인 battleId 일치 | 확인 위치 저장 후 다음 전투·인계·정산으로 진행 |
 | AUTO_TAKEOVER | 다른 활성 수동 Run 없음 | 전투 확인 대기 예약 또는 미종료 Run 원자 인계 |
 
@@ -1291,8 +1295,8 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | Live cue | session memory | VFX/SFX용 event |
 | Run summary | UserDataStorage | 시작·핵심 결정·결과 |
 | Recent replay | session 또는 bounded JSON | 제한 핵심 event |
-| Pending exploration battle | ProfileCode UserDataStorage | 수동 `battle-replay:*` 또는 자동 전투 이력 체크포인트. 결과 공개 전 저장, 재접속 시 동일 기록 재생 |
-| Live auto checkpoint / settlement archive | ProfileCode UserDataStorage | `PendingJobs`의 진행 참조, 별도 전투 이력, 큰 `auto-snapshot:*`의 manifest와 분할 본문(§18.4) |
+| Pending exploration battle | 서버 메모리 + ProfileCode UserDataStorage | 수동 `battle-replay:*` 또는 자동 전투 이력 체크포인트. 일반 진행은 메모리 반영 후 공개하고 소유 데이터 영속화 전에 기록 선저장, 복구한 미확인 기록은 그대로 재생 |
+| Live auto checkpoint / settlement archive | ProfileCode UserDataStorage | `PendingJobs`의 진행 참조, 별도 전투 이력, 큰 값 또는 압축 시 크레딧이 감소하는 `auto-snapshot:*`의 manifest와 분할 본문(§18.4) |
 | Championship archive | 공유 GlobalDataStorage + bounded byte cache | 서버 확정 리플레이를 사전 코덱으로 저장하고 viewer별로 투영(§18.3) |
 | Full per-tick | native 범위 밖 | 필요 시 외부 별도 설계 |
 
@@ -1322,9 +1326,9 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 
 ### 18.4 탐험 전투 확정·자동 체크포인트
 
-- `ExplorationBattleReplayPersistenceLogic`은 수동 전투 결과 공개 전에 재생 기록을 저장하고, `ActiveRun.run.pendingBattle` 참조와 HP·화물을 같은 commit으로 확정한다. ACK 성공 후 재생 원문을 삭제한다. 재접속은 미확인 기록을 처음부터 재생하며 같은 시드로 전투를 다시 계산하지 않는다.
-- `LiveAutoExplorationApplicationLogic`은 출발 시 `RUNNING` 세션을 만들고 `AUTO_STEP`마다 서버 탐험 행동 하나를 저장한다. 내부 전투 tick마다 저장하는 구조가 아니다. 다음 STEP의 서버 최소 간격은 1000ms, 정상 클라이언트 요청 간격은 응답 후 1.25초다. 미확인 전투·화면 이탈·접속 종료 중에는 다음 행동을 진행하지 않는다.
-- `SaveSession`은 전투 이력을 별도 `battleReplayCheckpoint`로 저장하고 새 전투가 없는 행동·ACK에서 참조를 재사용한다. 큰 이전 본문은 `battleReplaySegments`로 보존하고 새 tail만 쓸 수 있으며, 합계 8청크/닫힌 7구간 한도에서는 전체 이력으로 합친다. main 성공→PendingJobs 확정→cache/공개→이전 참조 차집합 정리 순서를 지킨다. `LoadSession`은 manifest 검증 뒤 한 배치로 이력을 읽고 작업 ID·순서·개수를 확인한다. 동일 player `lastCombatReplay`는 exact 비교 후 물리적 중복만 제거하고, 읽기에서 독립된 원문을 복원한 뒤 후속 행동·수동 인계에 전달한다. 기존 인라인/누적/구간 reader와 중복 본문 reader는 writer 비활성화 시에도 남는다. 자세한 저장 형식과 reader-first 플래그는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
+- `ExplorationBattleReplayPersistenceLogic`은 일반 수동 전투 결과와 재생 기록을 서버 메모리에 함께 보관한다. ActiveRun을 영속화할 때 기록을 먼저 저장하고 `pendingBattle` 참조와 HP·화물을 함께 확정한다. 이전 저장본이 참조하는 기록은 ACK를 반영한 ActiveRun 저장 확인 후 삭제한다. 복구한 미확인 기록은 처음부터 재생하며 같은 시드로 전투를 다시 계산하지 않는다. 서버 장애로 체크포인트 이후 행동 자체가 되돌아간 경우는 해당 저장 상태에서 진행한다.
+- `LiveAutoExplorationApplicationLogic`은 출발 시 `RUNNING` 세션을 저장하고 `AUTO_STEP`마다 서버 탐험 행동 하나를 메모리에 반영한다. 변경된 진행은 30초 주기로 저장하며 종료는 즉시 저장한다. 내부 전투 tick마다 저장하는 구조가 아니다. 다음 STEP의 서버 최소 간격은 1000ms, 정상 클라이언트 요청 간격은 응답 후 1.25초다. 미확인 전투·화면 이탈·접속 종료 중에는 다음 행동을 진행하지 않는다.
+- `SaveSession`은 전투 이력을 별도 `battleReplayCheckpoint`로 저장하고 새 전투가 없는 행동·ACK에서 참조를 재사용한다. 큰 이전 본문은 `battleReplaySegments`로 보존하고 새 tail만 쓸 수 있으며, 합계 8청크/닫힌 7구간 한도에서는 전체 이력으로 합친다. 영속화 때 main 성공→PendingJobs 확인→저장 cache 갱신→이전 참조 차집합 정리 순서를 지킨다. `LoadSession`은 manifest 검증 뒤 한 배치로 이력을 읽고 작업 ID·순서·개수를 확인한다. 동일 player `lastCombatReplay`는 exact 비교 후 물리적 중복만 제거하고, 읽기에서 독립된 원문을 복원한 뒤 후속 행동·수동 인계에 전달한다. 기존 인라인/누적/구간 reader와 중복 본문 reader는 writer 비활성화 시에도 남는다. 자세한 저장 형식과 reader-first 플래그는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - `AUTO_TAKEOVER`는 미확인 전투가 있으면 예약한다. 확인 후 미종료 탐험의 `PendingJobs` 제거·`ActiveRun`·`Characters`를 함께 commit하고, 리그는 `League.pendingMatch.progressMode`와 수동 시작 action 연결까지 포함한다. 같은 ID·HP·보급·화물·게이지·입력을 유지하며 진행권·에너지를 다시 소비하지 않는다. 다른 활성 수동 Run이 있으면 거절하고 종료된 자동 Run은 자동 정산한다.
 - 신규 live 작업의 claim은 완료 체크포인트에서 정산 결과를 만들며 탐험을 재시뮬레이션하지 않는다. 기존 비-live 작업과 챔피언십의 일괄 계산 경로는 유지한다.
 - 작은 자동 정산 기록은 기존 단일 `auto-snapshot:*` 값을 사용한다. 큰 기록은 `AutoSnapshotRetentionLogic`이 같은 키에 schemaVersion=3 manifest를 저장하고 원문은 schemaVersion=1 봉투 안에서 분할 저장한다. 조회 반환 형식은 기존 상세와 같다. 정확한 키·바이트 한도·청크 검증·삭제 순서는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
@@ -1458,7 +1462,7 @@ stop
 ## 23. 현재 제품 구현 기준
 
 - 신규 로그인 → 시작 캐릭터 3명 자동 지급 → 정규 소대 1개와 원정대 운영실 진입
-- 계정당 수동 탐험 1개, 소대별 자동 탐험의 행동별 저장·전투 확인·수동 인계·완료·재개(기존 비-live 작업만 취소 호환)
+- 계정당 수동 탐험 1개, 소대별 자동 탐험의 서버 메모리 진행·주기 저장·전투 확인·수동 인계·완료·재개(기존 비-live 작업만 취소 호환)
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
 - 수동 몬스터·보스 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 라이벌은 배치 준비 없이 서버에서 계산한다. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
@@ -1520,7 +1524,7 @@ stop
 | RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 새 경기만 진행권을 소모하고 최초 `progressMode` 저장. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 열린 경기는 자동→수동 인계까지 반영한 현재 저장 모드로 재개 |
 | RequestRechargeLeagueTicket | 서버 UTC 지급·보유 상한·일일 충전 한도·차원 결정 잔액을 검증하고 결제 성공 뒤 진행권 증가 |
 | RequestAcknowledgeLeagueSettlement | 클라이언트의 2단계 정산 연출 완료 ACK를 받아 pendingSettlement를 해제하고 필요 시 시즌 롤오버 진행 |
-| RequestExecuteOperatorCommand / RequestGetOperatorCandidates | 운영자 권한·허용 목록·감사를 검증하고 개발/QA 및 게시 운영 명령(accounts/opscase/opsbulk/opsrestrict/opsrole 등) 실행 및 후보 목록 반환 |
+| RequestExecuteOperatorCommand / RequestGetOperatorCandidates | 인증된 ProfileCode의 `roster:v2` 역할·허용 목록·감사를 검증하고 개발/QA 및 게시 운영 명령(accounts/opscase/opsbulk/opsrestrict/opsrole 등) 실행 및 후보 목록 반환. 최초 제작자는 명부를 한 번 자동 생성하고, 첫 공동 SECURITY_ADMIN은 즉시 등록하며 이후 승격·활성 관리자 해임은 서로 다른 두 관리자의 7일 내 승인과 마지막 관리자 보호를 적용 |
 | RequestClaimAutoExploration | 신규 live 작업은 종료·모든 전투 확인 후 확정 체크포인트를 정산. 기존 비-live 작업은 종전 계산·정산 경로 사용. 멱등 정산 후 같은 AUTO 모드의 리그 pendingMatch가 있으면 `SettleAutoMatch` 호출 |
 | RequestGetShop | 서버 상품 카탈로그와 공개 가능한 잔액·보유 편의권 반환 |
 | RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |
@@ -2094,7 +2098,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 스카우트 조회는 티켓 2종 외에 업그레이드 재료 잔액도 반환한다. 시설 비용·치료 시간은 서버 facilityRules DTO가 소유한다. 승급 가속 Application은 FEATURE_DISABLED이며 상점의 두 가속 상품은 비활성이다. 승급 인장·초월 핵은 신규 지급을 중지하고 저장 호환 필드만 남긴다.
 
-`MiniGameTestUILogic`은 Maker 전용 설정·미리보기·로컬 시험 결과를 소유하며 실제 탐험 제출·보상을 만들지 않는다. `invasion` 명령은 `ExplorationTestOverrideLogic`을 통해 Resources에 다음 탐험 1회 예약을 저장하고 출발 UoW에서 수동·자동 탐험 환경으로 소비한다. 게시 플레이에서는 차단된다. 실제 조작·로그 확인 절차는 [릴리스 실행 안내](../Operations/Release_Runbook.md)를 따른다.
+`MiniGameTestUILogic`은 Maker 전용 설정·미리보기·로컬 시험 결과를 소유하며 실제 탐험 제출·보상을 만들지 않는다. 미리보기는 `GameRequestBridgeSessionLogic.RequestCalculateMiniGameTest`의 소유 Bridge·bounded envelope·계정 FIFO·rate limit을 거쳐 `TestingFixtureRunnerLogic`의 ServerOnly 계산으로 전달된다. 결과는 같은 플레이어의 `GameRequestBridgeComponent` 수신함을 통해 request ID가 일치하는 UI 요청에만 소비된다. `invasion` 명령은 `ExplorationTestOverrideLogic`을 통해 Resources에 다음 탐험 1회 예약을 저장하고 출발 UoW에서 수동·자동 탐험 환경으로 소비한다. 게시 플레이에서는 차단된다. 실제 조작·로그 확인 절차는 [릴리스 실행 안내](../Operations/Release_Runbook.md)를 따른다.
 
 ### 운영 관측 자료의 별도 저장 (2026-09-21)
 

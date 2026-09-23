@@ -10,7 +10,7 @@
 
 운영자는 **본부 → 운영 → 문의함**에서 5건씩 조회하고 문의를 선택한다. **서버 기록·계정 조회**는 `OPEN_OPERATIONS_ADMIN`으로 넘겨 운영 계정 표·상세(`OperatorPlayerDetailLogic`)에서 현재 저장본을 읽는다. `accountinspect` 명령은 별도 진단 경로로 남는다. 문의 당시 전체 계정 스냅샷이 아니다. 목록은 플랫폼 페이지 순서이며 최신순을 보장하지 않는다. 답변 전송·보상 지급 기능은 이 문의함에 추가하지 않았다.
 
-사용자가 지정한 Maker 로그인 계정을 확인한 결과 ProfileCode는 `QlJpXE`였다. `OperatorAuthorizationLogic.SupportOwnerProfileCode`로 명시한 계정의 기본 역할은 게시 환경에서 `OPERATOR_READ`, `ACCOUNT_READ`, `SUPPORT_READ`다. 이 고정 기본 역할의 변경·해제는 해당 설정 변경 후 배포가 필요하다. 2026-09-21부터 같은 제작자가 `opsrole`로 READ/SUPPORT/OPERATIONS 역할을 명시 부여·철회할 수 있다. 명부가 없거나 비활성이면 제작자는 기존 조회 역할로 돌아간다. 문의의 분류·담당·조치는 `opscase`에서 문의 ID로 연결한다([사용법](LiveOps_Console.md)). Maker 개발 권한과 게시 권한은 구분한다.
+최초 제작자 ProfileCode `QlJpXE`는 게시 환경의 `roster:v2` 운영 명부가 없을 때 한 번만 `SECURITY_ADMIN + OPERATIONS`로 자동 등록된다. 명부가 만들어진 뒤에는 소스의 ProfileCode가 권한 폴백으로 쓰이지 않으므로 명부에서 전체 해임하면 다시 권한을 얻지 않는다. 제작자는 친구의 ProfileCode에 `opsrole <ProfileCode> SECURITY_ADMIN "공동 개발 관리자 지정"`을 한 번 실행하면 된다. 첫 공동 관리자는 즉시 등록되고, 이후 보안 관리자 추가는 기존 관리자 두 명의 서로 다른 승인이 필요하다. 문의 담당자는 SUPPORT 또는 OPERATIONS로 채용하며 문의의 분류·담당·조치는 `opscase`에서 문의 ID로 연결한다([사용법](LiveOps_Console.md)). Maker 개발 권한과 게시 권한은 구분한다.
 
 ## 진단 기록
 
