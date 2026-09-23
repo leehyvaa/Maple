@@ -20,7 +20,7 @@ class RequestLifecycleRegression(unittest.TestCase):
     def setUpClass(cls):
         cls.h = create_harness()
         cls.lua = cls.h.lua
-        cls.h.load_class("PlayerSaveCoordinatorComponent", {"RunAccountOperation", "RunSerializedSave"})
+        cls.h.load_class("PlayerSaveCoordinatorComponent", {"RunAccountOperation", "RunSerializedSave", "IncludeBufferedExploration"})
 
     def setUp(self):
         self.lua.execute("""
@@ -50,6 +50,7 @@ class RequestLifecycleRegression(unittest.TestCase):
                 end}
             coordinator = setmetatable({OperationInProgress=false, WriteInProgress=false, Closing=false},
                 {__index=_PlayerSaveCoordinatorComponent})
+            coordinator.GetDirtyKeys=function() return {} end -- No exploration domain in this request/exception fixture.
             owner = {Id='review-account', PlayerComponent={UserId='review-user'},
                 GetComponent=function(self, name)
                     return ({['script.GameRequestBridgeComponent']=bridge,

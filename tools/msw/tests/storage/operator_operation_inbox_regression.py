@@ -299,15 +299,21 @@ for key, _ in pairs(store) do if string.sub(key, 1, 3)=='op:' then afterJobs = a
 assert(afterJobs==beforeJobs)
 assert(contains(inboxIds('review-orphan'), orphan.operationId))
 
-local save = {RequestReady=false, Closing=false, WriteInProgress=false, OperationInProgress=false}
+local save = {Closing=false, WriteInProgress=false, OperationInProgress=false}
+local manager = {RequestReady=false}
 local owner = {PlayerComponent={ProfileCode='review-orphan'}, GetComponent=function(_, name)
   if name=='script.PlayerSaveCoordinatorComponent' then return save end
+  if name=='script.PlayerDBManagerComponent' then return manager end
   if name=='script.PlayerCoreDataComponent' then return {GetData=function() return {resetEpoch=0} end} end
   if name=='script.PlayerResourceComponent' then return {CreateWorkingCopy=function() return {gold=1} end, RestorePayload=function() end} end
   if name=='script.PlayerInventoryComponent' then return {CreateWorkingCopy=function() return {items={}} end, RestorePayload=function() end} end
   return nil
 end}
 evaluated = 0
+manager.RequestReady = true
+_OperatorOperationRecoveryLogic:OnAccountLogin(owner)
+assert(evaluated==0 and storage:Read('op:' .. orphan.operationId).data.state=='WAITING_TARGET')
+manager.RequestReady = false
 _OperatorOperationRecoveryLogic:OnAccountLogin(owner)
 local finished = storage:Read('op:' .. orphan.operationId)
 assert(finished.data.state=='COMPLETED', tostring(finished.data.state) .. ' ' .. tostring(lastAudit))
@@ -475,9 +481,11 @@ local function readyJob(id)
 end
 store['op:stale-op-a'] = _HttpService:JSONEncode(readyJob('stale-op-a'))
 store['op:stale-op-b'] = _HttpService:JSONEncode(readyJob('stale-op-b'))
-local recoverySave = {RequestReady=false, Closing=false, WriteInProgress=false, OperationInProgress=false}
+local recoverySave = {Closing=false, WriteInProgress=false, OperationInProgress=false}
+local recoveryManager = {RequestReady=false}
 local recoveryOwner = {PlayerComponent={ProfileCode='review-stale-reader'}, GetComponent=function(_, name)
   if name == 'script.PlayerSaveCoordinatorComponent' then return recoverySave end
+  if name == 'script.PlayerDBManagerComponent' then return recoveryManager end
   if name == 'script.PlayerCoreDataComponent' then return {GetData=function() return {resetEpoch=0} end} end
   if name == 'script.PlayerResourceComponent' then return {CreateWorkingCopy=function() return {gold=1} end, RestorePayload=function() end} end
   if name == 'script.PlayerInventoryComponent' then return {CreateWorkingCopy=function() return {items={}} end, RestorePayload=function() end} end

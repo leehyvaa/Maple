@@ -91,7 +91,13 @@ script OperatorAccountFieldCatalogLogic extends Logic
 			return { reclaimAllowed = true, maxPerOperation = high and 1000000000 or 1000000000000,
 				requiredCapability = "ASSET_RECLAIM_CURRENCY", riskClass = high and "HIGH" or "NORMAL", store = "WALLET" }
 		end
-		if assetKind == "STACKABLE" and type(resourceId) == "string" and string.match(resourceId, "^[%w_]+$") ~= nil then
+		local stackableIdAllowed = type(resourceId) == "string" and string.match(resourceId, "^[%w_]+$") ~= nil
+		if assetKind == "STACKABLE" and not stackableIdAllowed then
+			-- Preserve legacy plain ids; dotted ids must resolve to a registered skill stone.
+			local skillId = _ResourceLedgerCatalogLogic:DynamicStackableSkillId(resourceId)
+			stackableIdAllowed = skillId ~= "" and _SkillDefinitionCatalogLogic:GetSkill(skillId) ~= nil
+		end
+		if assetKind == "STACKABLE" and stackableIdAllowed then
 			return { reclaimAllowed = true, maxPerOperation = 1000000, requiredCapability = "ASSET_RECLAIM_ITEM",
 				riskClass = "NORMAL", store = "STACKABLE" }
 		end

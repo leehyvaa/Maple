@@ -2,6 +2,10 @@
 script OperatorOperationPresenterLogic extends Logic
 
 	method string Describe(table payload, boolean ok, string code)
+		if code == "ROSTER_BOOTSTRAP_REQUIRED" then return "운영자 명부가 아직 초기화되지 않아 역할을 저장하지 않았습니다. 게시 환경에서 최초 관리자가 접속해 명부를 만든 뒤 진행하세요." end
+		if code == "SECURITY_ADMIN_REQUIRED" then return "활성 보안 관리자만 역할을 저장할 수 있습니다. 현재 계정의 관리자 명부 등록 상태를 확인하세요." end
+		if code == "ADMIN_APPROVAL_PENDING" or code == "ADMIN_REVOKE_APPROVAL_PENDING" then return "다른 보안 관리자의 승인을 기다리고 있습니다. 아직 권한 변경이 완료되지 않았습니다." end
+		if code == "LAST_SECURITY_ADMIN" then return "마지막 보안 관리자의 권한은 해제할 수 없습니다." end
 		-- Effect and audit are separate. A missing audit result is not a failed reclaim.
 		if payload == nil then payload = {} end
 		local effect = tostring(payload.effectState or payload.state or "")
@@ -27,7 +31,8 @@ script OperatorOperationPresenterLogic extends Logic
 		if code == "QUEUE_CONFIRMED" or effect == "QUEUE_CONFIRMED" then
 			return "보상 우편 발송 대기열 등록을 확인했습니다. 우편함 반영이나 수령 완료는 아닙니다.\n작업 " .. operationId
 		end
-		if code == "FEATURE_DISABLED" then return "이 기능이 꺼져 있어 실행하지 않았습니다. Maker 테스트에서는 운영 회수·보상 기능을 켠 상태로 봅니다." end
+		if code == "GENERAL_MAIL_DISABLED" then return "우편 기능이 꺼져 있습니다. 운영 설정 → 기능 켜기·끄기에서 우편을 켠 뒤 다시 검토하세요." end
+		if code == "FEATURE_DISABLED" then return "이 기능이 꺼져 있어 실행하지 않았습니다. 운영 설정 → 기능 켜기·끄기에서 해당 기능을 확인하세요." end
 		if code == "AUDIT_UNAVAILABLE" then return "운영 기록을 저장하지 못해 실행하지 않았습니다. 메소는 빼지 않았습니다." end
 		if code == "ACCOUNT_BUSY" then return "계정이 저장 중이라 회수하지 못했습니다. 잠시 뒤 다시 실행하세요. 메소는 빼지 않았습니다." end
 		if code == "PREVIEW_STALE" then return "검토 정보가 만료되었거나 달라졌습니다. 최신 정보를 불러와 다시 확인하세요." end

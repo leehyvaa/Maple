@@ -91,6 +91,16 @@ script OperatorWorkspaceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Reads may be dropped by the RPC limiter. Release only this read, never retry a mutation.
+		if self.PageId ~= "ACCOUNT_EXPORT" or (self._T.exportRequest or "") == "" then return end
+		self._T.exportRequestAge = (self._T.exportRequestAge or 0) + delta
+		if self._T.exportRequestAge < 15 then return end
+		self._T.exportRequest = ""
+		self:SetText("PageHost/ExportPage/Info", "응답이 지연되었습니다. 이전·다음으로 다시 시도하거나 상단 새로고침을 누르세요. 현재 복사 내용은 유지됩니다.")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		for _, binding in pairs(self.Handlers) do
 			if binding ~= nil and isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
@@ -100,8 +110,26 @@ script OperatorWorkspaceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void EnsureChromeOrder()
+		-- Maker can append imported decorations after existing buttons. Restore paint order on every visit.
+		for _, name in ipairs({ "Sidebar", "OpsHeader" }) do
+			local entity = self:Control(name)
+			if isvalid(entity) and entity.UITransformComponent ~= nil then
+				_UILogic:SetSiblingIndex(entity.UITransformComponent, 1)
+			end
+		end
+		for _, name in ipairs({ "OpsTitle", "OpsEnv", "OpsActor", "BackButton", "NavAccounts", "NavCases", "NavEvents", "NavMail", "NavAudit", "NavTools", "CloseButton", "ConfirmPopup" }) do
+			local entity = self:Control(name)
+			if isvalid(entity) and entity.UITransformComponent ~= nil then
+				_UILogic:SetSiblingIndex(entity.UITransformComponent, 1000000)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Enter()
 		-- First page is the account grid. A support deep link opens that account directly.
+		self:EnsureChromeOrder()
 		self:ResetDraft()
 		self:ResetGrid()
 		self.VisitId = self.VisitId + 1
@@ -218,7 +246,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if pageId ~= self.PageId then self:ResetGrid() end
 		self.PageId = pageId
 		self:Show(pageId)
-		log("DE-OPS PAGE page=" .. pageId .. " profile=" .. tostring(self.ProfileCode))
+		log("DE-OPS PAGE page=" .. pageId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -355,10 +383,12 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string Reason(string code)
+		if code == "RATE_LIMITED" then return "요청 간격이 너무 짧습니다. 잠시 기다린 뒤 검색·새로고침을 다시 누르세요." end
 		if code == "CASE_REQUIRED" then return "먼저 문의·사건에서 운영 사건을 만들고, 그 사건의 보상 버튼으로 진행하세요." end
 		if code == "RESOLUTION_REQUIRED" then return "해결 내용을 먼저 저장해야 해결·종료 상태로 바꿀 수 있습니다." end
 		if code == "CASE_REVISION_CONFLICT" then return "다른 변경이 있습니다. 사건을 새로고침한 뒤 다시 수정하세요." end
-		if code == "FEATURE_DISABLED" then return "이 기능이 꺼져 있어 실행할 수 없습니다." end
+		if code == "GENERAL_MAIL_DISABLED" then return "우편 기능이 꺼져 있습니다. 운영 설정 → 기능 켜기·끄기에서 우편을 켠 뒤 다시 검토하세요." end
+		if code == "FEATURE_DISABLED" then return "이 기능이 꺼져 있습니다. 운영 설정 → 기능 켜기·끄기에서 해당 기능을 확인하세요." end
 		if code == "PREVIEW_REQUIRED" then return "먼저 서버에서 영향을 확인하세요." end
 		if code == "TARGET_ABSENT" then return "대상 계정을 찾지 못했습니다." end
 		if code == "INSUFFICIENT_AVAILABLE" then return "보유량보다 많이 회수할 수 없습니다." end
@@ -1073,11 +1103,11 @@ script OperatorWorkspaceUILogic extends Logic
 		self:ResetDraft()
 		self:NavigatePage("ROLE_EDIT")
 		self.DraftKind = "ROLE"
-		self:SetFieldLabels("역할", "사유", "대상 UserId")
+		self:SetFieldLabels("역할", "사유", "대상 계정코드 (ProfileCode)")
 		self:SetInput("PageHost/ActionPage/Quantity", "READ")
 		self:SetInput("PageHost/ActionPage/CaseId", "self")
 		self:SetInput("PageHost/ActionPage/Reason", "")
-		self:SetText("PageHost/ActionPage/Body", "역할은 READ, SUPPORT, OPERATIONS, PLAYER_OPS, AUDITOR, REVOKE 중 하나입니다. 대상에 self를 적으면 현재 운영자입니다. 사유는 8자 이상입니다. 제작자만 저장할 수 있습니다.")
+		self:SetText("PageHost/ActionPage/Body", "대상 계정코드 또는 self와 8자 이상 사유를 입력하세요. 활성 보안 관리자만 저장할 수 있습니다.\nREAD · SUPPORT · OPERATIONS · PLAYER_OPS · AUDITOR는 업무 역할입니다. SECURITY_ADMIN은 보안 관리자 지정, SECURITY_REVOKE는 보안 권한 해제, REVOKE는 전체 권한 해제입니다. 관리자 변경은 추가 승인 대기가 될 수 있습니다.")
 		self:SetText("PageHost/ActionPage/ReviewButton", "역할 저장")
 		self:SetEnabled("PageHost/ActionPage/CommitButton", false)
 	end
@@ -1290,6 +1320,7 @@ script OperatorWorkspaceUILogic extends Logic
 		local bridge = _OperatorPlayerManagementUILogic:Bridge()
 		if bridge == nil or self.ProfileCode == "" then return end
 		self._T.exportRequest = "export-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		self._T.exportRequestAge = 0
 		_GameRequestBridgeFeatureLogic:RequestBeginOperatorAccountExport(bridge, _HttpService:JSONEncode({ targetProfileCode = self.ProfileCode }), self._T.exportRequest)
 		self:NavigatePage("ACCOUNT_EXPORT")
 		self._T.exportPart = nil
@@ -1862,11 +1893,14 @@ script OperatorWorkspaceUILogic extends Logic
 		-- Export sessions are read-only, actor-bound and paged by the server.
 		local part = self._T.exportPart
 		if self.PageId ~= "ACCOUNT_EXPORT" or part == nil or (self._T.exportRequest or "") ~= "" then return end
+		if _UtilLogic.ElapsedSeconds < (self._T.exportNextAllowed or 0) then return end
 		local page = (tonumber(part.page) or 1) + direction
 		if page < 1 or page > (tonumber(part.total) or 1) then return end
 		local bridge = _OperatorPlayerManagementUILogic:Bridge()
 		if bridge == nil then return end
 		self._T.exportRequest = "export-part-" .. _UtilLogic:NewGuid()
+		self._T.exportRequestAge = 0
+		self._T.exportNextAllowed = _UtilLogic.ElapsedSeconds + 1.1
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorAccountExportPart(bridge, _HttpService:JSONEncode({
 			exportId = part.exportId, page = page }), self._T.exportRequest)
 	end

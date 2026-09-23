@@ -75,8 +75,8 @@ class OperatorReclaimRecoveryTests(unittest.TestCase):
             end
             resources = component({gold=150, wallet={token=2}, dataVersion=1})
             inventory = component({items={sword={templateId='SWORD', upgrade=5, locked=false}}, dataVersion=1})
-            save = {RequestReady=false, Closing=false, WriteInProgress=false, OperationInProgress=false}
-            manager = {LoadComplete=true, LoadSucceeded=true, UnsafeSession=false,
+            save = {Closing=false, WriteInProgress=false, OperationInProgress=false}
+            manager = {RequestReady=false, LoadComplete=true, LoadSucceeded=true, UnsafeSession=false,
                 MarkDomainsDirty=function() end}
             local components = {
                 ['script.PlayerCoreDataComponent']=component({resetEpoch=0}),

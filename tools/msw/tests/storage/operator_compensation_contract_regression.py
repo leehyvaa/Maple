@@ -18,7 +18,7 @@ class OperatorCompensationContractRegression(unittest.TestCase):
         self.h = create_harness()
         for name in ("OperatorCompensationMailLogic", "PersonalMailQueueStorageLogic",
                      "OperatorOperationStorageLogic", "OperatorOperationReceiptLogic",
-                     "OperatorAccountFieldCatalogLogic"):
+                     "OperatorAccountFieldCatalogLogic", "GeneralMailLogic"):
             self.h.load_class(name)
         self.h.load_class("MasterDataValueLogic", {"CopyJsonSafe", "CopyValue"})
         source = (ROOT / "RootDesk/MyDesk/Operator/Application/OperatorCompensationMailLogic.mlua").read_text(encoding="utf-8")
@@ -60,7 +60,6 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             _MailCatalogLogic = {EnsureLoaded=function() return true end, MailTemplates={
                 FIXTURE_A={enabled=true, title="fixture A", message="test", sender="test", retentionDays=7, attachmentJson='{"gold":10}'},
                 FIXTURE_B={enabled=true, title="fixture B", message="test", sender="test", retentionDays=7, attachmentJson='{"gold":20}'}}}
-            _GeneralMailLogic = {MaxMailboxEntries=100}
             _DiagnosticLogLogic = {}
             _SharedStoragePolicyCatalogLogic = {WaitBeforeCasRetry=function() end}
             DataStorageKeyInfo = function(key, version, tag) return {Key=key, Tag=tag} end
@@ -134,13 +133,24 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             end
         """)
 
+    def test_disabled_general_mail_blocks_review_before_creating_an_approval(self):
+        self.lua.execute(r'''
+            resetPorts()
+            compensation.ResolveProfile = function() error("disabled mail resolved a recipient") end
+            flags.GENERAL_MAIL_ENABLED = false
+            local result = compensation:PreviewForProfile("operator-user", {
+                targetProfileCode = "recipient-profile", templateId = "FIXTURE_A", reason = "test review" })
+            assert(not result.ok and result.code == "GENERAL_MAIL_DISABLED")
+            assert(next(compensation.Previews) == nil and nativeWrites == 0 and casWrites == 0)
+        ''')
+
     def test_new_recipient_queues_matching_payload_and_stages_mail(self):
         self.lua.execute(r"""
             resetPorts()
             local first = command("operator-user", "recipient-user", "FIXTURE_A", "review-delivery-1")
             local state = queueState("recipient-user")
             local stored = operations:Read(operations:MailKey(first.operationId))
-            local mailbox = {mails={}, delivered={}}
+            local mailbox = {mails={}, delivered={}, claimed={}}
             local staged = compensation:StageFrozen(users["recipient-user"], mailbox, state.data.deliveries[1])
             local mail = mailbox.mails["mail:review-delivery-1"]
             assert(first.ok and first.code == "QUEUE_CONFIRMED" and first.operationId == "review-operation-1")
@@ -180,7 +190,7 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             local first = command("operator-user", "recipient-user", "FIXTURE_A", "review-delivery-1")
             local conflict = command("operator-user", "recipient-user", "FIXTURE_B", "review-delivery-1")
             local state = queueState("recipient-user")
-            local mailbox = {mails={}, delivered={}}
+            local mailbox = {mails={}, delivered={}, claimed={}}
             local staged = compensation:StageFrozen(users["recipient-user"], mailbox, state.data.deliveries[1])
             assert(not conflict.ok and conflict.code == "DELIVERY_ID_CONFLICT")
             assert(conflict.operationId == first.operationId and confirmed() == 1)
@@ -269,7 +279,7 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             resetPorts()
             local commanded = command("operator-user", "operator-user", "FIXTURE_A", "review-self-command")
             local state = queueState("operator-user")
-            local mailbox = {mails={}, delivered={}}
+            local mailbox = {mails={}, delivered={}, claimed={}}
             local staged = compensation:StageFrozen(users["operator-user"], mailbox, state.data.deliveries[1])
             assert(commanded.ok and commanded.code == "QUEUE_CONFIRMED")
             assert(state.data.deliveries[1].targetProfileCode == "operator-profile")
@@ -277,13 +287,13 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             assert(#audits == 2 and audits[1].phase == "INTENT" and audits[1].target.userId == "operator-user")
             assert(audits[2].effectState == "QUEUE_CONFIRMED" and audits[2].operationId == commanded.operationId)
             assert(string.find(logs[#logs], "COMPENSATION_QUEUED", 1, true) ~= nil)
-            assert(string.find(logs[#logs], "recipient=operator-user", 1, true) ~= nil)
+            assert(string.find(logs[#logs], "delivery=review-self-command", 1, true) ~= nil)
             for _, flag in ipairs(flagReads) do assert(flag ~= "OPERATOR_SELF_COMPENSATION_ENABLED") end
 
             local payload = compensation:SnapshotTemplate("FIXTURE_A").payload
             local explicit = compensation:QueueFrozen("operator-user", "operator-user", "operator-profile", payload, "review-self-explicit")
             assert(explicit.ok and explicit.code == "QUEUE_CONFIRMED" and confirmed(explicit.operationId) == 1)
-            assert(string.find(logs[#logs], "recipient=operator-user", 1, true) ~= nil)
+            assert(string.find(logs[#logs], "delivery=review-self-explicit", 1, true) ~= nil)
 
             local bulkPayload = compensation:SnapshotTemplate("FIXTURE_A").payload
             local bulk = compensation:QueueFrozen("operator-user", "operator-user", "", bulkPayload, "review-self-bulk")
@@ -320,7 +330,7 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             local queued = command("operator-user", "recipient-user", "FIXTURE_A", "review-delivery-1")
             local waiting = compensation:DescribeDelivery("recipient-user", "review-delivery-1", nil)
             local state = queueState("recipient-user")
-            local mailbox = {mails={}, delivered={}}
+            local mailbox = {mails={}, delivered={}, claimed={}}
             assert(compensation:StageFrozen(users["recipient-user"], mailbox, state.data.deliveries[1]).ok)
             local delivered = compensation:DescribeDelivery("recipient-user", "review-delivery-1", mailbox)
             mailbox.mails["mail:review-delivery-1"].claimed = true

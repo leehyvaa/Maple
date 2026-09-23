@@ -1,6 +1,141 @@
 @Logic
 script GeneralMailLogic extends Logic
 	property integer MaxMailboxEntries = 100
+	property integer TerminalHistoryRetentionDays = 30
+	property integer MaxTerminalHistoryEntries = 32
+
+	@ExecSpace("ServerOnly")
+	method integer PersistenceBudgetBytes()
+		-- Stay below the configured warning boundary so codec and future-schema overhead keep margin.
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.GeneralMailKey)
+		if descriptor == nil or descriptor.warnBytes == nil or descriptor.warnBytes < 1 then return 24576 end
+		return math.floor(descriptor.warnBytes)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer PayloadBytes(table data)
+		return #_HttpService:JSONEncode(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FitsPersistenceBudget(table data)
+		return data ~= nil and self:PayloadBytes(data) <= self:PersistenceBudgetBytes()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RemoveTerminalMail(table data, string mailId)
+		if data == nil or data.mails == nil or data.mails[mailId] == nil then return false end
+		data.mails[mailId] = nil
+		if data.claimed ~= nil then data.claimed[mailId] = nil end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompactData(table data, integer nowUtcMs)
+		-- Active mail and exact delivery evidence survive. Terminal UI rows are best-effort history:
+		-- keep at most 30 days / 32 rows and evict oldest rows earlier only to protect the save budget.
+		if data == nil or type(data.mails) ~= "table" or type(data.delivered) ~= "table"
+			or type(data.claimed) ~= "table" then return { changed = false, ok = false, code = "MAIL_DATA_INVALID" } end
+		local now = math.max(0, math.floor(nowUtcMs or 0))
+		local cutoff = math.max(0, now - self.TerminalHistoryRetentionDays * 86400000)
+		local terminal = {}
+		local changed, removedMails, removedClaims = false, 0, 0
+		for mailId, mail in pairs(data.mails) do
+			if mailId ~= "schemaVersion" then
+				local terminalAt = 0
+				if mail.claimed == true then
+					terminalAt = math.floor(data.claimed[mailId] or 0)
+					if terminalAt <= 0 then
+						terminalAt = now
+						data.claimed[mailId] = terminalAt
+						changed = true
+					end
+				elseif mail.revoked == true then
+					terminalAt = math.floor(mail.revokedAtUtcMs or 0)
+					if terminalAt <= 0 then
+						terminalAt = now
+						mail.revokedAtUtcMs = terminalAt
+						changed = true
+					end
+				elseif (mail.expiresAtUtcMs or 0) > 0 and mail.expiresAtUtcMs <= now then
+					terminalAt = math.floor(mail.expiresAtUtcMs or 0)
+				end
+				if terminalAt > 0 then table.insert(terminal, { mailId = mailId, atUtcMs = terminalAt }) end
+			end
+		end
+		table.sort(terminal, function(a, b)
+			if a.atUtcMs == b.atUtcMs then return a.mailId < b.mailId end
+			return a.atUtcMs > b.atUtcMs
+		end)
+		for index, entry in ipairs(terminal) do
+			if entry.atUtcMs <= cutoff or index > self.MaxTerminalHistoryEntries then
+				if data.claimed[entry.mailId] ~= nil then removedClaims += 1 end
+				if self:RemoveTerminalMail(data, entry.mailId) then removedMails += 1 changed = true end
+			end
+		end
+		local remaining = {}
+		for _, entry in ipairs(terminal) do
+			if data.mails[entry.mailId] ~= nil then table.insert(remaining, entry) end
+		end
+		table.sort(remaining, function(a, b)
+			if a.atUtcMs == b.atUtcMs then return a.mailId < b.mailId end
+			return a.atUtcMs < b.atUtcMs
+		end)
+		local bytes, budget, cursor = self:PayloadBytes(data), self:PersistenceBudgetBytes(), 1
+		while bytes > budget and cursor <= #remaining do
+			local entry = remaining[cursor]
+			cursor += 1
+			if data.claimed[entry.mailId] ~= nil then removedClaims += 1 end
+			if self:RemoveTerminalMail(data, entry.mailId) then
+				removedMails += 1
+				changed = true
+				bytes = self:PayloadBytes(data)
+			end
+		end
+		return { changed = changed, ok = bytes <= budget, code = bytes <= budget and "OK" or "MAILBOX_STORAGE_LIMIT",
+			removedMails = removedMails, removedClaims = removedClaims, removedDeliveryReceipts = 0,
+			bytes = bytes, budget = budget }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompactAcknowledgedDeliveryReceipts(table data, table pendingDeliveries)
+		-- Personal/frozen queue state owns retry after enqueue. Once an id is absent from its pending
+		-- list, the verbose local receipt can be removed; welcome and global campaigns remain exact.
+		if data == nil or type(data.delivered) ~= "table" then return { changed = false, removedDeliveryReceipts = 0 } end
+		local pending = {}
+		for _, delivery in ipairs(pendingDeliveries or {}) do
+			if type(delivery.deliveryId) == "string" and delivery.deliveryId ~= "" then pending[delivery.deliveryId] = true end
+		end
+		local removed = 0
+		for deliveryId, _ in pairs(data.delivered) do
+			if deliveryId ~= "schemaVersion" and string.sub(deliveryId, 1, 8) ~= "welcome:"
+				and string.sub(deliveryId, 1, 9) ~= "campaign:" then
+				local queueId = string.sub(deliveryId, 1, 9) == "personal:" and string.sub(deliveryId, 10) or deliveryId
+				if pending[queueId] ~= true then data.delivered[deliveryId] = nil removed += 1 end
+			end
+		end
+		return { changed = removed > 0, removedDeliveryReceipts = removed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void LogCompaction(table report, string reason)
+		if report == nil or report.changed ~= true then return end
+		log("DE-MAIL COMPACTED reason=" .. reason .. " mails=" .. tostring(report.removedMails or 0)
+			.. " claims=" .. tostring(report.removedClaims or 0)
+			.. " deliveries=" .. tostring(report.removedDeliveryReceipts or 0)
+			.. " bytes=" .. tostring(report.bytes or 0))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompactMailbox(Entity owner, string reason)
+		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
+		if component == nil then return { changed = false, ok = false, code = "MAIL_DOMAIN_MISSING" } end
+		local data = component:CreateWorkingCopy()
+		if data == nil then return { changed = false, ok = false, code = "MAIL_DOMAIN_MISSING" } end
+		local report = self:CompactData(data, _UtcSchedulePolicyLogic:NowUtcMs())
+		if report.changed then component:Store(data) self:LogCompaction(report, reason) end
+		return report
+	end
 
 	@ExecSpace("ServerOnly")
 	method boolean DeliverTemplate(Entity owner, string templateId, string deliveryId)
@@ -10,6 +145,8 @@ script GeneralMailLogic extends Logic
 		if component == nil or deliveryId == "" then return false end
 		local data = component:CreateWorkingCopy()
 		if data == nil then return false end
+		local compacted = self:CompactData(data, _UtcSchedulePolicyLogic:NowUtcMs())
+		if compacted.changed then component:Store(data) self:LogCompaction(compacted, "DELIVERY") end
 		-- A saved delivery still needs its queue ACK after the template is retired.
 		if data.delivered[deliveryId] ~= nil then return true end
 		if not _MailCatalogLogic:EnsureLoaded() then return false end
@@ -27,6 +164,12 @@ script GeneralMailLogic extends Logic
 			sender = template.sender, attachmentJson = template.attachmentJson, createdAtUtcMs = now,
 			expiresAtUtcMs = now + template.retentionDays * 86400000, read = false, claimed = false, revoked = false }
 		data.delivered[deliveryId] = now
+		local finalCompaction = self:CompactData(data, now)
+		if not finalCompaction.ok then
+			log_warning("DE-P2 MAILBOX_STORAGE_LIMIT bytes=" .. tostring(finalCompaction.bytes)
+				.. " budget=" .. tostring(finalCompaction.budget))
+			return false
+		end
 		component:Store(data)
 		return true
 	end
@@ -37,6 +180,11 @@ script GeneralMailLogic extends Logic
 		-- this method no longer decides which of them is a currency and which is a warehouse item --
 		-- that was the branch that let `{"wallet":{"gold":1000}}` write a key nothing reads. Equipment
 		-- instances stay on their own path because they are objects, not balances.
+		local badEquipment = _MailCatalogLogic:FindInvalidEquipmentAttachment(attachment)
+		if badEquipment ~= "" then
+			log_warning("DE-MAIL ATTACHMENT_REJECTED operation=" .. operationId .. " entry=" .. badEquipment)
+			return { ok = false, code = "MAIL_ATTACHMENT_EQUIPMENT_INVALID" }
+		end
 		---@type PlayerResourceComponent
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		---@type PlayerInventoryComponent
@@ -213,6 +361,7 @@ script GeneralMailLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnAccountLogin(Entity owner)
 		-- Runs only after the account has completed storage recovery.
+		self:CompactMailbox(owner, "LOGIN")
 		self:DeliverTemplate(owner, "WELCOME_MAIL", "welcome:v1")
 	end
 

@@ -51,6 +51,34 @@ script GameplayFactOutboxLogic extends Logic
 			{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
 		})
 		if not unit.ok then log_error("DE-P2 FACTS_DRAIN_UOW_FAILED") return end
+		local prepared = self:PrepareDrain(unit)
+		if not prepared.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return end
+		local applied = prepared.applied
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "FACT_OUTBOX_DRAIN"})
+		if not committed.ok then
+			log_error("DE-P2 FACTS_DRAIN_SAVE_FAILED count=" .. tostring(applied))
+			return
+		end
+		if applied > 0 then log("DE-P2 FACTS_DRAINED count=" .. tostring(applied)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareDrain(table unit)
+		-- Apply facts within an already captured source transaction; never commit objectives separately here.
+		if unit == nil or not unit.ok or unit.owner == nil then return { ok = false, code = "FACT_UOW_INVALID" } end
+		local owner = unit.owner
+		local required = {
+			[_PersistenceDomainRegistryLogic.GameplayFactOutboxKey] = "script.PlayerGameplayFactOutboxComponent",
+			[_PersistenceDomainRegistryLogic.QuestProgressKey] = "script.PlayerQuestProgressComponent",
+			[_PersistenceDomainRegistryLogic.AchievementProgressKey] = "script.PlayerAchievementProgressComponent" }
+		for key, componentType in pairs(required) do
+			local target, captured = owner:GetComponent(componentType), false
+			for _, entry in ipairs(unit.entries or {}) do
+				if entry.domainKey == key and entry.target == target and target ~= nil then captured = true break end
+			end
+			if not captured then return { ok = false, code = "FACT_UOW_PARTICIPANT_MISSING" } end
+		end
+		local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
 		local data = outbox:CreateWorkingCopy()
 		local applied = 0
 		local pendingIds = {}
@@ -80,12 +108,7 @@ script GameplayFactOutboxLogic extends Logic
 			for index = 257, #ids do data.receipts[ids[index]] = nil end
 		end
 		outbox:Store(data)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "FACT_OUTBOX_DRAIN"})
-		if not committed.ok then
-			log_error("DE-P2 FACTS_DRAIN_SAVE_FAILED count=" .. tostring(applied))
-			return
-		end
-		if applied > 0 then log("DE-P2 FACTS_DRAINED count=" .. tostring(applied)) end
+		return { ok = true, applied = applied }
 	end
 
 	@ExecSpace("ServerOnly")

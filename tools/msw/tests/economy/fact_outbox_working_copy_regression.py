@@ -34,7 +34,7 @@ class FactOutboxWorkingCopyRegression(unittest.TestCase):
                 "ApplyConditionValue", "ApplyFactRecord"})
         for name in ("PlayerGameplayFactOutboxComponent", "MasterDataValueLogic"):
             self.h.load_class(name)
-        self.h.load_class("GameplayFactOutboxLogic", {"Stage", "Drain", "OnAccountLogin"})
+        self.h.load_class("GameplayFactOutboxLogic", {"Stage", "Drain", "PrepareDrain", "OnAccountLogin"})
         self.lua.execute('''
             progress = _ObjectiveProgressLogic
             outbox = _PlayerGameplayFactOutboxComponent
@@ -157,6 +157,52 @@ class FactOutboxWorkingCopyRegression(unittest.TestCase):
             assert(outbox:ValidatePayload())
             assert(stageAndCommit().ok)
             assert(outbox:GetData().pending.new ~= nil)
+        ''')
+
+    def test_source_and_objectives_share_one_commit_and_one_rollback(self):
+        self.lua.execute('''
+            seedOutbox(false)
+            function combined()
+                local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
+                    {target=resources,domainKey='Resources'},
+                    {target=outbox,domainKey='GameplayFactOutbox'},
+                    {target=quests,domainKey='QuestProgress'},
+                    {target=achievements,domainKey='AchievementProgress'}})
+                assert(unit.ok)
+                local data=resources:GetData()
+                data.gold=data.gold+30
+                resources:RestorePayload(_HttpService:JSONEncode(data))
+                assert(_GameplayFactOutboxLogic:Stage(owner,'new','DUNGEON_CLEAR',1,''))
+                local prepared=_GameplayFactOutboxLogic:PrepareDrain(unit)
+                assert(prepared.ok and prepared.applied==2)
+                return _PersistenceUnitOfWorkLogic:Commit(unit,{reason='AUTO_SETTLEMENT'})
+            end
+            local q,a,o,r=quests.PayloadJson,achievements.PayloadJson,outbox.PayloadJson,resources.PayloadJson
+            saveFails=true
+            assert(not combined().ok and saveAttempts==1)
+            assert(quests.PayloadJson==q and achievements.PayloadJson==a and outbox.PayloadJson==o and resources.PayloadJson==r)
+            assert(saved.QuestProgress==q and saved.AchievementProgress==a and saved.GameplayFactOutbox==o and saved.Resources==r)
+            saveFails=false
+            assert(combined().ok and saveAttempts==2)
+            reload();resources:Hydrate(saved.Resources)
+            assert(balance()==530)
+            assertAppliedOnce()
+            local writes=saveAttempts
+            assert(_GameplayFactOutboxLogic:Stage(owner,'new','DUNGEON_CLEAR',1,''))
+            _GameplayFactOutboxLogic:Drain(owner)
+            assertAppliedOnce()
+            assert(saveAttempts==writes and balance()==530)
+        ''')
+
+    def test_prepare_rejects_missing_participant_before_mutating_any_domain(self):
+        self.lua.execute('''
+            seedOutbox(false)
+            local q,a,o=quests.PayloadJson,achievements.PayloadJson,outbox.PayloadJson
+            local unit=_PersistenceUnitOfWorkLogic:Begin(owner,{{target=outbox,domainKey='GameplayFactOutbox'}})
+            local result=_GameplayFactOutboxLogic:PrepareDrain(unit)
+            assert(not result.ok and result.code=='FACT_UOW_PARTICIPANT_MISSING')
+            assert(quests.PayloadJson==q and achievements.PayloadJson==a and outbox.PayloadJson==o and saveAttempts==0)
+            _PersistenceUnitOfWorkLogic:Rollback(unit)
         ''')
 
 

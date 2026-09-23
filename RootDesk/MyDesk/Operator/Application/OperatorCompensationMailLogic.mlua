@@ -111,7 +111,7 @@ script OperatorCompensationMailLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ConfirmedExisting(string operationId, string deliveryId, string recipientUserId)
 		-- Returns the reward that is already bound to this recipient and delivery id.
-		log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId .. " recipient=" .. recipientUserId
+		log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId
 			.. " delivery=" .. deliveryId .. " audit=existing")
 		return { ok = true, code = "QUEUE_CONFIRMED", operationId = operationId, effectState = "QUEUE_CONFIRMED",
 			auditState = "EXISTING", deliveryId = deliveryId, idempotent = true }
@@ -156,7 +156,7 @@ script OperatorCompensationMailLogic extends Logic
 			local result = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "RESULT", "QUEUE"),
 				{ phase = "RESULT", operationId = operationId, action = "COMPENSATION_MAIL", effectState = "QUEUE_CONFIRMED", deliveryId = deliveryId,
 					atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
-			log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId .. " recipient=" .. recipientUserId
+		log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId
 				.. " delivery=" .. deliveryId .. " audit=" .. tostring(result.ok))
 			return { ok = true, code = "QUEUE_CONFIRMED", operationId = operationId, effectState = "QUEUE_CONFIRMED",
 				auditState = result.ok and "RESULT_COMMITTED" or "RESULT_PENDING", deliveryId = deliveryId }
@@ -199,10 +199,11 @@ script OperatorCompensationMailLogic extends Logic
 		local payload = loaded.data
 		if payload.targetUserId ~= "" and payload.targetUserId ~= owner.PlayerComponent.UserId then return { ok = false, code = "MAIL_IDENTITY_INVALID" } end
 		if payload.targetProfileCode ~= "" and payload.targetProfileCode ~= owner.PlayerComponent.ProfileCode then return { ok = false, code = "TARGET_IDENTITY_MISMATCH" } end
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		_GeneralMailLogic:CompactData(mailData, now)
 		-- An already committed delivery needs only its queue ACK, not another mailbox slot.
 		local deliveryId = delivery.deliveryId or ""
 		if mailData.delivered[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED", duplicate = true } end
-		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local activeCount = 0
 		for mailId, mail in pairs(mailData.mails or {}) do
 			if mailId ~= "schemaVersion" and not mail.revoked and (mail.expiresAtUtcMs or 0) > now then activeCount = activeCount + 1 end
@@ -215,6 +216,8 @@ script OperatorCompensationMailLogic extends Logic
 			createdAtUtcMs = now, expiresAtUtcMs = now + retention * 86400000, read = false, claimed = false, revoked = false,
 			payloadKind = "FROZEN", operatorOperationId = payload.operationId, operatorActorProfileCode = payload.actorProfileCode or "" }
 		mailData.delivered[deliveryId] = now
+		local finalCompaction = _GeneralMailLogic:CompactData(mailData, now)
+		if not finalCompaction.ok then return { ok = false, code = "MAILBOX_STORAGE_LIMIT" } end
 		local receipt = _OperatorOperationReceiptLogic:Build(owner.PlayerComponent.ProfileCode, payload.operationId, "MAIL_DELIVERED",
 			{ deliveryId = deliveryId, mailId = mailId, atUtcMs = now })
 		if not receipt.ok then return receipt end
@@ -253,6 +256,7 @@ script OperatorCompensationMailLogic extends Logic
 		-- Freezes the template that the operator is reviewing. A later template edit does not replace it.
 		local authority = self:RequireMailAuthority(operatorUserId)
 		if not authority.ok then return authority end
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "GENERAL_MAIL_DISABLED" } end
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local resolved = self:ResolveProfile(request.targetProfileCode or "")
 		if not resolved.ok then return resolved end

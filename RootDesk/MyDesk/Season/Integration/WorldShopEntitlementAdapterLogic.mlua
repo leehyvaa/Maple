@@ -21,7 +21,7 @@ script WorldShopEntitlementAdapterLogic extends Logic
 		end
 		local owner = _UserService:GetUserEntityByUserId(purchaseInfo.UserId)
 		if not isvalid(owner) then
-			log_error("DE-WORLDSHOP USER_MISSING userId=" .. tostring(purchaseInfo.UserId))
+			log_error("DE-WORLDSHOP USER_MISSING")
 			return false
 		end
 		-- The trusted platform callback proves a purchase already happened. Receipt reconciliation
@@ -30,7 +30,6 @@ script WorldShopEntitlementAdapterLogic extends Logic
 			purchaseInfo.PurchaseId, purchaseInfo.ProductId)
 		if result == nil or result.ok ~= true or (result.mutated == true and result.saveOk ~= true) then
 			log_error("DE-WORLDSHOP GRANT_FAILED product=" .. tostring(purchaseInfo.ProductId)
-				.. " purchase=" .. tostring(purchaseInfo.PurchaseId)
 				.. " code=" .. tostring(result ~= nil and result.code or "NO_RESULT"))
 			return false
 		end
@@ -42,7 +41,6 @@ script WorldShopEntitlementAdapterLogic extends Logic
 				result.payloadJson, result.version or 0, purchaseInfo.UserId)
 		end
 		log("DE-WORLDSHOP GRANT_OK product=" .. tostring(purchaseInfo.ProductId)
-			.. " purchase=" .. tostring(purchaseInfo.PurchaseId)
 			.. " granted=" .. tostring(result.grantedQuantity or 0)
 			.. " first=" .. tostring(result.firstPurchaseBonus == true)
 			.. " duplicate=" .. tostring(result.duplicate == true))

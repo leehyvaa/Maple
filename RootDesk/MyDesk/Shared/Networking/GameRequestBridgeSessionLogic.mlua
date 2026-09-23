@@ -68,6 +68,26 @@ script GameRequestBridgeSessionLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestCalculateMiniGameTest(GameRequestBridgeComponent bridge, integer requestId, string kind, integer primary, integer sense, string grade, string theme)
+		-- Maker-only preview still uses the production ownership, envelope, queue and rate-limit boundary.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId, kind, primary, sense, grade, theme }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(requestId) or not _CoreSchemaLogic:IsRequestInteger(primary)
+			or not _CoreSchemaLogic:IsRequestInteger(sense) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestCalculateMiniGameTest", function()
+			if Environment:IsPublishedPlay() or not _OperatorAuthorizationLogic:HasCapability(callerUserId, "FEATURE_ADMIN") then return end
+			if requestId < 1 or requestId > 2147483647 or primary < 1 or primary > 9999 or sense < 1 or sense > 9999 then return end
+			if kind ~= "MINING" and kind ~= "LOCKPICK" and kind ~= "SPIKE_PATH" and kind ~= "ARROW_DODGE" then return end
+			if grade ~= "LOWER" and grade ~= "MIDDLE" and grade ~= "UPPER" and grade ~= "HIGHEST" then return end
+			if theme ~= "FOREST" and theme ~= "RUINS" then return end
+			local payloadJson = _TestingFixtureRunnerLogic:BuildMiniGameTestPreview(kind, primary, sense, grade, theme)
+			if payloadJson == "" then return end
+			bridge:SendMiniGameTestPreview(requestId, payloadJson, callerUserId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestScreenData(GameRequestBridgeComponent bridge, string scope, string requestId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end

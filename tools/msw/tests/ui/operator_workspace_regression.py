@@ -683,11 +683,37 @@ class OperatorWorkspaceTests(unittest.TestCase):
             deliver_workspace("GetOperatorAccountExportPart", exportId, { report = { exportId = "export1", page = 2, total = 2, data = "6364" } })
             assert(not workspace:Control("PageHost/ExportPage/Next").Enable)
             assert(workspace:Control("PageHost/ExportPage/Prev").Enable)
+            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 2
             workspace:OnAction("PageHost/ExportPage/Prev")
             local late = exportId
             workspace:NavigatePage("TOOLS")
             deliver_workspace("GetOperatorAccountExportPart", late, { report = { page = 1, total = 2, data = "bad" } })
             assert(workspace.PageId == "TOOLS" and not workspace:Input("PageHost/ExportPage/Data"):find("bad"))
+        ''')
+
+    def test_export_dropped_read_can_be_retried_without_losing_copy_data(self):
+        self.h.lua.execute(r'''
+            install(1, "normal"); workspace.ProfileCode = "PROFILE01"
+            workspace.PageId = "ACCOUNT_EXPORT"
+            workspace:ShowExportPart({ exportId = "export1", page = 1, total = 3, data = "keep-me" })
+            partCalls = 0
+            _GameRequestBridgeFeatureLogic.RequestGetOperatorAccountExportPart = function(_, b, raw, id)
+                partCalls = partCalls + 1; submittedPartId = id
+            end
+            workspace:OnAction("PageHost/ExportPage/Next")
+            local dropped = submittedPartId
+            workspace:OnAction("PageHost/ExportPage/Next")
+            assert(partCalls == 1)
+            workspace:OnUpdate(15)
+            assert(workspace._T.exportRequest == "" and workspace:Input("PageHost/ExportPage/Data"):find("keep%-me"))
+            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 16
+            workspace:OnAction("PageHost/ExportPage/Next")
+            assert(partCalls == 2 and submittedPartId ~= dropped)
+            deliver_workspace("GetOperatorAccountExportPart", dropped, { report = { page = 2, total = 3, data = "stale" } })
+            assert(workspace._T.exportRequest == submittedPartId)
+            deliver_workspace("GetOperatorAccountExportPart", submittedPartId, { report = { exportId = "export1", page = 2, total = 3, data = "fresh" } })
+            workspace:OnAction("PageHost/ExportPage/Next")
+            assert(partCalls == 2, "rapid completed reads exceeded the local limiter")
         ''')
 
     def test_restriction_read_does_not_submit_the_draft(self):

@@ -361,7 +361,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 				local decoded, previous = pcall(function() return _HttpService:JSONDecode(existing) end)
 				if decoded and type(previous) == "table" and previous.resetEpoch == summary.resetEpoch
 					and (previous.observedAtUtcMs or 0) > (summary.observedAtUtcMs or 0) then
-					log("DE-OPS SUMMARY_STALE_SKIPPED profile=" .. profileCode)
+					log("DE-OPS SUMMARY_STALE_SKIPPED")
 					return
 				end
 			elseif code ~= 0 and code ~= _SharedStorageLogic:MissingCode() then
@@ -374,7 +374,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 				"LIVEOPS_STORAGE", "SetByInfoAndWait", { raw }, 1, "", 1) end)
 			local writeCode = storage:SetByInfoAndWait(DataStorageKeyInfo(key, "", "summary"), raw)
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(writeObservation, writeCode, "") end)
-			log("DE-OPS SUMMARY_WRITE profile=" .. profileCode .. " bytes=" .. tostring(#raw))
+			log("DE-OPS SUMMARY_WRITE bytes=" .. tostring(#raw))
 		end)
 		self._T.summaryBusy = false
 	end

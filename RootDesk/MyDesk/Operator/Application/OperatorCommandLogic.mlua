@@ -56,8 +56,7 @@ script OperatorCommandLogic extends Logic
 			return { ok = false, code = "SAVE_FAILED" }
 		end
 		_TutorialFlowLogic:ReceiveResetResult(state, owner.PlayerComponent.UserId)
-		log("DE-TUTORIAL RESET_OK generation=" .. tostring(generation)
-			.. " owner=" .. tostring(owner.PlayerComponent.UserId))
+		log("DE-TUTORIAL RESET_OK generation=" .. tostring(generation))
 		return { ok = true, code = "OK", generation = generation }
 	end
 
@@ -68,7 +67,7 @@ script OperatorCommandLogic extends Logic
 		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		_DungeonDialogUILogic:ReceiveIntroReplay(owner.PlayerComponent.UserId)
-		log("DE-INTRO REPLAY_COMMAND owner=" .. tostring(owner.PlayerComponent.UserId))
+		log("DE-INTRO REPLAY_COMMAND")
 		return { ok = true, code = "OK" }
 	end
 
@@ -100,7 +99,7 @@ script OperatorCommandLogic extends Logic
 			return { ok = false, code = "SAVE_FAILED" }
 		end
 		log("DE-LEAGUE TICKET_RECHARGE_COMMAND before=" .. tostring(before)
-			.. " after=" .. tostring(data.ticket.balance) .. " owner=" .. tostring(owner.PlayerComponent.UserId))
+			.. " after=" .. tostring(data.ticket.balance))
 		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
 		if bridge ~= nil then
 			pcall(function()
@@ -338,36 +337,26 @@ script OperatorCommandLogic extends Logic
 	end
 	@ExecSpace("ServerOnly")
 	method table ManageRole(string userId, table tokens)
-		-- Only the configured project creator can explicitly grant/revoke named operating roles.
-		if not _OperatorAuthorizationLogic:IsSupportOwner(userId) then return {ok=false,code="CREATOR_ONLY"} end
+		-- Active security administrators manage the durable roster; the bootstrap identity has no fallback here.
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "SECURITY_ADMIN") then
+			return { ok = false, code = "SECURITY_ADMIN_REQUIRED" }
+		end
+		local actorProfileCode = _OperatorAuthorizationLogic:GetAuthenticatedProfileCode(userId)
+		if actorProfileCode == "" then return { ok = false, code = "AUTH_INVALID" } end
 		local subject=tokens[2] or ""
 		local role=tokens[3] or ""
 		local reason=tokens[4] or ""
-		if subject=="self" then subject=userId end
+		if subject=="self" then subject=actorProfileCode end
 		if #subject<1 or #subject>100 or string.match(subject,"^[%w_%-]+$")==nil or #reason<8 or #reason>180 then return {ok=false,code="ROLE_REASON_REQUIRED"} end
-		local capabilities={OPERATOR_READ=true,ACCOUNT_READ=true,SUPPORT_READ=true}
-		if role=="SUPPORT" then capabilities.SUPPORT_WRITE=true
-		elseif role=="OPERATIONS" then
-			for _,cap in ipairs({"SUPPORT_WRITE","GENERAL_MAIL_WRITE","GLOBAL_MAIL_WRITE","LIVEOPS_FLAG_WRITE","LIVEOPS_MESSAGE_WRITE","LIVEOPS_EVENT_WRITE","GAMEPLAY_RESTRICT"}) do capabilities[cap]=true end
-		elseif role=="PLAYER_OPS" then
-			for _, cap in ipairs({"GENERAL_MAIL_WRITE","ASSET_RECLAIM_CURRENCY","ASSET_RECLAIM_ITEM","OPERATOR_AUDIT_SELF_READ"}) do capabilities[cap]=true end
-		elseif role=="AUDITOR" then
-			capabilities["OPERATOR_AUDIT_ALL_READ"]=true
-			capabilities["ACCOUNT_RAW_READ"]=true
-		elseif role~="READ" and role~="REVOKE" then return {ok=false,code="ROLE_INVALID"} end
-		local storage=_OperatorRosterStorageLogic.StorageName
-		local key="operator:"..subject
-		local loaded=_SharedStorageLogic:Get(storage,key)
-		if not loaded.ok or loaded.stale then return {ok=false,code="ROSTER_READ_FAILED"} end
-		if not _OperatorAuthorizationLogic:IsSupportOwner(userId) then return {ok=false,code="CREATOR_ONLY"} end
-		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe({schemaVersion=1,enabled=role~="REVOKE",capabilities=role=="REVOKE" and {} or capabilities,
-			updatedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),updatedBy=userId,reason=reason,role=role}))
-		-- Initial grants are creator-only; later edits use CAS and fail rather than overwriting a concurrent revocation.
-		local saved=nil
-		if loaded.value=="" then saved=_SharedStorageLogic:SetOnce(storage,key,raw)
-		else saved=_SharedStorageLogic:CompareAndSwap(storage,key,loaded.value,raw) end
-		return {ok=saved.ok,code=saved.ok and "OK" or saved.code,report={userId=subject,role=role,
-			creatorReadFallback=_OperatorAuthorizationLogic:IsSupportOwner(subject),note="Creator fallback grants read access only; mutation roles require this explicit command."}}
+		if role ~= "READ" and role ~= "SUPPORT" and role ~= "OPERATIONS" and role ~= "PLAYER_OPS"
+			and role ~= "AUDITOR" and role ~= "SECURITY_ADMIN" and role ~= "SECURITY_REVOKE" and role ~= "REVOKE" then
+			return { ok = false, code = "ROLE_INVALID" }
+		end
+		local changed = _OperatorRosterStorageLogic:ApplyRoleChange(actorProfileCode, subject, role, reason)
+		if not changed.ok then return changed end
+		changed.report = { profileCode = subject, role = role, approvalPending = changed.approvalPending == true,
+			securityAdminCount = changed.securityAdminCount or 0, revision = changed.revision or 0 }
+		return changed
 	end
 
 end

@@ -49,9 +49,11 @@ script GlobalMailCampaignLogic extends Logic
 		end
 		local mailbox = component:GetData()
 		local changed = false
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		for mailId, mail in pairs(mailbox.mails or {}) do
 			if mailId ~= "schemaVersion" and revokedMailIds[mail.mailId] and not mail.claimed and not mail.revoked then
 				mail.revoked = true
+				mail.revokedAtUtcMs = now
 				changed = true
 			end
 		end

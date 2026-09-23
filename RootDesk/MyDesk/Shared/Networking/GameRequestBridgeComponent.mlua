@@ -56,6 +56,7 @@ script GameRequestBridgeComponent extends Component
 		self._T.dispatchPending = {}
 		self._T.entryCacheEpoch = 0
 		self._T.entryDomainStamp = ""
+		self._T.miniGameTestPreview = nil
 		local readyText = _PresentationCopyCatalogLogic:Text("foundation.ready")
 		if readyText == nil or readyText == "" then
 			log_error("DE-PH1 LOCALE_INVALID")
@@ -63,6 +64,25 @@ script GameRequestBridgeComponent extends Component
 		end
 		log("DE-PH1 LOCALE_OK")
 		_GameRequestBridgeSessionLogic:RequestLoad(self, "load-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SendMiniGameTestPreview(integer requestId, string payloadJson, string forUserId)
+		-- Delivers the Maker-only response to the same player-owned bridge that admitted the request.
+		self:ReceiveMiniGameTestPreview(requestId, payloadJson, forUserId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveMiniGameTestPreview(integer requestId, string payloadJson)
+		self._T.miniGameTestPreview = { requestId = requestId, payloadJson = payloadJson }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ConsumeMiniGameTestPreview(integer requestId)
+		local response = self._T.miniGameTestPreview
+		if response == nil or response.requestId ~= requestId then return "" end
+		self._T.miniGameTestPreview = nil
+		return response.payloadJson or ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -185,6 +205,7 @@ script GameRequestBridgeComponent extends Component
 		-- Release outstanding readers and cached account projections at world-session end.
 		self._T.dispatchCache = {}
 		self._T.dispatchPending = {}
+		self._T.miniGameTestPreview = nil
 		self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
 		local retries = self._T.loadRetries or {}
 		self._T.loadRetries = {}

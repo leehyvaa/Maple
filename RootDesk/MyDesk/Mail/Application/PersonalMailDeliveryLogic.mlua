@@ -229,6 +229,18 @@ script PersonalMailDeliveryLogic extends Logic
 				log_error("DE-P2 PERSONAL_MAIL_UOW_FAILED")
 				return failure
 			end
+			local mailbox = component:CreateWorkingCopy()
+			if mailbox ~= nil then
+				local receiptCompaction = _GeneralMailLogic:CompactAcknowledgedDeliveryReceipts(mailbox, state.data.deliveries)
+				local historyCompaction = _GeneralMailLogic:CompactData(mailbox, now)
+				historyCompaction.removedDeliveryReceipts = receiptCompaction.removedDeliveryReceipts or 0
+				historyCompaction.changed = historyCompaction.changed or receiptCompaction.changed
+				if historyCompaction.changed then
+					component:Store(mailbox)
+					_GeneralMailLogic:LogCompaction(historyCompaction, "PERSONAL_ACK")
+					changed = true
+				end
+			end
 			for _, delivery in ipairs(state.data.deliveries) do
 				if delivery.payloadKind ~= "FROZEN" and (delivery.deliverAtUtcMs or 0) <= now then
 					if _GeneralMailLogic:DeliverTemplate(owner, delivery.templateId, "personal:" .. delivery.deliveryId) then
@@ -246,7 +258,7 @@ script PersonalMailDeliveryLogic extends Logic
 			if not committed.ok then
 				local failure = { ok = false, code = committed.code or "SAVE_FAILED" }
 				component._T.deliveryRefreshFailure = failure
-				log_error("DE-P2 PERSONAL_MAIL_SAVE_FAILED user=" .. userId)
+				log_error("DE-P2 PERSONAL_MAIL_SAVE_FAILED")
 				return failure
 			end
 			local pending = {}
@@ -272,7 +284,7 @@ script PersonalMailDeliveryLogic extends Logic
 			end
 			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
-		log_warning("DE-P2 PERSONAL_MAIL_INGEST_CONFLICT user=" .. userId)
+		log_warning("DE-P2 PERSONAL_MAIL_INGEST_CONFLICT")
 		return { ok = true, code = "DELIVERY_ACK_DEFERRED", ackDeferred = true }
 	end
 

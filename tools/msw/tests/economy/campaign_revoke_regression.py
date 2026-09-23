@@ -19,6 +19,7 @@ from mlua_test_harness import create_harness
 class CampaignRevokeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class("MailCatalogLogic", {"FindInvalidEquipmentAttachment"})
         for name in ("GeneralMailLogic", "PlayerGeneralMailComponent", "GlobalMailCampaignLogic",
                      "SharedStorageLogic", "UtcSchedulePolicyLogic", "ResourceLedgerCatalogLogic",
                      "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic",
@@ -53,7 +54,8 @@ class CampaignRevokeRegression(unittest.TestCase):
             enabled, readCode, accountCode, casConflict = true, 0, 0, false
             accountWrites, globalReads, casCalls, notifications, timers, personalHooks = 0, 0, 0, 0, 0, 0
             _OperationalFlagLogic = { IsFeatureEnabled = function() return enabled end }
-            _MailCatalogLogic = { EnsureLoaded = function() return true end, MailTemplates = {
+            _MailCatalogLogic = { FindInvalidEquipmentAttachment = _MailCatalogLogic.FindInvalidEquipmentAttachment,
+                EnsureLoaded = function() return true end, MailTemplates = {
                 TEST = { enabled = true, title = "Campaign", message = "Original", sender = "System",
                     attachmentJson = '{"items":{"gold":25}}', retentionDays = 7 } } }
             _SharedStoragePolicyCatalogLogic = { EnsureLoaded = function() return true end,

@@ -9,6 +9,7 @@ script OperatorOperationRecoveryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnAccountLogin(Entity owner)
+		-- Login recovery runs before the manager opens gameplay requests.
 		if not isvalid(owner) or owner.PlayerComponent == nil then return end
 		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_RESERVED_ACTION_ENABLED")
 			and not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_ASSET_RECLAIM_ENABLED") then return end
@@ -16,7 +17,8 @@ script OperatorOperationRecoveryLogic extends Logic
 		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(profileCode))
 		if not inbox.ok or inbox.missing or type(inbox.data.operationIds) ~= "table" then return end
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if save == nil or save.RequestReady or save.Closing or save.WriteInProgress or save.OperationInProgress then return end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or manager.RequestReady or save == nil or save.Closing or save.WriteInProgress or save.OperationInProgress then return end
 		save.OperationInProgress = true
 		pcall(function()
 			for _, operationId in ipairs(inbox.data.operationIds) do
@@ -38,7 +40,7 @@ script OperatorOperationRecoveryLogic extends Logic
 			end
 		end)
 		if isvalid(save) then save.OperationInProgress = false end
-		log("DE-OPS LOGIN_RECOVERY profile=" .. profileCode)
+		log("DE-OPS LOGIN_RECOVERY completed=true")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -49,7 +51,8 @@ script OperatorOperationRecoveryLogic extends Logic
 		local owner = _UserService:GetUserEntityByUserId(event.TargetUserId)
 		if not isvalid(owner) or owner.PlayerComponent == nil then return end
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if save == nil or not save.RequestReady then return end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.RequestReady or save == nil or save.Closing then return end
 		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(owner.PlayerComponent.ProfileCode))
 		if not inbox.ok or inbox.missing then return end
 		for _, operationId in ipairs(inbox.data.operationIds or {}) do

@@ -18,6 +18,7 @@ from mlua_test_harness import create_harness
 class MailWorkingCopyRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class("MailCatalogLogic")
         for name in ("GeneralMailLogic", "PlayerGeneralMailComponent", "UtcSchedulePolicyLogic",
                      "ResourceLedgerCatalogLogic", "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic"):
             self.h.load_class(name)
@@ -62,7 +63,8 @@ class MailWorkingCopyRegression(unittest.TestCase):
                 for key, value in pairs(pending) do saved[key] = value end
                 return true
             end
-            _MailCatalogLogic = { EnsureLoaded = function() return true end, MailTemplates = {
+            _MailCatalogLogic = { FindInvalidEquipmentAttachment = _MailCatalogLogic.FindInvalidEquipmentAttachment,
+                EnsureLoaded = function() return true end, MailTemplates = {
                 TEST = { enabled = true, title = "Test", message = "Test", sender = "System",
                     attachmentJson = '{"items":{"gold":25}}', retentionDays = 7 }
             } }
@@ -224,6 +226,46 @@ class MailWorkingCopyRegression(unittest.TestCase):
                     assert(claim().ok and balance() == 25)
                     assert(#resources:GetData().supportReceipts==1)
                 """)
+
+    def test_terminal_history_and_acknowledged_receipts_are_compacted_without_regrant_gap(self):
+        self.lua.execute("""
+            local rows = { schemaVersion = 1,
+                active = entry("active", now + 86400000, false) }
+            local delivered = { schemaVersion = 1,
+                ["welcome:v1"] = now - 100,
+                ["campaign:season-1"] = now - 100,
+                ["personal:pending"] = now - 100,
+                ["personal:acked"] = now - 100,
+                ["mail-frozen-acked"] = now - 100 }
+            local claimed = { schemaVersion = 1 }
+            for i = 1, 40 do
+                local id = "claimed:" .. tostring(i)
+                rows[id] = entry(id, now + 86400000, false)
+                rows[id].claimed = true
+                claimed[id] = now - i * 1000
+            end
+            local old = entry("old-expired", now - 31 * 86400000, false)
+            rows["old-expired"] = old
+            fixture(rows)
+            local data = mail:CreateWorkingCopy()
+            data.delivered, data.claimed = delivered, claimed
+            local receiptReport = _GeneralMailLogic:CompactAcknowledgedDeliveryReceipts(data,
+                { { deliveryId = "pending" } })
+            local report = _GeneralMailLogic:CompactData(data, now)
+            assert(receiptReport.removedDeliveryReceipts == 2)
+            assert(data.delivered["welcome:v1"] ~= nil and data.delivered["campaign:season-1"] ~= nil
+                and data.delivered["personal:pending"] ~= nil)
+            assert(data.delivered["personal:acked"] == nil and data.delivered["mail-frozen-acked"] == nil)
+            assert(data.mails.active ~= nil and data.mails["old-expired"] == nil)
+            local terminalCount = 0
+            for id, row in pairs(data.mails) do
+                if id ~= "schemaVersion" and (row.claimed or row.revoked or row.expiresAtUtcMs <= now) then
+                    terminalCount = terminalCount + 1
+                end
+            end
+            assert(terminalCount == _GeneralMailLogic.MaxTerminalHistoryEntries)
+            assert(report.ok and _GeneralMailLogic:FitsPersistenceBudget(data))
+        """)
 
 
 if __name__ == "__main__":

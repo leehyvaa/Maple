@@ -1,24 +1,71 @@
 @Logic
 script OperatorAuthorizationLogic extends Logic
-	-- Explicit creator support role, authorized by the project owner. No economy mutation rights.
-	property string SupportOwnerProfileCode = "QlJpXE"
+	-- The creator identity can initialize roster:v2 exactly once. It is not a permanent authorization fallback.
+	property string BootstrapOwnerProfileCode = "QlJpXE"
 
 	@ExecSpace("ServerOnly")
-	method boolean IsSupportOwner(string userId)
-		local owner=_UserService:GetUserEntityByUserId(userId)
-		return isvalid(owner) and owner.PlayerComponent ~= nil and self.SupportOwnerProfileCode ~= ""
-			and owner.PlayerComponent.ProfileCode == self.SupportOwnerProfileCode
+	method string GetAuthenticatedProfileCode(string userId)
+		local owner = _UserService:GetUserEntityByUserId(userId)
+		if not isvalid(owner) or owner.PlayerComponent == nil then return "" end
+		return owner.PlayerComponent.ProfileCode or ""
 	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsBootstrapOwner(string userId)
+		return self.BootstrapOwnerProfileCode ~= ""
+			and self:GetAuthenticatedProfileCode(userId) == self.BootstrapOwnerProfileCode
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CapabilitiesForEntry(table entry)
+		if entry == nil then return nil end
+		if type(entry.roles) ~= "table" then return entry.capabilities end
+		local capabilities = { OPERATOR_READ = true, ACCOUNT_READ = true, SUPPORT_READ = true }
+		if entry.roles.LEGACY == true then
+			for capability, enabled in pairs(entry.legacyCapabilities or {}) do
+				if enabled == true then capabilities[capability] = true end
+			end
+		end
+		if entry.roles.SUPPORT == true then capabilities.SUPPORT_WRITE = true end
+		if entry.roles.OPERATIONS == true then
+			for _, capability in ipairs({ "SUPPORT_WRITE", "GENERAL_MAIL_WRITE", "GLOBAL_MAIL_WRITE",
+				"LIVEOPS_FLAG_WRITE", "LIVEOPS_MESSAGE_WRITE", "LIVEOPS_EVENT_WRITE", "GAMEPLAY_RESTRICT" }) do
+				capabilities[capability] = true
+			end
+		end
+		if entry.roles.PLAYER_OPS == true then
+			for _, capability in ipairs({ "GENERAL_MAIL_WRITE", "ASSET_RECLAIM_CURRENCY", "ASSET_RECLAIM_ITEM",
+				"OPERATOR_AUDIT_SELF_READ" }) do capabilities[capability] = true end
+		end
+		if entry.roles.AUDITOR == true then
+			capabilities.OPERATOR_AUDIT_ALL_READ = true
+			capabilities.ACCOUNT_RAW_READ = true
+		end
+		if entry.roles.SECURITY_ADMIN == true then
+			for _, capability in ipairs({ "SECURITY_ADMIN", "FEATURE_ADMIN", "SUPPORT_WRITE", "GENERAL_MAIL_WRITE",
+				"GLOBAL_MAIL_WRITE", "LIVEOPS_FLAG_WRITE", "LIVEOPS_MESSAGE_WRITE", "LIVEOPS_EVENT_WRITE",
+				"GAMEPLAY_RESTRICT", "ASSET_RECLAIM_CURRENCY", "ASSET_RECLAIM_ITEM",
+				"OPERATOR_AUDIT_SELF_READ", "OPERATOR_AUDIT_ALL_READ", "ACCOUNT_RAW_READ" }) do
+				capabilities[capability] = true
+			end
+		end
+		return capabilities
+	end
+
 	@ExecSpace("ServerOnly")
 	method table LoadEntry(string userId)
 		if userId == nil or userId == "" then return nil end
 		if not Environment:IsPublishedPlay() then return { enabled = true, capabilities = { ALL = true } } end
-		if self:IsSupportOwner(userId) then
-			local configured=_OperatorRosterStorageLogic:Load(userId)
-			if configured~=nil then return configured end
-			return {enabled=true,capabilities={OPERATOR_READ=true,ACCOUNT_READ=true,SUPPORT_READ=true}}
+		local profileCode = self:GetAuthenticatedProfileCode(userId)
+		if profileCode == "" then return nil end
+		if profileCode == self.BootstrapOwnerProfileCode then
+			local bootstrap = _OperatorRosterStorageLogic:EnsureBootstrap(profileCode)
+			if not bootstrap.ok then return nil end
 		end
-		return _OperatorRosterStorageLogic:Load(userId)
+		local entry = _OperatorRosterStorageLogic:Load(userId, profileCode)
+		if entry == nil then return nil end
+		entry.capabilities = self:CapabilitiesForEntry(entry)
+		return entry
 	end
 
 	@ExecSpace("ServerOnly")
@@ -35,14 +82,4 @@ script OperatorAuthorizationLogic extends Logic
 		if entry == nil then return false end
 		return entry.capabilities.ALL == true or entry.capabilities[capability] == true
 	end
-
-
-
-	@ExecSpace("ServerOnly")
-	method table ProvisionForPublished(string userId, table capabilities)
-		-- Bootstrap-only API: Maker test may provision the first published roster record; published callers cannot self-elevate.
-		if Environment:IsPublishedPlay() or userId == "" or type(capabilities) ~= "table" then return { ok = false, code = "ROSTER_PROVISION_FORBIDDEN" } end
-		return _OperatorRosterStorageLogic:Save(userId, capabilities)
-	end
-
 end

@@ -1,21 +1,343 @@
 @Logic
 script OperatorRosterStorageLogic extends Logic
 	property string StorageName = "DE_OPERATOR_ROSTER_V1"
+	property string RosterKey = "roster:v2"
+	property integer MaxOperators = 64
+	property integer MaxPendingAdminGrants = 16
+	property integer AdminApprovalTtlDays = 7
 
 	@ExecSpace("ServerOnly")
-	method table Load(string userId)
+	method table DecodeDocument(string raw)
+		local decodedOk, data = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decodedOk or type(data) ~= "table" or data.schemaVersion ~= 2
+			or type(data.entries) ~= "table" then return nil end
+		-- The MSW encoder may omit a newly constructed empty table. Treat an absent
+		-- approval map as the canonical empty JSON object and preserve old bootstrap rows.
+		if data.pendingAdminGrants == nil then data.pendingAdminGrants = _HttpService:JSONDecode("{}") end
+		if data.pendingAdminRevokes == nil then data.pendingAdminRevokes = _HttpService:JSONDecode("{}") end
+		if type(data.pendingAdminGrants) ~= "table" or type(data.pendingAdminRevokes) ~= "table" then return nil end
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadDocument()
+		local loaded = _SharedStorageLogic:Get(self.StorageName, self.RosterKey)
+		if not loaded.ok or loaded.stale == true then
+			return { ok = false, code = loaded.code or "ROSTER_READ_FAILED" }
+		end
+		if loaded.value == "" then return { ok = true, code = "OK", missing = true, raw = "", data = nil } end
+		local data = self:DecodeDocument(loaded.value)
+		if data == nil then return { ok = false, code = "ROSTER_SCHEMA_INVALID" } end
+		return { ok = true, code = "OK", missing = false, raw = loaded.value, data = data }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsActiveEntry(table entry, integer nowUtcMs)
+		if entry == nil or entry.enabled ~= true or type(entry.roles) ~= "table" then return false end
+		local expiresAtUtcMs = math.floor(entry.expiresAtUtcMs or 0)
+		return expiresAtUtcMs <= 0 or expiresAtUtcMs > nowUtcMs
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountEntries(table entries)
+		local count = 0
+		for key, _ in pairs(entries or {}) do
+			if key ~= "" then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSupportedRole(string role)
+		return role == "READ" or role == "SUPPORT" or role == "OPERATIONS" or role == "PLAYER_OPS"
+			or role == "AUDITOR" or role == "SECURITY_ADMIN" or role == "SECURITY_REVOKE" or role == "REVOKE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountPendingAdminGrants(table pending, integer nowUtcMs)
+		local count = 0
+		for _, request in pairs(pending or {}) do
+			if (request.expiresAtUtcMs or 0) > nowUtcMs then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountSecurityAdmins(table entries, integer nowUtcMs)
+		local count = 0
+		for _, entry in pairs(entries or {}) do
+			if self:IsActiveEntry(entry, nowUtcMs) and entry.roles.SECURITY_ADMIN == true then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEntry(table current, table roles, string actorProfileCode, string reason, integer nowUtcMs)
+		return {
+			enabled = true,
+			roles = roles,
+			createdAtUtcMs = current ~= nil and math.floor(current.createdAtUtcMs or nowUtcMs) or nowUtcMs,
+			updatedAtUtcMs = nowUtcMs,
+			updatedByProfileCode = actorProfileCode,
+			reason = reason,
+			expiresAtUtcMs = 0
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBootstrapDocument(string profileCode, integer nowUtcMs)
+		local entries = {}
+		entries[profileCode] = self:BuildEntry(nil, { SECURITY_ADMIN = true, OPERATIONS = true },
+			profileCode, "INITIAL_CREATOR_BOOTSTRAP", nowUtcMs)
+		return { schemaVersion = 2, revision = 1, bootstrapCompletedAtUtcMs = nowUtcMs,
+			entries = entries, pendingAdminGrants = _HttpService:JSONDecode("{}"),
+			pendingAdminRevokes = _HttpService:JSONDecode("{}") }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeDocument(table data)
+		-- Nested mLua tables must be copied into JSON-safe values before HttpService encoding.
+		return _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureBootstrap(string profileCode)
+		if profileCode == nil or profileCode == "" then return { ok = false, code = "BOOTSTRAP_IDENTITY_INVALID" } end
+		local loaded = self:LoadDocument()
+		if not loaded.ok then return loaded end
+		if not loaded.missing then return { ok = true, code = "OK", created = false } end
+		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+		local raw = self:EncodeDocument(self:BuildBootstrapDocument(profileCode, nowUtcMs))
+		local saved = _SharedStorageLogic:InitializeOperatorRoster(self.StorageName, self.RosterKey, raw)
+		if saved.ok then
+			if saved.created == true then log("DE-OPS ROSTER_BOOTSTRAPPED admins=1") end
+			return { ok = true, code = "OK", created = saved.created == true, reconciled = saved.reconciled == true }
+		end
+		return { ok = false, code = saved.code or "BOOTSTRAP_SAVE_FAILED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadLegacy(string userId)
 		if userId == nil or userId == "" then return nil end
 		local loaded = _SharedStorageLogic:Get(self.StorageName, "operator:" .. userId)
-		-- Cached permissions cannot prove that an operator has not been revoked.
 		if not loaded.ok or loaded.stale == true or loaded.value == "" then return nil end
 		local decodedOk, entry = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not decodedOk or type(entry) ~= "table" or entry.schemaVersion ~= 1 or entry.enabled ~= true or type(entry.capabilities) ~= "table" then return nil end
+		if not decodedOk or type(entry) ~= "table" or entry.schemaVersion ~= 1 or entry.enabled ~= true
+			or type(entry.capabilities) ~= "table" then return nil end
 		return entry
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Save(string userId, table capabilities)
-		local payload = { schemaVersion = 1, enabled = true, capabilities = capabilities, updatedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() }
-		return _SharedStorageLogic:Set(self.StorageName, "operator:" .. userId, _HttpService:JSONEncode(payload))
+	method table ImportLegacy(string profileCode, table legacy)
+		for attempt = 1, 3 do
+			local loaded = self:LoadDocument()
+			if not loaded.ok or loaded.missing then return nil end
+			local existing = loaded.data.entries[profileCode]
+			if existing ~= nil then
+				return self:IsActiveEntry(existing, _UtcSchedulePolicyLogic:NowUtcMs()) and existing or nil
+			end
+			if self:CountEntries(loaded.data.entries) >= self.MaxOperators then return nil end
+			local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+			loaded.data.entries[profileCode] = {
+				enabled = true, roles = { LEGACY = true }, legacyCapabilities = legacy.capabilities,
+				createdAtUtcMs = nowUtcMs, updatedAtUtcMs = nowUtcMs,
+				updatedByProfileCode = "LEGACY_MIGRATION", reason = "LEGACY_ROSTER_MIGRATION", expiresAtUtcMs = 0
+			}
+			loaded.data.revision = math.floor(loaded.data.revision or 0) + 1
+			local raw = self:EncodeDocument(loaded.data)
+			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.RosterKey, loaded.raw, raw)
+			if saved.ok then return loaded.data.entries[profileCode] end
+			if not saved.conflict then return nil end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Load(string userId, string profileCode)
+		if profileCode == nil or profileCode == "" then return nil end
+		local loaded = self:LoadDocument()
+		if not loaded.ok then return nil end
+		if loaded.missing then return self:LoadLegacy(userId) end
+		local entry = loaded.data.entries[profileCode]
+		if entry ~= nil then
+			return self:IsActiveEntry(entry, _UtcSchedulePolicyLogic:NowUtcMs()) and entry or nil
+		end
+		local legacy = self:LoadLegacy(userId)
+		if legacy == nil then return nil end
+		return self:ImportLegacy(profileCode, legacy) or legacy
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExpirePendingAdminGrants(table data, integer nowUtcMs)
+		for subject, request in pairs(data.pendingAdminGrants) do
+			if (request.expiresAtUtcMs or 0) <= nowUtcMs then data.pendingAdminGrants[subject] = nil end
+		end
+		for subject, request in pairs(data.pendingAdminRevokes) do
+			if (request.expiresAtUtcMs or 0) <= nowUtcMs then data.pendingAdminRevokes[subject] = nil end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplySecurityAdminGrant(table data, string actorProfileCode, string subjectProfileCode,
+		table current, boolean currentActive, string reason, integer nowUtcMs, integer adminCount)
+		if currentActive and current.roles.SECURITY_ADMIN == true then
+			return { ok = true, code = "ALREADY_ASSIGNED", save = false, securityAdminCount = adminCount }
+		end
+		if adminCount <= 1 then
+			local roles = currentActive and current.roles or {}
+			roles.SECURITY_ADMIN, roles.OPERATIONS = true, true
+			data.entries[subjectProfileCode] = self:BuildEntry(current, roles, actorProfileCode, reason, nowUtcMs)
+			data.pendingAdminGrants[subjectProfileCode] = nil
+			data.pendingAdminRevokes[subjectProfileCode] = nil
+			return { ok = true, code = "OK", save = true, securityAdminCount = adminCount + 1 }
+		end
+		local pending = data.pendingAdminGrants[subjectProfileCode]
+		if pending == nil then
+			if self:CountPendingAdminGrants(data.pendingAdminGrants, nowUtcMs) >= self.MaxPendingAdminGrants then
+				return { ok = false, code = "ADMIN_APPROVAL_QUEUE_FULL", save = false }
+			end
+			data.pendingAdminGrants[subjectProfileCode] = { requestedByProfileCode = actorProfileCode,
+				reason = reason, requestedAtUtcMs = nowUtcMs,
+				expiresAtUtcMs = nowUtcMs + self.AdminApprovalTtlDays * 86400000 }
+			return { ok = true, code = "ADMIN_APPROVAL_PENDING", save = true, approvalPending = true,
+				securityAdminCount = adminCount }
+		end
+		if pending.requestedByProfileCode == actorProfileCode then
+			return { ok = true, code = "ADMIN_APPROVAL_PENDING", save = false, approvalPending = true,
+				securityAdminCount = adminCount }
+		end
+		local requester = data.entries[pending.requestedByProfileCode]
+		if not self:IsActiveEntry(requester, nowUtcMs) or requester.roles.SECURITY_ADMIN ~= true then
+			data.pendingAdminGrants[subjectProfileCode] = { requestedByProfileCode = actorProfileCode,
+				reason = reason, requestedAtUtcMs = nowUtcMs,
+				expiresAtUtcMs = nowUtcMs + self.AdminApprovalTtlDays * 86400000 }
+			return { ok = true, code = "ADMIN_APPROVAL_PENDING", save = true, approvalPending = true,
+				securityAdminCount = adminCount }
+		end
+		local roles = currentActive and current.roles or {}
+		roles.SECURITY_ADMIN, roles.OPERATIONS = true, true
+		data.entries[subjectProfileCode] = self:BuildEntry(current, roles, actorProfileCode,
+			pending.reason or reason, nowUtcMs)
+		data.entries[subjectProfileCode].approvedByProfileCode = actorProfileCode
+		data.entries[subjectProfileCode].requestedByProfileCode = pending.requestedByProfileCode
+		data.pendingAdminGrants[subjectProfileCode] = nil
+		data.pendingAdminRevokes[subjectProfileCode] = nil
+		return { ok = true, code = "OK", save = true, securityAdminCount = adminCount + 1 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplySecurityAdminRevoke(table data, string actorProfileCode, string subjectProfileCode, string role,
+		table current, string reason, integer nowUtcMs, integer adminCount)
+		if adminCount <= 1 then return { ok = false, code = "LAST_SECURITY_ADMIN", save = false } end
+		local pending = data.pendingAdminRevokes[subjectProfileCode]
+		if pending == nil or pending.role ~= role then
+			if self:CountPendingAdminGrants(data.pendingAdminRevokes, nowUtcMs) >= self.MaxPendingAdminGrants then
+				return { ok = false, code = "ADMIN_APPROVAL_QUEUE_FULL", save = false }
+			end
+			data.pendingAdminRevokes[subjectProfileCode] = { requestedByProfileCode = actorProfileCode,
+				role = role, reason = reason, requestedAtUtcMs = nowUtcMs,
+				expiresAtUtcMs = nowUtcMs + self.AdminApprovalTtlDays * 86400000 }
+			return { ok = true, code = "ADMIN_REVOKE_APPROVAL_PENDING", save = true,
+				approvalPending = true, securityAdminCount = adminCount }
+		end
+		if pending.requestedByProfileCode == actorProfileCode then
+			return { ok = true, code = "ADMIN_REVOKE_APPROVAL_PENDING", save = false,
+				approvalPending = true, securityAdminCount = adminCount }
+		end
+		local requester = data.entries[pending.requestedByProfileCode]
+		if not self:IsActiveEntry(requester, nowUtcMs) or requester.roles.SECURITY_ADMIN ~= true then
+			data.pendingAdminRevokes[subjectProfileCode] = { requestedByProfileCode = actorProfileCode,
+				role = role, reason = reason, requestedAtUtcMs = nowUtcMs,
+				expiresAtUtcMs = nowUtcMs + self.AdminApprovalTtlDays * 86400000 }
+			return { ok = true, code = "ADMIN_REVOKE_APPROVAL_PENDING", save = true,
+				approvalPending = true, securityAdminCount = adminCount }
+		end
+		if role == "SECURITY_REVOKE" then
+			local roles = current.roles
+			roles.SECURITY_ADMIN = nil
+			local hasOperatingRole = roles.READ == true or roles.SUPPORT == true or roles.OPERATIONS == true
+				or roles.PLAYER_OPS == true or roles.AUDITOR == true or roles.LEGACY == true
+			if not hasOperatingRole then roles.READ = true end
+			data.entries[subjectProfileCode] = self:BuildEntry(current, roles, actorProfileCode,
+				pending.reason or reason, nowUtcMs)
+		else
+			current.enabled, current.roles, current.updatedAtUtcMs = false, {}, nowUtcMs
+			current.updatedByProfileCode, current.revokedAtUtcMs = actorProfileCode, nowUtcMs
+			current.reason = pending.reason or reason
+		end
+		data.entries[subjectProfileCode].approvedByProfileCode = actorProfileCode
+		data.entries[subjectProfileCode].requestedByProfileCode = pending.requestedByProfileCode
+		data.pendingAdminGrants[subjectProfileCode] = nil
+		data.pendingAdminRevokes[subjectProfileCode] = nil
+		return { ok = true, code = "OK", save = true, securityAdminCount = adminCount - 1 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyOtherRoleChange(table data, string actorProfileCode, string subjectProfileCode, string role,
+		table current, boolean currentActive, string reason, integer nowUtcMs, integer adminCount)
+		if role == "REVOKE" then
+			if current == nil or not currentActive then
+				return { ok = true, code = "ALREADY_REVOKED", save = false, securityAdminCount = adminCount }
+			end
+			current.enabled, current.roles, current.updatedAtUtcMs = false, {}, nowUtcMs
+			current.updatedByProfileCode, current.revokedAtUtcMs, current.reason = actorProfileCode, nowUtcMs, reason
+			data.pendingAdminGrants[subjectProfileCode] = nil
+			data.pendingAdminRevokes[subjectProfileCode] = nil
+			return { ok = true, code = "OK", save = true, securityAdminCount = adminCount }
+		end
+		if role == "SECURITY_REVOKE" then
+			return { ok = true, code = "ALREADY_REVOKED", save = false, securityAdminCount = adminCount }
+		end
+		local roles = { [role] = true }
+		if currentActive and current.roles.SECURITY_ADMIN == true then roles.SECURITY_ADMIN = true end
+		data.entries[subjectProfileCode] = self:BuildEntry(current, roles, actorProfileCode, reason, nowUtcMs)
+		data.pendingAdminGrants[subjectProfileCode] = nil
+		data.pendingAdminRevokes[subjectProfileCode] = nil
+		return { ok = true, code = "OK", save = true, securityAdminCount = adminCount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyRoleChange(string actorProfileCode, string subjectProfileCode, string role, string reason)
+		if actorProfileCode == "" or subjectProfileCode == "" or not self:IsSupportedRole(role) then
+			return { ok = false, code = "ROLE_CHANGE_INVALID" }
+		end
+		for attempt = 1, 3 do
+			local loaded = self:LoadDocument()
+			if not loaded.ok then return loaded end
+			if loaded.missing then return { ok = false, code = "ROSTER_BOOTSTRAP_REQUIRED" } end
+			local data, nowUtcMs = loaded.data, _UtcSchedulePolicyLogic:NowUtcMs()
+			local actor = data.entries[actorProfileCode]
+			if not self:IsActiveEntry(actor, nowUtcMs) or actor.roles.SECURITY_ADMIN ~= true then
+				return { ok = false, code = "SECURITY_ADMIN_REQUIRED" }
+			end
+			local current = data.entries[subjectProfileCode]
+			local currentActive = self:IsActiveEntry(current, nowUtcMs)
+			if current == nil and role ~= "REVOKE" and role ~= "SECURITY_REVOKE"
+				and self:CountEntries(data.entries) >= self.MaxOperators then return { ok = false, code = "ROSTER_FULL" } end
+			self:ExpirePendingAdminGrants(data, nowUtcMs)
+			local adminCount = self:CountSecurityAdmins(data.entries, nowUtcMs)
+			local outcome = nil
+			if role == "SECURITY_ADMIN" then
+				outcome = self:ApplySecurityAdminGrant(data, actorProfileCode, subjectProfileCode, current,
+					currentActive, reason, nowUtcMs, adminCount)
+			elseif (role == "SECURITY_REVOKE" or role == "REVOKE") and currentActive
+				and current.roles.SECURITY_ADMIN == true then
+				outcome = self:ApplySecurityAdminRevoke(data, actorProfileCode, subjectProfileCode, role,
+					current, reason, nowUtcMs, adminCount)
+			else
+				outcome = self:ApplyOtherRoleChange(data, actorProfileCode, subjectProfileCode, role, current,
+					currentActive, reason, nowUtcMs, adminCount)
+			end
+			if not outcome.ok or outcome.save ~= true then outcome.save = nil return outcome end
+			data.revision = math.floor(data.revision or 0) + 1
+			local raw = self:EncodeDocument(data)
+			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.RosterKey, loaded.raw, raw)
+			if saved.ok then return { ok = true, code = outcome.code, role = role,
+				approvalPending = outcome.approvalPending == true, securityAdminCount = outcome.securityAdminCount,
+				revision = data.revision } end
+			if not saved.conflict then return { ok = false, code = saved.code or "ROSTER_SAVE_FAILED" } end
+			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
+		end
+		return { ok = false, code = "ROSTER_UPDATE_CONFLICT" }
 	end
 end
