@@ -452,6 +452,8 @@ script OperatorOperationLogic extends Logic
 			if not completed.ok then return completed end
 			if not completed.missing then return self:FinishRestore(actor.profileCode, operationId, true) end
 		end
+		local gate = self:RequireReclaim(userId, sourceReceipt.data.changes)
+		if not gate.ok then return gate end
 		local owner = self:FindOwner(targetProfile)
 		if owner == nil then return { ok = false, code = "PROFILE_NOT_LOADED", targetProfileCode = targetProfile } end
 		if operationId == "" then

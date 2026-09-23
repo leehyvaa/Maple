@@ -81,8 +81,12 @@ script OperatorPlayerDirectoryLogic extends Logic
 			local value = self:FieldValue(summary, filter.field or "")
 			local compareOp = filter["operator"] or ""
 			local numeric = type(value) == "number" or compareOp == "gte" or compareOp == "lte" or compareOp == "gt" or compareOp == "lt" or compareOp == "between"
-			local passed = numeric and self:CompareNumber(type(value) == "number" and value or nil, compareOp, tostring(filter.value or ""), includeUnknown)
-				or self:CompareText(type(value) == "string" and value or nil, compareOp, tostring(filter.value or ""), includeUnknown)
+			local passed = false
+			if numeric then
+				passed = self:CompareNumber(type(value) == "number" and value or nil, compareOp, tostring(filter.value or ""), includeUnknown)
+			else
+				passed = self:CompareText(type(value) == "string" and value or nil, compareOp, tostring(filter.value or ""), includeUnknown)
+			end
 			if not passed then return false end
 		end
 		return true
@@ -193,13 +197,17 @@ script OperatorPlayerDirectoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ScanBudget(table query, integer budget)
 		local pages = query.pages
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:FindStorageReadObservation(pages) end)
 		local consumed, steps = 0, 0
 		while consumed < budget and steps < 40 do
 			steps = steps + 1
 			local items = pages:GetCurrentPageDatas()
 			if query.offset > #items then
 				if pages.IsLastPage then query.complete = true query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs() return end
+				pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(observation) end)
 				local code = pages:LoadNextPageAndWait()
+				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 				if code ~= 0 then query.failures = query.failures + 1 query.complete = false return end
 				pages:MoveToNextPageAndWait()
 				query.offset = 1
@@ -344,7 +352,11 @@ script OperatorPlayerDirectoryLogic extends Logic
 		pcall(function()
 			local key = "summary:" .. profileCode
 			local storage = _DataStorageService:GetGlobalDataStorage(_OperatorAccountFieldCatalogLogic:SummaryStorageName())
+			local readObservation = nil
+			pcall(function() readObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"LIVEOPS_STORAGE", "GetAndWait", nil, 1, "", 1) end)
 			local code, existing = storage:GetAndWait(key)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(readObservation, code, existing or "") end)
 			if code == 0 and type(existing) == "string" and existing ~= "" then
 				local decoded, previous = pcall(function() return _HttpService:JSONDecode(existing) end)
 				if decoded and type(previous) == "table" and previous.resetEpoch == summary.resetEpoch
@@ -357,7 +369,11 @@ script OperatorPlayerDirectoryLogic extends Logic
 				return
 			end
 			local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(summary) or { schemaVersion = 1 })
-			storage:SetByInfoAndWait(DataStorageKeyInfo(key, "", "summary"), raw)
+			local writeObservation = nil
+			pcall(function() writeObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"LIVEOPS_STORAGE", "SetByInfoAndWait", { raw }, 1, "", 1) end)
+			local writeCode = storage:SetByInfoAndWait(DataStorageKeyInfo(key, "", "summary"), raw)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(writeObservation, writeCode, "") end)
 			log("DE-OPS SUMMARY_WRITE profile=" .. profileCode .. " bytes=" .. tostring(#raw))
 		end)
 		self._T.summaryBusy = false

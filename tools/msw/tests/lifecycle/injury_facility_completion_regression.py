@@ -44,7 +44,8 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetUnlockedSlotCount", "GetMaximumSlotCount",
                 "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
             "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
-            "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+            "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+            "SkillCompatibilityCatalogLogic": None,
             "MonsterSkillCatalogLogic": {"EnsureLoaded", "Get"},
             "CharacterGenerationCatalogLogic": {"EnsureLoaded", "GetRuleInteger", "GetRosterBaseCapacity", "GetRosterMaxExtraSlots", "StableHash"},
             "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
@@ -93,11 +94,15 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             "UniqueSkillEvolutionData": dataset("UniqueSkillEvolutionData.csv"),
             "MonsterSkillData": dataset("MonsterSkillData.csv"),
             "MonsterFullData": dataset("MonsterFullData.csv"),
+            "SkillCompatibilityData": dataset("SkillCompatibilityData.csv"),
+            "SkillLegacyPoolData": dataset("SkillLegacyPoolData.csv"),
         }
         g._DataService = self.lua.table_from({
             "GetTable": lambda _, name: catalog_data.get(name)})
         unique = g._UniqueSkillEvolutionCatalogLogic
         assert unique.EnsureLoaded(unique)
+        compatibility = g._SkillCompatibilityCatalogLogic
+        assert compatibility.EnsureLoaded(compatibility)
         monster = g._MonsterSkillCatalogLogic
         monster.IsServer = lambda _: True
         assert monster.EnsureLoaded(monster)

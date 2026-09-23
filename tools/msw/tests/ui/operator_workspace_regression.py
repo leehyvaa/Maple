@@ -425,6 +425,17 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(commitCalls == 0, "failed review retained an executable old approval")
         ''')
 
+    def test_reclaim_preview_preserves_case_id(self):
+        self.h.lua.execute(r'''
+            install(1, "normal"); open_reclaim("PROFILE01")
+            ui:RequestPreview("PROFILE01", "GOLD", "gold", "5", "legacy reason")
+            assert(previewRequest.caseId == "" and previewRequest.assets[1].id == "gold" and previewRequest.assets[1].quantity == "5",
+                "legacy reclaim preview compatibility changed")
+            workspace:SetInput("PageHost/ActionPage/CaseId", "case-12345")
+            workspace:ReviewDraft()
+            assert(previewRequest.caseId == "case-12345", "reclaim preview dropped the operator case id")
+        ''')
+
     def test_matching_approval_retries_with_the_same_operation_id(self):
         self.h.lua.execute(r'''
             install(1, "normal"); approve_reclaim("PROFILE01")

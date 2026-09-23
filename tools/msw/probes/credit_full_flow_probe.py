@@ -22,7 +22,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[3]
 CATALOG = ROOT / "RootDesk/MyDesk/Data/Catalogs"
-DEFAULT_REPLAY = ROOT / "Docs/Operations/ReviewEvidence/2026-09-19/db_credit_last_replay_green.log"
+DEFAULT_REPLAY = ROOT / "tools/msw/fixtures/review_baselines/db_credit_last_replay_green.log"
 for relative in ("tools/msw", "tools/msw/tests/storage", "tools/msw/tests/exploration",
                  "tools/msw/tests/lifecycle"):
     sys.path.insert(0, str(ROOT / relative))

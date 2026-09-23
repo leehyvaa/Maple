@@ -102,10 +102,14 @@ script OperatorAccountAuditStorageLogic extends Logic
 		if cursor == "" or query == nil or query.cursor ~= cursor then
 			if cursor ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			local storage = _DataStorageService:GetUserDataStorage(profileCode)
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+				"LIVEOPS_STORAGE", "GetPagesAndWait", nil, 0, "", 1) end)
 			local code, pages = storage:GetPagesAndWait("opsadm")
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 			if code ~= 0 or pages == nil then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 } end
 			query = { pages = pages, offset = 1, cursor = _UtilLogic:NewGuid(), matches = {}, returned = 0, complete = false,
-				request = request, merged = {}, matchOrder = {}, groupedFinalized = false }
+				request = request, merged = {}, matchOrder = {}, groupedFinalized = false, storageObservation = observation }
 			self.Queries[profileCode] = query
 		else
 			request = query.request or request
@@ -114,7 +118,9 @@ script OperatorAccountAuditStorageLogic extends Logic
 		if query.offset > #items then
 			if query.pages.IsLastPage then query.complete = true
 			else
+				pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(query.storageObservation) end)
 				local code = query.pages:LoadNextPageAndWait()
+				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(query.storageObservation, code, "") end)
 				if code ~= 0 then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, uncertain = true } end
 				query.pages:MoveToNextPageAndWait()
 				query.offset = 1

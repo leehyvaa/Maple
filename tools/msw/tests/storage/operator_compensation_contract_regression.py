@@ -73,6 +73,19 @@ class OperatorCompensationContractRegression(unittest.TestCase):
                     end
                     return {ok=true, code="OK", stale=false, value=memory[name .. "/" .. key] or ""}
                 end,
+                InitializeMailDocument=function(_, name, key, value)
+                    local storageKey = name .. "/" .. key
+                    if (memory[storageKey] or "") ~= "" then
+                        return {ok=false, code="MAIL_INITIALIZATION_PENDING", retryable=false}
+                    end
+                    memory[storageKey] = value
+                    casWrites = casWrites + 1
+                    if dropQueueAck and name == "DE_GENERAL_MAIL_DELIVERY_V1" then
+                        dropQueueAck = false
+                        return {ok=false, conflict=true, retryable=true}
+                    end
+                    return {ok=true, code="OK"}
+                end,
                 CompareAndSwap=function(_, name, key, old, new)
                     local storageKey = name .. "/" .. key
                     if (memory[storageKey] or "") ~= old then return {ok=false, conflict=true, retryable=true} end

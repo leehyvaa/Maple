@@ -124,6 +124,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		local built = initialRunRequest.built
 		local partyCount = initialRunRequest.partyCount
 		return { schemaVersion = 1,
+			rules = { bossCombatMode = "SHARED_INCREMENTAL_V1" },
 			graphSchemaVersion = initialRunRequest.graphSchemaVersion, nodeSemanticVersion = 1,
 			runRuleVersion = initialRunRequest.runRuleVersion,
 			runRulesVersion = initialRunRequest.runRulesVersion,
@@ -461,6 +462,9 @@ script ManualExplorationRunDomainLogic extends Logic
 	method table AdvanceDungeonTick(table run)
 		-- Advances dungeon-global elapsed ticks by 1, updating closure and boss session clocks,
 		-- and charging action gauges for active non-frozen non-boss-engaged parties.
+		if run ~= nil and run.clock ~= nil and run.clock.drive == true and run.clock.inAuthorityAdvance ~= true then
+			return { ok = true, timeout = false, deferred = true }
+		end
 		if run == nil or run.environment == nil then
 			return { ok = false, timeout = false }
 		end

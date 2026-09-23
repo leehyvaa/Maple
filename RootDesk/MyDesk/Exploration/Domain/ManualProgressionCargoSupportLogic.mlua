@@ -421,6 +421,36 @@ script ManualProgressionCargoSupportLogic extends Logic
 		-- constant. It was being rebuilt and re-read for every hidden drop entry.
 		local hiddenDropChanceBp = _ExplorationRuleCatalogLogic:GetInteger(
 			"MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_" .. tostring(dungeonGradeOrder))
+		if run ~= nil and party ~= nil and _SharedBossEncounterDomainLogic ~= nil then
+			local manual = run.manual or run
+			if manual.rules ~= nil and manual.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
+				local encounters = manual.environment ~= nil and manual.environment.bossEncounters or {}
+				for _, encounter in pairs(encounters) do
+					if encounter.settlementReceipt ~= nil and encounter.sharedDropItems == nil then
+						local chanceBp = 0
+						local source = (encounter.dropSources or {})[1]
+						if source ~= nil and _DungeonContentRepositoryLogic ~= nil then
+							local entries = _DungeonContentRepositoryLogic:GetMonsterDropEntries(
+								source.monsterId or "", source.dropContext or "BASE")
+							if entries ~= nil and entries[1] ~= nil then
+								chanceBp = entries[1].chanceBp or entries[1].dropChanceBp or 0
+							end
+						end
+						if chanceBp > 0 then
+							_SharedBossEncounterDomainLogic:ClaimSharedDropItems(encounter, chanceBp)
+						end
+					end
+					party.sharedBossDropClaimed = party.sharedBossDropClaimed or {}
+					for _, item in ipairs((encounter.sharedDropItems or {})[party.partyId] or {}) do
+						local claimKey = tostring(item.battleKey or "") .. ":" .. tostring(item.dropContext or "")
+						if (battleKey == "" or item.battleKey == battleKey) and party.sharedBossDropClaimed[claimKey] ~= true then
+							party.sharedBossDropClaimed[claimKey] = true
+							table.insert(items, item)
+						end
+					end
+				end
+			end
+		end
 		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
 			if battleKey == "" or source.battleKey == battleKey then
 			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"

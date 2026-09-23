@@ -12,6 +12,10 @@ script PostSettlementGrowthQueueLogic extends Logic
 
 	property boolean WaitingLoad = false
 
+	property string PendingResolveRequest = ""
+
+	property string PendingLoadRequest = ""
+
 	property boolean ProcessedAny = false
 
 	property boolean NavigateWhenEmpty = false
@@ -42,6 +46,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearActiveWithoutNavigate()
 		-- Account-level notice follows all character growth choices.
+		self.PendingResolveRequest = ""
+		self.PendingLoadRequest = ""
 		self:FinishSettlement(self.Snapshot, self.ReturnAction, false)
 		self.Active = false
 		self.WaitingResolve = false
@@ -69,6 +75,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 			log("DE-GROWTH-Q SKIP_ALREADY_ACTIVE")
 			return
 		end
+		self.PendingResolveRequest = ""
+		self.PendingLoadRequest = ""
 		self.ReturnAction = returnAction ~= nil and returnAction ~= "" and returnAction or "OPEN_DUNGEON_EXPEDITION"
 		self.NavigateWhenEmpty = navigateWhenEmpty == true
 		self.Snapshot = snapshot
@@ -97,6 +105,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 			log("DE-GROWTH-Q SKIP_ALREADY_ACTIVE")
 			return
 		end
+		self.PendingResolveRequest = ""
+		self.PendingLoadRequest = ""
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			log_warning("DE-GROWTH-Q NO_BRIDGE")
@@ -114,7 +124,9 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self.CurrentOfferId = ""
 		self.LastResolvedOffer = nil
 		log("DE-GROWTH-Q LOAD_START return=" .. self.ReturnAction .. " navigateWhenEmpty=" .. tostring(self.NavigateWhenEmpty))
-		bridge:RequestLoadCached("growth-q-load-" .. _UtilLogic:NewGuid(), false)
+		local loadRequest = "growth-q-load-" .. _UtilLogic:NewGuid()
+		self.PendingLoadRequest = loadRequest
+		bridge:RequestLoadCached(loadRequest, false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -146,6 +158,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 	method void FinishQueue()
 		-- Finishes the queue and navigates to the configured return screen.
 		local action = self.ReturnAction ~= "" and self.ReturnAction or "OPEN_DUNGEON_EXPEDITION"
+		self.PendingResolveRequest = ""
+		self.PendingLoadRequest = ""
 		local notice = self:FinishSettlement(self.Snapshot, action, true)
 		self.Active = false
 		self.WaitingResolve = false
@@ -226,13 +240,16 @@ script PostSettlementGrowthQueueLogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			self.WaitingResolve = false
+			self.PendingResolveRequest = ""
 			self:FinishQueue()
 			return
 		end
 		log("DE-GROWTH-Q RESOLVE_LEVELUP character=" .. self.CurrentCharacterId
 			.. " offer=" .. self.CurrentOfferId)
+		local resolveRequest = "growth-q-levelup-" .. _UtilLogic:NewGuid()
+		self.PendingResolveRequest = resolveRequest
 		_GameRequestBridgeCharacterLogic:RequestResolveLevelUp(bridge,self.CurrentCharacterId, self.CurrentOfferId,
-			nextPlan.policyKind or "BALANCED", "growth-q-levelup-" .. _UtilLogic:NewGuid())
+			nextPlan.policyKind or "BALANCED", resolveRequest)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -333,6 +350,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 			return
 		end
 		self.WaitingLoad = true
+		self.PendingLoadRequest = ""
 		self.Phase = "RELOADING"
 		local bridge = self:GetBridge()
 		if bridge == nil then
@@ -340,7 +358,9 @@ script PostSettlementGrowthQueueLogic extends Logic
 			self:FinishQueue()
 			return
 		end
-		bridge:RequestLoadCached("growth-q-reload-" .. _UtilLogic:NewGuid(), false)
+		local loadRequest = "growth-q-reload-" .. _UtilLogic:NewGuid()
+		self.PendingLoadRequest = loadRequest
+		bridge:RequestLoadCached(loadRequest, false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -357,9 +377,11 @@ script PostSettlementGrowthQueueLogic extends Logic
 		end
 		local operation = event.Action
 		if operation == "LoadCached" or operation == "Load" then
-			if not self.WaitingLoad then
+			if not self.WaitingLoad or self.PendingLoadRequest == ""
+				or tostring(envelope.clientActionId or "") ~= self.PendingLoadRequest then
 				return
 			end
+			self.PendingLoadRequest = ""
 			self.WaitingLoad = false
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if not envelope.ok or payload == nil then
@@ -373,9 +395,11 @@ script PostSettlementGrowthQueueLogic extends Logic
 			return
 		end
 		if operation == "ResolveLevelUp" then
-			if not self.WaitingResolve then
+			if not self.WaitingResolve or self.PendingResolveRequest == ""
+				or tostring(envelope.clientActionId or "") ~= self.PendingResolveRequest then
 				return
 			end
+			self.PendingResolveRequest = ""
 			self.WaitingResolve = false
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if not envelope.ok or payload == nil then

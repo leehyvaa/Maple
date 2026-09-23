@@ -106,6 +106,9 @@ script DiagnosticLogLogic extends Logic
 		if methodName == "DeleteAndWait" or methodName == "BatchDeleteAndWait" then
 			return { group = "Delete", kind = "DELETE" }
 		end
+		if methodName == "TransactDeleteAndWait" then
+			return { group = "Delete", kind = "DELETE", multiplier = 2 }
+		end
 		if methodName == "SortableSetAndWait" or methodName == "IncreaseAndWait" then
 			return { group = "Set", kind = "SCALAR" }
 		end
@@ -145,7 +148,7 @@ script DiagnosticLogLogic extends Logic
 		local bucket = state.buckets[bucketId]
 		if bucket == nil then
 			-- Reserve native methods plus the zero-I/O activity overflow inside the same total cap.
-			if #state.order >= math.max(15, math.min(256, self.StorageMetricBucketLimit)) - 15 then
+			if #state.order >= math.max(16, math.min(256, self.StorageMetricBucketLimit)) - 16 then
 				site, category = "OTHER", "OTHER"
 				bucketId = "OTHER|" .. methodName .. "|OTHER"
 				bucket = state.buckets[bucketId]
@@ -176,7 +179,7 @@ script DiagnosticLogLogic extends Logic
 		elseif spec.kind == "BATCH_READ" then credits = math.min(25, count)
 		elseif spec.kind == "SORTED" or spec.kind == "LIST" then count, credits = 0, 1
 		elseif spec.kind == "SCALAR" then count, credits = 1, 1
-		else credits = count end
+		else credits = count * (spec.multiplier or 1) end
 		local accounted = spec.kind == "BATCH_READ" and math.min(25, count) or count
 		bucket.attempts += 1
 		if (attemptNumber or 1) > 1 then bucket.knownRetries += 1 end

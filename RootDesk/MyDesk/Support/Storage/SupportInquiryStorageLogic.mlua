@@ -9,7 +9,10 @@ script SupportInquiryStorageLogic extends Logic
 		-- serializes submissions and Write commits this counter with the ticket atomically.
 		if not _OperatorAccountInspectionLogic:IsProfileCode(profile) then return {ok=false,code="AUTH_INVALID"} end
 		local key="quota:"..profile
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SUPPORT_READ","GetAndWait",nil,1,"",1) end)
 		local code,raw=_DataStorageService:GetGlobalDataStorage(self.StorageName):GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,raw or "") end)
 		if code~=0 and code~=1000002 then return {ok=false,code="STORAGE_READ_FAILED"} end
 		local day=math.floor((now+32400000)/86400000)
 		local quota={schemaVersion=1,day=day,count=0,lastAcceptedUtcMs=0}
@@ -61,9 +64,13 @@ script SupportInquiryStorageLogic extends Logic
 		if code~=0 or pages==nil then return {ok=false,code="STORAGE_READ_FAILED"} end
 		local values={}
 		while true do
-			for _,item in ipairs(pages:GetCurrentPageDatas()) do values[item.KeyInfo.Key]=item.Value end
+			local rows=pages:GetCurrentPageDatas()
+			pcall(function() _DiagnosticLogLogic:ObserveStorageReadPage(observation,rows,pages.IsLastPage) end)
+			for _,item in ipairs(rows) do values[item.KeyInfo.Key]=item.Value end
 			if pages.IsLastPage then break end
+			pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(observation) end)
 			local nextCode=pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,nextCode,"") end)
 			if nextCode~=0 then return {ok=false,code="STORAGE_READ_FAILED"} end
 			pages:MoveToNextPageAndWait()
 		end
@@ -188,8 +195,6 @@ script SupportInquiryStorageLogic extends Logic
 	method table Delete(string key)
 		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false,code="INVALID_INPUT"} end
 		local observation = nil
-		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
-			"SUPPORT_DELETE", "DeleteAndWait", nil, 1, "", 1) end)
 		local header=self:ReadHeader(key)
 		if not header.ok then return header end
 		local storage=_DataStorageService:GetGlobalDataStorage(self.StorageName)
@@ -199,8 +204,14 @@ script SupportInquiryStorageLogic extends Logic
 			if not self:ValidManifest(manifest) then return {ok=false,code="INVALID_STORAGE"} end
 			local keys={key}
 			for i=1,manifest.total do table.insert(keys,"supportblob:"..manifest.id..":"..tostring(i)) end
+			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
+				"SUPPORT_DELETE","TransactDeleteAndWait",nil,#keys,"",1) end)
 			code=storage:TransactDeleteAndWait(keys)
-		else code=storage:DeleteAndWait(key) end
+		else
+			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
+				"SUPPORT_DELETE","DeleteAndWait",nil,1,"",1) end)
+			code=storage:DeleteAndWait(key)
+		end
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		return {ok=code==0 or code==1000002, code=(code==0 or code==1000002) and "OK" or "STORAGE_WRITE_FAILED"}
 	end

@@ -32,7 +32,9 @@ class ManualCommandResponseRegression(unittest.TestCase):
         cls.h.load_class("PlayerRunStateSupportLogic", {"SupportApplyManualCommand", "SupportBuildManualCommandResult"})
         cls.lua.execute('actualApplyManualCommand = _PlayerRunStateSupportLogic.SupportApplyManualCommand')
         cls.h.load_class("PlayerRunStateClientProjectionSupportLogic")
-        cls.h.load_class("ManualProgressionCargoSupportLogic", {"BuildOrderedBagRows"})
+        # Live checkpoint/bag fixtures share this harness and also exercise the
+        # real materializers; a projection-only cached class disables those tests.
+        cls.h.load_class("ManualProgressionCargoSupportLogic")
         cls.h.classes.pop("PlayerClientSnapshotProjectorLogic", None)
         cls.h.load_class("PlayerClientSnapshotProjectorLogic", {"BuildManualRunDetailJson"})
         cls.h.load_class("ManualExplorationProjectionPolicyLogic", {

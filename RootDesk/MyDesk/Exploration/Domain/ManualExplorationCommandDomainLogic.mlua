@@ -267,11 +267,16 @@ script ManualExplorationCommandDomainLogic extends Logic
 			run.environment.closureWarning = true
 			log("DE-GDD10 CLOSE_DUNGEON_NOOP reason=EDGE_CLOSE_RETIRED turn=" .. tostring(run.turn))
 		elseif command == "RESOLVE_BOSS_TICK" then
+			if run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+				and run.clock ~= nil and run.clock.drive == true then
+				stop = "BOSS_SESSION_WAITING"
+			else
 			local advanced = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
 			if advanced ~= nil and advanced.ok == false then
 				return { ok = false, code = advanced.code or "DUNGEON_TICK_FAILED" }
 			end
 			stop = "BOSS_SESSION_WAITING"
+			end
 		elseif command == "ROUT" then
 			_BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, "ROUT")
 			party.state = "ROUTED"

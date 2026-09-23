@@ -8,6 +8,8 @@ script FacilityClinicUILogic extends Logic
 	property table CellBindings = {}
 	property table Candidates = nil
 	property boolean Busy = false
+	property string PendingOperation = ""
+	property string PendingActionId = ""
 
 	@ExecSpace("ClientOnly")
 	method Entity Node(string path)
@@ -58,6 +60,28 @@ script FacilityClinicUILogic extends Logic
 		grid.OnClear = function(index, card)
 			_AvatarAppearanceUILogic:ApplyVisible(card:GetChildByName("Avatar"):GetChildByName("Portrait"), nil)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginRequestOwnership(string operation, string actionId)
+		-- Own the exact request before it is sent so late responses cannot affect a later dialog.
+		self.PendingOperation = operation or ""
+		self.PendingActionId = actionId or ""
+		self.Busy = self.PendingOperation ~= "" and self.PendingActionId ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearRequestOwnership()
+		self.PendingOperation = ""
+		self.PendingActionId = ""
+		self.Busy = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OwnsResult(string operation, table envelope)
+		if envelope == nil or self.PendingOperation == "" or self.PendingActionId == "" then return false end
+		return operation == self.PendingOperation
+			and tostring(envelope.clientActionId or "") == self.PendingActionId
 	end
 
 	@ExecSpace("ClientOnly")
@@ -196,9 +220,11 @@ script FacilityClinicUILogic extends Logic
 		local job = _ClinicSlotPolicyLogic:BuildSlots(view.Snapshot.lifecycle)[slot]
 		if job ~= nil then
 			if job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0) then
-				self.Busy = true
-				_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(view:GetBridge(), job.jobId, "clinic-claim-" .. _UtilLogic:NewGuid())
+				local actionId = "clinic-claim-" .. _UtilLogic:NewGuid()
+				self:BeginRequestOwnership("ClaimLifecycleJob", actionId)
+				_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(view:GetBridge(), job.jobId, actionId)
 			else
+				self:ClearRequestOwnership()
 				self.SelectedJob = job.jobId
 				self.DialogMode = "INSTANT"
 				self:Show("FacilityDialog", true)
@@ -206,6 +232,7 @@ script FacilityClinicUILogic extends Logic
 			end
 			return
 		end
+		self:ClearRequestOwnership()
 		self.SelectedSlot = slot
 		self.SelectedCharacter = ""
 		self.DialogMode = "SELECT"
@@ -254,6 +281,7 @@ script FacilityClinicUILogic extends Logic
 	method void OpenUpgrade(string facility)
 		-- Uses server-projected prices and an explicit confirmation popup.
 		if self.Busy or _FacilityManagementUILogic.Snapshot == nil then return end
+		self:ClearRequestOwnership()
 		self.UpgradeFacility = facility
 		self.DialogMode = "UPGRADE"
 		self:Show("FacilityDialog", true)
@@ -267,6 +295,7 @@ script FacilityClinicUILogic extends Logic
 		if self.Busy or snapshot == nil then return end
 		local job = _ClinicSlotPolicyLogic:BuildSlots(snapshot.lifecycle)[slot]
 		if job == nil then return end
+		self:ClearRequestOwnership()
 		self.SelectedJob = job.jobId
 		self.DialogMode = "CANCEL"
 		self:Show("FacilityDialog", true)
@@ -331,25 +360,40 @@ script FacilityClinicUILogic extends Logic
 		local view = _FacilityManagementUILogic
 		local bridge = view:GetBridge()
 		if bridge == nil then return end
+		self:ClearRequestOwnership()
+		local sent = false
 		if self.DialogMode == "SELECT" then
 			local character = self:Character(self.SelectedCharacter)
 			if character == nil or not self:Eligible(character) then return end
 			local kind = (character.injury.severity == "HEAVY" and "HEAL_HEAVY" or "HEAL_LIGHT") .. ":" .. tostring(self.SelectedSlot)
-			_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, kind, self.SelectedCharacter, "clinic-start-" .. _UtilLogic:NewGuid())
+			local actionId = "clinic-start-" .. _UtilLogic:NewGuid()
+			self:BeginRequestOwnership("StartLifecycleJob", actionId)
+			_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, kind, self.SelectedCharacter, actionId)
+			sent = true
 		elseif self.DialogMode == "INSTANT" then
-			_GameRequestBridgeFacilityLogic:RequestInstantCompleteClinicJob(bridge, self.SelectedJob, _SupportDiagnosticLogic:BeginRequest("InstantCompleteClinicJob", "clinic-instant-" .. _UtilLogic:NewGuid(), "JOB", self.SelectedJob))
-		elseif self.DialogMode == "UPGRADE" then view:Upgrade(self.UpgradeFacility)
+			local actionId = _SupportDiagnosticLogic:BeginRequest("InstantCompleteClinicJob",
+				"clinic-instant-" .. _UtilLogic:NewGuid(), "JOB", self.SelectedJob)
+			self:BeginRequestOwnership("InstantCompleteClinicJob", actionId)
+			_GameRequestBridgeFacilityLogic:RequestInstantCompleteClinicJob(bridge, self.SelectedJob, actionId)
+			sent = true
+		elseif self.DialogMode == "UPGRADE" then
+			view:Upgrade(self.UpgradeFacility)
+			sent = self.Busy
 		elseif self.DialogMode == "CANCEL" then
-			_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(bridge, self.SelectedJob, "clinic-cancel-" .. _UtilLogic:NewGuid())
+			local actionId = "clinic-cancel-" .. _UtilLogic:NewGuid()
+			self:BeginRequestOwnership("CancelLifecycleJob", actionId)
+			_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(bridge, self.SelectedJob, actionId)
+			sent = true
 		else return end
-		self.Busy = true
-		self:RenderDialog()
+		if sent and self.Busy then self:RenderDialog() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean CloseDialog()
 		-- Shared X, outside-click and Escape behavior for the local medium dialog.
-		if self.DialogMode == "" then return false end
+		local hadDialog = self.DialogMode ~= ""
+		self:ClearRequestOwnership()
+		if not hadDialog then return false end
 		self.DialogMode = ""
 		self:Show("FacilityDialog", false)
 		return true
@@ -358,7 +402,7 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnResult(boolean success)
 		-- Releases submission lock only on the corresponding lifecycle response.
-		self.Busy = false
+		self:ClearRequestOwnership()
 		if success then self:CloseDialog() else self:RenderDialog() end
 	end
 end

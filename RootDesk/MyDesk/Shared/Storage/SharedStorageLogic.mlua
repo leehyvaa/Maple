@@ -240,11 +240,37 @@ script SharedStorageLogic extends Logic
 		else return { ok = false, code = "MAIL_INITIALIZER_SCOPE_INVALID", retryable = false } end
 		if #value > _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES") then return { ok = false, code = "PAYLOAD_TOO_LARGE", retryable = false } end
 		local counter = _DataStorageService:GetSortableDataStorage("DE_MAIL_INIT_V1")
-		local code, ticket = counter:IncreaseAndWait(prefix .. key, 1)
+		local electionKey = prefix .. key
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"INITIALIZER_ELECTION", "IncreaseAndWait", nil, 1, "", 1) end)
+		local code, ticket = counter:IncreaseAndWait(electionKey, 1)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 or ticket ~= 1 then return { ok = false, code = "MAIL_INITIALIZATION_PENDING", nativeCode = code, retryable = false } end
 		local saved = self:SetOnce(storageName, key, value)
-		if not saved.ok then return { ok = false, code = "MAIL_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode, retryable = false } end
-		return saved
+		if saved.ok then return saved end
+		-- A lost Set response can still be a committed create. Reconcile with a fresh target read,
+		-- but never repeat an unconditional Set after an ambiguous timeout/internal failure.
+		local confirmed = self:Get(storageName, key)
+		if confirmed.ok and confirmed.stale ~= true and confirmed.value == value then
+			return { ok = true, code = "OK", reconciled = true }
+		end
+		-- ResourceExhausted is a rejected request, not an in-flight target write. If a fresh read
+		-- also proves the target is still absent, release only this mail-election seed so a later
+		-- independent request may elect a creator. The current call remains non-retryable.
+		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
+			and confirmed.missing == true and confirmed.value == "" then
+			local resetObservation = nil
+			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
+			local resetCode = counter:SetAndWait(electionKey, 0)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+			return { ok = false, code = "MAIL_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
+				resourceExhausted = true, retryable = false, initializerReset = resetCode == 0,
+				initializerResetNativeCode = resetCode }
+		end
+		return { ok = false, code = "MAIL_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
+			resourceExhausted = saved.nativeCode == 1000005, retryable = false }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -48,7 +48,11 @@ script OperatorOperationReceiptLogic extends Logic
 	method table Read(string profileCode, string key)
 		if not self:ValidKey(key) then return { ok = false, code = "RECEIPT_INVALID" } end
 		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"LIVEOPS_STORAGE", "GetAndWait", nil, 1, "", 1) end)
 		local code, value = storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, value or "") end)
 		if code == _SharedStorageLogic:MissingCode() or (code == 0 and (value == nil or value == "")) then
 			return { ok = true, code = "MISSING", missing = true, value = "" }
 		end

@@ -120,6 +120,21 @@ script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SupportHandleDimensionalBossNode(table run, table party, table node)
+		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			and _SharedBossEncounterDomainLogic ~= nil then
+			local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
+			if dimensional == nil or dimensional.active ~= true or dimensional.nodeId ~= node.nodeId then
+				return ""
+			end
+			if dimensional.defeated == true then return "NODE_CONSUMED" end
+			local joined = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, party, "DIMENSIONAL", {})
+			if joined.joined == true then
+				party.pendingNodeBattle = nil
+				return "BOSS_SESSION_WAITING"
+			end
+			if joined.code == "BOSS_NODE_CONGESTED" then return "BOSS_NODE_CONGESTED" end
+			return ""
+		end
 		local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
 		if dimensional == nil or dimensional.active ~= true
 			or dimensional.nodeId ~= node.nodeId or dimensional.encounterState == "ENGAGED" then
@@ -138,6 +153,23 @@ script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SupportHandleHiddenBossNode(table run, table party, table node)
+		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			and _SharedBossEncounterDomainLogic ~= nil then
+			local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
+			if hidden ~= nil and hidden.nodeId == node.nodeId and hidden.defeated == true then
+				return "NODE_CONSUMED"
+			end
+			if hidden == nil or hidden.active ~= true or hidden.nodeId ~= node.nodeId then
+				return ""
+			end
+			local joined = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, party, "HIDDEN", {})
+			if joined.joined == true then
+				party.pendingNodeBattle = nil
+				return "BOSS_SESSION_WAITING"
+			end
+			if joined.code == "BOSS_NODE_CONGESTED" then return "BOSS_NODE_CONGESTED" end
+			return ""
+		end
 		local hidden = run.environment.hiddenBoss
 		if hidden ~= nil and hidden.nodeId == node.nodeId and hidden.defeated == true then
 			return "NODE_CONSUMED"
@@ -296,6 +328,10 @@ script ManualExplorationNodeDomainLogic extends Logic
 				_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, party.supply
 					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CONGESTION_SUPPLY_LOSS")))
 				return "BOSS_NODE_CONGESTED"
+			end
+			if run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
+				party.pendingNodeBattle = nil
+				return "BOSS_SESSION_WAITING"
 			end
 			local bossEntry = run.environment.bossSession.participants[party.partyId]
 			if bossEntry ~= nil and bossEntry.battleResolved == true then

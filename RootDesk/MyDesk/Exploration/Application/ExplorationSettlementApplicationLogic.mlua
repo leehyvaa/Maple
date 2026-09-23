@@ -267,10 +267,30 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if result ~= nil and result.ok and result.duplicate ~= true and data.run ~= nil then
 			local settlementRecord = data.run.settlement
 			local settlementId = settlementRecord ~= nil and settlementRecord.settlementId or runId
+			-- A successful reward save is not a successful expedition. Use only
+			-- the already-frozen result, with escape/abandon before report success.
+			local report = data.run.resultReport or {}
+			local summary = report.summary or {}
+			local exitCode = summary.exitCode or ""
+			local cause = data.run.settlementOutcome or ""
+			local outcome = "UNKNOWN"
+			if exitCode == "ABANDON" or cause == "ABANDON_RUN" or cause == "CANCEL" then
+				outcome = "CANCEL"
+			elseif exitCode == "EMERGENCY_ESCAPE" or cause == "EMERGENCY_ESCAPE" or cause == "ESCAPE" then
+				outcome = "ESCAPE"
+			elseif summary.outcomeCode == "FAILED" then
+				outcome = "DEFEAT"
+			elseif summary.outcomeCode == "SUCCESS" then
+				outcome = "SUCCESS"
+			elseif cause == "SUCCESS" or data.run.winner == "PARTY" then
+				outcome = "SUCCESS"
+			elseif cause == "DEFEAT" or data.run.winner == "MONSTER" or data.run.winner == "RIVAL" then
+				outcome = "DEFEAT"
+			end
 			unitOfWork.analyticsEvents = { {
 				event_name = "settlement_committed",
 				subject_ref = ownerProfileCode,
-				payload = { run_id = runId, settlement_id = settlementId ~= "" and settlementId or runId, outcome = "SUCCESS" }
+				payload = { run_id = runId, settlement_id = settlementId ~= "" and settlementId or runId, outcome = outcome }
 			} }
 		end
 		local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,

@@ -73,6 +73,7 @@ script GrowthItemCatalogLogic extends Logic
 		end
 		local entries = {}
 		local prefixes = {}
+		local seenPrefix = {}
 		local fallback = nil
 		for row = 1, dataSet:GetRowCount() do
 			local entry = self:ReadRow(dataSet, row)
@@ -88,6 +89,11 @@ script GrowthItemCatalogLogic extends Logic
 				if entry.matchMode == "EXACT" then
 					entries[entry.itemId] = entry
 				elseif entry.matchMode == "PREFIX" then
+					if seenPrefix[entry.itemId] then
+						log_error("DE-DATA GROWTH_ITEM_PREFIX_DUPLICATE dataSet=GrowthItemCatalogData row=" .. tostring(row))
+						return false
+					end
+					seenPrefix[entry.itemId] = true
 					table.insert(prefixes, entry)
 				else
 					fallback = entry
@@ -155,12 +161,16 @@ script GrowthItemCatalogLogic extends Logic
 		if exact ~= nil then
 			return exact
 		end
+		local best, bestLength = nil, -1
 		for _, entry in ipairs(snapshot.prefixes or {}) do
 			local prefix = entry.itemId or ""
-			if prefix ~= "" and string.sub(id, 1, string.len(prefix)) == prefix then
-				return entry
+			local length = string.len(prefix)
+			if prefix ~= "" and length > bestLength and string.sub(id, 1, length) == prefix then
+				best = entry
+				bestLength = length
 			end
 		end
+		if best ~= nil then return best end
 		return snapshot.fallback
 	end
 

@@ -446,6 +446,9 @@ script FacilityManagementUILogic extends Logic
 		self.PendingUpgradeSnapshot = self.Snapshot
 		self.PendingUpgradeId = "facility-" .. facility .. "-" .. _UtilLogic:NewGuid()
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.027")
+		if _FacilityClinicUILogic.DialogMode == "UPGRADE" then
+			_FacilityClinicUILogic:BeginRequestOwnership("UpgradeLifecycleFacility", self.PendingUpgradeId)
+		end
 		_GameRequestBridgeFacilityLogic:RequestUpgradeLifecycleFacility(bridge, facility, self.PendingUpgradeId)
 	end
 
@@ -716,20 +719,29 @@ script FacilityManagementUILogic extends Logic
 			upgradeFacility, upgradeBefore = self.PendingUpgradeFacility, self.PendingUpgradeSnapshot
 			self.PendingUpgradeId = "" self.PendingUpgradeFacility = "" self.PendingUpgradeSnapshot = nil
 		end
-		if operation ~= "GetLifecycle" then _FacilityClinicUILogic:OnResult(envelope.ok == true) end
+		local clinicOwnsResult = operation ~= "GetLifecycle"
+			and _FacilityClinicUILogic:OwnsResult(operation, envelope)
 		if envelope.ok ~= true then
+			if clinicOwnsResult then _FacilityClinicUILogic:OnResult(false) end
 			local failure = envelope.code == "FACILITY_POINTS_LOW"
-				and _PresentationCopyCatalogLogic:Text("ui.facility.points.low")
-				or (_PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code))
+					and _PresentationCopyCatalogLogic:Text("ui.facility.points.low")
+					or (_PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code))
 			self.StatusText.Text = failure
-			_FacilityClinicUILogic:Text("FacilityDialog/Panel/Summary", self.StatusText.Text)
+			if clinicOwnsResult then
+				_FacilityClinicUILogic:Text("FacilityDialog/Panel/Summary", self.StatusText.Text)
+			end
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 		if payload == nil then
+			if clinicOwnsResult then _FacilityClinicUILogic:OnResult(false) end
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
+			if clinicOwnsResult then
+				_FacilityClinicUILogic:Text("FacilityDialog/Panel/Summary", self.StatusText.Text)
+			end
 			return
 		end
+		if clinicOwnsResult then _FacilityClinicUILogic:OnResult(true) end
 		local claimedScoutJobId = operation == "ClaimLifecycleJob" and self.PendingScoutClaimJobId or ""
 		self.PendingScoutClaimJobId = ""
 		if payload.scoutOnly == true and self.OpenMode ~= "SCOUT" then return end

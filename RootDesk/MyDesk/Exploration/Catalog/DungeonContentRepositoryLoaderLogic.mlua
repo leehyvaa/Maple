@@ -109,7 +109,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			state.Events[eventId] = { eventId = eventId, id = eventId, displayName = displayName, name = displayName,
 				poolKind = poolKind, themeId = themeId, theme = themeId, weight = weight, localeKey = localeKey,
 				hiddenBossTriggerId = hiddenBossTriggerId, notificationLocaleKey = notificationLocaleKey,
-				promptLocaleKey = promptLocaleKey, containsEmpowerBossOp = false, choices = {} }
+				promptLocaleKey = promptLocaleKey, containsEmpowerBossOp = false, containsEarthquakeOp = false, choices = {} }
 			table.insert(state.EventOrder, state.Events[eventId])
 			state.EventChoicesByEvent[eventId] = state.Events[eventId].choices
 		end
@@ -164,6 +164,8 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 						for _, opItem in ipairs(opList) do
 							if type(opItem) == "table" and opItem.op == "EMPOWER_BOSS" then
 								event.containsEmpowerBossOp = true
+							elseif type(opItem) == "table" and opItem.op == "TRIGGER_EARTHQUAKE" then
+								event.containsEarthquakeOp = true
 							end
 						end
 					end

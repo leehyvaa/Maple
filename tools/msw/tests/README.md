@@ -99,12 +99,14 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [active_run_codec_credit_regression.py](storage/active_run_codec_credit_regression.py) | 핵심 | 과거 v4 호환 표본과 현재 v5 후보의 무손실 3→2크레딧 경계, 기존 v2/v3/v4 사전 불변·손상 거절·reader-first 기본 비활성 및 rollback 재작성 반복 방지; native JSON/IO와 입력 일부는 포트 |
 | [replay_segment_credit_regression.py](storage/replay_segment_credit_regression.py) | 핵심 | 실제 전투 출력·동결 세션의 구간/중복 본문 저장과 기존 누적 저장 비교, 상태/공개 DTO·8청크·단일 배치 재접속, 부분 ACK/순서/손상/컴팩션/인계/reader 롤백, 마지막 전투의 정확한 재사용·독립 복원·불일치 보존과 삭제 ACK; 스케줄러·일부 계정 의미·native IO/JSON은 포트 |
 | [storage_credit_observation_regression.py](storage/storage_credit_observation_regression.py) | 핵심 | 실제 진단 helper의 키별 UTF-8 바이트·4,000B 경계·Transact 2배·부재 키/페이지 추정, 비식별·128개 버킷 한도·generation 재설정과 계측 예외 격리; native JSON/clock/IO는 포트 |
+| [storage_credit_observation_gaps_regression.py](storage/storage_credit_observation_gaps_regression.py) | 핵심 | 문의 quota·분할 조회·실제 삭제 키/메서드, 우편 선출, 운영 목록 다음 페이지·요약·감사·영수증의 관측 누락과 삭제 전 읽기 실패의 가짜 삭제 방지; 계측 예외 시 기존 I/O 결과·호출 수 보존, native IO/clock/page는 포트 |
 | [storage_credit_integration_regression.py](storage/storage_credit_integration_regression.py) | 핵심 | 실제 bootstrap의 페이지 호출 수·26키/부재/실패·교차 요청 격리, 유료 영수증 포함 최종 바이트, 검토된 7종 단일 키 Batch/다중·유료 Transact 분리와 불완전 ACK·generation·UoW/불확실 저장 차단, Increase 포함 native I/O 관측 연결; native JSON/IO/entity/catalog는 포트 |
 | [storage_credit_exhaustion_regression.py](storage/storage_credit_exhaustion_regression.py) | 핵심 | 공유 Get/Set/CAS·전투력 인덱스의 1000005 재시도 중단과 원래 오류, 일반 timeout/충돌 처리·소모적인 마지막 대기 제거·상위 작업 재시도 경계, 운영 감사 번호 발급/불변 레코드 저장 실패 시 재시도 중단; native IO/clock은 포트 |
 | [operator_account_inspection_regression.py](storage/operator_account_inspection_regression.py) | 핵심 | 계정 조회 권한·감사 선행·대상 저장 쓰기 금지, 누락/빈 값/미래 형식/페이지 실패, 표본/필드 제한, 늦은 UI 응답 차단, 감사 번호 재사용 금지·기존 일일 기록 읽기·최근 서버 영수증 표본·구매 ID 대조/권한 철회·ref 식별자 검색 |
 | [operator_operation_inbox_regression.py](storage/operator_operation_inbox_regression.py) | 핵심 | 회수 작업 inbox의 취소·완료 참조 정리, 미처리 32건 상한, 연결 누락 재시도, 로그인 1회 적용, 감사·작업 본문 보존; native 저장·권한·엔티티는 포트 |
 | [operator_reclaim_recovery_regression.py](storage/operator_reclaim_recovery_regression.py) | 핵심 | 실제 회수·영수증·감사·UoW·로그인 복구의 대상 커밋 후 중단, 실제 잔액/장비 스냅샷, 감사 후 작업 CAS 유실·시각 변경·동일 결과 재사용·오염/조회 실패 보존; native 저장·최종 트랜잭션은 포트 |
 | [operator_audit_grouping_regression.py](storage/operator_audit_grouping_regression.py) | 기능 | 실제 감사 목록의 INTENT/BIND/RESULT 순서·분할 페이지 병합, 최종 상태·대상·기간 필터, 25행 결과 페이지·조회 실패 커서 보존·개별 기록 조회 호환; native 저장 페이지/JSON은 포트 |
+| [operator_restore_capability_regression.py](storage/operator_restore_capability_regression.py) | 핵심 | 확정 회수 영수증의 자산별 복원 권한·혼합 자산 권한 부족 시 무지급·미리보기 확정 경로·완료 복원의 멱등 재조회; native 저장·계정 실행은 메모리 포트 |
 | [operator_player_management_regression.py](storage/operator_player_management_regression.py) | 기능 | 계정 요약의 누락 재화·범위 필터·정렬 동점, 회수 전 장착·탐험 보존과 감사 기간 필터; native 저장은 포트 |
 | [operator_player_read_contract_regression.py](storage/operator_player_read_contract_regression.py) | 기능 | 목록 스캔 중 확정 행을 소비하지 않고 완료 후 정렬 페이지를 중복 없이 반환, 상세 스냅샷은 발급 계정에만 재사용하고 만료는 1회 재조회; 화면 선택·응답 처리와 native 저장은 포트 |
 | [operator_directory_input_regression.py](storage/operator_directory_input_regression.py) | 핵심 | 실제 JSON 해석·운영자 계정 목록·요청 큐에서 잘못된 필터를 ARGUMENT_INVALID로 반환하며 예외/저장차단/조회 시작이 없고 정상 필터·조회 흐름은 보존; native JSON·엔티티·저장 페이지는 포트 |
@@ -224,6 +226,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
+| [operator_tools_navigation_regression.py](ui/operator_tools_navigation_regression.py) | 기능 | 운영 도구의 전체 계정 내보내기 명령 초안, 기존 도구별 동작·이벤트/우편 탐색 보존; native UI/전송은 호스트 포트 |
 | [operator_form_payload_regression.py](ui/operator_form_payload_regression.py) | 핵심 | 실제 운영 폼·RPC·명령 카탈로그를 연결해 공백·따옴표 원문, 필수 인자 위치, 사건 수정 값과 권한·감사·기존 콘솔·저장 실패 재시도 보존; native UI/전송/저장은 포트 |
 | [shop_request_ownership_regression.py](ui/shop_request_ownership_regression.py) | 핵심 | 실제 상점 요청·응답의 ID 소유권·이전 방문 지연 응답 차단·네이티브 결제 알림과 일반 구매 대기 상태 분리·무기 수령 응답 호환; UI/전송은 포트 |
 | [operator_workspace_regression.py](ui/operator_workspace_regression.py) | 핵심 | 운영 표의 실제 세 행과 선택·이전/다음 버튼으로 전체 서버 배치·상세·감사·재화·이벤트를 조회, 현재 대상/작성에만 회수·보상·복원 승인 적용, 이탈·늦은 응답·검토 실패·동일 요청 재시도 보호; native UI/저장/전송은 명시적 포트 |
@@ -287,6 +290,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [level_up_monster_skill_regression.py](lifecycle/level_up_monster_skill_regression.py), [unique_selection_inheritance_regression.py](lifecycle/unique_selection_inheritance_regression.py) | 레벨업 스킬 후보, 고유 선택·승급·은퇴 전승 |
 | [operator_compensation_contract_regression.py](storage/operator_compensation_contract_regression.py), [run_history_size_regression.py](storage/run_history_size_regression.py) | 개인 보상 배송 계약, 탐험 기록 저장 크기 |
 | [combat_effect_lifetime_regression.py](ui/combat_effect_lifetime_regression.py), [passive_presentation_regression.py](ui/passive_presentation_regression.py), [skill_presentation_coverage_regression.py](ui/skill_presentation_coverage_regression.py), [skill_retirement_regression.py](ui/skill_retirement_regression.py), [unique_skill_edit_parent_regression.py](ui/unique_skill_edit_parent_regression.py) | 이펙트 수명·패시브·스킬 표시·폐기 스킬 이관·대원 상세 변경 |
+| [content_identity_compatibility_regression.py](storage/content_identity_compatibility_regression.py), [content_generation_extensibility.test.cjs](tooling/content_generation_extensibility.test.cjs), [content_extensibility_acceptance_regression.py](exploration/content_extensibility_acceptance_regression.py), [equipment_option_contract_regression.py](economy/equipment_option_contract_regression.py), [consumable_use_catalog_regression.py](economy/consumable_use_catalog_regression.py) | 소유 ID 미해석·던전/몬스터 확장·장비 옵션·소모품 차감·기믹·시작 버전 |
 | [monster_animation_regression.cjs](tooling/monster_animation_regression.cjs) | 원본 애니메이션·RUID 매핑 |
 
 기존 `storage/support_case_download_regression.cjs`·`support_case_html_regression.py`·`support_case_timeline_regression.cjs`는 실제 위치에 맞게 `storage`로 분류했다. `combat_death_presentation_regression.py`와 `first_escape_objective_regression.py`는 현재 호출되는 실제 메서드의 누락된 로드 의존성과 명시적 호스트 시계/오류 기록 포트만 보완하며 기존 판정은 유지한다.

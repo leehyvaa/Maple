@@ -529,11 +529,20 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	method table BuildRun(Entity owner, table job, table session, integer version)
 		-- Wraps the same run for the shared fog-of-war projection and eventual manual ownership.
 		local manual = session.run
+		if manual.rules ~= nil and manual.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			and _SharedBossEncounterDomainLogic ~= nil then
+			manual.sharedBossHandoff = _SharedBossEncounterDomainLogic:DescribeHandoff(manual)
+			log("DE-BOSS HANDOFF bosses=" .. tostring(#(manual.sharedBossHandoff or {})))
+		end
 		local player = manual.parties[manual.playerPartyId]
 		return { schemaVersion = 1, runId = job.jobId, ownerProfileCode = owner.PlayerComponent.ProfileCode,
 			state = "ACTIVE_WAITING_INPUT", version = version, seed = job.seed,
-			simRuleVersion = _HeadlessCombatLogic.SimRuleVersion, runRulesVersion = manual.runRulesVersion,
-			balanceVersion = _ManualExplorationLogic.BalanceVersion, contentVersion = _ManualExplorationLogic.ContentVersion,
+			simRuleVersion = (manual.simRuleVersion ~= nil and manual.simRuleVersion ~= "") and manual.simRuleVersion or "LEGACY_UNKNOWN",
+			runRulesVersion = (manual.runRulesVersion ~= nil and manual.runRulesVersion ~= "") and manual.runRulesVersion or "LEGACY_UNKNOWN",
+			balanceVersion = (manual.balanceVersion ~= nil and manual.balanceVersion ~= "") and manual.balanceVersion or "LEGACY_UNKNOWN",
+			contentVersion = (manual.contentVersion ~= nil and manual.contentVersion ~= "") and manual.contentVersion or "LEGACY_UNKNOWN",
+			contentBundleId = (manual.contentBundleId ~= nil and manual.contentBundleId ~= "") and manual.contentBundleId or "LEGACY_UNKNOWN",
+			patchPolicyId = (manual.patchPolicyId ~= nil and manual.patchPolicyId ~= "") and manual.patchPolicyId or "LEGACY_UNKNOWN",
 			startActionId = job.jobId, entryChargeOperationId = job.entryEnergyOperationId or "",
 			settlementId = "claim:" .. job.jobId, rewardAmount = 0, rewardMode = job.rewardMode or "STANDARD",
 			winner = "PENDING", currentNodeId = player.nodeId, squadId = job.squadId or job.snapshot.squadId,

@@ -39,7 +39,9 @@ selections = {
         "BackfillCharacterSkills", "MigrateRetiredSlotSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
-    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+    "SkillCompatibilityCatalogLogic": None,
+    "MasterDataValueLogic": {"CopyValue"},
     "MonsterSkillCatalogLogic": {"EnsureLoaded", "Get", "GetIds"},
     "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
         "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState"},
@@ -96,6 +98,8 @@ catalog_data = {
     "MonsterFullData": dataset("MonsterFullData.csv"),
     "SkillCatalogData": dataset("SkillCatalogData.csv"),
     "SkillAliasData": dataset("SkillAliasData.csv"),
+    "SkillCompatibilityData": dataset("SkillCompatibilityData.csv"),
+    "SkillLegacyPoolData": dataset("SkillLegacyPoolData.csv"),
 }
 g._DataService = lua.table_from({"GetTable": lambda _, name: catalog_data.get(name)})
 unique = g._UniqueSkillEvolutionCatalogLogic

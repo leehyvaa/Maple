@@ -241,6 +241,60 @@ class OperatorDirectoryInputRegressionTests(unittest.TestCase):
             '''
         )
 
+    def test_missing_numeric_filter_excludes_stored_zero_and_positive_balances(self):
+        result = self.h.lua.execute(
+            r'''
+            resetRequestState()
+            summaries.PROFILE01.resources.gold = nil
+            summaries.PROFILE02.resources.gold = 0
+            local request = {
+                filters = { { field = "resource.gold", ["operator"] = "isMissing" } },
+                sortField = "profileCode", sortDirection = "asc", pageSize = 3
+            }
+            local first = dispatch(request, "missing-gold-scan")
+            assert(first ~= nil and first.ok, tostring(first and first.code))
+            local scanning = _HttpService:JSONDecode(first.payloadJson)
+            assert(scanning.provisional == true and #scanning.rows == 0)
+
+            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 3
+            DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 3000
+            request.cursor = scanning.nextCursor
+            local second = dispatch(request, "missing-gold-result")
+            assert(second ~= nil and second.ok, tostring(second and second.code))
+            local completed = _HttpService:JSONDecode(second.payloadJson)
+            local profiles = {}
+            for _, row in ipairs(completed.rows) do table.insert(profiles, row.profileCode) end
+            return { count = completed.totalMatchedCount, profiles = table.concat(profiles, ","),
+                exact = completed.exactResult, cursor = completed.nextCursor,
+                blockedSaves = blockedSaves, directoryReads = directoryReads }
+            '''
+        )
+        self.assertEqual(result["count"], 1, "isMissing must not select stored numeric balances")
+        self.assertEqual(result["profiles"], "PROFILE01")
+        self.assertTrue(result["exact"])
+        self.assertEqual(result["cursor"], "")
+        self.assertEqual(result["blockedSaves"], 0)
+        self.assertEqual(result["directoryReads"], 1)
+
+    def test_missing_and_exists_filters_keep_numeric_and_text_semantics(self):
+        for field, missing in (("resource.gold", False), ("expeditionLevel", False),
+                               ("resource.dimension_crystal", True), ("expeditionName", False)):
+            for operator in ("isMissing", "exists"):
+                with self.subTest(field=field, operator=operator):
+                    self.h.lua.execute("resetRequestState(); summaries.PROFILE01.resources.gold = 0")
+                    request = self.h.lua.table_from({
+                        "searchField": "profileCode", "searchValue": "PROFILE01",
+                        "filters": [{"field": field, "operator": operator}],
+                    }, recursive=True)
+                    envelope = self.h.lua.globals().dispatch(request, "presence-filter")
+                    self.assertTrue(envelope["ok"], envelope["code"])
+                    payload = self.h.lua.globals()._HttpService.JSONDecode(
+                        self.h.lua.globals()._HttpService, envelope["payloadJson"]
+                    )
+                    expected = missing if operator == "isMissing" else not missing
+                    self.assertEqual(payload["totalMatchedCount"], int(expected))
+                    self.assertEqual(self.h.lua.globals().blockedSaves, 0)
+
     def test_valid_empty_numeric_text_filters_and_cursors_keep_working(self):
         self.h.lua.execute(
             r'''

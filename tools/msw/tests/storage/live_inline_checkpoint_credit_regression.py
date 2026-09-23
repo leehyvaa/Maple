@@ -20,6 +20,8 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
 
     def setUp(self):
         self.case = probe.prepare_cycle(self.replays)
+        self.case.h.classes.pop("ManualProgressionCargoSupportLogic", None)
+        self.case.h.load_class("ManualProgressionCargoSupportLogic")
         self.lua = self.case.lua
         self.lua.execute('''
             _LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled=true

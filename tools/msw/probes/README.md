@@ -1,5 +1,7 @@
 # MSW 조사 도구
 
+새 실행의 로그·소스 복사본·중간 산출물은 시스템 임시 폴더에 둔다. 아래 기존 명령 중 `ReviewEvidence/`에 출력하는 경로는 Git 제외인 로컬 관측 위치다. 반복 실행 폴더를 강제로 Git에 추가하지 않는다. 실제 회귀가 읽는 과거 입력 3개는 [고정 입력 안내](../fixtures/review_baselines/README.md)에 분리했다.
+
 DB 크레딧 작업의 `credit_checkpoint_payload_probe.py`는 기존 live/frozen 입력의 실제 저장 객체와 v3/v4 코덱을 비교한다. 전체 플레이나 운영 과금 시험은 아니다. `credit_completion_probe.py`는 저장된 전체 검사 결과·현재 입력 SHA·실제 I/O 호출 지점의 관측 연결을 읽고, 현재 진단 helper의 호스트 CPU/회수 후 메모리를 측정한다. 이 helper 측정용 합성 값으로 게임 payload 절감률을 계산하지 않는다.
 
 ```powershell
@@ -17,7 +19,7 @@ python -B tools/msw/probes/credit_completion_probe.py --output Docs/Operations/R
 ```powershell
 python -B tools/msw/probes/credit_exploration_cycle_probe.py --output Docs/Operations/ReviewEvidence/2026-09-19/cycle_new.json
 python -B tools/msw/probes/credit_session_order_probe.py
-python -B tools/msw/probes/credit_capacity_scenario.py Docs/Operations/ReviewEvidence/2026-09-19/db_credit_last_replay_green.log --output Docs/Operations/ReviewEvidence/2026-09-19/capacity_new.json
+python -B tools/msw/probes/credit_capacity_scenario.py tools/msw/fixtures/review_baselines/db_credit_last_replay_green.log
 ```
 
 `credit_session_order_probe.py`는 실제 coordinator와 계정 gate를 사용하되 늦은 native 쓰기의 허용/거절은 포트로 구분한다. 허용 포트의 반례는 실제 플랫폼 취약점 확정이 아니라 필요한 native 보장을 지정한다. `credit_capacity_scenario.py`는 월드 단일 예산, 독립 함수 그룹, 2분분 버퍼와 장기 정리 수요를 계산한다. 가상 N/활동률/단계율은 운영 목표나 실측이 아니며, 누락 비용이 있으면 운영 합격을 생성하지 않는다.
@@ -47,21 +49,11 @@ python -B tools/msw/probes/credit_checkpoint_inventory.py Docs/Operations/Review
 
 원인을 관측하거나 가설을 재현하는 도구다. 회귀 테스트는 [../tests/](../tests/README.md), 실행 결과와 과거 분석 근거는 [검토 증거](../../../Docs/Operations/ReviewEvidence/README.md)에 둔다.
 
-현재 도구 `lifecycle_start_receipt_eviction_probe_20260913.py`는 실제 애플리케이션 메서드를 로컬 하네스에서 실행해 시설 시작 영수증과 재화 영수증의 정리 차이를 관측한다. 5개 입력의 결과를 출력하며 Maker·실제 저장·RPC 검증은 아니다. 수정 전 결함 결과와 현재 정상 결과를 구분한다.
-
-프로젝트 루트에서 실행한다. Python/Lupa 및 기존 `mlua_test_harness.py`를 사용한다.
+시설 영수증의 일회성 `lifecycle_start_receipt_eviction_probe_20260913.py`는 2026-09-23에 정리했다. 기존 5개 입력은 [lifecycle_start_cost_binding_regression.py](../tests/lifecycle/lifecycle_start_cost_binding_regression.py)의 영수증 퇴거·중복·신규 행동·잔액 부족 검사에 포함되어 있고, 저장 실패 복원·구형 영수증 호환도 같은 회귀에서 확인한다. 과거 조사 코드는 Git 이력에서 조회한다.
 
 ```powershell
-# 기본: 관측 결과를 stdout으로 출력
-python -B tools/msw/probes/lifecycle_start_receipt_eviction_probe_20260913.py
-
-# 선택: 아직 존재하지 않는 파일에 저장
-python -B tools/msw/probes/lifecycle_start_receipt_eviction_probe_20260913.py --output "$env:TEMP/lifecycle_receipts_new_observation.json"
+python -B tools/msw/tests/lifecycle/lifecycle_start_cost_binding_regression.py
 ```
-
-`--output`의 대상 파일이 이미 있으면 거절한다. 과거 증거를 새 결과로 덮어쓰지 말고 새 파일명을 지정한다. 의미 있는 재현 결과만 증거 폴더에 보관한다.
-
-이 도구는 `tools/msw/tests/`에서 같은 깊이의 이 폴더로 이동했다. 코드·프로젝트 루트 탐색·입력·판정은 그대로이며 테스트 실행기에 자동 등록하지 않는다. 관련 회귀는 [lifecycle_start_cost_binding_regression.py](../tests/lifecycle/lifecycle_start_cost_binding_regression.py)다.
 
 ## v3: inline 저장·추가 세션/백업 비용·현재 입력 검증
 

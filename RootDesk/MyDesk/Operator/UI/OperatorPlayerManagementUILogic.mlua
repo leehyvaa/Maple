@@ -126,11 +126,16 @@ script OperatorPlayerManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestPreview(string profileCode, string kind, string assetId, string quantity, string reasonText)
+		self:RequestPreviewWithCase(profileCode, kind, assetId, quantity, reasonText, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestPreviewWithCase(string profileCode, string kind, string assetId, string quantity, string reasonText, string caseId)
 		local bridge = self:Bridge()
 		if bridge == nil then return end
 		self.PreviewRequestId = "player-preview:" .. _UtilLogic:NewGuid()
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
-		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAssetAction(bridge, self:Encode({ targetProfileCode = profileCode, reason = reasonText,
+		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAssetAction(bridge, self:Encode({ targetProfileCode = profileCode, reason = reasonText, caseId = caseId,
 			acknowledgeHighRisk = false, assets = { { kind = kind, id = assetId, quantity = quantity } } }), self.PreviewRequestId)
 	end
 

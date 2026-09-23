@@ -232,7 +232,10 @@ script ExpeditionDispatchUILogic extends Logic
 		for _, dungeon in ipairs(rows) do
 			local grade = dungeon.grade
 			local bucket = self.CatalogByGrade[grade]
-			if bucket ~= nil and dungeon.enabled == true then
+			if bucket == nil then
+				log_warning("DE-DISPATCH UNSUPPORTED_GRADE dungeon=" .. tostring(dungeon.dungeonId)
+					.. " grade=" .. tostring(grade))
+			elseif dungeon.enabled == true then
 				table.insert(bucket, { dungeonId = dungeon.dungeonId, grade = grade,
 					themeId = dungeon.themeId,
 					dungeonName = _PresentationCopyCatalogLogic:ContentText(

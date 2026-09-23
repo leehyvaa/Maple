@@ -651,11 +651,16 @@ script ManualExplorationActivityDomainLogic extends Logic
 			investigate = true
 		end
 
+		local partySnapshot = _MasterDataValueLogic:CopyValue(party)
 		party.trace = math.min(percentCap, party.trace + (investigate
 			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_INVESTIGATE_TRACE_GAIN") or 0))
 		local resourceBeforeEvent = party.resourceScore or 0
 		local resolved = _DungeonEventLogic:ResolveActivity(run, party, activity, investigate, overrideChoice)
-		if resolved.ok == false then return resolved end
+		if resolved.ok == false then
+			for key, _ in pairs(party) do party[key] = nil end
+			for key, value in pairs(partySnapshot or {}) do party[key] = value end
+			return resolved
+		end
 		local obstaclePenaltyBp = self:GetObstacleRewardPenaltyBp(run, party, activity.nodeId)
 		local eventResourceDelta = math.max(0, (party.resourceScore or 0) - resourceBeforeEvent)
 		if obstaclePenaltyBp > 0 and eventResourceDelta > 0 then

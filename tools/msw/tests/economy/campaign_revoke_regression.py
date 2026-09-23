@@ -24,6 +24,8 @@ class CampaignRevokeRegression(unittest.TestCase):
                      "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic",
                      "AccountLoginHookRegistryLogic", "PlayerSaveCoordinatorComponent"):
             self.h.load_class(name)
+        self.h.load_class("LiveOpsJournalStorageLogic", {"Balances", "Prepare", "Write"})
+        self.h.load_class("OperatorOperationReceiptLogic", {"Normalize"})
         self.h.load_class("PlayerDBManagerComponent", {
             "SupportFinalizeBootstrapSuccess", "EnsureAutosaveTimer", "SaveDomainsAtomicAndWait",
             "BlockUnsafeSaves", "FailLoad", "HandleTerminalLoadFailure", "MarkDomainsDirty"})
@@ -114,15 +116,18 @@ class CampaignRevokeRegression(unittest.TestCase):
                     globalRaw = replacement
                     return 0, replacement
                 end }
+            DataStorageKeyInfo = function(key, version, tag)
+                return {Key = key, Version = version, Tag = tag}
+            end
             _DataStorageService = {
                 GetGlobalDataStorage = function() return globalStore end,
                 GetUserDataStorage = function(self, profile)
                     assert(profile == "profile")
-                    return {TransactSetAndWait = function(self, values)
+                    return {TransactSetByInfoAndWait = function(self, values)
                         accountWrites = accountWrites + 1
                         if accountCode ~= 0 then return accountCode, nil end
                         local keys = {}
-                        for key, value in pairs(values) do persisted[key] = value table.insert(keys, key) end
+                        for key, value in pairs(values) do persisted[key.Key] = value table.insert(keys, key) end
                         return 0, keys
                     end}
                 end }

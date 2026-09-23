@@ -45,7 +45,7 @@ class LiveAutoBagRewardsRegression(unittest.TestCase):
             _SettlementRewardPolicyLogic.SelectDroppedSkillId=function() return 'fixture-heal' end
             _DungeonCatalogLogic={GetDungeon=function() return {gradeOrder=1} end}
             _DungeonContentRepositoryLogic={
-                GetMonsterDefinition=function() return {monsterKind='NORMAL'} end,
+                GetMonsterDefinition=function() return {monsterKind='NORMAL',experienceByGrade={LOW=1}} end,
                 GetMonsterDropEntries=function() return {{entryId='stone',itemKind='SKILL_STONE',
                     itemTemplateId='skill_stone.fixture-heal',chanceBp=10000,minQuantity=1,maxQuantity=1}} end,
             }

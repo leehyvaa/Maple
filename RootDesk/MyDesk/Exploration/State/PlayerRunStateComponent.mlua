@@ -654,6 +654,27 @@ script PlayerRunStateComponent extends Component
 		}
 	end
 
+	method void OnUpdate(number delta)
+		-- Server frame time advances an active shared boss. Client playback does not.
+		if not self:IsServer() then return end
+		if self.PayloadJson == nil or string.find(self.PayloadJson, "SHARED_INCREMENTAL_V1", 1, true) == nil then
+			return
+		end
+		if _SharedBossClockSupportLogic == nil then return end
+		local data = self:GetData()
+		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
+		if manual == nil or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then return end
+		local stepMs = math.floor((delta or 0) * 1000)
+		if stepMs <= 0 then return end
+		local before = manual.elapsedTicks or 0
+		local advanced = _SharedBossClockSupportLogic:AdvanceAuthority(manual, stepMs)
+		if advanced ~= nil and ((advanced.dungeonTicks or 0) > 0 or manual.elapsedTicks ~= before) then
+			self:ReplaceData(data)
+			log("DE-BOSS SERVER_CLOCK elapsed=" .. tostring(manual.elapsedTicks or 0)
+				.. " subMs=" .. tostring(advanced.subTickMs or 0))
+		end
+	end
+
 	@ExecSpace("ServerOnly")
 	method void RestorePayload(string payloadJson)
 		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.

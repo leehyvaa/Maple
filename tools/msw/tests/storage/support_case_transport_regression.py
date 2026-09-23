@@ -70,11 +70,16 @@ class TransportTests(unittest.TestCase):
             transportEnabled=true
             local first=sender:Queue('operator','ticket:x','{}',9999999)
             assert(sender:Queue('operator','ticket:x','{}',9999999).caseExport.id==first.caseExport.id)
+            assert(sender:Queue('operator','ticket:x','{"changed":true}',9999999).code=='EXPORT_BUSY')
+            assert(sender._T.jobs[first.caseExport.id].raw=='{}')
             assert(sender:Queue('operator','ticket:y','{}',9999999).code=='EXPORT_BUSY')
             assert(not sender:Status('intruder','ticket:x',first.caseExport.id).ok)
             job=sender._T.jobs[first.caseExport.id]
             transportResult=false
             sender:Process(job); assert(job.state=='SENDING' and job.attempts==1 and job.raw~=nil)
+            assert(sender:Queue('operator','ticket:x','{"changed":true}',9999999).code=='EXPORT_BUSY')
+            assert(sender._T.jobs[first.caseExport.id].raw=='{}')
+            assert(sender:Queue('operator','ticket:x','{}',9999999).caseExport.id==first.caseExport.id)
             transportResult=true
             sender:Process(job); assert(job.state=='STORED' and job.raw==nil)
             local view=sender:View(job)
