@@ -60,4 +60,13 @@ script RequestPayloadCodecLogic extends Logic
 		return value
 	end
 
+	@ExecSpace("ServerOnly")
+	method table ValidateExplorationCommand(string command, string argument)
+		if type(command) ~= "string" or #command < 1 or #command > _CoreSchemaLogic:ManualCommandMaximumLength()
+			or type(argument) ~= "string" or #argument > _CoreSchemaLogic:ManualArgumentMaximumLength() then
+			return { ok = false, code = "INVALID_PAYLOAD" }
+		end
+		return { ok = true, code = "OK" }
+	end
+
 end

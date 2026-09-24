@@ -3,25 +3,14 @@ script ExplorationCheckpointStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean SameTableValue(table left, table right)
-		-- Exact bounded equality avoids relying on JSON object-key iteration order when sharing immutable data.
-		local remaining = 200000
-		local function equal(a, b, depth)
-			remaining -= 1
-			if remaining < 0 or depth > 32 or type(a) ~= type(b) then return false end
-			if type(a) ~= "table" then return a == b end
-			for key, value in pairs(a) do if not equal(value, b[key], depth + 1) then return false end end
-			for key, _ in pairs(b) do if a[key] == nil then return false end end
-			return true
-		end
-		return equal(left, right, 0)
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:SameTableValue(left, right)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table FixedRunFields()
-		-- Only these frozen input branches can be omitted; unknown/new fields stay in the current checkpoint.
-		return { "graph", "frozenNodeLayout", "frozenEncounterLayout", "frozenDungeonDefinition",
-			"nodeSemanticVersion", "nodeLayoutVersion", "nodeLayoutAlgorithmVersion", "layoutSeed",
-			"layoutFingerprint", "selectedStartNodeId", "roleCounts", "restSpacing", "partyOrder" }
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:FixedRunFields()
 	end
 
 	@ExecSpace("ServerOnly")
@@ -83,27 +72,8 @@ script ExplorationCheckpointStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateFixedRunReference(table session)
-		-- Validate the compact envelope before native reads; only server-selected fields may be restored.
-		if type(session.fixedRunCheckpoint) ~= "table" or type(session.fixedRunOmissions) ~= "table"
-			or not self:CollectReferenceKeys({ session.fixedRunCheckpoint }).ok then return false end
-		local omitted = session.fixedRunOmissions
-		if type(omitted.run) ~= "table" or type(omitted.parties) ~= "table"
-			or (omitted.normalized ~= nil and omitted.normalized ~= true) then return false end
-		local allowed, seen = {}, {}
-		for _, key in ipairs(self:FixedRunFields()) do allowed[key] = true end
-		for index, key in pairs(omitted.run) do
-			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #omitted.run
-				or not allowed[key] or seen[key] or session.run[key] ~= nil then return false end
-			seen[key] = true
-		end
-		seen = {}
-		for index, id in pairs(omitted.parties) do
-			local party = type(session.run.parties) == "table" and session.run.parties[id] or nil
-			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #omitted.parties
-				or type(id) ~= "string" or seen[id] or type(party) ~= "table" or party.snapshots ~= nil then return false end
-			seen[id] = true
-		end
-		return omitted.normalized ~= true or session.normalized == nil
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:ValidateFixedRunReference(session)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -139,68 +109,20 @@ script ExplorationCheckpointStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean DenseRecordRows(table rows, integer expected)
-		-- Stored histories are dense arrays; holes or extra keys must never silently disappear.
-		if type(rows) ~= "table" or expected < 0 or expected > 16384 or #rows ~= expected then return false end
-		local count = 0
-		for key, row in pairs(rows) do
-			if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > expected or type(row) ~= "table" then return false end
-			count += 1
-		end
-		return count == expected
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:DenseRecordRows(rows, expected)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RunRecordReferences(table session)
-		-- One bounded family of immutable records, independent of player battle archive ownership.
-		local references = {}
-		for _, segment in ipairs(session.runRecordManifest ~= nil and session.runRecordManifest.segments or {}) do
-			table.insert(references, segment.reference)
-		end
-		return references
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:RunRecordReferences(session)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateRunRecordManifest(table session, boolean packed)
-		-- Validate every index and reference before storage access or restoration into the game state.
-		local manifest = session.runRecordManifest
-		if type(manifest) ~= "table" or manifest.schemaVersion ~= 1 or type(session.run) ~= "table"
-			or type(session.run.parties) ~= "table" or type(manifest.traceCount) ~= "number"
-			or manifest.traceCount < 0 or manifest.traceCount > 16384 or manifest.traceCount % 1 ~= 0
-			or type(manifest.segments) ~= "table" or #manifest.segments < 1 or #manifest.segments > 8
-			or not self:DenseRecordRows(manifest.segments, #manifest.segments)
-			or (manifest.partySegments ~= nil and type(manifest.partySegments) ~= "table")
-			or (packed and session.run.decisionTrace ~= nil) then return false end
-		for key, _ in pairs(manifest) do
-			if key ~= "schemaVersion" and key ~= "traceCount" and key ~= "segments" and key ~= "partySegments" then return false end
-		end
-		local count, references, seen = 0, {}, {}
-		for _, segment in ipairs(manifest.segments) do
-			if segment.firstTraceIndex ~= count + 1 or type(segment.traceCount) ~= "number"
-				or segment.traceCount < 0 or segment.traceCount % 1 ~= 0
-				or segment.traceCount > manifest.traceCount - count or type(segment.reference) ~= "table" then return false end
-			for key, _ in pairs(segment) do
-				if key ~= "firstTraceIndex" and key ~= "traceCount" and key ~= "reference" then return false end
-			end
-			for key, _ in pairs(segment.reference) do
-				if key ~= "prefix" and key ~= "count" and key ~= "bytes" then return false end
-			end
-			if type(segment.reference.prefix) ~= "string" or seen[segment.reference.prefix] then return false end
-			seen[segment.reference.prefix] = true
-			count += segment.traceCount
-			table.insert(references, segment.reference)
-		end
-		if count ~= manifest.traceCount or not self:CollectReferenceKeys(references).ok then return false end
-		local parties = 0
-		for id, index in pairs(manifest.partySegments or {}) do
-			local party = session.run.parties[id]
-			if type(id) ~= "string" or type(party) ~= "table" or type(index) ~= "number"
-				or index % 1 ~= 0 or index < 1 or index > #manifest.segments
-				or (packed and party.lastCombatReplay ~= nil)
-				or (id == session.run.playerPartyId and session.playerLastCombatReplayIndex ~= nil) then return false end
-			parties += 1
-			if parties > 64 then return false end
-		end
-		return true
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:ValidateRunRecordManifest(session, packed)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -328,8 +250,21 @@ script ExplorationCheckpointStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SaveEncoded(Entity owner, string raw)
 		-- Internal prepared-value boundary; callers pass only successful EncodeValue output.
+		return self:SavePreparedEncoded(owner, raw, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SaveTaggedEncoded(Entity owner, string raw)
+		-- Immutable archive chunks share their fresh prefix as a native lookup tag.
+		return self:SavePreparedEncoded(owner, raw, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SavePreparedEncoded(Entity owner, string raw, boolean tagged)
+		-- Preserve the same publication, partial-write and unpublished-cleanup boundary for both APIs.
 		if raw == nil or raw == "" then return { ok = false, code = "CHECKPOINT_INVALID" } end
 		local prefix = "exploration-checkpoint:" .. _UtilLogic:NewGuid()
+		if tagged and #prefix > 64 then return { ok = false, code = "CHECKPOINT_TAG_INVALID" } end
 		local values = {}
 		local count, first = 0, 1
 		while first <= #raw do
@@ -345,10 +280,16 @@ script ExplorationCheckpointStorageLogic extends Logic
 		end
 		if count == 0 then return { ok = false, code = "CHECKPOINT_INVALID" } end
 		local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+		local methodName = tagged and "BatchSetByInfoAndWait" or "BatchSetAndWait"
 		local storageObservation = nil
 		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
-			"CHECKPOINT_WRITE", "BatchSetAndWait", values, 0, "", 1) end)
-		local completed, code, written = pcall(function() return storage:BatchSetAndWait(values) end)
+			"CHECKPOINT_WRITE", methodName, values, 0, "", 1) end)
+		local completed, code, written = pcall(function()
+			if not tagged then return storage:BatchSetAndWait(values) end
+			local keyInfos = {}
+			for key, value in pairs(values) do keyInfos[DataStorageKeyInfo(key, "", prefix)] = value end
+			return storage:BatchSetByInfoAndWait(keyInfos)
+		end)
 		local reference = { prefix = prefix, count = count, bytes = #raw }
 		if not completed then
 			-- The GUID was never published. Cleanup cannot remove a committed owner reference.
@@ -363,13 +304,17 @@ script ExplorationCheckpointStorageLogic extends Logic
 		local verified = {}
 		for index = 1, #written do
 			local key = written[index]
-			if values[key] == nil or verified[key] then
+			if tagged then
+				local readable, name = pcall(function() return written[index].Key end)
+				key = readable and name or nil
+			end
+			if type(key) ~= "string" or values[key] == nil or verified[key] then
 				self:DiscardUnpublished(owner, reference)
 				return { ok = false, code = "CHECKPOINT_SAVE_FAILED" }
 			end
 			verified[key] = true
 		end
-		return { ok = true, code = "OK", reference = reference }
+		return { ok = true, code = "OK", reference = reference, tagged = tagged }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -441,35 +386,48 @@ script ExplorationCheckpointStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table LoadTagged(Entity owner, table reference)
+		-- Tags change only the native query. The exact expected keys and byte/codec checks stay authoritative.
+		local collected = self:CollectReferenceKeys({ reference })
+		if not collected.ok or #collected.keys == 0 or #reference.prefix > 64 then
+			return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
+		end
+		local expected = {}
+		for _, key in ipairs(collected.keys) do expected[key] = true end
+		local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"ARCHIVE_DETAIL_TAG_READ", "GetPagesAndWait", nil, 0, "", 1) end)
+		local code, pages = storage:GetPagesAndWait(reference.prefix)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		-- A fresh body owns at most eight keys, below the native page size. An incomplete
+		-- tag index or exhausted List budget falls back once to the same exact-key reader.
+		-- No older reference or empty/default payload can be substituted by this fallback.
+		if code ~= 0 or pages == nil or pages.IsLastPage ~= true then return self:Load(owner, reference) end
+		local values = {}
+		local items = pages:GetCurrentPageDatas() or {}
+		pcall(function() _DiagnosticLogLogic:ObserveStorageReadPage(observation, items, true) end)
+		for _, item in ipairs(items) do
+			local info = item.KeyInfo
+			if info ~= nil and expected[info.Key] and info.Version == "" and info.Tag == reference.prefix then
+				if values[info.Key] ~= nil or type(item.Value) ~= "string" or #item.Value > 280000 then
+					return { ok = false, code = "CHECKPOINT_TAG_ROWS_INVALID" }
+				end
+				values[info.Key] = item.Value
+			end
+		end
+		local chunks = {}
+		for _, key in ipairs(collected.keys) do
+			if values[key] == nil then return self:Load(owner, reference) end
+			table.insert(chunks, values[key])
+		end
+		return self:DecodeValue(table.concat(chunks), reference)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table CollectReferenceKeys(table references)
-		-- A replay may span several immutable bodies, but never more than eight total chunks.
-		if type(references) ~= "table" or #references > 8 then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
-		local entries = 0
-		for index, _ in pairs(references) do
-			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #references then
-				return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
-			end
-			entries += 1
-		end
-		if entries ~= #references then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
-		local keys, seen = {}, {}
-		for _, reference in ipairs(references) do
-			if type(reference) ~= "table" or type(reference.prefix) ~= "string"
-				or string.sub(reference.prefix, 1, 23) ~= "exploration-checkpoint:"
-				or #reference.prefix > 98 or type(reference.count) ~= "number"
-				or reference.count < 1 or reference.count > 8 or reference.count % 1 ~= 0
-				or type(reference.bytes) ~= "number" or reference.bytes < 1
-				or reference.bytes > reference.count * 280000 or reference.bytes % 1 ~= 0 then
-				return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
-			end
-			for index = 1, reference.count do
-				local key = reference.prefix .. ":" .. tostring(index)
-				if seen[key] or #keys >= 8 then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
-				seen[key] = true
-				table.insert(keys, key)
-			end
-		end
-		return { ok = true, keys = keys }
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:CollectReferenceKeys(references)
 	end
 
 	@ExecSpace("ServerOnly")

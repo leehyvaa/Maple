@@ -272,7 +272,7 @@ class ReplaySegmentCreditRegression(unittest.TestCase):
         self.lua.execute('''
             advanceBattle(1,true);advanceBattle(2,true)
             assert(currentSession().battleReplaySegments~=nil)
-            _LiveAutoExplorationApplicationLogic.ReplaySegmentsEnabled=false
+            _LiveExplorationCheckpointStorageLogic.ReplaySegmentsEnabled=false
             cyclePhase='RECONNECT';cycleReconnect()
             advanceBattle(3,true)
             assert(currentSession().battleReplaySegments==nil)
@@ -397,7 +397,7 @@ class ReplaySegmentCreditRegression(unittest.TestCase):
             end
             local preserved=copy(cycleRecords)
             for _,enabled in ipairs({false,true}) do
-                _LiveAutoExplorationApplicationLogic.ReplaySegmentsEnabled=enabled
+                _LiveExplorationCheckpointStorageLogic.ReplaySegmentsEnabled=enabled
                 cyclePhase='RECONNECT';cycleReconnect()
                 local restored=_HttpService:JSONDecode(cycleSessionJson())
                 assert(restored.battleReplaySegments==nil and #restored.run.autoBattleReplays==2)
@@ -484,8 +484,8 @@ class ReplaySegmentCreditRegression(unittest.TestCase):
             advanceBattle(1,true)
             local main=_ExplorationCheckpointStorageLogic:Load(owner,currentJob().liveCheckpoint).value
             assert(main.playerLastCombatReplayIndex==1)
-            _LiveAutoExplorationApplicationLogic.ReplayBodyReuseEnabled=false
-            _LiveAutoExplorationApplicationLogic.ReplaySegmentsEnabled=false
+            _LiveExplorationCheckpointStorageLogic.ReplayBodyReuseEnabled=false
+            _LiveExplorationCheckpointStorageLogic.ReplaySegmentsEnabled=false
             cyclePhase='RECONNECT';cycleReconnect()
             advanceBattle(2,true)
             main=_ExplorationCheckpointStorageLogic:Load(owner,currentJob().liveCheckpoint).value

@@ -6,6 +6,7 @@ disconnected before/after deltas cannot masquerade as a complete account log.
 """
 import argparse
 import copy
+import csv
 import hashlib
 import json
 import sys
@@ -19,7 +20,21 @@ def main():
     parser.add_argument('--step-wait-ms', type=int, default=0)
     parser.add_argument('--continuation-runs', type=int, default=1)
     parser.add_argument('--resume-baseline', type=Path)
+    parser.add_argument('--checkpoint-interval-seconds', type=float,
+                        help='Host-only cadence scenario; compare later runs with a common --resume-baseline')
+    parser.add_argument('--checkpoint-timer-age-seconds', type=float, default=0,
+                        help='Host-only age of the save timer at dispatch; does not delay player actions')
     args = parser.parse_args()
+    if args.checkpoint_interval_seconds is not None and not (
+            30 <= args.checkpoint_interval_seconds < float('inf')):
+        parser.error('--checkpoint-interval-seconds must be finite and at least 30')
+    if not (0 <= args.checkpoint_timer_age_seconds < float('inf')):
+        parser.error('--checkpoint-timer-age-seconds must be finite and nonnegative')
+    if ((args.checkpoint_interval_seconds is not None or args.checkpoint_timer_age_seconds != 0)
+            and args.continuation_runs > 1
+            and args.resume_baseline is None):
+        parser.error('cadence continuation comparisons require a common --resume-baseline '
+                     'to keep the next expedition RNG/GUID inputs fixed')
     root, out = args.root.resolve(), args.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=False)
     sys.path[:0] = [str(root / '.snapshot/python_deps'), str(root / 'tools/msw'),
@@ -27,6 +42,11 @@ def main():
     import mlua_test_harness as harness
     original = harness.create_harness
     rows = {'collections': [], 'journals': [], 'archives': [], 'bodies': []}
+    scenario = {'scope': 'HOST_SCENARIO_ONLY', 'productChanged': False,
+                'checkpointIntervalSeconds': args.checkpoint_interval_seconds,
+                'checkpointTimerAgeSeconds': args.checkpoint_timer_age_seconds,
+                'resumeBaseline': str(args.resume_baseline.resolve()) if args.resume_baseline else None}
+    rows['scenarioOverrides'] = scenario
     counter = 0
 
     def create():
@@ -35,6 +55,26 @@ def main():
         counter += 1
         number = counter
         load = h.load_class
+        # Departure now persists the content version. The older connected-dispatch
+        # port exposes a limited table set, so initialise this real catalog from
+        # its captured CSV before that port can silently produce LEGACY_UNKNOWN.
+        content = load('ContentBuildCatalogLogic')
+        with (root / 'RootDesk/MyDesk/Data/Catalogs/ContentBuildData.csv').open(
+                encoding='utf-8-sig', newline='') as stream:
+            content_rows = list(csv.DictReader(stream))
+        dataset = h.lua.table_from({
+            'GetRowCount': lambda _: len(content_rows),
+            'GetCell': lambda _, index, key: content_rows[index - 1].get(key, ''),
+        })
+        globals_ = h.lua.globals()
+        previous_service = globals_._DataService
+        globals_._DataService = h.lua.table_from({
+            'GetTable': lambda _, name: dataset if name == 'ContentBuildData' else None,
+        })
+        try:
+            assert content.EnsureLoaded(content), 'captured ContentBuildData rejected'
+        finally:
+            globals_._DataService = previous_service
         wrapped = set()
 
         def value(obj):
@@ -42,11 +82,15 @@ def main():
 
         def configured(name, only=None):
             obj = load(name, only)
+            if name == 'PlayerSaveCoordinatorComponent' and args.checkpoint_interval_seconds is not None:
+                obj.ExplorationCheckpointIntervalSeconds = args.checkpoint_interval_seconds
             methods = {'PlayerSaveCoordinatorComponent': 'CollectWritePayloads',
                        'ExplorationJournalStorageLogic': 'Save',
                        'AutoSnapshotRetentionLogic': 'SaveArchive',
                        'ExplorationCheckpointStorageLogic': 'SaveEncoded'}
             method = methods.get(name)
+            if name == 'ExplorationCheckpointStorageLogic' and obj.SavePreparedEncoded is not None:
+                method = 'SavePreparedEncoded'
             if method and name not in wrapped and obj[method] is not None:
                 wrapped.add(name)
                 call = obj[method]
@@ -84,6 +128,17 @@ def main():
         return h
 
     harness.create_harness = create
+
+    def configure_checkpoint_phase(timing):
+        if args.checkpoint_interval_seconds is not None:
+            assert timing.interval == args.checkpoint_interval_seconds, (
+                'requested checkpoint interval was not executed',
+                args.checkpoint_interval_seconds, timing.interval)
+        timing.next_checkpoint = timing.interval - args.checkpoint_timer_age_seconds % timing.interval
+
+    def describe_checkpoint_phase(report, timing):
+        report['timerPhaseSeconds'] = args.checkpoint_timer_age_seconds % timing.interval
+        report['timerAgeAtDispatchSeconds'] = args.checkpoint_timer_age_seconds
 
     def capture_details(result):
         rows['corpus'] = result['_corpus']
@@ -184,13 +239,29 @@ def main():
 
             mature._state_from_case = state_from_case
             run_live = authored.run_authored_live
+            continuation_live = {}
+
+            class ContinuationCadence(buffered.CheckpointCadence):
+                def install(self, *arguments):
+                    super().install(*arguments)
+                    configure_checkpoint_phase(self)
+
+                def report(self):
+                    report = super().report()
+                    describe_checkpoint_phase(report, self)
+                    return report
 
             def live_current(dispatch, **kwargs):
                 dispatch.update(_activeRunPacked8191Writes=True, _runRecordWrites=True,
                                 _combineAutoFacts=True, _compactSettledCheckpoints=True)
                 kwargs.update(inline_writer=True, buffered=True, fixed=True,
-                              source_timing=buffered.CheckpointCadence('continuation'))
-                return run_live(dispatch, **kwargs)
+                              source_timing=ContinuationCadence('continuation'))
+                live = run_live(dispatch, **kwargs)
+                # Keep the actual later-run clock and public response hashes;
+                # command counts alone cannot establish equal minute workloads.
+                continuation_live.update(sourceTiming=live.get('sourceTiming'),
+                                         commands=live['commands'])
+                return live
 
             authored.run_authored_live = live_current
             branch = result['_branches']['current']
@@ -200,13 +271,16 @@ def main():
             rows['continuations'] = []
             for run_number in range(2, args.continuation_runs + 1):
                 start = len(rows['collections'])
+                continuation_live.clear()
                 state, continuation = mature._one_later_run(state, run_number=run_number,
                                                            strategy='BOSS', max_commands=192)
+                assert continuation_live.get('sourceTiming') is not None, 'continuation clock missing'
                 rows['continuations'].append({'run': run_number, 'collectionStart': start,
                     'collectionEnd': len(rows['collections']), 'logical': state['logical'],
                     'records': state['records'], 'costs': continuation['costs'],
                     'history': continuation['history'], 'retention': continuation['retention'],
                     'healing': {k: v for k, v in continuation['healing'].items() if not k.startswith('_')},
+                    'liveMeasurement': copy.deepcopy(continuation_live),
                     'battleCount': continuation['battleCount'], 'commandCount': continuation['commandCount'],
                     'claimStatus': continuation['claimStatus'], 'ackJobRemoved': continuation['ackJobRemoved']})
                 print(json.dumps({'continuationRun': run_number, 'costs': continuation['costs']}, ensure_ascii=False), flush=True)
@@ -215,6 +289,14 @@ def main():
 
     probe = root / 'tools/msw/probes/credit_journal_lifecycle_probe.py'
     source = probe.read_text(encoding='utf-8')
+    # Install after the capture and journal harness hooks, preserving module
+    # import order. Importing the timing module earlier can retain uninstrumented
+    # create_harness aliases and silently execute 30 seconds in a 60-second test.
+    install_needle = '            super().install(case,dispatch,initial)\n'
+    report_needle = '            report=super().report()\n'
+    assert source.count(install_needle) == source.count(report_needle) == 1
+    source = source.replace(install_needle, install_needle + '            configure_checkpoint_phase(self)\n')
+    source = source.replace(report_needle, report_needle + '            describe_checkpoint_phase(report,self)\n')
     needle = '    branch=result['
     assert source.count(needle) == 1
     source = source.replace(needle, '    capture_details(result)\n' + needle)
@@ -226,6 +308,10 @@ def main():
         saved = json.loads(payload)
         rows.clear()
         rows.update(saved)
+        # Resuming is the comparison boundary: both cadence scenarios start from
+        # the same account AND engine RNG/GUID context, rather than letting prior
+        # storage allocations change the next expedition's generated identity.
+        rows['scenarioOverrides'] = scenario
         counter = max(x['harness'] for field in ('collections', 'journals', 'archives', 'bodies')
                       for x in rows[field])
         state = copy.deepcopy(saved['baselineContinuationState'])
@@ -249,7 +335,9 @@ def main():
     sys.argv = ['capture', '--output', str(out / 'lifecycle.json'),
                 '--step-wait-ms', str(args.step_wait_ms)]
     exec(compile(source, str(probe), 'exec'), {'__name__': '__main__', '__file__': str(probe),
-                                            'capture_details': capture_details, 'resume_result': resume_result})
+                                            'capture_details': capture_details, 'resume_result': resume_result,
+                                            'configure_checkpoint_phase': configure_checkpoint_phase,
+                                            'describe_checkpoint_phase': describe_checkpoint_phase})
 
 
 if __name__ == '__main__':

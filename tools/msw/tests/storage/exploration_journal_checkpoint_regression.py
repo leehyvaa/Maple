@@ -124,4 +124,36 @@ class JournalRegression(buffered.BufferedExplorationRegression):
             for _,part in ipairs(old.parts)do assert(cycleRecords[part.prefix..':1']==nil)end
         """)
 
+    def test_journal_fallback_retains_live_session_cache_and_warm_load_has_zero_io(self):
+        self.case.h.load_class("SharedEndgameStorageLogic")
+        self.lua.execute("""
+            cycleStorage.SetAndWait=function(self,key,raw)
+                local code=self:BatchSetAndWait({[key]=raw});return code
+            end
+            local old=copy(bufferJob().liveCheckpoint)
+            local session=bufferSession()
+            session.run.future={}
+            for i=1,513 do session.run.future['field-'..i]=i end
+            local saved=_LiveAutoExplorationApplicationLogic:SaveSession(owner,session)
+            assert(saved.ok,saved.code)
+            assert(saved.reference.kind==nil and session._journalReference==nil)
+            local job=copy(bufferJob())
+            job.liveCheckpoint=saved.reference
+            pending:PublishCheckpointSession(job.jobId, job.liveCheckpoint, session, false)
+            assert(pending:GetCheckpointReadContext(job.jobId, job.liveCheckpoint) ~= nil)
+            _ExplorationJournalStorageLogic:ReleaseSuperseded(owner,old,saved.reference)
+            assert(pending:GetCheckpointReadContext(job.jobId, job.liveCheckpoint) ~= nil, "Session cache must be preserved after journal format transition")
+            local ioReads = 0
+            local origBatchGet = cycleStorage.BatchGetAndWait
+            cycleStorage.BatchGetAndWait = function(self, keys)
+                ioReads = ioReads + 1
+                return origBatchGet(self, keys)
+            end
+            local loaded = _LiveAutoExplorationApplicationLogic:LoadSession(owner, job)
+            cycleStorage.BatchGetAndWait = origBatchGet
+            assert(loaded.ok, loaded.code)
+            assert(loaded.value.run.future['field-513'] == 513)
+            assert(ioReads == 0, "Warm load must perform 0 storage reads")
+        """)
+
 if __name__ == "__main__": unittest.main(verbosity=2)

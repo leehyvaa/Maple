@@ -22,9 +22,13 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
         self.case = probe.prepare_cycle(self.replays)
         self.case.h.classes.pop("ManualProgressionCargoSupportLogic", None)
         self.case.h.load_class("ManualProgressionCargoSupportLogic")
+        self.case.h.classes.pop("ExplorationCheckpointCodecLogic", None)
+        self.case.h.load_class("ExplorationCheckpointCodecLogic")
+        self.case.h.classes.pop("LiveExplorationCheckpointStorageLogic", None)
+        self.case.h.load_class("LiveExplorationCheckpointStorageLogic")
         self.lua = self.case.lua
         self.lua.execute('''
-            _LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled=true
+            _LiveExplorationCheckpointStorageLogic.InlineSessionWritesEnabled=true
             function inlineJob() return pending:CreateWorkingCopy().jobs['AUTO:S01'] end
             function inlineSession()
                 local loaded=_LiveAutoExplorationApplicationLogic:LoadSession(owner,inlineJob())
@@ -389,7 +393,7 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
     def test_compatible_writer_rollback_reads_inline_and_then_externalizes(self):
         self.lua.execute('''
             inlineMove('first')
-            _LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled=false
+            _LiveExplorationCheckpointStorageLogic.InlineSessionWritesEnabled=false
             cyclePhase='RECONNECT';cycleReconnect()
             assert(inlineSession().steps==1)
             inlineMove('second')
@@ -893,9 +897,9 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
         self.lua.execute('''
             inlineMove('first')
             pending._T.inlineCheckpointValidation=nil
-            local decode=_LiveAutoExplorationApplicationLogic.DecodeInlineCheckpoint
+            local decode=_ExplorationCheckpointCodecLogic.DecodeInlineCheckpoint
             local calls=0
-            _LiveAutoExplorationApplicationLogic.DecodeInlineCheckpoint=function(self,ref,id)
+            _ExplorationCheckpointCodecLogic.DecodeInlineCheckpoint=function(self,ref,id)
                 calls=calls+1;return decode(self,ref,id)
             end
             assert(pending:ValidatePayload() and pending:ValidatePayload() and calls==1)
@@ -953,8 +957,8 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
                 if cycleIo[index].method=='BatchSetAndWait' then writes=writes+1 end
             end
             assert(writes==1,'extended checkpoint did not use the single durable owner')
-            _LiveAutoExplorationApplicationLogic.InlineSessionBodyLimitBytes=32768
-            _LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled=false
+            _LiveExplorationCheckpointStorageLogic.InlineSessionBodyLimitBytes=32768
+            _LiveExplorationCheckpointStorageLogic.InlineSessionWritesEnabled=false
             pending._T={}
             local restored=inlineSession()
             assert(restored.retainedText==session.retainedText)

@@ -113,7 +113,7 @@ script DiagnosticLogLogic extends Logic
 			return { group = "Set", kind = "SCALAR" }
 		end
 		if methodName == "SetAndWait" or methodName == "BatchSetAndWait"
-			or methodName == "SetByInfoAndWait" or methodName == "UpdateAndWait" then
+			or methodName == "SetByInfoAndWait" or methodName == "BatchSetByInfoAndWait" or methodName == "UpdateAndWait" then
 			return { group = "Set", kind = "WRITE", multiplier = 1 }
 		end
 		if methodName == "TransactSetAndWait" or methodName == "TransactSetByInfoAndWait" then
@@ -238,7 +238,7 @@ script DiagnosticLogLogic extends Logic
 		local state = self._T.storageMetricState
 		if observation == nil or state == nil or observation.generation ~= state.generation
 			or observation.pending or observation.lastCode ~= 0 or observation.readComplete
-			or observation.kind ~= "BATCH_READ" then return end
+			or (observation.kind ~= "BATCH_READ" and observation.kind ~= "LIST") then return end
 		local count, bytes, extra = 0, 0, 0
 		for _, item in pairs(rows or {}) do
 			local raw = item.Value
@@ -251,6 +251,11 @@ script DiagnosticLogLogic extends Logic
 		observation.observedCount += count
 		bucket.observedKeys += count
 		bucket.returnedBytes += bytes
+		if observation.kind == "LIST" then
+			-- List charges per native request; returned bytes are evidence, never Get credits.
+			if isLastPage then observation.readComplete = true end
+			return
+		end
 		bucket.attemptedModelCredits += extra
 		local accounted = math.max(observation.accountedCount, observation.observedCount)
 		if isLastPage then accounted = math.max(accounted, observation.requestedCount) end

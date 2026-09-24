@@ -38,7 +38,7 @@ class FrozenSessionSchemaRegression(unittest.TestCase):
             "AutoExplorationSimulationLogic": {"BuildDungeonLayoutSnapshotForSession", "BuildEquipmentSkillSummary",
                 "NormalizeRivalRoster", "ValidateFrozenLayoutSnapshot", "StampActingDirectives",
                 "ApplyFrozenDispatchSnapshot", "ApplyFrozenDispatchParties", "CreateFrozenSession",
-                "SimulateWithFrozenSnapshot"},
+                "CreateInitialLiveSession", "PendingBattle", "SimulateWithFrozenSnapshot"},
             "ManualExplorationRunDomainLogic": {"GetPartyCountForDungeon", "CreateRunWithGraph",
                 "BuildInitialRunState", "SupportBuildRunParties", "BuildInitialPartyState",
                 "StampDefaultHuntAvoid", "BuildGeneratedRivalSnapshots", "ResolveGeneratedRivalDirective",
@@ -59,7 +59,12 @@ class FrozenSessionSchemaRegression(unittest.TestCase):
             "ManualProgressionCargoSupportLogic": {"CreateRecoveredItems"},
             "DeterministicRandomLogic": {"HashV1", "NextV1"},
             "PendingJobSupportLogic": {"SupportBuildAutoFrozenSnapshot", "SupportPersistAutoJob"},
-            "PendingJobComponent": {"AutoJobKey", "NormalizeAppliedOperations", "MarkAppliedOperation"},
+            "PendingJobComponent": {"AutoJobKey", "NormalizeAppliedOperations", "MarkAppliedOperation",
+                                    "PublishCheckpointSession", "GetCheckpointReadContext",
+                                    "InvalidateCheckpointSession", "GetJournalCodecContext", "SetJournalCodecContext"},
+            "ExplorationCheckpointCodecLogic": None,
+            "ExplorationResultCodecLogic": None,
+            "LiveExplorationCheckpointStorageLogic": None,
             "LiveAutoExplorationApplicationLogic": {"Initialize", "SaveSession", "PrepareSession",
                                                     "WritePreparedSession", "LoadSession", "IsInlineCheckpoint"},
         }
@@ -245,7 +250,11 @@ _AutoExplorationPolicyCatalogLogic.GetRivalDirectiveOrder=function() return {'SA
 _ManualExplorationRunDomainLogic.BuildNpcSnapshots=function(self,seed,index)
  return {{characterId='fixture-npc-'..index,power=100,stats={sense=10}}}
 end
-_ManualExplorationLogic={GetPartyCountForDungeon=function(self,dungeon) return dungeon.partyCount end}
+_HeadlessCombatLogic={SimRuleVersion='SIM_V1'}
+_ManualExplorationLogic={BalanceVersion='BALANCE_V1',ContentVersion='CONTENT_V1',
+ GetPartyCountForDungeon=function(self,dungeon) return dungeon.partyCount end}
+_ContentBuildCatalogLogic={GetContentBundleId=function() return 'bundle-v1' end,
+ GetPatchPolicyId=function() return 'LAYOUT_FROZEN_UNRESOLVED_LIVE_V1' end}
 _AutoExplorationLogic={BuildEquipmentSkillSummary=function(self,rows)
  return _AutoExplorationSimulationLogic:BuildEquipmentSkillSummary(rows)
 end}

@@ -24,7 +24,8 @@ def connect_actual_codec(h):
     h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "IsInteger", "ContainsEveryKey"})
     for name in ("ValidationResultLogic", "PersistencePayloadCodecLogic",
                  "PersistenceTextKeyCodecLogic", "PersistenceCodecAliasCatalogLogic",
-                 "PersistenceRecordShapeCodecLogic", "PersistenceAccountLayoutLogic"):
+                 "PersistenceRecordShapeCodecLogic", "PersistenceAccountLayoutLogic",
+                 "ExplorationCheckpointCodecLogic", "LiveExplorationCheckpointStorageLogic"):
         lua.globals()["_" + name] = h.load_class(name)
 
     def rows(name):

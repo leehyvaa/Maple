@@ -1,6 +1,7 @@
 @Logic
 script AutoSnapshotRetentionLogic extends Logic
 	property boolean ArchivePacketWritesEnabled = true
+	property boolean TaggedArchiveWritesEnabled = false
 
 	-- A-4 bundle D (#12): this class used to deep-copy snapshot subtrees through
 	-- `AsyncSnapshotLogic:CopyValue`, which is a STORAGE -> DOMAIN edge. That method is a one-line
@@ -271,14 +272,24 @@ script AutoSnapshotRetentionLogic extends Logic
 		if not useChunks then
 			saved = _SharedEndgameStorageLogic:SaveUserJson(owner, safe.storageKey, physical)
 		else
-			local detail = encoded ~= nil and encoded.ok
-				and _ExplorationCheckpointStorageLogic:SaveEncoded(owner, encoded.storedJson)
-				or _ExplorationCheckpointStorageLogic:Save(owner, { schemaVersion = 1, archive = physical })
+			local detail = nil
+			if encoded ~= nil and encoded.ok then
+				if self.TaggedArchiveWritesEnabled and #encoded.storedJson > 4000 then
+					detail = _ExplorationCheckpointStorageLogic:SaveTaggedEncoded(owner, encoded.storedJson)
+				else detail = _ExplorationCheckpointStorageLogic:SaveEncoded(owner, encoded.storedJson) end
+			else detail = _ExplorationCheckpointStorageLogic:Save(owner, { schemaVersion = 1, archive = physical }) end
 			if not detail.ok then return detail end
-			saved = _SharedEndgameStorageLogic:SaveUserJson(owner, safe.storageKey, {
+			local manifest = {
 				schemaVersion = 3, explorationId = safe.explorationId, storageKey = safe.storageKey,
 				purgeAtUtcMs = safe.purgeAtUtcMs, detailCheckpoint = detail.reference,
-				liveReplayManifest = physical.liveReplayManifest })
+				liveReplayManifest = physical.liveReplayManifest }
+			if detail.tagged == true then
+				local oldTier = math.ceil(#_HttpService:JSONEncode(manifest) / 4000)
+				manifest.taggedDetail = true
+				-- Tag metadata is free; the optional read hint must not raise the manifest's Set tier.
+				if math.ceil(#_HttpService:JSONEncode(manifest) / 4000) > oldTier then manifest.taggedDetail = nil end
+			end
+			saved = _SharedEndgameStorageLogic:SaveUserJson(owner, safe.storageKey, manifest)
 		end
 		if not saved.ok then return saved end
 		return { ok = true, code = "OK", value = safe, sharedReplayChunks = shared }
@@ -317,7 +328,10 @@ script AutoSnapshotRetentionLogic extends Logic
 		if load.ok and type(load.value) == "table" and load.value.detailCheckpoint ~= nil then
 			-- Stored JSON must satisfy the reference parameter type before crossing the script call boundary.
 			if type(load.value.detailCheckpoint) ~= "table" then return nil end
-			local detail = _ExplorationCheckpointStorageLogic:Load(owner, load.value.detailCheckpoint)
+			if load.value.taggedDetail ~= nil and load.value.taggedDetail ~= true then return nil end
+			local detail = load.value.taggedDetail == true
+				and _ExplorationCheckpointStorageLogic:LoadTagged(owner, load.value.detailCheckpoint)
+				or _ExplorationCheckpointStorageLogic:Load(owner, load.value.detailCheckpoint)
 			if detail.ok and type(detail.value) == "table" and detail.value.kind == "EXPLORATION_ARCHIVE_PACKET_V1" then
 				detail = _ExplorationJournalStorageLogic:DecodeArchive(detail.value)
 			end

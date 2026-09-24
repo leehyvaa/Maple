@@ -7,28 +7,14 @@ script ExplorationJournalStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsReference(table reference)
-		-- Only recognize this version; unknown tagged formats remain failures in the owning reader.
-		return type(reference) == "table" and reference.kind == self.ReferenceKind
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:IsJournalReference(reference)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateReference(table reference, string jobId)
-		-- The owner names a flat chain with at most eight physical chunks, never an unbounded linked list.
-		if not self:IsReference(reference) or reference.jobId ~= jobId or jobId == ""
-			or type(reference.sequence) ~= "number" or reference.sequence % 1 ~= 0
-			or reference.sequence < 0 or reference.sequence > 2147483647
-			or type(reference.firstSequence) ~= "number" or reference.firstSequence % 1 ~= 0
-			or reference.firstSequence < 0 or reference.firstSequence > reference.sequence
-			or type(reference.parts) ~= "table" or #reference.parts < 1
-			or #reference.parts ~= reference.sequence - reference.firstSequence + 1 then return false end
-		local allowed = { kind = true, jobId = true, sequence = true, firstSequence = true, prefix = true, parts = true }
-		for key, _ in pairs(reference) do if not allowed[key] then return false end end
-		for _, part in ipairs(reference.parts) do
-			if type(part) ~= "table" then return false end
-			for key, _ in pairs(part) do if key ~= "prefix" and key ~= "count" and key ~= "bytes" then return false end end
-		end
-		return _ExplorationCheckpointStorageLogic:CollectReferenceKeys(reference.parts).ok
-			and reference.prefix == reference.parts[#reference.parts].prefix
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:ValidateJournalReference(reference, jobId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -65,15 +51,17 @@ script ExplorationJournalStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReadContext(Entity owner, table reference, string jobId)
+	method table ReadContext(Entity owner, table reference, string jobId, table readContext)
 		-- One per-job cache is bound to the complete owner reference, including ordering and sizes.
 		if not self:ValidateReference(reference, jobId) then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		if pending == nil then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
-		pending._T.liveJournalCodecs = pending._T.liveJournalCodecs or {}
 		local identity = _ExplorationJournalCodecLogic:Canonical(reference)
 		if not identity.ok then return identity end
-		local cached = pending._T.liveJournalCodecs[jobId]
+		local cached = readContext
+		local pending = nil
+		if cached == nil and owner ~= nil and owner.GetComponent ~= nil then
+			pending = owner:GetComponent("script.PendingJobComponent")
+			if pending ~= nil then cached = pending:GetJournalCodecContext(jobId) end
+		end
 		if cached ~= nil and cached.identity == identity.value then return { ok = true, context = cached } end
 		local loaded = _ExplorationCheckpointStorageLogic:LoadMany(owner, reference.parts)
 		if not loaded.ok then return loaded end
@@ -81,7 +69,7 @@ script ExplorationJournalStorageLogic extends Logic
 		if not decoded.ok then return decoded end
 		local state, dictionary = decoded.state, decoded.dictionary
 		local context = { identity = identity.value, state = state, dictionary = dictionary }
-		pending._T.liveJournalCodecs[jobId] = context
+		if pending ~= nil then pending:SetJournalCodecContext(jobId, context) end
 		return { ok = true, context = context }
 	end
 
@@ -161,7 +149,7 @@ script ExplorationJournalStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Load(Entity owner, table reference, string jobId)
 		-- Return detached gameplay data; no caller can mutate the dictionary or its confirmed baseline.
-		local loaded = self:ReadContext(owner, reference, jobId)
+		local loaded = self:ReadContext(owner, reference, jobId, nil)
 		if not loaded.ok then return loaded end
 		local session = _MasterDataValueLogic:CopyValue(loaded.context.state.session)
 		session._journalReference = _MasterDataValueLogic:CopyValue(reference)
@@ -171,7 +159,7 @@ script ExplorationJournalStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadDispatch(Entity owner, table reference, string jobId)
 		-- Frozen entry data shares the initial baseline and remains unchanged through every rebase.
-		local loaded = self:ReadContext(owner, reference, jobId)
+		local loaded = self:ReadContext(owner, reference, jobId, nil)
 		if not loaded.ok then return loaded end
 		return { ok = true, value = _MasterDataValueLogic:CopyValue(loaded.context.state.dispatch) }
 	end
@@ -181,7 +169,7 @@ script ExplorationJournalStorageLogic extends Logic
 		-- Prepare immutable content first. Only PendingJobs' existing confirmed write publishes authority.
 		local context, parts, sequence, firstSequence = nil, {}, 0, 0
 		if reference ~= nil then
-			local loaded = self:ReadContext(owner, reference, session.jobId)
+			local loaded = self:ReadContext(owner, reference, session.jobId, nil)
 			if not loaded.ok then return loaded end
 			context = loaded.context
 			parts = _MasterDataValueLogic:CopyValue(reference.parts)
@@ -234,15 +222,19 @@ script ExplorationJournalStorageLogic extends Logic
 			_ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, saved.reference)
 			return { ok = false, code = "JOURNAL_REFERENCE_LIMIT" }
 		end
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		pending._T.liveJournalCodecs = pending._T.liveJournalCodecs or {}
-		pending._T.liveJournalCodecs[session.jobId] = {
+		local nextContext = {
 			identity = _ExplorationJournalCodecLogic:Canonical(nextReference).value,
 			state = state, dictionary = prepared.dictionary }
+		if owner ~= nil and owner.GetComponent ~= nil then
+			local pending = owner:GetComponent("script.PendingJobComponent")
+			if pending ~= nil then
+				pending:SetJournalCodecContext(session.jobId, nextContext)
+			end
+		end
 		session._journalReference = _MasterDataValueLogic:CopyValue(nextReference)
 		log("DE-AUTO JOURNAL_PREPARED sequence=" .. tostring(sequence) .. " base=" .. tostring(base) .. " bytes=" .. tostring(#prepared.wire))
 		-- Existing preparation cleanup owns exactly this fresh body, never the chain's retained predecessors.
-		return { ok = true, code = "OK", reference = nextReference, unpublishedRecord = saved.reference }
+		return { ok = true, code = "OK", reference = nextReference, unpublishedRecord = saved.reference, nextJournalContext = nextContext }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -258,9 +250,19 @@ script ExplorationJournalStorageLogic extends Logic
 		end
 		for _, part in ipairs(previous.parts) do if not keep[part.prefix] then table.insert(removed, part) end end
 		if #removed > 0 then _ExplorationCheckpointStorageLogic:DeleteMany(owner, removed) end
-		if current == nil or not self:IsReference(current) then
+		if current == nil then
 			local pending = owner:GetComponent("script.PendingJobComponent")
-			if pending ~= nil and pending._T.liveJournalCodecs ~= nil then pending._T.liveJournalCodecs[previous.jobId] = nil end
+			if pending ~= nil then pending:InvalidateCheckpointSession(previous.jobId) end
+		elseif not self:IsReference(current) then
+			local pending = owner:GetComponent("script.PendingJobComponent")
+			if pending ~= nil and pending.InvalidateJournalCodecContext ~= nil then
+				local prevIdentity = nil
+				if _ExplorationJournalCodecLogic ~= nil and _ExplorationJournalCodecLogic.Canonical ~= nil then
+					local canonical = _ExplorationJournalCodecLogic:Canonical(previous)
+					if canonical ~= nil then prevIdentity = canonical.value end
+				end
+				pending:InvalidateJournalCodecContext(previous.jobId, prevIdentity)
+			end
 		end
 	end
 

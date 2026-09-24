@@ -64,6 +64,8 @@ RESTORED_FIXTURE_STUBS = {
     "PendingJobComponent.ProjectAutoJobForClient": "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua",
     "AsyncSnapshotLogic.Publish": "RootDesk/MyDesk/Shared/Storage/AsyncSnapshotLogic.mlua",
     "SnapshotMatchCatalogLogic": "RootDesk/MyDesk/Exploration/Catalog/SnapshotMatchCatalogLogic.mlua",
+    "ExplorationCheckpointCodecLogic": "RootDesk/MyDesk/Shared/Persistence/ExplorationCheckpointCodecLogic.mlua",
+    "LiveExplorationCheckpointStorageLogic": "RootDesk/MyDesk/Shared/Storage/LiveExplorationCheckpointStorageLogic.mlua",
     "ExplorationCheckpointStorageLogic": "RootDesk/MyDesk/Shared/Storage/ExplorationCheckpointStorageLogic.mlua",
 }
 
@@ -524,6 +526,10 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         h, lua, g = case.h, case.lua, case.lua.globals()
         h.classes.pop("ExplorationCheckpointStorageLogic", None)
         h.load_class("ExplorationCheckpointStorageLogic")
+        h.classes.pop("ExplorationCheckpointCodecLogic", None)
+        h.load_class("ExplorationCheckpointCodecLogic")
+        h.classes.pop("LiveExplorationCheckpointStorageLogic", None)
+        h.load_class("LiveExplorationCheckpointStorageLogic")
         full_flow.connect_actual_codec(h)
         full_flow.configure_active_run_v5(case, getattr(codec, "active_run_v5", False))
         full_flow.configure_active_run_packed_8191(case, getattr(codec, "active_run_packed_8191", False))
@@ -1132,16 +1138,22 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
     full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
     full_flow.configure_storage_formats(case, bool(dispatch.get("_accountPacked8191Writes", True)),
                                         bool(dispatch.get("_recordShapeWrites", True)))
-    if "_inlineSessionBodyLimitBytes" in dispatch:
-        case.lua.globals()._LiveAutoExplorationApplicationLogic.InlineSessionBodyLimitBytes = int(
-            dispatch["_inlineSessionBodyLimitBytes"])
     lua, g = case.lua, case.lua.globals()
+    # Storage settings moved out of the application during the storage split.
+    # Select the actual owner so a Lua-table assignment cannot create an unused
+    # application field and silently leave the candidate writer unchanged.
+    checkpoint_storage = g._LiveExplorationCheckpointStorageLogic
+    if checkpoint_storage is None:
+        checkpoint_storage = g._LiveAutoExplorationApplicationLogic
+    checkpoint_storage.InlineSessionWritesEnabled = inline_writer
+    if "_inlineSessionBodyLimitBytes" in dispatch:
+        checkpoint_storage.InlineSessionBodyLimitBytes = int(dispatch["_inlineSessionBodyLimitBytes"])
     g.authoredPendingInput = dispatch["_pending"]
     g.owner.GetComponent(g.owner, 'script.PlayerSaveCoordinatorComponent').BufferExplorationEnabled = buffered
-    g._LiveAutoExplorationApplicationLogic.FixedSessionWritesEnabled = fixed
-    g._LiveAutoExplorationApplicationLogic.RunRecordWritesEnabled = bool(dispatch.get('_runRecordWrites', True))
+    checkpoint_storage.FixedSessionWritesEnabled = fixed
+    checkpoint_storage.RunRecordWritesEnabled = bool(dispatch.get('_runRecordWrites', True))
     if '_replaySegmentThresholdBytes' in dispatch:
-        g._LiveAutoExplorationApplicationLogic.ReplaySegmentThresholdBytes = int(dispatch['_replaySegmentThresholdBytes'])
+        checkpoint_storage.ReplaySegmentThresholdBytes = int(dispatch['_replaySegmentThresholdBytes'])
     g.authoredResourcesInput = dispatch["_resources"]
     g.authoredJobId = dispatch["jobId"]
     g.authoredSquadId = dispatch["squadId"]

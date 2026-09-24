@@ -1,0 +1,40 @@
+@Logic
+script ExplorationResultCodecLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Failure(string code, string messageKey, integer version)
+		-- Executes failure and returns a stable operation result envelope.
+		return {
+			ok = false,
+			code = code,
+			messageKey = messageKey or "",
+			payloadJson = "",
+			version = version or 0,
+			updateActiveVersion = false
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(table domainResult)
+		-- Executes result and returns a stable operation result envelope.
+		-- CopyJsonSafe drops empty `{}` branches that MSW JSONEncode rejects as UnknownType.
+		local safe = _MasterDataValueLogic:CopyJsonSafe(domainResult)
+		if safe == nil then
+			log_error("DE-APP MANUAL_RESULT_JSON_NORMALIZE_FAILED code=" .. tostring(domainResult ~= nil and domainResult.code or "UNKNOWN"))
+			return self:Failure(domainResult ~= nil and domainResult.code or "ENCODE_FAILED",
+				domainResult ~= nil and domainResult.messageKey or "",
+				domainResult ~= nil and domainResult.version or 0)
+		end
+		-- Component handoff bytes contain the full private ActiveRun; only projected fields cross the wire.
+		safe.payloadJson = nil
+		return {
+			ok = domainResult.ok,
+			code = domainResult.code,
+			messageKey = domainResult.messageKey or "",
+			payloadJson = _HttpService:JSONEncode(safe),
+			version = domainResult.version or 0,
+			updateActiveVersion = true
+		}
+	end
+
+end

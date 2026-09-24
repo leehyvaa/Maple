@@ -86,8 +86,28 @@ script GameRequestBridgeExplorationLogic extends Logic
 					userId)
 				return
 			end
-			local result = _ManualExplorationApplicationLogic:ManualCommand(bridge.Entity, runId,
-				command, argument, expectedVersion, clientActionId)
+			if _RequestPayloadCodecLogic ~= nil and _RequestPayloadCodecLogic.ValidateExplorationCommand ~= nil then
+				local validation = _RequestPayloadCodecLogic:ValidateExplorationCommand(command, argument)
+				if not validation.ok then
+					bridge:SendTrackedResult("ManualCommand",
+						false,
+						validation.code,
+						"",
+						"",
+						expectedVersion,
+						clientActionId,
+						userId)
+					return
+				end
+			end
+			local result = nil
+			if command ~= nil and string.sub(command, 1, 5) == "AUTO_" then
+				result = _LiveAutoExplorationApplicationLogic:Execute(bridge.Entity, runId,
+					command, argument, expectedVersion, clientActionId)
+			else
+				result = _ManualExplorationApplicationLogic:ManualCommand(bridge.Entity, runId,
+					command, argument, expectedVersion, clientActionId)
+			end
 			bridge:SendTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
 				result.payloadJson or "", result.version, clientActionId, userId)
 		end)

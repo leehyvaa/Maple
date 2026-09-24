@@ -65,6 +65,21 @@ class StorageCreditObservationRegression(unittest.TestCase):
                     self.diag.StorageValueCredits(self.diag, byte_count), credits
                 )
 
+    def test_tagged_batch_prices_each_value_and_list_prices_the_request(self):
+        values = self.lua.table_from({"one": "A" * 4000, "two": "B" * 4001})
+        token = self.begin("TAGGED_WRITE", "BatchSetByInfoAndWait", values)
+        self.finish(token)
+        self.assertEqual(self.snapshot()["buckets"][0]["attemptedModelCredits"], 3)
+        self.diag.ConfigureStorageMetrics(self.diag, True)
+        token = self.begin("TAGGED_READ", "GetPagesAndWait")
+        self.finish(token)
+        self.diag.ObserveStorageReadPage(self.diag, token, self.rows(["A" * 4000, "B" * 4001]), True)
+        bucket = self.snapshot()["buckets"][0]
+        self.assertEqual(bucket["group"], "List")
+        self.assertEqual(bucket["attemptedModelCredits"], 1)
+        self.assertEqual(bucket["returnedBytes"], 8001)
+        self.assertEqual(bucket["observedKeys"], 2)
+
     def test_unicode_write_and_read_use_final_utf8_bytes(self):
         raw = "한🙂" * 572  # 7 UTF-8 bytes each; crosses one 4,000-byte boundary.
         byte_count = len(raw.encode("utf-8"))

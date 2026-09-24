@@ -1829,11 +1829,16 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
                                          buffered=repeat_current or compare_records or (compare_buffered and name == alternative),
                                          fixed=repeat_current or compare_records or (compare_buffered and name == alternative))
         observed_globals = live['_case'].lua.globals()
+        checkpoint_settings_owner = 'LiveExplorationCheckpointStorageLogic'
+        checkpoint_storage = observed_globals._LiveExplorationCheckpointStorageLogic
+        if checkpoint_storage is None:
+            checkpoint_settings_owner = 'LiveAutoExplorationApplicationLogic'
+            checkpoint_storage = observed_globals._LiveAutoExplorationApplicationLogic
         if replay_segment_threshold_bytes is not None and int(
-                observed_globals._LiveAutoExplorationApplicationLogic.ReplaySegmentThresholdBytes) != replay_segment_threshold_bytes:
+                checkpoint_storage.ReplaySegmentThresholdBytes) != replay_segment_threshold_bytes:
             raise AssertionError('replay segment selector changed during account hydration')
         if bool(observed_globals._PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes) != packed \
-                or bool(observed_globals._LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled) != inline:
+                or bool(checkpoint_storage.InlineSessionWritesEnabled) != inline:
             raise AssertionError('lifecycle comparison writer selectors changed during account hydration')
         if bool(observed_globals._PersistencePayloadCodecLogic.EnableAccountPacked8191Writes) != account_packed_8191 \
                 or bool(observed_globals._PersistencePayloadCodecLogic.EnableRecordShapeWrites) != record_shapes:
@@ -1900,8 +1905,9 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         branches[name] = {
             'mode': 'actual-13-domain-' + name,
             'inlineWriterEnabled': inline, 'packed8191WriterEnabled': packed,
-            'inlineBodyLimitBytes': int(observed_globals._LiveAutoExplorationApplicationLogic.InlineSessionBodyLimitBytes),
-            'replaySegmentThresholdBytes': int(observed_globals._LiveAutoExplorationApplicationLogic.ReplaySegmentThresholdBytes),
+            'checkpointSettingsOwner': checkpoint_settings_owner,
+            'inlineBodyLimitBytes': int(checkpoint_storage.InlineSessionBodyLimitBytes),
+            'replaySegmentThresholdBytes': int(checkpoint_storage.ReplaySegmentThresholdBytes),
             'totals': _connected_cost(common, branch_cost),
             'cycleOnlyTotals': _connected_cost(dispatch_cost, branch_cost),
             'commonCosts': common, 'branchCosts': branch_cost, 'byPhase': phases,

@@ -130,7 +130,7 @@ class MinigamePersistenceRegression(unittest.TestCase):
                             pendingActivity=_PlayerRunStateClientProjectionSupportLogic:ProjectClientPendingActivity(party.pendingActivity)}}}
                 end
             }
-            coordinator=setmetatable({WriteInProgress=false, OperationInProgress=false, Closing=false},
+            coordinator=setmetatable({WriteInProgress=false, OperationInProgress=false, Closing=false, BufferExplorationEnabled=false},
                 {__index=_PlayerSaveCoordinatorComponent})
             manager=setmetatable({LoadComplete=true, LoadSucceeded=true, RequestReady=true,
                 IsLoading=false, AutosaveTimerId=0}, {__index=_PlayerDBManagerComponent})
@@ -146,7 +146,7 @@ class MinigamePersistenceRegression(unittest.TestCase):
             coordinator:Initialize()
             _DataStorageService={GetUserDataStorage=function(self, profile)
                 assert(profile=="minigame-profile")
-                return {TransactSetAndWait=function(self, values)
+                local s={TransactSetAndWait=function(self, values)
                     writes=writes+1
                     attempted=values.ActiveRun
                     assert(attempted~=nil and coordinator.WriteInProgress and coordinator.OperationInProgress)
@@ -156,6 +156,9 @@ class MinigamePersistenceRegression(unittest.TestCase):
                     if storage_mode=="incomplete_ack" then return 0, {} end
                     return 0, {"ActiveRun"}
                 end}
+                s.BatchSetAndWait = s.TransactSetAndWait
+                s.TransactSetByInfoAndWait = s.TransactSetAndWait
+                return s
             end}
             function begin_phase(phase)
                 local party={partyId="P", nodeId="N", state="ACTIVE", supply=20, maxSupply=100, trace=0,
