@@ -351,6 +351,9 @@ def load_once(case, *, failure: dict | None = None) -> dict:
             logical[row['key']] = str(component.PayloadJson)
     stores = plain(case, g.bootStores)
     stored = stores.get('USER:' + str(g.owner.PlayerComponent.ProfileCode), {})
+    expanded = g._PersistenceAccountLayoutLogic.Expand(g._PersistenceAccountLayoutLogic,
+        case.lua.table_from(stored), case.lua.table_from(keys)) if g.manager.LoadSucceeded else None
+    domains = plain(case, expanded['values']) if expanded is not None and expanded.ok else {}
     logs = plain(case, g.bootLogs)
     terminal_reason = ''
     login_hook_count = 0
@@ -375,7 +378,8 @@ def load_once(case, *, failure: dict | None = None) -> dict:
         'generalMailEnabled': bool(g._OperationalFlagLogic.IsFeatureEnabled(g._OperationalFlagLogic, 'GENERAL_MAIL_ENABLED')),
         'registeredDomainCount': len(keys),
         'hydratedDomainCount': len(logical),
-        'persistedDomains': sorted(key for key in stored if key in keys),
+        'persistedDomains': sorted(key for key in domains if key in keys),
+        'physicalDomainKeys': sorted(key for key in stored if key in keys),
         'dirtyAfterLogin': bool(g.coordinator.IsDirty(g.coordinator)),
         'loadAttempt': int(g.manager.LoadAttempt),
         'loadRetryTimerId': int(g.manager.LoadRetryTimerId),
@@ -390,7 +394,7 @@ def load_once(case, *, failure: dict | None = None) -> dict:
         'kickCount': int(g.bootKickCount),
         'nativeLoadExecuted': False,
         '_case': case, '_stores': stores, '_logical': logical, '_preHookLogical': pre_hook,
-        '_stored': stored, '_events': plain(case, g.bootIo), '_logs': logs,
+        '_stored': stored, '_domains': domains, '_events': plain(case, g.bootIo), '_logs': logs,
         '_engineContext': getattr(case, 'engine_context', None),
     }
 
@@ -414,7 +418,10 @@ def _component_json(case, component_type: str) -> dict:
 def _decode_profile_store(case, stored: dict) -> dict[str, str]:
     g = case.lua.globals()
     keys = [row['key'] for row in case.descriptors]
-    encoded = {key: stored[key] for key in keys}
+    expanded = g._PersistenceAccountLayoutLogic.Expand(g._PersistenceAccountLayoutLogic,
+        case.lua.table_from(stored), case.lua.table_from(keys))
+    assert expanded.ok, expanded.code
+    encoded = dict(expanded['values'].items())
     decoded = g._PersistenceDomainRegistryLogic.DecodePayloads(
         g._PersistenceDomainRegistryLogic,
         case.lua.table_from(encoded, recursive=True),

@@ -1,0 +1,56 @@
+"""Account bundle conversion and cold recovery through the authored bootstrap."""
+import json
+import unittest
+from account_layout_lifecycle_regression import AccountLayoutFixture, bootstrap_case, load_once
+
+
+class AccountLayoutMigrationRegression(AccountLayoutFixture):
+    def test_legacy_migration_preserves_exact_originals_before_one_transaction(self):
+        legacy = self.legacy_stores()
+        case, result = self.loaded(legacy)
+        events = result['_events']
+        writes = [i for i, event in enumerate(events) if event['phase'] == 'BOOTSTRAP_COMMIT'
+                  and event['method'] == 'TransactSetAndWait']
+        self.assertEqual(len(writes), 1)
+        manifests = [i for i, event in enumerate(events) if any(key.startswith('recovery:') for key in event['keys'])
+                     and event['method'] == 'SetAndWait']
+        self.assertEqual(len(manifests), 1)
+        self.assertLess(manifests[0], writes[0])
+        key = 'recovery:' + str(case.lua.globals()._PersistenceRecoveryLogic.ReleaseId)
+        manifest = json.loads(result['_stored'][key])
+        self.assertEqual(len(manifest['roots']), 13)
+        for entry in manifest['entries']:
+            self.assertEqual(result['_stored'][entry['backupKey']], legacy[self.namespace][entry['sourceKey']])
+        # Old member keys intentionally remain, but the new anchor owns reads.
+        self.assertEqual(result['_stored']['Resources'], legacy[self.namespace]['Resources'])
+        _, again = self.loaded(result['_stores'])
+        self.assert_logical_equal(again['_logical'], result['_logical'])
+        self.assertFalse(any(e['method'].startswith('Transact') for e in again['_events']))
+
+
+    def test_migration_timeout_before_and_after_commit_blocks_then_cold_recovers(self):
+        for after in (False, True):
+            with self.subTest(after_commit=after):
+                case = bootstrap_case(self.legacy_stores())
+                failed = load_once(case, failure={'method': 'TransactSetAndWait',
+                    'phase': 'BOOTSTRAP_COMMIT', 'code': 1000004, 'afterCommit': after})
+                self.assertFalse(failed['requestReady'])
+                self.assertTrue(failed['unsafeSession'])
+                self.assertEqual(failed['terminalReason'], 'BOOTSTRAP_WRITE_1000004')
+                _, recovered = self.loaded(failed['_stores'])
+                self.assert_logical_equal(recovered['_logical'], self.initial['_logical'])
+
+
+    def test_corrupt_bundle_with_complete_stale_keys_cannot_hydrate_or_write(self):
+        stores = self.legacy_stores()
+        bundle = json.loads(self.initial['_stored']['PlayerCore'])
+        del bundle['domains']['Resources']
+        stores[self.namespace]['PlayerCore'] = json.dumps(bundle)
+        failed = load_once(bootstrap_case(stores))
+        self.assertFalse(failed['requestReady'])
+        self.assertIn('ACCOUNT_BUNDLE', failed['terminalReason'])
+        self.assertFalse(any('Set' in e['method'] for e in failed['_events']))
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

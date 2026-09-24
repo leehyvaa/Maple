@@ -384,6 +384,8 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 local infos={};for _,key in ipairs(keys)do table.insert(infos,{Key=key})end
                 return code,infos
             end
+            -- Synthetic byte-bucket payloads use an explicit legacy physical layout.
+            coordinator._T.accountLayout={bundles={},confirmed={}}
             coordinator:Initialize()
         """)
 
@@ -734,9 +736,11 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                     manager=_PlayerDBManagerComponent; manager.Entity=owner
                     _ProjectReadinessLogic={EnsureReady=function()return true end}
                     manager.GetLegacyStorageKeys=function()return {} end
-                    manager.LoadBootstrapStoragePayloads=function()
+                    manager.LoadBootstrapStoragePayloads=function(_,context)
                         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.25
-                        return {ok=true,payloads={Resources='{}',PlayerCore='{}',PendingJobs='{}',ActiveRun='{}'}}
+                        local values={Resources='{}',PlayerCore='{}',PendingJobs='{}',ActiveRun='{}'}
+                        context.layout={bundles={},confirmed=copy(values)}
+                        return {ok=true,payloads=values,physicalValues=copy(values),physicalRoots={'Resources','PlayerCore','PendingJobs','ActiveRun'}}
                     end
                     manager.MigrateBootstrapPayloads=function(_,context,values)
                         return {ok=true,payloads=values,migratedKeyCount=0}

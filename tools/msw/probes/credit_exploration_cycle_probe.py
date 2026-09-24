@@ -283,7 +283,7 @@ CYCLE_PORTS = r'''
         return {ok=true,values=values}
     end
     setmetatable(coordinator,{__index=_PlayerSaveCoordinatorComponent})
-    coordinator.Entity=owner;coordinator._T={};coordinator:Initialize()
+    coordinator.Entity=owner;coordinator._T={accountLayout={bundles={},confirmed={}}};coordinator:Initialize()
     coordinator.BufferExplorationEnabled=cycleBufferExploration==true
     _LiveAutoExplorationApplicationLogic.FixedSessionWritesEnabled=cycleFixedSession==true
     setmetatable(manager,{__index=_PlayerDBManagerComponent})

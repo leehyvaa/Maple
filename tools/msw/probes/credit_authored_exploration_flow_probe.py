@@ -430,8 +430,9 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             total_bytes += len(raw.encode('utf-8'))
         if total_bytes > 64 * 1024 * 1024:
             raise ValueError('connected record corpus exceeds 64 MiB')
+        expanded_records = full_flow.CodecMeter().expand_physical(pre_dispatch_records)
         for domain, raw in staged_account['stored'].items():
-            if pre_dispatch_records.get(domain) != raw:
+            if expanded_records.get(domain) != raw:
                 raise ValueError('durable corpus differs from pre-dispatch stored domain: ' + domain)
     cls = full_flow.dispatch_fixture.AutoStartSchemaRetryRegression
     original_setup = cls.setUp
@@ -482,6 +483,12 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             bridge = _prepare_account_components(case, staged_account)
             case.pre_dispatch_bridge = bridge
             _install_actual_dispatch_save_pipeline(case)
+            layout = case.lua.globals()._PersistenceAccountLayoutLogic
+            loaded_layout = layout.Expand(layout, case.lua.table_from(
+                pre_dispatch_records if pre_dispatch_records is not None else staged_account['stored']),
+                case.lua.table_from(list(staged_account['stored'])))
+            assert loaded_layout.ok, loaded_layout.code
+            case.lua.globals().authoredSaveCoordinator._T.accountLayout = loaded_layout.state
             if bridge["energyCurrent"] < bridge["energyRequired"]:
                 raise AssertionError(
                     "authored initial account has insufficient expedition energy: "
@@ -635,15 +642,18 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             raise AssertionError("full-account dispatch changed GameplayFactOutbox")
         reference = active["liveCheckpoint"]
         records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
-        checkpoint_keys = [f"{reference['prefix']}:{index}" for index in range(1, int(reference["count"]) + 1)]
+        journal = reference.get("kind") == "LIVE_JOURNAL_V1"
+        parts = reference["parts"] if journal else [reference]
+        checkpoint_keys = [f"{part['prefix']}:{index}" for part in parts
+                           for index in range(1, int(part["count"]) + 1)]
         if any(key not in records for key in checkpoint_keys):
             raise AssertionError("full-account dispatch checkpoint chunks are incomplete")
         stored_checkpoint = "".join(records[key] for key in checkpoint_keys)
-        if len(stored_checkpoint.encode("utf-8")) != int(reference["bytes"]):
+        if len(stored_checkpoint.encode("utf-8")) != sum(int(part["bytes"]) for part in parts):
             raise AssertionError("full-account checkpoint reference byte count changed")
-        checkpoint_logical = codec.decode("ActiveRun", stored_checkpoint)
+        checkpoint_logical = "{}" if journal else codec.decode("ActiveRun", stored_checkpoint)
         checkpoint_session = json.loads(checkpoint_logical)
-        if checkpoint_session.get('fixedRunOmissions') is not None:
+        if journal or checkpoint_session.get('fixedRunOmissions') is not None:
             # Preserve the raw chunk witness above, then use the production reader to restore frozen inputs.
             loaded = g._LiveAutoExplorationApplicationLogic.LoadSession(
                 g._LiveAutoExplorationApplicationLogic, g.owner, case.lua.table_from(active, recursive=True))
@@ -654,24 +664,35 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         if checkpoint_session.get("jobId") != job_id or checkpoint_session.get("run", {}).get("runId") != job_id:
             raise AssertionError("full-account checkpoint identity does not match published job")
         dispatch_records = {str(key): str(value) for key, value in g.dispatchRecords.items()}
-        if len(dispatch_records) != 1:
-            raise AssertionError("full-account dispatch did not produce exactly one dispatch archive")
-        dispatch_key, frozen_raw = next(iter(dispatch_records.items()))
-        for key in ("PendingJobs", "Resources"):
+        if journal:
+            if dispatch_records:
+                raise AssertionError("journal dispatch unexpectedly wrote an independent archive")
+            dispatch_key = active["dispatchStorageKey"]
+            loaded = g._ExplorationJournalStorageLogic.LoadDispatch(g._ExplorationJournalStorageLogic,
+                g.owner, case.lua.table_from(reference, recursive=True), job_id)
+            assert loaded.ok, loaded.code
+            frozen_raw = str(g._HttpService.JSONEncode(g._HttpService, loaded.value))
+        else:
+            if len(dispatch_records) != 1:
+                raise AssertionError("full-account dispatch did not produce exactly one dispatch archive")
+            dispatch_key, frozen_raw = next(iter(dispatch_records.items()))
+        resource_key = 'PlayerCore' if g.authoredSaveCoordinator._T.accountLayout.bundles.PlayerCore else 'Resources'
+        for key in ("PendingJobs", resource_key):
             if key not in records:
                 raise AssertionError("actual owner transaction omitted domain: " + key)
         owner_aggregate = [{
             "domain": key,
-            "storedBytes": len(records[key].encode("utf-8")),
-            "storedCredits": value_credits(records[key]),
+            "physicalKey": resource_key if key == 'Resources' else key,
+            "storedBytes": len(records[resource_key if key == 'Resources' else key].encode("utf-8")),
+            "storedCredits": value_credits(records[resource_key if key == 'Resources' else key]),
             "logicalSha256": sha_text(pending_raw if key == "PendingJobs" else resources_raw),
-            "storedSha256": sha_text(records[key]),
+            "storedSha256": sha_text(records[resource_key if key == 'Resources' else key]),
         } for key in ("PendingJobs", "Resources")]
         storage_io = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.connectedStorageIo)))
         native_host_storage = _storage_summary(storage_io)
         owner_transactions = [row for row in storage_io
                               if row["method"] == "TransactSetByInfoAndWait"
-                              and {"PendingJobs", "Resources"}.issubset(row.get("values", {}))]
+                              and {"PendingJobs", resource_key}.issubset(row.get("values", {}))]
         if len(owner_transactions) != 1:
             raise AssertionError("expected exactly one actual owner TransactSetByInfoAndWait")
         checkpoint = {
@@ -684,8 +705,10 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         }
         archive = {
             "key": dispatch_key,
-            "storedBytes": len(frozen_raw.encode("utf-8")),
-            "storedCredits": value_credits(frozen_raw),
+            "embeddedInJournal": journal,
+            "logicalBytes": len(frozen_raw.encode("utf-8")),
+            "storedBytes": 0 if journal else len(frozen_raw.encode("utf-8")),
+            "storedCredits": 0 if journal else value_credits(frozen_raw),
             "storedSha256": sha_text(frozen_raw),
         }
         _capture_connected_engine_context(case, engine_context)
@@ -735,8 +758,9 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         }
         if dispatch_ports is not None:
             port_summary = dispatch_port_module.summarize_dispatch_ports(dispatch_ports)
-            if port_summary['actualArchiveSetCalls'] != 1 \
-                    or dispatch_port_module.user_record(dispatch_ports, dispatch_key) != frozen_raw:
+            expected_archive = None if journal else frozen_raw
+            if port_summary['actualArchiveSetCalls'] != (0 if journal else 1) \
+                    or dispatch_port_module.user_record(dispatch_ports, dispatch_key) != expected_archive:
                 raise AssertionError('actual connected dispatch archive was not stored exactly once')
             stores = dispatch_port_module.export_dispatch_stores(dispatch_ports)
             if stores.get('USER:' + str(g.owner.PlayerComponent.ProfileCode)) != records:
@@ -970,7 +994,7 @@ def _storage_summary(events: list[dict]) -> dict:
 PHYSICAL_SESSION_KEYS = {
     "battleReplayCheckpoint", "battleReplaySegments", "savedBattleReplayCount",
     "fixedRunCheckpoint", "fixedRunOmissions", "_fixedRunSnapshot",
-    "runRecordManifest", "_runRecordSnapshot",
+    "runRecordManifest", "_runRecordSnapshot", "_journalReference",
 }
 
 
@@ -1081,6 +1105,9 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
     if legacy_writer and inline_writer:
         raise ValueError("legacy and inline writers are mutually exclusive")
     initial_session = json.loads(dispatch["_checkpointLogical"])
+    # The disposable port bootstrap precedes restoring exact durable dispatch records below.
+    # Its temporary legacy body cannot follow an as-yet uninstalled physical journal reference.
+    initial_session.pop("_journalReference", None)
     # No synthetic combat replay is supplied: any replay must be produced by the
     # authored scheduler/combat path itself.
     case = cycle_probe.prepare_cycle([], initial_session=initial_session,
@@ -1123,7 +1150,10 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
         cycleRecords={}
         for key,value in pairs(authoredCheckpointRecords) do cycleRecords[key]=value end
         cycleRecords.PendingJobs=authoredPendingInput
-        cycleRecords.Resources=authoredResourcesInput
+        if cycleRecords.PlayerCore==nil then cycleRecords.Resources=authoredResourcesInput end
+        local accountLayout=_PersistenceAccountLayoutLogic:Expand(cycleRecords,_PersistenceDomainRegistryLogic:GetStorageKeys())
+        assert(accountLayout.ok,accountLayout.code)
+        coordinator._T.accountLayout=accountLayout.state
         pending:RestorePayload(authoredPendingInput);pending._T={}
         if resources~=nil and resources.RestorePayload~=nil then resources:RestorePayload(authoredResourcesInput) end
         cycleIo={};cycleArchiveValues={};cyclePhase='AUTHORED_LOAD'
@@ -1286,7 +1316,7 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
     events = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.cycleIo)))
     logical_session = _logical_session(reloaded_session)
     determinism = _determinism_projection(logical_session)
-    resources_raw = str(g.cycleRecords["Resources"])
+    resources_raw = full_flow.CodecMeter().expand_physical(dict(g.cycleRecords.items()))['Resources']
     settlement_boundary = _settlement_boundary(reloaded_job, resources_raw, logical_session)
     domain_copies = None
     actual_domain_payloads = None

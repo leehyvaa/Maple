@@ -86,6 +86,9 @@ class CodecMeter:
         connect_actual_codec(self.h)
         self.lua = self.h.lua
         self.rows = descriptors()
+        self.h.load_class("PersistenceAccountLayoutLogic")
+        self.lua.globals()._PersistenceDomainRegistryLogic.GetDescriptor = (
+            lambda _, key: self.lua.table_from(self.rows[key]) if key in self.rows else None)
         self.active_run_v5 = bool(active_run_v5)
         self.active_run_packed_8191 = bool(active_run_packed_8191)
         self.account_packed_8191 = bool(account_packed_8191)
@@ -93,6 +96,13 @@ class CodecMeter:
         configure_storage_formats(self, self.account_packed_8191, self.record_shapes)
         self.lua.globals()._PersistencePayloadCodecLogic.EnableActiveRunV5Writes = self.active_run_v5
         self.lua.globals()._PersistencePayloadCodecLogic.EnableActiveRunPacked8191Writes = self.active_run_packed_8191
+
+    def expand_physical(self, physical: dict[str, str]) -> dict[str, str]:
+        layout = self.lua.globals()._PersistenceAccountLayoutLogic
+        result = layout.Expand(layout, self.lua.table_from(physical), self.lua.table_from(list(self.rows)))
+        if not result.ok:
+            raise AssertionError('physical account layout refused: ' + str(result.code))
+        return dict(result['values'].items())
 
     def encode(self, key: str, logical: str) -> str:
         descriptor = self.lua.table_from(self.rows[key], recursive=True)
@@ -1515,7 +1525,7 @@ def build_actual_takeover_report(*, strategy: str = 'BOSS', max_commands: int = 
         raise AssertionError('takeover initial bootstrap did not produce a clean current account')
     authored._capture_connected_engine_context(initial_case, context)
     corpus = {'logical': dict(initial['_logical']),
-              'stored': {row['key']: initial['_stored'][row['key']] for row in initial_case.descriptors}}
+              'stored': {row['key']: initial['_domains'][row['key']] for row in initial_case.descriptors}}
     codec = CodecMeter(active_run_v5=active_run_v5)
     _assert_all_domain_values(corpus['logical'],
         {key: codec.decode(key, raw) for key, raw in corpus['stored'].items()}, 'takeover pre-dispatch durable')
@@ -1624,7 +1634,7 @@ def build_actual_retention_report(*, strategy: str = 'FAST', max_commands: int =
         raise AssertionError('retention initial bootstrap did not produce a clean current account')
     authored._capture_connected_engine_context(initial_case, context)
     corpus = {'logical': dict(initial['_logical']),
-              'stored': {row['key']: initial['_stored'][row['key']] for row in initial_case.descriptors}}
+              'stored': {row['key']: initial['_domains'][row['key']] for row in initial_case.descriptors}}
     codec = CodecMeter(active_run_v5=active_run_v5)
     _assert_all_domain_values(corpus['logical'],
         {key: codec.decode(key, raw) for key, raw in corpus['stored'].items()}, 'retention pre-dispatch durable')
@@ -1725,7 +1735,8 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
                                   replay_segment_threshold_bytes: int | None = None,
                                   compare_packed_8191: bool = False,
                                   compare_optimized: bool = False, compare_inline_capacity: bool = False,
-                                  compare_buffered: bool = False, compare_records: bool = False) -> dict:
+                                  compare_buffered: bool = False, compare_records: bool = False,
+                                  repeat_current: bool = False) -> dict:
     """Pair current writers through real bootstrap, authored play, settlement and cold load.
 
     This is a separate trace; it never upgrades the historic composite or its
@@ -1761,7 +1772,7 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
     corpus = {'scope': 'actual initial 13-domain bootstrap and four login hooks',
               'profileCode': profile, '_logical': dict(login['_logical']),
               '_stores': login['_stores'],
-              '_stored': {row['key']: login['_stored'][row['key']] for row in initial_case.descriptors}}
+              '_stored': {row['key']: login['_domains'][row['key']] for row in initial_case.descriptors}}
     # Historical paired experiments deliberately shared the unpacked dispatch.
     # A current-writer measurement must select the production packed flag here,
     # as well as in the live branches; otherwise dispatch is over-priced.
@@ -1793,6 +1804,8 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         branch_modes = [('per_action', True, True), ('buffered_fixed', True, True)]
     if compare_records:
         branch_modes = [('buffered_full_records', True, True), ('buffered_split_records', True, True)]
+    if repeat_current:
+        branch_modes = [('current', True, True), ('current_repeat', True, True)]
     baseline = branch_modes[0][0]
     alternative = branch_modes[1][0]
     for name, inline, packed in branch_modes:
@@ -1804,17 +1817,17 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
             if replay_segment_threshold_bytes < 1:
                 raise ValueError('replay segment threshold must be positive')
             branch_dispatch['_replaySegmentThresholdBytes'] = replay_segment_threshold_bytes
-        if compare_records:
-            branch_dispatch['_runRecordWrites'] = name == alternative
-            branch_dispatch['_combineAutoFacts'] = name == alternative
-            branch_dispatch['_compactSettledCheckpoints'] = name == alternative
+        if compare_records or repeat_current:
+            branch_dispatch['_runRecordWrites'] = repeat_current or name == alternative
+            branch_dispatch['_combineAutoFacts'] = repeat_current or name == alternative
+            branch_dispatch['_compactSettledCheckpoints'] = repeat_current or name == alternative
         if compare_inline_capacity:
             branch_dispatch['_inlineSessionBodyLimitBytes'] = 32768 if name == baseline else 49152
         timing = source_timing_factory(name) if source_timing_factory is not None else None
         live = authored.run_authored_live(branch_dispatch, max_commands=max_commands, inline_writer=inline,
                                          include_cold_reconnect=False, source_timing=timing,
-                                         buffered=compare_records or (compare_buffered and name == alternative),
-                                         fixed=compare_records or (compare_buffered and name == alternative))
+                                         buffered=repeat_current or compare_records or (compare_buffered and name == alternative),
+                                         fixed=repeat_current or compare_records or (compare_buffered and name == alternative))
         observed_globals = live['_case'].lua.globals()
         if replay_segment_threshold_bytes is not None and int(
                 observed_globals._LiveAutoExplorationApplicationLogic.ReplaySegmentThresholdBytes) != replay_segment_threshold_bytes:
@@ -1844,7 +1857,7 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         final_logical = _all_actual_domains(case)
         final_records = {str(key): str(raw) for key, raw in g.cycleRecords.items()}
         _assert_all_domain_values(final_logical,
-            {key: codec.decode(key, final_records[key]) for key in corpus['_logical']},
+            {key: codec.decode(key, codec.expand_physical(final_records)[key]) for key in corpus['_logical']},
             name + ' after real leave')
         authored._capture_connected_engine_context(case, branch_context)
         stores = copy.deepcopy(dispatch['_connectedStores'])
@@ -1861,7 +1874,7 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
             raise AssertionError(name + ': full post-settlement cold bootstrap rejected')
         _assert_all_domain_values(final_logical, cold['_preHookLogical'], name + ' cold pre-hook')
         _assert_all_domain_values(final_logical, cold['_logical'], name + ' same-day cold post-hook')
-        if any(cold['_stored'].get(key) != final_records[key] for key in corpus['_logical']):
+        if any(cold['_stored'].get(key) != raw for key, raw in final_records.items()):
             raise AssertionError(name + ': cold bootstrap rewrote committed domain bytes')
         _assert_shared_read_only(stores, cold['_stores'], name + ' full cold handoff')
         cold_archive = _actual_cold_archive(cold_case, settled['_retainedArchive'],
@@ -1976,7 +1989,8 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         'fullFlowComplete': False, 'hostOnly': True, 'nativeDataStorageExecuted': False,
         'operationalPassClaimed': False, 'activeRunV5Writes': active_run_v5,
         'accountPacked8191Writes': account_packed_8191, 'recordShapeWrites': record_shapes,
-        'comparisonKind': ('FULL_VS_SPLIT_RECORDS_AND_COMBINED_FACTS_CURRENT_READERS' if compare_records else
+        'comparisonKind': ('CURRENT_REPEAT_DETERMINISM' if repeat_current else
+                           'FULL_VS_SPLIT_RECORDS_AND_COMBINED_FACTS_CURRENT_READERS' if compare_records else
                            'PER_ACTION_VS_BUFFERED_FIXED_CURRENT_READERS' if compare_buffered else
                            'INLINE_CAPACITY_32768_VS_49152' if compare_inline_capacity else
                            'EXTERNAL_VS_PACKED_INLINE' if compare_optimized else

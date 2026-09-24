@@ -101,6 +101,33 @@ class LiveAutoSessionValidationRegression(unittest.TestCase):
             assert(pending.PayloadJson==before)
         """)
 
+    def test_legacy_stored_run_without_new_fields_recovers_unknown_versions(self):
+        self.lua.execute("""
+            _HeadlessCombatLogic.SimRuleVersion='V2-LIVE'
+            _ManualExplorationLogic.BalanceVersion='V2-LIVE'
+            _ManualExplorationLogic.ContentVersion='V2-LIVE'
+            for _,key in ipairs({'contentVersion','balanceVersion','simRuleVersion','runRulesVersion','contentBundleId','patchPolicyId'}) do
+                stored.run[key]=nil
+            end
+            pending._T={}
+            local loaded=_LiveAutoExplorationApplicationLogic:LoadSession(owner,job)
+            assert(loaded.ok)
+            local body=loaded.value.run
+            assert(body.parties.P01.nodeId=='N01' and body.parties.P01.recoveredResources.gold==2)
+            assert(body.graph.nodeOrder[1]=='N01')
+            assert(body.contentVersion==nil and body.balanceVersion==nil and body.simRuleVersion==nil)
+            assert(body.runRulesVersion==nil and body.contentBundleId==nil and body.patchPolicyId==nil)
+            local built=_LiveAutoExplorationApplicationLogic:BuildRun(owner,job,loaded.value,job.version)
+            assert(built.contentVersion=='LEGACY_UNKNOWN' and built.balanceVersion=='LEGACY_UNKNOWN')
+            assert(built.simRuleVersion=='LEGACY_UNKNOWN' and built.runRulesVersion=='LEGACY_UNKNOWN')
+            assert(built.contentBundleId=='LEGACY_UNKNOWN' and built.patchPolicyId=='LEGACY_UNKNOWN')
+            assert(built.currentNodeId=='N01' and built.dungeonId=='DUN_LOW_FOREST')
+            assert(built.manual.parties.P01.nodeId=='N01')
+            assert(built.manual.parties.P01.recoveredResources.gold==2)
+            assert(built.manual.graph.nodeOrder[1]=='N01')
+            assert(stored.run.contentVersion==nil and stored.run.contentBundleId==nil and stored.run.patchPolicyId==nil)
+        """)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

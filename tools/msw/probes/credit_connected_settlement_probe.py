@@ -522,8 +522,11 @@ def _install_exact_account(case: Any, live: dict[str, Any], dispatch: dict[str, 
             local port=setmetatable({StorageName=storageName},{__index=settlementGlobalStorage})
             return port
         end
-        cycleRecords[settlementDispatchKey]=settlementDispatchRaw
-        coordinator._T={};coordinator:Initialize()
+        local job=pending:CreateWorkingCopy().jobs['AUTO:'..authoredSquadId]
+        if job.liveCheckpoint.kind~='LIVE_JOURNAL_V1' then cycleRecords[settlementDispatchKey]=settlementDispatchRaw end
+        local accountLayout=_PersistenceAccountLayoutLogic:Expand(cycleRecords,_PersistenceDomainRegistryLogic:GetStorageKeys())
+        assert(accountLayout.ok,accountLayout.code)
+        coordinator._T={accountLayout=accountLayout.state};coordinator:Initialize()
         manager.LoadComplete=true;manager.LoadSucceeded=true;manager.RequestReady=true;manager.UnsafeSession=false
         manager.Entity=owner; coordinator.Entity=owner
         -- Replace the harness-wide permissive flag stub with the current storage-backed
@@ -580,8 +583,9 @@ def _prepare_initial_durable(case: Any, payloads: dict[str, str], initial_stored
     """Preserve existing durable account bytes; fill only absent domains from the initial corpus."""
     g = case.lua.globals()
     existing, filled = [], []
+    expanded = codec.expand_physical(dict(g.cycleRecords.items()))
     for domain in ACCOUNT_DOMAINS:
-        current = g.cycleRecords[domain]
+        current = expanded.get(domain)
         if current is not None:
             stored = str(current)
             decoded = codec.decode(domain, stored)
@@ -687,8 +691,9 @@ def _restore_account_from_durable(case: Any, codec: full_flow.CodecMeter) -> dic
     """Cold-decode the exact 13 durable account values back into the same host owner."""
     g = case.lua.globals()
     restored: dict[str, str] = {}
+    expanded = codec.expand_physical(dict(g.cycleRecords.items()))
     for domain in ACCOUNT_DOMAINS:
-        stored = g.cycleRecords[domain]
+        stored = expanded.get(domain)
         if stored is None:
             raise AssertionError("cold retry durable domain missing: " + domain)
         logical = codec.decode(domain, str(stored))
@@ -699,7 +704,9 @@ def _restore_account_from_durable(case: Any, codec: full_flow.CodecMeter) -> dic
         restored[domain] = logical
     case.lua.execute(r'''
         pending._T={}
-        coordinator._T={};coordinator:Initialize()
+        local accountLayout=_PersistenceAccountLayoutLogic:Expand(cycleRecords,_PersistenceDomainRegistryLogic:GetStorageKeys())
+        assert(accountLayout.ok,accountLayout.code)
+        coordinator._T={accountLayout=accountLayout.state};coordinator:Initialize()
         manager.LoadComplete=true;manager.LoadSucceeded=true;manager.RequestReady=true;manager.UnsafeSession=false
     ''')
     return restored

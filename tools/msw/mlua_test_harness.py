@@ -99,6 +99,126 @@ def lower_continue(body: str) -> str:
     return body
 
 
+_COMPOUND_ASSIGN = re.compile(
+    r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*')
+
+
+def _lua_code_tail(text: str) -> str:
+    """Return source with strings and comments removed, for continuation checks only."""
+    index, length, kept = 0, len(text), []
+    while index < length:
+        char = text[index]
+        if char in ('"', "'"):
+            index += 1
+            while index < length:
+                if text[index] == '\\':
+                    index += 2
+                    continue
+                if text[index] == char:
+                    index += 1
+                    break
+                index += 1
+            kept.append(' ')
+            continue
+        if char == '-' and index + 1 < length and text[index + 1] == '-':
+            break
+        kept.append(char)
+        index += 1
+    return ''.join(kept).rstrip()
+
+
+def _unclosed_delimiters(text: str) -> int:
+    """Count unmatched brackets outside strings and comments. This is not a Lua parser."""
+    index, length, stack = 0, len(text), []
+    pairs = {')': '(', ']': '[', '}': '{'}
+    while index < length:
+        char = text[index]
+        if char in ('"', "'"):
+            index += 1
+            while index < length:
+                if text[index] == '\\':
+                    index += 2
+                    continue
+                if text[index] == char:
+                    index += 1
+                    break
+                index += 1
+            continue
+        if char == '-' and index + 1 < length and text[index + 1] == '-':
+            break
+        if char == '[':
+            marker = index + 1
+            while marker < length and text[marker] == '=':
+                marker += 1
+            if marker < length and text[marker] == '[':
+                closer = ']' + ('=' * (marker - index - 1)) + ']'
+                found = text.find(closer, marker + 1)
+                index = length if found < 0 else found + len(closer)
+                continue
+        if char in ('(', '[', '{'):
+            stack.append(char)
+        elif char in pairs and stack and stack[-1] == pairs[char]:
+            stack.pop()
+        index += 1
+    return len(stack)
+
+
+def _needs_compound_continuation(expression: str, next_line: str) -> bool:
+    if _unclosed_delimiters(expression) > 0:
+        return True
+    tail = _lua_code_tail(expression)
+    if tail.endswith((' and', ' or', ',')):
+        return True
+    stripped = next_line.strip()
+    return stripped.startswith(('or ', 'and ', '/', '..', '%', '+', '*'))
+
+
+def lower_compound_assignments(body: str) -> str:
+    """Lower mLua +=, -=, *= and /=, including an RHS that continues on later lines.
+
+    A closed numeric RHS may be followed by another statement on the same line.
+    Continuation lines stay inside the rewritten parentheses. This is not a full compiler.
+    """
+    lines = body.split('\n')
+    index, output = 0, []
+    while index < len(lines):
+        line = lines[index].rstrip('\r')
+        pieces, consumed = [], 0
+        while True:
+            match = _COMPOUND_ASSIGN.search(line)
+            if match is None:
+                pieces.append(line)
+                break
+            pieces.append(line[:match.start()])
+            lhs, operator = match.group(1), match.group(2)
+            expression, separator, comment = line[match.end():].partition('--')
+            ending = ''
+            if expression.rstrip().endswith(' end'):
+                expression = expression.rstrip()[:-4]
+                ending = ' end'
+            following = re.fullmatch(
+                r'\s*([+-]?\d+(?:\.\d+)?)(\s+[A-Za-z_]\w*\s*=\s*[^=].*)', expression)
+            if following:
+                expression = following.group(1)
+                ending = following.group(2) + ending
+            else:
+                while index + consumed + 1 < len(lines) and _needs_compound_continuation(
+                        expression, lines[index + consumed + 1]):
+                    consumed += 1
+                    extra, extra_separator, extra_comment = lines[index + consumed].rstrip('\r').partition('--')
+                    expression = expression.rstrip() + ' ' + extra.strip()
+                    if extra_separator and not separator:
+                        separator, comment = extra_separator, extra_comment
+            pieces.append(lhs + ' = ' + lhs + ' ' + operator + ' (' + expression.rstrip() + ')')
+            line = ending + (' --' + comment if separator else '')
+            if _COMPOUND_ASSIGN.search(line) is None:
+                pieces.append(line)
+                break
+        output.append(''.join(pieces))
+        index += 1 + consumed
+    return '\n'.join(output)
+
+
 def create_harness():
     lua = LuaRuntime(unpack_returned_tuples=True, max_memory=128 * 1024 * 1024)
     classes = {}
@@ -120,23 +240,7 @@ def create_harness():
             if only is not None and method not in only:
                 continue
             names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]
-            # mLua compound assignments in these files use an ordinary Lua lvalue and expression.
-            def assignment(match):
-                lhs, op, rhs = match.groups()
-                expression, sep, comment = rhs.partition('--')
-                ending = ''
-                if expression.rstrip().endswith(' end'):
-                    expression = expression.rstrip()[:-4]
-                    ending = ' end'
-                # A numeric RHS can be followed by another same-line assignment
-                # (e.g. count += 1 changed = true). Keep that statement outside
-                # the arithmetic parentheses; do not interpret it as RHS text.
-                following = re.fullmatch(r'\s*([+-]?\d+(?:\.\d+)?)(\s+[A-Za-z_]\w*\s*=\s*[^=].*)', expression)
-                if following:
-                    expression = following.group(1)
-                    ending = following.group(2) + ending
-                return lhs + ' = ' + lhs + ' ' + op + ' (' + expression.rstrip() + ')' + ending + (' --' + comment if sep else '')
-            body = re.sub(r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*([^\n]+)', assignment, body)
+            body = lower_compound_assignments(body)
             try:
                 body = lower_continue(body)
                 obj[method] = lua.eval('function(self' + (', ' + ', '.join(names) if names else '') + ')\n' + body + '\nend')
@@ -196,7 +300,8 @@ def create_harness():
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
                  'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
                  'TransferMarketApplicationLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
-                 'PersistenceUnitOfWorkLogic', 'PersistencePayloadCacheLogic', 'WorldShopEntitlementAdapterLogic', 'WorldShopCrystalDomainLogic',
+                 'PersistenceUnitOfWorkLogic', 'PersistencePayloadCacheLogic', 'PersistenceRecordShapeCodecLogic', 'PersistenceAccountLayoutLogic',
+                 'WorldShopEntitlementAdapterLogic', 'WorldShopCrystalDomainLogic',
                  'MonetizationCatalogLogic', 'CommerceApplicationLogic', 'LeagueProjectionSupportLogic',
                  'EndgameApplicationSupportLogic', 'EndgameApplicationLogic']:
         load_class(name)

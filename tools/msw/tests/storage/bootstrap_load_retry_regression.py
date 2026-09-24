@@ -184,6 +184,9 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         from checkpoint_decode_failure_regression import connect_actual_codec
         harness.load_class("ExplorationCheckpointStorageLogic", set())
         connect_actual_codec(harness)
+        # Isolate the existing RunHistory rewrite on a legacy layout. Enabled bundle
+        # conversion and its original-copy/commit gates have their own lifecycle tests.
+        lua.execute('_PersistenceAccountLayoutLogic.EnableBundleMigrations=false')
         for name in ("MasterDataValueLogic", "PersistenceDomainRegistryLogic",
                      "PlayerDBManagerComponent", "LiveOpsJournalStorageLogic", "PlayerSaveCoordinatorComponent",
                      "RunHistoryComponent", "PersistenceBootstrapWriteBatchLogic",

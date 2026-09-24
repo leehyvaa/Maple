@@ -102,7 +102,8 @@ class LiveReleaseSafety(unittest.TestCase):
                     if failCopy then return 1000004 end
                     db[key]=value;writes=writes+1;return 0
                 end}
-            _PersistenceDomainRegistryLogic={DecodePayloads=function(_,values)return {ok=true,values=values}end}
+            _PersistenceDomainRegistryLogic={GetStorageKeys=function()return {'Core'}end,
+                DecodePayloads=function(_,values)return {ok=true,values=values}end}
             _UtilLogic={NewGuid=function()return 'backup-test' end}
             local context={storage=storage,originalPayloads={Core=root},requiredRoots={'Core'}}
             failCopy=true

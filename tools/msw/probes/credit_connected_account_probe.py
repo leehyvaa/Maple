@@ -37,6 +37,7 @@ ACCOUNT_CLASSES = (
     'PersistenceDomainRegistryLogic', 'PersistencePayloadCodecLogic',
     'PersistenceTextKeyCodecLogic', 'PersistenceCodecAliasCatalogLogic',
     'PersistenceRecordShapeCodecLogic',
+    'PersistenceAccountLayoutLogic',
     'PersistencePayloadCacheLogic', 'PaidCrystalLedgerLogic',
     'PlayerResourceMigrationSupportLogic', 'PlayerResourceSupportLogic',
     'MutationDifficultyPolicyLogic', 'CommerceEntitlementLogic',
