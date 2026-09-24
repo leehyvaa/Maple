@@ -1,0 +1,62 @@
+@Logic
+script HeadlessCombatHitPipelineLogic extends Logic
+
+	-- Owns direct and derived hit pipeline execution, enforcing the canonical
+	-- sequence: IFrame -> DamageResolution -> Monster BeforeHit -> DamageApply ->
+	-- Monster AfterHit -> Unique AfterHit.
+	-- Decoupled from effect dispatcher to eliminate circular dependencies.
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDerivedDamage(table sourceIn, table targetIn, table effect, table units, table projectiles,
+		table cues, integer tick, table rng, integer basisPoints)
+		local source = sourceIn
+		local target = targetIn
+		local lastHitTick = target.lastHitTick or -1000000
+		if _SharedBossCombatPolicyLogic ~= nil then
+			lastHitTick = _SharedBossCombatPolicyLogic:ReadLastHitTick(target, source)
+		end
+		if effect.ignoreHitIFrame ~= true and tick - lastHitTick < (target.hitIFrameTicks or 0) then
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "IFRAME_BLOCK", tick = tick,
+				sourceId = source.id, targetId = target.id })
+			return
+		end
+		local result = _HeadlessCombatDamageResolutionLogic:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
+		if not result.hit then
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
+			return
+		end
+		_HeadlessCombatDamageResolutionLogic:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDirectHit(table sourceIn, table targetIn, table effect, table units, table projectiles,
+		table cues, integer tick, table rng, integer basisPoints)
+		local source = sourceIn
+		local target = targetIn
+		local lastHitTick = target.lastHitTick or -1000000
+		if _SharedBossCombatPolicyLogic ~= nil then
+			lastHitTick = _SharedBossCombatPolicyLogic:ReadLastHitTick(target, source)
+		end
+		if effect.ignoreHitIFrame ~= true and tick - lastHitTick < (target.hitIFrameTicks or 0) then
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "IFRAME_BLOCK", tick = tick,
+				sourceId = source.id, targetId = target.id })
+			return
+		end
+		local result = _HeadlessCombatDamageResolutionLogic:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
+		if not result.hit then
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
+			return
+		end
+		local beforeHp = target.hp
+		target.monsterHitSerial = (target.monsterHitSerial or 0) + 1
+		_MonsterSkillPassiveLogic:BeforeHit(source, target, effect, result, units, cues, tick)
+		_HeadlessCombatDamageResolutionLogic:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
+		local actualHpLost = math.max(0, beforeHp - target.hp)
+		_MonsterSkillPassiveLogic:AfterHit(source, target, effect, units, cues, tick, rng, actualHpLost)
+		if _UniqueSkillEvolutionCombatLogic ~= nil then
+			_UniqueSkillEvolutionCombatLogic:AfterHit(source, target, effect, units, cues, tick, rng,
+				actualHpLost, 0, result.evolutionPreventedByStage)
+		end
+	end
+
+end

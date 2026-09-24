@@ -4,10 +4,16 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer Ticks(number seconds)
 		-- Every duration uses the authoritative simulation clock.
-		return _PlacementCombatManaLogic:SecondsToTicks(seconds)
+		if _CombatManaStateLogic ~= nil then
+			return _CombatManaStateLogic:SecondsToTicks(seconds)
+		end
+		return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")))
 	end
 
 	method string BehaviorKey(table rule)
+		if _UniqueSkillEffectPolicyLogic ~= nil then
+			return _UniqueSkillEffectPolicyLogic:BehaviorKey(rule)
+		end
 		-- Behavior selection only. Persisted family and stage ids stay on the rule.
 		if rule == nil then return "" end
 		local key = rule.behaviorKey
@@ -102,6 +108,9 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table States(table unit)
+		if _UniqueSkillEffectPolicyLogic ~= nil then
+			return _UniqueSkillEffectPolicyLogic:States(unit)
+		end
 		-- Keep single-state fixtures and older in-memory combatants compatible.
 		return unit.evolutions or (unit.evolution ~= nil and {unit.evolution} or {})
 	end
@@ -151,8 +160,10 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		-- Persist the exact stage identity so later evolution cannot change an old replay.
 		local state = ctx.source.evolution
 		if eventKind ~= "CAST" and eventKind ~= "AREA_END" then
-			_PlacementCombatManaLogic:PushPassiveCue(ctx.source,target or ctx.source,
-				ctx.visualSkillId or state.rule.stageSkillId,eventKind,ctx.cues,ctx.tick)
+			if _CombatManaStateLogic ~= nil then
+				_CombatManaStateLogic:PushPassiveCue(ctx.source,target or ctx.source,
+					ctx.visualSkillId or state.rule.stageSkillId,eventKind,ctx.cues,ctx.tick)
+			end
 			return
 		end
 		_HeadlessCombatResultLogic:PushCue(ctx.cues,{type="UNIQUE_EFFECT",tick=ctx.tick,
@@ -171,8 +182,9 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			flatDamage=flatDamage or 0,ignoreHitIFrame=true,evolutionDerived=true,
 			evolutionReflection=ctx.reflection == true, rootActionId=ctx.rootActionId or source.evolution.lastAction, skillId=source.evolution.rule.stageSkillId}
 		for key,value in pairs(ctx.effectOverride or {}) do effect[key]=value end
-		_HeadlessCombatEffectLogic:ApplyDamageKindEffect(source,target,effect,ctx.units,{},ctx.cues,
-			ctx.tick,ctx.rng,10000)
+		if _HeadlessCombatDamageResolutionLogic ~= nil then
+			_HeadlessCombatDamageResolutionLogic:ApplyDerivedDamage(source,target,effect,ctx.units,{},ctx.cues,ctx.tick,ctx.rng,10000)
+		end
 		if before > target.hp then self:Cue(ctx,target,"HIT") end
 		return math.max(0,before-target.hp)
 	end
@@ -183,9 +195,10 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local unit = ctx.source
 		if not unit.alive or unit.hp <= 0 or amount <= 0 then return end
 		local before = unit.hp
-		_HeadlessCombatEffectLogic:ApplyHealKindEffect(unit,unit,
-			{kind="HEAL",baseHeal=math.floor(amount),intScale=0,coefficientBp=10000,evolutionHeal=true},
-			ctx.units,ctx.cues,ctx.tick,10000)
+		local effect = {kind="HEAL",baseHeal=math.floor(amount),intScale=0,coefficientBp=10000,evolutionHeal=true}
+		if _HeadlessCombatVitalEffectLogic ~= nil then
+			_HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(unit, unit, effect, ctx.units, ctx.cues, ctx.tick, 10000)
+		end
 		if unit.hp > before then self:Cue(ctx,unit,"HEAL") end
 	end
 
@@ -319,7 +332,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			skillId=rule.stageSkillId,stage=rule.stage,castCount=unit.manaSkillCasts})
 		self:Cast(localCtx,target)
 		if self:BehaviorKey(rule) == "vitality" or self:BehaviorKey(rule) == "bulwark" or self:BehaviorKey(rule) == "shadow" then
-			_MonsterSkillCombatLogic:AfterAction(unit,{targetRule="SELF"},ctx.units,ctx.cues,ctx.tick)
+			_MonsterSkillPassiveLogic:AfterAction(unit,{targetRule="SELF"},ctx.units,ctx.cues,ctx.tick)
 		end
 		unit.decisionSkill,unit.decisionTargetId=nil,""
 		unit.nextActionTick=ctx.tick+ctx.decisionIntervalTicks
@@ -337,7 +350,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		if self:BehaviorKey(rule)=="vitality" then
 			if p.hpBonusBp>0 then
 				local bonus=math.floor(state.baseHp*p.hpBonusBp/10000)
-				_PlacementCombatManaLogic:ApplyTimedBonus(unit,"UNIQUE_VITALITY:"..rule.stageSkillId,{maxHp=bonus,uniqueHasteBp=p.hasteBp},ctx.tick+self:Ticks(p.durationSec))
+				_CombatManaStateLogic:ApplyTimedBonus(unit,"UNIQUE_VITALITY:"..rule.stageSkillId,{maxHp=bonus,uniqueHasteBp=p.hasteBp},ctx.tick+self:Ticks(p.durationSec))
 				state.buffUntil=ctx.tick+self:Ticks(p.durationSec)
 				_HeadlessCombatResultLogic:PushCue(ctx.cues,{type="MAX_HP",tick=ctx.tick,unitId=unit.id,maxHp=unit.maxHp,hp=unit.hp})
 			end
@@ -349,7 +362,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			state.nextPulse=ctx.tick+self:Ticks(1)
 		elseif self:BehaviorKey(rule)=="bulwark" then
 			local delta=p.stanceReductionBp-p.reductionBp
-			_PlacementCombatManaLogic:ApplyTimedBonus(unit,"UNIQUE_BULWARK:"..rule.stageSkillId,{physicalReductionBp=delta,magicReductionBp=delta},ctx.tick+self:Ticks(p.durationSec))
+			_CombatManaStateLogic:ApplyTimedBonus(unit,"UNIQUE_BULWARK:"..rule.stageSkillId,{physicalReductionBp=delta,magicReductionBp=delta},ctx.tick+self:Ticks(p.durationSec))
 			state.reductionBp=p.stanceReductionBp
 			state.stanceUntil=ctx.tick+self:Ticks(p.durationSec)
 			state.stanceRoot=ctx.rootActionId
@@ -521,6 +534,10 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ModifyDamage(table source, table effect)
+		if _UniqueSkillEffectPolicyLogic ~= nil then
+			_UniqueSkillEffectPolicyLogic:ModifyDamage(source, effect)
+			return
+		end
 		-- Apply each frozen action bonus once, then the shared weaken modifier once.
 		local skill = source.resolvingSkill
 		if effect.evolutionDerived ~= true and skill ~= nil then
@@ -823,19 +840,27 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local state=source.evolution
 		local p=state.rule.parameters
 		if p.overhealBp<=0 or overheal<=0 then return end
-		local current=0
-		for _, shield in ipairs(target.shieldStacks) do
-			if shield.evolutionOwner==source.id and shield.evolutionSkillId==state.rule.stageSkillId and shield.expireTick>tick then current=current+shield.amount end
+		local remainingCapacity = _HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target)
+		local amount = 0
+		if _UniqueSkillEffectPolicyLogic ~= nil then
+			amount = _UniqueSkillEffectPolicyLogic:CalculateVitalityOverhealAmount(source, state, target, overheal, tick, remainingCapacity)
+		else
+			local current=0
+			for _, shield in ipairs(target.shieldStacks) do
+				if shield.evolutionOwner==source.id and shield.evolutionSkillId==state.rule.stageSkillId and shield.expireTick>tick then current=current+shield.amount end
+			end
+			amount=math.max(0,math.min(math.floor(overheal*p.overhealBp/10000),
+				math.floor(state.baseHp*p.shieldCapBp/10000)-current,
+				remainingCapacity))
 		end
-		local amount=math.max(0,math.min(math.floor(overheal*p.overhealBp/10000),
-			math.floor(state.baseHp*p.shieldCapBp/10000)-current,
-			_HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target)))
 		if amount<=0 then return end
 		local expiry=tick+self:Ticks(p.durationSec)
 		table.insert(target.shieldStacks,{amount=amount,expireTick=expiry,sourceId=source.id,evolutionOwner=source.id,evolutionSkillId=state.rule.stageSkillId})
 		_HeadlessCombatResultLogic:PushCue(cues,{type="SHIELD_ADD",tick=tick,sourceId=source.id,targetId=target.id,
 			amount=amount,expireTick=expiry,sourceKind="UNIQUE_VITALITY"})
-		_PlacementCombatManaLogic:PushPassiveCue(source,target,state.rule.stageSkillId,"SHIELD",cues,tick)
+		if _CombatManaStateLogic ~= nil then
+			_CombatManaStateLogic:PushPassiveCue(source,target,state.rule.stageSkillId,"SHIELD",cues,tick)
+		end
 	end
 
 	@ExecSpace("ServerOnly")

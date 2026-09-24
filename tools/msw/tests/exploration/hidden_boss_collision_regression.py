@@ -180,6 +180,7 @@ _HeadlessCombatLogic={RunBattle=function(self,snapshots,encounter,seed)
         partyDamageDealt=300,partyDamageTaken=100,partyHealing=0,partyPrevented=0,endTick=42,cues={}}
 end}
 _SettlementRewardSupportLogic={RecordDefeatedMonsterDrops=function() end}
+_DungeonExperienceLogic={RecordBoss=function() end}
 _ManualExplorationNodeFunctionLedgerSupportLogic={SupportReleaseGlobalNodeFunction=function() end,
     SupportAbortGlobalNodeFunction=function(self,r,p,node,reason)
     table.insert(aborts,reason)

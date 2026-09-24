@@ -1,0 +1,140 @@
+@Logic
+script MonsterSkillPassiveLogic extends Logic
+
+	-- Owns monster combat passives initialization, cues, passive buffs,
+	-- BeforeHit guard calculations, AfterHit reaction processing, and AfterAction shields.
+	-- Decoupled from active combat skills and effect dispatchers to preserve DAG acyclicity.
+
+	@ExecSpace("ServerOnly")
+	method integer Ticks(number seconds)
+		if _CombatManaStateLogic ~= nil then
+			return _CombatManaStateLogic:SecondsToTicks(seconds)
+		end
+		return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InitializePassives(table unit)
+		unit.monsterPassives = {}
+		for _, entry in ipairs((unit.modifiers or {}).monsterPassives or {}) do
+			table.insert(unit.monsterPassives, { id = entry.skillId, p = _MasterDataValueLogic:CopyValue(entry.parameters), ready = 0, used = false, stored = 0 })
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Cue(table source, table target, string id, table cues, integer tick)
+		if _CombatManaStateLogic ~= nil then
+			_CombatManaStateLogic:PushPassiveCue(source, target, id, "MONSTER_PROC", cues, tick)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Buff(table unit, table state, string kind, table units, table cues, integer tick)
+		local p = state.p
+		local effect = { kind = kind, durationTicks = self:Ticks(p.durationSec), maxHpRateBp = p.shieldBp, valueBp = p.valueBp,
+			physicalBp = p.valueBp, magicBp = p.passive == "START_PHYSICAL" and 0 or p.valueBp,
+			coefficientBp = 0, intScale = 0, maxHpHealBp = p.healBp }
+		if kind == "HEAL" then effect.maxHpRateBp = p.healBp end
+		local beforeHp, beforeShields = unit.hp, #(unit.shieldStacks or {})
+		if _HeadlessCombatVitalEffectLogic ~= nil then
+			if kind == "HEAL" then
+				_HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(unit, unit, effect, units, cues, tick, 10000)
+			else
+				_HeadlessCombatVitalEffectLogic:ApplyBuffKindEffects(unit, unit, effect, units, cues, tick, {}, 10000)
+			end
+		end
+		if (kind ~= "HEAL" and kind ~= "ADD_SHIELD") or unit.hp > beforeHp or #(unit.shieldStacks or {}) > beforeShields then
+			self:Cue(unit, unit, state.id, cues, tick)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Status(table source, table target, table p, table cues, integer tick)
+		if not target.alive or target.hp <= 0 or p.status == "" then return end
+		if (p.status == "STUN" or p.status == "MANA_SEAL") then
+			if target.boss == true or target.controlImmune == true or tick < (target.monsterControlUntil or 0) then return end
+			target.monsterControlUntil = tick + self:Ticks(p.statusSec + 3)
+		end
+		local duration = self:Ticks(p.statusSec)
+		if _HeadlessCombatVitalEffectLogic ~= nil then
+			_HeadlessCombatVitalEffectLogic:ApplyStatusKindEffect(source, target, { statusId = p.status, magnitudeBp = p.statusBp, durationTicks = duration }, cues, tick, 10000)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeforeHit(table source, table target, table effect, table result, table units, table cues, integer tick)
+		if effect.evolutionDerived == true or effect.monsterDerived == true then return end
+		for _, state in ipairs(target.monsterPassives or {}) do
+			local mode, p = state.p.passive, state.p
+			if mode == "FIRST_GUARD" and not state.used then
+				state.used = true
+				state.firstShieldPending = true
+				result.amount = math.floor(result.amount * (10000 - p.valueBp) / 10000)
+			elseif mode == "MELEE_GUARD" and tick >= state.ready then
+				local nearby = source.cell ~= nil and _PlacementCombatGridLogic:Distance(source.cell, target.cell) <= 1
+					or source.cell == nil and math.abs(source.positionMilli - target.positionMilli) <= 100
+				if nearby then
+					state.ready = tick + self:Ticks(p.intervalSec)
+					result.amount = math.floor(result.amount * (10000 - p.valueBp) / 10000)
+					self:Buff(target, state, "TEMP_DAMAGE_REDUCTION", units, cues, tick)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterHit(table source, table target, table effect, table units, table cues, integer tick, table rng, number lostHp)
+		if effect.evolutionDerived == true or effect.monsterDerived == true then return end
+		if target.hp > 0 then
+			for _, state in ipairs(target.monsterPassives or {}) do
+				local p, mode = state.p, state.p.passive
+				if state.firstShieldPending then
+					state.firstShieldPending = false
+					self:Buff(target, state, "ADD_SHIELD", units, cues, tick)
+				end
+				if mode == "STORE" then
+					state.stored = math.min((target.attack or 0) * 0.6, state.stored + lostHp * 0.2)
+				end
+				if tick >= state.ready then
+					if mode == "HEAVY_SHIELD" and lostHp >= target.maxHp * p.thresholdBp / 10000 then
+						state.ready = tick + self:Ticks(p.intervalSec)
+						self:Buff(target, state, "ADD_SHIELD", units, cues, tick)
+					elseif mode == "CURSE" then
+						state.ready = tick + self:Ticks(p.intervalSec)
+						self:Status(target, source, { status = "WEAKEN", statusBp = 1500, statusSec = 3 }, cues, tick)
+						self:Cue(target, source, state.id, cues, tick)
+					end
+				end
+			end
+		end
+		if (source.resolvingSkill or {}).id ~= (source.basicSkill or {}).id then return end
+		for _, state in ipairs(source.monsterPassives or {}) do
+			if state.p.passive == "STORE" and state.stored > 0 and target.hp > 0 then
+				local stored = state.stored
+				state.stored = 0
+				local derivedEffect = { kind = "DAMAGE", coefficientBp = 0, flatDamage = stored,
+					damageType = "PHYSICAL", ignoreHitIFrame = true, evolutionDerived = true, monsterDerived = true,
+					rootActionId = state.id .. ":" .. tostring(tick) }
+				if _HeadlessCombatDamageResolutionLogic ~= nil then
+					_HeadlessCombatDamageResolutionLogic:ApplyDerivedDamage(source, target, derivedEffect, units, {}, cues, tick, rng, 10000)
+				end
+				self:Cue(source, target, state.id, cues, tick)
+			elseif state.p.passive == "CHASE" and ((target.statuses or {}).SLOW ~= nil or (target.evolutionSlowBp or 0) > 0) then
+				source.monsterChaseUntil = tick + self:Ticks(3)
+				self:Cue(source, target, state.id, cues, tick)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterAction(table unit, table skill, table units, table cues, integer tick)
+		if skill.targetRule ~= "SELF" and skill.targetRule ~= "ALLY_LOWEST_HP" and skill.targetRule ~= "ALL_ALLIES" then return end
+		for _, state in ipairs(unit.monsterPassives or {}) do
+			if state.p.passive == "SUPPORT_SHIELD" and tick >= state.ready then
+				state.ready = tick + self:Ticks(state.p.intervalSec)
+				self:Buff(unit, state, "ADD_SHIELD", units, cues, tick)
+			end
+		end
+	end
+
+end

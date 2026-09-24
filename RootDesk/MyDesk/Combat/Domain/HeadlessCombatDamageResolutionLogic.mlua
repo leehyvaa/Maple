@@ -90,7 +90,9 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 			local themeEffectBp = _DungeonExplorationRulesLogic:GetThemeElementEffectBp(source.dungeonTheme, result.element)
 			result.coefficientBp = math.max(0, math.floor(result.coefficientBp * themeEffectBp / basisPoints))
 		end
-		_UniqueSkillEvolutionCombatLogic:ModifyDamage(source, result)
+		if _UniqueSkillEffectPolicyLogic ~= nil then
+			_UniqueSkillEffectPolicyLogic:ModifyDamage(source, result)
+		end
 		return result
 	end
 
@@ -196,6 +198,167 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 		end
 		return candidateDistance < sourceDistance
 			or (candidateDistance == sourceDistance and candidate.stableIndex < source.stableIndex)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDamageKindModifiers(table source, table target, table effect, table rng, integer basisPoints)
+		local damageEffect = self:ResolveDamageEffect(source, effect)
+		local bonusDamage = 0
+		local sourceStats = source.stats or {}
+		for statName, scale in pairs(damageEffect.bonusStats or {}) do
+			bonusDamage += (sourceStats[statName] or 0) * scale
+		end
+		if damageEffect.bonusStatsScale ~= nil then
+			bonusDamage *= damageEffect.bonusStatsScale
+		end
+		damageEffect.flatDamage = (damageEffect.flatDamage or 0)
+			+ _FixedPointMathLogic:RoundHalfUp(bonusDamage)
+		if damageEffect.conditionalFinalRateBp ~= nil then
+			local conditionMet = damageEffect.conditionalCondition == "TARGET_HP_BELOW_35_PERCENT"
+				and target.hp * basisPoints < target.maxHp * _CombatRuntimeCatalogLogic:GetInteger("EXECUTE_TARGET_HP_BP")
+			if conditionMet then
+				damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints)
+				* (basisPoints + damageEffect.conditionalFinalRateBp) / basisPoints)
+			end
+		end
+		if damageEffect.pierceScaleBp ~= nil then
+			local scaleBp = math.max(0, math.min(basisPoints, damageEffect.pierceScaleBp))
+			damageEffect.coefficientBp = _CombatFormulaLogic:MulBp(damageEffect.coefficientBp or basisPoints, scaleBp)
+			damageEffect.flatDamage = _CombatFormulaLogic:MulBp(damageEffect.flatDamage or 0, scaleBp)
+		end
+		local weaken = source.statuses["WEAKEN"]
+		if weaken ~= nil then
+			damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints) * math.max(0,
+				basisPoints - (weaken.magnitudeBp or 0)) / basisPoints)
+		end
+		local temporaryReductionBp = self:GetTemporaryStatusValueBp(target,
+			"TEMP_DAMAGE_REDUCTION",
+			damageEffect.damageType or "PHYSICAL")
+		local defender = self:BuildDamageDefender(target, temporaryReductionBp)
+		local hitRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
+		local critRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
+		local result = _CombatFormulaLogic:ResolveDamage(source, defender, damageEffect, hitRoll, critRoll)
+		result.evolutionPreventedByStage = {}
+		if result.hit then
+			local states = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:States(target) or {}
+			for _, state in ipairs(states) do
+				local rule = state.rule
+				local family = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:BehaviorKey(rule)
+					or (rule ~= nil and (rule.behaviorKey or rule.family) or "")
+				if family == "bulwark" then
+					local unguarded = _MasterDataValueLogic:CopyValue(defender)
+					local reduction = state.reductionBp or 0
+					unguarded.physicalReductionBp = (unguarded.physicalReductionBp or 0) - reduction
+					unguarded.magicReductionBp = (unguarded.magicReductionBp or 0) - reduction
+					local without = _CombatFormulaLogic:ResolveDamage(source, unguarded, damageEffect, hitRoll, critRoll)
+					result.evolutionPreventedByStage[state.rule.stageSkillId] = math.max(0, without.amount - result.amount)
+				end
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDerivedDamage(table sourceIn, table targetIn, table effect, table units, table projectiles,
+		table cues, integer tick, table rng, integer basisPoints)
+		local source = sourceIn
+		local target = targetIn
+		local lastHitTick = target.lastHitTick or -1000000
+		if _SharedBossCombatPolicyLogic ~= nil then
+			lastHitTick = _SharedBossCombatPolicyLogic:ReadLastHitTick(target, source)
+		end
+		if effect.ignoreHitIFrame ~= true and tick - lastHitTick < (target.hitIFrameTicks or 0) then
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "IFRAME_BLOCK", tick = tick,
+				sourceId = source.id, targetId = target.id })
+			return
+		end
+		local result = self:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
+		if not result.hit then
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
+			return
+		end
+		self:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDamageKindHitResult(table source, table target, table effect, table units, table cues, integer tick,
+		table result)
+		-- Applies resolved damage and credits effective shield absorption to each shield provider.
+		local beforeHp = target.hp or 0
+		if _SharedBossCombatPolicyLogic ~= nil then
+			_SharedBossCombatPolicyLogic:WriteLastHitTick(target, source, tick)
+		else
+			target.lastHitTick = tick
+		end
+		local remaining = result.amount
+		for _, shield in ipairs(target.shieldStacks or {}) do
+			if remaining > 0 and shield.amount > 0 then
+				local absorbed = math.min(remaining, shield.amount)
+				shield.amount -= absorbed
+				remaining -= absorbed
+				result.absorbed += absorbed
+				local provider = _HeadlessCombatUnitTargetLogic:GetUnitById(units, tostring(shield.sourceId or ""))
+				if provider ~= nil then
+					provider.protectionDone = (provider.protectionDone or 0) + absorbed
+				end
+			end
+		end
+		if remaining > 0 and (target.manaGuardBp or 0) > 0 and (target.mp or 0) > 0 then
+			-- One MP protects HP equal to magic attack in the compressed MP economy.
+			local hpPerMp = math.max(1, target.magic or 1)
+			local guarded = math.min(remaining, math.floor(target.mp * hpPerMp),
+				_CombatFormulaLogic:MulBp(remaining, target.manaGuardBp))
+			target.mp = math.max(0, target.mp - guarded / hpPerMp)
+			remaining -= guarded
+			result.absorbed += guarded
+			target.protectionDone = (target.protectionDone or 0) + guarded
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "MP", tick = tick, unitId = target.id,
+				mp = target.mp, maxMp = target.maxMp })
+		end
+		target.hp = math.max(0, target.hp - remaining)
+		local appliedHp = math.max(0, beforeHp - target.hp)
+		if _SharedBossCombatPolicyLogic ~= nil and appliedHp > 0 and target.boss == true then
+			_SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, target, "DAMAGE", appliedHp)
+		elseif _SharedBossCombatPolicyLogic ~= nil and source ~= nil and source.boss == true then
+			_SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, target, "TANK", appliedHp + (result.absorbed or 0))
+		end
+		target.threat = (target.threat or 0) + result.amount
+		source.damageDealt = (source.damageDealt or 0) + remaining
+		target.damageTaken = (target.damageTaken or 0) + remaining
+		target.prevented = (target.prevented or 0) + (result.absorbed or 0)
+		_HeadlessCombatResultLogic:PushCue(cues,
+			{ type = "DAMAGE",
+			tick = tick,
+			sourceId = source.id,
+			targetId = target.id,
+			amount = remaining,
+			absorbed = result.absorbed,
+			critical = result.critical,
+			bossImpact = _HeadlessCombatResultLogic:IsBossPatternImpact(source),
+			remainingHp = target.hp,
+			pierceIndex = effect.pierceIndex,
+			pierceCount = effect.pierceCount,
+			pierceScaleBp = effect.pierceScaleBp })
+		if effect.evolutionDerived ~= true then
+			if _CombatManaStateLogic ~= nil then
+				_CombatManaStateLogic:OnDamage(source, target, remaining, cues, tick)
+			end
+			if remaining > 0 then
+				local action = source.resolvingSkill or {}
+				local root = action.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(action.id or "")
+				target.evolutionManaRoots = target.evolutionManaRoots or {}
+				target.evolutionManaRoots[root] = true
+			end
+		elseif remaining > 0 then
+			target.evolutionManaRoots = target.evolutionManaRoots or {}
+			local root = effect.rootActionId or ""
+			if target.evolutionManaRoots[root] ~= true then
+				target.evolutionManaRoots[root] = true
+				if _CombatManaStateLogic ~= nil then
+					_CombatManaStateLogic:Gain(target, 0.5, cues, tick)
+				end
+			end
+		end
 	end
 
 end

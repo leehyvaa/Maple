@@ -60,6 +60,14 @@ script HeadlessCombatLogic extends Logic
 		local units = self:BuildUnits(combatantSnapshots, encounter)
 		if units == nil then return {invalid = true} end
 		_PlacementCombatGridLogic:InitializeUnits(units, combatantSnapshots)
+		for _, unit in ipairs(units) do
+			if _MonsterSkillCombatLogic ~= nil then
+				_MonsterSkillCombatLogic:Initialize(unit)
+			end
+			if _PlacementCombatManaLogic ~= nil then
+				_PlacementCombatManaLogic:Initialize(unit)
+			end
+		end
 		if #units > self.MaxUnits then
 			return { invalid = true }
 		end
@@ -82,7 +90,7 @@ script HeadlessCombatLogic extends Logic
 		}
 		_HeadlessCombatActionLogic:SetCombatConstsScratch(combatConsts)
 		if (encounter.bossCombatMode or "") == "SHARED_BOSS" and _SharedBossCombatPolicyLogic ~= nil then
-			_SharedBossCombatPolicyLogic:PlaceInitialUnits(units, encounter)
+			_SharedBossCombatPolicyLogic:PlaceInitialUnits(units, encounter, _PlacementCombatGridLogic)
 		end
 		return {
 			basisPoints = basisPoints,

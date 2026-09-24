@@ -30,7 +30,7 @@ script SharedBossCombatPolicyLogic extends Logic
 		return { x = 0.22, y = 0.48 }
 	end
 
-	method void PlaceUnit(table unit, integer slotId, integer memberIndex)
+	method void PlaceUnit(table unit, integer slotId, integer memberIndex, table grid)
 		-- Writes judgment cells for one shared-boss unit without moving other parties.
 		if unit == nil then return end
 		local cell = slotId == 0 and self:BossAnchorCell() or self:SlotAnchorCell(slotId, memberIndex)
@@ -45,24 +45,25 @@ script SharedBossCombatPolicyLogic extends Logic
 			unit.lastHitTickByParty = unit.lastHitTickByParty or {}
 			unit.partyThreat = unit.partyThreat or {}
 		end
-		if _PlacementCombatGridLogic ~= nil then
-			local point = _PlacementCombatGridLogic:Cell(cell)
+		local g = grid or _G["_PlacementCombatGridLogic"]
+		if g ~= nil then
+			local point = g:Cell(cell)
 			unit.gridQ, unit.gridR = point.q, point.r
 			unit.positionMilli = math.floor((point.x or 0) * 10)
 		end
 	end
 
-	method void PlaceInitialUnits(table units, table encounter)
+	method void PlaceInitialUnits(table units, table encounter, table grid)
 		-- Places a freshly built roster: the boss at the anchor and party members in slot 1.
 		local memberIndex = 0
 		for _, unit in ipairs(units or {}) do
 			unit.bossCombatMode = "SHARED_BOSS"
 			if unit.boss == true or unit.team == "MONSTER" then
-				self:PlaceUnit(unit, 0, 1)
+				self:PlaceUnit(unit, 0, 1, grid)
 			else
 				memberIndex += 1
 				local slotId = unit.slotId or (encounter ~= nil and encounter.defaultSlotId) or 1
-				self:PlaceUnit(unit, slotId, memberIndex)
+				self:PlaceUnit(unit, slotId, memberIndex, grid)
 			end
 		end
 	end

@@ -23,7 +23,9 @@ class MonsterSkills(unittest.TestCase):
         for name in ['MonsterSkillCatalogLogic','MonsterSkillCombatLogic','CombatSkillCatalogLogic',
                      'SkillMasteryScalingLogic','FixedPointMathLogic','HeadlessCombatEffectLogic',
                      'HeadlessCombatDamageResolutionLogic','CombatColliderLogic','PlacementCombatGridLogic',
-                     'HeadlessCombatTargetSelectionLogic','SkillShowcaseUILogic']:
+                     'HeadlessCombatTargetSelectionLogic','SkillShowcaseUILogic',
+                     'HeadlessCombatHitPipelineLogic','HeadlessCombatVitalEffectLogic',
+                     'MonsterSkillPassiveLogic','CombatManaStateLogic','UniqueSkillEffectPolicyLogic']:
             h.load_class(name)
         h.load_class('HeadlessCombatUnitTargetLogic', only={'ResolveMonsterBookLoadout'})
         h.lua.execute('''
@@ -52,11 +54,13 @@ class MonsterSkills(unittest.TestCase):
             _CombatFormulaLogic={MulBp=function(self,n,bp) return math.floor(n*bp/10000) end,
                 ReduceStatusDuration=function(self,n,u) return math.max(1,math.floor(n*(10000-(u.statusReductionBp or 0))/10000)) end}
             -- Deterministic formula port: damage application, shields, passives, statuses and dispatcher remain production methods.
-            _HeadlessCombatEffectLogic.ResolveDamageKindModifiers=function(self,s,t,e)
+            local function resolveMod(self,s,t,e)
                 if forceMiss then return {hit=false} end
                 local reduction=_HeadlessCombatDamageResolutionLogic:GetTemporaryStatusValueBp(t,'TEMP_DAMAGE_REDUCTION',e.damageType)
                 return {hit=true,amount=math.floor(((e.damageType=='MAGICAL' and s.magic or s.attack)*e.coefficientBp/10000+(e.flatDamage or 0))*(10000-reduction)/10000),absorbed=0,critical=false}
             end
+            _HeadlessCombatEffectLogic.ResolveDamageKindModifiers=resolveMod
+            _HeadlessCombatDamageResolutionLogic.ResolveDamageKindModifiers=resolveMod
             function unit(id,team)
                 return {id=id,team=team,alive=true,hp=1000,maxHp=1000,attack=100,magic=100,intStat=0,
                     positionMilli=0,rangeMilli=1000,bodyWidthMilli=10,rangeCells=3,stableIndex=1,

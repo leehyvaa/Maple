@@ -1,0 +1,62 @@
+@Logic
+script UniqueSkillEffectPolicyLogic extends Logic
+
+	-- Owns pure unique skill states querying, behavior family selection,
+	-- damage modification rules, and vitality overheal capacity calculation.
+	-- Decoupled from execution logic so damage resolution and vital effects
+	-- remain strictly acyclic.
+
+	method string BehaviorKey(table rule)
+		-- Behavior selection only. Persisted family and stage ids stay on the rule.
+		if rule == nil then return "" end
+		local key = rule.behaviorKey
+		if key == nil or key == "" then return rule.family or "" end
+		return key
+	end
+
+	@ExecSpace("ServerOnly")
+	method table States(table unit)
+		-- Keep single-state fixtures and older in-memory combatants compatible.
+		return unit.evolutions or (unit.evolution ~= nil and {unit.evolution} or {})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ModifyDamage(table source, table effect)
+		-- Apply each frozen action bonus once, then the shared weaken modifier once.
+		local skill = source.resolvingSkill
+		if effect.evolutionDerived ~= true and skill ~= nil then
+			for _, state in ipairs(self:States(source)) do
+				local action = skill.evolutionActions ~= nil and skill.evolutionActions[state.rule.stageSkillId] or skill
+				if action ~= nil then
+					local p = state.rule.parameters
+					if action.evolutionAmbush and self:BehaviorKey(state.rule) == "shadow" then
+						effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 + p.ambushBp) / 10000)
+						effect.ignorePhysicalReductionBp = (effect.ignorePhysicalReductionBp or 0) + p.pierceBp
+					end
+					if self:BehaviorKey(state.rule) == "resonance" and (action.evolutionBoostBp or 0) > 0 then
+						effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 + action.evolutionBoostBp) / 10000)
+					end
+				end
+			end
+		end
+		effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 - (source.evolutionWeakenBp or 0)) / 10000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CalculateVitalityOverhealAmount(table source, table state, table target, number overheal, integer tick, integer remainingCapacity)
+		if state == nil or self:BehaviorKey(state.rule) ~= "vitality" or source.id ~= target.id then return 0 end
+		local p = state.rule.parameters
+		if (p.overhealBp or 0) <= 0 or overheal <= 0 then return 0 end
+		local current = 0
+		for _, shield in ipairs(target.shieldStacks or {}) do
+			if shield.evolutionOwner == source.id and shield.evolutionSkillId == state.rule.stageSkillId and shield.expireTick > tick then
+				current = current + shield.amount
+			end
+		end
+		local cap = remainingCapacity or 0
+		return math.max(0, math.min(math.floor(overheal * p.overhealBp / 10000),
+			math.floor(state.baseHp * p.shieldCapBp / 10000) - current,
+			cap))
+	end
+
+end
