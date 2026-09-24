@@ -110,15 +110,23 @@ script SharedStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReadAccountInspectionKeys(string profileCode, table keys)
+		-- Resolve bundled members without migrating or writing the inspected account.
+		local readKeys = _PersistenceAccountLayoutLogic:InspectionKeys(keys)
 		local storage = _DataStorageService:GetUserDataStorage(profileCode)
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
-			"ACCOUNT_INSPECTION_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
-		local code, pages = storage:BatchGetAndWait(keys)
+			"ACCOUNT_INSPECTION_READ", "BatchGetAndWait", nil, #readKeys, "", 1) end)
+		local code, pages = storage:BatchGetAndWait(readKeys)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 or pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
-		return _MasterDataValueLogic:ReadStoragePages(pages)
+		local read = _MasterDataValueLogic:ReadStoragePages(pages)
+		if not read.ok then return read end
+		local expanded = _PersistenceAccountLayoutLogic:Expand(read.values, keys)
+		if not expanded.ok then return expanded end
+		-- Keep native page items/metadata for existing inspection callers; values are logical domains.
+		read.values = expanded.values
+		return read
 	end
 
 	@ExecSpace("ServerOnly")

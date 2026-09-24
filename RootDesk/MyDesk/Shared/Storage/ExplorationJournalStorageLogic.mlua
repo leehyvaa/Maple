@@ -191,7 +191,7 @@ script ExplorationJournalStorageLogic extends Logic
 		local state = { dispatch = _MasterDataValueLogic:CopyJsonSafe(frozen), session = self:Snapshot(session) }
 		local valid = self:ValidateState(state, session.jobId)
 		if not valid.ok then return valid end
-		-- Snapshot is JSON-safe; one native encode bounds the fully reconstructed document.
+		-- Snapshot is JSON-safe and contains no empty optional tables; use one native encode for the logical size.
 		if not _ExplorationJournalCodecLogic:WithinLogicalLimits(state) or #_HttpService:JSONEncode(state) > 2240000 then
 			return { ok = false, code = "JOURNAL_VALUE_LIMIT", legacyFallback = true, dispatch = frozen }
 		end

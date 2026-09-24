@@ -70,14 +70,26 @@ script ExplorationJournalCodecLogic extends Logic
 	method table Diff(table before, table after)
 		-- Compare exact values in memory. Do not stringify the entire saved history for every changed counter.
 		local visits = 0
-		local equal
-		equal = function(a, b, depth)
-			visits = visits + 1
-			if visits > 1000000 or depth > 64 then error("JOURNAL_DIFF_LIMIT") end
-			if type(a) ~= type(b) then return false end
-			if type(a) ~= "table" then return a == b end
-			for key, value in pairs(a) do if not equal(value, b[key], depth + 1) then return false end end
-			for key, _ in pairs(b) do if a[key] == nil then return false end end
+		local equal = function(a, b, depth)
+			local stack = { { a, b, depth } }
+			while #stack > 0 do
+				local row = table.remove(stack)
+				local left, right, level = row[1], row[2], row[3]
+				visits = visits + 1
+				if visits > 1000000 or level > 64 then error("JOURNAL_DIFF_LIMIT") end
+				if type(left) ~= type(right) then return false end
+				if type(left) == "table" then
+					for key, value in pairs(left) do
+						local other = right[key]
+						visits = visits + 1
+						if visits > 1000000 or level + 1 > 64 then error("JOURNAL_DIFF_LIMIT") end
+						if type(value) ~= type(other) then return false end
+						if type(value) == "table" then table.insert(stack, { value, other, level + 1 })
+						elseif value ~= other then return false end
+					end
+					for key, _ in pairs(right) do if left[key] == nil then return false end end
+				elseif left ~= right then return false end
+			end
 			return true
 		end
 		local visit

@@ -1,5 +1,6 @@
 @Logic
 script AutoSnapshotRetentionLogic extends Logic
+	property boolean ArchivePacketWritesEnabled = true
 
 	-- A-4 bundle D (#12): this class used to deep-copy snapshot subtrees through
 	-- `AsyncSnapshotLogic:CopyValue`, which is a STORAGE -> DOMAIN edge. That method is a one-line
@@ -255,6 +256,10 @@ script AutoSnapshotRetentionLogic extends Logic
 		local useChunks = physicalBytes > 290000
 		if self.CompressArchiveWritesEnabled and physicalBytes > 4000 then
 			encoded = _ExplorationCheckpointStorageLogic:EncodeValue({ schemaVersion = 1, archive = physical })
+			if self.ArchivePacketWritesEnabled and _ExplorationJournalStorageLogic ~= nil then
+				local compact = _ExplorationJournalStorageLogic:EncodeArchive(physical)
+				if compact.ok and (not encoded.ok or math.ceil(#compact.storedJson / 4000) < math.ceil(#encoded.storedJson / 4000)) then encoded = compact end
+			end
 			-- Price the owner as well as the compressed body, using the largest allowed reference metadata.
 			local manifestBytes = #_HttpService:JSONEncode({ schemaVersion = 3, explorationId = safe.explorationId,
 				storageKey = safe.storageKey, purgeAtUtcMs = safe.purgeAtUtcMs,
@@ -313,6 +318,9 @@ script AutoSnapshotRetentionLogic extends Logic
 			-- Stored JSON must satisfy the reference parameter type before crossing the script call boundary.
 			if type(load.value.detailCheckpoint) ~= "table" then return nil end
 			local detail = _ExplorationCheckpointStorageLogic:Load(owner, load.value.detailCheckpoint)
+			if detail.ok and type(detail.value) == "table" and detail.value.kind == "EXPLORATION_ARCHIVE_PACKET_V1" then
+				detail = _ExplorationJournalStorageLogic:DecodeArchive(detail.value)
+			end
 			local archive = detail.ok and detail.value.archive or nil
 			if type(archive) ~= "table" or archive.explorationId ~= load.value.explorationId
 				or archive.storageKey ~= storageKey then return nil end

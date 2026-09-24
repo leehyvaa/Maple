@@ -81,6 +81,7 @@ script PersistencePayloadCodecLogic extends Logic
 			or codecId == "INVENTORY_PACKED_8191_1"
 			or codecId == "CHARACTERS_PACKED_8191_1"
 			or codecId == "ACHIEVEMENT_PROGRESS_PACKED_8191_1"
+			or codecId == "PENDING_JOBS_PACKED_8191_1"
 			or codecId == "EXPLORATION_RECORD_SHAPES_1"
 			or codecId == "EXPLORATION_RECORD_PACKED_8191_1"
 	end
@@ -110,6 +111,7 @@ script PersistencePayloadCodecLogic extends Logic
 		if descriptor.codecId == self.PassThroughCodecId then
 			if descriptor.domainKey == "Inventory" then return "INVENTORY_PACKED_8191_1" end
 			if descriptor.domainKey == "AchievementProgress" then return "ACHIEVEMENT_PROGRESS_PACKED_8191_1" end
+			if descriptor.domainKey == "PendingJobs" then return "PENDING_JOBS_PACKED_8191_1" end
 		end
 		return ""
 	end
@@ -258,7 +260,7 @@ script PersistencePayloadCodecLogic extends Logic
 				storedBytes = #raw, needsRewrite = false, rewriteReason = self.RewriteReasonNone }
 		end
 		if storedCodecId == "INVENTORY_PACKED_8191_1" or storedCodecId == "CHARACTERS_PACKED_8191_1"
-			or storedCodecId == "ACHIEVEMENT_PROGRESS_PACKED_8191_1" then
+			or storedCodecId == "ACHIEVEMENT_PROGRESS_PACKED_8191_1" or storedCodecId == "PENDING_JOBS_PACKED_8191_1" then
 			if storedCodecId ~= self:AccountPackedCodecId(descriptor) then
 				return { ok = false, code = "PERSIST_CODEC_UNSUPPORTED", logicalJson = "", needsRewrite = false,
 					rewriteReason = self.RewriteReasonNone }

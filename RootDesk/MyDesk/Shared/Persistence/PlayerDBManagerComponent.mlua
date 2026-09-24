@@ -95,16 +95,22 @@ script PlayerDBManagerComponent extends Component
 		if _PersistenceBootstrapWriteBatchLogic:IsEmpty(batch) then
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, 0, nil, 0)
 		else
-			local backup = _PersistenceRecoveryLogic:Preserve(storageContext, self:GetStorageKeys())
+			local physical = _PersistenceAccountLayoutLogic:Prepare(storageContext.layout, batch.values, batch.keys, true)
+			if not physical.ok then return { ok = false, code = physical.code, transacts = 0 } end
+			local backup = _PersistenceRecoveryLogic:Preserve(storageContext, storageContext.originalRoots)
 			if not backup.ok then return { ok = false, code = backup.code, transacts = 0 } end
 			if not isvalid(self) or not isvalid(self.Entity) then return { ok = false, code = "BOOTSTRAP_OWNER_GONE", transacts = 0 } end
 			local storageObservation = nil
 			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"BOOTSTRAP_WRITE", "TransactSetAndWait", batch.values, 0, "", 1) end)
+				"BOOTSTRAP_WRITE", "TransactSetAndWait", physical.values, 0, "", 1) end)
 			batch.ownerWriteAttempted = true
-			local code, committedKeys = storageContext.storage:TransactSetAndWait(batch.values)
+			local code, committedKeys = storageContext.storage:TransactSetAndWait(physical.values)
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
-			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, code, committedKeys, 1)
+			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(physical, code, committedKeys, 1)
+			if outcome.ok then
+				_PersistenceAccountLayoutLogic:Acknowledge(storageContext.layout, physical, committedKeys)
+				log("DE-PERSIST ACCOUNT_LAYOUT_COMMITTED logical=" .. tostring(#batch.keys) .. " physical=" .. tostring(#physical.keys))
+			end
 		end
 		self.LoginBootstrapWriteCalls += (outcome.transacts or 0)
 		return outcome
@@ -221,7 +227,8 @@ script PlayerDBManagerComponent extends Component
 		end
 		local payloads = loaded.payloads
 		storageContext.originalPayloads = {}
-		for key, raw in pairs(payloads) do storageContext.originalPayloads[key] = raw end
+		for key, raw in pairs(loaded.physicalValues) do storageContext.originalPayloads[key] = raw end
+		storageContext.originalRoots = loaded.physicalRoots
 		local migrated = self:MigrateBootstrapPayloads(storageContext, payloads, keys, legacyKeys, player.ProfileCode)
 		if not migrated.ok then
 			self:FailLoad(migrated.code)
@@ -251,6 +258,7 @@ script PlayerDBManagerComponent extends Component
 			self:FailLoad("HYDRATE_FAILED")
 			return
 		end
+		self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")._T.accountLayout = storageContext.layout
 		self:SupportFinalizeBootstrapSuccess(keys, migratedKeyCount, staged.schemaMigration)
 	end
 
@@ -289,6 +297,8 @@ script PlayerDBManagerComponent extends Component
 		if not publicOwner.ok then
 			return { ok = false, code = publicOwner.code }
 		end
+		local layoutKeys = _PersistenceAccountLayoutLogic:MigrationKeys(storageContext.layout)
+		self:StageBootstrapWrites(batch, decodedPayloads, layoutKeys, "accountLayout")
 		-- No storage write is allowed until EVERY resulting domain passed its semantic validator.
 		if not self:HydrateDomains(decodedPayloads) then
 			return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" }
