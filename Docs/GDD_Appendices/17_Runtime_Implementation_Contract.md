@@ -80,6 +80,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 파견 시 소대, dungeon, 지침과 경쟁 roster를 snapshot으로 고정한다. 완료 예정 시각을 기다리는 방식은 사용하지 않는다.
 - 화면을 닫거나 다른 메뉴로 이동해도 이미 시작한 서버 Job·정산 상태는 유지된다.
 - 시작 시 고정 snapshot과 RUNNING Job을 저장한다. LiveAutoExplorationApplicationLogic이 같은 탐험 core를 한 행동씩 실행하고 일반 진행은 서버 메모리 반영 뒤 공개 상태와 전투 기록을 전달한다. 변경분은 30초 주기·업무·퇴장 시 저장하고 종료·수동 전환·정산은 즉시 저장한다. 미확인 전투 동안 다음 행동은 차단된다. 접속 종료·화면 이탈 중에는 현재 상태에서 대기한다. 서버 장애 시 마지막 성공한 체크포인트로 돌아가 이어간다. 종료 및 재생 확인 후 CLAIMABLE 정산은 확정된 체크포인트를 사용한다.
+- 신규 자동 탐험은 `LIVE_JOURNAL_V1` 기준본과 결과 변경분을 사용한다. 8구간/총 8청크에서 재정리하고 인코딩 상한은 기존 분리 저장으로 전환한다. 출발 입력·진행·전투·정산 결과의 논리 값은 보존하며 미확인·누락 저장본을 재생성하지 않는다. 완료 상세의 구조 사전은 독립 보관하고 구형 Reader 및 ACK/7일 보관 수명을 유지한다.
 - 결과 수령은 정산과 RunHistory 반영을 한 번만 수행한다.
 - 신규 live 작업은 `AUTO_TAKEOVER`로 같은 run·고정 입력·HP·보급·화물을 수동 인계한다. 미확인 전투가 있으면 전환을 예약하고, 다른 ActiveRun이 있으면 거절한다. 리그 인계는 현재 경기 모드 변경까지 같은 UoW로 저장한다. live 미정산 작업 취소는 시작 에너지를 환불하지 않고 저장 성공 뒤 체크포인트를 정리하며, 기존 비-live 작업만 종전 시작 에너지 환불 규칙을 유지한다.
 - 기존 자동 저장은 소대별 Job 구조로 migration한다.
@@ -140,19 +141,19 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 ## 9. 저장과 복구
 
-- PlayerDBManager가 로그인 때 stable key를 일괄 로드한다.
+- PlayerDBManager가 로그인 때 구형 주소를 포함한 13개 stable key를 한 BatchGet으로 조회하고 `PersistenceAccountLayoutLogic`이 물리 묶음을 논리 도메인으로 확장한다. 변환된 계정의 권위 루트는 10개이며 형식 손상 시 구형 잔존 키로 fallback하지 않는다.
 - hydrate·migration 이후 LoadComplete/LoadSucceeded를 설정하고, Run lock 복구 저장·로그인 훅까지 성공한 뒤 RequestReady로 외부 요청 gate를 연다.
 - 로그인 Registry는 DBManager가 전달한 유효성·로드 성공 조건을 실행 시작 전과 각 훅 완료 뒤 확인한다. 훅 저장 실패로 계정이 차단되면 뒤 훅과 autosave 등록·LOAD_OK를 생략하고 원래 terminal 실패를 유지한다. 훅 실행 중 RequestReady=false 자체는 실패가 아니다.
 - ProfileCode 저장소와 UserId 구주소 저장소의 일괄 조회·페이지 조회 오류에는 같은 서버 로드 재시도 정책을 적용한다. 크레딧 소진(1000005), 시도 상한, 비활성 대기 정책은 종료하며 부분 계정·payload 해석 오류를 자동 재시도하지 않는다.
 - setter는 dirty와 SaveGeneration을 증가시킨다.
-- checkpoint와 autosave는 변경 key만 저장한다.
+- checkpoint와 autosave는 변경된 논리 도메인을 선택한다. PlayerCore+Resources와 QuestProgress+AchievementProgress+GameplayFactOutbox 묶음 안의 미선택 멤버는 마지막 성공 저장본으로 채우며 현재 dirty 메모리를 함께 확정하지 않는다.
 - 새 수동 `StartRun`은 사전 검증 이후, 이전 CLAIMED run과 연결된 미확인 리그 결과를 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 ActiveRun을 교체한다. 이미 메모리에서만 복구된 pendingSettlement도 포함하며 보존 저장 실패 시 기존 완료 run을 유지한다. 불확실한 네이티브 저장은 기존 계정 차단·재접속 재로드를 따른다.
-- Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 key를 원자 저장한 뒤 전체 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
-- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`는 실제 최종 키가 하나이며 영수증이 없는 `Resources`의 AUDIO_SETTINGS/DISPLAY_SETTINGS/MUTATION_CONFIG와 `PendingJobs`의 SCOUT_PREFERENCE/AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER와 `ActiveRun`의 MANUAL_COMMAND를 단일 값 Batch로 저장한다. 경제 이력 changeCount=0과 운영 영수증 없음도 필수다. 수동 명령의 진행·RNG·화물·버전·중복 방지 표식은 한 값에 함께 확정하며 취소·환불·정산은 제외한다. AUTO_TAKEOVER의 한 키 경로는 미확인 전투의 전환 예약뿐이며 실제 인계는 PendingJobs·ActiveRun·Characters(+League)의 Transact를 유지한다. 같은 전투에 이미 전환을 예약한 반복 요청은 버전/ActiveRun 검증 후에만 no-op 응답한다. 다른 이유·키·추가 참여자·유료 영수증은 Transact다. 단일 Batch에도 전체 ACK·generation 대조·불확실 결과 차단과 UoW 메모리 복원을 동일하게 적용한다. 요청자가 저장 모드를 선택할 수 없으며 정산·지급 원자성은 완화하지 않는다.
+- Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 논리 도메인을 물리 키로 변환해 원자 저장한 뒤 전체 물리 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
+- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`는 묶음 변환 전 선택한 논리 키가 하나이며 영수증이 없는 `Resources`의 AUDIO_SETTINGS/DISPLAY_SETTINGS/MUTATION_CONFIG와 `PendingJobs`의 SCOUT_PREFERENCE/AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER와 `ActiveRun`의 MANUAL_COMMAND를 단일 값 Batch로 저장한다. Resources 단독 변경의 물리 값은 PlayerCore 묶음이고, 미선택 PlayerCore는 확정본을 유지한다. 경제 이력 changeCount=0과 운영 영수증 없음도 필수다. 수동 명령의 진행·RNG·화물·버전·중복 방지 표식은 한 값에 함께 확정하며 취소·환불·정산은 제외한다. AUTO_TAKEOVER의 한 키 경로는 미확인 전투의 전환 예약뿐이며 실제 인계는 PendingJobs·ActiveRun·Characters(+League)의 Transact를 유지한다. 같은 전투에 이미 전환을 예약한 반복 요청은 버전/ActiveRun 검증 후에만 no-op 응답한다. 다른 이유·키·추가 참여자·유료 영수증은 Transact다. 단일 Batch에도 전체 ACK·generation 대조·불확실 결과 차단과 UoW 메모리 복원을 동일하게 적용한다. 요청자가 저장 모드를 선택할 수 없으며 정산·지급 원자성은 완화하지 않는다.
 - UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
 - 13개 payload 소유자는 공유 읽기 캐시 `GetData()`와 분리된 명령 사본 `CreateWorkingCopy()`를 제공한다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 자격 검사 전에 공유 캐시의 주기·milestone을 계산하며, UoW 시작 전 거절에는 rollback이 실행되지 않는다. 이후 `BuildSnapshot`은 재계산 변화가 없으면 `Store`를 생략할 수 있다. 저장된 진행·facts·core에서 파생한 캐시 계산과 실제 수령의 `Store`·UoW Commit을 구분한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
 - UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave()`를 호출한다. Closing으로 신규 작업을 차단한 뒤 진행 중 계정 작업·저장·bootstrap을 최대 30초 기다리고 남은 dirty key를 재수집해 최종 저장한다. timeout·최종 저장 실패는 오류로 기록하며, 이미 진행 중인 요청을 취소했다고 처리하지 않는다. 강제 종료의 저장 보장으로 해석하지 않는다.
-- success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
+- 물리 success key를 그 쓰기에서 선택한 논리 도메인으로 매핑한 뒤 저장 당시 generation도 일치할 때만 dirty를 해제한다. timeout·불완전 ACK는 확정본 cache를 갱신하지 않고 기존 안전 차단을 유지한다.
 - `LIVE_INLINE_V1/V2/V3` reader는 항상 유지하고 writer만 `InlineSessionWritesEnabled`로 제어한다(기본 true). V2는 정확히 같은 고정 입력을, V3는 누적 의사결정·완료 파티 전투 기록도 별도 불변 본문으로 분리한다. 기록은 잘라내거나 재시뮬레이션하지 않으며 8구간/총 8청크 한도를 넘으면 새 전체 본문으로 합친다. 선택한 inline 원문은 다른 모든 작업을 포함한 최종 PendingJobs 한 값과 같이 커밋하며, 저장 확인 전에는 이전 저장본이 참조하는 본문을 삭제하지 않는다. 일반 진행 결과는 서버 메모리에서 응답한다. 소유 저장 제출 전 실패는 그 호출에서 만든 미게시 본문만 정리한다. 실제 native 제출 여부의 서버 로컬 객체 witness는 정리 판단에만 사용하며 인스턴스 간 fencing 증거가 아니다. 제출 이후 timeout/불완전 ACK/예외는 본문을 보존하고 기존 안전 차단으로 처리한다. 다른 작업 때문에 owner가 커지면 inline 본문들을 먼저 불변 main으로 외부화한 뒤 owner를 확정하며 세대가 바뀐 초안으로 덮어쓰지 않는다.
 - DataStorage를 전투 내부 tick·렌더링 OnUpdate·짧은 animation timer에서 직접 호출하지 않는다. 자동 `AUTO_STEP`은 서버 탐험 행동 단위 요청으로, 일반 행동 상태는 메모리에 반영하고 변경분을 주기 체크포인트에 저장한다. 저장 참조와 크기 제한은 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 재접속 시 수동 정지점, 소대별 자동 Job, 정산 대기 상태를 복구한다.

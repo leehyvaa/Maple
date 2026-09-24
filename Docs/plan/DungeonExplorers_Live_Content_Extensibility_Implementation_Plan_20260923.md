@@ -636,7 +636,7 @@ P02와 P01, P07은 파일 소유권을 분리해 병렬 처리할 수 있다. `D
 
 `RUN04`: 자동 시작→체크포인트→V2 복구→수동 인계→정산→시작 버전이 현재 상수로 바뀌지 않음.
 
-`RUN05`: 정의 누락/미지원 policy/손상 참조→원래 payload·체크포인트·에너지·보상 보존, SAVE 성공 오표기 없음.
+`RUN05`: 정의 누락/미지원 policy/손상 참조→원래 payload·체크포인트·에너지·보상 보존, SAVE 성공 오표기 없음. 구현된 범위는 배치 버전 유무와 무관하게 미지원 nonempty `patchPolicyId`와 nil이 아닌 비문자열 policy를 `MigrateToCurrent`가 `RestorePayload` 전에 거절하는 것이다. 손상 layout·참조 거절은 아직 닫히지 않았고, `nodeLayoutVersion`이 없고 정책이 빈/`LEGACY_UNKNOWN`이면 기존 `layoutRecoveryRequired` 이관을 유지한다.
 
 `RUN06`: 신규 부가 필드 없는 구형 run→미상 표기를 유지하면서 기존 지원 복구 수행.
 
@@ -677,6 +677,8 @@ P02와 P01, P07은 파일 소유권을 분리해 병렬 처리할 수 있다. `D
 최종 제품 데이터에는 새로운 플레이 콘텐츠를 남기지 않는다. 고유/일반 스킬의 기존 이름·매개변수·효과, 장비 능력치·가격·드롭 확률, 던전 보상·경험치, 계정 최초 지급은 기준선과 동일해야 한다. 허용 차이는 정본 위치, 신규 확장 열/메타데이터, 명시된 오류 처리 및 누락된 보유 소모품 표시/기존 사용 흐름 연결이다. 다만 사용자가 승인한 MON06 우선 조건에 따라, **새 몬스터 전투에서는 드롭 스킬북과 플레이어 장착이 같은 정의를 실행한다.** 기존 몬스터 별도 패턴을 이 정의로 교체하면서 달라지는 전투 수치·대상·RNG 소비는 의도된 변경으로 전후 차이를 기록한다. 이미 저장된 run은 시작 당시 전투 명세를 유지한다.
 
 MON07 부분 실측(2026-09-24, Maker의 계정 저장 없는 합성 전투, 주황버섯 1개체·동일 파티/seed=12345): 신규 공통 스킬북 경로는 `skill_monster_mon_orange_mushroom` 3회 사용, 파티 피격 93, RNG 인덱스 64, cue 131개였다. 구형 저장 run 방식의 `leap` 명세는 5회 사용, 파티 피격 121, RNG 인덱스 70, cue 141개였다. 두 경우 모두 PARTY 승리다. 이는 의도된 차이의 한 표본이며 전체 106종 전후 비교를 대신하지 않는다.
+
+추가 호스트 회귀 `monster_book_effect_delivery_regression.py`는 현행 106종 모두를 동일한 합성 파티/seed의 실제 전투 루프에서 구형 패턴과 신규 스킬북 경로로 각각 실행해 ID별 승패·피격·HP·MP·RNG·시전 횟수를 기록했다. active 93종과 passive 13종을 포함하며, 승패 4종·피격 74종·HP 87종·RNG 78종·시전 횟수 94종에서 차이가 났다. 짧은 합성 전투라 모든 장기 효과나 Maker 애니메이션의 검증은 아니다.
 
 ---
 
@@ -857,9 +859,23 @@ Maker/실제 배포 검증이 남았으면 위 완료 표현 뒤에 **“Maker/�
 
 ### 18.1 2026-09-24 검토 상태
 
-위 완료 게이트는 아직 닫히지 않았다. MON06은 신규 몬스터 명세의 `bookSkillId`가 실제 전투에서 플레이어와 동일한 스킬북 정의를 사용하도록 수정했다. 호스트 회귀에서 106종 조립과 신·구 저장 명세 분리를 확인했고, Maker Refresh/Build/Play 후 계정 저장 없는 주황버섯 합성 전투를 실행했다. §14.3의 MON07 수치는 한 사례만 측정했다. 기존 106종 전체 전후 전투 비교, 실제 계정·배포 검증은 미실행이다.
+위 완료 게이트는 아직 닫히지 않았다. MON06은 신규 몬스터 명세의 `bookSkillId`가 실제 전투에서 플레이어와 동일한 스킬북 정의를 사용하도록 수정했다. 호스트 회귀에서 106종 조립·실행, 신·구 저장 명세 분리, 106종의 짧은 합성 전투 전후 차이를 확인했다. Maker Refresh/Build/Play 후 계정 저장 없는 주황버섯 합성 전투 1건은 실행했으나, 추가 107번째 리소스의 실제 Maker 애니메이션과 실계정·배포는 미검증이다. 기존 10계열×5단계는 기준 커밋 `14a6978f`의 전투·카탈로그 코드와 각각 241틱 동안 피해·회복·HP/MP·RNG·전승·기여도를 비교해 50건 일치를 확인했다. 격리된 원장 N/2N 모델 계정의 로드·목록·조회 수와 Inventory/Resources 저장 바이트도 측정했으나 라이브 부하나 전체 계정 payload는 아니다.
 
-이번 확장 집중 회귀와 세 생성기의 `--check`는 통과했다. `run_architecture_review.cjs --suite exploration`과 `audit_release.cjs`는 모두 종료 코드 1이므로 전체 회귀/릴리스 감사를 통과했다고 보고하지 않는다. 릴리스 감사가 비제품 `tools/msw/balance/runs/`의 과거 후보 복사본을 제품 도구로 검사하는 오류를 제외한 뒤에도 실패 1,724건이 남았다. 탐험 그룹에는 전투 연출, 침략, 변이, 호스트 전투 스텁 등 별도 실패가 있다. 재개 시 실패 목록을 기준선과 분리해 수정하고, 관련 그룹·`--suite core`·인자 없는 전체 실행 및 릴리스 감사를 소스 변경 후 다시 회수해야 한다. 커밋·게시·실계정 쓰기는 하지 않는다.
+ITEM05 호스트 경로: 빈 roster의 `SupportRender`는 `GROWTH_ITEMS`에서 반환하지 않고 `SupportRenderGrowthItems` → `BuildGrowthItemView` → 그리드/상세 프레젠터로 계정 MATERIAL/CONSUMABLE을 만든다. 대원이 필요한 사용은 `disabledReason=CHARACTER_REQUIRED`이며 사용 버튼과 `UseSelectedGrowthSlot`이 요청을 보내지 않는다. 2026-09-24 Maker Stop→Refresh→Build(오류 0, 경고 43)→Play에서 `OPEN_MANAGEMENT` 전환 완료·MODAL/MANAGEMENT 소유권을 확인했다. 클라이언트 메모리의 빈 roster fixture로 `mastery_stone=3` 소비품 슬롯 표시, `CHARACTER_REQUIRED`, 사용 버튼 비활성 및 `dimension_crystal_fragment=7` 재료 슬롯 표시를 확인하고 원래 스냅샷을 복원했다. 사용/지급 RPC는 호출하지 않았다. 그러나 Play 도중 프로젝트의 `PERIODIC_5M_SERIALIZED` 자동저장이 `keys=1`로 1회 성공했으므로 **실계정 쓰기 없음이라고 주장할 수 없다**. 이를 감지한 뒤 Play를 중단했다. `GrantStarter`의 `AddWalletOnce` 인자는 `scout_ticket`·`scout_instant_ticket`뿐이며 폐기 치료제/가속권 판매 메서드는 제품에 없다.
+
+RUN07 격리 호스트 회귀는 현재 `ACTIVE_RUN_TEXT_KEYS_4` codec에서 시작 버전·bundle/policy 6필드의 encode/decode·cold JSON 재로드 보존과 기존 alias 1,207개의 전후 불변을 확인했다. 모델 run 논리 371B·저장 439B이며 실제 대형 run 용량·DataStorage 저장 검증은 아니다.
+
+RUN05 호스트 회귀는 `nodeLayoutVersion` 유무와 무관하게 미지원·비문자열 policy를 원본 JSON·체크포인트·에너지·보상 영수증을 바꾸지 않고 거절하며, nil/빈 값/`LEGACY_UNKNOWN` 구형 이관을 보존한다(10/10 통과). 손상 layout·참조와 실제 bootstrap/저장 경로는 별도 미검증이다.
+
+EQ 추가 호스트 회귀는 실제 `EquipmentCatalogLogic:EnsureLoaded`·`ValidateCatalog`를 현재 72개 enabled 장비 행에 실행한 뒤 전부 `Get`·`BuildInventoryItem`으로 생성했다(장비 파일 13/13 통과). 별도 호스트 시험은 72개 Inventory JSON 왕복과 슬롯별 대표 3개 장착·재로드·전투 보너스를 다룬다. 기준 커밋 대비 72개 전수 옵션 의미 동등성과 `dropEnabled=true` 52개의 장착·재접속·전투/탐험 결과 전수 비교는 아직 아니다.
+
+DUN 추가 던전의 호스트 회귀는 6/6 통과했다. 새 회귀는 실제 서버 `RequestStartRun` 입구에서 스쿼드 검증, 에너지 10 차감·run 잠금, `MANUAL_DISPATCH` 저장, `enabled=false` 후 기존 run의 cold `Hydrate`·동결 배치 유지와 신규 시작 거절을 확인한다. 테스트 계정·저장소·그래프는 호스트 포트/격리 fixture이므로 Maker의 실제 서버·DataStorage 검증으로 확대하지 않는다. 다중 행 `+=`를 처리하도록 호스트 mLua 추출기를 보완하고 경계 회귀도 추가했다.
+
+이번 확장 집중 회귀, 두 생성기의 `--check`와 던전 정본 감사는 통과했다. 관련 그룹, `run_architecture_review.cjs --suite core`, 인자 없는 전체 실행 및 `audit_release.cjs`는 종료 코드 1이므로 통과했다고 보고하지 않는다. 2026-09-24 재실행 시 전체 회귀는 217개 파일 중 176개 통과·41개 실패였고, 릴리스 감사는 1,726건 실패였다. 병행 진행 중인 크레딧/저장소 변경의 실패와 기존 전투·연맹·UI·아키텍처 실패를 이번 확장 회귀 통과와 구분한다. 자동 시작→실제 체크포인트→V2 cold 복구→수동 인계의 RUN04 전체 연결, Maker 추가 리소스 애니메이션 및 전체 회귀/감사 통과는 여전히 미완료다. 실제 미사용 파란 달팽이 `mob/0100101.img`의 stand/move/hit/die animationclip은 Maker에서 각각 1/4/1/3프레임으로 로드됐으나, 107번째 몬스터의 전체 조립·재생 검증은 아니다. 소스가 병행 변경되는 동안 얻은 전체 결과를 고정된 최종 스냅샷으로 보지 않는다. 커밋·게시·수동 실계정 쓰기는 하지 않았지만, 위 Play 세션에서 주기 자동저장 1회가 발생했다.
+
+ITEM05 수정 후 재실행한 UI 그룹은 26/27(기존 live-auto 가방 1건 실패), lifecycle 그룹은 19/23(캐릭터 원장·출정 비용·승급 관련 4건 실패)으로 exit 1이다. 릴리스 감사 실패 건수는 수정 전후 모두 1,726건이며 수정한 UI 로직에 걸린 위반 건수는 21건으로 증가하지 않았다. 집중 UI/폐기 아이템 회귀는 각각 5/5 통과했다.
+
+RUN05 보강 후 재실행한 exploration 그룹은 40/51 파일 통과·exit 1이다. 이 그룹의 확장 집중 파일(MON06/MON07, 던전, 10×5 고유 스킬, 기믹, 진행 중 run)은 통과했고, 전투 표시·침략·변이 등 다른 파일 11개는 실패했다. 이 결과도 병행 수정 중인 작업 트리의 호스트 실행이며 Maker 또는 고정 릴리스 스냅샷 검증은 아니다.
 
 ## 19. 에이전트용 시작 프롬프트
 

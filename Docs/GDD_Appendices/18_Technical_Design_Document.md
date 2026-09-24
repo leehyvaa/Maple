@@ -536,9 +536,13 @@ UserLeaveEvent
 
 `BufferExplorationEnabled=true`에서 단일 도메인의 일반 수동 명령·미종료 AUTO_STEP/ACK는 서버 메모리에 반영하고 dirty 세대를 남긴다. 30초 주기 및 UserLeaveEvent에서 저장하며, 업무 원자 저장에도 dirty ActiveRun/PendingJobs를 포함한다. 출정 비용·종료·정산·수동 전환·계정 영수증은 지연하지 않는다. 아래 단일 키 Batch 규칙은 실제 영속화할 때 적용한다. 원자 저장의 검증·소유권·실패 처리는 유지하되, 최종 키 하나/영수증 없음 조건의 설정 4종(AUDIO_SETTINGS, DISPLAY_SETTINGS, MUTATION_CONFIG, SCOUT_PREFERENCE)과 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER 및 ActiveRun의 MANUAL_COMMAND를 coordinator의 키별 allowlist에 따라 단일 Batch로 저장한다. 경제 이력 changeCount=0과 운영 영수증 없음도 검사하며 수동 취소·환불·정산은 제외한다. AUTO_TAKEOVER의 한 키 저장은 미확인 전투 중의 예약이며, ACK 후 실제 인계는 PendingJobs·ActiveRun·Characters(+League)를 Transact로 확정한다. 현재 버전/ActiveRun 검증 뒤 같은 전투의 이미 켜진 예약은 반복 변경·저장을 생략한다. 다른 키·여러 참여자·미검토 이유·결제는 Transact다.
 
-기본 true인 `InlineSessionWritesEnabled`가 켜져 있으면, AUTO_STEP/ACK의 준비된 main 원문을 LIVE_INLINE_V1, 고정 입력을 분리한 LIVE_INLINE_V2 또는 진행 기록도 분리한 LIVE_INLINE_V3로 최종 PendingJobs에 넣어 별도 main 저장/삭제를 줄일 수 있다. 원문 `min(49152, InlineSessionBodyLimitBytes)`B(writer 기본 49152)·복원 논리 196608B·전체 owner 경고/최대 한도 및 다른 작업 비용을 모두 검사한다. 최종 owner 값의 비용이 별도 owner 최소 1 + main 비용보다 이미 작거나 같으면 선택 결과가 달라질 수 없으므로 비교용 두 번째 전체 JSONEncode만 생략한다. 큰 다른 작업이 있으면 기존 정확한 omitted-reference 비교를 실행한다. 실제 값·필드·receipt·validation을 생략하지 않는다. 영속화의 replay 선저장 → owner 확인 → 저장 캐시 갱신 → 이전 참조 정리와 기존 행동 주기를 유지한다. 일반 진행 응답은 서버 메모리를 사용한다. reader는 writer를 32768로 낮추거나 끄는 롤백에도 49152B까지 검증한다. PendingJobs 경고/최대 한도 자체는 변경하지 않는다.
+기존 저장 및 journal 용량 초과 전환 경로에서는 기본 true인 `InlineSessionWritesEnabled`가 켜져 있으면, AUTO_STEP/ACK의 준비된 main 원문을 LIVE_INLINE_V1, 고정 입력을 분리한 LIVE_INLINE_V2 또는 진행 기록도 분리한 LIVE_INLINE_V3로 최종 PendingJobs에 넣어 별도 main 저장/삭제를 줄일 수 있다. 원문 `min(49152, InlineSessionBodyLimitBytes)`B(writer 기본 49152)·복원 논리 196608B·전체 owner 경고/최대 한도 및 다른 작업 비용을 모두 검사한다. 최종 owner 값의 비용이 별도 owner 최소 1 + main 비용보다 이미 작거나 같으면 선택 결과가 달라질 수 없으므로 비교용 두 번째 전체 JSONEncode만 생략한다. 큰 다른 작업이 있으면 기존 정확한 omitted-reference 비교를 실행한다. 실제 값·필드·receipt·validation을 생략하지 않는다. 영속화의 replay 선저장 → owner 확인 → 저장 캐시 갱신 → 이전 참조 정리와 기존 행동 주기를 유지한다. 일반 진행 응답은 서버 메모리를 사용한다. reader는 writer를 32768로 낮추거나 끄는 롤백에도 49152B까지 검증한다. PendingJobs 경고/최대 한도 자체는 변경하지 않는다.
 
-진행 기록은 `ExplorationCheckpointStorageLogic.PackRunRecords/ExpandRunRecords`가 이전 trace의 정확한 prefix와 변경된 완료 파티 리플레이만 분리·복원한다. `runRecordManifest`의 최대 8구간/총 8청크 한도를 넘으면 새 전체 본문으로 합치며 이전 저장본은 소유 저장의 성공 확인까지 보존한다. `PrepareSettledInline`은 AUTO_SETTLEMENT의 2배 과금 절감이 본문 선저장 비용보다 클 때만 완료 checkpoint를 물리 참조로 바꾼다. 자동 정산의 `PrepareDrain`은 QuestProgress·AchievementProgress·GameplayFactOutbox 참여자 소유권을 확인한 뒤 원본 보상 UoW 안에서 사실을 반영한다. 오류 시 전체 UoW를 복원하고 비활성 기능의 사실은 pending으로 보존한다. 30초 시도 주기·게임 진행·기록 보관 기간·보상 원자성은 유지한다.
+기존 분리 저장의 진행 기록은 `ExplorationCheckpointStorageLogic.PackRunRecords/ExpandRunRecords`가 이전 trace의 정확한 prefix와 변경된 완료 파티 리플레이만 분리·복원한다. `runRecordManifest`의 최대 8구간/총 8청크 한도를 넘으면 새 전체 본문으로 합치며 이전 저장본은 소유 저장의 성공 확인까지 보존한다. `PrepareSettledInline`은 AUTO_SETTLEMENT의 2배 과금 절감이 본문 선저장 비용보다 클 때만 완료 checkpoint를 물리 참조로 바꾼다. 자동 정산의 `PrepareDrain`은 QuestProgress·AchievementProgress·GameplayFactOutbox 참여자 소유권을 확인한 뒤 원본 보상 UoW 안에서 사실을 반영한다. 오류 시 전체 UoW를 복원하고 비활성 기능의 사실은 pending으로 보존한다. 30초 시도 주기·게임 진행·기록 보관 기간·보상 원자성은 유지한다.
+
+`JournalStartsEnabled=true`인 신규 자동 탐험은 `ExplorationJournalStorageLogic`의 `LIVE_JOURNAL_V1`을 사용한다. 출발 snapshot과 초기 진행을 한 기준본으로 저장하고 이후에는 서버가 확정한 변경 값·새 기록만 불변 본문에 추가한다. 같은 전투 값은 코덱 사전에서 한 번만 저장하며 복원 시 독립된 게임 상태를 만든다. 최대 8구간/총 8청크 전에 전체 기준본을 다시 저장한다. 30초 주기·업무·퇴장 저장, 즉시 정산 및 보상 원자성은 바꾸지 않는다. 새 본문 성공 → PendingJobs 참조 확정 → 이전 참조 차집합 정리 순서를 지킨다. 복원은 현재 카탈로그 재계산 없이 확정한 값만 적용하며 잘못된 순서·다른 job·누락·사전 오류를 거절한다. 인코딩 상한은 출발 snapshot까지 보존한 뒤 기존 분리 Writer로 전환하고, 읽기/저장 실패는 이 전환으로 숨기지 않는다. 시작 플래그를 꺼도 이미 생성한 journal Reader/Writer는 유지한다.
+
+완료 상세는 독립 `EXPLORATION_ARCHIVE_PACKET_V1` 사전 본문을 가격 비교 후 선택한다. `DecodeArchive`와 복구 snapshot 수집이 같은 엄격한 사전 decoder를 사용하며 보관 기한·영수증·공유 리플레이 reader는 유지한다. 부상 정산은 `SupportApplyResolvedCombatInjuries`의 정렬된 키 순회로 보고서 재현성을 보장한다.
 
 `DiagnosticLogLogic`은 직접 storage 호출·페이지의 키별 바이트/추정 크레딧/호출과 완료/오류/지연을 최대 128개 기본 버킷 안에서 관측한다. `ReportStorageMetrics`의 누적 로그와 `StorageMetricsSnapshot` JSON은 `tools/msw/storage_credit_report.cjs`로 오프라인 분석한다. 인스턴스/세대별 반복 덤프를 중복 합산하지 않으며 기간이 맞지 않는 창의 분당 소비를 임의 합치지 않는다. `--users`는 운영자가 준 월드 전체 접속자 수의 독립 그룹 예산 시나리오일 뿐 운영 합격·잔액 증거가 아니다. 계측은 추가 DB 요청을 하지 않고, native 결과를 바꾸지 않도록 격리한다. 캐시·정리·재시도까지 포함한 실제 출시 부하/지연 검증은 별도 배포 관문이다.
 
@@ -1328,7 +1332,7 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 
 - `ExplorationBattleReplayPersistenceLogic`은 일반 수동 전투 결과와 재생 기록을 서버 메모리에 함께 보관한다. ActiveRun을 영속화할 때 기록을 먼저 저장하고 `pendingBattle` 참조와 HP·화물을 함께 확정한다. 이전 저장본이 참조하는 기록은 ACK를 반영한 ActiveRun 저장 확인 후 삭제한다. 복구한 미확인 기록은 처음부터 재생하며 같은 시드로 전투를 다시 계산하지 않는다. 서버 장애로 체크포인트 이후 행동 자체가 되돌아간 경우는 해당 저장 상태에서 진행한다.
 - `LiveAutoExplorationApplicationLogic`은 출발 시 `RUNNING` 세션을 저장하고 `AUTO_STEP`마다 서버 탐험 행동 하나를 메모리에 반영한다. 변경된 진행은 30초 주기로 저장하며 종료는 즉시 저장한다. 내부 전투 tick마다 저장하는 구조가 아니다. 다음 STEP의 서버 최소 간격은 1000ms, 정상 클라이언트 요청 간격은 응답 후 1.25초다. 미확인 전투·화면 이탈·접속 종료 중에는 다음 행동을 진행하지 않는다.
-- `SaveSession`은 전투 이력을 별도 `battleReplayCheckpoint`로 저장하고 새 전투가 없는 행동·ACK에서 참조를 재사용한다. 큰 이전 본문은 `battleReplaySegments`로 보존하고 새 tail만 쓸 수 있으며, 합계 8청크/닫힌 7구간 한도에서는 전체 이력으로 합친다. 영속화 때 main 성공→PendingJobs 확인→저장 cache 갱신→이전 참조 차집합 정리 순서를 지킨다. `LoadSession`은 manifest 검증 뒤 한 배치로 이력을 읽고 작업 ID·순서·개수를 확인한다. 동일 player `lastCombatReplay`는 exact 비교 후 물리적 중복만 제거하고, 읽기에서 독립된 원문을 복원한 뒤 후속 행동·수동 인계에 전달한다. 기존 인라인/누적/구간 reader와 중복 본문 reader는 writer 비활성화 시에도 남는다. 자세한 저장 형식과 reader-first 플래그는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
+- 기존 분리 저장 경로의 `SaveSession`은 전투 이력을 별도 `battleReplayCheckpoint`로 저장하고 새 전투가 없는 행동·ACK에서 참조를 재사용한다. 큰 이전 본문은 `battleReplaySegments`로 보존하고 새 tail만 쓸 수 있으며, 합계 8청크/닫힌 7구간 한도에서는 전체 이력으로 합친다. 영속화 때 main 성공→PendingJobs 확인→저장 cache 갱신→이전 참조 차집합 정리 순서를 지킨다. `LoadSession`은 manifest 검증 뒤 한 배치로 이력을 읽고 작업 ID·순서·개수를 확인한다. 동일 player `lastCombatReplay`는 exact 비교 후 물리적 중복만 제거하고, 읽기에서 독립된 원문을 복원한 뒤 후속 행동·수동 인계에 전달한다. 기존 인라인/누적/구간 reader와 중복 본문 reader는 writer 비활성화 시에도 남는다. 자세한 저장 형식과 reader-first 플래그는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - `AUTO_TAKEOVER`는 미확인 전투가 있으면 예약한다. 확인 후 미종료 탐험의 `PendingJobs` 제거·`ActiveRun`·`Characters`를 함께 commit하고, 리그는 `League.pendingMatch.progressMode`와 수동 시작 action 연결까지 포함한다. 같은 ID·HP·보급·화물·게이지·입력을 유지하며 진행권·에너지를 다시 소비하지 않는다. 다른 활성 수동 Run이 있으면 거절하고 종료된 자동 Run은 자동 정산한다.
 - 신규 live 작업의 claim은 완료 체크포인트에서 정산 결과를 만들며 탐험을 재시뮬레이션하지 않는다. 기존 비-live 작업과 챔피언십의 일괄 계산 경로는 유지한다.
 - 작은 자동 정산 기록은 기존 단일 `auto-snapshot:*` 값을 사용한다. 큰 기록은 `AutoSnapshotRetentionLogic`이 같은 키에 schemaVersion=3 manifest를 저장하고 원문은 schemaVersion=1 봉투 안에서 분할 저장한다. 조회 반환 형식은 기존 상세와 같다. 정확한 키·바이트 한도·청크 검증·삭제 순서는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
@@ -1992,7 +1996,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### 36.3 공식 메일 package 평가
 
-공식 mail-package의 수신/읽음/만료 데이터 계약을 참고하되, 현재 프로젝트는 DefaultPlayer `PlayerMail`과 독립된 `PersistenceDomainData` 기반 13-key 저장 관리자를 이미 사용하므로 package 전체를 직접 부착하지 않는다. 프로젝트 native mailbox adapter가 동일한 읽음·만료 의미를 제공하고 기존 저장 hook 충돌을 피한다.
+공식 mail-package의 수신/읽음/만료 데이터 계약을 참고하되, 현재 프로젝트는 DefaultPlayer `PlayerMail`과 독립된 `PersistenceDomainData` 기반 13개 논리 도메인 저장 관리자를 이미 사용하므로 package 전체를 직접 부착하지 않는다. 프로젝트 native mailbox adapter가 동일한 읽음·만료 의미를 제공하고 기존 저장 hook 충돌을 피한다.
 
 ### 36.4 필수 검증
 
@@ -2033,11 +2037,11 @@ SpawnByModelId parent는 nil이 아니다.
 
 ## 39. 데이터 유지보수 계약
 
-- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 `PersistenceDomainData.csv`에 등록된 ProfileCode UserDataStorage의 13개 stable key(`PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory`, `QuestProgress`, `AchievementProgress`, `GeneralMail`, `GameplayFactOutbox`, `League`)에 기록한다. 영구 유료 차원 결정 영수증은 같은 UserDataStorage의 `PaidCrystalV1:*` 별도 키로 보존한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 `Resources.tutorialState`에 둔다.
+- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 `PersistenceDomainData.csv`에 등록된 ProfileCode UserDataStorage의 13개 논리 도메인(`PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory`, `QuestProgress`, `AchievementProgress`, `GeneralMail`, `GameplayFactOutbox`, `League`)에 기록한다. `PersistenceAccountLayoutLogic`은 PlayerCore+Resources와 QuestProgress+AchievementProgress+GameplayFactOutbox를 두 값에 묶고 나머지는 독립 저장하여 권위 루트 10개를 사용한다. 영구 유료 차원 결정 영수증은 같은 UserDataStorage의 `PaidCrystalV1:*` 별도 키로 보존한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 `Resources.tutorialState`에 둔다.
 - 화면 문구는 LocaleDataSet에 두고 저장 데이터에는 번역 완료 문장을 넣지 않는다. 알고리즘 계약은 코드에, 운영 중 바뀌는 밸런스 값은 CSV에 둔다.
 - 각 도메인 Catalog/Repository가 한 번 읽고 타입 변환·중복 ID·참조 무결성을 검사한다. `MasterDataRepositoryLogic`은 호환·준비도 조합 경계이며 모든 도메인의 신규 조회를 중앙으로 모으지 않는다. 도메인 로직이 `_DataService:GetTable()`을 반복 호출하거나 같은 표를 복제하지 않는다.
 - 로그인은 `BatchGetAndWait`, 주기·퇴장 저장은 재화 순증감이 없으면 dirty key의 `BatchSetAndWait`, 있으면 운영 이력을 동봉한 `TransactSetByInfoAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다. 일반 UoW 저장의 제한된 단일 키 Batch와 경제 Transact 구분은 §8.3을 따른다.
-- 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 변경한 도메인 집합을 명시해 원자 저장한다. 전체 계정 13개 key 저장은 의도적으로 `SaveEveryDomainAtomicAndWait`를 호출한 경우에만 허용한다.
+- 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 변경한 도메인 집합을 명시해 원자 저장한다. 전체 계정 13개 논리 도메인의 물리 루트 저장은 의도적으로 `SaveEveryDomainAtomicAndWait`를 호출한 경우에만 허용한다.
 - CSV 헤더와 안정 ID를 함부로 바꾸지 않고 참조 ID가 실제 행을 가리키는지 검증한다. 새 마스터는 담당 Catalog 로더·중앙 데이터 등록 정보·콘텐츠 참조 무결성 검증에 함께 등록한다.
 
 ## 배치 전투 책임 분리
@@ -2108,7 +2112,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### 영구 운영 기록·외부 수집 (2026-09-21)
 
-`PlayerSaveCoordinatorComponent`는 검토된 비재화 단일 키 Batch를 제외한 업무 원자 저장에 `opsjournal:<GUID>` 1개를 함께 확정한다. 유료 지급은 Resources·PlayerCore·PaidCrystalV1 영수증·opsjournal의 동일 TransactSetByInfoAndWait이며 기존 성공 키 전체 확인·불확실 저장 차단을 유지한다. 재화 변경 dirty 저장도 이 경로를 사용한다. 이력은 전체 숫자 잔액 경로의 거래별 순증감이고 원 요청의 모든 세부 행동/플랫폼 승인 내역은 아니다. UTC 활동일은 opsactivity 태그의 별도 일별 자료다. 이 두 태그는 기존 13개 도메인 로드나 schemaVersion을 바꾸지 않는다. 외부 ACK 후 자기 이력만 삭제하며, 미전송 이력은 남아 저장량이 증가할 수 있다. 진단 표본의 30일 만료와 다르다. 서버 비밀 설정·원자 저장 추가 비용·Discord 재시도·확인 응답 유실 한계는 [수집기 계약](../../tools/msw/liveops/README.md)을 따른다.
+`PlayerSaveCoordinatorComponent`는 검토된 비재화 단일 키 Batch를 제외한 업무 원자 저장에 `opsjournal:<GUID>` 1개를 함께 확정한다. 유료 지급은 Resources·PlayerCore 묶음, PaidCrystalV1 영수증, opsjournal의 물리 3개 키를 같은 TransactSetByInfoAndWait로 확정하며 기존 성공 키 전체 확인·불확실 저장 차단을 유지한다. 재화 변경 dirty 저장도 이 경로를 사용한다. 이력은 전체 숫자 잔액 경로의 거래별 순증감이고 원 요청의 모든 세부 행동/플랫폼 승인 내역은 아니다. UTC 활동일은 opsactivity 태그의 별도 일별 자료다. 이 두 태그는 기존 13개 도메인 로드나 schemaVersion을 바꾸지 않는다. 외부 ACK 후 자기 이력만 삭제하며, 미전송 이력은 남아 저장량이 증가할 수 있다. 진단 표본의 30일 만료와 다르다. 서버 비밀 설정·원자 저장 추가 비용·Discord 재시도·확인 응답 유실 한계는 [수집기 계약](../../tools/msw/liveops/README.md)을 따른다.
 
 
 ### 문의 직접 알림 (2026-09-21)

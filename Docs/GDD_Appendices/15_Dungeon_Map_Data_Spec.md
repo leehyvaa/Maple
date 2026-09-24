@@ -5,7 +5,7 @@
 
 ## 1. 정적 데이터 권위
 
-사람이 수정하는 라이브 던전 정본은 `master/live_dungeon_catalog.json`이다. `generate_content_datasets.cjs`가 이 정본으로 `DungeonCatalogData`와 `DungeonHiddenBossPoolData`를 만든다. 지원 등급은 LOWER·INTERMEDIATE·UPPER·HIGHEST이고, 그 밖 등급은 거절한다. 같은 등급·테마의 추가 던전은 코드의 던전 목록을 수정하지 않는다. 봉인 이벤트 소속은 dungeonId 동등 비교이며 문자열 포함으로 추정하지 않는다. 진행 중 탐험의 기본 정책은 `LAYOUT_FROZEN_UNRESOLVED_LIVE_V1`이다. 출발 때 확정된 배치·결과는 저장값을 쓰고, 아직 고르지 않은 다음 후보는 현재 검증된 카탈로그를 조회한다. 정의가 없으면 다른 던전이나 기본 몬스터로 대체하지 않는다.
+사람이 수정하는 라이브 던전 정본은 `master/live_dungeon_catalog.json`이다. `generate_content_datasets.cjs`가 이 정본으로 `DungeonCatalogData`와 `DungeonHiddenBossPoolData`를 만든다. 지원 등급은 LOWER·INTERMEDIATE·UPPER·HIGHEST이고, 그 밖 등급은 거절한다. 같은 등급·테마의 추가 던전은 코드의 던전 목록을 수정하지 않는다. 봉인 이벤트 소속은 dungeonId 동등 비교이며 문자열 포함으로 추정하지 않는다. 진행 중 탐험의 기본 정책은 `LAYOUT_FROZEN_UNRESOLVED_LIVE_V1`이다. 출발 때 확정된 배치·결과는 저장값을 쓰고, 아직 고르지 않은 다음 후보는 현재 검증된 카탈로그를 조회한다. 정의가 없으면 다른 던전이나 기본 몬스터로 대체하지 않는다. 비어 있지 않은 미지원 `patchPolicyId`는 `nodeLayoutVersion` 유무와 무관하게 `PlayerRunStateComponent:MigrateToCurrent`가 `RestorePayload` 전에 `UNSUPPORTED_PATCH_POLICY`로 거절한다. nil이 아닌 비문자열 `patchPolicyId`도 같은 코드로 거절한다. 읽기 허용은 nil, 빈 값, `LEGACY_UNKNOWN`, `LAYOUT_FROZEN_UNRESOLVED_LIVE_V1`뿐이다. `nodeLayoutVersion`이 없고 정책이 비었거나 `LEGACY_UNKNOWN`인 구형 run의 기존 이관과 `layoutRecoveryRequired`는 유지한다.
 
 던전 데이터는 같은 basename의 `.userdataset + .csv` 파일 쌍으로 관리한다.
 
