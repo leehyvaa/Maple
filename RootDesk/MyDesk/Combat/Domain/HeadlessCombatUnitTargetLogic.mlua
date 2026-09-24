@@ -549,11 +549,15 @@ script HeadlessCombatUnitTargetLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean HasAllyBelow(table units, string team, integer hpBp)
+	method boolean HasAllyBelow(table units, string team, integer hpBp, table sourceUnit)
 		-- Returns whether the current state satisfies the ally below condition.
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		for _, unit in ipairs(units) do
-			if unit.alive and unit.team == team and unit.hp * basisPoints < unit.maxHp * hpBp then
+			local accept = unit.alive and unit.team == team
+			if accept and sourceUnit ~= nil and sourceUnit.bossCombatMode == "SHARED_BOSS" and _SharedBossCombatPolicyLogic ~= nil then
+				accept = _SharedBossCombatPolicyLogic:IsAlly(sourceUnit, unit)
+			end
+			if accept and unit.hp * basisPoints < unit.maxHp * hpBp then
 				return true
 			end
 		end

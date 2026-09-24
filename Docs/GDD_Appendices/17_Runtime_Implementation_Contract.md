@@ -126,6 +126,9 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 한 전투의 step 수와 replay cue 크기에 상한을 둔다.
 
 `HeadlessCombatLogic:RunBattle(combatantSnapshots, encounter, seed)`는 `InitializeBattleState → EmitBattleSpawnCues → RunBattleTickLoop → AssembleBattleResult`로 실행한다. 실제 틱 처리 순서는 [부록 18 §14.3](18_Technical_Design_Document.md#143-step과-budget)에 둔다. 전투 상한은 일반 1,800틱·보스 2,400틱이며 `TIMEOUT_WINNER=MONSTER`다. 틱 시작 효과 뒤와 같은 틱의 `StepUnits` 뒤에 각각 승패를 확인하여 마지막 유닛 사망이 확정된 뒤 다음 틱 효과를 실행하지 않는다. `EvaluateWinner`는 아군 전멸을 먼저 확인하므로 양 팀 전멸도 MONSTER로 판정한다.
+- **공유 증분 보스 런타임 (`SHARED_INCREMENTAL_V1`)**: 세 보스(일반·히든·차원)는 `HeadlessCombatLogic:AdvanceBattleTo(state, targetCombatTick)`를 통해 50ms 스텝 단위로 증분 진행한다. 다중 세션 교차 진행 시 `HeadlessCombatResultLogic:PushCueBudget/PopCueBudget`과 `HeadlessCombatActionLogic:PushCombatConsts/PopCombatConsts` 스택으로 세션별 버짓과 상수를 완전 격리한다.
+- **Run 단일 권위 시계**: `SharedBossClockSupportLogic:AdvanceAuthority`가 50ms 전투 20스텝(1,000ms)마다 던전 정수 1틱을 올리며, 잔여 소수 초(subTickMs)를 보존한다. 진행 중인 보스 수나 참가 소대 수에 비례하여 틱을 중복 가산하지 않는다.
+- **효과 격리 및 파티별 어그로**: 탐험대 간에는 상호 비공격(휴전)하며 아군 버프·힐·보호막은 자기 소대에만 적용된다. 보스의 공격은 단일 `committedAttackPartyId`에 결속되어 해당 파티만 피격되고 다른 참가 소대는 공격을 계속한다. 어그로는 실측 피해×2 + 힐×1(정수 위협)로 계산하며 110% 초과 시 다음 공격부터 전환한다. 보스 본체의 피격 iFrame은 `lastHitTickByParty`로 공격자 파티별로 분리 관리한다.
 
 ## 8. Client replay
 

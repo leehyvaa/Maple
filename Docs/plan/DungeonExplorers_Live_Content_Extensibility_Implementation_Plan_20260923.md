@@ -871,11 +871,56 @@ EQ 추가 호스트 회귀는 실제 `EquipmentCatalogLogic:EnsureLoaded`·`Vali
 
 DUN 추가 던전의 호스트 회귀는 6/6 통과했다. 새 회귀는 실제 서버 `RequestStartRun` 입구에서 스쿼드 검증, 에너지 10 차감·run 잠금, `MANUAL_DISPATCH` 저장, `enabled=false` 후 기존 run의 cold `Hydrate`·동결 배치 유지와 신규 시작 거절을 확인한다. 테스트 계정·저장소·그래프는 호스트 포트/격리 fixture이므로 Maker의 실제 서버·DataStorage 검증으로 확대하지 않는다. 다중 행 `+=`를 처리하도록 호스트 mLua 추출기를 보완하고 경계 회귀도 추가했다.
 
+별도 격리 테스트 계정이 없어 사용자는 추가 Maker Play 검증을 보류했다. Maker 항목과 계획서 전체 완료 판정은 미완료로 둔다.
+
 이번 확장 집중 회귀, 두 생성기의 `--check`와 던전 정본 감사는 통과했다. 관련 그룹, `run_architecture_review.cjs --suite core`, 인자 없는 전체 실행 및 `audit_release.cjs`는 종료 코드 1이므로 통과했다고 보고하지 않는다. 2026-09-24 재실행 시 전체 회귀는 217개 파일 중 176개 통과·41개 실패였고, 릴리스 감사는 1,726건 실패였다. 병행 진행 중인 크레딧/저장소 변경의 실패와 기존 전투·연맹·UI·아키텍처 실패를 이번 확장 회귀 통과와 구분한다. 자동 시작→실제 체크포인트→V2 cold 복구→수동 인계의 RUN04 전체 연결, Maker 추가 리소스 애니메이션 및 전체 회귀/감사 통과는 여전히 미완료다. 실제 미사용 파란 달팽이 `mob/0100101.img`의 stand/move/hit/die animationclip은 Maker에서 각각 1/4/1/3프레임으로 로드됐으나, 107번째 몬스터의 전체 조립·재생 검증은 아니다. 소스가 병행 변경되는 동안 얻은 전체 결과를 고정된 최종 스냅샷으로 보지 않는다. 커밋·게시·수동 실계정 쓰기는 하지 않았지만, 위 Play 세션에서 주기 자동저장 1회가 발생했다.
 
 ITEM05 수정 후 재실행한 UI 그룹은 26/27(기존 live-auto 가방 1건 실패), lifecycle 그룹은 19/23(캐릭터 원장·출정 비용·승급 관련 4건 실패)으로 exit 1이다. 릴리스 감사 실패 건수는 수정 전후 모두 1,726건이며 수정한 UI 로직에 걸린 위반 건수는 21건으로 증가하지 않았다. 집중 UI/폐기 아이템 회귀는 각각 5/5 통과했다.
 
 RUN05 보강 후 재실행한 exploration 그룹은 40/51 파일 통과·exit 1이다. 이 그룹의 확장 집중 파일(MON06/MON07, 던전, 10×5 고유 스킬, 기믹, 진행 중 run)은 통과했고, 전투 표시·침략·변이 등 다른 파일 11개는 실패했다. 이 결과도 병행 수정 중인 작업 트리의 호스트 실행이며 Maker 또는 고정 릴리스 스냅샷 검증은 아니다.
+
+**2026-09-24 작업 중단 시점:** 사용자 요청으로 Cursor CLI 후속 작업을 중지했다. 추가 던전의 `RequestStartRun`·비활성화 후 cold 복구 호스트 회귀는 6/6 통과했다. 별도로 `content_patch_resume_regression.py`에 RUN04 실제 자동 시작→체크포인트 저장·cold 로드→수동 인계→정산을 잇는 테스트를 추가했으나, 마지막 실행에서 필요한 호스트 의존성 연결을 보완하던 중 중단되어 **이 새 테스트의 통과는 확인되지 않았다**. 따라서 기존 10/10 결과를 수정된 테스트 파일 전체의 최종 결과로 간주하지 않는다. `run_architecture_review.cjs --suite core`와 `audit_release.cjs`를 다시 실행했으며 둘 다 exit 1이었다. core 실행 중에도 작업 트리가 변경되어 고정된 최종 스냅샷 결과는 아니다. 신규 코드를 더 수정하거나 검증을 재개하지 않았고, 격리 계정 부재로 추가 Maker Play도 보류했다. 재개 시 RUN04 테스트의 실패 원인과 호스트 의존성 연결을 마무리한 뒤 해당 파일·core·전체 실행·릴리스 감사를 **동일한 고정 소스 상태에서** 다시 회수하고, Maker/배포 항목은 별도 검증 가능 조건에서 닫아야 한다. 이 중단 기록은 완료 판정이 아니며 18장의 체크박스는 그대로 미완료다.
+
+**2026-09-24 직접 재개 중간 상태:** RUN04의 기존 테스트는 실제 자동 출발 후에도 `runRulesVersion`만 남고 나머지 시작 버전이 `LEGACY_UNKNOWN`이 되어도 통과하는 허점이 있었다. `AutoExplorationSimulationLogic:CreateInitialLiveSession`이 첫 체크포인트 전에 전투·run 규칙·밸런스·콘텐츠·bundle·patch policy의 시작 값을 기록하도록 수정했다. RUN04 호스트 테스트는 V2 상수로 바꾼 뒤 cold 로드→수동 인계→정산 완료→정산본 JSON cold 재시도에서 시작 버전 유지와 gold 7의 1회 지급을 요구한다. 호스트 DataService·DataStorage와 합성 정산 화물은 포트이며 Maker 결과가 아니다. `content_patch_resume_regression.py` 11/11, `frozen_session_schema_regression.py` 9/9, 추가 던전 6/6, MON06/07 3/3, live 자동 체크포인트 32/32는 exit 0이다. MON06의 기존 별도 패턴과 공통 스킬북 전투 차이는 §14.3의 106종 합성 비교값 그대로 유지한다. 두 생성기 `--check`는 변경 출력 없이 exit 0이고 던전 정본 감사도 exit 0이다. 관련 그룹은 economy 15/19, storage 55/66, lifecycle 19/23, exploration 수정 후 45/51, ui 25/27, tooling 18/28로 모두 exit 1이다. 진단용 core는 105/133·exit 1, 릴리스 감사는 실패 1,722건·exit 1이다. 인자 없는 전체 실행은 병행 생성된 미등록 `exploration_command_boundary_regression.py`를 발견하고 테스트 실행 전 exit 1로 중단됐다. core 실행 도중 코드·테스트 입력 SHA-256이 `42354449…67310f5b`에서 달라지고 신규 소스 파일도 추가됐으므로 이 결과를 고정 소스 검증으로 취급하지 않는다. 소스 병행 변경이 끝난 뒤 관련 그룹·core·전체·감사를 재실행해야 하며, 18장의 완료 체크는 유지한다. 별도 격리 계정이 없으므로 Maker Play는 재개하지 않았다.
+
+**2026-09-25 고정 호스트 검증 및 현재 작업 트리 경계:** 병행 수정 중인 원본을 보존하기 위해 `6f8fdda7` 기반 시스템 임시 Git worktree에 당시 미커밋 파일, 공식 `.agents/skills`, `SourceAssets`를 복사했다. 10,084개 작업 파일의 복사 전·후 및 전체 실행 후 SHA-256은 모두 `c38b3e7e9461b70aead1e6a190a21728f6460bfb5d23a4f94b30d1c44634d805`였다. 원본은 복사 뒤에도 전투·변이·저장소 소스가 병행 변경됐으므로 아래 전체 수치는 **복사 시점 스냅샷**의 결과다. 현재 원본에서는 후속 분리로 시작 버전 기록 위치가 `AutoExplorationSimulationLogic:CreateInitialLiveSession`으로 옮겨졌고, 그 경로의 RUN04 집중 파일을 다시 실행해 11/11·exit 0을 확인했다. 원본의 최신 전체 검증은 아직 아니다.
+
+| 고정 스냅샷 명령 | 결과 |
+|---|---|
+| `python -B tools/msw/tests/exploration/content_patch_resume_regression.py` | 11/11, exit 0; 실제 자동 시작→체크포인트→V2 cold 로드→수동 인계→합성 화물 정산→cold 재시도에서 시작 버전·gold 1회 지급 확인 |
+| `node tools/msw/builders/generate_content_datasets.cjs --check` / `generate_monster_skills.cjs --check` / `audit_canonical_dungeon_content.cjs` | 모두 exit 0; 변경 출력 없음, 20개 던전·106개 몬스터 정의 |
+| `run_architecture_review.cjs --suite economy` / `storage` / `lifecycle` | 15/19, 55/66, 19/23; 모두 exit 1 |
+| `run_architecture_review.cjs --suite exploration` / `ui` / `tooling` | 46/52, 26/28, 18/28; 모두 exit 1 |
+| `run_architecture_review.cjs --suite core` / 인자 없는 전체 | 106/134, 183/221; 둘 다 exit 1 |
+| `node tools/msw/audit_release.cjs` | 실패 1,722건, exit 1 |
+
+전체 로그는 프로젝트 밖 `%TEMP%/de-live-content-20260924/complete-*.log`와 `frozen-{economy,storage,lifecycle}.log`에 보관했다. 전체 러너에서 `content_identity_compatibility`, `content_generation_extensibility`, `equipment_option_contract`, `consumable_use_catalog`, `content_extensibility_acceptance`, `monster_book_effect_delivery`, `dungeon_catalog_extension`, `unique_behavior_extension`, `gimmick_extension_contract`, `content_patch_resume`, `owned_item_catalog_visibility` 파일은 각각 exit 0이었다. 실패 38개 파일은 저장·크레딧/replay, 연맹·우편·캠페인, 캐릭터 수명주기·리그, 자동 step 상한·취소·미니게임·침략·변이, 운영자 양식·live 자동 가방으로 나뉜다. 기존 §18.1에 기록된 실패와 병행 저장소/운영자 변경을 구분하되, 기준 HEAD와 동일 조건의 전후 실행이 없어 개별 실패 전부의 발생 시점을 단정하지 않는다. 이번 확장 집중 파일의 신규 실패는 확인되지 않았다.
+
+| §18 게이트 순서 | 이번 호스트 근거 | 아직 닫지 못한 범위 |
+|---:|---|---|
+| 1 | 추가 던전 회귀 6/6 | 새 리소스의 Maker 선택·출발 |
+| 2 | 106종·확장 생성기 check와 N+1 fixture | 107번째 실제 Maker 조립·애니메이션 |
+| 3 | 기존 10×5 호스트 동등성 및 새 behavior 재사용 회귀 | 새 전투 Maker 재생 |
+| 4 | 고정 구형 이관 풀 호환 회귀 통과 | 실제 계정 재접속 |
+| 5 | 미해석 소유 ID 거절 호스트 회귀 통과 | 실제 저장 실패 복구 |
+| 6 | 보유 재료·소모품 목록/폐기 회귀 통과 | 격리 계정에서 실제 화면·저장 재확인 |
+| 7 | 신규 ID의 MASTERY 재사용·정확한 차감 회귀 통과 | 실계정 사용은 금지 상태 |
+| 8 | 요청 재시도·저장 실패·ID 충돌 호스트 회귀 통과 | native DataStorage 확인 |
+| 9 | 장비 카탈로그/옵션 계약 호스트 회귀 통과 | 52개 드롭 장비의 장착·재접속·전투/탐험 전수 |
+| 10 | 기믹 지원 계약 호스트 회귀 통과 | 실제 Maker 이벤트 연출·복구 |
+| 11 | RUN04 시작 버전·정산 멱등성 통과 | 손상 layout/참조의 전체 bootstrap·저장 보호, Maker cold 복구 |
+| 12 | 두 생성기 check 무쓰기·정본 감사 통과 | 실제 publish는 별도 승인 전 금지 |
+| 13 | 신규 테스트 등록과 그룹/core/전체 결과 회수 | 그룹·core·전체 exit 1 해결 및 최신 원본 재실행 |
+| 14 | 스냅샷의 106종 MON06 의도된 차이 기록 | 병행 변경 후 전체 데이터·RNG·보상 차이 재감사 |
+| 15 | 격리 fixture 사용, 대상 정본 check 무변경 | 최신 원본의 시험 데이터·비밀정보 전수 확인 |
+| 16 | 이 계획서와 테스트 README 갱신 | 병행 수정된 설계 정본과 최신 코드 재대조 |
+| 17 | 이번 재개에서 커밋·게시·Maker Play·의도적 실계정 쓰기 없음 | 앞선 Play 자동저장 1회 사실 유지; Maker 재개 조건 필요 |
+
+2026-09-25 현재 원본의 추가 읽기 전용 확인은 RUN04 파일 11/11·exit 0, 두 생성기 `--check` 및 던전 정본 감사 모두 exit 0·변경 출력 없음이다. 다만 원본의 인자 없는 전체 러너는 새 병행 테스트 `mutation_catalog_boundary_regression.py`가 아직 정식 목록에 없어 `--list`부터 exit 1이고, 전투·변이·저장소 코드도 스냅샷 이후 계속 변경됐다. 최신 원본의 전체 통과 수를 위 스냅샷 수치로 대체하지 않는다.
+
+현재 원본의 `monster_book_effect_delivery_regression.py`도 3/3·exit 0이다. 106종의 공통 스킬북 실행은 유지되며 구형 별도 패턴 대비 승패 4종·피격 74종·HP 87종·RNG 78종·시전 횟수 94종의 합성 전투 차이가 재현됐다. 이는 사용자 결정에 따른 의도된 차이지만 Maker의 실제 스킬·드롭·애니메이션 검증은 아니다.
+
+Maker/배포 검증과 계획서 전체 완료는 계속 미완료다. 별도 격리 계정 또는 자동저장이 절대 실계정에 닿지 않는 시험 환경, 그리고 병행 소스 변경이 끝난 최신 원본이 확인돼야 Stop→Refresh→Build→Play·저장/재접속·추가 리소스 연출 검증을 재개할 수 있다.
 
 ## 19. 에이전트용 시작 프롬프트
 
