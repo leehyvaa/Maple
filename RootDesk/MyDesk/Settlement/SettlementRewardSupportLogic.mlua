@@ -57,14 +57,23 @@ script SettlementRewardSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer SupportApplyResolvedCombatInjuries(table run, table data, table settlement)
-		-- Preserves the most severe resolved injury regardless of ledger iteration order.
+		-- Preserve the most severe injury and deterministic facts across JSON/dictionary round trips.
 		local manual = run.manual or (run.autoSimulation or {}).run
 		local rows = type(manual) == "table" and manual.resolvedCombatInjuries or nil
 		if type(rows) ~= "table" then return 0 end
 		local byId = {}
 		for _, character in ipairs(data.characters or {}) do byId[character.characterId or ""] = character end
 		local appliedCount = 0
+		local orderedKeys = {}
 		for key, row in pairs(rows) do
+			if key ~= "schemaVersion" and type(row) == "table" then table.insert(orderedKeys, key) end
+		end
+		table.sort(orderedKeys, function(left, right)
+			if type(left) ~= type(right) then return type(left) < type(right) end
+			return left < right
+		end)
+		for _, key in ipairs(orderedKeys) do
+			local row = rows[key]
 			if key ~= "schemaVersion" and type(row) == "table" and row.applied ~= true
 				and (row.severity == "LIGHT" or row.severity == "HEAVY") and _SettlementRewardPolicyLogic:Contains(run.memberIds, row.characterId) then
 				local character = byId[row.characterId or ""]

@@ -378,11 +378,13 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 					local useKind = use ~= nil and use.useKind or "NONE"
 					local needsCharacter = useKind == "MASTERY" or useKind == "AWAKENING" or useKind == "FRAGMENT_EXCHANGE"
 						or useKind == "SKILL_BOOK"
+					local missingCharacter = needsCharacter and not hasCharacter
 					pushSlot({
 						kind = useKind, itemId = itemId, count = count,
 						usable = use ~= nil and use.enabled == true and useKind ~= "NONE"
-							and (not needsCharacter or hasCharacter),
-						disabledReason = (use == nil or useKind == "NONE") and "USE_UNSUPPORTED" or "",
+							and not missingCharacter,
+						disabledReason = (use == nil or useKind == "NONE") and "USE_UNSUPPORTED"
+							or (missingCharacter and "CHARACTER_REQUIRED" or ""),
 						actionPayload = { itemId = itemId },
 					})
 				end

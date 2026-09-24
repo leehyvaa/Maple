@@ -15,6 +15,14 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	property integer InlineSessionBodyLimitBytes = 49152
 	property boolean FixedSessionWritesEnabled = true
 	property boolean RunRecordWritesEnabled = true
+	-- Disabling starts preserves all readers and writers needed to finish already journaled runs.
+	property boolean JournalStartsEnabled = true
+
+	@ExecSpace("ServerOnly")
+	method boolean CanStartJournal()
+		-- New-format starts require the registered storage helper; legacy sessions keep their original writer.
+		return self.JournalStartsEnabled and _ExplorationJournalStorageLogic ~= nil
+	end
 
 	@ExecSpace("ServerOnly")
 	method table Initialize(Entity owner, table job, table frozen)
@@ -31,7 +39,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		session.steps = 0
 		session.noProgressRepeat = 0
 		session.acknowledgedBattles = 0
-		local saved = self:SaveSession(owner, session)
+		local saved = nil
+		if self:CanStartJournal() then saved = self:SaveJournalSession(owner, session, nil, frozen)
+		else saved = self:SaveSession(owner, session) end
 		if not saved.ok then return saved end
 		job.liveAuto = true
 		job.squadId = job.snapshot.squadId
@@ -47,8 +57,27 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SaveJournalSession(Entity owner, table session, table reference, table frozen)
+		-- Encoding limits migrate to the existing split writer; read/storage failures never trigger fallback.
+		local saved = _ExplorationJournalStorageLogic:Save(owner, session, reference, frozen)
+		if saved.ok or saved.legacyFallback ~= true then return saved end
+		local detached = _ExplorationJournalStorageLogic:Snapshot(session)
+		local dispatch = _SharedEndgameStorageLogic:SaveUserJson(owner, "auto-dispatch:" .. session.jobId, saved.dispatch)
+		if not dispatch.ok then return dispatch end
+		local legacy = self:SaveSession(owner, detached)
+		if not legacy.ok then return legacy end
+		for key, _ in pairs(session) do session[key] = nil end
+		for key, value in pairs(detached) do session[key] = value end
+		log("DE-AUTO JOURNAL_LEGACY_FALLBACK reason=" .. tostring(saved.code))
+		return legacy
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SaveSession(Entity owner, table session)
 		-- The legacy reference writer remains available during reader-first rollout and rollback.
+		if session._journalReference ~= nil then
+			return self:SaveJournalSession(owner, session, session._journalReference, nil)
+		end
 		local prepared = self:PrepareSession(owner, session)
 		if not prepared.ok then return prepared end
 		return self:WritePreparedSession(owner, session, prepared)
@@ -214,6 +243,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	method table SaveSessionForJob(Entity owner, table session, table data, table job)
 		-- Called only by the reviewed one-owner AUTO_STEP/ACK path, with FINAL job metadata.
 		-- Ordinary actions call this at a checkpoint; terminal and business boundaries call it immediately.
+		if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint) then
+			return self:SaveJournalSession(owner, session, job.liveCheckpoint, nil)
+		end
 		if self.InlineSessionWritesEnabled ~= true then return self:SaveSession(owner, session) end
 		-- Do not silently invent an identity for older/incomplete sessions merely to optimize them.
 		if type(session.run) ~= "table" or session.run.runId ~= job.jobId then return self:SaveSession(owner, session) end
@@ -466,6 +498,20 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		if pending == nil or type(job.liveCheckpoint) ~= "table" then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
 		local reference = job.liveCheckpoint
+		if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(reference) then
+			if not _ExplorationJournalStorageLogic:ValidateReference(reference, job.jobId) then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+			pending._T.liveAutoSessions = pending._T.liveAutoSessions or {}
+			local saved = pending._T.liveAutoSessions[job.jobId]
+			local matches = saved ~= nil and type(saved.value) == "table"
+				and _ExplorationCheckpointStorageLogic:SameTableValue(saved.value._journalReference, reference)
+			if not matches then
+				local loaded = _ExplorationJournalStorageLogic:Load(owner, reference, job.jobId)
+				if not loaded.ok then return loaded end
+				saved = { prefix = reference.prefix, inlineKind = reference.kind, value = loaded.value }
+				pending._T.liveAutoSessions[job.jobId] = saved
+			end
+			return { ok = true, code = "OK", value = _AsyncSnapshotLogic:CopyValue(saved.value) }
+		end
 		local archiveOwnsReplays = job.state == "SETTLEMENT" and job.replayArchiveOwnsLiveChunks == true
 		local inline = reference.kind ~= nil or reference.body ~= nil
 		if inline and not self:IsInlineCheckpoint(reference) then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
@@ -571,6 +617,10 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	method void DeleteSession(Entity owner, table job)
 		-- Called only after terminal removal commits; archives used by run history have separate ownership.
 		local loaded = self:LoadSession(owner, job)
+		if loaded.ok and _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint) then
+			_ExplorationJournalStorageLogic:ReleaseSuperseded(owner, job.liveCheckpoint, nil)
+			return
+		end
 		if loaded.ok then
 			if job.replayArchiveOwnsLiveChunks ~= true then self:DeleteSupersededReplays(owner, self:ReplayReferences(loaded.value), {}) end
 			if loaded.value.fixedRunCheckpoint ~= nil then _ExplorationCheckpointStorageLogic:Delete(owner, loaded.value.fixedRunCheckpoint) end
@@ -802,6 +852,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			if oldReference.kind == nil and oldReference.prefix ~= job.liveCheckpoint.prefix then
 				_ExplorationCheckpointStorageLogic:Delete(owner, oldReference)
 			end
+			if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(oldReference) then
+				_ExplorationJournalStorageLogic:ReleaseSuperseded(owner, oldReference, job.liveCheckpoint)
+			end
 			self:DeleteSupersededReplays(owner, oldBattleReplayReferences, self:ReplayReferences(session))
 			self:DeleteSupersededReplays(owner, oldRunRecordReferences, _ExplorationCheckpointStorageLogic:RunRecordReferences(session))
 		end
@@ -882,6 +935,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if session.fixedRunCheckpoint ~= nil then _ExplorationCheckpointStorageLogic:Delete(owner, session.fixedRunCheckpoint) end
 		self:DeleteSupersededReplays(owner, _ExplorationCheckpointStorageLogic:RunRecordReferences(session), {})
 		if job.liveCheckpoint.kind == nil then _ExplorationCheckpointStorageLogic:Delete(owner, job.liveCheckpoint) end
+		if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint) then
+			_ExplorationJournalStorageLogic:ReleaseSuperseded(owner, job.liveCheckpoint, nil)
+		end
 		pending._T.liveAutoSessions[job.jobId] = nil
 		log("DE-AUTO TAKEOVER_COMMITTED run=" .. job.jobId .. " version=" .. tostring(active.version))
 		return _ManualExplorationApplicationLogic:Result(runState:Success(active.run, active.version, true))
@@ -961,6 +1017,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		pending._T.liveAutoSessions[job.jobId] = { prefix = job.liveCheckpoint.prefix, value = _AsyncSnapshotLogic:CopyValue(session) }
 		if oldReference.kind == nil and oldReference.prefix ~= job.liveCheckpoint.prefix then
 			_ExplorationCheckpointStorageLogic:Delete(owner, oldReference)
+		end
+		if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(oldReference) then
+			_ExplorationJournalStorageLogic:ReleaseSuperseded(owner, oldReference, job.liveCheckpoint)
 		end
 		self:DeleteSupersededReplays(owner, oldRecords, _ExplorationCheckpointStorageLogic:RunRecordReferences(session))
 		self:DeleteSupersededReplays(owner, oldReplays, self:ReplayReferences(session))

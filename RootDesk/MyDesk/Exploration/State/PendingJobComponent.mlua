@@ -711,7 +711,8 @@ script PendingJobComponent extends Component
 				local reference = type(job) == "table" and job.liveCheckpoint or nil
 				local matches = cached ~= nil and type(reference) == "table"
 					and ((_LiveAutoExplorationApplicationLogic:IsInlineCheckpoint(reference) and cached.inlineKind == reference.kind and cached.inlineBody == reference.body)
-						or (reference.kind == nil and cached.inlineBody == nil and cached.prefix == reference.prefix))
+						or ((reference.kind == nil or (_ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(reference)))
+							and cached.inlineBody == nil and cached.prefix == reference.prefix))
 				if matches and cached.buffered == true then
 					local session = _AsyncSnapshotLogic:CopyValue(cached.value)
 					local previousReplays = _LiveAutoExplorationApplicationLogic:ReplayReferences(session)
@@ -758,6 +759,9 @@ script PendingJobComponent extends Component
 					inlineKind = reference.kind, inlineBody = reference.body, value = item.value }
 				if item.oldReference.kind == nil and item.oldReference.prefix ~= reference.prefix then
 					_ExplorationCheckpointStorageLogic:Delete(self.Entity, item.oldReference)
+				end
+				if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(item.oldReference) then
+					_ExplorationJournalStorageLogic:ReleaseSuperseded(self.Entity, item.oldReference, reference)
 				end
 				_LiveAutoExplorationApplicationLogic:DeleteSupersededReplays(self.Entity, item.oldReplays,
 					_LiveAutoExplorationApplicationLogic:ReplayReferences(item.value))
@@ -825,7 +829,8 @@ script PendingJobComponent extends Component
 		local keys = {}
 		for key, job in pairs(data.jobs) do
 			if type(job) == "table" and type(job.liveCheckpoint) == "table"
-				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil) then table.insert(keys, key) end
+				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil)
+				and not (_ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint)) then table.insert(keys, key) end
 		end
 		if #keys == 0 then return { ok = true } end
 			table.sort(keys)
@@ -926,7 +931,9 @@ script PendingJobComponent extends Component
 				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil) then
 				-- Inline data is authoritative state, not opaque metadata that may bypass hydration checks.
 				if job.liveAuto ~= true or type(job.jobId) ~= "string" then return false end
-				if not self:ValidateInlineCheckpoint(job.liveCheckpoint, job.jobId) then return false end
+				if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint) then
+					if not _ExplorationJournalStorageLogic:ValidateReference(job.liveCheckpoint, job.jobId) then return false end
+				elseif not self:ValidateInlineCheckpoint(job.liveCheckpoint, job.jobId) then return false end
 			end
 		end
 		return true

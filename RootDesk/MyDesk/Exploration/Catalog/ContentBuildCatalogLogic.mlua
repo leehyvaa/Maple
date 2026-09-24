@@ -38,4 +38,16 @@ script ContentBuildCatalogLogic extends Logic
 		return self.PatchPolicyId
 	end
 
+	method boolean IsSupportedStoredPatchPolicy(string policyId)
+		-- Empty and LEGACY_UNKNOWN stay readable. Future ids are rejected until a reader exists.
+		if policyId == nil or policyId == "" or policyId == "LEGACY_UNKNOWN" then
+			return true
+		end
+		if policyId == "LAYOUT_FROZEN_UNRESOLVED_LIVE_V1" then
+			return true
+		end
+		log("DE-CONTENT PATCH_POLICY_UNSUPPORTED")
+		return false
+	end
+
 end

@@ -58,8 +58,10 @@ script PendingJobSupportLogic extends Logic
 			end
 			return { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_INVALID", mutated = false }
 		end
-		local storageResult = _SharedEndgameStorageLogic:SaveUserJson(
-			ownerEntity, dispatchStorageKey, jsonSafeFrozenSnapshot)
+		local storageResult = { ok = true }
+		if not _LiveAutoExplorationApplicationLogic:CanStartJournal() then
+			storageResult = _SharedEndgameStorageLogic:SaveUserJson(ownerEntity, dispatchStorageKey, jsonSafeFrozenSnapshot)
+		end
 		if not storageResult.ok then
 			if energyOperationId ~= "" then
 				resourcesHandle:RefundConsumedEnergy(energyOperationId, "auto-energy-snapshot-save:" .. clientActionId, nowUtcMs)
@@ -80,10 +82,10 @@ script PendingJobSupportLogic extends Logic
 			}, result = { status = "PENDING" } }
 		log("DE-AUTO ROSTER_FROZEN squad=" .. tostring(squadId) .. " users=" .. tostring(matchedRivals.userCount)
 			.. " generated=" .. tostring(matchedRivals.npcCount) .. " injectedCandidates=" .. tostring(eligibleRivalCount))
-		log("DE-AUTO DISPATCH_SNAPSHOT_STORED key=" .. dispatchStorageKey .. " immediateClaimable=true")
 		local jsonSafeJob = _MasterDataValueLogic:CopyJsonSafe(job)
 		local live = _LiveAutoExplorationApplicationLogic:Initialize(ownerEntity, jsonSafeJob, jsonSafeFrozenSnapshot)
 		if not live.ok then return { ok = false, code = live.code, mutated = false } end
+		log("DE-AUTO DISPATCH_SNAPSHOT_STORED format=" .. tostring(jsonSafeJob.liveCheckpoint.kind or "LEGACY"))
 		local jobKey = pendingJobs:AutoJobKey(squadId)
 		data.jobs[jobKey] = jsonSafeJob
 		pendingJobs:MarkAppliedOperation(data, clientActionId)

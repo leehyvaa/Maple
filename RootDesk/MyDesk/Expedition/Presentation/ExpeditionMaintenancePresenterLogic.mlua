@@ -318,7 +318,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				view.useActionButton.Entity.Enable = false
 			else
 				view.useActionButton.Entity.Enable = true
-				view.useActionButton.Enable = slot.usable == true or ((slot.count or 0) > 0 and (slot.kind == "SKILL_STONE" or slot.kind == "FRAGMENT" or slot.kind == "AWAKENING" or slot.kind == "REMEDY" or slot.kind == "MASTERY"))
+				local characterUse = slot.kind == "SKILL_STONE" or slot.kind == "FRAGMENT" or slot.kind == "AWAKENING" or slot.kind == "REMEDY" or slot.kind == "MASTERY"
+				view.useActionButton.Enable = slot.usable == true or ((slot.count or 0) > 0 and characterUse and slot.disabledReason ~= "CHARACTER_REQUIRED")
 				local label = view.useActionButton.Entity.TextGUIRendererComponent
 				if not isvalid(label) then label = view.useActionButton.Entity:GetFirstChildComponentByTypeName("MOD.Core.TextGUIRendererComponent", true) end
 				if isvalid(label) then

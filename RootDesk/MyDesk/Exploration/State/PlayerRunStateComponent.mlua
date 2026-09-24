@@ -253,7 +253,20 @@ script PlayerRunStateComponent extends Component
 		if type(data) ~= "table" then return { ok = false, changed = false, code = "LOAD_NOT_READY" } end
 		local run = type(data.run) == "table" and data.run or nil
 		local manual = run ~= nil and type(run.manual) == "table" and run.manual or nil
-		if manual == nil then return { ok = true, changed = false, code = "OK" } end; local changed = false
+		if manual == nil then return { ok = true, changed = false, code = "OK" } end
+		if (manual.patchPolicyId ~= nil and type(manual.patchPolicyId) ~= "string")
+			or (run.patchPolicyId ~= nil and type(run.patchPolicyId) ~= "string") then
+			log("DE-RUN MIGRATE_REJECTED code=UNSUPPORTED_PATCH_POLICY")
+			return { ok = false, changed = false, code = "UNSUPPORTED_PATCH_POLICY" }
+		end
+		local manualPolicyId = manual.patchPolicyId or ""
+		local runPolicyId = run.patchPolicyId or ""
+		if not _ContentBuildCatalogLogic:IsSupportedStoredPatchPolicy(manualPolicyId)
+			or not _ContentBuildCatalogLogic:IsSupportedStoredPatchPolicy(runPolicyId) then
+			log("DE-RUN MIGRATE_REJECTED code=UNSUPPORTED_PATCH_POLICY")
+			return { ok = false, changed = false, code = "UNSUPPORTED_PATCH_POLICY" }
+		end
+		local changed = false
 		local defeatMigration = _ExplorationCombatDefeatDomainLogic:MigrateLegacyCombatDefeatState(run, manual)
 		if not defeatMigration.ok then return { ok = false, changed = changed, code = defeatMigration.code } end; changed = changed or defeatMigration.changed
 		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manual)

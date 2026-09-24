@@ -380,7 +380,10 @@ script ExplorationSettlementApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportSimulateAutoSettleJob(Entity owner, table job, integer claimableVersion, integer transitionCount)
 		local frozenSnapshot = nil
-		if (job.dispatchStorageKey or "") ~= "" then
+		if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint) then
+			local loaded = _ExplorationJournalStorageLogic:LoadDispatch(owner, job.liveCheckpoint, job.jobId)
+			if loaded.ok then frozenSnapshot = loaded.value end
+		elseif (job.dispatchStorageKey or "") ~= "" then
 			frozenSnapshot = _AutoSnapshotRetentionLogic:LoadArchive(owner, job.dispatchStorageKey)
 		end
 			if frozenSnapshot == nil then
