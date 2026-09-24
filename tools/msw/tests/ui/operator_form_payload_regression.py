@@ -106,6 +106,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
                 Bridge = function() return bridge end,
             }
             workspace, controls = _OperatorWorkspaceUILogic, {}
+            workspace.Bridge = function() return bridge end
             workspace.ProfileCode = "PROFILE01"
             workspace.Control = function(_, path)
                 if controls[path] == nil then

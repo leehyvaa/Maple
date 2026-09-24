@@ -32,6 +32,12 @@ script OperatorWorkspaceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method GameRequestBridgeComponent Bridge()
+		local player = _UserService.LocalPlayer
+		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SetText(string path, string value)
 		local entity = self:Control(path)
 		if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = value or "" end
@@ -420,7 +426,11 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.approvedTarget = ""
 		self._T.mailRequest = ""
 		self._T.restorePreviewRequest = ""
-		_OperatorPlayerManagementUILogic.PreviewRequestId = ""
+		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.ClearApproval ~= nil then
+			_OperatorPlayerManagementUILogic:ClearApproval()
+		else
+			_OperatorPlayerManagementUILogic.PreviewRequestId = ""
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -430,12 +440,29 @@ script OperatorWorkspaceUILogic extends Logic
 		self.DraftAssetKind = ""
 		self.DraftAssetId = ""
 		self._T.draftTarget = ""
-		self._T.mailActionId = ""
-		self._T.mailRequestInFlight = false
-		self._T.restoreActionId = ""
-		self._T.restoreInFlight = false
-		_OperatorPlayerManagementUILogic._T.commitActionId = ""
-		_OperatorPlayerManagementUILogic.CommitRequestId = ""
+		if not self._T.mailRequestInFlight then
+			self._T.mailActionId = ""
+		end
+		if not self._T.restoreInFlight then
+			self._T.restoreActionId = ""
+		end
+		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:ResetDraftOnly()
+		end
+		if _OperatorPlayerManagementUILogic ~= nil then
+			local inFlight = false
+			if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight() then
+				inFlight = true
+			end
+			if not inFlight then
+				if _OperatorPlayerManagementUILogic.ClearCommit ~= nil then
+					_OperatorPlayerManagementUILogic:ClearCommit()
+				else
+					_OperatorPlayerManagementUILogic._T.commitActionId = ""
+					_OperatorPlayerManagementUILogic.CommitRequestId = ""
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -614,8 +641,14 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean GridRequestPending()
-		local view = _OperatorPlayerManagementUILogic
-		return view.ListRequestId ~= "" or view.DetailRequestId ~= "" or view.AuditRequestId ~= "" or (self._T.caseListRequest ~= nil and self._T.caseListRequest ~= "") or (self._T.bulkListRequest ~= nil and self._T.bulkListRequest ~= "")
+		local pending = false
+		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.IsRequestPending ~= nil then
+			pending = _OperatorPlayerManagementUILogic:IsRequestPending()
+		else
+			local view = _OperatorPlayerManagementUILogic
+			pending = view.ListRequestId ~= "" or view.DetailRequestId ~= "" or view.AuditRequestId ~= ""
+		end
+		return pending or (self._T.caseListRequest ~= nil and self._T.caseListRequest ~= "") or (self._T.bulkListRequest ~= nil and self._T.bulkListRequest ~= "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -628,11 +661,22 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.nextGridPage = nil
 		self._T.bulkListRequest = ""
 		self._T.caseListRequest = ""
-		local view = _OperatorPlayerManagementUILogic
-		view.ListRequestId = ""
-		view.DetailRequestId = ""
-		view.AuditRequestId = ""
+		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.ClearRequests ~= nil then
+			_OperatorPlayerManagementUILogic:ClearRequests()
+		else
+			local view = _OperatorPlayerManagementUILogic
+			view.ListRequestId = ""
+			view.DetailRequestId = ""
+			view.AuditRequestId = ""
+		end
 		self:BindGrid()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnSnapshotExpired()
+		self.Cursor = ""
+		self.PageStack = {}
+		self:ResetGrid()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -704,6 +748,10 @@ script OperatorWorkspaceUILogic extends Logic
 		if visit ~= self.VisitId or self.PageId ~= "ACCOUNTS" then return end
 		if not ok or payload == nil then
 			self._T.nextGridPage = nil
+			if tostring(code) == "SNAPSHOT_EXPIRED" then
+				self.Cursor = ""
+				self.PageStack = {}
+			end
 			self:SetText("PageHost/GridPage/Coverage", "목록을 불러오지 못했습니다. " .. self:Reason(code))
 			return
 		end
@@ -782,15 +830,23 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.ProfileCode == "" then return end
 		if (cursor or "") == "" then self:ResetGrid() end
 		self:SetText("PageHost/GridPage/Coverage", "계정 정보를 불러오는 중입니다.")
-		_OperatorPlayerManagementUILogic._T.detailVisit = self.VisitId
-		_OperatorPlayerManagementUILogic._T.detailPage = self.PageId
-		_OperatorPlayerManagementUILogic:RequestDetail(self.ProfileCode, section == "resources" and "summary" or section, cursor or "")
+		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.RequestDetailWithContext ~= nil then
+			_OperatorPlayerManagementUILogic:RequestDetailWithContext(self.ProfileCode, section == "resources" and "summary" or section, cursor or "", self.VisitId, self.PageId)
+		else
+			_OperatorPlayerManagementUILogic._T.detailVisit = self.VisitId
+			_OperatorPlayerManagementUILogic._T.detailPage = self.PageId
+			_OperatorPlayerManagementUILogic:RequestDetail(self.ProfileCode, section == "resources" and "summary" or section, cursor or "")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyDetail(table payload, boolean ok, string code)
-		if _OperatorPlayerManagementUILogic._T.detailVisit ~= self.VisitId then return end
-		if _OperatorPlayerManagementUILogic._T.detailPage ~= self.PageId then return end
+		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.MatchesDetailRequest ~= nil then
+			if not _OperatorPlayerManagementUILogic:MatchesDetailRequest(self.VisitId, self.PageId) then return end
+		else
+			if _OperatorPlayerManagementUILogic._T.detailVisit ~= self.VisitId then return end
+			if _OperatorPlayerManagementUILogic._T.detailPage ~= self.PageId then return end
+		end
 		if string.sub(self.PageId, 1, 8) ~= "ACCOUNT_" then return end
 		if payload ~= nil and payload.targetProfileCode ~= self.ProfileCode then return end
 		if not ok or payload == nil then
@@ -1012,7 +1068,7 @@ script OperatorWorkspaceUILogic extends Logic
 			self:SetText("PageHost/ActionPage/ReviewButton", "서버에서 영향 확인")
 			self:SetText("PageHost/ActionPage/CommitButton", "회수 실행")
 			self:SetEnabled("PageHost/ActionPage/CommitButton", true)
-			_OperatorPlayerManagementUILogic._T.commitActionId = ""
+			_OperatorPlayerManagementUILogic:ClearCommit()
 			return
 		end
 		self:NavigatePage("OPERATION_RESULT")
@@ -1158,7 +1214,7 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ReviewDraft()
-		if _OperatorPlayerManagementUILogic.CommitRequestId ~= "" or self._T.mailRequestInFlight == true or self._T.restoreInFlight == true then return end
+		if (_OperatorPlayerManagementUILogic.IsCommitPending and _OperatorPlayerManagementUILogic:IsCommitPending() or _OperatorPlayerManagementUILogic.CommitRequestId ~= "") or self._T.mailRequestInFlight == true or self._T.restoreInFlight == true then return end
 		if self.PageId == "CASE_CREATE" or self.PageId == "CASE_EDIT" then self:SaveCase() return end
 		self:ClearApproval()
 		local reason = self:Input("PageHost/ActionPage/Reason")
@@ -1176,7 +1232,7 @@ script OperatorWorkspaceUILogic extends Logic
 			return
 		end
 		if self.DraftKind == "RESTORE" then
-			local bridge = _OperatorPlayerManagementUILogic:Bridge()
+			local bridge = self:Bridge()
 			if bridge == nil then return end
 			self._T.restorePreviewRequest = "restore-preview-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 			_GameRequestBridgeFeatureLogic:RequestPreviewOperatorRestore(bridge, _HttpService:JSONEncode({
@@ -1232,7 +1288,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.highRisk = payload.highRisk == true
 		self._T.approvedKind = "RECLAIM"
 		self._T.approvedTarget = self.ProfileCode
-		_OperatorPlayerManagementUILogic._T.commitActionId = ""
+		_OperatorPlayerManagementUILogic:ClearCommit()
 		local lines = "대상 " .. tostring(payload.targetProfileCode) .. " / " .. tostring(payload.expeditionName)
 		for _, change in ipairs(payload.changes or {}) do
 			local label = tostring(change.id)
@@ -1248,7 +1304,7 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CommitDraft()
-		if _OperatorPlayerManagementUILogic.CommitRequestId ~= "" or self._T.mailRequestInFlight == true or self._T.restoreInFlight == true then return end
+		if (_OperatorPlayerManagementUILogic.IsCommitPending and _OperatorPlayerManagementUILogic:IsCommitPending() or _OperatorPlayerManagementUILogic.CommitRequestId ~= "") or self._T.mailRequestInFlight == true or self._T.restoreInFlight == true then return end
 		local reviewPages = { RECLAIM = "RECLAIM_REVIEW", COMPENSATION = "COMPENSATION_REVIEW", RESTORE = "RESTORE_REVIEW" }
 		if reviewPages[self.DraftKind] ~= self.PageId or self._T.approvedKind ~= self.DraftKind
 			or self._T.approvedTarget ~= self.ProfileCode or self._T.draftTarget ~= self.ProfileCode
@@ -1280,7 +1336,7 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestCompensationPreview(string templateId, string reason, string caseId)
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil then return end
 		self:ClearApproval()
 		self._T.mailRequest = "mail-preview-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
@@ -1290,20 +1346,33 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CommitCompensation()
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
-		if bridge == nil or self._T.mailActionId ~= nil and self._T.mailRequestInFlight == true then return end
-		if self._T.mailActionId == nil or self._T.mailActionId == "" then
-			self._T.mailActionId = "mail-commit-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		local bridge = self:Bridge()
+		if bridge == nil or (self._T.mailActionId ~= nil and self._T.mailRequestInFlight == true) then return end
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
+			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.mailActionId then return end
+		local actionId = ""
+		if _OperatorAssetActionUILogic ~= nil then
+			actionId = _OperatorAssetActionUILogic:PrepareActionId("COMPENSATION", self.ProfileCode)
+		else
+			if self._T.mailActionId == nil or self._T.mailActionId == "" then
+				self._T.mailActionId = "mail-commit-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+			end
+			actionId = self._T.mailActionId
 		end
+		self._T.mailActionId = actionId
 		self._T.mailRequestInFlight = true
-		_GameRequestBridgeFeatureLogic:RequestCommitOperatorCompensation(bridge, _HttpService:JSONEncode({ previewId = self._T.previewId }), self._T.mailActionId)
+		local payload = _HttpService:JSONEncode({ previewId = self._T.previewId })
+		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:MarkInFlight(actionId, payload)
+		end
+		_GameRequestBridgeFeatureLogic:RequestCommitOperatorCompensation(bridge, payload, self._T.mailActionId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SubmitForm(string actionId, table fields)
 		-- Omit empty fields: native JSONEncode cannot infer an empty Lua table's JSON type.
 		if self._T.formRequest ~= nil and self._T.formRequest ~= "" then return end
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil then return end
 		local action = "form-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		self._T.formRequest = action
@@ -1317,7 +1386,7 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginExport()
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil or self.ProfileCode == "" then return end
 		self._T.exportRequest = "export-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		self._T.exportRequestAge = 0
@@ -1334,13 +1403,26 @@ script OperatorWorkspaceUILogic extends Logic
 	method void CommitRestore()
 		-- Prevents repeated clicks while retaining the same idempotency key after a response.
 		if self._T.restoreInFlight == true then return end
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
+			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.restoreActionId then return end
+		local bridge = self:Bridge()
 		if bridge == nil then return end
-		if self._T.restoreActionId == nil or self._T.restoreActionId == "" then
-			self._T.restoreActionId = "restore-commit-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		local actionId = ""
+		if _OperatorAssetActionUILogic ~= nil then
+			actionId = _OperatorAssetActionUILogic:PrepareActionId("RESTORE", self.ProfileCode)
+		else
+			if self._T.restoreActionId == nil or self._T.restoreActionId == "" then
+				self._T.restoreActionId = "restore-commit-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+			end
+			actionId = self._T.restoreActionId
 		end
+		self._T.restoreActionId = actionId
 		self._T.restoreInFlight = true
-		_GameRequestBridgeFeatureLogic:RequestCommitOperatorRestore(bridge, _HttpService:JSONEncode({ previewId = self._T.previewId }), self._T.restoreActionId)
+		local payload = _HttpService:JSONEncode({ previewId = self._T.previewId })
+		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:MarkInFlight(actionId, payload)
+		end
+		_GameRequestBridgeFeatureLogic:RequestCommitOperatorRestore(bridge, payload, self._T.restoreActionId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1348,9 +1430,8 @@ script OperatorWorkspaceUILogic extends Logic
 		if (cursor or "") == "" then self:ResetGrid() end
 		self:SetText("PageHost/GridPage/Coverage", "운영 이력을 불러오는 중입니다.")
 		self:SetText("StatusText", "")
-		_OperatorPlayerManagementUILogic.NextAuditCursor = cursor or ""
 		local mode = self.AuditSearchText == "" and "" or ("operation:" .. self.AuditSearchText)
-		_OperatorPlayerManagementUILogic:RequestAudit((cursor or "") == "" and mode or "next-audit")
+		_OperatorPlayerManagementUILogic:RequestAudit((cursor or "") == "" and mode or "next-audit", cursor or "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1367,7 +1448,7 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenAudit(string operationId)
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil then return end
 		self._T.auditDetailRequest = "audit-detail-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorAuditDetail(bridge, operationId, self._T.auditDetailRequest)
@@ -1483,7 +1564,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void RequestCases(string cursor)
 		-- Lists real case records through the same authorized form RPC as the console.
 		if self.PageId ~= "CASE_LIST" then return end
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil then return end
 		if cursor == "" then self:ResetGrid() end
 		self._T.caseListRequest = "case-list-" .. _UtilLogic:NewGuid()
@@ -1495,7 +1576,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestCase(string id)
 		-- Refreshes the revision before presenting editable fields.
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil or id == "" then return end
 		self:NavigatePage("CASE_FIELDS")
 		self:ResetGrid()
@@ -1610,7 +1691,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestBulkJobs(string cursor)
 		if self.PageId ~= "BULK_JOBS" then return end
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil then return end
 		if cursor == "" then self:ResetGrid() end
 		self._T.bulkListRequest = "bulk-list-" .. _UtilLogic:NewGuid()
@@ -1655,7 +1736,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshResult()
 		if self.PageId ~= "OPERATION_RESULT" then return end
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil then return end
 		if (self._T.deliveryId or "") ~= "" then
 			self._T.deliveryRequest = "delivery-status-" .. _UtilLogic:NewGuid()
@@ -1739,8 +1820,11 @@ script OperatorWorkspaceUILogic extends Logic
 				self:SetText("PageHost/ActionPage/Body", "원 회수 " .. tostring(payload.sourceOperationId)
 					.. _OperatorOperationPresenterLogic:RestoreAssets(payload.changes) .. "\n" .. tostring(payload.notRestored))
 			else self:SetText("PageHost/ActionPage/ErrorText", self:Reason(envelope.code)) end
-		elseif event.Action == "CommitOperatorRestore" and envelope.clientActionId == self._T.restoreActionId then
+		elseif event.Action == "CommitOperatorRestore" and (envelope.clientActionId == self._T.restoreActionId or (_OperatorAssetActionUILogic ~= nil and envelope.clientActionId == _OperatorAssetActionUILogic.CurrentActionId)) then
 			self._T.restoreInFlight = false
+			if _OperatorAssetActionUILogic ~= nil then
+				_OperatorAssetActionUILogic:RecordResult(envelope.clientActionId, envelope.ok, envelope.code, payload)
+			end
 			self:ApplyCommit(payload, envelope.ok, envelope.code)
 		elseif event.Action == "PreviewOperatorCompensation" and envelope.clientActionId == self._T.mailRequest then
 			self._T.mailRequest = ""
@@ -1758,8 +1842,11 @@ script OperatorWorkspaceUILogic extends Logic
 					.. "\n보관 " .. tostring(payload.retentionDays) .. "일" .. _OperatorOperationPresenterLogic:MailAttachments(payload.attachmentJson)
 					.. "\n" .. tostring(payload.message))
 			else self:SetText("PageHost/ActionPage/ErrorText", self:Reason(envelope.code)) end
-		elseif event.Action == "CommitOperatorCompensation" and envelope.clientActionId == self._T.mailActionId then
+		elseif event.Action == "CommitOperatorCompensation" and (envelope.clientActionId == self._T.mailActionId or (_OperatorAssetActionUILogic ~= nil and envelope.clientActionId == _OperatorAssetActionUILogic.CurrentActionId)) then
 			self._T.mailRequestInFlight = false
+			if _OperatorAssetActionUILogic ~= nil then
+				_OperatorAssetActionUILogic:RecordResult(envelope.clientActionId, envelope.ok, envelope.code, payload)
+			end
 			self:ApplyCommit(payload, envelope.ok, envelope.code)
 		elseif event.Action == "ExecuteOperatorForm" and envelope.clientActionId == self._T.formRequest then
 			self._T.formRequest = ""
@@ -1868,7 +1955,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void ReadRestriction()
 		-- Read current rules without applying the form's draft.
 		if self.PageId ~= "RESTRICT_EDIT" or self.ProfileCode == "" then return end
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil then return end
 		self._T.restrictionTarget = self.ProfileCode
 		self._T.restrictionRequest = "restriction-read-" .. _UtilLogic:NewGuid()
@@ -1896,7 +1983,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if _UtilLogic.ElapsedSeconds < (self._T.exportNextAllowed or 0) then return end
 		local page = (tonumber(part.page) or 1) + direction
 		if page < 1 or page > (tonumber(part.total) or 1) then return end
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil then return end
 		self._T.exportRequest = "export-part-" .. _UtilLogic:NewGuid()
 		self._T.exportRequestAge = 0
@@ -1911,7 +1998,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId ~= "OPERATION_RESULT" or (self._T.operationId or "") == "" then return end
 		if self._T.resultEffect ~= "WAITING_TARGET" and self._T.resultEffect ~= "READY" then return end
 		if (self._T.cancelRequest or "") ~= "" then return end
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil then return end
 		self._T.cancelRequest = "cancel-" .. _UtilLogic:NewGuid()
 		_GameRequestBridgeFeatureLogic:RequestCancelOperatorOperation(bridge, self._T.operationId, "운영 결과 화면에서 실행 전 취소", self._T.cancelRequest)
@@ -1933,7 +2020,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void ResumeOperation()
 		-- Uncertain jobs only reconcile receipts; the server never repeats their effect.
 		if self.PageId ~= "OPERATION_RESULT" or self._T.operationResumeVisible ~= true or (self._T.resumeRequest or "") ~= "" then return end
-		local bridge = _OperatorPlayerManagementUILogic:Bridge()
+		local bridge = self:Bridge()
 		if bridge == nil then return end
 		self._T.resumeRequest = "resume-" .. _UtilLogic:NewGuid()
 		_GameRequestBridgeFeatureLogic:RequestResumeOperatorOperation(bridge, self._T.operationId, self._T.resumeRequest)

@@ -83,6 +83,48 @@ script OperatorPlayerManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsCommitPending()
+		return self.CommitRequestId ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsRequestPending()
+		return self.ListRequestId ~= "" or self.DetailRequestId ~= "" or self.AuditRequestId ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearApproval()
+		self.PreviewRequestId = ""
+		self._T.previewId = ""
+		self._T.highRisk = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCommit()
+		self.CommitRequestId = ""
+		self._T.commitActionId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearRequests()
+		self.ListRequestId = ""
+		self.DetailRequestId = ""
+		self.AuditRequestId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestDetailWithContext(string profileCode, string section, string cursor, integer visit, string pageId)
+		self._T.detailVisit = visit or 0
+		self._T.detailPage = pageId or ""
+		self:RequestDetail(profileCode, section, cursor)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean MatchesDetailRequest(integer visitId, string pageId)
+		return (self._T.detailVisit or 0) == (visitId or 0) and (self._T.detailPage or "") == (pageId or "")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowDetailFailure(string message)
 		-- Keeps the selected account and asks for an explicit refresh after a failed read.
 		if _OperationsAdminUILogic ~= nil and isvalid(_OperationsAdminUILogic.StatusText) then
@@ -154,10 +196,25 @@ script OperatorPlayerManagementUILogic extends Logic
 	method void RequestCommit(string previewId, boolean acknowledgeHighRisk)
 		local bridge = self:Bridge()
 		if bridge == nil or previewId == nil or previewId == "" then return end
-		if self._T.commitActionId == nil or self._T.commitActionId == "" then self._T.commitActionId = self:SafeId("player-commit") end
-		self.CommitRequestId = self._T.commitActionId
+		if self.CommitRequestId ~= "" then return end
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
+			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.commitActionId then return end
+		local target = _OperatorWorkspaceUILogic ~= nil and _OperatorWorkspaceUILogic.ProfileCode or ""
+		local actionId = ""
+		if _OperatorAssetActionUILogic ~= nil then
+			actionId = _OperatorAssetActionUILogic:PrepareActionId("RECLAIM", target)
+		else
+			if self._T.commitActionId == nil or self._T.commitActionId == "" then self._T.commitActionId = self:SafeId("player-commit") end
+			actionId = self._T.commitActionId
+		end
+		self.CommitRequestId = actionId
+		self._T.commitActionId = actionId
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
-		_GameRequestBridgeFeatureLogic:RequestCommitOperatorAction(bridge, self:Encode({ previewId = previewId, acknowledgeHighRisk = acknowledgeHighRisk }), self.CommitRequestId)
+		local payload = self:Encode({ previewId = previewId, acknowledgeHighRisk = acknowledgeHighRisk })
+		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:MarkInFlight(actionId, payload)
+		end
+		_GameRequestBridgeFeatureLogic:RequestCommitOperatorAction(bridge, payload, self.CommitRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -249,13 +306,13 @@ script OperatorPlayerManagementUILogic extends Logic
 			.. " | gold=" .. tostring(row.gold) .. " | crystal=" .. tostring(row.dimensionCrystal)
 	end
 
-	method void RequestAudit(string mode)
+	method void RequestAudit(string mode, string cursor)
 		-- KST text is converted to UTC before the server compares audit timestamps.
 		local bridge = self:Bridge()
 		if bridge == nil then return end
-		local request = { cursor = "" }
-		if mode == "next-audit" then request.cursor = self.NextAuditCursor
-		else
+		local request = { cursor = cursor or "" }
+		if request.cursor == "" and mode == "next-audit" then request.cursor = self.NextAuditCursor
+		elseif request.cursor == "" then
 			local fromText = string.match(mode or "", "from:(%d%d%d%d%-%d%d%-%d%d %d%d:%d%d)")
 			local toText = string.match(mode or "", "to:(%d%d%d%d%-%d%d%-%d%d %d%d:%d%d)")
 			if fromText ~= nil then
@@ -294,8 +351,6 @@ script OperatorPlayerManagementUILogic extends Logic
 		if not envelope.ok or payload == nil then
 			if tostring(envelope.code) == "SNAPSHOT_EXPIRED" then
 				self.NextCursor = ""
-				_OperatorWorkspaceUILogic.Cursor = ""
-				_OperatorWorkspaceUILogic.PageStack = {}
 			end
 			_OperatorWorkspaceUILogic:ApplyList(nil, false, tostring(envelope.code), self._T.listVisit or 0)
 			log("DE-OPS PLAYER_LIST_REJECTED code=" .. tostring(envelope.code))
@@ -323,7 +378,9 @@ script OperatorPlayerManagementUILogic extends Logic
 			self.SnapshotId = ""
 			self.SnapshotProfileCode = ""
 			-- A fresh snapshot starts from its first batch, not the old grid's page history.
-			if _OperatorWorkspaceUILogic ~= nil and _OperatorWorkspaceUILogic.ResetGrid ~= nil then
+			if _OperatorWorkspaceUILogic ~= nil and _OperatorWorkspaceUILogic.OnSnapshotExpired ~= nil then
+				_OperatorWorkspaceUILogic:OnSnapshotExpired()
+			elseif _OperatorWorkspaceUILogic ~= nil and _OperatorWorkspaceUILogic.ResetGrid ~= nil then
 				_OperatorWorkspaceUILogic:ResetGrid()
 			end
 			if self._T.detailRetryUsed ~= true then
@@ -383,11 +440,19 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnCommit(UIPresentationEvent event)
-		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "CommitOperatorAction" or self.CommitRequestId == "" then return end
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "CommitOperatorAction" then return end
+		local matchId = self.CommitRequestId
+		if (matchId == nil or matchId == "") and _OperatorAssetActionUILogic ~= nil then
+			matchId = _OperatorAssetActionUILogic.CurrentActionId
+		end
+		if matchId == nil or matchId == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or envelope.clientActionId ~= self.CommitRequestId then return end
+		if envelope == nil or envelope.clientActionId ~= matchId then return end
 		self.CommitRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:RecordResult(envelope.clientActionId, envelope.ok, envelope.code, payload)
+		end
 		_OperatorWorkspaceUILogic:ApplyCommit(payload, envelope.ok, envelope.code)
 		log("DE-OPS RECLAIM_COMMIT_READY code=" .. tostring(envelope.code))
 	end

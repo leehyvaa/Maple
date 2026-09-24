@@ -288,9 +288,19 @@ class OperatorWorkspaceTests(unittest.TestCase):
             end
             workspace:SubmitForm("reloadcatalog", {})
             assert(submittedForm.actionId == "reloadcatalog" and submittedForm.fields == nil)
+            -- Case A: unsubmitted draft reset leaves inFlight false and unlocks later drafts
+            workspace.DraftKind = "RESTORE"
+            workspace.DraftAssetId = "item1"
+            workspace:ResetDraft()
+            assert(workspace.DraftKind == "" and workspace.DraftAssetId == "")
+            assert(not workspace._T.restoreInFlight, "unsubmitted draft reset must leave inFlight false")
+
+            -- Case B: in-flight intent persists across draft reset until response/completion
             workspace._T.restoreInFlight = true
             workspace:ResetDraft()
-            assert(not workspace._T.restoreInFlight, "leaving a restore must not lock later drafts")
+            assert(workspace._T.restoreInFlight == true, "in-flight intent must persist across draft reset until completion")
+            workspace._T.restoreInFlight = false
+            assert(not workspace._T.restoreInFlight, "completion clears inFlight")
         ''')
 
     def test_catalog_response_does_not_refresh_again_or_replace_another_form(self):

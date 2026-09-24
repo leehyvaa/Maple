@@ -79,6 +79,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 `exploration/live_auto_step_budget_regression.py`는 일반 자동 탐험의 기존 단계 상한을 일괄 시뮬레이션과 같은 종료 경계로 처리하는 핵심 회귀다. 마지막 전투 확인·체크포인트 저장·원자 commit 성공 전에는 정산 가능 상태를 공개하지 않으며, hard failure와 no-progress guard는 유지한다. 정책 scalar와 단일 step은 명시적 host fixture이고 실제 CSV 96단계 연결 검증은 별도 실행한다.
 
+`exploration/exploration_command_boundary_regression.py`는 수동·자동 탐험 명령/인자 길이 경계와 거절 시 부작용 방지를 검사한다. `ui/operator_state_ownership_regression.py`는 운영 작업 의도가 화면 전환과 지연 응답 뒤에도 같은 요청 ID를 유지하는지 검사한다. 두 검사는 호스트 포트 기반이며 Maker 화면·실계정 저장 검증이 아니다.
+
 ## 기능별 목록
 
 `lifecycle/retired_remedy_regression.py`는 병행 작업의 회복제 폐기 계약을 검증한다. 신규 획득/구형 사용 요청과 표시를 막되 과거 저장 잔액은 유지하는 기존 테스트를 실행 목록에 연결했다.
