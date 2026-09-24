@@ -9,22 +9,26 @@ script ManualExplorationApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Failure(string code, string messageKey, integer version)
-		-- Executes failure and returns a stable operation result.
+		-- Preserves the public entry point while the pure envelope implementation lives in ExplorationResultCodecLogic.
+		if _ExplorationResultCodecLogic ~= nil then
+			return _ExplorationResultCodecLogic:Failure(code, messageKey, version)
+		end
 		return { ok = false, code = code, messageKey = messageKey or "", payloadJson = "",
 			version = version or 0, updateActiveVersion = false }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Result(table domainResult)
-		-- Executes result and returns a stable operation result.
-		-- CopyJsonSafe drops empty `{}` branches that MSW JSONEncode rejects as UnknownType.
+		-- Preserves the public entry point while the pure envelope implementation lives in ExplorationResultCodecLogic.
+		if _ExplorationResultCodecLogic ~= nil then
+			return _ExplorationResultCodecLogic:Result(domainResult)
+		end
 		local safe = _MasterDataValueLogic:CopyJsonSafe(domainResult)
 		if safe == nil then
 			log_error("DE-APP MANUAL_RESULT_JSON_NORMALIZE_FAILED code=" .. tostring(domainResult.code))
 			return self:Failure(domainResult.code or "ENCODE_FAILED", domainResult.messageKey or "",
 				domainResult.version or 0)
 		end
-		-- Component handoff bytes contain the full private ActiveRun; only projected fields cross the wire.
 		safe.payloadJson = nil
 		return {
 			ok = domainResult.ok,
@@ -191,10 +195,11 @@ script ManualExplorationApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ManualCommand(Entity owner, string runId, string command, string argument, integer expectedVersion, string clientActionId)
-		-- Executes manual command and returns a stable operation result.
-		if command == nil or #command < 1 or #command > _CoreSchemaLogic:ManualCommandMaximumLength()
-			or argument == nil or #argument > _CoreSchemaLogic:ManualArgumentMaximumLength() then
-			return self:Failure("INVALID_PAYLOAD", "", expectedVersion)
+		if _RequestPayloadCodecLogic ~= nil then
+			local validation = _RequestPayloadCodecLogic:ValidateExplorationCommand(command, argument)
+			if not validation.ok then
+				return self:Failure(validation.code, "", expectedVersion)
+			end
 		end
 		if string.sub(command, 1, 5) == "AUTO_" then
 			return _LiveAutoExplorationApplicationLogic:Execute(owner, runId, command, argument, expectedVersion, clientActionId)

@@ -244,8 +244,8 @@ script FacilityJobApplicationLogic extends Logic
 			{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
 		if result.ok and result.saveOk == true and before ~= nil and before.jobId == jobId
 			and before.liveCheckpoint ~= nil then
-			_LiveAutoExplorationApplicationLogic:DeleteSession(owner, before)
-			if pending._T.liveAutoSessions ~= nil then pending._T.liveAutoSessions[jobId] = nil end
+			_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, before)
+			if pending ~= nil then pending:InvalidateCheckpointSession(jobId) end
 		end
 		if result.saveOk == false then
 			result.job = nil
@@ -276,8 +276,8 @@ script FacilityJobApplicationLogic extends Logic
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "AUTO_SETTLEMENT_ACK", failureDomain = "PendingJobs" })
 		if result.ok and result.saveOk == true and before ~= nil and before.liveCheckpoint ~= nil then
-			_LiveAutoExplorationApplicationLogic:DeleteSession(owner, before)
-			if pending._T.liveAutoSessions ~= nil then pending._T.liveAutoSessions[jobId] = nil end
+			_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, before)
+			if pending ~= nil then pending:InvalidateCheckpointSession(jobId) end
 		end
 		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
 		return self:Result(result, payloadJson, 0)

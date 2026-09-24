@@ -710,14 +710,14 @@ script PendingJobComponent extends Component
 					and self._T.liveAutoSessions[job.jobId] or nil
 				local reference = type(job) == "table" and job.liveCheckpoint or nil
 				local matches = cached ~= nil and type(reference) == "table"
-					and ((_LiveAutoExplorationApplicationLogic:IsInlineCheckpoint(reference) and cached.inlineKind == reference.kind and cached.inlineBody == reference.body)
-						or ((reference.kind == nil or (_ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(reference)))
+					and ((_ExplorationCheckpointCodecLogic:IsInlineCheckpoint(reference) and cached.inlineKind == reference.kind and cached.inlineBody == reference.body)
+						or ((reference.kind == nil or (_ExplorationCheckpointCodecLogic:IsJournalReference(reference)))
 							and cached.inlineBody == nil and cached.prefix == reference.prefix))
 				if matches and cached.buffered == true then
 					local session = _AsyncSnapshotLogic:CopyValue(cached.value)
-					local previousReplays = _LiveAutoExplorationApplicationLogic:ReplayReferences(session)
-					local previousRecords = _ExplorationCheckpointStorageLogic:RunRecordReferences(session)
-					local saved = _LiveAutoExplorationApplicationLogic:SaveSessionForJob(self.Entity, session, data, job)
+					local previousReplays = _ExplorationCheckpointCodecLogic:ReplayReferences(session)
+					local previousRecords = _ExplorationCheckpointCodecLogic:RunRecordReferences(session)
+					local saved = _LiveExplorationCheckpointStorageLogic:SaveSessionForJob(self.Entity, session, data, job)
 					if not saved.ok then return saved end
 					if saved.reference.kind == nil then table.insert(prepared.createdReferences, saved.reference) end
 					if saved.unpublishedReplay ~= nil then table.insert(prepared.createdReferences, saved.unpublishedReplay) end
@@ -760,16 +760,154 @@ script PendingJobComponent extends Component
 				if item.oldReference.kind == nil and item.oldReference.prefix ~= reference.prefix then
 					_ExplorationCheckpointStorageLogic:Delete(self.Entity, item.oldReference)
 				end
-				if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(item.oldReference) then
+				if _ExplorationCheckpointCodecLogic:IsJournalReference(item.oldReference) then
 					_ExplorationJournalStorageLogic:ReleaseSuperseded(self.Entity, item.oldReference, reference)
 				end
-				_LiveAutoExplorationApplicationLogic:DeleteSupersededReplays(self.Entity, item.oldReplays,
-					_LiveAutoExplorationApplicationLogic:ReplayReferences(item.value))
-				_LiveAutoExplorationApplicationLogic:DeleteSupersededReplays(self.Entity, item.oldRecords,
-					_ExplorationCheckpointStorageLogic:RunRecordReferences(item.value))
+				_LiveExplorationCheckpointStorageLogic:DeleteSupersededReplays(self.Entity, item.oldReplays,
+					_ExplorationCheckpointCodecLogic:ReplayReferences(item.value))
+				_LiveExplorationCheckpointStorageLogic:DeleteSupersededReplays(self.Entity, item.oldRecords,
+					_ExplorationCheckpointCodecLogic:RunRecordReferences(item.value))
 			end
 		end
 		if #(prepared.buffered or {}) > 0 then log("DE-PERSIST EXPLORATION_CHECKPOINT_SAVED jobs=" .. tostring(#prepared.buffered)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetCheckpointReadContext(string jobId, table reference)
+		-- Returns bounded read context for a specific job without exposing entire _T.
+		if type(jobId) ~= "string" or jobId == "" or type(reference) ~= "table" then return nil end
+		local sessions = self._T.liveAutoSessions
+		if type(sessions) ~= "table" then return nil end
+		local cached = sessions[jobId]
+		if type(cached) ~= "table" then return nil end
+		local inline = reference.kind ~= nil or reference.body ~= nil
+		local matches = false
+		if _ExplorationCheckpointCodecLogic ~= nil and _ExplorationCheckpointCodecLogic:IsJournalReference(reference) then
+			matches = cached.inlineKind == reference.kind and cached.prefix == reference.prefix
+				and type(cached.value) == "table"
+				and (_ExplorationCheckpointStorageLogic == nil
+					or _ExplorationCheckpointStorageLogic:SameTableValue(cached.value._journalReference, reference))
+		elseif inline then
+			matches = cached.inlineKind == reference.kind and cached.inlineBody == reference.body
+		else
+			matches = cached.inlineBody == nil and cached.prefix == reference.prefix
+				and (reference.count == nil or cached.count == nil or cached.count == reference.count)
+				and (reference.bytes == nil or cached.bytes == nil or cached.bytes == reference.bytes)
+		end
+		if not matches then return nil end
+		return cached
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PublishCheckpointSession(string jobId, table reference, table value, boolean buffered)
+		-- Updates the session cache entry for a specific job.
+		if type(jobId) ~= "string" or jobId == "" then return end
+		self._T.liveAutoSessions = self._T.liveAutoSessions or {}
+		if type(reference) == "table" then
+			self._T.liveAutoSessions[jobId] = { prefix = reference.prefix,
+				count = reference.count, bytes = reference.bytes,
+				inlineKind = reference.kind, inlineBody = reference.body,
+				value = value, buffered = buffered == true }
+		else
+			self._T.liveAutoSessions[jobId] = { value = value, buffered = buffered == true }
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InvalidateCheckpointSession(string jobId)
+		-- Clears cached live session for a finished or canceled job.
+		if type(jobId) ~= "string" or jobId == "" then return end
+		if type(self._T.liveAutoSessions) == "table" then
+			self._T.liveAutoSessions[jobId] = nil
+		end
+		if type(self._T.liveJournalCodecs) == "table" then
+			self._T.liveJournalCodecs[jobId] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetJournalCodecContext(string jobId)
+		if type(jobId) ~= "string" or jobId == "" or type(self._T.liveJournalCodecs) ~= "table" then return nil end
+		return self._T.liveJournalCodecs[jobId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SetJournalCodecContext(string jobId, table context)
+		if type(jobId) ~= "string" or jobId == "" then return end
+		self._T.liveJournalCodecs = self._T.liveJournalCodecs or {}
+		self._T.liveJournalCodecs[jobId] = context
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InvalidateJournalCodecContext(string jobId, string expectedIdentity)
+		if type(jobId) ~= "string" or jobId == "" or type(self._T.liveJournalCodecs) ~= "table" then return end
+		local ctx = self._T.liveJournalCodecs[jobId]
+		if type(ctx) ~= "table" then return end
+		if expectedIdentity ~= nil and expectedIdentity ~= "" then
+			if ctx.identity ~= expectedIdentity then return end
+		end
+		self._T.liveJournalCodecs[jobId] = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StageCheckpointResult(table plan)
+		-- Stages an uncommitted candidate session without promoting it to confirmed cache.
+		if type(plan) ~= "table" or type(plan.jobId) ~= "string" then return end
+		self._T.stagedCheckpoints = self._T.stagedCheckpoints or {}
+		self._T.stagedCheckpoints[plan.jobId] = plan
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ConfirmCheckpointResult(table plan, any logicalAck, integer generation)
+		-- Promotes staged candidate to confirmed cache only upon verified owner ACK matching generation.
+		if type(plan) ~= "table" or type(plan.jobId) ~= "string" then return end
+		if logicalAck == false then return end
+		if plan.preparedGeneration ~= nil and generation ~= nil and plan.preparedGeneration ~= generation then return end
+		if type(plan.reference) == "table" and plan.value ~= nil then
+			self:PublishCheckpointSession(plan.jobId, plan.reference, plan.value, false)
+		end
+		if plan.nextJournalContext ~= nil then
+			self:SetJournalCodecContext(plan.jobId, plan.nextJournalContext)
+		end
+		if type(self._T.stagedCheckpoints) == "table" then
+			self._T.stagedCheckpoints[plan.jobId] = nil
+		end
+		if plan.oldReference ~= nil and plan.reference ~= nil then
+			if plan.oldReference.kind == nil and plan.oldReference.prefix ~= plan.reference.prefix then
+				if _ExplorationCheckpointStorageLogic ~= nil then
+					_ExplorationCheckpointStorageLogic:Delete(self.Entity, plan.oldReference)
+				end
+			end
+			if _ExplorationCheckpointCodecLogic ~= nil and _ExplorationCheckpointCodecLogic:IsJournalReference(plan.oldReference) then
+				if _ExplorationJournalStorageLogic ~= nil then
+					_ExplorationJournalStorageLogic:ReleaseSuperseded(self.Entity, plan.oldReference, plan.reference)
+				end
+			end
+			if _LiveExplorationCheckpointStorageLogic ~= nil and plan.oldReplays ~= nil then
+				_LiveExplorationCheckpointStorageLogic:DeleteSupersededReplays(self.Entity, plan.oldReplays,
+					_ExplorationCheckpointCodecLogic:ReplayReferences(plan.value))
+			end
+			if _LiveExplorationCheckpointStorageLogic ~= nil and plan.oldRecords ~= nil then
+				_LiveExplorationCheckpointStorageLogic:DeleteSupersededReplays(self.Entity, plan.oldRecords,
+					_ExplorationCheckpointCodecLogic:RunRecordReferences(plan.value))
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscardCheckpointResult(table plan, string submissionState)
+		-- Cleans up unsubmitted or discarded candidate without corrupting confirmed cache.
+		if type(plan) ~= "table" or type(plan.jobId) ~= "string" then return end
+		if submissionState == "NOT_SUBMITTED" or submissionState == "REJECTED_NO_EFFECT" then
+			if type(plan.createdReferences) == "table" and _ExplorationCheckpointStorageLogic ~= nil then
+				for _, ref in ipairs(plan.createdReferences) do
+					_ExplorationCheckpointStorageLogic:DiscardUnpublished(self.Entity, ref)
+				end
+			end
+		end
+		if type(self._T.stagedCheckpoints) == "table" then
+			self._T.stagedCheckpoints[plan.jobId] = nil
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -785,8 +923,8 @@ script PendingJobComponent extends Component
 		for _, job in pairs(data.jobs or {}) do
 			local reference = type(job) == "table" and job.liveCheckpoint or nil
 			if type(job) == "table" and job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE"
-				and _LiveAutoExplorationApplicationLogic:IsInlineCheckpoint(reference) then
-				local decoded = _LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(reference, job.jobId)
+				and _ExplorationCheckpointCodecLogic:IsInlineCheckpoint(reference) then
+				local decoded = _ExplorationCheckpointCodecLogic:DecodeInlineCheckpoint(reference, job.jobId)
 				if not decoded.ok then return decoded end
 				local before = #_HttpService:JSONEncode(data)
 				-- Every actual physical reference is smaller than this conservative JSON envelope.
@@ -830,7 +968,7 @@ script PendingJobComponent extends Component
 		for key, job in pairs(data.jobs) do
 			if type(job) == "table" and type(job.liveCheckpoint) == "table"
 				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil)
-				and not (_ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint)) then table.insert(keys, key) end
+				and not (_ExplorationCheckpointCodecLogic:IsJournalReference(job.liveCheckpoint)) then table.insert(keys, key) end
 		end
 		if #keys == 0 then return { ok = true } end
 			table.sort(keys)
@@ -842,7 +980,7 @@ script PendingJobComponent extends Component
 				local remainingCredits = 0
 				for _, key in ipairs(keys) do
 					local job = data.jobs[key]
-					local valid = _LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(job.liveCheckpoint, job.jobId)
+					local valid = _ExplorationCheckpointCodecLogic:DecodeInlineCheckpoint(job.liveCheckpoint, job.jobId)
 					if not valid.ok then return valid end
 					references[key] = job.liveCheckpoint
 					bodyCredits[key] = math.max(1, math.ceil(#job.liveCheckpoint.body / 4000))
@@ -911,11 +1049,11 @@ script PendingJobComponent extends Component
 	method boolean ValidateInlineCheckpoint(table reference, string jobId)
 		-- Keep ONE positive validation of an immutable raw string, not a decoded mutable game state.
 		-- Shape and identity are always rechecked. A changed kind/body/owner cannot reuse this witness.
-		if not _LiveAutoExplorationApplicationLogic:IsInlineCheckpoint(reference)
+		if not _ExplorationCheckpointCodecLogic:IsInlineCheckpoint(reference)
 			or type(jobId) ~= "string" or jobId == "" then return false end
 		local cached = self._T.inlineCheckpointValidation
 		if cached ~= nil and cached.kind == reference.kind and cached.body == reference.body and cached.jobId == jobId then return true end
-		local decoded = _LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(reference, jobId)
+		local decoded = _ExplorationCheckpointCodecLogic:DecodeInlineCheckpoint(reference, jobId)
 		if not decoded.ok then return false end
 		self._T.inlineCheckpointValidation = { kind = reference.kind, body = reference.body, jobId = jobId }
 		return true
@@ -931,8 +1069,8 @@ script PendingJobComponent extends Component
 				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil) then
 				-- Inline data is authoritative state, not opaque metadata that may bypass hydration checks.
 				if job.liveAuto ~= true or type(job.jobId) ~= "string" then return false end
-				if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint) then
-					if not _ExplorationJournalStorageLogic:ValidateReference(job.liveCheckpoint, job.jobId) then return false end
+				if _ExplorationCheckpointCodecLogic:IsJournalReference(job.liveCheckpoint) then
+					if not _ExplorationCheckpointCodecLogic:ValidateJournalReference(job.liveCheckpoint, job.jobId) then return false end
 				elseif not self:ValidateInlineCheckpoint(job.liveCheckpoint, job.jobId) then return false end
 			end
 		end

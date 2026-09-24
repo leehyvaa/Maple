@@ -501,6 +501,14 @@ const generatedTables = new Map([
   ["TrapPoolData", trapPoolRows],
   ["AutoDirectiveData", autoDirectives],
 ]);
+if (liveDungeons.mutation) {
+  const mut = liveDungeons.mutation;
+  generatedTables.set("MutationDungeonData", mut.dungeons);
+  generatedTables.set("MutationRotationData", mut.rotation);
+  generatedTables.set("MutationEncounterPoolData", mut.encounterPools);
+  generatedTables.set("MutationDifficultyOptionData", mut.options);
+  generatedTables.set("MutationRuleData", mut.rules);
+}
 for (const [name, rows] of generatedTables) requireMinimum(manifest, name, rows);
 
 queueCsv("MonsterFullData.csv", ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey", "experienceLOW", "experienceMID", "experienceHIGH", "experienceTOP"], monsters);
@@ -514,6 +522,34 @@ queueCsv("EventPoolData.csv", ["poolId", "dungeonId", "themeId", "scope", "scope
 queueCsv("TrapData.csv", ["trapId", "displayName", "weight", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "failureJson", "majorFailureJson"], traps);
 queueCsv("TrapPoolData.csv", ["poolId", "themeId", "trapId", "weight"], trapPoolRows);
 queueCsv("AutoDirectiveData.csv", ["directiveId", "scoreProfile", "target", "nodeScore"], autoDirectives);
+
+if (liveDungeons.mutation) {
+  const mut = liveDungeons.mutation;
+  queueCsv("MutationDungeonData.csv", [
+    "dungeonId", "grade", "gradeOrder", "themeId", "displayName",
+    "recommendedPower", "nodeMapId", "nodeCount", "durationMs",
+    "lifetimeTicks", "rivalCount", "environmentSummary", "enabled"
+  ], mut.dungeons);
+
+  queueCsv("MutationRotationData.csv", ["weekday", "dungeonId", "sortOrder"], mut.rotation);
+
+  queueCsv("MutationEncounterPoolData.csv", ["mutationDungeonId", "monsterTier", "baseDungeonId"], mut.encounterPools);
+
+  queueCsv("MutationDifficultyOptionData.csv", [
+    "fieldId", "optionKey", "valueType", "stringValue", "intValue",
+    "boolValue", "points", "effectValue", "label", "isDefault"
+  ], mut.options);
+
+  queueCsv("MutationRuleData.csv", ["ruleId", "unit", "intValue"], mut.rules);
+
+  for (const name of [
+    "MutationDungeonData",
+    "MutationRotationData",
+    "MutationEncounterPoolData",
+    "MutationDifficultyOptionData",
+    "MutationRuleData",
+  ]) queueMeta(name);
+}
 
 for (const name of [
   "MonsterFullData",

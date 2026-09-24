@@ -267,6 +267,7 @@ class DungeonCatalogExtension(unittest.TestCase):
         h = create_harness()
         selections = {
             "ManualExplorationApplicationLogic": {"StartRun", "Failure", "Result"},
+            "ExplorationResultCodecLogic": {"Failure", "Result"},
             "PlayerRunStateComponent": {
                 "Hydrate", "GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData",
                 "EncodeData", "Success", "Failure", "PreflightStartRun", "StartRun",

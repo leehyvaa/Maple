@@ -32,6 +32,15 @@ script MutationSchedulePolicyLogic extends Logic
 			return true
 		end
 		local day = self:GetDayOfWeek(nowUtcMs)
+		if _MutationCatalogLogic ~= nil then
+			local openIds = _MutationCatalogLogic:GetOpenDungeonIdsForDay(day)
+			if openIds ~= nil and #openIds > 0 then
+				for _, id in ipairs(openIds) do
+					if id == dungeonId then return true end
+				end
+				return false
+			end
+		end
 		local allowed = self.RotationByDay[day] or {}
 		for _, id in ipairs(allowed) do
 			if id == dungeonId then
@@ -44,8 +53,17 @@ script MutationSchedulePolicyLogic extends Logic
 	method table GetOpenDungeonsToday(integer nowUtcMs)
 		-- Returns a map of open dungeon IDs for today's rotation.
 		local day = self:GetDayOfWeek(nowUtcMs)
-		local allowed = self.RotationByDay[day] or {}
 		local map = {}
+		if _MutationCatalogLogic ~= nil then
+			local openIds = _MutationCatalogLogic:GetOpenDungeonIdsForDay(day)
+			if openIds ~= nil and #openIds > 0 then
+				for _, id in ipairs(openIds) do
+					map[id] = true
+				end
+				return map
+			end
+		end
+		local allowed = self.RotationByDay[day] or {}
 		for _, id in ipairs(allowed) do
 			map[id] = true
 		end
@@ -59,6 +77,10 @@ script MutationSchedulePolicyLogic extends Logic
 	end
 
 	method table GetMutationDungeons()
+		if _MutationCatalogLogic ~= nil then
+			local list = _MutationCatalogLogic:GetMutationDungeons()
+			if list ~= nil and #list > 0 then return list end
+		end
 		return {
 			{ dungeonId = "DUN_MUT_FOREST", grade = "MUTATION", gradeOrder = 5, themeId = "FOREST",
 				displayName = "초록 이끼 심연", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
@@ -84,6 +106,10 @@ script MutationSchedulePolicyLogic extends Logic
 	end
 
 	method table GetMutationDungeon(string dungeonId)
+		if _MutationCatalogLogic ~= nil then
+			local d = _MutationCatalogLogic:GetMutationDungeon(dungeonId)
+			if d ~= nil then return d end
+		end
 		local list = self:GetMutationDungeons()
 		for _, d in ipairs(list) do
 			if d.dungeonId == dungeonId then

@@ -244,6 +244,10 @@ end
 
 checkpoint_storage_port = g._ExplorationCheckpointStorageLogic
 for name, methods in {
+    "LiveExplorationCheckpointStorageLogic": {"LoadSession", "DeleteSupersededReplays", "DeleteSession", "SaveSessionForJob", "PrepareSession", "SaveSession", "SaveJournalSession", "GetFlag", "GetLimit"},
+    "ExplorationCheckpointCodecLogic": {"DecodeInlineCheckpoint", "IsInlineCheckpoint", "ReplayReferences", "RunRecordReferences", "PendingBattle", "SameTableValue"},
+    "ExplorationResultCodecLogic": {"Result", "Failure"},
+    "ManualProgressionCargoSupportLogic": {"MaterializeDeferredCargo", "MaterializeTakeoverProgression", "ValidateDeferredCargoPlunderHistory", "MaterializeCombatRewards", "MaterializePendingRewards", "MaterializeBossRewards"},
     "ExplorationCheckpointStorageLogic": {"ExpandRunRecords", "RunRecordReferences"},
     "PlayerRunStateComponent": {"ReconcileMemberIdentities", "CancelBeforeFirstAction", "Failure"},
     "PlayerRunStateSupportLogic": {"SupportCancelBeforeFirstAction"},

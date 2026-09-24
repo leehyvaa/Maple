@@ -14,6 +14,9 @@ class LiveAutoCheckpointRegression(unittest.TestCase):
     def setUpClass(cls):
         Base.setUpClass()
         cls.h, cls.lua = Base.h, Base.lua
+        cls.h.load_class('ExplorationCheckpointCodecLogic')
+        cls.h.load_class('ExplorationResultCodecLogic')
+        cls.h.load_class('LiveExplorationCheckpointStorageLogic')
         cls.h.load_class('LiveAutoExplorationApplicationLogic')
         cls.h.load_class('ExplorationCheckpointStorageLogic')
 
@@ -46,6 +49,39 @@ class LiveAutoCheckpointRegression(unittest.TestCase):
             pending.RestorePayload=function(self,raw)self.PayloadJson=raw end
             pending.GetAutoJobFromData=function(_,data,squadId)return (data.jobs or {})['AUTO:'..squadId] end
             pending.AutoJobKey=function(_,squadId)return 'AUTO:'..squadId end
+            pending.GetCheckpointReadContext=function(self,jobId,reference)
+                if type(jobId)~='string' or jobId=='' or type(reference)~='table' then return nil end
+                self._T.liveAutoSessions=self._T.liveAutoSessions or {}
+                local cached=self._T.liveAutoSessions[jobId]
+                if type(cached)~='table' then return nil end
+                local inline=reference.kind~=nil or reference.body~=nil
+                local matches=(inline and cached.inlineKind==reference.kind and cached.inlineBody==reference.body)
+                    or (not inline and cached.inlineBody==nil and cached.prefix==reference.prefix)
+                if not matches then return nil end
+                return cached
+            end
+            pending.PublishCheckpointSession=function(self,jobId,reference,value,buffered)
+                self._T.liveAutoSessions=self._T.liveAutoSessions or {}
+                if reference==nil or type(reference)~='table' then return end
+                self._T.liveAutoSessions[jobId]={
+                    prefix=reference.prefix,
+                    inlineKind=reference.kind,
+                    inlineBody=reference.body,
+                    value=value,
+                    buffered=buffered==true
+                }
+            end
+            pending.InvalidateCheckpointSession=function(self,jobId)
+                if self._T.liveAutoSessions~=nil then self._T.liveAutoSessions[jobId]=nil end
+                if self._T.liveJournalCodecs~=nil then self._T.liveJournalCodecs[jobId]=nil end
+            end
+            pending.GetJournalCodecContext=function(self,jobId)
+                return self._T.liveJournalCodecs~=nil and self._T.liveJournalCodecs[jobId] or nil
+            end
+            pending.SetJournalCodecContext=function(self,jobId,context)
+                self._T.liveJournalCodecs=self._T.liveJournalCodecs or {}
+                self._T.liveJournalCodecs[jobId]=context
+            end
             characters.PayloadJson='{"lock":""}'
             characters.RestorePayload=function(self,raw)self.PayloadJson=raw end
             characters.SetRunLock=function(self,ids,runId)

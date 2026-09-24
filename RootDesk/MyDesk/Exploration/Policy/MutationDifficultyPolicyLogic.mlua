@@ -74,17 +74,20 @@ script MutationDifficultyPolicyLogic extends Logic
 
 	method integer GetExpBuffPercent(integer score)
 		-- Returns EXP buff percent: +5% per difficulty point.
-		return math.max(0, score * 5)
+		local perPoint = _MutationCatalogLogic ~= nil and _MutationCatalogLogic:GetRuleValue("EXP_BUFF_PER_POINT", 5) or 5
+		return math.max(0, score * perPoint)
 	end
 
 	method integer GetDropRateBuffPercent(integer score)
 		-- Returns drop rate buff percent: +3% per difficulty point.
-		return math.max(0, score * 3)
+		local perPoint = _MutationCatalogLogic ~= nil and _MutationCatalogLogic:GetRuleValue("DROP_BUFF_PER_POINT", 3) or 3
+		return math.max(0, score * perPoint)
 	end
 
 	method integer GetMesoMultiplierPercent(integer score)
 		-- Returns extra Meso bonus percent: +4% per difficulty point.
-		return math.max(0, score * 4)
+		local perPoint = _MutationCatalogLogic ~= nil and _MutationCatalogLogic:GetRuleValue("MESO_BUFF_PER_POINT", 4) or 4
+		return math.max(0, score * perPoint)
 	end
 
 	method string FormatRewardSummary(integer score)
@@ -97,6 +100,12 @@ script MutationDifficultyPolicyLogic extends Logic
 
 	method string ResolveEncounterDungeonId(string mutationDungeonId, string monsterTier)
 		-- Maps a mutation dungeon and chosen monster tier to the corresponding base dungeon for monster pools.
+		if _MutationCatalogLogic ~= nil then
+			local poolBaseId = _MutationCatalogLogic:GetEncounterPool(mutationDungeonId, monsterTier)
+			if poolBaseId ~= nil and poolBaseId ~= "" then
+				return poolBaseId
+			end
+		end
 		local themePrefix = ""
 		if mutationDungeonId == "DUN_MUT_FOREST" then themePrefix = "FOREST"
 		elseif mutationDungeonId == "DUN_MUT_LAVA" then themePrefix = "LAVA"

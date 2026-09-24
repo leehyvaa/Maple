@@ -42,7 +42,7 @@ script DungeonExperienceLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer RecordMining(table run, table party, table activity, integer verifiedScore)
 		-- Only completed ore mining earns XP. Loot quantities, luck and equipment do not enter this formula.
-		if activity.siteKind ~= "ORE" then return 0 end
+		if activity.siteKind ~= "ORE" or _ResourceEconomyCatalogLogic == nil then return 0 end
 		local rule = _ResourceEconomyCatalogLogic:GetSettlementGrade(self:GetGrade(run))
 		if rule == nil then return 0 end
 		local key = "mining:" .. tostring(activity.nodeId) .. ":" .. tostring(activity.stage or 1)
@@ -73,7 +73,7 @@ script DungeonExperienceLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer RecordBoss(table run, table party, string tier, integer contributionBp)
 		-- Freezes a defeated boss's XP once, before exit; main, hidden and dimensional rewards can all accumulate.
-		if party == nil then return 0 end
+		if party == nil or _ResourceEconomyCatalogLogic == nil then return 0 end
 		local rule = _ResourceEconomyCatalogLogic:GetSettlementGrade(self:GetGrade(run))
 		if rule == nil then return 0 end
 		local field = tier == "DIMENSIONAL" and "bossExpDimensional" or (tier == "HIDDEN" and "bossExpHidden"

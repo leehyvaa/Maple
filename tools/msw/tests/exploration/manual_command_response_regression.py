@@ -23,6 +23,7 @@ class ManualCommandResponseRegression(unittest.TestCase):
         cls.h = create_harness()
         cls.lua = cls.h.lua
         cls.h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"})
+        cls.h.load_class("ExplorationResultCodecLogic")
         cls.h.load_class("ManualExplorationApplicationLogic")
         cls.h.load_class("ExplorationBattleReplayPersistenceLogic")
         cls.h.load_class("PlayerRunStateComponent", {

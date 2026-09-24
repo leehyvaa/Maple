@@ -9,8 +9,13 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 
 import live_auto_checkpoint_regression as checkpoint_fixture
 
@@ -196,7 +201,7 @@ class LiveAutoStepBudgetRegression(unittest.TestCase):
         )
         self.assertIn('return self:BuildFrozenSimulationResult(run, summary, directive, normalized)', batch)
         self.assertLess(
-            claim.index('_LiveAutoExplorationApplicationLogic:MaterializeDeferredCargo(session, job)'),
+            claim.index('_ManualProgressionCargoSupportLogic:MaterializeDeferredCargo(session, job)'),
             claim.index('_AutoExplorationSimulationLogic:BuildFrozenSimulationResult(session.run, session.summary'),
         )
         # Cap handling reuses the existing reward paths. The pre-existing live fallback for a

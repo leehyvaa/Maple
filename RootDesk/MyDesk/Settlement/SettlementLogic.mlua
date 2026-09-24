@@ -152,9 +152,61 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeCargoExperience(table run, table cargo, table party)
-		-- Final XP comes only from completed activities; retained loot never grants additional experience.
-		local receipt = _DungeonExperienceLogic:BuildSettlementReceipt(party, cargo.retainedBp or 0)
-		return receipt.granted
+		if party ~= nil and party.dungeonExperience ~= nil then
+			local receipt = _DungeonExperienceLogic:BuildSettlementReceipt(party, (cargo or {}).retainedBp or 0)
+			return receipt.granted
+		end
+		-- Final XP comes from completed activities; legacy fallback when no activity ledger exists:
+		if party ~= nil and party.exitCause == "ABANDON_RUN" then return 0 end
+		local environment = run ~= nil and (run.manual ~= nil
+			and run.manual.environment
+			or (run.autoSimulation ~= nil
+			and run.autoSimulation.run ~= nil
+			and run.autoSimulation.run.environment
+			or run.environment)) or nil
+		local experience = 0
+		local ownDimensionalKill = environment ~= nil and environment.dimensionalBossDefeated == true
+			and environment.dimensionalBoss ~= nil and party ~= nil and (party.partyId or "") ~= ""
+			and environment.dimensionalBoss.defeatedByPartyId == party.partyId
+		if environment ~= nil and (environment.bossDefeated == true or environment.hiddenBossDefeated == true
+			or ownDimensionalKill) then
+			local grade = run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
+				or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonGrade or "LOWER"))
+			local tier = ownDimensionalKill
+				and "DIMENSIONAL"
+				or (environment.hiddenBossDefeated == true
+				and "HIDDEN"
+				or (environment.empoweredBossDefeated == true
+				and "EMPOWERED"
+				or "STANDARD"))
+			local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
+			local contributionBp = ownDimensionalKill and _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+				or party ~= nil and (party.bossContributionBp
+				or _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")) or 0
+			local contributionRateBp = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_EXP_RATE_BANDS",
+				contributionBp)
+			local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+			local bossValue = gradeRule ~= nil and (tier == "DIMENSIONAL" and (gradeRule.bossExpDimensional or 0)
+				or (tier == "HIDDEN" and gradeRule.bossExpHidden
+				or (tier == "EMPOWERED" and gradeRule.bossExpEmpowered or gradeRule.bossExpStandard))) or 0
+			experience += math.floor((bossValue * contributionRateBp + math.floor(basisPoints / 2)) / basisPoints)
+		end
+		for _, item in ipairs((cargo or {}).items or {}) do
+			local quantity = math.max(0, item.quantity or 1)
+			if item.experienceValue ~= nil then
+				experience += item.experienceValue * quantity
+			elseif item.kind == "SKILL_STONE" then
+				local gradeRule = _ResourceEconomyCatalogLogic ~= nil and _ResourceEconomyCatalogLogic:GetSettlementGrade(item.grade) or nil
+				experience += (gradeRule ~= nil and gradeRule.skillStoneExperience or 0) * quantity
+			end
+		end
+		local mutationDifficulty = environment ~= nil and environment.mutationDifficulty or (run ~= nil and run.environment ~= nil and run.environment.mutationDifficulty or nil)
+		if type(mutationDifficulty) == "table" and _MutationDifficultyPolicyLogic ~= nil then
+			local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(mutationDifficulty)
+			local expBonusPercent = _MutationDifficultyPolicyLogic:GetExpBuffPercent(score)
+			experience = math.floor(experience * (100 + expBonusPercent) / 100)
+		end
+		return math.max(0, experience)
 	end
 
 	@ExecSpace("ServerOnly")

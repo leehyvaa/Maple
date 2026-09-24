@@ -854,6 +854,40 @@ script AutoExplorationSimulationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table CreateInitialLiveSession(table job, table frozen)
+		-- Freezes live exploration initial session state, rules versions and runtime counters.
+		local session = self:CreateFrozenSession(job.seed, frozen.combatants,
+			job.directive, frozen.rivalRoster, job.dungeonId, frozen)
+		if not session.ok then return session end
+		session.schemaVersion = 1
+		session.jobId = job.jobId
+		session.run.runId = job.jobId
+		session.run.simRuleVersion = _HeadlessCombatLogic.SimRuleVersion
+		session.run.runRulesVersion = _ExplorationRunVersionLogic.RunRulesVersion
+		session.run.balanceVersion = _ManualExplorationLogic.BalanceVersion
+		session.run.contentVersion = _ManualExplorationLogic.ContentVersion
+		session.run.contentBundleId = _ContentBuildCatalogLogic:GetContentBundleId()
+		session.run.patchPolicyId = _ContentBuildCatalogLogic:GetPatchPolicyId()
+		session.run.liveAuto = true
+		session.run.liveCarriedRewardsVersion = 1
+		session.run.carriedRewardsMaterializedVersion = 1
+		session.steps = 0
+		session.noProgressRepeat = 0
+		session.acknowledgedBattles = 0
+		return session
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PendingBattle(table session)
+		-- Selects the earliest committed battle whose playback has not been acknowledged.
+		if type(session) ~= "table" or type(session.run) ~= "table" then return nil end
+		local index = (session.acknowledgedBattles or 0) + 1
+		local row = (session.run.autoBattleReplays or {})[index]
+		if row == nil then return nil end
+		return { battleId = tostring(session.jobId or "") .. ":" .. tostring(index), replay = row.replay }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SimulateWithFrozenSnapshot(integer seed, table snapshots, string directive, table rivalRoster, string dungeonId, table frozenInput)
 		-- Batch simulation and live exploration start from the same frozen authoritative state.
 		local session = self:CreateFrozenSession(seed, snapshots, directive, rivalRoster, dungeonId, frozenInput)

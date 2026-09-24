@@ -59,7 +59,7 @@ script PendingJobSupportLogic extends Logic
 			return { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_INVALID", mutated = false }
 		end
 		local storageResult = { ok = true }
-		if not _LiveAutoExplorationApplicationLogic:CanStartJournal() then
+		if not _LiveExplorationCheckpointStorageLogic:CanStartJournal() then
 			storageResult = _SharedEndgameStorageLogic:SaveUserJson(ownerEntity, dispatchStorageKey, jsonSafeFrozenSnapshot)
 		end
 		if not storageResult.ok then
@@ -83,8 +83,18 @@ script PendingJobSupportLogic extends Logic
 		log("DE-AUTO ROSTER_FROZEN squad=" .. tostring(squadId) .. " users=" .. tostring(matchedRivals.userCount)
 			.. " generated=" .. tostring(matchedRivals.npcCount) .. " injectedCandidates=" .. tostring(eligibleRivalCount))
 		local jsonSafeJob = _MasterDataValueLogic:CopyJsonSafe(job)
-		local live = _LiveAutoExplorationApplicationLogic:Initialize(ownerEntity, jsonSafeJob, jsonSafeFrozenSnapshot)
+		local session = _AutoExplorationSimulationLogic:CreateInitialLiveSession(jsonSafeJob, jsonSafeFrozenSnapshot)
+		if not session.ok then return { ok = false, code = session.code, mutated = false } end
+		local live = _LiveExplorationCheckpointStorageLogic:InitializeSession(ownerEntity, jsonSafeJob, jsonSafeFrozenSnapshot, session)
 		if not live.ok then return { ok = false, code = live.code, mutated = false } end
+		jsonSafeJob.liveAuto = true
+		jsonSafeJob.squadId = jsonSafeJob.snapshot ~= nil and jsonSafeJob.snapshot.squadId or ""
+		jsonSafeJob.state = "RUNNING"
+		jsonSafeJob.liveCheckpoint = live.reference
+		jsonSafeJob.transitionTrace = { { state = "RUNNING", atUtcMs = jsonSafeJob.startedAtUtcMs or nowUtcMs } }
+		if pendingJobs ~= nil and pendingJobs.PublishCheckpointSession ~= nil then
+			pendingJobs:PublishCheckpointSession(jsonSafeJob.jobId, live.reference, session, false)
+		end
 		log("DE-AUTO DISPATCH_SNAPSHOT_STORED format=" .. tostring(jsonSafeJob.liveCheckpoint.kind or "LEGACY"))
 		local jobKey = pendingJobs:AutoJobKey(squadId)
 		data.jobs[jobKey] = jsonSafeJob

@@ -396,15 +396,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 			local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
 		local simulation = nil
 		if job.liveAuto == true then
-			local loaded = _LiveAutoExplorationApplicationLogic:LoadSession(owner, job)
+			local loaded = _LiveExplorationCheckpointStorageLogic:LoadSession(owner, job)
 			if not loaded.ok or loaded.value.finished ~= true
-				or _LiveAutoExplorationApplicationLogic:PendingBattle(loaded.value) ~= nil then
+				or _ExplorationCheckpointCodecLogic:PendingBattle(loaded.value) ~= nil then
 				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
 				return { ok = false, result = { ok = false, code = "AUTO_NOT_FINISHED", mutated = false, job = job } }
 			end
 			local session = loaded.value
 			-- Older finished jobs may reach ClaimAuto without first reopening their live bag.
-			local carried = _LiveAutoExplorationApplicationLogic:MaterializeDeferredCargo(session, job)
+			local carried = _ManualProgressionCargoSupportLogic:MaterializeDeferredCargo(session, job)
 			if not carried.ok then
 				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
 				return { ok = false, result = { ok = false, code = carried.code, mutated = false, job = job } }

@@ -1,0 +1,266 @@
+@Logic
+script MutationCatalogLogic extends Logic
+
+	property table MutationDungeons = nil
+	property table MutationDungeonsById = nil
+	property table RotationByDay = nil
+	property table EncounterPools = nil
+	property table OptionsByField = nil
+	property table DefaultOptionByField = nil
+	property table RulesById = nil
+	property boolean IsReady = false
+
+	method void OnBeginPlay()
+		self:EnsureLoaded()
+	end
+
+	method boolean EnsureLoaded()
+		if self.IsReady == true then return true end
+
+		local dungeonTable = _GameDataRepositoryLogic ~= nil and _GameDataRepositoryLogic:GetTable("MutationDungeonData") or nil
+		local rotationTable = _GameDataRepositoryLogic ~= nil and _GameDataRepositoryLogic:GetTable("MutationRotationData") or nil
+		local poolTable = _GameDataRepositoryLogic ~= nil and _GameDataRepositoryLogic:GetTable("MutationEncounterPoolData") or nil
+		local optionTable = _GameDataRepositoryLogic ~= nil and _GameDataRepositoryLogic:GetTable("MutationDifficultyOptionData") or nil
+		local ruleTable = _GameDataRepositoryLogic ~= nil and _GameDataRepositoryLogic:GetTable("MutationRuleData") or nil
+
+		if dungeonTable == nil or dungeonTable:GetRowCount() < 1 then
+			self:LoadCanonicalFallback()
+			return true
+		end
+
+		local dungeons = {}
+		local dungeonsById = {}
+		for row = 1, dungeonTable:GetRowCount() do
+			local d = {
+				dungeonId = dungeonTable:GetCell(row, "dungeonId"),
+				grade = dungeonTable:GetCell(row, "grade"),
+				gradeOrder = math.floor(tonumber(dungeonTable:GetCell(row, "gradeOrder")) or 5),
+				themeId = dungeonTable:GetCell(row, "themeId"),
+				displayName = dungeonTable:GetCell(row, "displayName"),
+				recommendedPower = math.floor(tonumber(dungeonTable:GetCell(row, "recommendedPower")) or 12000),
+				nodeMapId = dungeonTable:GetCell(row, "nodeMapId"),
+				nodeCount = math.floor(tonumber(dungeonTable:GetCell(row, "nodeCount")) or 59),
+				durationMs = math.floor(tonumber(dungeonTable:GetCell(row, "durationMs")) or 43200000),
+				lifetimeTicks = math.floor(tonumber(dungeonTable:GetCell(row, "lifetimeTicks")) or 72),
+				rivalCount = math.floor(tonumber(dungeonTable:GetCell(row, "rivalCount")) or 1),
+				environmentSummary = dungeonTable:GetCell(row, "environmentSummary"),
+				enabled = dungeonTable:GetCell(row, "enabled") == "true" or dungeonTable:GetCell(row, "enabled") == true
+			}
+			table.insert(dungeons, d)
+			dungeonsById[d.dungeonId] = d
+		end
+
+		local rotationByDay = { [1]={}, [2]={}, [3]={}, [4]={}, [5]={}, [6]={}, [7]={} }
+		if rotationTable ~= nil and rotationTable:GetRowCount() > 0 then
+			for row = 1, rotationTable:GetRowCount() do
+				local weekday = math.floor(tonumber(rotationTable:GetCell(row, "weekday")) or 1)
+				local dungeonId = rotationTable:GetCell(row, "dungeonId")
+				local sortOrder = math.floor(tonumber(rotationTable:GetCell(row, "sortOrder")) or 1)
+				if rotationByDay[weekday] ~= nil then
+					table.insert(rotationByDay[weekday], { weekday = weekday, dungeonId = dungeonId, sortOrder = sortOrder })
+				end
+			end
+			for w = 1, 7 do
+				table.sort(rotationByDay[w], function(a, b) return a.sortOrder < b.sortOrder end)
+			end
+		end
+
+		local encounterPools = {}
+		if poolTable ~= nil and poolTable:GetRowCount() > 0 then
+			for row = 1, poolTable:GetRowCount() do
+				local mutId = poolTable:GetCell(row, "mutationDungeonId")
+				local tier = poolTable:GetCell(row, "monsterTier")
+				local baseId = poolTable:GetCell(row, "baseDungeonId")
+				local key = mutId .. ":" .. tier
+				encounterPools[key] = baseId
+			end
+		end
+
+		local optionsByField = {}
+		local defaultOptionByField = {}
+		if optionTable ~= nil and optionTable:GetRowCount() > 0 then
+			for row = 1, optionTable:GetRowCount() do
+				local fieldId = optionTable:GetCell(row, "fieldId")
+				local optionKey = optionTable:GetCell(row, "optionKey")
+				local valueType = optionTable:GetCell(row, "valueType")
+				local stringValue = optionTable:GetCell(row, "stringValue")
+				local intValue = math.floor(tonumber(optionTable:GetCell(row, "intValue")) or 0)
+				local boolValue = optionTable:GetCell(row, "boolValue") == "true" or optionTable:GetCell(row, "boolValue") == true
+				local points = math.floor(tonumber(optionTable:GetCell(row, "points")) or 0)
+				local effectValue = tonumber(optionTable:GetCell(row, "effectValue")) or 0
+				local label = optionTable:GetCell(row, "label")
+				local isDefault = optionTable:GetCell(row, "isDefault") == "true" or optionTable:GetCell(row, "isDefault") == true
+
+				optionsByField[fieldId] = optionsByField[fieldId] or {}
+				local opt = {
+					fieldId = fieldId, optionKey = optionKey, valueType = valueType,
+					stringValue = stringValue, intValue = intValue, boolValue = boolValue,
+					points = points, effectValue = effectValue, label = label, isDefault = isDefault
+				}
+				table.insert(optionsByField[fieldId], opt)
+				if isDefault then
+					defaultOptionByField[fieldId] = opt
+				end
+			end
+		end
+
+		local rulesById = {}
+		if ruleTable ~= nil and ruleTable:GetRowCount() > 0 then
+			for row = 1, ruleTable:GetRowCount() do
+				local ruleId = ruleTable:GetCell(row, "ruleId")
+				local unit = ruleTable:GetCell(row, "unit")
+				local intValue = math.floor(tonumber(ruleTable:GetCell(row, "intValue")) or 0)
+				rulesById[ruleId] = { ruleId = ruleId, unit = unit, intValue = intValue }
+			end
+		end
+
+		self.MutationDungeons = dungeons
+		self.MutationDungeonsById = dungeonsById
+		self.RotationByDay = rotationByDay
+		self.EncounterPools = encounterPools
+		self.OptionsByField = optionsByField
+		self.DefaultOptionByField = defaultOptionByField
+		self.RulesById = rulesById
+		self.IsReady = true
+		return true
+	end
+
+	method void LoadCanonicalFallback()
+		-- Fallback for test harnesses where UserDataSet tables are not injected into the engine runtime
+		local dungeons = {
+			{ dungeonId = "DUN_MUT_FOREST", grade = "MUTATION", gradeOrder = 5, themeId = "FOREST",
+				displayName = "초록 이끼 심연", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
+				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
+				environmentSummary = "59노드·외곽 8개 출발점·변이의 숲·커스텀 난이도", enabled = true },
+			{ dungeonId = "DUN_MUT_LAVA", grade = "MUTATION", gradeOrder = 5, themeId = "LAVA",
+				displayName = "붉은 재 심장부", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
+				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
+				environmentSummary = "59노드·외곽 8개 출발점·변이의 화산·커스텀 난이도", enabled = true },
+			{ dungeonId = "DUN_MUT_SNOW", grade = "MUTATION", gradeOrder = 5, themeId = "SNOW",
+				displayName = "서리바람 설봉", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
+				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
+				environmentSummary = "59노드·외곽 8개 출발점·변이의 설산·커스텀 난이도", enabled = true },
+			{ dungeonId = "DUN_MUT_RUINS", grade = "MUTATION", gradeOrder = 5, themeId = "RUINS",
+				displayName = "차원의 석문 유적", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
+				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
+				environmentSummary = "59노드·외곽 8개 출발점·변이의 유적·커스텀 난이도", enabled = true },
+			{ dungeonId = "DUN_MUT_UNDERWATER", grade = "MUTATION", gradeOrder = 5, themeId = "CANYON",
+				displayName = "천공의 칼바람 협곡", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
+				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
+				environmentSummary = "59노드·외곽 8개 출발점·변이의 협곡·커스텀 난이도", enabled = true }
+		}
+		local dungeonsById = {}
+		for _, d in ipairs(dungeons) do dungeonsById[d.dungeonId] = d end
+
+		local rawRotation = {
+			[1] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA" },
+			[2] = { "DUN_MUT_SNOW", "DUN_MUT_RUINS" },
+			[3] = { "DUN_MUT_UNDERWATER", "DUN_MUT_FOREST" },
+			[4] = { "DUN_MUT_LAVA", "DUN_MUT_SNOW" },
+			[5] = { "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" },
+			[6] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA", "DUN_MUT_SNOW", "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" },
+			[7] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA", "DUN_MUT_SNOW", "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" }
+		}
+		local rotationByDay = {}
+		for day, list in pairs(rawRotation) do
+			rotationByDay[day] = {}
+			for sortOrder, id in ipairs(list) do
+				table.insert(rotationByDay[day], { weekday = day, dungeonId = id, sortOrder = sortOrder })
+			end
+		end
+
+		self.MutationDungeons = dungeons
+		self.MutationDungeonsById = dungeonsById
+		self.RotationByDay = rotationByDay
+		self.EncounterPools = {}
+		self.OptionsByField = {}
+		self.DefaultOptionByField = {}
+		self.RulesById = {
+			EXP_BUFF_PER_POINT = { ruleId = "EXP_BUFF_PER_POINT", unit = "PERCENT", intValue = 5 },
+			DROP_BUFF_PER_POINT = { ruleId = "DROP_BUFF_PER_POINT", unit = "PERCENT", intValue = 3 },
+			MESO_BUFF_PER_POINT = { ruleId = "MESO_BUFF_PER_POINT", unit = "PERCENT", intValue = 4 }
+		}
+		self.IsReady = true
+	end
+
+	method table CopyValue(table value)
+		if type(value) ~= "table" then return value end
+		local copy = {}
+		for k, v in pairs(value) do
+			copy[k] = type(v) == "table" and self:CopyValue(v) or v
+		end
+		return copy
+	end
+
+	method table GetMutationDungeons()
+		self:EnsureLoaded()
+		local result = {}
+		for _, d in ipairs(self.MutationDungeons or {}) do
+			table.insert(result, self:CopyValue(d))
+		end
+		return result
+	end
+
+	method table GetMutationDungeon(string dungeonId)
+		self:EnsureLoaded()
+		local d = self.MutationDungeonsById ~= nil and self.MutationDungeonsById[dungeonId] or nil
+		return d ~= nil and self:CopyValue(d) or nil
+	end
+
+	method table GetRotation(integer weekday)
+		self:EnsureLoaded()
+		local day = math.max(1, math.min(7, weekday or 1))
+		local list = self.RotationByDay ~= nil and self.RotationByDay[day] or {}
+		local result = {}
+		for _, item in ipairs(list) do
+			table.insert(result, self:CopyValue(item))
+		end
+		return result
+	end
+
+	method table GetOpenDungeonIdsForDay(integer weekday)
+		self:EnsureLoaded()
+		local day = math.max(1, math.min(7, weekday or 1))
+		local list = self.RotationByDay ~= nil and self.RotationByDay[day] or {}
+		local result = {}
+		for _, item in ipairs(list) do
+			table.insert(result, item.dungeonId)
+		end
+		return result
+	end
+
+	method string GetEncounterPool(string mutationDungeonId, string monsterTier)
+		self:EnsureLoaded()
+		local key = tostring(mutationDungeonId or "") .. ":" .. tostring(monsterTier or "")
+		return self.EncounterPools ~= nil and self.EncounterPools[key] or nil
+	end
+
+	method table GetOptions(string fieldId)
+		self:EnsureLoaded()
+		local list = self.OptionsByField ~= nil and self.OptionsByField[fieldId] or {}
+		local result = {}
+		for _, opt in ipairs(list) do
+			table.insert(result, self:CopyValue(opt))
+		end
+		return result
+	end
+
+	method table GetDefaultOption(string fieldId)
+		self:EnsureLoaded()
+		local opt = self.DefaultOptionByField ~= nil and self.DefaultOptionByField[fieldId] or nil
+		return opt ~= nil and self:CopyValue(opt) or nil
+	end
+
+	method table GetRule(string ruleId)
+		self:EnsureLoaded()
+		local rule = self.RulesById ~= nil and self.RulesById[ruleId] or nil
+		return rule ~= nil and self:CopyValue(rule) or nil
+	end
+
+	method integer GetRuleValue(string ruleId, integer fallback)
+		self:EnsureLoaded()
+		local rule = self.RulesById ~= nil and self.RulesById[ruleId] or nil
+		return rule ~= nil and rule.intValue or fallback
+	end
+
+end

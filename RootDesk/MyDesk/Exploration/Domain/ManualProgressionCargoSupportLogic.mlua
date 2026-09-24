@@ -645,4 +645,52 @@ script ManualProgressionCargoSupportLogic extends Logic
 		return items
 	end
 
+	@ExecSpace("ServerOnly")
+	method table MaterializeDeferredCargo(table session, table job)
+		-- Upgrades only unsettled live checkpoints; drop receipts preserve existing and transferred items.
+		if type(session) ~= "table" or type(session.run) ~= "table" then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		local run = session.run
+		if (run.liveCarriedRewardsVersion == 1 and run.carriedRewardsMaterializedVersion == 1)
+			or run.carriedItemRuleVersion ~= "manual-carried-items-v1" then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		run.runId = job ~= nil and job.jobId or run.runId
+		local carried = self:EnsureCarriedRewardsCurrent(run)
+		if not carried.ok then return carried end
+		run.liveCarriedRewardsVersion = 1
+		return { ok = true, code = "OK", mutated = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializeTakeoverProgression(table run, table job)
+		-- Closes the automatic phase's deferred progression cargo at the manual handoff boundary so a
+		-- takeover run settles the same items a manual run would have carried. Returns the first failing
+		-- materializer result unchanged so the caller can roll the takeover transaction back.
+		if run == nil or run.manual == nil then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local manual = run.manual
+		if manual.liveCarriedRewardsVersion == 1 and manual.carriedRewardsMaterializedVersion == 1 then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local playerParty = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if playerParty == nil then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local combat = self:MaterializeCombatRewards(run, playerParty)
+		if not combat.ok then return combat end
+		local pending = self:MaterializePendingRewards(run, playerParty,
+			"auto-takeover:" .. tostring(run.runId or (job ~= nil and job.jobId or "")))
+		if not pending.ok then return pending end
+		local boss = self:MaterializeBossRewards(run)
+		if not boss.ok then return boss end
+		log("DE-AUTO TAKEOVER_PROGRESSION_MATERIALIZED run=" .. tostring(run.runId or "")
+			.. " combat=" .. tostring(combat.added or 0) .. " pending=" .. tostring(pending.added or 0)
+			.. " boss=" .. tostring(boss.added or 0))
+		return { ok = true, code = "OK",
+			added = (combat.added or 0) + (pending.added or 0) + (boss.added or 0) }
+	end
+
 end
