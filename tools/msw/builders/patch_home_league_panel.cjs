@@ -122,28 +122,22 @@ text(
 );
 
 for (let row = 1; row <= LEAGUE_ROW_COUNT; row += 1) {
-  const y = ROW_TOP - (row - 1) * ROW_H;
-  text(`${HOME}/LeaguePanel/Row${row}`, "", {
-    anchor: "top-left",
-    pos: [26, y],
-    rect_size: [1010, ROW_H],
-    size: 20,
-    color: C.cream,
-    alignment: 0,
-  });
-  b.sprite(`${HOME}/LeaguePanel/Row${row}Emblem`, {
-    anchor: "top-left",
-    // Nudged up 2px so a 22px crest sits centred inside the 25px text row.
-    pos: [EMBLEM_X, y - 2],
-    rect_size: [EMBLEM_SIZE, EMBLEM_SIZE],
-    image_ruid: FALLBACK_EMBLEM_RUID,
-    color: C.white,
-    alpha: 1,
-  });
-  b.patchComponent(`${HOME}/LeaguePanel/Row${row}Emblem`, "MOD.Core.SpriteGUIRendererComponent", {
-    Color: { r: 1, g: 1, b: 1, a: 1 },
-  });
+  for (const suffix of ["", "Emblem", "Name", "Played", "Points", "Score"]) {
+    const path = `${HOME}/LeaguePanel/Row${row}${suffix}`;
+    if (b.find(path)) b.remove(path);
+  }
 }
+text(`${HOME}/LeaguePanel/RowTemplate`, "", {
+  anchor: "top-left", pos: [26, ROW_TOP], rect_size: [1010, ROW_H], size: 20,
+  color: C.cream, alignment: 0, enable: false,
+});
+b.sprite(`${HOME}/LeaguePanel/RowEmblemTemplate`, {
+  anchor: "top-left", pos: [EMBLEM_X, ROW_TOP - 2], rect_size: [EMBLEM_SIZE, EMBLEM_SIZE],
+  image_ruid: FALLBACK_EMBLEM_RUID, color: C.white, alpha: 1, enable: false,
+});
+b.patchComponent(`${HOME}/LeaguePanel/RowEmblemTemplate`, "MOD.Core.SpriteGUIRendererComponent", {
+  Color: { r: 1, g: 1, b: 1, a: 1 },
+});
 
 button(`${HOME}/LeagueStartButton`, "리그 진행하기", {
   pos: [-460, -195],

@@ -236,36 +236,18 @@ text("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/
   color: "#345B86", bestfit: true, min_size: 21, max_size: 27, overflow: 1,
 });
 
-// Seven/ six staggered columns make a 33-cell hexagonal board. Each button is
-// wider than the project's 88 px mobile touch target, while the image child
-// provides the actual hexagonal appearance.
-[
-  [-345, -230, -115, 0, 115, 230, 345],
-  [-287.5, -172.5, -57.5, 57.5, 172.5, 287.5],
-  [-345, -230, -115, 0, 115, 230, 345],
-  [-287.5, -172.5, -57.5, 57.5, 172.5, 287.5],
-  [-345, -230, -115, 0, 115, 230, 345],
-].forEach((row, rowIndex) => {
-  const y = 175 - rowIndex * 94;
-  const rowStart = [1, 8, 14, 21, 27][rowIndex];
-  row.forEach((x, columnIndex) => {
-    const cellIndex = rowStart + columnIndex;
-    const cellPath = `SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/Cell${cellIndex}`;
-    button(cellPath, "", {
-      anchor: "middle-center", pos: [x, y], rect_size: [108, 88], font_size: 16,
-      // Button owns the hit area only. Its renderer must remain fully transparent.
-      image_ruid: "", bg_color: "#FFFFFF", alpha: 0, color: "#315D91",
-    });
-    b.patchComponent(cellPath, "MOD.Core.ButtonComponent", { Transition: 0 });
-    // Simple preserves the whole hex silhouette; this artwork is not a 9-slice panel.
-    if (b.find(`${cellPath}/Label`)) b.remove(`${cellPath}/Label`);
-    sprite(`${cellPath}/HexImage`, {
-      anchor: "middle-center", pos: [0, 0], rect_size: [108, 88],
-      image_ruid: R.placementHex, sprite_type: 0, raycast: false,
-    });
-    ["HexTop", "HexTopRight", "HexBottomRight", "HexBottom", "HexBottomLeft", "HexTopLeft"]
-      .forEach(name => { if (b.find(`${cellPath}/${name}`)) b.remove(`${cellPath}/${name}`); });
-  });
+// The 56 logical cells are materialized from one authored template at runtime.
+// PlacementCombatGridLogic owns the coordinates; the UI file only owns appearance/input shape.
+const cellTemplate = "SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/CellTemplate";
+button(cellTemplate, "", {
+  anchor: "middle-center", pos: [0, 0], rect_size: [146.827, 120.35], font_size: 16,
+  image_ruid: "", bg_color: "#FFFFFF", alpha: 0, color: "#315D91", enable: false,
+});
+b.patchComponent(cellTemplate, "MOD.Core.ButtonComponent", { Transition: 0 });
+if (b.find(`${cellTemplate}/Label`)) b.remove(`${cellTemplate}/Label`);
+sprite(`${cellTemplate}/HexImage`, {
+  anchor: "middle-center", pos: [0, 0], rect_size: [146.827, 120.35],
+  image_ruid: R.placementHex, sprite_type: 0, raycast: false,
 });
 avatar("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/GuardianAvatar", LOOK.guardian,
   { pos: [-230, -201], pivot: [0.5, 0], rect_size: [96, 126], flip_x: true });
