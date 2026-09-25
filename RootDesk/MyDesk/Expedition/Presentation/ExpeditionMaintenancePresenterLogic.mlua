@@ -6,17 +6,17 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	property TextGUIRendererComponent CharacterTraitText = "9f33d72a-126b-4d51-91db-839af62981f2"
 
 	@ExecSpace("ClientOnly")
-	method void ApplyCharacterProfile(table dto)
-		-- Renders the six practical stats and the server-projected combat values for the selected member.
-		if isvalid(self.CharacterTraitText) then
-			self.CharacterTraitText.Text = "성격특성  ·  " .. (dto.personalityName or "없음")
-		end
-		local radar = self.CharacterRadarRoot
-		if not isvalid(radar) then return end
-		local stats = dto.radarStats or {}
-		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
-		local names = { "힘", "민첩", "지능", "체력", "감각", "행운" }
-		local maximum = math.max(1, dto.radarScaleMax or 20)
+		method void ApplyCharacterProfile(table dto)
+			-- Renders the six practical stats and the server-projected combat values for the selected member.
+			if isvalid(self.CharacterTraitText) then
+				self.CharacterTraitText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.personality_prefix")
+					.. (dto.personalityName or _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.personality_none"))
+			end
+			local radar = self.CharacterRadarRoot
+			if not isvalid(radar) then return end
+			local stats = dto.radarStats or {}
+			local keys = { "str", "agi", "int", "vit", "sense", "luck" }
+			local maximum = math.max(1, dto.radarScaleMax or 20)
 		local fill = radar:GetChildByName("ValueFill", false).PolygonGUIRendererComponent
 		local outline = radar:GetChildByName("ValueOutline", false).LineGUIRendererComponent
 		fill.Points:Clear()
@@ -30,14 +30,15 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			fill.Points:Add(point)
 			outline.Points:Add(LinePoint(point, Color(0.17, 0.51, 0.48, 1), 3))
 			local label = radar:GetChildByName("Axis" .. tostring(index), false)
-			label.TextGUIRendererComponent.Text = names[index] .. " " .. tostring(math.floor(value))
+				label.TextGUIRendererComponent.Text = _ClientDisplaySettingsLogic:StatLabel(key) .. " " .. tostring(math.floor(value))
 			table.insert(values, key .. "=" .. tostring(value))
 		end
 		fill.Enable = fill:IsDrawable()
 		outline.Enable = fill.Enable
-		self:RenderRadarSurface(radar,stats,maximum)
-		radar:GetChildByName("ScaleLabel", false).TextGUIRendererComponent.Text =
-			"눈금 0–" .. tostring(maximum) .. "  ·  장비·특성 반영"
+			self:RenderRadarSurface(radar,stats,maximum)
+			radar:GetChildByName("ScaleLabel", false).TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.maintenance.profile.radar_scale_prefix") .. tostring(maximum)
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.radar_scale_suffix")
 		local derived = dto.derivedStats
 		local fields = { "attack", "magic", "defense", "resist", "criticalBp", "dodgeBp", "FIRE", "ICE", "WIND", "EARTH" }
 		local detailValues = {}

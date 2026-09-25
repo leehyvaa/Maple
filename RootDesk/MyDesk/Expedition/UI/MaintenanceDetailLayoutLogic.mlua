@@ -165,7 +165,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local lss = self:Control("LargeScreenSurface")
 		if isvalid(lss) then lss.Enable = false end
 		local title = self:Control("Title")
-		title.TextGUIRendererComponent.Text = "정비하기"
+			title.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.title")
 		_UILargeScreenLayoutLogic:PrepareScreenTitle(window,"MANAGEMENT")
 		local home = self:Control("DismissHomeButton")
 		if isvalid(home) then home.Enable = false end
@@ -178,7 +178,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:SetGalleryButton(view.CharacterTabButton.Entity,not instructor)
 		self:SetGalleryButton(view.InstructorTabButton.Entity,instructor)
 		self:Control("Gallery/Footer").Enable=false
-		self:Control("Gallery/ScrollHint").TextGUIRendererComponent.Text=instructor and "목록을 위아래로 드래그하여 교관을 확인하세요." or "목록을 위아래로 드래그하여 대원을 확인하세요."
+			self:Control("Gallery/ScrollHint").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+				instructor and "ui.maintenance.detail.scroll_instructors" or "ui.maintenance.detail.scroll_members")
 		if instructor then
 			self:Control("Gallery/Empty").Enable=false
 			_MaintenanceInstructorLayoutLogic:Render()
@@ -210,19 +211,29 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local character = self:SelectedCharacter()
 		self:Control("Gallery/Quick").Enable = character ~= nil
 		if character ~= nil then
-			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.Snapshot,view.SelectedCharacterId,view.SelectedItemId,view.CharacterIds,view.CharacterIndex) or {radarStats=character.stats,appearance=character.appearance,personalityName="은퇴 대원"}
-			self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view:CharacterDisplayName(character)
-			self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = "Lv." .. tostring(character.level or 1) .. " · 승급 " .. tostring(character.promotion or 0)
-			self:Control("Gallery/Quick/Personality").TextGUIRendererComponent.Text = "성격 · " .. (dto.personalityName or "없음")
-			local stats = dto.radarStats or {}
-			self:Control("Gallery/Quick/Stats").TextGUIRendererComponent.Text = "힘 " .. tostring(stats.str or 0) .. "     민첩 " .. tostring(stats.agi or 0) .. "\n지능 " .. tostring(stats.int or 0) .. "     체력 " .. tostring(stats.vit or 0) .. "\n감각 " .. tostring(stats.sense or 0) .. "     행운 " .. tostring(stats.luck or 0)
+				local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.Snapshot,view.SelectedCharacterId,view.SelectedItemId,view.CharacterIds,view.CharacterIndex) or {radarStats=character.stats,appearance=character.appearance,personalityName=_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.retired_member")}
+				self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view:CharacterDisplayName(character)
+				self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = string.format(
+					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.quick_info"), tostring(character.level or 1), tostring(character.promotion or 0))
+				self:Control("Gallery/Quick/Personality").TextGUIRendererComponent.Text = string.format(
+					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.personality_line"), dto.personalityName or _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.personality_none"))
+				local stats = dto.radarStats or {}
+				self:Control("Gallery/Quick/Stats").TextGUIRendererComponent.Text = string.format(
+					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.stats_grid"), tostring(stats.str or 0), tostring(stats.agi or 0),
+					tostring(stats.int or 0), tostring(stats.vit or 0), tostring(stats.sense or 0), tostring(stats.luck or 0))
 			if dto.appearance ~= nil then _AvatarAppearanceUILogic:ApplyVisible(self:Control("Gallery/Quick/Avatar"),dto.appearance) end
 		end
 		self:Control("Gallery/Quick/Appearance").ButtonComponent.Enable=character~=nil and not character.retired and #self.Members>0
 		self:Control("Gallery/Quick/Personality").ButtonComponent.Enable=#self.Members>0
-		self:Control("Gallery/Empty/Reset").TextGUIRendererComponent.Text=#(view.CharacterIds or {})==0 and "스카우트" or "필터 해제"
-		self:Control("Gallery/Count/Label").TextGUIRendererComponent.Text = "대원 " .. tostring(#(view.CharacterIds or {})) .. " / " .. tostring(_CharacterDetailUILogic.Snapshot ~= nil and (_CharacterDetailUILogic.Snapshot.rosterCapacity or "-") or "-")
-		self:Control("Gallery/Sort").TextGUIRendererComponent.Text = ({"레벨","이름","승급","충성도"})[self.SortIndex]..(self.Ascending and " ↑" or " ↓")
+			self:Control("Gallery/Empty/Reset").TextGUIRendererComponent.Text = #(view.CharacterIds or {}) == 0
+				and _PresentationCopyCatalogLogic:Text("ui.facility.058") or _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.reset_filter")
+			self:Control("Gallery/Count/Label").TextGUIRendererComponent.Text = string.format(
+				_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.member_count"), tostring(#(view.CharacterIds or {})),
+				tostring(_CharacterDetailUILogic.Snapshot ~= nil and (_CharacterDetailUILogic.Snapshot.rosterCapacity or "-") or "-"))
+			local sortKeys = {"ui.maintenance.detail.sort_level","ui.maintenance.detail.sort_name",
+				"ui.maintenance.detail.sort_promotion","ui.maintenance.detail.sort_loyalty"}
+			self:Control("Gallery/Sort").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(sortKeys[self.SortIndex])
+				.. (self.Ascending and " ↑" or " ↓")
 		self.Rendering = false
 		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 		log("DE-MAINT GALLERY_RENDER count=" .. tostring(#self.Members) .. " page=" .. tostring(self.Page))
@@ -294,13 +305,16 @@ script MaintenanceDetailLayoutLogic extends Logic
 				local promoText = band:GetChildByName("Promotion").TextGUIRendererComponent
 				promoText.Font = "Maple"
 				promoText.FontColor = Color.FromHexCode("#C7D2EC")
-				promoText.Text = "승급 " .. tostring(character.promotion or 0)
+					promoText.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.promotion_card"), tostring(character.promotion or 0))
 				local levelText = card:GetChildByName("Level").TextGUIRendererComponent
 				levelText.Font = "Maple"
 				levelText.FontColor = Color.FromHexCode("#1E293B")
 				levelText.Text = "Lv." .. tostring(character.level or 1)
 				local injury = character.injury ~= nil and character.injury.severity or "NONE"
-				local status = character.retired and "은퇴" or (character.runLocked and "출정 중" or (injury == "LIGHT" and "경상" or (injury == "HEAVY" and "중상" or "")))
+					local status = character.retired and _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.status_retired")
+						or (character.runLocked and _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.status_deployed")
+						or (injury == "LIGHT" and _PresentationCopyCatalogLogic:Text("ui.maintenance.024")
+						or (injury == "HEAVY" and _PresentationCopyCatalogLogic:Text("ui.maintenance.025") or "")))
 				local badge = card:GetChildByName("Status")
 				badge.Enable = status ~= ""
 				local statusLabel = badge:GetChildByName("Label").TextGUIRendererComponent
@@ -360,7 +374,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		view.EquipmentTabButton.Entity.Enable=false
 		view.GrowthItemsTabButton.Entity.Enable=false
 		local title=self:Control("Title")
-		title.TextGUIRendererComponent.Text="정비하기"
+			title.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.title")
 		if not detail then _UILargeScreenLayoutLogic:PrepareScreenTitle(window,"MANAGEMENT") end
 		self:Control("TabBar").UITransformComponent.anchoredPosition=Vector2(0,340)
 		view.CharacterTabButton.Entity.UITransformComponent.anchoredPosition=Vector2(-162,0)
@@ -459,7 +473,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 		view.GrowthTab.Enable = self.DetailTab == "GROWTH"
 		self:Control("MemberChrome/Record").Enable = self.DetailTab == "RECORD"
 		local character = self:SelectedCharacter()
-		self:Control("MemberChrome/Header/Title").TextGUIRendererComponent.Text = character ~= nil and (view:CharacterDisplayName(character) .. " Lv." .. tostring(character.level or 1) .. " · 승급 " .. tostring(character.promotion or 0)) or "대원 상세"
+			self:Control("MemberChrome/Header/Title").TextGUIRendererComponent.Text = character ~= nil
+				and string.format(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_title"), view:CharacterDisplayName(character),
+					tostring(character.level or 1), tostring(character.promotion or 0))
+				or _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_fallback")
 		local locked = view.PolicyEditorMode ~= "PRESET"
 		for _, name in ipairs({"Previous","Next","Close","Tab0","Tab1","Tab2"}) do self:Control("MemberChrome/Header/" .. name).ButtonComponent.Enable = not locked end
 		self:Control("MemberChrome/Header/Previous").ButtonComponent.Enable = false
@@ -479,12 +496,20 @@ script MaintenanceDetailLayoutLogic extends Logic
 		if self.DetailTab == "GROWTH" then self:RenderGrowthControls() end
 		for _, name in ipairs({"PromotionButton","InstructorAssignButton","RetireButton","ReleaseButton","CharacterStatsText","CharacterStatusText"}) do self:Control("CharacterTab/DetailPanel/"..name).Enable = false end
 		self:Control("CharacterTab/AvatarPanel/CharacterNameText").Enable = false
-		self:Control("CharacterTab/AvatarPanel/CharacterRecordButton").TextGUIRendererComponent.Text = "외모 변경"
-		if character ~= nil then
-			self:Control("CharacterTab/AvatarPanel/Loyalty").TextGUIRendererComponent.Text = "충성도 " .. tostring(character.loyalty or 0) .. " / 100"
-			self:Control("CharacterTab/AvatarPanel/LoyaltyBar/Fill").UITransformComponent.RectSize=Vector2(360*math.max(0,math.min(100,character.loyalty or 0))/100,18)
-			local label="교관: 없음"
-			for _,item in pairs(view.Snapshot.lifecycle ~= nil and view.Snapshot.lifecycle.instructors or {}) do if type(item)=="table" and item.assignedCharacterId==character.characterId then label="교관: ".._ExpeditionMaintenanceRosterPolicyLogic:InstructorDisplayName(item,1); break end end
+			self:Control("CharacterTab/AvatarPanel/CharacterRecordButton").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.appearance_change")
+			if character ~= nil then
+				self:Control("CharacterTab/AvatarPanel/Loyalty").TextGUIRendererComponent.Text = string.format(
+					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.loyalty_line"), tostring(character.loyalty or 0))
+				self:Control("CharacterTab/AvatarPanel/LoyaltyBar/Fill").UITransformComponent.RectSize=Vector2(360*math.max(0,math.min(100,character.loyalty or 0))/100,18)
+				local label = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.instructor_none")
+				for _,item in pairs(view.Snapshot.lifecycle ~= nil and view.Snapshot.lifecycle.instructors or {}) do
+					if type(item)=="table" and item.assignedCharacterId==character.characterId then
+						label = string.format(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.instructor_line"),
+							_ExpeditionMaintenanceRosterPolicyLogic:InstructorDisplayName(item,1))
+						break
+					end
+				end
 			self:Control("CharacterTab/AvatarPanel/Instructor").TextGUIRendererComponent.Text=label
 		end
 		if self.DetailTab == "RECORD" then self:RenderRecord() end
@@ -538,7 +563,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 		for _, name in ipairs({"Balanced","Offense","Survival","Exploration","Farming"}) do
 			self:SetDetailButton(self:Control("GrowthTab/PolicyPanel/PresetPanel/"..name.."PolicyButton"),not editing and character.growthPolicy.kind==string.upper(name))
 		end
-		self:Control("GrowthTab/GrowthPolicyButton").TextGUIRendererComponent.Text="커스텀 방침"
+			self:Control("GrowthTab/GrowthPolicyButton").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.custom_policy")
 		local groups=view.CustomGroups or {}
 		local primary,secondary={},{}
 		for _,key in ipairs({"str","agi","int","vit","sense","luck"}) do

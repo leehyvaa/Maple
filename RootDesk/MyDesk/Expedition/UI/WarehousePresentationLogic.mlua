@@ -165,7 +165,8 @@ script WarehousePresentationLogic extends Logic
 		local ownerName = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerName(view.Snapshot, view.SelectedItemId) or ""
 		local owner = root:GetChildByName("EquippedOwner")
 		owner.Enable = ownerName ~= ""
-		owner.TextGUIRendererComponent.Text = ownerName ~= "" and ("장착 : " .. ownerName) or ""
+			owner.TextGUIRendererComponent.Text = ownerName ~= "" and string.format(
+				_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.equipped_owner"), ownerName) or ""
 		local stats = root:GetChildByName("StatsScroll")
 		stats.UITransformComponent.anchoredPosition = Vector2(0, 60)
 		stats.UITransformComponent.RectSize = Vector2(400, 180)
@@ -199,10 +200,45 @@ script WarehousePresentationLogic extends Logic
 		if item == nil then return {} end
 		local policy = _ExpeditionMaintenanceRosterPolicyLogic
 		local lines = {}
-		local labels = {attack="물리 공격력",magic="마법 공격력",defense="물리 방어력",resist="마법 저항력",armor="물리 방어력",magicResist="마법 저항력",maxHp="최대 체력",criticalBp="치명타 확률",criticalDamageBp="치명타 피해",dodgeBp="회피율",physicalReductionBp="물리 피해 감소",magicReductionBp="마법 피해 감소",statusReductionBp="상태이상 감소",magicDamageBp="마법 피해 증가",healingDoneBp="회복량 증가",activeCooldownBp="액티브 재사용 대기시간 보정",activeAttackSkillDamageBp="액티브 공격 피해",ambushDamageBp="기습 피해 증가",shieldEffectBp="보호막 효과",attackIntervalMs="공격 간격(초)",rangeMilli="사거리",rangeBonusCells="추가 사거리(칸)",attackType="공격 유형",weaponType="공격 방식",attackElement="공격 속성",elementShareBp="속성 비율",powerScore="전투력",str="힘",agi="민첩",int="지능",vit="체력",sense="감각",luck="행운"}
+			local labels = {
+				attack=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.attack"),
+				magic=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.magic"),
+				defense=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.defense"),
+				resist=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.resist"),
+				armor=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.defense"),
+				magicResist=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.resist"),
+				maxHp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.max_hp"),
+				criticalBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.critical_chance"),
+				criticalDamageBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.critical_damage"),
+				dodgeBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.dodge"),
+				physicalReductionBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.physical_reduction"),
+				magicReductionBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.magic_reduction"),
+				statusReductionBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.status_reduction"),
+				magicDamageBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.magic_damage"),
+				healingDoneBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.healing_done"),
+				activeCooldownBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.active_cooldown"),
+				activeAttackSkillDamageBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.active_attack_damage"),
+				ambushDamageBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.ambush_damage"),
+				shieldEffectBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.shield_effect"),
+				attackIntervalMs=_PresentationCopyCatalogLogic:Text("ui.maintenance.attack_interval"),
+				rangeMilli=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.range"),
+				rangeBonusCells=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.range_bonus"),
+				attackType=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.attack_type"),
+				weaponType=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.weapon_type"),
+				attackElement=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.attack_element"),
+				elementShareBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_share"),
+				powerScore=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.power"),
+				str=_ClientDisplaySettingsLogic:StatLabel("str"), agi=_ClientDisplaySettingsLogic:StatLabel("agi"),
+				int=_ClientDisplaySettingsLogic:StatLabel("int"), vit=_ClientDisplaySettingsLogic:StatLabel("vit"),
+				sense=_ClientDisplaySettingsLogic:StatLabel("sense"), luck=_ClientDisplaySettingsLogic:StatLabel("luck")
+			}
 		local bonuses = item.bonuses or {}
 		local hidden = {attackType=true,masterOptions=true,weaponReachType=true,colliderHeightMilli=true,spriteSwingWidthPx=true,preferredRangeMilli=true}
-		local elements = {FIRE="화염",ICE="빙결",WIND="바람",EARTH="대지",NONE="무속성"}
+			local elements = {FIRE=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_fire"),
+				ICE=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_ice"),
+				WIND=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_wind"),
+				EARTH=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_earth"),
+				NONE=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_none")}
 		local keys = {}
 		for key,value in pairs(bonuses) do
 			if not hidden[key] and value ~= 0 and value ~= "" and value ~= "NONE" then table.insert(keys,key) end
@@ -229,21 +265,24 @@ script WarehousePresentationLogic extends Logic
 				for _,k in ipairs(nested) do
 					local v = value[k]
 					local formatted = self:FormatEquipmentValue(key,v)
-					table.insert(lines,(elements[k] or k).." "..(key == "elementResistBp" and "속성 저항" or label).."  "..formatted)
+						table.insert(lines,(elements[k] or k).." "..(key == "elementResistBp"
+							and _PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_resist") or label).."  "..formatted)
 				end
 			else
 				local formatted = tostring(value)
 				if type(value) == "number" then
 					formatted = self:FormatEquipmentValue(key,value)
 				elseif elements[value] ~= nil then formatted=elements[value]
-				elseif value == "PHYSICAL" then formatted="물리"
-				elseif value == "MAGIC" then formatted="마법"
-				elseif value == "MELEE" then formatted="근접"
-				elseif value == "RANGED" then formatted="원거리" end
+					elseif value == "PHYSICAL" then formatted=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.physical")
+					elseif value == "MAGIC" then formatted=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.magic_type")
+					elseif value == "MELEE" then formatted=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.melee")
+					elseif value == "RANGED" then formatted=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.ranged") end
 				table.insert(lines,label.."  "..formatted)
 			end
 		end
-		if item.powerScore ~= nil and item.powerScore ~= 0 and bonuses.powerScore == nil then table.insert(lines,"전투력  "..tostring(item.powerScore)) end
+			if item.powerScore ~= nil and item.powerScore ~= 0 and bonuses.powerScore == nil then
+				table.insert(lines,_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.power").."  "..tostring(item.powerScore))
+			end
 		table.insert(lines,"")
 		table.insert(lines,item.description or item.descriptionText or (policy:SlotLabel(item.slot or "").._PresentationCopyCatalogLogic:Text("ui.maintenance.150")))
 		return lines

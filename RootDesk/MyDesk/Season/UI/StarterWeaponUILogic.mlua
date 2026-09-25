@@ -91,9 +91,11 @@ script StarterWeaponUILogic extends Logic
 		-- Explains the permanent selection and distinguishes the weapon from its engraving tier.
 		local choices = _ShopUILogic.Snapshot.starterWeaponChoices or {}
 		local choice = choices[self.SelectedIndex]
-		self.WeaponText.Text = choice ~= nil and (choice.name .. "\n장비 레벨 7 · 계정 귀속\n각인 3칸은 비어 있습니다") or "선택 가능한 무기가 없습니다"
-		self.NoticeText.Text = "전체 " .. tostring(#choices) .. "종 중 1개 선택 · 수령 후 변경 불가\n차원 결정 170개는 패키지 구매 시 지급됩니다."
-		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = self.Armed and "이 무기로 확정하고 받기" or "선택 내용 확인"
+			self.WeaponText.Text = choice ~= nil and string.format(_PresentationCopyCatalogLogic:Text("ui.shop.starter.weapon_detail"), choice.name)
+				or _PresentationCopyCatalogLogic:Text("ui.shop.starter.no_weapon_choices")
+			self.NoticeText.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.shop.starter.weapon_notice"), tostring(#choices))
+			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.Armed
+				and "ui.shop.starter.weapon_confirm_armed" or "ui.shop.starter.weapon_confirm_review")
 		self.ConfirmButton.Enable = choice ~= nil and not self.Waiting
 	end
 

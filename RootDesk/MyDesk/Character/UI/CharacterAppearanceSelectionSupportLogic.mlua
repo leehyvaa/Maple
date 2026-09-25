@@ -275,15 +275,19 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		view.AppearanceConfirmOwnedText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.047") .. tostring(tokens)
 		view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.045")
 		view.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.046")
-		if mode == "BUY" then
-			view.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.081")
-		else
-			view.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.082")
+			if mode == "BUY" then
+				view.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.081")
+			else
+				view.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.082")
+			end
+			if _UIScreenStateLogic.CurrentScreen == "APPEARANCE" then
+				view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+					mode == "BUY" and "ui.character.appearance.buy_and_change" or "ui.character.084")
+				view.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.cancel")
+			end
+			view.AppearanceConfirmPopup.Enable = true
+			log("DE-CHAR APPEARANCE_CONFIRM mode=" .. mode .. " tokens=" .. tostring(tokens))
 		end
-		view.AppearanceConfirmPopup.Enable = true
-		_MaintenanceAppearanceLayoutLogic:RenderConfirmation(mode)
-		log("DE-CHAR APPEARANCE_CONFIRM mode=" .. mode .. " tokens=" .. tostring(tokens))
-	end
 
 	@ExecSpace("ClientOnly")
 	method void CloseAppearanceConfirm(CharacterDetailUILogic view)

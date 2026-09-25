@@ -38,6 +38,26 @@ script ManualExplorationBagUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ClearInventoryGrid(ManualExplorationUILogic view)
+		if view == nil then return end
+		view._T.InventoryCargoSignature = nil
+		self:CancelDrag(view)
+		for entity, connection in pairs(view.InventoryCellHandlers or {}) do
+			self:ClearCell(view, entity)
+			if isvalid(entity) and connection ~= nil then
+				entity:DisconnectEvent(ButtonClickEvent, connection)
+			end
+		end
+		view.InventoryCellHandlers = {}
+		view._T.InventoryCellRows = {}
+		if view.InventoryGridView ~= nil then
+			view.InventoryGridView.OnRefresh = nil
+			view.InventoryGridView.OnClear = nil
+			view.InventoryGridView.TotalCount = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void WireCell(ManualExplorationUILogic view, Entity entity, table row)
 		-- All three pointer phases use the same touch id; a second finger cannot finish a drag.
 		self:ClearCell(view, entity)
@@ -57,6 +77,109 @@ script ManualExplorationBagUILogic extends Logic
 			self:EndDrag(view, event.TouchId, event.TouchPoint)
 		end) })
 		view._T.BagTouchHandlers[entity] = connections
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireInventoryGrid(ManualExplorationUILogic view)
+		view.InventoryCellHandlers = {}
+		view.InventoryGridView.ItemEntity = view.InventoryItemTemplate
+		view.InventoryGridView.OnRefresh = function(index, entity)
+			local row = view.InventoryRows[index + 1]
+			view._T.InventoryCellRows = view._T.InventoryCellRows or {}
+			view._T.InventoryCellRows[entity] = row
+			_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(view, entity, row)
+			self:WireCell(view, entity, row)
+			local previous = view.InventoryCellHandlers[entity]
+			if previous ~= nil then entity:DisconnectEvent(ButtonClickEvent, previous) end
+			if row ~= nil then
+				view.InventoryCellHandlers[entity] = entity:ConnectEvent(ButtonClickEvent,
+					function() self:SelectInventoryResource(view, row.resourceId or row.itemKey or "") end)
+			end
+		end
+		view.InventoryGridView.OnClear = function(index, entity)
+			self:ClearCell(view, entity)
+			local connection = view.InventoryCellHandlers[entity]
+			if connection ~= nil and isvalid(entity) then entity:DisconnectEvent(ButtonClickEvent, connection) end
+			view.InventoryCellHandlers[entity] = nil
+			if view._T.InventoryCellRows ~= nil then view._T.InventoryCellRows[entity] = nil end
+			_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(view, entity, nil)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshInventory(ManualExplorationUILogic view)
+		if view == nil or view.InventoryGridView == nil or not isvalid(view.InventoryItemTemplate) then return end
+		local party = view:GetPlayerParty()
+		local cargo = party ~= nil and party.cargo or nil
+		local rows = cargo ~= nil and (cargo.rows or {}) or {}
+		local signature = _HttpService:JSONEncode(rows)
+		if view._T.InventoryCargoSignature == signature then return end
+		self:ClearInventoryGrid(view)
+		view._T.InventoryCargoSignature = signature
+		view.InventoryRows = rows
+		self:WireInventoryGrid(view)
+		view.InventoryGridView.TotalCount = math.max(12, #view.InventoryRows)
+		view.InventoryGridView:Refresh(true, true)
+		if view.SelectedInventoryResourceId == "" and #view.InventoryRows > 0 then
+			view.SelectedInventoryResourceId = view.InventoryRows[1].resourceId or view.InventoryRows[1].itemKey or ""
+		end
+		self:SelectInventoryResource(view, view.SelectedInventoryResourceId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectInventoryResource(ManualExplorationUILogic view, string resourceId)
+		if view == nil then return end
+		view.SelectedInventoryResourceId = resourceId or ""
+		if view.InventoryDetailText == nil or not isvalid(view.InventoryDetailText.Entity) then return end
+		local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
+		local selectedRow = nil
+		for _, row in ipairs(view.InventoryRows or {}) do
+			if row.resourceId == resourceId or row.itemKey == resourceId then selectedRow = row; break end
+		end
+		if #(view.InventoryRows or {}) == 0 then
+			view.InventoryDetailText.Text = ""
+		elseif presentation ~= nil then
+			view.InventoryDetailText.Text = presentation.label .. "\n\n" .. presentation.description
+		elseif selectedRow ~= nil and selectedRow.kind == "SKILL_STONE" then
+			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
+			view.InventoryGrowthCatalog = catalog
+			view.InventoryDetailText.Text = catalog ~= nil
+				and (_GrowthItemCatalogLogic:ItemName(catalog, selectedRow.templateId or "") .. " - " .. (selectedRow.displayName or "")
+					.. "\n\n" .. _GrowthItemCatalogLogic:ItemDescription(catalog, selectedRow.templateId or ""))
+				or (selectedRow.displayName or "")
+		elseif selectedRow ~= nil and selectedRow.kind == "GATHERING_MATERIAL" then
+			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
+			view.InventoryGrowthCatalog = catalog
+			view.InventoryDetailText.Text = catalog ~= nil
+				and (_GrowthItemCatalogLogic:ItemName(catalog, selectedRow.templateId or "")
+					.. "\n\n" .. _GrowthItemCatalogLogic:ItemDescription(catalog, selectedRow.templateId or ""))
+				or (selectedRow.displayName or "")
+		elseif selectedRow ~= nil then
+			view.InventoryDetailText.Text = (selectedRow.displayName or selectedRow.templateId or "")
+				.. "\nLv. " .. tostring(selectedRow.itemLevel or 1)
+		else
+			view.InventoryDetailText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.detail_prompt")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenInventory(ManualExplorationUILogic view)
+		if view == nil or not view.SessionActive or view.Run == nil or not isvalid(view.InventoryRoot) then return end
+		view.InventoryOpen = false
+		view.InventoryRoot.Enable = true
+		self:RefreshInventory(view)
+		log("DE-MANUAL INVENTORY_OPEN run=" .. tostring(view.Run.runId or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseInventory(ManualExplorationUILogic view)
+		if view == nil then return end
+		self:ClearInventoryGrid(view)
+		view.InventoryOpen = false
+		view.SelectedInventoryResourceId = ""
+		if isvalid(view.InventoryRoot) then view.InventoryRoot.Enable = view.SessionActive and view.Run ~= nil end
+		view:SetRunInteractionEnabled(view.SessionActive and view.RequestPhase == "IDLE")
+		log("DE-MANUAL INVENTORY_CLOSE")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -133,11 +256,12 @@ script ManualExplorationBagUILogic extends Logic
 			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(row.resourceId)
 			if presentation ~= nil then name = presentation.label end
 		end
-		if name == "" then name = "선택한 아이템" end
-		view.AbandonConfirmTitle.Text = "버리시겠습니까?"
-		view.AbandonConfirmBody.Text = name .. " " .. tostring(row.quantity or 0) .. "개를 모두 버립니다.\n버린 아이템은 되찾을 수 없습니다.\n누적 경험치는 그대로 유지됩니다."
-		view.AbandonConfirmYesButton.Entity.TextGUIRendererComponent.Text = "예 (Y)"
-		view.AbandonConfirmNoButton.Entity.TextGUIRendererComponent.Text = "아니요 (N)"
+			if name == "" then name = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_item_fallback") end
+			view.AbandonConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_title")
+			view.AbandonConfirmBody.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_body"),
+				name, tostring(row.quantity or 0))
+			view.AbandonConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_yes")
+			view.AbandonConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_no")
 		view.AbandonConfirmRoot.Enable = true; view.AbandonConfirmOpen = true
 		_UILogic:SetSiblingIndex(view.AbandonConfirmRoot.UITransformComponent, 1000000)
 		view:SetRunInteractionEnabled(true)
@@ -154,7 +278,7 @@ script ManualExplorationBagUILogic extends Logic
 		view:SetRunInteractionEnabled(view.RequestPhase == "IDLE")
 		if confirmed and view.Run ~= nil and view.Run.version == pending.version and self:CanEdit(view) then
 			view:SendCommand("BAG_DISCARD", _HttpService:JSONEncode({ sourceKey = pending.key }))
-		elseif confirmed then view.StatusText.Text = "가방 내용이 변경되었습니다. 다시 선택해 주세요." end
+			elseif confirmed then view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_stale") end
 		log("DE-BAG DISCARD_DECISION confirmed=" .. tostring(confirmed))
 		return true
 	end

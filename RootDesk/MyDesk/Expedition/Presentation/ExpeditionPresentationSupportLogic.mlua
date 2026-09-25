@@ -461,11 +461,14 @@ script ExpeditionPresentationSupportLogic extends Logic
 		view.SettlementShown = false
 		view.LeagueSettlementFlowOwnsResult = false
 		view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
-		local text = "원정 완료 · 수령 예정 보상\n" .. self:SupportBuildManualReportText(report)
-		local finalLoot = _ManualRewardSummaryHandoffLogic.FinalEncounterSummary
-		if finalLoot ~= nil and finalLoot.runId == runId then
-			text ..= "\n마지막 조우 전리품 " .. tostring(#(finalLoot.rows or {})) .. "종이 원정 보상에 포함되어 있습니다."
-		end
+			local text = _PresentationCopyCatalogLogic:Text("ui.expedition.manual_settlement.title")
+				.. "\n" .. self:SupportBuildManualReportText(report)
+			local finalLoot = _ManualRewardSummaryHandoffLogic.FinalEncounterSummary
+			if finalLoot ~= nil and finalLoot.runId == runId then
+				text ..= "\n" .. _PresentationCopyCatalogLogic:Text("ui.expedition.manual_settlement.final_loot_prefix")
+					.. tostring(#(finalLoot.rows or {}))
+					.. _PresentationCopyCatalogLogic:Text("ui.expedition.manual_settlement.final_loot_suffix")
+			end
 		view.ResultText.Text = text
 		view:SetScreen("RESULT")
 		log("DE-PH7 MANUAL_SETTLEMENT_VISIBLE runId=" .. tostring(runId))

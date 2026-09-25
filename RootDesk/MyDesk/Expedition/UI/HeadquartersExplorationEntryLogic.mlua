@@ -125,23 +125,29 @@ script HeadquartersExplorationEntryLogic extends Logic
 		local window = self.Root:GetChildByName("Window")
 		local card = window:GetChildByName("Progress")
 		local title = _PresentationCopyCatalogLogic:ContentText("dungeon", current.dungeonId or "", current.dungeonName or "")
-		card:GetChildByName("Title").TextGUIRendererComponent.Text = title .. (self.Run ~= nil and " · 수동 탐험" or " · 자동 탐험")
-		local squad = (overview.squads or {})[1] or {}
-		card:GetChildByName("Squad").TextGUIRendererComponent.Text = tostring(squad.name or "1소대")
-			.. " · 대원 " .. tostring(#(current.memberIds or (current.snapshot or {}).memberIds or squad.memberIds or {})) .. "명"
+			card:GetChildByName("Title").TextGUIRendererComponent.Text = title .. " · "
+				.. _PresentationCopyCatalogLogic:Text(self.Run ~= nil and "ui.runhistory.manual" or "ui.runhistory.auto")
+			local squad = (overview.squads or {})[1] or {}
+			card:GetChildByName("Squad").TextGUIRendererComponent.Text = string.format(
+				_PresentationCopyCatalogLogic:Text("ui.expedition.entry.squad_line"),
+				tostring(squad.name or _PresentationCopyCatalogLogic:Text("ui.expedition.entry.default_squad")),
+				tostring(#(current.memberIds or (current.snapshot or {}).memberIds or squad.memberIds or {})))
 		local manual = self.Run ~= nil and (self.Run.manual or {}) or {}
 		local finished = (overview.activeRun or {}).state == "FINISHED_UNCLAIMED"
 			or (self.Job ~= nil and (self.Job.state == "CLAIMABLE" or self.Job.state == "SETTLEMENT"))
-		card:GetChildByName("Summary").TextGUIRendererComponent.Text = self.Run ~= nil
-			and ((finished and "탐험 완료 · 정산 대기" or "진행 중") .. " · " .. tostring(self.Run.currentNodeId or "")
-				.. " · 보급 " .. tostring(manual.supply or 0) .. " · 경과 " .. tostring(manual.elapsedTicks or 0) .. "틱")
-			or (finished and "탐험 완료 · 결과 확인 대기" or "소대가 던전을 탐험하고 있습니다.")
+			card:GetChildByName("Summary").TextGUIRendererComponent.Text = self.Run ~= nil
+				and string.format(_PresentationCopyCatalogLogic:Text("ui.expedition.entry.manual_summary"),
+					_PresentationCopyCatalogLogic:Text(finished and "ui.expedition.entry.status_settlement_wait"
+						or "ui.expedition.entry.status_in_progress"), tostring(self.Run.currentNodeId or ""),
+					tostring(manual.supply or 0), tostring(manual.elapsedTicks or 0))
+				or _PresentationCopyCatalogLogic:Text(finished and "ui.expedition.entry.status_result_wait"
+					or "ui.expedition.entry.auto_progress")
 		local image = card:GetChildByName("Preview")
 		local ruid = _PresentationAssetCatalogLogic:FindRuid("DUNGEON", current.dungeonId or "", "SELECT_BACKGROUND")
 		image.Enable = ruid ~= ""
 		if image.Enable then image.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
-		window:GetChildByName("Guide").TextGUIRendererComponent.Text =
-			"이어하면 마지막 진행 상태에서 재개합니다.\n새 탐험을 선택하면 현재 탐험이 종료됩니다."
+			window:GetChildByName("Guide").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.expedition.entry.guide")
 		self:SetButtons(true)
 		_UIMotionLogic:Show(self.Root, "FADE_IN")
 		log("DE-HOME EXPLORATION_CHOICE_OPEN manual=" .. tostring(self.Run ~= nil) .. " auto=" .. tostring(self.Job ~= nil))
@@ -169,7 +175,8 @@ script HeadquartersExplorationEntryLogic extends Logic
 		local bridge = _HeadquartersUILogic:GetBridge()
 		if bridge == nil then self:Fail("LOAD_NOT_READY") return end
 		self.AfterExit = destination
-		self.Root:GetChildByName("Window"):GetChildByName("Guide").TextGUIRendererComponent.Text = "탐험을 종료하고 있습니다."
+			self.Root:GetChildByName("Window"):GetChildByName("Guide").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.expedition.entry.ending")
 		if self.Run ~= nil then
 			local active = self.Overview.activeRun or {}
 			local version = active.version or self.Run.version or 1
@@ -206,7 +213,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 		if destination == "NEW" then
 			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 		else
-			_NoticePopupLogic:ShowNotice({ message = "탐험을 취소하고 복귀했습니다.", reason = "EXPLORATION_CANCELLED",
+				_NoticePopupLogic:ShowNotice({ message = _PresentationCopyCatalogLogic:Text("ui.expedition.entry.cancelled_return"), reason = "EXPLORATION_CANCELLED",
 				onConfirm = function() _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end })
 		end
 	end
@@ -215,7 +222,10 @@ script HeadquartersExplorationEntryLogic extends Logic
 	method void Fail(string code)
 		-- Never reports cancellation success on timeout or a rejected server transaction.
 		self:ResetSession()
-		if self:IsHome() then _NoticePopupLogic:Show("탐험 상태를 처리하지 못했습니다. 다시 시도해 주세요. (" .. tostring(code) .. ")", "EXPLORATION_ENTRY_FAILED") end
+			if self:IsHome() then
+				_NoticePopupLogic:Show(string.format(_PresentationCopyCatalogLogic:Text("ui.expedition.entry.failed"), tostring(code)),
+					"EXPLORATION_ENTRY_FAILED")
+			end
 		log_warning("DE-HOME EXPLORATION_ENTRY_FAILED code=" .. tostring(code))
 	end
 

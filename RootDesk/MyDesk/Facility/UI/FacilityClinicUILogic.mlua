@@ -114,7 +114,8 @@ script FacilityClinicUILogic extends Logic
 		card.SpriteGUIRendererComponent.Color = Color.FromHexCode(self.SelectedCharacter == character.characterId and "#95D5B2" or "#FFFFFF")
 		local band = card:GetChildByName("Band")
 		band:GetChildByName("Name").TextGUIRendererComponent.Text = _FacilityManagementUILogic:CharacterDisplayName(character)
-		band:GetChildByName("Promotion").TextGUIRendererComponent.Text = injury == "LIGHT" and "자연 회복 중" or (available and "치료 가능" or self:T("unavailable"))
+			band:GetChildByName("Promotion").TextGUIRendererComponent.Text = injury == "LIGHT"
+				and self:T("natural_recovery") or (available and self:T("available") or self:T("unavailable"))
 		card:GetChildByName("Level").TextGUIRendererComponent.Text = "Lv." .. tostring(character.level or 1)
 		local badge = card:GetChildByName("Status")
 		badge.Enable = true
@@ -172,7 +173,7 @@ script FacilityClinicUILogic extends Logic
 		self:Show("FacilityPanel", false)
 		self:Show("JobPanel", false)
 		self:Show("Clinic", not scout)
-		self:Text("Title", scout and "스카우트본부" or self:T("title"))
+			self:Text("Title", scout and self:T("scout") or self:T("title"))
 		local rules = snapshot.facilityRules or {}
 		local level = (snapshot.lifecycle.facilities or {}).clinic or 1
 		self:Text("Clinic/Title", self:T("title") .. " Lv." .. tostring(level))
@@ -203,7 +204,7 @@ script FacilityClinicUILogic extends Logic
 				local ready = job.state == "READY" or remain <= 0
 				self:Text(path .. "/Info", (character ~= nil and view:CharacterDisplayName(character) or job.characterId)
 					.. "\n" .. (ready and self:T("ready") or (self:T("healing") .. "\n" .. view:FormatScoutRemaining(remain))))
-				self:Text(path .. "/Action", ready and self:T("claim") or "즉시완료")
+				self:Text(path .. "/Action", ready and self:T("claim") or self:T("instant"))
 				self:Node(path .. "/Action").ButtonComponent.Enable = true
 			end
 			if job == nil then self:Node(path .. "/Action").ButtonComponent.Enable = true end
@@ -243,18 +244,24 @@ script FacilityClinicUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string Costs(table costs)
-		-- Lists required and owned materials before the user confirms a spend.
-		local wallet = (_FacilityManagementUILogic.Snapshot or {}).wallet or {}
-		local lines = {}
-		for _, key in ipairs({ "expedition_token", "low_ore", "high_ore", "rare_resource" }) do
-			if (costs[key] or 0) > 0 then table.insert(lines, self:T(key) .. " " .. tostring(wallet[key] or 0) .. " / " .. tostring(costs[key])) end
-		end
+		method string Costs(table costs)
+			-- Lists required and owned materials before the user confirms a spend.
+			local wallet = (_FacilityManagementUILogic.Snapshot or {}).wallet or {}
+			local lines = {}
+			local labels = {
+				expedition_token = _PresentationCopyCatalogLogic:Text("shop.currency.expedition_token"),
+				low_ore = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.low_ore"),
+				high_ore = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_ore"),
+				rare_resource = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.rare_resource")
+			}
+			for _, key in ipairs({ "expedition_token", "low_ore", "high_ore", "rare_resource" }) do
+				if (costs[key] or 0) > 0 then table.insert(lines, (labels[key] or key) .. " " .. tostring(wallet[key] or 0) .. " / " .. tostring(costs[key])) end
+			end
 		local pointCost = costs.facilityPoints or 0
 		if pointCost > 0 then
 			local snapshot = _FacilityManagementUILogic.Snapshot or {}
 			local points = (((snapshot.lifecycle or {}).retirementContributions or {}).totalPoints) or 0
-			table.insert(lines, self:T("facility_points") .. " " .. tostring(points) .. " / " .. tostring(pointCost))
+				table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.points.label") .. " " .. tostring(points) .. " / " .. tostring(pointCost))
 		end
 		return table.concat(lines, "\n")
 	end
@@ -326,22 +333,23 @@ script FacilityClinicUILogic extends Logic
 			local rules = ((snapshot.facilityRules or {}).clinicRules or {})[tostring((snapshot.lifecycle.facilities or {}).clinic or 1)] or {}
 			local rule = character ~= nil and ((character.injury or {}).severity == "HEAVY" and rules.heavy or rules.light) or nil
 			if rule ~= nil then
-				self:Text(d .. "Summary", "등록 무료 · " .. _FacilityManagementUILogic:FormatReduction(rule.durationMs))
+					self:Text(d .. "Summary", string.format(self:T("free_summary"), _FacilityManagementUILogic:FormatReduction(rule.durationMs)))
 				allowed = self:Eligible(character) and self:Affordable(rule.costs or {})
-			else self:Text(d .. "Summary", self:T("select_hint")) end
+				else self:Text(d .. "Summary", self:T("select")) end
 		elseif self.DialogMode == "INSTANT" then
 			local job = ((snapshot.lifecycle or {}).jobs or {})[self.SelectedJob]
 			local price = job ~= nil and job.instantGoldCost or nil
 			local ready = job ~= nil and (job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0))
 			if ready then price = 0 end
-			self:Text(d .. "Title", "치료 즉시완료")
-			self:Text(d .. "Details", price ~= nil and ("지금 치료를 완료합니다.\n비용: " .. tostring(price)
-				.. " 메소\n보유: " .. tostring(snapshot.gold or 0) .. " 메소") or "치료 정보를 다시 불러와 주세요.")
+				self:Text(d .. "Title", self:T("instant_title"))
+				self:Text(d .. "Details", price ~= nil and string.format(self:T("instant_details"), tostring(price), tostring(snapshot.gold or 0))
+					or self:T("instant_reload"))
 			allowed = price ~= nil and (snapshot.gold or 0) >= price
 		elseif self.DialogMode == "UPGRADE" then
 			local level = snapshot.lifecycle.facilities[self.UpgradeFacility] or 1
 			local costs = (((snapshot.facilityRules or {}).facilityUpgrades or {})[self.UpgradeFacility] or {})[tostring(level)]
-			self:Text(d .. "Title", self:T(self.UpgradeFacility) .. " · " .. self:T("upgrade"))
+				local facilityName = self.UpgradeFacility == "scout" and self:T("scout") or self:T("title")
+				self:Text(d .. "Title", facilityName .. " · " .. self:T("upgrade"))
 			self:Text(d .. "Details", costs ~= nil and ("Lv." .. tostring(level) .. " → Lv." .. tostring(level + 1)
 				.. "\n\n" .. self:T("cost_hint") .. "\n" .. self:Costs(costs)) or self:T("max"))
 			allowed = costs ~= nil and self:Affordable(costs)

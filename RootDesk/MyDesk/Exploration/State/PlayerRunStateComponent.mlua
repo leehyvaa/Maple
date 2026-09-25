@@ -244,6 +244,30 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table PrepareEphemeralDisconnectAbandon()
+		local persisted = self:CreateWorkingCopy()
+		if not self:IsEphemeralHeader(persisted) then return { ok = true, changed = false } end
+		local runId = persisted.run.runId
+		if persisted.state == "CLAIMED" or (persisted.run.settlementDraftStorageKey or "") ~= "" then
+			return { ok = true, changed = false, preserved = true, runId = runId }
+		end
+		local runtime = self:GetEphemeralRuntimeData(runId)
+		if runtime ~= nil and (runtime.state == "FINISHED_UNCLAIMED" or runtime.state == "CLAIMED")
+			and type(runtime.run) == "table" and runtime.run.pendingBattle == nil then
+			return { ok = false, code = "EPHEMERAL_TERMINAL_NOT_SETTLED", changed = false, runId = runId }
+		end
+		local members = runtime ~= nil and type(runtime.run) == "table" and (runtime.run.memberIds or {}) or (persisted.run.memberIds or {})
+		local nextVersion = (persisted.version or 0) + 1
+		local cleared = { schemaVersion = 1, dataVersion = (persisted.dataVersion or 1) + 1,
+			ownerProfileCode = persisted.ownerProfileCode or "", version = nextVersion, state = "NONE",
+			lastActionId = "leave-abandon:" .. runId, lastActionKind = "EPHEMERAL_LEAVE_ABANDON",
+			run = { runId = "", state = "NONE", version = nextVersion } }
+		self:RestorePayload(_HttpService:JSONEncode(cleared))
+		return { ok = true, changed = true, runId = runId,
+			memberIds = _MasterDataValueLogic:CopyJsonSafe(members) or {} }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsNonNegativeInteger(any value)
 		-- Returns whether the current state satisfies the non negative integer condition.
 		return type(value) == "number" and value >= 0 and _CoreSchemaLogic:IsRequestInteger(value)

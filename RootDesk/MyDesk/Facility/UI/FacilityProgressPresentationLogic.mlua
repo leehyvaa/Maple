@@ -18,18 +18,21 @@ script FacilityProgressPresentationLogic extends Logic
 			local old = ((oldRules.clinicRules or {})[tostring(fromLevel)] or {}).heavy or {}
 			local new = ((newRules.clinicRules or {})[tostring(toLevel)] or {}).heavy or {}
 			if old.durationMs ~= nil and new.durationMs ~= nil and old.durationMs ~= new.durationMs then
-				return "중상 치료 시간  " .. string.format("%.1f", old.durationMs / 3600000) .. "시간 → " .. string.format("%.1f", new.durationMs / 3600000) .. "시간"
+					return string.format(_PresentationCopyCatalogLogic:Text("ui.facility.progress.clinic_duration"),
+						string.format("%.1f", old.durationMs / 3600000), string.format("%.1f", new.durationMs / 3600000))
 			end
 		else
 			local old, new = oldRules.profile or {}, newRules.profile or {}
 			if old.durationMs ~= nil and new.durationMs ~= nil and old.durationMs ~= new.durationMs then
-				return "영입 소요 시간  " .. string.format("%.1f", old.durationMs / 3600000) .. "시간 → " .. string.format("%.1f", new.durationMs / 3600000) .. "시간"
+					return string.format(_PresentationCopyCatalogLogic:Text("ui.facility.progress.scout_duration"),
+						string.format("%.1f", old.durationMs / 3600000), string.format("%.1f", new.durationMs / 3600000))
 			end
 			if old.slots ~= nil and new.slots ~= nil and old.slots ~= new.slots then
-				return "영입 슬롯  " .. tostring(old.slots) .. "개 → " .. tostring(new.slots) .. "개"
+					return string.format(_PresentationCopyCatalogLogic:Text("ui.facility.progress.scout_slots"),
+						tostring(old.slots), tostring(new.slots))
 			end
 		end
-		return "새 시설 레벨이 적용되었습니다."
+			return _PresentationCopyCatalogLogic:Text("ui.facility.progress.applied")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -38,7 +41,8 @@ script FacilityProgressPresentationLogic extends Logic
 		if toLevel <= fromLevel or not isvalid(self.Banner) then return end
 		self:Clear()
 		self.FromLevel = fromLevel self.ToLevel = toLevel
-		self.FacilityName.Text = facility == "clinic" and "치료소" or "스카우트"
+			self.FacilityName.Text = _PresentationCopyCatalogLogic:Text(facility == "clinic"
+				and "ui.facility.clinic.title" or "ui.facility.clinic.scout")
 		self.EffectText.Text = self:DescribeChange(facility, before, after, fromLevel, toLevel)
 		self.Banner.Enable = true self.Running = true
 		self:Draw(0)

@@ -381,6 +381,29 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table PrepareEphemeralDisconnectAbandon()
+		local data = self:CreateWorkingCopy()
+		if data == nil or type(data.jobs) ~= "table" then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
+		local removed = {}
+		for key, job in pairs(data.jobs) do
+			if self:IsEphemeralAutoHeader(job) then
+				if job.state == "SETTLEMENT" or (job.settlementDraftStorageKey or "") ~= "" then
+					-- Durable terminal/settlement state wins over the disconnect abandonment policy.
+				elseif job.state == "RUNNING" then
+					table.insert(removed, { jobId = job.jobId, squadId = job.snapshot.squadId })
+					data.jobs[key] = nil
+				elseif job.state == "CLAIMABLE" then
+					return { ok = false, code = "EPHEMERAL_TERMINAL_NOT_SETTLED", changed = false }
+				end
+			end
+		end
+		if #removed == 0 then return { ok = true, changed = false, removed = removed } end
+		data.dataVersion += 1
+		self:ReplaceData(data)
+		return { ok = true, changed = true, removed = removed }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean HasActiveJobForCharacter(string characterId)
 		-- Returns whether the current state satisfies the active job for character condition.
 		local data = self:CreateWorkingCopy()

@@ -138,10 +138,11 @@ script PlacementCombatDragLogic extends Logic
 		local target = presenter:Find("/GridSurface/DragTarget")
 		target.Enable = cell > 0 and self.Drag ~= nil
 		if not target.Enable then return end
-		target.UITransformComponent.anchoredPosition = _ExpeditionPresentationUILogic:GetPlacementCellPosition(cell)
-		local occupant = _ExpeditionPresentationUILogic:GetPlacementCellOccupant(cell)
-		target:GetChildByName("Label").TextGUIRendererComponent.Text =
-			occupant > 0 and occupant ~= self.Drag.index and "자리 교환" or "이동"
+			target.UITransformComponent.anchoredPosition = _ExpeditionPresentationUILogic:GetPlacementCellPosition(cell)
+			local occupant = _ExpeditionPresentationUILogic:GetPlacementCellOccupant(cell)
+			target:GetChildByName("Label").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text(occupant > 0 and occupant ~= self.Drag.index
+					and "ui.combat.placement.swap" or "ui.combat.placement.move")
 	end
 
 	@ExecSpace("ClientOnly")

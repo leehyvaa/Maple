@@ -65,22 +65,8 @@ script IllustratedLoadingLogic extends Logic
 		self.UIWarmFailures=0
 		self._T.dispatchWarmRoster=nil
 		self._T.dispatchWarmIndex=1
-		self.Themes = {}
-		self.TipPools = {}
-		local data = _DataService:GetTable("LoadingScreenData")
-		for i = 1, data:GetRowCount() do
-			self.Themes[data:GetCell(i, "themeId")] = { ruid = data:GetCell(i, "ruid"),
-				phoneRuid = data:GetCell(i, "phoneRuid"), tabletRuid = data:GetCell(i, "tabletRuid"),
-				nameKey = data:GetCell(i, "nameKey") }
-		end
-		local tips = _DataService:GetTable("LoadingTipData")
-		for i = 1, tips:GetRowCount() do
-			if tips:GetCell(i, "enabled") == "true" then
-				local pool = tips:GetCell(i, "routeTag")
-				if self.TipPools[pool] == nil then self.TipPools[pool] = {} end
-				table.insert(self.TipPools[pool], tips:GetCell(i, "localeKey"))
-			end
-		end
+		self.Themes = _LoadingPresentationCatalogLogic:BuildThemes()
+		self.TipPools = _LoadingPresentationCatalogLogic:BuildTipPools()
 		self.Root.Enable = false
 		log("DE-LOADING READY themes=5")
 	end

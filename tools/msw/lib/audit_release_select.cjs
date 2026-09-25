@@ -296,7 +296,11 @@ function presentationOrphan(root, key) {
   const generated = catalog.entries.some(entry => entry.key === key && (entry.row.Source || "").startsWith("UI_"));
   const mluaFiles = allMlua(root);
   const csvFiles = walk(path.join(root, "RootDesk", "MyDesk", "Data"), [".csv"]);
-  const contextFiles = [...mluaFiles, ...csvFiles, ...catalog.datasets.map(dataset => dataset.wrapperPath)];
+  const uiFiles = walk(path.join(root, "ui"), [".ui"]);
+  const contextFiles = [
+    path.join(root, "tools", "msw", "lib", "audit_release_rules.cjs"),
+    ...mluaFiles, ...csvFiles, ...uiFiles, ...catalog.datasets.map(dataset => dataset.wrapperPath),
+  ];
   if (!generated) return { violates: false, generated: false, referenced: false, contextFiles };
   let referenced = false;
   for (const file of mluaFiles) {
@@ -311,6 +315,13 @@ function presentationOrphan(root, key) {
       const rows = parseCsv(fs.readFileSync(file, "utf8")), header = rows[0] || [];
       const columns = rules.presentationLocaleKeyColumns(header);
       if (rows.slice(1).some(row => columns.some(index => (row[index] || "") === key))) {
+        referenced = true; break;
+      }
+    }
+  }
+  if (!referenced) {
+    for (const file of uiFiles) {
+      if (fs.readFileSync(file, "utf8").includes(key)) {
         referenced = true; break;
       }
     }
@@ -544,11 +555,13 @@ function main(args, dependencies = {}) {
       if (GATE_FAILURES.has(options.check)) return runGateRule(root, options.check, existing, spawn);
       if (options.check === "TUNING_CANDIDATE_REGRESSION") return runTuningRule(root, spawn);
       const evaluated = plan.preview || evaluateStatic(root, options.check, options.subject);
+      const selectedDetails = { ...evaluated };
+      delete selectedDetails.contextFiles;
       const status = evaluated.violates ? "FAIL_OPEN" : "PASS_NEW";
       return { status, exitCode: evaluated.violates ? 1 : 0,
-        stdout: JSON.stringify({ selectedCheck: options.check, subject: options.subject, ...evaluated }, null, 2) + "\n",
+        stdout: JSON.stringify({ selectedCheck: options.check, subject: options.subject, ...selectedDetails }, null, 2) + "\n",
         stderr: "", executedCases: null, executedChecks: [id], spawnedChildren: [],
-        coverage: "one selected audit rule and subject only", selectedDetails: evaluated };
+        coverage: "one selected audit rule and subject only", selectedDetails };
     } });
   return { ...result, selectedCheck: options.check, subject: options.subject,
     excludedByPolicy: [], fullReleaseVerified: false };

@@ -325,11 +325,12 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string ProductCopy(table product, string field)
-		if product ~= nil and product.productId == "CASH_STARTER_WEAPON" then
-			if field == "name" then return "원정대 개척 패키지" end
-			if field == "description" then return product.accountPurchased == true and "계정당 1회 · 구매 완료" or "계정당 1회 · 무기는 구매 후 선택" end
-			if field == "grant" then return "차원 결정 170개 + Lv.7 무기 선택권 1개" end
+		method string ProductCopy(table product, string field)
+			if product ~= nil and product.productId == "CASH_STARTER_WEAPON" then
+				if field == "name" then return _PresentationCopyCatalogLogic:Text("ui.shop.starter.name") end
+				if field == "description" then return _PresentationCopyCatalogLogic:Text(product.accountPurchased == true
+					and "ui.shop.starter.description_purchased" or "ui.shop.starter.description_available") end
+				if field == "grant" then return _PresentationCopyCatalogLogic:Text("ui.shop.starter.grant") end
 		end
 		if product == nil or product.productId == nil or product.productId == "" then
 			return ""
@@ -632,11 +633,13 @@ script ShopUILogic extends Logic
 			or (self:CurrencyCopy(product.currencyKey) .. " " .. tostring(totalPrice))
 		self.ConfirmPrompt.Text = _PresentationCopyCatalogLogic:Text(product.purchaseAvailable == false
 			and "ui.shop.monthly_pending" or "ui.shop.044")
-		if product.grantKind == "STARTER" then
-			self.ConfirmOwned.Text = product.accountPurchased and "계정당 1회 · 구매 완료" or "계정당 1회 구매 가능"
-			self.ConfirmPrice.Text = "월드코인 " .. tostring(totalPrice)
-			self.ConfirmPrompt.Text = product.accountPurchased and "구매 완료 · 미수령 무기는 상점에서 선택해 받으세요."
-				or (product.purchaseAvailable == false and "판매 준비 중" or "차원 결정 즉시 지급 · 무기는 구매 후 1개 선택")
+			if product.grantKind == "STARTER" then
+				self.ConfirmOwned.Text = _PresentationCopyCatalogLogic:Text(product.accountPurchased
+					and "ui.shop.starter.owned_purchased" or "ui.shop.starter.owned_available")
+				self.ConfirmPrice.Text = _PresentationCopyCatalogLogic:Text("shop.currency.world_coin") .. " " .. tostring(totalPrice)
+				self.ConfirmPrompt.Text = product.accountPurchased and _PresentationCopyCatalogLogic:Text("ui.shop.starter.confirm_purchased")
+					or (product.purchaseAvailable == false and _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
+						or _PresentationCopyCatalogLogic:Text("ui.shop.starter.confirm_available"))
 		end
 		self:ApplyConfirmIcon(product)
 		if isvalid(self.ConfirmQuantityRow) then
@@ -778,12 +781,12 @@ script ShopUILogic extends Logic
 				end
 			end
 		end
-		local messages = { SHOP_ALREADY_OWNED = _PresentationCopyCatalogLogic:Text("ui.shop.010"),
-			STARTER_ALREADY_PURCHASED = "계정당 한 번만 구매할 수 있습니다.",
-			STARTER_NOT_PURCHASED = "패키지 구매 후 무기를 선택할 수 있습니다.",
-			STARTER_ALREADY_CLAIMED = "이미 무기를 수령했습니다.",
-			STARTER_WEAPON_INVALID = "선택 가능한 7레벨 무기를 골라 주세요.",
-			INVENTORY_FULL = "창고가 가득 찼습니다. 빈 칸을 만든 뒤 다시 받아 주세요.",
+			local messages = { SHOP_ALREADY_OWNED = _PresentationCopyCatalogLogic:Text("ui.shop.010"),
+				STARTER_ALREADY_PURCHASED = _PresentationCopyCatalogLogic:Text("ui.shop.starter.error_already_purchased"),
+				STARTER_NOT_PURCHASED = _PresentationCopyCatalogLogic:Text("ui.shop.starter.error_not_purchased"),
+				STARTER_ALREADY_CLAIMED = _PresentationCopyCatalogLogic:Text("ui.shop.starter.error_already_claimed"),
+				STARTER_WEAPON_INVALID = _PresentationCopyCatalogLogic:Text("ui.shop.starter.error_weapon_invalid"),
+				INVENTORY_FULL = _PresentationCopyCatalogLogic:Text("ui.shop.starter.error_inventory_full"),
 			ROSTER_CAPACITY_MAX = _PresentationCopyCatalogLogic:Text("ui.shop.011"),
 			SHOP_PRODUCT_INVALID = _PresentationCopyCatalogLogic:Text("ui.shop.012"),
 			SHOP_QUANTITY_INVALID = _PresentationCopyCatalogLogic:Text("ui.shop.013"),
@@ -1047,8 +1050,8 @@ script ShopUILogic extends Logic
 				self.SelectedProductId = ""
 				self.SelectedQuantity = 1
 			end
-		elseif operation == "ClaimStarterWeapon" then
-			self.StatusText.Text = "선택한 7레벨 무기를 창고에 지급했습니다."
+			elseif operation == "ClaimStarterWeapon" then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.starter.claimed")
 		else
 			self.StatusText.Text = self.Snapshot.makerTestBalance
 				and _PresentationCopyCatalogLogic:Text("ui.shop.036")

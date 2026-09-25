@@ -69,8 +69,8 @@ script PlacementCombatPresenterLogic extends Logic
 		if self.Preparing then
 			local guide = self:Find("/Guide")
 			if isvalid(guide) then
-				guide.TextGUIRendererComponent.Text = self.StartPending and "전투 시작 중..."
-					or (show and "대원을 끌어 이동 · 다른 대원 자리에 놓으면 자리 교환" or "대원을 끌어서 배치 · 겹쳐 놓으면 자리 교환 · 짧게 누르면 스킬 정보")
+					guide.TextGUIRendererComponent.Text = self.StartPending and _PresentationCopyCatalogLogic:Text("ui.combat.placement.start_pending")
+						or _PresentationCopyCatalogLogic:Text(show and "ui.combat.placement.rearrange" or "ui.combat.placement.prepare")
 			end
 		end
 	end
@@ -93,7 +93,8 @@ script PlacementCombatPresenterLogic extends Logic
 		if not isvalid(button) then return end
 		button.Enable = self.Preparing
 		button.ButtonComponent.Enable = not self.StartPending
-		button.TextGUIRendererComponent.Text = self.StartPending and "시작 중..." or "전투 시작"
+			button.TextGUIRendererComponent.Text = self.StartPending and _PresentationCopyCatalogLogic:Text("ui.combat.placement.start_button_pending")
+				or _PresentationCopyCatalogLogic:Text("ui.combat.intro.normal")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -265,7 +266,7 @@ script PlacementCombatPresenterLogic extends Logic
 			end
 		end
 		local guide = self:Find("/Guide")
-		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "전투 중 · 아군과 몬스터가 이동하며 교전합니다" end
+			if isvalid(guide) then guide.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.combat.placement.running") end
 		local zone = self:Find("/GridSurface/ZoneLabel")
 		if isvalid(zone) then zone.Enable = false end
 		log("DE-PLACEMENT REPLAY_BEGIN renderer=PLACEMENT rule=" .. tostring(replay.simRuleVersion))
@@ -374,7 +375,7 @@ script PlacementCombatPresenterLogic extends Logic
 		facade.SelectedPlacementUnit = 0
 		self:RefreshStartButton()
 		local guide = self:Find("/Guide")
-		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "대원을 끌어서 배치 · 겹쳐 놓으면 자리 교환 · 짧게 누르면 스킬 정보" end
+			if isvalid(guide) then guide.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.combat.placement.prepare") end
 		facade:RefreshPlacementBoard()
 		log("DE-PLACEMENT PREPARATION_READY waitingForStart=true actors=" .. tostring(self.PartyCount))
 	end
@@ -681,7 +682,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
 		local record = {entity = entity, cell = cue.cell or _PlacementCombatGridLogic:DefaultCell(cue.team, index),
-			displayName = cue.displayName or cue.unitId or "탐험대원",
+				displayName = cue.displayName or cue.unitId or _PresentationCopyCatalogLogic:Text("ui.manual.projection.member_fallback"),
 			basicMotion = cue.basicMotion or "swingO1",
 			mp = cue.mp or 0, maxMp = cue.maxMp or (party and _PlacementCombatManaLogic.MaxMp or 0),
 			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, avatar = avatar,
@@ -1317,7 +1318,8 @@ script PlacementCombatPresenterLogic extends Logic
 		for _, record in pairs(self.Units or {}) do
 			boss = boss or record.boss == true
 			self:UpdateHealthTrail(record, 1)
-			if record.team == "PARTY" and record.dead then table.insert(fallen, record.displayName or "탐험대원") end
+				if record.team == "PARTY" and record.dead then table.insert(fallen, record.displayName
+					or _PresentationCopyCatalogLogic:Text("ui.manual.projection.member_fallback")) end
 			self:ReleasePassiveEffects(record)
 			self:ResetSkillEffect(record)
 			self:ReleaseMotion(record)
@@ -1332,14 +1334,17 @@ script PlacementCombatPresenterLogic extends Logic
 		if generation ~= self.Generation or not self.Active then return end
 		local won = cue.winner == "PARTY"
 		local lost = cue.winner == "MONSTER" or cue.winner == "RIVAL"
-		local title = won and (boss and "보스 격파 · VICTORY" or "전투 승리") or (lost and "전투 패배" or "전투 종료")
-		local detail = won and (boss and "보스를 쓰러뜨렸습니다. 전리품을 확인하세요." or "전리품을 확인하고 탐험을 이어가세요.") or ""
+			local title = won and _PresentationCopyCatalogLogic:Text(boss and "ui.combat.placement.boss_victory" or "ui.combat.placement.victory")
+				or _PresentationCopyCatalogLogic:Text(lost and "ui.combat.placement.defeat" or "ui.combat.placement.ended")
+			local detail = won and _PresentationCopyCatalogLogic:Text(boss and "ui.combat.placement.boss_victory_detail"
+				or "ui.combat.placement.victory_detail") or ""
 		if lost then
 			if self.DefeatPresentation ~= nil then
 				detail = _ManualCombatOutcomePresenterLogic:InjuryText(self.DefeatPresentation) .. "\n"
 					.. _ManualCombatOutcomePresenterLogic:NextActionText(self.DefeatPresentation)
-			elseif #fallen > 0 then detail = "전투불능: " .. table.concat(fallen, " · ") .. "\n전투 분석에서 대원별 전투 기록을 확인할 수 있습니다."
-			else detail = "전투 기록에서 종료 결과를 확인할 수 있습니다." end
+				elseif #fallen > 0 then detail = string.format(_PresentationCopyCatalogLogic:Text("ui.combat.placement.fallen_detail"),
+					table.concat(fallen, " · "))
+				else detail = _PresentationCopyCatalogLogic:Text("ui.combat.placement.record_detail") end
 		end
 		local guide = self:Find("/Guide")
 		if isvalid(guide) then guide.TextGUIRendererComponent.Text = title end

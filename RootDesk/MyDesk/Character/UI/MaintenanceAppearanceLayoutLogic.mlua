@@ -45,19 +45,6 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderConfirmation(string mode)
-		-- Pure appearance confirmation; never touches or alters personality.
-		self.ApplyPersonality=false
-		local view=_CharacterDetailUILogic
-		local candidate=view.AppearanceConfirmPopup:GetChildByName("Panel"):GetChildByName("ApplyCandidate")
-		if isvalid(candidate) then candidate.Enable=false end
-		if _UIScreenStateLogic.CurrentScreen=="APPEARANCE" then
-			view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text=mode=="BUY" and "구매 후 변경" or "외형 변경"
-			view.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text="취소"
-		end
-	end
-
-	@ExecSpace("ClientOnly")
 	method void HandleResult(string action, boolean success)
 		-- Appearance change is purely cosmetic; returns to previous screen on success.
 		if not success or _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
@@ -104,7 +91,18 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
 		local view=_CharacterDetailUILogic
 		self:PrepareShell()
-		local labels={"헤어","얼굴","모자","상의","한벌옷","하의","장갑","신발","망토","날개"}
+			local labels={
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.hair"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.face"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.cap"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.coat"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.longcoat"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.pants"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.glove"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.shoes"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.cape"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.wing")
+			}
 		local fields={"hairIndex","faceIndex","capIndex","coatIndex","longcoatIndex","pantsIndex","gloveIndex","shoesIndex","capeIndex","wingCosmeticId"}
 		local values={view.HairIndex,view.FaceIndex,view.CapIndex,view.CoatIndex,view.LongcoatIndex,view.PantsIndex,view.GloveIndex,view.ShoesIndex,view.CapeIndex,_CharacterAppearanceSelectionSupportLogic:CurrentWingCosmeticId(view)}
 		local character=view:CurrentCharacter()
@@ -133,7 +131,9 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		end
 		self:Control("AppearanceLayout/RemoveLongcoat").Enable=view.OutfitMode=="LONGCOAT"
 		local tokens=view.Snapshot ~= nil and (view.Snapshot.appearanceTokens or 0) or 0
-		self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.Text="외모 변경권 1개 사용\n보유 "..tostring(tokens).."개"
+			self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.cost_prefix")
+				.. tostring(tokens) .. _PresentationCopyCatalogLogic:Text("ui.character.appearance.cost_suffix")
 		self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.FontColor=Color.FromHexCode(tokens>0 and "#2B2F3A" or "#C94A3A")
 		self:Control("AppearanceLayout/Save").ButtonComponent.Enable=not busy and tokens>0
 		self:Control("AppearanceLayout/Shop").Enable=tokens<=0
@@ -188,7 +188,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		self.PageTimeout-=delta
 		if self.PageTimeout>0 then return end
 		self.PageRequestId=""; self.PageKey=""
-		self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text="탭을 다시 눌러 불러오세요"
+			self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.retry_load")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -199,7 +200,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		if payload==nil or payload.requestId~=self.PageRequestId then return end
 		self.PageRequestId=""
 		if not envelope.ok then
-			self.PageKey=""; self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text="목록 로딩 실패 · 탭을 다시 선택하세요"
+				self.PageKey=""; self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text =
+					_PresentationCopyCatalogLogic:Text("ui.character.appearance.load_failed")
 			return
 		end
 		self.PageData=payload; self.Page=payload.page
@@ -235,7 +237,9 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			end
 		end
 		local pages=self.PageData~=nil and math.max(1,math.ceil(self.PageData.totalCount/12)) or 1
-		self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text=self.PageData~=nil and (tostring(self.Page).." / "..tostring(pages)) or "불러오는 중…"
+			self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text = self.PageData ~= nil
+				and (tostring(self.Page).." / "..tostring(pages))
+				or _PresentationCopyCatalogLogic:Text("ui.character.appearance.loading")
 		self:Control("AppearanceLayout/PreviousPage").ButtonComponent.Enable=self.PageData~=nil and self.Page>1
 		self:Control("AppearanceLayout/NextPage").ButtonComponent.Enable=self.PageData~=nil and self.Page<pages
 	end

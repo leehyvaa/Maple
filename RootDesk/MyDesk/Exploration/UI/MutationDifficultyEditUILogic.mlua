@@ -256,12 +256,13 @@ script MutationDifficultyEditUILogic extends Logic
 		local drop = _MutationDifficultyPolicyLogic:GetDropRateBuffPercent(score)
 		local meso = _MutationDifficultyPolicyLogic:GetMesoMultiplierPercent(score)
 
-		if self.SummaryScoreText ~= nil then
-			self.SummaryScoreText.Text = "최종 난이도 점수: +" .. tostring(score) .. "점"
-		end
-		if self.SummaryBuffText ~= nil then
-			self.SummaryBuffText.Text = "경험치 +" .. tostring(exp) .. "% · 드롭률 +" .. tostring(drop) .. "% · 메소 +" .. tostring(meso) .. "%"
-		end
+			if self.SummaryScoreText ~= nil then
+				self.SummaryScoreText.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.score_summary"), tostring(score))
+			end
+			if self.SummaryBuffText ~= nil then
+				self.SummaryBuffText.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.buff_summary"),
+					tostring(exp), tostring(drop), tostring(meso))
+			end
 	end
 
 	@ExecSpace("ClientOnly")

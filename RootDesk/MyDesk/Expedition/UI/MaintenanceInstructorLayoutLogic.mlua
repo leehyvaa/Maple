@@ -128,7 +128,8 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		end
 		self.GridKey=key
 		for i,keyIn in ipairs({"ALL","FREE","ASSIGNED"}) do _MaintenanceDetailLayoutLogic:SetGalleryButton(self:Control("Filter"..tostring(i-1)),self.Filter==keyIn) end
-		self:Control("Sort").TextGUIRendererComponent.Text="등급"..(self.Ascending and " ↑" or " ↓")
+			self:Control("Sort").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.sort_grade")
+				.. (self.Ascending and " ↑" or " ↓")
 		local dto=policy:BuildInstructorView(view.Snapshot,view.SelectedInstructorId,view.InstructorIndex,view.SelectedCharacterId)
 		self:Control("Detail/Name").TextGUIRendererComponent.Text=dto.name
 		self:Control("Detail/Summary").TextGUIRendererComponent.Text=dto.summary.."\n"..dto.legacy.."\n"..dto.assignment
@@ -156,8 +157,8 @@ script MaintenanceInstructorLayoutLogic extends Logic
 				if character.characterId==view.SelectedCharacterId and free then selectedAvailable=true end
 			end
 		end
-		self:Control("Detail/Assign").TextGUIRendererComponent.Text="배정"
-		self:Control("Detail/Unassign").TextGUIRendererComponent.Text="배정 해제"
+			self:Control("Detail/Assign").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.assign")
+			self:Control("Detail/Unassign").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.200")
 		self:Control("Detail/Assign").ButtonComponent.Enable=dto.canAssign and selectedAvailable
 		self:Control("Detail/Unassign").ButtonComponent.Enable=dto.canUnassign
 		local record = self:Control("Detail/Record")
@@ -201,7 +202,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		card:GetChildByName("Level").TextGUIRendererComponent.Text=policy:InstructorGradeName(item.grade)
 		local status=card:GetChildByName("Status")
 		status.Enable=(item.assignedCharacterId or "")~=""
-		status:GetChildByName("Label").TextGUIRendererComponent.Text="배정 중"
+			status:GetChildByName("Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.status_assigned")
 		status.SpriteGUIRendererComponent.Color=Color.FromHexCode("#43876B")
 		_MaintenanceDetailLayoutLogic:SetCardSelection(card,id==view.SelectedInstructorId)
 		card:GetChildByName("Instructor").Enable=false

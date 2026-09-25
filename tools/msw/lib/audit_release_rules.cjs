@@ -176,7 +176,7 @@ function presentationReferencesFromMlua(text, localizedKeys) {
 function presentationLocaleKeyColumns(header) {
   const columns = [];
   for (let index=0; index<header.length; index+=1) {
-    if (/^(?:labelKey|localeKey|titleKey|descriptionKey|textKey)$/i.test(header[index]||"")) columns.push(index);
+    if (/^(?:labelKey|localeKey|titleKey|descriptionKey|textKey|title|description)$/i.test(header[index]||"")) columns.push(index);
   }
   return columns;
 }

@@ -170,7 +170,7 @@ script UIScreenStateLogic extends Logic
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", screen == "RESULT")
 		self:LogOwnershipInvariant("BASE", screen, 0)
 		self:PublishStateChanged()
-		_UIScreenFocusPresenterLogic:ApplyOwner(screen, "")
+		_UIScreenFocusPresenterLogic:ApplyOwner(screen, "", self.ImmediatePresentation)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -199,7 +199,7 @@ script UIScreenStateLogic extends Logic
 		self.CurrentScreen = "PRODUCT_HOME"
 		self:LogOwnershipInvariant("MODAL", "PRODUCT_HOME", 1)
 		self:PublishStateChanged()
-		_UIScreenFocusPresenterLogic:ApplyOwner("PRODUCT_HOME", homePath)
+		_UIScreenFocusPresenterLogic:ApplyOwner("PRODUCT_HOME", homePath, self.ImmediatePresentation)
 		log("DE-UI HOME_UNDERLAY_RESTORED alpha=" .. tostring(home.CanvasGroupComponent.GroupAlpha))
 		return true
 	end
@@ -284,7 +284,7 @@ script UIScreenStateLogic extends Logic
 		end
 		self:LogOwnershipInvariant("MODAL", screen, keepHome and 2 or 1)
 		self:PublishStateChanged()
-		_UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)
+		_UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath, self.ImmediatePresentation)
 	end
 
 	@ExecSpace("ClientOnly")

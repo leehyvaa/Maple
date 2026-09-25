@@ -345,8 +345,8 @@ script RewardSummaryUILogic extends Logic
 		if isvalid(self.SettlementMesoPanel) then
 			self.SettlementMesoPanel.Enable = true
 		end
-		if isvalid(self.SettlementMesoLabel) then
-			self.SettlementMesoLabel.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.acquired_meso") or "획득 메소"
+			if isvalid(self.SettlementMesoLabel) then
+				self.SettlementMesoLabel.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.acquired_meso")
 		end
 		if isvalid(self.SettlementMesoAmount) then
 			self.SettlementMesoAmount.Text = "0"
@@ -360,8 +360,8 @@ script RewardSummaryUILogic extends Logic
 			_ResourceHudPresentationLogic:ApplyAnimatedGold(self.SettlementHudGoldText, prevGold, payload.energy, payload.wallet)
 		end
 
-		self.TitleText.Text = "보상 획득 확정"
-		self.SubtitleText.Text = "마나석은 메소로 변환됩니다. 결과 바로 보기로 연출을 마칠 수 있습니다."
+			self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_title")
+			self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_subtitle")
 		self:RenderSettlementTotals()
 		self.SettlementMesoAmount.Text = "0"
 		self.SettlementBreakdown.Entity.Enable = true
@@ -389,7 +389,7 @@ script RewardSummaryUILogic extends Logic
 		self.SettlementRemaining = 2
 		self.AccumulatedConvertedMeso = 0
 		self.ConfirmButton.Enable = true
-		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = "결과 바로 보기"
+			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_skip")
 		log("DE-REWARD SETTLEMENT_BEGIN generation=" .. tostring(generation))
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then self:CompleteFinalSettlementPresentation() return end
 		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
@@ -447,7 +447,8 @@ script RewardSummaryUILogic extends Logic
 		self.RowEntityByIndex = {} self.RowEntityByResourceId = {}
 		self.EmptyText.Entity.Enable = #remaining == 0
 		local converted = (((self.SettlementPayload or {}).cargo or {}).manaSettlement or {}).totalMeso or 0
-		self.EmptyText.Text = converted > 0 and "마나석 변환 완료" or "추가 아이템 없음"
+			self.EmptyText.Text = _PresentationCopyCatalogLogic:Text(converted > 0
+				and "ui.reward_summary.settlement_conversion_complete" or "ui.reward_summary.settlement_no_extra")
 		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#remaining, true)
 	end
 
@@ -525,9 +526,9 @@ script RewardSummaryUILogic extends Logic
 		local base = total - bonus - conversion
 		local format = function(value) return _UIMotionSequenceSupportLogic:FormatInteger(value, true) end
 		self.SettlementMesoAmount.Text = format(total)
-		self.SettlementMesoLabel.Text = "최종 획득 메소"
-		self.SettlementBreakdown.Text = "기본 " .. format(base) .. " + 마나석 변환 " .. format(conversion)
-			.. "\n+ 추가 보너스 " .. format(bonus) .. " = " .. format(total) .. " 메소"
+			self.SettlementMesoLabel.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_final_meso")
+			self.SettlementBreakdown.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_breakdown"),
+				format(base), format(conversion), format(bonus), format(total))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -544,7 +545,7 @@ script RewardSummaryUILogic extends Logic
 			payload.newGold or payload.previousGold or 0, payload.energy, payload.wallet)
 		self.AccumulatedConvertedMeso = ((payload.cargo or {}).manaSettlement or {}).totalMeso or 0
 		self.ConfirmButton.Enable = true
-		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = "확인"
+			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")
 		self.ConfirmDebounceRemaining = 0.18
 		log("DE-REWARD SETTLEMENT_SETTLED gold=" .. tostring(payload.newGold) .. " rows=" .. tostring(#self.CurrentSummary.rows))
 	end
