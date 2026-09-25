@@ -33,8 +33,8 @@ script GlobalMailCampaignLogic extends Logic
 	method boolean SaveOnlineMail(Entity owner, string reason, integer revision)
 		local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
 		if manager == nil or not manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.GeneralMailKey }, reason) then return false end
-		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
-		if bridge ~= nil then bridge:NotifyGeneralMailChanged(reason, revision) end
+		-- Mailbox intentionally refreshes on reopen; its GENERAL_MAIL notification handler is deferred-only.
+		-- Do not make this server-side component support depend on the client Bridge for a no-op notification.
 		return true
 	end
 

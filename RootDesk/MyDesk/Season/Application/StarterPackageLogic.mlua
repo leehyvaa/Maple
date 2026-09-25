@@ -3,76 +3,17 @@ script StarterPackageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyPurchase(table resources, table core, table product, string purchaseId, integer nowUtcMs)
-		-- Permanent account entitlement and crystals share the trusted receipt transaction.
-		if core.starterPackage ~= nil then return { ok = false, code = "STARTER_ALREADY_PURCHASED", mutated = false } end
-		if product.productId ~= "CASH_STARTER_WEAPON" or product.grantKind ~= "STARTER"
-			or product.currencyKey ~= "world_coin" or product.worldProductId == "" then
-			return { ok = false, code = "WORLD_SHOP_PRODUCT_INVALID", mutated = false }
-		end
-		local amount = product.quantity
-		local ledger = core.paidCrystalLedger
-		local receipt = { schemaVersion = 1, purchaseId = purchaseId, productId = product.worldProductId,
-			ownerProfileCode = core.ownerProfileCode, benefitEpoch = ledger.benefitEpoch,
-			resetEpoch = core.resetEpoch, baseQuantity = amount, bonusQuantity = 0, grantedQuantity = amount,
-			firstPurchaseBonus = false, purchasedAtUtcMs = nowUtcMs, grantKind = "STARTER" }
-		if not _PaidCrystalLedgerLogic:ValidateReceipt(receipt)
-			or not _PaidCrystalLedgerLogic:IsCount((resources.wallet.dimension_crystal or 0) + amount)
-			or not _PaidCrystalLedgerLogic:IsCount(ledger.totalGrantedQuantity + amount)
-			or not _PaidCrystalLedgerLogic:IsCount(ledger.receiptCount + 1) then
-			return { ok = false, code = "PAID_LEDGER_AMOUNT_INVALID", mutated = false }
-		end
-		resources.wallet.dimension_crystal = (resources.wallet.dimension_crystal or 0) + amount
-		_PaidCrystalLedgerLogic:AddReceipt(ledger, receipt)
-		core.starterPackage = { schemaVersion = 1, purchaseId = purchaseId, weaponClaimed = false }
-		core.dataVersion += 1
-		resources.dataVersion += 1
-		return { ok = true, code = "OK", mutated = true, grantKind = "STARTER", receipt = receipt,
-			grantedQuantity = amount, baseQuantity = amount, firstPurchaseBonus = false,
-			productId = product.worldProductId, newBalance = resources.wallet.dimension_crystal }
+		return _StarterPackageDomainLogic:ApplyPurchase(resources, core, product, purchaseId, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table WeaponChoices()
-		-- Uses actual authored level-seven weapons and normal item generation, never stronger cash-only stats.
-		local choices = {}
-		if not _EquipmentCatalogLogic:EnsureLoaded() then return choices end
-		for _, templateId in ipairs(_EquipmentCatalogLogic.TemplateOrder or {}) do
-			local entry = _EquipmentCatalogLogic:Get(templateId)
-			if entry ~= nil and entry.slot == "WEAPON" and entry.level == 7 then
-				table.insert(choices, { templateId = entry.id, name = entry.name or entry.displayName or entry.id })
-			end
-		end
-		return choices
+		return _StarterPackageDomainLogic:WeaponChoices()
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ClaimState(table core, table inventory, string templateId)
-		-- Consumes a permanent paid entitlement only once, with a deterministic inventory identity.
-		local entitlement = core.starterPackage
-		if entitlement == nil then return { ok = false, code = "STARTER_NOT_PURCHASED" } end
-		if entitlement.weaponClaimed == true then
-			return { ok = entitlement.templateId == templateId,
-				code = entitlement.templateId == templateId and "OK" or "STARTER_ALREADY_CLAIMED", duplicate = true }
-		end
-		local allowed = false
-		for _, choice in ipairs(self:WeaponChoices()) do if choice.templateId == templateId then allowed = true end end
-		if not allowed then return { ok = false, code = "STARTER_WEAPON_INVALID" } end
-		local count = 0
-		for key, _ in pairs(inventory.items) do
-			if key ~= "schemaVersion" then count += 1 end
-		end
-		if count >= (inventory.capacity or 0) then return { ok = false, code = "INVENTORY_FULL" } end
-		local instanceId = "starter-package-weapon"
-		if inventory.items[instanceId] ~= nil then return { ok = false, code = "STARTER_ITEM_COLLISION" } end
-		local item = _EquipmentCatalogLogic:BuildInventoryItem(instanceId, templateId, true)
-		if item == nil then return { ok = false, code = "STARTER_WEAPON_INVALID" } end
-		_PlayerInventorySupportLogic:EnsureItemEngravingSockets(item)
-		inventory.items[instanceId] = item
-		inventory.dataVersion += 1
-		entitlement.weaponClaimed = true
-		entitlement.templateId = templateId
-		core.dataVersion += 1
-		return { ok = true, code = "OK", mutated = true, itemInstanceId = instanceId }
+		return _StarterPackageDomainLogic:ClaimState(core, inventory, templateId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -94,7 +35,13 @@ script StarterPackageLogic extends Logic
 			log("DE-STARTER CLAIM template=" .. templateId .. " ok=" .. tostring(result.ok))
 		end
 		if not result.ok then return {ok = false, code = result.code, payloadJson = "", version = 0} end
-		return _CommerceApplicationLogic:GetShopSnapshot(owner)
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:CreateWorkingCopy(),
+			characters:GetData(), items, DateTime.UtcNow.Elapsed, data)
+		return { ok = snapshot.ok, code = snapshot.code,
+			payloadJson = _HttpService:JSONEncode({ shop = _CommerceShopPresentationLogic:BuildClientShopSnapshot(snapshot) }),
+			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
 
 end

@@ -273,9 +273,8 @@ script PersonalMailDeliveryLogic extends Logic
 			if saved.ok then
 				state.stale = false
 				self:RememberDeliveryRead(owner, state, hintGeneration)
-				local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
-				if bridge ~= nil then bridge:NotifyGeneralMailChanged("PERSONAL_MAIL_INGEST", state.data.revision) end
-				return { ok = true, code = "OK" }
+					-- Mailbox refreshes from durable state on reopen; the GENERAL_MAIL client event is deferred-only.
+					return { ok = true, code = "OK" }
 			end
 			-- The personal mailbox already committed. Keep its receipt; defer only the delivery acknowledgement.
 			if saved.retryable == false then

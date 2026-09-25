@@ -1,0 +1,60 @@
+@Logic
+script CommerceShopPresentationLogic extends Logic
+
+	@ExecSpace("Client")
+	method void RefreshAfterMonthlyDaily()
+		-- Monthly-daily grants only need a fresh cached snapshot on the client; no Application owns client Bridge access.
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge ~= nil then bridge:RequestLoadCached("monthly-daily-" .. _UtilLogic:NewGuid(), true) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientShopSnapshot(table snapshot)
+		local rows = {}
+		for _, product in ipairs(snapshot.products or {}) do
+			table.insert(rows, { productId = tostring(product.productId or ""),
+				category = tostring(product.category or ""), sortOrder = tonumber(tostring(product.sortOrder or 0)) or 0,
+				displayName = tostring(product.displayName or ""), description = tostring(product.description or ""),
+				currencyKey = tostring(product.currencyKey or ""), currencyLabel = tostring(product.currencyLabel or ""),
+				price = tonumber(tostring(product.price or 0)) or 0, quantity = tonumber(tostring(product.quantity or 0)) or 0,
+				grantLabel = tostring(product.grantLabel or ""), batchable = product.batchable == true,
+				grantKind = tostring(product.grantKind or ""), grantItemId = tostring(product.grantItemId or ""),
+				cosmeticId = tostring(product.cosmeticId or ""), worldProductId = tostring(product.worldProductId or ""),
+				purchaseAvailable = product.purchaseAvailable == true, accountPurchased = product.accountPurchased == true,
+				firstPurchaseBonusAvailable = product.firstPurchaseBonusAvailable == true,
+				firstPurchaseQuantity = tonumber(tostring(product.firstPurchaseQuantity or product.quantity or 0)) or 0,
+				maxPerOrder = tonumber(tostring(product.maxPerOrder or 1)) or 1 })
+		end
+		local balances = { schemaVersion = 1 }
+		local balanceRows = {}
+		for _, row in ipairs(snapshot.balanceRows or {}) do
+			local walletKey = tostring(row.walletKey or "")
+			local amount = tonumber(tostring((snapshot.balances or {})[walletKey] or row.amount or 0)) or 0
+			balances[walletKey] = amount
+			table.insert(balanceRows, { walletKey = walletKey, label = tostring(row.label or ""), amount = amount })
+		end
+		local inventoryRows = {}
+		local clientWallet = { schemaVersion = 1 }
+		for _, row in ipairs(snapshot.inventoryRows or {}) do
+			local itemId = tostring(row.itemId or "")
+			local amount = tonumber(tostring(row.amount or 0)) or 0
+			clientWallet[itemId] = amount
+			table.insert(inventoryRows, { itemId = itemId, label = tostring(row.label or ""), amount = amount })
+		end
+		clientWallet["dimension_crystal"] = tonumber(tostring(
+			(snapshot.wallet or {}).dimension_crystal or (snapshot.balances or {}).dimension_crystal or 0)) or 0
+		return { ok = snapshot.ok == true, code = tostring(snapshot.code or ""),
+			serverNowUtcMs = tonumber(tostring(snapshot.serverNowUtcMs or 0)) or 0,
+			makerTestBalance = snapshot.makerTestBalance == true,
+			balances = balances, balanceRows = #balanceRows > 0 and balanceRows or nil,
+			wallet = clientWallet, inventoryRows = #inventoryRows > 0 and inventoryRows or nil,
+			rosterCapacity = tonumber(tostring(snapshot.rosterCapacity or 0)) or 0,
+			starterWeaponPending = snapshot.starterWeaponPending == true,
+			starterWeaponChoices = snapshot.starterWeaponChoices,
+			monthlyPassActive = snapshot.monthlyPassActive == true,
+			monthlyPassExpiresAtUtcMs = tonumber(tostring(snapshot.monthlyPassExpiresAtUtcMs or 0)) or 0,
+			products = #rows > 0 and rows or nil }
+	end
+
+end
