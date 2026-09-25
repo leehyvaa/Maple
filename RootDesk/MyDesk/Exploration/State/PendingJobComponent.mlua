@@ -137,6 +137,9 @@ script PendingJobComponent extends Component
 			projected.snapshotStorageKey = nil
 			projected.lastLiveAction = nil
 			projected.nextStepUtcMs = nil
+			projected.settlementDraftStorageKey = nil
+			projected.headerRevision = nil
+			projected.transferOperationId = nil
 		end
 		projected.snapshot = { schemaVersion = 1, squadId = snapshot.squadId or projected.squadId or "" }
 		if type(snapshot.memberIds) == "table" and #snapshot.memberIds > 0 then
@@ -280,6 +283,7 @@ script PendingJobComponent extends Component
 		elseif job.result.status ~= "PENDING" then
 			return false
 		end
+		if job.state ~= "SETTLEMENT" and (job.snapshotStorageKey or "") ~= "" then return false end
 		return true
 	end
 
@@ -291,7 +295,8 @@ script PendingJobComponent extends Component
 		local memberIds = _MasterDataValueLogic:CopyJsonSafe(job.snapshot.memberIds or job.memberIds or {})
 		if memberIds == nil then return nil end
 		local result = { status = type(job.result) == "table" and (job.result.status or "PENDING") or "PENDING" }
-		if job.state == "SETTLEMENT" and type(job.result) == "table" and job.result.status == "COMPLETE" then
+		local settled = job.state == "SETTLEMENT" and type(job.result) == "table" and job.result.status == "COMPLETE"
+		if settled then
 			result = _MasterDataValueLogic:CopyJsonSafe(job.result) or result
 			result.replay = nil
 		end
@@ -306,11 +311,12 @@ script PendingJobComponent extends Component
 			squadId = job.snapshot.squadId or job.squadId or "",
 			snapshot = { schemaVersion = 1, squadId = job.snapshot.squadId or job.squadId or "", memberIds = memberIds },
 			settlementId = job.settlementId or ("claim:" .. job.jobId),
-			originMode = "LIVE_AUTO", currentMode = "LIVE_AUTO", headerRevision = job.headerRevision or 1,
-			settlementDraftStorageKey = job.settlementDraftStorageKey or "",
-			result = result, settlement = _MasterDataValueLogic:CopyJsonSafe(job.settlement),
-			snapshotStorageKey = job.snapshotStorageKey or "", snapshotPurgeAtUtcMs = job.snapshotPurgeAtUtcMs,
-			snapshotRetained = job.snapshotRetained == true,
+				originMode = "LIVE_AUTO", currentMode = "LIVE_AUTO", headerRevision = job.headerRevision or 1,
+				settlementDraftStorageKey = job.settlementDraftStorageKey or "",
+				result = result,
+				snapshotStorageKey = settled and (job.snapshotStorageKey or result.snapshotStorageKey or "") or "",
+				snapshotPurgeAtUtcMs = settled and job.snapshotPurgeAtUtcMs or nil,
+				snapshotRetained = settled and job.snapshotRetained == true or false,
 			transitionTrace = { { state = job.state or "RUNNING", atUtcMs = job.startedAtUtcMs or 0 } }
 		}
 	end
@@ -398,9 +404,65 @@ script PendingJobComponent extends Component
 			end
 		end
 		if #removed == 0 then return { ok = true, changed = false, removed = removed } end
+		data.lastEphemeralClosure = { kind = "DISCONNECT_ABANDON", count = #removed }
 		data.dataVersion += 1
 		self:ReplaceData(data)
 		return { ok = true, changed = true, removed = removed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareEphemeralTerminalFencesForLeave()
+		-- Freeze finished live-auto results before disconnect cleanup can discard their server runtime.
+		local data = self:CreateWorkingCopy()
+		if data == nil or type(data.jobs) ~= "table" then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
+		local fenced = {}
+		for key, header in pairs(data.jobs) do
+			if self:IsEphemeralAutoHeader(header) and header.state ~= "SETTLEMENT"
+				and (header.settlementDraftStorageKey or "") == "" then
+				local runtime = self:GetEphemeralAutoRuntime(header.jobId)
+				local session = runtime ~= nil and runtime.session or nil
+				local pendingBattle = session ~= nil and _ExplorationCheckpointCodecLogic:PendingBattle(session) or nil
+				if runtime ~= nil and session ~= nil and session.finished == true and pendingBattle == nil then
+					local draftJob = _MasterDataValueLogic:CopyJsonSafe(runtime.job)
+					local draftSession = _MasterDataValueLogic:CopyJsonSafe(session)
+					local frozen = _MasterDataValueLogic:CopyJsonSafe(runtime.frozen)
+					if draftJob == nil or draftSession == nil or frozen == nil then
+						return { ok = false, code = "EPHEMERAL_AUTO_RUNTIME_INVALID", changed = false }
+					end
+					draftJob.state = "CLAIMABLE"
+					draftJob.version = math.max(draftJob.version or 1, header.version or 1)
+					frozen.runId = draftJob.jobId
+					local draftKey = "auto-settlement-draft:" .. header.jobId
+					local simulation = _AutoExplorationSimulationLogic:BuildFrozenSimulationResult(
+						draftSession.run, draftSession.summary, draftJob.directive, draftSession.normalized)
+					if not simulation.ok then return { ok = false, code = simulation.code, changed = false } end
+					local run = { schemaVersion = 1, runId = draftJob.jobId, seed = draftJob.seed,
+						dungeonId = draftJob.dungeonId, dungeonName = draftJob.dungeonName,
+						contentVersion = frozen.contentVersion, balanceVersion = frozen.balanceVersion,
+						runRulesVersion = frozen.runRulesVersion or simulation.run.runRulesVersion,
+						winner = simulation.winner, state = "FINISHED_UNCLAIMED",
+						rewardMode = draftJob.rewardMode or "STANDARD", memberIds = draftJob.snapshot.memberIds,
+						combatantSnapshots = frozen.combatants, settlement = draftJob.settlement,
+						combat = { status = "COMPLETE", endTick = simulation.run.turn }, autoSimulation = simulation }
+					local saved = _SharedEndgameStorageLogic:SaveUserJson(self.Entity, draftKey, {
+						schemaVersion = 1, jobId = draftJob.jobId, run = run,
+						frozenSnapshot = frozen, simulation = simulation })
+					if not saved.ok then return { ok = false, code = "SETTLEMENT_DRAFT_SAVE_FAILED", changed = false } end
+					draftJob.settlementDraftStorageKey = draftKey
+					draftJob.storageModel = "EPHEMERAL_RUN_V1"
+					local compact = self:BuildEphemeralAutoHeader(draftJob)
+					if compact == nil then return { ok = false, code = "EPHEMERAL_AUTO_HEADER_INVALID", changed = false } end
+					data.jobs[key] = compact
+					runtime.job = draftJob
+					table.insert(fenced, { jobId = draftJob.jobId, squadId = compact.snapshot.squadId,
+						draftKey = draftKey })
+				end
+			end
+		end
+		if #fenced == 0 then return { ok = true, changed = false, fenced = fenced } end
+		data.dataVersion += 1
+		self:ReplaceData(data)
+		return { ok = true, changed = true, fenced = fenced }
 	end
 
 	@ExecSpace("ServerOnly")

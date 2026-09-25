@@ -59,6 +59,8 @@ script PendingJobSupportLogic extends Logic
 			return { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_INVALID", mutated = false }
 		end
 		local ephemeralWriter = pendingJobs ~= nil and pendingJobs.PrepareEphemeralAutoRuntime ~= nil
+			and squadId ~= "squad-league" and _OperationalFlagLogic ~= nil
+			and _OperationalFlagLogic:IsFeatureEnabled("EPHEMERAL_EXPLORATION_WRITER")
 		local storageResult = { ok = true }
 		if not ephemeralWriter and not _LiveExplorationCheckpointStorageLogic:CanStartJournal() then
 			storageResult = _SharedEndgameStorageLogic:SaveUserJson(ownerEntity, dispatchStorageKey, jsonSafeFrozenSnapshot)
@@ -91,6 +93,7 @@ script PendingJobSupportLogic extends Logic
 		jsonSafeJob.state = "RUNNING"
 		jsonSafeJob.transitionTrace = { { state = "RUNNING", atUtcMs = jsonSafeJob.startedAtUtcMs or nowUtcMs } }
 		local jobKey = pendingJobs:AutoJobKey(squadId)
+		data.lastEphemeralClosure = nil
 		local ephemeral = nil
 		if ephemeralWriter then
 			ephemeral = pendingJobs:PrepareEphemeralAutoRuntime(jsonSafeJob, session, jsonSafeFrozenSnapshot)
@@ -230,7 +233,8 @@ script PendingJobSupportLogic extends Logic
 			rewardMode, rivalBuild.jobSeed, rivalBuild.matchedRivals, rivalBuild.eligibleRivalCount, resourcesHandle)
 		if not persisted.ok then return persisted end
 		return { ok = true, code = "OK", mutated = true, job = persisted.job, publicSnapshot = rivalBuild.publicSnapshot,
-			payloadJson = persisted.payloadJson, data = persisted.data }
+			payloadJson = persisted.payloadJson, data = persisted.data,
+			ephemeralToken = persisted.ephemeralToken, storageModel = persisted.storageModel }
 	end
 
 	@ExecSpace("ServerOnly")

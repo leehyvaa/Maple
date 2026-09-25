@@ -18,9 +18,8 @@ script LiveAutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Both map and combat controls request the same server-authoritative handoff.
-		self.JobId = ""
+		self:ResetSession()
 		self.ButtonHandlers = {}
-		self._T.bootstrapResumeIssued = false
 		for _, entity in ipairs({ self.MapTakeoverButton, self.CombatTakeoverButton }) do
 			if isvalid(entity) then
 				local connection = entity:ConnectEvent(ButtonClickEvent, function()
@@ -40,7 +39,23 @@ script LiveAutoExplorationUILogic extends Logic
 			if isvalid(item.entity) then item.entity:DisconnectEvent(ButtonClickEvent, item.connection) end
 		end
 		self.ButtonHandlers = {}
+		self:ResetSession()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears all run-owned handoff/recovery state before a new manual/auto session can reuse this UI logic.
 		self.JobId = ""
+		self.SquadId = ""
+		self.PlayingBattleId = ""
+		self.DeferredAcknowledgement = ""
+		self.DeferredTakeover = false
+		self.RecoveryAttempts = 0
+		self.RecoveryAt = 0
+		self.StepPaused = false
+		self.TakeoverRequested = false
+		self.NextStepAt = 0
+		self._T.bootstrapResumeIssued = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -204,9 +219,17 @@ script LiveAutoExplorationUILogic extends Logic
 		self.RecoveryAt = 0
 		if command ~= "COMMAND:AUTO_LOAD" then self.RecoveryAttempts = 0 end
 		if (result.run.pendingBattleId or "") ~= self.DeferredAcknowledgement then self.DeferredAcknowledgement = "" end
-		self.TakeoverRequested = result.takeoverRequested == true
-		if self.TakeoverRequested then self.DeferredTakeover = false end
-		if result.liveAuto ~= true then
+			self.TakeoverRequested = result.takeoverRequested == true
+			if self.TakeoverRequested then self.DeferredTakeover = false end
+			if result.autoSettled == true and (result.settlementPayloadJson or "") ~= "" then
+				self.JobId = ""
+				self:RenderControls()
+				view.SessionActive = false
+				view:ClearPollTimer()
+				_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", result.settlementPayloadJson)
+				return true
+			end
+			if result.liveAuto ~= true then
 			self.JobId = ""
 			self:RenderControls()
 			view:Render()

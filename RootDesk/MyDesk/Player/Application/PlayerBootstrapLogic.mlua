@@ -8,12 +8,86 @@ script PlayerBootstrapLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Connects entry/leave handling and repairs already-present Player Entities for Maker play startup.
+		_AccountLoginHookRegistryLogic:RegisterOrdered("EPHEMERAL_EXPLORATION", 50,
+			function(owner) self:RecoverEphemeralExplorationOnLogin(owner) end)
 		self.UserEnterHandler = _UserService:ConnectEvent(UserEnterEvent, self.OnUserEnter)
 		self.UserLeaveHandler = _UserService:ConnectEvent(UserLeaveEvent, self.OnUserLeave)
 		for _, playerEntity in ipairs(_UserService.UserEntities.Values) do
 			self:EnsurePlayerFoundation(playerEntity)
 		end
 		log("DE-PH1 BOOTSTRAP_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecoverEphemeralExplorationOnLogin(Entity owner)
+		-- A new Player Entity never receives the old runtime. Recover only durable settlement drafts; abandon ACTIVE headers.
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local player = owner.PlayerComponent
+		if manager == nil or runState == nil or pending == nil or characters == nil or player == nil then
+			if manager ~= nil then manager:FailLoad("EPHEMERAL_LOGIN_DOMAIN_MISSING") end
+			return
+		end
+		local manual = runState:GetData()
+		if runState.IsEphemeralHeader ~= nil and runState:IsEphemeralHeader(manual)
+			and (manual.run.settlementDraftStorageKey or "") ~= "" and manual.state ~= "CLAIMED" then
+			local result = _ExplorationSettlementApplicationLogic:ClaimManual(owner, player.ProfileCode,
+				manual.run.runId, manual.version or 0, "login-settle:" .. manual.run.runId)
+			if not result.ok and result.code ~= "BLOCKED_USER_CHOICE" then
+				log_error("DE-EPHEMERAL LOGIN_MANUAL_SETTLEMENT_FAILED run=" .. tostring(manual.run.runId)
+					.. " code=" .. tostring(result.code))
+				manager:FailLoad("EPHEMERAL_SETTLEMENT_RECOVERY_FAILED")
+				return
+			end
+		end
+		local pendingData = pending:CreateWorkingCopy()
+		for _, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
+			if pending.IsEphemeralAutoHeader ~= nil and pending:IsEphemeralAutoHeader(job)
+				and (job.settlementDraftStorageKey or "") ~= "" and job.state ~= "SETTLEMENT" then
+				local result = _ExplorationSettlementApplicationLogic:ClaimAuto(owner, job.snapshot.squadId, job.jobId,
+					"login-settle:" .. job.jobId)
+				if not result.ok and result.code ~= "BLOCKED_USER_CHOICE" then
+					log_error("DE-EPHEMERAL LOGIN_AUTO_SETTLEMENT_FAILED run=" .. tostring(job.jobId)
+						.. " code=" .. tostring(result.code))
+					manager:FailLoad("EPHEMERAL_SETTLEMENT_RECOVERY_FAILED")
+					return
+				end
+			end
+		end
+		if not manager.LoadComplete or not manager.LoadSucceeded then return end
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey } })
+		if not work.ok then manager:FailLoad("EPHEMERAL_LOGIN_CLEANUP_BEGIN_FAILED"); return end
+		local manualCleanup = runState.PrepareEphemeralDisconnectAbandon ~= nil
+			and runState:PrepareEphemeralDisconnectAbandon() or { ok = true, changed = false }
+		if not manualCleanup.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			manager:FailLoad("EPHEMERAL_LOGIN_MANUAL_CLEANUP_FAILED")
+			return
+		end
+		local autoCleanup = pending.PrepareEphemeralDisconnectAbandon ~= nil
+			and pending:PrepareEphemeralDisconnectAbandon() or { ok = true, changed = false, removed = {} }
+		if not autoCleanup.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			manager:FailLoad("EPHEMERAL_LOGIN_AUTO_CLEANUP_FAILED")
+			return
+		end
+		if manualCleanup.changed and manualCleanup.runId ~= nil and manualCleanup.runId ~= "" then
+			characters:ClearRunLock(manualCleanup.runId)
+		end
+		if manualCleanup.changed or autoCleanup.changed then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(work,
+				{ reason = "EPHEMERAL_LOGIN_ABANDON", forceSave = false })
+			if not committed.ok then manager:FailLoad("EPHEMERAL_LOGIN_CLEANUP_SAVE_FAILED"); return end
+			log("DE-EPHEMERAL LOGIN_ACTIVE_ABANDONED manual=" .. tostring(manualCleanup.changed == true)
+				.. " auto=" .. tostring(#(autoCleanup.removed or {})))
+		else
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+		end
 	end
 
 	@ExecSpace("ServerOnly")

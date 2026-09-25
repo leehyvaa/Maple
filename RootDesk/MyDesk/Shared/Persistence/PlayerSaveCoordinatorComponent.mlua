@@ -80,6 +80,85 @@ script PlayerSaveCoordinatorComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table FenceEphemeralTerminalsOnLeave()
+		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		if runState == nil or pending == nil then return { ok = true, changed = false } end
+		local work = _PersistenceUnitOfWorkLogic:Begin(self.Entity, {
+			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey } })
+		if not work.ok then return work end
+		local manual = runState.PrepareEphemeralTerminalFenceForLeave ~= nil
+			and runState:PrepareEphemeralTerminalFenceForLeave() or { ok = true, changed = false }
+		if not manual.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return manual end
+		local auto = pending.PrepareEphemeralTerminalFencesForLeave ~= nil
+			and pending:PrepareEphemeralTerminalFencesForLeave() or { ok = true, changed = false, fenced = {} }
+		if not auto.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return auto end
+		if manual.changed or auto.changed then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(work,
+				{ reason = "EPHEMERAL_TERMINAL_FENCE", forceSave = false })
+			if not committed.ok then return committed end
+		else
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+		end
+		return { ok = true, changed = manual.changed or auto.changed, manual = manual, auto = auto }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TrySettleFencedEphemeralRuns(table fenced)
+		if fenced == nil or not fenced.ok then return end
+		local player = self.Entity.PlayerComponent
+		if player == nil then return end
+		local manual = fenced.manual
+		if manual ~= nil and manual.changed == true and manual.runId ~= nil and manual.runId ~= "" then
+			local result = _ExplorationSettlementApplicationLogic:ClaimManual(self.Entity, player.ProfileCode,
+				manual.runId, manual.version or 0, "leave-settle:" .. manual.runId)
+			if not result.ok then
+				log_warning("DE-EPHEMERAL LEAVE_MANUAL_SETTLEMENT_DEFERRED run=" .. tostring(manual.runId)
+					.. " code=" .. tostring(result.code))
+			end
+		end
+		for _, item in ipairs(fenced.auto ~= nil and (fenced.auto.fenced or {}) or {}) do
+			local result = _ExplorationSettlementApplicationLogic:ClaimAuto(self.Entity, item.squadId, item.jobId,
+				"leave-settle:" .. item.jobId)
+			if not result.ok then
+				log_warning("DE-EPHEMERAL LEAVE_AUTO_SETTLEMENT_DEFERRED run=" .. tostring(item.jobId)
+					.. " code=" .. tostring(result.code))
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AbandonEphemeralActiveOnLeave()
+		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
+		if runState == nil or pending == nil or characters == nil then return { ok = true, changed = false } end
+		local work = _PersistenceUnitOfWorkLogic:Begin(self.Entity, {
+			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey } })
+		if not work.ok then return work end
+		local manual = runState.PrepareEphemeralDisconnectAbandon ~= nil
+			and runState:PrepareEphemeralDisconnectAbandon() or { ok = true, changed = false }
+		if not manual.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return manual end
+		local auto = pending.PrepareEphemeralDisconnectAbandon ~= nil
+			and pending:PrepareEphemeralDisconnectAbandon() or { ok = true, changed = false, removed = {} }
+		if not auto.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return auto end
+		if manual.changed and manual.runId ~= nil and manual.runId ~= "" then characters:ClearRunLock(manual.runId) end
+		if manual.changed or auto.changed then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(work,
+				{ reason = "EPHEMERAL_LEAVE_ABANDON", forceSave = false })
+			if not committed.ok then return committed end
+			if manual.changed then runState:FinalizeEphemeralAbandon(manual.runId) end
+			for _, item in ipairs(auto.removed or {}) do pending:RemoveEphemeralAutoRuntime(item.jobId) end
+		else
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+		end
+		return { ok = true, changed = manual.changed or auto.changed, manual = manual, auto = auto }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean FlushOnLeave()
 		-- Reject new work, drain an in-flight operation/write, then recollect every dirty domain.
 		local playerEntity = self.Entity
@@ -101,6 +180,19 @@ script PlayerSaveCoordinatorComponent extends Component
 			elapsed += 0.05
 		end
 		if not isvalid(playerEntity) or not isvalid(self) then return false end
+		local fenced = self:FenceEphemeralTerminalsOnLeave()
+		if not fenced.ok then
+			if manager ~= nil then manager:BlockUnsafeSaves("EPHEMERAL_TERMINAL_FENCE_FAILED") end
+			log_error("DE-EPHEMERAL LEAVE_TERMINAL_FENCE_FAILED code=" .. tostring(fenced.code))
+			return false
+		end
+		self:TrySettleFencedEphemeralRuns(fenced)
+		local abandoned = self:AbandonEphemeralActiveOnLeave()
+		if not abandoned.ok then
+			if manager ~= nil then manager:BlockUnsafeSaves("EPHEMERAL_LEAVE_ABANDON_FAILED") end
+			log_error("DE-EPHEMERAL LEAVE_ABANDON_FAILED code=" .. tostring(abandoned.code))
+			return false
+		end
 		-- MSW owns reconnect admission. This handler only completes our account work.
 		local failedBeforeWrite = manager ~= nil and not manager.LoadSucceeded and not manager.UnsafeSession
 		local saved = failedBeforeWrite or self:SaveDirtyAndWait("USER_LEAVE")

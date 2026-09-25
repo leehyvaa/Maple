@@ -505,11 +505,12 @@ script DungeonCombatCatalogLogic extends Logic
 		if #selections < 1 then
 			return self:BuildDungeonFallbackEncounter(encounterKind, seed, "SELECTION_EMPTY", eroded, themeId)
 		end
-		local monsters = {}
-		local selected = {}
-		local themeElement = themeRule.combatElement or ""
-		local themeDefense = self:BuildThemeElementDefense(themeId, encounterKind)
-		for index, selection in ipairs(selections) do
+			local monsters = {}
+			local selected = {}
+			local themeElement = themeRule.combatElement or ""
+			local themeDefense = self:BuildThemeElementDefense(themeId, encounterKind)
+			local damageDodgeCapBp = _CombatRuntimeCatalogLogic:GetInteger("DAMAGE_DODGE_CAP_BP")
+			for index, selection in ipairs(selections) do
 			local definition = self:MonsterDefinition(selection.monsterId)
 			if definition == nil then
 				return self:BuildDungeonFallbackEncounter(encounterKind, seed, "MONSTER_DEFINITION_MISSING", eroded, themeId)
@@ -518,10 +519,10 @@ script DungeonCombatCatalogLogic extends Logic
 			if role == "DIMENSIONAL_BOSS" then encounterSelection.monsterRole = role end
 			local monster = self:BuildDungeonMonsterFromDefinition(definition, encounterSelection, index, gradeOrder, themeElement)
 			monster.elementDefense = _MasterDataValueLogic:CopyValue(themeDefense)
-			monster.elementResistBp = {}
-			monster.element = ""
-			if role ~= "DIMENSIONAL_BOSS" then
-				monster.dodgeBp = math.min(_CombatRuntimeCatalogLogic:GetInteger("DAMAGE_DODGE_CAP_BP"), (monster.dodgeBp or 0) + (themeRule.monsterDodgeBonusBp or 0))
+				monster.elementResistBp = {}
+				monster.element = ""
+				if role ~= "DIMENSIONAL_BOSS" then
+					monster.dodgeBp = math.min(damageDodgeCapBp, (monster.dodgeBp or 0) + (themeRule.monsterDodgeBonusBp or 0))
 			end
 			table.insert(monsters, monster)
 			table.insert(selected, selection.monsterId)

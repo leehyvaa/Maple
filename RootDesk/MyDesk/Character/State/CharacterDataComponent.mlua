@@ -187,13 +187,15 @@ script CharacterDataComponent extends Component
 			if missingUniqueSkill and character.uniqueSkillId ~= nil and character.uniqueSkillId ~= "" then
 				uniqueSkillBackfills += 1
 			end
-		end
-		local removedRetired = 0
-		for index = #data.characters, 1, -1 do
-			if data.characters[index].retired == true then
-				local envelope = _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data,
-					_CharacterGenerationCatalogLogic:GetRosterBaseCapacity(),
-					_CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots())
+			end
+			local removedRetired = 0
+			local rosterBaseCapacity = _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
+			local rosterMaxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
+			for index = #data.characters, 1, -1 do
+				if data.characters[index].retired == true then
+					local envelope = _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data,
+						rosterBaseCapacity,
+						rosterMaxExtraSlots)
 				_CharacterMetaDomainLogic:PreserveRetiredCareer(envelope.meta, data.characters[index],
 					data.characters[index].retiredAtUtcMs or 0)
 				table.remove(data.characters, index)

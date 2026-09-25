@@ -270,6 +270,23 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			local ephemeral = pending.IsEphemeralAutoHeader ~= nil and pending:IsEphemeralAutoHeader(headerJob)
 			local runtime = ephemeral and pending:GetEphemeralAutoRuntime(jobId) or nil
 			if ephemeral and runtime == nil then
+				if headerJob.state == "SETTLEMENT" and type(headerJob.result) == "table"
+					and headerJob.result.status == "COMPLETE" then
+					local completedRun = {
+						runId = headerJob.jobId, state = "CLAIMED", version = headerJob.version or expectedVersion,
+						dungeonId = headerJob.dungeonId or "", dungeonName = headerJob.dungeonName or "",
+						dungeonGrade = headerJob.dungeonGrade or "", dungeonTheme = headerJob.dungeonTheme or "",
+						squadId = headerJob.snapshot ~= nil and (headerJob.snapshot.squadId or "") or "",
+						memberIds = headerJob.snapshot ~= nil and (headerJob.snapshot.memberIds or {}) or {},
+						rewardMode = headerJob.rewardMode or "STANDARD", pendingBattleId = "",
+						winner = "PENDING", combat = { status = "COMPLETE" }, resultReport = headerJob.result.report or {}
+					}
+					local complete = _ExplorationResultCodecLogic:Result({ ok = true, code = "OK", run = completedRun,
+						version = headerJob.version or expectedVersion, liveAuto = true, takeoverRequested = false,
+						autoFinished = true })
+					complete.updateActiveVersion = false
+					return complete
+				end
 				return _ExplorationResultCodecLogic:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", "", headerJob.version or expectedVersion)
 			end
 			local job = ephemeral and runtime.job or headerJob
@@ -290,11 +307,18 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if command == "AUTO_LOAD" or job.lastLiveAction == clientActionId then return self:Response(owner, job, session) end
 		if job.state == "SETTLEMENT" then return self:Response(owner, job, session) end
 		if job.version ~= expectedVersion then return _ExplorationResultCodecLogic:Failure("VERSION_CONFLICT", "", job.version) end
-		local battle = self:PendingBattle(session)
-		if command == "AUTO_STEP" then
-			if battle ~= nil or session.finished or DateTime.UtcNow.Elapsed < (job.nextStepUtcMs or 0) then return self:Response(owner, job, session) end
-			local advanced = self:Advance(session, job)
-			if not advanced.ok then return _ExplorationResultCodecLogic:Failure(advanced.code, "", job.version) end
+			local battle = self:PendingBattle(session)
+			if command == "AUTO_STEP" then
+				if battle ~= nil or session.finished or DateTime.UtcNow.Elapsed < (job.nextStepUtcMs or 0) then return self:Response(owner, job, session) end
+				local beforeStepJob = ephemeral and _MasterDataValueLogic:CopyJsonSafe(job) or nil
+				local beforeStepSession = ephemeral and _MasterDataValueLogic:CopyJsonSafe(session) or nil
+				local advanced = self:Advance(session, job)
+				if not advanced.ok then
+					if ephemeral and runtime ~= nil and beforeStepJob ~= nil and beforeStepSession ~= nil then
+						runtime.job, runtime.session = beforeStepJob, beforeStepSession
+					end
+					return _ExplorationResultCodecLogic:Failure(advanced.code, "", job.version)
+				end
 			job.nextStepUtcMs = DateTime.UtcNow.Elapsed + 1000
 		elseif command == "AUTO_ACK_REPLAY" then
 			if battle == nil and session.lastAcknowledgedBattleId == input.battleId and input.battleId ~= "" then
@@ -325,14 +349,24 @@ script LiveAutoExplorationApplicationLogic extends Logic
 				job.lastLiveAction = clientActionId
 				local nextBattle = self:PendingBattle(session)
 				job.pendingBattleId = nextBattle ~= nil and nextBattle.battleId or ""
-				if session.finished and nextBattle == nil then
-					job.state = "CLAIMABLE"
-					runtime.job, runtime.session = job, session
-					local settled = _ExplorationSettlementApplicationLogic:ClaimAuto(owner, input.squadId, jobId,
-						"ephemeral-auto-settle:" .. clientActionId)
-					log("DE-EPHEMERAL AUTO_TERMINAL_SETTLEMENT run=" .. jobId .. " code=" .. tostring(settled.code))
-					return settled
-				end
+					if session.finished and nextBattle == nil then
+						job.state = "CLAIMABLE"
+						runtime.job, runtime.session = job, session
+						local terminalRun = self:BuildRun(owner, job, session, job.version)
+						local settled = _ExplorationSettlementApplicationLogic:ClaimAuto(owner, input.squadId, jobId,
+							"ephemeral-auto-settle:" .. clientActionId)
+						log("DE-EPHEMERAL AUTO_TERMINAL_SETTLEMENT run=" .. jobId .. " code=" .. tostring(settled.code))
+						if not settled.ok then return settled end
+						terminalRun.state = "CLAIMED"
+						terminalRun.version = settled.version or job.version
+						terminalRun.pendingBattle = nil
+						local response = _ExplorationResultCodecLogic:Result({ ok = true, code = settled.code or "OK",
+							run = terminalRun, version = settled.version or job.version, liveAuto = true,
+							autoFinished = true, autoSettled = true,
+							settlementPayloadJson = settled.payloadJson or "" })
+						response.updateActiveVersion = false
+						return response
+					end
 				runtime.job, runtime.session = job, session
 				log("DE-EPHEMERAL AUTO_RUNTIME_ONLY command=" .. command .. " run=" .. jobId
 					.. " version=" .. tostring(job.version))
@@ -414,7 +448,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		end
 		log("DE-AUTO LIVE_COMMITTED command=" .. command .. " run=" .. jobId .. " version=" .. tostring(job.version))
 		return self:Response(owner, job, session)
-		end
+	end
 
 	@ExecSpace("ServerOnly")
 	method table TakeOverEphemeral(Entity owner, PendingJobComponent pending, table data, table job, table session,

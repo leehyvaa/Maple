@@ -94,6 +94,7 @@ script PlayerRunStateComponent extends Component
 				settlementId = run.settlement.settlementId or run.settlementId or ("claim:" .. run.runId),
 				reportFacts = _MasterDataValueLogic:CopyJsonSafe(run.settlement.reportFacts or {}) or {} }
 		end
+		local terminal = data.state == "CLAIMED" or data.state == "FINISHED_UNCLAIMED"
 		return {
 			schemaVersion = 1,
 			dataVersion = data.dataVersion or 1,
@@ -110,6 +111,13 @@ script PlayerRunStateComponent extends Component
 				dungeonGrade = run.dungeonGrade or "", dungeonTheme = run.dungeonTheme or "",
 				squadId = run.squadId or "", memberIds = memberIds,
 				rewardMode = run.rewardMode or "STANDARD", settlementId = run.settlementId or ("claim:" .. run.runId),
+				currentNodeId = terminal and (run.currentNodeId or "") or "",
+				winner = terminal and (run.winner or "PENDING") or "PENDING",
+				rewardAmount = terminal and (run.rewardAmount or 0) or 0,
+				settlementOutcome = terminal and (run.settlementOutcome or "") or "",
+				injuryCause = terminal and (run.injuryCause or "NONE") or "NONE",
+				combat = terminal and (_MasterDataValueLogic:CopyJsonSafe(run.combat or {}) or {}) or { status = "PENDING" },
+				resultReport = terminal and (_MasterDataValueLogic:CopyJsonSafe(run.resultReport or {}) or {}) or {},
 				startActionId = run.startActionId or "", entryChargeOperationId = run.entryChargeOperationId or "",
 				originMode = origin, currentMode = mode,
 				transferredFromAuto = run.transferredFromAuto == true,
@@ -227,6 +235,7 @@ script PlayerRunStateComponent extends Component
 			schemaVersion = 1, dataVersion = (persisted.dataVersion or 1) + 1,
 			ownerProfileCode = persisted.ownerProfileCode, version = nextVersion, state = "NONE",
 			lastActionId = clientActionId, lastActionKind = "EPHEMERAL_ABANDON",
+			lastEphemeralClosure = { kind = "ABANDON", runId = runId },
 			run = { runId = "", state = "NONE", version = nextVersion }
 		}
 		self:RestorePayload(_HttpService:JSONEncode(cleared))
@@ -261,10 +270,37 @@ script PlayerRunStateComponent extends Component
 		local cleared = { schemaVersion = 1, dataVersion = (persisted.dataVersion or 1) + 1,
 			ownerProfileCode = persisted.ownerProfileCode or "", version = nextVersion, state = "NONE",
 			lastActionId = "leave-abandon:" .. runId, lastActionKind = "EPHEMERAL_LEAVE_ABANDON",
+			lastEphemeralClosure = { kind = "DISCONNECT_ABANDON", runId = runId },
 			run = { runId = "", state = "NONE", version = nextVersion } }
 		self:RestorePayload(_HttpService:JSONEncode(cleared))
 		return { ok = true, changed = true, runId = runId,
 			memberIds = _MasterDataValueLogic:CopyJsonSafe(members) or {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareEphemeralTerminalFenceForLeave()
+		-- A terminal result outranks disconnect abandonment. Persist its exact final input before RAM can vanish.
+		local persisted = self:CreateWorkingCopy()
+		if not self:IsEphemeralHeader(persisted) then return { ok = true, changed = false } end
+		if persisted.state == "CLAIMED" or (persisted.run.settlementDraftStorageKey or "") ~= "" then
+			return { ok = true, changed = false, preserved = true, runId = persisted.run.runId }
+		end
+		local runId = persisted.run.runId
+		local runtime = self:CreateEphemeralRuntimeWorkingCopy(runId)
+		if runtime == nil or runtime.state ~= "FINISHED_UNCLAIMED" or type(runtime.run) ~= "table"
+			or runtime.run.pendingBattle ~= nil then return { ok = true, changed = false } end
+		local draftKey = "manual-settlement-draft:" .. runId
+		runtime.run.settlementDraftStorageKey = draftKey
+		local saved = _SharedEndgameStorageLogic:SaveUserJson(self.Entity, draftKey,
+			{ schemaVersion = 1, runData = runtime })
+		if not saved.ok then return { ok = false, code = "SETTLEMENT_DRAFT_SAVE_FAILED", changed = false, runId = runId } end
+		local header = self:BuildEphemeralHeader(runtime, runtime.run.currentMode or "MANUAL",
+			runtime.run.originMode or "MANUAL", runtime.run.transferOperationId or "", runtime.run.headerRevision or 1)
+		if header == nil then return { ok = false, code = "EPHEMERAL_HEADER_INVALID", changed = false, runId = runId } end
+		self:RestorePayload(_HttpService:JSONEncode(header))
+		self:ReplaceEphemeralRuntimeData(runId, runtime)
+		return { ok = true, changed = true, runId = runId, version = runtime.version,
+			draftKey = draftKey }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -412,8 +448,10 @@ script PlayerRunStateComponent extends Component
 			end
 			log("DE-SEC ACTIVE_RUN_CLIENT_PROJECTED source=SNAPSHOT state=" .. tostring(data.state)
 			.. " version=" .. tostring(data.version))
-		return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
-			state = data.state or "NONE", version = data.version or 0, run = self:BuildClientRun(data.run) }
+			return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
+				state = data.state or "NONE", version = data.version or 0,
+				lastEphemeralClosure = _MasterDataValueLogic:CopyJsonSafe(data.lastEphemeralClosure),
+				run = self:BuildClientRun(data.run) }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -449,8 +487,9 @@ script PlayerRunStateComponent extends Component
 				turn = run.manual.turn or 0, currentNodeType = run.manual.currentNodeType or "START",
 				stopReason = run.manual.stopReason or "NONE" }
 		end
-		return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
-			state = data.state or "NONE", version = data.version or 0, run = summaryRun }
+			return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
+				state = data.state or "NONE", version = data.version or 0,
+				lastEphemeralClosure = _MasterDataValueLogic:CopyJsonSafe(data.lastEphemeralClosure), run = summaryRun }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -632,6 +671,15 @@ script PlayerRunStateComponent extends Component
 		-- Accepts one named manual-start request while preserving the existing support-logic contract.
 		manualStartRequest = manualStartRequest or {}
 		local data = self:CreateWorkingCopy()
+		if self.IsEphemeralHeader ~= nil and self:IsEphemeralHeader(data)
+			and data.lastActionId == (manualStartRequest.clientActionId or "") then
+			local runtime = self:GetEphemeralRuntimeData(data.run.runId)
+			if runtime == nil then return self:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", data.version or 0) end
+			local duplicate = self:Success(runtime.run, runtime.version, false)
+			duplicate.duplicate = true
+			duplicate.ephemeral = true
+			return duplicate
+		end
 		local result = _PlayerRunStateSupportLogic:SupportStartRun(
 			data,
 			self.Entity,
@@ -884,27 +932,27 @@ script PlayerRunStateComponent extends Component
 		data.lastActionId = clientActionId
 		data.state = "CLAIMED"
 		data.run.state = "CLAIMED"
-			data.run.version = nextVersion
-			data.run.rewardAmount = settlementResult.settlement.cargo.gold
-			local ephemeral = data.run.storageModel == "EPHEMERAL_RUN_V1"
-			if ephemeral then
-				local state = self:EnsureEphemeralRuntimeState()
-				state.ephemeralSettlementDrafts[data.run.runId] = { data = _MasterDataValueLogic:CopyJsonSafe(data),
-					mode = data.run.currentMode or "MANUAL", originMode = data.run.originMode or "MANUAL" }
-				local header = self:BuildEphemeralHeader(data, data.run.currentMode or "MANUAL",
-					data.run.originMode or "MANUAL", data.run.transferOperationId or "", (data.run.headerRevision or 1) + 1)
-				if header == nil then return self:Failure("EPHEMERAL_HEADER_INVALID", data.version) end
-				self:RestorePayload(_HttpService:JSONEncode(header))
-			else
-				self:RestorePayload(self:EncodeData(data, "SETTLEMENT_COMPLETE"))
-			end
-			local result = self:Success(data.run, nextVersion, true)
-			result.saveOk = false
-			result.cargo = settlementResult.settlement.cargo
-			result.reportFacts = settlementResult.settlement.reportFacts
-			result.ephemeral = ephemeral
-			return result
+		data.run.version = nextVersion
+		data.run.rewardAmount = settlementResult.settlement.cargo.gold
+		local ephemeral = data.run.storageModel == "EPHEMERAL_RUN_V1"
+		if ephemeral then
+			local state = self:EnsureEphemeralRuntimeState()
+			state.ephemeralSettlementDrafts[data.run.runId] = { data = _MasterDataValueLogic:CopyJsonSafe(data),
+				mode = data.run.currentMode or "MANUAL", originMode = data.run.originMode or "MANUAL" }
+			local header = self:BuildEphemeralHeader(data, data.run.currentMode or "MANUAL",
+				data.run.originMode or "MANUAL", data.run.transferOperationId or "", (data.run.headerRevision or 1) + 1)
+			if header == nil then return self:Failure("EPHEMERAL_HEADER_INVALID", data.version) end
+			self:RestorePayload(_HttpService:JSONEncode(header))
+		else
+			self:RestorePayload(self:EncodeData(data, "SETTLEMENT_COMPLETE"))
 		end
+		local result = self:Success(data.run, nextVersion, true)
+		result.saveOk = false
+		result.cargo = settlementResult.settlement.cargo
+		result.reportFacts = settlementResult.settlement.reportFacts
+		result.ephemeral = ephemeral
+		return result
+	end
 
 	@ExecSpace("ServerOnly")
 	method void FinalizeEphemeralSettlement(string runId)
@@ -916,6 +964,16 @@ script PlayerRunStateComponent extends Component
 		end
 		state.ephemeralSettlementDrafts[runId] = nil
 		if state.ephemeralBattleReplays ~= nil then state.ephemeralBattleReplays[runId] = nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean UpdateEphemeralSettlementDraft(string runId, table dataIn)
+		local state = self:EnsureEphemeralRuntimeState()
+		local draft = state.ephemeralSettlementDrafts[runId]
+		local data = _MasterDataValueLogic:CopyJsonSafe(dataIn)
+		if draft == nil or data == nil or type(data.run) ~= "table" or data.run.runId ~= runId then return false end
+		draft.data = data
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

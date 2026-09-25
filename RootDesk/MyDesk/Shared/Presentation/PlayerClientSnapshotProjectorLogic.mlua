@@ -148,12 +148,15 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local projected = self:SupportProjectCharacterRoster({ characterComponent = characters,
 			inventoryComponent = inventory }, roster, inventory:GetData(), details,
 			_CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP"))
-		local result = { dispatchOverview = not members, characters = projected,
-			squads = squadData.squads, squadDataVersion = squadData.dataVersion,
-			dispatchPresets = squadData.dispatchPresets or {},
-			activeSquadId = squadData.activeSquadId, specialFormations = squadData.specialFormations,
-			activeRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientSummaryData(),
-			pendingJobs = self:ProjectPendingJobs(pending.jobs), lifecycle = self:CopyValue(pending.lifecycle),
+			local activeRunSummary = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientSummaryData()
+			local result = { dispatchOverview = not members, characters = projected,
+				squads = squadData.squads, squadDataVersion = squadData.dataVersion,
+				dispatchPresets = squadData.dispatchPresets or {},
+				activeSquadId = squadData.activeSquadId, specialFormations = squadData.specialFormations,
+				activeRun = activeRunSummary,
+				explorationClosure = activeRunSummary ~= nil and activeRunSummary.lastEphemeralClosure
+					or self:CopyValue(pending.lastEphemeralClosure),
+				pendingJobs = self:ProjectPendingJobs(pending.jobs), lifecycle = self:CopyValue(pending.lifecycle),
 			dungeons = self:BuildDispatchDungeonPreviews(), squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot(),
 			mutationConfigs = self:CopyValue((owner:GetComponent("script.PlayerResourceComponent") ~= nil and owner:GetComponent("script.PlayerResourceComponent"):GetData() ~= nil) and owner:GetComponent("script.PlayerResourceComponent"):GetData().mutationConfigs or { schemaVersion = 1 }) }
 		if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
@@ -313,10 +316,19 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	method table SupportProjectCharacterRoster(table domains, table characterData,
 		table inventoryData, table combatDetails, integer reductionCapBp)
 		-- Projects the roster while Component handles stay inside one local domain bundle.
-		local characterComponent = domains.characterComponent
-		local inventoryComponent = domains.inventoryComponent
-		local projectedCharacters = {}
-		for _, character in ipairs(characterData.characters or {}) do
+			local characterComponent = domains.characterComponent
+			local inventoryComponent = domains.inventoryComponent
+			local projectedCharacters = {}
+			local combatRuntime = {
+				basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"),
+				defaultUnitStat = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"),
+				monsterDefaultDefense = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE"),
+				monsterDefaultResist = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST"),
+				partyDodgeCapBp = _CombatRuntimeCatalogLogic:GetInteger("PARTY_DODGE_CAP_BP"),
+				partyAgiDodgePerPointBp = _CombatRuntimeCatalogLogic:GetInteger("PARTY_AGI_DODGE_PER_POINT_BP"),
+				defaultCriticalDamageBp = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP")
+			}
+			for _, character in ipairs(characterData.characters or {}) do
 			local projected = {}
 			-- Persisted appearance is only an input to the authoritative render projection. Sending both
 			-- shapes doubled avatar payload size and exposed an implementation detail to presentation.
@@ -348,15 +360,15 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 					finalMagicReductionBp = math.min(reductionCapBp, math.max(0, totalMagic)), capBp = reductionCapBp
 				}
 				-- The maintenance sheet shares the combat unit's derived-stat calculation.
-				local derived = _HeadlessCombatUnitTargetLogic:BuildPartyUnitDerivedCombatStats(
-					snapshot, snapshot.stats or {}, equipment, {}, 1,
-					_CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"),
-					_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"),
-					_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE"),
-					_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST"),
-					_CombatRuntimeCatalogLogic:GetInteger("PARTY_DODGE_CAP_BP"),
-					_CombatRuntimeCatalogLogic:GetInteger("PARTY_AGI_DODGE_PER_POINT_BP"),
-					_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP"))
+					local derived = _HeadlessCombatUnitTargetLogic:BuildPartyUnitDerivedCombatStats(
+						snapshot, snapshot.stats or {}, equipment, {}, 1,
+						combatRuntime.basisPoints,
+						combatRuntime.defaultUnitStat,
+						combatRuntime.monsterDefaultDefense,
+						combatRuntime.monsterDefaultResist,
+						combatRuntime.partyDodgeCapBp,
+						combatRuntime.partyAgiDodgePerPointBp,
+						combatRuntime.defaultCriticalDamageBp)
 				local detail = combatDetails[character.characterId]
 				detail.practicalStats = snapshot.stats or {}
 				detail.derivedStats = derived

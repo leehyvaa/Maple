@@ -113,8 +113,10 @@ script ManualExplorationApplicationLogic extends Logic
 			local publicSnapshot = result.publicSnapshot
 			result.publicSnapshot = nil
 			local ephemeral = nil
+			local ephemeralWriter = result.ok and result.run ~= nil and result.run.squadId ~= "squad-league"
+				and _OperationalFlagLogic ~= nil and _OperationalFlagLogic:IsFeatureEnabled("EPHEMERAL_EXPLORATION_WRITER")
 			if result.ok and result.mutated == true and result.duplicate ~= true and result.run ~= nil
-				and runState.PrepareEphemeralRuntime ~= nil then
+				and runState.PrepareEphemeralRuntime ~= nil and ephemeralWriter then
 				local fullData = runState:GetData()
 				ephemeral = runState:PrepareEphemeralRuntime(fullData, "MANUAL", "MANUAL", "", 1)
 				if not ephemeral.ok then
@@ -273,13 +275,17 @@ script ManualExplorationApplicationLogic extends Logic
 					return self:Result(abandoned)
 				end
 				local identityRepair = runState:ReconcileMemberIdentities(characters)
+				local beforeCommand = runState:CreateEphemeralRuntimeWorkingCopy(runId)
 				local result = runState:ApplyManualCommand(player.ProfileCode, runId, command,
 					argument, expectedVersion, clientActionId, placementCells)
 				local rewardSummaryCandidate = result.rewardSummaryCandidate
 				result.rewardSummaryCandidate = nil
 				if result.ok and result.mutated and result.replay ~= nil then
 					local staged = _ExplorationBattleReplayPersistenceLogic:PrepareEphemeral(owner, runState, result, runId)
-					if not staged.ok then return self:Failure(staged.code, "", expectedVersion) end
+					if not staged.ok then
+						if beforeCommand ~= nil then runState:ReplaceEphemeralRuntimeData(runId, beforeCommand) end
+						return self:Failure(staged.code, "", expectedVersion)
+					end
 				end
 				if result.ok and command == "ACK_BATTLE_REPLAY" and previousBattle ~= nil
 					and runState._T ~= nil and runState._T.ephemeralBattleReplays ~= nil then

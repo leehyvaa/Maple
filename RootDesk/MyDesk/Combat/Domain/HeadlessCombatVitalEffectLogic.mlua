@@ -186,10 +186,11 @@ script HeadlessCombatVitalEffectLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyVitalityOverheal(table source, table target, number overheal, table cues, integer tick)
 		if source.id ~= target.id or overheal <= 0 then return end
-		local states = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:States(source)
-			or (source.evolutions or (source.evolution ~= nil and {source.evolution} or {}))
-		local original = source.evolution
-		for _, state in ipairs(states) do
+			local states = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:States(source)
+				or (source.evolutions or (source.evolution ~= nil and {source.evolution} or {}))
+			local original = source.evolution
+			local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+			for _, state in ipairs(states) do
 			source.evolution = state
 			local rule = state.rule
 			local key = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:BehaviorKey(rule) or (rule.behaviorKey or rule.family or "")
@@ -199,9 +200,9 @@ script HeadlessCombatVitalEffectLogic extends Logic
 					local remainingCapacity = _HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target)
 					local amount = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:CalculateVitalityOverhealAmount(source, state, target, overheal, tick, remainingCapacity)
 						or math.max(0, math.min(math.floor(overheal * p.overhealBp / 10000), math.floor(state.baseHp * p.shieldCapBp / 10000), remainingCapacity))
-					if amount > 0 then
-						local durationTicks = _CombatManaStateLogic ~= nil and _CombatManaStateLogic:SecondsToTicks(p.durationSec)
-							or math.max(1, math.ceil(p.durationSec * 1000 / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")))
+						if amount > 0 then
+							local durationTicks = _CombatManaStateLogic ~= nil and _CombatManaStateLogic:SecondsToTicks(p.durationSec)
+								or math.max(1, math.ceil(p.durationSec * 1000 / stepMs))
 						local expiry = tick + durationTicks
 						table.insert(target.shieldStacks, { amount = amount, expireTick = expiry, sourceId = source.id,
 							evolutionOwner = source.id, evolutionSkillId = rule.stageSkillId })

@@ -48,7 +48,19 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		if reportChanged then
 			runData.dataVersion = (runData.dataVersion or 1) + 1
-			runStateHandle:RestorePayload(runStateHandle:EncodeData(runData, "META_MANUAL_REPORT"))
+			if runData.run ~= nil and runData.run.storageModel == "EPHEMERAL_RUN_V1" then
+				if runStateHandle.UpdateEphemeralSettlementDraft ~= nil then
+					runStateHandle:UpdateEphemeralSettlementDraft(runData.run.runId, runData)
+				end
+				if runStateHandle.BuildEphemeralHeader ~= nil then
+					local header = runStateHandle:BuildEphemeralHeader(runData,
+						runData.run.currentMode or "MANUAL", runData.run.originMode or "MANUAL",
+						runData.run.transferOperationId or "", (runData.run.headerRevision or 1) + 1)
+					if header ~= nil then runStateHandle:RestorePayload(_HttpService:JSONEncode(header)) end
+				end
+			else
+				runStateHandle:RestorePayload(runStateHandle:EncodeData(runData, "META_MANUAL_REPORT"))
+			end
 		end
 		if characterChanged or reportChanged then
 			log("DE-OPT META_EVENT_APPLIED kind=MANUAL run="
@@ -302,8 +314,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 			end
 		end
 			local combinedFacts = false
-			if result ~= nil and result.ok then
-				self:ApplyManualCharacterMeta(owner, characters, runState, data, ownerProfileCode)
+				if result ~= nil and result.ok then
+					if not result.duplicate then self:ApplyManualCharacterMeta(owner, characters, runState, data, ownerProfileCode) end
 				if not result.duplicate and (data.run.rewardMode or "STANDARD") ~= "PRACTICE"
 					and not _GameplayFactOutboxLogic:Stage(owner, "manual-clear:" .. runId, "DUNGEON_CLEAR", 1,
 						_HttpService:JSONEncode({ subjectProfileCode = ownerProfileCode,
