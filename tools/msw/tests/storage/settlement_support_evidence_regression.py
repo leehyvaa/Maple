@@ -34,8 +34,10 @@ class SettlementEvidenceTests(unittest.TestCase):
             characters=component('CharacterDataComponent',{})
             inventory=component('PlayerInventoryComponent',{})
             core=component('PlayerCoreDataComponent',{})
-            facts=component('PlayerGameplayFactOutboxComponent',{})
-            pending=component('PendingJobComponent',{})
+	            facts=component('PlayerGameplayFactOutboxComponent',{})
+	            quests=component('PlayerQuestProgressComponent',{schemaVersion=1})
+	            achievements=component('PlayerAchievementProgressComponent',{schemaVersion=1})
+	            pending=component('PendingJobComponent',{})
             function characters:ClearRunLock() end
             function core:GrantExpeditionExperience() end
             function run:PrepareRunClaim(profile,id,version)
@@ -48,7 +50,9 @@ class SettlementEvidenceTests(unittest.TestCase):
             owner={GetComponent=function(_,name)return components[name]end}
             local names={ActiveRun='PlayerRunStateComponent',Resources='PlayerResourceComponent',
                 RunHistory='RunHistoryComponent',Characters='CharacterDataComponent',Inventory='PlayerInventoryComponent',
-                PlayerCore='PlayerCoreDataComponent',GameplayFactOutbox='PlayerGameplayFactOutboxComponent',PendingJobs='PendingJobComponent'}
+	                PlayerCore='PlayerCoreDataComponent',GameplayFactOutbox='PlayerGameplayFactOutboxComponent',
+	                QuestProgress='PlayerQuestProgressComponent',AchievementProgress='PlayerAchievementProgressComponent',
+	                PendingJobs='PendingJobComponent'}
             _PersistenceDomainRegistryLogic={GetDescriptor=function(_,key)return {componentType='script.'..names[key]}end}
             for key,name in pairs(names)do _PersistenceDomainRegistryLogic[key..'Key']=key;saved[key]=components['script.'..name].PayloadJson end
             manager={LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function()end,
@@ -60,7 +64,8 @@ class SettlementEvidenceTests(unittest.TestCase):
             components['script.PlayerSaveCoordinatorComponent']={WriteInProgress=false}
             app.SaveManualReplayArchive=function()return {ok=true,storageKey='manual-replay:run-1'}end
             app.ApplyManualCharacterMeta=function()end
-            _GameplayFactOutboxLogic={Drain=function()end}
+	            _GameplayFactOutboxLogic={Drain=function()end,Stage=function()return true end,
+	                PrepareDrain=function()return {ok=true,applied=0}end}
             -- Reward engine port: deterministic result only; the actual claim/UoW/evidence path is under test.
             _SettlementLogic={ResumeAll=function(_,value,domains)
                 local d=resources:GetData();d.gold=d.gold+25;resources:ReplaceData(d)

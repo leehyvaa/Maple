@@ -346,36 +346,10 @@ script OperatorPlayerDirectoryLogic extends Logic
 		local profileCode = nil
 		for key, _ in pairs(self.PendingSummaries) do profileCode = key break end
 		if profileCode == nil then return end
-		local summary = self.PendingSummaries[profileCode]
-		self.PendingSummaries[profileCode] = nil
-		self._T.summaryBusy = true
-		pcall(function()
-			local key = "summary:" .. profileCode
-			local storage = _DataStorageService:GetGlobalDataStorage(_OperatorAccountFieldCatalogLogic:SummaryStorageName())
-			local readObservation = nil
-			pcall(function() readObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"LIVEOPS_STORAGE", "GetAndWait", nil, 1, "", 1) end)
-			local code, existing = storage:GetAndWait(key)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(readObservation, code, existing or "") end)
-			if code == 0 and type(existing) == "string" and existing ~= "" then
-				local decoded, previous = pcall(function() return _HttpService:JSONDecode(existing) end)
-				if decoded and type(previous) == "table" and previous.resetEpoch == summary.resetEpoch
-					and (previous.observedAtUtcMs or 0) > (summary.observedAtUtcMs or 0) then
-					log("DE-OPS SUMMARY_STALE_SKIPPED")
-					return
-				end
-			elseif code ~= 0 and code ~= _SharedStorageLogic:MissingCode() then
-				log_warning("DE-OPS SUMMARY_READ_FAILED code=" .. tostring(code))
-				return
-			end
-			local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(summary) or { schemaVersion = 1 })
-			local writeObservation = nil
-			pcall(function() writeObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"LIVEOPS_STORAGE", "SetByInfoAndWait", { raw }, 1, "", 1) end)
-			local writeCode = storage:SetByInfoAndWait(DataStorageKeyInfo(key, "", "summary"), raw)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(writeObservation, writeCode, "") end)
-			log("DE-OPS SUMMARY_WRITE bytes=" .. tostring(#raw))
-		end)
-		self._T.summaryBusy = false
+			local summary = self.PendingSummaries[profileCode]
+			self.PendingSummaries[profileCode] = nil
+			self._T.summaryBusy = true
+			pcall(function() _OperatorPlayerSummaryStorageLogic:WriteIfNewer(summary) end)
+			self._T.summaryBusy = false
 	end
 end

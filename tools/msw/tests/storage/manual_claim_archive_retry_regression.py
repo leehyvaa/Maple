@@ -116,7 +116,8 @@ end
 components['script.PlayerSaveCoordinatorComponent']=coordinator
 manager.RequestReady=true;manager.LoadAttempt=1
 manager.BlockUnsafeSaves=function(self,reason) blocked=blocked+1;self.RequestReady=false;blockReason=reason end
-local domainKeys={'ActiveRun','Resources','Inventory','Characters','RunHistory','GameplayFactOutbox','PlayerCore'}
+	local domainKeys={'ActiveRun','Resources','Inventory','Characters','RunHistory','GameplayFactOutbox',
+	 'QuestProgress','AchievementProgress','PlayerCore'}
 durable={}
 function checkpointDomains()
  for _,key in ipairs(domainKeys) do durable[key]=components[_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType].PayloadJson end

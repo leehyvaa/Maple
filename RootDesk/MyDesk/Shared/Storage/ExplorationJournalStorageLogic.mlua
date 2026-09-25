@@ -2,6 +2,7 @@
 script ExplorationJournalStorageLogic extends Logic
 
 	property string ReferenceKind = "LIVE_JOURNAL_V1"
+	property string InlineTailReferenceKind = "LIVE_JOURNAL_TAIL_V2"
 	property string PacketKind = "EXPLORATION_JOURNAL_V1"
 	property string PackedCodec = "EXPLORATION_JOURNAL_PACKED_8191_1"
 
@@ -93,6 +94,14 @@ script ExplorationJournalStorageLogic extends Logic
 			if not applied.ok then return applied end
 			state, dictionary = applied.value, expanded.dictionary
 		end
+		if reference.kind == self.InlineTailReferenceKind then
+			local tail = reference.inlineTail
+			local expanded = self:DecodePacket(tail.packet, dictionary)
+			if not expanded.ok then return expanded end
+			local applied = _ExplorationJournalCodecLogic:Apply(state, expanded.value)
+			if not applied.ok then return applied end
+			state, dictionary = applied.value, expanded.dictionary
+		end
 		local valid = self:ValidateState(state, jobId)
 		if not valid.ok then return valid end
 		return { ok = true, state = state, dictionary = dictionary }
@@ -113,6 +122,58 @@ script ExplorationJournalStorageLogic extends Logic
 		end)
 		if not ok or type(packet) ~= "table" then return { ok = false, code = "JOURNAL_PACKET_INVALID" } end
 		return _ExplorationJournalCodecLogic:Unpack(packet, dictionary)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareInlineTail(Entity owner, table session, table reference, integer maxBytes)
+		-- Keep one terminal delta in the owner only when the physical anchor is already durable.
+		maxBytes = math.min(maxBytes or 4000, 4000)
+		if maxBytes < 1 or reference == nil or reference.kind ~= self.ReferenceKind
+			or session == nil or session.finished ~= true or _ExplorationCheckpointCodecLogic:PendingBattle(session) ~= nil then
+			return { ok = true, eligible = false }
+		end
+		if not self:ValidateReference(reference, session.jobId) then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+		local physical = _ExplorationCheckpointCodecLogic:CollectReferenceKeys(reference.parts)
+		if not physical.ok or #physical.keys > 7 or reference.sequence >= 2147483647 then
+			return { ok = true, eligible = false }
+		end
+		local loaded = self:ReadContext(owner, reference, session.jobId, nil)
+		if not loaded.ok then return loaded end
+		local state = { dispatch = _MasterDataValueLogic:CopyJsonSafe(loaded.context.state.dispatch), session = self:Snapshot(session) }
+		local valid = self:ValidateState(state, session.jobId)
+		if not valid.ok then return valid end
+		if not _ExplorationJournalCodecLogic:WithinLogicalLimits(state) or #_HttpService:JSONEncode(state) > 2240000 then
+			return { ok = false, code = "JOURNAL_VALUE_LIMIT" }
+		end
+		local patch = _ExplorationJournalCodecLogic:Diff(loaded.context.state, state)
+		if not patch.ok then return patch end
+		local packed = _ExplorationJournalCodecLogic:Pack(patch.value, loaded.context.dictionary)
+		if not packed.ok then return packed end
+		local raw = _HttpService:JSONEncode(packed.packet)
+		if #raw > 2240000 then return { ok = false, code = "JOURNAL_PACKET_LIMIT" } end
+		local compressed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(raw, self.PackedCodec)
+		if compressed.ok and compressed.selected == true then raw = compressed.value end
+		local sequence = reference.sequence + 1
+		local tail = { schemaVersion = 1, kind = self.PacketKind, jobId = session.jobId,
+			sequence = sequence, previousSequence = sequence - 1, base = false, packet = raw }
+		local tailBytes = #_HttpService:JSONEncode(tail)
+		if tailBytes > maxBytes then return { ok = true, eligible = false, tailBytes = tailBytes } end
+		local nextReference = { kind = self.InlineTailReferenceKind, jobId = session.jobId,
+			firstSequence = reference.firstSequence, sequence = sequence, prefix = reference.prefix,
+			parts = _MasterDataValueLogic:CopyValue(reference.parts), inlineTail = tail }
+		if not self:ValidateReference(nextReference, session.jobId) then return { ok = false, code = "JOURNAL_REFERENCE_LIMIT" } end
+		local identity = _ExplorationJournalCodecLogic:Canonical(nextReference)
+		if not identity.ok then return identity end
+		return { ok = true, eligible = true, reference = nextReference, tailBytes = tailBytes,
+			nextJournalContext = { identity = identity.value, state = state, dictionary = packed.dictionary } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AcceptInlineTail(Entity owner, table session, table prepared)
+		if prepared == nil or prepared.eligible ~= true or not self:ValidateReference(prepared.reference, session.jobId) then return end
+		local pending = owner ~= nil and owner.GetComponent ~= nil and owner:GetComponent("script.PendingJobComponent") or nil
+		if pending ~= nil then pending:SetJournalCodecContext(session.jobId, prepared.nextJournalContext) end
+		session._journalReference = _MasterDataValueLogic:CopyValue(prepared.reference)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -183,7 +244,7 @@ script ExplorationJournalStorageLogic extends Logic
 		if not _ExplorationJournalCodecLogic:WithinLogicalLimits(state) or #_HttpService:JSONEncode(state) > 2240000 then
 			return { ok = false, code = "JOURNAL_VALUE_LIMIT", legacyFallback = true, dispatch = frozen }
 		end
-		local base = context == nil or #parts >= 8
+			local base = context == nil or #parts >= 8 or (reference ~= nil and reference.kind == self.InlineTailReferenceKind)
 		local function prepare(asBase)
 			local patch = asBase and { ok = true, value = { 1, state } }
 				or _ExplorationJournalCodecLogic:Diff(context.state, state)

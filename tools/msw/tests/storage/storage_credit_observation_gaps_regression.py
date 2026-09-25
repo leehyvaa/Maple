@@ -369,7 +369,7 @@ class OperatorAuditObservationGapRegression(_ObservationCase):
 
 class OperatorReceiptObservationGapRegression(_ObservationCase):
     def setUp(self):
-        self.new_harness("SharedStorageLogic", "OperatorOperationReceiptLogic")
+        self.new_harness("SharedStorageLogic", "OperatorOperationReceiptStorageLogic", "OperatorOperationReceiptLogic")
         self.lua.execute(r'''
             receipt=_OperatorOperationReceiptLogic
             nativeReads=0

@@ -17,6 +17,9 @@ script LiveExplorationCheckpointStorageLogic extends Logic
 	property boolean RunRecordWritesEnabled = true
 	-- Disabling starts preserves all readers and writers needed to finish already journaled runs.
 	property boolean JournalStartsEnabled = true
+	-- One terminal journal delta may share the PendingJobs owner only when it stays inside one credit.
+	property boolean JournalInlineTailWritesEnabled = true
+	property integer JournalInlineTailLimitBytes = 4000
 
 	@ExecSpace("ServerOnly")
 	method boolean GetFlag(string name, boolean defaultVal)
@@ -240,11 +243,34 @@ script LiveExplorationCheckpointStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SaveSessionForJob(Entity owner, table session, table data, table job)
-		-- Called only by the reviewed one-owner AUTO_STEP/ACK path, with FINAL job metadata.
-		-- Ordinary actions call this at a checkpoint; terminal and business boundaries call it immediately.
-		if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint) then
-			return self:SaveJournalSession(owner, session, job.liveCheckpoint, nil)
-		end
+			-- Called only by the reviewed one-owner AUTO_STEP/ACK path, with FINAL job metadata.
+			-- Ordinary actions call this at a checkpoint; terminal and business boundaries call it immediately.
+			if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint) then
+				if self:GetFlag("JournalInlineTailWritesEnabled", true) and session.finished == true
+					and job.liveCheckpoint.kind == _ExplorationJournalStorageLogic.ReferenceKind then
+					local prepared = _ExplorationJournalStorageLogic:PrepareInlineTail(owner, session, job.liveCheckpoint,
+						self:GetLimit("JournalInlineTailLimitBytes", 4000))
+					if prepared.ok and prepared.eligible == true then
+						local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.PendingJobsKey)
+						if descriptor ~= nil and descriptor.codecId == "PASS_THROUGH" then
+							local original = job.liveCheckpoint
+							local currentOwner = _HttpService:JSONEncode(data)
+							job.liveCheckpoint = prepared.reference
+							local candidateOwner = _HttpService:JSONEncode(data)
+							job.liveCheckpoint = original
+							local currentCredits = math.max(1, math.ceil(#currentOwner / 4000))
+							local candidateCredits = math.max(1, math.ceil(#candidateOwner / 4000))
+							if #candidateOwner <= math.min(descriptor.warnBytes, descriptor.maxBytes)
+								and candidateCredits <= currentCredits then
+								_ExplorationJournalStorageLogic:AcceptInlineTail(owner, session, prepared)
+								return { ok = true, code = "OK", reference = prepared.reference, ownerJson = candidateOwner,
+									nextJournalContext = prepared.nextJournalContext }
+							end
+						end
+					end
+				end
+				return self:SaveJournalSession(owner, session, job.liveCheckpoint, nil)
+			end
 		if self:GetFlag("InlineSessionWritesEnabled", true) ~= true then return self:SaveSession(owner, session) end
 		-- Do not silently invent an identity for older/incomplete sessions merely to optimize them.
 		if type(session.run) ~= "table" or session.run.runId ~= job.jobId then return self:SaveSession(owner, session) end

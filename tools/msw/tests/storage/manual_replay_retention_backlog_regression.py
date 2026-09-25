@@ -202,7 +202,8 @@ manager.BlockUnsafeSaves=function(self,reason)
  return _PlayerDBManagerComponent.BlockUnsafeSaves(self,reason)
 end
 _PersistenceDomainRegistryLogic.GetStorageKeys=function()
- return {'ActiveRun','Resources','Inventory','Characters','RunHistory','GameplayFactOutbox','PlayerCore'}
+	 return {'ActiveRun','Resources','Inventory','Characters','RunHistory','GameplayFactOutbox',
+	  'QuestProgress','AchievementProgress','PlayerCore'}
 end
 _PersistenceDomainRegistryLogic.GetDescriptor=function(_,key) return retentionDescriptors[key] end
 -- Collection of unrelated domains remains a port; connect_history_codec adds

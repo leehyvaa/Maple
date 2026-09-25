@@ -120,7 +120,7 @@ script OperationsAdminUILogic extends Logic
 		toggle.UITransformComponent.anchoredPosition = Vector2(126, tab == "EVENT" and -104 or 132)
 		self:SetToggle(true)
 		self.BodyText.Text = self:Copy("guide_" .. tab)
-		self.StatusText.Text = "① 목록 선택 또는 새로 작성  →  ② 내용 확인  →  ③ 확인 후 실행"
+			self.StatusText.Text = self:Copy("steps_review")
 		self.ApplyButton.Entity.Enable = tab ~= "AUDIT"
 		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("review")
 		self.AccountDetail.Entity.Enable = tab == "ACCOUNT"
@@ -141,7 +141,7 @@ script OperationsAdminUILogic extends Logic
 		self.PendingFormFields = {}
 		self:Control("Content/Editor/TemplatePicker").Enable = tab == "MAIL"
 		self:Control("Content/Editor/TemplateSummary").Enable = tab == "MAIL"
-		self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = "등록된 템플릿을 선택하면 제목·보낸 이·보관 기간을 확인할 수 있습니다."
+			self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = self:Copy("template_summary_hint")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -176,7 +176,7 @@ script OperationsAdminUILogic extends Logic
 	method void ReviewCommand(string draft, string explanation)
 		if draft ~= "player-commit" then self.PendingPlayerCommit = false end
 		self.PendingCommand = draft
-		self:Control("ConfirmPopup/Message").TextGUIRendererComponent.Text = explanation .. "\n\n아직 적용되지 않았습니다. 아래 ‘확인 후 실행’을 누르면 서버에서 권한과 입력을 검사한 뒤 처리합니다."
+			self:Control("ConfirmPopup/Message").TextGUIRendererComponent.Text = explanation .. "\n\n" .. self:Copy("review_execute_note")
 		self.ConfirmPopup.Enable = true
 		_UILogic:SetSiblingIndex(self.ConfirmPopup.UITransformComponent, 1000000)
 		log("DE-OPS REVIEW tab=" .. self.CurrentTab .. " draftReady=" .. tostring(draft ~= ""))
@@ -386,7 +386,7 @@ script OperationsAdminUILogic extends Logic
 			table.insert(numbers, value)
 		end
 		local message = self:Field(6).Text or ""
-		if message == "" or string.find(message, '[\r\n]') ~= nil then self.StatusText.Text = "공지 내용은 비워 둘 수 없으며 한 줄로 입력해야 합니다." return "" end
+			if message == "" or string.find(message, '[\r\n]') ~= nil then self.StatusText.Text = self:Copy("invalid_message_line") return "" end
 		-- LiveOpsCatalogLogic contract: start | end | interval | duration | priority | message.
 		return "messageupsert " .. key .. " \"" .. tostring(times[1]) .. "|" .. tostring(times[2]) .. "|" .. tostring(numbers[1]) .. "|" .. tostring(numbers[2]) .. "|" .. tostring(numbers[3]) .. "|" .. message .. "\""
 	end
@@ -472,7 +472,7 @@ script OperationsAdminUILogic extends Logic
 		elseif self.CurrentTab == "FLAG" then self.PendingFormAction = "flag" self.PendingFormFields = { flagId = key, value = tostring(self.ToggleValue) }
 		elseif self.CurrentTab == "MAIL" then
 			local template = self:FindMailTemplate(self.ValueInput.Text or "")
-			if template == nil then self.StatusText.Text = "우편 템플릿 선택에서 등록된 우편을 골라 주세요." self.PendingCommand = "" return end
+				if template == nil then self.StatusText.Text = self:Copy("mail_template_required") self.PendingCommand = "" return end
 			self.PendingFormAction = "mailglobal" self.PendingFormFields = { templateId = self.ValueInput.Text, campaignId = key }
 		end
 		local summary = self:Copy("review_" .. self.CurrentTab)
@@ -480,10 +480,11 @@ script OperationsAdminUILogic extends Logic
 			local value = label == "enabled" and self:Copy(self.ToggleValue and "on_short" or "off_short") or self:Field(i-1).Text
 			summary = summary .. "\n" .. self:Copy(label) .. ": " .. value
 		end
-		self.StatusText.Text = "① 목록 선택 또는 새로 작성  →  ② 내용 확인  →  ③ 확인 후 실행"
+			self.StatusText.Text = self:Copy("steps_review")
 		if self.CurrentTab == "MAIL" then
 			local template = self:FindMailTemplate(self.ValueInput.Text)
-			if template ~= nil then summary = summary .. "\n우편 제목: " .. tostring(template.title) .. "\n대상: 전체 유저"
+				if template ~= nil then summary = summary .. "\n" .. string.format(self:Copy("mail_review_title"), tostring(template.title))
+					.. "\n" .. self:Copy("mail_target_all")
 				.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) end
 		end
 		self:ReviewCommand(self.PendingCommand, summary)
@@ -522,11 +523,11 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void UpdateTemplateSummary()
 		local template = self:FindMailTemplate(self.ValueInput.Text or "")
-		local summary = "이 발송의 우편 템플릿 정보를 찾지 못했습니다."
-		if template ~= nil then
-			summary = "우편 제목  " .. tostring(template.title or "") .. "\n보낸 이  " .. tostring(template.sender or "")
-				.. "  ·  보관 " .. tostring(template.retentionDays or "") .. "일"
-				.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) .. "\n" .. tostring(template.message or "")
+			local summary = self:Copy("mail_template_missing")
+			if template ~= nil then
+				summary = string.format(self:Copy("mail_template_summary"), tostring(template.title or ""), tostring(template.sender or ""),
+					tostring(template.retentionDays or ""))
+					.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) .. "\n" .. tostring(template.message or "")
 		end
 		self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = summary
 	end
@@ -538,7 +539,7 @@ script OperationsAdminUILogic extends Logic
 		if bridge == nil then return end
 		self.SnapshotRefresh = true
 		self.AuthorizationRequestId = "admin-refresh:" .. _UtilLogic:NewGuid()
-		self.StatusText.Text = "최신 운영 정보와 권한을 다시 확인하고 있습니다."
+			self.StatusText.Text = self:Copy("refreshing_authorization")
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
 	end
 

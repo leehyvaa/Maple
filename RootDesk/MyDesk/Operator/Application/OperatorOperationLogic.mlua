@@ -591,9 +591,9 @@ script OperatorOperationLogic extends Logic
 		local previewId = _UtilLogic:NewGuid()
 		self:RememberPreview(previewId, { actorUserId = userId, expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs(),
 			kind = "RESTORE", sourceOperationId = sourceOperationId, reason = reason, targetProfileCode = targetProfile })
-		return { ok = true, code = "OK", previewId = previewId, sourceOperationId = sourceOperationId, targetProfileCode = targetProfile,
-			changes = sourceReceipt.data.changes, expiresAtUtcMs = self.Previews[previewId].expires,
-			notRestored = "장착 관계, 탐험, 자동 탐험, 보상, 에너지는 되돌리지 않습니다. 장비는 잠금 해제 상태로 돌아갑니다." }
+			return { ok = true, code = "OK", previewId = previewId, sourceOperationId = sourceOperationId, targetProfileCode = targetProfile,
+				changes = sourceReceipt.data.changes, expiresAtUtcMs = self.Previews[previewId].expires,
+				notRestored = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.restore_not_restored") }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -1,68 +1,73 @@
 @Logic
 script OperatorOperationPresenterLogic extends Logic
 
+	method string O(string key)
+		return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter." .. key)
+	end
+
 	method string Describe(table payload, boolean ok, string code)
-		if code == "ROSTER_BOOTSTRAP_REQUIRED" then return "운영자 명부가 아직 초기화되지 않아 역할을 저장하지 않았습니다. 게시 환경에서 최초 관리자가 접속해 명부를 만든 뒤 진행하세요." end
-		if code == "SECURITY_ADMIN_REQUIRED" then return "활성 보안 관리자만 역할을 저장할 수 있습니다. 현재 계정의 관리자 명부 등록 상태를 확인하세요." end
-		if code == "ADMIN_APPROVAL_PENDING" or code == "ADMIN_REVOKE_APPROVAL_PENDING" then return "다른 보안 관리자의 승인을 기다리고 있습니다. 아직 권한 변경이 완료되지 않았습니다." end
-		if code == "LAST_SECURITY_ADMIN" then return "마지막 보안 관리자의 권한은 해제할 수 없습니다." end
+		if code == "ROSTER_BOOTSTRAP_REQUIRED" then return self:O("roster_bootstrap_required") end
+		if code == "SECURITY_ADMIN_REQUIRED" then return self:O("security_admin_required") end
+		if code == "ADMIN_APPROVAL_PENDING" or code == "ADMIN_REVOKE_APPROVAL_PENDING" then return self:O("admin_approval_pending") end
+		if code == "LAST_SECURITY_ADMIN" then return self:O("last_security_admin") end
 		-- Effect and audit are separate. A missing audit result is not a failed reclaim.
 		if payload == nil then payload = {} end
 		local effect = tostring(payload.effectState or payload.state or "")
-		if ok and effect == "" and (code == "OK" or code == "" or code == nil) then return "요청이 반영되었습니다." end
+		if ok and effect == "" and (code == "OK" or code == "" or code == nil) then return self:O("applied") end
 		local audit = tostring(payload.auditState or "")
 		local operationId = tostring(payload.operationId or payload.id or "")
 		if effect == "COMPLETED" then effect = "COMMITTED" end
-		if effect == "READY" then return "승인된 작업이 실행 대기 중입니다. 재개하거나 실행 전에 취소할 수 있습니다.\n작업 " .. operationId end
-		if effect == "EXECUTION_RESERVED" then return "실행을 시작한 기록이 있습니다. 반영 영수증을 확인하세요. 확인 전에는 같은 회수를 새로 만들지 마세요.\n작업 " .. operationId end
-		if code == "LOAD_NOT_READY" or code == "PROFILE_NOT_LOADED" then return "계정 데이터를 불러오는 중입니다. 로드가 끝난 뒤 다시 확인하세요." end
+		if effect == "READY" then return string.format(self:O("ready"), operationId) end
+		if effect == "EXECUTION_RESERVED" then return string.format(self:O("execution_reserved"), operationId) end
+		if code == "LOAD_NOT_READY" or code == "PROFILE_NOT_LOADED" then return self:O("load_not_ready") end
 		if code == "WAITING_TARGET" or effect == "WAITING_TARGET" then
-			return "요청이 기록되었습니다. 대상이 처리 가능한 시점에 실행됩니다.\n작업 " .. operationId .. "\n완료로 표시하지 않습니다."
+			return string.format(self:O("waiting_target"), operationId)
 		end
 		if effect == "COMMITTED" and audit == "RESULT_PENDING" then
-			return "대상 반영은 확인되었습니다. 운영자 감사기록의 결과 저장은 확인 중입니다.\n작업 " .. operationId .. "\n다시 회수하지 마세요."
+			return string.format(self:O("result_pending"), operationId)
 		end
 		if effect == "COMMITTED" and (audit == "RESULT_COMMITTED" or ok) then
-			return "자산 반영과 감사 결과를 확인했습니다.\n작업 " .. operationId
+			return string.format(self:O("committed"), operationId)
 		end
 		if code == "REVIEW_REQUIRED" or effect == "REVIEW_REQUIRED" then
-			return "대상 상태가 달라 재검토가 필요합니다. 승인한 내용과 다른 장착 해제나 탐험 종료는 실행하지 않았습니다."
+			return self:O("review_required")
 		end
 		if code == "QUEUE_CONFIRMED" or effect == "QUEUE_CONFIRMED" then
-			return "보상 우편 발송 대기열 등록을 확인했습니다. 우편함 반영이나 수령 완료는 아닙니다.\n작업 " .. operationId
+			return string.format(self:O("queue_confirmed"), operationId)
 		end
-		if code == "GENERAL_MAIL_DISABLED" then return "우편 기능이 꺼져 있습니다. 운영 설정 → 기능 켜기·끄기에서 우편을 켠 뒤 다시 검토하세요." end
-		if code == "FEATURE_DISABLED" then return "이 기능이 꺼져 있어 실행하지 않았습니다. 운영 설정 → 기능 켜기·끄기에서 해당 기능을 확인하세요." end
-		if code == "AUDIT_UNAVAILABLE" then return "운영 기록을 저장하지 못해 실행하지 않았습니다. 메소는 빼지 않았습니다." end
-		if code == "ACCOUNT_BUSY" then return "계정이 저장 중이라 회수하지 못했습니다. 잠시 뒤 다시 실행하세요. 메소는 빼지 않았습니다." end
-		if code == "PREVIEW_STALE" then return "검토 정보가 만료되었거나 달라졌습니다. 최신 정보를 불러와 다시 확인하세요." end
-		if code == "RESTORE_SOURCE_UNCOMMITTED" then return "원 회수의 반영 영수증이 없어 자산을 되돌리지 않았습니다." end
-		if code == "RESTORE_ALREADY_BOUND" then return "이 회수는 이미 복원 작업에 연결되어 있습니다. 같은 자산을 다시 더하지 않습니다.\n작업 " .. operationId end
-		if code == "CANCELED" or effect == "CANCELED" then return "실행 전에 취소된 작업입니다.\n작업 " .. operationId end
+		if code == "GENERAL_MAIL_DISABLED" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.workspace.reason_general_mail_disabled") end
+		if code == "FEATURE_DISABLED" then return self:O("feature_disabled") end
+		if code == "AUDIT_UNAVAILABLE" then return self:O("audit_unavailable") end
+		if code == "ACCOUNT_BUSY" then return self:O("account_busy") end
+		if code == "PREVIEW_STALE" then return self:O("preview_stale") end
+		if code == "RESTORE_SOURCE_UNCOMMITTED" then return self:O("restore_source_uncommitted") end
+		if code == "RESTORE_ALREADY_BOUND" then return string.format(self:O("restore_already_bound"), operationId) end
+		if code == "CANCELED" or effect == "CANCELED" then return string.format(self:O("canceled"), operationId) end
 		if effect == "UNKNOWN" or code == "OPERATION_OUTCOME_UNKNOWN" then
-			return "처리 여부를 확인하지 못했습니다. 자동으로 다시 실행하지 않습니다.\n작업 " .. operationId
+			return string.format(self:O("outcome_unknown"), operationId)
 		end
-		if code == "LIVEOPS_INITIALIZATION_PENDING" then return "운영 데이터의 최초 저장을 준비 중입니다. 새로고침 후 저장 내용을 확인하세요." end
-		if code == "LIVEOPS_INITIALIZATION_UNCONFIRMED" then return "최초 저장 결과를 확인하지 못했습니다. 새로고침으로 내용을 확인한 뒤 저장소 상태를 점검하세요." end
-		if code == "LIVEOPS_OVERRIDE_CONFLICT" then return "다른 변경과 겹쳐 저장하지 못했습니다. 새로고침 후 최신 내용으로 다시 작성하세요." end
-		local message = ok and "요청 처리를 확인했습니다." or "요청을 완료하지 못했습니다."
-		message = message .. "\n결과 코드: " .. tostring(code)
-		if effect ~= "" then message = message .. "\n대상 반영 상태: " .. effect end
-		if audit ~= "" then message = message .. "\n실행 기록: " .. ((audit == "COMMITTED" or audit == "RESULT_COMMITTED") and "저장됨" or audit) end
-		if operationId ~= "" then message = message .. "\n작업 번호: " .. operationId end
+		if code == "LIVEOPS_INITIALIZATION_PENDING" then return self:O("liveops_initialization_pending") end
+		if code == "LIVEOPS_INITIALIZATION_UNCONFIRMED" then return self:O("liveops_initialization_unconfirmed") end
+		if code == "LIVEOPS_OVERRIDE_CONFLICT" then return self:O("liveops_override_conflict") end
+		local message = self:O(ok and "generic_ok" or "generic_failed")
+		message = message .. "\n" .. string.format(self:O("result_code"), tostring(code))
+		if effect ~= "" then message = message .. "\n" .. string.format(self:O("effect_state"), effect) end
+		if audit ~= "" then message = message .. "\n" .. string.format(self:O("audit_state"),
+			(audit == "COMMITTED" or audit == "RESULT_COMMITTED") and self:O("saved") or audit) end
+		if operationId ~= "" then message = message .. "\n" .. string.format(self:O("operation_id"), operationId) end
 		return message
 	end
 
 	method string Impact(table impact, table changes)
 		if type(impact) ~= "table" then return "" end
 		local lines = ""
-		if impact.wouldUnequip == true then lines = lines .. "\n장착을 해제합니다." end
-		if impact.wouldUnlock == true then lines = lines .. "\n잠금을 해제합니다." end
+		if impact.wouldUnequip == true then lines = lines .. "\n" .. self:O("impact_unequip") end
+		if impact.wouldUnlock == true then lines = lines .. "\n" .. self:O("impact_unlock") end
 		if impact.endedRunId ~= nil and impact.endedRunId ~= "" then
-			lines = lines .. "\n탐험 " .. tostring(impact.endedRunId) .. " 을 보상 없이 종료합니다."
+			lines = lines .. "\n" .. string.format(self:O("impact_end_run"), tostring(impact.endedRunId))
 		end
 		if type(impact.endedJobs) == "table" and #impact.endedJobs > 0 then
-			lines = lines .. "\n자동 탐험 작업 " .. tostring(#impact.endedJobs) .. "건을 제거합니다. 에너지는 환급하지 않습니다."
+			lines = lines .. "\n" .. string.format(self:O("impact_end_jobs"), tostring(#impact.endedJobs))
 		end
 		if lines == "" then
 			for _, change in ipairs(changes or {}) do
@@ -76,7 +81,8 @@ script OperatorOperationPresenterLogic extends Logic
 
 	method string AssetName(string id)
 		-- Shared operator labels for mail grants and reclaim corrections.
-		local names = { gold = "메소", dimension_crystal = "차원결정", expedition_token = "원정대 토큰", dimension_crystal_fragment = "차원결정 조각" }
+		local names = { gold = self:O("asset_gold"), dimension_crystal = self:O("asset_crystal"),
+			expedition_token = self:O("asset_token"), dimension_crystal_fragment = self:O("asset_fragment") }
 		return names[id] or id
 	end
 
@@ -86,21 +92,23 @@ script OperatorOperationPresenterLogic extends Logic
 		for _, change in ipairs(changes or {}) do
 			table.insert(rows, self:AssetName(tostring(change.id or "")) .. " × " .. tostring(change.quantity or 1))
 		end
-		return "\n복원할 자산: " .. table.concat(rows, ", ")
+		return "\n" .. string.format(self:O("restore_assets"), table.concat(rows, ", "))
 	end
 
 	method string MailAttachments(string attachmentJson)
 		-- Display every attachment; never silently omit grants from an approval screen.
 		local ok, data = pcall(function() return _HttpService:JSONDecode(attachmentJson or "{}") end)
-		if not ok or type(data) ~= "table" then return "\n첨부 보상을 읽을 수 없습니다." end
+		if not ok or type(data) ~= "table" then return "\n" .. self:O("attachments_unreadable") end
 		local rows = {}
 		for _, group in ipairs({ "items", "wallet", "stackables" }) do
 			for id, amount in pairs(data[group] or {}) do
 				if id ~= "schemaVersion" then table.insert(rows, self:AssetName(tostring(id)) .. " × " .. tostring(amount)) end
 			end
 		end
-		for _, equipment in ipairs(data.equipment or {}) do table.insert(rows, "장비 " .. tostring(equipment.templateId or "")) end
+		for _, equipment in ipairs(data.equipment or {}) do
+			table.insert(rows, string.format(self:O("equipment"), tostring(equipment.templateId or "")))
+		end
 		table.sort(rows)
-		return "\n첨부 보상: " .. (#rows > 0 and table.concat(rows, ", ") or "없음")
+		return "\n" .. string.format(self:O("attachments"), #rows > 0 and table.concat(rows, ", ") or self:O("none"))
 	end
 end

@@ -17,7 +17,7 @@ class OperatorReclaimRecoveryTests(unittest.TestCase):
         self.h = create_harness()
         for name in ['MasterDataValueLogic', 'OperatorInspectionPolicyLogic',
                      'OperatorAccountFieldCatalogLogic', 'OperatorAccountAuditStorageLogic',
-                     'OperatorOperationReceiptLogic', 'OperatorOperationStorageLogic',
+                     'OperatorOperationReceiptStorageLogic', 'OperatorOperationReceiptLogic', 'OperatorOperationStorageLogic',
                      'OperatorOperationLogic', 'OperatorAssetMutationLogic',
                      'PersistenceUnitOfWorkLogic']:
             self.h.load_class(name)

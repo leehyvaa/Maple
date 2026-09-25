@@ -1,6 +1,7 @@
 @Logic
 script ExplorationCheckpointCodecLogic extends Logic
 	property string ReferenceKind = "LIVE_JOURNAL_V1"
+	property string JournalTailReferenceKind = "LIVE_JOURNAL_TAIL_V2"
 
 	@ExecSpace("ServerOnly")
 	method boolean SameTableValue(table left, table right)
@@ -253,8 +254,9 @@ script ExplorationCheckpointCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsJournalReference(table reference)
-		-- Only recognize this version; unknown tagged formats remain failures in the owning reader.
-		return type(reference) == "table" and reference.kind == self.ReferenceKind
+		-- Only recognize reviewed journal versions; unknown tagged formats remain failures in the owning reader.
+		return type(reference) == "table"
+			and (reference.kind == self.ReferenceKind or reference.kind == self.JournalTailReferenceKind)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -265,16 +267,30 @@ script ExplorationCheckpointCodecLogic extends Logic
 			or reference.sequence < 0 or reference.sequence > 2147483647
 			or type(reference.firstSequence) ~= "number" or reference.firstSequence % 1 ~= 0
 			or reference.firstSequence < 0 or reference.firstSequence > reference.sequence
-			or type(reference.parts) ~= "table" or #reference.parts < 1
-			or #reference.parts ~= reference.sequence - reference.firstSequence + 1 then return false end
-		local allowed = { kind = true, jobId = true, sequence = true, firstSequence = true, prefix = true, parts = true }
+			or type(reference.parts) ~= "table" or #reference.parts < 1 then return false end
+		local hasTail = reference.kind == self.JournalTailReferenceKind
+		local expectedParts = reference.sequence - reference.firstSequence + (hasTail and 0 or 1)
+		if #reference.parts ~= expectedParts then return false end
+		local allowed = { kind = true, jobId = true, sequence = true, firstSequence = true,
+			prefix = true, parts = true, inlineTail = hasTail }
 		for key, _ in pairs(reference) do if not allowed[key] then return false end end
 		for _, part in ipairs(reference.parts) do
 			if type(part) ~= "table" then return false end
 			for key, _ in pairs(part) do if key ~= "prefix" and key ~= "count" and key ~= "bytes" then return false end end
 		end
-		return self:CollectReferenceKeys(reference.parts).ok
-			and reference.prefix == reference.parts[#reference.parts].prefix
+		local collected = self:CollectReferenceKeys(reference.parts)
+		if not collected.ok or reference.prefix ~= reference.parts[#reference.parts].prefix then return false end
+		if not hasTail then return true end
+		local tail = reference.inlineTail
+		if #collected.keys > 7 or type(tail) ~= "table" then return false end
+		local tailAllowed = { schemaVersion = true, kind = true, jobId = true, sequence = true,
+			previousSequence = true, base = true, packet = true }
+		for key, _ in pairs(tail) do if not tailAllowed[key] then return false end end
+		return tail.schemaVersion == 1 and tail.kind == "EXPLORATION_JOURNAL_V1"
+			and tail.jobId == jobId and tail.sequence == reference.sequence
+			and tail.previousSequence == reference.sequence - 1 and tail.base == false
+			and type(tail.packet) == "string" and #tail.packet > 0 and #tail.packet <= 4000
+			and #_HttpService:JSONEncode(tail) <= 4000
 	end
 
 	@ExecSpace("ServerOnly")

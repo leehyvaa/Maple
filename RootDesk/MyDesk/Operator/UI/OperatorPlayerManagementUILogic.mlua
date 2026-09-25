@@ -261,27 +261,33 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.Columns[name] = not self.Columns[name]
 	end
 
+	@ExecSpace("ClientOnly")
 	method void HideTable()
 		if isvalid(self.IdentityText) then self.IdentityText.Entity.Enable = false end
 		if isvalid(self.ColumnText) then self.ColumnText.Entity.Enable = false end
 	end
 
+	@ExecSpace("ClientOnly")
 	method void ShowTable(table rows)
 		-- Identity stays fixed. Chosen numeric columns sit in the horizontal scroller, right aligned.
-		self:EnsureColumns()
-		local order = {
-			{ id = "gold", title = "메소" }, { id = "dimensionCrystal", title = "차원결정" },
-			{ id = "expeditionToken", title = "원정대토큰" }, { id = "dimensionCrystalFragment", title = "조각" },
-			{ id = "scoutLevel", title = "스카우트" }, { id = "clinicLevel", title = "치료소" },
-			{ id = "activeCharacters", title = "대원" }, { id = "instructors", title = "교관" } }
-		local identity = "계정코드 | 원정대명 | 레벨"
+			self:EnsureColumns()
+			local order = {
+				{ id = "gold", title = _OperationsAdminUILogic:Copy("account_col_gold") },
+				{ id = "dimensionCrystal", title = _OperationsAdminUILogic:Copy("account_col_crystal") },
+				{ id = "expeditionToken", title = _OperationsAdminUILogic:Copy("account_col_token") },
+				{ id = "dimensionCrystalFragment", title = _OperationsAdminUILogic:Copy("account_col_fragment") },
+				{ id = "scoutLevel", title = _OperationsAdminUILogic:Copy("account_col_scout") },
+				{ id = "clinicLevel", title = _OperationsAdminUILogic:Copy("account_col_clinic") },
+				{ id = "activeCharacters", title = _OperationsAdminUILogic:Copy("account_col_members") },
+				{ id = "instructors", title = _OperationsAdminUILogic:Copy("account_col_instructors") } }
+			local identity = _OperationsAdminUILogic:Copy("account_identity_header")
 		local columns = ""
 		for _, column in ipairs(order) do
 			if self.Columns[column.id] then columns = columns .. self:PadCell(column.title, false) end
 		end
 		for _, row in ipairs(rows or {}) do
 			local name = row.expeditionName
-			if name == nil or name == "" then name = "(이름 없음)" end
+				if name == nil or name == "" then name = _OperationsAdminUILogic:Copy("account_unnamed") end
 			identity = identity .. "\n" .. self:Cell(row.profileCode) .. " | " .. name .. " | " .. self:Cell(row.expeditionLevel)
 			columns = columns .. "\n"
 			for _, column in ipairs(order) do
@@ -298,14 +304,16 @@ script OperatorPlayerManagementUILogic extends Logic
 		end
 	end
 
+	@ExecSpace("ClientOnly")
 	method string RowLabel(table row)
 		local name = row.expeditionName
-		if name == nil or name == "" then name = "(이름 없음)" end
+			if name == nil or name == "" then name = _OperationsAdminUILogic:Copy("account_unnamed") end
 		local level = row.expeditionLevel == nil and "?" or tostring(row.expeditionLevel)
 		return tostring(row.profileCode) .. " | " .. tostring(name) .. " | Lv" .. level
 			.. " | gold=" .. tostring(row.gold) .. " | crystal=" .. tostring(row.dimensionCrystal)
 	end
 
+	@ExecSpace("ClientOnly")
 	method void RequestAudit(string mode, string cursor)
 		-- KST text is converted to UTC before the server compares audit timestamps.
 		local bridge = self:Bridge()
@@ -389,7 +397,8 @@ script OperatorPlayerManagementUILogic extends Logic
 				self:SendDetail(self.SelectedProfile, self.ActiveSection, "", true)
 				return
 			end
-			self:ShowDetailFailure(_OperationsAdminUILogic:Copy("account_failed") .. " 새로고침으로 다시 불러오세요.")
+				self:ShowDetailFailure(_OperationsAdminUILogic:Copy("account_failed") .. " "
+					.. _OperationsAdminUILogic:Copy("account_retry_refresh"))
 			log("DE-OPS PLAYER_DETAIL_SNAPSHOT_EXHAUSTED profile=" .. tostring(self.SelectedProfile))
 			return
 		end
