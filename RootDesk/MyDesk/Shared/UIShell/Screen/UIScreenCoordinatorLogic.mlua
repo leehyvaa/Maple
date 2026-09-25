@@ -194,11 +194,10 @@ script UIScreenCoordinatorLogic extends Logic
 		handlers.SHOW_MANUAL_SETTLEMENT = function(payloadJson)
 			_UIScreenStateLogic:ForceBase("RESULT")
 		end
-		handlers.OPEN_REWARD_SUMMARY = function(payloadJson)
-			if payloadJson == "FINAL_SETTLEMENT" then
-				local pending = _RewardSummaryUILogic.PendingFinalSettlement
-				_RewardSummaryUILogic.PendingFinalSettlement = nil
-				if pending == nil or not _RewardSummaryUILogic:HasValidBindings() then
+			handlers.OPEN_REWARD_SUMMARY = function(payloadJson)
+				if payloadJson == "FINAL_SETTLEMENT" then
+					local pending = _ManualRewardSummaryHandoffLogic:ConsumeFinalSettlement()
+					if pending == nil or not _RewardSummaryUILogic:HasValidBindings() then
 					coordinator:RecoverRewardSummaryFailure("FINAL_PREPARE") return
 				end
 				_UIScreenStateLogic:OpenExclusive("REWARD_SUMMARY")
