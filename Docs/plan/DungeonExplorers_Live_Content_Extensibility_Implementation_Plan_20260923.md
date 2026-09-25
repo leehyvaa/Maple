@@ -922,6 +922,50 @@ RUN05 보강 후 재실행한 exploration 그룹은 40/51 파일 통과·exit 1�
 
 Maker/배포 검증과 계획서 전체 완료는 계속 미완료다. 별도 격리 계정 또는 자동저장이 절대 실계정에 닿지 않는 시험 환경, 그리고 병행 소스 변경이 끝난 최신 원본이 확인돼야 Stop→Refresh→Build→Play·저장/재접속·추가 리소스 연출 검증을 재개할 수 있다.
 
+### 18.2 호스트 회귀·릴리스 감사 상세 판독(2026-09-25 고정 스냅샷)
+
+**집계 단위와 적용 범위:** 아래 수치는 §18.1의 SHA-256 `c38b3e7e9461b70aead1e6a190a21728f6460bfb5d23a4f94b30d1c44634d805`로 고정한 복사본에서 나온 것이다. `run_architecture_review.cjs`의 221은 개별 단언이나 게임 장애 수가 아니라 실행 대상 **테스트 파일 수**이고, 38은 그중 exit 1인 **파일 수**다. 한 파일에는 여러 검증이 들어갈 수 있다. `audit_release.cjs`의 1,722는 게임 장애 수나 실패 테스트 수가 아니라 전체 소스·데이터를 훑어 위치·키·의존 관계별로 누적한 **감사 지적 항목 수**다. 두 숫자를 더하거나 같은 종류의 실패로 취급하지 않는다. 이 기록만으로 플레이 정상 여부를 보증하거나 1,722개의 독립적인 런타임 결함이 있다고 주장할 수 없다.
+
+| 실행 범위 | 통과/전체 테스트 파일 | 실패 파일 | 종료 코드 |
+|---|---:|---:|---:|
+| `node tools/msw/tests/run_architecture_review.cjs --suite economy` | 15/19 | 4 | 1 |
+| `--suite storage` | 55/66 | 11 | 1 |
+| `--suite lifecycle` | 19/23 | 4 | 1 |
+| `--suite exploration` | 46/52 | 6 | 1 |
+| `--suite ui` | 26/28 | 2 | 1 |
+| `--suite tooling` | 18/28 | 10 | 1 |
+| `--suite core` | 106/134 | 28 | 1 |
+| 인자 없는 전체 실행 | 183/221 | 38 | 1 |
+
+전체 실행 요약의 실패 파일 38개를 **경로별로만** 묶으면 다음과 같다. 폴더 분류는 원인·심각도 또는 이번 확장 변경에 대한 귀책 판정이 아니다. 파일명은 모두 `tools/msw/tests/<폴더>/` 아래의 상대명이다.
+
+| 폴더 | 실패 수 | 실패 파일 |
+|---|---:|---|
+| `storage` | 11 | `live_release_safety_regression.py`, `live_inline_checkpoint_credit_regression.py`, `replay_segment_credit_regression.py`, `active_run_codec_credit_regression.py`, `storage_credit_observation_regression.py`, `storage_credit_integration_regression.py`, `storage_credit_exhaustion_regression.py`, `manual_replay_retention_backlog_regression.py`, `manual_replay_retention_failure_regression.py`, `run_history_codec_capacity_regression.py`, `login_hook_failure_regression.py` |
+| `tooling` | 10 | `credit_connected_dispatch_regression.py`, `persistence_candidate_probe_regression.py`, `credit_connected_account_regression.py`, `credit_connected_settlement_regression.py`, `credit_connected_takeover_regression.py`, `credit_connected_retention_regression.py`, `credit_connected_lifecycle_regression.py`, `credit_full_flow_regression.py`, `credit_authored_exploration_flow_regression.py`, `credit_mature_account_regression.py` |
+| `exploration` | 6 | `live_auto_step_budget_regression.py`, `takeover_cancel_regression.py`, `minigame_persistence_regression.py`, `dimensional_invasion_review_regression.py`, `mutation_gameplay_regression.py`, `gameplay_architecture_regression.py` |
+| `economy` | 4 | `alliance_war_claim_regression.py`, `alliance_donation_regression.py`, `campaign_revoke_regression.py`, `personal_mail_ack_regression.py` |
+| `lifecycle` | 4 | `character_meta_wallet_receipt_regression.py`, `lifecycle_start_cost_binding_regression.py`, `promotion_auto_occupancy_regression.py`, `promotion_close_recovery_regression.py` |
+| `ui` | 2 | `operator_form_payload_regression.py`, `live_auto_bag_ui_regression.py` |
+| `league` | 1 | `league_entry_recovery_regression.py` |
+
+반면 이 전체 실행에 포함된 `content_patch_resume_regression.py`(RUN04), `monster_book_effect_delivery_regression.py`(MON06), `content_extensibility_acceptance_regression.py`, `dungeon_catalog_extension_regression.py`, `unique_behavior_extension_regression.py`, `gimmick_extension_contract_regression.py` 등 §18.1에 적힌 확장 집중 파일은 exit 0이었다. RUN04 파일의 11/11은 시작 버전 보존과 합성 정산 gold 7의 중복 지급 방지를 호스트 포트에서 확인한 결과이며, Maker의 실제 DataStorage·재접속 증거가 아니다. 전체 러너의 `makerNotRun`에는 Maker용 Lua 스크립트 5개가 별도로 남아 있고, 이는 221개 호스트 파일의 통과 수에 포함되지 않는다.
+
+| `node tools/msw/audit_release.cjs`의 지적 접두사 | 건수 | 집계 의미 |
+|---|---:|---|
+| `CODE_TEXT_LITERAL` | 779 | 코드의 직접 문자열 사용 위치(줄 단위) |
+| `PRESENTATION_COPY_ORPHAN` | 333 | 생성된 UI 문구 키 중 감사기가 데이터 참조를 찾지 못한 키 |
+| `ROLE_DEPENDENCY` | 158 | 역할 간 허용되지 않은 직접 의존 관계 |
+| `METHOD_LINE_BUDGET` | 147 | 메서드 길이 예산 초과 |
+| `MUTUAL_DEPENDENCY` | 95 | 양방향 의존 관계 |
+| `CLASS_LINE_BUDGET` | 74 | 클래스 길이 예산 초과 |
+| 그 밖의 34개 접두사 | 136 | 로케일·RUID·UI·계층 규칙 및 하위 감사/회귀 실패 표식 등 |
+| **합계** | **1,722** | **exit 1; 릴리스 감사 미통과** |
+
+상위 여섯 접두사가 1,586건으로 전체의 약 92%를 차지한다. 건수가 큰 규칙은 한 파일의 여러 줄 또는 여러 키를 각각 세므로 숫자만으로 사용자 영향이나 수정 우선순위를 매길 수 없다. 나머지에는 하위 회귀 실패를 한 건으로 표시하는 접두사도 있으므로 감사 실패를 모두 문구·스타일 문제로 축소하지 않는다. 앞선 2026-09-24 기록의 감사 1,726건과 이번 1,722건은 **서로 다른 작업 상태**의 결과다. 4건 감소의 원인이나 각 지적의 신규/기존 여부를 이 차이만으로 판정하지 않는다. 기준 HEAD와 동일한 환경·동일한 러너 목록의 전후 결과가 없어 38개 실패 파일도 `신규 회귀 / 기존 실패 / 병행 변경`으로 개별 확정하지 못했다. 각 파일의 실패 단언·호출 경로·동일 조건 기준 결과를 확인해야 한다.
+
+**다음 검증 순서:** (1) 병행 수정이 멈춘 원본의 파일 목록·SHA-256을 고정하고 새 테스트의 러너 등록 오류를 먼저 해결한다. (2) 실패 파일 한 개를 단독 재현해 실패 단언과 소스 경로를 기록하고, 이번 계획 범위의 결함이면 수정 직후 그 파일과 인접 집중 회귀를 다시 실행한다. (3) 관련 그룹을 통과시킨 뒤 core→인자 없는 전체→릴리스 감사를 동일 소스에서 실행하고, 감사 항목은 접두사·소유 파일·영향별로 분류한다. (4) 고정 기준선과 비교할 수 없는 항목은 발생 시점을 미확정으로 남긴다. 호스트 exit 1을 exit 0으로 기재하지 않으며, Maker Play·실계정 쓰기는 §18.1의 격리 조건이 갖춰지기 전에는 재개하지 않는다. **현재 원본의 최신 전체 검증과 계획서 18장 완료 판정은 여전히 미완료다.**
+
 ## 19. 에이전트용 시작 프롬프트
 
 ```text

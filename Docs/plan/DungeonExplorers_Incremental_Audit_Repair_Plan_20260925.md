@@ -1,0 +1,790 @@
+# DungeonExplorers 증분 감사·실패 즉시 수정 실행 계획서
+
+- 작성일: 2026-09-25 (KST)
+- 문서 버전: 1.0
+- 대상: `C:\DungeonExplorers`
+- 작성 시 확인 HEAD: `82d167807e53a1fb746befdf86d1507098e417d5`
+- 선행 기능 명세: `Docs/plan/DungeonExplorers_Live_Content_Extensibility_Implementation_Plan_20260923.md`
+- 문서 상태: **2026-09-25 사용자 승인으로 실행 중. 작성 당시의 무실행 기록은 §16에 보존하고, 실제 구현·검증 진행상황은 §17에 갱신한다.**
+- 목적: 이미 성공한 검사를 반복하지 않고, 남은 실패를 검사 하나씩 확인하여 피드백·수정·재확인한 뒤 닫는다. 메서드·클래스 줄 수 초과는 이번 작업에서 제외한다.
+
+## 0. 최상위 실행 계약 — 기존 일괄 검증 지시보다 우선
+
+사용자의 이번 지시를 다음과 같이 적용한다.
+
+1. **`METHOD_LINE_BUDGET`, `CLASS_LINE_BUDGET`은 검사·수정·완료 차단 대상에서 제외한다.** 줄 수를 줄이기 위한 메서드 분할·클래스 분해를 하지 않는다.
+2. **이전에 성공한 테스트·검사는 기본적으로 건너뛴다.** 성공을 다시 확인하기 위한 실행, 새 세션이라는 이유의 재실행, 최종 보고용 재실행을 하지 않는다.
+3. 남은 실패·이번 범위의 미실행 항목만 하나씩 실행한다. 실행이 끝나면 즉시 결과와 원인을 피드백하고, 실패하면 최소 수정 후 같은 항목을 재확인한다.
+4. 실패 원인을 분류하거나 처리하지 않은 채 다음 독립 검사를 연속 실행하지 않는다. 외부 차단 사유가 확인되면 `BLOCKED`로 기록하고 그와 독립적인 항목만 진행한다.
+5. **관련 그룹 → core → 전체 → 릴리스 감사의 반복 실행을 금지한다. 마지막 전체 재실행도 하지 않는다.** 종료 시에는 누적 결과를 집계할 뿐이다.
+6. 이번 수정 때문에 특정 성공 검사의 판정 근거가 실제로 바뀐 경우에만 §3.3의 좁은 재검증을 허용한다. 전체 성공 목록을 일괄 무효화하지 않는다.
+7. 과거 성공 재사용, 이번 실행 성공, 사용자 승인 제외, 미실행, 차단을 각각 구분한다. 건너뛴 항목을 “이번에 실행해 통과”했다고 보고하지 않는다.
+8. 이 문서 전달 후 구현 작업을 맡은 에이전트는 필요한 로컬 수정과 개별 검증을 진행하되, 매 검사마다 사용자 승인 요청으로 멈추지 않는다. 검사별 피드백은 진행 보고이지 승인 요청이 아니다.
+
+### 0.1 기존 계획서와의 관계
+
+기존 계획서의 기능 의미·소유 ID 보호·저장 원자성·MON06의 승인된 공통 스킬 실행 변경은 유지한다. 반면 다음 **검증 운영 지시만 본 문서로 대체**한다.
+
+- 기존 §15.4의 관련 그룹·core·전체·릴리스 감사 일괄 명령.
+- 기존 §18의 “최종 전체 재실행”을 요구하는 완료 조건.
+- 기존 §18.1~18.2의 재개 시 전 범위를 다시 실행하라는 지시.
+- 기존 §19 시작 프롬프트의 관련 그룹과 최종 전체 실행 요구.
+
+기존 성공·실패 원문, 과거 수치와 실행 시점은 고치거나 지우지 않는다. 과거 기록의 마지막 지시를 본 문서보다 우선해 전체 검증을 다시 시작하지 않는다. 본 문서의 완료는 **제외 정책을 적용한 증분 보수 범위의 완료**이며, 최신 전체 회귀·릴리스·Maker 합격과 다르다.
+
+### 0.2 허용·금지 범위
+
+허용 범위는 남아 있는 비제외 실패를 고치는 데 필요한 제품 코드·테스트 준비 코드·검사기·정본 데이터·관련 문서의 최소 수정이다. 콘텐츠 확장성 이외의 저장·우편·연맹·UI 실패도 이미 식별된 큐에 있으면 원인을 확인한다. “다른 기능”이라는 이유만으로 자동 제외하지 않는다.
+
+Git 커밋·푸시·게시·배포·실계정 변경, 밸런스 임의 변경, 저장 한도 상향, assertion 완화, 성공 stub, 검사 삭제에 의한 통과, 계정 lease/TTL·세션 잠금 도입은 금지한다. 다른 작업자의 dirty 파일을 덮어쓰지 않는다. Maker Play는 격리 계정/환경이 없는 현재 조건에서 실행하지 않는다.
+
+## 1. 확인한 시작 상태와 수치 해석
+
+| 구분 | 확인한 사실 | 이번 계획에서의 사용 |
+|---|---|---|
+| 과거 고정 스냅샷 | 호스트 221개 파일 중 183개 성공, 38개 실패 | 과거 실행 결과의 출발점일 뿐 최신 결함 수가 아님 |
+| 과거 릴리스 감사 | 지적 1,722건 | 코드·키·관계별 지적이며 독립적인 게임 장애 1,722개가 아님 |
+| 줄 수 지적 | 메서드 147건 + 클래스 74건 = 221건 | 사용자 승인 제외. 해결 건수로 합산 금지 |
+| 나머지 과거 감사 지적 | 1,722 − 221 = 1,501건 | 당시 비제외 후보 수. 현재 재현 여부는 항목별로 판정 |
+| 현재 등록 목록 | 호스트 221개, core 134개 | 목록 조회만 수행. 이 문서 작성에서 검사 실행 없음 |
+| 기존 명령 중복 | 6개 그룹 216 + core 134 + 전체 221 = 571회 파일 실행 | 이 실행 패턴을 사용하지 않음 |
+| 릴리스 하위 실행 | 직접 하위 검사 30개, 호스트 목록과 직접 중복 3개 | 하위·손자 호출까지 실행 전 중복 확인 |
+| 최근 개별 확인 | 로그인 회귀 19/19 성공, 전투 초기화 사례 하나 1/1 성공 | §4의 성공 재사용 목록에 반영 |
+
+과거 스냅샷의 입력 지문은 `c38b3e7e9461b70aead1e6a190a21728f6460bfb5d23a4f94b30d1c44634d805`이다. 현재 HEAD나 현재 dirty 상태와 같은 입력이라고 가정하지 않는다. 기존 계획 §18.1~18.2에 과거 결과가 기록되어 있다.
+
+직접 중복 3개는 `architecture_contract_regression.cjs`, `locale_catalog_regression.cjs`, `audit_phase10_data.cjs`다. 또한 `architecture_contract_regression.cjs:96–103`은 구조 색인과 `architecture_extract.test.cjs`, `audit_workspace.test.cjs`를 내부 실행한다. 최상위 목록에서만 중복을 제거해서는 부족하다.
+
+## 2. 제외하는 규칙은 정확히 두 종류다
+
+| 규칙 | 처리 | 구현 위치 참고 |
+|---|---|---|
+| `METHOD_LINE_BUDGET` | `SKIP_POLICY` | `tools/msw/lib/audit_phase0.cjs:156–167` |
+| `CLASS_LINE_BUDGET` | `SKIP_POLICY` | `tools/msw/audit_release.cjs:823–831` |
+
+제외는 정규식 `BUDGET` 전체나 “구조 검사 전체”가 아니라 위 규칙 ID의 정확한 일치로 적용한다. 같은 메서드 길이 규칙의 경고도 수정 큐를 만들지 않는다. 원래 감사 결과는 보존하고 증분 보고서의 `excludedByPolicy`로 별도 표시한다.
+
+`CLASS_METHOD_BUDGET`은 메서드 **개수** 규칙이므로 이번 줄 수 제외에 자동 포함하지 않는다. 저장 바이트·크레딧·RPC 입력·UI 엔티티 등의 한도, 역할 의존, 상호 의존 역시 유지한다. 추가 제외가 필요하다고 판단해도 임의로 승인 범위를 넓히지 않는다.
+
+전역 기준 숫자를 크게 올리거나 원래 감사 결과의 exit 1을 exit 0으로 고치지 않는다. 이번 선택 실행에서는 두 길이 검사를 호출하지 않고, 종전 무인수 릴리스 명령의 의미는 별도 정책 변경 없이 유지한다. 본 작업에서는 그 무인수 명령을 실행하지 않는다.
+
+## 3. 성공 결과 재사용 규칙
+
+### 3.1 판정 단위
+
+검사 단위는 가장 작게 **독립 실행 가능하고 결과를 식별할 수 있는 단위**로 정한다.
+
+- Python unittest: 파일 + 클래스 + 메서드. 파일 전체 성공 근거가 있으면 파일 전체를 건너뛴다.
+- 개별 사례 선택을 지원하지 않는 Python/Node 스크립트: 스크립트 + 실행 인자. 억지로 assertion 하나씩 분해하지 않는다.
+- 정적 감사: 규칙 ID + 대상 클래스/메서드/키/의존 관계. 같은 원인의 연결된 SCC는 하나의 수정 단위로 묶을 수 있다.
+- 같은 검사라도 인자·fixture·seed·실행 환경이 다르면 별도 결과다. 이름만 같은 결과를 재사용하지 않는다.
+
+파일 일부의 사례만 성공했다면 나머지 사례까지 성공으로 올리지 않는다. 실패 파일 안에서 이미 성공한 사례의 목록이 확보돼 있으면 그 사례는 제외하고 남은 사례만 선택한다. 사례별 근거가 없으면 파일 수준의 실패 단위를 유지한다.
+
+### 3.2 상태와 결과 출처
+
+| 상태 | 뜻 | 실행 여부 |
+|---|---|---|
+| `PASS_REUSED` | 성공 원문과 충분한 입력 근거가 있으며 해당 판정의 영향 변화가 없음 | 재실행하지 않음 |
+| `PASS_REUSED_HISTORY` | 이름이 명시된 과거 성공 기록은 있으나 현재 입력 동등성을 완전히 증명하지 못함 | 기본적으로 재실행하지 않음. 현재 검증이라고 주장하지 않음 |
+| `PASS_NEW` | 이번 작업에서 해당 단위가 실제 성공 | 닫고 다음으로 이동 |
+| `SKIP_POLICY` | §2의 길이 규칙 또는 명시 승인 제외 | 실행·수정하지 않음 |
+| `PENDING` | 알려진 실패 또는 이번 범위에서 필요한 미실행 단위 | 하나씩 실행 |
+| `FAIL_OPEN` | 실제 실패가 재현되어 원인 분석/수정 중 | 같은 항목을 처리 |
+| `NEEDS_RECHECK` | §3.3에 해당하는 구체적인 영향이 확인됨 | 영향받은 단위만 재검사 |
+| `BLOCKED` | 외부 권한·환경·병행 편집·필수 증거 등의 차단 | 이유와 재개 조건을 남김 |
+| `NOT_RUN` | 실행하지 않았고 재사용할 성공 근거도 없음 | 성공 수에 합산하지 않음 |
+
+원래 감사의 오탐이 확인된 경우에는 검사기를 최소 수정하고 해당 양성·음성 fixture 및 원래 대상의 선택 검사가 통과해야 `PASS_NEW`로 닫는다. 소스 읽기만으로 정정한 과거 설명은 `reviewDisposition`에 기록하고 실행 성공으로 세지 않는다.
+
+### 3.3 이전 성공을 다시 여는 유일한 조건
+
+이번 실패 수정 또는 확인된 후속 변경이 **그 성공 검사가 사용하는 실제 제품 메서드·데이터·fixture·검사 조건을 변경했다는 연결 근거**가 있을 때만 다시 연다.
+
+재실행 전에 다음 한 줄을 반드시 기록한다.
+
+> 재검증 사유: `<변경 파일/메서드>` → `<실제 호출/입력 경로>` → `<영향받는 검사 단위>`.
+
+HEAD 변경, 경과 시간, 문서 변경, 다른 폴더 변경, 파일 경로의 줄 번호 이동, test_catalog 등록 수정만으로 이전 성공을 일괄 무효화하지 않는다. 성공 결과를 새 입력 해시로 덮어쓰지도 않는다.
+
+공용 하네스나 저장 경계가 변경되었더라도 무조건 core/all을 실행하지 않는다. 실제 영향이 확인된 사례만 명시적으로 큐에 넣는다. 영향을 제한할 근거가 없으면 해당 범위의 현재 검증은 불명확하다고 남긴다. 검증 비용을 줄인다는 이유로 영향을 받은 결과를 최신 PASS로 표시하지 않는다.
+
+### 3.4 기존 증거를 찾는 순서
+
+1. 기존 계획 §18.1~18.2와 이 문서 §4의 명시적 성공·실패 기록을 읽는다.
+2. 접근 권한이 있는 기존 로그의 최종 결과 JSON과 개별 사례 결과를 읽는다. 기록상 위치는 `%TEMP%/de-live-content-20260924/complete-*.log` 및 `frozen-*.log`다. 원문은 덮어쓰지 않는다.
+3. 로그를 직접 읽을 수 없으면 이름이 확인된 성공은 `PASS_REUSED_HISTORY`로 보존한다. 실패 원인이 없는 항목은 단독 재현 대상으로 둔다.
+4. 과거 183개 성공을 열거할 원문이 없는데 현재 목록에서 38개를 뺀 나머지를 모두 과거 성공으로 추정하지 않는다. 과거 실행 목록과 현재 목록은 다를 수 있다.
+5. 증거 접근이 거절되면 다른 도구로 권한 경계를 우회하지 않는다. 증거가 부족하다는 이유로 전체 검사를 실행해서 결과를 다시 만들지도 않는다.
+
+## 4. 시작 시 실행하지 않을 명시적 성공 목록
+
+아래는 기존 계획에서 이름별 성공이 확인되는 파일이다. `tools/msw/` 기준 상대 경로이며, 원문 확보 수준에 맞게 `PASS_REUSED` 또는 `PASS_REUSED_HISTORY`로 시작한다. 누락된 성공은 기존 로그에서 추가한다.
+
+| 파일/검사 | 성공 근거 | 기본 처리 |
+|---|---|---|
+| `tests/storage/content_identity_compatibility_regression.py` | 기존 §18.1 고정 전체 결과 | 건너뜀 |
+| `tests/tooling/content_generation_extensibility.test.cjs` | 동일 | 건너뜀 |
+| `tests/economy/equipment_option_contract_regression.py` | 동일 | 건너뜀 |
+| `tests/economy/consumable_use_catalog_regression.py` | 동일 | 건너뜀 |
+| `tests/exploration/content_extensibility_acceptance_regression.py` | 동일 | 건너뜀 |
+| `tests/exploration/monster_book_effect_delivery_regression.py` | 고정 결과 및 후속 3/3 | 건너뜀 |
+| `tests/exploration/dungeon_catalog_extension_regression.py` | 고정 결과 및 6/6 | 건너뜀 |
+| `tests/exploration/unique_behavior_extension_regression.py` | 고정 결과, 기존 10×5 동등성 | 건너뜀 |
+| `tests/exploration/gimmick_extension_contract_regression.py` | 고정 전체 결과 | 건너뜀 |
+| `tests/exploration/content_patch_resume_regression.py` | 후속 전체 11/11 | 건너뜀 |
+| `tests/ui/owned_item_catalog_visibility_regression.py` | 고정 전체 결과 | 건너뜀 |
+| `tests/exploration/frozen_session_schema_regression.py` | 기존 §18.1의 9/9 | 건너뜀 |
+| `tests/exploration/live_auto_checkpoint_regression.py` | 기존 §18.1의 32/32 | 건너뜀 |
+| `builders/generate_content_datasets.cjs --check` | 후속 exit 0, 변경 출력 없음 | 건너뜀 |
+| `builders/generate_monster_skills.cjs --check` | 후속 exit 0, 변경 출력 없음 | 건너뜀 |
+| `audit_canonical_dungeon_content.cjs` | 후속 exit 0 | 건너뜀 |
+| `tests/storage/login_hook_failure_regression.py` | 직전 검토의 19/19, exit 0, 5.066초 | **과거 실패 큐에서 제외** |
+| `tests/exploration/gameplay_architecture_regression.py::GameplayArchitectureTests.test_grid_initialization_reuses_each_computed_point` | 직전 검토의 1/1, exit 0, 2.229초 | **이 사례만 제외**, 파일 전체 제외 금지 |
+
+직전 검토의 도구 실행 식별자는 로그인 전체 `38112`, 전투 초기화 단일 사례 `70844`다. 현재 계획 작성에서 다시 실행한 결과가 아니다. 통과한 생성기 검사를 “시작 전 관례” 또는 “마지막 정합성 확인”이라는 이유로 추가 실행하지 않는다.
+
+## 5. 작업 기록은 하나의 작은 상태표로 관리
+
+프로젝트 밖 허용된 임시 작업 폴더에 `incremental-review-state.json` 하나와 검사별 stdout/stderr를 둔다. 매 시도마다 보고서·소스 사본·전체 해시 목록을 새로 만들지 않는다. 재개 시 같은 상태표를 읽는다.
+
+필수 필드는 다음과 같다. 아래는 **형식 예시**이며 실제 성공이나 해시를 뜻하지 않는다.
+
+```json
+{
+  "schemaVersion": 1,
+  "scope": "INCREMENTAL_REPAIR_NOT_FULL_RELEASE",
+  "excludedRuleIds": ["METHOD_LINE_BUDGET", "CLASS_LINE_BUDGET"],
+  "checks": [{
+    "checkId": "<정규화된 파일+선택자 또는 규칙+대상>",
+    "kind": "host-test",
+    "status": "PENDING",
+    "evidenceLevel": "historical-summary",
+    "previousEvidence": "<기존 로그 또는 문서 위치>",
+    "command": [],
+    "inputFiles": [],
+    "inputHashes": {},
+    "impactReason": null,
+    "causeClass": null,
+    "changedFiles": [],
+    "lastExitCode": null,
+    "executedCases": null,
+    "elapsedMs": null,
+    "stdoutPath": null,
+    "stderrPath": null,
+    "blocker": null
+  }]
+}
+```
+
+성공 재사용 항목의 이번 실행 종료 코드·시간은 `null`로 두고 과거 값을 별도 보존한다. 같은 `checkId`를 그룹·core·release 소속별로 복제하지 않는다. 기존 결과를 고쳐 실패 이력을 지우지 말고, 마지막 상태와 짧은 시도 이력을 함께 남긴다.
+
+## 6. S00 — 실행 전에 등록·동시 편집만 정리
+
+### 6.1 시작 확인
+
+`git rev-parse HEAD`, `git status --short`를 확인하고 타작업 dirty 파일을 식별한다. 전체 테스트·전체 감사·대형 소스 복사·10,000개 파일의 반복 해시는 시작 조건이 아니다. 검사별로 실제 입력과 수정 파일만 추적한다.
+
+현재는 전투·보스·탐험 상태와 크레딧 probe에 병행 변경이 있다. 실행하려는 검사의 입력 파일이 다른 작업자에 의해 수정 중이면 그 항목만 `status=BLOCKED`, `blocker=CONCURRENT_EDIT`로 두고 독립 항목을 진행한다. 프로젝트 전체가 깨끗해질 때까지 무한 대기하거나 소스를 강제로 되돌리지 않는다.
+
+### 6.2 미등록 테스트 3개
+
+작성 시 목록 대조에서 확인한 미등록 파일은 다음과 같다.
+
+| 파일 | 등록 그룹/중요도 제안 | 처리 |
+|---|---|---|
+| `tools/msw/tests/exploration/mutation_catalog_boundary_regression.py` | exploration/core | 카탈로그·변이 정책·빌더 경계 목적을 등록 |
+| `tools/msw/tests/storage/tagged_archive_read_regression.py` | storage/core | 태그 참조 읽기·복구·실패 보존 목적을 등록 |
+| `tools/msw/tests/tooling/tagged_storage_port_regression.py` | tooling/tool | 새 핸들·cold 환경의 태그 포트 및 관측 계약을 등록 |
+
+재개 시 현재 목록을 읽어 이미 등록된 항목은 다시 수정하지 않는다. `test_catalog.json`과 README를 같은 변경에서 갱신한다. 미등록을 경고로 낮춰 조용히 건너뛰는 방식은 금지한다.
+
+등록 후에는 `run_architecture_review.cjs --suite core --list`처럼 **목록만** 확인한다. 목록 조회가 테스트 본문·하위 프로세스를 실행하지 않는다는 현재 계약을 유지한다. 새 파일도 다른 작업자가 이미 통과시킨 근거가 있으면 재사용하고, 없으면 하나씩 `PENDING`에 넣는다.
+
+`tagged_archive_read_regression.py`는 다른 TestCase를 상속한다. 등록 후 무작정 파일 전체를 실행해 이미 통과한 부모 사례까지 반복하지 말고, 신규/변경 사례와 기존 성공 범위를 먼저 구분한다.
+
+## 7. S01 — 최소한의 선택 실행 지원
+
+**도구 개선을 별도 대형 프로젝트로 만들지 않는다.** 기존 실행기·감사기의 책임을 재사용하고, 새로운 웹 대시보드·DB·병렬 스케줄러·범용 플러그인 엔진을 만들지 않는다. 상태표는 파일 하나면 충분하다.
+
+### 7.1 기존 호스트 실행기
+
+대상: `tools/msw/tests/run_architecture_review.cjs`.
+
+현재 지원은 `--suite`, `--list`, `--lua-deps`, `--help`다. 다음은 **구현할 제안 옵션**이며 현재 존재한다고 가정하지 않는다.
+
+| 제안 옵션 | 계약 |
+|---|---|
+| `--file <정확한 등록 경로>` | 정확히 한 파일만 선택. 경로 미일치·중복·미등록은 명시 오류. 전체 실행 fallback 금지 |
+| `--case <클래스.메서드>` | 선택 실행 지원이 확인된 테스트만 사용. 지원 안 되는 스크립트는 명시 거절 |
+| `--state <상태표>` | 이전 성공은 실행하지 않고 재사용 결과를 반환. `NEEDS_RECHECK`는 영향 근거 필수 |
+| `--report-only --state <상태표>` | 상태표 집계만 수행. 자식 프로세스·제품 검사·전체 해시 재수집 0 |
+
+옵션은 최소로 구현하고 중복 역할의 별도 실행기를 만들지 않는다. 현재 그룹 목록과 정식 등록 검증은 유지한다. 선택 실행에서 파일 하나를 끝낸 뒤 자동으로 다음 항목을 시작하지 않는다. 실패 시 stdout/stderr·실제 종료 코드·시간·선택 범위·timeout 여부를 보존한다.
+
+직접 실행이 이미 가능한 검사는 도구 개선 완료를 기다리지 않고 §11의 단독 명령을 사용할 수 있다. 단, 그 결과도 같은 상태표에 기록한다. Python 스크립트 전체에 `-f`를 무조건 붙이지 말고 unittest 진입부 지원을 확인한다.
+
+### 7.2 릴리스 감사의 선택 실행
+
+대상: `tools/msw/audit_release.cjs`, 필요한 경우 `tools/msw/lib/audit_phase0.cjs`와 기존 분석 helper.
+
+제안 인터페이스는 `--check <규칙ID> --subject <정확한 대상> --state <상태표>`다. 대상 식별자는 클래스명, `클래스:메서드`, locale key, `호출자->피호출자`처럼 규칙별로 명시한다. `--list-checks`는 규칙 메타데이터만 보여준다.
+
+구현 조건:
+
+1. CLI 인자를 **최상위 감사 실행보다 먼저** 해석한다. 기존 1,010행을 전부 실행한 뒤 출력만 필터링하는 구현은 금지한다.
+2. 이번에 필요한 기존 검사 블록부터 지연 호출 가능한 함수로 감싼다. 동일 규칙을 새 정규식으로 복제하지 않는다. 공유 CSV 파서·의존 추출기를 재사용한다.
+3. 선택한 규칙과 그것에 필요한 입력 구성만 수행한다. `regressionScripts` 30개 루프와 무관한 감사 블록은 실행하지 않는다.
+4. 길이 검사 두 종류는 증분 모드에서 실행하지 않고 `SKIP_POLICY`로 기록한다. 단순 문자열 필터로 다른 실패까지 삭제하지 않는다.
+5. 의존 관계·문구 참조처럼 전역 문맥이 필요한 규칙은 전체 참조 색인을 읽을 수 있다. **전역 자료 읽기와 전체 감사 실행은 다르다.** 전체 문맥 없이 오탐을 만들지 않되, 판정·수정 범위는 선택한 대상에 한정한다.
+6. `runPhase0Audit()` 전체를 호출해 길이 검사까지 수행한 뒤 버리지 않는다. 선택 규칙에 필요한 의존 추출 부분만 재사용하도록 호출을 분리한다.
+7. 반환값에 `selectedCheck`, `subject`, `status`, `executedChecks`, `spawnedChildren`, `coverage`, `excludedByPolicy`를 기록한다. 부분 검사의 성공을 전체 릴리스 `ok=true`로 표시하지 않는다.
+8. 선택 대상이 없어졌으면 삭제/이관의 정당성과 호출자 잔존을 확인한다. 빈 입력이라 성공한 결과를 원래 결함 해결로 오인하지 않는다.
+
+기존 명령의 과거 결과는 유지한다. 새 선택 옵션 구현 전에는 `audit_release.cjs --check ...`를 시험 삼아 실행하지 않는다. 현재 코드는 인자를 처리하지 않고 전체를 실행할 수 있다.
+
+### 7.3 중첩 실행 차단
+
+호스트 파일, release 하위 스크립트, 손자 테스트의 실행 ID를 정규화해 같은 결과를 참조한다. 중복 제거는 이름뿐 아니라 인자·fixture·환경·판정 범위를 포함한다.
+
+`architecture_contract_regression.cjs` 같은 중첩 실행기는 증분 모드에서 본체 판정과 외부 검사 호출을 분리한다. 자식의 성공 근거가 있으면 재사용하고, 실패/필요한 미실행 자식이면 그 자식 하나를 먼저 처리한다. 부모가 성공한 자식을 몰래 다시 실행하지 않는다.
+
+`audit_priority1_adoption.cjs`, `audit_priority2_adoption.cjs`의 기존 `--skip-integration` 인자는 원래 호출 계약이다. 이를 다른 검사나 모드에 임의로 확대하지 않는다. 성공 근거 없이 자식을 생략하면 `NOT_RUN`이지 성공이 아니다.
+
+### 7.4 실행기 자체 검증도 집중 fixture만
+
+필요하면 `tools/msw/tests/tooling/incremental_review_execution.test.cjs` 한 파일에 다음 경계를 추가한다. 이 경로는 신규 제안이다. 가짜 자식 프로세스 호출기를 주입해 제품 전체 검사를 실제로 시작하지 않고 검사한다.
+
+| 사례 | 기대 |
+|---|---|
+| 이전 성공 2개 + 실패 1개 중 실패 선택 | 선택한 1개만 실행 |
+| 첫 검사 실패 | 피드백/수정 전 다음 검사 호출 0 |
+| 파일 일부 성공 | 성공 사례 건너뜀, 나머지를 파일 전체 성공으로 승격하지 않음 |
+| 제외된 길이 규칙 | 규칙 호출 0, `SKIP_POLICY` |
+| 비제외 실패와 길이 지적 혼재 | 비제외 실패는 남음 |
+| 부모와 자식이 같은 검사 참조 | 동일 유효 입력에서 중복 실행 0 |
+| stdout/stderr·timeout·오류·0개 사례 | 원인·실행 범위 정확히 보존. 0개 unittest를 정상 통과로 취급하지 않음 |
+| 알 수 없는 옵션·대상, report-only | 전체 실행 fallback 0, report-only 자식 호출 0 |
+
+도구 검증을 이유로 tooling 그룹이나 릴리스 감사 전체를 호출하지 않는다. Node 단독 스크립트처럼 사례 수를 제공하지 않는 정상 도구는 사례 수를 추정하지 않고 `null` 및 실제 실행 계약을 기록한다.
+
+## 8. S02 — 과거 실패 회귀의 순차 처리 큐
+
+기존 실패 38개 중 `login_hook_failure_regression.py`는 직전 전체 19/19 성공으로 제외한다. 따라서 **출발 후보는 37개 파일**이다. 다른 최신 성공 근거가 발견되면 더 줄인다. 37개 모두를 반드시 다시 돌리라는 뜻이 아니다.
+
+아래 모든 파일은 `tools/msw/tests/<그룹>/` 기준이다. 폴더 분류는 원인 판정이 아니다. 각 항목의 첫 실패 스택과 실제 호출 경로를 먼저 본다.
+
+| 그룹 | 후보 수 | 파일 |
+|---|---:|---|
+| storage | 10 | `live_release_safety_regression.py`, `live_inline_checkpoint_credit_regression.py`, `replay_segment_credit_regression.py`, `active_run_codec_credit_regression.py`, `storage_credit_observation_regression.py`, `storage_credit_integration_regression.py`, `storage_credit_exhaustion_regression.py`, `manual_replay_retention_backlog_regression.py`, `manual_replay_retention_failure_regression.py`, `run_history_codec_capacity_regression.py` |
+| economy | 4 | `alliance_war_claim_regression.py`, `alliance_donation_regression.py`, `campaign_revoke_regression.py`, `personal_mail_ack_regression.py` |
+| lifecycle | 4 | `character_meta_wallet_receipt_regression.py`, `lifecycle_start_cost_binding_regression.py`, `promotion_auto_occupancy_regression.py`, `promotion_close_recovery_regression.py` |
+| league | 1 | `league_entry_recovery_regression.py` |
+| exploration | 6 | `live_auto_step_budget_regression.py`, `takeover_cancel_regression.py`, `minigame_persistence_regression.py`, `dimensional_invasion_review_regression.py`, `mutation_gameplay_regression.py`, `gameplay_architecture_regression.py` |
+| ui | 2 | `operator_form_payload_regression.py`, `live_auto_bag_ui_regression.py` |
+| tooling | 10 | `credit_connected_dispatch_regression.py`, `persistence_candidate_probe_regression.py`, `credit_connected_account_regression.py`, `credit_connected_settlement_regression.py`, `credit_connected_takeover_regression.py`, `credit_connected_retention_regression.py`, `credit_connected_lifecycle_regression.py`, `credit_full_flow_regression.py`, `credit_authored_exploration_flow_regression.py`, `credit_mature_account_regression.py` |
+
+### 8.1 처리 순서
+
+먼저 등록/호스트 포트/의존성 로드 같은 공통 선행 실패를 처리한다. 다음은 저장 유실·중복 지급·로그인·권한 보호, 이어 실제 게임·UI 실패, 마지막은 선행 경로가 준비된 긴 크레딧 연결·성숙 계정 검사 순으로 한다. 한 그룹 전체를 먼저 실행하는 방식이 아니다.
+
+최근 성공한 로그인 fixture가 여러 테스트에 사용된다는 이유만으로 로그인 전체를 다시 실행하지 않는다. 해당 소비 테스트의 실패 위치를 확인한다. 반대로 fixture에 새 수정이 필요하면 그 수정에 직접 관계된 로그인 사례만 §3.3에 따라 재검증한다.
+
+§6의 신규 미등록 파일은 등록만으로 성공 처리하지 않는다. 이미 있는 성공 근거를 먼저 확인하고 없는 신규 사례만 적절한 선행 큐에 넣는다.
+
+### 8.2 실패 원인별 수정 원칙
+
+| 원인 | 수정 위치와 통과 조건 |
+|---|---|
+| 실제 제품 오류 | 실패 경로의 최소 코드 수정. 같은 입력의 결과·저장/영수증 보존을 재확인 |
+| 새 메서드/클래스 로드 누락 | 실제 제품 메서드를 하네스에 연결. 성공 stub이나 무조건 true로 대체 금지 |
+| 낡은 native 대체 객체 | 현재 호출 계약에 맞춘 포트 수정. 호출 수·바이트·오류·ACK의 의미를 보존 |
+| 승인된 기획·구조 변경과 낡은 기대값 | 승인 및 실제 계약 근거를 기록하고 기대값을 수정. 현재 출력에 무조건 맞추기 금지 |
+| 검사기 오탐 | 최소 재현 양성/음성 fixture와 소비 경로를 확인한 뒤 검사기 수정 |
+| 실행 인자·의존 패키지·등록 오류 | 도구 문제로 분류하고 동일 검사 재실행. 제품 결함으로 집계하지 않음 |
+| 병행 편집·접근 제한·격리 환경 부재 | `BLOCKED` 및 재개 조건. 오류를 숨기거나 출시 성공 처리 금지 |
+
+같은 근본 원인으로 여러 파일이 실패해도 한꺼번에 제품을 여러 방향으로 수정하지 않는다. 대표 실패 한 건으로 원인을 고친 뒤 나머지는 과거 실패 단위만 하나씩 확인한다. 대표 한 건의 통과를 나머지 미실행 검사의 통과로 복사하지 않는다.
+
+## 9. S03 — 줄 수를 제외한 정적 감사 지적 처리
+
+### 9.1 기존 결과를 큐로 가져온다
+
+과거 감사 JSON의 `failures`에서 정확한 두 제외 규칙을 분리한다. 나머지는 `ruleId + subject`로 식별하고 같은 근본 원인/관계를 연결한다. 소스 줄 번호는 표시 위치일 뿐 안정적인 ID로 사용하지 않는다.
+
+| 알려진 분류 | 과거 건수 | 작업 단위 |
+|---|---:|---|
+| `CODE_TEXT_LITERAL` | 779 | 클래스·메서드별 직접 문자열 원인 묶음 |
+| `PRESENTATION_COPY_ORPHAN` | 333 | locale key 또는 동일 생성/참조 원인 묶음 |
+| `ROLE_DEPENDENCY` | 158 | 실제 호출 간선과 역할 계약 |
+| `MUTUAL_DEPENDENCY` | 95 | 양방향 간선/같은 순환 원인 |
+| 그 외 비제외 지적 | 136 | 원문 규칙 ID와 대상을 먼저 확보 |
+
+한 원인으로 문구 여러 개가 생긴 경우 같은 메서드나 생성 원본 안에서 함께 수정할 수 있다. 그러나 모든 문구·역할·순환 문제를 먼저 대량 수정한 뒤 한꺼번에 검사하지 않는다. **선택 검사 한 단위 → 피드백 → 최소 수정 → 같은 단위 확인**을 지킨다.
+
+136건의 상세 원문이 없으면 규칙과 대상을 상상해 만들지 않는다. 접근 가능한 원문에서 확보하거나 `status=BLOCKED`, `blocker=EVIDENCE_UNAVAILABLE`로 기록한다. 전체 감사 재실행으로 목록을 재수집하지 않는다. 알려진 실패 규칙의 선택 검사만 사용할 수 있다.
+
+### 9.2 직접 문자열
+
+`audit_release.cjs:635–642`의 검사는 비주석 줄에 한국어 문자열이 있는지 센다. 그 지적이 사용자 표시인지 내부 계약 문자열인지부터 구분한다.
+
+사용자 표시라면 기존 표시/번역 카탈로그와 소유 생성기를 사용해 이동한다. 원래 문구, placeholder, 줄바꿈, 표시 시점, client/server 실행 경계를 유지한다. 변경한 메서드·키·소비 UI의 검사만 선택한다. 내부 식별자·저장 코드·로그를 화면 문구처럼 일괄 번역하거나 변수로 숨겨 검사를 우회하지 않는다.
+
+실제 정책 적용 범위를 잘못 잡은 오탐은 재현 fixture를 추가해 검사기 범위를 정확히 고친다. 모든 한국어 문자열 검사 삭제, 모든 개발 로그 예외 등록, 숫자 기준선 갱신으로 닫지 않는다.
+
+### 9.3 미참조 UI 문구 키
+
+`audit_release.cjs:394–431`의 직접 문자열·데이터 열 참조 수집과 실제 소비자를 함께 확인한다. 동적 키 생성, 변수 전달, 데이터 열, alias/과거 호환, 생성기의 원본을 추적한다.
+
+실제 사용되는데 탐지하지 못하면 그 경로를 인식하도록 검사기를 보완한다. 실제 미사용이면 사람 편집 정본/생성 원본에서 제거하고 해당 생성 결과만 반영한다. 참조가 없는 키를 무조건 삭제하거나 가짜 참조를 넣지 않는다. 다른 locale key의 성공 결과를 전부 무효화하지 않는다.
+
+### 9.4 역할 의존·상호 의존
+
+다음 기존 권위와 실제 호출 방향을 대조한다.
+
+- `tools/msw/class_roles.csv`, `role_dependencies.csv`, `support_contracts.csv`.
+- `tools/msw/lib/audit_roles.cjs`와 기존 의존 추출 helper.
+- 해당 제품 클래스·호출자·하위 책임 및 관련 아키텍처 정본.
+
+실제 역할과 선언이 다르면 이유를 입증하고 선언을 바로잡는다. 실제 역방향 의존이면 기존 하위 policy/domain으로 책임을 옮기거나 상위에서 필요한 값만 전달하는 최소 수정으로 해결한다. 허용 역할을 `*`로 넓히거나 클래스 이름만 바꿔 탐지를 피하지 않는다.
+
+양방향 참조는 두 방향을 함께 확인한다. 한쪽 토큰을 지우고 동적 호출로 숨기거나, 단지 통과하기 위해 의미 없는 이벤트 버스를 추가하지 않는다. 직접 의존 그래프, support 자기 주입 관계, 이벤트 전달 관계의 기존 의미를 서로 바꾸지 않는다. `any` 관련 계약을 건드려야 할 때는 프로젝트가 요구하는 이관 지침을 먼저 읽는다.
+
+의존 검사는 전체 참조 문맥을 읽되 해당 간선/SCC만 판정한다. 수정으로 생긴 새 간선과 해당 성분에 연결되는 경로도 확인해 순환을 옆으로 옮겨 놓지 않는다. 관련 실제 행동 검사는 그 변경의 영향이 확인된 사례만 실행한다. 줄 수를 이유로 추가 분해하지 않는다.
+
+### 9.5 기타 비제외 규칙
+
+RPC 권한, 저장/UoW 경계, 미해석 참조, 로케일 누락, RUID/리소스, 자체 호출 누락, 데이터 키/FK/생성 일치, UI 입력·수명, 하위 검사 실패는 원래 안전 계약을 유지한다. 각 실제 실패 코드의 소유 검사만 선택한다.
+
+하위 검사 실패 표식은 독립적인 제품 버그로 추가 계산하지 않고 해당 자식 결과에 연결한다. 하위 명령이 이미 성공했다면 재사용한다. 중요 보안·저장 실패를 “감사가 많다”는 이유로 경고로 낮추지 않는다.
+
+## 10. 검사 하나의 실행·피드백·수정 절차
+
+```text
+상태표에서 다음 처리 단위 1개 선택
+  → 승인 제외인가? SKIP_POLICY 기록, 실행하지 않음
+  → 이전 성공인가? 영향 근거 없으면 재사용, 실행하지 않음
+  → 입력/소유권/명령/중첩 호출 범위 확인
+  → 해당 검사만 실행
+  → 종료 코드·stdout/stderr·사례 수·시간 회수
+  → 즉시 사용자/상위 에이전트 피드백
+      성공: PASS_NEW로 닫기
+      실패: 원인 분류 → 최소 수정 → 같은 실패 단위 재실행
+      차단: BLOCKED와 재개 조건 기록
+  → 성공 수정의 실제 영향이 확인된 사례만 필요한 경우 재확인
+  → 상태표 갱신 후 다음 독립 단위 선택
+```
+
+소스·fixture·환경·실행 인자가 전혀 바뀌지 않았는데 같은 실패를 다시 돌리지 않는다. 단순 재시도 운으로 통과시키지 않는다. 실패 단위가 통과한 뒤 “마음 놓기 위해” 파일 전체나 그룹 전체를 다시 실행하지 않는다.
+
+한 검사에서 여러 독립 실패가 드러났으면 첫 원인을 수정하고 남은 실패를 개별 큐로 옮긴다. unittest는 실패 사례 선택을 사용하고, 선택 불가 스크립트는 그 스크립트를 최소 재실행 단위로 유지한다. 임의의 새 테스트 분할 작업부터 시작하지 않는다.
+
+## 11. 실행 명령의 사용 기준
+
+현재 단독 실행이 가능한 일반 형태:
+
+```powershell
+# unittest 진입부를 확인한 실제 실패 파일 1개
+python -B tools/msw/tests/economy/alliance_donation_regression.py -f
+
+# Node test 파일 1개 — 실제 처리 대상일 때만
+node --test tools/msw/tests/tooling/incremental_review_execution.test.cjs
+```
+
+두 번째 파일은 §7.4에서 필요한 경우 만드는 **신규 제안**이다. 생성 전에는 실행하지 않는다. 특정 unittest 사례는 `python -B <파일> <실제클래스.실제메서드> -f` 형식으로 선택하고 소스에서 이름을 확인한다. 이미 성공한 로그인 19개나 전투 초기화 사례를 이 명령 예시 대신 실행하지 않는다.
+
+§7의 옵션을 실제 구현·집중 검증한 이후에만 사용하는 제안 명령:
+
+```powershell
+node tools/msw/tests/run_architecture_review.cjs --file tools/msw/tests/economy/alliance_donation_regression.py --state "<허용된 임시 폴더>/incremental-review-state.json"
+node tools/msw/audit_release.cjs --check CODE_TEXT_LITERAL --subject "<실제 실패 클래스:메서드>" --state "<허용된 임시 폴더>/incremental-review-state.json"
+node tools/msw/tests/run_architecture_review.cjs --report-only --state "<허용된 임시 폴더>/incremental-review-state.json"
+```
+
+**이 작업에서 실행 금지:** 무인수 `run_architecture_review.cjs`, `--suite all`, 실행 모드의 `--suite core`, 기능 그룹 전체 실행, 무인수 `audit_release.cjs`, 이미 성공한 생성기 check의 관례적 재실행. `--list`는 검사 본문을 시작하지 않는 목록 조회일 때만 허용한다.
+
+## 12. 실행 비용 개선은 실패 처리에 필요한 만큼만
+
+가장 먼저 줄일 것은 중복 실행·실패 원문 누락·미등록 오류다. 공용 하네스 최적화는 실제 선택 검사의 준비 시간이 병목으로 확인된 경우에만 한다.
+
+`mlua_test_harness.py:227–249`는 새 클래스마다 재귀 탐색 후 메서드를 변환하며, 일부 테스트는 사례마다 하네스를 새로 만든다. 경로 색인은 한 프로세스에서 재사용하고, 소스/변환 결과는 정확한 내용 지문에 묶어 재사용하는 작은 개선을 우선한다. Lua의 변경 가능한 전역 상태·저장 map·타이머·난수 상태까지 테스트 사이에 공유하지 않는다.
+
+다른 TestCase의 `setUpClass()`를 fixture처럼 재사용하는 구조는 해당 실패의 원인일 때만 공용 fixture로 좁게 추출한다. 모든 fixture를 일괄 재작성하지 않는다. 긴 크레딧 검사는 선행 저장·포트 오류가 닫히기 전에 시작하지 않는다. 타임아웃을 없애거나 실제 시나리오를 성공 데이터로 대체해 시간을 줄이지 않는다.
+
+시간은 명령별 준비/실행 관측값과 중복 회피 수로 보고한다. 과거 사례별 시간이 없으면 절감 분량을 추정해 실측처럼 제시하지 않는다. 성능 측정만을 위한 core/all 실행은 금지한다.
+
+## 13. 매 검사 종료 직후 피드백 형식
+
+실제 검사를 하나 끝낼 때마다 다음 내용을 짧게 보고한다. 여러 검사를 마친 뒤 최종 보고에서만 실패를 공개하지 않는다.
+
+```text
+[검사 <번호>] <파일/사례 또는 규칙/대상>
+결과: PASS_NEW / FAIL_OPEN / BLOCKED
+실행: <실제 명령>, exit=<값>, cases=<값 또는 미제공>, elapsed=<실측>
+원인: <실패 단언·오류와 실제 코드 위치. 성공이면 생략>
+수정: <변경할/변경한 파일·메서드와 최소 조치>
+다음: <같은 항목 재검사 또는 다음 독립 항목>. 전체 재실행 없음.
+```
+
+수정 후 재검사 결과도 즉시 보고한다. 재사용·제외 항목은 실행한 검사가 아니므로 시작 시 묶어서 목록과 근거를 보고하고, 수백 개를 한 줄씩 반복 전송하지 않는다. 각 상태표 행에는 개별 근거를 남긴다.
+
+피드백을 보냈다는 이유만으로 작업을 멈추지 않는다. 안전한 범위의 수정·재확인은 계속 수행한다. 게시·실계정 쓰기나 기획 변경처럼 승인 범위를 넘는 조치는 실행하지 않고 차단 사유를 기록한다.
+
+## 14. S04 — 종료 시 전체 실행 없이 누적 결과만 정리
+
+완료 시 다음 네 가지만 확인한다.
+
+1. **상태표 일관성:** 모든 시작 큐가 최신 성공, 근거 있는 성공 재사용, 승인 제외, 차단/미실행 중 하나로 설명되는가. 실패를 삭제해 목록을 비우지 않았는가.
+2. **변경 영향:** 이번 수정이 영향을 준 검사에 미처리 `NEEDS_RECHECK`가 남지 않았는가. 판정 범위를 제한할 수 없는 항목은 불명확/차단으로 남겼는가.
+3. **작업 파일:** 이번 에이전트 변경 diff, 테스트/정본 등록, fixture의 제품 데이터 혼입 여부를 변경 범위에서 확인했는가. 타작업 변경을 자신의 작업으로 보고하지 않는가.
+4. **결과 집계:** 실제 실행 수와 재사용 수, 제외 수, 실패·차단·미실행 수를 구분했는가. 이 집계에서 검사 프로세스를 새로 시작하지 않았는가.
+
+최종 보고 표:
+
+| 항목 | 보고값 |
+|---|---|
+| 이번 실행 성공 | 실제 검사 단위 수·실제 사례 수·실측 시간 |
+| 이전 성공 재사용 | 원문 근거 재사용 / 과거 기록만 재사용을 구분 |
+| 사용자 승인 제외 | 두 규칙 ID 및 과거 221건이라는 출처 표시. 현재 재측정한 수가 아님 |
+| 남은 실패·차단·미실행 | 검사 ID·원인·파일·재개 조건 |
+| 영향으로 재검증한 성공 항목 | 재실행이 필요했던 구체적 연결 근거 |
+| 전체 회귀·릴리스 감사 | **재실행하지 않음** |
+| Maker·실계정·배포 | 미실행 및 기존 보류 조건 유지 |
+| 실제 수정 | 제품·테스트·도구·정본 문서별 변경 파일 |
+
+미해결 실패나 필수 미실행 범위가 있으면 “모두 해결”이라고 하지 않는다. 성공 재사용만 있는 항목을 이번 실제 실행 수에 넣지 않는다. `report-only` 성공은 보고서 생성 성공이지 전체 제품 검사 성공이 아니다.
+
+기존 RUN05의 손상 layout/참조 복구, EQ 전수 범위, Maker 리소스·재접속 등 미검증 항목은 별도로 유지한다. 이미 성공한 집중 파일을 재사용한다는 이유로 그 파일이 원래 검사하지 않은 요구사항까지 완료시키지 않는다. 필요한 호스트 누락 사례는 기존 성공 사례를 다시 돌리지 않는 별도 선택 단위로 추가할 수 있다. 격리되지 않은 Maker Play는 여전히 금지다.
+
+## 15. 구현 에이전트에게 전달할 시작 프롬프트
+
+```text
+C:\DungeonExplorers에서 다음 문서를 기준으로 남은 실패를 증분 방식으로 수정해라.
+Docs/plan/DungeonExplorers_Incremental_Audit_Repair_Plan_20260925.md
+
+기존 라이브 콘텐츠 확장성 계획은 기능 의미와 과거 근거로만 참조한다.
+기존 계획의 core/그룹/all/릴리스 전체 재실행 지시는 이 새 계획으로 대체됐다.
+
+METHOD_LINE_BUDGET, CLASS_LINE_BUDGET은 승인 제외다.
+줄 수를 줄이기 위한 분할을 하지 말고 다른 BUDGET/구조/저장 안전 검사까지 제외하지 마라.
+이전 성공은 기본적으로 재실행하지 말고 근거와 함께 재사용해라.
+과거 PASS를 현재 실행 PASS로 바꾸거나 성공 출처의 해시를 덮어쓰지 마라.
+
+현재 등록·병행 dirty 상태를 먼저 읽어라. 테스트 본문은 시작 점검으로 실행하지 마라.
+로그인 회귀 전체 19/19는 이미 성공했다. 다시 실행하지 마라.
+gameplay_architecture의 전투 초기화는 사례 하나만 성공했으므로 그 사례만 제외해라.
+과거 실패 38개에서 로그인 파일을 제외한 37개는 출발 후보이며,
+추가 성공 근거를 찾으면 더 제외해라. 새 미등록 파일도 성공 근거부터 확인해라.
+
+실패/필요한 미실행 검사 하나 실행 → 즉시 결과와 원인 피드백 → 최소 수정
+→ 같은 항목 재검사 → 상태표 갱신 → 다음 독립 항목 순서를 지켜라.
+필요한 재검증은 실제 수정 영향이 확인된 사례만 이유를 적어 수행해라.
+무관한 성공 항목을 다시 돌리지 마라. 같은 입력의 실패를 무의미하게 반복하지 마라.
+
+선택 실행 옵션은 현재 미구현일 수 있다. 지원 여부부터 확인해라.
+전체 감사를 실행한 뒤 출력만 필터링하는 구현은 금지다.
+감사 내부의 하위·손자 테스트까지 중복 실행을 막고 실패 원문을 보존해라.
+작업 중·종료 시 모두 core/all/그룹 전체/무인수 audit_release 실행을 하지 마라.
+종료 시 상태표만 집계하고 재사용·신규 성공·승인 제외·미실행·차단을 구분해라.
+
+제품 결함, 테스트 포트/의존성 누락, 승인된 계약 변경, 검사 오탐을 구분해라.
+실제 실패는 고치되 assertion 완화·성공 stub·한도 상향·가짜 참조로 통과시키지 마라.
+타작업 파일과 과거 근거는 보존해라. 관련 정본 문서는 실제 변경에 한해 갱신해라.
+Git 커밋·푸시·게시·배포·실계정 쓰기·격리 없는 Maker Play는 하지 마라.
+매 검사 종료마다 피드백하되 반복 승인 요청 없이 허용된 수정·검증을 계속해라.
+```
+
+## 16. 근거 위치와 문서 작성 검수
+
+| 근거 | 확인 내용 |
+|---|---|
+| 기존 확장성 계획 `§15.4`, `§18.1`, `§18.2` | 기존 일괄 명령, 스냅샷·성공·실패·미검증 범위 |
+| `tools/msw/tests/run_architecture_review.cjs:13–60,65–84` | 지원 인자, 전체 등록 확인, 순차 실행 후 계속 진행, 결과 집계 |
+| `tools/msw/tests/test_catalog.json` | 현재 호스트 221·core 134 및 등록 대상 |
+| `tools/msw/audit_release.cjs:394–431,635–642,759–831,926–1010` | 문구·의존·길이 규칙, 하위 30개 실행과 최종 결과 |
+| `tools/msw/lib/audit_phase0.cjs:156–167` | 메서드 줄 수의 실패·경고 생성 |
+| `tools/msw/architecture_contract_regression.cjs:96–103` | 구조 색인 및 extractor 테스트의 손자 실행 |
+| `tools/msw/mlua_test_harness.py:222–249,287–311` | 클래스 탐색·변환·기본 하네스 구성 |
+| `tools/msw/tests/README.md:27–39,68–74,336–340` | core의 의미, 180초 파일 제한, 등록·보존 원칙 |
+| `Docs/Operations/ReviewEvidence/README.md:3–11,23–32` | 과거 PASS 의미, 임시 자료 보관·원문 복구 |
+| 직전 검토의 도구 실행 `38112`, `70844` | 로그인 전체 19/19, 전투 초기화 단일 1/1 성공 |
+
+이 문서 작성에서는 기존 소스·계획·목록을 읽고 Git 상태 및 등록 메타데이터만 대조했다. 새 계획서 파일 외의 변경, 테스트·감사·Maker 실행, Git 커밋은 하지 않았다. 제안 옵션과 신규 테스트 파일은 구현 완료로 표시하지 않는다.
+
+## 17. 실제 진행상황 — 2026-09-25
+
+이 절은 사용자 승인 후의 실행 기록이다. 위의 계획 작성 당시 기록과 구분한다. 전체 회귀·그룹·core·무인수 릴리스 감사·Maker 실행 및 Git 커밋은 하지 않는다.
+
+### 17.1 현재 단계
+
+| 단계 | 상태 | 실제 진행 및 남은 일 |
+|---|---|---|
+| S00 | 완료 | 태그 검사 2개의 기존 등록 보존. 미등록 변이 1개·병행 보스 6개를 목록/README에 추가 병합. 목록 조회 exit 0, core 142개(실행 아님) |
+| S01 | 부분 완료 | 호스트 러너의 `--file/--case/--state/--report-only`, 오류 보존·성공 재사용 구현. 기존 도구 13건 + 근거 선택 1건은 재실행 없이 보존하고, `--case`가 선택한 Python unittest 메서드 본문만 중첩 실행 여부를 검사하는 신규 경계 1건을 별도 성공 확인. 선택된 메서드 자체의 subprocess는 계속 차단. 릴리스 감사의 `--check/--subject` 분리는 아직 남음 |
+| S02 | 부분 진행 | 기부 6/6과 저장 크레딧 소진 28/28을 개별 결과 집계로 닫음. 크레딧 마지막 대기 건은 과거 상태표 선택자명이 오래된 것으로 확인되어 실제 현재 메서드 1건만 별도 성공. 연맹전/저장 형식 검사 2개는 도구 요청 차단 상태 유지. 원래 37파일 후보 중 2개 닫힘·2개 차단·33개 대기 |
+| S03 | 대기 | 길이 규칙 2종 제외. 기존 지적 원문 접근 범위와 선택 판정부터 확인 |
+| S04 | 현재 기록 완료 | 이 절과 단일 임시 상태표에 현재 결과/차단/재개 지점을 보존. 계획 전체 완료가 아니며 전체 재실행 없음 |
+
+### 17.2 시작 경계
+
+- Git/등록 목록 확인 도구 실행 `72149`: 등록 228개(호스트 223 + Maker 5), 미등록 7개. 검사 본문은 실행하지 않았다.
+- 기존 성공 17개 파일/명령과 전투 초기화 단일 사례는 §4의 역사적 근거로 재사용한다. 과거 입력과 현재 입력의 동등성을 확인한 것으로 확대하지 않는다.
+- 타작업 변경: 보스/전투/리플레이/PlayerRunState 계열, 크레딧 probe 및 태그 아카이브 테스트, 아키텍처·DB 문서, 테스트 README·목록. 해당 수정은 되돌리거나 자신의 성과로 집계하지 않는다. 목록과 README는 최신 내용을 보존하는 추가 병합만 한다.
+- 이 세션에는 MSW Skill 실행기와 Maker 도구가 제공되지 않았다. 호스트 도구·검사 준비 코드 작업과 엔진 검증을 구분하고, Maker/실계정 검증은 기존 보류 상태를 유지한다.
+- 상태표: 작업공간 `Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json`(기존 backing state를 가리키는 경로). 첫 생성 58행 = 과거 성공 18단위 + 대기 37파일 + 승인 제외 2규칙 + 이번 도구 검사 1파일. 원본/현재 지문 동등성은 추정하지 않는다. 검사별 출력은 같은 폴더 `logs/`에 저장한다.
+
+### 17.3 개별 처리 기록
+
+| 번호 | 검사/처리 단위 | 결과 | 수정·근거·후속 |
+|---|---|---|---|
+| 시작 | Git 상태·실행 목록 메타데이터 대조 | 확인 완료 | 테스트·감사 본문 실행 0. 이후 결과를 아래에 추가 |
+| 00 | `run_architecture_review.cjs --suite core --list` | exit 0 | 실행 `75502`, core 목록 142개. 미등록 7개 추가·타작업 태그 2개 보존. 테스트 본문 실행 0 |
+| 01 | `node --test tools/msw/tests/tooling/incremental_review_execution.test.cjs` | PASS_NEW, 13/13 | 실행 `54869`, exit 0, Node 보고 371.249ms. 가짜 자식으로 단일 선택·성공/부분 성공 재사용·실패 정지·0건/skip·timeout·인자 오류·보고 전용·중첩 차단·동시 변경 검사. 제품 테스트 호출 0 |
+| 준비 | 단일 상태표 초기화 | 생성 완료 | `18113`의 PowerShell→Node 한글 stdin 변환 때문에 문서 구간 탐색 실패. ASCII 절 번호로 고친 `36011`에서 생성. 제품/테스트 결함이 아니며 검사 본문 실행 0 |
+| 02 | `alliance_donation_regression.py` 첫 실패 | FAIL_OPEN, exit 1, 1건 | 실행 `32275`, unittest 2.604초. `donate().ok`의 nil 원인: 제품 journal은 `TransactSetByInfoAndWait`를 호출하나 테스트 포트는 구형 `TransactSetAndWait`만 제공. Resources와 정확한 opsjournal 키/태그/문서·KeyInfo ACK를 검사하는 포트로 최소 보완; 기존 실패 주입·중복 차감 assertion 유지. 제품/로그인 fixture 변경 없음 |
+| 02-a | 동일 실패 사례 선택 재검사 | FAIL_OPEN, exit 1, 1건 | 실행 `34113`, 2.623초. 저장 포트의 계약 불일치는 보완했지만 nil 응답이 남아 있어 최초 원인 단독 해결로 판정하지 않음. 같은 assertion에 실제 요청 오류 로그를 추가해 잔여 중단 지점을 확인 |
+| 02-b | 오류 로그 보강 후 동일 사례 | FAIL_OPEN, exit 1, 1건 | 첫 도구 요청은 보안 상태 판정 실패로 실행되지 않음. 같은 도구 정상 처리 후 실행 `78512`, 2.693초: `_OperatorRestrictionLogic` 미로드 확정. 제품 `Check`를 테스트에 로드하며 기부가 제한 범위에 없는 실제 분기 사용; 권한 성공 stub 없음 |
+| 집계 | `--report-only --state …` | 보고 생성 exit 0 | 실행 `27352`. 제품/자식 검사 실행 0이며 당시 미해결을 포함한 기록 집계일 뿐 전체 통과가 아님 |
+| 02-c | `AllianceDonationRegression.test_completed_receipt_eviction_reuses_shared_donation` | PASS_NEW, 1/1 | 실행 `28258`, exit 0, 2.741초. 기부 포트·권한 로드 보완 후 개인 영수증 퇴거/재로그인 재시도에서 지갑/기여도/공유 저장 중복 0. 파일의 다른 5개 사례는 아직 대기; 이 사례 재실행 금지 |
+| 02-d | `AllianceDonationRegression.test_evicted_receipt_rejects_changed_amount_without_saves` | PASS_NEW, 1/1 | 최초 도구 보안 판정 요청은 미실행, 동일 요청의 정상 실행 `40777`은 exit 0·2.740초. 요청 ID의 변경 금액은 충돌로 거절·추가 저장 0 |
+| 02-e | `AllianceDonationRegression.test_personal_debit_failures_reload_once` | PASS_NEW, 1/1 | 실행 `57731`, exit 0·2.571초. DEBITED 단계 CODEC/ERROR/ERROR_COMMITTED/ACK_COMMITTED/EXCEPTION/EXCEPTION_COMMITTED 하위 입력과 재로드·중복 차감 방지 유지 |
+| 02-f | `AllianceDonationRegression.test_personal_commit_failures_reload_once` | PASS_NEW, 1/1 | 실행 `43275`, exit 0·2.605초. 공유 반영 후 COMMITTED 저장 실패·재로드에서 기부 재반영 0 |
+| 02-g | `AllianceDonationRegression.test_confirmed_shared_rejection_and_compensation_failures` | PASS_NEW, 1/1 | 실행 `12845`, exit 0·2.507초. 공유 거절 후 환불 저장 실패·재시도와 원금 복구/중복 저장 방지 유지 |
+| 02-h | `AllianceDonationRegression.test_shared_outcomes_and_retry` | PASS_NEW, 1/1 | 실행 `45433`, exit 0·2.612초. 공유 저장 전후 오류/예외·응답 유실 입력의 재시도 유지 |
+| 02 종료 | 기부 파일 6개 사례 결과 집계 | PASS_REUSED | 상태표 갱신 `67563`. 6개 실제 메서드명과 각 성공 기록을 대조해 파일을 닫음. 파일 전체를 새로 실행했다는 뜻이 아니며 재실행 0. 테스트 수정 1파일, 제품 변경 0 |
+| 03 | `alliance_war_claim_regression.py` 재개 | FAIL_OPEN, 1/1 | 이전 connector 차단을 명시 해제한 뒤 선택 파일 실행. 첫 사례 `test_current_war_survives_count_trim_and_reload`가 응답 생성 전 Lua assertion으로 실패. 9/22 제품 `AuthorizeMutation`에 추가된 실제 `_OperatorRestrictionLogic:Check`가 9/16 fixture에 누락된 것을 확인 |
+| 03-a | 같은 사례, 실제 `OperatorRestrictionLogic.Check` 로드 후 | FAIL_OPEN, 1/1 | 제품/권한 정책은 바꾸지 않고 테스트 준비 코드만 현재 authored gate에 연결. 응답은 생성되기 시작했지만 첫 `claim()`이 `ok=false`로 남아 다음 원인이 별도임을 확인 |
+| 03-b | 같은 사례 진단 보강 | BLOCKED, 미실행 | 기대값을 완화하지 않고 `assert(first.ok, tostring(first.code))`로 실패 code만 보존하도록 바꾼 뒤 재검사를 요청했으나 connector 보안 상태 판정에서 dispatch 전에 차단. 현재 수정본의 성공/실패 판정 없음. 다른 경로 우회 금지에 따라 파일/사례를 `TOOL_SECURITY_STATUS_UNDETERMINED`로 차단 기록 |
+| 04 | `persistence_candidate_probe_regression.py` 재개 | PASS_NEW, 5/5 | 과거 connector 차단을 명시 해제한 뒤 해당 파일만 선택 실행. append/truncate/reorder/empty shape, boolean/number/absence 구분, deterministic mixed values, reserved marker fail-closed, resolved cue/unknown field 보존까지 5/5, exit 0. 코드 수정 없음; 다시 실행하지 않음 |
+| 01 보완 | 성공 재사용 근거 선택의 신규 도구 사례 | PASS_NEW, 1/1 | 실행 `56595`, exit 0, Node 147.743ms. 과거 실패가 있더라도 최신 실제 성공 로그를 우선 인용하도록 수정. 이전 13개 도구 사례 재실행 없음; 파일 14건 일괄 실행으로 기재하지 않음 |
+| 05 | `storage_credit_exhaustion_regression.py` | 20개 성공 후 1개 실패, exit 1 | 실행 `9231`, 21건·46.611초. `test_personal_mail_ingest_ack_exhaustion_keeps_committed_mail`의 빈 Component 포트에 `CreateWorkingCopy` 누락. 앞 20개 성공은 상태표에 개별 보존. 해당 사례만 실제 메일 Component/압축·정리/DeliverTemplate을 연결하고 native commit I/O만 포트로 유지; 본문·영수증 보존 assertion 추가 |
+| 05-a | `StorageCreditExhaustionRegression.test_personal_mail_ingest_ack_exhaustion_keeps_committed_mail` | PASS_NEW, 1/1 | 실행 `35706`, exit 0·2.455초. 실제 mailbox와 개인 영수증 보존, ACK_DEFERRED, 추가 재시도/롤백/알림 0 확인. 기존 20개 성공은 재실행하지 않음. 파일의 미실행 사례 7개 남음 |
+| 05-b | `StorageCreditExhaustionRegression.test_personal_mail_queue_exhaustion_stops_outer_loop` | PASS_NEW, 1/1 | 실행 `51975`, exit 0·2.267초. 우편 큐 첫 소진에서 외부 재시도 중단/추가 대기 0 |
+| 05-c | `StorageCreditExhaustionRegression.test_power_index_exhaustion_stops_immediately_and_reports_actual_attempts` | PASS_NEW, 1/1 | 실행 `27786`, exit 0·2.297초. 전투력 인덱스 소진 즉시 중단과 실제 시도 횟수 보존 |
+| 05-d | `StorageCreditExhaustionRegression.test_power_index_timeout_then_exhaustion_waits_once_and_stops_at_two` | PASS_NEW, 1/1 | 실행 `90225`, exit 0·2.123초. 첫 요청 보안 판정 미실행 후 같은 도구 정상 실행. 시간초과→소진에서 대기 1회·시도 2회 종료 |
+| 05-e | `StorageCreditExhaustionRegression.test_power_index_transient_failure_uses_budget_without_final_extra_wait` | PASS_NEW, 1/1 | 실행 `90381`, exit 0·2.091초. 일시 실패의 기존 재시도 한도와 마지막 불필요 대기 제거 보존 |
+| 05-f | `StorageCreditExhaustionRegression.test_set_exhaustion_stops_after_first_attempt` | PASS_NEW, 1/1 | 실행 `65969`, exit 0·1.993초. 일반 Set 소진 첫 요청에서 종료 |
+| 05-g | `StorageCreditExhaustionRegression.test_set_timeout_keeps_three_attempts_and_two_waits` | PASS_NEW, 1/1 | 실행 `31517`, exit 0·2.038초. 일시 시간초과의 3회 시도/2회 대기는 유지 |
+| 05-h | 과거 상태표 선택자 `StorageCreditExhaustionRegression.test_set_timeout_then_exhaustion_stops_on_second_attempt` | NOT_RUN, `TEST_SELECTOR_STALE` | 이전에는 connector 차단으로 실제 실행되지 않았고, 재개 후 선택 실행에서 현재 클래스에 해당 메서드가 없어 unittest loader error가 발생. 제품 사례 실패가 아니며 원문 실패 시도는 상태표에 보존. 실제 현재 메서드는 `..._after_one_wait`로 확인했고 같은 잘못된 입력은 반복하지 않음 |
+| 05-i | `StorageCreditExhaustionRegression.test_set_timeout_then_exhaustion_stops_on_second_attempt_after_one_wait` | PASS_NEW, 1/1 | 정확한 현재 선택자만 실행해 exit 0, unittest 1/1, 1.940초. timeout→storage exhaustion에서 set 2회·wait 1회 계약 유지. 다른 27개 성공은 재실행하지 않음 |
+| 05 종료 | 저장 크레딧 소진 현재 메서드 28개 이름 대조 | PASS_REUSED 집계 | 소스의 현재 `test_` 메서드 28개와 상태표의 개별 성공 ID 28개를 실행 없이 대조해 누락 0 확인. 파일 전체 재실행 없이 부모를 집계 성공으로 닫음. 오래된 선택자 실패 이력은 별도 `NOT_RUN`으로 보존 |
+| 06 | `live_release_safety_regression.py` 현재 실행 | FAIL_OPEN, 첫 4사례 중 3성공·1오류 | 앞 3개 성공은 개별 근거로 보존. `test_checkpoint_backup_follows_nested_references_and_missing_chunks`가 `_ExplorationCheckpointCodecLogic` nil로 중단. 현재 `ExplorationCheckpointStorageLogic:CollectReferenceKeys`가 codec으로 위임하지만 9/24 fixture가 storage만 로드한 테스트 의존성 누락으로 분류 |
+| 06-a | `LiveReleaseSafety.test_checkpoint_backup_follows_nested_references_and_missing_chunks` | PASS_NEW, 1/1 | 실제 `ExplorationCheckpointCodecLogic.CollectReferenceKeys`만 fixture에 연결하고 동일 사례만 재검사해 exit 0, 1/1. 제품 저장/복구 코드 및 assertion 변경 없음. 현재 파일 12개 메서드 중 성공 근거 4개, 미실행 8개를 이름 대조로 확인 |
+| 06-b | `LiveReleaseSafety.test_flags_peer_reconcile_and_failed_reads` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 운영 플래그 peer 재조회, 실패/stale read fail-closed, legacy shutdown 보존 계약 통과. 코드 수정 없음; 다시 실행하지 않음 |
+| 06-c | `LiveReleaseSafety.test_future_nested_resources_rejected_before_mutation` | BLOCKED, 미실행 | 단일 사례 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 exit/시간/성공 수 없음. 동일 요청을 반복하지 않고 사례 단위 `TOOL_SECURITY_STATUS_UNDETERMINED`로 기록 |
+| 06-d | `LiveReleaseSafety.test_leave_saves_then_closes_gates_without_session_service` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0, unittest 1/1. UserLeave 저장 후 request/load gate 종료, 불확실 저장 실패 반환, 실패 로드의 기본값 저장 금지 경계를 확인. 코드 수정 없음; 다시 실행하지 않음 |
+| 06-e | `LiveReleaseSafety.test_native_missing_receipt_and_read_failure_are_distinct` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0, unittest 1/1. native missing과 read failure 구분, 빈/손상 receipt를 신규 구매로 오인하지 않는 경계 통과. 코드 수정 없음; 다시 실행하지 않음 |
+| 06-f | `LiveReleaseSafety.test_new_request_gates_leave_existing_settlement_available` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0, unittest 1/1. 신규 변경 요청 operational gate와 기존 정산·복구성 요청 허용 경계 통과. 코드 수정 없음; 다시 실행하지 않음 |
+| 06-g | `LiveReleaseSafety.test_mastery_permutations_and_duplicate_keys` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0, unittest 1/1. 숙련도 행 순서 독립성과 중복/비정수 mastery key 거절 경계 통과. 코드 수정 없음; 다시 실행하지 않음 |
+| 06-h | `LiveReleaseSafety.test_missing_existing_domain_never_stages_default` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0, unittest 1/1. 기존 계정 필수 도메인 누락 시 기본값 생성·stage 없이 `ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED`로 차단하는 경계 통과. 코드 수정 없음 |
+| 06-i | `LiveReleaseSafety.test_late_bootstrap_cannot_reopen_closing_or_unsafe_session` | BLOCKED, 미실행 | 단일 사례 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 같은 요청을 반복하지 않고 사례 단위 `TOOL_SECURITY_STATUS_UNDETERMINED`로 기록 |
+| 06 현재 | `live_release_safety_regression.py` 현재 12메서드 집계 | BLOCKED, 10성공·2미실행 | 현재 소스 메서드와 상태표를 실행 없이 대조하면 10개는 개별 성공 근거가 있고 `future_nested_resources...`, `late_bootstrap...` 2개만 connector 차단. 파일 전체 재실행 없이 부모는 `PARTIAL_CASES_BLOCKED`로 유지하며 성공으로 승격하지 않음 |
+| 07 | `StorageCreditObservationRegression.test_storage_value_credit_boundaries` | PASS_NEW, 1/1 | 같은 파일의 subprocess는 `test_authored_report...`에만 있음을 소스로 확인하고 이 선택 사례에 `children=[]` 중첩 검토를 기록. 해당 사례만 실행해 exit 0, 4,000-byte 크레딧 경계 통과; 자식 프로세스 실행 0 |
+| 01-c | 선택 unittest의 sibling subprocess 오탐 차단 보완 | PASS_NEW, 신규 도구 1/1 | `run_architecture_review.cjs`가 `--case`일 때 Python 선택 메서드 범위만 중첩 실행 패턴을 검사하도록 최소 수정. 새 도구 사례 하나만 실행해 safe case는 1회 실행되고 sibling `test_nested` 선택은 `NESTED_EXECUTION_REVIEW_REQUIRED`로 자식 실행 0 확인. 기존 성공 도구 사례는 재실행하지 않음 |
+| 07-a | `StorageCreditObservationRegression.test_tagged_batch_prices_each_value_and_list_prices_the_request` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. Tagged Batch write의 값별 모델 크레딧과 List 요청 1크레딧·returned bytes/observed keys 경계 통과. 자식 프로세스 실행 0 |
+| 07-b | `StorageCreditObservationRegression.test_unicode_write_and_read_use_final_utf8_bytes` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 한글+emoji의 최종 UTF-8 바이트 수로 write/read 크레딧과 반환 바이트가 같은 경계를 통과. 코드 수정 없음 |
+| 07-c | `StorageCreditObservationRegression.test_batch_get_26_charges_first_25_then_actual_next_page_and_missing` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 26-key BatchGet에서 첫 25개와 다음 페이지 실제 조회, 최종 missing/incomplete 계산 경계 통과. 코드 수정 없음 |
+| 07-d | `StorageCreditObservationRegression.test_failed_page_load_does_not_finalize_missing_count` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 후속 페이지 실패 시 missing을 확정하지 않고 incomplete와 실제 result/error code를 유지하는 경계 통과. 코드 수정 없음 |
+| 07-e | `StorageCreditObservationRegression.test_transact_write_includes_final_receipt_and_double_multiplier` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 최종 receipt의 UTF-8 바이트까지 포함하고 Transact의 2배 모델 크레딧 계수를 적용하는 경계 통과. 코드 수정 없음 |
+| 07-f | `StorageCreditObservationRegression.test_snapshot_is_detached_private_bounded_and_reset_invalidates_tokens` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 비밀 원문 비노출, detached snapshot, 128 detail bucket 한도와 reset 이후 구세대 token 무효화 경계 통과. 코드 수정 없음 |
+| 07-g | `StorageCreditObservationRegression.test_shared_storage_integration_preserves_native_results_cache_and_observes` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. SharedStorage native 결과·LastKnownGood cache 의미를 유지한 채 크레딧 관측만 추가되는 경계 통과. 코드 수정 없음 |
+| 07-h | `StorageCreditObservationRegression.test_shared_storage_telemetry_exception_isolated_and_disabled_is_empty` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. telemetry 예외가 native 저장 결과를 오염시키지 않고 관측 비활성화 시 빈 snapshot을 유지하는 경계 통과. 코드 수정 없음 |
+| 07-i | `StorageCreditObservationRegression.test_authored_report_roundtrips_through_offline_group_budget_analyzer` | BLOCKED, 미실행 | 본문의 subprocess가 등록 테스트가 아닌 `tools/msw/storage_credit_report.cjs` 분석 도구 호출임을 확인하고 exact `nestedExecutionReview.children=[]`를 기록. 실제 선택 테스트 요청은 connector 보안 판정에서 dispatch 전에 차단되어 exit/사례 수 없음. 상태 준비 중 JSON 끝에 literal `\\n`이 붙은 직렬화 실수는 즉시 제거했고 117항목 파싱·해당 entry 보존을 확인; 제품/테스트 실행 결과와 무관 |
+| 07-j | `StorageCreditObservationRegression.test_activity_is_zero_credit_bounded_and_not_native_failure_billing` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. Activity 관측은 0 모델 크레딧·bounded 필드를 유지하고 native 실패 과금으로 분류하지 않는 경계 통과. 코드 수정 없음 |
+| 07-k | `StorageCreditObservationRegression.test_actual_stale_fallback_is_observed_without_another_native_read` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 실제 stale fallback 관측이 추가 native read를 만들지 않고 stale/cache 메타데이터만 남기는 경계 통과. 코드 수정 없음 |
+| 07-l | 잘못된 선택자 `StorageCreditObservationRegression.test_retired_ownership_has_no_session_api_or_phantom_credit` | NOT_RUN, `TEST_SELECTOR_STALE` | 소스상 이 메서드는 두 번째 클래스 `SessionBackupCycleProbeRegression` 소속인데 잘못된 클래스명으로 선택해 unittest loader error가 발생. 제품/테스트 본문 실패가 아니며 loader 원문은 상태표에 보존하고 같은 선택자는 재실행하지 않음 |
+| 07-m | `SessionBackupCycleProbeRegression.test_retired_ownership_has_no_session_api_or_phantom_credit` | BLOCKED, 미실행 | 정확한 현재 클래스 선택자로 별도 실행을 요청했으나 connector 보안 상태 판정에서 dispatch 전에 차단. exit/사례 수 없음; exact ID를 `TOOL_SECURITY_STATUS_UNDETERMINED`로 기록 |
+| 07-n | `SessionBackupCycleProbeRegression.test_recovery_first_graph_reuse_and_inline_replay_reference_are_complete` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0, unittest 1/1. 최초 recovery graph 보관·재사용 native call 감소·inline replay 참조 완전성과 관측 바이트 합계 경계 통과. 코드 수정 없음 |
+| 07-o | `SessionBackupCycleProbeRegression.test_diagnostic_exceptions_do_not_change_native_io_or_backup_result_and_secrets_stay_private` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. telemetry 예외가 native I/O·backup 결과를 바꾸지 않고 session/profile/secret material을 보고서에 노출하지 않는 경계 통과. 코드 수정 없음 |
+| 07-p | `SessionBackupCycleProbeRegression.test_resource_exhaustion_has_no_retry_and_report_marks_model_vs_unmeasured_native` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 1000005 resource exhaustion에서 추가 재시도 없이 종료하고 모델 추정 크레딧과 미측정 native 과금을 구분하는 경계 통과. 코드 수정 없음 |
+| 07-q | `StorageCreditObservationRegression.test_authored_report_roundtrips_through_offline_group_budget_analyzer` 차단 재개 | PASS_NEW, 1/1 | 이전 dispatch 전 차단 이후 여러 독립 사례가 정상 실행된 시점에 exact 항목만 명시 재개. `storage_credit_report.cjs`는 테스트 자식이 아닌 분석 도구라는 기존 nested review를 보존했고, 선택 사례 1/1 exit 0으로 Set/Get 그룹 예산·latency 범위·Activity 보고 round-trip 통과 |
+| 07-r | `SessionBackupCycleProbeRegression.test_retired_ownership_has_no_session_api_or_phantom_credit` 차단 재개 | BLOCKED, 미실행 | 독립 사례 및 07-q 성공 뒤 exact 현재 선택자만 재개했으나 테스트 요청이 다시 connector 보안 상태 판정에서 dispatch 전에 차단. 같은 입력을 더 반복하지 않고 다시 `TOOL_SECURITY_STATUS_UNDETERMINED`로 기록 |
+| 07 현재 | `storage_credit_observation_regression.py` 현재 16메서드 집계 | BLOCKED, 15성공·1미실행 | AST로 두 unittest 클래스의 실제 16개 메서드를 열거해 상태표와 대조. 15개는 현재 성공 근거, `SessionBackupCycleProbeRegression.test_retired_ownership...`만 connector 차단. 잘못된 옛 클래스 선택자 loader error는 별도 `NOT_RUN/TEST_SELECTOR_STALE`. 파일 전체 재실행 없이 부모를 `PARTIAL_CASES_BLOCKED`로 유지 |
+| 08 | `storage_credit_integration_regression.py` | FAIL_OPEN, 25개 실행 중 24성공·1오류 | 빈 응답으로 보였던 선택 파일 요청은 background session에서 계속 실행 중이었고 완료 결과가 뒤늦게 도착. 앞 24개 `ok`는 상태표에 개별 보존. `test_support_cleanup_observation_is_fail_open_and_retains_original_expiry_rule`에서 현재 `Delete()`의 `ReadHeader()` 선행 읽기를 fixture가 지원하지 않아 cleanup 두 번째 ticket에서 포트 assertion으로 중단. 제품 결함이 아니라 9/23 문의 blob-safe 삭제 계약을 따라가지 못한 테스트 포트/기대값 누락으로 분류 |
+| 08-a | `StorageCreditIntegrationRegression.test_support_cleanup_observation_is_fail_open_and_retains_original_expiry_rule` | PASS_NEW, 1/1 | 테스트 포트가 페이지별 문의 header raw를 키별로 보관해 현재 `Delete→ReadHeader→Delete/TransactDelete` 경로를 실제처럼 지원하도록 보완하고 cleanup 기대 call을 `read=3, delete=3`으로 현재 계약에 맞춤. 제품 코드 변경 없이 동일 사례만 재검사해 exit 0 |
+| 08-b | `StorageCreditIntegrationRegression.test_support_list_counts_native_pages_not_rows_or_cached_cursor_views` | PASS_NEW, 1/1 | 초기 파일 실행에서 미실행이던 사례만 선택 실행해 exit 0. SUPPORT_LIST 모델 크레딧이 row 수·cached cursor view가 아니라 실제 native page 호출 기준으로만 증가하는 경계 통과 |
+| 08-c | `StorageCreditIntegrationRegression.test_support_page_exhaustion_preserves_failure_and_never_moves_or_retries` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 페이지 resource exhaustion에서 원래 실패를 유지하고 cursor move·추가 retry를 수행하지 않는 경계 통과 |
+| 08-d | `StorageCreditIntegrationRegression.test_support_write_readback_and_missing_use_final_bytes_without_changing_results` | FAIL_OPEN 후 수정본 BLOCKED | 중단 직전 실제 선택 실행은 `_OperatorAccountInspectionLogic` nil로 FAIL_OPEN. `SupportInquiryStorageLogic:Write→CheckQuota`의 현재 `OperatorAccountInspectionLogic:IsProfileCode→OperatorInspectionPolicyLogic:IsProfileCode` 실제 의존성을 support fixture에 추가했으나, 수정본 재검사 요청은 connector 보안 판정에서 dispatch 전에 차단. 기대값 완화·성공 stub 없음 |
+| 08-e | `StorageCreditIntegrationRegression.test_unreviewed_wrong_key_multiple_keys_and_paid_receipt_stay_transactional` | BLOCKED, 미실행 | exact 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 실행 결과·로그 없음; 같은 요청을 반복하지 않음 |
+| 08-f | `StorageCreditIntegrationRegression.test_telemetry_fault_does_not_change_paid_save_or_generation_ack` | BLOCKED, 미실행 | exact 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 실행 결과·로그 없음 |
+| 08 현재 | `storage_credit_integration_regression.py` 현재 30메서드 집계 | BLOCKED, 27성공·3미검증 | 초기 파일 실행의 24성공 + cleanup/list/page 후속 3성공을 보존. `support_write_readback...`는 테스트 의존성 수정 뒤 재검증 차단, 나머지 두 exact 사례는 미실행 차단. 파일 전체 재실행 없이 부모를 `PARTIAL_CASES_BLOCKED`로 유지 |
+| 09 | `campaign_revoke_regression.py` | PASS_NEW, 13/13 | 자식 프로세스 없음 확인 후 이 파일만 현재 실행. stale/uncached/corrupt registry fail-closed, CAS·온라인 저장 실패·재접속 reconciliation, paid reward/history 보존, disabled template/기존 retry, 선형 revoke scan까지 13/13 exit 0. 코드 수정 없음; 다시 실행하지 않음 |
+| 10 | `personal_mail_ack_regression.py` | BLOCKED, 미실행 | 현재 파일의 43개 unittest와 자식 프로세스 없음까지 확인했지만 선택 파일 실행 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 실행 결과·로그 없음. 상태표 BLOCKED 갱신 요청도 별도 차단되어 우선 §17에 차단 사실을 보존하고, 상태표는 다음 정상 갱신 시 동기화 대상 |
+| 11 | `character_meta_wallet_receipt_regression.py` 첫 현재 실행 | FAIL_OPEN, 2개 중 1성공·1오류 | `test_appearance_completion...`은 성공 보존. `test_cosmetic_changes_never_generate_apply_or_resolve_personality`의 첫 실패는 RPC 결과 없음: 9/22 `AuthorizeMutation`의 실제 `OperatorRestrictionLogic.Check`가 9/17 fixture에 누락. 실제 auth logic 로드 후 응답은 생성됐지만 `SAVE_FAILED`로 다음 포트 불일치 확인 |
+| 11-a | character meta fixture의 현재 원자 저장 포트 보완 | 수정 완료·재검증 차단 | 현재 `PlayerSaveCoordinator→LiveOpsJournalStorageLogic.Write→TransactSetByInfoAndWait` 계약에 맞춰 `Resources+Characters+opsjournal` KeyInfo 3개와 태그/ACK를 검증하는 포트를 추가. 기존 CODEC/ERROR/COMMITTED/ACK 실패 주입 의미는 유지. 동일 cosmetic 사례 재검사 요청은 connector에서 dispatch 전에 차단되어 현재 수정본 판정 없음 |
+| 11-b | `CharacterMetaWalletReceiptRegression.test_fresh_change_spends_once_and_immediate_duplicate_keeps_first_value` | PASS_NEW, 1/1 | 수정된 auth/storage fixture로 선택 사례만 실행해 exit 0. Customize/Rename의 최초 비용 1회 차감과 즉시 중복 요청의 첫 값 유지·추가 저장 0 경계 통과 |
+| 11-c | `CharacterMetaWalletReceiptRegression.test_failed_atomic_save_restores_both_domains_and_retry_commits_once` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. CODEC/ERROR/EXCEPTION/committed-uncertain/ACK 누락에서 Characters+Resources 원복, unsafe gate, fresh reload 뒤 단 1회 재커밋과 중복 차감 방지 경계 통과 |
+| 11-d | `CharacterMetaWalletReceiptRegression.test_invalid_busy_or_unfunded_changes_do_not_spend_or_publish` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. INVALID/BUSY/POOR 입력에서 Characters·Resources 바이트, wallet, 저장 횟수가 변하지 않는 경계 통과 |
+| 11-e | `CharacterMetaWalletReceiptRegression.test_wallet_receipt_survives_meta_fifo_and_blocks_old_or_changed_payload` | FAIL_OPEN 후 진단 재검증 차단 | 수정된 auth/storage fixture에서도 첫 Customize 하위 입력이 `SAVE_FAILED`. 단순 저장·실패주입 경로는 이미 성공했으므로 반복 중 어느 action에서 실패하는지 `kind/action/writes`만 assertion 메시지에 추가했지만 진단 재검사 요청은 connector에서 dispatch 전에 차단. 기대값·성공 조건은 변경하지 않음 |
+| 11 현재 | `character_meta_wallet_receipt_regression.py` | BLOCKED, 4성공·2재검증 대기 | 초기 실행의 `appearance_completion...` 성공 + `fresh_change...`/`failed_atomic...`/`invalid_busy...` 선택 성공을 보존. `cosmetic_changes...`는 auth+current journal port 보완 뒤, `wallet_receipt...`는 추가 진단 뒤 각각 재검증이 connector 차단. 파일 전체 재실행 없음 |
+| 12 | `lifecycle_start_cost_binding_regression.py` 첫 현재 실행 | FAIL_OPEN, 첫 사례 오류 | 첫 실행의 `test_failed_save_restores_receipts_job_and_balances_then_retry_pays_once`가 `GetLifecycleFacilityCount→MasterDataValueLogic:Count` nil로 assertion 전 중단. `selections` 딕셔너리의 `MasterDataValueLogic` 중복 키에서 뒤 `CopyValue` 전용 선언이 앞의 `CopyValue+Count`를 덮어쓴 테스트 준비 결함으로 분류 |
+| 12-a | `LifecycleStartCostBindingRegression.test_failed_save_restores_receipts_job_and_balances_then_retry_pays_once` | PASS_NEW, 1/1 | 최종 `MasterDataValueLogic` 선택 메서드에 실제 `Count`를 복원하고 동일 사례만 재검사해 exit 0. 저장 실패 시 영수증·job·잔액 복원, retry 비용 1회, 중복 차감 방지 경계 통과 |
+| 12-b | `LifecycleStartCostBindingRegression.test_new_job_after_natural_receipt_eviction_pays_its_cost` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 기존 start receipt 자연 퇴거 후 새 job이 과거 cost receipt를 재사용하지 않고 새 비용을 차감하는 경계 통과 |
+| 12-c | `LifecycleStartCostBindingRegression.test_retained_duplicate_and_distinct_action` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. retained duplicate는 sequence·비용·commit을 추가하지 않고 distinct action은 별도 요청으로 처리되는 경계 통과 |
+| 12-d | `LifecycleStartCostBindingRegression.test_insufficient_balance_restores_tentative_job` | BLOCKED, 미실행 | exact 선택 요청이 connector 보안 판정에서 dispatch 전에 차단되어 상태표에 `TOOL_SECURITY_STATUS_UNDETERMINED` 기록. 이후 다른 exact 사례가 성공해 재개하려 했으나 상태 전환 요청 자체도 차단돼 같은 입력을 반복하지 않음 |
+| 12-e | `LifecycleStartCostBindingRegression.test_legacy_cost_receipt_keeps_duplicate_then_new_job_pays` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 구형 cost receipt의 동일 요청 중복 보존과 새 job 비용 신규 차감 경계 통과 |
+| 12 현재 | `lifecycle_start_cost_binding_regression.py` | BLOCKED, 4성공·1미실행 | `MasterDataValueLogic.Count` fixture 누락 수정 후 4개 exact 사례 성공. `insufficient_balance...`만 connector 차단. 파일 전체 재실행 없이 부모를 부분 차단으로 유지 |
+| 13 | `promotion_auto_occupancy_regression.py` 재개 | FAIL_OPEN, 첫 사례 오류 | 이전 connector 차단을 명시 해제한 뒤 파일 실행. `test_existing_growth_and_manual_lock_guards_preserved`가 `CharacterDomainLogic:BackfillCharacterSkills`의 `_UniqueSkillEvolutionCatalogLogic` nil로 assertion 전 중단. 9/17 fixture가 최신 skill normalization chain을 누락한 테스트 의존성 결함 |
+| 13-a | `PromotionAutoOccupancyRegression.test_existing_growth_and_manual_lock_guards_preserved` | PASS_NEW, 1/1 | `lifecycle_start_cost_binding`과 같은 CSV-backed actual chain(UniqueSkillEvolution/SkillSelection/Monster/SkillDefinition/Combat 및 retired-slot method)을 연결하고 동일 사례만 재검사해 exit 0. RUN_LOCKED·pending level-up·level/max-promotion guards가 비용/저장 전에 차단됨 |
+| 13-b | `PromotionAutoOccupancyRegression.test_unsettled_auto_member_rejected_before_cost_or_job` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. RUNNING/READY/DISPATCHED/CLAIMABLE/SIMULATING 자동탐험 점유가 비용 차감·promotion job 생성·저장 전에 `CHARACTER_BUSY`로 차단되는 경계 통과 |
+| 13-c | `PromotionAutoOccupancyRegression.test_free_other_member_and_settled_auto_allow_start_and_retained_retry` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 다른 대원 점유와 이미 SETTLEMENT인 자동탐험은 promotion 시작을 허용하고, retained duplicate는 추가 저장·차감 없이 유지되는 경계 통과 |
+| 13-d | `PromotionAutoOccupancyRegression.test_save_failure_restores_cost_and_job_then_retry_charges_once` | BLOCKED, 미실행 | exact 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 상태표 exact ID에 `TOOL_SECURITY_STATUS_UNDETERMINED` 기록 |
+| 13-e | `PromotionAutoOccupancyRegression.test_insufficient_gold_restores_tentative_job` | BLOCKED, 미실행 | exact 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 실행 결과·로그 없음 |
+| 13 현재 | `promotion_auto_occupancy_regression.py` | BLOCKED, 3성공·2미실행 | 최신 skill normalization fixture 보완 후 growth/manual guard·auto occupancy·free/settled duplicate 3개 성공. save failure·insufficient gold 2개만 connector 차단; 파일 전체 재실행 없음 |
+| 14 | `promotion_close_recovery_regression.py` 첫 현재 실행 | FAIL_OPEN, 첫 사례 오류 | `test_codec_refusal_never_commits_and_fresh_login_can_retry`에서 codec 거절 후 fresh retry가 실패. 진단 메시지 추가 후 `ACCOUNT_LAYOUT_NOT_LOADED:writes=0` 확인. 9/20 fixture가 9/23 추가된 bootstrap `storageContext.layout` 전제조건을 준비하지 않은 테스트 포트 누락 |
+| 14-a | `PromotionCloseRecoveryRegression.test_codec_refusal_never_commits_and_fresh_login_can_retry` | PASS_NEW, 1/1 | 실제 `PersistenceAccountLayoutLogic`을 로드하고 다른 bootstrap 회귀의 기존 관례처럼 bundle migration은 이 테스트에서 비활성화. 매 `migrateLogin`에 durable direct-key bytes로 layout state를 재구성해 fresh login 의미를 보존한 뒤 동일 사례 exit 0. codec 거절 write 0·fresh retry write 1 확인 |
+| 14-b | `PromotionCloseRecoveryRegression.test_unclosed_candidate_defaults_to_previous_in_the_bootstrap_transaction` | PASS_NEW, 1/1 | 선택 사례만 실행해 exit 0. 미확정 promotion 선택을 이전 personality로 닫고 resolutionReason·appearance·다른 캐릭터의 resolved choice·dataVersion을 보존하는 bootstrap 1회 commit 경계 통과 |
+| 14-c | `PromotionCloseRecoveryRegression.test_failed_write_preserves_durable_choice_and_retry_resolves_once` | BLOCKED, 미실행 | exact 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 상태표 갱신 요청도 같은 보안 판정에서 막혀 §17에 우선 차단 사실을 보존하고 다음 정상 상태 갱신 때 동기화 대상 |
+| 14-d | `PromotionCloseRecoveryRegression.test_lost_ack_reload_keeps_committed_previous_without_another_write` | BLOCKED, 미실행 | exact 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 실행 결과·로그 없음; 같은 입력을 즉시 반복하지 않음 |
+| 14-e | `PromotionCloseRecoveryRegression.test_default_closed_choice_cannot_be_applied_by_late_request` | BLOCKED, 미실행 | exact 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 실행 결과·로그 없음 |
+| 14 현재 | `promotion_close_recovery_regression.py` | BLOCKED, 2성공·3미실행 | account-layout fixture 보완 후 codec retry·unclosed candidate 2개는 성공. failed write·lost ACK·late request 3개는 connector dispatch 전 차단. 파일 전체 재실행 없음 |
+| 15 | `league_entry_recovery_regression.py` | PASS_NEW, 13/13 | 자식 프로세스 없음 확인 후 이 파일만 현재 실행. claimed match/0 tickets 복구, ACK 실패·유실 재시도, COMPLETE rollover 보류, AUTO/MANUAL 범위, dispatch 보존·실패·invalid/incomplete/stale start 차단까지 13/13 exit 0. 코드 수정 없음 |
+| 16 | `operator_form_payload_regression.py` | PASS_NEW, 18/18 | 현재 파일만 실행. 최초 도구 응답이 비어 있어 상태표는 PENDING이었지만 checkId 해시와 최신 stderr 원문을 대조해 `Ran 18 tests in 37.184s / OK` 확인. 재실행하지 않고 현재 파일 hash·원문 로그를 `RECOVERED_CURRENT_RUN_CHILD_LOG`로 상태표에 연결. runner exit code는 복구하지 못해 임의로 0을 기록하지 않음 |
+| 17 | `live_auto_bag_ui_regression.py` | BLOCKED, `CONCURRENT_EDIT` | 파일-level subprocess는 UIBuilder authored layer 읽기 도구이며 child test 0으로 사전 승인 후 현재 파일만 실행. 첫 `test_manual_bag_render_restores_layer_order_after_cell_reuse`가 `_ManualProgressionCargoSupportLogic` nil로 중단. 해당 실제 제품 파일 `Exploration/Domain/ManualProgressionCargoSupportLogic.mlua`는 시작 시부터 병행 dirty로 확인된 입력이므로 fixture 수정/재검사를 하지 않고 안정화 때까지 차단 |
+| 11-a | `LiveInlineCheckpointCreditRegression.test_small_step_has_one_durable_owner_write_and_no_new_main` | PASS_NEW, 1/1 | `live_inline_checkpoint_credit_regression.py`는 다른 `test_` 메서드를 직접 호출하는 사례가 있어 파일 전체 실행을 피하고 사례 단위로 착수. 첫 독립 사례만 선택 실행해 exit 0, unittest 1/1(5.323초). 작은 inline step이 단일 durable owner write만 만들고 별도 main을 새로 만들지 않는 경계 통과. 코드 수정 없음; 다시 실행하지 않음 |
+| 11-b | `LiveInlineCheckpointCreditRegression.test_small_inline_selection_encodes_the_final_owner_only_once` | BLOCKED, 미실행 | exact 사례 선택 실행 요청이 connector 보안 상태 판정에서 dispatch 전에 차단되어 테스트 본문 0회·exit code 없음. 동일 요청은 반복하지 않고 상태표에 `EXTERNAL_TOOL_BLOCKER / TOOL_SECURITY_STATUS_UNDETERMINED`로 기록 |
+| 11-c | `LiveInlineCheckpointCreditRegression.test_large_other_jobs_still_use_the_exact_omitted_reference_budget` | BLOCKED, 미실행 | exact 사례 선택 실행 요청이 connector 보안 상태 판정에서 dispatch 전에 차단되어 테스트 본문 0회·exit code 없음. 같은 입력은 반복하지 않고 상태표에 외부 도구 차단으로 보존 |
+| 11-d | `LiveInlineCheckpointCreditRegression.test_owner_failure_does_not_publish_or_delete_old_checkpoint` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.449초). owner 저장 실패가 기존 checkpoint authority와 durable owner 상태를 잘못 publish/delete하지 않는 실패 경계 통과. 코드 수정 없음; 다시 실행하지 않음 |
+| 11-e | `LiveInlineCheckpointCreditRegression.test_lost_owner_ack_recovers_same_battle_without_second_execution` | BLOCKED, 미실행 | exact 사례 선택 실행 요청이 connector 보안 상태 판정에서 dispatch 전에 차단되어 테스트 본문 0회·exit code 없음. 같은 요청을 반복하지 않고 상태표에 외부 도구 차단으로 보존 |
+| 11-f | `LiveInlineCheckpointCreditRegression.test_partial_replay_ack_never_reaches_owner_commit` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.705초). replay ACK가 일부만 된 경우 owner commit으로 진행하지 않고 이전 durable 상태를 유지하는 경계 통과. 코드 수정 없음; 다시 실행하지 않음 |
+| 11-g | `LiveInlineCheckpointCreditRegression.test_new_replay_pre_owner_collection_failure_discards_unpublished_body` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.540초). owner payload 수집이 제출 전에 실패하면 새 replay body만 폐기하고 owner write를 시도하지 않는 경계 통과. 코드 수정 없음 |
+| 11-h | `LiveInlineCheckpointCreditRegression.test_new_replay_pre_owner_handle_failure_discards_unpublished_body` | BLOCKED, 미실행 | exact 사례 선택 실행 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 본문 0회·exit code 없음; 같은 입력은 반복하지 않고 상태표에 외부 도구 차단으로 기록 |
+| 11-i | `LiveInlineCheckpointCreditRegression.test_new_replay_native_owner_exception_preserves_unpublished_body` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.386초). native owner write 예외 시 ownership witness는 제출 시도를 반영하고 미확정 owner 때문에 준비된 replay를 임의 삭제하지 않는 경계 통과. 코드 수정 없음 |
+| 11-j | `LiveInlineCheckpointCreditRegression.test_inline_cold_replay_read_failure_preserves_prior_cache` | BLOCKED, 미실행 | exact 사례 선택 실행 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 본문 0회·exit code 없음; 같은 입력은 반복하지 않고 상태표에 외부 도구 차단으로 보존 |
+| 11-k | `LiveInlineCheckpointCreditRegression.test_unknown_mixed_or_malformed_inline_references_fail_without_io` | BLOCKED, 미실행 | exact 사례 선택 실행 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 본문 0회·exit code 없음; 같은 입력은 반복하지 않고 상태표에 외부 도구 차단으로 보존 |
+| 11-l | `LiveInlineCheckpointCreditRegression.test_inline_identity_counters_and_manifest_are_validated_before_save` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.447초). inline identity/manifest 카운터와 구조를 저장 I/O 전에 검증하는 경계 통과. 코드 수정 없음 |
+| 11-m | `LiveInlineCheckpointCreditRegression.test_compatible_writer_rollback_reads_inline_and_then_externalizes` | PASS_NEW, 1/1 + 상태쓰기 충돌 복구 | child unittest 원문은 1/1 `OK`(5.372초)였으나 종료 시 병행 작성으로 러너가 `REVIEW_STATE_CONFLICT`를 냄. 같은 테스트를 재실행하지 않고 고아 stderr 로그와 동일 입력 해시를 최신 상태표에 병합. writer rollback 뒤 기존 inline read와 이후 externalize 호환 경계는 실제 실행 PASS이며, 상태쓰기 충돌은 도구/증거 인프라 문제로 별도 기록 |
+| 11-n | `LiveInlineCheckpointCreditRegression.test_takeover_failure_and_retry_keep_economy_and_replay_ownership` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.361초). takeover 실패·재시도 과정에서 경제 결과와 replay ownership이 보존되는 경계 통과. 코드 수정 없음 |
+| 11-o | `LiveInlineCheckpointCreditRegression.test_pending_battle_takeover_reservation_is_one_fully_acked_pending_batch_only` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.497초). pending battle takeover reservation이 완전히 ACK된 PendingJobs batch 한 번으로만 확정되는 경계 통과. 코드 수정 없음 |
+| 11-p | `LiveInlineCheckpointCreditRegression.test_pending_battle_takeover_reservation_uncertain_batch_blocks_and_keeps_replay` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.474초). reservation batch ACK가 불확실한 경우 추가 진행을 차단하고 replay를 보존하는 경계 통과. 코드 수정 없음 |
+| 11-q | `LiveInlineCheckpointCreditRegression.test_reserved_takeover_ack_performs_real_multikey_transact_and_then_cleans_replay` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.337초). 확정 reservation 이후 실제 multi-key transaction을 수행하고 replay를 정리하는 경계 통과. 코드 수정 없음 |
+| 11-r | `LiveInlineCheckpointCreditRegression.test_repeated_pending_takeover_with_new_action_is_noop_only_after_version_and_active_run_validation` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.420초). 반복 pending takeover의 noop 판정이 version/active-run 검증 뒤에만 적용되는 경계 통과. 코드 수정 없음 |
+| 11-s | `LiveInlineCheckpointCreditRegression.test_terminal_cleanup_and_public_projection_never_expose_inline_body` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.360초). terminal cleanup 및 public projection에서 inline body를 노출하지 않는 경계 통과. 코드 수정 없음 |
+| 11-t | `LiveInlineCheckpointCreditRegression.test_later_other_job_growth_externalizes_before_atomic_owner_save` | FAIL_OPEN → PASS_NEW, 1/1 | 최초 실행은 큰 PendingJobs owner가 packed persistence wire로 저장된 뒤 fixture `cycleReconnect()`가 decode 없이 `RestorePayload()`에 직접 넣어 `jobs=nil`로 오류. 실제 bootstrap은 storage wire를 `DecodePayloads` 후 hydrate하므로 제품 결함이 아닌 테스트 포트 누락으로 분류. `credit_exploration_cycle_probe.py`의 cold reconnect 한 곳에서 PendingJobs descriptor로 `DecodePayload` 후 logical JSON을 복원하도록 최소 수정하고 probe를 실패 입력 의존성에 추가. 동일 사례만 재검사해 exit 0, unittest 1/1(5.371초). assertion/한도/제품 코드 변경 없음 |
+| 11-u | `LiveInlineCheckpointCreditRegression.test_multi_job_spill_stops_after_a_proven_cheaper_owner_fits` | FAIL_OPEN → PASS_NEW, 1/1 | atomic subTest 최초 실행은 physical `cycleRecords.PendingJobs`를 테스트 본문이 직접 JSON decode한 뒤 `.jobs`를 읽어 packed wire에서 오류. 종료 시 `REVIEW_STATE_CONFLICT`도 겹쳐 고아 실패 로그를 상태표에 먼저 복구. 해당 메서드의 persisted owner 해석 한 곳만 `PersistencePayloadCodecLogic:DecodePayload` 후 logical JSON decode하도록 보완하고 동일 사례 재검사 1/1 `OK`(11.012초). 제품 코드·한도·assertion 완화 없음 |
+| 11-v | `LiveInlineCheckpointCreditRegression.test_partial_spill_rejects_a_later_malformed_job_before_any_io` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.328초). malformed 후속 job을 발견하면 checkpoint I/O 전에 거절하고 기존 owner 상태를 유지하는 경계 통과. 코드 수정 없음 |
+| 11-w | `LiveInlineCheckpointCreditRegression.test_partial_spill_uncertain_owner_retains_physical_and_inline_recovery` | FAIL_OPEN → PASS_NEW, 1/1 | 최초 실행은 uncertain owner의 physical PendingJobs wire를 테스트가 직접 JSON decode해 `.jobs` 접근에서 오류. 해당 persisted-owner 읽기 한 곳만 descriptor 기반 `DecodePayload` 후 logical JSON을 사용하도록 수정. 동일 사례 재검사 exit 0, unittest 1/1(5.402초); physical checkpoint와 inline recovery authority 보존 경계 통과. 제품 코드·한도 변경 없음 |
+| 11-x | `LiveInlineCheckpointCreditRegression.test_partial_spill_requires_credit_proof_not_just_owner_capacity` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.276초). partial spill은 owner 용량 적합만으로 허용하지 않고 modeled credit 절감까지 증명해야 하는 경계 통과. 코드 수정 없음 |
+| 11-y | `LiveInlineCheckpointCreditRegression.test_overflow_prewrite_failure_keeps_original_inline_owner` | PASS_NEW, 1/1 + 상태쓰기 충돌 복구 | child unittest는 1/1 `OK`(5.374초)였으나 결과 저장 시 병행 작성으로 `REVIEW_STATE_CONFLICT`. 같은 테스트를 재실행하지 않고 고아 로그·동일 입력 해시를 최신 상태표에 병합. overflow checkpoint prewrite 실패 시 기존 inline owner를 유지하는 경계는 실제 실행 PASS |
+| 11-z | `LiveInlineCheckpointCreditRegression.test_overflow_owner_uncertainty_retains_the_prepared_main_for_recovery` | FAIL_OPEN → PASS_NEW, 1/1 + 상태쓰기 충돌 복구 | 최초 실행은 uncertain owner의 physical PendingJobs wire를 직접 JSON decode해 `.jobs` 접근에서 오류. 해당 읽기 한 곳만 descriptor 기반 `DecodePayload` 후 logical JSON을 사용하도록 수정. 수정본 child는 1/1 `OK`(5.516초)였으나 결과 저장 시 `REVIEW_STATE_CONFLICT`; 재실행 없이 PASS 고아 로그를 기존 FAIL_OPEN 항목의 두 번째 attempt로 병합. 제품 코드·한도 변경 없음 |
+| 11-aa | `LiveInlineCheckpointCreditRegression.test_yielded_overflow_preparation_does_not_overwrite_a_later_dirty_mutation` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.598초). overflow 준비 중 생긴 더 최신 dirty mutation을 오래된 준비 결과가 덮어쓰지 않는 경계 통과. 코드 수정 없음 |
+| 11-ab | `LiveInlineCheckpointCreditRegression.test_pre_owner_validation_failure_discards_only_unpublished_spill` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(16.584초). atomic-false/atomic-throw/dirty-false/dirty-limit 네 pre-owner 검증 실패 경로에서 owner write 없이 미게시 spill만 정리하는 경계 통과. 코드 수정 없음 |
+| 11-ac | `LiveInlineCheckpointCreditRegression.test_dirty_spill_timeout_does_not_acknowledge_or_continue_the_session` | FAIL_OPEN → PASS_NEW, 1/1 | 최초 실행은 timeout 뒤 physical PendingJobs wire를 직접 JSON decode해 `.jobs` 접근에서 오류. persisted owner 읽기 한 곳만 descriptor 기반 `DecodePayload` 후 logical JSON을 사용하도록 수정하고 동일 사례 재검사 exit 0, unittest 1/1(5.339초). dirty spill owner ACK가 불확실하면 세션을 ACK/진행하지 않고 recovery reference를 보존하는 경계 통과. 제품 코드·한도 변경 없음 |
+| 11-ad | `LiveInlineCheckpointCreditRegression.test_positive_validation_cache_is_exact_bounded_and_not_authority_for_changed_inputs` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.288초). validation cache가 정확한 kind/body/jobId 조합에만 재사용되고 변경 입력의 authority가 되지 않는 경계 통과. 코드 수정 없음 |
+| 11-ae | `LiveInlineCheckpointCreditRegression.test_compressed_large_logical_body_inlines_and_cold_restores_exact_retained_text` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.360초). 큰 논리 body가 압축 inline으로 저장된 뒤 cold restore에서도 retained text를 정확히 복원하는 경계 통과. 코드 수정 없음 |
+| 11-af | `LiveInlineCheckpointCreditRegression.test_extended_body_keeps_one_owner_ack_and_survives_writer_rollback_cold_load` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.306초). extended inline body도 단일 durable owner ACK를 유지하고 writer rollback 뒤 reader 호환이 보존되는 경계 통과. 코드 수정 없음 |
+| 11-ag | `LiveInlineCheckpointCreditRegression.test_extended_body_respects_final_owner_capacity_with_unrelated_jobs` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(5.292초). unrelated job 데이터가 함께 있어도 extended body가 final owner capacity를 우회하지 않는 경계 통과. 코드 수정 없음 |
+| 11-ah | `LiveInlineCheckpointCreditRegression.test_extended_body_lost_ack_keeps_recovery_and_does_not_repeat_battle` | PASS_NEW, 1/1 | 실행 전 이 메서드가 다른 `test_lost_owner_ack...`를 직접 호출해 중첩 테스트 본문을 실행하던 구조를 동일 assertion을 가진 private helper 호출로 분리. 테스트 의미/강도는 그대로 두고 하위 테스트 중복 실행 구조만 제거한 뒤 exact 사례 1/1 `OK`(5.344초). extended-body lost ACK에서도 recovery 보존·battle 비재실행 경계 통과 |
+| 11-ai | `LiveInlineCheckpointCreditRegression.test_oversized_or_unbound_session_falls_back_without_changing_its_state` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(10.661초). oversized body와 missing-run-id 두 fallback 모두 세션 상태를 변형하지 않고 external checkpoint로 전환하는 경계 통과. 코드 수정 없음 |
+| 11 현재 | `live_inline_checkpoint_credit_regression.py` 현재 35메서드 집계 | BLOCKED, 29성공·6미실행 | 현재 AST의 35개 `test_` 메서드와 상태표를 이름 기준 대조해 `PASS_NEW=29, BLOCKED=6, FAIL_OPEN=0, MISSING=0` 확인. 전체 파일 재실행 없이 부모를 `PARTIAL_CASES_BLOCKED`로 집계했고 부모 상태표 동기화도 완료. 6개 exact 사례는 connector dispatch 전 차단이므로 우회/반복하지 않음 |
+| 12-a | `ReplaySegmentCreditRegression.test_large_prefix_is_reused_and_reconnect_batches_all_parts` | BLOCKED, 미실행 | `replay_segment_credit_regression.py`는 현재 25개 unittest, subprocess 0, 다른 `test_` 메서드 직접 호출 없음을 읽기 전용으로 확인한 뒤 첫 exact 사례만 실행 요청. connector 보안 상태 판정에서 dispatch 전에 차단되어 테스트 본문 0회·exit code 없음. 같은 입력은 반복하지 않고 상태표에 `EXTERNAL_TOOL_BLOCKER / TOOL_SECURITY_STATUS_UNDETERMINED`로 기록 |
+| 12-b | `ReplaySegmentCreditRegression.test_small_histories_keep_cumulative_format` | BLOCKED, 미실행 | exact 사례 선택 실행 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 본문 0회·exit code 없음; 같은 입력은 반복하지 않고 상태표에 외부 도구 차단으로 기록 |
+| 12-c | `ReplaySegmentCreditRegression.test_new_main_failure_keeps_committed_refs_and_metadata` | FAIL_OPEN → PASS_NEW, 1/1 | 최초 실행은 새 main 저장 실패 뒤 owner/reference 보존 assertion에서 실패. 9/25 커밋 `3651c850`에서 storage strategy 플래그 소유권이 Application→`LiveExplorationCheckpointStorageLogic`으로 이동했지만 공용 credit cycle fixture가 옛 Application 필드에 `InlineSessionWritesEnabled`/`FixedSessionWritesEnabled`를 쓰고 있어 `inline=False` 계약이 실제로 적용되지 않던 테스트 포트 결함으로 분류. fixture 두 플래그의 대상만 현재 소유자로 수정하고 probe를 실패 입력 의존성에 추가한 뒤 동일 사례 재검사 exit 0, unittest 1/1(8.411초). 제품 코드·assertion·한도 변경 없음 |
+| 12-d | `ReplaySegmentCreditRegression.test_tail_incomplete_ack_cleans_only_unpublished_candidate` | BLOCKED, 미실행 | exact 사례 선택 실행 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 본문 0회·exit code 없음; 동일 요청은 반복하지 않고 상태표에 외부 도구 차단으로 기록 |
+| 12-e | `ReplaySegmentCreditRegression.test_lost_owner_commit_ack_recovers_exact_written_session` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.487초). owner commit ACK 유실 뒤 durable storage의 정확한 세션으로 복구하고 같은 battle을 재실행하지 않는 경계 통과. 코드 수정 없음 |
+| 12-f | `ReplaySegmentCreditRegression.test_manifest_order_and_duplicate_reference_reject_before_replay_read` | BLOCKED, 미실행 | exact 사례 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 본문 0회·exit code 없음; 같은 입력은 반복하지 않음 |
+| 12-g | `ReplaySegmentCreditRegression.test_wrong_part_identity_or_missing_bytes_does_not_replace_cache` | FAIL_OPEN → PASS_NEW, 1/1 | 최초 실행은 2 battle 뒤 `battleReplaySegments[1]`가 nil. 현재 codec 실측에서 authored replay logical≈53KB지만 1-replay archive stored=6,897B, 2-replay archive=13,199B로 production threshold 12,000B을 처음 넘는 것은 2-replay cumulative archive이므로 segment promotion은 3번째 battle에서 발생함을 확인. threshold 하향·가짜 padding 없이 해당 사례 입력만 3번째 authored battle까지 진행하도록 수정. 잘못 매치된 `small_histories` 변경은 즉시 원복했고 동일 12-g 재검사 1/1 `OK`(9.292초). assertion/제품 한도 변경 없음 |
+| 12-h | `ReplaySegmentCreditRegression.test_consolidation_retains_all_history_and_eight_chunk_bound` | FAIL_OPEN → PASS_NEW, 1/1 | 기존 12-battle 입력에서는 현재 압축 codec 때문에 과거 compaction/8-key 경계에 도달하지 못함. 시스템 임시 폴더의 일회성 진단으로 authored 흐름을 측정해 16번째 battle에서 8 reference key, 18번째 battle에서 7-segment 한도에 따른 cumulative compaction 발생을 확인(6번째 tail archive 11,974B로 threshold 아래라 단순 계산보다 지연). threshold·chunk 한도·가짜 padding 없이 이 사례만 authored replay 18개를 생성/실행하도록 수정하고 동일 사례 재검사 1/1 `OK`(18.941초). 제품 코드·assertion 완화 없음 |
+| 12-i | `ReplaySegmentCreditRegression.test_takeover_failure_retains_parts_then_success_removes_only_after_commit` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.416초). takeover 저장 실패 동안 replay parts를 보존하고 성공 커밋 뒤에만 제거하는 경계 통과. 코드 수정 없음 |
+| 12-j | `ReplaySegmentCreditRegression.test_terminal_cleanup_and_reference_validation_are_bounded` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.421초). terminal cleanup 및 중복 reference validation의 bounded I/O 경계 통과. 코드 수정 없음 |
+| 12-k | `ReplaySegmentCreditRegression.test_reader_compatible_rollback_preserves_history_and_rewrites_one_full_archive` | FAIL_OPEN → PASS_NEW, 1/1 | 최초 실행은 2 battle 뒤 segment 존재를 가정한 assertion 실패. 현재 codec의 실제 promotion 시점(3번째 battle)에 맞춰 3-battle segmented 상태에서 writer를 끄고 4번째 battle이 full archive로 rewrite되는 흐름으로 입력 시점만 이동. cold reconnect 뒤 4 replay 원문 보존까지 동일 사례 1/1 `OK`(9.022초). 제품 플래그·threshold·assertion 강도 변경 없음 |
+| 12-l | `ReplaySegmentCreditRegression.test_partial_replay_page_and_oversized_manifest_fail_without_cleanup` | FAIL_OPEN → PASS_NEW, 1/1 | 최초 실행은 2-battle cumulative 상태라 `ReplayReferences()`가 1개뿐인데 `refs[2]`를 사용하는 낡은 입력 가정으로 오류. 실제 2-reference segmented 상태가 생기는 3번째 authored battle까지 입력만 진행하도록 수정. 9-key oversized manifest 사전 거절과 partial page failure 시 cleanup delete 금지 assertion을 유지한 채 동일 사례 1/1 `OK`(8.653초). 제품 코드·한도 변경 없음 |
+| 12-m | `ReplaySegmentCreditRegression.test_same_workload_preserves_results_and_reduces_large_replay_writes` | FAIL_OPEN → PASS_NEW, 1/1 | 최초 실행은 large 8-replay baseline/current Set 크레딧이 97=97로 동일. probe의 baseline 모드는 보존된 cumulative `SaveSession`만 교체했지만 실제 `Execute()`는 `SaveSessionForJob()`을 사용해 before/after가 같은 현재 writer를 타는 테스트 포트 결함으로 분류. baseline `SaveSessionForJob`이 보존된 baseline `SaveSession`으로 내려가는 어댑터 한 줄을 추가하고 probe를 실패 입력 의존성에 기록. 동일 사례 재검사 1/1 `OK`(25.100초), logical/public SHA 동일 유지, large Set 425→97, Get 334→86, native calls 141→138 확인. 제품 코드·기준 완화 없음 |
+| 12-n | `ReplaySegmentCreditRegression.test_generated_frozen_session_preserves_map_state_and_full_storage_cycle` | BLOCKED, 미실행 | exact 사례 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 본문 0회·exit code 없음; 같은 입력은 반복하지 않음 |
+| 12-o | `ReplaySegmentCreditRegression.test_main_exception_keeps_original_failure_and_cleans_unpublished_bodies` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.450초). main storage 예외가 원래 `ACCOUNT_OPERATION_EXCEPTION`을 보존하고 미게시 body만 정리하는 경계 통과. 코드 수정 없음 |
+| 12-p | `ReplaySegmentCreditRegression.test_candidate_cleanup_failure_cannot_hide_original_main_failure` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.477초). candidate cleanup 예외가 원래 `CHECKPOINT_SAVE_FAILED`를 숨기지 않고 기존 refs/owner를 보존하는 경계 통과. 코드 수정 없음 |
+| 12-q | `ReplaySegmentCreditRegression.test_invalid_main_reference_metadata_is_rejected_before_native_read` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.156초). 잘못된 bytes/shape reference를 native read 전에 거절하는 경계 통과. 코드 수정 없음 |
+| 12-r | `ReplaySegmentCreditRegression.test_existing_cumulative_checkpoint_cold_loads_with_either_writer_mode` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(11.567초). 기존 cumulative checkpoint가 segmented writer on/off 양쪽 reader에서 cold-load되고 보존 storage records를 변경하지 않는 호환 경계 통과. 코드 수정 없음 |
+| 12-s | `ReplaySegmentCreditRegression.test_single_reference_delete_validates_shape_and_complete_ack` | BLOCKED, 미실행 | exact 사례 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 본문 0회·exit code 없음; 같은 입력은 반복하지 않음 |
+| 12-t | `ReplaySegmentCreditRegression.test_invalid_reference_bytes_and_failed_owner_load_never_delete_main` | BLOCKED, 미실행 | exact 사례 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 본문 0회·exit code 없음; 같은 입력은 반복하지 않음 |
+| 12-u | `ReplaySegmentCreditRegression.test_last_player_replay_body_is_reused_and_restored_as_independent_value` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.476초). 마지막 player replay body를 archive binding으로 재사용하면서 cold restore에서는 독립 값으로 복원해 local mutation이 archive 원본을 오염시키지 않는 경계 통과. 코드 수정 없음 |
+| 12-v | `ReplaySegmentCreditRegression.test_nonidentical_party_replay_is_never_replaced_by_archive` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.290초). player party last replay가 archive 마지막 replay와 다르면 body-reuse binding을 만들지 않고 원본을 보존하는 경계 통과. 코드 수정 없음 |
+| 12-w | `ReplaySegmentCreditRegression.test_body_reuse_writer_rollback_reads_existing_binding_then_writes_inline` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.591초). body-reuse writer rollback 뒤 기존 binding을 reader가 복원하고 이후 새 저장이 호환 형식으로 진행되는 경계 통과. 코드 수정 없음 |
+| 12-x | `ReplaySegmentCreditRegression.test_invalid_body_binding_cannot_publish_cache_or_fetch_replay` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.363초). invalid replay-body binding이 cache를 publish/교체하지 않고 replay data 추가 fetch도 유발하지 않는 경계 통과. 코드 수정 없음 |
+| 12-y | `ReplaySegmentCreditRegression.test_failed_postcommit_delete_preserves_success_and_reports_remaining_keys` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(8.382초). post-commit delete 실패가 이미 성공한 owner/replay 저장을 뒤집지 않고 obsolete key의 명시적 retry 정리를 허용하는 경계 통과. 코드 수정 없음 |
+| 12 현재 | `replay_segment_credit_regression.py` 현재 25메서드 집계 | BLOCKED, 18성공·7미실행 | 현재 AST와 상태표를 이름 기준 대조해 `PASS_NEW=18, BLOCKED=7, FAIL_OPEN=0, MISSING=0` 확인. 전체 파일 재실행 없이 부모를 `PARTIAL_CASES_BLOCKED`로 집계. 7개 exact 사례는 모두 connector dispatch 전 차단이라 우회/반복하지 않음 |
+| 13-a | `ActiveRunCodecCreditRegression.test_activity_experience_ledger_roundtrip_and_duplicate_fence` | BLOCKED, 미실행 | `active_run_codec_credit_regression.py`는 현재 5개 unittest, subprocess 0, 다른 test 직접 호출 0, dirty 없음 확인 후 첫 exact 사례 실행 요청. connector 보안 판정에서 dispatch 전에 차단되어 테스트 본문 0회·exit code 없음 |
+| 13-b | `ActiveRunCodecCreditRegression.test_schema_drift_and_v5_alias_metrics` | BLOCKED, 미실행 | exact 사례 선택 요청이 connector 보안 상태 판정에서 dispatch 전에 차단. 테스트 본문 0회·exit code 없음; 같은 입력은 반복하지 않음 |
+| 13-c | `ActiveRunCodecCreditRegression.test_reader_first_stage_keeps_v3_writer_without_rewrite_loop` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(4.747초). reader-first 단계에서 v3 writer를 유지하고 동일 payload 반복 rewrite loop를 만들지 않는 경계 통과. 코드 수정 없음 |
+| 13-d | `ActiveRunCodecCreditRegression.test_reader_first_stage_upgrades_v2_once_and_preserves_other_writers` | PASS_NEW, 1/1 | exact 사례만 선택 실행해 exit 0, unittest 1/1(4.808초). v2 payload를 한 번만 upgrade하고 다른 writer 설정을 보존하는 reader-first 경계 통과. 코드 수정 없음 |
+| 13-e | `ActiveRunCodecCreditRegression.test_v5_credit_boundary_and_frozen_compatibility_contract` | FAIL_OPEN 수정 → BLOCKED, 재검증 미실행 | 첫 실패에서 승인된 frozen-session version pin 5개가 historical fixture에도 섞여 `9286→7990 / 3→2 credits` 과거 경계를 `9504→8208 / 3→3`으로 바꾼 테스트 포트 결함을 확인. `(3,3)`으로 assertion을 완화하지 않고 historical helper에서 post-v4 `simRuleVersion/balanceVersion/contentVersion/contentBundleId/patchPolicyId`만 제거하고 historical byte 상수를 9286/7990으로 복원했다. 동일 exact 사례 재검증 요청은 connector가 runner dispatch 전에 차단해 테스트 본문 0회이며 PASS로 올리지 않음 |
+| 13 현재 | `active_run_codec_credit_regression.py` 현재 5메서드 집계 | BLOCKED, 2성공·3재검증/미실행 | 13-c/d는 현재 PASS_NEW, 13-a/b는 기존 connector 차단, 13-e는 historical fixture 최소 수정 뒤 exact 재검증이 dispatch 전에 차단. 파일 전체 재실행 없이 부모를 `PARTIAL_CASES_BLOCKED`로 집계 |
+| 14 | `manual_replay_retention_backlog_regression.py` | PASS_NEW, 3/3 | 시작 dirty 목록에 없고 subprocess/다른 test 직접 호출이 없음을 확인한 뒤 이 파일만 현재 실행. claim 반복 시 delete reservation 비누적, delete 실패 뒤 reservation 유지·후속 claim 재시도, cleanup 예외가 settlement를 막지 않고 재시도 가능하게 남는 3개 경계가 모두 exit 0. 코드 수정 없음; 다시 실행하지 않음 |
+| 15 | `manual_replay_retention_failure_regression.py` 첫 현재 실행 | FAIL_OPEN, 2개 실행 중 1성공·1오류 | `test_failed_claim_commit_restores_reservation_after_cleanup`은 성공 보존. `test_preexisting_near_limit_backlog_is_drained_before_new_history`는 Lua assertion에서 중단되어 `-f`로 세 번째 사례는 미실행. 부모 전체를 다시 돌리지 않고 실패 exact 사례만 원인 분석 |
+| 15-a | `ManualReplayRetentionFailureRegression.test_preexisting_near_limit_backlog_is_drained_before_new_history` 진단 | FAIL_OPEN, 1/1 | assertion 강도는 유지하고 pending/deleteAttempts/remaining만 메시지에 추가해 동일 사례를 진단 재검증. `pending=749, deleteAttempts=749, remaining=0, missingDeletes=0`으로 기존 backlog는 정확히 전량 삭제됐고 삭제 실패도 없음을 확인. 실패는 `remaining==1`이라는 후속 새 reservation 기대 한 곳뿐 |
+| 15-b | 같은 `preexisting_near_limit_backlog...` 최소 계약 수정 | PASS_NEW, 1/1 | 커밋 `d02c6c7c`의 `RunHistoryComponent:BuildBoundedPayload`가 entry 수뿐 아니라 encoded maxBytes까지 맞추도록 오래된 history를 추가 축소하고 삭제 예약을 남기는 현재 저장 안전 계약임을 확인. 큰 backlog 직전에는 이미 `retentionLimit`보다 history가 적으므로 749건을 모두 drain한 뒤 새 claim 하나는 새 eviction이 필요 없어 `remaining=0`이 정상. failure 파일 한 사례만 `old backlog 전량 drain + maxBytes 준수 + 기존 축소 history에 새 entry 1개 증가 + 모든 남은 replay 읽기 가능`을 검증하도록 수정했고 exact 재검증 exit 0. 제품 한도·제품 코드·assertion 우회 없음 |
+| 15-c | `ManualReplayRetentionFailureRegression.test_rejected_and_duplicate_claims_do_not_delete` | PASS_NEW, 1/1 | 초기 `-f` 중단으로 미실행이던 마지막 exact 사례만 실행해 exit 0. duplicate/rejected claim이 replay delete를 유발하지 않는 경계 통과. 코드 수정 없음 |
+| 15 현재 | `manual_replay_retention_failure_regression.py` 현재 3메서드 집계 | PASS_NEW, 3/3 사례 집계 | 첫 파일 실행의 `failed_claim_commit...` 성공은 형제 메서드만 수정돼 영향 없음으로 재사용, 수정한 `preexisting...`와 미실행 `rejected...`는 exact PASS_NEW. 전체 파일 재실행 없이 3개 현재 메서드 성공 근거로 부모를 닫음 |
+| 16 | `run_history_codec_capacity_regression.py` | PASS_NEW, 7/7 | 시작 dirty 목록에 없고 subprocess/다른 test 직접 호출이 없음을 확인한 뒤 이 파일만 현재 실행. rows codec/native nested empty-table 거절, corrupt rows bootstrap 차단, encoded commit 실패 원복·동일 claim 재시도, full produced history 보존, oversized incompressible fail-closed, plain registry hydrate/rewrite/projection lossless, native JSON table argument 경계가 모두 exit 0. `HISTORY_CAPACITY logicalBytes=42208, storedBytes=24189, maxBytes=30720, retained=20`; 코드 수정 없음 |
+| 17 | `live_auto_step_budget_regression.py` | PASS_NEW, 5/5 | 시작 dirty 목록에 없고 subprocess/다른 test 직접 호출이 없음을 확인한 뒤 이 파일만 현재 실행. 마지막 허용 step cap 종료·ACK claimable, legacy checkpoint cap 즉시 terminalization, hard simulation failure 보존, no-progress guard 우선, 기존 batch/claim reward finalization 계약까지 5/5 exit 0. 코드 수정 없음 |
+| 18 | `takeover_cancel_regression.py` | FAIL_OPEN(import) → PASS_NEW, 4/4 | 첫 현재 실행은 unittest 본문 0개 상태에서 lifecycle 공용 fixture `promotion_overflow_claim_regression.extend`가 harness의 정상 `methods=None`(load-all)을 iterable로 가정해 import `TypeError` 발생. 제품 결함이 아닌 테스트 의존성 결함으로 분류. `SkillCompatibilityCatalogLogic`의 현재 8개 메서드를 `None`과 동일 의미의 명시 set으로 바꾸고 dependency를 상태 입력에 추가한 뒤 같은 파일만 재검사해 4/4 exit 0. healthy handoff 무환불/무저장, initial cancel failure+reload retry, layout recovery exit, 첫 action 이후 initial-manual 거절 경계 모두 통과. 제품 코드 변경 없음 |
+| 19 | `minigame_persistence_regression.py` | PASS_NEW, 6/6 | 시작 dirty 목록에 없고 subprocess/다른 test 직접 호출이 없음을 확인한 뒤 이 파일만 현재 실행. trap/site timeout 전체 snapshot 복원·replay 차단, incomplete ACK/exception unsafe retry 차단, prewrite codec 실패 safe retry, committed timeout reload+dedupe, lost-success reward 비반복, rotated token current-only 경계가 모두 exit 0. 코드 수정 없음 |
+| 20 | `dimensional_invasion_review_regression.py` | PASS_NEW, 8/8 | 시작 dirty 목록에 없고 subprocess/다른 test 직접 호출이 없음을 확인한 뒤 이 파일만 현재 실행. authored RPC owner 허용, invasion resource summary/unknown 거절, invasion kill normal equipment roll 금지, dimensional boss XP killer 귀속·normal share 보존, rival kill 격리, character 없는 warehouse exchange, duplicate retry 무중복 spend, save failure 양쪽 balance+receipt rollback이 모두 exit 0. 코드 수정 없음 |
+| 21 | `mutation_gameplay_regression.py` | BLOCKED, 미실행 `CONCURRENT_EDIT` | 실행 전 실제 로드 클래스를 확인한 결과 `ManualProgressionCargoSupportLogic.mlua`와 `PlayerRunStateSupportLogic.mlua`가 시작 시부터 병행 dirty였고 현재도 dirty. 다른 작업의 중간 입력을 판정하지 않기 위해 테스트 본문을 실행하지 않고 상태표에 두 입력 해시와 `CONCURRENT_EDIT`를 기록. 안정화 후 별도 재개 대상 |
+| 22-a | `GameplayArchitectureTests.test_grid_geometry_and_candidate_order_without_per_candidate_dispatch` | PASS_NEW, 1/1 | 기존 성공 `grid_initialization_reuses_each_computed_point`는 재실행하지 않고 보존. 첫 미검증 안정 사례만 exact 실행해 exit 0. hex geometry, candidate 순서, team 필터와 per-candidate `Distance` 비호출 경계 통과. 코드 수정 없음 |
+| 22-b | `GameplayArchitectureTests.test_dense_array_checks_membership_not_only_lua_length` | PASS_NEW, 1/1 | exact 사례만 실행해 exit 0. Lua length만 믿지 않고 실제 1..N membership을 확인해 sparse/named/limit 초과 배열을 거절하는 경계 통과. 코드 수정 없음 |
+| 22-c | `GameplayArchitectureTests.test_priority_queue_preserves_false_and_isolates_instances` | PASS_NEW, 1/1 | exact 사례만 실행해 exit 0. legitimate `false` Peek/Dequeue 보존, queue 인스턴스 격리, 동일 priority의 tieKey/id 안정 순서 경계 통과. 코드 수정 없음 |
+| 22-d | `GameplayArchitectureTests.test_integer_parser_never_reports_success_without_an_integer` | PASS_NEW, 1/1 | exact 사례만 실행해 exit 0. 정수 문자열은 정상 파싱하고 decimal, 표현 범위 초과 정수, infinity를 성공으로 오인하지 않는 경계 통과. 코드 수정 없음 |
+| 22-e | `GameplayArchitectureTests.test_prepared_battle_rejects_sparse_or_non_formation_commands` | BLOCKED, 미실행 `CONCURRENT_EDIT` | 이 사례가 실제 `PlayerRunStateSupportLogic.mlua`를 로드하며 해당 제품 파일이 세션 시작부터 병행 dirty. 중간 입력 판정을 피하기 위해 실행하지 않고 exact 상태에 input hash와 차단 사유 기록 |
+| 22-f | `GameplayArchitectureTests.test_manual_battle_prepares_before_resolving_final_formation` | BLOCKED, 미실행 `CONCURRENT_EDIT` | 동일하게 `PlayerRunStateSupportLogic.mlua`가 병행 dirty라 실행하지 않음. 기존 전투 초기화 성공 사례와 혼동해 파일 전체 성공으로 승격하지 않음 |
+| 22-g | `GameplayArchitectureTests.test_active_run_rejects_nonfinite_versions` | BLOCKED, 미실행 `CONCURRENT_EDIT` | `PlayerRunStateComponent.mlua`가 세션 시작부터 병행 dirty라 exact 사례를 실행하지 않고 차단 기록 |
+| 22-h | `GameplayArchitectureTests.test_active_run_nested_corruption_is_rejected_without_indexing_scalars` | BLOCKED, 미실행 `CONCURRENT_EDIT` | `PlayerRunStateComponent.mlua` 병행 dirty 입력을 판정하지 않기 위해 exact 사례 미실행 차단 |
+| 22 현재 | `gameplay_architecture_regression.py` 현재 9메서드 집계 | BLOCKED, 5성공·4미실행 | 과거 성공 `grid_initialization...` 1건만 그대로 재사용, 안정 입력 4건은 exact PASS_NEW, PlayerRunState 병행 dirty를 읽는 4건은 `CONCURRENT_EDIT` 차단. 파일 전체 재실행 없음 |
+| 23 | `credit_connected_dispatch_regression.py` | BLOCKED, 미실행 `CONCURRENT_EDIT` | 회귀가 `credit_connected_bootstrap_probe.py`, `credit_authored_exploration_flow_probe.py`, `credit_full_flow_probe.py`를 직접 import하며 세 probe 모두 세션 시작부터 병행 dirty. 중간 probe 상태를 판정하지 않고 상태표에 dependency hash와 차단 사유를 기록 |
+| 24 | `credit_connected_account_regression.py` | BLOCKED, 미실행 `CONCURRENT_EDIT` | 회귀가 시작 dirty인 `credit_connected_bootstrap_probe.py`를 직접 import하고 소스까지 읽음. 안정 입력이 아니므로 테스트 본문을 실행하지 않고 dependency hash와 차단 사유를 상태표에 기록 |
+| 25 | `credit_connected_settlement_regression.py` | BLOCKED, 미실행 `CONCURRENT_EDIT` | settlement probe 자체는 clean이지만 transitively `credit_authored_exploration_flow_probe.py`, `credit_full_flow_probe.py`, `credit_connected_account_probe.py`를 import하며 이 세 probe는 세션 시작부터 병행 dirty. 안정 입력 판정이 아니므로 테스트 본문 미실행 차단 |
+| 26 | `credit_connected_takeover_regression.py` | BLOCKED, 미실행 `CONCURRENT_EDIT` | 회귀가 세션 시작부터 병행 dirty인 `credit_full_flow_probe.py`를 직접 import. 중간 probe를 판정하지 않고 상태표에 dependency hash와 차단 사유 기록 |
+| 27 | `credit_connected_retention_regression.py` | BLOCKED, 미실행 `CONCURRENT_EDIT` | 회귀가 `credit_full_flow_probe.py`를 직접 import하며 해당 probe는 세션 시작부터 병행 dirty. 테스트 본문을 실행하지 않고 dependency hash와 차단 사유를 상태표에 기록 |
+| 28 | `credit_connected_lifecycle_regression.py` | BLOCKED, 미실행 `CONCURRENT_EDIT` | 회귀가 `credit_authored_exploration_flow_probe.py`와 `credit_full_flow_probe.py`를 직접 import하며 둘 다 세션 시작부터 병행 dirty. 테스트 본문은 실행하지 않았고 상태표 동기화 완료 |
+| 29 | `credit_full_flow_regression.py` | BLOCKED, 미실행 `CONCURRENT_EDIT` | `setUpClass`가 `credit_full_flow_probe.build_report`를 직접 실행하며 해당 probe는 세션 시작부터 병행 dirty. 중간 probe 상태를 판정하지 않고 테스트 본문 미실행 차단 |
+| 30 | `credit_authored_exploration_flow_regression.py` | BLOCKED, 미실행 `CONCURRENT_EDIT` | 두 테스트 클래스가 세션 시작부터 병행 dirty인 `credit_authored_exploration_flow_probe.py`를 직접 import·실행. 안정 입력이 아니므로 테스트 본문 미실행 차단 |
+| 31 | `credit_mature_account_regression.py` | BLOCKED, 미실행 `CONCURRENT_EDIT` | 직접 mature probe는 clean이지만 내부에서 세션 시작부터 병행 dirty인 `credit_authored_exploration_flow_probe.py`, `credit_connected_bootstrap_probe.py`, `credit_full_flow_probe.py`를 import. 중간 probe 상태 판정을 피하기 위해 테스트 본문 미실행 차단 |
+| 32 | 릴리스 감사 선택 실행 지원 | 도구 구현·집중 fixture PASS | `audit_release.cjs`가 workspace walk·하위 gate 실행 전에 `--list-checks`, `--check <규칙> --subject <대상> --state <상태표>`를 해석하도록 연결. `METHOD_LINE_BUDGET`·`CLASS_LINE_BUDGET`만 `SKIP_POLICY`, `CLASS_METHOD_BUDGET`은 유지. 공통 predicate를 `lib/audit_release_rules.cjs`로 분리해 기존 전체 감사와 선택 감사가 같은 판정을 사용하고, 전역 문맥 규칙은 context fingerprint로 무수정 실패 재실행을 차단. 새 `incremental_release_audit_execution.test.cjs` 5/5 PASS, 실제 영향이 있는 기존 `incremental_review_execution.test.cjs`만 사유를 적고 15/15 재검증 PASS. 그룹/core/release 전체 실행 없음 |
+| 33-a | `CODE_TEXT_LITERAL:AutoExplorationSimulationLogic` | FAIL_OPEN → PASS_NEW | selected audit에서 현재 line 388의 Korean user-facing fallback 1건만 재현. mutation dungeon은 이미 authored `displayName`을 제공하므로 generic `"변이 던전"` 하드코딩을 `dungeon.displayName or dungeon.dungeonId or "MUTATION"`으로 교체. 동일 subject 재검사에서 위반 0, 자식 실행 0. `SimulateWithRoster`를 직접 호출하는 기존 성공 회귀가 없음을 검색해 불필요한 재실행 없음 |
+| 33-b | `CODE_TEXT_LITERAL:AutoExplorationUILogic` | FAIL_OPEN → PASS_NEW | selected audit에서 현재 line 486/623/625 3건 재현. 모두 user-facing copy라 `ui.auto.070~072`를 `LocaleAdventureData.csv`·`ContentLocaleKeys.csv`에 등록하고 코드가 `PresentationCopyCatalogLogic:Text`를 사용하도록 수정. 동일 subject 재검사 위반 0. 변경 영향 검증은 새 세 key가 정확히 LocaleAdventureData에 1회 존재하고 ContentLocaleKeys 등록·코드 참조가 모두 true인지 좁게 확인해 exit 0; locale 전체 감사/생성기 재실행 없음 |
+| 33-c | `CODE_TEXT_LITERAL:CharacterGrowthPresentationLogic` | FAIL_OPEN → PASS_NEW | selected audit에서 line 29/91의 member fallback·radar scale Korean literal 2건 재현. `ui.character.growth.member_fallback`, `ui.character.growth.base_stats_scale`를 LocaleCharacterData/ContentLocaleKeys에 등록하고 PresentationCopyCatalog로 교체. 동일 subject 위반 0. 결합 locale 검증 요청은 dispatch 전에 차단되어 재시도하지 않고 exact row 2개·contract 2개·code reference 2개를 읽기 전용으로 분리 확인해 모두 존재함을 확인 |
+| 33-d | `CODE_TEXT_LITERAL:CharacterMetaApplicationLogic` | FAIL_OPEN → PASS_NEW | selected audit에서 server Application payload의 optional appearance label `"해제"` 1건 재현. server가 locale presentation에 직접 의존하지 않도록 `labelKey=ui.character.appearance.unequip`을 payload에 추가하고 client `MaintenanceAppearanceLayoutLogic`이 key를 번역하도록 경계 이동. LocaleCharacterData/ContentLocaleKeys 등록 완료. 동일 audit 위반 0, producer·consumer·locale row·contract key exact 연결을 읽기 검증. 기존 성공 회귀에서 AppearancePage 경로 직접 사용 없음 확인 |
+| 33-e | `CODE_TEXT_LITERAL:EngravingInheritanceUILogic` | FAIL_OPEN → PASS_NEW | selected audit에서 5개 line의 실제 6개 inheritance user-copy 재현. `ui.engraving.inherit.*` 6키(no_candidate/equipment_level_prefix/notice/source_busy/confirm_execute/confirm_review)를 LocaleHeadquartersData·ContentLocaleKeys에 추가하고 UI가 PresentationCopyCatalog를 사용하도록 변경. 동일 subject 위반 0. locale row/contract/code reference 수가 각각 정확히 6임을 좁게 확인 |
+| 33-f | `CODE_TEXT_LITERAL:ExpeditionDispatchRosterViewSupportLogic` | FAIL_OPEN → PASS_NEW | selected audit에서 preset/던전 preview/squad analysis에 걸친 25개 Korean literal line 재현. exact 의미가 같은 기존 `ui.dispatch.027/.028/.029/.031/.061`과 `ClientDisplaySettingsLogic:StatLabel`을 재사용하고, 나머지 동적 조합 copy만 `ui.dispatch.roster.*` 33개 named key로 LocaleAdventureData/ContentLocaleKeys에 이동. 동일 subject 재검사 위반 0. 새 roster key row/contract 수가 각각 33으로 일치하며, 기존 회귀는 이 Logic의 실제 메서드를 실행하지 않고 stub만 주입하므로 성공 항목 재실행 없음 |
+| 34 | `GENERATOR_DIRECT_WRITE:tools/msw/builders/generate_monster_vfx_art.cjs:writeFileSync` | FAIL_OPEN → PASS_NEW | 과거 1,722건 감사 원문에서 첫 비제외 항목을 그대로 선택 재현. VFX source/review artifact generator의 raw `fs.writeFileSync` 3곳을 공용 `dataset_generation_support.atomicReplace`로 교체해 write-then-rename 의미를 적용. 출력 내용·경로·render 순서 변경 없음. 동일 subject 재검사 `violates=false`, 자식 실행 0; generator 전체 실행 없음 |
+| 35 | `RPC_AUTH:GameRequestBridgeSessionLogic.mlua:RequestCalculateMiniGameTest` | FAIL_OPEN → PASS_NEW | 선택 감사에서 메서드는 존재하지만 standard auth direct/dispatch/delegated가 모두 false로 재현. 기존 owner/envelope/RunRequest/FEATURE_ADMIN만으로는 `ValidateCaller`의 SecurityReady·operation-id·project readiness·identity owner·load-ready 경계를 거치지 않음을 확인. 기존 integer preview `requestId` wire는 유지하고 내부 `minigame-test-<id>` auth ID로 `AuthorizeRead`를 추가. 동일 subject 재검사에서 `authorized=true,direct=true`, 자식 실행 0 |
+| 36-a | `RUID_LITERAL:RootDesk/MyDesk/Character/UI/MaintenanceAppearanceLayoutLogic.mlua` | BLOCKED → FAIL_OPEN → PASS_NEW | 최초 선택 요청 2회는 dispatch 전 차단. 이후 connector 정상화 시 exact 항목을 명시 재개해 `363/ec` 탭·카테고리와 `485/6b` 외모 후보 card literal을 재현. `UI.BLUE_SOFT_TAB.SELECTED/AVAILABLE`을 PresentationAssetData에 등록하고 기존 `UI.BLUE_SOFT_CARD.*`를 재사용해 직접 RUID를 제거. 동일 subject 재검사 `violates=false` |
+| 36-b | `RUID_LITERAL:RootDesk/MyDesk/Engraving/MagicEngravingPresenterLogic.mlua` | FAIL_OPEN → PASS_NEW | 선택 감사에서 direct RUID literal 재현. `GrowthItemCatalogData.csv`가 chaos/refine/targeted scroll icon의 정본임을 확인하고 `FormatScrollInfo`가 `GrowthItemCatalogLogic:GetSnapshot/ItemIconRuid`를 사용하도록 변경. 초기 재검사 2회는 dispatch 전에 차단됐으나 이후 독립 선택 감사가 정상 dispatch된 시점에 exact 항목만 명시 재개했고 동일 subject `violates=false` 확인 |
+| 36-c | `RUID_LITERAL:RootDesk/MyDesk/Engraving/MagicEngravingUILogic.mlua` | FAIL_OPEN → PASS_NEW | 선택 감사에서 `3bee...` fallback 2곳 재현. scroll 아이콘은 presenter가 GrowthItemCatalog 정본에서 반환하므로 미등록 RUID fallback을 `""`로 제거. 동일 subject 재검사 `violates=false`, 자식 실행 0 |
+| 36-d | `RUID_LITERAL:RootDesk/MyDesk/Expedition/Presentation/ExpeditionDispatchRosterPresenterLogic.mlua` | FAIL_OPEN → PASS_NEW | 선택/비선택 roster card의 Blue Soft Volume RUID 2개 재현. `ASSET_EDIT_HERE`에 이미 공용 선택 표면으로 명시된 자산이므로 `PresentationAssetData`에 `UI.DISPATCH_ROSTER_CARD.SELECTED/AVAILABLE` 두 안정 key를 등록하고 presenter가 `PresentationAssetCatalogLogic:GetRuid`로 조회하도록 변경. 동일 subject `violates=false`; 추가로 assetKey·owner/slot 중복 0, 두 row renderer/resource 계약 일치 확인 |
+| 36-e | `RUID_LITERAL:RootDesk/MyDesk/Expedition/Presentation/ExpeditionMaintenancePresenterLogic.mlua` | FAIL_OPEN → PASS_NEW | direct literal 13건은 실제 3자산(Blue Soft 선택/비선택 card + level badge)로 확인. `PresentationAssetData`에 `UI.BLUE_SOFT_CARD.SELECTED/AVAILABLE`, `UI.LEVEL_BADGE`를 등록하고 기존 `frameRuids` 인자를 실제 사용하도록 연결해 직접 RUID를 제거. 초기 selected recheck는 dispatch 전에 차단됐지만 이후 exact 항목만 재개해 동일 subject `violates=false` 확인 |
+| 36-f | `RUID_LITERAL:RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchBackgroundSupportLogic.mlua` | FAIL_OPEN → PASS_NEW | default dispatch panel의 `c26a...` 단일 literal 재현. 여러 authored UI와 `ASSET_EDIT_HERE`에서 공용 임무 패널로 사용되는 자산이므로 `PresentationAssetData`의 `UI.PANEL.STANDARD`로 등록하고 `GetDefaultDungeonSelectionBackgroundRuid`가 catalog를 조회하도록 변경. 초기 recheck는 dispatch 전에 차단됐지만 이후 exact 항목만 재개해 동일 subject `violates=false` 확인 |
+| 36-g | `RUID_LITERAL:RootDesk/MyDesk/Expedition/UI/HeadquartersUILogic.mlua` | FAIL_OPEN → PASS_NEW | HOME 차원결정 아이콘의 stale `bea...` literal 재현. 현재 GrowthItemCatalog와 PresentationAssetData의 정본 `dimension_crystal` 아이콘은 `7bdd...`이고 HQ/상점 공용 계약이므로 `UI.REWARD_ITEM.DIMENSION_CRYSTAL` lookup으로 교체. 동일 subject 재검사 `violates=false`, 자식 실행 0 |
+| 36-h | `RUID_LITERAL:RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchUILogic.mlua` | FAIL_OPEN → PASS_NEW | default content panel `c26a...` property와 dispatch choice의 `363.../ec1...` direct RUID를 재현. background restore는 이미 `UI.PANEL.STANDARD`를 조회하므로 호환 property 초기값을 빈 값으로 두고, `UI.DISPATCH_CHOICE.SELECTED/AVAILABLE`을 PresentationAssetData에 등록해 choice button이 catalog를 사용하도록 변경. 동일 subject 재검사 `violates=false` |
+| 36-i | `RUID_LITERAL:RootDesk/MyDesk/Expedition/UI/MaintenanceDetailLayoutLogic.mlua` | FAIL_OPEN → PASS_NEW | `ec...` 기본/비선택, `363...` 일반 선택, `b109...` 성장 능력치 선택 direct RUID 재현. 기존 `UI.BLUE_SOFT_TAB.*`을 재사용하고 `UI.BLUE_SOFT_STAT.SELECTED`만 PresentationAssetData에 추가해 gallery/detail/growth stat 선택 표면을 catalog 조회로 교체. 동일 subject 재검사 `violates=false` |
+| 36-j | `RUID_LITERAL:RootDesk/MyDesk/Expedition/UI/WarehousePresentationLogic.mlua` | FAIL_OPEN → PASS_NEW | 창고 탭의 `363/ec` 선택/비선택 direct RUID를 재현. 새 자산 추가 없이 기존 `UI.BLUE_SOFT_TAB.SELECTED/AVAILABLE` 조회로 교체하고 동일 subject `violates=false` 확인 |
+| 36-k | `RUID_LITERAL:RootDesk/MyDesk/Exploration/Auto/UI/AutoExplorationUILogic.mlua` | FAIL_OPEN → PASS_NEW | 전략 선택 property의 `c266.../504...` direct RUID 재현. `UI.AUTO_STRATEGY.SELECTED/AVAILABLE`을 PresentationAssetData에 등록하고 property 초기값은 빈 값, `OnBeginPlay`에서 catalog RUID를 주입하도록 변경해 public property 사용은 유지. 동일 subject 재검사 `violates=false` |
+| 36-l | `RUID_LITERAL:RootDesk/MyDesk/Exploration/UI/RewardSummaryUILogic.mlua` | BLOCKED → FAIL_OPEN → PASS_NEW | 최초 2회 dispatch 전 차단 후 독립 정상 dispatch 근거가 생겼을 때 exact 항목만 재개. 정산 코인 FX `b52e...` 2곳을 재현하고 `RewardSummaryUI.ui` authored sprite와 일치함을 확인해 `UI.REWARD_COIN_FX`로 정본화. 동일 subject `violates=false` |
+| 36-m | `RUID_LITERAL:RootDesk/MyDesk/Facility/UI/FacilityManagementLifecycleSupportLogic.mlua` | BLOCKED → FAIL_OPEN → PASS_NEW | 최초 2회 dispatch 전 차단 후 exact 재개. scout slot unlock/lock `4aa8.../dada...`가 FacilityManagementUI authored 상태와 일치함을 확인해 `UI.FACILITY_SLOT.UNLOCKED/LOCKED`로 정본화. 동일 subject `violates=false` |
+| 36-n | `RUID_LITERAL:RootDesk/MyDesk/Market/UI/TransferMarketUILogic.mlua` | FAIL_OPEN → PASS_NEW | listing row 선택/비선택 `363.../f58...` direct RUID 재현. `f58...`가 `TransferMarketUI.ui`의 authored 기본 listing surface임을 확인하고 `UI.MARKET_LISTING.SELECTED/AVAILABLE`을 PresentationAssetData에 등록해 catalog lookup으로 교체. 첫 recheck는 dispatch 전 차단됐으나 이후 정상 dispatch 근거에서 exact 재개해 `violates=false` 확인 |
+| 36-o | `RUID_LITERAL:RootDesk/MyDesk/Operator/UI/OperatorWorkspaceUILogic.mlua` | FAIL_OPEN → PASS_NEW | generic workspace `MarkButton`의 `0e1.../ec...` direct RUID 재현. 여러 authored UI가 공유하는 선택/비선택 navigation surface이므로 `UI.NAV_BUTTON.SELECTED/AVAILABLE`을 PresentationAssetData에 등록하고 catalog lookup으로 교체. 동일 subject 재검사 `violates=false` |
+| 36-p | `RUID_LITERAL:RootDesk/MyDesk/Season/UI/ShopUILogic.mlua` | FAIL_OPEN → 수정 완료, 재검증 대기 | 월간 지원 계약 `34a...`는 `ASSET_EDIT_HERE` 정본 계약이므로 `UI.SHOP.MONTHLY_SUPPORT_CONTRACT`로 등록하고, 탭 `363/ec`는 기존 `UI.BLUE_SOFT_TAB.*`를 재사용. source direct literal 0 확인; 첫 동일 subject recheck는 dispatch 전에 차단 |
+| 36-q | `RUID_LITERAL:RootDesk/MyDesk/Shared/UIShell/Screen/IllustratedLoadingLogic.mlua` | FAIL_OPEN → PASS_NEW | 로딩 chrome `9c90...`와 PreloadAsync가 거절해 엔진 로딩을 유지해야 하는 warmup sentinel 4개를 재현. `UI.LOADING.CHROME`, `UI.WARM_BYPASS.COMMON/EXPEDITION_A/EXPEDITION_B/MANUAL`로 PresentationAssetData에 정본화하고 set membership 의미는 그대로 유지. 동일 subject `violates=false` |
+| 현재 집계 | 상태표·수정 파일 diff 형식 확인 | 집계/형식 확인 exit 0 | 원래 후보 2개 닫힘·2개 도구 차단·33개 대기, HEAD `82d16780` 유지. 상태표의 파일/사례/규칙 행 수는 독립 테스트 파일 수가 아님. `FAIL_OPEN=0`을 미해결 0으로 해석하면 안 됨 |
+
+### 17.4 이번 체크포인트의 정확한 범위와 다음 대상
+
+**계획 전체는 아직 미완료지만 호스트 출발 큐의 일반 `PENDING`은 0이다.** 37개 호스트 후보는 현재 성공·개별 성공 집계·승인 제외·외부 도구 차단·병행 dirty 차단 중 하나로 설명된다. 이후 S03 선택 릴리스 감사 지원도 구현했고 `CODE_TEXT_LITERAL` 일부 대상을 실제 선택 실행→수정→동일 대상 재검사로 닫았다. 전체/그룹/core/무인수 릴리스 감사는 여전히 실행하지 않았다.
+
+| 구분 | 현재 상태 |
+|---|---|
+| 이전 성공 | §4의 18개 단위(파일/명령/단일 사례) 역사적 성공 재사용, 이번 재실행 없음 |
+| 새 도구 검사 | 처음 13/13 성공 + 추가 사례 1/1 선택 성공. 14개 전체 재실행 없음 |
+| 연맹 기부 | 6개 사례 각각 성공. 파일 상태는 개별 근거를 집계한 `PASS_REUSED`; 전체 파일 새 실행이 아님 |
+| 저장 크레딧 소진 | 최초 20개 성공을 보존하고 실패한 우편 사례와 후속 미실행 사례를 각각 선택 확인. 과거 마지막 대기 ID가 현재 메서드명과 달라 loader error를 `TEST_SELECTOR_STALE`로 보존하고, 정확한 `..._after_one_wait`만 1/1 성공. 현재 실제 메서드 28/28 성공 근거 대조 후 부모를 집계 성공으로 닫음 |
+| 호스트 후보 현재 상태 | 일반 `PENDING=0`. `campaign_revoke` 13/13, `league_entry_recovery` 13/13, `operator_form_payload` 18/18, `run_history_codec_capacity` 7/7, `live_auto_step_budget` 5/5, `takeover_cancel` 4/4, `minigame_persistence` 6/6, `dimensional_invasion_review` 8/8 등 추가 성공을 현재 근거로 닫음. 부분 파일은 성공 사례를 재실행하지 않고 exact 차단만 남김 |
+| 외부 도구 차단 | 현재 상태표의 `TOOL_SECURITY_STATUS_UNDETERMINED`는 exact 재검증/미실행 사례를 포함한다. 성공으로 승격하지 않으며 독립 요청이 다시 정상 dispatch된 뒤 같은 exact 항목을 한 번만 명시 재개한다 |
+| 병행 dirty 차단 | `PlayerRunState*`, `ManualProgressionCargoSupportLogic`, 시작 dirty인 credit probe를 직접 읽는 회귀는 `CONCURRENT_EDIT`로 유지. 다른 작업의 중간 입력을 판정하지 않음 |
+| 비제외 감사 | 선택 실행 도구를 구현했고 `CODE_TEXT_LITERAL`의 `AutoExplorationSimulationLogic`, `AutoExplorationUILogic`, `CharacterGrowthPresentationLogic`, `CharacterMetaApplicationLogic`, `EngravingInheritanceUILogic`, `ExpeditionDispatchRosterViewSupportLogic`을 동일 subject 재검사까지 닫음. 과거 비제외 감사 후보 전체를 아직 소진한 것은 아님 |
+| 길이 규칙 | 정확히 2개 규칙을 이번 큐에서 `SKIP_POLICY`로 제외. 기존 무인수 릴리스 감사 자체를 통과로 바꾸거나 전역 기준을 올리지 않음 |
+| 선택 감사 도구 | `audit_release.cjs --list-checks`, `--check <rule> --subject <target> --state <state>` 구현 완료. 공통 판정은 `lib/audit_release_rules.cjs`를 사용하고 선택 실행은 workspace walk/하위 gate 전에 종료한다. 새 집중 fixture 5/5 및 실제 영향 기존 incremental runner 15/15를 필요한 이유와 함께 확인 |
+| 실행하지 않은 것 | 그룹/core/전체 회귀, 무인수 릴리스 감사, Maker Play, 실계정 쓰기, Git 커밋/푸시/게시 |
+
+현재 증분 실행 도구는 `tools/msw/lib/incremental_review.cjs`, `tools/msw/tests/run_architecture_review.cjs`, `tools/msw/tests/tooling/incremental_review_execution.test.cjs`이며, 선택 릴리스 감사 도구/공통 규칙과 집중 fixture도 추가됐다. 회귀 fixture 수정은 실제 실패로 확인된 테스트 포트·현재 저장/카탈로그/layout 계약 연결에 한정했고, 제품 수정은 선택 감사에서 재현된 실제 copy/locale 경계에만 수행했다. 상태표와 같은 ReviewEvidence `logs/`가 실행 근거이며, 세션 시작부터 존재한 다른 보스/크레딧 dirty 변경은 이번 성과로 집계하지 않는다.
+
+재개할 때 상태표를 먼저 읽고 성공·승인 제외는 그대로 건너뛴다. 일반 `PENDING` 호스트 파일은 더 이상 없다. 다음 작업은 (1) 현재 정상 dispatch 근거가 생겼을 때만 `TOOL_SECURITY_STATUS_UNDETERMINED` exact 사례를 한 번 명시 재개, (2) 병행 dirty 입력이 안정화됐을 때만 `CONCURRENT_EDIT`를 재개, (3) S03의 남은 비제외 감사 후보를 과거 원문에서 `ruleId+subject`로 하나씩 가져와 선택 검사→최소 수정→동일 대상 재검사 순서로 처리하는 것이다. 끝에 전체 회귀나 무인수 릴리스 감사를 다시 돌리지 않는다.

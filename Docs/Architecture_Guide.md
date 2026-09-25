@@ -1055,6 +1055,8 @@ RunHistory의 저장 형식은 `RUN_HISTORY_ROWS_1`이다. 공용 `PersistenceTe
 
 `AutoSnapshotRetentionLogic.SaveArchive`는 정규화한 정산 상세가 290000바이트를 넘으면 schemaVersion=1 체크포인트 봉투에 원래 기록을 담고 schemaVersion=3 manifest만 기존 archive 키에 저장한다. `LoadArchive`는 manifest를 해석해 기존과 같은 상세를 반환한다. 보존 기간 정리는 청크 삭제 실패 시 manifest를 남겨 재시도한다. 각 분할 기록의 최대 8개 청크 제한은 유지한다.
 
+완료 상세의 준비된 압축 본문이 4,000바이트를 넘으면 `TaggedArchiveWritesEnabled=true`가 같은 청크를 `BatchSetByInfoAndWait`로 저장한다. 새 불변 prefix를 Tag로 사용하고 Version은 빈 문자열로 둔다. schemaVersion=3 manifest의 선택 필드 `taggedDetail=true`는 manifest의 4,000바이트 과금 구간을 높이지 않을 때만 추가한다. `LoadTagged`는 `GetPagesAndWait(prefix)` 한 번으로 같은 참조의 최대 8개 청크를 읽고 예상 키·Tag·Version·전체 크기·코덱을 검증한다. List 실패·불완전 인덱스·예상 밖의 추가 페이지에서는 같은 참조를 기존 Get으로 읽으며, 손상 본문이나 실제 누락을 이전 상태로 대체하지 않는다. List는 Get과 별도 예산이다. 기존 기록·태그 없는 복구 사본·writer 비활성화 이후에도 기존 키 조회가 가능하고, 저장 본문·30초 체크포인트·정리 순서·보관 기간은 유지한다.
+
 정산 응답이 별도 기록의 리플레이를 보충하는 `ClaimAutoFinalizeResponse`에서는 직접·분할 상세 모두 현재 작업 ID와 조회 키를 대조한다. 잘못된 식별자나 다른 작업을 가리키는 참조는 리플레이 게시만 생략하며 기존 정산·요약·저장 원문을 바꾸지 않는다. 이 결합은 결과를 소비하는 Application의 책임이며, 출발 snapshot도 읽는 공통 `LoadArchive`의 저장 형식 계약은 유지한다.
 
 `LoadArchive`와 `DeleteArchive`는 저장된 `detailCheckpoint`의 타입을 호출 직전에 검사한다. 숫자·불리언 등 비테이블 참조는 table 파라미터로 넘기지 않고 각각 nil/기존 청크 삭제 실패 결과로 처리한다. 이때 manifest·청크를 지우거나 잘못된 참조를 정상 기록으로 고쳐 쓰지 않는다.

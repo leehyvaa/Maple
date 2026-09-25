@@ -26,6 +26,7 @@
 
 ## 상시 문서
 
+- [DB 최적화 시도 총정리](DB_Optimization_Summary.md) — 적용·미채택 후보, 동일 조건 비용 비교, 30초 유지 결정과 분당 목표의 검증 범위
 - [any 파라미터 규정](Any_Parameter_Migration.md)
 - [런타임 UI 검증](Runtime_UI_Verification.md)
 - [Maker 실행 성능 조사·참고](Maker_Runtime_Performance.md)

@@ -533,6 +533,8 @@ reader-first 릴리스는 `PersistencePayloadCodecLogic.EnableActiveRunV4Writes=
 
 manifest의 `detailCheckpoint`가 존재하지만 테이블이 아니면 체크포인트 메서드를 호출하지 않는다. 상세 조회는 nil, 보존 기간 정리는 기존 `AUTO_ARCHIVE_CHUNK_DELETE_FAILED`를 반환하며 원본 manifest와 청크는 그대로 둔다. 필드가 없는 기존 직접 기록과 출발 snapshot의 처리 방식은 유지한다.
 
+`TaggedArchiveWritesEnabled=true`의 완료 상세 압축 본문(4,000바이트 초과)은 청크 키·값을 유지하면서 새 prefix를 native Tag로 함께 저장한다(`BatchSetByInfoAndWait`, Version=""). manifest에는 선택 필드 `taggedDetail=true`를 추가하되 직렬화 후 Set 과금 구간이 증가하면 생략한다. 표식이 있으면 동일 prefix의 `GetPagesAndWait` 한 페이지를 사용하고, 정확한 키·태그·빈 버전·재조립 크기와 기존 코덱을 검증한다. List 오류·불완전 조회는 같은 `detailCheckpoint`의 기존 BatchGet으로 대체하며 오래된 참조나 기본값을 사용하지 않는다. 기존 manifest와 태그 메타데이터가 없는 원본 복구 사본도 읽을 수 있다. 과거 기록을 다시 쓰는 마이그레이션은 없으며 만료 시 manifest 조회·청크 삭제·manifest 삭제 계약과 영수증 보관은 유지한다. List 요청은 값 크기에 따른 Get 비용과 구별해 별도로 계측한다.
+
 신규 치료 작업은 `instantGoldCost`를 등록 시 고정한다. 기존 작업은 누락된 견적만 현재 대원 기준으로 계산하며 저장된 비용·종료 시각은 보존한다. 즉시완료는 `Resources`·`PendingJobs`·`Characters`와 사실 outbox를 같은 UoW에서 처리한다. 새 탐험의 `combatDefeatPolicy`는 `schemaVersion=3`, `algorithm=player-combat-injury-v3`, 원인별 `severeChanceBp`를 동결한다. 기존 v1/v2 디코딩·실행은 유지한다.
 
 ### 진단 상세·경제 증거 연결 (2026-09-20)
