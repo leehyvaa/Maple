@@ -25,49 +25,8 @@ for(const r of rows) {
 }
 const manifest={date:'2026-09-21',scope:'SkillSourceData presentation completion; imported source facts unchanged',sourceRows:a.sources.length,newIdentities:cache.rows.length,rows};
 fs.writeFileSync(path.join(root,'Docs/plan/Skill_Presentation_Completion_Mapping.json'),JSON.stringify(manifest,null,2)+'\n');
-const p=path.join(root,'RootDesk/MyDesk/Skill/Catalog/SkillSourceCatalogLogic.mlua');
-let text=fs.readFileSync(p,'utf8').replace(/\r\n/g,'\n');
-if(!text.includes('property table PresentationFallbacks'))text=text.replace('\tproperty boolean IsReady = false','\tproperty table PresentationFallbacks = nil\n\tproperty boolean IsReady = false');
-const quote=s=>JSON.stringify(s);
-const method=`\tmethod table GetPresentationFallback(string sourceSkillId, string sourceSkillKey)
-\t\t-- Reviewed native clips; generated from Docs/plan/Skill_Presentation_Completion_Mapping.json.
-\t\tif self.PresentationFallbacks == nil then
-\t\t\tself.PresentationFallbacks = {
-${rows.map(r=>`\t\t\t\t[${quote(r.id)}] = { ruid = ${quote(r.ruid)}, reference = ${quote(r.reference)}, slot = ${quote(r.slot)}, frameCount = ${r.frameCount} },`).join('\n')}
-\t\t\t}
-\t\tend
-\t\tlocal key = sourceSkillId ~= "" and sourceSkillId or sourceSkillKey
-\t\treturn self.PresentationFallbacks[key]
-\tend
-
-\tmethod table GetPresentationAnimations(string sourceSkillKey)
-\t\tlocal clips = self:GetAnimations(sourceSkillKey)
-\t\tlocal source = self:Get(sourceSkillKey)
-\t\tif source == nil then return clips end
-\t\tlocal fallback = self:GetPresentationFallback(source.sourceSkillId, source.sourceSkillKey)
-\t\tif fallback == nil then return clips end
-\t\tfor _, clip in ipairs(clips) do
-\t\t\tif clip.animationRuid == fallback.ruid then return clips end
-\t\tend
-\t\ttable.insert(clips, { relativePath = fallback.slot == "hit" and "hit/presentation" or "presentation",
-\t\t\tanimationRuid = fallback.ruid, frameCount = fallback.frameCount, presentationReference = fallback.reference })
-\t\treturn clips
-\tend
-
-`;
-const marker='\tmethod table GetSourcePresentation(string sourceSkillKey)';
-if(!text.includes('method table GetPresentationFallback'))text=text.replace(marker,method+marker);
-else text=text.replace(/\tmethod table GetPresentationFallback[\s\S]*?(?=\tmethod table GetSourcePresentation)/,method);
-const replacement=`\t\t-- Preserve real primary clips; fill only an entirely missing playback presentation.
-\t\tif visual.casterRuid == "" and visual.hitRuid == "" and visual.projectileRuid == "" then
-\t\t\tlocal fallback = self:GetPresentationFallback(source.sourceSkillId, source.sourceSkillKey)
-\t\t\tif fallback ~= nil then
-\t\t\t\tif fallback.slot == "hit" then visual.hitRuid = fallback.ruid
-\t\t\t\telse visual.casterRuid = fallback.ruid end
-\t\t\t\tvisual.presentationReference = fallback.reference
-\t\t\tend
-\t\tend
-`;
-text=text.replace(/\t\t-- These legacy active buffs[\s\S]*?(?=\t\t-- Lucky Seven)/,replacement);
-fs.writeFileSync(p,text);
+const csvEscape=value=>'"'+String(value??'').replaceAll('"','""')+'"';
+const fallbackCsv=['fallbackKey,animationRuid,presentationReference,slot,frameCount',
+ ...rows.map(r=>[r.id,r.ruid,r.reference,r.slot,r.frameCount].map(csvEscape).join(','))].join('\n')+'\n';
+fs.writeFileSync(path.join(root,'RootDesk/MyDesk/Data/Catalogs/SkillSourcePresentationFallbackData.csv'),fallbackCsv);
 console.log(JSON.stringify({mapped:rows.length,new:cache.rows.length,rowsCovered:rows.reduce((n,r)=>n+r.keys.length,0)}));

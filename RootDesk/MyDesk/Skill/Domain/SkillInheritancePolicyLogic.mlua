@@ -4,9 +4,9 @@ script SkillInheritancePolicyLogic extends Logic
 	method table BuildCandidates(table character)
 		-- Both the retirement UI and the server use this list; fifth-grade skills stay visible but disabled.
 		local result = {}
-		for _, rule in ipairs(_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(character)) do
-			table.insert(result, { skillId = rule.stageSkillId, source = "UNIQUE", legacyLevel = rule.stage,
-				allowed = rule.stage < 5, reason = rule.stage < 5 and "" or "5등급 고유스킬은 전승할 수 없습니다.",
+			for _, rule in ipairs(_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(character)) do
+				table.insert(result, { skillId = rule.stageSkillId, source = "UNIQUE", legacyLevel = rule.stage,
+					allowed = rule.stage < 5, reason = rule.stage < 5 and "" or _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.unique_grade5"),
 				name = rule.name, sourceSlot = "" })
 		end
 		local grades = { COMMON = 1, RARE = 2, EPIC = 3, LEGENDARY = 4, ULTIMATE = 5 }
@@ -22,10 +22,11 @@ script SkillInheritancePolicyLogic extends Logic
 					or unique ~= nil and unique.stage or (metadata.inheritedLevel or 0)
 				local inherited = metadata.source == "INHERITED"
 				local allowed = level >= 1 and level <= 4 and (monster ~= nil or inherited)
-				table.insert(result, { skillId = unique ~= nil and unique.stageSkillId or id,
-					ownedSkillId = id, source = inherited and "INHERITED" or "SLOT", legacyLevel = level,
-					allowed = allowed, reason = allowed and "" or level >= 5
-						and "5등급 스킬은 장착 중이어도 전승할 수 없습니다." or "전승할 수 없는 스킬입니다.",
+					table.insert(result, { skillId = unique ~= nil and unique.stageSkillId or id,
+						ownedSkillId = id, source = inherited and "INHERITED" or "SLOT", legacyLevel = level,
+						allowed = allowed, reason = allowed and "" or level >= 5
+							and _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.grade5")
+							or _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.unavailable"),
 					name = monster ~= nil and monster.name or unique ~= nil and unique.name or "",
 					sourceSlot = slot, originInstructorId = metadata.originInstructorId or "" })
 			end

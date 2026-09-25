@@ -114,7 +114,9 @@ script MonsterSkillCatalogLogic extends Logic
 	method string Describe(string id)
 		local rule = self:Get(id)
 		if rule == nil then return "" end
-		return rule.monsterName.." · "..(rule.kind == "PASSIVE" and "패시브" or rule.grade == "ULTIMATE" and "궁극" or "액티브")
-			.."\nLv1 기준: "..rule.description.."\n전용 연출: "..rule.visualName.."\n추천 조합: "..rule.synergy.." (추가 시너지 미적용)"
+		local kind = _PresentationCopyCatalogLogic:Text(rule.kind == "PASSIVE" and "skill.kind.passive_short"
+			or rule.grade == "ULTIMATE" and "skill.grade.ultimate" or "skill.kind.active_short")
+		return string.format(_PresentationCopyCatalogLogic:Text("skill.monster.describe"), rule.monsterName, kind,
+			rule.description, rule.visualName, rule.synergy)
 	end
 end
