@@ -46,6 +46,20 @@ script SharedBossEncounterDomainLogic extends Logic
 		return encounters[bossInstanceId]
 	end
 
+	method table GetEncounterForParty(table run, string partyId)
+		-- Finds the active encounter a party is participating in.
+		if run == nil or run.environment == nil or run.environment.bossEncounters == nil or partyId == nil or partyId == "" then
+			return nil
+		end
+		for _, encounter in pairs(run.environment.bossEncounters) do
+			local p = encounter.participantsByParty ~= nil and encounter.participantsByParty[partyId] or nil
+			if p ~= nil and p.active == true then
+				return encounter
+			end
+		end
+		return nil
+	end
+
 	method table EnsureEncounter(table run, string bossInstanceId, table actionContext)
 		-- Creates the boss lifetime record once. Later joins do not reset HP or rewards.
 		actionContext = actionContext or {}
@@ -185,21 +199,116 @@ script SharedBossEncounterDomainLogic extends Logic
 		}
 	end
 
+	method table GetBossUnit(table encounter)
+		-- Finds the canonical boss unit in the runtime units without circular coupling.
+		if encounter == nil then return nil end
+		if encounter.bossUnit ~= nil and (encounter.bossUnit.boss == true or encounter.bossUnit.id == encounter.bossInstanceId) then
+			return encounter.bossUnit
+		end
+		if encounter.runtime ~= nil and encounter.runtime.units ~= nil then
+			for _, unit in ipairs(encounter.runtime.units) do
+				if unit.boss == true or unit.id == encounter.bossInstanceId or (encounter.bossUnitId ~= nil and unit.id == encounter.bossUnitId) then
+					encounter.bossUnit = unit
+					return unit
+				end
+			end
+		end
+		return nil
+	end
+
 	method void BindRuntime(table encounter)
-		-- Points every party unit at the one ledger and the one boss body.
-		if encounter.runtime == nil then return end
-		for _, unit in ipairs(encounter.runtime.units) do
-			if unit.boss == true then encounter.bossUnit = unit end
+		-- Binds runtime pointers in memory for the active session without cyclic self-references.
+		if encounter == nil or encounter.runtime == nil then return end
+		local boss = self:GetBossUnit(encounter)
+		encounter.bossUnit = boss
+		if boss ~= nil then
+			encounter.bossUnitId = boss.id
+			encounter.hp = encounter.hp or boss.hp
+			encounter.maxHp = encounter.maxHp or boss.maxHp
+			boss.hp = encounter.hp
+			boss.maxHp = encounter.maxHp
 		end
-		for _, unit in ipairs(encounter.runtime.units) do
-			unit.contributionLedger = encounter.contributionLedger
-			unit.bossThreatUnit = encounter.bossUnit
+		for _, unit in ipairs(encounter.runtime.units or {}) do
 			unit.bossCombatMode = "SHARED_BOSS"
+			unit.bossInstanceId = encounter.bossInstanceId
+			unit.bossThreatUnitId = encounter.bossUnitId or encounter.bossInstanceId
+			-- Break cyclic table references: do NOT attach object pointers on units.
+			unit.bossThreatUnit = nil
+			unit.contributionLedger = nil
 		end
-		if encounter.bossUnit ~= nil then
-			encounter.bossUnit.hp = encounter.hp or encounter.bossUnit.hp
-			encounter.bossUnit.maxHp = encounter.maxHp or encounter.bossUnit.maxHp
+	end
+
+	method table BuildBossCombatEncounter(table run, table encounter, table party)
+		-- Constructs the authentic boss combat encounter with full skills, stats, and tier scaling.
+		local dungeonId = run ~= nil and (run.dungeonId or (run.manual ~= nil and run.manual.dungeonId)) or "DUN_LOW_FOREST"
+		local gradeOrder = run ~= nil and (run.dungeonGradeOrder or (run.manual ~= nil and run.manual.dungeonGradeOrder)) or 1
+		local themeId = run ~= nil and (run.dungeonTheme or (run.manual ~= nil and run.manual.dungeonTheme)) or "THEME_FOREST"
+		local encounterKind = encounter.bossKind == "DIMENSIONAL" and "DIMENSIONAL_BOSS"
+			or (encounter.bossKind == "HIDDEN" and "HIDDEN_BOSS" or "BOSS")
+		local slotId = 1
+		if encounter ~= nil and encounter.participantsByParty ~= nil and party ~= nil and party.partyId ~= nil then
+			local pInfo = encounter.participantsByParty[party.partyId]
+			if pInfo ~= nil and pInfo.slotId ~= nil then
+				slotId = pInfo.slotId
+			end
 		end
+		local combatEncounter = nil
+		local monsterId = encounter.monsterId
+		if (monsterId == nil or monsterId == "") and _DungeonContentRepositoryLogic ~= nil then
+			local pool = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "BOSS")
+			monsterId = (pool ~= nil and pool[1] ~= nil) and pool[1].monsterId or "MON_LOW_BOSS_01"
+			encounter.monsterId = monsterId
+		end
+		if _DungeonCombatCatalogLogic ~= nil then
+			local eroded = (run ~= nil and run.environment ~= nil and run.environment.invasionActive == true)
+			combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
+				dungeonId, encounterKind, math.max(1, (run ~= nil and run.seed) or 1), gradeOrder, themeId, encounter.monsterId, eroded)
+			if combatEncounter ~= nil and _DungeonExplorationRulesLogic ~= nil and run ~= nil then
+				combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
+					combatEncounter, run.environment, encounterKind, gradeOrder)
+			end
+		end
+		if combatEncounter == nil or combatEncounter.monsters == nil or #combatEncounter.monsters == 0 then
+			local def = (_DungeonCombatCatalogLogic ~= nil and encounter.monsterId ~= nil)
+				and _DungeonCombatCatalogLogic:MonsterDefinition(encounter.monsterId) or nil
+			if def ~= nil and _DungeonCombatCatalogLogic ~= nil then
+				local m = _DungeonCombatCatalogLogic:BuildDungeonMonsterFromDefinition(def,
+					{ monsterId = encounter.monsterId, monsterRole = encounterKind, weight = 1 }, 1, gradeOrder, "")
+				combatEncounter = { kind = encounterKind, monsters = { m } }
+			else
+				combatEncounter = {
+					kind = encounterKind,
+					monsters = { {
+						id = encounter.bossInstanceId,
+						monsterId = encounter.monsterId or "MON_LOW_BOSS_01",
+						boss = true,
+						maxHp = encounter.maxHp or 100,
+						hp = encounter.hp or encounter.maxHp or 100,
+						attack = 30,
+						magic = 30,
+						defense = 10,
+						resist = 10,
+						bookSkillId = "skill_monster_" .. tostring(encounter.monsterId or "MON_LOW_BOSS_01")
+					} }
+				}
+			end
+		end
+		combatEncounter.bossCombatMode = "SHARED_BOSS"
+		combatEncounter.defaultSlotId = slotId
+		local bossMonster = combatEncounter.monsters[1]
+		bossMonster.id = encounter.bossInstanceId or bossMonster.id or "boss"
+		bossMonster.boss = true
+		if encounter.maxHp ~= nil and encounter.maxHp > 0 then
+			bossMonster.maxHp = encounter.maxHp
+		else
+			encounter.maxHp = bossMonster.maxHp
+		end
+		if encounter.hp ~= nil then
+			bossMonster.hp = encounter.hp
+		else
+			encounter.hp = bossMonster.hp or bossMonster.maxHp
+		end
+		return combatEncounter
 	end
 
 	method void EnsureRuntime(table run, table encounter, table party)
@@ -209,32 +318,28 @@ script SharedBossEncounterDomainLogic extends Logic
 			return
 		end
 		local snapshots = party.snapshots or {}
-		local combatEncounter = {
-			kind = "BOSS",
-			bossCombatMode = "SHARED_BOSS",
-			defaultSlotId = encounter.participantsByParty[party.partyId].slotId,
-			monsters = { {
-				id = encounter.bossInstanceId,
-				monsterId = encounter.monsterId,
-				boss = true,
-				maxHp = encounter.maxHp,
-				hp = encounter.hp,
-				attack = 10
-			} }
-		}
+		if _ExplorationPartyHpDomainLogic ~= nil then
+			local plan = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(party, snapshots)
+			if plan ~= nil and plan.ok == true and plan.snapshots ~= nil then
+				snapshots = plan.snapshots
+			end
+		end
+		local combatEncounter = self:BuildBossCombatEncounter(run, encounter, party)
 		local state = nil
 		local initialized = false
-		if _HeadlessCombatLogic ~= nil and #snapshots > 0 then
-			state = _HeadlessCombatLogic:InitializeBattleState(snapshots, combatEncounter, math.max(1, run.seed or 1))
+		if _HeadlessCombatLogic ~= nil and _HeadlessCombatLogic.InitializeBattleState ~= nil and #snapshots > 0 then
+			state = _HeadlessCombatLogic:InitializeBattleState(snapshots, combatEncounter, math.max(1, (run ~= nil and run.seed) or 1))
 			initialized = state ~= nil and state.invalid ~= true
 		end
 		if not initialized then
-			state = self:MinimalRuntime(encounter, run.seed or 1)
+			state = self:MinimalRuntime(encounter, (run ~= nil and run.seed) or 1)
 			self:AppendPartyUnits(encounter, party, state)
 		end
 		encounter.runtime = state
 		if state.maxTicks == nil or state.maxTicks <= 0 then state.maxTicks = 2400 end
 		encounter.limitTick = state.maxTicks
+		encounter.roundStartTick = 0
+		encounter.roundEndTick = state.maxTicks
 		self:StampUnassignedParty(encounter, party)
 		self:BindRuntime(encounter)
 		if initialized and state.cues ~= nil and #state.cues == 0 then
@@ -269,20 +374,29 @@ script SharedBossEncounterDomainLogic extends Logic
 		if runtime == nil then return end
 		local info = encounter.participantsByParty[party.partyId]
 		if info == nil then return end
+		local snapshots = party.snapshots or {}
+		if _ExplorationPartyHpDomainLogic ~= nil then
+			local plan = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(party, snapshots)
+			if plan ~= nil and plan.ok == true and plan.snapshots ~= nil then
+				snapshots = plan.snapshots
+			end
+		end
 		local built = {}
-		if _HeadlessCombatLogic ~= nil and #(party.snapshots or {}) > 0 then
-			built = _HeadlessCombatLogic:BuildUnits(party.snapshots, {
+		if _HeadlessCombatLogic ~= nil and _HeadlessCombatLogic.BuildUnits ~= nil and #snapshots > 0 then
+			built = _HeadlessCombatLogic:BuildUnits(snapshots, {
 				kind = "BOSS", bossCombatMode = "SHARED_BOSS", monsters = {}
 			}) or {}
 		end
 		if #built == 0 then
-			for index, snapshot in ipairs(party.snapshots or {}) do
+			for index, snapshot in ipairs(snapshots) do
+				local maxHp = snapshot.maxHp or 100
+				local curHp = snapshot.currentHpBp ~= nil and math.floor(maxHp * snapshot.currentHpBp / 10000) or (snapshot.currentHp or snapshot.hp or maxHp)
 				table.insert(built, {
 					id = "tmp",
 					team = "PARTY",
-					alive = true,
-					hp = snapshot.currentHp or snapshot.hp or 100,
-					maxHp = snapshot.maxHp or 100,
+					alive = curHp > 0,
+					hp = curHp,
+					maxHp = maxHp,
 					state = "IDLE",
 					statuses = {},
 					shieldStacks = {},
@@ -301,11 +415,14 @@ script SharedBossEncounterDomainLogic extends Logic
 				unit.id = info.participationId .. ":" .. tostring(memberIndex)
 				unit.joinOrder = info.joinOrder
 				unit.spawnTick = runtime.currentTick or 0
-				unit.contributionLedger = encounter.contributionLedger
-				unit.bossThreatUnit = encounter.bossUnit
+				unit.bossCombatMode = "SHARED_BOSS"
+				unit.bossInstanceId = encounter.bossInstanceId
+				unit.bossThreatUnitId = encounter.bossUnitId or encounter.bossInstanceId
+				unit.contributionLedger = nil
+				unit.bossThreatUnit = nil
 				_SharedBossCombatPolicyLogic:PlaceUnit(unit, info.slotId, memberIndex, nil)
 				table.insert(runtime.units, unit)
-				if _HeadlessCombatLogic ~= nil and runtimeOverride == nil then
+				if _HeadlessCombatLogic ~= nil then
 					_HeadlessCombatLogic:EmitBattleSpawnCues({ unit }, runtime.cues)
 				end
 			end
@@ -341,6 +458,9 @@ script SharedBossEncounterDomainLogic extends Logic
 		if not self:IsEnabled(run) then return { ok = false, code = "MODE_DISABLED", joined = false } end
 		local party = run.parties ~= nil and run.parties[partyId] or nil
 		if party == nil then return { ok = false, code = "PARTY_MISSING", joined = false } end
+		if party.snapshots == nil then
+			return { ok = false, code = "SNAPSHOT_INVALID", joined = false }
+		end
 		if party.pendingNodeBattle ~= nil and actionContext.ignoreOtherBattle ~= true then
 			local kind = party.pendingNodeBattle.encounterKind or ""
 			if kind ~= "" and kind ~= "BOSS" and kind ~= "HIDDEN_BOSS" and kind ~= "DIMENSIONAL_BOSS" then
@@ -388,8 +508,16 @@ script SharedBossEncounterDomainLogic extends Logic
 			encounter.combatSerial = (encounter.combatSerial or 0) + 1
 			encounter.state = "ENGAGED"
 			if encounter.runtime ~= nil then
+				local current = encounter.runtime.currentTick or 0
+				local roundDuration = 2400
+				encounter.roundStartTick = current
+				encounter.roundEndTick = current + roundDuration
+				encounter.limitTick = encounter.roundEndTick
+				encounter.runtime.maxTicks = encounter.roundEndTick
+				encounter.runtime.nextTickToProcess = current + 1
 				encounter.runtime.terminal = false
-				encounter.runtime.winner = "TIMEOUT"
+				encounter.runtime.winner = nil
+				encounter.runtime.endTick = nil
 			end
 		end
 		local participationId = encounter.bossInstanceId .. ":c" .. tostring(encounter.combatSerial)
@@ -480,30 +608,138 @@ script SharedBossEncounterDomainLogic extends Logic
 		return rows
 	end
 
-	method table ClaimSharedDropItems(table encounter, integer chanceBp)
-		-- Rolls each shared source once and gives the pool to eligible parties. A second call does not reroll.
-		if encounter == nil then return {} end
-		if encounter.sharedDropItems ~= nil then return encounter.sharedDropItems end
-		local rows = encounter.settlementReceipt ~= nil and encounter.settlementReceipt.rows or self:ScoreLedger(encounter)
-		local weighted = self:WeightedChanceBp(rows, nil, chanceBp or 0)
-		encounter.sharedDropItems = {}
-		if weighted <= 0 then return encounter.sharedDropItems end
-		for _, source in ipairs(encounter.dropSources or {}) do
-			local allocated = self:AllocateIntegerPool(1, rows)
-			local winnerKey = nil
-			for _, allocation in ipairs(allocated.allocations or {}) do
-				if (allocation.quantity or 0) > 0 then winnerKey = allocation.key end
+	method table ClaimSharedDropItems(any arg1, any arg2, any arg3, any arg4)
+		-- Rolls each authored drop entry once across all drop sources and allocates to eligible parties.
+		if arg1 == nil then return {} end
+		local run, encounter, party, isPlayer, chanceBp
+		local callerIsClaimApi = false
+
+		if type(arg1) == "table" and (arg1.bossInstanceId ~= nil or arg1.dropSources ~= nil or arg1.sharedDropSources ~= nil) then
+			encounter = arg1
+			chanceBp = type(arg2) == "number" and arg2 or 10000
+			party = type(arg2) == "table" and arg2 or nil
+		else
+			run = arg1
+			encounter = arg2
+			party = arg3
+			isPlayer = arg4
+			chanceBp = 10000
+			callerIsClaimApi = true
+		end
+
+		if encounter == nil then
+			if callerIsClaimApi then return { ok = false, code = "ENCOUNTER_MISSING", items = {} } end
+			return {}
+		end
+
+		if encounter.sharedDropItems == nil then
+			local rows = encounter.settlementReceipt ~= nil and encounter.settlementReceipt.rows or self:ScoreLedger(encounter)
+			if #rows == 0 and party ~= nil then
+				rows = { { partyId = party.partyId, eligible = true, score = 1 } }
 			end
-			if winnerKey ~= nil then
-				encounter.sharedDropItems[winnerKey] = encounter.sharedDropItems[winnerKey] or {}
-				table.insert(encounter.sharedDropItems[winnerKey], {
-					monsterId = source.monsterId, dropContext = source.dropContext,
-					skillBooksOnly = source.skillBooksOnly == true,
-					battleKey = "shared-boss:" .. tostring(encounter.bossInstanceId),
-					quantity = 1, chanceBp = weighted
-				})
+			encounter.sharedDropItems = {}
+			local sources = encounter.sharedDropSources or encounter.dropSources or {}
+			if #sources > 0 then
+				local hasAnyEntries = false
+				for _, source in ipairs(sources) do
+					local entries = source.entries
+					if entries == nil and _DungeonContentRepositoryLogic ~= nil then
+						entries = _DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", source.dropContext or "BASE")
+					end
+					if entries ~= nil and #entries > 0 then
+						hasAnyEntries = true
+						for entryIndex, entry in ipairs(entries) do
+							if source.skillBooksOnly ~= true or entry.kind == "SKILL_STONE" or entry.itemKind == "SKILL_STONE" then
+								local baseChance = entry.chanceBp or entry.dropChanceBp or chanceBp or 0
+								if baseChance > 0 then
+									local weighted = self:WeightedChanceBp(rows, nil, baseChance)
+									local dropSalt = "shared-drop:" .. tostring(encounter.bossInstanceId) .. ":" .. tostring(source.dropContext or "BASE") .. ":" .. tostring(entry.entryId or entryIndex)
+									local roll = _SettlementRewardPolicyLogic ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(encounter, dropSalt, 10000) or 0
+									if weighted >= 10000 or roll < weighted then
+										local minQ = math.max(1, entry.minQuantity or 1)
+										local maxQ = math.max(minQ, entry.maxQuantity or minQ)
+										local quantity = minQ
+										if maxQ > minQ and _SettlementRewardPolicyLogic ~= nil then
+											quantity = minQ + _SettlementRewardPolicyLogic:StableRewardRoll(encounter, dropSalt .. ":qty", maxQ - minQ + 1)
+										end
+										local allocated = self:AllocateIntegerPool(quantity, rows)
+										for _, alloc in ipairs(allocated.allocations or {}) do
+											if (alloc.quantity or 0) > 0 then
+												local partyId = alloc.key
+												encounter.sharedDropItems[partyId] = encounter.sharedDropItems[partyId] or {}
+												local item = {
+													templateId = entry.templateId or entry.itemTemplateId,
+													kind = entry.kind or entry.itemKind or "MATERIAL",
+													quantity = alloc.quantity,
+													monsterId = source.monsterId,
+													dropContext = source.dropContext,
+													dropKey = dropSalt,
+													battleKey = "shared-boss:" .. tostring(encounter.bossInstanceId),
+													skillBooksOnly = source.skillBooksOnly == true
+												}
+												if entry.kind == "SKILL_STONE" or entry.itemKind == "SKILL_STONE" then
+													item.skillId = string.gsub(item.templateId or "", "^skill_stone%.", "")
+												end
+												table.insert(encounter.sharedDropItems[partyId], item)
+											end
+										end
+									end
+								end
+							end
+						end
+					end
+				end
+
+				if not hasAnyEntries then
+					local weighted = self:WeightedChanceBp(rows, nil, chanceBp or 0)
+					if weighted > 0 then
+						for _, source in ipairs(sources) do
+							local allocated = self:AllocateIntegerPool(1, rows)
+							local winnerKey = nil
+							for _, allocation in ipairs(allocated.allocations or {}) do
+								if (allocation.quantity or 0) > 0 then winnerKey = allocation.key end
+							end
+							if winnerKey ~= nil then
+								encounter.sharedDropItems[winnerKey] = encounter.sharedDropItems[winnerKey] or {}
+								local kind = source.skillBooksOnly and "SKILL_STONE" or "MATERIAL"
+								local templateId = source.skillBooksOnly and "skill_stone.dimensional" or "mat_boss_drop"
+								table.insert(encounter.sharedDropItems[winnerKey], {
+									monsterId = source.monsterId,
+									dropContext = source.dropContext,
+									skillBooksOnly = source.skillBooksOnly == true,
+									battleKey = "shared-boss:" .. tostring(encounter.bossInstanceId),
+									quantity = 1,
+									chanceBp = weighted,
+									kind = kind,
+									templateId = templateId,
+									dropKey = "shared-boss:" .. tostring(encounter.bossInstanceId) .. ":" .. tostring(source.dropContext)
+								})
+							end
+						end
+					end
+				end
 			end
 		end
+
+		if callerIsClaimApi or (party ~= nil and type(arg2) ~= "number") then
+			local claimedItems = {}
+			if party ~= nil then
+				party.sharedBossDropClaimed = party.sharedBossDropClaimed or {}
+				local partyItems = encounter.sharedDropItems[party.partyId] or {}
+				for _, it in ipairs(partyItems) do
+					local claimKey = tostring(it.battleKey or "") .. ":" .. tostring(it.dropKey or it.templateId or "")
+					if party.sharedBossDropClaimed[claimKey] ~= true then
+						party.sharedBossDropClaimed[claimKey] = true
+						table.insert(claimedItems, it)
+						if party.carriedItems ~= nil then
+							table.insert(party.carriedItems, it)
+						end
+					end
+				end
+			end
+			return { ok = true, code = "OK", items = claimedItems }
+		end
+
 		return encounter.sharedDropItems
 	end
 
@@ -519,6 +755,11 @@ script SharedBossEncounterDomainLogic extends Logic
 			actionContext.hp = run.environment ~= nil and run.environment.bossHp or nil
 			actionContext.maxHp = run.environment ~= nil and run.environment.bossMaxHp or nil
 			actionContext.nodeId = party.nodeId
+			if actionContext.monsterId == nil or actionContext.monsterId == "" then
+				local dungeonId = run ~= nil and (run.dungeonId or (run.manual ~= nil and run.manual.dungeonId)) or "DUN_LOW_FOREST"
+				local pool = _DungeonContentRepositoryLogic ~= nil and _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "BOSS") or nil
+				actionContext.monsterId = (pool ~= nil and pool[1] ~= nil) and pool[1].monsterId or (run ~= nil and run.environment ~= nil and run.environment.bossMonsterId) or "MON_LOW_BOSS_01"
+			end
 		elseif actionContext.bossKind == "HIDDEN" and run.environment ~= nil and run.environment.hiddenBoss ~= nil then
 			local hidden = run.environment.hiddenBoss
 			actionContext.hp = hidden.hp
@@ -569,10 +810,24 @@ script SharedBossEncounterDomainLogic extends Logic
 				encounter.bossUnit.targetPartyId = ""
 			end
 		end
-		local party = run.parties[partyId]
-		if party ~= nil then party.bossEngaged = false end
+		local party = run.parties ~= nil and run.parties[partyId] or nil
+		if party ~= nil then
+			party.bossEngaged = false
+			if reason == "DEFEATED" and _ExplorationCombatDefeatDomainLogic ~= nil then
+				local bKey = "shared-boss:" .. tostring(bossInstanceId) .. ":" .. tostring(encounter.combatSerial or 1)
+				local defeatCause = "BOSS_FAILURE"
+				if _AutoExplorationPartyIdentityLogic ~= nil and _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
+					_ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
+						run, party, bKey, "BOSS", defeatCause, { schemaVersion = 1, applied = false })
+				else
+					_ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
+						run, party, bKey, "BOSS", defeatCause, { schemaVersion = 1, applied = false })
+				end
+			end
+		end
 		if forfeitLedger == true and encounter.contributionLedger[partyId] ~= nil then
 			encounter.contributionLedger[partyId].exited = true
+			encounter.contributionLedger[partyId].disqualified = true
 		end
 		if self:CountActive(encounter) == 0 and encounter.state == "ENGAGED" then
 			self:EndRound(run, encounter, "NO_PARTICIPANTS")
@@ -582,8 +837,16 @@ script SharedBossEncounterDomainLogic extends Logic
 		return { ok = true, code = "DETACHED", activeCount = self:CountActive(encounter) }
 	end
 
-	method void EndRound(table run, table encounter, string reason)
+	method void EndRound(table runOrEncounter, table encounterOrReason, string reason)
 		-- Closes a combat round without healing the boss or clearing the lifetime ledger.
+		local run = runOrEncounter
+		local encounter = encounterOrReason
+		if encounter == nil or type(encounter) == "string" then
+			encounter = runOrEncounter
+			reason = encounterOrReason
+			run = nil
+		end
+		if encounter == nil then return end
 		if encounter.runtime ~= nil then
 			local kept = {}
 			for _, unit in ipairs(encounter.runtime.units or {}) do
@@ -608,19 +871,27 @@ script SharedBossEncounterDomainLogic extends Logic
 				end
 			end
 		end
-		for slot = 1, self.MaxSlots do encounter.slots[slot] = "" end
-		for partyId, info in pairs(encounter.participantsByParty) do
-			if info.active == true then
-				info.active = false
-				info.state = reason or "ROUND_END"
-				local party = run.parties[partyId]
-				if party ~= nil then party.bossEngaged = false end
+		for slot = 1, self.MaxSlots do
+			if encounter.slots ~= nil then encounter.slots[slot] = "" end
+		end
+		if encounter.participantsByParty ~= nil then
+			for partyId, info in pairs(encounter.participantsByParty) do
+				if info.active == true then
+					info.active = false
+					info.state = reason or "ROUND_END"
+					if run ~= nil and run.parties ~= nil then
+						local party = run.parties[partyId]
+						if party ~= nil then party.bossEngaged = false end
+					end
+				end
 			end
 		end
 		if encounter.bossUnit ~= nil then encounter.bossUnit.partyThreat = {} end
 		encounter.state = "IDLE"
-		self:ProjectHp(run, encounter)
-		self:ReleaseMovement(run, encounter)
+		if run ~= nil then
+			self:ProjectHp(run, encounter)
+			self:ReleaseMovement(run, encounter)
+		end
 		log("DE-BOSS ROUND_END id=" .. tostring(encounter.bossInstanceId) .. " reason=" .. tostring(reason)
 			.. " hp=" .. tostring(encounter.hp))
 	end
@@ -632,6 +903,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		for _, encounter in pairs(encounters) do
 			if encounter.state ~= "DEFEATED" and encounter.contributionLedger[partyId] ~= nil then
 				encounter.contributionLedger[partyId].exited = true
+				encounter.contributionLedger[partyId].disqualified = true
 			end
 			local info = encounter.participantsByParty[partyId]
 			if info ~= nil and info.active == true then
@@ -645,7 +917,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		local rows = {}
 		local sumD, sumT, sumH = 0, 0, 0
 		for partyId, row in pairs(encounter.contributionLedger or {}) do
-			if row.exited ~= true then
+			if row.exited ~= true and row.disqualified ~= true then
 				row.partyId = partyId
 				sumD += row.damage or 0
 				sumT += row.tanking or 0
@@ -772,36 +1044,47 @@ script SharedBossEncounterDomainLogic extends Logic
 	end
 
 	method table FinalizeDefeat(table run, string bossInstanceId, string defeatEventId)
-		-- Settles one boss once. Last hit is not the reward owner.
+		-- Settles one boss once with full currency pools and atomic rollback on error.
 		local encounter = self:GetEncounter(run, bossInstanceId)
 		if encounter == nil then return { ok = false, code = "ENCOUNTER_MISSING" } end
 		if encounter.settlementReceipt ~= nil then
-			return { ok = true, code = "ALREADY_SETTLED", receipt = encounter.settlementReceipt }
+			return { ok = true, code = "ALREADY_SETTLED", receipt = encounter.settlementReceipt, alreadyDefeated = true }
 		end
-		local prior = { state = encounter.state, hp = encounter.hp,
-			bossHp = encounter.bossUnit ~= nil and encounter.bossUnit.hp or encounter.hp,
-			alive = encounter.bossUnit == nil or encounter.bossUnit.alive ~= false,
-			gate = run.environment ~= nil and run.environment.centralGateOpen == true,
-			bossDefeated = run.environment ~= nil and run.environment.bossDefeated == true,
-			hiddenDefeated = run.environment ~= nil and run.environment.hiddenBoss ~= nil
-				and run.environment.hiddenBoss.defeated == true,
-			dimensionalDefeated = run.environment ~= nil and run.environment.dimensionalBoss ~= nil
-				and run.environment.dimensionalBoss.defeated == true,
-			partyBp = {} }
-		for partyId, party in pairs(run.parties or {}) do
-			prior.partyBp[partyId] = party.bossContributionBp
+		local currentBossHp = (encounter.bossUnit ~= nil and (encounter.bossUnit.hp or 0)) or (encounter.hp or 0)
+		local totalDamage = 0
+		for _, row in pairs(encounter.contributionLedger or {}) do
+			totalDamage += (row.damage or 0)
 		end
-		if encounter.bossUnit ~= nil then encounter.hp = 0 encounter.bossUnit.hp = 0 encounter.bossUnit.alive = false end
+		local maxHp = encounter.maxHp or (encounter.bossUnit ~= nil and encounter.bossUnit.maxHp) or 1
+		local isDefeated = currentBossHp <= 0 or (totalDamage >= maxHp and maxHp > 0)
+		if not isDefeated and run.sharedBossFailSettlement ~= true then
+			return { ok = false, code = "BOSS_ALIVE" }
+		end
+		local priorSnapshot = nil
+		if _MasterDataValueLogic ~= nil then
+			priorSnapshot = _MasterDataValueLogic:CopyValue({ parties = run.parties, environment = run.environment, encounter = encounter })
+		elseif _AsyncSnapshotLogic ~= nil then
+			priorSnapshot = _AsyncSnapshotLogic:CopyValue({ parties = run.parties, environment = run.environment, encounter = encounter })
+		end
+
 		encounter.hp = 0
+		if encounter.bossUnit ~= nil then
+			encounter.bossUnit.hp = 0
+			encounter.bossUnit.alive = false
+		end
 		encounter.state = "DEFEATED"
 		local rows = self:ScoreLedger(encounter)
 		self:RecordSharedDropSources(encounter, rows)
+
 		local crystalAllocations = {}
+		local manaStoneAllocations = {}
+		local hiddenAllocations = {}
+
 		if encounter.bossKind == "DIMENSIONAL" then
 			local allocated = self:AllocateIntegerPool(1, rows)
 			crystalAllocations = allocated.allocations or {}
 			for _, allocation in ipairs(crystalAllocations) do
-				local party = run.parties[allocation.key]
+				local party = run.parties ~= nil and run.parties[allocation.key] or nil
 				if party ~= nil and (allocation.quantity or 0) > 0 and _ManualRewardSummaryDomainLogic ~= nil then
 					_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, { dimension_crystal = allocation.quantity })
 					party.dimensionalBossReward = { schemaVersion = 2, dimensionCrystal = allocation.quantity }
@@ -809,6 +1092,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			end
 			if run.environment ~= nil then
 				run.environment.dimensionalBossDefeated = true
+				run.environment.dimensionalCrystals = (run.environment.dimensionalCrystals or 0) + 1
 				if run.environment.dimensionalBoss ~= nil then
 					run.environment.dimensionalBoss.defeated = true
 					run.environment.dimensionalBoss.hp = 0
@@ -826,6 +1110,54 @@ script SharedBossEncounterDomainLogic extends Logic
 					run.environment.hiddenBoss.encounterState = "DEFEATED"
 				end
 			end
+			local rareResource = 1
+			local resourceScore = 1500
+			local skillBonusBp = 2000
+			local equipmentBonusBp = 2000
+			if _ExplorationRuleCatalogLogic ~= nil then
+				rareResource = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_RARE_RESOURCE") or 1
+				resourceScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_RESOURCE_SCORE") or 1500
+				skillBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_SKILL_STONE_BONUS_BP") or 2000
+				equipmentBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP") or 2000
+			end
+			local itemBundle = _ManualRewardSummaryDomainLogic ~= nil and _ManualRewardSummaryDomainLogic:BuildHiddenBossResourceBundle(rareResource) or nil
+			if itemBundle ~= nil and itemBundle.resources ~= nil and _ManualRewardSummaryDomainLogic ~= nil then
+				for resId, rawQty in pairs(itemBundle.resources) do
+					if rawQty > 0 then
+						local allocated = self:AllocateIntegerPool(rawQty, rows)
+						if allocated ~= nil and allocated.allocations ~= nil then
+							for _, alloc in ipairs(allocated.allocations) do
+								if (alloc.quantity or 0) > 0 then
+									local party = run.parties ~= nil and run.parties[alloc.key] or nil
+									if party ~= nil then
+										_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, { [resId] = alloc.quantity })
+									end
+								end
+							end
+							hiddenAllocations[resId] = allocated.allocations
+						end
+					end
+				end
+			end
+			for _, row in ipairs(rows) do
+				if row.eligible == true then
+					local party = run.parties ~= nil and run.parties[row.partyId] or nil
+					if party ~= nil then
+						party.resourceScore = (party.resourceScore or 0) + math.floor(resourceScore * (row.score or 0))
+						party.rareResourceCount = (party.rareResourceCount or 0) + 1
+						party.equipmentBonusBp = math.max(party.equipmentBonusBp or 0, equipmentBonusBp)
+						party.skillStoneBonusBp = math.max(party.skillStoneBonusBp or 0, skillBonusBp)
+						party.hiddenBossReward = {
+							schemaVersion = 1,
+							resourceRewardBp = 10000,
+							skillStoneBonusBp = skillBonusBp,
+							equipmentBonusBp = equipmentBonusBp,
+							resourceScore = resourceScore,
+							rareResource = rareResource
+						}
+					end
+				end
+			end
 		else
 			if run.environment ~= nil then
 				run.environment.bossDefeated = true
@@ -834,9 +1166,42 @@ script SharedBossEncounterDomainLogic extends Logic
 				run.environment.empoweredBossDefeated = encounter.tier == "EMPOWERED"
 					or (run.environment.bossTier == "EMPOWERED")
 			end
+			if _ManualRewardSummaryDomainLogic ~= nil then
+				local bpFull = 10000
+				if _ExplorationRuleCatalogLogic ~= nil then
+					bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL") or 10000
+				end
+				local bossTierMultiplierBp = bpFull
+				if (encounter.tier == "EMPOWERED" or (run.environment ~= nil and run.environment.bossTier == "EMPOWERED"))
+					and _ExplorationRuleCatalogLogic ~= nil then
+					bossTierMultiplierBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EMPOWERED_BOSS_RESOURCE_REWARD_BP") or bpFull
+				end
+				local bundle = _ManualRewardSummaryDomainLogic:BuildSharedBossResourceBundle()
+				if bundle ~= nil and bundle.resources ~= nil then
+					for _, resourceId in ipairs({ "low_mana_stone", "mid_mana_stone", "high_mana_stone" }) do
+						local rawQty = bundle.resources[resourceId] or 0
+						local scaledQty = math.floor(rawQty * bossTierMultiplierBp / bpFull)
+						if scaledQty > 0 then
+							local allocated = self:AllocateIntegerPool(scaledQty, rows)
+							if allocated ~= nil and allocated.allocations ~= nil then
+								for _, alloc in ipairs(allocated.allocations) do
+									if (alloc.quantity or 0) > 0 then
+										local party = run.parties ~= nil and run.parties[alloc.key] or nil
+										if party ~= nil then
+											_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, { [resourceId] = alloc.quantity })
+										end
+									end
+								end
+								manaStoneAllocations[resourceId] = allocated.allocations
+							end
+						end
+					end
+				end
+			end
 		end
+
 		for _, row in ipairs(rows) do
-			local party = run.parties[row.partyId]
+			local party = run.parties ~= nil and run.parties[row.partyId] or nil
 			if party ~= nil then
 				party.bossContributionBp = row.displayBp or 0
 				party.bossRewardEligible = row.eligible == true
@@ -849,52 +1214,49 @@ script SharedBossEncounterDomainLogic extends Logic
 				end
 			end
 		end
+
+		local materializeFailed = false
 		if encounter.bossKind ~= "DIMENSIONAL" and _ManualProgressionCargoSupportLogic ~= nil and run.manual == nil then
 			local wrapper = { manual = run, dungeonGrade = run.dungeonGrade, dungeonId = run.dungeonId, seed = run.seed, runId = run.runId }
-			_ManualProgressionCargoSupportLogic:MaterializeBossRewards(wrapper)
+			local mat = _ManualProgressionCargoSupportLogic:MaterializeBossRewards(wrapper)
+			if mat ~= nil and mat.ok == false then
+				materializeFailed = true
+			end
 		end
-		for slot = 1, self.MaxSlots do encounter.slots[slot] = "" end
-		for _, info in pairs(encounter.participantsByParty) do info.active = false info.state = "DEFEATED_BOSS" end
-		self:ReleaseMovement(run, encounter)
-		self:ProjectHp(run, encounter)
-		if run.sharedBossFailSettlement == true then
+
+		if run.sharedBossFailSettlement == true or materializeFailed then
 			run.sharedBossFailSettlement = nil
-			encounter.state = prior.state
-			encounter.hp = prior.hp
-			encounter.dropsRecorded = nil
-			encounter.dropSources = nil
-			encounter.settlementReceipt = nil
-			if encounter.bossUnit ~= nil then
-				encounter.bossUnit.hp = prior.bossHp
-				encounter.bossUnit.alive = prior.alive
-			end
-			if run.environment ~= nil then
-				run.environment.centralGateOpen = prior.gate
-				run.environment.bossDefeated = prior.bossDefeated
-				run.environment.bossHp = prior.hp
-				if run.environment.hiddenBoss ~= nil then
-					run.environment.hiddenBoss.defeated = prior.hiddenDefeated
-					run.environment.hiddenBossDefeated = prior.hiddenDefeated
+			if priorSnapshot ~= nil then
+				run.parties = priorSnapshot.parties
+				run.environment = priorSnapshot.environment
+				local savedEncounter = priorSnapshot.encounter
+				for k, _ in pairs(encounter) do
+					if savedEncounter[k] == nil then encounter[k] = nil end
 				end
-				if run.environment.dimensionalBoss ~= nil then
-					run.environment.dimensionalBoss.defeated = prior.dimensionalDefeated
-					run.environment.dimensionalBossDefeated = prior.dimensionalDefeated
+				for k, v in pairs(savedEncounter) do encounter[k] = v end
+				if run.environment ~= nil and run.environment.bossEncounters ~= nil and encounter.bossInstanceId ~= nil then
+					run.environment.bossEncounters[encounter.bossInstanceId] = encounter
 				end
-			end
-			for partyId, savedBp in pairs(prior.partyBp) do
-				if run.parties[partyId] ~= nil then run.parties[partyId].bossContributionBp = savedBp end
 			end
 			log_error("DE-BOSS SETTLEMENT_COMMIT_FAILED id=" .. tostring(bossInstanceId))
 			return { ok = false, code = "SETTLEMENT_COMMIT_FAILED" }
 		end
+
+		for slot = 1, self.MaxSlots do encounter.slots[slot] = "" end
+		for _, info in pairs(encounter.participantsByParty) do info.active = false info.state = "DEFEATED_BOSS" end
+		self:ReleaseMovement(run, encounter)
+		self:ProjectHp(run, encounter)
 		encounter.settlementReceipt = {
 			defeatEventId = defeatEventId or ("defeat:" .. bossInstanceId),
 			bossInstanceId = bossInstanceId,
 			bossKind = encounter.bossKind,
 			rows = rows,
 			crystalAllocations = crystalAllocations,
+			manaStoneAllocations = manaStoneAllocations,
+			hiddenAllocations = hiddenAllocations,
 			dropSources = encounter.dropSources
 		}
+		encounter.receipt = encounter.settlementReceipt
 		log("DE-BOSS SETTLED id=" .. bossInstanceId .. " kind=" .. tostring(encounter.bossKind)
 			.. " parties=" .. tostring(#rows))
 		return { ok = true, code = "OK", receipt = encounter.settlementReceipt }
@@ -909,7 +1271,13 @@ script SharedBossEncounterDomainLogic extends Logic
 				local target = (encounter.runtime.currentTick or 0) + math.max(1, steps)
 				local limit = encounter.limitTick or encounter.runtime.maxTicks or 2400
 				if target > limit then target = limit end
+				if _SharedBossCombatPolicyLogic ~= nil then
+					_SharedBossCombatPolicyLogic:PushCombatContext(encounter)
+				end
 				_HeadlessCombatLogic:AdvanceBattleTo(encounter.runtime, target)
+				if _SharedBossCombatPolicyLogic ~= nil then
+					_SharedBossCombatPolicyLogic:PopCombatContext()
+				end
 				self:ProjectHp(run, encounter)
 				self:SweepDeadParties(run, encounter)
 				if (encounter.hp or 0) <= 0 or (encounter.bossUnit ~= nil and (encounter.bossUnit.hp or 0) <= 0) then
@@ -943,34 +1311,84 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 	end
 
-	method table BuildCheckpoint(table encounter)
-		-- Copies serializable battle state. Back-references are rebound after restore.
-		if encounter == nil then return nil end
-		local saved = {}
-		for _, unit in ipairs(encounter.runtime ~= nil and encounter.runtime.units or {}) do
-			table.insert(saved, { unit = unit, ledger = unit.contributionLedger, boss = unit.bossThreatUnit })
-			unit.contributionLedger = nil
-			unit.bossThreatUnit = nil
+	method table BuildRuntimeCheckpoint(table runtime)
+		if runtime == nil then return nil end
+		local unitsCopy = {}
+		for _, unit in ipairs(runtime.units or {}) do
+			local u = _MasterDataValueLogic ~= nil and _MasterDataValueLogic:CopyValue(unit) or unit
+			u.bossThreatUnit = nil
+			u.contributionLedger = nil
+			table.insert(unitsCopy, u)
 		end
-		local copy = encounter
-		if _MasterDataValueLogic ~= nil then copy = _MasterDataValueLogic:CopyValue(encounter) end
-		for _, item in ipairs(saved) do
-			item.unit.contributionLedger = item.ledger
-			item.unit.bossThreatUnit = item.boss
-		end
+		local copy = {
+			currentTick = runtime.currentTick or 0,
+			maxTicks = runtime.maxTicks or 2400,
+			terminal = runtime.terminal == true,
+			winner = runtime.winner,
+			endTick = runtime.endTick,
+			nextTickToProcess = runtime.nextTickToProcess,
+			bossCombatMode = runtime.bossCombatMode or "SHARED_BOSS",
+			cueBudget = _MasterDataValueLogic ~= nil and _MasterDataValueLogic:CopyValue(runtime.cueBudget) or runtime.cueBudget,
+			combatConsts = _MasterDataValueLogic ~= nil and _MasterDataValueLogic:CopyValue(runtime.combatConsts) or runtime.combatConsts,
+			barrierTicks = _MasterDataValueLogic ~= nil and _MasterDataValueLogic:CopyValue(runtime.barrierTicks or {}) or {},
+			rng = _MasterDataValueLogic ~= nil and _MasterDataValueLogic:CopyValue(runtime.rng) or runtime.rng,
+			units = unitsCopy,
+			projectiles = _MasterDataValueLogic ~= nil and _MasterDataValueLogic:CopyValue(runtime.projectiles or {}) or {},
+			delayedActions = _MasterDataValueLogic ~= nil and _MasterDataValueLogic:CopyValue(runtime.delayedActions or {}) or {},
+			cues = _MasterDataValueLogic ~= nil and _MasterDataValueLogic:CopyValue(runtime.cues or {}) or {}
+		}
 		return copy
 	end
 
+	method table BuildCheckpoint(table encounter)
+		-- Non-mutating pure projection of serializable encounter state without circular references.
+		if encounter == nil then return nil end
+		local copyFn = function(val)
+			if val == nil then return nil end
+			return _MasterDataValueLogic ~= nil and _MasterDataValueLogic:CopyValue(val) or val
+		end
+		local bossUnitId = encounter.bossUnitId or (encounter.bossUnit ~= nil and encounter.bossUnit.id or encounter.bossInstanceId)
+		local checkpoint = {
+			schemaVersion = 1,
+			bossInstanceId = encounter.bossInstanceId,
+			bossKind = encounter.bossKind,
+			tier = encounter.tier,
+			monsterId = encounter.monsterId,
+			combatSerial = encounter.combatSerial or 0,
+			state = encounter.state,
+			hp = encounter.hp,
+			maxHp = encounter.maxHp,
+			bossUnitId = bossUnitId,
+			joinSerial = encounter.joinSerial or 0,
+			limitTick = encounter.limitTick or 2400,
+			roundStartTick = encounter.roundStartTick or 0,
+			roundEndTick = encounter.roundEndTick or encounter.limitTick or 2400,
+			slots = copyFn(encounter.slots or {}),
+			participantsByParty = copyFn(encounter.participantsByParty or {}),
+			processedRequests = copyFn(encounter.processedRequests or {}),
+			contributionLedger = copyFn(encounter.contributionLedger or {}),
+			dropSources = copyFn(encounter.dropSources or {}),
+			settlementReceipt = copyFn(encounter.settlementReceipt),
+			sharedDropItems = copyFn(encounter.sharedDropItems),
+			runtime = self:BuildRuntimeCheckpoint(encounter.runtime)
+		}
+		return checkpoint
+	end
+
 	method table RestoreCheckpoint(table run, table checkpoint)
-		-- Continues the same combat id, HP, RNG, and ledger.
-		if run == nil or checkpoint == nil or checkpoint.bossInstanceId == nil then
+		-- Validates and restores checkpoint, rebinding live runtime memory pointers.
+		if run == nil or checkpoint == nil or checkpoint.bossInstanceId == nil or checkpoint.runtime == nil then
 			return { ok = false, code = "CHECKPOINT_INVALID" }
+		end
+		if checkpoint.runtime.units == nil or #checkpoint.runtime.units == 0 then
+			return { ok = false, code = "CHECKPOINT_INVALID_UNITS" }
 		end
 		run.environment = run.environment or {}
 		run.environment.bossEncounters = run.environment.bossEncounters or {}
-		run.environment.bossEncounters[checkpoint.bossInstanceId] = checkpoint
-		self:BindRuntime(checkpoint)
-		self:ProjectHp(run, checkpoint)
+		local encounter = _MasterDataValueLogic ~= nil and _MasterDataValueLogic:CopyValue(checkpoint) or checkpoint
+		run.environment.bossEncounters[checkpoint.bossInstanceId] = encounter
+		self:BindRuntime(encounter)
+		self:ProjectHp(run, encounter)
 		return { ok = true, code = "RESTORED", bossInstanceId = checkpoint.bossInstanceId }
 	end
 

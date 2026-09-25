@@ -26,16 +26,34 @@ script SharedBossClockSupportLogic extends Logic
 	end
 
 	method void ResolveExternalRoutes(table run)
-		-- Spends a ready gauge on an authored route. The player is never given an automatic action.
+		-- Spends ready gauges for queued test routes or standard NPC party AI.
 		local ready = 100
 		if _ExplorationRuleCatalogLogic ~= nil then
 			ready = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		end
+		local candidates = {}
 		for _, partyId in ipairs(run.partyOrder or {}) do
-			local party = run.parties[partyId]
-			local route = party ~= nil and party.sharedBossRoute or nil
-			if party ~= nil and party.bossEngaged ~= true and party.state == "ACTIVE"
-				and route ~= nil and #route > 0 and (party.actionGauge or 0) >= ready then
+			local party = run.parties ~= nil and run.parties[partyId] or nil
+			if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true
+				and party.frozen ~= true and party.pendingNodeBattle == nil and party.pendingChoice == nil
+				and (_ManualExplorationLogic == nil or not _ManualExplorationLogic:IsGaugeFrozen(party))
+				and (party.actionGauge or 0) >= ready then
+				table.insert(candidates, party)
+			end
+		end
+		table.sort(candidates, function(a, b)
+			local gaugeA = a.actionGauge or 0
+			local gaugeB = b.actionGauge or 0
+			if gaugeA ~= gaugeB then return gaugeA > gaugeB end
+			local mobA = a.mobility or 0
+			local mobB = b.mobility or 0
+			if mobA ~= mobB then return mobA > mobB end
+			return (a.partyId or "") < (b.partyId or "")
+		end)
+
+		for _, party in ipairs(candidates) do
+			local route = party.sharedBossRoute
+			if route ~= nil and #route > 0 then
 				local step = table.remove(route, 1)
 				party.actionGauge = math.max(0, (party.actionGauge or 0) - ready)
 				party.externalActionCount = (party.externalActionCount or 0) + 1
@@ -58,14 +76,16 @@ script SharedBossClockSupportLogic extends Logic
 				log("DE-BOSS EXTERNAL_ACTION party=" .. party.partyId
 					.. " count=" .. tostring(party.externalActionCount)
 					.. " tick=" .. tostring(run.elapsedTicks or 0))
-			elseif party ~= nil and party.partyId ~= run.playerPartyId and party.bossEngaged ~= true
-				and party.state == "ACTIVE" and (party.actionGauge or 0) >= ready
-				and _ManualExplorationSimulationDomainLogic ~= nil then
-				party.actionGauge = math.max(0, (party.actionGauge or 0) - ready)
-				party.externalActionCount = (party.externalActionCount or 0) + 1
-				_ManualExplorationSimulationDomainLogic:SupportAdvanceNpcPartyStep(run, party,
+			elseif party.partyId ~= run.playerPartyId and _ManualExplorationSimulationDomainLogic ~= nil then
+				local stepResult = _ManualExplorationSimulationDomainLogic:SupportAdvanceNpcPartyStep(run, party,
 					run.playerPartyId or "", run.graphSchemaVersion or 0, run.runRuleVersion or "", run.runRulesVersion or "")
-				log("DE-BOSS EXTERNAL_AI party=" .. party.partyId .. " tick=" .. tostring(run.elapsedTicks or 0))
+				if stepResult ~= nil and stepResult.ok == true then
+					party.externalActionCount = (party.externalActionCount or 0) + 1
+					log("DE-BOSS EXTERNAL_AI party=" .. party.partyId .. " tick=" .. tostring(run.elapsedTicks or 0))
+				else
+					log_error("DE-BOSS EXTERNAL_AI_FAILED party=" .. party.partyId
+						.. " code=" .. tostring(stepResult ~= nil and stepResult.code or "UNKNOWN"))
+				end
 			end
 		end
 	end
@@ -120,6 +140,11 @@ script SharedBossClockSupportLogic extends Logic
 					clock.subTickMs -= 1000
 					self:ApplyDungeonBoundary(run)
 				end
+				if not _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then
+					-- Stop clock immediately when the last boss is defeated; do not burn remaining delta into dungeon ticks.
+					clock.combatDebtMs = 0
+					break
+				end
 			end
 			clock.advanceSequence = (clock.advanceSequence or 0) + 1
 		end
@@ -129,7 +154,7 @@ script SharedBossClockSupportLogic extends Logic
 			.. " subMs=" .. tostring(clock.subTickMs or 0)
 			.. " elapsed=" .. tostring(run.elapsedTicks or 0))
 		return { ok = true, code = "OK", dungeonTicks = gained, subTickMs = clock.subTickMs or 0,
-			elapsedTicks = run.elapsedTicks or 0, steps = guard }
+			elapsedTicks = run.elapsedTicks or 0, steps = guard, advancedCombatTicks = guard }
 	end
 
 end

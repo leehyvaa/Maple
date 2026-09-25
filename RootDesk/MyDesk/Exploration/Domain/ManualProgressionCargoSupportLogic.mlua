@@ -436,13 +436,11 @@ script ManualProgressionCargoSupportLogic extends Logic
 								chanceBp = entries[1].chanceBp or entries[1].dropChanceBp or 0
 							end
 						end
-						if chanceBp > 0 then
-							_SharedBossEncounterDomainLogic:ClaimSharedDropItems(encounter, chanceBp)
-						end
+						_SharedBossEncounterDomainLogic:ClaimSharedDropItems(encounter, chanceBp, nil, nil)
 					end
 					party.sharedBossDropClaimed = party.sharedBossDropClaimed or {}
 					for _, item in ipairs((encounter.sharedDropItems or {})[party.partyId] or {}) do
-						local claimKey = tostring(item.battleKey or "") .. ":" .. tostring(item.dropContext or "")
+						local claimKey = tostring(item.battleKey or "") .. ":" .. tostring(item.dropKey or item.templateId or (item.dropContext or ""))
 						if (battleKey == "" or item.battleKey == battleKey) and party.sharedBossDropClaimed[claimKey] ~= true then
 							party.sharedBossDropClaimed[claimKey] = true
 							table.insert(items, item)

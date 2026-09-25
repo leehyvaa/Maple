@@ -190,9 +190,26 @@ script CombatReplayDirectorLogic extends Logic
 		local payload = _HttpService:JSONDecode(payloadJson)
 		local incoming = payload.cues or {}
 		if self.ReplayData == nil or self.ReplayData.cues == nil then return end
+		if payload.combatId ~= nil and self.ReplayData.combatId ~= nil and payload.combatId ~= self.ReplayData.combatId then
+			log_warning("DE-PRESENTATION COMBAT_ID_MISMATCH incoming=" .. tostring(payload.combatId) .. " current=" .. tostring(self.ReplayData.combatId))
+			return
+		end
 		local seen = {}
+		local maxSeq = 0
 		for _, cue in ipairs(self.ReplayData.cues) do
-			if cue.sequence ~= nil then seen[cue.sequence] = true end
+			if cue.sequence ~= nil then
+				seen[cue.sequence] = true
+				if cue.sequence > maxSeq then maxSeq = cue.sequence end
+			end
+		end
+		local firstIncomingSeq = nil
+		for _, cue in ipairs(incoming) do
+			if cue.sequence ~= nil and firstIncomingSeq == nil then
+				firstIncomingSeq = cue.sequence
+			end
+		end
+		if firstIncomingSeq ~= nil and maxSeq > 0 and firstIncomingSeq > maxSeq + 1 then
+			log_warning("DE-PRESENTATION CUE_GAP_DETECTED expected=" .. tostring(maxSeq + 1) .. " got=" .. tostring(firstIncomingSeq))
 		end
 		for _, cue in ipairs(incoming) do
 			if cue.sequence == nil or seen[cue.sequence] ~= true then

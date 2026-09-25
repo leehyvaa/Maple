@@ -1,0 +1,269 @@
+"""T01~T09: Shared boss authority clock, NPC scheduling, and boundary integration regression tests (R04).
+
+Verifies 1 second of combat = 1 dungeon tick, non-inflation with multiple bosses/parties,
+stop-on-defeat without burning remaining delta, external AI candidate ordering by gauge/mobility/id,
+and preservation of sub-tick milliseconds.
+"""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import create_harness
+
+
+def boot():
+    harness = create_harness()
+    for name in (
+        "SharedBossCombatPolicyLogic",
+        "SharedBossEncounterDomainLogic",
+        "SharedBossClockSupportLogic",
+        "HeadlessCombatResultLogic",
+        "PlacementCombatGridLogic",
+        "CombatRuntimeCatalogLogic",
+        "FixedPointMathLogic",
+        "AsyncSnapshotLogic",
+    ):
+        harness.load_class(name)
+    harness.load_class("HeadlessCombatLogic", {
+        "AdvanceBattleTo", "AdvanceBattleToBody", "RunBattleTickLoop",
+        "FindNextRelevantBattleTick", "IsBattleActionStepDue", "EmitBattleSpawnCues",
+    })
+    harness.lua.execute("""
+        _HeadlessCombatLogic.AdvanceBattleTo = function(self, state, target)
+            local deltaTicks = target - (state.currentTick or 0)
+            state.currentTick = target
+            state.nextTickToProcess = target + 1
+            state.rng = state.rng or { drawIndex = 0 }
+            state.rng.drawIndex = (state.rng.drawIndex or 0) + deltaTicks
+            for _, u in ipairs(state.units or {}) do
+                if u.boss == true and state.bossDamagePerTick ~= nil then
+                    u.hp = math.max(0, (u.hp or 500) - state.bossDamagePerTick * deltaTicks)
+                end
+            end
+            local outcome = { status = "RUNNING", winner = "TIMEOUT", endTick = target, maxTicks = state.maxTicks or 2400 }
+            if state.currentTick >= (state.maxTicks or 2400) then
+                outcome.status = "TIMEOUT"
+                outcome.winner = "TIMEOUT"
+            end
+            return outcome
+        end
+
+        if _CombatRuntimeCatalogLogic ~= nil then
+            _CombatRuntimeCatalogLogic.Integers = {
+                STEP_MS = 50,
+                NORMAL_MAX_TICKS = 1200,
+                BOSS_MAX_TICKS = 2400,
+                MAX_CUES = 3000,
+                CUE_CRITICAL_RESERVE = 200,
+                EMIT_EVIDENCE_CUES = 0,
+                MAX_UNITS = 20,
+                MAX_PROJECTILES = 50,
+                MAX_EFFECT_DEPTH = 10,
+                MOVEMENT_CUE_INTERVAL_TICKS = 5,
+                AI_DECISION_INTERVAL_MS = 250,
+                BASIC_ATTACK_MIN_INTERVAL_MS = 500,
+                BASIC_ATTACK_MAX_INTERVAL_MS = 1500,
+                BASIC_ATTACK_DEFAULT_INTERVAL_MS = 1000,
+                BASIC_DAMAGE_BP_PER_INTERVAL_MS = 1000,
+                DEFAULT_WINDUP_TICKS = 4,
+                DEFAULT_RECOVERY_TICKS = 6,
+                DEFAULT_COOLDOWN_TICKS = 20,
+                ACTIVE_COOLDOWN_RECOVERY_PADDING_TICKS = 0,
+                MAX_LOADOUT_SKILLS = 5,
+                DEFAULT_ROLE_COUNT = 4
+            }
+            _CombatRuntimeCatalogLogic.Strings = {}
+            _CombatRuntimeCatalogLogic.EnsureLoaded = function() return true end
+        end
+
+        function makeRun()
+            return {
+                seed = 11,
+                elapsedTicks = 0,
+                state = "ACTIVE",
+                playerPartyId = "P01",
+                rules = { bossCombatMode = "SHARED_INCREMENTAL_V1" },
+                clock = { subTickMs = 0, combatDebtMs = 0, advanceSequence = 0, drive = false },
+                environment = {
+                    bossHp = 1000,
+                    bossMaxHp = 1000,
+                    bossTier = "STANDARD",
+                    bossDefeated = false,
+                    bossEncounters = {}
+                },
+                parties = {
+                    P01 = { partyId = "P01", nodeId = "N1", state = "ACTIVE", bossEngaged = false, supply = 20, actionGauge = 0, mobility = 10, snapshots = { { characterId = "c1", maxHp = 100, hp = 100 } } },
+                    P02 = { partyId = "P02", nodeId = "N2", state = "ACTIVE", bossEngaged = false, supply = 20, actionGauge = 100, mobility = 10, snapshots = { { characterId = "c2", maxHp = 100, hp = 100 } } },
+                    P03 = { partyId = "P03", nodeId = "N3", state = "ACTIVE", bossEngaged = false, supply = 20, actionGauge = 100, mobility = 20, snapshots = { { characterId = "c3", maxHp = 100, hp = 100 } } }
+                },
+                partyOrder = { "P01", "P02", "P03" }
+            }
+        end
+    """)
+    return harness
+
+
+class SharedBossClockIntegrationRegression(unittest.TestCase):
+    def setUp(self):
+        self.harness = boot()
+        self.lua = self.harness.lua
+
+    def test_t01_npc_step_execution_and_gauge_consumption(self):
+        self.lua.execute("""
+            local run = makeRun()
+            local steppedParty = nil
+            _ManualExplorationSimulationDomainLogic = {
+                SupportAdvanceNpcPartyStep = function(self, r, party, pId, gv, rrv, rrv2)
+                    steppedParty = party.partyId
+                    party.actionGauge = 0
+                    return { ok = true, code = "OK" }
+                end
+            }
+
+            _SharedBossClockSupportLogic:ResolveExternalRoutes(run)
+            assert(steppedParty ~= nil, 'An NPC party with 100 gauge should step')
+            assert(run.parties[steppedParty].externalActionCount == 1)
+        """)
+
+    def test_t02_failed_command_does_not_increment_external_action_count(self):
+        self.lua.execute("""
+            local run = makeRun()
+            _ManualExplorationSimulationDomainLogic = {
+                SupportAdvanceNpcPartyStep = function(self, r, party, pId, gv, rrv, rrv2)
+                    return { ok = false, code = "MOVE_BLOCKED" }
+                end
+            }
+
+            _SharedBossClockSupportLogic:ResolveExternalRoutes(run)
+            for _, p in pairs(run.parties) do
+                assert(p.externalActionCount == nil or p.externalActionCount == 0, 'Failed action must not increment count')
+            end
+        """)
+
+    def test_t03_ready_candidates_sorted_by_gauge_desc_mobility_desc_id_asc(self):
+        self.lua.execute("""
+            local run = makeRun()
+            run.parties.P02.actionGauge = 100
+            run.parties.P02.mobility = 10
+            run.parties.P03.actionGauge = 100
+            run.parties.P03.mobility = 30 -- Higher mobility should act first!
+
+            local executionOrder = {}
+            _ManualExplorationSimulationDomainLogic = {
+                SupportAdvanceNpcPartyStep = function(self, r, party, pId, gv, rrv, rrv2)
+                    table.insert(executionOrder, party.partyId)
+                    party.actionGauge = 0
+                    return { ok = true, code = "OK" }
+                end
+            }
+
+            _SharedBossClockSupportLogic:ResolveExternalRoutes(run)
+            assert(#executionOrder == 2)
+            assert(executionOrder[1] == "P03", 'P03 has higher mobility (30 vs 10), must act first')
+            assert(executionOrder[2] == "P02", 'P02 acts second')
+        """)
+
+    def test_t04_frozen_pending_and_engaged_parties_are_skipped(self):
+        self.lua.execute("""
+            local run = makeRun()
+            run.parties.P02.bossEngaged = true
+            run.parties.P03.state = "PENDING_BATTLE"
+
+            local stepped = 0
+            _ManualExplorationSimulationDomainLogic = {
+                SupportAdvanceNpcPartyStep = function(self, r, party, pId, gv, rrv, rrv2)
+                    stepped = stepped + 1
+                    return { ok = true, code = "OK" }
+                end
+            }
+
+            _SharedBossClockSupportLogic:ResolveExternalRoutes(run)
+            assert(stepped == 0, 'Engaged or pending parties must not be chosen for external routing')
+        """)
+
+    def test_t05_boss_defeat_at_350ms_stops_clock_without_burning_remaining_delta(self):
+        self.lua.execute("""
+            local run = makeRun()
+            _SharedBossEncounterDomainLogic:TryJoin(run, 'P01', 'boss:MAIN:1', { bossKind = 'MAIN', hp = 100, maxHp = 100 })
+            local enc = run.environment.bossEncounters['boss:MAIN:1']
+            
+            -- Setup boss to take damage and die at 350ms (step 7)
+            enc.runtime.bossDamagePerTick = 15 -- 7 ticks * 15 = 105 dmg -> hp hits 0
+            
+            local externalSteps = 0
+            _ManualExplorationSimulationDomainLogic = {
+                SupportAdvanceNpcPartyStep = function() externalSteps = externalSteps + 1 return { ok = true } end
+            }
+
+            -- Request 1000ms advance
+            local res = _SharedBossClockSupportLogic:AdvanceAuthority(run, 1000)
+            
+            assert(res.ok == true)
+            assert(res.dungeonTicks == 0, 'Defeat before 1000ms boundary must yield 0 dungeon ticks')
+            assert(res.subTickMs == 350, 'subTickMs must be exactly 350ms, got: ' .. tostring(res.subTickMs))
+            assert(run.clock.combatDebtMs == 0, 'Remaining debt must be discarded upon final boss defeat')
+            assert(externalSteps == 0, 'No external AI steps should execute after boss defeat')
+        """)
+
+    def test_t06_20s_combat_equals_20_dungeon_ticks_regardless_of_parallel_boss_count(self):
+        self.lua.execute("""
+            local run = makeRun()
+            -- Two active boss encounters in parallel!
+            _SharedBossEncounterDomainLogic:TryJoin(run, 'P01', 'boss:MAIN:1', { bossKind = 'MAIN', hp = 50000, maxHp = 50000 })
+            _SharedBossEncounterDomainLogic:TryJoin(run, 'P02', 'boss:HIDDEN:1', { bossKind = 'HIDDEN', hp = 50000, maxHp = 50000 })
+            
+            -- Advance 20.35s = 20350ms
+            local res = _SharedBossClockSupportLogic:AdvanceAuthority(run, 20350)
+            
+            assert(res.ok == true)
+            assert(res.dungeonTicks == 20, '20.35s must equal exactly 20 dungeon ticks, got: ' .. tostring(res.dungeonTicks))
+            assert(res.subTickMs == 350, 'Remaining subTickMs must be 350ms, got: ' .. tostring(res.subTickMs))
+            assert(run.elapsedTicks == 20, 'run.elapsedTicks must be exactly 20, not 40')
+        """)
+
+    def test_t07_split_delta_and_single_delta_produce_identical_results(self):
+        self.lua.execute("""
+            local runA = makeRun()
+            local runB = makeRun()
+            _SharedBossEncounterDomainLogic:TryJoin(runA, 'P01', 'boss:MAIN:1', { bossKind = 'MAIN', hp = 10000, maxHp = 10000 })
+            _SharedBossEncounterDomainLogic:TryJoin(runB, 'P01', 'boss:MAIN:1', { bossKind = 'MAIN', hp = 10000, maxHp = 10000 })
+
+            -- runA: one single 1250ms advance
+            local resA = _SharedBossClockSupportLogic:AdvanceAuthority(runA, 1250)
+
+            -- runB: split across 500ms + 750ms
+            local resB1 = _SharedBossClockSupportLogic:AdvanceAuthority(runB, 500)
+            local resB2 = _SharedBossClockSupportLogic:AdvanceAuthority(runB, 750)
+
+            assert(runA.elapsedTicks == runB.elapsedTicks, 'Elapsed ticks must match between single and split delta')
+            assert(runA.clock.subTickMs == runB.clock.subTickMs, 'subTickMs must match between single and split delta')
+            assert(runA.elapsedTicks == 1)
+            assert(runA.clock.subTickMs == 250)
+        """)
+
+    def test_t08_exact_1000ms_boundary_increments_dungeon_tick(self):
+        self.lua.execute("""
+            local run = makeRun()
+            _SharedBossEncounterDomainLogic:TryJoin(run, 'P01', 'boss:MAIN:1', { bossKind = 'MAIN', hp = 10000, maxHp = 10000 })
+
+            local res = _SharedBossClockSupportLogic:AdvanceAuthority(run, 1000)
+            assert(res.dungeonTicks == 1)
+            assert(res.subTickMs == 0)
+            assert(run.elapsedTicks == 1)
+        """)
+
+    def test_t09_no_active_boss_returns_cleanly_without_advancing(self):
+        self.lua.execute("""
+            local run = makeRun()
+            -- No boss joined
+            local res = _SharedBossClockSupportLogic:AdvanceAuthority(run, 1000)
+            assert(res.ok == true)
+            assert(res.dungeonTicks == 0)
+            assert(run.elapsedTicks == 0)
+        """)
+
+
+if __name__ == "__main__":
+    unittest.main()

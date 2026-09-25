@@ -145,15 +145,30 @@ script SharedBossCombatPolicyLogic extends Logic
 		target.lastHitTick = tick
 	end
 
+	property table ActiveContextStack = {}
+	property table ActiveContext = nil
+
+	method void PushCombatContext(table encounter)
+		self.ActiveContextStack = self.ActiveContextStack or {}
+		table.insert(self.ActiveContextStack, self.ActiveContext)
+		self.ActiveContext = encounter
+	end
+
+	method void PopCombatContext()
+		self.ActiveContextStack = self.ActiveContextStack or {}
+		self.ActiveContext = table.remove(self.ActiveContextStack)
+	end
+
 	method void RecordMeasuredEvent(table source, table target, string kind, integer amount)
 		-- Adds real HP change to the boss-lifetime ledger. Time spent is not a multiplier.
 		if amount == nil or amount <= 0 or source == nil then return end
 		if not self:InShared(source) and not (target ~= nil and self:InShared(target)) then return end
+		local ctx = self.ActiveContext
 		local partyId = source.ownerPartyId or source.partyId or ""
-		local ledger = source.contributionLedger
+		local ledger = (ctx ~= nil and ctx.contributionLedger) or source.contributionLedger
 		if kind == "TANK" and target ~= nil then
 			partyId = target.ownerPartyId or target.partyId or partyId
-			ledger = target.contributionLedger or ledger
+			ledger = (ctx ~= nil and ctx.contributionLedger) or target.contributionLedger or ledger
 		end
 		if ledger == nil or partyId == "" then return end
 		local row = ledger[partyId]
@@ -164,7 +179,7 @@ script SharedBossCombatPolicyLogic extends Logic
 			target.partyThreat[partyId] = (target.partyThreat[partyId] or 0) + amount * 2
 		elseif kind == "HEAL" then
 			row.healing = (row.healing or 0) + amount
-			local boss = source.bossThreatUnit
+			local boss = (ctx ~= nil and (ctx.bossUnit or (_SharedBossEncounterDomainLogic ~= nil and _SharedBossEncounterDomainLogic:GetBossUnit(ctx)))) or source.bossThreatUnit
 			if boss ~= nil then
 				boss.partyThreat = boss.partyThreat or {}
 				boss.partyThreat[partyId] = (boss.partyThreat[partyId] or 0) + amount

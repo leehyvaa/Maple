@@ -661,6 +661,35 @@ script PlayerRunStateSupportLogic extends Logic
 	method table SupportHandleManualCombatReplay(table dataIn, PlayerRunStateComponent runState, table appliedIn, table playerPartyIn, table currentNode, integer percentCap, integer percentFull, integer bpFull, table rewardWindowBefore, string rewardWindowSourceKind)
 		local data, applied, playerParty = dataIn, appliedIn, playerPartyIn
 		local replay = nil
+		if applied.stopReason == "BOSS_SESSION_WAITING" then
+			local encounter = nil
+			if _SharedBossEncounterDomainLogic ~= nil and data.run ~= nil and data.run.manual ~= nil then
+				encounter = _SharedBossEncounterDomainLogic:GetEncounterForParty(data.run.manual, playerParty.partyId)
+			end
+			if encounter ~= nil and encounter.runtime ~= nil then
+				local stepSeconds = 0.05
+				if _CombatRuntimeCatalogLogic ~= nil then
+					local configured = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+					if configured ~= nil and configured > 0 then stepSeconds = configured / 1000 end
+				end
+				local liveReplay = {
+					streamMode = "LIVE",
+					presentationKind = "BOSS",
+					boss = true,
+					combatId = encounter.combatSerial or 0,
+					roundSerial = encounter.combatSerial or 0,
+					stepSeconds = stepSeconds,
+					cues = _AsyncSnapshotLogic:CopyValue(encounter.runtime.cues or {}),
+					terminal = (encounter.runtime.terminal == true or encounter.state == "DEFEATED" or encounter.state == "SETTLED"),
+					bossInstanceId = encounter.bossInstanceId or "",
+					bossHp = encounter.hp or 0,
+					bossMaxHp = encounter.maxHp or 0,
+					currentTick = encounter.runtime.currentTick or 0
+				}
+				return { ok = true, replay = liveReplay, applied = applied }
+			end
+			return { ok = true, replay = nil, applied = applied }
+		end
 		if applied.stopReason ~= "REPLAY" and applied.stopReason ~= "RIVAL_REPLAY" then
 			return { ok = true, replay = replay, applied = applied }
 		end
