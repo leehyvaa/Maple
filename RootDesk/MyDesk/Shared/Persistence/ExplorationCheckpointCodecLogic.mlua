@@ -166,7 +166,7 @@ script ExplorationCheckpointCodecLogic extends Logic
 		local function failure() return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
 		if not self:IsInlineCheckpoint(reference) or type(jobId) ~= "string" or jobId == "" then return failure() end
 		local parsed, decoded = pcall(function()
-			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ActiveRunKey)
+				local descriptor = _PersistencePayloadDescriptorCatalogLogic:ActiveRun()
 			local result = _PersistencePayloadCodecLogic:DecodePayload(reference.body, descriptor)
 			if not result.ok then return result end
 			if #result.logicalJson > 196608 then return failure() end
