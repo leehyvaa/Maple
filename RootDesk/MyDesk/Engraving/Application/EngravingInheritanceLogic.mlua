@@ -2,6 +2,17 @@
 script EngravingInheritanceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table Result(Entity owner, table domainResult)
+		-- Engraving owns its response projection; do not depend on the peer skill-equipment Application for formatting only.
+		return {
+			ok = domainResult.ok, code = domainResult.code,
+			payloadJson = domainResult.ok
+				and owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson() or "",
+			version = domainResult.version or 0
+		}
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ApplyState(table data, string sourceId, string destinationId, integer expectedVersion, string operationId)
 		-- Moves all sockets on a working copy; consuming the source makes replay intrinsically safe.
 		if data == nil or data.items == nil then return { ok = false, code = "LOAD_NOT_READY" } end
@@ -64,21 +75,21 @@ script EngravingInheritanceLogic extends Logic
 		if result.ok and result.mutated then
 			if inventory:FindEquippedOwner(inventory:GetData(), sourceId) ~= ""
 				or inventory:FindEquippedOwner(inventory:GetData(), destinationId) ~= "" then
-				return _SkillEquipmentApplicationLogic:Result(owner, { ok = false, code = "INHERIT_ITEM_BUSY" })
-			end
-			local cost = _SkillGrowthRuleCatalogLogic:GetSystemNumber("ENGRAVING_INHERIT_GOLD_COST")
-			if cost <= 0 then return _SkillEquipmentApplicationLogic:Result(owner, { ok = false, code = "CATALOG_NOT_READY" }) end
-			local paid = resources:SpendGoldOnce("engraving-inherit:" .. operationId, cost)
-			if not paid.ok then
-				_PersistenceUnitOfWorkLogic:Rollback(work)
-				return _SkillEquipmentApplicationLogic:Result(owner, { ok = false, code = "GOLD_LOW", version = expectedVersion })
+					return self:Result(owner, { ok = false, code = "INHERIT_ITEM_BUSY" })
+				end
+				local cost = _SkillGrowthRuleCatalogLogic:GetSystemNumber("ENGRAVING_INHERIT_GOLD_COST")
+				if cost <= 0 then return self:Result(owner, { ok = false, code = "CATALOG_NOT_READY" }) end
+				local paid = resources:SpendGoldOnce("engraving-inherit:" .. operationId, cost)
+				if not paid.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(work)
+					return self:Result(owner, { ok = false, code = "GOLD_LOW", version = expectedVersion })
 			end
 			inventory:RestorePayload(_HttpService:JSONEncode(data))
 			local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "ENGRAVING_INHERIT", forceSave = false })
 			if not committed.ok then result = { ok = false, code = "SAVE_FAILED", version = expectedVersion } end
 			log("DE-INHERIT APPLY source=" .. sourceId .. " destination=" .. destinationId .. " ok=" .. tostring(result.ok))
 		end
-		return _SkillEquipmentApplicationLogic:Result(owner, result)
+			return self:Result(owner, result)
 	end
 
 end

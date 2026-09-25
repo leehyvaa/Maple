@@ -1,0 +1,21 @@
+@Logic
+script DimensionalInvasionCatalogSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table GetMonsterPool(integer gradeOrder, string role)
+		local pool = {}
+		local prefix = "invader_g" .. tostring(math.floor(gradeOrder)) .. "_"
+		for id, definition in pairs(_DungeonContentRepositoryLogic:GetMonsterDefinitions()) do
+			if string.sub(id, 1, #prefix) == prefix and definition.monsterKind == role then
+				table.insert(pool, { monsterId = id, monsterRole = role, weight = 1 })
+			end
+		end
+		table.sort(pool, function(a, b) return a.monsterId < b.monsterId end)
+		return pool
+	end
+
+	method boolean IsInvadingMonster(string monsterId)
+		return string.match(monsterId or "", "^invader_g[1-4]_") ~= nil
+	end
+
+end

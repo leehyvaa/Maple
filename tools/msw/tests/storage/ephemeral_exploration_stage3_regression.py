@@ -674,6 +674,148 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertEqual(self.lua.globals().stage3_login_commits, 0)
         self.assertEqual(self.lua.globals().stage3_login_fail, "")
 
+    def test_takeover_commit_failure_restores_pending_and_run_state(self):
+        run_state = self._run_state()
+        none = self.lua.table_from({
+            "schemaVersion": 1, "dataVersion": 1, "ownerProfileCode": "profile", "version": 3,
+            "state": "NONE", "lastActionId": "", "lastActionKind": "", "run": {"runId": "", "state": "NONE", "version": 3},
+        }, recursive=True)
+        encode = self.lua.eval("function(v) return _HttpService:JSONEncode(v) end")
+        run_state.RestorePayload(run_state, encode(none))
+
+        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"TakeOverEphemeral"})
+        job = self.lua.table_from({
+            "jobId": "auto:fail-commit", "storageModel": "EPHEMERAL_RUN_V1", "version": 5,
+            "dungeonId": "DUN_LOW_FOREST", "rewardMode": "STANDARD", "headerRevision": 1,
+            "snapshot": {"squadId": "squad-1", "memberIds": ["c1", "c2", "c3"]},
+        }, recursive=True)
+        session = self.lua.table_from({"run": {"autoMode": True, "liveAuto": True, "manual": {"turn": 5}}}, recursive=True)
+        runtime = self.lua.table_from({"job": job, "session": session}, recursive=True)
+        data = self.lua.table_from({"dataVersion": 4, "jobs": {"AUTO:squad-1": {"jobId": "auto:fail-commit"}}}, recursive=True)
+        self.lua.globals().stage3_fail_run_state = run_state
+        self.lua.globals().stage3_fail_job = job
+        self.lua.globals().stage3_fail_session = session
+        self.lua.globals().stage3_fail_runtime = runtime
+        self.lua.globals().stage3_fail_data = data
+        self.lua.execute(r'''
+        stage3_pending_replaced = false
+        stage3_run_state_replaced = false
+        stage3_pending_fail_takeover = {
+            GetEphemeralAutoRuntime = function() return stage3_fail_runtime end,
+            AutoJobKey = function() return 'AUTO:squad-1' end,
+            ReplaceData = function() stage3_pending_replaced = true end,
+            RemoveEphemeralAutoRuntime = function() error('should not remove runtime on commit failure') end
+        }
+        stage3_fail_run_state.ReplaceData = function() stage3_run_state_replaced = true end
+        stage3_fail_owner_takeover = {PlayerComponent = {ProfileCode = 'profile'}}
+        function stage3_fail_owner_takeover:GetComponent(name)
+            if name == 'script.PlayerRunStateComponent' then return stage3_fail_run_state end
+            if name == 'script.CharacterDataComponent' then return {SetRunLock = function() return true end} end
+            if name == 'script.PlayerLeagueComponent' then return nil end
+            if name == 'script.PlayerDBManagerComponent' then return {BlockUnsafeSaves = function() end} end
+            return nil
+        end
+        _LeagueApplicationSupportLogic = {PreserveClaimedRunBeforeDispatch = function() return {ok = true} end}
+        _PersistenceUnitOfWorkLogic = {
+            Begin = function() return {ok = true} end,
+            Rollback = function() end,
+            Commit = function() return {ok = false, code = 'UOW_COMMIT_FAILED'} end
+        }
+        _ExplorationResultCodecLogic = {
+            Result = function(self, v) return v end,
+            Failure = function(self, code, key, version) return {ok = false, code = code, version = version} end
+        }
+        ''')
+        app.BuildRun = self.lua.eval(r'''function(self, owner, job, session, version)
+            return {schemaVersion = 1, runId = job.jobId, ownerProfileCode = 'profile', state = 'ACTIVE_WAITING_INPUT', version = version,
+                dungeonId = job.dungeonId, squadId = 'squad-1', memberIds = {'c1', 'c2', 'c3'}, rewardMode = 'STANDARD',
+                manual = {turn = 5}} end''')
+        app.MaterializeTakeoverProgression = self.lua.eval("function() return {ok = true, code = 'OK'} end")
+        result = app.TakeOverEphemeral(app, self.lua.globals().stage3_fail_owner_takeover,
+                                       self.lua.globals().stage3_pending_fail_takeover, data, job, session, "take-fail")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "SAVE_FAILED")
+
+    def test_cold_login_cleanup_commit_failure_fails_load(self):
+        bootstrap = self.h.load_class("PlayerBootstrapLogic", {"RecoverEphemeralExplorationOnLogin"})
+        self.lua.execute(r'''
+        stage3_login_fail_code = ''
+        stage3_fail_manager = {
+            LoadComplete = true, LoadSucceeded = true,
+            FailLoad = function(self, code) stage3_login_fail_code = code; self.LoadSucceeded = false end
+        }
+        stage3_fail_active_header = {state = 'ACTIVE_WAITING_INPUT', version = 3, run = {runId = 'run-active', storageModel = 'EPHEMERAL_RUN_V1'}}
+        stage3_fail_run_login = {
+            PayloadJson = 'run-before', GetData = function() return stage3_fail_active_header end,
+            IsEphemeralHeader = function() return true end,
+            PrepareEphemeralDisconnectAbandon = function()
+                return {ok = true, changed = true, runId = 'run-active'}
+            end
+        }
+        stage3_fail_pending_login = {
+            PayloadJson = 'pending-before', CreateWorkingCopy = function() return {jobs = {}} end,
+            PrepareEphemeralDisconnectAbandon = function() return {ok = true, changed = false, removed = {}} end
+        }
+        stage3_fail_chars_login = {PayloadJson = 'chars-before', ClearRunLock = function() end}
+        stage3_fail_owner_login = {PlayerComponent = {ProfileCode = 'profile'}}
+        function stage3_fail_owner_login:GetComponent(name)
+            if name == 'script.PlayerDBManagerComponent' then return stage3_fail_manager end
+            if name == 'script.PlayerRunStateComponent' then return stage3_fail_run_login end
+            if name == 'script.PendingJobComponent' then return stage3_fail_pending_login end
+            if name == 'script.CharacterDataComponent' then return stage3_fail_chars_login end
+            return nil
+        end
+        _PersistenceUnitOfWorkLogic = {
+            Begin = function() return {ok = true} end, Rollback = function() end,
+            Commit = function() return {ok = false, code = 'DB_UNAVAILABLE'} end
+        }
+        _ExplorationSettlementApplicationLogic = {ClaimManual = function() return {ok = true} end}
+        ''')
+        bootstrap.RecoverEphemeralExplorationOnLogin(bootstrap, self.lua.globals().stage3_fail_owner_login)
+        self.assertEqual(self.lua.globals().stage3_login_fail_code, "EPHEMERAL_LOGIN_CLEANUP_SAVE_FAILED")
+        self.assertFalse(self.lua.globals().stage3_fail_manager.LoadSucceeded)
+
+    def test_unrelated_domain_dirty_save_never_leaks_or_serializes_ephemeral_runtime(self):
+        coordinator = self.h.load_class("PlayerSaveCoordinatorComponent", {
+            "CanUseSingleKeyBatch", "PrepareInlineCheckpoints", "MarkDomainDirty",
+            "ConfirmExplorationPreparation", "DomainDirty", "DomainGenerations",
+        })
+        run_state = self._run_state()
+        full = self._manual_full_data()
+        prepared = run_state.PrepareEphemeralRuntime(run_state, full, "MANUAL", "MANUAL", "", 1)
+        self.assertTrue(run_state.PublishEphemeralRuntime(run_state, "run-1", prepared["token"]))
+        run_state.RestorePayload(run_state, prepared["headerJson"])
+
+        self.lua.globals().stage3_coord_run_state = run_state
+        self.lua.execute(r'''
+        stage3_saved_domains = {}
+        _PersistenceDomainRegistryLogic = {
+            ActiveRunKey = 'ActiveRun',
+            PendingJobsKey = 'PendingJobs',
+            ResourcesKey = 'Resources',
+            GetDescriptors = function() return {
+                {key = 'ActiveRun', componentType = 'script.PlayerRunStateComponent'},
+                {key = 'Resources', componentType = 'script.PlayerResourceComponent'},
+            } end
+        }
+        stage3_coord_owner = {PlayerComponent = {ProfileCode = 'profile'}}
+        function stage3_coord_owner:GetComponent(name)
+            if name == 'script.PlayerRunStateComponent' then return stage3_coord_run_state end
+            if name == 'script.PlayerResourceComponent' then return {PayloadJson = '{"gold":100}'} end
+            return nil
+        end
+        ''')
+        coordinator.Entity = self.lua.globals().stage3_coord_owner
+        coordinator.DomainDirty = self.lua.table_from({"Resources": True, "ActiveRun": False}, recursive=True)
+        coordinator.DomainGenerations = self.lua.table_from({"Resources": 1, "ActiveRun": 1}, recursive=True)
+        self.assertFalse(coordinator.DomainDirty["ActiveRun"])
+        self.assertTrue(coordinator.DomainDirty["Resources"])
+        persisted_raw = run_state.PayloadJson
+        self.assertNotIn("bagMarker", persisted_raw)
+        self.assertNotIn("loot", persisted_raw)
+        self.assertIn("EPHEMERAL_RUN_V1", persisted_raw)
+
 
 if __name__ == "__main__":
     unittest.main()
+

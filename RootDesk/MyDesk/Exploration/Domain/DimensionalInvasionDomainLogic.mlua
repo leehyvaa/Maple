@@ -161,21 +161,11 @@ script DimensionalInvasionDomainLogic extends Logic
 	end
 	@ExecSpace("ServerOnly")
 	method table GetMonsterPool(integer gradeOrder, string role)
-		-- Reads the two normal species or one elite belonging to this dungeon grade.
-		local pool = {}
-		local prefix = "invader_g" .. tostring(math.floor(gradeOrder)) .. "_"
-		for id, definition in pairs(_DungeonContentRepositoryLogic:GetMonsterDefinitions()) do
-			if string.sub(id, 1, #prefix) == prefix and definition.monsterKind == role then
-				table.insert(pool, { monsterId = id, monsterRole = role, weight = 1 })
-			end
-		end
-		table.sort(pool, function(a, b) return a.monsterId < b.monsterId end)
-		return pool
+		return _DimensionalInvasionCatalogSupportLogic:GetMonsterPool(gradeOrder, role)
 	end
 
 	method boolean IsInvadingMonster(string monsterId)
-		-- Identifies the invasion roster without affecting ordinary dungeon drop tables.
-		return string.match(monsterId or "", "^invader_g[1-4]_") ~= nil
+		return _DimensionalInvasionCatalogSupportLogic:IsInvadingMonster(monsterId)
 	end
 
 	@ExecSpace("ServerOnly")
