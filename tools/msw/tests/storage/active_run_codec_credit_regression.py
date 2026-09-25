@@ -36,9 +36,9 @@ EXPECTED_V3_ROWS_DIGEST = "c0bc750c358d2f7afb8ace92916f5688c0157cd71f95562fa106a
 EXPECTED_V4_ROWS_DIGEST = "0dae9459a287ffecb481339fc72870e54c08d62d47a593db2f011e5ba9b47794"
 EXPECTED_HISTORICAL_V3_BYTES = 9286
 EXPECTED_HISTORICAL_V4_BYTES = 7990
-EXPECTED_CURRENT_V3_BYTES = 9540
-EXPECTED_CURRENT_V4_BYTES = 8224
-EXPECTED_CURRENT_V5_BYTES = 7991
+EXPECTED_CURRENT_V3_BYTES = 9758
+EXPECTED_CURRENT_V4_BYTES = 8442
+EXPECTED_CURRENT_V5_BYTES = 8209
 
 V4_ADDITIONS = [
     "deterministicSalt", "createdAtUtcMs", "expiresAtUtcMs", "bossContributionForfeitReason",
@@ -108,8 +108,11 @@ def compact(value):
 
 def with_historical_v2_combat_defeat_policy(raw):
     value = copy.deepcopy(logical(raw))
-    value["run"].pop("rivalPlunderPolicy", None)
-    policy = value["run"]["combatDefeatPolicy"]
+    run = value["run"]
+    run.pop("rivalPlunderPolicy", None)
+    for key in ("simRuleVersion", "balanceVersion", "contentVersion", "contentBundleId", "patchPolicyId"):
+        run.pop(key, None)
+    policy = run["combatDefeatPolicy"]
     policy.pop("severeChanceBp", None)
     policy["schemaVersion"] = 2
     policy["algorithm"] = "player-combat-injury-v2"
@@ -377,9 +380,9 @@ class ActiveRunCodecCreditRegression(unittest.TestCase):
         self.assertEqual(old_v2.storedJson, old_v2_source)
         self.assertEqual(old_v3.storedJson, old_v3_source)
 
-        # The archived 9286->7990 record belongs to the exact v2 combat-defeat policy shape
-        # that existed when v4 shipped. Keep that compatibility fixture distinct from today's
-        # producer, whose v3 injury policy persists additional gameplay-authoritative fields.
+        # The archived 9286->7990 record belongs to the exact payload shape that existed when
+        # v4 shipped. Keep that compatibility fixture distinct from today's producer, whose
+        # run also persists newer authored version pins and v3 injury-policy fields.
         historical_raw = with_historical_v2_combat_defeat_policy(self.frozen_logical)
         historical_v3 = self.encode_text(historical_raw, V3)
         historical_v4 = self.encode_text(historical_raw, V4)

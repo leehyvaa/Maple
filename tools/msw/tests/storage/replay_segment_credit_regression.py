@@ -180,7 +180,7 @@ class ReplaySegmentCreditRegression(unittest.TestCase):
 
     def test_wrong_part_identity_or_missing_bytes_does_not_replace_cache(self):
         self.lua.execute('''
-            advanceBattle(1,true);advanceBattle(2,true)
+            advanceBattle(1,true);advanceBattle(2,true);advanceBattle(3,true)
             local session=currentSession()
             local previous=pending._T.liveAutoSessions['auto-1']
             local key=session.battleReplaySegments[1].reference.prefix..':1'
@@ -203,9 +203,11 @@ class ReplaySegmentCreditRegression(unittest.TestCase):
         ''')
 
     def test_consolidation_retains_all_history_and_eight_chunk_bound(self):
+        boundary_replays = probe.produce_replays(20000, 18)
+        self.lua.globals().cycleReplays = self.lua.table_from(boundary_replays, recursive=True)
         self.lua.execute('''
             consolidated=false
-            for index=1,12 do
+            for index=1,18 do
                 local oldRefs=_LiveAutoExplorationApplicationLogic:ReplayReferences(currentSession())
                 advanceBattle(index,true)
                 local session=currentSession()
@@ -231,7 +233,8 @@ class ReplaySegmentCreditRegression(unittest.TestCase):
             assert(consolidated,'the bounded compaction branch was not reached')
             assert(readAtEight,'one-batch recovery was not tested at the eight-key bound')
         ''')
-        self.assertEqual([entry['replay'] for entry in self.value('currentSession().run.autoBattleReplays')], self.replays)
+        self.assertEqual([entry['replay'] for entry in self.value('currentSession().run.autoBattleReplays')],
+                         boundary_replays)
 
     def test_takeover_failure_retains_parts_then_success_removes_only_after_commit(self):
         self.lua.execute('''
@@ -270,20 +273,20 @@ class ReplaySegmentCreditRegression(unittest.TestCase):
 
     def test_reader_compatible_rollback_preserves_history_and_rewrites_one_full_archive(self):
         self.lua.execute('''
-            advanceBattle(1,true);advanceBattle(2,true)
+            advanceBattle(1,true);advanceBattle(2,true);advanceBattle(3,true)
             assert(currentSession().battleReplaySegments~=nil)
             _LiveExplorationCheckpointStorageLogic.ReplaySegmentsEnabled=false
             cyclePhase='RECONNECT';cycleReconnect()
-            advanceBattle(3,true)
+            advanceBattle(4,true)
             assert(currentSession().battleReplaySegments==nil)
             cyclePhase='RECONNECT';cycleReconnect()
-            assert(#currentSession().run.autoBattleReplays==3)
+            assert(#currentSession().run.autoBattleReplays==4)
         ''')
-        self.assertEqual([entry['replay'] for entry in self.value('currentSession().run.autoBattleReplays')], self.replays[:3])
+        self.assertEqual([entry['replay'] for entry in self.value('currentSession().run.autoBattleReplays')], self.replays[:4])
 
     def test_partial_replay_page_and_oversized_manifest_fail_without_cleanup(self):
         self.lua.execute('''
-            advanceBattle(1,true);advanceBattle(2,true)
+            advanceBattle(1,true);advanceBattle(2,true);advanceBattle(3,true)
             local session=currentSession()
             local refs=_LiveAutoExplorationApplicationLogic:ReplayReferences(session)
             local before=#cycleIo

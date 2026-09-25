@@ -322,13 +322,18 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
                '"receipts":{"schemaVersion":1}}')
         self.install_outer_retry_ports(raw)
         self.sequence("update_codes", [1000005, 0, 0])
+        self.h.load_class("PlayerGeneralMailComponent")
+        self.h.load_class("GeneralMailLogic", {
+            "PersistenceBudgetBytes", "PayloadBytes", "RemoveTerminalMail", "CompactData",
+            "CompactAcknowledgedDeliveryReceipts", "LogCompaction", "DeliverTemplate",
+        })
         self.lua.execute(r'''
             commit_calls = 0
             rollback_calls = 0
             notify_calls = 0
             deliver_calls = 0
-            -- Engine Components own _T; this test ports the component, not its lifetime state.
-            mail_component = { _T = {} }
+            -- Run the actual mailbox working-copy and compaction path; only commit I/O is a port.
+            mail_component = setmetatable({ _T = {} }, { __index = _PlayerGeneralMailComponent })
             bridge_component = {
                 NotifyGeneralMailChanged = function()
                     notify_calls = notify_calls + 1
@@ -342,27 +347,35 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
                     return nil
                 end
             }
+            mail_component.Entity = owner
+            mail_component:Hydrate(mail_component:BuildDefaultPayload())
+            committed_mail = mail_component.PayloadJson
+            _MailCatalogLogic.MailTemplates.tpl = { enabled = true, title = 'Fixture', message = 'Test',
+                sender = 'Test', attachmentJson = '{}', retentionDays = 1 }
             _PersistenceDomainRegistryLogic.GeneralMailKey = 'GeneralMail'
             _PersistenceUnitOfWorkLogic = {
                 Begin = function() return { ok = true } end,
                 Commit = function()
                     commit_calls = commit_calls + 1
+                    committed_mail = mail_component.PayloadJson
                     return { ok = true }
                 end,
                 Rollback = function()
                     rollback_calls = rollback_calls + 1
+                    mail_component:RestorePayload(committed_mail)
                 end
             }
-            _GeneralMailLogic = {
-                DeliverTemplate = function()
-                    deliver_calls = deliver_calls + 1
-                    return true
-                end
-            }
+            local deliver = _GeneralMailLogic.DeliverTemplate
+            _GeneralMailLogic.DeliverTemplate = function(self, target, templateId, deliveryId)
+                deliver_calls = deliver_calls + 1
+                return deliver(self, target, templateId, deliveryId)
+            end
         ''')
-        self.personal_mail.Ingest(
+        result = self.personal_mail.Ingest(
             self.personal_mail, self.lua.globals().owner, "user-a"
         )
+        self.assertTrue(result.ok)
+        self.assertEqual(result.code, "DELIVERY_ACK_DEFERRED")
         g = self.lua.globals()
         self.assertEqual(g.commit_calls, 1)
         self.assertEqual(g.rollback_calls, 0)
@@ -371,6 +384,12 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
         self.assertEqual(self.counts()["get"], 1)
         self.assertEqual(self.counts()["update"], 1)
         self.assertEqual(self.counts()["waits"], 0)
+        self.lua.execute('''
+            local saved = _HttpService:JSONDecode(committed_mail)
+            assert(saved.mails['mail:personal:delivery-a'] ~= nil)
+            assert(saved.delivered['personal:delivery-a'] == 100000)
+            assert(mail_component.PayloadJson == committed_mail)
+        ''')
 
     def test_liveops_mutate_exhaustion_stops_outer_loop(self):
         self.install_outer_retry_ports('{"schemaVersion":1,"revision":0,"items":{"schemaVersion":1}}')

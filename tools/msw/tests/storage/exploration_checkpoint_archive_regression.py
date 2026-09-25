@@ -20,6 +20,9 @@ class CheckpointArchiveRegression(unittest.TestCase):
         cls.h.load_class('AutoSnapshotRetentionLogic', {'SaveArchive', 'LoadArchive', 'DeleteArchive'})
 
     def setUp(self):
+        # This fixture keeps the legacy writer as its control. The derived tag
+        # regression supplies native tag metadata and enables that writer explicitly.
+        self.lua.globals()._AutoSnapshotRetentionLogic.TaggedArchiveWritesEnabled = False
         self.lua.execute('''
             records={}; manifests={}; failSet=false; failDelete=false
             owner={PlayerComponent={ProfileCode='test-profile'}}

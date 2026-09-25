@@ -149,4 +149,30 @@ class TaggedArchiveReadRegression(checkpoint.CheckpointArchiveRegression):
             assert(tagCalls.list==0 and tagCalls.get==1)
         ''')
 
+    def test_failed_replacement_keeps_confirmed_archive_until_successful_retry(self):
+        self.lua.execute('''
+            local retention=_AutoSnapshotRetentionLogic
+            retention.TaggedArchiveWritesEnabled=true
+            assert(retention:SaveArchive(owner,archive).ok)
+            local confirmed=copy(manifests[archive.storageKey].detailCheckpoint)
+            local originalText=archive.replay.battleReplays[1].replay.cues[1].text
+            archive.replay.battleReplays[1].replay.cues[1].text=originalText..'retry'
+            for attempt=1,2 do
+                failSet=attempt==1
+                tagResponseLost=attempt==2
+                assert(not retention:SaveArchive(owner,archive).ok)
+                assert(manifests[archive.storageKey].detailCheckpoint.prefix==confirmed.prefix)
+                local restored=retention:LoadArchive(owner,archive.storageKey)
+                assert(restored.replay.battleReplays[1].replay.cues[1].text==originalText)
+            end
+            failSet=false;tagResponseLost=false
+            assert(retention:SaveArchive(owner,archive).ok)
+            local restored=retention:LoadArchive(owner,archive.storageKey)
+            assert(restored.replay.battleReplays[1].replay.cues[1].text==originalText..'retry')
+            assert(retention:DeleteArchive(owner,archive.storageKey).ok)
+            -- The old independently confirmed body was never the failed write's cleanup target.
+            assert(_ExplorationCheckpointStorageLogic:Delete(owner,confirmed))
+            assert(next(records)==nil and next(tagMetadata)==nil)
+        ''')
+
 if __name__=='__main__':unittest.main(verbosity=2)

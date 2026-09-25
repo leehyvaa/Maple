@@ -41,7 +41,7 @@ selections = {
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
     "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
     "SkillCompatibilityCatalogLogic": None,
-    "MasterDataValueLogic": {"CopyValue"},
+    "MasterDataValueLogic": {"CopyValue", "Count"},
     "MonsterSkillCatalogLogic": {"EnsureLoaded", "Get", "GetIds"},
     "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
         "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState"},

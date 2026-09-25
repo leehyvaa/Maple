@@ -22,8 +22,10 @@ class PromotionCloseRecoveryRegression(unittest.TestCase):
         self.h.load_class('CharacterDataComponent', {'Hydrate', 'RestorePayload', 'ReplaceData', 'CreateWorkingCopy'})
         self.h.load_class('PlayerDBManagerComponent', {'MigrateDomainPayloads', 'StageBootstrapWrites', 'CommitBootstrapWrites'})
         self.h.load_class('PersistenceBootstrapWriteBatchLogic', {'NewBatch', 'Stage', 'IsEmpty', 'BuildCommitOutcome'})
+        self.h.load_class('PersistenceAccountLayoutLogic')
         self.h.load_class('MasterDataValueLogic', {'ContainsEveryKey'})
         self.lua.execute('''
+            _PersistenceAccountLayoutLogic.EnableBundleMigrations=false
             _PersistenceDomainRegistryLogic.SquadsKey='Squads'
             _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
             codecOK=true; storageMode='OK'; writes=0
@@ -60,7 +62,7 @@ class PromotionCloseRecoveryRegression(unittest.TestCase):
                         appliedCandidate=true,operationId='explicit-apply'}},
                 {characterId='C',promotion=1,personalityTag='CALM'}
             }})
-            context={storage={TransactSetAndWait=function(_,values)
+            context={originalRoots={},storage={TransactSetAndWait=function(_,values)
                 writes=writes+1
                 if storageMode=='FAIL' then return 1000004,{} end
                 local keys={}
@@ -69,6 +71,9 @@ class PromotionCloseRecoveryRegression(unittest.TestCase):
                 return 0,keys
             end}}
             function migrateLogin()
+                -- This suite isolates promotion-close migration on the direct-key layout.
+                -- Rebuild the layout from durable bytes just as a fresh bootstrap read would.
+                context.layout={bundles={},confirmed=copy(durable)}
                 local payloads=copy(durable)
                 local batch=_PersistenceBootstrapWriteBatchLogic:NewBatch()
                 local result=manager:MigrateDomainPayloads(payloads,batch)
@@ -128,7 +133,8 @@ class PromotionCloseRecoveryRegression(unittest.TestCase):
             assert(not result.ok and result.code=='DOMAIN_MIGRATION_CODEC_PROBE_REJECTED')
             assert(#batch.keys==0 and writes==0 and durable.Characters==before)
             codecOK=true
-            assert(migrateLogin().ok and writes==1)
+            local retry=migrateLogin()
+            assert(retry.ok and writes==1,tostring(retry.code)..':writes='..tostring(writes))
         ''')
 
     def test_default_closed_choice_cannot_be_applied_by_late_request(self):

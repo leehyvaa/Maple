@@ -185,7 +185,7 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             assert(not manager.RequestReady and cycleBlocked=='ATOMIC_COMMIT_UNCERTAIN')
         ''')
 
-    def test_lost_owner_ack_recovers_same_battle_without_second_execution(self):
+    def _assert_lost_owner_ack_recovers_same_battle_without_second_execution(self):
         self.lua.execute('''
             local before=pending.PayloadJson
             local old=inlineJob().liveCheckpoint
@@ -208,6 +208,9 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             assert(result.ok and #cycleIo==start and cycleBattleIndex==1)
             assert(pending:ValidatePayload())
         ''')
+
+    def test_lost_owner_ack_recovers_same_battle_without_second_execution(self):
+        self._assert_lost_owner_ack_recovers_same_battle_without_second_execution()
 
     def test_partial_replay_ack_never_reaches_owner_commit(self):
         self.lua.execute('''
@@ -646,7 +649,10 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
                     end
                     assert(prepared==1,'unnecessary second checkpoint prepared after the owner already fits')
                     assert(ownerWrites==1 and #cycleRecords.PendingJobs<=descriptor.warnBytes)
-                    local persisted=_HttpService:JSONDecode(cycleRecords.PendingJobs)
+                    local decodedOwner=_PersistencePayloadCodecLogic:DecodePayload(
+                        cycleRecords.PendingJobs,cycleDescriptors.PendingJobs)
+                    assert(decodedOwner.ok,decodedOwner.code)
+                    local persisted=_HttpService:JSONDecode(decodedOwner.logicalJson)
                     assert(persisted.jobs['AUTO:S01'].liveCheckpoint.prefix)
                     assert(persisted.jobs['AUTO:S02'].liveCheckpoint.body==second.liveCheckpoint.body,
                         'untouched inline job changed its exact authoritative body')
@@ -711,7 +717,10 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             cycleStorage.TransactSetAndWait=write
             assert(not result.ok and pending.PayloadJson==before and cycleRecords.PendingJobs~=before)
             assert(not manager.RequestReady and cycleBlocked=='ATOMIC_COMMIT_UNCERTAIN')
-            local stored=_HttpService:JSONDecode(cycleRecords.PendingJobs)
+            local decodedOwner=_PersistencePayloadCodecLogic:DecodePayload(
+                cycleRecords.PendingJobs,cycleDescriptors.PendingJobs)
+            assert(decodedOwner.ok,decodedOwner.code)
+            local stored=_HttpService:JSONDecode(decodedOwner.logicalJson)
             local physical=stored.jobs['AUTO:S01'].liveCheckpoint
             assert(physical.prefix and cycleRecords[physical.prefix..':1'])
             assert(stored.jobs['AUTO:S02'].liveCheckpoint.body==second.liveCheckpoint.body)
@@ -804,7 +813,10 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             end
             local result=_PersistenceUnitOfWorkLogic:Commit(work,{reason='FACILITY_UPGRADE'})
             assert(not result.ok and pending.PayloadJson==before and cycleRecords.PendingJobs~=before)
-            local persisted=_HttpService:JSONDecode(cycleRecords.PendingJobs).jobs['AUTO:S01'].liveCheckpoint
+            local decodedOwner=_PersistencePayloadCodecLogic:DecodePayload(
+                cycleRecords.PendingJobs,cycleDescriptors.PendingJobs)
+            assert(decodedOwner.ok,decodedOwner.code)
+            local persisted=_HttpService:JSONDecode(decodedOwner.logicalJson).jobs['AUTO:S01'].liveCheckpoint
             assert(persisted.prefix and cycleRecords[persisted.prefix..':1'])
             cycleStorage.TransactSetAndWait=write
             restoreTestConnection()
@@ -886,7 +898,10 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             assert(not coordinator:SaveDirtyAndWait('PERIODIC'))
             assert(coordinator:IsDirty() and not manager.RequestReady)
             assert(cycleBlocked=='BATCH_COMMIT_UNCERTAIN')
-            local ref=_HttpService:JSONDecode(cycleRecords.PendingJobs).jobs['AUTO:S01'].liveCheckpoint
+            local decodedOwner=_PersistencePayloadCodecLogic:DecodePayload(
+                cycleRecords.PendingJobs,cycleDescriptors.PendingJobs)
+            assert(decodedOwner.ok,decodedOwner.code)
+            local ref=_HttpService:JSONDecode(decodedOwner.logicalJson).jobs['AUTO:S01'].liveCheckpoint
             assert(ref.prefix and cycleRecords[ref.prefix..':1'])
             local before=#cycleIo
             assert(not coordinator:SaveAtomicKeysAndWait({'PendingJobs'},'AUTO_STEP'))
@@ -1003,7 +1018,7 @@ class LiveInlineCheckpointCreditRegression(unittest.TestCase):
             assert(coordinator:SaveAtomicKeysAndWait({'PendingJobs'},'AUTO_STEP'))
             pending._T={}
         ''')
-        self.test_lost_owner_ack_recovers_same_battle_without_second_execution()
+        self._assert_lost_owner_ack_recovers_same_battle_without_second_execution()
         self.lua.execute('''
             assert(#inlineJob().liveCheckpoint.body>32768)
             assert(#inlineSession().retainedText==33000)

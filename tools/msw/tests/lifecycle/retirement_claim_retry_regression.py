@@ -115,12 +115,17 @@ app, pending, resources, inventory, characters, squads = _FacilityJobApplication
     _PlayerResourceComponent, _PlayerInventoryComponent, _CharacterDataComponent, _SquadDataComponent
 outbox = {PayloadJson = "{}"}
 function outbox:RestorePayload(raw) self.PayloadJson = raw end
+quests = {PayloadJson = '{"schemaVersion":1,"applied":0}'}
+achievements = {PayloadJson = '{"schemaVersion":1,"applied":0}'}
+function quests:RestorePayload(raw) self.PayloadJson = raw end
+function achievements:RestorePayload(raw) self.PayloadJson = raw end
 coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
 manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
     BuildClientSnapshotJson = function() return "{}" end}
 components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,
     ["script.PlayerInventoryComponent"] = inventory, ["script.CharacterDataComponent"] = characters,
     ["script.SquadDataComponent"] = squads, ["script.PlayerGameplayFactOutboxComponent"] = outbox,
+    ["script.PlayerQuestProgressComponent"] = quests, ["script.PlayerAchievementProgressComponent"] = achievements,
     ["script.PlayerDBManagerComponent"] = manager, ["script.PlayerSaveCoordinatorComponent"] = coordinator}
 owner = {PlayerComponent = {ProfileCode = "fixture-owner"}, GetComponent = function(self, name) return components[name] end}
 function _FacilityLogic:BuildRetirementCandidate(character, skillId)
@@ -133,6 +138,8 @@ function _FacilityTrainingPolicyLogic:GetInstructorGrade(ability) return "NORMAL
 for _, component in pairs(components) do component.Entity = owner end
 _PersistenceDomainRegistryLogic.SquadsKey = "Squads"
 _PersistenceDomainRegistryLogic.GameplayFactOutboxKey = "GameplayFactOutbox"
+_PersistenceDomainRegistryLogic.QuestProgressKey = "QuestProgress"
+_PersistenceDomainRegistryLogic.AchievementProgressKey = "AchievementProgress"
 -- Metadata ports do not change job state, wallet or claim duplicate decisions.
 function _CharacterMetaDomainLogic:NormalizeMeta(data)
     local changed = data.characterMeta == nil
@@ -154,10 +161,22 @@ function _GameplayFactOutboxLogic:Stage(owner, factId, factType, amount, payload
     return true
 end
 function _GameplayFactOutboxLogic:Drain(owner) drainCalls = drainCalls + 1 end
+function _GameplayFactOutboxLogic:PrepareDrain(unit)
+    local captured = {}
+    for _, entry in ipairs(unit.entries or {}) do captured[entry.domainKey] = entry.target end
+    assert(captured.GameplayFactOutbox == outbox and captured.QuestProgress == quests
+        and captured.AchievementProgress == achievements, "fact participants missing from lifecycle UoW")
+    local q = _HttpService:JSONDecode(quests.PayloadJson); q.applied = (q.applied or 0) + 1
+    local a = _HttpService:JSONDecode(achievements.PayloadJson); a.applied = (a.applied or 0) + 1
+    quests:RestorePayload(_HttpService:JSONEncode(q)); achievements:RestorePayload(_HttpService:JSONEncode(a))
+    prepareDrainCalls = prepareDrainCalls + 1
+    return {ok = true, applied = 1}
+end
 function payloads()
     return {PendingJobs = pending.PayloadJson, Resources = resources.PayloadJson,
         Inventory = inventory.PayloadJson, Characters = characters.PayloadJson,
-        Squads = squads.PayloadJson, GameplayFactOutbox = outbox.PayloadJson}
+        Squads = squads.PayloadJson, GameplayFactOutbox = outbox.PayloadJson,
+        QuestProgress = quests.PayloadJson, AchievementProgress = achievements.PayloadJson}
 end
 function assertUnchanged(before)
     for key, value in pairs(payloads()) do assert(value == before[key], key .. " changed") end
@@ -192,7 +211,9 @@ function fixture()
         {characterId="reserve-1",retired=false}, {characterId="reserve-2",retired=false}, {characterId="reserve-3",retired=false}
     }}))
     outbox:RestorePayload("{}")
-    saved, attempts, saveFails, stageFails, drainCalls = payloads(), 0, false, false, 0
+    quests:RestorePayload('{"schemaVersion":1,"applied":0}')
+    achievements:RestorePayload('{"schemaVersion":1,"applied":0}')
+    saved, attempts, saveFails, stageFails, drainCalls, prepareDrainCalls = payloads(), 0, false, false, 0, 0
     assert(app:StartRetirementMode(owner, starter.characterId, "legacy-skill", "INSTRUCTOR", "start-retire").ok)
     local started = pending:GetData().lifecycle.jobs.JOB_1
     assert(started.state == "READY" and started.retirementRewardKind == "INSTRUCTOR")
@@ -286,6 +307,7 @@ class RetirementClaimRetryRegression(unittest.TestCase):
             saveFails = false
             assert(claim().ok)
             assertClaimedOnce()
+            assert(prepareDrainCalls == 2 and drainCalls == 0)
             local committed = payloads()
             assert(claim().ok)
             assertUnchanged(committed)

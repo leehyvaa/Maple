@@ -70,18 +70,25 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
         ledger.OrderedIds, ledger.IdsByStore, ledger.IsReady = self.lua.table_from(list(entries)), self.lua.table(), True
         policies = {r["policyKey"]: int(r["numberValue"]) for r in rows("PersistenceRuntimePolicyData.csv") if r["valueType"] == "INTEGER"}
         g._PersistenceRuntimePolicyCatalogLogic.GetInteger = lambda _, key: policies[key]
-        self.lua.execute("""
-            app, pending, resources = _CharacterMetaApplicationLogic, _PendingJobComponent, _PlayerResourceComponent
-            characters, squads, inventory = _CharacterDataComponent, _SquadDataComponent, _PlayerInventoryComponent
-            outbox = _PlayerGameplayFactOutboxComponent
-            _PersistenceDomainRegistryLogic.SquadsKey = "Squads"
-            _PersistenceDomainRegistryLogic.GameplayFactOutboxKey = "GameplayFactOutbox"
+		self.lua.execute("""
+			app, pending, resources = _CharacterMetaApplicationLogic, _PendingJobComponent, _PlayerResourceComponent
+			characters, squads, inventory = _CharacterDataComponent, _SquadDataComponent, _PlayerInventoryComponent
+			outbox = _PlayerGameplayFactOutboxComponent
+			quests = {PayloadJson = '{"schemaVersion":1,"applied":0}'}
+			achievements = {PayloadJson = '{"schemaVersion":1,"applied":0}'}
+			function quests:RestorePayload(raw) self.PayloadJson = raw end
+			function achievements:RestorePayload(raw) self.PayloadJson = raw end
+			_PersistenceDomainRegistryLogic.SquadsKey = "Squads"
+			_PersistenceDomainRegistryLogic.GameplayFactOutboxKey = "GameplayFactOutbox"
+			_PersistenceDomainRegistryLogic.QuestProgressKey = "QuestProgress"
+			_PersistenceDomainRegistryLogic.AchievementProgressKey = "AchievementProgress"
             coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
             manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end}
-            components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,
-                ["script.CharacterDataComponent"] = characters, ["script.SquadDataComponent"] = squads,
-                ["script.PlayerInventoryComponent"] = inventory, ["script.PlayerGameplayFactOutboxComponent"] = outbox,
-                ["script.PlayerDBManagerComponent"] = manager, ["script.PlayerSaveCoordinatorComponent"] = coordinator,
+			components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,
+				["script.CharacterDataComponent"] = characters, ["script.SquadDataComponent"] = squads,
+				["script.PlayerInventoryComponent"] = inventory, ["script.PlayerGameplayFactOutboxComponent"] = outbox,
+				["script.PlayerQuestProgressComponent"] = quests, ["script.PlayerAchievementProgressComponent"] = achievements,
+				["script.PlayerDBManagerComponent"] = manager, ["script.PlayerSaveCoordinatorComponent"] = coordinator,
                 ["script.PlayerIdentityComponent"] = {MatchesCurrentPlayer = function() return true end}}
             owner = {PlayerComponent = {UserId = "test-user"}, GetComponent = function(self, name) return components[name] end}
             for _, component in pairs(components) do component.Entity = owner end
@@ -98,18 +105,41 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
                     growthPolicy = {kind = "BALANCED"}, personalityTag = "fixture", roleTag = "fixture",
                     uniqueSkillId = "fixture", uniqueSkillGrade = "NORMAL", uniqueSkillLevel = 1}
             end}
-            function inventory:GrantRecruitWeapon(recruit)
+			function inventory:GrantRecruitWeapon(recruit)
                 if weaponFails then return {ok = false, code = "INVENTORY_FULL"} end
                 local data = self:CreateWorkingCopy()
                 data.items[#data.items + 1] = {itemId = "weapon:" .. recruit.characterId}
                 data.dataVersion = data.dataVersion + 1
                 self:ReplaceData(data)
                 return {ok = true, mutated = true}
-            end
-            function payloads()
-                return {PendingJobs = pending.PayloadJson, Resources = resources.PayloadJson,
-                    Characters = characters.PayloadJson, Squads = squads.PayloadJson,
-                    Inventory = inventory.PayloadJson, GameplayFactOutbox = outbox.PayloadJson}
+			end
+			function _GameplayFactOutboxLogic:PrepareDrain(unit)
+				local captured = {}
+				for _, entry in ipairs(unit.entries or {}) do captured[entry.domainKey] = entry.target end
+				assert(captured.GameplayFactOutbox == outbox and captured.QuestProgress == quests
+					and captured.AchievementProgress == achievements, "fact participants missing from scout UoW")
+				local q = _HttpService:JSONDecode(quests.PayloadJson); q.applied = (q.applied or 0) + 1
+				local a = _HttpService:JSONDecode(achievements.PayloadJson); a.applied = (a.applied or 0) + 1
+				quests:RestorePayload(_HttpService:JSONEncode(q)); achievements:RestorePayload(_HttpService:JSONEncode(a))
+				local data = outbox:CreateWorkingCopy()
+				local applied = 0
+				for factId, fact in pairs(data.pending) do
+					if factId ~= "schemaVersion" then
+						data.receipts[factId] = DateTime.UtcNow.Elapsed
+						data.pending[factId] = nil
+						applied = applied + 1
+					end
+				end
+				data.pending.schemaVersion = data.pending.schemaVersion or 1
+				outbox:Store(data)
+				prepareDrainCalls = prepareDrainCalls + 1
+				return {ok = true, applied = applied}
+			end
+			function payloads()
+				return {PendingJobs = pending.PayloadJson, Resources = resources.PayloadJson,
+					Characters = characters.PayloadJson, Squads = squads.PayloadJson,
+					Inventory = inventory.PayloadJson, GameplayFactOutbox = outbox.PayloadJson,
+					QuestProgress = quests.PayloadJson, AchievementProgress = achievements.PayloadJson}
             end
             function assertUnchanged(before)
                 for key, value in pairs(payloads()) do assert(value == before[key], key .. " changed") end
@@ -140,9 +170,11 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
                     appliedOps = {schemaVersion = 1}}))
                 characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 3, characters = {}}))
                 squads:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 4, squads = {}}))
-                inventory:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 5, items = {}}))
-                outbox:Hydrate(outbox:BuildDefaultPayload())
-                saveAttempts, saveFails, weaponFails, generated = 0, false, false, 0
+				inventory:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 5, items = {}}))
+				outbox:Hydrate(outbox:BuildDefaultPayload())
+				quests:RestorePayload('{"schemaVersion":1,"applied":0}')
+				achievements:RestorePayload('{"schemaVersion":1,"applied":0}')
+				saveAttempts, saveFails, weaponFails, generated, prepareDrainCalls = 0, false, false, 0, 0
                 initial, saved = payloads(), payloads()
             end
             function instant(actionId)
@@ -153,7 +185,8 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
                 assert(job.state == "CLAIMED")
                 assert(resources:GetData().wallet.scout_instant_ticket == tickets, "elapsed scout consumed ticket")
                 assert(#characters:GetData().characters == 1 and #inventory:GetData().items == 1)
-                assert(outbox:GetData().pending["lifecycle:JOB_1"] ~= nil)
+				assert(outbox:GetData().pending["lifecycle:JOB_1"] == nil)
+				assert(outbox:GetData().receipts["lifecycle:JOB_1"] ~= nil)
                 for key, value in pairs(payloads()) do assert(saved[key] == value, key .. " not saved") end
             end
         """)

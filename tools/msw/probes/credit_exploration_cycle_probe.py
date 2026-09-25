@@ -161,6 +161,8 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
         assert hashlib.sha256(old['saveSessionBody'].encode()).hexdigest() == old['bodySha256']
         lua.globals()._LiveAutoExplorationApplicationLogic.SaveSession = lua.eval(
             'function(self,owner,session)\n' + old['saveSessionBody'] + '\nend')
+        lua.globals()._LiveAutoExplorationApplicationLogic.SaveSessionForJob = lua.eval(
+            'function(self,owner,session,data,job) return self:SaveSession(owner,session) end')
     # Existing per-action durability regressions explicitly retain their old writer contract.
     # Buffered integration tests and production cost probes opt into the new contract here.
     lua.globals().cycleBufferExploration = buffered
@@ -194,7 +196,7 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
         end
     ''')
     # The dispatch/main construction remains identical; migration starts at the first real command.
-    lua.globals()._LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled = inline
+    lua.globals()._LiveExplorationCheckpointStorageLogic.InlineSessionWritesEnabled = inline
     return case
 
 
@@ -285,7 +287,7 @@ CYCLE_PORTS = r'''
     setmetatable(coordinator,{__index=_PlayerSaveCoordinatorComponent})
     coordinator.Entity=owner;coordinator._T={accountLayout={bundles={},confirmed={}}};coordinator:Initialize()
     coordinator.BufferExplorationEnabled=cycleBufferExploration==true
-    _LiveAutoExplorationApplicationLogic.FixedSessionWritesEnabled=cycleFixedSession==true
+    _LiveExplorationCheckpointStorageLogic.FixedSessionWritesEnabled=cycleFixedSession==true
     setmetatable(manager,{__index=_PlayerDBManagerComponent})
     manager.RequestReady=true;manager._T={};manager.Entity=owner
     manager.MarkDomainsDirty=_PlayerDBManagerComponent.MarkDomainsDirty
@@ -350,7 +352,11 @@ CYCLE_PORTS = r'''
         -- and actual live-cache reconstruction, not a synthetic cached load.
         local code,pages=storage:BatchGetAndWait({'PendingJobs'})
         assert(code==0)
-        pending:RestorePayload(pages:GetCurrentPageDatas()[1].Value)
+        local row=pages:GetCurrentPageDatas()[1]
+        assert(row~=nil)
+        local decoded=_PersistencePayloadCodecLogic:DecodePayload(row.Value,cycleDescriptors.PendingJobs)
+        assert(decoded.ok,decoded.code)
+        pending:RestorePayload(decoded.logicalJson)
         pending._T={}
         return cycleCall('AUTO_LOAD','','reload')
     end

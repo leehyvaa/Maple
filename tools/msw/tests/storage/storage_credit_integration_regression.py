@@ -140,23 +140,27 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
 
     def install_support_storage(self):
         # Authored storage/policy/metrics; only native I/O, page objects and clock are ports.
+        self.h.load_class("OperatorInspectionPolicyLogic", {"IsProfileCode"})
+        self.h.load_class("OperatorAccountInspectionLogic", {"IsProfileCode"})
         self.h.load_class("SupportInquiryPolicyLogic")
         self.h.load_class("SupportInquiryStorageLogic")
         self.lua.execute(r'''
             nativeCalls={read=0,write=0,list=0,page=0,move=0,delete=0}
-            writeCode=0; readCode=0; pageCode=0; supportRaw=''; expiredFirst=false
+            writeCode=0; readCode=0; pageCode=0; supportRaw=''; quotaRaw=''; supportPageRaw={}; expiredFirst=false
             _UtcSchedulePolicyLogic={NowUtcMs=function()return 1000 end}
             DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
-            supportTicket={schemaVersion=1,ticketId='ticket:private:entry0001',
-                body=string.rep('x',4001),expiresAtUtcMs=2000}
+            supportTicket={schemaVersion=1,ticketId='ticket:private:entry0001',profileCode='private',
+                createdAtUtcMs=1000,body=string.rep('x',4001),expiresAtUtcMs=2000}
             local function makePages()
                 local rows={{},{}}
+                supportPageRaw={}
                 for i=1,5 do
                     local ticket={schemaVersion=1,ticketId='ticket:private:entry000'..i,
                         body='PRIVATE_PAYLOAD',category='BUG',createdAtUtcMs=100,
                         expiresAtUtcMs=expiredFirst and i<=3 and 999 or 2000}
-                    table.insert(rows[i<=3 and 1 or 2],{KeyInfo={Key=ticket.ticketId},
-                        Value=_HttpService:JSONEncode(ticket)})
+                    local raw=_HttpService:JSONEncode(ticket)
+                    supportPageRaw[ticket.ticketId]=raw
+                    table.insert(rows[i<=3 and 1 or 2],{KeyInfo={Key=ticket.ticketId},Value=raw})
                 end
                 local index=1
                 return {IsLastPage=false,GetCurrentPageDatas=function()return rows[index] end,
@@ -168,11 +172,29 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             end
             supportStorage={
                 GetAndWait=function(_,key)
-                    assert(key==supportTicket.ticketId);nativeCalls.read=nativeCalls.read+1
+                    nativeCalls.read=nativeCalls.read+1
+                    if supportPageRaw[key]~=nil then return 0,supportPageRaw[key] end
+                    if key=='quota:'..supportTicket.profileCode then
+                        return quotaRaw~='' and 0 or 1000002,quotaRaw
+                    end
+                    assert(key==supportTicket.ticketId)
                     return readCode,supportRaw end,
                 SetByInfoAndWait=function(_,key,raw)
                     assert(key.Key==supportTicket.ticketId and key.Tag=='inquiry')
                     nativeCalls.write=nativeCalls.write+1;supportRaw=raw;return writeCode end,
+                TransactSetByInfoAndWait=function(_,tagged)
+                    nativeCalls.write=nativeCalls.write+1
+                    for key,raw in pairs(tagged) do
+                        if key.Tag=='inquiry' then
+                            assert(key.Key==supportTicket.ticketId);supportRaw=raw
+                        elseif key.Tag=='inquiry-quota' then
+                            assert(key.Key=='quota:'..supportTicket.profileCode);quotaRaw=raw
+                        else
+                            error('unexpected support transaction tag '..tostring(key.Tag))
+                        end
+                    end
+                    return writeCode
+                end,
                 GetPagesAndWait=function(_,tag)
                     assert(tag=='inquiry');nativeCalls.list=nativeCalls.list+1;return 0,makePages() end,
                 DeleteAndWait=function(_,key)
@@ -194,18 +216,18 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 self.lua.execute('''
                     writeCode=1000004
                     assert(_SupportInquiryStorageLogic:Write(supportTicket).ok)
-                    assert(nativeCalls.write==1 and nativeCalls.read==1)
+                    assert(nativeCalls.write==1 and nativeCalls.read==2)
                     assert(_HttpService:JSONDecode(supportRaw).body==supportTicket.body)
                     readCode=1000002;supportRaw=''
                     assert(_SupportInquiryStorageLogic:Read(supportTicket.ticketId).missing)
-                    assert(nativeCalls.read==2 and nativeCalls.write==1)
+                    assert(nativeCalls.read==3 and nativeCalls.write==1)
                 ''')
                 if not broken_metrics:
                     write, read = self.bucket('SUPPORT_WRITE'), self.bucket('SUPPORT_READ')
                     self.assertEqual((write['attempts'], write['attemptedModelCredits'], write['lastErrorCode']),
-                                     (1, 2, 1000004))
+                                     (1, 6, 1000004))
                     self.assertEqual((read['attempts'], read['attemptedModelCredits'], read['missingKeys']),
-                                     (2, 3, 1))
+                                     (3, 4, 2))
                     self.assertNotIn('ticket:private', json.dumps(self.snapshot()))
 
     def test_support_list_counts_native_pages_not_rows_or_cached_cursor_views(self):
@@ -253,7 +275,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                     _SupportInquiryStorageLogic:SweepExpired()
                     _SupportInquiryStorageLogic:SweepExpired()
                     assert(nativeCalls.list==1 and nativeCalls.page==1 and nativeCalls.move==1)
-                    assert(nativeCalls.delete==3 and nativeCalls.read==0 and nativeCalls.write==0)
+                    assert(nativeCalls.delete==3 and nativeCalls.read==3 and nativeCalls.write==0)
                     assert(_SupportInquiryStorageLogic._T.sweepPages==nil and not _SupportInquiryStorageLogic._T.sweeping)
                 ''')
                 if not broken_metrics:

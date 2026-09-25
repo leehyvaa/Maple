@@ -322,16 +322,16 @@ def summarize(events: list[dict]) -> dict:
     phases: dict[str, dict[str, int]] = {}
     for event in events:
         method = event['method']
-        group = 'Delete' if 'Delete' in method else 'Get' if 'Get' in method else 'Set'
-        cost = (len(event['keys']) if group == 'Delete' else
+        group = 'List' if method == 'GetPagesAndWait' else 'Delete' if 'Delete' in method else 'Get' if 'Get' in method else 'Set'
+        cost = (1 if group == 'List' else len(event['keys']) if group == 'Delete' else
                 sum(max(1, (size + 3999) // 4000) for size in event['values'].values()))
-        if method == 'TransactSetAndWait':
+        if method in ('TransactSetAndWait', 'TransactSetByInfoAndWait'):
             cost *= 2
-        totals[group] += cost
+        totals[group] = totals.get(group, 0) + cost
         row = phases.setdefault(event['phase'], {'Get': 0, 'Set': 0, 'Delete': 0, 'nativeCalls': 0})
-        row[group] += cost
+        row[group] = row.get(group, 0) + cost
         row['nativeCalls'] += 1
-    if any(sum(row[group] for row in phases.values()) != totals[group] for group in totals):
+    if any(sum(row.get(group, 0) for row in phases.values()) != totals[group] for group in totals):
         raise AssertionError('bootstrap phase sum diverged from native-port trace')
     return {'totals': totals, 'byPhase': phases,
             'actualBillingMeasured': False, 'allNativeCallsMetered': True}

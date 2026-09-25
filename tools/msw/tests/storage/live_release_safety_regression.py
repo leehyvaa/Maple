@@ -20,6 +20,7 @@ class LiveReleaseSafety(unittest.TestCase):
         cls.h.load_class('PersistenceRecoveryLogic')
         cls.h.load_class('SharedStorageLogic', {'ElectInitializer'})
         cls.h.load_class('PaidCrystalReceiptStorageLogic')
+        cls.h.load_class('ExplorationCheckpointCodecLogic', {'CollectReferenceKeys'})
         cls.h.load_class('ExplorationCheckpointStorageLogic', {'CollectReferenceKeys'})
         cls.h.load_class('PlayerSaveCoordinatorComponent', {'FlushOnLeave'})
 

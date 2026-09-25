@@ -34,6 +34,8 @@ class CharacterMetaWalletReceiptRegression(unittest.TestCase):
         cls.h = FIXTURE.LoginHookFailureRegression.h
         cls.lua = cls.h.lua
         g = cls.lua.globals()
+        # Run the current authored mutation authorization gate instead of a success stub.
+        cls.h.load_class("OperatorRestrictionLogic", {"Check"})
         for name in (
             "CharacterMetaApplicationLogic", "CharacterMetaDomainLogic", "CharacterMetaDomainPolicyLogic",
             "CharacterGenerationCatalogLogic", "CharacterAvatarPartCatalogSupportLogic",
@@ -265,6 +267,27 @@ _DataStorageService.GetUserDataStorage=function(self,profile)
   if mode=='EXCEPTION_COMMITTED' then error('injected exception after commit') end
   if mode=='ACK_COMMITTED' then return 0,{} end
   assert(mode=='OK');return 0,keys
+ end,
+ TransactSetByInfoAndWait=function(self,tagged)
+  local values,infos,journalCount={},{},0
+  for info,value in pairs(tagged) do
+   assert(type(info)=='table' and type(info.Key)=='string' and values[info.Key]==nil)
+   values[info.Key]=value;table.insert(infos,info)
+   if info.Key=='Resources' or info.Key=='Characters' then assert(info.Tag=='')
+   else
+    assert(string.sub(info.Key,1,11)=='opsjournal:' and info.Tag=='opsjournal')
+    journalCount=journalCount+1
+   end
+  end
+  assert(values.Resources~=nil and values.Characters~=nil and #infos==3 and journalCount==1)
+  writes=writes+1
+  if mode=='ERROR' then return 1000001,nil end
+  if mode=='EXCEPTION' then error('injected exception before commit') end
+  for key,value in pairs(values) do durable[key]=value end
+  if mode=='ERROR_COMMITTED' then return 1000001,nil end
+  if mode=='EXCEPTION_COMMITTED' then error('injected exception after commit') end
+  if mode=='ACK_COMMITTED' then return 0,{} end
+  assert(mode=='OK');return 0,infos
  end}
 end
 bridge=setmetatable({Entity=owner,SecurityReady=true,_T={}},{__index=_GameRequestBridgeComponent})
@@ -285,7 +308,9 @@ function request(kind,action,value,expectOK)
  else _GameRequestBridgeCharacterLogic:RequestCharacterMetaPersonality(bridge,'C001',false,action) end
  assert(#responses==before+1,'missing or duplicate result')
  local result=responses[#responses]
- if expectOK~=false then assert(result.ok,result.code) end
+ if expectOK~=false then
+  assert(result.ok,tostring(result.code)..' kind='..tostring(kind)..' action='..tostring(action)..' writes='..tostring(writes))
+ end
  assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
  return result
 end

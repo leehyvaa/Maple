@@ -25,6 +25,8 @@ class AllianceWarClaimRegression(unittest.TestCase):
         FIXTURE.LoginHookFailureRegression.setUpClass()
         cls.h, cls.lua = FIXTURE.LoginHookFailureRegression.h, FIXTURE.LoginHookFailureRegression.lua
         cls.clock = cls.h.load_class("UtcSchedulePolicyLogic")
+        # Run the authored authorization gate; alliance-war claim is not a restricted scope.
+        cls.h.load_class("OperatorRestrictionLogic", {"Check"})
         cls.h.load_class("CalendarRuleCatalogLogic", {"GetUtcWeekIndex"})
         cls.h.load_class("EndgameAllianceCommandLogic")
         cls.h.load_class("AllianceLogic", {"ClaimWarResult"})
@@ -206,7 +208,8 @@ class AllianceWarClaimRegression(unittest.TestCase):
 
     def test_current_war_survives_count_trim_and_reload(self):
         self.lua.execute("""
-            assert(claim().ok)
+            local first = claim()
+            assert(first.ok, tostring(first.code))
             unrelated_operations(probe_limit)
             assert(resources:GetData().appliedOps[reward_key] == true,
                 "replayable current-war receipt was evicted by ordinary operations")

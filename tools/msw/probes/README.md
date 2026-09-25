@@ -113,6 +113,8 @@ python -B tools/msw/tests/lifecycle/lifecycle_start_cost_binding_regression.py
 
 `credit_authored_exploration_flow_probe.py`는 앞 출발 단계가 실제 저장한 job/session을 현재 자동 탐험 스케줄러에 넣고, 생성된 전투와 ACK를 이어 간다. 저장 후 임의로 ID를 재생성하거나 완료 상태를 덮어쓰는 것은 연결 검증이 아니다. 입력 카탈로그/원어 실행 서비스/계정 수집의 호스트 포트와 미측정 정산·복구 범위는 결과를 읽을 때 함께 확인한다. 동일 바이트 경계의 통과를 실제 월드 전체 부하 합격으로 확대하지 않는다.
 
+전투 로더는 분리된 `HeadlessCombatHitPipelineLogic`, `HeadlessCombatVitalEffectLogic`, `MonsterSkillPassiveLogic`도 실제 소스로 로드한다. 의존성이 빠진 실행은 비용 표본으로 채택하지 않는다. 분당 예산의 판정 기준은 **30초 체크포인트에서 가장 빠른 정상 플레이의 출정부터 다음 출정까지**다. 기존 78초는 재생 대기를 생략한 진행 모델이며, 전체 사이클 크레딧의 시간 분모로 사용할 수 없다. 재생 시간을 반영할 때도 30초 저장 타이머를 다시 실행해야 하며 기존 저장량에 시간만 더하지 않는다.
+
 `live_inline_checkpoint_credit_regression.py`는 큰 계정에 여러 inline 탐험이 있을 때 필요한 본문만 외부화하는 경계도 검증한다. 현재 owner가 warning 한도 안이고, `2*c(현재 owner) <= 2*c(모든 inline 참조를 뺀 전체 owner) + 남은 본문 c 합`일 때만 중단한다(`c=max(1,ceil(UTF8 bytes/4000))`). 이는 Transact의 2배 비용을 반영한 보수적 비증가 조건이며 Batch에도 안전한 조건이다. 나머지 경우에는 기존 외부화 경로를 유지한다. 잘못된 뒤쪽 작업은 첫 I/O 전에 거절하고, 미확정 owner 결과의 물리/inline 참조를 모두 보존한다. 테스트의 두 작업·padding은 한도 경계 입력이지 실제 플레이 빈도나 일반 절감률 표본이 아니다. 기본 inline writer 활성화 및 native 관문을 대신하지 않는다.
 
 `credit_session_backup_cycle_probe.py`의 현재 세션 부분은 사용자 책임 경계 결정에 따라 retired 호환 타입에 Acquire/Release/OnEndPlay가 없고 자체 세션 I/O가 0회인지 검사한다. 과거 lease 6회 호출 결과를 현행 비용에 합산하지 않는다. 별도의 실제 복구 graph·최초 backup·재사용 검증은 in-memory native 포트를 사용하며, 작은 실제 LIVE_INLINE_V1 전투가 참조한 replay도 backup에 포함되는지 확인한다. 실제 호출 인자/반환 바이트와 진단 버킷을 대조하고 진단 예외·1000005·일반 보고의 비식별성을 검사한다. 플랫폼 계정 소유권을 재구현하지 않으며, 실제 MSW 과금 잔액·native ACK/timeout·플랫폼 내부 다중 서버 순서를 측정했다고 주장하지 않는다.
@@ -141,3 +143,9 @@ python -B tools/msw/probes/credit_completion_probe.py --catalog-suite all --outp
 ```
 
 모든 명령은 호스트 전용이다. 실제 Maker/출시 DataStorage·세션 경쟁·정책·운영 부하는 별도 실행 관문으로 남긴다.
+
+## 완료 기록 태그 조회 계측
+
+`credit_tagged_storage_ports.py`는 호스트 저장소에 `BatchSetByInfoAndWait`와 `GetPagesAndWait`를 연결한다. 실제 ByInfo 쓰기의 키·빈 버전·태그와 원문 해시만 기록하며, 새 cold 핸들에서도 같은 메타데이터를 사용한다. `credit_storage_prototype_capture.py`는 이를 `nativeTagMetadata`로 내보내고 후속 실행에서 복원한다. 태그 없는 과거 입력에 메타데이터를 추정해서 붙이지 않는다.
+
+`credit_full_flow_probe.py`와 `credit_connected_bootstrap_probe.py`는 태그 조회를 별도 List 그룹으로 계산한다. 값 크기·키 수·호출 수를 관측하되 List에는 요청당 1만 적용한다. 전체 사이클의 단계별 합계에도 List를 유지한다. 이는 공식 과금 규칙을 호스트 호출에 적용한 모델이며 플랫폼 과금 잔액 실측이 아니다. 완료 본문만 새 prefix로 묶으며 여러 탐험의 저널을 공유하거나 진행 저장 주기를 바꾸는 포트가 아니다.

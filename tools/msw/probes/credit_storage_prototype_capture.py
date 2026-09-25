@@ -40,6 +40,8 @@ def main():
     sys.path[:0] = [str(root / '.snapshot/python_deps'), str(root / 'tools/msw'),
                     str(root / 'tools/msw/probes')]
     import mlua_test_harness as harness
+    from credit_tagged_storage_ports import TaggedUserStoragePort
+    tagged_storage = TaggedUserStoragePort()
     original = harness.create_harness
     rows = {'collections': [], 'journals': [], 'archives': [], 'bodies': []}
     scenario = {'scope': 'HOST_SCENARIO_ONLY', 'productChanged': False,
@@ -76,12 +78,22 @@ def main():
         finally:
             globals_._DataService = previous_service
         wrapped = set()
+        tagged_wrapped = h.lua.table()
 
         def value(obj):
             return json.loads(h.lua.globals()._HttpService.JSONEncode(None, obj))
 
         def configured(name, only=None):
             obj = load(name, only)
+            if name == 'ExplorationCheckpointStorageLogic' and not tagged_wrapped[obj]:
+                for tagged_method in ('SaveTaggedEncoded', 'LoadTagged'):
+                    tagged_call = obj[tagged_method]
+                    if tagged_call is not None:
+                        def native_tag_call(target, owner, *arguments, _call=tagged_call):
+                            tagged_storage.install(h, owner)
+                            return _call(target, owner, *arguments)
+                        obj[tagged_method] = native_tag_call
+                tagged_wrapped[obj] = True
             if name == 'PlayerSaveCoordinatorComponent' and args.checkpoint_interval_seconds is not None:
                 obj.ExplorationCheckpointIntervalSeconds = args.checkpoint_interval_seconds
             methods = {'PlayerSaveCoordinatorComponent': 'CollectWritePayloads',
@@ -141,6 +153,7 @@ def main():
         report['timerAgeAtDispatchSeconds'] = args.checkpoint_timer_age_seconds
 
     def capture_details(result):
+        rows['nativeTagMetadata'] = tagged_storage.export()
         rows['corpus'] = result['_corpus']
         rows['equality'] = result['equality']
         rows['branches'] = {name: {'logical': branch['logical'], 'records': branch['records']}
@@ -284,7 +297,9 @@ def main():
                     'battleCount': continuation['battleCount'], 'commandCount': continuation['commandCount'],
                     'claimStatus': continuation['claimStatus'], 'ackJobRemoved': continuation['ackJobRemoved']})
                 print(json.dumps({'continuationRun': run_number, 'costs': continuation['costs']}, ensure_ascii=False), flush=True)
+                rows['nativeTagMetadata'] = tagged_storage.export()
                 (out / 'partial_inputs.json').write_text(json.dumps(rows, ensure_ascii=False), encoding='utf-8')
+        rows['nativeTagMetadata'] = tagged_storage.export()
         (out / 'inputs.json').write_text(json.dumps(rows, ensure_ascii=False), encoding='utf-8')
 
     probe = root / 'tools/msw/probes/credit_journal_lifecycle_probe.py'
@@ -306,6 +321,7 @@ def main():
         import credit_full_flow_probe as flow
         payload = args.resume_baseline.read_bytes()
         saved = json.loads(payload)
+        tagged_storage.restore(saved.get('nativeTagMetadata', []))
         rows.clear()
         rows.update(saved)
         # Resuming is the comparison boundary: both cadence scenarios start from

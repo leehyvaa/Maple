@@ -378,14 +378,26 @@ script FacilityJobApplicationLogic extends Logic
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+		local currentData = pending ~= nil and pending:GetData() or nil
+		local currentJob = currentData ~= nil and currentData.lifecycle ~= nil
+			and currentData.lifecycle.jobs[jobId] or nil
+		local lifecycleFactKind = currentJob ~= nil
+			and (currentJob.kind == "SCOUT" or currentJob.kind == "PROMOTE" or currentJob.kind == "RETIRE")
+		local participants = {
 			{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey },
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
+		}
+		if lifecycleFactKind then
+			table.insert(participants, { target = owner:GetComponent("script.PlayerQuestProgressComponent"),
+				domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey })
+			table.insert(participants, { target = owner:GetComponent("script.PlayerAchievementProgressComponent"),
+				domainKey = _PersistenceDomainRegistryLogic.AchievementProgressKey })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
@@ -439,9 +451,18 @@ script FacilityJobApplicationLogic extends Logic
 				log("DE-OPT META_EVENT_APPLIED kind=RETIREMENT job=" .. tostring(jobId))
 			end
 		end
+		local combinedFacts = lifecycleFactKind and result.ok and result.mutated and result.duplicate ~= true and result.job ~= nil
+			and (result.job.kind == "SCOUT" or result.job.kind == "PROMOTE" or result.job.kind == "RETIRE")
 		if result.ok and not _GameplayFactOutboxLogic:StageLifecycle(owner, result) then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			return self:SnapshotResult(owner, { ok = false, code = "FACT_STAGE_FAILED", mutated = false })
+		end
+		if combinedFacts then
+			local completed, factDrain = pcall(function() return _GameplayFactOutboxLogic:PrepareDrain(unitOfWork) end)
+			if not completed or not factDrain.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:SnapshotResult(owner, { ok = false, code = "FACT_OUTBOX_PREPARE_FAILED", mutated = false })
+			end
 		end
 		self:FinalizeUnitOfWork(unitOfWork, result, {
 			reason = result.retirementCleanup and "RETIREMENT_CLAIM" or "LIFECYCLE_CLAIM",
@@ -451,7 +472,10 @@ script FacilityJobApplicationLogic extends Logic
 			log("DE-LIFECYCLE RETIREMENT_CLEANUP job=" .. jobId .. " ok=" .. tostring(result.ok)
 				.. " mutated=" .. tostring(result.cleanupMutated == true) .. " saveOk=" .. tostring(result.saveOk == true))
 		end
-		if result.ok and result.saveOk then _GameplayFactOutboxLogic:Drain(owner) end
+		if result.ok and result.saveOk then
+			if combinedFacts then log("DE-P2 FACTS_COMMITTED_WITH_LIFECYCLE job=" .. tostring(jobId))
+			else _GameplayFactOutboxLogic:Drain(owner) end
+		end
 		return self:SnapshotResult(owner, result)
 	end
 

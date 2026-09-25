@@ -168,18 +168,20 @@ def summarize_storage_events(events: list[dict]) -> dict:
     by_phase: dict[str, dict[str, int]] = {}
     for event in events:
         method = event["method"]
-        group = "Delete" if "Delete" in method else "Get" if "Get" in method else "Set"
-        if group == "Delete":
+        group = "List" if method == "GetPagesAndWait" else "Delete" if "Delete" in method else "Get" if "Get" in method else "Set"
+        if group == "List":
+            value = 1
+        elif group == "Delete":
             value = len(event.get("keys", []))
         else:
             value = sum(max(1, (int(size) + 3999) // 4000)
                         for size in event.get("values", {}).values())
         if method in ("TransactSetAndWait", "TransactSetByInfoAndWait"):
             value *= 2
-        totals[group] += value
+        totals[group] = totals.get(group, 0) + value
         phase = by_phase.setdefault(
             event["phase"], {"Get": 0, "Set": 0, "Delete": 0, "calls": 0})
-        phase[group] += value
+        phase[group] = phase.get(group, 0) + value
         phase["calls"] += 1
     return {"totals": totals, "byPhase": by_phase}
 
@@ -1419,6 +1421,17 @@ def _connected_cost(*rows: dict[str, int]) -> dict[str, int]:
     return result
 
 
+def _storage_cost(totals: dict[str, int]) -> dict[str, int]:
+    """Keep measured credit groups when projecting native totals into a phase.
+
+    Native call counts and returned bytes are observations, not credit groups.
+    In particular, tag queries must retain List independently of Get.
+    """
+    return {group: int(totals.get(group, 0))
+            for group in (*GROUPS, 'ListSorted', 'List', 'ListDataStorage', 'DeleteDataStorage')
+            if group in GROUPS or group in totals}
+
+
 def _response_value(dto: dict[str, Any]) -> dict[str, Any]:
     """Compare the full response value, separately from native JSON member order.
 
@@ -1890,15 +1903,13 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
                        'Set': sum(max(1, (int(row.get('bytes', 0)) + 3999) // 4000)
                                   for row in settled['operationalFlags']['writes']), 'Delete': 0}
         phases = {
-            'authoredLiveWithoutSubsetCold': {key: live['storage']['totals'][key] for key in GROUPS},
+            'authoredLiveWithoutSubsetCold': _storage_cost(live['storage']['totals']),
             'settlementOperationalReads': operational,
-            'actualClaimAndFactDrain': {key: summarize_storage_events(settled['storage']['events'])['totals'][key]
-                                      for key in GROUPS},
-            'actualSettlementAckAndCleanup': {key: summarize_storage_events(settled['ack']['events'])['totals'][key]
-                                             for key in GROUPS},
-            'actualUserLeave': {key: summarize_storage_events(leave_events)['totals'][key] for key in GROUPS},
-            'actualFullColdBootstrap': {key: cold['storage']['totals'][key] for key in GROUPS},
-            'actualColdRetainedArchiveRead': {key: cold_archive['storage']['totals'][key] for key in GROUPS},
+            'actualClaimAndFactDrain': _storage_cost(summarize_storage_events(settled['storage']['events'])['totals']),
+            'actualSettlementAckAndCleanup': _storage_cost(summarize_storage_events(settled['ack']['events'])['totals']),
+            'actualUserLeave': _storage_cost(summarize_storage_events(leave_events)['totals']),
+            'actualFullColdBootstrap': _storage_cost(cold['storage']['totals']),
+            'actualColdRetainedArchiveRead': _storage_cost(cold_archive['storage']['totals']),
         }
         branch_cost = _connected_cost(*phases.values())
         logical_hash = sha_json_value({key: json.loads(raw) for key, raw in sorted(final_logical.items())})
@@ -2008,8 +2019,8 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         'comparisons': [{'input': 'actual-initial-account-' + strategy, 'before': branches[baseline],
                          'after': branches[alternative]}],
         'equality': equality,
-        'creditDeltas': {group: branches[alternative]['totals'][group] - branches[baseline]['totals'][group]
-                         for group in ('Get', 'Set', 'Delete', 'ListSorted')},
+        'creditDeltas': {group: branches[alternative]['totals'].get(group, 0) - branches[baseline]['totals'].get(group, 0)
+                         for group in _connected_cost(branches[alternative]['totals'], branches[baseline]['totals'])},
         'transportByteEquality': {
             'claimPayload': branches[baseline]['claimPayloadRawSha256'] == branches[alternative]['claimPayloadRawSha256'],
             'comparisonContract': 'full parsed JSON and complete envelope equality; raw transport order recorded separately'},

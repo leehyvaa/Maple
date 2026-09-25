@@ -24,6 +24,8 @@ class AllianceDonationRegression(unittest.TestCase):
         FIXTURE.LoginHookFailureRegression.setUpClass()
         cls.h = FIXTURE.LoginHookFailureRegression.h
         cls.lua = FIXTURE.LoginHookFailureRegression.lua
+        # Run the authored authorization gate; donation is not a restricted scope.
+        cls.h.load_class("OperatorRestrictionLogic", {"Check"})
         cls.h.load_class("EndgameAllianceCommandLogic")
         cls.h.load_class("AllianceLogic", {"Donate", "EnsureSchema"})
         cls.h.load_class("AllianceEconomyDomainLogic", {"Donate"})
@@ -87,7 +89,9 @@ end
 
     def test_completed_receipt_eviction_reuses_shared_donation(self):
         self.lua.execute(r"""
-assert(donate().ok)
+local first=donate()
+assert(first~=nil,table.concat(test_logs or {},"|").."|"..table.concat(security_error_logs or {},"|"))
+assert(first.ok,first.code)
 for n=1,probe_limit do assert(donate("other-donation:"..n,1).ok) end
 assert(resources:GetData().financialOps[financial_key]==nil,"terminal receipt not evicted")
 local before=balances()
@@ -290,8 +294,21 @@ _DataStorageService.GetGlobalDataStorage=function(self,name)
 end
 _DataStorageService.GetUserDataStorage=function(self,profile)
  assert(profile=="login-test-profile")
- return {TransactSetAndWait=function(self,values)
-  assert(values.Resources and next(values,"Resources")==nil)
+ return {TransactSetByInfoAndWait=function(self,tagged)
+  local values,infos,journalCount={},{},0
+  for info,raw in pairs(tagged) do
+   assert(type(info)=="table" and type(info.Key)=="string" and values[info.Key]==nil)
+   values[info.Key]=raw;table.insert(infos,info)
+   if info.Key=="Resources" then assert(info.Tag=="")
+   else
+    assert(info.Key:sub(1,11)=="opsjournal:" and info.Tag=="opsjournal")
+    local document=_HttpService:JSONDecode(raw)
+    assert(document.kind=="DE_ACCOUNT_JOURNAL" and document.profileCode==profile
+     and info.Key=="opsjournal:"..document.eventId)
+    journalCount=journalCount+1
+   end
+  end
+  assert(values.Resources and #infos==2 and journalCount==1)
   writes=writes+1
   local stage=stage_of(values.Resources)
   local selected=stage_modes[stage] or "OK"
@@ -303,7 +320,7 @@ _DataStorageService.GetUserDataStorage=function(self,profile)
   if selected=="ERROR_COMMITTED" then return 1000001,nil end
   if selected=="ACK_COMMITTED" then return 0,{} end
   assert(selected=="OK",selected)
-  return 0,{"Resources"}
+  return 0,infos
  end}
 end
 bridge=setmetatable({Entity=owner,SecurityReady=true,_T={}},{__index=_GameRequestBridgeComponent})
