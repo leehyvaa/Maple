@@ -26,6 +26,10 @@ tests/
 
 ## 무엇을 언제 실행하나
 
+증분 보수는 `--file <등록된 경로> [--case Class.test_name] --state <JSON>`으로 한 항목만 실행한다. 이전 성공은 재사용하고, 실패 파일 내부의 성공 사례가 있으면 파일 전체 실행을 거절하여 `--case`를 요구한다. Python `unittest.main` 진입부에 한해 사례 선택과 `-f -v`를 사용한다. 지원하지 않는 선택, 미등록 파일, 같은 입력의 실패 재시도, 미검토 중첩 실행은 전체 실행으로 대체하지 않는다. `tooling/incremental_review_execution.test.cjs`는 호스트 선택 실행 경계를, `tooling/incremental_release_audit_execution.test.cjs`는 릴리스 감사의 단일 규칙·subject 선택과 정책 제외·중첩 차단·전역 context fingerprint 경계를 각각 가짜 자식 호출과 임시 파일로 검사한다.
+
+상태표는 계획서 §5의 `schemaVersion=1`, `scope=INCREMENTAL_REPAIR_NOT_FULL_RELEASE`, `checks` 배열을 사용한다. `--report-only --state <JSON>`은 기록 집계만 하며 카탈로그·제품 검사·자식 프로세스를 실행하지 않는다. 과거 입력 동등성이 미확인인 성공은 `PASS_REUSED_HISTORY`로 유지한다. 자동 의존 그래프를 추정하지 않으므로 수정 영향은 `inputFiles`와 `impactReason`에 명시한다. 전체 실행의 기존 CLI는 보존하지만 현재 증분 보수 작업에서는 사용하지 않는다.
+
 | 선택 | 용도 | 실행 시점 |
 |---|---|---|
 | `core` | 데이터 유실·중복 지급/차감·로그인·정산 보호 | 저장·재화 공통 경로 변경 시, 출시 전 |
@@ -136,6 +140,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [support_inquiry_regression.py](storage/support_inquiry_regression.py) | 기능 | 문의 발신 계정 고정·첨부 선택/허용 목록·재시도 중복 방지·호출 제한·권한/감사 실패·키 100바이트 경계·빈 키/저장 ACK 유실·만료 삭제·계정별 커서·응답 형식/예외 격리·2시간/500묶음·중요 기록 우선·9KB 첨부·위조 필드 제거·요청/오류/시간초과/늦은 응답·당시 상점 금액 요약과 한도 |
 | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
 | [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
+| [tagged_archive_read_regression.py](storage/tagged_archive_read_regression.py) | 핵심 | 완료 기록 태그 저장·cold 조회, 같은 키 Get 대체·부분/불확실 저장·손상·기존 형식·삭제 재시도 |
 | [checkpoint_decode_failure_regression.py](storage/checkpoint_decode_failure_regression.py) | 핵심 | 실제 Payload/TextKey/CSV 별칭 검증과 JSON 해석 예외의 조회 실패 반환, 진행·리플레이·상세 기록의 캐시/참조/본문 보존 및 정상 재조회; native JSON·IO는 포트 |
 | [auto_archive_detail_binding_regression.py](storage/auto_archive_detail_binding_regression.py) | 핵심 | 실제 정산 응답의 작업 ID/키 결합, 비테이블 참조와 삭제 접두사/청크 수 검증, 정상·nil 경계·원문/무관한 키 보존·출정 호환; native JSON·IO는 포트 |
 | [auto_archive_retention_reference_regression.py](storage/auto_archive_retention_reference_regression.py) | 핵심 | ACK와 같은 UoW의 보존 참조·실패 복원·중복 no-op·원래 만료 전 본문 보존·현재 작업 pin·1건/호출 정리·소진/청크 실패 후 참조 유지·잘못된 manifest 삭제 거절; 실제 Load/Save/Delete 경계로 삭제 후 owner 저장 실패와 `(0,nil)`/`1000002` 부재 재시도, 빈 값·손상·조회 실패 시 참조 보존 검증; 완료된 입력과 native I/O는 명시적 시험 포트 |
@@ -284,6 +289,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [credit_inline_selection_regression.py](tooling/credit_inline_selection_regression.py) | 도구 | 실제 inline writer의 body/whole-owner 바이트·거절 gate 관측, 관측 전후 원문/응답/I/O 동등성, 계측 실패·상한 초과 시 원래 저장 보존; native 과금 검증 아님 |
 | [credit_mature_account_regression.py](tooling/credit_mature_account_regression.py) | 도구 | 같은 원본 생성 호스트 계정의 정상 반복 출발/정산·에너지/clinic·history 연결; 장기 20+1 실행 증거와 대량 장비/캐릭터 성숙 범위를 구분 |
 | [credit_full_flow_regression.py](tooling/credit_full_flow_regression.py) | 도구 | 실제 로그인/출발/정산/퇴장 경계의 최종 값·영수증 연결 및 남은 포트/독립 trace 구분; 연결되지 않은 비용 조각을 전체 게임·운영 합격으로 오인하지 않음 |
+| [tagged_storage_port_regression.py](tooling/tagged_storage_port_regression.py) | 도구 | 새 cold 핸들·메타데이터 export/restore의 태그 보존, 다른 원문에 태그 생성 금지, List 비용의 단계·사이클 집계 |
 | [credit_connected_account_regression.py](tooling/credit_connected_account_regression.py) | 도구 | 실제 readiness·현재 CSV·13도메인 초기화/이관/hydrate·4로그인 hook·퇴장/cold, 명시적 mail 활성 native 입력, 1000005/부분 계정/불확실 초기 커밋 보호 |
 | [credit_connected_settlement_regression.py](tooling/credit_connected_settlement_regression.py) | 도구 | 같은 실제 finished/CLAIMABLE job의 지갑·인벤토리·성장·전체 이력·사실 투영·ACK, durable13 불변과 동일 요청 실패/cold retry의 전체 논리 동등성; 정상 실행과 진단 rewind 분리 |
 | [credit_connected_lifecycle_regression.py](tooling/credit_connected_lifecycle_regression.py) | 도구 | 실제 로그인→출발→자동 탐험 완료→정산→UserLeave→전체 cold load를 같은 13도메인으로 연결해 외부/inline 표현 전후 비교; 단계별 비용과 동일 공개 결과·RNG·전체 데이터 검사, native/미측정 공유 경로의 운영 합격 오인 방지 |
@@ -305,6 +311,12 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [unstaged_change_review_runtime_20260913.lua](maker/unstaged_change_review_runtime_20260913.lua) | Maker | 2026-09-13 수정 검증 스니펫 |
 
 ## 추가·통합 규칙
+
+2026-09-25 증분 감사: 미등록 `exploration/mutation_catalog_boundary_regression.py`와 병행 보스 작업의 `shared_boss_catalog_lifecycle_regression.py`, `shared_boss_clock_integration_regression.py`, `shared_boss_live_replay_regression.py`, `shared_boss_party_condition_regression.py`, `shared_boss_reward_integration_regression.py`, `shared_boss_runtime_persistence_regression.py`를 exploration/core에 등록했다. 보스 검사 본문과 결과는 병행 작업 소유이며 등록만으로 통과 처리하지 않는다. 태그 아카이브·포트의 기존 등록은 보존한다.
+
+증분 기부 회귀 보완: `alliance_donation_regression.py`는 실제 `OperatorRestrictionLogic.Check`를 로드하고, Resources와 opsjournal을 함께 쓰는 현행 `TransactSetByInfoAndWait` KeyInfo/태그/ACK 계약을 대체 저장소에 반영한다. 저장 전후 오류·응답 유실·영수증 퇴거·중복 기부/금액 충돌 판정은 유지한다. 게임 기부·저장 로직은 변경하지 않았다.
+
+증분 소진 회귀 보완: `storage_credit_exhaustion_regression.py`의 개인 우편 ACK 소진 사례는 실제 `PlayerGeneralMailComponent`의 작업 사본과 `GeneralMailLogic`의 수신/영수증 정리를 실행한다. 커밋 I/O는 기존 호스트 포트이며 ACK 소진 뒤 확정된 본문과 영수증까지 보존하는지 검사한다. 소진 시 재시도·대기·롤백·알림 수 판정은 유지한다.
 
 2026-09-22 주간 리뷰: 미등록된 기존 검사 12개를 실행 목록에 연결했다. 루트의 `level_up_monster_skill_regression.py`·`unique_selection_inheritance_regression.py`는 `lifecycle/`, `monster_skill_regression.py`는 `exploration/`, `monster_animation_regression.cjs`는 `tooling/`으로 옮기고 경로 깊이만 보정했다. 나머지는 기존 위치를 유지한다. `storage/operator_compensation_contract_regression.py`는 직접 실행 시 실제 9개 unittest가 실행되도록 진입점을 추가했다. 목록의 기능 폴더 일치·미등록 거절 검사는 완화하지 않는다.
 

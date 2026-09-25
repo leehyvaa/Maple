@@ -16,6 +16,7 @@ const {
 const { loadClassRoles, roleOf } = require("./audit_roles.cjs");
 const { runDatasetParamAudit } = require("./audit_dataset_params.cjs");
 const { findOrphanCodeblocks } = require("./audit_workspace.cjs");
+const releaseRules = require("./audit_release_rules.cjs");
 
 function readAuditBudgets(baselinePath) {
   if (!fs.existsSync(baselinePath)) return {};
@@ -171,18 +172,24 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
       && !relativeToShared.startsWith(`..${path.sep}`)
       && relativeToShared !== ".."
       && !path.isAbsolute(relativeToShared);
-    if (registry.loaded && roleFolders.size > 0 && registry.map.has(name)
-      && !isSharedImplementation && !roleFolderExemptions.has(name)) {
+    if (registry.loaded && roleFolders.size > 0 && registry.map.has(name)) {
       // Promoted to failure on 2026-08-28 only after the list reached 0 (28 P2-3 steps a-d).
       // Same discipline as ROLE_DEPENDENCY: never promote while the list is non-empty, because the
       // leftovers are the ones that cannot be fixed by moving a file, and they become dead debt.
       const declaredRole = registry.map.get(name);
       const allowedFolders = roleFolders.get(declaredRole);
-      if (allowedFolders != null) {
-        const actualLeaf = path.basename(path.dirname(entry.file));
-        if (!allowedFolders.has(actualLeaf)) {
-          failures.push(`ROLE_FOLDER_MISMATCH:${name}:role=${declaredRole}:folder=${actualLeaf}`);
-        }
+      const actualLeaf = path.basename(path.dirname(entry.file));
+      const mismatch = releaseRules.roleFolderMismatch({
+        registryLoaded: registry.loaded,
+        registered: registry.map.has(name),
+        role: declaredRole,
+        actualLeaf,
+        allowedFolders,
+        isSharedImplementation,
+        exempt: roleFolderExemptions.has(name),
+      });
+      if (mismatch) {
+        failures.push(`ROLE_FOLDER_MISMATCH:${name}:role=${declaredRole}:folder=${actualLeaf}`);
       }
     }
     if (registry.loaded && registry.owners.has(name)) {
@@ -192,7 +199,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
         failures.push(`ROLE_OWNER_STALE:${name}:declared=${declaredOwner}:actual=${actualOwner}`);
       }
     }
-    if (/UILogic$/.test(name) && !/\bmethod\s+void\s+ResetSession\s*\(/.test(entry.text)) {
+    if (releaseRules.uiSessionResetMissing(name, entry.text)) {
       failures.push(`UI_SESSION_RESET_MISSING:${name}`);
     }
     if (/\bSetTimerRepeat\(/.test(entry.text)) {
@@ -242,15 +249,11 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
     if (count > uiEntityMax) uiEntityMax = count;
     if (fileName === "ManualExplorationUI.ui") {
       manualExplorationUiEntities = count;
-      if (manualExplorationUiEntitiesLimit != null && count > manualExplorationUiEntitiesLimit) {
-        failures.push(
-          `UI_STATIC_SLOT_BUDGET:${fileName}:entities=${count}:limit=${manualExplorationUiEntitiesLimit}`,
-        );
-      }
     }
-    if (uiEntityMaxLimit != null && count > uiEntityMaxLimit) {
-      failures.push(`UI_ENTITY_MAX_BUDGET:${fileName}:entities=${count}:limit=${uiEntityMaxLimit}`);
-    }
+    failures.push(...releaseRules.uiEntityBudgetFailures(fileName, count, {
+      uiEntityMaxLimit,
+      manualExplorationUiEntitiesLimit,
+    }));
   }
 
   for (const file of findOrphanCodeblocks(root)) {
