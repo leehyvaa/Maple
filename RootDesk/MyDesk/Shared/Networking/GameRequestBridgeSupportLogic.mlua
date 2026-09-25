@@ -195,8 +195,8 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- already owns every other bridge-originated publish, and SUPPORT is explicitly allowed to
 		-- refresh subscribed screens through the bus (role table note W11), so moving the call here
 		-- closes both findings without changing the wire contract or the topic payload.
-		_UIPresentationEventBusLogic:Publish("GENERAL_MAIL", "CHANGED",
-			_HttpService:JSONEncode({ reason = reason or "", revision = revision }))
+			_UIPresentationBridgeSupportLogic:Publish("GENERAL_MAIL", "CHANGED",
+				_HttpService:JSONEncode({ reason = reason or "", revision = revision }))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -237,7 +237,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		bridge.LastResultCode = code
 		bridge.LastResultOk = ok
 		bridge.ResultSequence += 1
-		_UIPresentationEventBusLogic:Publish("REQUEST_RESULT", operation, _HttpService:JSONEncode({
+			_UIPresentationBridgeSupportLogic:Publish("REQUEST_RESULT", operation, _HttpService:JSONEncode({
 			ok = ok, code = code, messageKey = messageKey or "", payloadJson = payloadJson or "",
 			currentVersion = currentVersion, clientActionId = clientActionId or "",
 			requestContext = bridge.LastRequestContext or "",
@@ -247,7 +247,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		end
 		
 		if operation == "Load" then
-			local snapshot = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "Load")
+				local snapshot = _UIPresentationBridgeSupportLogic:DecodeObject(payloadJson, "Load")
 			log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true")
 			if Environment:IsMakerPlay() then _GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge) end
 		end
@@ -269,7 +269,7 @@ script GameRequestBridgeSupportLogic extends Logic
 			bridge.CachedStaticContentJson = _HttpService:JSONEncode({ dungeons = payload.dungeons,
 				skillRules = payload.skillRules, growthPolicyRules = payload.growthPolicyRules,
 				squadRules = payload.squadRules })
-			_UIPresentationEventBusLogic:RememberSnapshot(payloadJson, payload)
+				_UIPresentationBridgeSupportLogic:RememberSnapshot(payloadJson, payload)
 			return payloadJson
 		end
 		if bridge.CachedStaticContentJson == "" then
@@ -284,7 +284,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		payload.growthPolicyRules = staticContent.growthPolicyRules
 		payload.squadRules = staticContent.squadRules
 		local mergedJson = _HttpService:JSONEncode(payload)
-		_UIPresentationEventBusLogic:RememberSnapshot(mergedJson, payload)
+			_UIPresentationBridgeSupportLogic:RememberSnapshot(mergedJson, payload)
 		return mergedJson
 	end
 

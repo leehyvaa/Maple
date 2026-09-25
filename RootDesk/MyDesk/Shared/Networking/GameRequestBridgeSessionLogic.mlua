@@ -78,7 +78,7 @@ script GameRequestBridgeSessionLogic extends Logic
 			_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestCalculateMiniGameTest", function()
 				local authRequestId = "minigame-test-" .. tostring(requestId)
 				if _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, callerUserId, authRequestId) ~= "OK" then return end
-				if Environment:IsPublishedPlay() or not _OperatorAuthorizationLogic:HasCapability(callerUserId, "FEATURE_ADMIN") then return end
+				if Environment:IsPublishedPlay() or not _OperatorBridgeAuthorizationValidatorLogic:HasCapability(callerUserId, "FEATURE_ADMIN") then return end
 			if requestId < 1 or requestId > 2147483647 or primary < 1 or primary > 9999 or sense < 1 or sense > 9999 then return end
 			if kind ~= "MINING" and kind ~= "LOCKPICK" and kind ~= "SPIKE_PATH" and kind ~= "ARROW_DODGE" then return end
 			if grade ~= "LOWER" and grade ~= "MIDDLE" and grade ~= "UPPER" and grade ~= "HIGHEST" then return end
@@ -105,8 +105,8 @@ script GameRequestBridgeSessionLogic extends Logic
 				return
 			end
 			if not dispatch and scope ~= "RESOURCE_HUD" and scope ~= "ENGRAVING" then return end
-			local json = dispatch and _PlayerClientSnapshotProjectorLogic:BuildDispatchDataJson(bridge.Entity, scope == "DISPATCH_MEMBERS")
-				or _PlayerClientSnapshotProjectorLogic:BuildScreenDataJson(bridge.Entity, scope)
+			local json = dispatch and _PlayerClientSnapshotBridgeSupportLogic:BuildDispatchDataJson(bridge.Entity, scope == "DISPATCH_MEMBERS")
+				or _PlayerClientSnapshotBridgeSupportLogic:BuildScreenDataJson(bridge.Entity, scope)
 			bridge:SendTrackedResult(operation, json ~= "", json ~= "" and "OK" or "DATA_NOT_READY",
 				"", json, 0, requestId, userId)
 		end)

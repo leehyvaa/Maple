@@ -52,7 +52,7 @@ script GameRequestBridgeOperatorLogic extends Logic
 		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
 		if authCode ~= "OK" then bridge:SendTrackedResult("ExecuteOperatorCommand", false, authCode, "", "", 0, clientActionId, userId) return end
 		local result = nil
-		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then
+		if not _OperationalFlagBridgeValidatorLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then
 			result = { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 }
 		else
 			result = _OperatorCommandLogic:ExecuteForUser(userId, commandText)

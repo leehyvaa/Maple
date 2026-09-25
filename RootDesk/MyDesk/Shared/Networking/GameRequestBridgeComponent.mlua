@@ -10,7 +10,7 @@ script GameRequestBridgeComponent extends Component
 		-- Only the authenticated exploration bridge can submit a validated placement.
 		local cells, seen = {first, second, third}, {}
 		for _, cell in ipairs(cells) do
-			if cell < 1 or cell > _PlacementCombatGridLogic.CellCount or seen[cell] or _PlacementCombatGridLogic:IsReserved(cell) then return end
+			if not _PlacementCombatGridValidatorLogic:IsValidPartyCell(cell) or seen[cell] then return end
 			seen[cell] = true
 		end
 		self.PlacementCells = cells
