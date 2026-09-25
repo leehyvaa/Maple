@@ -77,18 +77,23 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 	method void RenderPresets(ExpeditionDispatchUILogic view)
 		local base = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/Toolbar/"
 		local presets = view.Snapshot ~= nil and view.Snapshot.dispatchPresets or {}
-		for slot = 1, 3 do
-			local button = _EntityService:GetEntityByPath(base .. "Preset" .. tostring(slot))
-			if isvalid(button) then
-				local preset = presets ~= nil and presets["PRESET:" .. tostring(slot)] or nil
-				button.TextGUIRendererComponent.Text = "프리셋 " .. tostring(slot) .. (preset ~= nil and "\n저장됨" or "\n빈 슬롯")
+			for slot = 1, 3 do
+				local button = _EntityService:GetEntityByPath(base .. "Preset" .. tostring(slot))
+				if isvalid(button) then
+					local preset = presets ~= nil and presets["PRESET:" .. tostring(slot)] or nil
+					button.TextGUIRendererComponent.Text =
+						_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix") .. tostring(slot)
+						.. _PresentationCopyCatalogLogic:Text(preset ~= nil
+							and "ui.dispatch.roster.preset_saved_suffix" or "ui.dispatch.roster.preset_empty_suffix")
 				button.ButtonComponent.Enable = view.RequestPhase == "IDLE"
 				view:SetChoiceButtonVisual(button.ButtonComponent, view.SelectedPresetSlot == slot)
 			end
 		end
 		local save = _EntityService:GetEntityByPath(base .. "SavePreset")
 		if isvalid(save) then
-			save.TextGUIRendererComponent.Text = view.RequestPhase == "COMMAND:SAVE_PRESET" and "저장 중…" or "저장하기"
+				save.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+					view.RequestPhase == "COMMAND:SAVE_PRESET"
+						and "ui.dispatch.roster.save_in_progress" or "ui.dispatch.roster.save_action")
 			save.ButtonComponent.Enable = view.RequestPhase == "IDLE" and #view.SelectedMemberIds == 3
 		end
 	end
@@ -100,7 +105,8 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		local preset = (view.Snapshot.dispatchPresets or {})["PRESET:" .. tostring(slot)]
 		if preset == nil then
 			self:RenderPresets(view)
-			view.StatusText.Text = "프리셋 " .. tostring(slot) .. " · 대원 3명을 선택하고 저장하기를 누르세요."
+				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix")
+					.. tostring(slot) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_empty_hint_suffix")
 			return
 		end
 		view.SelectedMemberIds = {}
@@ -110,12 +116,17 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			if character ~= nil and view:CharacterLockLabel(character) == "" then
 				table.insert(view.SelectedMemberIds, id)
 			else
-				table.insert(skipped, character ~= nil and view:CharacterName(character) or "미보유 대원")
+					table.insert(skipped, character ~= nil and view:CharacterName(character)
+						or _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.unowned_member"))
 			end
 		end
 		view:RefreshMemberSelectionState(false)
-		view.StatusText.Text = #skipped == 0 and ("프리셋 " .. tostring(slot) .. "을 불러왔습니다.")
-			or ("선택 불가: " .. table.concat(skipped, ", ") .. " · 다른 대원을 선택하세요.")
+			view.StatusText.Text = #skipped == 0
+				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix") .. tostring(slot)
+					.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_loaded_suffix"))
+				or (_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.selection_unavailable_prefix")
+					.. table.concat(skipped, ", ")
+					.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.choose_other_suffix"))
 		if #view.SelectedMemberIds == 3 then _UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_READY") end
 		log("DE-PRESET LOADED slot=" .. tostring(slot) .. " selected=" .. tostring(#view.SelectedMemberIds) .. " skipped=" .. tostring(#skipped))
 	end
@@ -130,7 +141,9 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		local actionId = "dispatch-preset-" .. _UtilLogic:NewGuid()
 		if not _UIScreenRequestSessionLogic:Track(view._T.dispatchSession, "SaveDispatchPreset", actionId) then return end
 		view.RequestPhase = "COMMAND:SAVE_PRESET"
-		view.StatusText.Text = "프리셋 " .. tostring(view.SelectedPresetSlot) .. " 저장 중…"
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix")
+				.. tostring(view.SelectedPresetSlot)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_saving_suffix")
 		self:RenderPresets(view)
 		_GameRequestBridgeCharacterLogic:RequestSetSquad(bridge, key, view.SelectedMemberIds[1], view.SelectedMemberIds[2],
 			view.SelectedMemberIds[3], preset ~= nil and preset.version or 1, actionId)
@@ -145,11 +158,14 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "SaveDispatchPreset")
 			if result ~= nil and result.dispatchPresets ~= nil then
 				view.Snapshot.dispatchPresets = result.dispatchPresets
-				view.StatusText.Text = "프리셋 " .. tostring(view.SelectedPresetSlot) .. "에 대원 3명을 저장했습니다."
-				log("DE-PRESET UI_SAVE_CONFIRMED slot=" .. tostring(view.SelectedPresetSlot))
-			else view.StatusText.Text = "저장 결과를 확인하지 못했습니다. 화면을 다시 열어 확인하세요." end
-		else
-			view.StatusText.Text = "프리셋 저장 실패: " .. tostring(envelope.code)
+					view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix")
+						.. tostring(view.SelectedPresetSlot)
+						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_saved_members_suffix")
+					log("DE-PRESET UI_SAVE_CONFIRMED slot=" .. tostring(view.SelectedPresetSlot))
+				else view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_result_unknown") end
+			else
+				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_save_failed_prefix")
+					.. tostring(envelope.code)
 			if envelope.code == "VERSION_CONFLICT" then
 				view.RequestPhase = "LOADING:REFRESH"
 				_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(view, view:GetBridge(), "DISPATCH_MEMBERS")
@@ -191,26 +207,48 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 				if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef("thumbnail://" .. ruid) end
 			end
 		end
-		root:GetChildByName("Title").TextGUIRendererComponent.Text = dungeon ~= nil and dungeon.dungeonName or "던전을 선택하세요"
-		local boss = cells.Boss
-		root:GetChildByName("BossName").TextGUIRendererComponent.Text = boss ~= nil
-			and _PresentationCopyCatalogLogic:ContentText("monster", boss.monsterId, boss.displayName) or "출현 보스"
-		local themes = { FOREST = "수풀", LAVA = "용암", SNOW = "설원", RUINS = "유적", CANYON = "협곡", UNDERWATER = "수중" }
-		local desc = "출현 정보는 던전을 선택하면 표시됩니다."
-		if dungeon ~= nil then
-			if dungeon.grade == "MUTATION" then
-				local openToday = _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed)
-				local openStatus = openToday and "[오늘 개방]" or "[" .. _PresentationCopyCatalogLogic:Text("ui.dispatch.098") .. "]"
-				local cfg = view:GetMutationConfig(dungeon.dungeonId)
-				local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(cfg)
-				local rewardSummary = _MutationDifficultyPolicyLogic:FormatRewardSummary(score)
-				desc = openStatus .. " " .. (themes[dungeon.themeId] or dungeon.themeId) .. " 테마 · " .. tostring(dungeon.nodeCount) .. "노드 (유지 " .. tostring(dungeon.lifetimeTicks) .. "틱)"
-					.. "\n권장 전투력 " .. tostring(dungeon.recommendedPower) .. " · 경쟁 소대 " .. tostring(dungeon.rivalCount)
-					.. "\n" .. rewardSummary
-			else
-				desc = (themes[dungeon.themeId] or dungeon.themeId) .. " 테마 · " .. tostring(dungeon.nodeCount) .. "노드"
-					.. "\n던전 유지시간 " .. tostring(dungeon.lifetimeTicks) .. "틱"
-					.. "\n권장 전투력 " .. tostring(dungeon.recommendedPower) .. " · 경쟁 소대 " .. tostring(dungeon.rivalCount)
+			root:GetChildByName("Title").TextGUIRendererComponent.Text = dungeon ~= nil and dungeon.dungeonName
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.select_dungeon")
+			local boss = cells.Boss
+			root:GetChildByName("BossName").TextGUIRendererComponent.Text = boss ~= nil
+				and _PresentationCopyCatalogLogic:ContentText("monster", boss.monsterId, boss.displayName)
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.boss_fallback")
+			local themes = {
+				FOREST = _PresentationCopyCatalogLogic:Text("ui.dispatch.027"),
+				LAVA = _PresentationCopyCatalogLogic:Text("ui.dispatch.028"),
+				SNOW = _PresentationCopyCatalogLogic:Text("ui.dispatch.029"),
+				RUINS = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.theme_ruins"),
+				CANYON = _PresentationCopyCatalogLogic:Text("ui.dispatch.031"),
+				UNDERWATER = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.theme_underwater")
+			}
+			local desc = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preview_empty")
+			if dungeon ~= nil then
+				if dungeon.grade == "MUTATION" then
+					local openToday = _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed)
+					local openStatus = openToday
+						and _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.open_today")
+						or "[" .. _PresentationCopyCatalogLogic:Text("ui.dispatch.098") .. "]"
+					local cfg = view:GetMutationConfig(dungeon.dungeonId)
+					local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(cfg)
+					local rewardSummary = _MutationDifficultyPolicyLogic:FormatRewardSummary(score)
+					desc = openStatus .. " " .. (themes[dungeon.themeId] or dungeon.themeId)
+						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.theme_separator")
+						.. tostring(dungeon.nodeCount) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.node_suffix")
+						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.retention_prefix")
+						.. tostring(dungeon.lifetimeTicks) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.tick_close_suffix")
+						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_power_prefix")
+						.. tostring(dungeon.recommendedPower) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.rival_squad_separator")
+						.. tostring(dungeon.rivalCount)
+						.. "\n" .. rewardSummary
+				else
+					desc = (themes[dungeon.themeId] or dungeon.themeId)
+						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.theme_separator")
+						.. tostring(dungeon.nodeCount) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.node_suffix")
+						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.lifetime_prefix")
+						.. tostring(dungeon.lifetimeTicks) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.tick_suffix")
+						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_power_prefix")
+						.. tostring(dungeon.recommendedPower) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.rival_squad_separator")
+						.. tostring(dungeon.rivalCount)
 			end
 		end
 		root:GetChildByName("Description").TextGUIRendererComponent.Text = desc
@@ -226,7 +264,9 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		self._T.dropPinned = pinned
 		local root = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/DropPopup")
 		root.Enable = true
-		root:GetChildByName("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:ContentText("monster", monster.monsterId, monster.displayName) .. " · 드롭"
+			root:GetChildByName("Title").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:ContentText("monster", monster.monsterId, monster.displayName)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.drop_suffix")
 		local list = root:GetChildByName("List")
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 		for index = 1, 40 do
@@ -269,25 +309,29 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		local root = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SquadAnalysis")
 		if not isvalid(root) then return end
 		local recommended = view.SelectedDungeon ~= nil and view.SelectedDungeon.recommendedPower or 0
-		root:GetChildByName("Power").TextGUIRendererComponent.Text = "선택 전투력 " .. tostring(math.floor(power)) .. " / 권장 " .. tostring(recommended)
+			root:GetChildByName("Power").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.selected_power_prefix")
+				.. tostring(math.floor(power))
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_separator")
+				.. tostring(recommended)
 		local bar = root:GetChildByName("PowerBar")
 		local fill = bar:GetChildByName("Fill")
 		self:SetAnalysisGauge(bar, math.min(1, power / math.max(1, recommended)))
 		fill.SpriteGUIRendererComponent.Color = power >= recommended and Color(0.17, 0.67, 0.57, 1) or Color(0.78, 0.39, 0.32, 1)
-		local names = { "힘", "민첩", "지능", "체력", "감각", "행운" }
-		local maximum = 40
+			local maximum = 40
 		for _, value in pairs(stats) do maximum = math.max(maximum, math.ceil(value / 20) * 20) end
 		for index, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
 			local row = root:GetChildByName("Stat" .. tostring(index))
-			row.TextGUIRendererComponent.Text = names[index]
+				row.TextGUIRendererComponent.Text = _ClientDisplaySettingsLogic:StatLabel(key)
 			row:GetChildByName("Value").TextGUIRendererComponent.Text = tostring(math.floor(stats[key]))
 			self:SetAnalysisGauge(row:GetChildByName("Bar"), stats[key] / maximum)
 			row:GetChildByName("Bar"):GetChildByName("Fill").SpriteGUIRendererComponent.Color = Color(0.21, 0.67, 0.61, 1)
 		end
 		root:GetChildByName("Selected").Enable = false
 		root:GetChildByName("Equipment").ButtonComponent.Enable = view.RequestPhase == "IDLE"
-		root:GetChildByName("Equipment").TextGUIRendererComponent.Text = "장비변경"
-		root:GetChildByName("Hint").TextGUIRendererComponent.Text = (power < recommended and "권장 전투력보다 낮습니다." or "장비 적용 능력치 합계")
+			root:GetChildByName("Equipment").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.061")
+			root:GetChildByName("Hint").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+				power < recommended and "ui.dispatch.roster.below_recommended" or "ui.dispatch.roster.applied_stats_total")
 
 	end
 

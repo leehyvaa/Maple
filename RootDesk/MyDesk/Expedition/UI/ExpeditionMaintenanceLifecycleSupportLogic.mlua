@@ -177,8 +177,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		end
 		view.RetireButton.Enable = hasCharacter and activeCount > 3
 		view.ReleaseButton.Enable = hasCharacter and activeCount > 3
-		view.RetireButton.Entity.TextGUIRendererComponent.Text = activeCount <= 3 and "은퇴 (최소 3명 유지)" or "은퇴"
-		view.ReleaseButton.Entity.TextGUIRendererComponent.Text = activeCount <= 3 and "방출 (최소 3명 유지)" or "방출"
+			view.RetireButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+				activeCount <= 3 and "ui.maintenance.lifecycle.retire_minimum" or "ui.maintenance.lifecycle.retire")
+			view.ReleaseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+				activeCount <= 3 and "ui.maintenance.lifecycle.release_minimum" or "ui.maintenance.lifecycle.release")
 		view.PromotionButton.Entity.Enable = hasCharacter and (runningId == "" or canAccelerate)
 		if readyId ~= "" then
 			view.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.064")
@@ -266,9 +268,11 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if view.PendingCharacterAction == "RELEASE_FAREWELL" then
 			local receipt = view._T.releaseReceipt or {}
 			view.PendingCharacterAction = "RELEASE_PAYOUT"
-			view.ReleaseTitleText.Text = "이적자금 수령"
-			_UIPresentationMotionLogic:Play(view.ReleaseQuoteText.Entity, "POP_IN")
-			view.ReleaseQuoteText.Text = "이적자금으로 <color=#B17A18>" .. tostring(receipt.payout or 0) .. " 메소</color>를 받았습니다."
+				view.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_title")
+				_UIPresentationMotionLogic:Play(view.ReleaseQuoteText.Entity, "POP_IN")
+				view.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_prefix")
+					.. tostring(receipt.payout or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_suffix")
 			log("DE-RELEASE PAYOUT_PRESENT amount=" .. tostring(receipt.payout or 0))
 			return
 		end
@@ -339,14 +343,17 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.048") .. _PresentationCopyCatalogLogic:Text("ui.facility.050")
 			view.ReleaseConfirmButton.Entity.Enable = true
 		elseif operation == "ReleaseCharacter" then
-			view._T.releaseReceipt = { name = view._T.releaseCharacterName or "대원", payout = payload.releasePayout or 0 }
+				view._T.releaseReceipt = { name = view._T.releaseCharacterName
+					or _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.member_fallback"),
+					payout = payload.releasePayout or 0 }
 			view.PendingCharacterAction = "RELEASE_FAREWELL"
 			view.ReleaseCancelButton.Entity.Enable = false
 			_UIPresentationMotionLogic:Play(view.ReleaseQuoteText.Entity, "POP_IN")
 			view.ReleaseConfirm.Enable = true
 			view.ReleaseConfirmButton.Entity.Enable = true
-			view.ReleaseTitleText.Text = "새로운 여정"
-			view.ReleaseQuoteText.Text = view._T.releaseReceipt.name .. "는 새로운 여정을 떠났습니다."
+				view.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.farewell_title")
+				view.ReleaseQuoteText.Text = view._T.releaseReceipt.name
+					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.farewell_suffix")
 			log("DE-RELEASE FAREWELL name=" .. view._T.releaseReceipt.name)
 			view.PendingReleaseVersion = 0
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051")

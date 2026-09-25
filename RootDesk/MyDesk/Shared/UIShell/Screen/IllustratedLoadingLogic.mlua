@@ -224,7 +224,7 @@ script IllustratedLoadingLogic extends Logic
 		self.Root.Enable = true
 		self:SetProgress(0)
 		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", true)
-		_ResourceService:PreloadAsync({ artworkRuid, "9c90236aa2d2448e9ebb0836e75025ed" }, function(statuses)
+			_ResourceService:PreloadAsync({ artworkRuid, _PresentationAssetCatalogLogic:GetRuid("UI.LOADING.CHROME") }, function(statuses)
 			if self.Generation ~= generation or self.Mode == "" then return end
 			self.AssetsReady = statuses ~= nil and statuses[1] == PreloadResultStatus.Success
 				and statuses[2] == PreloadResultStatus.Success
@@ -298,12 +298,12 @@ script IllustratedLoadingLogic extends Logic
 			self.UIWarmQueue={}
 			self.UIWarmSeen={}
 			-- These existing renderer assets reject PreloadAsync (LEA-3015); keep engine loading.
-			self.UIWarmAssets={
-				["2860136c06ab075439721c027de365af"]=true,
-				["5a990aca536417e40bb5e01452fe374e"]=true,
-				["004e5fc9c660a1342a055ae7157e5aeb"]=true,
-				["d6472fa501f54833b037f1af514594f6"]=true
-			}
+				self.UIWarmAssets={
+					[_PresentationAssetCatalogLogic:GetRuid("UI.WARM_BYPASS.COMMON")]=true,
+					[_PresentationAssetCatalogLogic:GetRuid("UI.WARM_BYPASS.EXPEDITION_A")]=true,
+					[_PresentationAssetCatalogLogic:GetRuid("UI.WARM_BYPASS.EXPEDITION_B")]=true,
+					[_PresentationAssetCatalogLogic:GetRuid("UI.WARM_BYPASS.MANUAL")]=true
+				}
 			for _,profile in ipairs(_UISafeContentLayoutLogic.Profiles) do
 				local root=_EntityService:GetEntityByPath("/ui/"..profile.group.."/"..profile.root)
 				if isvalid(root) then table.insert(self.UIWarmQueue,root) end

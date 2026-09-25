@@ -563,9 +563,9 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string ProductIconRuid(table product)
-		if product.productId == "CASH_MONTHLY_PASS" then
-			return "34a85d26b2e044a6857986de2f2900c5"
+		method string ProductIconRuid(table product)
+			if product.productId == "CASH_MONTHLY_PASS" then
+				return _PresentationAssetCatalogLogic:GetRuid("UI.SHOP.MONTHLY_SUPPORT_CONTRACT")
 		end
 		local itemId = tostring(product.grantItemId or "")
 		if itemId == "" and product.category == "CHARGE" then itemId = "dimension_crystal" end
@@ -842,7 +842,8 @@ script ShopUILogic extends Logic
 		for i, tab in ipairs(tabs) do
 			local selected = self.Category == categories[i]
 			tab.Entity.SpriteGUIRendererComponent.Color = Color.white
-			tab.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(selected and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
+				tab.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+					selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			tab.Entity.TextGUIRendererComponent.FontColor = selected
 				and Color(0.169, 0.184, 0.227, 1) or Color(1, 0.973, 0.902, 1)
 			tab.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(copyKeys[i])

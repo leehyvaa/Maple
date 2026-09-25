@@ -228,16 +228,18 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string GetPlacementUnitName(integer unitIndex)
-		if unitIndex == 1 then return "리온" end
-		if unitIndex == 2 then return "로빈" end
-		if unitIndex == 3 then return "루미" end
-		return "빈 칸"
-	end
+		method string GetPlacementUnitName(integer unitIndex)
+			if unitIndex == 1 then return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.guardian_name") end
+			if unitIndex == 2 then return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.scout_name") end
+			if unitIndex == 3 then return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.mage_name") end
+			return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.empty")
+		end
 
 	@ExecSpace("ClientOnly")
 	method string GetPlacementEnemyName(integer cellIndex)
-		if _PlacementCombatGridLogic:IsReserved(cellIndex) then return "몬스터 배치 칸" end
+			if _PlacementCombatGridLogic:IsReserved(cellIndex) then
+				return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.enemy_slot")
+			end
 		return ""
 	end
 

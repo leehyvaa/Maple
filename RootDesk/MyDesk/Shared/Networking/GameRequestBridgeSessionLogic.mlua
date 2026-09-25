@@ -74,9 +74,11 @@ script GameRequestBridgeSessionLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId, kind, primary, sense, grade, theme }) then return end
 		if not _CoreSchemaLogic:IsRequestInteger(requestId) or not _CoreSchemaLogic:IsRequestInteger(primary)
 			or not _CoreSchemaLogic:IsRequestInteger(sense) then return end
-		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestCalculateMiniGameTest", function()
-			if Environment:IsPublishedPlay() or not _OperatorAuthorizationLogic:HasCapability(callerUserId, "FEATURE_ADMIN") then return end
+			local callerUserId = senderUserId
+			_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestCalculateMiniGameTest", function()
+				local authRequestId = "minigame-test-" .. tostring(requestId)
+				if _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, callerUserId, authRequestId) ~= "OK" then return end
+				if Environment:IsPublishedPlay() or not _OperatorAuthorizationLogic:HasCapability(callerUserId, "FEATURE_ADMIN") then return end
 			if requestId < 1 or requestId > 2147483647 or primary < 1 or primary > 9999 or sense < 1 or sense > 9999 then return end
 			if kind ~= "MINING" and kind ~= "LOCKPICK" and kind ~= "SPIKE_PATH" and kind ~= "ARROW_DODGE" then return end
 			if grade ~= "LOWER" and grade ~= "MIDDLE" and grade ~= "UPPER" and grade ~= "HIGHEST" then return end

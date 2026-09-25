@@ -119,6 +119,17 @@ class ProgressPresentationRegression(unittest.TestCase):
 
     def test_release_farewell_then_existing_receipt_without_second_grant(self):
         self.h.lua.execute('''
+            local presentationCopy={
+                ['ui.maintenance.lifecycle.farewell_title']='새로운 여정',
+                ['ui.maintenance.lifecycle.farewell_suffix']='는 새로운 여정을 떠났습니다.',
+                ['ui.maintenance.lifecycle.payout_title']='이적자금 수령',
+                ['ui.maintenance.lifecycle.payout_prefix']='이적자금으로 <color=#B17A18>',
+                ['ui.maintenance.lifecycle.payout_suffix']=' 메소</color>를 받았습니다.'
+            }
+            local fallbackText=_PresentationCopyCatalogLogic.Text
+            _PresentationCopyCatalogLogic.Text=function(self,key)
+                return presentationCopy[key] or fallbackText(self,key)
+            end
             v._T.releaseCharacterName='루나'
             r:SupportHandleCharacterActionResult('default','ReleaseCharacter',{ok=true,payloadJson={releasePayout=2500}})
             assert(v.PendingCharacterAction=='RELEASE_FAREWELL')

@@ -26,7 +26,8 @@ script CharacterGrowthPresentationLogic extends Logic
 		self.PortraitPanel.Enable = true
 		self.StatsPanel.Enable = true
 		self.LevelRoll.Enable = true
-		self.NameText.Text = payload.displayName or "탐험대원"
+			self.NameText.Text = payload.displayName
+				or _PresentationCopyCatalogLogic:Text("ui.character.growth.member_fallback")
 		self.GainText.Text = payload.gainedStatsText or ""
 		self.Avatar.Enable = false
 		self.AppearanceWait = 2
@@ -88,7 +89,8 @@ script CharacterGrowthPresentationLogic extends Logic
 				.. (delta > 0 and (" <color=#167C63>+" .. tostring(delta) .. "</color>") or "")
 		end
 		_ExpeditionMaintenancePresenterLogic:RenderRadarSurface(self.Radar, stats, maximum)
-		self.Radar:GetChildByName("ScaleLabel", false).TextGUIRendererComponent.Text = "기본 능력치 · 눈금 0–" .. tostring(maximum)
+			self.Radar:GetChildByName("ScaleLabel", false).TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.character.growth.base_stats_scale") .. tostring(maximum)
 	end
 
 	@ExecSpace("ClientOnly")

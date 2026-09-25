@@ -247,8 +247,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			content.TextGUIRendererComponent.Text = ""
 			quantity.TextGUIRendererComponent.Text = tostring(slot.count or 0)
 		else content.TextGUIRendererComponent.Text = tostring(slot.count or 0) end
-		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
-			selected and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
+			content.SpriteGUIRendererComponent.ImageRUID = DataRef(
+				selected and frameRuids.active or frameRuids.inactive)
 		if isvalid(icon) then
 			-- Toggle the icon sprite so a recycled tile never leaks the previous item's art.
 			local hasIcon = (slot.iconRuid or "") ~= ""
@@ -266,10 +266,10 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if not isvalid(entity) or not isvalid(entity.ButtonComponent) then
 			return
 		end
-		local frameRuids = {
-			active = "4852d4d4985b4351baaed0b8c4e4e7f9",
-			inactive = "6b142026b5db472c9b6b73395cf6d120"
-		}
+			local frameRuids = {
+				active = _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_SOFT_CARD.SELECTED"),
+				inactive = _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_SOFT_CARD.AVAILABLE")
+			}
 		self:ApplyGrowthSlotTile(entity.ButtonComponent, slot, selected, frameRuids)
 	end
 
@@ -282,8 +282,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if not isvalid(entity) or not isvalid(entity.SpriteGUIRendererComponent) then
 			return
 		end
-		entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
-			selected and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
+			entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				selected and "UI.BLUE_SOFT_CARD.SELECTED" or "UI.BLUE_SOFT_CARD.AVAILABLE"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -399,13 +399,13 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		if isvalid(levelBadge) then
 			levelBadge.Enable = true
-			levelBadge.SpriteGUIRendererComponent.ImageRUID = DataRef("9f4c4c2e795a4e4b9d003730bf8748ce")
+				levelBadge.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.LEVEL_BADGE"))
 			local label = levelBadge:GetChildByName("Label")
 			label.TextGUIRendererComponent.Text = "Lv."..tostring(slot.equipmentLevel or 1)
 		end
 		button.Entity.Enable = true
-		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
-			slot.selected == true and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
+			content.SpriteGUIRendererComponent.ImageRUID = DataRef(
+				slot.selected == true and frameRuids.active or frameRuids.inactive)
 		if isvalid(equippedBadge) then
 			equippedBadge.Enable = slot.isEquipped == true or (slot.ownerName or "") ~= ""
 		end
@@ -432,10 +432,10 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if not isvalid(entity) or not isvalid(entity.ButtonComponent) then
 			return
 		end
-		local frameRuids = {
-			active = "4852d4d4985b4351baaed0b8c4e4e7f9",
-			inactive = "6b142026b5db472c9b6b73395cf6d120"
-		}
+			local frameRuids = {
+				active = _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_SOFT_CARD.SELECTED"),
+				inactive = _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_SOFT_CARD.AVAILABLE")
+			}
 		self:ApplyEquipmentGridTile(entity.ButtonComponent, slot, frameRuids)
 	end
 
@@ -447,8 +447,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		local content = entity:GetChildByName("MotionContent", false)
 		if not isvalid(content) then content = entity end
-		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
-			selected and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
+			content.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				selected and "UI.BLUE_SOFT_CARD.SELECTED" or "UI.BLUE_SOFT_CARD.AVAILABLE"))
 	end
 
 	@ExecSpace("ClientOnly")

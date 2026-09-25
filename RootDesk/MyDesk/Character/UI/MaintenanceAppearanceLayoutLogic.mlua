@@ -118,7 +118,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			tab.TextGUIRendererComponent.Text=label..(changed and " •" or "")
 			tab.ButtonComponent.Enable=not busy
 			tab.SpriteGUIRendererComponent.Color=Color.white
-			tab.SpriteGUIRendererComponent.ImageRUID=DataRef(i==self.Category and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
+			tab.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				i==self.Category and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			tab.ButtonComponent.Transition=TransitionType.None
 		end
 		self:Control("AppearanceLayout/Category").TextGUIRendererComponent.Text=labels[self.Category]
@@ -126,7 +127,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			local button=self:Control("AppearanceLayout/"..name)
 			local selected=(name=="Current")==self.CurrentPreview
 			button.SpriteGUIRendererComponent.Color=Color.white
-			button.SpriteGUIRendererComponent.ImageRUID=DataRef(selected and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
+			button.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			button.ButtonComponent.Transition=TransitionType.None
 		end
 		self:Control("AppearanceLayout/RemoveLongcoat").Enable=view.OutfitMode=="LONGCOAT"
@@ -221,13 +223,15 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			card.Enable=option~=nil
 			if option~=nil then
 				card.ButtonComponent.Enable=not busy
-				card.SpriteGUIRendererComponent.ImageRUID=DataRef(selected==option.index and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
+				card.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
+					selected==option.index and "UI.BLUE_SOFT_CARD.SELECTED" or "UI.BLUE_SOFT_CARD.AVAILABLE"))
 				card.SpriteGUIRendererComponent.Color=Color.white
 				card.SpriteGUIRendererComponent.Outline=false
 				local icon=card:GetChildByName("Icon")
 				icon.Enable=option.ruid~=""
 				icon.SpriteGUIRendererComponent.ImageRUID=option.ruid~="" and "thumbnail://"..option.ruid or ""
-				card:GetChildByName("Label").TextGUIRendererComponent.Text=option.label
+					card:GetChildByName("Label").TextGUIRendererComponent.Text =
+						(option.labelKey or "") ~= "" and _PresentationCopyCatalogLogic:Text(option.labelKey) or option.label
 			end
 		end
 		local pages=self.PageData~=nil and math.max(1,math.ceil(self.PageData.totalCount/12)) or 1

@@ -194,23 +194,25 @@ script MagicEngravingPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table FormatScrollInfo(string scrollItemId, table skillRules)
-		local normalized = string.lower(scrollItemId or "")
-		if normalized == "engraving_scroll_chaos" then
-			return {
-				name = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_chaos_name"),
-				desc = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_chaos_desc"),
-				icon = "01527b55b6c74b0ebac84abef59c8684",
-				kind = "CHAOS"
-			}
-		end
-		if normalized == "engraving_refine_stone" then
-			return {
-				name = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_refine_name"),
-				desc = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_refine_desc"),
-				icon = "80ae453a13c34001a39af0a777c2c0b5",
-				kind = "REFINE"
-			}
+		method table FormatScrollInfo(string scrollItemId, table skillRules)
+			local normalized = string.lower(scrollItemId or "")
+			local growthCatalog = _GrowthItemCatalogLogic:GetSnapshot()
+			local iconRuid = _GrowthItemCatalogLogic:ItemIconRuid(growthCatalog, normalized)
+			if normalized == "engraving_scroll_chaos" then
+				return {
+					name = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_chaos_name"),
+					desc = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_chaos_desc"),
+					icon = iconRuid,
+					kind = "CHAOS"
+				}
+			end
+			if normalized == "engraving_refine_stone" then
+				return {
+					name = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_refine_name"),
+					desc = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_refine_desc"),
+					icon = iconRuid,
+					kind = "REFINE"
+				}
 		end
 		for _, opt in ipairs(skillRules ~= nil and skillRules.engravingScrollOptions or {}) do
 			if opt.itemId == normalized then
@@ -220,7 +222,7 @@ script MagicEngravingPresenterLogic extends Logic
 					return {
 						name = "[" .. slotName .. "] " .. optName .. " " .. _PresentationCopyCatalogLogic:Text("ui.engraving.title"),
 						desc = slotName .. " " .. optName .. " " .. _PresentationCopyCatalogLogic:Text("ui.engraving.title"),
-						icon = "3bee7ba0853b4fe698ff6adb5c65480e",
+							icon = iconRuid,
 						kind = "TARGETED",
 						slot = opt.slot,
 						optionType = opt.optionType
@@ -230,7 +232,7 @@ script MagicEngravingPresenterLogic extends Logic
 					return {
 						name = "[" .. tostring(opt.tier) .. "] " .. statName .. " " .. _PresentationCopyCatalogLogic:Text("ui.engraving.title"),
 						desc = statName .. " " .. _PresentationCopyCatalogLogic:Text("ui.engraving.title"),
-						icon = "3bee7ba0853b4fe698ff6adb5c65480e",
+							icon = iconRuid,
 						kind = "LEGACY",
 						tier = opt.tier,
 						stat = opt.stat
@@ -241,7 +243,7 @@ script MagicEngravingPresenterLogic extends Logic
 		return {
 			name = _PresentationCopyCatalogLogic:Text("ui.engraving.title"),
 			desc = _PresentationCopyCatalogLogic:Text("ui.engraving.empty_socket_desc"),
-			icon = "3bee7ba0853b4fe698ff6adb5c65480e",
+				icon = iconRuid,
 			kind = "UNKNOWN"
 		}
 	end
