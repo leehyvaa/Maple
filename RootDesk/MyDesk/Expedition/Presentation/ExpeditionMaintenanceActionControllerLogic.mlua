@@ -423,7 +423,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string RequestPromotionOperation(ExpeditionMaintenanceUILogic view, string characterId, string mode, string jobId)
+	method string RequestPromotionOperation(any view, string characterId, string mode, string jobId)
 		local bridge = view.Bridge
 		if bridge == nil or characterId == "" then return "ui.facility.030" end
 		if mode == "CLAIM" then
@@ -443,7 +443,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenPromotionAction(ExpeditionMaintenanceUILogic view)
+	method void OpenPromotionAction(any view)
 		if view.SelectedCharacterId == "" or view.Bridge == nil then
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.030"); return
 		end
@@ -487,7 +487,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean ConfirmPromotionAction(ExpeditionMaintenanceUILogic view)
+	method boolean ConfirmPromotionAction(any view)
 		if view.PendingCharacterAction ~= "START" and view.PendingCharacterAction ~= "CLAIM" then return false end
 		local mode = view.PendingCharacterAction
 		local jobId = self:FindPromotionJobId(view.Snapshot, view.SelectedCharacterId, "READY")
@@ -522,7 +522,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		return true
 	end
 	@ExecSpace("ClientOnly")
-	method boolean TryAutoClaimPromotion(ExpeditionMaintenanceUILogic view, string operation)
+	method boolean TryAutoClaimPromotion(any view, string operation)
 		if operation ~= "StartLifecycleJob" or view.PendingCharacterAction ~= "START_WAIT" then return false end
 		local readyId = self:FindPromotionJobId(view.Snapshot, view.SelectedCharacterId, "READY")
 		if readyId == "" then return false end

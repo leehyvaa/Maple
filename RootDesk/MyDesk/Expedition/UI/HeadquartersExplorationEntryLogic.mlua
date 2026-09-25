@@ -17,6 +17,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 		self.Root = _EntityService:GetEntityByPath("/ui/ExplorationEntryUI/ScreenRoot")
 		self.Bindings = {}
 		self:ResetSession()
+		self._T.disconnectNoticeShown = false
 		local base = "/ui/ExplorationEntryUI/ScreenRoot/Window/"
 		_UIScreenStateLogic:BindClick(self.Bindings, _EntityService:GetEntityByPath(base .. "Continue"),
 			function() self:Resume() end)
@@ -116,6 +117,18 @@ script HeadquartersExplorationEntryLogic extends Logic
 		self:UpdateBadge(overview)
 		_HeadquartersUILogic.ManualButton.Enable = true
 		if self.Run == nil and self.Job == nil then
+			local closure = overview.explorationClosure
+			if type(closure) == "table" and closure.kind == "DISCONNECT_ABANDON"
+				and self._T.disconnectNoticeShown ~= true then
+				self._T.disconnectNoticeShown = true
+				self:ResetSession()
+				_NoticePopupLogic:ShowNotice({
+					message = _PresentationCopyCatalogLogic:Text("ui.expedition.entry.disconnected_abandon"),
+					reason = "EPHEMERAL_DISCONNECT_ABANDON",
+					onConfirm = function() _UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "") end
+				})
+				return
+			end
 			self:ResetSession()
 			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 			return

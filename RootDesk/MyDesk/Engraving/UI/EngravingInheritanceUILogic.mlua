@@ -44,6 +44,16 @@ script EngravingInheritanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears visit-owned inheritance state so a later screen visit cannot reuse stale source/candidate ids.
+		self:Dispose()
+		self.Candidates = {}
+		self.SourceId = ""
+		self.CandidateIndex = 1
+		self.ConfirmArmed = false
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Cancels a preview without spending anything.
 		if isvalid(self.Panel) then self.Panel.Enable = false end

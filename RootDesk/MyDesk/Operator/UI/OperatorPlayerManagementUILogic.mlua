@@ -113,6 +113,20 @@ script OperatorPlayerManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Invalidate visit-owned reads and preview approval while retaining submitted mutation ids for late-result correlation.
+		self:ClearRequests()
+		self:ClearDetailCache()
+		self:ClearApproval()
+		self.SelectedProfile = ""
+		self.NextCursor = ""
+		self.NextAuditCursor = ""
+		self.ActiveSection = "summary"
+		self.RequestStarted = 0
+		self.LastRows = {}
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RequestDetailWithContext(string profileCode, string section, string cursor, integer visit, string pageId)
 		self._T.detailVisit = visit or 0
 		self._T.detailPage = pageId or ""

@@ -42,6 +42,15 @@ script StarterWeaponUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Ends this shop visit and clears choice/retry state before a later visit installs fresh handlers.
+		self:Dispose()
+		self.SelectedIndex = 1
+		self.Armed = false
+		self.WaitSeconds = 0
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Recovers a lost claim response with a fresh authoritative shop read.
 		if not self.Waiting then return end

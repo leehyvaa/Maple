@@ -38,10 +38,48 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareBoardGraphics()
 		-- Restore runtime sibling order after Maker imports newly added cells.
+		self:EnsureRuntimeBoardEntities()
 		local dimmer = _EntityService:GetEntityByPath("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/Dimmer")
 		if isvalid(dimmer) then dimmer.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(0.063, 0.133, 0.22, 1)) end
 		self:RefreshPlacementHighlights()
 		self:ArrangeBoardLayers()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureRuntimeBoardEntities()
+		-- Static authoring keeps one template per repeated shape; clone the fixed-capacity pools
+		-- with the legacy names so placement/replay callers keep their existing lookup contract.
+		local surface = self:Find("/GridSurface")
+		if not isvalid(surface) then return end
+		local cellTemplate = surface:GetChildByName("CellTemplate", false)
+		if isvalid(cellTemplate) then
+			for index = 1, _PlacementCombatGridLogic.CellCount do
+				local cell = surface:GetChildByName("Cell" .. tostring(index), false)
+				if not isvalid(cell) then cell = cellTemplate:Clone("Cell" .. tostring(index)) end
+				local point = _PlacementCombatGridLogic:Cell(index)
+				cell.UITransformComponent.anchoredPosition = Vector2(point.x, point.y)
+				cell.Enable = true
+			end
+			cellTemplate.Enable = false
+		end
+		for _, definition in ipairs({
+			{ template = "PartyHPTemplate", prefix = "PartyHP", first = 1, last = 5 },
+			{ template = "MonsterHPTemplate", prefix = "MonsterHP", first = 1, last = 5 },
+			{ template = "PartyCueTemplate", prefix = "PartyCue", first = 1, last = 5 },
+			{ template = "MonsterCueTemplate", prefix = "MonsterCue", first = 1, last = 5 },
+			{ template = "PartyAvatarTemplate", prefix = "PartyAvatar", first = 4, last = 5 },
+			{ template = "RivalAvatarTemplate", prefix = "RivalAvatar", first = 1, last = 5 },
+			{ template = "EnemySlimeTemplate", prefix = "EnemySlime", first = 1, last = 5 }
+		}) do
+			local template = surface:GetChildByName(definition.template, false)
+			if isvalid(template) then
+				for index = definition.first, definition.last do
+					local name = definition.prefix .. tostring(index)
+					if not isvalid(surface:GetChildByName(name, false)) then template:Clone(name) end
+				end
+				template.Enable = false
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")

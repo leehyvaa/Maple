@@ -330,6 +330,22 @@ script SkillLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Invalidates one popup visit while keeping the lifetime button bindings wired for the next visit.
+		self:Close()
+		self.Snapshot = nil
+		self.Character = nil
+		self.Entries = {}
+		self.Candidates = {}
+		self.CharacterId = ""
+		self.ParentScreen = ""
+		self.SelectedSkillId = ""
+		self.UnitIndex = 0
+		self.SelectedSlot = 6
+		self.Page = 1
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- External combat or parent transitions must not leave an interactive popup over a replay.
 		if not self.IsOpen then return end
@@ -342,7 +358,7 @@ script SkillLoadoutUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases every subscription and invalidates outstanding view responses.
-		self:Close()
+		self:ResetSession()
 		for _, record in ipairs(self.Handlers) do
 			if isvalid(record.entity) then record.entity:DisconnectEvent(ButtonClickEvent, record.eventHandler) end
 		end

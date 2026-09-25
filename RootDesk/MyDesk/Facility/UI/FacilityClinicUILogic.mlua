@@ -408,6 +408,20 @@ script FacilityClinicUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears visit-owned clinic request/selection state while preserving the parent's fixed click bindings.
+		self:ClearRequestOwnership()
+		self.DialogMode = ""
+		self.SelectedSlot = 0
+		self.SelectedCharacter = ""
+		self.SelectedJob = ""
+		self.UpgradeFacility = ""
+		self.Candidates = nil
+		self._T.pickerSnapshot = nil
+		self:Show("FacilityDialog", false)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnResult(boolean success)
 		-- Releases submission lock only on the corresponding lifecycle response.
 		self:ClearRequestOwnership()

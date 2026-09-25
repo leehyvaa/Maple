@@ -232,11 +232,41 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void EnsureRows()
+		-- The UI keeps one authored row/emblem template; recreate the fixed twelve-row pool
+		-- with the legacy names so the rendering contract stays unchanged.
+		local panel = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel")
+		if not isvalid(panel) then return end
+		local rowTemplate = panel:GetChildByName("RowTemplate", false)
+		local emblemTemplate = panel:GetChildByName("RowEmblemTemplate", false)
+		for index = 1, self.RowCount do
+			local y = -88 - (index - 1) * 25
+			local row = panel:GetChildByName("Row" .. tostring(index), false)
+			if not isvalid(row) and isvalid(rowTemplate) then row = rowTemplate:Clone("Row" .. tostring(index)) end
+			if isvalid(row) then
+				row.UITransformComponent.anchoredPosition = Vector2(26, y)
+				row.Enable = true
+			end
+			local emblem = panel:GetChildByName("Row" .. tostring(index) .. "Emblem", false)
+			if not isvalid(emblem) and isvalid(emblemTemplate) then
+				emblem = emblemTemplate:Clone("Row" .. tostring(index) .. "Emblem")
+			end
+			if isvalid(emblem) then
+				emblem.UITransformComponent.anchoredPosition = Vector2(78, y - 2)
+				emblem.Enable = true
+			end
+		end
+		if isvalid(rowTemplate) then rowTemplate.Enable = false end
+		if isvalid(emblemTemplate) then emblemTemplate.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderRows(table league)
 		-- Writes the ranked standings rows into the twelve reserved product-home slots.
 		-- Each row has dedicated columns (Rank, Emblem, Name, Played, Points, Score)
 		-- guaranteeing perfect tabular alignment across all team name lengths and numbers.
-		local rows = league ~= nil and (league.standings or {}) or {}
+			self:EnsureRows()
+			local rows = league ~= nil and (league.standings or {}) or {}
 		for index = 1, self.RowCount do
 			local entity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index))
 			local emblem = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Emblem")

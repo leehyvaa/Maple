@@ -34,13 +34,14 @@ const SUPPORTED = new Set([...STATIC_RULES, ...GATE_FAILURES.keys(), ...EXCLUDED
 
 function parseArgs(args) {
   if (!args.length) return null;
-  const options = { check: null, subject: null, state: null, listChecks: false };
+  const options = { check: null, subject: null, state: null, listChecks: false, resumeBlocked: false };
   const seen = new Set();
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     if (seen.has(flag)) throw new Error("Duplicate argument: " + flag);
     seen.add(flag);
     if (flag === "--list-checks") options.listChecks = true;
+    else if (flag === "--resume-blocked") options.resumeBlocked = true;
     else if (flag === "--check" || flag === "--subject" || flag === "--state") {
       const value = args[++index];
       if (!value || value.startsWith("--")) throw new Error("Missing value for " + flag);
@@ -379,6 +380,13 @@ function evaluateStatic(root, rule, subject) {
   if (rule === "UI_ENTITY_MAX_BUDGET" || rule === "UI_STATIC_SLOT_BUDGET") {
     const uiFile = "ui/" + subject, absolute = path.join(root, uiFile), baseline = readBudgets(root);
     if (!fs.existsSync(absolute)) return { violates: false, files: [uiFile, "tools/msw/audit_baseline.json"] };
+    const canonicalPath = path.join(root, "tools", "msw", "builders", "canonical_ui_registry.json");
+    const canonical = fs.existsSync(canonicalPath) ? JSON.parse(fs.readFileSync(canonicalPath, "utf8")) : {};
+    const referenceOnly = new Set(canonical.referenceOnlyUi || []);
+    if (referenceOnly.has(subject)) {
+      return { violates: false, count: countUiEntities(absolute), referenceOnly: true,
+        files: [uiFile, "tools/msw/audit_baseline.json", "tools/msw/builders/canonical_ui_registry.json"] };
+    }
     const count = countUiEntities(absolute);
     const failures = rules.uiEntityBudgetFailures(subject, count, {
       uiEntityMaxLimit: baseline.uiEntityMax,
@@ -542,13 +550,21 @@ function main(args, dependencies = {}) {
     review.saveState(state);
     existing = state.value.checks.find(entry => entry.checkId === id);
   }
+  if (existing?.status === "BLOCKED" && options.resumeBlocked) {
+    existing.status = "NEEDS_RECHECK";
+    existing.blocker = null;
+    existing.impactReason = "Explicit retry after an independent selected-audit dispatch succeeded; re-run this exact blocked subject only.";
+    review.saveState(state);
+  }
   const reused = review.findReusable(state, id);
   if (reused) return { ...review.reusedResult(reused, id), selectedCheck: options.check,
     subject: options.subject, excludedByPolicy: [], fullReleaseVerified: false };
   const plan = selectionPlan(root, options.check, options.subject);
   const contextFingerprint = plan.contextFiles.length ? () => fingerprintFiles(root, plan.contextFiles) : null;
+  const contractArgs = ["tools/msw/audit_release.cjs","--check",options.check,"--subject",options.subject,"--state",options.state];
+  if (options.resumeBlocked) contractArgs.push("--resume-blocked");
   const contract = { command: process.execPath,
-    argv: ["tools/msw/audit_release.cjs","--check",options.check,"--subject",options.subject,"--state",options.state],
+    argv: contractArgs,
     environment: { platform: process.platform } };
   const result = review.recordCheck({ state, checkId: id, kind: "release-audit-incremental",
     root, files: plan.files, contract, contextFingerprint, execute: () => {

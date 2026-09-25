@@ -202,9 +202,9 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			if monster ~= nil then
 				local visual = _PresentationAssetCatalogLogic:GetMonsterVisual(monster.monsterId)
 				local ruid = visual ~= nil and visual.stand or ""
-				local icon = entity:GetChildByName("Icon")
-				icon.Enable = ruid ~= ""
-				if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef("thumbnail://" .. ruid) end
+					local renderer = entity.SpriteGUIRendererComponent
+					renderer.Enable = ruid ~= ""
+					if ruid ~= "" then renderer.ImageRUID = DataRef("thumbnail://" .. ruid) end
 			end
 		end
 			root:GetChildByName("Title").TextGUIRendererComponent.Text = dungeon ~= nil and dungeon.dungeonName
@@ -267,13 +267,14 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			root:GetChildByName("Title").TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:ContentText("monster", monster.monsterId, monster.displayName)
 				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.drop_suffix")
-		local list = root:GetChildByName("List")
-		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
-		for index = 1, 40 do
-			local row = list:GetChildByName("Item" .. tostring(index))
-			local item = monster.drops[index]
-			row.Enable = item ~= nil
-			if item ~= nil then
+			local list = root:GetChildByName("List")
+			local recycler = isvalid(list) and list.RecycleScrollView or nil
+			if recycler == nil then return end
+			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+			self._T.dropRows = monster.drops or {}
+			recycler.onUpdateCell = function(index, row)
+				local item = self._T.dropRows[index]
+				if item == nil or not isvalid(row) then return end
 				local name = _GrowthItemCatalogLogic:ItemName(catalog, item.templateId)
 				local ruid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, item.templateId)
 				if item.kind == "EQUIPMENT" then
@@ -289,7 +290,7 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 				icon.Enable = ruid ~= nil and ruid ~= ""
 				if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
 			end
-		end
+			recycler:SetTotalCount(#self._T.dropRows, true)
 		log("DE-DISPATCH DROPS monster=" .. monster.monsterId .. " count=" .. tostring(#monster.drops) .. " pinned=" .. tostring(pinned))
 	end
 
@@ -322,10 +323,8 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		for _, value in pairs(stats) do maximum = math.max(maximum, math.ceil(value / 20) * 20) end
 		for index, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
 			local row = root:GetChildByName("Stat" .. tostring(index))
-				row.TextGUIRendererComponent.Text = _ClientDisplaySettingsLogic:StatLabel(key)
-			row:GetChildByName("Value").TextGUIRendererComponent.Text = tostring(math.floor(stats[key]))
-			self:SetAnalysisGauge(row:GetChildByName("Bar"), stats[key] / maximum)
-			row:GetChildByName("Bar"):GetChildByName("Fill").SpriteGUIRendererComponent.Color = Color(0.21, 0.67, 0.61, 1)
+					row.TextGUIRendererComponent.Text = _ClientDisplaySettingsLogic:StatLabel(key)
+						.. "  " .. tostring(math.floor(stats[key]))
 		end
 		root:GetChildByName("Selected").Enable = false
 		root:GetChildByName("Equipment").ButtonComponent.Enable = view.RequestPhase == "IDLE"

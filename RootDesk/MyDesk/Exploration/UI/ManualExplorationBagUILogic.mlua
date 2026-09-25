@@ -183,6 +183,20 @@ script ManualExplorationBagUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetSession(ManualExplorationUILogic view)
+		-- Releases visit-owned bag bindings and transient selections without tearing down the parent screen's fixed handlers.
+		if view == nil then return end
+		self:ClearInventoryGrid(view)
+		view._T.BagDiscard = nil
+		view.InventoryOpen = false
+		view.InventoryRows = {}
+		view.InventoryGrowthCatalog = nil
+		view.SelectedInventoryResourceId = ""
+		if isvalid(view.AbandonConfirmRoot) then view.AbandonConfirmRoot.Enable = false end
+		view.AbandonConfirmOpen = false
+	end
+
+	@ExecSpace("ClientOnly")
 	method void BeginDrag(ManualExplorationUILogic view, Entity entity, table row, integer touchId, Vector2 point)
 		-- Retain the server version at pointer-down so an incoming update cancels a stale gesture.
 		if not self:CanEdit(view) or view._T.BagDrag ~= nil or touchId < -1 then return end

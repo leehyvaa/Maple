@@ -95,3 +95,30 @@ test("context fingerprint participates in unchanged-failure fence", t => {
     files: ["input.txt"], contract, contextFingerprint: fingerprint, execute });
   assert.equal(retried.status, "FAIL_OPEN");
 });
+
+test("explicit resume reopens one blocked selected subject and records its exact result", t => {
+  const rule = "CODE_TEXT_LITERAL";
+  const subject = "ExampleLogic";
+  const id = select.checkId(rule, subject);
+  const f = rootFixture(t, [{
+    checkId: id, kind: "release-audit-incremental", status: "BLOCKED",
+    previousEvidence: { blocker: "TOOL_SECURITY_STATUS_UNDETERMINED" },
+    blocker: "TOOL_SECURITY_STATUS_UNDETERMINED",
+  }]);
+  fs.writeFileSync(path.join(f.root, "RootDesk/MyDesk/Test/ExampleLogic.mlua"), [
+    "script ExampleLogic", "", "\tmethod void Run()", "\t\tlocal x = \"locale.key\"", "\tend", "", "end", "",
+  ].join("\n"));
+  assert.throws(() => select.main([
+    "--check",rule,"--subject",subject,"--state",f.state,
+  ], { rootDir: f.root }), /CHECK_NOT_RUNNABLE/);
+  const result = select.main([
+    "--check",rule,"--subject",subject,"--state",f.state,"--resume-blocked",
+  ], { rootDir: f.root });
+  assert.equal(result.status, "PASS_NEW");
+  const state = review.loadState(f.state);
+  const entry = state.value.checks.find(row => row.checkId === id);
+  assert.equal(entry.status, "PASS_NEW");
+  assert.equal(entry.blocker, null);
+  assert.match(entry.impactReason, /Explicit retry/);
+  assert.equal(entry.attempts.length, 1);
+});
