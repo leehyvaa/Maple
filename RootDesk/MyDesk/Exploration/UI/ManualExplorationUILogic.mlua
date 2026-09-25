@@ -1017,7 +1017,7 @@ script ManualExplorationUILogic extends Logic
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" and self.ScreenRoot.Enable then
 			self:Render()
-			if self.InventoryOpen then _ManualExplorationProjectionPolicyLogic:SupportRefreshInventory(self) end
+			if self.InventoryOpen then self:RefreshInventory() end
 		end
 	end
 	@ExecSpace("ClientOnly")
@@ -1031,5 +1031,25 @@ script ManualExplorationUILogic extends Logic
 		_ManualRewardSummaryHandoffLogic:Reset("MANUAL_RESET_SESSION")
 		_ManualExplorationRequestPollSupportLogic:SupportResetSession("default")
 		_ManualExplorationMapPresenterLogic:ReleaseMapPool()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshInventory()
+		_ManualExplorationBagUILogic:RefreshInventory(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenInventory()
+		_ManualExplorationBagUILogic:OpenInventory(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseInventory()
+		_ManualExplorationBagUILogic:CloseInventory(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearInventoryGrid()
+		_ManualExplorationBagUILogic:ClearInventoryGrid(self)
 	end
 end

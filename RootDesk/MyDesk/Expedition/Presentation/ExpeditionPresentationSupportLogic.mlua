@@ -150,14 +150,14 @@ script ExpeditionPresentationSupportLogic extends Logic
 			end
 
 			if result.cargo ~= nil then
-				_RewardSummaryUILogic.PendingFinalSettlement = {
+				_ManualRewardSummaryHandoffLogic:StageFinalSettlement({
 					cargo = result.cargo,
 					previousGold = prevGold,
 					newGold = newGold,
 					energy = result.snapshot and result.snapshot.energy or (previousSnapshot and previousSnapshot.energy or nil),
 					wallet = result.snapshot and result.snapshot.wallet or (previousSnapshot and previousSnapshot.wallet or nil),
 					onCompleted = ContinueClaimResult
-				}
+				})
 				_UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", "FINAL_SETTLEMENT")
 			else
 				ContinueClaimResult()

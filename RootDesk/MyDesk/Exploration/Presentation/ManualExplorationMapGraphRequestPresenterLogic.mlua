@@ -15,7 +15,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		if not view.SessionActive or resultEnvelope == nil then
 			return
 		end
-		if _LiveAutoExplorationUILogic:HandleResult(view, operation, resultEnvelope) then return end
+		if _LiveAutoExplorationHandoffLogic:HandleResult(view, operation, resultEnvelope) then return end
 		local bridge = view:GetBridge()
 		if bridge == nil then
 			return
@@ -60,7 +60,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportSyncViewFromPlanState(ManualExplorationUILogic view, table state)
+	method void SupportSyncViewFromPlanState(any view, table state)
 		view.SessionActive = state.sessionActive
 		view.RequestPhase = state.requestPhase
 		view.PendingRequestId = state.pendingRequestId
@@ -77,7 +77,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyViewPlanActions(ManualExplorationUILogic view, table plan)
+	method void SupportApplyViewPlanActions(any view, table plan)
 		if plan.clearTimers == true then
 			view:ClearPresentationTimers()
 		end

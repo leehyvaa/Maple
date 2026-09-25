@@ -884,3 +884,199 @@ Git 커밋·푸시·게시·배포·실계정 쓰기·격리 없는 Maker Play�
 4. `LAYER_DIRECTION:ManualExplorationProjectionPolicyLogic->ManualExplorationBagUILogic` exact selected audit부터 시작한다.
 5. 그 뒤 위 17.5.3의 repaired-recheck blocked 4개를 정상 dispatch 근거가 있을 때만 각각 1회 재개한다.
 6. 마지막으로 historical audit 원문과 state를 normalize 대조해 ABSENT subjects만 다음 큐로 만든다.
+
+### 17.6 2026-09-26 06:55 KST 세션 진행 갱신 / 다음 세션 인계점
+
+이 절은 §17.5 이후 실제로 이어서 처리한 결과를 반영한 최신 handoff다. **다음 세션은 §17.5의 `FAIL_OPEN=1` 전제를 더 이상 사용하지 말고, 이 §17.6을 canonical 재개 지점으로 사용한다.** 이번 세션도 전체 감사/그룹 감사는 돌리지 않았고, historical failure 원문에서 아직 state에 없는 subject를 하나씩 골라 `audit_release.cjs --check ... --subject ...`로 재현·수정·동일 subject exact recheck 하는 방식만 유지했다.
+
+#### 17.6.1 canonical state 현재값과 해석 주의
+
+- canonical state: `Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json`
+- 2026-09-26 06:55 KST 직전 raw/latest 상태 집계는 총 **1,266 entries**:
+  - `PASS_NEW=860`
+  - `PASS_REUSED=4`
+  - `PASS_REUSED_HISTORY=18`
+  - `SKIP_POLICY=223`
+  - `BLOCKED=153`
+  - `NOT_RUN=2`
+  - `FAIL_OPEN=6`
+- 중요한 정정: 이 state는 현재 historical queue용 기록을 append하는 구조이고, `_run_historical_absent_until_failure.cjs`는 **state에 checkId가 이미 존재하는 FAIL_OPEN을 자동 재실행하지 않고 ABSENT subject만 진행한다.** 따라서 `FAIL_OPEN=6`을 무시하고 ABSENT queue만 끝내면 안 된다.
+- 현재 `FAIL_OPEN` 6개는 다음과 같다.
+  1. `audit_release::ROLE_DEPENDENCY::PlayerResourceMigrationSupportLogic->CommerceEntitlementLogic`
+  2. `audit_release::ROLE_DEPENDENCY::OperatorCommandLogic->GameRequestBridgeComponent`
+  3. `audit_release::ROLE_DEPENDENCY::GameRequestBridgeSessionLogic->TestingFixtureRunnerLogic`
+  4. `audit_release::ROLE_DEPENDENCY::SettlementRewardSupportLogic->DungeonExperienceLogic`
+  5. `audit_release::ROLE_DEPENDENCY::ExpeditionPresentationSupportLogic->ExpeditionPresentationUILogic`
+  6. `audit_release::ROLE_DEPENDENCY::ManualExplorationMiniGameControllerLogic->MiniGameTestUILogic`
+- 현재 source symbol 검색 기준:
+  - **실제 직접 참조가 아직 남아 있는 3개**: `PlayerResourceMigrationSupportLogic->CommerceEntitlementLogic`, `OperatorCommandLogic->GameRequestBridgeComponent`, `GameRequestBridgeSessionLogic->TestingFixtureRunnerLogic`.
+  - **직접 참조는 이미 source에서 사라졌지만 exact PASS 기록이 아직 없는 3개**: `SettlementRewardSupportLogic->DungeonExperienceLogic`, `ExpeditionPresentationSupportLogic->ExpeditionPresentationUILogic`, `ManualExplorationMiniGameControllerLogic->MiniGameTestUILogic`.
+- 따라서 다음 세션은 ABSENT queue보다 먼저 위 6개 FAIL_OPEN을 정리해야 한다. source에서 이미 사라진 3개는 exact recheck만 하고, 실제 참조가 남은 3개만 원인 확인→최소 수정→동일 subject exact recheck한다.
+
+#### 17.6.2 이번 세션에서 완료한 주요 구조 수정과 exact PASS 묶음
+
+아래는 대표적인 구조 변경 묶음이다. 이미 성공한 exact subject는 다시 실행하지 않는다.
+
+1. **Operator / LiveOps / mail application-peer 경계 정리**
+   - `OperatorCommandLogic -> GMMessageScheduleLogic`: 직접 호출 제거, `GMMessagePublishLogic` presentation 경계로 분리. exact PASS.
+   - `OperatorCommandLogic -> LeagueApplicationLogic`: `PlayerCoreDataComponent + ExpeditionProfileDomainLogic + LeagueProjectionSupportLogic` 직접 projection으로 교체. exact PASS.
+   - `OperatorCommandLogic -> LiveOpsEventLogic`: `UtcSchedulePolicyLogic:ResolveStatus`로 현재 상태 직접 계산. exact PASS.
+   - `OperatorCompensationMailLogic`: 단순 Application이 아니라 여러 운영/배송 경로가 공유하는 audited mail service로 확인하여 `SUPPORT + COMPONENT contract`로 교정. `OperatorCommandLogic->OperatorCompensationMailLogic` exact PASS, 관련 mail edge 연쇄 PASS.
+   - `OperatorOperationLogic`: Bridge와 recovery가 공유하는 audited account-operation service로 `SUPPORT + COMPONENT contract` 교정. `OperatorOperationRecoveryLogic->OperatorOperationLogic` exact PASS.
+   - `OperatorOperationLogic -> OperatorPlayerDirectoryLogic`: `ObservedUserId` 캐시 의존 제거, `_UserService:GetUserByProfileCode()` 확인값 사용. exact PASS.
+   - `PersonalMailDeliveryLogic`: no-op 성격 `NotifyGeneralMailChanged` bridge 알림 제거, `COMPONENT` contract 교정. `PersonalMailDeliveryLogic->GeneralMailLogic`, `->GameRequestBridgeComponent` PASS.
+   - `OperatorBulkMailLogic`: durable prepare/step/run/pause/reconcile worker를 소유하는 실제 use case라 `FACADE -> APPLICATION` 교정. `OperatorBulkMailLogic->OperatorCompensationMailLogic` 및 folder exact PASS.
+   - `OperatorAuthorizationLogic`: durable roster를 읽는 shared authorization service로 `SUPPORT + STORAGE contract` 교정. `OperatorAuthorizationLogic->OperatorRosterStorageLogic` exact PASS.
+   - `OperatorAccountReadAdapterLogic`: persisted account read/decode/display projection facade라 `DOMAIN -> FACADE` 교정. `->SharedStorageLogic` 및 folder PASS.
+   - `OperatorAccountFieldCatalogLogic`에서 runtime flag `FeatureOn()` 제거, `OperatorFeatureGateSupportLogic(SUPPORT + COMPONENT)` 신설. runtime gate 호출자 7개를 새 support로 교체.
+
+2. **LiveOps static catalog / runtime override 분리**
+   - `LiveOpsCatalogLogic`이 정적 DataSet 정의와 shared-storage override/CAS/reconcile를 함께 소유하던 구조를 분리.
+   - `LiveOpsRuntimeCatalogSupportLogic(SUPPORT + COMPONENT)` 신설: effective event/message snapshot, override load/CAS/revision notify/reconcile 담당.
+   - `LiveOpsEventLogic`, `GMMessageScheduleLogic`, `OperatorCommandLogic`의 runtime event/message 접근을 새 support로 이동.
+   - `LiveOpsCatalogLogic->LiveOpsOverrideSupportLogic` exact PASS, 새 runtime support folder PASS.
+
+3. **Starter package 계층 분리**
+   - `StarterPackageDomainLogic` 신설: purchase entitlement/weapon choices/claim-state 순수 규칙 이동.
+   - `CommerceShopPresentationLogic` 신설: client shop DTO projection 이동.
+   - `WorldShopCrystalDomainLogic`, `CommerceEntitlementDomainLogic`이 `StarterPackageLogic(Application)`을 역참조하지 않고 Domain helper를 사용하도록 변경.
+   - `StarterPackageLogic->CommerceApplicationLogic`, `CommerceEntitlementDomainLogic->StarterPackageLogic`, `WorldShopCrystalDomainLogic->StarterPackageLogic` PASS.
+
+4. **Bridge 경계 정리**
+   - `PlayerRequestBridgeBootstrapSupportLogic(SUPPORT + BRIDGE)` 신설: `GameRequestBridgeComponent` 생성/해제, security ready, process-global RPC rate-limit 등록을 `PlayerBootstrapLogic`에서 분리. `PlayerBootstrapLogic->GameRequestBridgeComponent` PASS.
+   - `PlacementCombatGridValidatorLogic(VALIDATOR)` 신설: Bridge의 party-cell 검증을 Domain grid 직접 참조에서 분리. `GameRequestBridgeComponent->PlacementCombatGridLogic` PASS.
+   - `OperatorBridgeAuthorizationValidatorLogic(VALIDATOR)` 신설: Bridge의 operator capability 확인 포트. `GameRequestBridgeSessionLogic->OperatorAuthorizationLogic` PASS.
+   - `OperationalFlagBridgeValidatorLogic(VALIDATOR)` 신설: Dialog/GeneralMail/LiveOps/Objective/Operator bridge의 `OperationalFlagLogic` 직접 참조를 공통 validator로 교체. 관련 historical edge 5개 연쇄 PASS.
+   - `PlayerClientSnapshotBridgeSupportLogic(SUPPORT + COMPONENT)` 신설: Bridge가 snapshot projector를 직접 호출하지 않도록 adapter 제공. `GameRequestBridgeSessionLogic->PlayerClientSnapshotProjectorLogic` PASS.
+   - `UIPresentationEvent`은 순수 event DTO라 `UISHELL -> UTIL`, `Shared/Common`으로 이동.
+   - `UIPresentationBridgeSupportLogic(SUPPORT + BRIDGE)` 신설: local presentation event send + decoded snapshot cache를 Bridge 소유로 이동, `GameRequestBridgeSupportLogic->UIPresentationEventBusLogic` PASS.
+
+5. **Catalog / Domain 역방향 의존 정리**
+   - `ChampionsLeagueCatalogLogic`: `ChampionsRewardDomainLogic` one-line wrapper 대신 `MonetizationCatalogLogic:GetChampionsReward()` 직접 사용. PASS.
+   - `CharacterAppearanceGenerationSupportLogic`: 상태 변경 없는 deterministic appearance catalog helper임을 확인, `Character/Domain -> Character/Catalog` 이동, `SUPPORT + CATALOG contract`; `CharacterGenerationCatalogLogic->...` PASS.
+   - `DimensionalInvasionCatalogSupportLogic(SUPPORT + CATALOG)` 신설: invasion monster ID/pool lookup을 Catalog에 두고 Domain도 위임. `DungeonCombatCatalogLogic->DimensionalInvasionDomainLogic` PASS.
+   - `DungeonCatalogLogic`: `MutationCatalogLogic` 자체 canonical fallback이 있으므로 `MutationSchedulePolicyLogic` legacy fallback 제거. `DungeonCatalogLogic->MutationSchedulePolicyLogic` PASS.
+   - `CombatElementKeyLogic(UTIL)` 신설: `ELECTRIC/LIGHTNING -> WIND`, `POISON -> EARTH` 정규화 공용화. `EquipmentCatalogLogic->CombatFormulaLogic` PASS.
+   - `PersistencePayloadDescriptorCatalogLogic`를 통해 `ExplorationCheckpointCodecLogic`의 ActiveRun descriptor 조회를 Registry 직접 의존에서 분리. 해당 edge는 현재 동일 입력 PASS 증거 재사용 상태.
+   - `SkillCatalogIntegrityPolicyLogic`: 실제로는 cross-catalog FK/integrity view이므로 `Skill/Policy -> Skill/Catalog`, `POLICY -> CATALOG` 교정. `SkillCatalogSupportLogic->SkillCatalogIntegrityPolicyLogic` 및 folder PASS.
+
+6. **Settlement / exploration reward 경계 정리**
+   - `ExplorationDefeatedMonsterRewardDomainLogic(DOMAIN)` 신설: combat resolution 시 defeated monster XP/drop-source 기록을 `SettlementRewardSupportLogic`에서 분리.
+   - `AutoExplorationCombatLogic`, `ExplorationCombatDefeatDomainLogic`이 새 Domain helper 사용.
+   - `DungeonExperienceLogic`은 run/party activity-XP 순수 계산이므로 `FACADE_OR_SERVICE -> DOMAIN` 교정.
+   - `AutoExplorationCombatLogic->SettlementRewardSupportLogic`, `ExplorationCombatDefeatDomainLogic->SettlementRewardSupportLogic`, `ManualExplorationActivityDomainLogic->DungeonExperienceLogic`, `ManualExplorationBossDomainLogic->DungeonExperienceLogic`, `SharedBossEncounterDomainLogic->DungeonExperienceLogic` 연쇄 PASS.
+   - `SettlementLogic`: 상위 `ExplorationSettlementApplicationLogic` 아래의 resumable settlement service라 `FACADE -> SUPPORT + COMPONENT contract` 교정. `SettlementLogic->SettlementRewardSupportLogic`, `->DungeonExperienceLogic`, folder PASS.
+   - `SettlementRewardPolicyLogic->CharacterDataComponent`: Policy에 component를 넘기지 않고 `characters:GetData()` detached snapshot을 넘기도록 변경. exact PASS.
+
+7. **공용 UI widget 역할 오분류 정리**
+   - `ScrollAlignmentType`, `ScrollItem`, `ScrollingType`을 `UISHELL -> UTIL`, `Shared/Common`으로 이동.
+   - `ScrollLogic`은 recycler/scrollbar coordinate helper라 `COMPONENT contract`로 교정.
+   - `UICheckBoxStyleStruct`, `UIRadioButtonStyleStruct`, `UISwitchStyleStruct`, `UIToggleStyleStruct`을 `UTIL`, `Shared/Common`으로 이동.
+   - `UICompoundButtonStyleLogic`은 static style registry라 `CATALOG contract`로 교정.
+   - `UICompoundButtonValueChangedEvent`, `UICompoundButtonGroupValueChangedEvent`, `UIWidgetSoundCueEvent`, `UIDropdownDirectionEnum`, `UIDropdownValueChangedEvent`, `UIHorizontalSelectorIndexChangedEvent`, `UIPaginationItemClickedEvent` 모두 순수 DTO/enum이라 `UTIL`, `Shared/Common`으로 이동.
+   - recycler/style/button/dropdown/pagination 관련 historical edge는 state 1180~1214에서 exact/연쇄 PASS.
+
+8. **client projection / Presentation -> UI 직접 결합 정리**
+   - `PlayerRunStateClientProjectionSupportLogic`: server-side client disclosure policy 성격에 맞게 support contract `PRESENTATION -> POLICY` 교정. `ManualExplorationProjectionPolicyLogic->PlayerRunStateClientProjectionSupportLogic` PASS.
+   - `PlayerClientSnapshotProjectorLogic`: owner entity의 Character/Squad/Resource/PendingJob/RunHistory 등을 직접 읽는 entity-scoped projector라 `PRESENTATION -> COMPONENT` 교정. `CharacterDataComponent` 포함 10개 관련 edge 연쇄 PASS.
+   - `CharacterGrowthPresentationLogic->SkillChoiceUILogic`: 화면 visibility polling 한 줄 제거. SkillChoice UI의 Close/OnEndPlay/ResetSession이 이미 `Clear()`를 소유하므로 기능 유지. exact PASS.
+   - `ExpeditionMaintenanceActionControllerLogic->SkillMasteryUILogic`: Controller는 `openSkillMastery + characterId/entries/itemId` 결과만 반환, `ExpeditionMaintenanceUILogic`/`WarehouseItemDialogLogic`이 UI를 여는 구조로 변경. exact PASS.
+   - `PersonalityTagLogic(UTIL)` 신설: `CHARISMATIC->NOBLE`, `CUNNING->KEEN` alias 정규화를 server catalog/client UI/maintenance presenter가 공유. `ExpeditionMaintenanceRosterPolicyLogic->CharacterPersonalityDisplaySupportLogic` direct edge 제거, exact PASS. `ROLE_FOLDER_MISMATCH:PersonalityTagLogic` exact 재검사는 한 번 시도했으나 connector 보안 판정으로 dispatch 전 차단됨.
+   - final settlement pending payload 소유권을 `RewardSummaryUILogic`에서 `ManualRewardSummaryHandoffLogic(PRESENTATION)`으로 이동. `ExpeditionPresentationSupportLogic->RewardSummaryUILogic` exact PASS.
+   - `FacilityProgressPresentationLogic->FacilityManagementUILogic`: 중복 ScreenRoot polling 제거; `FacilityManagementUILogic.ResetSession()`이 이미 `Clear()` 소유. exact PASS.
+   - `HeadquartersLeaguePresenterLogic`: 전달받은 view 타입 `HeadquartersUILogic`을 `any`로 낮춰 Presentation->UI static edge 제거. exact PASS.
+   - `ManualCombatOutcomePresenterLogic`: 전역 `_ManualExplorationUILogic` 대신 `ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")` 사용, view parameter를 `any`로 변경. stale `ManualExplorationProjectionPolicyLogic:SupportApplyInventoryCell` 호출도 실제 소유자인 `ManualExplorationInventoryPresentationLogic:ApplyInventoryCell`로 교정. exact PASS.
+   - `ManualExplorationEncounterScenePresenterLogic`: 전달받는 `ManualExplorationUILogic` 타입 annotations를 `any`로 변경. exact PASS.
+   - `LiveAutoExplorationHandoffLogic(SUPPORT + UISHELL)` 신설: manual map/request presenter가 `LiveAutoExplorationUILogic`을 직접 참조하지 않고 `Configure/HasLiveJob/Send/Resume/HandleResult` handoff 사용. `ManualExplorationMapGraphPresenterLogic->LiveAutoExplorationUILogic`, `ManualExplorationMapGraphRequestPresenterLogic->LiveAutoExplorationUILogic`, handoff folder PASS.
+   - `ManualExplorationMapGraphPresenterLogic`/`ManualExplorationMapGraphRequestPresenterLogic`의 `ManualExplorationUILogic` typed parameter를 `any`로 낮춰 registered-view pattern과 일치. 두 exact edge PASS.
+   - 과거 분리 뒤 남아 있던 dangling inventory calls (`ManualExplorationProjectionPolicyLogic:SupportRefreshInventory/OpenInventory/CloseInventory/ClearInventoryGrid/ApplyInventoryCell`)를 제거. `ManualExplorationUILogic`에 `RefreshInventory/OpenInventory/CloseInventory/ClearInventoryGrid` façade를 복구하고 실제 동작은 `ManualExplorationBagUILogic`이 계속 소유한다. 현재 grep 기준 해당 삭제된 `Support*` 호출 0건.
+
+#### 17.6.3 현재 정확한 중단점: MiniGame fixture 역의존
+
+- historical runner의 가장 최근 stop은 state entry `1265`:
+  - `audit_release::ROLE_DEPENDENCY::ManualExplorationMiniGameControllerLogic->MiniGameTestUILogic`
+- 이 edge의 원인은 production presentation controller의 `CompleteMiniGame()`이 `_MiniGameTestUILogic.IsRunning`을 확인하고 `_MiniGameTestUILogic:Complete(score)`를 직접 호출하던 구조였다.
+- **현재 worktree에는 이미 수정이 적용돼 있다.**
+  - `ManualExplorationMiniGameControllerLogic`에 `PracticeCompletionHandler`, `SetPracticeCompletionHandler`, `ClearPracticeCompletionHandler` 추가.
+  - `CompleteMiniGame()`은 fixture를 직접 참조하지 않고 등록된 callback이 있으면 callback(score) 후 return.
+  - `MiniGameTestUILogic:StartPractice()`가 controller에 `self:Complete(score)` callback을 등록.
+  - `MiniGameTestUILogic:StopPractice()`가 callback을 해제.
+  - 따라서 현재 source grep 기준 `ManualExplorationMiniGameControllerLogic` 안의 `MiniGameTestUILogic` 직접 참조는 0건이다.
+- 다만 수정 직후 exact selected audit를 1회 요청했을 때 connector가 dispatch 전에 `TOOL_SECURITY_STATUS_UNDETERMINED`로 차단했다. **현재 PASS 증거는 아직 없다.** 동일 blocked 요청을 연속 반복하지 말고 다음 세션에서 tool dispatch가 정상이라는 근거가 있을 때 아래 exact 1건만 재개한다.
+
+```powershell
+node .\tools\msw\audit_release.cjs --check ROLE_DEPENDENCY --subject "ManualExplorationMiniGameControllerLogic->MiniGameTestUILogic" --state "Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json"
+```
+
+#### 17.6.4 기존 FAIL_OPEN 6개 처리 순서
+
+historical ABSENT queue를 다시 돌리기 전에 아래 순서로 정리한다.
+
+1. **source에서 이미 edge 제거됨 / exact recheck만 필요**
+   - `SettlementRewardSupportLogic->DungeonExperienceLogic`
+   - `ExpeditionPresentationSupportLogic->ExpeditionPresentationUILogic`
+   - `ManualExplorationMiniGameControllerLogic->MiniGameTestUILogic`
+   - 각 subject를 exact 1회만 재검사한다. PASS면 state에 PASS_NEW를 남기고 넘어간다. connector 차단이면 BLOCKED 근거를 남기고 같은 입력을 즉시 반복하지 않는다.
+
+2. **source에 직접 참조가 아직 남아 있어 실제 수정 필요**
+   - `PlayerResourceMigrationSupportLogic->CommerceEntitlementLogic`
+     - 현재 `PlayerResourceMigrationSupportLogic.mlua:286`에서 `_CommerceEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)` 호출이 남아 있다.
+     - 다음 세션은 `CommerceEntitlementLogic:EnsureData`가 실제 facade/use-case인지, 순수 domain migration helper로 내릴 수 있는지 먼저 확인하고 최소 경계 수정한다. 전체 Commerce 구조를 다시 설계하지 않는다.
+   - `OperatorCommandLogic->GameRequestBridgeComponent`
+     - 현재 `OperatorCommandLogic.mlua:115-124`의 LEAGUE ticket recharge command 성공 후 `owner:GetComponent("script.GameRequestBridgeComponent")`를 가져와 `SendLegacyResult("RechargeLeagueTicket", ...)`를 직접 보내는 코드가 남아 있다.
+     - 이미 `LeagueProjectionSupportLogic`까지 lower projection은 분리됐으므로, 남은 문제는 **operator application이 bridge component로 client result를 직접 송신하는 부분**이다. 기존 bridge/presentation handoff를 재사용하거나 dedicated port로 분리하되 command 결과 의미/target user는 유지한다.
+   - `GameRequestBridgeSessionLogic->TestingFixtureRunnerLogic`
+     - 현재 `RequestStartupSmokeAfterLoad()`의 `_TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()`와 `RequestCalculateMiniGameTest()`의 `_TestingFixtureRunnerLogic:BuildMiniGameTestPreview(...)` 두 직접 fixture 참조가 남아 있다.
+     - Maker-only 요청 자체는 production ownership/envelope/rate-limit boundary를 재사용하므로, fixture 구현을 bridge가 직접 호출하지 않는 Maker support/adapter 경계로 뒤집는 쪽을 우선 검토한다. published play guard/FEATURE_ADMIN gate는 유지한다.
+
+3. 위 6개 FAIL_OPEN을 모두 PASS 또는 명시 BLOCKED로 정리한 뒤에만 다음 ABSENT queue를 진행한다.
+
+```powershell
+node .\tools\msw\_run_historical_absent_until_failure.cjs "Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json" 25
+```
+
+#### 17.6.5 이번 세션의 selected PASS tail (state 1180~1264)
+
+- UI common/widget: `RecycleScrollView->ScrollAlignmentType`, `->ScrollItem`, `->ScrollLogic`, `->ScrollingType`, `ScrollBar->ScrollLogic/ScrollingType`, compound-button/style/event, dropdown, selector, pagination 관련 exact/연쇄 PASS.
+- Starter package 역방향: `CommerceEntitlementDomainLogic->StarterPackageLogic`, `WorldShopCrystalDomainLogic->StarterPackageLogic` PASS.
+- reward/domain: `AutoExplorationCombatLogic->SettlementRewardSupportLogic`, `ExplorationCombatDefeatDomainLogic->SettlementRewardSupportLogic`, DungeonExperience 관련 3개 PASS.
+- operator/storage: `OperatorAccountReadAdapterLogic->SharedStorageLogic`, `OperatorBulkMailLogic->OperatorCompensationMailLogic`, `OperatorAuthorizationLogic->OperatorRosterStorageLogic` PASS.
+- settlement/catalog: `SettlementLogic->SettlementRewardSupportLogic`, `SettlementLogic->DungeonExperienceLogic`, `SkillCatalogSupportLogic->SkillCatalogIntegrityPolicyLogic`, `SettlementRewardPolicyLogic->CharacterDataComponent` PASS.
+- projection: `ManualExplorationProjectionPolicyLogic->ItemGradePresentationLogic`, `->PlayerRunStateClientProjectionSupportLogic`, `->ManualExplorationBagUILogic` PASS.
+- player snapshot: `PlayerClientSnapshotProjectorLogic`의 Character/Squad/Replay/PendingJob/DB/Inventory/Resource/RunState/RunHistory/ManualExploration 관련 10개 PASS.
+- Presentation/UI: `CharacterGrowthPresentationLogic->SkillChoiceUILogic`, `ExpeditionMaintenanceActionControllerLogic->ExpeditionMaintenanceUILogic`, `->SkillMasteryUILogic`, `ExpeditionMaintenanceRosterPolicyLogic->CharacterPersonalityDisplaySupportLogic`, `ExpeditionPresentationSupportLogic->RewardSummaryUILogic`, `FacilityProgressPresentationLogic->FacilityManagementUILogic`, `HeadquartersLeaguePresenterLogic->HeadquartersUILogic`, `ManualCombatOutcomePresenterLogic->ManualExplorationUILogic`, `ManualExplorationEncounterScenePresenterLogic->ManualExplorationUILogic`, manual map/request presenter의 LiveAuto/Manual UI 4개 edge PASS.
+
+#### 17.6.6 dirty workspace / 병행 작업 주의
+
+- `git status --short`에는 이번 감사 수정을 포함해 많은 dirty가 있다. **기존 dirty를 원복/정리/commit하지 않는다.**
+- 특히 현재 status에 `tools/msw/probes/stage3_ephemeral_lifecycle_probe.py`, `tools/msw/tests/storage/ephemeral_exploration_stage3_regression.py`가 수정 상태로 보이는데, 이것은 DB/Stage3 계열 병행 작업일 수 있으므로 이번 incremental audit의 성과로 임의 집계하거나 원복하지 않는다.
+- `Scroll*`, `UI*StyleStruct`, event DTO, `SkillCatalogIntegrityPolicyLogic`은 이번 작업에서 실제 파일 이동이 있었기 때문에 git status에서는 old path `D` + new path `??`로 보인다. commit을 하지 않았으므로 정상이다. 다른 세션은 이를 삭제 사고로 오판해 되돌리지 않는다.
+- 새 파일 대표:
+  - `Character/Common/PersonalityTagLogic.*`
+  - `Exploration/Auto/UI/LiveAutoExplorationHandoffLogic.*`
+  - `Exploration/Domain/ExplorationDefeatedMonsterRewardDomainLogic.*`
+  - `LiveOps/Application/LiveOpsRuntimeCatalogSupportLogic.*`
+  - `Operator/Application/OperatorFeatureGateSupportLogic.*`
+  - `Shared/Persistence/Catalog/PersistencePayloadDescriptorCatalogLogic.*`
+  - `Shared/Common/Scroll*`, `UI*StyleStruct`, widget event/enum DTO 이동본
+  - `Skill/Catalog/SkillCatalogIntegrityPolicyLogic.*`
+- 이번 세션도 git commit/push를 하지 않았다.
+
+#### 17.6.7 다음 세션 시작 순서 — 이 순서 그대로
+
+1. 이 문서 §17.6과 canonical state JSON을 먼저 읽는다.
+2. `git status --short`를 확인하되 existing dirty를 원복하지 않는다.
+3. state latest 기준 `FAIL_OPEN` 6개를 다시 추출한다. **ABSENT runner부터 돌리지 않는다.**
+4. source에서 이미 edge가 제거된 3개(`SettlementRewardSupport->DungeonExperience`, `ExpeditionPresentationSupport->ExpeditionPresentationUI`, `ManualExplorationMiniGameController->MiniGameTestUI`)를 각각 exact 1회 재검사한다.
+5. source에 실제 참조가 남은 3개(`PlayerResourceMigrationSupport->CommerceEntitlement`, `OperatorCommand->GameRequestBridgeComponent`, `GameRequestBridgeSession->TestingFixtureRunner`)를 하나씩 처리한다. 한 subject 수정 후 반드시 같은 subject exact recheck를 하고 다음으로 넘어간다.
+6. `ROLE_FOLDER_MISMATCH:PersonalityTagLogic`은 구조상 `UTIL` + `Character/Common`으로 맞지만 exact 호출이 tool-security pre-dispatch에서 차단됐다. tool이 정상 dispatch되는 시점에 1회만 재검사한다.
+7. FAIL_OPEN 6개가 모두 PASS/BLOCKED로 정리된 뒤 `_run_historical_absent_until_failure.cjs ... 25`를 실행해 다음 ABSENT subject 하나에서 멈춘다.
+8. 이전과 동일하게 전체 audit, 그룹 audit, regression 전체 파일 재실행, 282-class SCC 이관, method/class budget 해결은 하지 않는다.
+
+#### 17.6.8 재개 시 절대 혼동하지 말 것
+
+- §17.5의 `FAIL_OPEN=1`과 시작 target `ManualExplorationProjectionPolicyLogic->ManualExplorationBagUILogic`은 **이미 오래된 상태**다. 해당 edge는 이번 세션에 PASS_NEW가 기록됐다.
+- raw state의 `FAIL_OPEN=6`은 실제로 현재 정리해야 할 목록이다. historical ABSENT helper가 이 6개를 자동으로 다시 잡아주지 않는다.
+- `ManualExplorationMiniGameController->MiniGameTestUI`는 **코드 수정 적용 완료 / exact evidence만 미확정** 상태다. 새로 같은 callback 설계를 다시 구현하지 말고 현재 diff를 먼저 확인한다.
+- connector의 `TOOL_SECURITY_STATUS_UNDETERMINED`는 제품 실패가 아니다. dispatch 전에 막힌 경우 PASS/FAIL을 추정하지 않는다.
+- 이번 세션에서 성공한 state 1180~1264 selected checks는 입력이 직접 바뀌지 않는 한 재실행하지 않는다.

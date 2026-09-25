@@ -1,5 +1,16 @@
 @Logic
 script ManualExplorationMiniGameControllerLogic extends Logic
+	property any PracticeCompletionHandler = nil
+
+	@ExecSpace("ClientOnly")
+	method void SetPracticeCompletionHandler(any callback)
+		self.PracticeCompletionHandler = callback
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPracticeCompletionHandler()
+		self.PracticeCompletionHandler = nil
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenMiniGame(any facade, string miniGameKind)
@@ -107,8 +118,9 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CompleteMiniGame(any facade, integer score)
-		if _MiniGameTestUILogic.IsRunning then
-			_MiniGameTestUILogic:Complete(score)
+		local practiceHandler = self.PracticeCompletionHandler
+		if practiceHandler ~= nil then
+			practiceHandler(score)
 			return
 		end
 		-- Shows one result and submits only while the same activity still owns this timer.

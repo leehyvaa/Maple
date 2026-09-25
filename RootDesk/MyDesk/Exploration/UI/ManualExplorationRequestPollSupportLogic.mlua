@@ -304,10 +304,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.Handlers.action1 = view.Action1Button.Entity:ConnectEvent(ButtonClickEvent, view.ContextAction1)
 		view.Handlers.action2 = view.Action2Button.Entity:ConnectEvent(ButtonClickEvent, view.ContextAction2)
 		view.Handlers.inventory = view.InventoryButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			_ManualExplorationProjectionPolicyLogic:SupportOpenInventory(view)
+			view:OpenInventory()
 		end)
 		view.Handlers.inventoryClose = view.InventoryCloseButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			_ManualExplorationProjectionPolicyLogic:SupportCloseInventory(view)
+			view:CloseInventory()
 		end)
 		view.Handlers.miniAction = view.MiniGameActionButton.Entity:ConnectEvent(ButtonPressedEvent, function()
 			_ManualExplorationMiniGameControllerLogic:OnMiniGameAction(view)
@@ -636,7 +636,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		self:SupportClearNodeHandlers(sessionKey)
-		_ManualExplorationProjectionPolicyLogic:SupportCloseInventory(view)
+		view:CloseInventory()
 		view:ResetTransientPresentation("RESET_SESSION")
 		_PartyStatusHudUILogic:ResetSession("RESET_SESSION")
 		view:ClearPollTimer()
@@ -703,7 +703,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.Action2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.action2)
 		view.InventoryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.inventory)
 		view.InventoryCloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.inventoryClose)
-		_ManualExplorationProjectionPolicyLogic:SupportClearInventoryGrid(view)
+		view:ClearInventoryGrid()
 		view.MiniGameActionButton.Entity:DisconnectEvent(ButtonPressedEvent, view.Handlers.miniAction)
 		view.EventContinueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.eventContinue)
 		if view.Handlers.eventPass ~= nil and isvalid(view.EventPassButton) and isvalid(view.EventPassButton.Entity) then

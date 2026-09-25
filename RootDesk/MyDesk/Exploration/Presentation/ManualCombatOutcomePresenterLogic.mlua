@@ -47,7 +47,7 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CaptureOrigins(ManualExplorationUILogic view)
+	method void CaptureOrigins(any view)
 		-- Captures bag positions before recycling removes a fully stolen stack.
 		self.Origins = {}
 		if not isvalid(self.EffectLayer) then return end
@@ -60,7 +60,7 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void StageCommand(ManualExplorationUILogic view, table plan, table result)
+	method void StageCommand(any view, table plan, table result)
 		-- Attaches presentation-only injury facts to this replay; no replay persistence or extra RPC.
 		if result.replay == nil or plan.action ~= "REPLAY" then return end
 		local runId = view.Run ~= nil and (view.Run.runId or "") or ""
@@ -98,7 +98,8 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean StageLoss(table summary)
 		-- Receives only a validated, owned, signed summary from the existing reward handoff.
-		local view = _ManualExplorationUILogic
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
+		if view == nil then return false end
 		if view.Run == nil or view.Run.runId ~= summary.runId then return false end
 		self:UseRun(summary.runId)
 		local pending = self.Pending or { runId = summary.runId }
@@ -132,13 +133,13 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SpawnLoss(ManualExplorationUILogic view, table row, integer index)
+	method void SpawnLoss(any view, table row, integer index)
 		-- Animates a separate icon and a large red signed quantity; remaining stacks stay real.
 		if not isvalid(self.EffectTemplate) or not isvalid(self.EffectLayer) then return end
 		self.Serial += 1
 		local entity = _SpawnService:SpawnByEntity(self.EffectTemplate, "LostItem" .. tostring(self.Serial), Vector3.zero, self.EffectLayer, true)
 		if not isvalid(entity) then return end
-		_ManualExplorationProjectionPolicyLogic:SupportApplyInventoryCell(view, entity, row)
+		_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(view, entity, row)
 		local position = self.Origins[self:ItemKey(row)]
 		-- Offscreen/reconnected rows leave from the visible top of the bag, never from offscreen.
 		if position == nil or position.y < -200 or position.y > 260 then
@@ -159,7 +160,11 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Waits for visible map ownership and completed transition before consuming feedback once.
-		local view = _ManualExplorationUILogic
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
+		if view == nil then
+			if #self.Active > 0 or self.NoticeRemaining > 0 then self:ClearVisuals() end
+			return
+		end
 		local visible = view.SessionActive and isvalid(view.ScreenRoot) and view.ScreenRoot.Enable
 			and _UIScreenStateLogic.CurrentScreen == "MANUAL_DUNGEON"
 			and _UITransitionStatusLogic:IsIdle()

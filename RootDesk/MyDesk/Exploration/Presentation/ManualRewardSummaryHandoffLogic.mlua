@@ -5,6 +5,7 @@ script ManualRewardSummaryHandoffLogic extends Logic
 
 	property any PendingSummary = nil
 	property table FinalEncounterSummary = nil
+	property table PendingFinalSettlement = nil
 
 	@ExecSpace("ClientOnly")
 	method table Validate(table summary, string ownedActionId)
@@ -51,6 +52,20 @@ script ManualRewardSummaryHandoffLogic extends Logic
 		if pending ~= nil then
 			log("DE-REWARD HANDOFF_CONSUMED action=" .. tostring(pending.sourceActionId))
 		end
+		return pending
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageFinalSettlement(table pending)
+		-- Final settlement uses a different payload contract from immediate reward summaries.
+		-- Keep it in the presentation handoff so upstream presenters never write UI state directly.
+		self.PendingFinalSettlement = pending
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ConsumeFinalSettlement()
+		local pending = self.PendingFinalSettlement
+		self.PendingFinalSettlement = nil
 		return pending
 	end
 
@@ -117,6 +132,7 @@ script ManualRewardSummaryHandoffLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		self.FinalEncounterSummary = nil
+		self.PendingFinalSettlement = nil
 		self:Reset("END_PLAY")
 	end
 

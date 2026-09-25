@@ -361,11 +361,10 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean HasBlockedSkillChoice(table run, CharacterDataComponent characters)
+	method boolean HasBlockedSkillChoice(table run, table characterData)
 		-- A full five-slot skill bar blocks settlement for an explicit replacement choice.
-		-- Read-only here, but typed to match the rest of the SupportApplyCurrentStage chain.
-		local data = characters:GetData()
-		for _, character in ipairs(data.characters) do
+		-- Policy receives a detached data snapshot instead of depending on an entity component.
+		for _, character in ipairs((characterData or {}).characters or {}) do
 			if self:Contains(run.memberIds,
 				character.characterId) and character.pendingLevelUps ~= nil and character.pendingLevelUps.count > 0 then
 				local slots = character.skillSlots

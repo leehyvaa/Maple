@@ -39,10 +39,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		view:ResetTransientPresentation("OPEN")
 		_ExpeditionPresentationSinkLogic:ReleaseCombatPresentation("MANUAL_OPEN")
-		_LiveAutoExplorationUILogic:Configure({})
+		_LiveAutoExplorationHandoffLogic:Configure({})
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
-			_LiveAutoExplorationUILogic:Configure(selection)
+			_LiveAutoExplorationHandoffLogic:Configure(selection)
 			view.SelectedDungeonId = selection.dungeonId or view.SelectedDungeonId
 			view.SelectedDungeonName = _PresentationCopyCatalogLogic:ContentText(
 				"dungeon", selection.dungeonId or view.SelectedDungeonId,
@@ -76,10 +76,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local requestId = "manual-open-" .. _UtilLogic:NewGuid()
 		view.PendingRequestId = requestId
 		-- Node/combat entry requires a fresh snapshot; a cache hit can serve an older fog-of-war graph.
-		if _LiveAutoExplorationUILogic.JobId ~= "" then
+		if _LiveAutoExplorationHandoffLogic:HasLiveJob() then
 			view.RequestPhase = "IDLE"
 			view.PendingRequestId = ""
-			_LiveAutoExplorationUILogic:Send(view, "AUTO_LOAD", "")
+			_LiveAutoExplorationHandoffLogic:Send(view, "AUTO_LOAD", "")
 			return
 		end
 		bridge:RequestLoadCached(requestId, true)
@@ -260,7 +260,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- This also restores stale node buttons after MoveToNode without reopening commands behind the overlay.
 		view:SetRunInteractionEnabled(view.RequestPhase == "IDLE")
 		if isvalid(view.InventoryRoot) then view.InventoryRoot.Enable = true end
-		_ManualExplorationProjectionPolicyLogic:SupportRefreshInventory(view)
+		view:RefreshInventory()
 		view:UpdateExplorationHudLayout(header)
 		if party ~= nil then
 			_PartyStatusHudSinkLogic:PresentManual(party)
@@ -280,7 +280,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean IsLiveRunNoticeAdmissible(ManualExplorationUILogic viewIn)
+	method boolean IsLiveRunNoticeAdmissible(any viewIn)
 		-- Live-run notices (closure warning / invasion / supply exhausted / earthquake / world
 		-- notification) describe a run the player is still steering. The automatic-exploration
 		-- observer replays a finished archive whose party projection is a reconstruction, so
@@ -292,7 +292,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportPresentClosureWarningPopup(ManualExplorationUILogic viewIn)
+	method void SupportPresentClosureWarningPopup(any viewIn)
 		local view = viewIn
 		-- Shows a one-shot escape warning for the current runId when closureWarning becomes true.
 		if view == nil or view.Manual == nil or view.Manual.environment == nil then
@@ -340,7 +340,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportPresentInvasionActivePopup(ManualExplorationUILogic viewIn)
+	method void SupportPresentInvasionActivePopup(any viewIn)
 		local view = viewIn
 		-- One-shot notice when dimensional invasion becomes active for this run.
 		if view == nil or view.Manual == nil or view.Manual.environment == nil then
@@ -381,7 +381,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportPresentSupplyExhaustedPopup(ManualExplorationUILogic viewIn)
+	method void SupportPresentSupplyExhaustedPopup(any viewIn)
 		local view = viewIn
 		if view == nil or view.Manual == nil then
 			return
@@ -440,14 +440,14 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportPresentClosedEdgesPopup(ManualExplorationUILogic viewIn)
+	method void SupportPresentClosedEdgesPopup(any viewIn)
 		-- Retired ambient permanent-close notice. Temporary earthquake closures use
 		-- SupportPresentEarthquakePopup only.
 		return
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportPresentEarthquakePopup(ManualExplorationUILogic viewIn)
+	method void SupportPresentEarthquakePopup(any viewIn)
 		local view = viewIn
 		-- One notice per earthquake cycle when temporary paths close.
 		if view == nil or view.Manual == nil or view.Manual.environment == nil then
@@ -493,7 +493,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportPresentWorldNotificationPopup(ManualExplorationUILogic viewIn)
+	method void SupportPresentWorldNotificationPopup(any viewIn)
 		-- Admits each projected world notification once per run/turn/locale key across rerenders.
 		local view = viewIn
 		if view == nil or view.Manual == nil then return end
@@ -528,7 +528,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyPartyMarkerAppearance(ManualExplorationUILogic viewIn, table party)
+	method void SupportApplyPartyMarkerAppearance(any viewIn, table party)
 		local view = viewIn
 		-- Replaces the authored prototype look on the map marker with the lead party member.
 		if view == nil then
@@ -557,7 +557,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyPartyActivityAppearances(ManualExplorationUILogic viewIn, string reason)
+	method void SupportApplyPartyActivityAppearances(any viewIn, string reason)
 		local view = viewIn
 		-- Replaces ActivityRoot Guardian/Scout/Mage prototype looks with the live expedition roster.
 		if view == nil then
@@ -755,8 +755,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				.. tostring(view.SessionActive) .. " hasRun=" .. tostring(view.Run ~= nil))
 			return
 		end
-		if _LiveAutoExplorationUILogic.JobId ~= "" then
-			_LiveAutoExplorationUILogic:Resume(view)
+		if _LiveAutoExplorationHandoffLogic:HasLiveJob() then
+			_LiveAutoExplorationHandoffLogic:Resume(view)
 			return
 		end
 		if (view.Run.pendingBattleId or "") ~= "" then

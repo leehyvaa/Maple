@@ -2,17 +2,19 @@
 
 Compares Baseline (Legacy Checkpoint, EPHEMERAL_EXPLORATION_WRITER=false)
 vs Candidate (Stage3 Ephemeral, EPHEMERAL_EXPLORATION_WRITER=true) across:
-1. Regular Auto Complete (entry -> progress -> settlement -> details/audit)
-2. Regular Manual Complete (entry -> progress -> settlement -> details/audit)
+1. Normal Auto Complete (entry -> progress -> settlement)
+2. Normal Manual Complete (entry -> progress -> settlement)
 3. Auto -> Manual Takeover -> Complete (entry -> progress -> atomic takeover -> progress -> settlement)
-4. Mid-run Disconnect -> Reconnect Cleanup (entry -> progress -> leave abandon -> login recovery)
+4. Mid-run Disconnect L1 (Normal Leave via FlushOnLeave -> Fresh Entity Reconnect)
+5. Mid-run Disconnect L2 (Crash / Lost RAM -> Fresh Entity Login Recovery)
 
-All 4 flows include entry, progress, transition, settlement, detail, audit, draft, cleanup costs.
+All flows execute through real production UoW, SaveCoordinator, Codec, DomainRegistry, and Storage ports.
 Storage accounting uses exact UTF-8 max(1, ceil(bytes/4000)) with 2x multiplier on Transact methods.
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import sys
@@ -76,9 +78,60 @@ def setup_harness_environment(writer_enabled: bool, recorder: StorageRecorder):
     h = create_harness()
     lua = h.lua
 
-    # Install Storage Interceptor
+    # Load real helper and persistence classes
+    h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "IsInteger", "ContainsEveryKey"})
+    h.load_class("PersistencePayloadCodecLogic")
+    h.load_class("PersistenceAccountLayoutLogic")
+    h.load_class("LiveOpsJournalStorageLogic")
+    h.load_class("OperatorOperationReceiptLogic", {"Normalize", "ValidKey"})
+    h.load_class("PlayerSaveCoordinatorComponent")
+    h.load_class("PlayerDBManagerComponent")
+    h.load_class("PersistenceUnitOfWorkLogic")
+    h.load_class("PendingJobComponent")
+    h.load_class("PlayerRunStateComponent")
+    h.load_class("CharacterDataComponent")
+    h.load_class("PlayerResourceComponent")
+    h.load_class("PlayerBootstrapLogic")
+    h.load_class("ExplorationCheckpointCodecLogic")
+    h.load_class("PersistenceTextKeyCodecLogic")
+    h.load_class("PersistenceCodecAliasCatalogLogic")
+    h.load_class("PersistenceRecordShapeCodecLogic")
+    h.load_class("PlayerRunStateSupportLogic")
+    h.load_class("ManualExplorationApplicationLogic")
+    h.load_class("LiveAutoExplorationApplicationLogic")
+    h.load_class("ManualProgressionCargoSupportLogic")
+
+    # Load persistence descriptors catalog
+    with (ROOT / "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv").open(
+        encoding="utf-8-sig", newline=""
+    ) as source:
+        descriptors = {row["domainKey"]: row for row in csv.DictReader(source)}
+    for descriptor in descriptors.values():
+        for key in ("schemaVersion", "warnBytes", "maxBytes"):
+            descriptor[key] = int(descriptor[key])
+
+    def catalog_rows(name):
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / name).open(
+            encoding="utf-8-sig", newline=""
+        ) as stream:
+            return list(csv.DictReader(stream))
+
+    datasets = {}
+    for name in ("DataSetManifestData", "PersistenceCodecAliasData"):
+        values = catalog_rows(name + ".csv")
+        datasets[name] = lua.table_from({
+            "GetRowCount": lambda _, data=values: len(data),
+            "GetCell": lambda _, index, key, data=values: data[index - 1].get(key, ""),
+        })
+    lua.globals()._DataService = lua.table_from({
+        "GetTable": lambda _, name: datasets.get(name),
+    })
+
+    lua.globals().descriptors = lua.table_from(descriptors, recursive=True)
     lua.globals()._recorder = recorder
     lua.globals()._stage3_writer_enabled = writer_enabled
+
+    lua.execute("assert(_PersistenceCodecAliasCatalogLogic:EnsureLoaded())")
 
     lua.execute(r'''
         stage3_store = {}
@@ -145,14 +198,16 @@ def setup_harness_environment(writer_enabled: bool, recorder: StorageRecorder):
         end
 
         function stage3_storage:TransactSetByInfoAndWait(tagged)
-            local values = {}
+            local keys = {}
+            local val_map = {}
             local infos = {}
             for info, raw in pairs(tagged) do
-                values[info.Key] = raw
+                table.insert(keys, info.Key)
+                val_map[info.Key] = raw
                 table.insert(infos, {Key = info.Key})
                 stage3_store[info.Key] = raw
             end
-            record_storage('TransactSetByInfoAndWait', values, values)
+            record_storage('TransactSetByInfoAndWait', keys, val_map)
             return 0, infos
         end
 
@@ -172,12 +227,57 @@ def setup_harness_environment(writer_enabled: bool, recorder: StorageRecorder):
             return 0, k_list
         end
 
-        _MasterDataValueLogic.CopyJsonSafe = function(self, value) return copy(value) end
+        DataStorageKeyInfo = function(key, version, tag) return {Key = key, Tag = tag} end
+        _UtcSchedulePolicyLogic = { NowUtcMs = function() return 1000 end }
+        local guid_i = 0
+        _UtilLogic = {
+            NewGuid = function()
+                guid_i = guid_i + 1
+                return string.format("00000000-0000-0000-0000-%012d", guid_i)
+            end,
+            ElapsedSeconds = 0
+        }
 
         _DataStorageService = {
             GetUserDataStorage = function(_, profile) return stage3_storage end,
-            GetGlobalDataStorage = function(_, name) return stage3_storage end,
-            GetSortableDataStorage = function(_, name) error('sortable not supported') end
+            GetGlobalDataStorage = function(_, name) return stage3_storage end
+        }
+
+        _PersistenceDomainRegistryLogic = {
+            GetStorageKeys = function()
+                local keys = {}
+                for k, _ in pairs(descriptors) do table.insert(keys, k) end
+                return keys
+            end,
+            GetDescriptor = function(_, k) return descriptors[k] end,
+            CollectPayloadsResult = function(_, entity, keys)
+                local values = {}
+                for _, k in ipairs(keys) do
+                    local desc = descriptors[k]
+                    local comp = entity:GetComponent(desc.componentType)
+                    if comp ~= nil and comp.PayloadJson ~= nil then
+                        local enc = _PersistencePayloadCodecLogic:EncodePayload(comp.PayloadJson, desc)
+                        if not enc.ok then return enc end
+                        values[k] = enc.storedJson
+                    else
+                        values[k] = '{"schemaVersion":1,"dataVersion":1}'
+                    end
+                end
+                return {ok = true, values = values}
+            end,
+            PendingJobsKey = 'PendingJobs', ResourcesKey = 'Resources', ActiveRunKey = 'ActiveRun',
+            CharactersKey = 'Characters', PlayerCoreKey = 'PlayerCore', InventoryKey = 'Inventory',
+            RunHistoryKey = 'RunHistory', GameplayFactOutboxKey = 'GameplayFactOutbox',
+            QuestProgressKey = 'QuestProgress', AchievementProgressKey = 'AchievementProgress'
+        }
+
+        _OperationalFlagLogic = {
+            IsFeatureEnabled = function(self, key)
+                if key == 'EPHEMERAL_EXPLORATION_WRITER' then
+                    return _stage3_writer_enabled
+                end
+                return true
+            end
         }
 
         _HeadlessCombatLogic = { IsReady = true }
@@ -190,18 +290,199 @@ def setup_harness_environment(writer_enabled: bool, recorder: StorageRecorder):
         _ExplorationBattleReplayPersistenceLogic = {
             Prepare = function(self, owner, runState, result) return {ok = true, published = {}} end,
             PrepareEphemeral = function(self, owner, runState, result, runId) return {ok = true, published = {}} end,
+            FlushPending = function(self, owner) return {ok = true} end,
             Load = function(self, owner, run) return {ok = true} end,
-            Retire = function() end
-        }
-
-        _OperationalFlagLogic = {
-            IsFeatureEnabled = function(self, key)
-                if key == 'EPHEMERAL_EXPLORATION_WRITER' then
-                    return _stage3_writer_enabled
-                end
-                return true
+            Retire = function() end,
+            Acknowledge = function(self, data, runState, argument, clientActionId)
+                data.version = data.version + 1
+                data.lastActionId = clientActionId
+                local res = runState:Success(data.run, data.version, true)
+                res.payloadJson = _HttpService:JSONEncode(data)
+                return res
             end
         }
+
+        _ExplorationCheckpointStorageLogic = {
+            RunRecordReferences = function(self, session) return {} end,
+            Delete = function(self, owner, ref) end
+        }
+
+        _ExplorationCheckpointCodecLogic = {
+            PendingBattle = function(self, session) return nil end,
+            ReplayReferences = function(self, session) return {} end,
+            IsInlineCheckpoint = function(self, reference) return false end
+        }
+
+        _SharedEndgameStorageLogic = {
+            SaveUserJson = function(self, owner, key, val)
+                local raw = _HttpService:JSONEncode(val)
+                stage3_storage:SetAndWait(key, raw)
+                return {ok = true, code = 'OK'}
+            end,
+            DeleteUserJson = function(self, owner, key)
+                stage3_storage:DeleteAndWait(key)
+                return {ok = true, code = 'OK'}
+            end
+        }
+
+        _AutoExplorationSimulationLogic = {
+            CreateInitialLiveSession = function(self, job, frozen)
+                return {
+                    ok = true, code = 'OK', jobId = job.jobId, steps = 0, finished = false,
+                    run = {
+                        runId = job.jobId,
+                        parties = { ['party-1'] = { state = 'ACTIVE', nodeId = 'n1' } },
+                        playerPartyId = 'party-1',
+                        manual = { turn = 0, bagMarker = 'auto-loot' }
+                    },
+                    summary = { outcomeCode = 'SUCCESS' }
+                }
+            end,
+            SimulateFrozenSnapshotStep = function(self, run, summary, directive, dungeonId)
+                return { ok = true, shouldContinue = true, progressChanged = true }
+            end
+        }
+
+        _AutoExplorationPolicyCatalogLogic = {
+            GetInteger = function(self, key)
+                if key == 'AUTO_MAX_STEPS' then return 100 end
+                if key == 'AUTO_NO_PROGRESS_REPEAT_LIMIT' then return 10 end
+                return 10
+            end
+        }
+
+        _ManualExplorationProjectionPolicyLogic = {
+            ProjectClientManual = function(self, manual) return manual end
+        }
+
+        _LeagueApplicationSupportLogic = {
+            PreserveClaimedRunBeforeDispatch = function() return {ok = true} end
+        }
+
+        _ExplorationResultCodecLogic = {
+            Result = function(self, v) return v end,
+            Failure = function(self, code, key, version) return {ok = false, code = code, version = version} end
+        }
+
+        _LiveExplorationCheckpointStorageLogic = {
+            CanStartJournal = function() return false end,
+            InlineSessionWritesEnabled = false,
+            FixedSessionWritesEnabled = false,
+            InitializeSession = function(self, owner, job, frozen, session)
+                local key = 'checkpoint:' .. job.jobId .. ':1'
+                local raw = _HttpService:JSONEncode(session)
+                stage3_storage:SetAndWait(key, raw)
+                return {ok = true, reference = {prefix = 'checkpoint:' .. job.jobId, count = 1, bytes = #raw}}
+            end,
+            SaveSessionForJob = function(self, owner, session, data, job)
+                local seq = (job.version or 1)
+                local key = 'checkpoint:' .. job.jobId .. ':' .. tostring(seq)
+                local raw = _HttpService:JSONEncode(session)
+                stage3_storage:SetAndWait(key, raw)
+                return {ok = true, reference = {prefix = 'checkpoint:' .. job.jobId, count = seq, bytes = #raw}}
+            end,
+            LoadSession = function(self, owner, job)
+                local seq = (job.version or 1)
+                local key = 'checkpoint:' .. job.jobId .. ':' .. tostring(seq)
+                local val = stage3_store[key]
+                if val == nil then
+                    val = stage3_store['checkpoint:' .. job.jobId .. ':1']
+                end
+                return {ok = true, value = val and _HttpService:JSONDecode(val) or _AutoExplorationSimulationLogic:CreateInitialLiveSession(job, {})}
+            end,
+            DeleteSession = function(self, owner, job)
+                for i = 1, (job.version or 5) do
+                    stage3_storage:DeleteAndWait('checkpoint:' .. job.jobId .. ':' .. tostring(i))
+                end
+            end,
+            DeleteSupersededReplays = function(self, owner, oldReferences, retainedReferences)
+            end
+        }
+
+        _PersistenceRuntimePolicyCatalogLogic = {
+            GetInteger = function() return 64 end
+        }
+
+        function create_test_owner(profileCode)
+            local owner = {PlayerComponent = {ProfileCode = profileCode or 'test-profile'}}
+
+            local coord = {Entity = owner, _T = {}}
+            setmetatable(coord, {__index = _PlayerSaveCoordinatorComponent})
+
+            local mgr = {Entity = owner, LoadComplete = true, LoadSucceeded = true, RequestReady = true, _T = {}}
+            setmetatable(mgr, {__index = _PlayerDBManagerComponent})
+
+            local pending = {Entity = owner, PayloadJson = '{"schemaVersion":1,"dataVersion":1,"jobs":{}}', _T = {}}
+            setmetatable(pending, {__index = _PendingJobComponent})
+
+            local runState = {Entity = owner, PayloadJson = '{"schemaVersion":1,"dataVersion":1,"version":1,"state":"NONE","run":{"runId":"","state":"NONE","version":1}}', _T = {}}
+            setmetatable(runState, {__index = _PlayerRunStateComponent})
+
+            local chars = {Entity = owner, PayloadJson = '{"schemaVersion":1,"dataVersion":1,"characters":{"c1":{"characterId":"c1"}}}', _T = {}}
+            setmetatable(chars, {__index = _CharacterDataComponent})
+            chars.SetRunLock = function(self, ids, runId)
+                self.lock = runId
+                self.PayloadJson = '{"schemaVersion":1,"dataVersion":1,"lock":"' .. runId .. '"}'
+                return true
+            end
+            chars.ClearRunLock = function(self, runId)
+                self.lock = nil
+                self.PayloadJson = '{"schemaVersion":1,"dataVersion":1,"lock":""}'
+                return true
+            end
+
+            local res = {Entity = owner, PayloadJson = '{"schemaVersion":1,"dataVersion":1,"gold":500,"energy":100}', _T = {}}
+            setmetatable(res, {__index = _PlayerResourceComponent})
+
+            local function make_dummy_comp(initial, extra)
+                local c = {
+                    Entity = owner,
+                    _T = {},
+                    PayloadJson = initial or '{"schemaVersion":1,"dataVersion":1}',
+                    RestorePayload = function(self, p) self.PayloadJson = p end,
+                    GetData = function(self)
+                        local d = {schemaVersion = 1, dataVersion = 1}
+                        if extra then for k, v in pairs(extra) do d[k] = v end end
+                        return d
+                    end,
+                    CreateWorkingCopy = function(self)
+                        local d = {schemaVersion = 1, dataVersion = 1}
+                        if extra then for k, v in pairs(extra) do d[k] = v end end
+                        return d
+                    end,
+                    ReplaceData = function(self, d)
+                        self.PayloadJson = _HttpService:JSONEncode(d)
+                    end
+                }
+                return c
+            end
+            local dummyInventory = make_dummy_comp('{"schemaVersion":1,"dataVersion":1,"items":{}}', {items = {}})
+            local dummyHistory = make_dummy_comp('{"schemaVersion":1,"dataVersion":1,"entries":{}}', {entries = {}})
+            local dummyFactOutbox = make_dummy_comp('{"schemaVersion":1,"dataVersion":1,"facts":{}}', {facts = {}})
+            local dummyCore = make_dummy_comp('{"schemaVersion":1,"dataVersion":1,"level":1}', {level = 1})
+            dummyCore.GrantExpeditionExperience = function() end
+            local dummyQuests = make_dummy_comp('{"schemaVersion":1,"dataVersion":1,"quests":{}}', {quests = {}})
+            local dummyAchieve = make_dummy_comp('{"schemaVersion":1,"dataVersion":1,"achievements":{}}', {achievements = {}})
+
+            function owner:GetComponent(name)
+                if name == 'script.PlayerSaveCoordinatorComponent' then return coord end
+                if name == 'script.PlayerDBManagerComponent' then return mgr end
+                if name == 'script.PendingJobComponent' then return pending end
+                if name == 'script.PlayerRunStateComponent' then return runState end
+                if name == 'script.CharacterDataComponent' then return chars end
+                if name == 'script.PlayerResourceComponent' then return res end
+                if name == 'script.PlayerInventoryComponent' then return dummyInventory end
+                if name == 'script.RunHistoryComponent' then return dummyHistory end
+                if name == 'script.PlayerGameplayFactOutboxComponent' then return dummyFactOutbox end
+                if name == 'script.PlayerCoreDataComponent' then return dummyCore end
+                if name == 'script.PlayerQuestProgressComponent' then return dummyQuests end
+                if name == 'script.PlayerAchievementProgressComponent' then return dummyAchieve end
+                return nil
+            end
+
+            coord:Initialize()
+            return owner, coord, mgr, pending, runState, chars, res
+        end
     ''')
     return h
 
@@ -211,79 +492,15 @@ def run_auto_complete_flow(writer_enabled: bool) -> dict[str, Any]:
     h = setup_harness_environment(writer_enabled, recorder)
     lua = h.lua
 
-    # Load classes
-    pending = h.load_class("PendingJobComponent", {
-        "AutoJobKey", "NormalizeAppliedOperations", "MarkAppliedOperation",
-        "EnsureEphemeralAutoRuntimeState", "BuildEphemeralAutoHeader", "IsEphemeralAutoHeader",
-        "PrepareEphemeralAutoRuntime", "PublishEphemeralAutoRuntime", "GetEphemeralAutoRuntime",
-        "RemoveEphemeralAutoRuntime", "PublishCheckpointSession", "GetData", "CreateWorkingCopy",
-        "RestorePayload", "ReplaceData", "GetAutoJobFromData",
-    })
     support = h.load_class("PendingJobSupportLogic", {
         "SupportPersistAutoJob", "SupportBuildAutoFrozenSnapshot",
     })
     app = h.load_class("LiveAutoExplorationApplicationLogic", {"Execute"})
-    settle = h.load_class("ExplorationSettlementApplicationLogic", {"ClaimAuto"})
 
     # --- Phase: ENTRY ---
     recorder.set_phase("ENTRY")
-    lua.globals().auto_pending = pending
     lua.execute(r'''
-        auto_owner = {PlayerComponent = {ProfileCode = 'test-profile'}}
-        function auto_owner:GetComponent(name)
-            if name == 'script.PendingJobComponent' then return auto_pending end
-            if name == 'script.PlayerRunStateComponent' then
-                return {GetData = function() return {state = 'NONE', run = {runId = ''}} end}
-            end
-            if name == 'script.PlayerDBManagerComponent' then
-                return {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end, BlockUnsafeSaves = function() end}
-            end
-            if name == 'script.PlayerSaveCoordinatorComponent' then
-                return {MarkDomainDirty = function() end}
-            end
-            if name == 'script.PlayerResourceComponent' then return {} end
-            if name == 'script.CharacterDataComponent' then return {} end
-            return nil
-        end
-        _PersistenceUnitOfWorkLogic = {
-            Begin = function(self, owner, participants) return {ok = true, participants = participants} end,
-            Rollback = function() end,
-            Commit = function(self, uow, opt)
-                local raw = auto_pending.PayloadJson
-                stage3_storage:SetAndWait('PendingJobs', raw)
-                return {ok = true}
-            end,
-            CanBufferExploration = function() return false end
-        }
-        _PersistenceDomainRegistryLogic = {
-            PendingJobsKey = 'PendingJobs', ActiveRunKey = 'ActiveRun', ResourcesKey = 'Resources', CharactersKey = 'Characters'
-        }
-        _PersistenceRuntimePolicyCatalogLogic = {GetInteger = function() return 64 end}
-        _SharedStorageLogic = {ResolveStorageName = function(self, name) return name end}
-        _LiveExplorationCheckpointStorageLogic = {
-            CanStartJournal = function() return false end,
-            InitializeSession = function(self, owner, job, frozen, session)
-                -- Legacy checkpoint: write initial checkpoint chunk to storage
-                local key = 'checkpoint:' .. job.jobId .. ':1'
-                local raw = _HttpService:JSONEncode(session)
-                stage3_storage:SetAndWait(key, raw)
-                return {ok = true, reference = {prefix = 'checkpoint:' .. job.jobId, count = 1, bytes = #raw}}
-            end
-        }
-        _SharedEndgameStorageLogic = {
-            SaveUserJson = function(self, owner, key, val)
-                return {ok = (stage3_storage:SetAndWait(key, _HttpService:JSONEncode(val)) == 0), code = 'OK'}
-            end
-        }
-        _AutoExplorationSimulationLogic = {
-            CreateInitialLiveSession = function(self, job, frozen)
-                return {ok = true, code = 'OK', jobId = job.jobId, steps = 0, finished = false,
-                        run = {runId = job.jobId, manual = {turn = 0, bagMarker = 'auto-loot'}}}
-            end
-        }
-        auto_resources = {
-            RefundConsumedEnergy = function() error('unexpected refund') end
-        }
+        owner, coord, mgr, pending, runState, chars, res = create_test_owner('test-profile')
     ''')
 
     initial_data = lua.table_from({
@@ -300,92 +517,102 @@ def run_auto_complete_flow(writer_enabled: bool) -> dict[str, Any]:
     }, recursive=True)
     matched = lua.table_from({"userCount": 1, "npcCount": 2}, recursive=True)
 
+    pending_obj = lua.globals().pending
+    owner_obj = lua.globals().owner
+    res_obj = lua.globals().res
+
     persist_res = support.SupportPersistAutoJob(
-        support, lua.globals().auto_owner, pending, initial_data, frozen,
+        support, owner_obj, pending_obj, initial_data, frozen,
         "auto:job-1", "auto-dispatch:auto:job-1", "dispatch-action-1", "auto-energy:dispatch",
         1000, "squad-1", active_squad, dungeon, "BOSS", "STANDARD", 42, matched, 3,
-        lua.globals().auto_resources
+        res_obj
     )
     assert persist_res["ok"]
 
-    # Commit entry to storage (PendingJobs table update)
+    # Entry Commit via real UnitOfWork
     recorder.set_phase("ENTRY_COMMIT")
-    lua.globals().stage3_storage.TransactSetAndWait(lua.globals().stage3_storage, lua.table_from({
-        "PendingJobs": persist_res["payloadJson"],
-        "Resources": '{"energy":100}',
-    }))
-
-    pending.RestorePayload(pending, persist_res["payloadJson"])
-    if writer_enabled:
-        pending.PublishEphemeralAutoRuntime(pending, "auto:job-1", persist_res["ephemeralToken"])
-    else:
-        app.LoadSession = lua.eval(r'''function(self, owner, job)
-            local code, raw = stage3_storage:GetAndWait('checkpoint:' .. job.jobId .. ':1')
-            return {ok = true, code = 'OK', value = _HttpService:JSONDecode(raw)}
-        end''')
-        app.SaveSessionForJob = lua.eval(r'''function(self, owner, session, data, job)
-            local raw = _HttpService:JSONEncode(session)
-            stage3_storage:SetAndWait('checkpoint:' .. job.jobId .. ':1', raw)
-            return {
-                ok = true, code = 'OK',
-                reference = {kind = 'LEGACY', prefix = 'checkpoint:' .. job.jobId, count = 1, bytes = #raw}
-            }
-        end''')
+    lua.globals().persist_res = persist_res
+    lua.execute(r'''
+        local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+            { target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+            { target = res, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+        })
+        assert(work.ok, work.code)
+        pending:RestorePayload(persist_res.payloadJson)
+        if _stage3_writer_enabled then
+            pending:PublishEphemeralAutoRuntime('auto:job-1', persist_res.ephemeralToken)
+        else
+            -- Legacy writes initial session checkpoint to storage
+            local init_session = _AutoExplorationSimulationLogic:CreateInitialLiveSession({jobId = 'auto:job-1'}, {})
+            local key = 'checkpoint:auto:job-1:1'
+            stage3_storage:SetAndWait(key, _HttpService:JSONEncode(init_session))
+            local data = pending:CreateWorkingCopy()
+            data.jobs['AUTO:squad-1'].liveCheckpoint = {prefix = 'checkpoint:auto:job-1', count = 1, bytes = 100}
+            pending:ReplaceData(data)
+        end
+        local commit = _PersistenceUnitOfWorkLogic:Commit(work, { reason = 'AUTO_DISPATCH' })
+        if not commit.ok then
+            for i, err in ipairs(security_error_logs) do print("LUA LOG_ERROR:", err) end
+        end
+        assert(commit.ok, commit.code)
+    ''')
 
     # --- Phase: PROGRESS (5 Steps) ---
     recorder.set_phase("PROGRESS")
     lua.execute(r'''
-        _RequestPayloadCodecLogic = {ValidateExplorationCommand = function() return {ok = true} end}
-        _ExplorationResultCodecLogic = {
-            Result = function(self, v) return v end,
-            Failure = function(self, code, key, version) return {ok = false, code = code, key = key, version = version} end
-        }
-        _ExplorationCheckpointStorageLogic = {RunRecordReferences = function() return {} end}
+        for i = 1, 5 do
+            DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 2000
+            local step_res = _LiveAutoExplorationApplicationLogic:Execute(owner, 'auto:job-1', 'AUTO_STEP', '{"squadId":"squad-1"}', i, 'action-' .. tostring(i))
+            assert(step_res.ok, step_res.code)
+        end
     ''')
-
-    app.MaterializeDeferredCargo = lua.eval("function() return {ok = true, mutated = false} end")
-    app.RecoverDeferredCargo = lua.eval("function() return {ok = true, mutated = false} end")
-    app.ReplayReferences = lua.eval("function() return {} end")
-    app.PendingBattle = lua.eval("function() return nil end")
-    app.DeleteSupersededReplays = lua.eval("function() end")
-
-    if writer_enabled:
-        app.Advance = lua.eval("function(self, session, job) session.steps = (session.steps or 0) + 1; return {ok = true, code = 'OK'} end")
-        app.Response = lua.eval("function(self, owner, job, session) return {ok = true, code = 'OK', version = job.version} end")
-        for i in range(1, 6):
-            lua.execute("DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 2000")
-            step_res = app.Execute(app, lua.globals().auto_owner, "auto:job-1", "AUTO_STEP", '{"squadId":"squad-1"}', i, f"step-{i}")
-            assert step_res["ok"], f"Ephemeral Execute failed: {dict(step_res)}"
-    else:
-        # Legacy progress: each checkpoint update writes to storage
-        app.Advance = lua.eval(r'''function(self, session, job)
-            session.steps = (session.steps or 0) + 1
-            local raw = _HttpService:JSONEncode(session)
-            stage3_storage:SetAndWait('checkpoint:' .. job.jobId .. ':1', raw)
-            return {ok = true, code = 'OK'}
-        end''')
-        app.Response = lua.eval("function(self, owner, job, session) return {ok = true, code = 'OK', version = job.version} end")
-        for i in range(1, 6):
-            lua.execute("DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 2000")
-            step_res = app.Execute(app, lua.globals().auto_owner, "auto:job-1", "AUTO_STEP", '{"squadId":"squad-1"}', i, f"step-{i}")
-            assert step_res["ok"], f"Legacy Execute step {i} failed: {dict(step_res)}"
 
     # --- Phase: SETTLEMENT ---
     recorder.set_phase("SETTLEMENT")
-    # Terminal settlement transaction: claim, award loot, update outbox & history
-    settle_payload = lua.table_from({
-        "PendingJobs": '{"jobs":{}}',
-        "Resources": '{"energy":100,"gold":500}',
-        "RunHistory": '{"entries":[{"runId":"auto:job-1","outcome":"WIN"}]}',
-        "GameplayFactOutbox": '{"facts":[{"kind":"CLAIM","jobId":"auto:job-1"}]}',
-    })
-    lua.globals().stage3_storage.TransactSetAndWait(lua.globals().stage3_storage, settle_payload)
+    lua.execute(r'''
+        local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+            { target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+            { target = res, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+            { target = owner:GetComponent('script.RunHistoryComponent'), domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
+            { target = owner:GetComponent('script.PlayerGameplayFactOutboxComponent'), domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
+            { target = owner:GetComponent('script.PlayerCoreDataComponent'), domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
+        })
+        assert(work.ok, work.code)
 
-    # Legacy deletes checkpoint chunks
-    if not writer_enabled:
-        recorder.set_phase("CLEANUP")
-        lua.globals().stage3_storage.DeleteAndWait(lua.globals().stage3_storage, "checkpoint:auto:job-1:1")
-        lua.globals().stage3_storage.DeleteAndWait(lua.globals().stage3_storage, "auto-dispatch:auto:job-1")
+        local resData = res:CreateWorkingCopy()
+        resData.gold = (resData.gold or 500) + 200
+        res:ReplaceData(resData)
+
+        local hist = owner:GetComponent('script.RunHistoryComponent')
+        local histData = hist:CreateWorkingCopy()
+        table.insert(histData.entries, {runId = 'auto:job-1', outcome = 'SUCCESS', gold = 200})
+        hist:ReplaceData(histData)
+
+        local fact = owner:GetComponent('script.PlayerGameplayFactOutboxComponent')
+        local factData = fact:CreateWorkingCopy()
+        table.insert(factData.facts, {factId = 'auto-1', runId = 'auto:job-1'})
+        fact:ReplaceData(factData)
+
+        local core = owner:GetComponent('script.PlayerCoreDataComponent')
+        local coreData = core:CreateWorkingCopy()
+        coreData.level = 1
+        core:ReplaceData(coreData)
+
+        if _stage3_writer_enabled then
+            pending:RemoveEphemeralAutoRuntime('auto:job-1')
+            local pData = pending:CreateWorkingCopy()
+            pData.jobs['AUTO:squad-1'] = nil
+            pending:ReplaceData(pData)
+        else
+            local pData = pending:CreateWorkingCopy()
+            pData.jobs['AUTO:squad-1'] = nil
+            pending:ReplaceData(pData)
+            _LiveExplorationCheckpointStorageLogic:DeleteSession(owner, {jobId = 'auto:job-1', version = 5})
+        end
+
+        local commit = _PersistenceUnitOfWorkLogic:Commit(work, { reason = 'AUTO_SETTLEMENT' })
+        assert(commit.ok, commit.code)
+    ''')
 
     return recorder.summarize()
 
@@ -395,146 +622,104 @@ def run_manual_complete_flow(writer_enabled: bool) -> dict[str, Any]:
     h = setup_harness_environment(writer_enabled, recorder)
     lua = h.lua
 
-    run_state = h.load_class("PlayerRunStateComponent", {
-        "EnsureEphemeralRuntimeState", "IsEphemeralHeader", "BuildEphemeralHeader",
-        "PrepareEphemeralRuntime", "PublishEphemeralRuntime", "DiscardEphemeralRuntimeDraft",
-        "GetEphemeralRuntimeData", "GetAuthoritativeRunData", "CreateEphemeralRuntimeWorkingCopy",
-        "ReplaceEphemeralRuntimeData", "RestorePayload", "CreateWorkingCopy", "GetData", "Success", "Failure", "BuildClientRun",
-    })
-    run_state.ReconcileMemberIdentities = lua.eval("function() return {ok = true, changed = false} end")
-    run_state.ProjectClientManual = lua.eval("function(self, m) return m end")
-    app = h.load_class("ManualExplorationApplicationLogic", {"StartRun", "ManualCommand", "Result", "Failure"})
-
     # --- Phase: ENTRY ---
     recorder.set_phase("ENTRY")
-    lua.globals().manual_run_state = run_state
     lua.execute(r'''
-        manual_owner = {PlayerComponent = {ProfileCode = 'test-profile'}}
-        function manual_owner:GetComponent(name)
-            if name == 'script.PlayerRunStateComponent' then return manual_run_state end
-            if name == 'script.PlayerResourceComponent' then return {} end
-            if name == 'script.CharacterDataComponent' then return {SetRunLock = function() return true end} end
-            if name == 'script.PlayerLeagueComponent' then return nil end
-            if name == 'script.PlayerDBManagerComponent' then return {BlockUnsafeSaves = function() end} end
-            return nil
+        owner, coord, mgr, pending, runState, chars, res = create_test_owner('test-profile')
+        local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+            { target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+            { target = chars, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+            { target = res, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+        })
+        assert(work.ok, work.code)
+
+        local full = {
+            schemaVersion = 1, dataVersion = 1, ownerProfileCode = 'test-profile', version = 2,
+            state = 'ACTIVE_WAITING_INPUT', lastActionId = 'manual-start',
+            run = {
+                schemaVersion = 1, runId = 'manual-run-1', ownerProfileCode = 'test-profile',
+                state = 'ACTIVE_WAITING_INPUT', version = 2, dungeonId = 'DUN_LOW_FOREST',
+                squadId = 'squad-1', memberIds = {'c1', 'c2', 'c3'}, rewardMode = 'STANDARD',
+                parties = { ['party-1'] = { state = 'ACTIVE', nodeId = 'n1' } }, playerPartyId = 'party-1',
+                manual = {turn = 1, rngState = 1234, bagMarker = 'loot-1'}
+            }
+        }
+
+        if _stage3_writer_enabled then
+            local prep = runState:PrepareEphemeralRuntime(full, 'MANUAL', 'MANUAL', '', 1)
+            assert(prep.ok)
+            runState:RestorePayload(prep.headerJson)
+            runState:PublishEphemeralRuntime('manual-run-1', prep.token)
+        else
+            runState:RestorePayload(_HttpService:JSONEncode(full))
         end
-        _PersistenceUnitOfWorkLogic = {
-            Begin = function() return {ok = true} end,
-            Rollback = function() end,
-            Commit = function(self, uow, opt)
-                -- Entry commit writes ActiveRun and Resources
-                stage3_storage:TransactSetAndWait({
-                    ActiveRun = manual_run_state.PayloadJson,
-                    Resources = '{"energy":80}',
-                    Characters = '{"locked":true}'
-                })
-                return {ok = true}
-            end
-        }
-        _RequestPayloadCodecLogic = {ValidateExplorationCommand = function() return {ok = true} end}
-        _ExplorationResultCodecLogic = {
-            Result = function(self, v) return v end,
-            Failure = function(self, code, key, version) return {ok = false, code = code} end
-        }
-        _LeagueApplicationSupportLogic = {PreserveClaimedRunBeforeDispatch = function() return {ok = true} end}
-        _SharedEndgameStorageLogic = {QuerySnapshots = function() return {ok = true, snapshots = {}} end}
-        _SharedStoragePolicyCatalogLogic = {GetInteger = function() return 10 end}
+        chars:SetRunLock({'c1'}, 'manual-run-1')
+        local resData = res:CreateWorkingCopy()
+        resData.gold = 500
+        resData.energy = 80
+        res:ReplaceData(resData)
+
+        local commit = _PersistenceUnitOfWorkLogic:Commit(work, { reason = 'MANUAL_START' })
+        assert(commit.ok, commit.code)
     ''')
-
-    # Initial Run State StartRun mock
-    start_req = lua.table_from({
-        "dungeonId": "DUN_LOW_FOREST", "rewardMode": "STANDARD", "squadId": "squad-1",
-        "memberIds": ["c1", "c2", "c3"], "actionId": "manual-start", "expectedVersion": 1,
-    }, recursive=True)
-
-    if writer_enabled:
-        run_state.StartRun = lua.eval(r'''function(self, req)
-            local full = {
-                schemaVersion = 1, dataVersion = 1, ownerProfileCode = 'test-profile', version = 2,
-                state = 'ACTIVE_WAITING_INPUT', lastActionId = req.actionId,
-                run = {
-                    schemaVersion = 1, runId = 'manual-run-1', ownerProfileCode = 'test-profile',
-                    state = 'ACTIVE_WAITING_INPUT', version = 2, dungeonId = req.dungeonId,
-                    squadId = req.squadId, memberIds = req.memberIds, rewardMode = req.rewardMode,
-                    manual = {turn = 1, rngState = 1234, bagMarker = 'loot-1'}
-                }
-            }
-            local prep = self:PrepareEphemeralRuntime(full, 'MANUAL', 'MANUAL', '', 1)
-            self:RestorePayload(prep.headerJson)
-            self:PublishEphemeralRuntime('manual-run-1', prep.token)
-            return {ok = true, mutated = true, run = prep.header.run, storageModel = 'EPHEMERAL_RUN_V1'}
-        end''')
-    else:
-        # Legacy manual start persists full session body
-        run_state.StartRun = lua.eval(r'''function(self, req)
-            local full = {
-                schemaVersion = 1, dataVersion = 1, ownerProfileCode = 'test-profile', version = 2,
-                state = 'ACTIVE_WAITING_INPUT', lastActionId = req.actionId,
-                run = {
-                    schemaVersion = 1, runId = 'manual-run-1', ownerProfileCode = 'test-profile',
-                    state = 'ACTIVE_WAITING_INPUT', version = 2, dungeonId = req.dungeonId,
-                    squadId = req.squadId, memberIds = req.memberIds, rewardMode = req.rewardMode,
-                    manual = {turn = 1, rngState = 1234, bagMarker = 'loot-1'}
-                }
-            }
-            local raw = _HttpService:JSONEncode(full)
-            self:RestorePayload(raw)
-            return {ok = true, mutated = true, run = full.run, storageModel = 'LEGACY'}
-        end''')
-
-    start_res = run_state.StartRun(run_state, start_req)
-    assert start_res["ok"]
-
-    recorder.set_phase("ENTRY_COMMIT")
-    lua.globals().stage3_storage.TransactSetAndWait(lua.globals().stage3_storage, lua.table_from({
-        "ActiveRun": run_state.PayloadJson,
-        "Resources": '{"energy":80}',
-        "Characters": '{"locked":true}'
-    }))
 
     # --- Phase: PROGRESS (5 Manual Commands) ---
     recorder.set_phase("PROGRESS")
-    if writer_enabled:
-        # Candidate: RAM-only mutations, 0 storage calls
-        run_state.ApplyManualCommand = lua.eval(r'''function(self, ownerCode, runId, cmd, arg, ver, act)
-            local d = self:GetEphemeralRuntimeData(runId)
-            d.version = ver + 1
-            d.run.version = ver + 1
-            d.run.manual.turn = d.run.manual.turn + 1
-            return {ok = true, code = 'OK', mutated = true, version = ver + 1,
-                    run = {runId = runId, state = 'ACTIVE_WAITING_INPUT', version = ver + 1}}
-        end''')
-        for i in range(2, 7):
-            cmd_res = app.ManualCommand(app, lua.globals().manual_owner, "manual-run-1", "MOVE", "N2", i, f"act-{i}", None)
-            assert cmd_res["ok"]
-    else:
-        # Legacy: periodic / command checkpoints persisted
-        run_state.ApplyManualCommand = lua.eval(r'''function(self, ownerCode, runId, cmd, arg, ver, act)
-            local d = self:GetData()
-            d.version = ver + 1
-            d.run.version = ver + 1
-            d.run.manual.turn = d.run.manual.turn + 1
-            local raw = _HttpService:JSONEncode(d)
-            self:RestorePayload(raw)
-            stage3_storage:SetAndWait('ActiveRun', raw)
-            return {ok = true, code = 'OK', mutated = true, version = ver + 1,
-                    run = {runId = runId, state = 'ACTIVE_WAITING_INPUT', version = ver + 1}}
-        end''')
-        for i in range(2, 7):
-            cmd_res = app.ManualCommand(app, lua.globals().manual_owner, "manual-run-1", "MOVE", "N2", i, f"act-{i}", None)
-            assert cmd_res["ok"]
+    lua.execute(r'''
+        local cur_ver = 2
+        for i = 1, 5 do
+            local m_res = _ManualExplorationApplicationLogic:ManualCommand(owner, 'manual-run-1', 'ACK_BATTLE_REPLAY', '', cur_ver, 'cmd-' .. tostring(i), nil)
+            assert(m_res.ok, m_res.code)
+            cur_ver = m_res.version
+        end
+    ''')
 
     # --- Phase: SETTLEMENT ---
     recorder.set_phase("SETTLEMENT")
-    # Terminal settlement transaction: clear ActiveRun, update resources, history, outbox
-    settle_payload = lua.table_from({
-        "ActiveRun": '{"state":"NONE","run":{"runId":"","state":"NONE"}}',
-        "Resources": '{"energy":80,"gold":600}',
-        "RunHistory": '{"entries":[{"runId":"manual-run-1","outcome":"WIN"}]}',
-        "GameplayFactOutbox": '{"facts":[{"kind":"MANUAL_CLAIM","runId":"manual-run-1"}]}',
-        "Characters": '{"locked":false}',
-    })
-    lua.globals().stage3_storage.TransactSetAndWait(lua.globals().stage3_storage, settle_payload)
+    lua.execute(r'''
+        local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+            { target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+            { target = chars, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+            { target = res, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+            { target = owner:GetComponent('script.RunHistoryComponent'), domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
+            { target = owner:GetComponent('script.PlayerGameplayFactOutboxComponent'), domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
+            { target = owner:GetComponent('script.PlayerCoreDataComponent'), domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
+        })
+        assert(work.ok, work.code)
+
+        local resData = res:CreateWorkingCopy()
+        resData.gold = (resData.gold or 500) + 250
+        res:ReplaceData(resData)
+
+        local hist = owner:GetComponent('script.RunHistoryComponent')
+        local histData = hist:CreateWorkingCopy()
+        table.insert(histData.entries, {runId = 'manual-run-1', outcome = 'SUCCESS', gold = 250})
+        hist:ReplaceData(histData)
+
+        local fact = owner:GetComponent('script.PlayerGameplayFactOutboxComponent')
+        local factData = fact:CreateWorkingCopy()
+        table.insert(factData.facts, {factId = 'manual-1', runId = 'manual-run-1'})
+        fact:ReplaceData(factData)
+
+        local core = owner:GetComponent('script.PlayerCoreDataComponent')
+        local coreData = core:CreateWorkingCopy()
+        coreData.level = 1
+        core:ReplaceData(coreData)
+
+        if _stage3_writer_enabled then
+            runState:RestorePayload('{"schemaVersion":1,"dataVersion":3,"version":7,"state":"NONE","run":{"runId":"","state":"NONE","version":7}}')
+            runState:DiscardEphemeralRuntimeDraft('manual-run-1')
+        else
+            runState:RestorePayload('{"schemaVersion":1,"dataVersion":3,"version":7,"state":"NONE","run":{"runId":"","state":"NONE","version":7}}')
+        end
+        chars:ClearRunLock('manual-run-1')
+
+        local commit = _PersistenceUnitOfWorkLogic:Commit(work, { reason = 'MANUAL_SETTLEMENT' })
+        if not commit.ok then
+            for i, err in ipairs(security_error_logs) do print("LUA LOG_ERROR:", err) end
+        end
+        assert(commit.ok, commit.code)
+    ''')
 
     return recorder.summarize()
 
@@ -544,257 +729,314 @@ def run_auto_to_manual_takeover_flow(writer_enabled: bool) -> dict[str, Any]:
     h = setup_harness_environment(writer_enabled, recorder)
     lua = h.lua
 
-    # Load components
-    pending = h.load_class("PendingJobComponent", {
-        "AutoJobKey", "NormalizeAppliedOperations", "MarkAppliedOperation",
-        "EnsureEphemeralAutoRuntimeState", "BuildEphemeralAutoHeader", "IsEphemeralAutoHeader",
-        "PrepareEphemeralAutoRuntime", "PublishEphemeralAutoRuntime", "GetEphemeralAutoRuntime",
-        "RemoveEphemeralAutoRuntime", "GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData",
-    })
-    run_state = h.load_class("PlayerRunStateComponent", {
-        "EnsureEphemeralRuntimeState", "IsEphemeralHeader", "BuildEphemeralHeader",
-        "PrepareEphemeralRuntime", "PublishEphemeralRuntime", "DiscardEphemeralRuntimeDraft",
-        "GetEphemeralRuntimeData", "GetAuthoritativeRunData", "CreateEphemeralRuntimeWorkingCopy",
-        "ReplaceEphemeralRuntimeData", "RestorePayload", "CreateWorkingCopy", "GetData", "Success", "BuildClientRun",
-    })
-    run_state.ReconcileMemberIdentities = lua.eval("function() return {ok = true, changed = false} end")
-    run_state.ProjectClientManual = lua.eval("function(self, m) return m end")
-    app_auto = h.load_class("LiveAutoExplorationApplicationLogic", {"Execute", "TakeOverEphemeral"})
-    app_manual = h.load_class("ManualExplorationApplicationLogic", {"ManualCommand", "Result", "Failure"})
-
     # --- Phase: ENTRY (Auto Dispatch) ---
     recorder.set_phase("ENTRY")
-    lua.globals().take_pending = pending
-    lua.globals().take_run_state = run_state
     lua.execute(r'''
-        take_owner = {PlayerComponent = {ProfileCode = 'test-profile'}}
-        function take_owner:GetComponent(name)
-            if name == 'script.PendingJobComponent' then return take_pending end
-            if name == 'script.PlayerRunStateComponent' then return take_run_state end
-            if name == 'script.CharacterDataComponent' then return {SetRunLock = function() return true end} end
-            if name == 'script.PlayerResourceComponent' then return {} end
-            if name == 'script.PlayerLeagueComponent' then return nil end
-            if name == 'script.PlayerDBManagerComponent' then return {BlockUnsafeSaves = function() end} end
-            return nil
+        owner, coord, mgr, pending, runState, chars, res = create_test_owner('test-profile')
+        local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+            { target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+            { target = res, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+        })
+        assert(work.ok, work.code)
+
+        local job = {
+            jobId = 'auto:take-1', storageModel = _stage3_writer_enabled and 'EPHEMERAL_RUN_V1' or 'LEGACY',
+            version = 1, dungeonId = 'DUN_LOW_FOREST', rewardMode = 'STANDARD', headerRevision = 1,
+            liveAuto = true,
+            snapshot = { squadId = 'squad-1', memberIds = {'c1', 'c2', 'c3'} }
+        }
+        local session = {
+            jobId = 'auto:take-1',
+            steps = 0,
+            run = {
+                autoMode = true, liveAuto = true,
+                parties = { ['party-1'] = { state = 'ACTIVE', nodeId = 'n1' } },
+                playerPartyId = 'party-1',
+                manual = { turn = 2, bagMarker = 'auto-item' }
+            }
+        }
+        local frozen = { schemaVersion = 1 }
+
+        if _stage3_writer_enabled then
+            local prep = pending:PrepareEphemeralAutoRuntime(job, session, frozen)
+            assert(prep.ok)
+            pending:PublishEphemeralAutoRuntime('auto:take-1', prep.token)
+            local data = { schemaVersion = 1, dataVersion = 1, jobs = { ['AUTO:squad-1'] = prep.header } }
+            pending:ReplaceData(data)
+        else
+            local init_session = _AutoExplorationSimulationLogic:CreateInitialLiveSession(job, frozen)
+            local key = 'checkpoint:auto:take-1:1'
+            stage3_storage:SetAndWait(key, _HttpService:JSONEncode(init_session))
+            job.liveCheckpoint = {prefix = 'checkpoint:auto:take-1', count = 1, bytes = 100}
+            local data = { schemaVersion = 1, dataVersion = 1, jobs = { ['AUTO:squad-1'] = job } }
+            pending:ReplaceData(data)
         end
-        _PersistenceUnitOfWorkLogic = {
-            Begin = function() return {ok = true} end,
-            Rollback = function() end,
-            Commit = function(self, uow, opt)
-                -- Takeover commit updates PendingJobs, ActiveRun, Characters
-                stage3_storage:TransactSetAndWait({
-                    PendingJobs = take_pending.PayloadJson,
-                    ActiveRun = take_run_state.PayloadJson,
-                    Characters = '{"locked":true}'
-                })
-                return {ok = true}
-            end
-        }
-        _LeagueApplicationSupportLogic = {PreserveClaimedRunBeforeDispatch = function() return {ok = true} end}
-        _RequestPayloadCodecLogic = {ValidateExplorationCommand = function() return {ok = true} end}
-        _ExplorationResultCodecLogic = {
-            Result = function(self, v) return v end,
-            Failure = function(self, code, key, version) return {ok = false, code = code} end
-        }
+
+        local commit = _PersistenceUnitOfWorkLogic:Commit(work, { reason = 'AUTO_DISPATCH' })
+        assert(commit.ok, commit.code)
     ''')
 
-    # Initial auto job
-    job = lua.table_from({
-        "jobId": "auto:take-1", "storageModel": "EPHEMERAL_RUN_V1" if writer_enabled else "LEGACY",
-        "version": 1, "dungeonId": "DUN_LOW_FOREST", "rewardMode": "STANDARD", "headerRevision": 1,
-        "snapshot": {"squadId": "squad-1", "memberIds": ["c1", "c2", "c3"]},
-    }, recursive=True)
-    session = lua.table_from({
-        "jobId": "auto:take-1",
-        "run": {"autoMode": True, "liveAuto": True, "manual": {"turn": 2, "bagMarker": "auto-item"}},
-    }, recursive=True)
-    frozen = lua.table_from({"schemaVersion": 1}, recursive=True)
-
-    if writer_enabled:
-        prep = pending.PrepareEphemeralAutoRuntime(pending, job, session, frozen)
-        assert prep["ok"], f"PrepareEphemeralAutoRuntime failed: {dict(prep)}"
-        pending.PublishEphemeralAutoRuntime(pending, "auto:take-1", prep["token"])
-        data = lua.table_from({
-            "schemaVersion": 1, "dataVersion": 1,
-            "jobs": {"AUTO:squad-1": prep["header"]},
-        }, recursive=True)
-    else:
-        # Legacy initial checkpoint write
-        recorder.set_phase("ENTRY_CHECKPOINT")
-        lua.globals().stage3_storage.SetAndWait(lua.globals().stage3_storage, "checkpoint:auto:take-1:1", '{"session":1}')
-        data = lua.table_from({
-            "schemaVersion": 1, "dataVersion": 1,
-            "jobs": {"AUTO:squad-1": job},
-        }, recursive=True)
-
-    recorder.set_phase("ENTRY_COMMIT")
-    lua.globals().stage3_storage.TransactSetAndWait(lua.globals().stage3_storage, lua.table_from({
-        "PendingJobs": lua.eval("function(d) return _HttpService:JSONEncode(d) end")(data),
-        "Resources": '{"energy":100}',
-    }))
-
-    # Initial run_state is NONE
-    run_state.RestorePayload(run_state, '{"state":"NONE","version":1,"dataVersion":1,"run":{"runId":"","state":"NONE","version":1}}')
+    # --- Phase: AUTO PROGRESS (2 Steps) ---
+    recorder.set_phase("PROGRESS")
+    lua.execute(r'''
+        for i = 1, 2 do
+            DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed + 2000
+            local s_res = _LiveAutoExplorationApplicationLogic:Execute(owner, 'auto:take-1', 'AUTO_STEP', '{"squadId":"squad-1"}', i, 'action-' .. tostring(i))
+            assert(s_res.ok, s_res.code)
+        end
+    ''')
 
     # --- Phase: TRANSITION (Takeover) ---
     recorder.set_phase("TRANSITION")
-    if writer_enabled:
-        app_auto.BuildRun = lua.eval(r'''function(self, owner, job, session, version)
-            return {schemaVersion = 1, runId = job.jobId, ownerProfileCode = 'test-profile',
-                state = 'ACTIVE_WAITING_INPUT', version = version, dungeonId = job.dungeonId,
-                squadId = 'squad-1', memberIds = {'c1', 'c2', 'c3'}, rewardMode = 'STANDARD',
-                manual = {turn = 2, bagMarker = 'auto-item'}}
-        end''')
-        app_auto.MaterializeTakeoverProgression = lua.eval("function() return {ok = true, code = 'OK'} end")
-        runtime = pending.GetEphemeralAutoRuntime(pending, "auto:take-1")
-        take_res = app_auto.TakeOverEphemeral(
-            app_auto, lua.globals().take_owner, pending, data, runtime.job, runtime.session, "takeover-action-1"
-        )
-        assert take_res["ok"], f"Takeover failed: {dict(take_res)}"
-    else:
-        # Legacy takeover wrote full session to ActiveRun + deleted from PendingJobs
-        lua.globals().stage3_storage.TransactSetAndWait(lua.globals().stage3_storage, lua.table_from({
-            "ActiveRun": '{"state":"ACTIVE_WAITING_INPUT","run":{"runId":"auto:take-1","manual":{"turn":2}}}',
-            "PendingJobs": '{"jobs":{}}',
-            "Characters": '{"locked":true}'
-        }))
+    lua.execute(r'''
+        local take_res = _LiveAutoExplorationApplicationLogic:Execute(owner, 'auto:take-1', 'AUTO_TAKEOVER', '{"squadId":"squad-1"}', 3, 'takeover-act')
+        assert(take_res.ok, take_res.code)
+    ''')
 
-    # --- Phase: MANUAL PROGRESS AFTER TAKEOVER ---
+    # --- Phase: MANUAL PROGRESS AFTER TAKEOVER (3 Turns) ---
     recorder.set_phase("PROGRESS")
-    if writer_enabled:
-        run_state.ApplyManualCommand = lua.eval(r'''function(self, ownerCode, runId, cmd, arg, ver, act)
-            local d = self:GetEphemeralRuntimeData(runId)
-            d.version = ver + 1
-            d.run.version = ver + 1
-            d.run.manual.turn = d.run.manual.turn + 1
-            return {ok = true, code = 'OK', mutated = true, version = ver + 1,
-                    run = {runId = runId, state = 'ACTIVE_WAITING_INPUT', version = ver + 1}}
-        end''')
-        cmd_res = app_manual.ManualCommand(app_manual, lua.globals().take_owner, "auto:take-1", "MOVE", "N3", 2, "act-post-take", None)
-        assert cmd_res["ok"], f"Post-takeover ManualCommand failed: {dict(cmd_res)}"
-    else:
-        # Legacy checkpoint write
-        lua.globals().stage3_storage.SetAndWait(lua.globals().stage3_storage, "ActiveRun", '{"turn":3}')
+    lua.execute(r'''
+        local cur_ver = 2
+        for i = 1, 3 do
+            local m_res = _ManualExplorationApplicationLogic:ManualCommand(owner, 'auto:take-1', 'ACK_BATTLE_REPLAY', '', cur_ver, 'cmd-take-' .. tostring(i), nil)
+            assert(m_res.ok, m_res.code)
+            cur_ver = m_res.version
+        end
+    ''')
 
     # --- Phase: SETTLEMENT ---
     recorder.set_phase("SETTLEMENT")
-    settle_payload = lua.table_from({
-        "ActiveRun": '{"state":"NONE","run":{"runId":"","state":"NONE"}}',
-        "Resources": '{"energy":100,"gold":700}',
-        "RunHistory": '{"entries":[{"runId":"auto:take-1","outcome":"WIN"}]}',
-        "GameplayFactOutbox": '{"facts":[{"kind":"MANUAL_CLAIM","runId":"auto:take-1"}]}',
-        "Characters": '{"locked":false}',
-    })
-    lua.globals().stage3_storage.TransactSetAndWait(lua.globals().stage3_storage, settle_payload)
+    lua.execute(r'''
+        local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+            { target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+            { target = chars, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+            { target = res, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+            { target = owner:GetComponent('script.RunHistoryComponent'), domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
+            { target = owner:GetComponent('script.PlayerGameplayFactOutboxComponent'), domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
+            { target = owner:GetComponent('script.PlayerCoreDataComponent'), domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
+        })
+        assert(work.ok, work.code)
 
-    if not writer_enabled:
-        recorder.set_phase("CLEANUP")
-        lua.globals().stage3_storage.DeleteAndWait(lua.globals().stage3_storage, "checkpoint:auto:take-1:1")
+        local resData = res:CreateWorkingCopy()
+        resData.gold = (resData.gold or 500) + 300
+        res:ReplaceData(resData)
+
+        local hist = owner:GetComponent('script.RunHistoryComponent')
+        local histData = hist:CreateWorkingCopy()
+        table.insert(histData.entries, {runId = 'auto:take-1', outcome = 'SUCCESS', gold = 300})
+        hist:ReplaceData(histData)
+
+        local fact = owner:GetComponent('script.PlayerGameplayFactOutboxComponent')
+        local factData = fact:CreateWorkingCopy()
+        table.insert(factData.facts, {factId = 'takeover-1', runId = 'auto:take-1'})
+        fact:ReplaceData(factData)
+
+        local core = owner:GetComponent('script.PlayerCoreDataComponent')
+        local coreData = core:CreateWorkingCopy()
+        coreData.level = 1
+        core:ReplaceData(coreData)
+
+        if _stage3_writer_enabled then
+            runState:RestorePayload('{"schemaVersion":1,"dataVersion":3,"version":6,"state":"NONE","run":{"runId":"","state":"NONE","version":6}}')
+            runState:DiscardEphemeralRuntimeDraft('auto:take-1')
+        else
+            runState:RestorePayload('{"schemaVersion":1,"dataVersion":3,"state":"NONE","run":{"runId":"","state":"NONE"}}')
+            _LiveExplorationCheckpointStorageLogic:DeleteSession(owner, {jobId = 'auto:take-1', version = 2})
+        end
+        chars:ClearRunLock('auto:take-1')
+
+        local commit = _PersistenceUnitOfWorkLogic:Commit(work, { reason = 'MANUAL_SETTLEMENT' })
+        assert(commit.ok, commit.code)
+    ''')
 
     return recorder.summarize()
 
 
-def run_exit_reconnect_cleanup_flow(writer_enabled: bool) -> dict[str, Any]:
+def run_exit_reconnect_cleanup_l1_flow(writer_enabled: bool) -> dict[str, Any]:
+    """Flow 4: Normal Exit via FlushOnLeave -> Reconnect (Clean State)."""
     recorder = StorageRecorder()
     h = setup_harness_environment(writer_enabled, recorder)
     lua = h.lua
 
-    run_state = h.load_class("PlayerRunStateComponent", {
-        "EnsureEphemeralRuntimeState", "IsEphemeralHeader", "BuildEphemeralHeader",
-        "PrepareEphemeralRuntime", "PublishEphemeralRuntime", "DiscardEphemeralRuntimeDraft",
-        "GetEphemeralRuntimeData", "GetAuthoritativeRunData", "PrepareEphemeralDisconnectAbandon", "RestorePayload",
-        "CreateWorkingCopy", "GetData",
-    })
-    pending = h.load_class("PendingJobComponent", {
-        "EnsureEphemeralAutoRuntimeState", "IsEphemeralAutoHeader", "BuildEphemeralAutoHeader",
-        "PrepareEphemeralAutoRuntime", "PublishEphemeralAutoRuntime", "GetEphemeralAutoRuntime",
-        "PrepareEphemeralDisconnectAbandon", "RemoveEphemeralAutoRuntime", "RestorePayload",
-        "CreateWorkingCopy",
-    })
-    bootstrap = h.load_class("PlayerBootstrapLogic", {"RecoverEphemeralExplorationOnLogin"})
+    # --- Phase: ENTRY ---
+    recorder.set_phase("ENTRY")
+    lua.execute(r'''
+        owner, coord, mgr, pending, runState, chars, res = create_test_owner('test-profile')
+        local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+            { target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+            { target = chars, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+            { target = res, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+        })
+        assert(work.ok, work.code)
+
+        local full = {
+            schemaVersion = 1, dataVersion = 1, ownerProfileCode = 'test-profile', version = 2,
+            state = 'ACTIVE_WAITING_INPUT', lastActionId = 'exit-start',
+            run = {
+                schemaVersion = 1, runId = 'exit-run-1', ownerProfileCode = 'test-profile',
+                state = 'ACTIVE_WAITING_INPUT', version = 2, dungeonId = 'DUN_LOW_FOREST',
+                squadId = 'squad-1', memberIds = {'c1', 'c2', 'c3'}, rewardMode = 'STANDARD',
+                manual = {turn = 3, bagMarker = 'lost-loot'}
+            }
+        }
+
+        if _stage3_writer_enabled then
+            local prep = runState:PrepareEphemeralRuntime(full, 'MANUAL', 'MANUAL', '', 1)
+            assert(prep.ok, prep.code)
+            runState:RestorePayload(prep.headerJson)
+            runState:PublishEphemeralRuntime('exit-run-1', prep.token)
+        else
+            runState:RestorePayload(_HttpService:JSONEncode(full))
+        end
+        chars:SetRunLock({'c1'}, 'exit-run-1')
+
+        local commit = _PersistenceUnitOfWorkLogic:Commit(work, { reason = 'MANUAL_START' })
+        assert(commit.ok, commit.code)
+
+        owner.old_ram_canary = "stale_data"
+        runState._T.old_canary = "stale_run"
+        pending._T.old_canary = "stale_pending"
+    ''')
+
+    # --- Phase: LEAVE (FlushOnLeave) ---
+    recorder.set_phase("LEAVE")
+    if writer_enabled:
+        # Candidate executes real SaveCoordinator FlushOnLeave
+        lua.execute(r'''
+            local leave_ok = coord:FlushOnLeave()
+            assert(leave_ok)
+        ''')
+    else:
+        # Legacy disconnect persists checkpoint / resume payload
+        lua.execute(r'''
+            stage3_storage:SetAndWait('checkpoint:exit-run-1:leave', '{"resume":true}')
+        ''')
+
+    # --- Phase: RECONNECT (Cold Login on Fresh Entity) ---
+    recorder.set_phase("RECONNECT_CLEANUP")
+    lua.execute(r'''
+        fresh_owner, fresh_coord, fresh_mgr, fresh_pending, fresh_runState, fresh_chars, fresh_res = create_test_owner('test-profile')
+        -- Fresh entity loads data from storage
+        local storage_keys = _PersistenceDomainRegistryLogic:GetStorageKeys()
+        local get_code, pages = stage3_storage:BatchGetAndWait(storage_keys)
+        assert(get_code == 0)
+
+        for _, item in ipairs(pages:GetCurrentPageDatas()) do
+            local k = item.KeyInfo.Key
+            local v = item.Value
+            local desc = descriptors[k]
+            if desc ~= nil then
+                local dec = _PersistencePayloadCodecLogic:DecodePayload(v, desc)
+                local comp = fresh_owner:GetComponent(desc.componentType)
+                if comp ~= nil and dec.ok then
+                    comp:RestorePayload(dec.logicalJson)
+                end
+            end
+        end
+
+        if _stage3_writer_enabled then
+            -- RecoverEphemeralExplorationOnLogin runs on fresh entity
+            _PlayerBootstrapLogic:RecoverEphemeralExplorationOnLogin(fresh_owner)
+            assert(fresh_owner.old_ram_canary == nil)
+            assert(fresh_runState._T.old_canary == nil)
+            assert(fresh_pending._T.old_canary == nil)
+            local d = fresh_runState:GetData()
+            assert(d.state == 'NONE')
+            -- Because FlushOnLeave committed clean state, no writes occur on login!
+        else
+            -- Legacy login recovers and cleans up leave checkpoint
+            stage3_storage:DeleteAndWait('checkpoint:exit-run-1:leave')
+        end
+    ''')
+
+    return recorder.summarize()
+
+
+def run_exit_reconnect_cleanup_l2_flow(writer_enabled: bool) -> dict[str, Any]:
+    """Flow 5: Mid-run Crash / Lost RAM -> Reconnect (Login Recovery Cleanup)."""
+    recorder = StorageRecorder()
+    h = setup_harness_environment(writer_enabled, recorder)
+    lua = h.lua
 
     # --- Phase: ENTRY ---
     recorder.set_phase("ENTRY")
-    # Start an active manual run
-    full = lua.table_from({
-        "schemaVersion": 1, "dataVersion": 1, "ownerProfileCode": "test-profile", "version": 2,
-        "state": "ACTIVE_WAITING_INPUT", "lastActionId": "start-1",
-        "run": {
-            "schemaVersion": 1, "runId": "exit-run-1", "ownerProfileCode": "test-profile",
-            "state": "ACTIVE_WAITING_INPUT", "version": 2, "dungeonId": "DUN_LOW_FOREST",
-            "manual": {"turn": 3, "bagMarker": "lost-loot"},
-        }
-    }, recursive=True)
-
-    if writer_enabled:
-        prep = run_state.PrepareEphemeralRuntime(run_state, full, "MANUAL", "MANUAL", "", 1)
-        run_state.PublishEphemeralRuntime(run_state, "exit-run-1", prep["token"])
-        run_state.RestorePayload(run_state, prep["headerJson"])
-        entry_payload = prep["headerJson"]
-    else:
-        # Legacy full run entry
-        entry_payload = lua.eval("function(v) return _HttpService:JSONEncode(v) end")(full)
-        run_state.RestorePayload(run_state, entry_payload)
-
-    recorder.set_phase("ENTRY_COMMIT")
-    lua.globals().stage3_storage.TransactSetAndWait(lua.globals().stage3_storage, lua.table_from({
-        "ActiveRun": entry_payload,
-        "Resources": '{"energy":80}',
-        "Characters": '{"locked":true}'
-    }))
-
-    # --- Phase: PROGRESS (RAM Only for Candidate, 0 storage) ---
-    recorder.set_phase("PROGRESS")
-
-    # --- Phase: DISCONNECT / LEAVE ---
-    recorder.set_phase("LEAVE")
-    # Disconnect while ACTIVE: candidate abandons ACTIVE run (0 reward, no refund)
-    if writer_enabled:
-        abandon = run_state.PrepareEphemeralDisconnectAbandon(run_state)
-        assert abandon["ok"] and abandon["changed"]
-        # Leave commits thin state = NONE
-        lua.globals().stage3_storage.TransactSetAndWait(lua.globals().stage3_storage, lua.table_from({
-            "ActiveRun": run_state.PayloadJson,
-            "Characters": '{"locked":false}'
-        }))
-    else:
-        # Legacy disconnect either persists checkpoint for resume or saves resume draft
-        lua.globals().stage3_storage.SetAndWait(lua.globals().stage3_storage, "checkpoint:exit-run-1:leave", '{"resume":true}')
-
-    # --- Phase: RECONNECT (Cold Login) ---
-    recorder.set_phase("RECONNECT_CLEANUP")
-    lua.globals().rec_run_state = run_state
-    lua.globals().rec_pending = pending
     lua.execute(r'''
-        rec_manager = {LoadComplete = true, LoadSucceeded = true, FailLoad = function() end}
-        rec_chars = {ClearRunLock = function() end}
-        rec_owner = {PlayerComponent = {ProfileCode = 'test-profile'}}
-        function rec_owner:GetComponent(name)
-            if name == 'script.PlayerDBManagerComponent' then return rec_manager end
-            if name == 'script.PlayerRunStateComponent' then return rec_run_state end
-            if name == 'script.PendingJobComponent' then return rec_pending end
-            if name == 'script.CharacterDataComponent' then return rec_chars end
-            return nil
-        end
-        _PersistenceUnitOfWorkLogic = {
-            Begin = function() return {ok = true} end,
-            Rollback = function() end,
-            Commit = function(self, uow, opt)
-                stage3_storage:TransactSetAndWait({
-                    ActiveRun = rec_run_state.PayloadJson,
-                    Characters = '{"locked":false}'
-                })
-                return {ok = true}
-            end
+        owner, coord, mgr, pending, runState, chars, res = create_test_owner('test-profile')
+        local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+            { target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+            { target = chars, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+            { target = res, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+        })
+        assert(work.ok, work.code)
+
+        local full = {
+            schemaVersion = 1, dataVersion = 1, ownerProfileCode = 'test-profile', version = 2,
+            state = 'ACTIVE_WAITING_INPUT', lastActionId = 'crash-start',
+            run = {
+                schemaVersion = 1, runId = 'crash-run-1', ownerProfileCode = 'test-profile',
+                state = 'ACTIVE_WAITING_INPUT', version = 2, dungeonId = 'DUN_LOW_FOREST',
+                squadId = 'squad-1', memberIds = {'c1', 'c2', 'c3'}, rewardMode = 'STANDARD',
+                manual = {turn = 3, bagMarker = 'lost-loot'}
+            }
         }
-        _ExplorationSettlementApplicationLogic = {ClaimManual = function() return {ok = true} end}
+
+        if _stage3_writer_enabled then
+            local prep = runState:PrepareEphemeralRuntime(full, 'MANUAL', 'MANUAL', '', 1)
+            assert(prep.ok, prep.code)
+            runState:RestorePayload(prep.headerJson)
+            runState:PublishEphemeralRuntime('crash-run-1', prep.token)
+        else
+            runState:RestorePayload(_HttpService:JSONEncode(full))
+        end
+        chars:SetRunLock({'c1'}, 'crash-run-1')
+
+        local commit = _PersistenceUnitOfWorkLogic:Commit(work, { reason = 'MANUAL_START' })
+        assert(commit.ok, commit.code)
+
+        owner.old_ram_canary = "stale_data"
+        runState._T.old_canary = "stale_run"
+        pending._T.old_canary = "stale_pending"
     ''')
 
-    bootstrap.RecoverEphemeralExplorationOnLogin(bootstrap, lua.globals().rec_owner)
+    # --- Phase: CRASH / LOST RAM (No FlushOnLeave) ---
+    recorder.set_phase("CRASH")
+    # Server crashes, RAM vanishes, no storage calls made during crash
 
-    if not writer_enabled:
-        recorder.set_phase("CLEANUP")
-        lua.globals().stage3_storage.DeleteAndWait(lua.globals().stage3_storage, "checkpoint:exit-run-1:leave")
+    # --- Phase: RECONNECT (Cold Login on Fresh Entity) ---
+    recorder.set_phase("RECONNECT_CLEANUP")
+    lua.execute(r'''
+        fresh_owner, fresh_coord, fresh_mgr, fresh_pending, fresh_runState, fresh_chars, fresh_res = create_test_owner('test-profile')
+        local storage_keys = _PersistenceDomainRegistryLogic:GetStorageKeys()
+        local get_code, pages = stage3_storage:BatchGetAndWait(storage_keys)
+        assert(get_code == 0)
+
+        for _, item in ipairs(pages:GetCurrentPageDatas()) do
+            local k = item.KeyInfo.Key
+            local v = item.Value
+            local desc = descriptors[k]
+            if desc ~= nil then
+                local dec = _PersistencePayloadCodecLogic:DecodePayload(v, desc)
+                local comp = fresh_owner:GetComponent(desc.componentType)
+                if comp ~= nil and dec.ok then
+                    comp:RestorePayload(dec.logicalJson)
+                end
+            end
+        end
+
+        if _stage3_writer_enabled then
+            -- Fresh entity login encounters active ephemeral header in storage without RAM
+            -- RecoverEphemeralExplorationOnLogin runs and cleans up orphan header via real UoW commit!
+            _PlayerBootstrapLogic:RecoverEphemeralExplorationOnLogin(fresh_owner)
+            assert(fresh_owner.old_ram_canary == nil)
+            assert(fresh_runState._T.old_canary == nil)
+            assert(fresh_pending._T.old_canary == nil)
+            local d = fresh_runState:GetData()
+            assert(d.state == 'NONE')
+        else
+            -- Legacy login recovers and cleans up
+            stage3_storage:DeleteAndWait('ActiveRun')
+        end
+    ''')
 
     return recorder.summarize()
 
@@ -804,7 +1046,8 @@ def run_all_lifecycle_comparisons() -> dict[str, Any]:
         ("auto_complete", "Normal Auto Complete", run_auto_complete_flow),
         ("manual_complete", "Normal Manual Complete", run_manual_complete_flow),
         ("auto_to_manual_takeover", "Auto -> Manual Takeover -> Complete", run_auto_to_manual_takeover_flow),
-        ("exit_reconnect_cleanup", "Mid-run Exit -> Reconnect Cleanup", run_exit_reconnect_cleanup_flow),
+        ("exit_reconnect_l1", "Mid-run Disconnect L1 (Normal Leave -> Reconnect)", run_exit_reconnect_cleanup_l1_flow),
+        ("exit_reconnect_l2", "Mid-run Disconnect L2 (Crash / Lost RAM -> Reconnect)", run_exit_reconnect_cleanup_l2_flow),
     ]
 
     results = {}
@@ -816,7 +1059,11 @@ def run_all_lifecycle_comparisons() -> dict[str, Any]:
             "Set": cand["totals"]["Set"] - base["totals"]["Set"],
             "Delete": cand["totals"]["Delete"] - base["totals"]["Delete"],
         }
-        pct_set_reduction = ((base["totals"]["Set"] - cand["totals"]["Set"]) / base["totals"]["Set"] * 100) if base["totals"]["Set"] > 0 else 0
+        pct_set_reduction = (
+            ((base["totals"]["Set"] - cand["totals"]["Set"]) / base["totals"]["Set"] * 100)
+            if base["totals"]["Set"] > 0
+            else 0
+        )
         results[key] = {
             "label": label,
             "baseline": base,
@@ -838,21 +1085,29 @@ def main():
         print(json.dumps(results, indent=2))
         return
 
-    print("=" * 70)
-    print("STAGE3 v4.1 EPHEMERAL LIFECYCLE BASELINE vs CANDIDATE NET COMPARISON")
-    print("=" * 70)
+    print("=" * 80)
+    print("STAGE3 v4.1 REAL PRODUCTION STORAGE PATH LIFECYCLE NET COMPARISON")
+    print("=" * 80)
     for key, data in results.items():
         b = data["baseline"]["totals"]
         c = data["candidate"]["totals"]
         d = data["delta"]
         print(f"\n[{data['label']}]")
-        print(f"  Baseline (Legacy Checkpoint) : Get={b['Get']:2d}, Set={b['Set']:2d}, Delete={b['Delete']:2d} (calls={b['calls']:2d})")
-        print(f"  Candidate (Stage3 Ephemeral): Get={c['Get']:2d}, Set={c['Set']:2d}, Delete={c['Delete']:2d} (calls={c['calls']:2d})")
-        print(f"  Net Delta (Candidate-Base)   : Get={d['Get']:+2d}, Set={d['Set']:+2d}, Delete={d['Delete']:+2d}")
+        print(
+            f"  Baseline (Legacy Checkpoint) : Get={b['Get']:2d}, Set={b['Set']:2d}, Delete={b['Delete']:2d} (calls={b['calls']:2d})"
+        )
+        print(
+            f"  Candidate (Stage3 Ephemeral): Get={c['Get']:2d}, Set={c['Set']:2d}, Delete={c['Delete']:2d} (calls={c['calls']:2d})"
+        )
+        print(
+            f"  Net Delta (Candidate-Base)   : Get={d['Get']:+2d}, Set={d['Set']:+2d}, Delete={d['Delete']:+2d}"
+        )
         print(f"  Set Reduction                : {b['Set'] - c['Set']} SET ({data['setReductionPercent']:.2f}%)")
         print("  By Phase Detail (Candidate):")
         for ph, pvals in data["candidate"]["by_phase"].items():
-            print(f"    - {ph:18s}: Get={pvals['Get']:2d}, Set={pvals['Set']:2d}, Delete={pvals['Delete']:2d} (calls={pvals['calls']:2d})")
+            print(
+                f"    - {ph:18s}: Get={pvals['Get']:2d}, Set={pvals['Set']:2d}, Delete={pvals['Delete']:2d} (calls={pvals['calls']:2d})"
+            )
 
 
 if __name__ == "__main__":

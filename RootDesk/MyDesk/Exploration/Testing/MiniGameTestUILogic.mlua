@@ -201,8 +201,11 @@ script MiniGameTestUILogic extends Logic
 			table.insert(self.SavedVisibility, { entity = child, enabled = child.Enable })
 			child.Enable = child.Name == "Forest" or child.Name == "Shade" or child.Name == "MiniGamePopup"
 		end
-		self.IsRunning = true
-		self.Generation += 1
+			self.IsRunning = true
+			_ManualExplorationMiniGameControllerLogic:SetPracticeCompletionHandler(function(score)
+				self:Complete(score)
+			end)
+			self.Generation += 1
 		view.SessionActive = true
 		view.ScreenRoot.Enable = true
 		view.ActiveActivity = { activityToken = "minigame-test:" .. tostring(self.Generation),
@@ -238,6 +241,7 @@ script MiniGameTestUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StopPractice()
+		_ManualExplorationMiniGameControllerLogic:ClearPracticeCompletionHandler()
 		if not self.IsRunning then return end
 		_ManualExplorationUILogic:ResetSession()
 		for _, entry in ipairs(self.SavedVisibility or {}) do

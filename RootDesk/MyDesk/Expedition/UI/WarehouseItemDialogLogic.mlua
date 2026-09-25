@@ -265,10 +265,15 @@ script WarehouseItemDialogLogic extends Logic
 		if self.Mode == "USE" and (slot == nil or slot.usable ~= true) then self:Back(); return end
 		local mode, target, itemId = self.Mode,self.TargetCharacterId,self.PendingItemId
 		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(view.Snapshot,target)
-		self:Close()
-		if mode == "USE" then
-			_ExpeditionMaintenanceActionControllerLogic:UseSelectedGrowthSlot(view.Bridge,view.Snapshot,character,target,view.SelectedItemId,slot,view.StatusText)
-		else
+			self:Close()
+			if mode == "USE" then
+				local result = _ExpeditionMaintenanceActionControllerLogic:UseSelectedGrowthSlot(
+					view.Bridge,view.Snapshot,character,target,view.SelectedItemId,slot,view.StatusText)
+				if result ~= nil and result.openSkillMastery == true then
+					_SkillMasteryUILogic:OpenForItem(view.Snapshot, result.characterId or target,
+						result.entries or {}, result.itemId or "")
+				end
+			else
 			local item = view.Snapshot.inventory.items[itemId]
 			if item == nil then return end
 			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(view.Snapshot,itemId)

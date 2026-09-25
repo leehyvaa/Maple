@@ -521,7 +521,7 @@ script SettlementRewardSupportLogic extends Logic
 			self:SupportGrantExperience(run, settlement, characters)
 			_SettlementRewardPolicyLogic:FinishStage(settlement, stage, "CREATE_LEVELUP_OFFERS")
 		elseif stage == "CREATE_LEVELUP_OFFERS" then
-			if run.rewardMode ~= "PRACTICE" and _SettlementRewardPolicyLogic:HasBlockedSkillChoice(run, characters) then
+			if run.rewardMode ~= "PRACTICE" and _SettlementRewardPolicyLogic:HasBlockedSkillChoice(run, characters:GetData()) then
 				settlement.state = "BLOCKED_USER_CHOICE"
 				return { ok = false, code = "BLOCKED_USER_CHOICE", settlement = settlement }
 			end
@@ -614,59 +614,7 @@ script SettlementRewardSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void RecordDefeatedMonsterDrops(table party, table battle, table pendingBattle, table run)
-		-- Records defeated monster identities once so settlement can resolve their authored drop rows.
-		if party == nil or battle == nil then return end
-		local defeatedMonsterIds = battle.defeatedMonsterIds or {}
-		if #defeatedMonsterIds < 1 then return end
-		local pending = pendingBattle or {}
-		local battleKey = pending.battleKey or ""
-		if battleKey == "" then return end
-		party.monsterDropBattleKeys = party.monsterDropBattleKeys or { schemaVersion = 1 }
-		if party.monsterDropBattleKeys[battleKey] == true then return end
-		_DungeonExperienceLogic:RecordMonsterBattle(run, party, battle, pending)
-		party.monsterDropSources = party.monsterDropSources or {}
-		local isHiddenBoss = pending.encounterKind == "HIDDEN_BOSS"
-		local context = isHiddenBoss and "HIDDEN" or "BASE"
-		local rewardBp = pending.repeatRewardBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-		for index, monsterId in ipairs(defeatedMonsterIds) do
-			if _DimensionalInvasionDomainLogic:IsInvadingMonster(monsterId) then
-				_DimensionalInvasionDomainLogic:RecordMonsterDrop(run, party, battleKey, index, monsterId)
-				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
-					encounterKind = pending.encounterKind or "MONSTER", battleKey = battleKey, sourceIndex = index,
-					rewardBp = rewardBp, skillBooksOnly = true })
-			elseif pending.encounterKind == "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
-				-- Crystal currency is paid by ResolveDimensionalBossBattle; only the book uses this path.
-				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
-					encounterKind = "DIMENSIONAL_BOSS", battleKey = battleKey, sourceIndex = index,
-					rewardBp = rewardBp, skillBooksOnly = true })
-			elseif pending.encounterKind ~= "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
-			table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = context,
-				encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
-				rewardBp = rewardBp })
-			-- A hidden boss pays its four exclusive HIDDEN entries *and* the ordinary table, so the kill
-			-- still yields the dungeon's own materials and equipment. Without this second source the
-			-- HIDDEN context replaced the base table instead of adding to it.
-			if isHiddenBoss then
-				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
-					encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
-					rewardBp = rewardBp })
-			end
-			if run ~= nil then
-				local gradeUp = _ManaStoneGradeUpDropPolicyLogic:RollForDefeatedMonster(
-					run, party, battleKey, index, monsterId, rewardBp)
-				if gradeUp ~= nil then
-					party.recoveredResources = party.recoveredResources or { schemaVersion = 2 }
-					local cur = party.recoveredResources[gradeUp.resourceId] or 0
-					party.recoveredResources[gradeUp.resourceId] = cur + gradeUp.quantity
-					log("DE-DROP GRADE_UP_MANA_STONE_AWARDED id=" .. gradeUp.resourceId .. " qty=" .. gradeUp.quantity)
-				end
-			end
-		end
-			end
-		party.monsterDropBattleKeys[battleKey] = true
-		log("DE-DROP MONSTER_SOURCES_RECORDED battle=" .. tostring(battleKey)
-			.. " context=" .. tostring(context) .. " count=" .. tostring(#defeatedMonsterIds)
-			.. " baseAlso=" .. tostring(isHiddenBoss))
+		_ExplorationDefeatedMonsterRewardDomainLogic:Record(party, battle, pendingBattle, run)
 	end
 
 end

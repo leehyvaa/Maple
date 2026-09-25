@@ -2,7 +2,7 @@
 script ManualExplorationEncounterScenePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method void RenderSquadEncounter(ManualExplorationUILogic facade, table playerParty)
+	method void RenderSquadEncounter(any facade, table playerParty)
 		local facadeView = facade
 		if not isvalid(facadeView.EncounterRoot) then
 			return
@@ -37,7 +37,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void StartSquadApproachScene(ManualExplorationUILogic facade, table dto, string sceneKey)
+	method void StartSquadApproachScene(any facade, table dto, string sceneKey)
 		local facadeView = facade
 		facadeView.EncounterSceneKey = sceneKey
 		facadeView.EncounterSceneReady = false
@@ -111,7 +111,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportStartSquadApproachAnimation(ManualExplorationUILogic facadeView, table dto, table layout, string sceneKey)
+	method void SupportStartSquadApproachAnimation(any facadeView, table dto, table layout, string sceneKey)
 		local allies = { facadeView.GatherGuardian, facadeView.GatherScout, facadeView.GatherMage }
 		local rivals = { facadeView.EncounterRival1, facadeView.EncounterRival2, facadeView.EncounterRival3 }
 		local walkPlayRate = _ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate()
@@ -145,7 +145,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportPreloadRivalAppearances(ManualExplorationUILogic facadeView, table rivals, table appearances, string sceneKey)
+	method void SupportPreloadRivalAppearances(any facadeView, table rivals, table appearances, string sceneKey)
 		local capturedGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
 		_AvatarAppearanceUILogic:PreloadAppearances(appearances, function()
 			local currentGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
@@ -167,7 +167,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method number SupportTickSquadApproach(ManualExplorationUILogic facadeView, table dto, table layout, string sceneKey,
+	method number SupportTickSquadApproach(any facadeView, table dto, table layout, string sceneKey,
 			table allies, table rivals, number previousElapsed)
 		if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable
 			or facadeView.EncounterSceneKey ~= sceneKey then
@@ -206,7 +206,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportCompleteSquadApproach(ManualExplorationUILogic facadeView, table dto, table layout,
+	method void SupportCompleteSquadApproach(any facadeView, table dto, table layout,
 			table allies, table rivals)
 		_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
 		facadeView.EncounterSceneTimerId = 0
