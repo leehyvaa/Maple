@@ -4,7 +4,7 @@
 - 버전: 1.0
 - 대상 작업공간: `C:\DungeonExplorers`
 - 작성 시 확인한 HEAD: `82d167807e53a1fb746befdf86d1507098e417d5`
-- 상태: **계획서 작성 완료 / 아래 실험은 전부 미실행 / 제품 변경 없음**
+- 상태: **1차 실험 및 후속 폐쇄 완료 / B 유지, 후속 J2·M·R 로컬 적용 / native 분당 과금 미측정**
 - 선행 연구: `Docs/Operations/DB_Optimization_Summary.md`
 - 목표: SET 사용량을 줄이되 정상 플레이 속도·반응성, 데이터 확정성, 서버 권위, 중복 지급 방지를 유지한다. 필요한 복잡도는 저장 어댑터에 제한한다.
 
@@ -12,7 +12,7 @@
 
 ### 0.1 지금 승인된 작업과 향후 실행 범위
 
-이번 요청은 **테스트 계획서 작성**이다. 이 문서가 생성됐다는 이유로 제품 writer 활성화, 실계정 변경, 게시·배포가 승인된 것은 아니다.
+이 문서를 처음 작성할 당시 요청은 **테스트 계획서 작성**이었다. 이후 사용자가 계획 실행과 유의미한 로컬 최적화 반영을 지시했으며, 실제 결과는 §18.0/§18.0.1과 후속 연구 state가 우선한다. 실계정 변경과 게시·배포는 승인되지 않았다.
 
 후속으로 이 계획의 테스트 실행을 지시받으면 우선 읽기 전용 조사, 기존 근거 재사용, 시스템 임시 폴더의 격리 소스·저장 포트 시제품을 수행한다. 제품 작업 트리 반영은 별도의 구현 지시가 있을 때 진행한다. 실제 Maker 저장은 독립 시험 환경·계정·키가 확인된 경우만 수행하고, 불명확하면 해당 단계만 `BLOCKED_ENV`로 남긴다. 실패 주입은 실제 서비스가 아니라 호스트 저장 포트에서 한다.
 
@@ -503,6 +503,35 @@ MCP 전달 성공이나 빌드 Error 0만으로 게임 성공을 주장하지 �
 
 ## 18. 현재 진행표와 다음 실행자 지시
 
+### 18.0 2026-09-25 실행 갱신
+
+현재 작업공간에서 계획을 재개한 결과, 작성 시점 이후 `c1e8dbcf`에 후보 B의 핵심 구현이 이미 반영되어 있었다. 중복 구현하지 않고 현 소스와 선택 회귀로 검증했다. 연구 상태와 선별 근거는 `Docs/Operations/ReviewEvidence/2026-09-25/db-set-optimization-experiment/`에 기록한다.
+
+| 단계 | 실행 결과 | 판정 / 다음 행동 |
+|---|---|---|
+| P00/P01 | 공식 비용·원자성 계약 재확인, 기존 고정 lifecycle/input 해시 일치 | PASS_NEW |
+| A-E01 | 기존 ACK 입력과 현 coordinator 경계 재확인. `AUTO_SETTLEMENT_ACK`는 단일 PendingJobs여도 현재 Batch allowlist 대상이 아님 | 과거 4 SET 경계의 원인은 설명되나 이것만으로 채택 금지 |
+| A-E02~E04 | 캡슐 외부화·다음 저장·종료 잔여 의무를 포함한 수명 경제성 미완료 | BLOCKED_CONTRACT. 제품 형식 변경 없음 |
+| B-E01 | SCOUT/PROMOTE/RETIRE가 `StageLifecycle -> PrepareDrain(unit) -> source Commit`을 사용하고 성공 후 별도 Drain을 제거한 현재 구현 확인 | ADOPTED_LOCAL (`c1e8dbcf`) |
+| B-S01~S03 핵심 선택 | PROMOTE/RETIRE 중복, save failure, fact stage failure 각 1건씩 총 6건 | 6/6 PASS_NEW |
+| current full-flow BOSS 재캡처 | settlement archive host port에 `BatchSetByInfoAndWait`가 없어 중단 | HARNESS_CONTRACT. 공용 probe는 수정하지 않음 |
+| C/D | A/B 이후의 현재 full-cycle 간격이 새 입력으로 확정되지 않아 진입 조건 미충족 | DEFERRED |
+| E | runtime-private transport enablement를 독립 시험 환경에서 확인하지 못함 | DEFERRED_LOW_IMPACT |
+| native / 분당 목표 | 실행하지 않음 | `<10 SET/user/min` 달성은 미검증 |
+
+이번 실행에서는 **후보 B의 유의미한 최적화가 이미 제품 코드에 존재함을 확인하고 그 상태를 유지**했다. 추가 제품 수정은 하지 않았다. A는 즉시 ACK 수치만 보고 구현하면 계획의 수명 비용·감사 보존 게이트를 건너뛰게 되므로 보류한다.
+
+#### 18.0.1 후속 연구로 닫힌 미완료 항목
+
+후속 문서 `DungeonExplorers_DB_Set_Optimization_Next_Research_Plan_20260925.md` 실행에서 이 계획의 미완료 A/C/D를 다시 선별했다. 선행 `experiment-state.json`은 소급 수정하지 않고 후속 상태를 별도 보존한다.
+
+- A2는 실제 ACK 원문에서 현재 4 SET 대비 owner capsule 1 SET, 교체 전 외부 spill 포함 2 SET으로 경제성은 확인됐으나, bootstrap/inspection/recovery reader와 감사 합집합 조회·stale writer 보존까지 필요해 **REJECTED_COMPLEXITY**로 닫았다.
+- C2는 선택된 현재 계정 경계에서 run 중 30→24 SET이나 final compaction 14 SET을 포함하면 **30→38**이 되어 **REJECTED_ECONOMICS**다.
+- D2는 현재 live+archive 36 SET에 대해 후보 하한이 37 또는 36이고 cold GET·삭제 부담이 증가해 **REJECTED_ECONOMICS/PERFORMANCE**다.
+- 후속 자동 후보 J는 최초 무조건-inline 가설의 mature-tail 반례를 유지한 채, exact whole-owner tier가 올라가지 않을 때만 terminal tail을 inline하는 J2로 재설계했다. 이 설계는 정상 host cycle `65→64 SET`, long rebase stress `92→91 SET`과 cold/손상/overflow/ACK-loss 보호 검사를 통과해 **ADOPTED_LOCAL**로 닫았다.
+- 후속 독립 후보 M(수동 정산 FactOutbox 통합)과 R(수동 replay Packed8191)은 각각 경제성·선택 안전 검사를 통과해 로컬 작업트리에 유지했다. 이는 B의 절감과 중복 합산하지 않는다.
+- 전체 `<10 SET/user/min`은 여전히 native 정상 UI·과금 카운터가 없어 **UNMEASURED**다.
+
 ### 18.1 작성 시점 상태
 
 | 단계 | 상태 | 다음 행동 |
@@ -555,4 +584,4 @@ Git 커밋·푸시·게시·실계정 쓰기는 하지 마라.
 - [증분 검증 운영](DungeonExplorers_Incremental_Audit_Repair_Plan_20260925.md): 성공 재사용·선택 검사·차단과 재개.
 - 소스 근거는 §3의 실제 파일·메서드, 기존 검사 선택자는 §11, 현재 CLI는 §12에 기재했다.
 
-**문서 작성 결론:** 현재 최적화 달성값은 추가되지 않았다. 이 계획은 가설의 작은 경제성 시험부터 시작해, 효과 없는 후보의 구현·감사 비용을 줄이고 살아남은 후보의 안전성과 쾌적함을 집중 검증하기 위한 실행 명세다.
+**문서 작성 당시 결론:** 현재 최적화 달성값은 추가되지 않았다. 이후 실제 실행 결과와 최종 폐쇄 상태는 §18.0/§18.0.1 및 후속 `db-set-next-research` state가 우선한다.

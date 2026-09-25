@@ -763,13 +763,21 @@ Git 커밋·푸시·게시·배포·실계정 쓰기·격리 없는 Maker Play�
 | 36-m | `RUID_LITERAL:RootDesk/MyDesk/Facility/UI/FacilityManagementLifecycleSupportLogic.mlua` | BLOCKED → FAIL_OPEN → PASS_NEW | 최초 2회 dispatch 전 차단 후 exact 재개. scout slot unlock/lock `4aa8.../dada...`가 FacilityManagementUI authored 상태와 일치함을 확인해 `UI.FACILITY_SLOT.UNLOCKED/LOCKED`로 정본화. 동일 subject `violates=false` |
 | 36-n | `RUID_LITERAL:RootDesk/MyDesk/Market/UI/TransferMarketUILogic.mlua` | FAIL_OPEN → PASS_NEW | listing row 선택/비선택 `363.../f58...` direct RUID 재현. `f58...`가 `TransferMarketUI.ui`의 authored 기본 listing surface임을 확인하고 `UI.MARKET_LISTING.SELECTED/AVAILABLE`을 PresentationAssetData에 등록해 catalog lookup으로 교체. 첫 recheck는 dispatch 전 차단됐으나 이후 정상 dispatch 근거에서 exact 재개해 `violates=false` 확인 |
 | 36-o | `RUID_LITERAL:RootDesk/MyDesk/Operator/UI/OperatorWorkspaceUILogic.mlua` | FAIL_OPEN → PASS_NEW | generic workspace `MarkButton`의 `0e1.../ec...` direct RUID 재현. 여러 authored UI가 공유하는 선택/비선택 navigation surface이므로 `UI.NAV_BUTTON.SELECTED/AVAILABLE`을 PresentationAssetData에 등록하고 catalog lookup으로 교체. 동일 subject 재검사 `violates=false` |
-| 36-p | `RUID_LITERAL:RootDesk/MyDesk/Season/UI/ShopUILogic.mlua` | FAIL_OPEN → 수정 완료, 재검증 대기 | 월간 지원 계약 `34a...`는 `ASSET_EDIT_HERE` 정본 계약이므로 `UI.SHOP.MONTHLY_SUPPORT_CONTRACT`로 등록하고, 탭 `363/ec`는 기존 `UI.BLUE_SOFT_TAB.*`를 재사용. source direct literal 0 확인; 첫 동일 subject recheck는 dispatch 전에 차단 |
+| 36-p | `RUID_LITERAL:RootDesk/MyDesk/Season/UI/ShopUILogic.mlua` | FAIL_OPEN → PASS_NEW | 월간 지원 계약 `34a...`는 `ASSET_EDIT_HERE` 정본 계약이므로 `UI.SHOP.MONTHLY_SUPPORT_CONTRACT`로 등록하고, 탭 `363/ec`는 기존 `UI.BLUE_SOFT_TAB.*`를 재사용. source direct literal 0 확인 후 connector 정상화 시 exact recheck를 한 번 재개해 `violates=false` 확인 |
 | 36-q | `RUID_LITERAL:RootDesk/MyDesk/Shared/UIShell/Screen/IllustratedLoadingLogic.mlua` | FAIL_OPEN → PASS_NEW | 로딩 chrome `9c90...`와 PreloadAsync가 거절해 엔진 로딩을 유지해야 하는 warmup sentinel 4개를 재현. `UI.LOADING.CHROME`, `UI.WARM_BYPASS.COMMON/EXPEDITION_A/EXPEDITION_B/MANUAL`로 PresentationAssetData에 정본화하고 set membership 의미는 그대로 유지. 동일 subject `violates=false` |
-| 현재 집계 | 상태표·수정 파일 diff 형식 확인 | 집계/형식 확인 exit 0 | 원래 후보 2개 닫힘·2개 도구 차단·33개 대기, HEAD `82d16780` 유지. 상태표의 파일/사례/규칙 행 수는 독립 테스트 파일 수가 아님. `FAIL_OPEN=0`을 미해결 0으로 해석하면 안 됨 |
+| 36-r | `RUID_LITERAL:RootDesk/MyDesk/Shared/UIShell/Screen/UILargeScreenLayoutLogic.mlua` | FAIL_OPEN → PASS_NEW | FacilityManagementUI의 SCOUT/LIFECYCLE theme icon 2개를 `UI.FACILITY_HEADER.SCOUT/LIFECYCLE`로 PresentationAssetData에 정본화하고 layout이 catalog를 조회하도록 변경. 동일 subject `violates=false` |
+| 36-s | `RUID_LITERAL:RootDesk/MyDesk/Skill/Catalog/SkillSourceCatalogLogic.mlua` | BLOCKED, 미실행 | 과거 RUID 마지막 subject. selected audit 요청이 독립 정상 dispatch 전후 두 번 모두 connector 보안 판정에서 dispatch 전에 차단. 현재 verdict를 추정하지 않고 `TOOL_SECURITY_STATUS_UNDETERMINED` 유지 |
+| 37 | `LEGACY_CONTENT_LITERAL:ExpeditionPresentationUILogic.mlua` | FAIL_OPEN → PASS_NEW | placement preview의 legacy 이름 `리온/로빈/루미` 및 빈칸/몬스터칸 표시를 `ui.expedition.placement.*` 5개 locale key로 이동. 동일 subject `violates=false` |
+| 38 | `LOCALE_ROUTE_UNOWNED:ui.warehouse.*` | 첫 key FAIL_OPEN → 23/23 PASS_NEW | `ui.warehouse.*` 23개가 실제 LocaleAdventureData/ContentLocaleKeys에 있으나 locale partition contract adventure prefix에서 누락된 단일 원인. `ui.warehouse.` route를 추가. selected locale audit가 contract 수정 hash를 못 보는 문제와 수 MB catalog payload를 남기는 문제도 수정해 contract+locale files를 context fingerprint에 포함하고 출력은 진단만 유지. selector 집중 5/5 PASS 후 23 exact subject 전부 PASS_NEW |
+| 39 | `LOCALE_ROUTE_WRONG_FILE:ui.growthitem.dimension_crystal*` | 3/3 PASS_NEW | route contract상 Character 소유인 3행이 LocaleEconomyData에 있음을 재현. 번역/Source/Note 변경 없이 LocaleCharacterData의 `ui.growthitem.*` 구간으로 이동하고 3 exact subject 모두 PASS_NEW |
+| 40 | `PRESENTATION_COPY_ORPHAN` 과거 333 keys | 분류·수정 후 333/333 PASS_NEW | 현재 비-locale 참조를 일괄 색인해 CSV 실제 참조 120, authored `.ui` 직접 참조 4, 참조 0 stale 209로 분류. ObjectiveDefinitionData의 `title/description` locale 열과 `.ui` 직접 key를 감사기가 놓친 오탐을 보완하고 context hash는 유지하되 결과 payload를 축약. stale 209는 locale datasets/ContentLocaleKeys에서 정확히 209/209행 제거. 중간 PowerShell `Get-Content` 확장 속성이 subject에 섞인 잘못된 상태 80개는 즉시 실행 프로세스를 중단하고 그 80개만 제거, 상태 재파싱·bad subject 0 확인 후 순수 string exact key로 재개. 최종 333 keys 모두 선택 감사 PASS_NEW |
+| 41-a | `MUTUAL_DEPENDENCY` 과거 95 edges | 13 PASS_NEW · 82 BLOCKED | current graph를 한 번만 계산해 13 direct edge는 이미 해소, 82 direct mutual은 한 282-class SCC 내부임을 확인. `CharacterAppearanceSelectionSupport↔MaintenanceAppearanceLayout`, Facility job↔scout, PresentationAsset↔SkillSource, UIScreenFocusPresenter↔UIScreenState 4건은 최소 책임 이동/값 전달로 직접 수정하고 exact PASS_NEW; 나머지 이미 clear 9건도 exact PASS_NEW. 82건은 같은 순환 root cause라 간선별 땜질이 cycle 이동을 만들므로 `ARCHITECTURE_MIGRATION_REQUIRED / CURRENT_282_CLASS_SCC`로 그룹 차단 |
+| 41-b | `DEPENDENCY_SCC` 과거 4 components | 작은 3 PASS_NEW · 큰 1 BLOCKED | 2-class SCC 세 개는 위 mutual 수정 뒤 exact `DEPENDENCY_SCC` 각각 PASS_NEW. 과거 279-member SCC는 현재 exact membership이 282로 변했지만 순환 자체가 남아 있어 membership drift를 PASS로 오인하지 않고 `CURRENT_SCC_MEMBERSHIP_DRIFT / ARCHITECTURE_MIGRATION_REQUIRED`로 current 282-SCC blocker에 연결 |
+| 현재 집계 | S03 상태 최신화 | 진행 중 | `PRESENTATION_COPY_ORPHAN` 333/333, warehouse locale route 23/23, growthitem wrong-file 3/3, legacy literal 1/1 완료. Mutual은 13 exact 성공 + 82 architecture blocker, SCC는 3 성공 + 1 architecture blocker. 전체/그룹/core/무인수 release audit은 실행하지 않음 |
 
 ### 17.4 이번 체크포인트의 정확한 범위와 다음 대상
 
-**계획 전체는 아직 미완료지만 호스트 출발 큐의 일반 `PENDING`은 0이다.** 37개 호스트 후보는 현재 성공·개별 성공 집계·승인 제외·외부 도구 차단·병행 dirty 차단 중 하나로 설명된다. 이후 S03 선택 릴리스 감사 지원도 구현했고 `CODE_TEXT_LITERAL` 일부 대상을 실제 선택 실행→수정→동일 대상 재검사로 닫았다. 전체/그룹/core/무인수 릴리스 감사는 여전히 실행하지 않았다.
+**호스트 출발 큐는 이미 terminal 상태로 분류됐고, 현재 작업의 주 큐는 S03 선택 릴리스 감사다.** 2026-09-26 02:17 KST 현재 canonical 상태표는 다시 정상 복구되어 1,053 entries이며 `PASS_NEW=656`, `PASS_REUSED=4`, `PASS_REUSED_HISTORY=18`, `SKIP_POLICY=223`, `NOT_RUN=2`, `BLOCKED=149`, `PENDING=0`, `FAIL_OPEN=1`이다. 현재 유일한 top-level `FAIL_OPEN`은 `LAYER_DIRECTION:ManualExplorationProjectionPolicyLogic->ManualExplorationBagUILogic`이다. `CODE_TEXT_LITERAL`은 `OperatorOperationPresenterLogic`의 exact recheck 1건만 `TOOL_SECURITY_STATUS_UNDETERMINED`로 남고 나머지 현재 등록 subject는 PASS 상태다. 전체/그룹/core/무인수 릴리스 감사는 실행하지 않았다.
 
 | 구분 | 현재 상태 |
 |---|---|
@@ -780,11 +788,99 @@ Git 커밋·푸시·게시·배포·실계정 쓰기·격리 없는 Maker Play�
 | 호스트 후보 현재 상태 | 일반 `PENDING=0`. `campaign_revoke` 13/13, `league_entry_recovery` 13/13, `operator_form_payload` 18/18, `run_history_codec_capacity` 7/7, `live_auto_step_budget` 5/5, `takeover_cancel` 4/4, `minigame_persistence` 6/6, `dimensional_invasion_review` 8/8 등 추가 성공을 현재 근거로 닫음. 부분 파일은 성공 사례를 재실행하지 않고 exact 차단만 남김 |
 | 외부 도구 차단 | 현재 상태표의 `TOOL_SECURITY_STATUS_UNDETERMINED`는 exact 재검증/미실행 사례를 포함한다. 성공으로 승격하지 않으며 독립 요청이 다시 정상 dispatch된 뒤 같은 exact 항목을 한 번만 명시 재개한다 |
 | 병행 dirty 차단 | `PlayerRunState*`, `ManualProgressionCargoSupportLogic`, 시작 dirty인 credit probe를 직접 읽는 회귀는 `CONCURRENT_EDIT`로 유지. 다른 작업의 중간 입력을 판정하지 않음 |
-| 비제외 감사 | 선택 실행 도구를 구현했고 `CODE_TEXT_LITERAL`의 `AutoExplorationSimulationLogic`, `AutoExplorationUILogic`, `CharacterGrowthPresentationLogic`, `CharacterMetaApplicationLogic`, `EngravingInheritanceUILogic`, `ExpeditionDispatchRosterViewSupportLogic`을 동일 subject 재검사까지 닫음. 과거 비제외 감사 후보 전체를 아직 소진한 것은 아님 |
-| 길이 규칙 | 정확히 2개 규칙을 이번 큐에서 `SKIP_POLICY`로 제외. 기존 무인수 릴리스 감사 자체를 통과로 바꾸거나 전역 기준을 올리지 않음 |
+| 비제외 감사 | locale/RUID/orphan뿐 아니라 구조 규칙까지 선택 실행 중. `PRESENTATION_COPY_ORPHAN` 333/333, `LOCALE_ROUTE_UNOWNED` warehouse 23/23, `LOCALE_ROUTE_WRONG_FILE` 3/3, `LEGACY_CONTENT_LITERAL` 1/1을 닫았고 `CODE_TEXT_LITERAL`은 현재 `OperatorOperationPresenterLogic` exact recheck 1건 외에는 상태표상 모두 PASS. `ManualExplorationApplicationLogic->LiveAutoExplorationApplicationLogic` peer는 Bridge가 이미 `AUTO_*`를 상위 경계에서 라우팅함을 확인해 중복 peer branch를 제거하고 selected audit `PASS_NEW` 확인 |
+| 대형 구조 부채 | 과거 `MUTUAL_DEPENDENCY` 95개 중 13개 direct edge는 현재 해소·PASS, 82개는 현재 하나의 282-class SCC 내부. 큰 SCC 자체도 과거 279→현재 282 members로 남아 있어 exact-membership drift를 PASS로 오인하지 않고 `LARGE_SCC_ARCHITECTURE_MIGRATION_SCOPE`로 차단. `any`/dynamic-call/event-bus 우회 없음 |
+| 데이터 정본 이관 | `SkillSourceCatalogLogic`의 inline 172-row VFX fallback은 UI locale이 아니라 source/provenance data임을 확인. 현재 inline 172행과 생성 커밋 `a218ea3d` 역사 mapping 172행의 key/RUID/reference/slot/frameCount가 완전 일치함을 검증하고 `SkillSourcePresentationFallbackData.csv/.userdataset` + manifest로 이관. source 357행 presentation coverage, fallback 172 unique/reserved exclusion, missing-buff clip 계약 각각 1/1 PASS. `CODE_TEXT_LITERAL`은 PASS; `RUID_LITERAL` exact recheck는 connector 차단이라 별도 BLOCKED 유지 |
+| 저장/데이터 경계 | `OperatorPlayerDirectoryLogic`의 summary DataStorage 직접 접근을 `OperatorPlayerSummaryStorageLogic`으로, `IllustratedLoadingLogic`의 LoadingScreen/Tip `_DataService` 접근을 `LoadingPresentationCatalogLogic`으로 이동. 둘 다 수정 후 exact selected recheck가 dispatch 전에 차단돼 성공으로 승격하지 않고 `PRODUCT_*_BOUNDARY_REPAIRED_RECHECK_BLOCKED`로 유지 |
+| 길이 규칙 | `METHOD_LINE_BUDGET` 147 + `CLASS_LINE_BUDGET` 74 = 221 historical subjects를 정확히 두 정책 제외 규칙으로 `SKIP_POLICY` 처리. 다른 구조/budget 규칙은 계속 검사하며 전역 기준을 올리지 않음 |
 | 선택 감사 도구 | `audit_release.cjs --list-checks`, `--check <rule> --subject <target> --state <state>` 구현 완료. 공통 판정은 `lib/audit_release_rules.cjs`를 사용하고 선택 실행은 workspace walk/하위 gate 전에 종료한다. 새 집중 fixture 5/5 및 실제 영향 기존 incremental runner 15/15를 필요한 이유와 함께 확인 |
 | 실행하지 않은 것 | 그룹/core/전체 회귀, 무인수 릴리스 감사, Maker Play, 실계정 쓰기, Git 커밋/푸시/게시 |
 
-현재 증분 실행 도구는 `tools/msw/lib/incremental_review.cjs`, `tools/msw/tests/run_architecture_review.cjs`, `tools/msw/tests/tooling/incremental_review_execution.test.cjs`이며, 선택 릴리스 감사 도구/공통 규칙과 집중 fixture도 추가됐다. 회귀 fixture 수정은 실제 실패로 확인된 테스트 포트·현재 저장/카탈로그/layout 계약 연결에 한정했고, 제품 수정은 선택 감사에서 재현된 실제 copy/locale 경계에만 수행했다. 상태표와 같은 ReviewEvidence `logs/`가 실행 근거이며, 세션 시작부터 존재한 다른 보스/크레딧 dirty 변경은 이번 성과로 집계하지 않는다.
+현재 증분 실행 도구는 `tools/msw/lib/incremental_review.cjs`, `tools/msw/tests/run_architecture_review.cjs`, `tools/msw/tests/tooling/incremental_review_execution.test.cjs`이며, 선택 릴리스 감사 도구/공통 규칙과 집중 fixture도 추가됐다. selector는 locale route contract와 authored `.ui` locale reference까지 context fingerprint에 포함하고, giant catalog payload는 출력하지 않는다. 회귀 fixture 수정은 실제 실패로 확인된 테스트 포트·현재 저장/카탈로그/layout 계약 연결에 한정했고, 제품 수정은 선택 감사에서 재현된 실제 copy/locale/asset/계층 경계에만 수행했다. 상태표와 같은 ReviewEvidence `logs/`가 실행 근거이며, 세션 시작부터 존재한 다른 보스/크레딧 변경은 이번 성과로 임의 집계하지 않는다.
 
-재개할 때 상태표를 먼저 읽고 성공·승인 제외는 그대로 건너뛴다. 일반 `PENDING` 호스트 파일은 더 이상 없다. 다음 작업은 (1) 현재 정상 dispatch 근거가 생겼을 때만 `TOOL_SECURITY_STATUS_UNDETERMINED` exact 사례를 한 번 명시 재개, (2) 병행 dirty 입력이 안정화됐을 때만 `CONCURRENT_EDIT`를 재개, (3) S03의 남은 비제외 감사 후보를 과거 원문에서 `ruleId+subject`로 하나씩 가져와 선택 검사→최소 수정→동일 대상 재검사 순서로 처리하는 것이다. 끝에 전체 회귀나 무인수 릴리스 감사를 다시 돌리지 않는다.
+재개할 때 상태표를 먼저 읽고 성공·승인 제외는 그대로 건너뛴다. 다음 즉시 대상은 (1) 유일한 현재 `FAIL_OPEN`인 `LAYER_DIRECTION:ManualExplorationProjectionPolicyLogic->ManualExplorationBagUILogic`을 선택 검사 원인 그대로 처리, (2) 수정 완료 후 exact recheck만 외부 차단된 `OperatorOperationPresenterLogic`의 `CODE_TEXT_LITERAL`, `SkillSourceCatalogLogic.mlua`의 `RUID_LITERAL`, `IllustratedLoadingLogic`의 `DIRECT_DATA_SERVICE`, `OperatorPlayerDirectoryLogic`의 `DIRECT_DATA_STORAGE`를 독립 selected dispatch가 정상인 시점에 한 번씩만 재개, (3) 현재 state에 아직 없는 historical subject만 다시 계산해 `UI_EXEC_SPACE`, layer/facade/role/session-reset/budget/contract 등 남은 규칙을 `ruleId+subject` 단위로 선택 검사→최소 수정→동일 대상 재검사하는 것이다. `TOOL_SECURITY_STATUS_UNDETERMINED`는 독립 selected dispatch 성공 뒤 exact 항목만 한 번 재개하고, `CONCURRENT_EDIT`는 입력 안정화가 확인된 경우만 재개한다. 282-class SCC와 그 내부 82 mutual edge는 이번 증분 계획에서 구조 이관 blocker로 유지한다. 끝에 전체 회귀나 무인수 릴리스 감사를 다시 돌리지 않는다.
+
+### 17.5 2026-09-26 02:17 KST 세션 핸드오프 — 다른 세션은 여기서 재개
+
+이 절은 현재 세션의 마지막 핸드오프 기준이다. **다른 세션은 §17.5와 canonical 상태표를 먼저 읽고, 아래 PASS/정책 제외 항목을 재실행하지 않는다.** 현재 HEAD는 세션 도중 다른 병행 작업과 함께 진행된 상태이며, 작업 트리에는 DB credit 최적화/보스/탐험 저장소 등 다른 작업의 변경도 함께 존재한다. 따라서 `git status`의 dirty 파일 전체를 이번 감사 작업 성과로 간주하면 안 된다.
+
+#### 17.5.1 canonical 상태표 손상·복구 이력
+
+- 2026-09-26 00:24:08 KST경 `Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json`이 잘못된 상태 갱신 과정에서 2바이트 수준으로 truncate되는 사고가 있었다.
+- raw stdout/stderr 로그, §17 문서 기록, 역사 감사 원문 `%TEMP%/de-live-content-20260924/audit-release.log`, Chat On Steroids 세션 background capture를 사용해 상태표를 복구했다.
+- 일회성 복구 helper는 `tools/msw/_recover_bg.cjs`, `tools/msw/_recover_incremental_state.cjs`다. 제품/정식 tooling이 아니라 **복구 전용 임시 파일**이며, 후속 세션은 이를 일반 감사 도구로 사용하지 않는다.
+- 2026-09-26 02:17 KST 현재 canonical 상태표는 약 1.2MB로 정상 JSON 파싱되며 **1,053 entries**다. 상태 집계는 `PASS_NEW=656`, `PASS_REUSED=4`, `PASS_REUSED_HISTORY=18`, `SKIP_POLICY=223`, `NOT_RUN=2`, `BLOCKED=149`, `PENDING=0`, `FAIL_OPEN=1`이다.
+- 복구 후에도 성공을 새로 만들어내지 않았다. raw selected-audit/host logs, §17 terminal row, 역사 성공 목록, 정책 제외, current SCC snapshot으로만 복원했고, 성공 근거가 없는 항목은 `BLOCKED`/`FAIL_OPEN`을 유지했다.
+- **다른 세션은 상태표를 다시 재구성하지 말고 현재 canonical 파일을 그대로 사용한다.** 상태 파일을 직접 PowerShell `Set-Content`로 덮는 방식은 피하고, `incremental_review.cjs`/selector의 정상 state writer 또는 원자 temp→rename 방식만 사용한다.
+
+#### 17.5.2 이번 세션에서 추가로 끝낸 주요 선택 감사
+
+1. `CODE_TEXT_LITERAL`
+   - 운영·탐험·시설·스킬·전투·상점 화면의 direct Korean copy를 `PresentationCopyCatalog`/기존 locale 정본으로 이동했다.
+   - 현재 state에서 `OperatorOperationPresenterLogic` 1건만 exact recheck가 `TOOL_SECURITY_STATUS_UNDETERMINED`로 `BLOCKED`; 나머지 현재 등록 `CODE_TEXT_LITERAL` subject는 PASS 상태다.
+   - 대표 PASS: `HeadquartersExplorationEntryLogic`, `MaintenanceDetailLayoutLogic`, `MaintenanceInstructorLayoutLogic`, `WarehouseItemDialogLogic`, `WarehousePresentationLogic`, `ManualExplorationProjectionPolicyLogic`, `MutationDifficultyPolicyLogic`, `MutationDifficultyEditUILogic`, `ExplorationJournalPresenterLogic`, `ManualExplorationMapPresenterLogic`, `ManualExplorationBagUILogic`, `ManualExplorationUILogic`, `RewardSummaryUILogic`, `FacilityClinicUILogic`, `FacilityManagementLifecycleSupportLogic`, `FacilityManagementUILogic`, `FacilityProgressPresentationLogic`, `OperationsAdminUILogic`, `OperatorAccountPresenterLogic`, `OperatorPlayerManagementUILogic`, `OperatorWorkspaceUILogic`, `PlacementCombatPresenterLogic`, `PlacementCombatDragLogic`, `ShopUILogic`, `StarterWeaponUILogic`, `MonsterSkillCatalogLogic`, `UniqueSkillEvolutionCatalogLogic`, `SkillInheritancePolicyLogic`, `SkillDescriptionPresenterLogic`, `SkillShowcaseUILogic`, `SkillChoiceUILogic`, `SkillLoadoutUILogic`, `SupportDiscordStorageLogic`, `UILargeScreenLayoutLogic`, `MutationSchedulePolicyLogic`, `OperatorOperationLogic`.
+   - `OperatorWorkspaceUILogic`은 한 번에 대량 치환하지 않고 shell/header → 계정/필터 → 작성/검토 → 사건/bulk → 결과/복원/export 구간으로 나눠 `ui.p2.admin2.workspace.*` 정본을 만들었다. source direct Korean code literal 0 확인 뒤 selected audit PASS.
+   - `SkillShowcaseUILogic`은 Maker-only UI지만 내부 식별자와 표시 copy를 분리했다. family/tier 내부 비교는 ASCII code(`UNIQUE`/`MONSTER`, numeric tier)로 바꾸고, 표시 copy만 `ui.skillchoice.showcase.*`로 이동했다.
+   - `SkillLoadoutUILogic`은 `ui.skillchoice.loadout.*`, `SkillChoiceUILogic`은 retirement 전승 표시 key, `SkillDescriptionPresenterLogic`은 `skill.unique.combat.*` 포맷 key로 이동했다.
+
+2. `SkillSourceCatalogLogic` 데이터 정본 이관
+   - inline 172-row presentation fallback table은 UI copy가 아니라 VFX provenance/source data임을 확인했다.
+   - 현재 inline 172행과 생성 커밋 `a218ea3d`의 역사 mapping 172행을 `fallbackKey/RUID/reference/slot/frameCount` 5필드로 비교해 완전 일치 확인.
+   - 새 정본: `RootDesk/MyDesk/Data/Catalogs/SkillSourcePresentationFallbackData.csv`, `.userdataset`, `DataSetManifestData.csv` manifest row.
+   - `SkillSourceCatalogLogic`은 DataService에서 fallback dataset을 읽고 key/RUID uniqueness, slot, frameCount를 검증한다. 한국어 family/jobLine predicate는 `sourceSkillId/sourceSkillKey` 기반 ASCII 분류로 바꿨고, 357 source row 기준 기존 first-job 분류와 결과가 동일함을 확인했다.
+   - 영향받은 exact 회귀만 실행: `skill_presentation_coverage_regression.PresentationCoverage.test_all_source_rows_resolve_and_passive_kind_is_preserved` 1/1 PASS, `...test_new_clips_are_unique_and_exclude_existing_combat_mappings` 1/1 PASS, `combat_effect_lifetime_regression.MissingBuffPresentation.test_missing_buffs_have_distinct_clips_without_overriding_source` 1/1 PASS.
+   - `CODE_TEXT_LITERAL:SkillSourceCatalogLogic`은 PASS. `RUID_LITERAL:...SkillSourceCatalogLogic.mlua`은 inline RUID 제거 뒤에도 connector가 exact selected recheck를 dispatch 전에 차단해 `BLOCKED` 유지.
+
+3. locale/asset/selector tooling
+   - `ui.warehouse.*` locale route 누락을 `locale_partition_contract.cjs`에 추가했고 warehouse historical 23 exact subject는 PASS.
+   - `ObjectiveDefinitionData.csv`의 `title/description` 열과 authored `.ui` direct locale key 참조를 `PRESENTATION_COPY_ORPHAN` detector가 인식하도록 수정. stale locale 209개는 locale/registry에서 동일 209개만 제거했고 orphan historical 333/333 PASS.
+   - selected audit output에서 giant context payload를 제거하되 context hash는 유지. locale contract/audit rule/UI files를 fingerprint에 포함해 실제 repair가 unchanged-failure gate에 막히지 않도록 했다.
+   - `METHOD_LINE_BUDGET`/`CLASS_LINE_BUDGET`만 정책 제외이며 historical 221 subjects + policy summary sentinel은 `SKIP_POLICY`. `CLASS_METHOD_BUDGET` 등 다른 budget/structural 규칙은 계속 active다.
+
+#### 17.5.3 현재 남은 정확한 우선순위
+
+1. **현재 유일한 `FAIL_OPEN`**
+   - `audit_release::LAYER_DIRECTION::ManualExplorationProjectionPolicyLogic->ManualExplorationBagUILogic`
+   - 다음 세션의 첫 실제 수정 대상이다. 전체 감사가 아니라 이 subject만 `--check LAYER_DIRECTION --subject ... --state ...`로 재현→원인 확인→최소 수정→동일 subject 재검사한다.
+
+2. **수정 완료 후 exact recheck만 외부 차단된 핵심 audit**
+   - `CODE_TEXT_LITERAL:OperatorOperationPresenterLogic`
+   - `RUID_LITERAL:RootDesk/MyDesk/Skill/Catalog/SkillSourceCatalogLogic.mlua`
+   - `DIRECT_DATA_SERVICE:IllustratedLoadingLogic` — `LoadingPresentationCatalogLogic`로 boundary 이동 완료, exact recheck만 차단.
+   - `DIRECT_DATA_STORAGE:OperatorPlayerDirectoryLogic` — `OperatorPlayerSummaryStorageLogic`로 boundary 이동 완료, exact recheck만 차단.
+   - 독립 selected audit가 정상 dispatch됐다는 근거가 생긴 뒤 **각 exact 항목만 1회** 명시 재개한다. 같은 blocked 입력을 연속 반복하지 않는다.
+
+3. **구조 이관 blocker**
+   - current token graph는 하나의 **282-class SCC**를 포함한다.
+   - historical `MUTUAL_DEPENDENCY` 95 edge 중 13 edge는 해소/성공, 현재 82 edge는 이 282-class SCC 내부라 `LARGE_SCC_ARCHITECTURE_MIGRATION_SCOPE / CURRENT_282_CLASS_SCC`로 차단.
+   - 과거 279-member `DEPENDENCY_SCC`는 membership이 바뀌었을 뿐 순환이 사라진 것이 아니므로 PASS로 취급하지 않는다.
+   - 이번 증분 계획에서 `any`, dynamic-call, event bus 등으로 cycle을 숨기지 않는다. 큰 SCC 해소는 별도 구조 이관 계획 없이는 진행하지 않는다.
+
+4. **host 회귀 blocker**
+   - parent/file blocker는 현재 state에 그대로 남아 있다. 대표: `live_release_safety`, `live_inline_checkpoint_credit`, `replay_segment_credit`, `active_run_codec_credit`, `storage_credit_observation`, `storage_credit_integration`, alliance war/personal mail, lifecycle 4개, gameplay architecture/mutation, live auto bag, credit-connected tooling 9개.
+   - 성공 exact case는 재실행하지 않는다. `PARTIAL_CASES_BLOCKED`는 blocked exact만, `CONCURRENT_EDIT`는 입력 안정화가 확인된 경우만 재개한다.
+
+5. **남은 historical selected-audit queue 계산 방법**
+   - §17.4에 적힌 예전 규칙 목록을 그대로 믿지 말고, `%TEMP%/de-live-content-20260924/audit-release.log`의 historical failures를 `audit_release_select.cjs.normalizeHistoricalFailure()`로 normalize한 뒤 current state `checkId`와 대조해 **ABSENT만** 다음 큐로 만든다.
+   - 이미 `PASS_*`, `SKIP_POLICY`, `NOT_RUN`, `BLOCKED`인 `checkId`는 큐에서 제외한다.
+   - 이후 `UI_EXEC_SPACE`, layer/facade/role/session-reset/direct-boundary/budget/contract 등 남은 ABSENT rule을 원문 순서대로 `ruleId+subject` 하나씩 처리한다.
+
+#### 17.5.4 절대 다시 하지 말 것
+
+- 로그인 regression 19/19 전체 재실행 금지.
+- 그룹/core/all/full release audit 금지. `audit_release.cjs` 무인수 실행 금지.
+- 이미 PASS한 selected subject/host case 재실행 금지. 입력이 직접 바뀐 경우에만 이유를 기록하고 영향 항목만 재검사.
+- `METHOD_LINE_BUDGET`, `CLASS_LINE_BUDGET` 해결을 위한 메서드/클래스 쪼개기 금지.
+- 282-class SCC를 이번 계획에서 간선별 땜질로 해소하려 하지 말 것.
+- `TOOL_SECURITY_STATUS_UNDETERMINED`를 PASS로 추정하지 말 것.
+- 세션 시작/병행 작업의 dirty 파일을 이번 감사 성과로 임의 집계하지 말 것.
+- Maker Play, 실계정 write, git commit/push/publish/deploy 금지.
+
+#### 17.5.5 다음 세션 시작 명령/확인 순서
+
+1. `Docs/plan/DungeonExplorers_Incremental_Audit_Repair_Plan_20260925.md`의 §17.5를 읽는다.
+2. canonical state JSON을 파싱해 `PENDING=0`, `FAIL_OPEN=1`인지 확인한다. 상태가 다르면 새 작업 전에 차이를 먼저 설명한다.
+3. `git status --short`로 현재 병행 dirty를 확인하되, 기존 dirty를 원복하지 않는다.
+4. `LAYER_DIRECTION:ManualExplorationProjectionPolicyLogic->ManualExplorationBagUILogic` exact selected audit부터 시작한다.
+5. 그 뒤 위 17.5.3의 repaired-recheck blocked 4개를 정상 dispatch 근거가 있을 때만 각각 1회 재개한다.
+6. 마지막으로 historical audit 원문과 state를 normalize 대조해 ABSENT subjects만 다음 큐로 만든다.

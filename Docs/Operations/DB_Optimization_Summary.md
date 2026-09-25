@@ -329,6 +329,17 @@ live 자동 탐험은 응답 후 1.25초와 0.1초 poll, 실제 전투 재생 �
 3. 진행·완료 표현은 독립 상세의 decode 속도를 유지하면서 중복 바이트를 줄일 수 있을 때 재검토한다. 전체 저널 공유의 저장량·cold 지연 증가를 먼저 해소해야 한다.
 4. 이미 탈락한 후보를 재개할 때는 이전 실패 원인을 해결한 설계 차이와 전체 비용을 먼저 제시한다. 작은 입력 한 번의 이득이나 나중으로 미룬 재정리 비용으로 채택하지 않는다.
 
+### 2026-09-25 후속 실행 결과
+
+- **B lifecycle FactOutbox 통합은 유지**한다. 선행 `c1e8dbcf` 구현과 선택 6 PASS를 재사용했다.
+- **M 수동 정산 FactOutbox 통합을 로컬 적용 상태로 유지**한다. 기존 수동 완료는 source commit 뒤 별도 Drain을 호출했으나, 현재는 QuestProgress·AchievementProgress·GameplayFactOutbox를 source UoW에 포함해 `PrepareDrain()` 후 한 번에 확정한다. account-layout에서 세 도메인은 한 QuestProgress 물리 bundle이므로 fact-bearing 수동 완료의 모델 절감 하한은 **4 SET**이다. 중복/PRACTICE/Stage·Prepare 실패·예외/필수 participant 누락과 archive retry를 선택 검증했다.
+- **R 수동 replay Packed8191 재사용을 로컬 적용 상태로 유지**한다. 동일 key·reader 계약을 유지하고 최종 4KB tier가 실제로 낮아질 때만 압축한다. 25-row는 plain 1 SET 유지, 100-row는 **3→1**, 400-row는 **11→2**, 1000-row는 **26→3 SET**이었다. reader·손상·runId·삭제 backlog 회귀를 통과했다.
+- **J inline journal tail은 미채택**이다. 초기 438B tail은 1 SET을 줄였지만 다음 실제 continuation의 1398B tail은 owner tier 상승으로 절감 0이어서 새 포맷·복구 복잡도를 정당화하지 못했다.
+- **A2 audit capsule은 경제성은 통과했으나 미채택**이다. ACK 4→1 SET, 의무 spill 포함 4→2 SET 모델이었지만 안전한 구현이 coordinator만이 아니라 bootstrap/inspection/recovery 및 감사 조회 합집합까지 확장된다.
+- **C2는 30→24처럼 보이는 run 중 절감이 final compaction 포함 30→38로 역전**, **D2는 current 36 대비 하한 37 또는 36에 cold GET·삭제 증가**라 각각 미채택했다.
+- tagged host 포트 차단은 기존 scoped helper 설치로 해소했고 frozen HEAD의 고정 BOSS 표본 `62 GET / 65 SET / 5 Delete / 3 ListSorted / 1 List`를 다시 얻었다. 모든 handle을 전역 장식해 나온 2167 SET 표본은 비교 불가능한 계측 오염으로 폐기했다.
+- 실제 정상 UI와 플랫폼 과금 카운터를 이용한 `<10 SET/user/min` 검증은 아직 수행하지 않았으므로 **UNMEASURED** 상태를 유지한다.
+
 ## 9. 근거와 재개 위치
 
 ### 사람이 읽는 원본 보고서
@@ -352,6 +363,7 @@ live 자동 탐험은 응답 후 1.25초와 0.1초 poll, 실제 전투 재생 �
 - 묶음·저장 주기와 60초 최종 판단: [credit_bundle_interval_comparison.json](ReviewEvidence/2026-09-24/credit_bundle_interval_comparison.json)의 `minuteDecision` 포함.
 - 태그 적용·새 압축·전체 공유: [credit_tag_archive_comparison.json](ReviewEvidence/2026-09-24/credit_tag_archive_comparison.json).
 - 최신 계정 참조·읽기 전용 공유·시간 조사: [credit_set_budget_research.json](ReviewEvidence/2026-09-24/credit_set_budget_research.json).
+- 09-25 후속 J/M/R/A2/C2/D2 선별과 실행 상태: [db-set-next-research/README.md](ReviewEvidence/2026-09-25/db-set-next-research/README.md), [experiment-state.json](ReviewEvidence/2026-09-25/db-set-next-research/experiment-state.json).
 
 재사용 도구는 [credit_storage_prototype_capture.py](../../tools/msw/probes/credit_storage_prototype_capture.py), [credit_storage_layout_prototype.py](../../tools/msw/probes/credit_storage_layout_prototype.py), [probe 안내](../../tools/msw/probes/README.md), [회귀 목록](../../tools/msw/tests/README.md)에 있다. 실행 전에 현재 코드·카탈로그·로더·플래그 소유자와 입력 해시를 다시 확인한다.
 
