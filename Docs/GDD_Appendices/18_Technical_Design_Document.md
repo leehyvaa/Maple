@@ -1299,8 +1299,8 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | Live cue | session memory | VFX/SFX용 event |
 | Run summary | UserDataStorage | 시작·핵심 결정·결과 |
 | Recent replay | session 또는 bounded JSON | 제한 핵심 event |
-| Pending exploration battle | 서버 메모리 + ProfileCode UserDataStorage | 수동 `battle-replay:*` 또는 자동 전투 이력 체크포인트. 일반 진행은 메모리 반영 후 공개하고 소유 데이터 영속화 전에 기록 선저장, 복구한 미확인 기록은 그대로 재생 |
-| Live auto checkpoint / settlement archive | ProfileCode UserDataStorage | `PendingJobs`의 진행 참조, 별도 전투 이력, 큰 값 또는 압축 시 크레딧이 감소하는 `auto-snapshot:*`의 manifest와 분할 본문(§18.4) |
+| Pending exploration battle | Stage3 current connection RAM / legacy ProfileCode UserDataStorage | Stage3 일반 정규 탐험은 수동·자동 pending replay를 Player Entity RAM에만 두고 ACK한다. legacy 저장본·writer-off·리그는 수동 `battle-replay:*` 또는 자동 전투 이력 체크포인트를 사용 |
+| Live auto checkpoint / settlement archive | Stage3 RAM + ProfileCode UserDataStorage terminal records | Stage3 ACTIVE는 작은 PendingJobs header만 durable하고 진행 checkpoint 없음. terminal 선택 대기에는 `auto-settlement-draft:*`, 정상 완료 상세에는 기존 `auto-snapshot:*` manifest/분할 본문. legacy는 기존 `liveCheckpoint` 사용 |
 | Championship archive | 공유 GlobalDataStorage + bounded byte cache | 서버 확정 리플레이를 사전 코덱으로 저장하고 viewer별로 투영(§18.3) |
 | Full per-tick | native 범위 밖 | 필요 시 외부 별도 설계 |
 
@@ -1330,16 +1330,16 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 
 ### 18.4 탐험 전투 확정·자동 체크포인트
 
-- `ExplorationBattleReplayPersistenceLogic`은 일반 수동 전투 결과와 재생 기록을 서버 메모리에 함께 보관한다. ActiveRun을 영속화할 때 기록을 먼저 저장하고 `pendingBattle` 참조와 HP·화물을 함께 확정한다. 이전 저장본이 참조하는 기록은 ACK를 반영한 ActiveRun 저장 확인 후 삭제한다. 복구한 미확인 기록은 처음부터 재생하며 같은 시드로 전투를 다시 계산하지 않는다. 서버 장애로 체크포인트 이후 행동 자체가 되돌아간 경우는 해당 저장 상태에서 진행한다.
-- `LiveAutoExplorationApplicationLogic`은 출발 시 `RUNNING` 세션을 저장하고 `AUTO_STEP`마다 서버 탐험 행동 하나를 메모리에 반영한다. 변경된 진행은 30초 주기로 저장하며 종료는 즉시 저장한다. 내부 전투 tick마다 저장하는 구조가 아니다. 다음 STEP의 서버 최소 간격은 1000ms, 정상 클라이언트 요청 간격은 응답 후 1.25초다. 미확인 전투·화면 이탈·접속 종료 중에는 다음 행동을 진행하지 않는다.
+- Stage3 `ExplorationBattleReplayPersistenceLogic:PrepareEphemeral`은 일반 정규 수동 전투 결과와 replay를 `PlayerRunStateComponent._T`에만 보관한다. ActiveRun durable header에는 `manual/seed/pendingBattle` 진행 본문을 넣지 않으며 staging 실패는 command 전 runtime으로 복원한다. legacy 수동은 기존 `battle-replay:*` 선저장/ACK 삭제 계약을 유지한다.
+- Stage3 `LiveAutoExplorationApplicationLogic`은 출발 시 작은 `EPHEMERAL_RUN_V1` PendingJobs header를 저장하고 전체 `RUNNING` session/frozen snapshot을 `PendingJobComponent._T.ephemeralAutoRuns`에 보관한다. `AUTO_STEP`/ACK는 이 RAM 객체만 갱신하며 30초 timer/다른 업무 저장은 진행 본문을 쓰지 않는다. STEP 내부 오류는 step 전 job/session 사본으로 복원한다. 다음 STEP의 서버 최소 간격 1000ms와 정상 UI 1.25초 gate는 유지한다.
 - 기존 분리 저장 경로의 `SaveSession`은 전투 이력을 별도 `battleReplayCheckpoint`로 저장하고 새 전투가 없는 행동·ACK에서 참조를 재사용한다. 큰 이전 본문은 `battleReplaySegments`로 보존하고 새 tail만 쓸 수 있으며, 합계 8청크/닫힌 7구간 한도에서는 전체 이력으로 합친다. 영속화 때 main 성공→PendingJobs 확인→저장 cache 갱신→이전 참조 차집합 정리 순서를 지킨다. `LoadSession`은 manifest 검증 뒤 한 배치로 이력을 읽고 작업 ID·순서·개수를 확인한다. 동일 player `lastCombatReplay`는 exact 비교 후 물리적 중복만 제거하고, 읽기에서 독립된 원문을 복원한 뒤 후속 행동·수동 인계에 전달한다. 기존 인라인/누적/구간 reader와 중복 본문 reader는 writer 비활성화 시에도 남는다. 자세한 저장 형식과 reader-first 플래그는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
-- `AUTO_TAKEOVER`는 미확인 전투가 있으면 예약한다. 확인 후 미종료 탐험의 `PendingJobs` 제거·`ActiveRun`·`Characters`를 함께 commit하고, 리그는 `League.pendingMatch.progressMode`와 수동 시작 action 연결까지 포함한다. 같은 ID·HP·보급·화물·게이지·입력을 유지하며 진행권·에너지를 다시 소비하지 않는다. 다른 활성 수동 Run이 있으면 거절하고 종료된 자동 Run은 자동 정산한다.
-- 신규 live 작업의 claim은 완료 체크포인트에서 정산 결과를 만들며 탐험을 재시뮬레이션하지 않는다. 기존 비-live 작업과 챔피언십의 일괄 계산 경로는 유지한다.
+- Stage3 `AUTO_TAKEOVER`는 미확인 전투 중 의사를 RAM에만 예약한다. ACK 후 미종료 탐험의 current RAM을 detached manual draft로 만들고 `PendingJobs` 작은 header 제거·`ActiveRun` 작은 header·`Characters`를 한 commit으로 확정한 뒤 성공 ACK 후 RAM 모드를 전환한다. 전체 session/가방/XP 본문 저장은 0이며 재접속 takeover는 없다. 현재 `squad-league`는 Stage3 writer 대상 밖이라 기존 durable 인계 경로를 유지한다.
+- Stage3 신규 일반 live claim은 current RAM의 정확한 finished session/frozen input에서 정산 결과를 만들며 탐험을 재시뮬레이션하지 않는다. 즉시 완료할 수 없는 terminal은 exact settlement draft로 fence한다. 기존 live checkpoint·비-live 작업·리그·챔피언십 호환 경로는 유지한다.
 - 작은 자동 정산 기록은 기존 단일 `auto-snapshot:*` 값을 사용한다. 큰 기록은 `AutoSnapshotRetentionLogic`이 같은 키에 schemaVersion=3 manifest를 저장하고 원문은 schemaVersion=1 봉투 안에서 분할 저장한다. 조회 반환 형식은 기존 상세와 같다. 정확한 키·바이트 한도·청크 검증·삭제 순서는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 
 ### 18.5 재생 확인 실패 복구
 
-자동 UI는 요청 대기 중 전환 의도와 완료된 전투 ACK를 보존한다. 실패·시간 초과 시 STEP을 멈추고 2/4/8초 뒤 최대 3회 `AUTO_LOAD`로 서버 상태를 재조회한다. 같은 전투 확인이 남았으면 ACK를 다시 보내며, 조회 성공만으로 실패 횟수를 초기화하지 않는다. 수동 ACK 실패는 상세 조회로 저장 기록을 다시 연다. 화면 소유권·재시도 종료 조건은 [부록 16](16_UI_Implementation_Spec.md#live-자동-탐험과-전투-재접속), 전이표는 [StateMachine Matrix](../StateMachine_Matrix.md#확정-전투-재생-및-live-자동-탐험)를 따른다.
+자동 UI는 요청 대기 중 전환 의도와 완료된 전투 ACK를 보존한다. Stage3 Ephemeral에서는 2/4/8초 `AUTO_LOAD` 복구가 **같은 접속/같은 Player Entity RAM**을 재조회하는 기능이며 새 접속에서 ACTIVE session을 복원하는 기능이 아니다. 접속 종료 뒤 ACTIVE는 0보상·미환불 cleanup되고 durable terminal draft/완료 결과만 정산 복구한다. legacy 저장본은 기존 checkpoint 기반 AUTO_LOAD/replay 복구를 유지한다. 정상 Stage3 terminal에서 서버가 즉시 `ClaimAuto`까지 끝낸 경우 ManualCommand 응답은 `autoSettled=true`와 `settlementPayloadJson`을 실어 UI가 추가 claim 없이 결과 화면으로 전환한다.
 
 ## 19. 보안
 
@@ -1400,8 +1400,9 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 | DataSet row 오류 | 시작 차단 + error log |
 | Replay version 불일치 | summary만 표시 |
 | 탐험 전투 중 종료 | 저장된 미확인 전투를 처음부터 재생, ACK까지 다음 행동·정산 보류 |
-| 자동 수동 인계 응답 유실 | AUTO_LOAD에서 같은 job ID·소대·소유자의 transferredFromAuto ActiveRun 복구 |
-| 자동 체크포인트 누락·크기 초과 | 진행 실패를 반환하고 임의 재계산·기록 절삭으로 복구하지 않음 |
+| 자동 수동 인계 응답 유실 | 같은 접속 Stage3는 commit된 ActiveRun + 현재 Entity RAM으로 중복 응답. legacy는 AUTO_LOAD에서 같은 job ID·소대·소유자의 transferredFromAuto ActiveRun 복구 |
+| Stage3 Ephemeral runtime 부재 | ACTIVE 진행을 재생성·재시뮬레이션하지 않음. cold login은 0보상·미환불 cleanup, terminal draft/완료 상태만 정산 복구 |
+| legacy 자동 체크포인트 누락·크기 초과 | 진행 실패를 반환하고 임의 재계산·기록 절삭으로 복구하지 않음 |
 
 ## 22. 테스트와 Maker 검증
 
@@ -1466,7 +1467,7 @@ stop
 ## 23. 현재 제품 구현 기준
 
 - 신규 로그인 → 시작 캐릭터 3명 자동 지급 → 정규 소대 1개와 원정대 운영실 진입
-- 계정당 수동 탐험 1개, 소대별 자동 탐험의 서버 메모리 진행·주기 저장·전투 확인·수동 인계·완료·재개(기존 비-live 작업만 취소 호환)
+- 계정당 수동 탐험 1개, 소대별 자동 탐험. Stage3 일반 정규 탐험은 작은 durable header + same-connection RAM 진행·전투 확인·수동 인계·정상 terminal 정산·disconnect ACTIVE abandon을 사용하고 재접속 진행 재개는 하지 않는다. legacy/writer-off/리그는 기존 주기 저장·재개 호환을 유지한다.
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
 - 수동 몬스터·보스 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 라이벌은 배치 준비 없이 서버에서 계산한다. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
@@ -1520,16 +1521,16 @@ stop
 | RequestSetSquad | 단일 일반 탐험 소대의 대원 lock·expectedSquadVersion 검증 |
 | RequestStartRun | 사전 검증 후 `PreserveClaimedRunBeforeDispatch`로 이전 CLAIMED run에 연결된 미확인 리그 결과를 먼저 복구·저장. 실패 시 기존 완료 run 유지. 이후 13·18·21노드 snapshot, server runId, 규모별 경쟁 roster 생성 |
 | RequestChooseNode | 이전 Client 호환용으로만 받고 실제 canonical `MOVE_PARTY` command 검증 경로에 위임 |
-| RequestManualCommand | ProfileCode + runId/jobId 소유권·expectedVersion·command/argument 길이·rate limit 검증 후 수동 행동 또는 AUTO_LOAD/STEP/ACK_REPLAY/TAKEOVER 처리. 수동 ACK_BATTLE_REPLAY는 미확인 전투만 해제. 기존 자격을 충족한 첫 행동 전 CANCEL_RUN은 에너지·잠금·ActiveRun을 원자 복구 |
-| RequestStartAutoExploration | 대상 소대 lock·던전·전략 검증 후 `PendingJobs`에 소대별 자동 탐험 Job 저장 |
-| RequestCancelAutoExploration | 미정산 live·비-live 작업을 취소해 소대 슬롯 해제. live는 시작 에너지 환불 없이 저장 성공 후 체크포인트 정리, 비-live는 기존 취소 자격·환불 규칙 유지 |
+| RequestManualCommand | ProfileCode + runId/jobId 소유권·expectedVersion·command/argument 길이·rate limit 검증 후 수동 행동 또는 AUTO_LOAD/STEP/ACK_REPLAY/TAKEOVER 처리. Stage3 Ephemeral 수동/auto 일반 진행은 RAM only, CANCEL/ABANDON은 미정산 0보상·입장비 미환불 작은 header cleanup. legacy는 기존 저장 규칙 유지 |
+| RequestStartAutoExploration | 대상 소대 lock·던전·전략 검증. Stage3 일반 정규 writer는 `PendingJobs`에 작은 `EPHEMERAL_RUN_V1` header만 저장하고 frozen/session은 RAM에 publish; writer-off/리그는 기존 checkpoint job 저장 |
+| RequestCancelAutoExploration | 미정산 live·비-live 작업을 취소해 소대 슬롯 해제. Stage3 Ephemeral live는 시작 에너지 환불 없이 작은 header/runtime 정리, legacy live는 저장 성공 후 checkpoint 정리, 비-live는 기존 취소 자격·환불 규칙 유지 |
 | RequestClaimResult | 미확인 전투가 없는 FINISHED_UNCLAIMED 수동 탐험을 정산하며 저장된 CLAIMED 완료 결과의 중복 요청도 수용. claim 성공 뒤 `SettleMatch`가 같은 MANUAL pendingMatch의 식별을 검증하고, 기존 공개 run 투영과 저장된 COMPLETE cargo로 성과 점수를 반영 |
 | RequestGetLeague / RequestGetLeagueEntry | 시즌·순위·진행권과 출전 후보·고정 상대 로스터의 클라이언트 투영 반환. GetLeagueEntry만 열린 수동 경기와 일치하는 저장된 CLAIMED·COMPLETE cargo로 결산 대기를 먼저 복구; HOME GetLeague는 복구하지 않음 |
 | RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 새 경기만 진행권을 소모하고 최초 `progressMode` 저장. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 열린 경기는 자동→수동 인계까지 반영한 현재 저장 모드로 재개 |
 | RequestRechargeLeagueTicket | 서버 UTC 지급·보유 상한·일일 충전 한도·차원 결정 잔액을 검증하고 결제 성공 뒤 진행권 증가 |
 | RequestAcknowledgeLeagueSettlement | 클라이언트의 2단계 정산 연출 완료 ACK를 받아 pendingSettlement를 해제하고 필요 시 시즌 롤오버 진행 |
 | RequestExecuteOperatorCommand / RequestGetOperatorCandidates | 인증된 ProfileCode의 `roster:v2` 역할·허용 목록·감사를 검증하고 개발/QA 및 게시 운영 명령(accounts/opscase/opsbulk/opsrestrict/opsrole 등) 실행 및 후보 목록 반환. 최초 제작자는 명부를 한 번 자동 생성하고, 첫 공동 SECURITY_ADMIN은 즉시 등록하며 이후 승격·활성 관리자 해임은 서로 다른 두 관리자의 7일 내 승인과 마지막 관리자 보호를 적용 |
-| RequestClaimAutoExploration | 신규 live 작업은 종료·모든 전투 확인 후 확정 체크포인트를 정산. 기존 비-live 작업은 종전 계산·정산 경로 사용. 멱등 정산 후 같은 AUTO 모드의 리그 pendingMatch가 있으면 `SettleAutoMatch` 호출 |
+| RequestClaimAutoExploration | Stage3 일반 정규 live는 종료·모든 전투 확인 후 current RAM 또는 durable terminal draft를 정산. legacy live는 확정 checkpoint, 기존 비-live는 종전 계산·정산 경로 사용. 멱등 정산·archive/RunHistory/FactOutbox 계약 유지 |
 | RequestGetShop | 서버 상품 카탈로그와 공개 가능한 잔액·보유 편의권 반환 |
 | RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |
 | RequestDismantleEquipment | 미장착·미잠금·비귀속 장비의 레벨별 서버 분해식 적용 |
@@ -1598,7 +1599,34 @@ payload에는 scalar ID와 작은 값만 넣는다. 매 tick position 전체, En
 
 ### 27.1 ActiveRun
 
-ActiveRun payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.ProfileCode와 일치하는지 검사한다. 아래 shape는 규모별 13·18·21노드 그래프와 현재 발견 단계의 정보를 저장하는 예시다.
+ActiveRun payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.ProfileCode와 일치하는지 검사한다. Stage3 일반 정규 탐험의 현재 durable shape는 진행 본문을 넣지 않는 작은 `EPHEMERAL_RUN_V1` header다.
+
+~~~json
+{
+  "schemaVersion": 1,
+  "ownerProfileCode": "profile-...",
+  "version": 12,
+  "state": "ACTIVE_WAITING_INPUT",
+  "run": {
+    "storageModel": "EPHEMERAL_RUN_V1",
+    "runId": "4db0...",
+    "ownerProfileCode": "profile-...",
+    "version": 12,
+    "dungeonId": "DUN_LOW_FOREST",
+    "squadId": "squad-01",
+    "memberIds": ["c1", "c2", "c3"],
+    "rewardMode": "STANDARD",
+    "settlementId": "claim:4db0...",
+    "entryChargeOperationId": "manual-charge:...",
+    "originMode": "MANUAL",
+    "currentMode": "MANUAL",
+    "headerRevision": 1,
+    "settlementDraftStorageKey": ""
+  }
+}
+~~~
+
+ACTIVE header에는 `manual`, RNG seed/state, pendingBattle/replay, 현재 노드·HP·가방·XP 본문을 저장하지 않는다. 아래 full-run shape는 legacy/writer-off/리그 저장 호환 예시다.
 
 ~~~json
 {
@@ -1634,6 +1662,33 @@ ActiveRun payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.
 ~~~
 
 ### 27.2 PendingJob
+
+Stage3 일반 정규 live-auto의 durable job 예시는 다음과 같다. ACTIVE에서는 `snapshotStorageKey`가 비어 있어야 하며 완료 SETTLEMENT archive가 실제 생성된 뒤에만 완료 기록 key를 가진다.
+
+~~~json
+{
+  "storageModel": "EPHEMERAL_RUN_V1",
+  "jobId": "auto:...",
+  "jobType": "AUTO_EXPLORATION",
+  "liveAuto": true,
+  "state": "RUNNING",
+  "version": 4,
+  "dungeonId": "DUN_LOW_FOREST",
+  "directive": "BOSS",
+  "rewardMode": "STANDARD",
+  "entryEnergyOperationId": "auto-energy:...",
+  "snapshot": {"squadId": "squad-01", "memberIds": ["c1", "c2", "c3"]},
+  "settlementId": "claim:auto:...",
+  "originMode": "LIVE_AUTO",
+  "currentMode": "LIVE_AUTO",
+  "headerRevision": 1,
+  "settlementDraftStorageKey": "",
+  "snapshotStorageKey": "",
+  "result": {"status": "PENDING"}
+}
+~~~
+
+seed/frozen snapshot/session/current node/HP/가방/XP/replay/nextStep/takeover 예약은 ACTIVE 동안 RAM only다. 아래 예시는 시설/legacy PendingJob 일반형이다.
 
 ~~~json
 {

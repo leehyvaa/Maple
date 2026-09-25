@@ -6,8 +6,8 @@
 - 작업공간: `C:\DungeonExplorers`.
 - 개정 시 확인 HEAD: `63a07fb473e3b0aa2ada357ac7de4144e241d7f2`. 다수 미커밋·병행 변경이 있으므로 HEAD만으로 현재 구현을 대표하지 않는다.
 - 사용자 확정 정책: **“수동 중 강제종료 = 0보상, 자동 중 강제종료 = 0보상, 튕기지 않고 계속 접속 중일 때 자동→수동 전환 가능”**. 기존 **입장비 반환 없음·재접속 이어하기 없음**도 유지한다. Frozen Recipe·오프라인 자동 진행은 선택하지 않았다.
-- 현재 상태: **사용자 정책 인수·전환 수정 명세 작성 완료 / 구현·신규 게임 실험·native·게시 과금 검증은 미실행**.
-- 이번 실제 수정 범위: 이 계획서 한 파일. 제품 코드·CSV·UI·공용 하네스·기존 실험 증거·구조 개편안 원본은 수정하지 않는다.
+- 현재 상태: **Stage3 로컬 구현·focused host 회귀·문서 반영 완료 / writer 기본 OFF / native·게시 과금 검증 미실행**.
+- 실행 범위 갱신: 계획 작성 당시에는 문서 한 파일만 수정했으나, 사용자의 후속 명시 지시로 §11의 EP-P1~P6 제품 코드·신규 focused 회귀·UI·문서를 실행했다. 공용 legacy probe 원본과 과거 evidence는 소급 수정하지 않는다.
 - 개정 전 v4.0 SHA-256: `725bfcdc27ea06097193502ebd1c8164bed7bb5cb011b4c31286584c05034a9f`. 수정 전 v4.0은 대화의 첨부 원본과 별도 작업 사본으로 보존했다. 호스트 TEMP 백업의 생성 여부를 검증된 사실로 기록하지 않는다.
 - 이전 v3.1 SHA-256: `10eb04e7728a13c2e9b1f0d6c74865a4dbd2fe762d68775f2f1a59c664c23b41`. 원문은 `%TEMP%/de-stage3-ephemeral-plan-20260926/stage3-v3.1-before-ephemeral.md`에 보존한다. 원문 파일이 없어도 아래 인수표와 선행 증거를 우선하며 성공을 재실행으로 꾸미지 않는다.
 
@@ -761,4 +761,4 @@ Git commit/push/stash/reset/clean, 실계정 변경·게시·파괴적 시험은
 - [W4]: [FunctionGroup 안내](https://maplestoryworlds-creators.nexon.com/ko/docs?postId=1044). 같은 날 검색 본문에서 Update/ByInfo/Batch/Transact 그룹 확인. Transact 2배는 선행 연구의 비용 규칙을 인수하며 실행 전 현재 공식 상세와 다시 맞춘다.
 - **v4.1 공식 재확인 범위:** 2026-09-26 UserDataStorage 검색 본문에서 TransactSetByInfoAndWait의 결과·최대 20키·전체 성공/실패 계약을 확인했다. p1073/p1045 직접 열기에는 본문이 노출되지 않아 이번의 재검증 성공으로 세지 않고 v4.0 출처 기록을 보존한다. native 실행·현재 billing 검증은 수행하지 않았다.
 
-**v4.1 개정 결론:** 일반 수동과 live 자동은 모두 Ephemeral이며 접속 종료는 0보상·미환불이다. 같은 접속의 자동→수동은 **현재 RAM을 그대로 인계하고 작은 헤더/참가 제한/감사만 원자 이동**한다. 전환 성공으로 재접속 이어하기 권리가 생기지 않는다. Frozen Recipe·벽시계 자동 진행·전체 세션 전환 저장은 제외한다. 이번 완료는 48개 작업/검증 정의와 구체 수정표를 포함한 계획서 개정이며 제품 적용·테스트·native·billing·배포는 미실행이다.
+**v4.1 실행 결론(2026-09-26):** 일반 정규 수동과 live 자동의 `EPHEMERAL_RUN_V1` thin header + same-connection RAM 모델을 로컬 구현했다. 일반 진행 저장과 auto 초기 checkpoint/archive writer는 focused host regression에서 0회였고, 같은 접속 AUTO→MANUAL은 전체 session 본문 없이 작은 header/Characters 원자 commit 1경계로 구현했다. ACTIVE 접속 종료는 0보상·미환불이며 cold login에서 진행을 복원하지 않고, 이미 terminal인 지급권만 exact settlement draft/완료 상태로 보존한다. writer flag는 reader-first를 위해 기본 OFF, 리그는 legacy 유지다. focused Stage3 회귀 12/12, 기존 takeover 4/4, settlement evidence 10/10, archive retry 12/12 PASS. J2 BOSS 64 SET 기준에서 직접 제거가 확인된 initial checkpoint 6 + live progress 17만 차감한 보수적 상한은 **≤41 SET/cycle**이며 integrated Stage3 full-flow/native billing 값으로 주장하지 않는다. 실제 `<10 SET/user/min`은 여전히 미측정이다. Frozen Recipe·벽시계 자동 진행·재접속 takeover·전체 세션 전환 저장은 제외 유지하며 RH/BL은 잔여 정산 병목의 다음 단계 후보로만 남긴다.

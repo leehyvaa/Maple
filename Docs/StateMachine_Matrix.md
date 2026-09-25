@@ -515,19 +515,23 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 
 | 현재 상태 | 요청/사건 | 결과 |
 |---|---|---|
-| 수동 전투 실행 | 서버 계산 및 메모리 반영 성공 | 피해·가방·pendingBattle을 함께 반영 후 재생. 탐험 종료와 계정 재화 경계는 즉시 저장 |
-| 미확인 전투 | 일반 재접속 | 남아 있는 서버 상태 또는 최종 퇴장 저장본의 같은 battleId와 기록을 처음부터 재생 |
+| Stage3 수동 전투 실행 | 서버 계산 및 메모리 반영 성공 | 피해·가방·pendingBattle·replay를 현재 Player Entity RAM에 함께 반영 후 재생. 일반 진행 저장 0. terminal 정산만 durable 경계 사용 |
+| legacy 수동 미확인 전투 | 일반 재접속 | 저장된 같은 battleId와 기록을 처음부터 재생 |
+| Stage3 ACTIVE 탐험 | 접속 종료 / 새 Player Entity 로그인 | terminal이면 exact settlement draft를 먼저 보존·정산하고, 그 외 ACTIVE는 미정산 보상 0·입장비 미환불로 작은 헤더/잠금을 정리. 같은 판 진행은 복원하지 않음 |
 | 수동 미확인 전투 | 다른 행동·정산·취소 | BATTLE_REPLAY_PENDING, 상태 유지 |
 | 미확인 전투 | ACK_BATTLE_REPLAY / AUTO_ACK_REPLAY | 일치 ID만 확인 처리, 피해·보상 재적용 없음 |
 | RUNNING 자동 작업 | AUTO_STEP | 서버 메모리의 다음 행동·가방·버전을 함께 반영 후 공개, 미확인 전투가 있으면 대기 |
-| 변경된 진행 | 30초 타이머 | 새 전투·진행 기록·본문 선저장 → ActiveRun/PendingJobs 확인 → 이전 참조 차집합 정리. 업무 저장에도 미저장 탐험 포함 |
-| 탐험 중 | 서버 비정상 종료 | 마지막 성공한 체크포인트의 같은 던전·난수 상태로 복원해 이어하기. 저장 뒤 메모리 진행은 되돌림 |
+| Stage3 변경된 진행 | 30초 타이머 / 다른 계정 업무 저장 | Ephemeral 진행 본문을 포함하지 않음. ActiveRun/PendingJobs 작은 헤더가 dirty가 아니면 탐험 관련 write 0 |
+| legacy/J2 변경된 진행 | 30초 타이머 / 다른 계정 업무 저장 | 기존 checkpoint 선저장 → owner 참조 확인 → 이전 참조 차집합 정리 |
+| Stage3 탐험 중 | 서버 메모리 소실 후 재접속 | 진행 복구·재시뮬레이션 금지. ACTIVE 표식은 0보상·미환불 종료; durable terminal/settlement만 정산 복구 |
+| legacy/J2 탐험 중 | 서버 비정상 종료 | 마지막 성공 체크포인트의 같은 던전·난수 상태로 복원 |
 | RUNNING 일반 자동 작업 | 마지막 허용 step 완료 또는 이미 단계 상한에 도달한 저장본의 AUTO_STEP | 추가 시뮬레이션 없이 finished를 확정. 남은 replay는 모두 확인하며, checkpoint·owner commit 성공 후 미확인 전투가 없을 때만 CLAIMABLE. hard/no-progress 실패는 종료 성공으로 바꾸지 않음 |
 | 미정산 구버전 live 작업 | AUTO_LOAD / 첫 명령 | 저장된 획득 근거와 가방 영수증으로 미뤄진 아이템 보충, 저장 실패 시 원본 유지. 저장 성공 뒤 같은 가방 공개, 과거 확정 약탈 계획 재작성 없음 |
-| RUNNING 자동 작업 | AUTO_TAKEOVER | 다른 수동 Run이 없고 미확인 전투도 없으면 즉시 인계, 전투 중이면 예약 저장 후 모든 재생 확인 뒤 미종료 탐험 인계 |
-| 자동→수동 인계 | commit 성공 | PendingJobs 제거·ActiveRun·Characters 잠금을 원자 변경. 리그는 League의 AUTO→MANUAL까지 함께 저장 |
-| 자동→수동 인계 응답 유실 | AUTO_LOAD | 같은 ID·소대·소유자의 transferredFromAuto ActiveRun으로 복구 |
-| RUNNING 자동 작업 | 화면 이탈·접속 종료 | 서버의 현재 진행에서 대기, MSW 최종 퇴장 UserLeaveEvent에서 저장 |
+| Stage3 RUNNING 자동 작업 | AUTO_TAKEOVER | 다른 수동 Run이 없으면 같은 접속 RAM에 전환 의사 예약. 미확인 전투가 있으면 ACK까지 대기하되 예약 자체 저장 0 |
+| Stage3 자동→수동 인계 | ACK 후 미종료 + commit 성공 | current RAM → detached manual draft → PendingJobs 작은 auto 헤더 제거 + ActiveRun 작은 manual 헤더 + Characters 제한을 1 원자 경계로 확정 → 성공 후 RAM publish. 전체 session write 0 |
+| Stage3 자동→수동 인계 응답 유실 | 같은 접속 재요청/AUTO_LOAD | 이미 commit된 ActiveRun과 같은 Entity RAM으로 중복 지급·재차감 없이 응답. 재접속 후 takeover/resume은 지원하지 않음 |
+| Stage3 RUNNING 자동 작업 | 화면 이탈 | 같은 서버 접속이 유지되는 동안 현재 RAM에서 대기 |
+| Stage3 RUNNING 자동 작업 | 접속 종료 | UserLeaveEvent terminal fence 후 ACTIVE는 0보상·미환불 종료. progress checkpoint 저장 없음 |
 | 탐험 종료·모든 전투 확인 | ClaimAuto | 저장된 가방에 수동과 같은 보존율 적용·계정 지급, 전투 재시뮬레이션·아이템 재추첨 없음 |
 | 종료된 자동 탐험·전환 예약 | 마지막 전투 ACK | 수동 Run을 새로 만들지 않고 CLAIMABLE 정산으로 진행 |
 | 자동 UI 요청 대기 | 수동 전환 클릭 | DeferredTakeover 보존, 현재 요청 종료 후 전송 |
@@ -536,7 +540,7 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | 자동 복구 한도 소진 | 추가 실패 | 오류 표시 후 대기, 화면 재진입으로 재조회 |
 | 수동 ACK 실패·BATTLE_REPLAY_PENDING | ManualRunDetail | 저장된 미확인 전투 우선 재생. 상세 조회 실패는 자동 반복하지 않음 |
 
-live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료할 수 있다. 미정산 작업을 제거해 소대 슬롯을 해제하고, 저장 성공 후 체크포인트·세션 캐시를 정리한다. live 작업의 시작 에너지는 환불하지 않는다. SETTLEMENT는 기존 정산 확인 경로로 종료한다.
+Stage3 live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료할 수 있다. 미정산 Ephemeral 작업은 작은 PendingJobs 헤더와 RAM을 정리해 소대 슬롯을 해제하고 시작 에너지는 환불하지 않는다. 별도 진행 checkpoint가 없으므로 checkpoint 삭제를 만들지 않는다. legacy live는 기존 checkpoint 정리를 유지하고, SETTLEMENT는 두 형식 모두 기존 정산 확인 경로로 종료한다.
 
 ### 창고 카드 준비·P/M 설명 표시 (2026-09-14)
 

@@ -217,7 +217,8 @@ GeneralMail의 `REVIEW`는 계정 리셋 정책 분류다. 운영 중 저장 경
 ### 5.3 ActiveRun
 
 - ProfileCode당 진행 중 수동 Run은 하나다.
-- `runId`, 소유 ProfileCode, version, dungeonId, squad snapshot, 그래프와 현재 행동 정지점을 저장한다.
+- Stage3 일반 정규 수동 탐험은 `runId`, 소유 ProfileCode, version, dungeonId, squad/member identity, 입장 operation, settlementId, origin/current mode, headerRevision 같은 **작은 `EPHEMERAL_RUN_V1` 헤더만** ActiveRun에 저장한다. 전체 squad snapshot·그래프·현재 노드·HP·보급·가방·XP·RNG·pendingBattle/replay는 같은 Player Entity RAM에만 둔다.
+- legacy 저장본, writer-off, 현재 Stage3 대상 밖인 리그는 기존 full ActiveRun/checkpoint 저장 형식을 계속 읽고 쓴다.
 - 진행 중 룰 변경의 영향을 막기 위해 필요한 rule version과 최소 snapshot을 고정한다.
 - Client에는 미발견 노드, seed, 다른 사용자 식별자를 제거한 view만 보낸다.
 - 차원 침략은 Run의 `environment`에 `invasionActive`, `invasionStartTick`, `invasionStartNodeId`, `erosionRevision`, `erodedNodes`를 저장한다. `erodedNodes[nodeId]`는 최초 침식 틱이며 0도 유효한 침식이다. 원본 `frozenNodeLayout`은 유지하고 조회 시 기능만 `MONSTER`로 덮어쓴다.
@@ -229,8 +230,9 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 ### 5.4 PendingJobs
 
 - 자동 탐험은 소대별 항목으로 저장한다.
-- dungeonId, 지침, 출전 대원 snapshot 참조, 시작 시각 `startedAtUtcMs`, 상태, 결과 참조를 가진다. 신규 자동 탐험은 RUNNING/result.PENDING 및 `liveAuto=true`로 저장한다. `liveCheckpoint`는 서버 전용 journal head, 기존 inline 본문 또는 분할 저장 참조이고 `pendingBattleId`·`takeoverRequested`·`lastLiveAction`·`version`으로 재생 확인과 전환을 제어한다. `completeAtUtcMs` 없이 행동마다 고정 snapshot의 진행 상태를 서버 메모리에 반영한다. 변경분은 주기·업무·퇴장 저장으로 확정하며 종료 저장과 재생 확인 후 CLAIMABLE이 된다.
-- 신규 live 자동 작업은 취소로 초기화하지 않는다. 수동 인계는 미확인 전투가 없는 미종료 상태에서 `PendingJobs` 항목 제거·`ActiveRun` 생성·대원 잠금을 함께 저장하며, 리그 작업이면 현재 경기 모드도 같은 트랜잭션으로 변경한다. 기존 비-live 자동 작업에만 종전 취소 규칙을 적용한다.
+- Stage3 일반 정규 자동 탐험은 `jobId`, dungeon/squad/member identity, 지침, 시작 시각, entry operation, version, settlementId, origin/current mode, headerRevision과 `result.status=PENDING`만 가진 작은 `EPHEMERAL_RUN_V1` 헤더를 저장한다. ACTIVE header에는 `seed`, `liveCheckpoint`, fixed snapshot, `strategyPlan`, `nextStepUtcMs`, `pendingBattleId`, `lastLiveAction`, takeover 예약, 진행 가방/XP가 없어야 하고 `snapshotStorageKey`도 비어 있어야 한다. 전체 fixed snapshot/session/RNG/replay는 Player Entity RAM이 권위다.
+- Stage3 일반 진행의 `AUTO_STEP`/ACK/LOAD와 30초·업무·퇴장 checkpoint는 PendingJobs 진행 본문을 쓰지 않는다. 같은 접속의 AUTO→MANUAL 인계는 RAM에 예약한 뒤 PendingJobs 작은 header 제거 + ActiveRun 작은 header + Characters 제한을 한 원자 저장으로 옮긴다. 전체 session 본문은 쓰지 않는다.
+- `EPHEMERAL_EXPLORATION_WRITER=false` 또는 `squad-league`, 그리고 기존 저장본은 `liveCheckpoint` journal/inline/분할 참조와 `pendingBattleId`·`takeoverRequested`·`lastLiveAction`을 포함한 legacy 계약을 유지한다.
 - 완료·수령·취소는 동일 action의 재요청으로 두 번 적용되지 않는다.
 - 치료 `HEAL_LIGHT`·`HEAL_HEAVY`는 `RUNNING`·`READY` 동안 슬롯을 점유한다. `ClinicSlotPolicyLogic`이 최대 5개를 관리하고, 수령·취소로 빈자리를 만든다. 슬롯 번호가 없는 과거 작업은 `jobId` 순서로 빈자리에 배치하며 기존 작업을 삭제하지 않는다. 클라이언트가 지정한 자리와 서버 작업 생성 결과를 같은 PendingJobs 저장에 반영한다.
 - 시설 시작 영수증이 보존된 요청은 작업 생성·비용 처리 전에 반환한다. 시작 영수증이 정리되어 신규 작업을 만드는 경우 비용은 서버 `jobId`별 `lifecycle-job-cost:<jobId>`로 차감해, 남아 있는 과거 요청의 비용 영수증이 신규 작업의 차감을 생략하지 않도록 한다. 신규 작업과 비용은 같은 트랜잭션에 저장한다.
@@ -473,11 +475,13 @@ Reader는 도메인과 내부 코덱·schema를 대조하고 기존 Packed8191�
 
 ### 탐험 전투 재생과 분할 체크포인트
 
+Stage3 일반 정규 탐험의 최신 저장 계약은 `EPHEMERAL_RUN_V1`이다. 이 writer는 일반 진행에서 아래 checkpoint/record writer를 호출하지 않는다. ActiveRun/PendingJobs의 durable 값은 작은 identity/entry/settlement fence이고 current run 본문은 Player Entity RAM에만 있다. 접속 종료 시 ACTIVE run은 0보상·입장비 미환불로 정리하며 재접속에서 이어하지 않는다. 이미 terminal인 상태만 `manual-settlement-draft:<runId>` 또는 `auto-settlement-draft:<jobId>`에 exact 정산 입력을 임시 보존할 수 있다. 이 draft는 ACTIVE resume snapshot이 아니며 정산 완료 뒤 best-effort 삭제한다. 정상 자동 완료 상세은 기존 `auto-snapshot:*` retention/archive를 사용한다. `EPHEMERAL_EXPLORATION_WRITER`는 reader-first 배포를 위해 기본 OFF이고 리그는 이번 writer 대상에서 제외한다.
+
 `EnableRecordShapeWrites=true`는 확정된 `EXPLORATION_RUN_RECORDS_V1`, 자동 전투 묶음, 수동 단일 전투 본문의 반복 속성 구조·문자열을 본문 내부 사전에 저장한다. `PersistenceRecordShapeCodecLogic`의 `EXPLORATION_RECORD_SHAPES_1`과 그 Packed8191 포장 `EXPLORATION_RECORD_PACKED_8191_1`을 기존 표현과 비교하여 크레딧 구간이 낮아질 때만 사용한다. 공용 ActiveRun Reader에서 원래 JSON으로 복원한 뒤 기존 job/run binding과 상태 검증을 수행한다. 일반 진행·고정 입력·계정 상태에는 구조 사전을 적용하지 않는다.
 
-JSON 문법은 네이티브 파서로 검증하고, 사전 변환은 원문 토큰으로 수행하여 미등록 필드·이벤트 순서·숫자 표기·문자열 escape·null·빈 배열/객체를 보존한다. 입력/출력 최대 280000바이트, 최대 80000노드, Reader 깊이 64/Writer 깊이 60, 512개 구조, 구조별 256개 키, 키 토큰 1024바이트, 공유 문자열 4096개로 제한한다. 사전 인덱스·키 중복·필드 수·펼친 크기·최종 기록 종류를 검사하며 제한 초과 Writer는 기존 표현을 유지한다. 새 Reader는 두 Writer 플래그를 꺼도 유지한다. 저장 빈도·30초 체크포인트·보상 원자성·영수증과 불확실 저장 차단은 변경하지 않는다.
+JSON 문법은 네이티브 파서로 검증하고, 사전 변환은 원문 토큰으로 수행하여 미등록 필드·이벤트 순서·숫자 표기·문자열 escape·null·빈 배열/객체를 보존한다. 입력/출력 최대 280000바이트, 최대 80000노드, Reader 깊이 64/Writer 깊이 60, 512개 구조, 구조별 256개 키, 키 토큰 1024바이트, 공유 문자열 4096개로 제한한다. 사전 인덱스·키 중복·필드 수·펼친 크기·최종 기록 종류를 검사하며 제한 초과 Writer는 기존 표현을 유지한다. 새 Reader는 writer 플래그를 꺼도 유지한다. 이 절의 30초 checkpoint 빈도는 legacy/J2 저장 경로에만 해당하며 Stage3 Ephemeral ACTIVE 진행은 저장하지 않는다. 보상 원자성·영수증과 불확실 저장 차단은 두 경로 모두 유지한다.
 
-`BufferExplorationEnabled=true`인 일반 수동·자동 진행은 서버 메모리에서 처리한다. 변경분은 30초 타이머·업무 저장·UserLeaveEvent에서 저장한다. 출정 비용·종료·수동 전환·정산·영수증은 즉시 저장하며 다른 업무에도 dirty 탐험을 포함한다. 서버 장애는 마지막 성공한 체크포인트로 되돌아간 뒤 같은 던전을 이어가는 계약이다. 실패/지연 시 30초보다 더 되돌아갈 수 있다.
+`BufferExplorationEnabled=true`는 legacy/J2 진행에서 기존 30초/업무/UserLeaveEvent 저장을 유지하는 호환 설정이다. Stage3 Ephemeral writer의 신규 일반 정규 탐험은 그보다 강한 정책으로 일반 수동/자동 진행을 RAM only로 두며 ActiveRun/PendingJobs 진행을 dirty로 만들지 않는다. 출정 비용·정상 terminal 정산·실제 AUTO→MANUAL header 이동은 즉시 저장한다. ACTIVE 접속 종료는 checkpoint를 추가로 남기지 않고 0보상·미환불 정리한다.
 
 `FixedSessionWritesEnabled=true`는 자동 세션의 `EXPLORATION_FIXED_RUN_V1` 본문을 별도 불변 청크에 저장한다. graph·동결 레이아웃/정의·파티 순서/스냅샷·normalized 중 현재 값과 정확히 같은 필드만 `fixedRunOmissions`로 표시한다. 달라진 값과 알 수 없는 필드는 진행 본문에 남긴다. 읽기는 jobId/형식/참조를 검증하고 저장 원문으로 복원하며, 누락 시 재생성하지 않고 실패한다. 수동 ActiveRun의 전체 진행 본문은 기존 코덱을 유지한다. writer를 꺼도 V2·고정 본문 reader는 유지한다.
 
@@ -497,11 +501,11 @@ JSON 문법은 네이티브 파서로 검증하고, 사전 변환은 원문 토�
 
 체크섬도 8바이트씩 합산하고 Base64 인코딩은 한 번에 3바이트를 읽어 64개 문자 표를 재사용한다. 복원기는 256개 바이트 문자를 재사용하며 512바이트마다 Adler 합을 나머지 연산으로 줄인다. 정수 정밀도·기존 체크섬·압축 바이트열·오류 검사는 유지한다. `DecodePayload`는 현재 writer의 정확한 헤더인 경우 payload JSON 구간을 따로 파싱해 검증한 뒤 그 원문에서 별칭을 복원하여 스칼라마다 다시 직렬화하는 비용을 줄인다. 비표준 헤더·추가/중복 envelope 필드·Unicode escape가 있는 저장본은 기존 `EncodeJsonTable` 경로로 처리한다.
 
-수동 전투의 ActiveRun.run.pendingBattle은 battleId와 서버 전용 storageKey를 보관한다. 일반 진행은 서버 메모리의 결과·원문으로 응답한다. ActiveRun을 저장할 때 필요한 `battle-replay:<battleId>` 원문을 먼저 저장한 뒤 참조와 전투 결과를 확정한다. 원문은 JSON-safe 정규화 후 290000바이트 이하만 허용하며 ACK를 반영한 ActiveRun 저장 확인 후 삭제한다. 아직 저장하지 않은 원문은 ACK 뒤 DB에 만들지 않는다. ACK는 `lastAcknowledgedBattleId`를 남기고 피해·화물 변경을 반복하지 않는다.
+legacy 수동 전투의 `ActiveRun.run.pendingBattle`은 battleId와 서버 전용 storageKey를 보관하고 `battle-replay:<battleId>` 원문을 먼저 저장한 뒤 참조와 전투 결과를 확정한다. Stage3 Ephemeral 수동 전투는 같은 구조적 battleId를 사용하되 replay 원문과 pendingBattle을 Player Entity RAM에만 보관하여 일반 진행 DataStorage를 만들지 않는다. replay staging 실패 시 명령 전 runtime을 복원한다. ACK는 두 경로 모두 피해·화물 변경을 반복하지 않는다.
 
 `ExplorationBattleReplayPersistenceLogic.Load`는 플레이어 엔티티의 `PlayerRunStateComponent._T.pendingBattleReplay` 한 항목에 읽기·schema/runId/battleId 검증을 통과한 불변 기록을 보관한다. ProfileCode·runId·battleId·storageKey가 모두 일치하는 재조회만 DB 읽기를 생략하며 결과는 항상 분리 복사한다. 실패는 재조회하고, `RestorePayload`가 ACK·재수화·롤백 때 캐시를 제거한다. 동일 JSON 복원도 제거 대상이며 제거 전 시작된 읽기가 뒤늦게 캐시를 복원하지 않는다. 캐시는 영속 데이터가 아니며 기존 키·크기 한도·보상 계약은 유지한다. 별도 `_T.bufferedBattleReplay`도 동일한 신원 대조를 거쳐 응답하며 저장 시 선저장한다.
 
-`JournalStartsEnabled=true`인 신규 자동 탐험은 `ExplorationJournalStorageLogic`의 `LIVE_JOURNAL_V1`을 사용한다. 출발 snapshot과 초기 진행을 한 기준본으로 저장하고 이후에는 서버가 확정한 변경 값·새 기록만 불변 본문에 추가한다. 같은 전투 값은 코덱 사전에서 한 번만 저장하며 복원 시 독립된 게임 상태를 만든다. 최대 8구간/총 8청크 전에 전체 기준본을 다시 저장한다. 30초 주기·업무·퇴장 저장, 즉시 정산 및 보상 원자성은 바꾸지 않는다. 새 본문 성공 → PendingJobs 참조 확정 → 이전 참조 차집합 정리 순서를 지킨다. 복원은 현재 카탈로그 재계산 없이 확정한 값만 적용하며 잘못된 순서·다른 job·누락·사전 오류를 거절한다. 인코딩 상한은 출발 snapshot까지 보존한 뒤 기존 분리 Writer로 전환하고, 읽기/저장 실패는 이 전환으로 숨기지 않는다. 시작 플래그를 꺼도 이미 생성한 journal Reader/Writer는 유지한다.
+`JournalStartsEnabled=true`의 `LIVE_JOURNAL_V1`은 legacy/J2 신규 시작 또는 Stage3 writer-off/리그 호환 경로에서 사용한다. 출발 snapshot과 초기 진행을 한 기준본으로 저장하고 이후에는 서버가 확정한 변경 값·새 기록만 불변 본문에 추가한다. 최대 8구간/총 8청크, 30초/업무/퇴장 저장, 새 본문 성공 → PendingJobs 참조 확정 → 이전 참조 차집합 정리, 엄격 reader와 fallback 규칙은 그대로 유지한다. Stage3 writer ON인 일반 정규 탐험은 이 journal을 ACTIVE 진행에 만들지 않으며, 이미 저장된 journal Reader/정리는 플래그와 무관하게 계속 지원한다.
 
 `LIVE_JOURNAL_V1` head는 `{kind, jobId, prefix, firstSequence, sequence, parts}`이며 `parts`는 `{prefix,count,bytes}`의 평평한 배열이다. 개수·연속 sequence·중복 prefix·합계 8청크를 검증하고 한 BatchGet으로 읽는다. 본문은 `EXPLORATION_JOURNAL_V1` envelope에 작업 ID·이전 sequence·기준본 여부와 구조 사전 packet을 담는다. 서버 전용 `_journalReference`와 codec cache는 클라이언트에 투영하지 않는다. 논리 JSON 최대 2240000바이트/250000방문/깊이 64, 사전 최대 1024구조(각 512키)/8192문자열/8192노드·노드 원문 합계 16MiB로 제한한다. 빈 사전 목록/빈 구조는 MSW JSON 직렬화를 위해 명시적 `false` 표식을 사용한다. 저장되는 변경분은 결과 값·삭제·배열 변경/추가이며 RNG나 과거 게임 연산을 다시 실행하지 않는다. 복구 snapshot 수집도 사전과 모든 선행 본문을 검증·보존한다.
 

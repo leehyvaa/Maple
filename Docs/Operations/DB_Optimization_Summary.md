@@ -1,15 +1,15 @@
 # MSW DataStorage 최적화 시도 총정리
 
-작성 기준: **2026-09-25**. 2026-09-19부터 이어진 구현·검토 보고서, 고정 입력 비교, 후속 시제품과 현재 코드의 저장 플래그를 대조한 통합 문서다. 이번 정리는 문서 작업이며 새로운 게임 실행·과금 측정 결과를 추가하지 않는다.
+작성 기준: **2026-09-26**. 2026-09-19부터 이어진 구현·검토 보고서, 고정 입력 비교, 후속 시제품과 현재 코드의 저장 플래그를 대조한 통합 문서다. 09-25까지의 J2/B/M/R 기록은 역사적 기준으로 보존하고, 09-26 Stage3 `EPHEMERAL_RUN_V1` 로컬 구현·선택 회귀 결과를 최신 상태로 덧붙인다. native Maker 과금 측정은 여전히 별도다.
 
 빠른 참조: [주요 전후 수치](#3-주요-구현-단계와-전후-수치) · [적용한 최적화](#4-적용한-최적화의-내용) · [미채택 후보](#5-채택하지-않았거나-보류한-후보) · [검증 범위](#6-검증으로-확인한-것과-남은-것) · [남은 목표](#8-분당-10-set까지-남은-거리)
 
 ## 1. 현재 결론
 
 - **목표:** 월드 기본 제공량에 의존하지 않고, **가장 빠른 정상 플레이의 출정 → 탐험 → 정산 → 확인 → 다음 출정 반복**에서 사용자당 Set 10크레딧/분 이하를 지향한다. 최초 요청의 10 미만 판정도 아직 통과하지 못했다. Get과 다른 비용 그룹은 각각 판정한다.
-- **탐험 체크포인트는 30초를 유지한다.** 60초 시험의 전체 Set 절감은 같은 반복 빈도에서 약 6~7%였고 Get 절감은 없었다. 복구 구간 확대에 비해 이득이 작아 채택하지 않았다.
+- **30초 체크포인트는 legacy/J2 경로에서 유지한다.** 60초 시험의 전체 Set 절감은 같은 반복 빈도에서 약 6~7%였고 Get 절감은 없어 간격 연장은 채택하지 않았다. Stage3 일반 정규 탐험은 별도 정책으로 ACTIVE 진행 자체를 영속화하지 않는다.
 - **이미 적용한 주요 변경:** 서버 메모리 진행과 주기 체크포인트, 불변 입력·기록 분리, 무손실 압축, 정산과 사실 처리의 원자 저장 통합, live 저널, 작은 계정 도메인 두 묶음, 완료 상세의 태그 조회다.
-- **마지막 고정본의 BOSS 연결 표본:** **Set 65 / Get 62 / Delete 5 / ListSorted 3 / List 1**. 최초 로그인은 별도 **28 Set / 47 Get**이며, 그 Get 중 21은 월드 시작 범위다.
+- **J2 기준 BOSS 연결 표본:** 최종 J2 candidate는 **Set 64 / Get 62 / Delete 4 / ListSorted 3 / List 1**이고 live 진행은 Set 17이었다. Stage3 focused host regression은 초기 checkpoint/archive writer와 일반 `AUTO_STEP/ACK` 저장을 각각 0회로 확인했다. 기존 기준본의 초기 checkpoint 6 SET + live 진행 17 SET을 제거하고 나머지 비용을 모두 그대로 둔 보수적 합성 상한은 **64 - 6 - 17 = 41 SET/사이클**이다. 이는 새 integrated full-flow 실측값이 아니다.
 - **분당 목표 달성은 미입증이다.** 위 합계는 호스트 비용 모델이다. 실제 최속 반복의 전체 시간과 플랫폼 과금 카운터를 함께 측정한 결과가 없다.
 - 최신 Set 집중 연구에서는 계정 저장 교체와 전체 저널 공유를 더 시험했지만 **추가 제품 Set 절감은 0**이었다. 정상 입력에서의 잠재 절감보다 cold 조회 지연·성장·마이그레이션·복구 구현의 부담이 컸다.
 
@@ -21,8 +21,8 @@
 
 - 서버 권위 검증, 계정 업무 직렬화, 필요한 원자 저장, 영수증·업무 ID 중복 지급 방지.
 - 필수 데이터 로드 실패와 불확실한 저장 결과 이후의 저장 차단.
-- 서버 메모리 소실 시 마지막 성공한 체크포인트로 같은 탐험 이어하기. 30초는 저장 **시도 주기**이며 지연·실패를 포함한 최대 되돌림 시간 보장이 아니다.
-- 정상 퇴장은 `UserLeaveEvent`에서 동기 저장. 일반 클라이언트 종료를 항상 서버 장애와 같은 되돌림으로 처리하지 않는다.
+- Stage3 일반 정규 탐험은 서버 메모리 소실/접속 종료 후 같은 판을 이어하지 않는다. ACTIVE 판은 미정산 보상 0·입장비 미환불로 종료하고, 이미 terminal인 지급권만 exact settlement draft/완료 상태로 보존한다. legacy/J2 저장본·writer-off·리그는 마지막 성공 checkpoint 복구를 유지한다.
+- 정상 퇴장은 `UserLeaveEvent`에서 terminal fence → 정상 정산 시도 → 남은 ACTIVE Ephemeral cleanup → 기존 dirty flush 순으로 처리한다.
 - 구 저장 형식 읽기, 마이그레이션 원본, 감사 기록, 결제 영수증 보관.
 
 서버·인스턴스·접속 소유권은 MSW에 맡긴다. 과거 보고서의 자체 계정 lease/TTL·세션 잠금 또는 플랫폼 내부 장애 재현 요구는 [2026-09-20 책임 경계](MSW_Responsibility_Boundary.md)가 우선한다. 해당 접근은 제거됐으며 다시 최적화 후보로 사용하지 않는다.
@@ -340,6 +340,17 @@ live 자동 탐험은 응답 후 1.25초와 0.1초 poll, 실제 전투 재생 �
 - tagged host 포트 차단은 기존 scoped helper 설치로 해소했고 frozen HEAD의 고정 BOSS 표본 `62 GET / 65 SET / 5 Delete / 3 ListSorted / 1 List`를 다시 얻었다. 모든 handle을 전역 장식해 나온 2167 SET 표본은 비교 불가능한 계측 오염으로 폐기했다.
 - 실제 정상 UI와 플랫폼 과금 카운터를 이용한 `<10 SET/user/min` 검증은 아직 수행하지 않았으므로 **UNMEASURED** 상태를 유지한다.
 
+### 2026-09-26 Stage3 Ephemeral 실행 결과
+
+- 일반 정규 수동·live 자동에 `EPHEMERAL_RUN_V1` thin header + same-connection Player Entity RAM 모델을 로컬 구현했다. `EPHEMERAL_EXPLORATION_WRITER` operational flag는 reader-first 배포를 위해 **기본 OFF**이며, `squad-league`는 현재 Stage3 writer 대상에서 제외해 legacy 경로를 유지한다.
+- 수동 일반 명령/replay ACK, auto `AUTO_STEP/AUTO_ACK_REPLAY/AUTO_LOAD`, takeover 예약은 Ephemeral 판에서 진행 DataStorage UoW를 열지 않는다. 출정은 entry 비용과 작은 header만 확정하며 initial frozen checkpoint/archive writer 호출 0을 focused regression으로 확인했다.
+- 같은 접속 AUTO→MANUAL은 current RAM → detached draft → PendingJobs header 제거 + ActiveRun header + Characters 제한을 **원자 commit 1경계**로 옮기고 성공 ACK 뒤에만 RAM 소유 모드를 바꾼다. 전체 session/가방/XP 본문 쓰기는 0이다. 재접속 후 takeover/resume은 지원하지 않는다.
+- 접속 종료/cold login은 terminal 지급권을 먼저 `manual-settlement-draft:<runId>` / `auto-settlement-draft:<jobId>`로 fence하고 정상 정산을 시도한 뒤, 남은 ACTIVE 판만 0보상·미환불로 정리한다. 로그인에서 active runtime을 재생성하지 않는다. 정리 표식은 private 진행을 노출하지 않고 UI의 1회 안내에만 사용한다.
+- Stage3 focused regression **12/12 PASS**, legacy takeover/cancel **4/4 PASS**, settlement evidence **10/10 PASS**, manual archive retry **12/12 PASS**. 기존 일부 대형 회귀는 현재 병행 변경으로 테스트 fixture의 `_PresentationCopyCatalogLogic` / `_LeagueApplicationSupportLogic` 의존이 빠져 `INPUT_DRIFT`로 차단되었다. Stage3 integrated 기존 lifecycle probe는 durable `liveCheckpoint`가 항상 존재한다고 가정해 `HARNESS_CONTRACT`로 중단되어 공용 probe를 소급 변경하지 않았다.
+- 경제성은 유효 J2 BOSS 기준 **64 SET/cycle**에서 Stage3가 직접 제거한 기존 initial checkpoint **6 SET**과 live progress **17 SET**만 차감해 **≤41 SET/cycle**의 보수적 host 상한을 얻는다(최소 23 SET, 약 35.94% 감소 영역). Stage3 dispatch small-header tier·terminal 정산의 추가 절감/증가는 이 숫자에 유리하게 끼워 넣지 않았다.
+- 따라서 Stage3는 “효과 없음” 후보가 아니며 유지 가치가 확인됐다. 다만 잔여 비용은 정산/계정 원자 저장이 지배하므로 RH/BL은 **다음 단계에서 잔여 병목만 대상으로 재검토할 가치가 있음**으로 분류한다. 이번 Stage3에서 바로 구조 확대하지 않는다.
+- 실제 정상 UI 시간과 native billing counter의 `<10 SET/user/min`은 여전히 **UNMEASURED / NOT PROVEN**이다.
+
 ## 9. 근거와 재개 위치
 
 ### 사람이 읽는 원본 보고서
@@ -371,7 +382,7 @@ live 자동 탐험은 응답 후 1.25초와 0.1초 poll, 실제 전투 재생 �
 
 ### 기획·구조 문서 반영 이력
 
-30초 체크포인트 단계에서는 GameDesignDocument·Architecture_Guide·StateMachine_Matrix와 관련 부록의 행동별 저장·복구 설명을 갱신했다. 코덱·저널·계정 묶음·태그 구현은 주로 Architecture_Guide와 부록 02의 저장 형식·원자성·참조 설명에 반영했다. 미채택 시제품과 30초 유지 결정은 해당 검토·도구 문서에 남겼다. 이번 통합 정리의 산출물은 이 문서와 운영 문서 안내 링크다.
+30초 체크포인트 단계의 문서는 역사적 J2/legacy 계약으로 보존한다. 2026-09-26 Stage3에서는 GameDesignDocument·Architecture_Guide·StateMachine_Matrix와 부록 02/10/17/18을 `EPHEMERAL_RUN_V1` 최신 정책에 맞춰 갱신하고, 기존 journal/inline/checkpoint 설명은 legacy reader/writer 호환으로 명시했다. 이번 실행 근거는 `db-set-stage3` evidence에 추가한다.
 
 [r01]: Reviews/2026-09-19/DB_Credit_Optimization_Implementation.md
 [r02]: Reviews/2026-09-19/DB_Credit_Play_Validation_Handoff.md

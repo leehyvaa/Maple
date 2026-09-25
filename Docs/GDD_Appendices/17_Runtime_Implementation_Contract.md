@@ -79,10 +79,10 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 - 파견 시 소대, dungeon, 지침과 경쟁 roster를 snapshot으로 고정한다. 완료 예정 시각을 기다리는 방식은 사용하지 않는다.
 - 화면을 닫거나 다른 메뉴로 이동해도 이미 시작한 서버 Job·정산 상태는 유지된다.
-- 시작 시 고정 snapshot과 RUNNING Job을 저장한다. LiveAutoExplorationApplicationLogic이 같은 탐험 core를 한 행동씩 실행하고 일반 진행은 서버 메모리 반영 뒤 공개 상태와 전투 기록을 전달한다. 변경분은 30초 주기·업무·퇴장 시 저장하고 종료·수동 전환·정산은 즉시 저장한다. 미확인 전투 동안 다음 행동은 차단된다. 접속 종료·화면 이탈 중에는 현재 상태에서 대기한다. 서버 장애 시 마지막 성공한 체크포인트로 돌아가 이어간다. 종료 및 재생 확인 후 CLAIMABLE 정산은 확정된 체크포인트를 사용한다.
-- 신규 자동 탐험은 `LIVE_JOURNAL_V1` 기준본과 결과 변경분을 사용한다. 8구간/총 8청크에서 재정리하고 인코딩 상한은 기존 분리 저장으로 전환한다. 출발 입력·진행·전투·정산 결과의 논리 값은 보존하며 미확인·누락 저장본을 재생성하지 않는다. 완료 상세의 구조 사전은 독립 보관하고 구형 Reader 및 ACK/7일 보관 수명을 유지한다.
+- Stage3 일반 정규 자동 탐험은 시작 UoW에서 비용과 `EPHEMERAL_RUN_V1` 작은 PendingJobs header만 저장하고 fixed snapshot/session/RNG/가방/replay는 같은 Player Entity RAM에 둔다. `AUTO_STEP`/`AUTO_ACK_REPLAY`/`AUTO_LOAD` 및 30초·다른 업무 저장은 일반 진행 본문을 쓰지 않는다. 미확인 전투 동안 다음 행동은 차단되며 화면 이탈만으로 접속이 끊기지 않으면 RAM에서 대기한다. 접속 종료 시 terminal을 먼저 fence/정산하고 남은 ACTIVE는 0보상·입장비 미환불로 종료한다. 새 접속에서 ACTIVE runtime을 복원하거나 재시뮬레이션하지 않는다.
+- `LIVE_JOURNAL_V1`·inline·분할 checkpoint는 legacy/J2 저장본, writer-off 및 현재 Stage3 대상 밖인 리그를 위한 호환 경로다. 기존 Reader/ACK/retention과 30초 저장 계약은 유지하며 Stage3 writer 활성화가 이 값을 삭제·변환하지 않는다.
 - 결과 수령은 정산과 RunHistory 반영을 한 번만 수행한다.
-- 신규 live 작업은 `AUTO_TAKEOVER`로 같은 run·고정 입력·HP·보급·화물을 수동 인계한다. 미확인 전투가 있으면 전환을 예약하고, 다른 ActiveRun이 있으면 거절한다. 리그 인계는 현재 경기 모드 변경까지 같은 UoW로 저장한다. live 미정산 작업 취소는 시작 에너지를 환불하지 않고 저장 성공 뒤 체크포인트를 정리하며, 기존 비-live 작업만 종전 시작 에너지 환불 규칙을 유지한다.
+- Stage3 신규 일반 live 작업은 `AUTO_TAKEOVER`로 같은 접속의 현재 RAM run·고정 입력·HP·보급·화물을 수동 인계한다. 미확인 전투 중 전환 의도는 RAM에만 예약한다. ACK 뒤 미종료 상태에서 PendingJobs 작은 header 제거·ActiveRun 작은 header·Characters 제한을 한 UoW로 저장하고 ACK 성공 후 RAM 모드를 바꾼다. 전체 세션 본문 저장·재접속 takeover는 없다. 리그는 이번 writer 대상이 아니므로 기존 인계 UoW를 유지한다. Stage3 미정산 취소는 시작 에너지를 환불하지 않고 작은 header/runtime만 정리한다.
 - 기존 자동 저장은 소대별 Job 구조로 migration한다.
 
 ## 6. 노드 활동
@@ -132,14 +132,14 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 ## 8. Client replay
 
-- 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. 확정 전투는 서버가 결과와 cue를 만들고 저장을 완료한 뒤 클라이언트에 공개한다. 수동은 `pendingBattle` 참조, 자동은 진행 체크포인트와 전투 이력으로 복구하며, 저장 실패 시 새 결과를 공개하지 않는다.
+- 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. Stage3 Ephemeral 수동은 확정 전투 결과·cue·pendingBattle/replay를 같은 Entity RAM에 원자적으로 게시하고 replay staging 실패 시 명령 전 runtime으로 복원한다. legacy 수동은 `pendingBattle` 저장 참조, legacy 자동은 진행 checkpoint/전투 이력으로 복구한다. terminal 보상 저장 실패 시 새 지급 결과를 공개하지 않는 계약은 두 형식 모두 같다.
 - `PlacementCombatPresenterLogic`이 56칸 보드의 아바타·몬스터, HP 바·수치, 아군 MP 바, 이동·공격·피격·사망·드롭을 표시한다. MP 숫자 텍스트는 표시하지 않는다.
 - HP 0에서는 HP 표시와 이동을 종료하고 배우는 마지막 충돌 위치에 유지한다. `DEATH`에서 기존 드롭을 한 번 시작하며 일반 몬스터는 `dieRuid`를 Onetime으로 재생한다(0.18초 유지 + 0.17초 페이드). 보스는 `SPAWN.boss`로 구분해 0.35초 유지 + 0.25초 페이드를 적용하며 사망 재생 배속은 최대 1.5배로 제한한다(최소 0.4초). 아군·라이벌 아바타는 메이플 기본 `Dead` 사망 동작을 재생한다(1초 유지 + 0.35초 페이드). 사망 시계는 네이티브 초기화 뒤 시작하며 배속·일시정지를 따른다. 동시 사망은 병렬 진행하고 `END`는 충돌 대기열과 모든 사망 연출 종료 뒤 승패 마감을 시작한다. 일반 승리 0.4초·보스 승리 0.6초·패배 1.1초 마감 후 완료 콜백을 한 번 전달하며 기존 후속 2초 대기는 더하지 않는다. 건너뛰기는 즉시 퇴장하고 화면 이탈은 진행 중인 사망을 취소한다.
 - 현재 보드 진입 시 기존 횡스크롤 배우·속도/복귀 조작을 숨긴다. 내부 재생 시간·배속 처리가 남아 있다고 숨긴 버튼을 현재 사용자 흐름으로 문서화하지 않는다.
 - `WINDUP`에서 시작한 공격을 같은 대상의 `ATTACK`에서 중복 시작하지 않는다. MP cue는 `SkillVisualData.skill_power_strike`의 동작과 대상 부착 이펙트를 재생한다.
 - 렌더 계층은 육각 칸 → 아군·몬스터 배우 → 드롭 → HP·전투 문구다. 드롭 표시 슬롯은 재사용하며 비활성/수량 0 표시는 비운다.
 - 완료 리플레이는 `BeginWithCompletion`으로 재생한다. 종료·화면 이탈 시 드래그·타이머·이동·스킬 이펙트·드롭·완료 콜백을 정리한다. 화면 이탈은 서버 명령 취소와 같지 않다.
-- 미확인 일반 전투는 재접속 시 저장된 기록을 처음부터 재생한다. `ACK_BATTLE_REPLAY`/`AUTO_ACK_REPLAY`는 대기만 해제하고 피해·화물을 다시 적용하지 않는다. 신규 공유 보스전의 권위 시간은 이 ACK·재생 배속·일시정지와 분리되어 서버 시계로 진행한다. 일반 전투의 확인 전 행동 잠금은 유지한다. UI 재시도·전환 요청 보존은 [부록 16](16_UI_Implementation_Spec.md#live-자동-탐험과-전투-재접속)을 따른다.
+- 미확인 일반 전투는 Stage3 Ephemeral에서는 같은 접속 RAM에서만 다시 보여 주며 접속 종료 뒤 ACTIVE run 자체를 재개하지 않는다. legacy 저장본은 재접속 시 저장된 기록을 처음부터 재생한다. `ACK_BATTLE_REPLAY`/`AUTO_ACK_REPLAY`는 대기만 해제하고 피해·화물을 다시 적용하지 않는다. 신규 공유 보스전의 권위 시간은 이 ACK·재생 배속·일시정지와 분리되어 서버 시계로 진행한다. 일반 전투의 확인 전 행동 잠금은 유지한다.
 - 클라이언트는 피해·target·RNG·승패를 다시 계산하지 않는다. 화면의 크기·자산·레이어 상세는 [부록 10 §6.9](10_Dungeon_Exploration_Details.md#69-현재-2d-표시와-후속-플랫폼-확장), UI 흐름은 [부록 16 §8](16_UI_Implementation_Spec.md#8-전투-화면)에 둔다.
 
 ## 9. 저장과 복구
@@ -149,13 +149,15 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 로그인 Registry는 DBManager가 전달한 유효성·로드 성공 조건을 실행 시작 전과 각 훅 완료 뒤 확인한다. 훅 저장 실패로 계정이 차단되면 뒤 훅과 autosave 등록·LOAD_OK를 생략하고 원래 terminal 실패를 유지한다. 훅 실행 중 RequestReady=false 자체는 실패가 아니다.
 - ProfileCode 저장소와 UserId 구주소 저장소의 일괄 조회·페이지 조회 오류에는 같은 서버 로드 재시도 정책을 적용한다. 크레딧 소진(1000005), 시도 상한, 비활성 대기 정책은 종료하며 부분 계정·payload 해석 오류를 자동 재시도하지 않는다.
 - setter는 dirty와 SaveGeneration을 증가시킨다.
-- checkpoint와 autosave는 변경된 논리 도메인을 선택한다. PlayerCore+Resources와 QuestProgress+AchievementProgress+GameplayFactOutbox 묶음 안의 미선택 멤버는 마지막 성공 저장본으로 채우며 현재 dirty 메모리를 함께 확정하지 않는다.
+- checkpoint와 autosave는 변경된 논리 도메인을 선택한다. Stage3 Ephemeral ACTIVE 진행은 PlayerRunState/PendingJobs의 서버 runtime과 분리되어 dirty 대상이 아니므로 30초 checkpoint와 다른 업무 저장에 진행 본문이 포함되지 않는다. legacy/J2 진행은 기존 선택 저장을 유지한다. PlayerCore+Resources와 QuestProgress+AchievementProgress+GameplayFactOutbox 묶음 안의 미선택 멤버는 마지막 성공 저장본으로 채우며 현재 dirty 메모리를 함께 확정하지 않는다.
 - 새 수동 `StartRun`은 사전 검증 이후, 이전 CLAIMED run과 연결된 미확인 리그 결과를 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 ActiveRun을 교체한다. 이미 메모리에서만 복구된 pendingSettlement도 포함하며 보존 저장 실패 시 기존 완료 run을 유지한다. 불확실한 네이티브 저장은 기존 계정 차단·재접속 재로드를 따른다.
 - Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 논리 도메인을 물리 키로 변환해 원자 저장한 뒤 전체 물리 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
-- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`는 묶음 변환 전 선택한 논리 키가 하나이며 영수증이 없는 `Resources`의 AUDIO_SETTINGS/DISPLAY_SETTINGS/MUTATION_CONFIG와 `PendingJobs`의 SCOUT_PREFERENCE/AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER와 `ActiveRun`의 MANUAL_COMMAND를 단일 값 Batch로 저장한다. Resources 단독 변경의 물리 값은 PlayerCore 묶음이고, 미선택 PlayerCore는 확정본을 유지한다. 경제 이력 changeCount=0과 운영 영수증 없음도 필수다. 수동 명령의 진행·RNG·화물·버전·중복 방지 표식은 한 값에 함께 확정하며 취소·환불·정산은 제외한다. AUTO_TAKEOVER의 한 키 경로는 미확인 전투의 전환 예약뿐이며 실제 인계는 PendingJobs·ActiveRun·Characters(+League)의 Transact를 유지한다. 같은 전투에 이미 전환을 예약한 반복 요청은 버전/ActiveRun 검증 후에만 no-op 응답한다. 다른 이유·키·추가 참여자·유료 영수증은 Transact다. 단일 Batch에도 전체 ACK·generation 대조·불확실 결과 차단과 UoW 메모리 복원을 동일하게 적용한다. 요청자가 저장 모드를 선택할 수 없으며 정산·지급 원자성은 완화하지 않는다.
+- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`의 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER/MANUAL_COMMAND 허용 사유는 legacy/J2 저장 진행에 대한 호환 최적화다. Stage3 Ephemeral 일반 진행과 전환 예약은 저장을 열지 않는다. 실제 Stage3 takeover는 PendingJobs 작은 header 제거·ActiveRun 작은 header·Characters(+필요 참가 제한)의 UoW이며, 정산·지급·입장 비용은 기존 원자 저장과 불확실 결과 차단을 그대로 사용한다.
 - UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
 - 13개 payload 소유자는 공유 읽기 캐시 `GetData()`와 분리된 명령 사본 `CreateWorkingCopy()`를 제공한다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 자격 검사 전에 공유 캐시의 주기·milestone을 계산하며, UoW 시작 전 거절에는 rollback이 실행되지 않는다. 이후 `BuildSnapshot`은 재계산 변화가 없으면 `Store`를 생략할 수 있다. 저장된 진행·facts·core에서 파생한 캐시 계산과 실제 수령의 `Store`·UoW Commit을 구분한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
-- UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave()`를 호출한다. Closing으로 신규 작업을 차단한 뒤 진행 중 계정 작업·저장·bootstrap을 최대 30초 기다리고 남은 dirty key를 재수집해 최종 저장한다. timeout·최종 저장 실패는 오류로 기록하며, 이미 진행 중인 요청을 취소했다고 처리하지 않는다. 강제 종료의 저장 보장으로 해석하지 않는다.
+- UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave()`를 호출한다. Closing으로 신규 작업을 차단하고 진행 중 계정 작업·저장·bootstrap을 drain한 뒤, Stage3 terminal runtime은 exact settlement draft/header로 fence하여 정상 정산을 시도한다. 그 다음 남은 ACTIVE Ephemeral manual/auto만 0보상·입장비 미환불로 header/Characters 제한을 원자 정리하고 RAM을 해제한다. 마지막으로 기존 dirty key를 재수집해 저장한다. terminal fence·abandon 저장 실패는 unsafe save 차단으로 fail closed하며 강제 종료의 플랫폼 저장 보장으로 해석하지 않는다.
+
+- `EPHEMERAL_EXPLORATION_WRITER`는 operational flag로 선언하되 기본값은 `false`다. reader/login cleanup/legacy reader를 먼저 배포한 뒤 writer를 켜는 reader-first 순서를 사용하며, flag OFF 또는 `squad-league`는 신규 시작도 기존 checkpoint writer로 돌아간다.
 - 물리 success key를 그 쓰기에서 선택한 논리 도메인으로 매핑한 뒤 저장 당시 generation도 일치할 때만 dirty를 해제한다. timeout·불완전 ACK는 확정본 cache를 갱신하지 않고 기존 안전 차단을 유지한다.
 - `LIVE_INLINE_V1/V2/V3` reader는 항상 유지하고 writer만 `InlineSessionWritesEnabled`로 제어한다(기본 true). V2는 정확히 같은 고정 입력을, V3는 누적 의사결정·완료 파티 전투 기록도 별도 불변 본문으로 분리한다. 기록은 잘라내거나 재시뮬레이션하지 않으며 8구간/총 8청크 한도를 넘으면 새 전체 본문으로 합친다. 선택한 inline 원문은 다른 모든 작업을 포함한 최종 PendingJobs 한 값과 같이 커밋하며, 저장 확인 전에는 이전 저장본이 참조하는 본문을 삭제하지 않는다. 일반 진행 결과는 서버 메모리에서 응답한다. 소유 저장 제출 전 실패는 그 호출에서 만든 미게시 본문만 정리한다. 실제 native 제출 여부의 서버 로컬 객체 witness는 정리 판단에만 사용하며 인스턴스 간 fencing 증거가 아니다. 제출 이후 timeout/불완전 ACK/예외는 본문을 보존하고 기존 안전 차단으로 처리한다. 다른 작업 때문에 owner가 커지면 inline 본문들을 먼저 불변 main으로 외부화한 뒤 owner를 확정하며 세대가 바뀐 초안으로 덮어쓰지 않는다.
 - DataStorage를 전투 내부 tick·렌더링 OnUpdate·짧은 animation timer에서 직접 호출하지 않는다. 자동 `AUTO_STEP`은 서버 탐험 행동 단위 요청으로, 일반 행동 상태는 메모리에 반영하고 변경분을 주기 체크포인트에 저장한다. 저장 참조와 크기 제한은 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
