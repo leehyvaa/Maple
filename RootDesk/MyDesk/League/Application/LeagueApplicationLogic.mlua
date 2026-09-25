@@ -15,29 +15,12 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveDomains(Entity owner)
-		-- Collects every component one league use case needs, or nil when the account is not loaded.
-		local league = owner:GetComponent("script.PlayerLeagueComponent")
-		local core = owner:GetComponent("script.PlayerCoreDataComponent")
-		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local squads = owner:GetComponent("script.SquadDataComponent")
-		local pendingJobs = owner:GetComponent("script.PendingJobComponent")
-		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local runState = owner:GetComponent("script.PlayerRunStateComponent")
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		if league == nil or core == nil or characters == nil or squads == nil or pendingJobs == nil
-			or inventory == nil or runState == nil or resources == nil then
-			return nil
-		end
-		return { league = league, core = core, characters = characters, squads = squads,
-			pendingJobs = pendingJobs, inventory = inventory, runState = runState,
-			resources = resources }
+		return _LeagueApplicationSupportLogic:ResolveDomains(owner)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveProfile(table domains)
-		-- Resolves the account's expedition name and mark, substituting the fallback mark when
-		-- first-play setup has not run yet so no standings row renders without a crest.
-		return _ExpeditionProfileDomainLogic:ResolveDisplay(domains.core:GetExpeditionProfile())
+		return _LeagueApplicationSupportLogic:ResolveProfile(domains)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -273,9 +256,7 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ResolveProgressMode(table pendingMatch)
-		-- Reads the stored progress mode, defaulting matches recorded before the mode existed to MANUAL.
-		local mode = pendingMatch ~= nil and tostring(pendingMatch.progressMode or "") or ""
-		return mode == "AUTO" and "AUTO" or "MANUAL"
+		return _LeagueApplicationSupportLogic:ResolveProgressMode(pendingMatch)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -440,62 +421,12 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveSettlementTarget(Entity owner, string expectedMode)
-		-- Resolves the open league entry only when it belongs to the settling progress stack, so a
-		-- manual claim never scores an auto entry (or the reverse) with the wrong performance metrics.
-		local domains = self:ResolveDomains(owner)
-		if domains == nil then
-			return { ok = false, answer = self:Failure("LEAGUE_DOMAIN_MISSING") }
-		end
-		local data = domains.league:GetData()
-		if data == nil or data.pendingMatch == nil or data.pendingMatch.active ~= true then
-			return { ok = false, answer = { ok = true, code = "LEAGUE_NO_PENDING_MATCH" } }
-		end
-		local progressMode = self:ResolveProgressMode(data.pendingMatch)
-		if progressMode ~= expectedMode then
-			log("DE-LEAGUE SETTLE_MODE_MISMATCH pending=" .. progressMode
-				.. " settling=" .. tostring(expectedMode))
-			return { ok = false, answer = { ok = true, code = "LEAGUE_MATCH_MODE_MISMATCH" } }
-		end
-		return { ok = true, domains = domains, data = data }
+		return _LeagueApplicationSupportLogic:ResolveSettlementTarget(owner, expectedMode)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SettleMatch(Entity owner, string runId, table claimResult, string clientActionId)
-		-- Scores the matching completed run from persisted facts, including retries with a reduced claim response.
-		local target = self:ResolveSettlementTarget(owner, "MANUAL")
-		if not target.ok then
-			return target.answer
-		end
-		local pending = target.data.pendingMatch
-		local runData = target.domains.runState:GetData()
-		local run = runData ~= nil and runData.run or nil
-		local membersMatch = pending ~= nil and type(pending.memberIds) == "table"
-			and run ~= nil and type(run.memberIds) == "table" and #pending.memberIds == #run.memberIds
-		if membersMatch then
-			for index, memberId in ipairs(pending.memberIds) do
-				if run.memberIds[index] ~= memberId then
-					membersMatch = false
-					break
-				end
-			end
-		end
-		local expectedStartActionId = pending ~= nil and tostring(pending.clientActionId or "") .. "-run" or ""
-		local matches = runId ~= nil and runId ~= "" and runData ~= nil and run ~= nil
-			and runData.state == "CLAIMED" and run.state == "CLAIMED" and tostring(run.runId or "") == runId
-			and type(run.settlement) == "table" and run.settlement.state == "COMPLETE"
-			and type(run.settlement.cargo) == "table"
-			and tostring(run.squadId or "") == tostring(pending.squadId or "")
-			and tostring(run.dungeonId or "") == tostring(pending.dungeonId or "")
-			and expectedStartActionId ~= "-run" and tostring(run.startActionId or "") == expectedStartActionId
-			and membersMatch
-		if not matches then
-			log_warning("DE-LEAGUE SETTLE_RUN_MISMATCH run=" .. tostring(runId)
-				.. " actual=" .. tostring(run ~= nil and run.runId or "nil"))
-			return self:Failure("LEAGUE_MATCH_RUN_MISMATCH")
-		end
-		return self:ApplyMatchSettlement(target.domains, target.data, runId,
-			_LeagueProjectionSupportLogic:BuildRunSummary({
-				run = target.domains.runState:BuildClientRun(run), cargo = run.settlement.cargo }), clientActionId)
+		return _LeagueApplicationSupportLogic:SettleMatch(owner, runId, claimResult, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -551,98 +482,13 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PreserveClaimedRunBeforeDispatch(Entity owner)
-		-- Persists an unacknowledged league result before a new manual run replaces its recovery source.
-		local runState = owner:GetComponent("script.PlayerRunStateComponent")
-		local runData = runState ~= nil and runState:GetData() or nil
-		local run = runData ~= nil and runData.run or nil
-		if runData == nil or runData.state ~= "CLAIMED" or type(run) ~= "table" then
-			return { ok = true, code = "OK" }
-		end
-		local league = owner:GetComponent("script.PlayerLeagueComponent")
-		if league == nil then return self:Failure("LEAGUE_DOMAIN_MISSING") end
-		local data = league:GetData()
-		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
-		local pending = data.pendingMatch
-		if pending ~= nil and pending.active == true and self:ResolveProgressMode(pending) == "MANUAL"
-			and tostring(run.startActionId or "") == tostring(pending.clientActionId or "") .. "-run" then
-			local recovered = self:SettleMatch(owner, run.runId, {}, runData.lastActionId or "")
-			if not recovered.ok then return recovered end
-			data = league:GetData()
-		end
-		if tostring(data.lastSettledRunId or "") ~= tostring(run.runId or "")
-			or not league:HasPendingSettlement(data) then
-			return { ok = true, code = "OK" }
-		end
-		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-		if manager == nil or not manager:SaveDomainsAtomicAndWait(
-			{ _PersistenceDomainRegistryLogic.LeagueKey }, "LEAGUE_BEFORE_MANUAL_DISPATCH") then
-			-- Keep both the CLAIMED run and dirty settlement intact so the same request can retry.
-			return self:Failure("SAVE_FAILED")
-		end
-		log("DE-LEAGUE CLAIMED_RUN_PRESERVED run=" .. tostring(run.runId))
-		return { ok = true, code = "OK" }
+		return _LeagueApplicationSupportLogic:PreserveClaimedRunBeforeDispatch(owner)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyMatchSettlement(table domains, table data, string runId, table summary,
 			string clientActionId)
-		-- Resolves both dungeon matches of the round and advances the season from one normalized summary.
-		local pending = data.pendingMatch
-		local scoreBreakdown = _LeagueMatchDomainLogic:BuildPerformanceScoreBreakdown(summary)
-		local score = scoreBreakdown.total
-		local season = data.season
-		local applied = nil
-		if pending.phase == "PLAYOFF" then
-			applied = _LeagueSeasonDomainLogic:ApplyPlayoffMatch(season, score)
-		else
-			applied = _LeagueSeasonDomainLogic:ApplyRegularRound(season, score)
-		end
-		if not applied.ok then
-			domains.league:SetPendingMatch(data, nil)
-			domains.league:Store(data)
-			return self:Failure(applied.code)
-		end
-		domains.league:SetPendingMatch(data, nil)
-		local completion = _LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
-		if not completion.ok then
-			domains.league:Store(data)
-			return self:Failure(completion.code)
-		end
-		data.lastSettledRunId = runId or ""
-		data.lastSettledActionId = clientActionId or ""
-		local settlementId = "S" .. tostring(season.seasonIndex or 1) .. ":" .. tostring(pending.phase or "REGULAR")
-			.. ":R" .. tostring(applied.roundIndex or 1)
-		local settlement = {
-			active = true,
-			schemaVersion = 1,
-			settlementId = settlementId,
-			seasonIndex = season.seasonIndex or 1,
-			tierId = season.tierId or "",
-			phase = pending.phase or "REGULAR",
-			roundIndex = applied.roundIndex or 1,
-			playerTeamIndex = season.playerTeamIndex or 1,
-			playerEntries = applied.playerEntries or {},
-			otherEntries = applied.otherEntries or {},
-			beforeStandings = applied.beforeStandings or {},
-			afterStandings = applied.afterStandings or {},
-			postSettlementPhase = season.phase or "REGULAR",
-			playerScoreBreakdown = scoreBreakdown,
-			outcome = season.outcome ~= nil and {
-				classification = season.outcome.classification or "STAYED",
-				rank = season.outcome.rank or 0,
-				playoffRank = season.outcome.playoffRank or 0,
-				nextTierId = season.outcome.nextTierId or ""
-			} or nil
-		}
-		domains.league:SetPendingSettlement(data, settlement)
-		domains.league:Store(data)
-		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, _UtcSchedulePolicyLogic:NowUtcMs(), self:ResolveProfile(domains))
-		log("DE-LEAGUE MATCH_SETTLED run=" .. tostring(runId)
-			.. " mode=" .. self:ResolveProgressMode(pending)
-			.. " phase=" .. tostring(pending.phase) .. " score=" .. tostring(score)
-			.. " placement=" .. tostring(season.lastMatch ~= nil and season.lastMatch.placement or 0)
-			.. " settlementId=" .. tostring(settlementId))
-		return { ok = true, code = "OK", league = view }
+		return _LeagueApplicationSupportLogic:ApplyMatchSettlement(domains, data, runId, summary, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")

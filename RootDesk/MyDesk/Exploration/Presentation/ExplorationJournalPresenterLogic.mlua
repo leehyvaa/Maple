@@ -213,7 +213,8 @@ script ExplorationJournalPresenterLogic extends Logic
 				for _, item in ipairs(details.rows or {}) do
 					local formatted = self:FormatRow({ nodeId = row.nodeId, kind = row.kind, details = { rows = { item } } })
 					local prefix = tostring(row.nodeId or "?") .. " - " .. self:Copy("action." .. string.lower(row.kind)) .. " · "
-					self:AppendJournalLine(rows, row.nodeId, row.kind, ((item.quantity or 0) < 0 and "손실: " or "") .. string.sub(formatted, #prefix + 1))
+					self:AppendJournalLine(rows, row.nodeId, row.kind, ((item.quantity or 0) < 0
+						and _PresentationCopyCatalogLogic:Text("ui.manual.journal.loss_prefix") or "") .. string.sub(formatted, #prefix + 1))
 				end
 			else table.insert(rows, row) end
 		end

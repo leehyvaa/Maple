@@ -2,6 +2,30 @@
 script ExplorationBattleReplayPersistenceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table PrepareEphemeral(Entity owner, PlayerRunStateComponent runState, table result, string runId)
+		-- Stage presentation replay only in this Player Entity. Disconnect intentionally discards it with the run.
+		if not result.ok or not result.mutated or result.replay == nil or result.replay.preparation == true then
+			return { ok = true, code = "OK" }
+		end
+		local data = runState:CreateEphemeralRuntimeWorkingCopy(runId)
+		if data == nil or type(data.run) ~= "table" or data.run.runId ~= runId then
+			return { ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE" }
+		end
+		local battleId = _UtilLogic:NewGuid()
+		local replay = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(result.replay)
+		if replay == nil then return { ok = false, code = "BATTLE_REPLAY_INVALID" } end
+		data.run.pendingBattle = { battleId = battleId, storageModel = "EPHEMERAL_RUN_V1" }
+		if not runState:ReplaceEphemeralRuntimeData(runId, data) then return { ok = false, code = "EPHEMERAL_RUNTIME_INVALID" } end
+		if runState._T == nil then runState._T = {} end
+		runState._T.ephemeralBattleReplays = runState._T.ephemeralBattleReplays or {}
+		runState._T.ephemeralBattleReplays[runId] = { battleId = battleId, replay = replay }
+		result.run = runState:BuildClientRun(data.run)
+		result.pendingBattleId = battleId
+		log("DE-BATTLE EPHEMERAL_REPLAY_STAGED run=" .. runId .. " battle=" .. battleId)
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Prepare(Entity owner, PlayerRunStateComponent runState, table result)
 		-- Saves immutable presentation data before the transaction publishes the combat outcome.
 		if not result.ok or not result.mutated or result.replay == nil or result.replay.preparation == true then
@@ -46,6 +70,12 @@ script ExplorationBattleReplayPersistenceLogic extends Logic
 			return { ok = true, code = "OK" }
 		end
 		local profileCode = owner ~= nil and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode or ""
+		local ephemeral = runtime ~= nil and runtime.ephemeralBattleReplays ~= nil
+			and runtime.ephemeralBattleReplays[run.runId] or nil
+		if pending.storageModel == "EPHEMERAL_RUN_V1" and ephemeral ~= nil
+			and ephemeral.battleId == pending.battleId and type(ephemeral.replay) == "table" then
+			return { ok = true, code = "OK", replay = _MasterDataValueLogic:CopyValue(ephemeral.replay) }
+		end
 		local buffered = runtime ~= nil and runtime.bufferedBattleReplay or nil
 		if buffered ~= nil and buffered.profileCode == profileCode and buffered.runId == run.runId
 			and buffered.battleId == pending.battleId and buffered.storageKey == pending.storageKey then
@@ -102,7 +132,8 @@ script ExplorationBattleReplayPersistenceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Retire(Entity owner, string storageKey, boolean deferred)
-		-- A buffered ACK must not delete a replay still referenced by the last durable ActiveRun.
+			-- A buffered ACK must not delete a replay still referenced by the last durable ActiveRun.
+			if storageKey == nil or storageKey == "" then return end
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
 		local buffered = runState._T.bufferedBattleReplay
 		if buffered ~= nil and buffered.storageKey == storageKey and buffered.needsSave == true then return end

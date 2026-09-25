@@ -8,7 +8,7 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportApplyManualCommand(table dataIn, Entity ownerEntity, PlayerRunStateComponent runState, string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+	method table SupportApplyManualCommand(table dataIn, Entity ownerEntity, PlayerRunStateComponent runState, string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId, table placementCells)
 		local data = dataIn
 		-- Applies a versioned Phase 7 command to the Player-owned ActiveRun only.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
@@ -146,8 +146,8 @@ script PlayerRunStateSupportLogic extends Logic
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(data.run.manual, playerParty.nodeId)
 		data.run.manual.currentNodeType = currentNode ~= nil and currentNode.nodeType or "UNKNOWN"
 		data.run.currentNodeId = playerParty.nodeId
-		local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode,
-			percentCap, percentFull, bpFull, rewardWindowBefore, rewardWindowSourceKind)
+			local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode,
+				percentCap, percentFull, bpFull, rewardWindowBefore, rewardWindowSourceKind, placementCells)
 		if replayResult.ok ~= true then
 			return replayResult
 		end
@@ -169,10 +169,10 @@ script PlayerRunStateSupportLogic extends Logic
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(manual, playerParty.nodeId)
 		local applied = { ok = true, code = "OK", run = manual, stopReason = "RIVAL_REPLAY" }
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-		local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode,
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"),
-			bpFull, nil, nil)
+			local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode,
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"),
+				bpFull, nil, nil, nil)
 		if replayResult.ok ~= true then
 			return replayResult
 		end
@@ -658,7 +658,7 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportHandleManualCombatReplay(table dataIn, PlayerRunStateComponent runState, table appliedIn, table playerPartyIn, table currentNode, integer percentCap, integer percentFull, integer bpFull, table rewardWindowBefore, string rewardWindowSourceKind)
+	method table SupportHandleManualCombatReplay(table dataIn, PlayerRunStateComponent runState, table appliedIn, table playerPartyIn, table currentNode, integer percentCap, integer percentFull, integer bpFull, table rewardWindowBefore, string rewardWindowSourceKind, table placementCells)
 		local data, applied, playerParty = dataIn, appliedIn, playerPartyIn
 		local replay = nil
 		if applied.stopReason == "BOSS_SESSION_WAITING" then
@@ -696,7 +696,7 @@ script PlayerRunStateSupportLogic extends Logic
 		if applied.stopReason == "REPLAY" and (data.run.manual.preparedCombat == nil
 			or data.run.manual.preparedCombat.confirmed ~= true) then
 			local encounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
-			local snapshots = runState:BuildCurrentBattleSnapshots(playerParty, nil)
+			local snapshots = runState:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
 			if not snapshots.ok then return snapshots end
 			local state = _HeadlessCombatLogic:InitializeBattleState(snapshots.snapshots, encounter, data.run.seed + data.run.manual.turn)
 			if state == nil or state.invalid then return runState:Failure("COMBAT_PREVIEW_INVALID", data.version) end
@@ -738,7 +738,7 @@ script PlayerRunStateSupportLogic extends Logic
 			local combatEncounter = data.run.manual.preparedCombat ~= nil and data.run.manual.preparedCombat.encounter
 				or self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
 			local battleSeed = data.run.seed + data.run.manual.turn
-			local snapshotResult = runState:BuildCurrentBattleSnapshots(playerParty, nil)
+				local snapshotResult = runState:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
 			if not snapshotResult.ok then return { ok = false, code = snapshotResult.code, version = data.version } end
 			local prepared = data.run.manual.preparedCombat
 			if prepared ~= nil and prepared.confirmed == true then
@@ -858,10 +858,10 @@ script PlayerRunStateSupportLogic extends Logic
 		local node = _ManualExplorationLogic:GetNodeForRun(data.run.manual, party.nodeId)
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		log("DE-PLACEMENT SERVER_START cells=" .. tostring(cells[1]) .. "," .. tostring(cells[2]) .. "," .. tostring(cells[3]))
-		local result = self:SupportHandleManualCombatReplay(data, runState, prepared.applied, party, node,
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"), bpFull,
-			prepared.rewardWindowBefore, prepared.rewardWindowSourceKind)
+			local result = self:SupportHandleManualCombatReplay(data, runState, prepared.applied, party, node,
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"), bpFull,
+				prepared.rewardWindowBefore, prepared.rewardWindowSourceKind, cells)
 		if not result.ok then prepared.confirmed = false return result end
 		data.run.manual.preparedCombat = nil
 		self:SupportFinalizeManualCommandSettlement(data, result.applied, bpFull)

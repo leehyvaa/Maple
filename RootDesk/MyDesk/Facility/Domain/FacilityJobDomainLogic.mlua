@@ -20,18 +20,7 @@ script FacilityJobDomainLogic extends Logic
 			return { durationMs = config.durationMs, costs = base.costs, goldCost = base.goldCost or 0, refundRate = base.refundRate }
 		end
 		if kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" then
-			local light = kind == "HEAL_LIGHT"
-			local base = self:GetJobRule(kind)
-			local baseDuration = base.durationMs
-			local lv = state.facilities.clinic
-			local config = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(lv)
-			if config == nil then return nil end
-			local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
-			if basisPoints <= 0 then return nil end
-			local duration = math.ceil((baseDuration * config.clinicDurationBp / basisPoints) / config.clinicRoundMs)
-				* config.clinicRoundMs
-			-- Native JSONEncode rejects nested empty tables; the ledger ignores this schema marker.
-			return { durationMs = duration, costs = { schemaVersion = 1 }, goldCost = 0, refundRate = 0 }
+			return _FacilityTrainingPolicyLogic:ResolveClinicJobRule(kind, state.facilities.clinic)
 		end
 		if kind == "PROMOTE" then
 			if character == nil then

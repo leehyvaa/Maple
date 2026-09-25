@@ -20,25 +20,30 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string InjuryText(table defeat)
 		-- Describes committed injuries, never treating combat HP zero as an injury roll.
-		if defeat == nil or defeat.injuryResolved ~= true then return "부상 결과는 탐험 정산에서 확인할 수 있습니다." end
+		if defeat == nil or defeat.injuryResolved ~= true then
+			return _PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.injury_settlement")
+		end
 		local injured = {}
 		for _, person in ipairs(defeat.members or {}) do
 			if person.severity == "LIGHT" or person.severity == "HEAVY" then
-				table.insert(injured, tostring(person.displayName or "탐험대원") .. " "
-					.. (person.severity == "HEAVY" and "중상" or "경상")
-					.. (person.newInjury == true and " (이번 전투)" or " (기존 부상)"))
+				table.insert(injured, tostring(person.displayName
+					or _PresentationCopyCatalogLogic:Text("ui.manual.projection.member_fallback")) .. " "
+					.. _PresentationCopyCatalogLogic:Text(person.severity == "HEAVY" and "ui.maintenance.025" or "ui.maintenance.024")
+					.. _PresentationCopyCatalogLogic:Text(person.newInjury == true
+						and "ui.manual.combat_outcome.injury_new" or "ui.manual.combat_outcome.injury_existing"))
 			end
 		end
-		return #injured > 0 and ("부상: " .. table.concat(injured, " · ")) or "부상자 없음"
+		return #injured > 0 and (_PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.injury_prefix")
+			.. table.concat(injured, " · ")) or _PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.no_injury")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string NextActionText(table defeat)
 		-- Distinguishes a lost encounter from the expedition's forced exit.
-		if defeat == nil then return "전투 분석에서 대원별 전투 기록을 확인할 수 있습니다." end
-		if defeat.routed == true then return "탐험대가 패퇴했습니다. 정산에서 부상과 회수 물자를 확인하세요." end
-		if defeat.blocked == true then return "물러날 빈 노드가 없습니다. 대원 상태를 확인하고 다음 행동을 선택하세요." end
-		return "" .. tostring(defeat.destination or "") .. " 노드로 후퇴합니다. 대원 상태를 확인하고 탐험을 이어가세요."
+		if defeat == nil then return _PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.analysis_hint") end
+		if defeat.routed == true then return _PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.routed") end
+		if defeat.blocked == true then return _PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.blocked") end
+		return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.retreat"), tostring(defeat.destination or ""))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -170,9 +175,11 @@ script ManualCombatOutcomePresenterLogic extends Logic
 			if self.Seen[pending.key] ~= true then
 				self.Seen[pending.key] = true
 				if isvalid(self.Notice) then
-					local text = pending.defeat ~= nil and self:InjuryText(pending.defeat) or "잃은 물자를 탐험 로그에서 확인하세요."
+					local text = pending.defeat ~= nil and self:InjuryText(pending.defeat)
+						or _PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.loss_log")
 					self.Notice:GetChildByName("Text").TextGUIRendererComponent.Text = pending.defeat ~= nil
-						and ("전투 패배 · " .. text .. "\n" .. self:NextActionText(pending.defeat)) or text
+						and (_PresentationCopyCatalogLogic:Text("ui.combat.placement.defeat") .. " · " .. text
+							.. "\n" .. self:NextActionText(pending.defeat)) or text
 					self.Notice.Enable = true self.Notice.CanvasGroupComponent.GroupAlpha = 1
 					self.NoticeRemaining = 5
 					log("DE-LOSS INJURY_NOTICE text=" .. text)

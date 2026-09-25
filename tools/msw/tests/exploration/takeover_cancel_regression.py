@@ -36,6 +36,7 @@ for name,methods in {
  'PlayerRunStateComponent':{'GetData','CreateWorkingCopy','RestorePayload','ReplaceData','EncodeData','Success','BuildClientRun','ValidatePayload','ValidateRunMemberIds','IsNonNegativeInteger'},
  'PlayerLeagueComponent':{'CreateWorkingCopy','RestorePayload','ReplaceData'},
  'CharacterDataComponent':{'SetRunLock'},
+ 'LeagueApplicationSupportLogic':{'Failure','ResolveDomains','ResolveProfile','ResolveProgressMode','ResolveSettlementTarget','SettleMatch','ApplyMatchSettlement','PreserveClaimedRunBeforeDispatch'},
  'LeagueApplicationLogic':{'PreserveClaimedRunBeforeDispatch'},
  'AsyncSnapshotLogic':{'CopyValue'},
  'MasterDataValueLogic':{'CopyJsonSafe'},
@@ -125,8 +126,8 @@ end
 function assertTakeoverPayloads(expected)
  for key,value in pairs(takeoverPayloads()) do assert(value==expected[key],"payload mismatch: "..key) end
 end
-local actualPreserve=_LeagueApplicationLogic.PreserveClaimedRunBeforeDispatch
-function _LeagueApplicationLogic:PreserveClaimedRunBeforeDispatch(owner)
+local actualPreserve=_LeagueApplicationSupportLogic.PreserveClaimedRunBeforeDispatch
+function _LeagueApplicationSupportLogic:PreserveClaimedRunBeforeDispatch(owner)
  preserveCalls=preserveCalls+1
  local result=actualPreserve(self,owner)
  if failureMode=="PRESERVE" then

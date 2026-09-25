@@ -237,6 +237,150 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table EnsureEphemeralAutoRuntimeState()
+		if self._T == nil then self._T = {} end
+		if self._T.ephemeralAutoRuns == nil then self._T.ephemeralAutoRuns = {} end
+		if self._T.ephemeralAutoDrafts == nil then self._T.ephemeralAutoDrafts = {} end
+		return self._T
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEphemeralAutoHeader(table job)
+		return type(job) == "table" and job.storageModel == "EPHEMERAL_RUN_V1"
+			and job.jobType == "AUTO_EXPLORATION" and job.liveAuto == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateEphemeralAutoHeader(table job)
+		if not self:IsEphemeralAutoHeader(job) or type(job.jobId) ~= "string" or job.jobId == ""
+			or type(job.version) ~= "number" or job.version < 1 or job.version % 1 ~= 0
+			or type(job.snapshot) ~= "table" or type(job.snapshot.squadId) ~= "string" or job.snapshot.squadId == ""
+			or type(job.snapshot.memberIds) ~= "table" or type(job.result) ~= "table"
+			or job.originMode ~= "LIVE_AUTO" or job.currentMode ~= "LIVE_AUTO"
+			or type(job.headerRevision) ~= "number" or job.headerRevision < 1 or job.headerRevision % 1 ~= 0 then
+			return false
+		end
+		local allowedState = job.state == "RUNNING" or job.state == "CLAIMABLE" or job.state == "SETTLEMENT"
+		if not allowedState or #job.snapshot.memberIds ~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+			return false
+		end
+		local seen = {}
+		for index, memberId in ipairs(job.snapshot.memberIds) do
+			if index < 1 or type(memberId) ~= "string" or memberId == "" or seen[memberId] then return false end
+			seen[memberId] = true
+		end
+		-- Stage3 headers are identity/settlement fences only; live progress must never leak into persistence.
+		for _, forbidden in ipairs({ "seed", "liveCheckpoint", "dispatchSnapshot", "strategyPlan",
+			"nextStepUtcMs", "pendingBattleId", "lastLiveAction", "takeoverRequested", "memberIds" }) do
+			if job[forbidden] ~= nil then return false end
+		end
+		if (job.dispatchStorageKey or "") ~= "" then return false end
+		if job.state == "SETTLEMENT" then
+			if job.result.status ~= "COMPLETE" or (job.snapshotStorageKey or "") == "" then return false end
+		elseif job.result.status ~= "PENDING" then
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEphemeralAutoHeader(table jobIn)
+		local job = jobIn
+		if type(job) ~= "table" or type(job.jobId) ~= "string" or job.jobId == ""
+			or type(job.snapshot) ~= "table" then return nil end
+		local memberIds = _MasterDataValueLogic:CopyJsonSafe(job.snapshot.memberIds or job.memberIds or {})
+		if memberIds == nil then return nil end
+		local result = { status = type(job.result) == "table" and (job.result.status or "PENDING") or "PENDING" }
+		if job.state == "SETTLEMENT" and type(job.result) == "table" and job.result.status == "COMPLETE" then
+			result = _MasterDataValueLogic:CopyJsonSafe(job.result) or result
+			result.replay = nil
+		end
+		return {
+			schemaVersion = 1, storageModel = "EPHEMERAL_RUN_V1", jobId = job.jobId,
+			jobType = "AUTO_EXPLORATION", liveAuto = true, state = job.state or "RUNNING",
+			dungeonId = job.dungeonId or "", dungeonName = job.dungeonName or "",
+			dungeonGrade = job.dungeonGrade or "", dungeonTheme = job.dungeonTheme or "",
+			nodeMapId = job.nodeMapId or "", directive = job.directive or "",
+			rewardMode = job.rewardMode or "STANDARD", startedAtUtcMs = job.startedAtUtcMs or 0,
+			version = job.version or 1, entryEnergyOperationId = job.entryEnergyOperationId or "",
+			squadId = job.snapshot.squadId or job.squadId or "",
+			snapshot = { schemaVersion = 1, squadId = job.snapshot.squadId or job.squadId or "", memberIds = memberIds },
+			settlementId = job.settlementId or ("claim:" .. job.jobId),
+			originMode = "LIVE_AUTO", currentMode = "LIVE_AUTO", headerRevision = job.headerRevision or 1,
+			settlementDraftStorageKey = job.settlementDraftStorageKey or "",
+			result = result, settlement = _MasterDataValueLogic:CopyJsonSafe(job.settlement),
+			snapshotStorageKey = job.snapshotStorageKey or "", snapshotPurgeAtUtcMs = job.snapshotPurgeAtUtcMs,
+			snapshotRetained = job.snapshotRetained == true,
+			transitionTrace = { { state = job.state or "RUNNING", atUtcMs = job.startedAtUtcMs or 0 } }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareEphemeralAutoRuntime(table jobIn, table sessionIn, table frozenIn)
+		local job = _MasterDataValueLogic:CopyJsonSafe(jobIn)
+		local session = _MasterDataValueLogic:CopyJsonSafe(sessionIn)
+		local frozen = _MasterDataValueLogic:CopyJsonSafe(frozenIn)
+		if job == nil or session == nil or frozen == nil or session.jobId ~= job.jobId then
+			return { ok = false, code = "EPHEMERAL_AUTO_RUNTIME_INVALID" }
+		end
+		job.storageModel = "EPHEMERAL_RUN_V1"
+		job.originMode = "LIVE_AUTO"
+		job.currentMode = "LIVE_AUTO"
+		job.headerRevision = job.headerRevision or 1
+		job.memberIds = _MasterDataValueLogic:CopyJsonSafe(job.snapshot.memberIds or {}) or {}
+		job.liveCheckpoint = nil
+		job.dispatchStorageKey = ""
+		local header = self:BuildEphemeralAutoHeader(job)
+		if header == nil then return { ok = false, code = "EPHEMERAL_AUTO_HEADER_INVALID" } end
+		local state = self:EnsureEphemeralAutoRuntimeState()
+		local token = {}
+		state.ephemeralAutoDrafts[job.jobId] = { token = token, job = job, session = session,
+			frozen = frozen, mode = "LIVE_AUTO", takeoverRequested = false }
+		return { ok = true, code = "OK", token = token, header = header }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean PublishEphemeralAutoRuntime(string jobId, any token)
+		local state = self:EnsureEphemeralAutoRuntimeState()
+		local draft = state.ephemeralAutoDrafts[jobId]
+		if draft == nil or draft.token ~= token then return false end
+		state.ephemeralAutoRuns[jobId] = draft
+		state.ephemeralAutoDrafts[jobId] = nil
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscardEphemeralAutoDraft(string jobId, any token)
+		local state = self:EnsureEphemeralAutoRuntimeState()
+		local draft = state.ephemeralAutoDrafts[jobId]
+		if draft ~= nil and (token == nil or draft.token == token) then state.ephemeralAutoDrafts[jobId] = nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEphemeralAutoRuntime(string jobId)
+		local state = self:EnsureEphemeralAutoRuntimeState()
+		return state.ephemeralAutoRuns[jobId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RemoveEphemeralAutoRuntime(string jobId)
+		local state = self:EnsureEphemeralAutoRuntimeState()
+		state.ephemeralAutoRuns[jobId] = nil
+		state.ephemeralAutoDrafts[jobId] = nil
+		if self._T.liveAutoSessions ~= nil then self._T.liveAutoSessions[jobId] = nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAuthoritativeAutoJob(table data, string squadId)
+		local header = self:GetAutoJobFromData(data, squadId)
+		if self:IsEphemeralAutoHeader(header) then
+			local runtime = self:GetEphemeralAutoRuntime(header.jobId)
+			if runtime ~= nil then return runtime.job end
+		end
+		return header
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean HasActiveJobForCharacter(string characterId)
 		-- Returns whether the current state satisfies the active job for character condition.
 		local data = self:CreateWorkingCopy()
@@ -918,12 +1062,46 @@ script PendingJobComponent extends Component
 		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.PendingJobsKey)
 		if descriptor == nil or descriptor.codecId ~= "PASS_THROUGH" then return { ok = true } end
 		local original = self.PayloadJson
-		local data = self:CreateWorkingCopy()
-		local changed = false
-		for _, job in pairs(data.jobs or {}) do
-			local reference = type(job) == "table" and job.liveCheckpoint or nil
-			if type(job) == "table" and job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE"
-				and _ExplorationCheckpointCodecLogic:IsInlineCheckpoint(reference) then
+			local data = self:CreateWorkingCopy()
+			local changed = false
+			for _, job in pairs(data.jobs or {}) do
+				local reference = type(job) == "table" and job.liveCheckpoint or nil
+				if type(job) == "table" and job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE"
+					and type(reference) == "table" and reference.kind == "LIVE_JOURNAL_TAIL_V2"
+					and _ExplorationCheckpointCodecLogic:ValidateJournalReference(reference, job.jobId) then
+					local before = #_HttpService:JSONEncode(data)
+					local parts = _MasterDataValueLogic:CopyValue(reference.parts)
+					local tailRaw = _HttpService:JSONEncode(reference.inlineTail)
+					local placeholder = { prefix = string.rep("x", 98), count = 1, bytes = #tailRaw }
+					table.insert(parts, placeholder)
+					local detached = { kind = "LIVE_JOURNAL_V1", jobId = job.jobId,
+						firstSequence = reference.firstSequence, sequence = reference.sequence,
+						prefix = placeholder.prefix, parts = parts }
+					job.liveCheckpoint = detached
+					local after = #_HttpService:JSONEncode(data)
+					job.liveCheckpoint = reference
+					local savedCredits = 2 * (math.max(1, math.ceil(before / 4000)) - math.max(1, math.ceil(after / 4000)))
+					if savedCredits > math.max(1, math.ceil(#tailRaw / 4000)) then
+						local saved = _ExplorationCheckpointStorageLogic:SaveEncoded(self.Entity, tailRaw)
+						if not saved.ok then return saved end
+						parts[#parts] = saved.reference
+						detached.prefix = saved.reference.prefix
+						if not _ExplorationCheckpointCodecLogic:ValidateJournalReference(detached, job.jobId) then
+							_ExplorationCheckpointStorageLogic:DiscardUnpublished(self.Entity, saved.reference)
+							return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
+						end
+						table.insert(prepared.createdReferences, saved.reference)
+						local cached = self._T.liveAutoSessions ~= nil and self._T.liveAutoSessions[job.jobId] or nil
+						if cached ~= nil and cached.inlineKind == reference.kind and cached.prefix == reference.prefix then
+							table.insert(prepared.buffered, { jobId = job.jobId, cached = cached, value = cached.value,
+								oldReference = reference, oldReplays = {}, oldRecords = {} })
+						end
+						job.liveCheckpoint = detached
+						changed = true
+					end
+				end
+				if type(job) == "table" and job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE"
+					and _ExplorationCheckpointCodecLogic:IsInlineCheckpoint(reference) then
 				local decoded = _ExplorationCheckpointCodecLogic:DecodeInlineCheckpoint(reference, job.jobId)
 				if not decoded.ok then return decoded end
 				local before = #_HttpService:JSONEncode(data)
@@ -964,21 +1142,33 @@ script PendingJobComponent extends Component
 		local originalPayload = self.PayloadJson
 		local data = self:CreateWorkingCopy()
 		if type(data) ~= "table" or type(data.jobs) ~= "table" then return { ok = false, code = "PERSIST_PAYLOAD_INVALID" } end
-		local keys = {}
-		for key, job in pairs(data.jobs) do
-			if type(job) == "table" and type(job.liveCheckpoint) == "table"
-				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil)
-				and not (_ExplorationCheckpointCodecLogic:IsJournalReference(job.liveCheckpoint)) then table.insert(keys, key) end
-		end
-		if #keys == 0 then return { ok = true } end
-			table.sort(keys)
-			local created = {}
-			local completed, result = pcall(function()
-				-- Validate every retained body before any write: an early stop must not hide
-				-- a malformed later job. None of these detached candidates is owner authority.
-				local references, bodyCredits = {}, {}
-				local remainingCredits = 0
-				for _, key in ipairs(keys) do
+			local keys, journalTailKeys = {}, {}
+			for key, job in pairs(data.jobs) do
+				if type(job) == "table" and type(job.liveCheckpoint) == "table"
+					and job.liveCheckpoint.kind == "LIVE_JOURNAL_TAIL_V2" then
+					table.insert(journalTailKeys, key)
+				elseif type(job) == "table" and type(job.liveCheckpoint) == "table"
+					and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil)
+					and not (_ExplorationCheckpointCodecLogic:IsJournalReference(job.liveCheckpoint)) then table.insert(keys, key) end
+			end
+			if #keys == 0 and #journalTailKeys == 0 then return { ok = true } end
+				table.sort(keys)
+				table.sort(journalTailKeys)
+				local created = {}
+				local completed, result = pcall(function()
+					-- Validate every retained body before any write: an early stop must not hide
+					-- a malformed later job. None of these detached candidates is owner authority.
+					local references, bodyCredits, journalTailRaw = {}, {}, {}
+					local remainingCredits = 0
+					for _, key in ipairs(journalTailKeys) do
+						local job = data.jobs[key]
+						local reference = job.liveCheckpoint
+						if not _ExplorationCheckpointCodecLogic:ValidateJournalReference(reference, job.jobId) then
+							return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
+						end
+						journalTailRaw[key] = _HttpService:JSONEncode(reference.inlineTail)
+					end
+					for _, key in ipairs(keys) do
 					local job = data.jobs[key]
 					local valid = _ExplorationCheckpointCodecLogic:DecodeInlineCheckpoint(job.liveCheckpoint, job.jobId)
 					if not valid.ok then return valid end
@@ -994,8 +1184,39 @@ script PendingJobComponent extends Component
 					omittedCredits = math.max(1, math.ceil(#_HttpService:JSONEncode(data) / 4000))
 					for _, key in ipairs(keys) do data.jobs[key].liveCheckpoint = references[key] end
 				end
-				local preparedPayload = nil
-				for _, key in ipairs(keys) do
+					local preparedPayload = nil
+					for _, key in ipairs(journalTailKeys) do
+						local job = data.jobs[key]
+						local reference = job.liveCheckpoint
+						local saved = _ExplorationCheckpointStorageLogic:SaveEncoded(self.Entity, journalTailRaw[key])
+						if not saved.ok then return saved end
+						table.insert(created, saved.reference)
+						local parts = _MasterDataValueLogic:CopyValue(reference.parts)
+						table.insert(parts, saved.reference)
+						local detached = { kind = "LIVE_JOURNAL_V1", jobId = job.jobId,
+							firstSequence = reference.firstSequence, sequence = reference.sequence,
+							prefix = saved.reference.prefix, parts = parts }
+						if not _ExplorationCheckpointCodecLogic:ValidateJournalReference(detached, job.jobId) then
+							return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
+						end
+						job.liveCheckpoint = detached
+						preparedPayload = _HttpService:JSONEncode(data)
+						if #preparedPayload <= math.min(descriptor.warnBytes, descriptor.maxBytes) then break end
+					end
+					if preparedPayload ~= nil and #preparedPayload <= math.min(descriptor.warnBytes, descriptor.maxBytes) then
+						if self.PayloadJson ~= originalPayload then return { ok = false, code = "PERSIST_GENERATION_CHANGED" } end
+						self:RestorePayload(preparedPayload)
+						return { ok = true, createdReferences = created, originalPayload = originalPayload,
+							preparedPayload = self.PayloadJson }
+					end
+					if #keys == 0 then
+						preparedPayload = preparedPayload or _HttpService:JSONEncode(data)
+						if self.PayloadJson ~= originalPayload then return { ok = false, code = "PERSIST_GENERATION_CHANGED" } end
+						self:RestorePayload(preparedPayload)
+						return { ok = true, createdReferences = created, originalPayload = originalPayload,
+							preparedPayload = self.PayloadJson }
+					end
+					for _, key in ipairs(keys) do
 					local job = data.jobs[key]
 					local saved = _ExplorationCheckpointStorageLogic:SaveEncoded(self.Entity, job.liveCheckpoint.body)
 					if not saved.ok then return saved end
@@ -1065,6 +1286,8 @@ script PendingJobComponent extends Component
 		local data = self:CreateWorkingCopy()
 		if data == nil or data.schemaVersion ~= 1 or type(data.jobs) ~= "table" then return false end
 		for _, job in pairs(data.jobs) do
+			if type(job) == "table" and job.storageModel == "EPHEMERAL_RUN_V1"
+				and not self:ValidateEphemeralAutoHeader(job) then return false end
 			if type(job) == "table" and type(job.liveCheckpoint) == "table"
 				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil) then
 				-- Inline data is authoritative state, not opaque metadata that may bypass hydration checks.

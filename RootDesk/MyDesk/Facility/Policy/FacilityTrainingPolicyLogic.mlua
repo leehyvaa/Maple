@@ -47,6 +47,22 @@ script FacilityTrainingPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveClinicJobRule(string kind, integer clinicLevel)
+		if kind ~= "HEAL_LIGHT" and kind ~= "HEAL_HEAVY" then
+			return nil
+		end
+		local base = _CharacterProgressionRepositoryLogic:GetLifecycleJob(kind)
+		local config = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(clinicLevel)
+		local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+		if base == nil or config == nil or basisPoints <= 0 then
+			return nil
+		end
+		local duration = math.ceil((base.durationMs * config.clinicDurationBp / basisPoints) / config.clinicRoundMs)
+			* config.clinicRoundMs
+		return { durationMs = duration, costs = { schemaVersion = 1 }, goldCost = 0, refundRate = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetPotentialGain(integer potential)
 		-- Executes the preserved GetPotentialGain contract inside this bounded service.
 		return _CharacterProgressionRepositoryLogic:ResolvePotentialGain(potential)

@@ -70,7 +70,7 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
         ledger.OrderedIds, ledger.IdsByStore, ledger.IsReady = self.lua.table_from(list(entries)), self.lua.table(), True
         policies = {r["policyKey"]: int(r["numberValue"]) for r in rows("PersistenceRuntimePolicyData.csv") if r["valueType"] == "INTEGER"}
         g._PersistenceRuntimePolicyCatalogLogic.GetInteger = lambda _, key: policies[key]
-		self.lua.execute("""
+        self.lua.execute("""
 			app, pending, resources = _CharacterMetaApplicationLogic, _PendingJobComponent, _PlayerResourceComponent
 			characters, squads, inventory = _CharacterDataComponent, _SquadDataComponent, _PlayerInventoryComponent
 			outbox = _PlayerGameplayFactOutboxComponent

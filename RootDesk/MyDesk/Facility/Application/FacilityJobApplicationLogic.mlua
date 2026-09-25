@@ -107,9 +107,19 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:StartAutoExploration(autoStartRequest)
 		local publicSnapshot = result.publicSnapshot
 		result.publicSnapshot = nil
-		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs" })
-		if result.saveOk == false then
+			self:FinalizeUnitOfWork(unitOfWork, result,
+				{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs" })
+			if result.ephemeralToken ~= nil and result.job ~= nil then
+				if result.ok and result.saveOk then
+					if not pending:PublishEphemeralAutoRuntime(result.job.jobId, result.ephemeralToken) then
+						owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_AUTO_RUNTIME_PUBLISH_FAILED")
+						result.ok, result.code, result.saveOk = false, "RUNTIME_PUBLISH_FAILED", false
+					end
+				else
+					pending:DiscardEphemeralAutoDraft(result.job.jobId, result.ephemeralToken)
+				end
+			end
+			if result.saveOk == false then
 			result.job = nil
 		end
 		if result.ok and result.saveOk and publicSnapshot ~= nil then
@@ -174,10 +184,19 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetAutoExploration(Entity owner, string squadId)
-		-- Materializes lazy auto-exploration completion and persists the transition once.
-		local nowUtcMs = DateTime.UtcNow.Elapsed
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			-- Materializes lazy auto-exploration completion and persists the transition once.
+			local nowUtcMs = DateTime.UtcNow.Elapsed
+			local pending = owner:GetComponent("script.PendingJobComponent")
+			local currentData = pending ~= nil and pending:GetData() or nil
+			local currentHeader = currentData ~= nil and pending:GetAutoJobFromData(currentData, squadId) or nil
+			if currentHeader ~= nil and pending.IsEphemeralAutoHeader ~= nil and pending:IsEphemeralAutoHeader(currentHeader) then
+				local runtime = pending:GetEphemeralAutoRuntime(currentHeader.jobId)
+				if runtime == nil then return self:Result({ ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE", mutated = false }, "", currentHeader.version or 0) end
+				local result = { ok = true, code = "OK", mutated = false, job = runtime.job, saveOk = true }
+				local payload = { job = pending:ProjectAutoJobForClient(runtime.job, { includeReplay = false }), serverNowUtcMs = nowUtcMs }
+				return self:Result(result, _HttpService:JSONEncode(payload), runtime.job.version or 0)
+			end
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
 		})
 		if not unitOfWork.ok then
@@ -217,13 +236,13 @@ script FacilityJobApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CancelAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
 		-- Deletes one unsettled auto-exploration job and persists the released character availability immediately.
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local before = pending ~= nil and pending:GetAutoJobFromData(pending:GetData(), squadId) or nil
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
+			local pending = owner:GetComponent("script.PendingJobComponent")
+			local resources = owner:GetComponent("script.PlayerResourceComponent")
+			local before = pending ~= nil and pending:GetAutoJobFromData(pending:GetData(), squadId) or nil
+			local ephemeral = before ~= nil and pending.IsEphemeralAutoHeader ~= nil and pending:IsEphemeralAutoHeader(before)
+			local participants = { { target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey } }
+			if not ephemeral then table.insert(participants, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }) end
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
 		end
@@ -240,8 +259,11 @@ script FacilityJobApplicationLogic extends Logic
 				end
 			end
 		end
-		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
+			self:FinalizeUnitOfWork(unitOfWork, result,
+				{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
+			if result.ok and result.saveOk == true and ephemeral and pending.RemoveEphemeralAutoRuntime ~= nil then
+				pending:RemoveEphemeralAutoRuntime(jobId)
+			end
 		if result.ok and result.saveOk == true and before ~= nil and before.jobId == jobId
 			and before.liveCheckpoint ~= nil then
 			_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, before)

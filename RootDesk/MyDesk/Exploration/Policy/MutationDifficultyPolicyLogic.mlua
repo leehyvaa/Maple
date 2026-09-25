@@ -9,34 +9,26 @@ script MutationDifficultyPolicyLogic extends Logic
 		HIGHEST = 9
 	}
 
-	-- Tier names for display
-	property table TierDisplayNames = {
-		LOWER = "하급",
-		INTERMEDIATE = "중급",
-		UPPER = "상급",
-		HIGHEST = "최상급"
-	}
-
 	-- Buff values and points for physical defense, magic resistance, and monster attack
 	property table DefOptions = {
-		[0] = { percent = 0, points = 0, label = "없음 (+0%)" },
-		[1] = { percent = 30, points = 1, label = "+30% (1점)" },
-		[2] = { percent = 50, points = 2, label = "+50% (2점)" },
-		[3] = { percent = 100, points = 3, label = "+100% (3점)" }
+		[0] = { percent = 0, points = 0 },
+		[1] = { percent = 30, points = 1 },
+		[2] = { percent = 50, points = 2 },
+		[3] = { percent = 100, points = 3 }
 	}
 
 	property table ResOptions = {
-		[0] = { percent = 0, points = 0, label = "없음 (+0%)" },
-		[1] = { percent = 30, points = 1, label = "+30% (1점)" },
-		[2] = { percent = 50, points = 2, label = "+50% (2점)" },
-		[3] = { percent = 100, points = 3, label = "+100% (3점)" }
+		[0] = { percent = 0, points = 0 },
+		[1] = { percent = 30, points = 1 },
+		[2] = { percent = 50, points = 2 },
+		[3] = { percent = 100, points = 3 }
 	}
 
 	property table AtkOptions = {
-		[0] = { percent = 0, points = 0, label = "없음 (+0%)" },
-		[1] = { percent = 20, points = 1, label = "+20% (1점)" },
-		[2] = { percent = 40, points = 2, label = "+40% (2점)" },
-		[3] = { percent = 80, points = 3, label = "+80% (3점)" }
+		[0] = { percent = 0, points = 0 },
+		[1] = { percent = 20, points = 1 },
+		[2] = { percent = 40, points = 2 },
+		[3] = { percent = 80, points = 3 }
 	}
 
 	method table GetDefaultConfig()
@@ -95,7 +87,8 @@ script MutationDifficultyPolicyLogic extends Logic
 		local exp = self:GetExpBuffPercent(score)
 		local drop = self:GetDropRateBuffPercent(score)
 		local meso = self:GetMesoMultiplierPercent(score)
-		return "[난이도 " .. tostring(score) .. "점] EXP +" .. tostring(exp) .. "% · 드롭 +" .. tostring(drop) .. "% · 메소 +" .. tostring(meso) .. "%"
+		return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.reward_summary"),
+			tostring(score), tostring(exp), tostring(drop), tostring(meso))
 	end
 
 	method string ResolveEncounterDungeonId(string mutationDungeonId, string monsterTier)
@@ -218,7 +211,8 @@ script MutationDifficultyPolicyLogic extends Logic
 		local config = configIn ~= nil and self:NormalizeConfig(configIn) or nil
 		local mutationId = config ~= nil and "MUTATION" or "NONE"
 		return { schemaVersion = 1, id = mutationId, weeklyModifierId = mutationId,
-			displayName = config ~= nil and ("변이 던전 (" .. tostring(self:ComputeTotalScore(config)) .. "점)")
+			displayName = config ~= nil and string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.display_name"),
+				tostring(self:ComputeTotalScore(config)))
 				or _SystemTextCatalogLogic:Get("dungeon.no_mutation"),
 			modifiers = {}, modifierCount = 0,
 			startingSupply = config ~= nil and config.supplyShortage == true and 50

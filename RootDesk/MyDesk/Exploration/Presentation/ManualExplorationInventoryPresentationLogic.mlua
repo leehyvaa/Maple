@@ -1,0 +1,90 @@
+@Logic
+script ManualExplorationInventoryPresentationLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void ApplyInventoryCell(any viewIn, Entity entity, table row)
+		local view = viewIn
+		if not isvalid(entity) then return end
+		for _, layerName in ipairs({ "Inset", "Icon", "ExplorationGradeStrip", "Quantity", "EscapeRank" }) do
+			local layer = entity:GetChildByName(layerName, false)
+			if isvalid(layer) and isvalid(layer.UITransformComponent) then
+				_UILogic:SetSiblingIndex(layer.UITransformComponent, 1000000)
+			end
+		end
+		local icon = entity:GetChildByName("Icon", false)
+		local oldFrame = isvalid(icon) and icon:GetChildByName("GradeFrame", false) or nil
+		if isvalid(oldFrame) then oldFrame.Enable = false end
+		local stripe = entity:GetChildByName("ExplorationGradeStrip", false)
+		if isvalid(stripe) then
+			stripe.Enable = row ~= nil
+			if row ~= nil then
+				local grade = _ItemGradePresentationLogic:ResolveGrade(row.resourceId or row.templateId or "", row.kind or "", 0)
+				stripe.SpriteGUIRendererComponent.Color = Color.FromHexCode(_ItemGradePresentationLogic:FrameColorHex(grade))
+			end
+		end
+		local label = entity:GetChildByName("Label", false)
+		if isvalid(label) then
+			label.TextGUIRendererComponent.Text = ""
+			label.Enable = false
+		end
+		if entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = "" end
+		local quantity = entity:GetChildByName("Quantity", false)
+		local rank = entity:GetChildByName("EscapeRank", false)
+		if isvalid(rank) then
+			rank.Enable = row ~= nil
+			if row ~= nil then
+				rank.TextGUIRendererComponent.Text = row.runScoped == true
+					and _PresentationCopyCatalogLogic:Text("ui.manual.projection.run_scoped")
+					or (_PresentationCopyCatalogLogic:Text(row.emergencyRetained == true
+						and "ui.manual.projection.retained_prefix" or "ui.manual.projection.excluded_prefix")
+						.. tostring(row.escapeRank or ""))
+				rank.TextGUIRendererComponent.FontColor = row.emergencyRetained == true
+					and Color.FromHexCode("#285D40") or Color.FromHexCode("#AB382E")
+			end
+		end
+		if row == nil then
+			entity.Enable = true
+			if isvalid(icon) then icon.Enable = false end
+			if isvalid(label) then label.TextGUIRendererComponent.Text = "" end
+			if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = "" end
+			if entity.ButtonComponent ~= nil then entity.ButtonComponent.Enable = false end
+			return
+		end
+		if entity.ButtonComponent ~= nil then entity.ButtonComponent.Enable = true end
+		local presentation = row.resourceId ~= nil
+			and _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(row.resourceId) or nil
+		local itemLabel = row.displayName or ""
+		local itemIconRuid = ""
+		if row.kind == "EQUIPMENT" then
+			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(row.templateId or "")
+			itemIconRuid = visual ~= nil and (visual.iconImageRuid or "") or ""
+		elseif row.kind == "SKILL_STONE" then
+			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
+			view.InventoryGrowthCatalog = catalog
+			if catalog ~= nil then
+				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
+				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") .. " - " .. itemLabel
+			end
+		elseif row.kind == "GATHERING_MATERIAL" or row.kind == "MATERIAL" or row.kind == "CONSUMABLE" then
+			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
+			view.InventoryGrowthCatalog = catalog
+			if catalog ~= nil then
+				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
+				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "")
+			end
+		end
+		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE"
+			and row.kind ~= "GATHERING_MATERIAL" and row.kind ~= "MATERIAL" and row.kind ~= "CONSUMABLE" then
+			entity.Enable = false
+			return
+		end
+		if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = tostring(row.quantity or 0) end
+		if isvalid(icon) then
+			local ruid = presentation ~= nil and _PresentationAssetCatalogLogic:GetRuid(presentation.assetKey) or itemIconRuid
+			icon.Enable = ruid ~= nil and ruid ~= ""
+			if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		end
+		entity.Enable = true
+	end
+
+end

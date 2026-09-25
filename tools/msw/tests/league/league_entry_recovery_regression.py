@@ -28,6 +28,9 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
         cls.harness = create_harness()
         cls.lua = cls.harness.lua
         for name, methods in [
+            ("LeagueApplicationSupportLogic", {"Failure", "ResolveDomains", "ResolveProfile",
+                "ResolveProgressMode", "ResolveSettlementTarget", "SettleMatch", "ApplyMatchSettlement",
+                "PreserveClaimedRunBeforeDispatch"}),
             ("LeagueApplicationLogic", {"Failure", "ResolveProgressMode",
                 "ResolveSettlementTarget", "SettleMatch", "ApplyMatchSettlement",
                 "GetEntryOptions", "EnsureSeason", "AcknowledgeSettlement",
@@ -88,6 +91,7 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
                 return {ok=true,code='IN_PROGRESS'} end}
             _LeagueTeamDomainLogic = {ReconcileEmblems=function() return false end}
             _LeagueApplicationLogic.ResolveProfile=function() return {name='Public Team'} end
+            _LeagueApplicationSupportLogic.ResolveProfile=function() return {name='Public Team'} end
             _LeagueApplicationLogic.CreateNextSeason=function(self,who,domains,data,tier,index,now)
                 rollovers=rollovers+1
                 local nextSeason={schemaVersion=1,seasonIndex=index,tierId=tier,phase='REGULAR',
@@ -154,6 +158,8 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
             savedLeague,savedRun=_HttpService:JSONEncode(oldLeague),_HttpService:JSONEncode(claimed)
             reload(savedLeague,savedRun)
             _LeagueApplicationLogic.ResolveDomains=function()
+                return {league=league,runState=runState} end
+            _LeagueApplicationSupportLogic.ResolveDomains=function()
                 return {league=league,runState=runState} end
 
             -- Auth and FIFO are gateway ports; real RunAccountOperation owns each read.
