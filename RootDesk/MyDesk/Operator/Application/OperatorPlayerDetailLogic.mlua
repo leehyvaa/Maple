@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script OperatorPlayerDetailLogic extends Logic
 
 	property table Snapshots = {}
@@ -7,7 +7,7 @@ script OperatorPlayerDetailLogic extends Logic
 	method table Get(string userId, table request)
 		-- Section pages share one persisted read. A newer selection cannot reuse another account's snapshot.
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		local profileCode = request.targetProfileCode or ""
 		local section = request.section or "summary"
 		if section == "diagnostic" and not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_RAW_READ") then
@@ -54,3 +54,4 @@ script OperatorPlayerDetailLogic extends Logic
 		return page
 	end
 end
+

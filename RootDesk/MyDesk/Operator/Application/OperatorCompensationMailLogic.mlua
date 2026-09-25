@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script OperatorCompensationMailLogic extends Logic
 
 	property table Previews = {}
@@ -27,7 +27,7 @@ script OperatorCompensationMailLogic extends Logic
 	method table RequireMailAuthority(string operatorUserId)
 		-- Compensation mail, including an operator's own account, uses the normal mail capability.
 		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId, "GENERAL_MAIL_WRITE") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_COMPENSATION_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_COMPENSATION_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		return { ok = true, code = "OK" }
 	end
 
@@ -183,7 +183,7 @@ script OperatorCompensationMailLogic extends Logic
 		local targetUserId = tokens[2] or ""
 		local templateId = tokens[3] or ""
 		local deliveryId = tokens[4] or ""
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_COMPENSATION_MAIL_ENABLED") then
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_COMPENSATION_MAIL_ENABLED") then
 			return { ok = false, code = "FEATURE_DISABLED" }
 		end
 		local snapshot = self:SnapshotTemplate(templateId)
@@ -311,3 +311,4 @@ script OperatorCompensationMailLogic extends Logic
 		return described
 	end
 end
+

@@ -15,10 +15,10 @@ script GMMessageScheduleLogic extends Logic
 	method void RebuildSchedule()
 		-- Recomputes next emissions from current UTC so stale timers cannot survive reloads.
 		table.clear(self.NextAtById)
-		if not _LiveOpsCatalogLogic:EnsureLoaded() then return end
-		self.CatalogRevision = _LiveOpsCatalogLogic.Revision
+			if not _LiveOpsRuntimeCatalogSupportLogic:EnsureLoaded() then return end
+			self.CatalogRevision = _LiveOpsRuntimeCatalogSupportLogic.Revision
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
-		for id, message in pairs(_LiveOpsCatalogLogic.Messages) do
+			for id, message in pairs(_LiveOpsRuntimeCatalogSupportLogic.Messages) do
 			if message.enabled and now < message.endUtcMs then self.NextAtById[id] = math.max(now, message.startUtcMs) end
 		end
 	end
@@ -29,8 +29,8 @@ script GMMessageScheduleLogic extends Logic
 		self.AccDelta += delta
 		if self.AccDelta < 1 then return end
 		self.AccDelta = 0
-		_LiveOpsCatalogLogic:EnsureLoaded()
-		if _LiveOpsCatalogLogic.Revision ~= self.CatalogRevision then
+			_LiveOpsRuntimeCatalogSupportLogic:EnsureLoaded()
+			if _LiveOpsRuntimeCatalogSupportLogic.Revision ~= self.CatalogRevision then
 			self:RebuildSchedule()
 			if not Environment:IsPublishedPlay() then log("DE-P2 MESSAGE_CATALOG_REVISION revision=" .. tostring(self.CatalogRevision)) end
 			return
@@ -39,7 +39,7 @@ script GMMessageScheduleLogic extends Logic
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local due = {}
 		for id, nextAt in pairs(self.NextAtById) do
-			local item = _LiveOpsCatalogLogic.Messages[id]
+				local item = _LiveOpsRuntimeCatalogSupportLogic.Messages[id]
 			if item == nil or now >= item.endUtcMs then self.NextAtById[id] = nil
 			elseif now >= nextAt then
 				table.insert(due, item)

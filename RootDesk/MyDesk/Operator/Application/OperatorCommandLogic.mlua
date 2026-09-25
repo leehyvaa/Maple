@@ -28,7 +28,7 @@ script OperatorCommandLogic extends Logic
 	method table ExecuteEventUpsert(table tokens)
 		local parts = self:SplitSpec(tokens[3] or "", ",")
 		if #parts ~= 5 or (parts[5] ~= "true" and parts[5] ~= "false") then return { ok = false, code = "EVENT_SPEC_INVALID" } end
-		return _LiveOpsCatalogLogic:UpsertEventSchedule(tokens[2] or "",
+			return _LiveOpsRuntimeCatalogSupportLogic:UpsertEventSchedule(tokens[2] or "",
 			_UtcSchedulePolicyLogic:ParseUtcMs(parts[1]), _UtcSchedulePolicyLogic:ParseUtcMs(parts[2]),
 			_UtcSchedulePolicyLogic:ParseUtcMs(parts[3]), _UtcSchedulePolicyLogic:ParseUtcMs(parts[4]), parts[5] == "true")
 	end
@@ -37,7 +37,7 @@ script OperatorCommandLogic extends Logic
 		-- The first five separators delimit schedule fields; remaining pipes belong to the literal message.
 		local parts = self:SplitSpec(tokens[3] or "", "|")
 		if #parts < 6 then return { ok = false, code = "ANNOUNCEMENT_SPEC_INVALID" } end
-		return _LiveOpsCatalogLogic:UpsertAnnouncement(tokens[2] or "",
+			return _LiveOpsRuntimeCatalogSupportLogic:UpsertAnnouncement(tokens[2] or "",
 			_UtcSchedulePolicyLogic:ParseUtcMs(parts[1]), _UtcSchedulePolicyLogic:ParseUtcMs(parts[2]),
 			math.floor(tonumber(parts[3]) or 0), math.floor(tonumber(parts[4]) or 0),
 			math.floor(tonumber(parts[5]) or 0), table.concat(parts, "|", 6))
@@ -147,9 +147,9 @@ script OperatorCommandLogic extends Logic
 		self.ServerHandlers.MAIL_USER = function(tokens, forUserId) return _OperatorCompensationMailLogic:QueueFromCommand(forUserId, tokens) end
 		self.ServerHandlers.RELOAD_FEATURE_CATALOG = function(tokens) local ok = _FeatureCatalogLogic:Reload() return { ok = ok, code = ok and "OK" or _FeatureCatalogLogic.LastErrorCode } end
 		self.ServerHandlers.EVENT_UPSERT = function(tokens) return self:ExecuteEventUpsert(tokens) end
-		self.ServerHandlers.EVENT_DELETE = function(tokens) return _LiveOpsCatalogLogic:DeleteEventSchedule(tokens[2] or "") end
+			self.ServerHandlers.EVENT_DELETE = function(tokens) return _LiveOpsRuntimeCatalogSupportLogic:DeleteEventSchedule(tokens[2] or "") end
 		self.ServerHandlers.MESSAGE_UPSERT = function(tokens) return self:ExecuteAnnouncementUpsert(tokens) end
-		self.ServerHandlers.MESSAGE_DELETE = function(tokens) return _LiveOpsCatalogLogic:DeleteAnnouncement(tokens[2] or "") end
+			self.ServerHandlers.MESSAGE_DELETE = function(tokens) return _LiveOpsRuntimeCatalogSupportLogic:DeleteAnnouncement(tokens[2] or "") end
 			self.ServerHandlers.TUTORIAL_RESET = function(tokens, forUserId)
 				return self:ExecuteTutorialReset(self:FindOwner(forUserId))
 			end
@@ -226,12 +226,13 @@ script OperatorCommandLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetAdminSnapshot(string userId)
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return nil end
-		_LiveOpsCatalogLogic:EnsureLoaded()
+			_LiveOpsCatalogLogic:EnsureLoaded()
+			_LiveOpsRuntimeCatalogSupportLogic:EnsureLoaded()
 		local events = _HttpService:JSONDecode("[]")
 			local flags = _HttpService:JSONDecode("[]")
 			local messages = _HttpService:JSONDecode("[]")
 			local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
-			for id, event in pairs(_LiveOpsCatalogLogic.Events or {}) do
+			for id, event in pairs(_LiveOpsRuntimeCatalogSupportLogic.Events or {}) do
 				local status = event.enabled and _UtcSchedulePolicyLogic:ResolveStatus(
 					event.previewUtcMs, event.startUtcMs, event.endUtcMs, event.closeUtcMs) or 0
 				table.insert(events, { eventId = id, status = status,
@@ -241,7 +242,7 @@ script OperatorCommandLogic extends Logic
 		for id, flag in pairs(_LiveOpsCatalogLogic.Flags or {}) do
 			table.insert(flags, { flagId = id, value = tostring(_OperationalFlagLogic:GetValue(id)), clientSync = flag.clientSync })
 		end
-		for id, message in pairs(_LiveOpsCatalogLogic.Messages or {}) do
+			for id, message in pairs(_LiveOpsRuntimeCatalogSupportLogic.Messages or {}) do
 			table.insert(messages, { messageId = id, message = message.message, priority = message.priority,
 				startUtcMs = message.startUtcMs, endUtcMs = message.endUtcMs,
 				intervalSeconds = message.intervalSeconds, showSeconds = message.showSeconds, enabled = message.enabled })

@@ -65,22 +65,13 @@ script LiveOpsCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadOverrideState(string policyKey, string stateKey)
-		return _LiveOpsOverrideSupportLogic:Load(policyKey, stateKey)
+		-- Runtime overrides are owned by LiveOpsRuntimeCatalogSupportLogic; the catalog builds the static baseline only.
+		return { ok = true, data = { schemaVersion = 1, revision = 0, items = { schemaVersion = 1 } } }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table MutateOverride(string policyKey, string stateKey, string itemId, table item, boolean remove)
-		-- Notifies peers after durable CAS, then reports the result of applying a fresh local snapshot.
-		local generation = self.RefreshGeneration
-		local result = _LiveOpsOverrideSupportLogic:Mutate(policyKey, stateKey, itemId, item, remove)
-		if result.ok then
-			_LiveOpsOverrideSupportLogic:NotifyRevision(policyKey, result.revision)
-			if generation ~= self.RefreshGeneration then return { ok = false, code = "LOAD_SESSION_ENDED" } end
-			local reloaded = self:Reload()
-			if generation ~= self.RefreshGeneration then return { ok = false, code = "LOAD_SESSION_ENDED" } end
-			if not reloaded then return { ok = false, code = self.LastErrorCode } end
-		end
-		return result
+		return { ok = false, code = "CATALOG_READ_ONLY" }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script OperatorPlayerDirectoryLogic extends Logic
 
 	property table Queries = {}
@@ -8,7 +8,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean Allowed(string userId)
 		return _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ")
-			and _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED")
+			and _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -126,7 +126,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 	method void NoteAccountChanged(Entity owner)
 		-- Best-effort memory projection after a confirmed save. It does not read storage or roll the save back.
 		if not isvalid(owner) or owner.PlayerComponent == nil then return end
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
@@ -239,7 +239,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 	method table List(string userId, table request)
 		-- An unfinished scan keeps its cursor and returns no confirmed rows. Pages start after one sort.
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		if request.filters ~= nil then
 			if type(request.filters) ~= "table" or #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then
@@ -353,3 +353,4 @@ script OperatorPlayerDirectoryLogic extends Logic
 			self._T.summaryBusy = false
 	end
 end
+

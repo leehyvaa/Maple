@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script OperatorOperationRecoveryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
@@ -11,8 +11,8 @@ script OperatorOperationRecoveryLogic extends Logic
 	method void OnAccountLogin(Entity owner)
 		-- Login recovery runs before the manager opens gameplay requests.
 		if not isvalid(owner) or owner.PlayerComponent == nil then return end
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_RESERVED_ACTION_ENABLED")
-			and not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_ASSET_RECLAIM_ENABLED") then return end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED")
+			and not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ASSET_RECLAIM_ENABLED") then return end
 		local profileCode = owner.PlayerComponent.ProfileCode or ""
 		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(profileCode))
 		if not inbox.ok or inbox.missing or type(inbox.data.operationIds) ~= "table" then return end
@@ -26,7 +26,7 @@ script OperatorOperationRecoveryLogic extends Logic
 				if loaded.ok and not loaded.missing and loaded.data.targetProfileCode == profileCode then
 					local state = loaded.data.state
 					if state == "READY" or state == "WAITING_TARGET" then
-						if _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_RESERVED_ACTION_ENABLED") then
+						if _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED") then
 							_OperatorOperationLogic:ApplyReserved(owner, loaded.data, loaded.raw)
 						end
 					elseif state == "EFFECT_COMMITTED_AUDIT_PENDING" or state == "EXECUTION_RESERVED" or state == "UNKNOWN" then
@@ -63,3 +63,4 @@ script OperatorOperationRecoveryLogic extends Logic
 		end
 	end
 end
+

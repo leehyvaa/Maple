@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script OperatorBulkMailLogic extends Logic
 
 	property string StorageName = "DE_OPERATOR_BULK_MAIL_V1"
@@ -86,7 +86,7 @@ script OperatorBulkMailLogic extends Logic
 		if not reserved.ok then return {ok=false,code=reserved.code} end
 		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		local ok, result
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_COMPENSATION_MAIL_ENABLED") then
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_COMPENSATION_MAIL_ENABLED") then
 			ok, result = true, { ok = false, code = "FEATURE_DISABLED" }
 		else
 			local payload = { title = frozen.title or "", message = frozen.message or "", sender = frozen.sender or "",
@@ -272,3 +272,4 @@ script OperatorBulkMailLogic extends Logic
 		self.AutomaticJobs={} self._T.jobPages=nil self._T.workerBusy=false self._T.cleanup=0
 	end
 end
+
