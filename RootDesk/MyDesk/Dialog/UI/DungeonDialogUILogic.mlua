@@ -57,6 +57,14 @@ script DungeonDialogUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnIntroReplayRequested(UIPresentationEvent event)
+		if event.Topic == "DIALOG" and event.Action == "INTRO_REPLAY" then
+			self:ReceiveIntroReplay()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean IsIntroBlockingTutorial()
 		-- Keeps onboarding highlights behind the queued or visible introduction.
 		return self.IntroPending or (self.PendingDialogId == "INTRO"

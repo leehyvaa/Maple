@@ -7,7 +7,8 @@ script OperatorOperationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void NotifyOtherInstances(string profileCode)
 		-- The event carries only a routing hint. The durable job remains the execution source.
-		local userId = _OperatorPlayerDirectoryLogic:ObservedUserId(profileCode)
+		local observed = _UserService:GetUserByProfileCode(profileCode)
+		local userId = observed ~= nil and observed.ProfileCode == profileCode and (observed.UserId or "") or ""
 		if userId == "" then
 			log("DE-OPS HINT_SKIPPED reason=USER_ID_UNCONFIRMED")
 			return

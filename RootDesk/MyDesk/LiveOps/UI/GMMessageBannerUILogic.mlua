@@ -16,6 +16,16 @@ script GMMessageBannerUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnGMMessage(UIPresentationEvent event)
+		if event.Topic ~= "GM_MESSAGE" or event.Action ~= "SHOW" then return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "GM_MESSAGE_SHOW")
+		if payload == nil then return end
+		self:Show(tostring(payload.messageId or ""), tostring(payload.message or ""),
+			math.max(1, math.floor(tonumber(payload.showSeconds) or 1)))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Clears the banner timer owned by this logic.
 		if self.HideTimerId > 0 then _TimerService:ClearTimer(self.HideTimerId) self.HideTimerId = 0 end

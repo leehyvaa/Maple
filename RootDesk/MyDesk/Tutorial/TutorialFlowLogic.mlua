@@ -471,6 +471,15 @@ script TutorialFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnResetPresentation(UIPresentationEvent event)
+		if event.Topic ~= "TUTORIAL" or event.Action ~= "RESET_APPLY" then return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "TUTORIAL_RESET_APPLY")
+		if payload == nil or type(payload.tutorialState) ~= "table" then return end
+		self:ReceiveResetResult(payload.tutorialState)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Skip()
 		if not self.Completed then self:Advance(true) end
 	end

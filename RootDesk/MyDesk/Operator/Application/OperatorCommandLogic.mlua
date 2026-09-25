@@ -2,6 +2,18 @@
 script OperatorCommandLogic extends Logic
 	property table ServerHandlers = {}
 
+	@ExecSpace("ServerOnly")
+	method Entity FindOwner(string userId)
+		-- Operator command routing only needs a read-only online owner lookup; keep it local so this Support never depends on a peer Application helper.
+		for _, candidate in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(candidate) and candidate.PlayerComponent ~= nil
+				and candidate.PlayerComponent.UserId == userId then
+				return candidate
+			end
+		end
+		return nil
+	end
+
 	method table SplitSpec(string value, string separator)
 		local parts, startIndex = {}, 1
 		while true do
@@ -55,7 +67,7 @@ script OperatorCommandLogic extends Logic
 			resource:RestorePayload(previousPayload)
 			return { ok = false, code = "SAVE_FAILED" }
 		end
-		_TutorialFlowLogic:ReceiveResetResult(state, owner.PlayerComponent.UserId)
+			_TutorialResetPresentationLogic:ApplyReset(state, owner.PlayerComponent.UserId)
 		log("DE-TUTORIAL RESET_OK generation=" .. tostring(generation))
 		return { ok = true, code = "OK", generation = generation }
 	end
@@ -66,7 +78,7 @@ script OperatorCommandLogic extends Logic
 		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
 		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
-		_DungeonDialogUILogic:ReceiveIntroReplay(owner.PlayerComponent.UserId)
+			_DialogIntroReplayPresentationLogic:RequestIntroReplay(owner.PlayerComponent.UserId)
 		log("DE-INTRO REPLAY_COMMAND")
 		return { ok = true, code = "OK" }
 	end
@@ -104,8 +116,8 @@ script OperatorCommandLogic extends Logic
 		if bridge ~= nil then
 			pcall(function()
 				local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
-				local domains = _LeagueApplicationLogic:ResolveDomains(owner)
-				local profile = domains ~= nil and _LeagueApplicationLogic:ResolveProfile(domains) or nil
+				local core = owner:GetComponent("script.PlayerCoreDataComponent")
+				local profile = core ~= nil and _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile()) or nil
 				local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, profile)
 				local payload = { ok = true, code = "OK", league = view }
 				bridge:SendLegacyResult("RechargeLeagueTicket", true, "OK", "", bridge:EncodeJsonSafe(payload), 1, owner.PlayerComponent.UserId)
@@ -128,7 +140,7 @@ script OperatorCommandLogic extends Logic
 			end
 			return _OperatorAccountInspectionLogic:Inspect(forUserId, tokens[2] or "")
 		end
-		self.ServerHandlers.NOTICE = function(tokens) local message = tokens[2] or "" if message == "" then return { ok = false, code = "ARGUMENT_INVALID" } end _GMMessageScheduleLogic:PublishToAll("OPERATOR", message, 8) return { ok = true, code = "OK" } end
+			self.ServerHandlers.NOTICE = function(tokens) local message = tokens[2] or "" if message == "" then return { ok = false, code = "ARGUMENT_INVALID" } end _GMMessagePublishLogic:PublishToAll("OPERATOR", message, 8) return { ok = true, code = "OK" } end
 		self.ServerHandlers.FLAG_SET = function(tokens) local ok = _OperationalFlagLogic:SetValue(tokens[2] or "", tokens[3] or "") return { ok = ok, code = ok and "OK" or "FLAG_INVALID" } end
 		self.ServerHandlers.MAIL_GLOBAL = function(tokens) return _GlobalMailCampaignLogic:Register(tokens[2] or "", tokens[3] or "") end
 		self.ServerHandlers.MAIL_REVOKE = function(tokens) return _GlobalMailCampaignLogic:Revoke(tokens[2] or "") end
@@ -138,18 +150,18 @@ script OperatorCommandLogic extends Logic
 		self.ServerHandlers.EVENT_DELETE = function(tokens) return _LiveOpsCatalogLogic:DeleteEventSchedule(tokens[2] or "") end
 		self.ServerHandlers.MESSAGE_UPSERT = function(tokens) return self:ExecuteAnnouncementUpsert(tokens) end
 		self.ServerHandlers.MESSAGE_DELETE = function(tokens) return _LiveOpsCatalogLogic:DeleteAnnouncement(tokens[2] or "") end
-		self.ServerHandlers.TUTORIAL_RESET = function(tokens, forUserId)
-			return self:ExecuteTutorialReset(_CharacterMetaApplicationLogic:FindOwner(forUserId))
-		end
-		self.ServerHandlers.INTRO_REPLAY = function(tokens, forUserId)
-			return self:ExecuteIntroReplay(_CharacterMetaApplicationLogic:FindOwner(forUserId))
-		end
-		self.ServerHandlers.INVASION_NEXT = function(tokens, forUserId)
-			return _ExplorationTestOverrideLogic:ArmInvasion(_CharacterMetaApplicationLogic:FindOwner(forUserId))
-		end
-		self.ServerHandlers.LEAGUE_TICKET_RECHARGE = function(tokens, forUserId)
-			return self:ExecuteLeagueTicketRecharge(_CharacterMetaApplicationLogic:FindOwner(forUserId), tokens)
-		end
+			self.ServerHandlers.TUTORIAL_RESET = function(tokens, forUserId)
+				return self:ExecuteTutorialReset(self:FindOwner(forUserId))
+			end
+			self.ServerHandlers.INTRO_REPLAY = function(tokens, forUserId)
+				return self:ExecuteIntroReplay(self:FindOwner(forUserId))
+			end
+			self.ServerHandlers.INVASION_NEXT = function(tokens, forUserId)
+				return _ExplorationTestOverrideLogic:ArmInvasion(self:FindOwner(forUserId))
+			end
+			self.ServerHandlers.LEAGUE_TICKET_RECHARGE = function(tokens, forUserId)
+				return self:ExecuteLeagueTicketRecharge(self:FindOwner(forUserId), tokens)
+			end
 	end
 
 	method table Tokenize(string commandText)
@@ -216,10 +228,13 @@ script OperatorCommandLogic extends Logic
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return nil end
 		_LiveOpsCatalogLogic:EnsureLoaded()
 		local events = _HttpService:JSONDecode("[]")
-		local flags = _HttpService:JSONDecode("[]")
-		local messages = _HttpService:JSONDecode("[]")
-		for id, event in pairs(_LiveOpsCatalogLogic.Events or {}) do
-			table.insert(events, { eventId = id, status = _LiveOpsEventLogic.StatusById[id] or 0,
+			local flags = _HttpService:JSONDecode("[]")
+			local messages = _HttpService:JSONDecode("[]")
+			local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+			for id, event in pairs(_LiveOpsCatalogLogic.Events or {}) do
+				local status = event.enabled and _UtcSchedulePolicyLogic:ResolveStatus(
+					event.previewUtcMs, event.startUtcMs, event.endUtcMs, event.closeUtcMs) or 0
+				table.insert(events, { eventId = id, status = status,
 				previewUtcMs = event.previewUtcMs, startUtcMs = event.startUtcMs, endUtcMs = event.endUtcMs,
 				closeUtcMs = event.closeUtcMs, enabled = event.enabled })
 		end

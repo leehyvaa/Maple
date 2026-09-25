@@ -4,9 +4,21 @@ script DialogFlowLogic extends Logic
 	property table SessionsByUserId = {}
 
 	@ExecSpace("ServerOnly")
+	method Entity FindOwner(string userId)
+		-- Dialog ownership lookup is read-only; keep it local so one Application never depends on a peer Application helper.
+		for _, candidate in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(candidate) and candidate.PlayerComponent ~= nil
+				and candidate.PlayerComponent.UserId == userId then
+				return candidate
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean MarkIntroPresented(string userId)
 		-- Saves the first-login presentation flag in the existing Resources aggregate.
-		local owner = _CharacterMetaApplicationLogic:FindOwner(userId)
+		local owner = self:FindOwner(userId)
 		if not isvalid(owner) then return false end
 		local resource = owner:GetComponent("script.PlayerResourceComponent")
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")

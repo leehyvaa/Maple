@@ -36,7 +36,7 @@ PersonalityCatalogLogic,CATALOG,RootDesk/MyDesk/Character/Catalog,5차 Phase0 �
 CharacterMetaLogic,SUPPORT,RootDesk/MyDesk/Character,FACADE 오분류 정정 - 24개 재수출 래퍼 제거 후 남은 것은 GameRequestBridgeCharacterLogic 전용 서버 핸들러 7개와 클라이언트 결과 발행 1개. GameRequestBridgeSupportLogic과 동일한 브리지 결과 채널 구조
 AppearanceCodeLogic,CODEC,RootDesk/MyDesk/Character/Codec,5차 Phase0 자동 등록
 AvatarEquipmentAppearanceLogic,DOMAIN,RootDesk/MyDesk/Character/Domain,5차 Phase0 자동 등록
-CharacterAppearanceGenerationSupportLogic,SUPPORT,RootDesk/MyDesk/Character/Domain,Owns deterministic presentation style and outfit set selection
+CharacterAppearanceGenerationSupportLogic,SUPPORT,RootDesk/MyDesk/Character/Catalog,Deterministic appearance selection helper over CharacterGenerationCatalog-owned part/outfit/rule tables
 CharacterDataSupportLogic,SUPPORT,RootDesk/MyDesk/Character/Domain,5차 Phase0 자동 등록
 CharacterDomainLogic,DOMAIN,RootDesk/MyDesk/Character/Domain,5차 Phase0 자동 등록
 CharacterMetaDomainLogic,DOMAIN,RootDesk/MyDesk/Character/Domain,5차 Phase0 자동 등록
@@ -56,6 +56,7 @@ CombatDefinitionRepositoryLogic,REPOSITORY,RootDesk/MyDesk/Combat/Catalog,5차 P
 CombatRuntimeCatalogLogic,CATALOG,RootDesk/MyDesk/Combat/Catalog,5차 Phase0 자동 등록
 CombatSpatialCatalogLogic,CATALOG,RootDesk/MyDesk/Combat/Catalog,5차 Phase0 자동 등록
 DungeonCombatCatalogLogic,CATALOG,RootDesk/MyDesk/Combat/Catalog,5차 Phase0 자동 등록
+DimensionalInvasionCatalogSupportLogic,SUPPORT,RootDesk/MyDesk/Combat/Catalog,Invasion monster-id and grade/role pool lookup shared by combat catalog and invasion domain
 HeadlessCombatLoadoutCatalogLogic,CATALOG,RootDesk/MyDesk/Combat/Catalog,5차 Phase0 자동 등록
 CombatColliderLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,5차 Phase0 자동 등록
 HeadlessCombatActionLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,5차 Phase0 자동 등록
@@ -70,6 +71,7 @@ HeadlessCombatUnitTargetLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,5차 Phase0 �
 MonsterSkillCombatLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,자동 등록(신규) - 역할 검토 필요
 MonsterSkillPassiveLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,C4 MonsterSkillPassiveLogic passive hooks and reactions
 PlacementCombatGridLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,Explicit architecture responsibility
+PlacementCombatGridValidatorLogic,VALIDATOR,RootDesk/MyDesk/Combat/Common,Bridge-safe party placement validation over the combat grid domain
 PlacementCombatManaLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,아군 MP 초기화·충전·소모와 전투 스킬 실행 규칙
 CombatManaStateLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,C1 CombatManaStateLogic MP state and passives
 UniqueSkillEvolutionCombatLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,Owner-scoped unique evolution combat state and deterministic effects
@@ -77,9 +79,11 @@ UniqueSkillEffectPolicyLogic,POLICY,RootDesk/MyDesk/Combat/Domain,C2 UniqueSkill
 CombatDeterminismFixtureLogic,FIXTURE,RootDesk/MyDesk/Combat/Fixture,5차 Phase0 자동 등록
 HeadlessCombatLogic,DOMAIN,RootDesk/MyDesk/Combat,전투 시뮬레이션 엔진 진입점. FACADE 오분류 정정 - 24개 재수출 래퍼 제거 후 남은 것은 시뮬 설정 프로퍼티와 245줄 RunBattle 루프이므로 호환 표면이 아니라 도메인 엔진
 CombatFormulaLogic,POLICY,RootDesk/MyDesk/Combat/Policy,5차 Phase0 자동 등록
+CombatElementKeyLogic,UTIL,RootDesk/MyDesk/Combat/Common,Canonical combat element alias normalization shared by catalog policy and inventory support
 DialogFlowLogic,APPLICATION,RootDesk/MyDesk/Dialog/Application,Priority2 official package integration
 DialogCatalogLogic,CATALOG,RootDesk/MyDesk/Dialog/Catalog,dialog catalog boundary
 DungeonDialogUILogic,UI,RootDesk/MyDesk/Dialog/UI,Priority2 official package integration
+DialogIntroReplayPresentationLogic,PRESENTATION,RootDesk/MyDesk/Dialog/Presentation,Maker-authorized intro replay presentation port over UIPresentationEventBus
 ResourceExchangeApplicationLogic,APPLICATION,RootDesk/MyDesk/Economy/Application,차원 결정 파편 교환 유스케이스 및 원자적 자원 저장
 ResourceLedgerCatalogLogic,CATALOG,RootDesk/MyDesk/Economy/Catalog,모든 계수 자원의 단일 등록처 — store가 물리 저장 위치(GOLD/WALLET/STACKABLE), category가 의미 태그
 ResourceLedgerDomainLogic,DOMAIN,RootDesk/MyDesk/Economy/Domain,계수 자원의 분류·라우팅 — id와 raw payload만 받는다. 컴포넌트 핸들이 필요한 지급·소모는 ResourceLedgerSupportLogic
@@ -133,7 +137,7 @@ MaintenanceDetailLayoutLogic,UI,RootDesk/MyDesk/Expedition/UI,2026-09-17 신규 
 MaintenanceInstructorLayoutLogic,UI,RootDesk/MyDesk/Expedition/UI,2026-09-17 신규 구현 역할 등록
 WarehouseItemDialogLogic,UI,RootDesk/MyDesk/Expedition/UI,2026-09-17 신규 구현 역할 등록
 WarehousePresentationLogic,UI,RootDesk/MyDesk/Expedition/UI,2026-09-17 신규 구현 역할 등록
-ExplorationBattleReplayPersistenceLogic,APPLICATION,RootDesk/MyDesk/Exploration/Application,2026-09-17 신규 구현 역할 등록
+ExplorationBattleReplayPersistenceLogic,COMPONENT,RootDesk/MyDesk/Exploration/Application,Entity-scoped battle replay persistence/cache helper coordinating PlayerRunState and shared replay storage
 ExplorationSettlementApplicationLogic,APPLICATION,RootDesk/MyDesk/Exploration/Application,5차 Phase0 자동 등록
 LiveAutoExplorationApplicationLogic,APPLICATION,RootDesk/MyDesk/Exploration/Application,2026-09-17 신규 구현 역할 등록
 ManualExplorationApplicationLogic,APPLICATION,RootDesk/MyDesk/Exploration/Application,5차 Phase0 자동 등록
@@ -228,7 +232,7 @@ PlayerRunStateClientProjectionSupportLogic,SUPPORT,RootDesk/MyDesk/Exploration/S
 PlayerRunStateComponent,COMPONENT,RootDesk/MyDesk/Exploration/State,5차 Phase0 자동 등록
 PlayerRunStateSupportLogic,SUPPORT,RootDesk/MyDesk/Exploration/State,5차 Phase0 자동 등록
 PendingJobMarketOutboxLogic,STORAGE,RootDesk/MyDesk/Exploration/Storage,5차 Phase0 자동 등록
-ExplorationTestOverrideLogic,FIXTURE,RootDesk/MyDesk/Exploration/Testing,2026-09-17 신규 구현 역할 등록
+ExplorationTestOverrideLogic,SUPPORT,RootDesk/MyDesk/Exploration/Testing,Maker-only exploration override support consumed by operator command and player run/job component flows; published play remains explicitly rejected
 MiniGameTestUILogic,FIXTURE,RootDesk/MyDesk/Exploration/Testing,Maker-only minigame test screen; published play is explicitly rejected and the fixture role intentionally exercises UI/runtime layers
 ManualExplorationEventPresentationSupportLogic,SUPPORT,RootDesk/MyDesk/Exploration/UI,28 P2 분해 신규
 ManualExplorationRequestPollSupportLogic,SUPPORT,RootDesk/MyDesk/Exploration/UI,5차 Phase0 자동 등록
@@ -284,9 +288,11 @@ LeagueSettlementFlowLogic,PRESENTATION,RootDesk/MyDesk/League/Presentation,Leagu
 LeagueStandingsTransitionAnimatorLogic,PRESENTATION,RootDesk/MyDesk/League/Presentation,League standings transition 2-phase animator
 LeagueStandingsTransitionUILogic,UI,RootDesk/MyDesk/League/UI,League total standings transition and rank shift modal
 GMMessageScheduleLogic,SUPPORT,RootDesk/MyDesk/LiveOps/Application,Priority2 official package integration
+GMMessagePublishLogic,PRESENTATION,RootDesk/MyDesk/LiveOps/Presentation,Ambient GM message client presentation port over UIPresentationEventBus
 LiveOpsAnalyticsLogic,FACADE,RootDesk/MyDesk/LiveOps/Application,자동 등록(신규) - 역할 검토 필요
 LiveOpsEventLogic,APPLICATION,RootDesk/MyDesk/LiveOps/Application,Priority2 official package integration
 OperationalFlagLogic,SUPPORT,RootDesk/MyDesk/LiveOps/Application,Priority2 typed operational feature service and persisted override adapter
+OperationalFlagBridgeValidatorLogic,VALIDATOR,RootDesk/MyDesk/LiveOps/Common,Bridge-safe operational feature gate and client flag snapshot adapter
 OperationalRequestApplicationLogic,APPLICATION,RootDesk/MyDesk/LiveOps/Application,인증된 신규 요청의 운영 차단 경계
 LiveOpsCatalogLogic,CATALOG,RootDesk/MyDesk/LiveOps/Catalog,LiveOps catalog boundary
 LiveOpsOverrideSupportLogic,SUPPORT,RootDesk/MyDesk/LiveOps/Infrastructure,Catalog-owned LiveOps override persistence support over the shared storage adapter
@@ -314,8 +320,8 @@ PlayerQuestProgressComponent,COMPONENT,RootDesk/MyDesk/Objectives/State,Priority
 QuestAchievementUILogic,UI,RootDesk/MyDesk/Objectives/UI,Priority2 official package integration
 OperatorCommandLogic,SUPPORT,RootDesk/MyDesk/Operator/Application,Priority2 official package integration
 OperatorAccountInspectionLogic,FACADE,RootDesk/MyDesk/Operator/Application,Read-only account facade over authorization codec registry and storage ports
-OperatorCompensationMailLogic,APPLICATION,RootDesk/MyDesk/Operator/Application,자동 등록(신규) - 역할 검토 필요
-OperatorOperationLogic,APPLICATION,RootDesk/MyDesk/Operator/Application,자동 등록(신규) - 역할 검토 필요
+OperatorCompensationMailLogic,SUPPORT,RootDesk/MyDesk/Operator/Application,Shared audited compensation-mail service used by operator command, bulk mail, delivery ingestion and operator bridge
+OperatorOperationLogic,SUPPORT,RootDesk/MyDesk/Operator/Application,Shared audited account-operation service used by operator bridge and login/world-instance recovery
 OperatorOperationRecoveryLogic,APPLICATION,RootDesk/MyDesk/Operator/Application,자동 등록(신규) - 역할 검토 필요
 OperatorPlayerDetailLogic,APPLICATION,RootDesk/MyDesk/Operator/Application,자동 등록(신규) - 역할 검토 필요
 OperatorPlayerDirectoryLogic,APPLICATION,RootDesk/MyDesk/Operator/Application,자동 등록(신규) - 역할 검토 필요
@@ -325,6 +331,7 @@ OperatorCatalogLogic,CATALOG,RootDesk/MyDesk/Operator/Catalog,operator catalog b
 OperatorAccountReadAdapterLogic,DOMAIN,RootDesk/MyDesk/Operator/Domain,자동 등록(신규) - 역할 검토 필요
 OperatorAssetMutationLogic,DOMAIN,RootDesk/MyDesk/Operator/Domain,자동 등록(신규) - 역할 검토 필요
 OperatorAuthorizationLogic,POLICY,RootDesk/MyDesk/Operator/Policy,Priority2 official package integration
+OperatorBridgeAuthorizationValidatorLogic,VALIDATOR,RootDesk/MyDesk/Operator/Common,Bridge-safe operator capability validation adapter
 OperatorAccountAuditStorageLogic,STORAGE,RootDesk/MyDesk/Operator/Storage,자동 등록(신규) - 역할 검토 필요
 OperatorAuditStorageLogic,STORAGE,RootDesk/MyDesk/Operator/Storage,Priority2 official package integration
 OperatorOperationReceiptLogic,STORAGE,RootDesk/MyDesk/Operator/Storage,자동 등록(신규) - 역할 검토 필요
@@ -342,6 +349,7 @@ AccountInitializationLogic,APPLICATION,RootDesk/MyDesk/Player/Application,Explic
 AccountMigrationLogic,APPLICATION,RootDesk/MyDesk/Player/Application,Explicit architecture responsibility
 ExpeditionProfileApplicationLogic,APPLICATION,RootDesk/MyDesk/Player/Application,Expedition profile read and write use cases
 PlayerBootstrapLogic,APPLICATION,RootDesk/MyDesk/Player/Application,5차 Phase0 자동 등록
+PlayerRequestBridgeBootstrapSupportLogic,SUPPORT,RootDesk/MyDesk/Shared/Networking,Bridge-specific player foundation lifecycle and process-global RPC rate-limit registration
 ExpeditionProfileDomainLogic,DOMAIN,RootDesk/MyDesk/Player/Domain,Expedition display name and mark validation rules
 ExpeditionProgressionDomainLogic,DOMAIN,RootDesk/MyDesk/Player/Domain,Account expedition XP and level notice receipt
 PlayerCoreDataComponent,COMPONENT,RootDesk/MyDesk/Player,Entity-scoped persisted core data component; declared @Component and coordinates sibling resource state during account progression
@@ -373,6 +381,8 @@ CommerceEntitlementDomainLogic,DOMAIN,RootDesk/MyDesk/Season/Domain,5차 Phase0 
 EntitlementStateDomainLogic,DOMAIN,RootDesk/MyDesk/Season/Domain,5차 Phase0 자동 등록
 PaidCrystalLedgerLogic,DOMAIN,RootDesk/MyDesk/Season/Domain,Permanent paid crystal receipt validation and account ledger migration
 StarterPackageLogic,APPLICATION,RootDesk/MyDesk/Season/Application,스타터 권리의 상태 규칙과 무기 수령 UoW를 함께 소유하는 유스케이스
+StarterPackageDomainLogic,DOMAIN,RootDesk/MyDesk/Season/Domain,Starter package pure entitlement and weapon-claim state rules
+CommerceShopPresentationLogic,PRESENTATION,RootDesk/MyDesk/Season/Presentation,Client-safe commerce shop DTO projection
 WorldShopCrystalDomainLogic,DOMAIN,RootDesk/MyDesk/Season/Domain,WorldShop receipt and per-SKU first-purchase crystal grant authority
 WorldShopEntitlementAdapterLogic,BRIDGE,RootDesk/MyDesk/Season/Integration,Official WorldShopService receipt callback to trusted entitlement boundary
 ShopUILogic,UI,RootDesk/MyDesk/Season/UI,5차 Phase0 자동 등록
@@ -427,6 +437,7 @@ GameRequestBridgeProfileLogic,BRIDGE,RootDesk/MyDesk/Shared/Networking,Expeditio
 GameRequestBridgeSeasonLogic,BRIDGE,RootDesk/MyDesk/Shared/Networking,5차 Phase0 자동 등록
 GameRequestBridgeSessionLogic,BRIDGE,RootDesk/MyDesk/Shared/Networking,5차 Phase0 자동 등록
 GameRequestBridgeSupportLogic,SUPPORT,RootDesk/MyDesk/Shared/Networking,5차 Phase0 자동 등록
+UIPresentationBridgeSupportLogic,SUPPORT,RootDesk/MyDesk/Shared/Networking,Bridge-owned local presentation event sender and shared decoded snapshot cache
 GameRequestBridgeTutorialLogic,BRIDGE,RootDesk/MyDesk/Shared/Networking,Tracked tutorial grant and persistence request bridge
 RequestPayloadCodecLogic,CODEC,RootDesk/MyDesk/Shared/Networking,Bounded request JSON and wire envelope codec
 ExplorationResultCodecLogic,CODEC,RootDesk/MyDesk/Shared/Networking,탐험 RPC 및 명령 결과 응답 envelope 인코딩
@@ -469,6 +480,7 @@ PartyStatusHudPresenterLogic,PRESENTATION,RootDesk/MyDesk/Shared/Presentation,P1
 PartyStatusHudSinkLogic,PRESENTATION,RootDesk/MyDesk/Shared/Presentation,Inbound port that HUD screens register closures on
 PartyStatusHudViewPolicyLogic,POLICY,RootDesk/MyDesk/Shared/Presentation,P1-4: pure view judgement with zero user-class dependencies
 PlayerClientSnapshotProjectorLogic,PRESENTATION,RootDesk/MyDesk/Shared/Presentation,5차 Phase0 자동 등록
+PlayerClientSnapshotBridgeSupportLogic,SUPPORT,RootDesk/MyDesk/Shared/Presentation,Bridge-facing entity snapshot projection adapter over PlayerClientSnapshotProjectorLogic
 PresentationUnitConversionLogic,PRESENTATION,RootDesk/MyDesk/Shared/Presentation,5차 Phase0 자동 등록
 ReportProjectorLogic,PRESENTATION,RootDesk/MyDesk/Shared/Presentation,5차 Phase0 자동 등록
 ResourceHudPresentationLogic,PRESENTATION,RootDesk/MyDesk/Shared/Presentation,5차 Phase0 자동 등록
@@ -512,7 +524,7 @@ UIMotionOverlayPresenterLogic,PRESENTATION,RootDesk/MyDesk/Shared/UIShell/Screen
 UIMotionRunnerSupportLogic,SUPPORT,RootDesk/MyDesk/Shared/UIShell/Screen,Generic scale alpha offset tween engine with per-entity cancel and restore
 UIMotionSequenceSupportLogic,SUPPORT,RootDesk/MyDesk/Shared/UIShell/Screen,Staggered slot cascade card swap and rolling number sequencer
 UIPopupDimLayoutLogic,UISHELL,RootDesk/MyDesk/Shared/UIShell/Screen,2026-09-17 신규 구현 역할 등록
-UIPresentationEvent,UISHELL,RootDesk/MyDesk/Shared/UIShell/Screen,5차 Phase0 자동 등록
+UIPresentationEvent,UTIL,RootDesk/MyDesk/Shared/Common,Pure local presentation event DTO shared by Bridge UIShell Presentation and UI layers
 UIPresentationEventBusLogic,UISHELL,RootDesk/MyDesk/Shared/UIShell/Screen,5차 Phase0 자동 등록
 UIPresentationMotionLogic,UISHELL,RootDesk/MyDesk/Shared/UIShell/Screen,Shared alpha and scale motion presets
 UIPresentationWidgetMotionLogic,SUPPORT,RootDesk/MyDesk/Shared/UIShell/Screen,Portrait role and local-panel shake motion helpers
@@ -615,6 +627,7 @@ TestingSuiteContractLogic,FIXTURE,RootDesk/MyDesk/Testing,Required correctness s
 UniqueSkillEvolutionFixtureLogic,FIXTURE,RootDesk/MyDesk/Testing,Maker-only synthetic evolution and migration regression
 TutorialProgressSupportLogic,SUPPORT,RootDesk/MyDesk/Tutorial/Application,Monotonic tutorial grant and progress persistence boundary
 TutorialFlowLogic,UI,RootDesk/MyDesk/Tutorial,Data-driven onboarding overlay view and tracked bridge client
+TutorialResetPresentationLogic,PRESENTATION,RootDesk/MyDesk/Tutorial/Presentation,Targeted tutorial reset presentation handoff over UIPresentationEventBus
 SupportCaseEvidenceLogic,APPLICATION,RootDesk/MyDesk/Support/Application,운영 문의 조사 자료의 권한 및 읽기 전용 조회 조합
 SupportCaseReplayLogic,FACADE,RootDesk/MyDesk/Support/Application,운영 문의 조사 자료의 권한 및 읽기 전용 조회 조합
 SupportCaseMarketLogic,FACADE,RootDesk/MyDesk/Support/Application,운영 문의 조사 자료의 권한 및 읽기 전용 조회 조합
