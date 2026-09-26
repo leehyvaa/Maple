@@ -175,12 +175,14 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 자동 파견 화면은 서버 `GetAuto` 조회 중 새 파견을 비활성화한다. 현재 소대가 `NONE`이면 새 파견을 허용하고, live 작업은 RUNNING/CLAIMABLE 모두 저장된 공용 노드맵으로 복귀한다. 기존 비-live CLAIMABLE은 결과 받기를 표시한다. 파견 실패나 `AUTO_JOB_ACTIVE` 응답 뒤에도 상태를 다시 조회해 기존 작업으로 복귀한다. UI 표시 변경만으로 서버 작업을 삭제하거나 새 작업으로 덮어쓰지 않는다.
 
-## Hidden Boss Seal
+## Hidden Boss Altar
+
+제단은 소환 예약 시점부터 던전 종료까지 소모된 상태입니다. 다른 소대를 포함해 다시 올라가도 선택창·알림을 열지 않으며, 제단 사용 버튼도 표시하지 않습니다. 몬스터를 처치해도 재소환할 수 없습니다.
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `SEALED (0/2)` | 던전 전용 A 또는 B 이벤트가 이벤트 노드에서 선정됨 | 해당 trigger ID가 아직 전역 미발동 | Run의 `triggerIds`/`triggerEvents`에 종류별 1회 기록, 모든 소대에 던전별 알림 key 게시 | `SEALED (1/2)` |
-| `SEALED (1/2)` | 남은 종류의 이벤트가 선정됨 | A와 B가 모두 참, 히든 보스 미처치 | `DungeonHiddenBossPoolData`에서 `{ monsterId, mobility }` 동결, 스폰 노드에 오버레이 배치, 광역 혼란 적용 및 이동 액터 활성화 | `AWAKENED` |
+| `SEALED` | 제단에서 꽃 또는 결정 선택 | 제단 위치, 꽃 1개 또는 결정 5개, 미소환 | 제물 소모, 전역 포효 알림, `summonDueTick=elapsedTicks+15` 저장 | `SUMMONING` |
+| `SUMMONING` | 던전 전역 틱 진행 | 예정 틱 도달 | 같은 제단에서 몬스터 활성화, 섬광, 남아 있는 소대와 기존 조우 처리 | `AWAKENED` |
 | `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 원정대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
 | `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 구형 Run은 다른 소대가 교전 중이면 거절. 신규 `SHARED_INCREMENTAL_V1`은 빈 슬롯이 있으면 같은 전투에 합류하고, 기존 노드 전투·조우는 덮어쓰지 않음 | 신규 Run은 `TryJoin`으로 슬롯을 배정하고 증분 전투에 유닛을 추가한다. 구형 Run은 `pendingNodeBattle`을 만든다. 드롭은 `HIDDEN`과 `BASE`를 함께 남긴다 | `ENGAGED` |
 | `ENGAGED` | 전투 패배 / 도주 | Run 미종료 | 보스 잔여 HP 보존, `FAILED` 기록 후 다시 틱마다 게이지 충전 및 노드 순찰/추격 재개 | `FAILED` |
@@ -188,7 +190,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `ENGAGED` | 전투 승리 | battle key 미처리 | 히든 드롭 원본 기록, 전역 처치 기록, 보스 이동 액터 영구 비활성화 | `DEFEATED` |
 | `ENGAGED` | 이동 충돌의 전투 처리 오류 | HP 입력·결과 적용 등에서 명시적 오류 반환 | 기존 오류 코드를 상위 시뮬레이션에 전달하고 현재 진행을 중단. 미해결 `pendingNodeBattle`을 성공으로 소비하지 않음 | 오류 반환 |
 
-A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되므로 플레이어와 다른 원정대의 발동이 합산됩니다. 이벤트 노드 자체는 재사용 가능하지만 발동된 A/B 이벤트는 이후 확률표에서 제거됩니다. 히든 보스는 고정 노드에 머무르지 않고 전용 기동력에 따라 노드 간을 순찰하며 인접한 원정대를 적극적으로 추격합니다.
+제단 상태는 던전 Run 전체가 공유합니다. A/B 이벤트는 폐기했습니다. 소환 중에는 누구도 추가 제물을 바칠 수 없고 이동은 가능합니다. 출현 후에는 기존 기동력 기반 순찰·추격을 유지합니다.
 
 ## Notice Popup Queue
 

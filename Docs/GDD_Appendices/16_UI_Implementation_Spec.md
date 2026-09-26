@@ -697,7 +697,7 @@ HeadquartersUIViewBindingLogic의 설정 항목 8개는 SettingsRoot의 현재 U
 원정대 지원 계약 (`CASH_MONTHLY_PASS`)의 상품 카드·구매 확인 아이콘은 `ShopUILogic.ProductIconRuid`에서 생성 시안 V4 계약서 07의 투명 아이콘의 RUID `34a85d26b2e044a6857986de2f2900c5`를 공용으로 사용한다. 원본은 `SourceAssets/UI/Shop/MonthlySupportContract/monthly-support-contract.png`이며, 120×120 RGBA PNG로 임포트한 흰 두루마리·붉은 리본 아이콘이다. 월드샵 등록 썸네일 파일과는 별도의 인게임 표시 설정이다. 계약서 아이콘은 상품 카드와 구매 확인창에서 가로·세로 각각 2배(`LocalScale = Vector2(2, 2)`)로 표시하며, 다른 상품을 표시할 때는 기본 배율 1로 복원한다.
 
 
-상점 탭 순서는 패키지(PACKAGE) → 차원 결정 상점(CASH) → 원정대 보급소(SUPPLY) → 차원 결정 충전(CHARGE)이다. 1440px TopBar 안에 너비 342px·높이 80px·간격 24px로 배치한다. 기본 진입은 PACKAGE이며 CASH_MONTHLY_PASS와 CASH_STARTER_WEAPON만 순서대로 표시한다. 탭 전환은 페이지·선택 수량·구매 확인창을 초기화하고 구매 진행 중에는 네 탭 모두 비활성화한다. PackageTabButton은 ShopUIViewBindingLogic에서 바인딩하고 patch_shop_package_tab.cjs가 UIBuilder로 추가·배치한다.
+상점 탭 순서는 패키지(PACKAGE) → 차원 결정 상점(CASH) → 원정대 보급소(SUPPLY) → 차원 결정 충전(CHARGE)이다. 1440px TopBar 안에 너비 342px·높이 88px·간격 24px로 배치한다. 기본 진입은 PACKAGE이며 CASH_MONTHLY_PASS와 CASH_STARTER_WEAPON만 순서대로 표시한다. 탭 전환은 페이지·선택 수량·구매 확인창을 초기화하고 구매 진행 중에는 네 탭 모두 비활성화한다. PackageTabButton은 ShopUIViewBindingLogic에서 바인딩하고 patch_shop_package_tab.cjs가 UIBuilder로 추가·배치한다.
 
 ### 치료소·스카우트 시설 분리 (2026-09-14)
 

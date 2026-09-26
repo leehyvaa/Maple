@@ -5,7 +5,7 @@
 - 대상: `C:\DungeonExplorers`
 - 작성 시 확인 HEAD: `82d167807e53a1fb746befdf86d1507098e417d5`
 - 선행 기능 명세: `Docs/plan/DungeonExplorers_Live_Content_Extensibility_Implementation_Plan_20260923.md`
-- 문서 상태: **2026-09-25 사용자 승인으로 실행 중. 작성 당시의 무실행 기록은 §16에 보존하고, 실제 구현·검증 진행상황은 §17에 갱신한다.**
+- 문서 상태: **2026-09-27(KST) 인계 갱신. 사용자 요청으로 현 모듈의 마지막 실행 결과까지 기록하고 세션 인계. 전체 완료 아님. 다음 세션은 §17.12부터 재개한다. 작성 당시의 무실행 기록은 §16에 보존한다.**
 - 목적: 이미 성공한 검사를 반복하지 않고, 남은 실패를 검사 하나씩 확인하여 피드백·수정·재확인한 뒤 닫는다. 메서드·클래스 줄 수 초과는 이번 작업에서 제외한다.
 
 ## 0. 최상위 실행 계약 — 기존 일괄 검증 지시보다 우선
@@ -36,7 +36,7 @@
 
 허용 범위는 남아 있는 비제외 실패를 고치는 데 필요한 제품 코드·테스트 준비 코드·검사기·정본 데이터·관련 문서의 최소 수정이다. 콘텐츠 확장성 이외의 저장·우편·연맹·UI 실패도 이미 식별된 큐에 있으면 원인을 확인한다. “다른 기능”이라는 이유만으로 자동 제외하지 않는다.
 
-Git 커밋·푸시·게시·배포·실계정 변경, 밸런스 임의 변경, 저장 한도 상향, assertion 완화, 성공 stub, 검사 삭제에 의한 통과, 계정 lease/TTL·세션 잠금 도입은 금지한다. 다른 작업자의 dirty 파일을 덮어쓰지 않는다. Maker Play는 격리 계정/환경이 없는 현재 조건에서 실행하지 않는다.
+Git 커밋·푸시·게시·배포, 밸런스 임의 변경, 저장 한도 상향, assertion 완화, 성공 stub, 검사 삭제에 의한 통과, 계정 lease/TTL·세션 잠금 도입은 금지한다. 다른 작업자의 dirty 파일을 덮어쓰지 않는다. **2026-09-26 사용자 승인:** 미출시 프로젝트의 현재 Maker 계정을 테스트 데이터로 사용하며, 검증 중 재화·탐험 진행도 변경과 저장 및 MCP Play를 허용한다. 별도 격리 계정 준비를 선행 조건으로 요구하지 않는다. 데이터 삭제·초기화와 게시·배포는 이 승인에 포함하지 않는다. 이전 절의 Play 보류 기록은 당시 조건의 이력으로 보존한다.
 
 ## 1. 확인한 시작 상태와 수치 해석
 
@@ -1296,3 +1296,94 @@ node tools/msw/tests/run_architecture_review.cjs --file tools/msw/tests/tooling/
 - 사용자 승인한 BOSS 상한 종료 exact PASS(89.876초): 정본 AUTO_MAX_STEPS 이내 종료, 상한 후 AUTO_STEP poll의 동일 PendingJobs·동일 step·추가 Set/Delete 없음, 기존 정산 입력/재접속/동일 job 검사를 유지했다. ActiveRun codec 5개 및 authored exploration 16개는 개별 성공 근거를 합쳐 부모 PASS_REUSED로 닫았다. 전체 파일 재실행 없음.
 - retention은 정본 플래그 및 물리 묶음/논리 도메인 관측을 수정했으나 마지막 입력 안정성 검사에서 **ContentLocaleKeys.csv·LocaleAdventureData.csv·tools/msw/balance/power_statistics.py 병행 변경**을 검출했다. 3개 테스트 본문 미실행 상태로 CONCURRENT_PRODUCER_MANIFEST_CHANGE를 기록했으며 성공으로 세지 않는다. 사용자에게 안정화 여부를 비동기로 확인하고, 무관한 storage_credit_integration 선택 사례부터 진행한다.
 - **미기록 사례 정정:** storage_credit_integration의 초기 stderr 원문(`c7cc984c9f1830d3-adad61fe-ea9d-44ac-8df5-5a9d01054e4f.stderr.log`)에 현재 이름과 일치하는 24개 `ok`가 있음을 확인했다. 이들은 미실행이 아니므로 재실행하지 않고 로그 지문과 이름을 `PASS_REUSED_HISTORY`로 복구했다. 나머지 6개의 별도 성공과 합쳐 30개를 집계하되 부모도 `PASS_REUSED_HISTORY`로 둔다. 현재 입력의 30/30 신규 성공이라고 주장하지 않는다. §17.8.1의 미기록 24개는 이 회수 결과로 해소된다.
+- **병행 작업 진행 중 확인:** 사용자가 위 locale 2개·power_statistics.py 작업이 진행 중이며 완료 후 알리겠다고 확인했다. retention과 연결 settlement/takeover/full_flow/mature_account 5개는 입력 안정화까지 보류한다. 뒤의 4개는 추가 실행 없이 PENDING→BLOCKED로 분류했으며 실패 실행으로 세지 않는다. 완료 알림 후 retention부터 재개한다.
+- 독립적인 `MUTUAL_DEPENDENCY` 미해결 17개를 앞선 ROLE_DEPENDENCY의 `edgePresent=false` 근거와 연결해 exact 실행, 전부 PASS_NEW로 닫았다. 대상은 journal/checkpoint→PendingJob, CharacterGrowth/PostSettlement→SkillChoice, MaintenanceAction→MaintenanceUI, PlacementDrag/Presenter→PresentationUI, PlacementPresenter→SkillLoadout, FacilityProgress→FacilityManagement, HeadquartersLeague→HeadquartersUI, Manual EncounterScene/MapGraph/MapGraphRequest/NodeFunctionChoice→ManualUI, MiniGameController→MiniGameTestUI, PartyHudPresenter→PartyHudUI, SupportCaseDiscordStorage→SupportCaseEvidence다. 성공했던 역할 검사는 재실행하지 않았으며, 남은 큰 SCC 전체가 해소됐다는 뜻은 아니다.
+- 현재 누적 1,462기록: PASS_NEW=1,091, PASS_REUSED=21, PASS_REUSED_HISTORY=43, SKIP_POLICY=223, BLOCKED=82, NOT_RUN=2, PENDING/FAIL_OPEN/NEEDS_RECHECK=0. report-only 및 위 보류 분류 후 상태표 집계이며 독립 테스트 개수가 아니다. 전체/core/release 실행 없음.
+- 다음 조건: 연결형 5개는 병행 완료 확인, Maker UI/전투 검증은 실제 계정과 분리된 계정·월드 확인이 필요하다. 격리 환경 준비 여부를 사용자에게 요청했고 Play 금지는 유지했다. 남은 구조·진단·지표 지적은 완료/제외로 바꾸지 않는다. tests/README에 lazy 선택 준비, 실제 태그 인계, mobility 기본값 비교, 승인된 BOSS/V5 검증 계약을 반영했다. 이번 호스트 검증 계약 변경에 따른 GDD 제품 서술 영향은 없다.
+
+### 17.10 2026-09-26 현재 Maker 계정 사용 승인 후 검증 — 진행 중
+
+- 사용자가 미출시 프로젝트의 현재 Maker 계정 변경·저장을 허용하여 §0.2를 갱신했다. 별도 테스트 계정 요구는 해제하되 데이터 삭제·초기화는 하지 않는다. 병행 locale/balance 입력에 대한 연결형 5개 보류는 별도 조건이므로 유지한다.
+- map01/edit에서 Refresh·build/normal 로그를 실제 조회했다. 빌드 Error 22개로 Play 전 검증이 막혀, SharedBoss 배치의 실제 Logic 타입, `_T`의 ScriptVariableTable 반환, ChooseNode의 placementCells 및 RequestAudit의 cursor 누락, PendingJobComponent 구체 타입 주석을 최소 수정했다. 새 source는 구현됨/검증 중이며 빌드 성공으로 아직 표시하지 않는다.
+- 오류 22→17 확인 후 현재 소스와 예전 signature를 보고하는 관련 호출자·피호출자 17개만 내용 변경 없이 mtime 갱신·Refresh했다. 전후 SHA256 동일 확인. 새 로그(20:43:09)는 예전 signature 대신 PendingJobComponent 타입 누락 6개를 보고했고 해당 호출부 5곳에 타입 주석을 보완했다. `.codeblock` 수동 편집·전체 검사·Play는 이 시점까지 미실행이다.
+- 후속 실제 빌드(20:44:24)는 1,249로그·Error 0. 첫 Play에서 `LOAD_OK keys=13` 및 서버 변이 카탈로그 5행/ready=true를 확인했다. 유일한 Error는 클라이언트 OnBeginPlay가 ServerOnly repository를 호출한 `MUTATION_CATALOG_MISSING`이었다. Stop→edit 확인 후 MutationCatalogLogic.OnBeginPlay를 ServerOnly로 수정하고 Architecture_Guide의 초기화 책임도 갱신했다. 서버의 데이터 누락 거절 계약·CSV·밸런스는 유지하며 재검증 중이다.
+- 두 번째 Play에서 초기 오류 0·LOAD_OK keys=13, Navigate OPEN_MANAGEMENT→MODAL/MANAGEMENT와 대원 12개, OPEN_MANUAL→MODAL/MANUAL_DUNGEON 및 두 전환의 idle=true를 실제 로그로 확인했다. UI 감사 전체 합격이나 물리 클릭 시험으로 확대하지 않는다.
+- 실제 서버 `CombatDeterminismFixtureLogic.RunDiagnostics`는 6개 시나리오 각 2회·전체 cue 일치·28개 계약 true·dropped=0·SUMMARY ok=true를 반환했다. 실행 전후 실제 computeSourcePin=b65abda05adb1ce1f94182a050fdb11e43584983c20610ce8c52be07e6b639c5가 동일함을 확인하고 원문을 기존 runtime.log fixture에 보관했다. SourcePin 선언만 해당 실측 입력으로 갱신했다. 기존 v8 기대 지문은 유지: v11의 cue +1~2, BOSS endTick 64→63, ZERO_HP_ENTRY 57→50 차이가 있어 기대값 갱신 여부를 사용자에게 요청했다. 전투 gate 전체 PASS로 올리지 않는다.
+- 런타임 활성 버튼 계측에서 MANAGEMENT 22개 중 CloseButton 80×80, MANUAL_DUNGEON 5개 중 Action2Button 300×76을 확인했다. 기존 명세의 최소 88 기준에 맞춰 UIBuilder로 정비 뒤로가기 88×88/(68,-68), 수동 Action1/Action2/Takeover 높이 88과 cooldown 문구 간격을 보정했다(구현됨/재검증 중). 정비 후처리 빌더도 동일 수정해 재발을 막았다. 엔티티 추가·삭제 없음, strict lint 오류 0이나 기존 경고 256/37은 남아 있다. 대형 UI 분해 및 나머지 감사 지적의 완료가 아니다.
+- 세 번째 Play의 재검증 완료: `MANAGEMENT_REPAIRED screen=MANAGEMENT idle=true active=22 belowRaw88=0 close=(88,88)`, `MANUAL_REPAIRED screen=MANUAL_DUNGEON idle=true active=5 belowRaw88=0`. 수동 Action1/Action2/Takeover는 모두 300×88이며 Takeover는 이 상태에서 비활성임을 구분했다. 수정 4개 버튼의 UUID 보존을 builder 재읽기로 확인했다. 세 번째 접속도 LOAD_OK keys=13이며 runtime Error 0. 종료 후 map01/edit 및 build 1,249로그·Error 0·Warning 44를 실제 확인했다. 전체 회귀/모든 UI 상태/물리 클릭 합격은 아니다.
+- 문서 영향: Architecture_Guide의 서버 전용 카탈로그 초기화 설명 갱신. 버튼 보정은 기존 UI 부록의 88px 명세를 구현에 맞춘 것이며 기획 변경 없음. 다른 타입 주석·인자 보완은 기존 게임 기능 의미를 바꾸지 않아 GDD 서술 영향 없음. 이번 수정 파일의 git diff --check 통과(줄바꿈 정규화 안내만 있음). 커밋·게시·데이터 초기화 없음.
+
+#### 17.10.1 다음 재개 조건 — 최신
+
+1. **현재 Maker 계정 Play/테스트 저장은 이미 사용자 승인됨. 격리 계정 요구를 다시 제시하지 않는다.** 최신 빌드 Error 0이지만 후속 소스 수정 시 다시 Refresh·build→Play→normal 순서로 검증한다. UI는 Navigate로 진입한다.
+2. **2026-09-26 사용자 승인 반영·PASS_NEW:** v11 실측 기대 지문 갱신을 허용하고 보호 검사는 유지한다. 확보된 runtime.log와 현재 computeSourcePin 일치를 재확인하고, 6개 시나리오의 cue 수·종료 tick 외 모든 필드가 동일함을 확인해 expected JSON을 갱신했다. exact `COMBAT_REGRESSION_FAILED::<global>` 1개만 실행해 exit 0·failures=[]·PASS_NEW(749ms)를 확보했다. 이미 성공한 6×2 Maker 실행은 반복하지 않았고 검사 코드·보호 계약·한도도 변경하지 않았다. 이 전투 차단은 해소됐으며 전체 계획 완료를 뜻하지 않는다. 게임 구현 변경이 아닌 회귀 기대값 갱신이므로 GDD 제품 서술 영향 없음.
+3. 연결형 5개는 별도 locale/balance 병행 작업 완료 알림 후 재개한다. 현재 계정 사용 승인이 입력 안정화 완료를 뜻하지 않는다.
+4. UI_QA는 UI_QA_REMAINING_LAYOUT_CONTRACTS, Priority1은 UI_ENTITY_BUDGET_REDESIGN_REQUIRED로 원인을 갱신했다. 이번 두 화면의 기본 상태 성공으로 전체 320지적·다른 탭·팝업·대형 UI budget을 닫지 않는다. SCC·self-injection·validation·tuning 잔여도 그대로 미완료다.
+
+### 17.11 잔여 전부 해결 요청 후 구조 보수 — 실행 이력
+
+**이력 해석:** 사용자 전부 해결 지시에 따라 기존 `LARGE_*_SCOPE`·UI 재설계·튜닝 불일치 처분은 작업 크기 설명으로만 보존하고 외부 차단으로 간주하지 않는다. 해당 62개 상태는 `PENDING`으로 재개했다. 검사·한도·기획 범위를 제외하거나 통과로 바꾼 것이 아니다. 아래 진행 중/병행 보류/오류 정정은 각 실행 시점의 이력이며, 인계 시점의 현재 상태는 §17.12가 우선한다.
+
+- 사용자 지시에 따라 남은 81개에서 구조 보수를 재개했다. UI 바인딩 상호 의존 7쌍의 개별 검사는 `PASS_NEW`이며 기존 차단 항목은 74개가 남는다. 검사 한도·기준선·assertion은 유지한다. 전체 완료가 아니다.
+- UI 바인딩 역의존 제거(구현됨/일부 런타임 검증 잔여): Auto·Dispatch·Presentation·Headquarters·Manual·Reward·Shop 7개 뷰의 외부 속성 쓰기를 UUID 참조 반환 `Resolve()`와 뷰 자신의 속성 적용으로 분리했다. 유효하지 않은 참조는 기존 속성을 덮어쓰지 않고 incomplete 경고를 유지한다. 생성 멱등성·누락 참조·초기화 본문 보존 및 외부 화면 UUID 유지의 신규 회귀 2개를 각각 Node 이름 필터로 1회 실행해 통과했다. 상위 테스트 파일 전체를 재실행하지 않았다.
+- Maker 검증 시점에는 7개 resolver의 참조와 실제 뷰 속성 342개가 모두 일치했다(Auto 29, Dispatch 34, Presentation 30, Headquarters 77, Manual 88, Reward 17, Shop 67; 누락 0). 해당 빌드·normal 로그 오류 0을 확인했다. 이후 Headquarters의 Dispatch 화면 이력 버튼 UUID를 생성기 명시 외부 인덱스에 보존하여 78개로 보완했다. 이 마지막 1개를 포함한 Headquarters 최종 78개 런타임 검증은 아직 하지 않았다. 앞선 342개 결과를 최종 343개 검증으로 확대 해석하지 않는다.
+- 사용자 요청으로 열린 CLI 세션 기록을 읽기 전용 확인했다. 이벤트 노드 세션의 진행 중 턴에서 `HiddenBossAltarDomainLogic` 추가와 탐험 규칙·고정 배치·수동 노드/활동/진행·자동 의사결정·클라이언트 투영 및 콘텐츠 생성기 수정이 확인됐다. `ManualExplorationUILogic`·`ManualExplorationUIViewBindingLogic` 조사 기록도 있어 해당 뷰와 `ManualExplorationUI.ui`의 추가 수정은 충돌 가능 범위로 둔다. `.ui` 자체의 실제 수정 완료를 확인한 것은 아니다. 다른 세션에 명령을 보내거나 종료하지 않았다.
+- 연결형 5개(retention/settlement/takeover/full-flow/mature-account)는 이전 locale/balance 작업 때문이라고 단정하지 않는다. 현재 이벤트 노드의 producer 입력 변경을 근거로 보류하며, 해당 변경 종료와 입력 안정성을 확인한 뒤 기존 선택 실행으로 재개한다. 같은 Maker를 제어한 기록도 있으므로 공유 런타임 검증을 동시에 시작하지 않는다. 그 밖의 구조·진단·튜닝·UI 미해결 항목은 그대로 남는다.
+- 공통 레이아웃 2쌍 보수(구현됨/검증 중): `PlaceChrome`의 동일 좌표 계산을 `UIViewportLayoutLogic`으로 옮겨 상위 화면 배치 로직으로 향하던 역호출을 제거했다. `UISafeContentLayoutLogic.PrepareCurrent(screen)`은 상위 호출자가 결정한 화면 키를 받으며 상위 로직을 다시 조회하지 않는다. 화면 키의 `MEMBER_DETAIL → MANAGEMENT` 정책과 적용 순서는 유지한다. 집중 호스트 회귀·개별 의존 검사 및 Maker 검증 전에는 완료로 처리하지 않는다.
+- 카탈로그 실패 진단 보완(구현됨/검증 중): `UniqueSkillEvolutionCatalogLogic`·`MonsterSkillCatalogLogic`의 실제 로드 실패 41개 분기에 dataset·row·column·reason 로그를 추가했다. 기존 중복 시각 자원 진단과 모든 거절 조건·반환값·원자적 캐시 발행은 유지한다. 정상 조회의 `false`는 오류로 로깅하지 않는다. 두 카탈로그는 클라이언트에서도 로드되므로 ServerOnly 실패 helper를 호출하지 않는다.
+- 대화/튜토리얼 역호출 제거(구현됨/검증 중): 인트로 예약은 기존 `DIALOG` 프레젠테이션 topic의 `INTRO_QUEUED` 신호를 발행하고, 튜토리얼 소유자가 자신의 오버레이를 숨긴다. 대화 로직은 튜토리얼 뷰를 직접 조작하지 않는다. 기존 중복 예약 보호와 인트로 대기/표시 중 안내 차단은 유지한다.
+- 스타일 입력 타입 8곳(구현됨/검증 중): CheckBox·RadioButton·Switch·Toggle의 일반/Style 위젯 입력을 기존 getter의 구체 StyleStruct와 일치시켰다. 값 적용·nil 방어·상속 메서드는 변경하지 않는다. 병행 dirty 변경을 stash하지 않았으며 현재 작업본의 변경 전 Maker Error 0과 변경 후 오류 델타를 비교한다. 이는 clean HEAD 비교가 아니다.
+- 후속 선택 검증: 공통 레이아웃 2쌍과 대화/튜토리얼 1쌍의 `MUTUAL_DEPENDENCY`가 각각 `PASS_NEW`; 카탈로그 진단 `SILENT_VALIDATION_BAIL_BUDGET`은 `actual=-7, limit=0`으로 `PASS_NEW`. 신규 호스트 7사례(레이아웃 3·카탈로그 2·대화 1·스타일 1)도 각각 통과했다. 전체 스위트/릴리스 재실행은 하지 않았다.
+- Maker는 레이아웃·카탈로그 반영 시 빌드 Error 0(Warning 46)을 확인했다. 스타일 변경 후 새로고침은 병행 세션이 시작한 Play 때문에 `unavailable`로 거절됐다. 이때 읽힌 Error 0은 이전 빌드이므로 스타일 변경 후 델타로 인정하지 않는다. 스타일·대화 최종 빌드와 이번 변경들의 Play 긍정 증거는 남겨둔다. 병행 Play를 강제로 중단하지 않았다.
+- 병행 이벤트 세션의 턴 `completed`와 Maker edit 복귀를 확인한 뒤 새로고침·빌드 Error 0(Warning 46)·Play를 실행했다. 본부 최종 `expected=78 matched=78`, Navigate MANAGEMENT 전환 완료·modalCount=1·idle=true·제목 680×64/배율 1, 실제 DIALOG 신호 후 `hidden=true stepPreserved=true`, 스타일 getter 4종 유효를 로그로 확인했다. 스타일 입력 변경의 현재 작업본 빌드 오류 델타는 0이며 setter 8종의 필드/nil 동작은 호스트 회귀 증거다. 카탈로그 정상 시작 로드 로그와 전체 normal Error 0 확인 후 edit로 복귀했다.
+- 연결형 5개를 현재 입력으로 재개했다. retention 준비 단계에서 새 `_HiddenBossAltarDomainLogic`의 호스트 로드 누락이 확인되어 `frozen_session_schema_regression.py`에 실제 클래스 로드를 추가했다. 이전 성공의 직접 영향: 동일 준비 경로를 쓰는 `AutoStartSchemaRetryRegression.test_rejected_initialization_restores_energy_and_reloaded_retry_uses_new_job`만 선택 재검증한다. 부모 전체 성공 스위트는 반복하지 않는다.
+- retention 연결형 3개 통과. 레거시 출발 실패 회귀는 실제 `SupportNormalizeAppliedOperations` 로드를 보완하고 레거시 writer 입력을 명시해 기존 에너지 복원·새 작업 ID·중복 출발 보호를 그대로 통과했다. 정산 비교는 실제 저장 정리 함수가 생략하는 `run.eventHistory.rows[*].appliedOps` 빈 연산 목록만 정규화했으며, 실연산 목록·계정 영수증·다른 경로·명시 null의 차이를 검출하는 신규 2사례가 통과했다.
+- 정산 연결형 파일 실행은 8사례가 `ok`인 뒤 마지막 1사례에서 180초 제한으로 종료됐다. 성공한 8개를 반복하지 않고 마지막 사례만 선택 재개한다. takeover/full-flow/mature의 준비 실패는 각각 제단 노드-핸들러 연결, ACK context getter, 제단 알림 메서드의 로드 경로에서 좁혔다.
+- 제단 핸들러 보완(구현됨/호스트 회귀 통과): `DungeonCatalogLogic.ValidateNodeHandler`가 실제 제단 변환 후 유지되는 EVENT 조우 참조를 허용하도록 `ALTAR`를 연결했다. 새 양성·음성 사례에서 EVENT만 허용하고 nil·전투·다른 핸들러는 거절했다. 제단 배치·공물·보상·15틱 계약은 바꾸지 않았다. Maker 재반영과 연결형 재검증은 진행 중이다.
+- 터치 대상 보완(구현됨/검증 중): Navigate 후 상점 `active=9 small=4`(탭 높이 80), 치료소 `active=10 small=1`(취소 높이 60)을 실측했다. 상점 4탭 높이를 88로, 치료소 5슬롯의 실행/취소를 하단 112×88 두 버튼과 가로 간격 16으로 정리했다. 슬롯 크기·UUID·버튼 콜백은 유지한다. 두 UI와 재생성기 3곳을 함께 수정하고, 패키지 탭 재생성기의 구 `view.PackageTabButton` 주입도 정본 resolver 생성 호출로 교체했다. 아직 전체 UI QA 통과는 아니다.
+- 터치 대상 선택 검증 완료: 신규 Node 이름 필터 1사례 통과(탭 최소 크기·5슬롯 버튼의 부모 내부 배치·간격·resolver 재생성 보호). Maker 새로고침 후 빌드 Error 0/Warning 46, Navigate 완료 후 치료소 `active=9 small=0`, 상점 `active=10 small=0`, 두 화면 idle=true와 normal Error 0을 확인했다. 초기 홈 전환에 덮인 첫 상점 관찰은 무효로 제외했다. 표시 중인 버튼 수는 계정/탭 상태에 따라 달라지며 전체 UI QA 통과로 확대하지 않는다.
+- 정산 연결형 마지막 사례도 선택 실행으로 통과하여 총 9사례 근거를 확보했다(기존 8개 재실행 없음). takeover는 실제 `LeagueApplicationSupportLogic` 로드를 추가했고, 구 full-flow finalizer fixture의 명시적 미계측 cleanup 포트를 현재 `LiveExplorationCheckpointStorageLogic` 경계로 옮겼다. 실제 정산/ACK·저장 결과 검사는 유지한다. mature 비교는 전투 status cue 순서 차이를 검출하여 원인 조사 중이며 값 정규화로 숨기지 않는다.
+- 상태효과 결정성 보완(구현됨/검증 중): `HeadlessCombatEffectLogic.TickStatuses`가 `pairs(unit.statuses)` 순서에 따라 피해 cue의 statusId·remainingHp 및 만료 순서를 달리 내보내는 것을 신규 양방향 열거 회귀로 재현했다. 기존 dispel과 같은 status key 정렬을 적용했다. 피해량·주기·만료 경계·사망 대상 제외·MP 호출은 유지한다. 직접 영향이 있는 이 신규 사례와 mature 실패만 먼저 재검증하며 기존 전투 지문을 임의로 갱신하지 않는다.
+- 상태효과 선택 회귀 통과 및 Maker 긍정 증거: 빌드 Error 0/Warning 46, 서버에서 다른 삽입 순서 2회 모두 hp=0·mp=3·상태 목록 소진·vulnerable=10000·cue=11, 전체 순서 동일을 확인했다. 제단도 실제 서버 validator에서 EVENT=true/MONSTER=false를 확인했다. normal Error 0 확인 후 edit 복귀. full-flow 9사례도 선택 파일 실행 통과했으며 이 구 fixture가 미계측으로 명시한 보상 생성·네이티브 cleanup 범위를 실제 전 경로 통과로 확대하지 않는다.
+- takeover 3사례 통과: 실제 퇴장 이후 물리 저장 맵을 그대로 재접속에 넘기고 계정 번들을 실제 `PersistenceAccountLayoutLogic.Expand`로 확장해 13개 논리 도메인을 비교했다. mature도 동일 물리/논리 구분을 적용했으며 신규 실제 번들/누락 루트/원본 보존/바이트 범위 1사례가 통과했다. mature 전체 기존 11사례는 한 클래스 선택 실행으로 진행 중(새 독립 사례는 반복하지 않음); 이력 상한+1과 보호 assertion은 그대로다.
+- UI 닫기 검사 보완: 현재 L의 ThemeIcon/BackArrow, M의 88×88 X, 불투명 버튼을 판정하고 서로 다른 계층의 displayOrder 숫자를 비교하던 오류를 같은 부모의 실제 겹침/순서 검사로 교체했다. 숨겨진 구 닫기 chrome은 별도 아이콘 규칙에서만 제외하며 일반 터치 검사는 유지한다. 크기 축소·투명화·아이콘 누락/중복·겹침 가림을 거절하고 정상 계층/비겹침을 허용하는 신규 Node 사례가 통과했다. 전체 UI QA는 재판정 전 미완료다.
+- UI QA 선택 재판정은 `FAIL_OPEN`: 253개(터치 212 포함)가 남는다. 새 같은 부모 겹침 검사가 상점/이적시장 헤더와 치료소 도움말의 잠재 가림도 지적했다. 정적 지적을 런타임 가림으로 단정하지 않으며 추가 확인 후 수정한다.
+- 출정 배경 소유권 보완(구현됨/검증 중): 배경 helper가 자신의 Entity 참조·캡처 상태를 소유하고 뷰는 선택 dungeonId만 전달한다. UUID·경로·부모 탐색 fallback, 기본 배경 복원과 누락 경고는 유지한다. 뷰 객체를 helper에 주입하던 역의존을 제거하며 신규 선택 회귀와 Maker 확인을 진행한다.
+- 출정 배경의 신규 호스트 회귀와 해당 상호 의존 검사는 통과했고 Maker 빌드 Error 0을 확인했다. 현재 계정의 진행 중 탐험 때문에 Navigate 출정 진입이 `OPEN_MANUAL`로 전환되어 출정 화면 가시성 검증은 성립하지 않았다. 뒤따른 선택 호출도 가시성 증거에서 제외했다. 진행 중 탐험을 삭제·포기하지 않았으며 기본 배경 복원 로그만 내부 실행 근거로 보존한다.
+- 기동력 소유권 보완(구현됨/검증 중): 기존 최종 기동력 식을 `ExplorationResourceDeltaDomainLogic.ResolveMobility`로 이동하고 파티 스키마 조회가 이를 사용하게 했다. 부여/만료가 파티 상위 로직을 역호출하지 않으며 같은 기본식·임시 가감·상하한·실제 차이 기록을 유지한다.
+- mature 연속 실행에서 치료 완료 응답 투영의 정상 에너지 갱신이 아직 dirty인 순간을 저장 완료 상태와 비교하던 준비 코드 오류를 확인했다. 실제 `SaveDirtyAndWait`를 통해 해당 세대를 저장하고 발생 I/O를 치료 비용에 포함한 뒤 다음 입력을 내보낸다. 재검증 사유: `credit_mature_account_probe._normal_heal_if_needed`의 실제 응답 후 flush 추가 → 치료 개별 회귀와 진행 중인 mature 클래스. 보호 비교·21회 상한+1은 유지한다.
+- 출정 배경의 무인수 복원 API 전환 후 Maker 후속 빌드에서 이전 `RestoreDungeonSelectionBackground(any view)` 서명 요구 오류 10개가 확인됐다. 앞서 즉시 조회한 Error 0은 최종 빌드 판정으로 사용하지 않는다. 소유권이 바뀐 API를 `RestoreDefaultBackground()`로 명확히 구분하고 현재 호출자를 함께 전환한 뒤 빌드를 다시 확인한다. 재검증 사유: 해당 API 호출명 변경 → 배경 신규 회귀의 호출 경로 직접 변경.
+- 후속 원인 정정: 응답의 `RefreshEnergy`는 정상 추적 dirty가 아니라 `RestorePayload`만 수행하는 **미추적 aggregate 변경**이었다. 추가 flush로는 이를 해결할 수 없어 실험적 probe flush를 제거했다. 제품 `PlayerClientSnapshotProjectorLogic.BuildJson`·`BuildScreenDataJson(RESOURCE_HUD)`에서 실제 `CreateWorkingCopy`와 기존 에너지 계산을 사용하여 응답만 갱신하고 원본 payload/저장 세대를 보존하도록 수정했다(구현됨/검증 중). 치료 회귀는 실제 입력을 먼저 정상 저장한 뒤 두 응답 경로·dirty 없음·13개 durable 동등성을 함께 검사한다.
+- 치료/조회 보존 회귀 1사례 통과: 충전 대기 중인 유효한 저장 입력에서 자연 치료 완료, 무료 비용, 응답상 현재 에너지 갱신, aggregate payload·저장 세대 무변경, 13개 durable 동등성을 확인했다. mature 기존 11사례 클래스 선택 실행을 재개했다.
+- UI 측정 보완: 터치/닫기 크기는 stretch 실제 폭과 작성된 부모 UIScale을 합성하여 88 기준을 판정한다(한도 유지). 기본 회색 반투명 틴트 검사는 실제 기본 RGBA 전체를 판정하며 의도된 흰색 leaf 장식의 0.24/0.25 투명도를 기본 틴트로 오인하지 않는다. 축소 부모·역보정·stale stretch RectSize·실제 기본 틴트 양성/음성 신규 Node 회귀가 통과했다. 재검증 사유: `auditDismissControl`의 크기 측정 경로 변경 → 바로 앞 닫기 양성/음성 사례만 재실행한다.
+
+### 17.12 세션 인계 체크포인트 — 2026-09-27(KST) 갱신
+
+사용자가 **현재 모듈까지만 작업하고 다른 세션에서 이어서 진행**하도록 범위를 제한했다. 새 구조/UI 모듈에는 착수하지 않았고 실행 중이던 성숙 계정 검증의 종료 결과를 수거했다. **현재 모듈도 아래 실패가 남으므로 완료로 표시하지 않는다.** 실행 중인 본 세션의 검사 프로세스는 없으며 Maker는 `get_context_keys`의 `Not in play mode`로 edit 상태를 확인했다. 다른 세션의 프로세스를 종료하거나 데이터를 삭제하지 않았다.
+
+#### 마지막 모듈: 성숙 계정·저장 연결 검증
+
+- 완료 근거 재사용: retention **3**, settlement **9**(앞선 8 + 마지막 선택 1의 합산), full-flow **9**, takeover **3**사례 통과. 재실행하지 않는다. full-flow의 명시적 미계측 cleanup 포트 범위는 §17.11 그대로다.
+- 신규 독립 회귀: `MaturePhysicalAccountRegression.test_actual_bundle_members_preserve_all_domains_and_reject_missing_roots` **1 PASS / 16.731초**; `test_healing_loader_executes_current_free_clinic_and_natural_completion` 최종 **1 PASS / 32.735초**. 후자는 실제 무료 치료·자연 완료, 두 응답 투영의 현재 에너지, 원본 payload/dirty 무변경, 13개 durable 동등성을 검증했다.
+- 최종 실행 명령: `python -B tools/msw/tests/tooling/credit_mature_account_regression.py MatureConnectedAccountRegression -f -v`. **exit 1 / 292.316초 / Ran 0 tests / setUpClass ERROR**. 11개 본문 assertion은 아직 실행되지 않았으므로 통과 수에 넣지 않는다. 클래스 선택은 이미 통과한 신규 독립 사례를 반복하지 않기 위한 것이며 이력 상한 20 + 1 = **21회** 조건을 줄이지 않았다.
+- 현재 실패: `CHARACTER_HEAVY_INJURY`. 경로는 `credit_mature_account_probe.build_report → _one_later_run`의 `_normal_heal_if_needed` 이후 → `credit_authored_exploration_flow_probe._measure_connected_dispatch → _prepare_account_components`의 `characters:GetEligibility()` assertion(현재 261행). 후속 재파견 시 자격 거절이 관측됐다는 것만 확정이다. 치료 대상 선택/완료 상태 전달/재수화 중 어느 부분이 원인인지는 아직 확정하지 않았다. 다음 세션에서 부상 캐릭터 ID·치료 전후 상태·저장 원문을 좁게 대조한다. eligibility assertion 제거, 부상 강제 삭제, 성공 stub으로 우회하지 않는다.
+- 직전 native 실패 두 번도 미통과 이력이다: 미추적 Resources 변경 비교 실패 **276.344초**, 이벤트 입력 변경 감지 **131.613초**. 후자는 paired 비교 6개가 같아도 입력 지문 보호가 실패했으므로 결과를 수용하지 않았다.
+- 제품 수정 상태: `PlayerClientSnapshotProjectorLogic.BuildJson`·`BuildScreenDataJson(RESOURCE_HUD)`의 에너지 갱신은 working copy에서만 계산한다. probe에 임시로 추가했던 응답 후 flush는 제거됐다. 마지막 Maker 빌드는 **Error 0 / Warning 46 / 로그 1269개**였으나 이 수정의 **Maker 런타임 양성 검증은 아직 남는다**. 호스트 PASS를 Maker 검증으로 확대하지 않는다.
+
+#### 병행 작업·이미 수정한 다른 모듈의 마감 상태
+
+- 이벤트 노드 세션은 중간에 재개되었다가 마지막 확인 시 다시 `completed`였다(턴 `01a0de2c-6610-7c83-acad-3fb80bcb896e`). 이때 `HiddenBossAltarDomainLogic`, `ManualExplorationNodeFunctionLedgerSupportLogic`, `ManualExplorationMapViewPolicyLogic`, `altar_summoning_regression.py`가 변경됐다. 다음 세션 시작 시 새 병행 작업 여부를 다시 확인한다. 장기 검증 실행 중 `.mlua`·RootDesk CSV·`tools/msw/**/*.py` 변경은 producer 지문을 바꾸므로 피한다.
+- 출정 배경: 복원 API는 **`RestoreDefaultBackground()`**가 최종이다. API명 변경 후 호스트 **1 PASS / 1.957초**, 새 빌드 Error 0 확인. active run 때문에 출정 Navigate가 수동 탐험으로 전환되어 **출정 화면 가시성은 미검증**이다. 기존 탐험을 포기/삭제하지 않았다.
+- 기동력: `ExplorationResourceDeltaDomainLogic.ResolveMobility` 소유권 이동의 신규 호스트 **1 PASS / 2.034초**, 해당 상호 의존 검사 PASS. **Maker 동작 양성 검증 잔여**. 부여·만료·상하한·실제 delta 식은 변경하지 않았다.
+- UI 검사기: 최종 크기 계산 변경 후 닫기 회귀 **1 PASS / 124.9473ms**, stretch/부모 배율/기본 RGBA 회귀 **1 PASS / 151.7452ms**. **최종 검사기로 UI QA 게이트는 아직 재실행하지 않았다.** 기존 253건은 그 이전 판정이며 최신 잔여 건수로 단정하지 않는다. 상점·치료소 터치 수정과 Maker 확인은 완료됐지만 다른 UI 구조/터치 항목까지 완료된 것은 아니다.
+
+#### 다음 세션 순서와 남은 범위
+
+1. §0 증분 계약과 기존 상태 파일을 읽고 병행 작업/Maker 소유권을 확인한다. 전체·core·release 재실행, 성공 사례의 확인용 반복 실행은 금지한다.
+2. 위 성숙 계정 `CHARACTER_HEAVY_INJURY` 원인을 먼저 좁혀 수정하고 **동일 실패 클래스만** 실행한다. 실행 중 producer 입력은 고정한다. 기존 성공의 직접 영향 재검증은 이유를 먼저 기록한다.
+3. 이미 구현된 응답 투영·기동력·배경의 남은 Maker 검증을 수행한다. UI 진입은 등록된 Navigate와 실제 전환 완료/소유권 로그를 사용한다. 진행 중 탐험 때문에 다른 화면으로 전환되면 그 관찰을 출정 화면 증거로 쓰지 않는다.
+4. UI QA의 실패 게이트를 최종 검사기로 선택 재판정하고, 남은 상호 의존/SCC·UI 구조 및 정적 슬롯·입력 타입·튜닝·Priority1 항목을 기존 큐 순서로 보수한다. 큰 작업이라는 이유만으로 외부 `BLOCKED`로 돌리지 않는다. 한도 상향·관계 숨기기·런타임 재부모화만으로 예산 회피하지 않는다.
+
+정본 상태: `Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json`. 성공/실패 이력은 보존하고 마지막 native 결과를 반영한다. 임시 실행 로그는 `C:/Users/k05n1/AppData/Local/Temp/de-incremental-review-20260925/`에 있으며 새 일회성 실행 폴더를 Docs/tools에 추가하지 않았다. 구 `NOT_RUN` 2개는 각각 성공한 `supersededBy` 식별자를 가진 과거 selector이며 새 미실행 업무로 세지 않는다.
+
+**인계 누적 상태:** PASS_NEW 1138 / PASS_REUSED 22 / PASS_REUSED_HISTORY 43 / SKIP_POLICY 223 / PENDING 62 / FAIL_OPEN 2 / 과거 selector NOT_RUN 2, 총 1492. 이는 검사 단위의 누적 분류이지 이번에 1492개를 실행했다는 뜻이나 제품 완성률이 아니다. 새 UI 회귀 1건을 등록하고 mature를 PENDING에서 실제 마지막 실패 FAIL_OPEN으로 갱신했다. **다음 작업의 출발점은 위 성숙 계정 실패이며 전체 계획은 미완료다.**

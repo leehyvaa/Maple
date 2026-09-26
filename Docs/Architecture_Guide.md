@@ -2,7 +2,7 @@
 
 ## 라이브 콘텐츠 확장 경계 (2026-09-23)
 
-`MutationCatalogLogic`은 `MutationDungeonData`를 읽지 못하거나 행이 없으면 `DE-DATA MUTATION_CATALOG_MISSING`을 기록하고 준비 실패를 반환한다. 하네스를 위해 제품 코드에 던전 5개를 합성하던 `LoadCanonicalFallback`은 제거했다. 호스트 회귀가 실제 `Mutation*Data.csv`를 주입하며 정상 콘텐츠의 수치·표시 문구는 CSV를 따른다.
+`MutationCatalogLogic.OnBeginPlay`는 `ServerOnly`로 초기화한다. `MutationDungeonData`와 조회 repository가 서버 전용이므로 클라이언트 시작 시 직접 로드하지 않고 서버가 구성한 결과를 사용한다. 서버에서 `MutationDungeonData`를 읽지 못하거나 행이 없으면 `DE-DATA MUTATION_CATALOG_MISSING`을 기록하고 준비 실패를 반환한다. 하네스를 위해 제품 코드에 던전 5개를 합성하던 `LoadCanonicalFallback`은 제거했다. 호스트 회귀가 실제 `Mutation*Data.csv`를 주입하며 정상 콘텐츠의 수치·표시 문구는 CSV를 따른다.
 
 던전 추가는 `master/live_dungeon_catalog.json`에 지원된 등급·그래프를 재사용해 행을 넣는다. `master/dungeons.json`은 옛 reference라 생성기가 읽지 않는다. 몬스터와 대표 일반 스킬은 1:1이고 개수 리터럴로 막지 않는다. 고유 스킬은 `familyId`가 소유 식별자이고 `behaviorKey`가 전투 분기이며 계열은 5단계다. 구형 이관은 `SkillCompatibilityCatalogLogic`과 `SkillLegacyPoolData`의 고정 후보만 사용한다. ALIAS는 대상 행이 있어야 하며 순환과 분류 불일치는 거절한다. 저장된 dungeonId를 카탈로그가 모르면 `ConfigureDungeonSession`이 원본 run을 유지한 채 `CONTENT_REFERENCE_UNRESOLVED`를 반환한다. 목록에 없는 비어 있지 않은 스킬 ID는 `CONTENT_REFERENCE_UNRESOLVED`로 로드를 멈추고 앞 대원을 저장하지 않는다. 소모품 사용은 `ItemUseCatalogLogic`이 기존 정책을 가리키고, 숙련의 돌과 같은 MASTERY는 `UseMasteryItem`이 요청한 itemId만 차감한다. 장비 옵션은 `EquipmentOptionContractLogic`이 전투·탐험 소비 계약을 로딩 때 검사한다. `STATUS_DURATION_REDUCTION_RATE`는 전체 상태이상 지속시간 감소이므로 value만 필수이며 status를 요구하지 않는다. `ENVIRONMENT_DAMAGE_RATE`의 theme은 선택값으로, 생략하면 모든 환경에 적용하고 지정하면 알려진 테마인지 검사한다. 진행 중 탐험의 자동→수동 인계는 저장된 시작 버전을 유지하고, 버전이 없으면 `LEGACY_UNKNOWN`이다. 미지원 `patchPolicyId`와 nil이 아닌 비문자열 policy는 배치 버전 유무와 무관하게 `MigrateToCurrent`가 저장 전에 거절한다. 구형 `nodeLayoutVersion` 부재와 빈/`LEGACY_UNKNOWN` 정책의 `layoutRecoveryRequired` 이관은 유지한다. 이 절의 검증은 호스트 회귀이며 Maker 빌드·배포 검증이 아니다.
 
@@ -101,6 +101,8 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 정비 캐릭터 스탯은 `PlayerClientSnapshotProjectorLogic.SupportProjectCharacterRoster`가 `combatDetails[characterId].practicalStats/derivedStats`로 공개한다. 기존 `BuildCombatantSnapshot` 결과에 `HeadlessCombatUnitTargetLogic.BuildPartyUnitDerivedCombatStats`를 적용하므로 UI가 전투 계산식을 복제하지 않는다. `combatDetails.radarScaleMax`는 같은 응답의 대원들에게 적용하는 공통 눈금이다. `ExpeditionMaintenanceRosterPolicyLogic.BuildMainView`가 선택 대원의 값을 전달하고 `ExpeditionMaintenancePresenterLogic.ApplyCharacterProfile`은 클라이언트의 육각형 꼭짓점·숫자·아이콘 행을 갱신한다. 저장 데이터나 전투 규칙은 변경하지 않는다.
 
+`PlayerClientSnapshotProjectorLogic.BuildJson`과 `BuildScreenDataJson(RESOURCE_HUD)`의 현재 에너지는 `PlayerResourceComponent.CreateWorkingCopy`에 기존 `PlayerResourceSupportLogic.SupportRefreshEnergy` 계산을 적용하여 투영한다. 조회가 aggregate의 payload나 dirty 세대를 변경하지 않는다. 실제 업무 명령의 재화 갱신·저장 경계는 그대로 유지하며, 조회 응답을 맞추려고 별도 저장을 추가하지 않는다.
+
 ### Support 분리 원칙
 
 `*SupportLogic`으로 파일을 나누거나 `sessionKey` 뒤에 전체 view를 등록하는 것만으로는 캡슐화가 되지 않는다. 새 분리는 소유 상태와 정리 책임을 함께 옮기고, 호출자에게는 필요한 DTO·선택 결과·완료 콜백만 전달한다. 기존 전체 view 계약은 아직 남아 있으며 결합 감사 대상이다. 한 줄 pass-through를 늘려 줄 예산을 맞추지 않는다.
@@ -109,7 +111,17 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 배치 준비 순서: `UILargeScreenLayoutLogic.PrepareViewport`가 최초 로딩 및 뷰포트 변경 시 숨겨진 L 화면의 본문과 제목까지 미리 배치한다. 실제 화면 진입은 `UITransitionLogic`이 라우트 실행 직후 `PrepareCurrentLayout`을 호출해 창 배율 → 콘텐츠 폭 → 헤더 순서로 계산한 후 페이드를 시작한다. 같은 루트의 탭 전환·즉시 진입도 준비를 거친다. 정비·외모 데이터 렌더 및 창고 배치 완료 시에는 같은 호출로 외부 초기화가 바꾼 값을 해당 처리 안에서 보정한다. 프레임마다 전체 콘텐츠를 재배치하지 않는다.
 
-`PlaceChrome`은 중첩된 부모의 anchor/pivot/scale을 계산해 동일한 Safe Area 좌표에 헤더 요소를 배치한다. `PrepareScreenTitle`은 L 제목의 글꼴·크기·중앙 위치와 우측 보조 정보를 소유한다. `PrepareHomeChrome`은 왼쪽에 원정대 프로필, 중앙에 자원 3종, 오른쪽에 이벤트→우편함→설정를 배치한다. 우편함·갤러리 대원 수·외모 헤더는 본문 재배치에서 제외하여 두 레이아웃 작성자가 충돌하지 않게 한다. 시설 제목 작성은 `FacilityClinicUILogic.Render`의 OpenMode 분기로 스카우트/치료소를 구분한다.
+`UIViewportLayoutLogic.PlaceChrome`은 중첩된 부모의 anchor/pivot/scale을 계산해 동일한 Safe Area 좌표에 헤더 요소를 배치한다. 상위 `UILargeScreenLayoutLogic`과 로딩 배치가 이 공통 함수를 사용하며 viewport가 상위 화면 배치를 역호출하지 않는다. `UISafeContentLayoutLogic.PrepareCurrent(screen)`은 상위에서 결정한 화면 키를 받아 콘텐츠를 배치한다. `PrepareScreenTitle`은 L 제목의 글꼴·크기·중앙 위치와 우측 보조 정보를 소유한다. `PrepareHomeChrome`은 왼쪽에 원정대 프로필, 중앙에 자원 3종, 오른쪽에 이벤트→우편함→설정를 배치한다. 우편함·갤러리 대원 수·외모 헤더는 본문 재배치에서 제외하여 두 레이아웃 작성자가 충돌하지 않게 한다. 시설 제목 작성은 `FacilityClinicUILogic.Render`의 OpenMode 분기로 스카우트/치료소를 구분한다.
+
+`DungeonDialogUILogic`은 인트로 예약 시 기존 프레젠테이션 버스로 `DIALOG/INTRO_QUEUED`를 알린다. `TutorialFlowLogic.OnTutorialSignal`이 자신의 안내 오버레이만 즉시 숨기며, 진행 상태는 변경하지 않는다. 대화 로직에서 튜토리얼 뷰로 향하는 직접 호출은 없다.
+
+`UniqueSkillEvolutionCatalogLogic`·`MonsterSkillCatalogLogic`의 로드 실패는 데이터셋·행·필드·사유를 남긴다. 모든 기존 거절 조건과 boolean 반환을 유지하며 전체 로드 성공 전에 캐시를 발행하지 않는다. 양쪽 실행 공간에서 사용하는 카탈로그이므로 실패 로그는 로컬 `log_error`로 남긴다.
+
+CheckBox·RadioButton·Switch·Toggle의 일반/Style 위젯은 `SetStyleByStruct`/`SetStyleStruct` 입력에 각각의 기존 StyleStruct 타입을 사용한다. getter 반환 타입과 일치하며 nil 방어와 필드 적용 동작은 유지한다.
+
+상점의 네 상품 탭은 342×88 터치 영역을 사용한다. 치료소의 다섯 슬롯은 실행/취소 버튼을 슬롯 내부 하단에 112×88씩 가로 배치하고 16 간격을 유지한다. 패키지 탭 패치는 `generate_priority1_view_bindings.cjs`의 정본 `Resolve()` 생성 경로를 재사용하며 뷰 역참조를 다시 주입하지 않는다.
+
+`HeadlessCombatEffectLogic.TickStatuses`는 상태 키를 정렬한 뒤 주기 피해와 만료 cue를 생성한다. 테이블 삽입 순서·저장 복원·Lua 해시 순서가 달라도 동시 상태효과의 `statusId`/`remainingHp` 및 만료 순서가 일치한다. 피해량·주기·만료 경계와 MP 지급 조건은 기존 계약을 유지한다.
 
 `UIViewportLayoutLogic.FitLoadingChrome`은 로딩바·트랙·안내·퍼센트·팁을 안전 영역 하단에 배치한다. 바 중심은 하단 +24+50×배율, Rail 높이는 210×배율이다. 원본 바의 투명 여백 대신 실제 발광 띠 위치를 기준으로 한다. 뷰포트와 부모 배율·위치가 같으면 재계산하지 않으며, `IllustratedLoadingLogic.SetProgress`는 이를 요청한 뒤 FillAmount만 변경한다. 배경 그림의 전체 화면 덮기와 하단 정보의 Safe Area 배치는 별도 계산이다.
 
@@ -477,7 +489,7 @@ GlobalDataStorage가 섞이면 로컬 UoW만으로 원자성이 생기지 않습
 - 에셋 RUID 및 renderer 계약
 - UI 문구·번역, 서버가 생성하는 우편·소대명·판정 문구, 이름 금칙어
 
-던전 선택 화면의 테마 배경은 `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` sprite를 사용한다. `ExpeditionDispatchBackgroundSupportLogic`이 `PresentationAssetCatalogLogic`으로 조회하여 `Content.SpriteGUIRendererComponent.ImageRUID`에 적용하고, 화면 이탈·등급 변경 시 기존 기본 패널 RUID로 복원한다. 던전별 출현 정보는 `PlayerClientSnapshotProjectorLogic.BuildDispatchDungeonPreviews`가 서버 카탈로그에서 공개용 필드만 투영한다. `ExpeditionDispatchRosterViewSupportLogic`은 우측 상세·드롭 팝업·선택 소대의 장비 적용 능력치 합계를 그리며 전투 판정이나 보상 지급을 변경하지 않는다.
+던전 선택 화면의 테마 배경은 `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` sprite를 사용한다. `ExpeditionDispatchBackgroundSupportLogic`이 자신의 Entity 참조·기본 배경 캡처 상태를 소유하며, 뷰는 `ApplyDungeonSelectionBackground(dungeonId)`에 선택 ID만 전달한다. helper는 `PresentationAssetCatalogLogic`으로 조회하여 `Content.SpriteGUIRendererComponent.ImageRUID`에 적용하고, 화면 이탈·등급 변경 시 `RestoreDefaultBackground()`로 기존 기본 패널 RUID를 복원한다. UUID·경로·부모 탐색 fallback과 누락 경고는 유지한다. 던전별 출현 정보는 `PlayerClientSnapshotProjectorLogic.BuildDispatchDungeonPreviews`가 서버 카탈로그에서 공개용 필드만 투영한다. `ExpeditionDispatchRosterViewSupportLogic`은 우측 상세·드롭 팝업·선택 소대의 장비 적용 능력치 합계를 그리며 전투 판정이나 보상 지급을 변경하지 않는다.
 
 코드에 남겨도 되는 값은 구조적 불변식과 프로토콜 계약입니다. 예를 들어 `schemaVersion`, 안정 해시 알고리즘의 seed·modulus, 영속 ID 호환 길이, basis-point 계산 방식, DTO 필드명, 정확히 세 명을 요구하는 게임의 핵심 불변식은 코드 검증에 남길 수 있습니다. 다만 entitlement ID 허용 길이, 확률 분모처럼 운영 정책인 숫자는 이름 있는 dataset rule로 이동합니다.
 
@@ -866,7 +878,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 `ManualExplorationMapGraphPresenterLogic.SupportRender`가 `ExplorationResourceDeltaPresenterLogic.Observe`로 전달한다. 최초 진입은 기준점만 저장하고, 이후 새 sequence만 큐에 넣어 0.18초 간격으로 생성한다. `ManualExplorationUI.ui`의 두 `DeltaTemplate`을 복제해 이동·축소·CanvasGroup 페이드를 적용하고 1.1초 후 제거한다. 화면 종료/재진입과 월드 종료에서 큐·복제 엔티티를 정리한다.
 
-`MOBILITY_FLAT` 효과는 파티의 `mobilityEffects`에 저장한다. `ManualExplorationRunDomainLogic.AdvanceDungeonTick`은 게이지 충전 후 만료를 처리한다. `GetPartySchemaMobility`는 활성 효과 합을 포함하여 재접속 시에도 동일한 수치를 복원한다. 다음 Run 생성에는 효과를 복사하지 않는다.
+`MOBILITY_FLAT` 효과는 파티의 `mobilityEffects`에 저장한다. `ManualExplorationRunDomainLogic.AdvanceDungeonTick`은 게이지 충전 후 만료를 처리한다. 최종 기동력은 `ExplorationResourceDeltaDomainLogic.ResolveMobility`가 기존 기본식·활성 효과 합·카탈로그 상하한으로 계산하며, `ManualExplorationPartyDomainLogic.GetPartySchemaMobility`도 이 계산을 공유하여 재접속 시 동일한 수치를 복원한다. 부여/만료는 상위 파티 로직을 역호출하지 않고 실제 변경량만 기록한다. 다음 Run 생성에는 효과를 복사하지 않는다.
 
 ### 계정 작업 경계와 UI 응답 복구 (2026-09-10)
 
@@ -1099,7 +1111,7 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 ### 탐험 HUD 표시 보정 (2026-09-15)
 
-`PartyStatusHudPresenterLogic.ApplyHp`는 MANUAL_MAP의 플레이어 바를 왼쪽 고정 Sliced 폭으로 갱신하고, 전투 재생은 기존 UIFilledProgressBar 경로를 유지한다. ApplyInjury는 정비 화면의 부상 색상 카탈로그를 공유한다. `ManualExplorationProjectionPolicyLogic`은 전리품 행이 없어도 GridView에 최소 12칸을 표시하며 빈 셀은 클릭·아이콘·수량을 비운다. `IllustratedLoadingLogic.SetProgress`는 안전 영역에 맞춘 이미지 크기를 유지하고 수평 FillAmount를 갱신한다. `HeadquartersUIViewBindingLogic`의 HistoryButton 바인딩은 ExpeditionDispatchUI로 이동한 실제 버튼 UUID와 일치한다.
+`PartyStatusHudPresenterLogic.ApplyHp`는 MANUAL_MAP의 플레이어 바를 왼쪽 고정 Sliced 폭으로 갱신하고, 전투 재생은 기존 UIFilledProgressBar 경로를 유지한다. ApplyInjury는 정비 화면의 부상 색상 카탈로그를 공유한다. `ManualExplorationProjectionPolicyLogic`은 전리품 행이 없어도 GridView에 최소 12칸을 표시하며 빈 셀은 클릭·아이콘·수량을 비운다. `IllustratedLoadingLogic.SetProgress`는 안전 영역에 맞춘 이미지 크기를 유지하고 수평 FillAmount를 갱신한다. `HeadquartersUIViewBindingLogic`의 HistoryButton 바인딩은 ExpeditionDispatchUI로 이동한 실제 버튼 UUID와 일치한다. `generate_priority1_view_bindings.cjs`는 이 교차 화면 참조를 명시 외부 UI 인덱스로 보존한다. Priority1 7개 바인딩 로직은 `Resolve()`에서 유효한 UUID 참조만 반환하고, 각 뷰가 자신의 속성에 적용한다. 바인딩 로직이 뷰를 역참조하거나 뷰 속성에 직접 쓰지 않으며, 누락 참조는 기존 속성을 덮어쓰지 않는다.
 
 탐험 가방의 성장 아이템 표시 캐시는 `ManualExplorationUILogic.InventoryGrowthCatalog`의 선언된 `table` 프로퍼티가 소유한다. `SupportApplyInventoryCell`과 `SupportSelectInventoryResource`가 같은 검증된 카탈로그를 재사용하며, 동적 미선언 필드에 쓰지 않는다. 가방 UI 회귀는 실제 GridView 콜백·칸 렌더링·카탈로그 조회를 실행하고, 뷰에 선언되지 않은 필드 쓰기를 거부하여 재료·소모품·스킬석 아이콘 적용 전에 중단되는 오류를 검출한다. 네이티브 그리드·렌더러는 명시적인 테스트 대역이며 실제 Maker 확인과 구분한다.
 
@@ -1218,3 +1230,6 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 ### 운영관리 프론트 보완 (2026-09-22)
 
 운영 사건은 `문의·사건 → 운영 사건 목록/새 사건`에서 직접 생성·조회·수정한다. 상태·심각도·분류·담당자·관련 사고·대상 계정·증거·처리 결과·재발 방지·메모의 10개 항목을 페이지로 제공하고, 전체 값을 1800자 입력란에서 수정한다. `이 사건으로 보상`은 사건 번호를 선택 계정 보상에 넘긴다. 사건 수정은 읽은 revision으로 충돌을 검사한다. 카탈로그 재진입은 최신 서버 스냅샷을 요청하지만 응답 적용은 다시 요청하지 않으며 다른 작업 양식을 덮어쓰지 않는다. 예약 공지 본문은 따옴표와 `|`를 보존한다. 우편 검토에는 `attachmentJson`의 보상과 수량을 표시한다. Maker 테스트 5개는 설정·도구에서 직접 실행하며, 인자가 없는 요청은 빈 Lua 테이블을 JSON에 넣지 않는다. 복원 확정은 응답 전 중복 클릭을 막는다.
+
+- 제단 소환: `HiddenBossAltarDomainLogic`은 EVENT→ALTAR 배치, 탐험 인벤토리 제물 검증·소모, `hiddenBoss.summonDueTick`/`summonNodeId` 예약과 기존 저장 배치 이관을 소유한다. `AdvanceDungeonTick`에서 15틱 후 활성화하며 `HiddenBossAltarPresenterLogic`은 기존 이벤트 창 안의 일러스트·세 선택지·비활성 버튼을 표시한다. A/B 이벤트는 생성하지 않으며 꽃 채집의 지배자 강화는 유지한다. `ApplyRivalPlunderPlan`은 전투 영수증과 함께 원한 서린 결정 1개를 지급한다.
+- 제단의 원본 EVENT 조우 참조는 유지한다. `DungeonCatalogLogic.ValidateNodeHandler`는 `ALTAR`에 `EVENT` 핸들러만 허용하며, 누락 참조나 전투 핸들러는 거절한다.
