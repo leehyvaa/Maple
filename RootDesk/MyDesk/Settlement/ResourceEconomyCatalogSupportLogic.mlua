@@ -206,7 +206,8 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 		end
 		for _, ruleId in ipairs({ "BASIS_POINTS", "BOSS_MIN_CONTRIBUTION_BP", "NORMAL_DROP_KILL_CAP",
 			"BOSS_SKILL_GRADE_BOOST_DIVISOR", "SETTLEMENT_GUARD_LIMIT",
-			"EXPEDITION_SETTLEMENT_XP", "EXPEDITION_LEVEL_XP_STEP" }) do
+			"EXPEDITION_SETTLEMENT_XP", "EXPEDITION_LEVEL_XP_STEP", "EXPEDITION_LEVEL_XP_BASE",
+			"EXPEDITION_LEVEL_SOFT_CAP", "EXPEDITION_LEVEL_POST_CAP_MULTIPLIER_BP" }) do
 			if numberRules[ruleId] == nil then
 				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",
 					dataSet = "SettlementRuleData", row = 0, column = ruleId }
@@ -246,6 +247,9 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 			or numberRules.ENERGY_RECHARGE_INTERVAL_MS < 1000
 			or numberRules.ENERGY_COST_PER_EXPEDITION == nil
 			or numberRules.ENERGY_COST_PER_EXPEDITION < 1
+			or numberRules.ENERGY_HOLD_MAX == nil or numberRules.ENERGY_HOLD_MAX < numberRules.ENERGY_MAX
+			or numberRules.ENERGY_PURCHASE_AMOUNT == nil or numberRules.ENERGY_PURCHASE_AMOUNT < 1
+			or numberRules.ENERGY_PURCHASE_CRYSTAL_COST == nil or numberRules.ENERGY_PURCHASE_CRYSTAL_COST < 1
 			or numberRules.HIGH_ASCENSION_CORE_PITY_FAILURES == nil
 			or numberRules.HIGH_ASCENSION_CORE_PITY_FAILURES < 1 then
 			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",

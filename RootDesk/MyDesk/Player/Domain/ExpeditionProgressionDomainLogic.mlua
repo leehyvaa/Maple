@@ -2,13 +2,26 @@
 script ExpeditionProgressionDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method integer RequiredXp(integer level)
+		-- XP needed to leave `level`: BASE + STEP x level, multiplied at and above the soft cap.
+		local base = math.max(0, _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_XP_BASE"))
+		local step = math.max(0, _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_XP_STEP"))
+		local softCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_SOFT_CAP")
+		local required = base + step * level
+		if softCap > 0 and level >= softCap then
+			local multiplierBp = _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_POST_CAP_MULTIPLIER_BP")
+			required = math.floor(required * multiplierBp / _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS"))
+		end
+		return math.max(1, math.floor(required))
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Project(table data)
 		-- Old accounts begin at level one without a destructive save migration.
 		local progress = data ~= nil and data.expeditionProgression or {}
 		local level = math.max(1, math.floor(progress.level or 1))
 		local xp = math.max(0, math.floor(progress.xp or 0))
-		local step = _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_XP_STEP")
-		local required = math.max(1, level * step)
+		local required = self:RequiredXp(level)
 		return { level = level, xp = xp, requiredXp = required,
 			fill = math.min(1, xp / required), acknowledgedLevel = progress.acknowledgedLevel or 1 }
 	end
@@ -22,10 +35,9 @@ script ExpeditionProgressionDomainLogic extends Logic
 		end
 		local before = self:Project(data)
 		local award = math.max(0, math.floor(_ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_SETTLEMENT_XP")))
-		local step = math.max(1, _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_XP_STEP"))
 		local level, xp = before.level, before.xp + award
-		while xp >= level * step do
-			xp -= level * step
+		while xp >= self:RequiredXp(level) do
+			xp -= self:RequiredXp(level)
 			level += 1
 		end
 		data.expeditionProgression = { level = level, xp = xp, acknowledgedLevel = before.acknowledgedLevel }
@@ -36,17 +48,18 @@ script ExpeditionProgressionDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ApplyLevelEnergy(table resources, table progression, integer nowUtcMs)
-		-- Each newly earned level adds 100 energy; the regeneration cap never truncates rewards.
+		-- Each newly earned level adds 100 energy above the regeneration cap, up to the account hold limit.
 		local levels = progression.changed and math.max(0, progression.level - progression.fromLevel) or 0
 		if levels == 0 then return 0 end
 		_PlayerResourceSupportLogic:SupportRefreshEnergy(resources, nowUtcMs)
-		local amount = levels * 100
-		resources.energy.current += amount
+		local holdMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_HOLD_MAX")
+		local before = resources.energy.current
+		resources.energy.current = math.max(before, math.min(holdMax, before + levels * 100))
 		if resources.energy.current >= resources.energy.max then
 			resources.energy.nextRechargeAtUtcMs = 0
 		end
 		resources.dataVersion = (resources.dataVersion or 1) + 1
-		return amount
+		return resources.energy.current - before
 	end
 
 	@ExecSpace("ServerOnly")

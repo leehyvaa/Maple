@@ -578,6 +578,29 @@ script AutoExplorationDecisionLogic extends Logic
 			end
 			return { forced = true, reason = "NO_SURVIVAL_ROUTE", rout = true }
 		end
+		-- Retreat before exhaustion: every strategy walks to the nearest known port while the supply left
+		-- on arrival still covers the margin, then rests there (REST once, WAIT costs no supply) until the
+		-- port opens. Without this, strategies spend supply until the exhaustion rout above.
+		local retreatMargin = _AutoExplorationPolicyCatalogLogic:GetInteger("SUPPLY_RETREAT_MARGIN")
+		local retreatHp = _AutoExplorationPolicyCatalogLogic:GetInteger("SUPPLY_RETREAT_HP_PERCENT")
+		if retreatMargin > 0 or retreatHp > 0 then
+			local shelter = _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, party, party.nodeId, true)
+			if not shelter.ok then
+				-- Ports are only known once visited, so a low-supply party with none known explores instead.
+				local seekSupply = _AutoExplorationPolicyCatalogLogic:GetInteger("PORT_SEEK_SUPPLY_MAX")
+				return { forced = false, reason = "NONE", portSeek = (party.supply or 0) <= seekSupply }
+			end
+			if shelter.exitKind ~= "CENTRAL_GATE" then
+				local hp = party.averageMemberHpPercent or party.hpPercent
+					or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
+				if retreatMargin > 0 and (party.supply or 0) - (shelter.path.supplyCost or 0) <= retreatMargin then
+					return { forced = true, reason = "SUPPLY_RETREAT", target = shelter }
+				end
+				if retreatHp > 0 and hp <= retreatHp then
+					return { forced = true, reason = "HP_RETREAT", target = shelter }
+				end
+			end
+		end
 		return { forced = false, reason = "NONE" }
 	end
 
@@ -1043,6 +1066,13 @@ script AutoExplorationDecisionLogic extends Logic
 		-- Sequence ForcedSurvival: reuse the validated escape gates, then emit one command.
 		local forced = self:GetForcedSurvivalTarget(run, party)
 		if forced.forced ~= true then
+			if forced.portSeek == true then
+				local step = self:BtExploreFrontier(run, party, plan)
+				if step ~= nil then
+					step.reason = "PORT_SEEK"
+					return step
+				end
+			end
 			return nil
 		end
 		if forced.rout == true or forced.target == nil then
