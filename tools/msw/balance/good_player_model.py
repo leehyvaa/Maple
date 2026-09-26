@@ -964,7 +964,8 @@ def _material_requirement(resource_id: str) -> tuple[str, int]:
 
 def _choose_material_farm_dungeon(dungeons: list[dict[str, Any]], party_power: float,
                                   materials: dict[str, float], job: dict[str, Any],
-                                  member_count: int) -> dict[str, Any] | None:
+                                  member_count: int, is_eligible=None) -> dict[str, Any] | None:
+    is_eligible = is_eligible or (lambda row: row["recommended_power"] <= party_power)
     deficits = []
     for resource_id, per_member in job.get("costs", {}).items():
         required = per_member * member_count
@@ -976,7 +977,7 @@ def _choose_material_farm_dungeon(dungeons: list[dict[str, Any]], party_power: f
             continue
         candidates = [row for row in dungeons
                       if row["theme"].upper() == theme and row["grade_order"] >= min_grade_order
-                      and row["recommended_power"] <= party_power]
+                      and is_eligible(row)]
         if not candidates:
             continue
         deficits.append((missing / max(1.0, required), missing, candidates[-1]["recommended_power"], candidates[-1]))
@@ -1015,15 +1016,127 @@ def _session_has_energy(energy: float, energy_cost: int) -> bool:
     return energy + 1e-9 >= energy_cost
 
 
+def _optional_rule(snapshot: CatalogSnapshot, table: str, rule_id: str, column: str = "numberValue") -> int | None:
+    for row in snapshot.rows(table):
+        if row.get("ruleId") == rule_id and str(row.get(column, "")).strip() != "":
+            return int(row[column])
+    return None
+
+
+def _expedition_level_rules(snapshot: CatalogSnapshot) -> dict[str, int | str]:
+    """Mirror ExpeditionProgressionDomainLogic.RequiredXp; old catalogs keep the L x STEP curve."""
+    step = _number_rule(snapshot, "EXPEDITION_LEVEL_XP_STEP")
+    base = _optional_rule(snapshot, "SettlementRuleData", "EXPEDITION_LEVEL_XP_BASE")
+    if base is None:
+        return {"mode": "LEGACY_LEVEL_TIMES_STEP", "step": step}
+    return {"mode": "BASE_PLUS_STEP_SOFT_CAP", "base": base, "step": step,
+            "soft_cap": _optional_rule(snapshot, "SettlementRuleData", "EXPEDITION_LEVEL_SOFT_CAP") or 0,
+            "multiplier_bp": _optional_rule(snapshot, "SettlementRuleData",
+                                            "EXPEDITION_LEVEL_POST_CAP_MULTIPLIER_BP") or 10000,
+            "basis_points": _optional_rule(snapshot, "SettlementRuleData", "BASIS_POINTS") or 10000}
+
+
+def _expedition_required_xp(level: int, rules: dict[str, int | str]) -> int:
+    if rules["mode"] == "LEGACY_LEVEL_TIMES_STEP":
+        return max(1, level * int(rules["step"]))
+    required = int(rules["base"]) + int(rules["step"]) * level
+    if int(rules["soft_cap"]) > 0 and level >= int(rules["soft_cap"]):
+        required = required * int(rules["multiplier_bp"]) // max(1, int(rules["basis_points"]))
+    return max(1, required)
+
+
 def _advance_expedition_account_progression(account_level: int, account_xp: int, *,
-                                            award: int, step: int) -> tuple[int, int, int]:
-    """Apply authored expedition XP and return same-session level energy reward."""
+                                            award: int, step: int,
+                                            rules: dict[str, int | str] | None = None) -> tuple[int, int, int]:
+    """Apply authored expedition XP and return the uncapped same-session level energy reward."""
+    rules = rules or {"mode": "LEGACY_LEVEL_TIMES_STEP", "step": step}
     before = account_level
     account_xp += award
-    while account_xp >= account_level * step:
-        account_xp -= account_level * step
+    while account_xp >= _expedition_required_xp(account_level, rules):
+        account_xp -= _expedition_required_xp(account_level, rules)
         account_level += 1
     return account_level, account_xp, (account_level - before) * 100
+
+
+def _apply_level_energy(energy: float, raw_grant: int, hold_max: int | None) -> float:
+    """Mirror ExpeditionProgressionDomainLogic.ApplyLevelEnergy: never lowers energy, clamps to the hold cap."""
+    if raw_grant <= 0:
+        return energy
+    if hold_max is None:
+        return energy + raw_grant
+    return max(energy, min(float(hold_max), energy + raw_grant))
+
+
+def _purchasable_energy_bundles(energy: float, crystals: int, *, requested: int, amount: int,
+                                crystal_cost: int, hold_max: int, reserve: int = 0) -> int:
+    """Mirror PlayerResourceSupportLogic.SupportPurchaseEnergy limits: hold cap and crystal balance."""
+    if requested <= 0 or amount <= 0 or crystal_cost <= 0:
+        return 0
+    room = max(0, int((hold_max - energy) // amount))
+    affordable = max(0, (crystals - reserve) // crystal_cost)
+    return max(0, min(requested, room, affordable))
+
+
+def _normalized_grade(grade: str) -> str:
+    return GRADE_ALIASES.get(grade.upper(), grade.upper())
+
+
+def _interpolate_curve(points: list[list[float]], ratio: float) -> float:
+    ordered = sorted((float(x), float(y)) for x, y in points)
+    if ratio <= ordered[0][0]:
+        return ordered[0][1]
+    for (x0, y0), (x1, y1) in zip(ordered, ordered[1:]):
+        if ratio <= x1:
+            return y0 + (y1 - y0) * (ratio - x0) / (x1 - x0)
+    return ordered[-1][1]
+
+
+def _dungeon_clear_rate(ev: dict[str, Any], dungeon: dict[str, Any], party_power: float) -> float | None:
+    """Bench-measured clear probability at this power ratio; None keeps the legacy power gate."""
+    curve = ev.get("clear_curve")
+    if not curve:
+        return None
+    points = (curve.get("by_grade") or {}).get(_normalized_grade(dungeon["grade"])) or curve["default"]
+    return _interpolate_curve(points, party_power / max(1.0, float(dungeon["recommended_power"])))
+
+
+def _dungeon_is_eligible(ev: dict[str, Any], dungeon: dict[str, Any], party_power: float,
+                         min_clear: float) -> bool:
+    clear = _dungeon_clear_rate(ev, dungeon, party_power)
+    if clear is None:
+        return dungeon["recommended_power"] <= party_power
+    return clear + 1e-9 >= min_clear
+
+
+def _choose_dungeon_by_clear(dungeons: list[dict[str, Any]], party_power: float, ev: dict[str, Any],
+                             min_clear: float) -> dict[str, Any]:
+    """Highest recommended dungeon whose measured clear rate meets the bar, else the safest one."""
+    if not ev.get("clear_curve"):
+        return _choose_dungeon(dungeons, party_power)
+    eligible = [row for row in dungeons if _dungeon_is_eligible(ev, row, party_power, min_clear)]
+    if eligible:
+        return eligible[-1]
+    return max(dungeons, key=lambda row: (_dungeon_clear_rate(ev, row, party_power), -row["recommended_power"]))
+
+
+def _run_minutes(ev: dict[str, Any], scenario: dict[str, Any], grade: str, escape_probability: float) -> float:
+    table = ev.get("run_minutes_by_grade") or {}
+    entry = table.get(_normalized_grade(grade), table.get("DEFAULT"))
+    if entry is None:
+        return float(scenario["timing"]["assumed_run_minutes"])
+    if isinstance(entry, dict):
+        return escape_probability * float(entry["escape"]) + (1.0 - escape_probability) * float(entry["fail"])
+    return float(entry)
+
+
+def _engraving_power(snapshot: CatalogSnapshot, engraving: dict[str, Any] | None, day: int) -> float:
+    """Declared T-tier engraving budget: sockets fill at a fixed daily pace; power per socket from EngravingRuleData."""
+    if not engraving:
+        return 0.0
+    per_socket = next((int(row["powerScore"]) for row in snapshot.rows("EngravingRuleData")
+                       if row.get("tier") == engraving["tier"]), 0)
+    active_days = max(0, day - int(engraving.get("start_day", 1)) + 1)
+    return float(min(int(engraving["sockets"]), active_days * int(engraving["sockets_per_day"])) * per_socket)
 
 
 def _promotion_completes_before_day_end(complete_at_ms: int, day_end_ms: int) -> bool:
@@ -1034,13 +1147,17 @@ def _promotion_completes_before_day_end(complete_at_ms: int, day_end_ms: int) ->
 def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile: dict[str, Any],
                     reference_rows: list[dict[str, Any]], safe_escape_probability: float,
                     reference: Path, reference_manifest: dict[str, Any] | None = None) -> dict[str, Any]:
-    samples = [row for row in reference_rows if row["profile_id"] == profile["id"]]
+    ev = scenario.get("ev_model") or {}
+    profile_ev = profile.get("ev_model") or {}
+    reference_profile_id = str(profile_ev.get("reference_profile_id", profile["id"]))
+    samples = [row for row in reference_rows if row["profile_id"] == reference_profile_id]
     if not samples:
-        raise InputError(f"No reference expeditions for profile {profile['id']}")
+        raise InputError(f"No reference expeditions for profile {reference_profile_id}")
     mean_safe_xp = sum(float(row["safe_exit_xp"]) for row in samples) / len(samples)
     failure_samples = [row for row in samples if str(row.get("outcome_code", "")).upper() == "FAILED"]
     if not failure_samples:
-        raise InputError(f"No observed failure expeditions for profile {profile['id']}")
+        raise InputError(f"No observed failure expeditions for profile {reference_profile_id}")
+    success_samples = [row for row in samples if str(row.get("outcome_code", "")).upper() != "FAILED"]
     mean_failure_xp = sum(float(row["actual_xp"]) for row in failure_samples) / len(failure_samples)
     mean_kills = sum(float(row.get("monster_kills") or 0) for row in samples) / len(samples)
     mean_battles = sum(float(row.get("monster_battles") or 0) for row in samples) / len(samples)
@@ -1064,7 +1181,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     dungeons = _dungeons(snapshot)
     drop_kill_cap = _number_rule(snapshot, "NORMAL_DROP_KILL_CAP")
     projected_eligible_kills = min(float(drop_kill_cap), max(0.0, mean_eligible_kills))
-    initial_state = _reference_initial_state(reference, profile["id"], reference_manifest)
+    initial_state = _reference_initial_state(reference, reference_profile_id, reference_manifest)
     power_context = _initial_power_context(initial_state)
     initial_equipment_power = sum(power_context["initial_slots"]["ARMOR"] + power_context["initial_slots"]["ACCESSORY"]) \
         + sum(row["power"] for row in power_context["weapons"])
@@ -1077,6 +1194,21 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     energy_cost = _player_resource_rule(snapshot, "ENERGY_COST_PER_EXPEDITION")
     account_xp_award = _number_rule(snapshot, "EXPEDITION_SETTLEMENT_XP")
     account_step = _number_rule(snapshot, "EXPEDITION_LEVEL_XP_STEP")
+    account_rules = _expedition_level_rules(snapshot)
+    hold_max = _optional_rule(snapshot, "PlayerResourceRuleData", "ENERGY_HOLD_MAX")
+    purchase_amount = _optional_rule(snapshot, "PlayerResourceRuleData", "ENERGY_PURCHASE_AMOUNT")
+    purchase_cost = _optional_rule(snapshot, "PlayerResourceRuleData", "ENERGY_PURCHASE_CRYSTAL_COST")
+    purchase_bundles_per_day = int(profile_ev.get("energy_purchase_bundles_per_day", 0) or 0)
+    if purchase_bundles_per_day and (hold_max is None or purchase_amount is None or purchase_cost is None):
+        raise InputError("energy_purchase_bundles_per_day requires the product ENERGY_HOLD_MAX/PURCHASE rules")
+    reserve_crystals = int((profile.get("purchase_policy") or {}).get("reserve_crystals", 0) or 0)
+    daily_crystal_income = int(profile_ev.get("daily_crystal_income", 0) or 0)
+    daily_play_cap_ms = (int(round(float(profile_ev["daily_play_minutes"]) * MINUTE_MS))
+                         if "daily_play_minutes" in profile_ev else None)
+    min_clear = float(profile_ev.get("min_clear_rate", ev.get("min_clear_rate", 0.8)))
+    material_min_clear = float(ev.get("material_min_clear_rate", min_clear))
+    engraving = profile_ev.get("engraving")
+    level_milestones = sorted(int(v) for v in ev.get("expedition_level_milestones", [10, 20, 30, 50, 100]))
     run_ms = int(round(float(scenario["timing"]["assumed_run_minutes"]) * MINUTE_MS))
     start_ms = int(scenario.get("start_utc_ms", 0))
     horizon_end_ms = start_ms + int(scenario["horizon_days"]) * DAY_MS
@@ -1118,12 +1250,33 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     rows = []
     exchange_day = -1
     energy_exchanges_remaining = 0
+    purchase_day = -1
+    purchase_bundles_remaining = 0
+    energy_bundles_purchased = 0
+    purchase_crystals_spent = 0
+    crystal_income_total = 0
+    daily: dict[int, dict[str, Any]] = {}
+    level_milestone_hits: dict[str, Any] = {}
+    grade_first_entry: dict[str, Any] = {}
+    engraving_power = 0.0
+
+    def day_row(day_number: int) -> dict[str, Any]:
+        return daily.setdefault(day_number, {"day": day_number, "sessions": 0, "runs": 0, "play_ms": 0,
+                                             "energy_bundles_purchased": 0, "crystals_spent": 0,
+                                             "session_end_reason": ""})
+
     for day, current_time in _session_starts(scenario, profile):
         if current_time < previous_time:
             # A spend-all-energy session may cover a later scheduled login.
             # Do not rewind the clock or grant that login's resources twice.
             continue
         day_end = start_ms + (day + 1) * DAY_MS
+        today = day_row(day + 1)
+        if purchase_day != day:
+            purchase_day = day
+            purchase_bundles_remaining = purchase_bundles_per_day
+            crystals += daily_crystal_income
+            crystal_income_total += daily_crystal_income
         if monthly_terms is not None:
             crystals, monthly_last_grant_day, granted_monthly = _apply_monthly_daily_grant(
                 crystals, current_time, monthly_expires_at_ms, monthly_last_grant_day, monthly_terms["daily_crystals"])
@@ -1178,29 +1331,63 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 energy += exchanges * gain
 
         session_runs = 0
+        today["sessions"] += 1
         # Only complete expeditions belong to the observation period. This also
         # bounds sessions whose regeneration replenishes their entire entry cost.
-        while current_time + run_ms <= horizon_end_ms and _session_has_energy(energy, energy_cost):
-                before_energy = energy
-                energy -= energy_cost
-                run_count += 1
-                session_runs += 1
+        while True:
+                if not _session_has_energy(energy, energy_cost):
+                    bundles = _purchasable_energy_bundles(
+                        energy, crystals, requested=purchase_bundles_remaining,
+                        amount=purchase_amount or 0, crystal_cost=purchase_cost or 0,
+                        hold_max=hold_max or 0, reserve=reserve_crystals)
+                    if bundles <= 0:
+                        today["session_end_reason"] = "ENERGY"
+                        break
+                    purchase_bundles_remaining -= bundles
+                    crystals -= bundles * int(purchase_cost)
+                    energy += bundles * int(purchase_amount)
+                    energy_bundles_purchased += bundles
+                    purchase_crystals_spent += bundles * int(purchase_cost)
+                    today["energy_bundles_purchased"] += bundles
+                    today["crystals_spent"] += bundles * int(purchase_cost)
+                    recharge_credit_ms = 0
 
                 # Level and gear power use the same source units as product matching power.
                 stat_power = power_context["base_stat_power"] + stat_points_gained_total * 10
                 slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
+                engraving_power = _engraving_power(snapshot, engraving, day + 1)
                 party_power = (stat_power + _unique_power(snapshot, promotion, member_count)
-                               + slot_skill_power + equipment_power)
-                dungeon_reason = "HIGHEST_RECOMMENDED_POWER"
-                dungeon = _choose_dungeon(dungeons, party_power)
+                               + slot_skill_power + equipment_power + engraving_power)
+                dungeon_reason = "HIGHEST_RECOMMENDED_POWER" if not ev.get("clear_curve") else "HIGHEST_MEETING_CLEAR_RATE"
+                dungeon = _choose_dungeon_by_clear(dungeons, party_power, ev, min_clear)
                 if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
                     promotion_job = promotion_jobs.get(promotion)
                     material_dungeon = (_choose_material_farm_dungeon(
-                        dungeons, party_power, materials, promotion_job, member_count)
+                        dungeons, party_power, materials, promotion_job, member_count,
+                        lambda row, power=party_power: _dungeon_is_eligible(ev, row, power, material_min_clear))
                         if promotion_job is not None else None)
                     if material_dungeon is not None:
                         dungeon = material_dungeon
                         dungeon_reason = "PROMOTION_MATERIAL_DEFICIT"
+                clear_rate = _dungeon_clear_rate(ev, dungeon, party_power)
+                run_escape_probability = (safe_escape_probability if clear_rate is None
+                                          else safe_escape_probability * clear_rate)
+                run_ms = int(round(_run_minutes(ev, scenario, dungeon["grade"], run_escape_probability) * MINUTE_MS))
+                if current_time + run_ms > horizon_end_ms:
+                    today["session_end_reason"] = "HORIZON"
+                    break
+                if daily_play_cap_ms is not None and today["play_ms"] + run_ms > daily_play_cap_ms:
+                    today["session_end_reason"] = "DAILY_TIME_CAP"
+                    break
+                before_energy = energy
+                energy -= energy_cost
+                run_count += 1
+                session_runs += 1
+                normalized_entry_grade = _normalized_grade(dungeon["grade"])
+                if normalized_entry_grade not in grade_first_entry:
+                    grade_first_entry[normalized_entry_grade] = {
+                        "day": day + 1, "run": run_count, "playtime_ms": playtime_ms,
+                        "dungeon_id": dungeon["dungeon_id"], "party_power": round(party_power, 3)}
                 if previous_dungeon != dungeon["dungeon_id"]:
                     dungeon_transitions.append({"run": run_count, "day": day + 1,
                                                 "playtime_ms": playtime_ms,
@@ -1233,9 +1420,12 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                            + loot_projection["expected_skill_stone_xp"] + equip_xp)
                 unsafe_xp = mean_failure_xp
                 if _uses_activity_xp(snapshot):
-                    safe_xp = _expected_activity_xp(snapshot, dungeon, samples)
+                    # Escaped runs hunt until the port opens; use escaped samples when the reference has them.
+                    safe_xp = _expected_activity_xp(snapshot, dungeon, success_samples or samples)
                     unsafe_xp = _expected_activity_xp(snapshot, dungeon, failure_samples, retained=True)
-                run_xp = _expected_run_xp(safe_xp, unsafe_xp, safe_escape_probability)
+                run_xp = _expected_run_xp(safe_xp, unsafe_xp, run_escape_probability)
+                run_retention_factor = (run_escape_probability
+                                        + (1.0 - run_escape_probability) * (mean_retained_bp / 10000.0))
                 expected_xp_total += run_xp
 
                 # Every participating member receives the same expected settlement XP.
@@ -1255,28 +1445,36 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                                            "time_ms": current_time + run_ms,
                                            "playtime_ms": playtime_ms + run_ms}
 
-                account_level, account_xp, granted = _advance_expedition_account_progression(
-                    account_level, account_xp, award=account_xp_award, step=account_step)
-                if granted:
-                    energy += granted
+                level_before = account_level
+                account_level, account_xp, raw_granted = _advance_expedition_account_progression(
+                    account_level, account_xp, award=account_xp_award, step=account_step, rules=account_rules)
+                granted = 0
+                if raw_granted:
+                    energy_after_grant = _apply_level_energy(energy, raw_granted, hold_max)
+                    granted = energy_after_grant - energy
+                    energy = energy_after_grant
                     account_level_energy_total += granted
                     if energy >= energy_cap:
                         recharge_credit_ms = 0
+                for milestone_level in level_milestones:
+                    if level_before < milestone_level <= account_level:
+                        level_milestone_hits[f"expedition_level{milestone_level}"] = {
+                            "day": day + 1, "run": run_count, "playtime_ms": playtime_ms + run_ms}
 
-                expected_equipment_rolls = projected_eligible_kills * grade_rule["equipment_chance"] * retention_factor
+                expected_equipment_rolls = projected_eligible_kills * grade_rule["equipment_chance"] * run_retention_factor
                 for drop in _equipment_drop_distribution(snapshot, normalized_grade):
                     expected_equipment_counts[(drop["slot"], drop["family"], drop["power"])] += \
                         expected_equipment_rolls * drop["probability"]
                 equipment_power = _expected_equipment_power(power_context, expected_equipment_counts)
 
                 for resource_id, full_retention_units in loot_projection["expected_materials"].items():
-                    materials[resource_id] += full_retention_units * retention_factor
+                    materials[resource_id] += full_retention_units * run_retention_factor
 
                 target_mana_gold = sum(target_mana_resources.get(resource_id, 0.0) * rate
                                        for resource_id, rate in mana_rates.items())
                 meso_multiplier_bp = (monthly_terms["meso_multiplier_bp"]
                                       if monthly_terms is not None and current_time < monthly_expires_at_ms else 10000)
-                gold += (target_mana_gold + base_gold) * retention_factor * meso_multiplier_bp / 10000.0
+                gold += (target_mana_gold + base_gold) * run_retention_factor * meso_multiplier_bp / 10000.0
 
                 promotion_started = None
                 if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
@@ -1351,6 +1549,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 })
                 current_time += run_ms
                 playtime_ms += run_ms
+                today["runs"] += 1
+                today["play_ms"] += run_ms
                 # Natural regeneration continues while the player is actively running expeditions.
                 if energy < energy_cap:
                     recharge_credit_ms += run_ms

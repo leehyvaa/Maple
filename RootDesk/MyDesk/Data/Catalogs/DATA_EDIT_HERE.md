@@ -1,5 +1,15 @@
 # 게임 데이터 편집 시작점
 
+### 아이템·스킬 실측 수치 보정 (2026-09-27, 진행 중)
+
+장비 정본은 `EquipmentCatalogData.csv`다. 실제 반영과 후보를 구분하며 현재 부분 반영은 화염 장검 공격력 36→70, 폭풍 장궁 72→162, 세계수 검 86→159다. ID·별칭·드롭 여부 등은 바꾸지 않았다. 전체 장비 1.2배/스킬 1.5배 실측 성장과 표시 점수 정렬은 아직 검증 완료가 아니다. 근거·시드·단독/고점/70:30 값은 `SimulationReports/item-skill-balance-20260927/APPLIED_CHANGES_KO.md`, 재개 상태는 `Docs/plan/Item_Skill_Balance_Execution_20260927.md`를 따른다.
+
+보유 장비의 기본 효과는 `EquipmentCatalogLogic.ProjectCurrentItem`이 현재 정본으로 읽기 전용 투영한다. 저장된 예전 기본 `bonuses`/`powerScore`를 정본으로 삼지 않으며 각인·잠금·장착 식별자는 보존한다. 탐험 장신구는 탐험 효과의 추정 가치를 먼저 차감한 잔여 예산에만 `MAX_HP_FLAT`을 추가할 수 있다. 모든 탐험 장신구에 HP를 일괄 추가하거나 VIT로 탐험 효과까지 중복 강화하지 않는다.
+
+슬롯 스킬 실제 부분 반영은 `master/monster_skills.json`의 버섯 드롭킥 `coefficientBp` 11000→13243, 쇠약 포자 9500→6251이다. Lv1 설명을 같이 수정하고 공식 `generate_monster_skills.cjs --publish`로 `MonsterSkillData.csv`를 생성했다. 이어서 생성기 `--check`와 master manifest hash `--check`가 통과했다. 두 스킬을 공유하는 몬스터의 하급 전투 영향도 별도 측정했으며, 난이도 불변 또는 전체 성장률 달성으로 해석하지 않는다.
+
+몬스터 패시브 선택 필드 `storeRateBp`/`storeCapBp`(미작성 기본값 2000/6000), `curseBp`/`curseSec`(1500/3초), `chaseSec`(3초)는 실제 효과에 연결되어 있다. 기존 상한을 유지하고 `parameters`와 Lv1 설명을 함께 바꾼다. `LOW_SLOW_RESIST`는 `thresholdBp`를 사용한다. 누적 고유 단계는 해당 행 한 번만 적용하며 하위 단계 효과를 추가 실행하지 않는다. 호스트 검증과 실제 Maker 검증은 별도로 기록한다.
+
 ### 문의 접수 (2026-09-20)
 
 문의 문구는 `LocaleCoreExperienceData.csv`의 `ui.support.*`(발생 시점: `incident_label`, `incident_hint`(예시·정확도·생략 안내 통합), `incident_guide`(현재 숨김), `incident_empty`), RPC 호출 제한은 `RequestRateLimitData.csv`의 `RequestSubmitSupportInquiry/RequestListSupportInquiries/RequestReadSupportInquiry`, SUBMIT의 초당 2회/버스트 4회는 분할 전송용이며 새 문의 접수는 서버에서 60초 간격으로 제한한다. 전환은 `UITransitionRouteData.csv`의 `OPEN_SUPPORT/OPEN_SUPPORT_INBOX`에서 관리한다. 30일 보관·현재 접속 2시간/500묶음·통합 동의 후 보유 진단 전체 자동 분할 첨부(최대 420,000바이트)·기본 동의 해제·문의 담당자의 조회 역할을 바꿀 때는 `Docs/Operations/Support_Inquiries.md`와 UI 안내를 함께 변경한다.
@@ -294,7 +304,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 ## 원정대 레벨 경험치 (임시 밸런스)
 
-`SettlementRuleData.csv`의 `EXPEDITION_SETTLEMENT_XP=10`은 일반 수동·자동 탐험 결산 1회당 계정 XP다. `EXPEDITION_LEVEL_XP_STEP=100`은 다음 레벨까지 `현재 레벨 × 이 값`을 요구한다. 연습·취소·중복 결산은 제외하며 초과 XP는 이월한다. 캐릭터 경험치와 독립된 값이다. 이 두 행만 바꾸면 지급량과 성장 속도를 조정할 수 있다. `ui.expeditionheader.*` 문구는 `LocaleHeadquartersData.csv`가 소유한다.
+`SettlementRuleData.csv`의 `EXPEDITION_SETTLEMENT_XP=10`은 일반 수동·자동 탐험 결산 1회당 계정 XP다. 다음 레벨까지 필요한 XP는 `EXPEDITION_LEVEL_XP_BASE(80) + EXPEDITION_LEVEL_XP_STEP(15) × 현재 레벨`이며, `EXPEDITION_LEVEL_SOFT_CAP(100)` 이상에서는 `EXPEDITION_LEVEL_POST_CAP_MULTIPLIER_BP(40000)`만큼 곱한다. 연습·취소·중복 결산은 제외하며 초과 XP는 이월한다. 캐릭터 경험치와 독립된 값이다. 이 행들만 바꾸면 지급량과 성장 속도를 조정할 수 있다. `ui.expeditionheader.*` 문구는 `LocaleHeadquartersData.csv`가 소유한다.
 
 
 ### 월정액 구매·일일 지급·정산 정책 (2026-09-10)
@@ -317,7 +327,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 ### 원정대 레벨업 에너지 (2026-09-10)
 
-원정대 레벨 상승마다 현재 에너지에 100을 추가한다(30 → 130, 한 번에 두 레벨 상승 시 +200). PlayerCore·Resources·결산 영수증을 같은 UoW로 저장하며 중복 결산·팝업 재확인으로는 추가 지급하지 않는다. ENERGY_MAX=100은 자연회복 상한이며 보유 상한이 아니다. 100 이상에서는 회복 시간을 누적하지 않고, 소비 후 100 미만이 된 시점부터 기존 6분당 1 회복을 재개한다. 저장·재접속·취소 환급은 초과분을 보존한다.
+원정대 레벨 상승마다 현재 에너지에 100을 추가한다(30 → 130, 한 번에 두 레벨 상승 시 +200). 단 보유 상한 `ENERGY_HOLD_MAX=1000`을 넘는 부분은 지급하지 않는다(950에서 레벨업하면 1000). PlayerCore·Resources·결산 영수증을 같은 UoW로 저장하며 중복 결산·팝업 재확인으로는 추가 지급하지 않는다. ENERGY_MAX=100은 자연회복 상한이며 보유 상한은 `ENERGY_HOLD_MAX=1000`이다. 유료 충전은 `ENERGY_PURCHASE_AMOUNT`(묶음당 에너지)·`ENERGY_PURCHASE_CRYSTAL_COST`(묶음당 차원결정)로 조정한다. 구매창 문구는 `LocaleHeadquartersData.csv`의 `ui.headquarters.energy_purchase.*`다. 100 이상에서는 회복 시간을 누적하지 않고, 소비 후 100 미만이 된 시점부터 기존 6분당 1 회복을 재개한다. 저장·재접속·취소 환급은 초과분을 보존한다.
 
 일일·주간 초기화 시각은 `UtcSchedulePolicyLogic`이 소유합니다: 일일 한국 04:00(UTC 19:00), 주간 월요일 한국 04:00(일요일 UTC 19:00). `CalendarRuleData.csv`는 24시간·7일의 길이만 정의하며 초기화 시각 조정용이 아닙니다. 출석과 월정액은 연속 접속 중에도 60초 주기로 확인합니다.
 
@@ -433,11 +443,11 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 
 ## 진화 고유 스킬 (2026-09-17)
 
-`UniqueSkillEvolutionData.csv`는 10계열 × 5단계 = 50행이다. 고유 레벨 상한은 Lv5이며 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 1~5행을 사용한다. stage 5(`_s5`)는 향후 Lv5 전용 디자인의 독립 교체 지점이며 현재는 같은 계열 stage 4의 수치·설명·연출을 그대로 복제한다. 전승 상한 Lv4는 별도 `INHERITED_LEVEL`로 유지한다.
+`UniqueSkillEvolutionData.csv`는 10계열 × 5단계 = 50행이다. 고유 레벨 상한은 Lv5이며 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 1~5행을 사용한다. stage 5(`_s5`)는 향후 Lv5 전용 디자인의 독립 교체 지점이며 현재는 같은 계열 stage 4의 수치·설명·시전·타격 연출을 그대로 복제하되 아이콘은 별도 이미지를 사용한다. 전승 상한 Lv4는 별도 `INHERITED_LEVEL`로 유지한다.
 
 밸런스는 `parametersJson`, 이름은 `displayName`, 설명은 `descriptionTemplate`에서 편집한다. `{key}`는 그대로, `{key%}`는 BP÷100으로 출력한다. 상위 단계 행은 이전 기능을 포함한 누적 수치이며 별도 하위 핸들러를 실행하지 않는다. 로더는 계열별 5단계·필수 매개변수·정렬 순서를 검증하며, 총 50행을 상한으로 두지 않는다. 신규 계열을 추가하면 `DataSetManifestData.csv`의 `UniqueSkillEvolutionData` EXACT 기대 행 수도 함께 갱신한다.
 
-이펙트는 `casterRuid`/`hitRuid`/`iconRuid`, 실제 사용 이름은 `visualName`, 출처는 `resourcePackId`, 대체 여부는 `visualStatus`에서 관리한다. 기존 1~4단계 리소스 검증 결과를 유지하며, 현재 5단계는 4단계 리소스를 의도적으로 재사용한다. 세부 적용표는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조한다.
+시전·타격 이펙트는 `casterRuid`/`hitRuid`, 실제 사용 이름은 `visualName`, 이펙트 출처는 `resourcePackId`, 대체 여부는 `visualStatus`에서 관리한다. 5단계의 시전·타격은 4단계 리소스를 재사용한다. `iconRuid`는 모든 단계가 서로 다른 공식 스킬 팩의 정적 `icon` 이미지를 사용하며, 아이콘의 독립 출처·RUID·PNG 해시는 `master/skill_icons.json`에서 관리한다.
 
 ### 라이브 저장·운영 계약 (2026-09-20)
 
@@ -489,3 +499,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 `ExplorationNumericRuleData.MANUAL_ESCAPE_RETAINED_REWARD_BP=10000`은 경험치와 선택된 종류의 전량 보전을 뜻합니다. 아이템은 `ManualProgressionCargoSupportLogic`의 서버 가방 순서 상위 10종류만 회수합니다. 종류별 수량 차감률로 50%를 다시 적용하지 않습니다. 마나석도 선택된 종류만 환전되며 버리기는 경험치를 차감하지 않습니다.
 
 제단은 소환 예약 시점부터 던전 종료까지 소모된 상태입니다. 다른 소대를 포함해 다시 올라가도 선택창·알림을 열지 않으며, 제단 사용 버튼도 표시하지 않습니다. 몬스터를 처치해도 재소환할 수 없습니다.
+
+## 스킬 아이콘 검토
+
+현행 고유 50단계와 일반 106종의 아이콘은 MSW 공식 스킬 팩의 `icon` sprite 156개를 각각 사용한다. `master/skill_icons.json`에는 스킬별 원본 팩·이름·RUID·PNG 해시가 기록되어 있다. `node tools/msw/builders/build_skill_icon_review.cjs`는 두 런타임 CSV와 출처 매핑, PNG 파일의 일치·중복을 검사하고 `output/skill-icon-review/index.html`을 생성한다. HTML에서 효과·아이콘 비교, 교체 표시·메모·검토 JSON 내보내기를 지원한다. 이 배정은 기존 `GetPresentation`/`GetSkillVisual` 반환값과 패시브 아이콘에 반영되며, 개별 게임 UI의 아이콘 슬롯 추가와는 별개다.

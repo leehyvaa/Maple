@@ -93,7 +93,8 @@ script MonsterSkillPassiveLogic extends Logic
 					self:Buff(target, state, "ADD_SHIELD", units, cues, tick)
 				end
 				if mode == "STORE" then
-					state.stored = math.min((target.attack or 0) * 0.6, state.stored + lostHp * 0.2)
+						state.stored = math.min((target.attack or 0) * ((p.storeCapBp or 6000) / 10000),
+							state.stored + lostHp * ((p.storeRateBp or 2000) / 10000))
 				end
 				if tick >= state.ready then
 					if mode == "HEAVY_SHIELD" and lostHp >= target.maxHp * p.thresholdBp / 10000 then
@@ -101,7 +102,8 @@ script MonsterSkillPassiveLogic extends Logic
 						self:Buff(target, state, "ADD_SHIELD", units, cues, tick)
 					elseif mode == "CURSE" then
 						state.ready = tick + self:Ticks(p.intervalSec)
-						self:Status(target, source, { status = "WEAKEN", statusBp = 1500, statusSec = 3 }, cues, tick)
+							self:Status(target, source, { status = "WEAKEN", statusBp = p.curseBp or 1500,
+								statusSec = p.curseSec or 3 }, cues, tick)
 						self:Cue(target, source, state.id, cues, tick)
 					end
 				end
@@ -120,7 +122,7 @@ script MonsterSkillPassiveLogic extends Logic
 				end
 				self:Cue(source, target, state.id, cues, tick)
 			elseif state.p.passive == "CHASE" and ((target.statuses or {}).SLOW ~= nil or (target.evolutionSlowBp or 0) > 0) then
-				source.monsterChaseUntil = tick + self:Ticks(3)
+					source.monsterChaseUntil = tick + self:Ticks(state.p.chaseSec or 3)
 				self:Cue(source, target, state.id, cues, tick)
 			end
 		end

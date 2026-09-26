@@ -28,6 +28,7 @@ script EquipmentOptionContractLogic extends Logic
 		local rate = { value = "number" }
 		local contracts = {
 			STAT_FLAT = { fields = { stat = "stat", value = "integer" }, consumer = "COMBAT" },
+			MAX_HP_FLAT = { fields = { value = "integer" }, consumer = "COMBAT" },
 			-- The consumer adds a global statusReductionBp; it does not select a status.
 			STATUS_DURATION_REDUCTION_RATE = { fields = rate, consumer = "COMBAT" },
 			ACTIVE_ATTACK_SKILL_DAMAGE_RATE = { fields = rate, consumer = "COMBAT" },
@@ -113,6 +114,10 @@ script EquipmentOptionContractLogic extends Logic
 					return false
 				end
 			end
+		end
+		if option.op == "MAX_HP_FLAT" and (option.value < 0 or option.value > 10000) then
+			log_error("DE-EQUIPMENT EQUIPMENT_HP_OPTION_OUT_OF_RANGE template=" .. tostring(templateId))
+			return false
 		end
 		return true
 	end

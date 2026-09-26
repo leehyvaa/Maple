@@ -226,18 +226,26 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 
 ## 진화 고유 스킬 (2026-09-17)
 
-`UniqueSkillEvolutionData.csv`는 10계열 × 5단계 = 50행이다. 고유 레벨 상한은 Lv5이며 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 1~5행을 사용한다. stage 5(`_s5`)는 향후 Lv5 전용 디자인의 독립 교체 지점이며 현재는 같은 계열 stage 4의 수치·설명·연출을 그대로 복제한다. 전승 상한 Lv4는 별도 `INHERITED_LEVEL`로 유지한다.
+`UniqueSkillEvolutionData.csv`는 10계열 × 5단계 = 50행이다. 고유 레벨 상한은 Lv5이며 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 1~5행을 사용한다. stage 5(`_s5`)는 향후 Lv5 전용 디자인의 독립 교체 지점이며 현재는 같은 계열 stage 4의 수치·설명·시전·타격 연출을 그대로 복제하되 아이콘은 별도 이미지를 사용한다. 전승 상한 Lv4는 별도 `INHERITED_LEVEL`로 유지한다.
 
 밸런스는 `parametersJson`, 이름은 `displayName`, 설명은 `descriptionTemplate`에서 편집한다. `{key}`는 그대로, `{key%}`는 BP÷100으로 출력한다. 상위 단계 행은 이전 기능을 포함한 누적 수치이며 별도 하위 핸들러를 실행하지 않는다. 계열/단계/정렬 순서와 50행 개수는 로더가 검증한다.
 
-이펙트는 `casterRuid`/`hitRuid`/`iconRuid`, 실제 사용 이름은 `visualName`, 출처는 `resourcePackId`, 대체 여부는 `visualStatus`에서 관리한다. 기존 1~4단계 리소스 검증 결과를 유지하며, 현재 5단계는 4단계 리소스를 의도적으로 재사용한다. 세부 적용표는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조한다.
+시전·타격 이펙트는 `casterRuid`/`hitRuid`, 실제 사용 이름은 `visualName`, 이펙트 출처는 `resourcePackId`, 대체 여부는 `visualStatus`에서 관리한다. 5단계의 시전·타격은 4단계 리소스를 재사용한다. `iconRuid`는 모든 단계가 서로 다른 공식 스킬 팩의 정적 `icon` 이미지를 사용하며, 아이콘의 독립 출처·RUID·PNG 해시는 `master/skill_icons.json`에서 관리한다.
 
 # 몬스터 기본 스킬 연출 추가 (2026-09-18)
 
-`MonsterSkillData`의 caster/hit/icon은 `master/monster_skills.json`에서 수정 후 전용 생성기를 실행한다. 현재 106행은 메이플 원본 animationclip 106개(MAPLE_ANIMATION)를 사용한다. 정지 sprite와 스킬 간 RUID·동일 프레임 집합 중복을 금지한다. 실제 매핑과 출처는 Docs/plan/Monster_Skill_Active_RUID_Mapping.json을 참조한다. `MonsterVisualData.hitRuid`는 몬스터 피격 몸체이므로 타격 VFX로 사용하지 않는다. 스킬 시연의 몬스터 필터에서 확인한다. 교체 시 출처 메타데이터와 프레임 목록을 매핑 JSON에 함께 갱신해야 한다. 생성기는 3개 이상 서로 다른 프레임, JSON 정합성, 중복을 검사한다. 현재 Maker 검증 결과는 Docs/plan/Monster_Skill_RUID_Mapping.md를 참조한다.
+`MonsterSkillData`의 시전·타격은 `master/monster_skills.json`에서 수정 후 `node tools/msw/builders/generate_monster_skills.cjs --publish`로 반영한다. 106종은 메이플 원본 animationclip 106개(MAPLE_ANIMATION)를 사용한다. 애니메이션 출처·프레임 검증 자료는 `master/monster_skill_animations.json`이다. 시전·타격의 정지 sprite 및 스킬 간 동일 RUID·프레임 집합 중복을 금지한다. `iconRuid`는 이펙트와 분리한 정적 sprite이며, 고유 50단계까지 포함한 156개 전체에서 RUID·PNG 해시가 중복되지 않아야 한다. 아이콘 교체 시 `master/skill_icons.json`과 해당 정본의 `iconRuid`를 함께 변경한다. `MonsterVisualData.hitRuid`는 몬스터 피격 몸체이므로 타격 VFX로 사용하지 않는다.
 
 수정된 목표는 몬스터가 쓰던 같은 스킬을 스킬북으로 습득하는 구조다. 최종 연출 검증은 같은 skillId의 몬스터 사용/플레이어 사용을 비교해 핵심 효과·주요 VFX를 연결하고 체형별 앵커/크기만 조정한다. 대체 클립 목록만 존재하는 상태를 동일 스킬의 양방향 시연 완료로 취급하지 않는다. 스킬 간 연계의 선행 상태와 후속 발동도 구분해 표현한다.
 
 ## 몬스터 스킬 전용 원화 등록 (2026-09-21)
 
 미매칭 48종과 출처 보류 6종의 원화는 Assets/MonsterSkillVFX에 보존한다. 162 프레임 슬롯의 고유 PNG 137개를 그룹 D3vBO의 sprite/skill에 등록했고 실제 RUID는 manifest.json 및 README.md에 기록했다. 이 RUID는 단일 sprite이며 완성 animationclip이 아니다. 현재 MonsterSkillData에서는 이 정지 원화를 제거하고 메이플 원본 애니메이션을 사용한다. 원화는 제작 기록으로 보존한다. 상세 전용 패키지와 실제 결과 cue별 검수는 별도 남은 작업이다.
+
+## 스킬 아이콘 검토
+
+현행 고유 50단계와 일반 106종의 아이콘은 MSW 공식 스킬 팩의 `icon` sprite 156개를 각각 사용한다. `master/skill_icons.json`에는 스킬별 원본 팩·이름·RUID·PNG 해시가 기록되어 있다. `node tools/msw/builders/build_skill_icon_review.cjs`는 두 런타임 CSV와 출처 매핑, PNG 파일의 일치·중복을 검사하고 `output/skill-icon-review/index.html`을 생성한다. HTML에서 효과·아이콘 비교, 교체 표시·메모·검토 JSON 내보내기를 지원한다. 이 배정은 기존 `GetPresentation`/`GetSkillVisual` 반환값과 패시브 아이콘에 반영되며, 개별 게임 UI의 아이콘 슬롯 추가와는 별개다.
+
+## 정비 스킬 슬롯과 툴팁
+
+`patch_maintenance_skill_icons.cjs`가 `SkillBoxTemplate`의 84×84 바깥 슬롯과 76×76 `Inset`/`Icon` 자식을 구성한다. `patch_member_detail_blue_soft_volume.cjs` 재실행 시에도 이 패치를 마지막에 적용한다. 기존 유형색은 테두리, 원본 아이콘은 흰색 틴트로 표시한다. `SelectedSkill` 고정 설명 영역은 비활성이다. `ScreenRoot/SkillTooltip`은 알파 0.91의 청남색 배경과 `Title`·`Grade`·`Level`·`Description`·`Icon` 자식을 갖는다. 모든 툴팁 렌더는 레이캐스트를 막지 않는다. `ShowSkillTooltip`이 본문 높이를 측정하고 `PositionSkillTooltip`이 부모 좌표계로 포인터 위치와 화면 경계를 변환한다. 등급·레벨·기본 효과 표기는 `LocaleHeadquartersData`의 `ui.maintenance.skill.*` 문구다. 일반 스킬 효과는 숙련도 Lv.1 기준임을 표시하고 에셋 출처·내부 시너지 ID를 노출하지 않는다.

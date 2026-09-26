@@ -7,7 +7,7 @@ const {createRequire} = require('node:module');
 const root = path.resolve(__dirname, '../../../..');
 const generator = path.join(root, 'tools/msw/builders/generate_monster_skills.cjs');
 const masterPath = path.join(root, 'master/monster_skills.json');
-const mappingPath = path.join(root, 'Docs/plan/Monster_Skill_Active_RUID_Mapping.json');
+const mappingPath = path.join(root, 'master/monster_skill_animations.json');
 const source = fs.readFileSync(generator, 'utf8');
 function run(mutate = () => {}) {
   const data = JSON.parse(fs.readFileSync(masterPath, 'utf8'));
@@ -37,8 +37,8 @@ assert.throws(() => run((data, mapping) => {
   mapping.rows[1].source.payload.frames = [...mapping.rows[0].source.payload.frames].reverse();
 }), /Duplicate animation frames/);
 assert.throws(() => run((data, mapping) => {
-  mapping.rows[0].iconRuid = '00000000000000000000000000000000';
-}), /animation mapping differs/);
+  data[0].iconRuid = '00000000000000000000000000000000';
+}), /icon mapping differs/);
 const mapping = JSON.parse(fs.readFileSync(mappingPath, 'utf8'));
 for (const name of ['SkillVisualData', 'UniqueSkillEvolutionData']) {
   const csv = fs.readFileSync(path.join(root, 'RootDesk/MyDesk/Data/Catalogs', name + '.csv'), 'utf8');

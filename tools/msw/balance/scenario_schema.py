@@ -14,12 +14,87 @@ TARGET_KINDS = {"RUNS", "RUN_COUNT", "EXPEDITION_RUNS", "DUNGEON_CLEARS", "DUNGE
                 "STABLE_FARM", "STATE_VALUE"}
 ROOT_KEYS = {"schema_version", "id", "description", "horizon_days", "seed", "count", "profiles", "targets",
              "timing", "assumptions", "start_utc_ms", "runtime", "energy_exchange", "report_days",
-             "paired_initial_conditions", "max_events_per_account", "fail_on_unsupported", "calendar_timezone_offset_minutes"}
+             "paired_initial_conditions", "max_events_per_account", "fail_on_unsupported", "calendar_timezone_offset_minutes",
+             "ev_model"}
 PROFILE_KEYS = {"id", "description", "login_windows", "monthly_pass", "initial_crystals", "energy_exchanges_per_day",
                 "policy", "target_dungeon_id", "maintenance", "skill_priority", "equipment_policy",
                 "engraving_targets", "monthly_world_coin_budget", "initial_world_coin_budget", "purchase_policy",
                 "league_matches_per_day", "league_recharges_per_day", "absent_days", "weekend_login_windows",
-                "initial_state", "evidence", "promotion_policy", "dungeon_policy", "scheduled_actions", "growth_policy"}
+                "initial_state", "evidence", "promotion_policy", "dungeon_policy", "scheduled_actions", "growth_policy",
+                "ev_model"}
+EV_GRADES = {"LOW", "MID", "HIGH", "TOP"}
+EV_ROOT_KEYS = {"evidence", "clear_curve", "min_clear_rate", "material_min_clear_rate", "run_minutes_by_grade",
+                "plateau_days", "plateau_power_pct", "expedition_level_milestones"}
+EV_PROFILE_KEYS = {"reference_profile_id", "daily_play_minutes", "energy_purchase_bundles_per_day",
+                   "daily_crystal_income", "min_clear_rate", "engraving"}
+
+
+def _curve(value: Any, name: str) -> None:
+    if not isinstance(value, list) or len(value) < 2:
+        raise InputError(f"{name} must list at least two [power_ratio, clear_rate] points")
+    previous = None
+    for point in value:
+        if not isinstance(point, list) or len(point) != 2:
+            raise InputError(f"{name} points must be [power_ratio, clear_rate]")
+        ratio = _finite(point[0], f"{name}.power_ratio", 0, 100)
+        clear = _finite(point[1], f"{name}.clear_rate", 0, 1)
+        if previous is not None and (ratio <= previous[0] or clear < previous[1]):
+            raise InputError(f"{name} must be sorted by ratio with a non-decreasing clear rate")
+        previous = (ratio, clear)
+
+
+def _validate_ev_root(value: Any) -> None:
+    ev = _object(value, "ev_model", EV_ROOT_KEYS)
+    if not isinstance(ev.get("evidence"), str) or not ev["evidence"].strip():
+        raise InputError("ev_model.evidence must name the bench/measurement behind the curve and times")
+    if "clear_curve" in ev:
+        curve = _object(ev["clear_curve"], "ev_model.clear_curve", {"metric", "default", "by_grade"})
+        _curve(curve.get("default"), "clear_curve.default")
+        by_grade = _object(curve.get("by_grade", {}), "clear_curve.by_grade", EV_GRADES)
+        for grade, points in by_grade.items():
+            _curve(points, f"clear_curve.by_grade.{grade}")
+    for field in ("min_clear_rate", "material_min_clear_rate"):
+        if field in ev:
+            _finite(ev[field], f"ev_model.{field}", 0, 1)
+    if "run_minutes_by_grade" in ev:
+        table = _object(ev["run_minutes_by_grade"], "run_minutes_by_grade", EV_GRADES | {"DEFAULT"})
+        for grade, entry in table.items():
+            if isinstance(entry, dict):
+                _object(entry, f"run_minutes_by_grade.{grade}", {"escape", "fail"})
+                _finite(entry.get("escape"), f"run_minutes_by_grade.{grade}.escape", 0.01, 1440)
+                _finite(entry.get("fail"), f"run_minutes_by_grade.{grade}.fail", 0.01, 1440)
+            else:
+                _finite(entry, f"run_minutes_by_grade.{grade}", 0.01, 1440)
+    if "plateau_days" in ev:
+        _integer(ev["plateau_days"], "ev_model.plateau_days", 1, 3650)
+    if "plateau_power_pct" in ev:
+        _finite(ev["plateau_power_pct"], "ev_model.plateau_power_pct", 0, 1000)
+    if "expedition_level_milestones" in ev:
+        levels = ev["expedition_level_milestones"]
+        if not isinstance(levels, list) or not levels:
+            raise InputError("expedition_level_milestones must be a nonempty list")
+        for level in levels:
+            _integer(level, "expedition_level_milestones entry", 2, 100000)
+
+
+def _validate_ev_profile(value: Any, identity: str) -> None:
+    ev = _object(value, f"{identity}.ev_model", EV_PROFILE_KEYS)
+    if "reference_profile_id" in ev:
+        _identifier(ev["reference_profile_id"], f"{identity}.ev_model.reference_profile_id")
+    if "daily_play_minutes" in ev:
+        _finite(ev["daily_play_minutes"], f"{identity}.ev_model.daily_play_minutes", 1, 1440)
+    for field in ("energy_purchase_bundles_per_day", "daily_crystal_income"):
+        if field in ev:
+            _integer(ev[field], f"{identity}.ev_model.{field}", 0, 1000000)
+    if "min_clear_rate" in ev:
+        _finite(ev["min_clear_rate"], f"{identity}.ev_model.min_clear_rate", 0, 1)
+    if "engraving" in ev:
+        engraving = _object(ev["engraving"], f"{identity}.ev_model.engraving",
+                            {"tier", "sockets", "sockets_per_day", "start_day", "evidence"})
+        _identifier(engraving.get("tier"), "engraving.tier")
+        _integer(engraving.get("sockets"), "engraving.sockets", 1, 1000)
+        _integer(engraving.get("sockets_per_day"), "engraving.sockets_per_day", 1, 1000)
+        _integer(engraving.get("start_day", 1), "engraving.start_day", 1, 3650)
 TARGET_KEYS = {"id", "label", "kind", "value", "at_least", "amount", "tier_id", "path", "character_id",
                "dungeon_id", "resource_id", "skill_ids", "mastery_level", "slot", "options", "min_tier",
                "min_win_rate", "sample_count", "character_count", "requirements", "description"}
@@ -118,6 +193,12 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
                 _integer(profile[field], f"{identity}.{field}", 0, 1000000000)
         if "monthly_pass" in profile and not isinstance(profile["monthly_pass"], bool):
             raise InputError("monthly_pass must be boolean")
+        if "ev_model" in profile:
+            _validate_ev_profile(profile["ev_model"], identity)
+            engraving = profile["ev_model"].get("engraving")
+            if engraving and snapshot is not None and engraving["tier"] not in {
+                    r["tier"] for r in snapshot.rows("EngravingRuleData")}:
+                raise InputError("ev_model.engraving.tier is not in EngravingRuleData")
         dungeon = profile.get("target_dungeon_id")
         if not isinstance(dungeon, str) or not dungeon:
             raise InputError("target_dungeon_id is required")
@@ -276,6 +357,8 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
             raise InputError("The energy exchange needs explicit product or scenario evidence")
         if exchange.get("enabled") and exchange.get("mode") != "SCENARIO_RULE":
             raise InputError("No product energy-exchange entry point is verified; enabled exchange requires SCENARIO_RULE")
+    if "ev_model" in source:
+        _validate_ev_root(source["ev_model"])
     if "report_days" in source:
         if not isinstance(source["report_days"], list):
             raise InputError("report_days must be a list")

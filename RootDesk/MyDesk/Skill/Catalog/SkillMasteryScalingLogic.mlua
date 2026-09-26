@@ -170,6 +170,25 @@ script SkillMasteryScalingLogic extends Logic
 		return scaled
 	end
 
+		@ExecSpace("ServerOnly")
+		method table ScaleMonsterPassive(table effect, integer level)
+			-- Monster passives are nested parameter records, not the legacy value/value_pp
+			-- scalars. Keep level-one replay results and cap mitigation independently of output.
+			if effect == nil or effect.op ~= "MONSTER_PASSIVE" or (level or 1) <= 1 then return effect end
+			local scaled = _MasterDataValueLogic:CopyValue(effect)
+			local p = scaled.parameters
+			if p.passive == "STORE" then
+				p.storeRateBp = p.storeRateBp or 2000
+				p.storeCapBp = p.storeCapBp or 6000
+			elseif p.passive == "CURSE" then p.curseBp = p.curseBp or 1500 end
+			self:ApplyFields(p, {"healBp","shieldBp","storeRateBp","storeCapBp"}, self:GetPowerBp(level))
+			self:ApplyFields(p, {"valueBp","curseBp"}, self:GetSensitiveBp(level))
+			for key, cap in pairs({healBp=5000,shieldBp=3000,valueBp=5000,curseBp=5000,storeRateBp=10000,storeCapBp=10000}) do
+				if p[key] ~= nil then p[key] = math.min(cap, p[key]) end
+			end
+			return scaled
+		end
+
 	@ExecSpace("ServerOnly")
 	method table ScaleHeadlessEffect(table effect, integer level)
 		-- Scales a standalone headless effect tree. Level 1 is returned unchanged.

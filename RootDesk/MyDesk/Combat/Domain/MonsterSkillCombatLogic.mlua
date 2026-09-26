@@ -151,7 +151,7 @@ script MonsterSkillCombatLogic extends Logic
 		for _, state in ipairs(unit.monsterPassives or {}) do
 			local mode, p = state.p.passive, state.p
 			if mode == "LOW_SLOW_RESIST" then
-				local active = unit.hp <= unit.maxHp * .35
+					local active = unit.hp <= unit.maxHp * (p.thresholdBp / 10000)
 				if active ~= (state.thresholdActive == true) then consider(currentTick + 1) end
 			elseif (mode == "START_GUARD" or mode == "START_PHYSICAL") and not state.used then
 				consider(currentTick + 1)
@@ -173,7 +173,7 @@ script MonsterSkillCombatLogic extends Logic
 				for _, state in ipairs(unit.monsterPassives or {}) do
 					local mode,p=state.p.passive,state.p
 					if mode == "LOW_SLOW_RESIST" then
-						local active = unit.hp <= unit.maxHp*.35
+						local active = unit.hp <= unit.maxHp * (p.thresholdBp / 10000)
 						if active and not state.thresholdActive then self:Cue(unit,unit,state.id,cues,tick) end
 						state.thresholdActive = active
 					end

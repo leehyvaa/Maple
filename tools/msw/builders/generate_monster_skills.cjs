@@ -5,6 +5,7 @@ const {
   serializeCsv, readCsv, existingTextFormat, parseGenerationArgs, finalizeOutputs,
 } = require("./dataset_generation_support.cjs");
 const { validateMonsterSkillDrops } = require("./lib/monster_skill_drops.cjs");
+const { validateSkillIcons } = require("./lib/skill_icons.cjs");
 
 const headers = ["skillId", "monsterId", "displayName", "monsterName", "kind", "grade", "cooldownSec", "selector", "parametersJson", "description", "synergy", "casterRuid", "hitRuid", "iconRuid", "visualName", "visualStatus", "dropSummary", "acquisitionEnabled"];
 
@@ -50,7 +51,8 @@ function buildMonsterSkillRows(root) {
     }
     if (!row.casterRuid && !row.hitRuid) throw Error(`${row.skillId}: missing effect`);
   }
-  const visualMapping = JSON.parse(fs.readFileSync(path.join(root, "Docs/plan/Monster_Skill_Active_RUID_Mapping.json"), "utf8"));
+  validateSkillIcons(root, rows);
+  const visualMapping = JSON.parse(fs.readFileSync(path.join(root, "master/monster_skill_animations.json"), "utf8"));
   const mappedSkills = new Map(visualMapping.rows.map((row) => [row.skillId, row]));
   if (mappedSkills.size !== rows.length || visualMapping.rows.length !== rows.length) {
     throw Error("Monster animation mapping count mismatch");
@@ -65,7 +67,7 @@ function buildMonsterSkillRows(root) {
         || frames.some((frame) => typeof frame !== "string" || !/^[0-9a-f]{32}$/.test(frame))) {
       throw Error(`${row.skillId}: requires a verified multi-frame Maple animation`);
     }
-    for (const role of ["casterRuid", "hitRuid", "iconRuid"]) {
+    for (const role of ["casterRuid", "hitRuid"]) {
       if (row[role] !== mapping[role]) throw Error(`${row.skillId}: animation mapping differs (${role})`);
       if (row[role] && row[role] !== mapping.source.id) throw Error(`${row.skillId}: unverified animation role (${role})`);
     }

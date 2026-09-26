@@ -279,6 +279,8 @@ script EquipmentCatalogLogic extends Logic
 		local op = option.op or ""
 		if op == "STAT_FLAT" then
 			bonuses[option.stat] = (bonuses[option.stat] or 0) + (option.value or 0)
+		elseif op == "MAX_HP_FLAT" then
+			bonuses.maxHp = (bonuses.maxHp or 0) + (option.value or 0)
 		elseif op == "STATUS_DURATION_REDUCTION_RATE" then
 			bonuses.statusReductionBp = (bonuses.statusReductionBp or 0) + math.floor((option.value or 0) * basisPoints)
 		elseif op == "ACTIVE_ATTACK_SKILL_DAMAGE_RATE" then
@@ -308,6 +310,31 @@ script EquipmentCatalogLogic extends Logic
 		bonuses.masterOptions = bonuses.masterOptions or {}
 		table.insert(bonuses.masterOptions, _SkillCatalogCodecLogic:CopyValue(option))
 	end
+
+		@ExecSpace("ServerOnly")
+		method table ProjectCurrentItem(table item)
+			-- Read-through projection: balance patches affect owned equipment without a save,
+			-- receipt, instance-ID rewrite, or destruction of lock/binding/engraving metadata.
+			if item == nil then return nil end
+			local projected = _MasterDataValueLogic:CopyValue(item)
+			if item.kind ~= "EQUIPMENT" then return projected end
+			local current = self:BuildInventoryItem(item.itemInstanceId or "", item.templateId or "", item.accountBound == true)
+			if current == nil then return projected end
+			local bonuses = _MasterDataValueLogic:CopyValue(item.bonuses or {})
+			-- Clear template-owned optional fields too: a removed catalog option must not
+			-- survive merely because the fresh item omits its zero-valued property.
+			for _, key in ipairs({"str","agi","int","vit","sense","luck","attack","magic","maxHp",
+				"criticalBp","physicalReductionBp","magicReductionBp","statusReductionBp","elementResistBp",
+				"activeAttackSkillDamageBp","ambushDamageBp","magicDamageBp","healingDoneBp","activeCooldownBp",
+				"shieldEffectBp","injuryResistBp","precisionHitBp","masterOptions","rangeBonusCells","rangeMilli",
+				"weaponType","weaponReachType","colliderHeightMilli","spriteSwingWidthPx","preferredRangeMilli",
+				"attackIntervalMs","attackType","attackElement","elementShareBp"}) do bonuses[key] = nil end
+			for key, value in pairs(current.bonuses) do bonuses[key] = value end
+			projected.bonuses = bonuses
+			projected.powerScore = current.powerScore
+			projected.equipmentLevel = current.equipmentLevel
+			return projected
+		end
 
 	@ExecSpace("ServerOnly")
 	method table BuildInventoryItem(string instanceId, string templateId, boolean accountBound)

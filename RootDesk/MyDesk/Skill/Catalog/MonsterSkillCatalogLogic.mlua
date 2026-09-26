@@ -43,7 +43,17 @@ script MonsterSkillCatalogLogic extends Logic
 				local value=p[key]
 				if value ~= nil and (type(value) ~= "number" or value~=value or value<0 or value>10000) then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=OPTIONAL_NUMBER_INVALID") return false end
 			end
-			if p.dotSec ~= nil and p.dotSec>10 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=DOT_DURATION_INVALID") return false end
+				if p.dotSec ~= nil and p.dotSec>10 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=DOT_DURATION_INVALID") return false end
+				-- Optional, backwards-compatible passive tuning fields. Existing absent values
+				-- retain the shipped effects; limits are not widened for balance fitting.
+				for key, limit in pairs({storeRateBp=10000,storeCapBp=10000,curseBp=5000,curseSec=6,chaseSec=10}) do
+					local value = p[key]
+					if value ~= nil and (type(value) ~= "number" or value ~= value or value < 0 or value > limit
+						or string.sub(key,-2) == "Bp" and value ~= math.floor(value)) then
+						log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row)
+							.. " column=parametersJson reason=PASSIVE_TUNING_INVALID") return false
+					end
+				end
 			if p.support ~= nil and p.support ~= "GUARD" and p.support ~= "POWER" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=SUPPORT_INVALID") return false end
 			local selectors={NEAREST_ENEMY=true,ALL_IN_BOX_ENEMIES=true,SELF=true,LOWEST_HP_RATE_ENEMY=true,
 				HIGHEST_ATTACK_ENEMY=true,MOST_ACTIVE_SKILLS_ENEMY=true,CHAIN_NEAREST_ENEMIES=true,SEALED_ENEMY=true}

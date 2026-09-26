@@ -269,9 +269,42 @@ class RuntimeAdapter:
         # recursively enter _SnapshotModuleRuntime.scope and temporarily reshuffle
         # the same flat probe modules that own the in-flight Lua case.
         self._dispatch_ports = self._modules.import_module("credit_connected_dispatch_ports")
+        self._layout_codec: Any = None
         self._install_harness_source_index()
         self._enabled_dungeons = self._read_enabled_dungeons()
         self._verified_dungeons: set[str] = set()
+
+    def _durable_domains(self, records: dict[str, str]) -> dict[str, str]:
+        """Return the durable account view the connected probes accept.
+
+        Older snapshots store one DataStorage key per logical domain.  The current
+        account layout packs the thirteen domains into fewer physical roots; the
+        probes then take exactly those roots and expand them with the product's own
+        PersistenceAccountLayoutLogic.  Both shapes are verified, never rewritten.
+        """
+        if all(domain in records for domain in ACCOUNT_DOMAINS):
+            return {domain: records[domain] for domain in ACCOUNT_DOMAINS}
+        if self._layout_codec is None:
+            with self._modules.scope():
+                self._layout_codec = self._authored.full_flow.CodecMeter()
+        layout = self._layout_codec.lua.globals()._PersistenceAccountLayoutLogic
+        physical = sorted({str(layout.Anchor(layout, domain)) for domain in ACCOUNT_DOMAINS})
+        missing = [key for key in physical if key not in records]
+        if missing:
+            raise RuntimeError("account corpus is missing physical roots: " + ",".join(missing))
+        stored = {key: records[key] for key in physical}
+        expanded = self._layout_codec.expand_physical(stored)
+        if set(ACCOUNT_DOMAINS) - set(expanded):
+            raise RuntimeError("physical account layout did not expand to all thirteen domains")
+        return stored
+
+    def _expanded_domains(self, stored: dict[str, str]) -> dict[str, str]:
+        """Per-domain stored payloads for probes that validate the 13 logical domains."""
+        if all(domain in stored for domain in ACCOUNT_DOMAINS):
+            return {domain: stored[domain] for domain in ACCOUNT_DOMAINS}
+        self._durable_domains(stored)  # validates the roots and builds the codec
+        expanded = self._layout_codec.expand_physical(stored)
+        return {domain: str(expanded[domain]) for domain in ACCOUNT_DOMAINS}
 
     def _install_harness_source_index(self) -> None:
         by_name: dict[str, list[Path]] = {}
@@ -519,8 +552,9 @@ class RuntimeAdapter:
                 raise RuntimeError("authored bootstrap left unsaved account domains")
             self._authored._capture_connected_engine_context(case, context)
             logical = {key: str(login["_logical"][key]) for key in ACCOUNT_DOMAINS}
-            stored = {key: str(login["_stored"][key]) for key in ACCOUNT_DOMAINS}
+            raw_stored = {str(key): str(value) for key, value in login["_stored"].items()}
             stores = copy.deepcopy(login["_stores"])
+        stored = self._durable_domains(raw_stored)
 
         state = _AccountState(
             seed=seed,
@@ -939,7 +973,9 @@ class RuntimeAdapter:
             "scope": "runtime-adapter committed account",
             "profileCode": state.profile_code,
             "_logical": dict(state.logical),
-            "_stored": dict(state.stored),
+            # The settlement probe compares against the dispatch's normalized
+            # per-domain view, so pass the expanded domains even for packed roots.
+            "_stored": self._expanded_domains(state.stored),
         })
         action_id = f"balance-expedition-{state.expedition_index + 1}"
         total_started = time.perf_counter()
@@ -1001,12 +1037,11 @@ class RuntimeAdapter:
                         records = dict(state.records)
                         records.update(partial["records"])
                         logical = dict(partial["logical"])
-                        if set(logical) != set(ACCOUNT_DOMAINS) \
-                                or any(domain not in records for domain in ACCOUNT_DOMAINS):
+                        if set(logical) != set(ACCOUNT_DOMAINS):
                             raise RuntimeError("continuation pause did not preserve complete account corpus")
                         state.logical = logical
                         state.records = records
-                        state.stored = {domain: records[domain] for domain in ACCOUNT_DOMAINS}
+                        state.stored = self._durable_domains(records)
                         state.engine_context = continuation["engineContext"]
                         stores = copy.deepcopy(dispatch.get("_connectedStores", state.stores))
                         stores["USER:" + state.profile_code] = dict(records)
@@ -1112,9 +1147,9 @@ class RuntimeAdapter:
 
         logical = dict(settlement["_actualDomainPayloads"]["afterAck"])
         records = {str(key): str(value) for key, value in settlement["_afterAckRecords"].items()}
-        if set(logical) != set(ACCOUNT_DOMAINS) or any(domain not in records for domain in ACCOUNT_DOMAINS):
+        if set(logical) != set(ACCOUNT_DOMAINS):
             raise RuntimeError("settlement did not preserve the complete committed account corpus")
-        stored = {domain: records[domain] for domain in ACCOUNT_DOMAINS}
+        stored = self._durable_domains(records)
 
         stores = copy.deepcopy(dispatch.get("_connectedStores", state.stores))
         for namespace, bucket in settlement.get("_sharedStores", {}).items():
@@ -1319,12 +1354,13 @@ class RuntimeAdapter:
                 state.stores = copy.deepcopy(stores)
             else:
                 raise RuntimeError("ACTION_DURABLE_RECORDS_UNAVAILABLE")
-            if set(logical) != set(ACCOUNT_DOMAINS) or any(domain not in records for domain in ACCOUNT_DOMAINS):
+            if set(logical) != set(ACCOUNT_DOMAINS):
                 raise RuntimeError("action host did not preserve the complete committed account corpus")
             self._authored._capture_connected_engine_context(case, state.engine_context)
             state.logical = dict(logical)
             state.records = records
-            state.stored = {domain: records[domain] for domain in ACCOUNT_DOMAINS}
+            # create_account already built the layout codec, so this never nests a module scope.
+            state.stored = self._durable_domains(records)
             state.stores["USER:" + state.profile_code] = dict(records)
             if g.settlementGlobalRecords is not None:
                 for storage_name, bucket in g.settlementGlobalRecords.items():

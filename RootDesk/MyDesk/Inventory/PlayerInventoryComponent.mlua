@@ -660,9 +660,10 @@ script PlayerInventoryComponent extends Component
 		end
 		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
 			if itemId ~= nil and itemId ~= "" then
-				local item = data.items[itemId]
-				if self:IsValidEquippedItem(item, characterId) and item.bonuses ~= nil then
-					result.str += item.bonuses.str or 0
+					local item = data.items[itemId]
+					if self:IsValidEquippedItem(item, characterId) and item.bonuses ~= nil then
+						item = _EquipmentCatalogLogic:ProjectCurrentItem(item)
+						result.str += item.bonuses.str or 0
 					result.agi += item.bonuses.agi or 0
 					result.int += item.bonuses.int or 0
 					result.vit += item.bonuses.vit or 0

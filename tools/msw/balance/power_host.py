@@ -28,9 +28,11 @@ PVP_GATES = {
 
 
 class PowerHost:
-    def __init__(self, root: Path, *, verify_each_snapshot=True):
+    def __init__(self, root: Path, *, verify_each_snapshot=True, gates=None):
         self.root = Path(root).resolve()
         self.verify_each_snapshot = verify_each_snapshot
+        # PvE benches pass {} so monsters keep their authored capability gates.
+        self.gates = PVP_GATES if gates is None else gates
         self.lua = LuaRuntime(unpack_returned_tuples=True, max_memory=256 * 1024 * 1024)
         self.paths = {}
         for path in (self.root / "RootDesk/MyDesk").rglob("*.mlua"):
@@ -117,7 +119,7 @@ class PowerHost:
             if method not in methods:
                 return None
             params, body = methods[method]
-            for gate in PVP_GATES.get(name, ()):
+            for gate in self.gates.get(name, ()):
                 count = body.count(gate)
                 if count:
                     replacement = "true" if "==" in gate else "false"

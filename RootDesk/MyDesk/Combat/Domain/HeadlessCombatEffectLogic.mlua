@@ -206,11 +206,16 @@ script HeadlessCombatEffectLogic extends Logic
 		end
 		local target = targetIn
 		local duration = _CombatFormulaLogic:ReduceStatusDuration(effect.durationTicks, target)
-		if effect.statusId == "SLOW" and target.hp <= target.maxHp*.35 then
-			for _, state in ipairs(target.monsterPassives or {}) do
-				if state.p.passive == "LOW_SLOW_RESIST" then duration=math.max(1,math.floor(duration*(10000-state.p.valueBp)/10000)) break end
+			if effect.statusId == "SLOW" then
+				for _, state in ipairs(target.monsterPassives or {}) do
+					if state.p.passive == "LOW_SLOW_RESIST" then
+						if target.hp <= target.maxHp * ((state.p.thresholdBp or 3500) / 10000) then
+							duration=math.max(1,math.floor(duration*(10000-state.p.valueBp)/10000))
+						end
+						break
+					end
+				end
 			end
-		end
 		local magnitudeBp = effect.magnitudeBp or 0
 		if effect.statusId == "VULNERABLE" and magnitudeBp <= basisPoints then
 			magnitudeBp = basisPoints + magnitudeBp

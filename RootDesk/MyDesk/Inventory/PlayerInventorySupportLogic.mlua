@@ -899,9 +899,10 @@ script PlayerInventorySupportLogic extends Logic
 			return result
 		end
 		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
-			local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
-			if inventoryHandle:IsValidEquippedItem(item, characterId) and item.bonuses ~= nil then
-				local bonuses = item.bonuses
+				local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
+				if inventoryHandle:IsValidEquippedItem(item, characterId) and item.bonuses ~= nil then
+					item = _EquipmentCatalogLogic:ProjectCurrentItem(item)
+					local bonuses = item.bonuses
 				result.attack += bonuses.attack or 0
 				result.magic += bonuses.magic or 0
 				result.maxHp += bonuses.maxHp or 0

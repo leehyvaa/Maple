@@ -774,10 +774,15 @@ script CombatSkillCatalogLogic extends Logic
 		snapshot.appliedPassiveSkillIds = {}
 		for _, skillId in ipairs(skillIds or {}) do
 			local skill = self:LookupSlotSkill(skillId)
-			if skill ~= nil and skill.kind == "PASSIVE" then
-				local effectBonusBp = _SkillDefinitionCatalogLogic:HasNormalizedTag(skill, "lucky") and luckySkillEffectBp or 0
-				for _, effect in ipairs(skill.effects or {}) do
-					self:ApplyPassiveEffect(snapshot, effectBonusBp ~= 0 and self:ScalePassiveEffect(effect, effectBonusBp) or effect)
+				if skill ~= nil and skill.kind == "PASSIVE" then
+					local effectBonusBp = _SkillDefinitionCatalogLogic:HasNormalizedTag(skill, "lucky") and luckySkillEffectBp or 0
+					local masteryLevel = 1
+					for slot, equippedId in pairs(snapshot.skillSlots or {}) do
+						if equippedId == skillId then masteryLevel = (snapshot.skillMastery or {})[slot] or 1 break end
+					end
+					for _, effect in ipairs(skill.effects or {}) do
+						local mastered = _SkillMasteryScalingLogic:ScaleMonsterPassive(effect, masteryLevel)
+						self:ApplyPassiveEffect(snapshot, effectBonusBp ~= 0 and self:ScalePassiveEffect(mastered, effectBonusBp) or mastered)
 				end
 				table.insert(snapshot.appliedPassiveSkillIds, skill.id)
 			end
