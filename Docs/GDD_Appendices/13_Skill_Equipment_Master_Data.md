@@ -1,5 +1,13 @@
 # 부록 13. 스킬 · 장비 마스터 데이터
 
+## 실측 밸런싱 부분 반영 (2026-09-27)
+
+화염 장검·폭풍 장궁·세계수 검의 기본 공격력을 각각 36→70, 72→162, 86→159로 조정했다. 아래 호환 무기 표에도 반영했으며 ID·별칭·획득 여부·공격 간격·고정 옵션은 유지했다. 이는 독립 시드 3대3 전투와 고점 재현을 확인한 세 항목의 부분 반영이다. 전체 장비 레벨당 약 1.2배, 슬롯 스킬 등급/고유 단계당 약 1.5배 성장과 표시 점수 정렬은 아직 완료하지 않았다.
+
+실제 수치·단독/시너지/70:30 점수·표본·불확실성은 `SimulationReports/item-skill-balance-20260927/APPLIED_CHANGES_KO.md`, 재개 상태는 `Docs/plan/Item_Skill_Balance_Execution_20260927.md`에 기록한다. 아래 과거 Maker 검증은 이번 변경의 refresh/build/play/log 검증을 대신하지 않는다.
+
+몬스터와 플레이어가 공유하는 현재 슬롯 스킬 정본에서는 버섯 드롭킥(`skill_monster_mon_orange_mushroom`)의 피해 계수를 110%→132.43%, 쇠약 포자(`skill_monster_mon_green_mushroom`)를 95%→62.51%로 부분 조정했다. 재사용·타깃 수·약화 효과·이동 여부·습득 등급은 유지했다. Lv1 설명과 생성 CSV도 동기화했다. 두 스킬만 바꾼 하급 5테마의 4,320회 전투에서 초반 숲 일반전의 표본 승률이 50%→70.833333%로 높아졌으므로, 플레이어 밸런싱과 별도로 난도 영향이 있음을 기록한다. 전체 등급 1.5배 검증은 남아 있다.
+
 ## 확장 계약 (2026-09-23)
 
 현재 제품은 고유 10계열×5단계와 몬스터 스킬 106종이다. 그 숫자는 로더 상한이 아니다. `familyId`는 소유·전승·연출 식별자이고 `behaviorKey`가 전투 분기다. 새 계열은 구현된 behavior를 재사용할 수 있으며 상태 키는 `stageSkillId`를 유지한다. `generationEnabled=false`와 `acquisitionEnabled=false`는 신규 후보에서만 제외한다. 구형 이관은 `SkillLegacyPoolData`의 고정 순서를 쓴다. 장비 옵션은 `EquipmentOptionContractLogic`이 전투 op와 탐험 전용 op의 필수 필드를 로딩 때 검사한다. 숙련 소모품은 `ItemUseData`의 MASTERY가 `MASTERY_STONE_EXP`를 가리키고, 서버는 요청한 itemId만 차감한다.
@@ -34,7 +42,7 @@
 
 ## 현재 적용: 생성 고유 스킬 (2026-09-15)
 
-신규 캐릭터는 진화 고유 스킬 10계통 중 하나를 동일 가중치로 지급받습니다. 저장 ID는 `unique_v2_<family>`이며, `UniqueSkillEvolutionData.csv`는 10계통 × 5단계 = 50행입니다. 0승급의 Lv1에서 1~4차 승급마다 +1되어 최대 Lv5가 됩니다. Lv5(`_s5`)는 현재 Lv4(`_s4`)와 같은 전투 수치·설명·연출을 사용하는 독립 행입니다. 기존 캐릭터의 `unique_first_job_*` 및 과거 고유 스킬은 캐릭터 식별자에 따른 결정적 배정으로 10계통 중 하나로 전환하며, 기존 고유 레벨은 Lv1~5 범위에서 유지합니다. 해금 기록(`uniqueSkillLevel`)과 장착 단계(`equippedUniqueSkillId`)를 별도로 저장합니다. 정비하기에서 해금한 같은 계통의 스킬 중 하나를 선택하며 탐험·시설 작업 중에는 교체할 수 없습니다. 은퇴 시 해금한 1~4등급 고유스킬 또는 장착한 1~4등급 일반스킬 하나를 선택해 등급을 유지하여 전승합니다. 5등급 고유·일반스킬은 전승할 수 없습니다. `UniqueSkillEvolutionCatalogLogic`이 계열마다 1~5단계와 지원된 `behaviorKey`를 검사한다. 현재 제품은 50행이며 계열 수 상한은 없다. 단계별 이름·설명·연출을 제공하고 `UniqueSkillEvolutionCombatLogic`이 서버 전투 효과를 처리합니다. 스킬 시연은 **고유 스킬** 50단계와 **몬스터 스킬** 106종을 표시합니다. 상세 수치와 검증 상태는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조합니다.
+신규 캐릭터는 진화 고유 스킬 10계통 중 하나를 동일 가중치로 지급받습니다. 저장 ID는 `unique_v2_<family>`이며, `UniqueSkillEvolutionData.csv`는 10계통 × 5단계 = 50행입니다. 0승급의 Lv1에서 1~4차 승급마다 +1되어 최대 Lv5가 됩니다. Lv5(`_s5`)는 현재 Lv4(`_s4`)와 같은 전투 수치·설명·시전·타격 연출을 사용하고 아이콘은 구분하는 독립 행입니다. 기존 캐릭터의 `unique_first_job_*` 및 과거 고유 스킬은 캐릭터 식별자에 따른 결정적 배정으로 10계통 중 하나로 전환하며, 기존 고유 레벨은 Lv1~5 범위에서 유지합니다. 해금 기록(`uniqueSkillLevel`)과 장착 단계(`equippedUniqueSkillId`)를 별도로 저장합니다. 정비하기에서 해금한 같은 계통의 스킬 중 하나를 선택하며 탐험·시설 작업 중에는 교체할 수 없습니다. 은퇴 시 해금한 1~4등급 고유스킬 또는 장착한 1~4등급 일반스킬 하나를 선택해 등급을 유지하여 전승합니다. 5등급 고유·일반스킬은 전승할 수 없습니다. `UniqueSkillEvolutionCatalogLogic`이 계열마다 1~5단계와 지원된 `behaviorKey`를 검사한다. 현재 제품은 50행이며 계열 수 상한은 없다. 단계별 이름·설명·연출을 제공하고 `UniqueSkillEvolutionCombatLogic`이 서버 전투 효과를 처리합니다. 스킬 시연은 **고유 스킬** 50단계와 **몬스터 스킬** 106종을 표시합니다. 상세 수치와 검증 상태는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조합니다.
 
 
 > 관련 본문: 스킬 시스템, 장비 시스템, 전투 시스템
@@ -42,7 +50,7 @@
 
 이 문서는 초기 구현에 사용하는 실제 스킬과 장비 템플릿의 정식 마스터 데이터입니다.
 
-> 일반 슬롯 스킬의 정본은 `master/monster_skills.json` → `MonsterSkillData.csv`, 고유스킬 성장의 정본은 `UniqueSkillEvolutionData.csv`입니다. `master/skills.json`은 구형 스킬 호환 정의, `master/equipment.json`은 장비 정의를 소유합니다. 아래 자연어 표는 검토용 표시이며 서버가 파싱하지 않습니다.
+> 일반 슬롯 스킬의 정본은 `master/monster_skills.json` → `MonsterSkillData.csv`, 고유스킬 성장의 정본은 `UniqueSkillEvolutionData.csv`입니다. 장비 직접 편집 정본은 `EquipmentCatalogData.csv`이며 별칭은 `EquipmentAliasData.csv`가 소유합니다. `master/skills.json`은 구형 스킬 호환 정의이고 `master/equipment.json`은 현재 장비 수치의 직접 편집 정본이 아닙니다. 아래 자연어 표는 검토용 표시이며 서버가 파싱하지 않습니다.
 
 ---
 ## 1. 실제 스킬 마스터 데이터
@@ -319,15 +327,15 @@ Lv1 일반 / Lv2 희귀 / Lv3 영웅 / Lv4 전설 / **Lv5 궁극**. 4차 승급�
 | wp_mercenary_greatsword | 용병 대검 | 4 | physical | none / 0% | 30 | 1.55초 | 0.9 | 4% | 액티브 공격 스킬 피해 +4% |
 | wp_runic_wand | 룬 완드 | 4 | magic | none / 0% | 28 | 1.10초 | 5.5 | 3% | 액티브 쿨타임 -3% |
 | wp_eagle_longbow | 매눈 장궁 | 5 | physical | none / 0% | 34 | 1.00초 | 7.0 | 7% | 정밀형 명중 +6%p |
-| wp_flame_blade | 화염 장검 | 5 | physical | fire / 30% | 36 | 1.08초 | 0.75 | 4% | 화염 스킬 피해 +5% |
+| wp_flame_blade | 화염 장검 | 5 | physical | fire / 30% | 70 | 1.08초 | 0.75 | 4% | 화염 스킬 피해 +5% |
 | wp_plague_staff | 대지 지팡이 | 6 | magic | earth / 30% | 43 | 1.30초 | 5.7 | 3% | 약화 지속시간 +15% |
 | wp_thunder_hammer | 질풍 망치 | 6 | physical | wind / 50% | 45 | 1.55초 | 0.7 | 3% | 기절 지속시간 +0.2초 |
 | wp_shadow_twinblade | 그림자 쌍검 | 7 | physical | none / 0% | 50 | 0.62초 | 0.5 | 9% | 기습 피해 +7% |
 | wp_guardian_blade | 수호자의 검 | 7 | physical | none / 0% | 54 | 1.08초 | 0.75 | 4% | 체력 +2, 보호막 효과 +6% |
 | wp_frost_archon_staff | 서리군주 지팡이 | 8 | magic | ice / 50% | 65 | 1.35초 | 5.8 | 4% | 둔화 효과 +5%p |
 | wp_volcanic_greatsword | 화산심장 대검 | 8 | physical | fire / 50% | 66 | 1.50초 | 0.95 | 5% | 화염 피해 +8% |
-| wp_tempest_longbow | 폭풍 장궁 | 9 | physical | wind / 30% | 72 | 0.90초 | 7.2 | 9% | 감각 +2, 정밀 명중 +10%p |
-| wp_worldroot_blade | 세계수 검 | 10 | physical | earth / 50% | 86 | 1.00초 | 0.8 | 6% | 힘 +4, 체력 +2, 부상 저항 +8%p |
+| wp_tempest_longbow | 폭풍 장궁 | 9 | physical | wind / 30% | 162 | 0.90초 | 7.2 | 9% | 감각 +2, 정밀 명중 +10%p |
+| wp_worldroot_blade | 세계수 검 | 10 | physical | earth / 50% | 159 | 1.00초 | 0.8 | 6% | 힘 +4, 체력 +2, 부상 저항 +8%p |
 | wp_starfall_focus | 성락 핵 | 10 | magic | wind / 50% | 88 | 1.15초 | 6.0 | 6% | 지능 +4, 감각 +2, 액티브 쿨타임 -5% |
 
 
@@ -379,12 +387,12 @@ Lv1 일반 / Lv2 희귀 / Lv3 영웅 / Lv4 전설 / **Lv5 궁극**. 4차 승급�
 
 - 초기 버전은 옵션 수치 랜덤폭을 사용하지 않습니다. 같은 템플릿은 같은 수치입니다.
 - 방어구 기본 옵션에는 HP나 체력·힘·민첩·지능·감각·운을 직접 넣지 않습니다. 방어구는 물리/마법 피해 감소, 단일 속성 저항, 환경 피해 감소, 상태이상 지속 감소에 집중합니다.
-- 장비 인스턴스에는 `template_id`, `equipment_level`, `bound_state`, `engravingSockets` (3개 독립 소켓 배열)만 개별 저장합니다.
+- 장비 인스턴스의 `itemInstanceId`·`templateId`·장착/귀속·잠금·각인 정보는 보존합니다. 저장된 기본 `bonuses`·`powerScore`는 생성 당시 캐시일 수 있으므로, 전투 합산과 클라이언트 투영에서는 `EquipmentCatalogLogic.ProjectCurrentItem`으로 현재 카탈로그 기본 효과를 읽습니다. 이 읽기 전용 투영은 저장 트랜잭션이나 인스턴스 재발급을 만들지 않습니다.
 - 시작 장비는 계정 귀속이며 분해할 수 없습니다.
 - 일반 드롭 장비는 획득 후 자유롭게 캐릭터 간 이동할 수 있지만 탐험 스냅샷에 들어간 장비는 해당 탐험 완료 전까지 다른 소대에 중복 장착할 수 없습니다.
 - 장신구의 파티 효과는 같은 effect_id에서 최고값 또는 명시된 합산 상한만 적용합니다.
-- 모든 템플릿은 `master/equipment.json`에 정수 `power_score`를 가집니다. 매칭 전투력은 장비 레벨×25가 아니라 이 값을 합산합니다.
-- `power_score`는 기준 스탯 세트의 30초 전투·생존·유틸 시뮬레이션으로 산정하고, 같은 레벨 장비라도 공격 간격·옵션에 따라 달라질 수 있습니다.
+- 모든 템플릿은 `EquipmentCatalogData.csv`에 정수 `powerScore`를 가집니다(런타임 카탈로그의 `power_score`로 투영). 매칭 전투력은 장비 레벨×25가 아니라 이 값을 합산합니다.
+- 기존 출시 무기 표시 점수의 30초 평타 산식은 §2.2의 초기 기준입니다. 새 밸런싱은 고정 상대군에 대한 장비 자체의 3대3 단독/시너지 기여도를 사용하며, 탐험 가치는 별도 추정 예산으로 구분합니다. 같은 레벨의 절대 기여도는 슬롯별로 같을 필요가 없습니다. 이번 부분 반영에서는 표시 점수를 바꾸지 않았고 전체 표시 예산 정렬은 남아 있습니다.
 - `power_score` 조정은 실제 피해/옵션 수치를 바꾸지 않으며 매칭과 AI 위험 판단만 보정합니다.
 - 동일 레벨·동일 실전 스탯·무속성 무기의 평타 DPS 편차가 15%를 넘으면 `power_score`로 숨기지 않고 무기 공격력 자체를 먼저 조정합니다.
 
@@ -483,3 +491,7 @@ Maker Play에서 본부의 **스킬 시연** 버튼으로 같은 씬의 `SkillSh
 검증: Maker Play의 서버에서 `_TestingFixtureRunnerLogic:RunUniqueCombatFixture()`를 실행한다. 저장 데이터를 수정하지 않는 합성 유닛으로 29종×Lv1~5, 연타·기존 무적·버프 갱신/만료·광역 대상 제한·사거리 실패 시 MP 보존·포커스·매직 가드·물리 약화·공격/스킬 재사용시간을 검사하며 기존 Lv5 계약의 성공 기준은 `DE-TEST UNIQUE_COMBAT checks=544 failed=0`이다. 기존 `RunFirstJobUniqueSkillFixture()`는 배정·전승·저장 호환을 검사한다.
 
 2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착과 신규 전투의 스킬북 공통 정의 실행은 호스트 회귀로 확인했다. Maker 실전투 검증과 조건 연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
+
+### 현행 스킬 아이콘
+
+고유 50단계와 일반 106종은 `iconRuid`에 서로 다른 MSW 공식 스킬 아이콘 sprite를 사용합니다. 시전·타격 animationclip과 아이콘을 분리하고, 156개 전체에서 RUID와 PNG 해시 중복을 금지합니다. 아이콘 출처는 `master/skill_icons.json`, 일반 스킬 애니메이션 검증 자료는 `master/monster_skill_animations.json`에 보존합니다. `output/skill-icon-review/index.html`에서 이름·효과·아이콘을 함께 검토할 수 있습니다.

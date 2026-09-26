@@ -245,6 +245,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 선택이 필요한 업적은 일괄 수령에서 건너뛰며, 자동으로 후보를 선택해 지급하지 않는다. 조회 DTO는 `rewardChoices`와 `selectedChoiceId`를 제공한다.
 - `RequestGetExpeditionProfile(requestId)` / `RequestSetExpeditionProfile(...)`: 계정 이름·마크 조회와 변경이다.
 - `RequestAcknowledgeExpeditionLevel(level, clientActionId)`: 서버가 이미 부여한 레벨의 안내 확인만 저장한다. XP·레벨·에너지를 추가 지급하지 않는다.
+- `RequestPurchaseEnergy(bundles, clientActionId)`: `GameRequestBridgeSessionLogic` 소유. 1~1000묶음을 받아 묶음당 차원결정 `ENERGY_PURCHASE_CRYSTAL_COST`를 차감하고 에너지 `ENERGY_PURCHASE_AMOUNT`를 Resources UoW 한 번에 지급합니다. 보유 상한 `ENERGY_HOLD_MAX`를 넘는 수량은 `ENERGY_HOLD_LIMIT`(가능 묶음 `maxBundles` 포함), 차원결정 부족은 `RESOURCE_LOW_dimension_crystal`로 거절합니다. `energy-purchase:<clientActionId>` 영수증으로 재전송은 중복 지급하지 않으며, 응답 `hud`는 RESOURCE_HUD와 같은 gold·energy·wallet과 구매 규칙(`energyPurchase`)을 담습니다.
 
 ### 실패 응답과 무응답
 

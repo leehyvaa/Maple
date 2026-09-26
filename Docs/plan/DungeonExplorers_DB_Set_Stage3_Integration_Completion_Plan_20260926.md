@@ -608,3 +608,71 @@ Maker/billing은 실제 권한·격리를 확인하고 불가능한 단계만 BL
 - 사용자 제공 「붙여넣은 텍스트(1).txt」: 13–20행의 완료 주장, 29–45행의 비용표, 78–105행의 시험 보고, 150–164행의 환경·활성화 상태. 보고된 주장과 독립 관측은 별개다.
 
 이 문서는 위 소스와 직전 리뷰를 근거로 한 **미완료 작업의 실행 명세**다. 제안한 인터페이스·출력 schema·보완 사례는 아직 실행되지 않았으며 Maker/native/billing 성공을 새로 주장하지 않는다.
+
+## 18. 실행 분리 — 게임 플레이 MCP(Maker) 세션이 필요한 유닛 [v1.1 추가]
+
+> 2026-09-27 추가. **게임을 실제로 플레이하는 MCP(Maker Play Test 실행·조작·로그)가 있어야만 성립하는 유닛**은 이 계획의 호스트 실측과 분리한다. 호스트 포트만으로 진행 가능한 유닛은 여기서 계속 실행한다.
+
+### 18.1 다른 세션으로 넘기는 유닛 (BLOCKED_ENV — 게임 플레이 MCP 필요)
+
+| 유닛 | 원 EP | 왜 게임 플레이 MCP가 필요한가 | 필요한 증거 |
+|---|---|---|---|
+| **IC-NATIVE** | EP-N01, EP-N02 | 격리된 Maker Play Test에서 정상 입장·진행·전투 ACK·전환 예약·수동 행동·완료·ACTIVE 종료·재접속 정리를 **사람이 버튼/Navigate 경로로** 수행해야 한다. script 전달 ok는 증거가 아니다. | 실제 `maker_play` → 조작 → `maker_logs(kind=build/normal)` 원문. 정상 UI Navigate 경로 사용. 불가하면 `BLOCKED_ENV` |
+| **IC-BILLING** | EP-N03 | 게시 격리 계정에서 **완전 사이클 ≥5회·연속 ≥10분**의 실제 billing/user-minute 관측이 필요하다. 호스트 모델·native I/O 관측·플랫폼 billing은 서로 다른 증거다. | 실제 SET·user-minute·이동60초 최대·저장 집중도. billing 접근 불가면 `BLOCKED_ENV` |
+| 부분 | EP-N02 응답성 | 실제 조작 p95·메모리 peak 비교는 실플레이가 있어야 한다. | 인위 지연 없음. 30개 미만 표본은 LOW_SAMPLE |
+
+**이 유닛들은 호스트 실측 성공으로 대체되지 않는다.** 반대로 호스트 연결이 남아 있는데 billing 접근 부재만으로 전체를 미완료로 되돌리지도 않는다 — §16.1의 상태 구분을 따른다.
+
+### 18.2 이 세션에서 계속 진행하는 유닛 (게임 플레이 MCP 불필요)
+
+호스트 포트·실제 제품 메서드만으로 성립하는 유닛이다. IC-AUTO에서 세운 패턴(단일 VM, 실제 계정 corpus, 실제 제품 입구, 실제 정산/archive 의존 사전 설치)을 재사용한다.
+
+| 유닛 | 재사용할 진입점 | 추가로 만들 것 |
+|---|---|---|
+| IC-MANUAL | `ManualExplorationApplicationLogic:StartRun` → `ChooseNode` / `ManualCommand` | 수동 런 드라이버. `FINISHED_UNCLAIMED`에서 인라인 `ClaimManual`을 관측(중복 Claim 금지) — **완료, `PASS_HOST_INTEGRATED` (§18.5)** |
+| IC-HANDOFF | `LiveAutoExplorationApplicationLogic:Execute(AUTO_TAKEOVER)` → 수동 1행동 | 같은 VM에서 자동→수동 전환. `TakeOverEphemeral`의 작은 헤더 1커밋·RAM 소유권 전환 |
+| IC-L1 | `UserLeaveEvent` / `FlushOnLeave` → 새 VM | 실제 leave 저장 계측 후 cold load |
+| IC-L2 | leave 없이 store만 export → 새 VM | DB-only 로드에서 ACTIVE 포기 1회, 반복 정리 없음 |
+| IC-LOAD | `DbManager` 로드 입구 + `AccountLoginHookRegistry` | 읽기 누락·손상 raw 주입 (LOAD-MISSING/CORRUPT/CLEANUP-REJECT/CLEANUP-LOST-ACK/OTHER-RUN) |
+| IC-FAULT | §10의 대응 성공 경로 | native 포트에서 주입, `targetReached>0`/`faultTriggered=1` 요구 |
+| IC-LEAK | 진행 중 30초/5분 callback + 다른 업무 저장 | 최종 물리값 decode, 진행 쓰기 0 |
+| IC-LIFE | 연속3회·성장 선택·이력 교체2회·다분대·긴 진행 | 정상 승리/탈출/패배 outcome |
+| IC-CLOSE | — | 증거·상태·재개 위치 정리 |
+
+### 18.3 재개 규칙
+
+- 게임 플레이 MCP가 있는 세션: §18.1부터. 이 계획의 §15(IC-NATIVE·IC-BILLING)를 그대로 따른다.
+- 게임 플레이 MCP가 없는 세션: §18.2만 진행하고, §18.1은 `BLOCKED_ENV`로 남긴다. **호스트 실측을 native 성공으로 승격하지 않는다.**
+- 두 세션 모두 제품 수정은 재현된 관련 결함에 한해 최소 변경하고, Git commit/push/stash/reset/clean은 하지 않는다.
+
+### 18.4 이 계획의 실행 기록 (갱신)
+
+| 유닛 | 상태 | 증거 |
+|---|---|---|
+| IC-01 | `PASS_NEW_UNIT` | 원본 TEMP 보존, 상태 재분류, `coverage-map.json`, 상위 계획 ≤41 정정 |
+| IC-02 | `PARTIAL_INPUT_DRIFT` | `tools/msw/probes/stage3_integration_completion_probe.py`, 드리프트 11건 |
+| IC-AUTO | **`PASS_HOST_INTEGRATED`** | pair 성립 — baseline `Set 4835`/101명령, candidate 플레이 중 저장 0·인라인 auto-settle |
+| IC-03 | **`PASS_HOST_INTEGRATED`** | 경계값 3999/4000/4001·7999/8000/8001, 시계 결합 202000ms/202.0s |
+| IC-MANUAL | **`PASS_HOST_INTEGRATED`** | 실제 `ManualExplorationApplicationLogic:StartRun` → 동일 명령 트레이스 → `START_COMBAT`/`ACK_BATTLE_REPLAY` 실전투 → 인라인 `ClaimManual`(gold 271). candidate 플레이 중 저장 0건, 정산 2건/34크레딧. baseline은 30초 버퍼 flush 1건/49크레딧 + 명시적 `ClaimManual` 2건/130크레딧 (§18.5) |
+| IC-HANDOFF ~ IC-CLOSE | 미착수 (§18.2) | 다음 재개 지점: IC-HANDOFF |
+| IC-NATIVE, IC-BILLING | `BLOCKED_ENV` (§18.1) | 게임 플레이 MCP 세션 필요 |
+
+상세 상태·수치는 `Docs/Operations/ReviewEvidence/2026-09-25/db-set-stage3/experiment-state.json`의 `integrationCompletion`이 권위다.
+
+### 18.5 IC-MANUAL 실행 기록 [v1.2 추가]
+
+> 2026-09-27 실행. 상세 원문: `%TEMP%/de-stage3-integration-completion-icmanual-9f3c1a/ic_manual_pair_181.json` (재확인 `ic_manual_pair_170.json`).
+
+**실행 방법.** 기존 결선 계정 producer를 그대로 쓰되, dispatch fixture의 시작 입구만 `_FacilityJobApplicationLogic:StartAutoExploration` → `_ManualExplorationApplicationLogic:StartRun`으로 바꾼다(§5.3 허용 범위: 진입점 결선 차이만 적응). 공유 scheduler가 로드하지 않는 수동 클래스(`PlayerRunStateSupportLogic`, `ExplorationBattleReplayPersistenceLogic`, `ExplorationSettlementApplicationLogic`, `ExplorationResultCodecLogic`, `RequestPayloadCodecLogic`, `PersistenceUnitOfWorkLogic`, `ManualExplorationRivalPlunderPolicyLogic` 등)를 추가 로드한다. `StartRun`은 `_HeadlessCombatLogic.IsReady`를 요구하므로 시작 전에 실제 `OnBeginPlay`를 1회 실행한다(플래그 강제 아님).
+
+**드라이버 — 공개 질의만 쓰는 고정 규칙(§8.1의 "사전 고정 규칙" 허용).** 우선순위: `run.manual.preparedCombat` 존재 시 `START_COMBAT`(합법 3-cell 배치) → `run.pendingBattle.battleId`로 `ACK_BATTLE_REPLAY` → `NODE_FUNCTION_CHOICE` `USE` → `ENCOUNTER_CHOICE` `ATTACK` → `MINIGAME_COMPLETE`(`activityToken:miniGameKind:scoreMax`) → `EVENT_CHOICE`(`CHOICE_1`, 제단이면 `PASS`) → 아니면 `GetBossNodeId`로 향하는 BFS 첫 홉(`GetRunNeighbors`+`IsAvailableMove`), 그 이동이 막히면 `WAIT`. 드라이버는 게임 상태를 직접 쓰지 않는다.
+
+**실행으로 확정한 사실.**
+- 수동 run의 파티는 `run.manual.parties`에 있고 `run.parties`는 없다.
+- `ManualCommand`는 모든 ephemeral 명령에 `result.ephemeral=true`를 붙이므로 정산 표식이 아니다. 인라인 정산은 영속 헤더가 `CLAIMED`로 바뀌는 것으로 관측한다.
+- 수동 노드 전투는 2단계 클라이언트 흐름이다: `REPLAY` 정지가 `preparedCombat`(preparation=true) 미리보기를 돌려주고, 클라이언트가 조밀 3-cell 배치와 함께 `START_COMBAT`을 보내야 실제 `RunBattle`이 돌고 `pendingBattle`이 스테이징된다.
+- 공유 `AutoExplorationDecisionLogic:ChooseNextNode`는 안개 상태에서 N23↔N24를 왕복했다. 그래서 드라이버는 위 고정 규칙을 쓴다(제품 수정 아님).
+
+**결과.** 두 arm이 동일 계정·동일 명령 트레이스(MOVE_PARTY 10, NODE_FUNCTION_CHOICE USE 4, WAIT 4, START_COMBAT 1, ACK_BATTLE_REPLAY 1, EVENT_CHOICE 1, MINIGAME_COMPLETE 1)로 `CLAIMED`, gold 271. candidate 플레이 중 저장 **0건**, 정산 2건/34크레딧(얇은 헤더). baseline은 실제 30초 버퍼 flush 1건(전체 ActiveRun 192,862바이트, 49크레딧) 후 별도 `ClaimManual` 2건/130크레딧. **네이티브 billing이 아닌 호스트 포트 크레딧**이다.
+
+**남은 의무.** 결과는 승리·탈출이 아니라 공급 소진 패배다. 승리/탈출 수동 판은 IC-LIFE(EP-X01)로 넘긴다. GLOBAL 공유 저장소 트래픽은 별도 비계측 호스트 포트다.

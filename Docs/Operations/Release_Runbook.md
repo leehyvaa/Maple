@@ -204,7 +204,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 | 전투 cue 드롭·강등 | `HeadlessCombatResultLogic` + 위 키 | `droppedCues=0`, `budgetOk=true` 필수 | `droppedCues > 0` 또는 `budgetOk=false`는 릴리스 차단. 연출 전용 cue 강등(`degradedCues`)은 허용 |
 | 자동 탐험 결정 기록 | `AutoExplorationScalarRuleData` · `AUTO_MAX_TRACE` | 128 | 자동 시뮬에 보존하는 결정 trace 행 상한 |
 | 수동 런 저장 결정 기록 | `ExplorationNumericRuleData` · `MANUAL_DECISION_TRACE_MAX_ROWS` | 256 | 수동 탐험 run에 영속하는 trace 행 상한 |
-| 자동 시뮬 스텝 | `AutoExplorationScalarRuleData` · `AUTO_MAX_STEPS` | 96 | 자동 탐험 1회 시뮬레이션 최대 스텝 |
+| 자동 시뮬 스텝 | `AutoExplorationScalarRuleData` · `AUTO_MAX_STEPS` | 800 | 자동 탐험 1회 시뮬레이션 최대 스텝 |
 | 수동 명령 후 NPC 진행 | `ExplorationNumericRuleData` · `MANUAL_RUN_ADVANCE_MAX_STEPS` | 500 | 수동 탐험에서 명령 1회 후 서버가 진행하는 최대 스텝 |
 | Server RPC 함수별 제한 | `RequestRateLimitData` | 실제 선언과 동일한 행 집합의 `maxCalls`/`refillPerSecond` (현재 155행; 운영자 RPC 19개 140~158 포함) | functionName/logicName 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
 | Server RPC 총량 제한 | `PersistenceRuntimePolicyData` · `RPC_TOTAL_MAX_CALLS`/`RPC_TOTAL_REFILL_PER_SECOND` | 용량 80 / 초당 40 충전 | 함수별 한도와 별도로 적용. 계정 요청 FIFO 대기는 최대 16개 |
