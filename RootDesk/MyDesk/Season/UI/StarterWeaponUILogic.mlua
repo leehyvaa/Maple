@@ -123,4 +123,12 @@ script StarterWeaponUILogic extends Logic
 		self:Close()
 	end
 
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Translate the open picker without resetting selection or submitting a claim.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
+			and isvalid(self.Panel) and self.Panel.EnabledInHierarchy and _ShopUILogic.Snapshot ~= nil then self:Render() end
+	end
+
 end

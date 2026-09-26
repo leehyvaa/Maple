@@ -1,6 +1,10 @@
 @Logic
 script SharedStorageLogic extends Logic
 	property table LastKnownGood = {}
+	property table LastKnownGoodOrder = {}
+	property integer LastKnownGoodBytes = 0
+	property integer LastKnownGoodEntryLimit = 256
+	property integer LastKnownGoodByteLimit = 2097152
 	property table Quarantine = {}
 	property table QuarantineOrder = {}
 	property table FailureInjection = {}
@@ -30,6 +34,38 @@ script SharedStorageLogic extends Logic
 
 	method string CacheKey(string storageName, string key)
 		return storageName .. "|" .. key
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberLastKnownGood(string storageName, string key, string value)
+		-- Bound fallback bytes and keys without changing durable values or issuing storage calls.
+		local cacheKey = self:CacheKey(storageName, key)
+		local previous = self.LastKnownGood[cacheKey]
+		if previous ~= nil then
+			self.LastKnownGoodBytes -= #cacheKey + #previous
+			self.LastKnownGood[cacheKey] = nil
+			for index, existing in ipairs(self.LastKnownGoodOrder) do
+				if existing == cacheKey then table.remove(self.LastKnownGoodOrder, index) break end
+			end
+		end
+		local bytes = #cacheKey + #value
+		if self.LastKnownGoodEntryLimit <= 0 or bytes > self.LastKnownGoodByteLimit then return end
+		self.LastKnownGood[cacheKey] = value
+		table.insert(self.LastKnownGoodOrder, cacheKey)
+		self.LastKnownGoodBytes += bytes
+		while #self.LastKnownGoodOrder > self.LastKnownGoodEntryLimit or self.LastKnownGoodBytes > self.LastKnownGoodByteLimit do
+			local expiredKey = table.remove(self.LastKnownGoodOrder, 1)
+			self.LastKnownGoodBytes -= #expiredKey + #(self.LastKnownGood[expiredKey] or "")
+			self.LastKnownGood[expiredKey] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release only transient fallback and diagnostic data at world teardown.
+		self.LastKnownGood, self.LastKnownGoodOrder = {}, {}
+		self.LastKnownGoodBytes = 0
+		self.Quarantine, self.QuarantineOrder, self.FailureInjection = {}, {}, {}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -82,7 +118,7 @@ script SharedStorageLogic extends Logic
 			lastNativeCode = errorCode
 			if errorCode == 0 or errorCode == self:MissingCode() then
 				local resolved = errorCode == self:MissingCode() and "" or (value or "")
-				self.LastKnownGood[self:CacheKey(storageName, key)] = resolved
+				self:RememberLastKnownGood(storageName, key, resolved)
 				return { ok = true, code = "OK", value = resolved, missing = errorCode == self:MissingCode() }
 			end
 			-- Exhaustion is not a transient transport retry; retain stale/failed evidence for the caller.
@@ -355,7 +391,7 @@ script SharedStorageLogic extends Logic
 			local errorCode = storage:SetAndWait(key, value)
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, errorCode, "") end)
 			lastNativeCode = errorCode
-			if errorCode == 0 then self.LastKnownGood[self:CacheKey(storageName, key)] = value or "" return { ok = true, code = "OK" } end
+			if errorCode == 0 then self:RememberLastKnownGood(storageName, key, value or "") return { ok = true, code = "OK" } end
 			if errorCode == 1000005 then break end
 			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
@@ -377,7 +413,7 @@ script SharedStorageLogic extends Logic
 			"SHARED_CAS", "UpdateAndWait", { newValue }, 1, "", 1) end)
 		local errorCode, value = storage:UpdateAndWait(key, expectedValue or "", newValue)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, errorCode, "") end)
-		if errorCode == 0 then self.LastKnownGood[self:CacheKey(storageName, key)] = newValue or "" return { ok = true, code = "OK", value = value or "" } end
+		if errorCode == 0 then self:RememberLastKnownGood(storageName, key, newValue or "") return { ok = true, code = "OK", value = value or "" } end
 		if errorCode == self:ConflictCode() then return { ok = false, code = "STORAGE_CONFLICT", conflict = true,
 			nativeCode = errorCode, retryable = true, value = value or "" } end
 		return { ok = false, code = "STORAGE_UPDATE_FAILED", nativeCode = errorCode,

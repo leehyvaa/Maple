@@ -284,7 +284,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table SetAudioSettings(number masterVolume, number bgmVolume, number sfxVolume)
 		local data = self:CreateWorkingCopy()
-		local result = _PlayerResourceSupportLogic:SupportSetAudioSettings(data,
+		local result = _PlayerResourceSettingsDomainLogic:SetAudioSettings(data,
 			masterVolume, bgmVolume, sfxVolume)
 		self:ApplySupportPayload(result)
 		return result
@@ -293,7 +293,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table SetDisplaySettings(boolean reducedMotion)
 		local data = self:CreateWorkingCopy()
-		local result = _PlayerResourceSupportLogic:SupportSetDisplaySettings(data, reducedMotion)
+		local result = _PlayerResourceSettingsDomainLogic:SetDisplaySettings(data, reducedMotion)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -301,7 +301,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table SetMutationConfig(string themeOrDungeonId, table config)
 		local data = self:CreateWorkingCopy()
-		local result = _PlayerResourceSupportLogic:SupportSetMutationConfig(data, themeOrDungeonId, config)
+		local result = _PlayerResourceSettingsDomainLogic:SetMutationConfig(data, themeOrDungeonId, config)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -330,7 +330,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table BeginMarketBid(string clientActionId, table intent)
 		-- Applies the market ledger transition through the same payload/cache contract as other resources.
-		local result = _PlayerResourceSupportLogic:SupportBeginMarketBid(self:CreateWorkingCopy(), clientActionId, intent)
+		local result = _PlayerResourceMarketDomainLogic:BeginMarketBid(self:CreateWorkingCopy(), clientActionId, intent)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -338,7 +338,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ResolveMarketBid(string key, string fingerprint, boolean accepted, string code)
 		-- Applies the market ledger transition through the same payload/cache contract as other resources.
-		local result = _PlayerResourceSupportLogic:SupportResolveMarketBid(self:CreateWorkingCopy(), key, fingerprint, accepted, code)
+		local result = _PlayerResourceMarketDomainLogic:ResolveMarketBid(self:CreateWorkingCopy(), key, fingerprint, accepted, code)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -346,7 +346,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table AcknowledgeMarketBid(string key, string fingerprint)
 		-- Applies the market ledger transition through the same payload/cache contract as other resources.
-		local result = _PlayerResourceSupportLogic:SupportAcknowledgeMarketBid(self:CreateWorkingCopy(), key, fingerprint)
+		local result = _PlayerResourceMarketDomainLogic:AcknowledgeMarketBid(self:CreateWorkingCopy(), key, fingerprint)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -354,7 +354,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table AcknowledgeMarketRefunds(table ids)
 		-- Persist the release of refund receipt pins only after a confirmed shared acknowledgement.
-		local result = _PlayerResourceSupportLogic:SupportAcknowledgeMarketRefunds(self:CreateWorkingCopy(), ids)
+		local result = _PlayerResourceMarketDomainLogic:AcknowledgeMarketRefunds(self:CreateWorkingCopy(), ids)
 		self:ApplySupportPayload(result)
 		return result
 	end

@@ -474,8 +474,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 			local durableDraft = nil
 			if job.storageModel == "EPHEMERAL_RUN_V1" then
 				local pending = owner:GetComponent("script.PendingJobComponent")
-				local runtime = pending ~= nil and pending.GetEphemeralAutoRuntime ~= nil
-					and pending:GetEphemeralAutoRuntime(job.jobId) or nil
+					local runtime = pending ~= nil
+						and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending, job.jobId) or nil
 				if runtime == nil and (job.settlementDraftStorageKey or "") ~= "" then
 					local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, job.settlementDraftStorageKey)
 					if loaded.ok and type(loaded.value) == "table" and loaded.value.jobId == job.jobId
@@ -508,12 +508,19 @@ script ExplorationSettlementApplicationLogic extends Logic
 			frozenSnapshot.runId = job.jobId
 			local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
 			local simulation = nil
-			if job.liveAuto == true then
-				local session = runtimeSession
-				if session == nil then
-					local loaded = _LiveExplorationCheckpointStorageLogic:LoadSession(owner, job)
-					if loaded.ok then session = loaded.value end
-				end
+				if job.liveAuto == true then
+					local session = runtimeSession
+					if session == nil then
+						local pending = owner:GetComponent("script.PendingJobComponent")
+						local readContext = pending ~= nil and pending:GetCheckpointReadContext(job.jobId, job.liveCheckpoint) or nil
+						local loaded = _LiveExplorationCheckpointStorageLogic:LoadSession(owner, job, readContext)
+						if loaded.ok then
+							session = loaded.value
+							if pending ~= nil and loaded.cacheValue ~= nil then
+								pending:PublishCheckpointSession(job.jobId, job.liveCheckpoint, loaded.cacheValue, false)
+							end
+						end
+					end
 				if session == nil or session.finished ~= true
 					or _ExplorationCheckpointCodecLogic:PendingBattle(session) ~= nil then
 					self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
@@ -643,7 +650,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			local ephemeralResult = result ~= nil and result.job ~= nil
 				and result.job.storageModel == "EPHEMERAL_RUN_V1"
 			if ephemeralResult then
-				local compact = pending:BuildEphemeralAutoHeader(result.job)
+					local compact = _PendingJobSupportLogic:SupportBuildEphemeralAutoHeader(result.job)
 				if compact == nil then
 					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 					return self:AutoEnvelope({ ok = false, code = "EPHEMERAL_AUTO_HEADER_INVALID", mutated = false }, "")
@@ -673,8 +680,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 				result.job = nil
 				log_error("DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs")
 				elseif result.ok then
-					if ephemeralResult and pending.RemoveEphemeralAutoRuntime ~= nil then
-						pending:RemoveEphemeralAutoRuntime(jobId)
+						if ephemeralResult then
+							_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending, jobId)
 					end
 					if (result.settlementDraftStorageKey or "") ~= "" then
 						local removed = _SharedEndgameStorageLogic:DeleteUserJson(owner, result.settlementDraftStorageKey)
@@ -740,8 +747,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 			if headerJob == nil or headerJob.jobId ~= jobId then
 				return self:AutoEnvelope({ ok = false, code = "JOB_NOT_FOUND", job = headerJob }, "")
 			end
-			local ephemeral = pending.IsEphemeralAutoHeader ~= nil and pending:IsEphemeralAutoHeader(headerJob)
-			local runtime = ephemeral and pending:GetEphemeralAutoRuntime(jobId) or nil
+				local ephemeral = _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(headerJob)
+				local runtime = ephemeral and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending, jobId) or nil
 			local job = headerJob
 				if ephemeral and headerJob.state ~= "SETTLEMENT" then
 					if runtime == nil and (headerJob.settlementDraftStorageKey or "") == "" then

@@ -147,9 +147,12 @@ script OperatorDataExplorerLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ExportAccount(string userId, string profileCode)
 		-- Only the canonical account domain allowlist is read, never arbitrary keys or recovery records.
+		-- Enforce the same roster capability for commands, direct UI RPCs and archive jobs.
+		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return {ok=false,code="PROFILE_CODE_INVALID"} end
 		local started=_UtcSchedulePolicyLogic:NowUtcMs()
 		local read=_SharedStorageLogic:ReadAccountInspectionKeys(profileCode,self.DomainKeys)
+		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		if not read.ok then return {ok=false,code="ACCOUNT_READ_FAILED"} end
 		local domains={}
 		local complete=true
@@ -191,6 +194,8 @@ script OperatorDataExplorerLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ExportPart(string userId, string exportId, integer page)
 		-- Repeated chunk retrieval is read-only and does not advance the enumeration cursor.
+		-- Cached bytes are sensitive too: recheck authority before looking up any export.
+		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		local session=self.Sessions[userId]
 		if session==nil or session.exportId~=exportId or session.exportExpires<_UtilLogic.ElapsedSeconds then return {ok=false,code="EXPORT_EXPIRED"} end
 		if page<1 or page>#session.parts then return {ok=false,code="PAGE_INVALID"} end

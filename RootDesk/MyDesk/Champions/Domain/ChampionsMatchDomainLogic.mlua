@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
@@ -99,42 +99,6 @@ script ChampionsMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildPartyFromPlan(table registration, table plan)
-		-- Frozen championship combatants keep the submitted schema-v1 plan when present.
-		local memberCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")
-		if plan == nil or plan.memberIds == nil or #plan.memberIds ~= memberCount then
-			return nil
-		end
-		local heavy = {}
-		for _, characterId in ipairs(plan.heavyInjuredIds or {}) do
-			heavy[characterId] = true
-		end
-		local combatants = {}
-		local seen = {}
-		for _, characterId in ipairs(plan.memberIds) do
-			if characterId == nil or characterId == "" or seen[characterId] == true or heavy[characterId] == true then
-				return nil
-			end
-			seen[characterId] = true
-			local found = nil
-			for _, row in ipairs(registration.roster or {}) do
-				if row.sourceCharacterId == characterId then
-					found = _AsyncSnapshotLogic:CopyValue(row)
-					break
-				end
-			end
-			if found == nil then
-				return nil
-			end
-			table.insert(combatants, found)
-		end
-		return { teamId = registration.registrationId, combatants = combatants, memberIds = plan.memberIds,
-			strategyId = plan.strategyId, huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "",
-			strategyPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(plan.strategyPlan)
-				or _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(plan.strategyId, plan) }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ScoreParty(table party, table match, integer roundIndex, table conditions)
 		local scoreMinimum = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN")
 		local power = _ChampionsSimulationDomainLogic:ComputeFairPower(party)
@@ -168,26 +132,11 @@ script ChampionsMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsRegistrationEligibleForPhase(table registration, string league, string phase)
-		if registration == nil or registration.league ~= league then
-			return false
-		end
-		if phase == "PRELIMINARY" then
-			return true
-		elseif phase == "MAIN_TOURNAMENT" then
-			return registration.qualifiedMain == true
-		elseif phase == "FINALS" then
-			return registration.qualifiedFinals == true
-		end
-		return false
-	end
-
-	@ExecSpace("ServerOnly")
 	method table SampleEligibleGhostRegistrations(table season, string league, string phase, table excludeTokens, integer count, integer seed)
 		local candidates = {}
 		local seenOwners = {}
 		for id, registration in pairs(season ~= nil and season.registrations or {}) do
-			if id ~= "schemaVersion" and self:IsRegistrationEligibleForPhase(registration, league, phase) then
+			if id ~= "schemaVersion" and _ChampionsMatchRosterDomainLogic:IsRegistrationEligibleForPhase(registration, league, phase) then
 				local owner = registration.ownerToken or ""
 				if owner ~= "" and excludeTokens[owner] ~= true and seenOwners[owner] ~= true and #(registration.roster or {}) == 9 then
 					seenOwners[owner] = true
@@ -213,135 +162,9 @@ script ChampionsMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ComputeProceduralAverages(table season, string league, string phase, table humanPlayers)
-		-- Computes only population aggregates; procedural AI never inherits a specific player's combat loadout.
-		local sumHp = 0
-		local sumAtk = 0
-		local sumMag = 0
-		local sumDef = 0
-		local sumMagDef = 0
-		local sumPwr = 0
-		local sumLevel = 0
-		local count = 0
-
-		local function AccumulateRegistration(reg)
-			if reg == nil or reg.roster == nil then return end
-			for _, c in ipairs(reg.roster) do
-				if type(c) == "table" then
-					sumHp += tonumber(c.maxHp) or 100
-					sumAtk += tonumber(c.attack) or 10
-					sumMag += tonumber(c.magic) or 10
-					sumDef += tonumber(c.defense) or 10
-					sumMagDef += tonumber(c.magicDefense) or 10
-					sumPwr += tonumber(c.power) or 50
-					sumLevel += tonumber(c.level) or 1
-					count += 1
-				end
-			end
-		end
-
-		for id, reg in pairs(season ~= nil and season.registrations or {}) do
-			if id ~= "schemaVersion" and self:IsRegistrationEligibleForPhase(reg, league, phase) then
-				AccumulateRegistration(reg)
-			end
-		end
-
-		if count == 0 then
-			for _, p in ipairs(humanPlayers or {}) do
-				local reg = season.registrations ~= nil and season.registrations[p.registrationId] or nil
-				AccumulateRegistration(reg)
-			end
-		end
-
-		if count == 0 then
-			return {
-				avgMaxHp = 1000,
-				avgAttack = 100,
-				avgMagic = 100,
-				avgDefense = 40,
-				avgMagicDefense = 40,
-				avgPower = 500,
-				avgLevel = 1
-			}
-		end
-
-		return {
-			avgMaxHp = math.max(1, math.floor((sumHp / count) + 0.5)),
-			avgAttack = math.max(1, math.floor((sumAtk / count) + 0.5)),
-			avgMagic = math.max(1, math.floor((sumMag / count) + 0.5)),
-			avgDefense = math.max(1, math.floor((sumDef / count) + 0.5)),
-			avgMagicDefense = math.max(1, math.floor((sumMagDef / count) + 0.5)),
-			avgPower = math.max(1, math.floor((sumPwr / count) + 0.5)),
-			avgLevel = math.max(1, math.floor((sumLevel / count) + 0.5))
-		}
-	end
-
-	@ExecSpace("ServerOnly")
 	method table GenerateProceduralRoster(table season, string league, string phase, table aiPlayer)
-		-- Builds a deterministic neutral roster without copying skills, visuals, or defenses from a real registration.
-		local prof = aiPlayer.proceduralProfile or {}
-		local roles = { "WARRIOR", "MAGE", "ROGUE", "ARCHER", "PRIEST" }
-		local elements = { "PHYSICAL", "FIRE", "ICE", "LIGHTNING", "HOLY" }
-		local ranges = { "MELEE", "RANGED", "MELEE", "RANGED", "RANGED" }
-		local roster = {}
-
-		local avgPower = math.max(1, tonumber(prof.avgPower) or 500)
-		local baseStat = math.max(5, math.floor(avgPower / 10))
-		local defense = math.max(1, tonumber(prof.avgDefense) or math.floor(avgPower * 0.08))
-		local magicDefense = math.max(1, tonumber(prof.avgMagicDefense) or defense)
-		local level = math.max(1, tonumber(prof.avgLevel) or 1)
-
-		for slot = 1, 9 do
-			local roleIdx = ((slot - 1) % #roles) + 1
-			local charId = aiPlayer.ownerToken .. ":C" .. tostring(slot)
-
-			table.insert(roster, {
-				schemaVersion = 1,
-				characterId = charId,
-				sourceCharacterId = charId,
-				name = "AI_MEMBER_" .. tostring(slot),
-				role = roles[roleIdx],
-				combatElement = elements[roleIdx],
-				attackRange = ranges[roleIdx],
-				level = level,
-				maxHp = math.max(1, tonumber(prof.avgMaxHp) or 1000),
-				attack = math.max(1, tonumber(prof.avgAttack) or 100),
-				magic = math.max(1, tonumber(prof.avgMagic) or 100),
-				defense = defense,
-				magicDefense = magicDefense,
-				power = avgPower,
-				stats = {
-					str = math.max(5, math.floor(baseStat * (roleIdx == 1 and 1.5 or 0.8))),
-					agi = math.max(5, math.floor(baseStat * ((roleIdx == 3 or roleIdx == 4) and 1.5 or 0.8))),
-					int = math.max(5, math.floor(baseStat * ((roleIdx == 2 or roleIdx == 5) and 1.5 or 0.8))),
-					vit = math.max(5, math.floor(baseStat * (roleIdx == 1 and 1.3 or 1.0))),
-					sense = baseStat,
-					luck = baseStat
-				},
-				injurySeverity = "NONE",
-				skillIds = {},
-				generalSkillIds = {},
-				visual = nil
-			})
-		end
-
-		return roster
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ResolveMatchPlayerRegistration(table season, table player)
-		if player == nil then return nil end
-		if player.aiSourceKind == "PROCEDURAL" then
-			local roster = self:GenerateProceduralRoster(season, player.league or "", "", player)
-			return {
-				schemaVersion = 6,
-				league = player.league or "",
-				ownerToken = player.ownerToken,
-				registrationId = player.ownerToken,
-				roster = roster
-			}
-		end
-		return season.registrations ~= nil and season.registrations[player.registrationId] or nil
+		-- Compatibility surface retained for existing fixtures and callers.
+		return _ChampionsMatchRosterDomainLogic:GenerateProceduralRoster(season, league, phase, aiPlayer)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -418,7 +241,7 @@ script ChampionsMatchDomainLogic extends Logic
 
 			if token ~= "" and seenTokens[token] ~= true then
 				local reg = self:FindOwnerRegistration(season, token)
-				if reg ~= nil and self:IsRegistrationEligibleForPhase(reg, league, phase) then
+				if reg ~= nil and _ChampionsMatchRosterDomainLogic:IsRegistrationEligibleForPhase(reg, league, phase) then
 					seenTokens[token] = true
 					table.insert(normalized, {
 						ownerToken = token,
@@ -582,7 +405,7 @@ script ChampionsMatchDomainLogic extends Logic
 
 			local remainingAi = needed - #players
 			if remainingAi > 0 then
-				local averages = self:ComputeProceduralAverages(season, league, phase, players)
+				local averages = _ChampionsMatchRosterDomainLogic:ComputeProceduralAverages(season, league, phase, players)
 				for pIndex = 1, remainingAi do
 					table.insert(players, {
 						ownerToken = "AI:P:PENDING:S" .. tostring(slotIndex),
@@ -765,25 +588,6 @@ script ChampionsMatchDomainLogic extends Logic
 			strategyPlan = strategyPlan,
 			heavyInjuredIds = player.heavyInjuredIds
 		}
-	end
-
-	@ExecSpace("ServerOnly")
-	method table MergeInjuredIds(table currentIds, table nextIds)
-		local merged = {}
-		local seen = {}
-		for _, characterId in ipairs(currentIds or {}) do
-			if characterId ~= nil and characterId ~= "" and seen[characterId] ~= true then
-				seen[characterId] = true
-				table.insert(merged, characterId)
-			end
-		end
-		for _, characterId in ipairs(nextIds or {}) do
-			if characterId ~= nil and characterId ~= "" and seen[characterId] ~= true then
-				seen[characterId] = true
-				table.insert(merged, characterId)
-			end
-		end
-		return merged
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1015,12 +819,12 @@ script ChampionsMatchDomainLogic extends Logic
 		local parties = {}
 		local entrants = {}
 		for index, player in ipairs(match.players) do
-			local registration = self:ResolveMatchPlayerRegistration(season, player)
+			local registration = _ChampionsMatchRosterDomainLogic:ResolveMatchPlayerRegistration(season, player)
 			local plan = match.plans[player.ownerToken]
 			if plan == nil and player.isFill == true then
 				plan = self:AutoPlanForFill(registration, player, match)
 			end
-			local party = self:BuildPartyFromPlan(registration, {
+			local party = _ChampionsMatchRosterDomainLogic:BuildPartyFromPlan(registration, {
 				memberIds = plan ~= nil and plan.memberIds or {},
 				strategyId = plan ~= nil and plan.strategyId or "SAFE",
 				huntToken = plan ~= nil and plan.huntToken or "",
@@ -1112,7 +916,7 @@ script ChampionsMatchDomainLogic extends Logic
 			player.roundScores[roundIndex] = scored.score
 			player.totalScore = (player.totalScore or 0) + scored.score
 			player.pendingBossWin = scored.bossWin == true
-			player.heavyInjuredIds = self:MergeInjuredIds(player.heavyInjuredIds, scored.heavyInjuredIds)
+			player.heavyInjuredIds = _ChampionsMatchRosterDomainLogic:MergeInjuredIds(player.heavyInjuredIds, scored.heavyInjuredIds)
 			local job = shared.jobs ~= nil and shared.jobs[player.ownerToken] or nil
 			if job ~= nil then
 				replays[player.ownerToken] = job
@@ -1183,7 +987,7 @@ script ChampionsMatchDomainLogic extends Logic
 
 						for _, player in ipairs(match.players or {}) do
 							if match.plans[player.ownerToken] == nil then
-								local registration = self:ResolveMatchPlayerRegistration(season, player)
+								local registration = _ChampionsMatchRosterDomainLogic:ResolveMatchPlayerRegistration(season, player)
 								local autoPlan = self:AutoPlanForFill(registration, player, match)
 
 								if autoPlan == nil then
@@ -1369,7 +1173,7 @@ script ChampionsMatchDomainLogic extends Logic
 		plan.huntToken = cleanHunt
 		plan.avoidToken = cleanAvoid
 		plan.strategyPlan = frozenPlan
-		if self:BuildPartyFromPlan(registration, plan) == nil then
+		if _ChampionsMatchRosterDomainLogic:BuildPartyFromPlan(registration, plan) == nil then
 			return { ok = false, code = "CHAMPIONS_ROUND_PLAN_INVALID" }
 		end
 		match.plans[ownerToken] = { memberIds = plan.memberIds, strategyId = plan.strategyId,

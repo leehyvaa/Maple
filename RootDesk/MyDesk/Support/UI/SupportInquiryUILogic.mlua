@@ -389,6 +389,15 @@ script SupportInquiryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Refresh labels in place; draft text, consent and submission identifiers remain intact.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED"
+			or not isvalid(self.ScreenRoot) or not self.ScreenRoot.EnabledInHierarchy then return end
+		if self.InboxMode then self:RenderRows() else self:RefreshForm() end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Present the receipt only after the inquiry close transition has finished.
 		if self._T.pendingReceipt~=nil and _UITransitionStatusLogic:IsIdle() and not self.ScreenRoot.Enable then

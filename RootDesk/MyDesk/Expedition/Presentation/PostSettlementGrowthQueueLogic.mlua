@@ -308,8 +308,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 		log("DE-GROWTH-Q SUMMARY character=" .. tostring(payload.characterId)
 			.. " level=" .. tostring(payload.level)
 			.. " gained=" .. tostring(payload.gainedStatsText) .. " skillChoice=" .. tostring(payload.hasSkillChoice))
-		if _SkillChoiceUILogic.ScreenRoot.Enable and _SkillChoiceUILogic.Mode == "LEVEL_UP_SUMMARY" then
-			_SkillChoiceUILogic:OpenLevelUpSummary(payload)
+			if _SkillChoicePresentationSinkLogic:IsLevelUpSummaryOpen() then
+				_SkillChoicePresentationSinkLogic:OpenLevelUpSummary(payload)
 		else
 			_UIScreenStateLogic:Navigate("OPEN_LEVEL_UP_SUMMARY", _HttpService:JSONEncode(payload))
 		end
@@ -332,9 +332,9 @@ script PostSettlementGrowthQueueLogic extends Logic
 			plan.payload.returnMode = "POST_SETTLEMENT"
 			self.Phase = "SKILL"
 			self.CurrentOfferId = plan.payload.offerId or self.CurrentOfferId
-			if _SkillChoiceUILogic.ScreenRoot.Enable and _SkillChoiceUILogic.Mode == "LEVEL_UP_SUMMARY" then
-				plan.payload.continueGrowth = true
-				_SkillChoiceUILogic:Open(plan.payload)
+				if _SkillChoicePresentationSinkLogic:IsLevelUpSummaryOpen() then
+					plan.payload.continueGrowth = true
+					_SkillChoicePresentationSinkLogic:OpenSkillChoice(plan.payload)
 			else
 				_UIScreenStateLogic:Navigate("OPEN_SKILL_CHOICE", _HttpService:JSONEncode(plan.payload))
 			end

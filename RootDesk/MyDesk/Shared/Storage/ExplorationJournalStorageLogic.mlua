@@ -58,11 +58,6 @@ script ExplorationJournalStorageLogic extends Logic
 		local identity = _ExplorationJournalCodecLogic:Canonical(reference)
 		if not identity.ok then return identity end
 		local cached = readContext
-		local pending = nil
-		if cached == nil and owner ~= nil and owner.GetComponent ~= nil then
-			pending = owner:GetComponent("script.PendingJobComponent")
-			if pending ~= nil then cached = pending:GetJournalCodecContext(jobId) end
-		end
 		if cached ~= nil and cached.identity == identity.value then return { ok = true, context = cached } end
 		local loaded = _ExplorationCheckpointStorageLogic:LoadMany(owner, reference.parts)
 		if not loaded.ok then return loaded end
@@ -70,7 +65,6 @@ script ExplorationJournalStorageLogic extends Logic
 		if not decoded.ok then return decoded end
 		local state, dictionary = decoded.state, decoded.dictionary
 		local context = { identity = identity.value, state = state, dictionary = dictionary }
-		if pending ~= nil then pending:SetJournalCodecContext(jobId, context) end
 		return { ok = true, context = context }
 	end
 
@@ -125,7 +119,7 @@ script ExplorationJournalStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PrepareInlineTail(Entity owner, table session, table reference, integer maxBytes)
+	method table PrepareInlineTail(Entity owner, table session, table reference, integer maxBytes, table readContext)
 		-- Keep one terminal delta in the owner only when the physical anchor is already durable.
 		maxBytes = math.min(maxBytes or 4000, 4000)
 		if maxBytes < 1 or reference == nil or reference.kind ~= self.ReferenceKind
@@ -137,7 +131,7 @@ script ExplorationJournalStorageLogic extends Logic
 		if not physical.ok or #physical.keys > 7 or reference.sequence >= 2147483647 then
 			return { ok = true, eligible = false }
 		end
-		local loaded = self:ReadContext(owner, reference, session.jobId, nil)
+		local loaded = self:ReadContext(owner, reference, session.jobId, readContext)
 		if not loaded.ok then return loaded end
 		local state = { dispatch = _MasterDataValueLogic:CopyJsonSafe(loaded.context.state.dispatch), session = self:Snapshot(session) }
 		local valid = self:ValidateState(state, session.jobId)
@@ -171,8 +165,6 @@ script ExplorationJournalStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void AcceptInlineTail(Entity owner, table session, table prepared)
 		if prepared == nil or prepared.eligible ~= true or not self:ValidateReference(prepared.reference, session.jobId) then return end
-		local pending = owner ~= nil and owner.GetComponent ~= nil and owner:GetComponent("script.PendingJobComponent") or nil
-		if pending ~= nil then pending:SetJournalCodecContext(session.jobId, prepared.nextJournalContext) end
 		session._journalReference = _MasterDataValueLogic:CopyValue(prepared.reference)
 	end
 
@@ -226,11 +218,11 @@ script ExplorationJournalStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Save(Entity owner, table session, table reference, table frozen)
+	method table Save(Entity owner, table session, table reference, table frozen, table readContext)
 		-- Prepare immutable content first. Only PendingJobs' existing confirmed write publishes authority.
 		local context, parts, sequence, firstSequence = nil, {}, 0, 0
 		if reference ~= nil then
-			local loaded = self:ReadContext(owner, reference, session.jobId, nil)
+			local loaded = self:ReadContext(owner, reference, session.jobId, readContext)
 			if not loaded.ok then return loaded end
 			context = loaded.context
 			parts = _MasterDataValueLogic:CopyValue(reference.parts)
@@ -286,12 +278,6 @@ script ExplorationJournalStorageLogic extends Logic
 		local nextContext = {
 			identity = _ExplorationJournalCodecLogic:Canonical(nextReference).value,
 			state = state, dictionary = prepared.dictionary }
-		if owner ~= nil and owner.GetComponent ~= nil then
-			local pending = owner:GetComponent("script.PendingJobComponent")
-			if pending ~= nil then
-				pending:SetJournalCodecContext(session.jobId, nextContext)
-			end
-		end
 		session._journalReference = _MasterDataValueLogic:CopyValue(nextReference)
 		log("DE-AUTO JOURNAL_PREPARED sequence=" .. tostring(sequence) .. " base=" .. tostring(base) .. " bytes=" .. tostring(#prepared.wire))
 		-- Existing preparation cleanup owns exactly this fresh body, never the chain's retained predecessors.
@@ -311,20 +297,6 @@ script ExplorationJournalStorageLogic extends Logic
 		end
 		for _, part in ipairs(previous.parts) do if not keep[part.prefix] then table.insert(removed, part) end end
 		if #removed > 0 then _ExplorationCheckpointStorageLogic:DeleteMany(owner, removed) end
-		if current == nil then
-			local pending = owner:GetComponent("script.PendingJobComponent")
-			if pending ~= nil then pending:InvalidateCheckpointSession(previous.jobId) end
-		elseif not self:IsReference(current) then
-			local pending = owner:GetComponent("script.PendingJobComponent")
-			if pending ~= nil and pending.InvalidateJournalCodecContext ~= nil then
-				local prevIdentity = nil
-				if _ExplorationJournalCodecLogic ~= nil and _ExplorationJournalCodecLogic.Canonical ~= nil then
-					local canonical = _ExplorationJournalCodecLogic:Canonical(previous)
-					if canonical ~= nil then prevIdentity = canonical.value end
-				end
-				pending:InvalidateJournalCodecContext(previous.jobId, prevIdentity)
-			end
-		end
 	end
 
 end

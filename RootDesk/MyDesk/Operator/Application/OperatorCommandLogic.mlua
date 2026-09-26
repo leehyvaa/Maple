@@ -112,17 +112,14 @@ script OperatorCommandLogic extends Logic
 		end
 		log("DE-LEAGUE TICKET_RECHARGE_COMMAND before=" .. tostring(before)
 			.. " after=" .. tostring(data.ticket.balance))
-		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
-		if bridge ~= nil then
-			pcall(function()
-				local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
-				local core = owner:GetComponent("script.PlayerCoreDataComponent")
-				local profile = core ~= nil and _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile()) or nil
-				local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, profile)
-				local payload = { ok = true, code = "OK", league = view }
-				bridge:SendLegacyResult("RechargeLeagueTicket", true, "OK", "", bridge:EncodeJsonSafe(payload), 1, owner.PlayerComponent.UserId)
-			end)
-		end
+		pcall(function()
+			local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+			local core = owner:GetComponent("script.PlayerCoreDataComponent")
+			local profile = core ~= nil and _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile()) or nil
+			local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, profile)
+			local payload = { ok = true, code = "OK", league = view }
+			_LeagueProjectionSupportLogic:SendLeagueTicketRechargeResult(owner, payload)
+		end)
 		return { ok = true, code = "OK", balance = data.ticket.balance, granted = amount }
 	end
 

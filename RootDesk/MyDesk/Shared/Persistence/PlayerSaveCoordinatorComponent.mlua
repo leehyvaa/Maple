@@ -91,8 +91,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local manual = runState.PrepareEphemeralTerminalFenceForLeave ~= nil
 			and runState:PrepareEphemeralTerminalFenceForLeave() or { ok = true, changed = false }
 		if not manual.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return manual end
-		local auto = pending.PrepareEphemeralTerminalFencesForLeave ~= nil
-			and pending:PrepareEphemeralTerminalFencesForLeave() or { ok = true, changed = false, fenced = {} }
+			local auto = _PendingJobSupportLogic:SupportPrepareEphemeralTerminalFencesForLeave(pending)
 		if not auto.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return auto end
 		if manual.changed or auto.changed then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(work,
@@ -142,8 +141,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local manual = runState.PrepareEphemeralDisconnectAbandon ~= nil
 			and runState:PrepareEphemeralDisconnectAbandon() or { ok = true, changed = false }
 		if not manual.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return manual end
-		local auto = pending.PrepareEphemeralDisconnectAbandon ~= nil
-			and pending:PrepareEphemeralDisconnectAbandon() or { ok = true, changed = false, removed = {} }
+			local auto = _PendingJobSupportLogic:SupportPrepareEphemeralDisconnectAbandon(pending)
 		if not auto.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return auto end
 		if manual.changed and manual.runId ~= nil and manual.runId ~= "" then characters:ClearRunLock(manual.runId) end
 		if manual.changed or auto.changed then
@@ -151,7 +149,7 @@ script PlayerSaveCoordinatorComponent extends Component
 				{ reason = "EPHEMERAL_LEAVE_ABANDON", forceSave = false })
 			if not committed.ok then return committed end
 			if manual.changed then runState:FinalizeEphemeralAbandon(manual.runId) end
-			for _, item in ipairs(auto.removed or {}) do pending:RemoveEphemeralAutoRuntime(item.jobId) end
+				for _, item in ipairs(auto.removed or {}) do _PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending, item.jobId) end
 		else
 			_PersistenceUnitOfWorkLogic:Rollback(work)
 		end

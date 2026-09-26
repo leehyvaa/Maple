@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script UITransitionLogic extends Logic
 
 	property table Routes = nil
@@ -116,9 +116,9 @@ script UITransitionLogic extends Logic
 		self.CrossFade = nil
 		_UIScreenStateLogic.TransitionRetainedRoot = nil
 		if fade == nil then return end
-		local owner = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolvePresentationRootPath(
+		local owner = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
-		local home = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolveModalRootPath("PRODUCT_HOME"))
+		local home = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME"))
 		for _, key in ipairs({ "outgoing", "incoming" }) do
 			local entry = fade[key]
 			if entry ~= nil and isvalid(entry.root) then
@@ -166,7 +166,7 @@ script UITransitionLogic extends Logic
 		self.LastTickSeconds = _UtilLogic.ElapsedSeconds
 		self.State = "PREPARING"
 		_UITransitionStatusLogic:SetBusy("STANDARD", true)
-		local path = _UIScreenStateLogic:ResolvePresentationRootPath(
+		local path = _UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
 		local outgoing = _EntityService:GetEntityByPath(path)
 		local fade = { outgoing = self:CaptureFadeRoot(outgoing),
@@ -176,7 +176,7 @@ script UITransitionLogic extends Logic
 			outgoing.Enable = true
 			_UIScreenStateLogic.TransitionRetainedRoot = outgoing
 		end
-		local home = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolveModalRootPath("PRODUCT_HOME"))
+		local home = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME"))
 		fade.deferHomeReturn = action == "OPEN_PRODUCT_HOME" and fade.homeWasUnderlay
 			and isvalid(home) and home.Enable and outgoing ~= home
 		if fade.deferHomeReturn then
@@ -186,7 +186,7 @@ script UITransitionLogic extends Logic
 		else
 			self:DispatchPendingRoute()
 			if self.Generation ~= generation or self.State == "IDLE" then return end
-			path = _UIScreenStateLogic:ResolvePresentationRootPath(
+			path = _UIScreenRegistryLogic:ResolvePresentationRootPath(
 				_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
 			self.LocalMotionRoot = _EntityService:GetEntityByPath(path)
 		end
@@ -317,7 +317,7 @@ script UITransitionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void FinishImmediate(string action)
 		-- Immediate routes must settle SCREEN_ENTER preparation and retired fade opacity without a timer.
-		local owner = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolvePresentationRootPath(
+		local owner = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
 		if isvalid(owner) and owner.CanvasGroupComponent ~= nil then
 			_UIPresentationMotionLogic:Cancel(owner)

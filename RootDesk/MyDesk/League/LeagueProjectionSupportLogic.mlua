@@ -317,4 +317,14 @@ script LeagueProjectionSupportLogic extends Logic
 		return view
 	end
 
+	@ExecSpace("ServerOnly")
+	method void SendLeagueTicketRechargeResult(Entity owner, table payload)
+		-- Presentation owns the bridge delivery boundary; operator application only supplies the DTO.
+		if not isvalid(owner) then return end
+		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+		if bridge == nil then return end
+		bridge:SendLegacyResult("RechargeLeagueTicket", true, "OK", "",
+			bridge:EncodeJsonSafe(payload), 1, owner.PlayerComponent.UserId)
+	end
+
 end

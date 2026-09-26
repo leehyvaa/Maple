@@ -275,7 +275,7 @@ script SkillShowcaseUILogic extends Logic
 			local preview = self:PassivePreview(entry)
 			local target = preview.selfTarget and self.Actor or self.Target
 			self._T.passive = true
-			local played = _PlacementCombatPresenterLogic:PlayPassiveEffect(self.Actor,target,visual,entry.sourceSkillKey,preview.eventKind)
+			local played = _PlacementCombatEffectsPresenterLogic:PlayPassiveEffect(_PlacementCombatPresenterLogic,self.Actor,target,visual,entry.sourceSkillKey,preview.eventKind)
 			self:Label("/Playback", played and string.format(self:S("passive_played"), preview.label) or self:S("passive_failed"))
 			log("DE-SHOWCASE PASSIVE key="..entry.sourceSkillKey.." trigger="..preview.eventKind.." played="..tostring(played))
 			return
@@ -326,7 +326,7 @@ script SkillShowcaseUILogic extends Logic
 			if not self.IsOpen then return end
 			if event.PlayType == SpriteAnimClipPlayType.Onetime and not self._T.started then
 				self._T.started = true
-				_PlacementCombatPresenterLogic:PlaySkillEffectClips(self.Actor, self.Target, self.Actor.motionVisual)
+				_PlacementCombatEffectsPresenterLogic:PlaySkillEffectClips(_PlacementCombatPresenterLogic, self.Actor, self.Target, self.Actor.motionVisual)
 					self:Label("/Playback", self:S("playing_safe"))
 				log("DE-SHOWCASE PLAY native=true key=" .. self.Filtered[self.Selected].sourceSkillKey .. " clip=" .. tostring(self.ClipIndex))
 			end
@@ -343,12 +343,24 @@ script SkillShowcaseUILogic extends Logic
 		self._T.passive = false
 		self.MotionAge = 0
 		if self.Actor ~= nil then
-			_PlacementCombatPresenterLogic:ReleasePassiveEffects(self.Actor)
-			_PlacementCombatPresenterLogic:ResetSkillEffect(self.Actor)
-			_PlacementCombatPresenterLogic:ReleaseMotion(self.Actor)
+			_PlacementCombatEffectsPresenterLogic:ReleasePassiveEffects(_PlacementCombatPresenterLogic, self.Actor)
+			_PlacementCombatEffectsPresenterLogic:ResetSkillEffect(_PlacementCombatPresenterLogic, self.Actor)
+			_PlacementCombatEffectsPresenterLogic:ReleaseMotion(_PlacementCombatPresenterLogic, self.Actor)
 			_AvatarMotionPresenterLogic:PlayBodyActionState(self.Actor.entity, MapleAvatarBodyActionState.Stand, true, 1)
 		end
 		self:Label("/Playback", self:S("stopped"))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Repaint translated controls without restarting the selected demonstration.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.IsOpen then return end
+		self:Find("/Search").TextGUIRendererInputComponent.PlaceHolder = self:S("search_placeholder")
+		self:Label("/Subtitle", self:S("subtitle"))
+		self:Label("/Footnote", self:S("footnote"))
+		self:RenderList()
+		self:RenderControls()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -356,8 +368,8 @@ script SkillShowcaseUILogic extends Logic
 		if not self.IsOpen then return end
 		if not isvalid(self._T.root) or not self._T.root.EnabledInHierarchy then self:ResetSession() return end
 		self.Elapsed += delta
-		_PlacementCombatPresenterLogic:UpdateSkillProjectile(self.Actor, delta)
-		_PlacementCombatPresenterLogic:UpdatePassiveEffects(self.Actor, delta)
+		_PlacementCombatEffectsPresenterLogic:UpdateSkillProjectile(_PlacementCombatPresenterLogic, self.Actor, delta)
+		_PlacementCombatEffectsPresenterLogic:UpdatePassiveEffects(_PlacementCombatPresenterLogic, self.Actor, delta)
 		if self._T.pending or self._T.started then
 			self.MotionAge += delta
 			if self._T.pending then self:StartReadyMotion() end

@@ -157,7 +157,7 @@ script ExpeditionPresentationUILogic extends Logic
 		_ExpeditionPresentationSinkLogic:RegisterHandlers({
 			releaseCombatPresentation = function(reason) self:ReleaseCombatPresentation(reason) end
 		})
-		_ExpeditionPresentationSupportLogic:RegisterView("default", self)
+		_ExpeditionPresentationViewRegistryLogic:RegisterView("default", self)
 		_ExpeditionPresentationSupportLogic:SupportOnBeginPlay("default")
 		self:BindPlacementBoard()
 	end
@@ -191,7 +191,7 @@ script ExpeditionPresentationUILogic extends Logic
 		_PlacementCombatDragLogic:Bind()
 		local start = _PlacementCombatPresenterLogic:Find("/StartBattleButton")
 		if isvalid(start) then self:ConnectButton(start.ButtonComponent, function() _PlacementCombatPresenterLogic:StartPreparedBattle() end) end
-		for index = 1, _PlacementCombatGridLogic.CellCount do
+		for index = 1, _PlacementCombatPresenterLogic:GetCellCount() do
 			local cellIndex = index
 			local cell = _EntityService:GetEntityByPath(
 				"/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/Cell"
@@ -237,7 +237,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string GetPlacementEnemyName(integer cellIndex)
-			if _PlacementCombatGridLogic:IsReserved(cellIndex) then
+			if _PlacementCombatPresenterLogic:IsReservedCell(cellIndex) then
 				return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.enemy_slot")
 			end
 		return ""
@@ -254,8 +254,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method Vector2 GetPlacementCellPosition(integer cellIndex)
 		-- Share the authoritative 56-cell geometry with combat and replay.
-		local point = _PlacementCombatGridLogic:Cell(cellIndex)
-		return Vector2(point.x, point.y)
+		return _PlacementCombatPresenterLogic:GetCellPosition(cellIndex)
 	end
 
 	@ExecSpace("ClientOnly")

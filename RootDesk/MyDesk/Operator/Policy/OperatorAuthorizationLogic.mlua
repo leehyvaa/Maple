@@ -82,4 +82,10 @@ script OperatorAuthorizationLogic extends Logic
 		if entry == nil then return false end
 		return entry.capabilities.ALL == true or entry.capabilities[capability] == true
 	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanReadSupportCase(string userId)
+		-- Support-case evidence always requires both support and account read authority.
+		return self:HasCapability(userId, "SUPPORT_READ") and self:HasCapability(userId, "ACCOUNT_READ")
+	end
 end

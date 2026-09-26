@@ -91,7 +91,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 					hpBp = bpFull,
 					hpPercent = percentFull,
 					injurySeverity = "NONE",
-					appearance = _AvatarEquipmentAppearanceLogic:ResolveAppearance(snapshot),
+					appearance = _AvatarAppearanceUILogic:ResolveSnapshotAppearance(snapshot),
 					statusRefs = { schemaVersion = 1 }
 				})
 			end
@@ -191,7 +191,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 			return
 		end
-		view:ClearPresentationTimers()
+		self:SupportClearPresentationTimers(sessionKey)
 		view:ClearPollTimer()
 		view.AutoReplayActive = true
 		view.AutoReplayWaitingForBattle = false
@@ -204,7 +204,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.SelectedDungeonName = replay.dungeonName or job.dungeonName or view.SelectedDungeonName
 		view.SelectedSquadId = job.snapshot ~= nil and (job.snapshot.squadId or view.SelectedSquadId)
 			or view.SelectedSquadId
-		view:EnsureAutoReplayNodeLayout(replay.graph)
+		_ManualExplorationMapGraphPresenterLogic:SupportEnsureAutoReplayNodeLayout(sessionKey, replay.graph)
 		local partyId = replay.playerPartyId or "P01"
 		local championship = job.championshipRound == true
 		local startOrder = replay.graph.startOrder or {}
@@ -287,7 +287,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		_ManualExplorationMapPresenterLogic:RegisterPoolTemplates(view.NodePrefab, view.EdgePrefab, view.RivalPrefab)
 		view.Handlers = {}
 		view.MoveTargets = {}
-		view:ResetTransientPresentation("BEGIN_PLAY")
+		self:SupportResetTransientPresentation(sessionKey, "BEGIN_PLAY")
 		if not _PresentationEffectPlayerLogic:ApplyStaticEffect(view.EventEffectEntity, "MANUAL.EVENT") then
 			log_error("DE-MANUAL EVENT_EFFECT_BIND_FAILED")
 		end
@@ -452,7 +452,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				local fromNodeId = party.nodeId
 				party.nodeId = row.argument
 				party.visited[row.argument] = true
-				party.discoveredNodeTypes[row.argument] = view:GetCanonicalNodeType(row.argument)
+					party.discoveredNodeTypes[row.argument] = _ManualExplorationMapViewPolicyLogic:GetCanonicalNodeType(view.Manual, row.argument)
 				view:Render()
 				view:AnimatePartyMarker(fromNodeId, row.argument)
 			else
@@ -461,19 +461,19 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 					local fromNodeId = rival.nodeId
 					rival.nodeId = row.argument
 					view:Render()
-					view:AnimateRivalMarkers({ [row.partyId] = fromNodeId })
+					self:SupportAnimateRivalMarkers(sessionKey, { [row.partyId] = fromNodeId })
 				end
 			end
 		end
-		view:SetAutoReplayControlsEnabled(true)
+		_ManualExplorationEventPresentationSupportLogic:SupportSetAutoReplayControlsEnabled(sessionKey, true)
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063")
 			.. tostring(view.AutoReplayIndex) .. " / " .. tostring(#view.AutoReplayTrace)
-			.. " · " .. view:AutoReplayLabel(row)
+			.. " · " .. self:SupportAutoReplayLabel(sessionKey, row)
 		if row.partyId == party.partyId and row.command == "AUTO_MONSTER_BATTLE" then
 			local battle = view:FindAutoBattle(row)
 			if battle ~= nil and battle.replay ~= nil and battle.replay.cues ~= nil then
 				view.AutoReplayWaitingForBattle = true
-				view:StopAutoReplayTimer()
+				_ManualExplorationEventPresentationSupportLogic:SupportStopAutoReplayTimer(sessionKey)
 				-- The combat replay owns the screen until its terminal cue. Leaving the
 				-- observer map visible here covers the battle stage and looks frozen.
 				view.ScreenRoot.Enable = false
@@ -503,12 +503,13 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		local moves = {}
 		for partyId, fromNodeId in pairs(origins) do
 			local rival = view.Manual.parties[partyId]
-			local marker = view:GetRivalMarker(partyId)
+			local marker = _ManualExplorationMapPresenterLogic:GetRivalMarker(partyId)
 			if rival ~= nil and rival.state == "ACTIVE" and fromNodeId ~= nil and fromNodeId ~= ""
 				and fromNodeId ~= rival.nodeId and isvalid(marker) then
 				table.insert(moves, { marker = marker, partyId = partyId,
-					from = view:GetRivalMarkerPosition(partyId, fromNodeId), to = view:GetRivalMarkerPosition(partyId, rival.nodeId) })
-				marker.UITransformComponent.anchoredPosition = view:GetRivalMarkerPosition(partyId, fromNodeId)
+					from = _ManualExplorationMapViewPolicyLogic:GetRivalMarkerPosition(view.Manual, partyId, fromNodeId),
+					to = _ManualExplorationMapViewPolicyLogic:GetRivalMarkerPosition(view.Manual, partyId, rival.nodeId) })
+				marker.UITransformComponent.anchoredPosition = _ManualExplorationMapViewPolicyLogic:GetRivalMarkerPosition(view.Manual, partyId, fromNodeId)
 			end
 		end
 		if #moves == 0 then
@@ -541,7 +542,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if view == nil then
 			return
 		end
-		view:ClearPresentationTimers()
+		self:SupportClearPresentationTimers(sessionKey)
 		_ManualExplorationBagUILogic:CancelDrag(view)
 		view._T.BagDiscard = nil
 		if isvalid(view.AbandonConfirmRoot) then view.AbandonConfirmRoot.Enable = false end
@@ -637,11 +638,11 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		self:SupportClearNodeHandlers(sessionKey)
 		view:CloseInventory()
-		view:ResetTransientPresentation("RESET_SESSION")
+		self:SupportResetTransientPresentation(sessionKey, "RESET_SESSION")
 		_PartyStatusHudUILogic:ResetSession("RESET_SESSION")
 		view:ClearPollTimer()
-		view:StopAutoReplayTimer()
-		view:SetAutoReplayControlsEnabled(false)
+		_ManualExplorationEventPresentationSupportLogic:SupportStopAutoReplayTimer(sessionKey)
+		_ManualExplorationEventPresentationSupportLogic:SupportSetAutoReplayControlsEnabled(sessionKey, false)
 		view.AutoReplayActive = false
 		view.AutoReplayWaitingForBattle = false
 		view.AutoReplayJob = nil
@@ -662,11 +663,11 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Clears the automatic observer timer as well as ordinary manual presentation timers.
-		view:ResetTransientPresentation("END_PLAY")
+		self:SupportResetTransientPresentation(sessionKey, "END_PLAY")
 		_PartyStatusHudUILogic:ResetSession("END_PLAY")
 		view:ClearPollTimer()
-		view:StopAutoReplayTimer()
-		view:SetAutoReplayControlsEnabled(false)
+		_ManualExplorationEventPresentationSupportLogic:SupportStopAutoReplayTimer(sessionKey)
+		_ManualExplorationEventPresentationSupportLogic:SupportSetAutoReplayControlsEnabled(sessionKey, false)
 		view.AutoReplayActive = false
 		view.AutoReplayWaitingForBattle = false
 		view.AutoReplayJob = nil
@@ -830,7 +831,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Closes the owning client UI surface.
-		view:ResetTransientPresentation("CLOSE")
+		self:SupportResetTransientPresentation(sessionKey, "CLOSE")
 		_PartyStatusHudUILogic:ResetSession("CLOSE")
 		view:ClearPollTimer()
 		view.SessionActive = false

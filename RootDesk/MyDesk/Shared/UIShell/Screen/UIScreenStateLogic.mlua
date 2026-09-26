@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script UIScreenStateLogic extends Logic
 
 	property boolean Ready = false
@@ -58,7 +58,7 @@ script UIScreenStateLogic extends Logic
 		-- Returns each registered modal root once so bulk close cannot drift from route resolution.
 		local paths = {}
 		local seen = {}
-		for _, rootPath in pairs(self:GetModalRootMap()) do
+		for _, rootPath in pairs(_UIScreenRegistryLogic:GetModalRootMap()) do
 			if seen[rootPath] ~= true then
 				seen[rootPath] = true
 				table.insert(paths, rootPath)
@@ -68,37 +68,15 @@ script UIScreenStateLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string ResolveModalRootPath(string screen)
-		-- Resolves a modal owner through the canonical screen-to-root map.
-		return self:GetModalRootMap()[screen] or ""
-	end
-
-	@ExecSpace("ClientOnly")
-	method string ResolvePresentationRootPath(string layer, string screen)
-		-- Resolves the motion/focus root for the current owner. Base keys match ShowBase.
-		if layer == "MODAL" then
-			return self:ResolveModalRootPath(screen)
-		end
-		local roots = {
-			HOME = "HomeScreen", SQUAD = "SquadScreen", NODE = "NodeScreen", RESULT = "ResultScreen"
-		}
-		local rootName = roots[screen]
-		if rootName == nil then
-			return ""
-		end
-		return "/ui/ExpeditionPresentationUI/SafeArea/" .. rootName
-	end
-
-	@ExecSpace("ClientOnly")
 	method void HideModalRoots()
 		-- Releases retained popup underlay input locks before hiding modal roots.
 		if self.ManualRewardUnderlay then
-			local manual = self:Find(self:ResolveModalRootPath("MANUAL_DUNGEON"))
+			local manual = self:Find(_UIScreenRegistryLogic:ResolveModalRootPath("MANUAL_DUNGEON"))
 			if isvalid(manual) then manual.CanvasGroupComponent.Interactable = self.ManualWasInteractable end
 			self.ManualRewardUnderlay = false
 		end
 		if self.ProductHomeUnderlay then
-			local home = self:Find(self:ResolveModalRootPath("PRODUCT_HOME"))
+			local home = self:Find(_UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME"))
 			if isvalid(home) then home.CanvasGroupComponent.Interactable = self.ProductHomeWasInteractable end
 			self.ProductHomeUnderlay = false
 		end
@@ -126,8 +104,8 @@ script UIScreenStateLogic extends Logic
 		if self.ManualRewardUnderlay then expectedModalCount += 1 end
 		local actualModalCount = self:CountEnabledModalRoots()
 		local retained = self.TransitionRetainedRoot
-		local owner = self:Find(self:ResolvePresentationRootPath(layer, screen))
-		local home = self:Find(self:ResolveModalRootPath("PRODUCT_HOME"))
+		local owner = self:Find(_UIScreenRegistryLogic:ResolvePresentationRootPath(layer, screen))
+		local home = self:Find(_UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME"))
 		if isvalid(retained) and retained.Enable and retained ~= owner
 			and not (self.ProductHomeUnderlay and retained == home) then
 			for _, path in ipairs(self:GetModalRootPaths()) do
@@ -187,7 +165,7 @@ script UIScreenStateLogic extends Logic
 	method boolean RestoreProductHomeUnderlay()
 		-- The retained home never leaves the screen; only foreground visibility and input ownership change.
 		if not self.ProductHomeUnderlay then return false end
-		local homePath = self:ResolveModalRootPath("PRODUCT_HOME")
+		local homePath = _UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME")
 		local home = self:Find(homePath)
 		if not isvalid(home) or not home.Enable then return false end
 		for _, path in ipairs(self:GetModalRootPaths()) do
@@ -209,11 +187,11 @@ script UIScreenStateLogic extends Logic
 		-- Keeps the manual map visible but non-interactive behind immediate reward popups.
 		local keepManual = (screen == "REWARD_SUMMARY" or screen == "RULE_CODEX") and self.ImmediatePresentation
 			and (self.CurrentScreen == "MANUAL_DUNGEON" or self.ManualRewardUnderlay)
-		local manual = self:Find(self:ResolveModalRootPath("MANUAL_DUNGEON"))
+		local manual = self:Find(_UIScreenRegistryLogic:ResolveModalRootPath("MANUAL_DUNGEON"))
 		local keepHome = (screen == "SCOUT" or screen == "MAILBOX" or screen == "OBJECTIVES" or screen == "SUPPORT" or screen == "LIVEOPS" or screen == "SETTINGS" or screen == "EXPEDITION_PROFILE")
 			and self.CurrentLayer == "MODAL"
 			and (self.CurrentScreen == "PRODUCT_HOME" or self.ProductHomeUnderlay)
-		local homePath = self:ResolveModalRootPath("PRODUCT_HOME")
+		local homePath = _UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME")
 		if keepHome then
 			local home = self:Find(homePath)
 			if not self.ProductHomeUnderlay then
@@ -244,7 +222,7 @@ script UIScreenStateLogic extends Logic
 		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", false)
 		self.CurrentLayer = "MODAL"
 		self.CurrentScreen = screen
-		local rootPath = self:ResolveModalRootPath(screen)
+		local rootPath = _UIScreenRegistryLogic:ResolveModalRootPath(screen)
 		if rootPath ~= "" then
 			local root = self:Find(rootPath)
 			if isvalid(root) and root ~= self.TransitionRetainedRoot and not self.ImmediatePresentation then
@@ -383,12 +361,6 @@ script UIScreenStateLogic extends Logic
 		self.Ready = true
 		log("DE-UI STATE_READY dependencyDirection=controller-to-state helpers=remain,click modalCount="
 			.. tostring(self:CountEnabledModalRoots()))
-	end
-
-	@ExecSpace("ClientOnly")
-	method table GetModalRootMap()
-		-- Resolves roots from the same registry that owns exit callbacks.
-		return _UIScreenRegistryLogic:GetModalRootMap()
 	end
 
 end

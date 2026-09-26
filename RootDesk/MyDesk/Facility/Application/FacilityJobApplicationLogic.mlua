@@ -111,12 +111,12 @@ script FacilityJobApplicationLogic extends Logic
 				{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs" })
 			if result.ephemeralToken ~= nil and result.job ~= nil then
 				if result.ok and result.saveOk then
-					if not pending:PublishEphemeralAutoRuntime(result.job.jobId, result.ephemeralToken) then
+						if not _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(pending, result.job.jobId, result.ephemeralToken) then
 						owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_AUTO_RUNTIME_PUBLISH_FAILED")
 						result.ok, result.code, result.saveOk = false, "RUNTIME_PUBLISH_FAILED", false
 					end
 				else
-					pending:DiscardEphemeralAutoDraft(result.job.jobId, result.ephemeralToken)
+						_PendingJobSupportLogic:SupportDiscardEphemeralAutoDraft(pending, result.job.jobId, result.ephemeralToken)
 				end
 			end
 			if result.saveOk == false then
@@ -189,8 +189,8 @@ script FacilityJobApplicationLogic extends Logic
 			local pending = owner:GetComponent("script.PendingJobComponent")
 			local currentData = pending ~= nil and pending:GetData() or nil
 			local currentHeader = currentData ~= nil and pending:GetAutoJobFromData(currentData, squadId) or nil
-			if currentHeader ~= nil and pending.IsEphemeralAutoHeader ~= nil and pending:IsEphemeralAutoHeader(currentHeader) then
-				local runtime = pending:GetEphemeralAutoRuntime(currentHeader.jobId)
+				if currentHeader ~= nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(currentHeader) then
+					local runtime = _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending, currentHeader.jobId)
 				if runtime == nil then return self:Result({ ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE", mutated = false }, "", currentHeader.version or 0) end
 				local result = { ok = true, code = "OK", mutated = false, job = runtime.job, saveOk = true }
 				local payload = { job = pending:ProjectAutoJobForClient(runtime.job, { includeReplay = false }), serverNowUtcMs = nowUtcMs }
@@ -239,7 +239,7 @@ script FacilityJobApplicationLogic extends Logic
 			local pending = owner:GetComponent("script.PendingJobComponent")
 			local resources = owner:GetComponent("script.PlayerResourceComponent")
 			local before = pending ~= nil and pending:GetAutoJobFromData(pending:GetData(), squadId) or nil
-			local ephemeral = before ~= nil and pending.IsEphemeralAutoHeader ~= nil and pending:IsEphemeralAutoHeader(before)
+				local ephemeral = before ~= nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(before)
 			local participants = { { target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey } }
 			if not ephemeral then table.insert(participants, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }) end
 			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
@@ -261,13 +261,14 @@ script FacilityJobApplicationLogic extends Logic
 		end
 			self:FinalizeUnitOfWork(unitOfWork, result,
 				{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
-			if result.ok and result.saveOk == true and ephemeral and pending.RemoveEphemeralAutoRuntime ~= nil then
-				pending:RemoveEphemeralAutoRuntime(jobId)
+				if result.ok and result.saveOk == true and ephemeral then
+					_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending, jobId)
 			end
-		if result.ok and result.saveOk == true and before ~= nil and before.jobId == jobId
-			and before.liveCheckpoint ~= nil then
-			_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, before)
-			if pending ~= nil then pending:InvalidateCheckpointSession(jobId) end
+			if result.ok and result.saveOk == true and before ~= nil and before.jobId == jobId
+				and before.liveCheckpoint ~= nil then
+				local readContext = pending ~= nil and pending:GetCheckpointReadContext(jobId, before.liveCheckpoint) or nil
+				_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, before, readContext)
+				if pending ~= nil then pending:InvalidateCheckpointSession(jobId) end
 		end
 		if result.saveOk == false then
 			result.job = nil
@@ -297,9 +298,10 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "AUTO_SETTLEMENT_ACK", failureDomain = "PendingJobs" })
-		if result.ok and result.saveOk == true and before ~= nil and before.liveCheckpoint ~= nil then
-			_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, before)
-			if pending ~= nil then pending:InvalidateCheckpointSession(jobId) end
+			if result.ok and result.saveOk == true and before ~= nil and before.liveCheckpoint ~= nil then
+				local readContext = pending ~= nil and pending:GetCheckpointReadContext(jobId, before.liveCheckpoint) or nil
+				_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, before, readContext)
+				if pending ~= nil then pending:InvalidateCheckpointSession(jobId) end
 		end
 		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
 		return self:Result(result, payloadJson, 0)

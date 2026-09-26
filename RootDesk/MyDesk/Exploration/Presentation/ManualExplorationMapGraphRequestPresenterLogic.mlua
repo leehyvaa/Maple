@@ -77,9 +77,9 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyViewPlanActions(any view, table plan)
-		if plan.clearTimers == true then
-			view:ClearPresentationTimers()
+		method void SupportApplyViewPlanActions(any view, table plan)
+			if plan.clearTimers == true then
+				view:ClearPresentationTimers()
 		end
 		if plan.screenEnabled ~= nil then
 			view.ScreenRoot.Enable = plan.screenEnabled
@@ -187,15 +187,15 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		self:SupportStageRewardSummary(plan, result)
 		local leavesMapScreen = plan.action == "REPLAY" or plan.action == "SETTLEMENT" or plan.action == "REWARD_SUMMARY"
 			or plan.rewardSummaryDispatched == true
-		if leavesMapScreen then
-			view:ResetTransientPresentation("COMMAND_" .. tostring(plan.action))
+			if leavesMapScreen then
+				view:ResetTransientPresentation("COMMAND_" .. tostring(plan.action))
 			_ExpeditionPresentationSinkLogic:ReleaseCombatPresentation("MANUAL_COMMAND_" .. tostring(plan.action))
 			view.ScreenRoot.Enable = false
 			view.PendingRivalOrigins = nil
 			log("DE-MANUAL RENDER_SKIPPED reason=STALE_SNAPSHOT action=" .. tostring(plan.action))
-		else
-			view:Render()
-			view:AnimateRivalMarkers(view.PendingRivalOrigins)
+			else
+				view:Render()
+				view:AnimateRivalMarkers(view.PendingRivalOrigins)
 			view.PendingRivalOrigins = nil
 		end
 		if plan.clearPendingCommand == true then

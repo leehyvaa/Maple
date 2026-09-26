@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script ExpeditionMaintenanceUILogic extends Logic
 	-- Support entry contract: interaction/lifecycle support logics receive this facade as a typed view.
 
@@ -662,12 +662,6 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string CharacterNameById(string characterId)
-		-- Updates client presentation state for character name by id.
-		return _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(self.Snapshot, characterId)
-	end
-
-	@ExecSpace("ClientOnly")
 	method string InjuryLabel(string injury)
 		-- Updates client presentation state for injury label.
 		return _ExpeditionMaintenanceRosterPolicyLogic:InjuryLabel(injury)
@@ -698,55 +692,6 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method integer StackableCount(string itemId)
-		-- Updates client presentation state for stackable count.
-		return _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(self.Snapshot, itemId)
-	end
-
-	@ExecSpace("ClientOnly")
-	method table GetSkillRuleSnapshot()
-		-- Returns skill rule snapshot for the current caller.
-		return _ExpeditionMaintenanceGrowthItemPolicyLogic:GetSkillRuleSnapshot(self.Snapshot)
-	end
-
-	@ExecSpace("ClientOnly")
-	method integer ResolveUnlockedSkillSlotCount(integer promotion)
-		-- Skill slots unlock per promotion rank, not per level.
-		return _ExpeditionMaintenanceGrowthItemPolicyLogic:ResolveUnlockedSkillSlotCount(self.Snapshot, promotion)
-	end
-
-	@ExecSpace("ClientOnly")
-	method integer FragmentBalance(table character, table rule)
-		-- Updates client presentation state for fragment balance.
-		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FragmentBalance(self.Snapshot, character, rule)
-	end
-
-	@ExecSpace("ClientOnly")
-	method string FindOwnedSkillStone()
-		-- Returns owned skill stone for the current caller.
-		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FindOwnedSkillStone(self.Snapshot)
-	end
-
-	@ExecSpace("ClientOnly")
-	method string SkillStoneReplaceSlot(table character)
-		-- Updates client presentation state for skill stone replace slot.
-		return _ExpeditionMaintenanceGrowthItemPolicyLogic:SkillStoneReplaceSlot(self.Snapshot, character)
-	end
-
-	@ExecSpace("ClientOnly")
-	method table FindFragmentExchange(table character)
-		-- Returns fragment exchange for the current caller.
-		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FindFragmentExchange(self.Snapshot, character)
-	end
-
-	@ExecSpace("ClientOnly")
-	method table FindEngravingCandidate()
-		-- Returns engraving candidate for the current caller.
-		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FindEngravingCandidate(
-			self.Snapshot, self.SelectedCharacterId, self.SelectedItemId)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void OpenSelectedEquipmentEngraving()
 		-- Opens the dedicated Magic Engraving screen for the selected equipment.
 		if self.SelectedItemId == "" then
@@ -760,12 +705,6 @@ script ExpeditionMaintenanceUILogic extends Logic
 		}
 		local payloadJson = _HttpService:JSONEncode(payload)
 		_UIScreenStateLogic:Navigate("OPEN_MAGIC_ENGRAVING", payloadJson)
-	end
-
-	@ExecSpace("ClientOnly")
-	method string FindAwakeningTier(table character)
-		-- Returns awakening tier for the current caller.
-		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FindAwakeningTier(self.Snapshot, character)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1053,7 +992,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local ownerId = _ExpeditionMaintenanceInteractionSupportLogic:SupportEquippedOwnerId(
 			"default", self.SelectedItemId)
 		if ownerId ~= "" and ownerId ~= self.SelectedCharacterId then
-			local ownerName = self:CharacterNameById(ownerId)
+			local ownerName = _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(self.Snapshot, ownerId)
 			_ExpeditionMaintenanceInteractionSupportLogic:SupportOpenEquipmentConfirm("default", "SWAP",
 				ownerName .. _PresentationCopyCatalogLogic:Text("ui.maintenance.140"))
 			return

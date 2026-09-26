@@ -1,0 +1,53 @@
+@Logic
+script PlayerResourceSettingsDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table SetAudioSettings(table data, number masterVolume, number bgmVolume, number sfxVolume)
+		if data == nil or data.audioSettings == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local master = math.max(0, math.min(1, masterVolume))
+		local bgm = math.max(0, math.min(1, bgmVolume))
+		local sfx = math.max(0, math.min(1, sfxVolume))
+		local current = data.audioSettings
+		if current.masterVolume == master and current.bgmVolume == bgm and current.sfxVolume == sfx then
+			return { ok = true, code = "OK", mutated = false, audioSettings = current }
+		end
+		data.audioSettings = { schemaVersion = 1, masterVolume = master, bgmVolume = bgm, sfxVolume = sfx }
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, audioSettings = data.audioSettings,
+			payloadJson = _HttpService:JSONEncode(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetDisplaySettings(table data, boolean reducedMotion)
+		if data == nil or data.displaySettings == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local current = data.displaySettings
+		if current.reducedMotion == reducedMotion then
+			return { ok = true, code = "OK", mutated = false, displaySettings = current }
+		end
+		data.displaySettings = { schemaVersion = 1, reducedMotion = reducedMotion == true }
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, displaySettings = data.displaySettings,
+			payloadJson = _HttpService:JSONEncode(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetMutationConfig(table data, string themeOrDungeonId, table config)
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local themeKey = _MutationDifficultyPolicyLogic:ResolveThemeKey(themeOrDungeonId)
+		if themeKey == "" then return { ok = false, code = "MUTATION_THEME_INVALID", mutated = false } end
+		local checked = _MutationDifficultyPolicyLogic:ValidateConfig(config)
+		if not checked.ok then return { ok = false, code = checked.code, mutated = false } end
+		local normalized = checked.config
+		if type(data.mutationConfigs) == "table"
+			and _MutationDifficultyPolicyLogic:ConfigEquals(data.mutationConfigs[themeKey], normalized) then
+			return { ok = true, code = "OK", mutated = false, themeKey = themeKey,
+				mutationConfigs = data.mutationConfigs }
+		end
+		data.mutationConfigs = _MutationDifficultyPolicyLogic:NormalizeConfigMap(data.mutationConfigs)
+		data.mutationConfigs[themeKey] = normalized
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, themeKey = themeKey,
+			mutationConfigs = data.mutationConfigs, payloadJson = _HttpService:JSONEncode(data) }
+	end
+
+end

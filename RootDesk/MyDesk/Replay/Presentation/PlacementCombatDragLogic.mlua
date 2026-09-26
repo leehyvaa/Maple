@@ -4,24 +4,31 @@ script PlacementCombatDragLogic extends Logic
 	property table Connections = {}
 	property table Cells = {}
 	property table Drag = nil
-	property table Settles = {}
+		property table Settles = {}
+
+		@ExecSpace("ClientOnly")
+		method any GetFacade()
+			return _ExpeditionPresentationViewRegistryLogic:GetRegisteredView("default")
+		end
 
 	@ExecSpace("ClientOnly")
 	method boolean CanInteract()
 		-- Only the visible preparation owner accepts input; transitions and popups lock it.
 		local presenter = _PlacementCombatPresenterLogic
 		local board = presenter:Find("/GridSurface")
-		return presenter.Preparing and not presenter.StartPending and not presenter.Active
-			and isvalid(board) and board.EnabledInHierarchy
-			and _UIScreenStateLogic.CurrentLayer == "BASE" and _UIScreenStateLogic.CurrentScreen == "NODE"
-			and _UITransitionStatusLogic:IsIdle() and not _SkillLoadoutUILogic.IsOpen
-	end
+			return presenter.Preparing and not presenter.StartPending and not presenter.Active
+				and isvalid(board) and board.EnabledInHierarchy
+				and _UIScreenStateLogic.CurrentLayer == "BASE" and _UIScreenStateLogic.CurrentScreen == "NODE"
+				and _UITransitionStatusLogic:IsIdle() and not _SkillLoadoutViewStateLogic:IsOpen()
+		end
 
 	@ExecSpace("ClientOnly")
-	method void Bind()
-		-- Use the authored raycast target; never also bind a click that fires after a drag.
-		if #self.Connections > 0 then return end
-		self.Cells = {}
+		method void Bind()
+			-- Use the authored raycast target; never also bind a click that fires after a drag.
+			if #self.Connections > 0 then return end
+			local facade = self:GetFacade()
+			if facade == nil then return end
+			self.Cells = {}
 		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local cell = _PlacementCombatGridLogic:Cell(index)
 			cell.reserved = _PlacementCombatGridLogic:IsReserved(index)
@@ -29,7 +36,7 @@ script PlacementCombatDragLogic extends Logic
 		end
 		for index = 1, 3 do
 			local unitIndex = index
-			local actor = _ExpeditionPresentationUILogic:GetPlacementAvatar(index)
+				local actor = facade:GetPlacementAvatar(index)
 			local target = isvalid(actor) and actor:GetChildByName("SelectButton") or nil
 			if not isvalid(target) then continue end
 			local down = target:ConnectEvent(UITouchDownEvent, function(event)
@@ -92,7 +99,8 @@ script PlacementCombatDragLogic extends Logic
 		-- Capture one pointer and its grip offset without changing the submitted formation.
 		if not self:CanInteract() or self.Drag ~= nil or touchId < -1 then return end
 		if index < 1 or index > 3 then return end
-		local facade = _ExpeditionPresentationUILogic
+			local facade = self:GetFacade()
+			if facade == nil then return end
 		local actor = facade:GetPlacementAvatar(index)
 		if not isvalid(actor) or not actor.EnabledInHierarchy then return end
 		self:FinishSettle(index)
@@ -132,14 +140,16 @@ script PlacementCombatDragLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ShowTarget(integer cell)
+		method void ShowTarget(integer cell)
 		-- The outline and text identify the actual landing destination, independent of color.
 		local presenter = _PlacementCombatPresenterLogic
-		local target = presenter:Find("/GridSurface/DragTarget")
-		target.Enable = cell > 0 and self.Drag ~= nil
-		if not target.Enable then return end
-			target.UITransformComponent.anchoredPosition = _ExpeditionPresentationUILogic:GetPlacementCellPosition(cell)
-			local occupant = _ExpeditionPresentationUILogic:GetPlacementCellOccupant(cell)
+			local target = presenter:Find("/GridSurface/DragTarget")
+			target.Enable = cell > 0 and self.Drag ~= nil
+			if not target.Enable then return end
+			local facade = self:GetFacade()
+			if facade == nil then target.Enable = false return end
+				target.UITransformComponent.anchoredPosition = facade:GetPlacementCellPosition(cell)
+				local occupant = facade:GetPlacementCellOccupant(cell)
 			target:GetChildByName("Label").TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text(occupant > 0 and occupant ~= self.Drag.index
 					and "ui.combat.placement.swap" or "ui.combat.placement.move")
@@ -174,10 +184,11 @@ script PlacementCombatDragLogic extends Logic
 			_PlacementCombatPresenterLogic:RefreshPlacementHighlights()
 			log("DE-PLACEMENT DRAG_RETURN unit=" .. tostring(drag.index))
 		end
-		if not drag.moved then
-			self:FinishSettle(drag.index)
-			_ExpeditionPresentationUILogic:SelectPlacementUnit(drag.index)
-		end
+			if not drag.moved then
+				self:FinishSettle(drag.index)
+				local facade = self:GetFacade()
+				if facade ~= nil then facade:SelectPlacementUnit(drag.index) end
+			end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -186,7 +197,8 @@ script PlacementCombatDragLogic extends Logic
 		if not self:CanInteract() or self.Drag ~= nil then return false end
 		if index < 1 or index > 3 or cell < 1 or cell > _PlacementCombatGridLogic.CellCount
 			or _PlacementCombatGridLogic:IsReserved(cell) then return false end
-		local facade = _ExpeditionPresentationUILogic
+			local facade = self:GetFacade()
+			if facade == nil then return false end
 		local origin = facade:GetPlacementCell(index)
 		local occupant = facade:GetPlacementCellOccupant(cell)
 		if origin == cell then return true end
@@ -208,9 +220,11 @@ script PlacementCombatDragLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void QueueSettle(integer index, Vector3 baseScale, integer order)
-		-- Preserve the pre-lift scale even when an in-flight settle is retargeted.
-		local actor = _ExpeditionPresentationUILogic:GetPlacementAvatar(index)
+		method void QueueSettle(integer index, Vector3 baseScale, integer order)
+			-- Preserve the pre-lift scale even when an in-flight settle is retargeted.
+			local facade = self:GetFacade()
+			if facade == nil then return end
+			local actor = facade:GetPlacementAvatar(index)
 		if not isvalid(actor) then return end
 		local transform = actor.UITransformComponent
 		local previous = self.Settles[index]
@@ -222,17 +236,19 @@ script PlacementCombatDragLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void FinishSettle(integer index)
+		method void FinishSettle(integer index)
 		-- Snap to the committed formation before reuse or replay; never commit a held preview.
-		local move = self.Settles[index]
-		if move == nil then return end
-		if isvalid(move.actor) then
-			move.actor.UITransformComponent.UIScale = move.scale
+			local move = self.Settles[index]
+			if move == nil then return end
+			if isvalid(move.actor) then
+				local facade = self:GetFacade()
+				if facade == nil then self.Settles[index] = nil return end
+				move.actor.UITransformComponent.UIScale = move.scale
 			_UILogic:SetSiblingIndex(move.actor.UITransformComponent, move.order)
 			local presenter = _PlacementCombatPresenterLogic
 			presenter:WriteActorPosition(move.actor, presenter:Find("/GridSurface/PartyHP" .. tostring(index)),
-				presenter:Find("/GridSurface/PartyCue" .. tostring(index)), _ExpeditionPresentationUILogic:GetPlacementCellPosition(
-					_ExpeditionPresentationUILogic:GetPlacementCell(index)))
+					presenter:Find("/GridSurface/PartyCue" .. tostring(index)), facade:GetPlacementCellPosition(
+						facade:GetPlacementCell(index)))
 		end
 		self.Settles[index] = nil
 		log("DE-PLACEMENT DROP_SETTLED unit=" .. tostring(index))
@@ -258,20 +274,22 @@ script PlacementCombatDragLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
+		method void OnUpdate(number delta)
 		-- Preparation motion uses real UI time, independent of replay speed.
 		if self.Drag ~= nil then
 			if not self:CanInteract() or not isvalid(self.Drag.actor) then self:Reset() return end
 			self.Drag.elapsed += delta
 			self:RenderHeld()
 		end
-		local presenter = _PlacementCombatPresenterLogic
-		for index, move in pairs(self.Settles) do
+			local presenter = _PlacementCombatPresenterLogic
+			local facade = self:GetFacade()
+			if facade == nil then self:Reset() return end
+			for index, move in pairs(self.Settles) do
 			if not self:CanInteract() or not isvalid(move.actor) then self:FinishSettle(index) continue end
 			move.elapsed += delta
 			local t = _ClientDisplaySettingsLogic:IsReducedMotion() and 1 or math.min(1, move.elapsed / 0.2)
 			local eased = 1 - (1 - t) ^ 3
-			local point = _ExpeditionPresentationUILogic:GetPlacementCellPosition(_ExpeditionPresentationUILogic:GetPlacementCell(index))
+				local point = facade:GetPlacementCellPosition(facade:GetPlacementCell(index))
 			local position = Vector2(move.start.x + (point.x - move.start.x) * eased,
 				move.start.y + (point.y - move.start.y) * eased)
 			presenter:WriteActorPosition(move.actor, presenter:Find("/GridSurface/PartyHP" .. tostring(index)),

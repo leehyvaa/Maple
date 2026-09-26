@@ -1,10 +1,10 @@
-﻿@Logic
+@Logic
 script OperatorWorkbenchReadLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Get(string userId)
 		-- Entry facts for the operator shell. This does not read player accounts.
-		local actor = _OperatorAccountAuditStorageLogic:ResolveActor(userId)
+		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local flagIds = { "OPERATOR_CONSOLE_ENABLED", "OPERATOR_PLAYER_DIRECTORY_ENABLED", "OPERATOR_ASSET_RECLAIM_ENABLED", "OPERATOR_COMPENSATION_MAIL_ENABLED" }

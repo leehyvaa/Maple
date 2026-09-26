@@ -31,7 +31,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		-- Opens the event view and restarts its catalog-backed visual effect.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
-		view:ClearPresentationTimers()
+		_ManualExplorationRequestPollSupportLogic:SupportClearPresentationTimers(sessionKey)
 		view.IsShowingEventResult = false
 		view.PendingEventRewardSummary = nil
 		view.ActiveActivity = activity
@@ -75,7 +75,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		-- Opens the event result view and presents the tailored story outcome.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
-		view:ClearPresentationTimers()
+		_ManualExplorationRequestPollSupportLogic:SupportClearPresentationTimers(sessionKey)
 		view.IsShowingEventResult = true
 		view.PendingEventRewardSummary = pendingRewardSummary
 		view.ActiveActivity = nil
@@ -188,7 +188,9 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 			return
 		end
 		local intervalSeconds = baseSeconds / math.max(1, view.AutoReplaySpeed)
-		view.AutoReplayTimerId = _TimerService:SetTimerRepeat(view.AdvanceAutoReplay, intervalSeconds, intervalSeconds)
+		view.AutoReplayTimerId = _TimerService:SetTimerRepeat(function()
+			_ManualExplorationRequestPollSupportLogic:SupportAdvanceAutoReplay(sessionKey)
+		end, intervalSeconds, intervalSeconds)
 		if view.AutoReplayTimerId == 0 then
 			log_error("DE-AUTO REPLAY_TIMER_FAILED interval=" .. tostring(intervalSeconds))
 		end

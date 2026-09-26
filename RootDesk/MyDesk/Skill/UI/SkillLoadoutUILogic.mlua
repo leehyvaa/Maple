@@ -72,10 +72,11 @@ script SkillLoadoutUILogic extends Logic
 		self.UnitIndex = math.floor(payload.unitIndex or 0)
 		self.Snapshot, self.Character = nil, nil
 		self.Entries, self.Candidates = {}, {}
-		self.SelectedSlot, self.Page = 6, 1
-		self.SelectedSkillId, self.Confirming = "", false
-		self.IsOpen = true
-		self.Root.Enable = true
+			self.SelectedSlot, self.Page = 6, 1
+			self.SelectedSkillId, self.Confirming = "", false
+			self.IsOpen = true
+			_SkillLoadoutViewStateLogic:SetOpen(true)
+			self.Root.Enable = true
 		self:Render()
 		self:Reload()
 	end
@@ -322,10 +323,11 @@ script SkillLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Close()
-		-- Dismisses only this popup so the selected formation cell is preserved.
-		self.IsOpen, self.Confirming = false, false
-		self.PendingId = ""
+		method void Close()
+			-- Dismisses only this popup so the selected formation cell is preserved.
+			self.IsOpen, self.Confirming = false, false
+			_SkillLoadoutViewStateLogic:SetOpen(false)
+			self.PendingId = ""
 		if isvalid(self.Root) then self.Root.Enable = false end
 	end
 

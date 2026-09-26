@@ -6,6 +6,18 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	property table RivalPresentationCache = nil
 
 	@ExecSpace("ClientOnly")
+	method string MutationName(table environment)
+		-- Resolves mutable player-language copy only on the client, using the frozen difficulty config.
+		local mutation = environment ~= nil and environment.weeklyMutation or nil
+		if mutation == nil then return _PresentationCopyCatalogLogic:Text("ui.manual.052") end
+		if mutation.id == "MUTATION" and type(environment.mutationDifficulty) == "table" then
+			return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.display_name"),
+				tostring(_MutationDifficultyPolicyLogic:ComputeTotalScore(environment.mutationDifficulty)))
+		end
+		return _PresentationCopyCatalogLogic:ContentText("modifier", mutation.id, mutation.displayName or mutation.id or "")
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildLocalRivalPresentation(string runId, string partyId, string sourceKind)
 		-- Generates and caches cosmetic-only rival identity locally for the lifetime of one dungeon run.
 		local sessionId = runId or ""
@@ -491,10 +503,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 					appearance = presentation ~= nil and presentation.appearance or nil,
 				isUser = isUser })
 		end
-		local mutation = manual.environment.weeklyMutation
-		result.mutationName = mutation ~= nil
-			and _PresentationCopyCatalogLogic:ContentText("modifier", mutation.id, mutation.displayName or mutation.id)
-			or result.mutationName
+		result.mutationName = self:MutationName(manual.environment)
 		return result
 	end
 

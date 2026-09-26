@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script AutoExplorationPolicyCatalogLogic extends Logic
 
 	property table Scalars = nil
@@ -22,39 +22,15 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	method void OnBeginPlay()
 		-- Loads and validates the complete auto-exploration policy before gameplay can start.
 		if self:EnsureLoaded() then
-			log("DE-DATA AUTO_EXPLORATION_POLICY_OK scalars=" .. tostring(self:Count(self.Scalars))
-				.. " bands=" .. tostring(self:CountBandRows(self.Bands))
-				.. " scores=" .. tostring(self:Count(self.Scores))
-				.. " directives=" .. tostring(self:Count(self.Directives)) .. " source=UserDataSet")
+			local bandRows = 0
+			for _, rows in pairs(self.Bands or {}) do bandRows += #rows end
+			log("DE-DATA AUTO_EXPLORATION_POLICY_OK scalars=" .. tostring(_MasterDataValueLogic:Count(self.Scalars))
+				.. " bands=" .. tostring(bandRows)
+				.. " scores=" .. tostring(_MasterDataValueLogic:Count(self.Scores))
+				.. " directives=" .. tostring(_MasterDataValueLogic:Count(self.Directives)) .. " source=UserDataSet")
 		else
 			log_error("DE-DATA AUTO_EXPLORATION_POLICY_INVALID code=" .. tostring(self.LastErrorCode))
 		end
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer Count(table values)
-		-- Counts dictionary entries without exposing catalog ownership.
-		local count = 0
-		for _, _ in pairs(values or {}) do
-			count += 1
-		end
-		return count
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer CountBandRows(table bands)
-		-- Counts every ordered band row across all groups.
-		local count = 0
-		for _, rows in pairs(bands or {}) do
-			count += #rows
-		end
-		return count
-	end
-
-	@ExecSpace("ServerOnly")
-	method any CopyValue(any value)
-		-- Returns detached policy values so callers cannot mutate the catalog.
-		return _MasterDataValueLogic:CopyValue(value)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -80,7 +56,7 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 				return false
 			end
 		end
-		return self:Count(used) == expectedCount
+		return _MasterDataValueLogic:Count(used) == expectedCount
 	end
 
 	@ExecSpace("ServerOnly")
@@ -360,7 +336,7 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 				variant = variant, integerValue = value, sortOrder = sortOrder, description = description }
 			scoreSort[sortOrder] = true
 		end
-		if self:Count(scores) ~= expectedScores.count
+		if _MasterDataValueLogic:Count(scores) ~= expectedScores.count
 			or not self:ValidateContinuousSort(scoreSort, expectedScores.count) then
 			self:FailLoad("SCORE_MATRIX_INCOMPLETE")
 			return nil
@@ -503,7 +479,7 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return nil
 		end
-		return self:CopyValue(self.Scalars[ruleId or ""])
+		return _MasterDataValueLogic:CopyValue(self.Scalars[ruleId or ""])
 	end
 
 	@ExecSpace("ServerOnly")
@@ -526,7 +502,7 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return nil
 		end
-		return self:CopyValue(self.Bands[bandGroup or ""])
+		return _MasterDataValueLogic:CopyValue(self.Bands[bandGroup or ""])
 	end
 
 	@ExecSpace("ServerOnly")
@@ -546,7 +522,7 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return nil
 		end
-		return self:CopyValue(self.Scores[self:BuildScoreKey(scoreKind, policyKey, nodeKind, variant)])
+		return _MasterDataValueLogic:CopyValue(self.Scores[self:BuildScoreKey(scoreKind, policyKey, nodeKind, variant)])
 	end
 
 	@ExecSpace("ServerOnly")
@@ -707,7 +683,7 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return {}
 		end
-		return self:CopyValue(self.Directives)
+		return _MasterDataValueLogic:CopyValue(self.Directives)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -716,7 +692,7 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return 0
 		end
-		return self:Count(self.Directives)
+		return _MasterDataValueLogic:Count(self.Directives)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -725,8 +701,8 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return nil
 		end
-		return { scalars = self:CopyValue(self.Scalars), bands = self:CopyValue(self.Bands),
-			scores = self:CopyValue(self.Scores), directives = self:CopyValue(self.Directives) }
+		return { scalars = _MasterDataValueLogic:CopyValue(self.Scalars), bands = _MasterDataValueLogic:CopyValue(self.Bands),
+			scores = _MasterDataValueLogic:CopyValue(self.Scores), directives = _MasterDataValueLogic:CopyValue(self.Directives) }
 	end
 
 	@ExecSpace("ServerOnly")

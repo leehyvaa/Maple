@@ -1,0 +1,710 @@
+@Logic
+script PlacementCombatEffectsPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method string ResolveDropIcon(any view, table item, table catalog)
+		-- Uses the same item visuals as the reward summary, only for this replay's awarded rows.
+		if item.kind == "RESOURCE_ITEM" then
+			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(item.resourceId or "")
+			return presentation ~= nil and _PresentationAssetCatalogLogic:GetRuid(presentation.assetKey or "") or ""
+		elseif item.kind == "EQUIPMENT" then
+			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(item.templateId or "")
+			return visual ~= nil and (visual.iconImageRuid or "") or ""
+		end
+		return _GrowthItemCatalogLogic:ItemIconRuid(catalog, item.templateId or "")
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseMotion(any view, table record)
+		if isvalid(record.entity) then
+			if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = 1
+			else record.entity.SpriteGUIRendererComponent.PlayRate = 1 end
+		end
+		-- Disconnect native playback observers before reusing actors in another battle.
+		if isvalid(record.motionBody) and record.motionConnection ~= nil then
+			record.motionBody:DisconnectEvent(ActionStateChangedEvent, record.motionConnection)
+		end
+		if isvalid(record.entity) and record.monsterMotionConnection ~= nil then
+			record.entity:DisconnectEvent(SpriteGUIAnimPlayerEndEvent, record.monsterMotionConnection)
+		end
+		for _, connection in ipairs(record.skillEffectConnections or {}) do
+			if isvalid(connection.entity) then
+				connection.entity:DisconnectEvent(SpriteGUIAnimPlayerEndEvent, connection.subscription)
+			end
+		end
+		record.skillEffectConnections = nil
+		record.motionConnection, record.monsterMotionConnection = nil, nil
+		record.motionBody = nil
+		record.motionKind, record.pendingMotion = nil, nil
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ObserveMotion(any view, table record)
+		-- Avatar one-shots restore their preset through a body action event; sprites emit End.
+		if record.avatar then
+			local body = record.entity.AvatarGUIRendererComponent:GetBodyEntity()
+			if not isvalid(body) or body == record.motionBody then return end
+			if isvalid(record.motionBody) and record.motionConnection ~= nil then
+				record.motionBody:DisconnectEvent(ActionStateChangedEvent, record.motionConnection)
+			end
+			record.motionBody = body
+			record.motionConnection = body:ConnectEvent(ActionStateChangedEvent, function(event)
+				if record.motionKind == nil then return end
+				if event.PlayType == SpriteAnimClipPlayType.Onetime then
+					record.motionOneShot = true
+					if record.motionKind == "SKILL" then self:StartSkillEffects(view, record) end
+				elseif record.motionOneShot then
+					record.motionFinished = true
+					-- The body can return to idle while the independent effect clip is still playing.
+				end
+			end)
+		elseif record.monsterMotionConnection == nil then
+			record.monsterMotionConnection = record.entity:ConnectEvent(SpriteGUIAnimPlayerEndEvent, function(event)
+				if record.motionKind ~= nil then record.motionFinished = true end
+			end)
+		end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void RestoreLocomotion(any view, table record)
+		-- Resume the current movement instead of flashing idle between consecutive actions.
+		if record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
+		if record.avatar then
+			_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity,
+				record.moving and MapleAvatarBodyActionState.Walk or MapleAvatarBodyActionState.Stand, false, 1)
+		else self:MonsterState(view, record, record.moving and "move" or "stand") end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void UpdateMotion(any view, string unitId, table record, number delta)
+		-- Motion, flight and result waiting share the replay-scaled clock.
+		if not isvalid(record.entity) then return end
+		local paused = _CombatReplayDirectorLogic.IsPaused
+		if paused or record.dead or record.hp <= 0 or record.motionKind == nil then return end
+		record.motionElapsed += delta
+		-- Missing weapon/clip can produce a looping preset with no completion signal.
+		local timeout = record.motionOneShot and 3 or 0.9
+		if not record.motionFinished and record.motionElapsed < timeout then return end
+		local finished = record.motionKind
+		record.motionKind = nil
+		if finished == "SKILL" then
+			-- Effect End owns cleanup; the next basic attack must not truncate this clip.
+			log("DE-MANA SKILL_END unit=" .. unitId .. " skill=" .. (record.motionSkillId or ""))
+		end
+		if not Environment:IsPublishedPlay() then
+			log("DE-MOTION COMPLETE unit=" .. unitId .. " kind=" .. finished
+				.. " native=" .. tostring(record.motionFinished) .. " elapsed=" .. tostring(record.motionElapsed))
+		end
+		local pending = record.pendingMotion
+		record.pendingMotion = nil
+		if pending ~= nil then self:RequestMotion(view, unitId, record, pending.kind, pending.targetId, pending.skillId, pending.impact)
+		else self:RestoreLocomotion(view, record) end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void RequestMotion(any view, string unitId, table record, string kind, string targetId, string skillId, table impact)
+		-- Keep one pending action, prioritizing the MP skill, so cues cannot cut a swing short.
+		if record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
+		if impact ~= nil and impact.started then self:RestoreLocomotion(view, record) return end
+		if record.motionKind ~= nil then
+			if record.pendingMotion == nil or kind == "SKILL" or record.pendingMotion.kind ~= "SKILL" then
+				record.pendingMotion = {kind = kind, targetId = targetId, skillId = skillId or "", impact = impact}
+			end
+			return
+		end
+		-- Catalog loading can yield on first use; start the motion clock only after it finishes.
+		local generation = view.Generation
+		local visual = kind == "SKILL" and (_MonsterSkillCatalogLogic:GetPresentation(skillId or "") or _UniqueSkillEvolutionCatalogLogic:GetPresentation(skillId or "",1)
+			or _SkillSourceCatalogLogic:GetFirstJobPresentation(skillId or "")) or nil
+		if generation ~= view.Generation or record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
+		record.motionVisual = visual
+		record.motionImpact = impact
+		self:ObserveMotion(view, record)
+		record.motionKind, record.motionElapsed = kind, 0
+		record.motionSkillId = skillId or ""
+		record.motionOneShot, record.motionFinished = false, false
+		local target = view.Units[targetId]
+		if target ~= nil and isvalid(target.entity) then
+			local right = target.entity.UITransformComponent.anchoredPosition.x >= record.entity.UITransformComponent.anchoredPosition.x
+			if record.avatar then record.entity.AvatarGUIRendererComponent.FlipX = right
+			else record.entity.SpriteGUIRendererComponent.FlipX = right end
+		end
+		if kind == "SKILL" then self:PlayManaSkill(view, unitId, record, targetId)
+		elseif record.avatar then
+			-- MSW owns weapon-to-basic-attack animation selection. Never reintroduce manual weapon motion profiles.
+			_AvatarMotionPresenterLogic:PlayBasicAttack(record.entity, "", 0, 1)
+		else
+			self:MonsterState(view, record, "attack")
+			record.motionOneShot = true
+		end
+		if not Environment:IsPublishedPlay() then log("DE-MOTION BEGIN unit=" .. unitId .. " kind=" .. kind) end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void MonsterState(any view, table record, string state)
+		-- Idle/walk continue without resets; every attack is one complete native one-shot.
+		if record.avatar or not isvalid(record.entity) then return end
+		local visual = record.visual or {}
+		local ruid = visual[state] or visual.stand or ""
+		local renderer = record.entity.SpriteGUIRendererComponent
+		if state == "attack" or state == "die" then
+			-- A repeated attack may reuse the same RUID; reset synchronously before playback.
+			if record.monsterState == "attack" then renderer.ImageRUID = DataRef("") end
+			renderer.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
+		else renderer.AnimClipPlayType = SpriteAnimClipPlayType.Loop end
+		if ruid ~= "" and (record.monsterState ~= state or state == "attack") then renderer.ImageRUID = DataRef(ruid) end
+		record.monsterState = state
+		record.entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ShowCue(any view, string unitId, string label, Color color)
+		-- Also supports isolated callers before a board session has initialized its timers.
+		local record = (view.Units or {})[unitId]
+		if record == nil or record.dead then return end
+		if view.Timers == nil then view.Timers = {} end
+		if isvalid(record.cueText) then
+			record.cueText.Enable = true
+			record.cueText.TextGUIRendererComponent.Text = label
+			record.cueText.TextGUIRendererComponent.FontColor = color
+		end
+		log("DE-PLACEMENT CUE_SHOW unit=" .. unitId .. " label=" .. label)
+		local key = "cue:" .. unitId
+		if (view.Timers[key] or 0) > 0 then _TimerService:ClearTimer(view.Timers[key]) end
+		local generation = view.Generation
+		local timerId = 0
+		timerId = _TimerService:SetTimerOnce(function()
+			if generation ~= view.Generation or view.Timers == nil
+				or view.Timers[key] ~= timerId or (view.Units or {})[unitId] ~= record then return end
+			view.Timers[key] = nil
+			log("DE-PLACEMENT CUE_HIDE unit=" .. unitId)
+			if isvalid(record.cueText) then record.cueText.Enable = false end
+			-- Labels have no ownership of actor motion; damage text must not cancel an attack.
+		end, 0.55)
+		view.Timers[key] = timerId
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void UpdateSkillEffectLifetime(any view, table record, number delta)
+		-- Bound missing-End/static resources without tying their lifetime to the avatar's action.
+		if record.effectAge == nil then return end
+		local chargePlaying = isvalid(record.chargeEffect) and record.chargeEffect.Enable
+		local hitPlaying = isvalid(record.skillEffect) and record.skillEffect.Enable
+		if not chargePlaying and not hitPlaying and record.skillProjectile == nil then
+			record.effectAge = nil
+			return
+		end
+		record.effectAge += delta
+		if record.effectAge >= 8 then
+			log_warning("DE-SKILL EFFECT_TIMEOUT skill=" .. (record.effectSkillId or ""))
+			self:ResetSkillEffect(view, record)
+		end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ResetSkillEffect(any view, table record)
+		-- Stop both the caster charge and target hit on expiry, recast, or battle exit.
+		record.effectAge = nil
+		record.pendingSkillVisual = nil
+		record.skillProjectile = nil
+		if isvalid(record.chargeEffect) then record.chargeEffect.Enable = false end
+		local effect = record.skillEffect
+		if not isvalid(effect) then return end
+		effect.Enable = false
+		if isvalid(record.entity) and effect.Parent ~= record.entity then effect:AttachTo(record.entity) end
+		if record.skillEffectHomePosition ~= nil then
+			effect.UITransformComponent.anchoredPosition = record.skillEffectHomePosition
+		end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void PlayManaSkill(any view, string unitId, table record, string targetId)
+		-- Stage the equipped skill; its visual starts on the native one-shot start event.
+		self:ResetSkillEffect(view, record)
+		local visual = record.motionVisual
+		if visual == nil then
+			record.motionFinished = true
+			log_warning("DE-MANA SKILL_VISUAL_MISSING unit=" .. unitId .. " skill=" .. record.motionSkillId)
+			return
+		end
+		if visual.sourceKind == "PASSIVE" then
+			self:ShowCue(view, unitId, visual.name, Color(0.45, 0.85, 1, 1))
+			record.motionFinished = true
+			return
+		end
+		record.pendingSkillVisual = { unitId = unitId, targetId = targetId, visual = visual }
+		local played = false
+		if record.avatar then
+			-- Explicit one-shots also work when the avatar's weapon preset would loop in alert.
+			played = _AvatarMotionPresenterLogic:PlayCustomAction(record.entity,
+				visual.coreAction, visual.coreAction, SpriteAnimClipPlayType.Onetime, 1)
+		else
+			-- Sprite monsters have no avatar start event; start their shared skill effect with the attack.
+			self:MonsterState(view, record, "attack")
+			record.motionOneShot = true
+			self:StartSkillEffects(view, record)
+			played = true
+		end
+		if not played then
+			record.pendingSkillVisual = nil
+			record.motionFinished = true
+		end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void StartSkillEffects(any view, table record)
+		-- Consume once, after the avatar reports the start of this attack/cast motion.
+		local pending = record.pendingSkillVisual
+		if pending == nil or record.dead then return end
+		record.pendingSkillVisual = nil
+		local visual = pending.visual
+		if record.motionImpact ~= nil then
+			self:StartImpact(view, record.motionImpact)
+			local chargeOnly = {}
+			for key, value in pairs(visual) do chargeOnly[key] = value end
+			chargeOnly.projectileRuid, chargeOnly.hitRuid = "", ""
+			self:PlaySkillEffectClips(view, record, nil, chargeOnly)
+		else self:PlaySkillEffectClips(view, record, view.Units[pending.targetId], visual) end
+		self:ShowCue(view, pending.unitId, visual.name .. "!", Color(0.45, 0.85, 1, 1))
+		log("DE-MANA SKILL_MOTION_SYNC unit=" .. pending.unitId .. " skill=" .. record.motionSkillId
+			.. " name=" .. visual.name .. " source=native-one-shot")
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method Entity ClonePassiveSprite(any view, table record, Entity template, string suffix)
+		-- Clone only the existing UI sprite, keeping active skill nodes and avatar state untouched.
+		if not isvalid(template) or not isvalid(record.entity) then return nil end
+		local entity = _SpawnService:SpawnByEntity(template, suffix, Vector3(0,0,0), record.entity, false)
+		if isvalid(entity) then
+			entity.Enable = false
+			entity.SpriteGUIRendererComponent.RaycastTarget = false
+		end
+		return entity
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ReleasePassiveEffects(any view, table record)
+		-- Clear attached hits too, including those reparented onto another actor.
+		for _, layer in ipairs(record.passiveLayers or {}) do
+			self:ResetSkillEffect(view, layer)
+			self:ReleaseMotion(view, layer)
+			if isvalid(layer.chargeEffect) then layer.chargeEffect:Destroy() end
+			if isvalid(layer.skillEffect) then layer.skillEffect:Destroy() end
+		end
+		for _, icon in pairs(record.passiveIcons or {}) do if isvalid(icon) then icon:Destroy() end end
+		record.passiveLayers, record.passiveIcons, record.passiveLast = nil, nil, nil
+		record.passiveClock = 0
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void UpdatePassiveEffects(any view, table record, number delta)
+		-- Native clip completion owns lifetime; delta time also bounds missing completion events.
+		record.passiveClock = (record.passiveClock or 0) + delta
+		for _, layer in ipairs(record.passiveLayers or {}) do
+			self:UpdateSkillProjectile(view, layer, delta)
+			self:UpdateSkillEffectLifetime(view, layer, delta)
+		end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayPassiveEffect(any view, table record, table target, table visual, string skillId, string eventKind)
+		-- A bounded pool permits simultaneous passives without replacing an active cast or swing.
+		if record.dead or not isvalid(record.entity) or visual == nil then return false end
+		if target == nil or not isvalid(target.entity) or target.dead then return false end
+		record.passiveLayers = record.passiveLayers or {}
+		record.passiveLast = record.passiveLast or {}
+		local key = skillId .. ":" .. tostring(target.entity.Id)
+		local now = record.passiveClock or 0
+		if record.passiveLast[key] ~= nil and now-record.passiveLast[key] < 0.75 then return false end
+		local layer = nil
+		for _, candidate in ipairs(record.passiveLayers) do
+			if candidate.effectAge == nil then layer = candidate break end
+		end
+		if layer == nil then
+			if #record.passiveLayers >= 8 then return false end
+			local index = tostring(#record.passiveLayers+1)
+			layer = {entity=record.entity,avatar=record.avatar,dead=false,skillEffectConnections={}}
+			layer.chargeEffect = self:ClonePassiveSprite(view, record,record.chargeEffect,"PassiveCharge"..index)
+			layer.skillEffect = self:ClonePassiveSprite(view, record,record.skillEffect,"PassiveHit"..index)
+			if not isvalid(layer.chargeEffect) or not isvalid(layer.skillEffect) then
+				if isvalid(layer.chargeEffect) then layer.chargeEffect:Destroy() end
+				if isvalid(layer.skillEffect) then layer.skillEffect:Destroy() end
+				return false
+			end
+			layer.skillEffectHomePosition = Vector2(0,36)
+			table.insert(record.passiveLayers,layer)
+			for _, entity in ipairs({layer.chargeEffect,layer.skillEffect}) do
+				local effectEntity = entity
+				local subscription = effectEntity:ConnectEvent(SpriteGUIAnimPlayerEndEvent,function(event)
+					if isvalid(effectEntity) then effectEntity.Enable = false end
+					log("DE-PASSIVE EFFECT_END skill="..tostring(layer.effectSkillId).." native=true")
+				end)
+				table.insert(layer.skillEffectConnections,{entity=effectEntity,subscription=subscription})
+			end
+		end
+		record.passiveLast[key] = now
+		self:ResetSkillEffect(view, layer)
+		layer.motionSkillId = skillId
+		self:PlaySkillEffectClips(view, layer,target,visual)
+		if eventKind == "PASSIVE_START" then self:ShowPassiveIcon(view, record,skillId,visual) end
+		log("DE-PASSIVE PLAY skill="..skillId.." trigger="..eventKind.." mpCost=0 motionUnchanged=true")
+		return true
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ShowPassiveIcon(any view, table record, string skillId, table visual)
+		-- Permanent stat effects keep a small skill icon after their opening clip ends.
+		record.passiveIcons = record.passiveIcons or {}
+		if record.passiveIcons[skillId] ~= nil then return end
+		local ruid = visual.iconRuid or ""
+		if ruid == "" then return end
+		local icon = self:ClonePassiveSprite(view, record,record.chargeEffect,"PassiveIcon")
+		if not isvalid(icon) then return end
+		local index = 0
+		for _, _ in pairs(record.passiveIcons) do index += 1 end
+		record.passiveIcons[skillId] = icon
+		icon.UITransformComponent.AnchorsMin = Vector2(0.5,1)
+		icon.UITransformComponent.AnchorsMax = Vector2(0.5,1)
+		icon.UITransformComponent.anchoredPosition = Vector2(index*24,12)
+		icon.UITransformComponent.RectSize = Vector2(22,22)
+		icon.SpriteGUIRendererComponent.LocalScale = Vector2(1,1)
+		icon.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
+		icon.SpriteGUIRendererComponent.Color = Color(1,1,1,1)
+		icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+		icon.Enable = true
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void PlaySkillEffectClips(any view, table record, table target, table visual)
+		-- Stateless playback: callers own the actors, subscriptions and cleanup lifetime.
+		record.effectAge = 0
+		record.effectSkillId = visual.skillId or visual.id or record.motionSkillId or visual.name or ""
+		local charge = record.chargeEffect
+		if isvalid(charge) and visual.casterRuid ~= "" then
+			charge.Enable = false
+			if charge.Parent ~= record.entity then charge:AttachTo(record.entity) end
+			local scale = record.entity.UITransformComponent.RectSize.y / 159.8
+			local effectScale = scale * (visual.casterScale or 1)
+			local forward = record.entity.UITransformComponent.RectSize.y * (visual.casterForwardRatio or 0)
+			local origin = visual.casterOriginX or 0
+			local right = record.avatar and record.entity.AvatarGUIRendererComponent.FlipX or (not record.avatar and record.entity.SpriteGUIRendererComponent.FlipX)
+			charge.UITransformComponent.AnchorsMin = Vector2(0.5, 0)
+			charge.UITransformComponent.AnchorsMax = Vector2(0.5, 0)
+			charge.UITransformComponent.anchoredPosition = Vector2((right and 1 or -1) * (forward - origin * effectScale),
+				record.entity.UITransformComponent.RectSize.y * view.CasterEffectHeightRatio)
+			charge.SpriteGUIRendererComponent.PreserveSprite = origin > 0 and PreserveSpriteType.NativeSize or PreserveSpriteType.AspectOnly
+			charge.SpriteGUIRendererComponent.LocalScale = origin > 0 and Vector2(effectScale, effectScale) or Vector2(1, 1)
+			charge.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.casterRuid)
+			charge.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+			charge.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
+			charge.SpriteGUIRendererComponent.FlipX = right
+			charge.Enable = true
+		end
+		if (visual.projectileRuid or "") ~= "" and target ~= nil and not target.dead
+			and isvalid(target.entity) and record.entity.Parent == target.entity.Parent then
+			self:StartSkillProjectile(view, record, target, visual)
+			return
+		end
+		self:PlaySkillHitClip(view, record, target, visual)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void PlaySkillHitClip(any view, table record, table target, table visual)
+		local effect = record.skillEffect
+		if isvalid(effect) and visual.hitRuid ~= "" and target ~= nil and not target.dead
+			and isvalid(target.entity) and effect:AttachTo(target.entity) then
+			effect.Enable = false
+			effect.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
+			effect.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
+			effect.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.hitRuid)
+			effect.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+			effect.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
+			effect.SpriteGUIRendererComponent.FlipX = record.avatar and record.entity.AvatarGUIRendererComponent.FlipX or (not record.avatar and record.entity.SpriteGUIRendererComponent.FlipX)
+			effect.UITransformComponent.AnchorsMin = Vector2(0.5, 0)
+			effect.UITransformComponent.AnchorsMax = Vector2(0.5, 0)
+			effect.UITransformComponent.anchoredPosition = Vector2(0,
+				target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
+			_UILogic:SetSiblingIndex(effect.UITransformComponent, 1000000)
+			effect.Enable = true
+		end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void StartSkillProjectile(any view, table record, table target, table visual)
+		-- Presentation-only flight; authoritative hit/damage cues stay unchanged.
+		local effect = record.skillEffect
+		if not isvalid(effect) or not effect:AttachTo(record.entity.Parent) then return end
+		local from = record.entity.UITransformComponent.anchoredPosition
+		local to = target.entity.UITransformComponent.anchoredPosition
+		local height = record.entity.UITransformComponent.RectSize.y
+		local start = Vector2(from.x, from.y + height * 0.25)
+		record.skillProjectile = {elapsed = 0, start = start, target = target, visual = visual}
+		effect.Enable = false
+		effect.UITransformComponent.AnchorsMin = Vector2(0.5, 0.5)
+		effect.UITransformComponent.AnchorsMax = Vector2(0.5, 0.5)
+		effect.UITransformComponent.anchoredPosition = start
+		local renderer = effect.SpriteGUIRendererComponent
+		renderer.Color = Color(1, 1, 1, 1)
+		renderer.PreserveSprite = PreserveSpriteType.NativeSize
+		renderer.LocalScale = Vector2(height / 159.8, height / 159.8)
+		renderer.AnimClipPlayType = SpriteAnimClipPlayType.Loop
+		renderer.FlipX = to.x >= from.x
+		renderer.ImageRUID = DataRef(visual.projectileRuid)
+		_UILogic:SetSiblingIndex(effect.UITransformComponent, 1000000)
+		effect.Enable = true
+		log("DE-SKILL PROJECTILE_BEGIN name=" .. visual.name)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void UpdateSkillProjectile(any view, table record, number delta)
+		local flight = record.skillProjectile
+		if flight == nil then return end
+		local target = flight.target
+		if record.dead or target.dead or not isvalid(target.entity) or not isvalid(record.skillEffect) then
+			self:ResetSkillEffect(view, record) return
+		end
+		flight.elapsed += delta
+		local progress = math.min(1, flight.elapsed / 0.3)
+		local to = target.entity.UITransformComponent.anchoredPosition
+		local targetY = to.y + target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5)
+		record.skillEffect.UITransformComponent.anchoredPosition = Vector2(
+			flight.start.x + (to.x - flight.start.x) * progress,
+			flight.start.y + (targetY - flight.start.y) * progress)
+		if progress >= 1 then
+			record.skillProjectile = nil
+			record.skillEffect.Enable = false
+			self:PlaySkillHitClip(view, record, target, flight.visual)
+			log("DE-SKILL PROJECTILE_HIT name=" .. flight.visual.name)
+		end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method Entity CreateImpactEffect(any view, table target, string ruid, boolean loop)
+		if target == nil or not isvalid(target.entity) or ruid == "" then return nil end
+		local effect = _SpawnService:SpawnByEntity(view.DropTemplate, "SkillImpact", Vector3(0, 0, 0), view:Find("/GridSurface"), false)
+		if not isvalid(effect) then return nil end
+		local transform = effect.UITransformComponent
+		transform.AnchorsMin, transform.AnchorsMax, transform.Pivot = Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector2(0.5, 0.5)
+		transform.RectSize = Vector2(160, 160)
+		transform.UIScale = Vector3(1, 1, 1)
+		transform.anchoredPosition = target.entity.UITransformComponent.anchoredPosition + Vector2(0, target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
+		local renderer = effect.SpriteGUIRendererComponent
+		renderer.Enable, renderer.RaycastTarget = true, false
+		renderer.Type = ImageType.Simple
+		renderer.Color = Color.white
+		renderer.LocalScale = Vector2(1, 1)
+		renderer.PreserveSprite = PreserveSpriteType.NativeSize
+		renderer.ImageRUID = DataRef(ruid)
+		renderer.AnimClipPlayType = loop and SpriteAnimClipPlayType.Loop or SpriteAnimClipPlayType.Onetime
+		effect.Enable = true
+		_UILogic:SetSiblingIndex(transform, 1000000)
+		if not loop then
+			effect:ConnectEvent(SpriteGUIAnimPlayerEndEvent, function(event)
+				if isvalid(effect) then _EntityService:Destroy(effect) end
+			end)
+		end
+		table.insert(view.ImpactEffects, {entity = effect, remaining = 4})
+		return effect
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void StartImpact(any view, table job)
+		if job.started then return end
+		job.started, job.elapsed = true, 0
+		local source, target = view.Units[job.sourceId], view.Units[job.targetId]
+		local visual = job.visual
+		job.duration = visual ~= nil and (visual.projectileRuid or "") ~= "" and 0.3 or 0
+		if job.duration > 0 and source ~= nil and target ~= nil then
+			job.effect = self:CreateImpactEffect(view, source, visual.projectileRuid, true)
+			if isvalid(job.effect) then
+				job.start = job.effect.UITransformComponent.anchoredPosition
+				job.finish = target.entity.UITransformComponent.anchoredPosition + Vector2(0, target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
+				job.effect.SpriteGUIRendererComponent.FlipX = job.finish.x >= job.start.x
+			end
+		end
+		if job.duration == 0 then job.ready = true end
+		if not Environment:IsPublishedPlay() then log("DE-IMPACT START source=" .. job.sourceId .. " flight=" .. tostring(job.duration)) end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method boolean QueueImpact(any view, any facade, table cue)
+		-- Result cues stop changing the board once the closing sequence owns it.
+		local kind = string.upper(cue.type or "")
+		if view.OutroStarted then
+			if kind == "END" and cue.suppressAudio == true then view:FinishOutro() end
+			return true
+		end
+		if cue.suppressAudio == true then
+			for unitId, record in pairs(view.Units) do
+				if record.deathPending then view:FinishDeath(unitId, record) end
+			end
+			for _, job in pairs(view.ImpactJobs) do
+				job.started, job.ready = true, true
+				if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+			end
+			self:DrainImpacts(view, true)
+			return false
+		end
+		if kind == "END" then
+			view.PendingEnd = {facade = facade, cue = cue}
+			self:DrainImpacts(view, false)
+			return true
+		end
+		local result = kind == "DAMAGE" or kind == "STATUS_TICK" or kind == "HEAL" or kind == "MAX_HP"
+			or kind == "MISS" or kind == "IFRAME_BLOCK" or kind == "DEATH"
+		if not result then return false end
+		local targetId = cue.unitId or cue.targetId or ""
+		local job = view.ImpactJobs[(cue.sourceId or "") .. ":" .. tostring(cue.tick)]
+		local queue = view.ImpactQueues[targetId]
+		if job == nil and (queue == nil or #queue == 0) then return false end
+		if queue == nil then queue = {} view.ImpactQueues[targetId] = queue end
+		table.insert(queue, {facade = facade, cue = cue, job = job})
+		return true
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void DrainImpacts(any view, boolean skipped)
+		local waiting = false
+		for targetId, queue in pairs(view.ImpactQueues) do
+			while #queue > 0 do
+				local entry = queue[1]
+				if entry.job ~= nil and not entry.job.ready then break end
+				table.remove(queue, 1)
+				local job, target = entry.job, view.Units[targetId]
+				if not skipped and job ~= nil and not job.hits[targetId] then
+					job.hits[targetId] = true
+					if job.visual ~= nil then self:CreateImpactEffect(view, target, job.visual.hitRuid or "", false) end
+				end
+				view.ApplyingImpact = true
+				local appliedCue = entry.cue
+				if skipped then
+					appliedCue = {}
+					for key, value in pairs(entry.cue) do appliedCue[key] = value end
+					appliedCue.suppressAudio = true
+				end
+				view:ApplyCue(entry.facade, appliedCue)
+				view.ApplyingImpact = false
+				if not Environment:IsPublishedPlay() then log("DE-IMPACT APPLY target=" .. targetId .. " kind=" .. entry.cue.type .. " hp=" .. tostring(target ~= nil and target.hp or -1)) end
+			end
+			if #queue > 0 then waiting = true end
+		end
+		for _, record in pairs(view.Units) do
+			if record.deathPending then waiting = true end
+		end
+		if not waiting and view.PendingEnd ~= nil then
+			local ending = view.PendingEnd
+			view.PendingEnd = nil
+			view.ApplyingImpact = true
+			view:ApplyCue(ending.facade, ending.cue)
+			view.ApplyingImpact = false
+		end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void UpdateImpacts(any view, number delta, number rate)
+		for _, job in pairs(view.ImpactJobs) do
+			if not job.ready then
+				job.elapsed += delta
+				-- A replaced basic motion or missing native start must never swallow a result.
+				if not job.started and job.elapsed >= 0.9 then self:StartImpact(view, job) end
+				if job.started then
+					local progress = job.duration == 0 and 1 or math.min(1, job.elapsed / job.duration)
+					if isvalid(job.effect) then job.effect.UITransformComponent.anchoredPosition = job.start + (job.finish - job.start) * progress end
+					if progress >= 1 then
+						job.ready = true
+						if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+					end
+				end
+			end
+		end
+		for index = #view.ImpactEffects, 1, -1 do
+			local effect = view.ImpactEffects[index]
+			effect.remaining -= delta
+			if not isvalid(effect.entity) or effect.remaining <= 0 then
+				if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
+				table.remove(view.ImpactEffects, index)
+			else effect.entity.SpriteGUIRendererComponent.PlayRate = rate end
+		end
+		if delta > 0 then self:DrainImpacts(view, false) end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ResetHitTint(any view, table record)
+		-- Tint feedback never owns attack playback, movement, or death state.
+		if not isvalid(record.entity) then return end
+		if record.avatar then record.entity.AvatarGUIRendererComponent.Color = Color.white
+		else record.entity.SpriteGUIRendererComponent.Color = Color.white end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void PresentHit(any view, string unitId, table record, table cue)
+		-- Consume semantic results on board actors without re-entering the legacy replay dispatcher.
+		local outcome = _DamageNumberPresenterLogic:ResolveOutcome(cue)
+		local parent = view:Find("/GridSurface")
+		local played = false
+		if outcome == "MISS" or outcome == "BLOCK" then
+			played = _DamageNumberPresenterLogic:PlayOutcomeText(record.entity, record.cueText, parent, outcome)
+		else
+			played = _DamageNumberPresenterLogic:PlayAt(record.entity, view.DropTemplate, parent, cue)
+		end
+		if not played then
+			self:ShowCue(view, unitId, (outcome == "MISS" or outcome == "BLOCK") and outcome or tostring(cue.amount or 0),
+				outcome == "CRITICAL" and Color(0.85, 0.5, 1, 1) or Color(1, 0.65, 0.25, 1))
+		end
+		-- No damage reaction or hit sound for avoidance, full absorption, or a lethal hit.
+		if outcome ~= "MISS" and outcome ~= "BLOCK" and (cue.amount or 0) > 0 and record.hp > 0 then
+			local tint = outcome == "CRITICAL" and Color(1, 0.65, 0.95, 1) or Color(1, 0.65, 0.65, 1)
+			if record.avatar then record.entity.AvatarGUIRendererComponent.Color = tint
+			else record.entity.SpriteGUIRendererComponent.Color = tint end
+			local key = "hit:" .. unitId
+			if (view.Timers[key] or 0) > 0 then _TimerService:ClearTimer(view.Timers[key]) end
+			local generation = view.Generation
+			view.Timers[key] = _TimerService:SetTimerOnce(function()
+				if generation ~= view.Generation then return end
+				view.Timers[key] = nil
+				self:ResetHitTint(view, record)
+			end, math.min(0.15, _ExpeditionPresentationRuleCatalogLogic:GetNumber("HIT_RETURN_SECONDS")))
+			if not record.avatar and cue.suppressAudio ~= true then
+				_ExpeditionReplayCueSupportLogic:PlayMonsterSfx(record.monsterId, "damage")
+			end
+		end
+		if outcome ~= "MISS" and outcome ~= "BLOCK" and (cue.amount or 0) > 0 and cue.suppressAudio ~= true then
+			local shakeKey = _ScreenShakePresenterLogic:ResolveHitShakeKey(cue.critical == true, cue.bossImpact == true)
+			if shakeKey ~= "" then _ScreenShakePresenterLogic:PlayLocalGated(parent, shakeKey) end
+		end
+		if _DamageNumberPresenterLogic.TraceEnabled then
+			log("DE-PLACEMENT HIT_PRESENTED target=" .. unitId .. " outcome=" .. outcome
+				.. " amount=" .. tostring(cue.amount or 0) .. " absorbed=" .. tostring(cue.absorbed or 0)
+				.. " played=" .. tostring(played) .. " motion=" .. tostring(record.motionKind))
+		end
+	end
+
+
+end

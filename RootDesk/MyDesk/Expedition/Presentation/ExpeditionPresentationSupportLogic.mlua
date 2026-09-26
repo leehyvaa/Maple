@@ -1,22 +1,5 @@
 @Logic
 script ExpeditionPresentationSupportLogic extends Logic
-	property table RegisteredViews = nil
-
-	@ExecSpace("ClientOnly")
-	method void RegisterView(string sessionKey, any view)
-		if self.RegisteredViews == nil then
-			self.RegisteredViews = {}
-		end
-		self.RegisteredViews[sessionKey or ""] = view
-	end
-
-	@ExecSpace("ClientOnly")
-	method any GetRegisteredView(string sessionKey)
-		if self.RegisteredViews == nil then
-			return nil
-		end
-		return self.RegisteredViews[sessionKey or ""]
-	end
 
 
 	@ExecSpace("ClientOnly")
@@ -27,7 +10,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportApplyExpeditionRequestEnvelope(string sessionKey, string operation, table envelope)
-		local view = self:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Updates client presentation state for apply expedition request envelope.
@@ -167,7 +150,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRestoreSavedRun(string sessionKey, table activeRun)
-		local view = self:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Updates client presentation state for restore saved run.
@@ -214,7 +197,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
 		-- Initializes the expedition presenter after its declarative replay event binding is registered.
-		local view = self:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		view.Handlers = {}
@@ -254,7 +237,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportOnSquadConfirm(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Handles the squad confirm lifecycle or interaction event.
@@ -305,7 +288,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportSetScreen(string sessionKey, string screen)
-		local view = self:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Applies a base screen through the lower-level presentation state service.
@@ -341,7 +324,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportOnNodeExit(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Returns a combat replay to the exploration surface that started it.
@@ -452,7 +435,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportApplyManualSettlement(string sessionKey, string runId, integer version, table report)
-		local view = self:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Applies manual settlement payload on the expedition presentation surface.
@@ -476,7 +459,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportApplyResourceHud(string sessionKey, any gold, any energy, any wallet)
-		local view = self:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Keeps the home resource strip in sync: gold, energy, and premium cash.
@@ -486,7 +469,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportSetUiState(string sessionKey, string state, string code)
-		local view = self:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Updates client presentation state for set ui state.
@@ -515,7 +498,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean SupportApplyAssetCatalog(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Resolves non-effect assets while effect assets remain isolated behind the effect catalog.

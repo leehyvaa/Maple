@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script PlayerResourceSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
@@ -301,7 +301,7 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		for _, entry in pairs(data.financialOps) do
 			if type(entry) == "table" and entry.kind == "MARKET_BID" then
-				if not self:SupportValidateMarketBid(entry) or type(entry.marketAckPending) ~= "boolean"
+					if not _PlayerResourceMarketDomainLogic:ValidateMarketBid(entry) or type(entry.marketAckPending) ~= "boolean"
 					or (entry.status ~= "DEBITED" and entry.status ~= "COMMITTED" and entry.status ~= "COMPENSATED") then return false end
 			end
 		end
@@ -351,62 +351,6 @@ script PlayerResourceSupportLogic extends Logic
 		return type(convenience.monthlyPass.lastDailyGrantDay) == "number"
 			and convenience.monthlyPass.lastDailyGrantDay >= -1
 			and math.floor(convenience.monthlyPass.lastDailyGrantDay) == convenience.monthlyPass.lastDailyGrantDay
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportSetAudioSettings(table data, number masterVolume, number bgmVolume, number sfxVolume)
-		if data == nil or data.audioSettings == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		local master = math.max(0, math.min(1, masterVolume))
-		local bgm = math.max(0, math.min(1, bgmVolume))
-		local sfx = math.max(0, math.min(1, sfxVolume))
-		local current = data.audioSettings
-		if current.masterVolume == master and current.bgmVolume == bgm and current.sfxVolume == sfx then
-			return { ok = true, code = "OK", mutated = false, audioSettings = current }
-		end
-		data.audioSettings = { schemaVersion = 1, masterVolume = master, bgmVolume = bgm, sfxVolume = sfx }
-		data.dataVersion = (data.dataVersion or 1) + 1
-		return { ok = true, code = "OK", mutated = true, audioSettings = data.audioSettings,
-			payloadJson = self:SupportEncodePayload(data) }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportSetDisplaySettings(table data, boolean reducedMotion)
-		if data == nil or data.displaySettings == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		local current = data.displaySettings
-		if current.reducedMotion == reducedMotion then
-			return { ok = true, code = "OK", mutated = false, displaySettings = current }
-		end
-		data.displaySettings = { schemaVersion = 1, reducedMotion = reducedMotion == true }
-		data.dataVersion = (data.dataVersion or 1) + 1
-		return { ok = true, code = "OK", mutated = true, displaySettings = data.displaySettings,
-			payloadJson = self:SupportEncodePayload(data) }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportSetMutationConfig(table data, string themeOrDungeonId, table config)
-		-- Validate before mutation and avoid another durable write when the selected settings did not change.
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		local themeKey = _MutationDifficultyPolicyLogic:ResolveThemeKey(themeOrDungeonId)
-		if themeKey == "" then return { ok = false, code = "MUTATION_THEME_INVALID", mutated = false } end
-		local checked = _MutationDifficultyPolicyLogic:ValidateConfig(config)
-		if not checked.ok then return { ok = false, code = checked.code, mutated = false } end
-		local normalized = checked.config
-		if type(data.mutationConfigs) == "table"
-			and _MutationDifficultyPolicyLogic:ConfigEquals(data.mutationConfigs[themeKey], normalized) then
-			return { ok = true, code = "OK", mutated = false, themeKey = themeKey,
-				mutationConfigs = data.mutationConfigs }
-		end
-		data.mutationConfigs = _MutationDifficultyPolicyLogic:NormalizeConfigMap(data.mutationConfigs)
-		data.mutationConfigs[themeKey] = normalized
-		data.dataVersion = (data.dataVersion or 1) + 1
-		return { ok = true, code = "OK", mutated = true, themeKey = themeKey,
-			mutationConfigs = data.mutationConfigs, payloadJson = self:SupportEncodePayload(data) }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -829,103 +773,6 @@ script PlayerResourceSupportLogic extends Logic
 		return { ok = true, code = "OK", mutated = true, gold = data.gold,
 			payloadJson = self:SupportEncodePayload(data) }
 	end
-	@ExecSpace("ServerOnly")
-	method table SupportBeginMarketBid(table data, string clientActionId, table intent)
-		-- Gold and the exact durable market command enter the same Resources transaction.
-		if data == nil or type(data.financialOps) ~= "table" then return { ok = false, code = "LOAD_NOT_READY" } end
-		local key = "market-bid:" .. clientActionId
-		local existing = data.financialOps[key]
-		if existing ~= nil then
-			if type(existing) ~= "table" or existing.kind ~= "MARKET_BID" or existing.fingerprint ~= intent.fingerprint then
-				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
-			end
-			return { ok = true, code = "OK", duplicate = true, mutated = false }
-		end
-		if data.appliedOps["market-bid-debit:" .. clientActionId] ~= nil then
-			return { ok = false, code = "MARKET_LEGACY_OPERATION_RETRY_REQUIRED" }
-		end
-		for _, entry in pairs(data.financialOps) do
-			if type(entry) == "table" and entry.kind == "MARKET_BID"
-				and (entry.status == "DEBITED" or entry.marketAckPending == true) then
-				return { ok = false, code = "MARKET_BID_PENDING" }
-			end
-		end
-		if not self:SupportValidateMarketBid(intent) then return { ok = false, code = "BID_AMOUNT_INVALID" } end
-		if not _CoreSchemaLogic:IsFiniteInteger(data.gold, intent.debit, 9007199254740991) then
-			return { ok = false, code = "GOLD_LOW", gold = data.gold }
-		end
-		local entry = _MasterDataValueLogic:CopyValue(intent)
-		entry.kind, entry.status, entry.marketAckPending = "MARKET_BID", "DEBITED", true
-		data.gold = data.gold - entry.debit
-		data.financialOps[key] = entry
-		self:SupportIndexFinancialOperation(data, key)
-		data.dataVersion = (data.dataVersion or 0) + 1
-		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean SupportValidateMarketBid(table entry)
-		-- Recovery reads persisted intent, so validate its identity, exact cost and fingerprint too.
-		if type(entry) ~= "table" or type(entry.operationId) ~= "string" or #entry.operationId > 80
-			or #entry.operationId < 8 or type(entry.profileCode) ~= "string" or entry.profileCode == ""
-			or type(entry.listingId) ~= "string" or #entry.listingId == 0 or #entry.listingId > 64
-			or not _CoreSchemaLogic:IsFiniteInteger(entry.amount, 1, 9007199254740991)
-			or not _CoreSchemaLogic:IsFiniteInteger(entry.debit, 1, entry.amount) then return false end
-		if entry.marketVersion ~= nil and not _CoreSchemaLogic:IsFiniteInteger(entry.marketVersion, 1, 9007199254740991) then return false end
-		return entry.fingerprint == _HttpService:JSONEncode({ entry.profileCode, entry.listingId, entry.amount })
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportResolveMarketBid(table data, string key, string fingerprint, boolean accepted, string code)
-		-- A durable market receipt or confirmed CAS revision fence authorizes resolution of the original debit.
-		local entry = data ~= nil and data.financialOps ~= nil and data.financialOps[key] or nil
-		if entry == nil or entry.kind ~= "MARKET_BID" or not self:SupportValidateMarketBid(entry)
-			or entry.fingerprint ~= fingerprint then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
-		local status = accepted and "COMMITTED" or "COMPENSATED"
-		if entry.status == status then return { ok = true, code = "OK", mutated = false } end
-		if entry.status ~= "DEBITED" then return { ok = false, code = "OPERATION_STATE_INVALID" } end
-		if not accepted then
-			if not _CoreSchemaLogic:IsFiniteInteger(data.gold, 0, 9007199254740991 - entry.debit) then
-				return { ok = false, code = "GOLD_RANGE_INVALID" }
-			end
-			data.gold = data.gold + entry.debit
-		end
-		entry.status, entry.resultCode = status, code
-		entry.marketAckPending = true
-		data.dataVersion = (data.dataVersion or 0) + 1
-		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportAcknowledgeMarketBid(table data, string key, string fingerprint)
-		-- Terminal local receipts stay pinned until their corresponding shared receipt is acknowledged.
-		local entry = data ~= nil and data.financialOps ~= nil and data.financialOps[key] or nil
-		if entry == nil or entry.kind ~= "MARKET_BID" or entry.fingerprint ~= fingerprint
-			or (entry.status ~= "COMMITTED" and entry.status ~= "COMPENSATED") then
-			return { ok = false, code = "OPERATION_STATE_INVALID" }
-		end
-		if entry.marketAckPending ~= true then return { ok = true, code = "OK", mutated = false } end
-		entry.marketAckPending = false
-		data.dataVersion = (data.dataVersion or 0) + 1
-		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportAcknowledgeMarketRefunds(table data, table ids)
-		-- A successful global ACK permits the normal bounded local receipt history to evict these grants.
-		local changed = false
-		for operationId, _ in pairs(ids) do
-			local receipt = data.appliedOps[operationId]
-			if type(receipt) == "table" and receipt.marketAckPending == true then
-				receipt.marketAckPending = false
-				changed = true
-			end
-		end
-		if not changed then return { ok = true, code = "OK", mutated = false } end
-		data.dataVersion = data.dataVersion + 1
-		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
-	end
-
 	@ExecSpace("ServerOnly")
 	method table SupportExchangeDimensionFragments(table data, string operationId)
 		-- Fixed 100-to-one recipe; one receipt commits both balances and prevents retry duplication.

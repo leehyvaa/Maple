@@ -7,7 +7,7 @@ script SupportInquiryStorageLogic extends Logic
 	method table CheckQuota(string profile, number now)
 		-- One account-owned record survives reconnects; the authenticated request queue
 		-- serializes submissions and Write commits this counter with the ticket atomically.
-		if not _OperatorAccountInspectionLogic:IsProfileCode(profile) then return {ok=false,code="AUTH_INVALID"} end
+		if not _OperatorProfileCodeLogic:IsValid(profile) then return {ok=false,code="AUTH_INVALID"} end
 		local key="quota:"..profile
 		local observation=nil
 		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SUPPORT_READ","GetAndWait",nil,1,"",1) end)

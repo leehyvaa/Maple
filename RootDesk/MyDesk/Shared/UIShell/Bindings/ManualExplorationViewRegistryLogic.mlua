@@ -1,0 +1,24 @@
+@Logic
+script ManualExplorationViewRegistryLogic extends Logic
+	property table RegisteredViews = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterView(string sessionKey, any view)
+		if self.RegisteredViews == nil then self.RegisteredViews = {} end
+		self.RegisteredViews[sessionKey or ""] = view
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetRegisteredView(string sessionKey)
+		if self.RegisteredViews == nil then return nil end
+		return self.RegisteredViews[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnregisterView(string sessionKey, any view)
+		if self.RegisteredViews == nil then return end
+		local key = sessionKey or ""
+		if self.RegisteredViews[key] == view then self.RegisteredViews[key] = nil end
+	end
+
+end

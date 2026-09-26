@@ -24,8 +24,9 @@ script MutationCatalogLogic extends Logic
 		local ruleTable = _GameDataRepositoryLogic ~= nil and _GameDataRepositoryLogic:GetTable("MutationRuleData") or nil
 
 		if dungeonTable == nil or dungeonTable:GetRowCount() < 1 then
-			self:LoadCanonicalFallback()
-			return true
+			-- Missing authored data must not create a synthetic production dungeon catalog.
+			log_error("DE-DATA MUTATION_CATALOG_MISSING source=MutationDungeonData")
+			return false
 		end
 
 		local dungeons = {}
@@ -125,63 +126,6 @@ script MutationCatalogLogic extends Logic
 		return true
 	end
 
-	method void LoadCanonicalFallback()
-		-- Fallback for test harnesses where UserDataSet tables are not injected into the engine runtime
-		local dungeons = {
-			{ dungeonId = "DUN_MUT_FOREST", grade = "MUTATION", gradeOrder = 5, themeId = "FOREST",
-				displayName = "초록 이끼 심연", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
-				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
-				environmentSummary = "59노드·외곽 8개 출발점·변이의 숲·커스텀 난이도", enabled = true },
-			{ dungeonId = "DUN_MUT_LAVA", grade = "MUTATION", gradeOrder = 5, themeId = "LAVA",
-				displayName = "붉은 재 심장부", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
-				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
-				environmentSummary = "59노드·외곽 8개 출발점·변이의 화산·커스텀 난이도", enabled = true },
-			{ dungeonId = "DUN_MUT_SNOW", grade = "MUTATION", gradeOrder = 5, themeId = "SNOW",
-				displayName = "서리바람 설봉", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
-				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
-				environmentSummary = "59노드·외곽 8개 출발점·변이의 설산·커스텀 난이도", enabled = true },
-			{ dungeonId = "DUN_MUT_RUINS", grade = "MUTATION", gradeOrder = 5, themeId = "RUINS",
-				displayName = "차원의 석문 유적", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
-				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
-				environmentSummary = "59노드·외곽 8개 출발점·변이의 유적·커스텀 난이도", enabled = true },
-			{ dungeonId = "DUN_MUT_UNDERWATER", grade = "MUTATION", gradeOrder = 5, themeId = "CANYON",
-				displayName = "천공의 칼바람 협곡", recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
-				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
-				environmentSummary = "59노드·외곽 8개 출발점·변이의 협곡·커스텀 난이도", enabled = true }
-		}
-		local dungeonsById = {}
-		for _, d in ipairs(dungeons) do dungeonsById[d.dungeonId] = d end
-
-		local rawRotation = {
-			[1] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA" },
-			[2] = { "DUN_MUT_SNOW", "DUN_MUT_RUINS" },
-			[3] = { "DUN_MUT_UNDERWATER", "DUN_MUT_FOREST" },
-			[4] = { "DUN_MUT_LAVA", "DUN_MUT_SNOW" },
-			[5] = { "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" },
-			[6] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA", "DUN_MUT_SNOW", "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" },
-			[7] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA", "DUN_MUT_SNOW", "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" }
-		}
-		local rotationByDay = {}
-		for day, list in pairs(rawRotation) do
-			rotationByDay[day] = {}
-			for sortOrder, id in ipairs(list) do
-				table.insert(rotationByDay[day], { weekday = day, dungeonId = id, sortOrder = sortOrder })
-			end
-		end
-
-		self.MutationDungeons = dungeons
-		self.MutationDungeonsById = dungeonsById
-		self.RotationByDay = rotationByDay
-		self.EncounterPools = {}
-		self.OptionsByField = {}
-		self.DefaultOptionByField = {}
-		self.RulesById = {
-			EXP_BUFF_PER_POINT = { ruleId = "EXP_BUFF_PER_POINT", unit = "PERCENT", intValue = 5 },
-			DROP_BUFF_PER_POINT = { ruleId = "DROP_BUFF_PER_POINT", unit = "PERCENT", intValue = 3 },
-			MESO_BUFF_PER_POINT = { ruleId = "MESO_BUFF_PER_POINT", unit = "PERCENT", intValue = 4 }
-		}
-		self.IsReady = true
-	end
 
 	method table CopyValue(table value)
 		if type(value) ~= "table" then return value end
@@ -233,6 +177,22 @@ script MutationCatalogLogic extends Logic
 		self:EnsureLoaded()
 		local key = tostring(mutationDungeonId or "") .. ":" .. tostring(monsterTier or "")
 		return self.EncounterPools ~= nil and self.EncounterPools[key] or nil
+	end
+
+	method string ResolveEncounterPool(string mutationDungeonId, string monsterTier)
+		-- Keeps the authored encounter mapping and the Maker/test fallback under the catalog that owns it.
+		local mapped = self:GetEncounterPool(mutationDungeonId, monsterTier)
+		if mapped ~= nil and mapped ~= "" then return mapped end
+		local themePrefix = "FOREST"
+		if mutationDungeonId == "DUN_MUT_LAVA" then themePrefix = "LAVA"
+		elseif mutationDungeonId == "DUN_MUT_SNOW" then themePrefix = "SNOW"
+		elseif mutationDungeonId == "DUN_MUT_RUINS" then themePrefix = "RUINS"
+		elseif mutationDungeonId == "DUN_MUT_UNDERWATER" then themePrefix = "UNDERWATER" end
+		local tierCode = "UP"
+		if monsterTier == "LOWER" then tierCode = "LOW"
+		elseif monsterTier == "INTERMEDIATE" then tierCode = "MID"
+		elseif monsterTier == "HIGHEST" then tierCode = "TOP" end
+		return "DUN_" .. tierCode .. "_" .. themePrefix
 	end
 
 	method table GetOptions(string fieldId)

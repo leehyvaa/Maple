@@ -38,10 +38,10 @@ script SupportCaseDiscordStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Queue(string userId, string ticketId, string raw, number expiresAt)
 		-- Operator-triggered export only; memory is bounded independently of account storage.
-		if not _SupportCaseEvidenceLogic:Allowed(userId) then return {ok=false,code="FORBIDDEN"} end
+		if not _OperatorAuthorizationLogic:CanReadSupportCase(userId) then return {ok=false,code="FORBIDDEN"} end
 		if #raw<1 or #raw>1200000 then return {ok=false,code="EXPORT_SIZE_LIMIT"} end
 		local cfg=_LiveOpsTransportStorageLogic:Configuration()
-		if not _SupportCaseEvidenceLogic:Allowed(userId) then return {ok=false,code="FORBIDDEN"} end
+		if not _OperatorAuthorizationLogic:CanReadSupportCase(userId) then return {ok=false,code="FORBIDDEN"} end
 		if cfg.enabled~=true then return {ok=false,code="ARCHIVE_NOT_CONFIGURED"} end
 		self._T.jobs=self._T.jobs or {}
 		local count=0
@@ -67,7 +67,7 @@ script SupportCaseDiscordStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Status(string userId, string ticketId, string id)
 		-- Poll memory only, with caller binding and capability checks on every request.
-		if not _SupportCaseEvidenceLogic:Allowed(userId) then return {ok=false,code="FORBIDDEN"} end
+		if not _OperatorAuthorizationLogic:CanReadSupportCase(userId) then return {ok=false,code="FORBIDDEN"} end
 		local job=(self._T.jobs or {})[id]
 		if job==nil or job.userId~=userId or job.ticketId~=ticketId then return {ok=false,code="CASE_EXPIRED"} end
 		return self:View(job)
@@ -84,11 +84,11 @@ script SupportCaseDiscordStorageLogic extends Logic
 	method void Process(table job)
 		-- Exact export-id ACK makes retries idempotent; only a durable Oracle commit becomes STORED.
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
-		if now>=job.expires or not _SupportCaseEvidenceLogic:Allowed(job.userId) then
+		if now>=job.expires or not _OperatorAuthorizationLogic:CanReadSupportCase(job.userId) then
 			job.state="FAILED" job.code="EXPIRED_OR_FORBIDDEN" job.raw=nil return
 		end
 		local cfg=_LiveOpsTransportStorageLogic:Configuration()
-		if cfg.enabled~=true or not _SupportCaseEvidenceLogic:Allowed(job.userId) then
+		if cfg.enabled~=true or not _OperatorAuthorizationLogic:CanReadSupportCase(job.userId) then
 			job.state="FAILED" job.code="ARCHIVE_NOT_CONFIGURED" job.raw=nil return
 		end
 		job.state="SENDING"

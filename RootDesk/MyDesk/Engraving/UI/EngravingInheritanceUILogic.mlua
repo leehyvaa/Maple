@@ -143,4 +143,14 @@ script EngravingInheritanceUILogic extends Logic
 		self:Close()
 	end
 
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Repaint the active preview without changing its source, candidate or confirmation state.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
+			and isvalid(self.Panel) and self.Panel.EnabledInHierarchy and _MagicEngravingUILogic.Snapshot ~= nil then
+			self:Render()
+		end
+	end
+
 end

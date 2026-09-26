@@ -216,9 +216,10 @@ script ManualExplorationUILogic extends Logic
 		self.AutoProgressIcon.UIRotation = Vector3(0, 0, -self.AutoProgressAngle)
 	end
 	@ExecSpace("ClientOnly")
-	method void OnBeginPlay()
-		_ManualExplorationUIViewBindingLogic:Bind(self)
-		_ManualExplorationRequestPollSupportLogic:RegisterView("default", self)
+		method void OnBeginPlay()
+			_ManualExplorationUIViewBindingLogic:Bind(self)
+			_ManualExplorationViewRegistryLogic:RegisterView("default", self)
+			_ManualExplorationRequestPollSupportLogic:RegisterView("default", self)
 		_ManualExplorationMapGraphPresenterLogic:RegisterView("default", self)
 		_ManualExplorationEventPresentationSupportLogic:RegisterView("default", self)
 		self:CacheMapLayers()
@@ -268,11 +269,6 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationMapGraphPresenterLogic:SupportOpen("default", payloadJson)
 	end
 	@ExecSpace("ClientOnly")
-	method void EnsureAutoReplayNodeLayout(table graph)
-		-- Delegates EnsureAutoReplayNodeLayout while this class preserves its public compatibility boundary.
-		_ManualExplorationMapGraphPresenterLogic:SupportEnsureAutoReplayNodeLayout("default", graph)
-	end
-	@ExecSpace("ClientOnly")
 	method void OpenAutoReplay(string payloadJson)
 		-- Delegates OpenAutoReplay while this class preserves its public compatibility boundary.
 		_ManualExplorationRequestPollSupportLogic:SupportOpenAutoReplay("default", payloadJson)
@@ -299,7 +295,7 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void BeginAutoReplayViewing(string jobId, string playerPartyId, integer rawTraceCount)
-		self:SetAutoReplayControlsEnabled(true)
+		_ManualExplorationEventPresentationSupportLogic:SupportSetAutoReplayControlsEnabled("default", true)
 		if self.AutoReplayTrace == nil or #self.AutoReplayTrace == 0 then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063") .. "0 / 0"
 			log_error("DE-AUTO REPLAY_TRACE_EMPTY job=" .. tostring(jobId)
@@ -308,22 +304,7 @@ script ManualExplorationUILogic extends Logic
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063")
 			.. "0 / " .. tostring(#self.AutoReplayTrace)
-		self:StartAutoReplayTimer()
-	end
-	@ExecSpace("ClientOnly")
-	method void SetAutoReplayControlsEnabled(boolean enabled)
-		-- Delegates SetAutoReplayControlsEnabled while this class preserves its public compatibility boundary.
-		_ManualExplorationEventPresentationSupportLogic:SupportSetAutoReplayControlsEnabled("default", enabled)
-	end
-	@ExecSpace("ClientOnly")
-	method void StartAutoReplayTimer()
-		-- Delegates StartAutoReplayTimer while this class preserves its public compatibility boundary.
 		_ManualExplorationEventPresentationSupportLogic:SupportStartAutoReplayTimer("default")
-	end
-	@ExecSpace("ClientOnly")
-	method void StopAutoReplayTimer()
-		-- Delegates StopAutoReplayTimer while this class preserves its public compatibility boundary.
-		_ManualExplorationEventPresentationSupportLogic:SupportStopAutoReplayTimer("default")
 	end
 	@ExecSpace("ClientOnly")
 	method table FindAutoBattle(table row)
@@ -336,23 +317,13 @@ script ManualExplorationUILogic extends Logic
 		return nil
 	end
 	@ExecSpace("ClientOnly")
-	method string AutoReplayLabel(table row)
-		-- Delegates AutoReplayLabel while this class preserves its public compatibility boundary.
-		return _ManualExplorationRequestPollSupportLogic:SupportAutoReplayLabel("default", row)
-	end
-	@ExecSpace("ClientOnly")
-	method void AdvanceAutoReplay()
-		-- Delegates AdvanceAutoReplay while this class preserves its public compatibility boundary.
-		_ManualExplorationRequestPollSupportLogic:SupportAdvanceAutoReplay("default")
-	end
-	@ExecSpace("ClientOnly")
 	method void CycleAutoReplaySpeed()
 		-- Cycles the compact map replay control through the same 1x, 2x, and 4x rates as the legacy replay panel.
 		if self.AutoReplaySpeed == 1 then self.AutoReplaySpeed = 2
 		elseif self.AutoReplaySpeed == 2 then self.AutoReplaySpeed = 4
 		else self.AutoReplaySpeed = 1 end
-		self:SetAutoReplayControlsEnabled(true)
-		if self.AutoReplayActive and not self.AutoReplayWaitingForBattle then self:StartAutoReplayTimer() end
+		_ManualExplorationEventPresentationSupportLogic:SupportSetAutoReplayControlsEnabled("default", true)
+		if self.AutoReplayActive and not self.AutoReplayWaitingForBattle then _ManualExplorationEventPresentationSupportLogic:SupportStartAutoReplayTimer("default") end
 		log("DE-AUTO REPLAY_SPEED value=" .. tostring(self.AutoReplaySpeed))
 	end
 	@ExecSpace("ClientOnly")
@@ -364,16 +335,16 @@ script ManualExplorationUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self.AutoReplayWaitingForBattle = false
 		self:Render()
-		self:SetAutoReplayControlsEnabled(true)
+		_ManualExplorationEventPresentationSupportLogic:SupportSetAutoReplayControlsEnabled("default", true)
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063")
 			.. tostring(self.AutoReplayIndex) .. " / " .. tostring(self.AutoReplayTrace ~= nil and #self.AutoReplayTrace or 0)
-		self:StartAutoReplayTimer()
+		_ManualExplorationEventPresentationSupportLogic:SupportStartAutoReplayTimer("default")
 	end
 	@ExecSpace("ClientOnly")
 	method void FinishAutoReplay()
 		-- Hands the completed viewed run to the existing settlement presentation.
-		self:StopAutoReplayTimer()
-		self:SetAutoReplayControlsEnabled(false)
+		_ManualExplorationEventPresentationSupportLogic:SupportStopAutoReplayTimer("default")
+		_ManualExplorationEventPresentationSupportLogic:SupportSetAutoReplayControlsEnabled("default", false)
 		self.AutoReplayActive = false
 		self.AutoReplayWaitingForBattle = false
 		self.SessionActive = false
@@ -481,13 +452,8 @@ script ManualExplorationUILogic extends Logic
 		-- Delegates Render while this class preserves its public compatibility boundary.
 		_ManualExplorationMapGraphPresenterLogic:SupportRender("default")
 	end
-	@ExecSpace("ClientOnly")
-	method string GetCanonicalNodeType(string nodeId)
-		-- Returns canonical node type for the current caller.
-		return _ManualExplorationMapViewPolicyLogic:GetCanonicalNodeType(self.Manual, nodeId)
-	end
-	@ExecSpace("ClientOnly")
-	method table GetPresentationNodes()
+		@ExecSpace("ClientOnly")
+		method table GetPresentationNodes()
 		-- Returns presentation nodes for the current caller.
 		return _ManualExplorationMapViewPolicyLogic:GetPresentationNodes(self.Manual)
 	end
@@ -562,18 +528,8 @@ script ManualExplorationUILogic extends Logic
 		-- Delegates RenderTraceIntel while this class preserves its public compatibility boundary.
 		_ManualExplorationMapGraphPresenterLogic:SupportRenderTraceIntel("default", party)
 	end
-	@ExecSpace("ClientOnly")
-	method Entity GetRivalMarker(string partyId)
-		-- Returns rival marker for the current caller.
-		return _ManualExplorationMapPresenterLogic:GetRivalMarker(partyId)
-	end
-	@ExecSpace("ClientOnly")
-	method Vector2 GetRivalMarkerPosition(string partyId, string nodeId)
-		-- Returns rival marker position for the current caller.
-		return _ManualExplorationMapViewPolicyLogic:GetRivalMarkerPosition(self.Manual, partyId, nodeId)
-	end
-	@ExecSpace("ClientOnly")
-	method void RenderRivalParties()
+		@ExecSpace("ClientOnly")
+		method void RenderRivalParties()
 		-- Updates client presentation state for render rival parties.
 		if self.Manual == nil or self.Manual.parties == nil then
 			return
@@ -581,16 +537,15 @@ script ManualExplorationUILogic extends Logic
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildRivalDTOs(self.Manual,
 			self.Run ~= nil and (self.Run.runId or "") or "")
 		local counts = _ManualExplorationMapPresenterLogic:RenderRivals(dto, self.RivalSummaryText)
-		log("DE-MANUAL RIVALS_RENDERED users="
-			.. tostring(counts.userCount)
-			.. " generated="
-			.. tostring(counts.generatedCount))
-	end
-	@ExecSpace("ClientOnly")
-	method void AnimateRivalMarkers(table origins)
-		-- Delegates AnimateRivalMarkers while this class preserves its public compatibility boundary.
-		_ManualExplorationRequestPollSupportLogic:SupportAnimateRivalMarkers("default", origins)
-	end
+			log("DE-MANUAL RIVALS_RENDERED users="
+				.. tostring(counts.userCount)
+				.. " generated="
+				.. tostring(counts.generatedCount))
+		end
+		@ExecSpace("ClientOnly")
+		method void AnimateRivalMarkers(table origins)
+			_ManualExplorationRequestPollSupportLogic:SupportAnimateRivalMarkers("default", origins)
+		end
 	@ExecSpace("ClientOnly")
 	method void SetEncounterChoiceButtonsVisible(boolean visible, boolean retreatAvailable)
 		if self.EncounterAttackButton ~= nil and isvalid(self.EncounterAttackButton.Entity) then
@@ -652,9 +607,9 @@ script ManualExplorationUILogic extends Logic
 		return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window")
 	end
 	@ExecSpace("ClientOnly")
-	method void RenderNodeFunctionChoice(table playerParty)
-		-- Delegates the node-function yes/no choice popup to its presenter logic.
-		_ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(self, playerParty)
+		method void RenderNodeFunctionChoice(table playerParty)
+			-- Delegates the node-function yes/no choice popup to its presenter logic.
+			_ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(playerParty)
 	end
 	@ExecSpace("ClientOnly")
 	method void ChooseNodeFunctionChoice(string choice)
@@ -751,9 +706,9 @@ script ManualExplorationUILogic extends Logic
 		-- Advances replay on demand, or executes the ordinary first context action.
 		if self.AutoReplayActive then
 			if self.AutoReplayWaitingForBattle or self.AutoReplayTrace == nil or #self.AutoReplayTrace == 0 then return end
-			self:StopAutoReplayTimer()
-			self:AdvanceAutoReplay()
-			if self.AutoReplayActive and not self.AutoReplayWaitingForBattle then self:StartAutoReplayTimer() end
+			_ManualExplorationEventPresentationSupportLogic:SupportStopAutoReplayTimer("default")
+			_ManualExplorationRequestPollSupportLogic:SupportAdvanceAutoReplay("default")
+			if self.AutoReplayActive and not self.AutoReplayWaitingForBattle then _ManualExplorationEventPresentationSupportLogic:SupportStartAutoReplayTimer("default") end
 			return
 		end
 		if not self.Action1ContextEnabled or self.Action1ContextVisible == false then return end
@@ -919,22 +874,20 @@ script ManualExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PassEventPresentation()
-		-- Handles event pass (Choice 2 or Result dismissal).
-		_ManualExplorationEventPresentationSupportLogic:SupportResolveEventChoice("default", "CHOICE_2")
-	end
-	@ExecSpace("ClientOnly")
-	method void ClearPresentationTimers()
-		-- Delegates ClearPresentationTimers while this class preserves its public compatibility boundary.
-		_ManualExplorationRequestPollSupportLogic:SupportClearPresentationTimers("default")
-	end
-	@ExecSpace("ClientOnly")
-	method void ResetTransientPresentation(string reason)
-		-- Delegates the idempotent cleanup of manual activity and encounter presentation state.
-		_ManualExplorationRequestPollSupportLogic:SupportResetTransientPresentation("default", reason)
-	end
-	@ExecSpace("ClientOnly")
-	method void SetRunInteractionEnabled(boolean enabled)
+		method void PassEventPresentation()
+			-- Handles event pass (Choice 2 or Result dismissal).
+			_ManualExplorationEventPresentationSupportLogic:SupportResolveEventChoice("default", "CHOICE_2")
+		end
+		@ExecSpace("ClientOnly")
+		method void ClearPresentationTimers()
+			_ManualExplorationRequestPollSupportLogic:SupportClearPresentationTimers("default")
+		end
+		@ExecSpace("ClientOnly")
+		method void ResetTransientPresentation(string reason)
+			_ManualExplorationRequestPollSupportLogic:SupportResetTransientPresentation("default", reason)
+		end
+		@ExecSpace("ClientOnly")
+		method void SetRunInteractionEnabled(boolean enabled)
 		-- Locks every map command until one owned request is ready, the local inventory overlay is
 		-- closed, and no node-function choice popup is open. Context actions additionally AND their
 		-- per-action availability mask so a node-function cooldown keeps the button disabled even
@@ -994,11 +947,12 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationRequestPollSupportLogic:SupportSendCommand("default", command, argument)
 	end
 	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
-		_ManualRewardSummaryHandoffLogic:Reset("MANUAL_END_PLAY")
-		_ManualExplorationRequestPollSupportLogic:SupportOnEndPlay("default")
-	end
+		method void OnEndPlay()
+			-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
+			_ManualRewardSummaryHandoffLogic:Reset("MANUAL_END_PLAY")
+			_ManualExplorationRequestPollSupportLogic:SupportOnEndPlay("default")
+			_ManualExplorationViewRegistryLogic:UnregisterView("default", self)
+		end
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnManualRequestResult(UIPresentationEvent event)

@@ -282,4 +282,12 @@ script MutationDifficultyEditUILogic extends Logic
 		log("DE-MUTATION-UI APPLIED dungeon=" .. tostring(self.CurrentDungeonId) .. " score=" .. tostring(_MutationDifficultyPolicyLogic:ComputeTotalScore(cfg)))
 	end
 
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Preserve the user's uncommitted difficulty choices while translating the summary.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
+			and isvalid(self.ScreenRoot) and self.ScreenRoot.EnabledInHierarchy then self:RefreshVisuals() end
+	end
+
 end

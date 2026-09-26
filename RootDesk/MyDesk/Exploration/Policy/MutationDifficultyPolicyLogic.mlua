@@ -93,28 +93,7 @@ script MutationDifficultyPolicyLogic extends Logic
 
 	method string ResolveEncounterDungeonId(string mutationDungeonId, string monsterTier)
 		-- Maps a mutation dungeon and chosen monster tier to the corresponding base dungeon for monster pools.
-		if _MutationCatalogLogic ~= nil then
-			local poolBaseId = _MutationCatalogLogic:GetEncounterPool(mutationDungeonId, monsterTier)
-			if poolBaseId ~= nil and poolBaseId ~= "" then
-				return poolBaseId
-			end
-		end
-		local themePrefix = ""
-		if mutationDungeonId == "DUN_MUT_FOREST" then themePrefix = "FOREST"
-		elseif mutationDungeonId == "DUN_MUT_LAVA" then themePrefix = "LAVA"
-		elseif mutationDungeonId == "DUN_MUT_SNOW" then themePrefix = "SNOW"
-		elseif mutationDungeonId == "DUN_MUT_RUINS" then themePrefix = "RUINS"
-		elseif mutationDungeonId == "DUN_MUT_UNDERWATER" then themePrefix = "UNDERWATER"
-		else themePrefix = "FOREST" end
-
-		local tierCode = "UP"
-		if monsterTier == "LOWER" then tierCode = "LOW"
-		elseif monsterTier == "INTERMEDIATE" then tierCode = "MID"
-		elseif monsterTier == "UPPER" then tierCode = "UP"
-		elseif monsterTier == "HIGHEST" then tierCode = "TOP"
-		end
-
-		return "DUN_" .. tierCode .. "_" .. themePrefix
+		return _MutationCatalogLogic:ResolveEncounterPool(mutationDungeonId, monsterTier)
 	end
 
 	method integer ResolveEncounterGradeOrder(string monsterTier)
@@ -211,8 +190,7 @@ script MutationDifficultyPolicyLogic extends Logic
 		local config = configIn ~= nil and self:NormalizeConfig(configIn) or nil
 		local mutationId = config ~= nil and "MUTATION" or "NONE"
 		return { schemaVersion = 1, id = mutationId, weeklyModifierId = mutationId,
-			displayName = config ~= nil and string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.display_name"),
-				tostring(self:ComputeTotalScore(config)))
+			displayName = config ~= nil and mutationId
 				or _SystemTextCatalogLogic:Get("dungeon.no_mutation"),
 			modifiers = {}, modifierCount = 0,
 			startingSupply = config ~= nil and config.supplyShortage == true and 50

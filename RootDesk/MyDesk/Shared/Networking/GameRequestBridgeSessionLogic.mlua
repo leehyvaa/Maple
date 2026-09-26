@@ -63,7 +63,7 @@ script GameRequestBridgeSessionLogic extends Logic
 			if _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, callerUserId, _UtilLogic:NewGuid()) ~= "OK" then return end
 			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
 			if manager == nil or not manager.LoadSucceeded or not manager.RequestReady then return end
-			_TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()
+				_GameRequestBridgeMakerTestingSupportLogic:ScheduleStartupSmokeAfterLoad()
 		end)
 	end
 
@@ -83,7 +83,7 @@ script GameRequestBridgeSessionLogic extends Logic
 			if kind ~= "MINING" and kind ~= "LOCKPICK" and kind ~= "SPIKE_PATH" and kind ~= "ARROW_DODGE" then return end
 			if grade ~= "LOWER" and grade ~= "MIDDLE" and grade ~= "UPPER" and grade ~= "HIGHEST" then return end
 			if theme ~= "FOREST" and theme ~= "RUINS" then return end
-			local payloadJson = _TestingFixtureRunnerLogic:BuildMiniGameTestPreview(kind, primary, sense, grade, theme)
+				local payloadJson = _GameRequestBridgeMakerTestingSupportLogic:BuildMiniGameTestPreview(kind, primary, sense, grade, theme)
 			if payloadJson == "" then return end
 			bridge:SendMiniGameTestPreview(requestId, payloadJson, callerUserId)
 		end)

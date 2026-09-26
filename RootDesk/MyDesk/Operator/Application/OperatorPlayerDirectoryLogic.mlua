@@ -4,6 +4,34 @@ script OperatorPlayerDirectoryLogic extends Logic
 	property table Queries = {}
 	property table PendingSummaries = {}
 	property table NextScanAt = {}
+	property number CleanupAge = 0
+
+	@ExecSpace("ServerOnly")
+	method void ReleaseUser(string userId)
+		-- Cancel a read projection without removing queued durable summary writes.
+		self.Queries[userId], self.NextScanAt[userId] = nil, nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SweepQueries(number delta)
+		-- Retain reusable sorted pages only while their query is recently active.
+		self.CleanupAge += math.max(0, delta)
+		if self.CleanupAge < 10 then return end
+		self.CleanupAge = 0
+		for userId, query in pairs(self.Queries) do
+			if (query.expires or 0) <= _UtilLogic.ElapsedSeconds then self:ReleaseUser(userId) end
+		end
+		for userId, deadline in pairs(self.NextScanAt) do
+			if self.Queries[userId] == nil and deadline <= _UtilLogic.ElapsedSeconds then self.NextScanAt[userId] = nil end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release transient account-list pages at the world lifecycle boundary.
+		self.Queries, self.NextScanAt = {}, {}
+		self.CleanupAge = 0
+	end
 
 	@ExecSpace("ServerOnly")
 	method boolean Allowed(string userId)
@@ -201,6 +229,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 		pcall(function() observation = _DiagnosticLogLogic:FindStorageReadObservation(pages) end)
 		local consumed, steps = 0, 0
 		while consumed < budget and steps < 40 do
+			if self.Queries[query.actorUserId] ~= query then return end
 			steps = steps + 1
 			local items = pages:GetCurrentPageDatas()
 			if query.offset > #items then
@@ -210,6 +239,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 				if code ~= 0 then query.failures = query.failures + 1 query.complete = false return end
 				pages:MoveToNextPageAndWait()
+				if self.Queries[query.actorUserId] ~= query then return end
 				query.offset = 1
 				items = pages:GetCurrentPageDatas()
 			end
@@ -220,6 +250,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 			if _OperatorInspectionPolicyLogic:IsProfileCode(id) then
 				consumed = consumed + 1
 				local read = _OperatorAccountReadAdapterLogic:ReadDomains(id)
+				if self.Queries[query.actorUserId] ~= query then return end
 				if not read.ok then
 					if read.code == "TARGET_NOT_VERIFIED" then query.skipped = (query.skipped or 0) + 1
 					else query.failures = query.failures + 1 end
@@ -260,6 +291,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 		if now < (self.NextScanAt[userId] or 0) then return { ok = false, code = "RATE_LIMITED" } end
 		local signature = self:QuerySignature(request)
 		local query = self.Queries[userId]
+		if query ~= nil and (query.expires or 0) <= now then self:ReleaseUser(userId) query = nil end
 		local cursor = request.cursor or ""
 		local pageStart = 1
 		local continuingPage = string.sub(cursor, 1, 5) == "PAGE:"
@@ -268,10 +300,12 @@ script OperatorPlayerDirectoryLogic extends Logic
 			if cursor ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			query = { snapshotId = _UtilLogic:NewGuid(), signature = signature, request = request, matches = {}, offset = 1,
 				discovered = 0, verified = 0, failures = 0, complete = false, sorted = false, truncated = false,
-				startedAt = _UtcSchedulePolicyLogic:NowUtcMs(), actorUserId = userId }
+				startedAt = _UtcSchedulePolicyLogic:NowUtcMs(), actorUserId = userId, expires = now + 600 }
+			self.Queries[userId] = query
 			if request.searchField == "profileCode" and request.searchValue ~= nil and request.searchValue ~= "" then
 				if not _OperatorInspectionPolicyLogic:IsProfileCode(request.searchValue) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
 				local read = _OperatorAccountReadAdapterLogic:ReadDomains(request.searchValue)
+				if self.Queries[userId] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 				query.discovered = 1
 				query.complete = true
 				query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs()
@@ -282,11 +316,13 @@ script OperatorPlayerDirectoryLogic extends Logic
 				elseif read.code ~= "TARGET_NOT_VERIFIED" then query.failures = 1 end
 			else
 				local listing = _SharedStorageLogic:ReadAccountDirectoryPages()
-				if listing.code ~= 0 or listing.pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = listing.code } end
+				if self.Queries[userId] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+				if listing.code ~= 0 or listing.pages == nil then
+					self:ReleaseUser(userId) return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = listing.code }
+				end
 				query.pages = listing.pages
 				self:ScanBudget(query, 8)
 			end
-			self.Queries[userId] = query
 		elseif not self:Allowed(userId) then
 			self.Queries[userId] = nil
 			return { ok = false, code = "OPERATOR_FORBIDDEN" }
@@ -301,6 +337,8 @@ script OperatorPlayerDirectoryLogic extends Logic
 		else
 			return { ok = false, code = "SNAPSHOT_EXPIRED" }
 		end
+		if self.Queries[userId] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+		query.expires = _UtilLogic.ElapsedSeconds + 600
 		if #query.matches >= 4000 and not query.complete then
 			query.truncated = true
 			query.complete = true
@@ -311,6 +349,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 			self:SortMatches(query.matches, stored.sortField or "profileCode", stored.sortDirection or "asc")
 			query.sorted = true
 		end
+		if query.complete then query.pages = nil end
 		self.NextScanAt[userId] = now + 2
 		if not self:Allowed(userId) then self.Queries[userId] = nil return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local rows = {}
@@ -340,6 +379,8 @@ script OperatorPlayerDirectoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
+		-- Expire read cursors independently of the existing deferred summary-write cadence.
+		self:SweepQueries(delta)
 		self._T.summaryAge = (self._T.summaryAge or 0) + delta
 		if self._T.summaryAge < 60 or self._T.summaryBusy then return end
 		self._T.summaryAge = 0

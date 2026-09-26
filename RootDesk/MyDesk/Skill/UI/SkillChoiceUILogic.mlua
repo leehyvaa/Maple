@@ -160,10 +160,17 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnBeginPlay()
-		-- Initializes skill choice ui logic and its owned runtime resources.
-		self:InitializeModeHandlers()
-		self:BindRetirementButtons()
+		method void OnBeginPlay()
+			-- Initializes skill choice ui logic and its owned runtime resources.
+			self:InitializeModeHandlers()
+			_SkillChoicePresentationSinkLogic:RegisterHandlers({
+				isLevelUpSummaryOpen = function()
+					return isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self.Mode == "LEVEL_UP_SUMMARY"
+				end,
+				openLevelUpSummary = function(payload) self:OpenLevelUpSummary(payload) end,
+				openSkillChoice = function(payload) self:Open(payload) end
+			})
+			self:BindRetirementButtons()
 		self.Handlers = {}
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.general = self.GeneralButton.Entity:ConnectEvent(ButtonClickEvent, self.OnGeneral)
@@ -913,9 +920,10 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		-- Releases retirement button subscriptions and the shared popup resources.
-		for _, record in ipairs(self.RetirementHandlers) do
+		method void OnEndPlay()
+			-- Releases retirement button subscriptions and the shared popup resources.
+			_SkillChoicePresentationSinkLogic:RegisterHandlers(nil)
+			for _, record in ipairs(self.RetirementHandlers) do
 			if isvalid(record.entity) then record.entity:DisconnectEvent(ButtonClickEvent, record.eventHandler) end
 		end
 		self.RetirementHandlers = {}

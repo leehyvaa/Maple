@@ -243,11 +243,15 @@ script WarehouseItemDialogLogic extends Logic
 		if self.Mode == "USE" then
 			local slot = self:ResolveUseSlot()
 			if slot == nil or slot.usable ~= true then self:Select(self.SelectedIndex); return end
-			message = string.format(self:Copy("use_question"),view:CharacterNameById(self.TargetCharacterId),slot.name or self.PendingItemId)
+				message = string.format(self:Copy("use_question"),
+					_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(view.Snapshot, self.TargetCharacterId),
+					slot.name or self.PendingItemId)
 		else
 			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(view.Snapshot,self.PendingItemId)
 			if owner == "" or owner == self.TargetCharacterId then self:Commit(); return end
-			message = string.format(self:Copy("swap_question"),view:CharacterNameById(owner),view:CharacterNameById(self.TargetCharacterId))
+				message = string.format(self:Copy("swap_question"),
+					_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(view.Snapshot, owner),
+					_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(view.Snapshot, self.TargetCharacterId))
 		end
 		self.Stage = "CONFIRM"
 		self:Control("Picker").Enable = false

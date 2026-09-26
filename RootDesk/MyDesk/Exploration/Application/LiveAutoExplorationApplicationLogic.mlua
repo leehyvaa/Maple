@@ -32,7 +32,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if not session.ok then return session end
 		local saved = nil
 		if _LiveExplorationCheckpointStorageLogic ~= nil then
-			saved = _LiveExplorationCheckpointStorageLogic:InitializeSession(owner, job, frozen, session)
+			local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			local bufferExplorationEnabled = coordinator ~= nil and coordinator.BufferExplorationEnabled == true
+			saved = _LiveExplorationCheckpointStorageLogic:InitializeSession(owner, job, frozen, session, bufferExplorationEnabled)
 		else
 			saved = { ok = true, code = "OK", reference = { prefix = "checkpoint:live", count = 1, bytes = 1 } }
 		end
@@ -53,7 +55,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	method table SaveJournalSession(Entity owner, table session, table reference, table frozen)
 		-- Preserve the public entry point while the session storage implementation lives in LiveExplorationCheckpointStorageLogic.
 		if _LiveExplorationCheckpointStorageLogic ~= nil then
-			return _LiveExplorationCheckpointStorageLogic:SaveJournalSession(owner, session, reference, frozen)
+			local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			return _LiveExplorationCheckpointStorageLogic:SaveJournalSession(owner, session, reference, frozen, nil,
+				coordinator ~= nil and coordinator.BufferExplorationEnabled == true)
 		end
 		return { ok = true, code = "OK" }
 	end
@@ -62,7 +66,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	method table SaveSession(Entity owner, table session)
 		-- Preserve the public entry point while the session storage implementation lives in LiveExplorationCheckpointStorageLogic.
 		if _LiveExplorationCheckpointStorageLogic ~= nil then
-			return _LiveExplorationCheckpointStorageLogic:SaveSession(owner, session)
+			local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			return _LiveExplorationCheckpointStorageLogic:SaveSession(owner, session,
+				coordinator ~= nil and coordinator.BufferExplorationEnabled == true)
 		end
 		return { ok = true, code = "OK" }
 	end
@@ -71,7 +77,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	method table PrepareSession(Entity owner, table session)
 		-- Preserve the public entry point while the session storage implementation lives in LiveExplorationCheckpointStorageLogic.
 		if _LiveExplorationCheckpointStorageLogic ~= nil then
-			return _LiveExplorationCheckpointStorageLogic:PrepareSession(owner, session)
+			local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			return _LiveExplorationCheckpointStorageLogic:PrepareSession(owner, session,
+				coordinator ~= nil and coordinator.BufferExplorationEnabled == true)
 		end
 		return { ok = true, code = "OK", value = session }
 	end
@@ -86,10 +94,12 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SaveSessionForJob(Entity owner, table session, table data, table job)
+	method table SaveSessionForJob(Entity owner, table session, table data, table job, table journalContext)
 		-- Preserve the public entry point while the session storage implementation lives in LiveExplorationCheckpointStorageLogic.
 		if _LiveExplorationCheckpointStorageLogic ~= nil then
-			return _LiveExplorationCheckpointStorageLogic:SaveSessionForJob(owner, session, data, job)
+			local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			return _LiveExplorationCheckpointStorageLogic:SaveSessionForJob(owner, session, data, job, journalContext,
+				coordinator ~= nil and coordinator.BufferExplorationEnabled == true)
 		end
 		return { ok = true, code = "OK" }
 	end
@@ -145,7 +155,13 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	method table LoadSession(Entity owner, table job)
 		-- Preserve the public entry point while the session storage implementation lives in LiveExplorationCheckpointStorageLogic.
 		if _LiveExplorationCheckpointStorageLogic ~= nil then
-			return _LiveExplorationCheckpointStorageLogic:LoadSession(owner, job)
+			local pending = owner:GetComponent("script.PendingJobComponent")
+			local readContext = pending ~= nil and pending:GetCheckpointReadContext(job.jobId, job.liveCheckpoint) or nil
+			local loaded = _LiveExplorationCheckpointStorageLogic:LoadSession(owner, job, readContext)
+			if loaded.ok and pending ~= nil and loaded.cacheValue ~= nil then
+				pending:PublishCheckpointSession(job.jobId, job.liveCheckpoint, loaded.cacheValue, false)
+			end
+			return loaded
 		end
 		return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
 	end
@@ -154,7 +170,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	method void DeleteSession(Entity owner, table job)
 		-- Preserve the public entry point while the session storage implementation lives in LiveExplorationCheckpointStorageLogic.
 		if _LiveExplorationCheckpointStorageLogic ~= nil then
-			_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, job)
+			local pending = owner:GetComponent("script.PendingJobComponent")
+			local readContext = pending ~= nil and pending:GetCheckpointReadContext(job.jobId, job.liveCheckpoint) or nil
+			_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, job, readContext)
 		end
 	end
 
@@ -267,8 +285,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 				end
 				return _ExplorationResultCodecLogic:Failure("JOB_NOT_FOUND", "", expectedVersion)
 			end
-			local ephemeral = pending.IsEphemeralAutoHeader ~= nil and pending:IsEphemeralAutoHeader(headerJob)
-			local runtime = ephemeral and pending:GetEphemeralAutoRuntime(jobId) or nil
+				local ephemeral = _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(headerJob)
+				local runtime = ephemeral and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending, jobId) or nil
 			if ephemeral and runtime == nil then
 				if headerJob.state == "SETTLEMENT" and type(headerJob.result) == "table"
 					and headerJob.result.status == "COMPLETE" then
@@ -392,9 +410,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			log("DE-AUTO LIVE_BUFFERED command=" .. command .. " run=" .. jobId .. " version=" .. tostring(job.version))
 			return self:Response(owner, job, session)
 		end
-			local preparedOwnerJson, unpublishedReplay, unpublishedFixed, unpublishedRecord = nil, nil, nil, nil
+			local preparedOwnerJson, unpublishedReplay, unpublishedFixed, unpublishedRecord, nextJournalContext = nil, nil, nil, nil, nil
 			if command ~= "AUTO_TAKEOVER" then
-				local saved = self:SaveSessionForJob(owner, session, data, job)
+				local saved = self:SaveSessionForJob(owner, session, data, job, pending:GetJournalCodecContext(job.jobId))
 				if not saved.ok then
 					_PersistenceUnitOfWorkLogic:Rollback(work)
 					return _ExplorationResultCodecLogic:Failure(saved.code, "", previousVersion)
@@ -404,6 +422,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 				unpublishedReplay = saved.unpublishedReplay
 				unpublishedFixed = saved.unpublishedFixed
 				unpublishedRecord = saved.unpublishedRecord
+				nextJournalContext = saved.nextJournalContext
 			end
 			-- The bounded candidate above already encoded this exact final draft. No intervening mutation.
 			if preparedOwnerJson ~= nil then pending:RestorePayload(preparedOwnerJson)
@@ -435,8 +454,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 				return _ExplorationResultCodecLogic:Failure("SAVE_FAILED", "", expectedVersion)
 			end
 		-- A reservation may flush earlier buffered progress inside the coordinator. Keep its confirmed binding.
-		if command ~= "AUTO_TAKEOVER" then
-			pending:PublishCheckpointSession(job.jobId, job.liveCheckpoint, session, false)
+			if command ~= "AUTO_TAKEOVER" then
+				pending:PublishCheckpointSession(job.jobId, job.liveCheckpoint, session, false)
+				if nextJournalContext ~= nil then pending:SetJournalCodecContext(job.jobId, nextJournalContext) end
 			if oldReference.kind == nil and oldReference.prefix ~= job.liveCheckpoint.prefix then
 				_ExplorationCheckpointStorageLogic:Delete(owner, oldReference)
 			end
@@ -461,7 +481,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if persistedActive == nil or (persistedActive.state ~= "NONE" and persistedActive.state ~= "CLAIMED") then
 			return _ExplorationResultCodecLogic:Failure("ACTIVE_RUN_EXISTS", "", job.version)
 		end
-		local runtime = pending:GetEphemeralAutoRuntime(job.jobId)
+			local runtime = _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending, job.jobId)
 		if runtime == nil or runtime.job ~= job or runtime.session ~= session then
 			return _ExplorationResultCodecLogic:Failure("EPHEMERAL_RUNTIME_MISMATCH", "", job.version)
 		end
@@ -536,7 +556,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_TAKEOVER_RUNTIME_PUBLISH_FAILED")
 			return _ExplorationResultCodecLogic:Failure("RUNTIME_PUBLISH_FAILED", "", active.version)
 		end
-		pending:RemoveEphemeralAutoRuntime(job.jobId)
+			_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending, job.jobId)
 		log("DE-EPHEMERAL TAKEOVER_COMMITTED run=" .. job.jobId .. " version=" .. tostring(active.version))
 		return _ExplorationResultCodecLogic:Result(runState:Success(active.run, active.version, true))
 	end
@@ -544,7 +564,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table TakeOver(Entity owner, PendingJobComponent pending, table data, table job, table session, string clientActionId)
 			-- Atomically transfers the existing expedition and locks; entry energy and rewards are untouched.
-			if job.storageModel == "EPHEMERAL_RUN_V1" and pending.GetEphemeralAutoRuntime ~= nil then
+				if job.storageModel == "EPHEMERAL_RUN_V1" then
 				return self:TakeOverEphemeral(owner, pending, data, job, session, clientActionId)
 			end
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
@@ -666,9 +686,10 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		job.version += 1
 		data.dataVersion += 1
 		pending:ReplaceData(data)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "AUTO_CARGO_RECOVERY", forceSave = false })
-		if not committed.ok then return committed end
-		pending:PublishCheckpointSession(job.jobId, job.liveCheckpoint, _AsyncSnapshotLogic:CopyValue(session), false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "AUTO_CARGO_RECOVERY", forceSave = false })
+			if not committed.ok then return committed end
+			pending:PublishCheckpointSession(job.jobId, job.liveCheckpoint, _AsyncSnapshotLogic:CopyValue(session), false)
+			if saved.nextJournalContext ~= nil then pending:SetJournalCodecContext(job.jobId, saved.nextJournalContext) end
 		if oldReference.kind == nil and oldReference.prefix ~= job.liveCheckpoint.prefix then
 			_ExplorationCheckpointStorageLogic:Delete(owner, oldReference)
 		end

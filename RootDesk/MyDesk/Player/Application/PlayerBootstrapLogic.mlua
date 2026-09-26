@@ -44,7 +44,7 @@ script PlayerBootstrapLogic extends Logic
 		end
 		local pendingData = pending:CreateWorkingCopy()
 		for _, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
-			if pending.IsEphemeralAutoHeader ~= nil and pending:IsEphemeralAutoHeader(job)
+				if _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(job)
 				and (job.settlementDraftStorageKey or "") ~= "" and job.state ~= "SETTLEMENT" then
 				local result = _ExplorationSettlementApplicationLogic:ClaimAuto(owner, job.snapshot.squadId, job.jobId,
 					"login-settle:" .. job.jobId)
@@ -69,8 +69,7 @@ script PlayerBootstrapLogic extends Logic
 			manager:FailLoad("EPHEMERAL_LOGIN_MANUAL_CLEANUP_FAILED")
 			return
 		end
-		local autoCleanup = pending.PrepareEphemeralDisconnectAbandon ~= nil
-			and pending:PrepareEphemeralDisconnectAbandon() or { ok = true, changed = false, removed = {} }
+			local autoCleanup = _PendingJobSupportLogic:SupportPrepareEphemeralDisconnectAbandon(pending)
 		if not autoCleanup.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(work)
 			manager:FailLoad("EPHEMERAL_LOGIN_AUTO_CLEANUP_FAILED")
@@ -113,9 +112,15 @@ script PlayerBootstrapLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnUserLeave(UserLeaveEvent event)
 		-- UserLeaveEvent keeps the Player Entity alive until this handler returns.
+		_DialogFlowLogic:Cancel(event.UserId)
+		_OperatorPlayerDetailLogic:ReleaseUser(event.UserId)
+		_OperatorPlayerDirectoryLogic:ReleaseUser(event.UserId)
 		local playerEntity = _UserService:GetUserEntityByUserId(event.UserId)
 		if not isvalid(playerEntity) then
 			return
+		end
+		if playerEntity.PlayerComponent ~= nil then
+			_OperatorAccountAuditStorageLogic:ReleaseProfile(playerEntity.PlayerComponent.ProfileCode)
 		end
 		_PlayerRequestBridgeBootstrapSupportLogic:Release(playerEntity)
 		local coordinator = playerEntity:GetComponent("script.PlayerSaveCoordinatorComponent")

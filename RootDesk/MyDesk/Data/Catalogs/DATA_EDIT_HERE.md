@@ -119,6 +119,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 수동 전환 버튼과 자동 진행 상태 문구는 `LocaleAdventureData.csv`의 `ui.auto.takeover`·`ui.auto.takeover_pending`·`ui.auto.live_running` 및 `ContentLocaleKeys.csv`가 소유합니다. 새 자동 진행의 요청·복구 간격은 현재 `LiveAutoExplorationUILogic`과 `LiveAutoExplorationApplicationLogic` 코드에 있으며, 기존 `UIPresentationRuleData`의 완료 리플레이 간격과 구분합니다.
 
+상점 문구의 기존 예외인 개척 패키지(`CASH_STARTER_WEAPON`)는 일반 `shop.product.*` 대신 실제 `ShopUILogic.ProductCopy`의 `ui.shop.starter.*` 이름·지급 안내·구매 가능/구매 완료 설명을 함께 유지한다. 검사기는 양쪽 구매 상태 키를 모두 요구하며 다른 상품의 일반 키 규칙은 바꾸지 않는다.
+
 ## 계수 자원 원장 — 새 아이템 추가·상점 등록·복구
 
 세는 자원은 전부 `ResourceLedgerData.csv` 한 표에 있습니다. 예전에는 지갑 재화 표와 창고 아이템 표가 따로 있었고 메소(골드)는 어느 표에도 없었기 때문에, 기능마다 "이 ID가 어느 통에 들어가는지"를 다시 판단해야 했고 틀려도 조용히 넘어갔습니다. 지금은 원장이 그 답을 소유하고, 기능은 ID와 수량만 씁니다.
@@ -231,6 +233,9 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 같은 표의 `BASIS_POINTS_FULL=10000`, `PERCENT_FULL=100`은 저장 payload와 계산 단위를 설명하는 고정 스키마 행입니다. `minValue=maxValue`로 잠겨 있으며 밸런스 조정 대상이 아닙니다. 확률을 바꿀 때는 이 두 행이 아니라 의미가 붙은 `*_BP`, `*_PERCENT`, `*_RATE` 행을 수정합니다.
 
 ## 안전하게 수정하는 규칙
+
+- Locale CSV의 쉼표·따옴표·줄바꿈이 들어간 셀은 CSV 인용 규칙을 지킨다. 다중행 키를 삭제할 때는 논리 행 전체를 삭제하며 남은 번역 줄을 방치하지 않는다. 도메인 표는 `Key.localeCompare(..., "en")` 기준으로 정렬하고 문구 값은 보존한다.
+- `LocalizedUIBindingData.csv`는 현재 UIBuilder 엔티티 경로와 맞춘다. 위젯을 이동하면 경로를 갱신하고, 실제로 제거된 위젯의 바인딩은 제거한다. 생성 문구 키 삭제 전에는 코드·UI·카탈로그 참조가 모두 없는지 확인한다. `support.discord.*` 문구는 `LocaleOperationsData.csv`가 소유한다.
 
 1. `*Id`, `*Key`, `alias`는 저장 데이터와 다른 CSV가 참조하는 영구 식별자입니다. 출시 후 이름을 바꾸거나 다른 의미로 재사용하지 않습니다.
 2. 화면에 보이는 이름은 `displayName`이나 해당 도메인의 `Locale*Data`를 고치고 ID는 유지합니다.

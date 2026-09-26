@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script UIScreenOverlayOwnerLogic extends Logic
 
 	property string PreviousLayer = ""
@@ -8,7 +8,7 @@ script UIScreenOverlayOwnerLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string ResolveModalRootPath(string screen)
 		-- Preserves the overlay-owner API while delegating canonical path ownership to the registry.
-		return _UIScreenStateLogic:ResolveModalRootPath(screen)
+		return _UIScreenRegistryLogic:ResolveModalRootPath(screen)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -35,7 +35,7 @@ script UIScreenOverlayOwnerLogic extends Logic
 		self.PreviousLayer, self.PreviousScreen, self.HasPreviousOwner = "", "", false
 		_UIScreenStateLogic:HideModalRoots()
 		if layer == "BASE" then _UIScreenStateLogic:ForceBase(screen ~= "" and screen or "HOME") return end
-		local rootPath = _UIScreenStateLogic:ResolveModalRootPath(screen)
+		local rootPath = _UIScreenRegistryLogic:ResolveModalRootPath(screen)
 		if layer == "MODAL" and rootPath ~= "" then
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen = "MODAL", screen
 			_UIScreenStateLogic:SetEnabled(rootPath, true)
