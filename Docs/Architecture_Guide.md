@@ -2,6 +2,8 @@
 
 ## 라이브 콘텐츠 확장 경계 (2026-09-23)
 
+`MutationCatalogLogic`은 `MutationDungeonData`를 읽지 못하거나 행이 없으면 `DE-DATA MUTATION_CATALOG_MISSING`을 기록하고 준비 실패를 반환한다. 하네스를 위해 제품 코드에 던전 5개를 합성하던 `LoadCanonicalFallback`은 제거했다. 호스트 회귀가 실제 `Mutation*Data.csv`를 주입하며 정상 콘텐츠의 수치·표시 문구는 CSV를 따른다.
+
 던전 추가는 `master/live_dungeon_catalog.json`에 지원된 등급·그래프를 재사용해 행을 넣는다. `master/dungeons.json`은 옛 reference라 생성기가 읽지 않는다. 몬스터와 대표 일반 스킬은 1:1이고 개수 리터럴로 막지 않는다. 고유 스킬은 `familyId`가 소유 식별자이고 `behaviorKey`가 전투 분기이며 계열은 5단계다. 구형 이관은 `SkillCompatibilityCatalogLogic`과 `SkillLegacyPoolData`의 고정 후보만 사용한다. ALIAS는 대상 행이 있어야 하며 순환과 분류 불일치는 거절한다. 저장된 dungeonId를 카탈로그가 모르면 `ConfigureDungeonSession`이 원본 run을 유지한 채 `CONTENT_REFERENCE_UNRESOLVED`를 반환한다. 목록에 없는 비어 있지 않은 스킬 ID는 `CONTENT_REFERENCE_UNRESOLVED`로 로드를 멈추고 앞 대원을 저장하지 않는다. 소모품 사용은 `ItemUseCatalogLogic`이 기존 정책을 가리키고, 숙련의 돌과 같은 MASTERY는 `UseMasteryItem`이 요청한 itemId만 차감한다. 장비 옵션은 `EquipmentOptionContractLogic`이 전투·탐험 소비 계약을 로딩 때 검사한다. `STATUS_DURATION_REDUCTION_RATE`는 전체 상태이상 지속시간 감소이므로 value만 필수이며 status를 요구하지 않는다. `ENVIRONMENT_DAMAGE_RATE`의 theme은 선택값으로, 생략하면 모든 환경에 적용하고 지정하면 알려진 테마인지 검사한다. 진행 중 탐험의 자동→수동 인계는 저장된 시작 버전을 유지하고, 버전이 없으면 `LEGACY_UNKNOWN`이다. 미지원 `patchPolicyId`와 nil이 아닌 비문자열 policy는 배치 버전 유무와 무관하게 `MigrateToCurrent`가 저장 전에 거절한다. 구형 `nodeLayoutVersion` 부재와 빈/`LEGACY_UNKNOWN` 정책의 `layoutRecoveryRequired` 이관은 유지한다. 이 절의 검증은 호스트 회귀이며 Maker 빌드·배포 검증이 아니다.
 
 ## 문의 접수 경계 (2026-09-20)
@@ -1159,6 +1161,10 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 문의 근거 수집은 기존 `OperatorAccountInspectionLogic.Case*`에 모아 Application 간 호출과 Bridge 역참조를 피한다. `SupportCaseReplayLogic`/`SupportCaseMarketLogic`은 읽기 파사드이며 수동 아카이브 검증은 `DungeonExplorationRulesSupportLogic.ValidateManualReplayArchive`를 공유한다. 기존 `ExplorationSettlementApplicationLogic.ValidateManualReplayArchive`는 이 규칙에 위임한다.
 
 ## 라이브 운영 조회·분석 경계 (2026-09-21)
+
+계정 내보내기 권한은 `OperatorDataExplorerLogic.ExportAccount`의 읽기 전후 검사와 `ExportPart`의 매 요청 검사로 공통 강제한다. `GameRequestBridgeFeatureLogic`의 화면 RPC도 이 경계를 통과하며, 자기 플레이어 인증만으로 다른 계정 데이터를 내보낼 수 없다. 게시 명부의 활성 `ACCOUNT_READ` 권한(운영자 및 위임된 READ 역할)을 요구하고, 회수·만료·명부 읽기 실패 시 `CAPABILITY_FORBIDDEN`과 함께 호출자의 내보내기 캐시를 제거한다. 기존 Maker 개발 권한과 조사 자료의 필드 범위는 유지한다.
+
+서버의 임시 보관 수명: `SharedStorageLogic.LastKnownGood`는 최근 정상 읽기·쓰기 순서로 최대 256개, 키와 값 문자열 합계 2MiB를 보관한다. 초과 항목을 축출해도 영구 데이터는 바뀌지 않으며, 캐시가 없는 읽기 실패는 기존 실패 응답을 반환한다. `DialogFlowLogic`의 대화 상태는 완료·취소뿐 아니라 `PlayerBootstrapLogic.OnUserLeave`에서도 제거한다. `OperatorPlayerDetailLogic`의 계정 상세 스냅샷은 생성 후 120초, `OperatorPlayerDirectoryLogic`과 `OperatorAccountAuditStorageLogic`의 조회 커서는 마지막 사용 후 600초가 지나면 무효화하며, 10초 간격의 메모리 정리에서 회수한다. 퇴장과 `OnEndPlay`에서도 해당 조회를 제거한다. 감사 조회는 마지막 결과 페이지를 반환한 즉시 전체 조회를 제거하고, 계정 목록은 정렬된 페이지 재사용 기간 동안 결과만 보관하며 완료된 네이티브 페이지 객체는 해제한다. 읽기 대기 중 취소된 조회는 늦은 응답으로 재등록하지 않는다. 만료 정리에는 DataStorage 호출이 없고 퇴장 저장은 기존 `UserLeaveEvent` 경로를 유지한다.
 
 `OperatorDataExplorerLogic`은 공식 사용자 저장소 페이지 API와 13개 도메인 읽기 허용 목록을 사용한다. `OperatorInspectionPolicyLogic`의 순수 형식 검증을 기존 계정 조회와 공유하고 네이티브 저장 접근은 `SharedStorageLogic`의 제한된 포트를 거친다. `OperatorCaseManagementLogic`·`OperatorBulkMailLogic`·`OperatorRestrictionLogic`은 별도 운영 저장소의 사건, 고정 우편 작업, 공유 게임 정책을 CAS로 갱신한다. `OperatorCommandLogic.ManageRole`은 활성 보안 관리자 권한과 최신 운영자 명부를 확인하고 ProfileCode를 대상으로 역할을 지정한다. 기존 서버 허용 목록·시도/결과 감사를 공통 진입점으로 유지한다. `OperationsAdminUI`는 1840×1000 기준 L 화면(Blue Soft Volume)으로 계정 표 5행과 업무별 폼 실행을 제공하며, `OperatorOperationLogic.Resume`은 승인 작업 재개(`RequestResumeOperatorOperation`, RPC 158)와 영수증 조정을 소유해 대상 계정 경계에서 멱등성을 보장한다.
 

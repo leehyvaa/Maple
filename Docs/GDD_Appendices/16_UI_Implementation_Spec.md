@@ -13,6 +13,14 @@
 
 ## 1. UI 기술 경계
 
+### 언어 변경 시 편집 상태 보존 (2026-09-26)
+
+`EngravingInheritanceUILogic`, `MutationDifficultyEditUILogic`, `StarterWeaponUILogic`, `SupportInquiryUILogic`, `SkillShowcaseUILogic`은 LocalPlayer의 `LOCALIZATION / LOCALE_CHANGED` 이벤트를 ClientOnly로 받아 열린 화면의 문구를 다시 그린다. 언어 변경만으로 선택·난이도 설정·문의 초안·전송 대기·수령 확인 상태를 초기화하거나 스킬 시연을 재시작하지 않는다. 정적 문구 연결은 현재 엔티티 경로를 사용하는 `LocalizedUIBindingData.csv`가 소유한다. 이 경로의 Maker 런타임 검증은 격리 환경 확보 후 별도로 수행한다.
+
+서버의 `ManualExplorationProjectionPolicyLogic.ProjectClientCombatDefeat`는 이름이 없는 대원의 `displayName`을 생략한다. 서버에서 `_PresentationCopyCatalogLogic`을 호출하지 않으며, `ManualCombatOutcomePresenterLogic.InjuryText`가 클라이언트에서 `ui.manual.projection.member_fallback`을 해석한다. 이름·부상·신규 여부의 기존 DTO 의미는 유지한다.
+
+`MutationDifficultyPolicyLogic.BuildEnvironmentMutation`도 서버에서 번역하지 않는다. 변이 식별자와 기존 `environment.mutationDifficulty`를 유지하고, 지도 표시 및 detail render signature는 ClientOnly `ManualExplorationMapViewPolicyLogic.MutationName`으로 점수 포함 문구를 해석한다. 저장된 난이도·보상 계수는 이 표시 과정에서 변경하지 않는다.
+
 ### 전투·모션 경로 정리 (2026-09-20)
 
 배치 전투만 현재 전투 표시를 소유한다. 구형 수평 전투 actor·HP·효과·조작 UI와 dispatcher는 제거했으며, `DamageNumberPresenterLogic`의 메이플 데미지 스킨과 `ExpeditionReplayCueSupportLogic:PlayMonsterSfx`의 리소스 음향 처리는 유지한다. 서버 결과를 재계산하지 않는다. 충돌 대기열이 마지막 피해·HP·피격·사망을 소비한 뒤 종료를 시작하고, 종료가 시작된 후 늦게 도착한 cue는 보드를 다시 갱신하지 않는다. 완료 뒤 화면 전환 타이머를 만들지 못하면 동일한 전환 함수를 즉시 실행한다.
@@ -303,7 +311,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 | 몬스터 공격력 | 없음 / +20% / +40% / +80% | 0 / 1 / 2 / 3 |
 | 라이벌 강화 | 라이벌 전투력 +25%·속도 +1 | +2 |
 
-보상 계수는 점수당 경험치 +5%·드롭률 +3%·메소 +4%다. 몬스터 등급·제약·스탯 옵션 라벨과 요약 문구는 현재 코드(`MutationDifficultyPolicyLogic`·`MutationDifficultyEditUILogic`)에 있으며, 문구를 바꾸려면 두 Logic과 이 표를 함께 갱신한다. 이 문구들은 [부록 19](19_mLua_Coding_Convention.md)의 "화면 문구 = LocaleDataSet" 규칙에는 아직 맞지 않는다.
+보상 계수는 점수당 경험치 +5%·드롭률 +3%·메소 +4%다. 몬스터 등급·제약·스탯 옵션 라벨과 요약 문구는 `LocaleAdventureData.csv`의 `ui.manual.mutation.*` 키를 사용한다. `MutationDifficultyPolicyLogic`·`MutationDifficultyEditUILogic`은 `_PresentationCopyCatalogLogic:Text`로 현재 언어의 문구를 해석하며, 문구 변경 시 LocaleDataSet과 `ContentLocaleKeys.csv`를 함께 유지한다.
 
 ## 5. 편성 UI
 

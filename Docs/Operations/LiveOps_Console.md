@@ -14,13 +14,15 @@
 
 ## 조회·분석 계약
 
+계정 내보내기는 서버의 `OperatorDataExplorerLogic.ExportAccount`에서 대상 DB를 읽기 전과 읽은 후에 `ACCOUNT_READ` 권한을 확인하고, `ExportPart`도 매 조각 요청마다 같은 권한을 확인한다. 화면 RPC·`accounts` 명령·아카이브 작업에 공통 적용된다. 게시 환경에서는 활성 운영자 명부의 운영자 또는 계정 조회 권한을 위임받은 역할(`READ` 포함)만 허용한다. 일반 사용자·만료/비활성 명부·명부 조회 실패는 거절하고, 권한이 회수되면 해당 호출자의 캐시된 내보내기도 폐기한다. 조각은 생성한 호출자에게만 반환한다. 기존 Maker 개발용 권한 정책은 유지한다.
+
 공식 `DataStorageService.GetUserDataStoragePagesAndWait` → `UserDataStoragePages.GetCurrentPageDatas` → `LoadNextPageAndWait`/`MoveToNextPageAndWait`를 사용한다. 존재하는 사용자 저장소를 열거하며, MSW 전체 회원 명단을 제공하는 기능은 아니다. 저장소 ID를 ProfileCode로 단정하지 않고 PlayerCore의 소유자와 일치할 때만 확인된 계정으로 표시한다.
 
 | 명령 | 결과 |
 |---|---|
 | `accounts list`, `accounts next <cursor>` | PlayerCore·Resources 요약, 계정 확인 여부, 스캔 ID·페이지·완주 여부 |
 | `accounts export <ProfileCode>` | PlayerCore, Characters, Squads, ActiveRun, Resources, Inventory, PendingJobs, RunHistory, QuestProgress, AchievementProgress, GeneralMail, GameplayFactOutbox, League |
-| `accounts part <exportId> <page>` | 동일 내보내기의 조각 재조회. DB를 다시 읽지 않음 |
+| `accounts part <exportId> <page>` | 동일 내보내기의 조각 재조회. 대상 계정 DB는 다시 읽지 않고 운영자 명부 권한은 재확인 |
 | `accounts scan <1..1000>` | 공식 저장소 열거 + 13도메인 순차 수집 시작. 클라이언트가 복사 묶음마다 멈춤 |
 | `accounts scan-status` | DB 호출 없이 진행·상한·실패·완주 상태 확인 |
 | `accounts scan-next <scanId> <scanned>` | 진행 위치를 확인한 한 단계. 같은 직전 위치 재시도는 캐시된 첫 조각 재전송 |

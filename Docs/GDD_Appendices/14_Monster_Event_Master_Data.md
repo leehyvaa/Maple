@@ -3,7 +3,7 @@
 > 관련 본문: 몬스터 노드, 보스전, 이벤트 노드, 드롭
 > 밸런스 버전: BALANCE_0.2.0
 
-이 문서는 일반 몬스터·엘리트·보스와 이벤트 선택지의 정식 마스터 데이터입니다. 현재 런타임 권위는 `MonsterFullData` 106개 정의(역할별 변형과 침략 전용 12종 포함), 던전 20종의 개별 풀, 이벤트 65종입니다. 106은 현재 제품 수이며 로더 상한이 아니다. 몬스터 1종은 대표 일반 스킬 1개(`skill_monster_<monsterId>`)다. `MonsterDropData.csv`는 직접 작성 정본이고 스킬·히든 생성기는 전체를 다시 쓰지 않는다. 선택지 효과의 작성 권위는 `EventEffectData.csv`다. 보상 수치는 부록 12를 함께 참조합니다.
+이 문서는 일반 몬스터·엘리트·보스와 이벤트 선택지의 정식 마스터 데이터입니다. 현재 런타임 권위는 `MonsterFullData` 106개 정의(역할별 변형과 침략 전용 12종 포함), 던전 20종의 개별 풀, 이벤트 35종입니다. 106은 현재 제품 수이며 로더 상한이 아니다. 몬스터 1종은 대표 일반 스킬 1개(`skill_monster_<monsterId>`)다. `MonsterDropData.csv`는 직접 작성 정본이고 스킬·히든 생성기는 전체를 다시 쓰지 않는다. 선택지 효과의 작성 권위는 `EventEffectData.csv`다. 보상 수치는 부록 12를 함께 참조합니다.
 
 ---
 ## 1. 일반 몬스터·엘리트·보스 마스터 데이터
@@ -273,7 +273,7 @@ graph TD
 6. HP 피해는 별도 표기가 없으면 각 파티원의 최대 HP 기준이며 부상을 직접 발생시키지 않습니다. `큰 실패`가 명시된 경우에만 기존 15% 부상 원인 판정을 수행합니다.
 7. 표에 `큰 실패`가 명시된 선택지는 마스터 데이터에 `major_fail_enabled=true`를 저장합니다.
 
-#### 2.3 일반 이벤트 19종 + 던전별 봉인 이벤트 40종
+#### 2.3 일반·테마 이벤트 25종 + 테마별 봉인 이벤트 10종
 
 모든 일반/테마 이벤트는 앞서 정의된 **6대 이벤트 설계 메커니즘**에 따라 명확한 의사결정 딜레마(고위험 도박 vs 안전 우회, 상황별 자원 등가교환, 위험한 계약 등)를 제공합니다.
 
@@ -300,14 +300,14 @@ graph TD
 | `evt_dungeon_earthquake` | 던전 지진 | 공용 | **환경/지각 변동** | 중립 | 4 | ① 흔들림 견디기 (단일) | [확정] 지진 발생 및 지형 변동 트리거(`TRIGGER_EARTHQUAKE`) |
 | `evt_treasure_key_cache` | 비밀 열쇠 보관함 | 공용 | **보물상자 트리거 (보존)** | 좋음 | 7 | ① 보관함 개봉 (단일) | [감각/보통] 성공: 보물 상자 열쇠 획득(`GRANT_TREASURE_KEY`) + 토큰 +60 / 실패: HP -6% + 보급 -10 |
 | `evt_luminous_bloom_*` | 빛나는 꽃 (5테마) | 각 테마 전용 | **보스 강화 트리거 (보존)** | 특수/중립 | 3 | ① 채집한다<br>② 지나친다 | ① [확정] 테마별 꽃 획득 + 일반 보스 1.5배 분노 강화(`EMPOWER_BOSS`) + 전역 포효 알림<br>② [확정] 아무 일 없이 종료 |
-| `evt_hidden_seal_*` | 봉인의 전조 (40종) | 각 던전 전용 | **히든 보스 트리거 (보존)** | 특수 | 1 | ① 징조를 살핀다 (단일) | [확정] A/B 봉인 카운터 발동 + 던전 내 울음소리 전역 알림 (A+B 완성 시 히든 보스 스폰) |
+| `evt_hidden_seal_*` | 봉인의 전조 (10종) | 테마 공통 (하급~최상급) | **히든 보스 트리거 (보존)** | 특수 | 1 | ① 징조를 살핀다 (단일) | [확정] A/B 봉인 카운터 발동 + 던전 내 울음소리 전역 알림 (A+B 완성 시 히든 보스 스폰) |
 
 > 선택형 차원문·무작위 이동 이벤트는 사용하지 않습니다. 원정대 이동 왜곡은 없으며 차원 침략자의 배회만 무작위 노드 이동을 사용합니다.
 
 ### 2.4 던전별 봉인 A/B 이벤트
 
 - `EventPoolData.csv`는 테마 공용 풀이 아니라 `dungeonId`별 풀입니다. 각 던전은 공용/테마 이벤트와 자기 던전의 A/B 봉인 이벤트만 참조합니다.
-- `EventData.hiddenBossTriggerId`는 `A`, `B`, 빈 값만 허용합니다. A/B 행은 `notificationLocaleKey`가 필수이며, 알림 원문은 `LocaleAdventureData.csv`에서 던전별로 편집합니다.
+- `EventData.hiddenBossTriggerId`는 `A`, `B`, 빈 값만 허용합니다. A/B 행은 `notificationLocaleKey`가 필수이며, 알림 원문은 `LocaleAdventureData.csv`의 `event.hidden_seal.{theme}.{a|b}`에서 테마별로 한 번만 편집합니다. 전조 ID는 `evt_hidden_seal_{theme}_{a|b}`이며 모든 등급이 같은 A/B 정의를 참조합니다.
   - **발동 당사자 소대**: 이벤트에 명시된 상세 상호작용 스토리 문구(예: *"모닥불감으로 고른 속 빈 고목을 베는 순간, 뿌리 아래에서 거대한 무언가가 몸을 뒤척이며 땅을 울립니다."*)가 알림으로 출력됩니다.
   - **던전 내 타 소대**: 관측자 시점의 테마별 원거리 징조/울음소리 문구(`event.hidden_seal.distant_omen.{theme}`, 예: *"숲 깊은 곳에서 거대한 짐승이 깨어나는 듯한 울음소리가 메아리칩니다."*)가 알림으로 출력됩니다.
 - A 또는 B가 발동되면 같은 종류의 이벤트는 전역 후보에서 제거됩니다. 둘이 모두 발동하면 `DungeonHiddenBossPoolData.csv`의 해당 던전 행(테마별 1종)에서 보스 및 기동력을 읽어 Run에 동결하고, 스폰 노드에 오버레이 배치 후 원정대 추격/노드 순찰 이동을 개시합니다.
@@ -390,8 +390,8 @@ graph TD
 | `evt_sunken_altar` | 협곡 | 협곡 꼭대기의 오래된 바람 제단에서 빛이 새어 나옵니다. 공물을 바쳐 볼까요? | [운] 바람 정령 공물 봉헌 | 지나가기 (안전) |
 | `evt_dungeon_earthquake` | 공용 | 쿠구구궁! 던전 전체가 격렬하게 흔들리며 주변 통로가 붕괴되기 시작합니다! | 흔들림 견디기 (단일) | - |
 | `evt_treasure_key_cache` | 공용 | 벽면에 단단히 고정된 녹슨 비밀 보관함을 발견했습니다. 상자를 열 수 있는 열쇠가 들어있는 것 같습니다. | 걸쇠 해제 | - |
-| `evt_luminous_bloom_*` | 테마 | 은은한 빛을 뿜어내는 신비한 꽃이 피어있습니다. 채집 시 수호 보스가 분노합니다. 채집하시겠습니까? | 채집한다 | 지나친다 |
-| `evt_hidden_seal_*` | 던전 | 고대 히든 보스를 결속하고 있는 봉인의 균열에서 강력한 마력이 흘러나오고 있습니다. | 징조를 살핀다 (단일) | - |
+| `evt_luminous_bloom_*` | 테마 | 은은한 빛을 뿜어내는 신비한 꽃이 피어 있습니다. 채집하면 던전의 지배자가 분노할 수 있습니다. 채집하시겠습니까? | 채집한다 | 지나친다 |
+| `evt_hidden_seal_*` | 테마 공통 | 고대의 몬스터를 묶어 둔 봉인에 균열이 생겼습니다. 틈새로 강력한 마력이 흘러나옵니다. | 징조를 살핀다 (단일) | - |
 
 #### 2. 선택 및 판정 결과 텍스트 (Result Story)
 
@@ -409,7 +409,7 @@ graph TD
   * `evt_cooling_vent`: *"시원한 지하수 증기 속에서 열기를 식히고 방열 처리를 마쳤습니다! (체력 회복 및 화산 환경 피해 면역)"*
   * `evt_magma_vein`: *"치솟는 열기를 뚫고 마그마 벽면에서 고순도 화산 광석과 희귀 자원을 대량 채굴했습니다!"*
   * `evt_rune_console`: *"고대 룬 제어반을 성공적으로 재가동하여 던전 전체의 연결망과 숨겨진 함정 위치를 100% 투시했습니다!"*
-  * `evt_clockwork_vault`: *"회전 톱니의 주기를 완벽하게 동기화하여 금고 깊숙한 곳의 최고급 장비를 안전하게 꺼냈습니다!"*
+  * `evt_clockwork_vault`: *"톱니바퀴의 회전 주기를 맞춰 금고를 열었습니다. 안에 남아 있던 장비 중 쓸 만한 것을 골랐습니다!"*
   * `evt_frozen_survivor`: *"대원들이 체온을 나누어 얼어붙은 조난자를 구출했습니다! 생존자가 감사하며 설원 이동 노하우를 전수해주었습니다."*
   * `evt_cracking_ice`: *"빙판이 완전히 꺼지기 직전, 대원들이 순발력을 발휘해 단숨에 반대편 얼음판으로 도약 돌파했습니다!"*
   * `evt_air_pocket` : *"바람막이 안에서 등반 장비를 정비하고 등반 물자를 비축했습니다! (보급품 회복 및 협곡 전투 보급 면제)"*
@@ -461,7 +461,7 @@ graph TD
 |-------|------|
 | `trap_forest_low` | `trap_thorn_snare:35`, `trap_spore_cloud:30`, `trap_falling_log:20`, `trap_hidden_pit:15` |
 | `event_pool_dun_low_forest` 공용 60% | 공용 이벤트 9종(`evt_dungeon_earthquake` 포함) |
-| `event_pool_dun_low_forest` 숲 전용 40% | `evt_fairy_ring`, `evt_predator_tracks`, `evt_hidden_seal_dun_low_forest_a`, `evt_hidden_seal_dun_low_forest_b` |
+| `event_pool_dun_low_forest` 숲 전용 40% | `evt_fairy_ring`, `evt_predator_tracks`, `evt_hidden_seal_forest_a`, `evt_hidden_seal_forest_b` |
 
 이벤트 풀 안에서는 2.1의 이벤트 기본 가중치와 운 보정을 사용해 다시 정규화합니다. 일반 이벤트는 재사용 가능하고, 이미 발동한 봉인 트리거 ID만 후보에서 제외합니다.
 
@@ -479,7 +479,7 @@ graph TD
 | `pool_forest_low_inner` | `enc_orange_alpha` | 40 | `mon_orange_mushroom` 3 + `mon_horned_mushroom` 1 |
 | `pool_forest_low_inner` | `enc_green_coven` | 35 | `mon_green_mushroom` 2 + `mon_slime` 1~2 |
 
-일반 이벤트 메타데이터 원본은 `master/events.json`이며 현재 생성 결과는 이벤트 65종·선택지 69개·던전 이벤트 풀 참조 300개입니다. 선택지 효과는 `EventEffectData.csv`가 소유합니다. 몬스터 확장, 던전별 후보, 히든 보스, 차원 침략자, 몬스터별 드롭은 각각 `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `DungeonHiddenBossPoolData.csv`, `DungeonDimensionalBossPoolData.csv`, `MonsterDropData.csv`가 현재 권위입니다. 런타임 `DungeonContentRepositoryLogic`은 타입·중복·FK·던전별 풀 범위와 BASE/HIDDEN 드롭 커버리지를 모두 검증한 뒤에만 게시합니다.
+일반 이벤트 메타데이터 원본은 `master/events.json`, 테마별 봉인 A/B의 공유 참조는 `master/live_dungeon_catalog.json`이며 현재 생성 결과는 이벤트 35종·선택지 39개·던전 이벤트 풀 참조 300개입니다. 선택지 효과는 `EventEffectData.csv`가 소유합니다. 몬스터 확장, 던전별 후보, 히든 보스, 차원 침략자, 몬스터별 드롭은 각각 `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `DungeonHiddenBossPoolData.csv`, `DungeonDimensionalBossPoolData.csv`, `MonsterDropData.csv`가 현재 권위입니다. 런타임 `DungeonContentRepositoryLogic`은 타입·중복·FK·던전별 풀 범위와 BASE/HIDDEN 드롭 커버리지를 모두 검증한 뒤에만 게시합니다.
 
 
 ---
@@ -489,3 +489,9 @@ graph TD
 `basicAttackJson`과 `patternsJson`은 `selector`, `hit_type`, `box_width`,
 `box_height`, `max_targets`를 소유한다. 적 선택은 기본적으로 `NEAREST_ENEMY`이며
 공중 몬스터도 지상 몬스터와 동일한 x 구간 판정을 사용한다.
+
+### 이벤트 서사 표현과 기존 활동 호환
+
+플레이어에게 보여주는 도입·결과·알림에서는 일반 보스를 ‘던전의 지배자’, 봉인된 존재를 ‘고대의 몬스터’로 표현합니다. ‘히든 보스’, ‘토큰 데이터’, ‘스폰’, ‘트리거’ 같은 내부 분류는 이야기 문장에 노출하지 않습니다. 시스템 수치·보상 표와 내부 식별자는 별개입니다. 확률 보상은 결과 서사에서 확정 획득처럼 단정하지 않습니다.
+
+기존 저장 활동의 `evt_hidden_seal_dun_{grade}_{theme}_{a|b}` 조회는 `DungeonContentRepositoryLogic.GetEventDefinition`에서 테마 공통 ID로 연결합니다. 옛 알림 로케일 키는 진행 중 활동을 위해 보존하지만 신규 던전 풀은 공통 10개만 참조합니다. A/B 최초 발동·둘 모두 충족 시 각성 규칙은 동일합니다.

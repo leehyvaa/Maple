@@ -1080,3 +1080,219 @@ node .\tools\msw\_run_historical_absent_until_failure.cjs "Docs/Operations/Revie
 - `ManualExplorationMiniGameController->MiniGameTestUI`는 **코드 수정 적용 완료 / exact evidence만 미확정** 상태다. 새로 같은 callback 설계를 다시 구현하지 말고 현재 diff를 먼저 확인한다.
 - connector의 `TOOL_SECURITY_STATUS_UNDETERMINED`는 제품 실패가 아니다. dispatch 전에 막힌 경우 PASS/FAIL을 추정하지 않는다.
 - 이번 세션에서 성공한 state 1180~1264 selected checks는 입력이 직접 바뀌지 않는 한 재실행하지 않는다.
+
+### 17.7 2026-09-26 후속 세션 종료 갱신 / 다음 재개 지점
+
+이 절은 §17.6에서 지시한 `FAIL_OPEN=6` 정리부터 historical ABSENT queue를 다시 진행한 실제 결과를 반영한 **최신 canonical handoff**다. 다음 세션은 §17.6의 `FAIL_OPEN=6` 시작 순서를 반복하지 말고 이 §17.7부터 재개한다. 이번 세션 역시 전체 release audit나 전체 regression 파일을 한꺼번에 다시 돌리지 않았고, historical failure를 한 subject씩 재현→최소 수정→동일 exact selected recheck 하는 방식만 사용했다. 사용자가 이 지점에서 문서 갱신 후 대기를 지시했으므로 `RIVAL_SYMMETRY_AI_REGRESSION_FAILED::<global>` PASS 직후 **추가 ABSENT 실행은 하지 않았다.**
+
+#### 17.7.1 canonical state 현재값
+
+- canonical state: `Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json`
+- 현재 집계:
+  - `PASS_NEW=925`
+  - `PASS_REUSED=4`
+  - `PASS_REUSED_HISTORY=18`
+  - `SKIP_POLICY=223`
+  - `BLOCKED=155`
+  - `NOT_RUN=2`
+  - `FAIL_OPEN=1`
+- **현재 유일한 `FAIL_OPEN`**:
+  - `audit_release::CLASS_METHOD_BUDGET::AutoExplorationPolicyCatalogLogic`
+- 이 항목은 제품 source 수정은 이미 완료되어 `AutoExplorationPolicyCatalogLogic` 메서드 수가 **48→45**로 내려갔다. `Count`, `CountBandRows`, `CopyValue` 중복 wrapper를 제거하고 기존 `_MasterDataValueLogic`을 직접 사용하도록 바꿨다.
+- 다만 수정 직후 exact selected audit 요청이 tool-security pre-dispatch에서 막혔고, historical runner는 state에 동일 checkId가 이미 `FAIL_OPEN`으로 존재하면 자동 재실행하지 않는다. 따라서 **다음 세션 첫 작업은 이 exact recheck 1건**이다. 새 설계를 다시 하지 않는다.
+
+```powershell
+node .\tools\msw\audit_release.cjs --check CLASS_METHOD_BUDGET --subject "AutoExplorationPolicyCatalogLogic" --state "Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json"
+```
+
+#### 17.7.2 §17.6의 기존 FAIL_OPEN 6개는 전부 정리 완료
+
+아래 6개는 더 이상 시작 목록이 아니다. 모두 exact `PASS_NEW`까지 확인했다.
+
+1. `SettlementRewardSupportLogic->DungeonExperienceLogic` — source edge 제거 상태 확인 후 exact PASS.
+2. `ExpeditionPresentationSupportLogic->ExpeditionPresentationUILogic` — `RegisterView("default", self)` self-injection이 실제 edge 원인이었고 `ExpeditionPresentationViewRegistryLogic(UISHELL)`을 신설해 view 등록/조회만 분리, exact PASS.
+3. `ManualExplorationMiniGameControllerLogic->MiniGameTestUILogic` — 기존 callback 기반 수정본 exact PASS.
+4. `PlayerResourceMigrationSupportLogic->CommerceEntitlementLogic` — facade wrapper 대신 `_EntitlementStateDomainLogic:EnsureData()` 직접 사용, exact PASS.
+5. `OperatorCommandLogic->GameRequestBridgeComponent` — recharge 결과 전송을 `LeagueProjectionSupportLogic(PRESENTATION)` 경계로 이동, exact PASS.
+6. `GameRequestBridgeSessionLogic->TestingFixtureRunnerLogic` — Maker-only synthetic smoke/minigame preview를 `GameRequestBridgeMakerTestingSupportLogic`으로 분리하고 fixture 공개 메서드는 호환 위임만 남김, exact PASS.
+
+추가로 §17.6에서 tool-security 때문에 미확정이던 `ROLE_FOLDER_MISMATCH:PersonalityTagLogic`도 이번 세션에 정상 dispatch되어 `PASS_NEW`로 닫혔다.
+
+#### 17.7.3 historical ABSENT queue에서 추가로 닫힌 ROLE_DEPENDENCY 묶음
+
+아래 항목은 모두 한 건씩 발견→수정→동일 subject exact recheck 방식으로 처리했고, 이미 성공한 항목은 다시 실행하지 않는다.
+
+- `ManualExplorationMiniGameTimingLogic->ManualExplorationUILogic` — `ManualExplorationViewRegistryLogic(UISHELL)` 신설, timing 로직이 registered view만 사용하도록 변경. PASS.
+- `ManualExplorationNodeFunctionChoicePresenterLogic->ManualExplorationUILogic` — typed UI 인자를 제거하고 동일 registry 사용. PASS.
+- `PartyStatusHudPresenterLogic->PartyStatusHudUILogic` — 기존 `PartyStatusHudSinkLogic` closure port에 current-owner 조회 추가. PASS.
+- `PlacementCombatDragLogic->ExpeditionPresentationUILogic` — 기존 `ExpeditionPresentationViewRegistryLogic` 재사용. PASS.
+- `PlacementCombatDragLogic->SkillLoadoutUILogic` — `SkillLoadoutViewStateLogic(UISHELL)` 신설. PASS.
+- `PlacementCombatPresenterLogic->ExpeditionPresentationUILogic` — registry + untyped facade 경계로 정리. PASS.
+- `PlacementCombatPresenterLogic->SkillLoadoutUILogic` — 위 `SkillLoadoutViewStateLogic` 사용. 처음 exact recheck가 pre-dispatch 차단됐으나 이후 정상 실행되어 PASS.
+- `PostSettlementGrowthQueueLogic->SkillChoiceUILogic` — `SkillChoicePresentationSinkLogic(PRESENTATION)` closure port 신설, level-up summary→skill choice 전환 동작 유지. PASS.
+- `PersistenceDomainRegistryLogic->PersistenceDomainRegistrySupportLogic` — support effective contract를 실제 책임에 맞는 `CATALOG`로 교정. PASS.
+- `DungeonContentRepositoryLogic->MutationDifficultyPolicyLogic` — 변이 encounter-pool 해석을 `MutationCatalogLogic`로 이동, repository와 policy가 같은 catalog 사용. PASS.
+- `OperatorAccountAuditStorageLogic->PlayerCoreDataComponent` — `OperatorActorIdentitySupportLogic(COMPONENT contract)`로 actor/profile/display-name 해석 이동. PASS.
+- `SupportCaseDiscordStorageLogic->SupportCaseEvidenceLogic` — `OperatorAuthorizationLogic:CanReadSupportCase()` 공통 권한 판정으로 이동. PASS.
+- `ExplorationJournalStorageLogic->PendingJobComponent` — 최신 worktree의 caller-supplied `journalContext` 구조가 이미 적용돼 있었고 exact PASS.
+- `LiveExplorationCheckpointStorageLogic->PendingJobComponent` — component cache를 caller-owned readContext/cacheValue 전달 방식으로 변경. PASS.
+- `LiveExplorationCheckpointStorageLogic->PlayerSaveCoordinatorComponent` — `BufferExplorationEnabled`를 caller boolean으로 전달. PASS.
+- `PersistenceUnitOfWorkLogic->PlayerDBManagerComponent` — 실제 entity-scoped UoW coordinator 책임에 맞게 `COMPONENT` 역할로 교정. PASS.
+- `AutoSnapshotRetentionLogic->DungeonResultReportLogic` — retired report field migration을 `ExplorationResultCodecLogic(CODEC)`로 이동. PASS.
+- `LiveExplorationCheckpointStorageLogic->AsyncSnapshotLogic` — 동일 `CopyValue` 위임 10개를 `_MasterDataValueLogic` 직접 호출로 치환. PASS.
+- `LiveExplorationCheckpointStorageLogic->AutoExplorationSimulationLogic` — 사용되지 않는 STORAGE 내부 initial-session 생성 fallback 제거; caller가 완성 session 전달. PASS.
+- `SupportInquiryStorageLogic->OperatorAccountInspectionLogic` — profile-code 문법을 순수 `OperatorProfileCodeLogic(UTIL)`로 분리, `OperatorInspectionPolicyLogic`은 POLICY 역할 유지. PASS.
+- `AutoExplorationUILogic->DungeonResultReportLogic` — `DungeonResultReportPresentationLogic(PRESENTATION)` client boundary 신설. PASS.
+- `ExpeditionPresentationUILogic->PlacementCombatGridLogic` — grid 조회 3개를 `PlacementCombatPresenterLogic` API로 올림. PASS.
+- `ManualExplorationRequestPollSupportLogic->AvatarEquipmentAppearanceLogic` — 기존 `AvatarAppearanceUILogic(PRESENTATION)`에 snapshot appearance projection 메서드 추가. PASS.
+
+#### 17.7.4 활성 CLASS_METHOD_BUDGET 처리 결과
+
+중요: §17.6.7의 “method/class budget 해결은 하지 않는다” 문구는 실제 현재 정책과 충돌했다. `incremental_review.cjs`에서 제외되는 규칙은 **`METHOD_LINE_BUDGET`, `CLASS_LINE_BUDGET` 두 줄 수 규칙뿐**이며, `CLASS_METHOD_BUDGET`은 활성 규칙이다. 따라서 historical queue에서 나온 method-count 실패는 이번 세션에서 처리했다. 앞으로도 줄 수 규칙과 메서드 개수 규칙을 혼동하지 않는다.
+
+- `ChampionsMatchDomainLogic`: 39→34. roster/eligibility/procedural helper를 `ChampionsMatchRosterDomainLogic`으로 분리. fixture 공개 `GenerateProceduralRoster` wrapper는 유지. PASS.
+- `UniqueSkillEvolutionCombatLogic`: 37→35. `Ticks`, `BehaviorKey`를 `UniqueSkillEvolutionRuntimeDomainLogic`으로 이동, fallback 의미 유지. PASS.
+- `ExpeditionMaintenanceUILogic`: 90→80. 호출되지 않는 facade wrapper 9개 제거, `CharacterNameById` 사용처를 기존 roster policy로 직접 연결. PASS.
+- `AutoExplorationPolicyCatalogLogic`: 48→45 source 수정 완료. **현재 유일한 FAIL_OPEN이며 exact recheck만 남음.**
+- `AutoExplorationPathfindingLogic`: 40→35. indexed-edge/legal-traversal helper 5개를 `AutoExplorationPathIndexDomainLogic`으로 분리. PASS.
+- `DungeonExplorationRulesLogic`: 70→65. 기존 `DungeonExplorationRulesSupportLogic`과 중복된 5개 숫자 wrapper 제거. PASS.
+- `PendingJobComponent`: 64→50. ephemeral auto runtime/header 및 정규화 helper 14개를 `PendingJobSupportLogic`으로 이동. `PendingJobSupportLogic`은 32개로 제한 내. 두 exact PASS.
+- `ManualExplorationUILogic`: 89→80. auto replay/presentation delegate 정리 후, Presentation→UI 역의존이 생기지 않도록 필요한 facade 3개는 복원하고 다른 조회 wrapper 3개를 제거. PASS.
+- `PlayerInventoryComponent`: 52→50. 외부 호출 없는 `SlotField`, `IsEngravingStat` 중복 wrapper 제거. PASS.
+- `OperatorWorkspaceUILogic`: 105→80. view helper 25개를 `OperatorWorkspaceViewSupportLogic(UI)`로 분리. 새 support는 25개. 두 budget 및 UI→UI dependency PASS.
+- `PlayerResourceSupportLogic`: 43→35. settings 3개를 `PlayerResourceSettingsDomainLogic`, market bid 5개를 `PlayerResourceMarketDomainLogic`으로 분리. 새 두 Domain budget 및 의존 PASS.
+- `PlacementCombatPresenterLogic`: 63→35. actor motion/skill/impact/hit effect 28개를 `PlacementCombatEffectsPresenterLogic(PRESENTATION)`으로 분리. 새 helper 28개, dependency PASS.
+- `UIScreenStateLogic`: 23→20. modal/presentation root resolution 책임을 기존 `UIScreenRegistryLogic`으로 이동. Registry는 6개. 두 budget 및 UISHELL→UISHELL dependency PASS.
+
+#### 17.7.5 global regression 처리 결과와 명시 blocker
+
+1. **`TUNING_CANDIDATE_REGRESSION::<global>` → BLOCKED**
+   - 현재 selected 실측은 `actual=3446`, gate baseline은 `tuningNumberCandidatesExFixture=143`.
+   - `Docs/Hardcode_Tuning_Exceptions.md` §68~89에 이미 `summary.tuningNumberCandidates`와 이 baseline이 서로 다른 지표를 비교하는 기존 불일치라고 명시돼 있고, 기준선을 올려 green으로 만드는 변경은 금지돼 있다.
+   - state blocker: `PRE_EXISTING_TUNING_METRIC_BASELINE_MISMATCH`.
+   - **다음 세션도 baseline을 올리거나 3,446개 숫자를 이번 incremental repair 범위에서 일괄 수정하지 않는다.**
+
+2. **`COMBAT_REGRESSION_FAILED::<global>` → BLOCKED**
+   - 실제 실패는 전투 fingerprint 값 불일치가 아니라 `SOURCE_PIN_PROPERTY_STALE`, `RUNTIME_LOG_STALE:EXPECTED_METADATA`, `RUNTIME_LOG_STALE:CURRENT_METADATA`.
+   - 이번 세션의 combat source refactor 때문에 source pin이 바뀌었지만 fresh Maker combat determinism run은 수행하지 않았다.
+   - expected/runtime fixture metadata를 수동으로 새 pin으로 바꾸면 증거 위조가 되므로 하지 않았다.
+   - state blocker: `RUNTIME_EVIDENCE_REFRESH_REQUIRED_AFTER_COMBAT_SOURCE_REFACTOR`.
+   - 다음 실제 runtime evidence 갱신 시에만 재개한다.
+
+3. **`AVATAR_MOTION_CONTRACT_AUDIT_FAILED::<global>` → PASS_NEW**
+   - 현재 Placement 기본 공격이 `record.basicMotion` 기반 `PlayCustomAction`을 쓰고 있어 실제 계약 위반 확인.
+   - 기본 공격을 `_AvatarMotionPresenterLogic:PlayBasicAttack()` native path로 복원하고, 스킬만 custom action 유지.
+   - 감사 스크립트는 폐기된 옛 replay-context/appearance-ready map 대신 현재 `PlacementCombatPresenterLogic`의 `Spawn/Stop` 및 `PlacementCombatEffectsPresenterLogic:RequestMotion/UpdateMotion` 계약을 검사하도록 갱신.
+   - 최종 exact selected PASS, weaponCount=40.
+
+4. **`DIMENSIONAL_INVASION_REGRESSION_FAILED::<global>` → PASS_NEW**
+   - invasion 규칙/monster/drop 검증은 통과하고 마지막 manifest row-count assertion만 실패.
+   - `ExplorationNumericRuleData`는 현재 actual 326, manifest `minRows=315`, `cardinalityMode=MINIMUM`인데 regression이 모든 dataset을 EXACT로 비교하던 테스트 결함.
+   - CSV/manifest는 수정하지 않고 regression이 `EXACT => ==`, `MINIMUM => >=`를 따르도록 수정.
+   - 최종 PASS: grades=4, roster=12, bosses=4, fragments=3/5/10/15.
+
+5. **`RIVAL_SYMMETRY_AI_REGRESSION_FAILED::<global>` → PASS_NEW — 이번 세션의 종료 모듈**
+   - 실패 1건: `MANUAL_NPC_PROXY_LOSER_DEFEAT`.
+   - 제품 source에는 이미 `ApplyPartyHpDeltaBp(loser, -10000)` 후 `ApplyRegularCombatDefeat(transaction, loser, battleKey, "RIVAL", "RIVAL_DEFEAT", transferred.summary)`가 존재했다.
+   - regression이 옛 첫 인자 `run`을 문자열 marker로 고정해 둔 stale test였다. marker를 현재 transactional implementation의 `transaction`으로 수정.
+   - exact selected `RIVAL_SYMMETRY_AI_REGRESSION_PASS` 확인 후 사용자의 지시에 따라 여기서 작업 중지.
+
+#### 17.7.6 현재 dirty workspace 주의
+
+- 이번 세션에서 많은 제품/도구 파일과 신규 helper 파일이 추가·수정됐다. **git commit/push는 하지 않았다.**
+- 기존 병행 dirty는 원복하지 않았고, `tools/msw/probes/stage3_integration_completion_probe.py` 같은 DB/Stage3 계열 파일은 이번 incremental audit 성과로 간주하지 않는다.
+- 이번 세션 신규 파일 대표:
+  - `Shared/UIShell/Bindings/ExpeditionPresentationViewRegistryLogic.*`
+  - `Shared/UIShell/Bindings/ManualExplorationViewRegistryLogic.*`
+  - `Shared/UIShell/Screen/SkillLoadoutViewStateLogic.*`
+  - `Shared/Networking/GameRequestBridgeMakerTestingSupportLogic.*`
+  - `Skill/Presentation/SkillChoicePresentationSinkLogic.*`
+  - `Operator/Application/OperatorActorIdentitySupportLogic.*`
+  - `Operator/Common/OperatorProfileCodeLogic.*`
+  - `Champions/Domain/ChampionsMatchRosterDomainLogic.*`
+  - `Combat/Domain/UniqueSkillEvolutionRuntimeDomainLogic.*`
+  - `Exploration/Auto/Domain/AutoExplorationPathIndexDomainLogic.*`
+  - `Exploration/Presentation/DungeonResultReportPresentationLogic.*`
+  - `Operator/UI/OperatorWorkspaceViewSupportLogic.*`
+  - `Player/Domain/PlayerResourceSettingsDomainLogic.*`
+  - `Player/Domain/PlayerResourceMarketDomainLogic.*`
+  - `Replay/Presentation/PlacementCombatEffectsPresenterLogic.*`
+- `git status`의 다른 기존 dirty나 병행 작업 파일을 삭제/원복하지 않는다.
+
+#### 17.7.7 다음 세션 시작 순서 — 이 순서 그대로
+
+1. 이 문서 **§17.7**과 canonical state JSON을 먼저 읽는다. §17.6의 `FAIL_OPEN=6`은 과거 상태다.
+2. `git status --short`를 확인하되 existing dirty를 원복하지 않는다.
+3. 현재 state의 유일한 `FAIL_OPEN`인 `CLASS_METHOD_BUDGET:AutoExplorationPolicyCatalogLogic`을 **exact 1회만 재검사**한다. source는 이미 45 methods로 수정 완료다.
+4. 이 exact가 PASS/BLOCKED로 정리된 뒤에만 historical ABSENT queue를 재개한다.
+5. 실행 없이 normalize 대조한 현재 **다음 ABSENT**는:
+   - `audit_release::UI_QA_AUDIT_FAILED::<global>`
+6. 따라서 다음 historical runner 실행은 위 exact recheck 후 아래 명령으로 재개한다. 첫 실제 실패/차단에서 다시 멈춘다.
+
+```powershell
+node .\tools\msw\_run_historical_absent_until_failure.cjs "Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json" 25
+```
+
+7. `TUNING_CANDIDATE_REGRESSION`은 기존 지표 불일치 blocker이므로 baseline 변경 없이 보존한다.
+8. `COMBAT_REGRESSION_FAILED`는 fresh Maker runtime determinism evidence가 생기기 전까지 재실행/metadata 재작성하지 않는다.
+9. 이번 세션에서 `PASS_NEW`가 확정된 exact checks와 regressions는 입력이 직접 바뀌지 않는 한 다시 실행하지 않는다.
+10. `METHOD_LINE_BUDGET`, `CLASS_LINE_BUDGET`은 정책상 제외지만 `CLASS_METHOD_BUDGET`은 활성이라는 점을 반드시 유지한다.
+
+### 17.8 2026-09-26 §17.7 이후 재개 — 진행 중
+
+- §17.7의 `AutoExplorationPolicyCatalogLogic` exact method budget을 PASS_NEW로 닫았다. historical ABSENT 마지막 5개를 처리한 뒤 helper `RAN=0` 확인. 전체 audit/core/all은 실행하지 않았다.
+- `LOCALIZATION_AUDIT_FAILED` PASS_NEW: 쉼표 인용 누락 8행과 삭제된 다중행 locale의 잔여 조각을 고치고 5개 CSV의 키 정렬을 복원했다. 정적 UI 바인딩 6개 이동·삭제된 위젯 연결 20개 제거·누락 3개 추가, 미참조 생성 문구 2개 제거. 8개 LocaleDataSet·3,881키·694바인딩. 개척 패키지의 실제 구매 전후 키와 `support.discord.*` 소유권을 검사하며 집중 양성/음성 회귀 3/3 PASS.
+- `MutationCatalogLogic.LoadCanonicalFallback`의 테스트용 하드코딩을 제거했다. 실제 MutationDungeonData 누락/빈 데이터는 준비 실패이며 host는 실제 CSV를 주입한다. canonical/missing/sixth/rules 4개만 영향 재검증하여 PASS(7.845초); 무관한 2개 사례는 실행하지 않았다.
+- locale 갱신 누락 5개 UI에 LOCALIZATION 핸들러를 추가했고 선택·입력·요청 상태를 초기화하지 않는다. 문자열 mojibake 구분자를 복구하고 `OperatorWorkspaceUILogic.BindGrid`의 닫히지 않은 문자열을 수정했다. Maker Refresh는 실행했으나 Play는 §0.2대로 미실행이다. 현재 Maker의 기존/병행 source build 오류가 남아 전체 빌드 성공은 아니다.
+- `UI_QA_AUDIT_FAILED` BLOCKED: 320개 authored-state 지적(터치 225 포함). 현재 L/M dismiss 명세·정규화된 sibling 순서와 낡은 고정 X/icon/GroupOrder 검사가 충돌한다. 실제 활성 컨트롤·배율·겹침 확인에 격리 Navigate-path 런타임이 필요하다. 지적을 삭제하거나 PASS로 바꾸지 않았다.
+- `PRIORITY1_ADOPTION_AUDIT_FAILED` BLOCKED: settings/struct/reference 목록의 stale 지적 9개 수정 후 남은 실패는 UI entity budget 189>130, 1052>190 두 개다. 한도 상향하지 않았다. 구조 변경과 격리 런타임 검증 필요.
+- `PRIORITY2_ADOPTION_AUDIT_FAILED` PASS_NEW: 공통 저장 접근 경계 재사용, 분리된 PersonalMailQueueStorage schema 및 UoW commit→ACK 두 경로 검사로 정정. 집중 guard 훼손 회귀 1/1 PASS. 제품 저장 코드는 수정하지 않았다.
+- `MAGIC_ENGRAVING_AUDIT_FAILED` PASS_NEW: stale UI script 경로와 raw UI 읽기를 수정하고 침략 전용 12종·차원 보스 5종의 별도 보상 계약을 반영했다. 일반 몬스터 각인 드롭은 개수가 아닌 ID별 누락·중복을 검사하고 침략 각인 혼입도 거절한다. 집중 회귀 1/1 PASS. 드롭 데이터/밸런스 변경 없음.
+- 과거 tool-security blocker 중 `DIRECT_DATA_STORAGE:OperatorPlayerDirectoryLogic` PASS_NEW, `UI_EXEC_SPACE:MiniGameTestUILogic`은 유일한 호출자가 ClientOnly인 IsSupported에 선언 보완 후 PASS_NEW.
+- `alliance_war_claim_regression.py`의 7개 사례를 각각 선택 실행하여 모두 PASS_NEW로 닫았다. 추출된 aggregate/ownership/projection 포트와 tagged atomic 저장 포트를 현재 계약에 맞췄으며, 파일 전체 재실행 없이 부모는 사례별 증거를 합친 PASS_REUSED다.
+- 새 locale 회귀와 기존 병행 `ephemeral_exploration_stage3_regression.py`를 test_catalog에 등록했다. 후자는 등록 누락 때문에 선택 실행기 자체가 차단돼 목록만 보완한 것이며 이번 실행/성과로 집계하지 않는다.
+- `personal_mail_ack_regression.py`는 기존 42개와 새 음성 사례 1개, 총 43개 exact PASS를 확보했다. 폐기된 알림 요구·ACK 완료 후 로컬 영수증 정리 횟수·분리된 feature validator 로드를 현재 계약에 맞췄다. 신규 ACK의 영속 저장 선행·기존 ACK timestamp 불변을 음성 사례로 보호한다. 공통 포트 변경 전 실행했던 7개만 영향 사유를 기록해 재검증했다.
+- CharacterMetaWallet 6개, LifecycleStartCostBinding 5개, PromotionAutoOccupancy 5개, PromotionCloseRecovery 5개, LiveReleaseSafety 12개는 기존 개별 성공과 이번 미해결/미기록 사례 성공을 합쳐 부모 차단을 해제했다. 부모 PASS_REUSED는 전체 파일 신규 실행을 뜻하지 않는다. 캐릭터 fixture는 무료 성격 선택의 Characters+opsjournal과 유료 변경의 Resources+Characters+opsjournal을 요청 종류별로 엄격히 구분한다.
+- `SharedBossCombatPolicyLogic` 폴더 역할 exact PASS, 오프라인 크레딧 분석기 연결 사례 PASS. 분석기 자식 호출은 다른 회귀를 실행하지 않는 제품 parser 테스트임을 확인했다.
+- 병행 작업 완료를 사용자가 확인했으므로 기존 CONCURRENT_EDIT 항목은 현재 파일 기준으로 하나씩 재개한다. 세션 관측 사례는 전투 element/descriptor/분리된 PendingJob helper 로드 누락을 고쳤고, PendingJobSupportLogic 이관 14메서드와 직전 메서드 종료의 들여쓰기를 비공백 내용 변경 없이 정규화했다. 서버 DTO의 잘못된 ClientOnly 문구 호출은 제거하고 기존 client fallback으로 넘겼다. 해당 세션 관측 1/1 및 새 server/client 경계 회귀 1/1 PASS.
+- ActiveRun 역사적 바이트 표본에서 나중에 추가된 `rules.bossCombatMode`만 Git 이력(`d9a2db7f9`)에 맞춰 제거하여 기존 9286→7990 기준을 유지했다. 현재 9758/8442/8209바이트 검증과 활동 경험치 round-trip은 PASS. 다만 같은 사례가 v5=8209바이트와 ceil(bytes/4000)=2를 동시에 요구해 **`V5_CREDIT_CONTRACT_CONTRADICTION` BLOCKED**다. 실제 3크레딧을 2로 보고하거나 한도·고정 alias를 바꾸지 않았다.
+- 인라인 저장 미해결 6개 및 분할 재생 미해결 7개 PASS. 분할 테스트 두 개는 실제 재생 크기가 달라져 세 번째 전투에서 12000바이트 기준 초과 후 분할을 검사하도록 준비 순서만 보완했다. 가짜 padding/재생 복제·기준 완화 없음. 문의 저장 관측은 실제 `OperatorProfileCodeLogic` 로드를 추가해 PASS, 유료 저장 관측 오류·원자 경로 2개도 PASS.
+- 탐험 구조의 기존 CONCURRENT_EDIT 4개, 변이 게임플레이 9개, 자동 탐험 가방 UI 7개 사례가 모두 PASS. 변이 환경의 Server→ClientOnly 번역 호출을 제거하고 `ManualExplorationMapViewPolicyLogic.MutationName`에서 기존 environment.mutationDifficulty로 점수 문구를 만든다. KO/EN 실제 CSV 기반 집중 검증 PASS. 가방은 현재 Cargo/BagUI/InventoryPresentation/Checkpoint·ResultCodec을 실제로 연결하고 native event/자식 조회 포트만 보완했다.
+- 연결형 계정 회귀는 삭제된 PendingJobComponent.NormalizeAppliedOperations 선택을 이관된 SupportNormalizeAppliedOperations로 바꾸고 실제 MasterDataValueLogic·분리된 정책/우편 저장 로직을 로드하도록 보완했다. DB Stage3의 논리 도메인 13개/물리 키 10개를 구분하며 실제 `PersistenceAccountLayoutLogic.Expand`로 저장 바이트를 비교한다. 저장 완료 후 응답 실패→cold load 사례 1개는 PASS. 연결 인계 사례의 13개 독립 키 assertion은 현재 10개 anchor와 journal 계약으로 수정했지만, 재검증 중 `tools/msw/balance/tests/test_power_simulator.py` 변경이 producer manifest에서 검출되어 `CONCURRENT_PRODUCER_MANIFEST_CHANGE`로 차단됐다. **계정 파일 전체 성공이 아니다.** DB Stage3 완료 확인을 취소한 것이 아니라 별도의 새 입력 변경이다.
+- 문서 갱신: Architecture_Guide의 mutation missing-data 계약, UI 부록의 locale 갱신·서버 이름 fallback 경계, DATA_EDIT_HERE의 CSV 인용/정렬·바인딩·상점 문구 예외, tests/README의 집중 회귀·등록 안내. 전체 완료가 아니며 남은 저장·탐험과 구조 blocker를 계속 처리한다.
+
+#### 17.8.1 현재 체크포인트와 재개 순서
+
+- report-only 집계(검사 실행 없음): 총 1,410기록. `PASS_NEW=1043`, `PASS_REUSED=17`, `PASS_REUSED_HISTORY=18`, `SKIP_POLICY=223`, `PENDING=8`, `BLOCKED=99`, `NOT_RUN=2`, `FAIL_OPEN=0`, `NEEDS_RECHECK=0`. §17.7 대비 PASS_NEW 순증 118이며, 기록 단위가 규칙·파일·사례로 섞여 있으므로 이를 독립 테스트 118개라고 해석하지 않는다.
+- gameplay architecture 9, mutation 9, inline checkpoint 35, replay segment 25, storage observation 16, live auto bag UI 7의 현재 직접 선언 사례마다 성공 근거를 확인하여 부모 6개를 `PASS_REUSED`로 집계했다. 기존 성공 형제/전체 파일은 재실행하지 않았다. 옛 선택자 `NOT_RUN` 2개는 실제 선언된 성공 선택자를 `supersededBy`로 연결했으며 실행 성공으로 바꾸지 않았다.
+- 변이 표시 함수 추가 후 `CLASS_METHOD_BUDGET:ManualExplorationMapViewPolicyLogic` exact PASS. 서버/클라이언트 문구 경계 변경이라는 직접 영향 사유로 `LOCALIZATION_AUDIT_FAILED`만 다시 열어 PASS(713ms)를 확보했다.
+- Maker는 map01/edit에서 Refresh 후 build 1,346로그 중 Error 22개(모두 11:20:36 시각), normal에는 기존 09:58:20 문자열 오류 1개를 반환했다. 현재 소스와 이전 signature를 가리키는 로그가 섞여 있으므로 캐시 문제라고 확정하지 않는다. 신규 무오류 빌드/런타임 합격 근거는 없고 Play는 미실행이다.
+- DB Stage3 완료로 해제된 나머지 tooling credit 파일 8개는 과거 `CONCURRENT_EDIT`를 유지하지 않고 `PENDING`으로 되돌렸다. 새 producer 입력 변경 차단이 해소되면 **연결 계정의 실패한 인계 사례부터 exact 실행**하고 나머지 미실행 사례만 이어간다. 이미 성공한 after-commit 사례와 파일 전체는 재실행하지 않는다.
+- `storage_credit_integration_regression.py`는 아직 개별 성공 근거가 없는 현재 직접 선언 사례 24개가 있어 부모 차단을 그대로 남겼다. 이들은 입력/과거 성공 근거를 확인한 뒤 선택 실행할 다음 독립 큐다.
+- V5 8209바이트/2크레딧 자기모순, UI 격리 검증/구조 한도, 기존 SCC·self-injection·validation 진단 계약, tuning 지표와 combat runtime 근거 문제는 미해결이다. 큰 작업이라는 이유만으로 완료/정책 제외로 바꾸지 않는다. 모든 잔여 작업 완료나 릴리스 통과를 선언하지 않는다.
+
+다음 선택 실행(먼저 state의 해당 exact 차단에 안정 입력 확인 근거를 기록해 재개):
+
+```powershell
+node tools/msw/tests/run_architecture_review.cjs --file tools/msw/tests/tooling/credit_connected_account_regression.py --case CreditConnectedAccountRegression.test_first_login_normal_dirty_flush_exports_exact_dispatch_account_and_engine_context --state Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json
+```
+
+### 17.9 2026-09-26 잔여 작업 재개 — 진행 중
+
+- 사용자 재개 지시에 따라 §17.8의 연결 계정 exact부터 진행한다. 계정 회귀의 일괄 setUpClass를 사례별 lazy fixture로 바꾸어 선택하지 않은 시나리오를 실행하지 않으며, 실제 probe와 assertion은 유지한다.
+- 연결 인계 exact 1/1 PASS(12.982초): 논리 도메인 13개/물리 anchor 10개, QuestProgress 묶음과 opsjournal의 로그인 저장 2회·모델 Set 8, normal dirty flush 0회 검증. 과거 producer manifest 변경으로 막혔던 해당 exact를 닫았다. 최초 접속/재접속 등 나머지 계정 사례를 이어서 선택 실행한다.
+- 최초 접속·퇴장·cold 재접속 exact PASS(90.957초), 우편 활성/동일 날짜 중복 방지 exact PASS(23.135초). 우편 사례도 사용하지 않는 기본 계정 시나리오 대신 실제 mail-enabled probe만 직접 준비한다.
+- 크레딧 소진 즉시 종료 exact PASS(11.451초). 부분 계정 거절 사례는 probe가 로드 실패를 빈 저장소로 잘못 표시한 관측 오류를 수정한 뒤 PASS(63.521초): 실제 12개 도메인 보존·로그인 거절·사용자 저장 0회. 제품 로드/저장 허용 조건은 바꾸지 않았다.
+- 주기/퇴장 dirty 저장 exact PASS(64.023초). 연결 계정 7개는 기존 after-commit 성공 1개와 이번 선택 성공 6개를 합쳐 부모 `PASS_REUSED`로 닫았다. 파일 전체나 성공한 형제 사례는 재실행하지 않았다. 다음 큐는 `credit_authored_exploration_flow_regression.py`다.
+- authored exploration의 legacy/inline 클래스 11개 PASS. 이관된 정규화·성격·스킬 카탈로그 helper를 실제 코드로 연결했다. 호스트의 모든 플래그 true 포트가 정본 false인 EPHEMERAL_EXPLORATION_WRITER를 켜던 준비 오류는 비교 호출에 해당 CSV 값을 명시적으로 주입해 수정했다. Stage3 별도 호출의 writer 입력(None)은 보존한다. 전체 계정 연결 클래스는 cold reconnect의 `mobilityEffects` 차이를 조사 중이며, 앞의 11개를 다시 실행하지 않는다.
+- `mobilityEffects` 차이는 실제 `CopyJsonSafe`의 빈 선택 필드 제거와 `GetMobilityBonus`의 `or {}` 읽기 계약에 따른 비교 오탐이다. `run.parties.<id>.mobilityEffects`의 빈 기본값만 정규화하며 활성 효과/값 변경/다른 경로/미지 빈 필드를 보존·검출하는 양성/음성 사례와 실제 두 함수 연결 사례 2/2 PASS. 제품 상태/계산은 바꾸지 않았다. 이후 full-account는 cold reconnect를 통과했으나 BOSS steps=96이 기존 `<96`과 충돌하여 종료 사유를 조사 중이다. assertion은 유지한다. 정규화 변경의 직접 영향 사례(기존 논리 보존 및 legacy/inline 동등성)는 좁게 재검증한다.
+- BOSS 경계 확인: `LiveAutoExplorationApplicationLogic.Advance`는 상한 종료를 허용하고 `ExplorationSettlementApplicationLogic.SupportSimulateAutoSettleJob`에서 나중에 결과를 생성한다. 따라서 정산 전 `result.status=PENDING`만으로 제품 결함이라고 판정하지 않는다. 기존 `<96` 사례는 `EARLY_FINISH_FIXTURE_CONTRACT_MISMATCH`로 보존하고, 현재 상한 종료 계약으로 검증할지 조기 종료 fixture를 유지할지 사용자에게 선택을 요청했다. V5 8209바이트/2크레딧 모순도 함께 확인 요청했으며 답변 전 assertion·한도는 변경하지 않는다.
+- full-account 외부/인라인 동등성 exact PASS(86.879초). 정규화 변경의 직접 영향 사유를 상태표에 먼저 기록한 뒤 기존 generic/nested 보존 및 legacy/inline 동등성 두 사례만 재검증하여 PASS(0초/35.254초). 다음 미실행 파일은 connected dispatch다.
+- connected dispatch 7개 사례 성공 근거를 확보해 부모 PASS_REUSED로 집계했다. `_validate_pre_dispatch_account`는 실제 account layout으로 물리 anchor를 확장하되 도메인 누락/알 수 없는 root를 거절한다(신규 양성/음성 1/1 및 직접 영향 기존 helper 1/1 PASS). 파견 후에는 Resources와 묶인 PlayerCore 물리 값 전체가 아니라 **PlayerCore를 포함한 미변경 논리 도메인 11개와 미변경 물리 root**를 byte-exact 비교해 PASS. 본문 조회/발행/크레딧/입력 한도/내보내기 나머지 사례도 각각 PASS. 다음은 connected lifecycle이다.
+- **사용자 결정 반영(2026-09-26):** BOSS의 `<96` 조기 종료 조건은 현재 정본의 단계 상한 종료 계약 검증으로 수정한다. 정산·재접속·중복 방지 검사는 유지한다. V5는 8209바이트와 고정 alias/포맷을 유지하고 `ceil(bytes/4000)` 기대값만 **3**으로 정정한다. 이 두 명시 승인에 한정하며 다른 assertion·저장 한도·밸런스 변경을 허용한 것이 아니다. 해당 exact 검증 전에는 성공으로 올리지 않는다.
+- connected lifecycle는 파견 포트의 현재 CSV 플래그 입력, 정산의 기존 TaggedUserStoragePort 연결, 실제 UserLeave cleanup 5개 로직 연결/캐시 제거 assertion, 실제 ByInfo 메타데이터의 cold 복원, cold archive의 ExplorationResultCodecLogic 로드를 보완 중이다. 기존 동기 저장·전체 도메인·보상/영수증 비교는 유지한다. 이전 실행은 cold archive 단계에서 멈췄고 아직 파일 PASS가 아니다.
+- 위 lifecycle 준비 오류 수정 후 **9/9 PASS_NEW(126.401초)**. 물리 저장을 실제 codec으로 확장해 13개 논리 도메인 전체 값을 대조하고, 정상/진단 분리·실제 동기 UserLeave·RNG/보상/영수증/기록·List 독립 비용 합계·미사용 공유 데이터 보존도 통과했다. Maker/native 합격이 아닌 호스트 제품 코드 연결 증거다.
+- 사용자 승인한 V5 exact PASS(5.349초): 현재 V3/V4/V5=9758/8442/8209바이트, 모두 3크레딧. 역사적 V3/V4=9286/7990바이트·3/2크레딧과 alias 지문/행 digest는 그대로 유지·검증됐다. 저장 writer 기본값·포맷·alias·바이트 한도를 바꾸지 않았다.
+- 사용자 승인한 BOSS 상한 종료 exact PASS(89.876초): 정본 AUTO_MAX_STEPS 이내 종료, 상한 후 AUTO_STEP poll의 동일 PendingJobs·동일 step·추가 Set/Delete 없음, 기존 정산 입력/재접속/동일 job 검사를 유지했다. ActiveRun codec 5개 및 authored exploration 16개는 개별 성공 근거를 합쳐 부모 PASS_REUSED로 닫았다. 전체 파일 재실행 없음.
+- retention은 정본 플래그 및 물리 묶음/논리 도메인 관측을 수정했으나 마지막 입력 안정성 검사에서 **ContentLocaleKeys.csv·LocaleAdventureData.csv·tools/msw/balance/power_statistics.py 병행 변경**을 검출했다. 3개 테스트 본문 미실행 상태로 CONCURRENT_PRODUCER_MANIFEST_CHANGE를 기록했으며 성공으로 세지 않는다. 사용자에게 안정화 여부를 비동기로 확인하고, 무관한 storage_credit_integration 선택 사례부터 진행한다.
+- **미기록 사례 정정:** storage_credit_integration의 초기 stderr 원문(`c7cc984c9f1830d3-adad61fe-ea9d-44ac-8df5-5a9d01054e4f.stderr.log`)에 현재 이름과 일치하는 24개 `ok`가 있음을 확인했다. 이들은 미실행이 아니므로 재실행하지 않고 로그 지문과 이름을 `PASS_REUSED_HISTORY`로 복구했다. 나머지 6개의 별도 성공과 합쳐 30개를 집계하되 부모도 `PASS_REUSED_HISTORY`로 둔다. 현재 입력의 30/30 신규 성공이라고 주장하지 않는다. §17.8.1의 미기록 24개는 이 회수 결과로 해소된다.
