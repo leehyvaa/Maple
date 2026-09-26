@@ -61,8 +61,9 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EnsureEphemeralRuntimeState()
+	method any EnsureEphemeralRuntimeState()
 		-- Stage3 keeps only a small durable header; live dungeon state is owned by this Player Entity.
+		-- _T is the engine ScriptVariableTable, not a serializable Lua table.
 		if self._T == nil then self._T = {} end
 		if self._T.ephemeralRuns == nil then self._T.ephemeralRuns = {} end
 		if self._T.ephemeralDrafts == nil then self._T.ephemeralDrafts = {} end
@@ -708,7 +709,7 @@ script PlayerRunStateComponent extends Component
 		-- Retires the prototype N01→N02→N03 route while preserving the legacy RPC as a canonical move delegate.
 		log("DE-MANUAL LEGACY_CHOOSE_NODE_DELEGATED target=" .. tostring(targetNodeId))
 		return self:ApplyManualCommand(ownerProfileCode, runId, "MOVE_PARTY", targetNodeId,
-			expectedVersion, clientActionId)
+			expectedVersion, clientActionId, nil)
 	end
 
 	@ExecSpace("ServerOnly")

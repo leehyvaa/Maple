@@ -20,6 +20,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 	property table RivalPoolList = nil
 
 	property boolean PoolReadyLogged = false
+	property table AltarFlashTicks = {}
 
 	@ExecSpace("ClientOnly")
 	method void ApplySpriteStyleColor(SpriteGUIRendererComponent sprite, string styleId)
@@ -85,6 +86,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 				entity:Destroy()
 			end
 		end
+		self.AltarFlashTicks = {}
 		self.NodeByKey = {}
 		self.EdgeByKey = {}
 		self.RivalByPartyId = {}
@@ -332,6 +334,14 @@ script ManualExplorationMapPresenterLogic extends Logic
 						stateSprite.SpriteGUIRendererComponent.Color = dto.eroded == true
 							and Color(0.66, 0.28, 0.90, 1) or Color.white
 					end
+				end
+				local flash = node:GetChildByName("AltarFlash")
+				local flashTick = dto.altarFlashTick or 0
+				if dto.active and flashTick > 0 and self.AltarFlashTicks[dto.nodeId] ~= flashTick
+					and isvalid(flash) and isvalid(flash.UIBasicParticleComponent) then
+					self.AltarFlashTicks[dto.nodeId] = flashTick
+					flash.UIBasicParticleComponent:Play()
+					log("DE-ALTAR FLASH node=" .. tostring(dto.nodeId) .. " tick=" .. tostring(flashTick))
 				end
 				self:ApplyBossNodeMarker(node, dto)
 			end

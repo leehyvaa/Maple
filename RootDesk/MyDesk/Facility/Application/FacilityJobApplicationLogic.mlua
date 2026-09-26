@@ -65,6 +65,7 @@ script FacilityJobApplicationLogic extends Logic
 		if core == nil or core:GetOrCreatePublicOwnerId() == "" then
 			return self:Result({ ok = false, code = "SAVE_FAILED", mutated = false }, "", 0)
 		end
+		---@type PendingJobComponent
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local squads = owner:GetComponent("script.SquadDataComponent")
@@ -186,6 +187,7 @@ script FacilityJobApplicationLogic extends Logic
 	method table GetAutoExploration(Entity owner, string squadId)
 			-- Materializes lazy auto-exploration completion and persists the transition once.
 			local nowUtcMs = DateTime.UtcNow.Elapsed
+			---@type PendingJobComponent
 			local pending = owner:GetComponent("script.PendingJobComponent")
 			local currentData = pending ~= nil and pending:GetData() or nil
 			local currentHeader = currentData ~= nil and pending:GetAutoJobFromData(currentData, squadId) or nil
@@ -236,6 +238,7 @@ script FacilityJobApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CancelAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
 		-- Deletes one unsettled auto-exploration job and persists the released character availability immediately.
+			---@type PendingJobComponent
 			local pending = owner:GetComponent("script.PendingJobComponent")
 			local resources = owner:GetComponent("script.PlayerResourceComponent")
 			local before = pending ~= nil and pending:GetAutoJobFromData(pending:GetData(), squadId) or nil

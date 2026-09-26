@@ -130,16 +130,52 @@ script UIViewportLayoutLogic extends Logic
 		local width=math.max(1,safe.x-96)/f
 		local bottom=-safe.y/2+24
 		for _,name in ipairs({"Bar","BarTrack"}) do
-			_UILargeScreenLayoutLogic:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName(name),0,bottom+50*f,width,250,f)
+			self:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName(name),0,bottom+50*f,width,250,f)
 		end
-		_UILargeScreenLayoutLogic:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName("Caption"),-safe.x/2+64+350*f,bottom+145*f,700,36,f)
-		_UILargeScreenLayoutLogic:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName("Percent"),safe.x/2-64-80*f,bottom+145*f,160,36,f)
-		_UILargeScreenLayoutLogic:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName("Tip"),0,bottom+102*f,width-32,50,f)
+		self:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName("Caption"),-safe.x/2+64+350*f,bottom+145*f,700,36,f)
+		self:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName("Percent"),safe.x/2-64-80*f,bottom+145*f,160,36,f)
+		self:PlaceChrome(self.LoadingRoot,self.LoadingRoot:GetChildByName("Tip"),0,bottom+102*f,width-32,50,f)
 		local rail=self.LoadingRoot:GetChildByName("Rail")
 		rail.SpriteGUIRendererComponent.ImageRUID=self.LoadingBackdrop.SpriteGUIRendererComponent.ImageRUID
 		rail.SpriteGUIRendererComponent.Type=ImageType.Sliced
-		_UILargeScreenLayoutLogic:PlaceChrome(self.LoadingRoot,rail,0,bottom+65*f,safe.x/f+512,210,f)
+		self:PlaceChrome(self.LoadingRoot,rail,0,bottom+65*f,safe.x/f+512,210,f)
 		log("DE-LOADING SAFE_BAR width="..tostring(width*f).." safe="..tostring(safe).." stripCenter="..tostring(bottom+50*f).." railHeight="..tostring(210*f))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceChrome(Entity owner, Entity target, number x, number y, number width, number height, number scale)
+		-- Convert safe-area chrome coordinates through the target parent chain.
+		if not isvalid(target) then return end
+		-- Resolve nested anchors from authored geometry synchronously, before the next render.
+		local ot=owner.UITransformComponent
+		local px=(x-ot.anchoredPosition.x)/ot.UIScale.x
+		local py=(y-ot.anchoredPosition.y)/ot.UIScale.y
+		local sx=ot.UIScale.x
+		local sy=ot.UIScale.y
+		local chain={}
+		local parent=target.Parent
+		while isvalid(parent) and parent~=owner do
+			table.insert(chain,parent)
+			parent=parent.Parent
+		end
+		if parent~=owner then return end
+		for i=#chain,1,-1 do
+			local ct=chain[i].UITransformComponent
+			local pt=chain[i].Parent.UITransformComponent
+			local ax=ct.AnchorsMin.x+(ct.AnchorsMax.x-ct.AnchorsMin.x)*ct.Pivot.x
+			local ay=ct.AnchorsMin.y+(ct.AnchorsMax.y-ct.AnchorsMin.y)*ct.Pivot.y
+			px=(px-(ax-pt.Pivot.x)*pt.RectSize.x-ct.anchoredPosition.x)/ct.UIScale.x
+			py=(py-(ay-pt.Pivot.y)*pt.RectSize.y-ct.anchoredPosition.y)/ct.UIScale.y
+			sx*=ct.UIScale.x
+			sy*=ct.UIScale.y
+		end
+		local pt=target.Parent.UITransformComponent
+		local tt=target.UITransformComponent
+		tt.AlignmentOption=AlignmentType.Center
+		tt.Pivot=Vector2(0.5,0.5)
+		tt.anchoredPosition=Vector2(px-(0.5-pt.Pivot.x)*pt.RectSize.x,py-(0.5-pt.Pivot.y)*pt.RectSize.y)
+		tt.RectSize=Vector2(width,height)
+		tt.UIScale=Vector3(scale/sx,scale/sy,1)
 	end
 
 	@ExecSpace("ClientOnly")

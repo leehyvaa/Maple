@@ -60,6 +60,15 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 		if node == nil then return status end
+		if node.nodeType == "ALTAR" then
+			status.kind = "ALTAR"
+			status.scope = "GLOBAL"
+			status.applicable = true
+			status.available = not _HiddenBossAltarDomainLogic:IsSpent(run)
+			status.permanentlyUnavailable = not status.available
+			status.statusCode = status.available and "AVAILABLE" or "NODE_CONSUMED"
+			return status
+		end
 		status.siteKind = _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) or "NONE"
 		local encounterId = node.encounterId or ""
 		if encounterId == "" then return status end

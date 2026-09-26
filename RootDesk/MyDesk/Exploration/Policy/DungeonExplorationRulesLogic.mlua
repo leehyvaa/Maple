@@ -378,16 +378,9 @@ script DungeonExplorationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ShouldActivateHiddenBoss(table run)
-		-- The seal opens only after the globally shared A and B event triggers have each fired once.
+		-- Only a completed altar countdown (or an already active saved encounter) awakens the monster.
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
-		if hidden ~= nil and hidden.defeated == true then
-			return false
-		end
-		if hidden ~= nil and hidden.active == true then
-			return true
-		end
-		return hidden ~= nil and hidden.triggerIds ~= nil
-			and hidden.triggerIds.A == true and hidden.triggerIds.B == true
+		return hidden ~= nil and hidden.active == true and hidden.defeated ~= true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -412,7 +405,7 @@ script DungeonExplorationRulesLogic extends Logic
 		local candidates = {}
 		for _, nodeId in ipairs(run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
 			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
-			if node ~= nil and node.nodeType == "MONSTER" and node.hiddenBossAnchor ~= true then
+			if node ~= nil and ((node.nodeType == "ALTAR" and hidden.summonNodeId == nil) or hidden.summonNodeId == nodeId) then
 				table.insert(candidates, nodeId)
 			end
 		end
@@ -422,7 +415,7 @@ script DungeonExplorationRulesLogic extends Logic
 			return ""
 		end
 		local roll = self:HashDeterministic((run.seed or 1) + (run.turn or 0),
-			"HIDDEN_BOSS_NODE:A+B:" .. tostring(run.dungeonId or "")) % #candidates
+			"HIDDEN_BOSS_NODE:ALTAR:" .. tostring(run.dungeonId or "")) % #candidates
 		local nodeId = candidates[roll + 1]
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 		local pool = _DungeonContentRepositoryLogic:GetDungeonHiddenBossPool(run.dungeonId or "")
@@ -434,7 +427,7 @@ script DungeonExplorationRulesLogic extends Logic
 				totalWeight += (entry.weight or 1)
 			end
 			local pickRoll = self:HashDeterministic((run.seed or 1) + (run.turn or 0),
-				"HIDDEN_BOSS_MONSTER:A+B:" .. tostring(run.dungeonId or "")) % math.max(1, totalWeight)
+				"HIDDEN_BOSS_MONSTER:ALTAR:" .. tostring(run.dungeonId or "")) % math.max(1, totalWeight)
 			local cursor = 0
 			for _, entry in ipairs(pool) do
 				cursor += (entry.weight or 1)
@@ -475,40 +468,8 @@ script DungeonExplorationRulesLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table RegisterHiddenBossSealTrigger(table runIn, string triggerId, string eventId, string eventNodeId,
 		string notificationLocaleKey)
-		local run = runIn
-		if triggerId ~= "A" and triggerId ~= "B" then
-			return { ok = false, code = "HIDDEN_BOSS_TRIGGER_ID_INVALID", activated = false, duplicate = false }
-		end
-		run.environment = run.environment or {}
-		run.environment.hiddenBoss = run.environment.hiddenBoss or { active = false, defeated = false }
-		local hidden = run.environment.hiddenBoss
-		hidden.triggerIds = hidden.triggerIds or { schemaVersion = 1 }
-		hidden.triggerEvents = hidden.triggerEvents or { schemaVersion = 1 }
-		if hidden.triggerIds[triggerId] == true then
-			return { ok = true, code = "OK", activated = hidden.active == true, duplicate = true,
-				nodeId = hidden.nodeId or "" }
-		end
-		hidden.triggerIds[triggerId] = true
-		hidden.triggerEvents[triggerId] = { eventId = eventId or "", nodeId = eventNodeId or "",
-			turn = run.turn or 0, notificationLocaleKey = notificationLocaleKey or "" }
-		local activated = false
-		if hidden.triggerIds.A == true and hidden.triggerIds.B == true and hidden.defeated ~= true then
-			local nodeId = self:EnsureHiddenBossSpawnNode(run)
-			if nodeId == "" then
-				return { ok = false, code = "HIDDEN_BOSS_MONSTER_NODE_MISSING", activated = false, duplicate = false }
-			end
-			hidden.active = true
-			hidden.encounterState = "AWAKENED"
-			hidden.activatedTurn = run.turn or 0
-			activated = true
-			log("DE-GDD10 HIDDEN_BOSS_ACTIVE triggers=A+B node=" .. tostring(nodeId)
-				.. " monster=" .. tostring(hidden.monsterId) .. " mobility=" .. tostring(hidden.mobility))
-		else
-			log("DE-GDD10 HIDDEN_BOSS_TRIGGER id=" .. tostring(triggerId)
-				.. " count=" .. tostring(self:CountHiddenBossTriggerNodes(run)))
-		end
-		return { ok = true, code = "OK", activated = activated, duplicate = false,
-			nodeId = hidden.nodeId or "" }
+		-- Retired compatibility boundary: old saved event prompts may finish, but never summon.
+		return { ok = true, code = "RETIRED", activated = false, duplicate = true, nodeId = "" }
 	end
 
 	@ExecSpace("ServerOnly")

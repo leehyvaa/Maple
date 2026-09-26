@@ -42,6 +42,16 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		view.ActivityRoot.Enable = false
 		view.EventRoot.Enable = true
 		_PresentationEffectPlayerLogic:RestartStaticEffect(view.EventEffectEntity, "MANUAL.EVENT")
+		_HiddenBossAltarPresenterLogic:Hide()
+		view.EventLog.Entity.Enable = activity.isAltar ~= true
+		view.EventEffectEntity.Enable = activity.isAltar ~= true
+		if activity.isAltar == true then
+			view.EventTitle.Text = _PresentationCopyCatalogLogic:Text("event.altar.title")
+			view.EventContinueButton.Entity.Enable = false
+			view.EventPassButton.Entity.Enable = false
+			_HiddenBossAltarPresenterLogic:Show(activity)
+			return
+		end
 		local dto = _ManualExplorationActivityPresenterLogic:BuildEventView(activity)
 		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, view.EventTitle, view.EventLog)
 		if dto.hasMultipleChoices == true then
@@ -76,6 +86,8 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 		_ManualExplorationRequestPollSupportLogic:SupportClearPresentationTimers(sessionKey)
+		_HiddenBossAltarPresenterLogic:Hide()
+		view.EventLog.Entity.Enable = true
 		view.IsShowingEventResult = true
 		view.PendingEventRewardSummary = pendingRewardSummary
 		view.ActiveActivity = nil
@@ -130,6 +142,10 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		end
 		if view.IsShowingEventResult == true then
 			self:SupportDismissEventResult(sessionKey)
+			return
+		end
+		if view.ActiveActivity ~= nil and view.ActiveActivity.isAltar == true then
+			_HiddenBossAltarPresenterLogic:Submit(choice)
 			return
 		end
 		view.EventContinueButton.Entity.Enable = false

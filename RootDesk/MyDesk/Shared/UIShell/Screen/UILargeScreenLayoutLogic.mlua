@@ -82,7 +82,7 @@ script UILargeScreenLayoutLogic extends Logic
 		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil then return end
 		if _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME" then _UIViewportLayoutLogic:FitHome() end
 		self:PrepareCurrent()
-		_UISafeContentLayoutLogic:PrepareCurrent()
+		_UISafeContentLayoutLogic:PrepareCurrent(self:GetLayoutScreen())
 		self:PrepareChrome()
 		if _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
 			_MaintenanceDetailLayoutLogic:PrepareDetailGeometry()
@@ -188,44 +188,9 @@ script UILargeScreenLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PlaceChrome(Entity owner, Entity target, number x, number y, number width, number height, number scale)
-		if not isvalid(target) then return end
-		-- Resolve nested anchors from authored geometry synchronously, before the next render.
-		local ot=owner.UITransformComponent
-		local px=(x-ot.anchoredPosition.x)/ot.UIScale.x
-		local py=(y-ot.anchoredPosition.y)/ot.UIScale.y
-		local sx=ot.UIScale.x
-		local sy=ot.UIScale.y
-		local chain={}
-		local parent=target.Parent
-		while isvalid(parent) and parent~=owner do
-			table.insert(chain,parent)
-			parent=parent.Parent
-		end
-		if parent~=owner then return end
-		for i=#chain,1,-1 do
-			local ct=chain[i].UITransformComponent
-			local pt=chain[i].Parent.UITransformComponent
-			local ax=ct.AnchorsMin.x+(ct.AnchorsMax.x-ct.AnchorsMin.x)*ct.Pivot.x
-			local ay=ct.AnchorsMin.y+(ct.AnchorsMax.y-ct.AnchorsMin.y)*ct.Pivot.y
-			px=(px-(ax-pt.Pivot.x)*pt.RectSize.x-ct.anchoredPosition.x)/ct.UIScale.x
-			py=(py-(ay-pt.Pivot.y)*pt.RectSize.y-ct.anchoredPosition.y)/ct.UIScale.y
-			sx*=ct.UIScale.x
-			sy*=ct.UIScale.y
-		end
-		local pt=target.Parent.UITransformComponent
-		local tt=target.UITransformComponent
-		tt.AlignmentOption=AlignmentType.Center
-		tt.Pivot=Vector2(0.5,0.5)
-		tt.anchoredPosition=Vector2(px-(0.5-pt.Pivot.x)*pt.RectSize.x,py-(0.5-pt.Pivot.y)*pt.RectSize.y)
-		tt.RectSize=Vector2(width,height)
-		tt.UIScale=Vector3(scale/sx,scale/sy,1)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void StyleTitle(Entity owner, Entity title, number x, number y, number scale)
 		if not isvalid(title) or title.TextGUIRendererComponent==nil then return end
-		self:PlaceChrome(owner,title,x,y,680,64,scale)
+		_UIViewportLayoutLogic:PlaceChrome(owner,title,x,y,680,64,scale)
 		local text=title.TextGUIRendererComponent
 		text.Font="Maple"
 		text.FontSize=44
@@ -247,45 +212,45 @@ script UILargeScreenLayoutLogic extends Logic
 		if screen=="SHOP" then title=owner:GetChildByName("HeaderBar"):GetChildByName("Title") end
 		if screen=="APPEARANCE" then
 			local header=_EntityService:GetEntityByPath("/ui/CharacterDetailUI/ScreenRoot/Window/AppearanceLayout/Surface/Header")
-			self:PlaceChrome(owner,header,0,y,safe.x/f,128,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,header,0,y,safe.x/f,128,f)
 			title=header:GetChildByName("Title")
 		end
 		if screen=="SQUAD" or screen=="RESULT" then
 			local header=owner:GetChildByName("Header")
 			if isvalid(header) then
-				self:PlaceChrome(owner,header,0,y,safe.x/f,128,f)
+				_UIViewportLayoutLogic:PlaceChrome(owner,header,0,y,safe.x/f,128,f)
 				title=header:GetChildByName("Title")
 			end
 		end
 		self:StyleTitle(owner,title,0,y,f)
 		if screen=="MANAGEMENT" then
 			local count=_EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/Gallery/Count")
-			self:PlaceChrome(owner,count,safe.x/2-24-120*f,y,240,64,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,count,safe.x/2-24-120*f,y,240,64,f)
 		end
 		-- Header metadata occupies a separate right-hand column.
 		for _,name in ipairs({"StepText","StateText","TierRoundText","TierSeasonText","CapacityText","BalanceText"}) do
-			self:PlaceChrome(owner,owner:GetChildByName(name),safe.x/2-24-250*f,y,500,56,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName(name),safe.x/2-24-250*f,y,500,56,f)
 		end
 		if screen=="SQUAD" then
 			local header=owner:GetChildByName("Header")
-			self:PlaceChrome(owner,header:GetChildByName("CountBadge"),safe.x/2-24-95*f,y,190,62,f)
-			self:PlaceChrome(owner,header:GetChildByName("SubTitle"),safe.x/2-24-250*f,y-42*f,500,32,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName("CountBadge"),safe.x/2-24-95*f,y,190,62,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName("SubTitle"),safe.x/2-24-250*f,y-42*f,500,32,f)
 		end
 		if screen=="SHOP" then
 			local header=owner:GetChildByName("HeaderBar")
 			for i,prefix in ipairs({"Token","Crystal"}) do
 				local right=safe.x/2-24-(2-i)*272*f
-				self:PlaceChrome(owner,header:GetChildByName(prefix.."Chip"),right-124*f,y,248,72,f)
-				self:PlaceChrome(owner,header:GetChildByName(i==1 and "TokenIcon" or "DimensionCrystalIcon"),right-208*f,y,40,40,f)
-				self:PlaceChrome(owner,header:GetChildByName(i==1 and "BalanceText" or "DimensionCrystalHudText"),right-98*f,y,156,48,f)
+				_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName(prefix.."Chip"),right-124*f,y,248,72,f)
+				_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName(i==1 and "TokenIcon" or "DimensionCrystalIcon"),right-208*f,y,40,40,f)
+				_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName(i==1 and "BalanceText" or "DimensionCrystalHudText"),right-98*f,y,156,48,f)
 			end
 		end
 		if screen=="TRANSFER_MARKET" then
 			local header=owner:GetChildByName("HeaderBar")
 			local right=safe.x/2-24
-			self:PlaceChrome(owner,header:GetChildByName("MesoChip"),right-168*f,y,336,72,f)
-			self:PlaceChrome(owner,header:GetChildByName("MesoIcon"),right-296*f,y,40,40,f)
-			self:PlaceChrome(owner,owner:GetChildByName("BalanceText"),right-142*f,y,244,48,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName("MesoChip"),right-168*f,y,336,72,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName("MesoIcon"),right-296*f,y,40,40,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("BalanceText"),right-142*f,y,244,48,f)
 		end
 	end
 
@@ -309,14 +274,14 @@ script UILargeScreenLayoutLogic extends Logic
 		local left=-safe.x/2
 		local f=owner.UITransformComponent.UIScale.y
 		local right=safe.x/2
-		self:PlaceChrome(owner,owner:GetChildByName("SettingsButton"),right-68,y,88,88,1)
-		self:PlaceChrome(owner,owner:GetChildByName("LiveOpsButton"),right-324,y,104,104,1)
+		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("SettingsButton"),right-68,y,88,88,1)
+		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("LiveOpsButton"),right-324,y,104,104,1)
 		local mail=_EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/MailboxButton")
-		self:PlaceChrome(owner,mail,right-196,y,88,88,1)
-		self:PlaceChrome(owner,owner:GetChildByName("ExpeditionHeader"),left+24+225*f,y,450,88,f)
+		_UIViewportLayoutLogic:PlaceChrome(owner,mail,right-196,y,88,88,1)
+		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("ExpeditionHeader"),left+24+225*f,y,450,88,f)
 		-- Identity at the safe left edge, resources centered, utility buttons at the right.
 		local resourceOrigin=-44*f
-		self:PlaceChrome(owner,owner:GetChildByName("ResourceChip"),resourceOrigin+44*f,y,720,72,f)
+		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("ResourceChip"),resourceOrigin+44*f,y,720,72,f)
 		for _,item in ipairs({
 			{name="MesoIcon",x=-260,width=46,height=46},
 			{name="ResourceHudText",x=-131,width=190,height=50},
@@ -325,9 +290,9 @@ script UILargeScreenLayoutLogic extends Logic
 			{name="DimensionCrystalIcon",x=257,width=46,height=46},
 			{name="DimensionCrystalHudText",x=340,width=100,height=50}
 		}) do
-			self:PlaceChrome(owner,owner:GetChildByName(item.name),resourceOrigin+item.x*f,y,item.width,item.height,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName(item.name),resourceOrigin+item.x*f,y,item.width,item.height,f)
 		end
-		self:PlaceChrome(owner,owner:GetChildByName("StateText"),right-470,y,156,40,1)
+		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("StateText"),right-470,y,156,40,1)
 		local home = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME")
 		if isvalid(home) then
 			for _,name in ipairs({"ManagementButton","ManualButton","WarehouseButton","ShopButton","ScoutButton"}) do

@@ -727,7 +727,13 @@ script HeadlessCombatEffectLogic extends Logic
 		for _, unit in ipairs(units) do
 			if unit.alive then
 				local expired = {}
-				for statusId, status in pairs(unit.statuses) do
+				-- Hash enumeration differs across reloads/runtimes; resolve and emit
+				-- simultaneous statuses in the same stable order as dispel selection.
+				local statusIds = {}
+				for statusId, _ in pairs(unit.statuses) do table.insert(statusIds, statusId) end
+				table.sort(statusIds)
+				for _, statusId in ipairs(statusIds) do
+					local status = unit.statuses[statusId]
 					if status.tickInterval > 0 and tick >= status.nextTick and tick < status.expireTick then
 						unit.hp = math.max(0, unit.hp - status.amount)
 						status.nextTick += status.tickInterval

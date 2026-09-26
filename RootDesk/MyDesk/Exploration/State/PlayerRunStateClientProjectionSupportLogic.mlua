@@ -108,6 +108,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			eventChecks = _DungeonEventLogic:BuildActivityCheckPreviews(run, party, activity)
 		end
 		return {
+			isAltar = activity.isAltar == true,
+			altar = activity.isAltar == true and _HiddenBossAltarDomainLogic:OfferingState(run, party) or nil,
 			kind = activity.kind or "NONE", nodeId = activity.nodeId or "", phase = activity.phase or "",
 			siteKind = activity.siteKind or "", miniGameKind = activity.miniGameKind or "",
 			activityToken = minigameActivity and (activity.activityToken or "") or "",
@@ -380,7 +382,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				hpPercent = bossHpPercent, defeated = source.bossDefeated == true },
 			hiddenBossHealth = { schemaVersion = 1, healthVisibility = "PERCENT_ONLY",
 				hpPercent = hiddenHpPercent, defeated = hidden.defeated == true,
-				awakened = hidden.active == true }
+				awakened = hidden.active == true, spawnFlashTick = hidden.spawnFlashTick or 0,
+				summonNodeId = hidden.summonNodeId or "", summonDueTick = hidden.summonDueTick or 0 }
 		}
 	end
 

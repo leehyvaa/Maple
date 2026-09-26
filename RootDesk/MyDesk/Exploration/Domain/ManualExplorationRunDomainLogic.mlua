@@ -482,6 +482,8 @@ script ManualExplorationRunDomainLogic extends Logic
 			return { ok = true, timeout = true }
 		end
 
+		local summon = _HiddenBossAltarDomainLogic:AdvanceSummon(run)
+		if not summon.ok then return { ok = false, code = summon.code, timeout = false } end
 		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
 		local mobilityDefault = _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
 		for _, gaugePartyId in ipairs(run.partyOrder or {}) do
@@ -904,6 +906,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureRunEnvironmentCoreSchema(run)
 		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureRunHiddenBossSchema(run)
+		_HiddenBossAltarDomainLogic:EnsureLayout(run)
 		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureRunBossSessionSchema(run)
 	end
 

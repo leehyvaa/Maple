@@ -584,6 +584,10 @@ script ManualExplorationActivityDomainLogic extends Logic
 				plan.treasureKey = false
 			end
 		end
+		local crystal = _ManualProgressionCargoSupportLogic:AddRecoveredItem(winner,
+			{ kind = "GATHERING_MATERIAL", templateId = "resentment_crystal", quantity = 1,
+				displayName = "원한 서린 결정" }, plan.battleKey .. ":resentment_crystal")
+		if not crystal.ok then return crystal end
 		_ManualExplorationRivalPlunderPolicyLogic:MarkRivalPlunderApplied(run, plan.battleKey, plan)
 		return { ok = true, code = "OK", duplicate = false, plan = plan,
 			summary = { schemaVersion = plan.schemaVersion or 1, applied = true,
@@ -614,6 +618,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local activity = party.pendingActivity
 		if activity == nil or activity.kind ~= "EVENT" then
 			return { ok = false, code = "EVENT_NOT_PENDING" }
+		end
+		if activity.isAltar == true then
+			return _HiddenBossAltarDomainLogic:ResolveOffering(run, party, choice)
 		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local investigate = true

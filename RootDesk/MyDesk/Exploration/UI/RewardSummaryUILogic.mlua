@@ -24,7 +24,27 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		_RewardSummaryUIViewBindingLogic:Bind(self)
+		-- PRIORITY1-UI-BINDING-APPLY:BEGIN
+		-- The view owns its properties; the resolver only returns UUID-backed references.
+		local bindings = _RewardSummaryUIViewBindingLogic:Resolve()
+		if bindings.ScreenRoot ~= nil then self.ScreenRoot = bindings.ScreenRoot end
+		if bindings.TitleText ~= nil then self.TitleText = bindings.TitleText end
+		if bindings.SubtitleText ~= nil then self.SubtitleText = bindings.SubtitleText end
+		if bindings.RewardRecyclerEntity ~= nil then self.RewardRecyclerEntity = bindings.RewardRecyclerEntity end
+		if bindings.EmptyText ~= nil then self.EmptyText = bindings.EmptyText end
+		if bindings.CombatReportButton ~= nil then self.CombatReportButton = bindings.CombatReportButton end
+		if bindings.ConfirmButton ~= nil then self.ConfirmButton = bindings.ConfirmButton end
+		if bindings.SettlementMesoPanel ~= nil then self.SettlementMesoPanel = bindings.SettlementMesoPanel end
+		if bindings.SettlementMesoLabel ~= nil then self.SettlementMesoLabel = bindings.SettlementMesoLabel end
+		if bindings.SettlementMesoAmount ~= nil then self.SettlementMesoAmount = bindings.SettlementMesoAmount end
+		if bindings.SettlementFxRoot ~= nil then self.SettlementFxRoot = bindings.SettlementFxRoot end
+		if bindings.FloatingCoinTemplate ~= nil then self.FloatingCoinTemplate = bindings.FloatingCoinTemplate end
+		if bindings.FlyingCoinTemplate ~= nil then self.FlyingCoinTemplate = bindings.FlyingCoinTemplate end
+		if bindings.SettlementHudProxy ~= nil then self.SettlementHudProxy = bindings.SettlementHudProxy end
+		if bindings.SettlementHudGoldText ~= nil then self.SettlementHudGoldText = bindings.SettlementHudGoldText end
+		if bindings.RewardWindow ~= nil then self.RewardWindow = bindings.RewardWindow end
+		if bindings.SettlementBreakdown ~= nil then self.SettlementBreakdown = bindings.SettlementBreakdown end
+		-- PRIORITY1-UI-BINDING-APPLY:END
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
 			self.RewardRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity)
 				self:UpdateRewardCell(index, entity)

@@ -194,19 +194,7 @@ script DungeonContentRepositoryLogic extends Logic
 		if not self:EnsureLoaded() then
 			return nil
 		end
-		local canonicalId = eventId
-		if self.Events[canonicalId] == nil then
-			-- Saved activities may still carry the former dungeon-grade seal id.
-			local parts = { string.match(eventId or "", "^evt_hidden_seal_dun_(%a+)_(%a+)_([ab])$") }
-			local grade = parts[1]
-			local theme = parts[2]
-			local trigger = parts[3]
-			if grade == "low" or grade == "mid" or grade == "up" or grade == "top" then
-				if theme == "underwater" then theme = "canyon" end
-				canonicalId = "evt_hidden_seal_" .. theme .. "_" .. trigger
-			end
-		end
-		return _MasterDataValueLogic:CopyValue(self.Events[canonicalId])
+		return _MasterDataValueLogic:CopyValue(self.Events[eventId])
 	end
 
 	@ExecSpace("ServerOnly")

@@ -10,7 +10,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		-- Publish every complete family atomically. A missing stage blocks the whole catalog.
 		if self.Families ~= nil then return true end
 		local data = _DataService:GetTable("UniqueSkillEvolutionData")
-		if data == nil or data:GetRowCount() < 5 then return false end
+		if data == nil or data:GetRowCount() < 5 then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_TOO_SMALL") return false end
 		local families, stages, orders, familyOrders = {}, {}, {}, {}
 		local behaviorRequired = {
 			vitality={"healHpBp","healMagicBp","thresholdBp","regenHpBp","regenSec","durationSec","hpBonusBp","hasteBp","auraBp","lifestealBp","overhealBp","shieldCapBp","radius","targets"},
@@ -33,7 +33,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			local generationText = data:GetCell(row, "generationEnabled")
 			local generationEnabled = generationText == nil or generationText == "" or generationText == "true"
 			if generationText == "false" then generationEnabled = false end
-			if generationText ~= nil and generationText ~= "" and generationText ~= "true" and generationText ~= "false" then return false end
+			if generationText ~= nil and generationText ~= "" and generationText ~= "true" and generationText ~= "false" then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=generationEnabled reason=BOOLEAN_INVALID") return false end
 			local stage = tonumber(data:GetCell(row, "stage"))
 			local order = tonumber(data:GetCell(row, "sortOrder"))
 			local id = data:GetCell(row, "stageSkillId")
@@ -43,32 +43,32 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 				or order == nil or order < 1 or order ~= math.floor(order)
 				or id ~= "unique_v2_" .. family .. "_s" .. tostring(math.floor(stage))
 				or stages[id] ~= nil or data:GetCell(row, "enabled") ~= "true"
-				or (mode ~= "ACTIVE" and mode ~= "PASSIVE" and mode ~= "MIXED") then return false end
+				or (mode ~= "ACTIVE" and mode ~= "PASSIVE" and mode ~= "MIXED") then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=identity reason=ROW_INVALID") return false end
 			local ok, parameters = pcall(function() return _HttpService:JSONDecode(data:GetCell(row, "parametersJson")) end)
-			if not ok or type(parameters) ~= "table" or next(parameters) == nil then return false end
+			if not ok or type(parameters) ~= "table" or next(parameters) == nil then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=JSON_INVALID") return false end
 			for key, value in pairs(parameters) do
-				if type(key) ~= "string" or type(value) ~= "number" or value < 0 or value ~= value or value == math.huge then return false end
+				if type(key) ~= "string" or type(value) ~= "number" or value < 0 or value ~= value or value == math.huge then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=NUMBER_INVALID") return false end
 				-- Bound content edits before they can create unbounded proc queues or invalid reductions.
-				if string.sub(key,-2)=="Bp" and (value>10000 or value~=math.floor(value)) then return false end
-				if string.sub(key,-3)=="Sec" and value>60 then return false end
-				if string.sub(key,-3)=="Max" and (value>56 or value~=math.floor(value)) then return false end
-				if (key=="targets" or key=="finishTargets" or key=="linkTargets" or key=="spreadTargets" or key=="shatterTargets") and (value>56 or value~=math.floor(value)) then return false end
-				if key=="echoCount" and (value<1 or value>2 or value~=math.floor(value)) then return false end
-				if key=="echoEvery" and (value<1 or value~=math.floor(value)) then return false end
+				if string.sub(key,-2)=="Bp" and (value>10000 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=BASIS_POINTS_INVALID") return false end
+				if string.sub(key,-3)=="Sec" and value>60 then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=DURATION_INVALID") return false end
+				if string.sub(key,-3)=="Max" and (value>56 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=MAX_COUNT_INVALID") return false end
+				if (key=="targets" or key=="finishTargets" or key=="linkTargets" or key=="spreadTargets" or key=="shatterTargets") and (value>56 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=TARGETS_INVALID") return false end
+				if key=="echoCount" and (value<1 or value>2 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=ECHO_COUNT_INVALID") return false end
+				if key=="echoEvery" and (value<1 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=ECHO_INTERVAL_INVALID") return false end
 			end
-			for _, key in ipairs(behaviorRequired[behaviorKey]) do if parameters[key] == nil then return false end end
-			if familyOrders[family] ~= nil and familyOrders[family] ~= order then return false end
+			for _, key in ipairs(behaviorRequired[behaviorKey]) do if parameters[key] == nil then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=REQUIRED_PARAMETER_MISSING") return false end end
+			if familyOrders[family] ~= nil and familyOrders[family] ~= order then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=sortOrder reason=FAMILY_ORDER_MISMATCH") return false end
 			familyOrders[family] = order
 			for _, key in ipairs({"casterRuid","hitRuid"}) do
 				local ruid=data:GetCell(row,key) or ""
-				if ruid~="" and (#ruid~=32 or string.match(ruid,"^[0-9a-f]+$")==nil) then return false end
+				if ruid~="" and (#ruid~=32 or string.match(ruid,"^[0-9a-f]+$")==nil) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=visual reason=RUID_INVALID") return false end
 			end
-			if data:GetCell(row,"casterRuid")=="" and data:GetCell(row,"hitRuid")=="" then return false end
+			if data:GetCell(row,"casterRuid")=="" and data:GetCell(row,"hitRuid")=="" then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=visual reason=VISUAL_MISSING") return false end
 			local name = data:GetCell(row, "displayName")
-			if name == nil or name == "" then return false end
+			if name == nil or name == "" then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=displayName reason=NAME_MISSING") return false end
 			local familyId = "unique_v2_" .. family
 			families[familyId] = families[familyId] or {}
-			if orders[order] ~= nil and orders[order] ~= familyId then return false end
+			if orders[order] ~= nil and orders[order] ~= familyId then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=sortOrder reason=ORDER_DUPLICATE") return false end
 			orders[order] = familyId
 			local rule = { id=familyId, family=family, behaviorKey=behaviorKey, generationEnabled=generationEnabled,
 				stage=stage, stageSkillId=id, name=name,
@@ -87,16 +87,16 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		for _, order in ipairs(orderKeys) do
 			local familyId = orders[order]
 			local family = families[familyId]
-			if family == nil then return false end
-			for stage = 1, 5 do if family[stage] == nil then return false end end
+			if family == nil then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=familyId reason=FAMILY_MISSING") return false end
+			for stage = 1, 5 do if family[stage] == nil then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=stage reason=STAGE_MISSING") return false end end
 			local enabled = family[1].generationEnabled == true
 			for stage = 2, 5 do
-				if family[stage].generationEnabled ~= family[1].generationEnabled then return false end
+				if family[stage].generationEnabled ~= family[1].generationEnabled then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=generationEnabled reason=FAMILY_GENERATION_MISMATCH") return false end
 			end
 			table.insert(dense, familyId)
 			if enabled then table.insert(generation, familyId) end
 		end
-		if #dense < 1 then return false end
+		if #dense < 1 then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=familyId reason=CATALOG_EMPTY") return false end
 		self.Families, self.Order, self.GenerationOrder, self.Stages = families, dense, generation, stages
 		log("DE-UNIQUE CATALOG_READY families=" .. tostring(#dense) .. " stages=" .. tostring(data:GetRowCount())
 			.. " generation=" .. tostring(#generation) .. " maxLevel=5")

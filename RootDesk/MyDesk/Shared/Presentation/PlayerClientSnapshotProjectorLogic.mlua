@@ -64,8 +64,10 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		if resources == nil then return "" end
 		local result = nil
 		if scope == "RESOURCE_HUD" then
-			resources:RefreshEnergy(DateTime.UtcNow.Elapsed)
-			local data = resources:GetData()
+			-- Query-time recharge belongs to this response, never to the committed aggregate.
+			local data = resources:CreateWorkingCopy()
+			if data == nil then return "" end
+			_PlayerResourceSupportLogic:SupportRefreshEnergy(data, DateTime.UtcNow.Elapsed)
 			result = { gold = data.gold, energy = data.energy, wallet = data.wallet,
 				expedition = self:BuildExpeditionHeader(owner) }
 		elseif scope == "ENGRAVING" then
@@ -250,8 +252,11 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local characterData = characterComponent:GetData()
 		local squadData = squadComponent:GetData()
 		local runData = runComponent:BuildClientSummaryData()
-		resourceComponent:RefreshEnergy(DateTime.UtcNow.Elapsed)
-		local resourceData = resourceComponent:GetData()
+		-- Project current energy without publishing an untracked post-commit mutation.
+		local resourceData = resourceComponent:CreateWorkingCopy()
+		if resourceData ~= nil then
+			_PlayerResourceSupportLogic:SupportRefreshEnergy(resourceData, DateTime.UtcNow.Elapsed)
+		end
 		local inventoryData = inventoryComponent:GetData()
 		local pendingJobData = pendingComponent:GetData()
 		local lifecycle = pendingJobData ~= nil and pendingJobData.lifecycle or nil

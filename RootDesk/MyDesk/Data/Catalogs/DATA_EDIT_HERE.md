@@ -197,9 +197,9 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 - `DungeonHiddenBossPoolData.csv`: 던전별 히든 보스 후보와 가중치. 후보 몬스터는 같은 테마의 `BOSS`여야 합니다.
 - `MonsterDropData.csv`: 몬스터별 `BASE`/`HIDDEN` 아이템 드롭. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 이 파일이 특정 스킬과 확률을 직접 소유합니다. 일반 던전 몬스터는 `BASE` 스킬석 행이 필요하고 히든 보스 후보는 `HIDDEN` 스킬석 행도 필요합니다. 확률은 basis point(`10000=100%`)이며 일반/정예 경험치는 드롭과 분리된 `MonsterFullData.experienceLOW/MID/HIGH/TOP`으로 설정합니다. 장비 확률·슬롯·레벨 분포는 여기로 옮기지 말고 `SettlementProgressionGradeData.csv`의 공통 장비 규칙을 유지합니다.
   - 숙련의 돌도 이 파일이 소유합니다: `entryId=mastery_stone`, `itemTemplateId=mastery_stone`, `itemKind=MATERIAL`. 일반 몬스터는 `BASE` 1200bp로 1개, 히든 보스는 `HIDDEN` 10000bp로 2~4개입니다. 등급 분화가 없으므로 행은 몬스터당 하나입니다.
-- `EventPoolData.csv`: `dungeonId`별 공용/테마 이벤트 목록. 던전마다 A/B 봉인 이벤트를 정확히 하나씩 포함합니다.
+- `EventPoolData.csv`: `dungeonId`별 공용/테마 이벤트 목록. 25개 일반·테마 이벤트의 던전별 참조 260개이며 A/B 봉인 이벤트는 포함하지 않습니다.
 - 이벤트 선택지 확률은 `ExplorationNumericRuleData.csv`의 `EVENT_CHECK_BASE_BP=2000`, `EVENT_CHECK_RECOMMENDED_BP=7000`, `EVENT_CHECK_SOFT_CAP_BP=8000`, `EVENT_CHECK_CEILING_BP=9500`으로 조정합니다. 권장 스탯은 던전 등급·선택지 난이도·테마를 반영하며, 80% 이후에는 점근식으로 증가폭이 감소합니다. `EventChoiceData.csv`의 `stat`·`aggregation`은 실제 판정과 UI 안내에 함께 사용합니다(`HIGHEST` 최댓값, `AVERAGE` 및 기존 `SENSE_THREE_MEMBER` 평균, `SUM`/`TOTAL` 총합). 총합은 권장치에도 인원수를 곱합니다. 안내 문구는 `LocaleAdventureData.csv`의 `ui.manual.event.check.*`·`ui.manual.event.aggregate.*`에서 수정합니다.
-- `EventData.csv`: 봉인 이벤트에는 `hiddenBossTriggerId=A|B`와 `notificationLocaleKey`를 함께 적습니다. 알림 문구는 `LocaleAdventureData.csv`에서 수정합니다.
+- `EventData.csv`: A/B 봉인 행은 폐기했습니다. 제단은 무작위 이벤트 풀이 아닌 ALTAR 노드이며 `HiddenBossAltarDomainLogic`이 제물 선택을 생성합니다. 문구는 `LocaleAdventureData.csv`의 `event.altar.*`를 수정합니다.
 
 - `EventEffectData.csv`: **선택지 효과의 작성 권위.** 한 행이 효과 하나입니다.
 - `EventChoiceData.csv`의 `costJson`·`successJson`·`failureJson`·`majorFailureJson` 4열은 **생성 산출물이므로 직접 수정하지 않습니다.** 수정해도 다음 번 빌드에서 덮어쓰여집니다.
@@ -222,9 +222,9 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 허용 op 32종과 각각의 필수 열은 부록 14의 이벤트 효과 표에 정본이 있습니다. 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
 `WEIGHTED_REWARD`는 하위 효과 행이 `parentSeq`로 부모 `seq`를 가리키고 `weight`로 추첨 가중치를 가집니다.
 
-라이브 던전 정의는 `master/live_dungeon_catalog.json`이다. 기존의 `master/dungeons.json`은 다른 ID 체계의 reference라 덮어쓰지 않는다. 히든 보스 후보와 테마 공통 A/B 로케일 키 참조는 던전 정본에 있고, 문구 문자열은 `LocaleAdventureData.csv`에만 있다. `build_dungeon_hidden_boss_data.cjs`는 읽기 전용 호환 검사로만 남았으며 CSV를 쓰지 않는다. `MonsterDropData.csv`도 그 스크립트나 스킬 생성기가 다시 계산해 덮지 않는다. 반영은 `node tools/msw/builders/generate_content_datasets.cjs --check` 이후의 명시적 `--publish`와 `node tools/msw/audit_canonical_dungeon_content.cjs`다.
+라이브 던전 정의는 `master/live_dungeon_catalog.json`이다. 기존의 `master/dungeons.json`은 다른 ID 체계의 reference라 덮어쓰지 않는다. 히든 보스 후보는 던전 정본에 있고, 문구 문자열은 `LocaleAdventureData.csv`에만 있다. `build_dungeon_hidden_boss_data.cjs`는 읽기 전용 호환 검사로만 남았으며 CSV를 쓰지 않는다. `MonsterDropData.csv`도 그 스크립트나 스킬 생성기가 다시 계산해 덮지 않는다. 반영은 `node tools/msw/builders/generate_content_datasets.cjs --check` 이후의 명시적 `--publish`와 `node tools/msw/audit_canonical_dungeon_content.cjs`다.
 
-봉인 이벤트(`evt_hidden_seal_{theme}_{a|b}`)는 5개 테마 × A/B = 10개 정의와 선택지 10개입니다. 같은 테마의 하급~최상급 던전은 동일한 이벤트 ID와 `event.hidden_seal.{theme}.{a|b}`를 공유합니다. `generate_content_datasets.cjs`가 테마별 한 번만 생성하며 `EventPoolData`에는 던전별 참조를 유지합니다. 새 던전 추가 시 같은 테마의 공통 키를 사용하고, 새 테마 추가 시에만 LocaleAdventureData에 ko/en A/B 문구를 추가합니다. 옛 등급별 알림 키는 진행 중 활동 호환용으로 보존합니다.
+제단은 이벤트 노드 할당량 1개를 교체합니다. 꽃 1개 또는 `resentment_crystal` 5개를 소모하고 15던전 틱 뒤 같은 노드에서 소환합니다. 결정은 다른 탐험대 승리당 1개이며 GrowthItemCatalogData·ResourceLedgerData·ItemUseData에 등록합니다. 꽃 ID의 협곡 값은 기존 `luminous_bloom_underwater`를 유지합니다. 과거 봉인 문구 키만 저장 표시 호환용으로 남습니다.
 
 수동 탐험의 화면 전용 값은 `Manual*Presentation*`, `ManualThemeColorData`, `ManualActorLayoutData`, `ManualMiniGamePatternData`, `ManualStyleColorData`에서 바꿉니다. 이동 애니메이션 공통 tick·walk/idle 재생률·복귀 시간은 중복 행을 만들지 않고 `ExpeditionPresentationRuleData.csv`를 재사용합니다. 포트 개방 틱·폐쇄 경고처럼 판정에 영향을 주는 값은 서버 `ExplorationNumericRuleData.csv`가 단독 소유하며, 클라이언트는 서버가 투영한 상태만 표시합니다.
 
@@ -487,3 +487,5 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 ### 비상 탈출 (2026-09-22)
 
 `ExplorationNumericRuleData.MANUAL_ESCAPE_RETAINED_REWARD_BP=10000`은 경험치와 선택된 종류의 전량 보전을 뜻합니다. 아이템은 `ManualProgressionCargoSupportLogic`의 서버 가방 순서 상위 10종류만 회수합니다. 종류별 수량 차감률로 50%를 다시 적용하지 않습니다. 마나석도 선택된 종류만 환전되며 버리기는 경험치를 차감하지 않습니다.
+
+제단은 소환 예약 시점부터 던전 종료까지 소모된 상태입니다. 다른 소대를 포함해 다시 올라가도 선택창·알림을 열지 않으며, 제단 사용 버튼도 표시하지 않습니다. 몬스터를 처치해도 재소환할 수 없습니다.

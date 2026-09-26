@@ -19,6 +19,10 @@ script AutoExplorationDecisionLogic extends Logic
 		local nodeState = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
 		local consumed = nodeState ~= nil and nodeState.consumed == true
 		local stage = run.resourceStages ~= nil and (run.resourceStages[nodeId] or 0) or 0
+		if node ~= nil and node.nodeType == "ALTAR" then
+			local offering = _HiddenBossAltarDomainLogic:OfferingState(run, party)
+			return { kind = "DEPLETED", stage = 0, consumed = not offering.flowerEnabled and not offering.crystalEnabled }
+		end
 		local handlerKind = encounter ~= nil and (encounter.handlerKind or "") or ""
 		local depletedStage = _AutoExplorationPolicyCatalogLogic:GetInteger("FARMING_DEPLETED_STAGE")
 		if consumed or handlerKind == "FARMING" and stage >= depletedStage then
@@ -791,6 +795,8 @@ script AutoExplorationDecisionLogic extends Logic
 				cost = target.path.cost, forcedPriority = forced.reason, topCandidates = traceCandidates,
 				components = evaluated.components }
 		end
+		local altar = _HiddenBossAltarDomainLogic:ChooseAltarGoal(run, party)
+		if altar ~= nil then return altar end
 		local ordered = self:OrderTargetCandidatesLimited(self:CollectTargetCandidates(run, party, directive),
 			_AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_TOP_CANDIDATE_COUNT"))
 		if #ordered == 0 then
@@ -939,6 +945,7 @@ script AutoExplorationDecisionLogic extends Logic
 			maxVisits = 32
 		end
 		local choice = self:BtVisit(party, maxVisits) and self:BtForcedSurvival(run, party, plan) or nil
+		if choice == nil then choice = _HiddenBossAltarDomainLogic:ChooseAltarGoal(run, party) end
 		local forcedDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtPartyListOverlays(run, party, plan) or nil

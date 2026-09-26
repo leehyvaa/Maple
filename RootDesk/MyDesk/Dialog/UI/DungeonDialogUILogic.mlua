@@ -42,7 +42,7 @@ script DungeonDialogUILogic extends Logic
 		-- Queues the new-account introduction once after an authoritative player load.
 		if not pending or self.IntroAttempted then return end
 		self.IntroPending = true
-		_TutorialFlowLogic:Hide()
+		_UIPresentationEventBusLogic:Publish("DIALOG", "INTRO_QUEUED", "")
 		log("DE-INTRO QUEUED source=FIRST_LOGIN")
 	end
 
@@ -51,7 +51,7 @@ script DungeonDialogUILogic extends Logic
 		-- Replays the introduction for the authorized operator without resetting tutorial progress.
 		self.IntroPending = true
 		self.IntroReplay = true
-		_TutorialFlowLogic:Hide()
+		_UIPresentationEventBusLogic:Publish("DIALOG", "INTRO_QUEUED", "")
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 		log("DE-INTRO QUEUED source=COMMAND")
 	end

@@ -8,12 +8,12 @@ script MonsterSkillCatalogLogic extends Logic
 		-- Clients load the public skill projection; only servers validate the private monster catalog.
 		if self.Rules ~= nil then return true end
 		local data = _DataService:GetTable("MonsterSkillData")
-		if data == nil or data:GetRowCount() < 1 then return false end
+		if data == nil or data:GetRowCount() < 1 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_EMPTY") return false end
 		local validateMonsters = self:IsServer()
 		local expected, rules, order, visualOwners = {}, {}, {}, {}
 		if validateMonsters then
 			local monsters = _DataService:GetTable("MonsterFullData")
-			if monsters == nil or data:GetRowCount() ~= monsters:GetRowCount() then return false end
+			if monsters == nil or data:GetRowCount() ~= monsters:GetRowCount() then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=monsterId reason=MONSTER_COVERAGE_COUNT") return false end
 			for row = 1, monsters:GetRowCount() do expected[monsters:GetCell(row,"monsterId")] = true end
 		end
 		local passives = {HEAVY_SHIELD=true,CURSE=true,START_GUARD=true,MELEE_GUARD=true,LOW_HEAL=true,
@@ -23,39 +23,39 @@ script MonsterSkillCatalogLogic extends Logic
 			local id, monster = data:GetCell(row,"skillId"), data:GetCell(row,"monsterId")
 			local kind, grade = data:GetCell(row,"kind"), data:GetCell(row,"grade")
 			local ok, p = pcall(function() return _HttpService:JSONDecode(data:GetCell(row,"parametersJson")) end)
-			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and not expected[monster]) or id ~= "skill_monster_"..monster or rules[id] ~= nil then return false end
-			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then return false end
+			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and not expected[monster]) or id ~= "skill_monster_"..monster or rules[id] ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=identity reason=ROW_INVALID") return false end
+			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=kind reason=KIND_INVALID") return false end
 			if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC"
-				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then return false end
+				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=grade reason=GRADE_INVALID") return false end
 			for _, key in ipairs({"coefficientBp","hits","targets","cooldownSec","durationSec","valueBp","intervalSec","healBp","shieldBp","thresholdBp","statusBp","statusSec"}) do
 				local value = p[key]
-				if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge then return false end
+				if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=NUMBER_INVALID") return false end
 			end
 			if p.hits < 1 or p.hits > 3 or p.hits ~= math.floor(p.hits) or p.targets < 1 or p.targets > 5 or p.targets ~= math.floor(p.targets)
 				or p.coefficientBp > 50000 or p.durationSec > 10 or p.statusSec > 6 or p.intervalSec < 1
-				or p.valueBp > 5000 or p.shieldBp > 3000 or p.healBp > 5000 then return false end
-			if kind == "PASSIVE" and not passives[p.passive] then return false end
-			if kind == "ACTIVE" and (p.cooldownSec < 1 or p.cooldownSec > 60) then return false end
-			if p.damageType ~= "PHYSICAL" and p.damageType ~= "MAGICAL" then return false end
+				or p.valueBp > 5000 or p.shieldBp > 3000 or p.healBp > 5000 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=LIMIT_INVALID") return false end
+			if kind == "PASSIVE" and not passives[p.passive] then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=PASSIVE_INVALID") return false end
+			if kind == "ACTIVE" and (p.cooldownSec < 1 or p.cooldownSec > 60) then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=COOLDOWN_INVALID") return false end
+			if p.damageType ~= "PHYSICAL" and p.damageType ~= "MAGICAL" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=DAMAGE_TYPE_INVALID") return false end
 			local statuses = {[""]=true,WEAKEN=true,SLOW=true,MANA_SEAL=true,STUN=true,VULNERABLE=true}
-			if not statuses[p.status] then return false end
+			if not statuses[p.status] then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=STATUS_INVALID") return false end
 			for _,key in ipairs({"dotBp","dotSec","healReductionBp","hitBonusBp","executeBp","secondaryBp","ignorePhysicalReductionBp"}) do
 				local value=p[key]
-				if value ~= nil and (type(value) ~= "number" or value~=value or value<0 or value>10000) then return false end
+				if value ~= nil and (type(value) ~= "number" or value~=value or value<0 or value>10000) then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=OPTIONAL_NUMBER_INVALID") return false end
 			end
-			if p.dotSec ~= nil and p.dotSec>10 then return false end
-			if p.support ~= nil and p.support ~= "GUARD" and p.support ~= "POWER" then return false end
+			if p.dotSec ~= nil and p.dotSec>10 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=DOT_DURATION_INVALID") return false end
+			if p.support ~= nil and p.support ~= "GUARD" and p.support ~= "POWER" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=SUPPORT_INVALID") return false end
 			local selectors={NEAREST_ENEMY=true,ALL_IN_BOX_ENEMIES=true,SELF=true,LOWEST_HP_RATE_ENEMY=true,
 				HIGHEST_ATTACK_ENEMY=true,MOST_ACTIVE_SKILLS_ENEMY=true,CHAIN_NEAREST_ENEMIES=true,SEALED_ENEMY=true}
-			if not selectors[data:GetCell(row,"selector")] then return false end
+			if not selectors[data:GetCell(row,"selector")] then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=selector reason=SELECTOR_INVALID") return false end
 			for _,key in ipairs({"primaryOnly","chain","physicalOnly","preferSealed","movement","knockback"}) do
-				if p[key] ~= nil and type(p[key]) ~= "boolean" then return false end
+				if p[key] ~= nil and type(p[key]) ~= "boolean" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=BOOLEAN_INVALID") return false end
 			end
-			if tonumber(data:GetCell(row,"cooldownSec")) ~= p.cooldownSec then return false end
-			if data:GetCell(row,"displayName") == "" or data:GetCell(row,"description") == "" then return false end
+			if tonumber(data:GetCell(row,"cooldownSec")) ~= p.cooldownSec then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=cooldownSec reason=COOLDOWN_MISMATCH") return false end
+			if data:GetCell(row,"displayName") == "" or data:GetCell(row,"description") == "" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=displayName/description reason=TEXT_MISSING") return false end
 			for _, key in ipairs({"casterRuid","hitRuid","iconRuid"}) do
 				local ruid = data:GetCell(row,key) or ""
-				if ruid ~= "" and (#ruid ~= 32 or string.match(ruid,"^[0-9a-f]+$") == nil) then return false end
+				if ruid ~= "" and (#ruid ~= 32 or string.match(ruid,"^[0-9a-f]+$") == nil) then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=visual reason=RUID_INVALID") return false end
 				if ruid ~= "" then
 					if visualOwners[ruid] ~= nil and visualOwners[ruid] ~= id then
 						log_error("DE-MONSTER-SKILL DUPLICATE_VISUAL skill="..id.." owner="..visualOwners[ruid])
@@ -77,7 +77,7 @@ script MonsterSkillCatalogLogic extends Logic
 				dropSummary=data:GetCell(row,"dropSummary") or ""}
 			rules[id] = rule table.insert(order,id) expected[monster] = nil
 		end
-		if next(expected) ~= nil then return false end
+		if next(expected) ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=monsterId reason=MONSTER_COVERAGE_MISSING") return false end
 		self.Rules, self.Order = rules, order
 		log("DE-MONSTER-SKILL CATALOG_READY count="..tostring(#order))
 		return true

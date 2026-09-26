@@ -418,6 +418,10 @@ script TutorialFlowLogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnTutorialSignal(UIPresentationEvent event)
 		-- Receives decoupled success signals from scout and expedition UI flows.
+		if event.Topic == "DIALOG" and event.Action == "INTRO_QUEUED" then
+			self:Hide()
+			return
+		end
 		if event.Topic == "TUTORIAL" and event.Action == "SIGNAL" then
 			self:ObserveSignal(event.PayloadJson)
 		end

@@ -29,10 +29,20 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer ResolveMobility(table party, string themeId)
+		-- Owns the final mobility projection shared by grants, expiry, and party schema queries.
+		return _DungeonExplorationRulesSupportLogic:ClampInteger(
+			_DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, themeId)
+			+ self:GetMobilityBonus(party),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
+	end
+
+	@ExecSpace("ServerOnly")
 	method void RefreshMobility(table run, table party)
 		-- Recomputes from snapshots rather than subtracting a clamped grant at expiration.
 		local before = math.floor(party.mobility or 0)
-		party.mobility = _ManualExplorationPartyDomainLogic:GetPartySchemaMobility(party, run.dungeonTheme or "")
+		party.mobility = self:ResolveMobility(party, run.dungeonTheme or "")
 		self:Record(party, "MOBILITY", before, party.mobility)
 	end
 

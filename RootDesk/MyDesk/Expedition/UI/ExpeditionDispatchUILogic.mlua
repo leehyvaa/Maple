@@ -162,9 +162,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	-- Mirrors the fixed first-step Content background from ExpeditionDispatchUI.ui. The background
 	-- support logic applies this RUID after every cancelled or exited dungeon preview.
-	property string OriginalContentImageRuid = ""
 
-	property boolean DispatchBackgroundCaptured = false
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
@@ -183,7 +181,44 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		_ExpeditionDispatchUIViewBindingLogic:Bind(self)
+		-- PRIORITY1-UI-BINDING-APPLY:BEGIN
+		-- The view owns its properties; the resolver only returns UUID-backed references.
+		local bindings = _ExpeditionDispatchUIViewBindingLogic:Resolve()
+		if bindings.ScreenRoot ~= nil then self.ScreenRoot = bindings.ScreenRoot end
+		if bindings.ContentEntity ~= nil then self.ContentEntity = bindings.ContentEntity end
+		if bindings.DungeonStep ~= nil then self.DungeonStep = bindings.DungeonStep end
+		if bindings.SquadStep ~= nil then self.SquadStep = bindings.SquadStep end
+		if bindings.CloseButton ~= nil then self.CloseButton = bindings.CloseButton end
+		if bindings.BackButton ~= nil then self.BackButton = bindings.BackButton end
+		if bindings.LowerButton ~= nil then self.LowerButton = bindings.LowerButton end
+		if bindings.IntermediateButton ~= nil then self.IntermediateButton = bindings.IntermediateButton end
+		if bindings.UpperButton ~= nil then self.UpperButton = bindings.UpperButton end
+		if bindings.HighestButton ~= nil then self.HighestButton = bindings.HighestButton end
+		if bindings.MutationButton ~= nil then self.MutationButton = bindings.MutationButton end
+		if bindings.EditDifficultyButton ~= nil then self.EditDifficultyButton = bindings.EditDifficultyButton end
+		if bindings.Dungeon1Button ~= nil then self.Dungeon1Button = bindings.Dungeon1Button end
+		if bindings.Dungeon2Button ~= nil then self.Dungeon2Button = bindings.Dungeon2Button end
+		if bindings.Dungeon3Button ~= nil then self.Dungeon3Button = bindings.Dungeon3Button end
+		if bindings.Dungeon4Button ~= nil then self.Dungeon4Button = bindings.Dungeon4Button end
+		if bindings.Dungeon5Button ~= nil then self.Dungeon5Button = bindings.Dungeon5Button end
+		if bindings.Squad1Button ~= nil then self.Squad1Button = bindings.Squad1Button end
+		if bindings.Squad2Button ~= nil then self.Squad2Button = bindings.Squad2Button end
+		if bindings.Squad3Button ~= nil then self.Squad3Button = bindings.Squad3Button end
+		if bindings.Formation1Button ~= nil then self.Formation1Button = bindings.Formation1Button end
+		if bindings.Formation2Button ~= nil then self.Formation2Button = bindings.Formation2Button end
+		if bindings.Formation3Button ~= nil then self.Formation3Button = bindings.Formation3Button end
+		if bindings.ManualEmergencyExit1Button ~= nil then self.ManualEmergencyExit1Button = bindings.ManualEmergencyExit1Button end
+		if bindings.ManualEmergencyExit2Button ~= nil then self.ManualEmergencyExit2Button = bindings.ManualEmergencyExit2Button end
+		if bindings.ManualEmergencyExit3Button ~= nil then self.ManualEmergencyExit3Button = bindings.ManualEmergencyExit3Button end
+		if bindings.ManualEmergencyConfirmRoot ~= nil then self.ManualEmergencyConfirmRoot = bindings.ManualEmergencyConfirmRoot end
+		if bindings.ManualEmergencyConfirmTitle ~= nil then self.ManualEmergencyConfirmTitle = bindings.ManualEmergencyConfirmTitle end
+		if bindings.ManualEmergencyConfirmBody ~= nil then self.ManualEmergencyConfirmBody = bindings.ManualEmergencyConfirmBody end
+		if bindings.ManualEmergencyConfirmYesButton ~= nil then self.ManualEmergencyConfirmYesButton = bindings.ManualEmergencyConfirmYesButton end
+		if bindings.ManualEmergencyConfirmNoButton ~= nil then self.ManualEmergencyConfirmNoButton = bindings.ManualEmergencyConfirmNoButton end
+		if bindings.StepText ~= nil then self.StepText = bindings.StepText end
+		if bindings.DetailText ~= nil then self.DetailText = bindings.DetailText end
+		if bindings.StatusText ~= nil then self.StatusText = bindings.StatusText end
+		-- PRIORITY1-UI-BINDING-APPLY:END
 		_ExpeditionDispatchLifecycleSupportLogic:RegisterView("default", self)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOnBeginPlay("default")
@@ -203,7 +238,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Delegates Open while this class preserves its public compatibility boundary.
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.DispatchPurpose = ""
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
@@ -211,7 +246,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenWithPurpose(string payloadJson)
 		-- Opens a fresh dispatch session after restoring any stale preview background.
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.DispatchPurpose = ""
 		if string.find(payloadJson or "", "ALLIANCE_WAR", 1, true) ~= nil then
 			self.DispatchPurpose = "ALLIANCE_WAR"
@@ -390,7 +425,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if run == nil then
 			return
 		end
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode({ squadId = self.SelectedSquadId,
@@ -463,7 +498,7 @@ script ExpeditionDispatchUILogic extends Logic
 	method void SelectGrade(string grade)
 		-- Delegates SelectGrade and clears the explicit dungeon confirmation state.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade("default", grade)
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self:RefreshDungeonSelection()
 		log("DE-DISPATCH GRADE_VISUAL grade=" .. tostring(self.SelectedGrade))
 	end
@@ -506,7 +541,7 @@ script ExpeditionDispatchUILogic extends Logic
 		self.SelectedDungeon = dungeon
 		self.SelectedMemberIds = {}
 		self:RefreshDungeonSelection()
-		_ExpeditionDispatchBackgroundSupportLogic:ApplyDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:ApplyDungeonSelectionBackground(self.SelectedDungeon ~= nil and (self.SelectedDungeon.dungeonId or "") or "")
 		log("DE-DISPATCH DUNGEON_VISUAL dungeon=" .. tostring(dungeon.dungeonId))
 		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_SELECTED")
 	end
@@ -975,7 +1010,7 @@ script ExpeditionDispatchUILogic extends Logic
 			log("DE-DUNGEON-UI SQUAD_JOB_LOCK_BLOCK squad=" .. tostring(self.SelectedSquadId) .. " step=MANUAL")
 			return
 		end
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
@@ -1015,7 +1050,7 @@ script ExpeditionDispatchUILogic extends Logic
 			log("DE-DUNGEON-UI SQUAD_JOB_LOCK_BLOCK squad=" .. tostring(self.SelectedSquadId) .. " step=AUTO")
 			return
 		end
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
@@ -1035,7 +1070,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if step == "MEMBERS" and self.CurrentStep ~= "MEMBERS" then self.MemberCascadePlayed = false end
 		if step ~= "MEMBERS" then self:CancelMemberCascade() end
 		if step == "SQUADS" then
-			_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+			_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		end
 		self.CurrentStep = step
 		local background = self.DungeonStep.Parent.SpriteGUIRendererComponent
@@ -1117,7 +1152,7 @@ script ExpeditionDispatchUILogic extends Logic
 	method void Close()
 		-- Closes the dispatch flow and releases its countdown timer.
 		_MutationDifficultyEditUILogic:Close()
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.SessionActive = false
 		self.RequestPhase = "IDLE"
 		self.RosterAvatarsReady = false
@@ -1137,7 +1172,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOnEndPlay("default")
 	end
 
@@ -1174,7 +1209,7 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		_ExpeditionDispatchLifecycleSupportLogic:SupportResetSession("default")
 	end
 
