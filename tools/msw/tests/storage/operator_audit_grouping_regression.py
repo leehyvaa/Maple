@@ -15,7 +15,7 @@ from mlua_test_harness import create_harness
 class OperatorAuditGroupingTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        for name in ['OperatorInspectionPolicyLogic', 'OperatorAccountFieldCatalogLogic',
+        for name in ['OperatorProfileCodeLogic', 'OperatorInspectionPolicyLogic', 'OperatorAccountFieldCatalogLogic',
                      'OperatorAccountAuditStorageLogic']:
             self.h.load_class(name)
         self.h.lua.execute(r'''

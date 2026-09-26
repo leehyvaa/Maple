@@ -140,6 +140,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
 
     def install_support_storage(self):
         # Authored storage/policy/metrics; only native I/O, page objects and clock are ports.
+        self.h.load_class("OperatorProfileCodeLogic")
         self.h.load_class("OperatorInspectionPolicyLogic", {"IsProfileCode"})
         self.h.load_class("OperatorAccountInspectionLogic", {"IsProfileCode"})
         self.h.load_class("SupportInquiryPolicyLogic")

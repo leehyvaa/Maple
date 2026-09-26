@@ -30,6 +30,7 @@ for relative in ("tools/msw", "tools/msw/probes", "tools/msw/tests/exploration",
 import credit_authored_exploration_flow_probe as authored
 import credit_full_flow_probe as full_flow
 import credit_connected_account_probe as connected_account
+from credit_tagged_storage_ports import TaggedUserStoragePort
 
 
 ACCOUNT_DOMAINS = (
@@ -548,6 +549,11 @@ def _install_exact_account(case: Any, live: dict[str, Any], dispatch: dict[str, 
         assert(_OperationalFlagLogic:IsFeatureEnabled('OBJECTIVES_ENABLED'),
             'current OBJECTIVES_ENABLED storage/default policy disabled settlement fact drain')
     ''')
+    # Archive bodies now use the authored tagged Batch API. Reuse the bounded
+    # native port: it preserves underlying writes/ACKs and labels their one trace.
+    if not hasattr(case, 'tagged_storage_port'):
+        case.tagged_storage_port = TaggedUserStoragePort()
+    case.tagged_storage_port.install(case.h, g.owner)
 
 
 def _current_payloads(g: Any) -> dict[str, str]:

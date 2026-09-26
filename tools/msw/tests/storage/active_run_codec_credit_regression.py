@@ -109,6 +109,11 @@ def compact(value):
 def with_historical_v2_combat_defeat_policy(raw):
     value = copy.deepcopy(logical(raw))
     run = value["run"]
+    # d9a2db7f9's historical producer predates the shared-boss rule envelope.
+    # Normalize this exact later addition only; retain today's complete input in current checks.
+    if "rules" in run:
+        assert run["rules"] == {"bossCombatMode": "SHARED_INCREMENTAL_V1"}
+        del run["rules"]
     run.pop("rivalPlunderPolicy", None)
     for key in ("simRuleVersion", "balanceVersion", "contentVersion", "contentBundleId", "patchPolicyId"):
         run.pop(key, None)
@@ -452,7 +457,7 @@ class ActiveRunCodecCreditRegression(unittest.TestCase):
         print("ACTIVE_RUN_CODEC_CREDIT " + json.dumps({
             "historical": historical_metrics, "current": current_metrics}, sort_keys=True))
         self.assertEqual((current_metrics["v3Credits4k"], current_metrics["v4Credits4k"],
-                          current_metrics["v5Credits4k"]), (3, 3, 2))
+                          current_metrics["v5Credits4k"]), (3, 3, 3))
 
         # Values that look like keys, Korean text and every one-character prefix candidate
         # remain data. Presence of all five candidates forces the authored '$$' fallback.

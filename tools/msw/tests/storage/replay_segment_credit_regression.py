@@ -62,9 +62,12 @@ class ReplaySegmentCreditRegression(unittest.TestCase):
     def test_large_prefix_is_reused_and_reconnect_batches_all_parts(self):
         self.lua.execute('''
             advanceBattle(1,true)
+            advanceBattle(2,true)
             local first=currentSession().battleReplayCheckpoint
+            assert(first.bytes>=_LiveExplorationCheckpointStorageLogic.ReplaySegmentThresholdBytes,
+                'authored replay prefix must cross the production threshold before promotion')
             local original=cycleRecords[first.prefix..':1']
-            advanceBattle(2,false)
+            advanceBattle(3,false)
             local session=currentSession()
             assert(#session.battleReplaySegments==1)
             assert(session.battleReplaySegments[1].reference.prefix==first.prefix)
@@ -74,8 +77,8 @@ class ReplaySegmentCreditRegression(unittest.TestCase):
             assert(#cycleIo-before==3,'account + main + one replay batch expected')
             assert(#cycleIo[#cycleIo].keys==2)
             local recovered=currentSession()
-            assert(#recovered.run.autoBattleReplays==2 and recovered.savedBattleReplayCount==2)
-            assert(cycleBattleIndex==2)
+            assert(#recovered.run.autoBattleReplays==3 and recovered.savedBattleReplayCount==3)
+            assert(cycleBattleIndex==3)
         ''')
         actual = self.value('currentSession().run.autoBattleReplays')
         for index, entry in enumerate(actual):
@@ -165,8 +168,9 @@ class ReplaySegmentCreditRegression(unittest.TestCase):
 
     def test_manifest_order_and_duplicate_reference_reject_before_replay_read(self):
         self.lua.execute('''
-            advanceBattle(1,true);advanceBattle(2,true)
+            advanceBattle(1,true);advanceBattle(2,true);advanceBattle(3,true)
             local good=currentSession()
+            assert(#good.battleReplaySegments==1)
             local bad=copy(good)
             bad.battleReplaySegments[1].firstReplayIndex=2
             local before=#cycleIo

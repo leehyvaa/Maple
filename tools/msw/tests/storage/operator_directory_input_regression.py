@@ -13,6 +13,10 @@ from mlua_test_harness import create_harness
 class OperatorDirectoryInputRegressionTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+
+        # These extracted production helpers are dependencies of the directory boundary.
+        self.h.load_class("OperatorProfileCodeLogic")
+        self.h.load_class("OperatorFeatureGateSupportLogic")
         self.h.load_class("RequestPayloadCodecLogic", {"IsRequestEnvelope", "DecodeRequestJson"})
         self.h.load_class(
             "GameRequestBridgeSupportLogic",

@@ -33,6 +33,7 @@ import frozen_session_schema_regression as dispatch_fixture
 import login_hook_failure_regression as login_fixture
 import auto_meta_receipt_lifetime_regression as settlement_fixture
 import credit_exploration_cycle_probe as cycle_probe
+from credit_tagged_storage_ports import TaggedUserStoragePort
 
 GROUPS = ("Get", "Set", "Delete")
 
@@ -1337,9 +1338,28 @@ def _actual_leave(case: Any) -> dict:
     import credit_authored_exploration_flow_probe as authored
     authored._reload(case, 'PlayerBootstrapLogic', {'OnUserLeave'})
     lua, g = case.lua, case.lua.globals()
+    cleanup_methods = (
+        ('DialogFlowLogic', 'Dialog/Application', 'Cancel'),
+        ('OperatorPlayerDetailLogic', 'Operator/Application', 'ReleaseUser'),
+        ('OperatorPlayerDirectoryLogic', 'Operator/Application', 'ReleaseUser'),
+        ('OperatorAccountAuditStorageLogic', 'Operator/Storage', 'ReleaseProfile'),
+        ('PlayerRequestBridgeBootstrapSupportLogic', 'Shared/Networking', 'Release'),
+    )
+    for name, folder, method in cleanup_methods:
+        if name not in case.h.classes:
+            case.h.load_class(name, {method})
+        elif g['_' + name][method] is None:
+            authored._install_source_method(case,
+                'RootDesk/MyDesk/' + folder + '/' + name + '.mlua', name, method)
     lua.execute(r'''
         lifecycleLeaveCalled=false;lifecycleLeaveSaved=false
         local userId=owner.PlayerComponent.UserId or 'host-connected-user'
+        local profileCode=owner.PlayerComponent.ProfileCode
+        _DialogFlowLogic.SessionsByUserId[userId]={fixture=true}
+        _OperatorPlayerDetailLogic.Snapshots[userId]={fixture=true}
+        _OperatorPlayerDirectoryLogic.Queries[userId]={fixture=true}
+        _OperatorPlayerDirectoryLogic.NextScanAt[userId]=1
+        _OperatorAccountAuditStorageLogic.Queries[profileCode]={fixture=true}
         _UserService={GetUserEntityByUserId=function(_,id)
             if id==userId then return owner end
         end}
@@ -1357,6 +1377,11 @@ def _actual_leave(case: Any) -> dict:
         current.FlushOnLeave=original
         if not ok then error(err) end
         assert(lifecycleLeaveCalled and lifecycleLeaveSaved,'actual UserLeave save failed')
+        assert(_DialogFlowLogic.SessionsByUserId[userId]==nil)
+        assert(_OperatorPlayerDetailLogic.Snapshots[userId]==nil)
+        assert(_OperatorPlayerDirectoryLogic.Queries[userId]==nil
+            and _OperatorPlayerDirectoryLogic.NextScanAt[userId]==nil)
+        assert(_OperatorAccountAuditStorageLogic.Queries[profileCode]==nil)
     ''')
     coordinator = g.owner.GetComponent(g.owner, 'script.PlayerSaveCoordinatorComponent')
     manager = g.owner.GetComponent(g.owner, 'script.PlayerDBManagerComponent')
@@ -1494,6 +1519,7 @@ def _actual_cold_archive(case: Any, expected: dict[str, Any], storage_key: str) 
     authored._reload(case, 'SharedEndgameStorageLogic', {'LoadUserJson'})
     authored._reload(case, 'AutoSnapshotRetentionLogic', {'LoadArchive', 'ValidateReplayManifest'})
     authored._reload(case, 'ExplorationCheckpointStorageLogic')
+    authored._reload(case, 'ExplorationResultCodecLogic')
     authored._reload(case, 'DungeonResultReportLogic', {'PruneRetiredFields'})
     g = case.lua.globals()
     before = _all_actual_domains(case)
@@ -1546,7 +1572,8 @@ def build_actual_takeover_report(*, strategy: str = 'BOSS', max_commands: int = 
         codec, corpus['logical']['GameplayFactOutbox'], strategy,
         pre_dispatch_account=corpus, engine_context=context,
         request_action_id='actual-takeover-dispatch',
-        pre_dispatch_records=initial['_stored'], initial_stores=initial['_stores'])
+        pre_dispatch_records=initial['_stored'], initial_stores=initial['_stores'],
+        ephemeral_writer=authored._default_ephemeral_writer_input())
     takeover = authored.run_authored_takeover(dispatch, max_commands=max_commands)
     case = takeover['_case']
     g = case.lua.globals()
@@ -1656,7 +1683,8 @@ def build_actual_retention_report(*, strategy: str = 'FAST', max_commands: int =
         codec, corpus['logical']['GameplayFactOutbox'], strategy,
         pre_dispatch_account=corpus, engine_context=context,
         request_action_id='actual-retention-dispatch',
-        pre_dispatch_records=initial['_stored'], initial_stores=initial['_stores'])
+        pre_dispatch_records=initial['_stored'], initial_stores=initial['_stores'],
+        ephemeral_writer=authored._default_ephemeral_writer_input())
     live = authored.run_authored_live(dispatch, max_commands=max_commands,
                                       include_cold_reconnect=False)
     settled = settlement_probe.measure_connected_settlement(
@@ -1674,16 +1702,20 @@ def build_actual_retention_report(*, strategy: str = 'FAST', max_commands: int =
     leave = _actual_leave(case)
     leave_events = settlement_probe._storage_events(g)[before_leave_events:]
     final_logical = _all_actual_domains(case)
-    final_records = {domain: str(g.cycleRecords[domain]) for domain in corpus['logical']}
-    if any(raw in {'', 'None'} for raw in final_records.values()):
+    final_records = {str(key): str(raw) for key, raw in g.cycleRecords.items()}
+    final_domains = codec.expand_physical(final_records)
+    if set(final_domains) != set(corpus['logical']) or any(raw in {'', 'None'} for raw in final_domains.values()):
         raise AssertionError('retention final durable account is missing a domain record')
     _assert_all_domain_values(final_logical,
-        {key: codec.decode(key, raw) for key, raw in final_records.items()}, 'retention leave durable')
+        {key: codec.decode(key, raw) for key, raw in final_domains.items()}, 'retention leave durable')
 
     stores = copy.deepcopy(dispatch['_connectedStores'])
     stores.update(retention['_afterSharedStores'])
     stores['USER:' + profile] = final_records
     cold_case = bootstrap.bootstrap_case(stores, profile=profile, engine_context=context)
+    cold_case.tagged_storage_port = TaggedUserStoragePort()
+    cold_case.tagged_storage_port.restore(case.tagged_storage_port.export())
+    cold_case.tagged_storage_port.install(cold_case.h, cold_case.lua.globals().owner)
     configure_active_run_v5(cold_case, active_run_v5)
     cold = bootstrap.load_once(cold_case)
     if not cold['requestReady'] or cold['hydratedDomainCount'] != 13:
@@ -1695,8 +1727,11 @@ def build_actual_retention_report(*, strategy: str = 'FAST', max_commands: int =
         raise AssertionError('retention cold post-hook domain set changed')
     post_hook_changed = sorted(key for key in final_logical
                                if json.loads(final_logical[key]) != json.loads(cold['_logical'][key]))
-    post_hook_stored_changed = sorted(key for key in final_records
-                                      if cold['_stored'].get(key) != final_records[key])
+    cold_domains = codec.expand_physical(cold['_stored'])
+    if set(cold_domains) != set(final_domains):
+        raise AssertionError('retention cold persisted domain set changed')
+    post_hook_stored_changed = sorted(key for key in final_domains
+                                      if cold_domains[key] != final_domains[key])
     if not set(post_hook_changed).issubset(set(post_hook_stored_changed)):
         raise AssertionError('retention cold hook changed authoritative values without durable bytes')
     authored._capture_connected_engine_context(cold_case, context)
@@ -1798,7 +1833,8 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         codec, corpus['_logical']['GameplayFactOutbox'], strategy,
         pre_dispatch_account={'logical': corpus['_logical'], 'stored': corpus['_stored']},
         engine_context=context, request_action_id='actual-lifecycle-dispatch',
-        pre_dispatch_records=login['_stored'], initial_stores=login['_stores'])
+        pre_dispatch_records=login['_stored'], initial_stores=login['_stores'],
+        ephemeral_writer=authored._default_ephemeral_writer_input())
     dispatch_context = copy.deepcopy(context)
     dispatch_cost = _connected_cost(dispatch['cost'], dispatch['independentAdditionalCosts'])
     common = _connected_cost(initial['storage']['totals'], dispatch_cost)
@@ -1885,6 +1921,11 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int =
         _assert_shared_read_only(dispatch['_connectedStores'], stores, name + ' settlement handoff')
         stores['USER:' + profile] = final_records
         cold_case = bootstrap.bootstrap_case(stores, profile=profile, engine_context=branch_context)
+        # Native tag metadata belongs to the same stored records across reconnects.
+        # Transfer only metadata witnessed by actual ByInfo writes, never infer it.
+        cold_case.tagged_storage_port = TaggedUserStoragePort()
+        cold_case.tagged_storage_port.restore(case.tagged_storage_port.export())
+        cold_case.tagged_storage_port.install(cold_case.h, cold_case.lua.globals().owner)
         configure_active_run_v5(cold_case, active_run_v5)
         configure_storage_formats(cold_case, account_packed_8191, record_shapes)
         cold = bootstrap.load_once(cold_case)

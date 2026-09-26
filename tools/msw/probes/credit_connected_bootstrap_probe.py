@@ -48,6 +48,7 @@ BOOTSTRAP_CLASSES = (
     'ManualExplorationRivalPlunderPolicyLogic',
     'AccountLoginHookRegistryLogic', 'GameplayFactOutboxLogic',
     'GeneralMailLogic', 'GlobalMailCampaignLogic', 'PersonalMailDeliveryLogic',
+    'PersonalMailQueueStorageLogic',
     'PersistenceBootstrapWriteBatchLogic', 'PersistenceRecoveryLogic',
     'PersistenceSessionOwnershipLogic', 'LiveOpsJournalStorageLogic',
     'OperatorOperationReceiptLogic', 'PlayerSaveCoordinatorComponent',
@@ -351,9 +352,12 @@ def load_once(case, *, failure: dict | None = None) -> dict:
             logical[row['key']] = str(component.PayloadJson)
     stores = plain(case, g.bootStores)
     stored = stores.get('USER:' + str(g.owner.PlayerComponent.ProfileCode), {})
+    # Native-port storage inspection is independent of admission success. A
+    # rejected partial account still owns its persisted domains; do not report
+    # an empty store merely because the real load gate correctly stayed closed.
     expanded = g._PersistenceAccountLayoutLogic.Expand(g._PersistenceAccountLayoutLogic,
-        case.lua.table_from(stored), case.lua.table_from(keys)) if g.manager.LoadSucceeded else None
-    domains = plain(case, expanded['values']) if expanded is not None and expanded.ok else {}
+        case.lua.table_from(stored), case.lua.table_from(keys))
+    domains = plain(case, expanded['values']) if expanded.ok else {}
     logs = plain(case, g.bootLogs)
     terminal_reason = ''
     login_hook_count = 0
@@ -431,6 +435,20 @@ def _decode_profile_store(case, stored: dict) -> dict[str, str]:
     return {key: str(decoded['values'][key]) for key in keys}
 
 
+def _expand_profile_store(case, stored: dict) -> dict[str, str]:
+    """Read logical encoded bytes through the actual physical-layout decoder."""
+    g = case.lua.globals()
+    keys = [row['key'] for row in case.descriptors]
+    expanded = g._PersistenceAccountLayoutLogic.Expand(g._PersistenceAccountLayoutLogic,
+        case.lua.table_from(stored), case.lua.table_from(keys))
+    if not expanded.ok:
+        raise AssertionError('stored layout expansion failed: ' + str(expanded.code))
+    values = dict(expanded['values'].items())
+    if set(values) != set(keys):
+        raise AssertionError('stored layout does not contain exactly all thirteen domains')
+    return {key: str(values[key]) for key in keys}
+
+
 def _collect_current_stored(case) -> dict[str, str]:
     g = case.lua.globals()
     keys = [row['key'] for row in case.descriptors]
@@ -479,9 +497,10 @@ def run_dispatch_handoff_scenario(*, engine_context: dict[str, Any] | None = Non
         raise AssertionError('normal dirty save mutated logical account state')
     stores = plain(case, g.bootStores)
     stored = dict(_profile_store(stores))
-    if set(stored).intersection(keys) != set(keys):
-        raise AssertionError('dispatch handoff store does not contain all thirteen domains')
-    stored = {key: stored[key] for key in keys}
+    _expand_profile_store(case, stored)
+    physical_keys = {str(g._PersistenceAccountLayoutLogic.Anchor(
+        g._PersistenceAccountLayoutLogic, key)) for key in keys}
+    stored = {key: stored[key] for key in physical_keys}
     decoded = _decode_profile_store(case, stored)
     changed = [key for key in keys if json.loads(decoded[key]) != json.loads(logical_after[key])]
     if changed:
@@ -489,8 +508,8 @@ def run_dispatch_handoff_scenario(*, engine_context: dict[str, Any] | None = Non
     bootstrap_writes = [row for row in login['_events']
                         if row['phase'] == 'BOOTSTRAP_COMMIT' and 'Set' in row['method']]
     bootstrap_keys = sorted({key for row in bootstrap_writes for key in row['keys']})
-    if bootstrap_keys != sorted(keys):
-        raise AssertionError('empty-account bootstrap did not write exactly the missing domains')
+    if bootstrap_keys != sorted(physical_keys):
+        raise AssertionError('empty-account bootstrap did not write exactly the physical domain roots')
     return {
         'login': public(login),
         'dirtyKeysBeforeFlush': sorted(dirty_before),
@@ -622,8 +641,7 @@ def run_after_commit_failure_scenario() -> dict:
     })
     failed_stores = failed['_stores']
     committed = dict(_profile_store(failed_stores))
-    if len([key for key in committed if key in {row['key'] for row in failed_case.descriptors}]) != 13:
-        raise AssertionError('after-commit failure did not retain all 13 committed domains')
+    _expand_profile_store(failed_case, committed)
 
     cold_case = bootstrap_case(failed_stores)
     decoded_committed = _decode_profile_store(cold_case, committed)
@@ -671,7 +689,8 @@ def run_dirty_all13_scenario(seed_stores: dict) -> dict:
         raise AssertionError('periodic autosave timer was not registered')
     periodic_events = plain(case, g.bootIo)[periodic_start:]
     periodic_store = dict(_profile_store(plain(case, g.bootStores)))
-    periodic_exact = all(periodic_store.get(key) == periodic_expected[key] for key in keys)
+    periodic_encoded = _expand_profile_store(case, periodic_store)
+    periodic_exact = all(periodic_encoded[key] == periodic_expected[key] for key in keys)
     if not periodic_exact or g.coordinator.IsDirty(g.coordinator):
         raise AssertionError('periodic all-13 dirty save was not exact')
 
@@ -683,7 +702,8 @@ def run_dirty_all13_scenario(seed_stores: dict) -> dict:
         raise AssertionError('dirty-all13 leave failed')
     leave_events = plain(case, g.bootIo)[leave_start:]
     leave_store = dict(_profile_store(plain(case, g.bootStores)))
-    leave_exact = all(leave_store.get(key) == leave_expected[key] for key in keys)
+    leave_encoded = _expand_profile_store(case, leave_store)
+    leave_exact = all(leave_encoded[key] == leave_expected[key] for key in keys)
     if not leave_exact:
         raise AssertionError('leave all-13 dirty save was not exact')
     return {
@@ -719,10 +739,12 @@ def run_probe() -> dict:
         raise AssertionError('actual cold login rejected: ' + canonical(public(cold))
                              + '\n' + canonical(cold['_logs'][-12:]))
     profile_store = after_leave['USER:' + str(g.owner.PlayerComponent.ProfileCode)]
+    encoded_before = _expand_profile_store(first_case, profile_store)
+    encoded_after = _expand_profile_store(cold['_case'], cold['_stored'])
     preserved = {}
     for row in first_case.descriptors:
         key = row['key']
-        preserved[key] = profile_store[key] == cold['_stored'].get(key)
+        preserved[key] = encoded_before[key] == encoded_after[key]
     mail_enabled = run_mail_enabled_scenario()
     after = producer_hashes()
     changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))

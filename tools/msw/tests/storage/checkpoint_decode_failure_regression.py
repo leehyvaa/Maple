@@ -23,6 +23,7 @@ def connect_actual_codec(h):
     h.classes.pop("MasterDataValueLogic", None)
     h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "IsInteger", "ContainsEveryKey"})
     for name in ("ValidationResultLogic", "PersistencePayloadCodecLogic",
+                 "PersistencePayloadDescriptorCatalogLogic",
                  "PersistenceTextKeyCodecLogic", "PersistenceCodecAliasCatalogLogic",
                  "PersistenceRecordShapeCodecLogic", "PersistenceAccountLayoutLogic",
                  "ExplorationCheckpointCodecLogic", "LiveExplorationCheckpointStorageLogic"):

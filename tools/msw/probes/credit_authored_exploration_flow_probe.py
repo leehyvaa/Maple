@@ -345,7 +345,20 @@ def _validate_pre_dispatch_account(value: dict[str, Any] | None) -> dict[str, di
     if not isinstance(logical, dict) or not isinstance(stored, dict) or not logical:
         raise ValueError("pre_dispatch_account logical/stored must be nonempty maps")
     if set(logical) != set(stored):
-        raise ValueError("pre_dispatch_account logical/stored domain sets differ")
+        if any(not isinstance(key, str) or not isinstance(raw, str) for key, raw in stored.items()):
+            raise ValueError("pre_dispatch_account stored entries must be exact strings")
+        codec = full_flow.CodecMeter()
+        layout = codec.lua.globals()._PersistenceAccountLayoutLogic
+        physical_keys = {str(layout.Anchor(layout, key)) for key in logical}
+        if set(stored) != physical_keys:
+            raise ValueError("pre_dispatch_account physical domain roots differ")
+        try:
+            expanded = codec.expand_physical(stored)
+        except AssertionError as exc:
+            raise ValueError("pre_dispatch_account physical layout rejected") from exc
+        if set(logical) != set(expanded):
+            raise ValueError("pre_dispatch_account expanded logical/stored domain sets differ")
+        stored = expanded
     normalized = {"logical": {}, "stored": {}}
     for domain in sorted(logical):
         if not isinstance(domain, str) or not domain:
@@ -405,12 +418,23 @@ def _capture_connected_engine_context(case: Any, context: dict[str, Any] | None)
     context['utcMs'], context['elapsedSeconds'] = now, elapsed
 
 
+def _default_ephemeral_writer_input() -> bool:
+    """Configuration input for compatibility comparisons, not an admission stub."""
+    rows = [row for row in _rows('OperationalFlagData')
+            if row['flagId'] == 'EPHEMERAL_EXPLORATION_WRITER']
+    if len(rows) != 1 or rows[0]['valueType'] != 'boolean' \
+            or rows[0]['defaultValue'] not in ('true', 'false'):
+        raise AssertionError('current ephemeral writer flag contract changed')
+    return rows[0]['enabled'] == 'true' and rows[0]['defaultValue'] == 'true'
+
+
 def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
                                 pre_dispatch_account: dict[str, Any] | None = None,
                                 *, engine_context: dict[str, Any] | None = None,
                                 request_action_id: str = 'retry-same-action',
                                 pre_dispatch_records: dict[str, str] | None = None,
-                                initial_stores: dict[str, Any] | None = None) -> dict:
+                                initial_stores: dict[str, Any] | None = None,
+                                ephemeral_writer: bool | None = None) -> dict:
     """Run dispatch; optionally stage exact account corpus at the pre-dispatch hook."""
     staged_account = _validate_pre_dispatch_account(pre_dispatch_account)
     if not isinstance(request_action_id, str) or re.fullmatch(r'[A-Za-z0-9_-]{1,96}', request_action_id) is None:
@@ -440,6 +464,12 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
     original_setup = cls.setUp
 
     def configured_setup(case: Any) -> None:
+        # The narrow historical dispatch fixture predates this helper extraction.
+        # Install the current delegated methods without replacing its other ports.
+        for method_name in ('SupportNormalizeAppliedOperations', 'SupportNormalizePersistedSquadIds'):
+            _install_source_method(case,
+                'RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua',
+                'PendingJobSupportLogic', method_name)
         encounter_rows: dict[str, dict[str, Any]] = {}
         for row in _rows("DungeonEncounterData"):
             encounter_rows[row["encounterId"]] = {
@@ -471,6 +501,17 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             end
         ''')
         original_setup(case)
+        if ephemeral_writer is not None:
+            if not isinstance(ephemeral_writer, bool):
+                raise ValueError('ephemeral writer host input must be boolean')
+            # The inherited host configuration port enables every flag. Supply
+            # this one actual CSV input for legacy/inline comparisons. Callers
+            # that inject a Stage3 writer arm leave None to preserve their port.
+            flag_port = case.lua.globals()._OperationalFlagLogic
+            inherited_flag = flag_port.IsFeatureEnabled
+            flag_port.IsFeatureEnabled = lambda self, key: (
+                ephemeral_writer if key == 'EPHEMERAL_EXPLORATION_WRITER'
+                else inherited_flag(self, key))
         _install_connected_engine_context(case, engine_context)
         case.lua.globals().authoredDispatchRequestActionId = request_action_id
         # This is the exact future full-component bridge point.  Preserve both
@@ -802,7 +843,7 @@ def _install_current_auto_policy(case: Any) -> None:
     lua.globals()._DataService = lua.table_from({
         "GetTable": lambda _, name: _dataset(lua, str(name)),
     })
-    for name in ("ValidationResultLogic", "AutoExplorationPolicyScalarSchemaSupportLogic",
+    for name in ("MasterDataValueLogic", "ValidationResultLogic", "AutoExplorationPolicyScalarSchemaSupportLogic",
                  "AutoExplorationPolicyCatalogLogic"):
         _reload(case, name)
     policy = lua.globals()._AutoExplorationPolicyCatalogLogic
@@ -855,6 +896,7 @@ def _restore_authored_scheduler(case: Any) -> None:
         "MonsterSkillCombatLogic",
         "SkillMasteryScalingLogic",
         "CombatFormulaLogic",
+        "CombatElementKeyLogic",
         "CombatColliderLogic",
         "PlacementCombatGridLogic",
         "PlacementCombatManaLogic",
@@ -871,17 +913,23 @@ def _restore_authored_scheduler(case: Any) -> None:
         "HeadlessCombatResultLogic",
         "HeadlessCombatLogic",
         "UniqueSkillEvolutionCombatLogic",
+        "UniqueSkillEvolutionRuntimeDomainLogic",
         "UniqueSkillEvolutionCatalogLogic",
         "SkillSourceCatalogLogic",
         "SkillCatalogLogic",
+        "SkillCatalogCodecLogic",
+        "SkillCatalogIntegrityPolicyLogic",
+        "SkillCatalogSupportLogic",
         "SkillEconomyCatalogLogic",
         "SkillGrowthRuleCatalogLogic",
         "SkillDefinitionCatalogLogic",
         "SkillSelectionPolicyLogic",
         "CharacterLifecycleCatalogLogic",
+        "PersonalityTagLogic",
         "GrowthItemCatalogLogic",
         "ResourceLedgerCatalogLogic",
         "DimensionalInvasionDomainLogic",
+        "DimensionalInvasionCatalogSupportLogic",
         "ManualExplorationSimulationDomainLogic",
         "ManualExplorationLogic",
         "ManualExplorationRunDomainLogic",
@@ -906,6 +954,7 @@ def _restore_authored_scheduler(case: Any) -> None:
         "ManaStoneGradeUpDropPolicyLogic",
         "CombatDropPresentationLogic",
         "ExplorationCombatDefeatDomainLogic",
+        "ExplorationDefeatedMonsterRewardDomainLogic",
         "ExplorationJournalDomainLogic",
         "ExplorationPartyHpDomainLogic",
         "ManualExplorationRunEnvironmentSchemaSupportLogic",
@@ -919,6 +968,8 @@ def _restore_authored_scheduler(case: Any) -> None:
         "PersonalityCatalogLogic",
         "TreasureChestDomainLogic",
         "AutoExplorationPathfindingLogic",
+        "AutoExplorationPathIndexDomainLogic",
+        "MutationCatalogLogic",
         "AutoExplorationLogic",
         "AutoExplorationRouteTableSupportLogic",
         "AutoExplorationPriorityQueueShadowLogic",
@@ -1035,6 +1086,10 @@ def _logical_session(value: Any, *, _root: bool = True, _path: tuple[str, ...] =
         if len(_path) == 3 and _path[:2] == ("run", "parties"):
             sources = normalized.get("monsterDropSources", [])
             normalized["monsterDropSources"] = [] if sources == {} else sources
+            # GetMobilityBonus/ExpireMobility read the optional sequence with
+            # `or {}`. CopyJsonSafe drops an expired empty sequence on storage.
+            effects = normalized.get("mobilityEffects", [])
+            normalized["mobilityEffects"] = [] if effects == {} else effects
         return normalized
     if isinstance(value, list):
         return [_logical_session(item, _root=False, _path=(*_path, str(index)))
@@ -1065,7 +1120,10 @@ def _first_difference(left: Any, right: Any, path: str = "$") -> str:
         return f"{path}: type {type(left).__name__}!={type(right).__name__}"
     if isinstance(left, dict):
         if set(left) != set(right):
-            return f"{path}: keys {sorted(set(left) ^ set(right))}"
+            missing = sorted(set(left) ^ set(right))
+            detail = {key: {'leftPresent': key in left, 'rightPresent': key in right,
+                            'left': left.get(key), 'right': right.get(key)} for key in missing}
+            return f"{path}: keys {missing}; values {canonical(detail)[:2000]}"
         for key in sorted(left):
             difference = _first_difference(left[key], right[key], f"{path}.{key}")
             if difference:
@@ -1680,7 +1738,8 @@ def run_full_account_bridge(*, strategy: str = "BOSS", max_commands: int = 192,
     """Run one actual 13-domain account through current external and inline writers."""
     corpus = _generate_bridge_account_corpus(profile)
     codec = full_flow.CodecMeter()
-    dispatch = _measure_connected_dispatch(codec, "{}", strategy, corpus)
+    dispatch = _measure_connected_dispatch(codec, "{}", strategy, corpus,
+        ephemeral_writer=_default_ephemeral_writer_input())
     external = run_authored_live(dispatch, max_commands=max_commands)
     inline = run_authored_live(dispatch, max_commands=max_commands, inline_writer=True)
     equality = {
@@ -1763,7 +1822,8 @@ def run_full_account_bridge(*, strategy: str = "BOSS", max_commands: int = 192,
 def run_probe(*, max_commands: int = 192) -> dict:
     hashes = producer_hashes()
     codec = full_flow.CodecMeter()
-    dispatch = _measure_connected_dispatch(codec, "{}", "FAST")
+    dispatch = _measure_connected_dispatch(codec, "{}", "FAST",
+        ephemeral_writer=_default_ephemeral_writer_input())
     legacy = run_authored_live(dispatch, max_commands=max_commands, legacy_writer=True)
     inline = run_authored_live(dispatch, max_commands=max_commands, inline_writer=True)
     equality_fields = {

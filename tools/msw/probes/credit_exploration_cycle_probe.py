@@ -42,6 +42,7 @@ def produce_replays(hit_points: int, count: int) -> list[dict]:
     h, lua = case.h, case.lua
     h.load_class("MasterDataValueLogic", {"CopyJsonSafe", "CopyValue"})
     h.load_class("HeadlessCombatEngagementLogic")
+    h.load_class("CombatElementKeyLogic")
     h.load_class("MonsterSkillCombatLogic")
     h.classes.pop("HeadlessCombatLogic")
     h.load_class("HeadlessCombatLogic", {
@@ -140,6 +141,7 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
     h.load_class("LiveOpsJournalStorageLogic")
     h.load_class("OperatorOperationReceiptLogic", {"Normalize", "ValidKey"})
     h.load_class("PlayerSaveCoordinatorComponent")
+    h.load_class("PendingJobSupportLogic")
     h.load_class("PlayerDBManagerComponent", {"SaveDomainsAtomicAndWait", "MarkDomainsDirty", "BlockUnsafeSaves"})
     h.load_class("PersistenceBootstrapWriteBatchLogic", {"ReportAutosaveWriteBudget", "EvaluateAutosaveWriteBudget"})
     if initial_session:
@@ -344,7 +346,7 @@ CYCLE_PORTS = r'''
         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+2
         local current=pending:CreateWorkingCopy().jobs['AUTO:S01']
         local result=executeAuto(command,argument or '',current.version,action)
-        assert(result.ok,result.code)
+        assert(result.ok,tostring(result.code)..' reference='.._HttpService:JSONEncode(current.liveCheckpoint))
         return result.payloadJson
     end
     function cycleReconnect()
