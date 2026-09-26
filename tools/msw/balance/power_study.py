@@ -43,7 +43,7 @@ def validate_config(c):
     for key,lo,hi in [('replicas',1,12),('item_contexts',2,120),('chains',2,20),('synergy_pairs',1,30)]:
         if type(c[key]) is not int or not lo<=c[key]<=hi:raise ValueError(f'{key} must be {lo}..{hi}')
     for key,allowed in [('promotions',set(range(5))),('modes',{1,3}),('stat_steps',{1,2,3,5,10})]:
-        if not c[key] or len(set(c[key]))!=len(c[key]) or not set(c[key])<=allowed:raise ValueError(key)
+        if not c[key] or any(type(v)is not int for v in c[key]) or len(set(c[key]))!=len(c[key]) or not set(c[key])<=allowed:raise ValueError(key)
     if type(c['design_seed']) is not int or c['design_seed']<1:raise ValueError('design_seed')
     if not 2<=len(c['seeds'])<=100 or len(set(c['seeds']))!=len(c['seeds']) or any(type(s)is not int or not 1<=s<2**30 for s in c['seeds']):raise ValueError('seeds')
     if not 3<=len(c['scales'])<=15 or any(type(v) not in (int,float) or not .1<=v<=8 for v in c['scales']) or c['scales']!=sorted(set(c['scales'])):raise ValueError('scales')
@@ -164,7 +164,8 @@ def publish(output,work,plan,state,snapshot):
     # stay in staging and cannot masquerade as a completed report.
     report={'schema_version':2,'status':'COMPLETE_HOST_STUDY','run_id':state['run_id'],
         'design_id':state['design_id'],'source_id':snapshot.snapshot_id,'config':plan['config'],
-        'reference_run':state.get('reference_run'),'tool_hashes':state['tools'],'battle_count':battles,
+        'reference_run':state.get('reference_run'),'reference_run_id':state.get('reference_run_id'),
+        'reference_sha':state.get('reference_sha'),'tool_hashes':state['tools'],'battle_count':battles,
         'context_count':len(plan['contexts']),'build_count':sum(len(c['builds']) for c in plan['contexts']),
         'contrast_count':len(rows),'catalog_counts':plan['catalog_counts'],'skipped':plan['skipped'],
         'summary':summaries,'strata':strata,'items':items,'outliers':unusual,
@@ -202,6 +203,11 @@ def publish(output,work,plan,state,snapshot):
         with zipfile.ZipFile(stage/'input_sources.zip','w',zipfile.ZIP_DEFLATED) as archive:
             for name in inputs:archive.write(snapshot.root/name,name)
         snapshot.verify()
+        if tool_hashes()!=state['tools']:raise ValueError('Study code changed before publication')
+        if state.get('reference_run'):
+            baseline=verified_report(state['reference_run'])
+            if baseline['run_id']!=state['reference_run_id'] or sha(Path(state['reference_run'])/'references.json')!=state['reference_sha']:
+                raise ValueError('Baseline references changed during candidate execution')
         integrity={p.name:sha(p) for p in stage.iterdir() if p.is_file()}
         write(stage/'COMMITTED.json',{'run_id':state['run_id'],'files':integrity})
         os.replace(stage,output)
@@ -225,8 +231,10 @@ def run_study(source_root,output,work,config,*,workers=2,resume=False,max_contex
     if state_path.exists():
         if not resume:raise ValueError('Existing work requires --resume')
         state=read(state_path)
+        if fingerprint({k:v for k,v in state.items() if k!='run_id'})!=state['run_id']:raise ValueError('Study state identity changed')
         if state['config']!=config or state['tools']!=tool_hashes():raise ValueError('Resume config/code mismatch')
         snapshot=CatalogSnapshot(state['snapshot']);plan=read(work/'plan.json')
+        if snapshot.snapshot_id!=state['source_id']:raise ValueError('Resume source identity mismatch')
         if fingerprint(plan)!=state['design_id']:raise ValueError('Study plan changed')
         if state.get('reference_run')!=(str(Path(reference_run).resolve()) if reference_run else None):raise ValueError('Reference resume mismatch')
     else:
@@ -238,11 +246,16 @@ def run_study(source_root,output,work,config,*,workers=2,resume=False,max_contex
         state={'config':config,'snapshot':str(snapshot.root),'source_id':snapshot.snapshot_id,
             'tools':tool_hashes(),'design_id':fingerprint(plan),
             'reference_run':str(Path(reference_run).resolve()) if reference_run else None}
+        if reference_run:
+            baseline=verified_report(reference_run)
+            state['reference_run_id']=baseline['run_id']
+            state['reference_sha']=sha(Path(reference_run)/'references.json')
         state['run_id']=fingerprint(state)
         write(work/'plan.json',plan);write(state_path,state)
     refs={}
     if reference_run:
         baseline=verified_report(reference_run)
+        if baseline['run_id']!=state['reference_run_id'] or sha(Path(reference_run)/'references.json')!=state['reference_sha']:raise ValueError('Baseline changed since study creation')
         if baseline['design_id']!=state['design_id'] or baseline['tool_hashes']!=state['tools']:raise ValueError('Candidate design/tool mismatch')
         refs=read(Path(reference_run)/'references.json')
     pending=[];completed=0
@@ -275,6 +288,7 @@ def compare(baseline_folder,candidate_folder,output):
     a,b=verified_report(baseline_folder),verified_report(candidate_folder)
     if a['design_id']!=b['design_id'] or a['tool_hashes']!=b['tool_hashes']:raise ValueError('Comparison design/tool mismatch')
     if b['reference_run']!=str(Path(baseline_folder).resolve()):raise ValueError('Candidate must use --reference-run baseline (frozen opponents/calibration)')
+    if b['reference_run_id']!=a['run_id'] or b['reference_sha']!=sha(Path(baseline_folder)/'references.json'):raise ValueError('Baseline identity changed')
     key=lambda r:(r['mode'],r['kind'],r['dimension'])
     previous={key(r):r for r in a['summary']};rows=[]
     for r in b['summary']:
@@ -289,6 +303,21 @@ def compare(baseline_folder,candidate_folder,output):
     out.mkdir(parents=True)
     write(out/'comparison.json',{'status':'PAIRED_DESIGN_COMPARISON_NOT_AUTO_APPLIED','baseline':a['run_id'],'candidate':b['run_id'],'rows':rows})
     csv_write(out/'comparison.csv',rows)
+    old_items={(r['mode'],r['kind'],r['key']):r for r in a['items']};item_changes=[]
+    for r in b['items']:
+        old=old_items[(r['mode'],r['kind'],r['key'])]
+        item_changes.append({'key':r['key'],'label':r['label'],'mode':r['mode'],'kind':r['kind'],
+            'before':old['mean_points'],'after':r['mean_points'],
+            'delta':None if old['mean_points'] is None or r['mean_points'] is None else r['mean_points']-old['mean_points'],
+            'before_coverage':old['coverage'],'after_coverage':r['coverage']})
+    csv_write(out/'item_changes.csv',item_changes)
+    old_outliers={(r['kind'],r['key']):r for r in a['outliers']};changes=[]
+    for r in b['outliers']:
+        old=old_outliers[(r['kind'],r['key'])]
+        changes.append({'key':r['key'],'label':r['label'],'kind':r['kind'],
+            'before_status':old['status'],'after_status':r['status'],
+            'before_modes':old['modes'],'after_modes':r['modes']})
+    csv_write(out/'outlier_changes.csv',changes)
     return rows
 
 

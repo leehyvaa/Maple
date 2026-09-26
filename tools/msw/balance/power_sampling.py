@@ -188,7 +188,9 @@ class Designer:
             # Four matched arms measure interaction instead of attributing the
             # combined gain to both skills independently.
             if ctx['promotion']>=1:
-                rng=seeded(self.config['design_seed'],ctx['id']+':interactions')
+                # Reuse the same candidate pairs across growth stages and both
+                # attack styles, while replicas contribute different pairs.
+                rng=seeded(self.config['design_seed'],f'interactions:r{ctx["replica"]}')
                 candidates=[r['skillId'] for r in self.skills if r['grade']!='ULTIMATE']
                 rng.shuffle(candidates);made=0
                 for a,b_id in zip(candidates[::2],candidates[1::2]):
@@ -208,6 +210,6 @@ class Designer:
 
 def default_config(**kwargs):
     return {'design_seed':260926,'promotions':[0,1,2,3,4],'replicas':3,'item_contexts':8,
-            'chains':3,'synergy_pairs':3,'stat_steps':[1,5],
+            'chains':3,'synergy_pairs':6,'stat_steps':[1,5],
             'scales':[.35,.65,1.,1.6,2.8],'seeds':list(range(2701,2709)),
             'modes':[1,3],**kwargs}

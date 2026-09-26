@@ -1,8 +1,14 @@
 # 전투력 시뮬레이터
 
-고정 진입점: [전투력 연구실](../../../SimulationReports/combat-power/index.html).
+현재 권장 도구는 [단독 70%·시너지 고점 30% 평가](POWER_VALUE.md)이다.
+기존 [다중 조합 평균 연구실](POWER_STUDY.md)은 비교 분석용으로 보존한다.
+여러 성장·분배·장착 조건의 평균, 여러 스킬 순서, 시너지, 반복 이상치와 수치 후보 재대전을 지원한다.
+아래는 첫 버전의 **단일 조건 진단** 설명이다. 첫 버전은 모든 조합의 평균이 아니며,
+전체 장착 적법성 검사는 새 `power_study`에서 추가되었다. 과거 수치 후보를 운영 확정값으로 사용하지 않는다.
+
+첫 버전 결과: [단일 조건 결과](../../../SimulationReports/combat-power/index.html).
 성장 연구실 `SimulationReports/index.html`에서도 들어갈 수 있다.
-`SimulationReports/전투력_시뮬레이터.cmd`는 현재 코드·데이터로 새 실험을 실행한 뒤 결과를 연다.
+`SimulationReports/전투력_시뮬레이터.cmd`는 새 다중 조합 버전을 실행한다.
 새 실험은 시스템 임시 폴더에 보관하고 기존 보고서는 덮어쓰지 않는다.
 
 ## 실행
