@@ -139,9 +139,11 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				view.Handlers[key .. "Enter"] = button.Entity:ConnectEvent(UITouchEnterEvent,
 					function() view:ShowSkillTooltip(boxIndex) end)
 				view.Handlers[key .. "Exit"] = button.Entity:ConnectEvent(UITouchExitEvent,
-					function() view:HideSkillTooltip() end)
+					function() if view.ActiveSkillTooltipIndex == boxIndex then view:HideSkillTooltip() end end)
 				view.Handlers[key .. "Click"] = button.Entity:ConnectEvent(ButtonClickEvent,
 					function()
+						-- Desktop tooltips are hover-only; touch devices keep tap-to-inspect.
+						if not Environment:IsMobilePlatform() then return end
 						if view.ActiveSkillTooltipIndex == boxIndex and view.SkillTooltip.Enable then
 							view:HideSkillTooltip()
 						else

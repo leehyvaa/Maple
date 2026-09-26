@@ -137,5 +137,6 @@ icon(R+'/Personality/ThemePencil','icon-pencil',-354,-104,40);
 b.patch(R+'/Personality/RenameTitle',{pos:[32,-104],rect_size:[700,36]});
 icon(R+'/Activity/ThemeStatusIcon','icon-info',-352,-268,30);
 b.patch(R+'/Activity/Status',{pos:[24,-268],rect_size:[680,44]});
+require('./patch_maintenance_skill_icons.cjs').applyMaintenanceSkillIcons(b);
 b.write(path.join(root,'ui/ExpeditionMaintenanceUI.ui'));
 console.log('Member detail blue theme authored; shared envelope 1720 x 900.');

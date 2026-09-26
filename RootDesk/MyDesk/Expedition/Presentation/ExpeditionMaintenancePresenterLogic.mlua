@@ -545,12 +545,18 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			if button ~= nil and isvalid(button.Entity) and entry ~= nil then
 				button.Entity.Enable = true
 				button.Enable = true
-				self:FitBoxLabel(button.Entity.TextGUIRendererComponent, entry.locked == true
-					and lockedSkillLabel or (entry.name or ""))
+				button.Entity.TextGUIRendererComponent.Text = ""
+				button.Entity.TextGUIRendererComponent.Enable = false
+				local icon = button.Entity:GetChildByName("Icon")
+				local ruid = self:ResolveSkillIcon(entry)
+				if isvalid(icon) then
+					icon.Enable = ruid ~= ""
+					if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+				end
 				local boxClass = self:ResolveSkillBoxClass(entry)
 				local sprite = button.Entity.SpriteGUIRendererComponent
 				sprite.Color = self:ResolveSkillBoxBackground(boxClass)
-				sprite.Outline = boxClass == "TOP" -- gold frame marks the ultimate-capable box only
+				sprite.Outline = false
 				sprite.OutlineColor = Color(0.968627451, 0.788235294, 0.294117647, 1)
 				sprite.OutlineWidth = 3
 				button.Entity.TextGUIRendererComponent.FontColor = entry.locked == true
@@ -571,18 +577,84 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ResolveSkillIcon(table entry)
+		-- Resolve the equipped stage, including inherited uniques, without tinting its image.
+		if entry == nil or entry.locked == true or (entry.skillId or "") == "" then return "" end
+		local visual = _PresentationAssetCatalogLogic:GetSkillVisual(entry.skillId)
+		return visual ~= nil and (visual.iconRuid or "") or ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowSkillTooltip(table entry, Entity tooltip)
-		-- Tier-coloured name then the generated body, and nothing else: slot index and permission
-		-- are already carried by the box background colour, so repeating them here was just noise.
+		-- Separate icon, title, level and measured body on a translucent pointer tooltip.
 		if entry == nil or not isvalid(tooltip) then
 			return
 		end
-		tooltip.TextGUIRendererComponent.Text = _SkillDescriptionPresenterLogic:ComposeTooltip(
-			entry.name or "", entry.grade or "", entry.detail or "")
+		local title = tooltip:GetChildByName("Title").TextGUIRendererComponent
+		local gradeLabel = tooltip:GetChildByName("Grade").TextGUIRendererComponent
+		local level = tooltip:GetChildByName("Level").TextGUIRendererComponent
+		local body = tooltip:GetChildByName("Description").TextGUIRendererComponent
+		local icon = tooltip:GetChildByName("Icon")
+		local monster = _MonsterSkillCatalogLogic:Get(entry.skillId or "")
+		local ruid = self:ResolveSkillIcon(entry)
+		icon.Enable = ruid ~= ""
+		if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		local name = entry.name or ""
+		if entry.locked == true then name = _PresentationCopyCatalogLogic:Text("ui.maintenance.skill.locked") end
+		title.Text = name
+		gradeLabel.Text = ""
+		level.Text = ""
+		if entry.locked ~= true and (entry.skillId or "") ~= "" then
+			local grade = monster ~= nil and monster.grade or entry.grade or "COMMON"
+			if entry.level ~= nil then
+				local grades = { "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE" }
+				grade = grades[math.max(1, math.min(5, math.floor(entry.level)))]
+			end
+			local gradeName = _PresentationCopyCatalogLogic:Text("skill.grade." .. string.lower(grade))
+			gradeLabel.Text = _SkillDescriptionPresenterLogic:Fill(
+				_PresentationCopyCatalogLogic:Text("ui.maintenance.skill.grade"), gradeName, "", "")
+			local key = entry.level ~= nil and "ui.maintenance.skill.level" or "ui.maintenance.skill.mastery"
+			level.Text = _SkillDescriptionPresenterLogic:Fill(_PresentationCopyCatalogLogic:Text(key),
+				tostring(math.floor(entry.level or entry.masteryLevel or 1)), "", "")
+		end
+		body.Text = entry.detail or ""
+		if monster ~= nil and entry.locked ~= true then
+			-- Keep asset provenance and internal synergy identifiers out of the player tooltip.
+			body.Text = _SkillDescriptionPresenterLogic:Fill(
+				_PresentationCopyCatalogLogic:Text("ui.maintenance.skill.base_effect"), monster.description or "", "", "")
+		end
+		body.FontSize = 22
+		local height = math.max(48, body:GetPreferredHeight(body.Text, 436) + 8)
+		body.Entity.UITransformComponent.RectSize = Vector2(436, height)
+		tooltip.UITransformComponent.RectSize = Vector2(480, 180 + height)
+		_UILogic:SetSiblingIndex(tooltip.UITransformComponent, 1000000)
 		tooltip.Enable = true
+		self:PositionSkillTooltip(tooltip, _InputService:GetCursorPosition())
 		log("DE-MAINT SKILL_TOOLTIP_OPEN name=" .. tostring(entry.name or "")
 			.. " grade=" .. tostring(entry.grade or "")
 			.. " locked=" .. tostring(entry.locked == true))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PositionSkillTooltip(Entity tooltip, Vector2 screenPoint)
+		-- Follow down/right in parent-local coordinates; flip and clamp at viewport edges.
+		if not isvalid(tooltip) or not tooltip.Enable then return end
+		local parent = tooltip.Parent.UITransformComponent
+		local point = _UILogic:ScreenToLocalUIPosition(screenPoint, parent)
+		local lower = _UILogic:ScreenToLocalUIPosition(Vector2.zero, parent)
+		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
+		local transform = tooltip.UITransformComponent
+		local size = transform.RectSize
+		local scale = math.min(1, (upper.x - lower.x - 24) / size.x, (upper.y - lower.y - 24) / size.y)
+		scale = math.max(0.1, scale)
+		transform.UIScale = Vector3(scale, scale, 1)
+		local width, height = size.x * scale, size.y * scale
+		local x, y = point.x + 18, point.y - 22
+		if x + width > upper.x - 12 then x = point.x - width - 18 end
+		if y - height < lower.y + 12 then y = point.y + height + 22 end
+		x = math.max(lower.x + 12, math.min(x, upper.x - width - 12))
+		y = math.max(lower.y + height + 12, math.min(y, upper.y - 12))
+		transform.anchoredPosition = Vector2(x, y)
 	end
 
 	@ExecSpace("ClientOnly")

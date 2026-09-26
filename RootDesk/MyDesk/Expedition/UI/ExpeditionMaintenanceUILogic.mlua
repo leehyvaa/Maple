@@ -425,11 +425,6 @@ script ExpeditionMaintenanceUILogic extends Logic
 			return
 		end
 		self.ActiveSkillTooltipIndex = index
-		if _UIScreenStateLogic.CurrentScreen=="MEMBER_DETAIL" then
-			_MaintenanceDetailLayoutLogic:Control("CharacterTab/AvatarPanel/SelectedSkill").TextGUIRendererComponent.Text=(entry.name or "").."\n"..(entry.detail or "")
-			self.SkillTooltip.Enable=false
-			return
-		end
 		_ExpeditionMaintenancePresenterLogic:ShowSkillTooltip(entry, self.SkillTooltip)
 	end
 
@@ -1045,6 +1040,15 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Show the authored shell first; fetch during the fade and apply data once it settles.
+		if self.ActiveSkillTooltipIndex > 0 then
+			local screen = _UIScreenStateLogic.CurrentScreen
+			if not self.ScreenRoot.EnabledInHierarchy or not self.CharacterTab.EnabledInHierarchy
+				or (screen ~= "MANAGEMENT" and screen ~= "MEMBER_DETAIL") then
+				self:HideSkillTooltip()
+			else
+				_ExpeditionMaintenancePresenterLogic:PositionSkillTooltip(self.SkillTooltip, _InputService:GetCursorPosition())
+			end
+		end
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
 		if self._T.maintenanceLoadQueued == true then
 			self._T.maintenanceLoadQueued = false
