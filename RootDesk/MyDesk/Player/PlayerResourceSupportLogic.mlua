@@ -452,7 +452,8 @@ script PlayerResourceSupportLogic extends Logic
 			return { ok = true, code = "OK", mutated = false, duplicate = true,
 				current = data.energy.current }
 		end
-		data.energy.current += cost
+		data.energy.current = math.min(math.max(data.energy.current, _ResourceEconomyCatalogLogic:GetNumber("ENERGY_HOLD_MAX")),
+			data.energy.current + cost)
 		if data.energy.current >= data.energy.max then
 			data.energy.nextRechargeAtUtcMs = 0
 		end
@@ -495,7 +496,8 @@ script PlayerResourceSupportLogic extends Logic
 		if data.appliedOps[operationId] == true then
 			return { ok = true, code = "OK", mutated = false, current = data.energy.current }
 		end
-		data.energy.current += cost
+		data.energy.current = math.min(math.max(data.energy.current, _ResourceEconomyCatalogLogic:GetNumber("ENERGY_HOLD_MAX")),
+			data.energy.current + cost)
 		if data.energy.current >= data.energy.max then
 			data.energy.nextRechargeAtUtcMs = 0
 		end
@@ -503,6 +505,47 @@ script PlayerResourceSupportLogic extends Logic
 		data.dataVersion += 1
 		return { ok = true, code = "OK", mutated = true, current = data.energy.current, cost = cost,
 			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportPurchaseEnergy(table data, string operationId, integer bundles, integer nowUtcMs)
+		-- Debits dimension crystals and grants energy bundles in one working copy; retries are no-ops.
+		local refresh = self:SupportRefreshEnergy(data, nowUtcMs)
+		if not refresh.ok then
+			return refresh
+		end
+		if data.wallet == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, current = data.energy.current }
+		end
+		local holdMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_HOLD_MAX")
+		local bundleAmount = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PURCHASE_AMOUNT")
+		local bundleCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PURCHASE_CRYSTAL_COST")
+		local maxBundles = math.floor(math.max(0, holdMax - data.energy.current) / math.max(1, bundleAmount))
+		if not _CoreSchemaLogic:IsFiniteInteger(bundles, 1, 1000) then
+			return { ok = false, code = "ENERGY_PURCHASE_QUANTITY_INVALID", mutated = false, current = data.energy.current }
+		end
+		if bundles > maxBundles then
+			return { ok = false, code = "ENERGY_HOLD_LIMIT", mutated = false, current = data.energy.current,
+				maxBundles = maxBundles }
+		end
+		local cost = bundles * bundleCost
+		if (data.wallet.dimension_crystal or 0) < cost then
+			return { ok = false, code = "RESOURCE_LOW_dimension_crystal", mutated = false, current = data.energy.current }
+		end
+		data.wallet.dimension_crystal -= cost
+		data.energy.current += bundles * bundleAmount
+		if data.energy.current >= data.energy.max then
+			data.energy.nextRechargeAtUtcMs = 0
+		end
+		self:SupportIndexAppliedOperation(data, operationId, true, nil)
+		data.dataVersion += 1
+		log("DE-ECON ENERGY_PURCHASE bundles=" .. tostring(bundles) .. " cost=" .. tostring(cost)
+			.. " current=" .. tostring(data.energy.current) .. " op=" .. tostring(operationId))
+		return { ok = true, code = "OK", mutated = true, current = data.energy.current, cost = cost,
+			granted = bundles * bundleAmount, payloadJson = self:SupportEncodePayload(data) }
 	end
 
 	@ExecSpace("ServerOnly")

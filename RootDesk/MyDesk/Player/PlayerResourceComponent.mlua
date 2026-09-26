@@ -182,6 +182,14 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table PurchaseEnergy(string operationId, integer bundles, integer nowUtcMs)
+		local data = self:CreateWorkingCopy()
+		local result = _PlayerResourceSupportLogic:SupportPurchaseEnergy(data, operationId, bundles, nowUtcMs)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RefreshRewardCharge(integer nowUtcMs)
 		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportRefreshRewardCharge(data, nowUtcMs)

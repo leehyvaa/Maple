@@ -1,0 +1,59 @@
+@Logic
+script EnergyPurchaseApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms the paid energy purchase application is registered before RPC handling begins.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH ENERGY_PURCHASE_APPLICATION_READY") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurchaseEnergy(Entity owner, integer bundles, string clientActionId)
+		-- The crystal debit, energy grant and receipt commit together; a retried action is not a new purchase.
+		---@type PlayerResourceComponent
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if resources == nil or resources:GetData() == nil then
+			return self:Failure(owner, "LOAD_NOT_READY", nil)
+		end
+		if clientActionId == nil or clientActionId == "" then
+			return self:Failure(owner, "INVALID_REQUEST", nil)
+		end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unit.ok then return self:Failure(owner, unit.code or "ENERGY_PURCHASE_SAVE_UNAVAILABLE", nil) end
+		local purchased = resources:PurchaseEnergy("energy-purchase:" .. clientActionId, bundles,
+			_UtcSchedulePolicyLogic:NowUtcMs())
+		if not purchased.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unit)
+			return self:Failure(owner, purchased.code, purchased)
+		end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "ENERGY_PURCHASE" })
+		if not committed.ok then return self:Failure(owner, committed.code or "ENERGY_PURCHASE_SAVE_FAILED", nil) end
+		log("DE-ECON ENERGY_PURCHASE_COMMIT bundles=" .. tostring(bundles)
+			.. " granted=" .. tostring(purchased.granted or 0) .. " duplicate=" .. tostring(purchased.duplicate == true)
+			.. " action=" .. tostring(clientActionId))
+		return { ok = true, code = "OK", bundles = bundles, granted = purchased.granted or 0,
+			cost = purchased.cost or 0, duplicate = purchased.duplicate == true, hud = self:BuildHud(owner) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildHud(Entity owner)
+		-- Same fields as the RESOURCE_HUD projection so the client repaints gold, energy and crystals.
+		---@type PlayerResourceComponent
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local data = resources ~= nil and resources:CreateWorkingCopy() or nil
+		if data == nil then return nil end
+		_PlayerResourceSupportLogic:SupportRefreshEnergy(data, _UtcSchedulePolicyLogic:NowUtcMs())
+		return { gold = data.gold, energy = data.energy, wallet = data.wallet,
+			energyPurchase = _PlayerClientSnapshotProjectorLogic:BuildEnergyPurchaseRule() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Failure(Entity owner, string code, table detail)
+		-- Rejections still carry the current HUD so the popup can show why and what is affordable.
+		return { ok = false, code = code or "ENERGY_PURCHASE_FAILED",
+			maxBundles = detail ~= nil and detail.maxBundles or nil, hud = self:BuildHud(owner) }
+	end
+
+end

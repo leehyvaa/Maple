@@ -112,6 +112,22 @@ script GameRequestBridgeSessionLogic extends Logic
 		end)
 	end
 
+	@ExecSpace("Server")
+	method void RequestPurchaseEnergy(GameRequestBridgeComponent bridge, integer bundles, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _CoreSchemaLogic:IsRequestInteger(bundles) then return end
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestPurchaseEnergy", function()
+			-- Buys energy bundles with dimension crystals up to the account hold limit.
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(bridge, "PurchaseEnergy", callerUserId, clientActionId,
+				function()
+					return _EnergyPurchaseApplicationLogic:PurchaseEnergy(bridge.Entity, bundles, clientActionId)
+				end)
+		end)
+	end
+
 	@ExecSpace("ClientOnly")
 	method void RequestCachedDispatch(GameRequestBridgeComponent bridge, string scope, string requestId)
 		-- Reuse a fresh server projection or join one in-flight read of the same scope.

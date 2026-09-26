@@ -13,9 +13,11 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local projected = self:CopyValue(inventoryData)
 		-- Idempotency receipts are server-only persistence metadata and must not cross the UI boundary.
 		projected.appliedOps = nil
-		for itemId, item in pairs(projected.items or {}) do
-			if itemId ~= "schemaVersion" and type(item) == "table" then
-				local definition = _EquipmentCatalogLogic:Get(item.templateId or "")
+			for itemId, item in pairs(projected.items or {}) do
+				if itemId ~= "schemaVersion" and type(item) == "table" then
+					item = _EquipmentCatalogLogic:ProjectCurrentItem(item)
+					projected.items[itemId] = item
+					local definition = _EquipmentCatalogLogic:Get(item.templateId or "")
 				item.displayName = definition ~= nil and (definition.name or "") or ""
 				item.localeKey = definition ~= nil and (definition.localeKey or "") or ""
 			end
@@ -59,6 +61,14 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildEnergyPurchaseRule()
+		-- The purchase popup clamps quantity with the same server-only rules the purchase validates.
+		return { holdMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_HOLD_MAX"),
+			amount = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PURCHASE_AMOUNT"),
+			crystalCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PURCHASE_CRYSTAL_COST") }
+	end
+
+	@ExecSpace("ServerOnly")
 	method string BuildScreenDataJson(Entity owner, string scope)
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		if resources == nil then return "" end
@@ -69,6 +79,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			if data == nil then return "" end
 			_PlayerResourceSupportLogic:SupportRefreshEnergy(data, DateTime.UtcNow.Elapsed)
 			result = { gold = data.gold, energy = data.energy, wallet = data.wallet,
+				energyPurchase = self:BuildEnergyPurchaseRule(),
 				expedition = self:BuildExpeditionHeader(owner) }
 		elseif scope == "ENGRAVING" then
 			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -285,6 +296,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			gold = resourceData.gold, wallet = resourceData.wallet,
 			dimensionFragmentExchangeCost = _ExplorationRuleCatalogLogic:GetInteger("INVASION_FRAGMENT_EXCHANGE_COST"),
 			energy = resourceData.energy,
+			energyPurchase = self:BuildEnergyPurchaseRule(),
 			audioSettings = self:CopyValue(resourceData.audioSettings or {
 				schemaVersion = 1, masterVolume = 1, bgmVolume = 1, sfxVolume = 1 }),
 			displaySettings = self:CopyValue(resourceData.displaySettings or {

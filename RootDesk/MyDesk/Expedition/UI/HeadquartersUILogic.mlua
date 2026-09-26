@@ -311,6 +311,7 @@ script HeadquartersUILogic extends Logic
 				self.DimensionCrystalIcon.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.REWARD_ITEM.DIMENSION_CRYSTAL"))
 			end
 		_ResourceHudPresentationLogic:LogApplied(gold, energy, wallet, "HQ")
+		_HeadquartersEnergyPurchaseUILogic:ApplyHud(gold, energy, wallet)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -329,6 +330,8 @@ script HeadquartersUILogic extends Logic
 		self._T.hqMutationIds = {}
 		self._T.hqMutationScreens = {}
 		self:EnsureInitialized()
+		-- A purchase popup left open before navigating away must not reappear on return.
+		_HeadquartersEnergyPurchaseUILogic:Close("HQ_OPEN")
 		self.ScreenRoot.Enable = true
 		-- Establish the visit before issuing reads, including any synchronous response path.
 		self:Navigate(screenId, "CONTENT", false)
@@ -919,6 +922,7 @@ script HeadquartersUILogic extends Logic
 			return
 		end
 		if operation == "Load" or operation == "GetResourceHud" then
+			_HeadquartersEnergyPurchaseUILogic:ApplyRule(result.energyPurchase)
 			self:ApplyResourceHud(result.gold, result.energy, result.wallet)
 			if _LiveAutoExplorationUILogic:ResumeCommittedBattle(result) then return end
 			_IllustratedLoadingLogic:Complete("STARTUP", "STARTUP", "", "")
