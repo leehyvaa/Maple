@@ -1,12 +1,20 @@
 # MSW 회귀 테스트
 
+`tooling/event_theme_seal_contract.test.cjs`는 병행 콘텐츠 작업의 테마별 봉인 A/B 공유 ID와 던전 참조, 이벤트 KO/EN 문구를 검사한다. 증분 구조 보수에서는 목록 등록만 보완했으며 해당 테스트 본문·데이터를 수정하거나 실행 성공으로 집계하지 않았다.
+
 `storage/operator_export_authorization_regression.py`는 게시 환경 명부 정책과 실제 내보내기 RPC 메서드로 일반 사용자 거절, 운영자·위임 READ 허용, 저장소 조회 중 권한 회수, 캐시 조각 접근 및 명부 실패 차단을 검사한다. 대상 계정과 저장소는 합성 데이터다.
 
 `storage/transient_memory_lifecycle_regression.py`는 실제 mLua 메서드로 공유 응답 캐시 상한·대체 응답, 대화 퇴장, 운영 조회의 만료·완료·종료 회수와 읽기 대기 중 취소를 검사한다. 네이티브 저장소는 테스트 포트이며 Maker 힙 측정은 아니다.
 
 2026-09-26 증분 보수: `tooling/localization_audit_contract.test.cjs`는 개척 패키지의 구매 전후 번역 키와 `support.discord.*` 소유권을 검사한다. `incremental_review_execution.test.cjs`의 `priority2 storage owners`·`engraving coverage` 사례는 분리된 우편 저장/ACK 가드와 침략 전용 드롭 범위를 양성·음성 입력으로 확인한다. 변이 카탈로그 회귀는 제품의 테스트용 fallback 대신 실제 `Mutation*Data.csv`를 주입하며 데이터셋 누락 거절도 검사한다. 병행 Stage3의 기존 `storage/ephemeral_exploration_stage3_regression.py`는 목록 누락만 보완했으며 등록은 실행 성공을 뜻하지 않는다.
 
-연결형 계정 probe는 논리 도메인 13개와 DB Stage3의 물리 anchor 10개를 구분한다. 저장 바이트 비교는 실제 `PersistenceAccountLayoutLogic.Expand`를 거치며, 묶음 멤버 누락을 허용하지 않는다. `personal_mail_ack_regression.py`의 native ACK 포트는 신규 영수증의 선행 영속 저장과 기존 ACK timestamp 불변을 검사한다. `combat_outcome_presentation_regression.py`와 `mutation_gameplay_regression.py`는 서버가 ClientOnly 번역을 호출하지 않고 클라이언트가 이름/변이 문구를 구성하는 경계도 보호한다. 개별 실행 상태와 미검증 항목은 증분 감사 계획 §17.8 및 canonical state를 참조한다.
+연결형 계정 probe는 논리 도메인 13개와 DB Stage3의 물리 anchor 10개를 구분한다. 저장 바이트 비교는 실제 `PersistenceAccountLayoutLogic.Expand`를 거치며, 묶음 멤버 누락을 허용하지 않는다. `personal_mail_ack_regression.py`의 native ACK 포트는 신규 영수증의 선행 영속 저장과 기존 ACK timestamp 불변을 검사한다. `combat_outcome_presentation_regression.py`와 `mutation_gameplay_regression.py`는 서버가 ClientOnly 번역을 호출하지 않고 클라이언트가 이름/변이 문구를 구성하는 경계도 보호한다. 개별 실행 상태와 미검증 항목은 증분 감사 계획 §17.8~17.9 및 canonical state를 참조한다.
+
+연결 계정의 선택 사례는 lazy fixture로 해당 시나리오만 준비한다. authored 탐험 비교는 정본 CSV의 ephemeral writer 기본값을 명시하고, 별도 Stage3 호출의 명시 입력은 보존한다. cold 재접속은 실제 ByInfo 쓰기에서 얻은 태그 메타데이터를 전달하며 raw 값에서 태그를 추정하지 않는다. 논리 비교는 실제 저장 sanitizer와 읽기 계약이 확인된 `run.parties.<id>.mobilityEffects`의 빈 기본값만 정규화한다. 활성 효과·다른 경로·미지 필드 변경은 계속 검출한다.
+
+사용자 승인된 BOSS 계약은 정본 단계 상한 이내 종료와 상한 이후 poll의 추가 쓰기 없음이며, 정산·재접속·중복 방지 검사는 유지한다. ActiveRun 현재 V5 표본은 8209바이트·3크레딧이다. 역사적 바이트 표본과 고정 alias/행 digest는 별도로 그대로 검사한다. 호스트 연결 성공은 Maker/native 저장 합격을 뜻하지 않으며, producer 입력이 병행 변경 중이면 해당 검증은 보류한다.
+
+전투 지문 gate의 현재 기대값은 사용자 승인된 `placement-hex-56-inherited-unique-v11` Maker 실측이다. `fixtures/combat_determinism_runtime.log`의 6개 시나리오별 2회 실행·전체 cue 일치·28개 계약 성공과 실행 전후 동일한 sourcePin을 근거로 갱신했으며, 기대값 변경은 보호 검사나 한도 완화를 뜻하지 않는다.
 
 테스트는 기능별 하위 폴더에 두고 [test_catalog.json](test_catalog.json)에서 기능과 실행 우선순위를 관리한다.
 이 목록은 실행기의 기준이다. 새 테스트가 분류에서 빠지거나 등록 파일이 사라지면 실행 전에 실패한다. `tests/` 안의 파일은 등록한 기능 폴더와 실제 위치가 다르거나 상위에 놓여 있어도 실행 전에 실패한다.
@@ -267,7 +275,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [operator_form_payload_regression.py](ui/operator_form_payload_regression.py) | 핵심 | 실제 운영 폼·RPC·명령 카탈로그를 연결해 공백·따옴표 원문, 필수 인자 위치, 사건 수정 값과 권한·감사·기존 콘솔·저장 실패 재시도 보존; native UI/전송/저장은 포트 |
 | [shop_request_ownership_regression.py](ui/shop_request_ownership_regression.py) | 핵심 | 실제 상점 요청·응답의 ID 소유권·이전 방문 지연 응답 차단·네이티브 결제 알림과 일반 구매 대기 상태 분리·무기 수령 응답 호환; UI/전송은 포트 |
 | [operator_workspace_regression.py](ui/operator_workspace_regression.py) | 핵심 | 운영 표의 실제 세 행과 선택·이전/다음 버튼으로 전체 서버 배치·상세·감사·재화·이벤트를 조회, 현재 대상/작성에만 회수·보상·복원 승인 적용, 이탈·늦은 응답·검토 실패·동일 요청 재시도 보호; native UI/저장/전송은 명시적 포트 |
-| [loading_resolution_regression.py](ui/loading_resolution_regression.py) | 기능 | 로딩 해상도 처리 |
+| [loading_resolution_regression.py](ui/loading_resolution_regression.py) | 기능 | 로딩 해상도·공통 배치 소유권·위젯 스타일 계약·출정 배경의 캡처/복원 및 참조 fallback |
 | [live_auto_replay_ui_regression.py](ui/live_auto_replay_ui_regression.py) | 핵심 | 전투 ACK·수동 전환 요청 보존과 실패 복구 |
 | [live_auto_bag_ui_regression.py](ui/live_auto_bag_ui_regression.py) | 핵심 | 자동 가방 Response→HandleResult→Render의 실제 행 갱신, 전투 ACK 후 갱신·요청 소유권 |
 | [ui_architecture_regression.py](ui/ui_architecture_regression.py) | 기능 | 화면 수명·상태 초기화 |
@@ -361,6 +369,22 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 - Maker 스니펫은 각 파일의 전제·실행 측·격리/복구 절차를 읽고 실행한다. 과거 성공 기록은 새 실행 증거가 아니다.
 
 ## 자료 보관 위치
+
+`ui/loading_resolution_regression.py`의 `LayoutOwnershipRegression`은 실제 작성된 공통 좌표 계산의 중첩 anchor/scale, 다른 트리 대상 거절, 상위에서 전달한 화면 키와 레이아웃 적용 순서를 검증한다. Entity·UITransform은 명시적 호스트 포트이며 Maker 렌더링 증거가 아니다. 신규 사례는 사례 단위로 선택 실행한다.
+
+`DispatchBackgroundOwnershipRegression`은 뷰 역참조 없는 배경 적용·`RestoreDefaultBackground`·기본 배경 캡처·누락 리소스 경고와 참조 fallback을 검사한다. `exploration/altar_summoning_regression.py`의 `MobilityOwnershipRegression`은 기동력 부여/만료·상하한·파티 조회의 동일 계산과 정확한 delta/sequence를 검사한다. 모두 호스트 검증이며 화면 가시성·Maker 입력 검증을 대신하지 않는다.
+
+`tooling/credit_mature_account_regression.py`의 `MaturePhysicalAccountRegression`은 실제 계정 번들 확장·13개 도메인·누락 루트 거절·원본 보존과 무료 치료/자연 완료를 검증한다. 치료 사례는 전체/HUD 응답의 에너지 계산이 저장 payload와 dirty 세대를 바꾸지 않는지도 확인한다. 장기 `MatureConnectedAccountRegression`과 독립적으로 사례 선택할 수 있다. 성숙 계정 전체의 현재 성공 여부는 증분 계획서 §17.12를 따르며 독립 회귀 성공을 21회 연결 시나리오 성공으로 간주하지 않는다.
+
+`tooling/incremental_review_execution.test.cjs`의 닫기 검사 회귀와 터치 측정 회귀는 같은 부모의 겹침/순서, 아이콘 누락·중복, stretch 크기·부모 배율, 실제 기본 RGBA의 양성/음성을 검증한다. 신규 이름 필터만 선택 실행하며 전체 UI QA의 통과 여부와 구분한다.
+
+같은 파일의 `WidgetStyleContractRegression`은 위젯 8개의 실제 setter 본문과 getter/입력 타입 일치, nil 입력 시 무변경을 검사한다. `exploration/monster_skill_regression.py`의 `CatalogFailureDiagnostics`는 정상 로드와 49개 거절 입력의 진단·부분 캐시 미발행을 검증한다. `exploration/combat_intro_presentation_regression.py`의 `DialogTutorialOwnershipRegression`은 실제 DIALOG 발행/수신 코드를 실행하여 숨김 순서·진행 보존·중복 예약 보호를 검사한다. 네이티브 이벤트 전달은 명시적 포트이며 Maker 입력 증거가 아니다.
+
+`exploration/altar_summoning_regression.py`는 병행 이벤트 작업에서 추가한 제단 회귀다. 분류 누락으로 무관한 선택 검사가 막히지 않도록 등록만 보완했으며, 이 등록 자체는 해당 테스트 실행·통과를 뜻하지 않는다.
+
+추가 선택 회귀: `AltarEncounterContractRegression`은 실제 제단 변환 뒤 EVENT 핸들러만 허용하는 연결을 검사한다. `monster_skill_regression.py::StatusTickOrderRegression`은 서로 반대인 해시 열거 순서에서도 실제 상태효과 피해/만료 cue가 완전히 같고 피해·주기·MP 호출·사망 대상 제외가 보존되는지 확인한다. `tooling/incremental_review_execution.test.cjs`의 `shop tabs and clinic actions retain nonoverlapping minimum touch targets`는 builder로 두 UI의 터치 크기·슬롯 내부 배치·간격과 바인딩 재생성 계약을 확인한다.
+
+`CreditAuthoredLogicalSessionRegression`의 이벤트 `appliedOps` 사례는 실제 저장 sanitizer와 실제 이벤트 연산을 실행하며, 계정 영수증·다른 경로·명시 null·비어 있지 않은 연산 목록 차이를 보존한다. 레거시 출발 실패 사례는 레거시 writer 입력을 명시하고 연결형 검증은 현재 CSV writer 입력을 별도로 공급한다. takeover/mature 연결은 물리 계정 번들을 실제 코덱으로 확장한 뒤 13개 도메인을 비교하며 원본 물리 저장 레코드는 재접속 입력에 그대로 전달한다. mature의 도메인별 바이트는 번들 확장 후 encoded member 크기이며, 과금 추정은 실제 I/O 레코드 크기로만 계산한다.
 
 | 자료 | 위치 |
 |---|---|

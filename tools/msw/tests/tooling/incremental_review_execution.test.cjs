@@ -26,6 +26,43 @@ function fixture(t, checks = []) {
 }
 const passed = id => ({ checkId: id, status: "PASS_REUSED_HISTORY", previousEvidence: "named historical result" });
 
+test("view bindings preserve explicitly indexed cross-screen UUID references", () => {
+  const { renderBindings } = require("../../generate_priority1_view_bindings.cjs");
+  const id = "11111111-1111-4111-8111-111111111111";
+  const source = `@Logic\nscript HomeUILogic extends Logic\n\tproperty ButtonComponent History = "${id}"\n\tmethod void OnBeginPlay()\n\tend\nend\n`;
+  const generated = renderBindings(source, new Map([[id, "/ui/Dispatch/History"]]), "Home", "HomeBinding");
+  assert.equal(generated.boundCount, 1);
+  assert(generated.binder.includes(`GetEntity("${id}")`));
+  assert.match(generated.source, /self\.History = bindings\.History/);
+  assert.doesNotMatch(generated.binder, /HomeUILogic|DispatchUILogic|GetEntityByPath/);
+});
+
+test("view bindings resolve UUID references without reverse view ownership", () => {
+  const { renderBindings } = require("../../generate_priority1_view_bindings.cjs");
+  const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+  const source = `@Logic\nscript ExampleUILogic extends Logic\n` +
+    `\tproperty Entity Root = "${ids[0]}"\n\tproperty ButtonComponent Start = "${ids[1]}"\n` +
+    `\tproperty Entity Foreign = "33333333-3333-4333-8333-333333333333"\n` +
+    `\t@ExecSpace("ClientOnly")\n\t\tmethod void OnBeginPlay()\n` +
+    `\t\t\t_ExampleBinding:Bind(self)\n\t\tself:WireEvents()\n\tend\nend\n`;
+  const entries = new Map(ids.map((id, i) => [id, `/ui/Example/Item${i}`]));
+  const generated = renderBindings(source, entries, "Example", "ExampleBinding");
+  assert.equal(generated.boundCount, 2);
+  assert.match(generated.binder, /method table Resolve\(\)/);
+  assert.doesNotMatch(generated.binder, /ExampleUILogic|\bview\.|Bind\(/);
+  assert.match(generated.binder, /if isvalid\(e\) and e\.ButtonComponent ~= nil then bindings\.Start = e\.ButtonComponent else ok = false end/);
+  assert.match(generated.binder, /BINDINGS_INCOMPLETE/);
+  assert.match(generated.binder, /return bindings/);
+  for (const property of ["Root", "Start"]) {
+    assert(generated.source.includes(`if bindings.${property} ~= nil then self.${property} = bindings.${property} end`));
+  }
+  assert.doesNotMatch(generated.source, /:Bind\(self\)|bindings\.Foreign/);
+  assert.match(generated.source, /self:WireEvents\(\)/);
+  assert.deepEqual(renderBindings(generated.source, entries, "Example", "ExampleBinding"), generated);
+  assert.throws(() => renderBindings(source, new Map(), "Example", "ExampleBinding"), /no UUID-backed bindings/);
+  assert.throws(() => renderBindings(source.replace("OnBeginPlay", "NotLifecycle"), entries, "Example", "ExampleBinding"), /missing OnBeginPlay/);
+});
+
 test("select one pending file; historical successes start no children", t => {
   const f = fixture(t, [passed("unrelated-a.py"), passed("unrelated-b.py")]);
   const result = runner.main(f.args, f.dependencies);
@@ -205,4 +242,92 @@ test("engraving coverage distinguishes invasion rewards and catches equal-count 
     ? { ...row, monsterId: "elite" } : row);
   assert(check(monsters, corrupt).includes("ENGRAVING_DROP_MISSING:engraving_targeted:ordinary"));
   assert(check(monsters, corrupt).includes("ENGRAVING_DROP_DUPLICATE:engraving_targeted:elite"));
+});
+
+test("dismiss audit validates current chrome and same-parent occlusion without global order assumptions", () => {
+  const { UIBuilder } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+  const { auditDismissControl: check } = require("../../audit_ui_qa.cjs");
+  const S = 'MOD.Core.SpriteGUIRendererComponent';
+  const b = new UIBuilder('DismissFixture');
+  b.empty('Window', { rect_size: [800, 600] });
+  b.panel('Window/Background', { anchor: 'stretch', alpha: 1 });
+  b.button('Window/CloseButton', '', { rect_size: [88, 88], pos: [0, 0], bg_color: '#2B3650' });
+  b.patch('Window/Background', { display_order: 1 });
+  b.patch('Window/CloseButton', { display_order: 2 });
+  b.sprite('Window/CloseButton/Icon', { rect_size: [88, 88], color: '#FFFFFF', alpha: 1 });
+  b.patch('Window/CloseButton/Icon', { display_order: 0 });
+  const verdict = () => check(b, b.listEntities().find(e => e.name === 'CloseButton'));
+  assert.deepEqual(verdict(), []); // child 0, parent 2: unrelated order scopes
+  b.patch('Window/CloseButton/Icon', { rect_size: [48, 48] });
+  assert(verdict().includes('CLOSE_ICON_SIZE'));
+  b.patch('Window/CloseButton/Icon', { rect_size: [88, 88], enable: false });
+  assert(verdict().includes('CLOSE_VISIBLE_ICON_COUNT'));
+  b.sprite('Window/CloseButton/ThemeIcon', { rect_size: [52, 52], color: '#FFFFFF', alpha: 1 });
+  assert.deepEqual(verdict(), []);
+  b.patch('Window/CloseButton/Icon', { enable: true });
+  assert(verdict().includes('CLOSE_VISIBLE_ICON_COUNT'));
+  b.patch('Window/CloseButton/Icon', { enable: false });
+  b.patchComponent('Window/CloseButton', S, { Color: { r: 1, g: 1, b: 1, a: 0.5 } });
+  assert(verdict().includes('CLOSE_PARENT_NOT_OPAQUE'));
+  b.patchComponent('Window/CloseButton', S, { Color: { r: 1, g: 1, b: 1, a: 1 } });
+  b.patch('Window/Background', { display_order: 3 });
+  assert(verdict().some(x => x.startsWith('CLOSE_Z_ORDER:')));
+  b.patch('Window/Background', { anchor: 'middle-center', rect_size: [88, 88], pos: [300, 0] });
+  assert.deepEqual(verdict(), []); // later nonoverlapping sibling is harmless
+  b.patch('Window/CloseButton', { rect_size: [80, 88] });
+  assert(verdict().includes('CLOSE_HIT_TARGET'));
+  b.patch('Window/CloseButton', { enable: false });
+  assert.deepEqual(verdict(), []); // retired chrome, not a blanket touch exemption
+});
+
+test("touch audit resolves stretch and ancestor scaling and distinguishes the default tint", () => {
+  const { UIBuilder } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+  const { effectiveRectSize: size, hasDefaultSpriteTint: tint } = require("../../audit_ui_qa.cjs");
+  const b = new UIBuilder('TouchFixture');
+  const T = 'MOD.Core.UITransformComponent';
+  b.empty('Window', { rect_size: [176, 176] });
+  b.button('Window/Button', '', { rect_size: [44, 44] });
+  const target = () => b.listEntities().find(e => e.name === 'Button');
+  b.patchComponent('Window', T, { UIScale: { x: 2, y: 2, z: 1 } });
+  assert.deepEqual(size(b, target()), [88, 88]);
+  b.patchComponent('Window', T, { UIScale: { x: 0.5, y: 0.5, z: 1 } });
+  b.patch('Window/Button', { rect_size: [88, 88] });
+  assert.deepEqual(size(b, target()), [44, 44]);
+  b.patchComponent('Window/Button', T, { UIScale: { x: 2, y: 2, z: 1 } });
+  assert.deepEqual(size(b, target()), [88, 88]);
+  b.patch('Window/Button', { anchor: 'stretch' });
+  b.patchComponent('Window/Button', T, {
+    OffsetMin: { x: 44, y: 44 }, OffsetMax: { x: -44, y: -44 }, RectSize: { x: 1, y: 1 },
+    UIScale: { x: 2, y: 2, z: 1 },
+  });
+  assert.deepEqual(size(b, target()), [88, 88]); // stale cached RectSize cannot defeat stretch
+  assert(tint({ Color: { r: 26 / 255, g: 26 / 255, b: 26 / 255, a: 60 / 255 } }));
+  assert(!tint({ Color: { r: 1, g: 1, b: 1, a: 0.25 } })); // deliberate white leaf art
+  assert(!tint({ Color: { r: 26 / 255, g: 26 / 255, b: 26 / 255, a: 1 } }));
+});
+
+test("shop tabs and clinic actions retain nonoverlapping minimum touch targets", () => {
+  const { UIBuilder } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+  const repo = path.resolve(__dirname, "../../../..");
+  const shop = UIBuilder.read(path.join(repo, "ui/ShopUI.ui"));
+  for (const name of ["PackageTabButton", "CashTabButton", "SupplyTabButton", "ChargeTabButton"]) {
+    const t = shop.getComponent("ScreenRoot/Window/TopBar/" + name, "MOD.Core.UITransformComponent");
+    assert(t.RectSize.x >= 88 && t.RectSize.y >= 88);
+  }
+  const clinic = UIBuilder.read(path.join(repo, "ui/FacilityManagementUI.ui"));
+  for (let slot = 1; slot <= 5; slot++) {
+    const base = `ScreenRoot/Window/Clinic/Slot${slot}`;
+    const parent = clinic.getComponent(base, "MOD.Core.UITransformComponent");
+    const buttons = ["Action", "Cancel"].map(name => clinic.getComponent(base + "/" + name, "MOD.Core.UITransformComponent"));
+    for (const t of buttons) {
+      assert(t.RectSize.x >= 88 && t.RectSize.y >= 88);
+      assert(Math.abs(t.anchoredPosition.x) + t.RectSize.x / 2 <= parent.RectSize.x / 2);
+      assert(Math.abs(t.anchoredPosition.y) + t.RectSize.y / 2 <= parent.RectSize.y / 2);
+    }
+    assert(buttons[1].anchoredPosition.x - buttons[0].anchoredPosition.x
+      - (buttons[0].RectSize.x + buttons[1].RectSize.x) / 2 >= 16);
+  }
+  const packageBuilder = fs.readFileSync(path.join(repo, "tools/msw/builders/patch_shop_package_tab.cjs"), "utf8");
+  assert(packageBuilder.includes("buildTarget(...TARGETS.find"));
+  assert(!packageBuilder.includes("view.PackageTabButton"));
 });

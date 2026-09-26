@@ -215,11 +215,16 @@ const bindingTargets = [
   ["RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", "ShopUIViewBindingLogic"],
 ];
 for (const [view, binder] of bindingTargets) {
-  requireSource(view, new RegExp(`_${binder}:Bind\\(self\\)`), `view-binding-call-${binder}`);
+  requireSource(view, new RegExp(`local bindings = _${binder}:Resolve\\(\\)`), `view-binding-call-${binder}`);
+  requireSource(view, /if bindings\.\w+ ~= nil then self\.\w+ = bindings\.\w+ end/, `view-owned-binding-apply-${binder}`);
+  forbidSource(view, new RegExp(`_${binder}:Bind\\(self\\)`), `view-binding-injection-${binder}`);
   forbidSource(view, /PRIORITY1-UI-BINDING-RECOVERY|SupportRecoverPriority1UiBindings/, `legacy-binding-recovery-${binder}`);
   const binderPath = `RootDesk/MyDesk/Shared/UIShell/Bindings/${binder}.mlua`;
   requireFile(binderPath);
   requireSource(binderPath, /_EntityService:GetEntity\("[0-9a-f-]{36}"\)/, `uuid-binding-${binder}`);
+  requireSource(binderPath, /method table Resolve\(\)/, `read-only-binding-resolver-${binder}`);
+  requireSource(binderPath, /return bindings/, `binding-result-${binder}`);
+  forbidSource(binderPath, /method boolean Bind\(|\bview\./, `reverse-view-binding-${binder}`);
   forbidSource(binderPath, /GetEntityByPath/, `path-binding-${binder}`);
 }
 

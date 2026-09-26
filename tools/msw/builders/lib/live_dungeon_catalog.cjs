@@ -73,17 +73,6 @@ function normalizeDungeon(row, index, themes, localeKeys) {
     assertPositiveInt(boss.mobility, `${dungeonId} hiddenBossPool[${bossIndex}].mobility`);
     return { monsterId: boss.monsterId, weight: boss.weight, mobility: boss.mobility };
   });
-  const keys = row.hiddenSealLocaleKeys;
-  invariant(keys && typeof keys.A === "string" && keys.A !== "" && typeof keys.B === "string" && keys.B !== "",
-    `${dungeonId} hiddenSealLocaleKeys A/B are required`);
-  for (const trigger of ["A", "B"]) {
-    invariant(keys[trigger] === `event.hidden_seal.${row.themeId.toLowerCase()}.${trigger.toLowerCase()}`,
-      `${dungeonId} must use theme-shared seal locale keys`);
-  }
-  if (localeKeys) {
-    invariant(localeKeys.has(keys.A), `${dungeonId} missing locale ${keys.A}`);
-    invariant(localeKeys.has(keys.B), `${dungeonId} missing locale ${keys.B}`);
-  }
   return {
     dungeonId,
     catalogOrder: row.catalogOrder,
@@ -100,7 +89,6 @@ function normalizeDungeon(row, index, themes, localeKeys) {
     enabled: row.enabled,
     trapPoolThemeToken: row.trapPoolThemeToken,
     hiddenBossPool: bosses,
-    hiddenSealLocaleKeys: { A: keys.A, B: keys.B },
   };
 }
 
@@ -371,10 +359,6 @@ function extractLiveDungeonCatalog(dataDir) {
       enabled: row.enabled === "true",
       trapPoolThemeToken,
       hiddenBossPool: bossesByDungeon.get(dungeonId) || [],
-      hiddenSealLocaleKeys: {
-        A: `event.hidden_seal.${lowered}.a`,
-        B: `event.hidden_seal.${lowered}.b`,
-      },
     };
   });
   return {

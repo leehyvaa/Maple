@@ -171,9 +171,10 @@ def _source_account_shape(logical: dict[str, str]) -> dict[str, int]:
 
 
 def _stored_bytes_by_domain(records: dict[str, str]) -> dict[str, int]:
-    if any(domain not in records for domain in ACCOUNT_DOMAINS):
-        raise AssertionError("cannot measure final stored bytes with a missing registered domain")
-    return {domain: len(records[domain].encode("utf-8")) for domain in ACCOUNT_DOMAINS}
+    # Encoded domain members after actual bundle expansion, not physical-key
+    # billing sizes. Credit costs remain derived solely from observed I/O.
+    members = _stored_domains(records)
+    return {domain: len(members[domain].encode("utf-8")) for domain in ACCOUNT_DOMAINS}
 
 
 def _advance_clock(case: Any, context: dict[str, Any], *, seconds: int = 0,
@@ -195,7 +196,7 @@ def _advance_clock(case: Any, context: dict[str, Any], *, seconds: int = 0,
 
 def _install_healing_application(case: Any) -> None:
     """Restore only current source methods required by a normal non-instant clinic action."""
-    settlement_probe._extend(case, "FacilityTrainingPolicyLogic", {"NormalizeCharacter"})
+    settlement_probe._extend(case, "FacilityTrainingPolicyLogic", {"NormalizeCharacter", "ResolveClinicJobRule"})
     settlement_probe._extend(case, "FacilityJobDomainLogic", None)
     settlement_probe._extend(case, "ClinicSlotPolicyLogic", None)
     settlement_probe._extend(case, "FacilityLogic", {"GetJobRuleForState", "StartJob", "ClaimJob"})
@@ -214,6 +215,12 @@ def _install_healing_application(case: Any) -> None:
     settlement_probe._extend(case, "PlayerDBManagerComponent", {
         "BuildClientSnapshotJson", "BuildExpeditionHeader"})
     settlement_probe._extend(case, "PlayerClientSnapshotProjectorLogic", None)
+    settlement_probe._extend(case, "PlayerRunStateClientProjectionSupportLogic", None)
+    settlement_probe._extend(case, "FacilityScoutPolicyLogic", None)
+    settlement_probe._extend(case, "FacilityPromotionCatalogLogic", None)
+    settlement_probe._extend(case, "FacilityStateDomainLogic", None)
+    settlement_probe._extend(case, "ExpeditionProfileDomainLogic", None)
+    settlement_probe._extend(case, "LeagueEmblemCatalogLogic", None)
     # The connected dispatch fixture's live manager was created with a deliberately
     # narrow method table. Attach the newly loaded *current source method itself* to
     # that existing host component so SnapshotResult crosses the real projection path.
@@ -326,18 +333,21 @@ def _state_from_case(case: Any, context: dict[str, Any], stores_seed: dict[str, 
         records = dict(stores.get("USER:" + profile, {}))
     else:
         raise AssertionError("mature account case has no supported durable storage backing")
-    if any(domain not in records for domain in ACCOUNT_DOMAINS):
-        raise AssertionError("mature account durable record set lost a registered domain")
     codec = full_flow.CodecMeter()
-    decoded = {domain: codec.decode(domain, records[domain]) for domain in ACCOUNT_DOMAINS}
+    members = _stored_domains(records, codec)
+    decoded = {domain: codec.decode(domain, members[domain]) for domain in ACCOUNT_DOMAINS}
     full_flow._assert_all_domain_values(logical, decoded, "mature same-account durable state")
     authored._capture_connected_engine_context(case, context)
     return {"case": case, "logical": logical, "records": records, "stores": stores,
             "profile": profile, "engineContext": context}
 
 
-def _stored_domains(records: dict[str, str]) -> dict[str, str]:
-    return {domain: records[domain] for domain in ACCOUNT_DOMAINS}
+def _stored_domains(records: dict[str, str], codec: Any = None) -> dict[str, str]:
+    codec = codec or full_flow.CodecMeter()
+    members = codec.expand_physical(records)
+    if any(domain not in members for domain in ACCOUNT_DOMAINS):
+        raise AssertionError("mature account durable record set lost a registered domain")
+    return {domain: members[domain] for domain in ACCOUNT_DOMAINS}
 
 
 def _cycle_cost(dispatch: dict[str, Any], live: dict[str, Any], settled: dict[str, Any],
@@ -402,10 +412,9 @@ def _final_leave_and_cold(state: dict[str, Any]) -> tuple[dict[str, Any], dict[s
     leave_events = settlement_probe._storage_events(g)[leave_start:]
     logical = full_flow._all_actual_domains(case)
     records = {str(key): str(value) for key, value in g.cycleRecords.items()}
-    if any(domain not in records for domain in ACCOUNT_DOMAINS):
-        raise AssertionError("final leave durable record set lost a registered domain")
     codec = full_flow.CodecMeter()
-    decoded = {domain: codec.decode(domain, records[domain]) for domain in ACCOUNT_DOMAINS}
+    members = _stored_domains(records, codec)
+    decoded = {domain: codec.decode(domain, members[domain]) for domain in ACCOUNT_DOMAINS}
     full_flow._assert_all_domain_values(logical, decoded, "mature final leave durable decode")
     authored._capture_connected_engine_context(case, context)
 
@@ -663,6 +672,7 @@ def build_report(*, target_runs: int | None = None, strategy: str = "FAST",
             "before": before_shape,
             "after": after_shape,
             "finalStoredBytesByDomain": final_stored_bytes,
+            "storedByteScope": "encoded domain members after physical bundle expansion; not native billing bytes",
         },
         "observedActivity": observed_activity,
         "finalLeaveAndCold": final_boundary,

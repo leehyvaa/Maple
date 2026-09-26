@@ -386,29 +386,7 @@ for (const event of eventsSource) {
 }
 assert(legacyOrderedDungeons.length === dungeons.length, "legacy dungeon order must cover every dungeon");
 
-const sealThemes = new Map();
-for (const dungeon of legacyOrderedDungeons) {
-  const previous = sealThemes.get(dungeon.themeId);
-  if (previous) {
-    assert(previous.A === dungeon.hiddenSealLocaleKeys.A && previous.B === dungeon.hiddenSealLocaleKeys.B,
-      `${dungeon.themeId} must share the same A/B seal messages across dungeon grades`);
-    continue;
-  }
-  sealThemes.set(dungeon.themeId, dungeon.hiddenSealLocaleKeys);
-  for (const triggerId of ["A", "B"]) {
-    const eventId = `evt_hidden_seal_${dungeon.themeId.toLowerCase()}_${triggerId.toLowerCase()}`;
-    eventIds.add(eventId);
-    events.push({ eventId, displayName: "봉인의 전조", poolKind: "THEME", themeId: dungeon.themeId,
-      // Shipped weight is 1. The generator still carried the pre-tuning 3.
-      weight: 1, localeKey: "event.hidden_seal.trigger", hiddenBossTriggerId: triggerId,
-      notificationLocaleKey: dungeon.hiddenSealLocaleKeys[triggerId],
-      promptLocaleKey: "" });
-    choices.push({ choiceId: `${eventId}__observe`, eventId, actionId: "observe", displayName: "징조를 살핀다",
-      sortOrder: 1, nature: "NEUTRAL", stat: "", basis: "", aggregation: "NONE", difficulty: "NONE",
-      majorFailEnabled: false, costJson: "[]", successJson: "[]", failureJson: "[]", majorFailureJson: "[]",
-      localeKey: "event.choice.hidden_seal.observe" });
-  }
-}
+// A/B seal events are retired. Hidden encounters are summoned at the dedicated altar node.
 requireMinimum(manifest, "EventChoiceData", choices);
 uniqueBy(choices, "choiceId", "event choice");
 const choicesWithEffects = hydrateChoiceEffects(choices);
@@ -421,7 +399,7 @@ const eventPoolRows = [];
 for (const dungeon of legacyOrderedDungeons) {
   const themeEvents = events.filter((event) => themeEventIncluded(event, dungeon));
   // Inside a pool the empowered-boss event leads the THEME block, then the ordinary themed events in
-  // master order, then the two hidden-seal triggers (which are appended to `events` last). The
+  // master order. Altar interactions are not part of this random pool. The
   // empowered-boss event is identified by its authored prompt key, not by a hardcoded id list.
   const themeEventIds = [
     ...themeEvents.filter((event) => event.promptLocaleKey !== ""),

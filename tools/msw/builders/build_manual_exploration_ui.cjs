@@ -295,4 +295,5 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
 console.log(JSON.stringify({output:"ui/ManualExplorationUI.ui",entities:b.listEntities().length,prefabs:["NodePrefab","EdgePrefab","RivalPrefab"]}));
 
 const { execSync } = require("child_process");
+require("./patch_hidden_boss_altar_ui.cjs").patchAltarUi();
 execSync("node tools/msw/generate_priority1_view_bindings.cjs", { stdio: "inherit" });

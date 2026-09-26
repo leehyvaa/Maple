@@ -5,6 +5,7 @@ ports, not a rendered-Maker test. The complete authored class is still compiled.
 """
 from pathlib import Path
 import sys
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -236,6 +237,171 @@ class LoadingResolutionRegression(unittest.TestCase):
             finish(1,true);a:TickStartupWarmup()
             assert(a.UIWarmReady and a.UIWarmPending==0 and a.UIWarmFailures==0 and #loads==1)
         ''')
+
+
+class LayoutOwnershipRegression(unittest.TestCase):
+    """Execute authored geometry with explicit native entity/transform ports."""
+
+    def setUp(self):
+        self.h = create_harness()
+        for name in ('UIViewportLayoutLogic', 'UILargeScreenLayoutLogic',
+                     'UISafeContentLayoutLogic'):
+            self.h.load_class(name)
+        self.lua = self.h.lua
+        self.lua.execute('''
+            function Vector2(x,y) return {x=x,y=y} end
+            function Vector3(x,y,z) return {x=x,y=y,z=z} end
+            AlignmentType={Center=0}
+            function near(actual,expected) assert(math.abs(actual-expected)<0.000001,
+                tostring(actual)..' ~= '..tostring(expected)) end
+            function entity(parent,x,y,w,h,sx,sy,px,py,ax,ay)
+                return {Parent=parent,UITransformComponent={anchoredPosition=Vector2(x,y),
+                    RectSize=Vector2(w,h),UIScale=Vector3(sx,sy,1),Pivot=Vector2(px,py),
+                    AnchorsMin=Vector2(ax,ay),AnchorsMax=Vector2(ax,ay)}}
+            end
+        ''')
+
+    def test_chrome_keeps_nested_anchor_scale_and_rejects_foreign_targets(self):
+        self.lua.execute('''
+            local owner=entity(nil,20,-10,800,600,2,0.5,0.5,0.5,0.5,0.5)
+            local parent=entity(owner,12,18,200,100,0.5,2,0.2,0.8,1,0)
+            local target=entity(parent,999,999,1,1,1,1,0,0,0,0)
+            -- Desired owner-parent point (100,40): owner local (40,100), then
+            -- parent anchor (+400,-300), offset (+12,+18), scale (0.5,2).
+            _UIViewportLayoutLogic:PlaceChrome(owner,target,100,40,88,96,0.75)
+            local t=target.UITransformComponent
+            near(t.anchoredPosition.x,-804);near(t.anchoredPosition.y,221)
+            near(t.UIScale.x,0.75);near(t.UIScale.y,0.75)
+            assert(t.RectSize.x==88 and t.RectSize.y==96 and t.AlignmentOption==0)
+            assert(t.Pivot.x==0.5 and t.Pivot.y==0.5)
+            local foreign=entity(nil,7,8,9,10,1,1,0.5,0.5,0.5,0.5)
+            _UIViewportLayoutLogic:PlaceChrome(owner,foreign,100,40,88,96,0.75)
+            assert(foreign.UITransformComponent.anchoredPosition.x==7)
+            _UIViewportLayoutLogic:PlaceChrome(owner,nil,100,40,88,96,0.75)
+        ''')
+
+    def test_safe_content_accepts_resolved_screen_without_reverse_lookup(self):
+        self.lua.execute('''
+            local layout=_UILargeScreenLayoutLogic
+            _UIScreenStateLogic={CurrentScreen='MEMBER_DETAIL'}
+            local screen=layout:GetLayoutScreen()
+            assert(screen=='MANAGEMENT')
+            _UILargeScreenLayoutLogic=nil -- the lower-level traversal must not call back
+            local safe=_UISafeContentLayoutLogic
+            safe:OnBeginPlay()
+            local calls={}
+            safe.Layout=function(self,profile,restore)
+                table.insert(calls,{screen=profile.screen,restore=restore})
+            end
+            safe:PrepareCurrent(screen)
+            assert(#calls==1 and calls[1].screen=='MANAGEMENT' and not calls[1].restore)
+            calls={};safe:PrepareCurrent('SCOUT')
+            assert(#calls==1 and calls[1].screen=='LIFECYCLE' and calls[1].restore)
+            calls={};safe:PrepareCurrent('CHARACTER_META')
+            assert(#calls==1 and calls[1].screen=='APPEARANCE' and calls[1].restore)
+            calls={};safe:PrepareCurrent('AUTO_REPLAY')
+            assert(#calls==1 and string.find(calls[1].screen,'AUTO_REPLAY',1,true))
+        ''')
+
+    def test_orchestrator_preserves_layout_order_and_resolves_host_screen(self):
+        self.lua.execute('''
+            local layout=_UILargeScreenLayoutLogic
+            local order={}
+            local function mark(name) table.insert(order,name) end
+            layout.Entries={}
+            _UIScreenStateLogic={CurrentScreen='MEMBER_DETAIL'}
+            _UISafeContentLayoutLogic={Profiles={},PrepareCurrent=function(self,screen)
+                assert(screen=='MANAGEMENT');mark('content') end}
+            _MaintenanceDetailLayoutLogic={PrepareDetailGeometry=function() mark('detail') end}
+            layout.PrepareCurrent=function() mark('window') end
+            layout.PrepareChrome=function() mark('chrome') end
+            layout.CurrentLayoutKey=function() return 'layout-key' end
+            layout:PrepareCurrentLayout()
+            assert(table.concat(order,',')=='window,content,chrome,detail')
+            assert(layout.PollLayoutKey=='layout-key' and layout.ContentLayoutPasses==1)
+        ''')
+
+
+class WidgetStyleContractRegression(unittest.TestCase):
+    def test_eight_style_setters_match_getter_types_and_preserve_nil_guard(self):
+        widgets = ROOT / 'RootDesk/MyDesk/Shared/UIShell/Widgets'
+        getter_source = (widgets / 'UICompoundButtonStyleLogic.mlua').read_text(encoding='utf-8-sig')
+        for suffix in ('CheckBox', 'RadioButton', 'Switch', 'Toggle'):
+            expected_type = 'UI' + suffix + 'StyleStruct'
+            self.assertRegex(getter_source, r'method ' + expected_type + r' Get\w+Style\(')
+            for prefix in ('UI', 'UIStyle'):
+                name = prefix + suffix
+                method = 'SetStyleStruct' if prefix == 'UIStyle' else 'SetStyleByStruct'
+                with self.subTest(widget=name):
+                    source = (widgets / (name + '.mlua')).read_text(encoding='utf-8-sig')
+                    match = re.search(r'^\tmethod void ' + method + r'\(' + expected_type
+                                      + r' styleStruct\)\s*\n(.*?)^\tend\s*$', source, re.M | re.S)
+                    self.assertIsNotNone(match)
+                    lua = LuaRuntime()
+                    lua.execute('warnings=0;function log_warning() warnings=warnings+1 end')
+                    apply = lua.eval('function(self,styleStruct)\n' + match.group(1) + '\nend')
+                    fields = sorted(set(re.findall(r'styleStruct\.(\w+)', match.group(1))))
+                    style = lua.table_from({field: index + 10 for index, field in enumerate(fields)})
+                    owner = lua.table_from({'sentinel': 'kept'})
+                    apply(owner, None)
+                    self.assertEqual(dict(owner.items()), {'sentinel': 'kept'})
+                    self.assertEqual(lua.globals().warnings, 1)
+                    apply(owner, style)
+                    for field in fields:
+                        self.assertEqual(owner[field], style[field])
+                    if prefix == 'UIStyle':
+                        self.assertTrue(lua.eval('function(a,b) return a==b end')(owner.StyleStruct, style))
+                    self.assertEqual(owner.sentinel, 'kept')
+                    self.assertEqual(lua.globals().warnings, 1)
+
+
+class DispatchBackgroundOwnershipRegression(unittest.TestCase):
+    def test_preview_restore_and_missing_reference_are_owned_without_view_backreference(self):
+        h = create_harness()
+        h.load_class('ExpeditionDispatchBackgroundSupportLogic')
+        h.lua.execute('''
+            function isvalid(value) return type(value)=='table' and value.invalid~=true end
+            function DataRef(value) return {DataId=value} end
+            warnings={}
+            function log_warning(value) table.insert(warnings,value) end
+            Environment={IsPublishedPlay=function() return false end}
+            _PresentationAssetCatalogLogic={GetRuid=function() return 'default' end,
+                FindRuid=function(_,kind,id,role) return id=='known' and 'preview' or '' end}
+            local bg=_ExpeditionDispatchBackgroundSupportLogic
+            local content={SpriteGUIRendererComponent={ImageRUID=DataRef('old')}}
+            bg.ContentEntity=content
+            bg:ApplyDungeonSelectionBackground('known')
+            assert(content.SpriteGUIRendererComponent.ImageRUID.DataId=='preview')
+            assert(bg.DispatchBackgroundCaptured and bg.OriginalContentImageRuid=='default')
+            bg:RestoreDefaultBackground()
+            assert(content.SpriteGUIRendererComponent.ImageRUID.DataId=='default' and not bg.DispatchBackgroundCaptured)
+            bg:ApplyDungeonSelectionBackground('missing')
+            assert(content.SpriteGUIRendererComponent.ImageRUID.DataId=='default' and #warnings==1)
+            bg:ApplyDungeonSelectionBackground('')
+            assert(#warnings==1)
+            for _,lookup in ipairs({'id','path','root','missing'}) do
+                bg.ContentEntity=nil
+                _EntityService={GetEntity=function() return lookup=='id' and content or nil end,
+                    GetEntityByPath=function() return lookup=='path' and content or nil end}
+                bg.ScreenRoot=lookup=='root' and {GetChildByName=function()
+                    return {GetChildByName=function() return content end} end} or nil
+                local resolved=bg:ResolveContentEntity()
+                assert((resolved==content)==(lookup~='missing'))
+                if lookup~='missing' then assert(bg.ContentEntity==content) end
+            end
+            bg:ApplyDungeonSelectionBackground('known')
+            assert(string.find(warnings[#warnings],'APPLY_FAILED',1,true))
+            bg:RestoreDefaultBackground()
+            assert(not bg.DispatchBackgroundCaptured)
+            assert(string.find(warnings[#warnings],'RESTORE_FAILED',1,true))
+        ''')
+        base = ROOT / 'RootDesk/MyDesk/Expedition/UI'
+        owner = (base / 'ExpeditionDispatchBackgroundSupportLogic.mlua').read_text(encoding='utf-8')
+        view = (base / 'ExpeditionDispatchUILogic.mlua').read_text(encoding='utf-8')
+        self.assertNotIn('ExpeditionDispatchUILogic', owner)
+        self.assertNotIn('property boolean DispatchBackgroundCaptured', view)
+        self.assertNotIn('RestoreDefaultBackground(self)', view)
+        self.assertIn('ApplyDungeonSelectionBackground(self.SelectedDungeon', view)
 
 
 if __name__ == '__main__':

@@ -9,7 +9,7 @@ for(const p of ['FacilityPanel','JobPanel'])b.patch(W+'/'+p,{enable:false});
 b.panel(W+'/Clinic',{pos:[0,-30],rect_size:[1480,660],color:'#FFF3D6',alpha:1,raycast:true});
 text(W+'/Clinic/Title','치료소',[0,280],[900,62],36);
 text(W+'/Clinic/Info','빈 슬롯의 + 버튼을 눌러 치료할 대원을 선택하세요.',[0,220],[1320,64]);
-for(let i=1;i<=5;i++){let p=W+'/Clinic/Slot'+i;b.panel(p,{pos:[(i-3)*280,-15],rect_size:[260,370],color:'#F1DFB6',alpha:1});text(p+'/Title','치료 슬롯 '+i,[0,145],[230,50]);text(p+'/Info','빈 슬롯',[0,42],[230,130]);button(p+'/Action','+',[0,-70],[210,88]);button(p+'/Cancel','치료 취소',[0,-147],[210,60]);}
+for(let i=1;i<=5;i++){let p=W+'/Clinic/Slot'+i;b.panel(p,{pos:[(i-3)*280,-15],rect_size:[260,370],color:'#F1DFB6',alpha:1});text(p+'/Title','치료 슬롯 '+i,[0,145],[230,50]);text(p+'/Info','빈 슬롯',[0,42],[230,130]);button(p+'/Action','+',[-64,-127],[112,88]);button(p+'/Cancel','치료 취소',[64,-127],[112,88]);}
 button(W+'/Clinic/Upgrade','업그레이드',[600,-280],[240,88]);
 const S=W+'/ScoutFocusPanel';
 text(S+'/Info','스카우트 정보를 불러오는 중',[0,191],[1260,102],23);

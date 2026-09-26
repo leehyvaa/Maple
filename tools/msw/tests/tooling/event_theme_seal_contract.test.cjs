@@ -6,16 +6,14 @@ const {loadLiveDungeonCatalog}=require("../../builders/lib/live_dungeon_catalog.
 const root=path.resolve(__dirname,"../../../..");
 const dataDir=path.join(root,"RootDesk/MyDesk/Data/Catalogs");
 const loaded=loadLiveDungeonCatalog(path.join(root,"master/live_dungeon_catalog.json"),{themeRows:readCsv(path.join(dataDir,"ContentThemeData.csv")).rows,localeKeys:new Set(readCsv(path.join(dataDir,"LocaleAdventureData.csv")).rows.map(r=>r.Key))});
-// Each theme owns exactly one A/B pair; every grade references those same two ids.
+// Altar offerings replace every former A/B seal event in all dungeon pools.
 const eventRows = readCsv(path.join(dataDir, "EventData.csv")).rows;
 const eventPoolRows = readCsv(path.join(dataDir, "EventPoolData.csv")).rows;
-const seals = eventRows.filter(row => row.hiddenBossTriggerId);
-assert.equal(seals.length, new Set(loaded.dungeons.map(d => d.themeId)).size * 2);
+assert.equal(eventRows.length, 25);
+assert.equal(eventRows.filter(row => row.hiddenBossTriggerId).length, 0);
+assert.equal(eventPoolRows.filter(row => row.eventId.startsWith("evt_hidden_seal_")).length, 0);
 for (const dungeon of loaded.dungeons) {
-  const expected = ["a", "b"].map(id => `evt_hidden_seal_${dungeon.themeId.toLowerCase()}_${id}`);
-  const actual = eventPoolRows.filter(row => row.dungeonId === dungeon.dungeonId && row.eventId.startsWith("evt_hidden_seal_")).map(row => row.eventId);
-  assert.deepEqual(actual.sort(), expected.sort());
-  assert.equal(seals.filter(row => row.themeId === dungeon.themeId).length, 2);
+  assert(eventPoolRows.some(row => row.dungeonId === dungeon.dungeonId && row.eventId.startsWith("evt_luminous_bloom_")));
 }
 const localeRows = readCsv(path.join(dataDir, "LocaleAdventureData.csv")).rows;
 for (const row of localeRows) {
@@ -25,4 +23,4 @@ for (const row of localeRows) {
   assert.doesNotMatch(row.en, /\bboss\b|token data|\bspawn\b|\btrigger\b/i, row.Key);
 }
 
-console.log("PASS: 10 theme-shared seals, 20 dungeon A/B references, immersive ko/en event copy");
+console.log("PASS: retired A/B events, all dungeon flower pools, immersive ko/en event copy");

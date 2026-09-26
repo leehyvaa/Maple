@@ -25,9 +25,96 @@ const files = [
   "ui/OperatorCommandConsoleUI.ui",
 ];
 
-const failures = [];
-const warnings = [];
-const facts = [];
+const TRANSFORM = 'MOD.Core.UITransformComponent';
+const SPRITE = 'MOD.Core.SpriteGUIRendererComponent';
+
+function effectiveRectSize(builder, entity) {
+  const rootPath = entity.path.split('/').slice(0, 3).join('/');
+  function localSize(path) {
+    const t = builder.getComponent(path, TRANSFORM);
+    if (!t) return [NaN, NaN];
+    if (path === rootPath) return [t.RectSize.x, t.RectSize.y];
+    const parent = localSize(path.slice(0, path.lastIndexOf('/')));
+    return ['x', 'y'].map((axis, index) => Math.abs(t.AnchorsMax[axis] - t.AnchorsMin[axis]) > 0.001
+      ? parent[index] * (t.AnchorsMax[axis] - t.AnchorsMin[axis]) + t.OffsetMax[axis] - t.OffsetMin[axis]
+      : t.RectSize[axis]);
+  }
+  const size = localSize(entity.path);
+  for (let path = entity.path; ; path = path.slice(0, path.lastIndexOf('/'))) {
+    const t = builder.getComponent(path, TRANSFORM);
+    size[0] *= Math.abs(t?.UIScale?.x ?? 1);
+    size[1] *= Math.abs(t?.UIScale?.y ?? 1);
+    if (path === rootPath) break;
+  }
+  return size;
+}
+
+function hasDefaultSpriteTint(sprite) {
+  const c = sprite?.Color;
+  return c && ['r', 'g', 'b'].every(axis => Math.abs(c[axis] - 26 / 255) < 0.0001)
+    && Math.abs(c.a - 60 / 255) < 0.0001;
+}
+
+function siblingRect(builder, entity) {
+  const t = builder.getComponent(entity.path, TRANSFORM);
+  const parentPath = entity.path.slice(0, entity.path.lastIndexOf('/'));
+  const p = builder.getComponent(parentPath, TRANSFORM);
+  if (!t || !p) return null;
+  const result = {};
+  for (const axis of ['x', 'y']) {
+    const parentSize = p.RectSize[axis], min = t.AnchorsMin[axis], max = t.AnchorsMax[axis];
+    const pivot = t.Pivot[axis], scale = Math.abs(t.UIScale?.[axis] ?? 1);
+    const stretched = Math.abs(max - min) > 0.001;
+    const size = stretched ? parentSize * (max - min) + t.OffsetMax[axis] - t.OffsetMin[axis] : t.RectSize[axis];
+    const origin = stretched
+      ? parentSize * (min - p.Pivot[axis]) + t.OffsetMin[axis] + pivot * size
+      : parentSize * (min - p.Pivot[axis]) + t.anchoredPosition[axis];
+    result[axis] = [origin - pivot * size * scale, origin + (1 - pivot) * size * scale];
+  }
+  return result;
+}
+
+function auditDismissControl(builder, entity, entities = builder.listEntities()) {
+  const failures = [];
+  const sprite = builder.getComponent(entity.path, SPRITE);
+  // Retired/S-popup CloseButton targets have no rendered chrome; generic touch
+  // checks still inspect their authored rectangles elsewhere in this audit.
+  if (entity.enable === false || sprite?.Enable === false) return failures;
+  if (effectiveRectSize(builder, entity).some(size => !Number.isFinite(size) || size < 88 - 0.0001 || size > 96 + 0.0001)) failures.push('CLOSE_HIT_TARGET');
+  if (!sprite || (sprite.Color?.a ?? 1) < 0.99) failures.push('CLOSE_PARENT_NOT_OPAQUE');
+  const icons = entities.filter(row => row.path.startsWith(entity.path + '/')
+    && row.path.slice(entity.path.length + 1).indexOf('/') < 0
+    && ['Icon', 'ThemeIcon', 'BackArrow'].includes(row.name) && row.enable !== false
+    && [SPRITE, 'MOD.Core.PolygonGUIRendererComponent'].some(type => {
+      const renderer = builder.getComponent(row.path, type);
+      return renderer && renderer.Enable !== false && (renderer.Color?.a ?? 1) > 0.01;
+    }));
+  if (icons.length !== 1) failures.push('CLOSE_VISIBLE_ICON_COUNT');
+  for (const icon of icons) {
+    // Current M X includes transparent margins in its 88x88 image. L uses the
+    // authored compact arrow/theme icon; hidden legacy Icon children do not count.
+    const size = effectiveRectSize(builder, icon);
+    const valid = icon.name === 'Icon' ? size.every(value => Math.abs(value - 88) < 0.0001)
+      : size.every(value => value >= 40 - 0.0001 && value <= 56 + 0.0001);
+    if (!valid) failures.push('CLOSE_ICON_SIZE');
+  }
+  const parentPath = entity.path.slice(0, entity.path.lastIndexOf('/'));
+  const rect = siblingRect(builder, entity);
+  const order = builder.find(entity.path).jsonString.displayOrder ?? 0;
+  for (const sibling of entities) {
+    if (sibling.path === entity.path || sibling.enable === false
+      || sibling.path.slice(0, sibling.path.lastIndexOf('/')) !== parentPath) continue;
+    const s = builder.getComponent(sibling.path, SPRITE);
+    if (!s || s.Enable === false || ((s.Color?.a ?? 1) <= 0.01 && !s.RaycastTarget)) continue;
+    const other = siblingRect(builder, sibling);
+    if (rect && other && rect.x[0] < other.x[1] && rect.x[1] > other.x[0]
+      && rect.y[0] < other.y[1] && rect.y[1] > other.y[0]
+      && (builder.find(sibling.path).jsonString.displayOrder ?? 0) >= order) {
+      failures.push('CLOSE_Z_ORDER:' + sibling.path);
+    }
+  }
+  return failures;
+}
 const responsivePackageFiles = new Set([
   "ui/LiveOpsEventBoardUI.ui",
   "ui/GMMessageBannerUI.ui",
@@ -47,7 +134,9 @@ const longTextPaths = new Set([
   "/ui/OperatorCommandConsoleUI/ScreenRoot/SafeArea/Window/ResultText",
   "/ui/MailboxUI/ScreenRoot/SafeArea/Window/DetailPanel/DetailText",
 ]);
-for (const file of files) {
+function auditFiles(selectedFiles = files) {
+const failures = [], warnings = [], facts = [];
+for (const file of selectedFiles) {
   const builder = UIBuilder.load(file);
   const entities = builder.listEntities();
   let buttons = 0;
@@ -58,8 +147,9 @@ for (const file of files) {
   for (const entity of entities) {
     if (entity.kind === "BTN") {
       buttons += 1;
-      if (entity.size[0] < 88 || entity.size[1] < 88) {
-        failures.push(`${file}:TOUCH_TARGET:${entity.path}:${entity.size.join("x")}`);
+      const touchSize = effectiveRectSize(builder, entity);
+      if (touchSize.some(size => !Number.isFinite(size) || size < 88 - 0.0001)) {
+        failures.push(`${file}:TOUCH_TARGET:${entity.path}:${touchSize.join("x")}`);
       }
       const sprite = builder.getComponent(entity.path, "MOD.Core.SpriteGUIRendererComponent");
       const alpha = sprite?.Color?.a;
@@ -71,7 +161,7 @@ for (const file of files) {
     if (entity.kind === "SPR" && !["Dim", "Backdrop", "Shade", "LoadingOverlay", "SubmittingOverlay"].includes(entity.name)) {
       const sprite = builder.getComponent(entity.path, "MOD.Core.SpriteGUIRendererComponent");
       const alpha = sprite?.Color?.a;
-      if (alpha != null && Math.abs(alpha - 0.235294119) < 0.02) {
+      if (hasDefaultSpriteTint(sprite)) {
         suspiciousAlpha += 1;
         failures.push(`${file}:DEFAULT_TINT_ALPHA:${entity.path}:${alpha}`);
       }
@@ -96,22 +186,8 @@ for (const file of files) {
     }
 
     if (entity.name === "CloseButton") {
-      const buttonJson = builder.find(entity.path)?.jsonString;
-      const buttonSprite = builder.getComponent(entity.path, "MOD.Core.SpriteGUIRendererComponent");
-      const iconPath = `${entity.path}/Icon`;
-      const icon = entities.find((candidate) => candidate.path === iconPath);
-      const iconJson = icon ? builder.find(icon.path)?.jsonString : null;
-      if (entity.size[0] < 88 || entity.size[0] > 96 || entity.size[1] < 88 || entity.size[1] > 96) {
-        failures.push(`${file}:CLOSE_HIT_TARGET:${entity.path}:${entity.size.join("x")}`);
-      }
-      if ((buttonSprite?.Color?.a ?? 1) > 0.01) {
-        failures.push(`${file}:CLOSE_PARENT_VISIBLE:${entity.path}:${buttonSprite?.Color?.a}`);
-      }
-      if (!icon || icon.size[0] < 40 || icon.size[0] > 56 || icon.size[1] < 40 || icon.size[1] > 56) {
-        failures.push(`${file}:CLOSE_ICON_SIZE:${iconPath}:${icon ? icon.size.join("x") : "missing"}`);
-      }
-      if ((buttonJson?.displayOrder ?? 0) < 900 || (iconJson?.displayOrder ?? 0) <= (buttonJson?.displayOrder ?? 0)) {
-        failures.push(`${file}:CLOSE_Z_ORDER:${entity.path}:${buttonJson?.displayOrder ?? 0}/${iconJson?.displayOrder ?? "missing"}`);
+      for (const failure of auditDismissControl(builder, entity, entities)) {
+        failures.push(`${file}:${failure}:${entity.path}`);
       }
     }
 
@@ -143,15 +219,22 @@ for (const file of files) {
   facts.push({ file, entities: entities.length, buttons, smallText, suspiciousAlpha, safeAreaCount, longTextReady, groupOrder: group?.GroupOrder });
 }
 
-console.log(JSON.stringify({
+return {
   ok: failures.length === 0,
   referenceLandscape: [1920, 1080],
   referenceMobileLandscape: [960, 540],
-  safeAreaStrategy: "stretch anchors + 88px minimum touch target",
+  safeAreaStrategy: "stretch anchors + 88 reference-unit minimum touch target after authored ancestor scaling",
   longTextStrategy: "BestFit + MinSize >= 18 + wrap/ellipsis overflow",
   facts,
   failures,
   warningCount: warnings.length,
   warningSamples: warnings.slice(0, 40),
-}, null, 2));
-process.exitCode = failures.length === 0 ? 0 : 1;
+};
+}
+
+if (require.main === module) {
+  const result = auditFiles();
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.ok ? 0 : 1;
+}
+module.exports = { auditFiles, auditDismissControl, siblingRect, effectiveRectSize, hasDefaultSpriteTint };

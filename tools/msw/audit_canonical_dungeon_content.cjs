@@ -132,9 +132,9 @@ const expectedCounts = {
   DungeonDimensionalBossPoolData: 20,
   // Ordinary drops plus twelve invaders and five legacy dimensional boss definitions.
   MonsterDropData: 720,
-  EventData: 35,
-  EventChoiceData: 39,
-  EventPoolData: 300,
+  EventData: 25,
+  EventChoiceData: 29,
+  EventPoolData: 260,
   TrapData: 4,
   TrapPoolData: 20,
   DungeonNodeData: 59,
@@ -436,10 +436,10 @@ for (const row of data.EventPoolData) {
 }
 for (const dungeon of dungeons) {
   const coverage = eventPoolCoverage.get(dungeon.dungeonId) || {};
-  check(coverage.COMMON >= 9 && coverage.THEME >= 4, `${dungeon.dungeonId} event pool coverage invalid`);
+  check(coverage.COMMON >= 9 && coverage.THEME >= 3, `${dungeon.dungeonId} event pool coverage invalid`);
   check(coverage.commonWeight === 60 && coverage.themeWeight === 40, `${dungeon.dungeonId} event pool weights must be 60:40`);
-  check(coverage.triggers?.has("A") && coverage.triggers?.has("B") && coverage.triggers.size === 2,
-    `${dungeon.dungeonId} must contain one-shot A/B trigger events`);
+  check(coverage.triggers?.size === 0,
+    `${dungeon.dungeonId} must not contain retired A/B trigger events`);
 }
 
 const trapIds = unique(data.TrapData, "trapId", "trap");

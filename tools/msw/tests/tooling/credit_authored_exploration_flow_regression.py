@@ -184,6 +184,43 @@ class CreditAuthoredExplorationFlowRegression(unittest.TestCase):
 
 
 class CreditAuthoredLogicalSessionRegression(unittest.TestCase):
+    def test_event_operation_empty_defaults_do_not_hide_receipts_or_changed_operations(self):
+        def session(extra):
+            return {"run": {"eventHistory": {"rows": [{"schemaVersion": 1, "eventId": "E", **extra}]}}}
+        absent = probe._logical_session(session({}))
+        self.assertEqual(absent, probe._logical_session(session({"appliedOps": {}})))
+        self.assertEqual(absent, probe._logical_session(session({"appliedOps": []})))
+        live = probe._logical_session(session({"appliedOps": ["SUPPLY_FLAT"]}))
+        self.assertNotEqual(absent, live)
+        self.assertNotEqual(live, probe._logical_session(session({"appliedOps": ["RESOURCE_FLAT"]})))
+        for path in ('Resources', 'PendingJobs', 'nested'):
+            self.assertNotEqual(probe._logical_session({path: {"appliedOps": {}}}),
+                                probe._logical_session({path: {}}))
+            self.assertNotEqual(probe._logical_session({path: {"appliedOps": {"receipt": True}}}),
+                                probe._logical_session({path: {"appliedOps": {}}}))
+        self.assertNotEqual(absent, probe._logical_session(session({"unknownEmpty": {}})))
+        self.assertNotEqual(absent, probe._logical_session(session({"appliedOps": None})))
+
+    def test_actual_event_operation_restores_empty_sequence_after_storage_sanitization(self):
+        h = probe.full_flow.create_harness()
+        h.load_class("MasterDataValueLogic", {"CopyJsonSafe"})
+        h.load_class("DungeonEventLogic", {"ApplyCanonicalOperation", "SupportApplyCanonicalResourceOp"})
+        h.load_class("ExplorationResourceDeltaDomainLogic")
+        h.lua.execute('''
+            local before={schemaVersion=1,eventId='E',appliedOps={}}
+            local stored=_MasterDataValueLogic:CopyJsonSafe(before)
+            assert(before.appliedOps~=nil and stored.appliedOps==nil)
+            local a={supply=4,maxSupply=20};local b={supply=4,maxSupply=20}
+            local op={op='SUPPLY_FLAT',value=3}
+            _DungeonEventLogic:ApplyCanonicalOperation({},a,{},op,before,'case')
+            _DungeonEventLogic:ApplyCanonicalOperation({},b,{},op,stored,'case')
+            assert(a.supply==7 and b.supply==7)
+            assert(#before.appliedOps==1 and #stored.appliedOps==1)
+            assert(before.appliedOps[1]=='SUPPLY_FLAT' and stored.appliedOps[1]=='SUPPLY_FLAT')
+            local live=_MasterDataValueLogic:CopyJsonSafe(stored)
+            assert(#live.appliedOps==1 and live.appliedOps[1]=='SUPPLY_FLAT')
+        ''')
+
     def test_physical_account_bridge_expands_actual_bundles_and_rejects_missing_or_extra_roots(self):
         import credit_connected_bootstrap_probe as bootstrap
         account = bootstrap.run_dispatch_handoff_scenario()

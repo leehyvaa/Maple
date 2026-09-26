@@ -1,5 +1,7 @@
 """Execute authored mLua. Native/data ports are mocks; not a Maker build/play test."""
 import csv
+import copy
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -540,6 +542,172 @@ class MonsterSkills(unittest.TestCase):
             cast('mon_wild_boar');assert(b.cell~=20)
             assert(_PlacementCombatGridLogic:Distance(19,b.cell)==2)
         ''')
+
+
+class CatalogFailureDiagnostics(unittest.TestCase):
+    """Authored loaders; dataset and logging ports are explicit, not Maker evidence."""
+
+    def setUp(self):
+        self.h = create_harness()
+        self.rows = {}
+        self.errors = []
+        for dataset in ('MonsterSkillData', 'MonsterFullData', 'UniqueSkillEvolutionData'):
+            path = ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (dataset + '.csv')
+            with path.open(encoding='utf-8-sig', newline='') as stream:
+                self.rows[dataset] = list(csv.DictReader(stream))
+        self.original = copy.deepcopy(self.rows)
+
+        def get_table(_, name):
+            rows = self.rows.get(name)
+            if rows is None:
+                return None
+            return self.h.lua.table_from({
+                'GetRowCount': lambda _: len(rows),
+                'GetCell': lambda _, row, key: rows[row - 1].get(key, '')})
+
+        self.h.lua.globals()._DataService = self.h.lua.table_from({'GetTable': get_table})
+        self.h.lua.globals().log_error = lambda message: self.errors.append(str(message))
+        for name in ('UniqueSkillEvolutionCatalogLogic', 'MonsterSkillCatalogLogic'):
+            self.h.load_class(name)
+        self.h.lua.execute('_MonsterSkillCatalogLogic.IsServer=function() return true end')
+
+    def reject(self, dataset, class_name, mutate, reason, fields):
+        self.rows = copy.deepcopy(self.original)
+        mutate(self.rows[dataset])
+        self.errors.clear()
+        catalog = self.h.lua.globals()['_' + class_name]
+        for field in fields:
+            catalog[field] = None
+        self.assertIs(catalog.EnsureLoaded(catalog), False)
+        self.assertEqual(len(self.errors), 1, self.errors)
+        self.assertIn('dataSet=' + dataset, self.errors[0])
+        self.assertIn(' row=', self.errors[0])
+        self.assertIn(' column=', self.errors[0])
+        self.assertIn('reason=' + reason, self.errors[0])
+        for field in fields:
+            self.assertIsNone(catalog[field], 'failed load published partial ' + field)
+
+    @staticmethod
+    def set_parameter(key, value):
+        def mutate(rows):
+            params = json.loads(rows[0]['parametersJson'])
+            params[key] = value
+            rows[0]['parametersJson'] = json.dumps(params)
+        return mutate
+
+    def test_unique_loader_reports_rejections_without_publishing_partial_catalog(self):
+        catalog = self.h.lua.globals()._UniqueSkillEvolutionCatalogLogic
+        self.assertIs(catalog.EnsureLoaded(catalog), True)
+        self.assertEqual(self.errors, [])
+        cases = [
+            (lambda rows: rows.clear(), 'MISSING_OR_TOO_SMALL'),
+            (lambda rows: rows[0].update(generationEnabled='maybe'), 'BOOLEAN_INVALID'),
+            (lambda rows: rows[0].update(stage='6'), 'ROW_INVALID'),
+            (lambda rows: rows[0].update(parametersJson='{bad'), 'JSON_INVALID'),
+            (self.set_parameter('invalid', -1), 'NUMBER_INVALID'),
+            (self.set_parameter('testBp', 10001), 'BASIS_POINTS_INVALID'),
+            (self.set_parameter('testSec', 61), 'DURATION_INVALID'),
+            (self.set_parameter('testMax', 57), 'MAX_COUNT_INVALID'),
+            (self.set_parameter('targets', 57), 'TARGETS_INVALID'),
+            (self.set_parameter('echoCount', 3), 'ECHO_COUNT_INVALID'),
+            (self.set_parameter('echoEvery', 0), 'ECHO_INTERVAL_INVALID'),
+            (lambda rows: rows[0].update(parametersJson='{"other":1}'), 'REQUIRED_PARAMETER_MISSING'),
+            (lambda rows: rows[0].update(casterRuid='bad'), 'RUID_INVALID'),
+            (lambda rows: rows[0].update(casterRuid='', hitRuid=''), 'VISUAL_MISSING'),
+            (lambda rows: rows[0].update(displayName=''), 'NAME_MISSING'),
+            (lambda rows: rows.pop(0), 'STAGE_MISSING'),
+            (lambda rows: rows[0].update(generationEnabled='false'), 'FAMILY_GENERATION_MISMATCH'),
+        ]
+        for mutate, reason in cases:
+            with self.subTest(reason=reason):
+                self.reject('UniqueSkillEvolutionData', 'UniqueSkillEvolutionCatalogLogic',
+                            mutate, reason, ('Families', 'Order', 'GenerationOrder', 'Stages'))
+
+    def test_monster_loader_reports_rejections_on_both_execution_sides(self):
+        catalog = self.h.lua.globals()._MonsterSkillCatalogLogic
+        self.assertIs(catalog.EnsureLoaded(catalog), True)
+        self.assertEqual(self.errors, [])
+        cases = [
+            (lambda rows: rows.clear(), 'MISSING_OR_EMPTY'),
+            (lambda rows: rows[0].update(skillId='invalid'), 'ROW_INVALID'),
+            (lambda rows: rows[0].update(kind='INVALID'), 'KIND_INVALID'),
+            (lambda rows: rows[0].update(grade='INVALID'), 'GRADE_INVALID'),
+            (self.set_parameter('hits', -1), 'NUMBER_INVALID'),
+            (self.set_parameter('hits', 4), 'LIMIT_INVALID'),
+            (self.set_parameter('damageType', 'INVALID'), 'DAMAGE_TYPE_INVALID'),
+            (self.set_parameter('status', 'INVALID'), 'STATUS_INVALID'),
+            (self.set_parameter('dotBp', 10001), 'OPTIONAL_NUMBER_INVALID'),
+            (self.set_parameter('dotSec', 11), 'DOT_DURATION_INVALID'),
+            (self.set_parameter('support', 'INVALID'), 'SUPPORT_INVALID'),
+            (lambda rows: rows[0].update(selector='INVALID'), 'SELECTOR_INVALID'),
+            (self.set_parameter('chain', 'true'), 'BOOLEAN_INVALID'),
+            (lambda rows: rows[0].update(cooldownSec='999'), 'COOLDOWN_MISMATCH'),
+            (lambda rows: rows[0].update(displayName=''), 'TEXT_MISSING'),
+            (lambda rows: rows[0].update(casterRuid='bad'), 'RUID_INVALID'),
+        ]
+        for server in (True, False):
+            self.h.lua.execute('_MonsterSkillCatalogLogic.IsServer=function() return '
+                               + str(server).lower() + ' end')
+            for mutate, reason in cases:
+                with self.subTest(server=server, reason=reason):
+                    self.reject('MonsterSkillData', 'MonsterSkillCatalogLogic', mutate,
+                                reason, ('Rules', 'Order'))
+
+
+class StatusTickOrderRegression(unittest.TestCase):
+    def test_status_tick_and_expiry_are_independent_of_hash_enumeration(self):
+        h = create_harness()
+        h.load_class('HeadlessCombatEffectLogic', only={'TickStatuses'})
+        h.lua.execute('''
+            _CombatRuntimeCatalogLogic={GetInteger=function() return 10000 end}
+            _HeadlessCombatResultLogic={PushCue=function(_,cues,cue) table.insert(cues,cue) end}
+            _HeadlessCombatUnitTargetLogic={GetUnitById=function(_,units,id)
+                for _,unit in ipairs(units) do if unit.id==id then return unit end end
+            end}
+            _CombatManaStateLogic={OnDamage=function(_,source,target,amount,cues,tick)
+                table.insert(cues,{type='MANA_PORT',sourceId=source.id,targetId=target.id,
+                    amount=amount,tick=tick})
+            end}
+            -- Force two legal hash enumeration orders; only the native map
+            -- enumeration is a port, while all tick/expiry logic is authored.
+            function runStatusOrder(order)
+                local statuses={
+                    BLEED={tickInterval=2,nextTick=6,expireTick=12,amount=10,sourceId='S'},
+                    POISON={tickInterval=2,nextTick=6,expireTick=12,amount=20,sourceId='S'},
+                    STUN={tickInterval=0,nextTick=0,expireTick=10,sourceId='S'},
+                    VULNERABLE={tickInterval=0,nextTick=0,expireTick=10,sourceId='S'}}
+                setmetatable(statuses,{__pairs=function(t)
+                    local i=0
+                    return function()
+                        repeat i=i+1 until order[i]==nil or t[order[i]]~=nil
+                        if order[i]~=nil then return order[i],t[order[i]] end
+                    end
+                end})
+                local target={id='T',alive=true,hp=17,vulnerableBp=12000,statuses=statuses}
+                local source={id='S',alive=true,hp=100,statuses={}}
+                local dead={id='D',alive=false,hp=0,statuses={POISON={expireTick=0}}}
+                local units,cues,coverage={source,target,dead},{},{}
+                _HeadlessCombatEffectLogic:TickStatuses(units,cues,6,coverage)
+                assert(target.hp==0 and statuses.BLEED.nextTick==8 and statuses.POISON.nextTick==8)
+                assert(coverage.BLEED and coverage.POISON and not coverage.STUN)
+                _HeadlessCombatEffectLogic:TickStatuses(units,cues,10,coverage)
+                assert(statuses.STUN==nil and statuses.VULNERABLE==nil and target.vulnerableBp==10000)
+                _HeadlessCombatEffectLogic:TickStatuses(units,cues,12,coverage)
+                assert(next(statuses)==nil and dead.statuses.POISON~=nil)
+                return cues
+            end
+        ''')
+        def cues(order):
+            result = h.lua.globals().runStatusOrder(h.lua.table_from(order))
+            return [dict(row.items()) for _, row in result.items()]
+        forward = cues(['BLEED', 'POISON', 'STUN', 'VULNERABLE'])
+        reverse = cues(['VULNERABLE', 'STUN', 'POISON', 'BLEED'])
+        self.assertEqual(forward, reverse)
+        self.assertEqual([(row['statusId'], row['remainingHp']) for row in forward
+                          if row['type'] == 'STATUS_TICK'],
+                         [('BLEED', 7), ('POISON', 0), ('BLEED', 0), ('POISON', 0)])
+        self.assertEqual([row['statusId'] for row in forward if row['type'] == 'STATUS_EXPIRE'],
+                         ['STUN', 'VULNERABLE', 'BLEED', 'POISON'])
 
 
 if __name__=='__main__': unittest.main(verbosity=2)

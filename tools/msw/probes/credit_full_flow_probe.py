@@ -845,8 +845,10 @@ def measure_connected_settlement(codec: CodecMeter, *, login_outbox: str,
         saved=payloads()
         attempts,saveFails,stageFails,drainCalls=0,false,false,0
         connectedCleanupRequested=''
-        _LiveAutoExplorationApplicationLogic=_LiveAutoExplorationApplicationLogic or {}
-        _LiveAutoExplorationApplicationLogic.DeleteSession=function(_,entity,job)
+        -- Native cleanup remains explicitly unpriced by this legacy finalizer
+        -- fixture; observe the current storage boundary, not its retired owner.
+        _LiveExplorationCheckpointStorageLogic=_LiveExplorationCheckpointStorageLogic or {}
+        _LiveExplorationCheckpointStorageLogic.DeleteSession=function(_,entity,job,readContext)
             assert(entity==owner);connectedCleanupRequested=job.jobId
         end
         connectedInputPending=pending.PayloadJson
@@ -1584,14 +1586,14 @@ def build_actual_takeover_report(*, strategy: str = 'BOSS', max_commands: int = 
     leave_events = all_events[before_leave_events:]
     final_logical = _all_actual_domains(case)
 
-    # The connected store begins with all thirteen bootstrap records. The takeover
-    # storage port overwrites only the domains the real UoW commits.
-    final_records = dict(corpus['stored'])
-    for key, raw in takeover['_records'].items():
-        if key in final_records:
-            final_records[key] = raw
+    # Preserve the physical store after the actual leave, including bundle roots
+    # and checkpoint keys. A pre-leave logical-key overlay loses bundled domains.
+    final_records = {str(key): str(raw) for key, raw in g.cycleRecords.items()}
+    expanded_records = codec.expand_physical(final_records)
+    if any(key not in expanded_records for key in final_logical):
+        raise AssertionError('takeover leave durable record set lost a registered domain')
     _assert_all_domain_values(final_logical,
-        {key: codec.decode(key, final_records[key]) for key in final_records}, 'takeover leave durable')
+        {key: codec.decode(key, expanded_records[key]) for key in final_logical}, 'takeover leave durable')
     authored._capture_connected_engine_context(case, context)
 
     stores = copy.deepcopy(dispatch['_connectedStores'])

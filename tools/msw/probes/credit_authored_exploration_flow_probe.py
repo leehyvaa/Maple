@@ -653,6 +653,7 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             local priorLayout=_AutoExplorationLogic.BuildDungeonLayoutSnapshotForSession
             _AutoExplorationLogic.BuildDungeonLayoutSnapshotForSession=function(self,seed,definition,id)
                 local layout=priorLayout(self,seed,definition,id)
+                if layout.invalid == true then return layout end
                 local graph=layout.graph
                 graph.presentationEdges={}
                 for index,edge in ipairs(graph.edgeOrder) do
@@ -945,6 +946,8 @@ def _restore_authored_scheduler(case: Any) -> None:
         "ManualExplorationBossDomainLogic",
         "ManualExplorationDimensionalBossDomainLogic",
         "ManualExplorationHiddenBossDomainLogic",
+        "HiddenBossAltarDomainLogic",
+        "LeagueApplicationSupportLogic",
         "ManualProgressionCargoSupportLogic",
         "ManualRewardSummaryDomainLogic",
         "ResourceEconomyCatalogSupportLogic",
@@ -995,7 +998,7 @@ def _restore_authored_scheduler(case: Any) -> None:
             "ParseMiniGameArgument", "ApplyMiniGameSiteRewards", "SupportApplyFarmingResourceStage",
             "ResolveMiniGameActivity", "BuildTrapDamageScaledOperations",
             "SupportResolveMiniGameTrapFailure", "BuildMiniGameRewardResult",
-            "ResolveEventActivity", "ApplyRivalPlunderPlan",
+            "ResolveEventActivity", "ApplyRivalPlunderPlan", "BroadcastWorldNotification",
         },
     }
     for name in classes:
@@ -1090,6 +1093,13 @@ def _logical_session(value: Any, *, _root: bool = True, _path: tuple[str, ...] =
             # `or {}`. CopyJsonSafe drops an expired empty sequence on storage.
             effects = normalized.get("mobilityEffects", [])
             normalized["mobilityEffects"] = [] if effects == {} else effects
+        # Event results carry an optional operation-name sequence, not the account
+        # receipt map with the same name. CopyJsonSafe omits the empty sequence;
+        # DungeonEventLogic.ApplyCanonicalOperation recreates it before appending.
+        if (len(_path) == 4 and _path[:3] == ("run", "eventHistory", "rows")
+                and "eventId" in normalized and "schemaVersion" in normalized):
+            operations = normalized.get("appliedOps", [])
+            normalized["appliedOps"] = [] if operations == {} else operations
         return normalized
     if isinstance(value, list):
         return [_logical_session(item, _root=False, _path=(*_path, str(index)))

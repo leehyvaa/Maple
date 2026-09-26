@@ -58,7 +58,9 @@ class FrozenSessionSchemaRegression(unittest.TestCase):
             "ManualRewardSummaryDomainLogic": {"CreateRecoveredResources", "GetOrderedResourceIds"},
             "ManualProgressionCargoSupportLogic": {"CreateRecoveredItems"},
             "DeterministicRandomLogic": {"HashV1", "NextV1"},
-            "PendingJobSupportLogic": {"SupportBuildAutoFrozenSnapshot", "SupportPersistAutoJob"},
+            "HiddenBossAltarDomainLogic": None,
+            "PendingJobSupportLogic": {"SupportBuildAutoFrozenSnapshot", "SupportPersistAutoJob",
+                                       "SupportNormalizeAppliedOperations"},
             "PendingJobComponent": {"AutoJobKey", "NormalizeAppliedOperations", "MarkAppliedOperation",
                                     "PublishCheckpointSession", "GetCheckpointReadContext",
                                     "InvalidateCheckpointSession", "GetJournalCodecContext", "SetJournalCodecContext"},
@@ -403,6 +405,9 @@ class AutoStartSchemaRetryRegression(unittest.TestCase):
 
 
 START_RETRY_PORTS = r"""
+-- This fixture exercises the retained legacy checkpoint writer. Connected probes
+-- explicitly override this flag with the current authored writer configuration.
+_OperationalFlagLogic.IsFeatureEnabled=function(self,key) return key~='EPHEMERAL_EXPLORATION_WRITER' end
 _ResourceEconomyCatalogLogic={GetNumber=function(self,key) assert(resourceNumbers[key]);return resourceNumbers[key] end}
 _SharedStoragePolicyCatalogLogic={GetInteger=function(self,key)
  assert(key=='SNAPSHOT_QUERY_LIMIT_MAX');return 20 -- SharedStoragePolicyData row 7, query IO only.
