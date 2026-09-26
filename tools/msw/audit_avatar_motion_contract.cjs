@@ -92,61 +92,49 @@ function auditCueSupport() {
   const filePath = path.join(ROOT, "RootDesk/MyDesk/Replay/Presentation/ExpeditionReplayCueSupportLogic.mlua");
   const text = fs.readFileSync(filePath, "utf8");
   const stripped = stripMluaForScan(text);
-  if (!/PlayAvatarBasicAttack/.test(stripped)) {
-    fail("ExpeditionReplayCueSupportLogic must call PlayAvatarBasicAttack");
-  }
   if (/SCOUT.*shoot1|shoot1.*SCOUT|MAGE.*alert|alert.*MAGE/.test(stripped)) {
     fail("role-based attack fallback must not return");
   }
   if (/ResolveUnitAttackMotionProfile|attackMotionProfile|unitAttackMotionProfiles/.test(stripped)) {
     fail("replay basic attack must not carry manual weapon motion profiles");
   }
-  const playAttack = methodBody(stripped, "SupportPlayUnitAttackAction");
-  // Appearance readiness used to be a bare `context.unitAppearanceReady` map; it is now one field on
-  // the per-unit record owned by ExpeditionReplayUnitStateLogic, read through IsAppearanceReady.
-  // The contract is unchanged: playback must not start before the costume Apply finished.
-  if (!playAttack
-    || !/IsAppearanceReady/.test(playAttack)
-    || !/PlayAvatarBasicAttack/.test(playAttack)
-    || !/PlayAvatarCustomAction/.test(playAttack)
-    || !/SetTimerOnce[\s\S]*PlayIdleMotion/.test(playAttack)) {
-    fail("basic/custom attacks must share appearance-ready playback and post-play idle timing");
+
+  // The replay actor/motion owner moved from ExpeditionReplayCueSupport into PlacementCombatPresenter.
+  // Keep the original contract: native basic attacks, custom skill actions only, and locomotion restore
+  // after the one-shot completes. Monster SFX remains in the cue support above.
+  const effectsPath = path.join(ROOT, "RootDesk/MyDesk/Replay/Presentation/PlacementCombatEffectsPresenterLogic.mlua");
+  const effectsText = fs.readFileSync(effectsPath, "utf8");
+  const effects = stripMluaForScan(effectsText);
+  // The branch discriminator is an authored string literal, so inspect this method on the raw source.
+  // Using the stripped text here would erase "SKILL" and make the audit reject a valid branch.
+  const requestMotion = methodBody(effectsText, "RequestMotion");
+  const updateMotion = methodBody(effects, "UpdateMotion");
+  if (!requestMotion || !/kind\s*==\s*"SKILL"[\s\S]*PlayManaSkill/.test(requestMotion)
+    || !/elseif\s+record\.avatar[\s\S]*PlayBasicAttack/.test(requestMotion)
+    || /record\.basicMotion[\s\S]*PlayCustomAction|PlayCustomAction[\s\S]*record\.basicMotion/.test(requestMotion)) {
+    fail("placement replay basic attacks must use native PlayBasicAttack while skills keep their custom action path");
   }
-  if (playAttack && /PlayIdleMotion[\s\S]*PlayAvatar(?:BasicAttack|CustomAction)/.test(playAttack)) {
-    fail("idle return must be scheduled only after the avatar attack is played");
+  if (!updateMotion || !/RestoreLocomotion/.test(updateMotion)) {
+    fail("placement replay must restore stand/walk locomotion after an attack action finishes");
   }
 }
 
 function auditReplayStateLifecycle() {
-  const supportPath = path.join(ROOT, "RootDesk/MyDesk/Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua");
-  const support = stripMluaForScan(fs.readFileSync(supportPath, "utf8"));
-  const buildContext = methodBody(support, "SupportBuildReplayContext");
-  // The mutable half of the context moved to the view's RefreshReplayContextScalars so the schema has
-  // one writer instead of two; the per-unit record map is still created on the support side. Both
-  // halves are scanned because either one going missing breaks the same contract. Appearance readiness
-  // lives on that record (`UnitRecords` here, `context.units` on the context) instead of its own map.
-  const ensureTables = methodBody(support, "SupportEnsureReplayStateTables");
-  const viewPath = path.join(ROOT, "RootDesk/MyDesk/Expedition/UI/ExpeditionPresentationUILogic.mlua");
-  const refreshScalars = methodBody(stripMluaForScan(fs.readFileSync(viewPath, "utf8")),
-    "RefreshReplayContextScalars");
-  if (!buildContext || /unitAttackMotionProfiles/.test(buildContext)
-    || !ensureTables || !/UnitRecords/.test(ensureTables)
-    || !refreshScalars || !/context\.units\s*=/.test(refreshScalars)) {
-    fail("replay context must carry appearance readiness without attack profiles");
+  const presenterPath = path.join(ROOT, "RootDesk/MyDesk/Replay/PlacementCombatPresenterLogic.mlua");
+  const presenter = stripMluaForScan(fs.readFileSync(presenterPath, "utf8"));
+  const spawn = methodBody(presenter, "Spawn");
+  const stop = methodBody(presenter, "Stop");
+  // Placement replay no longer keeps a second expedition replay-context/readiness map. Appearance is
+  // applied to the actor at SPAWN, and Stop owns all actor/effect/timer state before clearing Units.
+  if (!spawn || !/AvatarAppearanceUILogic:Apply\s*\(\s*entity\s*,\s*cue\.appearance/.test(spawn)) {
+    fail("placement replay must apply the projected appearance when an avatar actor spawns");
   }
-
-  const releasePath = path.join(ROOT, "RootDesk/MyDesk/Expedition/Presentation/ExpeditionCombatSessionOrchestratorLogic.mlua");
-  const releaseText = stripMluaForScan(fs.readFileSync(releasePath, "utf8"));
-  const release = methodBody(releaseText, "ReleaseCombatPresentation");
-  const clearAvatar = methodBody(releaseText, "ClearReplayAvatarState");
-  // The facade and the cached context now share one record map, so a single ClearAppearanceReady call
-  // covers what used to need two `= {}` assignments (one per copy of the readiness map).
-  if (!release || !/ClearReplayAvatarState/.test(release)
-    || !clearAvatar || !/ClearAppearanceReady/.test(clearAvatar)) {
-    fail("replay release must clear facade and cached appearance readiness state");
+  if (!stop || !/ResetSkillEffect/.test(stop) || !/ReleasePassiveEffects/.test(stop)
+    || !/ReleaseMotion/.test(stop) || !/self\.Units\s*=\s*\{\}/.test(stop)) {
+    fail("placement replay release must clear actor motion/effects and discard cached unit state");
   }
-  if (clearAvatar && /AttackMotionProfile|attackMotionProfile/.test(clearAvatar)) {
-    fail("replay release must not retain manual attack profile state");
+  if (presenter.includes("attackMotionProfile") || presenter.includes("unitAttackMotionProfiles")) {
+    fail("placement replay must not retain manual attack profile state");
   }
 }
 

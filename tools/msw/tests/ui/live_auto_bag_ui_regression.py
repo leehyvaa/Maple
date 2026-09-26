@@ -30,6 +30,11 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         cls.h = create_harness()
         cls.lua = cls.h.lua
         cls.h.load_class("MasterDataValueLogic", {"CopyJsonSafe"})
+        cls.h.load_class("ManualProgressionCargoSupportLogic", {"BuildOrderedBagRows", "BuildRecoveredItemKey"})
+        cls.h.load_class("ExplorationCheckpointCodecLogic", {"PendingBattle"})
+        cls.h.load_class("ExplorationResultCodecLogic")
+        cls.h.load_class("ManualExplorationBagUILogic")
+        cls.h.load_class("ManualExplorationInventoryPresentationLogic")
         cls.h.load_class("ManualExplorationApplicationLogic", {"Result", "Failure"})
         cls.server = cls.h.load_class(
             "LiveAutoExplorationApplicationLogic", {"BuildRun", "PendingBattle", "Response"}
@@ -64,7 +69,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         cls.presenter = cls.h.load_class(
             "ManualExplorationMapGraphPresenterLogic", {"GetRegisteredView", "SupportRender"}
         )
-        cls.view = cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty"})
+        cls.view = cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty", "RefreshInventory"})
         cls.live_ui = cls.h.load_class("LiveAutoExplorationUILogic", {"HandleResult"})
         cls.h.load_class("GrowthItemCatalogLogic", {
             "ReadRow", "IsRowValid", "EnsureLoaded", "GetSnapshot", "Resolve",
@@ -96,6 +101,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             r'''
             _UtilLogic.ElapsedSeconds = 10
             ButtonClickEvent = 'click'
+            UITouchDownEvent, UITouchDragEvent = 'touch_down', 'touch_drag'
+            UITouchUpEvent, UITouchEndDragEvent = 'touch_up', 'touch_end_drag'
             Color = { FromHexCode=function(hex) return {hex=hex} end }
             function DataRef(ruid) return {DataId=ruid, __type='DataRef'} end
             _ItemGradePresentationLogic = {
@@ -265,7 +272,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             local view = _ManualExplorationUILogic
             rawset(view,'InventoryGrowthCatalog',nil) -- each test starts with a cold view cache
             view._T = {}
-            view.ScreenRoot = { Enable = true }
+            view.ScreenRoot = { Enable = true, GetChildByName=function() return nil end }
             view.StatusText = { Text = '' }
             view.ThemeBadge = nil
             view.ThemeBadgeText = nil
@@ -286,7 +293,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             view.InventoryRows = {}
             view.InventoryDetailText = nil
             view.SelectedInventoryResourceId = ''
-            view.InventoryRoot = { Enable = true }
+            view.InventoryRoot = { Enable = true, GetChildByName=function() return nil end }
             view.RequestPhase = 'IDLE'
             view.PendingRequestId = ''
             view.RequestDeadline = 0

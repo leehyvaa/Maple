@@ -113,6 +113,23 @@ class CombatOutcomeRegression(unittest.TestCase):
             assert(not text:find('다온',1,true))
         ''')
 
+    def test_missing_member_name_is_localized_only_by_client_presenter(self):
+        self.run_lua('''
+            _PresentationCopyCatalogLogic={Text=function() error('server called client localization') end}
+            local manual={combatDefeatPolicy={algorithm='player-combat-injury-v3'},
+                lastCombatDefeat={battleKey='B'}}
+            local party={snapshots={{injurySeverity='HEAVY'},
+                {characterId='B',displayName='Named',injurySeverity='LIGHT'}}}
+            local projected=_ManualExplorationProjectionPolicyLogic:ProjectClientCombatDefeat(manual,party).latest
+            assert(projected.members[1].displayName==nil and projected.members[1].severity=='HEAVY')
+            assert(projected.members[2].displayName=='Named')
+            -- Native translation is a port; actual client fallback/formatting executes.
+            _PresentationCopyCatalogLogic.Text=function(_,key) return '['..key..']' end
+            local rendered=f:InjuryText(projected)
+            assert(rendered:find('[ui.manual.projection.member_fallback]',1,true))
+            assert(rendered:find('Named',1,true))
+        ''')
+
     def test_no_injury_and_unresolved_legacy_are_distinct(self):
         self.run_lua('''
             assert(f:InjuryText({injuryResolved=true,members={{severity='NONE'}}})=='부상자 없음')

@@ -96,12 +96,19 @@ class PersonalMailAckRegression(unittest.TestCase):
                     casAttempts = casAttempts + 1
                     assert(key == "recipient:recipient")
                     local nextState = _HttpService:JSONDecode(replacement)
+                    local expectedState = _HttpService:JSONDecode(expected)
                     local durable = _HttpService:JSONDecode(persistedMail)
                     for id in pairs(nextState.receipts) do
                         if id ~= "schemaVersion" then
                             local receiptId = frozenDeliveryIds and frozenDeliveryIds[id] and id or "personal:" .. id
-                            assert(durable.delivered[receiptId] ~= nil,
-                                "ACK preceded durable account receipt")
+                            if expectedState.receipts[id] == nil then
+                                assert(durable.delivered[receiptId] ~= nil,
+                                    "ACK preceded durable account receipt")
+                            else
+                                -- Already acknowledged local receipts may be compacted.
+                                assert(nextState.receipts[id] == expectedState.receipts[id],
+                                    "retained ACK timestamp changed")
+                            end
                         end
                     end
                     if concurrentAppend then
@@ -128,6 +135,27 @@ class PersonalMailAckRegression(unittest.TestCase):
                 assert(saveAttempts == 1 and mailCount() == 1)
                 assert(#globalState().deliveries == 1 and globalState().receipts.first == nil)
             end
+        """)
+
+    def test_native_ack_port_rejects_unpersisted_receipt_and_rewritten_ack(self):
+        self.lua.execute("""
+            local original = globalRaw
+            local forged = globalState()
+            forged.receipts.first = now
+            local ok, err = pcall(function()
+                globalStorage:UpdateAndWait('recipient:recipient', original, _HttpService:JSONEncode(forged))
+            end)
+            assert(not ok and string.find(err, 'ACK preceded durable account receipt', 1, true))
+            assert(globalRaw == original and mailCount() == 0 and saveAttempts == 0)
+            forged.receipts.first = now - 1
+            globalRaw = _HttpService:JSONEncode(forged)
+            local acknowledged = globalRaw
+            forged.receipts.first = now
+            ok, err = pcall(function()
+                globalStorage:UpdateAndWait('recipient:recipient', acknowledged, _HttpService:JSONEncode(forged))
+            end)
+            assert(not ok and string.find(err, 'retained ACK timestamp changed', 1, true))
+            assert(globalRaw == acknowledged and mailCount() == 0 and saveAttempts == 0)
         """)
 
     def install_frozen_delivery(self):
@@ -305,9 +333,28 @@ class PersonalMailAckRegression(unittest.TestCase):
                     assert(state.receipts['frozen-first'] ~= nil)
                     if ackMode == 'concurrent_append' then
                         assert(#state.deliveries == 1 and state.deliveries[1].deliveryId == 'concurrent')
-                        assert(state.receipts.concurrent == nil and casAttempts == 2)
-                    else assert(#state.deliveries == 0 and casAttempts == 1) end
-                    assert(mailCount() == 1 and saveAttempts == 1 and persistedMail == original)
+                        assert(state.receipts.concurrent == nil and casAttempts == 3)
+                    else assert(#state.deliveries == 0 and casAttempts == 2) end
+                    -- Reopen compacts only the acknowledged local receipt, not its mail.
+                    local before = _HttpService:JSONDecode(original)
+                    local after = _HttpService:JSONDecode(persistedMail)
+                    assert(after.delivered['frozen-first'] == nil)
+                    if ackMode == 'concurrent_append' then
+                        assert(before.delivered['frozen-first'] ~= nil)
+                    else
+                        -- Lost ACK readback already compacted during the first Ingest retry.
+                        assert(before.delivered['frozen-first'] == nil)
+                    end
+                    before.delivered['frozen-first'] = nil
+                    local function sameValue(a, b)
+                        if type(a) ~= type(b) then return false end
+                        if type(a) ~= 'table' then return a == b end
+                        for key, value in pairs(a) do if not sameValue(value, b[key]) then return false end end
+                        for key in pairs(b) do if a[key] == nil then return false end end
+                        return true
+                    end
+                    assert(sameValue(before, after), 'compaction changed more than the acknowledged receipt')
+                    assert(mailCount() == 1 and saveAttempts == 2 and mail.PayloadJson == persistedMail)
                 """)
 
     def test_frozen_committed_receipt_survives_following_uow_refusal(self):
@@ -360,7 +407,9 @@ class PersonalMailAckRegression(unittest.TestCase):
             personal:Ingest(owner, "recipient")
             assert(#globalState().deliveries == 0 and globalState().receipts.first ~= nil)
             assert(saveAttempts == 1 and persistedMail == original and mail.PayloadJson == original)
-            assert(mailCount() == 1 and notifications == 1)
+            -- Delivery is durable without a push: the mailbox reads on reopen.
+            -- The former GENERAL_MAIL handler only logged DEFERRED_UNTIL_REOPEN.
+            assert(mailCount() == 1 and notifications == 0)
         """)
 
     def test_retired_template_does_not_block_ack_of_saved_mail(self):
@@ -450,9 +499,12 @@ class PersonalMailAckRegression(unittest.TestCase):
         self.lua.execute("""
             loseAckResponse = true
             personal:Ingest(owner, "recipient")
+            local compacted = persistedMail
+            assert(_HttpService:JSONDecode(compacted).delivered['personal:first'] == nil)
             mail:Hydrate(persistedMail)
             personal:Ingest(owner, "recipient")
-            assert(casAttempts == 1 and saveAttempts == 1 and mailCount() == 1)
+            assert(casAttempts == 2 and saveAttempts == 2 and mailCount() == 1)
+            assert(persistedMail == compacted and mail.PayloadJson == compacted)
             assert(#globalState().deliveries == 0 and globalState().receipts.first ~= nil)
         """)
 
@@ -691,6 +743,7 @@ class PersonalMailAckRegression(unittest.TestCase):
 
     def test_mailbox_dispatch_never_reopens_a_gate_closed_by_delivery_save(self):
         self.install_online_driver()
+        self.h.load_class("OperationalFlagBridgeValidatorLogic")
         self.h.load_class("GameRequestBridgeGeneralMailLogic")
         self.lua.execute("""
             _GameRequestBridgeSupportLogic.DispatchRead = function(_, bridge, kind, userId, requestId, invoke)
@@ -706,6 +759,7 @@ class PersonalMailAckRegression(unittest.TestCase):
 
     def install_mailbox_dispatch(self):
         self.install_online_driver()
+        self.h.load_class("OperationalFlagBridgeValidatorLogic")
         self.h.load_class("GameRequestBridgeGeneralMailLogic")
         self.lua.execute("""
             _GameRequestBridgeSupportLogic.DispatchRead = function(_, bridge, kind, userId, requestId, invoke)

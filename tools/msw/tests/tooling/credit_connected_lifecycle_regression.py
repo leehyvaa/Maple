@@ -30,9 +30,14 @@ class ConnectedLifecycleRegression(unittest.TestCase):
             self.assertEqual(13, login['hydratedDomainCount'])
             self.assertEqual(4, login['loginHookCount'])
         self.assertEqual(0, report['common']['preDispatchExtraReconnects'])
+        codec = probe.CodecMeter()
         for branch in report['_branches'].values():
             self.assertEqual(13, len(branch['logical']))
-            self.assertTrue(set(branch['logical']).issubset(branch['records']))
+            expanded = codec.expand_physical(branch['records'])
+            self.assertEqual(set(branch['logical']), set(expanded))
+            probe._assert_all_domain_values(branch['logical'],
+                {key: codec.decode(key, raw) for key, raw in expanded.items()},
+                'test physical account bundle contents')
             self.assertEqual(13, branch['settlement']['storage']['durableInput']['existingCount'])
             self.assertEqual(0, branch['settlement']['storage']['durableInput']['filledCount'])
         for row in (report['comparisons'][0]['before'], report['comparisons'][0]['after']):

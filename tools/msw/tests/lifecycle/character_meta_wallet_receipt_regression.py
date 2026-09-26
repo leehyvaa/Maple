@@ -279,7 +279,10 @@ _DataStorageService.GetUserDataStorage=function(self,profile)
     journalCount=journalCount+1
    end
   end
-  assert(values.Resources~=nil and values.Characters~=nil and #infos==3 and journalCount==1)
+  -- A free personality decision changes Characters only; paid cosmetics also change Resources.
+  assert(values.Characters~=nil and journalCount==1)
+  assert((values.Resources~=nil)==(requestedKind~='Personality'))
+  assert(#infos==(requestedKind=='Personality' and 2 or 3))
   writes=writes+1
   if mode=='ERROR' then return 1000001,nil end
   if mode=='EXCEPTION' then error('injected exception before commit') end
@@ -299,6 +302,7 @@ _CharacterMetaLogic.ReceiveMetaResult=function(self,operation,ok,code,payload,us
  assert(user==senderUserId);table.insert(responses,{ok=ok,code=code,operation=operation})
 end
 function request(kind,action,value,expectOK)
+ requestedKind=kind
  local before=#responses
  if kind=='Customize' then
   _GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomizeParts(bridge,'C001',

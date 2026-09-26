@@ -76,6 +76,10 @@ function normalizeDungeon(row, index, themes, localeKeys) {
   const keys = row.hiddenSealLocaleKeys;
   invariant(keys && typeof keys.A === "string" && keys.A !== "" && typeof keys.B === "string" && keys.B !== "",
     `${dungeonId} hiddenSealLocaleKeys A/B are required`);
+  for (const trigger of ["A", "B"]) {
+    invariant(keys[trigger] === `event.hidden_seal.${row.themeId.toLowerCase()}.${trigger.toLowerCase()}`,
+      `${dungeonId} must use theme-shared seal locale keys`);
+  }
   if (localeKeys) {
     invariant(localeKeys.has(keys.A), `${dungeonId} missing locale ${keys.A}`);
     invariant(localeKeys.has(keys.B), `${dungeonId} missing locale ${keys.B}`);
@@ -288,9 +292,8 @@ function loadLiveDungeonCatalog(filePath, options = {}) {
 }
 
 function themeEventIncluded(event, dungeon) {
-  if (event.themeId !== dungeon.themeId) return false;
-  if (event.hiddenBossTriggerId == null || event.hiddenBossTriggerId === "") return true;
-  return event.ownerDungeonId === dungeon.dungeonId;
+  // Both ordinary events and seal A/B belong to the theme, never to a dungeon grade.
+  return event.themeId === dungeon.themeId;
 }
 
 function catalogRow(dungeon) {
@@ -351,7 +354,7 @@ function extractLiveDungeonCatalog(dataDir) {
     // ContentThemeData alias UNDERWATER. That token is stored explicitly so later readers
     // do not infer it from the dungeon id.
     const trapPoolThemeToken = themeId === "CANYON" ? "UNDERWATER" : themeId;
-    const lowered = dungeonId.toLowerCase();
+    const lowered = themeId.toLowerCase();
     return {
       dungeonId,
       catalogOrder: index + 1,

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import unittest
+from functools import cached_property
 from pathlib import Path
 
 
@@ -15,9 +16,10 @@ import credit_capacity_scenario as capacity
 
 
 class CreditAuthoredExplorationFlowRegression(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.report = probe.run_probe()
+    @cached_property
+    def report(self):
+        # Pure schema/normalization cases do not execute an unrelated live run.
+        return probe.run_probe()
 
     def test_connected_dispatch_reaches_authored_live_claimable(self):
         live = self.report["live"]
@@ -181,6 +183,61 @@ class CreditAuthoredExplorationFlowRegression(unittest.TestCase):
         self.assertFalse(self.report["live"]["nativeLoadExecuted"])
 
 
+class CreditAuthoredLogicalSessionRegression(unittest.TestCase):
+    def test_physical_account_bridge_expands_actual_bundles_and_rejects_missing_or_extra_roots(self):
+        import credit_connected_bootstrap_probe as bootstrap
+        account = bootstrap.run_dispatch_handoff_scenario()
+        physical = account["_preDispatchAccount"]
+        staged = probe._validate_pre_dispatch_account(physical)
+        self.assertEqual(13, len(staged["stored"]))
+        self.assertEqual(10, len(physical["stored"]))
+        self.assertEqual(physical["logical"], staged["logical"])
+        self.assertEqual(bootstrap._expand_profile_store(account["_case"], physical["stored"]),
+                         staged["stored"])
+        for kind in ("missing", "extra"):
+            with self.subTest(kind=kind):
+                bad = dict(physical["stored"])
+                if kind == "missing":
+                    bad.pop("League")
+                else:
+                    bad["unknown-root"] = "{}"
+                with self.assertRaises(ValueError):
+                    probe._validate_pre_dispatch_account({"logical": physical["logical"], "stored": bad})
+
+    def test_optional_mobility_empty_matches_absence_but_live_effects_and_other_paths_remain_exact(self):
+        def session(party):
+            return {"run": {"parties": {"P01": party}}}
+
+        absent = probe._logical_session(session({}))
+        self.assertEqual(absent, probe._logical_session(session({"mobilityEffects": {}})))
+        self.assertEqual(absent, probe._logical_session(session({"mobilityEffects": []})))
+        effect = {"amount": 3, "expiresTick": 8}
+        live = probe._logical_session(session({"mobilityEffects": [effect]}))
+        self.assertNotEqual(absent, live)
+        self.assertEqual([effect], live["run"]["parties"]["P01"]["mobilityEffects"])
+        changed = probe._logical_session(session({"mobilityEffects": [{"amount": 4, "expiresTick": 8}]}))
+        self.assertNotEqual(live, changed)
+        self.assertNotEqual(probe._logical_session({"nested": {"mobilityEffects": {}}}),
+                            probe._logical_session({"nested": {}}))
+        self.assertNotEqual(probe._logical_session(session({"unknownEmpty": {}})), absent)
+
+    def test_actual_storage_sanitizer_and_mobility_reader_agree_on_empty_and_live_effects(self):
+        h = probe.full_flow.create_harness()
+        h.load_class("MasterDataValueLogic", {"CopyJsonSafe"})
+        h.load_class("ExplorationResourceDeltaDomainLogic", {"GetMobilityBonus"})
+        h.lua.execute('''
+            local empty={partyId='P01',mobilityEffects={}}
+            local stored=_MasterDataValueLogic:CopyJsonSafe(empty)
+            assert(empty.mobilityEffects~=nil and stored.mobilityEffects==nil)
+            assert(_ExplorationResourceDeltaDomainLogic:GetMobilityBonus(empty)==0)
+            assert(_ExplorationResourceDeltaDomainLogic:GetMobilityBonus(stored)==0)
+            local live={partyId='P01',mobilityEffects={{amount=3,expiresTick=8}}}
+            local roundtrip=_MasterDataValueLogic:CopyJsonSafe(live)
+            assert(#roundtrip.mobilityEffects==1 and roundtrip.mobilityEffects[1].expiresTick==8)
+            assert(_ExplorationResourceDeltaDomainLogic:GetMobilityBonus(roundtrip)==3)
+        ''')
+
+
 class CreditAuthoredExplorationFullAccountBridgeRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -195,7 +252,23 @@ class CreditAuthoredExplorationFullAccountBridgeRegression(unittest.TestCase):
         self.assertEqual(13, report["dispatch"]["preDispatchAccountBridge"]["preDispatchDomainCount"])
         self.assertEqual("CLAIMABLE", inline["final"]["state"])
         self.assertTrue(inline["final"]["finished"])
-        self.assertLess(inline["commands"]["steps"], 96)
+        g = inline["_case"].lua.globals()
+        policy = g._AutoExplorationPolicyCatalogLogic
+        step_limit = int(policy.GetInteger(policy, "AUTO_MAX_STEPS"))
+        self.assertGreater(inline["commands"]["steps"], 0)
+        self.assertLessEqual(inline["commands"]["steps"], step_limit)
+        if inline["commands"]["steps"] == step_limit:
+            # User-approved current cap contract: terminal poll is a no-op;
+            # settlement/reconnect/identity checks below remain unchanged.
+            def writes():
+                return sum('Set' in str(row.method) or 'Delete' in str(row.method)
+                           for _, row in g.cycleIo.items())
+            before_writes = writes()
+            polled, before_pending, after_pending = g.authoredCall("AUTO_STEP", "", "cap-poll-regression")
+            self.assertTrue(polled.ok, polled.code)
+            self.assertEqual(str(before_pending), str(after_pending))
+            self.assertEqual(before_writes, writes())
+            self.assertEqual(step_limit, int(g.authoredSession().steps))
         self.assertEqual(13, report["handoff"]["domainCount"])
         self.assertEqual(7, report["handoff"]["settlementDomainCount"])
         self.assertEqual(13, len(report["_actualDomainPayloads"]))

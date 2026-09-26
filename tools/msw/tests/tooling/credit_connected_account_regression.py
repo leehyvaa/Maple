@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 import unittest
 import uuid
+from functools import cached_property
 from pathlib import Path
 
 
@@ -14,21 +15,44 @@ import credit_connected_bootstrap_probe as probe
 
 
 class CreditConnectedAccountRegression(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.base = probe.run_probe()
-        cls.exhaustion = probe.run_exhaustion_scenario()
-        cls.partial = probe.run_partial_domain_scenario(cls.base["_afterLeaveStores"])
-        cls.after_commit = probe.run_after_commit_failure_scenario()
-        cls.dirty_all = probe.run_dirty_all13_scenario(cls.base["_afterLeaveStores"])
-        cls.engine_context = {
+    # Exact-case runs must not execute unrelated account scenarios in setUpClass.
+    # Each property still executes the same real probe, once per test instance.
+    @cached_property
+    def base(self):
+        return probe.run_probe()
+
+    @cached_property
+    def exhaustion(self):
+        return probe.run_exhaustion_scenario()
+
+    @cached_property
+    def mail_enabled(self):
+        return probe.run_mail_enabled_scenario()
+
+    @cached_property
+    def partial(self):
+        return probe.run_partial_domain_scenario(self.base["_afterLeaveStores"])
+
+    @cached_property
+    def after_commit(self):
+        return probe.run_after_commit_failure_scenario()
+
+    @cached_property
+    def dirty_all(self):
+        return probe.run_dirty_all13_scenario(self.base["_afterLeaveStores"])
+
+    @cached_property
+    def engine_context(self):
+        return {
             "utcMs": 62135596800000 + 1789876800000,
             "elapsedSeconds": 100,
             "guidNamespace": str(uuid.UUID("1f2d15d3-a6d1-4d98-9f8a-4b1ebd892f77")),
             "guidCounter": 0,
         }
-        cls.dispatch_handoff = probe.run_dispatch_handoff_scenario(
-            engine_context=cls.engine_context)
+
+    @cached_property
+    def dispatch_handoff(self):
+        return probe.run_dispatch_handoff_scenario(engine_context=self.engine_context)
 
     def test_readiness_first_login_four_hooks_leave_and_cold_are_actual_and_exact(self):
         first = self.base["firstLogin"]
@@ -57,7 +81,7 @@ class CreditConnectedAccountRegression(unittest.TestCase):
         self.assertIn("GetItem(string columnName)", self.base["nativeUserDataSetPortContract"]["GetItem"])
 
     def test_mail_enabled_native_document_is_separate_and_same_day_is_idempotent(self):
-        scenario = self.base["mailEnabledFixture"]
+        scenario = self.mail_enabled
         first = scenario["firstLogin"]
         cold = scenario["coldLogin"]
         self.assertTrue(first["generalMailEnabled"])
@@ -130,7 +154,9 @@ class CreditConnectedAccountRegression(unittest.TestCase):
     def test_first_login_normal_dirty_flush_exports_exact_dispatch_account_and_engine_context(self):
         scenario = self.dispatch_handoff
         self.assertEqual(13, scenario["domainCount"])
-        self.assertEqual(13, len(scenario["bootstrapMissingOnlyKeys"]))
+        self.assertEqual(["ActiveRun", "Characters", "GeneralMail", "Inventory", "League",
+                          "PendingJobs", "PlayerCore", "QuestProgress", "RunHistory", "Squads"],
+                         scenario["bootstrapMissingOnlyKeys"])
         # LOGIN_FACT currently commits Quest/Achievement/Outbox through the actual
         # persistence UoW before the hook returns, so the final normal dirty flush
         # is intentionally a zero-I/O guard rather than a fabricated dirty write.
@@ -138,14 +164,17 @@ class CreditConnectedAccountRegression(unittest.TestCase):
         self.assertTrue(scenario["logicalStoredEquivalent"])
         self.assertTrue(scenario["requestReadyAfterFlush"])
         self.assertFalse(scenario["login"]["generalMailEnabled"])
-        self.assertEqual([
-            ["GameplayFactOutbox"],
-            ["AchievementProgress", "GameplayFactOutbox", "QuestProgress"],
-        ], scenario["loginFactWriteKeys"])
-        self.assertEqual(10, scenario["loginFactStorage"]["totals"]["Set"])
+        for write_keys in scenario["loginFactWriteKeys"]:
+            self.assertEqual(["QuestProgress"], [key for key in write_keys
+                                                 if not key.startswith("opsjournal:")])
+            self.assertEqual(1, sum(key.startswith("opsjournal:") for key in write_keys))
+        self.assertEqual(2, len(scenario["loginFactWriteKeys"]))
+        self.assertEqual(8, scenario["loginFactStorage"]["totals"]["Set"])
         self.assertEqual(0, scenario["normalFlushStorage"]["totals"]["nativeCalls"])
         self.assertEqual(0, scenario["normalFlushStorage"]["totals"]["Set"])
-        self.assertEqual(set(scenario["_logical"]), set(scenario["_stored"]))
+        self.assertEqual(set(scenario["bootstrapMissingOnlyKeys"]), set(scenario["_stored"]))
+        self.assertEqual(set(scenario["_logical"]),
+                         set(probe._expand_profile_store(scenario["_case"], scenario["_stored"])))
         self.assertEqual(scenario["_preDispatchAccount"], {
             "logical": scenario["_logical"], "stored": scenario["_stored"]})
         self.assertIs(scenario["_engineContext"], self.engine_context)

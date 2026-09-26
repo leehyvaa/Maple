@@ -147,7 +147,7 @@ assert(Array.isArray(monstersSource), "master/monsters.json monsters must be an 
 assert(Array.isArray(eventsSource), "master/events.json events must be an array");
 assert(Array.isArray(trapsSource), "master/events.json traps must be an array");
 requireMinimum(manifest, "MonsterFullData", monstersSource);
-// EventData also includes two generated one-shot hidden-boss seal events per dungeon.
+// EventData also includes two shared one-shot seal events per theme, across all grades.
 requireMinimum(manifest, "TrapData", trapsSource);
 
 const monsterIds = uniqueBy(monstersSource, "id", "monster");
@@ -386,15 +386,22 @@ for (const event of eventsSource) {
 }
 assert(legacyOrderedDungeons.length === dungeons.length, "legacy dungeon order must cover every dungeon");
 
+const sealThemes = new Map();
 for (const dungeon of legacyOrderedDungeons) {
+  const previous = sealThemes.get(dungeon.themeId);
+  if (previous) {
+    assert(previous.A === dungeon.hiddenSealLocaleKeys.A && previous.B === dungeon.hiddenSealLocaleKeys.B,
+      `${dungeon.themeId} must share the same A/B seal messages across dungeon grades`);
+    continue;
+  }
+  sealThemes.set(dungeon.themeId, dungeon.hiddenSealLocaleKeys);
   for (const triggerId of ["A", "B"]) {
-    const eventId = `evt_hidden_seal_${dungeon.dungeonId.toLowerCase()}_${triggerId.toLowerCase()}`;
+    const eventId = `evt_hidden_seal_${dungeon.themeId.toLowerCase()}_${triggerId.toLowerCase()}`;
     eventIds.add(eventId);
     events.push({ eventId, displayName: "봉인의 전조", poolKind: "THEME", themeId: dungeon.themeId,
       // Shipped weight is 1. The generator still carried the pre-tuning 3.
       weight: 1, localeKey: "event.hidden_seal.trigger", hiddenBossTriggerId: triggerId,
       notificationLocaleKey: dungeon.hiddenSealLocaleKeys[triggerId],
-      ownerDungeonId: dungeon.dungeonId,
       promptLocaleKey: "" });
     choices.push({ choiceId: `${eventId}__observe`, eventId, actionId: "observe", displayName: "징조를 살핀다",
       sortOrder: 1, nature: "NEUTRAL", stat: "", basis: "", aggregation: "NONE", difficulty: "NONE",

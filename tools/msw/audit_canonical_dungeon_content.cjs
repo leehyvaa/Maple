@@ -132,8 +132,8 @@ const expectedCounts = {
   DungeonDimensionalBossPoolData: 20,
   // Ordinary drops plus twelve invaders and five legacy dimensional boss definitions.
   MonsterDropData: 720,
-  EventData: 65,
-  EventChoiceData: 69,
+  EventData: 35,
+  EventChoiceData: 39,
   EventPoolData: 300,
   TrapData: 4,
   TrapPoolData: 20,

@@ -117,7 +117,7 @@ requireComponent(shop, "/ui/ShopUI/ScreenRoot/Window/BottomBar/Pagination", "scr
 forbidSource("RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", /method void (?:PreviousPage|NextPage)\(/, "shop-legacy-pagination-methods");
 
 const headquarters = load("HeadquartersUI.ui");
-const settings = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/SETTINGS";
+const settings = "/ui/HeadquartersUI/SettingsRoot/Window/Content";
 for (const [name, component] of [
   ["LanguageDropdown", "script.UIDropdown"],
   ["VolumeSlider", "script.UISlider"],
@@ -157,15 +157,16 @@ requireSource(priorityQueueShadow, /fallback=LEGACY[\s\S]*return legacy/, "pathf
 
 const uiDependencyFiles = [
   "UICompoundButtonStyleLogic.mlua", "UIStyleCheckBox.mlua", "UIStyleRadioButton.mlua",
-  "UIStyleSwitch.mlua", "UIStyleToggle.mlua", "UICheckBoxStyleStruct.mlua",
-  "UIRadioButtonStyleStruct.mlua", "UISwitchStyleStruct.mlua", "UIToggleStyleStruct.mlua",
+  "UIStyleSwitch.mlua", "UIStyleToggle.mlua",
 ];
 for (const file of uiDependencyFiles) requireFile(`RootDesk/MyDesk/Shared/UIShell/Widgets/${file}`);
+for (const file of ["UICheckBoxStyleStruct.mlua", "UIRadioButtonStyleStruct.mlua",
+  "UISwitchStyleStruct.mlua", "UIToggleStyleStruct.mlua"]) requireFile(`RootDesk/MyDesk/Shared/Common/${file}`);
 forbidSource("RootDesk/MyDesk/Shared/UIShell/Widgets/UICompoundButtonStyleLogic.mlua", /_Util:/, "ui-component-util-dependency");
 
 const registry = JSON.parse(read("tools/msw/builders/canonical_ui_registry.json"));
 const expectedReferences = [
-  "DefaultGroup.ui", "WoodReferenceButtonGroup.ui", "WoodReferenceDefaultGroup.ui",
+  "ReferenceUI.ui", "DefaultGroup.ui", "WoodReferenceButtonGroup.ui", "WoodReferenceDefaultGroup.ui",
   "WoodReferenceHUDGroup.ui", "WoodReferencePopupGroup.ui", "WoodReferenceToastGroup.ui",
 ].sort();
 if (JSON.stringify([...(registry.referenceOnlyUi || [])].sort()) !== JSON.stringify(expectedReferences)) {

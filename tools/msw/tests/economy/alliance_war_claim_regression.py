@@ -89,29 +89,40 @@ class AllianceWarClaimRegression(unittest.TestCase):
             end
             _DataStorageService = {GetUserDataStorage=function(self, profile)
                 assert(profile == "login-test-profile")
-                return {TransactSetAndWait=function(self, values)
+                return {TransactSetByInfoAndWait=function(self, tagged)
+                    local values, infos = {}, {}
+                    for info, raw in pairs(tagged) do
+                        assert(type(info) == "table" and type(info.Key) == "string")
+                        values[info.Key] = raw
+                        table.insert(infos, info)
+                    end
                     writes = writes + 1
                     assert(values.Resources ~= nil)
                     if mode == "EXCEPTION" then error("personal exception before commit") end
                     if mode == "ERROR" then return 1000001, nil end
                     durable = values.Resources
+                    durable_tagged_values = values
                     if mode == "EXCEPTION_COMMITTED" then error("personal exception after commit") end
                     if mode == "ERROR_COMMITTED" then return 1000001, nil end
                     if mode == "ACK_COMMITTED" then return 0, {} end
                     assert(mode == "OK")
-                    return 0, {"Resources"}
+                    return 0, infos
                 end}
             end}
             _AllianceCatalogLogic = {GetWarScoringSnapshot=function()
                 return {WAR_REWARD_DIVISOR=probe_divisor}
             end}
             -- The selected aggregate has already completed unrelated succession/activity work.
-            _AllianceLogic.EnsureSchema = function(self, data) return data end
-            _AllianceLogic.EnsureSuccessionState = function() return {mutated=false} end
-            _AllianceLogic.EvaluateAutoSuccession = function() return {mutated=false} end
-            _AllianceLogic.TouchMemberActivity = function() return false end
-            _AllianceLogic.BuildClientDto = function() return {allianceId="probe-alliance"} end
-            _AllianceLogic.BuildWarDto = function(self, dispatch)
+            -- These same out-of-scope ports now live behind the extracted owners;
+            -- the RPC, application, war-claim domain and persistence still execute unchanged.
+            _AllianceAggregatePolicyLogic = {EnsureSchema = function(self, data) return data end}
+            _AllianceOwnershipDomainLogic = {
+                EnsureSuccessionState = function() return {mutated=false} end,
+                EvaluateAutoSuccession = function() return {mutated=false} end,
+                TouchMemberActivity = function() return false end
+            }
+            _AllianceProjectionDomainLogic = {BuildClientDto = function() return {allianceId="probe-alliance"} end}
+            _AllianceProjectionDomainLogic.BuildWarDto = function(self, dispatch)
                 return {warId=dispatch.warId, status=dispatch.status}
             end
             shared_writes, shared_version = 0, 0
@@ -179,7 +190,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
                     assert(#responses == count)
                     return nil
                 end
-                assert(#responses == count + 1)
+                assert(#responses == count + 1, table.concat(test_logs, "\n"))
                 local result = responses[#responses]
                 assert(result.action == id)
                 if result.raw ~= "" then result.payload = _HttpService:JSONDecode(result.raw) end
@@ -209,7 +220,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
     def test_current_war_survives_count_trim_and_reload(self):
         self.lua.execute("""
             local first = claim()
-            assert(first.ok, tostring(first.code))
+            assert(first.ok, tostring(first.code) .. " | " .. table.concat(test_logs, " | "))
             unrelated_operations(probe_limit)
             assert(resources:GetData().appliedOps[reward_key] == true,
                 "replayable current-war receipt was evicted by ordinary operations")

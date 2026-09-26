@@ -1,4 +1,5 @@
 """Regression tests for MutationCatalogLogic and mutation data boundaries (Plan M1~M3)."""
+import csv
 import json
 import sys
 import unittest
@@ -12,8 +13,21 @@ from mlua_test_harness import create_harness
 class MutationCatalogBoundaryRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        # Exercise the authored dataset path, not a production fallback created for tests.
+        tables = {}
+        for name in ("MutationDungeonData", "MutationRotationData", "MutationEncounterPoolData",
+                     "MutationDifficultyOptionData", "MutationRuleData"):
+            with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / (name + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            tables[name] = self.h.lua.table_from({
+                "GetRowCount": lambda _, records=rows: len(records),
+                "GetCell": lambda _, index, column, records=rows: records[int(index) - 1][column],
+            })
+        self.h.lua.globals()._GameDataRepositoryLogic = self.h.lua.table_from({
+            "GetTable": lambda _, name: tables.get(name),
+        })
         self.h.load_class("MutationCatalogLogic", only={
-            "EnsureLoaded", "LoadCanonicalFallback", "CopyValue",
+            "EnsureLoaded", "CopyValue", "ResolveEncounterPool",
             "GetMutationDungeons", "GetMutationDungeon",
             "GetRotation", "GetOpenDungeonIdsForDay", "GetEncounterPool",
             "GetOptions", "GetDefaultOption", "GetRule", "GetRuleValue"
@@ -48,6 +62,17 @@ class MutationCatalogBoundaryRegression(unittest.TestCase):
         path = ROOT / "RootDesk/MyDesk/Exploration/Catalog/MutationCatalogLogic.mlua"
         content = path.read_text(encoding="utf-8")
         self.assertNotIn("DungeonCatalogLogic", content)
+
+    def test_missing_dataset_does_not_publish_synthetic_catalog(self):
+        self.h.lua.execute("""
+            _GameDataRepositoryLogic = {GetTable=function() return nil end}
+            local catalog = _MutationCatalogLogic
+            missingReady = catalog:EnsureLoaded()
+            missingDungeons = catalog:GetMutationDungeons()
+        """)
+        self.assertFalse(self.h.lua.globals().missingReady)
+        self.assertFalse(self.h.lua.globals()._MutationCatalogLogic.IsReady)
+        self.assertEqual(len(self.h.lua.globals().missingDungeons), 0)
 
     def test_sixth_mutation_dungeon_is_data_driven(self):
         """M-04: A 6th mutation dungeon works in policy via catalog without policy code changes."""

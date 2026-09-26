@@ -36,6 +36,7 @@ class CreditConnectedDispatchRegression(unittest.TestCase):
             request_action_id="dispatch-port-regression",
             pre_dispatch_records=cls.bootstrap["_stored"],
             initial_stores=cls.bootstrap["_stores"],
+            ephemeral_writer=authored._default_ephemeral_writer_input(),
         )
         cls.port_context = cls.dispatch.get("_dispatchPortContext")
         if cls.port_context is None:
@@ -116,9 +117,19 @@ class CreditConnectedDispatchRegression(unittest.TestCase):
         profile_ns = "USER:" + self.port_context["profile"]
         before = self.bootstrap["_stores"][profile_ns]
         after = self.stores[profile_ns]
-        for domain, raw in self.bootstrap["_stored"].items():
+        codec = full_flow.CodecMeter()
+        before_domains = codec.expand_physical(before)
+        after_domains = codec.expand_physical(after)
+        self.assertEqual(13, len(before_domains))
+        self.assertEqual(set(before_domains), set(after_domains))
+        # Resources shares PlayerCore's physical value. Preserve every other
+        # logical domain byte-for-byte, including the unselected PlayerCore member.
+        for domain, raw in before_domains.items():
             if domain not in {"PendingJobs", "Resources"}:
-                self.assertEqual(raw, after[domain])
+                self.assertEqual(raw, after_domains[domain], domain)
+        for physical_key, raw in self.bootstrap["_stored"].items():
+            if physical_key not in {"PendingJobs", "PlayerCore"}:
+                self.assertEqual(raw, after[physical_key], physical_key)
         self.assertEqual(self.dispatch["jobId"], json.loads(self.dispatch["_pending"])["jobs"][
             "AUTO:" + self.dispatch["squadId"]]["jobId"])
         self.assertEqual(set(before).intersection(self.bootstrap["_stored"]), set(self.bootstrap["_stored"]))

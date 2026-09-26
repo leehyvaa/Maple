@@ -46,8 +46,8 @@ sample.catalogOrder = 21;
 sample.eventPoolOrder = 21;
 sample.displayName = "fixture second forest";
 sample.hiddenSealLocaleKeys = {
-  A: "event.hidden_seal.dun_low_forest.a",
-  B: "event.hidden_seal.dun_low_forest.b",
+  A: "event.hidden_seal.forest.a",
+  B: "event.hidden_seal.forest.b",
 };
 extension.dungeons.push(sample);
 const fixture = path.join(os.tmpdir(), "de-live-dungeon-extension.json");
@@ -80,12 +80,15 @@ const catalogIds = readCsv(path.join(dataDir, "DungeonCatalogData.csv")).rows.ma
 assert.deepEqual(loaded.dungeons.map((dungeon) => dungeon.dungeonId), catalogIds);
 const forest = { themeId: "FOREST", dungeonId: "DUN_LOW_FOREST" };
 const forestExtra = { themeId: "FOREST", dungeonId: "DUN_LOW_FOREST_B" };
-const sealA = { themeId: "FOREST", hiddenBossTriggerId: "A", ownerDungeonId: "DUN_LOW_FOREST" };
-const sealB = { themeId: "FOREST", hiddenBossTriggerId: "A", ownerDungeonId: "DUN_LOW_FOREST_B" };
+const sealA = { themeId: "FOREST", hiddenBossTriggerId: "A" };
+const sealB = { themeId: "FOREST", hiddenBossTriggerId: "B" };
 assert.equal(themeEventIncluded(sealA, forest), true);
-assert.equal(themeEventIncluded(sealA, forestExtra), false);
-assert.equal(themeEventIncluded(sealB, forest), false);
+assert.equal(themeEventIncluded(sealA, forestExtra), true);
+assert.equal(themeEventIncluded(sealB, forest), true);
+assert.equal(themeEventIncluded(sealA, { themeId: "LAVA" }), false);
 assert.equal(themeEventIncluded({ themeId: "FOREST", hiddenBossTriggerId: "" }, forestExtra), true);
+
+require("./event_theme_seal_contract.test.cjs");
 
 validateMonsterSkillIdentity(
   [{ monsterId: "mon_a" }, { monsterId: "mon_b" }],

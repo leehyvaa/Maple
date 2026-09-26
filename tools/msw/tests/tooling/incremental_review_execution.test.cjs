@@ -172,3 +172,37 @@ test("reused repaired result cites the new success rather than its historical fa
   assert.equal(result.exitCode, null);
   assert.deepEqual(result.executedChecks, []);
 });
+
+test("priority2 storage owners and split mail commit guards remain strict", () => {
+  const { directDataStorageViolation } = require("../../lib/audit_release_rules.cjs");
+  const { personalMailDurabilityViolation } = require("../../lib/personal_mail_durability_contract.cjs");
+  assert.equal(directDataStorageViolation("OperatorOperationStorageLogic", "_DataStorageService:GetGlobalDataStorage()"), false);
+  assert.equal(directDataStorageViolation("OperatorCommandLogic", "_DataStorageService:GetGlobalDataStorage()"), true);
+  const root = path.resolve(__dirname, "../../../..");
+  const delivery = fs.readFileSync(path.join(root, "RootDesk/MyDesk/Mail/Application/PersonalMailDeliveryLogic.mlua"), "utf8");
+  const queue = fs.readFileSync(path.join(root, "RootDesk/MyDesk/Mail/Storage/PersonalMailQueueStorageLogic.mlua"), "utf8");
+  assert.equal(personalMailDurabilityViolation(delivery, queue), false);
+  assert.equal(personalMailDurabilityViolation(delivery.replace('reason = "PERSONAL_MAIL_INGEST"', 'reason = "BROKEN"'), queue), true);
+  assert.equal(personalMailDurabilityViolation(delivery.replace("if frozen.ok then deliveredIds", "if true then deliveredIds"), queue), true);
+  assert.equal(personalMailDurabilityViolation(delivery.replace("if not committed.ok then return { ok = false", "if false then return { ok = false"), queue), true);
+  assert.equal(personalMailDurabilityViolation(delivery, queue.replaceAll("schemaVersion = 2", "schemaVersion = 0")), true);
+});
+
+test("engraving coverage distinguishes invasion rewards and catches equal-count substitutions", () => {
+  const { engravingDropCoverageFailures: check } = require("../../lib/engraving_drop_contract.cjs");
+  const monsters = [
+    { monsterId: "ordinary", monsterKind: "NORMAL" },
+    { monsterId: "elite", monsterKind: "ELITE" },
+    { monsterId: "invasion", monsterKind: "ELITE", dropTableId: "dt_dimensional_invasion" },
+    { monsterId: "boss_dimensional_retired", monsterKind: "BOSS" },
+  ];
+  const drops = ["ordinary", "elite"].flatMap(monsterId => ["engraving_targeted", "engraving_chaos"]
+    .map(entryId => ({ monsterId, entryId })));
+  drops.push({ monsterId: "elite", entryId: "engraving_refine" });
+  assert.deepEqual(check(monsters, drops), []);
+  assert(check(monsters, [...drops, { monsterId: "invasion", entryId: "engraving_chaos" }]).some(x => x.startsWith("ENGRAVING_DROP_UNEXPECTED:")));
+  const corrupt = drops.map(row => row.monsterId === "ordinary" && row.entryId === "engraving_targeted"
+    ? { ...row, monsterId: "elite" } : row);
+  assert(check(monsters, corrupt).includes("ENGRAVING_DROP_MISSING:engraving_targeted:ordinary"));
+  assert(check(monsters, corrupt).includes("ENGRAVING_DROP_DUPLICATE:engraving_targeted:elite"));
+});

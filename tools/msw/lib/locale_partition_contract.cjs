@@ -87,7 +87,7 @@ const CONTRACT = Object.freeze({
       owner: "Operations",
       target: "LocaleOperationsData",
       prefixes: Object.freeze([
-        "ui.p2.admin.", "ui.p2.admin2.", "ui.p2.command.", "command.", "operator.", "admin.",
+        "ui.p2.admin.", "ui.p2.admin2.", "ui.p2.command.", "command.", "operator.", "admin.", "support.discord.",
       ]),
     }),
     Object.freeze({

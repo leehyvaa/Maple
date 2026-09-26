@@ -1,5 +1,13 @@
 # MSW 회귀 테스트
 
+`storage/operator_export_authorization_regression.py`는 게시 환경 명부 정책과 실제 내보내기 RPC 메서드로 일반 사용자 거절, 운영자·위임 READ 허용, 저장소 조회 중 권한 회수, 캐시 조각 접근 및 명부 실패 차단을 검사한다. 대상 계정과 저장소는 합성 데이터다.
+
+`storage/transient_memory_lifecycle_regression.py`는 실제 mLua 메서드로 공유 응답 캐시 상한·대체 응답, 대화 퇴장, 운영 조회의 만료·완료·종료 회수와 읽기 대기 중 취소를 검사한다. 네이티브 저장소는 테스트 포트이며 Maker 힙 측정은 아니다.
+
+2026-09-26 증분 보수: `tooling/localization_audit_contract.test.cjs`는 개척 패키지의 구매 전후 번역 키와 `support.discord.*` 소유권을 검사한다. `incremental_review_execution.test.cjs`의 `priority2 storage owners`·`engraving coverage` 사례는 분리된 우편 저장/ACK 가드와 침략 전용 드롭 범위를 양성·음성 입력으로 확인한다. 변이 카탈로그 회귀는 제품의 테스트용 fallback 대신 실제 `Mutation*Data.csv`를 주입하며 데이터셋 누락 거절도 검사한다. 병행 Stage3의 기존 `storage/ephemeral_exploration_stage3_regression.py`는 목록 누락만 보완했으며 등록은 실행 성공을 뜻하지 않는다.
+
+연결형 계정 probe는 논리 도메인 13개와 DB Stage3의 물리 anchor 10개를 구분한다. 저장 바이트 비교는 실제 `PersistenceAccountLayoutLogic.Expand`를 거치며, 묶음 멤버 누락을 허용하지 않는다. `personal_mail_ack_regression.py`의 native ACK 포트는 신규 영수증의 선행 영속 저장과 기존 ACK timestamp 불변을 검사한다. `combat_outcome_presentation_regression.py`와 `mutation_gameplay_regression.py`는 서버가 ClientOnly 번역을 호출하지 않고 클라이언트가 이름/변이 문구를 구성하는 경계도 보호한다. 개별 실행 상태와 미검증 항목은 증분 감사 계획 §17.8 및 canonical state를 참조한다.
+
 테스트는 기능별 하위 폴더에 두고 [test_catalog.json](test_catalog.json)에서 기능과 실행 우선순위를 관리한다.
 이 목록은 실행기의 기준이다. 새 테스트가 분류에서 빠지거나 등록 파일이 사라지면 실행 전에 실패한다. `tests/` 안의 파일은 등록한 기능 폴더와 실제 위치가 다르거나 상위에 놓여 있어도 실행 전에 실패한다.
 

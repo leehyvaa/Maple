@@ -5,6 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { directDataStorageViolation } = require("./lib/audit_release_rules.cjs");
+const { personalMailDurabilityViolation } = require("./lib/personal_mail_durability_contract.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
 const failures = [];
@@ -85,7 +87,7 @@ const packageLeakFiles = [
 for (const file of packageLeakFiles) {
   const text = fs.readFileSync(file, "utf8");
   if (text.includes("_AdminLogic")) failures.push(`PACKAGE_ADMIN_LEAK:${path.relative(ROOT, file)}`);
-  if (text.includes("_DataStorageService")) failures.push(`DIRECT_STORAGE_LEAK:${path.relative(ROOT, file)}`);
+  if (directDataStorageViolation(path.basename(file, ".mlua"), text)) failures.push(`DIRECT_STORAGE_LEAK:${path.relative(ROOT, file)}`);
 }
 const adapter = read("RootDesk/MyDesk/Shared/Storage/SharedStorageLogic.mlua");
 if (!adapter.includes("_DataStorageService")) failures.push("SHARED_STORAGE_ADAPTER_MISSING");
@@ -122,8 +124,8 @@ const globalMail = read("RootDesk/MyDesk/Mail/Application/GlobalMailCampaignLogi
 if (!globalMail.includes("CompareAndSwap") || !globalMail.includes("ReconcileCampaigns")) failures.push("GLOBAL_MAIL_CONCURRENCY_GUARD_MISSING");
 if (/ipairs\(mailbox\.mails/.test(globalMail) || !globalMail.includes("not mail.claimed")) failures.push("GLOBAL_MAIL_REVOKE_INVALID");
 const personalMail = read("RootDesk/MyDesk/Mail/Application/PersonalMailDeliveryLogic.mlua");
-if (!personalMail.includes("schemaVersion = 2") || !personalMail.includes("receipts")
-  || personalMail.indexOf("SaveNow(owner)") > personalMail.indexOf("CompareAndSwap")) failures.push("PERSONAL_MAIL_DURABILITY_ORDER_INVALID");
+const personalMailQueue = read("RootDesk/MyDesk/Mail/Storage/PersonalMailQueueStorageLogic.mlua");
+if (personalMailDurabilityViolation(personalMail, personalMailQueue)) failures.push("PERSONAL_MAIL_DURABILITY_ORDER_INVALID");
 const p2Bridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFeatureLogic.mlua");
 const liveOpsBridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLiveOpsLogic.mlua");
 const objectiveBridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeObjectiveLogic.mlua");
