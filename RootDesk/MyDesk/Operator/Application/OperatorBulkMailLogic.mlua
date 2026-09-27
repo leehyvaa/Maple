@@ -204,9 +204,9 @@ script OperatorBulkMailLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
-		-- Expire idle browsing handles without any storage request.
+		-- Expire idle browsing handles; the durable job scan runs every five minutes (credit budget).
 		self._T.cleanup=(self._T.cleanup or 0)+delta
-		if self._T.cleanup<60 then return end
+		if self._T.cleanup<300 then return end
 		self._T.cleanup=0
 		for id,state in pairs(self.Cursors) do if state.expires<_UtilLogic.ElapsedSeconds then self.Cursors[id]=nil end end
 		self:AdvanceAutomatic()

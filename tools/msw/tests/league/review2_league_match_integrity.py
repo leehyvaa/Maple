@@ -24,10 +24,22 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 "ResolveProgressMode",
                 "SettleMatch",
                 "ResolveSettlementTarget",
-                "ResolvePendingMatchResume",
+                "ResolveDomains",
                 "SettleAutoMatch",
                 "ApplyMatchSettlement",
                 "AcknowledgeSettlement",
+            },
+        )
+        cls.harness.load_class(
+            "LeagueApplicationSupportLogic",
+            {
+                "Failure",
+                "ResolveProgressMode",
+                "ResolveDomains",
+                "ResolveSettlementTarget",
+                "SettleMatch",
+                "ApplyMatchSettlement",
+                "ResolveProfile",
             },
         )
         cls.harness.load_class("PlayerLeagueComponent")
@@ -125,6 +137,9 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             end
             hydrateLeague()
             _LeagueApplicationLogic.ResolveProfile = function() return {} end
+            -- SettleMatch/ApplyMatchSettlement now live in the support logic; stub its profile
+            -- resolution (domains are wired per-test alongside the app-logic override).
+            _LeagueApplicationSupportLogic.ResolveProfile = function() return {} end
             """
         )
 
@@ -267,23 +282,37 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
     def test_manual_settlement_rejects_replaced_claimed_run(self):
         self.lua.execute(
             """
-            local originalTarget, originalApply = _LeagueApplicationLogic.ResolveSettlementTarget,
-                _LeagueApplicationLogic.ApplyMatchSettlement
+            local originalDomains, originalTarget, originalApply =
+                _LeagueApplicationSupportLogic.ResolveDomains,
+                _LeagueApplicationSupportLogic.ResolveSettlementTarget,
+                _LeagueApplicationSupportLogic.ApplyMatchSettlement
             local pending = {active=true, progressMode='MANUAL', dungeonId='D-LEAGUE', squadId='squad-league',
                 memberIds={'C1','C2','C3'}, clientActionId='league-entry'}
             local claimedRun = {state='CLAIMED', runId='run-other', dungeonId='D-OTHER', squadId='squad-01',
                 startActionId='other-start', memberIds={'X1','X2','X3'}}
             local claimedState = {state='CLAIMED', run=claimedRun}
-            _LeagueApplicationLogic.ResolveSettlementTarget = function()
-                return {ok=true, data={pendingMatch=pending}, domains={runState={GetData=function() return claimedState end}}}
-            end
+            local runStateFake = {
+                GetData=function() return claimedState end,
+                GetAuthoritativeRunData=function(self,runId) return claimedState end,
+                IsEphemeralHeader=function(self,data) return data ~= nil and data.run ~= nil
+                    and data.run.storageModel == 'EPHEMERAL_RUN_V1' end,
+                BuildClientRun=function(self,run) return {runId=run.runId,state=run.state} end}
+            -- An active pendingMatch means SettleMatch's idempotent-duplicate short-circuit does not apply.
+            local leagueFake = {GetData=function() return {pendingMatch=pending} end,
+                HasPendingSettlement=function() return false end}
+            _LeagueApplicationSupportLogic.ResolveDomains = function()
+                return {league=leagueFake, runState=runStateFake} end
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget = function()
+                return {ok=true, data={pendingMatch=pending}, domains={league=leagueFake, runState=runStateFake}} end
             local applyCalls = 0
-            _LeagueApplicationLogic.ApplyMatchSettlement = function()
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement = function()
                 applyCalls = applyCalls + 1
                 return {ok=true, code='OK'}
             end
             local result = _LeagueApplicationLogic:SettleMatch(owner, 'run-other', {summary={}}, 'claim-other')
-            _LeagueApplicationLogic.ResolveSettlementTarget, _LeagueApplicationLogic.ApplyMatchSettlement = originalTarget, originalApply
+            _LeagueApplicationSupportLogic.ResolveDomains = originalDomains
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget = originalTarget
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement = originalApply
             assert(not result.ok and result.code == 'LEAGUE_MATCH_RUN_MISMATCH',
                 'a replaced/unrelated claimed run was allowed to score the open league entry')
             assert(applyCalls == 0, 'mismatched manual claim reached league scoring')
@@ -293,8 +322,10 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
     def test_manual_settlement_accepts_exact_claimed_run_contract(self):
         self.lua.execute(
             """
-            local originalTarget, originalApply = _LeagueApplicationLogic.ResolveSettlementTarget,
-                _LeagueApplicationLogic.ApplyMatchSettlement
+            local originalDomains, originalTarget, originalApply =
+                _LeagueApplicationSupportLogic.ResolveDomains,
+                _LeagueApplicationSupportLogic.ResolveSettlementTarget,
+                _LeagueApplicationSupportLogic.ApplyMatchSettlement
             local pending = {active=true, progressMode='MANUAL', dungeonId='D-LEAGUE', squadId='squad-league',
                 memberIds={'C1','C2','C3'}, clientActionId='league-entry'}
             -- ResumeAll completes this same persisted settlement before CommitRunClaim runs.
@@ -309,18 +340,28 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 'claim-league', {ok=true, settlement=settlement})
             local claimedState = _HttpService:JSONDecode(claimOwner.PayloadJson)
             assert(claimedState.run.state == 'CLAIMED' and claimedState.state == 'CLAIMED')
-            _LeagueApplicationLogic.ResolveSettlementTarget = function()
-                return {ok=true, data={pendingMatch=pending}, domains={runState={
-                    GetData=function() return claimedState end,
-                    BuildClientRun=function(self,run) return {runId=run.runId,state=run.state} end}}}
-            end
+            local runStateFake = {
+                GetData=function() return claimedState end,
+                GetAuthoritativeRunData=function(self,runId) return claimedState end,
+                IsEphemeralHeader=function(self,data) return data ~= nil and data.run ~= nil
+                    and data.run.storageModel == 'EPHEMERAL_RUN_V1' end,
+                BuildClientRun=function(self,run) return {runId=run.runId,state=run.state} end}
+            -- An active pendingMatch keeps SettleMatch off the idempotent-duplicate short-circuit.
+            local leagueFake = {GetData=function() return {pendingMatch=pending} end,
+                HasPendingSettlement=function() return false end}
+            _LeagueApplicationSupportLogic.ResolveDomains = function()
+                return {league=leagueFake, runState=runStateFake} end
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget = function()
+                return {ok=true, data={pendingMatch=pending}, domains={league=leagueFake, runState=runStateFake}} end
             local applyCalls = 0
-            _LeagueApplicationLogic.ApplyMatchSettlement = function()
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement = function()
                 applyCalls = applyCalls + 1
                 return {ok=true, code='OK'}
             end
             local result = _LeagueApplicationLogic:SettleMatch(owner, 'run-league', {summary={}}, 'claim-league')
-            _LeagueApplicationLogic.ResolveSettlementTarget, _LeagueApplicationLogic.ApplyMatchSettlement = originalTarget, originalApply
+            _LeagueApplicationSupportLogic.ResolveDomains = originalDomains
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget = originalTarget
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement = originalApply
             assert(result.ok and applyCalls == 1, 'matching manual claim did not reach league scoring')
             """
         )
@@ -345,8 +386,11 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 'claim-league', {ok=true, settlement=settlement})
             local claimedState = _HttpService:JSONDecode(claimOwner.PayloadJson)
             local domains = {league=league, runState={GetData=function() return claimedState end,
+                IsEphemeralHeader=function(self,data) return data ~= nil and data.run ~= nil
+                    and data.run.storageModel == 'EPHEMERAL_RUN_V1' end,
                 BuildClientRun=function(self,run) return {runId=run.runId,state=run.state} end}}
             _LeagueApplicationLogic.ResolveDomains = function() return domains end
+            _LeagueApplicationSupportLogic.ResolveDomains = function() return domains end
             _LeagueApplicationLogic.EnsureSeason = function() return {ok=true, code='OK'} end
 
             -- Rewards are already CLAIMED; a failure in a second transaction must not
@@ -354,10 +398,10 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             save_ok = false
             local settled = _LeagueApplicationLogic:SettleMatch(owner, 'run-league', {summary={}}, 'claim-league')
             local beforeAck = copy(league:GetData())
+            -- Dungeon sessions are not resumable: a settled manual claim clears pendingMatch and
+            -- exposes the settlement acknowledgement path directly, with no resume policy.
             local resumeCode = 'SETTLEMENT_ACK_AVAILABLE'
-            if beforeAck.pendingMatch.active then
-                resumeCode = _LeagueApplicationLogic:ResolvePendingMatchResume(domains, beforeAck).code
-            end
+            assert(not beforeAck.pendingMatch.active, 'settled manual claim left an open match to resume')
             local settlementId = beforeAck.pendingSettlement.settlementId or 'missing'
             local failedAck = _LeagueApplicationLogic:AcknowledgeSettlement(owner, settlementId, 'ack-league')
             local afterFailedAck = copy(league:GetData())

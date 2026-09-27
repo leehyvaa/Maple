@@ -113,10 +113,8 @@ script ManualExplorationApplicationLogic extends Logic
 			local publicSnapshot = result.publicSnapshot
 			result.publicSnapshot = nil
 			local ephemeral = nil
-			local ephemeralWriter = result.ok and result.run ~= nil and result.run.squadId ~= "squad-league"
-				and _OperationalFlagLogic ~= nil and _OperationalFlagLogic:IsFeatureEnabled("EPHEMERAL_EXPLORATION_WRITER")
-			if result.ok and result.mutated == true and result.duplicate ~= true and result.run ~= nil
-				and runState.PrepareEphemeralRuntime ~= nil and ephemeralWriter then
+			-- Every manual run (regular and league) keeps progress in server RAM; only a small header persists.
+			if result.ok and result.mutated == true and result.duplicate ~= true and result.run ~= nil then
 				local fullData = runState:GetData()
 				ephemeral = runState:PrepareEphemeralRuntime(fullData, "MANUAL", "MANUAL", "", 1)
 				if not ephemeral.ok then
@@ -142,7 +140,12 @@ script ManualExplorationApplicationLogic extends Logic
 					}
 				} }
 			end
-				local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "MANUAL_DISPATCH", forceSave = false })
+				-- Credit budget: the header, entry charge and run lock ride the periodic/leave flush. A server
+				-- loss before that flush loses the RAM-only run together with its unsaved charge (never a
+				-- free reward); the run lock is re-derived from the header (ReconcileRunLocks).
+				local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "MANUAL_DISPATCH", forceSave = false,
+					deferKeys = { _PersistenceDomainRegistryLogic.ActiveRunKey, _PersistenceDomainRegistryLogic.CharactersKey,
+						_PersistenceDomainRegistryLogic.ResourcesKey } })
 				if not committed.ok then
 					if ephemeral ~= nil then runState:DiscardEphemeralRuntimeDraft(ephemeral.runId, ephemeral.token) end
 					result.ok = false
@@ -172,51 +175,8 @@ script ManualExplorationApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ChooseNode(Entity owner, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
-		-- Executes choose node and returns a stable operation result.
-		local player = owner.PlayerComponent
-		---@type PlayerRunStateComponent
-			local runState = owner:GetComponent("script.PlayerRunStateComponent")
-			if player == nil or runState == nil then
-				return self:Failure("DOMAIN_MISSING", "", expectedVersion)
-			end
-			local persisted = runState:GetData()
-			if runState.IsEphemeralHeader ~= nil and runState:IsEphemeralHeader(persisted) and persisted.run.runId == runId then
-				return self:ManualCommand(owner, runId, "MOVE_PARTY", targetNodeId,
-					expectedVersion, clientActionId, nil)
-			end
-			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey }
-		})
-		if not unitOfWork.ok then
-			return self:Failure(unitOfWork.code, "", expectedVersion)
-		end
-		local current = runState:GetData()
-		if current ~= nil and current.run ~= nil and current.run.pendingBattle ~= nil then
-			return self:Failure("BATTLE_REPLAY_PENDING", "", current.version)
-		end
-		local result = runState:ChooseNode(player.ProfileCode, runId, targetNodeId, expectedVersion, clientActionId)
-		local prepared = _ExplorationBattleReplayPersistenceLogic:Prepare(owner, runState, result)
-		if not prepared.ok then
-			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-			return self:Failure(prepared.code, "", expectedVersion)
-		end
-		if result.ok and result.mutated then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "LEGACY_CHOOSE_NODE", forceSave = false, deferExploration = true })
-			if not committed.ok then
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
-				result.version = expectedVersion
-				result.run = nil
-				result.replay = nil
-				result.pendingBattleId = nil
-				log_error("DE-PH1 CHOOSE_NODE_SAVE_FAILED")
-			end
-		end
-		log("DE-APP MANUAL_CHOOSE_NODE target=" .. targetNodeId .. " code=" .. result.code
-			.. " version=" .. tostring(result.version))
-		return self:Result(result)
+		-- Every run is an ephemeral runtime; node movement is the MOVE_PARTY command.
+		return self:ManualCommand(owner, runId, "MOVE_PARTY", targetNodeId, expectedVersion, clientActionId, nil)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -230,11 +190,9 @@ script ManualExplorationApplicationLogic extends Logic
 		local player = owner.PlayerComponent
 		---@type PlayerRunStateComponent
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
-		---@type PlayerResourceComponent
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		---@type CharacterDataComponent
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		if player == nil or runState == nil or resources == nil or characters == nil then
+		if player == nil or runState == nil or characters == nil then
 			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
 		end
 			local persisted = runState:GetData()
@@ -301,8 +259,15 @@ script ManualExplorationApplicationLogic extends Logic
 					local settled = _ExplorationSettlementApplicationLogic:ClaimManual(owner, player.ProfileCode, runId,
 						result.version, "ephemeral-settlement:" .. clientActionId)
 					if not settled.ok then return self:Result(settled) end
+					-- A league entry scores inside the same terminal command; no later resume can settle it.
+					local league = _LeagueApplicationLogic:SettleMatch(owner, runId, {}, clientActionId)
+					if not league.ok then
+						log_warning("DE-LEAGUE SETTLE_SKIPPED run=" .. tostring(runId) .. " code=" .. tostring(league.code))
+					end
 					if result.replay ~= nil then settled.replay = result.replay end
 					if result.rewardSummary ~= nil then settled.rewardSummary = result.rewardSummary end
+					-- The client still owes the player the settlement screen for this already-claimed run.
+					if type(settled.run) == "table" then settled.run.terminalSettled = true end
 					log("DE-EPHEMERAL MANUAL_TERMINAL_SETTLED run=" .. runId .. " version=" .. tostring(settled.version))
 					return self:Result(settled)
 				end
@@ -310,89 +275,8 @@ script ManualExplorationApplicationLogic extends Logic
 					.. " version=" .. tostring(result.version) .. " identityRepair=" .. tostring(identityRepair.changed == true))
 				return self:Result(result)
 			end
-			local participants = { { target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey } }
-		if command == "CANCEL_RUN" then
-			table.insert(participants, { target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey })
-			table.insert(participants, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey })
-		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
-		if not unitOfWork.ok then
-			return self:Failure(unitOfWork.code, "", expectedVersion)
-		end
-		-- Identity is owned by CharacterData, so repair frozen snapshot names inside the same
-		-- transaction the command runs in. Combat started by this command then reports real names.
-		local identityRepair = runState:ReconcileMemberIdentities(characters)
-		local result = nil
-		if command == "CANCEL_RUN" then
-			result = runState:CancelBeforeFirstAction(player.ProfileCode, runId, expectedVersion,
-				clientActionId, resources, characters)
-			else
-				result = runState:ApplyManualCommand(player.ProfileCode, runId, command,
-					argument, expectedVersion, clientActionId, placementCells)
-			end
-		local rewardSummaryCandidate = result.rewardSummaryCandidate
-		result.rewardSummaryCandidate = nil
-		local prepared = _ExplorationBattleReplayPersistenceLogic:Prepare(owner, runState, result)
-		if not prepared.ok then
-			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-			return self:Failure(prepared.code, "", expectedVersion)
-		end
-		local commitPerformed, commitSucceeded, commitDeferred = false, false, false
-		if result.ok and (result.mutated or result.requiresSave == true or identityRepair.changed) then
-			commitPerformed = true
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
-				reason = result.recoveryDiscarded == true and "MANUAL_RECOVERY_DISCARD" or (command == "CANCEL_RUN"
-					and "MANUAL_CANCEL_BEFORE_ACTION" or "MANUAL_COMMAND"),
-				forceSave = result.requiresSave == true, deferExploration = true
-			})
-			commitSucceeded = committed.ok
-			commitDeferred = committed.deferred == true
-			if not committed.ok then
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
-				result.version = expectedVersion
-				result.run = nil
-				result.manual = nil
-				result.replay = nil
-				result.pendingBattleId = nil
-				result.stateDelta = nil
-				result.rewardSummary = nil
-				log_error("DE-PH7 MANUAL_COMMAND_SAVE_FAILED command=" .. command)
-			end
-		end
-		if commitSucceeded and command == "ACK_BATTLE_REPLAY" and previousBattle ~= nil then
-			_ExplorationBattleReplayPersistenceLogic:Retire(owner, previousBattle.storageKey, commitDeferred)
-			log("DE-BATTLE REPLAY_ACK_COMMITTED run=" .. runId .. " battle=" .. previousBattle.battleId)
-		end
-		if rewardSummaryCandidate ~= nil then
-			if result.ok and result.mutated == true and commitPerformed and commitSucceeded and result.run ~= nil then
-				local finalized = _ManualRewardSummaryDomainLogic:FinalizeImmediateCandidate(rewardSummaryCandidate,
-					clientActionId, result.run.runId or runId, result.version)
-				if finalized.ok then
-					result.rewardSummary = finalized.summary
-					if finalized.summary ~= nil then
-						log("DE-REWARD SUMMARY_COMMITTED action=" .. tostring(clientActionId)
-							.. " run=" .. tostring(finalized.summary.runId)
-							.. " source=" .. tostring(finalized.summary.sourceKind)
-							.. " rows=" .. tostring(#finalized.summary.rows))
-					else
-						log("DE-REWARD SUMMARY_COMMITTED_EMPTY action=" .. tostring(clientActionId))
-					end
-				else
-					log_error("DE-REWARD SUMMARY_FINALIZE_FAILED code=" .. tostring(finalized.code))
-				end
-			else
-				result.rewardSummary = nil
-				log_error("DE-REWARD SUMMARY_DISCARDED impossibleCommitState=true action=" .. tostring(clientActionId)
-					.. " mutated=" .. tostring(result.mutated == true)
-					.. " commitPerformed=" .. tostring(commitPerformed)
-					.. " commitSucceeded=" .. tostring(commitSucceeded))
-			end
-		end
-		log("DE-APP MANUAL_COMMAND command=" .. command .. " code=" .. result.code
-			.. " stop=" .. tostring(result.stopReason) .. " version=" .. tostring(result.version))
-		return self:Result(result)
+		-- Only ephemeral runtimes are playable; anything else was discarded at login.
+		return self:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", "", persisted ~= nil and (persisted.version or expectedVersion) or expectedVersion)
 	end
 
 	@ExecSpace("ServerOnly")

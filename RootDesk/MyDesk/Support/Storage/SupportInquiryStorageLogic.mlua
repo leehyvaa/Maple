@@ -263,7 +263,8 @@ script SupportInquiryStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		self.CleanupTimer=_TimerService:SetTimerRepeat(function() self:SweepExpired() end,60,30)
+		-- Retention sweep only; a 10-minute cadence keeps the list read off the per-minute credit budget.
+		self.CleanupTimer=_TimerService:SetTimerRepeat(function() self:SweepExpired() end,600,60)
 	end
 
 	@ExecSpace("ServerOnly")

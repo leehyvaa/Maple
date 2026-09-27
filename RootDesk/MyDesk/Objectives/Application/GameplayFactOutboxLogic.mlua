@@ -29,10 +29,13 @@ script GameplayFactOutboxLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean Append(Entity owner, string factId, string factType, integer amount, string payloadJson)
-		-- Persists a standalone fact when there is no source-domain UoW (for example login).
+		-- Stages a standalone fact when there is no source-domain UoW (for example login). Objective
+		-- progress is not a grant receipt, so it rides the periodic/leave flush (credit budget).
 		if not self:Stage(owner, factId, factType, amount, payloadJson) then return false end
-		local save = owner:GetComponent("script.PlayerDBManagerComponent")
-		return save ~= nil and save:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }, "FACT_OUTBOX_APPEND")
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil then return false end
+		save:MarkDomainDirty(_PersistenceDomainRegistryLogic.GameplayFactOutboxKey)
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -54,7 +57,11 @@ script GameplayFactOutboxLogic extends Logic
 		local prepared = self:PrepareDrain(unit)
 		if not prepared.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return end
 		local applied = prepared.applied
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "FACT_OUTBOX_DRAIN"})
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "FACT_OUTBOX_DRAIN",
+			-- Quest/achievement progress and its outbox receipt stay together in memory and ride the
+			-- periodic/leave flush together (credit budget); reward claims keep their own atomic commits.
+			deferKeys = { _PersistenceDomainRegistryLogic.QuestProgressKey, _PersistenceDomainRegistryLogic.AchievementProgressKey,
+				_PersistenceDomainRegistryLogic.GameplayFactOutboxKey } })
 		if not committed.ok then
 			log_error("DE-P2 FACTS_DRAIN_SAVE_FAILED count=" .. tostring(applied))
 			return

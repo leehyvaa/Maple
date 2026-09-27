@@ -13,7 +13,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools/msw/tests/exploration"))
-import live_auto_checkpoint_regression as live_fixture
 import exploration_checkpoint_archive_regression as archive_fixture
 
 
@@ -26,7 +25,7 @@ def connect_actual_codec(h):
                  "PersistencePayloadDescriptorCatalogLogic",
                  "PersistenceTextKeyCodecLogic", "PersistenceCodecAliasCatalogLogic",
                  "PersistenceRecordShapeCodecLogic", "PersistenceAccountLayoutLogic",
-                 "ExplorationCheckpointCodecLogic", "LiveExplorationCheckpointStorageLogic"):
+                 "ExplorationCheckpointCodecLogic"):
         lua.globals()["_" + name] = h.load_class(name)
 
     def rows(name):
@@ -60,6 +59,7 @@ class CheckpointDecodeFailureRegression(unittest.TestCase):
         archive_fixture.CheckpointArchiveRegression.setUpClass()
         cls.h = archive_fixture.CheckpointArchiveRegression.h
         cls.lua = cls.h.lua
+        cls.h.load_class("ExplorationResultCodecLogic")
 
     def setUp(self):
         archive_fixture.CheckpointArchiveRegression.setUp(self)
@@ -138,75 +138,6 @@ class CheckpointDecodeFailureRegression(unittest.TestCase):
             records[key]=raw
             assert(_AutoSnapshotRetentionLogic:LoadArchive(owner,archive.storageKey).explorationId==archive.explorationId)
         """)
-
-
-class LiveCheckpointDecodeFailureRegression(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        live_fixture.LiveAutoCheckpointRegression.setUpClass()
-        cls.h = live_fixture.LiveAutoCheckpointRegression.h
-        cls.lua = cls.h.lua
-
-    def setUp(self):
-        live_fixture.LiveAutoCheckpointRegression.setUp(self)
-        connect_actual_codec(self.h)
-        self.lua.execute("""
-            chunkRecords={};chunkWrites=0
-            _DataStorageService={GetUserDataStorage=function(self,profile)
-                assert(profile==owner.PlayerComponent.ProfileCode)
-                return {BatchSetAndWait=function(self,values)
-                    chunkWrites=chunkWrites+1
-                    local keys={}
-                    for key,value in pairs(values) do chunkRecords[key]=value;table.insert(keys,key) end
-                    return 0,keys
-                end,BatchGetAndWait=function(self,keys)
-                    local rows={}
-                    for _,key in ipairs(keys) do
-                        if chunkRecords[key] then table.insert(rows,{KeyInfo={Key=key},Value=chunkRecords[key]}) end
-                    end
-                    return 0,{IsLastPage=true,GetCurrentPageDatas=function() return rows end}
-                end}
-            end}
-            local prior=_LiveAutoExplorationApplicationLogic:SaveSession(owner,session)
-            assert(prior.ok)
-            job.liveCheckpoint=prior.reference
-            pending:ReplaceData({schemaVersion=1,dataVersion=1,jobs={['AUTO:S01']=job}})
-            assert(_LiveAutoExplorationApplicationLogic:LoadSession(owner,job).ok)
-            oldCache=pending._T.liveAutoSessions[job.jobId]
-            oldCacheBytes=_HttpService:JSONEncode(oldCache)
-        """)
-
-    def test_primary_and_replay_decode_failures_return_before_cache_action_or_write(self):
-        for target in ("SESSION", "REPLAY"):
-            with self.subTest(target=target):
-                self.setUp()
-                self.lua.globals().decodeTarget = target
-                self.lua.execute("""
-                    if decodeTarget=='REPLAY' then
-                        session.run.autoBattleReplays={{replay={winner='PARTY',cues={{type='END'}}}}}
-                    end
-                    session.summary.playerMoveCount=7
-                    local nextSaved=_LiveAutoExplorationApplicationLogic:SaveSession(owner,session)
-                    assert(nextSaved.ok)
-                    job.liveCheckpoint=nextSaved.reference
-                    pending:ReplaceData({schemaVersion=1,dataVersion=1,jobs={['AUTO:S01']=job}})
-                    local target=decodeTarget=='REPLAY' and session.battleReplayCheckpoint or job.liveCheckpoint
-                    local key=target.prefix..':1'
-                    local body=chunkRecords[key]
-                    chunkRecords[key]='!'..string.sub(body,2)
-                    local before,count=pending.PayloadJson,chunkWrites
-                    local called,result=pcall(function() return executeAuto('AUTO_STEP','',1,'decode-refusal') end)
-                    assert(called,'live checkpoint parser exception escaped: '..tostring(result))
-                    assert(not result.ok and result.code=='CHECKPOINT_INVALID')
-                    assert(pending.PayloadJson==before and chunkWrites==count and simulateCalls==0 and save_calls==0)
-                    assert(pending._T.liveAutoSessions[job.jobId]==oldCache)
-                    assert(_HttpService:JSONEncode(oldCache)==oldCacheBytes)
-                    chunkRecords[key]=body
-                    local retry=_LiveAutoExplorationApplicationLogic:LoadSession(owner,job)
-                    assert(retry.ok and retry.value.summary.playerMoveCount==7)
-                    assert(pending._T.liveAutoSessions[job.jobId].prefix==job.liveCheckpoint.prefix)
-                    assert(pending.PayloadJson==before and chunkWrites==count)
-                """)
 
 
 if __name__ == "__main__":

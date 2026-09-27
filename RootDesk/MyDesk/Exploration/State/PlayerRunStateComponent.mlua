@@ -93,9 +93,17 @@ script PlayerRunStateComponent extends Component
 		if type(run.settlement) == "table" and (run.settlement.state == "COMPLETE" or data.state == "CLAIMED") then
 			settlement = { state = run.settlement.state or "COMPLETE",
 				settlementId = run.settlement.settlementId or run.settlementId or ("claim:" .. run.runId),
-				reportFacts = _MasterDataValueLogic:CopyJsonSafe(run.settlement.reportFacts or {}) or {} }
+				reportFacts = _MasterDataValueLogic:CopyJsonSafe(run.settlement.reportFacts or {}) }
 		end
 		local terminal = data.state == "CLAIMED" or data.state == "FINISHED_UNCLAIMED"
+		-- Native JSONEncode rejects nested empty tables (LEA-3001 UnknownType); omit empty
+		-- optional branches (CopyJsonSafe returns nil) and let readers restore them with `or {}`.
+		local combat = { status = "PENDING" }
+		local resultReport = nil
+		if terminal then
+			combat = _MasterDataValueLogic:CopyJsonSafe(run.combat or {})
+			resultReport = _MasterDataValueLogic:CopyJsonSafe(run.resultReport or {})
+		end
 		return {
 			schemaVersion = 1,
 			dataVersion = data.dataVersion or 1,
@@ -117,8 +125,8 @@ script PlayerRunStateComponent extends Component
 				rewardAmount = terminal and (run.rewardAmount or 0) or 0,
 				settlementOutcome = terminal and (run.settlementOutcome or "") or "",
 				injuryCause = terminal and (run.injuryCause or "NONE") or "NONE",
-				combat = terminal and (_MasterDataValueLogic:CopyJsonSafe(run.combat or {}) or {}) or { status = "PENDING" },
-				resultReport = terminal and (_MasterDataValueLogic:CopyJsonSafe(run.resultReport or {}) or {}) or {},
+				combat = combat,
+				resultReport = resultReport,
 				startActionId = run.startActionId or "", entryChargeOperationId = run.entryChargeOperationId or "",
 				originMode = origin, currentMode = mode,
 				transferredFromAuto = run.transferredFromAuto == true,
@@ -256,6 +264,20 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table PrepareEphemeralDisconnectAbandon()
 		local persisted = self:CreateWorkingCopy()
+		if type(persisted) == "table" and type(persisted.run) == "table" and (persisted.run.runId or "") ~= ""
+			and persisted.state ~= "NONE" and not self:IsEphemeralHeader(persisted) then
+			-- A pre-ephemeral full ActiveRun body is no longer playable or resumable: discard it.
+			local legacyRunId = persisted.run.runId
+			local legacyVersion = (persisted.version or 0) + 1
+			self:RestorePayload(_HttpService:JSONEncode({ schemaVersion = 1,
+				dataVersion = (persisted.dataVersion or 1) + 1, ownerProfileCode = persisted.ownerProfileCode or "",
+				version = legacyVersion, state = "NONE", lastActionId = "legacy-discard:" .. legacyRunId,
+				lastActionKind = "LEGACY_RUN_DISCARD", run = { runId = "", state = "NONE", version = legacyVersion } }))
+			log_warning("DE-EPHEMERAL LEGACY_RUN_DISCARDED run=" .. tostring(legacyRunId)
+				.. " state=" .. tostring(persisted.state))
+			return { ok = true, changed = true, runId = legacyRunId, legacy = true,
+				squadId = tostring(persisted.run.squadId or ""), memberIds = {} }
+		end
 		if not self:IsEphemeralHeader(persisted) then return { ok = true, changed = false } end
 		local runId = persisted.run.runId
 		if persisted.state == "CLAIMED" or (persisted.run.settlementDraftStorageKey or "") ~= "" then
@@ -274,7 +296,7 @@ script PlayerRunStateComponent extends Component
 			lastEphemeralClosure = { kind = "DISCONNECT_ABANDON", runId = runId },
 			run = { runId = "", state = "NONE", version = nextVersion } }
 		self:RestorePayload(_HttpService:JSONEncode(cleared))
-		return { ok = true, changed = true, runId = runId,
+		return { ok = true, changed = true, runId = runId, squadId = tostring(persisted.run.squadId or ""),
 			memberIds = _MasterDataValueLogic:CopyJsonSafe(members) or {} }
 	end
 

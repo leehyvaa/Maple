@@ -260,61 +260,8 @@ script LeagueApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveAutoMatchResume(table pending)
-		-- Re-opens an auto league entry. The auto path owns no ActiveRun, so there is no run identity
-		-- to reconcile: handing the same dungeon back lets the player restart the auto dispatch
-		-- without spending a second pass.
-		log("DE-LEAGUE MATCH_RESUME_AUTO dungeon=" .. tostring(pending.dungeonId)
-			.. " phase=" .. tostring(pending.phase) .. " round=" .. tostring(pending.roundIndex))
-		return { ok = true, code = "OK", resume = true, progressMode = "AUTO",
-			dungeonId = pending.dungeonId or "", themeId = pending.themeId or "",
-			squadId = pending.squadId or "", phase = pending.phase or "REGULAR",
-			roundIndex = pending.roundIndex or 0 }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ResolvePendingMatchResume(table domains, table data)
-		-- Returns a matching unfinished league run without consuming another pass or creating a new run.
-		local pending = data ~= nil and data.pendingMatch or nil
-		if self:ResolveProgressMode(pending) == "AUTO" then
-			return self:ResolveAutoMatchResume(pending)
-		end
-		local runData = domains ~= nil and domains.runState:GetData() or nil
-		local run = runData ~= nil and runData.run or nil
-		local allowedStates = { ACTIVE = true, ACTIVE_WAITING_INPUT = true, FINISHED_UNCLAIMED = true }
-		local expectedStartActionId = pending ~= nil and tostring(pending.clientActionId or "") .. "-run" or ""
-		local membersMatch = pending ~= nil and type(pending.memberIds) == "table"
-			and run ~= nil and type(run.memberIds) == "table" and #pending.memberIds == #run.memberIds
-		if membersMatch then
-			for index, memberId in ipairs(pending.memberIds) do
-				if run.memberIds[index] ~= memberId then
-					membersMatch = false
-					break
-				end
-			end
-		end
-		local matches = pending ~= nil and pending.active == true and runData ~= nil and run ~= nil
-			and allowedStates[runData.state or ""] == true and run.state == runData.state
-			and tostring(run.squadId or "") == tostring(pending.squadId or "")
-			and tostring(run.dungeonId or "") == tostring(pending.dungeonId or "")
-			and expectedStartActionId ~= "-run" and tostring(run.startActionId or "") == expectedStartActionId
-			and membersMatch
-		if not matches then
-			log_warning("DE-LEAGUE MATCH_RESUME_REJECTED pending=" .. tostring(pending ~= nil and pending.active == true)
-				.. " state=" .. tostring(runData ~= nil and runData.state or "nil")
-				.. " squad=" .. tostring(run ~= nil and run.squadId or "nil")
-				.. " dungeon=" .. tostring(run ~= nil and run.dungeonId or "nil")
-				.. " startAction=" .. tostring(run ~= nil and run.startActionId or "nil")
-				.. " members=" .. tostring(membersMatch))
-			return self:Failure("LEAGUE_MATCH_ALREADY_OPEN")
-		end
-		log("DE-LEAGUE MATCH_RESUME run=" .. tostring(run.runId)
-			.. " state=" .. tostring(runData.state) .. " version=" .. tostring(runData.version or 0))
-		return { ok = true, code = "OK", resume = true, progressMode = "MANUAL",
-			run = domains.runState:BuildClientRun(run),
-			version = runData.version or 0, dungeonId = pending.dungeonId or "",
-			themeId = pending.themeId or "", squadId = pending.squadId or "",
-			phase = pending.phase or "REGULAR", roundIndex = pending.roundIndex or 0 }
+	method table ForfeitMatch(Entity owner, string reason)
+		return _LeagueApplicationSupportLogic:ForfeitMatch(owner, reason)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -334,7 +281,9 @@ script LeagueApplicationLogic extends Logic
 			return self:Failure("LEAGUE_PAYLOAD_INVALID")
 		end
 		if data.pendingMatch ~= nil and data.pendingMatch.active == true then
-			return self:ResolvePendingMatchResume(domains, data)
+			-- Dungeon sessions are not resumable; an open entry is either still being played in this
+			-- session or is resolved at the next login.
+			return self:Failure("LEAGUE_MATCH_ALREADY_OPEN")
 		end
 		if domains.league:HasPendingSettlement(data) then
 			return self:Failure("LEAGUE_SETTLEMENT_PENDING")
@@ -420,6 +369,40 @@ script LeagueApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveEntryAfterAbandon(Entity owner, table manualCleanup, table autoCleanup, boolean atLogin)
+		-- Dungeon sessions are not resumable. A league run/job lost to leave/login abandonment forfeits
+		-- its entry; at login an entry that never started a run or job is aborted with a refund.
+		-- Lives on the facade (not the support) so the support never calls back up (no mutual pair).
+		local leagueSquadId = _SquadRuleCatalogLogic:GetLeagueSquadId()
+		local lost = manualCleanup ~= nil and manualCleanup.changed == true
+			and tostring(manualCleanup.squadId or "") == leagueSquadId
+		for _, item in ipairs(autoCleanup ~= nil and (autoCleanup.removed or {}) or {}) do
+			if tostring(item.squadId or "") == leagueSquadId then lost = true end
+		end
+		if lost then
+			return _LeagueApplicationSupportLogic:ForfeitMatch(owner, atLogin and "LOGIN_ABANDON" or "LEAVE_ABANDON")
+		end
+		if not atLogin then return { ok = true, code = "OK" } end
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local data = league ~= nil and league:GetData() or nil
+		if data == nil or data.pendingMatch == nil or data.pendingMatch.active ~= true then return { ok = true, code = "OK" } end
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local run = runState ~= nil and runState:GetData() or nil
+		if run ~= nil and run.state ~= "NONE" and run.state ~= "CLAIMED" and type(run.run) == "table"
+			and tostring(run.run.squadId or "") == leagueSquadId then
+			return { ok = true, code = "OK" }
+		end
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local pendingData = pending ~= nil and pending:GetData() or nil
+		for _, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
+			if type(job) == "table" and type(job.snapshot) == "table" and job.snapshot.squadId == leagueSquadId then
+				return { ok = true, code = "OK" }
+			end
+		end
+		return self:AbortMatch(owner, "LOGIN_ENTRY_NOT_STARTED")
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ResolveSettlementTarget(Entity owner, string expectedMode)
 		return _LeagueApplicationSupportLogic:ResolveSettlementTarget(owner, expectedMode)
 	end
@@ -432,6 +415,16 @@ script LeagueApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SettleAutoMatch(Entity owner, string jobId, table autoJob, string clientActionId)
 		-- Scores one finished auto league dispatch through the shared season advance.
+		local settledDomains = self:ResolveDomains(owner)
+		local settledData = settledDomains ~= nil and settledDomains.league:GetData() or nil
+		if settledData ~= nil and (settledData.pendingMatch == nil or settledData.pendingMatch.active ~= true)
+			and jobId ~= nil and jobId ~= "" and tostring(settledData.lastSettledRunId or "") == jobId
+			and settledDomains.league:HasPendingSettlement(settledData) then
+			-- The terminal auto step already settled this entry; an explicit claim only reads the view.
+			return { ok = true, code = "OK", duplicate = true,
+				league = _LeagueProjectionSupportLogic:BuildLeagueView(settledData, _UtcSchedulePolicyLogic:NowUtcMs(),
+					_LeagueApplicationSupportLogic:ResolveProfile(settledDomains)) }
+		end
 		local target = self:ResolveSettlementTarget(owner, "AUTO")
 		if not target.ok then
 			return target.answer

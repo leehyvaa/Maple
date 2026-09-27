@@ -55,6 +55,30 @@ script LiveOpsJournalStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table WriteBatch(Entity owner, table values, table journal, string reason)
+		-- Periodic dirty flush of already-committed in-memory state: one non-transactional tagged batch
+		-- (credit x1). Every value is a full idempotent document, so a partial failure is simply retried.
+		local tagged={}
+		local count=1
+		for key, value in pairs(values) do
+			if key ~= journal.key then
+				local tag = string.sub(key, 1, 14) == "opsreceipt:v1:" and "opsreceipt" or ""
+				tagged[DataStorageKeyInfo(key, "", tag)] = value
+				count = count + 1
+			end
+		end
+		if count>20 then return {code=-1,keys={}} end
+		tagged[DataStorageKeyInfo(journal.key,"","opsjournal")]=journal.raw
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("PLAYER_DIRTY","BatchSetByInfoAndWait",tagged,0,reason,1) end)
+		local code,saved=_DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):BatchSetByInfoAndWait(tagged)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		local keys={}
+		if saved~=nil then for i=1,#saved do table.insert(keys,saved[i].Key) end end
+		return {code=code,keys=keys}
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Write(Entity owner, table values, table journal, string reason)
 		-- Preserve native atomicity and expose normalized ACK keys to the existing save coordinator.
 		local tagged={}
@@ -143,9 +167,10 @@ script LiveOpsJournalStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
-		-- A 60-second bounded archive worker observes MSW users without claiming connection ownership.
+		-- A 5-minute bounded archive worker observes MSW users without claiming connection ownership
+		-- (two list reads per tick; the slower cadence keeps it off the per-minute credit budget).
 		self._T.archiveAge=(self._T.archiveAge or 0)+delta
-		if self._T.archiveAge<60 or self._T.busy then return end
+		if self._T.archiveAge<300 or self._T.busy then return end
 		self._T.archiveAge=0
 		if _LiveOpsTransportStorageLogic:Configuration().enabled~=true then return end
 		self._T.busy=true

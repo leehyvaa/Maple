@@ -60,7 +60,7 @@ tests/
 
 계정 묶음은 `storage/account_layout_regression.py`(무손실·크기·ACK), `storage/account_layout_lifecycle_regression.py`(실제 저장 수명·dirty 격리·원본 복구), `storage/account_layout_migration_regression.py`(구형 변환·timeout·재접속)로 검사한다. 긴 bootstrap 검사는 파일별 180초 제한을 지키도록 수명과 변환 사례로 분리한다.
 
-기존 `storage/exploration_journal_checkpoint_regression.py`·`storage/exploration_journal_codec_regression.py`·`storage/settlement_injury_order_regression.py`도 핵심 저장 검사에 등록했다. 저널의 체크포인트·무손실 코덱과 정산 부상 순서 계약을 검사하며, 이번 등록에서 테스트 본문은 바꾸지 않았다.
+`storage/exploration_journal_codec_regression.py`·`storage/settlement_injury_order_regression.py`는 핵심 저장 검사에 등록되어 있다. 자동 보관 원문의 무손실 코덱과 정산 부상 순서 계약을 검사한다.
 
 ## 실행 명령
 
@@ -97,8 +97,6 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 `exploration/combat_death_presentation_regression.py`는 같은 기존 작업의 동시 사망·일시정지·skip·중복 종료·화면 종료 수명 회귀를 포함한다. 두 파일의 구현이나 assertion은 DB 도구 등록 과정에서 변경하지 않았다.
 `exploration/combat_impact_timing_regression.py`는 충돌 시점과 확정 피해·사망·END의 순서, 배속·일시정지·skip 경계를 검사한다. 기존 테스트 구현은 보존하고 실행 목록만 연결했다.
 
-`exploration/live_auto_step_budget_regression.py`는 일반 자동 탐험의 기존 단계 상한을 일괄 시뮬레이션과 같은 종료 경계로 처리하는 핵심 회귀다. 마지막 전투 확인·체크포인트 저장·원자 commit 성공 전에는 정산 가능 상태를 공개하지 않으며, hard failure와 no-progress guard는 유지한다. 정책 scalar와 단일 step은 명시적 host fixture이고 실제 CSV 96단계 연결 검증은 별도 실행한다.
-
 `exploration/exploration_command_boundary_regression.py`는 수동·자동 탐험 명령/인자 길이 경계와 거절 시 부작용 방지를 검사한다. `ui/operator_state_ownership_regression.py`는 운영 작업 의도가 화면 전환과 지연 응답 뒤에도 같은 요청 ID를 유지하는지 검사한다. 두 검사는 호스트 포트 기반이며 Maker 화면·실계정 저장 검증이 아니다.
 
 ## 기능별 목록
@@ -119,27 +117,20 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 ### 저장·로그인·요청 수명 — `storage`
 
-탐험 체크포인트 변경은 `exploration_buffered_checkpoint_regression.py`,
-`manual_buffered_replay_regression.py`, `auto_archive_replay_reuse_regression.py`에서
-메모리 진행·서버 메모리 폐기 후 저장본 복원·일반/종료/금전 저장 경계·재시도·전환 예약·
-백업 참조·원문 재사용·보존 만료를 검증한다. 네이티브 I/O와 명시된 스케줄러/owner ACK는
-호스트 포트이므로 Maker 실행 및 게시 크레딧 잔액 관측과 구분한다.
+탐험 진행은 서버 메모리 전용 runtime(`EPHEMERAL_RUN_V1`)만 사용한다. 구형 체크포인트·저널·리플레이
+세그먼트 writer와 그 회귀는 2026-09-28 제거했고, 신형 헤더·정산 초안·퇴장/로그인 정리는
+`ephemeral_exploration_stage3_regression.py`, 자동 보관 원문 재사용은 `auto_archive_replay_reuse_regression.py`가
+검증한다. 네이티브 I/O와 명시된 스케줄러/owner ACK는 호스트 포트이므로 Maker 실행 및 게시 크레딧 잔액 관측과 구분한다.
 
-`exploration_run_records_regression.py`는 의사결정·완료 리플레이의 무손실 분리와
-8구간/청크 경계, 본문 누락·다른 job, 응답 유실, writer 롤백, 백업·수동 인계를 검사한다.
-완료 inline 본문의 비용 조건부 외부화와 미게시 정리/불확실 owner 보존도 포함한다.
 `fact_outbox_working_copy_regression.py`는 원본 재화·퀘스트·업적·outbox의 단일 commit,
 실패 시 전체 복원, 재시도 후 중복 적용 방지와 참여자 누락 거절을 함께 검증한다.
 
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
 | [liveops_analytics_queue_regression.py](storage/liveops_analytics_queue_regression.py) | 기능 | 실제 분석 이벤트 생산자·전송 로직→실제 SQLite 수집기의 분할 배치 ID·ACK 유실 재시도·HTTP 대기 중 신규 사건 보존·전체 UTF-8 64KiB 경계·만료 바이트 회수·시도 한도; native HTTP/clock은 명시적 포트이며 외부 전송·Maker 실행 없음 |
-| [live_inline_checkpoint_credit_regression.py](storage/live_inline_checkpoint_credit_regression.py) | 핵심 | PendingJobs 안의 정확한 inline 원문/신원/크기, 전투·ACK·cold reconnect·불확실한 저장 보호, 다른 작업으로 인한 외부화·dirty/세대, owner 미제출 본문 정리와 native 제출 보존, 전환 예약 Batch·실제 인계 Transact·반복 예약 no-op·최종 크기 비교; native와 일부 스케줄러/수집은 포트 |
 | [live_release_safety_regression.py](storage/live_release_safety_regression.py) | 핵심 | 별도 출시 보호 작업의 운영 플래그·미래 schema·누락 도메인·불변 backup graph·session ownership; native 저장은 포트이며 실제 세션 수명 보장은 별도 |
-| [active_run_codec_credit_regression.py](storage/active_run_codec_credit_regression.py) | 핵심 | 과거 v4 호환 표본과 현재 v5 후보의 무손실 3→2크레딧 경계, 기존 v2/v3/v4 사전 불변·손상 거절·reader-first 기본 비활성 및 rollback 재작성 반복 방지; native JSON/IO와 입력 일부는 포트 |
 | [account_packed_credit_regression.py](storage/account_packed_credit_regression.py) | 핵심 | 계정 세 도메인의 기존 wire 완전 복원·Writer 중단·도메인/schema/중첩/손상 거부·4K 비용 선택; native JSON/IO는 포트 |
 | [record_shape_codec_regression.py](storage/record_shape_codec_regression.py) | 핵심 | 불변 기록의 모든 필드·숫자 표기·빈 배열/객체·null 보존, Writer 중단과 손상 사전/참조/출력 상한 거부; native JSON/IO는 포트 |
-| [replay_segment_credit_regression.py](storage/replay_segment_credit_regression.py) | 핵심 | 실제 전투 출력·동결 세션의 구간/중복 본문 저장과 기존 누적 저장 비교, 상태/공개 DTO·8청크·단일 배치 재접속, 부분 ACK/순서/손상/컴팩션/인계/reader 롤백, 마지막 전투의 정확한 재사용·독립 복원·불일치 보존과 삭제 ACK; 스케줄러·일부 계정 의미·native IO/JSON은 포트 |
 | [storage_credit_observation_regression.py](storage/storage_credit_observation_regression.py) | 핵심 | 실제 진단 helper의 키별 UTF-8 바이트·4,000B 경계·Transact 2배·부재 키/페이지 추정, 비식별·128개 버킷 한도·generation 재설정과 계측 예외 격리; native JSON/clock/IO는 포트 |
 | [storage_credit_observation_gaps_regression.py](storage/storage_credit_observation_gaps_regression.py) | 핵심 | 문의 quota·분할 조회·실제 삭제 키/메서드, 우편 선출, 운영 목록 다음 페이지·요약·감사·영수증의 관측 누락과 삭제 전 읽기 실패의 가짜 삭제 방지; 계측 예외 시 기존 I/O 결과·호출 수 보존, native IO/clock/page는 포트 |
 | [storage_credit_integration_regression.py](storage/storage_credit_integration_regression.py) | 핵심 | 실제 bootstrap의 페이지 호출 수·26키/부재/실패·교차 요청 격리, 유료 영수증 포함 최종 바이트, 검토된 7종 단일 키 Batch/다중·유료 Transact 분리와 불완전 ACK·generation·UoW/불확실 저장 차단, Increase 포함 native I/O 관측 연결; native JSON/IO/entity/catalog는 포트 |
@@ -157,7 +148,6 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
 | [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
 | [tagged_archive_read_regression.py](storage/tagged_archive_read_regression.py) | 핵심 | 완료 기록 태그 저장·cold 조회, 같은 키 Get 대체·부분/불확실 저장·손상·기존 형식·삭제 재시도 |
-| [checkpoint_decode_failure_regression.py](storage/checkpoint_decode_failure_regression.py) | 핵심 | 실제 Payload/TextKey/CSV 별칭 검증과 JSON 해석 예외의 조회 실패 반환, 진행·리플레이·상세 기록의 캐시/참조/본문 보존 및 정상 재조회; native JSON·IO는 포트 |
 | [auto_archive_detail_binding_regression.py](storage/auto_archive_detail_binding_regression.py) | 핵심 | 실제 정산 응답의 작업 ID/키 결합, 비테이블 참조와 삭제 접두사/청크 수 검증, 정상·nil 경계·원문/무관한 키 보존·출정 호환; native JSON·IO는 포트 |
 | [auto_archive_retention_reference_regression.py](storage/auto_archive_retention_reference_regression.py) | 핵심 | ACK와 같은 UoW의 보존 참조·실패 복원·중복 no-op·원래 만료 전 본문 보존·현재 작업 pin·1건/호출 정리·소진/청크 실패 후 참조 유지·잘못된 manifest 삭제 거절; 실제 Load/Save/Delete 경계로 삭제 후 owner 저장 실패와 `(0,nil)`/`1000002` 부재 재시도, 빈 값·손상·조회 실패 시 참조 보존 검증; 완료된 입력과 native I/O는 명시적 시험 포트 |
 | [manual_replay_identity_regression.py](storage/manual_replay_identity_regression.py) | 기능 | 실제 아카이브 저장·조회·배치 지문의 요청 runId 결합, 인계 BuildRun의 auto: ID 호환·잘못된 ID/다른 기록 거절·사용자별 원문 보존; native JSON·IO는 포트 |
@@ -240,15 +230,9 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [hidden_boss_collision_regression.py](exploration/hidden_boss_collision_regression.py) | 핵심 | 히든 보스의 NPC 충돌 전투 연결, 입력된 전투 결과의 대원·보스 HP 반영, 기존 조우 보존·처치 후 중단·양방향 오류 전달; 전투 완료는 포트 |
 | [dimensional_boss_step_regression.py](exploration/dimensional_boss_step_regression.py) | 핵심 | 차원 보스 예약 이동→전투→상위 진행의 오류 전달, 정상 승패·자동 플레이어·수동 재생 대기·기존 조우 보존; 전투 완료는 포트, 최초 출현은 범위 밖 |
 | [dimensional_spawn_failure_regression.py](exploration/dimensional_spawn_failure_regression.py) | 핵심 | 최초 소환 충돌→틱/게이지/행동 선택 및 명령 후 환경 갱신의 오류 전달, 실패 복사본 미게시·자동 step 중단·정상 소환/승패/재생 대기·현재 풀이 없는 동결 던전 참조; 전투 완료·날씨/시계는 포트 |
-| [minigame_persistence_regression.py](exploration/minigame_persistence_regression.py) | 핵심 | 미니게임 결과 저장·재시도 |
 | [node_claim_rehydration_regression.py](exploration/node_claim_rehydration_regression.py) | 핵심 | 실제 직렬화·재수화 후 준비 표식의 버전 검증, 단계 전환의 고정 토큰·침식 후 전투 점유 보존, 구버전 무효 점유 정리·미지원 버전 거절·실패 사본 미게시 |
-| [frozen_session_schema_regression.py](exploration/frozen_session_schema_regression.py) | 핵심 | 실제 동결 입력·스키마 거절·초기 저장 연결, 표시 메타데이터/조우 참조 검증, 출정 UoW의 에너지 복원·실패 후 새 작업/참조 재시도·정상 재수화; native 저장은 포트 |
 | [manual_command_response_regression.py](exploration/manual_command_response_regression.py) | 핵심 | 탐험 명령 응답·확정 전투 저장·재접속/중복 ACK |
-| [live_auto_checkpoint_regression.py](exploration/live_auto_checkpoint_regression.py) | 핵심 | 자동 행동 저장·전투 확인·수동 인계 |
-| [live_auto_session_validation_regression.py](exploration/live_auto_session_validation_regression.py) | 핵심 | 저장 세션의 필수 집계·진행 카운터 검증, 캐시·다음 행동 이전 거절, 정상 재조회·분리 복사본·리플레이 상세 실패 후 이전 캐시 보존 |
-| [live_auto_bag_rewards_regression.py](exploration/live_auto_bag_rewards_regression.py) | 핵심 | 자동 처치·이벤트 직후 가방 적립, 저장 실패·재접속·기존 진행 복구, 인계·최종 정산의 화물 보존 |
 | [cargo_plunder_parity_regression.py](exploration/cargo_plunder_parity_regression.py) | 핵심 | 실제 획득 가방에 대한 공통 약탈 계획·이전·수량 보존, 재료·AI/NPC 획득, 실패 복원과 과거 약탈 아이템 재생성 방지, 복구 전후 job/run 식별자·재접속 재시도 불변성 |
-| [takeover_cancel_regression.py](exploration/takeover_cancel_regression.py) | 핵심 | 자동 인계 취소 우회 차단·최초 수동 취소/복구 환불·저장 실패 재시도 |
 | [combat_feedback_regression.py](exploration/combat_feedback_regression.py) | 기능 | 기존 체력 지연 표시·입력 대기·제한된 화면 흔들림 검사 |
 | [combat_healing_presentation_regression.py](exploration/combat_healing_presentation_regression.py) | 기능 | 기존 회복 표시의 중첩·수명·피해 표시 정책 보존 검사 |
 | [combat_outcome_presentation_regression.py](exploration/combat_outcome_presentation_regression.py) | 기능 | 기존 전투 종료·확정 부상 투영·결과 전달 검사 |

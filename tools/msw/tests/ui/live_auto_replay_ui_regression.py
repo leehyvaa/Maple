@@ -70,12 +70,15 @@ class LiveReplayUIRegression(unittest.TestCase):
             assert(#requests==0 and live.DeferredAcknowledgement=='')
         ''')
 
-    def test_bootstrap_preserves_replay_route_across_repeated_hud_results(self):
+    def test_bootstrap_no_longer_auto_resumes_a_committed_battle(self):
+        # Dungeon session resume was removed: the live-auto UI no longer exposes
+        # ResumeCommittedBattle, so bootstrap Load cannot re-open a committed replay.
+        # The Headquarters Load path now only calls _IllustratedLoadingLogic:Complete('STARTUP', ...).
         self.lua.execute('''
-            assert(live:ResumeCommittedBattle({activeRun={run={pendingBattleId='battle',
-                squadId='s',dungeonId='d'}}}))
-            assert(live:ResumeCommittedBattle({gold=1}))
-            assert(#completions==1 and completions[1].action=='OPEN_MANUAL')
+            assert(live.ResumeCommittedBattle==nil,'ResumeCommittedBattle must stay removed')
+            _IllustratedLoadingLogic:Complete('STARTUP','STARTUP','','')
+            assert(#routes==0 and #requests==0)
+            assert(#completions==1 and completions[1].action=='' and completions[1].payload=='')
         ''')
 
     def test_hidden_map_does_not_advance(self):

@@ -2,24 +2,11 @@
 script PlayerSaveCoordinatorComponent extends Component
 
 	property boolean BufferExplorationEnabled = true
-	property number ExplorationCheckpointIntervalSeconds = 30
-
-	@ExecSpace("ServerOnly")
-	method void SaveExplorationCheckpoint()
-		-- Timed saves share the business/leave write guard; unchanged exploration costs nothing.
-		if self.Closing or self.OperationInProgress or self.WriteInProgress then return end
-		for _, key in ipairs(self:GetDirtyKeys()) do
-			if key == _PersistenceDomainRegistryLogic.ActiveRunKey
-				or key == _PersistenceDomainRegistryLogic.PendingJobsKey then
-				self:SaveDirtySerialized("EXPLORATION_CHECKPOINT")
-				return
-			end
-		end
-	end
 
 	@ExecSpace("ServerOnly")
 	method table IncludeBufferedExploration(table keys)
 		-- A business receipt cannot become durable while its preceding exploration remains only in RAM.
+		-- Ephemeral headers are small; dragging them into a receipt commit is cheap and keeps the order.
 		local result, seen = {}, {}
 		for _, key in ipairs(keys or {}) do table.insert(result, key); seen[key] = true end
 		for _, key in ipairs(self:GetDirtyKeys()) do
@@ -82,6 +69,7 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table FenceEphemeralTerminalsOnLeave()
 		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		---@type PendingJobComponent
 		local pending = self.Entity:GetComponent("script.PendingJobComponent")
 		if runState == nil or pending == nil then return { ok = true, changed = false } end
 		local work = _PersistenceUnitOfWorkLogic:Begin(self.Entity, {
@@ -104,7 +92,9 @@ script PlayerSaveCoordinatorComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method void TrySettleFencedEphemeralRuns(table fenced)
+	method void TrySettleFencedEphemeralRuns(table fenced, table leaveHooks)
+		-- leaveHooks (optional, from the application layer) receive the settled runs so league scoring
+		-- stays out of persistence (no persistence -> League dependency).
 		if fenced == nil or not fenced.ok then return end
 		local player = self.Entity.PlayerComponent
 		if player == nil then return end
@@ -115,6 +105,8 @@ script PlayerSaveCoordinatorComponent extends Component
 			if not result.ok then
 				log_warning("DE-EPHEMERAL LEAVE_MANUAL_SETTLEMENT_DEFERRED run=" .. tostring(manual.runId)
 					.. " code=" .. tostring(result.code))
+			elseif leaveHooks ~= nil and leaveHooks.manualSettled ~= nil then
+				leaveHooks.manualSettled(manual.runId)
 			end
 		end
 		for _, item in ipairs(fenced.auto ~= nil and (fenced.auto.fenced or {}) or {}) do
@@ -123,13 +115,20 @@ script PlayerSaveCoordinatorComponent extends Component
 			if not result.ok then
 				log_warning("DE-EPHEMERAL LEAVE_AUTO_SETTLEMENT_DEFERRED run=" .. tostring(item.jobId)
 					.. " code=" .. tostring(result.code))
+			elseif leaveHooks ~= nil and leaveHooks.autoSettled ~= nil then
+				local claimed = type(result.payloadJson) == "string" and result.payloadJson ~= ""
+					and _HttpService:JSONDecode(result.payloadJson) or nil
+				if type(claimed) == "table" and type(claimed.job) == "table" then
+					leaveHooks.autoSettled(item.jobId, claimed.job)
+				end
 			end
 		end
 	end
 
 	@ExecSpace("ServerOnly")
-	method table AbandonEphemeralActiveOnLeave()
+	method table AbandonEphemeralActiveOnLeave(table leaveHooks)
 		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		---@type PendingJobComponent
 		local pending = self.Entity:GetComponent("script.PendingJobComponent")
 		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
 		if runState == nil or pending == nil or characters == nil then return { ok = true, changed = false } end
@@ -144,12 +143,27 @@ script PlayerSaveCoordinatorComponent extends Component
 			local auto = _PendingJobSupportLogic:SupportPrepareEphemeralDisconnectAbandon(pending)
 		if not auto.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return auto end
 		if manual.changed and manual.runId ~= nil and manual.runId ~= "" then characters:ClearRunLock(manual.runId) end
+		for _, item in ipairs(auto.removed or {}) do
+			if item.legacy == true and (item.jobId or "") ~= "" then characters:ClearRunLock(item.jobId) end
+		end
 		if manual.changed or auto.changed then
+			-- Leave must reach storage in ONE call: the abandon rides the single USER_LEAVE dirty flush with
+			-- every other deferred domain (rewards, energy, history). A second write can be cut off when the
+			-- server tears the player down, which would drop earlier deferred rewards.
 			local committed = _PersistenceUnitOfWorkLogic:Commit(work,
-				{ reason = "EPHEMERAL_LEAVE_ABANDON", forceSave = false })
+				{ reason = "EPHEMERAL_LEAVE_ABANDON", forceSave = false,
+					deferKeys = { _PersistenceDomainRegistryLogic.ActiveRunKey, _PersistenceDomainRegistryLogic.PendingJobsKey,
+						_PersistenceDomainRegistryLogic.CharactersKey } })
 			if not committed.ok then return committed end
 			if manual.changed then runState:FinalizeEphemeralAbandon(manual.runId) end
 				for _, item in ipairs(auto.removed or {}) do _PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending, item.jobId) end
+			-- A lost league entry is scored by the injected hook; its league domain rides the same leave flush.
+			if leaveHooks ~= nil and leaveHooks.abandoned ~= nil then
+				local league = leaveHooks.abandoned(manual, auto)
+				if type(league) == "table" and not league.ok then
+					log_warning("DE-LEAGUE LEAVE_ENTRY_RESOLVE_FAILED code=" .. tostring(league.code))
+				end
+			end
 		else
 			_PersistenceUnitOfWorkLogic:Rollback(work)
 		end
@@ -157,7 +171,7 @@ script PlayerSaveCoordinatorComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean FlushOnLeave()
+	method boolean FlushOnLeave(table leaveHooks)
 		-- Reject new work, drain an in-flight operation/write, then recollect every dirty domain.
 		local playerEntity = self.Entity
 		self.Closing = true
@@ -184,8 +198,8 @@ script PlayerSaveCoordinatorComponent extends Component
 			log_error("DE-EPHEMERAL LEAVE_TERMINAL_FENCE_FAILED code=" .. tostring(fenced.code))
 			return false
 		end
-		self:TrySettleFencedEphemeralRuns(fenced)
-		local abandoned = self:AbandonEphemeralActiveOnLeave()
+		self:TrySettleFencedEphemeralRuns(fenced, leaveHooks)
+		local abandoned = self:AbandonEphemeralActiveOnLeave(leaveHooks)
 		if not abandoned.ok then
 			if manager ~= nil then manager:BlockUnsafeSaves("EPHEMERAL_LEAVE_ABANDON_FAILED") end
 			log_error("DE-EPHEMERAL LEAVE_ABANDON_FAILED code=" .. tostring(abandoned.code))
@@ -428,29 +442,8 @@ script PlayerSaveCoordinatorComponent extends Component
 				end
 			end
 		end
-		for _, key in ipairs(keys) do
-			if key == _PersistenceDomainRegistryLogic.PendingJobsKey then
-				local pending = self.Entity:GetComponent("script.PendingJobComponent")
-				if pending ~= nil and pending.PrepareInlineCheckpointsForPersistence ~= nil then
-					local prepared = pending:PrepareInlineCheckpointsForPersistence()
-					if prepared.ok and compactSettled then
-						local completed, compacted = pcall(function() return pending:PrepareSettledInline(prepared) end)
-						if not completed or not compacted.ok then
-							pending:DiscardInlinePreparation(prepared)
-							if not completed then error(compacted) end
-							return compacted
-						end
-					end
-					if not prepared.ok then
-						log_warning("DE-PERSIST INLINE_PREPARE_FAILED code=" .. tostring(prepared.code))
-						return prepared
-					end
-					prepared.target = pending
-					return prepared
-				end
-				break
-			end
-		end
+		-- Live-auto exploration is ephemeral: only a small header persists, so PendingJobs has no
+		-- inline checkpoint to materialize before a save. ActiveRun battle-replay flushing above stays.
 		return { ok = true }
 	end
 
@@ -564,7 +557,8 @@ script PlayerSaveCoordinatorComponent extends Component
 			report.totalBytes=report.totalBytes+#journal.raw
 			report.byKey=report.byKey..",opsjournal="..tostring(#journal.raw)
 		end
-		local storageMethod = singleKeyBatch and "BatchSetAndWait" or "TransactSetByInfoAndWait"
+		local storageMethod = singleKeyBatch and "BatchSetAndWait"
+			or (string.sub(reason or "", 1, 8) == "PERIODIC" and "BatchSetByInfoAndWait" or "TransactSetByInfoAndWait")
 		log("DE-PH3 ATOMIC_SAVE_ATTEMPT reason=" .. reason .. " bytes=" .. tostring(report.totalBytes)
 			.. " byKey=" .. report.byKey .. " method=" .. storageMethod)
 		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
@@ -580,10 +574,26 @@ script PlayerSaveCoordinatorComponent extends Component
 			code,successKeys=storage:BatchSetAndWait(values)
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation,code,"") end)
 		else
+			-- The periodic flush only persists state that was already committed in memory; it does not need
+			-- a native transaction (credit x2). Business commits keep TransactSetByInfo.
+			local periodicFlush = string.sub(reason or "", 1, 8) == "PERIODIC"
 			local journalResult = _LiveOpsJournalStorageLogic ~= nil
-				and _LiveOpsJournalStorageLogic:Write(self.Entity, values, journal, reason)
+				and (periodicFlush and _LiveOpsJournalStorageLogic:WriteBatch(self.Entity, values, journal, reason)
+					or _LiveOpsJournalStorageLogic:Write(self.Entity, values, journal, reason))
 				or { code = 0, keys = committedKeys }
 			code, successKeys = journalResult.code, journalResult.keys
+		end
+		if string.sub(reason or "", 1, 8) == "PERIODIC" and not singleKeyBatch
+			and (code == 1000006 or code == 1000005 or code == 1000003 or code == 1000002) then
+			-- A non-transactional periodic batch reports exactly which full documents landed. Acknowledge
+			-- those, keep the rest dirty for the next flush, and do not freeze the session's later saves.
+			if code == 1000006 and successKeys ~= nil then
+				local landed = _PersistenceAccountLayoutLogic:Acknowledge(self._T.accountLayout, physical, successKeys)
+				self:AcknowledgeSaved(landed, savedGenerations)
+				if _MasterDataValueLogic:ContainsEveryKey(successKeys, { journal.key }) then self._T.liveOpsBalances = journal.balances end
+			end
+			log_warning("DE-PH3 PERIODIC_BATCH_PARTIAL reason=" .. reason .. " code=" .. tostring(code))
+			return false
 		end
 		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, committedKeys) then
 			log_error("DE-PH3 ATOMIC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
@@ -604,9 +614,6 @@ script PlayerSaveCoordinatorComponent extends Component
 			.. tostring(self:IsDirty()))
 		return true
 		end)
-		if not ownerAttempted and inlinePreparation.target ~= nil then
-			inlinePreparation.target:DiscardInlinePreparation(inlinePreparation)
-		end
 		if not completed then error(result) end
 		return result
 	end
@@ -684,9 +691,6 @@ script PlayerSaveCoordinatorComponent extends Component
 		log("DE-PH3 BATCH_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys))
 		return true
 		end)
-		if not ownerAttempted and inlinePreparation.target ~= nil then
-			inlinePreparation.target:DiscardInlinePreparation(inlinePreparation)
-		end
 		if not completed then error(result) end
 		return result
 	end
@@ -697,9 +701,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		for index = 1, #(successKeys or {}) do
 			local key = successKeys[index]
 			if generations[key] == self.DomainGenerations[key] then
-				if key == _PersistenceDomainRegistryLogic.PendingJobsKey and prepared.target ~= nil and prepared.buffered ~= nil then
-					prepared.target:ConfirmBufferedCheckpoints(prepared)
-				elseif key == _PersistenceDomainRegistryLogic.ActiveRunKey then
+				if key == _PersistenceDomainRegistryLogic.ActiveRunKey then
 					local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
 					if runState ~= nil and runState._T ~= nil and runState._T.retiredBattleReplayKeys ~= nil then
 						_ExplorationBattleReplayPersistenceLogic:DeleteRetired(self.Entity)

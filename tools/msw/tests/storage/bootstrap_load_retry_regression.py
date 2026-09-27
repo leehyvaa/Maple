@@ -398,8 +398,8 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                 assert(rewrite_manager.LoadComplete and rewrite_manager.LoadSucceeded and rewrite_manager.RequestReady)
                 assert(not rewrite_manager.IsLoading and rewrite_manager.LoadRetryTimerId==0)
                 assert(rewrite_hooks==#_AccountLoginHookRegistryLogic.RequiredHookIds)
-                assert(#rewrite_timers==2 and rewrite_timers[1].kind=='exploration'
-                    and rewrite_timers[2].kind=='autosave')
+                -- The 30s exploration checkpoint timer was removed with the legacy writer; only autosave remains.
+                assert(#rewrite_timers==1 and rewrite_timers[1].kind=='autosave')
                 assert(_GameRequestBridgeSupportLogic:AuthorizeRead(rewrite_bridge,'rewrite-user',
                     'rewrite-read-002')=='OK')
                 assert(_HttpService:JSONDecode(rewrite_durable.RunHistory).storageCodec=='RUN_HISTORY_ROWS_1')

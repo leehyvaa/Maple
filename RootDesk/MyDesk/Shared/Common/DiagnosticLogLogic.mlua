@@ -139,6 +139,10 @@ script DiagnosticLogLogic extends Logic
 		if spec == nil then return nil end
 		local site = self.StorageMetricSites[siteId] == true and siteId or "OTHER"
 		local category = self.StorageMetricReasons[reason or ""] == true and reason or "OTHER"
+		-- Unlisted but well-formed persistence reasons stay visible (bucket cap still bounds cardinality).
+		if category == "OTHER" and type(reason) == "string" and #reason <= 40 and string.match(reason, "^[A-Z][A-Z0-9_]*$") ~= nil then
+			category = reason
+		end
 		local now = _UtilLogic.ElapsedSeconds or 0
 		local state = self._T.storageMetricState
 		if state == nil then

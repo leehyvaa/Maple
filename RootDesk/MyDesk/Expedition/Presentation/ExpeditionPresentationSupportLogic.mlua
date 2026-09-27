@@ -52,14 +52,8 @@ script ExpeditionPresentationSupportLogic extends Logic
 				return
 			end
 			view:ApplyResourceHud(snapshot.gold, snapshot.energy, snapshot.wallet)
-			local activeRun = snapshot.activeRun
-			if activeRun ~= nil and activeRun.state == "ACTIVE_WAITING_INPUT" then
-				view.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.002")
-			elseif activeRun ~= nil and activeRun.state == "FINISHED_UNCLAIMED" then
-				view.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.003")
-			else
-				view.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.004")
-			end
+			-- Dungeon sessions are not resumable, so the entry label never offers to continue a run.
+			view.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.004")
 			if view.FormationSquadId ~= "" then
 				view.FormationInitialized = false
 				_ExpeditionFormationPresenterLogic:InitializeFormation(view)
@@ -146,50 +140,6 @@ script ExpeditionPresentationSupportLogic extends Logic
 				ContinueClaimResult()
 			end
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SupportRestoreSavedRun(string sessionKey, table activeRun)
-		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
-		if view == nil then return end
-
-		-- Updates client presentation state for restore saved run.
-		local run = activeRun.run
-		if run == nil or run.runId == nil or run.runId == "" then
-			view:SetUiState("ERROR", "RUN_DATA_INVALID")
-			return
-		end
-		view.CurrentRunId = run.runId
-		view.CurrentRunVersion = activeRun.version
-		view.CurrentNodeId = run.currentNodeId
-		if run.manual ~= nil then
-			_UIScreenStateLogic:Navigate("OPEN_MANUAL",
-				_HttpService:JSONEncode({ dungeonId = run.dungeonId or "DUN_LOW_FOREST",
-				dungeonName = _PresentationCopyCatalogLogic:ContentText(
-					"dungeon", run.dungeonId,
-					run.dungeonName or _PresentationCopyCatalogLogic:Text("ui.expedition.009")) }))
-			log("DE-PRESENTATION MANUAL_RUN_RESUME runId=" .. tostring(run.runId))
-			return
-		end
-		if activeRun.state == "FINISHED_UNCLAIMED" then
-			view.SettlementShown = false
-			view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
-			view.ResultText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.007")
-			view:SetScreen("RESULT")
-			log("DE-PRESENTATION RUN_RESTORED state=FINISHED_UNCLAIMED node=" .. tostring(run.currentNodeId))
-			return
-		end
-		if activeRun.state ~= "ACTIVE_WAITING_INPUT" then
-			view:SetUiState("ERROR", "RUN_STATE_UNSUPPORTED")
-			return
-		end
-		-- An active run without a manual map graph is a pre-map-graph prototype record. The
-		-- 3-node route screen that used to render it is gone, so hand the player back to the
-		-- dispatch screen instead of presenting a dead surface.
-		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
-		log("DE-PRESENTATION LEGACY_RUN_UNSUPPORTED runId=" .. tostring(run.runId)
-			.. " node=" .. tostring(run.currentNodeId)
-			.. " version=" .. tostring(activeRun.version))
 	end
 
 

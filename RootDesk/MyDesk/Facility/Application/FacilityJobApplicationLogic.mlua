@@ -35,7 +35,8 @@ script FacilityJobApplicationLogic extends Logic
 		if payloadChanged and (result.ok or result.mutated) then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = finalizeOptions.reason or "",
-				forceSave = false
+				forceSave = false,
+				deferKeys = finalizeOptions.deferKeys
 			})
 			result.saveOk = committed.ok
 			if not committed.ok then
@@ -108,8 +109,10 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:StartAutoExploration(autoStartRequest)
 		local publicSnapshot = result.publicSnapshot
 		result.publicSnapshot = nil
+			-- Credit budget: the RAM-only job header and its entry charge ride the periodic/leave flush.
 			self:FinalizeUnitOfWork(unitOfWork, result,
-				{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs" })
+				{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs",
+					deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey } })
 			if result.ephemeralToken ~= nil and result.job ~= nil then
 				if result.ok and result.saveOk then
 						if not _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(pending, result.job.jobId, result.ephemeralToken) then
@@ -267,12 +270,6 @@ script FacilityJobApplicationLogic extends Logic
 				if result.ok and result.saveOk == true and ephemeral then
 					_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending, jobId)
 			end
-			if result.ok and result.saveOk == true and before ~= nil and before.jobId == jobId
-				and before.liveCheckpoint ~= nil then
-				local readContext = pending ~= nil and pending:GetCheckpointReadContext(jobId, before.liveCheckpoint) or nil
-				_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, before, readContext)
-				if pending ~= nil then pending:InvalidateCheckpointSession(jobId) end
-		end
 		if result.saveOk == false then
 			result.job = nil
 		end
@@ -301,11 +298,6 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "AUTO_SETTLEMENT_ACK", failureDomain = "PendingJobs" })
-			if result.ok and result.saveOk == true and before ~= nil and before.liveCheckpoint ~= nil then
-				local readContext = pending ~= nil and pending:GetCheckpointReadContext(jobId, before.liveCheckpoint) or nil
-				_LiveExplorationCheckpointStorageLogic:DeleteSession(owner, before, readContext)
-				if pending ~= nil then pending:InvalidateCheckpointSession(jobId) end
-		end
 		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
 		return self:Result(result, payloadJson, 0)
 	end

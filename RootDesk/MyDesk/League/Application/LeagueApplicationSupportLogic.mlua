@@ -118,12 +118,27 @@ script LeagueApplicationSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SettleMatch(Entity owner, string runId, table claimResult, string clientActionId)
+		-- The terminal command settles first; a later explicit claim of the same run is an idempotent view read.
+		local settledDomains = self:ResolveDomains(owner)
+		local settledData = settledDomains ~= nil and settledDomains.league:GetData() or nil
+		if settledData ~= nil and (settledData.pendingMatch == nil or settledData.pendingMatch.active ~= true)
+			and runId ~= nil and runId ~= "" and tostring(settledData.lastSettledRunId or "") == runId
+			and settledDomains.league:HasPendingSettlement(settledData) then
+			return { ok = true, code = "OK", duplicate = true,
+				league = _LeagueProjectionSupportLogic:BuildLeagueView(settledData, _UtcSchedulePolicyLogic:NowUtcMs(),
+					self:ResolveProfile(settledDomains)) }
+		end
 		local target = self:ResolveSettlementTarget(owner, "MANUAL")
 		if not target.ok then
 			return target.answer
 		end
 		local pending = target.data.pendingMatch
-		local runData = target.domains.runState:GetData()
+		local runState = target.domains.runState
+		local runData = runState:GetData()
+		if runState:IsEphemeralHeader(runData) and runData.run.runId == runId then
+			-- The persisted header omits settlement cargo; the claimed runtime keeps it for this session.
+			runData = runState:GetAuthoritativeRunData(runId)
+		end
 		local run = runData ~= nil and runData.run or nil
 		local membersMatch = pending ~= nil and type(pending.memberIds) == "table"
 			and run ~= nil and type(run.memberIds) == "table" and #pending.memberIds == #run.memberIds
@@ -155,6 +170,23 @@ script LeagueApplicationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ForfeitMatch(Entity owner, string reason)
+		-- An entry whose RAM run was lost (disconnect/abandon) scores zero; the spent pass is not refunded,
+		-- so leaving cannot reroll a bad round.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then return self:Failure("LEAGUE_DOMAIN_MISSING") end
+		local data = domains.league:GetData()
+		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
+		if data.pendingMatch == nil or data.pendingMatch.active ~= true then
+			return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" }
+		end
+		local forfeitId = "forfeit:" .. tostring(data.pendingMatch.clientActionId or "")
+		log_warning("DE-LEAGUE MATCH_FORFEIT reason=" .. tostring(reason) .. " entry=" .. forfeitId)
+		return self:ApplyMatchSettlement(domains, data, forfeitId,
+			_LeagueProjectionSupportLogic:BuildRunSummary(nil), forfeitId)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table PreserveClaimedRunBeforeDispatch(Entity owner)
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
 		local runData = runState ~= nil and runState:GetData() or nil
@@ -170,7 +202,11 @@ script LeagueApplicationSupportLogic extends Logic
 		if pending ~= nil and pending.active == true and self:ResolveProgressMode(pending) == "MANUAL"
 			and tostring(run.startActionId or "") == tostring(pending.clientActionId or "") .. "-run" then
 			local recovered = self:SettleMatch(owner, run.runId, {}, runData.lastActionId or "")
-			if not recovered.ok then return recovered end
+			if not recovered.ok then
+				-- The claimed runtime is gone (new session); the entry counts as a scoreless match.
+				recovered = self:ForfeitMatch(owner, "CLAIMED_RUNTIME_LOST")
+				if not recovered.ok then return recovered end
+			end
 			data = league:GetData()
 		end
 		if tostring(data.lastSettledRunId or "") ~= tostring(run.runId or "")

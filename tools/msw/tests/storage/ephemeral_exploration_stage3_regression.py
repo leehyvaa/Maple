@@ -77,6 +77,16 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.lua = self.h.lua
         self.master = self.h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"})
         self.h.load_class("PendingJobSupportLogic", EPHEMERAL_PENDING_SUPPORT_METHODS)
+        # League scoring is exercised by tools/msw/tests/league; these cases only need a no-pending-match port.
+        self.lua.execute(r'''
+        stage3_league_settle_calls = {}
+        _LeagueApplicationLogic = {
+            SettleMatch=function(self, owner, runId) table.insert(stage3_league_settle_calls, 'MANUAL:' .. tostring(runId))
+                return {ok=true, code='LEAGUE_NO_PENDING_MATCH'} end,
+            SettleAutoMatch=function(self, owner, jobId) table.insert(stage3_league_settle_calls, 'AUTO:' .. tostring(jobId))
+                return {ok=true, code='LEAGUE_NO_PENDING_MATCH'} end,
+            ResolveEntryAfterAbandon=function() return {ok=true, code='OK'} end }
+        ''')
 
     def _run_state(self):
         return self.h.load_class("PlayerRunStateComponent", {
@@ -120,6 +130,123 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertNotIn("bagMarker", prepared["headerJson"])
         self.assertTrue(run_state.PublishEphemeralRuntime(run_state, "run-1", prepared["token"]))
         self.assertEqual(run_state.GetEphemeralRuntimeData(run_state, "run-1")["run"]["manual"]["turn"], 9)
+
+    def _install_native_strict_encoder(self):
+        # MSW native JSONEncode throws LEA-3001 UnknownType on an empty table nested in another table
+        # (top-level {} is accepted). Measured in Maker 2026-09-27 (plan §19.10.1).
+        original = self.lua.globals()._HttpService.JSONEncode
+        lua_type = self.lua.globals().type
+
+        def reject_nested_empty(value, depth=0):
+            if lua_type(value) != "table":
+                return
+            entries = list(value.items())
+            if depth > 0 and not entries:
+                raise ValueError("LEA-3001 LuaTableToJsonType.UnknownType")
+            for _, child in entries:
+                reject_nested_empty(child, depth + 1)
+
+        def strict(http, value):
+            reject_nested_empty(value)
+            return original(http, value)
+
+        self.lua.globals()._HttpService.JSONEncode = strict
+
+    def test_login_discards_pre_ephemeral_active_run_and_auto_job(self):
+        # Legacy full ActiveRun bodies and checkpoint auto jobs are no longer playable or resumable.
+        run_state = self._run_state()
+        encode = self.lua.eval("function(v) return _HttpService:JSONEncode(v) end")
+        legacy = self._manual_full_data(state="ACTIVE_WAITING_INPUT", version=12)
+        legacy["run"]["pendingBattle"] = None
+        run_state.RestorePayload(run_state, encode(legacy))
+        cleaned = run_state.PrepareEphemeralDisconnectAbandon(run_state)
+        self.assertTrue(cleaned["ok"])
+        self.assertTrue(cleaned["changed"])
+        self.assertTrue(cleaned["legacy"])
+        self.assertEqual(cleaned["runId"], "run-1")
+        after = run_state.CreateWorkingCopy(run_state)
+        self.assertEqual(after["state"], "NONE")
+        self.assertEqual(after["version"], 13)
+        self.assertEqual(after["lastActionKind"], "LEGACY_RUN_DISCARD")
+        support = self.h.load_class("PendingJobSupportLogic", EPHEMERAL_PENDING_SUPPORT_METHODS)
+        pending_data = self.lua.table_from({
+            "schemaVersion": 1, "dataVersion": 3,
+            "jobs": {"schemaVersion": 1,
+                     "AUTO:squad-1": {"jobId": "auto:legacy", "jobType": "AUTO_EXPLORATION", "state": "RUNNING",
+                                      "liveAuto": True, "liveCheckpoint": {"kind": "LIVE_JOURNAL_V1"},
+                                      "snapshot": {"squadId": "squad-1", "memberIds": ["c1"]}},
+                     "LIFE:1": {"jobId": "JOB_1", "jobType": "HEAL_HEAVY", "state": "RUNNING"}},
+        }, recursive=True)
+        self.lua.globals().stage3_legacy_pending_data = pending_data
+        pending = self.lua.eval('''{
+            CreateWorkingCopy=function(self) return stage3_legacy_pending_data end,
+            ReplaceData=function(self, data) stage3_legacy_pending_data = data end }''')
+        removed = support.SupportPrepareEphemeralDisconnectAbandon(support, pending)
+        self.assertTrue(removed["ok"])
+        self.assertTrue(removed["changed"])
+        self.assertEqual(removed["removed"][1]["jobId"], "auto:legacy")
+        self.assertTrue(removed["removed"][1]["legacy"])
+        jobs = self.lua.globals().stage3_legacy_pending_data["jobs"]
+        self.assertIsNone(jobs["AUTO:squad-1"])
+        self.assertEqual(jobs["LIFE:1"]["jobId"], "JOB_1")
+
+    def test_unit_of_work_defer_keys_mark_dirty_without_immediate_write(self):
+        uow = self.h.load_class("PersistenceUnitOfWorkLogic", {"ChangedEntries", "CanBufferExploration", "Commit", "Rollback"})
+        self.lua.execute(r'''
+        stage3_uow_saved, stage3_uow_dirty = {}, {}
+        _LiveOpsObservationLogic = {ObserveCommit=function() end}
+        _LiveOpsAnalyticsLogic = {ObserveCommit=function() end}
+        stage3_uow_manager = {
+            MarkDomainsDirty=function(self, keys) for _, k in ipairs(keys) do table.insert(stage3_uow_dirty, k) end end,
+            SaveDomainsAtomicAndWait=function(self, keys, reason)
+                for _, k in ipairs(keys) do table.insert(stage3_uow_saved, k) end return true end }
+        function stage3_uow_work()
+            local a = {PayloadJson='new-a', RestorePayload=function(self, v) self.PayloadJson=v end}
+            local b = {PayloadJson='new-b', RestorePayload=function(self, v) self.PayloadJson=v end}
+            return {ok=true, manager=stage3_uow_manager, owner={}, entries={
+                {target=a, domainKey='ActiveRun', payloadJson='old-a'},
+                {target=b, domainKey='Characters', payloadJson='old-b'}}}
+        end
+        ''')
+        partial = uow.Commit(uow, self.lua.eval("stage3_uow_work()"),
+            self.lua.table_from({"reason": "MANUAL_DISPATCH", "deferKeys": ["Characters"]}, recursive=True))
+        self.assertTrue(partial["ok"])
+        self.assertEqual(list(self.lua.globals().stage3_uow_saved.values()), ["ActiveRun"])
+        self.assertEqual(sorted(self.lua.globals().stage3_uow_dirty.values()), ["ActiveRun", "Characters"])
+        self.lua.execute("stage3_uow_saved, stage3_uow_dirty = {}, {}")
+        deferred = uow.Commit(uow, self.lua.eval("stage3_uow_work()"),
+            self.lua.table_from({"reason": "SETTLEMENT_ACK", "deferKeys": ["ActiveRun", "Characters"]}, recursive=True))
+        self.assertTrue(deferred["ok"])
+        self.assertTrue(deferred["deferred"])
+        self.assertEqual(len(list(self.lua.globals().stage3_uow_saved.values())), 0)
+        self.assertEqual(len(list(self.lua.globals().stage3_uow_dirty.values())), 2)
+        # A paid receipt never defers: it must reach its receipt-bound atomic save.
+        self.lua.execute('''stage3_uow_saved = {}
+            stage3_uow_manager.SavePaidCrystalAndWait=function(self, keys) for _, k in ipairs(keys) do table.insert(stage3_uow_saved, k) end return true end''')
+        paid = uow.Commit(uow, self.lua.eval("stage3_uow_work()"),
+            self.lua.table_from({"reason": "PAID", "deferKeys": ["ActiveRun", "Characters"], "paidReceipt": {"id": "r"}}, recursive=True))
+        self.assertTrue(paid["ok"])
+        self.assertEqual(sorted(self.lua.globals().stage3_uow_saved.values()), ["ActiveRun", "Characters"])
+
+    def test_manual_header_encodes_with_native_strict_encoder(self):
+        self._install_native_strict_encoder()
+        run_state = self._run_state()
+        full = self._manual_full_data()
+        full["run"]["pendingBattle"] = None
+        prepared = run_state.PrepareEphemeralRuntime(run_state, full, "MANUAL", "MANUAL", "", 1)
+        self.assertTrue(prepared["ok"])
+        run = prepared["header"]["run"]
+        self.assertIsNone(run["resultReport"])
+        self.assertEqual(run["combat"]["status"], "PENDING")
+        # Terminal header with empty combat/report/settlement facts must also encode.
+        terminal = self._manual_full_data(state="FINISHED_UNCLAIMED", version=9)
+        terminal["run"]["pendingBattle"] = None
+        terminal["run"]["combat"] = self.lua.table()
+        terminal["run"]["resultReport"] = self.lua.table()
+        terminal["run"]["settlement"] = self.lua.table_from({"state": "COMPLETE", "reportFacts": self.lua.table()})
+        header = run_state.BuildEphemeralHeader(run_state, terminal, "MANUAL", "MANUAL", "", 1)
+        encoded = self.lua.globals()._HttpService.JSONEncode(self.lua.globals()._HttpService, header)
+        self.assertIn('"storageModel":"EPHEMERAL_RUN_V1"', encoded)
 
     def test_disconnect_abandons_active_manual_but_preserves_terminal_draft(self):
         run_state = self._run_state()
@@ -298,9 +425,6 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.lua.execute(r'''
         stage3_dispatch_archive_calls=0
         stage3_dispatch_checkpoint_calls=0
-        _OperationalFlagLogic={IsFeatureEnabled=function(self,key)
-            return key=='EPHEMERAL_EXPLORATION_WRITER'
-        end}
         _SharedEndgameStorageLogic={SaveUserJson=function()
             stage3_dispatch_archive_calls=stage3_dispatch_archive_calls+1
             return {ok=true,code='OK'}
@@ -351,74 +475,50 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertIsNone(header["liveCheckpoint"])
         self.assertNotIn("ram-only", result["payloadJson"])
 
-    def test_writer_off_and_league_keep_legacy_checkpoint_writer(self):
-        for label, flag_enabled, squad_id in (
-                ("writer-off", False, "squad-1"),
-                ("league", True, "squad-league")):
-            with self.subTest(label=label):
-                h = create_harness()
-                lua = h.lua
-                h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"})
-                pending = h.load_class("PendingJobComponent", {
-                    "AutoJobKey", "NormalizeAppliedOperations", "MarkAppliedOperation",
-                    "EnsureEphemeralAutoRuntimeState", "BuildEphemeralAutoHeader", "PrepareEphemeralAutoRuntime",
-                })
-                support = h.load_class("PendingJobSupportLogic", {"SupportPersistAutoJob"})
-                lua.globals().stage3_pending_legacy = pending
-                lua.globals().stage3_flag_enabled = flag_enabled
-                lua.execute(r'''
-                stage3_legacy_init_calls=0
-                stage3_legacy_publish_calls=0
-                _OperationalFlagLogic={IsFeatureEnabled=function() return stage3_flag_enabled end}
-                _PersistenceRuntimePolicyCatalogLogic={GetInteger=function() return 64 end}
-                _SharedEndgameStorageLogic={SaveUserJson=function() error('journal path should embed dispatch') end}
-                _LiveExplorationCheckpointStorageLogic={
-                    CanStartJournal=function() return true end,
-                    InitializeSession=function(self,owner,job,frozen,session)
-                        stage3_legacy_init_calls=stage3_legacy_init_calls+1
-                        return {ok=true,reference={kind='LIVE_JOURNAL_V1',jobId=job.jobId,sequence=0,parts={}}}
-                    end
-                }
-                _AutoExplorationSimulationLogic={CreateInitialLiveSession=function(self,job,frozen)
-                    return {ok=true,code='OK',jobId=job.jobId,steps=0,finished=false,run={runId=job.jobId}}
-                end}
-                stage3_pending_legacy.PublishCheckpointSession=function()
-                    stage3_legacy_publish_calls=stage3_legacy_publish_calls+1
-                end
-                stage3_legacy_owner={PlayerComponent={ProfileCode='profile'}}
-                function stage3_legacy_owner:GetComponent(name)
-                    if name=='script.PlayerSaveCoordinatorComponent' then
-                        return {BufferExplorationEnabled=true}
-                    end
-                    return nil
-                end
-                stage3_legacy_resources={RefundConsumedEnergy=function() error('unexpected refund') end}
-                ''')
-                data = lua.table_from({
-                    "schemaVersion": 1, "dataVersion": 1,
-                    "jobs": {"schemaVersion": 1},
-                    "appliedOps": {"schemaVersion": 1, "entries": {"schemaVersion": 1}},
-                    "appliedOpOrder": ["__ORDER_SENTINEL__"],
-                }, recursive=True)
-                frozen = lua.table_from({"schemaVersion": 1}, recursive=True)
-                active = lua.table_from({"squadId": squad_id, "memberIds": ["c1", "c2", "c3"]}, recursive=True)
-                dungeon = lua.table_from({
-                    "dungeonId": "DUN_LOW_FOREST", "displayName": "Forest", "grade": "LOWER",
-                    "themeId": "FOREST", "nodeMapId": "MAP",
-                }, recursive=True)
-                matched = lua.table_from({"userCount": 1, "npcCount": 2}, recursive=True)
-                result = support.SupportPersistAutoJob(
-                    support, lua.globals().stage3_legacy_owner, pending, data, frozen,
-                    "auto:legacy", "auto-dispatch:auto:legacy", "dispatch-action", "auto-energy:dispatch-action",
-                    1000, squad_id, active, dungeon, "BOSS", "STANDARD", 77, matched, 3,
-                    lua.globals().stage3_legacy_resources)
-                self.assertTrue(result["ok"])
-                self.assertEqual(result["storageModel"], "LEGACY")
-                self.assertEqual(lua.globals().stage3_legacy_init_calls, 1)
-                self.assertEqual(lua.globals().stage3_legacy_publish_calls, 1)
-                job = result["data"]["jobs"]["AUTO:" + squad_id]
-                self.assertEqual(job["liveCheckpoint"]["kind"], "LIVE_JOURNAL_V1")
-                self.assertIsNone(job["storageModel"])
+    def test_league_auto_dispatch_uses_ephemeral_writer_without_checkpoint(self):
+        # The legacy checkpoint/journal writer was removed: league squads use the same RAM-only runtime.
+        h = create_harness()
+        lua = h.lua
+        h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"})
+        h.load_class("PendingJobSupportLogic", EPHEMERAL_PENDING_SUPPORT_METHODS)
+        pending = h.load_class("PendingJobComponent", {
+            "AutoJobKey", "NormalizeAppliedOperations", "MarkAppliedOperation",
+            "EnsureEphemeralAutoRuntimeState", "BuildEphemeralAutoHeader", "PrepareEphemeralAutoRuntime",
+        })
+        support = h.load_class("PendingJobSupportLogic", {"SupportPersistAutoJob"})
+        lua.execute(r'''
+        _PersistenceRuntimePolicyCatalogLogic={GetInteger=function() return 64 end}
+        _SharedEndgameStorageLogic={SaveUserJson=function() error('ephemeral dispatch must not archive') end}
+        _LiveExplorationCheckpointStorageLogic=nil
+        _AutoExplorationSimulationLogic={CreateInitialLiveSession=function(self,job,frozen)
+            return {ok=true,code='OK',jobId=job.jobId,steps=0,finished=false,run={runId=job.jobId}}
+        end}
+        stage3_league_owner={PlayerComponent={ProfileCode='profile'}}
+        stage3_league_resources={RefundConsumedEnergy=function() error('unexpected refund') end}
+        ''')
+        data = lua.table_from({
+            "schemaVersion": 1, "dataVersion": 1,
+            "jobs": {"schemaVersion": 1},
+            "appliedOps": {"schemaVersion": 1, "entries": {"schemaVersion": 1}},
+            "appliedOpOrder": ["__ORDER_SENTINEL__"],
+        }, recursive=True)
+        frozen = lua.table_from({"schemaVersion": 1}, recursive=True)
+        active = lua.table_from({"squadId": "squad-league", "memberIds": ["c1", "c2", "c3"]}, recursive=True)
+        dungeon = lua.table_from({
+            "dungeonId": "DUN_LOW_FOREST", "displayName": "Forest", "grade": "LOWER",
+            "themeId": "FOREST", "nodeMapId": "MAP",
+        }, recursive=True)
+        matched = lua.table_from({"userCount": 1, "npcCount": 2}, recursive=True)
+        result = support.SupportPersistAutoJob(
+            support, lua.globals().stage3_league_owner, pending, data, frozen,
+            "auto:league", "auto-dispatch:auto:league", "dispatch-action", "auto-energy:dispatch-action",
+            1000, "squad-league", active, dungeon, "BOSS", "STANDARD", 77, matched, 3,
+            lua.globals().stage3_league_resources)
+        self.assertTrue(result["ok"], str(result["code"]))
+        self.assertEqual(result["storageModel"], "EPHEMERAL_RUN_V1")
+        header = result["data"]["jobs"]["AUTO:squad-league"]
+        self.assertEqual(header["storageModel"], "EPHEMERAL_RUN_V1")
+        self.assertIsNone(header["liveCheckpoint"])
 
     def test_auto_terminal_settlement_returns_manual_command_compatible_result(self):
         pending = self.h.load_class("PendingJobComponent", {
@@ -1296,13 +1396,13 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertFalse(self.lua.globals().stage3_real_manager.LoadSucceeded)
 
     def test_periodic_and_checkpoint_autosave_never_leaks_ephemeral_runtime(self):
-        # 7.4: 30s checkpoint timer and 5m periodic autosave execution verification with real codec decoding
+        # 7.4: 5m periodic autosave with real codec decoding never leaks the RAM-only runtime
         coord = self.h.load_class("PlayerSaveCoordinatorComponent", {
-            "SaveExplorationCheckpoint", "SaveDirtySerialized", "WriteAtomicKeysAndWait",
+            "SaveDirtySerialized", "WriteAtomicKeysAndWait",
             "CollectWritePayloads", "BuildByteReport", "SnapshotGenerations", "AcknowledgeSaved",
             "ConfirmExplorationPreparation", "PrepareInlineCheckpoints", "IncludeBufferedExploration",
             "CanUseSingleKeyBatch", "IsDirty", "GetStorageKeys", "GetDirtyKeys", "Initialize",
-            "ExplorationCheckpointIntervalSeconds", "BufferExplorationEnabled", "MarkDomainDirty",
+            "BufferExplorationEnabled", "MarkDomainDirty",
             "SaveDirtyAndWait", "WriteDirtyAndWait", "RunSerializedSave",
         })
         self.h.load_class("PersistencePayloadCodecLogic")
@@ -1383,11 +1483,11 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         coord.Entity = self.lua.globals().stage3_leak_owner
         coord._T = self.lua.table_from({"accountLayout": {"bundles": {}, "confirmed": {}}, "liveOpsBalances": {}}, recursive=True)
         coord.BufferExplorationEnabled = True
-        coord.ExplorationCheckpointIntervalSeconds = 30
         coord.Initialize(coord)
 
-        # 1. Execute 30s exploration checkpoint entrypoint
-        coord.SaveExplorationCheckpoint(coord)
+        # The 30s exploration checkpoint timer was removed with the legacy writer; the ephemeral
+        # header rides the ordinary periodic flush. Dirty the header too so that flush must write it.
+        coord.MarkDomainDirty(coord, "ActiveRun")
 
         # 2. Mark Resources dirty and trigger SaveDirtySerialized (5m periodic autosave entrypoint)
         coord.MarkDomainDirty(coord, "Resources")

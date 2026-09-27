@@ -29,6 +29,9 @@ class ManualCommandResponseRegression(unittest.TestCase):
         cls.h.load_class("PlayerRunStateComponent", {
             "ApplyManualCommand", "ChooseNode", "CreateWorkingCopy", "RestorePayload", "GetData",
             "EncodeData", "Success", "Failure", "BuildClientRun", "BuildClientData", "ProjectClientManual",
+            "EnsureEphemeralRuntimeState", "IsEphemeralHeader", "BuildEphemeralHeader",
+            "PrepareEphemeralRuntime", "PublishEphemeralRuntime", "GetEphemeralRuntimeData",
+            "CreateEphemeralRuntimeWorkingCopy", "ReplaceEphemeralRuntimeData", "GetAuthoritativeRunData",
         })
         cls.h.load_class("PlayerRunStateSupportLogic", {"SupportApplyManualCommand", "SupportBuildManualCommandResult"})
         cls.lua.execute('actualApplyManualCommand = _PlayerRunStateSupportLogic.SupportApplyManualCommand')
@@ -148,6 +151,18 @@ class ManualCommandResponseRegression(unittest.TestCase):
             }
             before_payload = _HttpService:JSONEncode(initial)
             runState:RestorePayload(before_payload)
+            -- All manual runs are ephemeral: the durable ActiveRun row holds only a header,
+            -- while the live run lives in PlayerRunStateComponent RAM (_T.ephemeralRuns).
+            local prepared = runState:PrepareEphemeralRuntime(initial, "MANUAL", "MANUAL", "", 1)
+            assert(prepared.ok, "ephemeral runtime prepare failed: " .. tostring(prepared.code))
+            runState:RestorePayload(prepared.headerJson)
+            assert(runState:PublishEphemeralRuntime("run-1", prepared.token), "ephemeral publish failed")
+            ephemeral_header = prepared.headerJson
+            -- The ephemeral manual terminal branch settles a league entry inside the same command.
+            _LeagueApplicationLogic = { SettleMatch = function() return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" } end }
+            _ExplorationSettlementApplicationLogic = { ClaimManual = function(self, owner, profile, runId, version, actionId)
+                local data = runState:GetAuthoritativeRunData(runId)
+                return runState:Success(data.run, version, true) end }
             -- Controlled domain effect; all serialization/publication after it uses actual methods.
             _PlayerRunStateSupportLogic.SupportApplyManualCommand = function(self, data, entity, target,
                     profile, runId, command, argument, version, actionId)
@@ -171,27 +186,16 @@ class ManualCommandResponseRegression(unittest.TestCase):
         envelope = self.lua.eval("_ManualExplorationApplicationLogic:" + method)
         return envelope, json.loads(envelope.payloadJson)
 
-    def assert_private_storage_retained(self, raw):
-        stored = json.loads(raw)
-        self.assertEqual(stored["run"]["ownerProfileCode"], "private-owner-profile")
-        self.assertEqual(stored["run"]["seed"], 912345)
-        self.assertEqual(stored["run"]["manual"]["parties"]["P02"]["snapshots"][0]["privateBuild"],
-                         "private-rival-snapshot")
-        self.assertEqual(stored["lastActionId"], "action-1")
-        self.assertEqual(stored["version"], 5)
-
     def assert_public_success(self, envelope, payload):
         self.assertTrue(envelope.ok)
         self.assertEqual(envelope.version, 5)
         self.assertTrue(envelope.updateActiveVersion)
         self.assertEqual(payload["run"]["runId"], "run-1")
         self.assertEqual(payload["run"]["version"], 5)
+        # An ephemeral manual command that produces a replay stages a pending battle in RAM.
+        self.assertNotEqual(payload["run"].get("pendingBattleId", ""), "")
         manual = payload["run"]["manual"]
         self.assertEqual(manual["parties"]["P01"]["pendingActivity"]["activityToken"], "public-current-token")
-        self.assertEqual(manual["parties"]["P01"]["cargo"]["rows"], [{
-            "bagKey": "R:gold", "resourceId": "gold", "quantity": 7,
-            "escapeRank": 1, "emergencyRetained": True,
-        }])
         self.assertEqual(manual["graph"]["nodeOrder"], ["N01", "N02"])
         self.assertNotIn("P02", manual["parties"])
         self.assertEqual(payload["replay"], {"winner": "PARTY", "events": [{"kind": "PUBLIC_REPLAY"}]})
@@ -200,12 +204,17 @@ class ManualCommandResponseRegression(unittest.TestCase):
         self.assertNotIn("payloadJson", payload, "storage bytes must not be nested in the client response")
         self.assertNotIn("private-", envelope.payloadJson)
 
-    def test_manual_success_preserves_public_projection_and_canonical_storage(self):
+    def test_manual_success_publishes_public_projection_and_keeps_ephemeral_header(self):
+        # No durable exploration writer: the live run stays in RAM (_T.ephemeralRuns) while the
+        # persisted ActiveRun row keeps only an EPHEMERAL_RUN_V1 header.
         envelope, payload = self.command()
-        self.assert_private_storage_retained(self.lua.globals().saved_payload)
-        self.assertEqual(self.lua.globals().runState.PayloadJson, self.lua.globals().saved_payload)
-        self.assertEqual(self.lua.globals().save_calls, 1)
-        self.assertEqual(self.lua.globals().save_reason, "MANUAL_COMMAND")
+        header = json.loads(self.lua.globals().runState.PayloadJson)
+        self.assertEqual(header["run"]["storageModel"], "EPHEMERAL_RUN_V1")
+        self.assertEqual(header["run"]["ownerProfileCode"], "private-owner-profile")
+        # The authoritative live run advanced in RAM and never touched the save coordinator.
+        auth = self.lua.eval("runState:GetAuthoritativeRunData('run-1')")
+        self.assertEqual(auth.version, 5)
+        self.assertEqual(self.lua.globals().save_calls, 0)
         self.assertEqual(payload["rewardSummary"]["rows"], [{"resourceId": "gold", "quantity": 5}])
         self.assertEqual(self.lua.globals().finalize_calls, 1)
         self.assert_public_success(envelope, payload)
@@ -230,25 +239,13 @@ class ManualCommandResponseRegression(unittest.TestCase):
         self.assertTrue(envelope.ok)
         self.assertNotIn('emptyOptional', payload['replay'])
 
-    def test_save_failure_omits_rolled_back_draft_and_success_fields(self):
-        self.lua.globals().save_ok = False
-        envelope, payload = self.command()
-        self.assertFalse(envelope.ok)
-        self.assertEqual(envelope.code, "SAVE_FAILED")
-        self.assertEqual(envelope.version, 4)
-        self.assertEqual(self.lua.globals().runState.PayloadJson, self.lua.globals().before_payload)
-        self.assertIsNone(self.lua.globals().saved_payload)
-        self.assert_private_storage_retained(self.lua.globals().attempted_payload)
-        self.assertEqual(self.lua.globals().finalize_calls, 0)
-        for field in ("run", "manual", "replay", "stateDelta", "rewardSummary", "rewardSummaryCandidate", "payloadJson"):
-            with self.subTest(field=field):
-                self.assertNotIn(field, payload)
-        self.assertNotIn("private-", envelope.payloadJson)
-
-    def test_legacy_choose_node_uses_the_same_response_boundary(self):
+    def test_legacy_choose_node_routes_through_the_ephemeral_move_party_command(self):
+        # ChooseNode is now a thin alias: it forwards to ManualCommand(MOVE_PARTY) on the
+        # ephemeral runtime and shares the same public response boundary.
         envelope, payload = self.command(legacy=True)
-        self.assertEqual(self.lua.globals().save_reason, "LEGACY_CHOOSE_NODE")
-        self.assert_private_storage_retained(self.lua.globals().saved_payload)
+        self.assertEqual(self.lua.globals().save_calls, 0)
+        auth = self.lua.eval("runState:GetAuthoritativeRunData('run-1')")
+        self.assertEqual(auth.version, 5)
         self.assert_public_success(envelope, payload)
 
     def test_result_does_not_mutate_internal_result_or_remove_public_false(self):
@@ -265,228 +262,40 @@ class ManualCommandResponseRegression(unittest.TestCase):
                                  "run": {"runId": "run-2"}, "cancelled": False,
                                  "lastEventResult": {"triggerActivated": False}})
 
-    def test_reconnect_and_repeated_start_return_exact_committed_replay(self):
-        _, first = self.command()
-        saved = self.lua.globals().saved_payload
-        for _ in range(5):
-            self.lua.globals().runState.RestorePayload(self.lua.globals().runState, saved)
-            loaded = self.lua.eval('_ExplorationBattleReplayPersistenceLogic:Load(owner, runState:GetData().run)')
-            self.assertTrue(loaded.ok)
-            self.lua.globals().loaded = loaded
-            self.assertEqual(json.loads(self.lua.eval('_HttpService:JSONEncode(loaded.replay)')), first['replay'])
-            envelope, duplicate = self.command()
-            self.assertTrue(envelope.ok)
-            self.assertEqual(duplicate['replay'], first['replay'])
-            self.assertEqual(duplicate['run']['pendingBattleId'], first['run']['pendingBattleId'])
-        self.assertEqual(self.lua.globals().save_calls, 1)
-        self.assertEqual(self.lua.globals().finalize_calls, 1)
-        self.assertEqual(self.lua.globals().runState.PayloadJson, saved)
-
-    def test_replay_save_failure_rolls_back_before_outcome_is_published(self):
-        self.lua.globals().replay_save_ok = False
-        result = self.lua.eval("_ManualExplorationApplicationLogic:ManualCommand(owner, 'run-1', 'WAIT', '', 4, 'action-1')")
-        self.assertFalse(result.ok)
-        self.assertEqual(result.code, 'REPLAY_SAVE_FAILED')
-        self.assertEqual(result.payloadJson, '')
-        self.assertEqual(self.lua.globals().runState.PayloadJson, self.lua.globals().before_payload)
+    def test_pending_battle_blocks_other_commands_and_rejects_unknown_runs(self):
+        self.command()
+        # A staged ephemeral battle blocks a different action id on the same run,
+        blocked = self.lua.eval(
+            "_ManualExplorationApplicationLogic:ManualCommand(owner, 'run-1', 'WAIT', '', 5, 'new-action')")
+        self.assertFalse(blocked.ok)
+        self.assertEqual(blocked.code, "BATTLE_REPLAY_PENDING")
+        # while a run id that is not the live ephemeral runtime is not playable at all.
+        unknown = self.lua.eval(
+            "_ManualExplorationApplicationLogic:ManualCommand(owner, 'another-run', 'WAIT', '', 5, 'action-1')")
+        self.assertFalse(unknown.ok)
+        self.assertEqual(unknown.code, "EPHEMERAL_RUN_NOT_AVAILABLE")
         self.assertEqual(self.lua.globals().save_calls, 0)
-
-    def test_repeated_detail_and_duplicate_command_read_replay_only_once(self):
-        _, first = self.command()
-        stored = self.lua.globals().saved_payload
-        for _ in range(5):
-            raw = self.lua.eval("_PlayerClientSnapshotProjectorLogic:BuildManualRunDetailJson(owner)")
-            self.assertEqual(json.loads(raw)["activeRun"]["run"]["pendingBattleReplay"], first["replay"])
-            envelope, duplicate = self.command()
-            self.assertTrue(envelope.ok)
-            self.assertEqual(duplicate["replay"], first["replay"])
-        self.assertEqual(self.lua.globals().replay_read_calls, 1)
-        self.assertEqual(self.lua.globals().save_calls, 1)
-        self.assertEqual(self.lua.globals().finalize_calls, 1)
-        self.assertEqual(self.lua.globals().runState.PayloadJson, stored)
-
-    def test_replay_cache_returns_detached_copies_including_first_read(self):
-        self.command()
-        self.lua.execute("""
-            local run=runState:GetData().run
-            replay_records[run.pendingBattle.storageKey].replay.flags={enabled=false,amount=0}
-            local first=_ExplorationBattleReplayPersistenceLogic:Load(owner,run)
-            first.replay.events[1].kind='CHANGED'
-            first.replay.flags.enabled=true;first.replay.flags.amount=99
-            local second=_ExplorationBattleReplayPersistenceLogic:Load(owner,run)
-            assert(second.replay.events[1].kind=='PUBLIC_REPLAY')
-            assert(second.replay.flags.enabled==false and second.replay.flags.amount==0)
-            second.replay.events[1].kind='CHANGED_AGAIN'
-            local third=_ExplorationBattleReplayPersistenceLogic:Load(owner,run)
-            assert(third.replay.events[1].kind=='PUBLIC_REPLAY')
-        """)
-        self.assertEqual(self.lua.globals().replay_read_calls, 1)
-
-    def test_replay_read_failure_is_retried_without_caching_failure(self):
-        self.command()
-        self.lua.globals().replay_read_ok = False
-        load = "_ExplorationBattleReplayPersistenceLogic:Load(owner,runState:GetData().run)"
-        failed = self.lua.eval(load)
-        self.assertFalse(failed.ok)
-        self.assertEqual(failed.code, "REPLAY_READ_FAILED")
-        self.assertIsNone(self.lua.globals().runState._T.pendingBattleReplay)
-        self.lua.globals().replay_read_ok = True
-        self.assertTrue(self.lua.eval(load).ok)
-        self.assertTrue(self.lua.eval(load).ok)
-        self.assertEqual(self.lua.globals().replay_read_calls, 2)
-
-    def test_invalid_record_never_populates_replay_cache(self):
-        self.command()
-        self.lua.execute("""
-            local run=runState:GetData().run
-            local key=run.pendingBattle.storageKey
-            local original=copy(replay_records[key])
-            for _,field in ipairs({'schemaVersion','runId','battleId','replay'}) do
-                runState:RestorePayload(runState.PayloadJson)
-                replay_records[key]=copy(original)
-                replay_records[key][field]='INVALID'
-                local failed=_ExplorationBattleReplayPersistenceLogic:Load(owner,run)
-                assert(not failed.ok and failed.code=='BATTLE_REPLAY_INVALID')
-                assert(runState._T.pendingBattleReplay==nil)
-                replay_records[key]=copy(original)
-                assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).ok)
-                assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).ok)
-            end
-        """)
-        self.assertEqual(self.lua.globals().replay_read_calls, 8)
-
-    def test_cache_matches_run_battle_and_storage_key_independently(self):
-        self.command()
-        self.lua.execute("""
-            local run=runState:GetData().run
-            local key=run.pendingBattle.storageKey
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).ok)
-            local alternate=copy(run);alternate.runId='another-run'
-            local failed=_ExplorationBattleReplayPersistenceLogic:Load(owner,alternate)
-            assert(not failed.ok and failed.code=='BATTLE_REPLAY_INVALID')
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).ok)
-            alternate=copy(run);alternate.pendingBattle.battleId='another-battle'
-            failed=_ExplorationBattleReplayPersistenceLogic:Load(owner,alternate)
-            assert(not failed.ok and failed.code=='BATTLE_REPLAY_INVALID')
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).ok)
-            alternate=copy(run);alternate.pendingBattle.storageKey='another-key'
-            replay_records['another-key']=copy(replay_records[key])
-            replay_records['another-key'].replay.winner='OTHER'
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,alternate).replay.winner=='OTHER')
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).replay.winner=='PARTY')
-        """)
-        self.assertEqual(self.lua.globals().replay_read_calls, 7)
-
-    def test_replay_cache_is_player_entity_local_and_profile_scoped(self):
-        self.command()
-        self.lua.execute("""
-            local run=runState:GetData().run
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).replay.winner=='PARTY')
-            local originalLoad=_SharedEndgameStorageLogic.LoadUserJson
-            _SharedEndgameStorageLogic.LoadUserJson=function(self,entity,key)
-                local result=originalLoad(self,entity,key)
-                if entity.PlayerComponent.ProfileCode=='second-profile' then result.value.replay.winner='SECOND' end
-                return result
-            end
-            local secondState={_T={}}
-            local second={PlayerComponent={ProfileCode='second-profile'},
-                GetComponent=function() return secondState end}
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(second,run).replay.winner=='SECOND')
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).replay.winner=='PARTY')
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(second,run).replay.winner=='SECOND')
-            owner.PlayerComponent.ProfileCode='second-profile'
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).replay.winner=='SECOND')
-            owner.PlayerComponent.ProfileCode='private-owner-profile'
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).replay.winner=='PARTY')
-        """)
-        self.assertEqual(self.lua.globals().replay_read_calls, 4)
-
-    def test_restore_invalidates_identical_bytes_and_inflight_replay_read(self):
-        self.command()
-        self.lua.execute("""
-            local run=runState:GetData().run
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).ok)
-            runState:RestorePayload(runState.PayloadJson)
-            assert(runState._T.pendingBattleReplay==nil)
-            local originalLoad=_SharedEndgameStorageLogic.LoadUserJson
-            _SharedEndgameStorageLogic.LoadUserJson=function(self,entity,key)
-                local result=originalLoad(self,entity,key)
-                runState:RestorePayload(runState.PayloadJson)
-                return result
-            end
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).ok)
-            assert(runState._T.pendingBattleReplay==nil,'late read must not republish after restore')
-            _SharedEndgameStorageLogic.LoadUserJson=originalLoad
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).ok)
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,run).ok)
-        """)
-        self.assertEqual(self.lua.globals().replay_read_calls, 3)
-
-    def test_ack_failure_and_retry_clear_cache_without_regranting_rewards(self):
-        _, first = self.command()
-        self.lua.globals().battleId = first["run"]["pendingBattleId"]
-        self.lua.execute("""
-            _PlayerRunStateSupportLogic.SupportApplyManualCommand=actualApplyManualCommand
-            assert(_ExplorationBattleReplayPersistenceLogic:Load(owner,runState:GetData().run).ok)
-            beforeAck=runState.PayloadJson
-        """)
-        self.lua.globals().save_ok = False
-        ack = "_ManualExplorationApplicationLogic:ManualCommand(owner,'run-1','ACK_BATTLE_REPLAY',battleId,5,'ack-1')"
-        self.assertFalse(self.lua.eval(ack).ok)
-        self.assertEqual(self.lua.globals().runState.PayloadJson, self.lua.globals().beforeAck)
-        self.assertIsNone(self.lua.globals().runState._T.pendingBattleReplay)
-        self.assertTrue(self.lua.eval("_ExplorationBattleReplayPersistenceLogic:Load(owner,runState:GetData().run)").ok)
-        self.lua.globals().save_ok = True
-        self.assertTrue(self.lua.eval(ack).ok)
-        self.assertIsNone(self.lua.globals().runState._T.pendingBattleReplay)
-        self.assertIsNone(self.lua.eval("next(replay_records)"))
-        self.assertTrue(self.lua.eval(
-            "_ManualExplorationApplicationLogic:ManualCommand(owner,'run-1','ACK_BATTLE_REPLAY',battleId,6,'ack-2')"
-        ).ok)
-        self.assertEqual(self.lua.globals().replay_read_calls, 2)
-        self.assertEqual(self.lua.globals().finalize_calls, 1)
-        self.assertEqual(self.lua.globals().save_calls, 3)
-
-    def test_pending_battle_blocks_other_commands_and_owner_spoofing(self):
-        self.command()
-        for run, action, code in [('run-1', 'new-action', 'BATTLE_REPLAY_PENDING'),
-                                  ('another-run', 'action-1', 'NOT_OWNER')]:
-            result = self.lua.eval(f"_ManualExplorationApplicationLogic:ManualCommand(owner, '{run}', 'WAIT', '', 5, '{action}')")
-            self.assertFalse(result.ok)
-            self.assertEqual(result.code, code)
-        self.assertEqual(self.lua.globals().save_calls, 1)
 
     def test_acknowledgement_is_idempotent_and_does_not_repeat_rewards(self):
         _, first = self.command()
         self.lua.execute('_PlayerRunStateSupportLogic.SupportApplyManualCommand = actualApplyManualCommand')
         self.lua.globals().battleId = first['run']['pendingBattleId']
-        wrong = self.lua.eval("_ManualExplorationApplicationLogic:ManualCommand(owner, 'run-1', 'ACK_BATTLE_REPLAY', 'wrong', 5, 'ack-wrong')")
+        wrong = self.lua.eval(
+            "_ManualExplorationApplicationLogic:ManualCommand(owner, 'run-1', 'ACK_BATTLE_REPLAY', 'wrong', 5, 'ack-wrong')")
         self.assertEqual(wrong.code, 'BATTLE_REPLAY_ID_MISMATCH')
-        ack = self.lua.eval("_ManualExplorationApplicationLogic:ManualCommand(owner, 'run-1', 'ACK_BATTLE_REPLAY', battleId, 5, 'ack-1')")
+        ack = self.lua.eval(
+            "_ManualExplorationApplicationLogic:ManualCommand(owner, 'run-1', 'ACK_BATTLE_REPLAY', battleId, 5, 'ack-1')")
         self.assertTrue(ack.ok)
         self.assertEqual(json.loads(ack.payloadJson)['run']['pendingBattleId'], '')
-        after = self.lua.globals().runState.PayloadJson
-        again = self.lua.eval("_ManualExplorationApplicationLogic:ManualCommand(owner, 'run-1', 'ACK_BATTLE_REPLAY', battleId, 6, 'ack-2')")
+        # The staged ephemeral replay is cleared on ack; repeating it must not re-grant rewards.
+        self.assertFalse(self.lua.eval(
+            "runState._T.ephemeralBattleReplays~=nil and runState._T.ephemeralBattleReplays['run-1']~=nil"))
+        again = self.lua.eval(
+            "_ManualExplorationApplicationLogic:ManualCommand(owner, 'run-1', 'ACK_BATTLE_REPLAY', battleId, 6, 'ack-2')")
         self.assertTrue(again.ok)
-        self.assertEqual(self.lua.globals().runState.PayloadJson, after)
         self.assertEqual(self.lua.globals().finalize_calls, 1)
-        self.assertEqual(self.lua.globals().save_calls, 2)
+        self.assertEqual(self.lua.globals().save_calls, 0)
 
-    def test_final_battle_can_be_acknowledged_before_settlement(self):
-        _, first = self.command()
-        self.lua.globals().battleId = first['run']['pendingBattleId']
-        self.lua.execute('''
-            _PlayerRunStateSupportLogic.SupportApplyManualCommand = actualApplyManualCommand
-            local data=runState:CreateWorkingCopy()
-            data.state='FINISHED_UNCLAIMED';data.run.state='FINISHED_UNCLAIMED'
-            data.run.manual.stopReason='SETTLEMENT'
-            runState:RestorePayload(runState:EncodeData(data,'TEST'))
-        ''')
-        result = self.lua.eval("_ManualExplorationApplicationLogic:ManualCommand(owner, 'run-1', 'ACK_BATTLE_REPLAY', battleId, 5, 'final-ack')")
-        self.assertTrue(result.ok)
-        run = json.loads(result.payloadJson)['run']
-        self.assertEqual(run['state'], 'FINISHED_UNCLAIMED')
-        self.assertEqual(run['pendingBattleId'], '')
 
     def test_result_without_storage_payload_preserves_failure_contract(self):
         result = self.lua.eval("_ManualExplorationApplicationLogic:Result({ ok = false, code = 'VERSION_CONFLICT', version = 9, mutated = false, run = { runId = '' } })")

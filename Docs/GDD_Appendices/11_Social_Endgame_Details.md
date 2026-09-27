@@ -225,7 +225,7 @@
 
 최초 진행 방식은 진행권을 소모하는 시점에 저장합니다. 이미 시작한 경기에 다시 들어가면 진행권을 다시 쓰지 않고 현재 저장된 방식과 같은 던전으로 이어집니다. 신규 live 자동 경기는 일반 자동 탐험과 같은 수동 전환을 지원합니다. 미확인 전투가 있으면 전환을 예약하고 재생 확인 후 적용하며, 다른 ActiveRun이 남아 있으면 거절합니다. 서버는 `PendingJobs`·`ActiveRun`·`Characters`와 `League.pendingMatch.progressMode`의 `AUTO → MANUAL` 변경을 한 트랜잭션으로 저장합니다. run ID와 진행 상태를 유지하고 진행권·에너지를 다시 소비하지 않습니다. 종료된 자동 경기는 인계하지 않고 자동 정산합니다.
 
-수동 경기는 pendingMatch와 ActiveRun의 `squad-league`·던전·대원·시작 action이 모두 일치할 때만 재개하며, 불일치 상태를 임의로 취소하거나 다른 run으로 덮지 않습니다. 자동→수동 인계에서도 같은 경기 정보를 검증하고 리그 시작 action에 맞춰 수동 run을 연결합니다. 아직 자동인 경기는 리그가 ActiveRun을 만들지 않고 같은 `squad-league` 자동 파견 진입 계약을 다시 건넵니다. 리그 진행 중 대원은 기존 run/job lock으로 일반 탐험 편성에서 `탐험중` 처리되지만, 리그 run 자체는 일반 탐험의 정규 소대 카드에 이어하기로 나타나지 않습니다. 정산은 인계 후 저장된 현재 모드의 claim에서만 채점합니다.
+리그 경기는 재개하지 않습니다. 이미 `pendingMatch`가 열린 상태에서 `BeginMatch`를 다시 호출하면 `LEAGUE_MATCH_ALREADY_OPEN`으로 거부합니다(`ResolvePendingMatchResume` 없음). 수동 리그 판은 ephemeral이며, 마지막(terminal) 수동 명령이 claim을 확정하는 즉시 `SettleMatch`가 RAM 런타임을 읽어 리그 엔트리를 채점합니다. 이후의 명시적 claim은 idempotent한 리그 뷰를 반환합니다. 자동 리그 job의 terminal 단계도 같은 방식으로 `SettleAutoMatch`를 호출합니다. 리그 run/job이 이탈·로그인 폐기로 유실되면 엔트리는 몰수됩니다. `ForfeitMatch`가 0점 경기 결과를 적용하고 사용한 패스는 환불하지 않습니다. 로그인 시 run/job을 한 번도 시작하지 않은 채 열린 엔트리는 `AbortMatch`로 취소하고 티켓을 환불합니다. 리그 진행 중 대원은 기존 run/job lock으로 일반 탐험 편성에서 `탐험중` 처리되며, 리그 소대는 일반 탐험 화면에 투영하지 않습니다. 정산은 저장된 현재 모드의 claim에서만 채점합니다.
 
 #### 정산 대상과 저장 경계
 

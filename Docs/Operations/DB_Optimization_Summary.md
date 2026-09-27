@@ -285,7 +285,7 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 | 소유 코드 | 설정 |
 |---|---|
 | [PlayerSaveCoordinatorComponent](../../RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua) | `BufferExplorationEnabled=true`, `ExplorationCheckpointIntervalSeconds=30` |
-| [LiveExplorationCheckpointStorageLogic](../../RootDesk/MyDesk/Shared/Storage/LiveExplorationCheckpointStorageLogic.mlua) | `ReplaySegmentsEnabled`, `ReplayBodyReuseEnabled`, `InlineSessionWritesEnabled`, `FixedSessionWritesEnabled`, `RunRecordWritesEnabled`, `JournalStartsEnabled` 모두 true. 구간 기준 12,000 B, inline 본문 한도 49,152 B |
+| ~~LiveExplorationCheckpointStorageLogic~~ (제거됨) | 실시간 자동 checkpoint/journal/inline/segment writer는 삭제되었다. 모든 탐험이 `EPHEMERAL_RUN_V1` 작은 헤더만 durable하게 남기고 진행은 Player Entity RAM이 권위. `ExplorationJournalStorageLogic`/codec은 정상 완료 아카이브 압축(AutoSnapshotRetentionLogic)에만 남는다 |
 | [PersistencePayloadCodecLogic](../../RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCodecLogic.mlua) | v4 writer true, **v5 writer false**, ActiveRun/Account Packed8191 및 RecordShape writer true |
 | [PersistenceAccountLayoutLogic](../../RootDesk/MyDesk/Shared/Persistence/PersistenceAccountLayoutLogic.mlua) | `EnableBundleMigrations=true`, `ACCOUNT_BUNDLE_1` |
 | [AutoSnapshotRetentionLogic](../../RootDesk/MyDesk/Shared/Storage/AutoSnapshotRetentionLogic.mlua) | `ArchivePacketWritesEnabled`, `TaggedArchiveWritesEnabled`, `CompressArchiveWritesEnabled` 모두 true |
@@ -342,7 +342,7 @@ live 자동 탐험은 응답 후 1.25초와 0.1초 poll, 실제 전투 재생 �
 
 ### 2026-09-26 Stage3 Ephemeral 실행 결과
 
-- 일반 정규 수동·live 자동에 `EPHEMERAL_RUN_V1` thin header + same-connection Player Entity RAM 모델을 로컬 구현했다. `EPHEMERAL_EXPLORATION_WRITER` operational flag는 reader-first 배포를 위해 **기본 OFF**이며, `squad-league`는 현재 Stage3 writer 대상에서 제외해 legacy 경로를 유지한다.
+- 일반 정규 수동·live 자동에 `EPHEMERAL_RUN_V1` thin header + same-connection Player Entity RAM 모델을 로컬 구현했다. (이후 갱신: `EPHEMERAL_EXPLORATION_WRITER` 플래그는 삭제되었고 reader-first 전환·`squad-league` legacy 예외 없이 리그를 포함한 모든 탐험이 항상 Ephemeral 경로를 쓴다. legacy writer는 제거되고 pre-ephemeral 저장본은 로그인 시 `LEGACY_RUN_DISCARD`로 폐기한다.)
 - 수동 일반 명령/replay ACK, auto `AUTO_STEP/AUTO_ACK_REPLAY/AUTO_LOAD`, takeover 예약은 Ephemeral 판에서 진행 DataStorage UoW를 열지 않는다. 출정은 entry 비용과 작은 header만 확정하며 initial frozen checkpoint/archive writer 호출 0을 focused regression으로 확인했다.
 - 같은 접속 AUTO→MANUAL은 current RAM → detached draft → PendingJobs header 제거 + ActiveRun header + Characters 제한을 **원자 commit 1경계**로 옮기고 성공 ACK 뒤에만 RAM 소유 모드를 바꾼다. 전체 session/가방/XP 본문 쓰기는 0이다. 재접속 후 takeover/resume은 지원하지 않는다.
 - 접속 종료/cold login은 terminal 지급권을 먼저 `manual-settlement-draft:<runId>` / `auto-settlement-draft:<jobId>`로 fence하고 정상 정산을 시도한 뒤, 남은 ACTIVE 판만 0보상·미환불로 정리한다. 로그인에서 active runtime을 재생성하지 않는다. 정리 표식은 private 진행을 노출하지 않고 UI의 1회 안내에만 사용한다.

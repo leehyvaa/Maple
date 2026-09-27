@@ -394,7 +394,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		self:AttachImmediateRewardSummary(plan, result)
 		-- Prefer authoritative finished state. stopReason=SETTLEMENT alone can leak from rejected
 		-- finalize / stale payloads and must not open settlement UI by itself.
-		local settlementReady = result.run ~= nil and result.run.state == "FINISHED_UNCLAIMED"
+		local settlementReady = result.run ~= nil and (result.run.state == "FINISHED_UNCLAIMED"
+			or (result.run.state == "CLAIMED" and result.run.terminalSettled == true))
 		if settlementReady and plan.action ~= "REWARD_SUMMARY" and plan.action ~= "SHOW_EVENT_RESULT" then
 			plan.action = "SETTLEMENT"
 			-- A session-closure (turn-limit TIMEOUT) ends the dungeon without a player action and

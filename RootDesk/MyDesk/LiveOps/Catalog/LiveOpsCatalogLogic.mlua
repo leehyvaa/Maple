@@ -15,7 +15,8 @@ script LiveOpsCatalogLogic extends Logic
 	property boolean ForceRefreshRequested = false
 	property integer RefreshGeneration = 0
 	-- Storage consistency recovery contract; successful notifications refresh without this delay.
-	property number ReconcileIntervalSeconds = 30
+	-- Slow on purpose: every reconcile is a shared-storage read billed per server (credit budget).
+	property number ReconcileIntervalSeconds = 300
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()

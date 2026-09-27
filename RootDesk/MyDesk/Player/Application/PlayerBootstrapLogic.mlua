@@ -42,6 +42,7 @@ script PlayerBootstrapLogic extends Logic
 				manager:FailLoad("EPHEMERAL_SETTLEMENT_RECOVERY_FAILED")
 				return
 			end
+			if result.ok then _LeagueApplicationLogic:SettleMatch(owner, manual.run.runId, {}, "login-settle:" .. manual.run.runId) end
 		end
 		local pendingData = pending:CreateWorkingCopy()
 		for _, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
@@ -54,6 +55,11 @@ script PlayerBootstrapLogic extends Logic
 						.. " code=" .. tostring(result.code))
 					manager:FailLoad("EPHEMERAL_SETTLEMENT_RECOVERY_FAILED")
 					return
+				end
+				local claimed = result.ok and type(result.payloadJson) == "string" and result.payloadJson ~= ""
+					and _HttpService:JSONDecode(result.payloadJson) or nil
+				if type(claimed) == "table" and type(claimed.job) == "table" then
+					_LeagueApplicationLogic:SettleAutoMatch(owner, job.jobId, claimed.job, "login-settle:" .. job.jobId)
 				end
 			end
 		end
@@ -79,14 +85,22 @@ script PlayerBootstrapLogic extends Logic
 		if manualCleanup.changed and manualCleanup.runId ~= nil and manualCleanup.runId ~= "" then
 			characters:ClearRunLock(manualCleanup.runId)
 		end
+		for _, item in ipairs(autoCleanup.removed or {}) do
+			if item.legacy == true and (item.jobId or "") ~= "" then characters:ClearRunLock(item.jobId) end
+		end
 		if manualCleanup.changed or autoCleanup.changed then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(work,
 				{ reason = "EPHEMERAL_LOGIN_ABANDON", forceSave = false })
 			if not committed.ok then manager:FailLoad("EPHEMERAL_LOGIN_CLEANUP_SAVE_FAILED"); return end
 			log("DE-EPHEMERAL LOGIN_ACTIVE_ABANDONED manual=" .. tostring(manualCleanup.changed == true)
+				.. " legacyManual=" .. tostring(manualCleanup.legacy == true)
 				.. " auto=" .. tostring(#(autoCleanup.removed or {})))
 		else
 			_PersistenceUnitOfWorkLogic:Rollback(work)
+		end
+		local league = _LeagueApplicationLogic:ResolveEntryAfterAbandon(owner, manualCleanup, autoCleanup, true)
+		if not league.ok then
+			log_warning("DE-LEAGUE LOGIN_ENTRY_RESOLVE_FAILED code=" .. tostring(league.code))
 		end
 	end
 
@@ -126,8 +140,25 @@ script PlayerBootstrapLogic extends Logic
 		_PlayerRequestBridgeBootstrapSupportLogic:Release(playerEntity)
 		local coordinator = playerEntity:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if coordinator ~= nil then
-			coordinator:FlushOnLeave()
+			coordinator:FlushOnLeave(self:BuildLeaveLeagueHooks(playerEntity))
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildLeaveLeagueHooks(Entity playerEntity)
+		-- The leave flush reports settled/abandoned runs; league scoring is applied here so persistence
+		-- never depends on League. Each hook runs before the single USER_LEAVE write.
+		return {
+			manualSettled = function(runId)
+				_LeagueApplicationLogic:SettleMatch(playerEntity, runId, {}, "leave-settle:" .. runId)
+			end,
+			autoSettled = function(jobId, job)
+				_LeagueApplicationLogic:SettleAutoMatch(playerEntity, jobId, job, "leave-settle:" .. jobId)
+			end,
+			abandoned = function(manual, auto)
+				return _LeagueApplicationLogic:ResolveEntryAfterAbandon(playerEntity, manual, auto, false)
+			end,
+		}
 	end
 
 	@ExecSpace("ServerOnly")

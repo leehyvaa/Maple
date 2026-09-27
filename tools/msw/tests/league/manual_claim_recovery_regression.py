@@ -34,7 +34,8 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             ("PlayerLeagueComponent", None),
             ("PlayerRunStateComponent", {"Hydrate", "GetData", "PrepareRunClaim",
                 "CommitRunClaim", "RestorePayload", "CreateWorkingCopy", "Success",
-                "BuildClientRun", "ProjectClientManual", "Failure"}),
+                "BuildClientRun", "ProjectClientManual", "Failure",
+                "IsEphemeralHeader", "GetAuthoritativeRunData"}),
             ("ExplorationSettlementApplicationLogic", {"ClaimManual"}),
             ("SettlementLogic", {"EnsureSettlement", "ResumeAll"}),
             ("LeagueMatchDomainLogic", {"ReadCount", "BuildPerformanceScoreBreakdown"}),
@@ -337,7 +338,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                     assert(grants==1 and stages==1 and #writes==1,'duplicate issued another reward/write')
                     assert(league:GetData().season.currentRound==2)
                     local repeated=_LeagueApplicationLogic:SettleMatch(owner,'run-league',retry,retry_action)
-                    assert(repeated.ok and repeated.code=='LEAGUE_NO_PENDING_MATCH')
+                    assert(repeated.ok and repeated.duplicate==true,'repeated settle did not report an idempotent duplicate')
                     assert(league:GetData().season.currentRound==2 and #writes==1)
                 """)
 

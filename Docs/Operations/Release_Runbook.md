@@ -157,8 +157,8 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 - 부분 성공이면 성공 key를 재기록하지 않고 dirty generation을 유지한다.
 - schema가 없거나 손상된 payload는 기본값으로 덮어쓰지 않고 save를 차단한다.
 - settlement는 operation ID로 마지막 미완료 단계부터 재개한다.
-- 신규 자동 탐험은 시작 스냅샷과 `RUNNING` 작업을 저장한다. `AUTO_LOAD`로 마지막 체크포인트를 복구하고 `AUTO_STEP`으로 행동별 계산·저장을 진행한다. 미확인 전투는 같은 기록을 재생·확인한 뒤 진행하며, 종료·모든 전투 확인 후 `CLAIMABLE` 정산은 저장된 결과만 사용한다. 화면 이탈·접속 종료 중에는 진행하지 않는다. 기존 비-live 작업의 일괄 계산·정산 재개와 스카우트·치료·승급의 deadline 작업을 구분한다.
-- 미확인 전투·자동 진행 복구 시 `pendingBattle`·`liveCheckpoint`·`battleReplayCheckpoint`를 지우거나 새 탐험으로 대체하지 않는다. 기록 저장 실패·누락·크기 초과는 진행을 막는 실패다. 수동 전환은 기존 Run과 잠금을 인계하며 리그 모드도 함께 저장한다. 인계 응답 유실은 `AUTO_LOAD`로 복구한다. 신규 live 작업을 취소해 초기화·환불하는 경로는 없다.
+- 신규 자동 탐험은 시작 시 작은 `EPHEMERAL_RUN_V1` 헤더만 durable하게 저장하고 진행은 Player Entity RAM이 권위다. `AUTO_STEP`은 RAM에서 행동별로 진행하며 DataStorage 진행 저장을 하지 않는다. 미확인 전투는 같은 기록을 재생·확인한 뒤 진행하며, 종료·모든 전투 확인 후 `CLAIMABLE` 정산은 RAM 런타임 결과만 사용한다. 화면 이탈·접속 종료 중에는 진행하지 않는다. 기존 비-live 작업의 일괄 계산·정산 재개와 스카우트·치료·승급의 deadline 작업을 구분한다.
+- 접속 종료 시 ACTIVE 판은 0보상·입장비 미환불로 정리하고 재접속에서 복구하지 않는다. 로그인 시 남은 `liveCheckpoint` 등 pre-ephemeral 저장본과 non-ephemeral AUTO_EXPLORATION job은 `LEGACY_RUN_DISCARD`로 폐기하며 관련 lock을 해제한다(보상 없음). 같은 접속의 자동→수동 인계(리그 포함)는 기존 Run과 잠금을 인계하며 인계 응답 유실은 `AUTO_LOAD`로 복구한다. 이미 terminal인 정산만 draft로 fence해 재개한다.
 - 큰 자동 정산의 `auto-snapshot:*` 값은 schemaVersion=3 manifest일 수 있다. `AutoSnapshotRetentionLogic.LoadArchive/DeleteArchive` 경로를 사용해 상세를 복원·정리한다. 청크 삭제 실패 시 manifest를 보존하여 다시 정리할 수 있게 한다. 비정상 종료 후 참조 없는 임시 레코드의 자동 청소는 미구현이며, 저장 키 접두사만 보고 진행 중 기록을 일괄 삭제하지 않는다. 키·형식은 [저장 명세](../GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 이전 UserId 저장은 첫 로그인에서 ProfileCode 저장소로 복사하고 원본은 자동 삭제하지 않는다.
 - 로그인 write 예산은 bootstrap 1회 + 선택적 run-lock reconcile 1회, dirty autosave는 batch 1회다.

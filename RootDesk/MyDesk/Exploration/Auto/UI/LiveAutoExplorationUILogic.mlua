@@ -55,36 +55,6 @@ script LiveAutoExplorationUILogic extends Logic
 		self.StepPaused = false
 		self.TakeoverRequested = false
 		self.NextStepAt = 0
-		self._T.bootstrapResumeIssued = false
-	end
-
-	@ExecSpace("ClientOnly")
-	method boolean ResumeCommittedBattle(table snapshot)
-		-- Bootstrap prioritizes an unfinished playback before the home screen becomes interactive.
-		if self._T.bootstrapResumeIssued == true then return true end
-		local active = snapshot.activeRun
-		local run = active ~= nil and active.run or nil
-		local selection = nil
-		if run ~= nil and (run.pendingBattleId or "") ~= "" then
-			selection = { squadId = run.squadId, dungeonId = run.dungeonId, dungeonName = run.dungeonName }
-		else
-			local selected = nil
-			for _, job in pairs(snapshot.pendingJobs or {}) do
-				if type(job) == "table" and job.liveAuto == true and (job.pendingBattleId or "") ~= ""
-					and (selected == nil or job.jobId < selected.jobId) then selected = job end
-			end
-			if selected ~= nil then
-				selection = { liveAutoJobId = selected.jobId, squadId = selected.snapshot.squadId,
-					dungeonId = selected.dungeonId, dungeonName = selected.dungeonName }
-			end
-		end
-		if selection == nil then return false end
-		self._T.bootstrapResumeIssued = true
-		local payload = _HttpService:JSONEncode(selection)
-		if not _IllustratedLoadingLogic:Complete("STARTUP", "STARTUP", "OPEN_MANUAL", payload) then
-			_UIScreenStateLogic:Navigate("OPEN_MANUAL", payload)
-		end
-		return true
 	end
 
 	@ExecSpace("ClientOnly")

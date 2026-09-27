@@ -58,17 +58,11 @@ script PendingJobSupportLogic extends Logic
 			end
 			return { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_INVALID", mutated = false }
 		end
-			local ephemeralWriter = pendingJobs ~= nil and squadId ~= "squad-league" and _OperationalFlagLogic ~= nil
-				and _OperationalFlagLogic:IsFeatureEnabled("EPHEMERAL_EXPLORATION_WRITER")
-		local storageResult = { ok = true }
-		if not ephemeralWriter and not _LiveExplorationCheckpointStorageLogic:CanStartJournal() then
-			storageResult = _SharedEndgameStorageLogic:SaveUserJson(ownerEntity, dispatchStorageKey, jsonSafeFrozenSnapshot)
-		end
-		if not storageResult.ok then
+		if pendingJobs == nil then
 			if energyOperationId ~= "" then
-				resourcesHandle:RefundConsumedEnergy(energyOperationId, "auto-energy-snapshot-save:" .. clientActionId, nowUtcMs)
+				resourcesHandle:RefundConsumedEnergy(energyOperationId, "auto-energy-pending-missing:" .. clientActionId, nowUtcMs)
 			end
-			return { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_SAVE_" .. tostring(storageResult.code), mutated = false }
+			return { ok = false, code = "DOMAIN_MISSING", mutated = false }
 		end
 		local job = { schemaVersion = 1, jobId = jobId, jobType = "AUTO_EXPLORATION", state = "CLAIMABLE",
 			dungeonId = dungeon.dungeonId, dungeonName = dungeon.displayName, dungeonGrade = dungeon.grade,
@@ -93,29 +87,16 @@ script PendingJobSupportLogic extends Logic
 		jsonSafeJob.transitionTrace = { { state = "RUNNING", atUtcMs = jsonSafeJob.startedAtUtcMs or nowUtcMs } }
 		local jobKey = pendingJobs:AutoJobKey(squadId)
 		data.lastEphemeralClosure = nil
-		local ephemeral = nil
-		if ephemeralWriter then
-				ephemeral = self:SupportPrepareEphemeralAutoRuntime(pendingJobs, jsonSafeJob, session, jsonSafeFrozenSnapshot)
-			if not ephemeral.ok then return { ok = false, code = ephemeral.code, mutated = false } end
-			data.jobs[jobKey] = ephemeral.header
-			log("DE-EPHEMERAL AUTO_HEADER_PREPARED run=" .. tostring(jsonSafeJob.jobId))
-		else
-				local coordinator = ownerEntity:GetComponent("script.PlayerSaveCoordinatorComponent")
-				local live = _LiveExplorationCheckpointStorageLogic:InitializeSession(ownerEntity, jsonSafeJob, jsonSafeFrozenSnapshot, session,
-					coordinator ~= nil and coordinator.BufferExplorationEnabled == true)
-			if not live.ok then return { ok = false, code = live.code, mutated = false } end
-			jsonSafeJob.liveCheckpoint = live.reference
-			if pendingJobs ~= nil and pendingJobs.PublishCheckpointSession ~= nil then
-				pendingJobs:PublishCheckpointSession(jsonSafeJob.jobId, live.reference, session, false)
-			end
-			data.jobs[jobKey] = jsonSafeJob
-			log("DE-AUTO DISPATCH_SNAPSHOT_STORED format=" .. tostring(jsonSafeJob.liveCheckpoint.kind or "LEGACY"))
-		end
+		-- Live auto progress (regular and league) is RAM-only; the owner document keeps only a small header.
+		local ephemeral = self:SupportPrepareEphemeralAutoRuntime(pendingJobs, jsonSafeJob, session, jsonSafeFrozenSnapshot)
+		if not ephemeral.ok then return { ok = false, code = ephemeral.code, mutated = false } end
+		data.jobs[jobKey] = ephemeral.header
+		log("DE-EPHEMERAL AUTO_HEADER_PREPARED run=" .. tostring(jsonSafeJob.jobId))
 		pendingJobs:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
 		local payloadJson = _HttpService:JSONEncode(data)
 		return { ok = true, code = "OK", mutated = true, job = jsonSafeJob, payloadJson = payloadJson, data = data,
-			ephemeralToken = ephemeral ~= nil and ephemeral.token or nil, storageModel = ephemeral ~= nil and "EPHEMERAL_RUN_V1" or "LEGACY" }
+			ephemeralToken = ephemeral.token, storageModel = "EPHEMERAL_RUN_V1" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1000,6 +981,11 @@ script PendingJobSupportLogic extends Logic
 				elseif job.state == "CLAIMABLE" then
 					return { ok = false, code = "EPHEMERAL_TERMINAL_NOT_SETTLED", changed = false }
 				end
+			elseif type(job) == "table" and job.jobType == "AUTO_EXPLORATION" then
+				-- Pre-ephemeral (checkpoint/journal) auto jobs are no longer readable: discard them.
+				table.insert(removed, { jobId = tostring(job.jobId or ""), legacy = true,
+					squadId = type(job.snapshot) == "table" and tostring(job.snapshot.squadId or "") or "" })
+				data.jobs[key] = nil
 			end
 		end
 		if #removed == 0 then return { ok = true, changed = false, removed = removed } end

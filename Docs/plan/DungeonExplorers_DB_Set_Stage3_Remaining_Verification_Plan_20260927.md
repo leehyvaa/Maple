@@ -10,7 +10,7 @@
 - 현재 진입점: [stage3_integration_completion_probe.py](../../tools/msw/probes/stage3_integration_completion_probe.py). **또 다른 전체 lifecycle runner를 처음부터 만들지 않는다.**
 - 이 문서의 §1–18은 최초 v1.0 실행 명세를 보존한다. **2026-09-27 실제 실행 결과·수정·증거·재개 위치는 §19가 최신 기준**이며, 과거의 “미실행” 문구나 nextCaseId=IC-HANDOFF보다 §19를 우선한다.
 
-> **최신 재개 지점은 §19.7이다.** RV 보정, IC-HANDOFF, IC-L1, IC-L2, IC-LOAD, IC-LEAK은 실행됐고, IC-FAULT는 일부 host + 일부 UNIT/차단으로 남아 있다. IC-LIFE는 source-stable 실행에서 CHARACTER_HEAVY_INJURY로 실패했다. 같은 작업을 처음부터 다시 돌리지 말고 §19의 증거와 남은 항목만 이어간다.
+> **최신 상태는 §19.9(종료 기록, v1.2)이다.** 호스트 범위는 닫혔다. IC-LIFE PASS, IC-FAULT 12셀 중 11셀, AUTO·MANUAL pair 사후 재확인 PASS. F-PREPARE 미완, IC-NATIVE BLOCKED_ENV, IC-BILLING UNMEASURED로 남는다. §19.1–19.8은 v1.1 인계 당시 기록이다.
 
 ## 1. 목적·우선순위·변경 권한
 
@@ -947,3 +947,238 @@ IC-LIFE 최신 실패:
     Maker/에디터 직접 실행과 native billing은 이 세션에서 수행하지 않았다.
     직접 실행할 수 없으면 IC-NATIVE/IC-BILLING만 BLOCKED_ENV/UNMEASURED로 문서에 남겨라.
     host credit model을 실제 native billing이라고 쓰지 마라.
+
+
+### 19.9 v1.2 종료 기록 (2026-09-27 22:10 KST)
+
+**결론: 호스트에서 검증할 수 있는 범위는 닫았다. `allRequiredHostEvidenceSatisfied=false`는 F-PREPARE 한 셀 때문에 유지된다.** 제품 코드는 §19.4의 수정 한 건 외에 바꾸지 않았다. 운영 writer는 OFF다.
+
+종료 실행 네 건은 같은 프로브 해시에서 돌았다.
+
+    tools/msw/probes/stage3_integration_completion_probe.py  a659bed98877cf248fff1860c0040b8bb7fcc80ffb7d4544056476c9563d8db3
+    source manifest (after)                                  4273e08eed086fce083de6f1f1e475b2e53657c85fa4da4cd37894c23b557e58
+    LiveAutoExplorationApplicationLogic.mlua                 b3e8c63534ded7146c9945165b9a0f1e025b630eb3d2299dd1992f802fc0dfb0
+
+| Case | 상태 | 원문 / SHA-256 |
+|---|---|---|
+| IC-LIFE | PASS_HOST_INTEGRATED | %TEMP%/de-stage3-final3-ic-life-d4c485ddbff84e1f983a77258ba24628.json / 9498ed84ee470dc8dc4dfdc83f6955ff3d49a3ae0e25c32714573cb7c568bf89 |
+| IC-FAULT | 11/12 (host 5, 단위 재사용 6) + F-PREPARE 미완 | %TEMP%/de-stage3-final3-ic-fault-73df1aa019ad4d4f84d56b58955a0622.json / 529b550f3acf6ee6e26ccd35808169ed29ebebf56b3b127302393078c623ded0 |
+| AUTO pair 사후 재확인 | PASS | %TEMP%/de-stage3-final3-ic-auto-0bdbe8d37bd745538b6bb62abfe3ecdb.json / 002ebcf7fe83c1b82547e23ceee8e38c7d5d0070f5dc04d340bcc2199c36f131 |
+| MANUAL pair 사후 재확인 | PASS | %TEMP%/de-stage3-final3-ic-manual-45e2886d8c76451da5622317bd50be83.json / ad10dc451bf15df5a1ebe92b1ba0529ade664d3109e3b5b20ffc52e6239f7604 |
+| IC-NATIVE | BLOCKED_ENV | 아래 참조 |
+| IC-BILLING | UNMEASURED | 과금 접근 없음. `<10 SET/user/min`은 NOT PROVEN |
+
+**IC-LIFE.** 한 계정으로 수동 3판을 연속 정산했다. 판마다 진행 저장 0건, 정산 저장 1건이다. 판 사이 HEAVY 부상 3명은 실제 치료소 `StartLifecycleJob`→`ClaimLifecycleJob`으로 치료했고, 2판 뒤 레벨업 대기 3건은 `GrowthApplicationLogic.ResolveLevelUp`으로 해소했다. 실제 플레이 결과로 패배(수동 3판)와 승리(자동 1판, winner=PARTY)를 확보했다. 긴급 탈출은 다른 파티가 이미 사용한 포트 위에서만 허용되므로 정상 입력으로 도달하지 못했다. 그래서 단위 증거(`settlement_support_evidence_regression` 10/10, `abandon_run_experience_regression` 5/5)로 대체했다. 프로브에서 바로잡은 하네스 결함은 세 가지다: 스냅샷 투영 클래스 누락, 판마다 새 VM이 GUID를 처음부터 매겨 판 ID가 겹치던 문제, 판마다 같은 치료 요청 ID가 중복 처리되던 문제. 시작 지점에서 EMERGENCY_ESCAPE를 보내던 기존 탈출 표본은 제품 규칙상 불가능한 입력이어서 삭제했다.
+
+**IC-FAULT.** F-LEAVE-DURING-COMMIT을 BLOCKED_HARNESS에서 PASS_HOST_INTEGRATED로 올렸다. 첫 USER Transact가 백엔드에 적용된 직후, 응답이 돌아오기 전에 실제 `PlayerBootstrapLogic:OnUserLeave`를 별도 코루틴으로 시작했다. 제품의 `wait()`은 코루틴 양보로 동작하게 해 MSW의 협력적 양보 순서를 재현했고, 제품 코드는 바꾸지 않았다.
+- 인계: takeover가 commit된 뒤 퇴장이 대기했다가 수동 판을 포기 처리했다. ActiveRun NONE, 보상·환불 0, 재접속 정상.
+- 정산: 정산 commit이 먼저 끝났고 퇴장이 그것을 지우지 않았다. 이력 +1, CLAIMED.
+
+F-PREPARE는 승인된 테스트 계정이 분대 1개(squad-01, 3명 모두 자동 출정 중)뿐이다. 그래서 "전투 대기 중 인계 예약 → 다른 분대로 수동 출정 → ACK" 경합을 정상 입력으로 만들 수 없다. 나머지 제출 전 실패 코드는 데이터 무결성 검사다. 분대가 2개 이상인 승인 계정이 생기면 재개한다.
+
+**pair 비교기 보정.** 새 비교기는 아래 두 가지를 차이로 판정하고 있었다. 이전 PASS 원문의 비교기는 두 가지를 모두 이미 허용하고 있었다. 이번에 정확한 경로 목록으로 허용하고, 목록 밖 경로가 하나라도 다르면 실패하게 했다.
+- 수동 ActiveRun: 정산 후 신형은 작은 헤더만, 구형은 정산된 본문 전체를 남긴다.
+- 자동 ACK 후 PendingJobs.dataVersion: 구형 writer가 체크포인트를 쓸 때마다 올리는 카운터다.
+
+수동 판은 명령 14개로 끝나 플레이 시간이 28초다. 30초 체크포인트 타이머가 발화할 수 없어 타이머 조건은 "도달 불가"로 기록한다. 실제 타이머 실행은 IC-LEAK(30초×10회, 300초×1회)로 입증되어 있다. 비교기 자체 검사(반례 거부)는 계속 통과한다.
+
+**회귀(종료 시점).** Stage3 19/19, takeover 4/4, league manual_claim_recovery 10/10, settlement_support_evidence 10/10, abandon_run_experience 5/5 통과. league 회귀는 fixture만 보정했다: `LeagueApplicationSupportLogic`의 `Failure`를 로드하고 stub을 support에도 연결했다.
+- `manual_claim_archive_retry_regression`은 17:40에는 12/12였지만 종료 시점에는 `reply=nil`로 실패한다. 21:14–21:37 사이 다른 세션이 `GameRequestBridge*` 의존성 순환 해소 P2 리팩터를 진행 중(미커밋)이었고, 그 뒤에 생긴 실패다. Stage3 소스 변경은 없었으므로 그 리팩터가 끝난 뒤 재확인한다.
+- 범위 밖 `npc_command_normalization_regression`은 로더 누락(`_AutoExplorationPathIndexDomainLogic`)으로 실패하며 증거로 쓰지 않았다.
+
+**IC-NATIVE.** Maker Play가 두 번 모두 곧바로 편집 모드로 돌아왔다. 빌드 로그에는 `GameRequestBridgeComponent` 타입 파라미터에 대한 `LEA-4002`/`LEA-1118` 오류가 있고, 같은 다른 세션의 P2 리팩터 파일이 원인이다(`Docs/plan/DungeonExplorers_Dependency_Cycle_Resolution_Plan_20260927.md` "Maker 빌드 문제와 원인(해결 중)"). 다른 세션의 진행 중 작업이라 수정하지 않았다. 재개 조건: 그 리팩터의 refresh 후 빌드 Error 0 → Play → `OPEN_MANUAL` Navigate → 정규 출정·명령·정산 → normal 로그에서 `EPHEMERAL_RUN_V1` 확인. writer 시험 override는 로컬 Maker 저장소에서만 켜고 끝나면 되돌린다.
+
+**남은 항목.** F-PREPARE(분대 2개 이상 승인 계정), IC-NATIVE(빌드 Error 0 이후), IC-BILLING(과금 접근), archive retry 회귀 재확인(브리지 리팩터 완료 후).
+
+### 19.10 IC-NATIVE 에디터 실측 진행 기록과 인계 (2026-09-27 23:05 KST)
+
+**상태: 기존 방식(writer OFF) 1판은 실측을 마쳤다. 신형 방식(writer ON) 1판은 아직 측정하지 못했다.** 계측은 프로젝트의 `_DiagnosticLogLogic:StorageMetricsSnapshot()`이다. 실제 native 저장 호출을 세고, 4KB당 1크레딧 모델로 환산한다. 플랫폼 과금 카운터는 아니지만 실제 플레이 시간을 분모로 쓸 수 있다.
+
+**기존 방식 실측 (판 B2, DUN_LOW_FOREST, 결과 패배, 입장~정산 약 5분)**
+
+| 저장 원인 (site/reason) | 횟수 | 크레딧 |
+|---|---|---|
+| PLAYER_ATOMIC/MANUAL_DISPATCH (입장, 42KB) | 1 | 26 |
+| PLAYER_ATOMIC/MANUAL_COMMAND (진행 중 ActiveRun, 1회 약 39KB) | 2 | 20 |
+| PLAYER_DIRTY/OTHER (주기 저장) | 2 | 22 |
+| USER_JSON_WRITE (리플레이 기록) | 2 | 16 |
+| PLAYER_ATOMIC/SETTLEMENT_ACK (정산 확정, 114KB) | 1 | 66 |
+| PLAYER_ATOMIC/OTHER (분대 변경 등) | 2 | 16 |
+| 탐험 관련 합계 | | 약 166 (분당 약 30) |
+
+LIVEOPS_RECORD/STORAGE(약 21크레딧)는 탐험과 무관한 배경 저장이라 합계에서 뺐다. 가장 큰 단일 비용은 정산 확정 저장(114KB, 66크레딧)이다. 신형 방식에서도 이 비용이 남는지가 분당 10 목표의 핵심이다.
+
+**에디터 조작에서 확인한 사실**
+- 명령·정산을 `server_main` 스크립트에서 직접 호출(`ManualCommand`, `ClaimManual`)하면 `*AndWait` 저장에서 멈춘다. 멈춘 스크립트는 계정 잠금을 메모리에 남긴다. 복구하려면 빈 스크립트로 중단한 뒤 Play를 다시 시작한다.
+- 따라서 조작은 client 컨텍스트에서 실제 버튼 핸들러로만 한다. `tools/msw/probes/stage3_native_manual_driver_client.lua`가 그 경로를 쓴다.
+- 정산 화면 이름은 `RESULT`, 전투 뒤 보상 화면은 `REWARD_SUMMARY`(`_RewardSummaryUILogic:Confirm`)다.
+- 정산 뒤 원정 레벨업 화면은 `SKILL_CHOICE`로 뜨고 `_SkillChoiceUILogic:Close`로는 닫히지 않는다. 측정 종료 지점으로 취급한다.
+- 운영 스위치는 client에서 `RequestExecuteOperatorCommand(bridge, "flag EPHEMERAL_EXPLORATION_WRITER true", id)`로 바꾼다. Maker 로컬 저장소에만 반영되고, 로그는 `DE-P2 FLAG_CHANGED`다. **현재 로컬 값은 true로 켜져 있다.**
+- 테스트 계정은 분대 1개(squad-01)다. 판마다 중상자가 생기므로 시작 전에 건강한 3명을 확인하고 `RequestSetSquad`로 바꾼다. 필요하면 `RequestStartLifecycleJob(HEAL_HEAVY)`로 치료하고 완료된 작업은 `RequestClaimLifecycleJob`으로 수령한다.
+- 마지막 확인 값(23:00 전): ActiveRun version 1676, squad version 65(64에서 분대 변경 1회 성공), 건강 인원 char-guardian·SCOUT_JOB_4·SCOUT_JOB_9. 다음 세션은 이 값을 다시 읽어서 쓴다.
+
+**신형 방식 판 C1이 측정되지 않은 이유.** 분대 변경은 성공했다. 입장 요청을 보낸 뒤 `OPEN_MANUAL`을 해도 화면이 MANUAL_DUNGEON에 머물고 `view.Run`이 비어 있어, 조작 스크립트가 명령 0개로 끝났다. StartRun 응답(`CLIENT_RESULT operation=StartRun`)을 확인하지 못했다. 이후 Play가 종료됐고, 그때 `DE-EPHEMERAL LEAVE_TERMINAL_FENCE_FAILED code=PERSISTENCE_NOT_READY`와 `DE-PH3 LOAD_TERMINAL reason=EPHEMERAL_TERMINAL_FENCE_FAILED`가 남았다. 이 현상이 제품 결함인지는 아직 분류하지 않았다.
+
+**다음 세션 순서**
+1. Play → `server_main`에서 계측 스냅샷, 스위치 값(`IsFeatureEnabled`), ActiveRun 상태, 건강 인원을 읽는다. 로드 후 ActiveRun이 NONE인지, 그리고 위 퇴장 오류의 영향이 있는지 먼저 본다.
+2. 드라이버의 `__LABEL__`/`__RSVER__`/`__SQVER__`/`__M1..3__`을 채워 client에서 실행한다. StartRun `CLIENT_RESULT`가 ok인지, ActiveRun의 `storageModel=EPHEMERAL_RUN_V1`인지 확인한다. 화면이 MANUAL_DUNGEON에 머물면 `OPEN_MANUAL` Navigate 뒤 `TRANSITION_DONE`을 기다린다.
+3. 판이 끝나면 스냅샷 차이를 원인별로 표로 만들어 위 기존 방식 표와 비교한다. 특히 SETTLEMENT_ACK 크기를 비교한다.
+4. 끝나면 `flag EPHEMERAL_EXPLORATION_WRITER false`로 로컬 스위치를 되돌리고 `FLAG_CHANGED value=false`를 확인한다.
+5. Maker 로그는 매우 크다. 읽을 때는 서브에이전트로 `S3N` 접두 줄만 추출한다. 큰 JSON을 PowerShell `ConvertFrom-Json`으로 읽지 않는다.
+
+**인계 프롬프트**
+
+    C:\DungeonExplorers에서 Docs/plan/DungeonExplorers_DB_Set_Stage3_Remaining_Verification_Plan_20260927.md §19.10부터 읽고
+    에디터(Maker MCP)에서 신형 저장 방식(EPHEMERAL_EXPLORATION_WRITER=true, 로컬 저장소에 이미 켜져 있음)으로
+    수동 탐험 1판을 실제 버튼 경로로 끝까지 플레이해 저장 크레딧을 측정해라.
+    드라이버: tools/msw/probes/stage3_native_manual_driver_client.lua (client 컨텍스트, 자리표시자 교체).
+    서버 스크립트로 ManualCommand/ClaimManual을 직접 호출하지 마라(AndWait에서 멈춤).
+    측정 전후 _DiagnosticLogLogic:StorageMetricsSnapshot()을 원인별로 기록하고 §19.10의 기존 방식 표(약 166크레딧/5분)와 비교해라.
+    퇴장 시 LEAVE_TERMINAL_FENCE_FAILED PERSISTENCE_NOT_READY가 재현되는지도 확인해라.
+    끝나면 로컬 스위치를 false로 되돌리고 결과를 §19.10에 이어 적어라. Git commit/push 금지.
+
+
+#### 19.10.1 신형 방식 판 C2 결과 (2026-09-27 23:20 KST)
+
+**결론: 신형 방식은 수동 판을 시작하지 못한다. 크레딧은 측정하지 못했다.** 원인은 제품 결함이다. writer를 켜면 수동 입장이 매번 서버 예외로 끝나고 계정이 LOAD_TERMINAL로 막힌다. 판 C1(§19.10)의 증상도 같은 원인으로 보인다. 제품 코드는 고치지 않았다(요청 범위 밖, 아래 수정안 참고).
+
+**시작 전 상태 (23:12, server_main)**
+- writer=true, ActiveRun CLAIMED version 1676, squad-01 version 65
+- 분대: char-guardian, SCOUT_JOB_4, SCOUT_JOB_9 (모두 부상 없음, runLock 없음)
+- 빌드 로그는 21:37의 LEA-4002/LEA-1118 기록 그대로였다. 그래도 Play는 정상으로 떴다(LOAD_OK keys=13, HOME_READY).
+- 계측 PRE 스냅샷(창 112초, 로그인 읽기만): BOOTSTRAP_READ 51, SHARED_GET 19, LIVEOPS_STORAGE Get 5, List 계열 7. 쓰기 버킷은 0개.
+
+**판 C2 진행**
+1. 23:13:17 client에서 실제 버튼 핸들러 `RequestStartRun(bridge, 1676, …, "MANUAL", "DUN_LOW_FOREST", "squad-01")`를 호출했다.
+2. 23:13:18 `DE-PERSIST ACCOUNT_OPERATION_EXCEPTION reason=RequestStartRun … LEA-3001 LuaTableToJsonType.UnknownType`
+3. 곧바로 `DE-PH3 LOAD_TERMINAL reason=ACCOUNT_OPERATION_EXCEPTION`이 났다. `CLIENT_RESULT operation=StartRun`은 오지 않았고 `view.Run`은 비어 있었다. 화면은 PRODUCT_HOME에 머물렀다.
+4. 커밋 전에 예외가 났으므로 저장 쓰기는 0건이다. 다음 Play에서 ActiveRun은 CLAIMED 1676으로 그대로였고 load도 정상이었다.
+
+**원인 (server_main에서 같은 데이터로 재현)**
+- MSW native `_HttpService:JSONEncode`는 최상위 `{}`는 인코딩한다. 그러나 다른 테이블 안에 든 빈 테이블(`{ x = {} }`)이 있으면 LEA-3001을 던진다.
+- 비종료 판에서 `PlayerRunStateComponent:BuildEphemeralHeader`는 `run.resultReport`를 `{}`로 채운다(`terminal and … or {}`).
+- `PrepareEphemeralRuntime`이 이 헤더를 `JSONEncode(header)`로 인코딩하다가 예외를 던진다.
+- 헤더 키를 하나씩 인코딩해 보니 실패하는 것은 `run.resultReport` 하나뿐이었다.
+- 종료 판 경로의 `combat`·`settlement.reportFacts`도 비어 있으면 같은 식으로 실패할 수 있다. 이 경로는 실측하지 않았다.
+- 자동 헤더(`SupportBuildEphemeralAutoHeader`)는 코드를 읽어 봤을 때 빈 중첩 테이블이 없다.
+- 호스트 회귀가 이 결함을 놓친 이유는 확인하지 않았다. 호스트 JSON 인코더가 빈 테이블을 허용하기 때문으로 추정한다.
+
+**퇴장 오류 재현 여부**
+- 재현됐다. 23:17:08 Stop 때 `DE-EPHEMERAL LEAVE_TERMINAL_FENCE_FAILED code=PERSISTENCE_NOT_READY`와 `DE-PH3 LOAD_TERMINAL reason=EPHEMERAL_TERMINAL_FENCE_FAILED`가 남았다.
+- 이것은 별개 결함이 아니다. 위 StartRun 예외로 계정 저장이 이미 막힌 뒤에 따라 나온 결과다.
+- 대조 실험: 예외 없이 끝난 세션(재접속 → 스위치 끄기 → Stop, 23:20:33)에서는 fence·LOAD_TERMINAL 로그가 0건이었다.
+
+**기존 방식과 비교:** 불가. 신형 방식 판이 한 번도 시작되지 않아 비교할 값이 없다. 기존 방식 약 166크레딧/5분(분당 약 30)은 그대로 기준값으로 남는다. 분당 10 목표는 계속 NOT PROVEN이다.
+
+**스위치 복원:** 23:19:41 `DE-P2 FLAG_CHANGED id=EPHEMERAL_EXPLORATION_WRITER value=false`, `CLIENT_RESULT ExecuteOperatorCommand ok=true`. server_main에서 다시 읽은 값도 writer=false였다.
+
+**재개 조건과 수정안** — 23:30에 1·2를 반영했고 3은 §19.10.2에 기록했다.
+1. `BuildEphemeralHeader`에서 빈 선택 필드를 빼서 저장한다. 비종료 `resultReport`는 nil로 둔다. 종료 판의 빈 `combat`·`reportFacts`도 같은 원칙을 따른다. 읽는 쪽은 이미 `or {}`로 복원한다(CopyJsonSafe 규칙과 같다).
+2. 이 결함을 잡는 회귀를 추가한다. 중첩된 빈 테이블을 거부하는 인코더 fixture를 쓰고, 수동 StartRun의 ephemeral 경로에 적용한다.
+3. 위 두 가지를 마친 뒤 이 절의 인계 프롬프트대로 판 C3을 다시 측정한다. 활성 판 1676 · squad 65 · 건강 인원 3명은 그대로 쓸 수 있다.
+
+
+#### 19.10.2 헤더 수정 후 신형 방식 판 C3 결과 (2026-09-27 23:48 KST)
+
+**결론: 신형 방식 수동 1판(패배 정산)의 저장 크레딧은 86이다. 기존 방식 약 166보다 약 48% 줄었다.** 퇴장 fence 오류는 재현되지 않았다.
+
+**수정 내용**
+- `PlayerRunStateComponent:BuildEphemeralHeader`는 이제 빈 선택 필드를 헤더에 넣지 않는다. 대상은 비종료 판의 `resultReport`, 종료 판의 빈 `combat`·`resultReport`, `settlement.reportFacts`다. 값은 CopyJsonSafe 결과를 그대로 쓰므로 비어 있으면 nil이 된다.
+- 비종료 판의 `combat`은 전과 같이 `{ status = "PENDING" }`이다.
+- 읽는 쪽은 모두 `or {}` 또는 nil 검사를 한다(Grep으로 확인). ValidatePayload는 이 필드를 요구하지 않는다.
+- 회귀 테스트 `test_manual_header_encodes_with_native_strict_encoder`를 추가했다(`tools/msw/tests/storage/ephemeral_exploration_stage3_regression.py`). native처럼 중첩된 빈 테이블을 거부하는 인코더를 쓴다.
+  - 수정 전 코드: FAILED (errors=1)
+  - 수정 후: 전체 20개 OK
+- Maker refresh 후 빌드 로그에 PlayerRunStateComponent 관련 Error·Warning은 없었다. Error 24건은 모두 다른 세션이 작업 중인 GameRequestBridgeComponent의 LEA-1103이다.
+
+**진행 (실제 버튼 핸들러 경로, 드라이버 LABEL=C3)**
+- 스위치를 켰다. 23:35:18 `FLAG_CHANGED value=true`.
+- 23:36:24 StartRun `MANUAL_START code=OK version=1677`이 나왔다. 이어서 `TRANSITION_DONE action=OPEN_MANUAL screen=MANUAL_DUNGEON`.
+- 이동·이벤트·전투 명령은 모두 `DE-EPHEMERAL MANUAL_RUNTIME_ONLY`로 처리됐다. 저장 쓰기는 없었다.
+- 23:40:35까지 헤더와 런타임이 모두 `CLAIMED/1702`, `EPHEMERAL_RUN_V1`이 됐다. 결과는 winner=MONSTER, FAILED, 보상 242다. 헤더 크기는 5,325B다.
+- 로그 정리 중에 드라이버의 END 로그를 잃었다. 그래서 정확한 플레이 시간은 모른다. StartRun부터 CLAIMED 확인까지는 약 4분 11초 안이다.
+
+**판 때문에 늘어난 저장 계측 (POST − PRE, §19.10 표와 같은 범위)**
+
+| 원인 (site / reason) | 호출 | 크레딧 | 쓰기 바이트 | 기존 방식 (B2) |
+|---|---:|---:|---:|---|
+| PLAYER_ATOMIC / MANUAL_DISPATCH | 1 | 18 | 25,062 | 1회 26 (42KB) |
+| MANUAL_COMMAND | 0 | 0 | 0 | 2회 20 |
+| PLAYER_ATOMIC / SETTLEMENT_ACK | 1 | 46 | 78,262 | 1회 66 (114KB) |
+| USER_JSON_WRITE / OTHER | 1 | 16 | 63,258 | 2회 16 |
+| USER_JSON_DELETE / OTHER | 1 | 1 | 0 | — |
+| PLAYER_DIRTY / PERIODIC_5M_SERIALIZED | 1 | 5 | 16,111 | PLAYER_DIRTY/OTHER 2회 22 |
+| PLAYER_ATOMIC / OTHER | 0 | 0 | 0 | 2회 16 |
+| **합계** | **5** | **86** | **182,693** | **약 166** |
+
+- 제외한 항목: LIVEOPS_RECORD/STORAGE 쓰기·삭제 14크레딧(기존 방식에서도 약 21로 제외했다).
+- 읽기 증가분도 표와 따로 적는다. SHARED_GET +34, LIVEOPS/SUPPORT 목록 +21, LIVEOPS_STORAGE Get +3, OTHER +1이다. §19.10 표에는 읽기가 없어서 직접 비교하지 않았다.
+- PRE 스냅샷은 스위치를 켠 직후에 찍었다. 그래서 스위치 명령의 쓰기(AUDIT 2·SHARED 3)는 차감에서 빠진다.
+- 남은 큰 비용은 SETTLEMENT_ACK(46, 78KB)와 USER_JSON_WRITE(16, 63KB)다. USER_JSON_WRITE는 호출 지점을 확인하지 않았다. 정산 초안이나 기록 저장으로 추정한다.
+- 판 하나의 비용이다. 4분 안에 끝났으므로 분당으로는 약 20 이상이다. 분당 10 목표는 아직 NOT PROVEN이다.
+
+**퇴장·재접속**
+- 23:44 Stop 로그에 `LEAVE_TERMINAL_FENCE_FAILED`, `PERSISTENCE_NOT_READY`, `LOAD_TERMINAL`은 0건이었다.
+- 다시 Play했을 때 헤더는 `CLAIMED/1702 EPHEMERAL_RUN_V1`, loadOk=true였다. 스위치를 false로 바꾼 뒤에도 같은 헤더가 정상으로 읽혔다.
+- 따라서 §19.10의 퇴장 오류는 StartRun 인코딩 예외에서 따라 나온 것으로 결론 낸다.
+
+**스위치 복원:** 23:48:08 `FLAG_CHANGED id=EPHEMERAL_EXPLORATION_WRITER value=false`. 다시 읽은 값도 writer=false였다.
+
+**남은 일:** 승리 정산 판, 그리고 5분 이상 걸리는 판의 분당 비용을 측정한다. SETTLEMENT_ACK 크기를 줄일 방법을 검토한다.
+
+#### 19.10.3 신형 단일화·이어하기 제거·분당 10 최적화 결과 (2026-09-28 05:40 KST)
+
+**결론:** 연속 수동 플레이(20분, 5판 정산)에서 **분당 7.7 크레딧**(쓰기 5.7 + 읽기 2.0)을 측정했다. 분당 10 목표를 달성했다. 기존 방식은 약 30/분(§19.10), 신형 최적화 전은 약 20/분이었다. 커밋은 하지 않았다.
+
+**구조 변경 (사용자 결정 반영)**
+- 저장 스위치 `EPHEMERAL_EXPLORATION_WRITER`를 제거했다(CSV 행과 매니페스트 19→18). 일반·리그, 수동·자동 모두 항상 `EPHEMERAL_RUN_V1`을 쓴다.
+- 구형 writer를 삭제했다: 수동 명령마다 하던 commit, live 체크포인트·저널, 30초 탐험 타이머. 로그인·퇴장 때 구형 ActiveRun과 자동 job은 폐기한다(`LEGACY_RUN_DISCARD`).
+- 던전 이어하기를 제거했다: 이어하기 팝업·진행중 배지, 접속 직후 전투 재개, 리그 경기 재개.
+  - 리그 판을 도중에 잃으면 0점 처리하고 입장권은 돌려주지 않는다(`ForfeitMatch`). 입장만 하고 판을 시작하지 못했으면 로그인 때 환불한다(`AbortMatch`).
+- 신형 방식 결함 2건을 고쳤다.
+  - 명령 안에서 정산이 끝난 경우 결과 화면이 뜨지 않던 문제: 서버 응답에 `run.terminalSettled`를 추가했다.
+  - 스위치 행 삭제로 행 개수 검사가 실패해 로그인이 막히던 문제.
+
+**크레딧 최적화 (서버 권위·영수증 중복 방지는 유지)**
+- `Commit`에 `deferKeys` 옵션을 추가했다. 지정한 키는 dirty로만 표시하고 주기 저장 또는 `USER_LEAVE` 저장에 싣는다.
+  - 대상: 수동·자동 출정, 초안(draft) 없는 정산, fact drain·append, 부스터 없는 레벨업, 퇴장 이탈 정리.
+  - 대상 아님: 유료·운영 영수증, 부스터, 상점·우편·거래·장비 조작.
+- 주기 저장을 10분 간격(`AUTOSAVE_INTERVAL_SECONDS` 300→600)과 비트랜잭션 batch(×1)로 바꿨다. 부분 실패하면 성공한 키만 ACK하고 나머지는 다음 저장에서 재시도한다.
+- 수동 리플레이 보관본에서 파티별 `lastCombatReplay`를 뺐다. 보관본은 57KB에서 약 34KB가 됐다.
+- 서버 공용 백그라운드 조회 주기를 늘렸다.
+  - 운영 스위치·LiveOps 카탈로그 재조회: 30초 → 300초
+  - 문의 정리: 60초 → 600초
+  - 텔레메트리 샘플: 300초 → 900초
+  - 계정 저널 보관 작업: 60초 → 300초
+  - 대량 우편 작업 조회: 60초 → 300초
+- 감수한 위험: MSW 서버가 비정상 종료되어 퇴장 저장이 실행되지 못하면, 마지막 저장 이후 최대 10분 동안의 탐험 보상과 비용이 함께 사라질 수 있다. 중복 지급은 생기지 않는다.
+
+**실측 (Maker, DUN_LOW_FOREST, 실제 버튼 핸들러 드라이버)**
+
+| 판 | 조건 | 결과 |
+|---|---|---|
+| C7 | 1차 최적화 후, 4판 · 12.4분 | 250 → 20/분 |
+| C8 | 주기 batch ×1 적용 후, 3판 · 13.9분 | 221 → 15.9/분 |
+| **C11** | 최종, 5판 · 20.0분 | **153 → 7.7/분** |
+| 대기 | 탐험 없음, 12.1분 | 29 → 2.4/분 |
+| A1 | 자동 1판(100 STEP) · 4.9분 | 18 (보관 7, 읽기 9 포함; 정산분은 다음 주기 저장에 반영) |
+
+C11 원인별 내역(20분): 주기 저장 2회 53 · 리플레이 보관 5회 45 · 읽기 40 · LiveOps 기록 8 · 기타 7.
+
+**퇴장·재접속 검증**
+- 이 과정에서 결함을 하나 찾아 고쳤다. 판 도중 퇴장하면 이탈 정리 원자 저장과 dirty 저장이 따로 나가서, 앞서 받은 보상 1판분(골드 12,863)이 사라졌다.
+- 이탈 정리도 defer해서 `USER_LEAVE` 저장 한 번(106KB)으로 합쳤다.
+- 재검증: 1판을 정산하고 2판째 도중에 퇴장한 뒤 재접속했다. 골드 101,599(1판 보상 반영), 에너지 910(2판 비용 반영), 헤더 NONE, `DISCONNECT_ABANDON`, 잠금 0으로 모두 일치했다.
+
+**테스트:** 관련 호스트 테스트 68개 중 41개가 통과했다.
+- 나머지 실패는 다른 세션의 작업 중 변경 때문이다. 같은 입력을 제 변경만 뺀 복사본에서 돌렸을 때 실패 개수가 같았다.
+- 구형 전용 테스트와 fixture는 삭제하거나 수정했다. `test_catalog.json`과 README도 갱신했다.
+- 새 회귀를 추가했다: 중첩 빈 테이블 인코딩, 구형 데이터 폐기, `deferKeys`.
+- Maker 빌드 Error는 0이다.
+
+**미검증·남은 일**
+- 리그 판(수동·자동)은 Maker에서 실제로 돌려보지 않았다. 호스트 회귀만 통과했다.
+- 자동 판의 정산 이후 주기 저장 비용은 따로 측정하지 않았다.
+- 리플레이 보관본 추가 축소는 지원 증거 용도를 확인한 뒤 검토한다. 판마다 약 9크레딧이 든다.
+- `RunHistory`가 30KB로 크기 경고를 내고 있다. 보관 개수 정책을 검토해야 한다.
+- 과거 checkpoint 크레딧 probe(`tools/msw/probes/credit_*`)는 삭제된 fixture를 참조한다. 해당 테스트 2개는 삭제했고, probe 파일은 남겼다.

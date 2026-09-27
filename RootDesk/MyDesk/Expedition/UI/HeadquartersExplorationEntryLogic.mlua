@@ -1,32 +1,18 @@
 @Logic
 script HeadquartersExplorationEntryLogic extends Logic
 
-	property Entity Root = nil
-	property table Bindings = {}
 	property table Overview = {}
 	property table Run = nil
 	property table Job = nil
 	property string Phase = "IDLE"
 	property string RequestId = ""
-	property string AfterExit = ""
 	property integer TimeoutId = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Owns the R1 choice popup; HOME remains the screen underneath it.
-		self.Root = _EntityService:GetEntityByPath("/ui/ExplorationEntryUI/ScreenRoot")
-		self.Bindings = {}
+		-- Dungeon sessions are not resumable: the HOME exploration button always leads to dungeon selection.
 		self:ResetSession()
 		self._T.disconnectNoticeShown = false
-		local base = "/ui/ExplorationEntryUI/ScreenRoot/Window/"
-		_UIScreenStateLogic:BindClick(self.Bindings, _EntityService:GetEntityByPath(base .. "Continue"),
-			function() self:Resume() end)
-		_UIScreenStateLogic:BindClick(self.Bindings, _EntityService:GetEntityByPath(base .. "New"),
-			function() self:EndExploration("NEW") end)
-		_UIScreenStateLogic:BindClick(self.Bindings, _EntityService:GetEntityByPath(base .. "End"),
-			function() self:EndExploration("HOME") end)
-		_UIScreenStateLogic:BindClick(self.Bindings, _EntityService:GetEntityByPath(base .. "Close"),
-			function() if self.Phase == "READY" then self:ResetSession() end end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -39,7 +25,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FindExploration(table overview)
-		-- Selects the persisted manual run or the regular squad's automatic job.
+		-- Finds an exploration still occupying the slot in this session (never a resume target).
 		local active = overview.activeRun or {}
 		local run = active.run
 		if active.state ~= "ACTIVE_WAITING_INPUT" and active.state ~= "FINISHED_UNCLAIMED" then run = nil end
@@ -58,18 +44,8 @@ script HeadquartersExplorationEntryLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void UpdateBadge(table overview)
-		-- Warm-up data only paints the badge; it never replaces an in-flight popup snapshot.
-		local badge = _EntityService:GetEntityByPath(
-			"/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ManualButton/InProgressBadge")
-		local found = self:FindExploration(overview or {})
-		if isvalid(badge) then badge.Enable = found.run ~= nil or found.job ~= nil end
-		log("DE-HOME EXPLORATION_BADGE visible=" .. tostring(found.run ~= nil or found.job ~= nil))
-	end
-
-	@ExecSpace("ClientOnly")
 	method void BeginEntry()
-		-- Refreshes authoritative state before offering resume, without opening an empty popup.
+		-- Reads authoritative state once so a leftover slot is closed before a new exploration.
 		if not self:IsHome() or self.Phase ~= "IDLE" then return end
 		local bridge = _HeadquartersUILogic:GetBridge()
 		if bridge == nil then self:Fail("LOAD_NOT_READY") return end
@@ -94,102 +70,39 @@ script HeadquartersExplorationEntryLogic extends Logic
 			self.TimeoutId = 0
 			if self.RequestId == expected then self:Fail("REQUEST_TIMEOUT") end
 		end, 20)
-		self:SetButtons(false)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SetButtons(boolean enabled)
-		-- Locks every popup choice until the pending server operation completes.
-		if not isvalid(self.Root) then return end
-		local window = self.Root:GetChildByName("Window")
-		for _, name in ipairs({ "Continue", "New", "End", "Close" }) do
-			window:GetChildByName(name).ButtonComponent.Enable = enabled
-		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Present(table overview)
-		-- Shows the R1 small choice popup over HOME using the freshly returned snapshot.
+		-- No continue choice exists; a leftover exploration is closed, then dungeon selection opens.
 		self.Overview = overview
 		local found = self:FindExploration(overview)
 		self.Run = found.run
 		self.Job = found.job
-		self:UpdateBadge(overview)
-		_HeadquartersUILogic.ManualButton.Enable = true
-		if self.Run == nil and self.Job == nil then
-			local closure = overview.explorationClosure
-			if type(closure) == "table" and closure.kind == "DISCONNECT_ABANDON"
-				and self._T.disconnectNoticeShown ~= true then
-				self._T.disconnectNoticeShown = true
-				self:ResetSession()
-				_NoticePopupLogic:ShowNotice({
-					message = _PresentationCopyCatalogLogic:Text("ui.expedition.entry.disconnected_abandon"),
-					reason = "EPHEMERAL_DISCONNECT_ABANDON",
-					onConfirm = function() _UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "") end
-				})
-				return
-			end
-			self:ResetSession()
-			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+		if self.Run ~= nil or self.Job ~= nil then
+			log("DE-HOME EXPLORATION_SLOT_CLOSE manual=" .. tostring(self.Run ~= nil) .. " auto=" .. tostring(self.Job ~= nil))
+			self:EndExploration()
 			return
 		end
-		self.Phase = "READY"
-		local current = self.Run or self.Job
-		local window = self.Root:GetChildByName("Window")
-		local card = window:GetChildByName("Progress")
-		local title = _PresentationCopyCatalogLogic:ContentText("dungeon", current.dungeonId or "", current.dungeonName or "")
-			card:GetChildByName("Title").TextGUIRendererComponent.Text = title .. " · "
-				.. _PresentationCopyCatalogLogic:Text(self.Run ~= nil and "ui.runhistory.manual" or "ui.runhistory.auto")
-			local squad = (overview.squads or {})[1] or {}
-			card:GetChildByName("Squad").TextGUIRendererComponent.Text = string.format(
-				_PresentationCopyCatalogLogic:Text("ui.expedition.entry.squad_line"),
-				tostring(squad.name or _PresentationCopyCatalogLogic:Text("ui.expedition.entry.default_squad")),
-				tostring(#(current.memberIds or (current.snapshot or {}).memberIds or squad.memberIds or {})))
-		local manual = self.Run ~= nil and (self.Run.manual or {}) or {}
-		local finished = (overview.activeRun or {}).state == "FINISHED_UNCLAIMED"
-			or (self.Job ~= nil and (self.Job.state == "CLAIMABLE" or self.Job.state == "SETTLEMENT"))
-			card:GetChildByName("Summary").TextGUIRendererComponent.Text = self.Run ~= nil
-				and string.format(_PresentationCopyCatalogLogic:Text("ui.expedition.entry.manual_summary"),
-					_PresentationCopyCatalogLogic:Text(finished and "ui.expedition.entry.status_settlement_wait"
-						or "ui.expedition.entry.status_in_progress"), tostring(self.Run.currentNodeId or ""),
-					tostring(manual.supply or 0), tostring(manual.elapsedTicks or 0))
-				or _PresentationCopyCatalogLogic:Text(finished and "ui.expedition.entry.status_result_wait"
-					or "ui.expedition.entry.auto_progress")
-		local image = card:GetChildByName("Preview")
-		local ruid = _PresentationAssetCatalogLogic:FindRuid("DUNGEON", current.dungeonId or "", "SELECT_BACKGROUND")
-		image.Enable = ruid ~= ""
-		if image.Enable then image.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
-			window:GetChildByName("Guide").TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.expedition.entry.guide")
-		self:SetButtons(true)
-		_UIMotionLogic:Show(self.Root, "FADE_IN")
-		log("DE-HOME EXPLORATION_CHOICE_OPEN manual=" .. tostring(self.Run ~= nil) .. " auto=" .. tostring(self.Job ~= nil))
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Resume()
-		-- Resume is available only as an explicit choice after the exploration entry button.
-		if self.Phase ~= "READY" or not self:IsHome() then return end
-		local current = self.Run or self.Job
-		if current == nil then return end
-		local action = self.Run ~= nil and "OPEN_MANUAL"
-			or ((self.Job.state == "CLAIMABLE" or self.Job.state == "DISPATCHED") and "OPEN_AUTO_CLAIM" or "OPEN_AUTO")
-		local payload = _HttpService:JSONEncode({ squadId = current.squadId or (current.snapshot or {}).squadId,
-			dungeonId = current.dungeonId, dungeonName = current.dungeonName, jobId = current.jobId })
+		local closure = overview.explorationClosure
 		self:ResetSession()
-		log("DE-HOME EXPLORATION_RESUME action=" .. action)
-		_UIScreenStateLogic:Navigate(action, payload)
+		if type(closure) == "table" and closure.kind == "DISCONNECT_ABANDON" and self._T.disconnectNoticeShown ~= true then
+			self._T.disconnectNoticeShown = true
+			_NoticePopupLogic:ShowNotice({
+				message = _PresentationCopyCatalogLogic:Text("ui.expedition.entry.disconnected_abandon"),
+				reason = "EPHEMERAL_DISCONNECT_ABANDON",
+				onConfirm = function() _UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "") end
+			})
+			return
+		end
+		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void EndExploration(string destination)
-		-- Waits for cancellation and slot release before new exploration or the return notice.
-		if self.Phase ~= "READY" or not self:IsHome() then return end
+	method void EndExploration()
+		-- Settles, acknowledges or abandons the leftover exploration, then verifies the slot is free.
 		local bridge = _HeadquartersUILogic:GetBridge()
 		if bridge == nil then self:Fail("LOAD_NOT_READY") return end
-		self.AfterExit = destination
-			self.Root:GetChildByName("Window"):GetChildByName("Guide").TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.expedition.entry.ending")
 		if self.Run ~= nil then
 			local active = self.Overview.activeRun or {}
 			local version = active.version or self.Run.version or 1
@@ -218,104 +131,71 @@ script HeadquartersExplorationEntryLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CompleteExit()
-		-- An acknowledgement is required only for End; New proceeds directly to dungeon selection.
-		local destination = self.AfterExit
+		-- The slot is free: continue straight to dungeon selection.
 		self:ResetSession()
-		self:UpdateBadge({})
-		log("DE-HOME EXPLORATION_EXIT_DONE destination=" .. destination)
-		if destination == "NEW" then
-			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
-		else
-				_NoticePopupLogic:ShowNotice({ message = _PresentationCopyCatalogLogic:Text("ui.expedition.entry.cancelled_return"), reason = "EXPLORATION_CANCELLED",
-				onConfirm = function() _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end })
-		end
+		log("DE-HOME EXPLORATION_EXIT_DONE destination=NEW")
+		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Fail(string code)
 		-- Never reports cancellation success on timeout or a rejected server transaction.
 		self:ResetSession()
-			if self:IsHome() then
-				_NoticePopupLogic:Show(string.format(_PresentationCopyCatalogLogic:Text("ui.expedition.entry.failed"), tostring(code)),
-					"EXPLORATION_ENTRY_FAILED")
-			end
+		if self:IsHome() then
+			_NoticePopupLogic:Show(string.format(_PresentationCopyCatalogLogic:Text("ui.expedition.entry.failed"), tostring(code)),
+				"EXPLORATION_ENTRY_FAILED")
+		end
 		log_warning("DE-HOME EXPLORATION_ENTRY_FAILED code=" .. tostring(code))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Navigation invalidates owned replies and hides the independently layered popup.
+		-- Navigation invalidates owned replies.
 		if self.TimeoutId > 0 then _TimerService:ClearTimer(self.TimeoutId) end
 		self.TimeoutId = 0
 		self.RequestId = ""
 		self.Phase = "IDLE"
-		self.AfterExit = ""
 		self.Overview = {}
 		self.Run = nil
 		self.Job = nil
-		if isvalid(self.Root) then _UIMotionLogic:Cancel(self.Root) self.Root.Enable = false end
 		if isvalid(_HeadquartersUILogic.ManualButton) then _HeadquartersUILogic.ManualButton.Enable = true end
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnRequestResult(UIPresentationEvent event)
-		-- Accepts only the exact operation/id owned by the current HOME popup session.
+		-- Accepts only the exact operation/id owned by the current HOME entry request.
 		if self.RequestId == "" or not self:IsHome() then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.RequestId then return end
-		local expected = { READ = "GetDispatchData", READ_EXIT = "GetDispatchData",
-			ABANDON = "ManualCommand", ACK_REPLAY = "ManualCommand", CANCEL_RECOVERY = "ManualCommand", CLAIM = "ClaimResult",
-			CANCEL_AUTO = "CancelAuto", ACK_AUTO = "AcknowledgeAuto", VERIFY = "GetDispatchData" }
+		local expected = { READ = "GetDispatchData", ABANDON = "ManualCommand", ACK_REPLAY = "ManualCommand",
+			CLAIM = "ClaimResult", CANCEL_AUTO = "CancelAuto", ACK_AUTO = "AcknowledgeAuto", VERIFY = "GetDispatchData" }
 		if event.Action ~= expected[self.Phase] then return end
 		if self.TimeoutId > 0 then _TimerService:ClearTimer(self.TimeoutId) end
 		self.TimeoutId = 0
 		self.RequestId = ""
 		if envelope.ok ~= true then
-			if self.Phase == "ABANDON" and envelope.code == "RECOVERY_REQUIRED" then
-				local bridge = _HeadquartersUILogic:GetBridge()
-				if bridge == nil then self:Fail("LOAD_NOT_READY") return end
-				self:BeginRequest("CANCEL_RECOVERY")
-				_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, self.Run.runId, "CANCEL_RUN", "",
-					envelope.currentVersion, _SupportDiagnosticLogic:BeginRequest("ManualCommand", self.RequestId, "RUN", self.Run.runId))
-				return
-			end
 			self:Fail(envelope.code)
 			return
 		end
-		if self.Phase == "READ" or self.Phase == "READ_EXIT" or self.Phase == "VERIFY" then
+		if self.Phase == "READ" or self.Phase == "VERIFY" then
 			local overview = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			if overview == nil then self:Fail("INVALID_RESPONSE") return end
 			if self.Phase == "READ" then self:Present(overview) return end
 			local found = self:FindExploration(overview)
-			if self.Phase == "READ_EXIT" and (found.run ~= nil or found.job ~= nil) then
-				self.Overview = overview
-				self.Run = found.run
-				self.Job = found.job
-				self.Phase = "READY"
-				self:EndExploration(self.AfterExit)
-				return
-			end
 			if found.run ~= nil or found.job ~= nil then self:Fail("EXPLORATION_SLOT_OCCUPIED") return end
 			self:CompleteExit()
 			return
 		end
 		local bridge = _HeadquartersUILogic:GetBridge()
 		if bridge == nil then self:Fail("LOAD_NOT_READY") return end
-		if self.Phase == "ABANDON" or self.Phase == "ACK_REPLAY" then
-			self:BeginRequest("READ_EXIT")
-			_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_OVERVIEW", self.RequestId)
-		else
-			self:BeginRequest("VERIFY")
-			_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_OVERVIEW", self.RequestId)
-		end
+		self:BeginRequest("VERIFY")
+		_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_OVERVIEW", self.RequestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Releases all popup handlers and pending timers between Maker sessions.
+		-- Releases pending timers between Maker sessions.
 		self:ResetSession()
-		_UIScreenStateLogic:UnbindAll(self.Bindings)
-		self.Bindings = {}
 	end
 end

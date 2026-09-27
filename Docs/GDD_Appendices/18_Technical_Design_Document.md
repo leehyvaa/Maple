@@ -413,7 +413,7 @@ end
 
 Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대신 scalar ID만 보낸다.
 
-LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revision)`를 `_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync`로 보낸다. 수신 `LiveOpsCatalogLogic`은 이미 반영한 revision을 무시하고 새 알림을 0.1초 동안 합쳐 저장소의 이벤트·공지 문서를 조회한다. 방송은 무효화 힌트이며 문서 자체가 권위다. 30초 주기의 재조회가 누락된 방송을 복구하고, 조회 실패 시 마지막 정상 카탈로그를 계속 제공한다. 정상 응답·변경 없음 기준의 반복 조회는 인스턴스당 분당 4회이며 초기 로드와 운영 변경 조회는 별도다. revision이 같으면 후보 재구성을 생략하고, 변경 시에는 가져온 문서를 그대로 사용해 두 번째 조회 쌍을 만들지 않는다.
+LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revision)`를 `_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync`로 보낸다. 수신 `LiveOpsCatalogLogic`은 이미 반영한 revision을 무시하고 새 알림을 0.1초 동안 합쳐 저장소의 이벤트·공지 문서를 조회한다. 방송은 무효화 힌트이며 문서 자체가 권위다. 5분(300초) 주기의 재조회가 누락된 방송을 복구하고, 조회 실패 시 마지막 정상 카탈로그를 계속 제공한다. 정상 응답·변경 없음 기준의 반복 조회는 인스턴스당 5분에 1쌍이며(2026-09-28 크레딧 절감으로 30초→300초) 초기 로드와 운영 변경 조회는 별도다. revision이 같으면 후보 재구성을 생략하고, 변경 시에는 가져온 문서를 그대로 사용해 두 번째 조회 쌍을 만들지 않는다.
 
 명시 `Reload()`는 다른 조회가 진행 중이면 스케줄러 대기로 합류한 뒤, 별도의 새 조회와 후보 적용을 완료하고 결과를 반환한다. 준비된 카탈로그가 있다는 이유만으로 적용 전 성공을 반환하지 않는다. 운영 변경은 CAS 성공 직후 먼저 방송하고 로컬 재로드의 성공·실패를 전달한다. 대기/조회 도중 세션이 끝나면 `LOAD_SESSION_ENDED`로 실패한다. 일반 `EnsureLoaded()`는 정상 카탈로그가 있으면 대기 없이 캐시를 제공한다.
 
@@ -534,7 +534,7 @@ UserLeaveEvent
 
 `FailLoad`의 제한 재시도는 현재 ProfileCode 주소의 `BATCH_GET_*`와 구주소 이관의 `LEGACY_BATCH_GET_*`에 동일하게 적용한다(다음 페이지 조회 포함). `1000005` 크레딧 소진은 재시도하지 않으며, 시도 상한·대기 비활성화·타이머 예약 실패의 종료 처리를 유지한다. 부분 계정·payload 해석·bootstrap 저장 오류는 이 읽기 재시도 대상이 아니다.
 
-`BufferExplorationEnabled=true`에서 단일 도메인의 일반 수동 명령·미종료 AUTO_STEP/ACK는 서버 메모리에 반영하고 dirty 세대를 남긴다. 30초 주기 및 UserLeaveEvent에서 저장하며, 업무 원자 저장에도 dirty ActiveRun/PendingJobs를 포함한다. 출정 비용·종료·정산·수동 전환·계정 영수증은 지연하지 않는다. 아래 단일 키 Batch 규칙은 실제 영속화할 때 적용한다. 원자 저장의 검증·소유권·실패 처리는 유지하되, 최종 키 하나/영수증 없음 조건의 설정 4종(AUDIO_SETTINGS, DISPLAY_SETTINGS, MUTATION_CONFIG, SCOUT_PREFERENCE)과 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER 및 ActiveRun의 MANUAL_COMMAND를 coordinator의 키별 allowlist에 따라 단일 Batch로 저장한다. 경제 이력 changeCount=0과 운영 영수증 없음도 검사하며 수동 취소·환불·정산은 제외한다. AUTO_TAKEOVER의 한 키 저장은 미확인 전투 중의 예약이며, ACK 후 실제 인계는 PendingJobs·ActiveRun·Characters(+League)를 Transact로 확정한다. 현재 버전/ActiveRun 검증 뒤 같은 전투의 이미 켜진 예약은 반복 변경·저장을 생략한다. 다른 키·여러 참여자·미검토 이유·결제는 Transact다.
+`BufferExplorationEnabled=true`에서 탐험 진행은 Ephemeral RAM이 권위이며 ActiveRun/PendingJobs에는 작은 헤더만 dirty로 남는다. 30초 탐험 체크포인트 타이머는 제거했고(2026-09-28), 헤더는 10분 주기 dirty flush·UserLeaveEvent에서 저장하며 업무 원자 저장에도 dirty ActiveRun/PendingJobs를 포함한다. 출정·정산의 defer 범위는 부록 02 Unit of Work 절을 따르고, 계정 영수증은 지연하지 않는다. 아래 단일 키 Batch 규칙은 실제 영속화할 때 적용한다. 원자 저장의 검증·소유권·실패 처리는 유지하되, 최종 키 하나/영수증 없음 조건의 설정 4종(AUDIO_SETTINGS, DISPLAY_SETTINGS, MUTATION_CONFIG, SCOUT_PREFERENCE)과 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER 및 ActiveRun의 MANUAL_COMMAND를 coordinator의 키별 allowlist에 따라 단일 Batch로 저장한다. 경제 이력 changeCount=0과 운영 영수증 없음도 검사하며 수동 취소·환불·정산은 제외한다. AUTO_TAKEOVER의 한 키 저장은 미확인 전투 중의 예약이며, ACK 후 실제 인계는 PendingJobs·ActiveRun·Characters(+League)를 Transact로 확정한다. 현재 버전/ActiveRun 검증 뒤 같은 전투의 이미 켜진 예약은 반복 변경·저장을 생략한다. 다른 키·여러 참여자·미검토 이유·결제는 Transact다.
 
 기존 저장 및 journal 용량 초과 전환 경로에서는 기본 true인 `InlineSessionWritesEnabled`가 켜져 있으면, AUTO_STEP/ACK의 준비된 main 원문을 LIVE_INLINE_V1, 고정 입력을 분리한 LIVE_INLINE_V2 또는 진행 기록도 분리한 LIVE_INLINE_V3로 최종 PendingJobs에 넣어 별도 main 저장/삭제를 줄일 수 있다. 원문 `min(49152, InlineSessionBodyLimitBytes)`B(writer 기본 49152)·복원 논리 196608B·전체 owner 경고/최대 한도 및 다른 작업 비용을 모두 검사한다. 최종 owner 값의 비용이 별도 owner 최소 1 + main 비용보다 이미 작거나 같으면 선택 결과가 달라질 수 없으므로 비교용 두 번째 전체 JSONEncode만 생략한다. 큰 다른 작업이 있으면 기존 정확한 omitted-reference 비교를 실행한다. 실제 값·필드·receipt·validation을 생략하지 않는다. 영속화의 replay 선저장 → owner 확인 → 저장 캐시 갱신 → 이전 참조 정리와 기존 행동 주기를 유지한다. 일반 진행 응답은 서버 메모리를 사용한다. reader는 writer를 32768로 낮추거나 끄는 롤백에도 49152B까지 검증한다. PendingJobs 경고/최대 한도 자체는 변경하지 않는다.
 
@@ -1300,7 +1300,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | Run summary | UserDataStorage | 시작·핵심 결정·결과 |
 | Recent replay | session 또는 bounded JSON | 제한 핵심 event |
 | Pending exploration battle | Stage3 current connection RAM / legacy ProfileCode UserDataStorage | Stage3 일반 정규 탐험은 수동·자동 pending replay를 Player Entity RAM에만 두고 ACK한다. legacy 저장본·writer-off·리그는 수동 `battle-replay:*` 또는 자동 전투 이력 체크포인트를 사용 |
-| Live auto checkpoint / settlement archive | Stage3 RAM + ProfileCode UserDataStorage terminal records | Stage3 ACTIVE는 작은 PendingJobs header만 durable하고 진행 checkpoint 없음. terminal 선택 대기에는 `auto-settlement-draft:*`, 정상 완료 상세에는 기존 `auto-snapshot:*` manifest/분할 본문. legacy는 기존 `liveCheckpoint` 사용 |
+| Live auto checkpoint / settlement archive | Stage3 RAM + ProfileCode UserDataStorage terminal records | Stage3 ACTIVE는 작은 PendingJobs header만 durable하고 진행 checkpoint 없음. terminal 선택 대기에는 `auto-settlement-draft:*`, 정상 완료 상세에는 기존 `auto-snapshot:*` manifest/분할 본문. 리그 포함 모든 탐험이 동일하며 legacy `liveCheckpoint` 경로는 제거됨 |
 | Championship archive | 공유 GlobalDataStorage + bounded byte cache | 서버 확정 리플레이를 사전 코덱으로 저장하고 viewer별로 투영(§18.3) |
 | Full per-tick | native 범위 밖 | 필요 시 외부 별도 설계 |
 

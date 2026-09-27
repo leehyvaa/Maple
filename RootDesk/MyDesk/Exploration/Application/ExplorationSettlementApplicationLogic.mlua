@@ -135,6 +135,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 			partyOrder = manual.partyOrder, playerPartyId = manual.playerPartyId,
 			decisionTrace = manual.decisionTrace or {} }
 		local archiveValue = _MasterDataValueLogic:CopyJsonSafe(archive)
+		-- Each party's last full combat replay is live-play state only (boss/defeat resolution); no
+		-- archive reader uses it, and it was ~60% of the archive bytes (credit budget).
+		for _, party in pairs(archiveValue ~= nil and archiveValue.parties or {}) do
+			if type(party) == "table" then party.lastCombatReplay = nil end
+		end
 		local archiveJson = _HttpService:JSONEncode(archiveValue)
 		local byteCount = string.len(archiveJson or "")
 		local validation = self:ValidateManualReplayArchive(archive)
@@ -365,8 +370,17 @@ script ExplorationSettlementApplicationLogic extends Logic
 				payload = { run_id = runId, settlement_id = settlementId ~= "" and settlementId or runId, outcome = outcome }
 			} }
 		end
+		-- Credit budget: an in-session claim (no durable draft) leaves its domains dirty for the periodic /
+		-- leave flush. A draft-backed claim must commit before its draft is deleted.
+		local deferSettlement = result ~= nil and result.ok and (result.settlementDraftStorageKey or "") == ""
+			and data.run ~= nil and data.run.storageModel == "EPHEMERAL_RUN_V1"
 		local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-			{ reason = "SETTLEMENT_ACK", forceSave = false })
+			{ reason = "SETTLEMENT_ACK", forceSave = false, deferKeys = deferSettlement and {
+				_PersistenceDomainRegistryLogic.ActiveRunKey, _PersistenceDomainRegistryLogic.ResourcesKey,
+				_PersistenceDomainRegistryLogic.CharactersKey, _PersistenceDomainRegistryLogic.InventoryKey,
+				_PersistenceDomainRegistryLogic.RunHistoryKey, _PersistenceDomainRegistryLogic.GameplayFactOutboxKey,
+				_PersistenceDomainRegistryLogic.QuestProgressKey, _PersistenceDomainRegistryLogic.AchievementProgressKey,
+				_PersistenceDomainRegistryLogic.PlayerCoreKey } or nil })
 		result.saveOk = commit.ok
 			if not commit.ok then
 				if result.ephemeral == true then runState:DiscardEphemeralSettlement(runId) end
@@ -494,10 +508,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 				end
 				frozenSnapshot = _MasterDataValueLogic:CopyJsonSafe(runtime.frozen)
 				runtimeSession = _MasterDataValueLogic:CopyJsonSafe(runtime.session)
-			elseif _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(job.liveCheckpoint) then
-				local loaded = _ExplorationJournalStorageLogic:LoadDispatch(owner, job.liveCheckpoint, job.jobId)
-			if loaded.ok then frozenSnapshot = loaded.value end
-		elseif (job.dispatchStorageKey or "") ~= "" then
+			elseif (job.dispatchStorageKey or "") ~= "" then
 			frozenSnapshot = _AutoSnapshotRetentionLogic:LoadArchive(owner, job.dispatchStorageKey)
 		end
 			if frozenSnapshot == nil then
@@ -511,17 +522,6 @@ script ExplorationSettlementApplicationLogic extends Logic
 			local simulation = nil
 				if job.liveAuto == true then
 					local session = runtimeSession
-					if session == nil then
-						local pending = owner:GetComponent("script.PendingJobComponent")
-						local readContext = pending ~= nil and pending:GetCheckpointReadContext(job.jobId, job.liveCheckpoint) or nil
-						local loaded = _LiveExplorationCheckpointStorageLogic:LoadSession(owner, job, readContext)
-						if loaded.ok then
-							session = loaded.value
-							if pending ~= nil and loaded.cacheValue ~= nil then
-								pending:PublishCheckpointSession(job.jobId, job.liveCheckpoint, loaded.cacheValue, false)
-							end
-						end
-					end
 				if session == nil or session.finished ~= true
 					or _ExplorationCheckpointCodecLogic:PendingBattle(session) ~= nil then
 					self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
@@ -671,8 +671,16 @@ script ExplorationSettlementApplicationLogic extends Logic
 				end
 				combined = true
 			end
+			-- Credit budget: an in-session ephemeral auto settlement (no durable draft) rides the periodic /
+			-- leave flush; a draft-backed claim must commit before its draft is deleted.
+			local deferAuto = ephemeralResult and result.ok and (result.settlementDraftStorageKey or "") == ""
+			local deferKeys = nil
+			if deferAuto then
+				deferKeys = {}
+				for _, entry in ipairs(unitOfWork.entries or {}) do table.insert(deferKeys, entry.domainKey) end
+			end
 			local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = saveReason, forceSave = false })
+				{ reason = saveReason, forceSave = false, deferKeys = deferKeys })
 			result.saveOk = commit.ok
 			if not result.saveOk then
 				result.ok = false

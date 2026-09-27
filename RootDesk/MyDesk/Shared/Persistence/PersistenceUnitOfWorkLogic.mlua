@@ -111,6 +111,24 @@ script PersistenceUnitOfWorkLogic extends Logic
 			return { ok = true, code = "OK", mutated = #changed > 0,
 				deferred = true, changedEntries = changed }
 		end
+		-- Reviewed callers may leave some changed keys dirty for the periodic/leave flush instead of this
+		-- transaction (credit budget). They stay in memory as the authoritative copy; a server loss drops
+		-- them together with the unsaved run, never duplicating a grant.
+		local deferSet = {}
+		if commitOptions.paidReceipt == nil and commitOptions.operatorReceipt == nil and not forceSave then
+			for _, key in ipairs(commitOptions.deferKeys or {}) do deferSet[key] = true end
+		end
+		local atomicKeys = {}
+		for _, key in ipairs(keys) do
+			if deferSet[key] ~= true then table.insert(atomicKeys, key) end
+		end
+		if #atomicKeys == 0 then
+			pcall(function() _LiveOpsObservationLogic:ObserveCommit(unitOfWork,reason,true) end)
+			pcall(function() _LiveOpsAnalyticsLogic:ObserveCommit(unitOfWork,reason,true) end)
+			log("DE-PERSIST COMMIT_DEFERRED reason=" .. tostring(reason) .. " keys=" .. table.concat(keys, ","))
+			return { ok = true, code = "OK", mutated = #changed > 0, deferred = true, changedEntries = changed }
+		end
+		keys = atomicKeys
 		local saved = false
 		if commitOptions.paidReceipt ~= nil and commitOptions.operatorReceipt ~= nil then
 			return { ok = false, code = "PERSISTENCE_RECEIPT_CONFLICT", mutated = false, changedEntries = changed }

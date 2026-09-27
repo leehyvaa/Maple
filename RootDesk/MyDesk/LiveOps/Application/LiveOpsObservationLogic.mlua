@@ -226,7 +226,8 @@ script LiveOpsObservationLogic extends Logic
 			if self.ArchiveAge>=30 then self.ArchiveAge=0 self:ArchiveNext() end
 		self.FlushAge=self.FlushAge+delta
 		if self._T.urgentFlush and self.FlushAge>=60 then self._T.urgentFlush=false self.FlushAge=0 self:Flush() end
-		if self.FlushAge<300 then return end
+		-- One ~13KB sample per 15 minutes keeps telemetry off the per-minute credit budget.
+		if self.FlushAge<900 then return end
 		self.FlushAge=0
 		for userId,cursor in pairs(self.Cursors) do if cursor.expires<_UtilLogic.ElapsedSeconds then self.Cursors[userId]=nil end end
 		self:Flush()

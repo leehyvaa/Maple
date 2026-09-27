@@ -77,13 +77,8 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | 현재 상태 | 입력 / 트리거 | 조건 / 가드 | 처리 / 부수효과 | 다음 상태 |
 |---|---|---|---|---|
-| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 진행 중이거나 미정산인 탐험 없음 (`activeRun == nil` and `job == nil`) | `DISPATCH_OVERVIEW` 확인 후 `OPEN_EXPEDITION_DISPATCH` 라우팅 | DISPATCH (던전 선택) |
-| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 진행 중 또는 미정산 탐험 존재 | `ExplorationEntryUI` 팝업(960×580) 활성화, 던전·소대·진행 요약 표시 | EXPLORATION_ENTRY_POPUP |
-| EXPLORATION_ENTRY_POPUP | '이어하기' 클릭 | 수동 탐험 (`activeRun != nil`) | `OPEN_MANUAL` 내비게이션으로 기존 진행 노드맵 복귀 | MANUAL_DUNGEON |
-| EXPLORATION_ENTRY_POPUP | '이어하기' 클릭 | 자동 탐험 (`job != nil`) | 상태에 따라 `OPEN_AUTO` 또는 `OPEN_AUTO_CLAIM` 내비게이션 | AUTO_REPLAY / AUTO_CLAIM |
-| EXPLORATION_ENTRY_POPUP | '새 탐험' 클릭 | 확인 진행 중 아님 | 기존 수동 run 포기/정산 또는 자동 job 취소/정산 요청, 슬롯 해제 확인 | DISPATCH (던전 선택) |
-| EXPLORATION_ENTRY_POPUP | '탐험 종료' 클릭 | 확인 진행 중 아님 | 기존 탐험 취소/정산 요청 후 "탐험을 취소하고 복귀했습니다." 안내 표시 | PRODUCT_HOME |
-| EXPLORATION_ENTRY_POPUP | 닫기 / ESC / 바깥 클릭 | Phase == READY | 팝업 닫기 및 세션 정리, 본부 메인화면 유지 | PRODUCT_HOME |
+| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 슬롯에 남은 세션 탐험 없음 (`activeRun == nil` and `job == nil`) | `DISPATCH_OVERVIEW` 확인 후 `OPEN_DUNGEON_EXPEDITION` 라우팅 | DISPATCH (던전 선택) |
+| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 슬롯에 남은 세션 탐험 존재 | 자동 정리(대기 replay ACK / 완료 claim / 수동 `ABANDON_RUN` / 자동 ACK·CANCEL), 접속 종료 폐기 판이면 `DISCONNECT_ABANDON` 안내 세션당 1회 후 던전 선택 이동 | DISPATCH (던전 선택) |
 
 ## Skill Loadout Flow
 
@@ -159,8 +154,8 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| HOME | 진입 후 0.35초 | 현재 소유권이 PRODUCT_HOME이며 HOME 섹션 | 탐험 개요·기본 배경·외형 사전 준비, 응답으로 우측 정규 소대 진행 카드 갱신 | HOME 유지 |
-| HOME | 진행 카드 이어하기/정산 | 정규 소대의 수동 run 또는 자동 job 존재 | OPEN_MANUAL / OPEN_AUTO / OPEN_AUTO_CLAIM으로 직접 이동; 별도 SQUADS 화면 없음 | 해당 탐험 진행/정산 화면 |
+| HOME | 진입 후 0.35초 | 현재 소유권이 PRODUCT_HOME이며 HOME 섹션 | 탐험 개요·기본 배경·외형 사전 준비 (진행 이어하기 카드·`진행중` 배지 없음) | HOME 유지 |
+| HOME | '탐험하기' 클릭 | 슬롯에 남은 세션 탐험 존재 | 자동 정리 후 던전 선택으로 이동; 별도 SQUADS 화면 없음 | 던전 선택 |
 | 개요/대원 조회 | 화면 진입 또는 단계 전환 | 같은 scope·domain stamp·요청 시작 후 5초 미만 | 캐시 응답을 현재 요청 ID로 전달 | 해당 화면의 데이터 준비 완료 |
 | 같은 범위 조회 중 | 새 방문 요청 | 같은 캐시 세대·5초 미만 | 진행 중 조회에 합류; 각 ID로 결과 전달 | 응답 대기 |
 | 캐시 보유 | 도메인 변경·명시적 무효화·월드 종료 | 항상 | 캐시 폐기; 이전 세대 응답의 재저장 차단 | 다음 요청에서 재조회 |

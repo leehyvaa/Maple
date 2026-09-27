@@ -32,7 +32,7 @@
 | 원정대 리그 매치 결산 | 리그 경기 완료 후 1단계 결산 화면 (`LeagueMatchSettlementUI`). 조우 던전별 6팀 순위, 회수 자원·토큰·보스 격파 성과 점수 환산, 승점 획득 연출 | ✅ |
 | 원정대 리그 순위 변동 연출 | 리그 경기 완료 후 2단계 순위 변동 화면 (`LeagueStandingsTransitionUI`). 12팀 전체 롤/슬라이드 순위 변동 애니메이션, 승격·잔류·강등선 시각화, 확인 시 ACK 후 복귀 | ✅ |
 | 원정대 이름·마크 | 계정의 원정대 이름(2~12자)과 활성 문장 13종 중 1개 지정. 첫 플레이 게이트와 이후 변경이 같은 화면 | ✅ |
-| 탐험 진입 선택 (`ExplorationEntryUI`) | 본부 '탐험하기' 클릭 시 진행 중인 수동/자동 탐험이 있을 때 표시되는 팝업. 이어하기, 새 탐험, 탐험 종료, 닫기 분기 제공 | ✅ |
+| 탐험 진입 정리 (`HeadquartersExplorationEntryLogic`) | 본부 '탐험하기' 클릭 시 `DISPATCH_OVERVIEW`를 한 번 조회. 슬롯에 남은 세션 탐험이 있으면 자동 정리(대기 replay ACK/완료 claim/수동 ABANDON_RUN/자동 ACK·CANCEL) 후 던전 선택으로 이동하며, 없으면 곧바로 던전 선택 진입 | ✅ |
 | 스킬 관리 (`SkillLoadoutUI`) | 출전 대원의 보유 스킬 및 일반 슬롯 1~5 조회, 스킬석 소모 장착·교체 팝업 (`OPEN_CHARACTER_SKILLS`). 정비 대원 상세 및 전투 준비 화면에서 진입 | ✅ |
 | 스킬 시연실 (`SkillShowcaseUI`) | Maker HOME 전용. 1~4차 직업군 스킬 모션·이펙트·타격 연출 재생, 반복, 순회 검증 (`OPEN_SKILL_SHOWCASE`) | ✅ |
 | 승급 성격 비교 (`PromotionPersonalityPopup`) | 대원 승급 완료 직후 기존 성격과 새로 추첨된 후보 성격의 효과를 비교하여 유지 또는 새 성격 적용을 선택하는 팝업 | ✅ |
@@ -83,22 +83,13 @@
 ## 탐험 진입 및 소대 관리 플로우
 
 ```text
-원정대 홈 → [탐험하기] 클릭 (진행 중인 탐험이 있으면 버튼 위에 '진행중' 배지 표시)
-  ├─ 진행 중이거나 정산 대기 중인 탐험이 없을 때:
-  │    → 곧바로 던전 선택(OPEN_EXPEDITION_DISPATCH) 및 출전 대원 편성으로 진입
-  └─ 진행 중이거나 정산 대기 중인 탐험이 있을 때:
-       → 탐험 진입 팝업(ExplorationEntryUI, 960×580 S 팝업) 출력
-       ├─ [이어하기]:
-       │    ├─ 수동 탐험: 기존 수동 탐험 노드맵(OPEN_MANUAL)으로 복귀
-       │    └─ 자동 탐험: 상태에 따라 자동 파견 화면(OPEN_AUTO) 또는 정산(OPEN_AUTO_CLAIM)으로 연결
-       ├─ [새 탐험]:
-       │    → 기존 탐험 종료(수동은 미확인 전투 ACK·포기/정산, 자동은 취소/정산)
-       │    → 서버 슬롯 해제 확인 후 던전 선택 화면으로 바로 이동
-       ├─ [탐험 종료]:
-       │    → 기존 탐험 종료 절차 후 "탐험을 취소하고 복귀했습니다." 안내 팝업 표시
-       │    → 확인 클릭 시 메인화면(HOME)으로 이동
-       └─ [닫기]:
-            → 팝업을 닫고 메인화면(HOME) 유지
+원정대 홈 → [탐험하기] 클릭 → HeadquartersExplorationEntryLogic이 DISPATCH_OVERVIEW를 한 번 조회
+  ├─ 슬롯에 남은 세션 탐험이 없을 때:
+  │    → 곧바로 던전 선택(OPEN_DUNGEON_EXPEDITION) 및 출전 대원 편성으로 진입
+  └─ 슬롯에 남은 세션 탐험이 있을 때:
+       → 자동으로 정리(대기 replay ACK / 완료 claim / 수동 ABANDON_RUN / 자동 ACK 또는 CANCEL)
+       → 접속 종료로 폐기된 판이면 DISCONNECT_ABANDON 안내를 세션당 한 번 표시
+       → 정리 후 던전 선택(OPEN_DUNGEON_EXPEDITION)으로 이동
 
 소대 편성 관리 (OPEN_SQUAD_FORMATION):
   ├─ 보유 대원 0명: 빈 실루엣과 안내 → 스카우트로 이동
