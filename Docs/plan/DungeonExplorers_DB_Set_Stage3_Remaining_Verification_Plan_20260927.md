@@ -1,6 +1,6 @@
 # DungeonExplorers Stage3 잔여 검증 실행 계획서
 
-## v1.0 — 현재 설정의 공정한 비교를 확정한 뒤 남은 IC 유닛을 완료한다
+## v1.1 — 2026-09-27 실행 상태·인계 갱신
 
 - 작성일: **2026-09-27, KST**.
 - 작업공간: `C:\DungeonExplorers`.
@@ -8,9 +8,9 @@
 - 승계할 실행 명세: [미완료 통합 검증 보완 계획](DungeonExplorers_DB_Set_Stage3_Integration_Completion_Plan_20260926.md), 특히 §5–16과 최신 §18.
 - 기존 실행 대장: [experiment-state.json](../Operations/ReviewEvidence/2026-09-25/db-set-stage3/experiment-state.json), [README](../Operations/ReviewEvidence/2026-09-25/db-set-stage3/README.md), [coverage-map](../Operations/ReviewEvidence/2026-09-25/db-set-stage3/coverage-map.json).
 - 현재 진입점: [stage3_integration_completion_probe.py](../../tools/msw/probes/stage3_integration_completion_probe.py). **또 다른 전체 lifecycle runner를 처음부터 만들지 않는다.**
-- 이 문서 작성은 **계획 작성만**이다. 아래 수정·실험·상태 전이는 아직 수행하지 않았다. 제품 코드와 기존 증거를 이 문서의 제안값으로 바꾸지 않는다.
+- 이 문서의 §1–18은 최초 v1.0 실행 명세를 보존한다. **2026-09-27 실제 실행 결과·수정·증거·재개 위치는 §19가 최신 기준**이며, 과거의 “미실행” 문구나 nextCaseId=IC-HANDOFF보다 §19를 우선한다.
 
-> **다음 실행의 시작은 IC-HANDOFF가 아니라 RV-00이다.** 실제 수동/자동 명령과 정산을 연결한 성과는 보존한다. 하지만 비교 설정·타이머·결과 동등성·비용 범위를 먼저 고치지 않으면 다음 유닛도 잘못된 기준을 물려받는다. 이 여섯 보정 관문을 기존 AUTO/MANUAL 재캡처와 함께 통과한 뒤 IC-HANDOFF부터 이어간다.
+> **최신 재개 지점은 §19.7이다.** RV 보정, IC-HANDOFF, IC-L1, IC-L2, IC-LOAD, IC-LEAK은 실행됐고, IC-FAULT는 일부 host + 일부 UNIT/차단으로 남아 있다. IC-LIFE는 source-stable 실행에서 CHARACTER_HEAVY_INJURY로 실패했다. 같은 작업을 처음부터 다시 돌리지 말고 §19의 증거와 남은 항목만 이어간다.
 
 ## 1. 목적·우선순위·변경 권한
 
@@ -615,7 +615,9 @@ reader-first 후 호환 검증, 승인된 신규 일반 판의 writer 활성화 
 
 **검사 N/N 통과를 ‘모든 결함100% 검증’으로 표현하지 않는다.** 전체 비용이 정확히 측정돼도 목표 미달이면 그대로 남긴다. 반대로 모두 충족한 host 결과를 미세 스타일 지적으로 다시 열지 않는다.
 
-### 17.2 다른 LLM에게 그대로 전달할 실행 지시
+### 17.2 최초 v1.0 실행 지시 — 역사적 참고용
+
+> 아래 블록은 최초 실행 지시를 보존한 것이다. **다른 세션에서 이어갈 때는 §19.8의 최신 인계 프롬프트를 사용한다.**
 
 ```text
 C:\DungeonExplorers에서 다음 계획서 v1.0을 실행해라.
@@ -685,3 +687,263 @@ README·coverage-map·기존 계획의 최신 상태/재개 위치가 실제 증
 - [기존 Stage3 회귀](../../tools/msw/tests/storage/ephemeral_exploration_stage3_regression.py): UNIT 증거와 실패 셀의 실제 범위를 대응할 대상.
 
 이 문서는 현재 repo의 텍스트·선행 리뷰·사용자 보고를 대조한 **미실행 작업 명세**다. 과거 보고의 전면 완료 주장과 source hash 자체는 실제 통합 성공의 대체 증거가 아니다. 이번 문서 작성에서는 게임 테스트·Maker·billing을 실행하지 않았고, 실제 절감량이나 배포 성공을 새로 주장하지 않는다.
+
+---
+
+## 19. 2026-09-27 실제 실행 인계 상태
+
+### 19.1 현재 요약
+
+**RV 보정과 host 핵심 경로는 상당 부분 완료됐지만 전체 Stage3 검증은 아직 종료되지 않았다.**
+
+- 완료: RV 계측·설정·ClockDriver·semantic comparator 보정, IC-HANDOFF, IC-L1, IC-L2, IC-LOAD, IC-LEAK.
+- 부분 완료: IC-FAULT — host-integrated 4셀, 유효 UNIT 재사용 6셀, BLOCKED_HARNESS 1셀, NEEDS_HOST_REVALIDATION 1셀.
+- 실패/다음 작업: IC-LIFE — source-stable 실행이 CHARACTER_HEAVY_INJURY에서 실패.
+- 미실행: IC-CLOSE, IC-NATIVE, IC-BILLING.
+- 운영 writer는 계속 OFF다. Maker/에디터 직접 실행, native billing, 배포·게시를 하지 않았다.
+- 같은 worktree에 다른 세션의 item/skill balance dirty 변경이 많이 있다. reset/stash/clean/revert하지 말고 Stage3 관련 파일만 좁게 수정한다.
+
+### 19.2 이번 세션에서 완료한 RV 보정
+
+tools/msw/probes/stage3_integration_completion_probe.py를 기존 connected producer/dispatch/settlement 재사용 구조 안에서 확장했다. 새 전체 lifecycle framework는 만들지 않았다.
+
+완료 내용:
+
+1. OperationalFlagData.csv의 현재 boolean default를 읽고 EPHEMERAL_EXPLORATION_WRITER만 arm override한다. unknown flag를 암묵 true로 만들지 않는다.
+2. 현재 codec 설정을 명시적으로 사용한다. 특히 EnableActiveRunPacked8191Writes=true, EnableAccountPacked8191Writes=true, EnableRecordShapeWrites=true를 기본 인자에 맡기지 않는다.
+3. 현재 ExplorationJournalCodecLogic / ExplorationJournalStorageLogic을 같은 VM에 실제 로드한다.
+4. 실제 owner의 current J2/buffer/checkpoint/storage 설정을 runtime에서 읽고 drift면 실패시키는 config snapshot을 추가했다.
+5. ClockDriver를 추가해 _UtilLogic.ElapsedSeconds와 DateTime.UtcNow를 함께 진행시키고 등록된 30초/300초 callback을 deadline 순서로 실제 실행한다.
+6. USER/GLOBAL/SORTABLE 저장 이벤트를 namespace, native method, key/raw bytes, tag, host credit model과 함께 수집한다. 이 값은 native billing이 아니다.
+7. AUTO/MANUAL pair에 동일 corpus, semantic comparator, 반례 selftest, process non-zero exit gate를 연결했다.
+8. 수동 마지막 전투가 FINISHED_UNCLAIMED가 된 뒤에도 pending battle replay ACK를 건너뛰지 않도록 Stage3 driver 종료 조건을 교정했다.
+9. timer save 경로의 실제 PersistenceBootstrapWriteBatchLogic 누락, journal helper 누락은 성공 stub으로 숨기지 않고 authored class를 로드했다.
+
+RV raw:
+
+| 구분 | 원문 | SHA-256 | 주의 |
+|---|---|---|---|
+| AUTO pair | %TEMP%/de-stage3-rv-auto-pair-fixed-5d0574f1f2044ddbb1aa4b698a15ac76.json | 28110bc51b6145af63239b114e4eff08ca41fc1e755eb92bb74349ec00e321f4 | 동일 corpus/same-VM/semantic comparator raw. 이후 §19.4 제품 fix가 있었으므로 최종 close 직전 post-fix 재확인이 필요 |
+| MANUAL pair | %TEMP%/de-stage3-rv-manual-pair-final-839966aa0e9847ca8ef97f36a0d7f77f.json | 7fda6dec2edd95cd9bbd83765661f23495ed37d5ac1055e76edd07f31322ca99 | comparator-only 재평가까지 통과. 역시 최종 제품 fix 이전 raw |
+
+위 RV raw는 버리지 않는다. §19.4 제품 수정 이후 최종 IC-CLOSE 직전 AUTO pair와 MANUAL pair를 각각 한 번만 post-fix closure recheck 한다. RV 설계를 처음부터 다시 만들 필요는 없다.
+
+### 19.3 source-stable host 증거
+
+아래가 현재 가장 강한 source-stable 원문이다. TEMP 경로이므로 영구 보관으로 오인하지 말고, 다음 세션에서 필요한 작은 요약과 해시만 ReviewEvidence 대장에 옮긴다.
+
+| Case | 상태 | 원문 / SHA-256 | 확인된 핵심 |
+|---|---|---|---|
+| IC-HANDOFF | PASS_HOST_INTEGRATED | %TEMP%/de-stage3-ic-handoff-postfix-058769919d384f72b4d51a0cdf9b6f4a.json / 04922b4ec758fa0660bd4966136710b172f4ba19298e6c45e36b9c7660105323 | same VM AUTO→MANUAL, handoff atomic Transact 1회, unrelated economy 0변경, 수동 진행 저장0, Claim 완료, 늦은 AUTO 요청 저장/계정 변화0 |
+| IC-L1 | PASS_HOST_INTEGRATED | %TEMP%/de-stage3-ic-l1-b210d5219f684e8aa7d0321415946416.json / 5fc45912ed8ee2fe36f05629b3ff5b075ac6f6312a1490c3c4e9b9364d26aad1 | 실제 PlayerBootstrapLogic:OnUserLeave 실행, ActiveRun/RAM 정리, Resources/RunHistory 불변, 첫 cold login ephemeral cleanup 재실행0, 두 번째 login 전체 write0 |
+| IC-L2 | PASS_HOST_INTEGRATED | %TEMP%/de-stage3-ic-l2-7a41a2a65210447daa87310df49d4ddd.json / 8d465ceb810bed731e526866e9d17a2aab00f4eb1b090e22ec5377ac08d57f96 | leave 없이 RAM 소실 후 raw store만 새 VM 전달. 첫 login ActiveRun NONE, 두 번째 새 VM write0, cleanup 반복0 |
+| IC-LOAD | PASS_HOST_INTEGRATED 5/5 | %TEMP%/de-stage3-ic-load-bfe886a55bdd4003a177fffadf13751b.json / 8a336cf22462cddbe25293bb2dab97e513c6ade1bdd9588fa40f5b3b4af2af4c | LOAD-MISSING/CORRUPT/CLEANUP-REJECT/LOST-ACK/OTHER-RUN 모두 target 도달. 누락/손상 write0 차단, reject/lost-ACK는 ATOMIC_COMMIT_UNCERTAIN, retry 정상, 다른 SETTLEMENT auto + lifecycle SCOUT 보존 |
+| IC-FAULT | 부분 | %TEMP%/de-stage3-ic-fault-ab536811d6ea4e24a069053208c633ba.json / 285fca4684cac64119ea13668cfe22d81bd9ae76a21e6c427ecd39cd83be4c3c | §19.5 참조. sourceStable=true |
+| IC-LEAK | PASS_HOST_INTEGRATED | %TEMP%/de-stage3-ic-leak-78fde153df364fa2b6b3f73f00256b4d.json / d745a3621d5cff55970ab247f7c6c0183b91ad74cf490ac9e7ba66547635db5d | manual/auto/handoffManual 3모드 모두 실제 unrelated settings 저장1회, 30초 callback 10회 + 300초 callback 1회, timer storage0, decoded ActiveRun/PendingJobs 불변 |
+| IC-LIFE | FAIL_PRODUCT_OR_SCENARIO_PENDING_CLASSIFICATION | %TEMP%/de-stage3-ic-life-7add49979cc04971991c6863aed23dc3.json / a94a4070af20a598376d707a96ec29a447ea79ab063c0a4138f4c2b4cf7d415b | sourceStable=true. LuaError: CHARACTER_HEAVY_INJURY |
+
+IC-HANDOFF raw storage sidecar:
+
+- %TEMP%/de-stage3-ic-handoff-postfix-058769919d384f72b4d51a0cdf9b6f4a.storage-events.jsonl
+- SHA-256: 3d476bcf5c521c8b5a4e2f8d003f27cbd6eb69e26eb3e107926db79550236b1b
+- 9 raw events, truncate 없음.
+
+### 19.4 실제 제품 결함 발견·수정
+
+IC-FAULT/F-HANDOFF-REJECT를 public Execute(..., AUTO_TAKEOVER, ...) 경로에서 실제 native 경계 거절로 실행했을 때 실제 제품 결함을 재현했다.
+
+- durable UoW는 rollback되어 account/ActiveRun/Characters/PendingJobs가 원상복구됐다.
+- 그러나 outer Execute가 native submit 전에 세운 RAM job.takeoverRequested=true가 실패 뒤에도 남았다.
+- 기존 direct TakeOverEphemeral unit test는 outer reservation mutation을 지나지 않아 이 결함을 놓쳤다.
+
+최소 제품 수정:
+
+    RootDesk/MyDesk/Exploration/Application/LiveAutoExplorationApplicationLogic.mlua
+
+    AUTO_TAKEOVER -> TakeOver(...) 실패 + ephemeral이면
+    job.takeoverRequested = false
+
+확인:
+
+- Stage3 focused regression 19/19 PASS.
+- 수정 후 정상 IC-HANDOFF 재실행 exit 0, sourceStable=true.
+- 수정 후 F-HANDOFF-REJECT에서 durable account 복구 + RAM reservation clear 확인.
+
+현재 관련 파일 해시:
+
+    tools/msw/probes/stage3_integration_completion_probe.py
+    bff4cb034afcbcbb64fdfdec84403121d63a5b9438bbc03ec7b8b84fd27a88da
+
+    RootDesk/MyDesk/Exploration/Application/LiveAutoExplorationApplicationLogic.mlua
+    b3e8c63534ded7146c9945165b9a0f1e025b630eb3d2299dd1992f802fc0dfb0
+
+### 19.5 IC-FAULT 현재 판정
+
+%TEMP%/de-stage3-ic-fault-ab536811d6ea4e24a069053208c633ba.json 기준:
+
+| 셀 | 상태 | 결과 |
+|---|---|---|
+| F-HANDOFF-REJECT | PASS_HOST_INTEGRATED | target1/fault1, SAVE_FAILED, durable account rollback, RAM reservation clear |
+| F-HANDOFF-TIMEOUT | PASS_HOST_INTEGRATED | backend after-image 적용 뒤 ACK loss, coordinator uncertainty lockout, 새 cold login에서 committed ACTIVE를 NONE으로 포기 |
+| F-HANDOFF-RPCLOSS | PASS_HOST_INTEGRATED | commit+publish 성공 후 응답 유실 가정. 동일/다른 actionId 재요청 모두 현재 수동 상태 반환, 추가 commit0 |
+| F-LATE-AUTO | PASS_HOST_INTEGRATED_REUSED | IC-HANDOFF 본문에서 실제 manual WAIT 뒤 stale AUTO_STEP 실행. RAM/account/store 변화0 |
+| F-PREPARE | NEEDS_HOST_REVALIDATION | 현재 안전한 native-only pre-submit injection이 없어 UNIT만 존재. 제품 helper를 stub으로 바꿔 PASS시키지 말 것 |
+| F-CLAIM-REJECT | PASS_REUSED_UNIT | settlement support의 failed-save rollback + retry |
+| F-CLAIM-TIMEOUT | PASS_REUSED_UNIT | response-loss/reload duplicate evidence |
+| F-CLAIM-RPCLOSS | PASS_REUSED_UNIT | response-loss 동일/새 request duplicate evidence |
+| F-LEAVE-DURING-COMMIT | BLOCKED_HARNESS | 현재 in-memory native port가 TransactSetByInfoAndWait 내부 cooperative yield/resume을 제공하지 않아 실제 native-yield 경합을 만들 수 없음 |
+| F-TERMINAL-LEAVE | PASS_REUSED_UNIT | settlement-vs-leave race unit |
+| F-DRAFT-OWNER | PASS_REUSED_UNIT | terminal draft/owner header + cold login unit |
+| F-ARCHIVE-CLEANUP | PASS_REUSED_UNIT | manual_claim_archive_retry_regression.py 현재 standalone 12/12 PASS |
+
+따라서 IC-FAULT 전체를 PASS_HOST_INTEGRATED로 승격하면 안 된다.
+
+- host-integrated: 4
+- reused UNIT: 6
+- BLOCKED_HARNESS: 1
+- NEEDS_HOST_REVALIDATION: 1
+- allRequiredHostSatisfied=false
+
+### 19.6 회귀 fixture 보정과 현재 미해결
+
+현재 helper ownership 분리로 오래된 회귀 loader가 깨진 부분은 제품 결함과 구분해 fixture만 최소 보정했다.
+
+완료:
+
+- tools/msw/tests/storage/ephemeral_exploration_stage3_regression.py
+  - PendingJobSupportLogic 현재 ownership adapter.
+  - 최신 header/runtime helper 재로드.
+  - 19/19 PASS.
+- tools/msw/tests/exploration/takeover_cancel_regression.py
+  - current PendingJobSupportLogic, PublishCheckpointSession 연결.
+  - 4/4 PASS.
+- tools/msw/tests/storage/manual_claim_archive_retry_regression.py
+  - ExpeditionPresentationViewRegistryLogic, UI bridge 현재 ownership 연결.
+  - standalone main 12/12 PASS.
+- tools/msw/tests/lifecycle/promotion_auto_occupancy_regression.py
+  - 최신 SkillGrowthRuleCatalogLogic가 요구하는 ValidationResultLogic 추가.
+  - 5/5 PASS.
+
+남은 fixture drift:
+
+- tools/msw/tests/league/manual_claim_recovery_regression.py
+  - LeagueApplicationSupportLogic 분리까지는 반영했지만 support selection에 Failure가 빠져 여러 case가 attempt to call a nil value (method 'Failure')로 ERROR.
+  - 기존 대장에서도 BLOCKED_INPUT_DRIFT_LEAGUE_HELPER 계열이었다.
+  - manual_claim_archive_retry_regression.py standalone 12/12 성공과 혼동하지 말 것.
+  - LIFE/CLOSE에 필요하면 LeagueApplicationSupportLogic:Failure 포함 현재 authored helper를 추가 로드한 뒤 이 파일만 재검증한다. 전체 감사를 돌리지 않는다.
+
+IC-LIFE 최신 실패:
+
+    sourceStable=true
+    LuaError: CHARACTER_HEAVY_INJURY
+
+현재 run_ic_life()는 정산 3연속 + 실제 pending level-up 해소를 시도하지만, 앞선 판에서 생긴 실제 heavy injury를 처리하지 않은 채 다음 manual start로 넘어간다.
+
+다음 세션의 첫 실제 작업은 실패 위치를 재현하고, 제품의 실제 치료/facility/wait 경로 또는 같은 계정의 합법적인 다른 squad 선택으로 다음 cycle을 이어가는 것이다.
+
+금지:
+
+- injury 필드를 fixture에서 직접 지우기.
+- start validator 무력화.
+- cycle마다 새 account corpus를 만들어 연속 계정 요구를 피하기.
+
+### 19.7 다음 세션 재개 순서
+
+이미 PASS인 Handoff/L1/L2/LOAD/LEAK을 처음부터 다시 돌리지 않는다.
+
+1. IC-LIFE 실패 재개
+   - 최신 원문: %TEMP%/de-stage3-ic-life-7add49979cc04971991c6863aed23dc3.json
+   - CHARACTER_HEAVY_INJURY가 어느 cycle/대원에서 발생했는지 좁힌다.
+   - 실제 치료/facility/wait 또는 같은 계정의 합법 squad 교체로 연속 3판을 이어간다.
+   - pending level-up은 현재 _stage3_resolve_pending_growth()의 실제 GrowthApplicationLogic.ResolveLevelUp 경로를 유지한다.
+
+2. IC-FAULT 잔여 2셀
+   - F-PREPARE: native submit 전 실제 product validation 실패를 만드는 정규 입력 기반 host case가 있는지 먼저 찾는다. helper 성공/실패 stub을 만들지 않는다.
+   - F-LEAVE-DURING-COMMIT: 현재 host port에 cooperative yield를 관측 adapter 범위로 넣을 수 있는지 검토한다. 실제 저장 본문을 재구현해야 한다면 BLOCKED_HARNESS 유지.
+
+3. post-fix closure recheck
+   - §19.4 제품 수정 이후 source가 안정된 시점에 AUTO pair + MANUAL pair를 각각 한 번만 재캡처한다.
+   - RV framework를 다시 설계하지 않는다.
+   - semantic comparator/config/timer/scope/sourceStable 모두 통과해야 한다.
+
+4. IC-CLOSE
+   - experiment-state.json, README.md, coverage-map.json을 실제 최신 증거에서 갱신한다.
+   - 역사 로그는 보존한다.
+   - Handoff/L1/L2/LOAD/LEAK host PASS, FAULT의 부분 상태, LIFE 최종 결과를 정확히 기록한다.
+   - 필수 host가 남아 있으면 allRequiredHostEvidenceSatisfied=false를 유지한다.
+
+5. IC-NATIVE / IC-BILLING
+   - 사용자 지시상 에디터를 직접 실행해야 하는 부분은 이번 세션에서 패스했다.
+   - 다음 세션도 직접 실행할 수 없다면 각각 BLOCKED_ENV / UNMEASURED로 문서화만 한다.
+   - host credit model을 실제 native billing이라고 쓰지 않는다.
+
+권장 재개 명령:
+
+    Set-Location 'C:\DungeonExplorers'
+    python -B tools/msw/probes/stage3_integration_completion_probe.py --help
+
+    $out = Join-Path $env:TEMP ('de-stage3-ic-life-' + [guid]::NewGuid().ToString('N') + '.json')
+    python -B tools/msw/probes/stage3_integration_completion_probe.py --case IC-LIFE --arm candidate --max-commands 256 --output $out
+    if ($LASTEXITCODE -ne 0) { Write-Output $out; throw 'IC-LIFE failed' }
+
+영향 회귀만 필요할 때:
+
+    python -B tools/msw/tests/storage/ephemeral_exploration_stage3_regression.py
+    python -B tools/msw/tests/exploration/takeover_cancel_regression.py
+    python -B tools/msw/tests/storage/manual_claim_archive_retry_regression.py
+
+전체/core/group/release audit를 다시 돌리지 않는다.
+
+### 19.8 다른 세션에 그대로 전달할 최신 인계 프롬프트
+
+    C:\DungeonExplorers에서 아래 계획서를 기준으로 Stage3 잔여 검증을 이어서 진행해라.
+    Docs/plan/DungeonExplorers_DB_Set_Stage3_Remaining_Verification_Plan_20260927.md
+
+    반드시 §19부터 읽어라. §1~18은 최초 계획 원문이고 §19가 최신 실행 상태다.
+
+    이미 완료된 것을 처음부터 반복하지 마라.
+    - IC-HANDOFF PASS_HOST_INTEGRATED
+    - IC-L1 PASS_HOST_INTEGRATED
+    - IC-L2 PASS_HOST_INTEGRATED
+    - IC-LOAD 5/5 PASS_HOST_INTEGRATED
+    - IC-LEAK PASS_HOST_INTEGRATED
+    - Stage3 focused regression 19/19 PASS
+    - takeover_cancel 4/4 PASS
+    - manual_claim_archive_retry standalone 12/12 PASS
+
+    IC-FAULT는 전체 완료가 아니다.
+    - host-integrated 4
+    - reused UNIT 6
+    - F-LEAVE-DURING-COMMIT = BLOCKED_HARNESS
+    - F-PREPARE = NEEDS_HOST_REVALIDATION
+    원문: %TEMP%/de-stage3-ic-fault-ab536811d6ea4e24a069053208c633ba.json
+
+    실제 제품 결함을 하나 수정했다.
+    LiveAutoExplorationApplicationLogic의 public AUTO_TAKEOVER가 native commit 실패 시 RAM job.takeoverRequested를 true로 남겼다.
+    TakeOver 실패 + ephemeral이면 takeoverRequested=false로 되돌리는 최소 수정이 들어가 있다.
+    이 수정 뒤 정상 Handoff와 Stage3 19/19은 PASS했다. 이 코드를 되돌리지 마라.
+
+    현재 첫 재개 대상은 IC-LIFE다.
+    최신 source-stable 실패:
+    %TEMP%/de-stage3-ic-life-7add49979cc04971991c6863aed23dc3.json
+    SHA256=a94a4070af20a598376d707a96ec29a447ea79ab063c0a4138f4c2b4cf7d415b
+    오류=CHARACTER_HEAVY_INJURY
+
+    연속 계정의 실제 injury를 fixture에서 지우지 마라.
+    실제 치료/facility/wait 경로 또는 같은 계정의 합법 squad 교체로 다음 cycle을 이어가고,
+    pending level-up은 실제 GrowthApplicationLogic.ResolveLevelUp을 유지해라.
+
+    IC-LIFE가 닫힌 뒤 F-PREPARE host 가능 여부와 F-LEAVE-DURING-COMMIT harness 가능 여부를 최소 범위로 처리하고,
+    마지막에 제품 fix 이후 AUTO/MANUAL pair를 closure recheck로 각각 1회 재캡처한 뒤 IC-CLOSE를 갱신해라.
+
+    manual_claim_recovery_regression.py는 LeagueApplicationSupportLogic ownership drift가 아직 남아 있다.
+    필요 시 Support Logic의 Failure 포함 실제 authored methods를 추가 로드하고 그 파일만 재검증해라.
+    이 league fixture 오류를 제품 결함으로 오인하지 마라.
+
+    다른 세션의 item/skill balance dirty 변경이 많이 존재한다.
+    git commit/push/stash/reset/clean 금지, unrelated 파일 되돌리기 금지.
+    Stage3 관련 최소 파일만 수정해라.
+
+    Maker/에디터 직접 실행과 native billing은 이 세션에서 수행하지 않았다.
+    직접 실행할 수 없으면 IC-NATIVE/IC-BILLING만 BLOCKED_ENV/UNMEASURED로 문서에 남겨라.
+    host credit model을 실제 native billing이라고 쓰지 마라.

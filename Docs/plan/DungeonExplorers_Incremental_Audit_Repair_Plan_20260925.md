@@ -1570,3 +1570,105 @@ node tools/msw/tests/run_architecture_review.cjs --file tools/msw/tests/tooling/
 4. **규모/성능 — 결함 근거 아님:** 현재 계정에서 최초 갤러리 runtime949/active205, 상세949/331, 창고1684/647, 갤러리 재진입1684/205를 관찰했다. native 아바타/가상 셀까지 포함된 런타임 트리이며 작성682와 구분한다. 재사용 풀 보존은 즉시 누수로 세지 않는다. 프레임 시간·메모리·대용량/장기 반복 비용은 측정하지 않았으므로 성능 PASS나 누수를 주장하지 않는다.
 5. **구체적 잔여:** 기존 UI QA에서 정비 터치 크기 지적76개가 남는다(작성 상태의 지적이며 실제 모든76개가 항상 활성이라는 뜻은 아님). Detail↔Instructor·Detail↔Maintenance·Warehouse↔Maintenance의 공유 상태/역참조는 총수와 별개의 결합 문제로 기존 상호 의존 큐에서 유지한다. 독립 팝업 분리는 소유권/수명주기를 단순화할 때 검토하며682→190을 목표로 강제하지 않는다.
 6. **추가 검토, 확정 결함 아님:** WarehouseItemDialog.Close는 Rows/선택/셀 클릭 연결을 비우지만 두 Grid.OnRefresh는 명시적으로 nil로 비우지 않는다. 숨김 루트와 nil Rows 방어, 재열기 시 callback 재할당이 있으므로 현재 오작동·누수라고 단정하지 않는다. 방문 수명과 월드 수명 callback을 구분하는 정리 회귀를 보강할 항목이다. 모든 보조 팝업/거래 및 모바일 실기 입력까지 이번 분석으로 검증했다고 세지 않는다.
+
+
+### 17.17 UI_QA 터치 타깃 구조 보수 재개 — 2026-09-27(KST)
+
+사용자 재개 지시(§17.15·§17.16 연결 정본 JSON 우선 확인, UI 고정 개수 제한 폐기·구조 중심 적용, 통과 검사는 직접 영향 시만 재실행, 미커밋·병행 변경 보존, 같은 계획서 갱신)와 **프론트 접근 경로 유지보수 기준**(레퍼런스로 남긴 UI 외에는 현재 프론트에서 접근하는 경로가 제대로 되어 있는지가 기준이며, 프론트에서 접근하지 않는 UI는 레거시일 확률이 높으니 제거 방향으로 검토)에 따라 진행했다.
+
+#### 17.17.1 정본 상태·범위 재확인 (실행 아님)
+
+- canonical state JSON `Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json`: **1,590 entries** — `PASS_NEW=1240`, `SKIP_POLICY=233`, `PASS_REUSED=22`, `PASS_REUSED_HISTORY=43`, `NOT_RUN=2`, `PENDING=1`, `FAIL_OPEN=49`. §17.16 시점(누적 1,506) 이후 병행 세션이 상태표를 더 진전시켰다. HEAD `14a9e66`, 작업 트리에 밸런스·DB Stage3·UI 병행 dirty 다수 — **모두 보존**했다.
+- 열린 항목 실측: **PENDING 1** = `DEPENDENCY_SCC`(282-class SCC), **FAIL_OPEN 49** = `MUTUAL_DEPENDENCY` 46개(전부 `cause=CURRENT_282_CLASS_SCC` — 같은 거대 SCC 내부) + `TUNING_CANDIDATE_REGRESSION::<global>` 1(기존 기준선 지표 불일치 blocker, `Docs/Hardcode_Tuning_Exceptions.md`) + `UI_QA_AUDIT_FAILED::<global>` 1. 282-SCC와 그 안의 46 mutual edge는 §17.5/§17.7대로 구조 이관 blocker로 유지(간선별 땜질 금지). 튜닝은 기준선 상향 금지 blocker로 유지. **실제 착수 대상은 `UI_QA` 하나.**
+- 선택 감사 selector는 `UNCHANGED_FAILURE_REQUIRES_REPAIR` 게이트로 미수정 재실행을 차단하므로, 현재 지적 열람은 **raw 디텍터** `tools/msw/audit_ui_qa.cjs`의 `auditFiles()`(읽기 전용, 상태표 미변경)로 재현했다.
+
+#### 17.17.2 UI_QA 지적 재현 결과와 프론트 접근 경로 판정
+
+- raw 디텍터 결과: `ok=false`, 실패 **정확히 143건, 전부 `TOUCH_TARGET`**(버튼의 ancestor UIScale 반영 유효 크기가 88 기준 미만). 다른 카테고리(`TRANSLUCENT_BUTTON`·`DEFAULT_TINT_ALPHA`·`CLOSE_*`·`LEGACY_OPEN_BUTTON`·`SAFE_AREA_*`·`LONG_TEXT`·`ROOT_ALPHA`·`OVERLAY_ORDER`) 0건. `warningCount=220`(비게이팅). 분포: ExpeditionMaintenanceUI 76, OperationsAdminUI 53, ExpeditionDispatchUI 5, HeadquartersUI 5, AutoExplorationUI 2, FacilityManagementUI 2.
+- 디텍터의 감사 대상은 authored 프론트 22개 파일뿐이며 `ReferenceUI`·`MiniGameTestUI`·`MutationDifficultyEditUI`·`SkillShowcaseUI`·`SkillLoadoutUI`·`SkillMasteryUI`·`MagicEngravingUI`·`LeagueEntryUI` 등은 의도적으로 제외 = **레퍼런스 보존 UI**(감사·삭제 대상 아님).
+- **프론트 접근 경로 판정:** `UIScreenCoordinatorLogic.mlua`의 `SupportRegister*ScreenActionHandlers`/`SupportRegisterReplayActionHandlers`를 읽어, 실패한 6개 화면이 모두 **현행 Navigate 라우트에서 실제 진입**됨을 확인했다 — ExpeditionMaintenanceUI(`OPEN_MANAGEMENT`/`OPEN_MEMBER_DETAIL`/`OPEN_WAREHOUSE`/`OPEN_CHARACTER_META`), ExpeditionDispatchUI(`OPEN_DUNGEON_EXPEDITION`), HeadquartersUI(`OPEN_PRODUCT_HOME`/`OPEN_SETTINGS`/`OPEN_RUN_HISTORY`/`OPEN_CHAMPIONS`), AutoExplorationUI(`OPEN_AUTO`/`OPEN_AUTO_CLAIM`/`SHOW_AUTO_SETTLEMENT`), FacilityManagementUI(`OPEN_LIFECYCLE`/`OPEN_SCOUT`), OperationsAdminUI(운영/워크스페이스 경로). 따라서 **143건 중 프론트 미접근 레거시는 0건** — 사용자 기준상 전부 **제거 대상이 아니라 구조 보수(터치 크기) 대상**이다. 프론트 미접근 UI가 있었다면 레거시 제거로 처리했겠지만, 이번 실패 집합에는 해당 없음. (전체 UI 세트에 대한 광범위 레거시 스캔은 별도 유지보수 항목으로 §17.17.5에 남긴다.)
+
+#### 17.17.3 구조 보수 — 검토 후 재적용 (143 → 76, 신규 겹침 0)
+
+> **정정(2026-09-27 검토):** 이전 판의 "143 → 25, 회귀 0"은 **사실이 아니었다.** 디텍터의 비터치 카테고리 0건만 보고 회귀 0이라 적었지만, 그 디텍터는 형제 겹침·런타임 재배치·아이콘 늘어남을 검사하지 않는다. 검토 결과 다수 변경이 실제 회귀였으므로 전부 되돌리고, 검증된 것만 다시 적용했다(§17.17.6). 현재 수치는 아래가 정본이다.
+
+현재 적용된 보수는 하나의 빌더 `tools/msw/builders/patch_touch_target_reviewed.cjs`로 일원화했다. fixed-anchor 버튼의 `UITransform` 기하(RectSize·anchoredPosition·OffsetMin/Max)만 쓰고, 축소하지 않으며, stretch-anchor는 거부한다. 배율·회전·플랫폼 플래그·컴포넌트·UUID는 건드리지 않는다. 대상 69개(재적용 전 기하는 `tools/msw/fixtures/ui/touch_target_reviewed_baseline.json`에 보존):
+- ExpeditionDispatchUI 5: `EditDifficultyButton`, Footer `AutoExploreToggle`/`ConfirmMembersButton`/`HistoryButton`, `SquadAnalysis/Equipment` → 높이 88.
+- AutoExplorationUI 1·FacilityManagementUI 1: `ContextHelpPanel/Card/DismissButton` 160×60 → 160×88.
+- OperationsAdminUI 18: `Tab1–6`, Editor `ApplyButton`/`DeleteButton`/`TemplatePicker`, `New`, GridPage `PrevPage`/`NextPage`, `CategoryBar/Item1–5`, ResultPage `CancelPending` → 높이 88.
+- ExpeditionMaintenanceUI 44: PresetPanel 정책 5버튼, `GrowthPolicyButton`/`InheritanceBoosterButton`/`CustomBackButton`, `SkillLoadoutButton`, EquipmentTab `Dismantle`/`Engraving`·`WarehouseTabs` 6개(각 220), Gallery Footer Prev/Next, Instructors `MemberPrevious`/`MemberNext`(88×88), MemberChrome Header Prev/Next/Tab0–2/Close, Footer 4버튼, Record Activity Active/Retired, InstructorPicker 4버튼(좌→우 재간격, Cancel 위치 유지), ItemDialogs EquipmentDetail 7버튼.
+- HeadquartersUI: **변경 없음**(아래 제외 사유).
+
+선정 기준(각 대상에 대해 확인): HEAD 대비 같은 부모·같은 앵커 형제와 **새 겹침 0**(기존부터 겹치던 쌍만 허용), 런타임 코드가 크기/위치를 다시 쓰지 않음, recycle/grid 템플릿 아님, 스프라이트가 곧 아이콘인 버튼 아님.
+
+검증(모두 이번 세션 실측):
+- raw 디텍터 `auditFiles()`: `TOUCH_TARGET` **76**, 비터치 카테고리 **0**.
+- 5개 수정 `.ui` `validate()` → `[]`, 엔티티 수 불변(Auto 53 / Dispatch 130 / Maintenance 682 / Facility 158 / OpsAdmin 188). `audit_ui_structure.cjs --ui` 6개 파일 `ok=true`.
+- 빌더 재실행 시 파일 해시 불변(멱등). HEAD 대비 diff는 기하 필드만(비기하 변경 0).
+- 호스트 테스트 `tools/msw/tests/tooling/ui_touch_target_repair.test.cjs` 3/3 PASS — 기준선 fixture에서 빌더를 돌려 authored 파일과 **바이트 일치**, 비대상 엔티티 불변, 대상은 기하 외 불변, **대상의 형제 겹침이 기준선보다 늘지 않음**, 재적용 멱등, 비터치 0·잔여 ≤76.
+- Maker `refresh` 후 build 로그 1170건 Info/Warning만(Error 0).
+- Navigate 실측(각 `DE-UI TRANSITION_DONE` 확인 후 별도 실행으로 `CHK layer/screen` 및 런타임 RectSize 로그):
+  - `OPEN_MANAGEMENT` → `MODAL/MANAGEMENT`: GrowthPolicy 544×88, Balanced 184×88, WEAPON 715×220, Dismantle 664×220, Gallery Next 111×88, Promote 320×88, Close 88×88.
+  - `OPEN_DUNGEON_EXPEDITION` → `MODAL/DUNGEON_EXPEDITION`: Edit 263×88, Auto 296×88, Confirm 260×88, History 263×88, Equipment 427×88.
+  - `OPEN_OPERATIONS_ADMIN` → `MODAL/OPERATIONS_ADMIN`: Tab1 248×88, Apply 450×88, Delete 272×88, Picker 678×88, New 302×88, Prev 152×88, Cat1 274×88, Cancel 348×88.
+  - `OPEN_AUTO` → `MODAL/AUTO_EXPLORATION`, `OPEN_SCOUT` → `MODAL/SCOUT`: DismissButton 160×88, CloseButton은 stretch(anchors 0,0–1,1) 원복 확인.
+  - 모든 구간 normal 로그에 Error 없음. 이후 Play 종료, edit 모드 복귀.
+
+#### 17.17.4 남은 76건 — 분류와 재개 조건 (미완료, §17.17.7에서 13건 해소 → 63)
+
+잔여는 전부 "authored 높이만 올리면 겹침·런타임 덮어쓰기·아이콘 왜곡이 생기는" 항목이다. 정적 감사를 맞추려 런타임 회귀를 만들지 않는다(프로젝트 규칙).
+
+| 화면 | 건수 | 대상 | 막힌 이유 |
+|---|---:|---|---|
+| OperationsAdminUI | 19 | GridPage Head×8, Section0–9, RowTemplate | 런타임 `EnsureGridRows`(pitch 76)·`PlaceGrid`(pitch 70, headY 146/250, rowStart 82/180)·`VisibleRows=5`가 행을 배치. 88 행×5는 GridPage 세로(±313)를 초과하고 Section↔Head(65)·Head↔Row(64) 중심거리가 88 미만. 컨트롤러+authored 동반 변경과 라이브 operator 데이터 실측 필요. |
+| OperationsAdminUI | 16 (→11) | Search Exact/Name/Button·Refresh·Filter(5), Intro/Tutorial/Invasion(3), Accounts/SupportInbox/ExportAll(3), ActionPage TemplatePicker/ReadRestriction(2), PrimaryAction(1), Editor/Toggle(1), Grid/ItemTemplate(1) — **Intro/Tutorial/Invasion·TemplatePicker/ReadRestriction 5건은 §17.17.7로 해소** | 88로 올리면 FilterChip(5px)·CaseLabel(6px)·PageHint(3px)와 겹치거나 Intro군↔Accounts군이 서로 겹친다(동시 표시 여부 미확정). Toggle은 `OperationsAdminUILogic`이 anchoredPosition을 재설정하고 Field4/Field6과 겹침. ItemTemplate은 RecycleScrollView 셀 템플릿이라 CellSize와 함께 바꿔야 함. |
+| ExpeditionMaintenanceUI | 18 | GrowthTab Primary0–5, Secondary0–5, PolicyPanel 6 | 2열×3행 88 셀을 넣으면 PrimaryHeading(29px)·SecondaryHeading(32px)·하단 GrowthPolicy/CustomSave/CustomBack(22–24px)와 겹친다. GrowthTab 섹션 레이아웃 재설계 필요. |
+| ExpeditionMaintenanceUI | 8 | Instructors/Detail Member1–6, Assign, Unassign | Detail 420×720 내부 가용 119px < 필요 176px. Assign은 이미 Detail 하단을 넘는다. Summary/Avatar 영역 축소 재설계 필요. **Assign/Unassign 2건은 §17.17.7 투명 히트영역으로 해소**, Member1–6은 유지. |
+| ExpeditionMaintenanceUI | 3 | Gallery/Quick Personality·Appearance·Detail | 88로 올리면 Personality↔Appearance가 925×40 겹침, Personality↔Name 겹침. |
+| ExpeditionMaintenanceUI | 2 | TabBar Character/InstructorTabButton | **정정:** 런타임 높이 200도 조상 UIScale 0.4 아래라 유효 80으로 기준 미달이다("런타임 크기는 기준 충족"은 틀린 서술). authored 크기 변경은 런타임이 덮어써 무의미. **§17.17.7 투명 히트영역(높이 220=유효 88)으로 해소.** |
+| ExpeditionMaintenanceUI | 1 | GrowthTab/CustomSaveButton | `RenderGrowthControls`(556–561)가 크기 (352/544, 64)·위치를 런타임에 재설정. 88로 하려면 이 코드와 인접 버튼을 함께 조정해야 함. |
+| ExpeditionMaintenanceUI | 2 | CharacterRecordButton, Personality/Rename | 88로 올리면 Instructor(12px)·RenameTitle(2px)와 겹침. **§17.17.7 투명 히트영역으로 해소**(버튼 자체 크기 불변). |
+| HeadquartersUI | 5 (→3) | LeagueRecharge, EnergyIcon, EnergyPurchase, ProfileButton, AccountCodeSelect | 버튼 스프라이트가 곧 아이콘이라 RectSize를 키우면 아이콘이 늘어난다. `UILargeScreenLayoutLogic.PlaceChrome`이 HUD 항목 크기(EnergyIcon 46, EnergyPurchase 40 등)를 런타임에 지정. 원 크기 아이콘 자식 + 투명 88 히트영역 구조로 바꾸고 PlaceChrome과 맞춰야 함. **EnergyPurchase·ProfileButton은 §17.17.7로 해소.** LeagueRecharge(LeagueStartButton과 겹침), EnergyIcon(`uibutton` 모델 인스턴스의 무동작 ButtonComponent — 제거는 모델 원본과 불일치, 별도 필드 보존 경로 필요), AccountCodeSelect(ReducedMotion과 기존 겹침)는 유지. |
+| Auto/Facility | 2 | ContextHelpPanel/CloseButton | 패널 전체를 덮는 stretch 배경 닫기(바깥 탭 닫기)다. 실제 히트영역은 패널 전체라 작은 컨트롤이 아니다. 디텍터가 stretch 요소의 RectSize(200×50)를 읽는 한계 — 디텍터 판정 규칙 개선 대상이며 UI는 변경하지 않는다. |
+
+- 재개 조건: 각 행의 조율 변경 후 해당 Navigate 경로(`OPEN_OPERATIONS_ADMIN`, `OPEN_MANAGEMENT`/`OPEN_MEMBER_DETAIL`, `OPEN_PRODUCT_HOME`, `OPEN_AUTO`/`OPEN_SCOUT`)로 진입해 겹침·오버플로·런타임 크기를 로그로 실측. 그 전까지 `UI_QA_AUDIT_FAILED`는 **FAIL_OPEN 유지**(부분 감소는 승격 안 함). 잔여 0이 된 뒤에만 `--check UI_QA_AUDIT_FAILED` selector로 닫는다.
+
+#### 17.17.5 다른 열린 항목·유지보수 메모
+
+- `DEPENDENCY_SCC`(282-class) + 그 안의 `MUTUAL_DEPENDENCY` 46 edge: 구조 이관 blocker로 유지(이번 범위 밖). `TUNING_CANDIDATE_REGRESSION::<global>`: 기준선 지표 불일치 blocker로 유지(상향 금지).
+- 정본 상태 재검증(2026-09-27, `incremental-review-state.json` checks 1590): `PASS_NEW 1240 / SKIP_POLICY 233 / PASS_REUSED 22 / PASS_REUSED_HISTORY 43 / NOT_RUN 2 / PENDING 1 / FAIL_OPEN 49`. `audit_release::TUNING_CANDIDATE_REGRESSION::<global>`=**FAIL_OPEN**(지표 불일치, 기준선 상향·파일 면제 없이 유지). `DEPENDENCY_SCC`는 282-class 거대 순환 1건=**PENDING**(소형 SCC는 PASS_NEW), 그에 종속된 `MUTUAL_DEPENDENCY`(총 95건 중) `cause=CURRENT_282_CLASS_SCC` 계열이 FAIL_OPEN — 간선 땜질·동적호출·이벤트버스 우회 없이 아키텍처 이관 범위로 **유지**. `UI_QA_AUDIT_FAILED::<global>`=**FAIL_OPEN**(잔여 63>0이라 정당, §17.17.7; 잔여 0 전 승격 금지). 이번 세션은 이 세 blocker에 대해 상태·근거만 재확인했고 수치 조작·baseline 변경·관계 은폐를 하지 않았다.
+- 프론트 접근 경로 유지보수 기준의 광범위 적용(레퍼런스 보존 UI를 제외한 전체 authored `.ui` 중 현행 Navigate/등록 경로에서 도달 불가한 화면·서브트리의 레거시 제거)은 이번 UI_QA 실패 집합에는 해당 항목이 없었으므로 착수하지 않았다. 별도 유지보수 패스로 `UIScreenCoordinatorLogic`/`UIScreenRouteLogic` 등록 라우트 대비 미도달 화면을 열거해 진행할 후보로 남긴다(제거는 프론트 미도달+비레퍼런스가 확인된 경우에 한함).
+- 문서 영향: 게임 기획 수치·저장 형식·기능 의미 변경 없음(순수 UI 버튼 기하 보정, `.mlua` 변경 없음) → GDD/Architecture 서술 영향 없음. `git` 커밋/푸시/게시·실계정 쓰기·데이터 초기화 없음. 병행 dirty 미원복.
+
+#### 17.17.6 이 계획 작업분 재검토·롤백 기록 — 2026-09-27(KST)
+
+사용자 지시("이 계획에서 변경한 것 전부 검토, 잘못된 것 롤백 후 올바르게 재처리")에 따라 **미커밋 변경**과 **커밋 `de0e6821`**(UI 셸 오버레이 순서·화면별 터치/레이아웃 패치·UI 씬 동기화)을 검토했다. 검토 시점 HEAD는 `b7737109`(§17.17.1의 `14a9e66` 이후 병행 세션 커밋 `d86c6a54`·`25b84269`·`f3a1a761`·`de0e6821`·`b7737109`). 병행 변경(GDD·밸런스·catalog `.mlua`·balance Python·DB Stage3·기타 테스트)은 손대지 않았다. 커밋하지 않았다.
+
+미커밋 `.ui` 6개(이 계획 작업분만 존재함을 엔티티 diff로 확인)에서 확인한 결함 — 전부 롤백:
+- GrowthTab 재배치 빌더의 행 매핑 버그: PolicyPanel Str↔Sense, Agi↔Luck이 같은 좌표(264×88 완전 겹침). Primary/Secondary가 Heading과 29–32px, Secondary4/5가 하단 버튼과 22–24px 겹침. CustomSaveButton은 런타임이 크기를 덮어씀.
+- ContextHelpPanel CloseButton(Auto·Facility): 패널 전체 stretch 배경 닫기를 200×88 중앙 버튼으로 재앵커 → 바깥 탭 닫기 파손, Card와 겹침.
+- HeadquartersUI: `EnergyIcon`을 `b.sprite()`로 재생성하며 Position(-45,490)→(0,0), Rotation 유실, `PreserveSprite` 1→0, `Type` 0→1로 바뀜(시각 회귀). 아이콘 버튼 확대로 아이콘 늘어남, EnergyPurchase↔EnergyHudText 겹침. PlaceChrome이 런타임에 크기 지정.
+- TabBar 탭 버튼(런타임 750×200 덮어씀), Quick 3버튼(Personality↔Appearance 겹침), OperationsAdmin Editor/Toggle(런타임 재배치·Field 겹침), Grid/ItemTemplate(recycle 셀), 기타 텍스트와 소폭 겹침 항목.
+
+처리:
+- 6개 `.ui`를 `git restore`로 HEAD 복원(작업본 백업은 저장소 밖 임시 폴더). 검증된 69개 기하 변경만 새 빌더 `patch_touch_target_reviewed.cjs`로 재적용(§17.17.3). HeadquartersUI는 HEAD 그대로.
+- 결함 있거나 대체된 미추적 빌더 7개(`analyze_touch_reflow`, `apply_touch_safe_inplace`, `patch_growthtab_stat_grids`, `patch_headquarters_hud_touch`, `patch_instructor_picker_row`, `patch_nav_icon_touch`, `patch_touch_target_min_height`)는 저장소에서 빼 임시 폴더로 옮겼다(복구 가능).
+- 테스트를 "잔여 ≤25" 단순 상한에서 기준선 fixture 기반 검사(바이트 일치·기하 외 불변·신규 형제 겹침 0·멱등·잔여 ≤76)로 교체하고 `test_catalog.json` 설명을 맞췄다.
+
+커밋 `de0e6821` 검토 결과 — 롤백 없음:
+- 삭제 엔티티 441개(CharacterDetail PersonalityKeep/Apply, Dispatch `SquadStep` 서브트리, Maintenance Gallery Cards/Instructors Card, Radar ThemeFill/ThemeFillAlt 등, TransferMarket ListingRow7/8)의 UUID는 RootDesk `.mlua`·`ui`·`map` 어디에서도 참조되지 않는다. 이름 참조는 `ExpeditionMaintenancePresenterLogic.mlua` 92행 `ThemeFill0` 존재 확인 가드 하나로, 없으면 조용히 빠져나간다(안전).
+- 커밋된 `.ui` 변경의 신규 형제 겹침은 OperationsAdmin `GridPage/FilterEditor`(기본 비활성·displayOrder 100 오버레이 패널, §17.15 의도) 하나뿐이라 수용.
+- 확인한 `.mlua` 두 곳(`OperatorWorkspaceViewSupportLogic` 타입 주석, `MaintenanceDetailLayoutLogic` 성격 툴팁 소유권 호출)은 §17.15 기록과 일치. `UIPresentationOverlayOrderLogic`·`NoticePopupLogic`·`MaplestoryToast`·`UIScreenStateLogic`·`UIViewportLayoutLogic` 등 나머지 `.mlua`는 이번에 줄 단위로 다시 읽지 않았다. 이번 Play 중 해당 경로(전환·알림 큐 리셋·오버레이)가 Error 없이 동작한 것만 확인했다.
+
+#### 17.17.7 화면 변화 없는 구조 정리 — 투명 히트영역 13건 (76 → 63)
+
+사용자 지시("마지막 줄(그리드·재설계군)은 놔두고 보이는 변화 없이 구조정리 할 수 있는 부분만")에 따라, 화면에 그려지는 픽셀을 바꾸지 않고 터치 영역만 넓힐 수 있는 항목만 처리했다.
+
+- 방식: 버튼 엔티티(크기·스프라이트·텍스트·ColorTint·UUID·핸들러)는 그대로 두고 직계 자식 `TouchArea`를 추가한다. 완전 투명(alpha 0)·`RaycastTarget=true`·입력 컴포넌트 없음·middle-center 고정 앵커, 유효 크기 88 이상. 자식에 맞은 레이캐스트는 부모 ButtonComponent로 올라간다 — MSW 기본 `ReferenceUI` `Button_Attack`/`Button_Jump`가 같은 구조(레이캐스트 켠 `UISprite` 자식이 버튼 중심을 덮음)다. 빌더 `tools/msw/builders/patch_touch_hit_area.cjs`(UIBuilder 경유, 멱등).
+- 해소 13건: HQ `EnergyPurchaseButton`·`ExpeditionHeader/ProfileButton` / Maintenance `TabBar` Character·Instructor, `Personality/Rename`, `CharacterRecordButton`, `Instructors/Detail` Assign·Unassign / OpsAdmin `ActionPage` TemplatePicker·ReadRestriction, `Intro`·`Tutorial`·`Invasion`. CharacterRecord·Assign·Unassign은 위쪽 가장자리를 버튼 상단에 맞춰 아래로만 넓혔고(SpecialTab RaidPanel 슬롯·Gallery/Quick/Appearance 회피), Intro군은 3px 내려 AccountsButton 하단과 떨어뜨렸다.
+- 겹침 판정(절대좌표): TouchArea가 새로 덮는 다른 컨트롤은 displayOrder가 더 높은 형제 분기(HQ `SettingsRoot`, Maintenance `ItemDialogs`)뿐이다. 위에 그려지는 쪽이 탭을 먼저 받으므로 기존 컨트롤의 탭을 빼앗지 않는다. 나머지 겹침은 버튼 자체가 이미 겹치던 것.
+- 디텍터: `audit_ui_qa.cjs` `touchAreaSize`가 위 조건을 모두 만족하는 `TouchArea`만 터치 크기에 반영한다(보이는 것·레이캐스트 끔·자체 버튼·비활성·버튼 중심을 벗어난 것은 거부 — 테스트로 고정). 기준 88·실패 목록·baseline은 바꾸지 않았다.
+- 제외: EnergyIcon 무동작 ButtonComponent 제거는 `uibutton` 모델 인스턴스와 원본 불일치가 생겨 보류. Auto/Facility ContextHelpPanel CloseButton 디텍터 규칙 개선은 사용자 승인 대기. 그리드·GrowthTab·Detail Member·Quick·Editor/Toggle·Grid/ItemTemplate은 지시대로 손대지 않음.
+- 검증: 디텍터 TOUCH_TARGET 63·비터치 0. 변경 전 대비 추가 엔티티는 TouchArea 13개뿐이고 기존 엔티티 변경 0. `validate()` [] ×3, `audit_ui_structure` ok ×3. 신규 테스트 `ui_touch_hit_area.test.cjs` 5/5, 관련 tooling 테스트 20/20·`incremental_review_execution` 27/27. Maker refresh 후 Navigate `OPEN_PRODUCT_HOME`·`OPEN_MANAGEMENT`·`OPEN_OPERATIONS_ADMIN` TRANSITION_DONE·CHK 소유권 일치, 런타임 TouchArea 크기(런타임 레이아웃 뒤에도 높이 88/220 유지, 폭은 부모와 동일)를 로그로 확인했다.
+- 미검증: 엔진 UI 버튼은 `maker_mouse_input`으로 누를 수 없어 확장 영역 탭이 실제로 버튼을 발동하는지는 도구로 확인하지 못했다. 실기기/수동 탭 확인이 남아 있다.
+- `UI_QA_AUDIT_FAILED`는 잔여 63>0이라 **FAIL_OPEN 유지**. 정본 상태 JSON은 갱신하지 않았다. 문서 영향: GDD/Architecture 영향 없음(시각·수치·저장 형식 불변, `.mlua` 변경 없음).
