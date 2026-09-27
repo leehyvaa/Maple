@@ -110,5 +110,19 @@ test("composition ports fail closed and become augmented edges; sub-ranks flag u
       "className,region,rank,note\nTopLogic,S2,0,\nLowLogic,S2,3,\n");
     const adjacency = new Map([["TopLogic", new Set(["LowLogic"])], ["LowLogic", new Set(["TopLogic"])]]);
     assert.deepEqual(evaluateSubranks({ root: temp, adjacency }).warnings, ["SUBRANK_DIRECTION:S2:LowLogic(3)->TopLogic(0)"]);
+    // Instance receivers (a component port) resolve their service from the unique listed key.
+    const instance = new Map([
+      ["WireLogic", { text: "local bridge = x\nbridge:RegisterLoadPort(function(id) _SessionLogic:RequestLoad(bridge, id) end)" }],
+      ["ChannelComponent", { text: "method void RegisterLoadPort(any handler)\n\tself.LoadPort = handler\nend" }],
+      ["SessionLogic", { text: "" }],
+    ]);
+    const composition = name => (name === "WireLogic" ? "BRIDGE_COMPOSITION" : "BRIDGE");
+    fs.writeFileSync(path.join(temp, "tools", "msw", "ui_composition_ports.csv"), "service,key,implementation,note\n");
+    assert.ok(evaluatePorts({ root: temp, classes: instance, roleOf: composition }).failures
+      .includes("PORT_REGISTRATION_UNLISTED:WireLogic:?:Load"));
+    fs.writeFileSync(path.join(temp, "tools", "msw", "ui_composition_ports.csv"),
+      "service,key,implementation,note\nChannelComponent,Load,SessionLogic,load\n");
+    const wired = evaluatePorts({ root: temp, classes: instance, roleOf: composition });
+    assert.deepEqual([wired.failures, wired.edges, wired.registrations], [[], ["ChannelComponent->SessionLogic"], 1]);
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 });

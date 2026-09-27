@@ -33,13 +33,20 @@ class EntryLoadingRegression(unittest.TestCase):
                 for i=1,#loads[index].ruids do statuses[i] = fail and 2 or 1 end
                 loads[index].done(statuses)
             end
-            bridge = {_T={entryCacheEpoch=0, entryDomainStamp='v1'}}
+            bridge = setmetatable({_T={entryCacheEpoch=0, entryDomainStamp='v1'}}, {__index=_GameRequestBridgeComponent})
             requests, delivered = {}, {}
             _GameRequestBridgeSessionLogic.RequestScreenData = function(self, b, scope, id)
                 table.insert(requests, {scope=scope, id=id})
             end
             _GameRequestBridgeSupportLogic.ApplyResult = function(self,b,op,ok,code,key,json,version,id)
                 table.insert(delivered, {id=id, json=json})
+            end
+            -- 2026-09-27 cycle plan P2: the component delivers results through the ports that the client
+            -- composition root installs; wire the same support applier the root installs.
+            bridge.LoadPort = function(id) end
+            bridge.MailChangedPort = function() end
+            bridge.ResultPort = function(op,ok,code,key,json,version,id)
+                _GameRequestBridgeSupportLogic:ApplyResult(bridge,op,ok,code,key,json,version,id)
             end
         """)
 
@@ -112,7 +119,7 @@ class EntryLoadingRegression(unittest.TestCase):
         self.lua.execute("""
             local cache = _GameRequestBridgeSessionLogic
             cache:RequestCachedDispatch(bridge, 'DISPATCH_OVERVIEW', 'warm')
-            cache:ObserveDispatchResult(bridge, 'GetDispatchData', true, 'overview', 1, 'warm', 'v1')
+            bridge:ObserveDispatchResult('GetDispatchData', true, 'overview', 1, 'warm', 'v1')
             _UtilLogic.ElapsedSeconds = 104
             cache:RequestCachedDispatch(bridge, 'DISPATCH_OVERVIEW', 'open')
             assert(#requests == 1 and delivered[1].id == 'open')
@@ -154,12 +161,12 @@ class EntryLoadingRegression(unittest.TestCase):
         self.lua.execute("""
             local cache = _GameRequestBridgeSessionLogic
             cache:RequestCachedDispatch(bridge, 'DISPATCH_OVERVIEW', 'old')
-            cache:ObserveDispatchResult(bridge, 'EquipItem', true, '', 2, 'mutation', 'v2')
-            cache:ObserveDispatchResult(bridge, 'GetDispatchData', true, 'old-json', 1, 'old', 'v1')
+            bridge:ObserveDispatchResult('EquipItem', true, '', 2, 'mutation', 'v2')
+            bridge:ObserveDispatchResult('GetDispatchData', true, 'old-json', 1, 'old', 'v1')
             assert(bridge._T.dispatchCache.DISPATCH_OVERVIEW == nil)
             cache:RequestCachedDispatch(bridge, 'DISPATCH_OVERVIEW', 'new')
             _GameRequestBridgeComponent.InvalidateSnapshotCache(bridge, 'character-meta')
-            cache:ObserveDispatchResult(bridge, 'GetDispatchData', true, 'new-json', 1, 'new', 'v1')
+            bridge:ObserveDispatchResult('GetDispatchData', true, 'new-json', 1, 'new', 'v1')
             assert(bridge._T.dispatchCache.DISPATCH_OVERVIEW == nil)
         """)
 

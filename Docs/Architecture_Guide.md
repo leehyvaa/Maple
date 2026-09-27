@@ -340,7 +340,7 @@ API이며, 라우팅이 해법이고 이전이 아닙니다.
 
 `ProjectReadinessLogic:EnsureReady()`는 Catalog·영속 도메인 registry·basis-points·콘텐츠 유효성 검증만 수행합니다. 전체 도메인 fixture와 자동 탐험/챔피언십 성능 시뮬레이션은 서버 시작 경로에서 실행하지 않습니다. Maker QA는 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하며, 이 진입점은 readiness 성공 후 기존 `RunDomainFixtures()` 전체를 실행하고 published 환경에서는 거부합니다. 정상 시작과 QA 실행의 시간은 따로 측정합니다.
 
-Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 `GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)`가 소유권·rate 정책을 검증하고 ServerOnly `TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()`를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
+Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 브리지 조립 지점의 결과 포트가 호출하는 `GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)`가 소유권·rate 정책을 검증하고 ServerOnly `TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()`를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
 
 
 여러 도메인에 같은 단위 계약이 있어도 하위 Catalog가 서로를 참조해 검증하지 않습니다. 상위 composition
@@ -413,6 +413,7 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 | `UISHELL` | UI 화면, Presentation, Catalog, Bridge | Application, Domain, Storage |
 | `UI` | Bridge, Presentation, UIShell, Catalog, Policy | `_DataService`, `_DataStorageService`, Domain mutation |
 | `UI_COMPOSITION` | 모든 화면(UI·FIXTURE 포함), UIShell, Presentation, Bridge | 누구도 이 역할을 부를 수 없음. 화면이 스스로 등록하지 않음 |
+| `BRIDGE_COMPOSITION` | Bridge, Component, Support, Catalog, Util | 누구도 이 역할을 부를 수 없음. `GameRequestBridgeClientCompositionLogic`만 가짐 |
 | `SUPPORT` | `tools/msw/support_contracts.csv`의 클래스별 실제 역할 | 계약 미등록·와일드카드 권한. 호출자와 피호출자 양쪽에 실제 역할 적용 |
 | `VALIDATOR` | 검증 대상 전 계층 읽기 | 쓰기 전부 |
 | `FIXTURE` | 전 계층 | 프로덕션 경로에서 호출되는 것 |
@@ -466,6 +467,8 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 - **topic 엣지**는 지식 결합이 **아닙니다**. 발행자는 구독자를 참조하지 않고, 그렇게 떼어놓는 것이 버스의 존재 이유입니다. 그래서 `ROLE_DEPENDENCY`에 넣지 않습니다 — 넣으면 UI 클래스를 하나도 참조하지 않는 클래스에 `SUPPORT->UI`가 찍히고, 함의된 수정(버스 제거)이 의도와 반대가 됩니다. 대신 허용되지 않은 역할 쌍을 건너는 topic 엣지는 `TOPIC_ROLE_CROSSING` 경고로 따로 보고하고, 순환 검출에는 그대로 반영합니다. 해소 방향은 구독자 이동 또는 topic 재지정입니다.
 - 확장 그래프의 순환을 실패로 올리지 않은 이유는 선재 부채이기 때문입니다. 기준선 숫자로 덮지 않고 경고로 노출합니다.
 - **조립 지점 포트 엣지**(2026-09-27 의존 순환 해소 계획 D1): 조립 지점(`UI_COMPOSITION`)이 셸 서비스에 `_Service:Register<이름>Port("키", 콜백)`으로 꽂는 콜백은 토큰이 없어 그래프에 보이지 않습니다. 모든 등록은 [`tools/msw/ui_composition_ports.csv`](../tools/msw/ui_composition_ports.csv)에 서비스·키·구현 클래스로 남기고, 게이트가 그 행을 `서비스→구현` 엣지로 확장 그래프에 더합니다. 목록에 없는 등록(`PORT_REGISTRATION_UNLISTED`), 조립 지점이 아닌 클래스의 등록(`PORT_REGISTRAR_NOT_COMPOSITION`), 쓰이지 않는 행(`PORT_LIST_STALE`)은 실패입니다(`lib/audit_ports.cjs`).
+  - 인스턴스 채널에 꽂는 `channel:Register<키>Port(콜백)`도 같은 목록으로 관리합니다. 키는 `Register`와 `Port` 사이 이름이고, 서비스는 그 키를 가진 유일한 행으로 정합니다. 등록자 역할은 `*_COMPOSITION`이어야 합니다.
+  - **요청 브리지(순환 해소 P2).** 플레이어별 `GameRequestBridgeComponent`는 브리지 그래프의 **맨 아래 채널**입니다. RPC 수신·응답 캐시·디스패치 캐시(`ObserveDispatchResult`)·재시도 타이머만 소유하고, 위에 있는 Session·Support·Exploration 브리지의 이름을 모릅니다. 부트스트랩·캐시 miss·재시도의 Load 요청은 `Load` 포트, 결과 적용은 `Result` 포트, 일반 우편 변경 알림은 `MailChanged` 포트로만 부릅니다. 세 포트는 클라이언트 조립 지점 `GameRequestBridgeClientCompositionLogic`(`BRIDGE_COMPOSITION`)이 로컬 플레이어 컴포넌트를 찾은 첫 프레임에 한 번 꽂고(`DE-PH1 BRIDGE_PORTS_WIRED`), 그 전에 온 호출은 컴포넌트가 순서대로 보관했다가 재생합니다. RPC 수는 바뀌지 않습니다. Maker 시작 검사 요청은 `Result` 포트가 성공한 Load를 적용한 직후 부릅니다. StartAuto의 즉시 정산(`claimRequest`)은 `GameRequestBridgeExplorationLogic`이 같은 요청 안에서 응답 직전에 처리하고, 컴포넌트의 `SendApplicationResult`는 결과 전달만 합니다.
 - **같은 역할 안의 하위 순서**: 역할표는 DOMAIN→DOMAIN·UI→UI를 막지 못하므로 [`tools/msw/role_subranks.csv`](../tools/msw/role_subranks.csv)가 영역별 순위(0=최상위)를 둡니다. 같은 영역에서 순위가 큰 클래스가 작은 클래스를 부르면 `SUBRANK_DIRECTION` 경고입니다. 영역이 끝날 때 그 영역만 실패로 올립니다(래칫).
 - 강한 순환·상호 참조 쌍과 DataStorage 호출 지점은 `tests/tooling/dependency_cycle_ratchet.test.cjs`가 `fixtures/dependency_cycle_baseline.json`·`fixtures/data_storage_call_sites.json`의 기록값과 같고 P0 상한 이하인지 검사합니다. 순환이 줄면 같은 변경에서 `probes/dependency_cycle_snapshot.cjs --write`로 조입니다.
 
@@ -868,7 +871,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 - `PlayerResourceComponent`의 자원·시장 지원 함수는 읽기 캐시 대신 `CreateWorkingCopy()`를 전달하고 `ApplySupportPayload()`에서만 결과를 게시한다. 실패·예외가 기존 읽기 참조를 오염시키지 않는다.
 - `PlayerResourceSupportLogic:SupportNormalizeAppliedLedger()`는 중복 순서를 정리하고 가장 오래된 일반 영수증부터 제거한다. 최신 요청 영수증과 `marketAckPending`·trusted entitlement pin은 유지한다. 없는 legacy 순서도 재구성하며 같은 입력의 정규화 결과는 안정적이다.
 - 길이·깊이·노드 수를 제한하는 `DecodeRequestJson`·`IsRequestEnvelope` 구현은 `RequestPayloadCodecLogic`이 소유한다. 공용 `CoreSchemaLogic`에는 일반 값·정수·배열 검증만 둔다. Endgame Application은 Bridge 지원 로직을 참조하지 않는다. RPC 진입점의 같은 검증 제한은 유지한다.
-- 로그아웃 시 `PlayerBootstrapLogic`은 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 해당 계정 대기 요청과 rate 상태를 정리한 뒤 저장한다.
+- 로그아웃 시 `PlayerBootstrapLogic`은 `GameRequestBridgeComponent`가 부착된 경우 `GameRequestBridgeSupportLogic:ReleaseRequestState(playerEntity)`로 해당 계정 대기 요청과 rate 상태를 정리한 뒤 저장한다.
 
 
 ### UI 통합 리뷰: 아카이브 체크섬 계산 (2026-09-08)

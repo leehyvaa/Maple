@@ -24,6 +24,8 @@ const classBudgets = Object.freeze({
   FACADE_OR_SERVICE:{lines:750,methods:50},SUPPORT:{lines:650,methods:40},LOADER:{lines:700,methods:20},
   FIXTURE:{lines:900,methods:60},VALIDATOR:{lines:700,methods:40},FACADE:{lines:750,methods:70},
   CODEC:{lines:450,methods:20},UTIL:{lines:250,methods:20},UISHELL:{lines:250,methods:20},
+  // Composition roots (dependency-cycle plan 2026-09-27) keep the shell budget; the role must not become a budget escape.
+  UI_COMPOSITION:{lines:250,methods:20},BRIDGE_COMPOSITION:{lines:250,methods:20},
 });
 
 const classBudgetOverrides = Object.freeze({

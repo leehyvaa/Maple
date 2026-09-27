@@ -1425,7 +1425,7 @@ TestRunner는 Maker play에서만 실행되도록 guard한다.
 
 정상 서버 시작의 `ProjectReadinessLogic:EnsureReady()`는 Catalog·registry·basis-points·콘텐츠 검증을 유지하고 전체 시뮬레이션 fixture는 실행하지 않는다. QA는 Maker의 Server 컨텍스트에서 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하여 기존 `RunDomainFixtures()` 전체를 실행한다. `DE-TEST READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT`과 반환 결과·하위 fixture 로그를 함께 확인한다. QA는 서버 시작 시간 측정과 분리하며, 로컬 Lua 회귀 시험은 Maker 빌드·플레이를 대체하지 않는다.
 
-Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 `GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)`가 소유권·rate 정책을 검증하고 ServerOnly `TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()`를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
+Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 브리지 조립 지점의 결과 포트가 호출하는 `GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)`가 소유권·rate 정책을 검증하고 ServerOnly `TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()`를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
 
 
 ### 22.2 필수 루프
@@ -2144,7 +2144,7 @@ SpawnByModelId parent는 nil이 아니다.
 - `PlayerResourceComponent`의 자원·시장 지원 함수는 읽기 캐시 대신 `CreateWorkingCopy()`를 전달하고 `ApplySupportPayload()`에서만 결과를 게시한다. 실패·예외가 기존 읽기 참조를 오염시키지 않는다.
 - `PlayerResourceSupportLogic:SupportNormalizeAppliedLedger()`는 중복 순서를 정리하고 가장 오래된 일반 영수증부터 제거한다. 최신 요청 영수증과 `marketAckPending`·trusted entitlement pin은 유지한다. 없는 legacy 순서도 재구성하며 같은 입력의 정규화 결과는 안정적이다.
 - 길이·깊이·노드 수를 제한하는 `DecodeRequestJson`·`IsRequestEnvelope` 구현은 `RequestPayloadCodecLogic`이 소유한다. 공용 `CoreSchemaLogic`에는 일반 값·정수·배열 검증만 둔다. Endgame Application은 Bridge 지원 로직을 참조하지 않는다. RPC 진입점의 같은 검증 제한은 유지한다.
-- 로그아웃 시 `PlayerBootstrapLogic`은 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 해당 계정 대기 요청과 rate 상태를 정리한 뒤 저장한다.
+- 로그아웃 시 `PlayerBootstrapLogic`은 `GameRequestBridgeComponent`가 부착된 경우 `GameRequestBridgeSupportLogic:ReleaseRequestState(playerEntity)`로 해당 계정 대기 요청과 rate 상태를 정리한 뒤 저장한다.
 
 
 ### UI 통합 리뷰: 아카이브 체크섬 계산 (2026-09-08)

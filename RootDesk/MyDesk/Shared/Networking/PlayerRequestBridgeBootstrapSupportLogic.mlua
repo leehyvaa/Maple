@@ -5,7 +5,8 @@ script PlayerRequestBridgeBootstrapSupportLogic extends Logic
 	method void Release(Entity playerEntity)
 		if not isvalid(playerEntity) then return end
 		local bridge = playerEntity:GetComponent("script.GameRequestBridgeComponent")
-		if bridge ~= nil then bridge:ReleaseRequestState() end
+		-- The attached Bridge's account queue and admission state are released before logout persistence.
+		if bridge ~= nil then _GameRequestBridgeSupportLogic:ReleaseRequestState(playerEntity) end
 	end
 
 	@ExecSpace("ServerOnly")

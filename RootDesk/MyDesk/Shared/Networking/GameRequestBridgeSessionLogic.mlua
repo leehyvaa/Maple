@@ -162,31 +162,4 @@ script GameRequestBridgeSessionLogic extends Logic
 		self:RequestScreenData(bridge, scope, requestId)
 	end
 
-	@ExecSpace("ClientOnly")
-	method table ObserveDispatchResult(GameRequestBridgeComponent bridge, string operation, boolean ok,
-		string payloadJson, integer version, string requestId, string domainStamp)
-		-- Version metadata invalidates cached projections even for nominal reads with side effects.
-		if domainStamp == "" or bridge._T.entryDomainStamp ~= domainStamp then
-			bridge._T.dispatchCache = {}
-			if (bridge._T.entryDomainStamp or "") ~= "" then
-				-- A read started before an observed dependency change cannot seed a reusable cache.
-				bridge._T.entryCacheEpoch = (bridge._T.entryCacheEpoch or 0) + 1
-			end
-		end
-		bridge._T.entryDomainStamp = domainStamp
-		if operation ~= "GetDispatchData" then return {} end
-		local pending = (bridge._T.dispatchPending or {})[requestId]
-		if pending == nil then return {} end
-		bridge._T.dispatchPending[requestId] = nil
-		if ok and payloadJson ~= "" and domainStamp ~= ""
-			and pending.epoch == (bridge._T.entryCacheEpoch or 0)
-			and _UtilLogic.ElapsedSeconds - pending.started < 5 then
-			bridge._T.dispatchCache = bridge._T.dispatchCache or {}
-			bridge._T.dispatchCache[pending.scope] = { json = payloadJson, version = version,
-				stamp = domainStamp, started = pending.started }
-			log("DE-OPT DISPATCH_CACHE_STORE scope=" .. pending.scope)
-		end
-		return pending.waiters
-	end
-
 end

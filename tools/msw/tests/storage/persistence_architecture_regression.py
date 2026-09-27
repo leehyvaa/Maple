@@ -192,6 +192,12 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
         )
         self.lua.globals().test_bridge = bridge
         self.lua.execute("setmetatable(test_bridge, {__index = _GameRequestBridgeComponent})")
+        # 2026-09-27 cycle plan P2: load retries leave through the port the client composition root installs.
+        self.lua.execute("""
+            test_bridge.LoadPort = function(id) _GameRequestBridgeSessionLogic:RequestLoad(test_bridge, id) end
+            test_bridge.ResultPort = function() end
+            test_bridge.MailChangedPort = function() end
+        """)
         return bridge
 
     def _load_result(self, bridge, request_id, ok=False):

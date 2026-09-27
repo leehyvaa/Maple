@@ -44,18 +44,24 @@ function loadSubranks(root) {
   return { file, loaded: table.loaded, map };
 }
 
-const REGISTRATION = /_([A-Za-z0-9_]+)\s*:\s*(Register[A-Za-z0-9_]*Port)\s*\(/g;
+const REGISTRATION = /(_?[A-Za-z][A-Za-z0-9_]*)\s*:\s*(Register([A-Za-z0-9_]*)Port)\s*\(/g;
 
-// Returns every `_Service:Register*Port("key", ...)` call. The key is read from the original text at
-// the offset of the blanked string literal, so commented-out calls never count. The pattern must not
-// consume whitespace after `(`: the stripped text blanks the literal itself into spaces.
+// Returns every `_Service:Register*Port("key", ...)` or `instance:Register<Key>Port(...)` call. A literal
+// first argument is the key; otherwise the key is the name between Register and Port. An instance
+// receiver carries no class token, so its service is resolved from the unique listed row with that key.
+// The literal is read from the original text at the offset of the blanked string, so commented-out
+// calls never count. The pattern must not consume whitespace after `(` for the same reason.
 function portRegistrations(className, text) {
   const stripped = stripMluaForScan(text);
   const found = [];
   for (const match of stripped.matchAll(REGISTRATION)) {
+    if (/^(method|function)$/.test(match[1])) continue;
+    const before = stripped.slice(Math.max(0, match.index - 8), match.index);
+    if (/method\s*$/.test(before)) continue;
     const keyStart = match.index + match[0].length;
     const literal = text.slice(keyStart).match(/^\s*(?:"([^"]*)"|'([^']*)')/);
-    found.push({ caller: className, service: match[1], method: match[2], key: literal ? (literal[1] ?? literal[2]) : "" });
+    const key = literal ? (literal[1] ?? literal[2]) : match[3];
+    found.push({ caller: className, service: match[1].startsWith("_") ? match[1].slice(1) : "", method: match[2], key });
   }
   return found;
 }
@@ -69,10 +75,15 @@ function evaluatePorts({ root, classes, roleOf }) {
   const listed = new Map(ports.rows.map(row => [`${row.service}:${row.key}`, row]));
   const seen = new Set();
   for (const site of registrations) {
-    const id = `${site.service}:${site.key}`;
-    if (!site.key) failures.push(`PORT_KEY_NOT_LITERAL:${site.caller}:${site.service}`);
+    let service = site.service;
+    if (!service) {
+      const candidates = ports.rows.filter(row => row.key === site.key);
+      service = candidates.length === 1 ? candidates[0].service : "?";
+    }
+    const id = `${service}:${site.key}`;
+    if (!site.key) failures.push(`PORT_KEY_NOT_LITERAL:${site.caller}:${service}`);
     else if (!listed.has(id)) failures.push(`PORT_REGISTRATION_UNLISTED:${site.caller}:${id}`);
-    if (roleOf(site.caller) !== "UI_COMPOSITION") failures.push(`PORT_REGISTRAR_NOT_COMPOSITION:${site.caller}:${id}`);
+    if (!/_COMPOSITION$/.test(roleOf(site.caller) || "")) failures.push(`PORT_REGISTRAR_NOT_COMPOSITION:${site.caller}:${id}`);
     seen.add(id);
   }
   for (const [id, row] of listed) {
