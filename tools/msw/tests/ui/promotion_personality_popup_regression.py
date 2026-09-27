@@ -26,7 +26,7 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             "function(self,event)\n" + handler.group(1) + "\nend")
         self.h.load_class("CharacterPersonalityDisplaySupportLogic", {
             "NormalizePersonalityTag", "PersonalityNameFromSnapshot", "PersonalityDescriptionFromSnapshot",
-            "FormatPersonalityModifiersFromSnapshot",
+            "FormatPersonalityModifiersFromSnapshot", "CodeMessage",
         })
         self.lua.execute('''
             p = _PromotionPersonalityUILogic

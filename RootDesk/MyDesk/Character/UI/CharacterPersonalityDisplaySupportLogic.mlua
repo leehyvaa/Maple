@@ -143,4 +143,30 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 		return table.concat(lines, "\n")
 	end
 
+	@ExecSpace("ClientOnly")
+	method string CodeMessage(string code)
+		-- Maps authoritative failure codes to concise user-facing recovery guidance.
+		local messages = {
+			LOAD_NOT_READY = _PresentationCopyCatalogLogic:Text("ui.character.051"),
+			RATE_LIMITED = _PresentationCopyCatalogLogic:Text("ui.character.052"),
+			CHARACTER_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.character.053"),
+				CHARACTER_BUSY = _PresentationCopyCatalogLogic:Text("ui.character.054"),
+			NAME_LENGTH_INVALID = _PresentationCopyCatalogLogic:Text("ui.character.055"),
+				NAME_CHARACTER_INVALID = _PresentationCopyCatalogLogic:Text("ui.character.056"),
+			NAME_RESERVED = _PresentationCopyCatalogLogic:Text("ui.character.057"),
+				NAME_DUPLICATE = _PresentationCopyCatalogLogic:Text("ui.character.058"),
+			RESOURCE_LOW_appearance_token = _PresentationCopyCatalogLogic:Text("ui.character.059"),
+			RESOURCE_LOW_rename_token = _PresentationCopyCatalogLogic:Text("ui.character.088"),
+			RESOURCE_LOW_dimension_crystal = _PresentationCopyCatalogLogic:Text("ui.character.085"),
+				COSMETIC_NOT_OWNED = _PresentationCopyCatalogLogic:Text("ui.character.060"),
+			PERSONALITY_CHOICE_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.character.062"),
+				INSTRUCTOR_TENDENCY_INVALID = _PresentationCopyCatalogLogic:Text("ui.character.063"),
+			RESOURCE_LOW_scout_instant_ticket = _PresentationCopyCatalogLogic:Text("ui.character.064"),
+				SCOUT_JOB_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.character.065"),
+			ROSTER_CAPACITY_FULL = _PresentationCopyCatalogLogic:Text("ui.character.066"),
+				SAVE_FAILED = _PresentationCopyCatalogLogic:Text("ui.character.067")
+		}
+		return messages[code] or (_PresentationCopyCatalogLogic:Text("ui.character.068") .. tostring(code))
+	end
+
 end
