@@ -1,7 +1,7 @@
 @Logic
 script ManualExplorationMiniGameTimingLogic extends Logic
 	@ExecSpace("ClientOnly")
-	method any GetView()
+	method ManualExplorationUILogic GetView()
 		return _ManualExplorationViewRegistryLogic:GetRegisteredView("default")
 	end
 
@@ -81,7 +81,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Begin()
+	method void Begin(any onCompleted)
 		-- Starts one client-owned sequence; only its final average crosses the server boundary.
 		local view = self:GetView()
 		if view == nil then return end
@@ -94,7 +94,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		local speedRate = math.max(_ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MIN"),
 			math.min(_ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MAX"),
 			1 - sense / _ManualExplorationPresentationCatalogLogic:GetNumber("SENSE_RATE_DIVISOR_BP")))
-		local round = { kind = kind, activityToken = activity.activityToken, index = 1, completed = 0,
+		local round = { kind = kind, activityToken = activity.activityToken, index = 1, completed = 0, onCompleted = onCompleted,
 			total = _ManualExplorationPresentationCatalogLogic:GetInteger(totalKey), sum = 0, scores = {},
 			scoreMax = math.max(0, math.floor(activity.displayUnits ~= nil and (activity.displayUnits.minigameScoreMax or 0) or 0)),
 			speedRate = speedRate, phase = "READY", phaseAt = _UtilLogic.ElapsedSeconds }
@@ -201,8 +201,9 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 					local finalScore = math.floor(round.sum / math.max(1, round.total))
 					log("DE-MINIGAME SEQUENCE_END kind=" .. round.kind .. " rounds=" .. tostring(round.completed)
 						.. " score=" .. tostring(finalScore))
+					local onCompleted = round.onCompleted
 					self:Cancel()
-					_ManualExplorationMiniGameControllerLogic:CompleteMiniGame(view, finalScore)
+					if onCompleted ~= nil then onCompleted(finalScore) end
 				else
 					round.index += 1
 					self:PrepareCheck(round)

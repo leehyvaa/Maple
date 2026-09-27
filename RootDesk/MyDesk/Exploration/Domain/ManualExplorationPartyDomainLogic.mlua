@@ -145,6 +145,44 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void RevealSensedPorts(table run, table party, string originNodeId, integer radius)
+		-- GDD10 sense-based port detection: rest nodes within the sense radius are known with certainty.
+		-- The radius already folds in the fog penalty, so a foggy dungeon shrinks what the squad can sense.
+		if radius <= 0 then return end
+		if party.discoveredNodeTypes == nil then party.discoveredNodeTypes = { schemaVersion = 1 } end
+		if party.knownPortNodes == nil then party.knownPortNodes = { schemaVersion = 1 } end
+		if party.sensedPortRoutes == nil then party.sensedPortRoutes = { schemaVersion = 1 } end
+		local depth = { [originNodeId] = 0 }
+		local parent = {}
+		local frontier = { originNodeId }
+		local index = 1
+		while index <= #frontier do
+			local nodeId = frontier[index]
+			index += 1
+			if depth[nodeId] < radius then
+				for _, neighborId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)) do
+					if depth[neighborId] == nil then
+						depth[neighborId] = depth[nodeId] + 1
+						parent[neighborId] = nodeId
+						table.insert(frontier, neighborId)
+						local node = _ExplorationRunQueryLogic:GetNodeForRun(run, neighborId)
+						if node ~= nil and node.nodeType == "PORT" then
+							party.discoveredNodeTypes[neighborId] = "PORT"
+							party.knownPortNodes[neighborId] = true
+							-- The sensed location comes with the corridor to it, like the route a player sees on the map.
+							local step = parent[neighborId]
+							while step ~= nil and step ~= originNodeId do
+								party.sensedPortRoutes[step] = true
+								step = parent[step]
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ResolveArrivalTraceIntel(table run, table moverParty, string targetNodeId, string previousNodeId)
 		if run == nil or moverParty == nil or targetNodeId == nil or targetNodeId == "" then return end
 		self:EnsureRivalIntelSchema(moverParty)
@@ -162,6 +200,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 				end
 				moverParty.knownPortNodes[targetNodeId] = true
 			end
+			self:RevealSensedPorts(run, moverParty, targetNodeId, radius)
 		end
 
 		moverParty.lastTraceIntel = nil

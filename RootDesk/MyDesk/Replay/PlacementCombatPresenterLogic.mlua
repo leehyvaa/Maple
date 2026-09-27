@@ -31,7 +31,7 @@ script PlacementCombatPresenterLogic extends Logic
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
 
 	@ExecSpace("ClientOnly")
-	method any GetFacade()
+	method ExpeditionPresentationUILogic GetFacade()
 		return _ExpeditionPresentationViewRegistryLogic:GetRegisteredView("default")
 	end
 
@@ -306,7 +306,7 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void BeginWithCompletion(any facade, table replay, any onCompleted)
+	method void BeginWithCompletion(ExpeditionPresentationUILogic facade, table replay, any onCompleted)
 		if facade == nil then return end
 		self:Stop()
 		self.Active = true
@@ -407,7 +407,7 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PreparePlacement(any facade, table preview)
+	method void PreparePlacement(ExpeditionPresentationUILogic facade, table preview)
 		if facade == nil then return end
 		-- Enter through Navigate, showing spawn previews without starting the replay clock.
 		facade:SetScreen("NODE")
@@ -574,7 +574,7 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Spawn(any facade, table cue)
+	method void Spawn(ExpeditionPresentationUILogic facade, table cue)
 		if facade == nil then return end
 		local slotId = cue.boss == true and 0 or (cue.slotId or cue.bossSlot or 0)
 		local party = cue.team == "PARTY"
@@ -664,7 +664,7 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyCue(any facade, table cue)
+	method void ApplyCue(ExpeditionPresentationUILogic facade, table cue)
 		-- Plays authoritative combat cues with the equipped unique skill identity.
 		if not self.Active then return end
 		local kind = string.upper(cue.type or "")

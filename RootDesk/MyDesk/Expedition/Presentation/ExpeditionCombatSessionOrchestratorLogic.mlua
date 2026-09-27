@@ -2,7 +2,7 @@
 script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method void ClearPostCombatTransitionTimer(any facade)
+	method void ClearPostCombatTransitionTimer(ExpeditionPresentationUILogic facade)
 		local facadeView = facade
 		if facadeView.PostCombatTransitionTimerId > 0 then
 			_TimerService:ClearTimer(facadeView.PostCombatTransitionTimerId)
@@ -12,7 +12,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ReleaseCombatPresentation(any facade, string reason)
+	method void ReleaseCombatPresentation(ExpeditionPresentationUILogic facade, string reason)
 		-- Releases every combat-owned visual, timer, and replay identity before screen handoff.
 		local facadeView = facade
 		local owner = facadeView.ReplayOwner or ""
@@ -37,7 +37,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void BeginCombatReplay(any facade, table replay)
+	method void BeginCombatReplay(ExpeditionPresentationUILogic facade, table replay)
 		-- Starts the placement presenter with a single completion boundary.
 		local facadeView = facade
 		self:ClearPostCombatTransitionTimer(facade)
@@ -63,7 +63,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClaimManualPostCombatTransition(any facade, string reason)
+	method void ClaimManualPostCombatTransition(ExpeditionPresentationUILogic facade, string reason)
 		local facadeView = facade
 		if facadeView.ReplayOwner ~= "MANUAL" then return end
 		if facadeView.ManualPostCombatTransitionClaimed then
@@ -80,7 +80,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SchedulePostCombatTransition(any facade)
+	method void SchedulePostCombatTransition(ExpeditionPresentationUILogic facade)
 		local facadeView = facade
 		self:ClearPostCombatTransitionTimer(facade)
 		local completedOwner = facadeView.ReplayOwner
@@ -115,7 +115,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 	-- Navigation facade is the typed presentation view passed straight to support entries (R-2).
 	@ExecSpace("ClientOnly")
-	method void HandleNavigationPresentationEvent(any facadeIn, UIPresentationEvent event)
+	method void HandleNavigationPresentationEvent(ExpeditionPresentationUILogic facadeIn, UIPresentationEvent event)
 		local facade = facadeIn
 		if event.Topic ~= "NAVIGATION" then
 			return
@@ -140,7 +140,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void HandleReplayPresentationEvent(any facade, UIPresentationEvent event)
+	method void HandleReplayPresentationEvent(ExpeditionPresentationUILogic facade, UIPresentationEvent event)
 		local facadeView = facade
 		if event.Topic == "REQUEST_RESULT" then
 			local requestEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
@@ -172,7 +172,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RouteReplayCue(any facade, table cue)
+	method void RouteReplayCue(ExpeditionPresentationUILogic facade, table cue)
 		-- One current dispatcher owns all combat result presentation.
 		_PlacementCombatPresenterLogic:ApplyCue(facade, cue)
 	end

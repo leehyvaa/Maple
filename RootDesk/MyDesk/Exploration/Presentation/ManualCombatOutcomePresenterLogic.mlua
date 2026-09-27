@@ -47,7 +47,7 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CaptureOrigins(any view)
+	method void CaptureOrigins(ManualExplorationUILogic view)
 		-- Captures bag positions before recycling removes a fully stolen stack.
 		self.Origins = {}
 		if not isvalid(self.EffectLayer) then return end
@@ -60,7 +60,7 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void StageCommand(any view, table plan, table result)
+	method void StageCommand(ManualExplorationUILogic view, table plan, table result)
 		-- Attaches presentation-only injury facts to this replay; no replay persistence or extra RPC.
 		if result.replay == nil or plan.action ~= "REPLAY" then return end
 		local runId = view.Run ~= nil and (view.Run.runId or "") or ""
@@ -133,7 +133,7 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SpawnLoss(any view, table row, integer index)
+	method void SpawnLoss(ManualExplorationUILogic view, table row, integer index)
 		-- Animates a separate icon and a large red signed quantity; remaining stacks stay real.
 		if not isvalid(self.EffectTemplate) or not isvalid(self.EffectLayer) then return end
 		self.Serial += 1

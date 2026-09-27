@@ -78,11 +78,19 @@ script AutoExplorationDecisionLogic extends Logic
 			party.nodeId, party.lastNodeId or "", "")
 		local retreatNeighborAvailable = party.lastNodeId ~= nil and party.lastNodeId ~= ""
 			and retreatPlan.blocked ~= true
+		-- Standing on the port the survival rules send the party to: retreating out of it spends supply the
+		-- party cannot win back, so the rival met here would keep the party away until exhaustion.
+		local previousObserver = run.legalPathParty
+		run.legalPathParty = party
+		local forced = self:GetForcedSurvivalTarget(run, party)
+		run.legalPathParty = previousObserver
+		local shelterHeld = forced.forced == true and forced.target ~= nil and forced.target.nodeId == party.nodeId
 		return { schemaVersion = 1,
 			bossVeryClose = boss.veryClose == true,
 			nodeEvaluationKind = evaluation.kind or "UNKNOWN",
 			nodeEvaluationStage = evaluation.stage or 0,
-			retreatNeighborAvailable = retreatNeighborAvailable }
+			retreatNeighborAvailable = retreatNeighborAvailable,
+			shelterHeld = shelterHeld }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -559,7 +567,7 @@ script AutoExplorationDecisionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetForcedSurvivalTarget(table run, table party)
 		-- Applies validated forced-survival thresholds before any utility score is considered.
-		local nearestExit = _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, party, party.nodeId, false)
+		local nearestExit = self:FindShelterRoute(run, party, false)
 		if _AutoExplorationPathfindingLogic:HasHeavyInjury(party) and nearestExit.ok and nearestExit.usable then
 			return { forced = true, reason = "HEAVY_INJURY_ESCAPE", target = nearestExit }
 		end
@@ -572,11 +580,15 @@ script AutoExplorationDecisionLogic extends Logic
 		local routProjected = _AutoExplorationPolicyCatalogLogic:GetInteger("FORCED_ROUT_PROJECTED_COUNT")
 		if (party.exhaustionCount or 0) >= exhaustionMin
 			or (party.supply or 0) <= 0 and (party.exhaustionCount or 0) + 1 >= routProjected then
-			local survival = _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, party, party.nodeId, true)
+			local survival = self:FindShelterRoute(run, party, true)
 			if survival.ok then
 				return { forced = true, reason = "EXHAUSTION_SURVIVAL_ONLY", target = survival }
 			end
 			return { forced = true, reason = "NO_SURVIVAL_ROUTE", rout = true }
+		end
+		local camp = self:GetCampRecoveryDecision(run, party)
+		if camp ~= nil then
+			return camp
 		end
 		-- Retreat before exhaustion: every strategy walks to the nearest known port while the supply left
 		-- on arrival still covers the margin, then rests there (REST once, WAIT costs no supply) until the
@@ -584,7 +596,7 @@ script AutoExplorationDecisionLogic extends Logic
 		local retreatMargin = _AutoExplorationPolicyCatalogLogic:GetInteger("SUPPLY_RETREAT_MARGIN")
 		local retreatHp = _AutoExplorationPolicyCatalogLogic:GetInteger("SUPPLY_RETREAT_HP_PERCENT")
 		if retreatMargin > 0 or retreatHp > 0 then
-			local shelter = _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, party, party.nodeId, true)
+			local shelter = self:FindShelterRoute(run, party, true)
 			if not shelter.ok then
 				-- Ports are only known once visited, so a low-supply party with none known explores instead.
 				local seekSupply = _AutoExplorationPolicyCatalogLogic:GetInteger("PORT_SEEK_SUPPLY_MAX")
@@ -593,7 +605,12 @@ script AutoExplorationDecisionLogic extends Logic
 			if shelter.exitKind ~= "CENTRAL_GATE" then
 				local hp = party.averageMemberHpPercent or party.hpPercent
 					or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
-				if retreatMargin > 0 and (party.supply or 0) - (shelter.path.supplyCost or 0) <= retreatMargin then
+				-- One step away costs a move and can lengthen the route by one edge, so the check keeps two
+				-- moves in reserve; otherwise the party arrives at 0 supply and exhausts while waiting.
+				local moveSupply = _DungeonExplorationRulesLogic:GetMoveSupplyCost(party.snapshots or {},
+					run.dungeonTheme or "", _AutoExplorationPathfindingLogic:GetRemainingClosureTicks(run))
+				if retreatMargin > 0 and (party.supply or 0) - (shelter.path.supplyCost or 0) - 2 * moveSupply
+					<= retreatMargin then
 					return { forced = true, reason = "SUPPLY_RETREAT", target = shelter }
 				end
 				if retreatHp > 0 and hp <= retreatHp then
@@ -602,6 +619,78 @@ script AutoExplorationDecisionLogic extends Logic
 			end
 		end
 		return { forced = false, reason = "NONE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindShelterRoute(table run, table party, boolean includeRestPorts)
+		-- Nearest known escape, except that a first hop which just left the party in place (a rival met on
+		-- that edge) is skipped while another escape is reachable; retrying it only burns supply.
+		local route = _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, party, party.nodeId, includeRestPorts)
+		local state = party.autoStrategyState
+		local blocked = state ~= nil and (state.blockedHopNodeId or "") or ""
+		if not route.ok or blocked == "" or (run.turn or 0) > (state.blockedHopUntilTurn or 0)
+			or route.path.nextNodeId ~= blocked then
+			return route
+		end
+		local best = nil
+		for _, exit in ipairs(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, party, includeRestPorts)) do
+			if exit.nodeId ~= blocked then
+				local path = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, exit.nodeId)
+				if path.ok and path.nextNodeId ~= blocked and (best == nil or path.cost10 < best.path.cost10
+					or path.cost10 == best.path.cost10 and exit.nodeId < best.nodeId) then
+					best = { ok = true, nodeId = exit.nodeId, exitKind = exit.exitKind, usable = exit.usable,
+						restOnly = exit.restOnly, path = path }
+				end
+			end
+		end
+		return best or route
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TrackInterruptedHop(table run, table party)
+		-- A MOVE_PARTY that ended where it started marks that hop so escape routes can go around it.
+		local state = party.autoStrategyState
+		local fromId = state.lastMoveFromNodeId or ""
+		local toId = state.lastMoveToNodeId or ""
+		local avoidTurns = _AutoExplorationPolicyCatalogLogic:GetInteger("BLOCKED_HOP_AVOID_TURNS")
+		if avoidTurns > 0 and fromId ~= "" and toId ~= "" and party.nodeId == fromId then
+			state.blockedHopNodeId = toId
+			state.blockedHopUntilTurn = (run.turn or 0) + avoidTurns
+		end
+		state.lastMoveFromNodeId = ""
+		state.lastMoveToNodeId = ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetCampRecoveryDecision(table run, table party)
+		-- Camp in place like a player between fights: WAIT heals every member without supply or ambush.
+		-- Starts below the strategy's threshold, keeps waiting to the target, and stops if HP stops rising.
+		local plan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(party.strategyPlan)
+		local state = party.autoStrategyState
+		-- The encounter step leaves { kind = "NONE" } behind, so only a real pending encounter blocks camping.
+		local pending = party.pendingEncounter
+		if plan == nil or state == nil or pending ~= nil and (pending.kind or "NONE") ~= "NONE"
+			or (run.pendingBattleId or "") ~= "" then
+			return nil
+		end
+		local bold = plan.aggressiveFarming == true or plan.strategyId == "BOSS" or plan.strategyId == "PARTY_HUNT"
+		local startHp = _AutoExplorationPolicyCatalogLogic:GetInteger(bold and "CAMP_START_HP_PERCENT_BOLD"
+			or "CAMP_START_HP_PERCENT")
+		local targetHp = _AutoExplorationPolicyCatalogLogic:GetInteger("CAMP_TARGET_HP_PERCENT")
+		local hp = party.averageMemberHpPercent or party.hpPercent
+			or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
+		local camping = state.camping == true
+		local stalled = camping and hp <= (state.campLastHp or -1)
+		if startHp <= 0 or targetHp <= 0 or hp >= targetHp or (not camping and hp >= startHp) or stalled
+			or _AutoExplorationPathfindingLogic:GetRemainingClosureTicks(run)
+				<= _AutoExplorationPolicyCatalogLogic:GetInteger("CAMP_CLOSURE_MARGIN_TICKS") then
+			state.camping = false
+			state.campLastHp = -1
+			return nil
+		end
+		state.camping = true
+		state.campLastHp = hp
+		return { forced = false, reason = "CAMP_RECOVER", camp = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -946,6 +1035,7 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		party.strategyPlan = plan
 		party.autoStrategyState.btVisits = 0
+		self:TrackInterruptedHop(run, party)
 		-- Phase timings are diagnostics only. SEARCH_COUNTS reports how many searches ran, not what
 		-- they cost, so per-phase wall clock is the only way to attribute tick cost. Never read by logic.
 		local tickStartedAt = _UtilLogic.ElapsedSeconds
@@ -1034,6 +1124,8 @@ script AutoExplorationDecisionLogic extends Logic
 		choice.status = choice.status or "RUNNING"
 		party.autoStrategyState.lastCommand = command
 		party.autoStrategyState.lastReason = choice.reason or ""
+		party.autoStrategyState.lastMoveFromNodeId = command == "MOVE_PARTY" and (party.nodeId or "") or ""
+		party.autoStrategyState.lastMoveToNodeId = command == "MOVE_PARTY" and argument or ""
 		if command == "MOVE_PARTY" and choice.targetNodeId ~= nil and choice.targetNodeId ~= ""
 			and choice.targetNodeId ~= party.nodeId then
 			-- Persist only the fog-legal strategic goal. Manual rival simulation can reuse it and
@@ -1066,6 +1158,10 @@ script AutoExplorationDecisionLogic extends Logic
 		-- Sequence ForcedSurvival: reuse the validated escape gates, then emit one command.
 		local forced = self:GetForcedSurvivalTarget(run, party)
 		if forced.forced ~= true then
+			if forced.camp == true then
+				return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId or "",
+					reason = "CAMP_RECOVER" }
+			end
 			if forced.portSeek == true then
 				local step = self:BtExploreFrontier(run, party, plan)
 				if step ~= nil then

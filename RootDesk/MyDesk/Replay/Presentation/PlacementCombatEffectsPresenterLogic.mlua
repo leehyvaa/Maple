@@ -2,7 +2,7 @@
 script PlacementCombatEffectsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method string ResolveDropIcon(any view, table item, table catalog)
+	method string ResolveDropIcon(PlacementCombatPresenterLogic view, table item, table catalog)
 		-- Uses the same item visuals as the reward summary, only for this replay's awarded rows.
 		if item.kind == "RESOURCE_ITEM" then
 			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(item.resourceId or "")
@@ -16,7 +16,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ReleaseMotion(any view, table record)
+	method void ReleaseMotion(PlacementCombatPresenterLogic view, table record)
 		if isvalid(record.entity) then
 			if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = 1
 			else record.entity.SpriteGUIRendererComponent.PlayRate = 1 end
@@ -41,7 +41,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ObserveMotion(any view, table record)
+	method void ObserveMotion(PlacementCombatPresenterLogic view, table record)
 		-- Avatar one-shots restore their preset through a body action event; sprites emit End.
 		if record.avatar then
 			local body = record.entity.AvatarGUIRendererComponent:GetBodyEntity()
@@ -69,7 +69,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void RestoreLocomotion(any view, table record)
+	method void RestoreLocomotion(PlacementCombatPresenterLogic view, table record)
 		-- Resume the current movement instead of flashing idle between consecutive actions.
 		if record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
 		if record.avatar then
@@ -80,7 +80,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void UpdateMotion(any view, string unitId, table record, number delta)
+	method void UpdateMotion(PlacementCombatPresenterLogic view, string unitId, table record, number delta)
 		-- Motion, flight and result waiting share the replay-scaled clock.
 		if not isvalid(record.entity) then return end
 		local paused = _CombatReplayDirectorLogic.IsPaused
@@ -107,7 +107,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void RequestMotion(any view, string unitId, table record, string kind, string targetId, string skillId, table impact)
+	method void RequestMotion(PlacementCombatPresenterLogic view, string unitId, table record, string kind, string targetId, string skillId, table impact)
 		-- Keep one pending action, prioritizing the MP skill, so cues cannot cut a swing short.
 		if record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
 		if impact ~= nil and impact.started then self:RestoreLocomotion(view, record) return end
@@ -147,7 +147,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void MonsterState(any view, table record, string state)
+	method void MonsterState(PlacementCombatPresenterLogic view, table record, string state)
 		-- Idle/walk continue without resets; every attack is one complete native one-shot.
 		if record.avatar or not isvalid(record.entity) then return end
 		local visual = record.visual or {}
@@ -165,7 +165,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ShowCue(any view, string unitId, string label, Color color)
+	method void ShowCue(PlacementCombatPresenterLogic view, string unitId, string label, Color color)
 		-- Also supports isolated callers before a board session has initialized its timers.
 		local record = (view.Units or {})[unitId]
 		if record == nil or record.dead then return end
@@ -193,7 +193,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void UpdateSkillEffectLifetime(any view, table record, number delta)
+	method void UpdateSkillEffectLifetime(PlacementCombatPresenterLogic view, table record, number delta)
 		-- Bound missing-End/static resources without tying their lifetime to the avatar's action.
 		if record.effectAge == nil then return end
 		local chargePlaying = isvalid(record.chargeEffect) and record.chargeEffect.Enable
@@ -211,7 +211,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ResetSkillEffect(any view, table record)
+	method void ResetSkillEffect(PlacementCombatPresenterLogic view, table record)
 		-- Stop both the caster charge and target hit on expiry, recast, or battle exit.
 		record.effectAge = nil
 		record.pendingSkillVisual = nil
@@ -228,7 +228,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void PlayManaSkill(any view, string unitId, table record, string targetId)
+	method void PlayManaSkill(PlacementCombatPresenterLogic view, string unitId, table record, string targetId)
 		-- Stage the equipped skill; its visual starts on the native one-shot start event.
 		self:ResetSkillEffect(view, record)
 		local visual = record.motionVisual
@@ -263,7 +263,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void StartSkillEffects(any view, table record)
+	method void StartSkillEffects(PlacementCombatPresenterLogic view, table record)
 		-- Consume once, after the avatar reports the start of this attack/cast motion.
 		local pending = record.pendingSkillVisual
 		if pending == nil or record.dead then return end
@@ -283,7 +283,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method Entity ClonePassiveSprite(any view, table record, Entity template, string suffix)
+	method Entity ClonePassiveSprite(PlacementCombatPresenterLogic view, table record, Entity template, string suffix)
 		-- Clone only the existing UI sprite, keeping active skill nodes and avatar state untouched.
 		if not isvalid(template) or not isvalid(record.entity) then return nil end
 		local entity = _SpawnService:SpawnByEntity(template, suffix, Vector3(0,0,0), record.entity, false)
@@ -296,7 +296,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ReleasePassiveEffects(any view, table record)
+	method void ReleasePassiveEffects(PlacementCombatPresenterLogic view, table record)
 		-- Clear attached hits too, including those reparented onto another actor.
 		for _, layer in ipairs(record.passiveLayers or {}) do
 			self:ResetSkillEffect(view, layer)
@@ -311,7 +311,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void UpdatePassiveEffects(any view, table record, number delta)
+	method void UpdatePassiveEffects(PlacementCombatPresenterLogic view, table record, number delta)
 		-- Native clip completion owns lifetime; delta time also bounds missing completion events.
 		record.passiveClock = (record.passiveClock or 0) + delta
 		for _, layer in ipairs(record.passiveLayers or {}) do
@@ -322,7 +322,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method boolean PlayPassiveEffect(any view, table record, table target, table visual, string skillId, string eventKind)
+	method boolean PlayPassiveEffect(PlacementCombatPresenterLogic view, table record, table target, table visual, string skillId, string eventKind)
 		-- A bounded pool permits simultaneous passives without replacing an active cast or swing.
 		if record.dead or not isvalid(record.entity) or visual == nil then return false end
 		if target == nil or not isvalid(target.entity) or target.dead then return false end
@@ -368,7 +368,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ShowPassiveIcon(any view, table record, string skillId, table visual)
+	method void ShowPassiveIcon(PlacementCombatPresenterLogic view, table record, string skillId, table visual)
 		-- Permanent stat effects keep a small skill icon after their opening clip ends.
 		record.passiveIcons = record.passiveIcons or {}
 		if record.passiveIcons[skillId] ~= nil then return end
@@ -392,7 +392,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void PlaySkillEffectClips(any view, table record, table target, table visual)
+	method void PlaySkillEffectClips(PlacementCombatPresenterLogic view, table record, table target, table visual)
 		-- Stateless playback: callers own the actors, subscriptions and cleanup lifetime.
 		record.effectAge = 0
 		record.effectSkillId = visual.skillId or visual.id or record.motionSkillId or visual.name or ""
@@ -427,7 +427,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void PlaySkillHitClip(any view, table record, table target, table visual)
+	method void PlaySkillHitClip(PlacementCombatPresenterLogic view, table record, table target, table visual)
 		local effect = record.skillEffect
 		if isvalid(effect) and visual.hitRuid ~= "" and target ~= nil and not target.dead
 			and isvalid(target.entity) and effect:AttachTo(target.entity) then
@@ -449,7 +449,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void StartSkillProjectile(any view, table record, table target, table visual)
+	method void StartSkillProjectile(PlacementCombatPresenterLogic view, table record, table target, table visual)
 		-- Presentation-only flight; authoritative hit/damage cues stay unchanged.
 		local effect = record.skillEffect
 		if not isvalid(effect) or not effect:AttachTo(record.entity.Parent) then return end
@@ -476,7 +476,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void UpdateSkillProjectile(any view, table record, number delta)
+	method void UpdateSkillProjectile(PlacementCombatPresenterLogic view, table record, number delta)
 		local flight = record.skillProjectile
 		if flight == nil then return end
 		local target = flight.target
@@ -500,7 +500,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method Entity CreateImpactEffect(any view, table target, string ruid, boolean loop)
+	method Entity CreateImpactEffect(PlacementCombatPresenterLogic view, table target, string ruid, boolean loop)
 		if target == nil or not isvalid(target.entity) or ruid == "" then return nil end
 		local effect = _SpawnService:SpawnByEntity(view.DropTemplate, "SkillImpact", Vector3(0, 0, 0), view:Find("/GridSurface"), false)
 		if not isvalid(effect) then return nil end
@@ -530,7 +530,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void StartImpact(any view, table job)
+	method void StartImpact(PlacementCombatPresenterLogic view, table job)
 		if job.started then return end
 		job.started, job.elapsed = true, 0
 		local source, target = view.Units[job.sourceId], view.Units[job.targetId]
@@ -550,7 +550,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method boolean QueueImpact(any view, any facade, table cue)
+	method boolean QueueImpact(PlacementCombatPresenterLogic view, ExpeditionPresentationUILogic facade, table cue)
 		-- Result cues stop changing the board once the closing sequence owns it.
 		local kind = string.upper(cue.type or "")
 		if view.OutroStarted then
@@ -587,7 +587,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void DrainImpacts(any view, boolean skipped)
+	method void DrainImpacts(PlacementCombatPresenterLogic view, boolean skipped)
 		local waiting = false
 		for targetId, queue in pairs(view.ImpactQueues) do
 			while #queue > 0 do
@@ -626,7 +626,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void UpdateImpacts(any view, number delta, number rate)
+	method void UpdateImpacts(PlacementCombatPresenterLogic view, number delta, number rate)
 		for _, job in pairs(view.ImpactJobs) do
 			if not job.ready then
 				job.elapsed += delta
@@ -655,7 +655,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ResetHitTint(any view, table record)
+	method void ResetHitTint(PlacementCombatPresenterLogic view, table record)
 		-- Tint feedback never owns attack playback, movement, or death state.
 		if not isvalid(record.entity) then return end
 		if record.avatar then record.entity.AvatarGUIRendererComponent.Color = Color.white
@@ -664,7 +664,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void PresentHit(any view, string unitId, table record, table cue)
+	method void PresentHit(PlacementCombatPresenterLogic view, string unitId, table record, table cue)
 		-- Consume semantic results on board actors without re-entering the legacy replay dispatcher.
 		local outcome = _DamageNumberPresenterLogic:ResolveOutcome(cue)
 		local parent = view:Find("/GridSurface")

@@ -208,9 +208,8 @@ script StrategyPlanSelectionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildPlanTable(any facade)
+	method table BuildPlanTable(table selection, table mutationDifficulty)
 		-- Builds the schemaVersion 1 payload both RPCs encode to JSON.
-		local selection = self:EnsureSelection(facade)
 		local huntTokens = selection.huntTokens or { schemaVersion = 1 }
 		local avoidTokens = selection.avoidTokens or { schemaVersion = 1 }
 		local cooperateTokens = selection.cooperateTokens or { schemaVersion = 1 }
@@ -227,19 +226,19 @@ script StrategyPlanSelectionLogic extends Logic
 			huntTokens = huntTokens, avoidTokens = avoidTokens, cooperateTokens = cooperateTokens,
 			aggressiveFarming = selection.aggressiveFarming == true,
 			huntToken = huntTokens[1] or "", avoidToken = avoidTokens[1] or "",
-			mutationDifficulty = facade ~= nil and facade.MutationDifficulty or nil }
+			mutationDifficulty = mutationDifficulty }
 	end
 
 	@ExecSpace("ClientOnly")
-	method string EncodePlanJson(any facade)
+	method string EncodePlanJson(AutoExplorationUILogic facade)
 		-- JSON for RequestStartAutoExploration / RequestSubmitChampionsRound.
-		return _HttpService:JSONEncode(self:BuildPlanTable(facade))
+		return _HttpService:JSONEncode(self:BuildPlanTable(self:EnsureSelection(facade), facade.MutationDifficulty))
 	end
 
 	@ExecSpace("ClientOnly")
-	method string EncodeChampionsSubmitJson(any facade, table memberIds, string matchId, integer roundIndex)
+	method string EncodeChampionsSubmitJson(HeadquartersUILogic facade, table memberIds, string matchId, integer roundIndex)
 		-- Championship round plan including roster member IDs and full strategyPlan.
-		local plan = self:BuildPlanTable(facade)
+		local plan = self:BuildPlanTable(self:EnsureSelection(facade), nil)
 		return _HttpService:JSONEncode({
 			matchId = matchId or "",
 			roundIndex = roundIndex or 0,

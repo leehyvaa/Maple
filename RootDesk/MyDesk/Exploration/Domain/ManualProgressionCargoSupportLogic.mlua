@@ -2,11 +2,18 @@
 script ManualProgressionCargoSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table GetOrderedResourceIds()
+		-- Owns the canonical carried-resource vocabulary shared by bags and summary projections.
+		return { "low_mana_stone", "mid_mana_stone", "high_mana_stone",
+			"low_ore", "high_ore", "rare_resource", "dimension_crystal_fragment", "dimension_crystal" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildOrderedBagRows(table party)
 		-- One canonical type order drives the bag, drag commands and emergency settlement.
 		local rows = {}; local byKey = {}
 		local recovered = party ~= nil and (party.recoveredResources or {}) or {}
-		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
 			local quantity = math.max(0, math.floor(recovered[resourceId] or 0))
 			if quantity > 0 then
 				local row = { bagKey = "R:" .. resourceId, resourceId = resourceId, quantity = quantity }
@@ -118,7 +125,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 	method table FilterEmergencyBag(table party, table selected)
 		-- Work on a copy: the immutable settlement receipt retains the original loss audit.
 		local filtered = _AsyncSnapshotLogic:CopyValue(party)
-		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
 			if filtered.recoveredResources ~= nil and selected["R:" .. resourceId] ~= true then filtered.recoveredResources[resourceId] = 0 end
 		end
 		if type(filtered.recoveredItems) == "table" then

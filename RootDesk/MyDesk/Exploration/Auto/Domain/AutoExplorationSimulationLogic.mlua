@@ -130,6 +130,15 @@ script AutoExplorationSimulationLogic extends Logic
 		local summary = summaryIn
 		-- Consumes every non-interactive stop so a claimed job can finish without client input.
 		local currentStop = stop
+		-- The command's post-action exhaustion/environment step can terminalize an NPC
+		-- after its node already returned USER_CHOICE. Use the published party and do
+		-- not issue another exit command; still materialize its cargo below.
+		party = run.parties[party.partyId]
+		if party == nil then return "AUTO_PARTY_MISSING_FAILED" end
+		if currentStop == "USER_CHOICE" and party.state ~= "ACTIVE" then
+			log("DE-AUTO TERMINAL_EXIT_SKIPPED state=" .. tostring(party.state))
+			currentStop = "NONE"
+		end
 		if currentStop == "SQUAD_ENCOUNTER" then
 			if _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then
 				currentStop = "NONE"

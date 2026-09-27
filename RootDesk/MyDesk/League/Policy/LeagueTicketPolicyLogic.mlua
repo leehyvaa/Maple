@@ -20,10 +20,16 @@ script LeagueTicketPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table NormalizeTicketState(any source)
 		-- Normalizes a persisted league pass record so a corrupt payload cannot grant free entries.
-		local state = self:NewTicketState()
 		if type(source) ~= "table" then
-			return state
+			return self:NewTicketState()
 		end
+		return self:NormalizeTicketTable(source)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeTicketTable(table source)
+		-- Interpret fields only after the untrusted persistence boundary validates table shape.
+		local state = self:NewTicketState()
 		local balance = tonumber(source.balance)
 		if balance ~= nil and balance == balance and balance >= 0 then
 			state.balance = math.floor(balance)

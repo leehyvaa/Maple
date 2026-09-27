@@ -330,6 +330,18 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer ResolveDisplayPower(table snapshot)
+		-- Injury still affects authoritative combat/matching, never this public sum.
+		if snapshot == nil then return 0 end
+		local breakdown = snapshot.matchingPowerBreakdown
+		if type(breakdown) == "table" then
+			return math.max(0, math.floor((breakdown.statScore or 0) + (breakdown.slotSkillScore or 0)
+				+ (breakdown.uniqueSkillScore or 0) + (breakdown.equipmentScore or 0) + 0.5))
+		end
+		return math.max(0, math.floor((tonumber(snapshot.uninjuredPower) or tonumber(snapshot.power) or 0) + 0.5))
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportProjectCharacterRoster(table domains, table characterData,
 		table inventoryData, table combatDetails, integer reductionCapBp)
 		-- Projects the roster while Component handles stay inside one local domain bundle.
@@ -359,9 +371,10 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			table.insert(projectedCharacters, projected)
 			local snapshot = characterComponent:BuildCombatantSnapshot(character.characterId, inventoryComponent)
 			if snapshot ~= nil then
-				projected.power = snapshot.power or 0
+				projected.power = self:ResolveDisplayPower(snapshot)
 				if snapshot.matchingPowerBreakdown ~= nil then
-					projected.matchingPowerBreakdown = snapshot.matchingPowerBreakdown
+					projected.matchingPowerBreakdown = self:CopyValue(snapshot.matchingPowerBreakdown)
+					projected.matchingPowerBreakdown.injuryBp = nil
 				end
 				local equipment = snapshot.equipmentBonuses or {}
 				local equipmentPhysical = equipment.physicalReductionBp or 0

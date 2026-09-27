@@ -13,7 +13,21 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenMiniGame(any facade, string miniGameKind)
+	method any CreateCompletionCallback(ManualExplorationUILogic view)
+		-- Owns completion; lower interaction engines only return a score for this activity.
+		local kind = view.MiniGameKind
+		local token = view.ActiveActivity ~= nil and view.ActiveActivity.activityToken or ""
+		local completed = false
+		return function(score)
+			if completed or not view.SessionActive or view.MiniGameKind ~= kind
+				or view.ActiveActivity == nil or view.ActiveActivity.activityToken ~= token then return end
+			completed = true
+			self:CompleteMiniGame(view, score)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenMiniGame(ManualExplorationUILogic facade, string miniGameKind)
 		-- Resets the previous session before entering one of the four activity interactions.
 		local facadeView = facade
 		_ManualExplorationMiniGameTimingLogic:Cancel()
@@ -42,23 +56,23 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		facadeView:PlayAvatarCustomAction(facadeView.GatherScout, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
 		facadeView:PlayAvatarCustomAction(facadeView.GatherMage, "swingT1", "swingT1", SpriteAnimClipPlayType.Loop, actionRate)
 		if miniGameKind == "MINING" or miniGameKind == "LOCKPICK" then
-			_ManualExplorationMiniGameTimingLogic:Begin()
+			_ManualExplorationMiniGameTimingLogic:Begin(self:CreateCompletionCallback(facade))
 		elseif miniGameKind == "SPIKE_PATH" then
-			_ManualExplorationMiniGameHazardLogic:InitializeSpike(facade)
+			_ManualExplorationMiniGameHazardLogic:InitializeSpike(facade, self:CreateCompletionCallback(facade))
 		elseif miniGameKind == "ARROW_DODGE" then
-			_ManualExplorationMiniGameHazardLogic:InitializeArrow(facade)
+			_ManualExplorationMiniGameHazardLogic:InitializeArrow(facade, self:CreateCompletionCallback(facade))
 		end
 		log("DE-MINIGAME OPEN kind=" .. miniGameKind .. " visible=" .. tostring(facadeView.MiniGamePopup.EnabledInHierarchy))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void StartNeedleTimer(any facade, Entity needleIn)
+	method void StartNeedleTimer(ManualExplorationUILogic facade, Entity needleIn)
 		-- Preserves the compatibility entry point for the new multi-check sequence.
-		_ManualExplorationMiniGameTimingLogic:Begin()
+		_ManualExplorationMiniGameTimingLogic:Begin(self:CreateCompletionCallback(facade))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnMiniGameAction(any facade)
+	method void OnMiniGameAction(ManualExplorationUILogic facade)
 		-- Button and keyboard input share one edge-triggered timing judge.
 		_ManualExplorationMiniGameTimingLogic:Press()
 	end
@@ -69,55 +83,55 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnSpikeTouchDown(any facade, UITouchDownEvent event)
+	method void OnSpikeTouchDown(ManualExplorationUILogic facade, UITouchDownEvent event)
 		-- Routes the authored touch handler through the current hazard sequence.
 		_ManualExplorationMiniGameHazardLogic:OnSpikeTouchDown(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnSpikeDrag(any facade, UITouchDragEvent event)
+	method void OnSpikeDrag(ManualExplorationUILogic facade, UITouchDragEvent event)
 		-- Routes the authored touch handler through the current hazard sequence.
 		_ManualExplorationMiniGameHazardLogic:OnSpikeDrag(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnSpikeTouchUp(any facade, UITouchUpEvent event)
+	method void OnSpikeTouchUp(ManualExplorationUILogic facade, UITouchUpEvent event)
 		-- Routes the authored touch handler through the current hazard sequence.
 		_ManualExplorationMiniGameHazardLogic:OnSpikeTouchUp(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnArrowTouchDown(any facade, UITouchDownEvent event)
+	method void OnArrowTouchDown(ManualExplorationUILogic facade, UITouchDownEvent event)
 		-- Routes the authored touch handler through the current hazard sequence.
 		_ManualExplorationMiniGameHazardLogic:OnArrowTouchDown(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnArrowDrag(any facade, UITouchDragEvent event)
+	method void OnArrowDrag(ManualExplorationUILogic facade, UITouchDragEvent event)
 		-- Routes the authored touch handler through the current hazard sequence.
 		_ManualExplorationMiniGameHazardLogic:OnArrowDrag(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void MoveArrowPlayer(any facade, Vector2 touchPoint)
+	method void MoveArrowPlayer(ManualExplorationUILogic facade, Vector2 touchPoint)
 		-- Keeps the public touch projection entry point.
 		_ManualExplorationMiniGameHazardLogic:MoveArrowPlayer(facade, touchPoint)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnArrowTouchUp(any facade, UITouchUpEvent event)
+	method void OnArrowTouchUp(ManualExplorationUILogic facade, UITouchUpEvent event)
 		-- Routes the authored touch handler through the current hazard sequence.
 		_ManualExplorationMiniGameHazardLogic:OnArrowTouchUp(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void StartArrowTimer(any facade)
+	method void StartArrowTimer(ManualExplorationUILogic facade)
 		-- Starts the warned arrow waves for the active scene.
-		_ManualExplorationMiniGameHazardLogic:StartArrowTimer(facade)
+		_ManualExplorationMiniGameHazardLogic:StartArrowTimer(facade, self:CreateCompletionCallback(facade))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CompleteMiniGame(any facade, integer score)
+	method void CompleteMiniGame(ManualExplorationUILogic facade, integer score)
 		local practiceHandler = self.PracticeCompletionHandler
 		if practiceHandler ~= nil then
 			practiceHandler(score)
@@ -188,7 +202,7 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void WireTouchHandlers(any facade)
+	method void WireTouchHandlers(ManualExplorationUILogic facade)
 		-- Binds spike/arrow drag surfaces once during BeginPlay; handlers stay on the facade table.
 		local facadeView = facade
 		facadeView.Handlers.spikeDown = facadeView.SpikeDragSurface:ConnectEvent(UITouchDownEvent, function(event)

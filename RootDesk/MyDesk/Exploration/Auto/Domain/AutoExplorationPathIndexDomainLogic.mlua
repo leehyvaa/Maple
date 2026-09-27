@@ -9,8 +9,12 @@ script AutoExplorationPathIndexDomainLogic extends Logic
 		if fromId == nil or fromId == "" or toId == nil or toId == "" then return false end
 		if fromId == observer.nodeId then return true end
 		local visited = observer.visited or {}
-		if visited[fromId] ~= true then return false end
-		return visited[toId] == true or toId == observer.nodeId
+		-- A sensed rest node (GDD10 port detection) and the corridor leading to it are known, so the
+		-- squad may walk them before it has stood on them.
+		local routes = observer.sensedPortRoutes or {}
+		if visited[fromId] ~= true and routes[fromId] ~= true then return false end
+		local sensedPort = observer.knownPortNodes ~= nil and observer.knownPortNodes[toId] == true
+		return visited[toId] == true or toId == observer.nodeId or sensedPort or routes[toId] == true
 	end
 
 	@ExecSpace("ServerOnly")
