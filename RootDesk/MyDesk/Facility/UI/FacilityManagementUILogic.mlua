@@ -324,10 +324,117 @@ script FacilityManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method any BuildSupportContext()
+		-- Builds the presentation context the lifecycle support renders through, so the support never
+		-- names or reads this facade directly. Getters/setters keep mutating state live; handles are
+		-- stable component/entity references; callbacks reach sibling render and formatting helpers.
+		local view = self
+		local context = {}
+		context.StatusText = self.StatusText
+		context.FacilityText = self.FacilityText
+		context.SelectedText = self.SelectedText
+		context.JobText = self.JobText
+		context.AcademyUpgradeButton = self.AcademyUpgradeButton
+		context.ScoutMessageTextEntity = self.ScoutMessageTextEntity
+		context.ScoutWalletTextEntity = self.ScoutWalletTextEntity
+		context.ScoutSlotActionEntities = self.ScoutSlotActionEntities
+		context.ScoutSlotInstantEntities = self.ScoutSlotInstantEntities
+		context.ScoutSlotStatusEntities = self.ScoutSlotStatusEntities
+		context.ScoutRevealOverlayEntity = self.ScoutRevealOverlayEntity
+		context.ScoutRevealAvatarEntity = self.ScoutRevealAvatarEntity
+		context.ScoutRevealStatsEntity = self.ScoutRevealStatsEntity
+		context.GetSnapshot = function() return view.Snapshot end
+		context.GetOpenMode = function() return view.OpenMode end
+		context.ScreenRootEnabled = function() return view.ScreenRoot.Enable end
+		context.GetScoutJobsBySlot = function() return view.ScoutJobsBySlot end
+		context.GetScoutRevealSerial = function() return view.ScoutRevealSerial end
+		context.GetScoutRevealTimerId = function() return view.ScoutRevealTimerId end
+		context.GetRevealFinished = function() return view._T.scoutRevealFinished end
+		context.SetReadyJobId = function(value) view.ReadyJobId = value end
+		context.SetActiveJobId = function(value) view.ActiveJobId = value end
+		context.SetActivePromotionJobId = function(value) view.ActivePromotionJobId = value end
+		context.SetActiveScoutJobId = function(value) view.ActiveScoutJobId = value end
+		context.SetScoutJobsBySlot = function(value) view.ScoutJobsBySlot = value end
+		context.SetScoutRevealTimerId = function(value) view.ScoutRevealTimerId = value end
+		context.SetRevealFinished = function(value) view._T.scoutRevealFinished = value end
+		context.FindSelectedCharacter = function() return view:FindSelectedCharacter() end
+		context.FormatScoutRemaining = function(remainMs) return view:FormatScoutRemaining(remainMs) end
+		context.RenderScoutSlots = function() view:RenderScoutSlots() end
+		context.RenderClinic = function() _FacilityClinicUILogic:Render() end
+		return context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any BuildClinicContext()
+		-- Builds the presentation context the clinic part renders through, so the clinic never names or
+		-- reads this facade directly. Getters keep view state live; callbacks reach the shared handler
+		-- store, the authorized bridge, and facade commands.
+		local view = self
+		local context = {}
+		context.GetSnapshot = function() return view.Snapshot end
+		context.GetOpenMode = function() return view.OpenMode end
+		context.GetHandlers = function() return view.Handlers end
+		context.GetBridge = function() return view:GetBridge() end
+		context.Upgrade = function(facility) view:Upgrade(facility) end
+		context.CycleScoutPreference = function() view:CycleScoutPreference() end
+		context.FormatReduction = function(durationMs) return view:FormatReduction(durationMs) end
+		context.FormatScoutRemaining = function(remainMs) return view:FormatScoutRemaining(remainMs) end
+		return context
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireFacilityControls()
+		-- Binds facility controls and keeps the reveal avatar covered until its appearance is assembled.
+		self.Handlers = {}
+		self.CharacterIds = {}
+		self.ScoutSlotActionEntities = {}
+		self.ScoutSlotInstantEntities = {}
+		self.ScoutSlotStatusEntities = {}
+		self.ScoutJobsBySlot = {}
+		self:BindScoutRuntimeUI()
+		if isvalid(self.ScoutRevealAvatarEntity) then
+			self.ScoutRevealAvatarEntity.Enable = false
+		end
+		log("DE-SCOUT UI_READY slots=3")
+		self.Handlers.close = _UIScreenStateLogic:BindClick(self.Handlers, self.CloseButton.Entity, function()
+			if self.OpenMode == "SCOUT" then self:Close() else _UIScreenDismissLogic:Back() end
+		end)
+		self.Handlers.scoutUpgrade = _UIScreenStateLogic:BindClick(self.Handlers, self.ScoutUpgradeButton.Entity,
+			function()
+				-- Invokes Upgrade with the value captured for this button.
+				self:Upgrade("scout")
+			end)
+		self.Handlers.clinicUpgrade = _UIScreenStateLogic:BindClick(self.Handlers, self.ClinicUpgradeButton.Entity,
+			function()
+				-- Invokes Upgrade with the value captured for this button.
+				self:Upgrade("clinic")
+			end)
+		self.Handlers.rules = _UIScreenStateLogic:BindClick(self.Handlers, self.AcademyUpgradeButton.Entity,
+			self.CycleScoutPreference)
+		if isvalid(self.PromotionSpeedButton) and isvalid(self.PromotionSpeedButton.Entity) then
+			self.Handlers.promotionSpeed = _UIScreenStateLogic:BindClick(self.Handlers,
+				self.PromotionSpeedButton.Entity, self.AccelerateActiveJob)
+		end
+		self.Handlers.selectCharacter = _UIScreenStateLogic:BindClick(self.Handlers, self.SelectCharacterButton.Entity,
+			self.SelectNextCharacter)
+		if isvalid(self.ClaimButton) and isvalid(self.ClaimButton.Entity) then
+			self.Handlers.claim = _UIScreenStateLogic:BindClick(self.Handlers, self.ClaimButton.Entity, self.ClaimReady)
+		end
+		self.Handlers.cancel = _UIScreenStateLogic:BindClick(self.Handlers, self.CancelButton.Entity, self.CancelActive)
+		if isvalid(self.UnassignButton) and isvalid(self.UnassignButton.Entity) then
+			self.Handlers.unassign = _UIScreenStateLogic:BindClick(self.Handlers, self.UnassignButton.Entity,
+				self.UnassignInstructor)
+		end
+		_FacilityClinicUILogic:Install(self:BuildClinicContext())
+		_FacilityClinicUILogic:Bind()
+		log("DE-FACILITY UI_WIRED clinicSlots=5 scoutPreference=true upgradeDialog=true")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		_FacilityManagementLifecycleSupportLogic:RegisterView("default", self)
-		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
-		_FacilityManagementLifecycleSupportLogic:SupportOnBeginPlay("default")
+		-- Wires controls locally, then installs the presentation context the lifecycle support renders through.
+		self:WireFacilityControls()
+		_FacilityManagementLifecycleSupportLogic:Install("default", self:BuildSupportContext())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -613,45 +720,6 @@ script FacilityManagementUILogic extends Logic
 			end
 		end
 		return nil
-	end
-
-	@ExecSpace("ClientOnly")
-	method string CharacterDisplayName(table character)
-		-- Updates client presentation state for character display name.
-		if character.displayName ~= nil and character.displayName ~= "" then
-			return character.displayName
-		end
-		local id = character.characterId or ""
-		return id ~= "" and id or _PresentationCopyCatalogLogic:Text("ui.facility.053")
-	end
-
-	@ExecSpace("ClientOnly")
-	method string InjuryLabel(string injury)
-		-- Updates client presentation state for injury label.
-		local names = { NONE = _PresentationCopyCatalogLogic:Text("ui.facility.054"),
-			LIGHT = _PresentationCopyCatalogLogic:Text("ui.facility.055"),
-			HEAVY = _PresentationCopyCatalogLogic:Text("ui.facility.056") }
-		return names[injury] or _PresentationCopyCatalogLogic:Text("ui.facility.057")
-	end
-
-	@ExecSpace("ClientOnly")
-	method string JobKindLabel(string kind)
-		-- Updates client presentation state for job kind label.
-		local names = { SCOUT = _PresentationCopyCatalogLogic:Text("ui.facility.058"),
-			HEAL_LIGHT = _PresentationCopyCatalogLogic:Text("ui.facility.059"),
-			HEAL_HEAVY = _PresentationCopyCatalogLogic:Text("ui.facility.060"),
-			PROMOTE = _PresentationCopyCatalogLogic:Text("ui.facility.061") }
-		return names[kind] or _PresentationCopyCatalogLogic:Text("ui.facility.062")
-	end
-
-	@ExecSpace("ClientOnly")
-	method string JobStateLabel(string state)
-		-- Updates client presentation state for job state label.
-		local names = { RUNNING = _PresentationCopyCatalogLogic:Text("ui.facility.063"),
-			READY = _PresentationCopyCatalogLogic:Text("ui.facility.064"),
-			CLAIMED = _PresentationCopyCatalogLogic:Text("ui.facility.065"),
-			CANCELLED = _PresentationCopyCatalogLogic:Text("ui.facility.066") }
-		return names[state] or _PresentationCopyCatalogLogic:Text("ui.facility.067")
 	end
 
 	@ExecSpace("ClientOnly")

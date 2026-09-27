@@ -14,7 +14,7 @@ class ProgressPresentationRegression(unittest.TestCase):
         self.h = create_harness()
         for name in ('CharacterGrowthPresentationLogic', 'FacilityProgressPresentationLogic'):
             self.h.load_class(name, None)
-        self.h.load_class('FacilityManagementLifecycleSupportLogic', {'SupportPresentScoutReveal'})
+        self.h.load_class('FacilityManagementLifecycleSupportLogic', {'SupportPresentScoutReveal', 'Install', 'GetContext'})
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic',
                           {'SupportConfirmRelease', 'SupportCancelRelease', 'SupportHandleCharacterActionResult'})
         self.h.load_class('FacilityManagementUILogic', {'Upgrade', 'OnFacilityPresentationResult'})
@@ -24,7 +24,7 @@ class ProgressPresentationRegression(unittest.TestCase):
             'function(self,event)\n' + body + '\nend')
         self.h.load_class('FacilityClinicUILogic',
                           {'BeginRequestOwnership', 'ClearRequestOwnership', 'OwnsResult', 'SlotAction',
-                           'Confirm', 'CloseDialog', 'OnResult'})
+                           'Confirm', 'CloseDialog', 'OnResult', 'Install'})
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' end
             function Vector2(x,y) return {x=x,y=y} end
@@ -66,7 +66,19 @@ class ProgressPresentationRegression(unittest.TestCase):
                 'StatusText','ReleaseTitleText','ReleaseQuoteText','ReleaseConfirm','ReleaseConfirmButton','ReleaseCancelButton'}) do v[k]=entity() end
             v.Bridge={RequestLoadCached=function() end}
             r=_ExpeditionMaintenanceLifecycleSupportLogic;r.GetRegisteredView=function() return v end
-            scout=_FacilityManagementLifecycleSupportLogic;scout.GetRegisteredView=function() return v end
+            scout=_FacilityManagementLifecycleSupportLogic
+            local scoutContext={
+                ScoutRevealAvatarEntity=v.ScoutRevealAvatarEntity,
+                ScoutRevealStatsEntity=v.ScoutRevealStatsEntity,
+                ScoutRevealOverlayEntity=v.ScoutRevealOverlayEntity,
+                ScreenRootEnabled=function() return v.ScreenRoot.Enable end,
+                GetScoutRevealSerial=function() return v.ScoutRevealSerial end,
+                GetScoutRevealTimerId=function() return v.ScoutRevealTimerId end,
+                SetScoutRevealTimerId=function(value) v.ScoutRevealTimerId=value end,
+                GetRevealFinished=function() return v._T.scoutRevealFinished end,
+                SetRevealFinished=function(value) v._T.scoutRevealFinished=value end
+            }
+            scout:Install('default', scoutContext)
         ''')
 
     def test_graph_uses_fixed_scale_and_settles_exactly(self):
@@ -165,6 +177,13 @@ class ProgressPresentationRegression(unittest.TestCase):
         self.h.lua.execute('''
             local view=_FacilityManagementUILogic
             local clinic=_FacilityClinicUILogic
+            clinic:Install({
+                GetSnapshot=function() return view.Snapshot end,
+                GetOpenMode=function() return view.OpenMode end,
+                GetHandlers=function() return view.Handlers end,
+                GetBridge=function() return view:GetBridge() end,
+                Upgrade=function(facility) view:Upgrade(facility) end
+            })
             view.StatusText=entity();view.OpenMode='ALL';view.PendingScoutClaimJobId=''
             view.PendingUpgradeId='';view.PendingUpgradeFacility='';view.PendingUpgradeSnapshot=nil
             view.RebuildCharacterIds=function() end;view.Render=function() end
@@ -228,6 +247,13 @@ class ProgressPresentationRegression(unittest.TestCase):
         self.h.lua.execute('''
             local view=_FacilityManagementUILogic
             local clinic=_FacilityClinicUILogic
+            clinic:Install({
+                GetSnapshot=function() return view.Snapshot end,
+                GetOpenMode=function() return view.OpenMode end,
+                GetHandlers=function() return view.Handlers end,
+                GetBridge=function() return view:GetBridge() end,
+                Upgrade=function(facility) view:Upgrade(facility) end
+            })
             view.ScreenRoot=entity();view.StatusText=entity();view.OpenMode='ALL'
             view.PendingUpgradeId='';view.PendingUpgradeFacility='';view.PendingUpgradeSnapshot=nil
             view.PendingScoutClaimJobId='';view.Snapshot={lifecycle={facilities={clinic=1},jobs={}},characters={},wallet={}}

@@ -1,21 +1,23 @@
 @Logic
 script FacilityManagementLifecycleSupportLogic extends Logic
-	property table RegisteredViews = nil
+	property table RegisteredContexts = nil
 
 	@ExecSpace("ClientOnly")
-	method void RegisterView(string sessionKey, FacilityManagementUILogic view)
-		if self.RegisteredViews == nil then
-			self.RegisteredViews = {}
+	method void Install(string sessionKey, any context)
+		-- Stores the facade-built presentation context (handles, getters/setters, callbacks) for this session.
+		if self.RegisteredContexts == nil then
+			self.RegisteredContexts = {}
 		end
-		self.RegisteredViews[sessionKey or ""] = view
+		self.RegisteredContexts[sessionKey or ""] = context
 	end
 
 	@ExecSpace("ClientOnly")
-	method FacilityManagementUILogic GetRegisteredView(string sessionKey)
-		if self.RegisteredViews == nil then
+	method any GetContext(string sessionKey)
+		-- Returns the installed presentation context for this session, or nil before install.
+		if self.RegisteredContexts == nil then
 			return nil
 		end
-		return self.RegisteredViews[sessionKey or ""]
+		return self.RegisteredContexts[sessionKey or ""]
 	end
 
 
@@ -26,11 +28,11 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportRenderFacilityPoints(FacilityManagementUILogic view)
+	method void SupportRenderFacilityPoints(table snapshot)
 		-- Shows the authoritative facility-point balance on the shared clinic and scout header.
 		local chip = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/FacilityPointChip")
-		if not isvalid(chip) or view == nil then return end
-		local lifecycle = view.Snapshot ~= nil and view.Snapshot.lifecycle or nil
+		if not isvalid(chip) then return end
+		local lifecycle = snapshot ~= nil and snapshot.lifecycle or nil
 		local points = lifecycle ~= nil and ((lifecycle.retirementContributions or {}).totalPoints or 0) or 0
 		local label = chip:GetChildByName("Label")
 		local value = chip:GetChildByName("ValueText")
@@ -45,34 +47,36 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRender(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-
 		-- Updates client presentation state for render.
-		self:SupportRenderFacilityPoints(view)
-		if view.Snapshot == nil or view.Snapshot.lifecycle == nil then
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.081")
-			if isvalid(view.ScoutMessageTextEntity) then
-				view.ScoutMessageTextEntity.TextGUIRendererComponent.Text = view.StatusText.Text
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local snapshot = context.GetSnapshot()
+		self:SupportRenderFacilityPoints(snapshot)
+		local statusText = context.StatusText
+		local scoutMessageTextEntity = context.ScoutMessageTextEntity
+		if snapshot == nil or snapshot.lifecycle == nil then
+			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.081")
+			if isvalid(scoutMessageTextEntity) then
+				scoutMessageTextEntity.TextGUIRendererComponent.Text = statusText.Text
 			end
 			return
 		end
-		local lifecycle = view.Snapshot.lifecycle
-		local wallet = view.Snapshot.wallet or {}
-		local scoutRules = view.Snapshot.facilityRules or {}
+		local lifecycle = snapshot.lifecycle
+		local wallet = snapshot.wallet or {}
+		local scoutRules = snapshot.facilityRules or {}
 		local acceleration = scoutRules.promotionAcceleration or {}
 		local acceleratorOwned = wallet[acceleration.itemId or ""] or 0
 		local summary = _FacilityManagementPresentationPolicyLogic:BuildFacilitySummary(
 			lifecycle, wallet, scoutRules, acceleratorOwned)
-		view.AcademyUpgradeButton.Entity.TextGUIRendererComponent.Text = summary.preferenceButtonText
-		view.FacilityText.Text = summary.facilityText
-		local selected = view:FindSelectedCharacter()
+		context.AcademyUpgradeButton.Entity.TextGUIRendererComponent.Text = summary.preferenceButtonText
+		context.FacilityText.Text = summary.facilityText
+		local selected = context.FindSelectedCharacter()
 		if selected == nil then
-			view.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.105")
+			context.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.105")
 		else
 			local injury = selected.injury ~= nil and selected.injury.severity or "NONE"
-			view.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.106")
-				.. view:CharacterDisplayName(selected)
+			context.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.106")
+				.. _FacilityManagementPresentationPolicyLogic:CharacterDisplayName(selected)
 				.. "  Lv."
 				.. tostring(selected.level)
 					.. _PresentationCopyCatalogLogic:Text("ui.facility.107")
@@ -81,30 +85,14 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 					.. _PresentationCopyCatalogLogic:Text("ui.facility.108")
 					.. tostring(selected.potential)
 					.. _PresentationCopyCatalogLogic:Text("ui.facility.109")
-					.. view:InjuryLabel(injury)
+					.. _FacilityManagementPresentationPolicyLogic:InjuryLabel(injury)
 		end
-		local rows = {}
-		view.ReadyJobId = ""
-		view.ActiveJobId = ""
-		view.ActivePromotionJobId = ""
-		view.ActiveScoutJobId = ""
-		for id, job in pairs(lifecycle.jobs or {}) do
-			if id ~= "schemaVersion" and job.state ~= "CLAIMED" and job.state ~= "CANCELLED" then
-				table.insert(rows, { id = id, text = view:JobKindLabel(job.kind) .. " · " .. view:JobStateLabel(job.state) })
-				if job.kind ~= "SCOUT" and job.state == "READY" and view.ReadyJobId == "" then
-					view.ReadyJobId = id
-				end
-				if job.kind ~= "SCOUT" and view.ActiveJobId == "" then
-					view.ActiveJobId = id
-				end
-				if job.kind == "PROMOTE" and job.state == "RUNNING" and view.ActivePromotionJobId == "" then
-					view.ActivePromotionJobId = id
-				end
-				if job.kind == "SCOUT" and job.state == "RUNNING" and view.ActiveScoutJobId == "" then
-					view.ActiveScoutJobId = id
-				end
-			end
-		end
+		local index = self:SupportIndexJobs(lifecycle)
+		local rows, readyJobId = index.rows, index.readyJobId
+		context.SetReadyJobId(readyJobId)
+		context.SetActiveJobId(index.activeJobId)
+		context.SetActivePromotionJobId(index.activePromotionJobId)
+		context.SetActiveScoutJobId(index.activeScoutJobId)
 		table.sort(rows, function(a, b) return a.id < b.id end)
 		local lines = {}
 		for _, row in ipairs(rows) do
@@ -113,58 +101,90 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 		if #lines == 0 then
 			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.110"))
 		end
-		view.JobText.Text = table.concat(lines, "\n")
+		context.JobText.Text = table.concat(lines, "\n")
 		-- Status must settle before scout MessageText mirrors it; otherwise Refresh()'s
 		-- loading copy (ui.facility.017) sticks on the scout panel forever.
-		view.StatusText.Text = view.ReadyJobId ~= ""
+		statusText.Text = readyJobId ~= ""
 			and _PresentationCopyCatalogLogic:Text("ui.facility.113")
 			or _PresentationCopyCatalogLogic:Text("ui.facility.114")
-		view:RenderScoutSlots()
-		_FacilityClinicUILogic:Render()
+		context.RenderScoutSlots()
+		context.RenderClinic()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SupportIndexJobs(table lifecycle)
+		-- Lists open jobs and picks the first ready/active/promotion/scout job ids (same order as before).
+		local index = { rows = {}, readyJobId = "", activeJobId = "", activePromotionJobId = "", activeScoutJobId = "" }
+		for id, job in pairs(lifecycle.jobs or {}) do
+			if id ~= "schemaVersion" and job.state ~= "CLAIMED" and job.state ~= "CANCELLED" then
+				table.insert(index.rows, { id = id, text = _FacilityManagementPresentationPolicyLogic:JobKindLabel(job.kind)
+					.. " · " .. _FacilityManagementPresentationPolicyLogic:JobStateLabel(job.state) })
+				if job.kind ~= "SCOUT" and job.state == "READY" and index.readyJobId == "" then index.readyJobId = id end
+				if job.kind ~= "SCOUT" and index.activeJobId == "" then index.activeJobId = id end
+				if job.kind == "PROMOTE" and job.state == "RUNNING" and index.activePromotionJobId == "" then
+					index.activePromotionJobId = id
+				end
+				if job.kind == "SCOUT" and job.state == "RUNNING" and index.activeScoutJobId == "" then
+					index.activeScoutJobId = id
+				end
+			end
+		end
+		return index
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportRenderScoutSlots(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-
 		-- Renders three stable scout slots from authoritative jobs and a real-world countdown.
-		_FacilityClinicUILogic:Render()
-		self:SupportRenderFacilityPoints(view)
-		if view.Snapshot == nil or view.Snapshot.lifecycle == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		context.RenderClinic()
+		local snapshot = context.GetSnapshot()
+		self:SupportRenderFacilityPoints(snapshot)
+		if snapshot == nil or snapshot.lifecycle == nil then
 			return
 		end
-		local lifecycle = view.Snapshot.lifecycle
-		local wallet = view.Snapshot.wallet or {}
+		local lifecycle = snapshot.lifecycle
+		local wallet = snapshot.wallet or {}
 		local scoutLevel = lifecycle.facilities ~= nil and (lifecycle.facilities.scout or 1) or 1
-		local scoutRules = view.Snapshot.facilityRules or {}
+		local scoutRules = snapshot.facilityRules or {}
 		local scoutProfile = scoutRules.profile or {}
 		local unlockedSlots = scoutProfile.slots or 0
-		view.ScoutJobsBySlot = {}
+		local scoutJobsBySlot = {}
 		for id, job in pairs(lifecycle.jobs or {}) do
 			if id ~= "schemaVersion" and job.kind == "SCOUT" and job.state ~= "CLAIMED" and job.state ~= "CANCELLED" then
 				local slot = job.scoutSlotIndex or 0
 				if slot >= 1 and slot <= 3 then
-					view.ScoutJobsBySlot[slot] = job
+					scoutJobsBySlot[slot] = job
 				end
 			end
 		end
-		if isvalid(view.ScoutWalletTextEntity) then
-			view.ScoutWalletTextEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.068")
+		context.SetScoutJobsBySlot(scoutJobsBySlot)
+		local scoutWalletTextEntity = context.ScoutWalletTextEntity
+		local scoutMessageTextEntity = context.ScoutMessageTextEntity
+		if isvalid(scoutWalletTextEntity) then
+			scoutWalletTextEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.068")
 				.. tostring(wallet.scout_ticket
 				or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.069") .. tostring(wallet.scout_instant_ticket or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.070") .. tostring(scoutLevel)
 		end
-		if isvalid(view.ScoutMessageTextEntity) then
-			view.ScoutMessageTextEntity.TextGUIRendererComponent.Text = view.StatusText.Text
+		if isvalid(scoutMessageTextEntity) then
+			scoutMessageTextEntity.TextGUIRendererComponent.Text = context.StatusText.Text
 		end
 		for slot = 1, 3 do
-			local action = view.ScoutSlotActionEntities[slot]
-			local instant = view.ScoutSlotInstantEntities[slot]
-			local status = view.ScoutSlotStatusEntities[slot]
-			local job = view.ScoutJobsBySlot[slot]
-			local unlocked = slot <= unlockedSlots
+			self:SupportRenderScoutSlot(slot, scoutJobsBySlot[slot], slot <= unlockedSlots, scoutRules, wallet,
+				context.ScoutSlotActionEntities, context.ScoutSlotInstantEntities, context.ScoutSlotStatusEntities, context.FormatScoutRemaining)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRenderScoutSlot(integer slot, table job, boolean unlocked, table scoutRules, table wallet,
+		table actionEntities, table instantEntities, table statusEntities, any formatRemaining)
+		-- Renders one scout slot (lock, countdown, action and instant ticket) from its authoritative job.
+		do
+			local action = actionEntities[slot]
+			local instant = instantEntities[slot]
+			local status = statusEntities[slot]
 			local slotIcon = isvalid(action) and action.Parent:GetChildByName("ThemeSlotIcon") or nil
 			if isvalid(slotIcon) then
 					slotIcon.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
@@ -188,7 +208,7 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.077")
 				else
 					state = "RUNNING"
-					statusText = _PresentationCopyCatalogLogic:Text("ui.facility.078") .. view:FormatScoutRemaining(remain)
+					statusText = _PresentationCopyCatalogLogic:Text("ui.facility.078") .. formatRemaining(remain)
 					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.079")
 				end
 			end
@@ -211,31 +231,36 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRefreshScoutCountdowns(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil or view.ScoutJobsBySlot == nil then return end
-
 		-- Updates only countdown-dependent controls; authoritative slot composition stays cached.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local scoutJobsBySlot = context.GetScoutJobsBySlot()
+		if scoutJobsBySlot == nil then return end
+		local snapshot = context.GetSnapshot()
+		local actionEntities = context.ScoutSlotActionEntities
+		local instantEntities = context.ScoutSlotInstantEntities
+		local statusEntities = context.ScoutSlotStatusEntities
 		for slot = 1, 3 do
-			local job = view.ScoutJobsBySlot[slot]
-			local status = view.ScoutSlotStatusEntities[slot]
+			local job = scoutJobsBySlot[slot]
+			local status = statusEntities[slot]
 			if job ~= nil and isvalid(status) then
 				local remain = math.max(0, (job.completeAtUtcMs or 0) - DateTime.UtcNow.Elapsed)
 				local ready = job.state == "READY" or remain <= 0
 				status.TextGUIRendererComponent.Text = ready
 					and _PresentationCopyCatalogLogic:Text("ui.facility.076")
-					or (_PresentationCopyCatalogLogic:Text("ui.facility.078") .. view:FormatScoutRemaining(remain))
-				local action = view.ScoutSlotActionEntities[slot]
+					or (_PresentationCopyCatalogLogic:Text("ui.facility.078") .. context.FormatScoutRemaining(remain))
+				local action = actionEntities[slot]
 				if isvalid(action) then
 					action.TextGUIRendererComponent.Text = ready
 						and _PresentationCopyCatalogLogic:Text("ui.facility.077")
 						or _PresentationCopyCatalogLogic:Text("ui.facility.079")
 					action.ButtonComponent.Enable = ready
 				end
-				local instant = view.ScoutSlotInstantEntities[slot]
+				local instant = instantEntities[slot]
 				if isvalid(instant) then
 					instant.Enable = not ready
 					instant.ButtonComponent.Enable = not ready
-						and ((view.Snapshot.wallet or {}).scout_instant_ticket or 0) > 0
+						and ((snapshot.wallet or {}).scout_instant_ticket or 0) > 0
 				end
 			end
 		end
@@ -243,24 +268,26 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportPresentScoutReveal(string sessionKey, table reveal, integer requestSerial, boolean loaded)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-
 		-- Reveals only the latest fully cached recruit and never exposes a partially dressed avatar.
-		if requestSerial ~= view.ScoutRevealSerial or not view.ScreenRoot.Enable then
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local revealAvatarEntity = context.ScoutRevealAvatarEntity
+		local revealStatsEntity = context.ScoutRevealStatsEntity
+		local revealOverlayEntity = context.ScoutRevealOverlayEntity
+		if requestSerial ~= context.GetScoutRevealSerial() or not context.ScreenRootEnabled() then
 			return
 		end
-		if view._T.scoutRevealFinished == requestSerial then return end
-		view._T.scoutRevealFinished = requestSerial
-		if view.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(view.ScoutRevealTimerId) end
-		view.ScoutRevealTimerId = 0
-		view.ScoutRevealOverlayEntity.Enable = true
-		if isvalid(view.ScoutRevealStatsEntity) then view.ScoutRevealStatsEntity.Enable = false end
-		if isvalid(view.ScoutRevealAvatarEntity) then
-			view.ScoutRevealAvatarEntity.Enable = false
-			if loaded then _AvatarAppearanceUILogic:Apply(view.ScoutRevealAvatarEntity, reveal.appearance) end
+		if context.GetRevealFinished() == requestSerial then return end
+		context.SetRevealFinished(requestSerial)
+		if context.GetScoutRevealTimerId() > 0 then _TimerService:ClearTimer(context.GetScoutRevealTimerId()) end
+		context.SetScoutRevealTimerId(0)
+		revealOverlayEntity.Enable = true
+		if isvalid(revealStatsEntity) then revealStatsEntity.Enable = false end
+		if isvalid(revealAvatarEntity) then
+			revealAvatarEntity.Enable = false
+			if loaded then _AvatarAppearanceUILogic:Apply(revealAvatarEntity, reveal.appearance) end
 		end
-		if requestSerial ~= view.ScoutRevealSerial or not view.ScreenRoot.Enable then return end
+		if requestSerial ~= context.GetScoutRevealSerial() or not context.ScreenRootEnabled() then return end
 		local stats = reveal.stats or {}
 		local rawName = reveal.baseName or reveal.displayName or _PresentationCopyCatalogLogic:Text("ui.facility.009")
 		local tag = reveal.personalityTag or ""
@@ -283,77 +310,27 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 				.. "]",
 			_PresentationCopyCatalogLogic:Text("ui.facility.016") .. tostring(reveal.uniqueSkillLevel or 1)
 		}
-		if isvalid(view.ScoutRevealStatsEntity) then
-			view.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = table.concat(lines, "\n")
+		if isvalid(revealStatsEntity) then
+			revealStatsEntity.TextGUIRendererComponent.Text = table.concat(lines, "\n")
 		end
 		local settleSeconds = loaded and _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_REVEAL_SETTLE_SECONDS") or 0
-		view.ScoutRevealTimerId = _TimerService:SetTimerOnce(function()
+		context.SetScoutRevealTimerId(_TimerService:SetTimerOnce(function()
 			-- Exposes the identity and abilities together after costume application has settled.
-			if requestSerial ~= view.ScoutRevealSerial or not view.ScreenRoot.Enable then return end
-			view.ScoutRevealTimerId = 0
-			local ready = loaded and isvalid(view.ScoutRevealAvatarEntity)
-				and _AvatarAppearanceUILogic:IsApplied(view.ScoutRevealAvatarEntity, reveal.appearance)
-			if isvalid(view.ScoutRevealAvatarEntity) then view.ScoutRevealAvatarEntity.Enable = ready end
-			if isvalid(view.ScoutRevealStatsEntity) then
-				view.ScoutRevealStatsEntity.Enable = true
-				_UIPresentationMotionLogic:Play(view.ScoutRevealStatsEntity, "POP_IN")
-				if ready then _UIPresentationMotionLogic:Play(view.ScoutRevealAvatarEntity, "POP_IN") end
-					if not ready then view.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = view.ScoutRevealStatsEntity.TextGUIRendererComponent.Text
+			if requestSerial ~= context.GetScoutRevealSerial() or not context.ScreenRootEnabled() then return end
+			context.SetScoutRevealTimerId(0)
+			local ready = loaded and isvalid(revealAvatarEntity)
+				and _AvatarAppearanceUILogic:IsApplied(revealAvatarEntity, reveal.appearance)
+			if isvalid(revealAvatarEntity) then revealAvatarEntity.Enable = ready end
+			if isvalid(revealStatsEntity) then
+				revealStatsEntity.Enable = true
+				_UIPresentationMotionLogic:Play(revealStatsEntity, "POP_IN")
+				if ready then _UIPresentationMotionLogic:Play(revealAvatarEntity, "POP_IN") end
+					if not ready then revealStatsEntity.TextGUIRendererComponent.Text = revealStatsEntity.TextGUIRendererComponent.Text
 						.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.facility.scout_avatar_failed") end
 			end
 			log("DE-SCOUT REVEAL_READY character=" .. tostring(reveal.characterId or "") .. " avatar=" .. tostring(ready))
-		end, math.max(0.01, settleSeconds))
+		end, math.max(0.01, settleSeconds)))
 		log("DE-SCOUT REVEAL_OPEN character=" .. tostring(reveal.characterId or "") .. " name=" .. name)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SupportOnBeginPlay(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-
-		-- Binds facility controls and keeps the reveal avatar covered until its appearance is assembled.
-		view.Handlers = {}
-		view.CharacterIds = {}
-		view.ScoutSlotActionEntities = {}
-		view.ScoutSlotInstantEntities = {}
-		view.ScoutSlotStatusEntities = {}
-		view.ScoutJobsBySlot = {}
-		view:BindScoutRuntimeUI()
-		if isvalid(view.ScoutRevealAvatarEntity) then
-			view.ScoutRevealAvatarEntity.Enable = false
-		end
-		log("DE-SCOUT UI_READY slots=3")
-		view.Handlers.close = _UIScreenStateLogic:BindClick(view.Handlers, view.CloseButton.Entity, function()
-			if view.OpenMode == "SCOUT" then view:Close() else _UIScreenDismissLogic:Back() end
-		end)
-		view.Handlers.scoutUpgrade = _UIScreenStateLogic:BindClick(view.Handlers, view.ScoutUpgradeButton.Entity,
-			function()
-				-- Invokes Upgrade with the value captured for this button.
-				view:Upgrade("scout")
-			end)
-		view.Handlers.clinicUpgrade = _UIScreenStateLogic:BindClick(view.Handlers, view.ClinicUpgradeButton.Entity,
-			function()
-				-- Invokes Upgrade with the value captured for this button.
-				view:Upgrade("clinic")
-			end)
-		view.Handlers.rules = _UIScreenStateLogic:BindClick(view.Handlers, view.AcademyUpgradeButton.Entity,
-			view.CycleScoutPreference)
-		if isvalid(view.PromotionSpeedButton) and isvalid(view.PromotionSpeedButton.Entity) then
-			view.Handlers.promotionSpeed = _UIScreenStateLogic:BindClick(view.Handlers,
-				view.PromotionSpeedButton.Entity, view.AccelerateActiveJob)
-		end
-		view.Handlers.selectCharacter = _UIScreenStateLogic:BindClick(view.Handlers, view.SelectCharacterButton.Entity,
-			view.SelectNextCharacter)
-		if isvalid(view.ClaimButton) and isvalid(view.ClaimButton.Entity) then
-			view.Handlers.claim = _UIScreenStateLogic:BindClick(view.Handlers, view.ClaimButton.Entity, view.ClaimReady)
-		end
-		view.Handlers.cancel = _UIScreenStateLogic:BindClick(view.Handlers, view.CancelButton.Entity, view.CancelActive)
-		if isvalid(view.UnassignButton) and isvalid(view.UnassignButton.Entity) then
-			view.Handlers.unassign = _UIScreenStateLogic:BindClick(view.Handlers, view.UnassignButton.Entity,
-				view.UnassignInstructor)
-		end
-		_FacilityClinicUILogic:Bind()
-		log("DE-FACILITY UI_WIRED clinicSlots=5 scoutPreference=true upgradeDialog=true")
 	end
 
 end
