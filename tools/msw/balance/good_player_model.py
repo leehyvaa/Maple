@@ -719,6 +719,7 @@ def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[s
             "expected_skill_stone_xp": 0.0,
             "expected_materials": {},
             "expected_drop_units": 0.0,
+            "expected_engraving_scrolls": 0.0,
         }
 
     kills_per_battle = observed_kills / observed_battles
@@ -750,6 +751,7 @@ def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[s
     material_units: dict[str, float] = defaultdict(float)
     skill_xp = 0.0
     drop_units = 0.0
+    engraving_scrolls = 0.0
     source_kills = 0.0
     grade_order = int(dungeon["grade_order"])
     monster_skill_xp = float(grade_exp.get("", 0))
@@ -782,6 +784,8 @@ def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[s
                     skill_xp += units * monster_skill_xp
                 elif kind == "MATERIAL" and template_id.startswith("MAT_") and "_ESSENCE" in template_id:
                     material_units[template_id] += units
+                elif kind == "CONSUMABLE" and template_id.startswith("engraving_scroll"):
+                    engraving_scrolls += units
 
     return {
         "source_kills": source_kills,
@@ -789,7 +793,30 @@ def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[s
         "expected_skill_stone_xp": skill_xp,
         "expected_materials": dict(material_units),
         "expected_drop_units": drop_units,
+        "expected_engraving_scrolls": engraving_scrolls,
     }
+
+
+def _engraving_tiers(snapshot: CatalogSnapshot) -> list[tuple[float, float]]:
+    """(probability, powerScore) per tier in rank order, as RollEngravingTier draws them."""
+    rows = sorted((row for row in snapshot.rows("EngravingRuleData")
+                   if str(row.get("enabled", "true")).lower() == "true"), key=lambda row: int(row["rank"]))
+    total = sum(int(row["probabilityBp"]) for row in rows) or 1
+    return [(int(row["probabilityBp"]) / total, float(row["powerScore"])) for row in rows]
+
+
+def _expected_drop_engraving_power(tiers: list[tuple[float, float]], rolls: float, sockets: int) -> float:
+    """Every scroll rerolls one socket and the socket keeps its best tier, so a socket that got n
+    rolls holds tier k with probability F(k)^n - F(k-1)^n. Spreading rolls evenly is the power-best use."""
+    if sockets <= 0 or rolls <= 0:
+        return 0.0
+    per_socket = rolls / sockets
+    expected, cumulative = 0.0, 0.0
+    for probability, power in tiers:
+        below = cumulative
+        cumulative = min(1.0, cumulative + probability)
+        expected += power * (cumulative ** per_socket - below ** per_socket)
+    return expected * sockets
 
 
 def _expected_run_xp(safe_exit_xp: float, observed_failure_xp: float,
@@ -1204,13 +1231,14 @@ def _daily_timeline(daily: dict[int, dict[str, Any]], horizon_days: int) -> list
         row = dict(daily.get(day) or {"day": day, "sessions": 0, "runs": 0, "play_ms": 0,
                                       "energy_bundles_purchased": 0, "crystals_spent": 0,
                                       "session_end_reason": "NO_SESSION"})
+        row.setdefault("reserve_runs", 0)
         for key, value in previous.items():
             row.setdefault(key, value)
         if row["runs"] == 0 and previous.get("bottleneck") == "PROMOTION_WAIT":
             row["bottleneck"] = "PROMOTION_WAIT"
         row["play_minutes"] = round(row.pop("play_ms") / MINUTE_MS, 3)
         previous = {key: value for key, value in row.items()
-                    if key not in {"day", "sessions", "runs", "play_minutes", "energy_bundles_purchased",
+                    if key not in {"day", "sessions", "runs", "reserve_runs", "play_minutes", "energy_bundles_purchased",
                                    "crystals_spent", "session_end_reason"}}
         result.append(row)
     return result
@@ -1380,10 +1408,43 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     grade_first_entry: dict[str, Any] = {}
     engraving_power = 0.0
 
+    # A promoting character cannot be dispatched (GetExpeditionEligibility), so without a reserve squad the
+    # account idles for the whole job; with one, a starter-strength trio keeps spending energy meanwhile.
+    reserve_rule = ev.get("reserve_squad")
+    reserve_power = None
+    reserve_runs = 0
+    # Engraving scrolls drop from monsters (MonsterDropData); weapon/armor/accessory x 3 sockets per member.
+    drop_engraving = bool(ev)
+    engraving_tiers = _engraving_tiers(snapshot) if drop_engraving else []
+    engraving_sockets = member_count * 3 * 3
+    engraving_rolls = 0.0
+
     def day_row(day_number: int) -> dict[str, Any]:
         return daily.setdefault(day_number, {"day": day_number, "sessions": 0, "runs": 0, "play_ms": 0,
                                              "energy_bundles_purchased": 0, "crystals_spent": 0,
                                              "session_end_reason": ""})
+
+    def complete_promotion(day_number: int, at_ms: int) -> None:
+        nonlocal promotion, char_level, char_exp, char_overflow, career_levelups
+        nonlocal stat_points_gained_total, skill_distribution, active_promotion_job
+        previous_rank = promotion
+        promotion += 1
+        for member in growth_members:
+            member["potential"] = min(100, int(member["potential"]) + _potential_gain(snapshot, int(member["potential"])))
+        char_level = 1
+        char_exp = char_overflow
+        char_overflow = 0.0
+        char_level, char_exp, char_overflow, overflow_levels = _apply_expected_character_xp(
+            char_level, char_exp, char_overflow, promotion, 0.0, level_curve, promotion_multipliers)
+        career_levelups += len(overflow_levels)
+        stat_points_gained_total += _apply_level_stat_points(growth_members, len(overflow_levels))
+        for resolved_level in overflow_levels:
+            skill_distribution = _advance_skill_state(snapshot, skill_distribution, promotion, resolved_level)
+        promotion_events.append({"kind": "PROMOTION_COMPLETE", "promotion_from": previous_rank,
+                                 "promotion_to": promotion, "day": day_number,
+                                 "time_ms": at_ms, "playtime_ms": playtime_ms,
+                                 "overflow_levels": overflow_levels})
+        active_promotion_job = None
 
     for day, current_time in _session_starts(scenario, profile):
         if current_time < previous_time:
@@ -1406,27 +1467,13 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
             monthly_crystals_granted += granted_monthly
         if active_promotion_job is not None:
             complete_at = int(active_promotion_job["complete_at_ms"])
-            if not _promotion_completes_before_day_end(complete_at, day_end):
-                continue
-            current_time = max(current_time, complete_at)
-            previous_rank = promotion
-            promotion += 1
-            for member in growth_members:
-                member["potential"] = min(100, int(member["potential"]) + _potential_gain(snapshot, int(member["potential"])))
-            char_level = 1
-            char_exp = char_overflow
-            char_overflow = 0.0
-            char_level, char_exp, char_overflow, overflow_levels = _apply_expected_character_xp(
-                char_level, char_exp, char_overflow, promotion, 0.0, level_curve, promotion_multipliers)
-            career_levelups += len(overflow_levels)
-            stat_points_gained_total += _apply_level_stat_points(growth_members, len(overflow_levels))
-            for resolved_level in overflow_levels:
-                skill_distribution = _advance_skill_state(snapshot, skill_distribution, promotion, resolved_level)
-            promotion_events.append({"kind": "PROMOTION_COMPLETE", "promotion_from": previous_rank,
-                                     "promotion_to": promotion, "day": day + 1,
-                                     "time_ms": current_time, "playtime_ms": playtime_ms,
-                                     "overflow_levels": overflow_levels})
-            active_promotion_job = None
+            if complete_at <= current_time:
+                complete_promotion(day + 1, current_time)
+            elif reserve_rule is None:
+                if not _promotion_completes_before_day_end(complete_at, day_end):
+                    continue
+                current_time = complete_at
+                complete_promotion(day + 1, current_time)
         elapsed = max(0, current_time - previous_time)
         if energy < energy_cap:
             recharge_credit_ms += elapsed
@@ -1475,13 +1522,25 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     today["crystals_spent"] += bundles * int(purchase_cost)
                     recharge_credit_ms = 0
 
+                if active_promotion_job is not None and current_time >= int(active_promotion_job["complete_at_ms"]):
+                    complete_promotion(day + 1, current_time)
                 # Level and gear power use the same source units as product matching power.
                 stat_power = power_context["base_stat_power"] + stat_points_gained_total * 10
                 slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
-                engraving_power = _engraving_power(snapshot, engraving, day + 1)
+                engraving_power = max(_engraving_power(snapshot, engraving, day + 1),
+                                      _expected_drop_engraving_power(engraving_tiers, engraving_rolls, engraving_sockets))
                 party_power = (stat_power + _unique_power(snapshot, promotion, member_count)
                                + slot_skill_power + equipment_power + engraving_power)
+                if reserve_power is None:
+                    # The reserve trio is scouted at starter strength: the main party's power before any growth.
+                    reserve_power = party_power * float(reserve_rule.get("power_ratio", 1.0)) if reserve_rule else 0.0
+                main_power = party_power
+                reserve_run = active_promotion_job is not None
+                if reserve_run:
+                    party_power = reserve_power
                 dungeon_reason = "HIGHEST_RECOMMENDED_POWER" if not _has_clear_gate(ev) else "HIGHEST_MEETING_CLEAR_RATE"
+                if reserve_run:
+                    dungeon_reason = "RESERVE_SQUAD_DURING_PROMOTION"
                 dungeon = _choose_dungeon_by_clear(dungeons, party_power, ev, min_clear)
                 if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
                     promotion_job = promotion_jobs.get(promotion)
@@ -1548,13 +1607,17 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 run_xp = _expected_run_xp(safe_xp, unsafe_xp, run_escape_probability)
                 run_retention_factor = (run_escape_probability
                                         + (1.0 - run_escape_probability) * (mean_retained_bp / 10000.0))
-                expected_xp_total += run_xp
-
-                # Every participating member receives the same expected settlement XP.
-                # Growth uses the authored promotion multiplier and Lv10 overflow contract.
-                char_level, char_exp, char_overflow, gained_levels = _apply_expected_character_xp(
-                    char_level, char_exp, char_overflow, promotion, run_xp,
-                    level_curve, promotion_multipliers)
+                gained_levels = []
+                if reserve_run:
+                    # Reserve members level on their own; the main party's growth is untouched (conservative).
+                    reserve_runs += 1
+                else:
+                    expected_xp_total += run_xp
+                    # Every participating member receives the same expected settlement XP.
+                    # Growth uses the authored promotion multiplier and Lv10 overflow contract.
+                    char_level, char_exp, char_overflow, gained_levels = _apply_expected_character_xp(
+                        char_level, char_exp, char_overflow, promotion, run_xp,
+                        level_curve, promotion_multipliers)
                 career_levelups += len(gained_levels)
                 stat_points_gained_total += _apply_level_stat_points(growth_members, len(gained_levels))
                 for resolved_level in gained_levels:
@@ -1591,6 +1654,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
 
                 for resource_id, full_retention_units in loot_projection["expected_materials"].items():
                     materials[resource_id] += full_retention_units * run_retention_factor
+                if drop_engraving:
+                    engraving_rolls += loot_projection["expected_engraving_scrolls"] * run_retention_factor
 
                 target_mana_gold = sum(target_mana_resources.get(resource_id, 0.0) * rate
                                        for resource_id, rate in mana_rates.items())
@@ -1673,17 +1738,19 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     "run_minutes": round(run_ms / MINUTE_MS, 3),
                     "engraving_power": round(engraving_power, 3),
                     "energy_bundles_purchased_total": energy_bundles_purchased,
+                    "squad": "RESERVE" if reserve_run else "MAIN",
                 })
                 current_time += run_ms
                 playtime_ms += run_ms
                 today["runs"] += 1
+                today["reserve_runs"] = today.get("reserve_runs", 0) + (1 if reserve_run else 0)
                 today["play_ms"] += run_ms
-                frontier = _choose_dungeon_by_clear(dungeons, party_power, ev, min_clear)
+                frontier = _choose_dungeon_by_clear(dungeons, main_power, ev, min_clear)
                 today.update({
-                    "party_power": round(party_power, 3), "frontier_dungeon_id": frontier["dungeon_id"],
+                    "party_power": round(main_power, 3), "frontier_dungeon_id": frontier["dungeon_id"],
                     "frontier_recommended_power": frontier["recommended_power"],
-                    "frontier_clear_rate": (None if _dungeon_clear_rate(ev, frontier, party_power) is None
-                                            else round(_dungeon_clear_rate(ev, frontier, party_power), 4)),
+                    "frontier_clear_rate": (None if _dungeon_clear_rate(ev, frontier, main_power) is None
+                                            else round(_dungeon_clear_rate(ev, frontier, main_power), 4)),
                     "character_level": char_level, "promotion": promotion,
                     "expedition_level": account_level, "gold": round(gold, 3), "crystals": crystals,
                     "energy_end": energy,
@@ -1692,10 +1759,10 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                         promotion_active=active_promotion_job is not None,
                         promotion_job=promotion_jobs.get(promotion), gold=gold, materials=materials,
                         member_count=member_count, dungeons=dungeons, frontier=frontier,
-                        is_material_eligible=lambda row, power=party_power: _dungeon_is_eligible(
+                        is_material_eligible=lambda row, power=main_power: _dungeon_is_eligible(
                             ev, row, power, material_min_clear)),
                 })
-                if active_promotion_job is not None:
+                if active_promotion_job is not None and reserve_rule is None:
                     today["session_end_reason"] = "PROMOTION_STARTED"
                 # Natural regeneration continues while the player is actively running expeditions.
                 if energy < energy_cap:
@@ -1707,7 +1774,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                         if energy >= energy_cap:
                             recharge_credit_ms = 0
                 previous_time = current_time
-                if active_promotion_job is not None:
+                if active_promotion_job is not None and reserve_rule is None:
                     break
 
     final_slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
@@ -1734,6 +1801,9 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                                              / max(1, len(rows)), 4),
         "session_end_reasons": {reason: sum(1 for row in played_days if row["session_end_reason"] == reason)
                                 for reason in sorted({row["session_end_reason"] for row in played_days})},
+        "drop_engraving_scrolls": round(engraving_rolls, 3) if drop_engraving else None,
+        "reserve_squad_runs": reserve_runs if reserve_rule else None,
+        "reserve_squad_power": round(reserve_power, 3) if reserve_rule and reserve_power else None,
         "energy_bundles_purchased": energy_bundles_purchased,
         "purchase_crystals_spent": purchase_crystals_spent,
         "crystal_income_total": crystal_income_total,
@@ -1753,7 +1823,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         "mean_observed_failure_xp": mean_failure_xp, "reference_mean_safe_exit_xp": mean_safe_xp,
         "mean_expected_xp_per_run": round(
             _expected_run_xp(mean_safe_xp, mean_failure_xp, safe_escape_probability), 6),
-        "projected_mean_expected_xp_per_run": round(expected_xp_total / run_count, 6) if run_count else 0.0,
+        "projected_mean_expected_xp_per_run": (round(expected_xp_total / (run_count - reserve_runs), 6)
+                                               if run_count > reserve_runs else 0.0),
         "mean_monster_battles": mean_battles,
         "mean_full_reward_battles": round(mean_full_reward_battles, 6),
         "mean_repeat_battles": round(mean_repeat_battles, 6),

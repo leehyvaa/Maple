@@ -26,7 +26,7 @@ class PublicPowerSeparationTests(unittest.TestCase):
         self.host.verify()
 
     def equipment_score(self, slot, level):
-        return self.host.call("SkillGrowthRuleCatalogLogic", "GetEquipmentDisplayScore", slot, level)
+        return self.host.call("SkillGrowthRuleCatalogLogic", "GetEquipmentSlotLevelScore", slot, level)
 
     def test_all_equipment_templates_use_their_level_not_individual_power(self):
         rows = self.host.rows("EquipmentCatalogData")

@@ -24,7 +24,7 @@ PROFILE_KEYS = {"id", "description", "login_windows", "monthly_pass", "initial_c
                 "ev_model"}
 EV_GRADES = {"LOW", "MID", "HIGH", "TOP"}
 EV_ROOT_KEYS = {"evidence", "clear_curve", "escape_model", "min_clear_rate", "material_min_clear_rate", "run_minutes_by_grade",
-                "plateau_days", "plateau_power_pct", "expedition_level_milestones"}
+                "plateau_days", "plateau_power_pct", "expedition_level_milestones", "reserve_squad"}
 EV_PROFILE_KEYS = {"reference_profile_id", "daily_play_minutes", "energy_purchase_bundles_per_day",
                    "daily_crystal_income", "min_clear_rate", "engraving", "escape_base", "monthly_pass_renew"}
 
@@ -85,6 +85,11 @@ def _validate_ev_root(value: Any) -> None:
             _curve(curve.get("default"), f"win_curves.{role}.default")
             for grade, points in _object(curve.get("by_grade", {}), f"win_curves.{role}.by_grade", EV_GRADES).items():
                 _curve(points, f"win_curves.{role}.by_grade.{grade}")
+    if "reserve_squad" in ev:
+        reserve = _object(ev["reserve_squad"], "ev_model.reserve_squad", {"power_ratio", "evidence"})
+        if not isinstance(reserve.get("evidence"), str) or not reserve["evidence"].strip():
+            raise InputError("ev_model.reserve_squad.evidence must say why a second squad is available")
+        _finite(reserve.get("power_ratio", 1), "ev_model.reserve_squad.power_ratio", 0.01, 10)
     for field in ("min_clear_rate", "material_min_clear_rate"):
         if field in ev:
             _finite(ev[field], f"ev_model.{field}", 0, 1)

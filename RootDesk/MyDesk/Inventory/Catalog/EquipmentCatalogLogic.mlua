@@ -338,7 +338,7 @@ script EquipmentCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildInventoryItem(string instanceId, string templateId, boolean accountBound)
-		-- Builds inventory item from validated input without changing authority.
+		-- Builds current effects with the canonical slot-level mean, never a saved individual score.
 		local entry = self:Get(templateId)
 		if entry == nil then
 			return nil
@@ -396,7 +396,7 @@ script EquipmentCatalogLogic extends Logic
 		return {
 			itemInstanceId = instanceId, templateId = entry.id, kind = "EQUIPMENT", slot = entry.slot,
 			minLevel = 1, equipmentLevel = entry.level,
-			powerScore = _SkillGrowthRuleCatalogLogic:GetEquipmentDisplayScore(entry.slot, entry.level), locked = false,
+			powerScore = _SkillGrowthRuleCatalogLogic:GetEquipmentSlotLevelScore(entry.slot, entry.level), locked = false,
 			boundCharacterId = "", accountBound = accountBound == true, decomposable = accountBound ~= true,
 			engraving = nil, bonuses = bonuses
 		}

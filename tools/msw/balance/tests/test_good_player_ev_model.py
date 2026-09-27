@@ -10,6 +10,7 @@ from tools.msw.balance.good_player_model import (
     _choose_dungeon_by_clear,
     _daily_timeline,
     _dungeon_clear_rate,
+    _expected_drop_engraving_power,
     _expedition_required_xp,
     _interpolate_curve,
     _plateaus,
@@ -101,6 +102,25 @@ class EscapeModelTests(unittest.TestCase):
         _validate_ev_root({"evidence": "x", "escape_model": model})
         with self.assertRaises(InputError):
             _validate_ev_root({"evidence": "x", "escape_model": dict(model, loss_failure_curve=[[0.5, 0.2], [1.0, 0.9]])})
+
+
+class DropEngravingTests(unittest.TestCase):
+    def test_socket_keeps_best_tier_of_its_rolls(self) -> None:
+        tiers = [(0.5, 10.0), (0.5, 30.0)]
+        self.assertEqual(_expected_drop_engraving_power(tiers, 0, 3), 0.0)
+        # One roll per socket: mean tier power.
+        self.assertAlmostEqual(_expected_drop_engraving_power(tiers, 3, 3), 60.0)
+        # Two rolls per socket: T2 unless both miss (0.25).
+        self.assertAlmostEqual(_expected_drop_engraving_power(tiers, 2, 1), 0.25 * 10 + 0.75 * 30)
+
+
+class ReserveSquadSchemaTests(unittest.TestCase):
+    def test_reserve_squad_requires_evidence_and_positive_ratio(self) -> None:
+        _validate_ev_root({"evidence": "x", "reserve_squad": {"power_ratio": 0.9, "evidence": "scouts"}})
+        with self.assertRaises(InputError):
+            _validate_ev_root({"evidence": "x", "reserve_squad": {"power_ratio": 0.9}})
+        with self.assertRaises(InputError):
+            _validate_ev_root({"evidence": "x", "reserve_squad": {"power_ratio": 0, "evidence": "scouts"}})
 
 
 class TimeAndPlateauTests(unittest.TestCase):

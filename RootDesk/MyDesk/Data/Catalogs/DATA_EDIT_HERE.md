@@ -2,15 +2,17 @@
 
 ### 아이템 총가치·스킬 실측 수치 보정 (2026-09-27, 진행 중)
 
-장비 정본은 `EquipmentCatalogData.csv`다. **장비는 수학 총예산 우선·전투 시뮬레이션 참고, 스킬은 실전 단독70%·시너지30%**로 분리한다. 이전5차에서장비64종효과를조정한뒤,최신 `theme-display-round-06`에서는테마6종효과를추가조정하고공개총점용72종캐시를레벨기준으로바꿨다. 총예산에서운·6종스탯의탐험효과·보급·정보·보상·부상등을먼저차감하되테마전용은같은비용에2배가치를허용한다. 정본과영수증은 `SimulationReports/item-skill-balance-20260927/APPLIED_CHANGES_KO.md`,재개상태는 `Docs/plan/Item_Skill_Balance_Execution_20260927.md`를따른다. ID·별칭·레벨·드롭·사거리·공격주기는보존했다. `master/equipment.json`은과거reference이므로현재CSV를덮어쓰지않는다. 내부수학값·실측pp·프론트점수는서로다른값이다.
+장비 정본은 `EquipmentCatalogData.csv`다. **장비는 수학 총예산 우선·전투 시뮬레이션 참고, 스킬은 실전 단독 70%·시너지 30%**로 분리한다. 5차 장비 64종 효과와 6차 테마 6종 효과를 거쳐, 7차에는 유틸 포함 슬롯·레벨 평균 30행과 72개 캐시를 반영했다. 8차는 전설 7종의 실제 스킬 수치 보정이며 장비 효과는 보존한다. 총예산에서 운·6종 스탯의 탐험 효과·보급·정보·보상·부상 등의 가치를 먼저 차감하되 테마 전용은 같은 비용에 2배 가치를 허용한다. 정본과 영수증은 `SimulationReports/item-skill-balance-20260927/APPLIED_CHANGES_KO.md`, 재개 상태는 `Docs/plan/Item_Skill_Balance_Execution_20260927.md`를 따른다. ID·별칭·레벨·드롭·사거리·공격 주기는 보존했다. `master/equipment.json`은 과거 참조이므로 현재 CSV를 덮어쓰지 않는다. 내부 수학값·실측 pp·프론트 점수는 서로 다른 값이다.
 
 보유 장비의 기본 효과는 `EquipmentCatalogLogic.ProjectCurrentItem`이 현재 정본으로 읽기 전용 투영한다. 저장된 예전 기본 `bonuses`/`powerScore`를 정본으로 삼지 않으며 각인·잠금·장착 식별자는 보존한다. 탐험 장신구는 탐험 효과의 추정 가치를 먼저 차감한 잔여 예산에만 `MAX_HP_FLAT`을 추가할 수 있다. 모든 탐험 장신구에 HP를 일괄 추가하거나 VIT로 탐험 효과까지 중복 강화하지 않는다.
 
-**2026-09-27 추가 결정:** 내부 전투 가치와 프론트 전투력은 별개다. `powerScore`와 `EquipmentData.power`는 `SkillPowerScoreData.EQUIPMENT_LEVEL`의레벨 점수(현재Lv×25)로 동기화하며, 런타임은 저장된 개별점수 대신 카탈로그 레벨로 다시 계산한다. 같은 레벨 장비는 슬롯/유틸과 무관하게 같은 공개총점 기여를 가진다. 보급 주머니도Lv1점수25이며HP 없이보급+3을 유지한다. 개별 장비·스킬의 내부점수는 프론트에 표기하지 않는다. 스탯은기존10점, 스킬은등급별20/40/80/150/260점이다.
+**2026-09-27 최신 결정:** 장비1.2배·스킬1.5배 실제 성장을 우선하고, 유틸 포함 내부 총가치의 집단 평균을 정수 반올림한 값을 프론트에 합산한다. `SkillPowerScoreData.EQUIPMENT_<SLOT>_LEVEL` 각1~10행이 장비 표시 정본이다. 기존Lv×25는 폐기했고 슬롯별 절대 예산을 보존한다. `power_display_calibration`은72종 전체 평균·반올림·개별±20%를 검증한 뒤 점수표와두캐시CSV를 함께 발행한다. 현재 최대편차약8.10%,보급주머니는전투HP없이보급+3을유지하며장신구Lv1평균8점을더한다. 개별장비/스킬평가값은표시하지않고프론트부상보정만제거했다. 실제HP/공격력과내부매칭의부상처리는유지한다. 스킬표시는전체실측평균/성장검증없이장비수학값으로대체하지않는다.
 
 내부 예산은 `전투 + 범용 유틸 + 적용테마 전용 유틸/2`로 계산하여 같은예약에 전용유틸2배를 허용한다. 빈도20% 할인은 더 이상 중복 적용하지 않는다. 이번에는테마6종 효과만 조정했고 나머지는 보존했다. 등반 부적은VIT를제거하고협곡이동보급−1·HP11로,불씨/서리부적은HP11로반영했다. 광부의부적채광1.54%·행운길의관HP7은유지했다. 최신 근거는 `SimulationReports/item-skill-balance-20260927/theme-display-round-06/`이며,이전5차표시/빈도정책은이력이다.
 
 슬롯 스킬 실제 부분 반영은 `master/monster_skills.json`의 버섯 드롭킥 `coefficientBp` 11000→13243, 쇠약 포자 9500→6251이다. Lv1 설명을 같이 수정하고 공식 `generate_monster_skills.cjs --publish`로 `MonsterSkillData.csv`를 생성했다. 이어서 생성기 `--check`와 master manifest hash `--check`가 통과했다. 두 스킬을 공유하는 몬스터의 하급 전투 영향도 별도 측정했으며, 난이도 불변 또는 전체 성장률 달성으로 해석하지 않는다.
+
+8차추가반영: `mon_fire_pyrope`의healBp5000/thresholdBp5500, `invader_g4_scout`의healBp3500/shieldBp1800/thresholdBp5000, `mon_thanatos`의coefficientBp20000, `invader_g4_elite`13000, `invader_g4_raider`/`mon_cyti`19000, `mon_blue_centaur`12000. 전체ID는`skill_monster_`접두사다.7종의설명과정본을같이바꾸고공식생성·master해시를갱신했다. 생성물만따로편집하지않는다. 두회복패시브의전투당1회/숙련도회복50%·보호막30%상한은유지한다. 전설평균과편차는개선됐으나전체스킬1.5배및프론트평균교정은미완료다. 공유몬스터의난도상승·포화표본·시너지미재현은 `SimulationReports/item-skill-balance-20260927/skill-grade-round-08/REPORT_KO.md`에분리해기록했다.
 
 몬스터 패시브 선택 필드 `storeRateBp`/`storeCapBp`(미작성 기본값 2000/6000), `curseBp`/`curseSec`(1500/3초), `chaseSec`(3초)는 실제 효과에 연결되어 있다. 기존 상한을 유지하고 `parameters`와 Lv1 설명을 함께 바꾼다. `LOW_SLOW_RESIST`는 `thresholdBp`를 사용한다. 누적 고유 단계는 해당 행 한 번만 적용하며 하위 단계 효과를 추가 실행하지 않는다. 호스트 검증과 실제 Maker 검증은 별도로 기록한다.
 

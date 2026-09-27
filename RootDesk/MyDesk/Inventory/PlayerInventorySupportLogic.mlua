@@ -875,7 +875,7 @@ script PlayerInventorySupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildEquippedCombatBonuses(table data, string characterId, any inventory)
-		-- Aggregates equipped-item combat bonuses from decoded inventory data.
+		-- Aggregates current effects and slot-level public means; socket budgets remain separate.
 		local inventoryHandle = inventory
 		local result = {
 			attack = 0, magic = 0, maxHp = 0, defense = 0, resist = 0,
@@ -924,7 +924,7 @@ script PlayerInventorySupportLogic extends Logic
 				result.precisionHitBp += bonuses.precisionHitBp or 0
 				-- Same equipment level contributes the same public score, even for
 				-- a utility-only item or an old saved individual-score cache.
-				result.powerScore += _SkillGrowthRuleCatalogLogic:GetEquipmentDisplayScore(item.slot, item.equipmentLevel or 1)
+				result.powerScore += _SkillGrowthRuleCatalogLogic:GetEquipmentSlotLevelScore(item.slot, item.equipmentLevel or 1)
 				local entry = { slot = item.slot or "", level = item.equipmentLevel or 1 }
 				table.insert(result.equipmentEntries, entry)
 				table.insert(result.scoutEntries, entry)

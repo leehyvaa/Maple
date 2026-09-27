@@ -145,6 +145,10 @@ def main():
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument("--work", required=True, type=Path)
     parser.add_argument("--kind", choices=("all", "slot", "unique"), default="all")
+    parser.add_argument("--tiers", type=int, choices=range(1, 6), nargs="+",
+                        help="Measure complete selected grades; never a handpicked subset of IDs")
+    parser.add_argument("--comparison-round", type=Path,
+                        help="Reuse a candidate round's frozen source and seed partitions for unchanged grade references")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--seed-salt", type=int, default=202609272701)
     args = parser.parse_args()
@@ -152,21 +156,47 @@ def main():
     if work.is_relative_to(root) or root.is_relative_to(work) or not 1 <= args.workers <= 8:
         raise SystemExit("External working folder and 1-8 workers required")
     source = work / "input"
-    hashes = freeze_source(root, source)
-    seeds = seed_partition({"seed_salt": args.seed_salt, "development_count": 8,
-                            "validation_count": 24, "auxiliary_count": 6})
+    comparison = None
+    input_root = root
+    if args.comparison_round:
+        comparison_path = args.comparison_round.resolve()
+        comparison = json.loads((comparison_path / "round-manifest.json").read_text(encoding="utf-8"))
+        input_root = comparison_path / "input"
+        seeds = comparison["seeds"]
+        expected_seeds = seed_partition(comparison["plan"])
+        if seeds != expected_seeds:
+            raise ValueError("Comparison seed partitions no longer match the pinned plan")
+    else:
+        seeds = seed_partition({"seed_salt": args.seed_salt, "development_count": 8,
+                                "validation_count": 24, "auxiliary_count": 6})
+    hashes = freeze_source(input_root, source)
+    if comparison is not None:
+        pinned = json.loads((input_root / "snapshot-manifest.json").read_text(encoding="utf-8"))["files"]
+        if hashes != pinned:
+            raise ValueError("Grade reference does not match the candidate round's frozen source")
     tools = ("power_skill_survey.py", "power_balance.py", "power_balance_measure.py", "power_balance_design.py",
              "power_host.py", "power_calibration_host.py", "power_sampling.py")
     manifest = {"source_hash": digest(hashes), "seeds": seeds, "kind": args.kind,
                 "policy_hashes": {n: hashlib.sha256(Path(__file__).with_name(n).read_bytes()).hexdigest() for n in tools}}
+    if args.tiers:
+        manifest["tiers"] = sorted(set(args.tiers))
+    if comparison is not None:
+        manifest["comparison_round_identity"] = comparison["identity"]
     identity = digest(manifest)
     path = work / "survey-manifest.json"
     if path.exists() and json.loads(path.read_text(encoding="utf-8"))["identity"] != identity:
         raise SystemExit("Survey inputs changed; choose a new work directory")
     save(path, {"identity": identity, **manifest})
     initialize(source, work, identity, seeds)
-    targets = [t for t in STATE["targets"].values() if args.kind == "all" or t["kind"] == args.kind]
-    save(work / "reference-population.json", {"opponents": engine.METER.reference_specs, "threats": engine.METER.threats})
+    targets = [t for t in STATE["targets"].values()
+               if (args.kind == "all" or t["kind"] == args.kind)
+               and (not args.tiers or t["tier"] in args.tiers)]
+    population = {"opponents": engine.METER.reference_specs, "threats": engine.METER.threats}
+    if comparison is not None:
+        pinned_population = json.loads((comparison_path / "reference-population.json").read_text(encoding="utf-8"))
+        if population != pinned_population:
+            raise ValueError("Different opponents/supports cannot be combined into a grade growth ratio")
+    save(work / "reference-population.json", population)
     reference = stat_reference()
     engine.METER.close()
     print(json.dumps({"stat_pp_per_point": reference["measured_pp_per_stat"],
