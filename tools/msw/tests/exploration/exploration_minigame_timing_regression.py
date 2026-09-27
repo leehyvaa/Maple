@@ -49,7 +49,10 @@ class MiniGameTimingRegression(unittest.TestCase):
                     MiniGameActionButton={Enable=true},MiniGameScore={},
                     LockNeedle={UITransformComponent={}},MiningNeedle={UITransformComponent={}}}
                 _ManualExplorationUILogic=v
-                _ManualExplorationMiniGameTimingLogic:Begin()
+                _ManualExplorationViewRegistryLogic:RegisterView('default',v)
+                _ManualExplorationMiniGameTimingLogic:Begin(function(score)
+                    _ManualExplorationMiniGameControllerLogic:CompleteMiniGame(v, score)
+                end)
                 return v
             end
             function advance(seconds)
@@ -58,8 +61,50 @@ class MiniGameTimingRegression(unittest.TestCase):
             end
         ''')
         self.h.load_class("ManualExplorationMiniGameMotionLogic", {"ScoreNeedle"})
+        self.h.load_class("ManualExplorationViewRegistryLogic")
         self.h.load_class("ManualExplorationMiniGameTimingLogic")
         self.h.load_class("MiniGameTestUILogic", {"Complete"})
+
+    def test_completion_callback_is_one_shot_and_rejects_changed_owner(self):
+        self.h.load_class("ManualExplorationMiniGameControllerLogic", {"CreateCompletionCallback"})
+        self.lua.execute('''
+            local owner = _ManualExplorationMiniGameControllerLogic
+            local calls = {}
+            owner.CompleteMiniGame = function(_, v, score) table.insert(calls, score) end
+            local view = {SessionActive=true, MiniGameKind='MINING',
+                ActiveActivity={activityToken='active'}}
+            local once = owner:CreateCompletionCallback(view)
+            once(83); once(99)
+            assert(#calls==1 and calls[1]==83)
+            local stale = owner:CreateCompletionCallback(view)
+            view.ActiveActivity.activityToken='new'
+            stale(100); assert(#calls==1)
+            local wrongKind = owner:CreateCompletionCallback(view)
+            view.MiniGameKind='LOCKPICK'
+            wrongKind(100); assert(#calls==1)
+            local closed = owner:CreateCompletionCallback(view)
+            view.SessionActive=false
+            closed(100); assert(#calls==1)
+            view.SessionActive=true
+            view.ActiveActivity=nil
+            closed(100); assert(#calls==1)
+        ''')
+
+    def test_hazard_completion_consumes_callback_before_reentry(self):
+        self.h.load_class("ManualExplorationMiniGameHazardLogic", {"Complete"})
+        self.lua.execute('''
+            _ManualExplorationMiniGameControllerLogic=nil
+            local hazard = _ManualExplorationMiniGameHazardLogic
+            local calls = 0
+            local state = {}
+            state.onCompleted = function(score)
+                calls=calls+1
+                assert(score==83 and state.onCompleted==nil)
+                hazard:Complete(state,99)
+            end
+            hazard:Complete(state,83); hazard:Complete(state,99)
+            assert(calls==1 and state.onCompleted==nil)
+        ''')
 
     def test_lock_wrap_and_target_boundaries(self):
         self.lua.execute('''

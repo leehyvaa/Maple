@@ -104,7 +104,7 @@ def _response_meta(dto: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _run_and_capture_authored_live(dispatch: dict[str, Any], max_commands: int) -> tuple[dict[str, Any], Any]:
+def _run_and_capture_authored_live(dispatch: dict[str, Any], max_commands: int | None) -> tuple[dict[str, Any], Any]:
     """Retain the exact Lua case used by worker1's authored live helper."""
     holder: dict[str, Any] = {}
     original = authored.cycle_probe.prepare_cycle
@@ -127,7 +127,7 @@ def _run_and_capture_authored_live(dispatch: dict[str, Any], max_commands: int) 
     return live, case
 
 
-def _capture_authored_finished(max_commands: int = 192,
+def _capture_authored_finished(max_commands: int | None = 192,
                                corpus: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any], Any, dict[str, Any]]:
     """Run the existing authored path from one exact pre-dispatch account corpus."""
     if corpus is None:
@@ -903,7 +903,7 @@ def _json_diff_paths(left: Any, right: Any, path: str = "$", limit: int = 24) ->
 
 
 def measure_connected_settlement(
-        account_corpus: dict[str, Any] | None = None, *, max_commands: int = 192,
+        account_corpus: dict[str, Any] | None = None, *, max_commands: int | None = 192,
         supplied_front: tuple[dict[str, Any], dict[str, Any], Any] | None = None,
         include_diagnostics: bool = True) -> dict[str, Any]:
     if type(include_diagnostics) is not bool:

@@ -33,7 +33,7 @@ def journal_harness():
         ("AsyncSnapshotLogic", {"CopyValue"}),
         ("FixedPointMathLogic", None),
         ("ExplorationPartyHpDomainLogic", None),
-        ("ManualProgressionCargoSupportLogic", {"CreateRecoveredItems", "BuildRecoveredItemKey", "BuildRecoveredItemDeltaRows"}),
+        ("ManualProgressionCargoSupportLogic", {"GetOrderedResourceIds", "CreateRecoveredItems", "BuildRecoveredItemKey", "BuildRecoveredItemDeltaRows"}),
         ("ManualRewardSummaryDomainLogic", {"GetOrderedResourceIds", "CreateRecoveredResources", "CaptureParty"}),
         ("DungeonExplorationRulesLogic", {"GetTraceTierIndex", "GetTraceIntelTier",
             "GetTraceIntelTierForParty", "UpgradeTraceIntelTier", "ClampInteger"}),
@@ -86,6 +86,7 @@ def footprint_harness():
         _ExplorationRunQueryLogic={
             GetBestSense=function(self,party) return party.sense end,
             GetNodeForRun=function(self,run,id) return {nodeId=id,nodeType='EMPTY'} end,
+            GetRunNeighbors=function(self,run,id) return {} end,
             CountActivePartiesAtNode=function(self,run,id,except)
                 local count=0
                 for key,party in pairs(run.parties) do

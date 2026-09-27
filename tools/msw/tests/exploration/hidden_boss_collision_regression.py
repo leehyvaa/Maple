@@ -38,7 +38,7 @@ class HiddenBossCollisionRegression(unittest.TestCase):
             "ManualExplorationBossDomainLogic": {"ResolveHiddenBossBattle", "ApplyBossDamageFromBattle",
                 "GetPersistentBossHpState", "ApplyPersistentBossHpToEncounter"},
             "ManualRewardSummaryDomainLogic": None,
-            "ManualProgressionCargoSupportLogic": {"CreateRecoveredItems", "MaterializeAutomaticRewards"},
+            "ManualProgressionCargoSupportLogic": {"GetOrderedResourceIds", "CreateRecoveredItems", "MaterializeAutomaticRewards"},
             "DimensionalInvasionDomainLogic": {"ApplyFailureLoss", "IsEroded"},
         }.items():
             cls.h.load_class(name, methods)

@@ -1778,7 +1778,7 @@ def build_actual_retention_report(*, strategy: str = 'FAST', max_commands: int =
     }
 
 
-def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int = 192,
+def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int | None = 192,
                                   active_run_v5: bool = False, source_timing_factory=None,
                                   current_dispatch_writer: bool = False,
                                   account_packed_8191: bool = True, record_shapes: bool = True,

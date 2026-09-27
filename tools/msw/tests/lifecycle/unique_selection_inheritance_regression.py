@@ -41,6 +41,15 @@ class UniqueSelectionInheritance(unittest.TestCase):
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/MonsterSkillData.csv').open(encoding='utf-8-sig', newline='') as f:
             monsters = {r['skillId']: {'id': r['skillId'], 'name': r['displayName'], 'grade': r['grade']} for r in csv.DictReader(f)}
         self.lua.globals().monsters = self.lua.table_from(monsters, recursive=True)
+        # Text is a native presentation port, not an inheritance decision stub.
+        # Read the actual localized reasons; unknown keys fail rather than turning
+        # a rejected fifth-grade candidate into a generic success fixture.
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LocaleCharacterData.csv').open(
+                encoding='utf-8-sig', newline='') as f:
+            reasons = {r['Key']: r['ko'] for r in csv.DictReader(f)
+                       if r['Key'].startswith('skill.inheritance.reason.')}
+        self.lua.globals()._PresentationCopyCatalogLogic = self.lua.table_from({
+            'Text': lambda _, key: reasons[key]})
         self.lua.execute('''
             catalog = _UniqueSkillEvolutionCatalogLogic
             assert(catalog:EnsureLoaded())

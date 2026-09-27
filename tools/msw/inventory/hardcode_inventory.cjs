@@ -3,6 +3,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { codecAlgorithmNumberReason } = require("../lib/codec_algorithm_numbers.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const SOURCE_ROOT = path.join(ROOT, "RootDesk", "MyDesk");
@@ -221,7 +222,8 @@ for (const file of files) {
       const structuralReason = structuralNumberReason(value, line);
       const fixtureReason = fixtureNumberReason(relative, currentMethod);
       const classFixture = fixtureClassReason(relative) !== "";
-      const algorithmReason = algorithmNumberReason(relative, currentMethod, line);
+      const algorithmReason = codecAlgorithmNumberReason(relative, currentMethod, line, value)
+        || algorithmNumberReason(relative, currentMethod, line);
       const protocolReason = protocolNumberReason(relative, line, currentMethod);
       const validationReason = validationNumberReason(relative, line, currentMethod);
       if (vendorReason !== "") vendorNumbers.push({ line: index + 1, value, reason: vendorReason, source: line.trim() });

@@ -306,6 +306,160 @@ test("touch audit resolves stretch and ancestor scaling and distinguishes the de
   assert(!tint({ Color: { r: 26 / 255, g: 26 / 255, b: 26 / 255, a: 1 } }));
 });
 
+test("manual journal and help touch targets preserve scroll area and adjacent controls", () => {
+  const { UIBuilder } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+  const { effectiveRectSize, siblingRect } = require("../../audit_ui_qa.cjs");
+  const { patchJournalTouchTargets } = require("../../builders/patch_exploration_journal_ui.cjs");
+  const { patchHelpButton } = require("../../builders/patch_help_button_positions.cjs");
+  const repo=path.resolve(__dirname,"../../../..");
+  const b=UIBuilder.read(path.join(repo,"ui/ManualExplorationUI.ui"));
+  const prefix='/ui/ManualExplorationUI/ScreenRoot/Window';
+  const allowed=new Set(['Journal/Latest','Journal/Rows','Journal/RowTemplate','RuleCodexButton'].map(p=>prefix+'/'+p));
+  const before=new Map(b.listEntities().map(e=>[e.path,structuredClone(b.find(e.path))]));
+  patchJournalTouchTargets(b); patchHelpButton(b,'ManualExplorationUI');
+  for(const e of b.listEntities()) {
+    assert.equal(b.getId(e.path),before.get(e.path).id);
+    if(!allowed.has(e.path)) assert.deepEqual(b.find(e.path),before.get(e.path));
+  }
+  const latest=b.listEntities().find(e=>e.path===prefix+'/Journal/Latest');
+  const help=b.listEntities().find(e=>e.path===prefix+'/RuleCodexButton');
+  const abandon=b.listEntities().find(e=>e.path===prefix+'/AbandonButton');
+  const rows=b.listEntities().find(e=>e.path===prefix+'/Journal/Rows');
+  for(const e of [latest,help]) assert(effectiveRectSize(b,e).every(v=>v>=88-0.0001));
+  const latestRect=siblingRect(b,latest),rowsRect=siblingRect(b,rows);
+  assert(latestRect.x[0]-rowsRect.x[1]>=16);
+  assert(siblingRect(b,help).x[0]-siblingRect(b,abandon).x[1]>=16-0.0001);
+  const grid=b.getComponent(rows.path,'MOD.Core.GridViewComponent');
+  assert.equal(grid.CellSize.x,b.getComponent(prefix+'/Journal/RowTemplate','MOD.Core.UITransformComponent').RectSize.x);
+  assert(grid.CellSize.x<rows.size[0] && grid.CellSize.x>400);
+  const once=b.build();
+  patchJournalTouchTargets(b); patchHelpButton(b,'ManualExplorationUI');
+  assert.deepEqual(b.build(),once);
+});
+
+test("shop and market authored dismiss chrome stays above the header without other mutations", () => {
+  const { UIBuilder } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+  const { auditDismissControl } = require("../../audit_ui_qa.cjs");
+  const { patchHeaderDismissOrder } = require("../../builders/patch_shop_market_layout_v2.cjs");
+  const repo = path.resolve(__dirname, "../../../..");
+  for (const name of ['ShopUI', 'TransferMarketUI']) {
+    const b = UIBuilder.read(path.join(repo, 'ui', name + '.ui'));
+    const parent = '/ui/' + name + '/ScreenRoot/Window';
+    const controls = [parent + '/CloseButton', parent + '/DismissHomeButton'];
+    const before = new Map(b.listEntities().map(e => [e.path, structuredClone(b.find(e.path))]));
+    patchHeaderDismissOrder(b);
+    assert.equal(b.listEntities().length, before.size);
+    for (const e of b.listEntities()) {
+      const expected = before.get(e.path), actual = structuredClone(b.find(e.path));
+      if (controls.includes(e.path)) actual.jsonString.displayOrder = expected.jsonString.displayOrder;
+      assert.deepEqual(actual, expected);
+    }
+    const close = b.listEntities().find(e => e.path === controls[0]);
+    assert.deepEqual(auditDismissControl(b, close), []);
+    assert(b.find(controls[0]).jsonString.displayOrder > b.find(parent + '/HeaderBar').jsonString.displayOrder);
+    assert(b.find(controls[1]).jsonString.displayOrder > b.find(controls[0]).jsonString.displayOrder);
+    const once = b.build();
+    patchHeaderDismissOrder(b);
+    assert.deepEqual(b.build(), once);
+    b.patch(parent + '/HeaderBar', { display_order: b.find(controls[0]).jsonString.displayOrder + 1 });
+    assert(auditDismissControl(b, close).some(x => x.startsWith('CLOSE_Z_ORDER:')));
+    patchHeaderDismissOrder(b);
+    assert.deepEqual(auditDismissControl(b, close), []);
+  }
+});
+
+test("transaction touch targets preserve text scroll content and nonoverlapping payment rows", () => {
+  const { UIBuilder } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+  const { effectiveRectSize, siblingRect } = require("../../audit_ui_qa.cjs");
+  const { patchTransactionTouchTargets } = require("../../builders/patch_shop_market_layout_v2.cjs");
+  const repo = path.resolve(__dirname, "../../../..");
+  for (const name of ['ShopUI', 'TransferMarketUI']) {
+    const b = UIBuilder.read(path.join(repo, 'ui', name + '.ui'));
+    const before = new Map(b.listEntities().map(e => [e.path, structuredClone(b.find(e.path))]));
+    patchTransactionTouchTargets(b, name);
+    assert.equal(before.size, b.listEntities().length);
+    for (const e of b.listEntities()) {
+      const old = before.get(e.path), actual = structuredClone(b.find(e.path));
+      // Layout is the only mutable component; text, IDs, visibility and transaction ports remain exact.
+      actual.jsonString['@components'] = actual.jsonString['@components'].map(c => c['@type'] === 'MOD.Core.UITransformComponent'
+        ? old.jsonString['@components'].find(o => o['@type'] === c['@type']) : c);
+      assert.deepEqual(actual, old);
+    }
+    const row = p => b.listEntities().find(e => e.path.endsWith('/' + p));
+    const rect = p => siblingRect(b, row(p));
+    const gap = (above, below) => rect(above).y[0] - rect(below).y[1];
+    if (name === 'ShopUI') {
+      for (const n of ['Minus','Plus']) assert(effectiveRectSize(b,row('QuantityRow/'+n)).every(v=>v>=88));
+      assert(gap('Panel/Desc','Panel/QuantityRow')>=16);
+      assert(gap('Panel/QuantityRow','Panel/CostRows')>=16);
+      assert(gap('Panel/CostRows','Panel/Prompt')>=16);
+      assert(gap('Panel/Prompt','Panel/YesButton')>=16);
+      assert(rect('Panel/YesButton').x[0]-rect('Panel/NoButton').x[1]>=16);
+      assert(rect('Panel/NoButton').y[0]>=-b.getComponent(row('ConfirmPopup/Panel').path,'MOD.Core.UITransformComponent').RectSize.y+16);
+    } else {
+      for (const n of ['RefreshButton','DetailPanel/BidButton','DetailPanel/BidAmountInput'])
+        assert(effectiveRectSize(b,row(n)).every(v=>v>=88));
+      for (const pair of [['InfoScroll','BidText'],['BidText','BidButton'],['BidButton','PolicyText']])
+        assert(gap('DetailPanel/'+pair[0],'DetailPanel/'+pair[1])>=16);
+      assert(rect('DetailPanel/BidButton').x[0]-rect('DetailPanel/BidAmountInput').x[1]>=16);
+      assert.deepEqual(b.find(row('InfoScroll/DetailContent').path),before.get(row('InfoScroll/DetailContent').path));
+      assert(rect('DetailPanel/PolicyText').y[0]>=-688+16);
+    }
+    const once = b.build(); patchTransactionTouchTargets(b,name); assert.deepEqual(b.build(),once);
+  }
+});
+
+test("market retired rows are removed without touching six live slots or pagination", () => {
+  const { UIBuilder } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+  const { removeRetiredMarketRows, MARKET_ROW_COUNT } = require("../../builders/patch_shop_market_layout_v2.cjs");
+  const repo = path.resolve(__dirname, "../../../..");
+  const b = UIBuilder.read(path.join(repo,'ui/TransferMarketUI.ui'));
+  const parent='ScreenRoot/Window/ListPanel/';
+  for (const index of [7,8]) if (!b.find(parent+'ListingRow'+index))
+    b.button(parent+'ListingRow'+index,'',{rect_size:[1,1],enable:false});
+  const before=new Map(b.listEntities().filter(e=>! /\/ListingRow[78](\/|$)/.test(e.path))
+    .map(e=>[e.path,structuredClone(b.find(e.path))]));
+  removeRetiredMarketRows(b);
+  assert.equal(b.listEntities().length,before.size);
+  for(const e of b.listEntities()) assert.deepEqual(b.find(e.path),before.get(e.path));
+  assert.equal(MARKET_ROW_COUNT,6);
+  for(let index=1;index<=MARKET_ROW_COUNT;index++) assert(b.find(parent+'ListingRow'+index));
+  assert(!b.find(parent+'ListingRow7') && !b.find(parent+'ListingRow8'));
+  const once=b.build();removeRetiredMarketRows(b);assert.deepEqual(b.build(),once);
+  const source=fs.readFileSync(path.join(repo,'RootDesk/MyDesk/Market/UI/TransferMarketUILogic.mlua'),'utf8');
+  assert(!/\bListingRow[78]\b/.test(source));
+  const generator=fs.readFileSync(path.join(repo,'tools/msw/builders/build_transfer_market_ui.cjs'),'utf8');
+  assert.equal((generator.match(/i <= MARKET_ROW_COUNT/g)||[]).length,2);
+});
+
+test("global overlays preserve relative priority through normalized ranks and new screens", () => {
+  const { UIBuilder } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+  const { applyOverlayOrder } = require("../../builders/patch_global_overlay_order.cjs");
+  const { auditOverlayOrder } = require("../../audit_ui_qa.cjs");
+  const builders=['ScreenA','PopupGroup','ToastGroup','NewScreen'].map(name=>new UIBuilder(name));
+  const G='MOD.Core.UIGroupComponent';
+  const rows=()=>builders.map(b=>{const r=b.listEntities()[0],g=b.getComponent(r.path,G);
+    return {name:r.name,groupOrder:g.GroupOrder,groupType:g.GroupType,displayOrder:b.find(r.path).jsonString.displayOrder};});
+  builders[3].patch('NewScreen',{display_order:90}).patchComponent('NewScreen',G,{GroupOrder:90});
+  const before=builders.map(b=>structuredClone(b.build()));
+  assert(auditOverlayOrder(rows()).length>0);
+  applyOverlayOrder(builders);assert.deepEqual(auditOverlayOrder(rows()),[]);
+  assert.deepEqual(builders[0].build(),before[0]);assert.deepEqual(builders[3].build(),before[3]);
+  const once=builders.map(b=>b.build());applyOverlayOrder(builders);
+  assert.deepEqual(builders.map(b=>b.build()),once);
+  const normalized=rows().map(r=>({...r,groupOrder:['ScreenA','NewScreen','PopupGroup','ToastGroup'].indexOf(r.name),
+    displayOrder:['ScreenA','NewScreen','PopupGroup','ToastGroup'].indexOf(r.name)}));
+  assert.deepEqual(auditOverlayOrder(normalized),[]);
+  const lowToast=normalized.map(r=>r.name==='ToastGroup'?{...r,groupOrder:1}:r);
+  assert(auditOverlayOrder(lowToast).some(x=>x.includes('ToastGroup')));
+  const lateScreen=normalized.concat({name:'Later',groupType:2,groupOrder:4,displayOrder:4});
+  assert(auditOverlayOrder(lateScreen).some(x=>x.includes('Later')));
+  assert(auditOverlayOrder(normalized.filter(r=>r.name!=='PopupGroup')).includes('GLOBAL_OVERLAY_MISSING'));
+  const invalid=normalized.map(r=>r.name==='ToastGroup'?{...r,displayOrder:NaN}:r);
+  assert(auditOverlayOrder(invalid).length>0);
+  assert.deepEqual(auditOverlayOrder(normalized.concat({name:'Editor',groupType:3,groupOrder:999,displayOrder:999})),[]);
+});
+
 test("shop tabs and clinic actions retain nonoverlapping minimum touch targets", () => {
   const { UIBuilder } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
   const repo = path.resolve(__dirname, "../../../..");

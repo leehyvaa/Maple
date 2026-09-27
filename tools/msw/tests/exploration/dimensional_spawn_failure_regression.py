@@ -25,6 +25,7 @@ class DimensionalSpawnFailureRegression(unittest.TestCase):
         cls.lua = cls.h.lua
         selections = {
             "DimensionalInvasionDomainLogic": None,
+            "HiddenBossAltarDomainLogic": None,
             "ManualExplorationDimensionalBossDomainLogic": None,
             "ManualExplorationNodeDomainLogic": {"SupportHandleDimensionalBossNode", "ResolveNodeBattle"},
             "ManualExplorationSimulationDomainLogic": {"AdvanceUntilStop", "SelectNextSimulationActor",
@@ -50,7 +51,7 @@ class DimensionalSpawnFailureRegression(unittest.TestCase):
             "ManualExplorationBossDomainLogic": {"ResolveDimensionalBossBattle", "ApplyBossDamageFromBattle",
                 "GetPersistentBossHpState", "ApplyPersistentBossHpToEncounter"},
             "ManualRewardSummaryDomainLogic": None,
-            "ManualProgressionCargoSupportLogic": {"CreateRecoveredItems", "MaterializeAutomaticRewards"},
+            "ManualProgressionCargoSupportLogic": {"GetOrderedResourceIds", "CreateRecoveredItems", "MaterializeAutomaticRewards"},
             "DeterministicRandomLogic": {"HashV1"},
         }
         for name, methods in selections.items():

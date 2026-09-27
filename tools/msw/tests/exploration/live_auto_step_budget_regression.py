@@ -34,6 +34,51 @@ def method_body(source: str, name: str) -> str:
     return match.group(1)
 
 
+class AutoTerminalExitRegression(unittest.TestCase):
+    def test_terminal_party_does_not_issue_another_exit_but_keeps_cargo_and_hard_failures(self):
+        from mlua_test_harness import create_harness
+        h = create_harness()
+        h.load_class('AutoExplorationSimulationLogic', {'ResolveAutoStop', 'IsAutoSimulationHardFailure'})
+        h.lua.execute('''
+            local simulation=_AutoExplorationSimulationLogic
+            local chooseCalls,commandCalls,cargoCalls=0,0,0
+            local commandOk=true
+            simulation.ChooseCurrentExitCommand=function(_,run,party)
+                chooseCalls=chooseCalls+1
+                return 'OPEN_REST_PORTS'
+            end
+            _ManualExplorationCommandDomainLogic={ApplyCommandForAutoSimulation=function(_,run,id)
+                commandCalls=commandCalls+1
+                return {ok=commandOk and run.parties[id].state=='ACTIVE',stopReason='NONE',code='PARTY_STATE_INVALID'}
+            end}
+            _ExplorationRunVersionLogic={GraphSchemaVersion=1,RunRuleVersion='v',RunRulesVersion='v'}
+            _AutoExplorationTraceLogic={AppendAutoTrace=function() end}
+            _ExplorationRunQueryLogic={FindOtherPartyAtNode=function() return nil end}
+            _ManualProgressionCargoSupportLogic={MaterializeAutomaticRewards=function(_,run,party)
+                assert(party==run.parties.P)
+                cargoCalls=cargoCalls+1
+                return {ok=true}
+            end}
+            local stale={partyId='P',state='ACTIVE'}
+            for _,state in ipairs({'FORCED_ROUTED','FORCED_RETIRED','FINISHED_PORT'}) do
+                local run={parties={P={partyId='P',state=state}}}
+                local before=cargoCalls
+                assert(simulation:ResolveAutoStop(run,stale,'USER_CHOICE','FAST','D',{})=='NONE')
+                assert(chooseCalls==0 and commandCalls==0 and cargoCalls==before+1)
+                before=cargoCalls
+                assert(simulation:ResolveAutoStop(run,stale,'AUTO_TEST_FAILED','FAST','D',{})=='AUTO_TEST_FAILED')
+                assert(cargoCalls==before)
+                assert(simulation:ResolveAutoStop(run,stale,'SETTLEMENT','FAST','D',{})=='SETTLEMENT')
+            end
+            local active={parties={P={partyId='P',state='ACTIVE'}}}
+            assert(simulation:ResolveAutoStop(active,stale,'USER_CHOICE','FAST','D',{})=='NONE')
+            assert(chooseCalls==1 and commandCalls==1)
+            commandOk=false
+            assert(simulation:ResolveAutoStop(active,stale,'USER_CHOICE','FAST','D',{})=='PORT_FAILED')
+            assert(chooseCalls==2 and commandCalls==2)
+        ''')
+
+
 class LiveAutoStepBudgetRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -48,6 +48,11 @@ const master = JSON.parse(fs.readFileSync(path.join(root, "master/equipment.json
 const locale = new Map(read("LocaleCharacterData").map(x => [x.Key, x]));
 const swords = [1302000,1302007,1302002,1302008,1302009,1302010,1302011,1302012,1302018,1302023];
 const staffs = [1382000,1382004,1382002,1382017,1382019,1382001,1382006,1382007,1382010,1382008];
+// The master manifest labels equipment.json as a historical reference, not a
+// generator input. Keep its launch benchmark intact without overwriting or
+// rejecting independently balanced runtime attack values in the canonical CSV.
+const launchById = new Map();
+const runtimeAttackChanges = [];
 assert.equal(active.length, 20);
 assert.equal(catalog.length, 72);
 assert.equal(catalog.filter(x => x.slot === "WEAPON" && x.dropEnabled === "false").length, 20);
@@ -69,14 +74,30 @@ for (const w of active) {
   assert.match(visual.avatarItemRuid, /^[a-f0-9]{32}$/);
   assert.equal(visual.iconImageRuid, "thumbnail://" + visual.avatarItemRuid);
   const mapping = aliases.get(w.legacyAlias), model = master.weapons.find(x => x.id === w.templateId);
+  assert.ok(model, w.templateId + " historical identity");
   assert.equal(locale.get(mapping.localeKey).ko, w.displayName);
-  for (const [csv, json] of [["attack","attack"],["level","level"],["powerScore","power_score"],
+  // Runtime display power depends only on equipment level. Individual math
+  // values stay in research reports; launch scores remain historical evidence.
+  for (const [csv, json] of [["level","level"],
     ["attackIntervalSec","base_attack_interval_sec"],["rangeBonusCells","range_bonus_cells"]]) {
     assert.equal(Number(w[csv]), model[json], w.templateId + " master " + json);
   }
+  assert.ok(Number.isSafeInteger(Number(w.attack)) && Number(w.attack) > 0,
+    w.templateId + " current attack must be a positive integer");
+  const launch = { ...w, attack: String(model.attack) };
+  launchById.set(w.templateId, launch);
+  if (Number(w.attack) !== model.attack) {
+    runtimeAttackChanges.push({ id: w.templateId, launchAttack: model.attack, currentAttack: Number(w.attack) });
+  }
   assert.equal(model.drop_enabled, true);
   assert.equal(Number(mapping.power), Number(w.powerScore));
-  assert.equal(Number(w.powerScore), baseline30s(w).powerScore);
+  assert.ok(Number.isSafeInteger(Number(w.powerScore)) && Number(w.powerScore) >= 0,
+    w.templateId + " current level display score must be a nonnegative integer");
+  const publicLevelRule = read("SkillPowerScoreData").find(r => r.enabled === "true"
+    && r.sourceKind === "EQUIPMENT_WEAPON_LEVEL" && Number(r.sourceKey) === Number(w.level));
+  assert.ok(publicLevelRule, w.templateId + " missing public equipment level rule");
+  assert.equal(Number(w.powerScore), Number(publicLevelRule.powerScore));
+  assert.equal(model.power_score, baseline30s(launch).powerScore, w.templateId + " historical launch power");
 }
 const balance = [];
 for (let level = 1; level <= 10; level++) {
@@ -85,7 +106,7 @@ for (let level = 1; level <= 10; level++) {
   const sword = pair.find(w => w.damageType === "physical"), staff = pair.find(w => w.damageType === "magic");
   assert.ok(Number(sword.attackIntervalSec) < Number(staff.attackIntervalSec));
   assert.ok(Number(sword.attack) > Number(staff.attack));
-  const a = baseline30s(sword), b = baseline30s(staff);
+  const a = baseline30s(launchById.get(sword.templateId)), b = baseline30s(launchById.get(staff.templateId));
   const deviation = Math.abs(a.damage - b.damage) / Math.max(a.damage, b.damage);
   assert.ok(deviation <= 0.15, "same-level baseline damage deviation " + level);
   balance.push({ level, swordDamage: a.damage, staffDamage: b.damage, deviationPct: +(100 * deviation).toFixed(2) });
@@ -110,4 +131,7 @@ for (const grade of read("SettlementProgressionGradeData")) {
   }
 }
 assert.equal(reachable.size, 20, "all twenty obtainable in LOW/MID/HIGH");
-console.log(JSON.stringify({ ok: true, activeWeapons: active.length, reachable: reachable.size, balance }, null, 2));
+console.log(JSON.stringify({ ok: true, activeWeapons: active.length, reachable: reachable.size,
+  balanceScope: "HISTORICAL_STATIONARY_LAUNCH_REFERENCE", balance, runtimeAttackChanges,
+  currentBattleGrowthVerified: false,
+  currentBalanceEvidence: "SimulationReports/item-skill-balance-20260927/APPLIED_CHANGES_KO.md" }, null, 2));

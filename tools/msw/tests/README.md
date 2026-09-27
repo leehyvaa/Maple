@@ -274,6 +274,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [operator_tools_navigation_regression.py](ui/operator_tools_navigation_regression.py) | 기능 | 운영 도구의 전체 계정 내보내기 명령 초안, 기존 도구별 동작·이벤트/우편 탐색 보존; native UI/전송은 호스트 포트 |
 | [operator_form_payload_regression.py](ui/operator_form_payload_regression.py) | 핵심 | 실제 운영 폼·RPC·명령 카탈로그를 연결해 공백·따옴표 원문, 필수 인자 위치, 사건 수정 값과 권한·감사·기존 콘솔·저장 실패 재시도 보존; native UI/전송/저장은 포트 |
 | [shop_request_ownership_regression.py](ui/shop_request_ownership_regression.py) | 핵심 | 실제 상점 요청·응답의 ID 소유권·이전 방문 지연 응답 차단·네이티브 결제 알림과 일반 구매 대기 상태 분리·무기 수령 응답 호환; UI/전송은 포트 |
+
+`StarterWeaponOwnershipRegression`은 상점 전역 객체 없이 선택창의 detached DTO·실제 버튼 콜백·2단계 확인·중복 차단·12초 재조회 의도·화면 이탈 구독 해제를 검증한다. 네트워크는 명시적 포트이며 실제 지급을 실행하지 않는다. `tooling/dataset_param_allowlist.test.cjs`의 정확한 이름 선택은 UserDataSet 예외의 읽기 표면을 확인하고 쓰기·다른 멤버·stale 항목·미등록 객체를 거절한다.
 | [operator_workspace_regression.py](ui/operator_workspace_regression.py) | 핵심 | 운영 표의 실제 세 행과 선택·이전/다음 버튼으로 전체 서버 배치·상세·감사·재화·이벤트를 조회, 현재 대상/작성에만 회수·보상·복원 승인 적용, 이탈·늦은 응답·검토 실패·동일 요청 재시도 보호; native UI/저장/전송은 명시적 포트 |
 | [loading_resolution_regression.py](ui/loading_resolution_regression.py) | 기능 | 로딩 해상도·공통 배치 소유권·위젯 스타일 계약·출정 배경의 캡처/복원 및 참조 fallback |
 | [live_auto_replay_ui_regression.py](ui/live_auto_replay_ui_regression.py) | 핵심 | 전투 ACK·수동 전환 요청 보존과 실패 복구 |
@@ -285,6 +287,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [ui_nine_slice_policy_regression.cjs](ui/ui_nine_slice_policy_regression.cjs) | 기능 | 9분할 정책의 표시 크기·텍스트·자식 보정·제외 대상·Scale 복구와 실제 창고 빌더의 반복 실행 멱등성; 메모리에서만 실행하며 .ui 파일을 쓰지 않음 |
 | [promotion_personality_popup_regression.py](ui/promotion_personality_popup_regression.py) | 핵심 | 승급 직후 성격 비교·닫기/ESC/화면 이탈의 기존 유지 확정·숨김 상태 재시도·명시적 선택 요청 보존 |
 | [ui_request_ownership_regression.py](ui/ui_request_ownership_regression.py) | 기능 | 화면 변경 전후 응답 소유권 |
+| [strategy_plan_payload_regression.py](ui/strategy_plan_payload_regression.py) | 기능 | 실제 전략 encoder의 자동/챔피언 소유자 경계·관계/변이 보존·미선언 필드 접근 거부; native JSON은 포트이며 Maker 직렬화를 대체하지 않음 |
 | [ui_review_regression.py](../ui_review_regression.py) | 기능 | 기존 화면 회귀 검사 |
 
 ### 구조·검사 도구 — `tooling`
@@ -293,6 +296,23 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 |---|---|---|
 | [storage_credit_report.test.cjs](tooling/storage_credit_report.test.cjs) | 도구 | 실제 진단 출력/스냅샷 필드 계약과 누적·인스턴스/세대 중복 제거, 독립 그룹 예산 시나리오, 실패/미완료·누락 관측 표시·안전한 수치/파일 입력; 합성 로그는 파서 단위 시험이며 운영 계측이 아님 |
 | [architecture_extract.test.cjs](tooling/architecture_extract.test.cjs) | 도구 | 구조 추출 도구 |
+| [appearance_touch_layout.test.cjs](tooling/appearance_touch_layout.test.cjs) | 도구 | 외모 편집19개 버튼·2열 분류·간격·화면 범위·후보 카드/아바타/UUID 보존 |
+| [operator_footer_touch.test.cjs](tooling/operator_footer_touch.test.cjs) | 도구 | 운영 하단12개 버튼·부모/본문/가로 간격·작업/UUID 보존·멱등성 |
+| [retired_personality_controls.test.cjs](tooling/retired_personality_controls.test.cjs) | 도구 | 상세 구형 성격 버튼 제거·현 승급 선택/툴팁/나머지 UUID 보존 |
+| [ui_structure_review.test.cjs](tooling/ui_structure_review.test.cjs) | 도구 | 개수 초과는 참고, UUID/부모/그룹/가상 목록/퇴역 표면 결함은 실패; 정적·런타임 보장 구분 |
+| [retired_dispatch_squad_step.test.cjs](tooling/retired_dispatch_squad_step.test.cjs), [dispatch_entry_boundary_regression.py](ui/dispatch_entry_boundary_regression.py) | UI/도구 | 구 소대 표면 제거·UUID/바인딩·진행 탐험 복귀·과거 단계 별칭·선택 보존 |
+| [maintenance_radar_geometry.test.cjs](tooling/maintenance_radar_geometry.test.cjs) | 도구 | 레이더 중복 스프라이트256개 제거·도형/축/UUID 보존·멱등성 |
+| [operator_filter_touch.test.cjs](tooling/operator_filter_touch.test.cjs), [dispatch_choice_touch.test.cjs](tooling/dispatch_choice_touch.test.cjs) | 도구 | 운영 필터/출정 버튼 크기·간격·목록·배율·UUID 보존 |
+| [patch_authored_layout.test.cjs](tooling/patch_authored_layout.test.cjs) | 도구 | 작성 배율/회전/플랫폼 보존·독립 비교본·멱등성 |
+| [energy_quantity_touch.test.cjs](tooling/energy_quantity_touch.test.cjs) | 도구 | 에너지 수량 +/-88·숫자/설명 간격·구매/UUID 보존 |
+| [growth_radar_activation.test.cjs](tooling/growth_radar_activation.test.cjs) | 도구 | 성장 레이더 엔티티와 renderer 활성 상태 분리·도형/UUID 보존 |
+| [gallery_filter_touch.test.cjs](tooling/gallery_filter_touch.test.cjs) | 도구 | 갤러리 필터/정렬13개 터치·간격·스킨 배율·로스터/UUID 보존 |
+| [personality_display_boundary_regression.py](ui/personality_display_boundary_regression.py) | UI | snapshot-only 성격 이름/효과·툴팁 화면 소유권·토글/빈 대원/정리 |
+| [bgm_growth_route_regression.py](ui/bgm_growth_route_regression.py) | UI | 성장 요약 RESULT 음악 경로·설정 준비 대기·overlay 유지·미등록 경고 |
+| [codec_algorithm_numbers.test.cjs](tooling/codec_algorithm_numbers.test.cjs) | 도구 | Base64/Adler 고정 수식·변조 거절·용량/CPU 제한 후보 보존 |
+| [modal_close_scale.test.cjs](tooling/modal_close_scale.test.cjs), [facility_help_position.test.cjs](tooling/facility_help_position.test.cjs), [ui_button_roles.test.cjs](tooling/ui_button_roles.test.cjs) | 도구 | 닫기·도움말의 크기/위치·실제 버튼 역할·음성 분류 입력 |
+| [operator_long_text.test.cjs](tooling/operator_long_text.test.cjs), [labeled_action_buttons.test.cjs](tooling/labeled_action_buttons.test.cjs), [operator_navigation_touch.test.cjs](tooling/operator_navigation_touch.test.cjs) | 도구 | 긴 문구·불투명 액션·터치 높이/간격·UUID 보존·멱등성 |
+| [retired_maintenance_cards.test.cjs](tooling/retired_maintenance_cards.test.cjs), [facility_action_touch.test.cjs](tooling/facility_action_touch.test.cjs) | 도구 | 정비의 미사용 정적 카드만 제거·가상 목록 보존·시설 동작 크기/간격 |
 | [audit_workspace.test.cjs](tooling/audit_workspace.test.cjs) | 도구 | 워크스페이스 검사 도구 |
 | [equipment_motion_hierarchy.test.cjs](tooling/equipment_motion_hierarchy.test.cjs) | 도구 | 장비 모션 계층 검사 |
 | [loading_artwork_integrity.test.cjs](tooling/loading_artwork_integrity.test.cjs) | 도구 | 로딩 이미지 연결 무결성 |
@@ -374,9 +394,11 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 `DispatchBackgroundOwnershipRegression`은 뷰 역참조 없는 배경 적용·`RestoreDefaultBackground`·기본 배경 캡처·누락 리소스 경고와 참조 fallback을 검사한다. `exploration/altar_summoning_regression.py`의 `MobilityOwnershipRegression`은 기동력 부여/만료·상하한·파티 조회의 동일 계산과 정확한 delta/sequence를 검사한다. 모두 호스트 검증이며 화면 가시성·Maker 입력 검증을 대신하지 않는다.
 
-`tooling/credit_mature_account_regression.py`의 `MaturePhysicalAccountRegression`은 실제 계정 번들 확장·13개 도메인·누락 루트 거절·원본 보존과 무료 치료/자연 완료를 검증한다. 치료 사례는 전체/HUD 응답의 에너지 계산이 저장 payload와 dirty 세대를 바꾸지 않는지도 확인한다. 장기 `MatureConnectedAccountRegression`과 독립적으로 사례 선택할 수 있다. 성숙 계정 전체의 현재 성공 여부는 증분 계획서 §17.12를 따르며 독립 회귀 성공을 21회 연결 시나리오 성공으로 간주하지 않는다.
+`tooling/credit_mature_account_regression.py`의 `MaturePhysicalAccountRegression`은 실제 계정 번들 확장·13개 도메인·누락 루트 거절·원본 보존과 무료 치료/자연 완료를 검증한다. 치료 사례는 전체/HUD 응답의 에너지 계산이 저장 payload와 dirty 세대를 바꾸지 않는지도 확인한다. 성장 사례는 실제 경험치로 생성된 오퍼를 Application의 레벨업·스킬 선택/거절로 해결하고, 저장 동등성과 반복 무작업을 검사한다. 약탈 로더 사례는 실제 정책·이전·중복 방지·변조 재시도 거절을 확인한다. 장기 `MatureConnectedAccountRegression`과 독립적으로 사례 선택할 수 있다. 연속 검증은 성장 처리의 실제 저장 I/O도 비용에 포함한다. 성숙 계정 전체의 현재 성공 여부는 증분 계획서 §17.15를 따르며 독립 회귀 성공을 21회 연결 시나리오 성공으로 간주하지 않는다.
 
 `tooling/incremental_review_execution.test.cjs`의 닫기 검사 회귀와 터치 측정 회귀는 같은 부모의 겹침/순서, 아이콘 누락·중복, stretch 크기·부모 배율, 실제 기본 RGBA의 양성/음성을 검증한다. 신규 이름 필터만 선택 실행하며 전체 UI QA의 통과 여부와 구분한다.
+
+`MethodIndentationRegression`은 호스트 메서드 추출의 탭/공백 들여쓰기·중첩 블록·다중 행 인수를 검증한다. `MaturePhysicalAccountRegression`의 다중 부상 사례는 모든 환자의 실제 자연 치료와 반복 무작업을 검증하며, probe는 환자별 고유 요청 ID와 모든 치료 I/O를 보존한다. `AutoTerminalExitRegression`은 명령 후 이미 종료된 파티의 추가 탈출 방지와 cargo/SETTLEMENT/실제 실패 보존을 검증한다. `CargoVocabularyOwnershipRegression`은 가방 소유 어휘·Summary 위임·반환 테이블 격리·정렬 및 필터 원본 보존을 검사한다.
 
 같은 파일의 `WidgetStyleContractRegression`은 위젯 8개의 실제 setter 본문과 getter/입력 타입 일치, nil 입력 시 무변경을 검사한다. `exploration/monster_skill_regression.py`의 `CatalogFailureDiagnostics`는 정상 로드와 49개 거절 입력의 진단·부분 캐시 미발행을 검증한다. `exploration/combat_intro_presentation_regression.py`의 `DialogTutorialOwnershipRegression`은 실제 DIALOG 발행/수신 코드를 실행하여 숨김 순서·진행 보존·중복 예약 보호를 검사한다. 네이티브 이벤트 전달은 명시적 포트이며 Maker 입력 증거가 아니다.
 
@@ -402,5 +424,11 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 
 ### LLM 문의 조사 자료 회귀
+
+공용 오버레이의 상대 순서는 `GlobalOverlayOrderRegression`의 실제 표시 메서드 회귀와 Node `global overlays preserve relative priority through normalized ranks and new screens` 사례가 검증한다. 화면 소유권·입력 정책은 보존하며 작성 순서의 정규화/역전/새 화면 추가를 확인한다. 시장 레거시 행 제거는 Node `market retired rows are removed without touching six live slots or pagination`으로 살아 있는 6행 및 페이지 이동 엔티티 보존을 확인한다.
+
+성숙 계정 연속 검증은 기본적으로 현재 `AUTO_MAX_STEPS`의 남은 단계와 실제 생성된 리플레이 ACK 수에서 명령 예산을 산출한다(2026-09-27 사용자 승인). `MatureCommandBudgetRegression`은 예산 산출·재개 경계·ACK 진전 및 자체 예산 증가 금지를 검사한다. 명시적 `--max-commands`는 진단용 제한을 유지하며 이력 상한+1·저장/재접속·중복 지급 보호를 줄이지 않는다. 제품 한도 변경이 아니므로 게임 기획 수치의 영향은 없다.
+
+증분 UI 보수의 선택 회귀는 `ui/loading_resolution_regression.py`의 `WidgetInputOwnershipRegression`(실제 ScrollItem/페이지 발신자, 레거시·현재 텍스트 포트)와 `tooling/incremental_review_execution.test.cjs`의 수동 저널·도움말 터치/상점·이적시장 닫기 작성 순서 사례다. Node는 정확한 `--test-name-pattern`으로 선택하며 크기·간격·UUID·다른 엔티티 보존·멱등성과 음성 입력 재검출을 확인한다. 호스트 검증을 실제 물리 클릭 근거로 확대하지 않는다.
 
 `storage/support_case_evidence_regression.py`: 실제 작성 로직의 ID 연결·9키 일괄 읽기·권한/감사/권한 회수·만료 페이지·접수 근거 한도·MSW 빈 table JSON·아카이브 정체성/청크·공용 시장 읽기 전용 검증. 네이티브 저장/결제/일부 아카이브 검증은 명시적 포트다. `tooling/support_case_review_regression.py`: 분할 JSON의 누락/혼합/충돌 차단, UTF-8 fixture, 미지급 단정 금지. `support_inquiry_regression.py`는 실제 JSON-safe 유틸과 CASE 로직을 로드한다.

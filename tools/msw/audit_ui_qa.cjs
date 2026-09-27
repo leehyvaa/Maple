@@ -1,4 +1,32 @@
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const fs = require('node:fs');
+const path = require('node:path');
+
+function auditOverlayOrder(rows) {
+  const failures = [];
+  const popup = rows.find(r => r.name === 'PopupGroup');
+  const toast = rows.find(r => r.name === 'ToastGroup');
+  if (!popup || !toast) return ['GLOBAL_OVERLAY_MISSING'];
+  for (const field of ['groupOrder', 'displayOrder']) {
+    if (!Number.isFinite(popup[field]) || !Number.isFinite(toast[field]) || toast[field] <= popup[field])
+      failures.push('OVERLAY_ORDER:ToastGroup:' + field);
+    for (const row of rows.filter(r => !['PopupGroup','ToastGroup'].includes(r.name) && r.groupType !== 3)) {
+      if (!Number.isFinite(row[field]) || popup[field] <= row[field])
+        failures.push('OVERLAY_ORDER:PopupGroup:' + field + ':' + row.name);
+    }
+  }
+  return failures;
+}
+
+function collectOverlayGroups(uiDir = 'ui') {
+  return fs.readdirSync(uiDir).filter(f => f.endsWith('.ui')).map(file => {
+    const b = UIBuilder.read(path.join(uiDir, file));
+    const root = b.listEntities()[0];
+    const g = b.getComponent(root.path, 'MOD.Core.UIGroupComponent');
+    return {name: root.name, groupType: g?.GroupType, groupOrder: g?.GroupOrder,
+      displayOrder: b.find(root.path).jsonString.displayOrder};
+  });
+}
 
 const files = [
   "ui/ExpeditionPresentationUI.ui",
@@ -80,6 +108,12 @@ function auditDismissControl(builder, entity, entities = builder.listEntities())
   // Retired/S-popup CloseButton targets have no rendered chrome; generic touch
   // checks still inspect their authored rectangles elsewhere in this audit.
   if (entity.enable === false || sprite?.Enable === false) return failures;
+  // A labeled footer/home action is not square icon chrome. Keep its minimum
+  // touch contract; only the icon-specific maximum and child-icon rules differ.
+  if (isLabeledDismissAction(builder, entity, entities)) {
+    if (effectiveRectSize(builder, entity).some(size => !Number.isFinite(size) || size < 88 - 0.0001)) failures.push('CLOSE_HIT_TARGET');
+    return failures;
+  }
   if (effectiveRectSize(builder, entity).some(size => !Number.isFinite(size) || size < 88 - 0.0001 || size > 96 + 0.0001)) failures.push('CLOSE_HIT_TARGET');
   if (!sprite || (sprite.Color?.a ?? 1) < 0.99) failures.push('CLOSE_PARENT_NOT_OPAQUE');
   const icons = entities.filter(row => row.path.startsWith(entity.path + '/')
@@ -114,6 +148,33 @@ function auditDismissControl(builder, entity, entities = builder.listEntities())
     }
   }
   return failures;
+}
+
+function isLabeledDismissAction(builder, entity, entities) {
+  const text = builder.getComponent(entity.path, 'MOD.Core.TextGUIRendererComponent');
+  const value = String(text?.Text ?? '').trim();
+  const size = effectiveRectSize(builder, entity);
+  return text?.Enable !== false && (text?.FontColor?.a ?? 1) > 0.01
+    && (text?.FontSize ?? 0) >= 18 && [...value].length > 1
+    && size[0] >= size[1] * 1.5
+    && !entities.some(row => row.path.startsWith(entity.path + '/')
+      && ['Icon', 'ThemeIcon', 'BackArrow'].includes(row.name) && row.enable !== false);
+}
+
+function isDismissBackdrop(builder, entity) {
+  // Dimmers intentionally retain translucency while their Button handles outside
+  // dismissal. A name alone is insufficient: require full parent coverage and
+  // a real input surface without a rendered label.
+  if (!/Dim$|^(Backdrop|Shade)$/.test(entity.name)) return false;
+  const sprite = builder.getComponent(entity.path, SPRITE);
+  const text = builder.getComponent(entity.path, 'MOD.Core.TextGUIRendererComponent');
+  if (!sprite || sprite.Enable === false || sprite.RaycastTarget !== true
+    || (text?.Enable !== false && String(text?.Text ?? '').trim() !== '' && (text?.FontColor?.a ?? 1) > 0.01)) return false;
+  const rect = siblingRect(builder, entity);
+  const parent = builder.getComponent(entity.path.slice(0, entity.path.lastIndexOf('/')), TRANSFORM);
+  return rect && parent && ['x', 'y'].every(axis => parent.RectSize[axis] >= 88
+    && rect[axis][0] <= -parent.Pivot[axis] * parent.RectSize[axis] + 0.0001
+    && rect[axis][1] >= (1 - parent.Pivot[axis]) * parent.RectSize[axis] - 0.0001);
 }
 const responsivePackageFiles = new Set([
   "ui/LiveOpsEventBoardUI.ui",
@@ -153,7 +214,7 @@ for (const file of selectedFiles) {
       }
       const sprite = builder.getComponent(entity.path, "MOD.Core.SpriteGUIRendererComponent");
       const alpha = sprite?.Color?.a;
-      if (alpha > 0.01 && alpha < 0.99) {
+      if (sprite?.Enable !== false && alpha > 0.01 && alpha < 0.99 && !isDismissBackdrop(builder, entity)) {
         suspiciousAlpha += 1;
         failures.push(`${file}:TRANSLUCENT_BUTTON:${entity.path}:${alpha}`);
       }
@@ -214,11 +275,12 @@ for (const file of selectedFiles) {
   const root = builder.getComponent(`/ui/${rootName}`, "MOD.Core.CanvasGroupComponent");
   if (root?.GroupAlpha !== 1) failures.push(`${file}:ROOT_ALPHA:${root?.GroupAlpha}`);
   const group = builder.getComponent(`/ui/${rootName}`, "MOD.Core.UIGroupComponent");
-  if (rootName === "PopupGroup" && group?.GroupOrder < 50) failures.push(`${file}:OVERLAY_ORDER:${group?.GroupOrder}`);
-  if (rootName === "ToastGroup" && group?.GroupOrder < 60) failures.push(`${file}:OVERLAY_ORDER:${group?.GroupOrder}`);
   facts.push({ file, entities: entities.length, buttons, smallText, suspiciousAlpha, safeAreaCount, longTextReady, groupOrder: group?.GroupOrder });
 }
 
+// Maker normalizes the numeric ranks on import. Validate the ordering relation,
+// including screens outside the selected layout set, not historical rank literals.
+failures.push(...auditOverlayOrder(collectOverlayGroups()));
 return {
   ok: failures.length === 0,
   referenceLandscape: [1920, 1080],
@@ -237,4 +299,4 @@ if (require.main === module) {
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.ok ? 0 : 1;
 }
-module.exports = { auditFiles, auditDismissControl, siblingRect, effectiveRectSize, hasDefaultSpriteTint };
+module.exports = { auditFiles, auditDismissControl, siblingRect, effectiveRectSize, hasDefaultSpriteTint, auditOverlayOrder, collectOverlayGroups, isLabeledDismissAction, isDismissBackdrop };

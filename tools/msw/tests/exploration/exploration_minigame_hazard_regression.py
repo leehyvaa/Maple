@@ -94,7 +94,10 @@ class MiniGameHazardRegression(unittest.TestCase):
         _ManualExplorationMiniGameTimingLogic={Feedback=function()end,SetProgress=function()end,SetLabel=function()end}
         _AudioCueLogic={Play=function()return true end}
         _EntityService={GetEntityByPath=function()return entity()end}
-        _ManualExplorationMiniGameControllerLogic={CompleteMiniGame=function(self,v,score)v.result=score;v.MiniGameKind='';_TimerService:ClearTimer(v.MiniGameTimerId)end}
+        _ManualExplorationMiniGameControllerLogic=nil
+        function completion(v)
+         return function(score)v.result=score;v.MiniGameKind='';_TimerService:ClearTimer(v.MiniGameTimerId)end
+        end
         function facade(kind)
          local v={SessionActive=true,ScreenRoot=entity(),MiniGameKind=kind,MiniGameTimerId=0,_T={},SpikePanel=entity(),SpikeCursor=entity(),ArrowPanel=entity(),ArrowPlayer=entity(),MiniGameInstruction={},MiniGameScore={},ActiveActivity={displayUnits={minigameScoreMax=100}},arrows={}}
          function v:GetArrowEntity(i)if not self.arrows[i]then self.arrows[i]=entity()end return self.arrows[i]end
@@ -107,7 +110,7 @@ class MiniGameHazardRegression(unittest.TestCase):
         end
         local hz=_ManualExplorationMiniGameHazardLogic
         local v=facade('SPIKE_PATH')
-        hz:InitializeSpike(v)
+        hz:InitializeSpike(v,completion(v))
         hz:OnSpikeTouchDown(v,{TouchId=-1,TouchPoint=Vector2(-270,90)})
         check(not v._T.MiniGameHazard.drag,'preview input blocked')
         tick(v,2.1)
@@ -121,12 +124,12 @@ class MiniGameHazardRegression(unittest.TestCase):
         for _,cell in ipairs(route)do hz:OnSpikeDrag(v,{TouchId=-1,TouchPoint=m:SpikeCellCenter(cell)})end
         check(v.result==100,'full gesture submits maximum')
         local partial=facade('SPIKE_PATH')
-        hz:InitializeSpike(partial);tick(partial,2.1)
+        hz:InitializeSpike(partial,completion(partial));tick(partial,2.1)
         hz:OnSpikeTouchDown(partial,{TouchId=-1,TouchPoint=Vector2(-270,90)})
         hz:OnSpikeDrag(partial,{TouchId=-1,TouchPoint=Vector2(-90,90)})
         hz:OnSpikeTouchUp(partial,{TouchId=-1,TouchPoint=Vector2(-90,90)})
         check(partial.result==30,'release preserves two-step partial score')
-        local ar=facade('ARROW_DODGE');hz:InitializeArrow(ar);tick(ar,0.6)
+        local ar=facade('ARROW_DODGE');hz:InitializeArrow(ar,completion(ar));tick(ar,0.6)
         check(ar.MiniGameHits==0,'no unavoidable initial hit before warning')
         tick(ar,0.2)
         for _,arrow in ipairs(ar._T.MiniGameHazard.arrows)do arrow.delay=0;arrow.position=Vector2(0,0)end

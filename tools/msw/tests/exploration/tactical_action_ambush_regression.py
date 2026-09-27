@@ -12,9 +12,10 @@ class TacticalActionAmbushRegression(unittest.TestCase):
     def setUp(self):
         self.h = footprint_harness()
         old_query = self.h.lua.globals()._ExplorationRunQueryLogic
-        self.h.load_class('ExplorationRunQueryLogic', {'GetBestSense'})
+        # Arrival intel also walks the run graph for sense-based port detection.
+        self.h.load_class('ExplorationRunQueryLogic', {'GetBestSense', 'GetRunNeighbors'})
         for key, value in old_query.items():
-            if key != 'GetBestSense':
+            if key not in ('GetBestSense', 'GetRunNeighbors'):
                 self.h.lua.globals()._ExplorationRunQueryLogic[key] = value
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv').open(encoding='utf-8-sig', newline='') as handle:
             rows = {row['ruleId']: int(row['value']) for row in csv.DictReader(handle)

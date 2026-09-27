@@ -10,8 +10,204 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools" / "msw"))
-from mlua_test_harness import create_harness, lower_continue
+from mlua_test_harness import create_harness, lower_continue, method_bodies
 from lupa.lua54 import LuaRuntime
+
+
+class GlobalOverlayOrderRegression(unittest.TestCase):
+    def test_real_display_paths_restore_order_without_stealing_screen_or_input(self):
+        h = create_harness()
+        h.lua.execute('''
+            function Vector2(x,y) return {x=x,y=y} end
+            function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
+        ''')
+        h.load_class('UIPresentationOverlayOrderLogic')
+        h.load_class('UIScreenStateLogic', {'PublishStateChanged'})
+        h.load_class('NoticePopupLogic', {'PresentNotice'})
+        h.load_class('MaplestoryToast', {'Show','ChangeArgs','Hide','ClearPreviousTimer'})
+        h.lua.execute('''
+            -- Explicit native hierarchy/timer/motion/text ports; authored display methods execute.
+            local children={};local parent={Children={ToTable=function()return children end}}
+            local function entity(name)
+                local e={Name=name,Parent=parent,Enable=false,CanvasGroupComponent={
+                    GroupAlpha=1,BlocksRaycasts=false,Interactable=false}}
+                e.UITransformComponent={Entity=e};table.insert(children,e);return e
+            end
+            local toast=entity('ToastGroup');local screen=entity('Screen');local popup=entity('PopupGroup')
+            local later=entity('LaterScreen')
+            local registry={['/ui/PopupGroup']=popup,['/ui/ToastGroup']=toast}
+            _EntityService={GetEntityByPath=function(_,p)return registry[p] end}
+            local moves=0
+            _UILogic={GetSiblingIndex=function(_,t)
+                for i,e in ipairs(children)do if e==t.Entity then return i end end
+            end,SetSiblingIndex=function(_,t,index)
+                for i,e in ipairs(children)do if e==t.Entity then table.remove(children,i) break end end
+                table.insert(children,math.min(index,#children+1),t.Entity);moves=moves+1
+            end}
+            local function ordered()
+                assert(children[#children-1]==popup and children[#children]==toast)
+                assert(children[1]==screen and children[2]==later)
+            end
+            assert(_UIPresentationOverlayOrderLogic:EnsureGlobalOrder());ordered()
+            assert(not popup.Enable and not toast.Enable)
+            local priorMoves=moves
+            assert(_UIPresentationOverlayOrderLogic:EnsureGlobalOrder() and moves==priorMoves)
+            _UILogic:SetSiblingIndex(later.UITransformComponent,#children)
+            _UIPresentationEventBusLogic={Publish=function()ordered()end}
+            _UIScreenStateLogic.CurrentScreen='SHOP';_UIScreenStateLogic.CurrentLayer='MODAL'
+            _UIScreenStateLogic:PublishStateChanged()
+            assert(_UIScreenStateLogic.CurrentScreen=='SHOP' and _UIScreenStateLogic.CurrentLayer=='MODAL')
+            local notice=_NoticePopupLogic
+            notice.PopupRoot=popup;notice.MessageEntity={TextGUIRendererComponent={Text=''}}
+            notice.OkEntity={ButtonComponent={},UITransformComponent={}}
+            notice.CancelEntity={ButtonComponent={},UITransformComponent={}}
+            notice.OkAuthoredPosition=Vector2(20,-20);notice.CancelAuthoredPosition=Vector2(-20,-20)
+            notice.NoticeQueue={};notice.RenderReceipt=function()end
+            _UIMotionLogic={Show=function(_,target) ordered();target.Enable=true end}
+            _UILogic:SetSiblingIndex(later.UITransformComponent,#children)
+            notice:PresentNotice({message='notice'})
+            assert(popup.Enable and popup.CanvasGroupComponent.BlocksRaycasts and notice.IsShowing)
+            local t=_MaplestoryToast
+            t.Toast={Parent=toast,CanvasGroupComponent={GroupAlpha=1},Enable=false}
+            t.InformText={Text=''};t.SplitSentence=function()end
+            t.MergeSentenceWithArgs=function()return 'toast' end
+            t.SetInformTextAndRUIDs=function()end;t.ResizeUI=function()end
+            _TimerService={SetTimerOnce=function()return 1 end,ClearTimer=function()end}
+            t:Show('toast',{},Color(1,1,1,1),1,{},false);ordered()
+            assert(toast.Enable and t.Toast.Enable and not toast.CanvasGroupComponent.BlocksRaycasts)
+            assert(not toast.CanvasGroupComponent.Interactable and popup.Enable)
+            _UILogic:SetSiblingIndex(later.UITransformComponent,#children)
+            t:ChangeArgs({});ordered()
+            t:Hide();assert(not t.Toast.Enable and popup.Enable)
+            registry['/ui/ToastGroup']=nil;local before=moves
+            assert(not _UIPresentationOverlayOrderLogic:EnsureGlobalOrder() and moves==before)
+            registry['/ui/ToastGroup']=toast;toast.Parent={}
+            assert(not _UIPresentationOverlayOrderLogic:EnsureGlobalOrder() and moves==before)
+        ''')
+
+
+class WidgetInputOwnershipRegression(unittest.TestCase):
+    def test_mail_attachment_table_keeps_legacy_shapes_nil_and_six_row_cap(self):
+        h = create_harness()
+        h.load_class('MailboxUILogic', {'BuildAttachmentRows'})
+        h.lua.execute('''
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key..':'end}
+            local view=_MailboxUILogic
+            assert(#view:BuildAttachmentRows(nil)==0)
+            assert(#view:BuildAttachmentRows({})==0)
+            assert(#view:BuildAttachmentRows({attachmentJson=''})==0)
+            assert(#view:BuildAttachmentRows({attachmentJson='not-json'})==0)
+            local mail={attachmentJson=_HttpService:JSONEncode({items={schemaVersion=1,gold=3.9},
+                wallet={gem=2},stackables={item=1},equipment={{templateId='weapon'}}})}
+            local before=mail.attachmentJson
+            local rows=view:BuildAttachmentRows(mail)
+            assert(#rows==4 and mail.attachmentJson==before)
+            local labels={};for _,row in ipairs(rows)do labels[row.label]=true end
+            assert(labels['ui.mailbox.020:gold x3'] and labels['ui.mailbox.017:gem x2'])
+            assert(labels['ui.mailbox.018:item x1'] and labels['ui.mailbox.019:weapon'])
+            mail.attachmentJson=_HttpService:JSONEncode({equipment={{templateId='1'},{templateId='2'},
+                {templateId='3'},{templateId='4'},{templateId='5'},{templateId='6'},{templateId='7'}}})
+            rows=view:BuildAttachmentRows(mail)
+            assert(#rows==6 and rows[6].label=='ui.mailbox.019:6')
+            rows[1].label='changed'
+            assert(view:BuildAttachmentRows(mail)[1].label=='ui.mailbox.019:1')
+        ''')
+        source=(ROOT/'RootDesk/MyDesk/Market/UI/MailboxUILogic.mlua').read_text(encoding='utf-8')
+        self.assertIn('BuildAttachmentRows(table mail)',source)
+
+    def test_dropdown_defaults_keep_legacy_and_current_native_text_contracts(self):
+        h = create_harness()
+        h.load_class('UIDropdown', {'OnRefreshTextDefault', 'OnRefreshButtonTextDefault'})
+        h.lua.execute('''
+            local dropdown=_UIDropdown
+            dropdown.DataList={{label='one'},{label='two'}}
+            dropdown.PlaceHolder='choose'
+            for _,nativeKind in ipairs({'TextComponent','TextGUIRendererComponent'}) do
+                -- Native renderer/Component identity is the explicit host port.
+                local renderer={Text='old',kind=nativeKind}
+                dropdown:OnRefreshTextDefault(2,renderer)
+                assert(renderer.Text=='2')
+                dropdown:OnRefreshTextDefault(3,renderer)
+                assert(renderer.Text=='')
+                dropdown:OnRefreshButtonTextDefault(1,renderer)
+                assert(renderer.Text=='1')
+                dropdown:OnRefreshButtonTextDefault(0,renderer)
+                assert(renderer.Text=='choose' and renderer.kind==nativeKind)
+            end
+        ''')
+        source=(ROOT / 'RootDesk/MyDesk/Shared/UIShell/Widgets/UIDropdown.mlua').read_text(encoding='utf-8')
+        self.assertIn('OnRefreshTextDefault(integer index, Component textComp)', source)
+        self.assertIn('OnRefreshButtonTextDefault(integer index, Component textComp)', source)
+
+    def test_scroll_item_and_pagination_callback_use_their_authored_types(self):
+        h = create_harness()
+        h.lua.execute('''
+            function Vector2(x,y) return {x=x,y=y} end
+            function Vector4(x,y,z,w) return {x=x,y=y,z=z,w=w} end
+        ''')
+        h.load_class('ScrollItem', {'Set'})
+        h.load_class('RecycleScrollView', {'UpdateCell'})
+        h.load_class('UIPagination', {'OnPaginationItemClick'})
+        h.load_class('UIPaginationItem', {'OnClickBtn', 'SetPageNumber', 'SetParent'})
+        h.lua.execute('''
+            local cell=_ScrollItem
+            local entity={UITransformComponent={}}
+            function entity:SetEnable(value) self.Enable=value end
+            cell:Set(3,1,entity)
+            local scroll=_RecycleScrollView
+            scroll.TotalCount=2
+            local updates=0
+            scroll.onUpdateCell=function(index,target)
+                assert(index==2 and target==entity)
+                updates=updates+1
+            end
+            scroll:UpdateCell(cell,Vector2(11,22),2)
+            assert(cell.RealIndex==3 and cell.CurrentIndex==2 and entity.Enable and updates==1)
+            assert(entity.UITransformComponent.anchoredPosition.x==11)
+            scroll:UpdateCell(cell,Vector2(33,44),3)
+            assert(not entity.Enable and updates==1 and cell.CurrentIndex==3)
+            assert(entity.UITransformComponent.anchoredPosition.y==44)
+            local pagination=_UIPagination
+            local page=0
+            pagination.SendItemClickedEvent=function(_,value) page=value end
+            local item=_UIPaginationItem
+            item:SetParent(pagination,1)
+            item:SetPageNumber(7)
+            item:OnClickBtn()
+            assert(page==7)
+            item.ParentPagination=nil
+            item:SetPageNumber(8)
+            item:OnClickBtn()
+            assert(page==7)
+        ''')
+        widgets=ROOT / 'RootDesk/MyDesk/Shared/UIShell/Widgets'
+        self.assertIn('UpdateCell(ScrollItem cell,', (widgets / 'RecycleScrollView.mlua').read_text(encoding='utf-8'))
+        self.assertIn('OnPaginationItemClick(UIPaginationItem item)', (widgets / 'UIPagination.mlua').read_text(encoding='utf-8'))
+
+
+class MethodIndentationRegression(unittest.TestCase):
+    def test_mixed_declaration_indent_preserves_nested_bodies_and_current_equipment_projection(self):
+        source = ('@Logic\nscript Example extends Logic\n'
+                  '\tmethod integer First(integer value)\n'
+                  '\t\tif value > 0 then\n\t\t\treturn value\n\t\tend\n'
+                  '\t\treturn -1\n\tend\n'
+                  '\t\t@ExecSpace("ServerOnly")\n'
+                  '\t\tmethod integer Second()\n\t\t\treturn 2\n\t\tend\n'
+                  '    method integer Third(integer a,\n        integer b)\n        return 3\n    end\nend\n')
+        methods = list(method_bodies(source))
+        self.assertEqual(['First', 'Second', 'Third'], [row[0] for row in methods])
+        self.assertEqual(['a', 'b'], [p.strip().split()[-1] for p in methods[2][1].split(',')])
+        lua = LuaRuntime()
+        first = lua.eval('function(value)\n' + methods[0][2] + '\nend')
+        self.assertEqual(7, first(7))
+        self.assertEqual(-1, first(0))
+        for _, _, body in methods[1:]:
+            self.assertIn(lua.execute(body), (2, 3))
+        harness = create_harness()
+        catalog = harness.load_class('EquipmentCatalogLogic')
+        self.assertIsNotNone(catalog.BuildInventoryItem)
+        self.assertIsNotNone(catalog.ProjectCurrentItem)
+        self.assertIsNone(catalog.ProjectCurrentItem(catalog, None))
 
 
 class ContinueTranslationRegression(unittest.TestCase):
@@ -75,6 +271,8 @@ class LoadingResolutionRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("IllustratedLoadingLogic")
+        self.h.load_class('UIViewportLayoutLogic', {'CoverInitialLoadingLayout',
+            'AdvanceInitialLoadingLayout', 'StopLoadingLayout'})
         self.lua = self.h.lua
         self.lua.execute('''
             function DataRef(id) return {DataId=id} end
@@ -87,8 +285,11 @@ class LoadingResolutionRegression(unittest.TestCase):
             end}
             _UITransitionStatusLogic={SetBusy=function() end,IsBusy=function() return false end}
             -- Layout traversal is unrelated to image-tier selection; keep its boundary explicit.
-            _UIViewportLayoutLogic={RefreshLayout=function() end,FitLoadingChrome=function() end}
+            _UIViewportLayoutLogic.RefreshLayout=function() end
+            _UIViewportLayoutLogic.FitLoadingChrome=function() end
             _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
+            _PresentationAssetCatalogLogic={GetRuid=function(_,key)
+                assert(key=='UI.LOADING.CHROME');return 'chrome' end}
             a=_IllustratedLoadingLogic
             a.Themes={FOREST={ruid='original',phoneRuid='phone',tabletRuid='tablet',nameKey='forest'}}
             a.TipPools={FOREST={'forest-tip'},COMMON={'common-tip'}}
@@ -98,6 +299,13 @@ class LoadingResolutionRegression(unittest.TestCase):
             a.StartupBlackout={Enable=false};a.StartupBlackoutCanvas={GroupAlpha=0}
             a.StartupBlackout.UITransformComponent={}
             a.StartupBlackout.Parent={Children={ToTable=function() return {a.Root,a.StartupBlackout} end}}
+            a.Root.CanvasGroupComponent=a.Canvas
+            a.Root.UITransformComponent={UIScale='1,1,1',anchoredPosition='0,0'}
+            a.StartupBlackout.CanvasGroupComponent=a.StartupBlackoutCanvas
+            a.Artwork.Entity={UITransformComponent={RectSize='1920,1080',anchoredPosition='0,0'}}
+            _UIViewportLayoutLogic.LoadingRoot=a.Root
+            _UIViewportLayoutLogic.StartupBlackout=a.StartupBlackout
+            _UIViewportLayoutLogic.LoadingArtwork=a.Artwork.Entity
             _UILogic.SetSiblingIndex=function(self,transform,index)
                 assert(transform==a.StartupBlackout.UITransformComponent and index==2)
             end
@@ -133,6 +341,42 @@ class LoadingResolutionRegression(unittest.TestCase):
             assert(a:ResolveArtworkTier(1200,800,'TABLET')=='PHONE')
             assert(a:ResolveArtworkTier(0,0,'TABLET')=='TABLET')
         ''')
+
+    def test_initial_layout_state_has_one_owner_and_keeps_reveal_cancel_and_timeout_guards(self):
+        self.lua.execute('''
+            local layout=_UIViewportLayoutLogic
+            begin(960,540)
+            assert(layout.LoadingLayoutActive and layout.InitialLayoutPending)
+            assert(a.StartupBlackout.Enable and a.StartupBlackoutCanvas.GroupAlpha==1 and a.Canvas.GroupAlpha==0)
+            assert(a._T.initialLayoutPending==nil and a._T.initialLayoutKey==nil)
+            assert(not layout:AdvanceInitialLoadingLayout(0.6,false,false,0.4))
+            assert(not layout:AdvanceInitialLoadingLayout(0.6,true,true,0.4))
+            assert(not layout:AdvanceInitialLoadingLayout(0.6,true,false,0.39))
+            layout.SettlePasses=1
+            assert(not layout:AdvanceInitialLoadingLayout(0.6,true,false,0.4))
+            layout.SettlePasses=0
+            assert(layout:AdvanceInitialLoadingLayout(0.1,true,false,0.4))
+            assert(not layout.InitialLayoutPending and a.Canvas.GroupAlpha==1 and not a.StartupBlackout.Enable)
+            layout:CoverInitialLoadingLayout()
+            assert(not layout:AdvanceInitialLoadingLayout(0.6,true,false,0.4))
+            layout.ViewportKey='changed'
+            assert(not layout:AdvanceInitialLoadingLayout(0.6,true,false,0.4))
+            assert(not layout:AdvanceInitialLoadingLayout(0.49,true,false,0.4))
+            assert(layout:AdvanceInitialLoadingLayout(0.01,true,false,0.4))
+            a.TickStartupWarmup=function()end;a.TickArtworkResolution=function()end
+            a.AssetsReady=true;a.ContentReady=true;a.VisibleElapsed=4;a.ResolutionStable=0.4
+            a:OnUpdate(0.01)
+            assert(a.Revealing and not layout.LoadingLayoutActive and not layout.InitialLayoutPending)
+            a:Cancel('TEST')
+            assert(a.Mode=='' and not a.Root.Enable and not layout.LoadingLayoutActive)
+            begin(960,540);a.Elapsed=29.9
+            a:OnUpdate(0.2)
+            assert(a.Mode=='' and not a.StartupBlackout.Enable and not layout.InitialLayoutPending)
+            begin(960,540);a:Cancel('NAVIGATION')
+            assert(not layout.LoadingLayoutActive and not layout.InitialLayoutPending)
+        ''')
+        source=(ROOT/'RootDesk/MyDesk/Shared/UIShell/Screen/UIViewportLayoutLogic.mlua').read_text(encoding='utf-8')
+        self.assertNotIn('_IllustratedLoadingLogic',source)
 
     def test_fullscreen_original_and_resize_between_all_three_tiers(self):
         self.lua.execute('''
@@ -259,6 +503,42 @@ class LayoutOwnershipRegression(unittest.TestCase):
                     RectSize=Vector2(w,h),UIScale=Vector3(sx,sy,1),Pivot=Vector2(px,py),
                     AnchorsMin=Vector2(ax,ay),AnchorsMax=Vector2(ax,ay)}}
             end
+        ''')
+
+    def test_viewport_resize_covers_before_geometry_without_reverse_loading_reference(self):
+        self.lua.execute('''
+            local layout=_UIViewportLayoutLogic
+            local parent=entity(nil,0,0,1920,1080,1,1,0.5,0.5,0.5,0.5)
+            for _,name in ipairs({'Background','HomeWindow','LoadingRoot','LoadingBackdrop','LoadingArtwork','StartupBlackout'})do
+                layout[name]=entity(parent,0,0,1920,1080,1,1,0.5,0.5,0.5,0.5)
+                layout[name].CanvasGroupComponent={GroupAlpha=1}
+            end
+            parent.Children={ToTable=function()return {layout.LoadingRoot,layout.StartupBlackout}end}
+            Environment={IsMobilePlatform=function()return false end}
+            _IllustratedLoadingLogic=nil
+            local covers=0;local geometry=0
+            _UILogic={ScreenWidth=1920,ScreenHeight=1080,
+                ScreenToLocalUIPosition=function()return Vector2(0,0)end,
+                SetSiblingIndex=function(_,transform)
+                    if transform==layout.StartupBlackout.UITransformComponent then covers=covers+1 end
+                end}
+            layout.FitHome=function()
+                geometry=geometry+1
+                if layout.LoadingLayoutActive then assert(layout.StartupBlackout.Enable
+                    and layout.LoadingRoot.CanvasGroupComponent.GroupAlpha==0)end
+            end
+            layout.FitDesign=function()end;layout.FitLoadingChrome=function()end;layout.CoverScreen=function()end
+            layout.LoadingLayoutActive=true
+            layout:RefreshLayout()
+            assert(covers==1 and geometry==1 and layout.InitialLayoutPending)
+            layout:RefreshLayout();assert(covers==1 and geometry==1)
+            _UILogic.ScreenWidth=1600
+            layout:RefreshLayout();assert(covers==2 and geometry==2)
+            layout:StopLoadingLayout()
+            layout.StartupBlackout.Enable=false;layout.LoadingRoot.CanvasGroupComponent.GroupAlpha=0.7
+            _UILogic.ScreenWidth=1200;layout:RefreshLayout()
+            assert(covers==2 and geometry==3 and not layout.StartupBlackout.Enable)
+            assert(layout.LoadingRoot.CanvasGroupComponent.GroupAlpha==0.7)
         ''')
 
     def test_chrome_keeps_nested_anchor_scale_and_rejects_foreign_targets(self):

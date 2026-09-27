@@ -56,7 +56,7 @@ class FrozenSessionSchemaRegression(unittest.TestCase):
             "ExplorationRunQueryLogic": {"GetNodeForRun"},
             "DimensionalInvasionDomainLogic": {"IsEroded"},
             "ManualRewardSummaryDomainLogic": {"CreateRecoveredResources", "GetOrderedResourceIds"},
-            "ManualProgressionCargoSupportLogic": {"CreateRecoveredItems"},
+            "ManualProgressionCargoSupportLogic": {"GetOrderedResourceIds", "CreateRecoveredItems"},
             "DeterministicRandomLogic": {"HashV1", "NextV1"},
             "HiddenBossAltarDomainLogic": None,
             "PendingJobSupportLogic": {"SupportBuildAutoFrozenSnapshot", "SupportPersistAutoJob",

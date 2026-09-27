@@ -241,7 +241,7 @@ def _all_storage_events(case: Any) -> list[dict[str, Any]]:
 
 
 def _normal_heal_if_needed(case: Any, context: dict[str, Any], action_index: int) -> dict[str, Any]:
-    """Use current FacilityJobApplicationLogic for one naturally completed injury, when present."""
+    """Naturally treat every eligible source injury before reusing the same squad."""
     g = case.lua.globals()
     _install_healing_application(case)
     characters = json.loads(str(g.owner.GetComponent(g.owner, "script.CharacterDataComponent").PayloadJson))
@@ -267,9 +267,25 @@ def _normal_heal_if_needed(case: Any, context: dict[str, Any], action_index: int
         return {"executed": False, "reason": "NO_SOURCE_INJURY", "characterSourceShape": source_shape,
                 "clinicLoaderInstalled": True, "_events": []}
 
-    character_id, severity, healing_kind = eligible[0]
-    start_action = f"mature-heal-start-{action_index}"
-    claim_action = f"mature-heal-claim-{action_index}"
+    patients = [_heal_source_patient(case, context, action_index, patient_index, source_shape, patient)
+                for patient_index, patient in enumerate(eligible, start=1)]
+    events = [event for patient in patients for event in patient['_events']]
+    # Preserve the single-patient summary fields while exposing every real action.
+    # No injury is overwritten directly; each patient uses the normal start/claim UoWs.
+    return {**patients[0], 'healedCount': len(patients),
+            'patients': [{key: value for key, value in row.items() if not key.startswith('_')}
+                         for row in patients],
+            'storage': full_flow.summarize_storage_events(events), '_events': events}
+
+
+def _heal_source_patient(case: Any, context: dict[str, Any], action_index: int,
+                         patient_index: int, source_shape: str,
+                         patient_input: tuple[str, str, str]) -> dict[str, Any]:
+    """Execute one current source clinic job to its natural completion, with unique IDs."""
+    g = case.lua.globals()
+    character_id, severity, healing_kind = patient_input
+    start_action = f"mature-heal-start-{action_index}-{patient_index}"
+    claim_action = f"mature-heal-claim-{action_index}-{patient_index}"
     io_before = len(_all_storage_events(case))
     g.cyclePhase = "MATURE_HEAL_START"
     started = g._FacilityJobApplicationLogic.StartLifecycleJob(
@@ -318,6 +334,110 @@ def _normal_heal_if_needed(case: Any, context: dict[str, Any], action_index: int
     }
 
 
+def _normal_growth_if_needed(case: Any, context: dict[str, Any], action_index: int) -> dict[str, Any]:
+    """Consume real source offers through growth applications before normal redispatch.
+
+    Keep each character's chosen growth policy. Skill choice uses authored candidate
+    order and prefers an empty legal slot, then a legal replacement; reject only when
+    the actual rejection domain permits it. No offer, reward or skill is synthesized.
+    """
+    for name in ("GrowthApplicationLogic", "GrowthLogic", "GrowthChoiceLogic",
+                 "GrowthPolicyRulesLogic", "FacilityRandomPolicyLogic", "SkillSelectionPolicyLogic",
+                 "SkillLoadoutPolicyLogic"):
+        settlement_probe._extend(case, name, None)
+    settlement_probe._extend(case, "ExpeditionMaintenanceGrowthPolicyLogic", {"FindNextOffer"})
+    settlement_probe._extend(case, "FacilityTrainingDomainLogic", {"NormalizeCharacter"})
+    g = case.lua.globals()
+    component = g.owner.GetComponent(g.owner, "script.CharacterDataComponent")
+    app = g._GrowthApplicationLogic
+    io_before = len(_all_storage_events(case))
+    actions: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    case.lua.execute(r'''
+        matureChooseSkill = function(character, offer)
+            local candidates, used = {}, {}
+            local result = offer.result or {}
+            for _,id in ipairs(result.generalSkillCandidates or {}) do
+                if id ~= '' and not used[id] then table.insert(candidates,id) used[id]=true end
+            end
+            for _,id in ipairs({result.generalSkillId or '',result.generalSkillId2 or '',result.inheritedSkillId or ''}) do
+                if id ~= '' and not used[id] then table.insert(candidates,id) used[id]=true end
+            end
+            local slots = {}
+            local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.promotion or 0)
+            for _,empty in ipairs({true,false}) do
+                for index=1,unlocked do
+                    local slot='slot'..tostring(index)
+                    if ((character.skillSlots[slot] or '')=='') == empty then table.insert(slots,slot) end
+                end
+            end
+            for _,id in ipairs(candidates) do
+                for _,slot in ipairs(slots) do
+                    local copy = _MasterDataValueLogic:CopyValue(character)
+                    _GrowthApplicationLogic:AttachEquipmentContext(owner,copy)
+                    local preview = _GrowthChoiceLogic:ResolveSkillChoice(copy,offer.offerId,id,slot,false)
+                    if preview.ok then return {kind='SELECT',skillId=id,slot=slot} end
+                end
+            end
+            for _,id in ipairs(candidates) do
+                local copy = _MasterDataValueLogic:CopyValue(character)
+                local preview = _GrowthChoiceLogic:RejectSkillChoice(copy,offer.offerId,id)
+                if preview.ok then return {kind='REJECT',skillId=id} end
+            end
+            error('mature growth has no legal authored skill choice')
+        end
+    ''')
+    while True:
+        data = component.GetData(component)
+        selected = None
+        for index in range(1, len(data.characters) + 1):
+            character = data.characters[index]
+            if character.pendingLevelUps is None or int(character.pendingLevelUps.count or 0) <= 0:
+                continue
+            next_offer = g._ExpeditionMaintenanceGrowthPolicyLogic.FindNextOffer(
+                g._ExpeditionMaintenanceGrowthPolicyLogic, character)
+            if next_offer.offer is None:
+                raise AssertionError("pending growth count has no current offer")
+            selected = (character, next_offer.offer)
+            break
+        if selected is None:
+            break
+        character, offer = selected
+        character_id, offer_id, stage = str(character.characterId), str(offer.offerId), str(offer.state)
+        identity = (character_id, offer_id, stage)
+        if identity in seen:
+            raise AssertionError("normal growth action did not advance the authored offer")
+        seen.add(identity)
+        action_id = f"mature-growth-{action_index}-{len(actions) + 1}"
+        g.cyclePhase = "MATURE_GROWTH"
+        if stage == "PENDING":
+            result = app.ResolveLevelUp(app, g.owner, character_id, offer_id, str(character.growthPolicy.kind))
+            operation = "ResolveLevelUp"
+        elif stage == "SKILL_CHOICE":
+            choice = g.matureChooseSkill(character, offer)
+            if choice.kind == "SELECT":
+                result = app.ResolveSkillChoice(app, g.owner, character_id, offer_id,
+                                               str(choice.skillId), str(choice.slot), False, action_id)
+                operation = "ResolveSkillChoice"
+            else:
+                result = app.RejectSkillChoice(app, g.owner, character_id, offer_id, str(choice.skillId), action_id)
+                operation = "RejectSkillChoice"
+        else:
+            raise AssertionError("unsupported pending growth stage: " + stage)
+        if result.ok is not True:
+            raise AssertionError("normal growth action failed: " + operation + ":" + str(result.code))
+        actions.append({"operation": operation, "characterIdSha256": _sha(character_id),
+                        "offerIdSha256": _sha(offer_id)})
+    if actions:
+        coordinator = g.owner.GetComponent(g.owner, "script.PlayerSaveCoordinatorComponent")
+        if not coordinator.SaveDirtyAndWait(coordinator, "MATURE_GROWTH_COMPLETED"):
+            raise AssertionError("normal growth flush failed")
+    authored._capture_connected_engine_context(case, context)
+    events = _all_storage_events(case)[io_before:]
+    return {"executed": bool(actions), "actions": actions,
+            "storage": full_flow.summarize_storage_events(events), "_events": events}
+
+
 def _state_from_case(case: Any, context: dict[str, Any], stores_seed: dict[str, Any]) -> dict[str, Any]:
     g = case.lua.globals()
     logical = full_flow._all_actual_domains(case)
@@ -351,9 +471,9 @@ def _stored_domains(records: dict[str, str], codec: Any = None) -> dict[str, str
 
 
 def _cycle_cost(dispatch: dict[str, Any], live: dict[str, Any], settled: dict[str, Any],
-                heal: dict[str, Any]) -> dict[str, int]:
+                heal: dict[str, Any], growth: dict[str, Any]) -> dict[str, int]:
     maintenance = full_flow.summarize_storage_events(
-        list(heal.get("_events", [])))["totals"]
+        list(heal.get("_events", [])) + list(growth.get("_events", [])))["totals"]
     settlement_native = full_flow.summarize_storage_events(
         list((settled.get("normalStorage") or {}).get("events", [])))["totals"]
     operational = {
@@ -368,9 +488,60 @@ def _cycle_cost(dispatch: dict[str, Any], live: dict[str, Any], settled: dict[st
         live.get("storage", {}).get("totals") or {}, maintenance, settlement_native, operational)
 
 
+def _history_retention_witness(case: Any, before_raw: str, after_raw: str) -> dict[str, Any]:
+    """Independently derive the smallest oldest-prefix eviction fitting both limits.
+
+    The actual codec owns encoded byte measurement; the Python oracle owns which
+    complete records may be removed. No product payload or storage is mutated.
+    """
+    before, after = json.loads(before_raw), json.loads(after_raw)
+    expected = copy.deepcopy(before)
+    g = case.lua.globals()
+    registry = g._PersistenceDomainRegistryLogic
+    descriptor = registry.GetDescriptor(registry, "RunHistory")
+    byte_limit = int(descriptor.maxBytes)
+    count_limit = int(before["maxEntries"])
+    if byte_limit <= 0 or count_limit <= 0:
+        raise AssertionError("invalid authored history retention limits")
+    ordered = sorted((key for key, value in before["entries"].items()
+                      if key != "schemaVersion" and isinstance(value, dict)),
+                     key=lambda key: (int(before["entries"][key].get("sequence", 0)), key))
+    if not ordered:
+        raise AssertionError("settlement history witness requires a newest record")
+
+    def encoded_size(data: dict[str, Any]) -> int:
+        raw = g._HttpService.JSONEncode(g._HttpService, case.lua.table_from(data, recursive=True))
+        codec = g._PersistencePayloadCodecLogic
+        encoded = codec.EncodePayload(codec, str(raw), descriptor)
+        if not encoded.ok:
+            raise AssertionError("history witness codec refused: " + str(encoded.code))
+        return int(encoded.storedBytes)
+
+    removed = 0
+    size = encoded_size(expected)
+    before_bytes = size
+    while len(ordered) - removed > 1 and (
+            len(ordered) - removed > count_limit or size > byte_limit):
+        key = ordered[removed]
+        row = expected["entries"].pop(key)
+        if row.get("replayAvailable") is True and row.get("runId"):
+            expected.setdefault("pendingReplayDeletes", {"schemaVersion": 1})[row["runId"]] = True
+        removed += 1
+        size = encoded_size(expected)
+    if after != expected:
+        raise AssertionError("history retention changed records or evicted a non-minimal oldest prefix")
+    if size > byte_limit or len(ordered) - removed > count_limit:
+        raise AssertionError("settled history does not fit both authored limits")
+    return {"beforeCount": len(ordered), "afterCount": len(ordered) - removed,
+            "evictedCount": removed, "countLimit": count_limit,
+            "beforeStoredBytes": before_bytes, "storedBytes": size, "maxStoredBytes": byte_limit,
+            "exactNewestSuffix": after == expected, "minimalOldestPrefix": after == expected,
+            "newestRecordUnchanged": after["entries"][ordered[-1]] == before["entries"][ordered[-1]]}
+
+
 def _measure_continuation_settlement(corpus: dict[str, Any], dispatch: dict[str, Any],
                                      live: dict[str, Any], run_number: int,
-                                     max_commands: int) -> dict[str, Any]:
+                                     max_commands: int | None) -> dict[str, Any]:
     """Run the existing connected settlement with request IDs unique to this real run.
 
     The shared settlement probe historically uses one fixed host request id because it
@@ -384,9 +555,24 @@ def _measure_continuation_settlement(corpus: dict[str, Any], dispatch: dict[str,
     original_claim, original_ack = settlement_probe._claim, settlement_probe._ack
     claim_action = f"mature-settlement-claim-{run_number}"
     ack_action = f"mature-settlement-ack-{run_number}"
+    history_witnesses: list[dict[str, Any]] = []
 
     def continuation_claim(case: Any, job_id: str, squad_id: str, action: str) -> Any:
-        return original_claim(case, job_id, squad_id, claim_action)
+        g = case.lua.globals()
+        history = g.owner.GetComponent(g.owner, "script.RunHistoryComponent")
+        original_bound = history.BuildBoundedPayload
+
+        def observe_bound(component: Any, data: Any) -> str:
+            before_raw = str(g._HttpService.JSONEncode(g._HttpService, data))
+            after_raw = str(original_bound(component, data))
+            history_witnesses.append(_history_retention_witness(case, before_raw, after_raw))
+            return after_raw
+
+        history.BuildBoundedPayload = observe_bound
+        try:
+            return original_claim(case, job_id, squad_id, claim_action)
+        finally:
+            history.BuildBoundedPayload = original_bound
 
     def continuation_ack(case: Any, job_id: str, squad_id: str, action: str) -> Any:
         return original_ack(case, job_id, squad_id, ack_action)
@@ -399,6 +585,9 @@ def _measure_continuation_settlement(corpus: dict[str, Any], dispatch: dict[str,
     finally:
         settlement_probe._claim, settlement_probe._ack = original_claim, original_ack
     result["_continuationActionIds"] = {"claim": claim_action, "ack": ack_action}
+    if not history_witnesses:
+        raise AssertionError("normal settlement did not execute actual history retention")
+    result["_historyRetentionWitnesses"] = history_witnesses
     return result
 
 
@@ -449,7 +638,7 @@ def _final_leave_and_cold(state: dict[str, Any]) -> tuple[dict[str, Any], dict[s
 
 
 def _one_later_run(state: dict[str, Any], *, run_number: int, strategy: str,
-                   max_commands: int, retention_target_ms: int | None = None,
+                   max_commands: int | None, retention_target_ms: int | None = None,
                    retention_storage_key: str | None = None,
                    retention_job_id: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     case, context = state["case"], state["engineContext"]
@@ -457,6 +646,7 @@ def _one_later_run(state: dict[str, Any], *, run_number: int, strategy: str,
     before_wait_utc_ms = int(context["utcMs"])
     _advance_clock(case, context, seconds=ONE_HOUR_SECONDS, target_utc_ms=retention_target_ms)
     heal = _normal_heal_if_needed(case, context, run_number)
+    growth = _normal_growth_if_needed(case, context, run_number)
     state = _state_from_case(case, context, state["stores"])
     retention_before = None
     if retention_target_ms is not None:
@@ -534,7 +724,9 @@ def _one_later_run(state: dict[str, Any], *, run_number: int, strategy: str,
             "persistenceBoundary": "FacilityJobApplicationLogic.StartAutoExploration",
         },
         "healing": heal,
+        "growth": growth,
         "history": {"count": history["count"], "maxEntries": history["maxEntries"],
+                    "retentionWitnesses": settled["_historyRetentionWitnesses"],
                     "nextSequence": history["nextSequence"],
                     "oldestSha256": _sha(history["oldestId"]) if history["oldestId"] else "",
                     "newestSha256": _sha(history["newestId"]) if history["newestId"] else ""},
@@ -546,7 +738,7 @@ def _one_later_run(state: dict[str, Any], *, run_number: int, strategy: str,
         "claimStatus": settled["status"],
         "ackJobRemoved": bool(settled["ack"]["jobRemoved"]),
         "requestActionIdsUniquePerRun": True,
-        "costs": _cycle_cost(dispatch, live, settled, heal),
+        "costs": _cycle_cost(dispatch, live, settled, heal, growth),
         "_historyIds": history["ids"],
         "_retentionIds": pending["ids"],
         "_settled": settled,
@@ -556,7 +748,7 @@ def _one_later_run(state: dict[str, Any], *, run_number: int, strategy: str,
 
 
 def build_report(*, target_runs: int | None = None, strategy: str = "FAST",
-                 max_commands: int = 192) -> dict[str, Any]:
+                 max_commands: int | None = None) -> dict[str, Any]:
     """Continue one actual connected account through a second run and history cap+1."""
     history_limit = _history_limit_from_current_csv()
     if target_runs is None:
@@ -660,7 +852,8 @@ def build_report(*, target_runs: int | None = None, strategy: str = "FAST",
         "historyPolicy": {"currentCsvMaxEntries": history_limit, "targetRuns": target_runs,
                           "baseCount": base_history["count"], "finalCount": final_history["count"],
                           "finalNextSequence": final_history["nextSequence"],
-                          "oldestBaseEntryEvictedAtCapPlusOne": oldest_evicted},
+                          "oldestBaseEntryEvictedAtCapPlusOne": oldest_evicted,
+                          "finalRetentionWitness": rows[-1]["history"]["retentionWitnesses"][-1]},
         "retention": {"baseAckReferencePresent": base_job_id in base_pending["ids"],
                       "baseArchiveDeletedAfterOriginalDeadline": full_mature and not archive_present,
                       "baseReferenceRemovedAfterOriginalDeadline": full_mature and not base_ref_present,
@@ -677,7 +870,8 @@ def build_report(*, target_runs: int | None = None, strategy: str = "FAST",
         "observedActivity": observed_activity,
         "finalLeaveAndCold": final_boundary,
         "secondRunPositive": bool(rows and rows[0]["claimStatus"] == "OK" and rows[0]["ackJobRemoved"]),
-        "historyCapPlusOneComplete": full_mature and final_history["count"] == history_limit and oldest_evicted,
+        "historyCapPlusOneComplete": full_mature and 1 <= final_history["count"] <= history_limit
+            and oldest_evicted and all(row["history"]["retentionWitnesses"] for row in rows),
         "observedContinuationCosts": totals,
         "creditModel": {"perKey": "max(1,ceil(UTF8Bytes/4000))", "transactMultiplier": 2,
                         "independentGroups": True, "nativeBillingClaimed": False},
@@ -740,7 +934,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target-runs", type=int)
     parser.add_argument("--directive", choices=("SAFE", "FAST", "TREASURE", "BOSS"), default="FAST")
-    parser.add_argument("--max-commands", type=int, default=192)
+    parser.add_argument("--max-commands", type=int, default=None,
+                        help="explicit diagnostic cap; default uses current AUTO_MAX_STEPS plus replay ACKs")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     report = public(build_report(target_runs=args.target_runs, strategy=args.directive,

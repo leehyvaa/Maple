@@ -11,12 +11,13 @@ const {
   countSilentValidationBails,
   extractPublishedTopics,
   extractSubscribedTopics,
-  countUiEntities,
 } = require("./audit_mlua_extract.cjs");
 const { loadClassRoles, roleOf } = require("./audit_roles.cjs");
 const { runDatasetParamAudit } = require("./audit_dataset_params.cjs");
 const { findOrphanCodeblocks } = require("./audit_workspace.cjs");
 const releaseRules = require("./audit_release_rules.cjs");
+const { UIBuilder } = require("../builders/lib/project_ui_builder.cjs");
+const { inspectUiStructure, countObservations } = require("./ui_structure_review.cjs");
 
 function readAuditBudgets(baselinePath) {
   if (!fs.existsSync(baselinePath)) return {};
@@ -237,23 +238,23 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
 
   let uiEntityMax = 0;
   let manualExplorationUiEntities = 0;
-  const uiEntityMaxLimit = baseline.uiEntityMax;
-  const manualExplorationUiEntitiesLimit = baseline.manualExplorationUiEntities;
+  const uiStructureReviews = [];
   const canonicalUiRegistry = JSON.parse(fs.readFileSync(
     path.join(root, "tools", "msw", "builders", "canonical_ui_registry.json"), "utf8"));
   const referenceOnlyUi = new Set(canonicalUiRegistry.referenceOnlyUi || []);
   for (const file of ui) {
     const fileName = path.basename(file);
     if (referenceOnlyUi.has(fileName)) continue;
-    const count = countUiEntities(file);
+    const structure = inspectUiStructure(UIBuilder.read(file), fileName);
+    const count = structure.entities;
     if (count > uiEntityMax) uiEntityMax = count;
     if (fileName === "ManualExplorationUI.ui") {
       manualExplorationUiEntities = count;
     }
-    failures.push(...releaseRules.uiEntityBudgetFailures(fileName, count, {
-      uiEntityMaxLimit,
-      manualExplorationUiEntitiesLimit,
-    }));
+    const observation = countObservations(fileName, count, baseline.uiReviewPolicy?.countReviewReferences);
+    failures.push(...structure.failures);
+    if (observation.severity === "review") warnings.push(`UI_ENTITY_COUNT_REVIEW:${fileName}:entities=${count}:reference=${observation.reference}:nonBlocking=true`);
+    uiStructureReviews.push({ ...structure, countObservation: observation });
   }
 
   for (const file of findOrphanCodeblocks(root)) {
@@ -299,6 +300,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
     topicEdgeCount: topicEdges.size,
     uiEntityMax,
     manualExplorationUiEntities,
+    uiStructureReviews,
   };
 
   const selfInjectionParamMax = baseline.selfInjectionParamMax;

@@ -69,7 +69,7 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
 
             _StarterWeaponUILogic = {
                 Waiting = false,
-                Install = function() end,
+                InstallSnapshot = function() end,
                 Dispose = function() end
             }
             _PresentationCopyCatalogLogic = {
@@ -248,6 +248,102 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
         self.assertFalse(self.lua.globals()._StarterWeaponUILogic.Waiting)
         self.assertEqual(self.view.Snapshot.marker, "starter-result")
         self.assertEqual(self.view.StatusText.Text, "선택한 7레벨 무기를 창고에 지급했습니다.")
+
+
+class StarterWeaponOwnershipRegression(unittest.TestCase):
+    def test_detached_picker_confirm_retry_and_cleanup_without_shop_facade(self):
+        harness = create_harness()
+        harness.load_class("StarterWeaponUILogic")
+        harness.load_class("ShopUILogic", {"Refresh"})
+        load_authored_handler(harness, "ShopUILogic", "OnStarterWeaponRefreshRequested")
+        load_authored_handler(harness, "StarterWeaponUILogic", "OnLocalizationChanged")
+        harness.lua.execute('''
+            local shop = _ShopUILogic
+            local picker = _StarterWeaponUILogic
+            -- Only native event/button/locale/network boundaries are controlled ports.
+            _ShopUILogic = nil
+            isvalid = function(value) return value ~= nil and value.valid ~= false end
+            ButtonClickEvent = {}
+            local connected, disconnected, claims, queries = 0, 0, 0, 0
+            local function button()
+                local entity = {Enable=true, TextGUIRendererComponent={Text=''}}
+                entity.ConnectEvent = function(self,event,callback)
+                    connected = connected + 1
+                    self.callback = callback
+                    return callback
+                end
+                entity.DisconnectEvent = function(self,event,callback)
+                    assert(self.callback == callback)
+                    disconnected = disconnected + 1
+                    self.callback = nil
+                end
+                return {Entity=entity, Enable=true}
+            end
+            picker.Panel = {Enable=false, EnabledInHierarchy=true}
+            picker.WeaponText = {Text=''}
+            picker.NoticeText = {Text=''}
+            for _,key in ipairs({'ClaimButton','CancelButton','PreviousButton','NextButton','ConfirmButton'}) do
+                picker[key] = button()
+            end
+            local bridge = {}
+            _UserService = {LocalPlayer={GetComponent=function(self,name)
+                assert(name == 'script.GameRequestBridgeComponent') return bridge
+            end}}
+            _PresentationCopyCatalogLogic = {Text=function(self,key) return key..' %s' end}
+            _GameRequestBridgeCharacterLogic = {RequestClaimStarterWeapon=function(self,input,id,request)
+                assert(input == bridge and id == 'weapon_b' and request ~= '')
+                claims = claims + 1
+            end}
+            _GameRequestBridgeSeasonLogic = {RequestGetShop=function(self,input,id)
+                assert(input == bridge and id ~= '') queries = queries + 1
+            end}
+            shop.ScreenRoot = {Enable=true}
+            shop.StatusText = {Text=''}
+            shop.GetBridge = function() return bridge end
+            _UIPresentationEventBusLogic = {Publish=function(self,topic,action,payload)
+                shop:OnStarterWeaponRefreshRequested({Topic=topic,Action=action,PayloadJson=payload})
+            end}
+            local snapshot = {starterWeaponPending=true, starterWeaponChoices={
+                {templateId='weapon_a',name='A'}, {templateId='weapon_b',name='B'}}}
+            picker:InstallSnapshot(snapshot)
+            assert(connected == 5 and picker.Pending and #picker.Choices == 2)
+            snapshot.starterWeaponChoices[1].name = 'changed elsewhere'
+            assert(picker.Choices[1].name == 'A')
+            picker.ClaimButton.Entity.callback()
+            assert(picker.Panel.Enable and picker.SelectedIndex == 1)
+            picker.ConfirmButton.Entity.callback()
+            assert(picker.Armed and claims == 0)
+            picker.NextButton.Entity.callback()
+            assert(picker.SelectedIndex == 2 and not picker.Armed)
+            picker:OnLocalizationChanged({Topic='LOCALIZATION',Action='LOCALE_CHANGED'})
+            assert(picker.SelectedIndex == 2 and not picker.Armed)
+            picker.ConfirmButton.Entity.callback()
+            picker.ConfirmButton.Entity.callback()
+            assert(claims == 1 and picker.Waiting and not picker.Panel.Enable)
+            picker:Confirm() picker:Select(1)
+            assert(claims == 1 and picker.SelectedIndex == 2)
+            picker:OnUpdate(11.9)
+            assert(queries == 0 and picker.Waiting)
+            picker:OnUpdate(0.1)
+            assert(queries == 1 and not picker.Waiting and shop.PendingGetShopId ~= '')
+            picker:OnUpdate(100)
+            assert(queries == 1)
+            shop.ScreenRoot.Enable = false
+            picker.Waiting = true picker.WaitSeconds = 12 picker:OnUpdate(0)
+            assert(queries == 1)
+            shop.ScreenRoot.Enable = true shop.PurchaseInFlight = true
+            picker.Waiting = true picker:OnUpdate(12)
+            assert(queries == 1)
+            shop.PurchaseInFlight = false
+            picker:ApplySnapshot(nil)
+            assert(not picker.Pending and #picker.Choices == 0 and not picker.ClaimButton.Entity.Enable)
+            picker:InstallSnapshot(snapshot)
+            assert(connected == 10 and disconnected == 5 and #picker.Connections == 5)
+            picker:ResetSession()
+            assert(disconnected == 10 and #picker.Connections == 0 and not picker.Pending)
+            assert(#picker.Choices == 0 and not picker.Waiting and picker.WaitSeconds == 0)
+            assert(picker.SelectedIndex == 1 and not picker.Armed and claims == 1)
+        ''')
 
 
 if __name__ == "__main__":

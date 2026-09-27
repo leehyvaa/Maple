@@ -6,6 +6,8 @@ const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const review = require("./incremental_review.cjs");
 const rules = require("./audit_release_rules.cjs");
+const { UIBuilder } = require("../builders/lib/project_ui_builder.cjs");
+const { inspectUiStructure, countObservations } = require("./ui_structure_review.cjs");
 const {
   stripMluaForScan, extractDependencies, extractSelfInjectionSupportEdges,
   countSelfInjectionParam, countSelfInjectionWrites, countHotPathCatalogLookupsDetail,
@@ -22,7 +24,7 @@ const EXCLUDED = new Set(["METHOD_LINE_BUDGET", "CLASS_LINE_BUDGET"]);
 const STATIC_RULES = Object.freeze([
   "CODE_TEXT_LITERAL","PRESENTATION_COPY_ORPHAN","ROLE_DEPENDENCY","MUTUAL_DEPENDENCY",
   "LOCALE_ROUTE_UNOWNED","RUID_LITERAL","ROLE_FOLDER_MISMATCH","CLASS_METHOD_BUDGET",
-  "UI_SESSION_RESET_MISSING","UI_ENTITY_MAX_BUDGET","UI_EXEC_SPACE","DEPENDENCY_SCC",
+  "UI_SESSION_RESET_MISSING","UI_ENTITY_MAX_BUDGET","UI_STRUCTURE_CONTRACT","UI_EXEC_SPACE","DEPENDENCY_SCC",
   "LAYER_DIRECTION","LOCALE_ROUTE_WRONG_FILE","APPLICATION_PEER","DIRECT_DATA_STORAGE",
   "SUPPORT_CONTRACT_STALE","TUNING_CANDIDATE_REGRESSION","FACADE_BACK_REFERENCE",
   "GENERATOR_DIRECT_WRITE","DIRECT_DATA_SERVICE","RPC_AUTH","LEGACY_CONTENT_LITERAL",
@@ -161,7 +163,7 @@ function normalizeHistoricalFailure(failure) {
   if (rule === "RUID_LITERAL" || rule === "LEGACY_CONTENT_LITERAL") {
     return { rule, subject: normalizePathSubject(rest) };
   }
-  if (rule === "UI_ENTITY_MAX_BUDGET" || rule === "UI_STATIC_SLOT_BUDGET") return { rule, subject: parts[0] };
+  if (["UI_STRUCTURE_CONTRACT", "UI_ENTITY_MAX_BUDGET", "UI_STATIC_SLOT_BUDGET"].includes(rule)) return { rule, subject: parts[0] };
   if (rule === "ROLE_DEPENDENCY") return { rule, subject: parts.slice(1).join(":") };
   if (["MUTUAL_DEPENDENCY","DEPENDENCY_SCC","LAYER_DIRECTION","APPLICATION_PEER","FACADE_BACK_REFERENCE"].includes(rule)) {
     return { rule, subject: rest };
@@ -377,9 +379,9 @@ function evaluateStatic(root, rule, subject) {
     const operations = fs.existsSync(absolute) ? rules.generatorDirectWriteOperations(file, fs.readFileSync(absolute, "utf8")) : [];
     return { violates: operations.includes(operation), operations, files: [file] };
   }
-  if (rule === "UI_ENTITY_MAX_BUDGET" || rule === "UI_STATIC_SLOT_BUDGET") {
+  if (["UI_STRUCTURE_CONTRACT", "UI_ENTITY_MAX_BUDGET", "UI_STATIC_SLOT_BUDGET"].includes(rule)) {
     const uiFile = "ui/" + subject, absolute = path.join(root, uiFile), baseline = readBudgets(root);
-    if (!fs.existsSync(absolute)) return { violates: false, files: [uiFile, "tools/msw/audit_baseline.json"] };
+    if (!fs.existsSync(absolute)) return { violates: true, failures: ["UI_FILE_MISSING:" + subject], files: [uiFile, "tools/msw/audit_baseline.json"] };
     const canonicalPath = path.join(root, "tools", "msw", "builders", "canonical_ui_registry.json");
     const canonical = fs.existsSync(canonicalPath) ? JSON.parse(fs.readFileSync(canonicalPath, "utf8")) : {};
     const referenceOnly = new Set(canonical.referenceOnlyUi || []);
@@ -387,13 +389,12 @@ function evaluateStatic(root, rule, subject) {
       return { violates: false, count: countUiEntities(absolute), referenceOnly: true,
         files: [uiFile, "tools/msw/audit_baseline.json", "tools/msw/builders/canonical_ui_registry.json"] };
     }
-    const count = countUiEntities(absolute);
-    const failures = rules.uiEntityBudgetFailures(subject, count, {
-      uiEntityMaxLimit: baseline.uiEntityMax,
-      manualExplorationUiEntitiesLimit: baseline.manualExplorationUiEntities,
-    });
-    return { violates: failures.some(item => item.startsWith(rule + ":")), count,
-      files: [uiFile, "tools/msw/audit_baseline.json"] };
+    const structure = inspectUiStructure(UIBuilder.read(absolute), subject);
+    return { violates: !structure.ok, count: structure.entities, structure,
+      replacementRule: "UI_STRUCTURE_CONTRACT", countOnlyPolicyRetired: rule !== "UI_STRUCTURE_CONTRACT",
+      countObservation: countObservations(subject, structure.entities, baseline.uiReviewPolicy?.countReviewReferences),
+      files: [uiFile, "tools/msw/audit_baseline.json", "tools/msw/lib/ui_structure_review.cjs",
+        "tools/msw/lib/audit_release_select.cjs", "tools/msw/builders/canonical_ui_registry.json"] };
   }
   if (rule === "ROLE_FOLDER_MISMATCH") {
     const context = roleFolderContext(root, subject);
@@ -509,9 +510,37 @@ function runGateRule(root, rule, stateEntry, spawn) {
 }
 
 function selectionPlan(root, rule, subject) {
+  if (rule === "PRIORITY1_ADOPTION_AUDIT_FAILED") {
+    const files = ["tools/msw/audit_priority1_adoption.cjs", "tools/msw/audit_baseline.json",
+      "tools/msw/lib/ui_structure_review.cjs", "tools/msw/lib/audit_release_select.cjs",
+      "tools/msw/lib/audit_priority1_behavior.cjs", "tools/msw/package_adoption_manifest.json",
+      "tools/msw/builders/canonical_ui_registry.json",
+      ".agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs",
+      ...allMlua(root), ...walk(path.join(root, "ui"), [".ui"]),
+      ...walk(path.join(root, "tools/msw/builders"), [".cjs", ".json"])];
+    const manifestPath = path.join(root, "tools/msw/package_adoption_manifest.json");
+    if (fs.existsSync(manifestPath)) {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      for (const [name, item] of Object.entries(manifest.packages || {})) {
+        if (["RecycleScrollView", "MapleStoryToast", "UIComponent", "SimpleFantasy", "Collections"].includes(name)) {
+          files.push(path.resolve(manifest.sourceRoot, item.archiveRelativePath));
+        }
+      }
+    }
+    const catalogPath = path.join(root, "tools/msw/builders/lib/simplefantasy_catalog.cjs");
+    if (fs.existsSync(catalogPath)) {
+      const catalog = require(catalogPath);
+      for (const sample of new Set(Object.values(catalog.SAMPLE_BY_SCREEN).flat())) files.push(catalog.sampleModelPath(sample));
+    }
+    return { files: [...new Set(files.map(file => path.isAbsolute(file) ? relative(root, file) : file))], contextFiles: [] };
+  }
+  if (rule === 'UI_QA_AUDIT_FAILED') return {
+    files: ['tools/msw/audit_ui_qa.cjs', ...fs.readdirSync(path.join(root, 'ui'))
+      .filter(file => file.endsWith('.ui')).map(file => 'ui/' + file)], contextFiles: [] };
   if (GATE_FAILURES.has(rule)) return { files: ["tools/msw/" + GATE_FAILURES.get(rule)], contextFiles: [] };
   if (rule === "TUNING_CANDIDATE_REGRESSION") {
-    return { files: ["tools/msw/audit_baseline.json","tools/msw/inventory/hardcode_inventory.cjs"], contextFiles: [] };
+    return { files: ["tools/msw/audit_baseline.json","tools/msw/inventory/hardcode_inventory.cjs",
+      "tools/msw/lib/codec_algorithm_numbers.cjs"], contextFiles: allMlua(root) };
   }
   const preview = evaluateStatic(root, rule, subject);
   return { files: (preview.files || []).filter(Boolean), contextFiles: (preview.contextFiles || []).filter(Boolean), preview };
@@ -560,7 +589,11 @@ function main(args, dependencies = {}) {
   if (reused) return { ...review.reusedResult(reused, id), selectedCheck: options.check,
     subject: options.subject, excludedByPolicy: [], fullReleaseVerified: false };
   const plan = selectionPlan(root, options.check, options.subject);
-  const contextFingerprint = plan.contextFiles.length ? () => fingerprintFiles(root, plan.contextFiles) : null;
+  const contextFingerprint = options.check === "PRIORITY1_ADOPTION_AUDIT_FAILED"
+    ? () => fingerprintFiles(root, selectionPlan(root, options.check, options.subject).files)
+    : options.check === "TUNING_CANDIDATE_REGRESSION"
+    ? () => fingerprintFiles(root, allMlua(root))
+    : plan.contextFiles.length ? () => fingerprintFiles(root, plan.contextFiles) : null;
   const contractArgs = ["tools/msw/audit_release.cjs","--check",options.check,"--subject",options.subject,"--state",options.state];
   if (options.resumeBlocked) contractArgs.push("--resume-blocked");
   const contract = { command: process.execPath,

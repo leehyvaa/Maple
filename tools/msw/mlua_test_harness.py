@@ -219,6 +219,20 @@ def lower_compound_assignments(body: str) -> str:
     return '\n'.join(output)
 
 
+def method_bodies(text: str):
+    """Read indented authored methods, matching each end to its declaration indent.
+
+    Whitespace is not mLua syntax. Do not silently omit valid double-tab/space
+    declarations or let an inner Lua block terminate the enclosing method.
+    """
+    pattern = re.compile(
+        r'^(?P<indent>[ \t]*)method[ \t]+\w+[ \t]+(?P<name>\w+)'
+        r'\((?P<params>[^)]*)\)[ \t]*\r?\n(?P<body>.*?)'
+        r'^(?P=indent)end[ \t]*\r?$', re.M | re.S)
+    for match in pattern.finditer(text):
+        yield match.group('name'), match.group('params'), match.group('body')
+
+
 def create_harness():
     lua = LuaRuntime(unpack_returned_tuples=True, max_memory=128 * 1024 * 1024)
     classes = {}
@@ -236,7 +250,7 @@ def create_harness():
         classes[name] = obj
         for field, expression in property_initializers(text):
             obj[field] = lua.eval(expression.strip())
-        for method, params, body in re.findall(r'^\tmethod\s+\w+\s+(\w+)\((.*?)\)\s*\n(.*?)^\tend\s*$', text, re.M | re.S):
+        for method, params, body in method_bodies(text):
             if only is not None and method not in only:
                 continue
             names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]

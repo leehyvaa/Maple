@@ -15,7 +15,7 @@ import auto_meta_receipt_lifetime_regression as t
 lua,g=t.lua,t.g
 for name,methods in {
  'FacilityJobApplicationLogic':{'CancelAutoExploration'},
- 'PendingJobComponent':{'CancelAutoExploration'},
+ 'PendingJobComponent':{'CancelAutoExploration','PublishCheckpointSession'},
  'PlayerDBManagerComponent':{'SaveDomainsAtomicAndWait','BlockUnsafeSaves'},
  'LiveOpsJournalStorageLogic':{'Balances','Prepare','Write'},
  'OperatorOperationReceiptLogic':{'Normalize'},
@@ -32,6 +32,7 @@ g.cancelRules=lua.table_from(rules)
 
 for name,methods in {
  'LiveAutoExplorationApplicationLogic':{'Execute','TakeOver','LoadSession','SaveSession','BuildRun','Response','PendingBattle','MaterializeTakeoverProgression','MaterializeDeferredCargo','RecoverDeferredCargo','ReplayReferences','DeleteSupersededReplays','LoadSegmentedReplays'},
+ 'PendingJobSupportLogic':{'SupportIsEphemeralAutoHeader','SupportGetEphemeralAutoRuntime','SupportRemoveEphemeralAutoRuntime'},
  'ManualExplorationApplicationLogic':{'ManualCommand','Failure','Result'},
  'PlayerRunStateComponent':{'GetData','CreateWorkingCopy','RestorePayload','ReplaceData','EncodeData','Success','BuildClientRun','ValidatePayload','ValidateRunMemberIds','IsNonNegativeInteger'},
  'PlayerLeagueComponent':{'CreateWorkingCopy','RestorePayload','ReplaceData'},

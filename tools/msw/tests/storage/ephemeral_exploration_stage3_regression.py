@@ -4,7 +4,71 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools/msw"))
-from mlua_test_harness import create_harness
+from mlua_test_harness import create_harness as _create_harness
+
+
+EPHEMERAL_PENDING_SUPPORT_METHODS = {
+    "SupportNormalizeAppliedOperations", "SupportNormalizePersistedSquadIds",
+    "SupportEnsureEphemeralAutoRuntimeState", "SupportIsEphemeralAutoHeader",
+    "SupportValidateEphemeralAutoHeader", "SupportBuildEphemeralAutoHeader",
+    "SupportPrepareEphemeralAutoRuntime", "SupportPublishEphemeralAutoRuntime",
+    "SupportDiscardEphemeralAutoDraft", "SupportGetEphemeralAutoRuntime",
+    "SupportRemoveEphemeralAutoRuntime", "SupportPrepareEphemeralDisconnectAbandon",
+    "SupportPrepareEphemeralTerminalFencesForLeave",
+}
+
+
+def create_harness():
+    """Adapt legacy regression calls to the current PendingJobSupportLogic ownership."""
+    h = _create_harness()
+    original_load = h.load_class
+
+    def load_class(name, methods=None):
+        requested = None if methods is None else set(methods)
+        if name == "PendingJobSupportLogic" and requested is not None:
+            requested |= EPHEMERAL_PENDING_SUPPORT_METHODS
+            previous = h.classes.pop(name, None)
+            obj = original_load(name, requested)
+            if previous is not None:
+                for key, value in previous.items():
+                    if obj[key] is None:
+                        obj[key] = value
+            return obj
+        if name == "PendingJobComponent" and requested is not None:
+            requested.add("GetAutoJobFromData")
+        obj = original_load(name, requested)
+        if name != "PendingJobComponent":
+            return obj
+        support = original_load("PendingJobSupportLogic", EPHEMERAL_PENDING_SUPPORT_METHODS)
+        proxies = {
+            "EnsureEphemeralAutoRuntimeState": ("SupportEnsureEphemeralAutoRuntimeState", True),
+            "IsEphemeralAutoHeader": ("SupportIsEphemeralAutoHeader", False),
+            "ValidateEphemeralAutoHeader": ("SupportValidateEphemeralAutoHeader", False),
+            "BuildEphemeralAutoHeader": ("SupportBuildEphemeralAutoHeader", False),
+            "PrepareEphemeralAutoRuntime": ("SupportPrepareEphemeralAutoRuntime", True),
+            "PublishEphemeralAutoRuntime": ("SupportPublishEphemeralAutoRuntime", True),
+            "DiscardEphemeralAutoDraft": ("SupportDiscardEphemeralAutoDraft", True),
+            "GetEphemeralAutoRuntime": ("SupportGetEphemeralAutoRuntime", True),
+            "RemoveEphemeralAutoRuntime": ("SupportRemoveEphemeralAutoRuntime", True),
+            "PrepareEphemeralDisconnectAbandon": ("SupportPrepareEphemeralDisconnectAbandon", True),
+            "PrepareEphemeralTerminalFencesForLeave": ("SupportPrepareEphemeralTerminalFencesForLeave", True),
+        }
+        for legacy_name, (support_name, takes_pending) in proxies.items():
+            support_method = support[support_name]
+            if takes_pending:
+                obj[legacy_name] = (
+                    lambda pending_jobs, *args, _method=support_method, _support=support:
+                        _method(_support, pending_jobs, *args)
+                )
+            else:
+                obj[legacy_name] = (
+                    lambda _pending_jobs, *args, _method=support_method, _support=support:
+                        _method(_support, *args)
+                )
+        return obj
+
+    h.load_class = load_class
+    return h
 
 
 class EphemeralExplorationStage3Regression(unittest.TestCase):
@@ -12,6 +76,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.h = create_harness()
         self.lua = self.h.lua
         self.master = self.h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"})
+        self.h.load_class("PendingJobSupportLogic", EPHEMERAL_PENDING_SUPPORT_METHODS)
 
     def _run_state(self):
         return self.h.load_class("PlayerRunStateComponent", {
@@ -182,7 +247,9 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         prepared = pending.PrepareEphemeralAutoRuntime(pending, job, session, frozen)
         self.assertTrue(prepared["ok"])
         header = prepared["header"]
-        self.assertTrue(pending.ValidateEphemeralAutoHeader(pending, header))
+        self.assertTrue(
+            pending.ValidateEphemeralAutoHeader(pending, header),
+            str(self.lua.globals()._HttpService.JSONEncode(self.lua.globals()._HttpService, header)))
         self.assertIsNone(header["seed"])
         self.assertIsNone(header["liveCheckpoint"])
         self.assertIsNone(header["strategyPlan"])
@@ -217,7 +284,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         app.Response = self.lua.eval("function(self, owner, job, session) return {ok=true,code='OK',version=job.version,job=job,steps=session.steps} end")
         owner = self.lua.globals().stage3_owner_auto
         result = app.Execute(app, owner, "auto:1", "AUTO_STEP", '{"squadId":"squad-1"}', 1, "step-1")
-        self.assertTrue(result["ok"])
+        self.assertTrue(result["ok"], str(result["code"]))
         self.assertEqual(self.lua.globals().stage3_auto_uow_calls, 0)
         self.assertEqual(pending.GetEphemeralAutoRuntime(pending, "auto:1")["job"]["version"], 2)
 
@@ -273,7 +340,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             "auto:dispatch", "auto-dispatch:auto:dispatch", "dispatch-action", "auto-energy:dispatch-action",
             1000, "squad-1", active, dungeon, "BOSS", "STANDARD", 77, matched, 3,
             self.lua.globals().stage3_dispatch_resources)
-        self.assertTrue(result["ok"])
+        self.assertTrue(result["ok"], str(result["code"]))
         self.assertEqual(result["storageModel"], "EPHEMERAL_RUN_V1")
         self.assertEqual(self.lua.globals().stage3_dispatch_archive_calls, 0)
         self.assertEqual(self.lua.globals().stage3_dispatch_checkpoint_calls, 0)
@@ -319,6 +386,12 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
                     stage3_legacy_publish_calls=stage3_legacy_publish_calls+1
                 end
                 stage3_legacy_owner={PlayerComponent={ProfileCode='profile'}}
+                function stage3_legacy_owner:GetComponent(name)
+                    if name=='script.PlayerSaveCoordinatorComponent' then
+                        return {BufferExplorationEnabled=true}
+                    end
+                    return nil
+                end
                 stage3_legacy_resources={RefundConsumedEnergy=function() error('unexpected refund') end}
                 ''')
                 data = lua.table_from({
@@ -490,11 +563,15 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         stage3_takeover_removes = 0
         stage3_characters = {SetRunLock=function() return true end}
         stage3_pending_takeover = {
-            GetEphemeralAutoRuntime=function() return stage3_runtime end,
+            _T={ephemeralAutoRuns={['auto:1']=stage3_runtime},ephemeralAutoDrafts={}},
             AutoJobKey=function() return 'AUTO:squad-1' end,
-            ReplaceData=function() end,
-            RemoveEphemeralAutoRuntime=function() stage3_takeover_removes=stage3_takeover_removes+1 end
+            ReplaceData=function() end
         }
+        local stage3_actual_remove=_PendingJobSupportLogic.SupportRemoveEphemeralAutoRuntime
+        _PendingJobSupportLogic.SupportRemoveEphemeralAutoRuntime=function(self,pending,jobId)
+            stage3_takeover_removes=stage3_takeover_removes+1
+            return stage3_actual_remove(self,pending,jobId)
+        end
         stage3_owner_takeover = {PlayerComponent={ProfileCode='profile'}}
         function stage3_owner_takeover:GetComponent(name)
             if name=='script.PlayerRunStateComponent' then return stage3_run_state_real end
@@ -1348,4 +1425,3 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

@@ -16,6 +16,7 @@ from mlua_test_harness import create_harness
 h = create_harness()
 crud = {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"}
 selections = {
+    "ValidationResultLogic": None,
     "MasterDataValueLogic": {"CopyValue", "Count"},
     "FacilityJobApplicationLogic": {"StartLifecycleJob", "FinalizeUnitOfWork", "SnapshotResult", "Result"},
     "PendingJobComponent": crud | {"EnsureLifecycle", "StartLifecycleJob", "HasActiveJobForCharacter"},

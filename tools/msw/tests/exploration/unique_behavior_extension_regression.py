@@ -187,9 +187,17 @@ class UniqueBehaviorExtension(unittest.TestCase):
         self.lua = self.host.lua
         self.run_checkpoint = self.host.run_checkpoint
 
-    def test_all_fifty_stages_match_baseline_commit_over_241_ticks(self):
+    def test_all_fifty_stages_without_opening_mana_match_baseline_commit_over_241_ticks(self):
         # Baseline bodies are git show of 14a6978f, not a checkout:
         # UniqueSkillEvolutionCombatLogic.mlua and UniqueSkillEvolutionCatalogLogic.mlua.
+        # The new optional capstone initial MP is intentionally absent in this
+        # legacy-input equivalence check. Actual current rows, including opening
+        # MP, retain the full repeated-execution test below and their own tests.
+        self.lua.execute("""
+            for _, rule in pairs(_UniqueSkillEvolutionCatalogLogic.Stages) do
+                rule.parameters.openingMp = nil
+            end
+        """)
         current = {}
         for family in FAMILIES:
             for stage in range(1, 6):
@@ -199,6 +207,11 @@ class UniqueBehaviorExtension(unittest.TestCase):
             "test_vitality_delivers_all_five_regeneration_pulses_on_time")
         baseline.setUp()
         install_baseline_unique_skills(baseline.lua)
+        baseline.lua.execute("""
+            for _, rule in pairs(_UniqueSkillEvolutionCatalogLogic.Stages) do
+                rule.parameters.openingMp = nil
+            end
+        """)
         mismatches = []
         for family in FAMILIES:
             for stage in range(1, 6):
@@ -219,8 +232,14 @@ class UniqueBehaviorExtension(unittest.TestCase):
                     self.assertEqual(behavior_view(first), behavior_view(second))
                     self.assertEqual(interpreter_metrics(first), interpreter_metrics(second))
                     canonical = json.dumps(behavior_view(first), sort_keys=True, separators=(",", ":"))
-                    self.assertEqual(hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
-                                     BASELINE["digests"][family][stage - 1])
+                    # The historical digest remains authoritative for unchanged
+                    # stages 1-4. Stage 5 was explicitly redesigned on 2026-09-27;
+                    # keep its repeated-execution checks below, and test its new
+                    # effects in unique_stage5_design_regression. Never rewrite
+                    # the old digest file to disguise an intentional change.
+                    if stage <= 4:
+                        self.assertEqual(hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+                                         BASELINE["digests"][family][stage - 1])
                     longer = self.run_checkpoint(family, stage, mode, LONG_WINDOW, True)
                     inherited = inherited_skill_output(self.lua)
                     repeated = self.run_checkpoint(family, stage, mode, LONG_WINDOW, True)

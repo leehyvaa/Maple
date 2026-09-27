@@ -19,6 +19,7 @@ import math
 import re
 import sys
 import uuid
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -936,12 +937,14 @@ def _restore_authored_scheduler(case: Any) -> None:
         "ManualExplorationRunDomainLogic",
         "ManualExplorationPartyDomainLogic",
         "ManualExplorationActivityDomainLogic",
+        "ManualExplorationActivitySupportLogic",
         "ManualExplorationEnvironmentDomainLogic",
         "ManualExplorationCommandDomainLogic",
         "ManualExplorationNodeDomainLogic",
         "ManualExplorationNodeStatusSupportLogic",
         "ManualExplorationNodeFunctionLedgerSupportLogic",
         "ManualExplorationEncounterDomainLogic",
+        "ManualExplorationRivalPlunderPolicyLogic",
         "DungeonEventLogic",
         "ManualExplorationBossDomainLogic",
         "ManualExplorationDimensionalBossDomainLogic",
@@ -988,6 +991,7 @@ def _restore_authored_scheduler(case: Any) -> None:
         "ExplorationTestOverrideLogic",
     )
     selected_methods = {
+        "ManualExplorationActivitySupportLogic": {"ValidateRivalPlunderTransfer"},
         # The shared harness cannot compile SupportComputeFarmingStagedReward's
         # current multiline expression boundary.  Load the reachable activity
         # methods here and compile that one method directly from current source below.
@@ -1173,12 +1177,34 @@ def _settlement_boundary(job: dict[str, Any], resources_raw: str,
     }
 
 
-def run_authored_live(dispatch: dict, *, max_commands: int = 192,
+def _live_command_budget(max_steps: int, initial: dict, current: dict) -> int:
+    """Bound scheduler requests plus exactly the produced, initially unacked replays."""
+    if max_steps < 1:
+        raise ValueError("AUTO_MAX_STEPS must be positive")
+    initial_steps = int(initial.get("steps", 0))
+    initial_ack = int(initial.get("acknowledgedBattles", 0))
+    replay_count = len(current.get("run", {}).get("autoBattleReplays", []))
+    current_ack = int(current.get("acknowledgedBattles", 0))
+    if initial_steps < 0 or initial_ack < 0 or not initial_ack <= current_ack <= replay_count:
+        raise AssertionError("invalid live command budget checkpoint")
+    # An old checkpoint already at the cap needs one terminal Advance request.
+    return max(1, max_steps - initial_steps) + replay_count - initial_ack
+
+
+def _assert_live_ack_progress(before: dict, after: dict) -> None:
+    """ACK cannot replenish its own budget or consume a replay more than once."""
+    if int(after.get("acknowledgedBattles", 0)) != int(before.get("acknowledgedBattles", 0)) + 1:
+        raise AssertionError("authored replay ACK did not advance exactly once")
+    if len(after.get("run", {}).get("autoBattleReplays", [])) != len(before.get("run", {}).get("autoBattleReplays", [])):
+        raise AssertionError("authored replay ACK changed the generated replay count")
+
+
+def run_authored_live(dispatch: dict, *, max_commands: int | None = 192,
                       legacy_writer: bool = False, inline_writer: bool = False,
                       include_cold_reconnect: bool = True, source_timing=None,
                       buffered: bool = False, fixed: bool = False) -> dict:
     """Run actual Execute->Advance->SimulateFrozenSnapshotStep until CLAIMABLE."""
-    if max_commands < 1:
+    if max_commands is not None and max_commands < 1:
         raise ValueError("max_commands must be positive")
     if legacy_writer and inline_writer:
         raise ValueError("legacy and inline writers are mutually exclusive")
@@ -1250,6 +1276,20 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
             local loaded=_LiveAutoExplorationApplicationLogic:LoadSession(owner,current)
             assert(loaded.ok,loaded.code);return loaded.value
         end
+        -- Observe the current source command result before an outer transaction
+        -- rolls the run back. Never replace its validation or returned outcome.
+        local sourceAutoCommand=_ManualExplorationCommandDomainLogic.ApplyCommandForAutoSimulation
+        _ManualExplorationCommandDomainLogic.ApplyCommandForAutoSimulation=function(self,run,partyId,command,...)
+            local result=sourceAutoCommand(self,run,partyId,command,...)
+            if not result.ok then
+                local actingParty=run.parties[partyId] or {}
+                authoredLastCommandFailure={code=result.code,command=command,partyId=partyId,
+                    runStopReason=run.stopReason,partyState=actingParty.state,
+                    pendingActivity=(actingParty.pendingActivity or {}).kind,
+                    nodeId=actingParty.nodeId}
+            end
+            return result
+        end
         function authoredCall(command,battleId,action)
             local current=authoredJob();assert(current~=nil and current.jobId==authoredJobId)
             local beforePending=pending.PayloadJson
@@ -1293,13 +1333,20 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
     transitions: list[dict] = []
     public_replies: list[dict] = []
     acknowledgements = 0
-    for index in range(max_commands):
+    product_max_steps = int(g._AutoExplorationPolicyCatalogLogic.GetInteger(
+        g._AutoExplorationPolicyCatalogLogic, "AUTO_MAX_STEPS")) if max_commands is None else None
+    command_budget = max_commands
+    for index in count():
         job_before = json.loads(str(g.pending.PayloadJson))["jobs"][f"AUTO:{dispatch['squadId']}"]
         if job_before["state"] == "CLAIMABLE":
             break
         if job_before["state"] != "RUNNING":
             raise AssertionError(f"unexpected live job state before completion: {job_before['state']}")
         session_before = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.authoredSession())))
+        command_budget = (_live_command_budget(product_max_steps, loaded_initial, session_before)
+                          if max_commands is None else max_commands)
+        if index >= command_budget:
+            break
         pending_index = int(session_before.get("acknowledgedBattles", 0))
         replay_rows = session_before.get("run", {}).get("autoBattleReplays", [])
         if pending_index < len(replay_rows):
@@ -1330,9 +1377,15 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
             raise AssertionError(
                 f"authored live command failed index={index + 1} command={command} code={result.code} "
                 + canonical({"steps": diagnostic.get("steps"), "runState": diagnostic.get("run", {}).get("state"),
-                             "stopReason": diagnostic.get("run", {}).get("stopReason"), "parties": party_rows})
+                             "stopReason": diagnostic.get("run", {}).get("stopReason"), "parties": party_rows,
+                             "sourceCommandFailure": json.loads(str(g._HttpService.JSONEncode(
+                                 g._HttpService, g.authoredLastCommandFailure)))
+                                 if g.authoredLastCommandFailure is not None else None})
             )
         public_replies.append(json.loads(str(result.payloadJson)))
+        if max_commands is None and command == "AUTO_ACK_REPLAY":
+            session_after = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.authoredSession())))
+            _assert_live_ack_progress(session_before, session_after)
         if str(input_pending) != canonical(json.loads(str(input_pending))):
             # Native JSON ordering is part of this harness's produced bytes.  This
             # branch is diagnostic only; byte equality below remains authoritative.
@@ -1351,14 +1404,23 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
             "stateAfter": after_job["state"],
             "battleId": battle_id,
         })
-    else:
+    if job_before["state"] != "CLAIMABLE":
         session = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.authoredSession())))
         raise AssertionError("authored live path exceeded bounded command cap: " + canonical({
-            "maxCommands": max_commands,
+            "maxCommands": command_budget,
+            "productMaxSteps": product_max_steps,
             "steps": session.get("steps"),
             "finished": session.get("finished", False),
             "acknowledgedBattles": session.get("acknowledgedBattles", 0),
             "runState": session.get("run", {}).get("state"),
+            "elapsedTicks": session.get("run", {}).get("elapsedTicks"),
+            "lastDecisions": [{key: row.get(key) for key in (
+                "partyId", "command", "argument", "stop", "reason", "targetNodeId")}
+                for row in session.get("run", {}).get("decisionTrace", [])[-8:]],
+            "parties": {key: {field: row.get(field) for field in (
+                "state", "nodeId", "supply", "actionGauge", "pendingActivity", "deferredNodeFunction")}
+                for key, row in session.get("run", {}).get("parties", {}).items()
+                if isinstance(row, dict)},
         }))
 
     final_pending = str(g.pending.PayloadJson)
@@ -1478,6 +1540,8 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
         },
         "commands": {
             "count": len(transitions),
+            "commandBudget": command_budget,
+            "budgetSource": "AUTO_MAX_STEPS+produced-replay-ACKs" if max_commands is None else "explicit",
             "ackCount": acknowledgements,
             "steps": final_session.get("steps", 0),
             "battleReplayCount": len(final_session.get("run", {}).get("autoBattleReplays", [])),

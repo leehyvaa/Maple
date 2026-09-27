@@ -148,18 +148,6 @@ function roleFolderMismatch({ registryLoaded, registered, role, actualLeaf, allo
     ? { role, actualLeaf } : null;
 }
 
-function uiEntityBudgetFailures(fileName, count, { uiEntityMaxLimit, manualExplorationUiEntitiesLimit }) {
-  const failures = [];
-  if (fileName === "ManualExplorationUI.ui"
-      && manualExplorationUiEntitiesLimit != null && count > manualExplorationUiEntitiesLimit) {
-    failures.push(`UI_STATIC_SLOT_BUDGET:${fileName}:entities=${count}:limit=${manualExplorationUiEntitiesLimit}`);
-  }
-  if (uiEntityMaxLimit != null && count > uiEntityMaxLimit) {
-    failures.push(`UI_ENTITY_MAX_BUDGET:${fileName}:entities=${count}:limit=${uiEntityMaxLimit}`);
-  }
-  return failures;
-}
-
 function presentationReferencesFromMlua(text, localizedKeys) {
   const references = new Set();
   const directKeys = [];
@@ -275,7 +263,6 @@ module.exports = {
   uiExecSpaceViolationLines,
   uiSessionResetMissing,
   roleFolderMismatch,
-  uiEntityBudgetFailures,
   presentationReferencesFromMlua,
   presentationLocaleKeyColumns,
   applicationPeerViolation,

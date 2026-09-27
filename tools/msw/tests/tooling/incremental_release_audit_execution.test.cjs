@@ -19,6 +19,36 @@ function rootFixture(t, checks = []) {
   return { root, state };
 }
 
+test("selected tuning fingerprints scanner helper and dynamic source membership", t => {
+  for (const mutation of ["none", "source", "add", "delete", "helper"]) {
+    const f = rootFixture(t);
+    const source = path.join(f.root, "RootDesk/MyDesk/Test/Example.mlua");
+    const helper = path.join(f.root, "tools/msw/lib/codec_algorithm_numbers.cjs");
+    fs.mkdirSync(path.dirname(helper), { recursive: true });
+    fs.mkdirSync(path.join(f.root, "tools/msw/inventory"), { recursive: true });
+    fs.writeFileSync(source, "source before");
+    fs.writeFileSync(helper, "helper before");
+    fs.writeFileSync(path.join(f.root, "tools/msw/inventory/hardcode_inventory.cjs"), "scanner");
+    fs.writeFileSync(path.join(f.root, "tools/msw/audit_baseline.json"), JSON.stringify({ tuningNumberCandidatesExFixture: 143 }));
+    let calls = 0;
+    const result = select.main(["--check", "TUNING_CANDIDATE_REGRESSION", "--subject", "<global>", "--state", f.state], {
+      rootDir: f.root,
+      spawn: (_command, argv) => {
+        calls++;
+        assert.deepEqual(argv, [path.join(f.root, "tools/msw/inventory/hardcode_inventory.cjs"), "--summary"]);
+        if (mutation === "source") fs.writeFileSync(source, "source changed");
+        if (mutation === "add") fs.writeFileSync(path.join(f.root, "RootDesk/MyDesk/Test/Added.mlua"), "new source");
+        if (mutation === "delete") fs.unlinkSync(source);
+        if (mutation === "helper") fs.writeFileSync(helper, "helper changed");
+        return { status: 0, stdout: JSON.stringify({ summary: { tuningNumberCandidates: 0 } }), stderr: "" };
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.status, mutation === "none" ? "PASS_NEW" : "BLOCKED", mutation);
+    if (mutation !== "none") assert.equal(result.blocker, "CONCURRENT_EDIT", mutation);
+  }
+});
+
 test("list-checks is metadata only and keeps the two exact policy exclusions", () => {
   const result = select.main(["--list-checks"], { rootDir: "Z:/path-that-must-not-be-read" });
   assert.deepEqual(result.executedChecks, []);
@@ -26,6 +56,38 @@ test("list-checks is metadata only and keeps the two exact policy exclusions", (
   assert.equal(result.checks.find(row => row.rule === "METHOD_LINE_BUDGET").excludedByPolicy, true);
   assert.equal(result.checks.find(row => row.rule === "CLASS_LINE_BUDGET").excludedByPolicy, true);
   assert.equal(result.checks.find(row => row.rule === "CLASS_METHOD_BUDGET").excludedByPolicy, false);
+});
+
+test("selected Priority1 fingerprints UI source structure helper and input membership", t => {
+  for (const mutation of ["none", "ui", "source", "helper", "add"]) {
+    const f = rootFixture(t);
+    fs.mkdirSync(path.join(f.root, "ui"));
+    fs.mkdirSync(path.join(f.root, "tools/msw/lib"));
+    const source = path.join(f.root, "RootDesk/MyDesk/Test/Example.mlua");
+    const ui = path.join(f.root, "ui/Example.ui");
+    const helper = path.join(f.root, "tools/msw/lib/ui_structure_review.cjs");
+    fs.writeFileSync(source, "source");
+    // Opaque input bytes only: this test never parses or authors a game UI.
+    fs.writeFileSync(ui, "opaque UI fingerprint fixture");
+    fs.writeFileSync(helper, "helper");
+    fs.writeFileSync(path.join(f.root, "tools/msw/audit_priority1_adoption.cjs"), "audit");
+    let calls = 0;
+    const result = select.main(["--check", "PRIORITY1_ADOPTION_AUDIT_FAILED", "--subject", "<global>", "--state", f.state], {
+      rootDir: f.root,
+      spawn: (_command, argv) => {
+        calls++;
+        assert.equal(argv[1], "--skip-integration");
+        if (mutation === "ui") fs.writeFileSync(ui, "changed");
+        if (mutation === "source") fs.writeFileSync(source, "changed");
+        if (mutation === "helper") fs.writeFileSync(helper, "changed");
+        if (mutation === "add") fs.writeFileSync(path.join(f.root, "RootDesk/MyDesk/Test/New.mlua"), "new");
+        return { status: 0, stdout: "{}", stderr: "" };
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.status, mutation === "none" ? "PASS_NEW" : "BLOCKED", mutation);
+    if (mutation !== "none") assert.equal(result.blocker, "CONCURRENT_EDIT");
+  }
 });
 
 test("one CODE_TEXT_LITERAL subject reads only that class verdict", t => {

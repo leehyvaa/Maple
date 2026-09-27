@@ -1,7 +1,16 @@
 {
   "recordedAt": "2026-08-27",
   "plan": "Docs/League_Structure_Improvement_Plan_20260827.md steps 1-7 and 9 complete, step 11 partial (P0 all + P1-2/3/4/5 + P1-1 phase 1 + P4-5). Remaining-work plan (Docs/League_Structure_Remaining_Work_Plan_20260827.md): steps 21-26 complete, 27a/27b complete (UI_ENTITY_MAX_BUDGET cleared for ExpeditionPresentationUI and HeadquartersUI), 27c rejected by plan section 10 with the manualExplorationUiEntities ratchet re-set to 160, 28-1/28-2 (role-folder rule + ROLE_FOLDER_MISMATCH warning) and 28 P2-2 (16 file moves) complete. Next: ManualExplorationUILogic 1032-line split, then 28 P2-3 (six flat domains) and P2-4 (Priority2 renames).",
-  "note": "This file holds two kinds of numbers and they are NOT interchangeable. `budgets` are targets - never raise one to make the gate pass (Architecture_Guide.md 9.1-5); bring the code down to the budget instead. `observed` is a factual snapshot of what the audit measured at `recordedAt`; when the fact changes, re-record it, otherwise every judgement that reads it becomes meaningless. Only `budgets` and `fillerCommentCounts` are enforced by the gate.",
+  "note": "Budgets remain enforced except UI entity-count caps explicitly replaced by the owner-approved uiReviewPolicy on 2026-09-27. UI counts are review observations, not runtime cost limits. Historical observed numbers and prior ratchet explanations are retained as history, not current completion criteria.",
+  "uiReviewPolicy": {
+    "version": 2,
+    "approvedAt": "2026-09-27",
+    "countSeverity": "advisory",
+    "countReviewReferences": { "default": 191, "ManualExplorationUI.ui": 160, "ExpeditionDispatchUI.ui": 130, "ExpeditionMaintenanceUI.ui": 190 },
+    "structuralRule": "UI_STRUCTURE_CONTRACT",
+    "requiredReview": ["reachable surfaces and ownership", "dynamic collection reuse", "valid hierarchy and bindings", "close/reentry cleanup", "input and layout", "measured runtime cost when suspected"],
+    "note": "Reference counts are historical review triggers, never pass/fail ceilings. Static structure PASS alone does not prove runtime cleanup, performance, or full UI acceptance."
+  },
   "budgets": {
     "methodLineBudgetFailThreshold": 80,
     "selfInjectionParamMax": 0,
@@ -10,9 +19,7 @@
     "hotPathCatalogLookupMax": 0,
     "silentValidationBailGapMax": 0,
     "tuningNumberCandidatesExFixture": 143,
-    "uiEntityMax": 191,
     "uiEntityMaxRatchetNote": "2026-09-07: 190 -> 191, raised on owner request to replace '메소' text with MesoIcon sprite in HeadquartersUI top resource HUD bar. HeadquartersUI measured at 191.",
-    "manualExplorationUiEntities": 160,
     "manualExplorationUiEntitiesRatchetNote": "2026-08-28: 127 -> 160. This is a file-only regression ratchet, not a design limit. 127 was 123 (the 799 -> 123 optimization on 2026-08-05) plus 4 slack, i.e. it means 'never go back to 799'. The 123 -> 160 growth is 39 new entities across 8 verified features minus 2 removed (ledger: League_Structure_Remaining_Work_Plan_20260827.md 9.20); 17 further entities only relocated under the new GraphClip/GraphHost. The common cap uiEntityMax=173 is still met with 13 to spare. Re-set to the measured 160 - never to 173 - so the next regression is still caught. Forcing 160 -> 127 was rejected in plan section 10 because it needs 6 prefab conversions whose clone fidelity (per-chip icons, per-dialog text) cannot be fully verified from logs, and both routes land at exactly 127 with zero headroom.",
     "fillerCommentCounts": {
       "performsDeclaredAuthority": 256,

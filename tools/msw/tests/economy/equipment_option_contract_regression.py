@@ -13,6 +13,21 @@ class EquipmentOptionContract(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("EquipmentOptionContractLogic")
+        self.h.load_class("CombatElementKeyLogic")
+        self.h.load_class("MasterDataValueLogic")
+        # These isolated inventory fixtures do not run the complete skill-system
+        # startup. Use its actual level-score accessors with the authored score
+        # table, rather than replacing the new dependency with a fixed answer.
+        # Full parser/coverage rejection is covered by test_public_power_separation.
+        self.h.load_class("SkillGrowthRuleCatalogLogic", only={
+            "GetEquipmentDisplayScore", "GetPowerScore"})
+        root = Path(__file__).resolve().parents[4]
+        with (root / "RootDesk/MyDesk/Data/Catalogs/SkillPowerScoreData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            scores = {row["sourceKind"].upper() + ":" + row["sourceKey"].upper(): int(row["powerScore"])
+                      for row in csv.DictReader(stream) if row["enabled"] == "true"}
+        self.h.lua.globals()._SkillGrowthRuleCatalogLogic.PowerScores = self.h.lua.table_from(scores)
+        self.h.lua.execute("_SkillGrowthRuleCatalogLogic.EnsureLoaded = function() return true end")
 
     def test_current_stat_flat_passes_and_unknown_op_fails(self):
         result = self.h.lua.eval("""function()
@@ -353,7 +368,7 @@ class EquipmentOptionContract(unittest.TestCase):
         self.h.load_class("CombatFormulaLogic", only={"NormalizeElementKey"})
         self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
         self.h.load_class("EquipmentCatalogLogic", only={
-            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey"})
+            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey", "ProjectCurrentItem"})
         self.h.load_class("PlayerInventorySupportLogic", only={
             "EquipmentSlotField", "FindEquippedOwner", "BuildSimulateEquip", "BuildApplyEquip",
             "BuildEquippedCombatBonuses", "EnsureItemEngravingSockets"})
@@ -682,7 +697,7 @@ class EquipmentOptionContract(unittest.TestCase):
             "NormalizeElementKey", "Clamp", "MulBp", "ReduceStatusDuration"})
         self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
         self.h.load_class("EquipmentCatalogLogic", only={
-            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey"})
+            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey", "ProjectCurrentItem"})
         self.h.load_class("PlayerInventorySupportLogic", only={
             "EquipmentSlotField", "FindEquippedOwner", "BuildSimulateEquip", "BuildApplyEquip",
             "BuildEquippedCombatBonuses", "EnsureItemEngravingSockets"})
@@ -699,6 +714,16 @@ class EquipmentOptionContract(unittest.TestCase):
             "BuildDynamicSelections", "SlotLabel"})
         self.h.load_class("WarehousePresentationLogic", only={
             "EquipmentStatLines", "FormatEquipmentValue"})
+        self.h.load_class("ClientDisplaySettingsLogic", only={"StatLabel", "UsesEnglishStatLabels"})
+        # Feed the current authored Korean labels to the real formatters. The
+        # old echo-key port cannot verify the visible status-reduction line.
+        translations = {}
+        for path in (root / "RootDesk/MyDesk/Data/Catalogs").glob("Locale*Data.csv"):
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    if "Key" in row and "ko" in row:
+                        translations[row["Key"]] = row["ko"]
+        self.h.lua.globals().equipmentPresentationStrings = self.h.lua.table_from(translations)
         self.h.load_class("DungeonExplorationRulesSupportLogic", only={
             "BuildApplyThemeAction", "BuildPartyExplorationModifier", "ExplorationEffectMatches"})
         self.h.lua.globals().isolatedTemplate = self.h.lua.table_from(isolated, recursive=True)
@@ -731,7 +756,10 @@ class EquipmentOptionContract(unittest.TestCase):
                     return nil
                 end
             }
-            _PresentationCopyCatalogLogic = {Text=function(_, key) return key end}
+            _PresentationCopyCatalogLogic = {
+                Text=function(_, key) return assert(equipmentPresentationStrings[key], key) end,
+                CurrentLocaleId=function() return "ko" end
+            }
             _ExplorationRuleCatalogLogic = {
                 GetThemeRules=function(_, theme)
                     if string.upper(theme or "") == "LAVA" then return lavaRules end

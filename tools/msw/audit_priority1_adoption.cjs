@@ -6,10 +6,12 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 const { runPriority1BehaviorAudit } = require("./lib/audit_priority1_behavior.cjs");
+const { inspectUiStructure, countObservations } = require("./lib/ui_structure_review.cjs");
 
 const root = path.resolve(__dirname, "..", "..");
 const failures = [];
 const counts = {};
+const structureReviews = [];
 
 function projectPath(relative) { return path.join(root, ...relative.split("/")); }
 function read(relative) { return fs.readFileSync(projectPath(relative), "utf8"); }
@@ -182,6 +184,9 @@ requireSource("tools/msw/builders/build_priority1_ui_suite.cjs", /uuidIdentityGu
 requireSource("tools/msw/builders/build_priority1_ui_suite.cjs", /referenceBoundaryGuard/, "canonical-reference-guard");
 for (const uiName of registry.productionUi || []) {
   const builder = UIBuilder.read(projectPath(`ui/${uiName}`));
+  const structure = inspectUiStructure(builder, uiName);
+  failures.push(...structure.failures);
+  structureReviews.push(structure);
   forbidInertVisibleSprites(builder, uiName,
     uiName === "ExpeditionMaintenanceUI.ui"
       ? ["/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1/MotionContent/Icon"]
@@ -228,19 +233,10 @@ for (const [view, binder] of bindingTargets) {
   forbidSource(binderPath, /GetEntityByPath/, `path-binding-${binder}`);
 }
 
-const budgets = {
-  // The roster virtualization removed the former 30 authored member rows. The remaining
-  // authored nodes include three rich squad summary cards (51 descendants) and the
-  // four-step dispatch flow, so 130 is the measured structural ceiling, not a waiver.
-  "ExpeditionDispatchUI.ui": 130,
-  // The instructor tab adds a six-button tab row and two detail panels while continuing
-  // to reuse the virtualized CharacterRail instead of authoring a second list.
-  "ExpeditionMaintenanceUI.ui": 190,
-  "MailboxUI.ui": 24,
-};
-for (const [name, limit] of Object.entries(budgets)) {
-  if (counts[name] > limit) failures.push(`ENTITY_BUDGET:${name}:${counts[name]}>${limit}`);
-}
+// Owner-approved policy (2026-09-27): review growth; fail on actual structure defects.
+const uiPolicy = JSON.parse(read("tools/msw/audit_baseline.json")).uiReviewPolicy;
+const countReview = Object.entries(counts).map(([name, count]) =>
+  countObservations(name, count, uiPolicy?.countReviewReferences));
 
 const manifest = JSON.parse(read("tools/msw/package_adoption_manifest.json"));
 const priority1PackageNames = new Set(["RecycleScrollView", "MapleStoryToast", "UIComponent", "SimpleFantasy", "Collections"]);
@@ -280,6 +276,8 @@ for (const [script, label] of (process.argv.includes("--skip-integration") ? [] 
 console.log(JSON.stringify({
   ok: failures.length === 0,
   counts,
+  countReview,
+  structureReviews,
   packageCount: packageEntries.length,
   packageHashesVerified: packageEntries.length - failures.filter((failure) => failure.startsWith("PACKAGE_")).length,
   behavior,
