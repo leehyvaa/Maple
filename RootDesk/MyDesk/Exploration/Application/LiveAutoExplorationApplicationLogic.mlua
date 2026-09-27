@@ -360,7 +360,14 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			return _ExplorationResultCodecLogic:Failure("COMMAND_NOT_ALLOWED", "", job.version)
 		end
 			if job.takeoverRequested and self:PendingBattle(session) == nil and not session.finished then
-				return self:TakeOver(owner, pending, data, job, session, clientActionId)
+				local takeover = self:TakeOver(owner, pending, data, job, session, clientActionId)
+				if not takeover.ok and ephemeral then
+					-- AUTO_TAKEOVER reserves the transition in RAM before the atomic submit.
+					-- A rejected/uncertain submit must not leave that pre-submit reservation
+					-- armed on the old auto runtime; the durable UoW has already rolled back.
+					job.takeoverRequested = false
+				end
+				return takeover
 			end
 			if ephemeral then
 				job.version += 1
