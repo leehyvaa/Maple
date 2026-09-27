@@ -1,16 +1,21 @@
 @Logic
 script UIScreenKeyboardRouterLogic extends Logic
 
+	property table Ports = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterKeyPort(string context, any callback)
+		-- Per-context key handlers come from the UI composition root (ui_composition_ports.csv);
+		-- this shell never names the dialog or console screens.
+		if self.Ports == nil then self.Ports = {} end
+		self.Ports[context] = callback
+	end
+
 	@ExecSpace("ClientOnly")
 	method void Route(string context, KeyboardKey key)
-		if context == "DIALOG" then
-			if key == KeyboardKey.Return or key == KeyboardKey.Space then _DungeonDialogUILogic:Next() return end
-		end
-		if context == "OPERATOR_COMMAND" then
-			if key == KeyboardKey.Tab then _OperatorCommandConsoleUILogic:ApplyAutocomplete() return end
-			if key == KeyboardKey.UpArrow then _OperatorCommandConsoleUILogic:MoveHistory(-1) return end
-			if key == KeyboardKey.DownArrow then _OperatorCommandConsoleUILogic:MoveHistory(1) return end
-		end
+		-- Forwards one key press to the handler registered for the focused context.
+		local port = (self.Ports or {})[context]
+		if port ~= nil then port(key) end
 	end
 
 end

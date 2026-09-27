@@ -596,6 +596,8 @@ class LayoutOwnershipRegression(unittest.TestCase):
             _UISafeContentLayoutLogic={Profiles={},PrepareCurrent=function(self,screen)
                 assert(screen=='MANAGEMENT');mark('content') end}
             _MaintenanceDetailLayoutLogic={PrepareDetailGeometry=function() mark('detail') end}
+            -- The composition root installs the member-detail geometry port (UIScreenShellPortsLogic).
+            layout:RegisterLayoutPort('prepare.MEMBER_DETAIL',function() _MaintenanceDetailLayoutLogic:PrepareDetailGeometry() end)
             layout.PrepareCurrent=function() mark('window') end
             layout.PrepareChrome=function() mark('chrome') end
             layout.CurrentLayoutKey=function() return 'layout-key' end

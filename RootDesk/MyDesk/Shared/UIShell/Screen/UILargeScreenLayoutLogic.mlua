@@ -8,6 +8,15 @@ script UILargeScreenLayoutLogic extends Logic
 	property string PreparedViewport = ""
 	property string PollLayoutKey = ""
 	property integer ContentLayoutPasses = 0
+	property table Ports = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterLayoutPort(string key, any callback)
+		-- "prepare.<screen>" callbacks from the UI composition root finish screen-owned geometry
+		-- in the same synchronous layout pass; this shell never names a screen facade.
+		if self.Ports == nil then self.Ports = {} end
+		self.Ports[key] = callback
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -84,9 +93,8 @@ script UILargeScreenLayoutLogic extends Logic
 		self:PrepareCurrent()
 		_UISafeContentLayoutLogic:PrepareCurrent(self:GetLayoutScreen())
 		self:PrepareChrome()
-		if _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
-			_MaintenanceDetailLayoutLogic:PrepareDetailGeometry()
-		end
+		local preparePort = (self.Ports or {})["prepare." .. _UIScreenStateLogic.CurrentScreen]
+		if preparePort ~= nil then preparePort() end
 		self.PollLayoutKey=self:CurrentLayoutKey()
 		self.ContentLayoutPasses+=1
 	end

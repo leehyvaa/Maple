@@ -1,5 +1,18 @@
 @Logic
 script UIScreenHistoryStateLogic extends Logic
+	property table Adapters = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterHistoryPort(string screen, any adapter)
+		-- Screen adapters come from the UI composition root (ui_composition_ports.csv):
+		-- adapter.capture() -> state, location | nil
+		-- adapter.open(state, pending) -> { action, payload, after } | nil (the composition root routes it)
+		-- adapter.apply(state, pending) -> boolean (optional; a screen without it restores on arrival)
+		-- This shell never names a screen facade and never routes.
+		if self.Adapters == nil then self.Adapters = {} end
+		self.Adapters[screen] = adapter
+	end
+
 	@ExecSpace("ClientOnly")
 	method table Copy(table values)
 		-- Copy selection arrays so later edits cannot mutate an older visit.
@@ -14,279 +27,35 @@ script UIScreenHistoryStateLogic extends Logic
 	method table Capture()
 		-- Adapters describe how a screen is displayed, never which screen precedes it.
 		local screen = _UIScreenStateLogic.CurrentScreen
-		local state = {}
-		local location = screen
-		if screen == "PRODUCT_HOME" then
-			local view = _HeadquartersUILogic
-			state = {section = view.CurrentScreen, reportIndex = _RunHistoryPresenterLogic.Index,
-				league = view.SelectedLeague, strategy = view.SelectedStrategy}
-			location = screen .. ":" .. state.section
-		elseif screen == "DUNGEON_EXPEDITION" then
-			local view = _ExpeditionDispatchUILogic
-			if view.CurrentStep == "LOADING" or view.RequestPhase ~= "IDLE" then return nil end
-			state = {step = view.CurrentStep, grade = view.SelectedGrade, page = view.DungeonPage,
-				squad = view.SelectedSquadId, dungeonId = view.SelectedDungeon ~= nil and view.SelectedDungeon.dungeonId or "",
-				members = self:Copy(view.SelectedMemberIds), detail = view.SelectedDetailCharacterId,
-				automatic = view.AutomaticExploration, purpose = view.DispatchPurpose}
-			location = screen .. ":" .. state.step
-		elseif screen == "MANAGEMENT" then
-			local view = _ExpeditionMaintenanceUILogic
-			if view._T.maintenanceLoading then return nil end
-			state = {tab = view.CurrentTab, character = view.SelectedCharacterId, item = view.SelectedItemId,
-				slot = view.SelectedSlot, storage = view.StorageCategory, growthSlot = view.SelectedGrowthSlotIndex,
-				instructor = view.SelectedInstructorId, editor = view.PolicyEditorMode, customCharacter = view.CustomCharacterId,
-				primary = view.CustomPrimaryKey, secondary = self:Copy(view.CustomSecondaryKeys), groups = self:Copy(view.CustomGroups)}
-			state.galleryFilter=_MaintenanceDetailLayoutLogic.Filter
-			state.gallerySort=_MaintenanceDetailLayoutLogic.SortIndex
-			state.galleryAscending=_MaintenanceDetailLayoutLogic.Ascending
-			state.galleryPage=_MaintenanceDetailLayoutLogic.Page
-			state.instructorFilter=_MaintenanceInstructorLayoutLogic.Filter
-			state.instructorPage=_MaintenanceInstructorLayoutLogic.Page
-			state.galleryScroll=_MaintenanceDetailLayoutLogic:Control("Gallery/RosterGrid").GridViewComponent:GetScrollNormalizedPosition(UITransformAxis.Vertical)
-			state.instructorScroll=_MaintenanceInstructorLayoutLogic:Control("RosterGrid").GridViewComponent:GetScrollNormalizedPosition(UITransformAxis.Vertical)
-			state.instructorAscending=_MaintenanceInstructorLayoutLogic.Ascending
-			if _WarehousePresentationLogic:IsWarehouse() then location = screen .. ":WAREHOUSE"
-			elseif view.CurrentTab == "GROWTH" and view.PolicyEditorMode ~= "PRESET" then location = screen .. ":CUSTOM" end
-		elseif screen == "MEMBER_DETAIL" then
-			local view=_ExpeditionMaintenanceUILogic
-			if view._T.maintenanceLoading then return nil end
-			state={character=view.SelectedCharacterId,tab=_MaintenanceDetailLayoutLogic.DetailTab}
-		elseif screen == "APPEARANCE" then
-			local view=_CharacterDetailUILogic
-			local character=view:CurrentCharacter()
-			if character==nil or view.TargetCharacterId~="" then return nil end
-			state={character=character.characterId,category=_MaintenanceAppearanceLayoutLogic.Category,page=_MaintenanceAppearanceLayoutLogic.Page,current=_MaintenanceAppearanceLayoutLogic.CurrentPreview,selection={}}
-			for _,field in ipairs({"HairIndex","FaceIndex","CapIndex","CoatIndex","LongcoatIndex","PantsIndex","GloveIndex","ShoesIndex","CapeIndex","WingIndex","OutfitMode"}) do state.selection[field]=view[field] end
-		elseif screen == "SHOP" then
-			local view = _ShopUILogic
-			state = {category = view.Category, page = view.Page, product = view.SelectedProductId, quantity = view.SelectedQuantity}
-		elseif screen == "TRANSFER_MARKET" then
-			local view = _TransferMarketUILogic
-			local listing = (view.Listings or {})[view.SelectedIndex]
-			state = {page = view.PageIndex, listingId = listing ~= nil and listing.listingId or ""}
-		elseif screen == "LEAGUE_ENTRY" then
-			local view = _LeagueEntryUILogic
-			if view.PendingActionId ~= "" then return nil end
-			state = {members = self:Copy(view.Selected), rival = view.RivalIndex,
-				detail = view.SelectedDetailCharacterId, automatic = view.AutoProgress}
-		elseif screen == "LIFECYCLE" then
-			state = {character = _FacilityManagementUILogic.SelectedCharacterId, index = _FacilityManagementUILogic.SelectedIndex}
-		elseif screen == "SQUAD" then
-			local view = _ExpeditionPresentationUILogic
-			if not view.FormationInitialized then return nil end
-			state = {squadId = view.FormationSquadId, members = self:Copy(view.FormationSelectedIds),
-				page = view.FormationPage, detail = view.FormationFocusCharacterId}
-		elseif screen == "LEAGUE_MATCH_SETTLEMENT" then
-			state = {settlement = _LeagueMatchSettlementUILogic.CachedSettlement}
-		elseif screen == "LEAGUE_STANDINGS_TRANSITION" then
-			state = {settlement = _LeagueStandingsTransitionUILogic.CachedSettlement}
-		elseif screen == "OPERATIONS_ADMIN" then
-			local view = _OperatorWorkspaceUILogic
-			if view.PageId == "OPERATION_RESULT" and (view._T.formRequest or "") ~= "" then return nil end
-			state = view:CaptureState()
-			location = "OPERATIONS_ADMIN:" .. tostring(state.pageId) .. ":" .. tostring(state.profile) .. ":" .. tostring(state.section)
-		else
-			-- M/S overlays and gameplay have their own dismissal/lifetime contracts.
-			return nil
-		end
-		return {screen = screen, location = location, state = state}
+		local adapter = (self.Adapters or {})[screen]
+		-- M/S overlays and gameplay have their own dismissal/lifetime contracts.
+		if adapter == nil then return nil end
+		local state, location = adapter.capture()
+		if state == nil then return nil end
+		return {screen = screen, location = location or screen, state = state}
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenVisit(table pending)
-		-- Runs only inside RESTORE_L_HISTORY's registered coordinator handler.
-		local visit, state = pending.visit, pending.visit.state
-		local screen = visit.screen
-		pending.sameScreen = screen == _UIScreenStateLogic.CurrentScreen
-		if pending.sameScreen and (screen == "DUNGEON_EXPEDITION" or screen == "MANAGEMENT" or screen == "OPERATIONS_ADMIN") then return end
-		if screen == "PRODUCT_HOME" then
-			local action = state.section == "REPORT" and "OPEN_RUN_HISTORY" or "OPEN_PRODUCT_HOME"
-			pending.beforeData = _RunHistoryPresenterLogic.Entries
-			_UIScreenCoordinatorLogic:RouteImmediate(action, "")
-			if state.section ~= "HOME" and state.section ~= "REPORT" then
-				_HeadquartersUILogic:Open(state.section)
-			end
-		elseif screen == "DUNGEON_EXPEDITION" then
-			local view = _ExpeditionDispatchUILogic
-			if state.step == "MEMBERS" and view.Snapshot ~= nil and not view.Snapshot.dispatchOverview
-				and view.SelectedDungeon ~= nil and view.SelectedDungeon.dungeonId == state.dungeonId then
-				view.SelectedMemberIds = self:Copy(state.members)
-				view.SelectedDetailCharacterId = state.detail
-				view.SelectedSquadId = state.squad
-				view.DispatchPurpose = state.purpose
-				view.AutomaticExploration = state.automatic
-				pending.directDispatchMembers = true
-				_UIScreenCoordinatorLogic:RouteImmediate("RETURN_DUNGEON_EXPEDITION", "")
-				log("DE-UI DISPATCH_RETURN_DIRECT members=" .. tostring(#view.SelectedMemberIds))
-			else
-				_UIScreenCoordinatorLogic:RouteImmediate("OPEN_DUNGEON_EXPEDITION", state.purpose)
-			end
-		elseif screen == "MANAGEMENT" then
-			_UIScreenCoordinatorLogic:RouteImmediate(visit.location == "MANAGEMENT:WAREHOUSE" and "OPEN_WAREHOUSE" or "OPEN_MANAGEMENT", "")
-		elseif screen == "MEMBER_DETAIL" then
-			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_MEMBER_DETAIL",_HttpService:JSONEncode({characterId=state.character,tab=state.tab}))
-		elseif screen == "APPEARANCE" then
-			pending.beforeData=_CharacterDetailUILogic.Snapshot
-			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_APPEARANCE",state.character)
-		elseif screen == "SHOP" then
-			pending.beforeData = _ShopUILogic.Snapshot
-			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_SHOP", "")
-		elseif screen == "TRANSFER_MARKET" then
-			pending.beforeData = _TransferMarketUILogic.Listings
-			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_TRANSFER_MARKET", "")
-		elseif screen == "LEAGUE_ENTRY" then
-			pending.beforeData = _LeagueEntryUILogic.League
-			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_LEAGUE_ENTRY", "")
-		elseif screen == "LIFECYCLE" then
-			pending.beforeData = _FacilityManagementUILogic.Snapshot
-			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_LIFECYCLE", "")
-		elseif screen == "OPERATIONS_ADMIN" then
-			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_OPERATIONS_ADMIN", "")
-		elseif screen == "SQUAD" then
-			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_SQUAD_FORMATION", _HttpService:JSONEncode({squadId = state.squadId}))
-		elseif screen == "LEAGUE_MATCH_SETTLEMENT" or screen == "LEAGUE_STANDINGS_TRANSITION" then
-			_UIScreenCoordinatorLogic:RouteImmediate("OPEN_" .. screen, _HttpService:JSONEncode(state))
-		end
+	method table PlanVisitOpen(table pending)
+		-- Returns the route that re-opens the visit; runs only inside RESTORE_L_HISTORY.
+		local visit = pending.visit
+		pending.sameScreen = visit.screen == _UIScreenStateLogic.CurrentScreen
+		local adapter = (self.Adapters or {})[visit.screen]
+		if adapter == nil then return nil end
+		return adapter.open(visit.state, pending)
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean TryApply(table pending)
 		-- Restore only client selection values against the latest screen-owned read result.
-		local visit, state = pending.visit, pending.visit.state
-		local screen = visit.screen
-		if screen == "DUNGEON_EXPEDITION" then
-			local view = _ExpeditionDispatchUILogic
-			if view.RequestPhase ~= "IDLE" or view.CurrentStep == "LOADING" or view.Snapshot == nil then return false end
-			if pending.directDispatchMembers then return view.CurrentStep == "MEMBERS" end
-			view.SelectedSquadId = state.squad
-			view.DispatchPurpose = state.purpose
-			view.SelectedGrade = state.grade
-			if view.CatalogByGrade ~= nil and view.CatalogByGrade[state.grade] ~= nil then
-				-- SelectGrade advances the current page; prime it to reconstruct this exact page.
-				view.VisibleDungeons = {}
-				view.DungeonPage = math.max(0, state.page - 1)
-				view:SelectGrade(state.grade)
-			end
-			view.SelectedDungeon = nil
-			for _, dungeon in ipairs(view.VisibleDungeons or {}) do
-				if dungeon.dungeonId == state.dungeonId then view.SelectedDungeon = dungeon break end
-			end
-			view.SelectedMemberIds = self:Copy(state.members)
-			view.SelectedDetailCharacterId = state.detail
-			view.AutomaticExploration = state.automatic
-			if state.step == "MEMBERS" and view.Snapshot.dispatchOverview then
-				if pending.membersRequested then return false end
-				pending.membersRequested = true
-				view:ResumeAfterEquipment()
-				return false
-			end
-			view:SetStep(state.step)
-		elseif screen == "MANAGEMENT" then
-			local view = _ExpeditionMaintenanceUILogic
-			if view._T.maintenanceLoading then return false end
-			view.SelectedCharacterId = state.character
-			_MaintenanceDetailLayoutLogic.Mode="GALLERY"
-			local galleryFilter = state.galleryFilter
-			if galleryFilter ~= "ALL" and galleryFilter ~= "AVAILABLE" and galleryFilter ~= "INJURED" then
-				galleryFilter = "ALL"
-			end
-			_MaintenanceDetailLayoutLogic.Filter=galleryFilter
-			_MaintenanceDetailLayoutLogic.SortIndex=state.gallerySort or 1
-			_MaintenanceDetailLayoutLogic.Ascending=state.galleryAscending==true
-			_MaintenanceDetailLayoutLogic.Page=state.galleryPage or 1
-			_MaintenanceInstructorLayoutLogic.Filter=state.instructorFilter or "ALL"
-			_MaintenanceInstructorLayoutLogic.Page=state.instructorPage or 1
-			_MaintenanceInstructorLayoutLogic.Ascending=state.instructorAscending==true
-			view.SelectedItemId = state.item
-			view.SelectedSlot = state.slot
-			view.EquipmentBrowseSlot = state.slot
-			view.StorageCategory = state.storage
-			view.SelectedGrowthSlotIndex = state.growthSlot
-			view.SelectedInstructorId = state.instructor
-			view.PolicyEditorMode = state.editor
-			view.CustomCharacterId = state.customCharacter
-			view.CustomPrimaryKey = state.primary
-			view.CustomSecondaryKeys = self:Copy(state.secondary)
-			view.CustomGroups = self:Copy(state.groups)
-			view:RefreshDynamicSelections()
-			view:SelectTab(state.tab)
-			view:Render()
-			_MaintenanceDetailLayoutLogic:Control("Gallery/RosterGrid").GridViewComponent:SetScrollNormalizedPosition(UITransformAxis.Vertical,state.galleryScroll or 0)
-			_MaintenanceInstructorLayoutLogic:Control("RosterGrid").GridViewComponent:SetScrollNormalizedPosition(UITransformAxis.Vertical,state.instructorScroll or 0)
-		elseif screen == "MEMBER_DETAIL" then
-			local view=_ExpeditionMaintenanceUILogic
-			if view._T.maintenanceLoading then return false end
-			view.SelectedCharacterId=state.character
-			_MaintenanceDetailLayoutLogic.Mode="DETAIL"
-			_MaintenanceDetailLayoutLogic:SelectDetailTab(state.tab)
-		elseif screen == "APPEARANCE" then
-			local view=_CharacterDetailUILogic
-			if view.Snapshot==pending.beforeData or view.TargetCharacterId~="" then return false end
-			for field,value in pairs(state.selection) do view[field]=value end
-			local layout=_MaintenanceAppearanceLayoutLogic
-			layout.Category=state.category; layout.Page=state.page; layout.CurrentPreview=state.current
-			layout:Render()
-			if not state.current then _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view) end
-		elseif screen == "SHOP" then
-			local view = _ShopUILogic
-			if view.Snapshot == pending.beforeData then return false end
-			view.Category = state.category
-			view.Page = state.page
-			view.SelectedProductId = state.product
-			view.SelectedQuantity = state.quantity
-			view:RebuildVisibleProducts()
-			view:Render()
-		elseif screen == "TRANSFER_MARKET" then
-			local view = _TransferMarketUILogic
-			if view.Listings == pending.beforeData then return false end
-			view.PageIndex = math.max(1, math.min(state.page, math.max(1, math.ceil(#(view.Listings or {}) / #view:GetRowButtons()))))
-			view.SelectedIndex = 0
-			for index, listing in ipairs(view.Listings or {}) do
-				if listing.listingId == state.listingId then view.SelectedIndex = index break end
-			end
-			view:Render()
-		elseif screen == "PRODUCT_HOME" then
-			if state.section == "REPORT" then
-				if _RunHistoryPresenterLogic.Entries == pending.beforeData then return false end
-				_RunHistoryPresenterLogic.Index = math.max(1, math.min(state.reportIndex or 1, #(_RunHistoryPresenterLogic.Entries or {})))
-				_HeadquartersUILogic:RenderHistory()
-			end
-			_HeadquartersUILogic.SelectedLeague = state.league or "TRACK_A"
-			_HeadquartersUILogic.SelectedStrategy = state.strategy or "BOSS"
-		elseif screen == "LEAGUE_ENTRY" then
-			local view = _LeagueEntryUILogic
-			if view.League == pending.beforeData then return false end
-			view.Selected = {}
-			for _, id in ipairs(state.members) do
-				local candidate = view:FindCandidate(id)
-				if candidate ~= nil and candidate.available == true then table.insert(view.Selected, id) end
-			end
-			view.SelectedDetailCharacterId = state.detail
-			view.AutoProgress = state.automatic
-			view.RivalIndex = math.max(1, math.min(state.rival, math.max(1, #(view.Rivals or {}))))
-			view:RenderSelection()
-			view:RenderRival()
-			view:RenderAutoProgress()
-		elseif screen == "LIFECYCLE" then
-			local view = _FacilityManagementUILogic
-			if view.Snapshot == pending.beforeData then return false end
-			view.SelectedCharacterId = state.character
-			view.SelectedIndex = state.index
-			view:Render()
-		elseif screen == "SQUAD" then
-			local view = _ExpeditionPresentationUILogic
-			if not view.FormationInitialized then return false end
-			view.FormationSelectedIds = self:Copy(state.members)
-			view.FormationPage = state.page
-			view.FormationFocusCharacterId = state.detail
-			_ExpeditionFormationPresenterLogic:RenderFormation(view)
-		elseif screen == "OPERATIONS_ADMIN" then
-			if _UIScreenStateLogic.CurrentScreen ~= "OPERATIONS_ADMIN" then return false end
-			-- Enter initializes the workspace after server authorization; restore after it completes.
-			local view = _OperationsAdminUILogic
-			if view.AuthorizationRequestId ~= "" or not isvalid(view.ScreenRoot) or not view.ScreenRoot.Enable then return false end
-			_OperatorWorkspaceUILogic:RestorePageState(state)
-		end
-		return true
+		local adapter = (self.Adapters or {})[pending.visit.screen]
+		if adapter == nil or adapter.apply == nil then return true end
+		return adapter.apply(pending.visit.state, pending) == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases captured adapter closures before a later Maker play session.
+		self.Adapters = nil
 	end
 end

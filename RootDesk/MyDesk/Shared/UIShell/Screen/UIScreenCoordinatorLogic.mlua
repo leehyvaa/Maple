@@ -8,16 +8,33 @@ script UIScreenCoordinatorLogic extends Logic
 		local coordinator = self
 		self.ActionHandlers = {}
 		self:RegisterScreenLifecycles()
+		-- Composition parts (role UI_COMPOSITION) plug screen knowledge into the shell services.
+		_UIScreenShellPortsLogic:Register()
+		_UIScreenHistoryHubAdaptersLogic:Register()
+		_UIScreenHistoryExpeditionAdaptersLogic:Register()
+		-- The transition shell routes through these two ports instead of naming this root.
+		_UITransitionLogic:RegisterRoutePort("dispatch", function(action, payloadJson) coordinator:RouteImmediate(action, payloadJson) end)
+		_UITransitionLogic:RegisterRoutePort("known", function(action) local handlers = coordinator.ActionHandlers or {} return handlers[action] ~= nil end)
 		self.StartupPending = true
 		self:SupportRegisterScreenActionHandlers(coordinator, self.ActionHandlers)
 		self:SupportRegisterReplayActionHandlers(coordinator, self.ActionHandlers)
+		_UIScreenShellPortsLogic:VerifyComplete(coordinator:CountRouteHandlers())
 		log("DE-UI COORDINATOR_READY dependencyDirection=coordinator-to-screens routes="
 			.. tostring(coordinator:CountRouteHandlers()))
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterScreenActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
 		-- Register screen routes, including the common history restoration action.
-		handlers.RESTORE_L_HISTORY = function(payloadJson) _UIScreenHistoryLogic:RestoreRoute() end
+		handlers.RESTORE_L_HISTORY = function(payloadJson)
+			-- The history shell plans the visit; only this composition root routes it.
+			local plan = _UIScreenHistoryLogic:BeginRestoreRoute()
+			if plan == nil then return end
+			local ok = pcall(function()
+				if plan.action ~= nil then coordinator:RouteImmediate(plan.action, plan.payload or "") end
+				if plan.after ~= nil then plan.after() end
+			end)
+			_UIScreenHistoryLogic:EndRestoreRoute(ok)
+		end
 		self:SupportRegisterHubScreenHandlers(handlers)
 		self:SupportRegisterExplorationScreenHandlers(handlers)
 		self:SupportRegisterFeatureScreenHandlers(handlers)

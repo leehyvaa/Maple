@@ -84,15 +84,27 @@ script UIScreenHistoryLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RestoreRoute()
-		-- Only the registered Navigate action can activate a recorded screen.
+	method table BeginRestoreRoute()
+		-- Only the registered Navigate action can activate a recorded screen. Returns the route plan
+		-- ({ action, payload, after }, possibly empty) that the composition root executes, or nil.
 		local pending = self.Pending
-		if pending == nil or pending.opened then return end
+		if pending == nil or pending.opened then return nil end
 		pending.opened = true
 		self.Opening = true
-		local ok = pcall(function() _UIScreenHistoryStateLogic:OpenVisit(pending) end)
-		self.Opening = false
+		local ok, plan = pcall(function() return _UIScreenHistoryStateLogic:PlanVisitOpen(pending) end)
 		if not ok then
+			self:EndRestoreRoute(false)
+			return nil
+		end
+		return plan or {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndRestoreRoute(boolean ok)
+		-- Closes the opening window after the composition root ran the planned route.
+		self.Opening = false
+		local pending = self.Pending
+		if not ok and pending ~= nil then
 			log_error("DE-UI HISTORY_OPEN_FAILED location=" .. pending.visit.location)
 			self.Pending = nil
 		end

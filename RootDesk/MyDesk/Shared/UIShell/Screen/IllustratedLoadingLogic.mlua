@@ -52,6 +52,23 @@ script IllustratedLoadingLogic extends Logic
 	property number ResolutionRetry = 0
 	property number ObservedWidth = 0
 	property number ObservedHeight = 0
+	property table Ports = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterLoadingPort(string key, any callback)
+		-- Screen values needed by the startup warmup ("presentationSnapshotJson",
+		-- "dispatchMemberRecycler") come from the UI composition root; this shell never names a screen.
+		if self.Ports == nil then self.Ports = {} end
+		self.Ports[key] = callback
+	end
+
+	@ExecSpace("ClientOnly")
+	method any ReadPort(string key)
+		-- Returns nil when the value provider is not installed.
+		local port = (self.Ports or {})[key]
+		if port == nil then return nil end
+		return port()
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -288,7 +305,7 @@ script IllustratedLoadingLogic extends Logic
 				local root=_EntityService:GetEntityByPath("/ui/"..profile.group.."/"..profile.root)
 				if isvalid(root) then table.insert(self.UIWarmQueue,root) end
 			end
-			local snapshotJson=_ExpeditionPresentationUILogic.SnapshotJson
+			local snapshotJson=self:ReadPort("presentationSnapshotJson") or ""
 			local snapshot=snapshotJson~="" and _HttpService:JSONDecode(snapshotJson) or {}
 			_AvatarAppearanceUILogic:PreloadCharacters(snapshot.characters or {},function(ready)
 				if generation~=self.Generation then return end
@@ -335,10 +352,10 @@ script IllustratedLoadingLogic extends Logic
 	method boolean TickDispatchCardWarmup()
 		-- Populate the actual recycler pool while the startup overlay owns the screen.
 		-- No navigation, draft selection or server state is changed by this preparation.
-		local recycler=_ExpeditionDispatchUILogic.MemberRecycler
+		local recycler=self:ReadPort("dispatchMemberRecycler")
 		if recycler==nil or not isvalid(recycler.Item) or not isvalid(recycler.ViewPort) then return false end
 		if self._T.dispatchWarmRoster==nil then
-			local json=_ExpeditionPresentationUILogic.SnapshotJson
+			local json=self:ReadPort("presentationSnapshotJson") or ""
 			local snapshot=json~="" and _HttpService:JSONDecode(json) or {}
 			self._T.dispatchWarmRoster=_ExpeditionDispatchSelectionPolicyLogic:BuildRosterCharacters(snapshot)
 		end

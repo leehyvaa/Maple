@@ -48,12 +48,25 @@ test("mutual dependency pairs are a subset of P0 and equal the recorded current 
 
 test("the recorded current cycle state never exceeds the immutable P0 ceiling", () => {
   const { p0, current } = cycleFixture;
-  assert.ok(current.scc <= p0.scc && current.sccClasses <= p0.sccClasses && current.internalEdges <= p0.internalEdges);
+  // A P0 region may split into several smaller SCCs (P3 split S1); splitting is progress, so the
+  // ceiling is on cycle classes and internal edges. Every piece must still sit inside one P0 region
+  // (first test) and each region's pieces together must stay under that region's P0 ceiling (below).
+  assert.ok(current.sccClasses <= p0.sccClasses && current.internalEdges <= p0.internalEdges);
   assert.ok(current.mutual.length <= p0.mutual);
   for (const region of current.regions) {
     const ceiling = p0.regions.find(candidate => candidate.id === region.id);
     assert.ok(ceiling, `region ${region.id} missing from p0`);
     assert.ok(region.size <= ceiling.size && region.internalEdges <= ceiling.internalEdges, region.id);
+  }
+  const perRegion = new Map();
+  for (const region of current.regions) {
+    const sum = perRegion.get(region.id) || { size: 0, internalEdges: 0 };
+    sum.size += region.size; sum.internalEdges += region.internalEdges;
+    perRegion.set(region.id, sum);
+  }
+  for (const [id, sum] of perRegion) {
+    const ceiling = p0.regions.find(candidate => candidate.id === id);
+    assert.ok(sum.size <= ceiling.size && sum.internalEdges <= ceiling.internalEdges, `${id} pieces exceed P0`);
   }
 });
 
@@ -125,4 +138,35 @@ test("composition ports fail closed and become augmented edges; sub-ranks flag u
     const wired = evaluatePorts({ root: temp, classes: instance, roleOf: composition });
     assert.deepEqual([wired.failures, wired.edges, wired.registrations], [[], ["ChannelComponent->SessionLogic"], 1]);
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+});
+
+test("UI composition is complete and shell services never name a screen (P3 ratchet)", () => {
+  // Static twin of UIScreenShellPortsLogic:VerifyComplete: every screen reached by a shell port,
+  // a history adapter or an OpenExclusive route must have a registered lifecycle (or be a BASE screen).
+  const read = rel => fs.readFileSync(path.join(root, rel), "utf8");
+  const screenDir = "RootDesk/MyDesk/Shared/UIShell/Screen/";
+  const coordinator = read(screenDir + "UIScreenCoordinatorLogic.mlua");
+  const registered = new Set([...coordinator.matchAll(/_UIScreenRegistryLogic:Register\("([A-Z_]+)"/g)].map(m => m[1]));
+  const base = new Set(["HOME", "SQUAD", "NODE", "RESULT"]);
+  const wanted = new Set();
+  const ports = read("tools/msw/ui_composition_ports.csv").split(/\r?\n/).slice(1).filter(Boolean).map(line => line.split(","));
+  for (const [service, key] of ports) {
+    if (service === "UIScreenHistoryStateLogic") wanted.add(key);
+    const scoped = key.match(/^(?:back|fallback|busy|home|prepare|fadeGate)\.([A-Z_]+)$/);
+    if (scoped) wanted.add(scoped[1]);
+  }
+  for (const file of ["UIScreenCoordinatorLogic.mlua", "UIScreenRouteLogic.mlua"]) {
+    for (const match of read(screenDir + file).matchAll(/OpenExclusive\("([A-Z_]+)"\)/g)) wanted.add(match[1]);
+  }
+  const missing = [...wanted].filter(screen => !registered.has(screen) && !base.has(screen)).sort();
+  assert.deepEqual(missing, []);
+  // Shell services (role UISHELL) must not reference screens, fixtures, or the composition root.
+  const { loadClassRoles, roleOf } = require("../../lib/audit_roles.cjs");
+  const roles = loadClassRoles();
+  const upward = [];
+  for (const [name, deps] of adjacency) {
+    if (roleOf(name, roles) !== "UISHELL") continue;
+    for (const dep of deps) if (/^(UI|FIXTURE|UI_COMPOSITION)$/.test(roleOf(dep, roles) || "")) upward.push(`${name}->${dep}`);
+  }
+  assert.deepEqual(upward.sort(), []);
 });

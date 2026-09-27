@@ -13,12 +13,23 @@ class InboxReturnTests(unittest.TestCase):
         self.h.load_class('SupportInquiryUILogic', {'Act'})
         self.h.load_class('UIScreenHistoryLogic')
         self.h.load_class('UIScreenHistoryStateLogic')
+        self.h.load_class('UIScreenHistoryHubAdaptersLogic')
         self.lua = self.h.lua
         self.lua.execute('''
             _UITransitionStatusLogic={IsIdle=function() return true end}
             _UIScreenStateLogic={CurrentScreen='SUPPORT_INBOX',Navigate=function(_,action)
                 lastAction=action
-                if action=='RESTORE_L_HISTORY' then _UIScreenHistoryLogic:RestoreRoute() end
+                if action=='RESTORE_L_HISTORY' then
+                    -- Same plan execution as UIScreenCoordinatorLogic's RESTORE_L_HISTORY handler.
+                    local plan=_UIScreenHistoryLogic:BeginRestoreRoute()
+                    if plan~=nil then
+                        local ok=pcall(function()
+                            if plan.action~=nil then _UIScreenCoordinatorLogic:RouteImmediate(plan.action,plan.payload or '') end
+                            if plan.after~=nil then plan.after() end
+                        end)
+                        _UIScreenHistoryLogic:EndRestoreRoute(ok)
+                    end
+                end
             end}
             _UIScreenCoordinatorLogic={RouteImmediate=function(_,action)
                 assert(action=='OPEN_OPERATIONS_ADMIN')
@@ -27,6 +38,7 @@ class InboxReturnTests(unittest.TestCase):
             end}
             _OperationsAdminUILogic={AuthorizationRequestId='',ScreenRoot={Enable=false}}
             _OperatorWorkspaceUILogic={RestorePageState=function(_,state) restored=state end}
+            _UIScreenHistoryHubAdaptersLogic:Register()
             _SupportInquiryUILogic.ScreenRoot={Enable=true}
             _SupportInquiryUILogic.InboxMode=true
             _UIScreenHistoryLogic:Reset()
@@ -71,7 +83,7 @@ class InboxReturnTests(unittest.TestCase):
         self.lua.execute('''
             _UIScreenStateLogic.CurrentScreen='OPERATIONS_ADMIN'
             local pending={visit=_UIScreenHistoryLogic.Visits[2]}
-            _UIScreenHistoryStateLogic:OpenVisit(pending)
+            _UIScreenHistoryStateLogic:PlanVisitOpen(pending)
             assert(pending.sameScreen and _OperationsAdminUILogic.AuthorizationRequestId=='')
         ''')
 
