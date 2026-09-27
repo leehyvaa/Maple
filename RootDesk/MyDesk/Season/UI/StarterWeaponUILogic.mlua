@@ -13,9 +13,11 @@ script StarterWeaponUILogic extends Logic
 	property boolean Armed = false
 	property boolean Waiting = false
 	property number WaitSeconds = 0
+	property boolean Pending = false
+	property table Choices = {}
 
 	@ExecSpace("ClientOnly")
-	method void Install()
+	method void InstallSnapshot(table snapshot)
 		-- Installs only the package claim controls for this shop visit.
 		self:Dispose()
 		local actions = {{self.ClaimButton, function() self:Open() end},
@@ -27,7 +29,7 @@ script StarterWeaponUILogic extends Logic
 			if isvalid(action[1]) then table.insert(self.Connections, {entity = action[1].Entity,
 				connection = action[1].Entity:ConnectEvent(ButtonClickEvent, action[2])}) end
 		end
-		self:Refresh()
+		self:ApplySnapshot(snapshot)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -39,6 +41,8 @@ script StarterWeaponUILogic extends Logic
 		end
 		self.Connections = {}
 		self.Waiting = false
+		self.Pending = false
+		self.Choices = {}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -55,16 +59,22 @@ script StarterWeaponUILogic extends Logic
 		-- Recovers a lost claim response with a fresh authoritative shop read.
 		if not self.Waiting then return end
 		self.WaitSeconds += delta
-		if self.WaitSeconds >= 12 then self.Waiting = false _ShopUILogic:Refresh() end
+		if self.WaitSeconds >= 12 then
+			self.Waiting = false
+			_UIPresentationEventBusLogic:Publish("SHOP", "REFRESH_STARTER_WEAPON", "")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Refresh()
-		-- Keeps an unclaimed purchased weapon accessible after closing or reconnecting.
-		local snapshot = _ShopUILogic.Snapshot
-		local pending = snapshot ~= nil and snapshot.starterWeaponPending == true
-		if isvalid(self.ClaimButton) then self.ClaimButton.Entity.Enable = pending end
-		if not pending then self:Close() end
+	method void ApplySnapshot(table snapshot)
+		-- Own only the detached picker projection, never the surrounding shop controller.
+		self.Pending = snapshot ~= nil and snapshot.starterWeaponPending == true
+		self.Choices = {}
+		for _, choice in ipairs(snapshot ~= nil and snapshot.starterWeaponChoices or {}) do
+			table.insert(self.Choices, { templateId = choice.templateId, name = choice.name })
+		end
+		if isvalid(self.ClaimButton) then self.ClaimButton.Entity.Enable = self.Pending end
+		if not self.Pending then self:Close() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -77,8 +87,7 @@ script StarterWeaponUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Shows the authored level-seven weapon choices before the final claim.
-		local snapshot = _ShopUILogic.Snapshot
-		if snapshot == nil or snapshot.starterWeaponPending ~= true then return end
+		if not self.Pending then return end
 		self.SelectedIndex = 1
 		self.Armed = false
 		self.Panel.Enable = true
@@ -89,7 +98,7 @@ script StarterWeaponUILogic extends Logic
 	method void Select(integer delta)
 		-- Changing the weapon invalidates the previous confirmation.
 		if self.Waiting then return end
-		local choices = _ShopUILogic.Snapshot.starterWeaponChoices or {}
+		local choices = self.Choices
 		if #choices > 0 then self.SelectedIndex = ((self.SelectedIndex - 1 + delta) % #choices) + 1 end
 		self.Armed = false
 		self:Render()
@@ -98,7 +107,7 @@ script StarterWeaponUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Explains the permanent selection and distinguishes the weapon from its engraving tier.
-		local choices = _ShopUILogic.Snapshot.starterWeaponChoices or {}
+		local choices = self.Choices
 		local choice = choices[self.SelectedIndex]
 			self.WeaponText.Text = choice ~= nil and string.format(_PresentationCopyCatalogLogic:Text("ui.shop.starter.weapon_detail"), choice.name)
 				or _PresentationCopyCatalogLogic:Text("ui.shop.starter.no_weapon_choices")
@@ -112,10 +121,13 @@ script StarterWeaponUILogic extends Logic
 	method void Confirm()
 		-- Sends only a template identifier; paid ownership is rechecked on the server.
 		if self.Waiting then return end
-		local choice = (_ShopUILogic.Snapshot.starterWeaponChoices or {})[self.SelectedIndex]
+		local choice = self.Choices[self.SelectedIndex]
 		if choice == nil then return end
 		if not self.Armed then self.Armed = true self:Render() return end
-		local bridge = _ShopUILogic:GetBridge()
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return end
+		---@type GameRequestBridgeComponent
+		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
 		if bridge == nil then return end
 		self.Waiting = true
 		self.WaitSeconds = 0
@@ -128,7 +140,7 @@ script StarterWeaponUILogic extends Logic
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		-- Translate the open picker without resetting selection or submitting a claim.
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
-			and isvalid(self.Panel) and self.Panel.EnabledInHierarchy and _ShopUILogic.Snapshot ~= nil then self:Render() end
+			and isvalid(self.Panel) and self.Panel.EnabledInHierarchy and self.Pending then self:Render() end
 	end
 
 end

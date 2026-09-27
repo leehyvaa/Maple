@@ -5,5 +5,10 @@ const { apply: applyEntityBudget } = require('./patch_operations_admin_entity_bu
 const b = UIBuilder.read('ui/OperationsAdminUI.ui');
 author(b);
 applyEntityBudget(b);
+require('./patch_labeled_action_buttons.cjs').applyLabeledActions(b, 'OperationsAdminUI');
+require('./patch_operator_navigation_touch.cjs').applyNavigationTouch(b);
+require('./patch_operator_long_text.cjs').applyOperatorLongText(b);
+require('./patch_operator_footer_touch.cjs').applyOperatorFooterTouch(b);
+require('./patch_operator_filter_touch.cjs').applyOperatorFilterTouch(b);
 b.write('ui/OperationsAdminUI.ui');
 console.log('operator workspace authored');

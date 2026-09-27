@@ -4,6 +4,7 @@ const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 
 function apply(builder) {
   const window = "ScreenRoot/Window/Content";
+  removeRetiredSquadStep(builder);
   const dropList = `${window}/DungeonStep/DropPopup/List`;
 
   // Forty authored drop rows were only a capacity reservation. Keep one canonical row
@@ -53,4 +54,11 @@ if (require.main === module) {
   process.stdout.write(JSON.stringify({ entities: builder.listEntities().length }) + "\n");
 }
 
-module.exports = { apply };
+function removeRetiredSquadStep(builder) {
+  // The current entry/resume policy goes directly to DUNGEON or the active run.
+  const retired = "ScreenRoot/Window/Content/SquadStep";
+  if (builder.find(retired)) builder.remove(retired);
+  return builder;
+}
+
+module.exports = { apply, removeRetiredSquadStep };

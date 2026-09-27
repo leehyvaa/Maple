@@ -42,7 +42,6 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.ScreenRoot.Enable = false
 		view.Handlers = {}
 		view.MemberAvatarEntities = {}
-		view.SquadPreviewAvatarEntities = {}
 		view.MemberCellIndexes = {}
 		view.MemberCellBindings = {}
 		view.RosterCharacters = {}
@@ -68,34 +67,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		if isvalid(view.DetailAvatarEntity) then
 			view.DetailAvatarEntity.Enable = false
 		end
-		local squadStepPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep"
-		if isvalid(view.Squad2Button) then view.Squad2Button.Entity.Enable = false end
-		if isvalid(view.Squad3Button) then view.Squad3Button.Entity.Enable = false end
-		if isvalid(view.Formation2Button) then view.Formation2Button.Entity.Enable = false end
-		if isvalid(view.Formation3Button) then view.Formation3Button.Entity.Enable = false end
-		if isvalid(view.Squad1Button) and view.Squad1Button.Entity.UITransformComponent ~= nil then
-			local p = view.Squad1Button.Entity.UITransformComponent.anchoredPosition
-			view.Squad1Button.Entity.UITransformComponent.anchoredPosition = Vector2(p.x, 10)
-		end
-		if isvalid(view.Formation1Button) and view.Formation1Button.Entity.UITransformComponent ~= nil then
-			local p = view.Formation1Button.Entity.UITransformComponent.anchoredPosition
-			view.Formation1Button.Entity.UITransformComponent.anchoredPosition = Vector2(p.x, 10)
-		end
-		local previewCount = 0
-		for squadIndex = 1, 1 do
-			for memberIndex = 1, 3 do
-				local avatarPath = squadStepPath .. "/Squad" .. tostring(squadIndex)
-					.. "Button/MemberGroup/Member" .. tostring(memberIndex) .. "/Avatar"
-				local avatar = _EntityService:GetEntityByPath(avatarPath)
-				local avatarIndex = (squadIndex - 1) * 3 + memberIndex
-				view.SquadPreviewAvatarEntities[avatarIndex] = avatar
-				if isvalid(avatar) then
-					avatar.Enable = false
-					previewCount += 1
-				end
-			end
-		end
-		log("DE-DISPATCH SQUAD_OVERVIEW_READY previews=" .. tostring(previewCount))
+		log("DE-DISPATCH MEMBER_SURFACE_READY")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -172,21 +144,6 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			function()
 				view:SelectDungeon(5)
 			end)
-		view.Handlers.squad1 = _UIScreenStateLogic:BindClick(view.Handlers, view.Squad1Button.Entity, function()
-			-- Selects the expedition squad assigned to this button.
-			view:SelectSquad(1)
-		end)
-		view.Handlers.formation1 = _UIScreenStateLogic:BindClick(view.Handlers, view.Formation1Button.Entity,
-			function()
-				-- Invokes OpenFormation with the value captured for this button.
-				view:OpenFormation(1)
-			end)
-		view.Handlers.manualEmergency1 = _UIScreenStateLogic:BindClick(view.Handlers,
-			view.ManualEmergencyExit1Button.Entity, function() view:OpenManualEmergencyExit(1) end)
-		view.Handlers.manualEmergency2 = _UIScreenStateLogic:BindClick(view.Handlers,
-			view.ManualEmergencyExit2Button.Entity, function() view:OpenManualEmergencyExit(2) end)
-		view.Handlers.manualEmergency3 = _UIScreenStateLogic:BindClick(view.Handlers,
-			view.ManualEmergencyExit3Button.Entity, function() view:OpenManualEmergencyExit(3) end)
 		view.Handlers.manualEmergencyYes = _UIScreenStateLogic:BindClick(view.Handlers,
 			view.ManualEmergencyConfirmYesButton.Entity, view.ConfirmManualEmergencyExit)
 		view.Handlers.manualEmergencyNo = _UIScreenStateLogic:BindClick(view.Handlers,
@@ -375,60 +332,12 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRenderSquadOverview(string sessionKey)
-		-- Renders squad status cards and keeps the separate formation action available only while idle.
+-- Refreshes occupancy and status without the retired squad-card surface.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 		local manual = view:GetManualRun()
 		view.ManualOccupied = manual ~= nil
 		view.ManualSquadId = manual ~= nil and (manual.squadId or view.Snapshot.activeSquadId) or ""
-		local squadButtons = { view.Squad1Button }
-		local formationButtons = { view.Formation1Button }
-		if isvalid(view.Squad2Button) then view.Squad2Button.Entity.Enable = false end
-		if isvalid(view.Squad3Button) then view.Squad3Button.Entity.Enable = false end
-		if isvalid(view.Formation2Button) then view.Formation2Button.Entity.Enable = false end
-		if isvalid(view.Formation3Button) then view.Formation3Button.Entity.Enable = false end
-		local emergencyButtons = { view.ManualEmergencyExit1Button }
-		view.ManualEmergencyExit2Button.Entity.Enable = false
-		view.ManualEmergencyExit3Button.Entity.Enable = false
-		for index, button in ipairs(squadButtons) do
-			local squad = view:GetSquad(index)
-			local formation = formationButtons[index]
-			local emergency = emergencyButtons[index]
-			button.Entity.Enable = squad ~= nil
-			formation.Entity.Enable = squad ~= nil and view.ManualSquadId ~= squad.squadId
-			formation.Enable = false
-			emergency.Entity.Enable = false
-			if squad ~= nil then
-				local status = _PresentationCopyCatalogLogic:Text("ui.dispatch.009")
-				local lockReason = view:GetSquadJobLockReason(squad)
-				local job = view:FindAutoJob(squad.squadId)
-				formation.Enable = view.ManualSquadId ~= squad.squadId
-					and job == nil and lockReason == ""
-				if view.ManualSquadId == squad.squadId then
-					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.010")
-					emergency.Entity.Enable = true
-					emergency.Enable = view.RequestPhase == "IDLE"
-					view:SetButtonText(emergency, _PresentationCopyCatalogLogic:Text("ui.coordinator.014"))
-				elseif job ~= nil then
-					local displayState = view:ResolveAutoDisplayState(job)
-					if displayState == "SETTLEMENT" then
-						status = _PresentationCopyCatalogLogic:Text("ui.auto.006")
-					elseif displayState == "CLAIMABLE" then
-						status = _PresentationCopyCatalogLogic:Text("ui.auto.008")
-					else
-						status = _PresentationCopyCatalogLogic:Text("ui.auto.049")
-					end
-				elseif lockReason ~= "" then
-					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.012")
-				end
-				view:SetButtonText(button, "")
-				view:SetButtonText(formation, _PresentationCopyCatalogLogic:Text("ui.dispatch.091"))
-				_ExpeditionDispatchRosterViewSupportLogic:RenderSquadRow(view, index, squad, status)
-			end
-		end
-		if view.CurrentStep == "SQUADS" then
-			_ExpeditionDispatchRosterViewSupportLogic:ApplySquadPreviewAvatars(view)
-		end
 		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
 		view.StatusText.Text = view.ManualOccupied
 			and _PresentationCopyCatalogLogic:Text("ui.dispatch.015")

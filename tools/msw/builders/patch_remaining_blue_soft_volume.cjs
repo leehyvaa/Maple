@@ -63,6 +63,7 @@ for(const [n,x] of [['StatusText',-240],['Help',495]])if(b.find(A+'/'+n))b.patch
 b.patch(A+'/Cost/ThemeTicket',{pos:[-245,0]});b.patchComponent(A+'/Cost',T,{Padding:{left:110,right:8,top:0,bottom:0}});b.patchComponent(A+'/Category',T,{HorizontalAlignment:2});
 b.patch(A+'/Reset',{pos:[-240,-303]});b.patch(A+'/StatusText',{pos:[-240,-348]});b.patch(A+'/Help',{pos:[495,-348]});
 
+require('./patch_appearance_touch_layout.cjs').applyAppearanceTouchLayout(b);
 save('CharacterDetailUI');
 
 // 15 — shop: shared tabs, pale cards and independent navy price chips.
@@ -103,6 +104,7 @@ deco(C+'/ThemeAudioPanel','panel-content',0,-54,1250,280);b.patch(C+'/ThemeAudio
 for(const [n,id,y] of [['VolumeSlider','speaker',36],['BGMVolumeSlider','music',-50],['SFXVolumeSlider','sfx',-136]]){const p=C+'/'+n;b.patch(p,{pos:[0,y],rect_size:[1150,70]});b.patch(p+'/Label',{pos:[-340,0],rect_size:[270,54]});b.patch(p+'/Slider',{pos:[110,0],rect_size:[500,36]});b.patch(p+'/Text',{pos:[500,0]});deco(p+'/ThemeIcon','icon-'+id,-530,0,52);txt(p+'/Label',28,ink,true);txt(p+'/Text',26,ink,true);skin(p+'/Slider','bar-track',0);b.patchComponent(p+'/Slider','MOD.Core.SliderComponent',{FillRectColor:white,FillRectImageRUID:{DataId:r['bar-mint']},HandleColor:white,HandleImageRUID:{DataId:r['button-square']},HandleSize:{x:42,y:54},FillRectPadding:{left:4,right:4,top:9,bottom:9}});}
 b.patch(C+'/ReducedMotionButton',{pos:[0,-260],rect_size:[900,76]});btn(C+'/ReducedMotionButton');deco(C+'/ReducedMotionButton/ThemeIcon','icon-motion',-390,0,50);
 compact(C+'/ReducedMotionButton',900,76,26);
+require('./patch_energy_quantity_touch.cjs').applyEnergyQuantityTouch(b);
 save('HeadquartersUI');
 
 // 10 + 13 — shared facility window, independent scout and clinic bodies.
@@ -115,6 +117,7 @@ const K=W+'/Clinic';panel(K);txt(K+'/Title',36,ink,true);deco(K+'/Title/ThemeIco
 for(let i=1;i<=5;i++){const p=K+'/Slot'+i;panel(p);skin(p+'/Title','button-secondary',0);txt(p+'/Title',28,white,true);b.patch(p+'/Title',{pos:[0,148],rect_size:[230,48]});b.patch(p+'/Info',{pos:[0,-1],rect_size:[228,102]});txt(p+'/Info',24,ink);divider(p+'/ThemeDivider',0,-43,224);btn(p+'/Action','button-primary',26);btn(p+'/Cancel','button-danger',24);}
 for(let i=1;i<=5;i++){const p=K+'/Slot'+i+'/ThemeAvatar'; b.avatar(p,{pos:[0,79],rect_size:[120,110],preserve_avatar:1,raycast:false,enable:false});b.upsertComponent(p,'MOD.Core.CostumeManagerComponent',{Enable:true,UseCustomEquipOnly:true});}
 btn(K+'/Upgrade','button-accent',27);
+require('./patch_facility_action_touch.cjs').applyFacilityActionTouch(b);
 save('FacilityManagementUI');
 
 // 11 — daily rewards and reusable objective rows.
@@ -140,5 +143,6 @@ b.patchComponent(M+'/MemberScroll','script.RecycleScrollView',{CrossAxisItemCoun
 const R=M+'/MemberScroll/ItemTemplate';skin(R,'button-secondary',0);b.patch(R,{rect_size:[296,200]});b.patch(R+'/Avatar',{anchor:'middle-center',pivot:[.5,.5],pos:[-63,10],rect_size:[144,144]});b.patch(R+'/NameLevelText',{anchor:'middle-center',pivot:[.5,.5],pos:[64,0],rect_size:[160,94]});txt(R+'/NameLevelText',24,white,true);skin(R+'/StateBadge','chip-navy',0);txt(R+'/StateBadge',18,white,true);
 bar(M+'/SquadAnalysis/PowerBar');for(const e of b.listEntities().filter(e=>e.path.startsWith('/ui/ExpeditionDispatchUI/'+M+'/SquadAnalysis/')&&/\/Bar$/.test(e.path)))bar(e.path);
 require('./patch_filter_and_grade_alignment.cjs').applyDungeonGradeRows(b);
+require('./patch_dispatch_choice_touch.cjs').applyDispatchChoiceTouch(b);
 save('ExpeditionDispatchUI');
 console.log('Applied reference-screen theme: appearance, shop, settings, clinic, transfer, missions, scout, dungeon, squad.');

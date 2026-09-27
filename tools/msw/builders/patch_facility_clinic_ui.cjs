@@ -25,6 +25,7 @@ text(D+'/Details','',[0,65],[930,460],26);
 for(let i=1;i<=6;i++)button(D+'/Row'+i,'', [0,220-(i-1)*66],[920,60]);
 button(D+'/Prev','<',[-455,-225],[80,60]);text(D+'/Page','1 / 1',[0,-225],[300,50]);button(D+'/Next','>',[455,-225],[80,60]);
 text(D+'/Summary','',[0,-270],[920,45],22);button(D+'/Confirm','확인',[270,-330],[370,70]);button(D+'/Cancel','취소',[-270,-330],[370,70]);
+require('./patch_facility_action_touch.cjs').applyFacilityActionTouch(b);
 b.write('ui/FacilityManagementUI.ui');
 const locale='RootDesk/MyDesk/Data/Catalogs/LocaleGeneratedUIData.csv';let source=fs.readFileSync(locale,'utf8');source=source.replace('시설 관리,Facility Management','치료소,Clinic').replace('원정대 성장 · 시설 관리,Expedition growth and facility management','치료소,Clinic');fs.writeFileSync(locale,source);
 

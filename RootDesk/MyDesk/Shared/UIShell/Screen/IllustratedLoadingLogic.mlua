@@ -226,14 +226,8 @@ script IllustratedLoadingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CoverInitialLayout()
-		self._T.initialLayoutPending=true
-		self._T.initialLayoutKey=""
-		self._T.initialLayoutStable=0
-		self.StartupBlackoutCanvas.GroupAlpha=1
-		self.StartupBlackout.Enable=true
-		self.Canvas.GroupAlpha=0
-		_UILogic:SetSiblingIndex(self.StartupBlackout.UITransformComponent,#self.StartupBlackout.Parent.Children:ToTable())
-		log("DE-LOADING LAYOUT_COVER alpha=1")
+		-- The layout owner controls its own blackout and stabilization state.
+		_UIViewportLayoutLogic:CoverInitialLoadingLayout()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -377,26 +371,10 @@ script IllustratedLoadingLogic extends Logic
 		self.Elapsed += delta
 		self:TickStartupWarmup()
 		self:TickArtworkResolution(delta, _UILogic.ScreenWidth, _UILogic.ScreenHeight)
-		if self._T.initialLayoutPending then
-			local key=_UIViewportLayoutLogic.ViewportKey .. tostring(self.Root.UITransformComponent.UIScale)
-				.. tostring(self.Root.UITransformComponent.anchoredPosition)
-				.. tostring(self.Artwork.Entity.UITransformComponent.RectSize)
-				.. tostring(self.Artwork.Entity.UITransformComponent.anchoredPosition)
-			if key~=self._T.initialLayoutKey then
-				self._T.initialLayoutKey=key
-				self._T.initialLayoutStable=0
-			else
-				self._T.initialLayoutStable+=delta
-			end
+		if _UIViewportLayoutLogic.InitialLayoutPending then
 			if self.Elapsed>=30 then self:Cancel("TIMEOUT") return end
-			if not self.AssetsReady or self.ArtworkPending or self.ResolutionStable<0.4
-				or self._T.initialLayoutStable<0.5
-				or _UIViewportLayoutLogic.SettlePasses>0 then return end
-			self._T.initialLayoutPending=false
-			self.Canvas.GroupAlpha=1
-			self.StartupBlackout.Enable=false
-			self.StartupBlackoutCanvas.GroupAlpha=0
-			log("DE-LOADING INITIAL_LAYOUT_VISIBLE cut=true stable="..tostring(self._T.initialLayoutStable).." viewport="..key)
+			if not _UIViewportLayoutLogic:AdvanceInitialLoadingLayout(delta, self.AssetsReady,
+				self.ArtworkPending, self.ResolutionStable) then return end
 		end
 		if self.AssetsReady then self.VisibleElapsed += delta end
 		if self.Elapsed >= 30 then self:Cancel("TIMEOUT") return end
@@ -420,6 +398,7 @@ script IllustratedLoadingLogic extends Logic
 			end
 			if _UITransitionStatusLogic:IsBusy("STANDARD") or _UITransitionStatusLogic:IsBusy("STYLE") then return end
 			self.Revealing = true
+			_UIViewportLayoutLogic:StopLoadingLayout()
 			if self.Mode == "STARTUP" then self.StartupBlackout.Enable = true end
 			self:SetProgress(1)
 			log("DE-LOADING REVEAL mode=" .. self.Mode .. " theme=" .. self.Theme
@@ -459,6 +438,7 @@ script IllustratedLoadingLogic extends Logic
 		self.Generation += 1
 		self.Mode = ""
 		self.Ticket = ""
+		_UIViewportLayoutLogic:StopLoadingLayout()
 		self.Root.Enable = false
 		self.StartupBlackout.Enable = false
 		self.StartupBlackoutCanvas.GroupAlpha = 0

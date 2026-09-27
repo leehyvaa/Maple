@@ -2,40 +2,40 @@
 script OperatorWorkspaceViewSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method Entity Control(any view, string path)
+	method Entity Control(OperatorWorkspaceUILogic view, string path)
 		return _OperationsAdminUILogic:Control(path)
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method string W(any view, string key)
+	method string W(OperatorWorkspaceUILogic view, string key)
 		return _OperationsAdminUILogic:Copy("workspace." .. key)
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method GameRequestBridgeComponent Bridge(any view)
+	method GameRequestBridgeComponent Bridge(OperatorWorkspaceUILogic view)
 		local player = _UserService.LocalPlayer
 		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void SetText(any view, string path, string value)
+	method void SetText(OperatorWorkspaceUILogic view, string path, string value)
 		local entity = self:Control(view, path)
 		if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = value or "" end
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void SetEnabled(any view, string path, boolean enabled)
+	method void SetEnabled(OperatorWorkspaceUILogic view, string path, boolean enabled)
 		local entity = self:Control(view, path)
 		if isvalid(entity) then entity.Enable = enabled end
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void MarkButton(any view, string path, boolean selected)
+	method void MarkButton(OperatorWorkspaceUILogic view, string path, boolean selected)
 		local entity = self:Control(view, path)
 		if isvalid(entity) and entity.SpriteGUIRendererComponent ~= nil then
 				entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
@@ -45,7 +45,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void EnsureGridRows(any view)
+	method void EnsureGridRows(OperatorWorkspaceUILogic view)
 		-- The authored file keeps one row template; recreate the fixed five-row window
 		-- with the legacy names before click wiring and grid rendering.
 		local host = self:Control(view, "PageHost/GridPage")
@@ -64,7 +64,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void EnsureChromeOrder(any view)
+	method void EnsureChromeOrder(OperatorWorkspaceUILogic view)
 		-- Maker can append imported decorations after existing buttons. Restore paint order on every visit.
 		for _, name in ipairs({ "Sidebar", "OpsHeader" }) do
 			local entity = self:Control(view, name)
@@ -82,7 +82,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void PlaceGrid(any view, boolean account)
+	method void PlaceGrid(OperatorWorkspaceUILogic view, boolean account)
 		local columns = { { "HeadCode", -581 }, { "HeadName", -343 }, { "HeadLevel", -148 }, { "HeadGold", -3 }, { "HeadCrystal", 178 }, { "HeadToken", 345 }, { "HeadMembers", 476 }, { "HeadState", 612 } }
 		local compact = not account and view.PageId ~= "ACCOUNTS" and view.PageId ~= "AUDIT"
 		local headY = compact and 250 or 146
@@ -99,7 +99,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ApplyHeaders(any view, string pageId)
+	method void ApplyHeaders(OperatorWorkspaceUILogic view, string pageId)
 		local heads = { "", "", "", "", "", "", "", "" }
 		if pageId == "CASE_LIST" then heads = { self:W(view, "head_case_id"), self:W(view, "head_title"), self:W(view, "head_kind"), self:W(view, "head_status"), self:W(view, "head_severity"), self:W(view, "head_assignee"), self:W(view, "head_version"), "" }
 		elseif pageId == "CASE_FIELDS" then heads = { "", self:W(view, "head_field"), "", "", "", "", "", self:W(view, "head_edit") }
@@ -122,7 +122,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ApplySections(any view)
+	method void ApplySections(OperatorWorkspaceUILogic view)
 		local labels = { self:W(view, "section_summary"), self:W(view, "section_resources"), self:W(view, "section_members"), self:W(view, "section_instructors"),
 			self:W(view, "section_equipment"), self:W(view, "section_items"), self:W(view, "section_facilities"), self:W(view, "section_mail"), self:W(view, "section_restrictions"), self:W(view, "section_audit") }
 		local sections = { "summary", "resources", "characters", "instructors", "equipment", "stackables", "facilities", "mail", "restrictions", "audit" }
@@ -134,7 +134,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ApplyToolLabels(any view, string pageId)
+	method void ApplyToolLabels(OperatorWorkspaceUILogic view, string pageId)
 		local testing = pageId == "TEST_TOOLS"
 		local names = { "Events", "Notices", "NoticeNow", "Flags", "GlobalMail", "Tests", "Roles", "Console" }
 		local labels = testing and { self:W(view, "tool_intro"), self:W(view, "tool_tutorial"), self:W(view, "tool_invasion"), self:W(view, "tool_league_ticket"), self:W(view, "tool_reload_catalog"), self:W(view, "tool_settings") }
@@ -148,7 +148,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method string Reason(any view, string code)
+	method string Reason(OperatorWorkspaceUILogic view, string code)
 		if code == "RATE_LIMITED" then return self:W(view, "reason_rate_limited") end
 		if code == "CASE_REQUIRED" then return self:W(view, "reason_case_required") end
 		if code == "RESOLUTION_REQUIRED" then return self:W(view, "reason_resolution_required") end
@@ -166,7 +166,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method string Input(any view, string path)
+	method string Input(OperatorWorkspaceUILogic view, string path)
 		local entity = self:Control(view, path)
 		if not isvalid(entity) or entity.TextGUIRendererInputComponent == nil then return "" end
 		return entity.TextGUIRendererInputComponent.Text or ""
@@ -174,14 +174,14 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void SetInput(any view, string path, string value)
+	method void SetInput(OperatorWorkspaceUILogic view, string path, string value)
 		local entity = self:Control(view, path)
 		if isvalid(entity) and entity.TextGUIRendererInputComponent ~= nil then entity.TextGUIRendererInputComponent.Text = value or "" end
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method boolean GridRequestPending(any view)
+	method boolean GridRequestPending(OperatorWorkspaceUILogic view)
 		local pending = false
 		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.IsRequestPending ~= nil then
 			pending = _OperatorPlayerManagementUILogic:IsRequestPending()
@@ -194,7 +194,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method table ResourceRows(any view, table summary)
+	method table ResourceRows(OperatorWorkspaceUILogic view, table summary)
 		local rows = {}
 		local resources = type(summary.resources) == "table" and summary.resources or summary
 		local wallet = type(resources.wallet) == "table" and resources.wallet or {}
@@ -207,7 +207,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method table DetailCells(any view, table row)
+	method table DetailCells(OperatorWorkspaceUILogic view, table row)
 		local function cell(value)
 			if value == nil then return "" end
 			return tostring(value)
@@ -294,7 +294,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method string RoleName(any view, string roleTag)
+	method string RoleName(OperatorWorkspaceUILogic view, string roleTag)
 		if roleTag == "FRONTLINE" then return self:W(view, "role_frontline") end
 		if roleTag == "MAGE" then return self:W(view, "role_mage") end
 		if roleTag == "SCOUT" then return self:W(view, "role_scout") end
@@ -306,7 +306,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method string EventStatus(any view, integer status)
+	method string EventStatus(OperatorWorkspaceUILogic view, integer status)
 		if status == 1 then return self:W(view, "event_before") end
 		if status == 2 then return self:W(view, "event_preview") end
 		if status == 3 then return self:W(view, "event_running") end
@@ -317,7 +317,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method string FlagName(any view, string flagId)
+	method string FlagName(OperatorWorkspaceUILogic view, string flagId)
 		if flagId == "OPERATOR_CONSOLE_ENABLED" then return self:W(view, "flag_operator_console") end
 		if flagId == "OPERATOR_PLAYER_DIRECTORY_ENABLED" then return self:W(view, "flag_player_directory") end
 		if flagId == "OPERATOR_ASSET_RECLAIM_ENABLED" then return self:W(view, "flag_asset_reclaim") end
@@ -336,14 +336,14 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method string ReadableRow(any view, table row)
+	method string ReadableRow(OperatorWorkspaceUILogic view, table row)
 		local cells = self:DetailCells(view, row)
 		return cells[2] .. "\n" .. cells[1] .. "\n" .. cells[3] .. "\n" .. cells[8]
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void SetFieldLabels(any view, string quantity, string reason, string caseLabel)
+	method void SetFieldLabels(OperatorWorkspaceUILogic view, string quantity, string reason, string caseLabel)
 		self:SetText(view, "PageHost/ActionPage/TemplatePicker", self:W(view, "template_select"))
 		self:SetText(view, "PageHost/ActionPage/QuantityLabel", quantity)
 		self:SetText(view, "PageHost/ActionPage/ReasonLabel", reason)
@@ -356,7 +356,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method string CaseLabel(any view, string value)
+	method string CaseLabel(OperatorWorkspaceUILogic view, string value)
 		-- Keeps stored enum keys out of the operator's field selection.
 		local labels = { INQUIRY = self:W(view, "case_kind_inquiry"), INCIDENT = self:W(view, "case_kind_incident"),
 			RELEASE = self:W(view, "case_kind_release"), APPEAL = self:W(view, "case_kind_appeal"),
@@ -368,7 +368,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void ClearApproval(any view)
+	method void ClearApproval(OperatorWorkspaceUILogic view)
 		-- A reviewed server plan authorizes one draft, not the next form using these controls.
 		view._T.previewId = ""
 		view._T.highRisk = false

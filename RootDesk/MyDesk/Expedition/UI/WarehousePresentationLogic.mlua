@@ -227,13 +227,12 @@ script WarehousePresentationLogic extends Logic
 				weaponType=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.weapon_type"),
 				attackElement=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.attack_element"),
 				elementShareBp=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_share"),
-				powerScore=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.power"),
 				str=_ClientDisplaySettingsLogic:StatLabel("str"), agi=_ClientDisplaySettingsLogic:StatLabel("agi"),
 				int=_ClientDisplaySettingsLogic:StatLabel("int"), vit=_ClientDisplaySettingsLogic:StatLabel("vit"),
 				sense=_ClientDisplaySettingsLogic:StatLabel("sense"), luck=_ClientDisplaySettingsLogic:StatLabel("luck")
 			}
 		local bonuses = item.bonuses or {}
-		local hidden = {attackType=true,masterOptions=true,weaponReachType=true,colliderHeightMilli=true,spriteSwingWidthPx=true,preferredRangeMilli=true}
+		local hidden = {attackType=true,masterOptions=true,weaponReachType=true,colliderHeightMilli=true,spriteSwingWidthPx=true,preferredRangeMilli=true,powerScore=true,internalCombatScore=true,internalBalanceValue=true}
 			local elements = {FIRE=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_fire"),
 				ICE=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_ice"),
 				WIND=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_wind"),
@@ -247,7 +246,7 @@ script WarehousePresentationLogic extends Logic
 		local priority = {weaponType=10,rangeMilli=20,rangeBonusCells=21,attack=31,magic=31,attackIntervalMs=40,
 			criticalBp=50,criticalDamageBp=51,str=60,agi=61,int=62,vit=63,sense=64,luck=65,
 			maxHp=66,defense=67,armor=67,resist=68,magicResist=68,dodgeBp=69,
-			attackElement=70,elementShareBp=71,elementResistBp=72,powerScore=90}
+			attackElement=70,elementShareBp=71,elementResistBp=72}
 		priority[primary] = 30
 		table.sort(keys,function(a,b)
 			local left = priority[a] or 69
@@ -280,9 +279,6 @@ script WarehousePresentationLogic extends Logic
 				table.insert(lines,label.."  "..formatted)
 			end
 		end
-			if item.powerScore ~= nil and item.powerScore ~= 0 and bonuses.powerScore == nil then
-				table.insert(lines,_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.power").."  "..tostring(item.powerScore))
-			end
 		table.insert(lines,"")
 		table.insert(lines,item.description or item.descriptionText or (policy:SlotLabel(item.slot or "").._PresentationCopyCatalogLogic:Text("ui.maintenance.150")))
 		return lines

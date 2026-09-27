@@ -107,10 +107,6 @@ script CharacterDetailUILogic extends Logic
 
 	property ButtonComponent AppearanceConfirmNoButton = "674c2997-331f-4d27-b3f9-f3baf474ca6a"
 
-	property ButtonComponent PersonalityKeepButton = "515f26f9-d77d-4c37-ba0f-537174c4cb03"
-
-	property ButtonComponent PersonalityApplyButton = "186a1ea7-5e63-4ec5-986c-0b5a704a3f36"
-
 	property ButtonComponent PersonalityBadge = "cdb2f980-0db0-4e6c-854c-300f01a1a819"
 
 	property Entity PersonalityTooltip = "33e0bbd0-25c6-40ec-832e-f99697038437"
@@ -267,31 +263,21 @@ script CharacterDetailUILogic extends Logic
 				-- Invokes SetCareerScope with the value captured for this button.
 				self:SetCareerScope("RETIRED")
 			end)
-		self.Handlers.personalityKeep = self.PersonalityKeepButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes ResolvePersonality with the value captured for this button.
-				self:ResolvePersonality(false)
-			end)
-		self.Handlers.personalityApply = self.PersonalityApplyButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes ResolvePersonality with the value captured for this button.
-				self:ResolvePersonality(true)
-			end)
 		self.Handlers.instructorCycle = self.InstructorCycleButton.Entity:ConnectEvent(ButtonClickEvent,
 			self.CycleInstructorCandidate)
 		self.Handlers.instructorConfirm = self.InstructorConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
 			self.ConfirmInstructor)
 		self.Handlers.personalityEnter = self.PersonalityBadge.Entity:ConnectEvent(UITouchEnterEvent,
 			function()
-				_CharacterPersonalityDisplaySupportLogic:ShowPersonalityTooltip(self, nil)
+				self:ShowPersonalityTooltip()
 			end)
 		self.Handlers.personalityExit = self.PersonalityBadge.Entity:ConnectEvent(UITouchExitEvent,
 			function()
-				_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
+				self:HidePersonalityTooltip()
 			end)
 		self.Handlers.personalityClick = self.PersonalityBadge.Entity:ConnectEvent(ButtonClickEvent,
 			function()
-				_CharacterPersonalityDisplaySupportLogic:TogglePersonalityTooltip(self)
+				self:TogglePersonalityTooltip()
 			end)
 		self.AvatarPreview.Entity.Enable = false
 		self.AppearanceConfirmPopup.Enable = false
@@ -371,7 +357,7 @@ script CharacterDetailUILogic extends Logic
 		end
 		self.AvatarPreview.Entity.Enable = false
 		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
-		_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
+		self:HidePersonalityTooltip()
 		self.AppearancePurchaseInFlight = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
@@ -384,7 +370,7 @@ script CharacterDetailUILogic extends Logic
 		if #records == 0 then
 			return
 		end
-		_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
+		self:HidePersonalityTooltip()
 		self.SelectedIndex += direction
 		if self.SelectedIndex < 1 then
 			self.SelectedIndex = #records
@@ -435,7 +421,7 @@ script CharacterDetailUILogic extends Logic
 		self.AvatarPreview.Entity.Enable = false
 		self.AppearancePreviewActionId = ""
 		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
-		_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
+		self:HidePersonalityTooltip()
 		_CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(self)
 		self.StatusText.Text = ""
 		self:Render()
@@ -443,20 +429,34 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ResolvePersonality(boolean applyCandidate)
-		if self.CareerScope == "RETIRED" then return end
-		-- Resolves the selected promotion personality choice through the authoritative meta RPC.
+	method void ShowPersonalityTooltip()
+		-- Owns tooltip visibility and native controls; formatting consumes only snapshot values.
 		local character = self:CurrentCharacter()
-		if character == nil or character.pendingPersonalityChoice == nil then
+		if character == nil or (character.personalityTag or "") == "" then
+			self:HidePersonalityTooltip()
 			return
 		end
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			return
+		local display = _CharacterPersonalityDisplaySupportLogic
+		self.PersonalityTooltipTitle.Text = display:PersonalityNameFromSnapshot(self.Snapshot, character.personalityTag)
+		self.PersonalityTooltipDescription.Text = display:PersonalityDescriptionFromSnapshot(self.Snapshot, character.personalityTag)
+		self.PersonalityTooltipEffects.Text = display:FormatPersonalityModifiersFromSnapshot(self.Snapshot, character.personalityTag)
+		self.PersonalityTooltip.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HidePersonalityTooltip()
+		-- Hides only this screen's tooltip, including during session cleanup.
+		if isvalid(self.PersonalityTooltip) then self.PersonalityTooltip.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TogglePersonalityTooltip()
+		-- The badge's existing touch/click callback owns this toggle.
+		if isvalid(self.PersonalityTooltip) and self.PersonalityTooltip.Enable then
+			self:HidePersonalityTooltip()
+		else
+			self:ShowPersonalityTooltip()
 		end
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.009")
-		_GameRequestBridgeCharacterLogic:RequestCharacterMetaPersonality(bridge, character.characterId, applyCandidate,
-			"meta-personality-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -612,18 +612,6 @@ script CharacterDetailUILogic extends Logic
 		self.SaveAppearanceButton.Entity.Enable = not busy
 		self.RenameInput.Entity.Enable = not busy
 		self.RenameButton.Entity.Enable = not busy
-		local choice = character ~= nil and character.pendingPersonalityChoice or nil
-		-- Only the immediate promotion comparison owns this decision; appearance is cosmetic-only.
-		local pendingPersonality = false
-		self.PersonalityKeepButton.Entity.Enable = pendingPersonality
-		self.PersonalityApplyButton.Entity.Enable = pendingPersonality
-		if pendingPersonality then
-			local personalityApplyLabel = _PresentationCopyCatalogLogic:Text("ui.character.042")
-			local candidateName = (choice.candidateTag ~= nil and choice.candidateTag ~= "")
-				and _CharacterPersonalityDisplaySupportLogic:PersonalityName(self, choice.candidateTag)
-				or _PresentationCopyCatalogLogic:Text("ui.character.043")
-			self.PersonalityApplyButton.Entity.TextGUIRendererComponent.Text = personalityApplyLabel .. candidateName
-		end
 		local instructor = self:CurrentInstructor()
 		self.InstructorCycleButton.Entity.Enable = instructor ~= nil and self.CareerScope == "ACTIVE"
 		self.InstructorConfirmButton.Entity.Enable = instructor ~= nil and self.CareerScope == "ACTIVE"
@@ -658,11 +646,11 @@ script CharacterDetailUILogic extends Logic
 				.. tostring(self.Snapshot ~= nil and self.Snapshot.rosterCapacity or "-")
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text(retired and "ui.character.career.retired_empty" or "ui.character.018")
 			self.RosterText.Text = retired and _PresentationCopyCatalogLogic:Text("ui.asset.024") .. " 0 / 0" or self.RosterText.Text
-			_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
+			self:HidePersonalityTooltip()
 			return
 		end
 		local baseName = character.baseName or character.displayName or ""
-		self.NameText.Text = _CharacterPersonalityDisplaySupportLogic:FormatDisplayName(self, baseName,
+		self.NameText.Text = _CharacterPersonalityDisplaySupportLogic:FormatDisplayName(self.Snapshot, baseName,
 			character.personalityTag or "", character.nameSource or "GENERATED")
 		self.CharacterInfoText.Text = "Lv."
 			.. tostring(character.level)
@@ -670,7 +658,7 @@ script CharacterDetailUILogic extends Logic
 			.. tostring(character.promotion)
 		self.PersonalityBadge.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.086")
 			.. ": "
-			.. _CharacterPersonalityDisplaySupportLogic:PersonalityName(self, character.personalityTag or "")
+			.. _CharacterPersonalityDisplaySupportLogic:PersonalityNameFromSnapshot(self.Snapshot, character.personalityTag or "")
 		self.RosterText.Text = _PresentationCopyCatalogLogic:Text("ui.character.049")
 			.. tostring(self.Snapshot.rosterCurrent)
 			.. " / "
@@ -684,7 +672,7 @@ script CharacterDetailUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.050")
 		end
 		if self.PersonalityTooltip.Enable then
-			_CharacterPersonalityDisplaySupportLogic:ShowPersonalityTooltip(self, nil)
+			self:ShowPersonalityTooltip()
 		end
 	end
 
@@ -805,8 +793,6 @@ script CharacterDetailUILogic extends Logic
 		self.AppearanceConfirmNoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearanceConfirmNo)
 		self.ActiveCareerButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.activeCareer)
 		self.RetiredCareerButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.retiredCareer)
-		self.PersonalityKeepButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityKeep)
-		self.PersonalityApplyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityApply)
 		if self.Handlers.personalityEnter ~= nil and isvalid(self.PersonalityBadge) then
 			self.PersonalityBadge.Entity:DisconnectEvent(UITouchEnterEvent, self.Handlers.personalityEnter)
 		end

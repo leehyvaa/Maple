@@ -12,12 +12,17 @@ script UIViewportLayoutLogic extends Logic
 	property number PollElapsed = 0
 	property integer SettlePasses = 0
 	property string LoadingChromeKey = ""
+	property boolean LoadingLayoutActive = false
+	property boolean InitialLayoutPending = false
+	property string InitialLayoutKey = ""
+	property number InitialLayoutStable = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self.ViewportKey = ""
 		self.PollElapsed = 0
 		self.LoadingChromeKey = ""
+		self:StopLoadingLayout()
 		self:RefreshLayout()
 	end
 
@@ -45,8 +50,8 @@ script UIViewportLayoutLogic extends Logic
 		local key = string.format("%d:%d:%.1f:%.1f:%.1f:%.1f:%s", width, height,
 			size.x, size.y, center.x, center.y, tostring(Environment:IsMobilePlatform()))
 		if key ~= self.ViewportKey then
-			if _IllustratedLoadingLogic.Mode~="" and not _IllustratedLoadingLogic.Revealing then
-				_IllustratedLoadingLogic:CoverInitialLayout()
+			if self.LoadingLayoutActive then
+				self:CoverInitialLoadingLayout()
 			end
 			self.ViewportKey = key
 			-- Maker can append a newly imported child despite its authored display order.
@@ -66,6 +71,53 @@ script UIViewportLayoutLogic extends Logic
 		self:CoverScreen(self.LoadingArtwork, 0)
 		self:CoverScreen(self.StartupBlackout, 64)
 		self.SettlePasses -= 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CoverInitialLoadingLayout()
+		-- Own the geometric stabilization barrier before loading content becomes visible.
+		self.LoadingLayoutActive = true
+		self.InitialLayoutPending = true
+		self.InitialLayoutKey = ""
+		self.InitialLayoutStable = 0
+		self.StartupBlackout.CanvasGroupComponent.GroupAlpha = 1
+		self.StartupBlackout.Enable = true
+		self.LoadingRoot.CanvasGroupComponent.GroupAlpha = 0
+		_UILogic:SetSiblingIndex(self.StartupBlackout.UITransformComponent, #self.StartupBlackout.Parent.Children:ToTable())
+		log("DE-LOADING LAYOUT_COVER alpha=1")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AdvanceInitialLoadingLayout(number delta, boolean assetsReady, boolean artworkPending, number resolutionStable)
+		-- Release only after the same authored geometry and image-readiness guards settle.
+		if not self.InitialLayoutPending then return true end
+		local key = self.ViewportKey .. tostring(self.LoadingRoot.UITransformComponent.UIScale)
+			.. tostring(self.LoadingRoot.UITransformComponent.anchoredPosition)
+			.. tostring(self.LoadingArtwork.UITransformComponent.RectSize)
+			.. tostring(self.LoadingArtwork.UITransformComponent.anchoredPosition)
+		if key ~= self.InitialLayoutKey then
+			self.InitialLayoutKey = key
+			self.InitialLayoutStable = 0
+		else
+			self.InitialLayoutStable += delta
+		end
+		if not assetsReady or artworkPending or resolutionStable < 0.4
+			or self.InitialLayoutStable < 0.5 or self.SettlePasses > 0 then return false end
+		self.InitialLayoutPending = false
+		self.LoadingRoot.CanvasGroupComponent.GroupAlpha = 1
+		self.StartupBlackout.Enable = false
+		self.StartupBlackout.CanvasGroupComponent.GroupAlpha = 0
+		log("DE-LOADING INITIAL_LAYOUT_VISIBLE cut=true stable=" .. tostring(self.InitialLayoutStable) .. " viewport=" .. key)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopLoadingLayout()
+		-- Reveal/cancel ends resize-triggered covering without taking over the owner's fade.
+		self.LoadingLayoutActive = false
+		self.InitialLayoutPending = false
+		self.InitialLayoutKey = ""
+		self.InitialLayoutStable = 0
 	end
 
 	@ExecSpace("ClientOnly")

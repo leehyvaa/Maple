@@ -4,8 +4,8 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Owns how a personality tag becomes player-facing text: the legacy tag aliases, the localized
-		-- name/description/prefix lookups, the modifier bullet list, and the tooltip panel it fills.
-		-- The character detail modal keeps only its own screen state and passes itself in.
+		-- name/description/prefix lookups and the modifier bullet list from snapshot values only.
+		-- Tooltip visibility and native controls belong to their owning screen.
 		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH CHARACTER_PERSONALITY_DISPLAY_READY") end
 	end
 
@@ -15,7 +15,7 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string FormatDisplayName(CharacterDetailUILogic view, string baseName, string personalityTag, string nameSource)
+	method string FormatDisplayName(table snapshot, string baseName, string personalityTag, string nameSource)
 		-- Composes the localized display name with the personality prefix in client language.
 		-- A name the player bought with a rename ticket (nameSource CUSTOM) is shown verbatim;
 		-- only the generated default name carries the personality prefix.
@@ -27,7 +27,7 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 		if tag == "" or nameSource == "CUSTOM" then
 			return base
 		end
-		local defs = view.Snapshot ~= nil and view.Snapshot.personalityDefinitions or nil
+		local defs = snapshot ~= nil and snapshot.personalityDefinitions or nil
 		local def = defs ~= nil and defs[tag] or nil
 		local prefix = ""
 		if def ~= nil and def.namePrefixLocaleKey ~= nil and def.namePrefixLocaleKey ~= "" then
@@ -39,12 +39,6 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 			return prefix .. " " .. base
 		end
 		return base
-	end
-
-	@ExecSpace("ClientOnly")
-	method string PersonalityName(CharacterDetailUILogic view, string personalityTag)
-		-- Preserve the member-records API while sharing formatting with promotion comparison.
-		return self:PersonalityNameFromSnapshot(view.Snapshot, personalityTag)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -64,12 +58,6 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string PersonalityDescription(CharacterDetailUILogic view, string personalityTag)
-		-- Preserve the member-records API while sharing formatting with promotion comparison.
-		return self:PersonalityDescriptionFromSnapshot(view.Snapshot, personalityTag)
-	end
-
-	@ExecSpace("ClientOnly")
 	method string PersonalityDescriptionFromSnapshot(table snapshot, string personalityTag)
 		-- Returns localized personality description.
 		local tag = self:NormalizePersonalityTag(personalityTag)
@@ -83,12 +71,6 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 		end
 		local lowerTag = string.lower(tag)
 		return _PresentationCopyCatalogLogic:Text("personality." .. lowerTag .. ".description")
-	end
-
-	@ExecSpace("ClientOnly")
-	method string FormatPersonalityModifiers(CharacterDetailUILogic view, string personalityTag)
-		-- Preserve the member-records API while sharing formatting with promotion comparison.
-		return self:FormatPersonalityModifiersFromSnapshot(view.Snapshot, personalityTag)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -159,39 +141,6 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 			table.insert(lines, "• " .. _PresentationCopyCatalogLogic:Text("ui.character.003"))
 		end
 		return table.concat(lines, "\n")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ShowPersonalityTooltip(CharacterDetailUILogic view, table touchPoint)
-		-- Opens and populates the personality tooltip panel for the active character.
-		local character = view:CurrentCharacter()
-		if character == nil or (character.personalityTag or "") == "" then
-			self:HidePersonalityTooltip(view)
-			return
-		end
-		local localizedName = self:PersonalityName(view, character.personalityTag)
-		view.PersonalityTooltipTitle.Text = localizedName
-		view.PersonalityTooltipDescription.Text = self:PersonalityDescription(view, character.personalityTag)
-		view.PersonalityTooltipEffects.Text = self:FormatPersonalityModifiers(view, character.personalityTag)
-		view.PersonalityTooltip.Enable = true
-	end
-
-	@ExecSpace("ClientOnly")
-	method void HidePersonalityTooltip(CharacterDetailUILogic view)
-		-- Hides the personality tooltip panel.
-		if isvalid(view.PersonalityTooltip) then
-			view.PersonalityTooltip.Enable = false
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void TogglePersonalityTooltip(CharacterDetailUILogic view)
-		-- Toggles tooltip on mobile or click.
-		if isvalid(view.PersonalityTooltip) and view.PersonalityTooltip.Enable then
-			self:HidePersonalityTooltip(view)
-		else
-			self:ShowPersonalityTooltip(view, nil)
-		end
 	end
 
 end

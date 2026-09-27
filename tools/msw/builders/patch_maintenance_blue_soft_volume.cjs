@@ -257,5 +257,8 @@ for (let i = 0; i < 4; i++) {
 compactButton(G + '/Sort', 180, 64, 24);
 
 require('./patch_filter_and_grade_alignment.cjs').applyInstructorFilters(b);
+require('./patch_retired_maintenance_cards.cjs').removeRetiredCards(b);
+require('./patch_retired_maintenance_cards.cjs').removeRetiredInstructorCards(b);
+require('./patch_gallery_filter_touch.cjs').applyGalleryFilterTouch(b);
 b.write(path.join(root, 'ui/ExpeditionMaintenanceUI.ui'));
 console.log('ExpeditionMaintenanceUI blue soft volume refined with exact back icon and extended Quick panel.');

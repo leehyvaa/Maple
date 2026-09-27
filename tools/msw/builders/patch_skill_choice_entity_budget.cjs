@@ -32,6 +32,12 @@ function apply(builder) {
       ], loop: true, is_flexible: false, rect_size: [220, 220], enable: false,
     });
   }
+  // RenderRadarSurface toggles renderer.Enable, so its owning entity must stay
+  // enabled. Start the renderer hidden until Draw supplies the actual stats.
+  builder.patch(`${radar}/ValueFill`, { enable: true });
+  builder.patch(`${radar}/ValueOutline`, { enable: true });
+  builder.setComponentEnabled(`${radar}/ValueFill`, "MOD.Core.PolygonGUIRendererComponent", false);
+  builder.setComponentEnabled(`${radar}/ValueOutline`, "MOD.Core.LineGUIRendererComponent", false);
   return builder;
 }
 

@@ -58,25 +58,8 @@ icon(A+'/SkillLoadoutButton/ThemeIcon','icon-settings',-104,0,44);
 for(const p of ['MasteryOpenButton','SkillLoadoutButton'])b.patchComponent(A+'/'+p,T,{Padding:{left:42,right:0,top:0,bottom:0}});
 for(let i=1;i<=6;i++)txt(D+'/Radar/Axis'+i,24);
 txt(D+'/Radar/ScaleLabel',17);
-// Screen-space sprite primitives avoid the native Line/Polygon GUI renderers'
-// missing geometry in this layered modal. All values still come from the DTO.
-const radar=D+'/Radar';
-function primitive(p,x,y,w,h,color,rotation=0){
- b.sprite(p,{image_ruid:'c26a3cc43a2347979a54ad4d35292271',sprite_type:0,color,pos:[x,y],rect_size:[w,h],raycast:false});
- b.patchComponent(p,'MOD.Core.UITransformComponent',{ZRotation:rotation,Rotation:{x:0,y:0,z:rotation}});
-}
-for(let ring=1;ring<=4;ring++)for(let i=0;i<6;i++){
- const rad=110*ring/4,a=Math.PI/2+i*Math.PI/3,z=a+Math.PI/3;
- const x1=Math.cos(a)*rad,y1=Math.sin(a)*rad,x2=Math.cos(z)*rad,y2=Math.sin(z)*rad;
- primitive(radar+'/ThemeGrid'+ring+'_'+i,(x1+x2)/2,(y1+y2)/2,rad,1.5,'#BCD7EF',Math.atan2(y2-y1,x2-x1)*180/Math.PI);
-}
-for(let i=0;i<6;i++){
- const a=Math.PI/2+i*Math.PI/3;
- primitive(radar+'/ThemeSpoke'+i,Math.cos(a)*55,Math.sin(a)*55,110,1,'#D0E3F2',a*180/Math.PI);
- primitive(radar+'/ThemeEdge'+i,0,0,1,2,'#5FAFAE');
-}
-for(let i=0;i<110;i++)for(const prefix of ['ThemeFill','ThemeFillAlt'])primitive(radar+'/'+prefix+i,0,-109+i*2,1,2,'#AED6D2');
-for(const name of ['ValueFill','ValueOutline',...Array.from({length:4},(_,i)=>'Ring'+(i+1)),...Array.from({length:6},(_,i)=>'Spoke'+i)])b.patch(radar+'/'+name,{enable:false});
+// Reuse the DTO-driven native geometry; do not rebuild hundreds of scan-row sprites.
+require('./patch_maintenance_radar_geometry.cjs').applyMaintenanceRadarGeometry(b);
 for(let i=1;i<=10;i++){
  const p=D+'/DetailedStats/Row'+i;skin(p,'panel-row',0);txt(p+'/Label',20);txt(p+'/Value',22);
  b.patch(p+'/Value',{pos:[82,0],rect_size:[64,40]});

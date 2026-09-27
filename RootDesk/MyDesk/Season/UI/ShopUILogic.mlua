@@ -416,7 +416,7 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
-		_StarterWeaponUILogic:Install()
+		_StarterWeaponUILogic:InstallSnapshot(self.Snapshot)
 		-- Opens the owning client UI surface.
 		self.ScreenRoot.Enable = true
 		self.Category = "PACKAGE"
@@ -875,7 +875,7 @@ script ShopUILogic extends Logic
 		self:RenderProductGrid()
 		self:RenderPurchaseControls()
 		self:RenderConfirmPopup()
-		_StarterWeaponUILogic:Refresh()
+		_StarterWeaponUILogic:ApplySnapshot(self.Snapshot)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1130,6 +1130,14 @@ script ShopUILogic extends Logic
 		self:Render()
 	end
 
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnStarterWeaponRefreshRequested(UIPresentationEvent event)
+		-- The shop owns query correlation; the picker only emits a retry intent.
+		if event.Topic == "SHOP" and event.Action == "REFRESH_STARTER_WEAPON"
+			and self.ScreenRoot.Enable then self:Refresh() end
+	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")

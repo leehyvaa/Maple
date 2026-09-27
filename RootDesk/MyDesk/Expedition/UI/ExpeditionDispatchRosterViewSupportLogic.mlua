@@ -363,77 +363,11 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		view:RebuildRosterCharacters()
 		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatars(
 			view.RosterCharacters, view.MemberAvatarEntities)
-		self:ApplySquadPreviewAvatars(view)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplySquadPreviewAvatars(ExpeditionDispatchUILogic view)
-		-- Applies the three authored member previews in each squad row after appearance preloading.
-		local avatars = view.SquadPreviewAvatarEntities or {}
-		for squadIndex = 1, 1 do
-			local squad = view:GetSquad(squadIndex)
-			local memberIds = squad ~= nil and (squad.memberIds or {}) or {}
-			for memberIndex = 1, 3 do
-				local avatarIndex = (squadIndex - 1) * 3 + memberIndex
-				local characterId = memberIds[memberIndex]
-				local character = characterId ~= nil and view:FindRosterCharacter(characterId) or nil
-				_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(
-					avatars[avatarIndex], character, view.RosterAvatarsReady)
-			end
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void UpdateSquadRowStatus(integer index, string status)
-		-- Updates only the live status label without rebuilding the whole squad overview.
-		local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad"
-			.. tostring(index) .. "Button/InfoPanel/StatusText"
-		local statusEntity = _EntityService:GetEntityByPath(path)
-		if isvalid(statusEntity) then
-			statusEntity.TextGUIRendererComponent.Text = status
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void RenderSquadRow(ExpeditionDispatchUILogic view, integer index, table squad, string status)
-		-- Renders one structured squad row with member names, assignment summary, and combat power.
-		local basePath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad"
-			.. tostring(index) .. "Button"
-		local titleEntity = _EntityService:GetEntityByPath(basePath .. "/SquadTitle")
-		local summaryEntity = _EntityService:GetEntityByPath(basePath .. "/InfoPanel/SummaryText")
-		local powerEntity = _EntityService:GetEntityByPath(basePath .. "/InfoPanel/PowerText")
-		if isvalid(titleEntity) then
-			local localizedTitle, replacementCount = string.gsub(
-				_PresentationCopyCatalogLogic:Text("ui.dispatch.092"), "{0}", tostring(index))
-			titleEntity.TextGUIRendererComponent.Text = localizedTitle
-		end
-		self:UpdateSquadRowStatus(index, status)
-		if isvalid(summaryEntity) then
-			summaryEntity.TextGUIRendererComponent.Text = view:MemberSummary(squad)
-		end
-		local power = 0
-		local memberIds = squad ~= nil and (squad.memberIds or {}) or {}
-		for memberIndex = 1, 3 do
-			local characterId = memberIds[memberIndex]
-			local character = characterId ~= nil and view:FindRosterCharacter(characterId) or nil
-			local namePath = basePath .. "/MemberGroup/Member" .. tostring(memberIndex) .. "/NameText"
-			local nameEntity = _EntityService:GetEntityByPath(namePath)
-			if isvalid(nameEntity) then
-				nameEntity.TextGUIRendererComponent.Text = character ~= nil and view:CharacterName(character) or "—"
-			end
-			if character ~= nil then
-				power += character.power or 0
-			end
-		end
-		if isvalid(powerEntity) then
-			powerEntity.TextGUIRendererComponent.Text = "CP " .. tostring(math.floor(power))
-		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void WarmRosterAvatars(ExpeditionDispatchUILogic view)
-		-- Only recovery squad previews are visible before the member-selection step.
-		if view.CurrentStep == "SQUADS" then self:ApplySquadPreviewAvatars(view) end
+		-- Member cells own their lazy appearance loading; the removed overview needs none.
 		log("DE-UI LOAD_SCOPE screen=DISPATCH step=" .. view.CurrentStep .. " fullRosterPreload=false")
 	end
 

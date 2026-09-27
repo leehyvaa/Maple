@@ -2,6 +2,7 @@ const {
   UIBuilder,
 } = require("./lib/project_ui_builder.cjs");
 const { R, C, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
+const { MARKET_ROW_COUNT, removeRetiredMarketRows } = require('./patch_shop_market_layout_v2.cjs');
 const UI_PATH = "ui/TransferMarketUI.ui";
 const b = UIBuilder.read(UI_PATH);
 function text(p, v, o = {}) {
@@ -142,7 +143,8 @@ for (let i = 1; i <= 6; i += 1) {
     b.remove(leftover);
   }
 }
-for (let i = 1; i <= 8; i += 1) {
+removeRetiredMarketRows(b);
+for (let i = 1; i <= MARKET_ROW_COUNT; i += 1) {
   button(`ScreenRoot/Window/ListPanel/ListingRow${i}`, "", {
     anchor: "top-center",
     pos: [0, -92 - (i - 1) * 58],
@@ -297,7 +299,7 @@ const props = {
   BidAmountInput: "ScreenRoot/Window/DetailPanel/BidAmountInput",
   BidButton: "ScreenRoot/Window/DetailPanel/BidButton",
 };
-for (let i = 1; i <= 8; i += 1)
+for (let i = 1; i <= MARKET_ROW_COUNT; i += 1)
   props[`ListingRow${i}`] = `ScreenRoot/Window/ListPanel/ListingRow${i}`;
 b.write(UI_PATH, {
   lint: true,

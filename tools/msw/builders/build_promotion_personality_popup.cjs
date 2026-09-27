@@ -62,6 +62,7 @@ for (const [name, text, x] of [
   target.patch(to + '/Window/' + name, { localize: true });
 }
 target.patch(to + '/Window/RetryButton', { enable: false });
+require('./patch_labeled_action_buttons.cjs').applyLabeledActions(target, 'ExpeditionMaintenanceUI');
 target.write(targetPath, { bind: {
   mlua: path.join(root, 'RootDesk/MyDesk/Character/UI/PromotionPersonalityUILogic.mlua'),
   props: {

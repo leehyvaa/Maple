@@ -27,4 +27,5 @@ for(const [name,x]of [['ReportPreviousButton',-635],['ReportNextButton',-455]]) 
 }
 for(const name of ['SummaryCard','DetailCard','ListCard']) b.patch(r+'/'+name,{display_order:10});
 for(const name of ['Title','Body','Page','ReportPreviousButton','ReportNextButton']) b.patch(r+'/'+name,{display_order:20});
+require('./patch_readable_button_skins.cjs').apply(b, 'HeadquartersUI');
 b.write('ui/HeadquartersUI.ui');
