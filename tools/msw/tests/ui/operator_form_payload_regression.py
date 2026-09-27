@@ -30,6 +30,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
         self.h.load_class("OperationsAdminUILogic", {"BuildCommandDraft", "PrepareApply", "ConfirmApply",
             "ReviewCommand", "PrepareDelete", "FindMailTemplate"})
         self.h.load_class("LiveOpsCatalogLogic", {"UpsertAnnouncement"})
+        self.h.load_class("OperatorWorkspaceViewSupportLogic")
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/CommandDefinitionData.csv").open(
                 encoding="utf-8-sig", newline="") as stream:
             self.lua.globals().commandRows = self.lua.table_from(
@@ -108,11 +109,18 @@ class OperatorFormPayloadTests(unittest.TestCase):
             workspace, controls = _OperatorWorkspaceUILogic, {}
             workspace.Bridge = function() return bridge end
             workspace.ProfileCode = "PROFILE01"
-            workspace.Control = function(_, path)
+            local function control(path)
                 if controls[path] == nil then
-                    controls[path] = { TextGUIRendererInputComponent = { Text = "" } }
+                    controls[path] = { Enable = true, TextGUIRendererComponent = { Text = "" },
+                        TextGUIRendererInputComponent = { Text = "" } }
                 end
                 return controls[path]
+            end
+            workspace.Control = function(_, path) return control(path) end
+            local WINDOW = "/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/"
+            _EntityService.GetEntityByPath = function(_, full)
+                if string.sub(full, 1, #WINDOW) == WINDOW then return control(string.sub(full, #WINDOW + 1)) end
+                return control(full)
             end
             workspace.SetText = function() end
             workspace.Show = function() end

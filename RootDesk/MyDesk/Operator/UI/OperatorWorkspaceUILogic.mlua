@@ -25,10 +25,17 @@ script OperatorWorkspaceUILogic extends Logic
 	property integer VisibleRows = 5
 	property table ForwardPages = {}
 	property string AuditSearchText = ""
+	property any AdminContext = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(any context)
+		-- Stores the facade-built admin context (snapshot, tab, console and shared field handles) for this session.
+		self.AdminContext = context
+	end
 
 	@ExecSpace("ClientOnly")
 	method void Wire(string path, string action)
-		local entity = _OperatorWorkspaceViewSupportLogic:Control(self, path)
+		local entity = _OperatorWorkspaceViewSupportLogic:Control(path)
 		if not isvalid(entity) then return end
 		local captured = action
 		self.Handlers[path] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function()
@@ -40,7 +47,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void OnBeginPlay()
 		-- Wires the workspace once. Hidden legacy controls stay disconnected from this flow.
 		if self.Wired then return end
-		_OperatorWorkspaceViewSupportLogic:EnsureGridRows(self)
+		_OperatorWorkspaceViewSupportLogic:EnsureGridRows(self.VisibleRows)
 		self.Wired = true
 		local actions = { "BackButton", "NavAccounts", "NavCases", "NavEvents", "NavMail", "NavAudit", "NavTools", "PrimaryAction",
 			"PageHost/GridPage/SearchExact", "PageHost/GridPage/SearchName", "PageHost/GridPage/SearchButton",
@@ -73,7 +80,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.exportRequestAge = (self._T.exportRequestAge or 0) + delta
 		if self._T.exportRequestAge < 15 then return end
 		self._T.exportRequest = ""
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ExportPage/Info", _OperatorWorkspaceViewSupportLogic:W(self, "export_timeout"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ExportPage/Info", _OperatorWorkspaceViewSupportLogic:W("export_timeout"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -86,30 +93,49 @@ script OperatorWorkspaceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ClearApproval()
+		-- A reviewed server plan authorizes one draft, not the next form using these controls.
+		self._T.previewId = "" self._T.highRisk = false
+		self._T.approvedKind = "" self._T.approvedTarget = ""
+		self._T.mailRequest = "" self._T.restorePreviewRequest = ""
+		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.ClearApproval ~= nil then
+			_OperatorPlayerManagementUILogic:ClearApproval()
+		else _OperatorPlayerManagementUILogic.PreviewRequestId = "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean GridRequestPending()
+		-- True while a player-management read or a case/bulk list request is still outstanding.
+		local player = _OperatorPlayerManagementUILogic
+		local pending = player ~= nil and (player.ListRequestId ~= "" or player.DetailRequestId ~= "" or player.AuditRequestId ~= "")
+		return pending or (self._T.caseListRequest ~= nil and self._T.caseListRequest ~= "") or (self._T.bulkListRequest ~= nil and self._T.bulkListRequest ~= "")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Enter()
 		-- First page is the account grid. A support deep link opens that account directly.
-		_OperatorWorkspaceViewSupportLogic:EnsureChromeOrder(self)
+		_OperatorWorkspaceViewSupportLogic:EnsureChromeOrder()
 		self:ResetDraft()
 		self:ResetGrid()
 		self.VisitId = self.VisitId + 1
 		self.PageId = "ACCOUNTS"
 		self.Rows = {}
 		self.Cursor = ""
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "Content", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "OpsCanvas", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "LargeScreenSurface", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "Intro", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "Tutorial", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "Invasion", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "QuickTitle", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost", true)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("Content", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("OpsCanvas", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("LargeScreenSurface", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("Intro", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("Tutorial", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("Invasion", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("QuickTitle", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost", true)
 		-- Confirmation remains above the workspace; do not raise PageHost over it.
-		local profile = _OperationsAdminUILogic.PendingSupportProfile or ""
-		_OperationsAdminUILogic.PendingSupportProfile = ""
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "OpsEnv", _OperatorWorkspaceViewSupportLogic:W(self, Environment:IsPublishedPlay() and "env_published" or "env_maker"))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "OpsActor", _OperatorWorkspaceViewSupportLogic:W(self, "actor_access"))
-		if not _OperationsAdminUILogic.CanInspectAccount then
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "account_read_denied"))
+		local admin = self.AdminContext local profile = admin.GetPendingSupportProfile() or ""
+		admin.SetPendingSupportProfile("")
+		_OperatorWorkspaceViewSupportLogic:SetText("OpsEnv", _OperatorWorkspaceViewSupportLogic:W(Environment:IsPublishedPlay() and "env_published" or "env_maker"))
+		_OperatorWorkspaceViewSupportLogic:SetText("OpsActor", _OperatorWorkspaceViewSupportLogic:W("actor_access"))
+		if not admin.CanInspect() then
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("account_read_denied"))
 			self:Show("TOOLS")
 			log("DE-OPS WORKSPACE_ENTER page=TOOLS blocked=ACCOUNT_READ")
 			return
@@ -144,8 +170,8 @@ script OperatorWorkspaceUILogic extends Logic
 			cursor = self.Cursor, snapshotId = self.SnapshotId, rowKey = self.SelectedKey, auditSearchText = self.AuditSearchText,
 			draftKind = self.DraftKind, draftAssetKind = self.DraftAssetKind, draftAssetId = self.DraftAssetId,
 			restoreSource = self.DraftKind == "RESTORE" and self._T.restoreSource or "",
-			quantity = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/Quantity"), reason = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/Reason"),
-			caseId = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/CaseId"), caseRecordId = self._T.caseRecord ~= nil and self._T.caseRecord.id or "" }
+			quantity = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Quantity"), reason = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason"),
+			caseId = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/CaseId"), caseRecordId = self._T.caseRecord ~= nil and self._T.caseRecord.id or "" }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -176,18 +202,18 @@ script OperatorWorkspaceUILogic extends Logic
 			self.DraftAssetId = state.draftAssetId or ""
 			self._T.restoreSource = state.restoreSource or ""
 			if self.DraftKind ~= "RESTORE" then self.PageId = self.DraftKind .. "_EDIT" end
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Quantity", state.quantity or "")
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", state.reason or "")
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/CaseId", state.caseId or "")
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "restore_draft_body"), self.ProfileCode, self.DraftAssetId))
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W(self, "restore_approval_not_restored"))
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", state.quantity or "")
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", state.reason or "")
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", state.caseId or "")
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("restore_draft_body"), self.ProfileCode, self.DraftAssetId))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W("restore_approval_not_restored"))
 		end
 		if string.sub(self.PageId, 1, 5) == "CASE_" and self.PageId ~= "CASE_LIST" then
 			if state.caseRecordId ~= nil and state.caseRecordId ~= "" then self:RequestCase(state.caseRecordId) return end
 			self:BeginCase()
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", state.reason or "")
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Quantity", state.quantity or "INCIDENT")
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/CaseId", state.caseId or "")
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", state.reason or "")
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", state.quantity or "INCIDENT")
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", state.caseId or "")
 			return
 		end
 		self:Show(self.PageId)
@@ -220,75 +246,75 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.operationResumeVisible = false
 		local editorTabs = { EVENTS = "EVENT", ANNOUNCEMENTS = "MESSAGE", FLAGS = "FLAG", GLOBAL_MAIL = "MAIL" }
 		local editor = editorTabs[pageId] ~= nil
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "Content", editor)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost", not editor)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "New", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "ConfirmPopup", false)
-		for _, name in ipairs({ "BulkRun", "BulkPause", "BulkStatus" }) do _OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/" .. name, false) end
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/StatusButton", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/AccountButton", self.ProfileCode ~= "")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/AuditButton", true)
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "StatusText", "")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/TemplatePicker", pageId == "BULK_EDIT")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("Content", editor)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost", not editor)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("New", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("ConfirmPopup", false)
+		for _, name in ipairs({ "BulkRun", "BulkPause", "BulkStatus" }) do _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/" .. name, false) end
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/StatusButton", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/AccountButton", self.ProfileCode ~= "")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/AuditButton", true)
+		_OperatorWorkspaceViewSupportLogic:SetText("StatusText", "")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/TemplatePicker", pageId == "BULK_EDIT")
 		local grid = pageId == "CASE_LIST" or pageId == "CASE_FIELDS" or pageId == "BULK_JOBS" or pageId == "ACCOUNTS" or pageId == "AUDIT" or pageId == "EVENTS" or pageId == "ANNOUNCEMENTS"
 			or pageId == "FLAGS" or pageId == "GLOBAL_MAIL" or pageId == "COMPENSATION_PICK" or pageId == "MAIL_TEMPLATE_PICK" or (string.sub(pageId, 1, 8) == "ACCOUNT_" and pageId ~= "ACCOUNT_EXPORT")
 		local action = pageId == "CASE_CREATE" or pageId == "CASE_EDIT" or pageId == "RECLAIM_EDIT" or pageId == "RECLAIM_REVIEW" or pageId == "COMPENSATION_EDIT"
 			or pageId == "COMPENSATION_REVIEW" or pageId == "RESTORE_REVIEW" or pageId == "RESTRICT_EDIT"
 			or pageId == "FLAG_EDIT" or pageId == "ROLE_EDIT" or pageId == "BULK_EDIT" or pageId == "NOTICE_EDIT" or pageId == "GLOBAL_MAIL_EDIT"
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage", grid)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage", action)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage", pageId == "OPERATION_RESULT")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ExportPage", pageId == "ACCOUNT_EXPORT")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/CancelPending", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/ReadRestriction", pageId == "RESTRICT_EDIT")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ToolsPage", pageId == "TOOLS" or pageId == "TEST_TOOLS")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage", grid)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage", action)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage", pageId == "OPERATION_RESULT")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ExportPage", pageId == "ACCOUNT_EXPORT")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/CancelPending", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/ReadRestriction", pageId == "RESTRICT_EDIT")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage", pageId == "TOOLS" or pageId == "TEST_TOOLS")
 		local account = string.sub(pageId, 1, 8) == "ACCOUNT_" and pageId ~= "ACCOUNT_EXPORT"
 		local list = pageId == "ACCOUNTS"
-		for index = 0, 9 do _OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/Section" .. tostring(index), account) end
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/Identity", account or pageId == "RECLAIM_EDIT" or pageId == "COMPENSATION_EDIT")
+		for index = 0, 9 do _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Section" .. tostring(index), account) end
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Identity", account or pageId == "RECLAIM_EDIT" or pageId == "COMPENSATION_EDIT")
 		for _, name in ipairs({"SearchInput","SearchLabel","SearchButton"}) do
-			_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/" .. name, list or pageId == "AUDIT")
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/" .. name, list or pageId == "AUDIT")
 		end
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/RefreshButton", list or pageId == "AUDIT")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/RefreshButton", list or pageId == "AUDIT")
 		for _, name in ipairs({"SearchExact","SearchName","FilterButton","FilterChip"}) do
-			_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/" .. name, list)
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/" .. name, list)
 		end
-		if not list then _OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/FilterEditor", false) end
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/SearchLabel", _OperatorWorkspaceViewSupportLogic:W(self, pageId == "AUDIT" and "search_audit_exact" or "search_keyword"))
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/GridPage/SearchInput", pageId == "AUDIT" and self.AuditSearchText or self.SearchText)
-		local titles = { CASE_LIST = _OperatorWorkspaceViewSupportLogic:W(self, "title_case_list"), CASE_FIELDS = _OperatorWorkspaceViewSupportLogic:W(self, "title_case_fields"), CASE_CREATE = _OperatorWorkspaceViewSupportLogic:W(self, "title_case_create"), CASE_EDIT = _OperatorWorkspaceViewSupportLogic:W(self, "title_case_edit"), ACCOUNTS = _OperatorWorkspaceViewSupportLogic:W(self, "title_accounts"), ACCOUNT_OVERVIEW = _OperatorWorkspaceViewSupportLogic:W(self, "title_account_overview"), ACCOUNT_RESOURCES = _OperatorWorkspaceViewSupportLogic:W(self, "title_resources"),
-			ACCOUNT_CHARACTERS = _OperatorWorkspaceViewSupportLogic:W(self, "title_characters"), ACCOUNT_INSTRUCTORS = _OperatorWorkspaceViewSupportLogic:W(self, "title_instructors"), ACCOUNT_EQUIPMENT = _OperatorWorkspaceViewSupportLogic:W(self, "title_equipment"),
-			ACCOUNT_STACKABLES = _OperatorWorkspaceViewSupportLogic:W(self, "title_stackables"), ACCOUNT_FACILITIES = _OperatorWorkspaceViewSupportLogic:W(self, "title_facilities"), ACCOUNT_MAIL = _OperatorWorkspaceViewSupportLogic:W(self, "title_mail"), ACCOUNT_RESTRICTIONS = _OperatorWorkspaceViewSupportLogic:W(self, "title_restrictions"),
-			AUDIT = _OperatorWorkspaceViewSupportLogic:W(self, "title_audit"), EVENTS = _OperatorWorkspaceViewSupportLogic:W(self, "title_events"), ANNOUNCEMENTS = _OperatorWorkspaceViewSupportLogic:W(self, "title_announcements"), FLAGS = _OperatorWorkspaceViewSupportLogic:W(self, "title_flags"),
-			BULK_JOBS = _OperatorWorkspaceViewSupportLogic:W(self, "title_bulk_jobs"), MAIL_TEMPLATE_PICK = _OperatorWorkspaceViewSupportLogic:W(self, "title_mail_template_pick"), GLOBAL_MAIL = _OperatorWorkspaceViewSupportLogic:W(self, "title_global_mail"), RECLAIM_EDIT = _OperatorWorkspaceViewSupportLogic:W(self, "title_reclaim_edit"), RECLAIM_REVIEW = _OperatorWorkspaceViewSupportLogic:W(self, "title_reclaim_review"),
-			COMPENSATION_EDIT = _OperatorWorkspaceViewSupportLogic:W(self, "title_compensation_edit"), COMPENSATION_PICK = _OperatorWorkspaceViewSupportLogic:W(self, "title_compensation_pick"), COMPENSATION_REVIEW = _OperatorWorkspaceViewSupportLogic:W(self, "title_compensation_review"), RESTORE_REVIEW = _OperatorWorkspaceViewSupportLogic:W(self, "title_restore_review"),
-			ACCOUNT_EXPORT = _OperatorWorkspaceViewSupportLogic:W(self, "title_account_export"), OPERATION_RESULT = _OperatorWorkspaceViewSupportLogic:W(self, "title_operation_result"), TOOLS = _OperatorWorkspaceViewSupportLogic:W(self, "title_tools"), TEST_TOOLS = _OperatorWorkspaceViewSupportLogic:W(self, "title_test_tools"), RESTRICT_EDIT = _OperatorWorkspaceViewSupportLogic:W(self, "title_restrictions"),
-			FLAG_EDIT = _OperatorWorkspaceViewSupportLogic:W(self, "title_flag_edit"), ROLE_EDIT = _OperatorWorkspaceViewSupportLogic:W(self, "title_role_edit"), BULK_EDIT = _OperatorWorkspaceViewSupportLogic:W(self, "title_bulk_edit"), NOTICE_EDIT = _OperatorWorkspaceViewSupportLogic:W(self, "title_notice_edit"), GLOBAL_MAIL_EDIT = _OperatorWorkspaceViewSupportLogic:W(self, "title_global_mail") }
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageTitle", titles[pageId] or pageId)
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "Breadcrumb", account and string.format(_OperatorWorkspaceViewSupportLogic:W(self, "breadcrumb_account"), self.ProfileCode, titles[pageId] or "")
-			or string.format(_OperatorWorkspaceViewSupportLogic:W(self, "breadcrumb_ops"), titles[pageId] or pageId))
-		local hints = { CASE_LIST = _OperatorWorkspaceViewSupportLogic:W(self, "hint_case_list"), CASE_FIELDS = _OperatorWorkspaceViewSupportLogic:W(self, "hint_case_fields"), ACCOUNTS = _OperatorWorkspaceViewSupportLogic:W(self, "hint_accounts"), ACCOUNT_OVERVIEW = _OperatorWorkspaceViewSupportLogic:W(self, "hint_account_overview"), ACCOUNT_RESOURCES = _OperatorWorkspaceViewSupportLogic:W(self, "hint_resources"),
-			ACCOUNT_CHARACTERS = _OperatorWorkspaceViewSupportLogic:W(self, "hint_characters"), COMPENSATION_PICK = _OperatorWorkspaceViewSupportLogic:W(self, "hint_compensation_pick"),
-			FLAGS = _OperatorWorkspaceViewSupportLogic:W(self, "hint_flags"), EVENTS = _OperatorWorkspaceViewSupportLogic:W(self, "hint_events"), ANNOUNCEMENTS = _OperatorWorkspaceViewSupportLogic:W(self, "hint_announcements"), MAIL_TEMPLATE_PICK = _OperatorWorkspaceViewSupportLogic:W(self, "hint_mail_template_pick"),
-			GLOBAL_MAIL = _OperatorWorkspaceViewSupportLogic:W(self, "hint_global_mail") }
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHint", hints[pageId] or _OperatorWorkspaceViewSupportLogic:W(self, "hint_back"))
+		if not list then _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/FilterEditor", false) end
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/SearchLabel", _OperatorWorkspaceViewSupportLogic:W(pageId == "AUDIT" and "search_audit_exact" or "search_keyword"))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/GridPage/SearchInput", pageId == "AUDIT" and self.AuditSearchText or self.SearchText)
+		local titles = { CASE_LIST = _OperatorWorkspaceViewSupportLogic:W("title_case_list"), CASE_FIELDS = _OperatorWorkspaceViewSupportLogic:W("title_case_fields"), CASE_CREATE = _OperatorWorkspaceViewSupportLogic:W("title_case_create"), CASE_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_case_edit"), ACCOUNTS = _OperatorWorkspaceViewSupportLogic:W("title_accounts"), ACCOUNT_OVERVIEW = _OperatorWorkspaceViewSupportLogic:W("title_account_overview"), ACCOUNT_RESOURCES = _OperatorWorkspaceViewSupportLogic:W("title_resources"),
+			ACCOUNT_CHARACTERS = _OperatorWorkspaceViewSupportLogic:W("title_characters"), ACCOUNT_INSTRUCTORS = _OperatorWorkspaceViewSupportLogic:W("title_instructors"), ACCOUNT_EQUIPMENT = _OperatorWorkspaceViewSupportLogic:W("title_equipment"),
+			ACCOUNT_STACKABLES = _OperatorWorkspaceViewSupportLogic:W("title_stackables"), ACCOUNT_FACILITIES = _OperatorWorkspaceViewSupportLogic:W("title_facilities"), ACCOUNT_MAIL = _OperatorWorkspaceViewSupportLogic:W("title_mail"), ACCOUNT_RESTRICTIONS = _OperatorWorkspaceViewSupportLogic:W("title_restrictions"),
+			AUDIT = _OperatorWorkspaceViewSupportLogic:W("title_audit"), EVENTS = _OperatorWorkspaceViewSupportLogic:W("title_events"), ANNOUNCEMENTS = _OperatorWorkspaceViewSupportLogic:W("title_announcements"), FLAGS = _OperatorWorkspaceViewSupportLogic:W("title_flags"),
+			BULK_JOBS = _OperatorWorkspaceViewSupportLogic:W("title_bulk_jobs"), MAIL_TEMPLATE_PICK = _OperatorWorkspaceViewSupportLogic:W("title_mail_template_pick"), GLOBAL_MAIL = _OperatorWorkspaceViewSupportLogic:W("title_global_mail"), RECLAIM_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_reclaim_edit"), RECLAIM_REVIEW = _OperatorWorkspaceViewSupportLogic:W("title_reclaim_review"),
+			COMPENSATION_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_compensation_edit"), COMPENSATION_PICK = _OperatorWorkspaceViewSupportLogic:W("title_compensation_pick"), COMPENSATION_REVIEW = _OperatorWorkspaceViewSupportLogic:W("title_compensation_review"), RESTORE_REVIEW = _OperatorWorkspaceViewSupportLogic:W("title_restore_review"),
+			ACCOUNT_EXPORT = _OperatorWorkspaceViewSupportLogic:W("title_account_export"), OPERATION_RESULT = _OperatorWorkspaceViewSupportLogic:W("title_operation_result"), TOOLS = _OperatorWorkspaceViewSupportLogic:W("title_tools"), TEST_TOOLS = _OperatorWorkspaceViewSupportLogic:W("title_test_tools"), RESTRICT_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_restrictions"),
+			FLAG_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_flag_edit"), ROLE_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_role_edit"), BULK_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_bulk_edit"), NOTICE_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_notice_edit"), GLOBAL_MAIL_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_global_mail") }
+		_OperatorWorkspaceViewSupportLogic:SetText("PageTitle", titles[pageId] or pageId)
+		_OperatorWorkspaceViewSupportLogic:SetText("Breadcrumb", account and string.format(_OperatorWorkspaceViewSupportLogic:W("breadcrumb_account"), self.ProfileCode, titles[pageId] or "")
+			or string.format(_OperatorWorkspaceViewSupportLogic:W("breadcrumb_ops"), titles[pageId] or pageId))
+		local hints = { CASE_LIST = _OperatorWorkspaceViewSupportLogic:W("hint_case_list"), CASE_FIELDS = _OperatorWorkspaceViewSupportLogic:W("hint_case_fields"), ACCOUNTS = _OperatorWorkspaceViewSupportLogic:W("hint_accounts"), ACCOUNT_OVERVIEW = _OperatorWorkspaceViewSupportLogic:W("hint_account_overview"), ACCOUNT_RESOURCES = _OperatorWorkspaceViewSupportLogic:W("hint_resources"),
+			ACCOUNT_CHARACTERS = _OperatorWorkspaceViewSupportLogic:W("hint_characters"), COMPENSATION_PICK = _OperatorWorkspaceViewSupportLogic:W("hint_compensation_pick"),
+			FLAGS = _OperatorWorkspaceViewSupportLogic:W("hint_flags"), EVENTS = _OperatorWorkspaceViewSupportLogic:W("hint_events"), ANNOUNCEMENTS = _OperatorWorkspaceViewSupportLogic:W("hint_announcements"), MAIL_TEMPLATE_PICK = _OperatorWorkspaceViewSupportLogic:W("hint_mail_template_pick"),
+			GLOBAL_MAIL = _OperatorWorkspaceViewSupportLogic:W("hint_global_mail") }
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHint", hints[pageId] or _OperatorWorkspaceViewSupportLogic:W("hint_back"))
 		local primary = account or pageId == "CASE_LIST" or pageId == "CASE_FIELDS"
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PrimaryAction", primary)
-		if pageId == "CASE_LIST" then _OperatorWorkspaceViewSupportLogic:SetText(self, "PrimaryAction", _OperatorWorkspaceViewSupportLogic:W(self, "action_new_case"))
-		elseif pageId == "CASE_FIELDS" then _OperatorWorkspaceViewSupportLogic:SetText(self, "PrimaryAction", _OperatorWorkspaceViewSupportLogic:W(self, "action_case_compensation"))
-		elseif account then _OperatorWorkspaceViewSupportLogic:SetText(self, "PrimaryAction", _OperatorWorkspaceViewSupportLogic:W(self, "action_personal_compensation"))
-		elseif pageId == "GLOBAL_MAIL" then _OperatorWorkspaceViewSupportLogic:SetText(self, "PrimaryAction", _OperatorWorkspaceViewSupportLogic:W(self, "action_new_global_mail")) end
-		_OperatorWorkspaceViewSupportLogic:ApplyHeaders(self, pageId)
-		_OperatorWorkspaceViewSupportLogic:ApplySections(self)
-		_OperatorWorkspaceViewSupportLogic:ApplyToolLabels(self, pageId)
-		_OperatorWorkspaceViewSupportLogic:PlaceGrid(self, account)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PrimaryAction", primary)
+		if pageId == "CASE_LIST" then _OperatorWorkspaceViewSupportLogic:SetText("PrimaryAction", _OperatorWorkspaceViewSupportLogic:W("action_new_case"))
+		elseif pageId == "CASE_FIELDS" then _OperatorWorkspaceViewSupportLogic:SetText("PrimaryAction", _OperatorWorkspaceViewSupportLogic:W("action_case_compensation"))
+		elseif account then _OperatorWorkspaceViewSupportLogic:SetText("PrimaryAction", _OperatorWorkspaceViewSupportLogic:W("action_personal_compensation"))
+		elseif pageId == "GLOBAL_MAIL" then _OperatorWorkspaceViewSupportLogic:SetText("PrimaryAction", _OperatorWorkspaceViewSupportLogic:W("action_new_global_mail")) end
+		_OperatorWorkspaceViewSupportLogic:ApplyHeaders(pageId)
+		_OperatorWorkspaceViewSupportLogic:ApplySections(self.Section)
+		_OperatorWorkspaceViewSupportLogic:ApplyToolLabels(pageId)
+		_OperatorWorkspaceViewSupportLogic:PlaceGrid(self.PageId, self.VisibleRows, account)
 		self:ApplyCategories(pageId)
-		if editor then _OperationsAdminUILogic:SelectTab(editorTabs[pageId]) end
+		if editor then self.AdminContext.SelectTab(editorTabs[pageId]) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetDraft()
-		_OperatorWorkspaceViewSupportLogic:ClearApproval(self)
+		self:ClearApproval()
 		self.DraftKind = ""
 		self.DraftAssetKind = ""
 		self.DraftAssetId = ""
@@ -358,29 +384,29 @@ script OperatorWorkspaceUILogic extends Logic
 			if action == "PageHost/ToolsPage/Events" then self:ShowCatalog("FLAGS") return end
 			if action == "PageHost/ToolsPage/Notices" then self:BeginRole() return end
 			if action == "PageHost/ToolsPage/NoticeNow" then self:NavigatePage("TEST_TOOLS") return end
-			if action == "PageHost/ToolsPage/Flags" then _OperationsAdminUILogic:OpenCommandConsole("") return end
+			if action == "PageHost/ToolsPage/Flags" then self.AdminContext.OpenCommandConsole("") return end
 			if action == "PageHost/ToolsPage/GlobalMail" then self:NavigatePage("CASE_LIST") self:RequestCases("") return end
-			if action == "PageHost/ToolsPage/Tests" then _OperationsAdminUILogic:OpenCommandConsole("accounts archive 1000") return end
+			if action == "PageHost/ToolsPage/Tests" then self.AdminContext.OpenCommandConsole("accounts archive 1000") return end
 		end
-		if action == "PageHost/GridPage/SearchExact" then self.SearchMode = "exact" self:ApplyCategories(self.PageId) _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHint", _OperatorWorkspaceViewSupportLogic:W(self, "search_exact_hint")) return end
-		if action == "PageHost/GridPage/SearchName" then self.SearchMode = "name" self:ApplyCategories(self.PageId) _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHint", _OperatorWorkspaceViewSupportLogic:W(self, "search_name_hint")) return end
+		if action == "PageHost/GridPage/SearchExact" then self.SearchMode = "exact" self:ApplyCategories(self.PageId) _OperatorWorkspaceViewSupportLogic:SetText("PageHint", _OperatorWorkspaceViewSupportLogic:W("search_exact_hint")) return end
+		if action == "PageHost/GridPage/SearchName" then self.SearchMode = "name" self:ApplyCategories(self.PageId) _OperatorWorkspaceViewSupportLogic:SetText("PageHint", _OperatorWorkspaceViewSupportLogic:W("search_name_hint")) return end
 		if action == "PageHost/GridPage/SearchButton" then
 			if self.PageId == "AUDIT" then
-				local text = string.match(_OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/GridPage/SearchInput"), "^%s*(.-)%s*$") or ""
-				if string.find(text, "%s") ~= nil then _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "audit_id_no_space")) return end
+				local text = string.match(_OperatorWorkspaceViewSupportLogic:Input("PageHost/GridPage/SearchInput"), "^%s*(.-)%s*$") or ""
+				if string.find(text, "%s") ~= nil then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("audit_id_no_space")) return end
 				self.AuditSearchText = text
 				self:RequestAudit("")
 			elseif self.PageId == "ACCOUNTS" then
-				self.SearchText = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/GridPage/SearchInput")
+				self.SearchText = _OperatorWorkspaceViewSupportLogic:Input("PageHost/GridPage/SearchInput")
 				self:RequestAccounts("")
 			end
 			return
 		end
 		if action == "PageHost/GridPage/FilterButton" then
 			if self.PageId ~= "ACCOUNTS" then return end
-			local editor = _OperatorWorkspaceViewSupportLogic:Control(self, "PageHost/GridPage/FilterEditor")
+			local editor = _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/FilterEditor")
 			if isvalid(editor) then editor.Enable = not editor.Enable end
-			if _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/GridPage/FilterEditor/Field") == "" then self:ChooseFilterField() end
+			if _OperatorWorkspaceViewSupportLogic:Input("PageHost/GridPage/FilterEditor/Field") == "" then self:ChooseFilterField() end
 			self:MarkFilterOperator()
 			return
 		end
@@ -409,21 +435,21 @@ script OperatorWorkspaceUILogic extends Logic
 		if action == "PageHost/ToolsPage/Flags" then self:ShowCatalog("FLAGS") return end
 		if action == "PageHost/ToolsPage/GlobalMail" then self:ShowCatalog("GLOBAL_MAIL") return end
 		if action == "PageHost/ToolsPage/Cases" then _UIScreenStateLogic:Navigate("OPEN_SUPPORT_INBOX", "") return end
-		if action == "PageHost/ToolsPage/Console" then _OperationsAdminUILogic:OpenCommandConsole("") return end
+		if action == "PageHost/ToolsPage/Console" then self.AdminContext.OpenCommandConsole("") return end
 		if action == "PageHost/ToolsPage/Tests" then self:NavigatePage("TEST_TOOLS") return end
 		if action == "PageHost/ToolsPage/Restrict" then
-			if self.ProfileCode == "" then _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ToolsPage/Hint", _OperatorWorkspaceViewSupportLogic:W(self, "restriction_need_account")) return end
+			if self.ProfileCode == "" then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ToolsPage/Hint", _OperatorWorkspaceViewSupportLogic:W("restriction_need_account")) return end
 			self:BeginRestriction()
 			return
 		end
 		if action == "PageHost/ToolsPage/Export" then
-			if self.ProfileCode == "" then _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ToolsPage/Hint", _OperatorWorkspaceViewSupportLogic:W(self, "export_need_account")) return end
+			if self.ProfileCode == "" then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ToolsPage/Hint", _OperatorWorkspaceViewSupportLogic:W("export_need_account")) return end
 			self:BeginExport()
 			return
 		end
 		if action == "PageHost/ToolsPage/NoticeNow" then self:BeginNotice() return end
 		if action == "PageHost/ToolsPage/Diagnostics" then
-			if self.ProfileCode == "" then _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ToolsPage/Hint", _OperatorWorkspaceViewSupportLogic:W(self, "diagnostic_need_account")) return end
+			if self.ProfileCode == "" then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ToolsPage/Hint", _OperatorWorkspaceViewSupportLogic:W("diagnostic_need_account")) return end
 			self:OpenAccount(self.ProfileCode)
 			return
 		end
@@ -440,7 +466,7 @@ script OperatorWorkspaceUILogic extends Logic
 		elseif self.PageId == "AUDIT" then self:RequestAudit("")
 		elseif self.PageId == "CASE_LIST" then self:RequestCases("")
 		elseif self.PageId == "BULK_JOBS" then self:RequestBulkJobs("")
-		else _OperationsAdminUILogic:RefreshSnapshot() end
+		else self.AdminContext.RefreshSnapshot() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -455,30 +481,30 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyFilter()
 		if self.PageId ~= "ACCOUNTS" then return end
-		local field = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/GridPage/FilterEditor/Field")
-		local value = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/GridPage/FilterEditor/Value")
+		local field = _OperatorWorkspaceViewSupportLogic:Input("PageHost/GridPage/FilterEditor/Field")
+		local value = _OperatorWorkspaceViewSupportLogic:Input("PageHost/GridPage/FilterEditor/Value")
 		if field == "" or value == "" or #self.Filters >= 10 then
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "filter_invalid"))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("filter_invalid"))
 			return
 		end
 		local first, last = string.match(value, "^%s*([%d%.%-]+)%s*,%s*([%d%.%-]+)%s*$")
 		if (self.FilterOp == "between" and (tonumber(first) == nil or tonumber(last) == nil or tonumber(first) > tonumber(last)))
 			or (self.FilterOp ~= "between" and tonumber(value) == nil) then
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "filter_numeric"))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("filter_numeric"))
 			return
 		end
 		local row = { field = field, value = value }
 		row["operator"] = self.FilterOp
 		table.insert(self.Filters, row)
 		self.Cursor = ""
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/FilterChip", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "filter_chip"), tostring(#self.Filters)))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/FilterEditor", false)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/FilterChip", string.format(_OperatorWorkspaceViewSupportLogic:W("filter_chip"), tostring(#self.Filters)))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/FilterEditor", false)
 		self:RequestAccounts("")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PreviousPage()
-		if _OperatorWorkspaceViewSupportLogic:GridRequestPending(self) then return end
+		if self:GridRequestPending() then return end
 		if self.RowOffset > 0 then
 			self.RowOffset = math.max(0, self.RowOffset - self.VisibleRows)
 		else
@@ -539,15 +565,15 @@ script OperatorWorkspaceUILogic extends Logic
 	method void BindGrid()
 		if self.PageId == "ACCOUNTS" or self.PageId == "ACCOUNT_OVERVIEW" then self:BindAccountRows(self.Rows)
 		else self:BindDetailRows(self.Rows) end
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/Empty", #self.Rows == 0 and not _OperatorWorkspaceViewSupportLogic:GridRequestPending(self))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/PageCount", #self.Rows == 0 and "" or (tostring(self.RowOffset + 1) .. "–" .. tostring(math.min(self.RowOffset + self.VisibleRows, #self.Rows))))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/PrevPage", self.RowOffset > 0 or #self.PageStack > 0)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/NextPage", self.RowOffset + self.VisibleRows < #self.Rows or #self.ForwardPages > 0 or self.Cursor ~= "")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Empty", #self.Rows == 0 and not self:GridRequestPending())
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/PageCount", #self.Rows == 0 and "" or (tostring(self.RowOffset + 1) .. "–" .. tostring(math.min(self.RowOffset + self.VisibleRows, #self.Rows))))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/PrevPage", self.RowOffset > 0 or #self.PageStack > 0)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/NextPage", self.RowOffset + self.VisibleRows < #self.Rows or #self.ForwardPages > 0 or self.Cursor ~= "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void NextPage()
-		if _OperatorWorkspaceViewSupportLogic:GridRequestPending(self) then return end
+		if self:GridRequestPending() then return end
 		if self.RowOffset + self.VisibleRows < #self.Rows then
 			self.RowOffset = self.RowOffset + self.VisibleRows
 			self:BindGrid()
@@ -577,10 +603,10 @@ script OperatorWorkspaceUILogic extends Logic
 	method void RequestAccounts(string cursor)
 		-- A scan cursor continues discovery. It is not a confirmed account page.
 		if self.PageId ~= "ACCOUNTS" then return end
-		if not _OperationsAdminUILogic.CanInspectAccount then return end
+		if not self.AdminContext.CanInspect() then return end
 		local nextCursor = cursor or ""
 		if nextCursor == "" then self:ResetGrid() end
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "accounts_scanning"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("accounts_scanning"))
 		_OperatorPlayerManagementUILogic:RequestDirectory(self.SearchMode, self.SearchText, nextCursor, self.Filters, self.SortField, self.SortDirection, self.VisitId)
 	end
 
@@ -593,7 +619,7 @@ script OperatorWorkspaceUILogic extends Logic
 				self.Cursor = ""
 				self.PageStack = {}
 			end
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "list_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(self, code))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("list_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(code))
 			return
 		end
 		self.SnapshotId = payload.querySnapshotId or ""
@@ -601,12 +627,12 @@ script OperatorWorkspaceUILogic extends Logic
 		if payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS" then scanning = true end
 		if scanning then
 			self:AcceptGridRows({}, payload.nextCursor or "")
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
 			log("DE-OPS GRID_BIND rows=0 page=ACCOUNTS provisional=true matched=" .. tostring(payload.knownMatchedCount))
 			return
 		end
 		self:AcceptGridRows(payload.rows or {}, payload.nextCursor or "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
 		log("DE-OPS GRID_BIND rows=" .. tostring(#self.Rows) .. " page=ACCOUNTS provisional=false")
 	end
 
@@ -616,10 +642,10 @@ script OperatorWorkspaceUILogic extends Logic
 		local names = { "Code", "Name", "Level", "Gold", "Crystal", "Token", "Members", "State" }
 		for index = 1, self.VisibleRows do
 			local row = rows[index + self.RowOffset]
-			_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/Row" .. tostring(index), row ~= nil)
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Row" .. tostring(index), row ~= nil)
 			if row ~= nil then
 				for fieldIndex, field in ipairs(fields) do
-					_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Row" .. tostring(index) .. "/" .. names[fieldIndex], _OperatorAccountPresenterLogic:AccountCell(row, field))
+					_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Row" .. tostring(index) .. "/" .. names[fieldIndex], _OperatorAccountPresenterLogic:AccountCell(row, field))
 				end
 			end
 		end
@@ -641,7 +667,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId == "FLAGS" then self:OpenFlag(row) return end
 		if self.PageId == "GLOBAL_MAIL" then self:OpenCampaign(row) return end
 		if string.sub(self.PageId, 1, 8) == "ACCOUNT_" then self:OpenSectionRow(row) return end
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/Body", _OperatorWorkspaceViewSupportLogic:ReadableRow(self, row))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _OperatorWorkspaceViewSupportLogic:ReadableRow(self.PageId, row))
 		self:NavigatePage("OPERATION_RESULT")
 	end
 
@@ -650,7 +676,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self.ProfileCode = profileCode
 		self.Section = "summary"
 		self:NavigatePage("ACCOUNT_OVERVIEW")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Identity", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "account_identity"), profileCode))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Identity", string.format(_OperatorWorkspaceViewSupportLogic:W("account_identity"), profileCode))
 		self:RequestSection("summary", "")
 	end
 
@@ -670,7 +696,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void RequestSection(string section, string cursor)
 		if self.ProfileCode == "" then return end
 		if (cursor or "") == "" then self:ResetGrid() end
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "account_loading"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("account_loading"))
 		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.RequestDetailWithContext ~= nil then
 			_OperatorPlayerManagementUILogic:RequestDetailWithContext(self.ProfileCode, section == "resources" and "summary" or section, cursor or "", self.VisitId, self.PageId)
 		else
@@ -692,7 +718,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if payload ~= nil and payload.targetProfileCode ~= self.ProfileCode then return end
 		if not ok or payload == nil then
 			self._T.nextGridPage = nil
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "detail_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(self, code))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("detail_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(code))
 			return
 		end
 		local rows = payload.rows or {}
@@ -707,11 +733,11 @@ script OperatorWorkspaceUILogic extends Logic
 				activeCharacters = counts.activeCharacters, availability = summary.availability,
 				presence = summary.presence, errors = summary.errors } }
 		else
-			if self.PageId == "ACCOUNT_RESOURCES" and rows[1] ~= nil and rows[1].kind ~= "GOLD" then rows = _OperatorWorkspaceViewSupportLogic:ResourceRows(self, rows[1]) end
+			if self.PageId == "ACCOUNT_RESOURCES" and rows[1] ~= nil and rows[1].kind ~= "GOLD" then rows = _OperatorWorkspaceViewSupportLogic:ResourceRows(rows[1]) end
 		end
 		self:AcceptGridRows(rows, payload.nextCursor or "")
-		local complete = _OperatorWorkspaceViewSupportLogic:W(self, payload.enumerationComplete == true and "enumeration_last" or "enumeration_more")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "detail_coverage"),
+		local complete = _OperatorWorkspaceViewSupportLogic:W(payload.enumerationComplete == true and "enumeration_last" or "enumeration_more")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", string.format(_OperatorWorkspaceViewSupportLogic:W("detail_coverage"),
 			tostring(payload.totalKnownCount or #rows), complete))
 		log("DE-OPS GRID_BIND rows=" .. tostring(#rows) .. " page=" .. self.PageId)
 	end
@@ -723,18 +749,18 @@ script OperatorWorkspaceUILogic extends Logic
 		for index = 1, self.VisibleRows do
 			local row = rows[index + self.RowOffset]
 			local prefix = "PageHost/GridPage/Row" .. tostring(index)
-			_OperatorWorkspaceViewSupportLogic:SetEnabled(self, prefix, row ~= nil)
-			for _, name in ipairs(names) do _OperatorWorkspaceViewSupportLogic:SetText(self, prefix .. "/" .. name, "") end
+			_OperatorWorkspaceViewSupportLogic:SetEnabled(prefix, row ~= nil)
+			for _, name in ipairs(names) do _OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/" .. name, "") end
 			if row ~= nil then
-				local cells = _OperatorWorkspaceViewSupportLogic:DetailCells(self, row)
-				_OperatorWorkspaceViewSupportLogic:SetText(self, prefix .. "/Code", cells[1])
-				_OperatorWorkspaceViewSupportLogic:SetText(self, prefix .. "/Name", cells[2])
-				_OperatorWorkspaceViewSupportLogic:SetText(self, prefix .. "/Level", cells[3])
-				_OperatorWorkspaceViewSupportLogic:SetText(self, prefix .. "/Gold", cells[4])
-				_OperatorWorkspaceViewSupportLogic:SetText(self, prefix .. "/Crystal", cells[5])
-				_OperatorWorkspaceViewSupportLogic:SetText(self, prefix .. "/Token", cells[6])
-				_OperatorWorkspaceViewSupportLogic:SetText(self, prefix .. "/Members", cells[7])
-				_OperatorWorkspaceViewSupportLogic:SetText(self, prefix .. "/State", cells[8])
+				local cells = _OperatorWorkspaceViewSupportLogic:DetailCells(self.PageId, row)
+				_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/Code", cells[1])
+				_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/Name", cells[2])
+				_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/Level", cells[3])
+				_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/Gold", cells[4])
+				_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/Crystal", cells[5])
+				_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/Token", cells[6])
+				_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/Members", cells[7])
+				_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/State", cells[8])
 			end
 		end
 	end
@@ -750,26 +776,26 @@ script OperatorWorkspaceUILogic extends Logic
 			self:NavigatePage("RECLAIM_EDIT")
 			self.DraftKind = "RECLAIM"
 			self._T.draftTarget = self.ProfileCode
-			_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, _OperatorWorkspaceViewSupportLogic:W(self, "field_quantity"), _OperatorWorkspaceViewSupportLogic:W(self, "field_reason"), _OperatorWorkspaceViewSupportLogic:W(self, "field_inquiry_id"))
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "reclaim_body"), self.ProfileCode, _OperatorWorkspaceViewSupportLogic:ReadableRow(self, row)))
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Quantity", self.DraftAssetKind == "EQUIPMENT" and "1" or "1")
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", "")
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "review_server_impact"))
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W(self, "reclaim_execute"))
-			_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", true)
+			_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_quantity"), _OperatorWorkspaceViewSupportLogic:W("field_reason"), _OperatorWorkspaceViewSupportLogic:W("field_inquiry_id"))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("reclaim_body"), self.ProfileCode, _OperatorWorkspaceViewSupportLogic:ReadableRow(self.PageId, row)))
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", self.DraftAssetKind == "EQUIPMENT" and "1" or "1")
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("review_server_impact"))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W("reclaim_execute"))
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", true)
 			_OperatorPlayerManagementUILogic:ClearCommit()
 			return
 		end
 		self:NavigatePage("OPERATION_RESULT")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/Body", _OperatorAccountPresenterLogic:DetailLine(row))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _OperatorAccountPresenterLogic:DetailLine(row))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BeginCompensation()
-		local templates = (_OperationsAdminUILogic.AdminSnapshot or {}).mailTemplates or {}
+		local templates = (self.AdminContext.GetAdminSnapshot() or {}).mailTemplates or {}
 		if #templates == 0 then
 			self:NavigatePage("OPERATION_RESULT")
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/Body", _OperatorWorkspaceViewSupportLogic:W(self, "mail_template_none"))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _OperatorWorkspaceViewSupportLogic:W("mail_template_none"))
 			return
 		end
 		self:ResetDraft()
@@ -778,7 +804,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.draftTarget = self.ProfileCode
 		self:ResetGrid()
 		self:AcceptGridRows(templates, "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "mail_pick_hint"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("mail_pick_hint"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -789,14 +815,14 @@ script OperatorWorkspaceUILogic extends Logic
 		self.DraftKind = "COMPENSATION"
 		self.DraftAssetId = templateId
 		self._T.draftTarget = self.ProfileCode
-		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, _OperatorWorkspaceViewSupportLogic:W(self, "field_template"), _OperatorWorkspaceViewSupportLogic:W(self, "field_reason"), _OperatorWorkspaceViewSupportLogic:W(self, "field_inquiry_id"))
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Quantity", templateId)
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "compensation_body"), self.ProfileCode,
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_template"), _OperatorWorkspaceViewSupportLogic:W("field_reason"), _OperatorWorkspaceViewSupportLogic:W("field_inquiry_id"))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", templateId)
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("compensation_body"), self.ProfileCode,
 			tostring(body.title or templateId), tostring(body.sender or ""), tostring(body.retentionDays or "")))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "review_server_impact"))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W(self, "compensation_send"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", true)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("review_server_impact"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W("compensation_send"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", true)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -808,14 +834,14 @@ script OperatorWorkspaceUILogic extends Logic
 		self:NavigatePage("FLAG_EDIT")
 		self.DraftKind = "FLAG"
 		self.DraftAssetId = flagId
-		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, _OperatorWorkspaceViewSupportLogic:W(self, "field_new_value"), _OperatorWorkspaceViewSupportLogic:W(self, "field_confirm_reason"), _OperatorWorkspaceViewSupportLogic:W(self, "field_unused"))
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Quantity", current == "true" and "false" or "true")
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", "")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CaseId", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CaseLabel", false)
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "flag_body"), _OperatorWorkspaceViewSupportLogic:FlagName(self, flagId), flagId, current))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "flag_save"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", false)
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_new_value"), _OperatorWorkspaceViewSupportLogic:W("field_confirm_reason"), _OperatorWorkspaceViewSupportLogic:W("field_unused"))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", current == "true" and "false" or "true")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CaseId", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CaseLabel", false)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("flag_body"), _OperatorWorkspaceViewSupportLogic:FlagName(flagId), flagId, current))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("flag_save"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -826,22 +852,22 @@ script OperatorWorkspaceUILogic extends Logic
 		self:NavigatePage("GLOBAL_MAIL_EDIT")
 		self.DraftKind = "MAIL_REVOKE"
 		self.DraftAssetId = campaignId
-		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, _OperatorWorkspaceViewSupportLogic:W(self, "field_unused"), _OperatorWorkspaceViewSupportLogic:W(self, "field_confirm_reason"), _OperatorWorkspaceViewSupportLogic:W(self, "field_unused"))
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", "")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/Quantity", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/QuantityLabel", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CaseId", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CaseLabel", false)
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "mail_revoke_body"), campaignId, tostring(body.templateId or "")))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "mail_revoke"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", false)
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_unused"), _OperatorWorkspaceViewSupportLogic:W("field_confirm_reason"), _OperatorWorkspaceViewSupportLogic:W("field_unused"))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/Quantity", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/QuantityLabel", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CaseId", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CaseLabel", false)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("mail_revoke_body"), campaignId, tostring(body.templateId or "")))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("mail_revoke"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BeginGlobalMail()
 		-- Start a draft from the loaded catalog without an asynchronous reset of its fields.
 		self:NavigatePage("GLOBAL_MAIL")
-		_OperationsAdminUILogic:NewEntry()
+		self.AdminContext.NewEntry()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -849,13 +875,13 @@ script OperatorWorkspaceUILogic extends Logic
 		self:ResetDraft()
 		self:NavigatePage("ROLE_EDIT")
 		self.DraftKind = "ROLE"
-		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, _OperatorWorkspaceViewSupportLogic:W(self, "field_role"), _OperatorWorkspaceViewSupportLogic:W(self, "field_reason"), _OperatorWorkspaceViewSupportLogic:W(self, "field_target_profile"))
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Quantity", "READ")
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/CaseId", "self")
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W(self, "role_body"))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "role_save"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", false)
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_role"), _OperatorWorkspaceViewSupportLogic:W("field_reason"), _OperatorWorkspaceViewSupportLogic:W("field_target_profile"))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", "READ")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "self")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W("role_body"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("role_save"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -863,13 +889,13 @@ script OperatorWorkspaceUILogic extends Logic
 		self:ResetDraft()
 		self:NavigatePage("BULK_EDIT")
 		self.DraftKind = "BULK"
-		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, _OperatorWorkspaceViewSupportLogic:W(self, "field_template_id"), _OperatorWorkspaceViewSupportLogic:W(self, "field_profile_list"), _OperatorWorkspaceViewSupportLogic:W(self, "field_case_id"))
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Quantity", "")
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", self.ProfileCode)
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/CaseId", "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W(self, "bulk_body"))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "bulk_prepare"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", false)
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_template_id"), _OperatorWorkspaceViewSupportLogic:W("field_profile_list"), _OperatorWorkspaceViewSupportLogic:W("field_case_id"))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", "")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", self.ProfileCode)
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W("bulk_body"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("bulk_prepare"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -877,13 +903,13 @@ script OperatorWorkspaceUILogic extends Logic
 		self:ResetDraft()
 		self:NavigatePage("RESTRICT_EDIT")
 		self.DraftKind = "RESTRICT"
-		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, _OperatorWorkspaceViewSupportLogic:W(self, "field_restriction_hours"), _OperatorWorkspaceViewSupportLogic:W(self, "field_reason"), _OperatorWorkspaceViewSupportLogic:W(self, "field_scope"))
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Quantity", "24")
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/CaseId", "MARKET")
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "restriction_body"), self.ProfileCode))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "restriction_apply"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", false)
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_restriction_hours"), _OperatorWorkspaceViewSupportLogic:W("field_reason"), _OperatorWorkspaceViewSupportLogic:W("field_scope"))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", "24")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "MARKET")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("restriction_body"), self.ProfileCode))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("restriction_apply"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -891,39 +917,39 @@ script OperatorWorkspaceUILogic extends Logic
 		self:ResetDraft()
 		self:NavigatePage("NOTICE_EDIT")
 		self.DraftKind = "NOTICE"
-		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, _OperatorWorkspaceViewSupportLogic:W(self, "field_unused"), _OperatorWorkspaceViewSupportLogic:W(self, "field_notice"), _OperatorWorkspaceViewSupportLogic:W(self, "field_unused"))
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", "")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/Quantity", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/QuantityLabel", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CaseId", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CaseLabel", false)
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W(self, "notice_body"))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "notice_send"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", false)
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_unused"), _OperatorWorkspaceViewSupportLogic:W("field_notice"), _OperatorWorkspaceViewSupportLogic:W("field_unused"))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/Quantity", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/QuantityLabel", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CaseId", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CaseLabel", false)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W("notice_body"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("notice_send"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ReviewDraft()
 		if (_OperatorPlayerManagementUILogic.IsCommitPending and _OperatorPlayerManagementUILogic:IsCommitPending() or _OperatorPlayerManagementUILogic.CommitRequestId ~= "") or self._T.mailRequestInFlight == true or self._T.restoreInFlight == true then return end
 		if self.PageId == "CASE_CREATE" or self.PageId == "CASE_EDIT" then self:SaveCase() return end
-		_OperatorWorkspaceViewSupportLogic:ClearApproval(self)
-		local reason = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/Reason")
-		local quantity = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/Quantity")
-		local caseId = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/CaseId")
+		self:ClearApproval()
+		local reason = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason")
+		local quantity = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Quantity")
+		local caseId = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/CaseId")
 		local minimum = (self.DraftKind == "ROLE" or self.DraftKind == "RESTRICT") and 8 or 4
 		if #reason < minimum then
-			local label = _OperatorWorkspaceViewSupportLogic:W(self, self.DraftKind == "BULK" and "field_profile_code"
+			local label = _OperatorWorkspaceViewSupportLogic:W(self.DraftKind == "BULK" and "field_profile_code"
 				or self.DraftKind == "NOTICE" and "field_notice" or "field_reason")
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "minimum_length"), label, tostring(minimum)))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", string.format(_OperatorWorkspaceViewSupportLogic:W("minimum_length"), label, tostring(minimum)))
 			return
 		end
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", "")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", "")
 		if self.DraftKind == "RECLAIM" then
 			_OperatorPlayerManagementUILogic:RequestPreviewWithCase(self.ProfileCode, self.DraftAssetKind, self.DraftAssetId, quantity, reason, caseId)
 			return
 		end
 		if self.DraftKind == "RESTORE" then
-			local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+			local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 			if bridge == nil then return end
 			self._T.restorePreviewRequest = "restore-preview-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 			_GameRequestBridgeFeatureLogic:RequestPreviewOperatorRestore(bridge, _HttpService:JSONEncode({
@@ -962,7 +988,7 @@ script OperatorWorkspaceUILogic extends Logic
 			self:SubmitForm("mailrevoke", { campaignId = self.DraftAssetId })
 			return
 		end
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W(self, "no_review_task"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W("no_review_task"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -970,8 +996,8 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.DraftKind ~= "RECLAIM" or self._T.draftTarget ~= self.ProfileCode then return end
 		if self.PageId ~= "RECLAIM_EDIT" and self.PageId ~= "RECLAIM_REVIEW" then return end
 		if not ok or payload == nil then
-			_OperatorWorkspaceViewSupportLogic:ClearApproval(self)
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason(self, code))
+			self:ClearApproval()
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason(code))
 			return
 		end
 		if payload.targetProfileCode ~= self.ProfileCode then return end
@@ -980,7 +1006,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.approvedKind = "RECLAIM"
 		self._T.approvedTarget = self.ProfileCode
 		_OperatorPlayerManagementUILogic:ClearCommit()
-		local lines = string.format(_OperatorWorkspaceViewSupportLogic:W(self, "preview_target"), tostring(payload.targetProfileCode), tostring(payload.expeditionName))
+		local lines = string.format(_OperatorWorkspaceViewSupportLogic:W("preview_target"), tostring(payload.targetProfileCode), tostring(payload.expeditionName))
 		for _, change in ipairs(payload.changes or {}) do
 			local label = tostring(change.id)
 			if label == "gold" then label = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_gold")
@@ -991,8 +1017,8 @@ script OperatorWorkspaceUILogic extends Logic
 		end
 		lines = lines .. _OperatorOperationPresenterLogic:Impact(payload.impact, payload.changes)
 		self:NavigatePage("RECLAIM_REVIEW")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", lines)
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W(self, "reclaim_execute"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", lines)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W("reclaim_execute"))
 		log("DE-OPS RECLAIM_REVIEW_READY")
 	end
 
@@ -1003,10 +1029,10 @@ script OperatorWorkspaceUILogic extends Logic
 		if reviewPages[self.DraftKind] ~= self.PageId or self._T.approvedKind ~= self.DraftKind
 			or self._T.approvedTarget ~= self.ProfileCode or self._T.draftTarget ~= self.ProfileCode
 			or self._T.previewId == nil or self._T.previewId == "" then
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W(self, "reason_preview_required"))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W("reason_preview_required"))
 			return
 		end
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W(self, "processing_server"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W("processing_server"))
 		if self.DraftKind == "COMPENSATION" then self:CommitCompensation() return end
 		if self.DraftKind == "RESTORE" then self:CommitRestore() return end
 		_OperatorPlayerManagementUILogic:RequestCommit(self._T.previewId, self._T.highRisk == true)
@@ -1016,23 +1042,23 @@ script OperatorWorkspaceUILogic extends Logic
 	method void ApplyCommit(table payload, boolean ok, string code)
 		local resultProfile = self.ProfileCode ~= "" and self.ProfileCode or (self._T.resultProfile or "")
 		self:NavigatePage("OPERATION_RESULT")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/Body", _OperatorOperationPresenterLogic:Describe(payload, ok, code))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _OperatorOperationPresenterLogic:Describe(payload, ok, code))
 		self._T.operationId = payload ~= nil and payload.operationId or ""
 		self._T.deliveryId = payload ~= nil and payload.deliveryId or ""
 		self._T.resultProfile = resultProfile
 		self._T.resultEffect = payload ~= nil and payload.effectState or ""
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/StatusButton", self._T.operationId ~= "" or self._T.deliveryId ~= "")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/AccountButton", resultProfile ~= "")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/CancelPending", self._T.resultEffect == "WAITING_TARGET" or self._T.resultEffect == "READY")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/StatusButton", self._T.operationId ~= "" or self._T.deliveryId ~= "")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/AccountButton", resultProfile ~= "")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/CancelPending", self._T.resultEffect == "WAITING_TARGET" or self._T.resultEffect == "READY")
 		self:ShowOperationControls()
 		log("DE-OPS RESULT_READY code=" .. tostring(code))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestCompensationPreview(string templateId, string reason, string caseId)
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
-		_OperatorWorkspaceViewSupportLogic:ClearApproval(self)
+		self:ClearApproval()
 		self._T.mailRequest = "mail-preview-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorCompensation(bridge, _HttpService:JSONEncode({
 			targetProfileCode = self.ProfileCode, templateId = templateId, reason = reason, caseId = caseId }), self._T.mailRequest)
@@ -1040,7 +1066,7 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CommitCompensation()
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil or (self._T.mailActionId ~= nil and self._T.mailRequestInFlight == true) then return end
 		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
 			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.mailActionId then return end
@@ -1066,13 +1092,13 @@ script OperatorWorkspaceUILogic extends Logic
 	method void SubmitForm(string actionId, table fields)
 		-- Omit empty fields: native JSONEncode cannot infer an empty Lua table's JSON type.
 		if self._T.formRequest ~= nil and self._T.formRequest ~= "" then return end
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		local action = "form-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		self._T.formRequest = action
 		self._T.formAction = actionId
 		self:NavigatePage("OPERATION_RESULT")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/Body", _OperatorWorkspaceViewSupportLogic:W(self, "processing_response"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _OperatorWorkspaceViewSupportLogic:W("processing_response"))
 		local payload = { actionId = actionId }
 		if fields ~= nil and next(fields) ~= nil then payload.fields = fields end
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode(payload), action)
@@ -1080,17 +1106,17 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginExport()
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil or self.ProfileCode == "" then return end
 		self._T.exportRequest = "export-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		self._T.exportRequestAge = 0
 		_GameRequestBridgeFeatureLogic:RequestBeginOperatorAccountExport(bridge, _HttpService:JSONEncode({ targetProfileCode = self.ProfileCode }), self._T.exportRequest)
 		self:NavigatePage("ACCOUNT_EXPORT")
 		self._T.exportPart = nil
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ExportPage/Data", "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ExportPage/Info", _OperatorWorkspaceViewSupportLogic:W(self, "export_loading"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ExportPage/Prev", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ExportPage/Next", false)
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ExportPage/Data", "")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ExportPage/Info", _OperatorWorkspaceViewSupportLogic:W("export_loading"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ExportPage/Prev", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ExportPage/Next", false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1099,7 +1125,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if self._T.restoreInFlight == true then return end
 		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
 			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.restoreActionId then return end
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		local actionId = ""
 		if _OperatorAssetActionUILogic ~= nil then
@@ -1122,8 +1148,8 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestAudit(string cursor)
 		if (cursor or "") == "" then self:ResetGrid() end
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "audit_loading"))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "StatusText", "")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("audit_loading"))
+		_OperatorWorkspaceViewSupportLogic:SetText("StatusText", "")
 		local mode = self.AuditSearchText == "" and "" or ("operation:" .. self.AuditSearchText)
 		_OperatorPlayerManagementUILogic:RequestAudit((cursor or "") == "" and mode or "next-audit", cursor or "")
 	end
@@ -1133,16 +1159,16 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId ~= "AUDIT" then return end
 		if not ok or payload == nil then
 			self._T.nextGridPage = nil
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", tostring(code))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", tostring(code))
 			return
 		end
 		self:AcceptGridRows(payload.rows or {}, payload.nextCursor or "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, payload.enumerationComplete and "audit_last" or "audit_more"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(payload.enumerationComplete and "audit_last" or "audit_more"))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenAudit(string operationId)
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.auditDetailRequest = "audit-detail-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorAuditDetail(bridge, operationId, self._T.auditDetailRequest)
@@ -1152,13 +1178,13 @@ script OperatorWorkspaceUILogic extends Logic
 	method void ShowCatalog(string pageId)
 		-- Re-entering a catalog observes the saved server state instead of the previous screen's snapshot.
 		self:NavigatePage(pageId)
-		_OperationsAdminUILogic:RefreshSnapshot()
+		self.AdminContext.RefreshSnapshot()
 		-- Keep the editor unavailable until the requested snapshot has been applied.
-		if _OperationsAdminUILogic.AuthorizationRequestId ~= "" then
-			_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "Content", false)
-			_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "New", false)
+		if self.AdminContext.GetAuthorizationRequestId() ~= "" then
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("Content", false)
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("New", false)
 		end
-		log("DE-OPS EDITOR_READY page=" .. pageId .. " rows=" .. tostring(#_OperationsAdminUILogic.GridRows))
+		log("DE-OPS EDITOR_READY page=" .. pageId .. " rows=" .. tostring(self.AdminContext.GetGridRowCount()))
 	end
 
 
@@ -1172,25 +1198,25 @@ script OperatorWorkspaceUILogic extends Logic
 		elseif pageId == "AUDIT" or pageId == "OPERATION_RESULT" then group = "AUDIT" end
 		self._T.category = group
 		local tabs = {
-			CASES = { _OperatorWorkspaceViewSupportLogic:W(self, "nav_inbox"), _OperatorWorkspaceViewSupportLogic:W(self, "nav_case_list"), _OperatorWorkspaceViewSupportLogic:W(self, "action_new_case"), "", _OperatorWorkspaceViewSupportLogic:W(self, "refresh") },
-			ACCOUNTS = { _OperatorWorkspaceViewSupportLogic:W(self, "title_accounts"), _OperatorWorkspaceViewSupportLogic:W(self, "action_personal_compensation"), _OperatorWorkspaceViewSupportLogic:W(self, "title_restrictions"), _OperatorWorkspaceViewSupportLogic:W(self, "nav_account_export"), _OperatorWorkspaceViewSupportLogic:W(self, "refresh") },
-			EVENTS = { _OperatorWorkspaceViewSupportLogic:W(self, "title_events"), _OperatorWorkspaceViewSupportLogic:W(self, "title_announcements"), _OperatorWorkspaceViewSupportLogic:W(self, "title_notice_edit"), "", _OperatorWorkspaceViewSupportLogic:W(self, "refresh") },
-			MAIL = { _OperatorWorkspaceViewSupportLogic:W(self, "title_global_mail"), _OperatorWorkspaceViewSupportLogic:W(self, "title_bulk_edit"), _OperatorWorkspaceViewSupportLogic:W(self, "title_bulk_jobs"), "", _OperatorWorkspaceViewSupportLogic:W(self, "refresh") },
-			TOOLS = { _OperatorWorkspaceViewSupportLogic:W(self, "tool_flags"), _OperatorWorkspaceViewSupportLogic:W(self, "nav_operator_roles"), _OperatorWorkspaceViewSupportLogic:W(self, "nav_maker_test"), _OperatorWorkspaceViewSupportLogic:W(self, "tool_console"), _OperatorWorkspaceViewSupportLogic:W(self, "nav_settings_home") },
-			AUDIT = { _OperatorWorkspaceViewSupportLogic:W(self, "nav_execution_history"), "", "", "", _OperatorWorkspaceViewSupportLogic:W(self, "refresh") }
+			CASES = { _OperatorWorkspaceViewSupportLogic:W("nav_inbox"), _OperatorWorkspaceViewSupportLogic:W("nav_case_list"), _OperatorWorkspaceViewSupportLogic:W("action_new_case"), "", _OperatorWorkspaceViewSupportLogic:W("refresh") },
+			ACCOUNTS = { _OperatorWorkspaceViewSupportLogic:W("title_accounts"), _OperatorWorkspaceViewSupportLogic:W("action_personal_compensation"), _OperatorWorkspaceViewSupportLogic:W("title_restrictions"), _OperatorWorkspaceViewSupportLogic:W("nav_account_export"), _OperatorWorkspaceViewSupportLogic:W("refresh") },
+			EVENTS = { _OperatorWorkspaceViewSupportLogic:W("title_events"), _OperatorWorkspaceViewSupportLogic:W("title_announcements"), _OperatorWorkspaceViewSupportLogic:W("title_notice_edit"), "", _OperatorWorkspaceViewSupportLogic:W("refresh") },
+			MAIL = { _OperatorWorkspaceViewSupportLogic:W("title_global_mail"), _OperatorWorkspaceViewSupportLogic:W("title_bulk_edit"), _OperatorWorkspaceViewSupportLogic:W("title_bulk_jobs"), "", _OperatorWorkspaceViewSupportLogic:W("refresh") },
+			TOOLS = { _OperatorWorkspaceViewSupportLogic:W("tool_flags"), _OperatorWorkspaceViewSupportLogic:W("nav_operator_roles"), _OperatorWorkspaceViewSupportLogic:W("nav_maker_test"), _OperatorWorkspaceViewSupportLogic:W("tool_console"), _OperatorWorkspaceViewSupportLogic:W("nav_settings_home") },
+			AUDIT = { _OperatorWorkspaceViewSupportLogic:W("nav_execution_history"), "", "", "", _OperatorWorkspaceViewSupportLogic:W("refresh") }
 		}
 		local labels = tabs[group]
 		local selected = { CASE_LIST = 2, CASE_FIELDS = 2, CASE_EDIT = 2, CASE_CREATE = 3, ACCOUNTS = 1, EVENTS = 1, ANNOUNCEMENTS = 2, NOTICE_EDIT = 3, GLOBAL_MAIL = 1,
 			BULK_EDIT = 2, BULK_JOBS = 3, FLAGS = 1, ROLE_EDIT = 2, TEST_TOOLS = 3, TOOLS = 5, AUDIT = 1 }
 		for index = 1, 5 do
-			_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "CategoryBar/Item" .. tostring(index), labels[index] ~= "")
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "CategoryBar/Item" .. tostring(index), labels[index])
-			_OperatorWorkspaceViewSupportLogic:MarkButton(self, "CategoryBar/Item" .. tostring(index), selected[pageId] == index)
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("CategoryBar/Item" .. tostring(index), labels[index] ~= "")
+			_OperatorWorkspaceViewSupportLogic:SetText("CategoryBar/Item" .. tostring(index), labels[index])
+			_OperatorWorkspaceViewSupportLogic:MarkButton("CategoryBar/Item" .. tostring(index), selected[pageId] == index)
 		end
 		local nav = { CASES = "NavCases", ACCOUNTS = "NavAccounts", EVENTS = "NavEvents", MAIL = "NavMail", TOOLS = "NavTools", AUDIT = "NavAudit" }
-		for key, name in pairs(nav) do _OperatorWorkspaceViewSupportLogic:SetEnabled(self, name .. "/Selected", key == group) _OperatorWorkspaceViewSupportLogic:MarkButton(self, name, key == group) end
-		_OperatorWorkspaceViewSupportLogic:MarkButton(self, "PageHost/GridPage/SearchExact", self.SearchMode == "exact")
-		_OperatorWorkspaceViewSupportLogic:MarkButton(self, "PageHost/GridPage/SearchName", self.SearchMode == "name")
+		for key, name in pairs(nav) do _OperatorWorkspaceViewSupportLogic:SetEnabled(name .. "/Selected", key == group) _OperatorWorkspaceViewSupportLogic:MarkButton(name, key == group) end
+		_OperatorWorkspaceViewSupportLogic:MarkButton("PageHost/GridPage/SearchExact", self.SearchMode == "exact")
+		_OperatorWorkspaceViewSupportLogic:MarkButton("PageHost/GridPage/SearchName", self.SearchMode == "name")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1209,46 +1235,50 @@ script OperatorWorkspaceUILogic extends Logic
 			elseif index == 3 then self:NavigatePage("BULK_JOBS") self:RequestBulkJobs("") elseif index == 5 then self:Refresh() end
 		elseif group == "TOOLS" then
 			if index == 1 then self:ShowCatalog("FLAGS") elseif index == 2 then self:BeginRole()
-			elseif index == 3 then self:NavigatePage("TEST_TOOLS") elseif index == 4 then _OperationsAdminUILogic:OpenCommandConsole("")
+			elseif index == 3 then self:NavigatePage("TEST_TOOLS") elseif index == 4 then self.AdminContext.OpenCommandConsole("")
 			else self:NavigatePage("TOOLS") end
 		elseif group == "AUDIT" then self:NavigatePage("AUDIT") self:RequestAudit("")
 		elseif group == "ACCOUNTS" then
 			if index == 1 then self:NavigatePage("ACCOUNTS") self:RequestAccounts("") return end
 			if index == 5 then self:Refresh() return end
-			if self.ProfileCode == "" then _OperatorWorkspaceViewSupportLogic:SetText(self, "StatusText", _OperatorWorkspaceViewSupportLogic:W(self, "select_account_first")) return end
+			if self.ProfileCode == "" then _OperatorWorkspaceViewSupportLogic:SetText("StatusText", _OperatorWorkspaceViewSupportLogic:W("select_account_first")) return end
 			if index == 2 then self:BeginCompensation() elseif index == 3 then self:BeginRestriction() elseif index == 4 then self:BeginExport() end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PickMailTemplate()
+		-- Opens the mail template grid from the current draft, retaining a bulk draft's fields.
+		local admin = self.AdminContext
 		self._T.mailPickerKind = self.PageId == "BULK_EDIT" and "BULK" or "GLOBAL"
 		if self._T.mailPickerKind == "BULK" then
-			self._T.bulkDraftReason = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/Reason")
-			self._T.bulkDraftCase = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/CaseId")
-		elseif _OperationsAdminUILogic.CurrentTab ~= "MAIL" or _OperationsAdminUILogic.SelectedIndex ~= 0 then return end
-		self._T.mailCampaignDraft = _OperationsAdminUILogic.KeyInput.Text or ""
+			self._T.bulkDraftReason = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason")
+			self._T.bulkDraftCase = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/CaseId")
+		elseif admin.GetCurrentTab() ~= "MAIL" or admin.GetSelectedIndex() ~= 0 then return end
+		self._T.mailCampaignDraft = admin.KeyInput.Text or ""
 		self:NavigatePage("MAIL_TEMPLATE_PICK")
 		self:ResetGrid()
-		self:AcceptGridRows((_OperationsAdminUILogic.AdminSnapshot or {}).mailTemplates or {}, "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "mail_pick_not_sent"))
+		self:AcceptGridRows((admin.GetAdminSnapshot() or {}).mailTemplates or {}, "")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("mail_pick_not_sent"))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UseMailTemplate(table row)
+		-- Applies the picked template to the current draft (bulk fields or global mail editor).
 		if self._T.mailPickerKind == "BULK" then
 			self:BeginBulk()
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Quantity", tostring(row.templateId or ""))
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", self._T.bulkDraftReason or "")
-			_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/CaseId", self._T.bulkDraftCase or "")
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", tostring(row.templateId or ""))
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", self._T.bulkDraftReason or "")
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", self._T.bulkDraftCase or "")
 			return
 		end
+		local admin = self.AdminContext
 		local campaign = self._T.mailCampaignDraft or ""
 		self:NavigatePage("GLOBAL_MAIL")
-		_OperationsAdminUILogic:NewEntry()
-		_OperationsAdminUILogic.KeyInput.Text = campaign
-		_OperationsAdminUILogic.ValueInput.Text = tostring(row.templateId or "")
-		_OperationsAdminUILogic:UpdateTemplateSummary()
+		admin.NewEntry()
+		admin.KeyInput.Text = campaign
+		admin.ValueInput.Text = tostring(row.templateId or "")
+		admin.UpdateTemplateSummary()
 		log("DE-OPS MAIL_TEMPLATE_SELECTED id=" .. tostring(row.templateId))
 	end
 
@@ -1258,11 +1288,11 @@ script OperatorWorkspaceUILogic extends Logic
 	method void RequestCases(string cursor)
 		-- Lists real case records through the same authorized form RPC as the console.
 		if self.PageId ~= "CASE_LIST" then return end
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		if cursor == "" then self:ResetGrid() end
 		self._T.caseListRequest = "case-list-" .. _UtilLogic:NewGuid()
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "case_list_loading"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("case_list_loading"))
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({ actionId = "opscase",
 			fields = { verb = "list", arg1 = cursor } }), self._T.caseListRequest)
 	end
@@ -1270,14 +1300,14 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestCase(string id)
 		-- Refreshes the revision before presenting editable fields.
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil or id == "" then return end
 		self:NavigatePage("CASE_FIELDS")
 		self:ResetGrid()
 		self._T.caseRecord = nil
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PrimaryAction", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PrimaryAction", false)
 		self._T.caseReadRequest = "case-read-" .. _UtilLogic:NewGuid()
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "case_record_loading"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("case_record_loading"))
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({ actionId = "opscase",
 			fields = { verb = "read", arg1 = id } }), self._T.caseReadRequest)
 	end
@@ -1287,15 +1317,15 @@ script OperatorWorkspaceUILogic extends Logic
 		-- All editable backend fields are reachable as named rows; long values open in the input field.
 		self._T.caseRecord = record
 		self:Show("CASE_FIELDS")
-		local rows = { { id = "status", label = _OperatorWorkspaceViewSupportLogic:W(self, "case_field_status") }, { id = "severity", label = _OperatorWorkspaceViewSupportLogic:W(self, "case_field_severity") },
-			{ id = "category", label = _OperatorWorkspaceViewSupportLogic:W(self, "case_field_category") }, { id = "assignee", label = _OperatorWorkspaceViewSupportLogic:W(self, "case_field_assignee") },
-			{ id = "incidentId", label = _OperatorWorkspaceViewSupportLogic:W(self, "case_field_incident_id") }, { id = "affectedProfiles", label = _OperatorWorkspaceViewSupportLogic:W(self, "case_field_affected_profiles") },
-			{ id = "evidence", label = _OperatorWorkspaceViewSupportLogic:W(self, "case_field_evidence") }, { id = "resolution", label = _OperatorWorkspaceViewSupportLogic:W(self, "case_field_resolution") },
-			{ id = "prevention", label = _OperatorWorkspaceViewSupportLogic:W(self, "case_field_prevention") }, { id = "note", label = _OperatorWorkspaceViewSupportLogic:W(self, "case_field_note") } }
+		local rows = { { id = "status", label = _OperatorWorkspaceViewSupportLogic:W("case_field_status") }, { id = "severity", label = _OperatorWorkspaceViewSupportLogic:W("case_field_severity") },
+			{ id = "category", label = _OperatorWorkspaceViewSupportLogic:W("case_field_category") }, { id = "assignee", label = _OperatorWorkspaceViewSupportLogic:W("case_field_assignee") },
+			{ id = "incidentId", label = _OperatorWorkspaceViewSupportLogic:W("case_field_incident_id") }, { id = "affectedProfiles", label = _OperatorWorkspaceViewSupportLogic:W("case_field_affected_profiles") },
+			{ id = "evidence", label = _OperatorWorkspaceViewSupportLogic:W("case_field_evidence") }, { id = "resolution", label = _OperatorWorkspaceViewSupportLogic:W("case_field_resolution") },
+			{ id = "prevention", label = _OperatorWorkspaceViewSupportLogic:W("case_field_prevention") }, { id = "note", label = _OperatorWorkspaceViewSupportLogic:W("case_field_note") } }
 		self:AcceptGridRows(rows, "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageTitle", tostring(record.title))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "case_record_coverage"), tostring(record.id), tostring(record.revision))
-			.. " · " .. _OperatorWorkspaceViewSupportLogic:CaseLabel(self, record.status) .. " · " .. _OperatorWorkspaceViewSupportLogic:CaseLabel(self, record.severity))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageTitle", tostring(record.title))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", string.format(_OperatorWorkspaceViewSupportLogic:W("case_record_coverage"), tostring(record.id), tostring(record.revision))
+			.. " · " .. _OperatorWorkspaceViewSupportLogic:CaseLabel(record.status) .. " · " .. _OperatorWorkspaceViewSupportLogic:CaseLabel(record.severity))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1304,15 +1334,15 @@ script OperatorWorkspaceUILogic extends Logic
 		self:ResetDraft()
 		self._T.caseRecord = nil
 		self:NavigatePage("CASE_CREATE")
-		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, _OperatorWorkspaceViewSupportLogic:W(self, "field_case_kind"), _OperatorWorkspaceViewSupportLogic:W(self, "head_title"), _OperatorWorkspaceViewSupportLogic:W(self, "field_reference"))
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Quantity", "INCIDENT")
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", "")
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/CaseId", "")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W(self, "case_create_body"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/TemplatePicker", true)
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/TemplatePicker", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "case_kind_picker"), _OperatorWorkspaceViewSupportLogic:W(self, "case_kind_incident")))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "case_create"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", false)
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_case_kind"), _OperatorWorkspaceViewSupportLogic:W("head_title"), _OperatorWorkspaceViewSupportLogic:W("field_reference"))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", "INCIDENT")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W("case_create_body"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/TemplatePicker", true)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/TemplatePicker", string.format(_OperatorWorkspaceViewSupportLogic:W("case_kind_picker"), _OperatorWorkspaceViewSupportLogic:W("case_kind_incident")))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("case_create"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1322,18 +1352,18 @@ script OperatorWorkspaceUILogic extends Logic
 		if record == nil then return end
 		self:NavigatePage("CASE_EDIT")
 		self._T.caseField = field.id
-		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, "", field.label, "")
-		for _, name in ipairs({ "Quantity", "QuantityLabel", "CaseId", "CaseLabel" }) do _OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/" .. name, false) end
-		local valueInput = _OperatorWorkspaceViewSupportLogic:Control(self, "PageHost/ActionPage/Reason")
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels("", field.label, "")
+		for _, name in ipairs({ "Quantity", "QuantityLabel", "CaseId", "CaseLabel" }) do _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/" .. name, false) end
+		local valueInput = _OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/Reason")
 		if isvalid(valueInput) and valueInput.TextGUIRendererInputComponent ~= nil then valueInput.TextGUIRendererInputComponent.CharacterLimit = 1800 end
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", tostring(record[field.id] or ""))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "case_edit_body"), tostring(record.title),
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", tostring(record[field.id] or ""))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("case_edit_body"), tostring(record.title),
 			tostring(record.id), tostring(record.revision), field.label))
 		local choice = field.id == "status" or field.id == "severity"
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/TemplatePicker", choice)
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/TemplatePicker", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "case_value_picker"), _OperatorWorkspaceViewSupportLogic:CaseLabel(self, tostring(record[field.id] or ""))))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "case_save"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", false)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/TemplatePicker", choice)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/TemplatePicker", string.format(_OperatorWorkspaceViewSupportLogic:W("case_value_picker"), _OperatorWorkspaceViewSupportLogic:CaseLabel(tostring(record[field.id] or ""))))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("case_save"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1343,22 +1373,22 @@ script OperatorWorkspaceUILogic extends Logic
 		local values = creating and { "INQUIRY", "INCIDENT", "RELEASE", "APPEAL" }
 			or (self._T.caseField == "status" and { "OPEN", "INVESTIGATING", "MITIGATED", "RESOLVED", "CLOSED" } or { "NORMAL", "HIGH", "CRITICAL" })
 		local path = "PageHost/ActionPage/" .. (creating and "Quantity" or "Reason")
-		local current, nextIndex = _OperatorWorkspaceViewSupportLogic:Input(self, path), 1
+		local current, nextIndex = _OperatorWorkspaceViewSupportLogic:Input(path), 1
 		for index, value in ipairs(values) do if value == current then nextIndex = index % #values + 1 break end end
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, path, values[nextIndex])
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/TemplatePicker", string.format(_OperatorWorkspaceViewSupportLogic:W(self, creating and "case_kind_picker" or "case_value_picker"),
-			_OperatorWorkspaceViewSupportLogic:CaseLabel(self, values[nextIndex])))
+		_OperatorWorkspaceViewSupportLogic:SetInput(path, values[nextIndex])
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/TemplatePicker", string.format(_OperatorWorkspaceViewSupportLogic:W(creating and "case_kind_picker" or "case_value_picker"),
+			_OperatorWorkspaceViewSupportLogic:CaseLabel(values[nextIndex])))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SaveCase()
 		-- Typed fields preserve spaces and punctuation; server authorization and revision CAS remain authoritative.
-		local value = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/Reason")
+		local value = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason")
 		self._T.caseWriteValue = value
 		if self.PageId == "CASE_CREATE" then
-			if value == "" then _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W(self, "case_title_required")) return end
-			self:SubmitForm("opscase", { verb = "create", arg1 = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/Quantity"),
-				arg2 = _OperatorWorkspaceViewSupportLogic:Input(self, "PageHost/ActionPage/CaseId"), arg3 = value })
+			if value == "" then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W("case_title_required")) return end
+			self:SubmitForm("opscase", { verb = "create", arg1 = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Quantity"),
+				arg2 = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/CaseId"), arg3 = value })
 		elseif self.PageId == "CASE_EDIT" and self._T.caseRecord ~= nil then
 			self:SubmitForm("opscase", { verb = "update", arg1 = self._T.caseRecord.id,
 				arg2 = tostring(self._T.caseRecord.revision), arg3 = self._T.caseField, arg4 = value })
@@ -1371,17 +1401,17 @@ script OperatorWorkspaceUILogic extends Logic
 		local record = self._T.caseRecord
 		if record == nil then return end
 		self:BeginBulk()
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/CaseId", record.id)
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", record.id)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestBulkJobs(string cursor)
 		if self.PageId ~= "BULK_JOBS" then return end
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		if cursor == "" then self:ResetGrid() end
 		self._T.bulkListRequest = "bulk-list-" .. _UtilLogic:NewGuid()
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "bulk_jobs_loading"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("bulk_jobs_loading"))
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({
 			actionId = "opsbulk", fields = { verb = "list", arg1 = cursor } }), self._T.bulkListRequest)
 	end
@@ -1390,7 +1420,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void ShowBulkResult(table report, boolean ok, string code)
 		self:NavigatePage("OPERATION_RESULT")
 		self._T.operationResumeVisible = false
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/BulkRun", _OperatorWorkspaceViewSupportLogic:W(self, "bulk_execute"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/BulkRun", _OperatorWorkspaceViewSupportLogic:W("bulk_execute"))
 		self._T.bulkJob = report
 		local queued, pending, unknown = 0, 0, 0
 		for _, target in ipairs(report.targets or {}) do
@@ -1398,17 +1428,17 @@ script OperatorWorkspaceUILogic extends Logic
 			elseif target.status == "PENDING" then pending = pending + 1
 			else unknown = unknown + 1 end
 		end
-		local status = _OperatorWorkspaceViewSupportLogic:W(self, report.status == "COMPLETE" and "bulk_status_complete" or report.status == "PAUSED"
+		local status = _OperatorWorkspaceViewSupportLogic:W(report.status == "COMPLETE" and "bulk_status_complete" or report.status == "PAUSED"
 			and "bulk_status_paused" or report.automatic == true and "bulk_status_auto" or "bulk_status_ready")
-		local guidance = _OperatorWorkspaceViewSupportLogic:W(self, report.status == "COMPLETE" and "bulk_guidance_complete"
+		local guidance = _OperatorWorkspaceViewSupportLogic:W(report.status == "COMPLETE" and "bulk_guidance_complete"
 			or report.automatic == true and report.status == "READY" and "bulk_guidance_auto" or "bulk_guidance_execute")
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "bulk_result_body"), status, tostring(report.templateId),
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("bulk_result_body"), status, tostring(report.templateId),
 			tostring(#(report.targets or {})), tostring(queued), tostring(pending), tostring(unknown), tostring(report.id), guidance)
-			.. (ok and "" or "\n" .. string.format(_OperatorWorkspaceViewSupportLogic:W(self, "bulk_result_error"), _OperatorWorkspaceViewSupportLogic:Reason(self, code))))
-		for _, name in ipairs({ "StatusButton", "AccountButton", "AuditButton" }) do _OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/" .. name, false) end
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/BulkRun", report.status ~= "COMPLETE" and unknown == 0)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/BulkPause", report.status ~= "COMPLETE")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/BulkStatus", true)
+			.. (ok and "" or "\n" .. string.format(_OperatorWorkspaceViewSupportLogic:W("bulk_result_error"), _OperatorWorkspaceViewSupportLogic:Reason(code))))
+		for _, name in ipairs({ "StatusButton", "AccountButton", "AuditButton" }) do _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/" .. name, false) end
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/BulkRun", report.status ~= "COMPLETE" and unknown == 0)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/BulkPause", report.status ~= "COMPLETE")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/BulkStatus", true)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1421,7 +1451,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshResult()
 		if self.PageId ~= "OPERATION_RESULT" then return end
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		if (self._T.deliveryId or "") ~= "" then
 			self._T.deliveryRequest = "delivery-status-" .. _UtilLogic:NewGuid()
@@ -1444,7 +1474,7 @@ script OperatorWorkspaceUILogic extends Logic
 		elseif action == "PageHost/ToolsPage/Flags" then command = "leagueticket"
 		elseif action == "PageHost/ToolsPage/GlobalMail" then command = "reloadcatalog"
 		else
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ToolsPage/Hint", _OperatorWorkspaceViewSupportLogic:W(self, "tool_button_scope"))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ToolsPage/Hint", _OperatorWorkspaceViewSupportLogic:W("tool_button_scope"))
 			return
 		end
 		self:SubmitForm(command, {})
@@ -1466,34 +1496,34 @@ script OperatorWorkspaceUILogic extends Logic
 			self._T.caseListRequest = ""
 			if self.PageId ~= "CASE_LIST" then return end
 			local report = payload ~= nil and payload.report or nil
-			if not envelope.ok or report == nil then _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(self, envelope.code)) return end
+			if not envelope.ok or report == nil then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) return end
 			self:AcceptGridRows(report.rows or {}, report.cursor or "")
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "case_select_hint"))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("case_select_hint"))
 		elseif event.Action == "ExecuteOperatorForm" and envelope.clientActionId == self._T.caseReadRequest then
 			self._T.caseReadRequest = ""
 			if self.PageId ~= "CASE_FIELDS" then return end
 			if envelope.ok and payload ~= nil and payload.report ~= nil then self:ShowCase(payload.report)
-			else _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(self, envelope.code)) end
+			else _OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) end
 		elseif event.Action == "ExecuteOperatorForm" and envelope.clientActionId == self._T.restrictionRequest then
 			self._T.restrictionRequest = ""
 			if self.PageId ~= "RESTRICT_EDIT" or self.ProfileCode ~= self._T.restrictionTarget then return end
 			local report = payload ~= nil and payload.report or nil
-			if not envelope.ok or report == nil then _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason(self, envelope.code)) return end
-			local lines = { string.format(_OperatorWorkspaceViewSupportLogic:W(self, "restriction_current"), self.ProfileCode) }
+			if not envelope.ok or report == nil then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) return end
+			local lines = { string.format(_OperatorWorkspaceViewSupportLogic:W("restriction_current"), self.ProfileCode) }
 			for _, scope in ipairs({ "MARKET", "SHOP", "EQUIPMENT" }) do
 				local rule = (report.rules or {})[scope]
-				table.insert(lines, scope .. "  " .. (rule ~= nil and string.format(_OperatorWorkspaceViewSupportLogic:W(self, "restriction_expiry"),
-					_OperationsAdminUILogic:FormatDate(tonumber(rule.untilUtcMs) or 0), tostring(rule.reason)) or _OperatorWorkspaceViewSupportLogic:W(self, "restriction_none")))
+				table.insert(lines, scope .. "  " .. (rule ~= nil and string.format(_OperatorWorkspaceViewSupportLogic:W("restriction_expiry"),
+					self.AdminContext.FormatDate(tonumber(rule.untilUtcMs) or 0), tostring(rule.reason)) or _OperatorWorkspaceViewSupportLogic:W("restriction_none")))
 			end
-			table.insert(lines, _OperatorWorkspaceViewSupportLogic:W(self, "restriction_edit_hint"))
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", table.concat(lines, "\n"))
+			table.insert(lines, _OperatorWorkspaceViewSupportLogic:W("restriction_edit_hint"))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", table.concat(lines, "\n"))
 		elseif event.Action == "ExecuteOperatorForm" and envelope.clientActionId == self._T.bulkListRequest then
 			self._T.bulkListRequest = ""
 			if self.PageId ~= "BULK_JOBS" then return end
 			local report = payload ~= nil and payload.report or nil
-			if not envelope.ok or report == nil then _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(self, envelope.code)) return end
+			if not envelope.ok or report == nil then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) return end
 			self:AcceptGridRows(report.rows or {}, report.cursor or "")
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W(self, "operation_select_hint"))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("operation_select_hint"))
 		elseif event.Action == "PreviewOperatorRestore" and envelope.clientActionId == self._T.restorePreviewRequest then
 			self._T.restorePreviewRequest = ""
 			if self.DraftKind ~= "RESTORE" or self.PageId ~= "RESTORE_REVIEW" or self._T.draftTarget ~= self.ProfileCode then return end
@@ -1503,9 +1533,9 @@ script OperatorWorkspaceUILogic extends Logic
 				self._T.approvedKind = "RESTORE"
 				self._T.approvedTarget = self.ProfileCode
 				self._T.restoreActionId = ""
-				_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "restore_preview_source"), tostring(payload.sourceOperationId))
+				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("restore_preview_source"), tostring(payload.sourceOperationId))
 					.. _OperatorOperationPresenterLogic:RestoreAssets(payload.changes) .. "\n" .. tostring(payload.notRestored))
-			else _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason(self, envelope.code)) end
+			else _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) end
 		elseif event.Action == "CommitOperatorRestore" and (envelope.clientActionId == self._T.restoreActionId or (_OperatorAssetActionUILogic ~= nil and envelope.clientActionId == _OperatorAssetActionUILogic.CurrentActionId)) then
 			self._T.restoreInFlight = false
 			if _OperatorAssetActionUILogic ~= nil then
@@ -1524,11 +1554,11 @@ script OperatorWorkspaceUILogic extends Logic
 				self._T.mailActionId = ""
 				self.DraftKind = "COMPENSATION"
 				self:NavigatePage("COMPENSATION_REVIEW")
-				_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "compensation_preview"),
+				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("compensation_preview"),
 					tostring(payload.targetProfileCode), tostring(payload.title), tostring(payload.retentionDays))
 					.. _OperatorOperationPresenterLogic:MailAttachments(payload.attachmentJson)
 					.. "\n" .. tostring(payload.message))
-			else _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason(self, envelope.code)) end
+			else _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) end
 		elseif event.Action == "CommitOperatorCompensation" and (envelope.clientActionId == self._T.mailActionId or (_OperatorAssetActionUILogic ~= nil and envelope.clientActionId == _OperatorAssetActionUILogic.CurrentActionId)) then
 			self._T.mailRequestInFlight = false
 			if _OperatorAssetActionUILogic ~= nil then
@@ -1559,13 +1589,13 @@ script OperatorWorkspaceUILogic extends Logic
 			self._T.deliveryId = ""
 			self._T.resultProfile = intent ~= nil and type(intent.target) == "table" and (intent.target.profileCode or "") or ""
 			self._T.resultEffect = result ~= nil and (result.effectState or "") or ""
-			_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/StatusButton", actionName == "RECLAIM_ASSETS" and self._T.operationId ~= "")
-			_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/AccountButton", self._T.resultProfile ~= "")
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/StatusButton", actionName == "RECLAIM_ASSETS" and self._T.operationId ~= "")
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/AccountButton", self._T.resultProfile ~= "")
 			self:ShowOperationControls()
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "audit_result_body"),
-				tostring(payload and payload.operationId or ""), actionName ~= "" and actionName or _OperatorWorkspaceViewSupportLogic:W(self, "record_missing"),
-				tostring(result and result.effectState or _OperatorWorkspaceViewSupportLogic:W(self, "result_missing")))
-				.. (actionName == "RECLAIM_ASSETS" and "\n" .. _OperatorWorkspaceViewSupportLogic:W(self, "restore_scope_note") or ""))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("audit_result_body"),
+				tostring(payload and payload.operationId or ""), actionName ~= "" and actionName or _OperatorWorkspaceViewSupportLogic:W("record_missing"),
+				tostring(result and result.effectState or _OperatorWorkspaceViewSupportLogic:W("result_missing")))
+				.. (actionName == "RECLAIM_ASSETS" and "\n" .. _OperatorWorkspaceViewSupportLogic:W("restore_scope_note") or ""))
 			if actionName == "RECLAIM_ASSETS" and result ~= nil and result.effectState == "COMMITTED" then
 				self:ResetDraft()
 				self.ProfileCode = type(intent.target) == "table" and (intent.target.profileCode or "") or ""
@@ -1573,26 +1603,26 @@ script OperatorWorkspaceUILogic extends Logic
 				self.DraftKind = "RESTORE"
 				self._T.draftTarget = self.ProfileCode
 				self:NavigatePage("RESTORE_REVIEW")
-				_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "restore_review_body"), tostring(payload.operationId)))
-				_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self, _OperatorWorkspaceViewSupportLogic:W(self, "field_unused"), _OperatorWorkspaceViewSupportLogic:W(self, "field_restore_reason"), _OperatorWorkspaceViewSupportLogic:W(self, "field_unused"))
-				_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ActionPage/Reason", "")
-				for _, name in ipairs({ "Quantity", "QuantityLabel", "CaseId", "CaseLabel" }) do _OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/" .. name, false) end
-				_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self, "restore_review"))
-				_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W(self, "restore_commit"))
-				_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ActionPage/CommitButton", true)
+				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("restore_review_body"), tostring(payload.operationId)))
+				_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_unused"), _OperatorWorkspaceViewSupportLogic:W("field_restore_reason"), _OperatorWorkspaceViewSupportLogic:W("field_unused"))
+				_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
+				for _, name in ipairs({ "Quantity", "QuantityLabel", "CaseId", "CaseLabel" }) do _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/" .. name, false) end
+				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("restore_review"))
+				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W("restore_commit"))
+				_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", true)
 			end
 		elseif (event.Action == "BeginOperatorAccountExport" or event.Action == "GetOperatorAccountExportPart") and envelope.clientActionId == self._T.exportRequest then
 			self._T.exportRequest = ""
 			local report = payload ~= nil and payload.report or nil
 			if self.PageId ~= "ACCOUNT_EXPORT" then return end
 			if envelope.ok and report ~= nil then self:ShowExportPart(report)
-			else _OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ExportPage/Info", _OperatorWorkspaceViewSupportLogic:W(self, "export_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(self, envelope.code)) end
+			else _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ExportPage/Info", _OperatorWorkspaceViewSupportLogic:W("export_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) end
 		elseif event.Action == "GetOperatorCompensationStatus" and envelope.clientActionId == self._T.deliveryRequest then
 			self._T.deliveryRequest = ""
 			if self.PageId ~= "OPERATION_RESULT" then return end
-			local stages = { QUEUED = _OperatorWorkspaceViewSupportLogic:W(self, "mail_stage_queued"), DELIVERED = _OperatorWorkspaceViewSupportLogic:W(self, "mail_stage_delivered"), CLAIMED = _OperatorWorkspaceViewSupportLogic:W(self, "mail_stage_claimed") }
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/Body", envelope.ok and string.format(_OperatorWorkspaceViewSupportLogic:W(self, "mail_status_body"),
-				stages[payload.stage] or tostring(payload.stage), tostring(payload.deliveryId)) or _OperatorWorkspaceViewSupportLogic:Reason(self, envelope.code))
+			local stages = { QUEUED = _OperatorWorkspaceViewSupportLogic:W("mail_stage_queued"), DELIVERED = _OperatorWorkspaceViewSupportLogic:W("mail_stage_delivered"), CLAIMED = _OperatorWorkspaceViewSupportLogic:W("mail_stage_claimed") }
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", envelope.ok and string.format(_OperatorWorkspaceViewSupportLogic:W("mail_status_body"),
+				stages[payload.stage] or tostring(payload.stage), tostring(payload.deliveryId)) or _OperatorWorkspaceViewSupportLogic:Reason(envelope.code))
 		elseif event.Action == "ResumeOperatorOperation" and envelope.clientActionId == self._T.resumeRequest then
 			self._T.resumeRequest = ""
 			self:ApplyCommit(payload, envelope.ok, envelope.code)
@@ -1603,7 +1633,7 @@ script OperatorWorkspaceUILogic extends Logic
 			self._T.statusRequest = ""
 			local operation = payload ~= nil and payload.operation or nil
 			if self.PageId ~= "OPERATION_RESULT" then return end
-			_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/Body", _OperatorOperationPresenterLogic:Describe(operation, envelope.ok, envelope.code))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _OperatorOperationPresenterLogic:Describe(operation, envelope.ok, envelope.code))
 			self._T.resultEffect = operation ~= nil and (operation.effectState or operation.state or operation.status) or ""
 			if operation ~= nil then self._T.resultProfile = operation.targetProfileCode or self._T.resultProfile end
 			self:ShowOperationControls()
@@ -1614,30 +1644,30 @@ script OperatorWorkspaceUILogic extends Logic
 		-- Clear every condition and restart the directory query without a stale cursor.
 		if self.PageId ~= "ACCOUNTS" then return end
 		self.Filters = {}
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/FilterChip", "")
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/GridPage/FilterEditor/Value", "")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/GridPage/FilterEditor", false)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/FilterChip", "")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/GridPage/FilterEditor/Value", "")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/FilterEditor", false)
 		self:RequestAccounts("")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ChooseFilterField()
 		-- Offer common numeric fields while retaining manual field entry for advanced queries.
-		local choices = { { "expeditionLevel", _OperatorWorkspaceViewSupportLogic:W(self, "filter_expedition_level") },
+		local choices = { { "expeditionLevel", _OperatorWorkspaceViewSupportLogic:W("filter_expedition_level") },
 			{ "resource.gold", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_gold") },
 			{ "resource.dimension_crystal", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_crystal") },
 			{ "facilityPoints", _PresentationCopyCatalogLogic:Text("ui.facility.points.label") } }
 		self._T.filterChoice = ((self._T.filterChoice or 0) % #choices) + 1
 		local choice = choices[self._T.filterChoice]
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/GridPage/FilterEditor/Field", choice[1])
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/GridPage/FilterEditor/ChooseField", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "filter_change"), choice[2]))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/GridPage/FilterEditor/Field", choice[1])
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/FilterEditor/ChooseField", string.format(_OperatorWorkspaceViewSupportLogic:W("filter_change"), choice[2]))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void MarkFilterOperator()
 		-- Keep the selected comparison visible before applying a condition.
 		for name, value in pairs({ OpGte = "gte", OpLte = "lte", OpBetween = "between" }) do
-			_OperatorWorkspaceViewSupportLogic:MarkButton(self, "PageHost/GridPage/FilterEditor/" .. name, self.FilterOp == value)
+			_OperatorWorkspaceViewSupportLogic:MarkButton("PageHost/GridPage/FilterEditor/" .. name, self.FilterOp == value)
 		end
 	end
 
@@ -1645,7 +1675,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void ReadRestriction()
 		-- Read current rules without applying the form's draft.
 		if self.PageId ~= "RESTRICT_EDIT" or self.ProfileCode == "" then return end
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.restrictionTarget = self.ProfileCode
 		self._T.restrictionRequest = "restriction-read-" .. _UtilLogic:NewGuid()
@@ -1657,11 +1687,11 @@ script OperatorWorkspaceUILogic extends Logic
 	method void ShowExportPart(table report)
 		-- Keep the complete server part copyable; expose every part through paging.
 		self._T.exportPart = report
-		_OperatorWorkspaceViewSupportLogic:SetInput(self, "PageHost/ExportPage/Data", _HttpService:JSONEncode(report))
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ExportPage/Info", string.format(_OperatorWorkspaceViewSupportLogic:W(self, "export_part_info"), self.ProfileCode,
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ExportPage/Data", _HttpService:JSONEncode(report))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ExportPage/Info", string.format(_OperatorWorkspaceViewSupportLogic:W("export_part_info"), self.ProfileCode,
 			tostring(report.page), tostring(report.total)))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ExportPage/Prev", (tonumber(report.page) or 1) > 1)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ExportPage/Next", (tonumber(report.page) or 1) < (tonumber(report.total) or 1))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ExportPage/Prev", (tonumber(report.page) or 1) > 1)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ExportPage/Next", (tonumber(report.page) or 1) < (tonumber(report.total) or 1))
 		log("DE-OPS EXPORT_PART page=" .. tostring(report.page) .. " total=" .. tostring(report.total))
 	end
 
@@ -1673,7 +1703,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if _UtilLogic.ElapsedSeconds < (self._T.exportNextAllowed or 0) then return end
 		local page = (tonumber(part.page) or 1) + direction
 		if page < 1 or page > (tonumber(part.total) or 1) then return end
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.exportRequest = "export-part-" .. _UtilLogic:NewGuid()
 		self._T.exportRequestAge = 0
@@ -1688,11 +1718,11 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId ~= "OPERATION_RESULT" or (self._T.operationId or "") == "" then return end
 		if self._T.resultEffect ~= "WAITING_TARGET" and self._T.resultEffect ~= "READY" then return end
 		if (self._T.cancelRequest or "") ~= "" then return end
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.cancelRequest = "cancel-" .. _UtilLogic:NewGuid()
 		_GameRequestBridgeFeatureLogic:RequestCancelOperatorOperation(bridge, self._T.operationId,
-			_OperatorWorkspaceViewSupportLogic:W(self, "cancel_pending_reason"), self._T.cancelRequest)
+			_OperatorWorkspaceViewSupportLogic:W("cancel_pending_reason"), self._T.cancelRequest)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1702,16 +1732,16 @@ script OperatorWorkspaceUILogic extends Logic
 		local pending = state == "READY" or state == "WAITING_TARGET"
 		local uncertain = state == "EXECUTION_RESERVED" or state == "UNKNOWN" or state == "EFFECT_COMMITTED_AUDIT_PENDING"
 		self._T.operationResumeVisible = (self._T.operationId or "") ~= "" and (pending or uncertain)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/CancelPending", pending)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled(self, "PageHost/ResultPage/BulkRun", self._T.operationResumeVisible)
-		_OperatorWorkspaceViewSupportLogic:SetText(self, "PageHost/ResultPage/BulkRun", _OperatorWorkspaceViewSupportLogic:W(self, pending and "resume_pending" or "check_receipt"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/CancelPending", pending)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/BulkRun", self._T.operationResumeVisible)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/BulkRun", _OperatorWorkspaceViewSupportLogic:W(pending and "resume_pending" or "check_receipt"))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResumeOperation()
 		-- Uncertain jobs only reconcile receipts; the server never repeats their effect.
 		if self.PageId ~= "OPERATION_RESULT" or self._T.operationResumeVisible ~= true or (self._T.resumeRequest or "") ~= "" then return end
-		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge(self)
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.resumeRequest = "resume-" .. _UtilLogic:NewGuid()
 		_GameRequestBridgeFeatureLogic:RequestResumeOperatorOperation(bridge, self._T.operationId, self._T.resumeRequest)

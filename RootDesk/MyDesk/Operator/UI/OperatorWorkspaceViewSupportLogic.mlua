@@ -1,42 +1,48 @@
-﻿@Logic
+@Logic
 script OperatorWorkspaceViewSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method Entity Control(OperatorWorkspaceUILogic view, string path)
-		return _OperationsAdminUILogic:Control(path)
+	method Entity Control(string path)
+		-- Resolves an operator window control by path without naming an upper facade.
+		return _EntityService:GetEntityByPath("/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/" .. path)
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method string W(OperatorWorkspaceUILogic view, string key)
-		return _OperationsAdminUILogic:Copy("workspace." .. key)
+	method string W(string key)
+		-- Localizes a workspace copy key without naming an upper facade.
+		return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.workspace." .. key)
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method GameRequestBridgeComponent Bridge(OperatorWorkspaceUILogic view)
+	method GameRequestBridgeComponent Bridge()
+		-- Returns the authorized request bridge on the local player.
 		local player = _UserService.LocalPlayer
 		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void SetText(OperatorWorkspaceUILogic view, string path, string value)
-		local entity = self:Control(view, path)
+	method void SetText(string path, string value)
+		-- Sets a control's text when present.
+		local entity = self:Control(path)
 		if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = value or "" end
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void SetEnabled(OperatorWorkspaceUILogic view, string path, boolean enabled)
-		local entity = self:Control(view, path)
+	method void SetEnabled(string path, boolean enabled)
+		-- Enables or disables a control when present.
+		local entity = self:Control(path)
 		if isvalid(entity) then entity.Enable = enabled end
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void MarkButton(OperatorWorkspaceUILogic view, string path, boolean selected)
-		local entity = self:Control(view, path)
+	method void MarkButton(string path, boolean selected)
+		-- Swaps a nav button sprite between the selected and available states.
+		local entity = self:Control(path)
 		if isvalid(entity) and entity.SpriteGUIRendererComponent ~= nil then
 				entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
 					selected and "UI.NAV_BUTTON.SELECTED" or "UI.NAV_BUTTON.AVAILABLE"))
@@ -45,14 +51,14 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void EnsureGridRows(OperatorWorkspaceUILogic view)
+	method void EnsureGridRows(integer visibleRows)
 		-- The authored file keeps one row template; recreate the fixed five-row window
 		-- with the legacy names before click wiring and grid rendering.
-		local host = self:Control(view, "PageHost/GridPage")
+		local host = self:Control("PageHost/GridPage")
 		if not isvalid(host) then return end
 		local template = host:GetChildByName("RowTemplate", false)
 		if not isvalid(template) then return end
-		for index = 1, view.VisibleRows do
+		for index = 1, visibleRows do
 			local name = "Row" .. tostring(index)
 			local row = host:GetChildByName(name, false)
 			if not isvalid(row) then row = template:Clone(name) end
@@ -64,16 +70,16 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void EnsureChromeOrder(OperatorWorkspaceUILogic view)
+	method void EnsureChromeOrder()
 		-- Maker can append imported decorations after existing buttons. Restore paint order on every visit.
 		for _, name in ipairs({ "Sidebar", "OpsHeader" }) do
-			local entity = self:Control(view, name)
+			local entity = self:Control(name)
 			if isvalid(entity) and entity.UITransformComponent ~= nil then
 				_UILogic:SetSiblingIndex(entity.UITransformComponent, 1)
 			end
 		end
 		for _, name in ipairs({ "OpsTitle", "OpsEnv", "OpsActor", "BackButton", "NavAccounts", "NavCases", "NavEvents", "NavMail", "NavAudit", "NavTools", "CloseButton", "ConfirmPopup" }) do
-			local entity = self:Control(view, name)
+			local entity = self:Control(name)
 			if isvalid(entity) and entity.UITransformComponent ~= nil then
 				_UILogic:SetSiblingIndex(entity.UITransformComponent, 1000000)
 			end
@@ -82,119 +88,114 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method void PlaceGrid(OperatorWorkspaceUILogic view, boolean account)
+	method void PlaceGrid(string pageId, integer visibleRows, boolean account)
+		-- Positions grid headers and rows for the current page density.
 		local columns = { { "HeadCode", -581 }, { "HeadName", -343 }, { "HeadLevel", -148 }, { "HeadGold", -3 }, { "HeadCrystal", 178 }, { "HeadToken", 345 }, { "HeadMembers", 476 }, { "HeadState", 612 } }
-		local compact = not account and view.PageId ~= "ACCOUNTS" and view.PageId ~= "AUDIT"
+		local compact = not account and pageId ~= "ACCOUNTS" and pageId ~= "AUDIT"
 		local headY = compact and 250 or 146
 		local rowStart = compact and 180 or 82
 		for _, column in ipairs(columns) do
-			local head = self:Control(view, "PageHost/GridPage/" .. column[1])
+			local head = self:Control("PageHost/GridPage/" .. column[1])
 			if isvalid(head) and head.UITransformComponent ~= nil then head.UITransformComponent.anchoredPosition = Vector2(column[2], headY) end
 		end
-		for index = 1, view.VisibleRows do
-			local row = self:Control(view, "PageHost/GridPage/Row" .. tostring(index))
+		for index = 1, visibleRows do
+			local row = self:Control("PageHost/GridPage/Row" .. tostring(index))
 			if isvalid(row) and row.UITransformComponent ~= nil then row.UITransformComponent.anchoredPosition = Vector2(0, rowStart - (index - 1) * 70) end
 		end
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void ApplyHeaders(OperatorWorkspaceUILogic view, string pageId)
+	method void ApplyHeaders(string pageId)
+		-- Fills the eight grid header cells for the current page.
 		local heads = { "", "", "", "", "", "", "", "" }
-		if pageId == "CASE_LIST" then heads = { self:W(view, "head_case_id"), self:W(view, "head_title"), self:W(view, "head_kind"), self:W(view, "head_status"), self:W(view, "head_severity"), self:W(view, "head_assignee"), self:W(view, "head_version"), "" }
-		elseif pageId == "CASE_FIELDS" then heads = { "", self:W(view, "head_field"), "", "", "", "", "", self:W(view, "head_edit") }
-		elseif pageId == "ACCOUNTS" or pageId == "ACCOUNT_OVERVIEW" then heads = { self:W(view, "head_profile_code"), self:W(view, "head_expedition_name"), self:W(view, "head_level"), self:W(view, "head_meso"), self:W(view, "head_crystal"), self:W(view, "head_token"), self:W(view, "head_members"), self:W(view, "head_status") }
-		elseif pageId == "ACCOUNT_RESOURCES" then heads = { "", self:W(view, "head_name"), self:W(view, "head_owned"), "", "", "", "", self:W(view, "head_kind") }
-		elseif pageId == "ACCOUNT_CHARACTERS" then heads = { self:W(view, "head_member_id"), self:W(view, "head_name"), self:W(view, "head_level"), self:W(view, "head_role"), self:W(view, "head_grade"), self:W(view, "head_potential"), self:W(view, "head_exp"), self:W(view, "head_status") }
-		elseif pageId == "ACCOUNT_EQUIPMENT" then heads = { self:W(view, "head_equipment_id"), self:W(view, "head_name"), self:W(view, "head_enhance"), self:W(view, "head_lock"), "", "", "", self:W(view, "head_status") }
-		elseif pageId == "ACCOUNT_STACKABLES" then heads = { self:W(view, "head_item_id"), self:W(view, "head_name"), self:W(view, "head_quantity"), "", "", "", "", self:W(view, "head_kind") }
-		elseif pageId == "ACCOUNT_INSTRUCTORS" or pageId == "ACCOUNT_FACILITIES" or pageId == "ACCOUNT_MAIL" then heads = { "ID", self:W(view, "head_name"), self:W(view, "head_quantity_level"), "", "", "", "", self:W(view, "head_status") }
-		elseif pageId == "AUDIT" then heads = { self:W(view, "head_operation_id"), self:W(view, "head_action"), self:W(view, "head_result"), "", "", "", "", self:W(view, "head_status") }
-		elseif pageId == "EVENTS" then heads = { self:W(view, "head_event_id"), self:W(view, "head_name"), self:W(view, "head_status"), "", "", "", "", self:W(view, "head_enabled") }
-		elseif pageId == "ANNOUNCEMENTS" then heads = { self:W(view, "head_notice_id"), self:W(view, "head_content"), self:W(view, "head_priority"), "", "", "", "", self:W(view, "head_enabled") }
-		elseif pageId == "FLAGS" then heads = { self:W(view, "head_feature_id"), self:W(view, "head_name"), self:W(view, "head_current_value"), "", "", "", "", self:W(view, "head_category") }
-		elseif pageId == "GLOBAL_MAIL" then heads = { self:W(view, "head_campaign_id"), self:W(view, "head_template"), self:W(view, "head_created_at"), "", "", "", "", self:W(view, "head_status") }
-		elseif pageId == "BULK_JOBS" then heads = { self:W(view, "head_operation_id"), self:W(view, "head_template"), self:W(view, "head_registered_count"), "", "", "", "", self:W(view, "head_status") }
-		elseif pageId == "COMPENSATION_PICK" or pageId == "MAIL_TEMPLATE_PICK" then heads = { self:W(view, "head_template_id"), self:W(view, "head_mail_title"), self:W(view, "head_retention_days"), "", "", "", "", self:W(view, "head_sender") } end
+		if pageId == "CASE_LIST" then heads = { self:W("head_case_id"), self:W("head_title"), self:W("head_kind"), self:W("head_status"), self:W("head_severity"), self:W("head_assignee"), self:W("head_version"), "" }
+		elseif pageId == "CASE_FIELDS" then heads = { "", self:W("head_field"), "", "", "", "", "", self:W("head_edit") }
+		elseif pageId == "ACCOUNTS" or pageId == "ACCOUNT_OVERVIEW" then heads = { self:W("head_profile_code"), self:W("head_expedition_name"), self:W("head_level"), self:W("head_meso"), self:W("head_crystal"), self:W("head_token"), self:W("head_members"), self:W("head_status") }
+		elseif pageId == "ACCOUNT_RESOURCES" then heads = { "", self:W("head_name"), self:W("head_owned"), "", "", "", "", self:W("head_kind") }
+		elseif pageId == "ACCOUNT_CHARACTERS" then heads = { self:W("head_member_id"), self:W("head_name"), self:W("head_level"), self:W("head_role"), self:W("head_grade"), self:W("head_potential"), self:W("head_exp"), self:W("head_status") }
+		elseif pageId == "ACCOUNT_EQUIPMENT" then heads = { self:W("head_equipment_id"), self:W("head_name"), self:W("head_enhance"), self:W("head_lock"), "", "", "", self:W("head_status") }
+		elseif pageId == "ACCOUNT_STACKABLES" then heads = { self:W("head_item_id"), self:W("head_name"), self:W("head_quantity"), "", "", "", "", self:W("head_kind") }
+		elseif pageId == "ACCOUNT_INSTRUCTORS" or pageId == "ACCOUNT_FACILITIES" or pageId == "ACCOUNT_MAIL" then heads = { "ID", self:W("head_name"), self:W("head_quantity_level"), "", "", "", "", self:W("head_status") }
+		elseif pageId == "AUDIT" then heads = { self:W("head_operation_id"), self:W("head_action"), self:W("head_result"), "", "", "", "", self:W("head_status") }
+		elseif pageId == "EVENTS" then heads = { self:W("head_event_id"), self:W("head_name"), self:W("head_status"), "", "", "", "", self:W("head_enabled") }
+		elseif pageId == "ANNOUNCEMENTS" then heads = { self:W("head_notice_id"), self:W("head_content"), self:W("head_priority"), "", "", "", "", self:W("head_enabled") }
+		elseif pageId == "FLAGS" then heads = { self:W("head_feature_id"), self:W("head_name"), self:W("head_current_value"), "", "", "", "", self:W("head_category") }
+		elseif pageId == "GLOBAL_MAIL" then heads = { self:W("head_campaign_id"), self:W("head_template"), self:W("head_created_at"), "", "", "", "", self:W("head_status") }
+		elseif pageId == "BULK_JOBS" then heads = { self:W("head_operation_id"), self:W("head_template"), self:W("head_registered_count"), "", "", "", "", self:W("head_status") }
+		elseif pageId == "COMPENSATION_PICK" or pageId == "MAIL_TEMPLATE_PICK" then heads = { self:W("head_template_id"), self:W("head_mail_title"), self:W("head_retention_days"), "", "", "", "", self:W("head_sender") } end
 		local names = { "HeadCode", "HeadName", "HeadLevel", "HeadGold", "HeadCrystal", "HeadToken", "HeadMembers", "HeadState" }
-		for index, name in ipairs(names) do self:SetText(view, "PageHost/GridPage/" .. name, heads[index] or "") end
+		for index, name in ipairs(names) do self:SetText("PageHost/GridPage/" .. name, heads[index] or "") end
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void ApplySections(OperatorWorkspaceUILogic view)
-		local labels = { self:W(view, "section_summary"), self:W(view, "section_resources"), self:W(view, "section_members"), self:W(view, "section_instructors"),
-			self:W(view, "section_equipment"), self:W(view, "section_items"), self:W(view, "section_facilities"), self:W(view, "section_mail"), self:W(view, "section_restrictions"), self:W(view, "section_audit") }
+	method void ApplySections(string section)
+		-- Labels and highlights the ten account section buttons.
+		local labels = { self:W("section_summary"), self:W("section_resources"), self:W("section_members"), self:W("section_instructors"),
+			self:W("section_equipment"), self:W("section_items"), self:W("section_facilities"), self:W("section_mail"), self:W("section_restrictions"), self:W("section_audit") }
 		local sections = { "summary", "resources", "characters", "instructors", "equipment", "stackables", "facilities", "mail", "restrictions", "audit" }
 		for index = 0, 9 do
-			self:SetText(view, "PageHost/GridPage/Section" .. tostring(index), labels[index + 1])
-			self:MarkButton(view, "PageHost/GridPage/Section" .. tostring(index), sections[index + 1] == view.Section)
+			self:SetText("PageHost/GridPage/Section" .. tostring(index), labels[index + 1])
+			self:MarkButton("PageHost/GridPage/Section" .. tostring(index), sections[index + 1] == section)
 		end
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void ApplyToolLabels(OperatorWorkspaceUILogic view, string pageId)
+	method void ApplyToolLabels(string pageId)
+		-- Labels the tools page for the ops or testing variant.
 		local testing = pageId == "TEST_TOOLS"
 		local names = { "Events", "Notices", "NoticeNow", "Flags", "GlobalMail", "Tests", "Roles", "Console" }
-		local labels = testing and { self:W(view, "tool_intro"), self:W(view, "tool_tutorial"), self:W(view, "tool_invasion"), self:W(view, "tool_league_ticket"), self:W(view, "tool_reload_catalog"), self:W(view, "tool_settings") }
-			or { self:W(view, "tool_flags"), self:W(view, "tool_roles"), self:W(view, "tool_tests"), self:W(view, "tool_console"), self:W(view, "tool_cases"), self:W(view, "tool_export") }
+		local labels = testing and { self:W("tool_intro"), self:W("tool_tutorial"), self:W("tool_invasion"), self:W("tool_league_ticket"), self:W("tool_reload_catalog"), self:W("tool_settings") }
+			or { self:W("tool_flags"), self:W("tool_roles"), self:W("tool_tests"), self:W("tool_console"), self:W("tool_cases"), self:W("tool_export") }
 		for index, name in ipairs(names) do
-			self:SetEnabled(view, "PageHost/ToolsPage/" .. name, labels[index] ~= nil)
-			self:SetText(view, "PageHost/ToolsPage/" .. name, labels[index] or "")
+			self:SetEnabled("PageHost/ToolsPage/" .. name, labels[index] ~= nil)
+			self:SetText("PageHost/ToolsPage/" .. name, labels[index] or "")
 		end
-		self:SetText(view, "PageHost/ToolsPage/Hint", self:W(view, testing and "tool_hint_testing" or "tool_hint_ops"))
+		self:SetText("PageHost/ToolsPage/Hint", self:W(testing and "tool_hint_testing" or "tool_hint_ops"))
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method string Reason(OperatorWorkspaceUILogic view, string code)
-		if code == "RATE_LIMITED" then return self:W(view, "reason_rate_limited") end
-		if code == "CASE_REQUIRED" then return self:W(view, "reason_case_required") end
-		if code == "RESOLUTION_REQUIRED" then return self:W(view, "reason_resolution_required") end
-		if code == "CASE_REVISION_CONFLICT" then return self:W(view, "reason_case_revision_conflict") end
-		if code == "GENERAL_MAIL_DISABLED" then return self:W(view, "reason_general_mail_disabled") end
-		if code == "FEATURE_DISABLED" then return self:W(view, "reason_feature_disabled") end
-		if code == "PREVIEW_REQUIRED" then return self:W(view, "reason_preview_required") end
-		if code == "TARGET_ABSENT" then return self:W(view, "reason_target_absent") end
-		if code == "INSUFFICIENT_AVAILABLE" then return self:W(view, "reason_insufficient_available") end
-		if code == "FORBIDDEN" or code == "CAPABILITY_FORBIDDEN" then return self:W(view, "reason_forbidden") end
-		if code == "ARGUMENT_INVALID" then return self:W(view, "reason_argument_invalid") end
+	method string Reason(string code)
+		-- Maps a server result code to localized operator copy.
+		if code == "RATE_LIMITED" then return self:W("reason_rate_limited") end
+		if code == "CASE_REQUIRED" then return self:W("reason_case_required") end
+		if code == "RESOLUTION_REQUIRED" then return self:W("reason_resolution_required") end
+		if code == "CASE_REVISION_CONFLICT" then return self:W("reason_case_revision_conflict") end
+		if code == "GENERAL_MAIL_DISABLED" then return self:W("reason_general_mail_disabled") end
+		if code == "FEATURE_DISABLED" then return self:W("reason_feature_disabled") end
+		if code == "PREVIEW_REQUIRED" then return self:W("reason_preview_required") end
+		if code == "TARGET_ABSENT" then return self:W("reason_target_absent") end
+		if code == "INSUFFICIENT_AVAILABLE" then return self:W("reason_insufficient_available") end
+		if code == "FORBIDDEN" or code == "CAPABILITY_FORBIDDEN" then return self:W("reason_forbidden") end
+		if code == "ARGUMENT_INVALID" then return self:W("reason_argument_invalid") end
 		if code == nil or code == "" or code == "OK" then return "" end
-		return string.format(self:W(view, "reason_generic"), tostring(code))
+		return string.format(self:W("reason_generic"), tostring(code))
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method string Input(OperatorWorkspaceUILogic view, string path)
-		local entity = self:Control(view, path)
+	method string Input(string path)
+		-- Returns a control's current input text, or empty when absent.
+		local entity = self:Control(path)
 		if not isvalid(entity) or entity.TextGUIRendererInputComponent == nil then return "" end
 		return entity.TextGUIRendererInputComponent.Text or ""
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void SetInput(OperatorWorkspaceUILogic view, string path, string value)
-		local entity = self:Control(view, path)
+	method void SetInput(string path, string value)
+		-- Sets a control's input text when present.
+		local entity = self:Control(path)
 		if isvalid(entity) and entity.TextGUIRendererInputComponent ~= nil then entity.TextGUIRendererInputComponent.Text = value or "" end
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method boolean GridRequestPending(OperatorWorkspaceUILogic view)
-		local pending = false
-		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.IsRequestPending ~= nil then
-			pending = _OperatorPlayerManagementUILogic:IsRequestPending()
-		else
-			local view = _OperatorPlayerManagementUILogic
-			pending = view.ListRequestId ~= "" or view.DetailRequestId ~= "" or view.AuditRequestId ~= ""
-		end
-		return pending or (view._T.caseListRequest ~= nil and view._T.caseListRequest ~= "") or (view._T.bulkListRequest ~= nil and view._T.bulkListRequest ~= "")
-	end
-
-
-	@ExecSpace("ClientOnly")
-	method table ResourceRows(OperatorWorkspaceUILogic view, table summary)
+	method table ResourceRows(table summary)
+		-- Projects a resource summary into the fixed wallet rows.
 		local rows = {}
 		local resources = type(summary.resources) == "table" and summary.resources or summary
 		local wallet = type(resources.wallet) == "table" and resources.wallet or {}
@@ -207,21 +208,21 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method table DetailCells(OperatorWorkspaceUILogic view, table row)
+	method table DetailCells(string pageId, table row)
+		-- Projects a detail row into the eight grid cells for the current page.
 		local function cell(value)
 			if value == nil then return "" end
 			return tostring(value)
 		end
 		local body = type(row.value) == "table" and row.value or row
-		local pageId = view.PageId
 		local cells = { "", "", "", "", "", "", "", "" }
 		if pageId == "CASE_LIST" then
-			return { cell(row.id), cell(row.title), self:CaseLabel(view, cell(row.kind)), self:CaseLabel(view, cell(row.status)), self:CaseLabel(view, cell(row.severity)), cell(row.assignee), cell(row.revision), "" }
-		elseif pageId == "CASE_FIELDS" then return { "", cell(row.label), "", "", "", "", "", self:W(view, "open") }
+			return { cell(row.id), cell(row.title), self:CaseLabel(cell(row.kind)), self:CaseLabel(cell(row.status)), self:CaseLabel(cell(row.severity)), cell(row.assignee), cell(row.revision), "" }
+		elseif pageId == "CASE_FIELDS" then return { "", cell(row.label), "", "", "", "", "", self:W("open") }
 		elseif pageId == "ACCOUNT_RESOURCES" then
 			local kind = cell(body.kind)
 			if kind == "GOLD" then kind = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_gold")
-			elseif kind == "WALLET" then kind = self:W(view, "wallet") end
+			elseif kind == "WALLET" then kind = self:W("wallet") end
 			cells[2] = cell(body.name)
 			cells[3] = cell(body.quantity)
 			cells[8] = kind
@@ -230,16 +231,16 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 			cells[2] = cell(body.displayName or body.baseName)
 			if cells[2] == "" then cells[2] = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.name_unavailable") end
 			cells[3] = cell(body.level)
-			cells[4] = self:RoleName(view, cell(body.roleTag))
+			cells[4] = self:RoleName(cell(body.roleTag))
 			cells[5] = cell(body.uniqueSkillGrade or body.grade)
 			cells[6] = cell(body.potential)
 			cells[7] = cell(body.exp)
-			cells[8] = self:W(view, body.retired == true and "status_retired" or "status_active")
+			cells[8] = self:W(body.retired == true and "status_retired" or "status_active")
 		elseif pageId == "ACCOUNT_EQUIPMENT" then
 			cells[1] = cell(body.instanceId or row.id)
 			cells[2] = cell(body.displayName or body.name or body.templateId)
 			cells[3] = cell(body.enhanceLevel or body.enhance)
-			cells[4] = body.locked == true and self:W(view, "status_locked") or ""
+			cells[4] = body.locked == true and self:W("status_locked") or ""
 			cells[8] = cell(body.effectState or body.equipped)
 		elseif pageId == "ACCOUNT_STACKABLES" then
 			cells[1] = cell(body.templateId or row.id)
@@ -249,28 +250,28 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		elseif pageId == "EVENTS" then
 			cells[1] = cell(body.eventId)
 			cells[2] = cell(body.eventId)
-			cells[3] = self:EventStatus(view, math.floor(tonumber(body.status) or 0))
-			cells[8] = self:W(view, body.enabled == true and "status_enabled" or "status_disabled")
+			cells[3] = self:EventStatus(math.floor(tonumber(body.status) or 0))
+			cells[8] = self:W(body.enabled == true and "status_enabled" or "status_disabled")
 		elseif pageId == "ANNOUNCEMENTS" then
 			cells[1] = cell(body.messageId)
 			cells[2] = cell(body.message)
 			cells[3] = cell(body.priority)
-			cells[8] = self:W(view, body.enabled == true and "status_enabled" or "status_disabled")
+			cells[8] = self:W(body.enabled == true and "status_enabled" or "status_disabled")
 		elseif pageId == "FLAGS" then
 			cells[1] = cell(body.flagId)
-			cells[2] = self:FlagName(view, cell(body.flagId))
+			cells[2] = self:FlagName(cell(body.flagId))
 			cells[3] = cell(body.value)
-			cells[8] = self:W(view, body.clientSync == true and "client_visible" or "server_only")
+			cells[8] = self:W(body.clientSync == true and "client_visible" or "server_only")
 		elseif pageId == "GLOBAL_MAIL" then
 			cells[1] = cell(body.campaignId)
 			cells[2] = cell(body.templateId)
 			cells[3] = cell(body.createdAtUtcMs)
-			cells[8] = self:W(view, body.revoked == true and "status_revoked" or "status_registered")
+			cells[8] = self:W(body.revoked == true and "status_revoked" or "status_registered")
 		elseif pageId == "BULK_JOBS" then
 			cells[1] = cell(body.id)
 			cells[2] = cell(body.templateId)
 			cells[3] = cell((body.counts or {}).QUEUED or 0)
-			cells[8] = self:W(view, body.status == "COMPLETE" and "bulk_complete" or body.status == "PAUSED" and "bulk_paused" or "bulk_ready")
+			cells[8] = self:W(body.status == "COMPLETE" and "bulk_complete" or body.status == "PAUSED" and "bulk_paused" or "bulk_ready")
 		elseif pageId == "COMPENSATION_PICK" or pageId == "MAIL_TEMPLATE_PICK" then
 			cells[1] = cell(body.templateId)
 			cells[2] = cell(body.title)
@@ -294,93 +295,81 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method string RoleName(OperatorWorkspaceUILogic view, string roleTag)
-		if roleTag == "FRONTLINE" then return self:W(view, "role_frontline") end
-		if roleTag == "MAGE" then return self:W(view, "role_mage") end
-		if roleTag == "SCOUT" then return self:W(view, "role_scout") end
-		if roleTag == "RANGER" then return self:W(view, "role_ranger") end
-		if roleTag == "HEALER" then return self:W(view, "role_healer") end
-		if roleTag == "SUPPORT" then return self:W(view, "role_support") end
+	method string RoleName(string roleTag)
+		-- Localizes a squad role tag.
+		if roleTag == "FRONTLINE" then return self:W("role_frontline") end
+		if roleTag == "MAGE" then return self:W("role_mage") end
+		if roleTag == "SCOUT" then return self:W("role_scout") end
+		if roleTag == "RANGER" then return self:W("role_ranger") end
+		if roleTag == "HEALER" then return self:W("role_healer") end
+		if roleTag == "SUPPORT" then return self:W("role_support") end
 		return roleTag
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method string EventStatus(OperatorWorkspaceUILogic view, integer status)
-		if status == 1 then return self:W(view, "event_before") end
-		if status == 2 then return self:W(view, "event_preview") end
-		if status == 3 then return self:W(view, "event_running") end
-		if status == 4 then return self:W(view, "event_grace") end
-		if status == 5 then return self:W(view, "event_ended") end
-		return string.format(self:W(view, "event_status"), tostring(status))
+	method string EventStatus(integer status)
+		-- Localizes an event lifecycle status code.
+		if status == 1 then return self:W("event_before") end
+		if status == 2 then return self:W("event_preview") end
+		if status == 3 then return self:W("event_running") end
+		if status == 4 then return self:W("event_grace") end
+		if status == 5 then return self:W("event_ended") end
+		return string.format(self:W("event_status"), tostring(status))
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method string FlagName(OperatorWorkspaceUILogic view, string flagId)
-		if flagId == "OPERATOR_CONSOLE_ENABLED" then return self:W(view, "flag_operator_console") end
-		if flagId == "OPERATOR_PLAYER_DIRECTORY_ENABLED" then return self:W(view, "flag_player_directory") end
-		if flagId == "OPERATOR_ASSET_RECLAIM_ENABLED" then return self:W(view, "flag_asset_reclaim") end
-		if flagId == "OPERATOR_EQUIPMENT_RECLAIM_ENABLED" then return self:W(view, "flag_equipment_reclaim") end
-		if flagId == "OPERATOR_EQUIPPED_RECLAIM_ENABLED" then return self:W(view, "flag_equipped_reclaim") end
-		if flagId == "OPERATOR_COMPENSATION_MAIL_ENABLED" then return self:W(view, "flag_compensation_mail") end
-		if flagId == "OPERATOR_RESERVED_ACTION_ENABLED" then return self:W(view, "flag_reserved_action") end
-		if flagId == "LIVEOPS_ENABLED" then return self:W(view, "flag_liveops") end
-		if flagId == "EVENT_BOARD_ENABLED" then return self:W(view, "flag_event_board") end
-		if flagId == "GM_MESSAGE_ENABLED" then return self:W(view, "flag_gm_message") end
-		if flagId == "OBJECTIVES_ENABLED" then return self:W(view, "flag_objectives") end
-		if flagId == "GENERAL_MAIL_ENABLED" then return self:W(view, "flag_general_mail") end
-		if flagId == "DIALOG_ENABLED" then return self:W(view, "flag_dialog") end
+	method string FlagName(string flagId)
+		-- Localizes an operational flag id.
+		if flagId == "OPERATOR_CONSOLE_ENABLED" then return self:W("flag_operator_console") end
+		if flagId == "OPERATOR_PLAYER_DIRECTORY_ENABLED" then return self:W("flag_player_directory") end
+		if flagId == "OPERATOR_ASSET_RECLAIM_ENABLED" then return self:W("flag_asset_reclaim") end
+		if flagId == "OPERATOR_EQUIPMENT_RECLAIM_ENABLED" then return self:W("flag_equipment_reclaim") end
+		if flagId == "OPERATOR_EQUIPPED_RECLAIM_ENABLED" then return self:W("flag_equipped_reclaim") end
+		if flagId == "OPERATOR_COMPENSATION_MAIL_ENABLED" then return self:W("flag_compensation_mail") end
+		if flagId == "OPERATOR_RESERVED_ACTION_ENABLED" then return self:W("flag_reserved_action") end
+		if flagId == "LIVEOPS_ENABLED" then return self:W("flag_liveops") end
+		if flagId == "EVENT_BOARD_ENABLED" then return self:W("flag_event_board") end
+		if flagId == "GM_MESSAGE_ENABLED" then return self:W("flag_gm_message") end
+		if flagId == "OBJECTIVES_ENABLED" then return self:W("flag_objectives") end
+		if flagId == "GENERAL_MAIL_ENABLED" then return self:W("flag_general_mail") end
+		if flagId == "DIALOG_ENABLED" then return self:W("flag_dialog") end
 		return flagId
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method string ReadableRow(OperatorWorkspaceUILogic view, table row)
-		local cells = self:DetailCells(view, row)
+	method string ReadableRow(string pageId, table row)
+		-- Formats a row's four visible cells for a result body under the current page layout.
+		local cells = self:DetailCells(pageId, row)
 		return cells[2] .. "\n" .. cells[1] .. "\n" .. cells[3] .. "\n" .. cells[8]
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void SetFieldLabels(OperatorWorkspaceUILogic view, string quantity, string reason, string caseLabel)
-		self:SetText(view, "PageHost/ActionPage/TemplatePicker", self:W(view, "template_select"))
-		self:SetText(view, "PageHost/ActionPage/QuantityLabel", quantity)
-		self:SetText(view, "PageHost/ActionPage/ReasonLabel", reason)
-		self:SetText(view, "PageHost/ActionPage/CaseLabel", caseLabel)
-		self:SetText(view, "PageHost/ActionPage/ErrorText", "")
+	method void SetFieldLabels(string quantity, string reason, string caseLabel)
+		-- Labels and enables the shared action-page fields.
+		self:SetText("PageHost/ActionPage/TemplatePicker", self:W("template_select"))
+		self:SetText("PageHost/ActionPage/QuantityLabel", quantity)
+		self:SetText("PageHost/ActionPage/ReasonLabel", reason)
+		self:SetText("PageHost/ActionPage/CaseLabel", caseLabel)
+		self:SetText("PageHost/ActionPage/ErrorText", "")
 		for _, name in ipairs({ "Quantity", "QuantityLabel", "Reason", "ReasonLabel", "CaseId", "CaseLabel", "ReviewButton" }) do
-			self:SetEnabled(view, "PageHost/ActionPage/" .. name, true)
+			self:SetEnabled("PageHost/ActionPage/" .. name, true)
 		end
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method string CaseLabel(OperatorWorkspaceUILogic view, string value)
+	method string CaseLabel(string value)
 		-- Keeps stored enum keys out of the operator's field selection.
-		local labels = { INQUIRY = self:W(view, "case_kind_inquiry"), INCIDENT = self:W(view, "case_kind_incident"),
-			RELEASE = self:W(view, "case_kind_release"), APPEAL = self:W(view, "case_kind_appeal"),
-			OPEN = self:W(view, "case_status_open"), INVESTIGATING = self:W(view, "case_status_investigating"),
-			MITIGATED = self:W(view, "case_status_mitigated"), RESOLVED = self:W(view, "case_status_resolved"), CLOSED = self:W(view, "case_status_closed"),
-			NORMAL = self:W(view, "case_severity_normal"), HIGH = self:W(view, "case_severity_high"), CRITICAL = self:W(view, "case_severity_critical") }
+		local labels = { INQUIRY = self:W("case_kind_inquiry"), INCIDENT = self:W("case_kind_incident"),
+			RELEASE = self:W("case_kind_release"), APPEAL = self:W("case_kind_appeal"),
+			OPEN = self:W("case_status_open"), INVESTIGATING = self:W("case_status_investigating"),
+			MITIGATED = self:W("case_status_mitigated"), RESOLVED = self:W("case_status_resolved"), CLOSED = self:W("case_status_closed"),
+			NORMAL = self:W("case_severity_normal"), HIGH = self:W("case_severity_high"), CRITICAL = self:W("case_severity_critical") }
 		return labels[value] or value
-	end
-
-
-	@ExecSpace("ClientOnly")
-	method void ClearApproval(OperatorWorkspaceUILogic view)
-		-- A reviewed server plan authorizes one draft, not the next form using these controls.
-		view._T.previewId = ""
-		view._T.highRisk = false
-		view._T.approvedKind = ""
-		view._T.approvedTarget = ""
-		view._T.mailRequest = ""
-		view._T.restorePreviewRequest = ""
-		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.ClearApproval ~= nil then
-			_OperatorPlayerManagementUILogic:ClearApproval()
-		else
-			_OperatorPlayerManagementUILogic.PreviewRequestId = ""
-		end
 	end
 
 

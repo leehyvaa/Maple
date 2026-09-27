@@ -228,6 +228,56 @@ script OperationsAdminUILogic extends Logic
 		self:WireExtra("Intro", "intro")
 		self:WireExtra("Tutorial", "tutorialreset")
 		self:WireExtra("Invasion", "invasion")
+		_OperatorWorkspaceUILogic:Install(self:BuildWorkspaceContext())
+		_OperatorPlayerManagementUILogic:Install(self:BuildPlayerContext())
+	end
+
+	@ExecSpace("ClientOnly")
+	method any BuildWorkspaceContext()
+		-- Builds the context the workspace reads admin state through, so the workspace never names this facade.
+		-- Getters keep state live; handles are stable input components; callbacks reach facade commands.
+		local view = self
+		local context = {}
+		context.GetPendingSupportProfile = function() return view.PendingSupportProfile end
+		context.SetPendingSupportProfile = function(value) view.PendingSupportProfile = value end
+		context.CanInspect = function() return view.CanInspectAccount end
+		context.SelectTab = function(tab) view:SelectTab(tab) end
+		context.OpenCommandConsole = function(draft) view:OpenCommandConsole(draft) end
+		context.RefreshSnapshot = function() view:RefreshSnapshot() end
+		context.GetAdminSnapshot = function() return view.AdminSnapshot end
+		context.NewEntry = function() view:NewEntry() end
+		context.GetAuthorizationRequestId = function() return view.AuthorizationRequestId end
+		context.GetGridRowCount = function() return #view.GridRows end
+		context.GetCurrentTab = function() return view.CurrentTab end
+		context.GetSelectedIndex = function() return view.SelectedIndex end
+		context.KeyInput = self.KeyInput
+		context.ValueInput = self.ValueInput
+		context.UpdateTemplateSummary = function() view:UpdateTemplateSummary() end
+		context.FormatDate = function(utcMs) return view:FormatDate(utcMs) end
+		return context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any BuildPlayerContext()
+		-- Builds the context player management reports through, so it never names this facade or the workspace.
+		-- Getters/setters keep state live; callbacks reach admin copy/status and workspace visit/apply entry points.
+		local view = self
+		local context = {}
+		context.CanInspect = function() return view.CanInspectAccount end
+		context.ScreenEnabled = function() return view.ScreenRoot.Enable end
+		context.SetStatus = function(text) if isvalid(view.StatusText) then view.StatusText.Text = text end end
+		context.Copy = function(key) return view:Copy(key) end
+		context.ParseDate = function(text) return view:ParseDate(text) end
+		context.VisitId = function() return _OperatorWorkspaceUILogic.VisitId end
+		context.ProfileCode = function() return _OperatorWorkspaceUILogic.ProfileCode end
+		context.ApplyList = function(payload, ok, code, visit) _OperatorWorkspaceUILogic:ApplyList(payload, ok, code, visit) end
+		context.ApplyDetail = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyDetail(payload, ok, code) end
+		context.ApplyPreview = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyPreview(payload, ok, code) end
+		context.ApplyCommit = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyCommit(payload, ok, code) end
+		context.ApplyAudit = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyAudit(payload, ok, code) end
+		context.OnSnapshotExpired = function() _OperatorWorkspaceUILogic:OnSnapshotExpired() end
+		context.ResetGrid = function() _OperatorWorkspaceUILogic:ResetGrid() end
+		return context
 	end
 
 	@ExecSpace("ClientOnly")

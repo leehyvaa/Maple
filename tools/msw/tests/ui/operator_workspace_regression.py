@@ -18,15 +18,22 @@ class OperatorWorkspaceTests(unittest.TestCase):
         fixture.setUp()
         self.h = fixture.h
         self.h.load_class("OperatorOperationPresenterLogic")
+        self.h.load_class("OperatorWorkspaceViewSupportLogic")
         read_contract.bind_handlers(self.h, "OperatorWorkspaceUILogic")
         self.h.lua.execute(r'''
             controls = {}
-            admin.Control = function(_, path)
+            local WINDOW = "/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/"
+            local function control(path)
                 if controls[path] == nil then
                     controls[path] = { Enable = true, TextGUIRendererComponent = { Text = "" },
                         TextGUIRendererInputComponent = { Text = "" } }
                 end
                 return controls[path]
+            end
+            admin.Control = function(_, path) return control(path) end
+            _EntityService.GetEntityByPath = function(_, full)
+                if string.sub(full, 1, #WINDOW) == WINDOW then return control(string.sub(full, #WINDOW + 1)) end
+                return control(full)
             end
             function visible_codes()
                 local rows = {}
