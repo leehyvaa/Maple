@@ -9,6 +9,7 @@ native execution keep fullFlowComplete false in both reports.
 """
 from __future__ import annotations
 
+import importlib
 import argparse
 import csv
 import hashlib
@@ -29,11 +30,31 @@ for relative in ("tools/msw", "tools/msw/tests/storage", "tools/msw/tests/explor
 
 from mlua_test_harness import create_harness
 from checkpoint_decode_failure_regression import connect_actual_codec
-import frozen_session_schema_regression as dispatch_fixture
 import login_hook_failure_regression as login_fixture
 import auto_meta_receipt_lifetime_regression as settlement_fixture
 import credit_exploration_cycle_probe as cycle_probe
 from credit_tagged_storage_ports import TaggedUserStoragePort
+
+
+class _RemovedLegacyFixture:
+    """Lazy handle for a regression module deleted with the legacy exploration writer (c29c9abe).
+
+    Codec/cost helpers in this probe stay importable; only the legacy writer measurements that
+    need the old harness fail, with an explicit reason instead of an import-time crash."""
+
+    def __init__(self, module_name):
+        self._module_name = module_name
+
+    def __getattr__(self, name):
+        try:
+            module = importlib.import_module(self._module_name)
+        except ModuleNotFoundError as exc:
+            raise RuntimeError("LEGACY_EXPLORATION_WRITER_REMOVED: " + self._module_name
+                               + " was deleted with the legacy writer; measure EPHEMERAL_RUN_V1 via"
+                               + " tools/msw/probes/stage3_integration_completion_probe.py") from exc
+        return getattr(module, name)
+
+dispatch_fixture = _RemovedLegacyFixture("frozen_session_schema_regression")
 
 GROUPS = ("Get", "Set", "Delete")
 

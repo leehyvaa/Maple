@@ -6,6 +6,7 @@ authored. No existing test methods, Maker, network or production database are ru
 """
 from __future__ import annotations
 
+import importlib
 import argparse
 import csv
 import datetime
@@ -22,9 +23,29 @@ sys.path.insert(0, str(ROOT / "tools/msw/tests/exploration"))
 sys.path.insert(0, str(ROOT / "tools/msw/tests/storage"))
 
 from gameplay_domain_review_combat_range_regression import GameplayDomainReviewCombatLivenessRegression
-import live_auto_checkpoint_regression as live_fixture
-import frozen_session_schema_regression as frozen_fixture
 from checkpoint_decode_failure_regression import connect_actual_codec
+
+
+class _RemovedLegacyFixture:
+    """Lazy handle for a regression module deleted with the legacy exploration writer (c29c9abe).
+
+    Codec/cost helpers in this probe stay importable; only the legacy writer measurements that
+    need the old harness fail, with an explicit reason instead of an import-time crash."""
+
+    def __init__(self, module_name):
+        self._module_name = module_name
+
+    def __getattr__(self, name):
+        try:
+            module = importlib.import_module(self._module_name)
+        except ModuleNotFoundError as exc:
+            raise RuntimeError("LEGACY_EXPLORATION_WRITER_REMOVED: " + self._module_name
+                               + " was deleted with the legacy writer; measure EPHEMERAL_RUN_V1 via"
+                               + " tools/msw/probes/stage3_integration_completion_probe.py") from exc
+        return getattr(module, name)
+
+live_fixture = _RemovedLegacyFixture("live_auto_checkpoint_regression")
+frozen_fixture = _RemovedLegacyFixture("frozen_session_schema_regression")
 
 
 def canonical(value) -> str:

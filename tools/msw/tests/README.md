@@ -107,7 +107,6 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 현재 병행 작업의 `exploration/event_stat_probability_regression.py`, `exploration/injury_v3_regression.py`, `lifecycle/clinic_instant_regression.py`도 기존 구현 그대로 기능 검사에 등록했다. 각각 확률 표시/판정, 저장된 부상 규칙/정산, 치료 비용·원자성·대원 수를 검사하며 명시된 native/gameplay fixture가 있으므로 통과를 실제 Maker 판정으로 확대하지 않는다.
 
-`tooling/credit_connected_dispatch_regression.py`는 실제 출정의 공유 snapshot 조회·NPC 보완·게시와 개인 archive 저장을 실행한다. 계정 도메인과 공유 저장 map을 이어 받고 Get/Set/Delete/ListSorted를 독립 집계한다. 과거 조각의 재구성 archive 비용과 실제 포트 비용을 동시에 더하지 않는다.
 
 `tooling/persistence_candidate_probe_regression.py`는 미채택 저장 표현 조사 도구의 비교 기준을 검사한다. bool과 숫자·키 없음과 null을 구별하고, 배열 변경·250개 결정적 혼합 입력·전투 cue 순서와 미지 필드를 손실 없이 복원하며 입력을 바꾸지 않는지 확인한다. 예약 표식 충돌은 거절한다. 호스트 시제품 5개 검사이며 제품 Writer·장애 복구·Maker 검증을 대신하지 않는다.
 
@@ -309,13 +308,9 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [credit_capacity_scenario_regression.py](tooling/credit_capacity_scenario_regression.py) | 도구 | 월드 단일·독립 그룹 예산, 지속 수요/버퍼 고갈/정리 적체·별도 안전 여유·고정 부하/초기 burst·미측정 그룹, 다른 입력/불일치 결과/중복 비교의 거절, 전체 실행 원문과 추가/삭제 입력 검증; 순수 모델/증거 처리 시험 |
 | [credit_inline_selection_regression.py](tooling/credit_inline_selection_regression.py) | 도구 | 실제 inline writer의 body/whole-owner 바이트·거절 gate 관측, 관측 전후 원문/응답/I/O 동등성, 계측 실패·상한 초과 시 원래 저장 보존; native 과금 검증 아님 |
 | [credit_mature_account_regression.py](tooling/credit_mature_account_regression.py) | 도구 | 같은 원본 생성 호스트 계정의 정상 반복 출발/정산·에너지/clinic·history 연결; 장기 20+1 실행 증거와 대량 장비/캐릭터 성숙 범위를 구분 |
-| [credit_full_flow_regression.py](tooling/credit_full_flow_regression.py) | 도구 | 실제 로그인/출발/정산/퇴장 경계의 최종 값·영수증 연결 및 남은 포트/독립 trace 구분; 연결되지 않은 비용 조각을 전체 게임·운영 합격으로 오인하지 않음 |
 | [tagged_storage_port_regression.py](tooling/tagged_storage_port_regression.py) | 도구 | 새 cold 핸들·메타데이터 export/restore의 태그 보존, 다른 원문에 태그 생성 금지, List 비용의 단계·사이클 집계 |
 | [credit_connected_account_regression.py](tooling/credit_connected_account_regression.py) | 도구 | 실제 readiness·현재 CSV·13도메인 초기화/이관/hydrate·4로그인 hook·퇴장/cold, 명시적 mail 활성 native 입력, 1000005/부분 계정/불확실 초기 커밋 보호 |
 | [credit_connected_settlement_regression.py](tooling/credit_connected_settlement_regression.py) | 도구 | 같은 실제 finished/CLAIMABLE job의 지갑·인벤토리·성장·전체 이력·사실 투영·ACK, durable13 불변과 동일 요청 실패/cold retry의 전체 논리 동등성; 정상 실행과 진단 rewind 분리 |
-| [credit_connected_lifecycle_regression.py](tooling/credit_connected_lifecycle_regression.py) | 도구 | 실제 로그인→출발→자동 탐험 완료→정산→UserLeave→전체 cold load를 같은 13도메인으로 연결해 외부/inline 표현 전후 비교; 단계별 비용과 동일 공개 결과·RNG·전체 데이터 검사, native/미측정 공유 경로의 운영 합격 오인 방지 |
-| [credit_connected_takeover_regression.py](tooling/credit_connected_takeover_regression.py) | 도구 | 현재 CSV의 실제 전투·ACK·수동 플레이 인계·같은 run/대원 잠금과 전체 13-domain 퇴장/cold 복구; 원래 3개 검사를 별도 실행 파일로 분리 |
-| [credit_connected_retention_regression.py](tooling/credit_connected_retention_regression.py) | 도구 | 실제 ClaimAuto/ACK 후 원래 만료 1ms 전 본문·참조·청크 보존 및 정확한 기한의 정상 조회 정리, 퇴장/cold와 정상 일자 hook 변화; 원래 3개 검사를 별도 실행 파일로 분리 |
 | [credit_checkpoint_inventory_regression.py](tooling/credit_checkpoint_inventory_regression.py) | 도구 | 오프라인 참조 그래프·준비/불확실/읽기 pin·보조 manifest 보존, 누락/부분/잘못된 export와 입력 상한; 삭제 실행·권한 부여 없음 |
 | [architecture_contract_regression.cjs](../architecture_contract_regression.cjs) | 도구 | 기존 구조 계약 검사 |
 

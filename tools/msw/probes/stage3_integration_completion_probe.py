@@ -74,8 +74,6 @@ def _load_operational_flag_defaults() -> dict[str, bool]:
             if value not in ("true", "false"):
                 raise AssertionError("invalid OperationalFlagData boolean default: " + repr(row))
             result[str(row["flagId"])] = value == "true"
-    if WRITER_FLAG_KEY not in result:
-        raise AssertionError("OperationalFlagData is missing " + WRITER_FLAG_KEY)
     return result
 
 
@@ -4434,6 +4432,13 @@ def main() -> None:
     parser.add_argument("--max-commands", type=int, default=192)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    # c29c9abe deleted the legacy writer, its EPHEMERAL_EXPLORATION_WRITER flag row and the dispatch/
+    # live-session regression harness (AutoStartSchemaRetryRegression, LiveAuto LoadSession) that every
+    # case below is built on. Fail with the reason instead of a misleading partial report.
+    if WRITER_FLAG_KEY not in OPERATIONAL_FLAG_DEFAULTS:
+        raise SystemExit("LEGACY_EXPLORATION_WRITER_REMOVED: this host A/B probe needs the deleted legacy "
+                         "writer harness. Measure EPHEMERAL_RUN_V1 credits in Maker with "
+                         "tools/msw/probes/stage3_native_manual_driver_client.lua and StorageCreditObservation logs.")
 
     arms = {"baseline": (False,), "candidate": (True,), "pair": (False, True)}[args.arm]
     report: dict[str, Any] = {"case": args.case, "arm": args.arm, "results": {}}
