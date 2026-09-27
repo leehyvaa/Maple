@@ -279,6 +279,15 @@ script MagicEngravingUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OpenInheritance()
+		-- Hands the current selection to the inheritance dialog; the dialog never reads this screen.
+		if self.Snapshot == nil or not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
+		local equipment = self:GetEquipmentList()
+		self:CloseActionView()
+		_EngravingInheritanceUILogic:Open(self.SelectedItemId, equipment)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Open(table payload)
 		-- Starts a new request lifetime before wiring controls or fetching its snapshot.
 		self:ResetSession()
@@ -312,7 +321,8 @@ script MagicEngravingUILogic extends Logic
 		end
 
 		self:ConnectEvents()
-		_EngravingInheritanceUILogic:Install()
+		_EngravingInheritanceUILogic:Install(function() return self.Snapshot end, self.RequestSession,
+			function() self:OpenInheritance() end, function(itemId) self.SelectedItemId = itemId end)
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = true end
 		self:FetchSnapshotAndRefresh()
 	end

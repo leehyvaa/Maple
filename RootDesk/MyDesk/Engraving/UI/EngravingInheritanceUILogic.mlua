@@ -14,13 +14,27 @@ script EngravingInheritanceUILogic extends Logic
 	property string SourceId = ""
 	property integer CandidateIndex = 1
 	property boolean ConfirmArmed = false
+	@HideFromInspector
+	property any SnapshotProvider = nil
+	@HideFromInspector
+	property any OpenHandler = nil
+	@HideFromInspector
+	property any SelectionHandler = nil
+	@HideFromInspector
+	property table RequestSession = nil
 
 	@ExecSpace("ClientOnly")
-	method void Install()
+	method void Install(any snapshotProvider, table requestSession, any openHandler, any selectionHandler)
 		-- Owns only the nested inheritance dialog and releases its subscriptions per screen visit.
+		-- The owning screen injects its live snapshot, this visit's request session, its open step and
+		-- a selection callback, so this dialog never reads or names the screen that hosts it.
 		self:Dispose()
+		self.SnapshotProvider = snapshotProvider
+		self.RequestSession = requestSession
+		self.OpenHandler = openHandler
+		self.SelectionHandler = selectionHandler
 		local actions = {
-			{self.OpenButton, function() self:Open() end},
+			{self.OpenButton, function() if self.OpenHandler ~= nil then self.OpenHandler() end end},
 			{self.CloseButton, function() self:Close() end},
 			{self.PreviousButton, function() self:Select(-1) end},
 			{self.NextButton, function() self:Select(1) end},
@@ -41,6 +55,10 @@ script EngravingInheritanceUILogic extends Logic
 			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
 		end
 		self.Connections = {}
+		self.SnapshotProvider = nil
+		self.RequestSession = nil
+		self.OpenHandler = nil
+		self.SelectionHandler = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -61,17 +79,17 @@ script EngravingInheritanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Open()
-		-- Freezes the source and lists compatible unequipped destination gear from the latest snapshot.
-		local view = _MagicEngravingUILogic
-		if view.Snapshot == nil or not _UIScreenRequestSessionLogic:CanRequest(view.RequestSession) then return end
-		self.SourceId = view.SelectedItemId
-		local source = view.Snapshot.inventory.items[self.SourceId]
+	method void Open(string sourceId, table equipmentList)
+		-- Freezes the source and lists compatible unequipped destination gear from the owner's latest snapshot.
+		local items = self:CurrentItems()
+		if items == nil then return end
+		self.SourceId = sourceId
+		local source = items[self.SourceId]
 		self.Candidates = {}
 		self.CandidateIndex = 1
 		self.ConfirmArmed = false
 		if source ~= nil then
-			for _, entry in ipairs(view:GetEquipmentList()) do
+			for _, entry in ipairs(equipmentList or {}) do
 				if entry.id ~= self.SourceId and entry.item.slot == source.slot
 					and (entry.item.equipmentLevel or 0) >= (source.equipmentLevel or 1)
 					and (entry.item.boundCharacterId or "") == "" and entry.item.locked ~= true then
@@ -79,9 +97,16 @@ script EngravingInheritanceUILogic extends Logic
 				end
 			end
 		end
-		view:CloseActionView()
 		self.Panel.Enable = true
 		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CurrentItems()
+		-- Reads the owner's live inventory map at render time, exactly as before the dialog was decoupled.
+		local snapshot = self.SnapshotProvider ~= nil and self.SnapshotProvider() or nil
+		if snapshot == nil or snapshot.inventory == nil then return nil end
+		return snapshot.inventory.items
 	end
 
 	@ExecSpace("ClientOnly")
@@ -109,7 +134,7 @@ script EngravingInheritanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Shows source consumption, overwritten destination sockets and the explicit confirmation state.
-		local items = _MagicEngravingUILogic.Snapshot.inventory.items
+		local items = self:CurrentItems() or {}
 		local source = items[self.SourceId]
 		local destination = items[self.Candidates[self.CandidateIndex] or ""]
 		self.SourceText.Text = self:Describe(source)
@@ -129,17 +154,17 @@ script EngravingInheritanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Confirm()
 		-- Requires a second explicit click before submitting the destructive server mutation.
-		local view = _MagicEngravingUILogic
 		local destinationId = self.Candidates[self.CandidateIndex]
-		if destinationId == nil or not _UIScreenRequestSessionLogic:CanRequest(view.RequestSession) then return end
+		if destinationId == nil or not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
 		if not self.ConfirmArmed then self.ConfirmArmed = true self:Render() return end
-		local bridge = view:GetBridge()
+		local player = _UserService.LocalPlayer
+		local bridge = player ~= nil and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge == nil then return end
 		local actionId = "inherit-" .. _UtilLogic:NewGuid()
-		if not _UIScreenRequestSessionLogic:Track(view.RequestSession, "InheritEngraving", actionId) then return end
+		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "InheritEngraving", actionId) then return end
 		_GameRequestBridgeCharacterLogic:RequestInheritEngraving(bridge, self.SourceId, destinationId,
-			view.Snapshot.inventory.dataVersion, actionId)
-		view.SelectedItemId = destinationId
+			self.SnapshotProvider().inventory.dataVersion, actionId)
+		if self.SelectionHandler ~= nil then self.SelectionHandler(destinationId) end
 		self:Close()
 	end
 
@@ -148,7 +173,7 @@ script EngravingInheritanceUILogic extends Logic
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		-- Repaint the active preview without changing its source, candidate or confirmation state.
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
-			and isvalid(self.Panel) and self.Panel.EnabledInHierarchy and _MagicEngravingUILogic.Snapshot ~= nil then
+			and isvalid(self.Panel) and self.Panel.EnabledInHierarchy and self:CurrentItems() ~= nil then
 			self:Render()
 		end
 	end

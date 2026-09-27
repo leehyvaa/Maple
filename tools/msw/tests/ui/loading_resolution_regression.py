@@ -148,7 +148,7 @@ class WidgetInputOwnershipRegression(unittest.TestCase):
         h.load_class('ScrollItem', {'Set'})
         h.load_class('RecycleScrollView', {'UpdateCell'})
         h.load_class('UIPagination', {'OnPaginationItemClick'})
-        h.load_class('UIPaginationItem', {'OnClickBtn', 'SetPageNumber', 'SetParent'})
+        h.load_class('UIPaginationItem', {'OnClickBtn', 'SetPageNumber', 'SetClickHandler'})
         h.lua.execute('''
             local cell=_ScrollItem
             local entity={UITransformComponent={}}
@@ -171,18 +171,21 @@ class WidgetInputOwnershipRegression(unittest.TestCase):
             local page=0
             pagination.SendItemClickedEvent=function(_,value) page=value end
             local item=_UIPaginationItem
-            item:SetParent(pagination,1)
+            item:SetClickHandler(1,function(pageNumber) pagination:OnPaginationItemClick(pageNumber) end)
             item:SetPageNumber(7)
             item:OnClickBtn()
-            assert(page==7)
-            item.ParentPagination=nil
+            assert(page==7 and item.Index==1)
+            item.ClickHandler=nil
             item:SetPageNumber(8)
             item:OnClickBtn()
             assert(page==7)
         ''')
         widgets=ROOT / 'RootDesk/MyDesk/Shared/UIShell/Widgets'
         self.assertIn('UpdateCell(ScrollItem cell,', (widgets / 'RecycleScrollView.mlua').read_text(encoding='utf-8'))
-        self.assertIn('OnPaginationItemClick(UIPaginationItem item)', (widgets / 'UIPagination.mlua').read_text(encoding='utf-8'))
+        self.assertIn('OnPaginationItemClick(integer pageNumber)', (widgets / 'UIPagination.mlua').read_text(encoding='utf-8'))
+        # 2026-09-27 dependency-cycle plan E2: the item receives a click handler and never names its parent type.
+        self.assertNotIn('UIPagination ', (widgets / 'UIPaginationItem.mlua').read_text(encoding='utf-8'))
+        self.assertIn('SetClickHandler(index, function(pageNumber)', (widgets / 'UICenteredPagination.mlua').read_text(encoding='utf-8'))
 
 
 class MethodIndentationRegression(unittest.TestCase):

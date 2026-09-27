@@ -109,7 +109,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 가방의 8개 자원 어휘와 기본 순서는 `ManualProgressionCargoSupportLogic.GetOrderedResourceIds`가 소유한다. `ManualRewardSummaryDomainLogic`의 같은 이름 공개 getter는 이 목록을 위임받으며 호출자마다 새 테이블을 반환한다. 가방 정렬·비상 탈출 필터가 상위 보상 요약 로직을 역참조하지 않는다. 기존 자원 ID·순서·사용자 cargoOrder·수량 및 정산 계약은 유지한다.
 
-공용 위젯의 셀 갱신은 실제 생성한 `ScrollItem`을 `RecycleScrollView.UpdateCell`에 전달하고, 페이지 클릭은 `UIPaginationItem`이 `UIPagination.OnPaginationItemClick`으로 전달된다. 드롭다운 기본 텍스트 갱신은 레거시/현행 텍스트 렌더러를 모두 받으므로 두 네이티브 타입의 공통 기반 `Component`를 사용한다. 기존 콜백과 페이지/셀 인덱스 의미는 유지한다.
+공용 위젯의 셀 갱신은 실제 생성한 `ScrollItem`을 `RecycleScrollView.UpdateCell`에 전달하고, 페이지 클릭은 `UICenteredPagination`이 각 `UIPaginationItem`에 `SetClickHandler(index, 콜백)`으로 꽂은 콜백이 페이지 번호를 `UIPagination.OnPaginationItemClick(pageNumber)`에 전달한다. 항목은 부모 타입을 모른다(2026-09-27 순환 해소). 중첩 대화상자도 같은 방식이다. 각인 계승 창(`EngravingInheritanceUILogic`)은 소유 화면 `MagicEngravingUILogic`이 `Install(itemsProvider, openHandler, submitHandler)`로 꽂은 콜백으로만 인벤토리를 읽고 요청을 맡기며, 소유 화면의 이름·속성을 참조하지 않는다. 드롭다운 기본 텍스트 갱신은 레거시/현행 텍스트 렌더러를 모두 받으므로 두 네이티브 타입의 공통 기반 `Component`를 사용한다. 기존 콜백과 페이지/셀 인덱스 의미는 유지한다.
 
 `*SupportLogic`으로 파일을 나누거나 `sessionKey` 뒤에 전체 view를 등록하는 것만으로는 캡슐화가 되지 않는다. 새 분리는 소유 상태와 정리 책임을 함께 옮기고, 호출자에게는 필요한 DTO·선택 결과·완료 콜백만 전달한다. 기존 전체 view 계약은 아직 남아 있으며 결합 감사 대상이다. 한 줄 pass-through를 늘려 줄 예산을 맞추지 않는다.
 

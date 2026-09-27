@@ -15,7 +15,7 @@ script UIPaginationItem extends Component
 	property Entity SelectedEntity = nil
 
 	@HideFromInspector
-	property UIPagination ParentPagination = nil
+	property any ClickHandler = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -54,18 +54,19 @@ script UIPaginationItem extends Component
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetParent(UIPagination parentPagination, integer index)
-		self.ParentPagination = parentPagination
+	method void SetClickHandler(integer index, any clickHandler)
+		-- The owning pagination injects the click callback, so an item never names its parent type.
+		self.ClickHandler = clickHandler
 		self.Index = index
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnClickBtn()
-		-- Connect event with handler passed from parent pagination
-		local parentPagination = self.ParentPagination
-		if parentPagination ~= nil then
-			parentPagination:OnPaginationItemClick(self)
-		end		
+		-- Reports this item's page number to whichever pagination installed the handler.
+		local clickHandler = self.ClickHandler
+		if clickHandler ~= nil then
+			clickHandler(self.PageNumber)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
