@@ -113,7 +113,7 @@ class DungeonCatalogExtension(unittest.TestCase):
     def test_extra_dungeon_is_listed_selected_and_started_by_its_own_id(self):
         h = create_harness()
         h.load_class("ExpeditionDispatchUILogic", only={"LoadCatalog", "StartManual"})
-        h.load_class("ExpeditionDispatchLifecycleSupportLogic", only={"SupportSelectGrade"})
+        h.load_class("ExpeditionDispatchLifecycleSupportLogic", only={"Install", "GetContext", "SupportSelectGrade"})
         h.lua.execute("""
             local view = _ExpeditionDispatchUILogic
             view._T = {}
@@ -146,14 +146,26 @@ class DungeonCatalogExtension(unittest.TestCase):
             view:StartManual()
             savedDungeon = savedRun.dungeonId
             savedGraph = savedRun.graphId
-            local page = {SelectedGrade="", VisibleDungeons=nil, DungeonPage=1,
+            local page = {SelectedGrade="", VisibleDungeons=nil, DungeonPage=1, DungeonPageCount=1, SelectedDungeon=nil,
                 Dungeon1Button={}, Dungeon2Button={}, Dungeon3Button={}, Dungeon4Button={}, Dungeon5Button={},
                 LowerButton={}, IntermediateButton={}, UpperButton={}, HighestButton={}, MutationButton={},
                 DetailText={Text=""}, CatalogByGrade={LOWER={}}}
             for index=1,6 do page.CatalogByGrade.LOWER[index]={dungeonId="DUN_"..index} end
-            page.SetButtonText=function() end
-            page.RenderDungeonButton=function() end
-            _ExpeditionDispatchLifecycleSupportLogic.GetRegisteredView=function() return page end
+            local pageContext={ Dungeon1Button=page.Dungeon1Button, Dungeon2Button=page.Dungeon2Button,
+                Dungeon3Button=page.Dungeon3Button, Dungeon4Button=page.Dungeon4Button, Dungeon5Button=page.Dungeon5Button,
+                LowerButton=page.LowerButton, IntermediateButton=page.IntermediateButton, UpperButton=page.UpperButton,
+                HighestButton=page.HighestButton, MutationButton=page.MutationButton, DetailText=page.DetailText,
+                GetCatalogByGrade=function() return page.CatalogByGrade end,
+                GetSelectedGrade=function() return page.SelectedGrade end,
+                SetSelectedGrade=function(value) page.SelectedGrade=value end,
+                GetVisibleDungeons=function() return page.VisibleDungeons end,
+                SetVisibleDungeons=function(value) page.VisibleDungeons=value end,
+                SetSelectedDungeon=function(value) page.SelectedDungeon=value end,
+                GetDungeonPage=function() return page.DungeonPage end,
+                SetDungeonPage=function(value) page.DungeonPage=value end,
+                SetDungeonPageCount=function(value) page.DungeonPageCount=value end,
+                SetButtonText=function() end, RenderDungeonButton=function() end }
+            _ExpeditionDispatchLifecycleSupportLogic:Install("s", pageContext)
             _ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade("s", "LOWER")
             _ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade("s", "LOWER")
             pageLast = page.VisibleDungeons[1].dungeonId

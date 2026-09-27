@@ -15,7 +15,7 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
             'SelectEntryStep', 'SelectSquad', 'GetSquad', 'FindAutoJob', 'GetManualRun',
             'ResolveAutoDisplayState', 'OpenManualForRun',
         })
-        h.load_class('ExpeditionDispatchLifecycleSupportLogic', {'GetRegisteredView', 'SupportRenderSquadOverview'})
+        h.load_class('ExpeditionDispatchLifecycleSupportLogic', {'Install', 'GetContext', 'SupportRenderSquadOverview'})
         h.lua.execute('''
             local v = _ExpeditionDispatchUILogic
             local routes = {}
@@ -49,7 +49,12 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
                 assert(v.Snapshot.pendingJobs.job.state==state)
             end
             local support=_ExpeditionDispatchLifecycleSupportLogic
-            support.RegisteredViews={default=v}
+            local context={ DetailText=v.DetailText, StatusText=v.StatusText,
+                GetManualRun=function() return v:GetManualRun() end,
+                GetSnapshot=function() return v.Snapshot end,
+                SetManualOccupied=function(value) v.ManualOccupied=value end,
+                SetManualSquadId=function(value) v.ManualSquadId=value end }
+            support:Install('default', context)
             support:SupportRenderSquadOverview('default')
             assert(not v.ManualOccupied and v.StatusText.Text=='ui.dispatch.016')
             v.Snapshot.activeRun={state='ACTIVE_WAITING_INPUT',run={runId='R1'}}

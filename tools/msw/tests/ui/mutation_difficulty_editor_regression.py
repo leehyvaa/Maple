@@ -36,11 +36,20 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
         self.lifecycle = self.h.load_class(
             "ExpeditionDispatchLifecycleSupportLogic",
             {
-                "RegisterView",
-                "GetRegisteredView",
+                "Install",
+                "GetContext",
                 "SupportResetSession",
                 "SupportOnEndPlay",
                 "ApplyDispatchRequestResult",
+                "SupportApplyMutationConfigResult",
+                "SupportResolveDispatchPayload",
+                "SupportApplyDispatchOutcome",
+                "SupportApplyEmergencyBranch",
+                "SupportApplyEmergencyAbandon",
+                "SupportApplyEmergencyClaim",
+                "SupportApplyDispatchFailure",
+                "SupportApplyDispatchSuccess",
+                "SupportApplySetSquadSuccess",
             },
         )
         self.session = self.h.load_class("UIScreenRequestSessionLogic")
@@ -106,6 +115,47 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
             _MutationDifficultyEditUILogic.CurrentDungeonId=''
             _MutationDifficultyEditUILogic.OnApplyCallback=nil
             _MutationDifficultyEditUILogic.Handlers={}
+            local context={ StatusText=view.StatusText,
+                GetTemp=function() return view._T end,
+                GetSessionActive=function() return view.SessionActive end,
+                SetSessionActive=function(value) view.SessionActive=value end,
+                GetRequestPhase=function() return view.RequestPhase end,
+                SetRequestPhase=function(value) view.RequestPhase=value end,
+                GetSnapshot=function() return view.Snapshot end,
+                SetSnapshot=function(value) view.Snapshot=value end,
+                GetMutationConfigs=function() return view.MutationConfigs end,
+                GetSelectedGrade=function() return view.SelectedGrade end,
+                SetSelectedGrade=function(value) view.SelectedGrade=value end,
+                GetSelectedMemberIds=function() return view.SelectedMemberIds end,
+                GetDispatchPurpose=function() return view.DispatchPurpose end,
+                SetDispatchPurpose=function(value) view.DispatchPurpose=value end,
+                GetPendingManualEmergencyRunId=function() return view.PendingManualEmergencyRunId end,
+                GetConfirmMembersEntity=function() return view.ConfirmMembersEntity end,
+                GetSelectedDetailCharacterId=function() return view.SelectedDetailCharacterId end,
+                GetSelectedSquadId=function() return view.SelectedSquadId end,
+                GetAutomaticExploration=function() return view.AutomaticExploration end,
+                SetPendingManualEmergencyRunId=function(value) view.PendingManualEmergencyRunId=value end,
+                GetRosterAvatarsReady=function() return view.RosterAvatarsReady end,
+                SetRosterAvatarsReady=function(value) view.RosterAvatarsReady=value end,
+                GetAvatarRevealTimerId=function() return view.AvatarRevealTimerId end,
+                SetAvatarRevealTimerId=function(value) view.AvatarRevealTimerId=value end,
+                GetDetailAvatarTimerId=function() return view.DetailAvatarTimerId end,
+                SetDetailAvatarTimerId=function(value) view.DetailAvatarTimerId=value end,
+                GetHandles=function() return view.Handlers end,
+                SetHandles=function(value) view.Handlers=value end,
+                GetMemberCellBindings=function() return view.MemberCellBindings end,
+                SetMemberCellBindings=function(value) view.MemberCellBindings=value end,
+                SetMemberCellIndexes=function(value) view.MemberCellIndexes=value end,
+                GetBridge=function() return view:GetBridge() end,
+                ManualEmergencyConfirmRoot=view.ManualEmergencyConfirmRoot or {Enable=false},
+                RefreshDungeonSelection=function() view:RefreshDungeonSelection() end,
+                ApplyMutationConfigs=function(configs) view:ApplyMutationConfigs(configs) end,
+                CancelMemberCascade=function() view:CancelMemberCascade() end,
+                LoadCatalog=function() return true end,
+                SetStep=function(step) view.CurrentStep=step end,
+                SelectGrade=function() end, SelectEntryStep=function() end,
+                StartAuto=function() end, StartManual=function() end }
+            _ExpeditionDispatchLifecycleSupportLogic:Install('default', context)
             """
         )
 
@@ -147,7 +197,7 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
             }
         )
         self.lifecycle.ApplyDispatchRequestResult(
-            self.lifecycle, self.view, self._event(), self._envelope(True, action_id)
+            self.lifecycle, "default", self._event(), self._envelope(True, action_id)
         )
         self.assertEqual(self.view.RequestPhase, "IDLE")
         self.assertIsNone(self.view.MutationConfigs.FOREST)
@@ -160,7 +210,7 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
             {"mutationConfigs": self.lua.table_from({"schemaVersion": 1, "FOREST": self.lua.table_from({"monsterAtk": 1})})}
         )
         self.lifecycle.ApplyDispatchRequestResult(
-            self.lifecycle, self.view, self._event(), self._envelope(True, action_id)
+            self.lifecycle, "default", self._event(), self._envelope(True, action_id)
         )
         self.assertIsNone(self.view.MutationConfigs.FOREST)
         self.assertEqual(self.view.MutationConfigs.RUINS.monsterAtk, 3)
@@ -191,7 +241,7 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
         action_id = str(self.lua.globals()._test_action_id)
         self.lifecycle.ApplyDispatchRequestResult(
             self.lifecycle,
-            self.view,
+            "default",
             self._event(),
             self._envelope(False, action_id, code="SAVE_FAILED", payload=""),
         )
@@ -224,7 +274,7 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
 
     def test_parent_teardown_closes_editor_and_editor_endplay_unbinds(self):
         editor = self.editor
-        self.lifecycle.RegisteredViews = self.lua.table_from({"default": self.view})
+        # The presentation context is already installed for "default" in setUp.
 
         def arm_editor():
             editor.ScreenRoot.Enable = True

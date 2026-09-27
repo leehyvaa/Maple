@@ -1,21 +1,23 @@
 @Logic
 script ExpeditionDispatchLifecycleSupportLogic extends Logic
-	property table RegisteredViews = nil
+	property table RegisteredContexts = nil
 
 	@ExecSpace("ClientOnly")
-	method void RegisterView(string sessionKey, ExpeditionDispatchUILogic view)
-		if self.RegisteredViews == nil then
-			self.RegisteredViews = {}
+	method void Install(string sessionKey, any context)
+		-- Stores the facade-built presentation context (handles, getters/setters, callbacks) for this session.
+		if self.RegisteredContexts == nil then
+			self.RegisteredContexts = {}
 		end
-		self.RegisteredViews[sessionKey or ""] = view
+		self.RegisteredContexts[sessionKey or ""] = context
 	end
 
 	@ExecSpace("ClientOnly")
-	method ExpeditionDispatchUILogic GetRegisteredView(string sessionKey)
-		if self.RegisteredViews == nil then
+	method any GetContext(string sessionKey)
+		-- Returns the installed presentation context for this session, or nil before install.
+		if self.RegisteredContexts == nil then
 			return nil
 		end
-		return self.RegisteredViews[sessionKey or ""]
+		return self.RegisteredContexts[sessionKey or ""]
 	end
 
 
@@ -27,245 +29,253 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-
 		-- Initializes expedition dispatch ui logic and its owned runtime resources.
-		self:SupportInitializeDispatchView(view)
-		self:SupportWireDispatchRosterRecycler(view)
-		self:SupportWireDispatchFlowButtons(view)
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		self:SupportInitializeDispatchView(context)
+		self:SupportWireDispatchRosterRecycler(sessionKey, context)
+		self:SupportWireDispatchFlowButtons(sessionKey, context)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportInitializeDispatchView(ExpeditionDispatchUILogic view)
-		view.ScreenRoot.Enable = false
-		view.ScreenRoot.Enable = false
-		view.Handlers = {}
-		view.MemberAvatarEntities = {}
-		view.MemberCellIndexes = {}
-		view.MemberCellBindings = {}
-		view.RosterCharacters = {}
-		view.SelectedMemberIds = {}
+	method void SupportInitializeDispatchView(any contextIn)
+		-- Resolves the member-step handles once and hides them until data arrives.
+		local context = contextIn
+		context.ScreenRoot.Enable = false
+		context.ScreenRoot.Enable = false
+		context.SetHandles({})
+		context.SetMemberAvatarEntities({})
+		context.SetMemberCellIndexes({})
+		context.SetMemberCellBindings({})
+		context.SetRosterCharacters({})
+		context.SetSelectedMemberIds({})
 		local membersStepPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep"
-		view.MembersStep = _EntityService:GetEntityByPath(membersStepPath)
-		view.SelectionTextEntity = _EntityService:GetEntityByPath(membersStepPath .. "/SelectionText")
-		view.ConfirmMembersEntity = _EntityService:GetEntityByPath(
+		context.SetMembersStep(_EntityService:GetEntityByPath(membersStepPath))
+		context.SetSelectionTextEntity(_EntityService:GetEntityByPath(membersStepPath .. "/SelectionText"))
+		local confirmMembersEntity = _EntityService:GetEntityByPath(
 			"/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/Footer/ConfirmMembersButton")
-		if isvalid(view.ConfirmMembersEntity) then
-			view.ConfirmMembersEntity.Enable = false
+		context.SetConfirmMembersEntity(confirmMembersEntity)
+		if isvalid(confirmMembersEntity) then
+			confirmMembersEntity.Enable = false
 		end
-		if isvalid(view.ManualEmergencyConfirmRoot) then
-			view.ManualEmergencyConfirmRoot.Enable = false
+		if isvalid(context.ManualEmergencyConfirmRoot) then
+			context.ManualEmergencyConfirmRoot.Enable = false
 		end
 		local detailPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel"
-		view.DetailAvatarEntity = _EntityService:GetEntityByPath(detailPath .. "/DetailAvatar")
-		view.DetailNameEntity = _EntityService:GetEntityByPath(detailPath .. "/NameLevelText")
-		view.DetailStatusEntity = _EntityService:GetEntityByPath(detailPath .. "/StatusText")
-		view.DetailStatsEntity = _EntityService:GetEntityByPath(detailPath .. "/StatsText")
-		view.DetailEquipmentEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentText")
-		view.EquipmentChangeEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentChangeButton")
-		if isvalid(view.DetailAvatarEntity) then
-			view.DetailAvatarEntity.Enable = false
+		local detailAvatarEntity = _EntityService:GetEntityByPath(detailPath .. "/DetailAvatar")
+		context.SetDetailAvatarEntity(detailAvatarEntity)
+		context.SetDetailNameEntity(_EntityService:GetEntityByPath(detailPath .. "/NameLevelText"))
+		context.SetDetailStatusEntity(_EntityService:GetEntityByPath(detailPath .. "/StatusText"))
+		context.SetDetailStatsEntity(_EntityService:GetEntityByPath(detailPath .. "/StatsText"))
+		context.SetDetailEquipmentEntity(_EntityService:GetEntityByPath(detailPath .. "/EquipmentText"))
+		context.SetEquipmentChangeEntity(_EntityService:GetEntityByPath(detailPath .. "/EquipmentChangeButton"))
+		if isvalid(detailAvatarEntity) then
+			detailAvatarEntity.Enable = false
 		end
 		log("DE-DISPATCH MEMBER_SURFACE_READY")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireDispatchRosterRecycler(ExpeditionDispatchUILogic view)
-		view.Handlers.members = {}
+	method void SupportWireDispatchRosterRecycler(string sessionKey, any contextIn)
+		-- Wires the recycler cells back through the roster support keyed by session, never by view type.
+		local context = contextIn
+		local handlers = context.GetHandles()
+		handlers.members = {}
 		local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll"
 		local scrollEntity = _EntityService:GetEntityByPath(path)
 		if not isvalid(scrollEntity) or scrollEntity.RecycleScrollView == nil then
 			log_error("DE-DISPATCH RECYCLE_MISSING")
 			return
 		end
-		view.MemberRecycler = scrollEntity.RecycleScrollView
-		view.MemberRecycler.onUpdateCell = function(index, entity)
-			_ExpeditionDispatchRosterViewSupportLogic:UpdateMemberRecycleCell(view, index, entity)
+		local recycler = scrollEntity.RecycleScrollView
+		context.SetMemberRecycler(recycler)
+		recycler.onUpdateCell = function(index, entity)
+			-- Rebinds each visible cell through the roster support for this session.
+			_ExpeditionDispatchRosterViewSupportLogic:UpdateMemberRecycleCell(sessionKey, index, entity)
 		end
 		log("DE-DISPATCH UI_READY rosterMode=RECYCLE steps=2 recovery=HOME_CARD")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireDispatchFlowButtons(ExpeditionDispatchUILogic view)
-		_ExpeditionDispatchRosterViewSupportLogic:WireExplorationPreview(view)
-		view.Handlers.close = _UIScreenStateLogic:BindClick(view.Handlers, view.CloseButton.Entity, view.Back)
-		view.Handlers.back = _UIScreenStateLogic:BindClick(view.Handlers, view.BackButton.Entity, view.Back)
-		view.Handlers.lower = _UIScreenStateLogic:BindClick(view.Handlers, view.LowerButton.Entity, function()
+	method void SupportWireDispatchFlowButtons(string sessionKey, any contextIn)
+		-- Binds every dispatch control through context callbacks so no facade reference is captured.
+		local context = contextIn
+		_ExpeditionDispatchRosterViewSupportLogic:WireExplorationPreview(sessionKey)
+		local handlers = context.GetHandles()
+		handlers.close = _UIScreenStateLogic:BindClick(handlers, context.CloseButton.Entity, context.Back)
+		handlers.back = _UIScreenStateLogic:BindClick(handlers, context.BackButton.Entity, context.Back)
+		handlers.lower = _UIScreenStateLogic:BindClick(handlers, context.LowerButton.Entity, function()
 			-- Selects the exploration grade assigned to this button.
-			view:SelectGrade("LOWER")
+			context.SelectGrade("LOWER")
 		end)
-		view.Handlers.intermediate = _UIScreenStateLogic:BindClick(view.Handlers, view.IntermediateButton.Entity,
+		handlers.intermediate = _UIScreenStateLogic:BindClick(handlers, context.IntermediateButton.Entity,
 			function()
 				-- Invokes SelectGrade with the value captured for this button.
-				view:SelectGrade("INTERMEDIATE")
+				context.SelectGrade("INTERMEDIATE")
 			end)
-		view.Handlers.upper = _UIScreenStateLogic:BindClick(view.Handlers, view.UpperButton.Entity, function()
+		handlers.upper = _UIScreenStateLogic:BindClick(handlers, context.UpperButton.Entity, function()
 			-- Selects the exploration grade assigned to this button.
-			view:SelectGrade("UPPER")
+			context.SelectGrade("UPPER")
 		end)
-		view.Handlers.highest = _UIScreenStateLogic:BindClick(view.Handlers, view.HighestButton.Entity,
+		handlers.highest = _UIScreenStateLogic:BindClick(handlers, context.HighestButton.Entity,
 			function()
 				-- Invokes SelectGrade with the value captured for this button.
-				view:SelectGrade("HIGHEST")
+				context.SelectGrade("HIGHEST")
 			end)
-		if isvalid(view.MutationButton) then
-			view.Handlers.mutation = _UIScreenStateLogic:BindClick(view.Handlers, view.MutationButton.Entity,
+		if isvalid(context.MutationButton) then
+			handlers.mutation = _UIScreenStateLogic:BindClick(handlers, context.MutationButton.Entity,
 				function()
-					view:SelectGrade("MUTATION")
+					-- Invokes SelectGrade with the mutation grade captured for this button.
+					context.SelectGrade("MUTATION")
 				end)
 		end
-		if isvalid(view.EditDifficultyButton) then
-			view.Handlers.editDifficulty = _UIScreenStateLogic:BindClick(view.Handlers, view.EditDifficultyButton.Entity,
+		if isvalid(context.EditDifficultyButton) then
+			handlers.editDifficulty = _UIScreenStateLogic:BindClick(handlers, context.EditDifficultyButton.Entity,
 				function()
-					view:OpenDifficultyEdit()
+					-- Opens the mutation difficulty editor for the selected dungeon.
+					context.OpenDifficultyEdit()
 				end)
 		end
-		view.Handlers.dungeon1 = _UIScreenStateLogic:BindClick(view.Handlers, view.Dungeon1Button.Entity,
-			function()
+		local dungeonButtons = { context.Dungeon1Button, context.Dungeon2Button, context.Dungeon3Button,
+			context.Dungeon4Button, context.Dungeon5Button }
+		for entry, button in ipairs(dungeonButtons) do
+			local index = entry
+			_UIScreenStateLogic:BindClick(handlers, button.Entity, function()
 				-- Invokes SelectDungeon with the value captured for this button.
-				view:SelectDungeon(1)
+				context.SelectDungeon(index)
 			end)
-		view.Handlers.dungeon2 = _UIScreenStateLogic:BindClick(view.Handlers, view.Dungeon2Button.Entity,
-			function()
-				-- Invokes SelectDungeon with the value captured for this button.
-				view:SelectDungeon(2)
-			end)
-		view.Handlers.dungeon3 = _UIScreenStateLogic:BindClick(view.Handlers, view.Dungeon3Button.Entity,
-			function()
-				-- Invokes SelectDungeon with the value captured for this button.
-				view:SelectDungeon(3)
-			end)
-		view.Handlers.dungeon4 = _UIScreenStateLogic:BindClick(view.Handlers, view.Dungeon4Button.Entity,
-			function()
-				view:SelectDungeon(4)
-			end)
-		view.Handlers.dungeon5 = _UIScreenStateLogic:BindClick(view.Handlers, view.Dungeon5Button.Entity,
-			function()
-				view:SelectDungeon(5)
-			end)
-		view.Handlers.manualEmergencyYes = _UIScreenStateLogic:BindClick(view.Handlers,
-			view.ManualEmergencyConfirmYesButton.Entity, view.ConfirmManualEmergencyExit)
-		view.Handlers.manualEmergencyNo = _UIScreenStateLogic:BindClick(view.Handlers,
-			view.ManualEmergencyConfirmNoButton.Entity, view.CloseManualEmergencyExit)
-		view.AutoExploreToggle = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/Footer/AutoExploreToggle")
-		view.Handlers.autoToggle = _UIScreenStateLogic:BindClick(view.Handlers, view.AutoExploreToggle, view.ToggleAutomaticExploration)
-		if isvalid(view.ConfirmMembersEntity) then
-			view.Handlers.confirmMembers = _UIScreenStateLogic:BindClick(view.Handlers, view.ConfirmMembersEntity,
-				view.ConfirmCurrentStep)
 		end
-		if isvalid(view.EquipmentChangeEntity) then
-			view.Handlers.equipmentChange = _UIScreenStateLogic:BindClick(view.Handlers, view.EquipmentChangeEntity,
-				view.OpenEquipmentChange)
+		handlers.manualEmergencyYes = _UIScreenStateLogic:BindClick(handlers,
+			context.ManualEmergencyConfirmYesButton.Entity, context.ConfirmManualEmergencyExit)
+		handlers.manualEmergencyNo = _UIScreenStateLogic:BindClick(handlers,
+			context.ManualEmergencyConfirmNoButton.Entity, context.CloseManualEmergencyExit)
+		local autoExploreToggle = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/Footer/AutoExploreToggle")
+		context.SetAutoExploreToggle(autoExploreToggle)
+		handlers.autoToggle = _UIScreenStateLogic:BindClick(handlers, autoExploreToggle, context.ToggleAutomaticExploration)
+		local confirmMembersEntity = context.GetConfirmMembersEntity()
+		if isvalid(confirmMembersEntity) then
+			handlers.confirmMembers = _UIScreenStateLogic:BindClick(handlers, confirmMembersEntity,
+				context.ConfirmCurrentStep)
+		end
+		local equipmentChangeEntity = context.GetEquipmentChangeEntity()
+		if isvalid(equipmentChangeEntity) then
+			handlers.equipmentChange = _UIScreenStateLogic:BindClick(handlers, equipmentChangeEntity,
+				context.OpenEquipmentChange)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportOpen(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-
 		-- Opens the dispatch flow and keeps visible automatic-job countdowns live.
-		view.SessionActive = true
-		view._T.dispatchReadId = ""
-		view._T.dispatchReadScope = ""
-		_UIScreenRequestSessionLogic:Close(view._T.dispatchSession)
-		view._T.dispatchSession = _UIScreenRequestSessionLogic:Begin()
-		view.ScreenRoot.Enable = true
-		view.SelectedSquadId = ""
-		view.SelectedDungeon = nil
-		view.SelectedMemberIds = {}
-		view.SelectedDetailCharacterId = ""
-		view.SelectedGrade = ""
-		view.PendingManualEmergencyRunId = ""
-		view.ManualEmergencyConfirmRoot.Enable = false
-		view.VisibleDungeons = nil
-		view.DungeonPage = 1
-		view.AutomaticExploration = false
-		view.MemberCascadePlayed = false
-		view.RequestPhase = "LOADING:INITIAL"
-		log("DE-U4 DISPATCH_REQUEST_PHASE phase=" .. view.RequestPhase)
-		view.RosterAvatarsReady = false
-		view.AvatarWarmSerial += 1
-		view.DetailAvatarSerial += 1
-		if isvalid(view.DetailAvatarEntity) then
-			view.DetailAvatarEntity.Enable = false
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local temp = context.GetTemp()
+		context.SetSessionActive(true)
+		temp.dispatchReadId = ""
+		temp.dispatchReadScope = ""
+		_UIScreenRequestSessionLogic:Close(temp.dispatchSession)
+		temp.dispatchSession = _UIScreenRequestSessionLogic:Begin()
+		context.ScreenRoot.Enable = true
+		context.SetSelectedSquadId("")
+		context.SetSelectedDungeon(nil)
+		context.SetSelectedMemberIds({})
+		context.SetSelectedDetailCharacterId("")
+		context.SetSelectedGrade("")
+		context.SetPendingManualEmergencyRunId("")
+		context.ManualEmergencyConfirmRoot.Enable = false
+		context.SetVisibleDungeons(nil)
+		context.SetDungeonPage(1)
+		context.SetAutomaticExploration(false)
+		context.SetMemberCascadePlayed(false)
+		context.SetRequestPhase("LOADING:INITIAL")
+		log("DE-U4 DISPATCH_REQUEST_PHASE phase=" .. context.GetRequestPhase())
+		context.SetRosterAvatarsReady(false)
+		context.BumpAvatarWarmSerial()
+		context.BumpDetailAvatarSerial()
+		local detailAvatarEntity = context.GetDetailAvatarEntity()
+		if isvalid(detailAvatarEntity) then
+			detailAvatarEntity.Enable = false
 		end
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
-		view:SetStep("LOADING")
-		local bridge = view:GetBridge()
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
+		context.SetStep("LOADING")
+		local bridge = context.GetBridge()
 		if bridge ~= nil then
-			self:RequestDispatchData(view, bridge, "DISPATCH_OVERVIEW")
+			self:RequestDispatchData(sessionKey, bridge, "DISPATCH_OVERVIEW")
 		else
-			view.RequestPhase = "IDLE"
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
+			context.SetRequestPhase("IDLE")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
 		end
-		local squadRules = view.Snapshot ~= nil and view.Snapshot.squadRules or nil
+		local snapshot = context.GetSnapshot()
+		local squadRules = snapshot ~= nil and snapshot.squadRules or nil
 		log("DE-DUNGEON-UI OPEN flow=RECOVERY-OR-DUNGEON-MEMBERS maxSquads="
 			.. tostring(squadRules ~= nil and (squadRules.regularSquadCount or 0) or 0))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportSelectGrade(string sessionKey, string grade)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-
 		-- Updates client presentation state for select grade.
-		if view.CatalogByGrade == nil or view.CatalogByGrade[grade] == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local catalogByGrade = context.GetCatalogByGrade()
+		if catalogByGrade == nil or catalogByGrade[grade] == nil then
 			return
 		end
-		local changedGrade = view.SelectedGrade ~= grade or view.VisibleDungeons == nil
-		view.SelectedGrade = grade
-		local bucket = view.CatalogByGrade[grade]
-		local dungeonButtons = { view.Dungeon1Button, view.Dungeon2Button, view.Dungeon3Button, view.Dungeon4Button, view.Dungeon5Button }
+		local changedGrade = context.GetSelectedGrade() ~= grade or context.GetVisibleDungeons() == nil
+		context.SetSelectedGrade(grade)
+		local bucket = catalogByGrade[grade]
+		local dungeonButtons = { context.Dungeon1Button, context.Dungeon2Button, context.Dungeon3Button,
+			context.Dungeon4Button, context.Dungeon5Button }
 		local pageSize = #dungeonButtons
-		view.DungeonPageCount = math.max(1, math.ceil(#bucket / pageSize))
+		local dungeonPageCount = math.max(1, math.ceil(#bucket / pageSize))
+		context.SetDungeonPageCount(dungeonPageCount)
 		if changedGrade then
-			view.DungeonPage = 1
+			context.SetDungeonPage(1)
 		else
-			view.DungeonPage = (view.DungeonPage % view.DungeonPageCount) + 1
+			context.SetDungeonPage((context.GetDungeonPage() % dungeonPageCount) + 1)
 		end
-		view.VisibleDungeons = {}
-		local firstIndex = (view.DungeonPage - 1) * pageSize + 1
+		local dungeonPage = context.GetDungeonPage()
+		local visibleDungeons = {}
+		local firstIndex = (dungeonPage - 1) * pageSize + 1
 		for index = firstIndex, math.min(#bucket, firstIndex + pageSize - 1) do
-			table.insert(view.VisibleDungeons, bucket[index])
+			table.insert(visibleDungeons, bucket[index])
 		end
-		view.SelectedDungeon = nil
-		local pageSuffix = view.DungeonPageCount > 1
-			and (" " .. tostring(view.DungeonPage) .. "/" .. tostring(view.DungeonPageCount)) or ""
-		view:SetButtonText(view.LowerButton,
+		context.SetVisibleDungeons(visibleDungeons)
+		context.SetSelectedDungeon(nil)
+		local pageSuffix = dungeonPageCount > 1
+			and (" " .. tostring(dungeonPage) .. "/" .. tostring(dungeonPageCount)) or ""
+		context.SetButtonText(context.LowerButton,
 			grade == "LOWER"
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.018")
 				.. pageSuffix)
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.019"))
-		view:SetButtonText(view.IntermediateButton,
+		context.SetButtonText(context.IntermediateButton,
 			grade == "INTERMEDIATE"
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.020")
 				.. pageSuffix)
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.021"))
-		view:SetButtonText(view.UpperButton,
+		context.SetButtonText(context.UpperButton,
 			grade == "UPPER"
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.022")
 				.. pageSuffix)
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.023"))
-		view:SetButtonText(view.HighestButton,
+		context.SetButtonText(context.HighestButton,
 			grade == "HIGHEST"
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.024")
 				.. pageSuffix)
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.025"))
-		if isvalid(view.MutationButton) then
-			view:SetButtonText(view.MutationButton,
+		if isvalid(context.MutationButton) then
+			context.SetButtonText(context.MutationButton,
 				grade == "MUTATION"
 					and (_PresentationCopyCatalogLogic:Text("ui.dispatch.094")
 					.. pageSuffix)
 					or _PresentationCopyCatalogLogic:Text("ui.dispatch.094"))
 		end
 		for index, button in ipairs(dungeonButtons) do
-			view:RenderDungeonButton(button, index)
+			context.RenderDungeonButton(button, index)
 		end
-		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.026")
-		log("DE-DISPATCH DUNGEON_LIST grade=" .. grade .. " visible=" .. tostring(#view.VisibleDungeons)
-			.. " pages=" .. tostring(view.DungeonPageCount))
+		context.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.026")
+		log("DE-DISPATCH DUNGEON_LIST grade=" .. grade .. " visible=" .. tostring(#visibleDungeons)
+			.. " pages=" .. tostring(dungeonPageCount))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -273,270 +283,351 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		-- Releases session timers when another screen takes over presentation.
 		-- Button wiring is owned by the Logic lifetime and must survive routing: this Logic is a
 		-- world-session singleton, so OnBeginPlay never runs again to re-wire the handlers.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil then
 			return
 		end
-		view.SessionActive = false
-		view._T.dispatchReadId = ""
-		view._T.dispatchReadScope = ""
-		view._T.pendingMutationTheme = ""
+		local temp = context.GetTemp()
+		context.SetSessionActive(false)
+		temp.dispatchReadId = ""
+		temp.dispatchReadScope = ""
+		temp.pendingMutationTheme = ""
 		_MutationDifficultyEditUILogic:Close()
-		_UIScreenRequestSessionLogic:Close(view._T.dispatchSession)
-		view._T.dispatchSession = _UIScreenRequestSessionLogic:Begin()
-		view:CancelMemberCascade()
-		view.RosterAvatarsReady = false
-		if view.AvatarRevealTimerId > 0 then
-			_TimerService:ClearTimer(view.AvatarRevealTimerId)
+		_UIScreenRequestSessionLogic:Close(temp.dispatchSession)
+		temp.dispatchSession = _UIScreenRequestSessionLogic:Begin()
+		context.CancelMemberCascade()
+		context.SetRosterAvatarsReady(false)
+		if context.GetAvatarRevealTimerId() > 0 then
+			_TimerService:ClearTimer(context.GetAvatarRevealTimerId())
 		end
-		if view.DetailAvatarTimerId > 0 then
-			_TimerService:ClearTimer(view.DetailAvatarTimerId)
+		if context.GetDetailAvatarTimerId() > 0 then
+			_TimerService:ClearTimer(context.GetDetailAvatarTimerId())
 		end
-		view.AvatarRevealTimerId = 0
-		view.DetailAvatarTimerId = 0
+		context.SetAvatarRevealTimerId(0)
+		context.SetDetailAvatarTimerId(0)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportOnEndPlay(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-
 		-- Releases timers and all UI event handlers owned by this screen.
-		view.SessionActive = false
-		view.RosterAvatarsReady = false
-		view.RequestPhase = "IDLE"
-		view._T.pendingMutationTheme = ""
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local temp = context.GetTemp()
+		context.SetSessionActive(false)
+		context.SetRosterAvatarsReady(false)
+		context.SetRequestPhase("IDLE")
+		temp.pendingMutationTheme = ""
 		_MutationDifficultyEditUILogic:Close()
-		if view.AvatarRevealTimerId > 0 then
-			_TimerService:ClearTimer(view.AvatarRevealTimerId)
+		if context.GetAvatarRevealTimerId() > 0 then
+			_TimerService:ClearTimer(context.GetAvatarRevealTimerId())
 		end
-		if view.DetailAvatarTimerId > 0 then
-			_TimerService:ClearTimer(view.DetailAvatarTimerId)
+		if context.GetDetailAvatarTimerId() > 0 then
+			_TimerService:ClearTimer(context.GetDetailAvatarTimerId())
 		end
-		view.AvatarRevealTimerId = 0
-		view.DetailAvatarTimerId = 0
-		if view.Handlers == nil then
+		context.SetAvatarRevealTimerId(0)
+		context.SetDetailAvatarTimerId(0)
+		local handlers = context.GetHandles()
+		if handlers == nil then
 			return
 		end
-		for _, binding in pairs(view.MemberCellBindings or {}) do
+		for _, binding in pairs(context.GetMemberCellBindings() or {}) do
 			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
 				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
 			end
 		end
-		view.MemberCellBindings = {}
-		view.MemberCellIndexes = {}
-		local unwired = _UIScreenStateLogic:UnbindAll(view.Handlers)
+		context.SetMemberCellBindings({})
+		context.SetMemberCellIndexes({})
+		local unwired = _UIScreenStateLogic:UnbindAll(handlers)
 		log("DE-U7 DISPATCH_UNWIRED handlers=" .. tostring(unwired))
-		view.Handlers = nil
+		context.SetHandles(nil)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportRenderSquadOverview(string sessionKey)
--- Refreshes occupancy and status without the retired squad-card surface.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		local manual = view:GetManualRun()
-		view.ManualOccupied = manual ~= nil
-		view.ManualSquadId = manual ~= nil and (manual.squadId or view.Snapshot.activeSquadId) or ""
-		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
-		view.StatusText.Text = view.ManualOccupied
+		-- Refreshes occupancy and status without the retired squad-card surface.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local manual = context.GetManualRun()
+		local snapshot = context.GetSnapshot()
+		context.SetManualOccupied(manual ~= nil)
+		context.SetManualSquadId(manual ~= nil and (manual.squadId or snapshot.activeSquadId) or "")
+		context.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
+		context.StatusText.Text = manual ~= nil
 			and _PresentationCopyCatalogLogic:Text("ui.dispatch.015")
 			or _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void RequestDispatchData(ExpeditionDispatchUILogic view, GameRequestBridgeComponent bridge, string scope)
+	method void RequestDispatchData(string sessionKey, GameRequestBridgeComponent bridge, string scope)
 		-- Record a unique visit/request identity and expected projection before dispatch.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local temp = context.GetTemp()
 		local requestId = "dispatch-" .. _UtilLogic:NewGuid()
-		view._T.dispatchSession = view._T.dispatchSession or _UIScreenRequestSessionLogic:Begin()
-		if not _UIScreenRequestSessionLogic:Track(view._T.dispatchSession, "GetDispatchData", requestId) then return end
-		view._T.dispatchReadId = requestId
-		view._T.dispatchReadScope = scope
+		temp.dispatchSession = temp.dispatchSession or _UIScreenRequestSessionLogic:Begin()
+		if not _UIScreenRequestSessionLogic:Track(temp.dispatchSession, "GetDispatchData", requestId) then return end
+		temp.dispatchReadId = requestId
+		temp.dispatchReadScope = scope
 		_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, scope, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyDispatchRequestResult(ExpeditionDispatchUILogic view, UIPresentationEvent event, table envelope)
-		-- Applies one decoded dispatch response: ownership of the in-flight request, the failure status
-		-- text, and the step the screen lands on. Moved out of the view so the handler stays plumbing.
-		if not view.SessionActive then
+	method void ApplyDispatchRequestResult(string sessionKey, UIPresentationEvent event, table envelope)
+		-- Applies one decoded dispatch response: which request this screen owns, the failure status,
+		-- and the step the screen lands on. The facade handler stays plumbing; state lives in context.
+		local context = self:GetContext(sessionKey)
+		if context == nil or not context.GetSessionActive() then
 			return
 		end
 		local operation = event.Action
 		if operation == "SaveDispatchPreset" then
-			_ExpeditionDispatchRosterViewSupportLogic:ApplyPresetResult(view, envelope)
+			_ExpeditionDispatchRosterViewSupportLogic:ApplyPresetResult(sessionKey, envelope)
 			return
 		end
-		local ownsMutationConfig = operation == "SetMutationConfig"
-			and view.RequestPhase == "COMMAND:MUTATION_CONFIG"
-		if ownsMutationConfig then
-			if not _UIScreenRequestSessionLogic:Accept(view._T.dispatchSession, operation, envelope.clientActionId) then return end
-			view.RequestPhase = "IDLE"
-			view._T.pendingMutationTheme = ""
-			if envelope.ok ~= true then
-				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code)
-				view:RefreshDungeonSelection()
-				return
-			end
-			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-			if type(payload) ~= "table" or type(payload.mutationConfigs) ~= "table" then
-				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
-				view:RefreshDungeonSelection()
-				return
-			end
-			view:ApplyMutationConfigs(payload.mutationConfigs)
-			if view.Snapshot ~= nil then view.Snapshot.mutationConfigs = view.MutationConfigs end
-			log("DE-DISPATCH MUTATION_CONFIG_CONFIRMED")
+		local temp = context.GetTemp()
+		if operation == "SetMutationConfig" and context.GetRequestPhase() == "COMMAND:MUTATION_CONFIG" then
+			self:SupportApplyMutationConfigResult(context, temp, operation, envelope)
 			return
 		end
+		local decodedDispatchPayload = self:SupportResolveDispatchPayload(context, temp, operation, envelope)
+		if decodedDispatchPayload == false then return end
+		self:SupportApplyDispatchOutcome(sessionKey, context, temp, operation, envelope, decodedDispatchPayload)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyMutationConfigResult(any contextIn, any tempIn, string operation, table envelope)
+		-- Applies only the authoritative mutation-config acknowledgement correlated to this session.
+		local context = contextIn
+		local temp = tempIn
+		if not _UIScreenRequestSessionLogic:Accept(temp.dispatchSession, operation, envelope.clientActionId) then return end
+		context.SetRequestPhase("IDLE")
+		temp.pendingMutationTheme = ""
+		if envelope.ok ~= true then
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code)
+			context.RefreshDungeonSelection()
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if type(payload) ~= "table" or type(payload.mutationConfigs) ~= "table" then
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
+			context.RefreshDungeonSelection()
+			return
+		end
+		context.ApplyMutationConfigs(payload.mutationConfigs)
+		local snapshot = context.GetSnapshot()
+		if snapshot ~= nil then snapshot.mutationConfigs = context.GetMutationConfigs() end
+		log("DE-DISPATCH MUTATION_CONFIG_CONFIRMED")
+	end
+
+	@ExecSpace("ClientOnly")
+	method any SupportResolveDispatchPayload(any contextIn, any tempIn, string operation, table envelope)
+		-- Resolves and accepts a GetDispatchData response; returns false to bail, else payload (or nil).
+		local context = contextIn
+		local temp = tempIn
+		if operation ~= "GetDispatchData" then
+			return nil
+		end
+		if (temp.dispatchReadId or "") == "" or envelope.clientActionId ~= temp.dispatchReadId then return false end
 		local decodedDispatchPayload = nil
-		if operation == "GetDispatchData" then
-			if (view._T.dispatchReadId or "") == "" or envelope.clientActionId ~= view._T.dispatchReadId then return end
-			if envelope.ok then
-				local payload = view._T.dispatchSnapshotJson == envelope.payloadJson
-					and view._T.dispatchSnapshotRef == view.Snapshot and view.Snapshot
-					or _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-				decodedDispatchPayload = payload
-				if payload == nil or payload.dispatchOverview ~= (view._T.dispatchReadScope == "DISPATCH_OVERVIEW") then return end
-			end
-			if not _UIScreenRequestSessionLogic:Accept(view._T.dispatchSession, operation, envelope.clientActionId) then return end
-			if envelope.ok then _UIScreenRequestSessionLogic:ConfirmRecovery(view._T.dispatchSession) end
-			view._T.dispatchReadId = ""
+		if envelope.ok then
+			local snapshot = context.GetSnapshot()
+			local payload = temp.dispatchSnapshotJson == envelope.payloadJson
+				and temp.dispatchSnapshotRef == snapshot and snapshot
+				or _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+			decodedDispatchPayload = payload
+			if payload == nil or payload.dispatchOverview ~= (temp.dispatchReadScope == "DISPATCH_OVERVIEW") then return false end
 		end
-		local ownsInitialLoad = operation == "GetDispatchData" and view.RequestPhase == "LOADING:INITIAL"
-		local ownsRefreshLoad = operation == "GetDispatchData" and view.RequestPhase == "LOADING:REFRESH"
-		local ownsSetSquad = operation == "SetSquad" and view.RequestPhase == "COMMAND:SET_SQUAD"
-		if ownsSetSquad and not _UIScreenRequestSessionLogic:Accept(view._T.dispatchSession, operation, envelope.clientActionId) then return end
-		local ownsEmergencyAbandon = operation == "ManualCommand"
-			and view.RequestPhase == "COMMAND:ABANDON_MANUAL_EMERGENCY"
-		local ownsEmergencyClaim = operation == "ClaimResult"
-			and view.RequestPhase == "COMMAND:CLAIM_MANUAL_EMERGENCY"
+		if not _UIScreenRequestSessionLogic:Accept(temp.dispatchSession, operation, envelope.clientActionId) then return false end
+		if envelope.ok then _UIScreenRequestSessionLogic:ConfirmRecovery(temp.dispatchSession) end
+		temp.dispatchReadId = ""
+		return decodedDispatchPayload
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyDispatchOutcome(string sessionKey, any contextIn, any tempIn, string operation, table envelope, any decodedDispatchPayload)
+		-- Routes an accepted response to its owning command/load branch, keeping request order intact.
+		local context = contextIn
+		local temp = tempIn
+		local ownsInitialLoad = operation == "GetDispatchData" and context.GetRequestPhase() == "LOADING:INITIAL"
+		local ownsRefreshLoad = operation == "GetDispatchData" and context.GetRequestPhase() == "LOADING:REFRESH"
+		local ownsSetSquad = operation == "SetSquad" and context.GetRequestPhase() == "COMMAND:SET_SQUAD"
+		if ownsSetSquad and not _UIScreenRequestSessionLogic:Accept(temp.dispatchSession, operation, envelope.clientActionId) then return end
 		local ownsEmergencyReload = operation == "Load"
-			and view.RequestPhase == "LOADING:MANUAL_EMERGENCY"
-		local ownsWarDispatch = operation == "AllianceWarDispatch" and view.DispatchPurpose == "ALLIANCE_WAR"
-		if ownsWarDispatch then
-			if envelope.ok ~= true then
-				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
-					.. tostring(envelope.code)
-				return
-			end
-			view.DispatchPurpose = ""
-			log("DE-DUNGEON-UI RAID_DISPATCH_CONFIRMED")
-			_UIScreenStateLogic:Navigate("SHOW_BASE", "")
-			return
-		end
-		if ownsEmergencyAbandon then
-			if envelope.ok ~= true then
-				view.RequestPhase = "LOADING:MANUAL_EMERGENCY"
-				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code)
-				local recoveryBridge = view:GetBridge()
-				if recoveryBridge ~= nil then
-					recoveryBridge:RequestLoadCached("dispatch-manual-emergency-recovery-" .. _UtilLogic:NewGuid(), true)
-				else
-					view.RequestPhase = "IDLE"
-				end
-				return
-			end
-			local claimBridge = view:GetBridge()
-			if claimBridge == nil then
-				view.RequestPhase = "IDLE"
-				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
-				return
-			end
-			view.RequestPhase = "COMMAND:CLAIM_MANUAL_EMERGENCY"
-			_GameRequestBridgeExplorationLogic:RequestClaimResult(claimBridge,
-				view.PendingManualEmergencyRunId, envelope.currentVersion, _SupportDiagnosticLogic:BeginRequest("ClaimResult", "dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid(), "RUN", view.PendingManualEmergencyRunId))
-			log("DE-DISPATCH MANUAL_EMERGENCY_ABANDONED runId=" .. tostring(view.PendingManualEmergencyRunId)
-				.. " version=" .. tostring(envelope.currentVersion))
-			return
-		end
-		if ownsEmergencyClaim then
-			view.RequestPhase = "LOADING:MANUAL_EMERGENCY"
-			view.StatusText.Text = envelope.ok == true
-				and _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
-				or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
-			local reloadBridge = view:GetBridge()
-			if reloadBridge ~= nil then
-				reloadBridge:RequestLoadCached("dispatch-manual-emergency-reload-" .. _UtilLogic:NewGuid(), true)
-			else
-				view.RequestPhase = "IDLE"
-			end
-			log("DE-DISPATCH MANUAL_EMERGENCY_CLAIM_RESULT ok=" .. tostring(envelope.ok)
-				.. " runId=" .. tostring(view.PendingManualEmergencyRunId))
-			return
-		end
+			and context.GetRequestPhase() == "LOADING:MANUAL_EMERGENCY"
+		if self:SupportApplyEmergencyBranch(context, operation, envelope) then return end
 		if not ownsInitialLoad and not ownsRefreshLoad and not ownsSetSquad and not ownsEmergencyReload then
 			return
 		end
 		if envelope.ok ~= true then
-			view.RequestPhase = "IDLE"
-			view.StatusText.Text = ownsSetSquad
-					and (_PresentationCopyCatalogLogic:Text("ui.dispatch.085")
+			self:SupportApplyDispatchFailure(context, ownsSetSquad, envelope)
+			return
+		end
+		self:SupportApplyDispatchSuccess(sessionKey, context, temp, operation, envelope, decodedDispatchPayload,
+			ownsSetSquad, ownsRefreshLoad, ownsEmergencyReload)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportApplyEmergencyBranch(any contextIn, string operation, table envelope)
+		-- Handles alliance-war dispatch and the manual-emergency abandon/claim commands.
+		local context = contextIn
+		if operation == "AllianceWarDispatch" and context.GetDispatchPurpose() == "ALLIANCE_WAR" then
+			if envelope.ok ~= true then
+				context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
 					.. tostring(envelope.code)
-					.. _PresentationCopyCatalogLogic:Text("ui.dispatch.086"))
-				or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
-			if ownsSetSquad and isvalid(view.ConfirmMembersEntity) then
-				local squadRules = view.Snapshot ~= nil and view.Snapshot.squadRules or nil
-				local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-				view.ConfirmMembersEntity.ButtonComponent.Enable = memberRequired > 0 and #view.SelectedMemberIds == memberRequired
+				return true
+			end
+			context.SetDispatchPurpose("")
+			log("DE-DUNGEON-UI RAID_DISPATCH_CONFIRMED")
+			_UIScreenStateLogic:Navigate("SHOW_BASE", "")
+			return true
+		end
+		if operation == "ManualCommand" and context.GetRequestPhase() == "COMMAND:ABANDON_MANUAL_EMERGENCY" then
+			self:SupportApplyEmergencyAbandon(context, envelope)
+			return true
+		end
+		if operation == "ClaimResult" and context.GetRequestPhase() == "COMMAND:CLAIM_MANUAL_EMERGENCY" then
+			self:SupportApplyEmergencyClaim(context, envelope)
+			return true
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyEmergencyAbandon(any contextIn, table envelope)
+		-- Abandon succeeded: claim the freed run; on failure recover through a cached reload.
+		local context = contextIn
+		if envelope.ok ~= true then
+			context.SetRequestPhase("LOADING:MANUAL_EMERGENCY")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code)
+			local recoveryBridge = context.GetBridge()
+			if recoveryBridge ~= nil then
+				recoveryBridge:RequestLoadCached("dispatch-manual-emergency-recovery-" .. _UtilLogic:NewGuid(), true)
+			else
+				context.SetRequestPhase("IDLE")
 			end
 			return
 		end
-		view.Snapshot = decodedDispatchPayload or _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		view._T.dispatchSnapshotJson = envelope.payloadJson
-		view._T.dispatchSnapshotRef = view.Snapshot
-		if view.Snapshot == nil then
-			view.RequestPhase = "IDLE"
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
+		local claimBridge = context.GetBridge()
+		if claimBridge == nil then
+			context.SetRequestPhase("IDLE")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
 			return
 		end
-		view:ApplyMutationConfigs(view.Snapshot.mutationConfigs or { schemaVersion = 1 })
-		if not view:LoadCatalog() then
-			view.RequestPhase = "IDLE"
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
+		context.SetRequestPhase("COMMAND:CLAIM_MANUAL_EMERGENCY")
+		local runId = context.GetPendingManualEmergencyRunId()
+		_GameRequestBridgeExplorationLogic:RequestClaimResult(claimBridge,
+			runId, envelope.currentVersion, _SupportDiagnosticLogic:BeginRequest("ClaimResult", "dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid(), "RUN", runId))
+		log("DE-DISPATCH MANUAL_EMERGENCY_ABANDONED runId=" .. tostring(runId)
+			.. " version=" .. tostring(envelope.currentVersion))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyEmergencyClaim(any contextIn, table envelope)
+		-- Claim resolved: reload cached state so the freed manual slot reappears.
+		local context = contextIn
+		context.SetRequestPhase("LOADING:MANUAL_EMERGENCY")
+		context.StatusText.Text = envelope.ok == true
+			and _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
+			or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
+		local reloadBridge = context.GetBridge()
+		if reloadBridge ~= nil then
+			reloadBridge:RequestLoadCached("dispatch-manual-emergency-reload-" .. _UtilLogic:NewGuid(), true)
+		else
+			context.SetRequestPhase("IDLE")
+		end
+		log("DE-DISPATCH MANUAL_EMERGENCY_CLAIM_RESULT ok=" .. tostring(envelope.ok)
+			.. " runId=" .. tostring(context.GetPendingManualEmergencyRunId()))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyDispatchFailure(any contextIn, boolean ownsSetSquad, table envelope)
+		-- Restores the confirm button after a failed load/save and shows the correlated failure copy.
+		local context = contextIn
+		context.SetRequestPhase("IDLE")
+		context.StatusText.Text = ownsSetSquad
+				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.085")
+				.. tostring(envelope.code)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.086"))
+			or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
+		local confirmMembersEntity = context.GetConfirmMembersEntity()
+		if ownsSetSquad and isvalid(confirmMembersEntity) then
+			local snapshot = context.GetSnapshot()
+			local squadRules = snapshot ~= nil and snapshot.squadRules or nil
+			local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
+			confirmMembersEntity.ButtonComponent.Enable = memberRequired > 0
+				and #context.GetSelectedMemberIds() == memberRequired
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyDispatchSuccess(string sessionKey, any contextIn, any tempIn, string operation, table envelope,
+		any decodedDispatchPayload, boolean ownsSetSquad, boolean ownsRefreshLoad, boolean ownsEmergencyReload)
+		-- Decodes the snapshot, refreshes catalog/grade, then routes to set-squad/refresh/entry paths.
+		local context = contextIn
+		local temp = tempIn
+		local snapshot = decodedDispatchPayload or _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		context.SetSnapshot(snapshot)
+		temp.dispatchSnapshotJson = envelope.payloadJson
+		temp.dispatchSnapshotRef = snapshot
+		if snapshot == nil then
+			context.SetRequestPhase("IDLE")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
 			return
 		end
-		if view.SelectedGrade == "" then
-			view:SelectGrade("LOWER")
+		context.ApplyMutationConfigs(snapshot.mutationConfigs or { schemaVersion = 1 })
+		if not context.LoadCatalog() then
+			context.SetRequestPhase("IDLE")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
+			return
+		end
+		if context.GetSelectedGrade() == "" then
+			context.SelectGrade("LOWER")
 		end
 		if ownsSetSquad then
-			view.RequestPhase = "IDLE"
-			if view.DispatchPurpose == "ALLIANCE_WAR" then
-				local bridge = view:GetBridge()
-				if bridge == nil or #view.SelectedMemberIds < 3 then
-					view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
-					return
-				end
-				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
-				_GameRequestBridgeAllianceLogic:RequestDispatchAllianceWar(bridge, "DungeonExplorers",
-					"alliance-war-dispatch-" .. _UtilLogic:NewGuid())
-				log("DE-DUNGEON-UI RAID_DISPATCH_REQUESTED count=3")
+			self:SupportApplySetSquadSuccess(context, snapshot)
+		elseif ownsRefreshLoad then
+			context.SetRequestPhase("IDLE")
+			context.SetStep("MEMBERS")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.090")
+			log("DE-DUNGEON-UI EQUIPMENT_REFRESHED character=" .. tostring(context.GetSelectedDetailCharacterId()))
+		else
+			context.SetRequestPhase("IDLE")
+			if ownsEmergencyReload then
+				context.SetPendingManualEmergencyRunId("")
+				context.ManualEmergencyConfirmRoot.Enable = false
+				log("DE-DISPATCH MANUAL_EMERGENCY_RELOADED active="
+					.. tostring(snapshot.activeRun ~= nil and snapshot.activeRun.state or "NONE"))
+			end
+			context.SelectEntryStep()
+			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(sessionKey)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplySetSquadSuccess(any contextIn, table snapshot)
+		-- Formation save succeeded: dispatch alliance war, or launch the chosen auto/manual mode.
+		local context = contextIn
+		context.SetRequestPhase("IDLE")
+		if context.GetDispatchPurpose() == "ALLIANCE_WAR" then
+			local bridge = context.GetBridge()
+			if bridge == nil or #context.GetSelectedMemberIds() < 3 then
+				context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
 				return
 			end
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
-			-- Route only after the authoritative formation save succeeds.
-			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_CONFIRMED")
-			local squadRules = view.Snapshot.squadRules or {}
-			log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. view.SelectedSquadId
-				.. " count=" .. tostring(squadRules.regularMemberRequired or 0))
-			if view.AutomaticExploration then view:StartAuto() else view:StartManual() end
-		elseif ownsRefreshLoad then
-			view.RequestPhase = "IDLE"
-			view:SetStep("MEMBERS")
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.090")
-			log("DE-DUNGEON-UI EQUIPMENT_REFRESHED character=" .. tostring(view.SelectedDetailCharacterId))
-		else
-			view.RequestPhase = "IDLE"
-			if ownsEmergencyReload then
-				view.PendingManualEmergencyRunId = ""
-				view.ManualEmergencyConfirmRoot.Enable = false
-				log("DE-DISPATCH MANUAL_EMERGENCY_RELOADED active="
-					.. tostring(view.Snapshot.activeRun ~= nil and view.Snapshot.activeRun.state or "NONE"))
-			end
-			view:SelectEntryStep()
-			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
+			_GameRequestBridgeAllianceLogic:RequestDispatchAllianceWar(bridge, "DungeonExplorers",
+				"alliance-war-dispatch-" .. _UtilLogic:NewGuid())
+			log("DE-DUNGEON-UI RAID_DISPATCH_REQUESTED count=3")
+			return
 		end
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
+		-- Route only after the authoritative formation save succeeds.
+		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_CONFIRMED")
+		local squadRules = snapshot.squadRules or {}
+		log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. context.GetSelectedSquadId()
+			.. " count=" .. tostring(squadRules.regularMemberRequired or 0))
+		if context.GetAutomaticExploration() then context.StartAuto() else context.StartManual() end
 	end
 
 end

@@ -163,7 +163,7 @@ script ExpeditionDispatchUILogic extends Logic
 			self.RequestPhase = self.CurrentStep == "MEMBERS" and "LOADING:REFRESH" or "LOADING:INITIAL"
 			local bridge = self:GetBridge()
 			if bridge ~= nil then
-				_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(self, bridge, self._T.dispatchReadScope)
+				_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default", bridge, self._T.dispatchReadScope)
 			end
 		end
 	end
@@ -198,10 +198,195 @@ script ExpeditionDispatchUILogic extends Logic
 		if bindings.DetailText ~= nil then self.DetailText = bindings.DetailText end
 		if bindings.StatusText ~= nil then self.StatusText = bindings.StatusText end
 		-- PRIORITY1-UI-BINDING-APPLY:END
-		_ExpeditionDispatchLifecycleSupportLogic:RegisterView("default", self)
+		-- Installs the presentation context both supports render through, so neither support names
+		-- nor reads this facade directly; the type edge back to the facade is removed.
+		local context = self:BuildDispatchContext()
+		_ExpeditionDispatchLifecycleSupportLogic:Install("default", context)
+		_ExpeditionDispatchRosterViewSupportLogic:Install("default", context)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOnBeginPlay("default")
 		log("DE-U4 DISPATCH_REQUEST_PHASE_READY phase=" .. self.RequestPhase)
+	end
+
+	@ExecSpace("ClientOnly")
+	method any BuildDispatchContext()
+		-- Builds the shared presentation context with individually written, literal-key closures: no
+		-- string method/field-name dispatch. Stable handles the facade never reassigns after wiring
+		-- are copied by value; mutable state uses explicit getters/setters; commands are named closures.
+		-- Never stores this facade object; supports fetch this via their own GetContext into a local.
+		local view = self
+		local c = {}
+		self:PopulateDispatchHandles(c)
+		self:PopulateDispatchStateGetters(c)
+		self:PopulateDispatchStateSetters(c)
+		self:PopulateDispatchEntityAccessors(c)
+		self:PopulateDispatchCommandCallbacks(c)
+		return c
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateDispatchHandles(any cIn)
+		-- Copies the stable entity/component handles the facade never reassigns after wiring, each as
+		-- an explicit literal-key assignment so no support ever indexes the facade by a computed name.
+		local view = self
+		local c = cIn
+		c.ScreenRoot = view.ScreenRoot
+		c.DetailText = view.DetailText
+		c.StatusText = view.StatusText
+		c.CloseButton = view.CloseButton
+		c.BackButton = view.BackButton
+		c.LowerButton = view.LowerButton
+		c.IntermediateButton = view.IntermediateButton
+		c.UpperButton = view.UpperButton
+		c.HighestButton = view.HighestButton
+		c.MutationButton = view.MutationButton
+		c.EditDifficultyButton = view.EditDifficultyButton
+		c.Dungeon1Button = view.Dungeon1Button
+		c.Dungeon2Button = view.Dungeon2Button
+		c.Dungeon3Button = view.Dungeon3Button
+		c.Dungeon4Button = view.Dungeon4Button
+		c.Dungeon5Button = view.Dungeon5Button
+		c.ManualEmergencyConfirmYesButton = view.ManualEmergencyConfirmYesButton
+		c.ManualEmergencyConfirmNoButton = view.ManualEmergencyConfirmNoButton
+		c.ManualEmergencyConfirmRoot = view.ManualEmergencyConfirmRoot
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateDispatchStateGetters(any cIn)
+		-- Explicit read closures for mutable scalar/table state; each returns one literally named field.
+		local view = self
+		local c = cIn
+		c.GetSnapshot = function() return view.Snapshot end
+		c.GetCatalogByGrade = function() return view.CatalogByGrade end
+		c.GetVisibleDungeons = function() return view.VisibleDungeons end
+		c.GetSelectedDungeon = function() return view.SelectedDungeon end
+		c.GetRosterCharacters = function() return view.RosterCharacters end
+		c.GetSelectedMemberIds = function() return view.SelectedMemberIds end
+		c.GetSelectedGrade = function() return view.SelectedGrade end
+		c.GetSelectedSquadId = function() return view.SelectedSquadId end
+		c.GetSelectedDetailCharacterId = function() return view.SelectedDetailCharacterId end
+		c.GetSelectedPresetSlot = function() return view.SelectedPresetSlot end
+		c.GetRequestPhase = function() return view.RequestPhase end
+		c.GetSessionActive = function() return view.SessionActive end
+		c.GetDispatchPurpose = function() return view.DispatchPurpose end
+		c.GetDungeonPage = function() return view.DungeonPage end
+		c.GetRosterAvatarsReady = function() return view.RosterAvatarsReady end
+		c.GetAvatarRevealTimerId = function() return view.AvatarRevealTimerId end
+		c.GetDetailAvatarTimerId = function() return view.DetailAvatarTimerId end
+		c.GetMutationConfigs = function() return view.MutationConfigs end
+		c.GetPendingManualEmergencyRunId = function() return view.PendingManualEmergencyRunId end
+		c.GetAutomaticExploration = function() return view.AutomaticExploration end
+		c.GetCurrentStep = function() return view.CurrentStep end
+		c.GetDetailAvatarSerial = function() return view.DetailAvatarSerial end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateDispatchStateSetters(any cIn)
+		-- Explicit write closures for mutable state plus the two serial bumps; each names one field.
+		local view = self
+		local c = cIn
+		c.SetSnapshot = function(value) view.Snapshot = value end
+		c.SetVisibleDungeons = function(value) view.VisibleDungeons = value end
+		c.SetSelectedDungeon = function(value) view.SelectedDungeon = value end
+		c.SetRosterCharacters = function(value) view.RosterCharacters = value end
+		c.SetSelectedMemberIds = function(value) view.SelectedMemberIds = value end
+		c.SetSelectedGrade = function(value) view.SelectedGrade = value end
+		c.SetSelectedSquadId = function(value) view.SelectedSquadId = value end
+		c.SetSelectedDetailCharacterId = function(value) view.SelectedDetailCharacterId = value end
+		c.SetSelectedPresetSlot = function(value) view.SelectedPresetSlot = value end
+		c.SetRequestPhase = function(value) view.RequestPhase = value end
+		c.SetSessionActive = function(value) view.SessionActive = value end
+		c.SetDispatchPurpose = function(value) view.DispatchPurpose = value end
+		c.SetDungeonPage = function(value) view.DungeonPage = value end
+		c.SetRosterAvatarsReady = function(value) view.RosterAvatarsReady = value end
+		c.SetAvatarRevealTimerId = function(value) view.AvatarRevealTimerId = value end
+		c.SetDetailAvatarTimerId = function(value) view.DetailAvatarTimerId = value end
+		c.SetDungeonPageCount = function(value) view.DungeonPageCount = value end
+		c.SetManualOccupied = function(value) view.ManualOccupied = value end
+		c.SetManualSquadId = function(value) view.ManualSquadId = value end
+		c.SetPendingManualEmergencyRunId = function(value) view.PendingManualEmergencyRunId = value end
+		c.SetAutomaticExploration = function(value) view.AutomaticExploration = value end
+		c.SetMemberCascadePlayed = function(value) view.MemberCascadePlayed = value end
+		c.BumpAvatarWarmSerial = function() view.AvatarWarmSerial = view.AvatarWarmSerial + 1 end
+		c.BumpDetailAvatarSerial = function() view.DetailAvatarSerial = view.DetailAvatarSerial + 1 end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateDispatchEntityAccessors(any cIn)
+		-- Explicit getter/setter closures for the member-surface entity/component handles and the
+		-- handler table (Handlers), each written by hand with a literal key and a named field.
+		local view = self
+		local c = cIn
+		c.SetMembersStep = function(value) view.MembersStep = value end
+		c.SetAutoExploreToggle = function(value) view.AutoExploreToggle = value end
+		c.SetSelectionTextEntity = function(value) view.SelectionTextEntity = value end
+		c.GetConfirmMembersEntity = function() return view.ConfirmMembersEntity end
+		c.SetConfirmMembersEntity = function(value) view.ConfirmMembersEntity = value end
+		c.SetMemberRecycler = function(value) view.MemberRecycler = value end
+		c.GetDetailAvatarEntity = function() return view.DetailAvatarEntity end
+		c.SetDetailAvatarEntity = function(value) view.DetailAvatarEntity = value end
+		c.GetDetailNameEntity = function() return view.DetailNameEntity end
+		c.SetDetailNameEntity = function(value) view.DetailNameEntity = value end
+		c.GetDetailStatusEntity = function() return view.DetailStatusEntity end
+		c.SetDetailStatusEntity = function(value) view.DetailStatusEntity = value end
+		c.GetDetailStatsEntity = function() return view.DetailStatsEntity end
+		c.SetDetailStatsEntity = function(value) view.DetailStatsEntity = value end
+		c.GetDetailEquipmentEntity = function() return view.DetailEquipmentEntity end
+		c.SetDetailEquipmentEntity = function(value) view.DetailEquipmentEntity = value end
+		c.GetEquipmentChangeEntity = function() return view.EquipmentChangeEntity end
+		c.SetEquipmentChangeEntity = function(value) view.EquipmentChangeEntity = value end
+		c.GetMemberAvatarEntities = function() return view.MemberAvatarEntities end
+		c.SetMemberAvatarEntities = function(value) view.MemberAvatarEntities = value end
+		c.GetMemberCellIndexes = function() return view.MemberCellIndexes end
+		c.SetMemberCellIndexes = function(value) view.MemberCellIndexes = value end
+		c.GetMemberCellBindings = function() return view.MemberCellBindings end
+		c.SetMemberCellBindings = function(value) view.MemberCellBindings = value end
+		c.GetMemberEntries = function() return view.MemberEntries end
+		c.GetHandles = function() return view.Handlers end
+		c.SetHandles = function(value) view.Handlers = value end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateDispatchCommandCallbacks(any cIn)
+		-- Explicit command closures with literal keys, each forwarding the real parameter list to the
+		-- same-named facade method (no varargs, no name lookup). Covers every command the supports call.
+		local view = self
+		local c = cIn
+		c.GetTemp = function() return view._T end
+		c.GetBridge = function() return view:GetBridge() end
+		c.GetManualRun = function() return view:GetManualRun() end
+		c.LoadCatalog = function() return view:LoadCatalog() end
+		c.FindRosterCharacter = function(characterId) return view:FindRosterCharacter(characterId) end
+		c.CharacterName = function(character) return view:CharacterName(character) end
+		c.CharacterLockLabel = function(character) return view:CharacterLockLabel(character) end
+		c.GetMutationConfig = function(dungeonIdOrTheme) return view:GetMutationConfig(dungeonIdOrTheme) end
+		c.SetStep = function(step) view:SetStep(step) end
+		c.SelectGrade = function(grade) view:SelectGrade(grade) end
+		c.SelectDungeon = function(index) view:SelectDungeon(index) end
+		c.SelectEntryStep = function() view:SelectEntryStep() end
+		c.SetButtonText = function(buttonIn, value) view:SetButtonText(buttonIn, value) end
+		c.RenderDungeonButton = function(buttonIn, index) view:RenderDungeonButton(buttonIn, index) end
+		c.SetChoiceButtonVisual = function(buttonIn, selected) view:SetChoiceButtonVisual(buttonIn, selected) end
+		c.RefreshDungeonSelection = function() view:RefreshDungeonSelection() end
+		c.RefreshMemberSelectionState = function(rebuildCells) view:RefreshMemberSelectionState(rebuildCells) end
+		c.RebuildRosterCharacters = function() view:RebuildRosterCharacters() end
+		c.ApplyMutationConfigs = function(configs) view:ApplyMutationConfigs(configs) end
+		c.CancelMemberCascade = function() view:CancelMemberCascade() end
+		c.StartAuto = function() view:StartAuto() end
+		c.StartManual = function() view:StartManual() end
+		c.ToggleMember = function(index) view:ToggleMember(index) end
+		c.OpenDifficultyEdit = function() view:OpenDifficultyEdit() end
+		c.OpenEquipmentChange = function() view:OpenEquipmentChange() end
+		c.ConfirmCurrentStep = function() view:ConfirmCurrentStep() end
+		c.ConfirmManualEmergencyExit = function() view:ConfirmManualEmergencyExit() end
+		c.CloseManualEmergencyExit = function() view:CloseManualEmergencyExit() end
+		c.ToggleAutomaticExploration = function() view:ToggleAutomaticExploration() end
+		c.Back = function() view:Back() end
+		c.RequestDispatchMembers = function()
+			-- Reloads the member projection through the facade so the roster support never calls up.
+			view.RequestPhase = "LOADING:REFRESH"
+			_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default", view:GetBridge(), "DISPATCH_MEMBERS")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -617,7 +802,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshDungeonSelection()
 		-- Synchronizes dungeon markers, recommendation details, and the step confirmation gate.
-		_ExpeditionDispatchRosterViewSupportLogic:RenderDungeonPreview(self)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderDungeonPreview("default")
 		self:RefreshGradeSelection()
 		local buttons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button, self.Dungeon4Button, self.Dungeon5Button }
 		for index, button in ipairs(buttons) do
@@ -756,7 +941,7 @@ script ExpeditionDispatchUILogic extends Logic
 			self.RequestPhase = "IDLE"
 			return
 		end
-		_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(self, bridge, "DISPATCH_MEMBERS")
+		_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default", bridge, "DISPATCH_MEMBERS")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -767,7 +952,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if character == nil then
 			return
 		end
-		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail(self, character)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail("default", character)
 		local lock = self:CharacterLockLabel(character)
 		local transition = _ExpeditionDispatchSelectionPolicyLogic:ToggleMember(
 			self.Snapshot, self.SelectedMemberIds, character.characterId, lock)
@@ -827,15 +1012,15 @@ script ExpeditionDispatchUILogic extends Logic
 				end
 			end
 		end
-		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail(self, dto.detailCharacter)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail("default", dto.detailCharacter)
 		_ExpeditionDispatchRosterPresenterLogic:ApplySelectionSummary(dto, {
 			selectionTextEntity = self.SelectionTextEntity,
 			confirmMembersEntity = self.ConfirmMembersEntity,
 			detailText = self.DetailText
 		})
 		self:RefreshSelectedMemberSlots()
-		_ExpeditionDispatchRosterViewSupportLogic:RenderSquadPower(self)
-		_ExpeditionDispatchRosterViewSupportLogic:RenderPresets(self)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderSquadPower("default")
+		_ExpeditionDispatchRosterViewSupportLogic:RenderPresets("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -901,7 +1086,7 @@ script ExpeditionDispatchUILogic extends Logic
 					local bridge = self:GetBridge()
 					if bridge == nil then return end
 					self.RequestPhase = "LOADING:REFRESH"
-					_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(self, bridge, "DISPATCH_MEMBERS")
+					_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default", bridge, "DISPATCH_MEMBERS")
 				else
 					self:SetStep("MEMBERS")
 				end
@@ -1160,7 +1345,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if envelope == nil then
 			return
 		end
-		_ExpeditionDispatchLifecycleSupportLogic:ApplyDispatchRequestResult(self, event, envelope)
+		_ExpeditionDispatchLifecycleSupportLogic:ApplyDispatchRequestResult("default", event, envelope)
 	end
 
 
