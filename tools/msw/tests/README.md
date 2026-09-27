@@ -296,6 +296,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 |---|---|---|
 | [storage_credit_report.test.cjs](tooling/storage_credit_report.test.cjs) | 도구 | 실제 진단 출력/스냅샷 필드 계약과 누적·인스턴스/세대 중복 제거, 독립 그룹 예산 시나리오, 실패/미완료·누락 관측 표시·안전한 수치/파일 입력; 합성 로그는 파서 단위 시험이며 운영 계측이 아님 |
 | [architecture_extract.test.cjs](tooling/architecture_extract.test.cjs) | 도구 | 구조 추출 도구 |
+| [dependency_cycle_ratchet.test.cjs](tooling/dependency_cycle_ratchet.test.cjs) | 도구 | 순환 해소 계획 P0 래칫: `fixtures/dependency_cycle_baseline.json`의 강한 SCC·상호 참조 쌍과 `fixtures/data_storage_call_sites.json`의 DataStorage 호출 지점이 현재값과 같고 P0 상한 이하인지 검사. 개선되면 같은 변경에서 `probes/dependency_cycle_snapshot.cjs --write`로 조인다 |
 | [appearance_touch_layout.test.cjs](tooling/appearance_touch_layout.test.cjs) | 도구 | 외모 편집19개 버튼·2열 분류·간격·화면 범위·후보 카드/아바타/UUID 보존 |
 | [operator_footer_touch.test.cjs](tooling/operator_footer_touch.test.cjs) | 도구 | 운영 하단12개 버튼·부모/본문/가로 간격·작업/UUID 보존·멱등성 |
 | [retired_personality_controls.test.cjs](tooling/retired_personality_controls.test.cjs) | 도구 | 상세 구형 성격 버튼 제거·현 승급 선택/툴팁/나머지 UUID 보존 |
@@ -344,6 +345,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [dimensional_invasion_core_runtime.lua](maker/dimensional_invasion_core_runtime.lua) | Maker | 차원 침략 핵심 동작 |
 | [dimensional_invasion_review_runtime.lua](maker/dimensional_invasion_review_runtime.lua) | Maker | 차원 침략 검토 시나리오 |
 | [npc_command_normalization_runtime.lua](maker/npc_command_normalization_runtime.lua) | Maker | NPC 명령 실전 검증 |
+| [ui_navigate_regression_runtime.lua](maker/ui_navigate_regression_runtime.lua) | Maker | 순환 해소 계획 Navigate 회귀: `Navigate`만으로 36개 액션을 차례로 열고 전환 완료 뒤 layer/screen을 `DE-NAVREG STEP`으로 기록. 로그 전달 순서가 보장되지 않으므로 정렬 다중집합으로 기준과 비교하고 Error·`DE-UI ROUTE_UNKNOWN`·`OWNER_INVARIANT_FAIL`을 함께 센다 |
 | [unstaged_change_review_runtime_20260913.lua](maker/unstaged_change_review_runtime_20260913.lua) | Maker | 2026-09-13 수정 검증 스니펫 |
 
 ## 추가·통합 규칙

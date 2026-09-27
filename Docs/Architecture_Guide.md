@@ -412,6 +412,7 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 | `PRESENTATION` | Catalog, Repository, Domain, Policy, 동급 Presentation, UIShell, Bridge | 권위 상태 변경, Application, Facade |
 | `UISHELL` | UI 화면, Presentation, Catalog, Bridge | Application, Domain, Storage |
 | `UI` | Bridge, Presentation, UIShell, Catalog, Policy | `_DataService`, `_DataStorageService`, Domain mutation |
+| `UI_COMPOSITION` | 모든 화면(UI·FIXTURE 포함), UIShell, Presentation, Bridge | 누구도 이 역할을 부를 수 없음. 화면이 스스로 등록하지 않음 |
 | `SUPPORT` | `tools/msw/support_contracts.csv`의 클래스별 실제 역할 | 계약 미등록·와일드카드 권한. 호출자와 피호출자 양쪽에 실제 역할 적용 |
 | `VALIDATOR` | 검증 대상 전 계층 읽기 | 쓰기 전부 |
 | `FIXTURE` | 전 계층 | 프로덕션 경로에서 호출되는 것 |
@@ -464,6 +465,9 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 - **support self-injection 엣지**는 `_XxxSupportLogic:SupportYyy(self)`뿐 아니라 `RegisterView("session", self)`와 접두사 없는 메서드도 검사합니다. support가 `self`를 받아 호출자의 메서드를 되부르므로 실제로 그 클래스를 압니다. 지식 결합이므로 역할 표의 적용 대상입니다.
 - **topic 엣지**는 지식 결합이 **아닙니다**. 발행자는 구독자를 참조하지 않고, 그렇게 떼어놓는 것이 버스의 존재 이유입니다. 그래서 `ROLE_DEPENDENCY`에 넣지 않습니다 — 넣으면 UI 클래스를 하나도 참조하지 않는 클래스에 `SUPPORT->UI`가 찍히고, 함의된 수정(버스 제거)이 의도와 반대가 됩니다. 대신 허용되지 않은 역할 쌍을 건너는 topic 엣지는 `TOPIC_ROLE_CROSSING` 경고로 따로 보고하고, 순환 검출에는 그대로 반영합니다. 해소 방향은 구독자 이동 또는 topic 재지정입니다.
 - 확장 그래프의 순환을 실패로 올리지 않은 이유는 선재 부채이기 때문입니다. 기준선 숫자로 덮지 않고 경고로 노출합니다.
+- **조립 지점 포트 엣지**(2026-09-27 의존 순환 해소 계획 D1): 조립 지점(`UI_COMPOSITION`)이 셸 서비스에 `_Service:Register<이름>Port("키", 콜백)`으로 꽂는 콜백은 토큰이 없어 그래프에 보이지 않습니다. 모든 등록은 [`tools/msw/ui_composition_ports.csv`](../tools/msw/ui_composition_ports.csv)에 서비스·키·구현 클래스로 남기고, 게이트가 그 행을 `서비스→구현` 엣지로 확장 그래프에 더합니다. 목록에 없는 등록(`PORT_REGISTRATION_UNLISTED`), 조립 지점이 아닌 클래스의 등록(`PORT_REGISTRAR_NOT_COMPOSITION`), 쓰이지 않는 행(`PORT_LIST_STALE`)은 실패입니다(`lib/audit_ports.cjs`).
+- **같은 역할 안의 하위 순서**: 역할표는 DOMAIN→DOMAIN·UI→UI를 막지 못하므로 [`tools/msw/role_subranks.csv`](../tools/msw/role_subranks.csv)가 영역별 순위(0=최상위)를 둡니다. 같은 영역에서 순위가 큰 클래스가 작은 클래스를 부르면 `SUBRANK_DIRECTION` 경고입니다. 영역이 끝날 때 그 영역만 실패로 올립니다(래칫).
+- 강한 순환·상호 참조 쌍과 DataStorage 호출 지점은 `tests/tooling/dependency_cycle_ratchet.test.cjs`가 `fixtures/dependency_cycle_baseline.json`·`fixtures/data_storage_call_sites.json`의 기록값과 같고 P0 상한 이하인지 검사합니다. 순환이 줄면 같은 변경에서 `probes/dependency_cycle_snapshot.cjs --write`로 조입니다.
 
 > `TOPIC_ORPHAN`은 오래도록 구조적으로 발화 불가능했습니다. 추출기가 발행측 topic과 구독측 topic을 한 집합에 담아 등록된 topic이 항상 “발행됨”으로 보였기 때문입니다. 지금은 `extractPublishedTopics` / `extractSubscribedTopics`로 갈라 `TOPIC_NO_PUBLISHER`(발행자 없음)와 `TOPIC_ORPHAN`(구독자 없음)을 따로 판정합니다. topic 이름은 문자열 리터럴 안에만 있으므로 두 추출기는 **raw text**를 훑습니다 — `stripMluaForScan`을 통과시키면 전부 지워져 0으로 보고됩니다.
 

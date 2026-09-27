@@ -5,6 +5,7 @@ const {loadClassRoles,loadRoleDependencies,roleOf:roleOfRegistry}=require("./lib
 const {runPhase0Audit}=require("./lib/audit_phase0.cjs");
 const {runMasterDataAudit}=require("./lib/audit_master_data.cjs");
 const {runPollingAudit}=require("./lib/audit_polling.cjs");
+const {evaluatePorts,evaluateSubranks}=require("./lib/audit_ports.cjs");
 const {loadLocaleCatalog,readExpectedCoreVersion}=require("./lib/locale_catalog.cjs");
 const {runLogTierAudit}=require("./lib/audit_log_tier.cjs");
 const {evaluateLocaleRoutes}=require("./lib/locale_partition_contract.cjs");
@@ -612,6 +613,13 @@ for(const edge of phase0.selfInjectionEdges||[])addEdge(couplingAdjacency,edge);
 const augmentedAdjacency=new Map();
 for(const [name,deps] of couplingAdjacency)augmentedAdjacency.set(name,new Set(deps));
 for(const edge of phase0.topicEdges||[])addEdge(augmentedAdjacency,edge);
+// Dependency-cycle plan 2026-09-27 D1: composition-root ports are callbacks, invisible to the token
+// graph. Their listed service -> implementation edges join the augmented graph so a cycle routed
+// through a port is still reported; unlisted registrations fail closed (lib/audit_ports.cjs).
+const portAudit=evaluatePorts({root,classes,roleOf});
+for(const failure of portAudit.failures)failures.push(failure);
+for(const edge of portAudit.edges)addEdge(augmentedAdjacency,edge);
+const subrankAudit=evaluateSubranks({root,adjacency:couplingAdjacency});
 
 const augmentedMutual=[];
 for(const [name,deps] of augmentedAdjacency){
@@ -835,7 +843,8 @@ const logTier=runLogTierAudit(root);
 const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBlockFiles:codeblocks.length,uiFiles:ui.length,userDataSets:datasets.length,localeDataSets:localeDatasets.length,csvFiles:csv.length,manifestRows,
   localization:{keys:localeCatalog.entries.length,datasets:localeCatalog.datasets.length,routing:{layout:localeRoutes.layout,assigned:localeRoutes.assigned,plannedTargets:localeRoutes.plannedTargets}},
   architecture:{classes:classes.size,edges:[...classes.values()].reduce((sum,entry)=>sum+entry.deps.size,0),mutual:mutual.length,scc:scc.length,applicationPeerEdges:applicationPeerEdges.length,layerViolations:[...new Set(layerViolations)].length,facadeBackReferences:[...new Set(facadeBackReferences)].length,oversizedClasses:[...new Set(oversized)].length,
-    augmentedEdges:[...augmentedAdjacency.values()].reduce((sum,deps)=>sum+deps.size,0),augmentedMutual:augmentedMutual.length,augmentedScc:augmentedScc.length},
+    augmentedEdges:[...augmentedAdjacency.values()].reduce((sum,deps)=>sum+deps.size,0),augmentedMutual:augmentedMutual.length,augmentedScc:augmentedScc.length,
+    compositionPorts:{listed:portAudit.listed,registrations:portAudit.registrations,edges:portAudit.edges.length},subranks:{classes:subrankAudit.classes,warnings:subrankAudit.warnings.length}},
   roleDependency:{tableLoaded:roleDependencyRegistry.loaded,violations:roleDependencyViolations.length,topicRoleCrossings:topicRoleCrossings.length},
   phase0:{metrics:phase0.metrics,warningCount:phase0.warnings.length,registryLoaded:phase0.registryLoaded},
   masterData:masterData.metrics,
@@ -843,7 +852,7 @@ const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBl
   conventions:{fillerComments:{total:Object.values(fillerCommentCounts).reduce((sum,count)=>sum+count,0),counts:fillerCommentCounts,baselines:fillerCommentBaselines}},
   gateScripts:{wired:regressionScripts.map(([script])=>script),deferred:[...deferredGateScripts.keys()]},
   logTier:{metrics:logTier.metrics,warningCount:logTier.warnings.length},
-  warnings:[...phase0.warnings,...augmentedWarnings,...topicRoleCrossings,...masterData.warnings,...logTier.warnings],
+  warnings:[...phase0.warnings,...augmentedWarnings,...subrankAudit.warnings,...topicRoleCrossings,...masterData.warnings,...logTier.warnings],
   failures};
 console.log(JSON.stringify(result,null,2));
 if(!result.ok)process.exitCode=1;

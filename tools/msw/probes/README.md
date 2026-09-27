@@ -12,6 +12,12 @@ python -B tools/msw/probes/credit_completion_probe.py --output Docs/Operations/R
 
 `--verify --output <새 증거 경로>`는 이 probe에 명시한 영향받는 호스트 검사만 실행하고 같은 위치에 개별 로그와 입력 SHA를 남긴다. 전체 카탈로그 실행이나 Maker 검증이 아니며, 이미 통과한 동일 입력을 반복 실행하기 위한 용도가 아니다. 기존 증거 파일이나 로그가 있으면 덮어쓰지 않는다.
 
+## 의존 순환 해소 계획 게이트 (2026-09-27)
+
+`dependency_cycle_snapshot.cjs`는 `audit_release.cjs`와 같은 클래스 그래프로 강한 SCC·상호 참조 쌍과 DataStorage 호출 지점을 출력한다. `--write`는 `fixtures/dependency_cycle_baseline.json`·`fixtures/data_storage_call_sites.json`의 `current`만 갱신하고 `p0` 상한은 보존한다. 단계가 끝나 순환이 줄면 같은 변경에서 실행해 래칫을 조인다(`tests/tooling/dependency_cycle_ratchet.test.cjs`).
+
+`dependency_cycle_credit_gate.cjs <단계>`는 `credit_full_flow_probe.py --actual-lifecycle --sorted-host-json`을 새로 실행해 FunctionGroup별 합계·단계별 호출 수·논리/공개 응답/정산 원문 digest를 P0 요약(`fixtures/dependency_cycle_credit_P0.json`)과 비교한다. 증가·감소 모두 실패로 보고하며, 실행한 전체 보고서는 비교 후 지운다. 호스트 포트 기반이며 실제 과금 관측이 아니다.
+
 ## 탐험 저장·세션 순서·지속 용량
 
 `credit_dual_codec_probe.py --output <새 임시 JSON 경로>`는 현재 출정 압축·기록 분리를 유지한
