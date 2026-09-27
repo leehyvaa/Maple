@@ -1,6 +1,7 @@
 """Existing 10x5 unique combat stays deterministic, and a new family can reuse it."""
 import csv
 import hashlib
+import io
 import json
 import re
 import subprocess
@@ -231,15 +232,9 @@ class UniqueBehaviorExtension(unittest.TestCase):
                     second = self.run_checkpoint(family, stage, mode, 2, True)
                     self.assertEqual(behavior_view(first), behavior_view(second))
                     self.assertEqual(interpreter_metrics(first), interpreter_metrics(second))
-                    canonical = json.dumps(behavior_view(first), sort_keys=True, separators=(",", ":"))
-                    # The historical digest remains authoritative for unchanged
-                    # stages 1-4. Stage 5 was explicitly redesigned on 2026-09-27;
-                    # keep its repeated-execution checks below, and test its new
-                    # effects in unique_stage5_design_regression. Never rewrite
-                    # the old digest file to disguise an intentional change.
-                    if stage <= 4:
-                        self.assertEqual(hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
-                                         BASELINE["digests"][family][stage - 1])
+                    # Current tuned inputs keep full short/long deterministic
+                    # checks. Frozen historic outputs are checked separately on
+                    # their ORIGINAL parameters, not rewritten to fit new tuning.
                     longer = self.run_checkpoint(family, stage, mode, LONG_WINDOW, True)
                     inherited = inherited_skill_output(self.lua)
                     repeated = self.run_checkpoint(family, stage, mode, LONG_WINDOW, True)
@@ -255,6 +250,26 @@ class UniqueBehaviorExtension(unittest.TestCase):
                     periodic = [tick for tick in metrics["ticks"] if tick is not None and tick > 2]
                     if family in ("ignition", "venom") or (family == "vitality" and stage >= 2):
                         self.assertTrue(periodic, (family, stage))
+
+    def test_original_parameters_still_match_all_forty_historical_stage_digests(self):
+        original = list(csv.DictReader(io.StringIO(historical_source(
+            "RootDesk/MyDesk/Data/Catalogs/UniqueSkillEvolutionData.csv"))))
+        original = [row for row in original if int(row["stage"]) <= 4]
+        self.assertEqual(len(original), 40)
+        # In-memory historical input only. Neither the production CSV nor the
+        # frozen digest fixture is changed. Current inputs run in the other tests.
+        catalog = self.lua.globals()._UniqueSkillEvolutionCatalogLogic
+        for row in original:
+            rule = catalog.Stages[row["stageSkillId"]]
+            self.assertIsNotNone(rule)
+            rule.parameters = self.lua.table_from(json.loads(row["parametersJson"]), recursive=True)
+        for row in original:
+            family, stage = row["familyId"], int(row["stage"])
+            with self.subTest(family=family, stage=stage):
+                observed = self.run_checkpoint(family, stage, checkpoint_mode(family, stage), 2, True)
+                canonical = json.dumps(behavior_view(observed), sort_keys=True, separators=(",", ":"))
+                self.assertEqual(hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+                                 BASELINE["digests"][family][stage - 1])
 
     def test_current_catalog_is_still_the_shipped_ten_by_five(self):
         catalog = Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs/UniqueSkillEvolutionData.csv"

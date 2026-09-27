@@ -28,6 +28,9 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
         for name, methods in [
             ("LeagueApplicationLogic", {"Failure", "ResolveProgressMode",
                 "ResolveSettlementTarget", "SettleMatch", "ApplyMatchSettlement"}),
+            ("LeagueApplicationSupportLogic", {"Failure", "ResolveDomains", "ResolveProfile", "ResolveProgressMode",
+                "ResolveSettlementTarget", "SettleMatch", "PreserveClaimedRunBeforeDispatch",
+                "ApplyMatchSettlement"}),
             ("PlayerLeagueComponent", None),
             ("PlayerRunStateComponent", {"Hydrate", "GetData", "PrepareRunClaim",
                 "CommitRunClaim", "RestorePayload", "CreateWorkingCopy", "Success",
@@ -105,6 +108,8 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             _LeaguePromotionDomainLogic = {ResolveCompletionIfDue=function()
                 return {ok=true, code='IN_PROGRESS'} end}
             _LeagueApplicationLogic.ResolveProfile=function() return {} end
+            -- Current ownership: ResolveSettlementTarget/ApplyMatchSettlement live on the support Logic.
+            _LeagueApplicationSupportLogic.ResolveProfile=_LeagueApplicationLogic.ResolveProfile
             _LeagueProjectionSupportLogic.BuildLeagueView=function(self,data)
                 return {settlement=copy(data.pendingSettlement), currentRound=data.season.currentRound}
             end
@@ -183,6 +188,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
 	            components['script.PlayerCoreDataComponent']=core
             _LeagueApplicationLogic.ResolveDomains=function()
                 return {league=league,runState=runState} end
+            _LeagueApplicationSupportLogic.ResolveDomains=_LeagueApplicationLogic.ResolveDomains
             function claimNormally()
                 local claim=_ExplorationSettlementApplicationLogic:ClaimManual(
                     owner,'private-owner','run-league',7,'claim-original')

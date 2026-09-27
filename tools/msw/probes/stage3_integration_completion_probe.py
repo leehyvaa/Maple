@@ -291,27 +291,51 @@ class ClockDriver:
 
     def register_product_autosave_timers(self) -> list[dict[str, Any]]:
         """Call the current PlayerDBManager.EnsureAutosaveTimer method unchanged."""
-        authored._reload(self.case, "PersistenceRuntimePolicyCatalogLogic")
+        authored._reload(self.case, "PersistenceBootstrapWriteBatchLogic")
+        policy = self.g._PersistenceRuntimePolicyCatalogLogic
+        if policy is None or policy.GetAutosaveIntervalSeconds is None:
+            raise AssertionError("AUTOSAVE_POLICY_PORT_MISSING")
+        interval_before = policy.GetAutosaveIntervalSeconds(policy)
+        if interval_before is None or float(interval_before) <= 0:
+            raise AssertionError(
+                "AUTOSAVE_POLICY_NOT_READY_BEFORE_CLOCK_DRIVER:" + repr(interval_before))
         authored._install_source_method(
             self.case,
             "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
             "PlayerDBManagerComponent",
             "EnsureAutosaveTimer",
         )
+        authored._install_source_method(
+            self.case,
+            "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
+            "PlayerDBManagerComponent",
+            "IsAnyDomainDirty",
+        )
         manager = self.g.owner.GetComponent(self.g.owner, "script.PlayerDBManagerComponent")
         if manager is None:
             raise AssertionError("TIMER_MANAGER_MISSING")
-        if manager.ExplorationAutosaveTimerId is None:
-            manager.ExplorationAutosaveTimerId = 0
-        if manager.AutosaveTimerId is None:
-            manager.AutosaveTimerId = 0
+        # ClockDriver replaces the engine TimerService with a fresh deterministic
+        # host port.  Timer ids from the dispatch fixture refer to the old port and
+        # cannot be reused; clear only these runtime handles before invoking the
+        # unchanged product registration method.
+        manager.ExplorationAutosaveTimerId = 0
+        manager.AutosaveTimerId = 0
         manager.EnsureAutosaveTimer(manager)
         rows = self.registrations()
         periods = sorted(round(row["intervalSeconds"], 6) for row in rows if row["repeating"])
         if 30.0 not in periods:
             raise AssertionError("TIMER_REGISTRATION_MISSING_30S:" + repr(rows))
         if 300.0 not in periods:
-            raise AssertionError("TIMER_REGISTRATION_MISSING_300S:" + repr(rows))
+            interval = self.g._PersistenceRuntimePolicyCatalogLogic.GetAutosaveIntervalSeconds(
+                self.g._PersistenceRuntimePolicyCatalogLogic)
+            raise AssertionError(
+                "TIMER_REGISTRATION_MISSING_300S:"
+                + repr({
+                    "rows": rows,
+                    "autosaveHandle": manager.AutosaveTimerId,
+                    "explorationHandle": manager.ExplorationAutosaveTimerId,
+                    "policyInterval": interval,
+                }))
         return rows
 
     def _set_elapsed(self, elapsed: float) -> None:
@@ -1508,6 +1532,29 @@ def _install_manual_start_entry(case: Any) -> None:
     ''')
 
 
+# Each chained IC-LIFE cycle builds a fresh VM whose harness NewGuid restarts at
+# server-guid-1. Native MSW GUIDs are unique across sessions, so a continuous
+# account must not see a later run reuse an earlier runId/settlementId key.
+_STAGE3_GUID_NAMESPACE: str | None = None
+
+
+def _install_stage3_guid_namespace(case: Any) -> None:
+    """Keep native-GUID uniqueness across chained VMs without touching product logic."""
+    if not _STAGE3_GUID_NAMESPACE:
+        return
+    g = case.lua.globals()
+    if g._UtilLogic is None:
+        raise AssertionError("STAGE3_GUID_PORT_MISSING")
+    g.stage3GuidNamespace = _STAGE3_GUID_NAMESPACE
+    case.lua.execute(r'''
+        local sequence = 0
+        _UtilLogic.NewGuid = function()
+            sequence = sequence + 1
+            return 'server-guid-' .. stage3GuidNamespace .. '-' .. sequence
+        end
+    ''')
+
+
 def _manual_dispatch(corpus: dict[str, Any], *, ephemeral: bool) -> tuple[Any, dict[str, Any]]:
     """Run the real manual StartRun on the connected staged account and keep its VM.
 
@@ -1535,6 +1582,7 @@ def _manual_dispatch(corpus: dict[str, Any], *, ephemeral: bool) -> tuple[Any, d
         original_setup(case)
         _install_manual_products(case)
         _install_manual_start_entry(case)
+        _install_stage3_guid_namespace(case)
 
     fixture.__init__ = captured_init
     fixture.setUp = manual_setup
@@ -2430,6 +2478,42 @@ def run_ic_handoff(*, corpus: dict[str, Any], max_commands: int = 256) -> dict[s
     if not handoff_io:
         raise AssertionError("handoff did not cross the expected atomic storage boundary")
 
+    # F-LATE-AUTO host prefix: execute one real manual action first, then replay an
+    # old AUTO_STEP while the manual runtime is still ACTIVE.  The request may be
+    # rejected or projected as a duplicate, but it must not mutate RAM/account/store.
+    first_manual_before = _account_payload_snapshot(case)
+    first_manual_runtime_before = json.loads(str(g._HttpService.JSONEncode(
+        g._HttpService, run_state.GetEphemeralRuntimeData(run_state, dispatch["jobId"]))))
+    first_manual_io_before = len(g.connectedStorageIo)
+    first_manual = g._ManualExplorationApplicationLogic.ManualCommand(
+        g._ManualExplorationApplicationLogic, g.owner, dispatch["jobId"],
+        "WAIT", "", int(active.get("version") or 1),
+        "stage3-handoff-first-manual", None)
+    first_manual_io_after = len(g.connectedStorageIo)
+    if not first_manual.ok:
+        raise AssertionError("handoff first manual action failed: " + str(first_manual.code))
+    if first_manual_io_after != first_manual_io_before:
+        raise AssertionError("handoff first ordinary manual action wrote persistence")
+    if _account_payload_snapshot(case) != first_manual_before:
+        raise AssertionError("handoff first ordinary manual action changed durable account payloads")
+
+    late_active_before = json.loads(str(g._HttpService.JSONEncode(
+        g._HttpService, run_state.GetEphemeralRuntimeData(run_state, dispatch["jobId"]))))
+    late_active_io_before = len(g.connectedStorageIo)
+    late_active = g._LiveAutoExplorationApplicationLogic.Execute(
+        g._LiveAutoExplorationApplicationLogic, g.owner, dispatch["jobId"], "AUTO_STEP",
+        json.dumps({"squadId": dispatch["squadId"], "battleId": ""}, separators=(",", ":")),
+        int(before_job.get("version") or 1), "stage3-late-auto-active")
+    late_active_io_after = len(g.connectedStorageIo)
+    late_active_after = json.loads(str(g._HttpService.JSONEncode(
+        g._HttpService, run_state.GetEphemeralRuntimeData(run_state, dispatch["jobId"]))))
+    if late_active_io_after != late_active_io_before:
+        raise AssertionError("late AUTO_STEP wrote storage after a real manual action")
+    if late_active_after != late_active_before:
+        raise AssertionError("late AUTO_STEP mutated the active manual RAM runtime")
+    if _account_payload_snapshot(case) != first_manual_before:
+        raise AssertionError("late AUTO_STEP changed durable account after handoff")
+
     manual_dispatch = dict(dispatch)
     manual_dispatch.update({
         "runId": dispatch["jobId"],
@@ -2477,6 +2561,19 @@ def run_ic_handoff(*, corpus: dict[str, Any], max_commands: int = 256) -> dict[s
             "runState": before_run.get("state"),
         },
         "postHandoffActive": active,
+        "firstManualAction": {
+            "ok": bool(first_manual.ok),
+            "code": str(first_manual.code or ""),
+            "storageCalls": first_manual_io_after - first_manual_io_before,
+            "runtimeChanged": first_manual_runtime_before != late_active_before,
+        },
+        "lateAutoWhileManualActive": {
+            "ok": bool(late_active.ok),
+            "code": str(late_active.code or ""),
+            "storageCalls": late_active_io_after - late_active_io_before,
+            "runtimeUnchanged": late_active_after == late_active_before,
+            "accountUnchanged": True,
+        },
         "manual": manual,
         "lateAuto": {
             "ok": bool(late_result.ok),
@@ -2609,6 +2706,8 @@ def _stage3_run_user_leave(case: Any) -> dict[str, Any]:
             "PlayerRequestBridgeBootstrapSupportLogic"):
         authored._reload(case, name)
     user_id = str(g.owner.PlayerComponent.UserId)
+    if g._UserService is None:
+        g._UserService = case.lua.table_from({})
     g._UserService.GetUserEntityByUserId = (
         lambda _, requested: g.owner if str(requested) == user_id else None)
     before_count = len(g.connectedStorageIo)
@@ -2703,6 +2802,1023 @@ def run_ic_l1(*, corpus: dict[str, Any]) -> dict[str, Any]:
         "firstColdLogin": first,
         "secondColdLogin": second,
         "cleanupRepeated": False,
+    }
+
+
+def _stage3_load_source_store(corpus: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Create one valid ephemeral ACTIVE entry and return only its physical raw store."""
+    apply_stage3_adapters(True)
+    entry_case, dispatch = _manual_dispatch(corpus, ephemeral=True)
+    g = entry_case.lua.globals()
+    profile = str(g.owner.PlayerComponent.ProfileCode)
+    records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
+    return profile, dispatch, {"USER:" + profile: records}
+
+
+def _stage3_user_write_events(report: dict[str, Any], profile: str) -> list[dict[str, Any]]:
+    namespace = "USER:" + profile
+    return [
+        row for row in report["_events"]
+        if row.get("store") == namespace
+        and any(word in str(row.get("method", "")) for word in ("Set", "Delete"))
+        and int(row.get("code", 0)) == 0
+    ]
+
+
+def _stage3_fault_hits(report: dict[str, Any], *, method: str, phase: str, code: int) -> int:
+    return sum(
+        1 for row in report["_events"]
+        if row.get("method") == method and row.get("phase") == phase
+        and int(row.get("code", 0)) == int(code)
+    )
+
+
+def run_ic_load(*, corpus: dict[str, Any]) -> dict[str, Any]:
+    """Execute the five plan §11.4 cold-load/fault cells from one valid ACTIVE prefix."""
+    import credit_connected_bootstrap_probe as bootstrap
+
+    profile, dispatch, base_stores = _stage3_load_source_store(corpus)
+    user_ns = "USER:" + profile
+    base_profile = copy.deepcopy(base_stores[user_ns])
+    cells: dict[str, Any] = {}
+
+    # LOAD-MISSING: a returning account is missing the required ActiveRun domain.
+    missing_stores = copy.deepcopy(base_stores)
+    missing_stores[user_ns].pop("ActiveRun", None)
+    missing_case = _stage3_bootstrap_case(missing_stores, profile=profile)
+    missing = bootstrap.load_once(missing_case)
+    missing_writes = _stage3_user_write_events(missing, profile)
+    missing_preserved = "ActiveRun" not in missing["_stores"].get(user_ns, {})
+    missing_pass = (
+        not missing["requestReady"] and not missing["loadSucceeded"]
+        and not missing_writes and missing_preserved
+    )
+    if not missing_pass:
+        raise AssertionError("LOAD-MISSING failed safe-block contract")
+    cells["LOAD-MISSING"] = {
+        "status": "PASS_HOST_INTEGRATED",
+        "targetReached": sum(
+            1 for row in missing["_events"]
+            if row.get("phase") == "BOOTSTRAP_READ" and row.get("method") == "BatchGetAndWait"),
+        "faultTriggered": 1,
+        "requestReady": bool(missing["requestReady"]),
+        "loadSucceeded": bool(missing["loadSucceeded"]),
+        "terminalReason": str(missing.get("terminalReason") or ""),
+        "successfulUserWriteCalls": len(missing_writes),
+        "missingDomainStillAbsent": missing_preserved,
+    }
+
+    # LOAD-CORRUPT: malformed required ActiveRun raw must never be guessed as ACTIVE/NONE.
+    corrupt_stores = copy.deepcopy(base_stores)
+    corrupt_stores[user_ns]["ActiveRun"] = '{"schemaVersion":1,"state":'
+    corrupt_case = _stage3_bootstrap_case(corrupt_stores, profile=profile)
+    corrupt = bootstrap.load_once(corrupt_case)
+    corrupt_writes = _stage3_user_write_events(corrupt, profile)
+    corrupt_preserved = corrupt["_stores"].get(user_ns, {}).get("ActiveRun") == \
+        corrupt_stores[user_ns]["ActiveRun"]
+    corrupt_pass = (
+        not corrupt["requestReady"] and not corrupt["loadSucceeded"]
+        and not corrupt_writes and corrupt_preserved
+    )
+    if not corrupt_pass:
+        raise AssertionError("LOAD-CORRUPT failed safe-block contract")
+    cells["LOAD-CORRUPT"] = {
+        "status": "PASS_HOST_INTEGRATED",
+        "targetReached": sum(
+            1 for row in corrupt["_events"]
+            if row.get("phase") == "BOOTSTRAP_READ" and row.get("method") == "BatchGetAndWait"),
+        "faultTriggered": 1,
+        "requestReady": bool(corrupt["requestReady"]),
+        "loadSucceeded": bool(corrupt["loadSucceeded"]),
+        "terminalReason": str(corrupt.get("terminalReason") or ""),
+        "successfulUserWriteCalls": len(corrupt_writes),
+        "corruptRawPreserved": corrupt_preserved,
+    }
+
+    # CLEANUP-REJECT: the login cleanup native transaction is rejected before apply.
+    reject_case = _stage3_bootstrap_case(copy.deepcopy(base_stores), profile=profile)
+    reject = bootstrap.load_once(reject_case, failure={
+        "method": "TransactSetByInfoAndWait", "phase": "LOGIN_TOTAL", "code": 1000005,
+    })
+    reject_hits = _stage3_fault_hits(
+        reject, method="TransactSetByInfoAndWait", phase="LOGIN_TOTAL", code=1000005)
+    reject_profile = reject["_stores"].get(user_ns, {})
+    reject_domains_preserved = all(
+        reject_profile.get(key) == base_profile.get(key)
+        for key in ("ActiveRun", "PendingJobs", "Characters"))
+    if reject_hits < 1 or reject["requestReady"] or reject["loadSucceeded"] \
+            or not reject_domains_preserved:
+        raise AssertionError("CLEANUP-REJECT did not stop admission with before-image preserved")
+    reject_retry_case = _stage3_bootstrap_case(reject["_stores"], profile=profile)
+    reject_retry_raw = bootstrap.load_once(reject_retry_case)
+    reject_retry = _stage3_cold_result(reject_retry_case, reject_retry_raw)
+    if not reject_retry["requestReady"] or reject_retry["activeState"] != "NONE":
+        raise AssertionError("CLEANUP-REJECT clean retry did not finish the abandon")
+    cells["CLEANUP-REJECT"] = {
+        "status": "PASS_HOST_INTEGRATED",
+        "targetReached": reject_hits,
+        "faultTriggered": 1,
+        "requestReadyAfterFault": bool(reject["requestReady"]),
+        "loadSucceededAfterFault": bool(reject["loadSucceeded"]),
+        "terminalReason": str(reject.get("terminalReason") or ""),
+        "beforeImagePreserved": reject_domains_preserved,
+        "retryRequestReady": reject_retry["requestReady"],
+        "retryActiveState": reject_retry["activeState"],
+    }
+
+    # CLEANUP-LOST-ACK: backend applies the full after-image, response returns timeout.
+    lost_case = _stage3_bootstrap_case(copy.deepcopy(base_stores), profile=profile)
+    lost = bootstrap.load_once(lost_case, failure={
+        "method": "TransactSetByInfoAndWait", "phase": "LOGIN_TOTAL",
+        "code": 1000004, "afterCommit": True,
+    })
+    lost_hits = _stage3_fault_hits(
+        lost, method="TransactSetByInfoAndWait", phase="LOGIN_TOTAL", code=1000004)
+    lost_profile = lost["_stores"].get(user_ns, {})
+    lost_decoded = bootstrap._decode_profile_store(lost_case, dict(lost_profile))
+    lost_active = json.loads(lost_decoded["ActiveRun"])
+    if lost_hits < 1 or lost["requestReady"] or lost["loadSucceeded"] \
+            or lost_active.get("state") != "NONE":
+        raise AssertionError("CLEANUP-LOST-ACK did not preserve the applied after-image")
+    lost_retry_case = _stage3_bootstrap_case(lost["_stores"], profile=profile)
+    lost_retry_raw = bootstrap.load_once(lost_retry_case)
+    lost_retry = _stage3_cold_result(lost_retry_case, lost_retry_raw)
+    lost_retry_login_set = int(
+        (lost_retry["storage"].get("byPhase", {}).get("LOGIN_TOTAL") or {}).get("Set", 0))
+    if not lost_retry["requestReady"] or lost_retry["activeState"] != "NONE" \
+            or lost_retry_login_set != 0:
+        raise AssertionError("CLEANUP-LOST-ACK repeated abandon on the next cold login")
+    cells["CLEANUP-LOST-ACK"] = {
+        "status": "PASS_HOST_INTEGRATED",
+        "targetReached": lost_hits,
+        "faultTriggered": 1,
+        "requestReadyAfterFault": bool(lost["requestReady"]),
+        "loadSucceededAfterFault": bool(lost["loadSucceeded"]),
+        "terminalReason": str(lost.get("terminalReason") or ""),
+        "afterImageApplied": lost_active.get("state") == "NONE",
+        "retryRequestReady": lost_retry["requestReady"],
+        "retryLoginCleanupSet": lost_retry_login_set,
+    }
+
+    # OTHER-RUN: coexist with one durable SETTLEMENT auto job and one lifecycle facility job.
+    other_stores = copy.deepcopy(base_stores)
+    pending = json.loads(other_stores[user_ns]["PendingJobs"])
+    pending.setdefault("jobs", {}).setdefault("schemaVersion", 1)
+    pending["jobs"]["AUTO:other-squad"] = {
+        "jobId": "other-auto-settlement",
+        "jobType": "AUTO_EXPLORATION",
+        "state": "SETTLEMENT",
+        "version": 4,
+        "snapshot": {"schemaVersion": 1, "squadId": "other-squad", "memberIds": []},
+        "result": {"status": "COMPLETE", "code": "OK"},
+        "transitionTrace": [
+            {"state": "CLAIMABLE", "atUtcMs": 1},
+            {"state": "SETTLEMENT", "atUtcMs": 2},
+        ],
+    }
+    lifecycle = pending.setdefault("lifecycle", {})
+    lifecycle.setdefault("jobs", {})
+    lifecycle["jobs"]["STAGE3_OTHER_SCOUT"] = {
+        "jobId": "STAGE3_OTHER_SCOUT",
+        "kind": "SCOUT",
+        "characterId": "",
+        "state": "RUNNING",
+        "seed": 17,
+        "scoutSlotIndex": 1,
+        "startedAtUtcMs": 100000,
+        "completeAtUtcMs": 999999999,
+        "costSnapshot": {},
+        "goldCostSnapshot": 0,
+        "refundRate": 0,
+        "claimOperationId": "",
+        "cancelOperationId": "",
+    }
+    other_stores[user_ns]["PendingJobs"] = json.dumps(
+        pending, ensure_ascii=False, separators=(",", ":"))
+    other_case = _stage3_bootstrap_case(other_stores, profile=profile)
+    other_raw = bootstrap.load_once(other_case)
+    if not other_raw["requestReady"] or not other_raw["loadSucceeded"]:
+        raise AssertionError("OTHER-RUN cold login rejected the valid coexistence corpus")
+    og = other_case.lua.globals()
+    other_active = json.loads(str(og.owner.GetComponent(
+        og.owner, "script.PlayerRunStateComponent").PayloadJson))
+    other_pending = json.loads(str(og.owner.GetComponent(
+        og.owner, "script.PendingJobComponent").PayloadJson))
+    preserved_auto = (other_pending.get("jobs") or {}).get("AUTO:other-squad")
+    preserved_facility = ((other_pending.get("lifecycle") or {}).get("jobs") or {}).get(
+        "STAGE3_OTHER_SCOUT")
+    if other_active.get("state") != "NONE" or not preserved_auto or not preserved_facility:
+        raise AssertionError("OTHER-RUN cleanup changed unrelated durable work")
+    cells["OTHER-RUN"] = {
+        "status": "PASS_HOST_INTEGRATED",
+        "targetReached": 1,
+        "faultTriggered": 1,
+        "requestReady": bool(other_raw["requestReady"]),
+        "targetActiveCleared": other_active.get("state") == "NONE",
+        "otherAutoState": preserved_auto.get("state"),
+        "otherAutoResultStatus": (preserved_auto.get("result") or {}).get("status"),
+        "facilityJobState": preserved_facility.get("state"),
+        "facilityJobKind": preserved_facility.get("kind"),
+    }
+
+    return {
+        "arm": "candidate",
+        "writerFlag": True,
+        "entryRunId": dispatch["runId"],
+        "entryStorageModel": dispatch["storageModel"],
+        "cells": cells,
+        "allCellsPass": len(cells) == 5 and all(
+            row.get("status") == "PASS_HOST_INTEGRATED" for row in cells.values()),
+    }
+
+
+def _stage3_handoff_fault_prefix(corpus: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """Prepare a real ephemeral auto run at the exact pre-AUTO_TAKEOVER boundary."""
+    import credit_connected_settlement_probe as settlement
+    from credit_tagged_storage_ports import TaggedUserStoragePort
+
+    apply_stage3_adapters(True)
+    case, dispatch = _ephemeral_dispatch(corpus)
+    lua, g = case.lua, case.lua.globals()
+    authored._reload(case, "LiveAutoExplorationApplicationLogic")
+    authored._install_current_auto_policy(case)
+    _install_manual_products(case)
+    settlement._install_settlement_products(case)
+    TaggedUserStoragePort().install(case.h, g.owner)
+    _refresh_stage3_storage_trace(case, "FAULT_HANDOFF")
+    _bind_operational_flag_port(case, writer_enabled=True)
+    g.stage3FaultJobId = dispatch["jobId"]
+    g.stage3FaultSquadId = dispatch["squadId"]
+    lua.execute(r'''
+        function stage3FaultRuntime()
+            return _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending,stage3FaultJobId)
+        end
+        function stage3FaultVersion()
+            local runtime=stage3FaultRuntime()
+            return runtime~=nil and runtime.job~=nil and (runtime.job.version or 1) or 1
+        end
+        function stage3FaultTakeover(action)
+            return _LiveAutoExplorationApplicationLogic:Execute(
+                owner,stage3FaultJobId,'AUTO_TAKEOVER',
+                _HttpService:JSONEncode({squadId=stage3FaultSquadId,battleId=''}),
+                stage3FaultVersion(),action)
+        end
+    ''')
+    return case, dispatch
+
+
+def _stage3_install_transact_fault(case: Any, *, mode: str) -> None:
+    """Fault only the next USER TransactSetByInfoAndWait at the native port."""
+    g = case.lua.globals()
+    profile = str(g.owner.PlayerComponent.ProfileCode)
+    storage = g._DataStorageService.GetUserDataStorage(g._DataStorageService, profile)
+    original = storage.TransactSetByInfoAndWait
+    if original is None:
+        raise AssertionError("FAULT_TRANSACT_PORT_MISSING")
+    g.stage3FaultStorage = storage
+    g.stage3FaultOriginalTransact = original
+    g.stage3FaultMode = mode
+    g.stage3FaultTriggered = 0
+    case.lua.execute(r'''
+        stage3FaultStorage.TransactSetByInfoAndWait=function(self,tagged)
+            if stage3FaultTriggered==0 then
+                stage3FaultTriggered=1
+                if stage3FaultMode=='REJECT' then return 1000005,{} end
+                local code,infos=stage3FaultOriginalTransact(self,tagged)
+                if stage3FaultMode=='LOST_ACK' then return 1000004,{} end
+                return code,infos
+            end
+            return stage3FaultOriginalTransact(self,tagged)
+        end
+    ''')
+
+
+def _stage3_restore_transact_fault(case: Any) -> None:
+    g = case.lua.globals()
+    if g.stage3FaultStorage is not None and g.stage3FaultOriginalTransact is not None:
+        g.stage3FaultStorage.TransactSetByInfoAndWait = g.stage3FaultOriginalTransact
+
+
+def run_ic_fault(*, corpus: dict[str, Any]) -> dict[str, Any]:
+    """Host the native-boundary handoff faults and attach admissible focused evidence for the rest."""
+    cells: dict[str, Any] = {}
+
+    # F-HANDOFF-REJECT
+    reject_case, reject_dispatch = _stage3_handoff_fault_prefix(corpus)
+    rg = reject_case.lua.globals()
+    reject_before = _account_payload_snapshot(reject_case)
+    reject_runtime_before = json.loads(str(rg._HttpService.JSONEncode(
+        rg._HttpService, rg.stage3FaultRuntime())))
+    _stage3_install_transact_fault(reject_case, mode="REJECT")
+    reject_result = rg.stage3FaultTakeover("stage3-fault-handoff-reject")
+    reject_triggered = int(rg.stage3FaultTriggered)
+    _stage3_restore_transact_fault(reject_case)
+    reject_after = _account_payload_snapshot(reject_case)
+    reject_runtime_after = json.loads(str(rg._HttpService.JSONEncode(
+        rg._HttpService, rg.stage3FaultRuntime())))
+    def normalized_takeover_runtime(value: dict[str, Any]) -> dict[str, Any]:
+        projected = copy.deepcopy(value)
+        job = projected.get("job") if isinstance(projected, dict) else None
+        if isinstance(job, dict) and job.get("takeoverRequested") is False:
+            job.pop("takeoverRequested", None)
+        return projected
+    reject_runtime_restored = (
+        normalized_takeover_runtime(reject_runtime_before)
+        == normalized_takeover_runtime(reject_runtime_after)
+    )
+    reject_manager = rg.owner.GetComponent(rg.owner, "script.PlayerDBManagerComponent")
+    reject_run = rg.owner.GetComponent(rg.owner, "script.PlayerRunStateComponent")
+    reject_run_state = json.loads(str(reject_run.PayloadJson)).get("state")
+    reject_checks = {
+        "resultFailed": not bool(reject_result.ok),
+        "faultTriggered": reject_triggered == 1,
+        "accountRestored": reject_before == reject_after,
+        "runtimeRestored": reject_runtime_restored,
+        "runStateRestored": reject_run_state in ("NONE", "CLAIMED"),
+    }
+    if not all(reject_checks.values()):
+        raise AssertionError("F-HANDOFF-REJECT invariants failed: " + repr({
+            "code": str(reject_result.code or ""),
+            "checks": reject_checks,
+            "runState": reject_run_state,
+            "changedDomains": sorted(
+                key for key in reject_before
+                if reject_before.get(key) != reject_after.get(key)),
+        }))
+    cells["F-HANDOFF-REJECT"] = {
+        "status": "PASS_HOST_INTEGRATED", "targetReached": 1, "faultTriggered": reject_triggered,
+        "code": str(reject_result.code or ""), "accountRestored": reject_before == reject_after,
+        "runtimeRestored": reject_runtime_restored,
+        "takeoverReservationCleared": (
+            ((reject_runtime_after.get("job") or {}).get("takeoverRequested") is not True)
+        ),
+        "requestReady": bool(reject_manager.RequestReady),
+        "loadSucceeded": bool(reject_manager.LoadSucceeded),
+    }
+
+    # F-HANDOFF-TIMEOUT: apply the real after-image, then lose the native ACK.
+    timeout_case, timeout_dispatch = _stage3_handoff_fault_prefix(corpus)
+    tg = timeout_case.lua.globals()
+    _stage3_install_transact_fault(timeout_case, mode="LOST_ACK")
+    timeout_result = tg.stage3FaultTakeover("stage3-fault-handoff-timeout")
+    timeout_triggered = int(tg.stage3FaultTriggered)
+    _stage3_restore_transact_fault(timeout_case)
+    timeout_manager = tg.owner.GetComponent(tg.owner, "script.PlayerDBManagerComponent")
+    timeout_records = {str(k): str(v) for k, v in tg.connectedStorageRecords.items()}
+    timeout_active = json.loads(timeout_records["ActiveRun"])
+    if timeout_result.ok or timeout_triggered != 1 or timeout_active.get("state") == "NONE" \
+            or bool(timeout_manager.RequestReady) or bool(timeout_manager.LoadSucceeded):
+        raise AssertionError("F-HANDOFF-TIMEOUT did not enter uncertainty lockout with applied after-image")
+    profile = str(tg.owner.PlayerComponent.ProfileCode)
+    cold_case = _stage3_bootstrap_case({"USER:" + profile: timeout_records}, profile=profile)
+    import credit_connected_bootstrap_probe as bootstrap
+    cold_raw = bootstrap.load_once(cold_case)
+    cold = _stage3_cold_result(cold_case, cold_raw)
+    if not cold["requestReady"] or cold["activeState"] != "NONE":
+        raise AssertionError("F-HANDOFF-TIMEOUT cold login did not abandon committed ACTIVE")
+    cells["F-HANDOFF-TIMEOUT"] = {
+        "status": "PASS_HOST_INTEGRATED", "targetReached": 1, "faultTriggered": timeout_triggered,
+        "code": str(timeout_result.code or ""), "afterImageApplied": True,
+        "uncertaintyLockout": not bool(timeout_manager.RequestReady),
+        "coldRequestReady": cold["requestReady"], "coldActiveState": cold["activeState"],
+    }
+
+    # F-HANDOFF-RPCLOSS: the commit/publish succeeds; discard the client response and retry.
+    rpc_case, rpc_dispatch = _stage3_handoff_fault_prefix(corpus)
+    gg = rpc_case.lua.globals()
+    rpc_io_before = len(gg.connectedStorageIo)
+    first = gg.stage3FaultTakeover("stage3-fault-rpcloss")
+    if not first.ok:
+        raise AssertionError("F-HANDOFF-RPCLOSS prefix failed")
+    rpc_io_after = len(gg.connectedStorageIo)
+    committed_account = _account_payload_snapshot(rpc_case)
+    same_before = len(gg.connectedStorageIo)
+    same = gg.stage3FaultTakeover("stage3-fault-rpcloss")
+    same_after = len(gg.connectedStorageIo)
+    other = gg.stage3FaultTakeover("stage3-fault-rpcloss-retry")
+    other_after = len(gg.connectedStorageIo)
+    if not same.ok or not other.ok or same_after != same_before or other_after != same_after \
+            or _account_payload_snapshot(rpc_case) != committed_account:
+        raise AssertionError("F-HANDOFF-RPCLOSS retry did not project committed manual state idempotently")
+    cells["F-HANDOFF-RPCLOSS"] = {
+        "status": "PASS_HOST_INTEGRATED", "targetReached": 1, "faultTriggered": 1,
+        "initialCommitStorageCalls": rpc_io_after - rpc_io_before,
+        "sameActionRetryStorageCalls": same_after - same_before,
+        "differentActionRetryStorageCalls": other_after - same_after,
+        "sameActionCode": str(same.code or ""), "differentActionCode": str(other.code or ""),
+        "accountUnchangedOnRetries": True,
+    }
+
+    # Host evidence already collected by IC-HANDOFF itself.
+    cells["F-LATE-AUTO"] = {
+        "status": "PASS_HOST_INTEGRATED_REUSED",
+        "evidence": "IC-HANDOFF: real manual WAIT then old AUTO_STEP; RAM/account unchanged, storageCalls=0",
+    }
+
+    # These focused current-product tests are admissible UNIT evidence, not promoted to host-integrated.
+    cells["F-PREPARE"] = {
+        "status": "NEEDS_HOST_REVALIDATION",
+        "reusedEvidence": "ephemeral_exploration_stage3_regression takeover validation/rollback tests",
+        "reason": "No safe native-only injection exists before the UoW submit without replacing product helpers.",
+    }
+    cells["F-CLAIM-REJECT"] = {
+        "status": "PASS_REUSED_UNIT",
+        "reusedEvidence": "settlement_support_evidence_regression::test_failed_save_rolls_back_reward_and_evidence_then_retry_once",
+    }
+    cells["F-CLAIM-TIMEOUT"] = {
+        "status": "PASS_REUSED_UNIT",
+        "reusedEvidence": "settlement_support_evidence_regression::test_response_loss_reload_and_new_request_duplicate_preserve_first_evidence",
+    }
+    cells["F-CLAIM-RPCLOSS"] = {
+        "status": "PASS_REUSED_UNIT",
+        "reusedEvidence": "settlement_support_evidence_regression::test_response_loss_reload_and_new_request_duplicate_preserve_first_evidence",
+    }
+    cells["F-LEAVE-DURING-COMMIT"] = {
+        "status": "BLOCKED_HARNESS",
+        "reason": "Current in-memory native port has no cooperative yield/resume point inside TransactSetByInfoAndWait.",
+    }
+    cells["F-TERMINAL-LEAVE"] = {
+        "status": "PASS_REUSED_UNIT",
+        "reusedEvidence": "ephemeral_exploration_stage3_regression::test_settlement_vs_leave_race_preserves_settlement_and_rejects_concurrent_claim",
+    }
+    cells["F-DRAFT-OWNER"] = {
+        "status": "PASS_REUSED_UNIT",
+        "reusedEvidence": "ephemeral_exploration_stage3_regression::test_terminal_fences_store_exact_draft_but_only_small_owner_header + cold-login tests",
+    }
+    cells["F-ARCHIVE-CLEANUP"] = {
+        "status": "PASS_REUSED_UNIT",
+        "reusedEvidence": "manual_claim_archive_retry_regression.py 12/12 PASS current run",
+    }
+    return {
+        "arm": "candidate",
+        "writerFlag": True,
+        "cells": cells,
+        "hostIntegratedCount": sum(1 for row in cells.values()
+                                   if str(row.get("status", "")).startswith("PASS_HOST_INTEGRATED")),
+        "reusedUnitCount": sum(1 for row in cells.values() if row.get("status") == "PASS_REUSED_UNIT"),
+        "blockedHarnessCount": sum(1 for row in cells.values() if row.get("status") == "BLOCKED_HARNESS"),
+        "needsHostRevalidationCount": sum(
+            1 for row in cells.values() if row.get("status") == "NEEDS_HOST_REVALIDATION"),
+        "allRequiredHostSatisfied": False,
+    }
+
+
+def _stage3_decode_connected_account(case: Any) -> dict[str, str]:
+    """Decode current physical USER records through the real layout + domain codecs."""
+    import credit_connected_settlement_probe as settlement
+
+    g = case.lua.globals()
+    keys = list(settlement.ACCOUNT_DOMAINS)
+    records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
+    expanded = g._PersistenceAccountLayoutLogic.Expand(
+        g._PersistenceAccountLayoutLogic,
+        case.lua.table_from(records, recursive=True),
+        case.lua.table_from(keys))
+    if not expanded.ok:
+        raise AssertionError("LEAK_ACCOUNT_LAYOUT_EXPAND_FAILED:" + str(expanded.code))
+    values = {str(key): str(value) for key, value in expanded["values"].items()}
+    decoded = g._PersistenceDomainRegistryLogic.DecodePayloads(
+        g._PersistenceDomainRegistryLogic,
+        case.lua.table_from(values, recursive=True),
+        case.lua.table_from(keys))
+    if not decoded.ok:
+        raise AssertionError("LEAK_ACCOUNT_DECODE_FAILED:" + str(decoded.code))
+    return {key: str(decoded["values"][key]) for key in keys}
+
+
+def _stage3_toggle_display_settings(case: Any, *, phase: str) -> dict[str, Any]:
+    """Use the real settings application/UoW as an unrelated account operation."""
+    g = case.lua.globals()
+    authored._reload(case, "PlayerResourceSettingsDomainLogic")
+    authored._reload(case, "DisplaySettingsApplicationLogic")
+    resources = g.owner.GetComponent(g.owner, "script.PlayerResourceComponent")
+    if resources.SetDisplaySettings is None:
+        authored._install_source_method(
+            case, "RootDesk/MyDesk/Player/PlayerResourceComponent.mlua",
+            "PlayerResourceComponent", "SetDisplaySettings")
+        resources.SetDisplaySettings = g._PlayerResourceComponent.SetDisplaySettings
+    before_resource = json.loads(str(resources.PayloadJson))
+    before_value = bool((before_resource.get("displaySettings") or {}).get("reducedMotion", False))
+    before_account = _account_payload_snapshot(case)
+    io_before = len(g.connectedStorageIo)
+    g.stage3StorageTracePhase = phase
+    g.stage3Phase = phase
+    result = g._DisplaySettingsApplicationLogic.SetDisplaySettings(
+        g._DisplaySettingsApplicationLogic, g.owner, not before_value)
+    io_after = len(g.connectedStorageIo)
+    if not result.ok or not result.mutated:
+        raise AssertionError(
+            f"{phase} real display-setting operation failed code={result.code} mutated={result.mutated}")
+    after_account = _account_payload_snapshot(case)
+    after_resource = json.loads(str(resources.PayloadJson))
+    after_value = bool((after_resource.get("displaySettings") or {}).get("reducedMotion", False))
+    if after_value == before_value:
+        raise AssertionError(phase + " display setting did not change")
+    if before_account["ActiveRun"] != after_account["ActiveRun"] \
+            or before_account["PendingJobs"] != after_account["PendingJobs"]:
+        raise AssertionError(phase + " unrelated setting operation changed run domains")
+    raw = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.connectedStorageIo)))
+    return {
+        "ok": True,
+        "beforeReducedMotion": before_value,
+        "afterReducedMotion": after_value,
+        "storageCalls": io_after - io_before,
+        "storageEvents": _normalize_storage_events(
+            raw[io_before:io_after], phase,
+            namespace="USER:" + str(g.owner.PlayerComponent.ProfileCode)),
+    }
+
+
+def _stage3_prepare_handoff_active(corpus: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """Create a real same-connection AUTO->MANUAL active runtime without settling it."""
+    import credit_connected_settlement_probe as settlement
+    from credit_tagged_storage_ports import TaggedUserStoragePort
+
+    apply_stage3_adapters(True)
+    case, dispatch = _ephemeral_dispatch(corpus)
+    lua, g = case.lua, case.lua.globals()
+    authored._reload(case, "LiveAutoExplorationApplicationLogic")
+    authored._install_current_auto_policy(case)
+    _install_manual_products(case)
+    settlement._install_settlement_products(case)
+    TaggedUserStoragePort().install(case.h, g.owner)
+    _refresh_stage3_storage_trace(case, "LEAK_HANDOFF")
+    _bind_operational_flag_port(case, writer_enabled=True)
+    g.stage3LeakJobId = dispatch["jobId"]
+    g.stage3LeakSquadId = dispatch["squadId"]
+    lua.execute(r'''
+        function stage3LeakRuntime()
+            return _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending,stage3LeakJobId)
+        end
+        function stage3LeakVersion()
+            local runtime=stage3LeakRuntime()
+            return runtime~=nil and runtime.job~=nil and (runtime.job.version or 1) or 1
+        end
+        function stage3LeakTakeover()
+            return _LiveAutoExplorationApplicationLogic:Execute(
+                owner,stage3LeakJobId,'AUTO_TAKEOVER',
+                _HttpService:JSONEncode({squadId=stage3LeakSquadId,battleId=''}),
+                stage3LeakVersion(),'stage3-leak-handoff')
+        end
+    ''')
+    result = g.stage3LeakTakeover()
+    if not result.ok:
+        raise AssertionError("LEAK handoff prefix failed: " + str(result.code))
+    run_state = g.owner.GetComponent(g.owner, "script.PlayerRunStateComponent")
+    if run_state.GetEphemeralRuntimeData(run_state, dispatch["jobId"]) is None:
+        raise AssertionError("LEAK handoff did not publish manual RAM runtime")
+    dispatch.update({
+        "runId": dispatch["jobId"],
+        "ephemeral": True,
+        "storageModel": "EPHEMERAL_RUN_V1",
+    })
+    return case, dispatch
+
+
+def _stage3_leak_mode(case: Any, dispatch: dict[str, Any], *, mode: str) -> dict[str, Any]:
+    """Run unrelated UoW + 30s/300s callbacks and verify decoded run domains do not leak."""
+    g = case.lua.globals()
+    _bind_operational_flag_port(case, writer_enabled=True)
+    clock = ClockDriver(case, case_id="IC-LEAK", arm=mode)
+    timer_registrations = clock.register_product_autosave_timers()
+    before = _stage3_decode_connected_account(case)
+    setting = _stage3_toggle_display_settings(case, phase="LEAK_OTHER_ACCOUNT_WORK")
+    after_setting = _stage3_decode_connected_account(case)
+    if before["ActiveRun"] != after_setting["ActiveRun"] \
+            or before["PendingJobs"] != after_setting["PendingJobs"]:
+        raise AssertionError(mode + " decoded run domains changed during unrelated account work")
+    if before["Resources"] == after_setting["Resources"]:
+        raise AssertionError(mode + " unrelated account operation was not persisted")
+
+    timer_io_before = len(g.connectedStorageIo)
+    clock.advance_by(300.0)
+    timer_io_after = len(g.connectedStorageIo)
+    timer_report = clock.report()
+    if int(timer_report.get("explorationCheckpointFirings", 0)) < 10:
+        raise AssertionError(mode + " did not execute every 30s checkpoint through five minutes")
+    if int(timer_report.get("periodicAutosaveFirings", 0)) < 1:
+        raise AssertionError(mode + " did not execute the 300s periodic autosave")
+    leaked_firings = [
+        row for row in timer_report.get("firings", [])
+        if int(row.get("storageCalls", 0)) != 0
+    ]
+    if leaked_firings:
+        raise AssertionError(mode + " timer callback leaked storage: " + repr(leaked_firings))
+    final = _stage3_decode_connected_account(case)
+    if final["ActiveRun"] != after_setting["ActiveRun"] \
+            or final["PendingJobs"] != after_setting["PendingJobs"]:
+        raise AssertionError(mode + " timer path persisted ephemeral run progress")
+    if final["Resources"] != after_setting["Resources"]:
+        raise AssertionError(mode + " timer path rewrote the already committed setting")
+    raw = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.connectedStorageIo)))
+    return {
+        "mode": mode,
+        "setting": setting,
+        "timerRegistrations": timer_registrations,
+        "timer": timer_report,
+        "timerStorageCalls": timer_io_after - timer_io_before,
+        "timerStorageEvents": _normalize_storage_events(
+            raw[timer_io_before:timer_io_after], "LEAK_TIMER",
+            namespace="USER:" + dispatch["_profileCode"]),
+        "decodedActiveRunUnchanged": final["ActiveRun"] == after_setting["ActiveRun"],
+        "decodedPendingJobsUnchanged": final["PendingJobs"] == after_setting["PendingJobs"],
+        "decodedResourcesSettingPreserved": final["Resources"] == after_setting["Resources"],
+    }
+
+
+def run_ic_leak(*, corpus: dict[str, Any]) -> dict[str, Any]:
+    """Prove no progress/body leakage across manual, auto and handed-off manual modes."""
+    apply_stage3_adapters(True)
+    modes: dict[str, Any] = {}
+    manual_case, manual_dispatch = _manual_dispatch(corpus, ephemeral=True)
+    modes["manual"] = _stage3_leak_mode(
+        manual_case, manual_dispatch, mode="manual")
+    auto_case, auto_dispatch = _ephemeral_dispatch(corpus)
+    modes["auto"] = _stage3_leak_mode(
+        auto_case, auto_dispatch, mode="auto")
+    handoff_case, handoff_dispatch = _stage3_prepare_handoff_active(corpus)
+    modes["handoffManual"] = _stage3_leak_mode(
+        handoff_case, handoff_dispatch, mode="handoffManual")
+    return {
+        "arm": "candidate",
+        "writerFlag": True,
+        "modes": modes,
+        "allModesPass": all(
+            row["decodedActiveRunUnchanged"]
+            and row["decodedPendingJobsUnchanged"]
+            and row["decodedResourcesSettingPreserved"]
+            and row["timerStorageCalls"] == 0
+            for row in modes.values()),
+    }
+
+
+def _stage3_history_rows(raw: str) -> list[dict[str, Any]]:
+    data = json.loads(raw)
+    entries = data.get("entries") or {}
+    return [
+        {"key": key, **value}
+        for key, value in sorted(entries.items())
+        if key != "schemaVersion" and isinstance(value, dict)
+    ]
+
+
+def _stage3_corpus_from_case(case: Any, prior: dict[str, Any], *, scope: str) -> dict[str, Any]:
+    """Promote one settled live account to the next exact logical/stored corpus."""
+    logical = _account_payload_snapshot(case)
+    g = case.lua.globals()
+    records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
+    stored_keys = list(prior["_stored"])
+    missing = sorted(key for key in stored_keys if key not in records)
+    if missing:
+        raise AssertionError("LIFE next-corpus physical roots missing: " + repr(missing))
+    stored = {key: records[key] for key in stored_keys}
+    codec = _current_codec()
+    expanded = codec.expand_physical(stored)
+    mismatches = []
+    for domain, logical_raw in logical.items():
+        stored_raw = expanded.get(domain)
+        if stored_raw is None:
+            mismatches.append(domain + ":missing")
+            continue
+        decoded = codec.decode(domain, stored_raw)
+        if json.loads(decoded) != json.loads(logical_raw):
+            mismatches.append(domain)
+    if mismatches:
+        raise AssertionError("LIFE next-corpus codec mismatch: " + repr(mismatches))
+    return {
+        "scope": scope,
+        "corpusKind": "STAGE3_CHAINED_SETTLED_ACCOUNT_V1",
+        "profileCode": str(g.owner.PlayerComponent.ProfileCode),
+        "_logical": logical,
+        "_stored": stored,
+    }
+
+
+def _stage3_resolve_pending_growth(case: Any) -> dict[str, Any]:
+    """Resolve naturally-created pending level-up offers through GrowthApplicationLogic."""
+    g = case.lua.globals()
+    for name in (
+            "GrowthApplicationLogic", "GrowthLogic", "GrowthChoiceLogic",
+            "GrowthPolicyRulesLogic", "CharacterPersistencePolicyLogic",
+            "FacilityRandomPolicyLogic", "MonetizationCatalogLogic",
+            "CommerceEntitlementLogic", "SkillSelectionPolicyLogic"):
+        authored._reload(case, name)
+    # ResolveLevelUp returns the same client snapshot as the clinic path.
+    _stage3_install_lifecycle_products(case)
+    characters = g.owner.GetComponent(g.owner, "script.CharacterDataComponent")
+    before = json.loads(str(characters.PayloadJson))
+    pending = []
+    for character in before.get("characters", []):
+        offers = (character.get("pendingLevelUps") or {}).get("offersById") or {}
+        for offer_id, offer in offers.items():
+            if offer_id == "schemaVersion" or not isinstance(offer, dict):
+                continue
+            if str(offer.get("state") or "PENDING") == "PENDING":
+                pending.append((str(character.get("characterId") or ""), str(offer_id)))
+    results = []
+    for index, (character_id, offer_id) in enumerate(pending, 1):
+        before_io = len(g.connectedStorageIo)
+        result = g._GrowthApplicationLogic.ResolveLevelUp(
+            g._GrowthApplicationLogic, g.owner, character_id, offer_id, "BALANCED")
+        after_io = len(g.connectedStorageIo)
+        if not result.ok:
+            raise AssertionError(
+                f"LIFE growth resolution failed character={character_id} offer={offer_id} code={result.code}")
+        results.append({
+            "characterId": character_id,
+            "offerId": offer_id,
+            "code": str(result.code or ""),
+            "storageCalls": after_io - before_io,
+        })
+    after = json.loads(str(characters.PayloadJson))
+    remaining = sum(
+        int((character.get("pendingLevelUps") or {}).get("count", 0) or 0)
+        for character in after.get("characters", []))
+    if pending and remaining != 0:
+        raise AssertionError("LIFE growth resolution left pending level-up offers")
+    return {
+        "pendingOffersBefore": len(pending),
+        "resolved": results,
+        "pendingOffersAfter": remaining,
+    }
+
+
+def _stage3_install_lifecycle_products(case: Any) -> None:
+    """Load the current clinic/facility and client-snapshot projection products into the VM."""
+    g = case.lua.globals()
+    for name in (
+            "FacilityJobApplicationLogic", "FacilityLogic", "FacilityJobDomainLogic",
+            "FacilityStateDomainLogic", "FacilityStatePolicyLogic",
+            "ClinicSlotPolicyLogic", "CharacterProgressionRepositoryLogic",
+            "DeterministicRandomLogic", "ResourceLedgerCatalogLogic",
+            "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic",
+            "CharacterMetaDomainLogic", "CharacterMetaDomainSupportLogic",
+            "CharacterMetaDomainPolicyLogic"):
+        authored._reload(case, name)
+    authored._reload(case, "FacilityTrainingPolicyLogic", {
+        "NormalizeCharacter", "ResolveClinicJobRule",
+    })
+    manager = g.owner.GetComponent(g.owner, "script.PlayerDBManagerComponent")
+    if manager is not None and manager.BuildClientSnapshotJson is None:
+        authored._install_source_method(
+            case,
+            "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
+            "PlayerDBManagerComponent",
+            "BuildClientSnapshotJson",
+        )
+        manager.BuildClientSnapshotJson = g._PlayerDBManagerComponent.BuildClientSnapshotJson
+    authored._reload(case, "PlayerClientSnapshotProjectorLogic", {
+        "CopyValue", "ProjectInventory", "ProjectPendingJobs",
+        "BuildExpeditionHeader", "BuildEnergyPurchaseRule", "ProjectClinicQuotes",
+        "BuildJson", "ResolveDisplayPower", "SupportProjectCharacterRoster",
+        "BuildCachedClientSnapshotJson", "BuildClientProjectionSignature",
+    })
+    authored._reload(case, "FacilityScoutPolicyLogic", {
+        "GetScoutConfig", "GetLifecycleFacilityRow", "GetScoutBandRow",
+        "GetScoutPolicyOrder", "IsScoutPreference", "GetScoutPreferenceUnlockLevel",
+        "SecondsPerMinute", "MinutesPerHour", "BasisPointsPerPercent",
+        "GetScoutPublicProfile", "BuildScoutPolicyWeights", "BuildClientScoutRuleSnapshot",
+    })
+    # Same current-source projection closure as credit_mature_account_probe's clinic path:
+    # SnapshotResult -> BuildClientSnapshotJson -> BuildClientScoutRuleSnapshot.
+    # _extend keeps already-loaded compatible methods instead of discarding case state.
+    import credit_connected_settlement_probe as settlement_loader
+    for name in (
+            "FacilityPromotionCatalogLogic", "ExpeditionProfileDomainLogic",
+            "LeagueEmblemCatalogLogic", "PlayerRunStateClientProjectionSupportLogic"):
+        settlement_loader._extend(case, name, None)
+    # Claim stages the authored lifecycle fact through the existing outbox port.
+    settlement_loader._extend(case, "GameplayFactOutboxLogic", {"StageLifecycle"})
+    if manager is not None and manager.BuildExpeditionHeader is None:
+        authored._install_source_method(
+            case,
+            "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
+            "PlayerDBManagerComponent",
+            "BuildExpeditionHeader",
+        )
+        manager.BuildExpeditionHeader = g._PlayerDBManagerComponent.BuildExpeditionHeader
+    authored._install_current_auto_policy(case)
+    if not g._CharacterProgressionRepositoryLogic.EnsureLoaded(
+            g._CharacterProgressionRepositoryLogic):
+        raise AssertionError("LIFE clinic catalog failed to load")
+
+
+def _stage3_heal_injuries(case: Any, cycle: int) -> dict[str, Any]:
+    """Heal naturally-created injuries through the authored clinic lifecycle before re-entry."""
+    g = case.lua.globals()
+    _stage3_install_lifecycle_products(case)
+
+    characters = g.owner.GetComponent(g.owner, "script.CharacterDataComponent")
+    pending = g.owner.GetComponent(g.owner, "script.PendingJobComponent")
+    before = json.loads(str(characters.PayloadJson))
+    injured = [
+        (str(row.get("characterId") or ""), str((row.get("injury") or {}).get("severity") or "NONE"))
+        for row in before.get("characters", [])
+        if str((row.get("injury") or {}).get("severity") or "NONE") in ("LIGHT", "HEAVY")
+    ]
+    healed = []
+    for index, (character_id, severity) in enumerate(injured, 1):
+        kind = "HEAL_HEAVY" if severity == "HEAVY" else "HEAL_LIGHT"
+        before_jobs = json.loads(str(pending.PayloadJson)).get("lifecycle", {}).get("jobs", {})
+        before_ids = set(before_jobs)
+        start = g._FacilityJobApplicationLogic.StartLifecycleJob(
+            g._FacilityJobApplicationLogic, g.owner, kind, character_id,
+            f"stage3-life-c{cycle}-heal-start-{index}")
+        if not start.ok:
+            raise AssertionError(
+                f"LIFE clinic start failed character={character_id} severity={severity} code={start.code}")
+        current = json.loads(str(pending.PayloadJson))
+        jobs = (current.get("lifecycle") or {}).get("jobs") or {}
+        new_ids = sorted(key for key in jobs if key not in before_ids)
+        if len(new_ids) != 1:
+            raise AssertionError(
+                "LIFE clinic did not create exactly one lifecycle job: "
+                f"character={character_id} newIds={new_ids} beforeIds={sorted(before_ids)} "
+                f"afterIds={sorted(jobs)} code={start.code}")
+        job_id = new_ids[0]
+        job = jobs[job_id]
+        complete_at = int(job.get("completeAtUtcMs") or 0)
+        if complete_at <= int(g.DateTime.UtcNow.Elapsed):
+            complete_at = int(g.DateTime.UtcNow.Elapsed) + 1
+        g.DateTime.UtcNow.Elapsed = complete_at + 1
+        if g._UtilLogic.ElapsedSeconds is not None:
+            g._UtilLogic.ElapsedSeconds = float(g.DateTime.UtcNow.Elapsed) / 1000.0
+        claim = g._FacilityJobApplicationLogic.ClaimLifecycleJob(
+            g._FacilityJobApplicationLogic, g.owner, job_id,
+            f"stage3-life-c{cycle}-heal-claim-{index}")
+        if not claim.ok:
+            raise AssertionError(
+                f"LIFE clinic claim failed character={character_id} job={job_id} code={claim.code}")
+        healed.append({
+            "characterId": character_id,
+            "severityBefore": severity,
+            "jobId": job_id,
+            "kind": kind,
+            "completeAtUtcMs": complete_at,
+        })
+    after = json.loads(str(characters.PayloadJson))
+    remaining = [
+        str(row.get("characterId") or "")
+        for row in after.get("characters", [])
+        if str((row.get("injury") or {}).get("severity") or "NONE") in ("LIGHT", "HEAVY")
+    ]
+    if remaining:
+        raise AssertionError("LIFE clinic left blocking injuries: " + repr(remaining))
+    return {
+        "injuredBefore": len(injured),
+        "healed": healed,
+        "blockingInjuriesAfter": 0,
+    }
+
+
+def _stage3_manual_escape(corpus: dict[str, Any]) -> dict[str, Any]:
+    """Start a real manual run and settle it via the authored EMERGENCY_ESCAPE command."""
+    import credit_connected_settlement_probe as settlement
+    from credit_tagged_storage_ports import TaggedUserStoragePort
+
+    apply_stage3_adapters(True)
+    case, dispatch = _manual_dispatch(corpus, ephemeral=True)
+    lua, g = case.lua, case.lua.globals()
+    _install_manual_products(case)
+    authored._install_current_auto_policy(case)
+    settlement._install_settlement_products(case)
+    TaggedUserStoragePort().install(case.h, g.owner)
+    _refresh_stage3_storage_trace(case, "LIFE_ESCAPE")
+    _install_claim_observer(case)
+    _bind_operational_flag_port(case, writer_enabled=True)
+    run_state = g.owner.GetComponent(g.owner, "script.PlayerRunStateComponent")
+    runtime = run_state.GetEphemeralRuntimeData(run_state, dispatch["runId"])
+    if runtime is None:
+        raise AssertionError("LIFE escape runtime missing after StartRun")
+    before_history = _stage3_history_rows(
+        str(g.owner.GetComponent(g.owner, "script.RunHistoryComponent").PayloadJson))
+    before_io = len(g.connectedStorageIo)
+    result = g._ManualExplorationApplicationLogic.ManualCommand(
+        g._ManualExplorationApplicationLogic, g.owner, dispatch["runId"],
+        "EMERGENCY_ESCAPE", "", int(runtime.version or 1),
+        "stage3-life-emergency-escape", None)
+    after_io = len(g.connectedStorageIo)
+    if not result.ok:
+        raise AssertionError("LIFE EMERGENCY_ESCAPE failed: " + str(result.code))
+    active = json.loads(str(run_state.PayloadJson))
+    after_history = _stage3_history_rows(
+        str(g.owner.GetComponent(g.owner, "script.RunHistoryComponent").PayloadJson))
+    if active.get("state") != "CLAIMED" or len(after_history) != len(before_history) + 1:
+        raise AssertionError("LIFE escape did not settle exactly one history row")
+    row = after_history[-1]
+    if row.get("settlementOutcome") != "ESCAPE":
+        raise AssertionError("LIFE emergency escape history outcome was not ESCAPE")
+    return {
+        "runId": dispatch["runId"],
+        "command": "EMERGENCY_ESCAPE",
+        "code": str(result.code or ""),
+        "finalHeaderState": active.get("state"),
+        "settlementOutcome": row.get("settlementOutcome"),
+        "winner": row.get("winner"),
+        "historyDelta": len(after_history) - len(before_history),
+        "storageCalls": after_io - before_io,
+    }
+
+
+def run_ic_life(*, corpus: dict[str, Any], max_commands: int = 256) -> dict[str, Any]:
+    """Complete the remaining host lifecycle samples without synthetic rewards/state."""
+    global _STAGE3_GUID_NAMESPACE
+    apply_stage3_adapters(True)
+    current = corpus
+    cycles = []
+    growth_events = []
+    previous_history_count = len(_stage3_history_rows(current["_logical"]["RunHistory"]))
+    for index in range(1, 4):
+        _STAGE3_GUID_NAMESPACE = f"life-c{index}"
+        try:
+            case, dispatch = _manual_dispatch(current, ephemeral=True)
+        finally:
+            _STAGE3_GUID_NAMESPACE = None
+        live = _run_ephemeral_manual(case, dispatch, max_commands=max_commands)
+        if not live["settled"] or live["finalHeaderState"] != "CLAIMED":
+            raise AssertionError(f"LIFE continuous cycle {index} did not settle")
+        history = _stage3_history_rows(live["finalAccount"]["RunHistory"])
+        if len(history) != previous_history_count + 1:
+            raise AssertionError(
+                f"LIFE continuous cycle {index} history delta was not exactly one: "
+                f"before={previous_history_count} after={len(history)} "
+                f"lastIds={[r.get('key') for r in history]} run={dispatch['runId']}")
+        row = history[-1]
+        cycles.append({
+            "index": index,
+            "runId": dispatch["runId"],
+            "settlementId": row.get("settlementId"),
+            "settlementOutcome": row.get("settlementOutcome"),
+            "winner": row.get("winner"),
+            "historyCount": len(history),
+            "playStorageCalls": live["progressStorageCallsDuringPlay"],
+            "settlementStorageCalls": live["progressStorageCallCount"],
+        })
+        previous_history_count = len(history)
+        growth = _stage3_resolve_pending_growth(case)
+        growth_events.append({"afterCycle": index, **growth})
+        healing = _stage3_heal_injuries(case, index) if index < 3 else {
+            "injuredBefore": 0, "healed": [], "blockingInjuriesAfter": 0}
+        cycles[-1]["healingBeforeNextCycle"] = healing
+        current = _stage3_corpus_from_case(
+            case, current, scope=f"IC-LIFE settled cycle {index} + growth resolution")
+    if len({row["runId"] for row in cycles}) != 3:
+        raise AssertionError("LIFE continuous cycles reused a runId")
+    if len({row["settlementId"] for row in cycles}) != 3:
+        raise AssertionError("LIFE continuous cycles reused a settlementId")
+    if any(row["playStorageCalls"] != 0 for row in cycles):
+        raise AssertionError("LIFE continuous ephemeral manual cycle leaked progress writes")
+
+    # Real-play outcome coverage: every sample below is an actual settled run. A driver
+    # that never reaches a used port reports NOT_REACHED instead of forging ESCAPE.
+    try:
+        escape = _stage3_manual_escape(corpus)
+    except AssertionError as exc:
+        escape = {"status": "NOT_REACHED", "error": str(exc), "settlementOutcome": None}
+    auto = run_ic_auto(writer_enabled=True, corpus=corpus, max_commands=192)
+    auto_history = _stage3_history_rows(auto["accountAfterSettlement"]["RunHistory"])
+    if not auto_history:
+        raise AssertionError("LIFE auto success sample did not write RunHistory")
+    auto_row = auto_history[-1]
+    normal_outcomes = {
+        "manualCycles": [row["settlementOutcome"] for row in cycles],
+        "manualEscape": escape.get("settlementOutcome"),
+        "autoPort": auto_row.get("settlementOutcome"),
+    }
+    observed = set(normal_outcomes["manualCycles"]) | {
+        normal_outcomes["manualEscape"], normal_outcomes["autoPort"]}
+    observed.discard(None)
+    missing_outcomes = sorted({"FAILED", "SUCCESS", "ESCAPE"} - observed)
+    if missing_outcomes:
+        raise AssertionError("LIFE real-play outcome coverage missing " + repr(missing_outcomes)
+                             + " observed=" + repr(normal_outcomes)
+                             + " escape=" + repr(escape))
+
+    return {
+        "arm": "candidate",
+        "writerFlag": True,
+        "continuousThree": cycles,
+        "growth": growth_events,
+        "escape": escape,
+        "autoNormalOutcome": {
+            "runId": auto_row.get("runId"),
+            "settlementId": auto_row.get("settlementId"),
+            "settlementOutcome": auto_row.get("settlementOutcome"),
+            "winner": auto_row.get("winner"),
+        },
+        "normalOutcomes": normal_outcomes,
+        "observedOutcomes": sorted(observed),
+        "continuousThreePass": True,
+        "growthPass": any(row["pendingOffersBefore"] > 0 and row["pendingOffersAfter"] == 0
+                          for row in growth_events),
+        "outcomeCoveragePass": True,
+        "reusedEvidence": {
+            "inventoryBlockedSettlement": "manual_claim_archive_retry_regression.py::inventory_pause_refreshes_flags_before_history",
+            "archiveHistoryRetry": "manual_claim_archive_retry_regression.py (12/12 current run)",
+            "multiWorkPreservation": "IC-LOAD::OTHER-RUN",
+            "longProgressAndTimerLeak": "IC-AUTO + IC-HANDOFF + IC-LEAK",
+            "readerFirstLegacy": "ephemeral_exploration_stage3_regression.py::test_writer_off_and_league_keep_legacy_checkpoint_writer + IC-L2",
+        },
     }
 
 
@@ -3043,7 +4159,8 @@ def _export_raw_storage_jsonl(report: dict[str, Any], output: Path | None) -> li
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", required=True,
-                        choices=["IC-AUTO", "IC-MANUAL", "IC-HANDOFF", "IC-L1", "IC-L2", "IC-03"])
+                        choices=["IC-AUTO", "IC-MANUAL", "IC-HANDOFF", "IC-L1", "IC-L2",
+                                 "IC-LOAD", "IC-FAULT", "IC-LEAK", "IC-LIFE", "IC-03"])
     parser.add_argument("--arm", required=True, choices=["baseline", "candidate", "pair"])
     parser.add_argument("--max-commands", type=int, default=192)
     parser.add_argument("--output", type=Path)
@@ -3085,6 +4202,22 @@ def main() -> None:
                 if not writer_enabled:
                     raise AssertionError("IC-L1 is an ephemeral candidate-only case")
                 data = run_ic_l1(corpus=corpus)
+            elif args.case == "IC-LOAD":
+                if not writer_enabled:
+                    raise AssertionError("IC-LOAD is an ephemeral candidate-only case")
+                data = run_ic_load(corpus=corpus)
+            elif args.case == "IC-FAULT":
+                if not writer_enabled:
+                    raise AssertionError("IC-FAULT is an ephemeral candidate-only case")
+                data = run_ic_fault(corpus=corpus)
+            elif args.case == "IC-LEAK":
+                if not writer_enabled:
+                    raise AssertionError("IC-LEAK is an ephemeral candidate-only case")
+                data = run_ic_leak(corpus=corpus)
+            elif args.case == "IC-LIFE":
+                if not writer_enabled:
+                    raise AssertionError("IC-LIFE is an ephemeral candidate-only case")
+                data = run_ic_life(corpus=corpus, max_commands=args.max_commands)
             else:
                 data = run_ic_auto(writer_enabled=writer_enabled, corpus=corpus,
                                    max_commands=args.max_commands)

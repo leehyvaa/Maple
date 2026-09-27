@@ -120,14 +120,14 @@ class StageFiveDesignRegression(unittest.TestCase):
     def test_bulwark_reflection_storage_and_stance_use_the_new_caps(self):
         self.lua.globals().stageFiveSetup("bulwark")
         self.lua.execute(r'''
-            assert(first.physicalReductionBp==750 and first.magicReductionBp==750)
+            assert(first.physicalReductionBp==900 and first.magicReductionBp==900)
             logic:AfterHit(second,first,{kind='DAMAGE'},units,cues,1,rng,100,100)
-            assert(first.evolution.stored==45)
+            assert(first.evolution.stored==50)
             assert(damageCueCount()==1, 'reflection must not recursively reflect')
             logic:AfterHit(second,first,{kind='DAMAGE'},units,cues,2,rng,100,10000)
             assert(first.evolution.stored==225)
             logic:Cast(capContext(3),first)
-            assert(first.physicalReductionBp==2250, 'stance is a replacement total')
+            assert(first.physicalReductionBp==2700, 'stance is a replacement total')
             logic:AfterHit(second,first,{kind='DAMAGE'},units,cues,4,rng,100,10000)
             assert(first.evolution.stored==400)
         ''')

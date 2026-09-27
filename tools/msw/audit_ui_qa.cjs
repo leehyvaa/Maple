@@ -83,6 +83,28 @@ function hasDefaultSpriteTint(sprite) {
     && Math.abs(c.a - 60 / 255) < 0.0001;
 }
 
+// A direct child named "TouchArea" extends a button's real touch area: the engine
+// resolves a raycast hit on the child upward to the parent ButtonComponent. Only a
+// child that can do exactly that is counted — enabled, fixed-anchor, a fully
+// transparent sprite with RaycastTarget, no input component of its own, and a rect
+// that contains the button's center. Returns its effective size or null.
+const INPUT_COMPONENTS = ['MOD.Core.ButtonComponent', 'MOD.Core.TextInputComponent',
+  'MOD.Core.SliderComponent', 'MOD.Core.ScrollLayoutGroupComponent', 'MOD.Core.UITouchReceiveComponent'];
+function touchAreaSize(builder, entity) {
+  const childPath = entity.path + '/TouchArea';
+  const child = builder.find(childPath);
+  if (!child || child.jsonString.enable === false) return null;
+  const components = child.jsonString['@components'] || [];
+  if (components.some(c => INPUT_COMPONENTS.includes(c['@type']))) return null;
+  const sprite = components.find(c => c['@type'] === SPRITE);
+  if (!sprite || sprite.Enable === false || sprite.RaycastTarget !== true || (sprite.Color?.a ?? 1) > 0.01) return null;
+  const t = components.find(c => c['@type'] === TRANSFORM);
+  if (!t || ['x', 'y'].some(axis => Math.abs(t.AnchorsMax[axis] - t.AnchorsMin[axis]) > 0.001
+    || Math.abs(t.AnchorsMin[axis] - 0.5) > 0.001
+    || Math.abs(t.anchoredPosition[axis] + (0.5 - t.Pivot[axis]) * t.RectSize[axis]) > t.RectSize[axis] / 2)) return null;
+  return effectiveRectSize(builder, { path: childPath });
+}
+
 function siblingRect(builder, entity) {
   const t = builder.getComponent(entity.path, TRANSFORM);
   const parentPath = entity.path.slice(0, entity.path.lastIndexOf('/'));
@@ -208,7 +230,9 @@ for (const file of selectedFiles) {
   for (const entity of entities) {
     if (entity.kind === "BTN") {
       buttons += 1;
-      const touchSize = effectiveRectSize(builder, entity);
+      const hitArea = touchAreaSize(builder, entity);
+      const touchSize = effectiveRectSize(builder, entity).map((size, axis) =>
+        hitArea && Number.isFinite(hitArea[axis]) ? Math.max(size, hitArea[axis]) : size);
       if (touchSize.some(size => !Number.isFinite(size) || size < 88 - 0.0001)) {
         failures.push(`${file}:TOUCH_TARGET:${entity.path}:${touchSize.join("x")}`);
       }
@@ -299,4 +323,4 @@ if (require.main === module) {
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.ok ? 0 : 1;
 }
-module.exports = { auditFiles, auditDismissControl, siblingRect, effectiveRectSize, hasDefaultSpriteTint, auditOverlayOrder, collectOverlayGroups, isLabeledDismissAction, isDismissBackdrop };
+module.exports = { auditFiles, auditDismissControl, siblingRect, effectiveRectSize, touchAreaSize, hasDefaultSpriteTint, auditOverlayOrder, collectOverlayGroups, isLabeledDismissAction, isDismissBackdrop };

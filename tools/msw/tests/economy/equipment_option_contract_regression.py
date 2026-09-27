@@ -20,7 +20,7 @@ class EquipmentOptionContract(unittest.TestCase):
         # table, rather than replacing the new dependency with a fixed answer.
         # Full parser/coverage rejection is covered by test_public_power_separation.
         self.h.load_class("SkillGrowthRuleCatalogLogic", only={
-            "GetEquipmentDisplayScore", "GetPowerScore"})
+            "GetEquipmentSlotLevelScore", "GetPowerScore"})
         root = Path(__file__).resolve().parents[4]
         with (root / "RootDesk/MyDesk/Data/Catalogs/SkillPowerScoreData.csv").open(
                 encoding="utf-8-sig", newline="") as stream:

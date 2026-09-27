@@ -33,6 +33,7 @@ SELECTIONS = {
     "ExpeditionPresentationSupportLogic": {"SupportApplyExpeditionRequestEnvelope"},
     "ExpeditionPresentationViewRegistryLogic": {"RegisterView", "GetRegisteredView"},
     "UIPresentationBridgeSupportLogic": {"Publish", "RememberSnapshot", "DecodeObject"},
+    "ManualRewardSummaryHandoffLogic": {"StageFinalSettlement"},
     "ExpeditionPresentationUILogic": {"OnResultClaim"}, "RunHistoryPresenterLogic": {"SetEntries"},
     "PlayerClientSnapshotProjectorLogic": {"CopyValue", "BuildRunHistoryJson"},
     "LiveAutoExplorationApplicationLogic": {"BuildRun"},
@@ -151,16 +152,15 @@ _ExpeditionPresentationViewRegistryLogic:RegisterView('claim-check',view)
 _PostSettlementGrowthQueueLogic={Active=false,BeginWithSnapshotWithOptions=function() growthCalls=growthCalls+1 end,
  BeginWithLoadWithOptions=function() growthCalls=growthCalls+1 end}
 _SupportDiagnosticLogic={BeginRequest=function(_,action,id) return id end}
-_ManualRewardSummaryHandoffLogic={}
-_RewardSummaryUILogic={}
+_ManualRewardSummaryHandoffLogic.PendingFinalSettlement=nil
 _UIScreenStateLogic={Navigate=function() end}
 _UIPresentationEventBusLogic={DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end,
  Publish=function(_,topic,op,raw)
   assert(topic=='REQUEST_RESULT' and op=='ClaimResult')
   local envelope=_HttpService:JSONDecode(raw);table.insert(responses,envelope)
   _ExpeditionPresentationSupportLogic:SupportApplyExpeditionRequestEnvelope('claim-check',op,envelope)
-  local pending=_RewardSummaryUILogic.PendingFinalSettlement
-  if pending then _RewardSummaryUILogic.PendingFinalSettlement=nil;pending.onCompleted() end
+  local pending=_ManualRewardSummaryHandoffLogic.PendingFinalSettlement
+  if pending then _ManualRewardSummaryHandoffLogic.PendingFinalSettlement=nil;pending.onCompleted() end
  end}
 _UIPresentationBridgeSupportLogic.Publish=function(_,topic,op,raw)
  _UIPresentationEventBusLogic:Publish(topic,op,raw)
