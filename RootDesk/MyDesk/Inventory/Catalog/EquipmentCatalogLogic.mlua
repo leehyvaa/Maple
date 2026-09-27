@@ -52,7 +52,7 @@ script EquipmentCatalogLogic extends Logic
 					or bySlot[slot] == nil or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
 					or sortOrder < 1 or seenSortOrders[slot .. ":" .. tostring(sortOrder)]
 					or level == nil or level ~= math.floor(level) or level < 1
-					or powerScore == nil or powerScore ~= math.floor(powerScore) or powerScore <= 0 then
+						or powerScore == nil or powerScore ~= math.floor(powerScore) or powerScore < 0 then
 					return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 				end
 				local options = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "optionsJson")
@@ -164,7 +164,7 @@ script EquipmentCatalogLogic extends Logic
 			return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_DATASET_MISSING", "EquipmentCatalogData", 0, "")
 		end
 		local parsed = self:EnsureLoaded_ParseTemplateRows(dataSet)
-		if parsed == nil or parsed.templates == nil then
+			if type(parsed) ~= "table" or parsed.templates == nil then
 			return false
 		end
 		if not self:EnsureLoaded_ApplyLocaleKeys(localeDataSet, parsed.templates, parsed.entries) then
@@ -220,7 +220,7 @@ script EquipmentCatalogLogic extends Logic
 			local entry = self.Templates[templateId]
 			if entry == nil or entry.id ~= templateId or entry.legacyAlias == nil
 				or self.Templates[entry.legacyAlias] ~= entry or entry.level == nil or entry.level < 1
-				or entry.power_score == nil or entry.power_score <= 0 or type(entry.options) ~= "table" then
+					or entry.power_score == nil or entry.power_score < 0 or type(entry.options) ~= "table" then
 				return nil
 			end
 			for key, _ in pairs(entry.options) do
@@ -328,7 +328,7 @@ script EquipmentCatalogLogic extends Logic
 				"activeAttackSkillDamageBp","ambushDamageBp","magicDamageBp","healingDoneBp","activeCooldownBp",
 				"shieldEffectBp","injuryResistBp","precisionHitBp","masterOptions","rangeBonusCells","rangeMilli",
 				"weaponType","weaponReachType","colliderHeightMilli","spriteSwingWidthPx","preferredRangeMilli",
-				"attackIntervalMs","attackType","attackElement","elementShareBp"}) do bonuses[key] = nil end
+				"attackIntervalMs","attackType","attackElement","elementShareBp","powerScore"}) do bonuses[key] = nil end
 			for key, value in pairs(current.bonuses) do bonuses[key] = value end
 			projected.bonuses = bonuses
 			projected.powerScore = current.powerScore
@@ -395,7 +395,8 @@ script EquipmentCatalogLogic extends Logic
 		end
 		return {
 			itemInstanceId = instanceId, templateId = entry.id, kind = "EQUIPMENT", slot = entry.slot,
-			minLevel = 1, equipmentLevel = entry.level, powerScore = entry.power_score, locked = false,
+			minLevel = 1, equipmentLevel = entry.level,
+			powerScore = _SkillGrowthRuleCatalogLogic:GetEquipmentDisplayScore(entry.slot, entry.level), locked = false,
 			boundCharacterId = "", accountBound = accountBound == true, decomposable = accountBound ~= true,
 			engraving = nil, bonuses = bonuses
 		}

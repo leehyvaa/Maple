@@ -187,6 +187,10 @@ class GoodPlayerTimeBoundsTests(unittest.TestCase):
             {"start_minute": 540, "duration_minutes": 1},
             {"start_minute": 720, "duration_minutes": 1},
         ]
+        # Early expedition levels nearly refund their own energy; isolate the per-day grant contract.
+        for row in self.snapshot.rows("SettlementRuleData"):
+            if row["ruleId"] == "EXPEDITION_SETTLEMENT_XP":
+                row["numberValue"] = "0"
         monthly_one = self.project(days=2, monthly_pass=True, windows=same_game_day_windows[:1])
         monthly_two = self.project(days=2, monthly_pass=True, windows=same_game_day_windows)
         self.assertGreater(monthly_two["projected_runs"], monthly_one["projected_runs"])

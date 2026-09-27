@@ -54,7 +54,12 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 				if string.sub(key,-3)=="Max" and (value>56 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=MAX_COUNT_INVALID") return false end
 				if (key=="targets" or key=="finishTargets" or key=="linkTargets" or key=="spreadTargets" or key=="shatterTargets") and (value>56 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=TARGETS_INVALID") return false end
 				if key=="echoCount" and (value<1 or value>2 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=ECHO_COUNT_INVALID") return false end
-				if key=="echoEvery" and (value<1 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=ECHO_INTERVAL_INVALID") return false end
+					if key=="echoEvery" and (value<1 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=ECHO_INTERVAL_INVALID") return false end
+					if key=="openingMp" and (value>2 or value~=math.floor(value)
+						or (value>0 and (stage~=5 or mode=="PASSIVE"))) then
+						log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=OPENING_MP_INVALID")
+						return false
+					end
 			end
 			for _, key in ipairs(behaviorRequired[behaviorKey]) do if parameters[key] == nil then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=REQUIRED_PARAMETER_MISSING") return false end end
 			if familyOrders[family] ~= nil and familyOrders[family] ~= order then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=sortOrder reason=FAMILY_ORDER_MISMATCH") return false end

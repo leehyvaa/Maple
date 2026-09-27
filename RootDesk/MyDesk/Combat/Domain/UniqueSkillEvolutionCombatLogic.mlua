@@ -1,4 +1,4 @@
-﻿@Logic
+@Logic
 script UniqueSkillEvolutionCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
@@ -66,8 +66,14 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		for _, state in ipairs(unit.evolutions) do
 			if state.rule.activationMode ~= "PASSIVE" then unit.uniquePassive = false end
 		end
-		unit.maxMp = unit.team == "PARTY" and not unit.uniquePassive and 3 or 0
-		return true
+			unit.maxMp = unit.team == "PARTY" and not unit.uniquePassive and 3 or 0
+			-- Optional native capstone readiness is a per-battle initial value, not a
+			-- resource grant or inherited-slot bonus. Missing/zero preserves old inputs.
+			if rule ~= nil and rule.stage == 5 and rule.activationMode ~= "PASSIVE"
+				and (rule.parameters.openingMp or 0) > 0 then
+				unit.mp = math.min(unit.maxMp, math.floor(rule.parameters.openingMp))
+			end
+			return true
 	end
 
 	@ExecSpace("ServerOnly")

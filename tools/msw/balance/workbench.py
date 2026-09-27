@@ -14,9 +14,28 @@ TABLES = ("MonsterFullData", "SettlementProgressionGradeData", "LevelGrowthData"
           "SettlementRuleData")
 
 
-def publish(snapshot: CatalogSnapshot, output: Path) -> None:
+def calibration_from_report(report_path: Path) -> dict:
+    """Per-profile play inputs measured by the ev_model projection, replacing hand-entered guesses."""
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    profiles = []
+    for profile in report.get("profiles", []):
+        ev = profile.get("ev_model") or {}
+        entry = {"id": profile["profile_id"], "label": profile["profile_id"],
+                 "runs": round(ev.get("mean_daily_runs", 0)),
+                 "safe": round(100 * ev.get("mean_run_escape_probability", 0))}
+        first = ev.get("grade_first_entry") or {}
+        for grade, key in (("MID", "midDay"), ("HIGH", "highDay"), ("TOP", "topDay")):
+            # Grades never reached stay beyond the observed horizon instead of inventing a day.
+            entry[key] = first[grade]["day"] if grade in first else 366
+        profiles.append(entry)
+    return {"source": report_path.parent.name, "snapshotId": report.get("snapshot_id"), "profiles": profiles}
+
+
+def publish(snapshot: CatalogSnapshot, output: Path, calibration: dict | None = None) -> None:
     payload = {"snapshotId": snapshot.snapshot_id, "generatedAt": datetime.now().isoformat(timespec="seconds"),
                "ruleVersion": "dungeon-activity-xp-v1", "tables": {name: snapshot.rows(name) for name in TABLES}}
+    if calibration:
+        payload["calibration"] = calibration
     snapshot.verify()
     if "miningExpMin" not in payload["tables"]["SettlementProgressionGradeData"][0]:
         raise ValueError("Activity experience catalogs are required")
@@ -31,10 +50,12 @@ def publish(snapshot: CatalogSnapshot, output: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--snapshot", type=Path)
+    parser.add_argument("--calibration", type=Path, help="good_player_report.json produced with ev_model")
     args = parser.parse_args()
     snapshot = CatalogSnapshot(args.snapshot) if args.snapshot else CatalogSnapshot.capture(
         ROOT, ROOT / "tools/msw/balance/runs" / ("workbench_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f")))
-    publish(snapshot, ROOT / "SimulationReports")
+    publish(snapshot, ROOT / "SimulationReports",
+            calibration_from_report(args.calibration) if args.calibration else None)
 
 
 if __name__ == "__main__":

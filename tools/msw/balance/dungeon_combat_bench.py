@@ -189,6 +189,46 @@ def run_bench(host: DungeonBenchHost, squad: list[dict[str, Any]], dungeons: lis
     return rows
 
 
+RIVAL_BANDS = (("LOW", 4), ("SIMILAR", 2), ("HIGH", 2))
+
+
+def run_rival_bench(host: DungeonBenchHost, squad: list[dict[str, Any]], power: int, ratios: list[float], *,
+                    seeds: int, profile: str = "default") -> list[dict[str, Any]]:
+    """Full-HP win rate against authored generated rivals of each power band.
+
+    Dungeon rivals are anchored to the dungeon's recommended power, so a party at
+    ``ratio`` x recommended meets rivals built from anchor = power / ratio.
+    ``profile="reference"`` builds them from this squad as the matched user growth
+    profile (skills and equipment bonuses copied), as live matching does when public
+    snapshots exist; ``default`` uses the stat-only NPC template.
+    """
+    template = None
+    if profile == "reference":
+        template = host.plain(host.call("AsyncSnapshotLogic", "BuildNpcReferenceTemplate",
+                                        [{"combatants": squad}], [], 1))
+    rows = []
+    for ratio in ratios:
+        anchor = max(1, round(power / ratio))
+        for band, options in RIVAL_BANDS:
+            for ordinal in range(1, options + 1):
+                wins, rival_power = 0, 0
+                for seed in range(1, seeds + 1):
+                    rival = host.plain(host.call("AsyncSnapshotLogic", "BuildGeneratedBandSnapshot",
+                                                 template, anchor, band, ordinal, seed))
+                    rival_power = int(rival.get("power", 0) or sum(int(c.get("power", 0) or 0)
+                                                                   for c in rival.get("combatants", [])))
+                    encounter = host.plain(host.call("ManualExplorationEncounterDomainLogic",
+                                                     "BuildRivalCombatEncounter", rival["combatants"]))
+                    result = host.battle([dict(m, currentHpBp=FULL_HP_BP) for m in squad], encounter,
+                                         104729 * seed + 97 * ordinal + 5)
+                    wins += result["winner"] == "PARTY"
+                rows.append({"profile": profile, "power_ratio": ratio, "party_power": power,
+                             "anchor_power": anchor, "band": band,
+                             "option": ordinal, "rival_power": rival_power,
+                             "rival_to_party": round(rival_power / max(1, power), 3), "win": wins / seeds})
+    return rows
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[3]))
@@ -198,12 +238,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seeds", type=int, default=24)
     parser.add_argument("--chain", type=int, default=4)
     parser.add_argument("--overrides", default="", help="JSON {dataset: {key: {column: value}}} candidate cells")
+    parser.add_argument("--rival-ratios", default="",
+                        help="comma-separated party/recommended ratios; measures generated rival bands instead")
+    parser.add_argument("--rival-profile", choices=("default", "reference"), default="default")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     overrides = json.loads(Path(args.overrides).read_text(encoding="utf-8")) if args.overrides else None
     host = DungeonBenchHost(Path(args.root), cell_overrides=overrides)
     initial = json.loads(Path(args.reference_account).read_text(encoding="utf-8"))["initial_state"]
     states = json.loads(Path(args.states).read_text(encoding="utf-8"))
+    if args.rival_ratios:
+        ratios = [float(v) for v in args.rival_ratios.split(",") if v]
+        rival_rows = []
+        for state in states:
+            builds = plateau_squad_builds(host, initial, **state["build"])
+            squad = [host.member(build, cid) for cid, build in builds]
+            power = sum(int(m.get("power", 0) or 0) for m in squad)
+            for row in run_rival_bench(host, squad, power, ratios, seeds=args.seeds, profile=args.rival_profile):
+                row["state"] = state["id"]
+                rival_rows.append(row)
+                print(f"{state['id']:<18} ratio={row['power_ratio']:.2f} {row['band']:<7}#{row['option']} "
+                      f"rival/party={row['rival_to_party']:.2f} win={row['win']:.2f}", flush=True)
+        host.verify()
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "rival_bench.json").write_text(json.dumps(rival_rows, ensure_ascii=False, indent=1), encoding="utf-8")
+        return 0
     wanted = {d for d in args.dungeons.split(",") if d}
     dungeons = [d for d in host.dungeons() if not wanted or d["dungeon_id"] in wanted]
     report = {"schema_version": 1, "overrides": overrides or {}, "limitations": [

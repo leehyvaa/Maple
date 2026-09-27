@@ -299,7 +299,8 @@ def _install_action_dependencies(adapter, case, application):
         "EngravingInheritanceLogic": ("PlayerInventorySupportLogic", "SkillGrowthRuleCatalogLogic", "SkillEquipmentApplicationLogic"),
         "FacilityJobApplicationLogic": ("CharacterLifecycleLogic", "CharacterLifecycleCatalogLogic", "FacilityTrainingDomainLogic",
                                           "FacilityJobDomainLogic", "FacilityJobPolicyLogic"),
-        "CommerceApplicationLogic": ("CommerceEntitlementDomainLogic", "CommerceShopPurchaseSupportLogic", "ResourceLedgerDomainLogic", "StarterPackageLogic"),
+        "CommerceApplicationLogic": ("CommerceEntitlementDomainLogic", "CommerceShopPurchaseSupportLogic", "ResourceLedgerDomainLogic", "StarterPackageLogic",
+                                     "CommerceShopPresentationLogic"),
         "ObjectiveProgressLogic": ("ObjectiveCatalogLogic", "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic",
                                     "ObjectiveProgressConditionSupportLogic", "ObjectiveProgressActivitySupportLogic"),
     }
@@ -310,10 +311,19 @@ def _install_action_dependencies(adapter, case, application):
             _complete_class(adapter, case, name)
     if application in {"FacilityJobApplicationLogic", "SkillEquipmentApplicationLogic", "EngravingInheritanceLogic"}:
         _load_selected(adapter, case, "ExpeditionProfileDomainLogic", {"ResolveDisplay"})
+        # The client snapshot's scout rules include clinic heal rules for every facility level.
+        clinic_rule = _authored_methods(adapter, "FacilityTrainingPolicyLogic", {"ResolveClinicJobRule"})
+        if clinic_rule:
+            _load_selected(adapter, case, "FacilityTrainingPolicyLogic", clinic_rule)
         _load_selected(adapter, case, "LeagueEmblemCatalogLogic", {
             "FailLoad", "ParseRows", "EnsureLoaded", "IsKnownEmblemId", "GetFallbackEmblemId"})
+    if application == "CommerceApplicationLogic" and any(
+            p.endswith("/StarterPackageDomainLogic.mlua") for p in adapter.snapshot.manifest["files"]):
+        # Shop snapshots list starter weapon choices; ClaimState's one-line `+=` loop does not transpile in the host.
+        _load_selected(adapter, case, "StarterPackageDomainLogic", {"WeaponChoices", "ApplyPurchase"})
     if application == "FacilityJobApplicationLogic":
-        _load_selected(adapter, case, "FacilityTrainingPolicyLogic", {"NormalizeCharacter", "GetPotentialGain"})
+        _load_selected(adapter, case, "FacilityTrainingPolicyLogic", {"NormalizeCharacter", "GetPotentialGain"}
+                       | _authored_methods(adapter, "FacilityTrainingPolicyLogic", {"ResolveClinicJobRule"}))
         _load_selected(adapter, case, "ClinicSlotPolicyLogic", {"BuildSlots", "FirstFree"})
         for name in ("PendingJobComponent", "CharacterMetaDomainLogic", "GameplayFactOutboxLogic"):
             _complete_class(adapter, case, name)
@@ -355,6 +365,17 @@ def _complete_class(adapter, case, name):
         if target[method] is None:
             adapter._authored._install_source_method(case, paths[0], name, method)
     return target
+
+
+def _authored_methods(adapter, name, methods):
+    """Keep only methods the snapshot's source declares; older snapshots predate some boundaries."""
+    import re
+    paths = [p for p in adapter.snapshot.manifest["files"] if p.endswith("/" + name + ".mlua")]
+    if len(paths) != 1:
+        return set()
+    text = (adapter.snapshot.root / paths[0]).read_text(encoding="utf-8-sig")
+    declared = set(re.findall(r"^\s*method\s+\w+\s+(\w+)\(", text, re.M))
+    return {method for method in methods if method in declared}
 
 
 def _load_selected(adapter, case, name, methods):

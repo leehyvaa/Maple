@@ -23,10 +23,10 @@ PROFILE_KEYS = {"id", "description", "login_windows", "monthly_pass", "initial_c
                 "initial_state", "evidence", "promotion_policy", "dungeon_policy", "scheduled_actions", "growth_policy",
                 "ev_model"}
 EV_GRADES = {"LOW", "MID", "HIGH", "TOP"}
-EV_ROOT_KEYS = {"evidence", "clear_curve", "min_clear_rate", "material_min_clear_rate", "run_minutes_by_grade",
+EV_ROOT_KEYS = {"evidence", "clear_curve", "escape_model", "min_clear_rate", "material_min_clear_rate", "run_minutes_by_grade",
                 "plateau_days", "plateau_power_pct", "expedition_level_milestones"}
 EV_PROFILE_KEYS = {"reference_profile_id", "daily_play_minutes", "energy_purchase_bundles_per_day",
-                   "daily_crystal_income", "min_clear_rate", "engraving"}
+                   "daily_crystal_income", "min_clear_rate", "engraving", "escape_base", "monthly_pass_renew"}
 
 
 def _curve(value: Any, name: str) -> None:
@@ -43,6 +43,21 @@ def _curve(value: Any, name: str) -> None:
         previous = (ratio, clear)
 
 
+def _falling_curve(value: Any, name: str) -> None:
+    # A lost battle ends the run more often the weaker the party is, so the share never rises with the ratio.
+    if not isinstance(value, list) or len(value) < 2:
+        raise InputError(f"{name} must list at least two [power_ratio, share] points")
+    previous = None
+    for point in value:
+        if not isinstance(point, list) or len(point) != 2:
+            raise InputError(f"{name} points must be [power_ratio, share]")
+        ratio = _finite(point[0], f"{name}.power_ratio", 0, 100)
+        share = _finite(point[1], f"{name}.share", 0, 1)
+        if previous is not None and (ratio <= previous[0] or share > previous[1]):
+            raise InputError(f"{name} must be sorted by ratio with a non-increasing share")
+        previous = (ratio, share)
+
+
 def _validate_ev_root(value: Any) -> None:
     ev = _object(value, "ev_model", EV_ROOT_KEYS)
     if not isinstance(ev.get("evidence"), str) or not ev["evidence"].strip():
@@ -53,6 +68,23 @@ def _validate_ev_root(value: Any) -> None:
         by_grade = _object(curve.get("by_grade", {}), "clear_curve.by_grade", EV_GRADES)
         for grade, points in by_grade.items():
             _curve(points, f"clear_curve.by_grade.{grade}")
+    if "escape_model" in ev:
+        model = _object(ev["escape_model"], "ev_model.escape_model",
+                        {"win_curves", "battles_per_run", "loss_failure_share", "loss_failure_curve", "evidence"})
+        _finite(model.get("loss_failure_share", 1), "escape_model.loss_failure_share", 0, 1)
+        if "loss_failure_curve" in model:
+            _falling_curve(model["loss_failure_curve"], "escape_model.loss_failure_curve")
+        counts = _object(model.get("battles_per_run"), "escape_model.battles_per_run")
+        curves = _object(model.get("win_curves"), "escape_model.win_curves")
+        for role, count in counts.items():
+            _finite(count, f"escape_model.battles_per_run.{role}", 0, 1000)
+            if role not in curves:
+                raise InputError(f"escape_model.win_curves lacks role {role}")
+        for role, curve in curves.items():
+            curve = _object(curve, f"escape_model.win_curves.{role}", {"default", "by_grade"})
+            _curve(curve.get("default"), f"win_curves.{role}.default")
+            for grade, points in _object(curve.get("by_grade", {}), f"win_curves.{role}.by_grade", EV_GRADES).items():
+                _curve(points, f"win_curves.{role}.by_grade.{grade}")
     for field in ("min_clear_rate", "material_min_clear_rate"):
         if field in ev:
             _finite(ev[field], f"ev_model.{field}", 0, 1)
@@ -86,8 +118,11 @@ def _validate_ev_profile(value: Any, identity: str) -> None:
     for field in ("energy_purchase_bundles_per_day", "daily_crystal_income"):
         if field in ev:
             _integer(ev[field], f"{identity}.ev_model.{field}", 0, 1000000)
-    if "min_clear_rate" in ev:
-        _finite(ev["min_clear_rate"], f"{identity}.ev_model.min_clear_rate", 0, 1)
+    for field in ("min_clear_rate", "escape_base"):
+        if field in ev:
+            _finite(ev[field], f"{identity}.ev_model.{field}", 0, 1)
+    if "monthly_pass_renew" in ev and not isinstance(ev["monthly_pass_renew"], bool):
+        raise InputError(f"{identity}.ev_model.monthly_pass_renew must be boolean")
     if "engraving" in ev:
         engraving = _object(ev["engraving"], f"{identity}.ev_model.engraving",
                             {"tier", "sockets", "sockets_per_day", "start_day", "evidence"})

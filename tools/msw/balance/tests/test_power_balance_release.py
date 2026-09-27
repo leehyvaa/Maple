@@ -49,6 +49,16 @@ class IndependentReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid independent"):
             verify_publication_evidence(self.work, [self.fit])
 
+    def test_numerical_round_identity_must_match_even_with_same_effect_cells(self):
+        self.fit["round_identity"] = "frozen-round-one"
+        self.measured["round_identity"] = "different-round"
+        self.write()
+        with self.assertRaisesRegex(ValueError, "Stale independent"):
+            verify_publication_evidence(self.work, [self.fit])
+        self.measured["round_identity"] = self.fit["round_identity"]
+        self.write()
+        self.assertEqual(len(verify_publication_evidence(self.work, [self.fit])), 1)
+
     def test_missing_context_cannot_publish(self):
         self.measured["packages"]["solo"]["pairs"].pop()
         self.write()

@@ -1375,7 +1375,8 @@ class RuntimeAdapter:
         # application/domain classes required by the supported action methods.
         selections: dict[str, set[str] | None] = {
             "FacilityTrainingDomainLogic": {"NormalizeCharacter"},
-            "FacilityTrainingPolicyLogic": {"NormalizeCharacter"},
+            # NormalizeCharacter resolves the clinic job rule; loading it alone leaves a nil method call.
+            "FacilityTrainingPolicyLogic": {"NormalizeCharacter", "ResolveClinicJobRule"},
             "FacilityRandomPolicyLogic": {"LegacySequenceSeedV1"},
             "SkillSelectionPolicyLogic": None,
             "SkillMasteryProgressPolicyLogic": None,
@@ -1402,6 +1403,9 @@ class RuntimeAdapter:
         for name, methods in selections.items():
             if methods is None:
                 actions._complete_class(self, case, name)
+            elif name == "FacilityTrainingPolicyLogic":
+                # Older snapshots have no ResolveClinicJobRule; load only what the source declares.
+                actions._load_selected(self, case, name, actions._authored_methods(self, name, methods))
             else:
                 actions._load_selected(self, case, name, methods)
         # Dispatch intentionally loaded a narrow PlayerDBManager surface.  Add its

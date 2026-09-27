@@ -171,7 +171,8 @@ def verify_publication_evidence(work, fits):
                 or measured.get("measurement_identity") != fit.get("measurement_identity")
                 or measured.get("row") != fit["row"]
                 or measured.get("target", {}).get("id") != identifier
-                or measured.get("refinement_identity") != fit.get("refinement_identity")):
+                or measured.get("refinement_identity") != fit.get("refinement_identity")
+                or measured.get("round_identity") != fit.get("round_identity")):
             raise ValueError("Stale independent measurement: " + identifier)
         if measured.get("stage") != "INDEPENDENT_HOST_VALIDATION":
             raise ValueError("Not independent host validation: " + identifier)

@@ -50,8 +50,11 @@
       const holder=document.createElement('span');const input=editor(holder,'LevelGrowthData',row,'requiredExp',`${row.level}레벨 필요 경험치`,1,1);
       field($('levelEditor'),`${row.level} → ${Number(row.level)+1}레벨`,input);
     }
-    for(const [id,label] of [['EXPEDITION_LEVEL_XP_STEP','원정대 필요량 계수 × 현재 레벨'],['EXPEDITION_SETTLEMENT_XP','탐험 정산당 원정대 경험치']]) {
-      const row=tables.SettlementRuleData.find(r=>r.ruleId===id),holder=document.createElement('span');field($('progressionEditor'),label,editor(holder,'SettlementRuleData',row,'numberValue',label,1,id==='EXPEDITION_LEVEL_XP_STEP'?1:0));
+    for(const [id,label,min] of [['EXPEDITION_LEVEL_XP_BASE','원정대 필요량 기본값',0],['EXPEDITION_LEVEL_XP_STEP','원정대 필요량 계수 × 현재 레벨',1],
+      ['EXPEDITION_LEVEL_SOFT_CAP','원정대 필요량 배율 시작 레벨',0],['EXPEDITION_LEVEL_POST_CAP_MULTIPLIER_BP','시작 레벨 이후 필요량 배율 (bp)',0],
+      ['EXPEDITION_SETTLEMENT_XP','탐험 정산당 원정대 경험치',0]]) {
+      const row=tables.SettlementRuleData.find(r=>r.ruleId===id);if(!row)continue;
+      const holder=document.createElement('span');field($('progressionEditor'),label,editor(holder,'SettlementRuleData',row,'numberValue',label,1,min));
     }
     for(const row of tables.PromotionProgressionData) {
       const holder=document.createElement('span');field($('progressionEditor'),`${row.promotion}차 승급 후 필요 경험치 배율`,editor(holder,'PromotionProgressionData',row,'requiredExpMultiplierBp','승급 경험치 배율',10000,.01,100));
@@ -102,9 +105,27 @@
     const changes=M.overlay(base,tables,BALANCE_DATA.snapshotId).changes.length;$('changes').textContent=changes?`${changes}개 데이터 값을 조정했습니다`:'현재 DB와 같은 수치입니다';draw();readDay();
   }
   function download(name,text,type){const url=URL.createObjectURL(new Blob([text],{type})),link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  // Calibrated per-profile inputs from the ev_model projection replace hand-entered runs/day and grade entry days.
+  const calibration=BALANCE_DATA.calibration;
+  if(calibration && calibration.profiles && calibration.profiles.length) {
+    const pick=document.createElement('select');pick.setAttribute('aria-label','보정 프로필');
+    const manual=document.createElement('option');manual.value='';manual.textContent='직접 입력';pick.append(manual);
+    for(const p of calibration.profiles){const o=document.createElement('option');o.value=p.id;o.textContent=p.label||p.id;pick.append(o);}
+    pick.onchange=()=>{
+      const p=calibration.profiles.find(x=>x.id===pick.value);if(!p){$('status').textContent='플레이 가정을 직접 입력합니다.';return;}
+      for(const key of ['runs','midDay','highDay','topDay','safe']) if(Number.isFinite(p[key])) a[key]=p[key];
+      if(a.safe+a.emergency>100) a.emergency=100-a.safe;
+      $('assumptions').replaceChildren();$('detailAssumptions').replaceChildren();renderAssumptions();field($('assumptions'),'보정 프로필',pick);refresh();
+      $('status').textContent=`기대값 모델 보정값(${calibration.source}) — ${p.label||p.id}: 하루 ${a.runs}회, 중급 ${a.midDay}일·상급 ${a.highDay}일·최상급 ${a.topDay}일`;
+    };
+    field($('assumptions'),'보정 프로필',pick);
+  }
+  function renderAssumptions() {
   for(const args of [['days','관찰 기간 (일)',1,365],['runs','하루 탐험 횟수',0,100],['safe','정상 탈출 비율 (%)',0,100],['emergency','비상 탈출 비율 (%)',0,100]])assumption('assumptions',...args);
   for(const args of [['manaRank','마나석 가방 순위 (11부터 제외)',1,100],['materialRank','승급 재료 가방 순위 가정',1,100],['kills','탐험당 일반 몬스터 처치',0,1000],['elites','탐험당 정예 몬스터 처치',0,100],['mines','탐험당 채광 완료',0,100],['score','미니게임 점수 (%)',0,100],['bossRate','탐험당 보스 처치율 (%)',0,100],['material','각 승급 재료 수입 / 탐험',0,100,.1],['midDay','중급 진입 가정 (일)',1,366],['highDay','상급 진입 가정 (일)',1,366],['topDay','최상급 진입 가정 (일)',1,366]])assumption('detailAssumptions',...args);
-  const tier=document.createElement('select');tier.setAttribute('aria-label','보스 종류');for(const [v,l] of [['Standard','일반'],['Empowered','강화'],['Hidden','히든'],['Dimensional','차원']]){const o=document.createElement('option');o.value=v;o.textContent=l;tier.append(o);}tier.onchange=()=>{a.bossTier=tier.value;refresh();};field($('detailAssumptions'),'보스 종류',tier);
+  const tier=document.createElement('select');tier.setAttribute('aria-label','보스 종류');for(const [v,l] of [['Standard','일반'],['Empowered','강화'],['Hidden','히든'],['Dimensional','차원']]){const o=document.createElement('option');o.value=v;o.textContent=l;tier.append(o);}tier.value=a.bossTier;tier.onchange=()=>{a.bossTier=tier.value;refresh();};field($('detailAssumptions'),'보스 종류',tier);
+  }
+  renderAssumptions();
   document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab,[data-tab]').forEach(e=>e.classList.remove('active'));b.classList.add('active');$(b.dataset.tab).classList.add('active');draw();});
   $('monsterSearch').oninput=renderMonsters;$('metric').onchange=draw;$('daySlider').oninput=readDay;window.addEventListener('resize',draw);
   $('reset').onclick=()=>{tables=M.clone(base);renderEditors();refresh();$('status').textContent='데이터 조정안을 현재 DB로 초기화했습니다. 플레이 가정은 유지합니다.';};

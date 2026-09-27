@@ -73,6 +73,9 @@ def group_averages(results, label, expected=None):
                 raise ValueError("Unpaired aggregate seed counts")
             seed_blocks = [st.mean(r["score_seed_blocks"][i] for r in rows) for i in range(len(rows[0]["score_seed_blocks"]))]
         ci = bootstrap_ci(seed_blocks)
+        ratio_status = "NO_ADJACENT_POSITIVE_BASELINE" if ratio is None else "POINT_ESTIMATE_ONLY"
+        if ratio is not None and prior[2] is not None and prior[2][0] <= 0:
+            ratio_status = "UNSTABLE_DENOMINATOR_CI_INCLUDES_ZERO"
         target = st.mean(r["combat_target"] for r in rows) if complete and all("combat_target" in r for r in rows) else None
         total_target = st.mean(r["total_value_target"] for r in rows) if complete and all("total_value_target" in r for r in rows) else None
         # Exploration credit is an estimate in the same accounting budget, NOT
@@ -84,17 +87,78 @@ def group_averages(results, label, expected=None):
             "standalone_pp": solo, "selected_high_pp": high, "score_pp": mean,
             "score_ci95_low": ci[0] if ci else None, "score_ci95_high": ci[1] if ci else None,
             "previous_tier_ratio": ratio, "increase_percent": (ratio - 1) * 100 if ratio is not None else None,
+            "growth_ratio_status": ratio_status,
             "mean_combat_target_pp": target, "mean_total_budget_target_pp": total_target,
             "estimated_exploration_credit_pp": utility_credit,
             "combat_plus_estimated_utility": mean + utility_credit if mean is not None and utility_credit is not None else None,
             "provisional_items": sum(bool(r.get("provisional", label != "validation")) for r in rows)})
         if mean is not None:
-            previous[group] = (tier, mean)
+            previous[group] = (tier, mean, ci)
     return output
 
 
 def fmt(value, digits=3):
     return "미산출" if value is None else f"{value:.{digits}f}"
+
+
+def refinement_baseline(final):
+    """Recover the paired, same-holdout baseline, not the tuning baseline."""
+    packages = final.get("baseline_same_package_records")
+    score = final.get("baseline_same_package")
+    if not packages or not score:
+        return None
+    selected = final["selected"]
+    solo = packages["solo"]["seed_contributions"]
+    high = packages[selected]["seed_contributions"]
+    if len(solo) != len(high) or len(solo) != final["seed_blocks"]:
+        raise ValueError("Unpaired refinement baseline blocks")
+    blocks = [.7 * a + .3 * b for a, b in zip(solo, high)]
+    synergy_ci = bootstrap_ci([b-a for a,b in zip(solo, high)])
+    reproduced = selected == "solo" or (synergy_ci is not None and synergy_ci[0] > 0)
+    return {**final, **score, "row": final["target"]["row"], "packages": packages,
+            "score_seed_blocks": blocks, "score_ci95": bootstrap_ci(blocks),
+            "synergy_gain_ci95": synergy_ci, "synergy_reproduced_conservative": reproduced,
+            "provisional": not reproduced,
+            "measured_effect_version": "ORIGINAL_SAME_HOLDOUT"}
+
+
+def refinement_delta(final):
+    baseline = refinement_baseline(final)
+    if baseline is None:
+        return {}
+    delta = [after-before for before, after in zip(baseline["score_seed_blocks"], final["score_seed_blocks"])]
+    ci = bootstrap_ci(delta, 500)
+    return {"baseline_same_holdout_pp": baseline["score"],
+            "change_same_holdout_pp": final["score"] - baseline["score"],
+            "change_ci95_low": ci[0] if ci else None, "change_ci95_high": ci[1] if ci else None,
+            "target_error_before_pp": abs(baseline["score"] - final["combat_target"]),
+            "target_error_after_pp": abs(final["score"] - final["combat_target"])}
+
+
+def current_equipment_records(validation, live_rows):
+    """Only attach final evidence to effects actually present in the live CSV.
+
+    Unchanged items use the original row's SAME final seeds, not the candidate's
+    score. Unrelated concurrent changes have no matching evidence and stay absent.
+    This is a data/evidence match, not native Maker or all-loadout verification.
+    """
+    from .power_balance_publish import same_cell
+    noncombat = {"displayName", "powerScore", "sortOrder", "enabled", "dropEnabled", "legacyAlias", "sourceItemId"}
+    lookup = {r["templateId"]: r for r in live_rows}
+    matched = {}
+    for identifier, final in validation.items():
+        if final["target"]["kind"] != "equipment" or identifier not in lookup:
+            continue
+        live = lookup[identifier]
+        same = lambda row: all(same_cell(live.get(k, ""), row.get(k, ""), k)
+                               for k in (set(live) | set(row)) - noncombat)
+        if same(final["row"]):
+            matched[identifier] = {**final, "measured_effect_version": "CANDIDATE_PRESENT"}
+        elif same(final["target"]["row"]):
+            baseline = refinement_baseline(final)
+            if baseline is not None:
+                matched[identifier] = baseline
+    return matched
 
 
 def build_report(work, out):
@@ -133,6 +197,7 @@ def build_report(work, out):
             auxiliary = final["auxiliary_1v1"]
             row["auxiliary_1v1_pp"] = .7 * auxiliary["solo"]["contribution"] + .3 * auxiliary[final["selected"]]["contribution"]
             row["saturated_contexts"] = sum(p["saturated_contexts"] for p in final["packages"].values())
+            row.update(refinement_delta(final))
         rows.append(row)
         measured = final or fit
         if measured is not None:
@@ -163,6 +228,16 @@ def build_report(work, out):
     dump_csv(out / "items.csv", rows)
     dump_csv(out / "averages.csv", averages)
     dump_csv(out / "outliers.csv", outliers)
+    live_catalog = Path(__file__).resolve().parents[3] / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv"
+    current = {}
+    if live_catalog.exists():
+        with live_catalog.open(encoding="utf-8-sig", newline="") as stream:
+            current = current_equipment_records(validation, list(csv.DictReader(stream)))
+        dump_csv(out / "current_effect_averages.csv", group_averages(current, "current_effect", population))
+        dump_csv(out / "current_effect_items.csv", [
+            {"id": key, "score_pp": value["score"], "standalone_pp": value["standalone"],
+             "selected_high_pp": value["high"], "measured_effect_version": value["measured_effect_version"]}
+            for key, value in current.items()])
     (out / "candidate_changes.json").write_text(json.dumps(changes, ensure_ascii=False, indent=2), encoding="utf-8")
     publications = publication_history(work, next(iter(identities)))
     published_ids = sorted({identifier for _, receipt in publications for identifier in receipt.get("target_ids", [])})
@@ -177,6 +252,7 @@ def build_report(work, out):
               "all_targets_have_publication_receipts": len(published_ids) == 228 and set(published_ids) == set(population),
               "independent_all_targets_complete": len(validation) == 228, "review_outliers": len(outliers),
               "provisional_validation_targets": sum(r.get("provisional", True) for r in validation.values()),
+              "current_equipment_effects_matched_to_holdout": len(current),
               "maker_verified": False, "balance_goal_verified": False,
               "limitations": ["고정 상대군에 대한 승·무·패 점수 기여도이며 범용 전투력이 아님",
                   "신뢰구간은 고정 콘텐츠 내 시드 변동만 반영", "탐험 가치는 명시적 시나리오 가정으로 추정",
@@ -216,6 +292,8 @@ def build_report(work, out):
             increase = fmt(row['increase_percent'], 1) + "%" if row['increase_percent'] is not None else "미산출"
             lines.append(f"| {row['group']} | {row['tier']} | {row['count']}/{row['expected_count']} | {fmt(row['standalone_pp'])} | {fmt(row['selected_high_pp'])} | {fmt(row['score_pp'])} | {increase} |")
     lines += ["", "탐험 효과가 있는 아이템은 전투 점수와 탐험 가치 예약을 별도로 기록했다. 탐험 예약은 실측 전투 기여도로 가장하지 않는다.",
+              "`items.csv`의 same_holdout/change 열은 후보와 원래 수치를 같은 독립 시드에서 비교한 결과다. 훈련 점수와 검증 점수를 서로 빼지 않는다.",
+              "`current_effect_averages.csv`는 정본에 실제 존재하는 효과만 독립 측정과 연결한다. 미반영 후보의 점수를 현재 아이템 점수로 표시하지 않으며, 증거가 없는 변경이나 부분 단계는 평균을 비워 둔다.",
               "전체 단계·신뢰구간·추정 총 예산은 `averages.csv`, 모든 대상은 `items.csv`, 검토 대상은 `outliers.csv`에 있다.",
               "", "## 수치·증거 파일", "", "`candidate_changes.json`은 후보 차이다. 실제 반영 이력은 `publication-receipts/`의 개별 영수증에서 확인한다. 전체 대상 영수증만 `publication-receipt.json`에도 복사한다. 이력 존재는 이후 다른 편집까지 포함한 현재 정본의 동일성이나 성장 목표 통과를 보증하지 않는다.",
               "`evidence`에는 상대별 승률, 시드별 처리/대조 결과, 선택한 시너지, 후보 탐색 기록이 있다. 원본과 반영 전 입력은 프로젝트 밖 작업 폴더에 보존했다.",

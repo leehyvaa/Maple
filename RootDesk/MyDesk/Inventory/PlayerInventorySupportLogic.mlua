@@ -922,7 +922,9 @@ script PlayerInventorySupportLogic extends Logic
 				result.ambushDamageBp += bonuses.ambushDamageBp or 0
 				result.injuryResistBp += bonuses.injuryResistBp or 0
 				result.precisionHitBp += bonuses.precisionHitBp or 0
-				result.powerScore += item.powerScore or 0
+				-- Same equipment level contributes the same public score, even for
+				-- a utility-only item or an old saved individual-score cache.
+				result.powerScore += _SkillGrowthRuleCatalogLogic:GetEquipmentDisplayScore(item.slot, item.equipmentLevel or 1)
 				local entry = { slot = item.slot or "", level = item.equipmentLevel or 1 }
 				table.insert(result.equipmentEntries, entry)
 				table.insert(result.scoutEntries, entry)

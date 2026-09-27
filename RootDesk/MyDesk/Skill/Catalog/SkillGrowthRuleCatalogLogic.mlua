@@ -278,7 +278,8 @@ script SkillGrowthRuleCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method any ParseSkillPowerScoreData(any powerData, table systemRules)
 		local powerScores = {}
-		local levelCoverage = { INHERITED_LEVEL = {}, UNIQUE_LEVEL = {} }
+		local levelCoverage = { INHERITED_LEVEL = {}, UNIQUE_LEVEL = {},
+			EQUIPMENT_WEAPON_LEVEL = {}, EQUIPMENT_ARMOR_LEVEL = {}, EQUIPMENT_ACCESSORY_LEVEL = {} }
 		for row = 1, powerData:GetRowCount() do
 			local enabled = powerData:GetCell(row, "enabled")
 			local sourceKind = string.upper(powerData:GetCell(row, "sourceKind") or "")
@@ -324,6 +325,13 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			end
 		end
 		local retirementMinimum = systemRules.RETIREMENT_MIN_SKILL_LEVEL
+		for _, sourceKind in ipairs({ "EQUIPMENT_WEAPON_LEVEL", "EQUIPMENT_ARMOR_LEVEL", "EQUIPMENT_ACCESSORY_LEVEL" }) do
+			for level = 1, 10 do
+				if levelCoverage[sourceKind][level] ~= true then
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillPowerScoreData", 0, sourceKind)
+				end
+			end
+		end
 		if levelCoverage.UNIQUE_LEVEL[retirementMinimum] ~= true
 			or levelCoverage.INHERITED_LEVEL[retirementMinimum] ~= true then
 			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
@@ -596,6 +604,17 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			return 0
 		end
 		return self.PowerScores[string.upper(sourceKind or "") .. ":" .. string.upper(sourceKey or "")] or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetEquipmentDisplayScore(string slot, integer level)
+		-- Rounded mean total value for this slot/level, never an individual item score.
+		local key = string.upper(slot or "")
+		if key ~= "WEAPON" and key ~= "ARMOR" and key ~= "ACCESSORY" then return 0 end
+		if level == nil or level < 1 or level > 10 or level ~= math.floor(level) then
+			return 0
+		end
+		return self:GetPowerScore("EQUIPMENT_" .. key .. "_LEVEL", tostring(math.floor(level)))
 	end
 
 	@ExecSpace("ServerOnly")

@@ -1,10 +1,14 @@
 # 게임 데이터 편집 시작점
 
-### 아이템·스킬 실측 수치 보정 (2026-09-27, 진행 중)
+### 아이템 총가치·스킬 실측 수치 보정 (2026-09-27, 진행 중)
 
-장비 정본은 `EquipmentCatalogData.csv`다. 실제 반영과 후보를 구분하며 현재 부분 반영은 화염 장검 공격력 36→70, 폭풍 장궁 72→162, 세계수 검 86→159다. ID·별칭·드롭 여부 등은 바꾸지 않았다. 전체 장비 1.2배/스킬 1.5배 실측 성장과 표시 점수 정렬은 아직 검증 완료가 아니다. 근거·시드·단독/고점/70:30 값은 `SimulationReports/item-skill-balance-20260927/APPLIED_CHANGES_KO.md`, 재개 상태는 `Docs/plan/Item_Skill_Balance_Execution_20260927.md`를 따른다.
+장비 정본은 `EquipmentCatalogData.csv`다. **장비는 수학 총예산 우선·전투 시뮬레이션 참고, 스킬은 실전 단독70%·시너지30%**로 분리한다. 이전5차에서장비64종효과를조정한뒤,최신 `theme-display-round-06`에서는테마6종효과를추가조정하고공개총점용72종캐시를레벨기준으로바꿨다. 총예산에서운·6종스탯의탐험효과·보급·정보·보상·부상등을먼저차감하되테마전용은같은비용에2배가치를허용한다. 정본과영수증은 `SimulationReports/item-skill-balance-20260927/APPLIED_CHANGES_KO.md`,재개상태는 `Docs/plan/Item_Skill_Balance_Execution_20260927.md`를따른다. ID·별칭·레벨·드롭·사거리·공격주기는보존했다. `master/equipment.json`은과거reference이므로현재CSV를덮어쓰지않는다. 내부수학값·실측pp·프론트점수는서로다른값이다.
 
 보유 장비의 기본 효과는 `EquipmentCatalogLogic.ProjectCurrentItem`이 현재 정본으로 읽기 전용 투영한다. 저장된 예전 기본 `bonuses`/`powerScore`를 정본으로 삼지 않으며 각인·잠금·장착 식별자는 보존한다. 탐험 장신구는 탐험 효과의 추정 가치를 먼저 차감한 잔여 예산에만 `MAX_HP_FLAT`을 추가할 수 있다. 모든 탐험 장신구에 HP를 일괄 추가하거나 VIT로 탐험 효과까지 중복 강화하지 않는다.
+
+**2026-09-27 추가 결정:** 내부 전투 가치와 프론트 전투력은 별개다. `powerScore`와 `EquipmentData.power`는 `SkillPowerScoreData.EQUIPMENT_LEVEL`의레벨 점수(현재Lv×25)로 동기화하며, 런타임은 저장된 개별점수 대신 카탈로그 레벨로 다시 계산한다. 같은 레벨 장비는 슬롯/유틸과 무관하게 같은 공개총점 기여를 가진다. 보급 주머니도Lv1점수25이며HP 없이보급+3을 유지한다. 개별 장비·스킬의 내부점수는 프론트에 표기하지 않는다. 스탯은기존10점, 스킬은등급별20/40/80/150/260점이다.
+
+내부 예산은 `전투 + 범용 유틸 + 적용테마 전용 유틸/2`로 계산하여 같은예약에 전용유틸2배를 허용한다. 빈도20% 할인은 더 이상 중복 적용하지 않는다. 이번에는테마6종 효과만 조정했고 나머지는 보존했다. 등반 부적은VIT를제거하고협곡이동보급−1·HP11로,불씨/서리부적은HP11로반영했다. 광부의부적채광1.54%·행운길의관HP7은유지했다. 최신 근거는 `SimulationReports/item-skill-balance-20260927/theme-display-round-06/`이며,이전5차표시/빈도정책은이력이다.
 
 슬롯 스킬 실제 부분 반영은 `master/monster_skills.json`의 버섯 드롭킥 `coefficientBp` 11000→13243, 쇠약 포자 9500→6251이다. Lv1 설명을 같이 수정하고 공식 `generate_monster_skills.cjs --publish`로 `MonsterSkillData.csv`를 생성했다. 이어서 생성기 `--check`와 master manifest hash `--check`가 통과했다. 두 스킬을 공유하는 몬스터의 하급 전투 영향도 별도 측정했으며, 난이도 불변 또는 전체 성장률 달성으로 해석하지 않는다.
 
@@ -88,8 +92,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 던전 선택 화면의 UI 패널 배경 RUID | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` |
 | 수동 탐험 지도 화면의 던전별 배경 RUID | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP` |
 | 수동 탐험 행동·테마·난이도·런타임·결과 보고서 | `Exploration*Data.csv` 계열 (`ExplorationNumericRuleData.csv`의 `MANUAL_*`, `REPORT_*` 규칙 포함) |
-| 자동 탐험 점수·지시·임계 구간·결정 튜닝 | `AutoDirectiveData.csv`(지시 ID·점수 프로필·목표·노드 점수), `AutoExplorationScalarRuleData.csv`, `AutoExplorationBandRuleData.csv`, `AutoExplorationScoreRuleData.csv` |
-| 비동기 상대 매칭 한도·파워 밴드·슬롯 순서·기본 NPC 편성 | `SnapshotMatchRuleData.csv`, `SnapshotBandScaleData.csv`, `SnapshotBandSlotData.csv`, `SnapshotNpcMemberData.csv` |
+| 자동 탐험 점수·지시·임계 구간·결정 튜닝 | `AutoDirectiveData.csv`(지시 ID·점수 프로필·목표·노드 점수), `AutoExplorationScalarRuleData.csv`(야영 회복 `CAMP_START_HP_PERCENT`/`_BOLD`·`CAMP_TARGET_HP_PERCENT`·`CAMP_CLOSURE_MARGIN_TICKS`, 막힌 첫 칸 회피 `BLOCKED_HOP_AVOID_TURNS` 포함), `AutoExplorationBandRuleData.csv`, `AutoExplorationScoreRuleData.csv`(조우 상황 보정 `ENCOUNTER_CONTEXT`, 생존 포트 점유 `SHELTER_HELD` 포함) |
+| 비동기 상대 매칭 한도·파워 밴드·슬롯 순서·기본 NPC 편성 | `SnapshotMatchRuleData.csv`(`DEFAULT_PROFILE_COMBAT_PERCENT` = 기본 NPC 프로필 생성 상대의 전투 스탯 보정 %, 표시 전투력은 목표값 유지), `SnapshotBandScaleData.csv`, `SnapshotBandSlotData.csv`, `SnapshotNpcMemberData.csv` |
 | 탐험 리플레이 좌표·속도·타이밍·공통 popup/toast·HP 슬롯·몬스터 fallback 에셋·편성/선택 색상 | `ExpeditionPresentationRuleData.csv`, `ExpeditionUnitLayoutData.csv`, `ExpeditionPresentationColorData.csv` |
 | 수동 탐험 화면 테마·선 굵기·색·캐릭터 좌표·미니게임 경로와 연출 수치 | `ManualPresentationRuleData.csv`, `ManualThemeColorData.csv`, `ManualActorLayoutData.csv`, `ManualMiniGamePatternData.csv`, `ManualStyleColorData.csv` |
 | 몬스터·조우·던전별 이벤트·히든 보스·함정 | `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `MonsterEncounterPoolData.csv`, `MonsterDropData.csv`, `DungeonHiddenBossPoolData.csv`, `EventData.csv`, `EventChoiceData.csv`, `EventPoolData.csv`, `TrapData.csv` |
@@ -443,9 +447,17 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 
 ## 진화 고유 스킬 (2026-09-17)
 
-`UniqueSkillEvolutionData.csv`는 10계열 × 5단계 = 50행이다. 고유 레벨 상한은 Lv5이며 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 1~5행을 사용한다. stage 5(`_s5`)는 향후 Lv5 전용 디자인의 독립 교체 지점이며 현재는 같은 계열 stage 4의 수치·설명·시전·타격 연출을 그대로 복제하되 아이콘은 별도 이미지를 사용한다. 전승 상한 Lv4는 별도 `INHERITED_LEVEL`로 유지한다.
+`UniqueSkillEvolutionData.csv`는 10계열 × 5단계 = 50행이다. 고유 레벨 상한은 Lv5이며 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 1~5행을 사용한다. 2026-09-27 stage 5(`_s5`)에 생명의 윤환·반격의 성채·천영난무·겁화의 연쇄·절대영도·천뢰의 그물·역병의 수확·황혼의 처형자·특이점 붕괴·인과의 재연을 반영했다. 효과 수치·중첩 조건·주기·설명은 같은 행의 `parametersJson`/`descriptionTemplate`에서 관리하며 기존 1~4단계는 보존했다. 시전·타격은 기존 리소스를, 아이콘은 기존 독립 Lv5 이미지를 사용한다. 전승 상한 Lv4는 별도 `INHERITED_LEVEL`로 유지한다. 설계와 실측 기록은 `Docs/plan/Item_Skill_Balance_Execution_20260927.md`를 따른다. 옛 4=5 수치의 전투 결과를 새 Lv5의 검증 근거로 재사용하지 않는다.
 
 밸런스는 `parametersJson`, 이름은 `displayName`, 설명은 `descriptionTemplate`에서 편집한다. `{key}`는 그대로, `{key%}`는 BP÷100으로 출력한다. 상위 단계 행은 이전 기능을 포함한 누적 수치이며 별도 하위 핸들러를 실행하지 않는다. 로더는 계열별 5단계·필수 매개변수·정렬 순서를 검증하며, 총 50행을 상한으로 두지 않는다. 신규 계열을 추가하면 `DataSetManifestData.csv`의 `UniqueSkillEvolutionData` EXACT 기대 행 수도 함께 갱신한다.
+
+2026-09-27 후속 실측으로 생명·점화·서리·독·전격의 5단계 효과를 다시 조정했다. 현재 수치는 CSV와 `SimulationReports/item-skill-balance-20260927/numeric-round-02/unique/`의 실제 반영 영수증을 따른다. 이전 5단계 최초 설계 보고서는 이력이며 현재 수치로 오해하지 않는다. 설명의 치환자는 같은 현재 수치를 자동 반영한다. 고유1~4단계는 이 재조정에서 변경하지 않았다.
+
+선택적 `openingMp`는 기본 누락/0으로 기존 시작 MP 동작을 보존한다. 정수0~2만 허용하고 양수는 장착한 본래 고유의 액티브/혼합5단계에만 사용할 수 있다. 공용 최대 MP3은 변하지 않으며 전승 슬롯에서는 추가되지 않는다. 초기화 시 지정값을 한 번 설정하는 전투 내부 값이지 계정 재화나 저장 지갑 지급이 아니다. 효과가 없는0값과 독립 검증 후 실제 활성화된 값을 구분해 작업 계획서와 영수증을 확인한다.
+
+현재 실제 반영값은 황혼의 처형자(`unique_v2_shadow_s5`)의 `openingMp=1`, 특이점 붕괴(`unique_v2_gravity_s5`)의 `openingMp=2`·`durationSec=1`이다. 그림자는 기습80%·물리 경감관통20%p·표식저장60%·표식2초를 유지한다. 중력은 별도48시드 검증 후 시작MP와 자연붕괴 시간만 조정했고, 두 설명에 시작MP 치환자를 표시한다. 미반영 개발 후보를 현재 정본에 덮어쓰지 않는다.
+
+같은 후속 작업에서 방어구14종의 방어·저항·상태 감소/회복 옵션을 조정하고, 탐험 가치 예약 후 남는 예산에만 감시자의 단안경HP20·행운길의 관HP10을 추가했다. 바람직조 외투와 보급 주머니는 변경하지 않았다. 기존 보유 장비는 `ProjectCurrentItem`의 읽기 전용 카탈로그 투영으로 현재 효과를 받으며 ID·각인·잠금·귀속은 보존한다. 표시 `powerScore`는 이번 효과 보정에서 바꾸지 않았다.
 
 시전·타격 이펙트는 `casterRuid`/`hitRuid`, 실제 사용 이름은 `visualName`, 이펙트 출처는 `resourcePackId`, 대체 여부는 `visualStatus`에서 관리한다. 5단계의 시전·타격은 4단계 리소스를 재사용한다. `iconRuid`는 모든 단계가 서로 다른 공식 스킬 팩의 정적 `icon` 이미지를 사용하며, 아이콘의 독립 출처·RUID·PNG 해시는 `master/skill_icons.json`에서 관리한다.
 

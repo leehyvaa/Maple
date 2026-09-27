@@ -4,6 +4,17 @@
   const grades = ['LOW', 'MID', 'HIGH', 'TOP'];
   const numberRule = (t, id) => Number(t.SettlementRuleData.find(r => r.ruleId === id).numberValue);
   const mean = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0;
+  const optionalRule = (t, id) => { const r = t.SettlementRuleData.find(x => x.ruleId === id); return r ? Number(r.numberValue) : null; };
+  // Mirrors ExpeditionProgressionDomainLogic.RequiredXp; catalogs without BASE keep level x STEP.
+  function expeditionRequiredXp(t, level) {
+    const step = Math.max(0, numberRule(t, 'EXPEDITION_LEVEL_XP_STEP')), base = optionalRule(t, 'EXPEDITION_LEVEL_XP_BASE');
+    if (base === null) return Math.max(1, level * step);
+    let required = base + step * level;
+    const cap = optionalRule(t, 'EXPEDITION_LEVEL_SOFT_CAP') || 0;
+    if (cap > 0 && level >= cap) required = Math.floor(required * (optionalRule(t, 'EXPEDITION_LEVEL_POST_CAP_MULTIPLIER_BP') || 10000)
+      / (optionalRule(t, 'BASIS_POINTS') || 10000));
+    return Math.max(1, Math.floor(required));
+  }
   function activity(t, a, grade) {
     const g = t.SettlementProgressionGradeData.find(r => r.grade === grade);
     const monsters = kind => t.MonsterFullData.filter(r => r.monsterKind === kind);
@@ -49,8 +60,8 @@
           if (key) materials[key] = (materials[key] || 0) + count * a.material * gain.materialRetention;
         }
         expeditionXp += count * numberRule(t, 'EXPEDITION_SETTLEMENT_XP');
-        const step = Math.max(1, numberRule(t, 'EXPEDITION_LEVEL_XP_STEP'));
-        while (expeditionXp >= expeditionLevel * step) { expeditionXp -= expeditionLevel * step; expeditionLevel++; }
+        for (let need = expeditionRequiredXp(t, expeditionLevel); expeditionXp >= need;
+          need = expeditionRequiredXp(t, expeditionLevel)) { expeditionXp -= need; expeditionLevel++; }
         while (!promoting && level < 10) {
           const req = Math.ceil(Math.ceil(curve[level] * multi[promotion] / scale) / unit) * unit;
           if (xp < req) break;
@@ -99,7 +110,7 @@
     }
     return {schema_version:1,base_snapshot_id:snapshotId,intent:'활동 경험치와 성장 곡선 조정',changes};
   }
-  const api={clone,simulate,activity,overlay};
+  const api={clone,simulate,activity,overlay,expeditionRequiredXp};
   if(typeof module!=='undefined') module.exports=api;
   root.BalanceModel=api;
 })(typeof window!=='undefined'?window:globalThis);

@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from .power_balance_design import BalanceDesign
-from .power_balance_measure import stripped_build
+from .power_balance_measure import CapacityMeter, stripped_build
 from .power_calibration_host import CalibrationHost
 
 
@@ -38,12 +38,31 @@ end
 local cast = logic.Cast
 logic.Cast = function(self, ctx, target)
     increment(ctx.source, "cast")
+    local area = ctx.source.evolution.area
+    if area ~= nil and area.expire > ctx.tick then
+        increment(ctx.source, "replacedUnexpiredArea")
+    end
     return cast(self, ctx, target)
+end
+local tickArea = logic.TickArea
+logic.TickArea = function(self, ctx)
+    local area = ctx.source.evolution.area
+    if area ~= nil and ctx.tick >= area.expire then
+        increment(ctx.source, "naturalAreaExpiryVisited")
+    end
+    return tickArea(self, ctx)
 end
 local cold = logic.Cold
 logic.Cold = function(self, ctx, target)
     increment(ctx.source, "cold")
-    return cold(self, ctx, target)
+    local owned = ctx.source.evolution.owned[target.id]
+    local previous = owned ~= nil and owned.frozenUntil or 0
+    local result = cold(self, ctx, target)
+    owned = ctx.source.evolution.owned[target.id]
+    if owned ~= nil and (owned.frozenUntil or 0) > (previous or 0) then
+        increment(ctx.source, "freezeApplied")
+    end
+    return result
 end
 local damage = logic.Damage
 logic.Damage = function(self, ctx, target, ...)
@@ -60,11 +79,12 @@ end
 '''
 
 
-def diagnose(source: Path, work: Path, identifiers=None):
+def diagnose(source: Path, work: Path, identifiers=None, population=False):
     reference = CalibrationHost(source)
     traced = CalibrationHost(source)
     traced.lua.execute(TRACE_HOOKS)
     design = BalanceDesign(reference)
+    meter = CapacityMeter(source, work / "diagnostic-cache") if population else None
     targets = [t for t in design.targets if t["kind"] == "unique"]
     if identifiers:
         missing = set(identifiers) - {t["id"] for t in targets}
@@ -83,21 +103,30 @@ def diagnose(source: Path, work: Path, identifiers=None):
             companions = [reference.freeze(stripped_build(s, 20), omit_unique=True)
                           for s in ("physical", "magic")]
             seed = 192760927
-            traced.lua.globals().powerBalanceTrace = traced.table({})
-            expected = reference.duel(treatment, control, seed, 3, companions)
-            actual = traced.duel(treatment, control, seed, 3, companions)
-            if actual != expected:
-                raise AssertionError("Instrumentation changed a duel: " + target["id"])
-            record = {"id": target["id"], "style": style, "seed": seed,
-                      "stage": rule["stage"], "parameters": rule["parameters"],
-                      "trace": traced.plain(traced.lua.globals().powerBalanceTrace),
-                      "units": actual["units"], "ticks": actual["endTick"],
-                      "result_identical_without_instrumentation": True}
-            records.append(record)
-            print(json.dumps({"id": target["id"], "style": style,
-                              "trace": record["trace"]}, ensure_ascii=False), flush=True)
+            opponents = meter.refs[f"{style}-20"] if meter else [control]
+            if meter:
+                companions = meter.companions[f"{style}-20"]
+            for index, opponent in enumerate(opponents):
+                traced.lua.globals().powerBalanceTrace = traced.table({})
+                expected = reference.duel(treatment, opponent, seed, 3, companions)
+                actual = traced.duel(treatment, opponent, seed, 3, companions)
+                if actual != expected:
+                    raise AssertionError("Instrumentation changed a duel: " + target["id"])
+                record = {"id": target["id"], "style": style, "seed": seed,
+                          "opponent_index": index, "population_opponents": population,
+                          "stage": rule["stage"], "parameters": rule["parameters"],
+                          "trace": traced.plain(traced.lua.globals().powerBalanceTrace),
+                          "units": actual["units"], "ticks": actual["endTick"],
+                          "result_identical_without_instrumentation": True}
+                records.append(record)
+                print(json.dumps({"id": target["id"], "style": style, "opponent": index,
+                                  "ticks": record["ticks"], "trace": record["trace"]},
+                                  ensure_ascii=False), flush=True)
     reference.verify()
     traced.verify()
+    if meter:
+        meter.host.verify()
+        meter.close()
     report = {"schema": 1, "diagnostic_only": True, "maker_verified": False,
               "real_battles": len(records) * 2, "records": records}
     work.mkdir(parents=True, exist_ok=True)
@@ -111,11 +140,12 @@ def main():
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--ids", nargs="+")
+    parser.add_argument("--population", action="store_true", help="Trace all eight frozen opponents at budget 20")
     args = parser.parse_args()
     project = Path(__file__).resolve().parents[3]
     if args.work.resolve().is_relative_to(project):
         raise SystemExit("Diagnostic work must be outside the project")
-    diagnose(args.source, args.work, args.ids)
+    diagnose(args.source, args.work, args.ids, args.population)
 
 
 if __name__ == "__main__":

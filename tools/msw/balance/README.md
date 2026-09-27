@@ -1,5 +1,7 @@
 # 성장·경제·플레이타임 분석 도구
 
+최신 아이템 밸런싱 정책은 [POWER_BALANCE.md](POWER_BALANCE.md)의 장비/스킬 분리를 따른다. 장비는 `equipment_value_rebalance`로 **전투+범용유틸+테마전용활성유틸/2≤총예산**을 수학적으로 맞추고 전투는 참고한다. 같은유틸예산으로 전용효과에범용2배를 허용한다. 스킬은 기존 단독70%·시너지30% 및 독립 시드 검증을 유지한다. 현재 보고서는 `SimulationReports/item-skill-balance-20260927/theme-display-round-06/REPORT_KO.md`다. 내부 값은 실측승점pp나 프론트전투력과 다르며,프론트는스탯10·장비Lv×25·스킬등급점수를합산한다. 개별장비/스킬평가값은유저에게표시하지않는다.
+
 전투력 배분 검토는 [전투력 시뮬레이터](POWER_SIMULATOR.md)를 사용한다.
 현재 mLua 캐릭터·장비·전투 함수를 실행해 1v1/3v3, 스탯·무기 레벨·스킬 등급·개수의
 통제 비교와 등급 내 이상치를 출력한다. 현재 고정 진입점은 `SimulationReports/combat-power-value/index.html`이다.
@@ -25,6 +27,26 @@
 이 모델의 접속은 창 길이와 무관하게 보유 에너지를 소진하되, `start_utc_ms + horizon_days × 24시간` 안에 완료할 수 있는 탐험만 계산한다. 마지막 탐험이 기간을 넘기면 그 탐험의 비용·보상·성장을 미리 반영하지 않는다. 자연 회복량이 입장 비용 이상이어도 관측 종료에서 멈추며, 긴 접속이 이미 지나간 다음 날짜의 접속 시각은 다시 실행하지 않는다. 일반적인 짧은 탐험에서는 원정대 레벨업 에너지와 탐험 중 자연 회복분을 같은 접속에서 사용하는 동작을 유지한다.
 
 접속 시작은 하루의 모든 `login_windows`를 시각순으로 적용한다. 주말에는 기준 날짜와 `calendar_timezone_offset_minutes`(기본 +540분)로 선택한 `weekend_login_windows`가 평일 일정을 대체하며, 빈 일정이나 `absent_days`에는 접속을 만들지 않는다. 오전 소진 이후 저녁까지 자연 회복한 에너지도 다음 접속에서 사용한다. 일일 에너지 교환 한도는 접속마다 초기화하지 않고, 월정액 일일 지급도 기존 게임 날짜 기준의 중복 방지를 유지한다. 이전 예상 보고서는 자동 갱신되지 않으므로 다중·주말 접속이 있는 결과는 모델을 다시 실행해야 한다.
+
+## 기대값 모델 `ev_model` 확장 (2026-09-27)
+
+시나리오 루트와 프로필에 `ev_model`을 넣으면 good-player 모델이 아래 규칙으로 동작한다. 없으면 기존 동작과 같다.
+
+- **던전 선택**: `clear_curve`(전투력 비율 → 4연전 완주율)를 등급별로 보간해 `min_clear_rate` 이상인 가장 높은 던전을 고른다. 곡선은 `dungeon_combat_bench`의 16개 성장 상태 × 20던전 측정값에 단조 보정을 적용한 것이다. 승급 재료 던전은 `material_min_clear_rate`를 쓴다.
+- **탈출 확률**: `escape_base`(프로필 값, 없으면 CLI `--safe-escape-probability`) × 전투 계수. 보존율·장비·재료·골드도 탐험별 탈출 확률로 계산한다. 활동 경험치의 탈출 분기는 기준 코호트의 실제 탈출 표본을 쓴다.
+- **야영 탈출 모델 `escape_model`** (`clear_curve`보다 우선): 플레이어·AI 모두 전투 후 야영으로 HP를 채우므로 연전 누적 대신 **풀피 단일 전투 승률**을 쓴다. 전투 계수 = Π역할 `(1 − loss_failure_share × (1 − win_역할(r)))^battles_per_run[역할]`. `win_curves`는 역할(`normal`/`elite`/`rival`)별 `default`·`by_grade` 곡선, `r`은 파티 전투력 ÷ 권장 전투력이다. `escape_base`는 전투와 무관한 실패(항구 미발견·보급 고갈)를 뺀 기본 탈출률로, 사람 프로필은 권장 전투력에서 하급 탈출이 80%가 되도록 정하고(현재 0.851), AI 프로필은 성향별 실측값을 넣는다. 곡선만 바꿔 다시 계산하면 되므로 성향·밴드 조정마다 시뮬레이션을 다시 돌릴 필요가 없다.
+  - 현재 측정값(2026-09-27, `scenarios/ev_profiles_365.json`, 상세 `ev_profiles_365.evidence.json`): 사냥 성향 36회 기준 탐험당 일반 1.94·정예 1.0전, 패배→실패 비율 φ 0.083(패배 36회 중 실패 3회), 사람 라이벌 조우 0.3회/탐험(선언 가정). 라이벌 곡선은 `DEFAULT_PROFILE_COMBAT_PERCENT` 150에서 슬롯 평균 승률(권장=파티 1.0에서 0.66, SIMILAR 밴드 0.518). AI 성향별 하급 탈출률은 MONSTER_HUNT·BALANCE 0.917(실패는 모두 전투 패배), BOSS·PARTY_HUNT·TREASURE·TREASURE_HUNTER 1.0이며 비전투 실패는 0이다.
+  - 성향 곡선을 다시 만들 때: `dungeon_combat_bench`(`--rival-ratios`는 라이벌만 측정하므로 몬스터 곡선은 옵션 없이 따로 실행) → 등급별 단조 곡선, 캠핑 AI 탐험 배치 → 전투 수·φ·성향별 `escape_base`.
+- **시간**: `run_minutes_by_grade`의 등급별 탈출/실패 분을 탈출 확률로 가중한다. 프로필 `daily_play_minutes`는 하루 누적 플레이 상한이다. 현재 표는 수동 조작 1명령 2.5초(선언 가정), 탐험 1회 진입·결과 30초, 턴당 행동 0.35회(추적 36행동/102턴), 하급 탈출 99턴, 등급별 포트 개방 360/420/480/540틱 비례, 전투는 등급별 중앙 틱×50ms, 실패는 탈출의 0.8배다: 하급 2.08분, 중급 2.46분, 상급 2.80분, 최상급 3.02분. 자동 탐험(1.25초+응답 0.15초/행동)은 1.45/1.72/1.96/2.07분이다.
+- **원정대 레벨**: `ExpeditionProgressionDomainLogic.RequiredXp`(BASE + STEP × L, 소프트캡 이후 배율)와 `ENERGY_HOLD_MAX` 상한을 그대로 따른다. 옛 카탈로그는 `L × STEP`을 유지한다.
+- **에너지 구매**: 프로필 `energy_purchase_bundles_per_day`·`daily_crystal_income`, 제품 규칙 `ENERGY_PURCHASE_AMOUNT`/`ENERGY_PURCHASE_CRYSTAL_COST`/`ENERGY_HOLD_MAX`. 에너지가 떨어졌을 때 그날 남은 묶음·보유 결정·보유 상한 안에서 산다. `monthly_pass_renew`는 월정액을 만료 때마다 갱신한다.
+- **각인**: `engraving`의 등급(T7 등) 소켓당 `EngravingRuleData.powerScore`를 하루 `sockets_per_day`씩 채우는 예산 가정이다. 비용·실패 확률은 계산하지 않는다.
+- **표본 공유**: `reference_profile_id`로 다른 기준 프로필의 표본을 쓰고, `ALL`이면 기준 코호트 전체 표본을 합친다.
+- **출력**: 보고서 `profiles[].ev_model`에 하루 평균 플레이 분·탐험 수, 접속 종료 사유, 원정대 레벨·승급·등급 첫 진입 일차, 정체 구간(`plateaus`)과 그 병목을 기록한다. `daily_timeline.csv`는 일별 상태와 병목(`CHARACTER_XP`, `PROMOTION_MATERIAL_LOCKED:<재료>`, `POWER_FOR_NEXT_DUNGEON` 등)을 담는다.
+
+- **작업대 보정**: `python -B -m tools.msw.balance.workbench --calibration <good_player_report.json>`은 프로필별 하루 탐험 수·탈출률·중급/상급/최상급 첫 진입 일차를 `SimulationReports` 작업대의 선택 목록으로 넣는다(도달하지 못한 등급은 366일).
+
+회귀 검증: `python -B -m unittest tools.msw.balance.tests.test_good_player_ev_model -v`.
 
 사용자가 최종 결과를 확인하는 고정 진입점은 프로젝트 루트의
 [`SimulationReports/index.html`](../../../SimulationReports/index.html)입니다. 새 최종 보고서를 전달할 때
