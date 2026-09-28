@@ -1,5 +1,13 @@
 @Logic
 script HiddenBossAltarDomainLogic extends Logic
+	property any SummonCollisionPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSummonCollisionPort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: moves the awakened boss and resolves the collision it causes.
+		self.SummonCollisionPort = callback
+	end
+
 	@ExecSpace("ServerOnly")
 	method void EnsureLayout(table run)
 		-- Migrates saved event roles once, retaining the original row and fingerprint for recovery.
@@ -180,7 +188,8 @@ script HiddenBossAltarDomainLogic extends Logic
 			if party ~= nil and party.nodeId == nodeId and party.pendingActivity ~= nil
 				and party.pendingActivity.isAltar == true then party.pendingActivity = { kind = "NONE" } end
 		end
-		local stop = _ManualExplorationHiddenBossDomainLogic:ApplyMoveAndResolveCollision(run, hidden, nodeId, nodeId)
+		local summonCollision = self.SummonCollisionPort
+		local stop = summonCollision(run, hidden, nodeId, nodeId)
 		if stop ~= "NONE" and stop ~= "REPLAY" and stop ~= "BOSS_SESSION_WAITING" then
 			return { ok = false, code = stop }
 		end

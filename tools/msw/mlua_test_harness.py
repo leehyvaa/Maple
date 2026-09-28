@@ -10,6 +10,19 @@ from lupa.lua54 import LuaRuntime, lua_type
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# Composition roots whose Install<Service>Ports methods wire lower services (dependency-cycle plan P5).
+COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic',)
+# Port registration methods are wiring, not behavior: loaded even when a test selects a method subset.
+_PORT_REGISTRATION = re.compile(r'^Register\w*Port$')
+_COMPOSITION_TEXT = {}
+
+
+def _composition_text(root_name: str) -> str:
+    if root_name not in _COMPOSITION_TEXT:
+        matches = list((ROOT / 'RootDesk/MyDesk').rglob(root_name + '.mlua'))
+        _COMPOSITION_TEXT[root_name] = matches[0].read_text(encoding='utf-8-sig') if len(matches) == 1 else ''
+    return _COMPOSITION_TEXT[root_name]
+
 # Ignore strings/comments when locating block keywords; a textual replacement can
 # otherwise turn an asset name or a comment into executable control flow.
 _LUA_WORDS = re.compile(
@@ -251,7 +264,7 @@ def create_harness():
         for field, expression in property_initializers(text):
             obj[field] = lua.eval(expression.strip())
         for method, params, body in method_bodies(text):
-            if only is not None and method not in only:
+            if only is not None and method not in only and not _PORT_REGISTRATION.match(method):
                 continue
             names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]
             body = lower_compound_assignments(body)
@@ -261,7 +274,21 @@ def create_harness():
             except Exception as exc:
                 raise AssertionError(name + ':' + method + ': ' + str(exc)) from exc
             compiled += 1
+        install_composition_ports(name)
         return obj
+
+    def install_composition_ports(name):
+        # Dependency-cycle plan P5: a lower service calls only the callback its composition root plugs in.
+        # The world wires them in the root's OnBeginPlay, which the harness never runs, so each loaded
+        # port service is wired here by the same root method. The callbacks resolve their implementation
+        # global at call time, exactly like the direct calls they replaced, so stubs keep working.
+        for root_name in COMPOSITION_ROOTS:
+            if name == root_name:
+                continue
+            installer = 'Install' + name + 'Ports'
+            if re.search(r'^\s*method\s+void\s+' + installer + r'\(\)', _composition_text(root_name), re.M):
+                root = load_class(root_name)
+                root[installer](root)
 
     def to_python(value):
         if lua_type(value) != 'table':

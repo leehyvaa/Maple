@@ -1,6 +1,14 @@
 @Logic
 script DimensionalInvasionDomainLogic extends Logic
 
+	property any SpawnCollisionPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSpawnCollisionPort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: places the spawned invader and resolves the collision it causes.
+		self.SpawnCollisionPort = callback
+	end
+
 	method boolean IsEroded(table run, string nodeId)
 		-- Reads the persistent erosion marker independently of the invader's life state.
 		local env = run ~= nil and run.environment or nil
@@ -119,8 +127,8 @@ script DimensionalInvasionDomainLogic extends Logic
 			run.graph.dimensionalBossNodeId = nodeId
 			self:ErodeNode(run, nodeId, tick)
 			log("DE-INVASION START node=" .. nodeId .. " tick=" .. tostring(tick) .. " forced=" .. tostring(forced))
-			local collision = _ManualExplorationDimensionalBossDomainLogic:ApplyMoveAndResolveCollision(
-				run, env.dimensionalBoss, nodeId, nodeId)
+			local spawnCollision = self.SpawnCollisionPort
+			local collision = spawnCollision(run, env.dimensionalBoss, nodeId, nodeId)
 			if collision ~= "NONE" and collision ~= "REPLAY" then
 				return { ok = false, code = collision or "INVASION_SPAWN_COMBAT_FAILED" }
 			end

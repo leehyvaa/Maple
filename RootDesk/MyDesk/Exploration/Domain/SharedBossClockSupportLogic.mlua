@@ -1,6 +1,14 @@
 @Logic
 script SharedBossClockSupportLogic extends Logic
 
+	property any NpcPartyStepPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterNpcPartyStepPort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: one NPC party AI step of the manual simulation above this clock.
+		self.NpcPartyStepPort = callback
+	end
+
 	method table RejectClientTickAuthority(table run, integer clientTicks)
 		-- Playback speed, ACK, and client tick counts do not move the dungeon clock.
 		return { ok = true, code = "CLIENT_TICKS_IGNORED",
@@ -76,8 +84,9 @@ script SharedBossClockSupportLogic extends Logic
 				log("DE-BOSS EXTERNAL_ACTION party=" .. party.partyId
 					.. " count=" .. tostring(party.externalActionCount)
 					.. " tick=" .. tostring(run.elapsedTicks or 0))
-			elseif party.partyId ~= run.playerPartyId and _ManualExplorationSimulationDomainLogic ~= nil then
-				local stepResult = _ManualExplorationSimulationDomainLogic:SupportAdvanceNpcPartyStep(run, party,
+			elseif party.partyId ~= run.playerPartyId and self.NpcPartyStepPort ~= nil then
+				local npcPartyStep = self.NpcPartyStepPort
+				local stepResult = npcPartyStep(run, party,
 					run.playerPartyId or "", run.graphSchemaVersion or 0, run.runRuleVersion or "", run.runRulesVersion or "")
 				if stepResult ~= nil and stepResult.ok == true then
 					party.externalActionCount = (party.externalActionCount or 0) + 1

@@ -1,6 +1,14 @@
 @Logic
 script ManualProgressionCargoSupportLogic extends Logic
 
+	property any SharedDropClaimPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSharedDropClaimPort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: rolls one settled shared-boss encounter's drops once.
+		self.SharedDropClaimPort = callback
+	end
+
 	@ExecSpace("ServerOnly")
 	method table GetOrderedResourceIds()
 		-- Owns the canonical carried-resource vocabulary shared by bags and summary projections.
@@ -459,7 +467,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 		-- constant. It was being rebuilt and re-read for every hidden drop entry.
 		local hiddenDropChanceBp = _ExplorationRuleCatalogLogic:GetInteger(
 			"MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_" .. tostring(dungeonGradeOrder))
-		if run ~= nil and party ~= nil and _SharedBossEncounterDomainLogic ~= nil then
+		local claimSharedDrops = self.SharedDropClaimPort
+		if run ~= nil and party ~= nil and claimSharedDrops ~= nil then
 			local manual = run.manual or run
 			if manual.rules ~= nil and manual.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
 				local encounters = manual.environment ~= nil and manual.environment.bossEncounters or {}
@@ -474,7 +483,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 								chanceBp = entries[1].chanceBp or entries[1].dropChanceBp or 0
 							end
 						end
-						_SharedBossEncounterDomainLogic:ClaimSharedDropItems(encounter, chanceBp, nil, nil)
+						claimSharedDrops(encounter, chanceBp)
 					end
 					party.sharedBossDropClaimed = party.sharedBossDropClaimed or {}
 					for _, item in ipairs((encounter.sharedDropItems or {})[party.partyId] or {}) do

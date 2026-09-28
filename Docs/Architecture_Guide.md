@@ -414,6 +414,7 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 | `UI` | Bridge, Presentation, UIShell, Catalog, Policy | `_DataService`, `_DataStorageService`, Domain mutation |
 | `UI_COMPOSITION` | 모든 화면(UI·FIXTURE 포함), UIShell, Presentation, Bridge, 같은 역할의 부품 | 이 역할 밖의 누구도 부를 수 없음. 화면이 스스로 등록하지 않음. 루트 `UIScreenCoordinatorLogic`과 루트만 부르는 부품(`UIScreenRouteLogic`·`UIScreenShellPortsLogic`·`UIScreenHistory*AdaptersLogic`)이 가짐. 부품은 루트를 부르지 않음 |
 | `BRIDGE_COMPOSITION` | Bridge, Component, Support, Catalog, Util | 누구도 이 역할을 부를 수 없음. `GameRequestBridgeClientCompositionLogic`만 가짐 |
+| `EXPLORATION_COMPOSITION` | Domain, Support, Policy, Catalog, Util | 누구도 이 역할을 부를 수 없음. `ExplorationDomainCompositionLogic`만 가짐. 던전 틱→보스 출현→전투→던전 시계로 되돌아오는 재귀를 하위 서비스 포트(`NpcPartyStep`·`SummonCollision`·`SpawnCollision`·`SharedDropClaim`·`ExitForfeit`, 목록은 `tools/msw/ui_composition_ports.csv`)로 꽂아, 하위 도메인이 위 오케스트레이터 이름을 모르게 함 |
 | `SUPPORT` | `tools/msw/support_contracts.csv`의 클래스별 실제 역할 | 계약 미등록·와일드카드 권한. 호출자와 피호출자 양쪽에 실제 역할 적용 |
 | `VALIDATOR` | 검증 대상 전 계층 읽기 | 쓰기 전부 |
 | `FIXTURE` | 전 계층 | 프로덕션 경로에서 호출되는 것 |
