@@ -1603,7 +1603,7 @@ node tools/msw/tests/run_architecture_review.cjs --file tools/msw/tests/tooling/
 
 검증(모두 이번 세션 실측):
 - raw 디텍터 `auditFiles()`: `TOUCH_TARGET` **76**, 비터치 카테고리 **0**.
-- 5개 수정 `.ui` `validate()` → `[]`, 엔티티 수 불변(Auto 53 / Dispatch 130 / Maintenance 682 / Facility 158 / OpsAdmin 188). `audit_ui_structure.cjs --ui` 6개 파일 `ok=true`.
+- 5개 수정 `.ui` `validate()` → `[]`, 엔티티 수 불변(Auto 53 / Dispatch 130 / Maintenance 682 / Facility 158 / OpsAdmin 188). `probes/ui_structure_inspect.cjs --ui` 6개 파일 `ok=true`.
 - 빌더 재실행 시 파일 해시 불변(멱등). HEAD 대비 diff는 기하 필드만(비기하 변경 0).
 - 호스트 테스트 `tools/msw/tests/tooling/ui_touch_target_repair.test.cjs` 3/3 PASS — 기준선 fixture에서 빌더를 돌려 authored 파일과 **바이트 일치**, 비대상 엔티티 불변, 대상은 기하 외 불변, **대상의 형제 겹침이 기준선보다 늘지 않음**, 재적용 멱등, 비터치 0·잔여 ≤76.
 - Maker `refresh` 후 build 로그 1170건 Info/Warning만(Error 0).
@@ -1669,6 +1669,6 @@ node tools/msw/tests/run_architecture_review.cjs --file tools/msw/tests/tooling/
 - 겹침 판정(절대좌표): TouchArea가 새로 덮는 다른 컨트롤은 displayOrder가 더 높은 형제 분기(HQ `SettingsRoot`, Maintenance `ItemDialogs`)뿐이다. 위에 그려지는 쪽이 탭을 먼저 받으므로 기존 컨트롤의 탭을 빼앗지 않는다. 나머지 겹침은 버튼 자체가 이미 겹치던 것.
 - 디텍터: `audit_ui_qa.cjs` `touchAreaSize`가 위 조건을 모두 만족하는 `TouchArea`만 터치 크기에 반영한다(보이는 것·레이캐스트 끔·자체 버튼·비활성·버튼 중심을 벗어난 것은 거부 — 테스트로 고정). 기준 88·실패 목록·baseline은 바꾸지 않았다.
 - 제외: EnergyIcon 무동작 ButtonComponent 제거는 `uibutton` 모델 인스턴스와 원본 불일치가 생겨 보류. Auto/Facility ContextHelpPanel CloseButton 디텍터 규칙 개선은 사용자 승인 대기. 그리드·GrowthTab·Detail Member·Quick·Editor/Toggle·Grid/ItemTemplate은 지시대로 손대지 않음.
-- 검증: 디텍터 TOUCH_TARGET 63·비터치 0. 변경 전 대비 추가 엔티티는 TouchArea 13개뿐이고 기존 엔티티 변경 0. `validate()` [] ×3, `audit_ui_structure` ok ×3. 신규 테스트 `ui_touch_hit_area.test.cjs` 5/5, 관련 tooling 테스트 20/20·`incremental_review_execution` 27/27. Maker refresh 후 Navigate `OPEN_PRODUCT_HOME`·`OPEN_MANAGEMENT`·`OPEN_OPERATIONS_ADMIN` TRANSITION_DONE·CHK 소유권 일치, 런타임 TouchArea 크기(런타임 레이아웃 뒤에도 높이 88/220 유지, 폭은 부모와 동일)를 로그로 확인했다.
+- 검증: 디텍터 TOUCH_TARGET 63·비터치 0. 변경 전 대비 추가 엔티티는 TouchArea 13개뿐이고 기존 엔티티 변경 0. `validate()` [] ×3, `probes/ui_structure_inspect.cjs` ok ×3. 신규 테스트 `ui_touch_hit_area.test.cjs` 5/5, 관련 tooling 테스트 20/20·`incremental_review_execution` 27/27. Maker refresh 후 Navigate `OPEN_PRODUCT_HOME`·`OPEN_MANAGEMENT`·`OPEN_OPERATIONS_ADMIN` TRANSITION_DONE·CHK 소유권 일치, 런타임 TouchArea 크기(런타임 레이아웃 뒤에도 높이 88/220 유지, 폭은 부모와 동일)를 로그로 확인했다.
 - 미검증: 엔진 UI 버튼은 `maker_mouse_input`으로 누를 수 없어 확장 영역 탭이 실제로 버튼을 발동하는지는 도구로 확인하지 못했다. 실기기/수동 탭 확인이 남아 있다.
 - `UI_QA_AUDIT_FAILED`는 잔여 63>0이라 **FAIL_OPEN 유지**. 정본 상태 JSON은 갱신하지 않았다. 문서 영향: GDD/Architecture 영향 없음(시각·수치·저장 형식 불변, `.mlua` 변경 없음).
