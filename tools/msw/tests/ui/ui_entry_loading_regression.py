@@ -171,7 +171,10 @@ class EntryLoadingRegression(unittest.TestCase):
         """)
 
     def test_home_warmup_is_bounded_to_selected_squad_and_initial_rows(self):
-        self.h.load_class("HeadquartersLifecycleSupportLogic", {"WarmEntryAppearances", "ScheduleEntryWarmup"})
+        self.h.load_class(
+            "HeadquartersLifecycleSupportLogic",
+            {"WarmEntryAppearances", "ScheduleEntryWarmup", "Install", "GetContext"},
+        )
         self.lua.execute("""
             _ExpeditionMaintenanceUILogic = {SelectedCharacterId='c099'}
             _HeadquartersExplorationEntryLogic = {UpdateBadge=function() end}
@@ -187,12 +190,22 @@ class EntryLoadingRegression(unittest.TestCase):
             local ids={}
             for _, appearance in ipairs(warmed) do ids[appearance.bodyRuid]=true end
             assert(ids.c099 and ids.c001 and ids.c004 and ids.c020 and not ids.c005)
-            local home={_T={}, ScreenRoot={Enable=true}, CurrentScreen='HOME'}
+            -- Install a "default" context exposing exactly the keys ScheduleEntryWarmup reads
+            -- (GetTemp / ScreenRoot / GetCurrentScreen / GetBridge), mirroring the facade builder.
+            local homeTemp = {}
+            local home = {_T=homeTemp, ScreenRoot={Enable=true}, CurrentScreen='HOME'}
+            local context = {
+                GetTemp=function() return homeTemp end,
+                ScreenRoot=home.ScreenRoot,
+                GetCurrentScreen=function() return home.CurrentScreen end,
+                GetBridge=function() return home.GetBridge() end,
+            }
+            _HeadquartersLifecycleSupportLogic:Install("default", context)
             _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
             home.GetBridge=function() error('closed HOME must not request data') end
-            _HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup(home)
+            _HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup("default")
             home.ScreenRoot.Enable=false
-            timers[home._T.entryWarmTimer]()
+            timers[homeTemp.entryWarmTimer]()
         """)
 
     def test_maintenance_shell_precedes_synchronous_cache_and_cancels_on_exit(self):

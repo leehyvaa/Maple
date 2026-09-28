@@ -77,21 +77,34 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.harness.load_class("SupportDiagnosticLogic", {"BeginRequest"})
         self.hq = self.harness.load_class(
             "HeadquartersUILogic",
-            {"OnBeginPlay", "EnsureInitialized", "Open", "ResetSession", "HandleHeadquartersLeagueResult"},
+            {
+                "OnBeginPlay", "EnsureInitialized", "Open", "ResetSession", "HandleHeadquartersLeagueResult",
+                # EnsureInitialized now builds a presentation context and installs it into each support;
+                # load the context builders so the real facade path constructs the "default" context.
+                "BuildHeadquartersContext",
+                "PopulateHeadquartersHandles",
+                "PopulateHeadquartersStrategyHandles",
+                "PopulateHeadquartersStateAccessors",
+                "PopulateHeadquartersNavigationCommands",
+                "PopulateHeadquartersAllianceCommands",
+                "PopulateHeadquartersChampionsCommands",
+                "PopulateHeadquartersSettingsCommands",
+            },
         )
         load_authored_handler(self.harness, "HeadquartersUILogic", "OnHeadquartersRequestResult")
         self.hq_lifecycle = self.harness.load_class(
             "HeadquartersLifecycleSupportLogic",
             {
-                "RegisterView",
-                "GetRegisteredView",
+                "Install",
+                "GetContext",
                 "SupportOnBeginPlay",
                 "SupportResetSession",
                 "SupportWireHeadquartersNavigation",
+                "SupportWireHeadquartersFeatureRoutes",
             },
         )
         self.hq_league = self.harness.load_class(
-            "HeadquartersLeaguePresenterLogic", {"RefreshLeague", "RechargeTicket"}
+            "HeadquartersLeaguePresenterLogic", {"Install", "GetContext", "RefreshLeague", "RechargeTicket"}
         )
         self.hq_champions = self.harness.load_class(
             "HeadquartersChampionsPresenterLogic", {"RegisterSeason", "JoinQueue", "SubmitRound", "EnsureRosterIds", "EncodeRosterJson"}
@@ -112,7 +125,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             """
             _PresentationCopyCatalogLogic = { Text = function(self,key) return key end }
             _IllustratedLoadingLogic = { Complete = function() end }
-            _HeadquartersExplorationEntryLogic = { ResetSession = function() end }
+            _HeadquartersExplorationEntryLogic = { Install = function() end, ResetSession = function() end }
             _UITransitionStatusLogic = { IsIdle = function() return true end }
             -- Motion playback is outside this request-ownership fixture.
             _UIPresentationMotionLogic = { Cancel = function() end }
@@ -120,8 +133,11 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _WarehouseItemDialogLogic = { Close = function() end }
             _FeatureClientLogic = { ApplySnapshot = function() end }
             _HeadquartersLifecycleSupportLogic.ScheduleEntryWarmup = function() end
-            _HeadquartersNavigationSupportLogic = { RefreshResourceHud = function() end, Navigate = function() end }
-            _HeadquartersSettingsSupportLogic = { RefreshChrome = function() end }
+            -- Supports now receive an installed context via Install(sessionKey, context); the stubs
+            -- that stand in for the un-exercised supports must accept that install call.
+            _HeadquartersNavigationSupportLogic = { Install = function() end, RefreshResourceHud = function() end, Navigate = function() end }
+            _HeadquartersSettingsSupportLogic = { Install = function() end, RefreshChrome = function() end }
+            _HeadquartersEnergyPurchaseUILogic = { Install = function() end, Close = function() end }
             _ExpeditionHeaderUILogic = { HeaderRoot = { Enable = false } }
             _ExpeditionMaintenanceGridPresenterLogic = { ResetSession = function() end, SupportResetStorageMotion = function() end }
             _ExpeditionMaintenanceActionControllerLogic = {
@@ -145,6 +161,40 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _test_navigation_calls = 0
             _test_champion_side_effects = 0
             _test_load_id = ''
+            -- Mirror the facade's presentation context: a table of stable handles plus getter/setter
+            -- and command closures over one view object. Support methods now read this via GetContext
+            -- instead of naming the facade, so tests install a "default" context built from their view.
+            function __build_hq_context(view)
+                local c = {
+                    ScreenRoot = view.ScreenRoot,
+                    HeaderText = view.HeaderText,
+                    StateText = view.StateText,
+                    LoadingSpinnerEntity = view.LoadingSpinnerEntity,
+                    CloseButton = view.CloseButton,
+                    LeagueSummaryText = view.LeagueSummaryText,
+                    LeagueStartButton = view.LeagueStartButton,
+                    LeagueRechargeButton = view.LeagueRechargeButton,
+                    GetTemp = function() return view._T end,
+                    GetHandles = function() return view.Handlers end,
+                    SetHandles = function(value) view.Handlers = value end,
+                    GetScreenEntities = function() return view.ScreenEntities end,
+                    SetScreenEntities = function(value) view.ScreenEntities = value end,
+                    SetHistory = function(value) view.History = value end,
+                    GetCurrentScreen = function() return view.CurrentScreen end,
+                    SetCurrentScreen = function(value) view.CurrentScreen = value end,
+                    SetCurrentState = function(value) view.CurrentState = value end,
+                    GetLatestLeague = function() return view.LatestLeague end,
+                    SetLatestLeague = function(value) view.LatestLeague = value end,
+                    GetBridge = function() return view:GetBridge() end,
+                    ShowToast = function(message) if view.ShowToast ~= nil then view:ShowToast(message) end end,
+                    SetState = function(state, message) if view.SetState ~= nil then view:SetState(state, message) end end,
+                    Navigate = function(screenId, state, push) if view.Navigate ~= nil then view:Navigate(screenId, state, push) end end,
+                    LayoutSettingsChrome = function(screenId) if view.LayoutSettingsChrome ~= nil then view:LayoutSettingsChrome(screenId) end end,
+                    RefreshSettingsScreen = function() if view.RefreshSettingsScreen ~= nil then view:RefreshSettingsScreen() end end,
+                    RefreshSettingsChrome = function() if view.RefreshSettingsChrome ~= nil then view:RefreshSettingsChrome() end end,
+                }
+                return c
+            end
             """
         )
 
@@ -154,7 +204,9 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         )
 
     def _prepare_internal_navigation(self):
-        self.harness.load_class("HeadquartersNavigationSupportLogic", {"Navigate", "Back"})
+        self.harness.load_class(
+            "HeadquartersNavigationSupportLogic", {"Install", "GetContext", "Navigate"}
+        )
         self.lua.execute("""
             local view = _HeadquartersUILogic
             view._T.hqReadIds, view._T.hqReadScreens = {}, {}
@@ -167,8 +219,9 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             view.CloseButton = {Entity={}}
             view.LayoutSettingsChrome, view.RefreshSettingsScreen = function() end, function() end
             view.EnsureInitialized = function() end
+            -- The navigation support reads an installed "default" context instead of the facade.
             view.Navigate = function(self, screen, state, push)
-                _HeadquartersNavigationSupportLogic:Navigate(self, screen, state, push)
+                _HeadquartersNavigationSupportLogic:Navigate("default", screen, state, push)
             end
             _UIScreenDismissLogic = {Back=function()
                 -- Port the completed shared-history dispatch: OpenVisit routes HOME through
@@ -186,6 +239,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _UIScreenStateLogic = {SetProductSection=function() end}
             _GameRequestBridgeSeasonLogic = {RequestGetConvenience=function() end}
             _GameRequestBridgeFeatureLogic = {RequestGetPriority2Features=function() end}
+            _HeadquartersNavigationSupportLogic:Install("default", __build_hq_context(view))
         """)
         return self.hq
 
@@ -209,8 +263,9 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.assertEqual("HOME", self.lua.globals()._test_screen_at_request)
         self.assertEqual(1, self.lua.globals()._test_home_refreshes)
         view.Navigate(view, "SETTINGS", "CONTENT", True)
-        navigation = self.harness.classes["HeadquartersNavigationSupportLogic"]
-        navigation.Back(navigation, view)
+        # Back is no longer a navigation-support method; the facade routes Escape/back through the
+        # shared dismiss logic, which the fixture wires to reopen HOME (OPEN_PRODUCT_HOME path).
+        self.lua.globals()._UIScreenDismissLogic.Back(self.lua.globals()._UIScreenDismissLogic)
         self.assertEqual("HOME", view.CurrentScreen)
         self.assertEqual(2, self.lua.globals()._test_home_refreshes)
 
@@ -229,13 +284,14 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         view.RefreshResourceHud = self.lua.eval("function() end")
         view.RefreshLeague = self.lua.eval("function() end")
         lifecycle = self.hq_lifecycle
-        lifecycle.RegisteredViews = self.lua.table()
+        # Supports now hold installed contexts (RegisteredContexts) rather than raw views.
+        lifecycle.RegisteredContexts = self.lua.table()
         self.lua.execute(
             """
             _HeadquartersUIViewBindingLogic = { Bind = function() end }
-            _HeadquartersLifecycleSupportLogic.SupportInitializeHeadquartersView = function(self,view)
-                view.ScreenEntities = { HOME = {} }
-                view.Handlers = { featureRoutes = {} }
+            _HeadquartersLifecycleSupportLogic.SupportInitializeHeadquartersView = function(self,context)
+                context.SetScreenEntities({ HOME = {} })
+                context.SetHandles({ featureRoutes = {} })
             end
             _HeadquartersLifecycleSupportLogic.SupportWireHeadquartersAlliance = function() end
             _HeadquartersLifecycleSupportLogic.SupportWireHeadquartersChampions = function() end
@@ -335,8 +391,11 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             end
             """
         )
+        # The league presenter reads an installed "default" context (GetBridge/GetTemp/SetState)
+        # instead of a passed view. Back it by this test's view so _T ownership stays shared.
+        self.hq_league.Install(self.hq_league, "default", self.lua.eval("__build_hq_context(_HeadquartersUILogic)"))
 
-        self.hq_league.RefreshLeague(self.hq_league, view)
+        self.hq_league.RefreshLeague(self.hq_league, "default")
         read_id = self.lua.globals()._test_league_id
         self.assertEqual(view._T.hqReadIds.GetLeague, read_id)
         self.assertEqual(view._T.hqReadScreens.GetLeague, "HOME")
@@ -355,7 +414,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
 
         # A fresh HOME request still applies exactly once.
         view.CurrentScreen = "HOME"
-        self.hq_league.RefreshLeague(self.hq_league, view)
+        self.hq_league.RefreshLeague(self.hq_league, "default")
         current_id = self.lua.globals()._test_league_id
         self.assertNotEqual(current_id, read_id)
         self.lua.globals()._test_envelope = self.lua.table_from(
@@ -369,7 +428,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.assertEqual(self.lua.globals()._test_render_calls, 1)
         self.assertEqual(self.lua.globals()._test_navigation_calls, 1)
 
-        self.hq_league.RechargeTicket(self.hq_league, view)
+        self.hq_league.RechargeTicket(self.hq_league, "default")
         mutation_id = self.lua.globals()._test_recharge_id
         self.assertEqual(view._T.hqMutationIds.RechargeLeagueTicket, mutation_id)
         self.lua.globals()._test_envelope = self.lua.table_from(
@@ -482,7 +541,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.assertIsNone(view._T.hqMutationIds.RegisterSeason)
 
         lifecycle = self.hq_lifecycle
-        lifecycle.RegisteredViews = self.lua.table_from({"default": view})
+        lifecycle.Install(lifecycle, "default", self.lua.eval("__build_hq_context(_HeadquartersUILogic)"))
         view._T.hqReadIds = self.lua.table()
         view._T.hqReadScreens = self.lua.table()
         view.Handlers = self.lua.table_from({"sentinel": "keep"})

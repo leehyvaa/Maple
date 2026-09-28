@@ -1,7 +1,27 @@
 @Logic
 script HeadquartersLeaguePresenterLogic extends Logic
 
+	property table RegisteredContexts = nil
+
 	property string RowPathPrefix = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/Row"
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, any context)
+		-- Stores the facade-built presentation context (handles, getters/setters, callbacks) for this session.
+		if self.RegisteredContexts == nil then
+			self.RegisteredContexts = {}
+		end
+		self.RegisteredContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed presentation context for this session, or nil before install.
+		if self.RegisteredContexts == nil then
+			return nil
+		end
+		return self.RegisteredContexts[sessionKey or ""]
+	end
 
 	property integer RowCount = 12
 
@@ -20,20 +40,22 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RefreshLeague(HeadquartersUILogic view)
+	method void RefreshLeague(string sessionKey)
 		-- Requests the current league standings snapshot for the product-home panel.
-		if view == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil then
 			return
 		end
-		local bridge = view:GetBridge()
+		local bridge = context.GetBridge()
 		if bridge == nil then
 			return
 		end
 		local requestId = "league-get-" .. _UtilLogic:NewGuid()
-		view._T.hqReadIds = view._T.hqReadIds or {}
-		view._T.hqReadScreens = view._T.hqReadScreens or {}
-		view._T.hqReadIds.GetLeague = requestId
-		view._T.hqReadScreens.GetLeague = "HOME"
+		local temp = context.GetTemp()
+		temp.hqReadIds = temp.hqReadIds or {}
+		temp.hqReadScreens = temp.hqReadScreens or {}
+		temp.hqReadIds.GetLeague = requestId
+		temp.hqReadScreens.GetLeague = "HOME"
 		_GameRequestBridgeLeagueLogic:RequestGetLeague(bridge, requestId)
 	end
 
@@ -55,12 +77,13 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenLeagueEntry(HeadquartersUILogic view)
+	method void OpenLeagueEntry(string sessionKey)
 		-- Hands ownership to the league entry screen where the round's three members are chosen.
-		if view == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil then
 			return
 		end
-		local league = view.LatestLeague
+		local league = context.GetLatestLeague()
 		log("DE-LEAGUE HOME_START_CLICK matchAvailable="
 			.. tostring(league ~= nil and league.matchAvailable)
 			.. " pendingMatch=" .. tostring(league ~= nil and league.pendingMatchOpen)
@@ -70,33 +93,35 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				and (league.ticket.balance or 0) or 0))
 		if league ~= nil and not self:CanEnterFromHome(league) then
 			if league.matchAvailable ~= true then
-				view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.010"))
+				context.ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.010"))
 				return
 			end
-			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.011"))
+			context.ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.011"))
 			return
 		end
-		view.ScreenRoot.Enable = false
+		context.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenExpeditionProfile(HeadquartersUILogic view)
+	method void OpenExpeditionProfile(string sessionKey)
 		-- Hands ownership to the identity screen. Used by the explicit product-home button and by
 		-- the first-play gate below, so both entries land on exactly the same screen state.
-		if view == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil then
 			return
 		end
 		self.ProfilePrompted = true
-		view.ScreenRoot.Enable = false
+		context.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_EXPEDITION_PROFILE", "")
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean PromptProfileIfUnset(HeadquartersUILogic view, table league)
+	method boolean PromptProfileIfUnset(any contextIn, table league)
 		-- Sends a brand-new account to name its expedition before it sees the standings, because
 		-- the player row and every social surface read that name. Reports whether it took over.
-		if view == nil or self.ProfilePrompted then
+		local context = contextIn
+		if context == nil or self.ProfilePrompted then
 			return false
 		end
 		local profile = league ~= nil and league.profile or nil
@@ -104,26 +129,30 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			return false
 		end
 		log("DE-PROFILE FIRST_PLAY_GATE opening=OPEN_EXPEDITION_PROFILE")
-		self:OpenExpeditionProfile(view)
+		self.ProfilePrompted = true
+		context.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_EXPEDITION_PROFILE", "")
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RechargeTicket(HeadquartersUILogic view)
+	method void RechargeTicket(string sessionKey)
 		-- Requests one additional league pass purchase inside the daily limit.
-		if view == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil then
 			return
 		end
-		local bridge = view:GetBridge()
+		local bridge = context.GetBridge()
 		if bridge == nil then
 			return
 		end
-		view:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.league.012"))
+		context.SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.league.012"))
 		local requestId = "league-recharge-" .. _UtilLogic:NewGuid()
-		view._T.hqMutationIds = view._T.hqMutationIds or {}
-		view._T.hqMutationScreens = view._T.hqMutationScreens or {}
-		view._T.hqMutationIds.RechargeLeagueTicket = requestId
-		view._T.hqMutationScreens.RechargeLeagueTicket = "HOME"
+		local temp = context.GetTemp()
+		temp.hqMutationIds = temp.hqMutationIds or {}
+		temp.hqMutationScreens = temp.hqMutationScreens or {}
+		temp.hqMutationIds.RechargeLeagueTicket = requestId
+		temp.hqMutationScreens.RechargeLeagueTicket = "HOME"
 		_GameRequestBridgeLeagueLogic:RequestRechargeLeagueTicket(bridge, requestId)
 	end
 
@@ -318,44 +347,46 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderButtons(HeadquartersUILogic view, table league)
+	method void RenderButtons(any contextIn, table league)
 		-- Reflects pass balance and match availability on the two league action buttons.
+		local context = contextIn
 		local ticket = league ~= nil and league.ticket or nil
 		local balance = ticket ~= nil and (ticket.balance or 0) or 0
 		local maximum = ticket ~= nil and (ticket.maximum or 0) or 0
-		if isvalid(view.LeagueStartButton) then
-			view.LeagueStartButton.Entity.TextGUIRendererComponent.Text =
+		if isvalid(context.LeagueStartButton) then
+			context.LeagueStartButton.Entity.TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text("ui.league.007")
 				.. " (" .. tostring(balance) .. "/" .. tostring(maximum) .. ")"
-			view.LeagueStartButton.Enable = self:CanEnterFromHome(league)
+			context.LeagueStartButton.Enable = self:CanEnterFromHome(league)
 			log("DE-LEAGUE HOME_START_ENABLE enable="
-				.. tostring(view.LeagueStartButton.Enable)
+				.. tostring(context.LeagueStartButton.Enable)
 				.. " matchAvailable=" .. tostring(league ~= nil and league.matchAvailable)
 				.. " pendingMatch=" .. tostring(league ~= nil and league.pendingMatchOpen)
 				.. " tickets=" .. tostring(balance))
 		end
-		if isvalid(view.LeagueRechargeButton) then
+		if isvalid(context.LeagueRechargeButton) then
 			local remaining = ticket ~= nil and (ticket.rechargeRemaining or 0) or 0
-			view.LeagueRechargeButton.Entity.TextGUIRendererComponent.Text = "+"
-			view.LeagueRechargeButton.Enable = remaining > 0 and balance < maximum
+			context.LeagueRechargeButton.Entity.TextGUIRendererComponent.Text = "+"
+			context.LeagueRechargeButton.Enable = remaining > 0 and balance < maximum
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderLeague(HeadquartersUILogic view, table league)
+	method void RenderLeague(any contextIn, table league)
 		-- Renders one league snapshot into the panel summary, standings rows, and action buttons.
-		if view == nil then
+		local context = contextIn
+		if context == nil then
 			return
 		end
-		view.LatestLeague = league
-		if isvalid(view.LeagueSummaryText) then
-			view.LeagueSummaryText.Text = self:BuildSummary(league)
+		context.SetLatestLeague(league)
+		if isvalid(context.LeagueSummaryText) then
+			context.LeagueSummaryText.Text = self:BuildSummary(league)
 		end
 		self:RenderRows(league)
-		self:RenderButtons(view, league)
+		self:RenderButtons(context, league)
 		-- Pending league settlement is intentionally passive on HOME. It resumes only after the
 		-- player explicitly enters League, so startup never replaces Headquarters with a modal.
-		if self:PromptProfileIfUnset(view, league) then
+		if self:PromptProfileIfUnset(context, league) then
 			return
 		end
 		log("DE-LEAGUE HOME_PANEL_RENDERED tier=" .. tostring(league ~= nil and league.tierId or "")
@@ -364,14 +395,15 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderLeagueResult(HeadquartersUILogic view, string operation, table result)
+	method void RenderLeagueResult(string sessionKey, string operation, table result)
 		-- Applies one league read or recharge response and confirms a completed purchase.
-		if view == nil or result == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil or result == nil then
 			return
 		end
-		self:RenderLeague(view, result.league)
+		self:RenderLeague(context, result.league)
 		if operation == "RechargeLeagueTicket" then
-			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.009"))
+			context.ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.009"))
 		end
 	end
 

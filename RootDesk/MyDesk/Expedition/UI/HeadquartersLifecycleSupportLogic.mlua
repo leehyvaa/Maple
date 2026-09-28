@@ -1,22 +1,24 @@
 @Logic
 script HeadquartersLifecycleSupportLogic extends Logic
 
-	property table RegisteredViews = nil
+	property table RegisteredContexts = nil
 
 	@ExecSpace("ClientOnly")
-	method void RegisterView(string sessionKey, HeadquartersUILogic view)
-		if self.RegisteredViews == nil then
-			self.RegisteredViews = {}
+	method void Install(string sessionKey, any context)
+		-- Stores the facade-built presentation context (handles, getters/setters, callbacks) for this session.
+		if self.RegisteredContexts == nil then
+			self.RegisteredContexts = {}
 		end
-		self.RegisteredViews[sessionKey or ""] = view
+		self.RegisteredContexts[sessionKey or ""] = context
 	end
 
 	@ExecSpace("ClientOnly")
-	method HeadquartersUILogic GetRegisteredView(string sessionKey)
-		if self.RegisteredViews == nil then
+	method any GetContext(string sessionKey)
+		-- Returns the installed presentation context for this session, or nil before install.
+		if self.RegisteredContexts == nil then
 			return nil
 		end
-		return self.RegisteredViews[sessionKey or ""]
+		return self.RegisteredContexts[sessionKey or ""]
 	end
 
 	@ExecSpace("ClientOnly")
@@ -28,54 +30,70 @@ script HeadquartersLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
 		-- Initializes headquarters ui logic and its owned runtime resources.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil then
 			return
 		end
-		if view.Handlers ~= nil and view.ScreenEntities ~= nil then
+		if context.GetHandles() ~= nil and context.GetScreenEntities() ~= nil then
 			return
 		end
-		self:SupportInitializeHeadquartersView(view)
-		self:SupportWireHeadquartersNavigation(view)
-		self:SupportWireHeadquartersAlliance(view)
-		self:SupportWireHeadquartersChampions(view)
-		self:SupportWireHeadquartersLeague(view)
-		self:SupportWireHeadquartersSettings(view)
-		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH HEADQUARTERS_UI_READY handlers=" .. tostring(type(view.Handlers))) end
+		self:SupportInitializeHeadquartersView(context)
+		self:SupportWireHeadquartersNavigation(sessionKey, context)
+		self:SupportWireHeadquartersAlliance(context)
+		self:SupportWireHeadquartersChampions(context)
+		self:SupportWireHeadquartersLeague(context)
+		self:SupportWireHeadquartersSettings(sessionKey, context)
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH HEADQUARTERS_UI_READY handlers=" .. tostring(type(context.GetHandles()))) end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportInitializeHeadquartersView(HeadquartersUILogic view)
-		view.ScreenEntities = {}
-		view.History = {}
+	method void SupportInitializeHeadquartersView(any contextIn)
+		-- Resolves screen entities and binds the shared run-history presenter to the current controls.
+		local context = contextIn
+		local screenEntities = {}
+		context.SetScreenEntities(screenEntities)
+		context.SetHistory({})
 		-- The history presenter is shared logic, so bind it to the current
 		-- HeadquartersUI controls instead of its removed prototype UI UUIDs.
-		_RunHistoryPresenterLogic.ReportBody = view.ReportBody
-		_RunHistoryPresenterLogic.PreviousButton = view.ReportPreviousButton
-		_RunHistoryPresenterLogic.NextButton = view.ReportNextButton
-		for _, screenId in ipairs(view:GetScreenOrder()) do
-			view.ScreenEntities[screenId] = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/"
+		_RunHistoryPresenterLogic.ReportBody = context.ReportBody
+		_RunHistoryPresenterLogic.PreviousButton = context.ReportPreviousButton
+		_RunHistoryPresenterLogic.NextButton = context.ReportNextButton
+		for _, screenId in ipairs(context.GetScreenOrder()) do
+			screenEntities[screenId] = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/"
 				.. screenId)
 		end
-		view.Handlers = {}
+		context.SetHandles({})
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireHeadquartersNavigation(HeadquartersUILogic view)
-		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Back)
-		view.Handlers.management = view.ManagementButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "") end)
-		view.Handlers.manual = view.ManualButton.Entity:ConnectEvent(ButtonClickEvent,
+	method void SupportWireHeadquartersNavigation(string sessionKey, any contextIn)
+		-- Wires the top-bar navigation buttons through context command closures and handles.
+		local context = contextIn
+		local handlers = context.GetHandles()
+		handlers.close = context.CloseButton.Entity:ConnectEvent(ButtonClickEvent, context.Back)
+		handlers.management = context.ManagementButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "") end)
+		handlers.manual = context.ManualButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() _HeadquartersExplorationEntryLogic:BeginEntry() end)
-		view.Handlers.transferMarket = view.TransferMarketButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_TRANSFER_MARKET", "") end)
-		view.Handlers.shop = view.ShopButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_SHOP", "") end)
-		view.Handlers.mailbox = view.MailboxButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.transferMarket = context.TransferMarketButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_TRANSFER_MARKET", "") end)
+		handlers.shop = context.ShopButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_SHOP", "") end)
+		handlers.mailbox = context.MailboxButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() _UIScreenStateLogic:Navigate("OPEN_MAILBOX", "") end)
-		view.Handlers.history = view.HistoryButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenHistory)
-		view.Handlers.operations = view.OperationsButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_LIFECYCLE", "") end)
+		handlers.history = context.HistoryButton.Entity:ConnectEvent(ButtonClickEvent, context.OpenHistory)
+		handlers.operations = context.OperationsButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_LIFECYCLE", "") end)
+		self:SupportWireHeadquartersFeatureRoutes(context, handlers)
+		handlers.reportPrevious = context.ReportPreviousButton.Entity:ConnectEvent(ButtonClickEvent, context.ReportPrevious)
+		handlers.reportNext = context.ReportNextButton.Entity:ConnectEvent(ButtonClickEvent, context.ReportNext)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportWireHeadquartersFeatureRoutes(any contextIn, any handlersIn)
+		-- Wires the flag-gated feature shortcut tiles and the HOME scout button.
+		local context = contextIn
+		local handlers = handlersIn
 		local featureRouteActions = {
 			SupportButton = { action = "OPEN_SUPPORT" },
 			SkillShowcaseButton = { action = "OPEN_SKILL_SHOWCASE", developerOnly = true },
@@ -84,7 +102,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			ObjectivesButton = { action = "OPEN_OBJECTIVES", flagId = "OBJECTIVES_ENABLED" },
 			AdminButton = { action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_CONSOLE_ENABLED" }
 		}
-		view.Handlers.featureRoutes = {}
+		handlers.featureRoutes = {}
 		for buttonName, route in pairs(featureRouteActions) do
 			local entity = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/" .. buttonName)
 			if isvalid(entity) then
@@ -92,196 +110,214 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				local connection = entity:ConnectEvent(ButtonClickEvent, function()
 					_UIScreenStateLogic:Navigate(route.action, "")
 				end)
-				table.insert(view.Handlers.featureRoutes, { entity = entity, connection = connection, flagId = route.flagId, developerOnly = route.developerOnly })
+				table.insert(handlers.featureRoutes, { entity = entity, connection = connection, flagId = route.flagId, developerOnly = route.developerOnly })
 			end
 		end
 		local scoutPath = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ScoutButton"
 		local scoutEntity = _EntityService:GetEntityByPath(scoutPath)
 		if isvalid(scoutEntity) then
-			view.Handlers.scoutEntity = scoutEntity
-			view.Handlers.scout = scoutEntity:ConnectEvent(ButtonClickEvent, function()
+			handlers.scoutEntity = scoutEntity
+			handlers.scout = scoutEntity:ConnectEvent(ButtonClickEvent, function()
 				_UIScreenStateLogic:Navigate("OPEN_SCOUT", "")
 			end)
 		end
-		view.Handlers.reportPrevious = view.ReportPreviousButton.Entity:ConnectEvent(ButtonClickEvent, view.ReportPrevious)
-		view.Handlers.reportNext = view.ReportNextButton.Entity:ConnectEvent(ButtonClickEvent, view.ReportNext)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireHeadquartersAlliance(HeadquartersUILogic view)
-		view.Handlers.alliance = view.AllianceButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:Navigate("ALLIANCE", "CONTENT", true) end)
-		view.Handlers.createAlliance = view.CreateAllianceButton.Entity:ConnectEvent(ButtonClickEvent, view.AlliancePrimaryAction)
-		view.Handlers.allianceRefresh = view.AllianceRefreshButton.Entity:ConnectEvent(ButtonClickEvent, view.RefreshAlliance)
-		view.Handlers.joinAlliance = view.JoinAllianceButton.Entity:ConnectEvent(ButtonClickEvent, view.AllianceSecondaryAction)
-		view.Handlers.leaveAlliance = view.LeaveAllianceButton.Entity:ConnectEvent(ButtonClickEvent, view.LeaveAlliance)
-		view.Handlers.attendAlliance = view.AttendAllianceButton.Entity:ConnectEvent(ButtonClickEvent, view.AttendAlliance)
-		view.Handlers.missionAlliance = view.MissionAllianceButton.Entity:ConnectEvent(ButtonClickEvent,
-			view.CompleteAllianceMission)
-		view.Handlers.shopAlliance = view.ShopAllianceButton.Entity:ConnectEvent(ButtonClickEvent, view.PurchaseAllianceShop)
-		view.Handlers.warDispatch = view.WarDispatchButton.Entity:ConnectEvent(ButtonClickEvent, view.DispatchAllianceWar)
-		view.Handlers.warClaim = view.WarClaimButton.Entity:ConnectEvent(ButtonClickEvent, view.ClaimAllianceWar)
-		view.Handlers.donateAlliance = view.DonateAllianceButton.Entity:ConnectEvent(ButtonClickEvent, view.DonateAlliance)
-		view.Handlers.socialOpen = view.SocialOpenButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenAllianceSocial)
-		view.Handlers.sendChat = view.SendChatButton.Entity:ConnectEvent(ButtonClickEvent, view.SendAllianceChat)
-		view.Handlers.refreshSocial = view.RefreshSocialButton.Entity:ConnectEvent(ButtonClickEvent,
-			view.RefreshAllianceSocial)
-		view.Handlers.setNotice = view.SetNoticeButton.Entity:ConnectEvent(ButtonClickEvent, view.SetAllianceNotice)
-		view.Handlers.identityEmblem = view.IdentityEmblemButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectAllianceIdentity("EMBLEM_OAK") end)
-		view.Handlers.identityHall = view.IdentityHallButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectAllianceIdentity("HALL_LIBRARY") end)
-		view.Handlers.identityTrophy = view.IdentityTrophyButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectAllianceIdentity("TROPHY_BOSS_HUNTERS") end)
-		view.Handlers.identityMonument = view.IdentityMonumentButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectAllianceIdentity("MONUMENT_UNITY") end)
+	method void SupportWireHeadquartersAlliance(any contextIn)
+		-- Wires the alliance surface buttons through context command closures and handles.
+		local context = contextIn
+		local handlers = context.GetHandles()
+		handlers.alliance = context.AllianceButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.Navigate("ALLIANCE", "CONTENT", true) end)
+		handlers.createAlliance = context.CreateAllianceButton.Entity:ConnectEvent(ButtonClickEvent, context.AlliancePrimaryAction)
+		handlers.allianceRefresh = context.AllianceRefreshButton.Entity:ConnectEvent(ButtonClickEvent, context.RefreshAlliance)
+		handlers.joinAlliance = context.JoinAllianceButton.Entity:ConnectEvent(ButtonClickEvent, context.AllianceSecondaryAction)
+		handlers.leaveAlliance = context.LeaveAllianceButton.Entity:ConnectEvent(ButtonClickEvent, context.LeaveAlliance)
+		handlers.attendAlliance = context.AttendAllianceButton.Entity:ConnectEvent(ButtonClickEvent, context.AttendAlliance)
+		handlers.missionAlliance = context.MissionAllianceButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.CompleteAllianceMission)
+		handlers.shopAlliance = context.ShopAllianceButton.Entity:ConnectEvent(ButtonClickEvent, context.PurchaseAllianceShop)
+		handlers.warDispatch = context.WarDispatchButton.Entity:ConnectEvent(ButtonClickEvent, context.DispatchAllianceWar)
+		handlers.warClaim = context.WarClaimButton.Entity:ConnectEvent(ButtonClickEvent, context.ClaimAllianceWar)
+		handlers.donateAlliance = context.DonateAllianceButton.Entity:ConnectEvent(ButtonClickEvent, context.DonateAlliance)
+		handlers.socialOpen = context.SocialOpenButton.Entity:ConnectEvent(ButtonClickEvent, context.OpenAllianceSocial)
+		handlers.sendChat = context.SendChatButton.Entity:ConnectEvent(ButtonClickEvent, context.SendAllianceChat)
+		handlers.refreshSocial = context.RefreshSocialButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.RefreshAllianceSocial)
+		handlers.setNotice = context.SetNoticeButton.Entity:ConnectEvent(ButtonClickEvent, context.SetAllianceNotice)
+		handlers.identityEmblem = context.IdentityEmblemButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectAllianceIdentity("EMBLEM_OAK") end)
+		handlers.identityHall = context.IdentityHallButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectAllianceIdentity("HALL_LIBRARY") end)
+		handlers.identityTrophy = context.IdentityTrophyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectAllianceIdentity("TROPHY_BOSS_HUNTERS") end)
+		handlers.identityMonument = context.IdentityMonumentButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectAllianceIdentity("MONUMENT_UNITY") end)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireHeadquartersChampions(HeadquartersUILogic view)
-		view.Handlers.champions = view.ChampionsButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			view:Navigate("CHAMPIONS", "CONTENT", true)
-			view:UpdateLeagueButtons()
-			view:RefreshSeason()
+	method void SupportWireHeadquartersChampions(any contextIn)
+		-- Wires the champions tab, league toggles, and strategy draft buttons through the context.
+		local context = contextIn
+		local handlers = context.GetHandles()
+		handlers.champions = context.ChampionsButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			context.Navigate("CHAMPIONS", "CONTENT", true)
+			context.UpdateLeagueButtons()
+			context.RefreshSeason()
 		end)
-		view.Handlers.registerSeason = view.RegisterSeasonButton.Entity:ConnectEvent(ButtonClickEvent, view.RegisterSeason)
-		view.Handlers.championsRefresh = view.ChampionsRefreshButton.Entity:ConnectEvent(ButtonClickEvent, view.RefreshSeason)
-		view.Handlers.majorLeague = view.MajorLeagueButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectLeague("TRACK_A") end)
-		view.Handlers.minorLeague = view.MinorLeagueButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectLeague("TRACK_B") end)
-		view.Handlers.joinChampionsQueue = view.JoinChampionsQueueButton.Entity:ConnectEvent(ButtonClickEvent,
-			view.JoinChampionsQueue)
-		view.Handlers.submitChampionsRound = view.SubmitChampionsRoundButton.Entity:ConnectEvent(ButtonClickEvent,
-			view.SubmitChampionsRound)
-		view.Handlers.strategyBoss = view.StrategyBossButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectChampionsStrategy("BOSS") end)
-		view.Handlers.strategyMonsterHunt = view.StrategyMonsterHuntButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectChampionsStrategy("MONSTER_HUNT") end)
-		view.Handlers.strategyTreasure = view.StrategyTreasureButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectChampionsStrategy("TREASURE") end)
-		view.Handlers.strategyBalance = view.StrategyBalanceButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectChampionsStrategy("BALANCE") end)
-		view.Handlers.strategyPartyHunt = view.StrategyPartyHuntButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectChampionsStrategy("PARTY_HUNT") end)
-		view.Handlers.strategyFarmToggle = view.StrategyFarmToggleButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				_StrategyPlanSelectionLogic:ToggleAggressiveFarming(view)
-				_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(view)
-			end)
-		view.Handlers.strategyHuntToken = view.StrategyHuntTokenButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				_StrategyPlanSelectionLogic:CycleHuntToken(view)
-				_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(view)
-			end)
-		view.Handlers.strategyAvoidToken = view.StrategyAvoidTokenButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				_StrategyPlanSelectionLogic:CycleAvoidToken(view)
-				_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(view)
-			end)
-		view.Handlers.strategyCooperateToken = view.StrategyCooperateTokenButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				_StrategyPlanSelectionLogic:CycleCooperateToken(view)
-				_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(view)
-			end)
-		for index, rosterButton in ipairs(view:GetChampionsRosterButtons()) do
+		handlers.registerSeason = context.RegisterSeasonButton.Entity:ConnectEvent(ButtonClickEvent, context.RegisterSeason)
+		handlers.championsRefresh = context.ChampionsRefreshButton.Entity:ConnectEvent(ButtonClickEvent, context.RefreshSeason)
+		handlers.majorLeague = context.MajorLeagueButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectLeague("TRACK_A") end)
+		handlers.minorLeague = context.MinorLeagueButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectLeague("TRACK_B") end)
+		handlers.joinChampionsQueue = context.JoinChampionsQueueButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.JoinChampionsQueue)
+		handlers.submitChampionsRound = context.SubmitChampionsRoundButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.SubmitChampionsRound)
+		handlers.strategyBoss = context.StrategyBossButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectChampionsStrategy("BOSS") end)
+		handlers.strategyMonsterHunt = context.StrategyMonsterHuntButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectChampionsStrategy("MONSTER_HUNT") end)
+		handlers.strategyTreasure = context.StrategyTreasureButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectChampionsStrategy("TREASURE") end)
+		handlers.strategyBalance = context.StrategyBalanceButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectChampionsStrategy("BALANCE") end)
+		handlers.strategyPartyHunt = context.StrategyPartyHuntButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.SelectChampionsStrategy("PARTY_HUNT") end)
+		self:SupportWireHeadquartersStrategyTokens(context, handlers)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportWireHeadquartersStrategyTokens(any contextIn, any handlersIn)
+		-- Wires the farming toggle, rival-token cyclers, and the nine championship roster slots.
+		local context = contextIn
+		local handlers = handlersIn
+		handlers.strategyFarmToggle = context.StrategyFarmToggleButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.ToggleStrategyFarming)
+		handlers.strategyHuntToken = context.StrategyHuntTokenButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.CycleStrategyHuntToken)
+		handlers.strategyAvoidToken = context.StrategyAvoidTokenButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.CycleStrategyAvoidToken)
+		handlers.strategyCooperateToken = context.StrategyCooperateTokenButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.CycleStrategyCooperateToken)
+		for index, rosterButton in ipairs(context.GetChampionsRosterButtons()) do
 			local slotIndex = index
-			view.Handlers["roster" .. tostring(slotIndex)] = rosterButton.Entity:ConnectEvent(ButtonClickEvent,
-				function() view:CycleChampionsRoster(slotIndex) end)
+			handlers["roster" .. tostring(slotIndex)] = rosterButton.Entity:ConnectEvent(ButtonClickEvent,
+				function() context.CycleChampionsRoster(slotIndex) end)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireHeadquartersLeague(HeadquartersUILogic view)
+	method void SupportWireHeadquartersLeague(any contextIn)
 		-- Wires the product-home league panel actions that replaced the former member plaza.
-		if isvalid(view.LeagueStartButton) then
-			view.Handlers.leagueStart = view.LeagueStartButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.OpenLeagueEntry)
+		local context = contextIn
+		local handlers = context.GetHandles()
+		if isvalid(context.LeagueStartButton) then
+			handlers.leagueStart = context.LeagueStartButton.Entity:ConnectEvent(ButtonClickEvent,
+				context.OpenLeagueEntry)
 		end
-		if isvalid(view.LeagueRechargeButton) then
-			view.Handlers.leagueRecharge = view.LeagueRechargeButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.RechargeLeagueTicket)
+		if isvalid(context.LeagueRechargeButton) then
+			handlers.leagueRecharge = context.LeagueRechargeButton.Entity:ConnectEvent(ButtonClickEvent,
+				context.RechargeLeagueTicket)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportUnwireHeadquartersLeague(HeadquartersUILogic view)
+	method void SupportUnwireHeadquartersLeague(any contextIn)
 		-- Releases the product-home league panel connections owned by this support class.
-		if view.Handlers.leagueStart ~= nil and isvalid(view.LeagueStartButton) then
-			view.LeagueStartButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.leagueStart)
+		local context = contextIn
+		local handlers = context.GetHandles()
+		if handlers.leagueStart ~= nil and isvalid(context.LeagueStartButton) then
+			context.LeagueStartButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.leagueStart)
 		end
-		if view.Handlers.leagueRecharge ~= nil and isvalid(view.LeagueRechargeButton) then
-			view.LeagueRechargeButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.leagueRecharge)
+		if handlers.leagueRecharge ~= nil and isvalid(context.LeagueRechargeButton) then
+			context.LeagueRechargeButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.leagueRecharge)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireHeadquartersSettings(HeadquartersUILogic view)
-		view:RefreshSettingsChrome()
-		if isvalid(view.AccountCodeSelectButton) then
-			view.Handlers.accountCodeSelect = view.AccountCodeSelectButton.Entity:ConnectEvent(ButtonClickEvent, function()
-				_HeadquartersSettingsSupportLogic:SelectAccountCode(view)
+	method void SupportWireHeadquartersSettings(string sessionKey, any contextIn)
+		-- Wires the settings entry, language dropdown, audio sliders, and account-code controls.
+		local context = contextIn
+		local handlers = context.GetHandles()
+		context.RefreshSettingsChrome()
+		if isvalid(context.AccountCodeSelectButton) then
+			handlers.accountCodeSelect = context.AccountCodeSelectButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				_HeadquartersSettingsSupportLogic:SelectAccountCode(sessionKey)
 			end)
 		end
-		if isvalid(view.AccountCodeInput) then
-			view.Handlers.accountCodeEndEdit = view.AccountCodeInput.Entity:ConnectEvent(TextInputEndEditEvent, function()
-				_HeadquartersSettingsSupportLogic:RefreshAccountCode(view)
+		if isvalid(context.AccountCodeInput) then
+			handlers.accountCodeEndEdit = context.AccountCodeInput.Entity:ConnectEvent(TextInputEndEditEvent, function()
+				_HeadquartersSettingsSupportLogic:RefreshAccountCode(sessionKey)
 			end)
 		end
-		if isvalid(view.SettingsButton) then
-			view.Handlers.settings = view.SettingsButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenSettings)
+		if isvalid(context.SettingsButton) then
+			handlers.settings = context.SettingsButton.Entity:ConnectEvent(ButtonClickEvent, context.OpenSettings)
 		end
-		if isvalid(view.LanguageDropdownEntity) then
-			view.Handlers.languageDropdown = view.LanguageDropdownEntity:ConnectEvent(
+		if isvalid(context.LanguageDropdownEntity) then
+			handlers.languageDropdown = context.LanguageDropdownEntity:ConnectEvent(
 				UIDropdownValueChangedEvent, function()
-					view:SelectLanguageOption(view.LanguageDropdownEntity.UIDropdown.SelectedIndex)
+					context.SelectLanguageOption(context.LanguageDropdownEntity.UIDropdown.SelectedIndex)
 				end)
 		end
-		if isvalid(view.VolumeSliderEntity) then
-			local sliderEntity = view.VolumeSliderEntity:GetChildByName("Slider")
-			if isvalid(sliderEntity) then
-				view.Handlers.volumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
-					if view.IsRefreshingSettingsControls then return end
-					_ClientDisplaySettingsLogic:SetMasterVolume(event.Value)
-				end)
-			end
+		self:SupportWireHeadquartersAudioSliders(context, handlers)
+		if isvalid(context.ReducedMotionButton) then
+			handlers.reducedMotion = context.ReducedMotionButton.Entity:ConnectEvent(
+				ButtonClickEvent, context.ToggleReducedMotion)
 		end
-		if isvalid(view.BGMVolumeSliderEntity) then
-			local sliderEntity = view.BGMVolumeSliderEntity:GetChildByName("Slider")
-			if isvalid(sliderEntity) then
-				view.Handlers.bgmVolumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
-					if view.IsRefreshingSettingsControls then return end
-					_ClientDisplaySettingsLogic:SetBGMVolume(event.Value)
-				end)
-			end
-		end
-		if isvalid(view.SFXVolumeSliderEntity) then
-			local sliderEntity = view.SFXVolumeSliderEntity:GetChildByName("Slider")
-			if isvalid(sliderEntity) then
-				view.Handlers.sfxVolumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
-					if view.IsRefreshingSettingsControls then return end
-					_ClientDisplaySettingsLogic:SetSFXVolume(event.Value)
-				end)
-			end
-		end
-		if isvalid(view.ReducedMotionButton) then
-			view.Handlers.reducedMotion = view.ReducedMotionButton.Entity:ConnectEvent(
-				ButtonClickEvent, view.ToggleReducedMotion)
-		end
-		if isvalid(view.SettingsBackButton) then
-			view.Handlers.settingsBack = view.SettingsBackButton.Entity:ConnectEvent(ButtonClickEvent, function()
+		if isvalid(context.SettingsBackButton) then
+			handlers.settingsBack = context.SettingsBackButton.Entity:ConnectEvent(ButtonClickEvent, function()
 				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 			end)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyFeatureVisibility(HeadquartersUILogic view)
+	method void SupportWireHeadquartersAudioSliders(any contextIn, any handlersIn)
+		-- Wires the master/BGM/SFX volume sliders, suppressing writes during a settings refresh.
+		local context = contextIn
+		local handlers = handlersIn
+		if isvalid(context.VolumeSliderEntity) then
+			local sliderEntity = context.VolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				handlers.volumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
+					if context.GetIsRefreshingSettingsControls() then return end
+					_ClientDisplaySettingsLogic:SetMasterVolume(event.Value)
+				end)
+			end
+		end
+		if isvalid(context.BGMVolumeSliderEntity) then
+			local sliderEntity = context.BGMVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				handlers.bgmVolumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
+					if context.GetIsRefreshingSettingsControls() then return end
+					_ClientDisplaySettingsLogic:SetBGMVolume(event.Value)
+				end)
+			end
+		end
+		if isvalid(context.SFXVolumeSliderEntity) then
+			local sliderEntity = context.SFXVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				handlers.sfxVolumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
+					if context.GetIsRefreshingSettingsControls() then return end
+					_ClientDisplaySettingsLogic:SetSFXVolume(event.Value)
+				end)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFeatureVisibility(string sessionKey)
 		-- Keeps regular product-home shortcuts visible below the facility buttons.
 		-- The operator shortcut stays hidden until the server authorization snapshot allows it.
-		local visible = view.CurrentScreen == "HOME"
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local handlers = context.GetHandles()
+		local visible = context.GetCurrentScreen() == "HOME"
 		local visibleCount = 0
-		for _, binding in ipairs(view.Handlers.featureRoutes or {}) do
+		for _, binding in ipairs(handlers.featureRoutes or {}) do
 			if binding ~= nil and isvalid(binding.entity) then
 				local operatorAuthorized = binding.flagId ~= "OPERATOR_CONSOLE_ENABLED"
 					or _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED")
@@ -298,167 +334,205 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		-- Clears session-scoped state when another screen takes over presentation.
 		-- Button wiring is owned by the Logic lifetime, so it must NOT be torn down here:
 		-- this Logic is a world-session singleton and OnBeginPlay never runs again.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil then
 			return
 		end
 		-- Outstanding reads belong to the screen visit, not the Logic lifetime. Keep button
 		-- wiring intact while invalidating replies that can arrive after another screen takes over.
-		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
-		view._T.entryWarmTimer = 0
-		view._T.entryWarmId = ""
-		view._T.hqReadIds = {}
+		local temp = context.GetTemp()
+		if (temp.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(temp.entryWarmTimer) end
+		temp.entryWarmTimer = 0
+		temp.entryWarmId = ""
+		temp.hqReadIds = {}
 		_HeadquartersExplorationEntryLogic:ResetSession()
-		view._T.hqReadScreens = {}
-		view._T.hqMutationIds = {}
-		view._T.hqMutationScreens = {}
+		temp.hqReadScreens = {}
+		temp.hqMutationIds = {}
+		temp.hqMutationScreens = {}
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportOnEndPlay(string sessionKey)
 		-- Releases runtime resources owned by headquarters ui logic.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then
+		local context = self:GetContext(sessionKey)
+		if context == nil then
 			return
 		end
-		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
-		view._T.entryWarmTimer = 0
-		view._T.entryWarmId = ""
-		view._T.entryBackgroundReady = false
-		view._T.entryBackgroundPending = false
-		view._T.hqReadIds = {}
-		view._T.hqReadScreens = {}
-		view._T.hqMutationIds = {}
-		view._T.hqMutationScreens = {}
-		if type(view.Handlers) ~= "table" then
+		local temp = context.GetTemp()
+		if (temp.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(temp.entryWarmTimer) end
+		temp.entryWarmTimer = 0
+		temp.entryWarmId = ""
+		temp.entryBackgroundReady = false
+		temp.entryBackgroundPending = false
+		temp.hqReadIds = {}
+		temp.hqReadScreens = {}
+		temp.hqMutationIds = {}
+		temp.hqMutationScreens = {}
+		local handlers = context.GetHandles()
+		if type(handlers) ~= "table" then
 			return
 		end
 		log("DE-ARCH HEADQUARTERS_UI_UNWIRE")
-		_UIScreenStateLogic:UnbindAll(view.Handlers)
-		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
-		view.ManagementButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.management)
-		view.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.manual)
-		view.TransferMarketButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.transferMarket)
-		view.ShopButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.shop)
-		view.MailboxButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.mailbox)
-		view.AllianceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.alliance)
-		view.ChampionsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.champions)
-		view.HistoryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.history)
-		view.OperationsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.operations)
-		for _, binding in ipairs(view.Handlers.featureRoutes or {}) do
+		_UIScreenStateLogic:UnbindAll(handlers)
+		self:UnwireHeadquartersNavigation(context, handlers)
+		self:UnwireHeadquartersAlliance(context, handlers)
+		self:UnwireHeadquartersChampions(context, handlers)
+		self:SupportUnwireHeadquartersLeague(context)
+		self:UnwireHeadquartersSettings(context, handlers)
+		context.SetHandles(nil)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnwireHeadquartersNavigation(any contextIn, any handlersIn)
+		-- Disconnects the top-bar navigation buttons and the flag-gated feature shortcuts.
+		local context = contextIn
+		local handlers = handlersIn
+		context.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.close)
+		context.ManagementButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.management)
+		context.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.manual)
+		context.TransferMarketButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.transferMarket)
+		context.ShopButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.shop)
+		context.MailboxButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.mailbox)
+		context.AllianceButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.alliance)
+		context.ChampionsButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.champions)
+		context.HistoryButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.history)
+		context.OperationsButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.operations)
+		for _, binding in ipairs(handlers.featureRoutes or {}) do
 			if isvalid(binding.entity) and binding.connection ~= nil then
 				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
 			end
 		end
-		if isvalid(view.Handlers.scoutEntity) and view.Handlers.scout ~= nil then
-			view.Handlers.scoutEntity:DisconnectEvent(ButtonClickEvent, view.Handlers.scout)
+		if isvalid(handlers.scoutEntity) and handlers.scout ~= nil then
+			handlers.scoutEntity:DisconnectEvent(ButtonClickEvent, handlers.scout)
 		end
-		view.ReportPreviousButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.reportPrevious)
-		view.ReportNextButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.reportNext)
-		view.CreateAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.createAlliance)
-		view.AllianceRefreshButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.allianceRefresh)
-		view.JoinAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.joinAlliance)
-		view.LeaveAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.leaveAlliance)
-		view.AttendAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.attendAlliance)
-		view.MissionAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.missionAlliance)
-		view.ShopAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.shopAlliance)
-		view.WarDispatchButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.warDispatch)
-		view.WarClaimButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.warClaim)
-		view.DonateAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.donateAlliance)
-		view.SocialOpenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.socialOpen)
-		view.SendChatButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.sendChat)
-		view.RefreshSocialButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.refreshSocial)
-		view.SetNoticeButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.setNotice)
-		view.IdentityEmblemButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.identityEmblem)
-		view.IdentityHallButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.identityHall)
-		view.IdentityTrophyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.identityTrophy)
-		view.IdentityMonumentButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.identityMonument)
-		view.RegisterSeasonButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.registerSeason)
-		view.ChampionsRefreshButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsRefresh)
-		view.MajorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.majorLeague)
-		view.MinorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.minorLeague)
-		if view.Handlers.joinChampionsQueue ~= nil then
-			view.JoinChampionsQueueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.joinChampionsQueue)
-			view.SubmitChampionsRoundButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.submitChampionsRound)
-			view.StrategyBossButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyBoss)
-			view.StrategyMonsterHuntButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyMonsterHunt)
-			view.StrategyTreasureButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyTreasure)
-			view.StrategyBalanceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyBalance)
-			view.StrategyPartyHuntButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyPartyHunt)
-			view.StrategyFarmToggleButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyFarmToggle)
-			view.StrategyHuntTokenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyHuntToken)
-			view.StrategyAvoidTokenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyAvoidToken)
-			view.StrategyCooperateTokenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyCooperateToken)
-			for index, rosterButton in ipairs(view:GetChampionsRosterButtons()) do
-				local rosterHandler = view.Handlers["roster" .. tostring(index)]
+		context.ReportPreviousButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.reportPrevious)
+		context.ReportNextButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.reportNext)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnwireHeadquartersAlliance(any contextIn, any handlersIn)
+		-- Disconnects every alliance surface button connection.
+		local context = contextIn
+		local handlers = handlersIn
+		context.CreateAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.createAlliance)
+		context.AllianceRefreshButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.allianceRefresh)
+		context.JoinAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.joinAlliance)
+		context.LeaveAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.leaveAlliance)
+		context.AttendAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.attendAlliance)
+		context.MissionAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.missionAlliance)
+		context.ShopAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.shopAlliance)
+		context.WarDispatchButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.warDispatch)
+		context.WarClaimButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.warClaim)
+		context.DonateAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.donateAlliance)
+		context.SocialOpenButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.socialOpen)
+		context.SendChatButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.sendChat)
+		context.RefreshSocialButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.refreshSocial)
+		context.SetNoticeButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.setNotice)
+		context.IdentityEmblemButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.identityEmblem)
+		context.IdentityHallButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.identityHall)
+		context.IdentityTrophyButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.identityTrophy)
+		context.IdentityMonumentButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.identityMonument)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnwireHeadquartersChampions(any contextIn, any handlersIn)
+		-- Disconnects the champions tab, league toggles, strategy buttons, and roster slots.
+		local context = contextIn
+		local handlers = handlersIn
+		context.RegisterSeasonButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.registerSeason)
+		context.ChampionsRefreshButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.championsRefresh)
+		context.MajorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.majorLeague)
+		context.MinorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.minorLeague)
+		if handlers.joinChampionsQueue ~= nil then
+			context.JoinChampionsQueueButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.joinChampionsQueue)
+			context.SubmitChampionsRoundButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.submitChampionsRound)
+			context.StrategyBossButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.strategyBoss)
+			context.StrategyMonsterHuntButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.strategyMonsterHunt)
+			context.StrategyTreasureButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.strategyTreasure)
+			context.StrategyBalanceButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.strategyBalance)
+			context.StrategyPartyHuntButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.strategyPartyHunt)
+			context.StrategyFarmToggleButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.strategyFarmToggle)
+			context.StrategyHuntTokenButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.strategyHuntToken)
+			context.StrategyAvoidTokenButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.strategyAvoidToken)
+			context.StrategyCooperateTokenButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.strategyCooperateToken)
+			for index, rosterButton in ipairs(context.GetChampionsRosterButtons()) do
+				local rosterHandler = handlers["roster" .. tostring(index)]
 				if rosterHandler ~= nil and isvalid(rosterButton) then
 					rosterButton.Entity:DisconnectEvent(ButtonClickEvent, rosterHandler)
 				end
 			end
 		end
-		self:SupportUnwireHeadquartersLeague(view)
-		if view.Handlers.settings ~= nil and isvalid(view.SettingsButton) then
-			view.SettingsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settings)
-		end
-		if view.Handlers.languageDropdown ~= nil and isvalid(view.LanguageDropdownEntity) then
-			view.LanguageDropdownEntity:DisconnectEvent(UIDropdownValueChangedEvent, view.Handlers.languageDropdown)
-		end
-		if view.Handlers.volumeSlider ~= nil and isvalid(view.VolumeSliderEntity) then
-			local sliderEntity = view.VolumeSliderEntity:GetChildByName("Slider")
-			if isvalid(sliderEntity) then
-				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.volumeSlider)
-			end
-		end
-		if view.Handlers.bgmVolumeSlider ~= nil and isvalid(view.BGMVolumeSliderEntity) then
-			local sliderEntity = view.BGMVolumeSliderEntity:GetChildByName("Slider")
-			if isvalid(sliderEntity) then
-				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.bgmVolumeSlider)
-			end
-		end
-		if view.Handlers.sfxVolumeSlider ~= nil and isvalid(view.SFXVolumeSliderEntity) then
-			local sliderEntity = view.SFXVolumeSliderEntity:GetChildByName("Slider")
-			if isvalid(sliderEntity) then
-				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.sfxVolumeSlider)
-			end
-		end
-		if view.Handlers.reducedMotion ~= nil and isvalid(view.ReducedMotionButton) then
-			view.ReducedMotionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.reducedMotion)
-		end
-		if view.Handlers.settingsBack ~= nil and isvalid(view.SettingsBackButton) then
-			view.SettingsBackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settingsBack)
-		end
-		if view.Handlers.accountCodeSelect ~= nil and isvalid(view.AccountCodeSelectButton) then
-			view.AccountCodeSelectButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.accountCodeSelect)
-		end
-		if view.Handlers.accountCodeEndEdit ~= nil and isvalid(view.AccountCodeInput) then
-			view.AccountCodeInput.Entity:DisconnectEvent(TextInputEndEditEvent, view.Handlers.accountCodeEndEdit)
-		end
-		view.Handlers = nil
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ScheduleEntryWarmup(HeadquartersUILogic view)
+	method void UnwireHeadquartersSettings(any contextIn, any handlersIn)
+		-- Disconnects the settings entry, language dropdown, audio sliders, and account-code controls.
+		local context = contextIn
+		local handlers = handlersIn
+		if handlers.settings ~= nil and isvalid(context.SettingsButton) then
+			context.SettingsButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.settings)
+		end
+		if handlers.languageDropdown ~= nil and isvalid(context.LanguageDropdownEntity) then
+			context.LanguageDropdownEntity:DisconnectEvent(UIDropdownValueChangedEvent, handlers.languageDropdown)
+		end
+		if handlers.volumeSlider ~= nil and isvalid(context.VolumeSliderEntity) then
+			local sliderEntity = context.VolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				sliderEntity:DisconnectEvent(SliderValueChangedEvent, handlers.volumeSlider)
+			end
+		end
+		if handlers.bgmVolumeSlider ~= nil and isvalid(context.BGMVolumeSliderEntity) then
+			local sliderEntity = context.BGMVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				sliderEntity:DisconnectEvent(SliderValueChangedEvent, handlers.bgmVolumeSlider)
+			end
+		end
+		if handlers.sfxVolumeSlider ~= nil and isvalid(context.SFXVolumeSliderEntity) then
+			local sliderEntity = context.SFXVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				sliderEntity:DisconnectEvent(SliderValueChangedEvent, handlers.sfxVolumeSlider)
+			end
+		end
+		if handlers.reducedMotion ~= nil and isvalid(context.ReducedMotionButton) then
+			context.ReducedMotionButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.reducedMotion)
+		end
+		if handlers.settingsBack ~= nil and isvalid(context.SettingsBackButton) then
+			context.SettingsBackButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.settingsBack)
+		end
+		if handlers.accountCodeSelect ~= nil and isvalid(context.AccountCodeSelectButton) then
+			context.AccountCodeSelectButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.accountCodeSelect)
+		end
+		if handlers.accountCodeEndEdit ~= nil and isvalid(context.AccountCodeInput) then
+			context.AccountCodeInput.Entity:DisconnectEvent(TextInputEndEditEvent, handlers.accountCodeEndEdit)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleEntryWarmup(string sessionKey)
 		-- Defer a bounded warm-up until HOME has had time to finish its transition.
-		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
-		view._T.entryWarmTimer = _TimerService:SetTimerOnce(function()
-			view._T.entryWarmTimer = 0
-			if not view.ScreenRoot.Enable or view.CurrentScreen ~= "HOME"
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local temp = context.GetTemp()
+		if (temp.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(temp.entryWarmTimer) end
+		temp.entryWarmTimer = _TimerService:SetTimerOnce(function()
+			temp.entryWarmTimer = 0
+			if not context.ScreenRoot.Enable or context.GetCurrentScreen() ~= "HOME"
 				or _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME" then return end
-			local bridge = view:GetBridge()
+			local bridge = context.GetBridge()
 			if bridge == nil then return end
 			if bridge.CachedSnapshotJson ~= "" then
 				self:WarmEntryAppearances(_HttpService:JSONDecode(bridge.CachedSnapshotJson))
 			end
 			local requestId = "entry-warm-" .. _UtilLogic:NewGuid()
-			view._T.entryWarmId = requestId
+			temp.entryWarmId = requestId
 			_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, "DISPATCH_OVERVIEW", requestId)
 			-- This background is displayed before a dungeon is selected; dungeon-specific art stays lazy.
-			if view._T.entryBackgroundReady ~= true and view._T.entryBackgroundPending ~= true then
-				view._T.entryBackgroundPending = true
+			if temp.entryBackgroundReady ~= true and temp.entryBackgroundPending ~= true then
+				temp.entryBackgroundPending = true
 				_ResourceService:PreloadAsync({ _ExpeditionDispatchBackgroundSupportLogic:GetDefaultDungeonSelectionBackgroundRuid() },
 					function(statuses)
-						view._T.entryBackgroundPending = false
-						view._T.entryBackgroundReady = statuses ~= nil and statuses[1] == PreloadResultStatus.Success
+						temp.entryBackgroundPending = false
+						temp.entryBackgroundReady = statuses ~= nil and statuses[1] == PreloadResultStatus.Success
 					end)
 			end
 		end, 0.35)

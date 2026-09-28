@@ -30,7 +30,7 @@ class StrategyPlanPayloadRegression(unittest.TestCase):
             logic:CycleHuntToken(view)
             logic:CycleAvoidToken(view)
             logic:ToggleAggressiveFarming(view)
-            assert(logic:EncodePlanJson(view) == 'encoded')
+            assert(logic:EncodePlanJson(logic:EnsureSelection(view), view.MutationDifficulty) == 'encoded')
             assert(encoded.schemaVersion == 1 and encoded.strategyId == 'TREASURE_HUNTER')
             assert(encoded.aggressiveFarming == true)
             assert(encoded.huntToken == 'B' and encoded.avoidToken == 'A')
@@ -48,7 +48,7 @@ class StrategyPlanPayloadRegression(unittest.TestCase):
                 end
             })
             local roster = {'member-a','member-b'}
-            assert(_StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(view, roster, 'match', 3) == 'encoded')
+            assert(_StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(_StrategyPlanSelectionLogic:EnsureSelection(view), roster, 'match', 3) == 'encoded')
             assert(encoded.matchId == 'match' and encoded.roundIndex == 3)
             assert(encoded.memberIds == roster and encoded.strategyId == 'BALANCE')
             assert(encoded.huntToken == '' and encoded.avoidToken == '')

@@ -2,6 +2,26 @@
 script HeadquartersEnergyPurchaseUILogic extends Logic
 	-- Product-home energy "+" button and its crystal-to-energy purchase popup.
 
+	property table RegisteredContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, any context)
+		-- Stores the facade-built context so the purchase result repaints the HUD without naming the facade.
+		if self.RegisteredContexts == nil then
+			self.RegisteredContexts = {}
+		end
+		self.RegisteredContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed context for this session, or nil before install.
+		if self.RegisteredContexts == nil then
+			return nil
+		end
+		return self.RegisteredContexts[sessionKey or ""]
+	end
+
 	property ButtonComponent HudPlusButton = "c1840e22-8306-498d-835b-ed12e5ca1a61"
 
 	property Entity PopupRoot = "dca5a693-0173-4fcd-8268-da4f81889448"
@@ -227,7 +247,10 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		local hud = result ~= nil and result.hud or nil
 		if type(hud) == "table" then
 			self:ApplyRule(hud.energyPurchase)
-			_HeadquartersUILogic:ApplyResourceHud(hud.gold, hud.energy, hud.wallet)
+			local context = self:GetContext("default")
+			if context ~= nil then
+				context.ApplyResourceHud(hud.gold, hud.energy, hud.wallet)
+			end
 		end
 		log("DE-UI ENERGY_PURCHASE_RESULT ok=" .. tostring(envelope.ok == true) .. " code=" .. tostring(envelope.code)
 			.. " granted=" .. tostring(result ~= nil and result.granted or 0) .. " energy=" .. tostring(self.EnergyCurrent)

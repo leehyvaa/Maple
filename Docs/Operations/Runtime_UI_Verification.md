@@ -72,10 +72,10 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 ## 1. 왜 `Open()` 직접 호출이 화면을 안 바꾸나
 
 실제 버튼 핸들러는 `Open()`을 부르지 않는다. `Navigate`를 부른다
-(`HeadquartersLifecycleSupportLogic.mlua:69`):
+(`HeadquartersLifecycleSupportLogic.mlua:75`, 본부 컨텍스트 경유):
 
 ```lua
-view.ScreenRoot.Enable = false
+context.ScreenRoot.Enable = false
 _UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
 ```
 

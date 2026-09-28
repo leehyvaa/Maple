@@ -1,12 +1,32 @@
 @Logic
 script HeadquartersExplorationEntryLogic extends Logic
 
+	property table RegisteredContexts = nil
+
 	property table Overview = {}
 	property table Run = nil
 	property table Job = nil
 	property string Phase = "IDLE"
 	property string RequestId = ""
 	property integer TimeoutId = 0
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, any context)
+		-- Stores the facade-built context so the entry flow reads HOME state without naming the facade.
+		if self.RegisteredContexts == nil then
+			self.RegisteredContexts = {}
+		end
+		self.RegisteredContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed context for this session, or nil before install.
+		if self.RegisteredContexts == nil then
+			return nil
+		end
+		return self.RegisteredContexts[sessionKey or ""]
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -18,9 +38,11 @@ script HeadquartersExplorationEntryLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean IsHome()
 		-- Rejects stale callbacks after navigation to another screen.
+		local context = self:GetContext("default")
+		if context == nil then return false end
 		return _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
-			and _HeadquartersUILogic.CurrentScreen == "HOME"
-			and _HeadquartersUILogic.ScreenRoot.Enable
+			and context.GetCurrentScreen() == "HOME"
+			and context.ScreenRoot.Enable
 	end
 
 	@ExecSpace("ClientOnly")
@@ -47,15 +69,18 @@ script HeadquartersExplorationEntryLogic extends Logic
 	method void BeginEntry()
 		-- Reads authoritative state once so a leftover slot is closed before a new exploration.
 		if not self:IsHome() or self.Phase ~= "IDLE" then return end
-		local bridge = _HeadquartersUILogic:GetBridge()
+		local context = self:GetContext("default")
+		if context == nil then self:Fail("LOAD_NOT_READY") return end
+		local bridge = context.GetBridge()
 		if bridge == nil then self:Fail("LOAD_NOT_READY") return end
-		if (_HeadquartersUILogic._T.entryWarmTimer or 0) > 0 then
-			_TimerService:ClearTimer(_HeadquartersUILogic._T.entryWarmTimer)
+		local temp = context.GetTemp()
+		if (temp.entryWarmTimer or 0) > 0 then
+			_TimerService:ClearTimer(temp.entryWarmTimer)
 		end
-		_HeadquartersUILogic._T.entryWarmTimer = 0
-		_HeadquartersUILogic._T.entryWarmId = ""
+		temp.entryWarmTimer = 0
+		temp.entryWarmId = ""
 		self:BeginRequest("READ")
-		_HeadquartersUILogic.ManualButton.Enable = false
+		context.ManualButton.Enable = false
 		_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_OVERVIEW", self.RequestId)
 	end
 
@@ -101,7 +126,8 @@ script HeadquartersExplorationEntryLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void EndExploration()
 		-- Settles, acknowledges or abandons the leftover exploration, then verifies the slot is free.
-		local bridge = _HeadquartersUILogic:GetBridge()
+		local context = self:GetContext("default")
+		local bridge = context ~= nil and context.GetBridge() or nil
 		if bridge == nil then self:Fail("LOAD_NOT_READY") return end
 		if self.Run ~= nil then
 			local active = self.Overview.activeRun or {}
@@ -158,7 +184,8 @@ script HeadquartersExplorationEntryLogic extends Logic
 		self.Overview = {}
 		self.Run = nil
 		self.Job = nil
-		if isvalid(_HeadquartersUILogic.ManualButton) then _HeadquartersUILogic.ManualButton.Enable = true end
+		local context = self:GetContext("default")
+		if context ~= nil and isvalid(context.ManualButton) then context.ManualButton.Enable = true end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -187,7 +214,8 @@ script HeadquartersExplorationEntryLogic extends Logic
 			self:CompleteExit()
 			return
 		end
-		local bridge = _HeadquartersUILogic:GetBridge()
+		local context = self:GetContext("default")
+		local bridge = context ~= nil and context.GetBridge() or nil
 		if bridge == nil then self:Fail("LOAD_NOT_READY") return end
 		self:BeginRequest("VERIFY")
 		_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_OVERVIEW", self.RequestId)
