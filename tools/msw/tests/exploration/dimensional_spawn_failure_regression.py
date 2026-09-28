@@ -268,7 +268,7 @@ _ManualExplorationPartyDomainLogic.ExpireRivalIntel=function() end
 _ManualExplorationPartyDomainLogic.ApplyExhaustionIfNeeded=function() end
 _ManualExplorationEncounterDomainLogic={UpdateAlliances=function() end}
 _ManualExplorationNodeFunctionLedgerSupportLogic.SupportClearDeferredNodeFunction=function() end
-_ExplorationResourceDeltaDomainLogic={ExpireMobility=function() end,CaptureReplay=function() return {} end}
+_ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(_,_,r) return r end,ExpireMobility=function() end,CaptureReplay=function() return {} end}
 _ManualExplorationEnvironmentDomainLogic.UpdateDungeonGlobalClocks=function() return {ok=true,timeout=false} end
 _ManualExplorationEnvironmentDomainLogic.UpdateEarthquake=function() end
 _ManualExplorationEnvironmentDomainLogic.UpdateFog=function() end

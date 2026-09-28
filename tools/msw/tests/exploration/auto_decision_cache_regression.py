@@ -71,7 +71,7 @@ def build_harness():
     _RivalEncounterPolicyLogic.EstimateLegalWin=function()return {known=false} end
     _DimensionalInvasionDomainLogic={IsEroded=function()return false end}
     _ManualExplorationEnvironmentDomainLogic={ResolveMoveDestination=function(_,r,p,n)return n end}
-    _ExplorationResourceDeltaDomainLogic={SetSupply=function(_,p,v)p.supply=v end}
+    _ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(self,p,r) if type(r)=='table' and r.supplyAfter~=nil then self:SetSupply(p,r.supplyAfter) end return r end,SetSupply=function(_,p,v)p.supply=v end}
     _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(_,r,p)return p.partyId==r.playerPartyId end}
     _ManualExplorationPartyDomainLogic.RecordPartyTrace=function()end
     -- Departure dispatch is actual code; trace persistence remains the existing trace port.

@@ -81,7 +81,7 @@ def footprint_harness():
         _DungeonExplorationRulesLogic.GetTraceDurationForTheme=function() return 5 end
         _DungeonExplorationRulesLogic.GetMoveSupplyCost=function() return 1 end
         _DungeonExplorationRulesLogic.GetRetreatSupplyCost=function() return 1 end
-        _ExplorationResourceDeltaDomainLogic={SetSupply=function(self,party,value) party.supply=value end}
+        _ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(self,p,r) if type(r)=='table' and r.supplyAfter~=nil then self:SetSupply(p,r.supplyAfter) end return r end,SetSupply=function(self,party,value) party.supply=value end}
         _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(self,run,party) return run.playerPartyId==party.partyId end}
         _ManualExplorationNodeDomainLogic={HandleNode=function() return 'NONE' end}
         _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function(self,run,party)

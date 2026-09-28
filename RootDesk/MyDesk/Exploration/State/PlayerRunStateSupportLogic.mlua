@@ -765,8 +765,8 @@ script PlayerRunStateSupportLogic extends Logic
 				resolutionRuleVersion = replay.simRuleVersion or "",
 				endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
 			data.run.winner = replay.winner
-			local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
-				playerParty, data.run.dungeonTheme or "", "COMBAT_END")
+			local themeResult = _ExplorationResourceDeltaDomainLogic:ApplyThemeActionResult(playerParty, _DungeonExplorationRulesLogic:ApplyThemeAction(
+				playerParty, data.run.dungeonTheme or "", "COMBAT_END"))
 			if type(themeResult) == "table" and themeResult.ok == false then return { ok = false, code = themeResult.code, version = data.version } end
 		end
 		if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
@@ -971,7 +971,7 @@ script PlayerRunStateSupportLogic extends Logic
 		if not hpResult.ok then return hpResult end
 		transactionRun.combat = { status = "COMPLETE", winner = replay.winner, resolutionMode = replay.resolutionMode or "HEADLESS_FULL", resolutionRuleVersion = replay.simRuleVersion or "", endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
 		transactionRun.winner = replay.winner
-		local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, transactionRun.dungeonTheme or "", "COMBAT_END")
+		local themeResult = _ExplorationResourceDeltaDomainLogic:ApplyThemeActionResult(playerParty, _DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, transactionRun.dungeonTheme or "", "COMBAT_END"))
 		if type(themeResult) == "table" and themeResult.ok == false then return themeResult end
 		local policyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manual)
 		if not policyResult.ok then return policyResult end

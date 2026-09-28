@@ -190,7 +190,7 @@ class SharedBossClockAndRewardRegression(unittest.TestCase):
             _ExplorationRuleCatalogLogic = { GetInteger = function() return 100 end }
             _ManualExplorationEnvironmentDomainLogic = { UpdateDungeonGlobalClocks = function() return {} end }
             _ManualExplorationPartyDomainLogic = { IsGaugeFrozen = function() return false end }
-            _ExplorationResourceDeltaDomainLogic = { ExpireMobility = function() end }
+            _ExplorationResourceDeltaDomainLogic = {ApplyThemeActionResult=function(_,_,r) return r end,  ExpireMobility = function() end }
             _DimensionalInvasionDomainLogic = { Advance = function() return { ok = true } end }
             run = makeRun()
             run.partyOrder = {}
@@ -541,7 +541,7 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
                 return {}
             end }
             _ManualExplorationPartyDomainLogic = { IsGaugeFrozen = function() return false end }
-            _ExplorationResourceDeltaDomainLogic = { ExpireMobility = function() end }
+            _ExplorationResourceDeltaDomainLogic = {ApplyThemeActionResult=function(_,_,r) return r end,  ExpireMobility = function() end }
             _DimensionalInvasionDomainLogic = { Advance = function() return { ok = true } end }
             run = makeRun()
             run.partyOrder = {}

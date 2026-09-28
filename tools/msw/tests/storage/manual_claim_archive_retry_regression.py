@@ -29,7 +29,7 @@ SELECTIONS = {
     "RunHistoryComponent": {"GetData", "RestorePayload", "ReplaceData", "BuildBoundedPayload", "CreateWorkingCopy"},
     "OperatorRestrictionLogic": {"Check"},
     "PlayerSaveCoordinatorComponent": {"RunAccountOperation"},
-    "ManualExplorationProjectionPolicyLogic": {"ProjectClientManual"},
+    "PlayerRunStateClientProjectionSupportLogic": {"ProjectClientManual"},
     "ExpeditionPresentationSupportLogic": {"SupportApplyExpeditionRequestEnvelope"},
     "ExpeditionPresentationViewRegistryLogic": {"RegisterView", "GetRegisteredView"},
     "UIPresentationBridgeSupportLogic": {"Publish", "RememberSnapshot", "DecodeObject"},
@@ -61,8 +61,8 @@ _PlayerResourceSupportLogic.SupportAddWalletOnce=function() return {ok=true} end
 _PlayerResourceSupportLogic.SupportAddGoldOnce=function() return {ok=true} end
 _EquipmentCatalogLogic={Get=function(_,id) return id=='fixture-equipment' and {templateId=id} or nil end,
  BuildInventoryItem=function(_,id,template) return {itemInstanceId=id,templateId=template,kind='EQUIPMENT'} end}
-_ManualExplorationProjectionPolicyLogic.BuildClientPartyProjection=function() return {schemaVersion=1} end
-_ManualExplorationProjectionPolicyLogic.BuildClientGraphProjection=function() return {graph={schemaVersion=1}} end
+_PlayerRunStateClientProjectionSupportLogic.BuildClientPartyProjection=function() return {schemaVersion=1} end
+_PlayerRunStateClientProjectionSupportLogic.BuildClientGraphProjection=function() return {graph={schemaVersion=1}} end
 _ManualExplorationProjectionPolicyLogic.ProjectClientCombatDefeat=function() return {schemaVersion=1} end
 _ExplorationRunQueryLogic.BuildAvailableMoves=function() return {} end
 _PlayerRunStateClientProjectionSupportLogic.ProjectClientNodeStates=function() return {schemaVersion=1} end

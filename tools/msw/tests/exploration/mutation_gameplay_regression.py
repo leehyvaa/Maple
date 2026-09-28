@@ -279,7 +279,7 @@ class MutationGameplayRegression(unittest.TestCase):
                 BuildPartyHpDeltaPlan=function(_,party,delta)capturedHpDelta=delta;return {ok=true} end,
                 CommitPartyHpDeltaPlan=function()return {ok=true} end,
             }
-            _ExplorationResourceDeltaDomainLogic={SetSupply=function(_,party,value)party.supply=value end}
+            _ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(self,p,r) if type(r)=='table' and r.supplyAfter~=nil then self:SetSupply(p,r.supplyAfter) end return r end,SetSupply=function(_,party,value)party.supply=value end}
             fallbackParty={supply=10}
             fallback=_ManualExplorationActivityDomainLogic:SupportResolveMiniGameTrapFailure(
                 trapRun,fallbackParty,{trapId='fallback'}, {})

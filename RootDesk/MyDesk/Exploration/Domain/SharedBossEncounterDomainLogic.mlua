@@ -5,6 +5,13 @@ script SharedBossEncounterDomainLogic extends Logic
 
 	property integer MaxSlots = 3
 
+	method any GridCellResolver()
+		-- Resolves placement-grid geometry for the shared-boss placement policy, which must not name the grid.
+		-- A missing grid keeps the previous behavior of leaving judgment cells without grid coordinates.
+		if _PlacementCombatGridLogic == nil then return nil end
+		return function(cell) return _PlacementCombatGridLogic:Cell(cell) end
+	end
+
 	method boolean IsEnabled(table run)
 		-- New runs opt in by frozen rules. Older runs keep their saved boss session.
 		return run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == self.Mode
@@ -180,7 +187,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			uniqueTimedBonuses = {},
 			monsterId = encounter.monsterId
 		}
-		_SharedBossCombatPolicyLogic:PlaceUnit(boss, 0, 1, nil)
+		_SharedBossCombatPolicyLogic:PlaceUnit(boss, 0, 1, self:GridCellResolver())
 		return {
 			units = { boss },
 			cues = {},
@@ -367,9 +374,9 @@ script SharedBossEncounterDomainLogic extends Logic
 				unit.id = info.participationId .. ":" .. tostring(memberIndex)
 				unit.joinOrder = info.joinOrder
 				unit.spawnTick = encounter.runtime.currentTick or 0
-				_SharedBossCombatPolicyLogic:PlaceUnit(unit, info.slotId, memberIndex, nil)
+				_SharedBossCombatPolicyLogic:PlaceUnit(unit, info.slotId, memberIndex, self:GridCellResolver())
 			elseif unit.boss == true then
-				_SharedBossCombatPolicyLogic:PlaceUnit(unit, 0, 1, nil)
+				_SharedBossCombatPolicyLogic:PlaceUnit(unit, 0, 1, self:GridCellResolver())
 			end
 		end
 	end
@@ -426,7 +433,7 @@ script SharedBossEncounterDomainLogic extends Logic
 				unit.bossThreatUnitId = encounter.bossUnitId or encounter.bossInstanceId
 				unit.contributionLedger = nil
 				unit.bossThreatUnit = nil
-				_SharedBossCombatPolicyLogic:PlaceUnit(unit, info.slotId, memberIndex, nil)
+				_SharedBossCombatPolicyLogic:PlaceUnit(unit, info.slotId, memberIndex, self:GridCellResolver())
 				table.insert(runtime.units, unit)
 				if _HeadlessCombatLogic ~= nil then
 					_HeadlessCombatLogic:EmitBattleSpawnCues({ unit }, runtime.cues)

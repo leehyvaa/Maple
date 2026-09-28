@@ -41,10 +41,7 @@ class ManualCommandResponseRegression(unittest.TestCase):
         cls.h.load_class("ManualProgressionCargoSupportLogic")
         cls.h.classes.pop("PlayerClientSnapshotProjectorLogic", None)
         cls.h.load_class("PlayerClientSnapshotProjectorLogic", {"BuildManualRunDetailJson"})
-        cls.h.load_class("ManualExplorationProjectionPolicyLogic", {
-            "ProjectClientManual", "ProjectClientCombatDefeat", "BuildClientPartyProjection",
-            "BuildClientGraphProjection",
-        })
+        cls.h.load_class("ManualExplorationProjectionPolicyLogic", {"ProjectClientCombatDefeat"})
 
     def setUp(self):
         self.lua.execute("""

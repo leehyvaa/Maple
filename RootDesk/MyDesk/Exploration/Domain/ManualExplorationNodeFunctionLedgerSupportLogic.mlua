@@ -49,6 +49,13 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsHiddenAltarSpent(table run)
+		-- Same spent rule as HiddenBossAltarDomainLogic:IsSpent, read from the run so this ledger never names the altar domain.
+		local hidden = run.environment ~= nil and run.environment.hiddenBoss or {}
+		return (hidden.summonDueTick or 0) > 0 or hidden.active == true or hidden.defeated == true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetNodeFunctionStatus(table run, table party, string nodeId)
 		-- Single authoritative node-function availability check shared by HandleNode, command
 		-- validation, the scheduler, AUTO, and the client DTO. Returns scope GLOBAL for
@@ -64,7 +71,7 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 			status.kind = "ALTAR"
 			status.scope = "GLOBAL"
 			status.applicable = true
-			status.available = not _HiddenBossAltarDomainLogic:IsSpent(run)
+			status.available = not self:IsHiddenAltarSpent(run)
 			status.permanentlyUnavailable = not status.available
 			status.statusCode = status.available and "AVAILABLE" or "NODE_CONSUMED"
 			return status

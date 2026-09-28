@@ -1255,10 +1255,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             Result = function(self, v) return v end,
             Failure = function(self, code, key, version) return {ok = false, code = code, version = version} end
         }
-        _ManualExplorationProjectionPolicyLogic = {
-            ProjectClientManual = function(self, m) return m end
-        }
         _PlayerRunStateClientProjectionSupportLogic = {
+            ProjectClientManual = function(self, m) return m end,
             CopyClientSafe = function(self, v) return v end,
             CopyClientSafeList = function(self, v) return v or {} end
         }

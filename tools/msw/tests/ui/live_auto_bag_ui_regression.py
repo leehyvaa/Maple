@@ -52,13 +52,13 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 "ProjectClientEncounter",
                 "ProjectClientDiscoveredNodeTypes",
                 "ProjectClientTraceIntel",
+                "ProjectClientManual",
+                "BuildClientPartyProjection",
             },
         )
         cls.projection_policy = cls.h.load_class(
             "ManualExplorationProjectionPolicyLogic",
             {
-                "ProjectClientManual",
-                "BuildClientPartyProjection",
                 "SupportClearInventoryGrid",
                 "SupportApplyInventoryCell",
                 "SupportWireInventoryGrid",
@@ -210,7 +210,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             _ManualExplorationProjectionPolicyLogic.ProjectClientCombatDefeat = function()
                 return { schemaVersion = 2, latest = { plunder = {} }, injuryCauses = {} }
             end
-            _ManualExplorationProjectionPolicyLogic.BuildClientGraphProjection = function()
+            _PlayerRunStateClientProjectionSupportLogic.BuildClientGraphProjection = function()
                 return { graph = { schemaVersion = 1, presentationNodes = {}, presentationEdges = {} } }
             end
             _PlayerRunStateClientProjectionSupportLogic.BuildPlayerMemberHud = function()

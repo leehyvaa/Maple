@@ -283,6 +283,7 @@ def setup_harness_environment(writer_enabled: bool, recorder: StorageRecorder):
         _HeadlessCombatLogic = { IsReady = true }
 
         _PlayerRunStateClientProjectionSupportLogic = {
+            ProjectClientManual = function(self, manual) return manual end,
             CopyClientSafe = function(self, v) return v end,
             CopyClientSafeList = function(self, list) return list or {} end
         }
@@ -349,10 +350,6 @@ def setup_harness_environment(writer_enabled: bool, recorder: StorageRecorder):
                 if key == 'AUTO_NO_PROGRESS_REPEAT_LIMIT' then return 10 end
                 return 10
             end
-        }
-
-        _ManualExplorationProjectionPolicyLogic = {
-            ProjectClientManual = function(self, manual) return manual end
         }
 
         _LeagueApplicationSupportLogic = {

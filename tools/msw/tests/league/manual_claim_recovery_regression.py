@@ -65,7 +65,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             _LeagueTicketPolicyLogic = {NormalizeTicketState=function(self,state) return state end}
             _ResourceEconomyCatalogLogic = {GetSettlementNumber=function() return 64 end}
             _ExplorationRunQueryLogic = {IsPlayerTerminalForSettlement=function() return true end}
-            _ManualExplorationProjectionPolicyLogic = {ProjectClientManual=function() return nil end}
+            _PlayerRunStateClientProjectionSupportLogic.ProjectClientManual = function() return nil end
             _ExplorationSettlementApplicationLogic.SaveManualReplayArchive =
                 function() return {ok=true, storageKey='replay-test'} end
             _ExplorationSettlementApplicationLogic.ApplyManualCharacterMeta = function() return false end

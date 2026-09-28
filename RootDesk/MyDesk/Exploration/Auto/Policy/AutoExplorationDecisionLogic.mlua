@@ -907,7 +907,7 @@ script AutoExplorationDecisionLogic extends Logic
 				cost = target.path.cost, forcedPriority = forced.reason, topCandidates = traceCandidates,
 				components = evaluated.components }
 		end
-		local altar = _HiddenBossAltarDomainLogic:ChooseAltarGoal(run, party)
+		local altar = self:ChooseAltarGoal(run, party)
 		if altar ~= nil then return altar end
 		local ordered = self:OrderTargetCandidatesLimited(self:CollectTargetCandidates(run, party, directive),
 			_AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_TOP_CANDIDATE_COUNT"))
@@ -1058,7 +1058,7 @@ script AutoExplorationDecisionLogic extends Logic
 			maxVisits = 32
 		end
 		local choice = self:BtVisit(party, maxVisits) and self:BtForcedSurvival(run, party, plan) or nil
-		if choice == nil then choice = _HiddenBossAltarDomainLogic:ChooseAltarGoal(run, party) end
+		if choice == nil then choice = self:ChooseAltarGoal(run, party) end
 		local forcedDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtPartyListOverlays(run, party, plan) or nil
@@ -1858,6 +1858,16 @@ script AutoExplorationDecisionLogic extends Logic
 			return nil
 		end
 		return self:BtMoveToward(run, party, bestId, "RECOVERY_MOVE")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChooseAltarGoal(table run, table party)
+		-- Applies the altar domain's goal: a distant altar becomes one adjacent MOVE_PARTY hop.
+		local goal = _HiddenBossAltarDomainLogic:ChooseAltarGoal(run, party)
+		if goal ~= nil and goal.moveToward == true then
+			return self:BtMoveToward(run, party, goal.targetNodeId, goal.reason)
+		end
+		return goal
 	end
 
 	@ExecSpace("ServerOnly")

@@ -1718,7 +1718,7 @@ def _run_ephemeral_manual(case: Any, dispatch: dict[str, Any], *, max_commands: 
             local run=runtime.run
             local manual=type(run.manual)=='table' and run.manual or nil
             if manual==nil then return nil end
-            local view=_ManualExplorationProjectionPolicyLogic:ProjectClientManual(manual)
+            local view=_PlayerRunStateClientProjectionSupportLogic:ProjectClientManual(manual)
             if view==nil then return nil end
             if type(manual.preparedCombat)=='table' then
                 return 'START_COMBAT', stage3ManualPlacement()

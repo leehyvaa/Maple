@@ -21,6 +21,15 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyThemeActionResult(table party, table themeResult)
+		-- Records the post-combat supply a theme action computed (rules return values; this domain applies them).
+		if type(themeResult) == "table" and themeResult.supplyAfter ~= nil then
+			self:SetSupply(party, themeResult.supplyAfter)
+		end
+		return themeResult
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetMobilityBonus(table party)
 		-- Run-scoped modifiers are additive; individual temporary grants expire independently.
 		local bonus = 0

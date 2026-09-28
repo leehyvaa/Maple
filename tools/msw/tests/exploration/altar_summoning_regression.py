@@ -21,10 +21,11 @@ class AltarRegression(unittest.TestCase):
             "DeterministicRandomLogic": None,
             "ManualExplorationRunDomainLogic": {"AdvanceDungeonTick"},
             "ManualExplorationActivityDomainLogic": {"BroadcastWorldNotification", "ResolveEventActivity", "ApplyRivalPlunderPlan"},
+            "DungeonEventLogic": {"BroadcastWorldNotification"},
             "ManualExplorationRivalPlunderPolicyLogic": {"GetRivalPlunderOutcome", "MarkRivalPlunderApplied", "ValidateRivalPlunderRetry"},
             "AsyncSnapshotLogic": {"CopyValue"},
             "MasterDataValueLogic": {"CopyValue"},
-            "ManualExplorationNodeFunctionLedgerSupportLogic": {"SupportClearDeferredNodeFunction", "GetNodeFunctionStatus"},
+            "ManualExplorationNodeFunctionLedgerSupportLogic": {"SupportClearDeferredNodeFunction", "GetNodeFunctionStatus", "IsHiddenAltarSpent"},
             "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint"},
         }.items():
             self.h.load_class(name, methods)
@@ -137,7 +138,7 @@ class AltarRegression(unittest.TestCase):
         give('luminous_bloom_forest',1);give('resentment_crystal',5)
         party.nodeId='M'
         local goal=altar:ChooseAltarGoal(run,party)
-        assert(goal.command=='MOVE_PARTY' and goal.targetNodeId=='A')
+        assert(goal.moveToward==true and goal.targetNodeId=='A' and goal.reason=='ALTAR_OFFERING')
         party.nodeId='A'
         assert(altar:ChooseAltarGoal(run,party).command=='USE_NODE')
         altar:OpenAltar(run,party,run.frozenNodeLayout.A)
@@ -180,7 +181,7 @@ _ExplorationRunQueryLogic={GetNodeForRun=function(self,r,id) return r.frozenNode
 _DungeonContentRepositoryLogic={GetDungeonHiddenBossPool=function() return {{monsterId='ancient-fixture',weight=1,mobility=5}} end}
 _ManualExplorationEnvironmentDomainLogic={UpdateDungeonGlobalClocks=function() return {timeout=false} end}
 _ManualExplorationPartyDomainLogic={IsGaugeFrozen=function() return false end}
-_ExplorationResourceDeltaDomainLogic={ExpireMobility=function() end,SetSupply=function(self,p,n)p.supply=n end}
+_ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(self,p,r) if type(r)=='table' and r.supplyAfter~=nil then self:SetSupply(p,r.supplyAfter) end return r end,ExpireMobility=function() end,SetSupply=function(self,p,n)p.supply=n end}
 _DimensionalInvasionDomainLogic={Advance=function() return {ok=true} end}
 _ManualExplorationActivitySupportLogic={ValidateRivalPlunderTransfer=function()return {ok=true,orderedIds={},treasureKey=false}end}
 _ManualRewardSummaryDomainLogic={GetOrderedResourceIds=function()return {}end}

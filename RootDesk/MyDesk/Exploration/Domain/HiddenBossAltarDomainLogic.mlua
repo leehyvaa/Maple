@@ -154,7 +154,7 @@ script HiddenBossAltarDomainLogic extends Logic
 		hidden.encounterState = "SUMMONING"
 		party.pendingActivity = { kind = "NONE" }
 		party.lastEventResult = nil
-		_ManualExplorationActivityDomainLogic:BroadcastWorldNotification(run, "event.altar.summoning")
+		_DungeonEventLogic:BroadcastWorldNotification(run, "event.altar.summoning")
 		log("DE-ALTAR OFFERED party=" .. tostring(party.partyId) .. " item=" .. itemId
 			.. " quantity=" .. tostring(required) .. " dueTick=" .. tostring(hidden.summonDueTick))
 		return { ok = true, code = "OK", stopReason = "NONE", resolution = { ok = true, summoned = true } }
@@ -172,7 +172,7 @@ script HiddenBossAltarDomainLogic extends Logic
 		hidden.encounterState = "AWAKENED"
 		hidden.activatedTurn = run.turn or 0
 		hidden.spawnFlashTick = run.elapsedTicks or 0
-		_ManualExplorationActivityDomainLogic:BroadcastWorldNotification(run, "event.altar.awakened")
+		_DungeonEventLogic:BroadcastWorldNotification(run, "event.altar.awakened")
 		log("DE-ALTAR SUMMONED node=" .. nodeId .. " tick=" .. tostring(run.elapsedTicks)
 			.. " dueTick=" .. tostring(hidden.summonDueTick))
 		for _, partyId in ipairs(run.partyOrder or {}) do
@@ -189,7 +189,8 @@ script HiddenBossAltarDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ChooseAltarGoal(table run, table party)
-		-- A flower-bearing expedition seeks the altar through the existing legal route finder.
+		-- A flower-bearing expedition seeks the altar; away from it the goal names the target and the
+		-- auto decision turns it into one legal hop, so this domain never calls the decision above it.
 		local state = self:OfferingState(run, party)
 		if not state.flowerEnabled and not state.crystalEnabled then return nil end
 		local altarId = self:GetAltarNodeId(run)
@@ -198,6 +199,6 @@ script HiddenBossAltarDomainLogic extends Logic
 			return { status = "SUCCESS", command = "USE_NODE", argument = "", nodeId = altarId,
 				targetNodeId = altarId, reason = "ALTAR_OFFERING" }
 		end
-		return _AutoExplorationDecisionLogic:BtMoveToward(run, party, altarId, "ALTAR_OFFERING")
+		return { moveToward = true, targetNodeId = altarId, reason = "ALTAR_OFFERING" }
 	end
 end

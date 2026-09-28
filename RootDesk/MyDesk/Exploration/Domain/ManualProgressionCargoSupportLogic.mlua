@@ -20,7 +20,9 @@ script ManualProgressionCargoSupportLogic extends Logic
 				table.insert(rows, row); byKey[row.bagKey] = row
 			end
 		end
-		if _TreasureChestDomainLogic:HasKey(party) then
+		-- Same held-and-unspent rule as TreasureChestDomainLogic:HasKey; read directly so the bag never names the chest domain.
+		local treasureKey = party ~= nil and party.treasureKey or nil
+		if treasureKey ~= nil and treasureKey.held == true and treasureKey.spent ~= true then
 			local row = { bagKey = "R:treasure_key", resourceId = "treasure_key", quantity = 1, runScoped = true }
 			table.insert(rows, row); byKey[row.bagKey] = row
 		end

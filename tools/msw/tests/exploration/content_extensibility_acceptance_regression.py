@@ -291,7 +291,7 @@ class Acceptance(unittest.TestCase):
                     MANUAL_EVENT_INVESTIGATE_TRACE_GAIN=1}
                 return values[key] or 1
             end}
-            _ExplorationResourceDeltaDomainLogic={SetSupply=function(self,party,value) party.supply=value end}
+            _ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(self,p,r) if type(r)=='table' and r.supplyAfter~=nil then self:SetSupply(p,r.supplyAfter) end return r end,SetSupply=function(self,party,value) party.supply=value end}
             _ManualRewardSummaryDomainLogic={CaptureParty=function() return {} end}
             _DungeonContentRepositoryLogic={GetEventDefinition=function() return nil end}
             _MasterDataValueLogic={CopyValue=function(self,value) return _HttpService:JSONDecode(_HttpService:JSONEncode(value)) end}
