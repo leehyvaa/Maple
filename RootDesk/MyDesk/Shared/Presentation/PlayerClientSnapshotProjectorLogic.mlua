@@ -55,9 +55,13 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildExpeditionHeader(Entity owner)
-		---@type PlayerDBManagerComponent
-		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-		return manager ~= nil and manager:BuildExpeditionHeader() or nil
+		-- Reads account-owned expedition state for the public DTO.
+		---@type PlayerCoreDataComponent
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		if core == nil then return nil end
+		local profile = _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile())
+		profile.progression = core:GetExpeditionProgression()
+		return profile
 	end
 
 	@ExecSpace("ServerOnly")
@@ -478,83 +482,30 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string BuildCachedClientSnapshotJson(PlayerDBManagerComponent manager)
-		-- Reuses the full client projection until a contributing aggregate version changes.
-		local signature = self:BuildClientProjectionSignature(manager)
-		if signature ~= "" and signature == manager.ClientProjectionCacheSignature
-			and manager.ClientProjectionCacheJson ~= "" then
-			return manager.ClientProjectionCacheJson
-		end
-		local payloadJson = self:BuildJson(manager.Entity, false)
-		if payloadJson ~= "" then
-			manager.ClientProjectionCacheSignature = signature
-			manager.ClientProjectionCacheJson = payloadJson
-		end
-		return payloadJson
-	end
-
-	@ExecSpace("ServerOnly")
-	method string BuildCachedBootstrapClientSnapshotJson(PlayerDBManagerComponent manager)
-		-- Caches the bootstrap-safe projection separately from the normal client snapshot.
-		local signature = self:BuildClientProjectionSignature(manager)
-		if signature ~= "" and signature == manager.BootstrapProjectionCacheSignature
-			and manager.BootstrapProjectionCacheJson ~= "" then
-			return manager.BootstrapProjectionCacheJson
-		end
-		local payloadJson = self:BuildJson(manager.Entity, true)
-		if payloadJson ~= "" then
-			manager.BootstrapProjectionCacheSignature = signature
-			manager.BootstrapProjectionCacheJson = payloadJson
-		end
-		return payloadJson
-	end
-
-	@ExecSpace("ServerOnly")
-	method string BuildCachedRunHistoryJson(PlayerDBManagerComponent manager)
-		-- Caches the client-safe run history projection by its aggregate dataVersion.
-		local component = manager.Entity:GetComponent("script.RunHistoryComponent")
+	method string BuildRunHistoryProjectionSignature(Entity owner)
+		-- Cache key of the client-safe run history projection: the aggregate dataVersion.
+		local component = owner:GetComponent("script.RunHistoryComponent")
 		local data = component ~= nil and component:GetData() or nil
-		local signature = data ~= nil and tostring(data.dataVersion or 0) or ""
-		if signature ~= "" and signature == manager.RunHistoryProjectionCacheSignature
-			and manager.RunHistoryProjectionCacheJson ~= "" then
-			return manager.RunHistoryProjectionCacheJson
-		end
-		local payloadJson = self:BuildRunHistoryJson(manager.Entity)
-		if payloadJson ~= "" then
-			manager.RunHistoryProjectionCacheSignature = signature
-			manager.RunHistoryProjectionCacheJson = payloadJson
-		end
-		return payloadJson
+		return data ~= nil and tostring(data.dataVersion or 0) or ""
 	end
 
 	@ExecSpace("ServerOnly")
-	method string BuildCachedManualRunDetailJson(PlayerDBManagerComponent manager)
-		-- Caches manual-run detail by both aggregate dataVersion and run version.
-		local component = manager.Entity:GetComponent("script.PlayerRunStateComponent")
+	method string BuildManualRunProjectionSignature(Entity owner)
+		-- Cache key of the manual-run detail projection: aggregate dataVersion and run version.
+		local component = owner:GetComponent("script.PlayerRunStateComponent")
 		local data = component ~= nil and component:GetData() or nil
-		local signature = data ~= nil
-			and (tostring(data.dataVersion or 0) .. ":" .. tostring(data.version or 0)) or ""
-		if signature ~= "" and signature == manager.ManualRunProjectionCacheSignature
-			and manager.ManualRunProjectionCacheJson ~= "" then
-			return manager.ManualRunProjectionCacheJson
-		end
-		local payloadJson = self:BuildManualRunDetailJson(manager.Entity)
-		if payloadJson ~= "" then
-			manager.ManualRunProjectionCacheSignature = signature
-			manager.ManualRunProjectionCacheJson = payloadJson
-		end
-		return payloadJson
+		return data ~= nil and (tostring(data.dataVersion or 0) .. ":" .. tostring(data.version or 0)) or ""
 	end
 
 	@ExecSpace("ServerOnly")
-	method string BuildClientProjectionSignature(PlayerDBManagerComponent manager)
+	method string BuildClientProjectionSignature(Entity owner)
 		-- Combines public aggregate versions into the cache key for the full client projection.
 		local componentNames = { "script.CharacterDataComponent", "script.SquadDataComponent",
 			"script.PlayerRunStateComponent", "script.PlayerResourceComponent",
 			"script.PlayerInventoryComponent", "script.PendingJobComponent", "script.PlayerCoreDataComponent" }
 		local parts = {}
 		for _, componentName in ipairs(componentNames) do
-			local component = manager.Entity:GetComponent(componentName)
+			local component = owner:GetComponent(componentName)
 			local data = component ~= nil and component:GetData() or nil
 			if data == nil then
 				return ""

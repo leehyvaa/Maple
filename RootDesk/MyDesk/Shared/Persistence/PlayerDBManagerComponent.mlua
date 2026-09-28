@@ -530,32 +530,72 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method string BuildClientSnapshotJson()
-		-- Preserves the component API while delegating projection-cache ownership to its leaf.
-		return _PlayerClientSnapshotProjectorLogic:BuildCachedClientSnapshotJson(self)
+		-- Reuses the full client projection until a contributing aggregate version changes.
+		local signature = _PlayerClientSnapshotProjectorLogic:BuildClientProjectionSignature(self.Entity)
+		if signature ~= "" and signature == self.ClientProjectionCacheSignature
+			and self.ClientProjectionCacheJson ~= "" then
+			return self.ClientProjectionCacheJson
+		end
+		local payloadJson = _PlayerClientSnapshotProjectorLogic:BuildJson(self.Entity, false)
+		if payloadJson ~= "" then
+			self.ClientProjectionCacheSignature = signature
+			self.ClientProjectionCacheJson = payloadJson
+		end
+		return payloadJson
 	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildBootstrapClientSnapshotJson()
-		-- Preserves bootstrap callers while delegating cache ownership to its leaf.
-		return _PlayerClientSnapshotProjectorLogic:BuildCachedBootstrapClientSnapshotJson(self)
+		-- Caches the bootstrap-safe projection separately from the normal client snapshot.
+		local signature = _PlayerClientSnapshotProjectorLogic:BuildClientProjectionSignature(self.Entity)
+		if signature ~= "" and signature == self.BootstrapProjectionCacheSignature
+			and self.BootstrapProjectionCacheJson ~= "" then
+			return self.BootstrapProjectionCacheJson
+		end
+		local payloadJson = _PlayerClientSnapshotProjectorLogic:BuildJson(self.Entity, true)
+		if payloadJson ~= "" then
+			self.BootstrapProjectionCacheSignature = signature
+			self.BootstrapProjectionCacheJson = payloadJson
+		end
+		return payloadJson
 	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildRunHistoryJson()
-		-- Preserves history callers while delegating cache ownership to its leaf.
-		return _PlayerClientSnapshotProjectorLogic:BuildCachedRunHistoryJson(self)
+		-- Caches the client-safe run history projection by its aggregate dataVersion.
+		local signature = _PlayerClientSnapshotProjectorLogic:BuildRunHistoryProjectionSignature(self.Entity)
+		if signature ~= "" and signature == self.RunHistoryProjectionCacheSignature
+			and self.RunHistoryProjectionCacheJson ~= "" then
+			return self.RunHistoryProjectionCacheJson
+		end
+		local payloadJson = _PlayerClientSnapshotProjectorLogic:BuildRunHistoryJson(self.Entity)
+		if payloadJson ~= "" then
+			self.RunHistoryProjectionCacheSignature = signature
+			self.RunHistoryProjectionCacheJson = payloadJson
+		end
+		return payloadJson
 	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildManualRunDetailJson()
-		-- Preserves manual-run callers while delegating cache ownership to its leaf.
-		return _PlayerClientSnapshotProjectorLogic:BuildCachedManualRunDetailJson(self)
+		-- Caches manual-run detail by both aggregate dataVersion and run version.
+		local signature = _PlayerClientSnapshotProjectorLogic:BuildManualRunProjectionSignature(self.Entity)
+		if signature ~= "" and signature == self.ManualRunProjectionCacheSignature
+			and self.ManualRunProjectionCacheJson ~= "" then
+			return self.ManualRunProjectionCacheJson
+		end
+		local payloadJson = _PlayerClientSnapshotProjectorLogic:BuildManualRunDetailJson(self.Entity)
+		if payloadJson ~= "" then
+			self.ManualRunProjectionCacheSignature = signature
+			self.ManualRunProjectionCacheJson = payloadJson
+		end
+		return payloadJson
 	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildClientProjectionSignature()
 		-- Keeps the compatibility surface used by diagnostics and snapshot tests.
-		return _PlayerClientSnapshotProjectorLogic:BuildClientProjectionSignature(self)
+		return _PlayerClientSnapshotProjectorLogic:BuildClientProjectionSignature(self.Entity)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -691,12 +731,8 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildExpeditionHeader()
-		-- Read account-owned state at the persistence component boundary for the public DTO.
-		local core = self.Entity:GetComponent("script.PlayerCoreDataComponent")
-		if core == nil then return nil end
-		local profile = _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile())
-		profile.progression = core:GetExpeditionProgression()
-		return profile
+		-- Compatibility surface; the projector owns the public expedition header.
+		return _PlayerClientSnapshotProjectorLogic:BuildExpeditionHeader(self.Entity)
 	end
 
 end

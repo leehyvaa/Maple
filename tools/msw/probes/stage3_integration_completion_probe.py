@@ -3816,7 +3816,7 @@ def _stage3_install_lifecycle_products(case: Any) -> None:
         "CopyValue", "ProjectInventory", "ProjectPendingJobs",
         "BuildExpeditionHeader", "BuildEnergyPurchaseRule", "ProjectClinicQuotes",
         "BuildJson", "ResolveDisplayPower", "SupportProjectCharacterRoster",
-        "BuildCachedClientSnapshotJson", "BuildClientProjectionSignature",
+        "BuildClientProjectionSignature",
     })
     authored._reload(case, "FacilityScoutPolicyLogic", {
         "GetScoutConfig", "GetLifecycleFacilityRow", "GetScoutBandRow",
