@@ -78,7 +78,7 @@ PlacementCombatManaLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,아군 MP 초기�
 CombatManaStateLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,C1 CombatManaStateLogic MP state and passives
 UniqueSkillEvolutionCombatLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,Owner-scoped unique evolution combat state and deterministic effects
 UniqueSkillEvolutionRuntimeDomainLogic,DOMAIN,RootDesk/MyDesk/Combat/Domain,Shared unique-evolution timing and behavior compatibility helpers extracted to keep combat owner within method budget
-UniqueSkillEffectPolicyLogic,POLICY,RootDesk/MyDesk/Combat/Domain,C2 UniqueSkillEffectPolicyLogic states and damage modifier policy
+UniqueSkillEffectPolicyLogic,POLICY,RootDesk/MyDesk/Combat/Policy,C2 UniqueSkillEffectPolicyLogic states and damage modifier policy
 CombatDeterminismFixtureLogic,FIXTURE,RootDesk/MyDesk/Combat/Fixture,5차 Phase0 자동 등록
 HeadlessCombatLogic,DOMAIN,RootDesk/MyDesk/Combat,전투 시뮬레이션 엔진 진입점. FACADE 오분류 정정 - 24개 재수출 래퍼 제거 후 남은 것은 시뮬 설정 프로퍼티와 245줄 RunBattle 루프이므로 호환 표면이 아니라 도메인 엔진
 CombatFormulaLogic,POLICY,RootDesk/MyDesk/Combat/Policy,5차 Phase0 자동 등록
@@ -97,8 +97,8 @@ EndgameApplicationLogic,APPLICATION,RootDesk/MyDesk/Endgame/Application,5차 Pha
 EndgameAllianceCommandLogic,SUPPORT,RootDesk/MyDesk/Endgame,6차 C-6 사전: EndgameApplicationLogic에서 추출된 연맹 명령 실행부. APPLICATION_PEER 금지에 걸리지 않도록 실제 성격(추출된 Support)으로 재분류
 EndgameApplicationSupportLogic,SUPPORT,RootDesk/MyDesk/Endgame,5차 Phase0 자동 등록
 EndgameSnapshotStorageLogic,STORAGE,RootDesk/MyDesk/Endgame/Storage,5차 Phase0 자동 등록
-EngravingInheritanceLogic,APPLICATION,RootDesk/MyDesk/Engraving,각인 전승의 비용·상태 변경과 원자 저장을 소유하는 유스케이스
-EngravingInheritanceUILogic,UI,RootDesk/MyDesk/Engraving,2026-09-17 신규 구현 역할 등록
+EngravingInheritanceLogic,APPLICATION,RootDesk/MyDesk/Engraving/Application,각인 전승의 비용·상태 변경과 원자 저장을 소유하는 유스케이스
+EngravingInheritanceUILogic,UI,RootDesk/MyDesk/Engraving/UI,2026-09-17 신규 구현 역할 등록
 MagicEngravingActionControllerLogic,PRESENTATION,RootDesk/MyDesk/Engraving/Presentation,Explicit architecture responsibility
 MagicEngravingPresenterLogic,PRESENTATION,RootDesk/MyDesk/Engraving/Presentation,Explicit architecture responsibility
 MagicEngravingUILogic,UI,RootDesk/MyDesk/Engraving/UI,Explicit architecture responsibility
@@ -509,7 +509,6 @@ PersistencePayloadDescriptorCatalogLogic,CATALOG,RootDesk/MyDesk/Shared/Persiste
 ExplorationCheckpointStorageLogic,STORAGE,RootDesk/MyDesk/Shared/Storage,2026-09-17 신규 구현 역할 등록
 ExplorationJournalCodecLogic,CODEC,RootDesk/MyDesk/Shared/Persistence,자동탐험 저널 차분 인코딩과 복원
 ExplorationJournalStorageLogic,STORAGE,RootDesk/MyDesk/Shared/Storage,자동탐험 저널 본문 저장과 정리
-LiveExplorationCheckpointStorageLogic,STORAGE,RootDesk/MyDesk/Shared/Storage,자동탐험 세션 준비·저장·복원 단일 소유자
 SharedEndgameStorageLogic,STORAGE,RootDesk/MyDesk/Shared/Storage,5차 Phase0 자동 등록
 SharedEndgameStorageSupportLogic,SUPPORT,RootDesk/MyDesk/Shared/Storage,5차 Phase0 자동 등록
 SharedStorageLogic,STORAGE,RootDesk/MyDesk/Shared/Storage,cross-domain shared storage adapter
@@ -674,6 +673,17 @@ EquipmentOptionContractLogic,CATALOG,RootDesk/MyDesk/Inventory/Catalog,장비 �
 ItemUseCatalogLogic,CATALOG,RootDesk/MyDesk/Inventory/Catalog,자동 등록(신규) - 역할 검토 필요
 ManualExplorationBagUILogic,UI,RootDesk/MyDesk/Exploration/UI,자동 등록(신규) - 역할 검토 필요
 SharedBossClockSupportLogic,SUPPORT,RootDesk/MyDesk/Exploration/Domain,자동 등록(신규) - 역할 검토 필요
-SharedBossCombatPolicyLogic,POLICY,RootDesk/MyDesk/Combat/Domain,자동 등록(신규) - 역할 검토 필요
+SharedBossCombatPolicyLogic,POLICY,RootDesk/MyDesk/Combat/Policy,자동 등록(신규) - 역할 검토 필요
 SharedBossEncounterDomainLogic,DOMAIN,RootDesk/MyDesk/Exploration/Domain,자동 등록(신규) - 역할 검토 필요
 SkillCompatibilityCatalogLogic,CATALOG,RootDesk/MyDesk/Skill/Catalog,자동 등록(신규) - 역할 검토 필요
+BossSkillLoadoutPolicyLogic,POLICY,RootDesk/MyDesk/Combat/Policy,Normal boss run-seeded extra skill and its stone entry
+MonsterInfoTooltipPresenterLogic,PRESENTATION,RootDesk/MyDesk/Shared/Presentation,Shared monster skill/drop/boss-stat tooltip card fill (dispatch preview and boss card)
+BossStatusCardPresenterLogic,PRESENTATION,RootDesk/MyDesk/Shared/Presentation,In-dungeon boss card on the party-status HUD (portrait/HP/detail/skill tooltips)
+HeadquartersEnergyPurchaseUILogic,UI,RootDesk/MyDesk/Expedition/UI,Product-home energy purchase button and crystal-to-energy popup
+EnergyPurchaseApplicationLogic,APPLICATION,RootDesk/MyDesk/Player/Application,Paid energy purchase use case with receipt and atomic save
+HiddenBossAltarDomainLogic,DOMAIN,RootDesk/MyDesk/Exploration/Domain,Hidden boss altar placement offering and summon state on the run aggregate
+HiddenBossAltarPresenterLogic,PRESENTATION,RootDesk/MyDesk/Exploration/Presentation,Hidden boss altar offering panel on the manual exploration screen
+OperatorOperationReceiptStorageLogic,STORAGE,RootDesk/MyDesk/Operator/Storage,Operator operation receipt raw read and write port
+OperatorPlayerSummaryStorageLogic,STORAGE,RootDesk/MyDesk/Operator/Storage,Operator player directory summary raw write port
+LoadingPresentationCatalogLogic,CATALOG,RootDesk/MyDesk/Shared/Presentation/Catalog,Loading screen themes and tips from UserDataSet
+UIPresentationOverlayOrderLogic,UISHELL,RootDesk/MyDesk/Shared/UIShell/Screen,Global screen notice toast display order enforcement

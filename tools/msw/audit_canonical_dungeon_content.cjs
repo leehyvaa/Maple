@@ -124,14 +124,15 @@ function checkOperations(operations, label) {
 }
 
 const expectedCounts = {
-  MonsterFullData: 106,
+  MonsterFullData: 141,
   MonsterEncounterPoolData: 14,
   DungeonCatalogData: 20,
-  DungeonMonsterPoolData: 105,
+  // 2026-09-28 chain roster: two NORMAL, two ELITE and one BOSS per dungeon.
+  DungeonMonsterPoolData: 100,
   DungeonHiddenBossPoolData: 20,
   DungeonDimensionalBossPoolData: 20,
   // Ordinary drops plus twelve invaders and five legacy dimensional boss definitions.
-  MonsterDropData: 720,
+  MonsterDropData: 595,
   EventData: 25,
   EventChoiceData: 29,
   EventPoolData: 260,
@@ -323,7 +324,9 @@ for (const row of data.DungeonMonsterPoolData) {
   const monster = monsterById.get(row.monsterId);
   if (dungeon && monster) {
     // Explicit dungeon pools may reuse species; encounter theme owns elemental policy.
-    check(monster.monsterKind === row.monsterRole, `${key} role mismatch`);
+    // A NORMAL-kind species may fill an ELITE slot one grade below its normal grade.
+    check(monster.monsterKind === row.monsterRole
+      || (row.monsterRole === "ELITE" && monster.monsterKind === "NORMAL"), `${key} role mismatch`);
   }
   if (!dungeonPools.has(row.dungeonId)) dungeonPools.set(row.dungeonId, { NORMAL: 0, ELITE: 0, BOSS: 0 });
   dungeonPools.get(row.dungeonId)[row.monsterRole] += 1;
@@ -337,31 +340,30 @@ for (const dungeon of dungeons) {
 }
 
 const encounterSlots = new Set();
-// Theme test progression: the previous tier's elite species become ordinary monsters.
-const testRosters = {
-  DUN_LOW_LAVA: [["mon_fire_boar","mon_lava_fire_stone_ball"],["mon_lava_red_drake_elite","mon_lava_fire_bomb_elite"]],
-  DUN_MID_LAVA: [["mon_lava_red_drake","mon_lava_fire_bomb"],["mon_lava_pirate_elite","mon_lava_deep_buffoon_elite"]],
-  DUN_UP_LAVA: [["mon_lava_pirate","mon_lava_deep_buffoon"],["mon_lava_fire_dog_elite","mon_lava_pianus_elite"]],
-  DUN_LOW_RUINS: [["mon_ruins_stone_ball","mon_ruins_dark_leatty"],["mon_ruins_samiho_elite","mon_ruins_blin_elite"]],
-  DUN_MID_RUINS: [["mon_ruins_samiho","mon_ruins_blin"],["mon_ruins_coolie_zombie_elite","mon_ruins_eliza_elite"]],
-  DUN_UP_RUINS: [["mon_ruins_coolie_zombie","mon_ruins_eliza"],["mon_ruins_crimson_balrog_elite","mon_ruins_thanatos_elite"]],
-  DUN_LOW_FOREST: [["mon_slime", "mon_green_mushroom"], ["mon_forest_evil_eye_elite", "mon_forest_curse_eye_elite"]],
-  DUN_MID_FOREST: [["mon_forest_evil_eye", "mon_forest_curse_eye"], ["mon_forest_mix_golem_elite", "mon_forest_copper_drake_elite"]],
-  DUN_UP_FOREST: [["mon_forest_mix_golem", "mon_forest_copper_drake"], ["mon_forest_wild_kargo_elite", "mon_forest_jr_balrog_elite"]],
-};
-for (const [dungeonId, roles] of Object.entries(testRosters)) {
-  for (const [index, role] of ["NORMAL", "ELITE"].entries()) {
-    const actual = data.DungeonMonsterPoolData.filter((row) => row.dungeonId === dungeonId && row.monsterRole === role);
-    check(actual.length === 2 && roles[index].every((id) => actual.some((row) => row.monsterId === id)),
-      `${dungeonId}:${role} test roster drift`);
+// Theme chain roster (2026-09-28): every dungeon fields two NORMAL, two ELITE and one BOSS species. A grade's
+// ELITE species are the next grade's NORMAL species (same definition), and each dungeon owns a distinct boss
+// whose source grade equals the dungeon grade.
+const gradeOrderByDungeon = new Map(dungeons.map((row) => [row.dungeonId, Number(row.gradeOrder)]));
+const themeByDungeon = new Map(dungeons.map((row) => [row.dungeonId, row.themeId]));
+const rosterIds = (dungeonId, role) => data.DungeonMonsterPoolData
+  .filter((row) => row.dungeonId === dungeonId && row.monsterRole === role).map((row) => row.monsterId).sort();
+const seenBosses = new Map();
+for (const dungeon of dungeons) {
+  const normals = rosterIds(dungeon.dungeonId, "NORMAL");
+  const elites = rosterIds(dungeon.dungeonId, "ELITE");
+  const bosses = rosterIds(dungeon.dungeonId, "BOSS");
+  check(normals.length === 2 && elites.length === 2 && bosses.length === 1, `${dungeon.dungeonId} chain roster shape invalid`);
+  const gradeOrder = gradeOrderByDungeon.get(dungeon.dungeonId);
+  for (const bossId of bosses) {
+    check(!seenBosses.has(bossId), `${bossId} fielded as normal boss in ${seenBosses.get(bossId)} and ${dungeon.dungeonId}`);
+    seenBosses.set(bossId, dungeon.dungeonId);
+    check(Number(monsterById.get(bossId)?.sourceGradeOrder) === gradeOrder, `${bossId} boss source grade differs from dungeon`);
   }
-}
-for (const normalId of ["mon_forest_evil_eye","mon_forest_curse_eye","mon_forest_mix_golem","mon_forest_copper_drake","mon_lava_red_drake","mon_lava_fire_bomb","mon_lava_pirate","mon_lava_deep_buffoon","mon_ruins_samiho","mon_ruins_blin","mon_ruins_coolie_zombie","mon_ruins_eliza"]) {
-  const normal = monsterById.get(normalId);
-  const elite = monsterById.get(normalId + "_elite");
-  for (const key of ["sourceGrade", "sourceGradeOrder", "hp", "attack", "damageType", "attackIntervalMs",
-    "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson"]) {
-    check(normal?.[key] === elite?.[key], `${normalId} promoted NORMAL ${key} drift`);
+  const next = dungeons.find((row) => themeByDungeon.get(row.dungeonId) === dungeon.themeId
+    && gradeOrderByDungeon.get(row.dungeonId) === gradeOrder + 1);
+  if (next) {
+    check(JSON.stringify(elites) === JSON.stringify(rosterIds(next.dungeonId, "NORMAL")),
+      `${dungeon.dungeonId}:ELITE is not ${next.dungeonId}:NORMAL (chain drift)`);
   }
 }
 

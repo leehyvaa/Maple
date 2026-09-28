@@ -29,7 +29,7 @@ class CombatHealingLivenessRegression(unittest.TestCase):
         # The shared fixture loaded only two facade methods; explicitly load this suite's full selection.
         self.h.classes.pop("HeadlessCombatUnitTargetLogic")
         self.h.load_class("HeadlessCombatUnitTargetLogic", {
-            "GetUnitById", "PickByRule", "ResolveMonsterBookLoadout", "AppendMonsterUnits",
+            "GetUnitById", "PickByRule", "ResolveMonsterBookLoadout", "AppendBossExtraSkill", "AppendMonsterUnits",
         })
         self.h.load_class("HeadlessCombatLoadoutCatalogLogic", {
             "BuildBasicSkill", "BuildMonsterBasicSkill",

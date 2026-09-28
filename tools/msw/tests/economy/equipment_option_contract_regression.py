@@ -78,7 +78,7 @@ class EquipmentOptionContract(unittest.TestCase):
         self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
         self.h.load_class("PlayerInventoryComponent", only={
             "BuildEquipmentExplorationModifiers", "GetData", "ReplaceData", "RestorePayload"})
-        self.h.load_class("SettlementRewardPolicyLogic", only={"SelectDroppedEquipmentTemplate", "StableRewardRoll", "RollEquipmentLevel"})
+        self.h.load_class("SettlementRewardPolicyLogic", only={"SelectDroppedEquipmentTemplate", "SelectDroppedEquipmentTemplateFor", "StableRewardRoll", "RollEquipmentLevel"})
         self.h.lua.execute("""
             _CombatRuntimeCatalogLogic={EnsureLoaded=function() return true end, GetInteger=function(self, key)
                 local values={MILLI_PER_WORLD_UNIT=1000, EQUIPMENT_RANGED_THRESHOLD_MILLI=1800,
@@ -117,7 +117,7 @@ class EquipmentOptionContract(unittest.TestCase):
                 return {equipmentSlotWeights={{slot="WEAPON", weight=1}}}
             end}
             _SettlementRewardPolicyLogic.StableRewardRoll=function() return 0 end
-            _SettlementRewardPolicyLogic.RollEquipmentLevel=function() return 1 end
+            _SettlementRewardPolicyLogic.RollEquipmentLevelFor=function() return 1 end
             _SettlementRewardPolicyLogic.ReportRewardFault=function() end
             local dropped=_SettlementRewardPolicyLogic:SelectDroppedEquipmentTemplate({seed=1}, "LOWER", "salt")
             local saved=_EquipmentCatalogLogic:BuildInventoryItem("item-1", "eq_fixture_new", false)
@@ -546,7 +546,7 @@ class EquipmentOptionContract(unittest.TestCase):
         self.h.load_class("PlayerInventoryComponent", only={
             "GetData", "CreateWorkingCopy", "ReplaceData", "RestorePayload",
             "ApplyEquip", "IsValidEquippedItem"})
-        self.h.load_class("SettlementRewardPolicyLogic", only={"SelectDroppedEquipmentTemplate"})
+        self.h.load_class("SettlementRewardPolicyLogic", only={"SelectDroppedEquipmentTemplate", "SelectDroppedEquipmentTemplateFor"})
         weapon_ids = [row["templateId"] for row in catalog
                       if row["enabled"] == "true" and row["slot"] == owned["slot"]]
         templates = {}
@@ -596,7 +596,7 @@ class EquipmentOptionContract(unittest.TestCase):
             local policy = _SettlementRewardPolicyLogic
             policy.ReportRewardFault = function() end
             policy.StableRewardRoll = function() return 0 end
-            policy.RollEquipmentLevel = function() return 99 end
+            policy.RollEquipmentLevelFor = function() return 99 end
             _ResourceEconomyCatalogLogic = {GetSettlementGrade=function()
                 return {equipmentSlotWeights={{slot=ownedTemplate.slot, weight=1}}}
             end}
@@ -706,8 +706,9 @@ class EquipmentOptionContract(unittest.TestCase):
             "ApplyEquip", "IsValidEquippedItem", "GetEquippedCombatBonuses",
             "BuildEquipmentExplorationModifiers"})
         self.h.load_class("SettlementRewardPolicyLogic", only={
-            "AppendEquipmentDrop", "SelectDroppedEquipmentTemplate", "StableRewardRoll",
-            "RollEquipmentLevel", "RetainDiscreteDrop", "ReportRewardFault", "AddFact"})
+            "AppendEquipmentDrop", "AppendEquipmentDropFor", "SelectDroppedEquipmentTemplate",
+            "SelectDroppedEquipmentTemplateFor", "StableRewardRoll", "RollEquipmentLevel", "RollEquipmentLevelFor",
+            "ResolveEquipmentLevelWeights", "RetainDiscreteDrop", "ReportRewardFault", "AddFact"})
         self.h.load_class("SettlementRewardSupportLogic", only={
             "SupportGrantInventory", "SupportGrantInventoryData"})
         self.h.load_class("ExpeditionMaintenanceRosterPolicyLogic", only={
@@ -754,7 +755,8 @@ class EquipmentOptionContract(unittest.TestCase):
                 GetSettlementGrade=function(_, grade)
                     if grade == "TOP" then return topGrade end
                     return nil
-                end
+                end,
+                GetSettlementJson=function() return nil end
             }
             _PresentationCopyCatalogLogic = {
                 Text=function(_, key) return assert(equipmentPresentationStrings[key], key) end,

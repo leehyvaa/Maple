@@ -9,23 +9,32 @@ const { validateSkillIcons } = require("./lib/skill_icons.cjs");
 
 const headers = ["skillId", "monsterId", "displayName", "monsterName", "kind", "grade", "cooldownSec", "selector", "parametersJson", "description", "synergy", "casterRuid", "hitRuid", "iconRuid", "visualName", "visualStatus", "dropSummary", "acquisitionEnabled"];
 
+const GRADE_ORDER = { COMMON: 1, RARE: 2, EPIC: 3, LEGENDARY: 4, ULTIMATE: 5 };
+
+// Every monster owns exactly one representative skill `skill_monster_<monsterId>`. Hidden/dimensional
+// bosses may add graded tier skills `skill_monster_<monsterId>_g<N>` where N is the skill grade order.
 function validateMonsterSkillIdentity(monsters, skills) {
   const monsterIds = monsters.map((row) => row.monsterId);
-  const skillMonsterIds = skills.map((row) => row.monsterId);
   const monsterSet = new Set(monsterIds);
-  const skillSet = new Set(skillMonsterIds);
   if (monsterSet.size !== monsterIds.length) throw Error("Duplicate monster definition id");
-  if (skillSet.size !== skillMonsterIds.length) throw Error("Duplicate monster skill monsterId");
-  for (const monsterId of monsterSet) {
-    if (!skillSet.has(monsterId)) throw Error("Missing representative skill: " + monsterId);
-  }
-  for (const monsterId of skillSet) {
-    if (!monsterSet.has(monsterId)) throw Error("Skill without monster definition: " + monsterId);
-  }
+  const representative = new Set();
+  const seen = new Set();
   for (const skill of skills) {
-    if (skill.skillId !== "skill_monster_" + skill.monsterId) {
-      throw Error(skill.skillId + ": skillId must be skill_monster_<monsterId>");
+    if (seen.has(skill.skillId)) throw Error("Duplicate monster skill id: " + skill.skillId);
+    seen.add(skill.skillId);
+    if (!monsterSet.has(skill.monsterId)) throw Error("Skill without monster definition: " + skill.monsterId);
+    const base = "skill_monster_" + skill.monsterId;
+    if (skill.skillId === base) {
+      representative.add(skill.monsterId);
+      continue;
     }
+    const tier = skill.skillId.startsWith(base + "_g") ? Number(skill.skillId.slice(base.length + 2)) : NaN;
+    if (!(tier >= 1 && tier <= 5) || skill.skillId.length !== base.length + 3 || GRADE_ORDER[skill.grade] !== tier) {
+      throw Error(skill.skillId + ": skillId must be skill_monster_<monsterId> or skill_monster_<monsterId>_g<grade>");
+    }
+  }
+  for (const monsterId of monsterSet) {
+    if (!representative.has(monsterId)) throw Error("Missing representative skill: " + monsterId);
   }
 }
 
@@ -76,8 +85,29 @@ function buildMonsterSkillRows(root) {
     frameOwners.set(signature, row.skillId);
   }
   const drops = readCsv(path.join(dir, "MonsterDropData.csv"));
-  validateMonsterSkillDrops(monsters, data, drops.rows);
+  validateMonsterSkillDrops(monsters, data.filter((skill) => skill.skillId === "skill_monster_" + skill.monsterId), drops.rows);
+  const tierRoles = new Map();
+  for (const [file, role] of [["DungeonHiddenBossPoolData.csv", "HIDDEN_BOSS"], ["DungeonDimensionalBossPoolData.csv", "DIMENSIONAL_BOSS"]]) {
+    for (const pool of readCsv(path.join(dir, file)).rows) tierRoles.set(pool.monsterId, role);
+  }
+  const settlementRules = readCsv(path.join(dir, "SettlementRuleData.csv")).rows;
+  const tierRates = JSON.parse(settlementRules.find((rule) => rule.ruleId === "BOSS_TIER_SKILL_STONE_CHANCE_BP").jsonValue);
+  const gradeLabels = ["", "하급", "중급", "상급", "최상급"];
   for (const row of rows) {
+    const tierRole = tierRoles.get(row.monsterId);
+    if (tierRole) {
+      // Tier bosses drop every carried skill from the per-grade table; the authored rows do not roll.
+      const skillGrade = GRADE_ORDER[row.grade];
+      row.dropSummary = [1, 2, 3, 4].map((dungeonGrade) => {
+        const chance = Number((tierRates[tierRole][String(dungeonGrade)] || [])[skillGrade - 1] || 0);
+        return chance > 0 ? `${gradeLabels[dungeonGrade]} ${chance / 100}% · 1권` : "";
+      }).filter(Boolean).join("\n");
+      continue;
+    }
+    if (row.skillId !== "skill_monster_" + row.monsterId) {
+      row.dropSummary = "";
+      continue;
+    }
     const books = drops.rows.filter((drop) => drop.monsterId === row.monsterId && drop.itemKind === "SKILL_STONE")
       .sort((left, right) => (left.dropContext === "BASE" ? 0 : Number(left.minGradeOrder)) - (right.dropContext === "BASE" ? 0 : Number(right.minGradeOrder)));
     row.dropSummary = books.map((drop) => {

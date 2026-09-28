@@ -1,4 +1,4 @@
-"""106 monster bookSkillIds reach HeadlessCombatEffectLogic as the shared skillbook definition.
+"""Every monster bookSkillId (plus hidden/dimensional tier skills) reach HeadlessCombatEffectLogic as the shared skillbook definition.
 
 Every current MonsterFullData row also runs once at seed 12345 with the same synthetic party:
 patternsJson without bookSkillId, then that monster's bookSkillId, both through RunBattleTickLoop.
@@ -15,6 +15,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mlua_test_harness import ROOT
 import gameplay_domain_review_combat_range_regression as combat
+
+
+def _catalog_counts():
+    with (ROOT / "RootDesk/MyDesk/Data/Catalogs/MonsterSkillData.csv").open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    with (ROOT / "RootDesk/MyDesk/Data/Catalogs/MonsterFullData.csv").open(encoding="utf-8-sig", newline="") as stream:
+        monster_count = sum(1 for _ in csv.DictReader(stream))
+    representative = [r for r in rows if r["skillId"] == "skill_monster_" + r["monsterId"]]
+    return {
+        "skills": len(rows),
+        "active": sum(1 for r in rows if r["kind"] == "ACTIVE"),
+        "passive": sum(1 for r in rows if r["kind"] == "PASSIVE"),
+        "monsters": monster_count,
+        "rep_active": sum(1 for r in representative if r["kind"] == "ACTIVE"),
+        "rep_passive": sum(1 for r in representative if r["kind"] == "PASSIVE"),
+    }
+
+
+COUNTS = _catalog_counts()
 
 
 class MonsterBookEffectDeliveryRegression(unittest.TestCase):
@@ -43,7 +62,7 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             self.h.load_class(name)
         self.h.classes.pop("HeadlessCombatUnitTargetLogic")
         self.h.load_class("HeadlessCombatUnitTargetLogic", only={
-            "ResolveMonsterBookLoadout", "AppendMonsterUnits", "PickByRule", "SelectTarget", "GetUnitById"})
+            "ResolveMonsterBookLoadout", "AppendBossExtraSkill", "BuildBossTierLoadout", "AppendMonsterUnits", "PickByRule", "SelectTarget", "GetUnitById"})
         self.h.lua.execute("""
             _MonsterSkillCatalogLogic.IsServer = function() return true end
             _SkillDefinitionCatalogLogic.GetSkill = function(self, id)
@@ -71,7 +90,10 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
                 local party = makeUnit('FIRST', 'PARTY', 19, 1, 100000)
                 party.positionMilli = 2500
                 party.cell = nil
-                local spec = {id='M01', monsterId=monsterId, bookSkillId=bookId, maxHp=100000, attack=100,
+                -- Graded tier skills ride on the boss's representative book through bossSkillIds.
+                local tier = bookId ~= 'skill_monster_' .. monsterId
+                local spec = {id='M01', monsterId=monsterId, bookSkillId=tier and ('skill_monster_' .. monsterId) or bookId,
+                    bossSkillIds=tier and {bookId} or nil, maxHp=100000, attack=100,
                     magic=100, positionMilli=2000, rangeMilli=5000, rangeCells=3}
                 local units = {}
                 assert(_HeadlessCombatUnitTargetLogic:AppendMonsterUnits(units, {monsters={spec}},
@@ -88,10 +110,11 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             end
         """)
 
-    def test_106_book_skills_use_the_shared_catalog_definition_at_effect_logic(self):
+    def test_every_book_skill_uses_the_shared_catalog_definition_at_effect_logic(self):
+        self.h.lua.globals().COUNTS = self.h.lua.table_from(COUNTS)
         self.h.lua.execute("""
             local ids = _MonsterSkillCatalogLogic:GetIds()
-            assert(#ids == 106, #ids)
+            assert(#ids == COUNTS.skills, #ids)
             local active, passive = 0, 0
             for _, id in ipairs(ids) do
                 local book = _MonsterSkillCatalogLogic:Get(id)
@@ -111,7 +134,7 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
                     assert(arrived.hits == equipped.effect.parameters.hits, id)
                 end
             end
-            assert(active == 93 and passive == 13, active .. '+' .. passive)
+            assert(active == COUNTS.active and passive == COUNTS.passive, active .. '+' .. passive)
         """)
 
     def test_orange_mushroom_leap_and_shared_book_share_one_seeded_battle(self):
@@ -166,7 +189,7 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
         self.assertEqual(shared["skillId"], "skill_monster_mon_orange_mushroom")
         print("MON07_ORANGE legacy=%s shared=%s" % (legacy, shared))
 
-    def test_all_106_legacy_patterns_versus_book_on_the_same_seed(self):
+    def test_all_legacy_patterns_versus_book_on_the_same_seed(self):
         self.h.load_class("HeadlessCombatEngagementLogic")
         self.h.load_class("MasterDataValueLogic", only={"OptionalNumber"})
         self.h.load_class("CombatDefinitionRepositoryLogic", only={
@@ -176,7 +199,9 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
         self.h.load_class("DungeonCombatCatalogLogic")
         catalog = ROOT / "RootDesk/MyDesk/Data/Catalogs"
         with (catalog / "MonsterSkillData.csv").open(encoding="utf-8-sig", newline="") as stream:
-            skills = {row["monsterId"]: row for row in csv.DictReader(stream)}
+            # Representative book only: hidden/dimensional bosses also own graded tier rows.
+            skills = {row["monsterId"]: row for row in csv.DictReader(stream)
+                      if row["skillId"] == "skill_monster_" + row["monsterId"]}
         with (catalog / "MonsterFullData.csv").open(encoding="utf-8-sig", newline="") as stream:
             full_rows = list(csv.DictReader(stream))
         monsters = {}
@@ -193,7 +218,7 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
                 "patterns": json.loads(row["patternsJson"] or "[]"),
                 "basicAttack": json.loads(row["basicAttackJson"] or "{}"),
             }
-        self.assertEqual(len(monsters), 106)
+        self.assertEqual(len(monsters), COUNTS["monsters"])
         self.h.lua.globals().monsterRows = self.h.lua.table_from(monsters, recursive=True)
         report = self.h.lua.eval("""function()
             _MasterDataValueLogic.CopyValue = function(_, value) return copy(value) end
@@ -242,7 +267,7 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             return rows
         end""")()
         rows = list(report.values())
-        self.assertEqual(len(rows), 106)
+        self.assertEqual(len(rows), COUNTS["monsters"])
         differ = {field: 0 for field in ("winner", "hits", "hp", "mp", "rng", "uses", "skillId")}
         passive = active = passive_casts = passive_effects = 0
         for row in rows:
@@ -261,8 +286,8 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             else:
                 active += 1
                 self.assertEqual(shared["skillId"], "skill_monster_" + row["monsterId"])
-        self.assertEqual(passive, 13)
-        self.assertEqual(active, 93)
+        self.assertEqual(passive, COUNTS["rep_passive"])
+        self.assertEqual(active, COUNTS["rep_active"])
         fields = ("winner", "hits", "hp", "mp", "rng", "uses", "skillId", "passiveCount")
         table = []
         for row in sorted(rows, key=lambda item: item["monsterId"]):
@@ -271,9 +296,9 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
                 "legacy": {field: row["legacy"][field] for field in fields},
                 "shared": {field: row["shared"][field] for field in fields},
             })
-        self.assertEqual(len(table), 106)
-        print("MON07_106 count=106 active=%s passive=%s passiveCasts=%s passiveEffects=%s differ=%s"
-              % (active, passive, passive_casts, passive_effects, differ))
+        self.assertEqual(len(table), COUNTS["monsters"])
+        print("MON07_ALL count=%s active=%s passive=%s passiveCasts=%s passiveEffects=%s differ=%s"
+              % (len(table), active, passive, passive_casts, passive_effects, differ))
         print("MON07_ROWS " + json.dumps(table, separators=(",", ":")))
 
 

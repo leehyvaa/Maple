@@ -24,6 +24,10 @@ def journal_harness():
         UITransformAxis={Vertical=1}
         _UtilLogic.ElapsedSeconds=1
         _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
+        -- FormatRow localizes server-granted growth items by templateId; the stub mirrors ItemName's contract.
+        _GrowthItemCatalogLogic={GrowthNames={},
+            GetSnapshot=function(self) return {entries=self.GrowthNames} end,
+            ItemName=function(self,snapshot,itemId) return snapshot.entries[itemId] or itemId end}
         _ExplorationRuleCatalogLogic.GetTraceTierOrder=function()
             return {'NOT_FOUND','PRESENCE_ONLY','APPROXIMATE_AGE',
                 'EXACT_AGE_AND_DIRECTION','DIRECTION_AGE_AND_INJURY'}

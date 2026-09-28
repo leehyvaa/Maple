@@ -46,7 +46,7 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
             "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
             "SkillCompatibilityCatalogLogic": None,
-            "MonsterSkillCatalogLogic": {"EnsureLoaded", "Get"},
+            "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get"},
             "CharacterGenerationCatalogLogic": {"EnsureLoaded", "GetRuleInteger", "GetRosterBaseCapacity", "GetRosterMaxExtraSlots", "StableHash"},
             "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
             "ResourceLedgerCatalogLogic": None,

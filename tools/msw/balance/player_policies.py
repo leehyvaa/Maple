@@ -331,6 +331,25 @@ def _skill_definition(snapshot: Any, skill_id: str) -> dict[str, Any] | None:
         if (str(row.get("skillId", "")) == skill_id or (legacy_alias != "" and legacy_alias == skill_id)) \
                 and str(row.get("enabled", "true")).lower() == "true":
             return row
+    return _monster_skill_definition(snapshot, skill_id)
+
+
+def _monster_skill_definition(snapshot: Any, skill_id: str) -> dict[str, Any] | None:
+    """SkillDefinitionCatalogLogic also registers every MonsterSkillData row (alias MONSTER_<monsterId>,
+    requirements={}); level-up offers draw from these, so the policy must resolve them the same way."""
+    try:
+        rows = snapshot.rows("MonsterSkillData")
+    except (KeyError, ValueError):
+        return None
+    for row in rows:
+        monster_id = str(row.get("monsterId", ""))
+        canonical = str(row.get("skillId", ""))
+        if not canonical.startswith("skill_monster_") or not monster_id:
+            continue
+        if skill_id in (canonical, "MONSTER_" + monster_id):
+            return {"skillId": canonical, "legacyAlias": "MONSTER_" + monster_id,
+                    "kind": str(row.get("kind", "")).upper(), "grade": str(row.get("grade", "")).upper(),
+                    "requirementsJson": "", "enabled": "true"}
     return None
 
 

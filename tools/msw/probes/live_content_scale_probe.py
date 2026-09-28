@@ -79,7 +79,7 @@ def catalog_measure(multiplier):
         "CopyValue": lambda _, value: value,
     })
     harness.load_class("UniqueSkillEvolutionCatalogLogic", only={"EnsureLoaded", "GetIds", "Get"})
-    harness.load_class("MonsterSkillCatalogLogic", only={"EnsureLoaded", "GetIds", "Get"})
+    harness.load_class("MonsterSkillCatalogLogic", only={"EnsureLoaded", "ParseSkillIdentity", "GetIds", "Get"})
     harness.lua.globals()._MonsterSkillCatalogLogic.IsServer = lambda _: True
     unique_catalog = harness.lua.globals()._UniqueSkillEvolutionCatalogLogic
     monster_catalog = harness.lua.globals()._MonsterSkillCatalogLogic

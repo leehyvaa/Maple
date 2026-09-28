@@ -12,11 +12,19 @@ python -B tools/msw/probes/credit_completion_probe.py --output Docs/Operations/R
 
 `--verify --output <새 증거 경로>`는 이 probe에 명시한 영향받는 호스트 검사만 실행하고 같은 위치에 개별 로그와 입력 SHA를 남긴다. 전체 카탈로그 실행이나 Maker 검증이 아니며, 이미 통과한 동일 입력을 반복 실행하기 위한 용도가 아니다. 기존 증거 파일이나 로그가 있으면 덮어쓰지 않는다.
 
+## 하드코딩 튜닝 후보 원장 (2026-09-27)
+
+`tuning_candidate_ledger.cjs`는 [하드코딩 정리 계획](../../../Docs/plan/DungeonExplorers_Hardcode_Tuning_Cleanup_Plan_20260927.md) H1의 줄 단위 판정 원장이다. `--write`는 H2 분류 이전 튜닝 후보(현재 `tuningNumbers`와 H2가 옮긴 네 버킷의 합)에 J1~J8 판정을 붙여 `fixtures/tuning_candidate_ledger.json`을 다시 쓴다. `--check`는 분류기가 코드 유지로 옮긴 모든 숫자가 원장에서 J1~J5인지 대조한다(`tests/tooling/retained_number_patterns.test.cjs`가 같은 검사를 실행한다). 판정 규칙은 분류기(`lib/retained_number_patterns.cjs`)와 따로 작성했고 게임 의미 단어가 더 넓다. 대조 키는 줄 번호가 아니라 파일·메서드·값·같은 줄 안 순번·원문이다. 코드가 바뀌어 원장에 없는 줄은 `unmatched`로 보고만 한다. H3·H4에서 코드를 옮기면 같은 변경에서 `--write`로 다시 만든다.
+
 ## 의존 순환 해소 계획 게이트 (2026-09-27)
 
 `dependency_cycle_snapshot.cjs`는 `audit_release.cjs`와 같은 클래스 그래프로 강한 SCC·상호 참조 쌍과 DataStorage 호출 지점을 출력한다. `--write`는 `fixtures/dependency_cycle_baseline.json`·`fixtures/data_storage_call_sites.json`의 `current`만 갱신하고 `p0` 상한은 보존한다. 단계가 끝나 순환이 줄면 같은 변경에서 실행해 래칫을 조인다(`tests/tooling/dependency_cycle_ratchet.test.cjs`).
 
 `dependency_cycle_credit_gate.cjs <단계>`는 `credit_full_flow_probe.py --actual-lifecycle --sorted-host-json`을 새로 실행해 FunctionGroup별 합계·단계별 호출 수·논리/공개 응답/정산 원문 digest를 P0 요약(`fixtures/dependency_cycle_credit_P0.json`)과 비교한다. 증가·감소 모두 실패로 보고하며, 실행한 전체 보고서는 비교 후 지운다. 호스트 포트 기반이며 실제 과금 관측이 아니다.
+
+## 유저 시뮬레이터 기대값 입력 재측정
+
+`ev_pipeline/`은 good-player 기대값 시나리오(`tools/msw/balance/scenarios/ev_profiles_365.json`)의 입력을 다시 측정한다. 자동 탐험 배치로 탈출·전투 수·φ를 측정하고, 벤치 결과로 승률 곡선을 만든 뒤 시나리오를 재생성한다. 등급별 위험도 환산도 포함한다. 순서와 명령은 [인계서](../../../Docs/plan/User_Simulator_EV_Handoff_20260927.md) §4를 따르고, 배치 결과는 시스템 임시 폴더에 둔다.
 
 ## 탐험 저장·세션 순서·지속 용량
 
@@ -155,3 +163,7 @@ python -B tools/msw/probes/credit_completion_probe.py --catalog-suite all --outp
 `credit_tagged_storage_ports.py`는 호스트 저장소에 `BatchSetByInfoAndWait`와 `GetPagesAndWait`를 연결한다. 실제 ByInfo 쓰기의 키·빈 버전·태그와 원문 해시만 기록하며, 새 cold 핸들에서도 같은 메타데이터를 사용한다. `credit_storage_prototype_capture.py`는 이를 `nativeTagMetadata`로 내보내고 후속 실행에서 복원한다. 태그 없는 과거 입력에 메타데이터를 추정해서 붙이지 않는다.
 
 `credit_full_flow_probe.py`와 `credit_connected_bootstrap_probe.py`는 태그 조회를 별도 List 그룹으로 계산한다. 값 크기·키 수·호출 수를 관측하되 List에는 요청당 1만 적용한다. 전체 사이클의 단계별 합계에도 List를 유지한다. 이는 공식 과금 규칙을 호스트 호출에 적용한 모델이며 플랫폼 과금 잔액 실측이 아니다. 완료 본문만 새 prefix로 묶으며 여러 탐험의 저널을 공유하거나 진행 저장 주기를 바꾸는 포트가 아니다.
+
+## UI 구조 단일 파일 점검 (2026-09-28)
+
+`ui_structure_inspect.cjs --ui <파일.ui>`는 한 `.ui` 파일의 구조 관찰(`inspectUiStructure`)과 개수 관찰을 JSON으로 출력한다. 인자 없는 전체 실행을 거부하는 조사 도구라 릴리스 게이트(`audit_*`)가 아니다. 예전 이름 `tools/msw/audit_ui_structure.cjs`가 게이트 이름 규칙에 걸려 `GATE_SCRIPT_UNWIRED`로 보고되던 것을 이 위치로 옮겼다. 전체 UI 판정은 `audit_ui_qa.cjs`와 `audit_ui_motion_input.cjs`가 게이트에서 실행한다.

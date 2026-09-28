@@ -111,26 +111,32 @@ for (let level = 1; level <= 10; level++) {
   assert.ok(deviation <= 0.15, "same-level baseline damage deviation " + level);
   balance.push({ level, swordDamage: a.damage, staffDamage: b.damage, deviationPct: +(100 * deviation).toFixed(2) });
 }
+// Base (FOREST) weights: each grade owns a disjoint level range (LOW 1-3, MID 4-6, HIGH 7-8, TOP 9-10).
 const expectedLevels = {
-  LOW: [[1,3500],[2,4000],[3,2200],[4,300]],
-  MID: [[3,1000],[4,3500],[5,3500],[6,1800],[7,200]],
-  HIGH: [[6,1000],[7,3500],[8,3500],[9,1700],[10,300]],
-  TOP: [[8,1500],[9,5000],[10,3500]]
+  LOW: [[1,5000],[2,3500],[3,1500]],
+  MID: [[4,5000],[5,3500],[6,1500]],
+  HIGH: [[7,8000],[8,2000]],
+  TOP: [[9,9000],[10,1000]]
 };
 const reachable = new Set();
 for (const grade of read("SettlementProgressionGradeData")) {
   assert.equal(Number(grade.normalEquipmentChanceBp), 1000);
   assert.equal(Number(grade.bossEquipmentChanceBp), 10000);
   assert.deepEqual(JSON.parse(grade.equipmentLevelWeightsJson).map(x => [x.level, x.weight]), expectedLevels[grade.grade]);
+  const themed = JSON.parse(grade.themeEquipmentLevelWeightsJson);
+  assert.deepEqual(Object.keys(themed).sort(), ["CANYON", "FOREST", "LAVA", "RUINS", "SNOW"]);
+  for (const rows of Object.values(themed)) {
+    assert.deepEqual(rows.map(x => x.level), expectedLevels[grade.grade].map(x => x[0]), grade.grade + " theme range");
+  }
   assert.deepEqual(JSON.parse(grade.equipmentSlotWeightsJson).map(x => [x.slot, x.weight]),
     [["WEAPON",3500],["ARMOR",3500],["ACCESSORY",3000]]);
   for (const [level] of expectedLevels[grade.grade]) {
     const pool = active.filter(w => Number(w.level) === level);
     assert.equal(pool.length, 2, grade.grade + " weapon level " + level);
-    if (grade.grade !== "TOP") pool.forEach(w => reachable.add(w.templateId));
+    pool.forEach(w => reachable.add(w.templateId));
   }
 }
-assert.equal(reachable.size, 20, "all twenty obtainable in LOW/MID/HIGH");
+assert.equal(reachable.size, 20, "all twenty obtainable across the four grade ranges");
 console.log(JSON.stringify({ ok: true, activeWeapons: active.length, reachable: reachable.size,
   balanceScope: "HISTORICAL_STATIONARY_LAUNCH_REFERENCE", balance, runtimeAttackChanges,
   currentBattleGrowthVerified: false,

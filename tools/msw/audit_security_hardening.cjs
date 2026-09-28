@@ -45,13 +45,21 @@ for (const key of ['PlayerEntityAuthorityCheck','ServiceAuthorityCheck','Restric
 const bridge=read('RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua');
 const caller=body(bridge,'ValidateCaller');
 demand(caller.includes('SecurityReady') && caller.includes('LoadSucceeded'),'security readiness and successful hydration must gate requests');
-const bootstrap=body(read('RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua'),'ConfigureBridgeRateLimits');
-demand(bootstrap.includes('SetTotalServerFunctionRateLimit') && bootstrap.includes('rateLimitsReady'),'total RPC budget/one-time registration missing');
+// The Bridge bootstrap boundary moved to PlayerRequestBridgeBootstrapSupportLogic so PlayerBootstrap never
+// depends on BRIDGE directly. The guarantee is unchanged: login must reach the one-time total/per-function
+// registration through Ensure, and leave must release the Bridge request state through Release.
+const playerBootstrap=read('RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua');
+const bridgeBootstrap=read('RootDesk/MyDesk/Shared/Networking/PlayerRequestBridgeBootstrapSupportLogic.mlua');
+const rateSetup=body(bridgeBootstrap,'ConfigureRateLimits');
+demand(rateSetup.includes('SetTotalServerFunctionRateLimit') && rateSetup.includes('rateLimitsReady')
+  && body(bridgeBootstrap,'Ensure').includes(':ConfigureRateLimits(')
+  && /_PlayerRequestBridgeBootstrapSupportLogic:Ensure\(/.test(playerBootstrap),'total RPC budget/one-time registration missing');
 const support=read('RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua');
 demand(body(support,'RunRequest').includes(':AdmitRequest('),'application RPC token bucket missing');
 const admit=body(support,'AdmitRequest');
 demand(admit.includes('spec == nil') && admit.includes('buckets.total') && admit.includes('buckets.functions'),'fallback must deny missing policy and enforce total/per-function budgets');
-demand(body(read('RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua'),'OnUserLeave').includes(':ReleaseRequestState('),'request queue/rate state must be released on leave');
+demand(body(playerBootstrap,'OnUserLeave').includes('_PlayerRequestBridgeBootstrapSupportLogic:Release(')
+  && body(bridgeBootstrap,'Release').includes(':ReleaseRequestState('),'request queue/rate state must be released on leave');
 const rosterSource=read('RootDesk/MyDesk/Operator/Storage/OperatorRosterStorageLogic.mlua');
 const rosterDocument=body(rosterSource,'LoadDocument');
 demand(rosterDocument.includes('loaded.stale == true'),'operator permissions can use stale cache');

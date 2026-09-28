@@ -83,10 +83,11 @@ class PublicPowerSeparationTests(unittest.TestCase):
                 changed["character"]["stats"][stat] += 1
                 self.assertEqual(self.host.snapshot(changed)["power"] - before["power"], 10)
 
-    def test_same_grade_slot_skills_have_the_same_points_across_all_106_ids(self):
+    def test_same_grade_slot_skills_have_the_same_points_across_all_catalog_ids(self):
         scores = {"COMMON": 20, "RARE": 40, "EPIC": 80, "LEGENDARY": 150, "ULTIMATE": 260}
         rows = self.host.rows("MonsterSkillData")
-        self.assertEqual(len(rows), 106)
+        self.assertGreater(len(rows), 0)
+        self.assertEqual(len({row["skillId"] for row in rows}), len(rows))
         for row in rows:
             with self.subTest(skill=row["skillId"]):
                 character = {"promotion": 4, "skillSlots": {"slot1": row["skillId"]}}

@@ -132,7 +132,9 @@ class Retirement(unittest.TestCase):
             result = self.h.lua.eval('function(g) return c:GetSkillIdsByGrade(g) end')(grade)
             self.assertGreater(len(result), 0)
             self.assertTrue(all(v.startswith('skill_monster_') for v in result.values()))
-        self.assertEqual(len(self.h.lua.eval('c:GetSlotSkillIds()')),106)
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/MonsterSkillData.csv').open(encoding='utf-8-sig', newline='') as stream:
+            catalog_count = sum(1 for _ in csv.DictReader(stream))
+        self.assertEqual(len(self.h.lua.eval('c:GetSlotSkillIds()')), catalog_count)
 
     def test_inherited_unique_slot_and_metadata_are_preserved(self):
         self.h.lua.execute('''

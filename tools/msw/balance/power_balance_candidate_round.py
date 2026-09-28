@@ -156,10 +156,16 @@ def measure_final(target, row, selected):
     high = packages[selected]["seed_contributions"]
     blocks = [.7 * s + .3 * h for s, h in zip(solo, high)]
     synergy = bootstrap_ci([h-s for s, h in zip(solo, high)], 500)
-    return {**engine.scoring(packages, selected), "packages": packages, "score_seed_blocks": blocks,
+    scored = engine.scoring(packages, selected)
+    reproduced = selected == "solo" or synergy[0] > 0
+    reproducible_blocks = blocks if reproduced else solo
+    return {**scored, "packages": packages, "score_seed_blocks": blocks,
             "score_ci95": bootstrap_ci(blocks, 500), "synergy_gain_ci95": synergy,
-            "synergy_reproduced_conservative": selected == "solo" or synergy[0] > 0,
-            "provisional": selected != "solo" and synergy[0] <= 0}
+            "synergy_reproduced_conservative": reproduced,
+            "reproducible_score": scored["score"] if reproduced else scored["standalone"],
+            "reproducible_score_seed_blocks": reproducible_blocks,
+            "reproducible_score_ci95": bootstrap_ci(reproducible_blocks, 500),
+            "provisional": selected != "solo" and not reproduced}
 
 
 def validation_job(spec):

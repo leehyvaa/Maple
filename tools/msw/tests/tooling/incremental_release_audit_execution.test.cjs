@@ -20,14 +20,18 @@ function rootFixture(t, checks = []) {
 }
 
 test("selected tuning fingerprints scanner helper and dynamic source membership", t => {
-  for (const mutation of ["none", "source", "add", "delete", "helper"]) {
+  for (const mutation of ["none", "source", "add", "delete", "helper", "retainedHelper", "roles"]) {
     const f = rootFixture(t);
     const source = path.join(f.root, "RootDesk/MyDesk/Test/Example.mlua");
     const helper = path.join(f.root, "tools/msw/lib/codec_algorithm_numbers.cjs");
+    const retainedHelper = path.join(f.root, "tools/msw/lib/retained_number_patterns.cjs");
+    const roles = path.join(f.root, "tools/msw/class_roles.csv");
     fs.mkdirSync(path.dirname(helper), { recursive: true });
     fs.mkdirSync(path.join(f.root, "tools/msw/inventory"), { recursive: true });
     fs.writeFileSync(source, "source before");
     fs.writeFileSync(helper, "helper before");
+    fs.writeFileSync(retainedHelper, "retained before");
+    fs.writeFileSync(roles, "className,role,owner,note\n");
     fs.writeFileSync(path.join(f.root, "tools/msw/inventory/hardcode_inventory.cjs"), "scanner");
     fs.writeFileSync(path.join(f.root, "tools/msw/audit_baseline.json"), JSON.stringify({ tuningNumberCandidatesExFixture: 143 }));
     let calls = 0;
@@ -40,6 +44,8 @@ test("selected tuning fingerprints scanner helper and dynamic source membership"
         if (mutation === "add") fs.writeFileSync(path.join(f.root, "RootDesk/MyDesk/Test/Added.mlua"), "new source");
         if (mutation === "delete") fs.unlinkSync(source);
         if (mutation === "helper") fs.writeFileSync(helper, "helper changed");
+        if (mutation === "retainedHelper") fs.writeFileSync(retainedHelper, "retained changed");
+        if (mutation === "roles") fs.writeFileSync(roles, "className,role,owner,note\nExample,UI,x,y\n");
         return { status: 0, stdout: JSON.stringify({ summary: { tuningNumberCandidates: 0 } }), stderr: "" };
       },
     });

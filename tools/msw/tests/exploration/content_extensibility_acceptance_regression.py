@@ -202,7 +202,7 @@ class Acceptance(unittest.TestCase):
                 "acquisitionEnabled": "false" if monster["monsterId"] == "mon_b" else "true",
             })
         bind_tables(h, {"MonsterSkillData": skills, "MonsterFullData": [{"monsterId": "mon_a"}, {"monsterId": "mon_b"}]})
-        h.load_class("MonsterSkillCatalogLogic", only={"EnsureLoaded", "Get", "GetIds", "GetAcquisitionIds"})
+        h.load_class("MonsterSkillCatalogLogic", only={"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds", "GetAcquisitionIds"})
         h.lua.execute("_MonsterSkillCatalogLogic.IsServer=function() return true end")
         result = h.lua.eval("""function()
             assert(_MonsterSkillCatalogLogic:EnsureLoaded())

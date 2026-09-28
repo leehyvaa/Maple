@@ -19,7 +19,15 @@ const skillMatch = skillSource.match(/const headers = (\[[^\]]*\]);/);
 if (skillMatch) declared.set("MonsterSkillData.csv", JSON.parse(skillMatch[1]));
 
 const failures = [];
-if (declared.size !== 12) failures.push(`GENERATOR_HEADER_DECLARATIONS count=${declared.size} expected=12`);
+// Every queueCsv(...) call site (the function definition excluded) must declare a literal header the
+// parser can read, plus the monster-skill generator's header. A fixed count went stale whenever a
+// content dataset was added (mutation tables, 2026-09-25); deriving it keeps the "no unchecked
+// generator output" guarantee without a number to maintain.
+const callSites = [...contentSource.matchAll(/(^|[^A-Za-z0-9_.])queueCsv\(\s*"/gm)].length;
+const expectedDeclarations = callSites + (skillSource.includes("const headers = [") ? 1 : 0);
+if (callSites === 0 || declared.size !== expectedDeclarations) {
+  failures.push(`GENERATOR_HEADER_DECLARATIONS count=${declared.size} expected=${expectedDeclarations}`);
+}
 for (const [fileName, headers] of declared) {
   const target = path.join(dataDir, fileName);
   if (!fs.existsSync(target)) {

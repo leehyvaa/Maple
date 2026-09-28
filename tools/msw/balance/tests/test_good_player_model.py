@@ -12,12 +12,16 @@ from tools.msw.balance.good_player_model import (
     _apply_monthly_daily_grant,
     _expected_dungeon_loot_projection,
     _expected_equipment_power,
+    _equipment_rows,
+    _equipment_slot_level_score,
     _expected_run_xp,
     _expected_slot_skill_power,
     _expected_target_mana_resources,
     _game_day_index,
     _infer_repeat_battle_count,
+    _initial_power_context,
     _monthly_pass_terms,
+    _power_score_table,
     _promotion_completes_before_day_end,
     _session_has_energy,
     _session_start_minute,
@@ -313,6 +317,54 @@ class GoodPlayerModelTests(unittest.TestCase):
             ("WEAPON", "SWORD", 40.0): 1.0,
         })
         self.assertGreaterEqual(after, before)
+
+    def test_initial_power_uses_product_matching_units_not_saved_item_cache(self) -> None:
+        # CharacterDataSupportLogic: statSum x STAT_POINT + UNIQUE_LEVEL:<level> + slot-level equipment score.
+        snapshot = FakeSnapshot(SkillPowerScoreData=[
+            {"sourceKind": "STAT_POINT", "sourceKey": "ANY", "powerScore": "7", "enabled": "true"},
+            {"sourceKind": "UNIQUE_LEVEL", "sourceKey": "1", "powerScore": "20", "enabled": "true"},
+            {"sourceKind": "UNIQUE_LEVEL", "sourceKey": "2", "powerScore": "40", "enabled": "true"},
+            {"sourceKind": "EQUIPMENT_WEAPON_LEVEL", "sourceKey": "1", "powerScore": "73", "enabled": "true"},
+            {"sourceKind": "EQUIPMENT_ARMOR_LEVEL", "sourceKey": "1", "powerScore": "27", "enabled": "true"},
+            {"sourceKind": "EQUIPMENT_ACCESSORY_LEVEL", "sourceKey": "2", "powerScore": "10", "enabled": "true"},
+        ])
+        state = {
+            "characters": {"characters": [
+                {"characterId": "a", "stats": {"str": 10, "agi": 5}, "uniqueSkillId": "u", "uniqueSkillLevel": 2},
+                {"characterId": "b", "stats": {"int": 3}, "uniqueSkillId": ""},
+            ]},
+            "inventory": {
+                "equippedByCharacter": {"a": {"weapon": "w", "armor": "r", "accessory": "c"}, "schemaVersion": 1},
+                "items": {
+                    # Saved powerScore caches are stale on purpose; the product never reads them.
+                    "w": {"templateId": "wp_rust_sword", "slot": "WEAPON", "equipmentLevel": 1, "powerScore": 27},
+                    "r": {"templateId": "ar_mail", "slot": "ARMOR", "equipmentLevel": 1, "powerScore": 26},
+                    "c": {"templateId": "ac_pouch", "slot": "ACCESSORY", "equipmentLevel": 2, "powerScore": 25},
+                },
+            },
+        }
+        context = _initial_power_context(state, _power_score_table(snapshot))
+        self.assertEqual(context["stat_point_score"], 7)
+        self.assertEqual(context["base_stat_power"], (15 + 3) * 7)
+        self.assertEqual(context["unique_power"], 40)
+        self.assertEqual(context["weapons"][0]["power"], 73.0)
+        self.assertEqual(context["weapons"][0]["family"], "SWORD")
+        self.assertEqual(context["initial_slots"], {"ARMOR": [27.0, 0.0], "ACCESSORY": [10.0, 0.0]})
+
+    def test_equipment_drop_rows_use_slot_level_score(self) -> None:
+        snapshot = FakeSnapshot(
+            SkillPowerScoreData=[
+                {"sourceKind": "EQUIPMENT_ARMOR_LEVEL", "sourceKey": "3", "powerScore": "39", "enabled": "true"},
+            ],
+            EquipmentCatalogData=[
+                {"templateId": "ar_x", "slot": "armor", "level": "3", "powerScore": "999", "enabled": "true"},
+            ],
+        )
+        self.assertEqual(_equipment_rows(snapshot)[0]["power"], 39.0)
+        table = _power_score_table(snapshot)
+        self.assertEqual(_equipment_slot_level_score(table, "ARMOR", 3), 39)
+        self.assertEqual(_equipment_slot_level_score(table, "ARMOR", 11), 0)
+        self.assertEqual(_equipment_slot_level_score(table, "RING", 3), 0)
 
     def test_recommended_power_selects_highest_eligible_dungeon(self) -> None:
         dungeons = [

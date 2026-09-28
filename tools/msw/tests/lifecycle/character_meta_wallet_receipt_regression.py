@@ -186,11 +186,12 @@ assert(resources:GetData().wallet.appearance_token==98)
 """)
 
     def test_appearance_completion_does_not_send_personality_request(self):
-        self.h.load_class("MaintenanceAppearanceLayoutLogic", {"HandleResult"})
+        self.h.load_class("MaintenanceAppearanceLayoutLogic", {"HandleResult", "Install", "GetContext"})
         self.lua.execute(r"""
 _UIScreenStateLogic={CurrentScreen='APPEARANCE'}
 appearanceBacks=0
-_MaintenanceDetailLayoutLogic={Back=function() appearanceBacks=appearanceBacks+1 end}
+-- The detail layout now installs a callback context; HandleResult reaches Back through it.
+_MaintenanceAppearanceLayoutLogic:Install("detail", {Back=function() appearanceBacks=appearanceBacks+1 end})
 -- A personality-bearing character remains in the actual fixture; resolving it is forbidden here.
 _CharacterDetailUILogic={ResolvePersonality=function() error('cosmetic completion resolved personality') end}
 local before=characters.PayloadJson

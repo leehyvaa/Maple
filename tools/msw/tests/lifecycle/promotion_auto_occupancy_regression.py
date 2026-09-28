@@ -37,7 +37,7 @@ selections = {
     "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel",
         "GetEquipped", "NormalizeSelection"},
     "SkillCompatibilityCatalogLogic": None,
-    "MonsterSkillCatalogLogic": {"EnsureLoaded", "Get", "GetIds"},
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds"},
     "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
         "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState"},
     "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell"},

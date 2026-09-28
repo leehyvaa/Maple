@@ -94,6 +94,43 @@ def _settlement_rules(snapshot: CatalogSnapshot) -> tuple[dict[str, int], list[i
     return resource_weights, equipment_exp, grade_exp
 
 
+def _json_rule(snapshot: CatalogSnapshot, rule_id: str) -> Any:
+    for row in snapshot.rows("SettlementRuleData"):
+        if row.get("ruleId") == rule_id:
+            return json.loads(row.get("jsonValue") or "null")
+    return None
+
+
+def _boss_essence_model(snapshot: CatalogSnapshot, dungeon: dict[str, Any]) -> tuple[str, float]:
+    """Mirror SettlementRewardPolicyLogic.AppendBossEssenceDrop for the dungeon's own grade and theme.
+
+    Returns the essence template and expected units per defeated normal boss (quantity plus
+    bonus chance).  Essences are boss-only, so MonsterDropData never carries them.
+    """
+    grade = str(dungeon.get("grade", "")).upper()
+    theme = str(dungeon.get("theme", "")).upper()
+    rule = (_json_rule(snapshot, "BOSS_ESSENCE_DROP") or {}).get("BOSS")
+    if not rule:
+        return "", 0.0
+    for row in snapshot.rows("SettlementProgressionGradeData"):
+        aliases = {str(row.get("grade", "")).upper(), *[a.upper() for a in str(row.get("aliasesCsv", "")).split(",") if a]}
+        if grade not in aliases:
+            continue
+        items = json.loads(row.get("bossEssenceItemsJson") or "{}")
+        template_id = str(items.get(theme, ""))
+        if not template_id:
+            return "", 0.0
+        units = float(rule.get("quantity", 1) or 1) + max(0, int(rule.get("bonusChanceBp", 0) or 0)) / 10000.0
+        return template_id, units
+    return "", 0.0
+
+
+def _theme_drop_multiplier(snapshot: CatalogSnapshot, dungeon: dict[str, Any]) -> float:
+    """THEME_DROP_RATE_BP multiplier applied at runtime to skill-stone and per-kill equipment chances."""
+    table = _json_rule(snapshot, "THEME_DROP_RATE_BP") or {}
+    return max(0, int(table.get(str(dungeon.get("theme", "")).upper(), 10000) or 10000)) / 10000.0
+
+
 def _level_curve(snapshot: CatalogSnapshot) -> dict[int, int]:
     result = {int(row["level"]): int(row["requiredExp"]) for row in snapshot.rows("LevelGrowthData")}
     if not result or max(result) < 10 or result.get(10) != 0:
@@ -549,13 +586,47 @@ def _grade_rules(snapshot: CatalogSnapshot) -> dict[str, dict[str, Any]]:
     return result
 
 
+def _power_score_table(snapshot: CatalogSnapshot) -> dict[str, int]:
+    """SkillPowerScoreData keyed like SkillGrowthRuleCatalogLogic.PowerScores ("KIND:KEY", upper-case)."""
+    table: dict[str, int] = {}
+    for row in snapshot.rows("SkillPowerScoreData"):
+        if str(row.get("enabled", "true")).lower() != "true":
+            continue
+        key = f"{str(row.get('sourceKind', '')).upper()}:{str(row.get('sourceKey', '')).upper()}"
+        table[key] = int(row["powerScore"])
+    return table
+
+
+def _stat_point_score(power_scores: dict[str, int]) -> int:
+    """GetPowerScore("STAT_POINT", "ANY"); the product returns 0 for a missing key."""
+    return int(power_scores.get("STAT_POINT:ANY", 0))
+
+
+def _equipment_slot_level_score(power_scores: dict[str, int], slot: str, level: Any) -> int:
+    """GetEquipmentSlotLevelScore: slot-level mean, never the item's saved individual powerScore cache."""
+    key = str(slot or "").upper()
+    if key not in {"WEAPON", "ARMOR", "ACCESSORY"}:
+        return 0
+    try:
+        value = float(level)
+    except (TypeError, ValueError):
+        return 0
+    if value != math.floor(value) or value < 1 or value > 10:
+        return 0
+    numeric = int(value)
+    return int(power_scores.get(f"EQUIPMENT_{key}_LEVEL:{numeric}", 0))
+
+
 def _equipment_rows(snapshot: CatalogSnapshot) -> list[dict[str, Any]]:
+    power_scores = _power_score_table(snapshot)
     rows = []
     for source in snapshot.rows("EquipmentCatalogData"):
         if str(source.get("enabled", "true")).lower() != "true" or str(source.get("dropEnabled", "true")).lower() == "false":
             continue
-        rows.append({"template_id": str(source["templateId"]), "slot": str(source["slot"]).upper(),
-                     "level": int(source["level"]), "power": float(source["powerScore"]),
+        slot = str(source["slot"]).upper()
+        level = int(source["level"])
+        rows.append({"template_id": str(source["templateId"]), "slot": slot,
+                     "level": level, "power": float(_equipment_slot_level_score(power_scores, slot, level)),
                      "family": _weapon_family(str(source["templateId"]))})
     return rows
 
@@ -636,14 +707,25 @@ def _expected_top_slot_power(initial: list[float], counts: dict[float, float], c
     return total
 
 
-def _initial_power_context(state: dict[str, Any]) -> dict[str, Any]:
-    chars = (state.get("characters") or {}).get("characters", [])
+def _initial_power_context(state: dict[str, Any], power_scores: dict[str, int]) -> dict[str, Any]:
+    """Starting party power in CharacterDataSupportLogic matching-power units.
+
+    Stats use STAT_POINT:ANY, unique skills use UNIQUE_LEVEL:<uniqueSkillLevel>, and equipped
+    items use the slot-level table (PlayerInventorySupportLogic ignores the saved item cache).
+    """
+    chars = [row for row in (state.get("characters") or {}).get("characters", []) if isinstance(row, dict)]
     inventory = state.get("inventory") or {}
     items = inventory.get("items") or {}
     equipped = inventory.get("equippedByCharacter") or {}
-    stat_power = sum(sum(int(value or 0) for value in (row.get("stats") or {}).values()) * 10
-                     for row in chars if isinstance(row, dict))
-    unique_power = sum(20 for row in chars if isinstance(row, dict) and str(row.get("uniqueSkillId", "")))
+    stat_point = _stat_point_score(power_scores)
+    unique_maximum = max([1] + [int(key.split(":", 1)[1]) for key in power_scores
+                                if key.startswith("UNIQUE_LEVEL:") and key.split(":", 1)[1].isdigit()])
+    stat_power = sum(sum(int(value or 0) for value in (row.get("stats") or {}).values()) * stat_point
+                     for row in chars)
+    unique_power = sum(
+        int(power_scores.get(
+            f"UNIQUE_LEVEL:{max(1, min(unique_maximum, int(row.get('uniqueSkillLevel', 1) or 1)))}", 0))
+        for row in chars if str(row.get("uniqueSkillId", "")))
     initial_slots = {"ARMOR": [], "ACCESSORY": []}
     weapons = []
     for row in chars:
@@ -651,15 +733,17 @@ def _initial_power_context(state: dict[str, Any]) -> dict[str, Any]:
         slots = equipped.get(character_id) or {}
         for field, slot in (("armor", "ARMOR"), ("accessory", "ACCESSORY")):
             item = items.get(slots.get(field, "")) or {}
-            initial_slots[slot].append(float(item.get("powerScore", 0) or 0))
+            initial_slots[slot].append(float(_equipment_slot_level_score(
+                power_scores, item.get("slot", ""), item.get("equipmentLevel", 1)) if item else 0))
         weapon = items.get(slots.get("weapon", "")) or {}
         weapons.append({"character_id": character_id, "family": _weapon_family(str(weapon.get("templateId", ""))),
-                        "power": float(weapon.get("powerScore", 0) or 0)})
+                        "power": float(_equipment_slot_level_score(
+                            power_scores, weapon.get("slot", ""), weapon.get("equipmentLevel", 1)) if weapon else 0)})
     growth_members = [{"character_id": str(row.get("characterId", "")),
                        "ability": int(row.get("ability", 0) or 0),
                        "potential": int(row.get("potential", 0) or 0)}
-                      for row in chars if isinstance(row, dict)]
-    return {"base_stat_power": stat_power, "unique_power": unique_power,
+                      for row in chars]
+    return {"base_stat_power": stat_power, "unique_power": unique_power, "stat_point_score": stat_point,
             "initial_slots": initial_slots, "weapons": weapons,
             "growth_members": growth_members}
 
@@ -755,6 +839,8 @@ def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[s
     source_kills = 0.0
     grade_order = int(dungeon["grade_order"])
     monster_skill_xp = float(grade_exp.get("", 0))
+    theme_multiplier = _theme_drop_multiplier(snapshot, dungeon)
+    essence_template, essence_per_boss = _boss_essence_model(snapshot, dungeon)
     for role, role_share in role_shares.items():
         pool = pools.get(role) or []
         if role_share <= 0 or not pool:
@@ -764,12 +850,19 @@ def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[s
             continue
         role_kills = kill_budget * role_share
         source_kills += role_kills
+        if role == "BOSS" and essence_template:
+            # Promotion essence: boss-only, run grade/theme (SettlementRewardPolicyLogic.AppendBossEssenceDrop).
+            material_units[essence_template] += role_kills * essence_per_boss
+            drop_units += role_kills * essence_per_boss
         for monster in pool:
             monster_kills = role_kills * int(monster["weight"]) / total_weight
             for entry in drops_by_monster.get(monster["monster_id"], []):
                 if int(entry.get("minGradeOrder", 1) or 1) > grade_order:
                     continue
-                chance = max(0, min(10000, int(entry.get("chanceBp", 0) or 0))) / 10000.0
+                chance_bp = max(0, min(10000, int(entry.get("chanceBp", 0) or 0)))
+                if str(entry.get("itemKind", "")) == "SKILL_STONE":
+                    chance_bp = min(10000, int(chance_bp * theme_multiplier))
+                chance = chance_bp / 10000.0
                 minimum = max(1, int(entry.get("minQuantity", 1) or 1))
                 maximum = max(minimum, int(entry.get("maxQuantity", minimum) or minimum))
                 units = monster_kills * chance * ((minimum + maximum) / 2.0)
@@ -1327,7 +1420,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     initial_state = _reference_initial_state(
         reference, samples[0]["profile_id"] if reference_profile_id == "ALL" else reference_profile_id,
         reference_manifest)
-    power_context = _initial_power_context(initial_state)
+    power_context = _initial_power_context(initial_state, _power_score_table(snapshot))
     initial_equipment_power = sum(power_context["initial_slots"]["ARMOR"] + power_context["initial_slots"]["ACCESSORY"]) \
         + sum(row["power"] for row in power_context["weapons"])
     level_curve = _level_curve(snapshot)
@@ -1525,7 +1618,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 if active_promotion_job is not None and current_time >= int(active_promotion_job["complete_at_ms"]):
                     complete_promotion(day + 1, current_time)
                 # Level and gear power use the same source units as product matching power.
-                stat_power = power_context["base_stat_power"] + stat_points_gained_total * 10
+                stat_power = (power_context["base_stat_power"]
+                              + stat_points_gained_total * power_context["stat_point_score"])
                 slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
                 engraving_power = max(_engraving_power(snapshot, engraving, day + 1),
                                       _expected_drop_engraving_power(engraving_tiers, engraving_rolls, engraving_sockets))
@@ -1778,7 +1872,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     break
 
     final_slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
-    final_stat_power = power_context["base_stat_power"] + stat_points_gained_total * 10
+    final_stat_power = (power_context["base_stat_power"]
+                        + stat_points_gained_total * power_context["stat_point_score"])
     final_party_power = (final_stat_power + _unique_power(snapshot, promotion, member_count)
                          + final_slot_skill_power + equipment_power + engraving_power)
     timeline = _daily_timeline(daily, int(scenario["horizon_days"]))

@@ -160,6 +160,32 @@ function presentationReferencesFromMlua(text, localizedKeys) {
   for (const match of text.matchAll(/["'](ui\.[a-z0-9_.-]+)["']/gi)) {
     if (localizedKeys.has(match[1])) references.add(match[1]);
   }
+  // Screen-local copy helpers such as `method string T(string key) return _PresentationCopyCatalogLogic:Text("ui.facility.clinic." .. key)`
+  // are the project's standard way to address a key family. A literal call `self:T("available")` is a
+  // static reference to "ui.facility.clinic.available"; only calls with a literal argument count, so a
+  // computed argument (`self:T("grade_" .. n)`) never hides an unused key.
+  for (const helper of text.matchAll(/method\s+string\s+([A-Za-z0-9_]+)\s*\(\s*string\s+([A-Za-z0-9_]+)\s*\)([\s\S]*?)\n\s*end\b/g)) {
+    const [, name, parameter, body] = helper;
+    const prefix = body.match(new RegExp(`_PresentationCopyCatalogLogic:Text\\("(ui\\.[a-z0-9_.-]+\\.)"\\s*\\.\\.\\s*${parameter}\\s*\\)`, "i"));
+    if (!prefix) continue;
+    for (const call of text.matchAll(new RegExp(`[:.]${name}\\(`, "g"))) {
+      // Take the balanced argument text; a literal or a literal choice (`cond and "a" or "b"`) is static,
+      // any concatenation is computed and adds nothing.
+      let depth = 1, index = call.index + call[0].length, argument = "";
+      while (index < text.length && depth > 0) {
+        const c = text[index];
+        if (c === "(") depth += 1;
+        else if (c === ")") depth -= 1;
+        if (depth > 0) argument += c;
+        index += 1;
+      }
+      if (argument.includes("..")) continue;
+      for (const literal of argument.matchAll(/"([A-Za-z0-9_.-]+)"/g)) {
+        const key = prefix[1] + literal[1];
+        if (localizedKeys.has(key)) references.add(key);
+      }
+    }
+  }
   return { references, directKeys };
 }
 

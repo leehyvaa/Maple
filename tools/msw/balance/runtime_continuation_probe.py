@@ -96,7 +96,17 @@ def start(adapter: Any, dispatch: dict[str, Any]) -> dict[str, Any]:
         cycleRecords={}
         for key,value in pairs(authoredCheckpointRecords) do cycleRecords[key]=value end
         cycleRecords.PendingJobs=authoredPendingInput
-        cycleRecords.Resources=authoredResourcesInput
+        -- Same load-time layout as credit_authored_exploration_flow_probe: when Resources is
+        -- bundled in PlayerCore, keep it there and seed the coordinator's learned layout, so a
+        -- host action committed while this expedition is paused writes the bundle the settlement
+        -- reader expands (not a shadowed plain Resources key).
+        if cycleRecords.PlayerCore==nil or _PersistenceAccountLayoutLogic==nil or coordinator==nil then
+            cycleRecords.Resources=authoredResourcesInput
+        else
+            local accountLayout=_PersistenceAccountLayoutLogic:Expand(cycleRecords,_PersistenceDomainRegistryLogic:GetStorageKeys())
+            assert(accountLayout.ok,accountLayout.code)
+            coordinator._T.accountLayout=accountLayout.state
+        end
         pending:RestorePayload(authoredPendingInput);pending._T={}
         if resources~=nil and resources.RestorePayload~=nil then resources:RestorePayload(authoredResourcesInput) end
         cycleIo={};cycleArchiveValues={};cyclePhase='AUTHORED_LOAD'
@@ -267,7 +277,10 @@ def _finalize(adapter: Any, continuation: dict[str, Any]) -> dict[str, Any]:
     reconnect_reply = json.loads(str(response.payloadJson))
     logical_session = authored._logical_session(final_session)
     determinism = authored._determinism_projection(logical_session)
-    resources_raw = str(g.cycleRecords["Resources"])
+    bundled = (g.cycleRecords["PlayerCore"] is not None and g._PersistenceAccountLayoutLogic is not None
+               and g.coordinator is not None)
+    resources_raw = (authored.full_flow.CodecMeter().expand_physical(dict(g.cycleRecords.items()))["Resources"]
+                     if bundled else str(g.cycleRecords["Resources"]))
     settlement_boundary = authored._settlement_boundary(final_job, resources_raw, logical_session)
     actual_domain_payloads = _account_payloads(continuation)
     settlement_domains = {key: actual_domain_payloads[key] for key in SETTLEMENT_DOMAINS}

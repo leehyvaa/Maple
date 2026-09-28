@@ -28,7 +28,7 @@ def boot():
         harness.load_class(name)
     harness.load_class("HeadlessCombatLogic", {
         "AdvanceBattleTo", "AdvanceBattleToBody", "RunBattleTickLoop",
-        "FindNextRelevantBattleTick", "IsBattleActionStepDue", "EmitBattleSpawnCues",
+        "FindNextRelevantBattleTick", "IsBattleActionStepDue", "EmitBattleSpawnCues", "BuildBossSpawnDetail",
     })
     harness.lua.execute("""
         _HeadlessCombatLogic.AdvanceBattleTo = function(self, state, target)

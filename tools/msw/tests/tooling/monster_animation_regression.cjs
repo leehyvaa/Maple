@@ -44,4 +44,4 @@ for (const name of ['SkillVisualData', 'UniqueSkillEvolutionData']) {
   const csv = fs.readFileSync(path.join(root, 'RootDesk/MyDesk/Data/Catalogs', name + '.csv'), 'utf8');
   for (const row of mapping.rows) assert(!csv.includes(row.casterRuid), `${row.skillId} overlaps ${name}`);
 }
-console.log('Monster animation: 6 regression checks passed (106 original clips)');
+console.log(`Monster animation: 6 regression checks passed (${mapping.rows.length} original clips)`);

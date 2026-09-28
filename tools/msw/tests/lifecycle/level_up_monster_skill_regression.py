@@ -34,6 +34,13 @@ class LevelUpMonsterSkills(unittest.TestCase):
                      'DeterministicRandomLogic', 'GrowthLogic', 'GrowthChoiceLogic', 'SkillEconomyCatalogLogic']:
             h.load_class(name)
         h.load_class('CharacterGenerationCatalogLogic', only={'StableHash'})
+        # Hidden/dimensional boss skills are drop-only; the repository answers from the two boss pool CSVs.
+        tier_bosses = set()
+        for pool_name in ('DungeonHiddenBossPoolData', 'DungeonDimensionalBossPoolData'):
+            with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (pool_name + '.csv')).open(encoding='utf-8-sig', newline='') as stream:
+                tier_bosses.update(r['monsterId'] for r in csv.DictReader(stream))
+        h.lua.globals()._DungeonContentRepositoryLogic = h.lua.table_from(
+            {'IsTierBossMonster': lambda _, monster_id: monster_id in tier_bosses})
         h.lua.execute('''
             _MonsterSkillCatalogLogic.IsServer=function() return true end
             _SkillSourceCatalogLogic={EnsureFirstJobUniqueSkills=function() return true end,
@@ -41,6 +48,17 @@ class LevelUpMonsterSkills(unittest.TestCase):
             assert(_SkillCompatibilityCatalogLogic:EnsureLoaded())
             assert(_SkillDefinitionCatalogLogic:EnsureLoaded())
             assert(_SkillGrowthRuleCatalogLogic:EnsureLoaded())
+            function levelUpPool(grade)
+                local ids={}
+                for _,id in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds()) do
+                    local s=_MonsterSkillCatalogLogic:Get(id)
+                    if s.grade==grade and s.tierGrade==nil
+                        and not _DungeonContentRepositoryLogic:IsTierBossMonster(s.monsterId or '') then
+                        table.insert(ids,id)
+                    end
+                end
+                return ids
+            end
             function character(promotion)
                 return {promotion=promotion,skillSlots={slot1='',slot2='',slot3='',slot4='',slot5=''},
                     stats={},weaponRange=1,weaponDamageType='physical',skillFailStreak=0,growthPolicy={}}
@@ -51,8 +69,8 @@ class LevelUpMonsterSkills(unittest.TestCase):
         return self.h.lua.execute(source)
 
     def test_every_percentile_matches_all_five_promotion_bands(self):
-        expected = [{'COMMON':80,'RARE':15,'EPIC':5}, {'RARE':80,'EPIC':15,'LEGENDARY':5},
-                    {'EPIC':80,'LEGENDARY':20}, {'LEGENDARY':100}, {'LEGENDARY':100}]
+        expected = [{'COMMON':64,'RARE':26,'EPIC':10}, {'COMMON':28,'RARE':47,'EPIC':18,'LEGENDARY':7},
+                    {'RARE':30,'EPIC':50,'LEGENDARY':20}, {'EPIC':38,'LEGENDARY':62}, {'LEGENDARY':100}]
         resolve = self.h.lua.eval('function(p,r) return _SkillGrowthRuleCatalogLogic:ResolveGeneralSkillGrade(p,r) end')
         for promotion, counts in enumerate(expected):
             self.assertEqual(Counter(resolve(promotion, roll) for roll in range(100)), counts)
@@ -62,8 +80,11 @@ class LevelUpMonsterSkills(unittest.TestCase):
             drops = {r['itemTemplateId'] for r in csv.DictReader(stream) if r['itemKind']=='SKILL_STONE'}
         rows = self.rows['MonsterSkillData']
         self.assertEqual(Counter(r['grade'] for r in rows),
-                         {'COMMON':44,'RARE':23,'EPIC':17,'LEGENDARY':7,'ULTIMATE':15})
+                         {'COMMON':61,'RARE':39,'EPIC':32,'LEGENDARY':28,'ULTIMATE':16})
         for row in rows:
+            # Graded hidden/dimensional boss skills (_g<N>) drop through synthesized tier entries, not rows.
+            if row['skillId'][-3:-1] == '_g' and row['skillId'][-1].isdigit():
+                continue
             self.assertIn('skill_stone.'+row['skillId'], drops)
         self.runlua('''
             local total=0
@@ -78,7 +99,12 @@ class LevelUpMonsterSkills(unittest.TestCase):
             local ch=character(4)
             local pool=_SkillDefinitionCatalogLogic:GetSkillIdsByGrade('LEGENDARY')
             local ids=_SkillSelectionPolicyLogic:BuildLevelUpCandidates(ch,'LEGENDARY',{},42,99)
-            assert(#ids==7)
+            local expected=levelUpPool('LEGENDARY')
+            assert(#expected>0 and #ids==#expected, tostring(#ids)..' vs '..tostring(#expected))
+            for _,id in ipairs(ids) do
+                local s=_MonsterSkillCatalogLogic:Get(id)
+                assert(s.tierGrade==nil and not _DungeonContentRepositoryLogic:IsTierBossMonster(s.monsterId), id)
+            end
             local seen={}
             for _,id in ipairs(ids) do
                 assert(not seen[id]);seen[id]=true
@@ -91,6 +117,7 @@ class LevelUpMonsterSkills(unittest.TestCase):
             assert(#_SkillSelectionPolicyLogic:BuildLevelUpCandidates(ch,'ULTIMATE',{},42,2)==0)
             local saved=_MonsterSkillCatalogLogic.Rules
             _MonsterSkillCatalogLogic.GetIds=function() return {} end
+            _MonsterSkillCatalogLogic.GetAcquisitionIds=function() return {} end
             assert(#_SkillSelectionPolicyLogic:BuildLevelUpCandidates(ch,'LEGENDARY',{},42,2)==0)
         ''')
 
@@ -106,7 +133,7 @@ class LevelUpMonsterSkills(unittest.TestCase):
             end
             return counts
         ''')
-        for grade, probability in [('COMMON',.8),('RARE',.15),('EPIC',.05)]:
+        for grade, probability in [('COMMON',.64),('RARE',.26),('EPIC',.10)]:
             self.assertAlmostEqual(counts[grade]/counts['total'], probability, delta=.015)
 
     def test_uniform_candidates_ignore_weapon_and_growth_affinity(self):
@@ -121,8 +148,9 @@ class LevelUpMonsterSkills(unittest.TestCase):
                 assert(a==b,'affinity changed a uniform draw')
                 counts[a]=(counts[a] or 0)+1
             end
-            for _,id in ipairs(_SkillDefinitionCatalogLogic:GetSkillIdsByGrade('LEGENDARY')) do
-                assert(math.abs((counts[id] or 0)-n/7)<90,id)
+            local pool=levelUpPool('LEGENDARY')
+            for _,id in ipairs(pool) do
+                assert(math.abs((counts[id] or 0)-n/#pool)<90,id)
             end
         ''')
 

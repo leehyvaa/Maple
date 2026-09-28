@@ -57,17 +57,28 @@ def measure_skill(identifier):
     blocks = [.7*a + .3*b for a, b in zip(solo, high)]
     synergy_ci = bootstrap_ci([b-a for a, b in zip(solo, high)], 300)
     score = engine.scoring(packages, selected)
+    high_reproduced = selected == "solo" or synergy_ci[0] > 0
+    # User-facing balance policy only gives the 30% synergy credit when the
+    # independently held-out seed blocks reproduce a positive synergy gain.
+    # Keep the raw 70:30 score for auditability, but never let an unreproduced
+    # development high inflate a grade mean or the derived public grade score.
+    reproducible_blocks = blocks if high_reproduced else solo
+    reproducible_score = score["score"] if high_reproduced else score["standalone"]
     auxiliary = engine.evaluate(target, packages=names, seeds=seeds["auxiliary"], mode=1)
     summary = {"id": identifier, "name": target["label"], "kind": target["kind"], "tier": target["tier"],
                **score, "score_ci_low": bootstrap_ci(blocks, 300)[0],
                "score_ci_high": bootstrap_ci(blocks, 300)[1],
-               "high_reproduced": selected == "solo" or synergy_ci[0] > 0,
-               "positive_score": score["score"] > 0,
+               "high_reproduced": high_reproduced,
+               "reproducible_score": reproducible_score,
+               "reproducible_score_ci_low": bootstrap_ci(reproducible_blocks, 300)[0],
+               "reproducible_score_ci_high": bootstrap_ci(reproducible_blocks, 300)[1],
+               "positive_score": reproducible_score > 0,
                "saturated_contexts": max(p["saturated_contexts"] for p in packages.values()),
                "new_battles": engine.METER.new_battles - count}
     engine.METER.host.verify()
     save(path, {"identity": identity, "target": target, "development": development,
                 "packages": packages, "summary": summary, "score_seed_blocks": blocks,
+                "reproducible_score_seed_blocks": reproducible_blocks,
                 "synergy_gain_ci95": synergy_ci, "auxiliary": auxiliary,
                 "seeds": seeds, "maker_verified": False})
     return summary
@@ -125,11 +136,14 @@ def summarize(work, identity, targets):
             if not expected:
                 continue
             complete = len(expected) == len(group)
-            mean = st.mean(r["summary"]["score"] for r in group) if group else None
+            values = [r["summary"].get("reproducible_score",
+                      r["summary"]["score"] if r["summary"].get("high_reproduced", True)
+                      else r["summary"]["standalone"]) for r in group]
+            mean = st.mean(values) if values else None
             levels.append({"kind": kind, "tier": tier, "expected": len(expected), "completed": len(group),
                            "complete_population": complete, "mean_pp": mean,
                            "growth": mean/previous if complete and previous and previous > 0 else None,
-                           "nonpositive": sum(r["summary"]["score"] <= 0 for r in group),
+                           "nonpositive": sum(v <= 0 for v in values),
                            "unreproduced_highs": sum(not r["summary"]["high_reproduced"] for r in group)})
             previous = mean if complete else None
     dump_csv(work / "skills.csv", [r["summary"] for r in records])

@@ -74,7 +74,7 @@ class MutationGameplayRegression(unittest.TestCase):
         self.h.load_class("MutationCatalogLogic")
         self.h.load_class("ManualProgressionCargoSupportLogic", {
             "ResolveAuthoredMonsterDropChanceBp", "ApplyMutationDropRateBonusBp",
-            "AppendAuthoredMonsterDropsForBattle",
+            "AppendAuthoredMonsterDropsForBattle", "ResolveSourceDropEntries", "ResolveRunThemeId",
         })
         self.h.load_class("ManualExplorationActivityDomainLogic", {
             "BuildTrapDamageScaledOperations", "SupportResolveMiniGameTrapFailure",
@@ -125,6 +125,7 @@ class MutationGameplayRegression(unittest.TestCase):
         self.h.load_class("ExplorationDefeatedMonsterRewardDomainLogic")
         self.lua.execute("""
             capturedBuilds={};capturedBossTierGrades={};manualEncounters={};capturedAutoEncounters={};autoStops={}
+            _BossSkillLoadoutPolicyLogic={ApplyToEncounter=function(self,encounter) return encounter end}
             function baseMonster()
                 return {attack=100,magic=100,defense=100,resist=100,maxHp=1000}
             end

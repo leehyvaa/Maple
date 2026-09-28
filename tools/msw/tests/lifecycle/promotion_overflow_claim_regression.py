@@ -39,7 +39,7 @@ selections = {
         "IsKnownLegacyUnique", "IsKnownLegacySlot", "GetLegacyUniqueCandidates",
         "GetLegacySlotCandidates", "ResolveLegacyUnique"},
     "MasterDataValueLogic": {"CopyValue"},
-    "MonsterSkillCatalogLogic": {"EnsureLoaded", "Get", "GetIds"},
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds"},
     "CharacterGenerationCatalogLogic": {"IsValidRuid", "ParseGenerationRulesFromData", "ValidateGenerationRulePolicy",
         "LoadGenerationRules", "LoadReservedNameRules", "LoadScoutBandCatalog", "LoadNamePoolCatalog",
         "LoadAvatarCategoryPolicies", "LoadAvatarPartPools", "LoadAvatarPoolCatalog", "EnsureLoaded",

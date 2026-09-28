@@ -294,6 +294,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [personality_display_boundary_regression.py](ui/personality_display_boundary_regression.py) | UI | snapshot-only 성격 이름/효과·툴팁 화면 소유권·토글/빈 대원/정리 |
 | [bgm_growth_route_regression.py](ui/bgm_growth_route_regression.py) | UI | 성장 요약 RESULT 음악 경로·설정 준비 대기·overlay 유지·미등록 경고 |
 | [codec_algorithm_numbers.test.cjs](tooling/codec_algorithm_numbers.test.cjs) | 도구 | Base64/Adler 고정 수식·변조 거절·용량/CPU 제한 후보 보존 |
+| [retained_number_patterns.test.cjs](tooling/retained_number_patterns.test.cjs) | 도구 | 튜닝 후보 H2 분류(표현·플랫폼 계약·형식·공학 한계): UI의 가격/보상/확률 줄 유지·도메인 Color만 이동·파일명 아닌 역할 기준·운영 상한 유지·H1 원장 대조 |
 | [modal_close_scale.test.cjs](tooling/modal_close_scale.test.cjs), [facility_help_position.test.cjs](tooling/facility_help_position.test.cjs), [ui_button_roles.test.cjs](tooling/ui_button_roles.test.cjs) | 도구 | 닫기·도움말의 크기/위치·실제 버튼 역할·음성 분류 입력 |
 | [operator_long_text.test.cjs](tooling/operator_long_text.test.cjs), [labeled_action_buttons.test.cjs](tooling/labeled_action_buttons.test.cjs), [operator_navigation_touch.test.cjs](tooling/operator_navigation_touch.test.cjs) | 도구 | 긴 문구·불투명 액션·터치 높이/간격·UUID 보존·멱등성 |
 | [retired_maintenance_cards.test.cjs](tooling/retired_maintenance_cards.test.cjs), [facility_action_touch.test.cjs](tooling/facility_action_touch.test.cjs) | 도구 | 정비의 미사용 정적 카드만 제거·가상 목록 보존·시설 동작 크기/간격 |

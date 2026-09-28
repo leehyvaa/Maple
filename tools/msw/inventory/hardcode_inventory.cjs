@@ -4,13 +4,26 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { codecAlgorithmNumberReason } = require("../lib/codec_algorithm_numbers.cjs");
-
-const ROOT = path.resolve(__dirname, "../../..");
-const SOURCE_ROOT = path.join(ROOT, "RootDesk", "MyDesk");
+const { numericOccurrences, retainedNumberReason } = require("../lib/retained_number_patterns.cjs");
 
 function argumentValue(prefix) {
   const argument = process.argv.find((value) => value.startsWith(`${prefix}=`));
   return argument ? argument.slice(prefix.length + 1) : "";
+}
+
+// --root lets host tests scan a throw-away workspace with the production classifier.
+const ROOT = argumentValue("--root") !== "" ? path.resolve(argumentValue("--root")) : path.resolve(__dirname, "../../..");
+const SOURCE_ROOT = path.join(ROOT, "RootDesk", "MyDesk");
+const CLASS_ROLES = path.join(ROOT, "tools", "msw", "class_roles.csv");
+
+function loadClassRoles() {
+  const roles = new Map();
+  if (!fs.existsSync(CLASS_ROLES)) return roles;
+  for (const row of fs.readFileSync(CLASS_ROLES, "utf8").split(/\r?\n/).slice(1)) {
+    const [className, role] = row.split(",");
+    if (className && role) roles.set(className.trim(), role.trim());
+  }
+  return roles;
 }
 
 function walk(dir, out = []) {
@@ -54,11 +67,6 @@ function stringLiterals(line) {
   let match;
   while ((match = pattern.exec(line)) !== null) values.push(match[2]);
   return values;
-}
-
-function numericLiterals(line) {
-  const withoutStrings = line.replace(/(["'])((?:\\.|(?!\1).)*)\1/g, "");
-  return withoutStrings.match(/(?<![A-Za-z0-9_])\d+(?:\.\d+)?(?![A-Za-z0-9_])/g) || [];
 }
 
 function structuralNumberReason(value, line) {
@@ -186,9 +194,12 @@ function validationNumberReason(relative, line, methodName) {
 }
 
 const files = walk(SOURCE_ROOT).sort();
+const classRoles = loadClassRoles();
 const details = [];
 for (const file of files) {
   const relative = path.relative(ROOT, file).replaceAll("\\", "/");
+  const className = path.basename(file, ".mlua");
+  const role = classRoles.get(className) || "";
   const isUi = /UI(?:Logic)?\.mlua$/.test(path.basename(file));
   const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
   const presentationCopy = [];
@@ -200,6 +211,7 @@ for (const file of files) {
   const algorithmNumbers = [];
   const protocolNumbers = [];
   const vendorNumbers = [];
+  const retained = { presentation: [], platformContract: [], encoding: [], engineeringLimit: [] };
   const inlineTables = [];
   const vendorReason = vendorNumberReason(relative);
   let currentMethod = "";
@@ -218,7 +230,11 @@ for (const file of files) {
         gameplayIds.push({ line: index + 1, value });
       }
     }
-    for (const value of numericLiterals(line)) {
+    const seenValues = new Map();
+    for (const occurrence of numericOccurrences(line).occurrences) {
+      const value = occurrence.value;
+      const ordinal = (seenValues.get(value) || 0) + 1;
+      seenValues.set(value, ordinal);
       const structuralReason = structuralNumberReason(value, line);
       const fixtureReason = fixtureNumberReason(relative, currentMethod);
       const classFixture = fixtureClassReason(relative) !== "";
@@ -232,17 +248,26 @@ for (const file of files) {
       else if (structuralReason !== "") structuralNumbers.push({ line: index + 1, value, reason: structuralReason, source: line.trim() });
       else if (fixtureReason !== "" || classFixture) fixtureNumbers.push({ line: index + 1, value, reason: fixtureReason || fixtureClassReason(relative), source: line.trim() });
       else if (validationReason !== "") validationNumbers.push({ line: index + 1, value, reason: validationReason, source: line.trim() });
-      else tuningNumbers.push({ line: index + 1, value, source: line.trim() });
+      else {
+        // Only numbers every older rule left as tuning candidates reach the H2 patterns, so the
+        // existing buckets above keep exactly their previous members.
+        const kept = retainedNumberReason({ role, className }, line, occurrence);
+        const row = { line: index + 1, method: currentMethod, value, occurrence: ordinal, source: line.trim() };
+        if (kept !== null) retained[kept.bucket].push({ ...row, reason: kept.reason });
+        else tuningNumbers.push(row);
+      }
     }
     if (/\blocal\s+\w+\s*=\s*\{/.test(line) || /\breturn\s*\{/.test(line)) {
       inlineTables.push({ line: index + 1, source: line.trim() });
     }
   });
 
+  const retainedCount = Object.values(retained).reduce((sum, rows) => sum + rows.length, 0);
   if (presentationCopy.length || gameplayIds.length || tuningNumbers.length || inlineTables.length
-    || algorithmNumbers.length || protocolNumbers.length || vendorNumbers.length) {
+    || algorithmNumbers.length || protocolNumbers.length || vendorNumbers.length || retainedCount) {
     details.push({
       file: relative,
+      role,
       layer: vendorReason !== "" ? "VENDOR"
         : isUi ? "PRESENTATION" : /CatalogLogic\.mlua$/.test(file) ? "CATALOG" : "CODE",
       presentationCopyCount: presentationCopy.length,
@@ -254,6 +279,10 @@ for (const file of files) {
       algorithmNumberCount: algorithmNumbers.length,
       protocolNumberCount: protocolNumbers.length,
       vendorNumberCount: vendorNumbers.length,
+      presentationNumberCount: retained.presentation.length,
+      platformContractNumberCount: retained.platformContract.length,
+      encodingNumberCount: retained.encoding.length,
+      engineeringLimitNumberCount: retained.engineeringLimit.length,
       inlineTableCount: inlineTables.length,
       presentationCopy,
       gameplayIds,
@@ -264,6 +293,10 @@ for (const file of files) {
       algorithmNumbers,
       protocolNumbers,
       vendorNumbers,
+      presentationNumbers: retained.presentation,
+      platformContractNumbers: retained.platformContract,
+      encodingNumbers: retained.encoding,
+      engineeringLimitNumbers: retained.engineeringLimit,
       inlineTables,
     });
   }
@@ -298,6 +331,10 @@ const summary = {
   algorithmNumberReferences: selectedDetails.reduce((sum, row) => sum + row.algorithmNumberCount, 0),
   protocolNumberReferences: selectedDetails.reduce((sum, row) => sum + row.protocolNumberCount, 0),
   vendorNumberReferences: selectedDetails.reduce((sum, row) => sum + row.vendorNumberCount, 0),
+  presentationNumberReferences: selectedDetails.reduce((sum, row) => sum + row.presentationNumberCount, 0),
+  platformContractNumberReferences: selectedDetails.reduce((sum, row) => sum + row.platformContractNumberCount, 0),
+  encodingNumberReferences: selectedDetails.reduce((sum, row) => sum + row.encodingNumberCount, 0),
+  engineeringLimitNumberReferences: selectedDetails.reduce((sum, row) => sum + row.engineeringLimitNumberCount, 0),
   inlineTableCandidates: selectedDetails.reduce((sum, row) => sum + row.inlineTableCount, 0),
   interpretation: {
     presentationCopy: "Move player-visible text to LocaleDataSet; logging and operator-only text may remain in code.",
@@ -309,6 +346,10 @@ const summary = {
     algorithmNumbers: "Versioned deterministic coefficients are replay contracts; change them only behind a new version and migration.",
     protocolNumbers: "Platform result codes, persisted identifier shapes, RUID lengths and sentinels are compatibility contracts.",
     vendorNumbers: "Vendored widget kit values kept comparable with the upstream reference; they are not project tuning values and stay in code.",
+    presentationNumbers: "Colour, UI layout and motion values stay in code by the 2026-09-27 user decision. Reported, not gated. Presentation-role lines with a game-meaning token stay tuning candidates.",
+    platformContractNumbers: "MSW result codes, integer limits, sentinels and time/basis-point/credit unit conversions are platform contracts.",
+    encodingNumbers: "String positions, UTF-8 byte ranges and RUID lengths belong to the text format being parsed.",
+    engineeringLimitNumbers: "Depth/node guards, identifier lengths, payload byte caps and retry counts on a rejecting line. Operator-tunable caps stay tuning candidates.",
     inlineTables: "Transient DTOs are expected; authored lookup tables belong in a UserDataSet-backed catalog.",
   },
 };

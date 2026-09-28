@@ -23,6 +23,7 @@ function renderBindings(source, idToPath, uiName, binderName) {
   source = source.replace(/\r?\n\t\tself:SupportRecoverPriority1UiBindings\(\)/g, "");
   source = source.replace(new RegExp(`^[ \\t]*_${binderName}:Bind\\(self\\)\\r?\\n`, "gm"), "");
   source = source.replace(/^[ \t]*-- PRIORITY1-UI-BINDING-APPLY:BEGIN[\s\S]*?^[ \t]*-- PRIORITY1-UI-BINDING-APPLY:END\r?\n/gm, "");
+  source = source.replace(/^[ \t]*-- UI-BINDING-APPLY:BEGIN[\s\S]*?^[ \t]*-- UI-BINDING-APPLY:END\r?\n/gm, "");
 
   const assignments = [];
   const ownerAssignments = [];
@@ -48,11 +49,11 @@ function renderBindings(source, idToPath, uiName, binderName) {
   source = source.replace(
     /\tmethod void OnBeginPlay\(\)\r?\n/,
     [`\tmethod void OnBeginPlay()`,
-      `\t\t-- PRIORITY1-UI-BINDING-APPLY:BEGIN`,
+      `\t\t-- UI-BINDING-APPLY:BEGIN`,
       `\t\t-- The view owns its properties; the resolver only returns UUID-backed references.`,
       `\t\tlocal bindings = _${binderName}:Resolve()`,
       ...ownerAssignments,
-      `\t\t-- PRIORITY1-UI-BINDING-APPLY:END`, ""].join(newline),
+      `\t\t-- UI-BINDING-APPLY:END`, ""].join(newline),
   );
 
   const binder = [

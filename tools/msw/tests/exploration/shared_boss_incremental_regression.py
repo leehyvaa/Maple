@@ -24,7 +24,7 @@ def boot():
         harness.load_class(name)
     harness.load_class("HeadlessCombatLogic", {
         "AdvanceBattleTo", "AdvanceBattleToBody", "RunBattleTickLoop",
-        "FindNextRelevantBattleTick", "IsBattleActionStepDue", "EmitBattleSpawnCues",
+        "FindNextRelevantBattleTick", "IsBattleActionStepDue", "EmitBattleSpawnCues", "BuildBossSpawnDetail",
     })
     harness.lua.execute("""
         function party(id, nodeId)
@@ -566,7 +566,7 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
         """)
 
     def test_catalog_drop_row_is_claimed_into_the_bag_once(self):
-        self.harness.load_class("ManualProgressionCargoSupportLogic", {"AppendAuthoredMonsterDropsForBattle"})
+        self.harness.load_class("ManualProgressionCargoSupportLogic", {"AppendAuthoredMonsterDropsForBattle", "ResolveSourceDropEntries", "ResolveRunThemeId"})
         self.lua.execute("""
             run = makeRun()
             run.parties.P01.monsterDropSources = {}

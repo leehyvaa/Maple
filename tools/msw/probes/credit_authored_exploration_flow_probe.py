@@ -66,7 +66,6 @@ RESTORED_FIXTURE_STUBS = {
     "AsyncSnapshotLogic.Publish": "RootDesk/MyDesk/Shared/Storage/AsyncSnapshotLogic.mlua",
     "SnapshotMatchCatalogLogic": "RootDesk/MyDesk/Exploration/Catalog/SnapshotMatchCatalogLogic.mlua",
     "ExplorationCheckpointCodecLogic": "RootDesk/MyDesk/Shared/Persistence/ExplorationCheckpointCodecLogic.mlua",
-    "LiveExplorationCheckpointStorageLogic": "RootDesk/MyDesk/Shared/Storage/LiveExplorationCheckpointStorageLogic.mlua",
     "ExplorationCheckpointStorageLogic": "RootDesk/MyDesk/Shared/Storage/ExplorationCheckpointStorageLogic.mlua",
 }
 
@@ -435,8 +434,13 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
                                 request_action_id: str = 'retry-same-action',
                                 pre_dispatch_records: dict[str, str] | None = None,
                                 initial_stores: dict[str, Any] | None = None,
-                                ephemeral_writer: bool | None = None) -> dict:
-    """Run dispatch; optionally stage exact account corpus at the pre-dispatch hook."""
+                                ephemeral_writer: bool | None = None,
+                                ephemeral_return: bool = False) -> dict:
+    """Run dispatch; optionally stage exact account corpus at the pre-dispatch hook.
+
+    ``ephemeral_return=True`` returns the retained VM for an EPHEMERAL_RUN_V1 header
+    instead of reading the removed legacy ``liveCheckpoint`` (default unchanged).
+    """
     staged_account = _validate_pre_dispatch_account(pre_dispatch_account)
     if not isinstance(request_action_id, str) or re.fullmatch(r'[A-Za-z0-9_-]{1,96}', request_action_id) is None:
         raise ValueError('request_action_id must be a bounded host request identifier')
@@ -570,8 +574,6 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         h.load_class("ExplorationCheckpointStorageLogic")
         h.classes.pop("ExplorationCheckpointCodecLogic", None)
         h.load_class("ExplorationCheckpointCodecLogic")
-        h.classes.pop("LiveExplorationCheckpointStorageLogic", None)
-        h.load_class("LiveExplorationCheckpointStorageLogic")
         full_flow.connect_actual_codec(h)
         full_flow.configure_active_run_v5(case, getattr(codec, "active_run_v5", False))
         full_flow.configure_active_run_packed_8191(case, getattr(codec, "active_run_packed_8191", False))
@@ -689,6 +691,45 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         resources_raw = str(g.resources.PayloadJson)
         if str(g.connectedCarryOutbox.PayloadJson) != actual_outbox:
             raise AssertionError("full-account dispatch changed GameplayFactOutbox")
+        if ephemeral_return and active.get("storageModel") == "EPHEMERAL_RUN_V1":
+            # Current product: thin PendingJobs header + Player-Entity RAM runtime.
+            # Return the same live VM so the caller drives Execute -> in-line ClaimAuto.
+            if "liveCheckpoint" in active:
+                raise AssertionError("ephemeral thin header must not carry a liveCheckpoint")
+            runtime = g._PendingJobSupportLogic.SupportGetEphemeralAutoRuntime(
+                g._PendingJobSupportLogic, g.pending, job_id)
+            if runtime is None:
+                raise AssertionError("ephemeral RAM runtime missing after real dispatch")
+            records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
+            storage_io = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.connectedStorageIo)))
+            native_host_storage = _storage_summary(storage_io)
+            _capture_connected_engine_context(case, engine_context)
+            report = {
+                "scope": "authored full-account dispatch -> EPHEMERAL_RUN_V1 RAM runtime (same VM retained)",
+                "jobId": job_id,
+                "squadId": squad_id,
+                "storageModel": "EPHEMERAL_RUN_V1",
+                "preDispatchAccountStaged": True,
+                "preDispatchAccountApplied": True,
+                "preDispatchAccountBridge": dict(case.pre_dispatch_bridge),
+                "cost": _group_cost(native_host_storage["totals"]),
+                "_pending": pending_raw,
+                "_resources": resources_raw,
+                "_loginOutbox": actual_outbox,
+                "_checkpointRecords": records,
+                "_preDispatchAccount": staged_account,
+                "_engineContext": engine_context,
+                "_case": case,
+            }
+            if dispatch_ports is not None:
+                port_summary = dispatch_port_module.summarize_dispatch_ports(dispatch_ports)
+                report["_connectedStores"] = dispatch_port_module.export_dispatch_stores(dispatch_ports)
+                report["_dispatchPortContext"] = dispatch_ports
+                report["cost"] = full_flow.add_cost(report["cost"], {
+                    group: int(port_summary["groups"][group]["credits"]) for group in ("Get", "Set", "Delete")})
+                report["independentAdditionalCosts"] = {
+                    "ListSorted": int(port_summary["groups"]["ListSorted"]["credits"])}
+            return report
         reference = active["liveCheckpoint"]
         records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
         journal = reference.get("kind") == "LIVE_JOURNAL_V1"

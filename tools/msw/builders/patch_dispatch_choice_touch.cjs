@@ -21,7 +21,8 @@ function applyDispatchChoiceTouch(b) {
   b.patchComponent(`${popup}/Title`, "MOD.Core.TextGUIRendererComponent", {
     BestFit: true, MinSize: 20, MaxSize: Math.max(20, text.FontSize), Overflow: 1, SizeFit: false,
   });
-  patchAuthoredLayout(b, `${popup}/List`, { pos: [0, -40], rect_size: [438, 420] });
+  // Leaves room above the list for the owned-skill row (patch_dispatch_monster_info.cjs).
+  patchAuthoredLayout(b, `${popup}/List`, { pos: [0, -105], rect_size: [438, 330] });
   return b;
 }
 module.exports = { applyDispatchChoiceTouch, C, D, M, GRADES, TOOLS };

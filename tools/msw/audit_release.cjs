@@ -388,6 +388,24 @@ for(const file of csv){
     if(!localizedKeys.has(key))failures.push(`PRESENTATION_COPY_DATA_KEY_MISSING:${name}:${key}`);
   }
 }
+// A .ui text node flagged IsLocalizationKey is localized by the engine at runtime, so its Text is a live
+// reference even when no script names the key. Unflagged key-looking text is a placeholder and does not count.
+{
+  const { UIBuilder:ReferenceUIBuilder }=require("./builders/lib/project_ui_builder.cjs");
+  const quietLog=console.log;
+  for(const file of ui){
+    let builder=null;
+    console.log=()=>{};
+    try{builder=ReferenceUIBuilder.read(file);}catch{builder=null;}finally{console.log=quietLog;}
+    if(!builder)continue;
+    for(const entity of builder.listEntities()){
+      for(const type of ["MOD.Core.TextGUIRendererComponent","MOD.Core.TextComponent"]){
+        const text=builder.getComponent(entity.path,type);
+        if(text&&text.IsLocalizationKey===true&&localizedKeys.has(text.Text||""))presentationCopyReferences.add(text.Text);
+      }
+    }
+  }
+}
 for(const key of generatedUiKeys)if(!presentationCopyReferences.has(key))failures.push(`PRESENTATION_COPY_ORPHAN:${key}`);
 const systemTextCsv=csv.find(file=>path.basename(file)==="SystemTextData.csv");
 if(systemTextCsv){

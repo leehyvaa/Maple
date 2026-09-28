@@ -1,9 +1,10 @@
-// GDD appendix 12: per-monster BASE chance. Invasion uses kind + source grade.
+// GDD appendix 12 / redesign 2026-09-28: per-kill BASE skill-stone chance. Normal and elite 2%
+// regardless of grade, every boss-kind definition 8% (its own skill). Hidden rows are authored separately.
 "use strict";
 const CHANCES = {
-  NORMAL: [400, 600, 900, 1200],
-  ELITE: [1800, 2500, 3500, 5000],
-  BOSS: [3500, 5000, 6500, 8000],
+  NORMAL: [200, 200, 200, 200],
+  ELITE: [200, 200, 200, 200],
+  BOSS: [800, 800, 800, 800],
 };
 
 function syncMonsterSkillDrops(monsters, skills, drops) {
