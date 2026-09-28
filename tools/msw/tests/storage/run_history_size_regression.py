@@ -66,6 +66,12 @@ class RunHistorySizeRegression(unittest.TestCase):
                 return #_PlayerSaveCoordinatorComponent:BuildByteReport({RunHistory=stored(raw)},
                     {'RunHistory'}).overLimitKeys==0
             end
+            -- Warning-free: the coordinator reports neither over-limit nor warning keys.
+            function quiet(raw)
+                local report=_PlayerSaveCoordinatorComponent:BuildByteReport({RunHistory=stored(raw)},
+                    {'RunHistory'})
+                return #report.overLimitKeys==0 and #report.warningKeys==0
+            end
         ''')
 
     def runlua(self, code):
@@ -83,12 +89,48 @@ class RunHistorySizeRegression(unittest.TestCase):
             assert(not fits(raw))
             local latest=_HttpService:JSONEncode(data.entries['settlement-20'])
             history:ReplaceData(data)
-            assert(fits(history.PayloadJson))
+            -- Bound is the warning line: the saved history must not trip PAYLOAD_SIZE_WARNING.
+            assert(fits(history.PayloadJson) and quiet(history.PayloadJson))
+            assert(#stored(history.PayloadJson)<=historyDescriptor.warnBytes)
             local kept=history:GetData()
-            assert(entryCount(kept)==19)
-            assert(kept.entries['settlement-1']==nil)
-            assert(kept.pendingReplayDeletes['run-1']==true)
+            local n=entryCount(kept)
+            assert(n<19 and n>=1,n)
+            -- Minimal eviction: the oldest kept record was needed to exceed the budget.
+            local removed=20-n
+            for i=1,removed do
+                assert(kept.entries['settlement-'..i]==nil)
+                assert(kept.pendingReplayDeletes['run-'..i]==true)
+            end
+            local oneMore=history:CreateWorkingCopy()
+            -- ReplaceData evicts in place; rebuild the unpadded evicted record (removed>=2).
+            oneMore.entries['settlement-'..removed]=makeHistory(20,450).entries['settlement-'..removed]
+            oneMore.pendingReplayDeletes['run-'..removed]=nil
+            assert(#stored(_HttpService:JSONEncode(oneMore))>historyDescriptor.warnBytes)
             assert(canonical(_HttpService:JSONEncode(kept.entries['settlement-20']))==canonical(latest))
+        ''')
+
+    def test_steady_state_history_stays_below_warning_line(self):
+        self.runlua('''
+            -- Realistic ~1.2KB records: 20 would sit between warnBytes and maxBytes.
+            local data=makeHistory(20,400)
+            local raw=_HttpService:JSONEncode(data)
+            local before=#stored(raw)
+            assert(before>historyDescriptor.warnBytes and before<=historyDescriptor.maxBytes,before)
+            assert(fits(raw) and not quiet(raw))
+            history:ReplaceData(data)
+            assert(quiet(history.PayloadJson))
+            local kept=history:GetData()
+            local n=entryCount(kept)
+            assert(n<20 and kept.entries['settlement-20']~=nil)
+            for i=1,20-n do assert(kept.pendingReplayDeletes['run-'..i]==true) end
+            -- Next settlement keeps the bound without re-evicting beyond the minimum.
+            local nextData=history:CreateWorkingCopy()
+            nextData.entries['settlement-21']={sequence=21,runId='run-21',replayAvailable=true,
+                reportFacts={{code='report.test',text=string.rep('한',400)..'21'}}}
+            history:ReplaceData(nextData)
+            assert(quiet(history.PayloadJson))
+            assert(history:GetData().entries['settlement-21']~=nil)
+            assert(entryCount(history:GetData())<=n)
         ''')
 
     def test_multi_eviction_counts_utf8_and_preserves_existing_delete_receipts(self):
@@ -97,7 +139,7 @@ class RunHistorySizeRegression(unittest.TestCase):
             data.pendingReplayDeletes={schemaVersion=1,alreadyPending=true}
             history:ReplaceData(data)
             local kept=history:GetData()
-            assert(fits(history.PayloadJson) and entryCount(kept)<10)
+            assert(fits(history.PayloadJson) and quiet(history.PayloadJson) and entryCount(kept)<10)
             assert(kept.entries['settlement-20']~=nil)
             assert(kept.pendingReplayDeletes.alreadyPending==true)
             for i=1,20-entryCount(kept) do assert(kept.pendingReplayDeletes['run-'..i]) end

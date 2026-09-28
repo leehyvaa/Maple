@@ -3,6 +3,7 @@ script PersistenceRecordShapeCodecLogic extends Logic
 
 	property string CodecId = "EXPLORATION_RECORD_SHAPES_1"
 	property string PackedCodecId = "EXPLORATION_RECORD_PACKED_8191_1"
+	property string ManualReplayPackedCodecId = "MANUAL_REPLAY_PACKED_8191_1"
 
 	@ExecSpace("ServerOnly")
 	method boolean IsRecord(table value)
@@ -10,6 +11,10 @@ script PersistenceRecordShapeCodecLogic extends Logic
 		if type(value) ~= "table" or value.schemaVersion ~= 1 or value.storageCodec ~= nil then return false end
 		if value.kind == "EXPLORATION_RUN_RECORDS_V1" then return true end
 		if type(value.jobId) == "string" and type(value.replays) == "table" and value.run == nil then return true end
+		-- A settled manual replay archive is written once and never mutated afterwards.
+		if value.replayKind == "MANUAL" and type(value.runId) == "string" and type(value.graph) == "table" then
+			return true
+		end
 		return type(value.runId) == "string" and type(value.battleId) == "string" and type(value.replay) == "table"
 	end
 
@@ -240,5 +245,40 @@ script PersistenceRecordShapeCodecLogic extends Logic
 		local valid, value = pcall(function() return _HttpService:JSONDecode(logical) end)
 		if not valid or not self:IsRecord(value) then return { ok = false, code = "RECORD" } end
 		return { ok = true, value = logical }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EncodePackedRecord(string raw)
+		-- Shape dictionaries inside Packed8191 keep every lexeme exact across a table round trip.
+		local shaped = self:Encode(raw)
+		if not shaped.ok then return { ok = false, code = "SHAPES_" .. tostring(shaped.code) } end
+		local packed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(shaped.value, self.PackedCodecId)
+		if not packed.ok or packed.selected ~= true then
+			return { ok = false, code = "PACKED_" .. tostring(packed.code or packed.reason) }
+		end
+		return { ok = true, value = packed.value }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeManualReplay(table envelope)
+		-- Expands a stored manual replay (packed shapes, or the older plain Packed8191) to its table.
+		local codec = type(envelope) == "table" and envelope.storageCodec or nil
+		if codec ~= self.PackedCodecId and codec ~= self.ManualReplayPackedCodecId then
+			return { ok = false, code = "UNKNOWN_CODEC" }
+		end
+		-- The Packed8191 checksum rejects any altered byte before the body is interpreted.
+		local expanded = _PersistenceTextKeyCodecLogic:DecodePacked8191(envelope, codec)
+		if not expanded.ok then return { ok = false, code = tostring(expanded.code) } end
+		local raw = expanded.value
+		if codec == self.PackedCodecId then
+			local innerOk, inner = pcall(function() return _HttpService:JSONDecode(raw) end)
+			if not innerOk or type(inner) ~= "table" then return { ok = false, code = "SHAPES_JSON" } end
+			local shaped = self:Decode(raw, inner)
+			if not shaped.ok then return { ok = false, code = "SHAPES_" .. tostring(shaped.code) } end
+			raw = shaped.value
+		end
+		local valueOk, value = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not valueOk or type(value) ~= "table" then return { ok = false, code = "JSON" } end
+		return { ok = true, value = value }
 	end
 end

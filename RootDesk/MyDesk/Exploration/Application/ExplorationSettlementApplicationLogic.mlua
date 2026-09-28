@@ -149,10 +149,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		local storedValue = archiveValue
 		if byteCount > 4000 then
-			local packed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(archiveJson,
-				"MANUAL_REPLAY_PACKED_8191_1")
-			if packed.ok and packed.selected == true then
-				local wrapped = _HttpService:JSONDecode(packed.value)
+			local wrapped = self:BuildCompactManualReplay(archiveJson)
+			if wrapped ~= nil then
 				local storedJson = _HttpService:JSONEncode(wrapped)
 				if math.ceil(#storedJson / 4000) < math.ceil(byteCount / 4000) then
 					storedValue = wrapped
@@ -173,6 +171,29 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildCompactManualReplay(string archiveJson)
+		-- Keeps the smaller of plain Packed8191 and lossless packed shapes; shapes only after an exact read-back.
+		local codec = _PersistenceRecordShapeCodecLogic
+		local best, bestBytes = nil, nil
+		local packed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(archiveJson, codec.ManualReplayPackedCodecId)
+		if packed.ok and packed.selected == true then
+			best = _HttpService:JSONDecode(packed.value)
+			bestBytes = #packed.value
+		end
+		local shaped = codec:EncodePackedRecord(archiveJson)
+		if shaped.ok and (bestBytes == nil or #shaped.value < bestBytes) then
+			local wrapped = _HttpService:JSONDecode(shaped.value)
+			local check = codec:DecodeManualReplay(wrapped)
+			if check.ok and _ExplorationCheckpointCodecLogic:SameTableValue(check.value,
+				_HttpService:JSONDecode(archiveJson)) then
+				return wrapped
+			end
+			log_warning("DE-MANUAL REPLAY_SHAPES_REJECTED code=" .. tostring(check.code))
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ValidateManualReplayArchive(table archive)
 		return _DungeonExplorationRulesSupportLogic:ValidateManualReplayArchive(archive)
 	end
@@ -190,15 +211,10 @@ script ExplorationSettlementApplicationLogic extends Logic
 			return { ok = false, code = "MANUAL_REPLAY_LOAD_FAILED" }
 		end
 		local archive = loaded.value
-		if archive.storageCodec == "MANUAL_REPLAY_PACKED_8191_1" then
-			local decoded = _PersistenceTextKeyCodecLogic:DecodePacked8191(archive,
-				"MANUAL_REPLAY_PACKED_8191_1")
+		if archive.storageCodec ~= nil then
+			local decoded = _PersistenceRecordShapeCodecLogic:DecodeManualReplay(archive)
 			if not decoded.ok then return { ok = false, code = "MANUAL_REPLAY_CODEC_" .. tostring(decoded.code) } end
-			local expandedOk, expanded = pcall(function() return _HttpService:JSONDecode(decoded.value) end)
-			if not expandedOk or type(expanded) ~= "table" then
-				return { ok = false, code = "MANUAL_REPLAY_CODEC_JSON" }
-			end
-			archive = expanded
+			archive = decoded.value
 		end
 		local validation = self:ValidateManualReplayArchive(archive)
 		if not validation.ok then

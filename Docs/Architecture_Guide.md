@@ -1055,9 +1055,11 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 ### 탐험 정산 기록 표시 (2026-09-14)
 
-RunHistoryPresenterLogic은 OPEN_RUN_HISTORY → Headquarters REPORT 진입 후 GetRunHistory 응답을 최신순 목록과 스크롤 상세로 표시한다. RunHistoryComponent.ReplaceData는 기존 최대 20건 제한과 저장 코덱 기준 바이트 제한을 함께 적용하며, 오래된 기록의 리플레이 삭제는 커밋 후로 예약한다. 정산 저장 실패 시 원본 payload와 삭제 예약도 원복한다. 서버 SettlementRewardSupportLogic.BuildHistorySummary가 기존 정산 기록 쓰기에 표시용 summary를 동봉하고, 클라이언트는 summary와 모든 reportFacts를 사용한다. 옛 기록은 summary가 없어도 표시하며 누락 정보를 생성하지 않는다. 신규 대원 이름은 저장 당시 이름으로 부상/레벨업 문구에 치환한다. 화면 구성은 patch_run_history_ui.cjs, 문구는 LocaleAdventureData의 ui.runhistory.*가 담당한다.
+RunHistoryPresenterLogic은 OPEN_RUN_HISTORY → Headquarters REPORT 진입 후 GetRunHistory 응답을 최신순 목록과 스크롤 상세로 표시한다. RunHistoryComponent.ReplaceData는 기존 최대 20건 제한과 저장 코덱 기준 바이트 제한(도메인 경고선 warnBytes, 무효 시 maxBytes)을 함께 적용하며, 오래된 기록의 리플레이 삭제는 커밋 후로 예약한다. 정산 저장 실패 시 원본 payload와 삭제 예약도 원복한다. 서버 SettlementRewardSupportLogic.BuildHistorySummary가 기존 정산 기록 쓰기에 표시용 summary를 동봉하고, 클라이언트는 summary와 모든 reportFacts를 사용한다. 옛 기록은 summary가 없어도 표시하며 누락 정보를 생성하지 않는다. 신규 대원 이름은 저장 당시 이름으로 부상/레벨업 문구에 치환한다. 화면 구성은 patch_run_history_ui.cjs, 문구는 LocaleAdventureData의 ui.runhistory.*가 담당한다.
 
 수동 재생 아카이브 조회는 `ExplorationSettlementApplicationLogic.LoadManualReplay`가 소유한다. Bridge의 호출자 인증과 사용자별 저장 조회 뒤, 스키마·배치 지문이 정상이어도 본문 `runId`가 요청과 다르면 `MANUAL_REPLAY_ID_MISMATCH`로 게시를 거절한다. 배치 지문은 탐험 식별자를 포함하지 않으므로 이 결합은 응답 생성 경계에서 확인한다. 실패 조회로 정산·기록·저장 원문을 바꾸지는 않는다.
+
+수동 재생 본문의 저장 표현은 `ExplorationSettlementApplicationLogic.BuildCompactManualReplay`가 고른다. 평문 Packed8191과 `PersistenceRecordShapeCodecLogic.EncodePackedRecord`의 무손실 구조 사전 포장 중 작은 쪽을 쓰되, 구조 사전은 복원 결과가 원본과 같을 때만 채택한다. 복원은 코덱 Logic의 `DecodeManualReplay` 한 곳에서 수행하며 게임 조회와 운영 문의 조회가 같은 경로를 쓴다.
 
 자동→수동 인계는 `PendingJobSupportLogic`이 만든 `auto:<guid>`를 `TakeOver`·`BuildRun`을 거쳐 그대로 유지한다. 수동 아카이브 조회도 이 접두사와 비어 있지 않은 단일 식별자를 허용하므로, 인계된 실행의 저장본과 정산 재시도의 기존 본문 확인에 같은 ID를 사용한다. 다른 콜론 접두사·빈 접미사·중첩 콜론은 거절하고 사용자별 저장 경계와 본문 ID 대조는 유지한다.
 

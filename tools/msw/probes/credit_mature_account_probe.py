@@ -491,6 +491,8 @@ def _cycle_cost(dispatch: dict[str, Any], live: dict[str, Any], settled: dict[st
 def _history_retention_witness(case: Any, before_raw: str, after_raw: str) -> dict[str, Any]:
     """Independently derive the smallest oldest-prefix eviction fitting both limits.
 
+    The byte limit is the RunHistory warning line (warnBytes) when it is a valid
+    value below maxBytes, matching RunHistoryComponent.BuildBoundedPayload.
     The actual codec owns encoded byte measurement; the Python oracle owns which
     complete records may be removed. No product payload or storage is mutated.
     """
@@ -499,7 +501,10 @@ def _history_retention_witness(case: Any, before_raw: str, after_raw: str) -> di
     g = case.lua.globals()
     registry = g._PersistenceDomainRegistryLogic
     descriptor = registry.GetDescriptor(registry, "RunHistory")
-    byte_limit = int(descriptor.maxBytes)
+    hard_max = int(descriptor.maxBytes)
+    warn = descriptor.warnBytes
+    # Product budget: the warning line when valid, otherwise the hard maximum.
+    byte_limit = int(warn) if warn is not None and 1 <= int(warn) < hard_max else hard_max
     count_limit = int(before["maxEntries"])
     if byte_limit <= 0 or count_limit <= 0:
         raise AssertionError("invalid authored history retention limits")
@@ -535,6 +540,7 @@ def _history_retention_witness(case: Any, before_raw: str, after_raw: str) -> di
     return {"beforeCount": len(ordered), "afterCount": len(ordered) - removed,
             "evictedCount": removed, "countLimit": count_limit,
             "beforeStoredBytes": before_bytes, "storedBytes": size, "maxStoredBytes": byte_limit,
+            "hardMaxBytes": hard_max,
             "exactNewestSuffix": after == expected, "minimalOldestPrefix": after == expected,
             "newestRecordUnchanged": after["entries"][ordered[-1]] == before["entries"][ordered[-1]]}
 

@@ -26,10 +26,13 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             "DeterministicRandomLogic": {"HashV1"},
 	            "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint", "ValidateManualReplayArchive"},
 	            "PersistenceTextKeyCodecLogic": None,
+            "PersistenceRecordShapeCodecLogic": None,
+            "ExplorationCheckpointCodecLogic": {"SameTableValue"},
 	            "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson"},
             "LiveAutoExplorationApplicationLogic": {"BuildRun"},
             "ExplorationSettlementApplicationLogic": {
-                "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
+                "SaveManualReplayArchive", "BuildCompactManualReplay", "ValidateManualReplayArchive",
+                "LoadManualReplay"},
         }.items():
             cls.h.load_class(name, methods)
 
@@ -114,7 +117,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             end
 	        ''')
 
-    def test_large_archive_uses_packed8191_only_when_credit_tier_drops_and_corruption_fails_closed(self):
+    def test_large_archive_keeps_smaller_packed8191_and_corruption_fails_closed(self):
         self.lua.execute('''
             local run=makeRun('run-large','DUNGEON_A')
             run.manual.decisionTrace={}
@@ -136,13 +139,83 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             assert(saved.ok,saved.code)
             local storedRaw=records['manual-owner'][saved.storageKey]
             local stored=_HttpService:JSONDecode(storedRaw)
-            assert(stored.storageCodec=='MANUAL_REPLAY_PACKED_8191_1')
+            assert(stored.storageCodec=='MANUAL_REPLAY_PACKED_8191_1',tostring(stored.storageCodec))
             assert(math.ceil(#storedRaw/4000)<math.ceil(#raw/4000),'packed replay did not lower credit tier')
+            -- Near-identical short rows fit the Packed8191 window, so dictionaries would only add bytes here.
+            local shaped=_PersistenceRecordShapeCodecLogic:EncodePackedRecord(raw)
+            assert(shaped.ok and #shaped.value>=#storedRaw,'smaller shapes candidate was ignored')
             local loaded=readWithoutWrites(owner,'run-large')
             assert(loaded.ok and #loaded.replay.decisionTrace==100 and loaded.replay.runId=='run-large')
             stored.checksum=(stored.checksum+1)%4294967296
             records['manual-owner'][saved.storageKey]=_HttpService:JSONEncode(stored)
             assertFailure(readWithoutWrites(owner,'run-large'),'MANUAL_REPLAY_CODEC_CHECKSUM')
+        ''')
+
+    def test_long_repeated_ids_use_lossless_packed_shapes_and_tampering_fails_closed(self):
+        self.lua.execute('''
+            local function hex(n)
+                local s,x='',n*2654435761%4294967296
+                for _=1,32 do x=(x*1103515245+12345)%2147483648;s=s..string.format('%x',x%16) end
+                return s
+            end
+            local ids={} for i=1,50 do ids[i]=hex(i) end
+            local run=makeRun('run-shapes','DUNGEON_A')
+            local snapshots={}
+            for i=1,60 do
+                table.insert(snapshots,{characterId=ids[(i*7)%50+1],hp=i,maxHp=100,attack=i*3,
+                    role='FRONT_LINE_GUARDIAN',status='HEALTHY'})
+            end
+            run.manual.parties.P1.snapshots=snapshots
+            run.manual.decisionTrace={}
+            for i=1,150 do
+                table.insert(run.manual.decisionTrace,{command='MOVE',partyId='P1',
+                    characterId=ids[(i*13)%50+1],turn=i,result='OK'})
+            end
+            local saved=_ExplorationSettlementApplicationLogic:SaveManualReplayArchive(owner,run)
+            assert(saved.ok,saved.code)
+            local storedRaw=records['manual-owner'][saved.storageKey]
+            local stored=_HttpService:JSONDecode(storedRaw)
+            assert(stored.storageCodec=='EXPLORATION_RECORD_PACKED_8191_1',tostring(stored.storageCodec))
+            local loaded=readWithoutWrites(owner,'run-shapes')
+            assert(loaded.ok,loaded.code)
+            local raw=_HttpService:JSONEncode(loaded.replay)
+            local legacy=_PersistenceTextKeyCodecLogic:TryEncodePacked8191(raw,'MANUAL_REPLAY_PACKED_8191_1')
+            assert(legacy.ok and legacy.selected and math.ceil(#storedRaw/4000)<math.ceil(#legacy.value/4000),
+                'shapes did not lower the credit tier below plain Packed8191')
+            assert(#loaded.replay.parties.P1.snapshots==60 and #loaded.replay.decisionTrace==150)
+            assert(loaded.replay.decisionTrace[150].characterId==ids[(150*13)%50+1])
+            assert(_ExplorationCheckpointCodecLogic:SameTableValue(loaded.replay,
+                _HttpService:JSONDecode(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(loaded.replay)))))
+            local relabeled=_MasterDataValueLogic:CopyValue(stored)
+            relabeled.storageCodec='MANUAL_REPLAY_PACKED_8191_1'
+            records['manual-owner'][saved.storageKey]=_HttpService:JSONEncode(relabeled)
+            assert(readWithoutWrites(owner,'run-shapes').ok==false,'codec relabel was accepted')
+            relabeled.storageCodec='MANUAL_REPLAY_PACKED_8191_9'
+            records['manual-owner'][saved.storageKey]=_HttpService:JSONEncode(relabeled)
+            assertFailure(readWithoutWrites(owner,'run-shapes'),'MANUAL_REPLAY_CODEC_UNKNOWN_CODEC')
+            stored.checksum=(stored.checksum+1)%4294967296
+            records['manual-owner'][saved.storageKey]=_HttpService:JSONEncode(stored)
+            assertFailure(readWithoutWrites(owner,'run-shapes'),'MANUAL_REPLAY_CODEC_CHECKSUM')
+        ''')
+
+    def test_legacy_plain_packed_archive_still_loads(self):
+        self.lua.execute('''
+            local run=makeRun('run-legacy','DUNGEON_A')
+            run.manual.decisionTrace={}
+            for index=1,100 do
+                table.insert(run.manual.decisionTrace,{command='MOVE',partyId='P1',turn=index,result='OK'})
+            end
+            local saved=_ExplorationSettlementApplicationLogic:SaveManualReplayArchive(owner,run)
+            assert(saved.ok,saved.code)
+            local current=readWithoutWrites(owner,'run-legacy')
+            assert(current.ok,current.code)
+            local raw=_HttpService:JSONEncode(current.replay)
+            local legacy=_PersistenceTextKeyCodecLogic:TryEncodePacked8191(raw,'MANUAL_REPLAY_PACKED_8191_1')
+            assert(legacy.ok and legacy.selected)
+            records['manual-owner'][saved.storageKey]=legacy.value
+            local loaded=readWithoutWrites(owner,'run-legacy')
+            assert(loaded.ok and loaded.replay.runId=='run-legacy' and #loaded.replay.decisionTrace==100)
+            assert(_ExplorationCheckpointCodecLogic:SameTableValue(loaded.replay,current.replay))
         ''')
 
     def test_another_valid_run_under_requested_key_is_not_delivered(self):

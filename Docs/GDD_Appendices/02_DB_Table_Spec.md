@@ -50,7 +50,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | Resources | 재화, 차원 결정 상점·원정대 보급 편의권, 월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 최초 인트로 대기 `introPending`, Maker 다음 탐험 침략 예약 `nextExplorationInvasion`, 월드샵 영수증/중복 지급 방지 기록 |
 | Inventory | 장비·소모품·스킬 파편 등 보유 상태 |
 | PendingJobs | 소대별 자동 탐험과 스카우트·치료·승급·은퇴 작업. 치료 작업은 `lifecycle.jobs[jobId].clinicSlotIndex`(1~5)를 저장 |
-| RunHistory | 최근 탐험 정산 기록 최대 20건, 저장 바이트 상한 병행 |
+| RunHistory | 최근 탐험 정산 기록 최대 20건, 저장 바이트 경고선(warnBytes) 이하 유지 |
 | QuestProgress | 공식 퀘스트 진행·주기·보상 수령 상태 |
 | AchievementProgress | 업적 진행·주기·보상 수령 상태 |
 | GeneralMail | 일반·전역 우편과 읽음·수령 상태 |
@@ -251,7 +251,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 - 지급·소비 operation ID는 bounded 기록으로 중복 적용을 막는다.
 - 장비 소유권과 장착 상태는 함께 검증한다.
 - 계정 음량은 `audioSettings={masterVolume,bgmVolume,sfxVolume}`, 감소 모션은 별도 `displaySettings={schemaVersion,reducedMotion}`이다. 접근성 값을 `audioSettings`에 섞지 않는다.
-- RunHistory는 최근 최대 20건을 유지하고 저장 문장보다 결과 code와 요약 fact를 우선한다. `RunHistoryComponent.BuildBoundedPayload`가 실제 저장 코덱 적용 후 `PersistenceDomainData.maxBytes`(현재 30,720바이트)도 검사한다. 초과 시 sequence가 오래된 완전한 기록부터 정리하며 최신 기록·보상 내역·기존 리플레이 삭제 영수증은 보존한다. 따라서 큰 기록이 있으면 보관 건수는 20건보다 적을 수 있다. 삭제 대상 리플레이는 pendingReplayDeletes에 예약하고 기존 정산 트랜잭션 성공 뒤 기존 정리 경로에서 처리한다. 저장 실패 시 기록 정리도 UoW로 원복한다. 최신 1건과 영수증만으로 상한을 넘는 예외는 증거를 버리지 않고 기존 저장 검사가 거부한다. 계정 단위 REVIEW 정리 정책은 변경하지 않는다.
+- RunHistory는 최근 최대 20건을 유지하고 저장 문장보다 결과 code와 요약 fact를 우선한다. `RunHistoryComponent.BuildBoundedPayload`가 실제 저장 코덱 적용 후 `PersistenceDomainData.warnBytes`(현재 24,576바이트, 유효하지 않으면 maxBytes 30,720바이트)도 검사한다. 경고선 기준으로 정리하므로 평상시 정산에서 PAYLOAD_SIZE_WARNING이 나지 않고 maxBytes는 저장 조정자의 최종 거부선으로 남는다. 초과 시 sequence가 오래된 완전한 기록부터 정리하며 최신 기록·보상 내역·기존 리플레이 삭제 영수증은 보존한다. 따라서 실측 계정(19건 저장 29,825바이트, 건당 약 1.6KB)에서는 약 15건, 큰 기록이 있으면 더 적게 보관된다. 삭제 대상 리플레이는 pendingReplayDeletes에 예약하고 기존 정산 트랜잭션 성공 뒤 기존 정리 경로에서 처리한다. 저장 실패 시 기록 정리도 UoW로 원복한다. 최신 1건과 영수증만으로 상한을 넘는 예외는 증거를 버리지 않고 기존 저장 검사가 거부한다. 계정 단위 REVIEW 정리 정책은 변경하지 않는다.
 
 ### 5.6 PlayerCore — 원정대 공개 identity
 
@@ -459,13 +459,15 @@ RunHistory의 summary는 빈 보상 하위 테이블을 생략하는 JSON-safe �
 
 수동 탐험의 별도 재생 기록은 사용자 저장소의 `manual-replay:<runId>` 키에 schemaVersion=1·replayKind=MANUAL 형식으로 저장한다. `ExplorationSettlementApplicationLogic.LoadManualReplay`는 기존 스키마·배치 지문 검증 후 본문의 `runId`를 요청 ID와 대조한다. 유효한 다른 탐험 기록이면 `MANUAL_REPLAY_ID_MISMATCH`를 반환하고 재생 본문을 게시하지 않는다. 이 조회는 저장 원문·정산·RunHistory를 수정하지 않으며 기존 스키마/지문 오류 코드는 유지한다.
 
+4000바이트를 넘는 수동 재생 기록은 평문 Packed8191(`MANUAL_REPLAY_PACKED_8191_1`)과 무손실 구조 사전 포장(`EXPLORATION_RECORD_PACKED_8191_1`) 중 작은 쪽을 크레딧 구간이 낮아질 때만 저장한다. 구조 사전 포장은 저장 전에 복원한 결과가 원본과 같을 때만 채택한다. `LoadManualReplay`와 운영 문의 조회 `SupportCaseReplayLogic`은 `PersistenceRecordShapeCodecLogic.DecodeManualReplay`로 checksum을 검증하고 원래 본문으로 복원한 뒤 기존 검증과 `runId` 대조를 수행한다. 이전 평문 Packed8191 기록도 그대로 읽으며, 알 수 없는 코덱과 변조는 실패로 닫는다. 실측 계정의 최근 6건은 평균 9.2→6.8크레딧(전투 필드 삭제 없음)이다.
+
 순수 수동 실행의 콜론 없는 ID와 자동→수동 인계에서 유지된 `auto:<guid>` ID를 모두 조회한다. `auto:` 뒤 식별자는 비어 있거나 추가 콜론을 포함할 수 없고, 다른 콜론 접두사는 기존처럼 거절한다. 인계 시 ID를 다시 발급하거나 기존 `manual-replay:auto:<guid>` 저장 키를 바꾸지 않는다.
 
 `SaveManualReplayArchive`의 저장 호출이 실패 결과를 반환하면 같은 실행 ID를 `LoadManualReplay`로 한 번 확인한다. 선행 정산 시도의 아카이브가 남아 있고 기존 스키마·배치 지문·실행 ID 검증을 통과하면 그 키를 사용해 `replayAvailable=true`를 유지한다. 본문이 없거나 조회·검증에 실패하면 원래 저장 오류를 유지하고 `ClaimManual`은 `replayAvailable=false`와 빈 `replayStorageKey`를 기록한다. 확인 중 해석 예외도 원래 저장 실패로 처리한다. 정상 저장에는 추가 조회가 없으며, 저장 전 스키마 거절이나 이미 완료된 정산의 중복 요청에는 이 재확인을 추가하지 않는다.
 
 `RunHistory.pendingReplayDeletes`는 최근 기록에서 퇴거된 수동 리플레이의 삭제 예약이다. 수동 비중복 정산은 새 기록 추가 전에 이전에 저장된 예약을 처리하고, 성공한 삭제의 예약 해제를 같은 정산 commit에 포함한다. 삭제 실패 예약은 유지하며 정리 예외는 정리 전 payload로 복원한다. 후속 정산 저장 실패로 복원된 예약은 이미 없는 본문에도 멱등 재시도한다. 현재 정산이 새로 만든 예약은 commit 전에 실행하지 않는다. 기존 기록 조회도 예약을 처리한다. 저장 코덱은 `RUN_HISTORY_ROWS_1`이며 최대 30720바이트 한도를 유지한다. 계속 실패하는 삭제 예약의 폐기·유실 보정 정책은 추가하지 않는다.
 
-RunHistory는 `RUN_HISTORY_TEXT_KEYS_1`의 68개 고정 속성 별칭을 재사용한다. 현재 `RUN_HISTORY_ROWS_1` 저장은 reportFacts·summary.items의 반복 행 설명과 숫자 값을 분리한 `rowFormat=1`과 별칭만 적용한 `rowFormat=0` 중 작은 쪽을 선택한다. 논리 schemaVersion=1·최근 20건·summary와 전체 reportFacts·삭제 예약은 그대로 유지하며 클라이언트에는 복원된 논리 JSON을 전달한다. 기존 별칭 없는 JSON은 DecodePayloads/HydrateLogical 경로에서 `UNWRAPPED`, 기존 TEXT_KEYS_1 wrapper는 `CODEC_UPGRADE` 재작성 대상으로 분류한다. 새 형식의 행 참조·별칭 지문·논리 크기 검증에 실패하면 부트스트랩은 상태 반영·저장 배치 진행 전에 중단한다. 새로운 저장은 코덱 적용 후 크기로 경고 24576/최대 30720바이트를 검사하며, 여전히 한도를 넘는 내용은 생략하지 않고 저장 실패와 기존 UoW 복원으로 처리한다. 이 코덱은 가능한 모든 보상 조합의 크기 상한을 보장하지 않는다.
+RunHistory는 `RUN_HISTORY_TEXT_KEYS_1`의 68개 고정 속성 별칭을 재사용한다. 현재 `RUN_HISTORY_ROWS_1` 저장은 reportFacts·summary.items의 반복 행 설명과 숫자 값을 분리한 `rowFormat=1`과 별칭만 적용한 `rowFormat=0` 중 작은 쪽을 선택한다. 논리 schemaVersion=1·최근 기록(최대 20건, 보관 정리로 경고선 이하)·summary와 전체 reportFacts·삭제 예약은 그대로 유지하며 클라이언트에는 복원된 논리 JSON을 전달한다. 기존 별칭 없는 JSON은 DecodePayloads/HydrateLogical 경로에서 `UNWRAPPED`, 기존 TEXT_KEYS_1 wrapper는 `CODEC_UPGRADE` 재작성 대상으로 분류한다. 새 형식의 행 참조·별칭 지문·논리 크기 검증에 실패하면 부트스트랩은 상태 반영·저장 배치 진행 전에 중단한다. 새로운 저장은 코덱 적용 후 크기로 경고 24576/최대 30720바이트를 검사하며, 여전히 한도를 넘는 내용은 생략하지 않고 저장 실패와 기존 UoW 복원으로 처리한다. 이 코덱은 가능한 모든 보상 조합의 크기 상한을 보장하지 않는다.
 
 ### 계정 도메인의 무손실 압축
 

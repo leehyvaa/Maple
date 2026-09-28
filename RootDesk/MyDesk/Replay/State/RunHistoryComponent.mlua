@@ -62,9 +62,16 @@ script RunHistoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method string BuildBoundedPayload(table data)
 		-- Evicts oldest complete records until both entry count and encoded storage bytes fit.
+		-- The byte budget is the domain warning line (not the hard max) so steady-state
+		-- history never trips PAYLOAD_SIZE_WARNING; maxBytes stays the coordinator's hard stop.
 		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor("RunHistory")
 		local raw = _HttpService:JSONEncode(data)
 		if descriptor == nil or descriptor.maxBytes == nil then return raw end
+		local byteBudget = descriptor.maxBytes
+		if descriptor.warnBytes ~= nil and descriptor.warnBytes >= 1
+			and descriptor.warnBytes < descriptor.maxBytes then
+			byteBudget = descriptor.warnBytes
+		end
 		local ordered = {}
 		for id, entry in pairs(data.entries or {}) do
 			if id ~= "schemaVersion" and type(entry) == "table" then
@@ -80,7 +87,7 @@ script RunHistoryComponent extends Component
 		local encoded = _PersistencePayloadCodecLogic:EncodePayload(raw, descriptor)
 		local removed = 0
 		while encoded.ok and count > 1
-			and (count > maxEntries or encoded.storedBytes > descriptor.maxBytes) do
+			and (count > maxEntries or encoded.storedBytes > byteBudget) do
 			removed += 1
 			local id = ordered[removed].id
 			local entry = data.entries[id]
@@ -96,7 +103,8 @@ script RunHistoryComponent extends Component
 		end
 		if removed > 0 then
 			log("DE-HISTORY RETENTION_APPLIED removed=" .. tostring(removed)
-				.. " entries=" .. tostring(count) .. " bytes=" .. tostring(encoded.storedBytes or 0))
+				.. " entries=" .. tostring(count) .. " bytes=" .. tostring(encoded.storedBytes or 0)
+				.. " budget=" .. tostring(byteBudget))
 		end
 		-- Preserve the newest record and deletion receipts even if they alone cannot fit;
 		-- the coordinator will reject and roll back rather than discard settlement evidence.

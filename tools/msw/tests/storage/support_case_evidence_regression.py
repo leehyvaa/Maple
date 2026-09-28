@@ -12,7 +12,7 @@ class SupportCaseTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        for name in ['SupportInquiryPolicyLogic', 'SupportCaseEvidenceLogic', 'SupportCaseReplayLogic', 'SupportCaseMarketLogic', 'OperatorAccountInspectionLogic', 'MasterDataValueLogic']:
+        for name in ['SupportInquiryPolicyLogic', 'SupportCaseEvidenceLogic', 'SupportCaseReplayLogic', 'SupportCaseMarketLogic', 'OperatorAccountInspectionLogic', 'MasterDataValueLogic', 'PersistenceTextKeyCodecLogic', 'PersistenceRecordShapeCodecLogic']:
             self.h.load_class(name)
         self.h.load_class('OperatorInspectionPolicyLogic', {'IsProfileCode'})
         self.lua.execute('''
@@ -151,6 +151,33 @@ class SupportCaseTests(unittest.TestCase):
             local out=replay:Read('target',records)
             assert(out.status=='REPLAY_DATA_LOADED' and not out.deterministicResimulationVerified)
             assert(not string.find(_HttpService:JSONEncode(out),'PRIVATE',1,true) and out.archive.parties.one.hp==50)
+        ''')
+
+    def test_packed_manual_archives_are_expanded_before_binding_and_tamper_fails_closed(self):
+        self.lua.execute('''
+            local records={{evidenceId='S1',facts={runId='run-1',replayStorageKey='manual-replay:run-1'}}}
+            _DungeonExplorationRulesSupportLogic={ValidateManualReplayArchive=function(_,archive)
+                return {ok=archive.replayKind=='MANUAL' and #archive.decisionTrace==120} end}
+            local trace={} for i=1,120 do trace[i]={command='MOVE',partyId='P1',turn=i} end
+            local raw=_HttpService:JSONEncode({schemaVersion=1,replayKind='MANUAL',runId='run-1',
+                graph={graphId='g'},parties={one={displayName='PRIVATE',hp=50}},decisionTrace=trace})
+            local plain=_PersistenceTextKeyCodecLogic:TryEncodePacked8191(raw,'MANUAL_REPLAY_PACKED_8191_1')
+            local shaped=_PersistenceRecordShapeCodecLogic:EncodePackedRecord(raw)
+            assert(plain.ok and plain.selected and shaped.ok,tostring(shaped.code))
+            for _,stored in ipairs({plain.value,shaped.value}) do
+                saved['manual-replay:run-1']=stored
+                local out=replay:Read('target',records)
+                assert(out.status=='REPLAY_DATA_LOADED',out.status)
+                assert(out.archive.parties.one.hp==50 and not string.find(_HttpService:JSONEncode(out),'PRIVATE',1,true))
+            end
+            local tampered=_HttpService:JSONDecode(shaped.value)
+            tampered.checksum=(tampered.checksum+1)%4294967296
+            saved['manual-replay:run-1']=_HttpService:JSONEncode(tampered)
+            assert(replay:Read('target',records).status=='ARCHIVE_CODEC_INVALID')
+            tampered=_HttpService:JSONDecode(plain.value)
+            tampered.storageCodec='EXPLORATION_RECORD_PACKED_8191_1'
+            saved['manual-replay:run-1']=_HttpService:JSONEncode(tampered)
+            assert(replay:Read('target',records).status=='ARCHIVE_CODEC_INVALID')
         ''')
 
     def test_payment_receipt_is_separate_and_read_failure_does_not_destroy_case(self):
