@@ -126,6 +126,7 @@ script ManualExplorationUILogic extends Logic
 	property Entity EdgePrefab = "e9420ecd-94c8-4bec-828d-df7a7c61720d"
 	property Entity RivalPrefab = "1fb42dbf-d67f-4b6f-ad86-ef9b3480215f"
 	property any Handlers = nil
+	property any TestRunningGuard = nil
 	property Entity CachedEdgeLayer = nil
 	property Entity CachedNodeLayer = nil
 	property Entity CachedRivalLayer = nil
@@ -216,7 +217,332 @@ script ManualExplorationUILogic extends Logic
 		self.AutoProgressIcon.UIRotation = Vector3(0, 0, -self.AutoProgressAngle)
 	end
 	@ExecSpace("ClientOnly")
-		method void OnBeginPlay()
+	method table BuildFacadeContext()
+		-- Builds the explicit literal-key closure context lower classes read through a local, so none
+		-- of them names this facade. Reassigned tables/scalars go through getters; stable UI bindings
+		-- are shared as handles. Split across Populate* helpers to keep each method within budget.
+		local c = {}
+		self:PopulateContextMethods(c)
+		self:PopulateContextSupportMethods(c)
+		self:PopulateContextState(c)
+		self:PopulateContextAutoReplayState(c)
+		self:PopulateContextStateWriters(c)
+		self:PopulateContextAutoReplayWriters(c)
+		self:PopulateContextScreenHandles(c)
+		self:PopulateContextControlHandles(c)
+		self:PopulateContextActivityHandles(c)
+		self:PopulateContextMiniGameHandles(c)
+		return c
+	end
+	@ExecSpace("ClientOnly")
+	method table BuildCombatOutcomeContext()
+		-- Dedicated closure context for the combat-outcome presenter so it never names this facade,
+		-- its map-graph presenter, or the placement-combat presenter. Every member the presenter
+		-- reads is an explicit literal-key closure; IsPlacementCombatActive forwards the
+		-- placement-combat visibility flag without naming that presenter at the call site.
+		local view = self
+		local c = {}
+		c.GetRun = function() return view.Run end
+		c.GetManual = function() return view.Manual end
+		c.GetSessionActive = function() return view.SessionActive end
+		c.GetTemp = function() return view._T end
+		c.GetPlayerParty = function() return view:GetPlayerParty() end
+		c.ScreenRoot = view.ScreenRoot
+		c.IsPlacementCombatActive = function() return _PlacementCombatPresenterLogic.Active end
+		return c
+	end
+	@ExecSpace("ClientOnly")
+	method void PopulateContextMethods(table c)
+		-- Method invocation closures; each forwards to this facade so lower classes never call it directly.
+		local view = self
+		c.GetBridge = function() return view:GetBridge() end
+		c.GetMapWindow = function() return view:GetMapWindow() end
+		c.GetPlayerParty = function() return view:GetPlayerParty() end
+		c.GetArrowEntity = function(index) return view:GetArrowEntity(index) end
+		c.Render = function() view:Render() end
+		c.ClearPollTimer = function() view:ClearPollTimer() end
+		c.ClearPresentationTimers = function() view:ClearPresentationTimers() end
+		c.PresentPendingActivityIfNeeded = function() view:PresentPendingActivityIfNeeded() end
+		c.SetRunInteractionEnabled = function(enabled) view:SetRunInteractionEnabled(enabled) end
+		c.SendCommand = function(command, argument) view:SendCommand(command, argument) end
+		c.SetNodeButtonsEnabled = function(enabled) view:SetNodeButtonsEnabled(enabled) end
+		c.SetActivityActorsEnabled = function(enabled, phase) view:SetActivityActorsEnabled(enabled, phase) end
+		c.SetEncounterChoiceButtonsVisible = function(visible, retreatAvailable)
+			view:SetEncounterChoiceButtonsVisible(visible, retreatAvailable) end
+		c.AnimatePartyMarker = function(fromNodeId, toNodeId) view:AnimatePartyMarker(fromNodeId, toNodeId) end
+		c.AnimateRivalMarkers = function(origins) view:AnimateRivalMarkers(origins) end
+		c.ContinueGatheringAfterTrap = function(activity) view:ContinueGatheringAfterTrap(activity) end
+		c.StartGatheringPresentation = function(activity) view:StartGatheringPresentation(activity) end
+		c.StartEventPresentation = function(activity) view:StartEventPresentation(activity) end
+		c.ShowEventResultPresentation = function(eventResult, pendingRewardSummary)
+			view:ShowEventResultPresentation(eventResult, pendingRewardSummary) end
+		c.PresentCommandResult = function(result, payloadJson) view:PresentCommandResult(result, payloadJson) end
+		c.ResetTransientPresentation = function(reason) view:ResetTransientPresentation(reason) end
+		c.TrackDiagnosticRequest = function(action, requestId, subjectKind, subjectId)
+			return view:TrackDiagnosticRequest(action, requestId, subjectKind, subjectId) end
+		c.PlayAvatarBodyState = function(entity, actionState, needResetAction, playRate)
+			view:PlayAvatarBodyState(entity, actionState, needResetAction, playRate) end
+		c.PlayAvatarCustomAction = function(entity, coreAction, partsAction, playType, playRate)
+			view:PlayAvatarCustomAction(entity, coreAction, partsAction, playType, playRate) end
+	end
+	@ExecSpace("ClientOnly")
+	method void PopulateContextSupportMethods(table c)
+		-- Additional method-invocation closures the request/poll and event support logics call; each
+		-- forwards to this facade so those lower classes never name it directly.
+		local view = self
+		c.OpenInventory = function() view:OpenInventory() end
+		c.CloseInventory = function() view:CloseInventory() end
+		c.ClearInventoryGrid = function() view:ClearInventoryGrid() end
+		c.MoveToNode = function(targetNodeId) view:MoveToNode(targetNodeId) end
+		c.GetNodeEntity = function(nodeId) return view:GetNodeEntity(nodeId) end
+		c.GetPresentationNodes = function() return view:GetPresentationNodes() end
+		c.ChooseSquadEncounter = function(choice) view:ChooseSquadEncounter(choice) end
+		c.ChooseNodeFunctionChoice = function(choice) view:ChooseNodeFunctionChoice(choice) end
+		c.FindAutoBattle = function(row) return view:FindAutoBattle(row) end
+		c.FinishAutoReplay = function() view:FinishAutoReplay() end
+		c.AdvanceAutoReplay = function() view:AdvanceAutoReplay() end
+		c.BeginAutoReplayViewing = function(jobId, playerPartyId, rawTraceCount)
+			view:BeginAutoReplayViewing(jobId, playerPartyId, rawTraceCount) end
+		c.GetOnNodeClicked = function() return view.OnNodeClicked end
+		c.GetCloseHandler = function() return view.Close end
+		c.GetOpenRuleCodexHandler = function() return view.OpenRuleCodex end
+		c.GetHandleEscapeActionHandler = function() return view.HandleEscapeAction end
+		c.GetContextAction1Handler = function() return view.ContextAction1 end
+		c.GetContextAction2Handler = function() return view.ContextAction2 end
+		c.GetCompleteEventPresentationHandler = function() return view.CompleteEventPresentation end
+		c.GetPassEventPresentationHandler = function() return view.PassEventPresentation end
+	end
+	@ExecSpace("ClientOnly")
+	method void PopulateContextState(table c)
+		-- Read accessors for state the facade reassigns at runtime, plus the ad-hoc temp store handle.
+		local view = self
+		c.GetTemp = function() return view._T end
+		c.GetHandlers = function() return view.Handlers end
+		c.GetRun = function() return view.Run end
+		c.GetManual = function() return view.Manual end
+		c.GetMoveTargets = function() return view.MoveTargets end
+		c.GetActiveActivity = function() return view.ActiveActivity end
+		c.GetPendingRivalOrigins = function() return view.PendingRivalOrigins end
+		c.GetPendingCommandResult = function() return view.PendingCommandResult end
+		c.GetRequestPhase = function() return view.RequestPhase end
+		c.GetSessionActive = function() return view.SessionActive end
+		c.GetPendingRequestId = function() return view.PendingRequestId end
+		c.GetRequestDeadline = function() return view.RequestDeadline end
+		c.GetRequestTimeoutSeconds = function() return view.RequestTimeoutSeconds end
+		c.GetMaxStartAttempts = function() return view.MaxStartAttempts end
+		c.GetStartAttemptCount = function() return view.StartAttemptCount end
+		c.GetPendingMoveFrom = function() return view.PendingMoveFrom end
+		c.GetPendingMoveTo = function() return view.PendingMoveTo end
+		c.GetSelectedDungeonId = function() return view.SelectedDungeonId end
+		c.GetSelectedSquadId = function() return view.SelectedSquadId end
+		c.GetMutationDifficulty = function() return view.MutationDifficulty end
+		c.GetLoadingTicket = function() return view.LoadingTicket end
+		c.GetAutoReplayActive = function() return view.AutoReplayActive end
+		c.GetAutoReplaySpeed = function() return view.AutoReplaySpeed end
+		c.GetAutoReplayWaitingForBattle = function() return view.AutoReplayWaitingForBattle end
+		c.GetAutoReplayTrace = function() return view.AutoReplayTrace end
+		c.GetInventoryRows = function() return view.InventoryRows end
+		c.GetInventoryCellHandlers = function() return view.InventoryCellHandlers end
+		c.GetInventoryGrowthCatalog = function() return view.InventoryGrowthCatalog end
+		c.GetInventoryOpen = function() return view.InventoryOpen end
+		c.GetSelectedInventoryResourceId = function() return view.SelectedInventoryResourceId end
+		c.GetAbandonConfirmOpen = function() return view.AbandonConfirmOpen end
+		c.GetNodeFunctionChoiceOpen = function() return view.NodeFunctionChoiceOpen end
+		c.GetAction1ContextEnabled = function() return view.Action1ContextEnabled end
+		c.GetAction1ContextVisible = function() return view.Action1ContextVisible end
+		c.GetAction2ContextEnabled = function() return view.Action2ContextEnabled end
+		c.GetEncounterSceneKey = function() return view.EncounterSceneKey end
+		c.GetEncounterSceneReady = function() return view.EncounterSceneReady end
+		c.GetEncounterSceneElapsed = function() return view.EncounterSceneElapsed end
+		c.GetEncounterSceneTimerId = function() return view.EncounterSceneTimerId end
+		c.GetMiniGameKind = function() return view.MiniGameKind end
+		c.GetMiniGameValue = function() return view.MiniGameValue end
+		c.GetMiniGameDirection = function() return view.MiniGameDirection end
+		c.GetMiniGameElapsed = function() return view.MiniGameElapsed end
+		c.GetMiniGameHits = function() return view.MiniGameHits end
+		c.GetMiniGameDragLogged = function() return view.MiniGameDragLogged end
+		c.GetMiniGameTimerId = function() return view.MiniGameTimerId end
+		c.GetActivityTimerId = function() return view.ActivityTimerId end
+		c.GetSpikePathStep = function() return view.SpikePathStep end
+	end
+	@ExecSpace("ClientOnly")
+	method void PopulateContextAutoReplayState(table c)
+		-- Read accessors for auto-replay, event-result, timer, and dungeon-selection state the facade
+		-- reassigns at runtime; each returns the current facade value.
+		local view = self
+		c.GetAutoReplayJob = function() return view.AutoReplayJob end
+		c.GetAutoReplayLeague = function() return view.AutoReplayLeague end
+		c.GetAutoReplayBattles = function() return view.AutoReplayBattles end
+		c.GetAutoReplayIndex = function() return view.AutoReplayIndex end
+		c.GetAutoReplayTimerId = function() return view.AutoReplayTimerId end
+		c.GetMarkerTimerId = function() return view.MarkerTimerId end
+		c.GetRivalAnimationTimerId = function() return view.RivalAnimationTimerId end
+		c.GetRivalAnimationElapsed = function() return view.RivalAnimationElapsed end
+		c.GetRivalAnimationMoves = function() return view.RivalAnimationMoves end
+		c.GetSelectedDungeonName = function() return view.SelectedDungeonName end
+		c.GetIsShowingEventResult = function() return view.IsShowingEventResult end
+		c.GetPendingEventRewardSummary = function() return view.PendingEventRewardSummary end
+		c.GetNodeFunctionChoiceRootEnabled = function()
+			return isvalid(view.NodeFunctionChoiceRoot) and view.NodeFunctionChoiceRoot.Enable end
+	end
+	@ExecSpace("ClientOnly")
+	method void PopulateContextStateWriters(table c)
+		-- Write accessors for state lower classes mutate; each assigns back through this facade.
+		local view = self
+		c.SetRun = function(value) view.Run = value end
+		c.SetManual = function(value) view.Manual = value end
+		c.SetMoveTargets = function(value) view.MoveTargets = value end
+		c.SetActiveActivity = function(value) view.ActiveActivity = value end
+		c.SetPendingRivalOrigins = function(value) view.PendingRivalOrigins = value end
+		c.SetPendingCommandResult = function(value) view.PendingCommandResult = value end
+		c.SetRequestPhase = function(value) view.RequestPhase = value end
+		c.SetSessionActive = function(value) view.SessionActive = value end
+		c.SetPendingRequestId = function(value) view.PendingRequestId = value end
+		c.SetRequestDeadline = function(value) view.RequestDeadline = value end
+		c.SetStartAttemptCount = function(value) view.StartAttemptCount = value end
+		c.SetPendingMoveFrom = function(value) view.PendingMoveFrom = value end
+		c.SetPendingMoveTo = function(value) view.PendingMoveTo = value end
+		c.SetLoadingTicket = function(value) view.LoadingTicket = value end
+		c.SetInventoryRows = function(value) view.InventoryRows = value end
+		c.SetInventoryCellHandlers = function(value) view.InventoryCellHandlers = value end
+		c.SetInventoryGrowthCatalog = function(value) view.InventoryGrowthCatalog = value end
+		c.SetInventoryOpen = function(value) view.InventoryOpen = value end
+		c.SetSelectedInventoryResourceId = function(value) view.SelectedInventoryResourceId = value end
+		c.SetAbandonConfirmOpen = function(value) view.AbandonConfirmOpen = value end
+		c.SetEncounterSceneKey = function(value) view.EncounterSceneKey = value end
+		c.SetEncounterSceneReady = function(value) view.EncounterSceneReady = value end
+		c.SetEncounterSceneElapsed = function(value) view.EncounterSceneElapsed = value end
+		c.SetEncounterSceneTimerId = function(value) view.EncounterSceneTimerId = value end
+		c.SetActivityTimerId = function(value) view.ActivityTimerId = value end
+		c.SetMiniGameKind = function(value) view.MiniGameKind = value end
+		c.SetMiniGameValue = function(value) view.MiniGameValue = value end
+		c.SetMiniGameDirection = function(value) view.MiniGameDirection = value end
+		c.SetMiniGameElapsed = function(value) view.MiniGameElapsed = value end
+		c.SetMiniGameHits = function(value) view.MiniGameHits = value end
+		c.SetMiniGameDragLogged = function(value) view.MiniGameDragLogged = value end
+		c.SetMiniGameTimerId = function(value) view.MiniGameTimerId = value end
+		c.SetSpikePathStep = function(value) view.SpikePathStep = value end
+	end
+	@ExecSpace("ClientOnly")
+	method void PopulateContextAutoReplayWriters(table c)
+		-- Write accessors for auto-replay, event-result, timer, handler-table, and dungeon-selection
+		-- state that the request/poll and event support logics mutate; each assigns back through the facade.
+		local view = self
+		c.SetAutoReplayActive = function(value) view.AutoReplayActive = value end
+		c.SetAutoReplayWaitingForBattle = function(value) view.AutoReplayWaitingForBattle = value end
+		c.SetAutoReplayJob = function(value) view.AutoReplayJob = value end
+		c.SetAutoReplayLeague = function(value) view.AutoReplayLeague = value end
+		c.SetAutoReplayBattles = function(value) view.AutoReplayBattles = value end
+		c.SetAutoReplayIndex = function(value) view.AutoReplayIndex = value end
+		c.SetAutoReplaySpeed = function(value) view.AutoReplaySpeed = value end
+		c.SetAutoReplayTrace = function(value) view.AutoReplayTrace = value end
+		c.SetAutoReplayTimerId = function(value) view.AutoReplayTimerId = value end
+		c.SetMarkerTimerId = function(value) view.MarkerTimerId = value end
+		c.SetRivalAnimationTimerId = function(value) view.RivalAnimationTimerId = value end
+		c.SetRivalAnimationElapsed = function(value) view.RivalAnimationElapsed = value end
+		c.SetRivalAnimationMoves = function(value) view.RivalAnimationMoves = value end
+		c.SetHandlers = function(value) view.Handlers = value end
+		c.SetIsShowingEventResult = function(value) view.IsShowingEventResult = value end
+		c.SetPendingEventRewardSummary = function(value) view.PendingEventRewardSummary = value end
+		c.SetMaxStartAttempts = function(value) view.MaxStartAttempts = value end
+		c.SetRequestTimeoutSeconds = function(value) view.RequestTimeoutSeconds = value end
+		c.SetNodeFunctionChoiceOpen = function(value) view.NodeFunctionChoiceOpen = value end
+		c.SetSelectedDungeonId = function(value) view.SelectedDungeonId = value end
+		c.SetSelectedDungeonName = function(value) view.SelectedDungeonName = value end
+		c.SetSelectedSquadId = function(value) view.SelectedSquadId = value end
+	end
+	@ExecSpace("ClientOnly")
+	method void PopulateContextScreenHandles(table c)
+		-- Stable screen/status/inventory UI bindings; resolved once in OnBeginPlay, never reassigned later.
+		local view = self
+		c.ScreenRoot = view.ScreenRoot
+		c.EscapeButton = view.EscapeButton
+		c.StatusText = view.StatusText
+		c.EventRoot = view.EventRoot
+		c.InventoryRoot = view.InventoryRoot
+		c.InventoryGridView = view.InventoryGridView
+		c.InventoryItemTemplate = view.InventoryItemTemplate
+		c.InventoryDetailText = view.InventoryDetailText
+		c.AbandonConfirmRoot = view.AbandonConfirmRoot
+		c.AbandonConfirmTitle = view.AbandonConfirmTitle
+		c.AbandonConfirmBody = view.AbandonConfirmBody
+		c.AbandonConfirmYesButton = view.AbandonConfirmYesButton
+		c.AbandonConfirmNoButton = view.AbandonConfirmNoButton
+	end
+	@ExecSpace("ClientOnly")
+	method void PopulateContextControlHandles(table c)
+		-- Stable control/button/prefab/text bindings resolved once in OnBeginPlay, never reassigned
+		-- later; shared as handles for wiring, replay controls, and event presentation.
+		local view = self
+		c.CloseButton = view.CloseButton
+		c.RuleCodexButton = view.RuleCodexButton
+		c.Action1Button = view.Action1Button
+		c.Action2Button = view.Action2Button
+		c.AbandonButton = view.AbandonButton
+		c.InventoryButton = view.InventoryButton
+		c.InventoryCloseButton = view.InventoryCloseButton
+		c.InventoryTitleText = view.InventoryTitleText
+		c.NodeFunctionChoiceRoot = view.NodeFunctionChoiceRoot
+		c.NodeFunctionChoiceYesButton = view.NodeFunctionChoiceYesButton
+		c.NodeFunctionChoiceNoButton = view.NodeFunctionChoiceNoButton
+		c.EncounterAttackButton = view.EncounterAttackButton
+		c.EncounterCooperateButton = view.EncounterCooperateButton
+		c.EncounterRetreatButton = view.EncounterRetreatButton
+		c.EventContinueButton = view.EventContinueButton
+		c.EventPassButton = view.EventPassButton
+		c.EventEffectEntity = view.EventEffectEntity
+		c.EventTitle = view.EventTitle
+		c.EventLog = view.EventLog
+		c.PartyMarker = view.PartyMarker
+		c.NodePrefab = view.NodePrefab
+		c.EdgePrefab = view.EdgePrefab
+		c.RivalPrefab = view.RivalPrefab
+	end
+	@ExecSpace("ClientOnly")
+	method void PopulateContextActivityHandles(table c)
+		-- Stable encounter/activity actor bindings shared as handles for scene presentation.
+		local view = self
+		c.ActivityRoot = view.ActivityRoot
+		c.ActivityTitle = view.ActivityTitle
+		c.ActivityLog = view.ActivityLog
+		c.TrapNotice = view.TrapNotice
+		c.EncounterRoot = view.EncounterRoot
+		c.EncounterTitle = view.EncounterTitle
+		c.EncounterBody = view.EncounterBody
+		c.EncounterRival1 = view.EncounterRival1
+		c.EncounterRival2 = view.EncounterRival2
+		c.EncounterRival3 = view.EncounterRival3
+		c.EncounterSlash = view.EncounterSlash
+		c.GatherGuardian = view.GatherGuardian
+		c.GatherScout = view.GatherScout
+		c.GatherMage = view.GatherMage
+		c.Ore1 = view.Ore1
+		c.Ore2 = view.Ore2
+		c.Ore3 = view.Ore3
+		c.SealedChest = view.SealedChest
+	end
+	@ExecSpace("ClientOnly")
+	method void PopulateContextMiniGameHandles(table c)
+		-- Stable mini-game panel/actor bindings shared as handles for hazard and timing presentation.
+		local view = self
+		c.MiniGamePopup = view.MiniGamePopup
+		c.MiniGameActionButton = view.MiniGameActionButton
+		c.MiniGameTitle = view.MiniGameTitle
+		c.MiniGameInstruction = view.MiniGameInstruction
+		c.MiniGameScore = view.MiniGameScore
+		c.MiningNeedle = view.MiningNeedle
+		c.LockNeedle = view.LockNeedle
+		c.MiningPanel = view.MiningPanel
+		c.LockPanel = view.LockPanel
+		c.SpikePanel = view.SpikePanel
+		c.SpikeDragSurface = view.SpikeDragSurface
+		c.SpikeCursor = view.SpikeCursor
+		c.ArrowPanel = view.ArrowPanel
+		c.ArrowDragSurface = view.ArrowDragSurface
+		c.ArrowPlayer = view.ArrowPlayer
+	end
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
 		-- PRIORITY1-UI-BINDING-APPLY:BEGIN
 		-- The view owns its properties; the resolver only returns UUID-backed references.
 		local bindings = _ManualExplorationUIViewBindingLogic:Resolve()
@@ -309,15 +635,31 @@ script ManualExplorationUILogic extends Logic
 		if bindings.AutoProgressIcon ~= nil then self.AutoProgressIcon = bindings.AutoProgressIcon end
 		if bindings.AutoProgressMap ~= nil then self.AutoProgressMap = bindings.AutoProgressMap end
 		-- PRIORITY1-UI-BINDING-APPLY:END
-			_ManualExplorationViewRegistryLogic:RegisterView("default", self)
-			_ManualExplorationRequestPollSupportLogic:RegisterView("default", self)
+		self:WireFacadeContext()
+		log("DE-U4 MANUAL_REQUEST_PHASE_READY phase=" .. self.RequestPhase)
+	end
+	@ExecSpace("ClientOnly")
+	method void WireFacadeContext()
+		-- Registers views, then builds and installs the explicit-closure facade context into every
+		-- lower class that must not name this facade, before delegating first-use OnBeginPlay setup.
+		_ManualExplorationViewRegistryLogic:RegisterView("default", self)
 		_ManualExplorationMapGraphPresenterLogic:RegisterView("default", self)
-		_ManualExplorationEventPresentationSupportLogic:RegisterView("default", self)
+		-- Installed before SupportOnBeginPlay so all first uses resolve it through GetContext.
+		local context = self:BuildFacadeContext()
+		_ManualExplorationRequestPollSupportLogic:Install("default", context)
+		_ManualExplorationEventPresentationSupportLogic:Install("default", context)
+		_LiveAutoExplorationUILogic:Install("default", context)
+		_ManualExplorationBagUILogic:Install("default", context)
+		_ManualExplorationEncounterScenePresenterLogic:Install("default", context)
+		_ManualExplorationMapGraphRequestPresenterLogic:Install("default", context)
+		_ManualExplorationMiniGameControllerLogic:Install("default", context)
+		_ManualExplorationMiniGameHazardLogic:Install("default", context)
+		_ManualExplorationMiniGameTimingLogic:Install("default", context)
+		_ManualCombatOutcomePresenterLogic:Install("default", self:BuildCombatOutcomeContext())
 		self:CacheMapLayers()
 		self.CachedArrowEntities = {}
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
 		_ManualExplorationRequestPollSupportLogic:SupportOnBeginPlay("default")
-		log("DE-U4 MANUAL_REQUEST_PHASE_READY phase=" .. self.RequestPhase)
 	end
 	@ExecSpace("ClientOnly")
 	method void EnsurePollTimer()
@@ -654,7 +996,7 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void RenderSquadEncounter(table playerParty)
-		_ManualExplorationEncounterScenePresenterLogic:RenderSquadEncounter(self, playerParty)
+		_ManualExplorationEncounterScenePresenterLogic:RenderSquadEncounter("default", playerParty)
 	end
 	@ExecSpace("ClientOnly")
 	method void ChooseSquadEncounter(string choice)
@@ -974,6 +1316,11 @@ script ManualExplorationUILogic extends Logic
 			_ManualExplorationRequestPollSupportLogic:SupportClearPresentationTimers("default")
 		end
 		@ExecSpace("ClientOnly")
+		method void AdvanceAutoReplay()
+			-- Delegates AdvanceAutoReplay while this class preserves its public compatibility boundary.
+			_ManualExplorationRequestPollSupportLogic:SupportAdvanceAutoReplay("default")
+		end
+		@ExecSpace("ClientOnly")
 		method void ResetTransientPresentation(string reason)
 			_ManualExplorationRequestPollSupportLogic:SupportResetTransientPresentation("default", reason)
 		end
@@ -1030,12 +1377,21 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SendCommand(string command, string argument)
-		if _MiniGameTestUILogic.IsRunning then
+		-- A composition-installed guard (the Maker-only practice fixture) can block live commands
+		-- while a practice run owns the screen; the facade never names that fixture.
+		local guard = self.TestRunningGuard
+		if guard ~= nil and guard() == true then
 			log_warning("DE-MINIGAME_TEST COMMAND_BLOCKED command=" .. command)
 			return
 		end
 		-- Delegates SendCommand while this class preserves its public compatibility boundary.
 		_ManualExplorationRequestPollSupportLogic:SupportSendCommand("default", command, argument)
+	end
+	@ExecSpace("ClientOnly")
+	method void InstallTestGuard(any guard)
+		-- The Maker-only practice fixture installs its running-state probe so live map commands can
+		-- be suppressed during a practice session without the facade referencing the fixture.
+		self.TestRunningGuard = guard
 	end
 	@ExecSpace("ClientOnly")
 		method void OnEndPlay()
@@ -1069,7 +1425,7 @@ script ManualExplorationUILogic extends Logic
 	method void ResetSession()
 		_ExplorationJournalPresenterLogic:ResetSession()
 		_ExplorationResourceDeltaPresenterLogic:ResetSession()
-		_ManualExplorationBagUILogic:ResetSession(self)
+		_ManualExplorationBagUILogic:ResetSession("default")
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
@@ -1080,21 +1436,21 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshInventory()
-		_ManualExplorationBagUILogic:RefreshInventory(self)
+		_ManualExplorationBagUILogic:RefreshInventory("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenInventory()
-		_ManualExplorationBagUILogic:OpenInventory(self)
+		_ManualExplorationBagUILogic:OpenInventory("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CloseInventory()
-		_ManualExplorationBagUILogic:CloseInventory(self)
+		_ManualExplorationBagUILogic:CloseInventory("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClearInventoryGrid()
-		_ManualExplorationBagUILogic:ClearInventoryGrid(self)
+		_ManualExplorationBagUILogic:ClearInventoryGrid("default")
 	end
 end

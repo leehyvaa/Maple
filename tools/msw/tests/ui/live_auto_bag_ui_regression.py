@@ -363,11 +363,52 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             live.TakeoverRequested = false
             live.NextStepAt = 0
             live.RenderControls = function() end
-            live.ScheduleRecovery = function(self, view, code) self.StepPaused=true; self._T.lastRecovery=code end
-            live.Send = function(self, view, command, battleId)
+            live.ScheduleRecovery = function(self, sessionKey, code) self.StepPaused=true; self._T.lastRecovery=code end
+            live.Send = function(self, sessionKey, command, battleId)
                 self._T.sentCommand = command
                 self._T.sentBattleId = battleId
             end
+            -- Install the explicit-closure context so Bag and LiveAuto read this fake view through it.
+            local function installViewContext(v)
+                local ctx = {}
+                ctx.GetTemp=function() return v._T end
+                ctx.GetPlayerParty=function() return v:GetPlayerParty() end
+                ctx.GetBridge=function() return v:GetBridge() end
+                ctx.GetMapWindow=function() return v:GetMapWindow() end
+                ctx.Render=function() v:Render() end
+                ctx.ClearPollTimer=function() v:ClearPollTimer() end
+                ctx.SetRunInteractionEnabled=function(e) v:SetRunInteractionEnabled(e) end
+                ctx.PresentPendingActivityIfNeeded=function() v:PresentPendingActivityIfNeeded() end
+                ctx.SendCommand=function(command,argument) v:SendCommand(command,argument) end
+                ctx.ScreenRoot=v.ScreenRoot; ctx.StatusText=v.StatusText
+                ctx.InventoryRoot=v.InventoryRoot; ctx.InventoryGridView=v.InventoryGridView
+                ctx.InventoryItemTemplate=v.InventoryItemTemplate
+                ctx.GetInventoryRows=function() return v.InventoryRows end
+                ctx.SetInventoryRows=function(x) v.InventoryRows=x end
+                ctx.GetInventoryCellHandlers=function() return v.InventoryCellHandlers end
+                ctx.SetInventoryCellHandlers=function(x) v.InventoryCellHandlers=x end
+                ctx.GetInventoryGrowthCatalog=function() return v.InventoryGrowthCatalog end
+                ctx.SetInventoryGrowthCatalog=function(x) v.InventoryGrowthCatalog=x end
+                ctx.GetInventoryOpen=function() return v.InventoryOpen end
+                ctx.SetInventoryOpen=function(x) v.InventoryOpen=x end
+                ctx.GetSelectedInventoryResourceId=function() return v.SelectedInventoryResourceId end
+                ctx.SetSelectedInventoryResourceId=function(x) v.SelectedInventoryResourceId=x end
+                ctx.GetSessionActive=function() return v.SessionActive end
+                ctx.SetSessionActive=function(x) v.SessionActive=x end
+                ctx.GetRun=function() return v.Run end
+                ctx.SetRun=function(x) v.Run=x end
+                ctx.SetManual=function(x) v.Manual=x end
+                ctx.GetRequestPhase=function() return v.RequestPhase end
+                ctx.SetRequestPhase=function(x) v.RequestPhase=x end
+                ctx.GetPendingRequestId=function() return v.PendingRequestId end
+                ctx.SetPendingRequestId=function(x) v.PendingRequestId=x end
+                ctx.GetRequestDeadline=function() return v.RequestDeadline end
+                ctx.SetRequestDeadline=function(x) v.RequestDeadline=x end
+                ctx.GetRequestTimeoutSeconds=function() return v.RequestTimeoutSeconds end
+                _ManualExplorationBagUILogic:Install('default', ctx)
+                _LiveAutoExplorationUILogic:Install('default', ctx)
+            end
+            installViewContext(view)
             -- Lua tables otherwise accept missing mLua properties, hiding cannot-set runtime failures.
             setmetatable(view,{__newindex=function(self,key,value)
                 assert(declaredViewFields[key], 'cannot set '..key..', no such field')
@@ -393,7 +434,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 "clientActionId": request_id,
             }
         )
-        return bool(self.live_ui.HandleResult(self.live_ui, view, "ManualCommand", envelope))
+        return bool(self.live_ui.HandleResult(self.live_ui, "default", "ManualCommand", envelope))
 
     @staticmethod
     def _rows_by_key(rows):
@@ -585,7 +626,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 "clientActionId": "old-auto",
             }
         )
-        self.assertFalse(self.live_ui.HandleResult(self.live_ui, self.view, "ManualCommand", stale))
+        self.assertFalse(self.live_ui.HandleResult(self.live_ui, "default", "ManualCommand", stale))
         self.assertEqual(self.view.Run.runId, "manual-concurrent")
         self.assertEqual(self.lua.globals().refreshCalls, 0)
 

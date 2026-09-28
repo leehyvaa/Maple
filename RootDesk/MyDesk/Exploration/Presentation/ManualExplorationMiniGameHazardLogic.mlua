@@ -1,27 +1,47 @@
 @Logic
 script ManualExplorationMiniGameHazardLogic extends Logic
+	property table InstalledContexts = nil
 
 	@ExecSpace("ClientOnly")
-	method void InitializeSpike(ManualExplorationUILogic facade, any onCompleted)
+	method void Install(string sessionKey, table context)
+		-- Stores the facade context the manual view builds; this class never names that view.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed facade context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InitializeSpike(string sessionKey, any onCompleted)
 		-- Keeps one facade-owned timer for route preview, recovery feedback, and cleanup.
-		local view = facade
-		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameView(view.ActiveActivity, "SPIKE_PATH")
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameView(c.GetActiveActivity(), "SPIKE_PATH")
 		local route = _ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")
 		local state = { kind = "SPIKE_PATH", phase = "MEMORIZE", elapsed = 0, onCompleted = onCompleted,
 			revealSeconds = dto.revealSeconds, route = route, drag = false, recovering = false,
 			cursor = _ManualExplorationMiniGameMotionLogic:SpikeCellCenter(route[1].cellIndex), flashRemaining = 0 }
-		view._T.MiniGameHazard = state
-		view.SpikePathStep = 0
-		view.SpikeCursor.UITransformComponent.anchoredPosition = state.cursor
+		c.GetTemp().MiniGameHazard = state
+		c.SetSpikePathStep(0)
+		c.SpikeCursor.UITransformComponent.anchoredPosition = state.cursor
 		_ManualExplorationMiniGameMotionLogic:SetSpikeCellsRevealed(true)
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.spike_memorize"), true)
 		_ManualExplorationMiniGameTimingLogic:SetProgress(0)
 		local previous = _UtilLogic.ElapsedSeconds
 		local timerId = 0
 		timerId = _TimerService:SetTimerRepeat(function()
-			if not self:IsActive(view, state, "SPIKE_PATH") then
+			if not self:IsActive(sessionKey, state, "SPIKE_PATH") then
 				_TimerService:ClearTimer(timerId)
-				if view.MiniGameTimerId == timerId then view.MiniGameTimerId = 0 end
+				if c.GetMiniGameTimerId() == timerId then c.SetMiniGameTimerId(0) end
 				return
 			end
 			local now = _UtilLogic.ElapsedSeconds
@@ -37,32 +57,35 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 				if remaining <= 0 then
 					state.phase = "READY"
 					_ManualExplorationMiniGameMotionLogic:SetSpikeCellsRevealed(false)
-					view.MiniGameInstruction.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.spike_ready")
+					c.MiniGameInstruction.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.spike_ready")
 					_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.spike_start_required"), true)
-					self:UpdateSpikeProgress(view, state)
+					self:UpdateSpikeProgress(sessionKey, state)
 					log("DE-MINIGAME SPIKE_READY route=" .. tostring(#route) .. " reveal=" .. tostring(state.revealSeconds))
 				end
 			end
-			view.SpikeCursor.UITransformComponent.UIScale = state.flashRemaining > 0 and Vector3(1.2, 1.2, 1) or Vector3(1, 1, 1)
+			c.SpikeCursor.UITransformComponent.UIScale = state.flashRemaining > 0 and Vector3(1.2, 1.2, 1) or Vector3(1, 1, 1)
 		end, 1/60, 0)
-		view.MiniGameTimerId = timerId
+		c.SetMiniGameTimerId(timerId)
 		log("DE-MINIGAME SPIKE_PREVIEW route=" .. tostring(#route) .. " seconds=" .. tostring(state.revealSeconds))
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean IsActive(ManualExplorationUILogic facade, table state, string kind)
+	method boolean IsActive(string sessionKey, table state, string kind)
 		-- Identity and owner gates prevent stale timers from touching a different activity.
-		return facade.SessionActive and isvalid(facade.ScreenRoot) and facade.ScreenRoot.Enable
-			and facade.MiniGameKind == kind and facade._T.MiniGameHazard == state
+		local c = self:GetContext(sessionKey)
+		if c == nil then return false end
+		return c.GetSessionActive() and isvalid(c.ScreenRoot) and c.ScreenRoot.Enable
+			and c.GetMiniGameKind() == kind and c.GetTemp().MiniGameHazard == state
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnSpikeTouchDown(ManualExplorationUILogic facade, UITouchDownEvent event)
+	method void OnSpikeTouchDown(string sessionKey, UITouchDownEvent event)
 		-- Starts only on the real start tile after the route preview has finished.
-		local view = facade
-		local state = view._T.MiniGameHazard
-		if state == nil or not self:IsActive(view, state, "SPIKE_PATH") or state.phase ~= "READY" or state.drag then return end
-		local point = _UILogic:ScreenToLocalUIPosition(event.TouchPoint, view.SpikePanel.UITransformComponent)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local state = c.GetTemp().MiniGameHazard
+		if state == nil or not self:IsActive(sessionKey, state, "SPIKE_PATH") or state.phase ~= "READY" or state.drag then return end
+		local point = _UILogic:ScreenToLocalUIPosition(event.TouchPoint, c.SpikePanel.UITransformComponent)
 		if _ManualExplorationMiniGameMotionLogic:SpikeCellAt(point) ~= state.route[1].cellIndex then
 			_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.spike_start_required"), false)
 			log("DE-MINIGAME SPIKE_START_REJECTED")
@@ -71,32 +94,33 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		state.drag = true
 		state.touchId = event.TouchId
 		state.cursor = point
-		view.SpikePathStep = 1
-		view.SpikeCursor.UITransformComponent.anchoredPosition = point
-		view.MiniGameDragLogged = true
-		self:UpdateSpikeProgress(view, state)
+		c.SetSpikePathStep(1)
+		c.SpikeCursor.UITransformComponent.anchoredPosition = point
+		c.SetMiniGameDragLogged(true)
+		self:UpdateSpikeProgress(sessionKey, state)
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.spike_ready"), true)
 		_AudioCueLogic:Play("UI_CLICK_PRIMARY")
 		log("DE-MINIGAME DRAG_START kind=SPIKE_PATH touchId=" .. tostring(event.TouchId))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnSpikeDrag(ManualExplorationUILogic facade, UITouchDragEvent event)
+	method void OnSpikeDrag(string sessionKey, UITouchDragEvent event)
 		-- Validates all crossed cells and requires returning to the last safe tile after an error.
-		local view = facade
-		local state = view._T.MiniGameHazard
-		if state == nil or not self:IsActive(view, state, "SPIKE_PATH") or not state.drag or event.TouchId ~= state.touchId then return end
-		local point = _UILogic:ScreenToLocalUIPosition(event.TouchPoint, view.SpikePanel.UITransformComponent)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local state = c.GetTemp().MiniGameHazard
+		if state == nil or not self:IsActive(sessionKey, state, "SPIKE_PATH") or not state.drag or event.TouchId ~= state.touchId then return end
+		local point = _UILogic:ScreenToLocalUIPosition(event.TouchPoint, c.SpikePanel.UITransformComponent)
 		if state.recovering then
 			if math.abs(point.x - state.cursor.x) > 62 or math.abs(point.y - state.cursor.y) > 28 then return end
 			state.recovering = false
 			_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.spike_ready"), true)
 		end
-		local oldStep = view.SpikePathStep
+		local oldStep = c.GetSpikePathStep()
 		local frame = _ManualExplorationMiniGameMotionLogic:ProjectSpikeSegment(state.cursor, point, oldStep)
 		state.cursor = frame.position
-		view.SpikeCursor.UITransformComponent.anchoredPosition = frame.position
-		view.SpikePathStep = frame.step
+		c.SpikeCursor.UITransformComponent.anchoredPosition = frame.position
+		c.SetSpikePathStep(frame.step)
 		if frame.rejected then
 			state.recovering = true
 			state.flashRemaining = 0.28
@@ -105,26 +129,28 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 			log("DE-MINIGAME SPIKE_PATH_REJECTED step=" .. tostring(frame.step))
 		end
 		if oldStep ~= frame.step then
-			self:UpdateSpikeProgress(view, state)
+			self:UpdateSpikeProgress(sessionKey, state)
 			_AudioCueLogic:Play("UI_CLICK_PRIMARY")
 			log("DE-MINIGAME SPIKE_STEP step=" .. tostring(frame.step) .. " total=" .. tostring(#state.route))
 		end
 		if frame.complete then
 			state.drag = false
 			_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.spike_complete"), true)
-			self:Complete(state, self:ScoreMaximum(view.ActiveActivity))
+			self:Complete(state, self:ScoreMaximum(c.GetActiveActivity()))
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void UpdateSpikeProgress(ManualExplorationUILogic facade, table state)
+	method void UpdateSpikeProgress(string sessionKey, table state)
 		-- Marks only visited safe cells; the rest of the remembered route stays hidden.
-		local step = facade.SpikePathStep
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local step = c.GetSpikePathStep()
 		_ManualExplorationMiniGameTimingLogic:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.spike_progress")
 			.. "  " .. tostring(step) .. " / " .. tostring(#state.route))
 		_ManualExplorationMiniGameTimingLogic:SetProgress(step / math.max(1, #state.route))
 		for routeIndex = 1, step do
-			local cell = facade.SpikePanel:GetChildByName("Cell" .. tostring(state.route[routeIndex].cellIndex))
+			local cell = c.SpikePanel:GetChildByName("Cell" .. tostring(state.route[routeIndex].cellIndex))
 			if isvalid(cell) then
 				cell.SpriteGUIRendererComponent.Color = Color(0.19, 0.57, 0.5, 1)
 				local marker = cell:GetChildByName("Marker")
@@ -134,16 +160,17 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnSpikeTouchUp(ManualExplorationUILogic facade, UITouchUpEvent event)
+	method void OnSpikeTouchUp(string sessionKey, UITouchUpEvent event)
 		-- Releasing an intentionally started attempt preserves the original partial-score rule.
-		local view = facade
-		local state = view._T.MiniGameHazard
-		if state == nil or not self:IsActive(view, state, "SPIKE_PATH") or not state.drag or event.TouchId ~= state.touchId then return end
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local state = c.GetTemp().MiniGameHazard
+		if state == nil or not self:IsActive(sessionKey, state, "SPIKE_PATH") or not state.drag or event.TouchId ~= state.touchId then return end
 		state.drag = false
 		local minimum = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_INCOMPLETE_MIN_SCORE")
 		local perStep = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_STEP_SCORE")
-		local score = math.min(self:ScoreMaximum(view.ActiveActivity), math.max(minimum, view.SpikePathStep * perStep))
-		log("DE-MINIGAME SPIKE_RELEASE step=" .. tostring(view.SpikePathStep) .. " score=" .. tostring(score))
+		local score = math.min(self:ScoreMaximum(c.GetActiveActivity()), math.max(minimum, c.GetSpikePathStep() * perStep))
+		log("DE-MINIGAME SPIKE_RELEASE step=" .. tostring(c.GetSpikePathStep()) .. " score=" .. tostring(score))
 		self:Complete(state, score)
 	end
 
@@ -163,31 +190,33 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void InitializeArrow(ManualExplorationUILogic facade, any onCompleted)
+	method void InitializeArrow(string sessionKey, any onCompleted)
 		-- Restores the authored player start then begins the telegraphed dodge round.
-		local view = facade
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
 		local start = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("ARROW_PLAYER_START", "PLAYER")
-		view.ArrowPlayer.UITransformComponent.anchoredPosition = start ~= nil and Vector2(start.x, start.y) or Vector2(0, 0)
-		self:StartArrowTimer(view, onCompleted)
+		c.ArrowPlayer.UITransformComponent.anchoredPosition = start ~= nil and Vector2(start.x, start.y) or Vector2(0, 0)
+		self:StartArrowTimer(sessionKey, onCompleted)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void StartArrowTimer(ManualExplorationUILogic facade, any onCompleted)
+	method void StartArrowTimer(string sessionKey, any onCompleted)
 		-- Each arrow waits at least 0.7 seconds behind a lane warning before becoming dangerous.
-		local view = facade
-		if view.MiniGameTimerId > 0 then _TimerService:ClearTimer(view.MiniGameTimerId) end
-		local round = _ManualExplorationMiniGameMotionLogic:BuildArrowRound(view.ActiveActivity)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		if c.GetMiniGameTimerId() > 0 then _TimerService:ClearTimer(c.GetMiniGameTimerId()) end
+		local round = _ManualExplorationMiniGameMotionLogic:BuildArrowRound(c.GetActiveActivity())
 		local state = { kind = "ARROW_DODGE", elapsed = 0, round = round, arrows = {}, onCompleted = onCompleted,
-			invulnerableUntil = 0, feedbackUntil = 0, hitFlash = view.ArrowPanel:GetChildByName("HitFlash"),
+			invulnerableUntil = 0, feedbackUntil = 0, hitFlash = c.ArrowPanel:GetChildByName("HitFlash"),
 			halfWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_HIT_HALF_WIDTH"),
 			halfHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_HIT_HALF_HEIGHT") }
-		view._T.MiniGameHazard = state
-		view.MiniGameElapsed = 0
-		view.MiniGameHits = 0
+		c.GetTemp().MiniGameHazard = state
+		c.SetMiniGameElapsed(0)
+		c.SetMiniGameHits(0)
 		for index = 1, round.arrowCount do
-			local arrow = view:GetArrowEntity(index)
+			local arrow = c.GetArrowEntity(index)
 			local position = _ManualExplorationMiniGameMotionLogic:ArrowInitialPosition(index)
-			state.arrows[index] = { entity = arrow, warning = view.ArrowPanel:GetChildByName("Telegraph" .. tostring(index)),
+			state.arrows[index] = { entity = arrow, warning = c.ArrowPanel:GetChildByName("Telegraph" .. tostring(index)),
 				position = position, delay = 0.7 + (index - 1) * 0.18 }
 			arrow.UITransformComponent.anchoredPosition = position
 			arrow.Enable = false
@@ -195,21 +224,30 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		end
 		if isvalid(state.hitFlash) then state.hitFlash.Enable = false end
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_ready"), true)
-		self:UpdateArrowHud(view, state)
+		self:UpdateArrowHud(sessionKey, state)
+		self:RunArrowTimer(sessionKey, state, round)
+		log("DE-MINIGAME ARROW_READY arrows=" .. tostring(round.arrowCount) .. " telegraph=0.7 invulnerability=0.65 duration=" .. tostring(round.duration))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunArrowTimer(string sessionKey, table state, table round)
+		-- Drives the dodge round; split from StartArrowTimer to keep each method within budget.
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
 		local previous = _UtilLogic.ElapsedSeconds
 		local timerId = 0
 		timerId = _TimerService:SetTimerRepeat(function()
-			if not self:IsActive(view, state, "ARROW_DODGE") then
+			if not self:IsActive(sessionKey, state, "ARROW_DODGE") then
 				_TimerService:ClearTimer(timerId)
-				if view.MiniGameTimerId == timerId then view.MiniGameTimerId = 0 end
+				if c.GetMiniGameTimerId() == timerId then c.SetMiniGameTimerId(0) end
 				return
 			end
 			local now = _UtilLogic.ElapsedSeconds
 			local delta = math.max(0, math.min(now - previous, round.duration - state.elapsed))
 			previous = now
 			state.elapsed += delta
-			view.MiniGameElapsed = state.elapsed
-			local player = view.ArrowPlayer.UITransformComponent.anchoredPosition
+			c.SetMiniGameElapsed(state.elapsed)
+			local player = c.ArrowPlayer.UITransformComponent.anchoredPosition
 			for index, arrow in ipairs(state.arrows) do
 				if arrow.delay > 0 then
 					arrow.delay = math.max(0, arrow.delay - delta)
@@ -221,7 +259,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 					local frame = _ManualExplorationMiniGameMotionLogic:StepArrow(index, arrow.position, state.elapsed, round.speedRate, delta, player)
 					arrow.position = frame.position
 					if frame.hit and state.elapsed >= state.invulnerableUntil then
-						self:ApplyArrowHit(view, state, index)
+						self:ApplyArrowHit(sessionKey, state, index)
 					elseif frame.wrapped then
 						arrow.delay = 0.7
 						arrow.entity.Enable = false
@@ -237,19 +275,18 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 			if state.elapsed >= state.feedbackUntil and state.elapsed > 0.8 then
 				_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_dodge"), true)
 			end
-			self:UpdateArrowHud(view, state)
+			self:UpdateArrowHud(sessionKey, state)
 			if state.elapsed >= round.duration then
 				for _, arrow in ipairs(state.arrows) do
 					if isvalid(arrow.warning) then arrow.warning.Enable = false end
 				end
 				if isvalid(state.hitFlash) then state.hitFlash.Enable = false end
-				local score = math.max(0, self:ScoreMaximum(view.ActiveActivity) - view.MiniGameHits * round.hitPenalty)
-				log("DE-MINIGAME ARROW_FINISH hits=" .. tostring(view.MiniGameHits) .. " score=" .. tostring(score))
+				local score = math.max(0, self:ScoreMaximum(c.GetActiveActivity()) - c.GetMiniGameHits() * round.hitPenalty)
+				log("DE-MINIGAME ARROW_FINISH hits=" .. tostring(c.GetMiniGameHits()) .. " score=" .. tostring(score))
 				self:Complete(state, score)
 			end
 		end, 1/60, 0)
-		view.MiniGameTimerId = timerId
-		log("DE-MINIGAME ARROW_READY arrows=" .. tostring(round.arrowCount) .. " telegraph=0.7 invulnerability=0.65 duration=" .. tostring(round.duration))
+		c.SetMiniGameTimerId(timerId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -261,11 +298,12 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyArrowHit(ManualExplorationUILogic facade, table state, integer index)
+	method void ApplyArrowHit(string sessionKey, table state, integer index)
 		-- Applies at most one hit per protection window, then returns the arrow to a new warning.
-		local view = facade
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
 		if state.elapsed < state.invulnerableUntil then return end
-		view.MiniGameHits += 1
+		c.SetMiniGameHits(c.GetMiniGameHits() + 1)
 		state.invulnerableUntil = state.elapsed + 0.65
 		state.feedbackUntil = state.elapsed + 0.8
 		local arrow = state.arrows[index]
@@ -275,63 +313,72 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_hit")
 			.. "  -" .. tostring(state.round.hitPenalty), false)
 		_AudioCueLogic:Play("UI_NOTICE_BANNER")
-		log("DE-MINIGAME ARROW_HIT count=" .. tostring(view.MiniGameHits) .. " time=" .. tostring(state.elapsed) .. " protectedUntil=" .. tostring(state.invulnerableUntil))
+		log("DE-MINIGAME ARROW_HIT count=" .. tostring(c.GetMiniGameHits()) .. " time=" .. tostring(state.elapsed) .. " protectedUntil=" .. tostring(state.invulnerableUntil))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void UpdateArrowHud(ManualExplorationUILogic facade, table state)
+	method void UpdateArrowHud(string sessionKey, table state)
 		-- Shows remaining duration and the actual provisional score on every frame.
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
 		local remaining = math.max(0, state.round.duration - state.elapsed)
 		_ManualExplorationMiniGameTimingLogic:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.arrow_time")
 			.. "  " .. string.format("%.1f", remaining) .. "s")
 		_ManualExplorationMiniGameTimingLogic:SetProgress(state.elapsed / math.max(0.1, state.round.duration))
-		facade.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.arrow_score") .. "  "
-			.. tostring(math.max(0, self:ScoreMaximum(facade.ActiveActivity) - facade.MiniGameHits * state.round.hitPenalty))
+		c.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.arrow_score") .. "  "
+			.. tostring(math.max(0, self:ScoreMaximum(c.GetActiveActivity()) - c.GetMiniGameHits() * state.round.hitPenalty))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnArrowTouchDown(ManualExplorationUILogic facade, UITouchDownEvent event)
+	method void OnArrowTouchDown(string sessionKey, UITouchDownEvent event)
 		-- Captures one pointer so a second touch cannot teleport the dodge marker.
-		local state = facade._T.MiniGameHazard
-		if state == nil or not self:IsActive(facade, state, "ARROW_DODGE") or state.touchId ~= nil then return end
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local state = c.GetTemp().MiniGameHazard
+		if state == nil or not self:IsActive(sessionKey, state, "ARROW_DODGE") or state.touchId ~= nil then return end
 		state.touchId = event.TouchId
-		self:MoveArrowPlayer(facade, event.TouchPoint)
+		self:MoveArrowPlayer(sessionKey, event.TouchPoint)
 		log("DE-MINIGAME DRAG_START kind=ARROW_DODGE touchId=" .. tostring(event.TouchId))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnArrowDrag(ManualExplorationUILogic facade, UITouchDragEvent event)
+	method void OnArrowDrag(string sessionKey, UITouchDragEvent event)
 		-- Moves only the currently captured pointer through the same swept collision path.
-		local state = facade._T.MiniGameHazard
-		if state == nil or not self:IsActive(facade, state, "ARROW_DODGE") or state.touchId ~= event.TouchId then return end
-		self:MoveArrowPlayer(facade, event.TouchPoint)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local state = c.GetTemp().MiniGameHazard
+		if state == nil or not self:IsActive(sessionKey, state, "ARROW_DODGE") or state.touchId ~= event.TouchId then return end
+		self:MoveArrowPlayer(sessionKey, event.TouchPoint)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void MoveArrowPlayer(ManualExplorationUILogic facade, Vector2 touchPoint)
+	method void MoveArrowPlayer(string sessionKey, Vector2 touchPoint)
 		-- Sweeps the player's pointer movement against active arrows to prevent drag tunneling.
-		local view = facade
-		local state = view._T.MiniGameHazard
-		if state == nil or not self:IsActive(view, state, "ARROW_DODGE") then return end
-		local origin = view.ArrowPlayer.UITransformComponent.anchoredPosition
-		local target = _ManualExplorationMiniGameMotionLogic:ProjectArrowPlayer(touchPoint, view.ArrowPanel.UITransformComponent)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local state = c.GetTemp().MiniGameHazard
+		if state == nil or not self:IsActive(sessionKey, state, "ARROW_DODGE") then return end
+		local origin = c.ArrowPlayer.UITransformComponent.anchoredPosition
+		local target = _ManualExplorationMiniGameMotionLogic:ProjectArrowPlayer(touchPoint, c.ArrowPanel.UITransformComponent)
 		if state.elapsed >= state.invulnerableUntil then
 			for index, arrow in ipairs(state.arrows) do
 				if arrow.delay <= 0 and _ManualExplorationMiniGameMotionLogic:SweptArrowHit(arrow.position, arrow.position,
 					origin, target, state.halfWidth, state.halfHeight) then
-					self:ApplyArrowHit(view, state, index)
+					self:ApplyArrowHit(sessionKey, state, index)
 					break
 				end
 			end
 		end
-		view.ArrowPlayer.UITransformComponent.anchoredPosition = target
+		c.ArrowPlayer.UITransformComponent.anchoredPosition = target
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnArrowTouchUp(ManualExplorationUILogic facade, UITouchUpEvent event)
+	method void OnArrowTouchUp(string sessionKey, UITouchUpEvent event)
 		-- Releases pointer ownership while the dodge timer continues normally.
-		local state = facade._T.MiniGameHazard
-		if state ~= nil and self:IsActive(facade, state, "ARROW_DODGE") and state.touchId == event.TouchId then
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local state = c.GetTemp().MiniGameHazard
+		if state ~= nil and self:IsActive(sessionKey, state, "ARROW_DODGE") and state.touchId == event.TouchId then
 			state.touchId = nil
 		end
 	end

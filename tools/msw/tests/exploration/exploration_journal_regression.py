@@ -223,7 +223,7 @@ def resume_harness():
         ("ManualExplorationMapGraphPresenterLogic", None),
         ("ManualExplorationMapGraphRequestPresenterLogic", None),
         ("ManualExplorationRequestViewPolicyLogic", None),
-        ("ManualExplorationRequestPollSupportLogic", {"RegisterView", "GetRegisteredView", "SupportPoll"}),
+        ("ManualExplorationRequestPollSupportLogic", {"Install", "GetContext", "SupportPoll"}),
         ("ManualExplorationUILogic", {"Render", "GetPlayerParty", "SetRunInteractionEnabled", "SetNodeButtonsEnabled"}),
     ):
         h.load_class(name, methods)
@@ -299,7 +299,47 @@ def resume_harness():
         view.UpdateExplorationHudLayout=function() observed.layout=true end
         view.PresentPendingActivityIfNeeded=function() observed.pending=observed.pending+1 end
         _ManualExplorationMapGraphPresenterLogic:RegisterView('default',view)
-        _ManualExplorationRequestPollSupportLogic:RegisterView('default',view)
+        -- Install the explicit-closure context so the request presenter reads this resume view.
+        do
+            local v=view; local ctx={}
+            ctx.GetSessionActive=function() return v.SessionActive end
+            ctx.SetSessionActive=function(x) v.SessionActive=x end
+            ctx.GetBridge=function() return v:GetBridge() end
+            ctx.GetMapWindow=function() return v.GetMapWindow and v:GetMapWindow() or nil end
+            ctx.GetRun=function() return v.Run end; ctx.SetRun=function(x) v.Run=x end
+            ctx.SetManual=function(x) v.Manual=x end; ctx.GetManual=function() return v.Manual end
+            ctx.GetMoveTargets=function() return v.MoveTargets end; ctx.SetMoveTargets=function(x) v.MoveTargets=x end
+            ctx.GetActiveActivity=function() return v.ActiveActivity end; ctx.SetActiveActivity=function(x) v.ActiveActivity=x end
+            ctx.GetPendingRivalOrigins=function() return v.PendingRivalOrigins end; ctx.SetPendingRivalOrigins=function(x) v.PendingRivalOrigins=x end
+            ctx.GetPendingCommandResult=function() return v.PendingCommandResult end; ctx.SetPendingCommandResult=function(x) v.PendingCommandResult=x end
+            ctx.GetRequestPhase=function() return v.RequestPhase end; ctx.SetRequestPhase=function(x) v.RequestPhase=x end
+            ctx.GetPendingRequestId=function() return v.PendingRequestId end; ctx.SetPendingRequestId=function(x) v.PendingRequestId=x end
+            ctx.GetRequestDeadline=function() return v.RequestDeadline end; ctx.SetRequestDeadline=function(x) v.RequestDeadline=x end
+            ctx.GetRequestTimeoutSeconds=function() return v.RequestTimeoutSeconds end
+            ctx.GetStartAttemptCount=function() return v.StartAttemptCount end; ctx.SetStartAttemptCount=function(x) v.StartAttemptCount=x end
+            ctx.GetMaxStartAttempts=function() return v.MaxStartAttempts end
+            ctx.GetPendingMoveFrom=function() return v.PendingMoveFrom end; ctx.SetPendingMoveFrom=function(x) v.PendingMoveFrom=x end
+            ctx.GetPendingMoveTo=function() return v.PendingMoveTo end; ctx.SetPendingMoveTo=function(x) v.PendingMoveTo=x end
+            ctx.GetSelectedDungeonId=function() return v.SelectedDungeonId end
+            ctx.GetSelectedSquadId=function() return v.SelectedSquadId end
+            ctx.GetMutationDifficulty=function() return v.MutationDifficulty end
+            ctx.GetLoadingTicket=function() return v.LoadingTicket end; ctx.SetLoadingTicket=function(x) v.LoadingTicket=x end
+            ctx.ScreenRoot=v.ScreenRoot; ctx.StatusText=v.StatusText
+            ctx.ActivityRoot=v.ActivityRoot; ctx.EventRoot=v.EventRoot
+            ctx.InventoryButton=v.InventoryButton
+            ctx.GetInventoryOpen=function() return v.InventoryOpen end
+            ctx.GetNodeFunctionChoiceOpen=function() return v.NodeFunctionChoiceOpen end
+            ctx.GetAbandonConfirmOpen=function() return v.AbandonConfirmOpen end
+            ctx.Render=function() v:Render() end
+            ctx.PresentPendingActivityIfNeeded=function() v:PresentPendingActivityIfNeeded() end
+            ctx.AnimatePartyMarker=function(a,b) v:AnimatePartyMarker(a,b) end
+            ctx.PresentCommandResult=function(a,b) v:PresentCommandResult(a,b) end
+            ctx.SetRunInteractionEnabled=function(x) v:SetRunInteractionEnabled(x) end
+            ctx.ClearPresentationTimers=function() if v.ClearPresentationTimers then v:ClearPresentationTimers() end end
+            ctx.TrackDiagnosticRequest=function(a,b,cc,d) return v:TrackDiagnosticRequest(a,b,cc,d) end
+            _ManualExplorationMapGraphRequestPresenterLogic:Install('default',ctx)
+            _ManualExplorationRequestPollSupportLogic:Install('default',ctx)
+        end
         local manual,party=scenario()
         party.recoveredResources={iron_ore=7}
         party.journalSequence=1; party.explorationJournal={{nodeId='N1',kind='WAIT',details={}}}
@@ -564,6 +604,19 @@ class ExplorationJournalRegression(unittest.TestCase):
             local named=_ExplorationJournalPresenterLogic:FormatRow({nodeId='N1',kind='MINING',
                 details={rows={{kind='EQUIPMENT',displayName='Named sword',templateId='sword.test',quantity=-1}}}})
             assert(string.find(named,'Named sword -1',1,true))
+        """)
+
+    def test_unnamed_growth_material_is_named_in_the_player_locale(self):
+        # Rival plunder grants the crystal with displayName='' so each client names it in its own locale.
+        h = journal_harness()
+        h.lua.execute("""
+            _GrowthItemCatalogLogic.GrowthNames['material.grudge_crystal']='Grudge Crystal'
+            local text=_ExplorationJournalPresenterLogic:FormatRow({nodeId='N2',kind='COMBAT',
+                details={rows={{kind='GATHERING_MATERIAL',displayName='',templateId='material.grudge_crystal',quantity=1}}}})
+            assert(string.find(text,'Grudge Crystal +1',1,true), text)
+            local named=_ExplorationJournalPresenterLogic:FormatRow({nodeId='N2',kind='COMBAT',
+                details={rows={{kind='GATHERING_MATERIAL',displayName='Server name',templateId='material.grudge_crystal',quantity=1}}}})
+            assert(string.find(named,'Server name +1',1,true), named)
         """)
 
     def test_command_kinds_preserve_valid_skip_and_rest_protocol(self):

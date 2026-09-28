@@ -33,8 +33,30 @@ class LiveReplayUIRegression(unittest.TestCase):
                 Run={runId='job',version=3,pendingBattleId='job:1'},GetBridge=function()return {} end,
                 StatusText={Text=''},PendingRequestId='request',RequestDeadline=20,
                 Render=function()end}
+            -- Install the explicit-closure context so LiveAuto methods read the fake view through it.
+            live:Install('default', {
+                GetRequestPhase=function() return view.RequestPhase end,
+                SetRequestPhase=function(value) view.RequestPhase=value end,
+                GetRequestTimeoutSeconds=function() return view.RequestTimeoutSeconds end,
+                GetPendingRequestId=function() return view.PendingRequestId end,
+                SetPendingRequestId=function(value) view.PendingRequestId=value end,
+                GetRequestDeadline=function() return view.RequestDeadline end,
+                SetRequestDeadline=function(value) view.RequestDeadline=value end,
+                GetRun=function() return view.Run end,
+                SetRun=function(value) view.Run=value end,
+                SetManual=function(value) view.Manual=value end,
+                GetSessionActive=function() return view.SessionActive end,
+                SetSessionActive=function(value) view.SessionActive=value end,
+                GetBridge=function() return view:GetBridge() end,
+                GetMapWindow=function() return view.MapWindow end,
+                ScreenRoot=view.ScreenRoot, StatusText=view.StatusText,
+                Render=function() view:Render() end,
+                ClearPollTimer=function() end,
+                SetRunInteractionEnabled=function() end,
+                PresentPendingActivityIfNeeded=function() end,
+            })
             function reply(ok,code,payload)
-                return live:HandleResult(view,'ManualCommand',{ok=ok,code=code,
+                return live:HandleResult('default','ManualCommand',{ok=ok,code=code,
                     clientActionId=view.PendingRequestId,payloadJson=_HttpService:JSONEncode(payload or {schemaVersion=1})})
             end
         ''')
@@ -42,7 +64,7 @@ class LiveReplayUIRegression(unittest.TestCase):
     def test_request_dispatch_records_real_diagnostic_without_capture_failure(self):
         self.lua.execute('''
             view.RequestPhase='IDLE'
-            live:Send(view,'AUTO_TAKEOVER','')
+            live:Send('default','AUTO_TAKEOVER','')
             assert(#requests==1)
             local diagnostic=_SupportDiagnosticLogic
             assert(diagnostic._T==nil or diagnostic._T.captureFailed~=true)
@@ -55,10 +77,10 @@ class LiveReplayUIRegression(unittest.TestCase):
 
     def test_replay_completion_is_queued_until_takeover_request_finishes(self):
         self.lua.execute('''
-            live:Resume(view)
+            live:Resume('default')
             assert(#requests==0 and live.DeferredAcknowledgement=='job:1')
             view.RequestPhase='IDLE'
-            live:Poll(view)
+            live:Poll('default')
             assert(#requests==1 and requests[1].command=='AUTO_ACK_REPLAY')
         ''')
 
@@ -66,7 +88,7 @@ class LiveReplayUIRegression(unittest.TestCase):
         self.lua.execute('''
             live.PlayingBattleId='';live.JobId=''
             live.RenderControls=function()end
-            live:Resume(view)
+            live:Resume('default')
             assert(#requests==0 and live.DeferredAcknowledgement=='')
         ''')
 
@@ -84,10 +106,10 @@ class LiveReplayUIRegression(unittest.TestCase):
     def test_hidden_map_does_not_advance(self):
         self.lua.execute('''
             view.RequestPhase='IDLE';view.Run.pendingBattleId='';live.NextStepAt=0
-            live:Poll(view)
+            live:Poll('default')
             assert(#requests==0)
             view.ScreenRoot.Enable=true;_UIScreenStateLogic.CurrentScreen='RULE_CODEX'
-            live:Poll(view)
+            live:Poll('default')
             assert(#requests==0)
         ''')
 
@@ -96,8 +118,8 @@ class LiveReplayUIRegression(unittest.TestCase):
             live.DeferredAcknowledgement='job:1';view.RequestPhase='COMMAND:AUTO_ACK_REPLAY'
             assert(reply(false,'SAVE_FAILED'))
             assert(live.DeferredAcknowledgement=='job:1')
-            live:Poll(view);assert(#requests==0)
-            _UtilLogic.ElapsedSeconds=12;live:Poll(view)
+            live:Poll('default');assert(#requests==0)
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
             assert(requests[1].command=='AUTO_LOAD')
             assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=3,pendingBattleId='job:1'},
                 replay={cues={{kind='END'}}}}))
@@ -108,10 +130,10 @@ class LiveReplayUIRegression(unittest.TestCase):
     def test_takeover_click_during_request_is_preserved(self):
         self.lua.execute('''
             view.RequestPhase='COMMAND:AUTO_STEP'
-            live:Send(view,'AUTO_TAKEOVER','')
+            live:Send('default','AUTO_TAKEOVER','')
             assert(#requests==0 and live.DeferredTakeover)
             view.RequestPhase='IDLE';view.Run.version=4
-            live:Poll(view)
+            live:Poll('default')
             assert(#requests==1 and requests[1].command=='AUTO_TAKEOVER')
         ''')
 
@@ -122,7 +144,7 @@ class LiveReplayUIRegression(unittest.TestCase):
                 assert(reply(false,'SAVE_FAILED'))
                 if i<=3 then
                     assert(live.RecoveryAt>_UtilLogic.ElapsedSeconds)
-                    _UtilLogic.ElapsedSeconds=live.RecoveryAt;live:Poll(view)
+                    _UtilLogic.ElapsedSeconds=live.RecoveryAt;live:Poll('default')
                     assert(requests[#requests].command=='AUTO_LOAD')
                     live.DeferredAcknowledgement='job:1'
                     assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=3,pendingBattleId='job:1'},
@@ -131,7 +153,7 @@ class LiveReplayUIRegression(unittest.TestCase):
                 end
             end
             local count=#requests
-            _UtilLogic.ElapsedSeconds=100;live:Poll(view)
+            _UtilLogic.ElapsedSeconds=100;live:Poll('default')
             assert(live.RecoveryAt==0 and #requests==count and live.StepPaused)
         ''')
 
@@ -139,7 +161,7 @@ class LiveReplayUIRegression(unittest.TestCase):
         self.lua.execute('''
             assert(reply(true,'OK',{wrong=true}))
             assert(live.StepPaused and live.RecoveryAt>0)
-            live:Poll(view);assert(#requests==0)
+            live:Poll('default');assert(#requests==0)
         ''')
 
     def test_failed_manual_ack_requests_durable_detail_instead_of_locked_map(self):

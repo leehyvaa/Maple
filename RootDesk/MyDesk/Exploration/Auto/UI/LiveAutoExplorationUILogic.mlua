@@ -14,6 +14,25 @@ script LiveAutoExplorationUILogic extends Logic
 	property Entity MapTakeoverButton = "2c5506cd-a193-4455-b5b0-6fbfb647ee56"
 	property Entity CombatTakeoverButton = "fe910f00-7e89-4ff1-b6a5-de34dcee86a0"
 	property table ButtonHandlers = {}
+	property table InstalledContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, table context)
+		-- Stores the facade context the manual view builds; this class never names that view.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed facade context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -24,7 +43,7 @@ script LiveAutoExplorationUILogic extends Logic
 			if isvalid(entity) then
 				local connection = entity:ConnectEvent(ButtonClickEvent, function()
 					_AudioCueLogic:Play("UI_CLICK_DYNAMIC")
-					self:Send(_ManualExplorationUILogic, "AUTO_TAKEOVER", "")
+					self:Send("default", "AUTO_TAKEOVER", "")
 				end)
 				table.insert(self.ButtonHandlers, { entity = entity, connection = connection })
 			end
@@ -84,42 +103,48 @@ script LiveAutoExplorationUILogic extends Logic
 					self.TakeoverRequested and "ui.auto.takeover_pending" or "ui.auto.takeover")
 			end
 		end
-		local view = _ManualExplorationUILogic
-		if self.JobId ~= "" and isvalid(view.EscapeButton) then view.EscapeButton.Entity.Enable = false end
+		local c = self:GetContext("default")
+		if self.JobId ~= "" and c ~= nil and isvalid(c.EscapeButton) then c.EscapeButton.Entity.Enable = false end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Resume(ManualExplorationUILogic view)
+	method void Resume(string sessionKey)
 		-- Keeps playback confirmation queued if the takeover request is still in flight.
-		view.ScreenRoot.Enable = true
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.ScreenRoot.Enable = true
 		if self.PlayingBattleId ~= "" then
 			self.DeferredAcknowledgement = self.PlayingBattleId
-			if view.RequestPhase == "IDLE" then self:Send(view, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement) end
+			if c.GetRequestPhase() == "IDLE" then self:Send(sessionKey, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement) end
 		else
-			view:Render()
+			c.Render()
 			self:RenderControls()
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Send(ManualExplorationUILogic view, string command, string battleId)
+	method void Send(string sessionKey, string command, string battleId)
 		-- Sends identity and intent only; simulation state never comes from the client.
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
 		if command == "AUTO_TAKEOVER" and self.JobId ~= "" then self.DeferredTakeover = true end
-		if self.JobId == "" or view.RequestPhase ~= "IDLE" then return end
-		local bridge = view:GetBridge()
+		if self.JobId == "" or c.GetRequestPhase() ~= "IDLE" then return end
+		local bridge = c.GetBridge()
 		if bridge == nil then return end
-		view.RequestPhase = "COMMAND:" .. command
-		view.PendingRequestId = "live-auto-" .. _UtilLogic:NewGuid()
-		view.RequestDeadline = _UtilLogic.ElapsedSeconds + view.RequestTimeoutSeconds
-		local version = view.Run ~= nil and (view.Run.version or 0) or 0
+		c.SetRequestPhase("COMMAND:" .. command)
+		c.SetPendingRequestId("live-auto-" .. _UtilLogic:NewGuid())
+		c.SetRequestDeadline(_UtilLogic.ElapsedSeconds + c.GetRequestTimeoutSeconds())
+		local version = c.GetRun() ~= nil and (c.GetRun().version or 0) or 0
 		_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, self.JobId, command,
-			_HttpService:JSONEncode({ squadId = self.SquadId, battleId = battleId or "" }), version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", view.PendingRequestId, "JOB", self.JobId))
+			_HttpService:JSONEncode({ squadId = self.SquadId, battleId = battleId or "" }), version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", c.GetPendingRequestId(), "JOB", self.JobId))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ScheduleRecovery(ManualExplorationUILogic view, string code)
+	method void ScheduleRecovery(string sessionKey, string code)
 		-- Keeps a completed playback's acknowledgement across failures and bounds automatic retries.
-		view.StatusText.Text = _AutoExplorationUILogic:FormatRequestError(code)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.StatusText.Text = _AutoExplorationUILogic:FormatRequestError(code)
 		self.StepPaused = true
 		self.RecoveryAttempts += 1
 		self.RecoveryAt = self.RecoveryAttempts <= 3 and (_UtilLogic.ElapsedSeconds + 2 ^ self.RecoveryAttempts) or 0
@@ -127,99 +152,109 @@ script LiveAutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean Poll(ManualExplorationUILogic view)
+	method boolean Poll(string sessionKey)
 		-- Presentation completion drives each next action; disconnected or hidden screens do not advance.
-		if self.JobId == "" then return false end
+		local c = self:GetContext(sessionKey)
+		if c == nil or self.JobId == "" then return false end
 		local now = _UtilLogic.ElapsedSeconds
-		if view.RequestPhase ~= "IDLE" and view.RequestDeadline > 0 and now >= view.RequestDeadline then
-			view.RequestPhase = "IDLE"
-			view.PendingRequestId = ""
-			view.RequestDeadline = 0
-			self:ScheduleRecovery(view, "REQUEST_TIMEOUT")
-		elseif view.RequestPhase == "IDLE" and self.StepPaused then
+		if c.GetRequestPhase() ~= "IDLE" and c.GetRequestDeadline() > 0 and now >= c.GetRequestDeadline() then
+			c.SetRequestPhase("IDLE")
+			c.SetPendingRequestId("")
+			c.SetRequestDeadline(0)
+			self:ScheduleRecovery(sessionKey, "REQUEST_TIMEOUT")
+		elseif c.GetRequestPhase() == "IDLE" and self.StepPaused then
 			if self.RecoveryAt > 0 and now >= self.RecoveryAt then
 				self.RecoveryAt = 0
-				self:Send(view, "AUTO_LOAD", "")
+				self:Send(sessionKey, "AUTO_LOAD", "")
 			end
-		elseif view.RequestPhase == "IDLE" and self.DeferredTakeover and not self.TakeoverRequested then
-			self:Send(view, "AUTO_TAKEOVER", "")
-		elseif view.RequestPhase == "IDLE" and self.DeferredAcknowledgement ~= "" then
-			self:Send(view, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement)
-		elseif view.RequestPhase == "IDLE" and not self.StepPaused and view.ScreenRoot.Enable
+		elseif c.GetRequestPhase() == "IDLE" and self.DeferredTakeover and not self.TakeoverRequested then
+			self:Send(sessionKey, "AUTO_TAKEOVER", "")
+		elseif c.GetRequestPhase() == "IDLE" and self.DeferredAcknowledgement ~= "" then
+			self:Send(sessionKey, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement)
+		elseif c.GetRequestPhase() == "IDLE" and not self.StepPaused and c.ScreenRoot.Enable
 			and _UIScreenStateLogic.CurrentScreen == "MANUAL_DUNGEON" and now >= self.NextStepAt
-			and (view.Run == nil or (view.Run.pendingBattleId or "") == "") then
-			self:Send(view, "AUTO_STEP", "")
+			and (c.GetRun() == nil or (c.GetRun().pendingBattleId or "") == "") then
+			self:Send(sessionKey, "AUTO_STEP", "")
 		end
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean HandleResult(ManualExplorationUILogic view, string operation, table envelope)
+	method boolean HandleResult(string sessionKey, string operation, table envelope)
 		-- Owns only the matching in-flight live request and preserves battle playback on takeover responses.
-		if self.JobId == "" or envelope == nil or view.PendingRequestId == ""
-			or envelope.clientActionId ~= view.PendingRequestId then return false end
+		local c = self:GetContext(sessionKey)
+		if c == nil or self.JobId == "" or envelope == nil or c.GetPendingRequestId() == ""
+			or envelope.clientActionId ~= c.GetPendingRequestId() then return false end
 		if operation ~= "ManualCommand" and operation ~= "ClaimAuto" then return false end
-		local command = view.RequestPhase
-		view.RequestPhase = "IDLE"
-		view.PendingRequestId = ""
-		view.RequestDeadline = 0
+		local command = c.GetRequestPhase()
+		c.SetRequestPhase("IDLE")
+		c.SetPendingRequestId("")
+		c.SetRequestDeadline(0)
 		self.NextStepAt = _UtilLogic.ElapsedSeconds + 1.25
 		if not envelope.ok then
 			if envelope.code == "ACTIVE_RUN_EXISTS" then self.DeferredTakeover = false end
-			self:ScheduleRecovery(view, envelope.code or "")
+			self:ScheduleRecovery(sessionKey, envelope.code or "")
 			return true
 		end
 		local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if result == nil then self:ScheduleRecovery(view, "INVALID_PAYLOAD"); return true end
+		if result == nil then self:ScheduleRecovery(sessionKey, "INVALID_PAYLOAD"); return true end
 		if operation == "ClaimAuto" then
 			self.JobId = ""
 			self:RenderControls()
-			view.SessionActive = false
-			view:ClearPollTimer()
+			c.SetSessionActive(false)
+			c.ClearPollTimer()
 			_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", envelope.payloadJson)
 			return true
 		end
 		if result.run == nil or result.run.runId ~= self.JobId then
-			self:ScheduleRecovery(view, "INVALID_PAYLOAD")
+			self:ScheduleRecovery(sessionKey, "INVALID_PAYLOAD")
 			return true
 		end
-		view.Run = result.run
-		view.Manual = result.run.manual
+		return self:ApplyLiveResult(sessionKey, command, result)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplyLiveResult(string sessionKey, string command, table result)
+		-- Applies an accepted live-auto result; split from HandleResult to keep each within budget.
+		local c = self:GetContext(sessionKey)
+		if c == nil then return false end
+		c.SetRun(result.run)
+		c.SetManual(result.run.manual)
 		self.StepPaused = false
 		self.RecoveryAt = 0
 		if command ~= "COMMAND:AUTO_LOAD" then self.RecoveryAttempts = 0 end
 		if (result.run.pendingBattleId or "") ~= self.DeferredAcknowledgement then self.DeferredAcknowledgement = "" end
-			self.TakeoverRequested = result.takeoverRequested == true
-			if self.TakeoverRequested then self.DeferredTakeover = false end
-			if result.autoSettled == true and (result.settlementPayloadJson or "") ~= "" then
-				self.JobId = ""
-				self:RenderControls()
-				view.SessionActive = false
-				view:ClearPollTimer()
-				_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", result.settlementPayloadJson)
-				return true
-			end
-			if result.liveAuto ~= true then
+		self.TakeoverRequested = result.takeoverRequested == true
+		if self.TakeoverRequested then self.DeferredTakeover = false end
+		if result.autoSettled == true and (result.settlementPayloadJson or "") ~= "" then
 			self.JobId = ""
 			self:RenderControls()
-			view:Render()
-			view:SetRunInteractionEnabled(true)
-			view:PresentPendingActivityIfNeeded()
+			c.SetSessionActive(false)
+			c.ClearPollTimer()
+			_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", result.settlementPayloadJson)
+			return true
+		end
+		if result.liveAuto ~= true then
+			self.JobId = ""
+			self:RenderControls()
+			c.Render()
+			c.SetRunInteractionEnabled(true)
+			c.PresentPendingActivityIfNeeded()
 			log("DE-AUTO UI_TAKEOVER_COMPLETE run=" .. result.run.runId)
 			return true
 		end
 		self:RenderControls()
 		if result.autoFinished == true then
-			local bridge = view:GetBridge()
-			view.RequestPhase = "COMMAND:AUTO_CLAIM"
-			view.PendingRequestId = "live-auto-claim-" .. _UtilLogic:NewGuid()
-			view.RequestDeadline = _UtilLogic.ElapsedSeconds + view.RequestTimeoutSeconds
-			_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(bridge, self.SquadId, self.JobId, _SupportDiagnosticLogic:BeginRequest("ClaimAuto", view.PendingRequestId, "JOB", self.JobId))
+			local bridge = c.GetBridge()
+			c.SetRequestPhase("COMMAND:AUTO_CLAIM")
+			c.SetPendingRequestId("live-auto-claim-" .. _UtilLogic:NewGuid())
+			c.SetRequestDeadline(_UtilLogic.ElapsedSeconds + c.GetRequestTimeoutSeconds())
+			_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(bridge, self.SquadId, self.JobId, _SupportDiagnosticLogic:BeginRequest("ClaimAuto", c.GetPendingRequestId(), "JOB", self.JobId))
 			return true
 		end
 		if result.replay ~= nil then
 			if self.DeferredAcknowledgement ~= "" then
-				self:Send(view, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement)
+				self:Send(sessionKey, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement)
 			elseif self.PlayingBattleId ~= result.run.pendingBattleId then
 				self.PlayingBattleId = result.run.pendingBattleId
 				_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", _HttpService:JSONEncode({ replay = result.replay }))
@@ -227,12 +262,12 @@ script LiveAutoExplorationUILogic extends Logic
 			return true
 		end
 		self.PlayingBattleId = ""
-		view.ScreenRoot.Enable = true
-		local mapWindow = view:GetMapWindow()
+		c.ScreenRoot.Enable = true
+		local mapWindow = c.GetMapWindow()
 		if isvalid(mapWindow) then mapWindow.Enable = true end
-		view:Render()
+		c.Render()
 		self:RenderControls()
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.live_running")
+		c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.live_running")
 		return true
 	end
 

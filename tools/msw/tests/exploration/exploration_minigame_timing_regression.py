@@ -49,7 +49,18 @@ class MiniGameTimingRegression(unittest.TestCase):
                     MiniGameActionButton={Enable=true},MiniGameScore={},
                     LockNeedle={UITransformComponent={}},MiningNeedle={UITransformComponent={}}}
                 _ManualExplorationUILogic=v
-                _ManualExplorationViewRegistryLogic:RegisterView('default',v)
+                -- The facade installs an explicit-closure context; the fixture mirrors its keys.
+                _ManualExplorationMiniGameTimingLogic:Install('default', {
+                    GetMiniGameKind=function() return v.MiniGameKind end,
+                    GetActiveActivity=function() return v.ActiveActivity end,
+                    GetSessionActive=function() return v.SessionActive end,
+                    GetMiniGameTimerId=function() return v.MiniGameTimerId end,
+                    SetMiniGameTimerId=function(value) v.MiniGameTimerId=value end,
+                    SetMiniGameValue=function(value) v.MiniGameValue=value end,
+                    ScreenRoot=v.ScreenRoot, MiniGamePopup=v.MiniGamePopup,
+                    MiniGameActionButton=v.MiniGameActionButton, MiniGameScore=v.MiniGameScore,
+                    LockNeedle=v.LockNeedle, MiningNeedle=v.MiningNeedle,
+                })
                 _ManualExplorationMiniGameTimingLogic:Begin(function(score)
                     _ManualExplorationMiniGameControllerLogic:CompleteMiniGame(v, score)
                 end)
@@ -70,19 +81,25 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.lua.execute('''
             local owner = _ManualExplorationMiniGameControllerLogic
             local calls = {}
-            owner.CompleteMiniGame = function(_, v, score) table.insert(calls, score) end
+            owner.CompleteMiniGame = function(_, sessionKey, score) table.insert(calls, score) end
             local view = {SessionActive=true, MiniGameKind='MINING',
                 ActiveActivity={activityToken='active'}}
-            local once = owner:CreateCompletionCallback(view)
+            -- Install an explicit-closure context over the fake view, matching the facade contract.
+            owner:Install('default', {
+                GetSessionActive=function() return view.SessionActive end,
+                GetMiniGameKind=function() return view.MiniGameKind end,
+                GetActiveActivity=function() return view.ActiveActivity end,
+            })
+            local once = owner:CreateCompletionCallback('default')
             once(83); once(99)
             assert(#calls==1 and calls[1]==83)
-            local stale = owner:CreateCompletionCallback(view)
+            local stale = owner:CreateCompletionCallback('default')
             view.ActiveActivity.activityToken='new'
             stale(100); assert(#calls==1)
-            local wrongKind = owner:CreateCompletionCallback(view)
+            local wrongKind = owner:CreateCompletionCallback('default')
             view.MiniGameKind='LOCKPICK'
             wrongKind(100); assert(#calls==1)
-            local closed = owner:CreateCompletionCallback(view)
+            local closed = owner:CreateCompletionCallback('default')
             view.SessionActive=false
             closed(100); assert(#calls==1)
             view.SessionActive=true
@@ -206,6 +223,23 @@ class MiniGameTimingRegression(unittest.TestCase):
                 v.SendCommand=function(self,command,argument)
                     table.insert(submissions,{command=command,argument=argument})
                 end
+                -- Install the explicit-closure context so CompleteMiniGame reads the fake view.
+                _ManualExplorationMiniGameControllerLogic:Install('default', {
+                    GetMiniGameKind=function() return v.MiniGameKind end,
+                    SetMiniGameKind=function(value) v.MiniGameKind=value end,
+                    GetActiveActivity=function() return v.ActiveActivity end,
+                    GetSessionActive=function() return v.SessionActive end,
+                    GetMiniGameTimerId=function() return v.MiniGameTimerId end,
+                    SetMiniGameTimerId=function(value) v.MiniGameTimerId=value end,
+                    GetActivityTimerId=function() return v.ActivityTimerId end,
+                    SetActivityTimerId=function(value) v.ActivityTimerId=value end,
+                    MiniGameActionButton=v.MiniGameActionButton,
+                    MiniGameTitle=v.MiniGameTitle, MiniGameInstruction=v.MiniGameInstruction,
+                    MiniGameScore=v.MiniGameScore, Ore1=v.Ore1, Ore2=v.Ore2, Ore3=v.Ore3,
+                    SealedChest=v.SealedChest,
+                    SetActivityActorsEnabled=function(enabled, phase) v:SetActivityActorsEnabled(enabled, phase) end,
+                    SendCommand=function(command, argument) v:SendCommand(command, argument) end,
+                })
                 return v
             end
         ''')
@@ -214,7 +248,7 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.load_result_controller()
         self.lua.execute('''
             local v=resultFixture()
-            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame(v,83)
+            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame('default',83)
             local callback=timers[v.ActivityTimerId]
             callback(); assert(#submissions==0)
             _UtilLogic.ElapsedSeconds=0.3
@@ -230,7 +264,7 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.load_result_controller()
         self.lua.execute('''
             local v=resultFixture()
-            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame(v,83)
+            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame('default',83)
             local oldId=v.ActivityTimerId
             local callback=timers[oldId]
             local newId=_TimerService:SetTimerRepeat(function() end)
@@ -245,7 +279,7 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.load_result_controller()
         self.lua.execute('''
             local v=resultFixture()
-            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame(v,83)
+            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame('default',83)
             local callback=timers[v.ActivityTimerId]
             v.ActiveActivity.activityToken='new-activity'
             _UtilLogic.ElapsedSeconds=1

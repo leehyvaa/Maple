@@ -99,8 +99,28 @@ class MiniGameHazardRegression(unittest.TestCase):
          return function(score)v.result=score;v.MiniGameKind='';_TimerService:ClearTimer(v.MiniGameTimerId)end
         end
         function facade(kind)
-         local v={SessionActive=true,ScreenRoot=entity(),MiniGameKind=kind,MiniGameTimerId=0,_T={},SpikePanel=entity(),SpikeCursor=entity(),ArrowPanel=entity(),ArrowPlayer=entity(),MiniGameInstruction={},MiniGameScore={},ActiveActivity={displayUnits={minigameScoreMax=100}},arrows={}}
+         local v={SessionActive=true,ScreenRoot=entity(),MiniGameKind=kind,MiniGameTimerId=0,_T={},SpikePanel=entity(),SpikeCursor=entity(),ArrowPanel=entity(),ArrowPlayer=entity(),MiniGameInstruction={},MiniGameScore={},ActiveActivity={displayUnits={minigameScoreMax=100}},arrows={},SpikePathStep=0,MiniGameHits=0,MiniGameElapsed=0,MiniGameDragLogged=false}
          function v:GetArrowEntity(i)if not self.arrows[i]then self.arrows[i]=entity()end return self.arrows[i]end
+         -- Install the explicit-closure context so hazard methods read this fake view through it.
+         _ManualExplorationMiniGameHazardLogic:Install('default', {
+          GetTemp=function() return v._T end,
+          GetActiveActivity=function() return v.ActiveActivity end,
+          GetSessionActive=function() return v.SessionActive end,
+          GetMiniGameKind=function() return v.MiniGameKind end,
+          GetMiniGameTimerId=function() return v.MiniGameTimerId end,
+          SetMiniGameTimerId=function(value) v.MiniGameTimerId=value end,
+          GetSpikePathStep=function() return v.SpikePathStep end,
+          SetSpikePathStep=function(value) v.SpikePathStep=value end,
+          GetMiniGameHits=function() return v.MiniGameHits end,
+          SetMiniGameHits=function(value) v.MiniGameHits=value end,
+          GetMiniGameElapsed=function() return v.MiniGameElapsed end,
+          SetMiniGameElapsed=function(value) v.MiniGameElapsed=value end,
+          SetMiniGameDragLogged=function(value) v.MiniGameDragLogged=value end,
+          GetArrowEntity=function(i) return v:GetArrowEntity(i) end,
+          ScreenRoot=v.ScreenRoot, SpikePanel=v.SpikePanel, SpikeCursor=v.SpikeCursor,
+          ArrowPanel=v.ArrowPanel, ArrowPlayer=v.ArrowPlayer,
+          MiniGameInstruction=v.MiniGameInstruction, MiniGameScore=v.MiniGameScore,
+         })
          return v
         end
         function tick(v,delta)
@@ -110,32 +130,32 @@ class MiniGameHazardRegression(unittest.TestCase):
         end
         local hz=_ManualExplorationMiniGameHazardLogic
         local v=facade('SPIKE_PATH')
-        hz:InitializeSpike(v,completion(v))
-        hz:OnSpikeTouchDown(v,{TouchId=-1,TouchPoint=Vector2(-270,90)})
+        hz:InitializeSpike('default',completion(v))
+        hz:OnSpikeTouchDown('default',{TouchId=-1,TouchPoint=Vector2(-270,90)})
         check(not v._T.MiniGameHazard.drag,'preview input blocked')
         tick(v,2.1)
-        hz:OnSpikeTouchDown(v,{TouchId=-1,TouchPoint=Vector2(-90,0)})
-        hz:OnSpikeTouchUp(v,{TouchId=-1,TouchPoint=Vector2(-90,0)})
+        hz:OnSpikeTouchDown('default',{TouchId=-1,TouchPoint=Vector2(-90,0)})
+        hz:OnSpikeTouchUp('default',{TouchId=-1,TouchPoint=Vector2(-90,0)})
         check(not v._T.MiniGameHazard.drag and v.result==nil,'invalid start release does not submit')
-        hz:OnSpikeTouchDown(v,{TouchId=-1,TouchPoint=Vector2(-270,90)})
-        hz:OnSpikeDrag(v,{TouchId=-1,TouchPoint=Vector2(-90,0)})
+        hz:OnSpikeTouchDown('default',{TouchId=-1,TouchPoint=Vector2(-270,90)})
+        hz:OnSpikeDrag('default',{TouchId=-1,TouchPoint=Vector2(-90,0)})
         check(v._T.MiniGameHazard.recovering and v.SpikePathStep==1,'bad drag enters safe recovery')
-        hz:OnSpikeDrag(v,{TouchId=-1,TouchPoint=Vector2(-270,90)})
-        for _,cell in ipairs(route)do hz:OnSpikeDrag(v,{TouchId=-1,TouchPoint=m:SpikeCellCenter(cell)})end
+        hz:OnSpikeDrag('default',{TouchId=-1,TouchPoint=Vector2(-270,90)})
+        for _,cell in ipairs(route)do hz:OnSpikeDrag('default',{TouchId=-1,TouchPoint=m:SpikeCellCenter(cell)})end
         check(v.result==100,'full gesture submits maximum')
         local partial=facade('SPIKE_PATH')
-        hz:InitializeSpike(partial,completion(partial));tick(partial,2.1)
-        hz:OnSpikeTouchDown(partial,{TouchId=-1,TouchPoint=Vector2(-270,90)})
-        hz:OnSpikeDrag(partial,{TouchId=-1,TouchPoint=Vector2(-90,90)})
-        hz:OnSpikeTouchUp(partial,{TouchId=-1,TouchPoint=Vector2(-90,90)})
+        hz:InitializeSpike('default',completion(partial));tick(partial,2.1)
+        hz:OnSpikeTouchDown('default',{TouchId=-1,TouchPoint=Vector2(-270,90)})
+        hz:OnSpikeDrag('default',{TouchId=-1,TouchPoint=Vector2(-90,90)})
+        hz:OnSpikeTouchUp('default',{TouchId=-1,TouchPoint=Vector2(-90,90)})
         check(partial.result==30,'release preserves two-step partial score')
-        local ar=facade('ARROW_DODGE');hz:InitializeArrow(ar,completion(ar));tick(ar,0.6)
+        local ar=facade('ARROW_DODGE');hz:InitializeArrow('default',completion(ar));tick(ar,0.6)
         check(ar.MiniGameHits==0,'no unavoidable initial hit before warning')
         tick(ar,0.2)
         for _,arrow in ipairs(ar._T.MiniGameHazard.arrows)do arrow.delay=0;arrow.position=Vector2(0,0)end
         tick(ar,0.02)
         check(ar.MiniGameHits==1,'simultaneous arrows apply one hit')
-        hz:ApplyArrowHit(ar,ar._T.MiniGameHazard,2)
+        hz:ApplyArrowHit('default',ar._T.MiniGameHazard,2)
         check(ar.MiniGameHits==1,'protection blocks second immediate hit')
         tick(ar,0.64)
         check(ar.MiniGameHits==1,'protection lasts full interval')

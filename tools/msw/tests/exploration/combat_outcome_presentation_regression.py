@@ -39,6 +39,7 @@ class CombatOutcomeRegression(unittest.TestCase):
             end
             _SpawnService={SpawnByEntity=function() return entity() end}
             _ManualExplorationProjectionPolicyLogic.SupportApplyInventoryCell=function() end
+            _ManualExplorationInventoryPresentationLogic={ApplyInventoryCell=function() end}
             p=_PlacementCombatPresenterLogic
             p.Units={}; p.Active=true; p.ImpactEffects={}; p.OutcomePanel=entity()
             p.OutroStarted=false; p.OutroFinished=false; p.OutroArmed=false
@@ -53,7 +54,16 @@ class CombatOutcomeRegression(unittest.TestCase):
             f.EffectLayer=entity(); f.EffectTemplate=entity(); f.Notice=entity()
             view={Run={runId='RUN'},SessionActive=true,ScreenRoot=entity(),
                 InventoryRows={{resourceId='low_ore',quantity=5}}}
+            view._T={InventoryCellRows={}}
             _ManualExplorationUILogic=view
+            f:Install('default', {
+                GetRun=function() return view.Run end,
+                GetManual=function() return view.Manual end,
+                GetSessionActive=function() return view.SessionActive end,
+                GetTemp=function() return view._T end,
+                GetPlayerParty=function() return view.PlayerParty end,
+                ScreenRoot=view.ScreenRoot,
+                IsPlacementCombatActive=function() return p.Active end })
             f:UseRun('RUN')
         ''')
 

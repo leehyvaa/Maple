@@ -1,9 +1,19 @@
 @Logic
 script ManualExplorationInventoryPresentationLogic extends Logic
+	property table CachedGrowthCatalog = nil
+
+	@ExecSpace("ClientOnly")
+	method table EnsureGrowthCatalog()
+		-- Memoizes the growth-item snapshot here instead of on the caller's view, so this presenter
+		-- needs no reference to the manual facade to resolve item icon/name metadata.
+		if self.CachedGrowthCatalog == nil then
+			self.CachedGrowthCatalog = _GrowthItemCatalogLogic:GetSnapshot()
+		end
+		return self.CachedGrowthCatalog
+	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyInventoryCell(any viewIn, Entity entity, table row)
-		local view = viewIn
 		if not isvalid(entity) then return end
 		for _, layerName in ipairs({ "Inset", "Icon", "ExplorationGradeStrip", "Quantity", "EscapeRank" }) do
 			local layer = entity:GetChildByName(layerName, false)
@@ -59,15 +69,13 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(row.templateId or "")
 			itemIconRuid = visual ~= nil and (visual.iconImageRuid or "") or ""
 		elseif row.kind == "SKILL_STONE" then
-			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
-			view.InventoryGrowthCatalog = catalog
+			local catalog = self:EnsureGrowthCatalog()
 			if catalog ~= nil then
 				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
 				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") .. " - " .. itemLabel
 			end
 		elseif row.kind == "GATHERING_MATERIAL" or row.kind == "MATERIAL" or row.kind == "CONSUMABLE" then
-			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
-			view.InventoryGrowthCatalog = catalog
+			local catalog = self:EnsureGrowthCatalog()
 			if catalog ~= nil then
 				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
 				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "")

@@ -1,14 +1,36 @@
 @Logic
 script ManualExplorationBagUILogic extends Logic
+	property table InstalledContexts = nil
 
 	@ExecSpace("ClientOnly")
-	method boolean CanEdit(ManualExplorationUILogic view)
+	method void Install(string sessionKey, table context)
+		-- Stores the facade context the manual view builds; this class never names that view.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed facade context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanEdit(string sessionKey)
 		-- Replays and unresolved activities cannot mutate the carried bag.
-		local party = view:GetPlayerParty()
-		return view.SessionActive and not view.AutoReplayActive and view.RequestPhase == "IDLE"
+		local c = self:GetContext(sessionKey)
+		if c == nil then return false end
+		local party = c.GetPlayerParty()
+		local manual = c.GetManual()
+		return c.GetSessionActive() and not c.GetAutoReplayActive() and c.GetRequestPhase() == "IDLE"
 			and _LiveAutoExplorationUILogic.JobId == ""
-			and (view.Manual == nil or view.Manual.preparedCombat == nil)
-			and not view.AbandonConfirmOpen and not view.NodeFunctionChoiceOpen
+			and (manual == nil or manual.preparedCombat == nil)
+			and not c.GetAbandonConfirmOpen() and not c.GetNodeFunctionChoiceOpen()
 			and party ~= nil and party.state == "ACTIVE"
 			and party.bossEngaged ~= true and party.pendingNodeBattle == nil
 			and (party.pendingActivity == nil or party.pendingActivity.kind == "NONE")
@@ -28,9 +50,11 @@ script ManualExplorationBagUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearCell(ManualExplorationUILogic view, Entity entity)
+	method void ClearCell(string sessionKey, Entity entity)
 		-- Disconnect recycled touch subscriptions before their item identity changes.
-		local bindings = view._T.BagTouchHandlers or {}
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local bindings = c.GetTemp().BagTouchHandlers or {}
 		for _, connection in ipairs(bindings[entity] or {}) do
 			if isvalid(entity) then entity:DisconnectEvent(connection.eventType, connection.callback) end
 		end
@@ -38,222 +62,242 @@ script ManualExplorationBagUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearInventoryGrid(ManualExplorationUILogic view)
-		if view == nil then return end
-		view._T.InventoryCargoSignature = nil
-		self:CancelDrag(view)
-		for entity, connection in pairs(view.InventoryCellHandlers or {}) do
-			self:ClearCell(view, entity)
+	method void ClearInventoryGrid(string sessionKey)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.GetTemp().InventoryCargoSignature = nil
+		self:CancelDrag(sessionKey)
+		for entity, connection in pairs(c.GetInventoryCellHandlers() or {}) do
+			self:ClearCell(sessionKey, entity)
 			if isvalid(entity) and connection ~= nil then
 				entity:DisconnectEvent(ButtonClickEvent, connection)
 			end
 		end
-		view.InventoryCellHandlers = {}
-		view._T.InventoryCellRows = {}
-		if view.InventoryGridView ~= nil then
-			view.InventoryGridView.OnRefresh = nil
-			view.InventoryGridView.OnClear = nil
-			view.InventoryGridView.TotalCount = 0
+		c.SetInventoryCellHandlers({})
+		c.GetTemp().InventoryCellRows = {}
+		if c.InventoryGridView ~= nil then
+			c.InventoryGridView.OnRefresh = nil
+			c.InventoryGridView.OnClear = nil
+			c.InventoryGridView.TotalCount = 0
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void WireCell(ManualExplorationUILogic view, Entity entity, table row)
+	method void WireCell(string sessionKey, Entity entity, table row)
 		-- All three pointer phases use the same touch id; a second finger cannot finish a drag.
-		self:ClearCell(view, entity)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		self:ClearCell(sessionKey, entity)
 		if row == nil then return end
-		view._T.BagTouchHandlers = view._T.BagTouchHandlers or {}
+		c.GetTemp().BagTouchHandlers = c.GetTemp().BagTouchHandlers or {}
 		local connections = {}
 		table.insert(connections, { eventType = UITouchDownEvent, callback = entity:ConnectEvent(UITouchDownEvent, function(event)
-			self:BeginDrag(view, entity, row, event.TouchId, event.TouchPoint)
+			self:BeginDrag(sessionKey, entity, row, event.TouchId, event.TouchPoint)
 		end) })
 		table.insert(connections, { eventType = UITouchDragEvent, callback = entity:ConnectEvent(UITouchDragEvent, function(event)
-			self:MoveDrag(view, event.TouchId, event.TouchPoint)
+			self:MoveDrag(sessionKey, event.TouchId, event.TouchPoint)
 		end) })
 		table.insert(connections, { eventType = UITouchUpEvent, callback = entity:ConnectEvent(UITouchUpEvent, function(event)
-			self:EndDrag(view, event.TouchId, event.TouchPoint)
+			self:EndDrag(sessionKey, event.TouchId, event.TouchPoint)
 		end) })
 		table.insert(connections, { eventType = UITouchEndDragEvent, callback = entity:ConnectEvent(UITouchEndDragEvent, function(event)
-			self:EndDrag(view, event.TouchId, event.TouchPoint)
+			self:EndDrag(sessionKey, event.TouchId, event.TouchPoint)
 		end) })
-		view._T.BagTouchHandlers[entity] = connections
+		c.GetTemp().BagTouchHandlers[entity] = connections
 	end
 
 	@ExecSpace("ClientOnly")
-	method void WireInventoryGrid(ManualExplorationUILogic view)
-		view.InventoryCellHandlers = {}
-		view.InventoryGridView.ItemEntity = view.InventoryItemTemplate
-		view.InventoryGridView.OnRefresh = function(index, entity)
-			local row = view.InventoryRows[index + 1]
-			view._T.InventoryCellRows = view._T.InventoryCellRows or {}
-			view._T.InventoryCellRows[entity] = row
-			_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(view, entity, row)
-			self:WireCell(view, entity, row)
-			local previous = view.InventoryCellHandlers[entity]
+	method void WireInventoryGrid(string sessionKey)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.SetInventoryCellHandlers({})
+		c.InventoryGridView.ItemEntity = c.InventoryItemTemplate
+		c.InventoryGridView.OnRefresh = function(index, entity)
+			local row = c.GetInventoryRows()[index + 1]
+			c.GetTemp().InventoryCellRows = c.GetTemp().InventoryCellRows or {}
+			c.GetTemp().InventoryCellRows[entity] = row
+			_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(sessionKey, entity, row)
+			self:WireCell(sessionKey, entity, row)
+			local cellHandlers = c.GetInventoryCellHandlers()
+			local previous = cellHandlers[entity]
 			if previous ~= nil then entity:DisconnectEvent(ButtonClickEvent, previous) end
 			if row ~= nil then
-				view.InventoryCellHandlers[entity] = entity:ConnectEvent(ButtonClickEvent,
-					function() self:SelectInventoryResource(view, row.resourceId or row.itemKey or "") end)
+				cellHandlers[entity] = entity:ConnectEvent(ButtonClickEvent,
+					function() self:SelectInventoryResource(sessionKey, row.resourceId or row.itemKey or "") end)
 			end
 		end
-		view.InventoryGridView.OnClear = function(index, entity)
-			self:ClearCell(view, entity)
-			local connection = view.InventoryCellHandlers[entity]
+		c.InventoryGridView.OnClear = function(index, entity)
+			self:ClearCell(sessionKey, entity)
+			local cellHandlers = c.GetInventoryCellHandlers()
+			local connection = cellHandlers[entity]
 			if connection ~= nil and isvalid(entity) then entity:DisconnectEvent(ButtonClickEvent, connection) end
-			view.InventoryCellHandlers[entity] = nil
-			if view._T.InventoryCellRows ~= nil then view._T.InventoryCellRows[entity] = nil end
-			_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(view, entity, nil)
+			cellHandlers[entity] = nil
+			if c.GetTemp().InventoryCellRows ~= nil then c.GetTemp().InventoryCellRows[entity] = nil end
+			_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(sessionKey, entity, nil)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RefreshInventory(ManualExplorationUILogic view)
-		if view == nil or view.InventoryGridView == nil or not isvalid(view.InventoryItemTemplate) then return end
-		local party = view:GetPlayerParty()
+	method void RefreshInventory(string sessionKey)
+		local c = self:GetContext(sessionKey)
+		if c == nil or c.InventoryGridView == nil or not isvalid(c.InventoryItemTemplate) then return end
+		local party = c.GetPlayerParty()
 		local cargo = party ~= nil and party.cargo or nil
 		local rows = cargo ~= nil and (cargo.rows or {}) or {}
 		local signature = _HttpService:JSONEncode(rows)
-		if view._T.InventoryCargoSignature == signature then return end
-		self:ClearInventoryGrid(view)
-		view._T.InventoryCargoSignature = signature
-		view.InventoryRows = rows
-		self:WireInventoryGrid(view)
-		view.InventoryGridView.TotalCount = math.max(12, #view.InventoryRows)
-		view.InventoryGridView:Refresh(true, true)
-		if view.SelectedInventoryResourceId == "" and #view.InventoryRows > 0 then
-			view.SelectedInventoryResourceId = view.InventoryRows[1].resourceId or view.InventoryRows[1].itemKey or ""
+		if c.GetTemp().InventoryCargoSignature == signature then return end
+		self:ClearInventoryGrid(sessionKey)
+		c.GetTemp().InventoryCargoSignature = signature
+		c.SetInventoryRows(rows)
+		self:WireInventoryGrid(sessionKey)
+		c.InventoryGridView.TotalCount = math.max(12, #c.GetInventoryRows())
+		c.InventoryGridView:Refresh(true, true)
+		if c.GetSelectedInventoryResourceId() == "" and #c.GetInventoryRows() > 0 then
+			c.SetSelectedInventoryResourceId(c.GetInventoryRows()[1].resourceId or c.GetInventoryRows()[1].itemKey or "")
 		end
-		self:SelectInventoryResource(view, view.SelectedInventoryResourceId)
+		self:SelectInventoryResource(sessionKey, c.GetSelectedInventoryResourceId())
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SelectInventoryResource(ManualExplorationUILogic view, string resourceId)
-		if view == nil then return end
-		view.SelectedInventoryResourceId = resourceId or ""
-		if view.InventoryDetailText == nil or not isvalid(view.InventoryDetailText.Entity) then return end
+	method void SelectInventoryResource(string sessionKey, string resourceId)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.SetSelectedInventoryResourceId(resourceId or "")
+		if c.InventoryDetailText == nil or not isvalid(c.InventoryDetailText.Entity) then return end
 		local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
 		local selectedRow = nil
-		for _, row in ipairs(view.InventoryRows or {}) do
+		for _, row in ipairs(c.GetInventoryRows() or {}) do
 			if row.resourceId == resourceId or row.itemKey == resourceId then selectedRow = row; break end
 		end
-		if #(view.InventoryRows or {}) == 0 then
-			view.InventoryDetailText.Text = ""
+		if #(c.GetInventoryRows() or {}) == 0 then
+			c.InventoryDetailText.Text = ""
 		elseif presentation ~= nil then
-			view.InventoryDetailText.Text = presentation.label .. "\n\n" .. presentation.description
+			c.InventoryDetailText.Text = presentation.label .. "\n\n" .. presentation.description
 		elseif selectedRow ~= nil and selectedRow.kind == "SKILL_STONE" then
-			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
-			view.InventoryGrowthCatalog = catalog
-			view.InventoryDetailText.Text = catalog ~= nil
+			local catalog = c.GetInventoryGrowthCatalog() or _GrowthItemCatalogLogic:GetSnapshot()
+			c.SetInventoryGrowthCatalog(catalog)
+			c.InventoryDetailText.Text = catalog ~= nil
 				and (_GrowthItemCatalogLogic:ItemName(catalog, selectedRow.templateId or "") .. " - " .. (selectedRow.displayName or "")
 					.. "\n\n" .. _GrowthItemCatalogLogic:ItemDescription(catalog, selectedRow.templateId or ""))
 				or (selectedRow.displayName or "")
 		elseif selectedRow ~= nil and selectedRow.kind == "GATHERING_MATERIAL" then
-			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
-			view.InventoryGrowthCatalog = catalog
-			view.InventoryDetailText.Text = catalog ~= nil
+			local catalog = c.GetInventoryGrowthCatalog() or _GrowthItemCatalogLogic:GetSnapshot()
+			c.SetInventoryGrowthCatalog(catalog)
+			c.InventoryDetailText.Text = catalog ~= nil
 				and (_GrowthItemCatalogLogic:ItemName(catalog, selectedRow.templateId or "")
 					.. "\n\n" .. _GrowthItemCatalogLogic:ItemDescription(catalog, selectedRow.templateId or ""))
 				or (selectedRow.displayName or "")
 		elseif selectedRow ~= nil then
-			view.InventoryDetailText.Text = (selectedRow.displayName or selectedRow.templateId or "")
+			c.InventoryDetailText.Text = (selectedRow.displayName or selectedRow.templateId or "")
 				.. "\nLv. " .. tostring(selectedRow.itemLevel or 1)
 		else
-			view.InventoryDetailText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.detail_prompt")
+			c.InventoryDetailText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.detail_prompt")
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenInventory(ManualExplorationUILogic view)
-		if view == nil or not view.SessionActive or view.Run == nil or not isvalid(view.InventoryRoot) then return end
-		view.InventoryOpen = false
-		view.InventoryRoot.Enable = true
-		self:RefreshInventory(view)
-		log("DE-MANUAL INVENTORY_OPEN run=" .. tostring(view.Run.runId or ""))
+	method void OpenInventory(string sessionKey)
+		local c = self:GetContext(sessionKey)
+		if c == nil or not c.GetSessionActive() or c.GetRun() == nil or not isvalid(c.InventoryRoot) then return end
+		c.SetInventoryOpen(false)
+		c.InventoryRoot.Enable = true
+		self:RefreshInventory(sessionKey)
+		log("DE-MANUAL INVENTORY_OPEN run=" .. tostring(c.GetRun().runId or ""))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CloseInventory(ManualExplorationUILogic view)
-		if view == nil then return end
-		self:ClearInventoryGrid(view)
-		view.InventoryOpen = false
-		view.SelectedInventoryResourceId = ""
-		if isvalid(view.InventoryRoot) then view.InventoryRoot.Enable = view.SessionActive and view.Run ~= nil end
-		view:SetRunInteractionEnabled(view.SessionActive and view.RequestPhase == "IDLE")
+	method void CloseInventory(string sessionKey)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		self:ClearInventoryGrid(sessionKey)
+		c.SetInventoryOpen(false)
+		c.SetSelectedInventoryResourceId("")
+		if isvalid(c.InventoryRoot) then c.InventoryRoot.Enable = c.GetSessionActive() and c.GetRun() ~= nil end
+		c.SetRunInteractionEnabled(c.GetSessionActive() and c.GetRequestPhase() == "IDLE")
 		log("DE-MANUAL INVENTORY_CLOSE")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ResetSession(ManualExplorationUILogic view)
+	method void ResetSession(string sessionKey)
 		-- Releases visit-owned bag bindings and transient selections without tearing down the parent screen's fixed handlers.
-		if view == nil then return end
-		self:ClearInventoryGrid(view)
-		view._T.BagDiscard = nil
-		view.InventoryOpen = false
-		view.InventoryRows = {}
-		view.InventoryGrowthCatalog = nil
-		view.SelectedInventoryResourceId = ""
-		if isvalid(view.AbandonConfirmRoot) then view.AbandonConfirmRoot.Enable = false end
-		view.AbandonConfirmOpen = false
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		self:ClearInventoryGrid(sessionKey)
+		c.GetTemp().BagDiscard = nil
+		c.SetInventoryOpen(false)
+		c.SetInventoryRows({})
+		c.SetInventoryGrowthCatalog(nil)
+		c.SetSelectedInventoryResourceId("")
+		if isvalid(c.AbandonConfirmRoot) then c.AbandonConfirmRoot.Enable = false end
+		c.SetAbandonConfirmOpen(false)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void BeginDrag(ManualExplorationUILogic view, Entity entity, table row, integer touchId, Vector2 point)
+	method void BeginDrag(string sessionKey, Entity entity, table row, integer touchId, Vector2 point)
 		-- Retain the server version at pointer-down so an incoming update cancels a stale gesture.
-		if not self:CanEdit(view) or view._T.BagDrag ~= nil or touchId < -1 then return end
-		view._T.BagDrag = { row = row, entity = entity, touchId = touchId, origin = point,
-			version = view.Run.version, moved = false }
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		if not self:CanEdit(sessionKey) or c.GetTemp().BagDrag ~= nil or touchId < -1 then return end
+		c.GetTemp().BagDrag = { row = row, entity = entity, touchId = touchId, origin = point,
+			version = c.GetRun().version, moved = false }
 	end
 
 	@ExecSpace("ClientOnly")
-	method void MoveDrag(ManualExplorationUILogic view, integer touchId, Vector2 point)
+	method void MoveDrag(string sessionKey, integer touchId, Vector2 point)
 		-- A separate ghost avoids moving recycled GridView cells or losing their input receiver.
-		local drag = view._T.BagDrag
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local drag = c.GetTemp().BagDrag
 		if drag == nil or drag.touchId ~= touchId then return end
-		if not self:CanEdit(view) or view.Run.version ~= drag.version then self:CancelDrag(view); return end
+		if not self:CanEdit(sessionKey) or c.GetRun().version ~= drag.version then self:CancelDrag(sessionKey); return end
 		local dx = point.x - drag.origin.x; local dy = point.y - drag.origin.y
 		if not drag.moved and dx * dx + dy * dy < 64 then return end
 		drag.moved = true
-		view.InventoryGridView.UseScroll = false
-		view:SetRunInteractionEnabled(false)
-		local ghost = view.ScreenRoot:GetChildByName("BagDragGhost", false)
+		c.InventoryGridView.UseScroll = false
+		c.SetRunInteractionEnabled(false)
+		local ghost = c.ScreenRoot:GetChildByName("BagDragGhost", false)
 		if isvalid(ghost) then
 			ghost.Enable = true
-			ghost.UITransformComponent.anchoredPosition = _UILogic:ScreenToLocalUIPosition(point, view.ScreenRoot.UITransformComponent)
+			ghost.UITransformComponent.anchoredPosition = _UILogic:ScreenToLocalUIPosition(point, c.ScreenRoot.UITransformComponent)
 			_UILogic:SetSiblingIndex(ghost.UITransformComponent, 1000000)
 			local icon = ghost:GetChildByName("Icon", false)
 			local source = drag.entity:GetChildByName("Icon", false)
 			if isvalid(icon) and isvalid(source) then icon.SpriteGUIRendererComponent.ImageRUID = source.SpriteGUIRendererComponent.ImageRUID end
 		end
-		local trash = view.InventoryRoot:GetChildByName("Trash", false)
+		local trash = c.InventoryRoot:GetChildByName("Trash", false)
 		if isvalid(trash) then trash.SpriteGUIRendererComponent.Color = self:Contains(trash, point)
 			and Color.FromHexCode("#B64335") or Color.FromHexCode("#664E42") end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CancelDrag(ManualExplorationUILogic view)
+	method void CancelDrag(string sessionKey)
 		-- Restore scrolling and input even when a response or screen transition interrupts the gesture.
-		view._T.BagDrag = nil
-		if isvalid(view.InventoryGridView) then view.InventoryGridView.UseScroll = true end
-		local ghost = isvalid(view.ScreenRoot) and view.ScreenRoot:GetChildByName("BagDragGhost", false) or nil
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.GetTemp().BagDrag = nil
+		if isvalid(c.InventoryGridView) then c.InventoryGridView.UseScroll = true end
+		local ghost = isvalid(c.ScreenRoot) and c.ScreenRoot:GetChildByName("BagDragGhost", false) or nil
 		if isvalid(ghost) then ghost.Enable = false end
-		local trash = isvalid(view.InventoryRoot) and view.InventoryRoot:GetChildByName("Trash", false) or nil
+		local trash = isvalid(c.InventoryRoot) and c.InventoryRoot:GetChildByName("Trash", false) or nil
 		if isvalid(trash) then trash.SpriteGUIRendererComponent.Color = Color.FromHexCode("#664E42") end
-		view:SetRunInteractionEnabled(view.SessionActive and view.RequestPhase == "IDLE")
+		c.SetRunInteractionEnabled(c.GetSessionActive() and c.GetRequestPhase() == "IDLE")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void EndDrag(ManualExplorationUILogic view, integer touchId, Vector2 point)
+	method void EndDrag(string sessionKey, integer touchId, Vector2 point)
 		-- Drop on trash asks for consent; drop on another occupied tile swaps the two types.
-		local drag = view._T.BagDrag
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local drag = c.GetTemp().BagDrag
 		if drag == nil or drag.touchId ~= touchId then return end
-		self:CancelDrag(view)
-		if not drag.moved or not self:CanEdit(view) or view.Run.version ~= drag.version then return end
-		local trash = view.InventoryRoot:GetChildByName("Trash", false)
-		if self:Contains(trash, point) then self:AskDiscard(view, drag.row); return end
-		if not self:Contains(view.InventoryGridView.Entity, point) then return end
-		for entity, row in pairs(view._T.InventoryCellRows or {}) do
+		self:CancelDrag(sessionKey)
+		if not drag.moved or not self:CanEdit(sessionKey) or c.GetRun().version ~= drag.version then return end
+		local trash = c.InventoryRoot:GetChildByName("Trash", false)
+		if self:Contains(trash, point) then self:AskDiscard(sessionKey, drag.row); return end
+		if not self:Contains(c.InventoryGridView.Entity, point) then return end
+		for entity, row in pairs(c.GetTemp().InventoryCellRows or {}) do
 			if row.bagKey ~= drag.row.bagKey and self:Contains(entity, point) then
-				view:SendCommand("BAG_SWAP", _HttpService:JSONEncode({ sourceKey = drag.row.bagKey, targetKey = row.bagKey }))
+				c.SendCommand("BAG_SWAP", _HttpService:JSONEncode({ sourceKey = drag.row.bagKey, targetKey = row.bagKey }))
 				log("DE-BAG DROP_SWAP source=" .. tostring(drag.row.bagKey) .. " target=" .. tostring(row.bagKey))
 				return
 			end
@@ -261,38 +305,42 @@ script ManualExplorationBagUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void AskDiscard(ManualExplorationUILogic view, table row)
+	method void AskDiscard(string sessionKey, table row)
 		-- Reuse the existing modal owner and wired yes/no buttons for a whole-type discard.
-		if not self:CanEdit(view) or not isvalid(view.AbandonConfirmRoot) then return end
-		view._T.BagDiscard = { key = row.bagKey, version = view.Run.version }
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		if not self:CanEdit(sessionKey) or not isvalid(c.AbandonConfirmRoot) then return end
+		c.GetTemp().BagDiscard = { key = row.bagKey, version = c.GetRun().version }
 		local name = row.displayName or ""
 		if row.resourceId ~= nil then
 			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(row.resourceId)
 			if presentation ~= nil then name = presentation.label end
 		end
-			if name == "" then name = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_item_fallback") end
-			view.AbandonConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_title")
-			view.AbandonConfirmBody.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_body"),
-				name, tostring(row.quantity or 0))
-			view.AbandonConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_yes")
-			view.AbandonConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_no")
-		view.AbandonConfirmRoot.Enable = true; view.AbandonConfirmOpen = true
-		_UILogic:SetSiblingIndex(view.AbandonConfirmRoot.UITransformComponent, 1000000)
-		view:SetRunInteractionEnabled(true)
+		if name == "" then name = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_item_fallback") end
+		c.AbandonConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_title")
+		c.AbandonConfirmBody.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_body"),
+			name, tostring(row.quantity or 0))
+		c.AbandonConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_yes")
+		c.AbandonConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_no")
+		c.AbandonConfirmRoot.Enable = true; c.SetAbandonConfirmOpen(true)
+		_UILogic:SetSiblingIndex(c.AbandonConfirmRoot.UITransformComponent, 1000000)
+		c.SetRunInteractionEnabled(true)
 		log("DE-BAG DISCARD_PROMPT key=" .. tostring(row.bagKey) .. " quantity=" .. tostring(row.quantity))
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean ResolveDiscard(ManualExplorationUILogic view, boolean confirmed)
+	method boolean ResolveDiscard(string sessionKey, boolean confirmed)
 		-- No local deletion: only the versioned server response may replace the visible bag.
-		local pending = view._T.BagDiscard
+		local c = self:GetContext(sessionKey)
+		if c == nil then return false end
+		local pending = c.GetTemp().BagDiscard
 		if pending == nil then return false end
-		view._T.BagDiscard = nil
-		view.AbandonConfirmRoot.Enable = false; view.AbandonConfirmOpen = false
-		view:SetRunInteractionEnabled(view.RequestPhase == "IDLE")
-		if confirmed and view.Run ~= nil and view.Run.version == pending.version and self:CanEdit(view) then
-			view:SendCommand("BAG_DISCARD", _HttpService:JSONEncode({ sourceKey = pending.key }))
-			elseif confirmed then view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_stale") end
+		c.GetTemp().BagDiscard = nil
+		c.AbandonConfirmRoot.Enable = false; c.SetAbandonConfirmOpen(false)
+		c.SetRunInteractionEnabled(c.GetRequestPhase() == "IDLE")
+		if confirmed and c.GetRun() ~= nil and c.GetRun().version == pending.version and self:CanEdit(sessionKey) then
+			c.SendCommand("BAG_DISCARD", _HttpService:JSONEncode({ sourceKey = pending.key }))
+		elseif confirmed then c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_stale") end
 		log("DE-BAG DISCARD_DECISION confirmed=" .. tostring(confirmed))
 		return true
 	end

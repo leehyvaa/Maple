@@ -1,8 +1,21 @@
 @Logic
 script ManualExplorationMiniGameTimingLogic extends Logic
+	property table InstalledContexts = nil
+
 	@ExecSpace("ClientOnly")
-	method ManualExplorationUILogic GetView()
-		return _ManualExplorationViewRegistryLogic:GetRegisteredView("default")
+	method void Install(string sessionKey, table context)
+		-- Receives the manual-exploration facade context (explicit closures and stable handles) so this
+		-- presenter never names or holds the facade.
+		if self.InstalledContexts == nil then self.InstalledContexts = {} end
+		self.InstalledContexts[sessionKey] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetContext()
+		-- Returns the context installed for the single manual-exploration session, or nil before install.
+		local contexts = self.InstalledContexts
+		if contexts == nil then return nil end
+		return contexts["default"]
 	end
 
 	@ExecSpace("ClientOnly")
@@ -83,10 +96,10 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Begin(any onCompleted)
 		-- Starts one client-owned sequence; only its final average crosses the server boundary.
-		local view = self:GetView()
-		if view == nil then return end
-		local kind = view.MiniGameKind
-		local activity = view.ActiveActivity
+		local ctx = self:GetContext()
+		if ctx == nil then return end
+		local kind = ctx.GetMiniGameKind()
+		local activity = ctx.GetActiveActivity()
 		if activity == nil or (kind ~= "MINING" and kind ~= "LOCKPICK") then return end
 		self:Cancel()
 		local totalKey = kind == "LOCKPICK" and "LOCK_CHECK_COUNT" or "MINING_STRIKE_COUNT"
@@ -106,10 +119,11 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		self:SetProgress(0)
 		self:UpdateSteps(round)
 		self:PrepareCheck(round)
-		view.MiniGameTimerId = _TimerService:SetTimerRepeat(function()
+		local timerId = _TimerService:SetTimerRepeat(function()
 			self:Tick()
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
-		self._T.timerId = view.MiniGameTimerId
+		ctx.SetMiniGameTimerId(timerId)
+		self._T.timerId = timerId
 		log("DE-MINIGAME SEQUENCE_BEGIN kind=" .. kind .. " rounds=" .. tostring(round.total)
 			.. " token=" .. tostring(round.activityToken))
 	end
@@ -117,24 +131,24 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareCheck(table round)
 		-- Gives every check a short cue and a fresh lock target before accepting input.
-		local view = self:GetView()
-		if view == nil then return end
+		local ctx = self:GetContext()
+		if ctx == nil then return end
 		round.phase = "READY"
 		round.phaseAt = _UtilLogic.ElapsedSeconds
 		round.target = _UtilLogic:RandomIntegerRange(95, 285)
 		round.normalWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_NORMAL_HALF_ANGLE")
 		round.perfectWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_PERFECT_HALF_ANGLE")
-		view.MiniGameActionButton.Enable = false
+		ctx.MiniGameActionButton.Enable = false
 		local label = _PresentationCopyCatalogLogic:Text(round.kind == "LOCKPICK" and "ui.minigame.check" or "ui.minigame.strike")
 		self:SetLabel("RoundText", label .. "  " .. tostring(round.index) .. " / " .. tostring(round.total))
 		self:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.ready"), true)
 		if round.kind == "LOCKPICK" then
-			view.LockNeedle.UITransformComponent.anchoredPosition = Vector2(0, 0)
-			view.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0)
+			ctx.LockNeedle.UITransformComponent.anchoredPosition = Vector2(0, 0)
+			ctx.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0)
 			self:DrawArc("LockPanel/Track/TargetArc", round.target, round.normalWidth, Color(0.25, 0.77, 1, 1), 18)
 			self:DrawArc("LockPanel/Track/PerfectArc", round.target, round.perfectWidth, Color(1, 0.84, 0.4, 1), 20)
 		else
-			view.MiningNeedle.UITransformComponent.anchoredPosition = Vector2(self:MiningValue(0, round.speedRate), 0)
+			ctx.MiningNeedle.UITransformComponent.anchoredPosition = Vector2(self:MiningValue(0, round.speedRate), 0)
 		end
 	end
 
@@ -168,12 +182,12 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean IsCurrent(table round)
 		-- Rejects timer callbacks from a closed screen, previous activity, or replayed session.
-		local view = self:GetView()
-		if view == nil then return false end
-		return round ~= nil and view.SessionActive and isvalid(view.ScreenRoot) and view.ScreenRoot.Enable
-			and isvalid(view.MiniGamePopup) and view.MiniGamePopup.EnabledInHierarchy
-			and view.MiniGameKind == round.kind and view.ActiveActivity ~= nil
-			and view.ActiveActivity.activityToken == round.activityToken
+		local ctx = self:GetContext()
+		if ctx == nil then return false end
+		return round ~= nil and ctx.GetSessionActive() and isvalid(ctx.ScreenRoot) and ctx.ScreenRoot.Enable
+			and isvalid(ctx.MiniGamePopup) and ctx.MiniGamePopup.EnabledInHierarchy
+			and ctx.GetMiniGameKind() == round.kind and ctx.GetActiveActivity() ~= nil
+			and ctx.GetActiveActivity().activityToken == round.activityToken
 	end
 
 	@ExecSpace("ClientOnly")
@@ -181,14 +195,14 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Advances cue, sweep, and impact phases without accepting duplicate input during feedback.
 		local round = self._T.round
 		if not self:IsCurrent(round) then self:Cancel() return end
-		local view = self:GetView()
+		local ctx = self:GetContext()
 		local now = _UtilLogic.ElapsedSeconds
 		local elapsed = math.max(0, now - round.phaseAt)
 		if round.phase == "READY" then
 			if elapsed >= _ManualExplorationPresentationCatalogLogic:GetNumber("TIMING_READY_SECONDS") then
 				round.phase = "ACTIVE"
 				round.phaseAt = now
-				view.MiniGameActionButton.Enable = true
+				ctx.MiniGameActionButton.Enable = true
 				self:SetLabel("FeedbackText", _PresentationCopyCatalogLogic:Text("ui.minigame.input"))
 				_AudioCueLogic:Play("UI_PANEL_SLIDE")
 			end
@@ -225,16 +239,16 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Sample(table round, number elapsed)
 		-- Rendering and button judgment share this clock-based value, independent of frame rate.
-		local view = self:GetView()
-		if view == nil then return end
+		local ctx = self:GetContext()
+		if ctx == nil then return end
 		if round.kind == "LOCKPICK" then
 			round.value = math.min(360, elapsed * _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_DEGREES_PER_SECOND"))
-			view.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.value)
+			ctx.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.value)
 		else
 			round.value = self:MiningValue(elapsed, round.speedRate)
-			view.MiningNeedle.UITransformComponent.anchoredPosition = Vector2(round.value, 0)
+			ctx.MiningNeedle.UITransformComponent.anchoredPosition = Vector2(round.value, 0)
 		end
-		view.MiniGameValue = round.value
+		ctx.SetMiniGameValue(round.value)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -249,8 +263,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Resolves one attempt on the button/space edge and freezes it before the next input can fire.
 		local round = self._T.round
 		if not self:IsCurrent(round) or round.phase ~= "ACTIVE" then return end
-		local view = self:GetView()
-		if view == nil then self:Cancel() return end
+		local ctx = self:GetContext()
+		if ctx == nil then self:Cancel() return end
 		local elapsed = math.max(0, _UtilLogic.ElapsedSeconds - round.phaseAt)
 		self:Sample(round, elapsed)
 		if self:IsExpired(round, elapsed) then self:Judge(round, 0, true) return end
@@ -258,7 +272,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		if round.kind == "LOCKPICK" then
 			score = self:ScoreLock(round.value, round.target, round.normalWidth, round.perfectWidth, round.scoreMax)
 		else
-			score = _ManualExplorationMiniGameMotionLogic:ScoreNeedle("MINING", round.value, view.ActiveActivity)
+			score = _ManualExplorationMiniGameMotionLogic:ScoreNeedle("MINING", round.value, ctx.GetActiveActivity())
 		end
 		self:Judge(round, score, false)
 	end
@@ -272,14 +286,14 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		round.completed += 1
 		round.scores[round.completed] = math.max(0, math.min(round.scoreMax, score))
 		round.sum += round.scores[round.completed]
-		local view = self:GetView()
-		if view == nil then self:Cancel() return end
-		view.MiniGameActionButton.Enable = false
+		local ctx = self:GetContext()
+		if ctx == nil then self:Cancel() return end
+		ctx.MiniGameActionButton.Enable = false
 		local good = score >= round.scoreMax * 0.7 and not timeout
 		local key = timeout and "ui.minigame.timeout" or (score >= round.scoreMax * 0.97 and "ui.minigame.perfect"
 			or (good and "ui.minigame.good" or "ui.minigame.miss"))
 		self:Feedback(_PresentationCopyCatalogLogic:Text(key) .. "  " .. tostring(score), good)
-		view.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.score")
+		ctx.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.score")
 			.. " " .. tostring(math.floor(round.sum / round.completed))
 		self:UpdateSteps(round)
 		_AudioCueLogic:Play(good and "UI_CLICK_PRIMARY" or "UI_NOTICE_BANNER")
@@ -311,9 +325,9 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		local timerId = self._T.timerId or 0
 		if timerId > 0 then
 			_TimerService:ClearTimer(timerId)
-			local view = self:GetView()
-			if view ~= nil and view.MiniGameTimerId == timerId then
-				view.MiniGameTimerId = 0
+			local ctx = self:GetContext()
+			if ctx ~= nil and ctx.GetMiniGameTimerId() == timerId then
+				ctx.SetMiniGameTimerId(0)
 			end
 		end
 		self._T.timerId = 0

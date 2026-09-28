@@ -35,6 +35,10 @@ script MiniGameTestUILogic extends Logic
 	method void OnBeginPlay()
 		self.Connections = {}
 		self.IsRunning = false
+		-- Install the practice running-state probe on the manual facade so it can block live map
+		-- commands during a practice run without naming this Maker-only fixture.
+		local fixture = self
+		_ManualExplorationUILogic:InstallTestGuard(function() return fixture.IsRunning end)
 		self.ScreenRoot.Enable = false
 		self.PrimaryInput.Text = "10"
 		self.SenseInput.Text = "10"
@@ -216,7 +220,7 @@ script MiniGameTestUILogic extends Logic
 		local result = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/Result")
 		result.TextGUIRendererComponent.Text = self:Copy("threshold") .. " " .. tostring(self.Preview.inputThreshold)
 			.. " / " .. tostring(self.Preview.scoreCeiling) .. "    |    " .. self:Copy("isolated")
-		_ManualExplorationMiniGameControllerLogic:OpenMiniGame(view, self.Preview.kind)
+		_ManualExplorationMiniGameControllerLogic:OpenMiniGame("default", self.Preview.kind)
 		log("DE-MINIGAME_TEST START kind=" .. self.Preview.kind .. " token=" .. view.ActiveActivity.activityToken)
 	end
 

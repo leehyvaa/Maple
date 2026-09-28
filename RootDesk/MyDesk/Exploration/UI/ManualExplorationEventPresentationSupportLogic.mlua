@@ -1,80 +1,81 @@
 @Logic
 script ManualExplorationEventPresentationSupportLogic extends Logic
-	property table RegisteredViews = nil
+	property table InstalledContexts = nil
 
 	@ExecSpace("ClientOnly")
-	method void RegisterView(string sessionKey, ManualExplorationUILogic view)
-		-- Registers the owning view by session key so support methods never take self as a parameter.
-		if self.RegisteredViews == nil then
-			self.RegisteredViews = {}
+	method void Install(string sessionKey, table context)
+		-- Stores the explicit closure context so support methods resolve the owning view through
+		-- literal-key closures instead of taking the facade as a parameter or naming it.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
 		end
-		self.RegisteredViews[sessionKey or ""] = view
+		self.InstalledContexts[sessionKey or ""] = context
 	end
 
 	@ExecSpace("ClientOnly")
-	method ManualExplorationUILogic GetRegisteredView(string sessionKey)
-		-- Resolves the registered view for one session key.
-		if self.RegisteredViews == nil then
+	method table GetContext(string sessionKey)
+		-- Resolves the installed context for one session key, or nil when not installed.
+		if self.InstalledContexts == nil then
 			return nil
 		end
-		return self.RegisteredViews[sessionKey or ""]
+		return self.InstalledContexts[sessionKey or ""]
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Announces readiness so a missing registration is visible in the play log.
+		-- Announces readiness so a missing installation is visible in the play log.
 		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH MANUAL_EXPLORATION_EVENT_PRESENTATION_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportStartEventPresentation(string sessionKey, table activity)
 		-- Opens the event view and restarts its catalog-backed visual effect.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		_ManualExplorationRequestPollSupportLogic:SupportClearPresentationTimers(sessionKey)
-		view.IsShowingEventResult = false
-		view.PendingEventRewardSummary = nil
-		view.ActiveActivity = activity
-		local mapWindow = view:GetMapWindow()
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.ClearPresentationTimers()
+		c.SetIsShowingEventResult(false)
+		c.SetPendingEventRewardSummary(nil)
+		c.SetActiveActivity(activity)
+		local mapWindow = c.GetMapWindow()
 		if isvalid(mapWindow) then
 			mapWindow.Enable = true
 		end
-		view.ActivityRoot.Enable = false
-		view.EventRoot.Enable = true
-		_PresentationEffectPlayerLogic:RestartStaticEffect(view.EventEffectEntity, "MANUAL.EVENT")
+		c.ActivityRoot.Enable = false
+		c.EventRoot.Enable = true
+		_PresentationEffectPlayerLogic:RestartStaticEffect(c.EventEffectEntity, "MANUAL.EVENT")
 		_HiddenBossAltarPresenterLogic:Hide()
-		view.EventLog.Entity.Enable = activity.isAltar ~= true
-		view.EventEffectEntity.Enable = activity.isAltar ~= true
+		c.EventLog.Entity.Enable = activity.isAltar ~= true
+		c.EventEffectEntity.Enable = activity.isAltar ~= true
 		if activity.isAltar == true then
-			view.EventTitle.Text = _PresentationCopyCatalogLogic:Text("event.altar.title")
-			view.EventContinueButton.Entity.Enable = false
-			view.EventPassButton.Entity.Enable = false
+			c.EventTitle.Text = _PresentationCopyCatalogLogic:Text("event.altar.title")
+			c.EventContinueButton.Entity.Enable = false
+			c.EventPassButton.Entity.Enable = false
 			_HiddenBossAltarPresenterLogic:Show(activity)
 			return
 		end
 		local dto = _ManualExplorationActivityPresenterLogic:BuildEventView(activity)
-		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, view.EventTitle, view.EventLog)
+		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, c.EventTitle, c.EventLog)
 		if dto.hasMultipleChoices == true then
-			view.EventContinueButton.Entity.Enable = true
-			view.EventContinueButton.Enable = true
-			view.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(-140, 62)
-			view.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
-			view.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.event.yes")
-			if isvalid(view.EventPassButton) and isvalid(view.EventPassButton.Entity) then
-				view.EventPassButton.Entity.Enable = true
-				view.EventPassButton.Enable = true
-				view.EventPassButton.Entity.UITransformComponent.anchoredPosition = Vector2(140, 62)
-				view.EventPassButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
-				view.EventPassButton.Entity.TextGUIRendererComponent.Text = dto.choice2Label or _PresentationCopyCatalogLogic:Text("ui.manual.event.no")
+			c.EventContinueButton.Entity.Enable = true
+			c.EventContinueButton.Enable = true
+			c.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(-140, 62)
+			c.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
+			c.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.event.yes")
+			if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
+				c.EventPassButton.Entity.Enable = true
+				c.EventPassButton.Enable = true
+				c.EventPassButton.Entity.UITransformComponent.anchoredPosition = Vector2(140, 62)
+				c.EventPassButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
+				c.EventPassButton.Entity.TextGUIRendererComponent.Text = dto.choice2Label or _PresentationCopyCatalogLogic:Text("ui.manual.event.no")
 			end
 		else
-			view.EventContinueButton.Entity.Enable = true
-			view.EventContinueButton.Enable = true
-			view.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 62)
-			view.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(380, 96)
-			view.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.143")
-			if isvalid(view.EventPassButton) and isvalid(view.EventPassButton.Entity) then
-				view.EventPassButton.Entity.Enable = false
+			c.EventContinueButton.Entity.Enable = true
+			c.EventContinueButton.Enable = true
+			c.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 62)
+			c.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(380, 96)
+			c.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.143")
+			if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
+				c.EventPassButton.Entity.Enable = false
 			end
 		end
 		log("DE-EVENT PRESENTATION_START eventId=" .. tostring(activity.eventId) .. " node=" .. tostring(activity.nodeId) .. " multi=" .. tostring(dto.hasMultipleChoices))
@@ -83,29 +84,29 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportShowEventResultPresentation(string sessionKey, table eventResult, table pendingRewardSummary)
 		-- Opens the event result view and presents the tailored story outcome.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		_ManualExplorationRequestPollSupportLogic:SupportClearPresentationTimers(sessionKey)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.ClearPresentationTimers()
 		_HiddenBossAltarPresenterLogic:Hide()
-		view.EventLog.Entity.Enable = true
-		view.IsShowingEventResult = true
-		view.PendingEventRewardSummary = pendingRewardSummary
-		view.ActiveActivity = nil
-		local mapWindow = view:GetMapWindow()
+		c.EventLog.Entity.Enable = true
+		c.SetIsShowingEventResult(true)
+		c.SetPendingEventRewardSummary(pendingRewardSummary)
+		c.SetActiveActivity(nil)
+		local mapWindow = c.GetMapWindow()
 		if isvalid(mapWindow) then
 			mapWindow.Enable = true
 		end
-		view.ActivityRoot.Enable = false
-		view.EventRoot.Enable = true
+		c.ActivityRoot.Enable = false
+		c.EventRoot.Enable = true
 		local dto = _ManualExplorationActivityPresenterLogic:BuildEventResultView(eventResult)
-		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, view.EventTitle, view.EventLog)
-		view.EventContinueButton.Entity.Enable = true
-		view.EventContinueButton.Enable = true
-		view.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 62)
-		view.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(380, 96)
-		view.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.event.confirm")
-		if isvalid(view.EventPassButton) and isvalid(view.EventPassButton.Entity) then
-			view.EventPassButton.Entity.Enable = false
+		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, c.EventTitle, c.EventLog)
+		c.EventContinueButton.Entity.Enable = true
+		c.EventContinueButton.Enable = true
+		c.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 62)
+		c.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(380, 96)
+		c.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.event.confirm")
+		if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
+			c.EventPassButton.Entity.Enable = false
 		end
 		log("DE-EVENT RESULT_PRESENTATION eventId=" .. tostring(eventResult ~= nil and eventResult.eventId or ""))
 	end
@@ -113,21 +114,21 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean SupportDismissEventResult(string sessionKey)
 		-- Shared confirm/pass tail: closes the result view and hands the pending reward summary off.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return false end
-		view.IsShowingEventResult = false
-		view.EventRoot.Enable = false
-		if view.PendingEventRewardSummary ~= nil then
-			local pending = view.PendingEventRewardSummary
-			view.PendingEventRewardSummary = nil
+		local c = self:GetContext(sessionKey)
+		if c == nil then return false end
+		c.SetIsShowingEventResult(false)
+		c.EventRoot.Enable = false
+		local pending = c.GetPendingEventRewardSummary()
+		if pending ~= nil then
+			c.SetPendingEventRewardSummary(nil)
 			if not _ManualRewardSummaryHandoffLogic:DispatchImmediate(
 				pending, pending.sourceActionId or "") then
 				log_warning("DE-REWARD EVENT_RESULT_DISPATCH_FAILED action="
 					.. tostring(pending.sourceActionId or ""))
-				view:Render()
+				c.Render()
 			end
 		else
-			view:Render()
+			c.Render()
 		end
 		return true
 	end
@@ -135,44 +136,46 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportResolveEventChoice(string sessionKey, string choice)
 		-- Handles one event choice button: result dismissal first, then the command send.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		if view.EventRoot.Enable == false then
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		if c.EventRoot.Enable == false then
 			return
 		end
-		if view.IsShowingEventResult == true then
+		if c.GetIsShowingEventResult() == true then
 			self:SupportDismissEventResult(sessionKey)
 			return
 		end
-		if view.ActiveActivity ~= nil and view.ActiveActivity.isAltar == true then
+		local activeActivity = c.GetActiveActivity()
+		if activeActivity ~= nil and activeActivity.isAltar == true then
 			_HiddenBossAltarPresenterLogic:Submit(choice)
 			return
 		end
-		view.EventContinueButton.Entity.Enable = false
-		if isvalid(view.EventPassButton) and isvalid(view.EventPassButton.Entity) then
-			view.EventPassButton.Entity.Enable = false
+		c.EventContinueButton.Entity.Enable = false
+		if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
+			c.EventPassButton.Entity.Enable = false
 		end
-		view:SendCommand("EVENT_CHOICE", choice)
+		c.SendCommand("EVENT_CHOICE", choice)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportSetAutoReplayControlsEnabled(string sessionKey, boolean enabled)
 		-- Keeps map interaction locked while exposing only Next, Speed, and Settlement controls during replay.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		view:SetRunInteractionEnabled(false)
-		local controlsEnabled = enabled and view.AutoReplayActive and not view.AutoReplayWaitingForBattle
-		local hasTrace = view.AutoReplayTrace ~= nil and #view.AutoReplayTrace > 0
-		view.Action1Button.Enable = controlsEnabled and hasTrace
-		view.Action2Button.Enable = controlsEnabled and hasTrace
-		view.EscapeButton.Enable = controlsEnabled
-		if view.InventoryButton ~= nil then view.InventoryButton.Enable = false end
-		local action1Text = view.Action1Button.Entity.TextGUIRendererComponent
-		local action2Text = view.Action2Button.Entity.TextGUIRendererComponent
-		local escapeText = view.EscapeButton.Entity.TextGUIRendererComponent
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.SetRunInteractionEnabled(false)
+		local autoReplayTrace = c.GetAutoReplayTrace()
+		local controlsEnabled = enabled and c.GetAutoReplayActive() and not c.GetAutoReplayWaitingForBattle()
+		local hasTrace = autoReplayTrace ~= nil and #autoReplayTrace > 0
+		c.Action1Button.Enable = controlsEnabled and hasTrace
+		c.Action2Button.Enable = controlsEnabled and hasTrace
+		c.EscapeButton.Enable = controlsEnabled
+		if c.InventoryButton ~= nil then c.InventoryButton.Enable = false end
+		local action1Text = c.Action1Button.Entity.TextGUIRendererComponent
+		local action2Text = c.Action2Button.Entity.TextGUIRendererComponent
+		local escapeText = c.EscapeButton.Entity.TextGUIRendererComponent
 		if action1Text ~= nil then action1Text.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.002") end
 		if action2Text ~= nil then action2Text.Text = _PresentationCopyCatalogLogic:Text("ui.auto.064")
-			.. " " .. tostring(view.AutoReplaySpeed) .. "x" end
+			.. " " .. tostring(c.GetAutoReplaySpeed()) .. "x" end
 		if escapeText ~= nil then escapeText.Text = _PresentationCopyCatalogLogic:Text(
 			enabled and "ui.expedition.003" or "ui.manual.091") end
 	end
@@ -180,22 +183,23 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportStopAutoReplayTimer(string sessionKey)
 		-- Releases the automatic viewing clock before a battle or final settlement.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		if view.AutoReplayTimerId > 0 then
-			_TimerService:ClearTimer(view.AutoReplayTimerId)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		if c.GetAutoReplayTimerId() > 0 then
+			_TimerService:ClearTimer(c.GetAutoReplayTimerId())
 		end
-		view.AutoReplayTimerId = 0
+		c.SetAutoReplayTimerId(0)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportStartAutoReplayTimer(string sessionKey)
 		-- Advances persisted player-visible trace rows at the selected viewing speed without auto-finishing an empty replay.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
 		self:SupportStopAutoReplayTimer(sessionKey)
-		if not view.AutoReplayActive or view.AutoReplayWaitingForBattle
-			or view.AutoReplayTrace == nil or #view.AutoReplayTrace == 0 then
+		local autoReplayTrace = c.GetAutoReplayTrace()
+		if not c.GetAutoReplayActive() or c.GetAutoReplayWaitingForBattle()
+			or autoReplayTrace == nil or #autoReplayTrace == 0 then
 			return
 		end
 		local baseSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
@@ -203,11 +207,11 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 			log_error("DE-AUTO REPLAY_TIMER_BLOCKED interval=" .. tostring(baseSeconds))
 			return
 		end
-		local intervalSeconds = baseSeconds / math.max(1, view.AutoReplaySpeed)
-		view.AutoReplayTimerId = _TimerService:SetTimerRepeat(function()
-			_ManualExplorationRequestPollSupportLogic:SupportAdvanceAutoReplay(sessionKey)
-		end, intervalSeconds, intervalSeconds)
-		if view.AutoReplayTimerId == 0 then
+		local intervalSeconds = baseSeconds / math.max(1, c.GetAutoReplaySpeed())
+		c.SetAutoReplayTimerId(_TimerService:SetTimerRepeat(function()
+			c.AdvanceAutoReplay()
+		end, intervalSeconds, intervalSeconds))
+		if c.GetAutoReplayTimerId() == 0 then
 			log_error("DE-AUTO REPLAY_TIMER_FAILED interval=" .. tostring(intervalSeconds))
 		end
 	end
