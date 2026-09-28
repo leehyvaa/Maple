@@ -1,0 +1,240 @@
+@Logic
+script MonsterInfoTooltipPresenterLogic extends Logic
+	-- Fills the shared monster-info tooltip (Icon / Title / Grade / Level / Description children, the same
+	-- shape as the maintenance skill tooltip) for monster skills, drop items and boss stats. Used by the
+	-- dispatch dungeon preview and the in-dungeon boss card. Client-only presentation; reads catalogs only.
+
+	@ExecSpace("ClientOnly")
+	method string SkillIconRuid(string skillId)
+		-- Monster skills resolve through the shared skill visual catalog; empty when unknown.
+		local visual = _PresentationAssetCatalogLogic:GetSkillVisual(skillId or "")
+		return visual ~= nil and (visual.iconRuid or "") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Percent(integer bp)
+		-- Basis points to a player-facing percent with one decimal at most.
+		return _SkillDescriptionPresenterLogic:Num((bp or 0) / 100) .. "%"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GradeLine(string grade)
+		-- "Grade: <name>" using the maintenance tooltip template and the skill grade names.
+		local gradeName = _PresentationCopyCatalogLogic:Text("skill.grade." .. string.lower(grade or "common"))
+		return _SkillDescriptionPresenterLogic:Fill(_PresentationCopyCatalogLogic:Text("ui.maintenance.skill.grade"),
+			gradeName, "", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply(Entity tooltip, string iconRuid, string title, string grade, string level, string body)
+		-- Writes the five fields, measures the body and resizes the card before it is shown.
+		if not isvalid(tooltip) then return end
+		local icon = tooltip:GetChildByName("Icon")
+		if isvalid(icon) then
+			icon.Enable = (iconRuid or "") ~= ""
+			if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(iconRuid) end
+		end
+		local titleEntity, gradeEntity = tooltip:GetChildByName("Title"), tooltip:GetChildByName("Grade")
+		local levelEntity, bodyEntity = tooltip:GetChildByName("Level"), tooltip:GetChildByName("Description")
+		if not isvalid(titleEntity) or not isvalid(gradeEntity) or not isvalid(levelEntity) or not isvalid(bodyEntity) then return end
+		titleEntity.TextGUIRendererComponent.Text = title or ""
+		gradeEntity.TextGUIRendererComponent.Text = grade or ""
+		levelEntity.TextGUIRendererComponent.Text = level or ""
+		local text = bodyEntity.TextGUIRendererComponent
+		text.Text = body or ""
+		local height = math.max(48, text:GetPreferredHeight(text.Text, 436) + 8)
+		text.Entity.UITransformComponent.RectSize = Vector2(436, height)
+		tooltip.UITransformComponent.RectSize = Vector2(480, 180 + height)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show(Entity tooltip)
+		-- Brings the filled card to the front and places it next to the pointer.
+		if not isvalid(tooltip) then return end
+		_UILogic:SetSiblingIndex(tooltip.UITransformComponent, 1000000)
+		tooltip.Enable = true
+		self:Position(tooltip, _InputService:GetCursorPosition())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Position(Entity tooltip, Vector2 screenPoint)
+		-- Down/right of the pointer in parent-local space; flip and clamp at the viewport edges.
+		if not isvalid(tooltip) or not tooltip.Enable or not isvalid(tooltip.Parent) then return end
+		local parent = tooltip.Parent.UITransformComponent
+		local point = _UILogic:ScreenToLocalUIPosition(screenPoint, parent)
+		local lower = _UILogic:ScreenToLocalUIPosition(Vector2.zero, parent)
+		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
+		local transform = tooltip.UITransformComponent
+		local size = transform.RectSize
+		local scale = math.max(0.1, math.min(1, (upper.x - lower.x - 24) / size.x, (upper.y - lower.y - 24) / size.y))
+		transform.UIScale = Vector3(scale, scale, 1)
+		local width, height = size.x * scale, size.y * scale
+		local x, y = point.x + 18, point.y - 22
+		if x + width > upper.x - 12 then x = point.x - width - 18 end
+		if y - height < lower.y + 12 then y = point.y + height + 22 end
+		x = math.max(lower.x + 12, math.min(x, upper.x - width - 12))
+		y = math.max(lower.y + height + 12, math.min(y, upper.y - 12))
+		transform.anchoredPosition = Vector2(x, y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide(Entity tooltip)
+		-- Hides the card; callers keep their own hover state.
+		if isvalid(tooltip) then tooltip.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSkill(Entity tooltip, string skillId, string note)
+		-- Monster skill: grade, active/passive line and the Lv1 description, plus an optional usage note.
+		local rule = _MonsterSkillCatalogLogic:Get(skillId or "")
+		if rule == nil then
+			self:Hide(tooltip)
+			return
+		end
+		local kindKey = rule.kind == "PASSIVE" and "ui.monster_info.kind_passive" or "ui.monster_info.kind_active"
+		local body = rule.description or ""
+		if (note or "") ~= "" then body = body .. "\n\n" .. note end
+		self:Apply(tooltip, self:SkillIconRuid(skillId), _SkillDescriptionPresenterLogic:ColorizeName(rule.name, rule.grade),
+			self:GradeLine(rule.grade), _PresentationCopyCatalogLogic:Text(kindKey), body)
+		self:Show(tooltip)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowRandomSkill(Entity tooltip, table extraSkill)
+		-- The normal boss's run-rolled extra skill: only its grade and the phase-two rule are known.
+		local grade = extraSkill ~= nil and (extraSkill.grade or "") or ""
+		local gradeName = _PresentationCopyCatalogLogic:Text("skill.grade." .. string.lower(grade ~= "" and grade or "common"))
+		local body = _SkillDescriptionPresenterLogic:Fill(_PresentationCopyCatalogLogic:Text("ui.monster_info.random_skill_body"),
+			gradeName, self:Percent(extraSkill ~= nil and (extraSkill.phaseTwoHpBp or 0) or 0), "")
+		self:Apply(tooltip, "", _PresentationCopyCatalogLogic:Text("ui.monster_info.random_skill_title"),
+			self:GradeLine(grade), _PresentationCopyCatalogLogic:Text("ui.monster_info.kind_active"), body)
+		self:Show(tooltip)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ItemKindLabel(string kind)
+		-- Drop kinds shown in the preview; anything unexpected reads as a generic item.
+		local keys = { SKILL_STONE = "skill_stone", MATERIAL = "material", CONSUMABLE = "consumable", EQUIPMENT = "equipment" }
+		return _PresentationCopyCatalogLogic:Text("ui.monster_info.kind." .. (keys[kind or ""] or "other"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ResolveItem(table catalog, table item)
+		-- Name / icon / description of one preview drop row (also used to paint the row itself).
+		local name = _GrowthItemCatalogLogic:ItemName(catalog, item.templateId or "")
+		local ruid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, item.templateId or "")
+		local body = _GrowthItemCatalogLogic:ItemDescription(catalog, item.templateId or "")
+		if item.mystery == true then
+			name = _PresentationCopyCatalogLogic:Text("ui.monster_info.random_stone_name")
+			body = _SkillDescriptionPresenterLogic:Fill(_PresentationCopyCatalogLogic:Text("ui.monster_info.random_stone_body"),
+				self:Percent(item.stoneChanceBp or 0), "", "")
+		elseif item.kind == "EQUIPMENT" then
+			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(item.templateId)
+			ruid = visual ~= nil and visual.iconImageRuid or ""
+			name = _PresentationCopyCatalogLogic:ContentText("equipment", item.templateId, item.displayName or item.templateId)
+		elseif item.kind == "SKILL_STONE" then
+			local skillId = string.gsub(item.templateId or "", "^skill_stone%.", "")
+			local skill = _MonsterSkillCatalogLogic:Get(skillId)
+			if skill ~= nil then
+				name = name .. " · " .. skill.name
+				if (ruid or "") == "" then ruid = self:SkillIconRuid(skillId) end
+				body = body .. "\n\n" .. _SkillDescriptionPresenterLogic:Fill(
+					_PresentationCopyCatalogLogic:Text("ui.monster_info.stone_teaches"),
+					_SkillDescriptionPresenterLogic:ColorizeName(skill.name, skill.grade), "", "")
+					.. "\n" .. (skill.description or "")
+			end
+		end
+		return { name = name, iconRuid = ruid or "", body = body }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowItem(Entity tooltip, table catalog, table item)
+		-- Drop item card: name, kind and description (skill stones add the skill they teach).
+		if item == nil then
+			self:Hide(tooltip)
+			return
+		end
+		local resolved = self:ResolveItem(catalog, item)
+		self:Apply(tooltip, resolved.iconRuid, resolved.name, self:ItemKindLabel(item.kind), "", resolved.body)
+		self:Show(tooltip)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ElementList(table elements)
+		-- Theme element ids (FIRE / ICE / WIND / EARTH) to their display names, or the "none" label.
+		local names = {}
+		for _, element in ipairs(elements or {}) do
+			if (element or "") ~= "" then
+				table.insert(names, _SkillDescriptionPresenterLogic:ElementLabel(string.lower(element)))
+			end
+		end
+		if #names < 1 then return _PresentationCopyCatalogLogic:Text("ui.monster_info.boss.element_none") end
+		return table.concat(names, ", ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BossStatsText(table detail, integer hp, integer maxHp)
+		-- Multi-line boss stat block from the SPAWN cue's public detail (values as fielded this battle).
+		if detail == nil then return "" end
+		local copy = function(key, a, b)
+			return _SkillDescriptionPresenterLogic:Fill(_PresentationCopyCatalogLogic:Text("ui.monster_info.boss." .. key),
+				a, b, "")
+		end
+		local lines = {
+			copy("line_hp", tostring(math.max(0, hp or 0)), tostring(math.max(0, maxHp or 0))),
+			copy("line_attack", tostring(detail.attack or 0), tostring(detail.magic or 0)),
+			copy("line_guard", tostring(detail.defense or 0), tostring(detail.resist or 0)),
+			copy("line_reduction", self:Percent(detail.physicalReductionBp), self:Percent(detail.magicReductionBp)),
+			copy("line_dodge", self:Percent(detail.dodgeBp), ""),
+			copy("line_element", self:ElementList({ detail.attackElement }), self:ElementList(detail.weakElements)),
+		}
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BossRoleLabel(string encounterKind)
+		-- Normal / hidden / dimensional boss label for the boss card.
+		local keys = { HIDDEN_BOSS = "hidden_boss", DIMENSIONAL_BOSS = "dimensional_boss" }
+		return _PresentationCopyCatalogLogic:Text("ui.monster_info.boss.role." .. (keys[encounterKind or ""] or "boss"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PhaseTwoNote(integer phaseTwoHpBp)
+		-- Usage note for the phase-two extra skill.
+		return _SkillDescriptionPresenterLogic:Fill(_PresentationCopyCatalogLogic:Text("ui.monster_info.phase_two_note"),
+			self:Percent(phaseTwoHpBp), "", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintSkillSlot(Entity slot, string skillId, boolean mystery)
+		-- One skill icon slot: the skill icon, or the "?" mark for the random extra skill.
+		if not isvalid(slot) then return end
+		local icon = slot:GetChildByName("Icon")
+		local mark = slot:GetChildByName("Mark")
+		local ruid = mystery and "" or self:SkillIconRuid(skillId)
+		if isvalid(icon) then
+			icon.Enable = ruid ~= ""
+			if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		end
+		if isvalid(mark) then
+			mark.Enable = mystery == true
+			mark.TextGUIRendererComponent.Text = mystery and _PresentationCopyCatalogLogic:Text("ui.monster_info.random_mark") or ""
+		end
+		slot.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintSkillRow(Entity row, table skillIds, boolean withMystery)
+		-- Six-slot icon row: the given skills, then one "?" slot when requested; unused slots hide.
+		if not isvalid(row) then return end
+		for index = 1, 6 do
+			local slot = row:GetChildByName("Slot" .. tostring(index))
+			local mystery = skillIds[index] == nil and withMystery == true and index == #skillIds + 1
+			if isvalid(slot) then
+				if skillIds[index] ~= nil or mystery then self:PaintSkillSlot(slot, skillIds[index] or "", mystery)
+				else slot.Enable = false end
+			end
+		end
+	end
+
+end
