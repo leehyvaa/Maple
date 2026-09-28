@@ -159,22 +159,8 @@ script ExplorationBattleReplayPersistenceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Acknowledge(table data, PlayerRunStateComponent runState, string battleId, string clientActionId)
-		-- Acknowledgement only releases presentation; HP, loot and the battle result are already committed.
-		local run = data.run
-		if run.pendingBattle == nil then
-			if run.lastAcknowledgedBattleId == battleId and battleId ~= "" then
-				return runState:Success(run, data.version, false)
-			end
-			return runState:Failure("BATTLE_REPLAY_NOT_PENDING", data.version)
-		end
-		if run.pendingBattle.battleId ~= battleId then
-			return runState:Failure("BATTLE_REPLAY_ID_MISMATCH", data.version)
-		end
-		run.lastAcknowledgedBattleId = battleId
-		run.pendingBattle = nil
-		return _PlayerRunStateSupportLogic:SupportBuildManualCommandResult(data, runState,
-			{ stopReason = run.manual ~= nil and (run.manual.stopReason or "NONE") or "NONE" }, nil,
-			"ACK_BATTLE_REPLAY", clientActionId)
+		-- Compatibility surface; run-state support owns the acknowledgement.
+		return _PlayerRunStateSupportLogic:SupportAcknowledgeBattleReplay(data, runState, battleId, clientActionId)
 	end
 
 end

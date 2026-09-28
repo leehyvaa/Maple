@@ -27,7 +27,7 @@ script PlayerRunStateSupportLogic extends Logic
 			return runState:Failure("VERSION_CONFLICT", data.version)
 		end
 		if command == "ACK_BATTLE_REPLAY" then
-			return _ExplorationBattleReplayPersistenceLogic:Acknowledge(data, runState, argument, clientActionId)
+			return self:SupportAcknowledgeBattleReplay(data, runState, argument, clientActionId)
 		end
 		if data.run.pendingBattle ~= nil then
 			return runState:Failure("BATTLE_REPLAY_PENDING", data.version)
@@ -155,6 +155,26 @@ script PlayerRunStateSupportLogic extends Logic
 		applied = replayResult.applied
 		self:SupportFinalizeManualCommandSettlement(data, applied, bpFull)
 		return self:SupportBuildManualCommandResult(data, runState, applied, replay, command, clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAcknowledgeBattleReplay(table data, PlayerRunStateComponent runState, string battleId, string clientActionId)
+		-- Acknowledgement only releases presentation; HP, loot and the battle result are already committed.
+		local run = data.run
+		if run.pendingBattle == nil then
+			if run.lastAcknowledgedBattleId == battleId and battleId ~= "" then
+				return runState:Success(run, data.version, false)
+			end
+			return runState:Failure("BATTLE_REPLAY_NOT_PENDING", data.version)
+		end
+		if run.pendingBattle.battleId ~= battleId then
+			return runState:Failure("BATTLE_REPLAY_ID_MISMATCH", data.version)
+		end
+		run.lastAcknowledgedBattleId = battleId
+		run.pendingBattle = nil
+		return self:SupportBuildManualCommandResult(data, runState,
+			{ stopReason = run.manual ~= nil and (run.manual.stopReason or "NONE") or "NONE" }, nil,
+			"ACK_BATTLE_REPLAY", clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -101,7 +101,7 @@ class _ManualReplayRetentionBacklogBase(unittest.TestCase):
             "SnapshotGenerations", "AcknowledgeSaved", "BuildByteReport", "SaveAtomicKeysAndWait",
             "RunSerializedSave", "CanUseSingleKeyBatch", "PrepareInlineCheckpoints",
             "IncludeBufferedExploration", "GetDirtyKeys", "ConfirmExplorationPreparation",
-            "GetAtomicOwnerWriteWitness", "CollectWritePayloads", "WriteAtomicKeysAndWait"})
+            "GetAtomicOwnerWriteWitness", "CollectWritePayloads", "PrepareResourcesForPersistence", "WriteAtomicKeysAndWait"})
         selections["PlayerDBManagerComponent"] = {
             "MarkDomainsDirty", "SaveDomainsAtomicAndWait", "BlockUnsafeSaves"}
         selections["LiveOpsJournalStorageLogic"] = {"Balances", "Prepare", "Write"}

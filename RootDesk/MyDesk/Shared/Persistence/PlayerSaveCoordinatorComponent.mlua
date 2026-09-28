@@ -100,7 +100,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		if player == nil then return end
 		local manual = fenced.manual
 		if manual ~= nil and manual.changed == true and manual.runId ~= nil and manual.runId ~= "" then
-			local result = _ExplorationSettlementApplicationLogic:ClaimManual(self.Entity, player.ProfileCode,
+			local result = _PersistenceHooksLogic:ClaimFencedManual(self.Entity, player.ProfileCode,
 				manual.runId, manual.version or 0, "leave-settle:" .. manual.runId)
 			if not result.ok then
 				log_warning("DE-EPHEMERAL LEAVE_MANUAL_SETTLEMENT_DEFERRED run=" .. tostring(manual.runId)
@@ -110,7 +110,7 @@ script PlayerSaveCoordinatorComponent extends Component
 			end
 		end
 		for _, item in ipairs(fenced.auto ~= nil and (fenced.auto.fenced or {}) or {}) do
-			local result = _ExplorationSettlementApplicationLogic:ClaimAuto(self.Entity, item.squadId, item.jobId,
+			local result = _PersistenceHooksLogic:ClaimFencedAuto(self.Entity, item.squadId, item.jobId,
 				"leave-settle:" .. item.jobId)
 			if not result.ok then
 				log_warning("DE-EPHEMERAL LEAVE_AUTO_SETTLEMENT_DEFERRED run=" .. tostring(item.jobId)
@@ -237,6 +237,21 @@ script PlayerSaveCoordinatorComponent extends Component
 			self._T.liveOpsBalances = {}
 		end
 		self._T.accountLayout = self._T.accountLayout or { bundles = {}, confirmed = {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PrepareResourcesForPersistence()
+		-- Final resource-ledger normalization before a write that includes Resources. The run and
+		-- pending-job payloads supply the ledger pins, so the resource aggregate never reads its peers.
+		---@type PlayerResourceComponent
+		local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+		if resources == nil then return end
+		---@type PlayerRunStateComponent
+		local activeRun = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		---@type PendingJobComponent
+		local pendingJobs = self.Entity:GetComponent("script.PendingJobComponent")
+		resources:PrepareForPersistence(activeRun ~= nil and activeRun:GetData() or nil,
+			pendingJobs ~= nil and pendingJobs:GetData() or nil)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -468,10 +483,7 @@ script PlayerSaveCoordinatorComponent extends Component
 			end
 		end
 		if resourcesIncluded then
-			local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
-			if resources ~= nil then
-				resources:PrepareForPersistence()
-			end
+			self:PrepareResourcesForPersistence()
 		end
 		local collectionObservation = nil
 		pcall(function() collectionObservation = _DiagnosticLogLogic:BeginStorageObservation("PAYLOAD_COLLECTION", "Activity", nil, 0, reason, 1) end)
@@ -605,7 +617,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		self:AcknowledgeSaved(logicalSuccess, savedGenerations)
 		self:ConfirmExplorationPreparation(inlinePreparation, logicalSuccess, savedGenerations)
 		self._T.liveOpsBalances=journal.balances
-		pcall(function() _OperatorPlayerDirectoryLogic:NoteAccountChanged(self.Entity) end)
+		pcall(function() _PersistenceHooksLogic:NoteAccountChanged(self.Entity) end)
 		log("DE-PH3 ATOMIC_SAVE_OK reason="
 			.. reason
 			.. " keys="
@@ -635,8 +647,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		if #keys>0 then
 			for _,key in ipairs(keys) do
 				if key==_PersistenceDomainRegistryLogic.ResourcesKey then
-					local resources=self.Entity:GetComponent("script.PlayerResourceComponent")
-					if resources~=nil then resources:PrepareForPersistence() end
+					self:PrepareResourcesForPersistence()
 				end
 			end
 			local journal = _LiveOpsJournalStorageLogic ~= nil

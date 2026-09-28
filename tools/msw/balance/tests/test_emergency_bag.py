@@ -101,7 +101,7 @@ class EmergencyBagTests(unittest.TestCase):
     def test_command_owner_version_duplicate_and_encoded_order(self):
         support = self.h.load_class('PlayerRunStateSupportLogic', {
             'SupportApplyManualCommand', 'SupportRecoverPendingRivalBattle',
-            'SupportBuildManualCommandResult'})
+            'SupportBuildManualCommandResult', 'SupportAcknowledgeBattleReplay'})
         data = self.t({'version': 7, 'state': 'ACTIVE_WAITING_INPUT',
             'run': {'ownerProfileCode': 'owner', 'runId': 'bag-run', 'version': 7}})
         data['run']['manual'] = self.manual

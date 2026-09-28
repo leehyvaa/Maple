@@ -1058,8 +1058,7 @@ script PlayerRunStateComponent extends Component
 				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
 				else self:ReplaceData(data) end
 				if ephemeralRunId == "" and (tickChanged or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual)) then
-					local coordinator = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
-					if coordinator ~= nil then coordinator:MarkDomainDirty(_PersistenceDomainRegistryLogic.ActiveRunKey) end
+					_PersistenceHooksLogic:MarkDomainDirty(self.Entity, _PersistenceDomainRegistryLogic.ActiveRunKey)
 				end
 				log("DE-BOSS SERVER_CLOCK elapsed=" .. tostring(manual.elapsedTicks or 0)
 					.. " subMs=" .. tostring(advanced.subTickMs or 0))

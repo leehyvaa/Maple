@@ -26,15 +26,14 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CollectLedgerPinSet(table data)
+	method table CollectLedgerPinSet(table data, table activeRunData, table pendingJobsData)
 		-- Builds the owner-derived pin set: receipts still referenced by an active run or a
 		-- pending job (refundable energy spends) plus every trusted-entitlement receipt (never
-		-- double-grant). Pinned receipts are never evicted by count or byte trim.
+		-- double-grant). Pinned receipts are never evicted by count or byte trim. The caller passes
+		-- the run and pending-job payloads so this aggregate never names its peer aggregates.
 		local pinSet = {}
-		---@type PlayerRunStateComponent
-		local activeRun = self.Entity:GetComponent("script.PlayerRunStateComponent")
-		if activeRun ~= nil then
-			local wrapped = activeRun:GetData()
+		if activeRunData ~= nil then
+			local wrapped = activeRunData
 			local run = type(wrapped) == "table" and wrapped.run or nil
 			-- PlayerRunStateComponent:GetData() returns the whole persisted wrapper; the active run
 			-- lives under .run and its refundable charge under .run.entryChargeOperationId, with the
@@ -50,10 +49,8 @@ script PlayerResourceComponent extends Component
 				if type(runCharge) == "string" and runCharge ~= "" then pinSet[runCharge] = true end
 			end
 		end
-		---@type PendingJobComponent
-		local pendingJobs = self.Entity:GetComponent("script.PendingJobComponent")
-		if pendingJobs ~= nil then
-			local jobs = pendingJobs:GetData()
+		if pendingJobsData ~= nil then
+			local jobs = pendingJobsData
 			if type(jobs) == "table" and type(jobs.jobs) == "table" then
 				for _, job in pairs(jobs.jobs) do
 					local energyOp = type(job) == "table" and job.entryEnergyOperationId or nil
@@ -76,7 +73,7 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PrepareForPersistence()
+	method table PrepareForPersistence(table activeRunData, table pendingJobsData)
 		-- Final defense: normalizes the resource ledger with owner-derived pins and enforces the
 		-- byte watermark before any save that includes the Resources domain. Pinned receipts
 		-- (active run charge, pending job energy, trusted entitlement) are never evicted.
@@ -84,7 +81,7 @@ script PlayerResourceComponent extends Component
 		if data == nil or type(data.appliedOps) ~= "table" then
 			return { ok = true, changed = false }
 		end
-		local pinSet = self:CollectLedgerPinSet(data)
+		local pinSet = self:CollectLedgerPinSet(data, activeRunData, pendingJobsData)
 		local ledgerResult = _PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data, pinSet)
 		local financialTrims = _PlayerResourceSupportLogic:SupportNormalizeFinancialLedger(data)
 		local warnBytes = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ResourcesKey)
@@ -135,12 +132,12 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table MigrateToCurrent()
+	method table MigrateToCurrent(table activeRunData, table pendingJobsData)
 		-- Delegates MigrateToCurrent while this class preserves its public compatibility boundary.
 		-- Owner-derived pins are passed so the login-time v3→v4 migration never evicts receipts
 		-- that an active run or pending job still references for refund/retry safety.
 		local data = self:CreateWorkingCopy()
-		local pinSet = self:CollectLedgerPinSet(data)
+		local pinSet = self:CollectLedgerPinSet(data, activeRunData, pendingJobsData)
 		local result = _PlayerResourceMigrationSupportLogic:SupportMigrateToCurrent(data, pinSet)
 		self:ApplySupportPayload(result)
 		return result

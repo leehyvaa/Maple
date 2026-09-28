@@ -999,7 +999,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             "CanUseSingleKeyBatch", "IncludeBufferedExploration", "MarkDomainsDirty", "MarkDomainDirty",
             "IsDirty", "GetStorageKeys", "GetDirtyKeys", "SnapshotGenerations", "AcknowledgeSaved",
             "BuildByteReport", "PrepareInlineCheckpoints", "ConfirmExplorationPreparation",
-            "CollectWritePayloads",
+            "CollectWritePayloads", "PrepareResourcesForPersistence",
         })
 
         self.h.load_class("PersistenceUnitOfWorkLogic", {
@@ -1149,7 +1149,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
     def test_takeover_response_lost_causes_coordinator_uncertainty_lockout(self):
         # T-F3: Native transact actually succeeded in storage backend, but returned timeout 1000004 / response lost
         coord = self.h.load_class("PlayerSaveCoordinatorComponent", {
-            "WriteAtomicKeysAndWait", "CollectWritePayloads", "BuildByteReport", "SnapshotGenerations",
+            "WriteAtomicKeysAndWait", "CollectWritePayloads", "PrepareResourcesForPersistence", "BuildByteReport", "SnapshotGenerations",
             "CanUseSingleKeyBatch", "PrepareInlineCheckpoints", "AcknowledgeSaved", "ConfirmExplorationPreparation",
             "IsDirty", "GetStorageKeys",
         })
@@ -1397,7 +1397,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         # 7.4: 5m periodic autosave with real codec decoding never leaks the RAM-only runtime
         coord = self.h.load_class("PlayerSaveCoordinatorComponent", {
             "SaveDirtySerialized", "WriteAtomicKeysAndWait",
-            "CollectWritePayloads", "BuildByteReport", "SnapshotGenerations", "AcknowledgeSaved",
+            "CollectWritePayloads", "PrepareResourcesForPersistence", "BuildByteReport", "SnapshotGenerations", "AcknowledgeSaved",
             "ConfirmExplorationPreparation", "PrepareInlineCheckpoints", "IncludeBufferedExploration",
             "CanUseSingleKeyBatch", "IsDirty", "GetStorageKeys", "GetDirtyKeys", "Initialize",
             "BufferExplorationEnabled", "MarkDomainDirty",

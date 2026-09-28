@@ -11,7 +11,7 @@ from lupa.lua54 import LuaRuntime, lua_type
 ROOT = Path(__file__).resolve().parents[2]
 
 # Composition roots whose Install<Service>Ports methods wire lower services (dependency-cycle plan P5).
-COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic',)
+COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositionLogic')
 # Port registration methods are wiring, not behavior: loaded even when a test selects a method subset.
 _PORT_REGISTRATION = re.compile(r'^Register\w*Port$')
 _COMPOSITION_TEXT = {}
@@ -350,6 +350,8 @@ def create_harness():
         load_class(path.stem)
     load_class('PaidCrystalLedgerLogic', {'IsCount', 'NewLedger', 'ValidateReceipt', 'AddReceipt', 'CheckReceipt'})
     load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader', 'ProjectClinicQuotes'})
+    # Aggregates, the save coordinator and the DB manager reach the layers above only through this hub.
+    load_class('PersistenceHooksLogic')
 
     from types import SimpleNamespace
     return SimpleNamespace(lua=lua, classes=classes, load_class=load_class, compiled=lambda: compiled)

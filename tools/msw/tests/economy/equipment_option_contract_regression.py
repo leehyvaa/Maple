@@ -644,7 +644,7 @@ class EquipmentOptionContract(unittest.TestCase):
             _CombatSpatialCatalogLogic = {GetWeaponRuleForTemplate=function() return nil end,
                 GetInteger=function() return 100 end}
             _SkillProjectionDomainLogic = {NormalizeSkillStoneStackables=function() return false end}
-            _ResourceLedgerSupportLogic = {ReportMisfiledBalances=function() end}
+            _ResourceLedgerDomainLogic = {ReportMisfiledBalances=function() end}
             local inventory = _PlayerInventoryComponent
             inventory.BuildDefaultStackables = function() return {schemaVersion=1} end
             local current = catalog:BuildInventoryItem("saved-sword", "wp_rust_sword", false)

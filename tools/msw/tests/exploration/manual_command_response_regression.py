@@ -33,7 +33,8 @@ class ManualCommandResponseRegression(unittest.TestCase):
             "PrepareEphemeralRuntime", "PublishEphemeralRuntime", "GetEphemeralRuntimeData",
             "CreateEphemeralRuntimeWorkingCopy", "ReplaceEphemeralRuntimeData", "GetAuthoritativeRunData",
         })
-        cls.h.load_class("PlayerRunStateSupportLogic", {"SupportApplyManualCommand", "SupportBuildManualCommandResult"})
+        cls.h.load_class("PlayerRunStateSupportLogic", {"SupportApplyManualCommand", "SupportBuildManualCommandResult",
+            "SupportAcknowledgeBattleReplay"})
         cls.lua.execute('actualApplyManualCommand = _PlayerRunStateSupportLogic.SupportApplyManualCommand')
         cls.h.load_class("PlayerRunStateClientProjectionSupportLogic")
         # Live checkpoint/bag fixtures share this harness and also exercise the

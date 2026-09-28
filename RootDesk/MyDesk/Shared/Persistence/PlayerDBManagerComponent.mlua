@@ -705,19 +705,19 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table BuildFirstLoginPayloads(string ownerProfileCode)
 		-- Requests account defaults without owning gameplay schema or starter roster rules.
-		return _AccountInitializationLogic:BuildFirstLoginPayloads(self.Entity, ownerProfileCode)
+		return _PersistenceHooksLogic:BuildFirstLoginPayloads(self.Entity, ownerProfileCode)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildExpansionPayloads()
 		-- Requests defaults for domains absent from older accounts.
-		return _AccountInitializationLogic:BuildExpansionPayloads(self.Entity)
+		return _PersistenceHooksLogic:BuildExpansionPayloads(self.Entity)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table MigrateDomainPayloads(table payloads, table batch)
 		-- Stages the application migration result through the same validated bootstrap write batch.
-		local result = _AccountMigrationLogic:MigrateDomainPayloads(self.Entity, payloads)
+		local result = _PersistenceHooksLogic:MigrateDomainPayloads(self.Entity, payloads)
 		if not result.ok or result.changedCount == 0 then return result end
 		local encoded = _PersistenceDomainRegistryLogic:EncodePayloads(result.values, result.keys)
 		if not encoded.ok then

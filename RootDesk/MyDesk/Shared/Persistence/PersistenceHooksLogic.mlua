@@ -1,0 +1,99 @@
+@Logic
+script PersistenceHooksLogic extends Logic
+
+	-- Lowest persistence port hub (dependency-cycle plan 2026-09-27 P6). Aggregates, the save
+	-- coordinator and the DB manager call these methods instead of naming the components and
+	-- applications above them. PersistenceCompositionLogic plugs every port once at world start.
+	property any DomainDirtyPort = nil
+	property any FirstLoginPayloadsPort = nil
+	property any ExpansionPayloadsPort = nil
+	property any MigrateDomainPayloadsPort = nil
+	property any ClaimFencedManualPort = nil
+	property any ClaimFencedAutoPort = nil
+	property any AccountChangedPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterDomainDirtyPort(any callback)
+		self.DomainDirtyPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterFirstLoginPayloadsPort(any callback)
+		self.FirstLoginPayloadsPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterExpansionPayloadsPort(any callback)
+		self.ExpansionPayloadsPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMigrateDomainPayloadsPort(any callback)
+		self.MigrateDomainPayloadsPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterClaimFencedManualPort(any callback)
+		self.ClaimFencedManualPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterClaimFencedAutoPort(any callback)
+		self.ClaimFencedAutoPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterAccountChangedPort(any callback)
+		self.AccountChangedPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkDomainDirty(Entity owner, string key)
+		-- An aggregate advanced its payload; the save coordinator bumps the domain generation.
+		local port = self.DomainDirtyPort
+		port(owner, key)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildFirstLoginPayloads(Entity owner, string ownerProfileCode)
+		-- Account defaults for a brand-new profile, owned by the account initialization application.
+		local port = self.FirstLoginPayloadsPort
+		return port(owner, ownerProfileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildExpansionPayloads(Entity owner)
+		-- Defaults for domains absent from an older account.
+		local port = self.ExpansionPayloadsPort
+		return port(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateDomainPayloads(Entity owner, table payloads)
+		-- Login-time schema migration owned by the account migration application.
+		local port = self.MigrateDomainPayloadsPort
+		return port(owner, payloads)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimFencedManual(Entity owner, string ownerProfileCode, string runId, integer version, string requestId)
+		-- Settles a manual run fenced on leave through the exploration settlement application.
+		local port = self.ClaimFencedManualPort
+		return port(owner, ownerProfileCode, runId, version, requestId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimFencedAuto(Entity owner, string squadId, string jobId, string requestId)
+		-- Settles an auto run fenced on leave through the exploration settlement application.
+		local port = self.ClaimFencedAutoPort
+		return port(owner, squadId, jobId, requestId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NoteAccountChanged(Entity owner)
+		-- Tells the operator player directory that a committed account write changed its summary.
+		local port = self.AccountChangedPort
+		port(owner)
+	end
+
+end

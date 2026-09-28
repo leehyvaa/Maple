@@ -154,7 +154,7 @@ script OperatorCommandLogic extends Logic
 				return self:ExecuteIntroReplay(self:FindOwner(forUserId))
 			end
 			self.ServerHandlers.INVASION_NEXT = function(tokens, forUserId)
-				return _ExplorationTestOverrideLogic:ArmInvasion(self:FindOwner(forUserId))
+				return self:ExecuteInvasionNext(self:FindOwner(forUserId))
 			end
 			self.ServerHandlers.LEAGUE_TICKET_RECHARGE = function(tokens, forUserId)
 				return self:ExecuteLeagueTicketRecharge(self:FindOwner(forUserId), tokens)
@@ -370,6 +370,30 @@ script OperatorCommandLogic extends Logic
 		changed.report = { profileCode = subject, role = role, approvalPending = changed.approvalPending == true,
 			securityAdminCount = changed.securityAdminCount or 0, revision = changed.revision or 0 }
 		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExecuteInvasionNext(Entity owner)
+		-- Persists one Maker-only reservation; repeated commands do not stack charges.
+		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
+		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if resources == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not work.ok then return { ok = false, code = work.code } end
+		local data = resources:CreateWorkingCopy()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		if data.nextExplorationInvasion ~= true then
+			data.nextExplorationInvasion = true
+			data.dataVersion = (data.dataVersion or 0) + 1
+			resources:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
+		end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "INVASION_NEXT" })
+		if not committed.ok then return { ok = false, code = committed.code } end
+		log("DE-INVASION TEST_ARMED remaining=1")
+		return { ok = true, code = "OK", remaining = 1 }
 	end
 
 end

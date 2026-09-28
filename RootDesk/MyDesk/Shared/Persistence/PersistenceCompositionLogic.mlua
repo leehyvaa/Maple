@@ -1,0 +1,40 @@
+@Logic
+script PersistenceCompositionLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Composition root of player persistence (dependency-cycle plan 2026-09-27 P6).
+		-- PersistenceHooksLogic is the lowest persistence service; aggregates, the save coordinator and
+		-- the DB manager call only its ports. This root is the one place that knows the components and
+		-- applications behind them, and nothing calls it.
+		self:InstallPersistenceHooksLogicPorts()
+		log("DE-PERSIST PORTS_WIRED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallPersistenceHooksLogicPorts()
+		_PersistenceHooksLogic:RegisterDomainDirtyPort(function(owner, key)
+			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			if save ~= nil then save:MarkDomainDirty(key) end
+		end)
+		_PersistenceHooksLogic:RegisterFirstLoginPayloadsPort(function(owner, ownerProfileCode)
+			return _AccountInitializationLogic:BuildFirstLoginPayloads(owner, ownerProfileCode)
+		end)
+		_PersistenceHooksLogic:RegisterExpansionPayloadsPort(function(owner)
+			return _AccountInitializationLogic:BuildExpansionPayloads(owner)
+		end)
+		_PersistenceHooksLogic:RegisterMigrateDomainPayloadsPort(function(owner, payloads)
+			return _AccountMigrationLogic:MigrateDomainPayloads(owner, payloads)
+		end)
+		_PersistenceHooksLogic:RegisterClaimFencedManualPort(function(owner, ownerProfileCode, runId, version, requestId)
+			return _ExplorationSettlementApplicationLogic:ClaimManual(owner, ownerProfileCode, runId, version, requestId)
+		end)
+		_PersistenceHooksLogic:RegisterClaimFencedAutoPort(function(owner, squadId, jobId, requestId)
+			return _ExplorationSettlementApplicationLogic:ClaimAuto(owner, squadId, jobId, requestId)
+		end)
+		_PersistenceHooksLogic:RegisterAccountChangedPort(function(owner)
+			_OperatorPlayerDirectoryLogic:NoteAccountChanged(owner)
+		end)
+	end
+
+end
