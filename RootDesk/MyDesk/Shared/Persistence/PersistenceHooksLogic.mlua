@@ -11,6 +11,18 @@ script PersistenceHooksLogic extends Logic
 	property any ClaimFencedManualPort = nil
 	property any ClaimFencedAutoPort = nil
 	property any AccountChangedPort = nil
+	property any SaveCoordinatorStatePort = nil
+	property any SetAccountLayoutPort = nil
+	property any InitializeSaveGenerationsPort = nil
+	property any BuildByteReportPort = nil
+	property any SaveEveryDomainAtomicPort = nil
+	property any SaveAtomicKeysPort = nil
+	property any SaveDirtyPort = nil
+	property any SaveDirtySerializedPort = nil
+	property any MarkDomainsDirtyPort = nil
+	property any IsAnyDomainDirtyPort = nil
+	property any SavePaidCrystalPort = nil
+	property any SaveOperatorReceiptPort = nil
 
 	@ExecSpace("ServerOnly")
 	method void RegisterDomainDirtyPort(any callback)
@@ -45,6 +57,66 @@ script PersistenceHooksLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RegisterAccountChangedPort(any callback)
 		self.AccountChangedPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSaveCoordinatorStatePort(any callback)
+		self.SaveCoordinatorStatePort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSetAccountLayoutPort(any callback)
+		self.SetAccountLayoutPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterInitializeSaveGenerationsPort(any callback)
+		self.InitializeSaveGenerationsPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterBuildByteReportPort(any callback)
+		self.BuildByteReportPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSaveEveryDomainAtomicPort(any callback)
+		self.SaveEveryDomainAtomicPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSaveAtomicKeysPort(any callback)
+		self.SaveAtomicKeysPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSaveDirtyPort(any callback)
+		self.SaveDirtyPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSaveDirtySerializedPort(any callback)
+		self.SaveDirtySerializedPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMarkDomainsDirtyPort(any callback)
+		self.MarkDomainsDirtyPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterIsAnyDomainDirtyPort(any callback)
+		self.IsAnyDomainDirtyPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSavePaidCrystalPort(any callback)
+		self.SavePaidCrystalPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSaveOperatorReceiptPort(any callback)
+		self.SaveOperatorReceiptPort = callback
 	end
 
 	@ExecSpace("ServerOnly")
@@ -94,6 +166,90 @@ script PersistenceHooksLogic extends Logic
 		-- Tells the operator player directory that a committed account write changed its summary.
 		local port = self.AccountChangedPort
 		port(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SaveCoordinatorState(Entity owner)
+		-- Live save-coordinator flags read by lower persistence services (nil-safe, read at call time).
+		local port = self.SaveCoordinatorStatePort
+		return port(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SetAccountLayout(Entity owner, table layout)
+		-- Hands the loaded storage account layout to the save coordinator.
+		local port = self.SetAccountLayoutPort
+		port(owner, layout)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InitializeSaveGenerations(Entity owner)
+		-- Starts every aggregate generation at zero after bootstrap hydration.
+		local port = self.InitializeSaveGenerationsPort
+		port(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildByteReport(Entity owner, table values, table keys)
+		-- Per-key payload byte report used by the bootstrap write batch.
+		local port = self.BuildByteReportPort
+		return port(owner, values, keys)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SaveEveryDomainAtomic(Entity owner, string reason)
+		-- Atomic save of every domain.
+		local port = self.SaveEveryDomainAtomicPort
+		return port(owner, reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SaveAtomicKeys(Entity owner, table keys, string reason)
+		-- Atomic save of the requested domain keys.
+		local port = self.SaveAtomicKeysPort
+		return port(owner, keys, reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SaveDirty(Entity owner, string reason)
+		-- Blocking save of the tracked dirty domains.
+		local port = self.SaveDirtyPort
+		return port(owner, reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SaveDirtySerialized(Entity owner, string reason)
+		-- Serialized dirty save whose result is logged (autosave path).
+		local port = self.SaveDirtySerializedPort
+		port(owner, reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkDomainsDirty(Entity owner, table keys)
+		-- Batch generation bump for one operation.
+		local port = self.MarkDomainsDirtyPort
+		port(owner, keys)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAnyDomainDirty(Entity owner)
+		-- Whether any aggregate has unsaved work.
+		local port = self.IsAnyDomainDirtyPort
+		return port(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SavePaidCrystal(Entity owner, table keys, string reason, table receipt)
+		-- Paid-crystal transaction save with its receipt.
+		local port = self.SavePaidCrystalPort
+		return port(owner, keys, reason, receipt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SaveOperatorReceipt(Entity owner, table keys, string reason, table operatorReceipt)
+		-- Operator effect save with its target receipt.
+		local port = self.SaveOperatorReceiptPort
+		return port(owner, keys, reason, operatorReceipt)
 	end
 
 end

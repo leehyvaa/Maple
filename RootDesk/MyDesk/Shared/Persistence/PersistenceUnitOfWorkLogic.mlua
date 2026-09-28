@@ -14,9 +14,9 @@ script PersistenceUnitOfWorkLogic extends Logic
 		if manager == nil then
 			return { ok = false, code = "PERSISTENCE_MANAGER_MISSING", entries = {} }
 		end
-		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if not manager.LoadComplete or not manager.LoadSucceeded or coordinator == nil
-			or coordinator.WriteInProgress then
+		local save = _PersistenceHooksLogic:SaveCoordinatorState(owner)
+		if not manager.LoadComplete or not manager.LoadSucceeded or not save.present
+			or save.writeInProgress then
 			return { ok = false, code = "PERSISTENCE_NOT_READY", entries = {} }
 		end
 		local entries = {}
@@ -70,8 +70,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 	method boolean CanBufferExploration(table unitOfWork, string reason)
 		-- Only reviewed, single-domain ordinary progress may acknowledge server memory before storage.
 		if unitOfWork == nil or not unitOfWork.ok or #unitOfWork.entries ~= 1 then return false end
-		local coordinator = unitOfWork.owner ~= nil and unitOfWork.owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
-		if coordinator == nil or coordinator.BufferExplorationEnabled ~= true then return false end
+		if unitOfWork.owner == nil or not _PersistenceHooksLogic:SaveCoordinatorState(unitOfWork.owner).bufferExploration then return false end
 		local entry = unitOfWork.entries[1]
 		if entry.domainKey == _PersistenceDomainRegistryLogic.PendingJobsKey then
 			return reason == "AUTO_STEP" or reason == "AUTO_ACK_REPLAY"

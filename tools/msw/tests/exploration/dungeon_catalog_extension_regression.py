@@ -280,7 +280,7 @@ class DungeonCatalogExtension(unittest.TestCase):
         selections = {
             "ManualExplorationApplicationLogic": {"StartRun", "Failure", "Result"},
             "ExplorationResultCodecLogic": {"Failure", "Result"},
-            "PlayerRunStateComponent": {
+            "PlayerRunStateComponent": {"BuildSupportHandle", 
                 "Hydrate", "GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData",
                 "EncodeData", "Success", "Failure", "PreflightStartRun", "StartRun",
                 "MigrateToCurrent", "HasCompleteFrozenManualLayout", "ValidatePayload", "ValidateRunMemberIds",

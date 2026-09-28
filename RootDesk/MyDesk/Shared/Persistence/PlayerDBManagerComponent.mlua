@@ -84,7 +84,7 @@ script PlayerDBManagerComponent extends Component
 		if batch.invalid == true or batch.validated ~= true or #batch.keys > 20 then
 			return { ok = false, code = "BOOTSTRAP_BATCH_INVALID", transacts = 0 }
 		end
-		local report = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):BuildByteReport(batch.values, batch.keys)
+		local report = _PersistenceHooksLogic:BuildByteReport(self.Entity, batch.values, batch.keys)
 		if report.overLimitKey ~= "" then
 			return { ok = false, code = "BOOTSTRAP_PAYLOAD_LIMIT_" .. report.overLimitKey, transacts = 0 }
 		end
@@ -180,8 +180,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void LoadAndBootstrap()
 		-- Coordinates idempotent account load, staged migration, hydration, and post-load activation.
-		local coordinator = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if self.UnsafeSession or (coordinator ~= nil and coordinator.Closing) then return end
+		if self.UnsafeSession or _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).closing then return end
 		if self.IsLoading or self.LoadComplete then
 			return
 		end
@@ -255,7 +254,7 @@ script PlayerDBManagerComponent extends Component
 			self:FailLoad("HYDRATE_FAILED")
 			return
 		end
-		self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")._T.accountLayout = storageContext.layout
+		_PersistenceHooksLogic:SetAccountLayout(self.Entity, storageContext.layout)
 		self:SupportFinalizeBootstrapSuccess(keys, migratedKeyCount, staged.schemaMigration)
 	end
 
@@ -323,7 +322,7 @@ script PlayerDBManagerComponent extends Component
 		-- Activates save services after hydration and persists any run-lock repair before reporting load success.
 		local lockRepair = self.Entity:GetComponent("script.CharacterDataComponent"):ReconcileRunLocks(
 			self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData())
-		self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):Initialize()
+		_PersistenceHooksLogic:InitializeSaveGenerations(self.Entity)
 		self.LoadSucceeded = true
 		self.LoadComplete = true
 		self.IsLoading = false
@@ -397,7 +396,6 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void EnsureAutosaveTimer()
 		-- Ensures the autosave timer contract is loaded and valid before use.
-		local coordinator = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if self.AutosaveTimerId > 0 then
 			return
 		end
@@ -485,8 +483,7 @@ script PlayerDBManagerComponent extends Component
 		if not self.LoadComplete or not self.LoadSucceeded then
 			return false
 		end
-		return self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
-			:SaveEveryDomainAtomicAndWait(reason)
+		return _PersistenceHooksLogic:SaveEveryDomainAtomic(self.Entity, reason)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -495,7 +492,7 @@ script PlayerDBManagerComponent extends Component
 		if not self.LoadComplete or not self.LoadSucceeded then
 			return false
 		end
-		return self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveAtomicKeysAndWait(keys, reason)
+		return _PersistenceHooksLogic:SaveAtomicKeys(self.Entity, keys, reason)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -504,7 +501,7 @@ script PlayerDBManagerComponent extends Component
 		if not self.LoadComplete or not self.LoadSucceeded then
 			return false
 		end
-		return self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveDirtyAndWait(reason)
+		return _PersistenceHooksLogic:SaveDirty(self.Entity, reason)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -513,7 +510,7 @@ script PlayerDBManagerComponent extends Component
 		if not self.LoadComplete or not self.LoadSucceeded then
 			return
 		end
-		self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveDirtySerialized(reason)
+		_PersistenceHooksLogic:SaveDirtySerialized(self.Entity, reason)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -601,19 +598,19 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void MarkDomainDirty(string key)
 		-- Delegates single-domain dirty tracking to the player save coordinator.
-		self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):MarkDomainDirty(key)
+		_PersistenceHooksLogic:MarkDomainDirty(self.Entity, key)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void MarkDomainsDirty(table keys)
 		-- Delegates batch dirty tracking to the player save coordinator.
-		self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):MarkDomainsDirty(keys)
+		_PersistenceHooksLogic:MarkDomainsDirty(self.Entity, keys)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsAnyDomainDirty()
 		-- Reports whether the save coordinator has any pending aggregate mutation.
-		return self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):IsDirty()
+		return _PersistenceHooksLogic:IsAnyDomainDirty(self.Entity)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -632,14 +629,14 @@ script PlayerDBManagerComponent extends Component
 	method boolean SavePaidCrystalAndWait(table keys, string reason, table receipt)
 		-- Persists one paid grant through the same loaded-account and atomic-save boundaries.
 		if not self.LoadComplete or not self.LoadSucceeded then return false end
-		return self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):SavePaidCrystalAndWait(keys, reason, receipt)
+		return _PersistenceHooksLogic:SavePaidCrystal(self.Entity, keys, reason, receipt)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean SaveOperatorReceiptAndWait(table keys, string reason, table operatorReceipt)
 		-- Persists an operator effect and its target receipt in the loaded account transaction.
 		if not self.LoadComplete or not self.LoadSucceeded then return false end
-		return self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveOperatorReceiptAndWait(keys, reason, operatorReceipt)
+		return _PersistenceHooksLogic:SaveOperatorReceipt(self.Entity, keys, reason, operatorReceipt)
 	end
 
 	@ExecSpace("ServerOnly")

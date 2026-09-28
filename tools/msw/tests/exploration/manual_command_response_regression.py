@@ -26,7 +26,7 @@ class ManualCommandResponseRegression(unittest.TestCase):
         cls.h.load_class("ExplorationResultCodecLogic")
         cls.h.load_class("ManualExplorationApplicationLogic")
         cls.h.load_class("ExplorationBattleReplayPersistenceLogic")
-        cls.h.load_class("PlayerRunStateComponent", {
+        cls.h.load_class("PlayerRunStateComponent", {"BuildSupportHandle", 
             "ApplyManualCommand", "ChooseNode", "CreateWorkingCopy", "RestorePayload", "GetData",
             "EncodeData", "Success", "Failure", "BuildClientRun", "BuildClientData", "ProjectClientManual",
             "EnsureEphemeralRuntimeState", "IsEphemeralHeader", "BuildEphemeralHeader",

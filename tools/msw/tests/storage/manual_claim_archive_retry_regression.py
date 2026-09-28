@@ -30,6 +30,7 @@ SELECTIONS = {
     "OperatorRestrictionLogic": {"Check"},
     "PlayerSaveCoordinatorComponent": {"RunAccountOperation"},
     "PlayerRunStateClientProjectionSupportLogic": {"ProjectClientManual"},
+    "ManualExplorationProjectionPolicyLogic": {"ProjectClientCombatDefeat"},
     "ExpeditionPresentationSupportLogic": {"SupportApplyExpeditionRequestEnvelope"},
     "ExpeditionPresentationViewRegistryLogic": {"RegisterView", "GetRegisteredView"},
     "UIPresentationBridgeSupportLogic": {"Publish", "RememberSnapshot", "DecodeObject"},

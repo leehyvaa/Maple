@@ -706,7 +706,7 @@ script PlayerRunStateComponent extends Component
 		local result = _PlayerRunStateSupportLogic:SupportStartRun(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			manualStartRequest.ownerProfileCode or "",
 			manualStartRequest.expectedVersion or 0,
 			manualStartRequest.clientActionId or "",
@@ -732,6 +732,23 @@ script PlayerRunStateComponent extends Component
 		log("DE-MANUAL LEGACY_CHOOSE_NODE_DELEGATED target=" .. tostring(targetNodeId))
 		return self:ApplyManualCommand(ownerProfileCode, runId, "MOVE_PARTY", targetNodeId,
 			expectedVersion, clientActionId, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSupportHandle()
+		-- The explicit operations PlayerRunStateSupportLogic needs, so the support never names this component.
+		-- Colon calls stay unchanged: every closure ignores the handle passed as its first argument.
+		return {
+			Failure = function(_, code, version) return self:Failure(code, version) end,
+			Success = function(_, run, version, mutated) return self:Success(run, version, mutated) end,
+			EncodeData = function(_, data, source) return self:EncodeData(data, source) end,
+			BuildCurrentBattleSnapshots = function(_, partyIn, fallbackSnapshots, placementCells)
+				return self:BuildCurrentBattleSnapshots(partyIn, fallbackSnapshots, placementCells)
+			end,
+			ApplyBattleResultToParty = function(_, partyIn, replay)
+				return self:ApplyBattleResultToParty(partyIn, replay)
+			end
+		}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -804,7 +821,7 @@ script PlayerRunStateComponent extends Component
 		local result = _PlayerRunStateSupportLogic:SupportApplyManualCommand(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			ownerProfileCode,
 			runId,
 			command,
@@ -832,7 +849,7 @@ script PlayerRunStateComponent extends Component
 		local result = _PlayerRunStateSupportLogic:SupportCancelBeforeFirstAction(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			ownerProfileCode,
 			runId,
 			expectedVersion,

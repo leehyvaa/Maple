@@ -41,8 +41,7 @@ script ExplorationBattleReplayPersistenceLogic extends Logic
 			return { ok = false, code = "BATTLE_REPLAY_TOO_LARGE" }
 		end
 		local storageKey = "battle-replay:" .. battleId
-		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
-		local buffered = coordinator ~= nil and coordinator.BufferExplorationEnabled == true
+		local buffered = _PersistenceHooksLogic:SaveCoordinatorState(owner).bufferExploration
 		if not buffered then
 			local saved = _SharedEndgameStorageLogic:SaveUserJson(owner, storageKey, record)
 			if not saved.ok then return saved end
@@ -155,12 +154,6 @@ script ExplorationBattleReplayPersistenceLogic extends Logic
 				if deleted.ok then runState._T.retiredBattleReplayKeys[key] = nil end
 			end
 		end
-	end
-
-	@ExecSpace("ServerOnly")
-	method table Acknowledge(table data, PlayerRunStateComponent runState, string battleId, string clientActionId)
-		-- Compatibility surface; run-state support owns the acknowledgement.
-		return _PlayerRunStateSupportLogic:SupportAcknowledgeBattleReplay(data, runState, battleId, clientActionId)
 	end
 
 end
