@@ -10,11 +10,31 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	property table Connections = nil
 	property table CellBindings = nil
 	property string GridKey = ""
+	property table InstalledContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, table context)
+		-- Stores a context an upper class builds (maintenance facade / detail layout); never names them.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
-		-- Resolves the authored instructor gallery.
-		return _MaintenanceDetailLayoutLogic:Control("Gallery/Instructors/" .. path)
+		-- Resolves the authored instructor gallery through the detail layout's control resolver.
+		local detail = self:GetContext("detail")
+		return detail.Control("Gallery/Instructors/" .. path)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -22,14 +42,16 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		-- Shares the authoritative instructor assignment callbacks with both views.
 		self.Connections = {}
 		self.CellBindings={}
+		local detail = self:GetContext("detail")
+		local maintenance = self:GetContext("maintenance")
 		local grid=self:Control("RosterGrid").GridViewComponent
 		grid.ItemEntity=self:Control("RosterGrid/Template")
 		grid.OnRefresh=function(index,entity) self:RenderCard(index+1,entity) end
 		grid.OnClear=function(index,entity) _AvatarAppearanceUILogic:ApplyVisible(entity:GetChildByName("Avatar"):GetChildByName("Portrait"),nil) end
 		local actions = {
 			["Empty"] = function() _UIScreenStateLogic:Navigate("OPEN_SCOUT","") end,
-			["Detail/Assign"] = function() _ExpeditionMaintenanceUILogic:AssignSelectedInstructor() end,
-			["Detail/Unassign"] = function() _ExpeditionMaintenanceUILogic:UnassignSelectedInstructor() end,
+			["Detail/Assign"] = function() maintenance.AssignSelectedInstructor() end,
+			["Detail/Unassign"] = function() maintenance.UnassignSelectedInstructor() end,
 			["Detail/Record"] = function() self:OpenSourceRecord() end,
 			["Sort"] = function() self.Ascending = not self.Ascending; self:Render() end,
 			["MemberPrevious"] = function() self.MemberPage = math.max(1,self.MemberPage-1); self:Render() end,
@@ -39,7 +61,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 			local index=i
 			actions["Detail/Member"..tostring(i)] = function()
 				local character=(self.Candidates or {})[(self.MemberPage-1)*6+index]
-				if character ~= nil then _ExpeditionMaintenanceUILogic:SelectCharacter(character.characterId) end
+				if character ~= nil then maintenance.SelectCharacter(character.characterId) end
 			end
 		end
 		for i,key in ipairs({"ALL","FREE","ASSIGNED"}) do
@@ -52,12 +74,12 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		end
 		local popupActions={
 			Previous=function() self:CyclePicker(-1) end,Next=function() self:CyclePicker(1) end,
-			Cancel=function() _MaintenanceDetailLayoutLogic:Control("MemberChrome/InstructorPicker").Enable=false end,
-			Assign=function() _ExpeditionMaintenanceUILogic:AssignSelectedInstructor(); _MaintenanceDetailLayoutLogic:Control("MemberChrome/InstructorPicker").Enable=false end,
-			Unassign=function() _ExpeditionMaintenanceUILogic:UnassignSelectedInstructor(); _MaintenanceDetailLayoutLogic:Control("MemberChrome/InstructorPicker").Enable=false end
+			Cancel=function() detail.Control("MemberChrome/InstructorPicker").Enable=false end,
+			Assign=function() maintenance.AssignSelectedInstructor(); detail.Control("MemberChrome/InstructorPicker").Enable=false end,
+			Unassign=function() maintenance.UnassignSelectedInstructor(); detail.Control("MemberChrome/InstructorPicker").Enable=false end
 		}
 		for name,action in pairs(popupActions) do
-			local e=_MaintenanceDetailLayoutLogic:Control("MemberChrome/InstructorPicker/"..name)
+			local e=detail.Control("MemberChrome/InstructorPicker/"..name)
 			table.insert(self.Connections,{entity=e,connection=e:ConnectEvent(ButtonClickEvent,action)})
 		end
 	end
@@ -65,19 +87,20 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildEntries(boolean picker)
 		-- Filters the lifecycle dictionary without modifying saved assignment data.
-		local view=_ExpeditionMaintenanceUILogic
+		local maintenance=self:GetContext("maintenance")
+		local snapshot=maintenance.GetSnapshot()
 		local policy=_ExpeditionMaintenanceRosterPolicyLogic
-		local ids=policy:BuildInstructorSelections(view.Snapshot,view.SelectedInstructorId).instructorIds
+		local ids=policy:BuildInstructorSelections(snapshot,maintenance.GetSelectedInstructorId()).instructorIds
 		local list={}
 		for _,id in ipairs(ids) do
-			local item=policy:FindInstructor(view.Snapshot,id)
+			local item=policy:FindInstructor(snapshot,id)
 			local assigned=item.assignedCharacterId or ""
-			if (picker and (assigned=="" or assigned==view.SelectedCharacterId)) or (not picker and (self.Filter=="ALL" or (self.Filter=="FREE" and assigned=="") or (self.Filter=="ASSIGNED" and assigned~=""))) then table.insert(list,id) end
+			if (picker and (assigned=="" or assigned==maintenance.GetSelectedCharacterId())) or (not picker and (self.Filter=="ALL" or (self.Filter=="FREE" and assigned=="") or (self.Filter=="ASSIGNED" and assigned~=""))) then table.insert(list,id) end
 		end
 		local grades={NORMAL=1,SKILLED=2,MASTER=3,LEGEND=4}
 		table.sort(list,function(a,b)
-			local av=grades[policy:FindInstructor(view.Snapshot,a).grade] or 1
-			local bv=grades[policy:FindInstructor(view.Snapshot,b).grade] or 1
+			local av=grades[policy:FindInstructor(snapshot,a).grade] or 1
+			local bv=grades[policy:FindInstructor(snapshot,b).grade] or 1
 			if av==bv then return a<b end
 			if self.Ascending then return av<bv end
 			return av>bv
@@ -89,7 +112,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	method void ApplyPortrait(Entity avatar, table item)
 		-- Uses the saved source character appearance when the instructor has no render projection.
 		local appearance=item.renderAppearance or item.appearance
-		local snapshot=_ExpeditionMaintenanceUILogic.Snapshot
+		local snapshot=self:GetContext("maintenance").GetSnapshot()
 		if appearance==nil then
 			for _,character in ipairs(_CharacterDetailUILogic.Snapshot ~= nil and _CharacterDetailUILogic.Snapshot.retiredCareers or {}) do
 				if character.characterId==item.sourceCharacterId then appearance=character.appearance; break end
@@ -107,18 +130,20 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Draws six instructor cards and the selected instructor assignment panel.
-		local view=_ExpeditionMaintenanceUILogic
+		local maintenance=self:GetContext("maintenance")
+		local detail=self:GetContext("detail")
+		local snapshot=maintenance.GetSnapshot()
 		local policy=_ExpeditionMaintenanceRosterPolicyLogic
 		self.Entries=self:BuildEntries(false)
 		self:Control("Empty").Enable=#self.Entries==0
 		local pages=math.max(1,math.ceil(#self.Entries/6)); self.Page=math.min(pages,self.Page)
 		local selected=false
-		for _,id in ipairs(self.Entries) do if id==view.SelectedInstructorId then selected=true end end
-		if not selected then view.SelectedInstructorId=self.Entries[1] or "" end
+		for _,id in ipairs(self.Entries) do if id==maintenance.GetSelectedInstructorId() then selected=true end end
+		if not selected then maintenance.SetSelectedInstructorId(self.Entries[1] or "") end
 		local grid=self:Control("RosterGrid").GridViewComponent
 		local key=self.Filter..tostring(self.Ascending)..":"..table.concat(self.Entries,":")
 		if self.GridKey~=key then
-			_MaintenanceDetailLayoutLogic:ArmGalleryReveal(true)
+			detail.ArmGalleryReveal(true)
 			grid.TotalCount=#self.Entries
 			grid:Refresh(true,true)
 		else
@@ -127,17 +152,17 @@ script MaintenanceInstructorLayoutLogic extends Logic
 			end
 		end
 		self.GridKey=key
-		for i,keyIn in ipairs({"ALL","FREE","ASSIGNED"}) do _MaintenanceDetailLayoutLogic:SetGalleryButton(self:Control("Filter"..tostring(i-1)),self.Filter==keyIn) end
+		for i,keyIn in ipairs({"ALL","FREE","ASSIGNED"}) do detail.SetGalleryButton(self:Control("Filter"..tostring(i-1)),self.Filter==keyIn) end
 			self:Control("Sort").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.sort_grade")
 				.. (self.Ascending and " ↑" or " ↓")
-		local dto=policy:BuildInstructorView(view.Snapshot,view.SelectedInstructorId,view.InstructorIndex,view.SelectedCharacterId)
+		local dto=policy:BuildInstructorView(snapshot,maintenance.GetSelectedInstructorId(),maintenance.GetInstructorIndex(),maintenance.GetSelectedCharacterId())
 		self:Control("Detail/Name").TextGUIRendererComponent.Text=dto.name
 		self:Control("Detail/Summary").TextGUIRendererComponent.Text=dto.summary.."\n"..dto.legacy.."\n"..dto.assignment
-		local item=policy:FindInstructor(view.Snapshot,view.SelectedInstructorId)
+		local item=policy:FindInstructor(snapshot,maintenance.GetSelectedInstructorId())
 		self:Control("Detail/Avatar").Enable=item~=nil
 		if item~=nil then self:ApplyPortrait(self:Control("Detail/Avatar"),item) end
 		self.Candidates={}
-		for _,character in ipairs(view.Snapshot ~= nil and view.Snapshot.characters or {}) do
+		for _,character in ipairs(snapshot ~= nil and snapshot.characters or {}) do
 			local injury=character.injury ~= nil and character.injury.severity or "NONE"
 			if not character.retired and not character.runLocked and injury~="LIGHT" and injury~="HEAVY" then table.insert(self.Candidates,character) end
 		end
@@ -148,13 +173,13 @@ script MaintenanceInstructorLayoutLogic extends Logic
 			local chip=self:Control("Detail/Member"..tostring(i)); chip.Enable=character~=nil and item~=nil
 			if character~=nil then
 				local free=true
-				for _,id in ipairs(policy:BuildInstructorSelections(view.Snapshot,"").instructorIds) do
-					if policy:FindInstructor(view.Snapshot,id).assignedCharacterId==character.characterId then free=false; break end
+				for _,id in ipairs(policy:BuildInstructorSelections(snapshot,"").instructorIds) do
+					if policy:FindInstructor(snapshot,id).assignedCharacterId==character.characterId then free=false; break end
 				end
 				chip.ButtonComponent.Enable=free and dto.canUnassign~=true
-				chip.SpriteGUIRendererComponent.Color=Color.FromHexCode(character.characterId==view.SelectedCharacterId and "#F5C531" or "#7C879E")
+				chip.SpriteGUIRendererComponent.Color=Color.FromHexCode(character.characterId==maintenance.GetSelectedCharacterId() and "#F5C531" or "#7C879E")
 				self:ApplyPortrait(chip:GetChildByName("Avatar"),character)
-				if character.characterId==view.SelectedCharacterId and free then selectedAvailable=true end
+				if character.characterId==maintenance.GetSelectedCharacterId() and free then selectedAvailable=true end
 			end
 		end
 			self:Control("Detail/Assign").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.assign")
@@ -173,11 +198,10 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		self:Control("MemberNext").ButtonComponent.Enable=self.MemberPage<math.ceil(#self.Candidates/6)
 		self:Control("MemberPrevious").Enable=item~=nil and #self.Candidates>6
 		self:Control("MemberNext").Enable=item~=nil and #self.Candidates>6
-		local layout=_MaintenanceDetailLayoutLogic
-		layout:Control("Gallery/Footer/Page").TextGUIRendererComponent.Text=tostring(self.Page).." / "..tostring(pages)
-		layout:Control("Gallery/Footer/Previous").ButtonComponent.Enable=self.Page>1
-		layout:Control("Gallery/Footer/Next").ButtonComponent.Enable=self.Page<pages
-		log("DE-MAINT INSTRUCTOR_GALLERY count="..tostring(#self.Entries).." selected="..view.SelectedInstructorId)
+		detail.Control("Gallery/Footer/Page").TextGUIRendererComponent.Text=tostring(self.Page).." / "..tostring(pages)
+		detail.Control("Gallery/Footer/Previous").ButtonComponent.Enable=self.Page>1
+		detail.Control("Gallery/Footer/Next").ButtonComponent.Enable=self.Page<pages
+		log("DE-MAINT INSTRUCTOR_GALLERY count="..tostring(#self.Entries).." selected="..maintenance.GetSelectedInstructorId())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -186,14 +210,15 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		local id=(self.Entries or {})[index]
 		if id==nil then return end
 		self._T.cardRefreshes=(self._T.cardRefreshes or 0)+1
-		local view=_ExpeditionMaintenanceUILogic
+		local maintenance=self:GetContext("maintenance")
+		local detail=self:GetContext("detail")
 		local policy=_ExpeditionMaintenanceRosterPolicyLogic
-		local item=policy:FindInstructor(view.Snapshot,id)
+		local item=policy:FindInstructor(maintenance.GetSnapshot(),id)
 		local key=tostring(card.Id)
 		local binding=self.CellBindings[key]
 		if binding==nil then
 			binding={id=id,entity=card}; self.CellBindings[key]=binding
-			table.insert(self.Connections,{entity=card,connection=card:ConnectEvent(ButtonClickEvent,function() view:SelectInstructor(binding.id) end)})
+			table.insert(self.Connections,{entity=card,connection=card:ConnectEvent(ButtonClickEvent,function() maintenance.SelectInstructor(binding.id) end)})
 		end
 		binding.id=id
 		binding.index=index
@@ -204,7 +229,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		status.Enable=(item.assignedCharacterId or "")~=""
 			status:GetChildByName("Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.status_assigned")
 		status.SpriteGUIRendererComponent.Color=Color.FromHexCode("#43876B")
-		_MaintenanceDetailLayoutLogic:SetCardSelection(card,id==view.SelectedInstructorId)
+		detail.SetCardSelection(card,id==maintenance.GetSelectedInstructorId())
 		card:GetChildByName("Instructor").Enable=false
 		self:ApplyPortrait(card:GetChildByName("Avatar"):GetChildByName("Portrait"),item)
 		self._T.cardRefreshes-=1
@@ -213,8 +238,8 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenSourceRecord()
 		-- Opens the instructor's preserved career on the existing member record tab.
-		local view = _ExpeditionMaintenanceUILogic
-		local item = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(view.Snapshot, view.SelectedInstructorId)
+		local maintenance = self:GetContext("maintenance")
+		local item = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(maintenance.GetSnapshot(), maintenance.GetSelectedInstructorId())
 		local sourceId = item ~= nil and (item.sourceCharacterId or "") or ""
 		if sourceId == "" then return end
 		local career = _ExpeditionMaintenanceRosterPolicyLogic:FindRetiredCareer(_CharacterDetailUILogic.Snapshot, sourceId)
@@ -225,16 +250,17 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CyclePicker(integer direction)
 		-- Selects a free instructor before an explicit assignment confirmation.
-		local view=_ExpeditionMaintenanceUILogic
+		local maintenance=self:GetContext("maintenance")
+		local detail=self:GetContext("detail")
 		local ids=self:BuildEntries(true); local index=1
-		for i,id in ipairs(ids) do if id==view.SelectedInstructorId then index=i end end
-		if #ids>0 then view.SelectedInstructorId=ids[(index-1+direction)%#ids+1] end
-		local dto=_ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorView(view.Snapshot,view.SelectedInstructorId,index,view.SelectedCharacterId)
-		local popup=_MaintenanceDetailLayoutLogic:Control("MemberChrome/InstructorPicker")
+		for i,id in ipairs(ids) do if id==maintenance.GetSelectedInstructorId() then index=i end end
+		if #ids>0 then maintenance.SetSelectedInstructorId(ids[(index-1+direction)%#ids+1]) end
+		local dto=_ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorView(maintenance.GetSnapshot(),maintenance.GetSelectedInstructorId(),index,maintenance.GetSelectedCharacterId())
+		local popup=detail.Control("MemberChrome/InstructorPicker")
 		popup.Enable=true
 		popup:GetChildByName("Summary").TextGUIRendererComponent.Text=dto.name.."\n"..dto.summary.."\n"..dto.assignment
 		popup:GetChildByName("Assign").ButtonComponent.Enable=dto.canAssign
-		popup:GetChildByName("Unassign").ButtonComponent.Enable=dto.canUnassign and dto.assignedCharacterId==view.SelectedCharacterId
+		popup:GetChildByName("Unassign").ButtonComponent.Enable=dto.canUnassign and dto.assignedCharacterId==maintenance.GetSelectedCharacterId()
 	end
 
 	@ExecSpace("ClientOnly")

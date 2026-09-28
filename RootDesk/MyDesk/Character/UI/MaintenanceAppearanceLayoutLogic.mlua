@@ -11,6 +11,37 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 	property string PageRequestId = ""
 	property string PageKey = ""
 	property number PageTimeout = 0
+	property table InstalledContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, table context)
+		-- Stores a context an upper class builds (maintenance facade / detail layout); never names them.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildCharacterCallbackContext()
+		-- Builds the appearance-layout callback context the character-detail screen reads through a
+		-- local; each is an explicit literal-key closure forwarding to this layout's own method.
+		local layout = self
+		local c = {}
+		c.Render = function() layout:Render() end
+		c.ReceivePage = function(envelope) layout:ReceivePage(envelope) end
+		c.HandleResult = function(action, success) layout:HandleResult(action, success) end
+		return c
+	end
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -22,17 +53,18 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 	method void OnBeginPlay()
 		-- Wires category selection and non-destructive preview controls once.
 		self.Connections={}
+		_CharacterDetailUILogic:Install("appearanceLayout", self:BuildCharacterCallbackContext())
 		local view=_CharacterDetailUILogic
 		local candidate=view.AppearanceConfirmPopup:GetChildByName("Panel"):GetChildByName("ApplyCandidate")
 		if isvalid(candidate) then candidate.Enable=false end
 		local actions={
-			Current=function() self.CurrentPreview=true; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view); self:Render() end,
-			After=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view); self:Render() end,
-			Reset=function() self.CurrentPreview=false; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(view); view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view) end,
-			Cancel=function() _MaintenanceDetailLayoutLogic:Back() end,
-			Save=function() _CharacterAppearanceSelectionSupportLogic:RequestAppearanceChange(view) end,
-			Shop=function() _CharacterAppearanceSelectionSupportLogic:OpenAppearanceConfirm(view,"BUY") end,
-			RemoveLongcoat=function() self.CurrentPreview=false; view.LongcoatIndex=0; view.OutfitMode="COAT_PANTS"; view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view) end
+			Current=function() self.CurrentPreview=true; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view:GetAppearanceContext()); self:Render() end,
+			After=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view:GetAppearanceContext()); self:Render() end,
+			Reset=function() self.CurrentPreview=false; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(view:GetAppearanceContext()); view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view:GetAppearanceContext()) end,
+			Cancel=function() local detail=self:GetContext("detail"); if detail~=nil then detail.Back() end end,
+			Save=function() _CharacterAppearanceSelectionSupportLogic:RequestAppearanceChange(view:GetAppearanceContext()) end,
+			Shop=function() _CharacterAppearanceSelectionSupportLogic:OpenAppearanceConfirm(view:GetAppearanceContext(),"BUY") end,
+			RemoveLongcoat=function() self.CurrentPreview=false; view.LongcoatIndex=0; view.OutfitMode="COAT_PANTS"; view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view:GetAppearanceContext()) end
 		}
 		for i=1,10 do local index=i; actions["Part"..tostring(i-1)]=function() self:SelectCategory(index) end end
 		actions.PreviousPage=function() self:ChangePage(-1) end
@@ -49,7 +81,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		-- Appearance change is purely cosmetic; returns to previous screen on success.
 		if not success or _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
 		if action=="Customize" then
-			_MaintenanceDetailLayoutLogic:Back()
+			local detail=self:GetContext("detail")
+			if detail~=nil then detail.Back() end
 		end
 	end
 
@@ -60,7 +93,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		self.Category=1
 		self.Page=1; self.PageData=nil; self.PageCache={}; self.PageKey=""; self.PageRequestId=""
 		_CharacterDetailUILogic._T.appearanceLoading=true
-		_ExpeditionMaintenanceUILogic.SelectedCharacterId=characterId
+		local maintenance=self:GetContext("maintenance")
+		if maintenance~=nil then maintenance.SetSelectedCharacterId(characterId) end
 		self:PrepareShell()
 		_UIScreenStateLogic:OpenExclusive("APPEARANCE")
 		_CharacterDetailUILogic:Open(characterId)
@@ -104,7 +138,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.wing")
 			}
 		local fields={"hairIndex","faceIndex","capIndex","coatIndex","longcoatIndex","pantsIndex","gloveIndex","shoesIndex","capeIndex","wingCosmeticId"}
-		local values={view.HairIndex,view.FaceIndex,view.CapIndex,view.CoatIndex,view.LongcoatIndex,view.PantsIndex,view.GloveIndex,view.ShoesIndex,view.CapeIndex,_CharacterAppearanceSelectionSupportLogic:CurrentWingCosmeticId(view)}
+		local values={view.HairIndex,view.FaceIndex,view.CapIndex,view.CoatIndex,view.LongcoatIndex,view.PantsIndex,view.GloveIndex,view.ShoesIndex,view.CapeIndex,_CharacterAppearanceSelectionSupportLogic:CurrentWingCosmeticId(view:GetAppearanceContext())}
 		local character=view:CurrentCharacter()
 		local saved=character ~= nil and character.appearance or {}
 		local busy=character==nil or character.retired or character.runLocked or view.AppearancePurchaseInFlight
@@ -258,7 +292,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		if self.Category==9 then view.WingIndex=1 end
 		self.CurrentPreview=false
 		view:RenderActionLabels()
-		_CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view)
+		_CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view:GetAppearanceContext())
 		log("DE-MAINT APPEARANCE_CARD category="..self:CategoryKey().." index="..tostring(option.index))
 	end
 

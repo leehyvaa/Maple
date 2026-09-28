@@ -13,6 +13,51 @@ script MaintenanceDetailLayoutLogic extends Logic
 	property table CareerSource = nil
 	property table CellBindings = nil
 	property string GridKey = ""
+	property table InstalledContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, table context)
+		-- Stores the maintenance context the facade builds; this class never names the facade.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildDetailCallbackContext()
+		-- Builds the detail-layout callback context the sibling/lower classes read through a local; each
+		-- is an explicit literal-key closure forwarding to this layout's own method. No name dispatch.
+		local layout = self
+		local c = {}
+		c.Control = function(path) return layout:Control(path) end
+		c.ArmGalleryReveal = function(instructor) layout:ArmGalleryReveal(instructor) end
+		c.SetGalleryButton = function(entity, selected) layout:SetGalleryButton(entity, selected) end
+		c.SetCardSelection = function(card, selected) layout:SetCardSelection(card, selected) end
+		c.Back = function() layout:Back() end
+		c.RenderRecord = function() layout:RenderRecord() end
+		c.Render = function() layout:Render() end
+		return c
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnInitialize()
+		-- Installs the detail callback context into the instructor/appearance siblings and the character
+		-- detail screen before any OnBeginPlay reads it, so none of them names this layout.
+		local context = self:BuildDetailCallbackContext()
+		_MaintenanceInstructorLayoutLogic:Install("detail", context)
+		_MaintenanceAppearanceLayoutLogic:Install("detail", context)
+		_CharacterDetailUILogic:Install("detailLayout", context)
+	end
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -59,20 +104,20 @@ script MaintenanceDetailLayoutLogic extends Logic
 			["MemberChrome/Header/Tab0"] = function() self:SelectDetailTab("OVERVIEW") end,
 			["MemberChrome/Header/Tab1"] = function() self:SelectDetailTab("GROWTH") end,
 			["MemberChrome/Header/Tab2"] = function() self:SelectDetailTab("RECORD") end,
-			["MemberChrome/Footer/Promote"] = function() self:SelectDetailTab("OVERVIEW"); _ExpeditionMaintenanceUILogic:HandlePromotionAction() end,
+			["MemberChrome/Footer/Promote"] = function() self:SelectDetailTab("OVERVIEW"); self:GetContext("maintenance").HandlePromotionAction() end,
 			["MemberChrome/Footer/Instructor"] = function() _MaintenanceInstructorLayoutLogic:CyclePicker(0) end,
-			["MemberChrome/Footer/Retire"] = function() self:SelectDetailTab("OVERVIEW"); _ExpeditionMaintenanceUILogic:OpenRetirement() end,
-			["MemberChrome/Footer/Release"] = function() self:SelectDetailTab("OVERVIEW"); _ExpeditionMaintenanceUILogic:OpenReleaseQuote() end,
+			["MemberChrome/Footer/Retire"] = function() self:SelectDetailTab("OVERVIEW"); self:GetContext("maintenance").OpenRetirement() end,
+			["MemberChrome/Footer/Release"] = function() self:SelectDetailTab("OVERVIEW"); self:GetContext("maintenance").OpenReleaseQuote() end,
 			["MemberChrome/Record/Activity/Active"] = function() _CharacterDetailUILogic:SetCareerScope("ACTIVE"); self:RenderRecord() end,
 			["MemberChrome/Record/Activity/Retired"] = function() _CharacterDetailUILogic:SetCareerScope("RETIRED"); self:RenderRecord() end,
 			["MemberChrome/Record/Personality/Rename"] = function() _CharacterDetailUILogic.RenameInput.Text = self:Control("MemberChrome/Record/Personality/RenameInput").TextGUIRendererInputComponent.Text; _CharacterDetailUILogic:Rename() end,
 			["Gallery/Footer/Previous"] = function() self:CyclePage(-1) end,
 			["Gallery/Footer/Next"] = function() self:CyclePage(1) end,
-			["Gallery/Empty/Reset"] = function() if #(_ExpeditionMaintenanceUILogic.CharacterIds or {})==0 then _UIScreenStateLogic:Navigate("OPEN_SCOUT","") else self.Filter = "ALL"; self.Page = 1; self:Render() end end,
+			["Gallery/Empty/Reset"] = function() if #(self:GetContext("maintenance").GetCharacterIds() or {})==0 then _UIScreenStateLogic:Navigate("OPEN_SCOUT","") else self.Filter = "ALL"; self.Page = 1; self:Render() end end,
 			["Gallery/Sort"] = function() local menu=self:Control("Gallery/SortMenu"); menu.Enable=not menu.Enable; _UILogic:SetSiblingIndex(menu.UITransformComponent,1000000) end,
 			["Gallery/Quick/Detail"] = function() self:NavigateDetail("OVERVIEW") end,
 			["Gallery/Quick/Personality"] = function() self:NavigateDetail("RECORD") end,
-			["Gallery/Quick/Appearance"] = function() _UIScreenStateLogic:Navigate("OPEN_APPEARANCE", _ExpeditionMaintenanceUILogic.SelectedCharacterId) end
+			["Gallery/Quick/Appearance"] = function() _UIScreenStateLogic:Navigate("OPEN_APPEARANCE", self:GetContext("maintenance").GetSelectedCharacterId()) end
 		}
 		for path, action in pairs(actions) do
 			local e = self:Control(path)
@@ -83,7 +128,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void NavigateDetail(string tab)
 		-- Uses the registered navigation action for every detail entry.
-		local id = _ExpeditionMaintenanceUILogic.SelectedCharacterId
+		local id = self:GetContext("maintenance").GetSelectedCharacterId()
 		if id == "" then return end
 		_UIScreenStateLogic:Navigate("OPEN_MEMBER_DETAIL", _HttpService:JSONEncode({characterId=id,tab=tab}))
 	end
@@ -93,18 +138,18 @@ script MaintenanceDetailLayoutLogic extends Logic
 		-- A second tap on the selected card opens its detail without changing roster order.
 		local character = (self.Members or {})[index]
 		if character == nil then return end
-		local view = _ExpeditionMaintenanceUILogic
-		if character.characterId == view.SelectedCharacterId then self:NavigateDetail("OVERVIEW"); return end
-		view:SelectCharacter(character.characterId)
+		local view = self:GetContext("maintenance")
+		if character.characterId == view.GetSelectedCharacterId() then self:NavigateDetail("OVERVIEW"); return end
+		view.SelectCharacter(character.characterId)
 		log("DE-MAINT GALLERY_SELECTED character=" .. character.characterId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table BuildMembers()
 		-- Filters and sorts cached roster data; never issues storage calls from rendering.
-		local view = _ExpeditionMaintenanceUILogic
+		local view = self:GetContext("maintenance")
 		local list = {}
-		for _, character in ipairs(view.Snapshot ~= nil and view.Snapshot.characters or {}) do
+		for _, character in ipairs(view.GetSnapshot() ~= nil and view.GetSnapshot().characters or {}) do
 			local retired = character.retired == true
 			local injured = character.injury ~= nil and (character.injury.severity == "LIGHT" or character.injury.severity == "HEAVY")
 			if (self.Filter == "ALL" and not retired)
@@ -126,25 +171,25 @@ script MaintenanceDetailLayoutLogic extends Logic
 	method void Render()
 		-- Applies the gallery frame while preserving the separate warehouse layout.
 		if self.Rendering then return end
-		local view = _ExpeditionMaintenanceUILogic
+		local view = self:GetContext("maintenance")
 		local gallery = self:Control("Gallery")
 		if not isvalid(gallery) then return end
 		local detail = self.Mode == "DETAIL" and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL"
 		self:Control("MemberChrome").Enable = detail
 		self:Control("DetailDim").Enable=detail
 		if detail then self:RenderDetail(); return end
-		local instructor = view.CurrentTab == "INSTRUCTOR"
-		local active = (view.CurrentTab == "CHARACTER" or instructor) and self.Mode == "GALLERY"
+		local instructor = view.GetCurrentTab() == "INSTRUCTOR"
+		local active = (view.GetCurrentTab() == "CHARACTER" or instructor) and self.Mode == "GALLERY"
 		gallery.Enable = active
 		gallery.CanvasGroupComponent.Interactable=not detail
 		if not active then return end
 		self:Control("Gallery/Instructors").Enable = instructor
 		for _,name in ipairs({"RosterGrid","Quick","Filter0","Filter1","Filter2","Sort"}) do self:Control("Gallery/"..name).Enable = not instructor end
 		self.Rendering = true
-		if view.Snapshot ~= nil and self.CareerSource ~= view.Snapshot then
+		if view.GetSnapshot() ~= nil and self.CareerSource ~= view.GetSnapshot() then
 			local bridge=_CharacterDetailUILogic:GetBridge()
 			if bridge ~= nil then
-				self.CareerSource=view.Snapshot
+				self.CareerSource=view.GetSnapshot()
 				_GameRequestBridgeCharacterLogic:RequestCharacterMetaSnapshot(bridge,"meta-maintenance-gallery-".._UtilLogic:NewGuid())
 			end
 		end
@@ -211,8 +256,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local character = self:SelectedCharacter()
 		self:Control("Gallery/Quick").Enable = character ~= nil
 		if character ~= nil then
-				local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.Snapshot,view.SelectedCharacterId,view.SelectedItemId,view.CharacterIds,view.CharacterIndex) or {radarStats=character.stats,appearance=character.appearance,personalityName=_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.retired_member")}
-				self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view:CharacterDisplayName(character)
+				local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.GetSnapshot(),view.GetSelectedCharacterId(),view.GetSelectedItemId(),view.GetCharacterIds(),view.GetCharacterIndex()) or {radarStats=character.stats,appearance=character.appearance,personalityName=_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.retired_member")}
+				self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view.CharacterDisplayName(character)
 				self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = string.format(
 					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.quick_info"), tostring(character.level or 1), tostring(character.promotion or 0))
 				self:Control("Gallery/Quick/Personality").TextGUIRendererComponent.Text = string.format(
@@ -225,10 +270,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 		end
 		self:Control("Gallery/Quick/Appearance").ButtonComponent.Enable=character~=nil and not character.retired and #self.Members>0
 		self:Control("Gallery/Quick/Personality").ButtonComponent.Enable=#self.Members>0
-			self:Control("Gallery/Empty/Reset").TextGUIRendererComponent.Text = #(view.CharacterIds or {}) == 0
+			self:Control("Gallery/Empty/Reset").TextGUIRendererComponent.Text = #(view.GetCharacterIds() or {}) == 0
 				and _PresentationCopyCatalogLogic:Text("ui.facility.058") or _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.reset_filter")
 			self:Control("Gallery/Count/Label").TextGUIRendererComponent.Text = string.format(
-				_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.member_count"), tostring(#(view.CharacterIds or {})),
+				_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.member_count"), tostring(#(view.GetCharacterIds() or {})),
 				tostring(_CharacterDetailUILogic.Snapshot ~= nil and (_CharacterDetailUILogic.Snapshot.rosterCapacity or "-") or "-"))
 			local sortKeys = {"ui.maintenance.detail.sort_level","ui.maintenance.detail.sort_name",
 				"ui.maintenance.detail.sort_promotion","ui.maintenance.detail.sort_loyalty"}
@@ -286,7 +331,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		-- A recycled cell keeps one click binding and reads its current roster index.
 		local character=(self.Members or {})[index]
 		if character==nil then self._T.cardRefreshes-=1; return end
-		local view=_ExpeditionMaintenanceUILogic
+		local view=self:GetContext("maintenance")
 		local key=tostring(card.Id)
 		local binding=self.CellBindings[key]
 		if binding==nil then
@@ -296,12 +341,12 @@ script MaintenanceDetailLayoutLogic extends Logic
 		end
 		binding.index=index
 				if not _UIMotionLogic:IsPlaying(card) then card.CanvasGroupComponent.GroupAlpha = character.retired and 0.55 or 1 end
-				self:SetCardSelection(card, character.characterId == view.SelectedCharacterId)
+				self:SetCardSelection(card, character.characterId == view.GetSelectedCharacterId())
 				local band = card:GetChildByName("Band")
 				local nameText = band:GetChildByName("Name").TextGUIRendererComponent
 				nameText.Font = "Maple"
 				nameText.FontColor = Color.white
-				nameText.Text = view:CharacterDisplayName(character)
+				nameText.Text = view.CharacterDisplayName(character)
 				local promoText = band:GetChildByName("Promotion").TextGUIRendererComponent
 				promoText.Font = "Maple"
 				promoText.FontColor = Color.FromHexCode("#C7D2EC")
@@ -324,7 +369,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 				badge.SpriteGUIRendererComponent.Color = Color.FromHexCode(injury ~= "NONE" and "#D94838" or "#3CB898")
 				local appearance = character.renderAppearance or character.appearance
 				local assigned=false
-				for _,item in pairs(view.Snapshot.lifecycle ~= nil and view.Snapshot.lifecycle.instructors or {}) do if type(item)=="table" and item.assignedCharacterId==character.characterId then assigned=true; break end end
+				for _,item in pairs(view.GetSnapshot().lifecycle ~= nil and view.GetSnapshot().lifecycle.instructors or {}) do if type(item)=="table" and item.assignedCharacterId==character.characterId then assigned=true; break end end
 				card:GetChildByName("Instructor").Enable=assigned
 				_AvatarAppearanceUILogic:ApplyVisible(card:GetChildByName("Avatar"):GetChildByName("Portrait"),appearance)
 		self._T.cardRefreshes-=1
@@ -350,7 +395,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 	method void PrepareShell(boolean detail)
 		if not detail then self:ArmGalleryReveal(false) end
 		-- Stage visibility and sibling order before the screen root can become visible.
-		local view = _ExpeditionMaintenanceUILogic
+		local view = self:GetContext("maintenance")
 		local window = self:Control("Gallery").Parent
 		window.UITransformComponent.RectSize = Vector2(1920,1080)
 		if detail then self:PrepareDetailGeometry() end
@@ -398,15 +443,15 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson,"OPEN_MEMBER_DETAIL") or {}
 		self.Mode = "DETAIL"
 		self.DetailTab = payload.tab or "OVERVIEW"
-		local view = _ExpeditionMaintenanceUILogic
-		view.SelectedCharacterId = payload.characterId or view.SelectedCharacterId
+		local view = self:GetContext("maintenance")
+		view.SetSelectedCharacterId(payload.characterId or view.GetSelectedCharacterId())
 		local character=self:SelectedCharacter()
 		if character ~= nil and character.retired then self.DetailTab="RECORD" end
-		view.CurrentTab=self.DetailTab == "GROWTH" and "GROWTH" or "CHARACTER"
+		view.SetCurrentTab(self.DetailTab == "GROWTH" and "GROWTH" or "CHARACTER")
 		self:PrepareShell(true)
 		_UIScreenStateLogic:OpenExclusive("MEMBER_DETAIL")
-		if character==nil or not character.retired then view:Open() else view.ScreenRoot.Enable=true end
-		_CharacterDetailUILogic:Open(view.SelectedCharacterId)
+		if character==nil or not character.retired then view.Open() else view.ScreenRoot.Enable=true end
+		_CharacterDetailUILogic:Open(view.GetSelectedCharacterId())
 		_CharacterDetailUILogic.ScreenRoot.Enable = false
 		self:RenderDetail()
 	end
@@ -414,26 +459,26 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectDetailTab(string tab)
 		-- Keeps local tabs out of L navigation history and locks unsaved custom edits.
-		local view = _ExpeditionMaintenanceUILogic
-		if view.PolicyEditorMode ~= "PRESET" then return end
+		local view = self:GetContext("maintenance")
+		if view.GetPolicyEditorMode() ~= "PRESET" then return end
 		self.DetailTab = tab
 		-- Content tabs do not rebuild or reorder the enclosing screen.
-		view:HideSkillTooltip()
-		view.CurrentTab=tab == "GROWTH" and "GROWTH" or "CHARACTER"
-		if view._T.maintenanceLoading == true then self:RenderDetail() else view:Render() end
+		view.HideSkillTooltip()
+		view.SetCurrentTab(tab == "GROWTH" and "GROWTH" or "CHARACTER")
+		if view.GetTemp().maintenanceLoading == true then self:RenderDetail() else view.Render() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleMember(integer direction)
 		-- Moves within the gallery filter order, preserving the current detail tab.
-		local view = _ExpeditionMaintenanceUILogic
-		if view.PolicyEditorMode ~= "PRESET" then return end
+		local view = self:GetContext("maintenance")
+		if view.GetPolicyEditorMode() ~= "PRESET" then return end
 		local members = self.Members or self:BuildMembers()
 		for i, character in ipairs(members) do
-			if character.characterId == view.SelectedCharacterId then
+			if character.characterId == view.GetSelectedCharacterId() then
 				local nextMember = members[i + direction]
 				if nextMember == nil then return end
-				view:SelectCharacter(nextMember.characterId)
+				view.SelectCharacter(nextMember.characterId)
 				_CharacterDetailUILogic:Open(nextMember.characterId)
 				_CharacterDetailUILogic.ScreenRoot.Enable = false
 				self:RenderDetail()
@@ -445,19 +490,19 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Back()
 		-- Dismisses local confirmations first, then restores the actual preceding visit.
-		if _UIScreenStateLogic.CurrentScreen=="APPEARANCE" and _CharacterDetailUILogic.AppearanceConfirmPopup.EnabledInHierarchy then _CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(_CharacterDetailUILogic); return end
+		if _UIScreenStateLogic.CurrentScreen=="APPEARANCE" and _CharacterDetailUILogic.AppearanceConfirmPopup.EnabledInHierarchy then _CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(_CharacterDetailUILogic:GetAppearanceContext()); return end
 		local picker=self:Control("MemberChrome/InstructorPicker")
 		if isvalid(picker) and picker.EnabledInHierarchy then picker.Enable=false; return end
 		local entry=_UIScreenDismissLogic:GetActiveEntry()
 		if entry ~= nil and entry.size == "S" then _UIScreenDismissLogic:DismissEntry(entry,"BACK"); return end
-		if _ExpeditionMaintenanceUILogic.PolicyEditorMode ~= "PRESET" then return end
+		if self:GetContext("maintenance").GetPolicyEditorMode() ~= "PRESET" then return end
 		_UIScreenHistoryLogic:Back()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderDetail()
 		-- Uses the existing data presenters inside the three-column M layout.
-		local view = _ExpeditionMaintenanceUILogic
+		local view = self:GetContext("maintenance")
 		local chrome = self:Control("MemberChrome")
 		if not isvalid(chrome) then return end
 		chrome.Enable = true
@@ -474,15 +519,15 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("MemberChrome/Record").Enable = self.DetailTab == "RECORD"
 		local character = self:SelectedCharacter()
 			self:Control("MemberChrome/Header/Title").TextGUIRendererComponent.Text = character ~= nil
-				and string.format(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_title"), view:CharacterDisplayName(character),
+				and string.format(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_title"), view.CharacterDisplayName(character),
 					tostring(character.level or 1), tostring(character.promotion or 0))
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_fallback")
-		local locked = view.PolicyEditorMode ~= "PRESET"
+		local locked = view.GetPolicyEditorMode() ~= "PRESET"
 		for _, name in ipairs({"Previous","Next","Close","Tab0","Tab1","Tab2"}) do self:Control("MemberChrome/Header/" .. name).ButtonComponent.Enable = not locked end
 		self:Control("MemberChrome/Header/Previous").ButtonComponent.Enable = false
 		self:Control("MemberChrome/Header/Next").ButtonComponent.Enable = false
 		for i, entry in ipairs(self.Members or {}) do
-			if entry.characterId == view.SelectedCharacterId then
+			if entry.characterId == view.GetSelectedCharacterId() then
 				self:Control("MemberChrome/Header/Previous").ButtonComponent.Enable = not locked and i > 1
 				self:Control("MemberChrome/Header/Next").ButtonComponent.Enable = not locked and i < #self.Members
 				break
@@ -503,7 +548,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.loyalty_line"), tostring(character.loyalty or 0))
 				self:Control("CharacterTab/AvatarPanel/LoyaltyBar/Fill").UITransformComponent.RectSize=Vector2(360*math.max(0,math.min(100,character.loyalty or 0))/100,18)
 				local label = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.instructor_none")
-				for _,item in pairs(view.Snapshot.lifecycle ~= nil and view.Snapshot.lifecycle.instructors or {}) do
+				for _,item in pairs(view.GetSnapshot().lifecycle ~= nil and view.GetSnapshot().lifecycle.instructors or {}) do
 					if type(item)=="table" and item.assignedCharacterId==character.characterId then
 						label = string.format(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.instructor_line"),
 							_ExpeditionMaintenanceRosterPolicyLogic:InstructorDisplayName(item,1))
@@ -513,17 +558,17 @@ script MaintenanceDetailLayoutLogic extends Logic
 			self:Control("CharacterTab/AvatarPanel/Instructor").TextGUIRendererComponent.Text=label
 		end
 		if self.DetailTab == "RECORD" then self:RenderRecord() end
-		log("DE-MAINT MEMBER_DETAIL tab=" .. self.DetailTab .. " locked=" .. tostring(locked) .. " character=" .. view.SelectedCharacterId)
+		log("DE-MAINT MEMBER_DETAIL tab=" .. self.DetailTab .. " locked=" .. tostring(locked) .. " character=" .. view.GetSelectedCharacterId())
 	end
 
 	@ExecSpace("ClientOnly")
 	method table SelectedCharacter()
 		-- Falls back to the retired career archive after the active roster lookup misses.
-		local view=_ExpeditionMaintenanceUILogic
-		local character=view:FindCharacter()
+		local view=self:GetContext("maintenance")
+		local character=view.FindCharacter()
 		if character~=nil then return character end
 		local retired = _ExpeditionMaintenanceRosterPolicyLogic:FindRetiredCareer(
-			_CharacterDetailUILogic.Snapshot, view.SelectedCharacterId)
+			_CharacterDetailUILogic.Snapshot, view.GetSelectedCharacterId())
 		if retired == nil then return nil end
 		local copy = {}
 		for key, value in pairs(retired) do copy[key] = value end
@@ -534,26 +579,26 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectGrowthStat(string key, boolean primary)
 		-- Edits the existing custom policy through its primary/secondary selection state machine.
-		local view=_ExpeditionMaintenanceUILogic
-		if view.PolicyEditorMode=="PRESET" then view:OpenCustomPolicyEditor() end
+		local view=self:GetContext("maintenance")
+		if view.GetPolicyEditorMode()=="PRESET" then view.OpenCustomPolicyEditor() end
 		if primary then
-			if view.CustomPrimaryKey~="" then view.CustomGroups[view.CustomPrimaryKey]="OTHER" end
-			for i=#view.CustomSecondaryKeys,1,-1 do if view.CustomSecondaryKeys[i]==key then table.remove(view.CustomSecondaryKeys,i) end end
-			view.PolicyEditorMode="CUSTOM_PRIMARY"
-		elseif view.CustomPrimaryKey=="" then return end
-		view:SelectCustomStat(key)
-		if #view.CustomSecondaryKeys==2 then view.PolicyEditorMode="CUSTOM_READY" end
+			if view.GetCustomPrimaryKey()~="" then view.GetCustomGroups()[view.GetCustomPrimaryKey()]="OTHER" end
+			for i=#view.GetCustomSecondaryKeys(),1,-1 do if view.GetCustomSecondaryKeys()[i]==key then table.remove(view.GetCustomSecondaryKeys(),i) end end
+			view.SetPolicyEditorMode("CUSTOM_PRIMARY")
+		elseif view.GetCustomPrimaryKey()=="" then return end
+		view.SelectCustomStat(key)
+		if #view.GetCustomSecondaryKeys()==2 then view.SetPolicyEditorMode("CUSTOM_READY") end
 		self:RenderDetail()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderGrowthControls()
 		-- Keeps presets and custom choices visible and renders probabilities from the shared rules.
-		local view=_ExpeditionMaintenanceUILogic
-		local character=view:FindCharacter()
+		local view=self:GetContext("maintenance")
+		local character=view.FindCharacter()
 		if character==nil then return end
 		view.PresetPanel.Enable=true
-		local editing=view.PolicyEditorMode~="PRESET"
+		local editing=view.GetPolicyEditorMode()~="PRESET"
 		local save=self:Control("GrowthTab/CustomSaveButton")
 		save.UITransformComponent.RectSize=Vector2(editing and 352 or 544,64)
 		save.UITransformComponent.anchoredPosition=Vector2(editing and 436 or 532,-266)
@@ -565,12 +610,12 @@ script MaintenanceDetailLayoutLogic extends Logic
 		end
 			self:Control("GrowthTab/GrowthPolicyButton").TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.custom_policy")
-		local groups=view.CustomGroups or {}
+		local groups=view.GetCustomGroups() or {}
 		local primary,secondary={},{}
 		for _,key in ipairs({"str","agi","int","vit","sense","luck"}) do
 			if groups[key]=="PRIMARY" then table.insert(primary,key) elseif groups[key]=="SECONDARY" then table.insert(secondary,key) end
 		end
-		local rules=view.Snapshot.growthPolicyRules
+		local rules=view.GetSnapshot().growthPolicyRules
 		local probabilities=_GrowthPolicyRulesLogic:BuildProbabilityTableWithRules(character.stats or {},primary,secondary,rules)
 		for i,key in ipairs({"str","agi","int","vit","sense","luck"}) do
 			self:Control("GrowthTab/PolicyPanel/"..({"Str","Agi","Int","Vit","Sense","Luck"})[i].."PolicyButton").Enable=false
@@ -584,7 +629,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 				e.SpriteGUIRendererComponent.Color=Color.white
 				e.TextGUIRendererComponent.FontColor=Color.white
 				e.ButtonComponent.Transition=TransitionType.None
-				e.ButtonComponent.Enable=not character.retired and not character.runLocked and (kind=="Primary" or (view.CustomPrimaryKey~="" and view.CustomPrimaryKey~=key))
+				e.ButtonComponent.Enable=not character.retired and not character.runLocked and (kind=="Primary" or (view.GetCustomPrimaryKey()~="" and view.GetCustomPrimaryKey()~=key))
 			end
 			local bp=probabilities[key] or 0
 			local row=self:Control("GrowthTab/Probability"..tostring(i-1))
@@ -597,7 +642,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CyclePage(integer direction)
 		-- Paginates the current gallery without mixing the two selection states.
-		if _ExpeditionMaintenanceUILogic.CurrentTab=="INSTRUCTOR" then
+		if self:GetContext("maintenance").GetCurrentTab()=="INSTRUCTOR" then
 			_MaintenanceInstructorLayoutLogic.Page=math.max(1,_MaintenanceInstructorLayoutLogic.Page+direction)
 		else self.Page=math.max(1,self.Page+direction) end
 		self:Render()
@@ -644,15 +689,15 @@ script MaintenanceDetailLayoutLogic extends Logic
 	method void OnUpdate(number delta)
 		local reveal=self._T.galleryReveal
 		if reveal==nil then return end
-		local view=_ExpeditionMaintenanceUILogic
+		local view=self:GetContext("maintenance")
 		local expectedTab=reveal.instructor and "INSTRUCTOR" or "CHARACTER"
 		if not isvalid(reveal.grid) then self._T.galleryReveal=nil; return end
-		if not view.ScreenRoot.EnabledInHierarchy or self.Mode~="GALLERY" or view.CurrentTab~=expectedTab then
+		if not view.ScreenRoot.EnabledInHierarchy or self.Mode~="GALLERY" or view.GetCurrentTab()~=expectedTab then
 			reveal.grid.CanvasGroupComponent.GroupAlpha=1
 			self._T.galleryReveal=nil
 			return
 		end
-		if view._T.maintenanceLoading or self.Rendering or (self._T.cardRefreshes or 0)>0
+		if view.GetTemp().maintenanceLoading or self.Rendering or (self._T.cardRefreshes or 0)>0
 			or (_MaintenanceInstructorLayoutLogic._T.cardRefreshes or 0)>0 or not _UITransitionStatusLogic:IsIdle() then return end
 		reveal.elapsed+=delta
 		if reveal.elapsed<0.05 then return end

@@ -1,57 +1,82 @@
 @Logic
 script CharacterAppearanceSelectionSupportLogic extends Logic
 
+	property table InstalledContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, table context)
+		-- Stores the appearance context the character-detail screen builds; this class never names it.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed appearance context for the current UI session.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Owns the appearance flow of the character detail modal: which appearance index is selected,
 		-- how the avatar preview is applied, and the token-purchase / save confirmation path. The modal
-		-- keeps its bindings and passes itself in, so this class holds no screen state of its own.
+		-- installs its context, so this class holds no screen state of its own and never names the modal.
 		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH CHARACTER_APPEARANCE_SELECTION_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ResetAppearanceSelection(CharacterDetailUILogic view)
+	method void ResetAppearanceSelection(table contextIn)
 		-- Copies the selected character's stored indices into the local, unsaved preview state.
-		local character = view:CurrentCharacter()
+		local context = contextIn
+		local character = context.CurrentCharacter()
 		if character == nil or character.appearance == nil then
 			return
 		end
-		view.HairIndex = character.appearance.hairIndex or 1
-		view.FaceIndex = character.appearance.faceIndex or 1
-		view.CapIndex = character.appearance.capIndex or 0
-		view.CoatIndex = character.appearance.coatIndex or 0
-		view.LongcoatIndex = character.appearance.longcoatIndex or 0
-		view.PantsIndex = character.appearance.pantsIndex or 0
-		view.GloveIndex = character.appearance.gloveIndex or 1
-		view.ShoesIndex = character.appearance.shoesIndex or 1
-		view.CapeIndex = character.appearance.capeIndex or 0
-		view.OutfitMode = character.appearance.outfitMode or ((character.appearance.longcoatRuid or "") ~= ""
-			and "LONGCOAT" or "COAT_PANTS")
-		view.WingIndex = 1
+		context.SetHairIndex(character.appearance.hairIndex or 1)
+		context.SetFaceIndex(character.appearance.faceIndex or 1)
+		context.SetCapIndex(character.appearance.capIndex or 0)
+		context.SetCoatIndex(character.appearance.coatIndex or 0)
+		context.SetLongcoatIndex(character.appearance.longcoatIndex or 0)
+		context.SetPantsIndex(character.appearance.pantsIndex or 0)
+		context.SetGloveIndex(character.appearance.gloveIndex or 1)
+		context.SetShoesIndex(character.appearance.shoesIndex or 1)
+		context.SetCapeIndex(character.appearance.capeIndex or 0)
+		context.SetOutfitMode(character.appearance.outfitMode or ((character.appearance.longcoatRuid or "") ~= ""
+			and "LONGCOAT" or "COAT_PANTS"))
+		context.SetWingIndex(1)
 		local selectedWing = character.appearance.wingCosmeticId or ""
 		if selectedWing == "" then
 			selectedWing = "NONE"
 		end
-		for index, option in ipairs(self:WingCosmeticOptions(view)) do
+		for index, option in ipairs(self:WingCosmeticOptions(contextIn)) do
 			if option.id == selectedWing then
-				view.WingIndex = index
+				context.SetWingIndex(index)
 				break
 			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method integer AppearanceCount(CharacterDetailUILogic view, string category)
+	method integer AppearanceCount(table contextIn, string category)
 		-- Reads server-projected catalog counts; the UI owns no asset-pool constants.
-		local options = view.Snapshot ~= nil and view.Snapshot.appearanceOptions or nil
+		local context = contextIn
+		local snapshot = context.GetSnapshot()
+		local options = snapshot ~= nil and snapshot.appearanceOptions or nil
 		local counts = options ~= nil and options.counts or nil
 		return math.max(1, counts ~= nil and (counts[category] or 1) or 1)
 	end
 
 	@ExecSpace("ClientOnly")
-	method table WingCosmeticOptions(CharacterDetailUILogic view)
+	method table WingCosmeticOptions(table contextIn)
 		-- Updates client presentation state for wing cosmetic options.
-		local options = view.Snapshot ~= nil and view.Snapshot.appearanceOptions or nil
+		local context = contextIn
+		local snapshot = context.GetSnapshot()
+		local options = snapshot ~= nil and snapshot.appearanceOptions or nil
 		local wings = options ~= nil and options.wingCosmetics or nil
 		if wings == nil or #wings == 0 then
 			return { { id = "NONE", displayName = _PresentationCopyCatalogLogic:Text("ui.character.003") } }
@@ -60,17 +85,18 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string CurrentWingCosmeticId(CharacterDetailUILogic view)
+	method string CurrentWingCosmeticId(table contextIn)
 		-- Updates client presentation state for current wing cosmetic id.
-		local wings = self:WingCosmeticOptions(view)
-		view.WingIndex = math.max(1, math.min(#wings, view.WingIndex))
-		return wings[view.WingIndex].id or "NONE"
+		local context = contextIn
+		local wings = self:WingCosmeticOptions(contextIn)
+		context.SetWingIndex(math.max(1, math.min(#wings, context.GetWingIndex())))
+		return wings[context.GetWingIndex()].id or "NONE"
 	end
 
 	@ExecSpace("ClientOnly")
-	method string WingCosmeticLabel(CharacterDetailUILogic view, string cosmeticId)
+	method string WingCosmeticLabel(table contextIn, string cosmeticId)
 		-- Updates client presentation state for wing cosmetic label.
-		for _, option in ipairs(self:WingCosmeticOptions(view)) do
+		for _, option in ipairs(self:WingCosmeticOptions(contextIn)) do
 			if option.id == cosmeticId then
 				if option.localeKey ~= nil and option.localeKey ~= "" then
 					return _PresentationCopyCatalogLogic:Text(option.localeKey)
@@ -82,9 +108,10 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table ClientAppearance(CharacterDetailUILogic view)
+	method table ClientAppearance(table contextIn)
 		-- Returns the selected character's authoritative 17-slot appearance from the server snapshot.
-		local character = view:CurrentCharacter()
+		local context = contextIn
+		local character = context.CurrentCharacter()
 		if character == nil then
 			return nil
 		end
@@ -92,102 +119,108 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyAvatarPreviewAppearance(CharacterDetailUILogic view, table appearance, string source)
+	method void ApplyAvatarPreviewAppearance(table contextIn, table appearance, string source)
 		-- Keeps the old preview covered until the requested appearance is fully cached and assembled.
+		local context = contextIn
 		if appearance == nil then
 			return
 		end
-		view.AvatarApplySerial += 1
-		local requestSerial = view.AvatarApplySerial
-		if _AvatarAppearanceUILogic:IsApplied(view.AvatarPreview.Entity,appearance) then
-			if view.AvatarSettleTimerId>0 then _TimerService:ClearTimer(view.AvatarSettleTimerId); view.AvatarSettleTimerId=0 end
-			view.AvatarPreview.Entity.Enable=true
+		context.BumpAvatarApplySerial()
+		local requestSerial = context.GetAvatarApplySerial()
+		local preview = context.AvatarPreview
+		if _AvatarAppearanceUILogic:IsApplied(preview.Entity, appearance) then
+			if context.GetAvatarSettleTimerId() > 0 then _TimerService:ClearTimer(context.GetAvatarSettleTimerId()); context.SetAvatarSettleTimerId(0) end
+			preview.Entity.Enable = true
 			return
 		end
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if requestSerial ~= view.AvatarApplySerial or not view.ScreenRoot.Enable then
+			if requestSerial ~= context.GetAvatarApplySerial() or not context.ScreenRoot.Enable then
 				return
 			end
-			view.AvatarPreview.Entity.Enable = false
+			preview.Entity.Enable = false
 			if not loaded then
-				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.004")
+				context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.004")
 				return
 			end
-			_AvatarAppearanceUILogic:Apply(view.AvatarPreview.Entity, appearance)
-			if view.AvatarSettleTimerId > 0 then
-				_TimerService:ClearTimer(view.AvatarSettleTimerId)
+			_AvatarAppearanceUILogic:Apply(preview.Entity, appearance)
+			if context.GetAvatarSettleTimerId() > 0 then
+				_TimerService:ClearTimer(context.GetAvatarSettleTimerId())
 			end
 			local settleSeconds = _UIPresentationRuleCatalogLogic:GetNumber("CHARACTER_AVATAR_SETTLE_SECONDS")
-			view.AvatarSettleTimerId = _TimerService:SetTimerOnce(function()
-				view.AvatarSettleTimerId = 0
-				if requestSerial == view.AvatarApplySerial and view.ScreenRoot.Enable then
-					view.AvatarPreview.Entity.Enable = true
+			context.SetAvatarSettleTimerId(_TimerService:SetTimerOnce(function()
+				context.SetAvatarSettleTimerId(0)
+				if requestSerial == context.GetAvatarApplySerial() and context.ScreenRoot.Enable then
+					preview.Entity.Enable = true
 					log("DE-CHAR APPEARANCE_PREVIEW_APPLIED source=" .. tostring(source or "")
-						.. " hair=" .. tostring(view.HairIndex) .. " face=" .. tostring(view.FaceIndex)
-						.. " cap=" .. tostring(view.CapIndex) .. " coat=" .. tostring(view.CoatIndex)
-						.. " longcoat=" .. tostring(view.LongcoatIndex) .. " pants=" .. tostring(view.PantsIndex)
-						.. " glove=" .. tostring(view.GloveIndex) .. " shoes=" .. tostring(view.ShoesIndex)
-						.. " cape=" .. tostring(view.CapeIndex) .. " wing=" .. tostring(view.WingIndex))
+						.. " hair=" .. tostring(context.GetHairIndex()) .. " face=" .. tostring(context.GetFaceIndex())
+						.. " cap=" .. tostring(context.GetCapIndex()) .. " coat=" .. tostring(context.GetCoatIndex())
+						.. " longcoat=" .. tostring(context.GetLongcoatIndex()) .. " pants=" .. tostring(context.GetPantsIndex())
+						.. " glove=" .. tostring(context.GetGloveIndex()) .. " shoes=" .. tostring(context.GetShoesIndex())
+						.. " cape=" .. tostring(context.GetCapeIndex()) .. " wing=" .. tostring(context.GetWingIndex()))
 				end
-			end, math.max(0, settleSeconds))
+			end, math.max(0, settleSeconds)))
 		end)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyAvatarPreview(CharacterDetailUILogic view)
+	method void ApplyAvatarPreview(table contextIn)
 		-- Applies the authoritative saved/render appearance when the screen or selected character changes.
-		self:ApplyAvatarPreviewAppearance(view, self:ClientAppearance(view), "SNAPSHOT")
+		self:ApplyAvatarPreviewAppearance(contextIn, self:ClientAppearance(contextIn), "SNAPSHOT")
 	end
 
 	@ExecSpace("ClientOnly")
-	method string AppearanceSelectionCode(CharacterDetailUILogic view)
-		local character = view:CurrentCharacter()
+	method string AppearanceSelectionCode(table contextIn)
+		-- Serializes the unsaved appearance selection into the server's pipe-delimited code.
+		local context = contextIn
+		local character = context.CurrentCharacter()
 		local outfitIndex = character ~= nil and character.appearance ~= nil
 			and (character.appearance.outfitIndex or 1) or 1
-		return table.concat({ tostring(view.HairIndex), tostring(view.FaceIndex), tostring(outfitIndex),
-			tostring(view.CapIndex), tostring(view.CoatIndex), tostring(view.LongcoatIndex),
-			tostring(view.PantsIndex), tostring(view.GloveIndex), tostring(view.ShoesIndex),
-			tostring(view.CapeIndex), view.OutfitMode }, "|")
+		return table.concat({ tostring(context.GetHairIndex()), tostring(context.GetFaceIndex()), tostring(outfitIndex),
+			tostring(context.GetCapIndex()), tostring(context.GetCoatIndex()), tostring(context.GetLongcoatIndex()),
+			tostring(context.GetPantsIndex()), tostring(context.GetGloveIndex()), tostring(context.GetShoesIndex()),
+			tostring(context.GetCapeIndex()), context.GetOutfitMode() }, "|")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RequestAppearancePreview(CharacterDetailUILogic view)
+	method void RequestAppearancePreview(table contextIn)
 		-- Requests a server-validated transient appearance without spending a token or mutating character data.
-		local character = view:CurrentCharacter()
-		local bridge = view:GetBridge()
+		local context = contextIn
+		local character = context.CurrentCharacter()
+		local bridge = context.GetBridge()
 		if character == nil or bridge == nil then
 			return
 		end
 		local requestId = "meta-appearance-preview-" .. _UtilLogic:NewGuid()
-		view.AppearancePreviewActionId = requestId
+		context.SetAppearancePreviewActionId(requestId)
 		log("DE-CHAR APPEARANCE_PREVIEW_REQUEST request=" .. requestId
-			.. " hair=" .. tostring(view.HairIndex) .. " face=" .. tostring(view.FaceIndex)
-			.. " cap=" .. tostring(view.CapIndex) .. " coat=" .. tostring(view.CoatIndex)
-			.. " longcoat=" .. tostring(view.LongcoatIndex) .. " pants=" .. tostring(view.PantsIndex)
-			.. " glove=" .. tostring(view.GloveIndex) .. " shoes=" .. tostring(view.ShoesIndex)
-			.. " cape=" .. tostring(view.CapeIndex) .. " mode=" .. view.OutfitMode
-			.. " wing=" .. tostring(view.WingIndex))
+			.. " hair=" .. tostring(context.GetHairIndex()) .. " face=" .. tostring(context.GetFaceIndex())
+			.. " cap=" .. tostring(context.GetCapIndex()) .. " coat=" .. tostring(context.GetCoatIndex())
+			.. " longcoat=" .. tostring(context.GetLongcoatIndex()) .. " pants=" .. tostring(context.GetPantsIndex())
+			.. " glove=" .. tostring(context.GetGloveIndex()) .. " shoes=" .. tostring(context.GetShoesIndex())
+			.. " cape=" .. tostring(context.GetCapeIndex()) .. " mode=" .. context.GetOutfitMode()
+			.. " wing=" .. tostring(context.GetWingIndex()))
 		_GameRequestBridgeCharacterLogic:RequestCharacterAppearancePartsPreview(bridge, character.characterId,
-			self:AppearanceSelectionCode(view), self:CurrentWingCosmeticId(view), requestId)
+			self:AppearanceSelectionCode(contextIn), self:CurrentWingCosmeticId(contextIn), requestId)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyAppearancePreviewResult(CharacterDetailUILogic view, table envelope)
+	method void ApplyAppearancePreviewResult(table contextIn, table envelope)
 		-- Rejects stale out-of-order responses before applying the server-built appearance.
+		local context = contextIn
 		if envelope == nil or envelope.ok ~= true or envelope.payloadJson == nil
 			or envelope.payloadJson == "" then
-			view.StatusText.Text = view:CodeMessage(envelope ~= nil and (envelope.code or "") or "INVALID_PAYLOAD")
+			context.StatusText.Text = context.CodeMessage(envelope ~= nil and (envelope.code or "") or "INVALID_PAYLOAD")
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "PreviewAppearance")
-		if payload == nil or payload.requestId ~= view.AppearancePreviewActionId
+		if payload == nil or payload.requestId ~= context.GetAppearancePreviewActionId()
 			or payload.appearance == nil then
 			log("DE-CHAR APPEARANCE_PREVIEW_DROPPED request="
 				.. tostring(payload ~= nil and payload.requestId or "")
-				.. " expected=" .. tostring(view.AppearancePreviewActionId))
+				.. " expected=" .. tostring(context.GetAppearancePreviewActionId()))
 			return
 		end
-		self:ApplyAvatarPreviewAppearance(view, payload.appearance, "CYCLE")
+		self:ApplyAvatarPreviewAppearance(contextIn, payload.appearance, "CYCLE")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -204,156 +237,166 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CycleAppearance(CharacterDetailUILogic view, string category, integer direction)
+	method void CycleAppearance(table contextIn, string category, integer direction)
 		-- Cycles only within the server-projected catalog boundary.
+		local context = contextIn
 		local step = direction == 0 and 1 or direction
 		if category == "HAIR" then
-			view.HairIndex = self:WrapAppearanceIndex(view.HairIndex, self:AppearanceCount(view, "HAIR"), step)
+			context.SetHairIndex(self:WrapAppearanceIndex(context.GetHairIndex(), self:AppearanceCount(contextIn, "HAIR"), step))
 		elseif category == "FACE" then
-			view.FaceIndex = self:WrapAppearanceIndex(view.FaceIndex, self:AppearanceCount(view, "FACE"), step)
+			context.SetFaceIndex(self:WrapAppearanceIndex(context.GetFaceIndex(), self:AppearanceCount(contextIn, "FACE"), step))
 		elseif category == "CAP" then
-			view.CapIndex = self:WrapOptionalAppearanceIndex(view.CapIndex, self:AppearanceCount(view, "CAP"), step)
+			context.SetCapIndex(self:WrapOptionalAppearanceIndex(context.GetCapIndex(), self:AppearanceCount(contextIn, "CAP"), step))
 		elseif category == "COAT" then
-			view.CoatIndex = self:WrapOptionalAppearanceIndex(view.CoatIndex, self:AppearanceCount(view, "COAT"), step)
-			view.OutfitMode = "COAT_PANTS"
+			context.SetCoatIndex(self:WrapOptionalAppearanceIndex(context.GetCoatIndex(), self:AppearanceCount(contextIn, "COAT"), step))
+			context.SetOutfitMode("COAT_PANTS")
 		elseif category == "LONGCOAT" then
-			view.LongcoatIndex = self:WrapOptionalAppearanceIndex(view.LongcoatIndex,
-				self:AppearanceCount(view, "LONGCOAT"), step)
-			if view.LongcoatIndex == 0 then
-				view.LongcoatIndex = step > 0 and 1 or self:AppearanceCount(view, "LONGCOAT")
+			context.SetLongcoatIndex(self:WrapOptionalAppearanceIndex(context.GetLongcoatIndex(),
+				self:AppearanceCount(contextIn, "LONGCOAT"), step))
+			if context.GetLongcoatIndex() == 0 then
+				context.SetLongcoatIndex(step > 0 and 1 or self:AppearanceCount(contextIn, "LONGCOAT"))
 			end
-			view.OutfitMode = "LONGCOAT"
+			context.SetOutfitMode("LONGCOAT")
 		elseif category == "PANTS" then
-			view.PantsIndex = self:WrapOptionalAppearanceIndex(view.PantsIndex, self:AppearanceCount(view, "PANTS"), step)
-			view.OutfitMode = "COAT_PANTS"
+			context.SetPantsIndex(self:WrapOptionalAppearanceIndex(context.GetPantsIndex(), self:AppearanceCount(contextIn, "PANTS"), step))
+			context.SetOutfitMode("COAT_PANTS")
 		elseif category == "GLOVE" then
-			view.GloveIndex = self:WrapAppearanceIndex(view.GloveIndex, self:AppearanceCount(view, "GLOVE"), step)
+			context.SetGloveIndex(self:WrapAppearanceIndex(context.GetGloveIndex(), self:AppearanceCount(contextIn, "GLOVE"), step))
 		elseif category == "SHOES" then
-			view.ShoesIndex = self:WrapAppearanceIndex(view.ShoesIndex, self:AppearanceCount(view, "SHOES"), step)
+			context.SetShoesIndex(self:WrapAppearanceIndex(context.GetShoesIndex(), self:AppearanceCount(contextIn, "SHOES"), step))
 		elseif category == "CAPE" then
-			view.CapeIndex = self:WrapOptionalAppearanceIndex(view.CapeIndex, self:AppearanceCount(view, "CAPE"), step)
-			view.WingIndex = 1
+			context.SetCapeIndex(self:WrapOptionalAppearanceIndex(context.GetCapeIndex(), self:AppearanceCount(contextIn, "CAPE"), step))
+			context.SetWingIndex(1)
 		else
-			local wings = self:WingCosmeticOptions(view)
-			view.WingIndex = self:WrapAppearanceIndex(view.WingIndex, math.max(1, #wings), step)
+			local wings = self:WingCosmeticOptions(contextIn)
+			context.SetWingIndex(self:WrapAppearanceIndex(context.GetWingIndex(), math.max(1, #wings), step))
 		end
 		log("DE-CHAR APPEARANCE_CYCLE category=" .. category .. " dir=" .. tostring(step)
-			.. " hair=" .. tostring(view.HairIndex) .. " face=" .. tostring(view.FaceIndex)
-			.. " cap=" .. tostring(view.CapIndex) .. " coat=" .. tostring(view.CoatIndex)
-			.. " longcoat=" .. tostring(view.LongcoatIndex) .. " pants=" .. tostring(view.PantsIndex)
-			.. " glove=" .. tostring(view.GloveIndex) .. " shoes=" .. tostring(view.ShoesIndex)
-			.. " cape=" .. tostring(view.CapeIndex) .. " mode=" .. view.OutfitMode
-			.. " wing=" .. tostring(view.WingIndex))
-		view:RenderActionLabels()
-		self:RequestAppearancePreview(view)
+			.. " hair=" .. tostring(context.GetHairIndex()) .. " face=" .. tostring(context.GetFaceIndex())
+			.. " cap=" .. tostring(context.GetCapIndex()) .. " coat=" .. tostring(context.GetCoatIndex())
+			.. " longcoat=" .. tostring(context.GetLongcoatIndex()) .. " pants=" .. tostring(context.GetPantsIndex())
+			.. " glove=" .. tostring(context.GetGloveIndex()) .. " shoes=" .. tostring(context.GetShoesIndex())
+			.. " cape=" .. tostring(context.GetCapeIndex()) .. " mode=" .. context.GetOutfitMode()
+			.. " wing=" .. tostring(context.GetWingIndex()))
+		context.RenderActionLabels()
+		self:RequestAppearancePreview(contextIn)
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void RequestAppearanceChange(CharacterDetailUILogic view)
+	method void RequestAppearanceChange(table contextIn)
 		-- Opens a confirm popup: spend an owned token, or buy one with dimension crystals.
-		local character = view:CurrentCharacter()
+		local context = contextIn
+		local character = context.CurrentCharacter()
 		if character == nil or character.runLocked == true then
 			return
 		end
-		if view.AppearancePurchaseInFlight then
+		if context.GetAppearancePurchaseInFlight() then
 			return
 		end
-		local tokens = view.Snapshot ~= nil and (view.Snapshot.appearanceTokens or 0) or 0
+		local snapshot = context.GetSnapshot()
+		local tokens = snapshot ~= nil and (snapshot.appearanceTokens or 0) or 0
 		if tokens > 0 then
-			self:OpenAppearanceConfirm(view, "APPLY")
+			self:OpenAppearanceConfirm(contextIn, "APPLY")
 		else
-			self:OpenAppearanceConfirm(view, "BUY")
+			self:OpenAppearanceConfirm(contextIn, "BUY")
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenAppearanceConfirm(CharacterDetailUILogic view, string mode)
+	method void OpenAppearanceConfirm(table contextIn, string mode)
 		-- Shows the appearance confirm popup with the owned-token count in the top-right.
-		view.AppearanceConfirmMode = mode
-		local tokens = view.Snapshot ~= nil and (view.Snapshot.appearanceTokens or 0) or 0
-		view.AppearanceConfirmOwnedText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.047") .. tostring(tokens)
-		view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.045")
-		view.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.046")
+		local context = contextIn
+		context.SetAppearanceConfirmMode(mode)
+		local snapshot = context.GetSnapshot()
+		local tokens = snapshot ~= nil and (snapshot.appearanceTokens or 0) or 0
+		context.AppearanceConfirmOwnedText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.047") .. tostring(tokens)
+		context.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.045")
+		context.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.046")
 			if mode == "BUY" then
-				view.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.081")
+				context.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.081")
 			else
-				view.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.082")
+				context.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.082")
 			end
 			if _UIScreenStateLogic.CurrentScreen == "APPEARANCE" then
-				view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+				context.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
 					mode == "BUY" and "ui.character.appearance.buy_and_change" or "ui.character.084")
-				view.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.cancel")
+				context.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.cancel")
 			end
-			view.AppearanceConfirmPopup.Enable = true
+			context.AppearanceConfirmPopup.Enable = true
 			log("DE-CHAR APPEARANCE_CONFIRM mode=" .. mode .. " tokens=" .. tostring(tokens))
 		end
 
 	@ExecSpace("ClientOnly")
-	method void CloseAppearanceConfirm(CharacterDetailUILogic view)
+	method void CloseAppearanceConfirm(table contextIn)
 		-- Hides the appearance confirm popup without changing catalog preview state.
-		view.AppearanceConfirmMode = ""
-		view.AppearanceConfirmPopup.Enable = false
+		local context = contextIn
+		context.SetAppearanceConfirmMode("")
+		context.AppearanceConfirmPopup.Enable = false
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ConfirmAppearanceChange(CharacterDetailUILogic view)
+	method void ConfirmAppearanceChange(table contextIn)
 		-- Confirms either a dimension-crystal purchase or a token spend for the previewed look.
-		local mode = view.AppearanceConfirmMode
+		local context = contextIn
+		local mode = context.GetAppearanceConfirmMode()
 		if mode == "BUY" then
-			self:PurchaseAppearanceToken(view)
+			self:PurchaseAppearanceToken(contextIn)
 			return
 		end
 		if mode == "APPLY" then
-			self:CloseAppearanceConfirm(view)
-			self:SaveAppearance(view)
+			self:CloseAppearanceConfirm(contextIn)
+			self:SaveAppearance(contextIn)
 			return
 		end
-		self:CloseAppearanceConfirm(view)
+		self:CloseAppearanceConfirm(contextIn)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PurchaseAppearanceToken(CharacterDetailUILogic view)
+	method void PurchaseAppearanceToken(table contextIn)
 		-- Buys CASH_APPEARANCE_TOKEN with dimension crystals, then applies the previewed look.
-		if view.AppearancePurchaseInFlight then
+		local context = contextIn
+		if context.GetAppearancePurchaseInFlight() then
 			return
 		end
-		local bridge = view:GetBridge()
+		local bridge = context.GetBridge()
 		if bridge == nil then
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.002")
-			self:CloseAppearanceConfirm(view)
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.002")
+			self:CloseAppearanceConfirm(contextIn)
 			return
 		end
-		local productId = view.Snapshot ~= nil and view.Snapshot.appearanceTokenProductId or "CASH_APPEARANCE_TOKEN"
+		local snapshot = context.GetSnapshot()
+		local productId = snapshot ~= nil and snapshot.appearanceTokenProductId or "CASH_APPEARANCE_TOKEN"
 		if productId == nil or productId == "" then
 			productId = "CASH_APPEARANCE_TOKEN"
 		end
-		view.AppearancePurchaseInFlight = true
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.083")
+		context.SetAppearancePurchaseInFlight(true)
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.083")
 		log("DE-CHAR APPEARANCE_BUY product=" .. productId)
 		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, productId, 1, _SupportDiagnosticLogic:BeginRequest("PurchaseShop", "meta-appearance-buy-" .. _UtilLogic:NewGuid(), "PRODUCT", productId))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SaveAppearance(CharacterDetailUILogic view)
+	method void SaveAppearance(table contextIn)
 		-- Requests an atomic appearance-token spend and saved appearance update.
-		local character = view:CurrentCharacter()
+		local context = contextIn
+		local character = context.CurrentCharacter()
 		if character == nil then
 			return
 		end
-		local bridge = view:GetBridge()
+		local bridge = context.GetBridge()
 		if bridge == nil then
 			return
 		end
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.007")
-		log("DE-CHAR APPEARANCE_APPLY hair=" .. tostring(view.HairIndex)
-			.. " face=" .. tostring(view.FaceIndex) .. " cap=" .. tostring(view.CapIndex)
-			.. " coat=" .. tostring(view.CoatIndex) .. " longcoat=" .. tostring(view.LongcoatIndex)
-			.. " pants=" .. tostring(view.PantsIndex) .. " glove=" .. tostring(view.GloveIndex)
-			.. " shoes=" .. tostring(view.ShoesIndex) .. " cape=" .. tostring(view.CapeIndex)
-			.. " wing=" .. self:CurrentWingCosmeticId(view))
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.007")
+		log("DE-CHAR APPEARANCE_APPLY hair=" .. tostring(context.GetHairIndex())
+			.. " face=" .. tostring(context.GetFaceIndex()) .. " cap=" .. tostring(context.GetCapIndex())
+			.. " coat=" .. tostring(context.GetCoatIndex()) .. " longcoat=" .. tostring(context.GetLongcoatIndex())
+			.. " pants=" .. tostring(context.GetPantsIndex()) .. " glove=" .. tostring(context.GetGloveIndex())
+			.. " shoes=" .. tostring(context.GetShoesIndex()) .. " cape=" .. tostring(context.GetCapeIndex())
+			.. " wing=" .. self:CurrentWingCosmeticId(contextIn))
 		_GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomizeParts(bridge, character.characterId,
-			self:AppearanceSelectionCode(view), self:CurrentWingCosmeticId(view),
+			self:AppearanceSelectionCode(contextIn), self:CurrentWingCosmeticId(contextIn),
 			"meta-appearance-" .. _UtilLogic:NewGuid())
 	end
 

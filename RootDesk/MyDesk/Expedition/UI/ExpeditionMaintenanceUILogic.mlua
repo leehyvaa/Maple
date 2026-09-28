@@ -296,11 +296,21 @@ script ExpeditionMaintenanceUILogic extends Logic
 	property string CurrentTab = "CHARACTER"
 
 	@ExecSpace("ClientOnly")
+	method void OnInitialize()
+		-- Builds the shared maintenance context and installs it into the three layout classes here so
+		-- their OnBeginPlay can read it regardless of Logic OnBeginPlay order; none of them names this facade.
+		self._T.maintenanceContext = self:BuildMaintenanceContext()
+		_MaintenanceDetailLayoutLogic:Install("maintenance", self._T.maintenanceContext)
+		_MaintenanceInstructorLayoutLogic:Install("maintenance", self._T.maintenanceContext)
+		_MaintenanceAppearanceLayoutLogic:Install("maintenance", self._T.maintenanceContext)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Installs the warehouse presenter context plus the shared maintenance context that all four
 		-- lower classes read through, so none of them names or references this facade directly.
 		_WarehousePresentationLogic:Install(self:BuildWarehouseContext())
-		local context = self:BuildMaintenanceContext()
+		local context = self._T.maintenanceContext or self:BuildMaintenanceContext()
 		_ExpeditionMaintenanceLifecycleSupportLogic:Install("default", context)
 		_ExpeditionMaintenanceInteractionSupportLogic:Install("default", context)
 		_WarehouseItemDialogLogic:Install("default", context)
@@ -595,6 +605,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 		c.PrepareCharacterAvatar = function(appearance) view:PrepareCharacterAvatar(appearance) end
 		c.SelectItem = function(itemId, slot) view:SelectItem(itemId, slot) end
 		c.SelectCharacter = function(characterId) view:SelectCharacter(characterId) end
+		c.SelectInstructor = function(instructorId) view:SelectInstructor(instructorId) end
+		c.Open = function() view:Open() end
+		c.OpenCustomPolicyEditor = function() view:OpenCustomPolicyEditor() end
 		c.CycleSpecialSlot = function(kind, slotIndex) view:CycleSpecialSlot(kind, slotIndex) end
 		c.SaveSpecialFormation = function(kind) view:SaveSpecialFormation(kind) end
 		c.SelectCustomStat = function(key) view:SelectCustomStat(key) end
