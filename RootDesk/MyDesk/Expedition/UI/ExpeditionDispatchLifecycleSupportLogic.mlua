@@ -38,7 +38,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportInitializeDispatchView(any contextIn)
+	method void SupportInitializeDispatchView(table contextIn)
 		-- Resolves the member-step handles once and hides them until data arrives.
 		local context = contextIn
 		context.ScreenRoot.Enable = false
@@ -76,7 +76,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireDispatchRosterRecycler(string sessionKey, any contextIn)
+	method void SupportWireDispatchRosterRecycler(string sessionKey, table contextIn)
 		-- Wires the recycler cells back through the roster support keyed by session, never by view type.
 		local context = contextIn
 		local handlers = context.GetHandles()
@@ -97,7 +97,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireDispatchFlowButtons(string sessionKey, any contextIn)
+	method void SupportWireDispatchFlowButtons(string sessionKey, table contextIn)
 		-- Binds every dispatch control through context callbacks so no facade reference is captured.
 		local context = contextIn
 		_ExpeditionDispatchRosterViewSupportLogic:WireExplorationPreview(sessionKey)
@@ -396,7 +396,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyMutationConfigResult(any contextIn, any tempIn, string operation, table envelope)
+	method void SupportApplyMutationConfigResult(table contextIn, table tempIn, string operation, table envelope)
 		-- Applies only the authoritative mutation-config acknowledgement correlated to this session.
 		local context = contextIn
 		local temp = tempIn
@@ -421,7 +421,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method any SupportResolveDispatchPayload(any contextIn, any tempIn, string operation, table envelope)
+	method any SupportResolveDispatchPayload(table contextIn, table tempIn, string operation, table envelope)
 		-- Resolves and accepts a GetDispatchData response; returns false to bail, else payload (or nil).
 		local context = contextIn
 		local temp = tempIn
@@ -445,7 +445,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyDispatchOutcome(string sessionKey, any contextIn, any tempIn, string operation, table envelope, any decodedDispatchPayload)
+	method void SupportApplyDispatchOutcome(string sessionKey, table contextIn, table tempIn, string operation, table envelope, any decodedDispatchPayload)
 		-- Routes an accepted response to its owning command/load branch, keeping request order intact.
 		local context = contextIn
 		local temp = tempIn
@@ -468,7 +468,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean SupportApplyEmergencyBranch(any contextIn, string operation, table envelope)
+	method boolean SupportApplyEmergencyBranch(table contextIn, string operation, table envelope)
 		-- Handles alliance-war dispatch and the manual-emergency abandon/claim commands.
 		local context = contextIn
 		if operation == "AllianceWarDispatch" and context.GetDispatchPurpose() == "ALLIANCE_WAR" then
@@ -494,7 +494,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyEmergencyAbandon(any contextIn, table envelope)
+	method void SupportApplyEmergencyAbandon(table contextIn, table envelope)
 		-- Abandon succeeded: claim the freed run; on failure recover through a cached reload.
 		local context = contextIn
 		if envelope.ok ~= true then
@@ -523,7 +523,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyEmergencyClaim(any contextIn, table envelope)
+	method void SupportApplyEmergencyClaim(table contextIn, table envelope)
 		-- Claim resolved: reload cached state so the freed manual slot reappears.
 		local context = contextIn
 		context.SetRequestPhase("LOADING:MANUAL_EMERGENCY")
@@ -541,7 +541,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyDispatchFailure(any contextIn, boolean ownsSetSquad, table envelope)
+	method void SupportApplyDispatchFailure(table contextIn, boolean ownsSetSquad, table envelope)
 		-- Restores the confirm button after a failed load/save and shows the correlated failure copy.
 		local context = contextIn
 		context.SetRequestPhase("IDLE")
@@ -561,7 +561,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyDispatchSuccess(string sessionKey, any contextIn, any tempIn, string operation, table envelope,
+	method void SupportApplyDispatchSuccess(string sessionKey, table contextIn, table tempIn, string operation, table envelope,
 		any decodedDispatchPayload, boolean ownsSetSquad, boolean ownsRefreshLoad, boolean ownsEmergencyReload)
 		-- Decodes the snapshot, refreshes catalog/grade, then routes to set-squad/refresh/entry paths.
 		local context = contextIn
@@ -605,7 +605,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplySetSquadSuccess(any contextIn, table snapshot)
+	method void SupportApplySetSquadSuccess(table contextIn, table snapshot)
 		-- Formation save succeeded: dispatch alliance war, or launch the chosen auto/manual mode.
 		local context = contextIn
 		context.SetRequestPhase("IDLE")
