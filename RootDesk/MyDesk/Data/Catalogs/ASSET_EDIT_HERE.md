@@ -139,7 +139,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 
 ### 숲 던전 테스트 몬스터 외형 (2026-09-09)
 
-`MonsterVisualData.csv`는 역할별 변형을 포함해 94행입니다. `mon_forest_copper_drake`와 `mon_forest_copper_drake_elite`는 공식 카파 드레이크 팩 `mob/4130100.img`, `mon_forest_wild_kargo_elite`는 공식 와일드카고 팩 `mob/6230100.img`의 stand/move/hit1/die1 애니메이션과 Damage/Die 사운드를 사용합니다. 2026-09-09 msw-search 검색·상세 응답에서 확인한 RUID입니다. 다른 숲 역할 변형은 기존 동일 종의 외형을 공유합니다. 외형을 바꿀 때 일반·엘리트 변형 행을 함께 확인합니다.
+`MonsterVisualData.csv`는 역할별 변형을 포함해 94행입니다. `mon_forest_copper_drake`와 `mon_forest_copper_drake_elite`는 공식 카파 드레이크 팩 `mob/4130100.img`, `mon_forest_wild_kargo`는 공식 와일드카고 팩 `mob/6230100.img`의 stand/move/hit1/die1 애니메이션과 Damage/Die 사운드를 사용합니다. 2026-09-09 msw-search 검색·상세 응답에서 확인한 RUID입니다. 다른 숲 역할 변형은 기존 동일 종의 외형을 공유합니다. 외형을 바꿀 때 일반·엘리트 변형 행을 함께 확인합니다.
 
 ### 불·유적 테스트 몬스터 공식 리소스 (2026-09-09)
 
