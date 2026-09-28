@@ -110,7 +110,7 @@ script SkillShowcaseUILogic extends Logic
 			local rule = _MonsterSkillCatalogLogic:Get(id)
 			table.insert(self.Entries,{monster=true,sourceSkillKey=id,sourceSkillId=id,monsterName=rule.monsterName,
 				displayName=rule.name,family="몬스터 스킬",jobLine="1차",jobBranch=rule.monsterId,
-				skillKind=rule.kind,animationCount=2,matchStatus=rule.visualStatus,grade=rule.grade})
+				skillKind=rule.kind,skillType=rule.skillType,animationCount=2,matchStatus=rule.visualStatus,grade=rule.grade})
 		end
 		self.FamilyIndex, self.Tier = 2, 0
 		for _, id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
@@ -339,8 +339,8 @@ script SkillShowcaseUILogic extends Logic
 		local query = string.lower(self.Query)
 		for _, entry in ipairs(self.Entries or {}) do
 			local tier = tonumber(string.match(entry.jobLine, "^(%d)")) or 0
-			local tierMatch = entry.monster and (self.Tier == 0 or self.Tier == 1 and entry.skillKind == "ACTIVE" and entry.grade ~= "ULTIMATE"
-				or self.Tier == 2 and entry.skillKind == "PASSIVE" or self.Tier == 3 and entry.grade == "ULTIMATE")
+			local tierMatch = entry.monster and (self.Tier == 0 or self.Tier == 1 and entry.skillKind == "ACTIVE" and entry.skillType ~= "ULTIMATE"
+				or self.Tier == 2 and entry.skillKind == "PASSIVE" or self.Tier == 3 and entry.skillType == "ULTIMATE")
 				or not entry.monster and (self.Tier == 0 or tier == self.Tier)
 			if tier >= 1 and tier <= 5 and tierMatch
 				and entry.family == family

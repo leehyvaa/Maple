@@ -1,5 +1,9 @@
-"""Execute authored mLua. Native/data ports are mocks; not a Maker build/play test."""
+"""Legacy effect compatibility plus current book/drop/visual ports. V2 effects have a dedicated suite.
+
+Native/data ports are mocks; not a Maker build/play test.
+"""
 import csv
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -17,6 +21,9 @@ class MonsterSkills(unittest.TestCase):
                 if not p.exists(): return None
                 with p.open(encoding='utf-8-sig', newline='') as stream:
                     self.rows[name] = list(csv.DictReader(stream))
+                if name == 'MonsterSkillData':
+                    frozen = json.loads((Path(__file__).parent / 'fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
+                    self.rows[name] = [{**r, **frozen[r['skillId']]} for r in self.rows[name]]
             rows = self.rows[name]
             return h.lua.table_from({'GetRowCount': lambda _:len(rows), 'GetCell':lambda _,i,k:rows[i-1].get(k,'')})
         h.lua.globals()._DataService = h.lua.table_from({'GetTable':table})

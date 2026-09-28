@@ -417,11 +417,12 @@ script SkillDefinitionCatalogLogic extends Logic
 		local previous = self.Skills[canonical]
 		local kind = previous ~= nil and previous.kind or "PASSIVE"
 		local grade = previous ~= nil and previous.grade or "RARE"
+		local placement = _SkillLoadoutPolicyLogic:PlacementGrade(previous)
 		local preferred, alternatives = {}, {}
 		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
 			local candidate = self.Skills[id]
 			if candidate.kind == kind and (excluded == nil or not excluded[id])
-				and (candidate.grade ~= "ULTIMATE" or grade == "ULTIMATE") then
+				and _SkillLoadoutPolicyLogic:PlacementGrade(candidate) == placement then
 				table.insert(alternatives, id)
 				if candidate.grade == grade then table.insert(preferred, id) end
 			end

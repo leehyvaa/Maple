@@ -629,7 +629,7 @@ Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebho
 
 ### 레벨업 스킬 선택 호환 경계 (2026-09-21)
 
-`SKILL_CHOICE` 상태의 일반 후보만 `SkillSelectionPolicyLogic:MigratePendingLevelUpSkills`에서 몬스터 스킬로 정규화한다. 구형 일반 ID는 일반 슬롯 교체 규칙을 사용하고 과거 일반 궁극 후보는 4등급 후보로 결정적으로 교체한다. 고유 전승 후보와 `source=INHERITED`인 고유 장착 슬롯은 ID·레벨·출처를 보존한다. 미결 선택 수·상태와 `RESOLVED` 기록은 유지한다. 신규 일반 후보는 승급별 80/15/5 추첨(4등급 상한), 교관 후보는 별도 전수 판정을 거친다. 최종 `GrowthChoiceLogic`은 1~4등급 몬스터 스킬 또는 고유 전승 후보만 허용하고 미해금 슬롯과 중복을 거부한다.
+`SKILL_CHOICE` 상태의 일반 후보만 `SkillSelectionPolicyLogic:MigratePendingLevelUpSkills`에서 몬스터 스킬로 정규화한다. 구형 일반 ID는 일반 슬롯 교체 규칙을 사용하고 과거 일반 궁극 후보는 4등급 후보로 결정적으로 교체한다. 고유 전승 후보와 `source=INHERITED`인 고유 장착 슬롯은 ID·레벨·출처를 보존한다. 미결 선택 수·상태와 `RESOLVED` 기록은 유지한다. v2의 궁극 유형은 희귀도가 낮아져도 일반 후보에서 제외하고 궁극 슬롯 조건을 유지한다. 신규 일반 후보는 승급별 80/15/5 추첨(4등급 상한), 교관 후보는 별도 전수 판정을 거친다. 최종 `GrowthChoiceLogic`은 1~4등급 비궁극 몬스터 스킬 또는 고유 전승 후보만 허용하고 미해금 슬롯과 중복을 거부한다.
 
 ### 고유스킬 선택 및 은퇴 전승 (2026-09-21)
 

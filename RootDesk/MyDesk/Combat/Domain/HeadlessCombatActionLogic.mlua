@@ -115,7 +115,9 @@ script HeadlessCombatActionLogic extends Logic
 				return unit.basicSkill
 			end
 			for _, skill in ipairs(unit.skills or {}) do
-				if (unit.cooldownUntil[skill.id] or 0) <= ctx.tick and ctx.conditionMet(unit, skill) then
+				local manaSkill = skill.effect ~= nil and skill.effect.kind == "MONSTER_STRIKE"
+				if (not manaSkill or ((unit.maxMp or 0) > 0 and (unit.mp or 0) >= unit.maxMp))
+					and (unit.cooldownUntil[skill.id] or 0) <= ctx.tick and ctx.conditionMet(unit, skill) then
 					return skill
 				end
 			end
@@ -261,6 +263,7 @@ script HeadlessCombatActionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void StepUnitsAdvanceUnit(table ctx, table unit)
 		-- Action priority contract (8th pass, fixed): attack-ready in-range -> WINDUP; out-of-range -> approach;
+		if unit.isSkillObstacle then return end
 		-- cooldown ranged party -> retreat; otherwise wait. Melee never retreats.
 		if self:StepUnitsAdvanceUnitHandleStun(ctx, unit) then
 			return
@@ -284,6 +287,9 @@ script HeadlessCombatActionLogic extends Logic
 	method boolean StepUnitsAdvanceUnitHandleStun(table ctx, table unit)
 		-- Freezes stunned units and clears stale movement goals before other phases run.
 		if unit.statuses["STUN"] ~= nil then
+			if unit.pendingSkill ~= nil and unit.pendingSkill.v2Channel then
+				unit.pendingSkill=nil unit.pendingTargetId="" unit.decisionSkill=nil unit.decisionTargetId=""
+			end
 			if unit.state ~= "STUNNED" then
 				ctx.setState(unit, "STUNNED", 0)
 			end
@@ -317,6 +323,16 @@ script HeadlessCombatActionLogic extends Logic
 				_UniqueSkillEvolutionCombatLogic:BeginAction(unit, pendingSkill, ctx.tick)
 			end
 			unit.resolvingSkill = pendingSkill
+			-- Snapshot presentation identity per basic action; overlapping flights must not share a mutable skill.
+			if pendingSkill.id == unit.basicSkill.id or (pendingSkill.projectile and pendingSkill.effect.kind == "MONSTER_STRIKE") then
+				local action, basicEffect = {}, {}
+				for key, value in pairs(pendingSkill) do action[key] = value end
+				for key, value in pairs(pendingSkill.effect) do basicEffect[key] = value end
+				basicEffect.basicAttackId = unit.pendingBasicAttackId
+				action.effect = basicEffect
+				pendingSkill = action
+				unit.resolvingSkill = pendingSkill
+			end
 			if target ~= nil and target.alive then
 				local targetRule = pendingSkill.targetRule or "NEAREST"
 				local attackBox = _CombatColliderLogic:AttackInterval(unit, target, pendingSkill)
@@ -366,6 +382,8 @@ script HeadlessCombatActionLogic extends Logic
 				end
 			end
 			if target ~= nil and target.alive then _MonsterSkillCombatLogic:AfterAction(unit,pendingSkill,ctx.units,ctx.cues,ctx.tick) end
+			-- Recoil shares this battle's RNG instead of creating an independent random stream.
+			_MonsterSkillV2PassiveLogic:AfterAction(unit,pendingSkill,ctx.units,ctx.cues,ctx.tick,ctx.rng)
 			ctx.setState(unit, "RECOVERY", ctx.tick + pendingSkill.recoveryTicks)
 			local cooldownTicks = pendingSkill.id == unit.basicSkill.id and pendingSkill.cooldownTicks
 				or math.max(1, pendingSkill.recoveryTicks + ctx.activePadding)
@@ -379,6 +397,7 @@ script HeadlessCombatActionLogic extends Logic
 					* math.max(ctx.activeFloorBp, ctx.basisPoints + activeCooldownBp) / ctx.basisPoints))
 			if pendingSkill.id == unit.basicSkill.id then
 				local hasteScale = math.max(1, ctx.basisPoints - (unit.uniqueHasteBp or 0))
+				hasteScale = hasteScale * ctx.basisPoints / math.max(1000,ctx.basisPoints+(unit.v2AttackSpeedBp or 0))
 				cooldownTicks = math.max(1, math.ceil(cooldownTicks * hasteScale / ctx.basisPoints))
 				skillCooldown = math.max(1, math.ceil(skillCooldown * hasteScale / ctx.basisPoints))
 			end
@@ -479,17 +498,37 @@ script HeadlessCombatActionLogic extends Logic
 			ctx.tryApproach(unit, target)
 			return
 		end
+		if actionSkill.effect ~= nil and actionSkill.effect.kind == "MONSTER_STRIKE" then
+			-- Revalidate a cached decision after any intervening MP drain or silence.
+			if (unit.maxMp or 0) <= 0 or (unit.mp or 0) < unit.maxMp or unit.statuses["MANA_SEAL"] ~= nil then
+				unit.decisionSkill, unit.decisionTargetId = nil, ""
+				return
+			end
+			unit.mp = 0
+			unit.nextNaturalManaTick = ctx.tick + 1
+			ctx.pushCue({type="MP",tick=ctx.tick,unitId=unit.id,mp=0,maxMp=unit.maxMp})
+		end
 		-- In attack range: always attack when ready. Kiting happens only during recovery / wait.
 		unit.pendingTargetId = target.id
 		unit.pendingSkill = actionSkill
+		local trackedProjectile=actionSkill.projectile and actionSkill.effect.kind == "MONSTER_STRIKE"
+		unit.pendingBasicAttackId = (actionSkill.id == unit.basicSkill.id or trackedProjectile)
+			and (unit.id .. (trackedProjectile and ":monster:" or ":basic:") .. tostring(ctx.tick)) or nil
 		unit.decisionSkill = nil
 		unit.decisionTargetId = ""
 		unit.lastMovementTick = nil
 		unit.moveGoalMilli = nil
 		local hitType = _CombatColliderLogic:ResolveHitType(actionSkill)
-		ctx.setState(unit, "WINDUP", ctx.tick + actionSkill.windupTicks)
+		local windupTicks=actionSkill.windupTicks
+		if actionSkill.id == unit.basicSkill.id then
+			windupTicks=windupTicks+(unit.v2BasicDelayTicks or 0)
+			unit.v2BasicDelayTicks=0
+		end
+		ctx.setState(unit, "WINDUP", ctx.tick + windupTicks)
 		ctx.pushCue({ type = "WINDUP", tick = ctx.tick, sourceId = unit.id, targetId = target.id, skillId = actionSkill.id,
-			hitType = hitType, windupTicks = actionSkill.windupTicks, recoveryTicks = actionSkill.recoveryTicks, stepMs = ctx.stepMs })
+			basicAttackId = unit.pendingBasicAttackId, basicProjectile = actionSkill.projectile == true,
+			hitType = hitType, windupTicks = windupTicks, recoveryTicks = actionSkill.recoveryTicks, stepMs = ctx.stepMs })
+		if actionSkill.v2Instant then self:StepUnitsAdvanceUnitHandleWindup(ctx,unit) end
 	end
 
 

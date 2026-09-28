@@ -306,6 +306,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		ctx.pushCue({type="MANA_SKILL",tick=ctx.tick,unitId=unit.id,targetId=target.id,
 			skillId=rule.stageSkillId,stage=rule.stage,castCount=unit.manaSkillCasts})
 		self:Cast(localCtx,target)
+		_MonsterSkillV2PassiveLogic:AfterAction(unit,{id=rule.stageSkillId,skillType="ACTIVE"},ctx.units,ctx.cues,ctx.tick,ctx.rng)
 		if rule.family == "vitality" or rule.family == "bulwark" or rule.family == "shadow" then
 			_MonsterSkillCombatLogic:AfterAction(unit,{targetRule="SELF"},ctx.units,ctx.cues,ctx.tick)
 		end
@@ -481,7 +482,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		if state.rule.family=="shadow" and skill.id==unit.basicSkill.id and (state.stealthUntil or 0)>tick then
 			skill.evolutionAmbush=true state.ambushAction=skill.evolutionRoot state.stealthUntil=0 unit.evolutionStealth=false
 		elseif state.rule.family=="resonance" and p.chargeMax>0 and state.charge>=p.chargeMax
-			and skill.id~=unit.basicSkill.id and skill.grade~="ULTIMATE" and self:ReplayAllowed(skill.effect) then
+			and skill.id~=unit.basicSkill.id and _SkillLoadoutPolicyLogic:PlacementGrade(skill)~="ULTIMATE" and self:ReplayAllowed(skill.effect) then
 			state.charge=0 skill.evolutionBoostBp=p.boostBp skill.evolutionReplayBp=p.replayBp
 			skill.evolutionOffense={}
 			for _, key in ipairs({"attack","magic","stats","modifiers","elementAttackFlat","attackElement","elementShareBp","criticalBp","criticalDamageBp","accuracyBp"}) do

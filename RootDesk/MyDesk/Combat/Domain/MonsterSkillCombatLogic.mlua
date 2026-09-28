@@ -16,6 +16,7 @@ script MonsterSkillCombatLogic extends Logic
 		for _, entry in ipairs((unit.modifiers or {}).monsterPassives or {}) do
 			table.insert(unit.monsterPassives,{id=entry.skillId,p=_MasterDataValueLogic:CopyValue(entry.parameters),ready=0,used=false,stored=0})
 		end
+		_MonsterSkillV2CombatLogic:Initialize(unit)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -51,6 +52,8 @@ script MonsterSkillCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Strike(table context)
+		-- v2 owns its bounded target fan-out and scheduled effects.
+		if context.effect.parameters.v2 ~= nil then _MonsterSkillV2CombatLogic:Strike(context) return end
 		local source,target,effect = context.source,context.target,context.effect
 		local p = effect.parameters
 		local tick,units,cues,rng = context.tick or 0,context.units or {},context.cues or {},context.rng or {}

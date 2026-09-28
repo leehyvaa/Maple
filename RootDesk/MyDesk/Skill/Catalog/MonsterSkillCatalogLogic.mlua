@@ -4,6 +4,30 @@ script MonsterSkillCatalogLogic extends Logic
 	property table Rules = nil
 	property table Order = nil
 
+	method boolean ValidateV2(table rule)
+		-- Refuse unknown executable operations instead of admitting data that silently does nothing.
+		local allowed={STAT=true,CONTROL=true,ALL_HITS_CONTROL=true,MANA_STOP=true,MANA_DRAIN=true,MANA_GAIN=true,
+			COOLDOWN=true,HEAL_ALLIES=true,ALLY_STAT=true,ARM_ALLIES=true,ARM=true,MARK=true,STACK=true,MOVE=true,
+			PUSH=true,PULL=true,OBSTACLE=true,SMOKE=true,AREA=true,ISOLATE=true,PULSE=true,DOT=true,BOMB=true,
+			BREAK_SHIELD=true,STEAL_DEFENSE=true,EXECUTE=true,INTERRUPT=true,ERODE_DEFENSE=true,EXTEND_DEBUFF=true}
+		local passives={HIT_SHIELD=true,START_SHIELD=true,CURSE=true,MELEE_DEFENSE=true,LAST_STAND=true,STORE=true,
+			EVADE=true,DOT_HEAL=true,DARK_HEAL=true,ALLY_MANA=true,FROST_STACK=true,HIT_SLOW=true,FIRST_PHYSICAL=true}
+		if type(rule.ops) ~= "table" or type(rule.coefficientBp) ~= "number" or type(rule.hits) ~= "number"
+			or type(rule.targets) ~= "number" or (rule.passive ~= nil and not passives[rule.passive]) then return false end
+		local queue={rule}
+		local index=1
+		while index<=#queue do
+			local entry=queue[index] index=index+1
+			if entry.op ~= nil and not allowed[entry.op] then return false end
+			for _,value in pairs(entry) do
+				if type(value) == "table" then table.insert(queue,value)
+				elseif type(value) == "number" and (value~=value or math.abs(value)>1000000) then return false end
+			end
+			if #queue>256 then return false end
+		end
+		return true
+	end
+
 	method boolean EnsureLoaded()
 		-- Clients load the public skill projection; only servers validate the private monster catalog.
 		if self.Rules ~= nil then return true end
@@ -24,6 +48,9 @@ script MonsterSkillCatalogLogic extends Logic
 			local kind, grade = data:GetCell(row,"kind"), data:GetCell(row,"grade")
 			local ok, p = pcall(function() return _HttpService:JSONDecode(data:GetCell(row,"parametersJson")) end)
 			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and not expected[monster]) or id ~= "skill_monster_"..monster or rules[id] ~= nil then return false end
+			local skillType = p.skillType or (kind == "PASSIVE" and "PASSIVE" or grade == "ULTIMATE" and "ULTIMATE" or "ACTIVE")
+			if skillType ~= "ACTIVE" and skillType ~= "PASSIVE" and skillType ~= "ULTIMATE" then return false end
+			if (skillType == "PASSIVE") ~= (kind == "PASSIVE") then return false end
 			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then return false end
 			if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC"
 				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then return false end
@@ -34,8 +61,9 @@ script MonsterSkillCatalogLogic extends Logic
 			if p.hits < 1 or p.hits > 3 or p.hits ~= math.floor(p.hits) or p.targets < 1 or p.targets > 5 or p.targets ~= math.floor(p.targets)
 				or p.coefficientBp > 50000 or p.durationSec > 10 or p.statusSec > 6 or p.intervalSec < 1
 				or p.valueBp > 5000 or p.shieldBp > 3000 or p.healBp > 5000 then return false end
-			if kind == "PASSIVE" and not passives[p.passive] then return false end
+			if kind == "PASSIVE" and not passives[p.passive] and not (p.passive == "V2" and type(p.v2) == "table") then return false end
 			if kind == "ACTIVE" and (p.cooldownSec < 1 or p.cooldownSec > 60) then return false end
+			if p.v2 ~= nil and (type(p.v2) ~= "table" or not self:ValidateV2(p.v2)) then return false end
 			if p.damageType ~= "PHYSICAL" and p.damageType ~= "MAGICAL" then return false end
 			local statuses = {[""]=true,WEAKEN=true,SLOW=true,MANA_SEAL=true,STUN=true,VULNERABLE=true}
 			if not statuses[p.status] then return false end
@@ -65,10 +93,10 @@ script MonsterSkillCatalogLogic extends Logic
 				end
 			end
 			local tags = {"monster",kind == "PASSIVE" and "passive" or "active"}
-			if grade == "ULTIMATE" then table.insert(tags,"ultimate") end
+			if skillType == "ULTIMATE" then table.insert(tags,"ultimate") end
 			local rule = {id=id,skillId=id,name=data:GetCell(row,"displayName"),monsterId=monster,monsterName=data:GetCell(row,"monsterName"),
-				kind=kind,grade=grade,parameters=p,tags=tags,requirements={},cooldown_sec=p.cooldownSec,
-				target_selector=data:GetCell(row,"selector"),target_params={hitType=p.targets > 1 and not p.chain and "AREA" or "SINGLE",maxTargets=p.targets},
+				kind=kind,grade=grade,skillType=skillType,parameters=p,tags=tags,requirements={},cooldown_sec=p.cooldownSec,
+				target_selector=data:GetCell(row,"selector"),target_params={hitType=p.v2 ~= nil and "SINGLE" or p.targets > 1 and not p.chain and "AREA" or "SINGLE",maxTargets=p.v2 ~= nil and 1 or p.targets},
 				effects={{op=kind == "PASSIVE" and "MONSTER_PASSIVE" or "MONSTER_STRIKE",skillId=id,parameters=p}},
 				description=data:GetCell(row,"description"),synergy=data:GetCell(row,"synergy"),casterRuid=data:GetCell(row,"casterRuid"),
 				hitRuid=data:GetCell(row,"hitRuid"),iconRuid=data:GetCell(row,"iconRuid"),visualName=data:GetCell(row,"visualName"),visualStatus=data:GetCell(row,"visualStatus"),
@@ -102,7 +130,7 @@ script MonsterSkillCatalogLogic extends Logic
 	method string Describe(string id)
 		local rule = self:Get(id)
 		if rule == nil then return "" end
-		return rule.monsterName.." · "..(rule.kind == "PASSIVE" and "패시브" or rule.grade == "ULTIMATE" and "궁극" or "액티브")
+		return rule.monsterName.." · "..(rule.kind == "PASSIVE" and "패시브" or rule.skillType == "ULTIMATE" and "궁극" or "액티브")
 			.."\nLv1 기준: "..rule.description.."\n전용 연출: "..rule.visualName.."\n추천 조합: "..rule.synergy.." (추가 시너지 미적용)"
 	end
 end

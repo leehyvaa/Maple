@@ -148,6 +148,10 @@ script SkillMasteryScalingLogic extends Logic
 			scaled.parameters = _MasterDataValueLogic:CopyValue(node.parameters)
 			self:ApplyFields(scaled.parameters,{"coefficientBp","dotBp","healBp","shieldBp"},powerBp)
 			self:ApplyFields(scaled.parameters,{"valueBp","statusBp","hitBonusBp","ignorePhysicalReductionBp"},sensitiveBp)
+			if scaled.parameters.v2 ~= nil then
+				-- V2 keeps authored caps, hit counts and control durations; grow the direct coefficient.
+				scaled.parameters.v2.coefficientBp=scaled.parameters.coefficientBp
+			end
 		end
 		self:ApplyFields(scaled, self:PowerFields()[kind], powerBp)
 		self:ApplyFields(scaled, self:SensitiveFields()[kind], sensitiveBp)
