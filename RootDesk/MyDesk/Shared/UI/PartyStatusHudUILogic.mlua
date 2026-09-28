@@ -15,6 +15,14 @@ script PartyStatusHudUILogic extends Logic
 	property table SlotStatusIds = nil
 	property table RequestedAppearanceSig = nil
 	property string HoveredHandlerKey = ""
+	property any MobilityTextPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterMobilityTextPort(any callback)
+		-- The UI composition root supplies the exploration header's mobility label provider, so this HUD
+		-- never names the manual-exploration facade (ui_composition_ports.csv).
+		self.MobilityTextPort = callback
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -175,7 +183,9 @@ script PartyStatusHudUILogic extends Logic
 		if self._T.ExplorationLayout == exploration then return end
 		if not isvalid(self.PlayerPartyRoot) then return end
 		self.PlayerPartyRoot.SpriteGUIRendererComponent.Enable = exploration
-		local mobilityText = _ManualExplorationUILogic.HeaderMobilityText
+		-- The composition root supplies the shared mobility-chip label so the HUD never names the exploration facade.
+		local mobilityPort = self.MobilityTextPort
+		local mobilityText = mobilityPort ~= nil and mobilityPort() or nil
 		local chip = isvalid(mobilityText) and mobilityText.Entity.Parent or nil
 		if isvalid(chip) then
 			local transform = chip.UITransformComponent
