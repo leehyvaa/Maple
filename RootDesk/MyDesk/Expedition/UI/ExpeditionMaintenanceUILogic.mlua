@@ -297,10 +297,368 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		_ExpeditionMaintenanceLifecycleSupportLogic:RegisterView("default", self)
-		_ExpeditionMaintenanceInteractionSupportLogic:RegisterView("default", self)
+		-- Installs the warehouse presenter context plus the shared maintenance context that all four
+		-- lower classes read through, so none of them names or references this facade directly.
+		_WarehousePresentationLogic:Install(self:BuildWarehouseContext())
+		local context = self:BuildMaintenanceContext()
+		_ExpeditionMaintenanceLifecycleSupportLogic:Install("default", context)
+		_ExpeditionMaintenanceInteractionSupportLogic:Install("default", context)
+		_WarehouseItemDialogLogic:Install("default", context)
+		_ExpeditionMaintenanceActionControllerLogic:Install("default", context)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportOnBeginPlay("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method any BuildMaintenanceContext()
+		-- Builds the shared presentation context with individually written, literal-key closures: no
+		-- string method/field-name dispatch. Stable handles the facade never reassigns after wiring
+		-- are copied by value; mutable state uses explicit getters/setters; commands are named closures.
+		-- Never stores this facade object; lower classes fetch this via their own GetContext into a local.
+		local c = {}
+		self:PopulateMaintenanceHandles(c)
+		self:PopulateMaintenancePromotionHandles(c)
+		self:PopulateMaintenanceStateGetters(c)
+		self:PopulateMaintenanceStateSetters(c)
+		self:PopulateMaintenanceMutableAccessors(c)
+		self:PopulateMaintenanceCommands(c)
+		self:PopulateMaintenanceActionCommands(c)
+		return c
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateMaintenanceHandles(table cIn)
+		-- Copies the stable tab/rail/button/text handles the facade never reassigns after wiring, each
+		-- as an explicit literal-key assignment so no lower class indexes the facade by a computed name.
+		local view = self
+		local c = cIn
+		c.ScreenRoot = view.ScreenRoot
+		c.CharacterTab = view.CharacterTab
+		c.InstructorTab = view.InstructorTab
+		c.EquipmentTab = view.EquipmentTab
+		c.GrowthTab = view.GrowthTab
+		c.GrowthItemsTab = view.GrowthItemsTab
+		c.SpecialTab = view.SpecialTab
+		c.CharacterRail = view.CharacterRail
+		c.CloseButton = view.CloseButton
+		c.CharacterRecordButton = view.CharacterRecordButton
+		c.PromotionButton = view.PromotionButton
+		c.InstructorAssignButton = view.InstructorAssignButton
+		c.MasteryOpenButton = view.MasteryOpenButton
+		c.RetireButton = view.RetireButton
+		c.ReleaseButton = view.ReleaseButton
+		c.ReleaseConfirm = view.ReleaseConfirm
+		c.ReleaseTitleText = view.ReleaseTitleText
+		c.ReleaseQuoteText = view.ReleaseQuoteText
+		c.ReleaseConfirmButton = view.ReleaseConfirmButton
+		c.ReleaseCancelButton = view.ReleaseCancelButton
+		c.StorageConsumableButton = view.StorageConsumableButton
+		c.StorageMaterialButton = view.StorageMaterialButton
+		c.StorageSkillStoneButton = view.StorageSkillStoneButton
+		c.CharacterTabButton = view.CharacterTabButton
+		c.InstructorTabButton = view.InstructorTabButton
+		c.EquipmentTabButton = view.EquipmentTabButton
+		c.GrowthTabButton = view.GrowthTabButton
+		c.GrowthItemsTabButton = view.GrowthItemsTabButton
+		c.SpecialTabButton = view.SpecialTabButton
+		c.RaidSlot1Button = view.RaidSlot1Button
+		c.RaidSlot2Button = view.RaidSlot2Button
+		c.RaidSlot3Button = view.RaidSlot3Button
+		c.RaidSlot4Button = view.RaidSlot4Button
+		c.ChampionsASlot1Button = view.ChampionsASlot1Button
+		c.ChampionsASlot2Button = view.ChampionsASlot2Button
+		c.ChampionsASlot3Button = view.ChampionsASlot3Button
+		c.ChampionsASlot4Button = view.ChampionsASlot4Button
+		c.ChampionsBSlot1Button = view.ChampionsBSlot1Button
+		c.ChampionsBSlot2Button = view.ChampionsBSlot2Button
+		c.ChampionsBSlot3Button = view.ChampionsBSlot3Button
+		c.ChampionsBSlot4Button = view.ChampionsBSlot4Button
+		c.RaidSaveButton = view.RaidSaveButton
+		c.ChampionsASaveButton = view.ChampionsASaveButton
+		c.ChampionsBSaveButton = view.ChampionsBSaveButton
+		c.WeaponItemButton = view.WeaponItemButton
+		c.ArmorItemButton = view.ArmorItemButton
+		c.AccessoryItemButton = view.AccessoryItemButton
+		c.EquipButton = view.EquipButton
+		c.UnequipButton = view.UnequipButton
+		c.DismantleButton = view.DismantleButton
+		c.EngravingButton = view.EngravingButton
+		c.GrowthPolicyButton = view.GrowthPolicyButton
+		c.PresetPanel = view.PresetPanel
+		c.BalancedPolicyButton = view.BalancedPolicyButton
+		c.OffensePolicyButton = view.OffensePolicyButton
+		c.SurvivalPolicyButton = view.SurvivalPolicyButton
+		c.ExplorationPolicyButton = view.ExplorationPolicyButton
+		c.FarmingPolicyButton = view.FarmingPolicyButton
+		c.InheritanceBoosterButton = view.InheritanceBoosterButton
+		c.CustomSaveButton = view.CustomSaveButton
+		c.CustomBackButton = view.CustomBackButton
+		c.StrPolicyButton = view.StrPolicyButton
+		c.AgiPolicyButton = view.AgiPolicyButton
+		c.IntPolicyButton = view.IntPolicyButton
+		c.VitPolicyButton = view.VitPolicyButton
+		c.SensePolicyButton = view.SensePolicyButton
+		c.LuckPolicyButton = view.LuckPolicyButton
+		c.GrowthItemSlot1 = view.GrowthItemSlot1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateMaintenancePromotionHandles(table cIn)
+		-- Copies the promotion/skill/instructor/equipment text and popup handles, plus the tooltip
+		-- surfaces, each as an explicit literal-key assignment mirroring the authored UUID bindings.
+		local view = self
+		local c = cIn
+		c.SelectedInstructorAssignButton = view.SelectedInstructorAssignButton
+		c.SelectedInstructorUnassignButton = view.SelectedInstructorUnassignButton
+		c.PromotionConfirmPopup = view.PromotionConfirmPopup
+		c.PromotionConfirmButton = view.PromotionConfirmButton
+		c.PromotionCancelButton = view.PromotionCancelButton
+		c.PromotionPopupTitleText = view.PromotionPopupTitleText
+		c.PromotionCharacterSummaryText = view.PromotionCharacterSummaryText
+		c.PromotionRequirementTitleText = view.PromotionRequirementTitleText
+		c.PromotionLevelRow = view.PromotionLevelRow
+		c.PromotionLevelNameText = view.PromotionLevelNameText
+		c.PromotionLevelAmountText = view.PromotionLevelAmountText
+		c.PromotionCostRow1 = view.PromotionCostRow1
+		c.PromotionCostRow1NameText = view.PromotionCostRow1NameText
+		c.PromotionCostRow1AmountText = view.PromotionCostRow1AmountText
+		c.PromotionCostRow2 = view.PromotionCostRow2
+		c.PromotionCostRow2NameText = view.PromotionCostRow2NameText
+		c.PromotionCostRow2AmountText = view.PromotionCostRow2AmountText
+		c.PromotionCostRow3 = view.PromotionCostRow3
+		c.PromotionCostRow3NameText = view.PromotionCostRow3NameText
+		c.PromotionCostRow3AmountText = view.PromotionCostRow3AmountText
+		c.PromotionCostRow4 = view.PromotionCostRow4
+		c.PromotionCostRow4NameText = view.PromotionCostRow4NameText
+		c.PromotionCostRow4AmountText = view.PromotionCostRow4AmountText
+		c.PromotionCostRow5 = view.PromotionCostRow5
+		c.PromotionCostRow5NameText = view.PromotionCostRow5NameText
+		c.PromotionCostRow5AmountText = view.PromotionCostRow5AmountText
+		c.PromotionCostRow6 = view.PromotionCostRow6
+		c.PromotionCostRow6NameText = view.PromotionCostRow6NameText
+		c.PromotionCostRow6AmountText = view.PromotionCostRow6AmountText
+		c.PromotionStatusText = view.PromotionStatusText
+		c.CharacterNameText = view.CharacterNameText
+		c.CharacterPromotionText = view.CharacterPromotionText
+		c.CharacterStatsText = view.CharacterStatsText
+		c.CharacterStatusText = view.CharacterStatusText
+		c.RosterLabelText = view.RosterLabelText
+		c.InstructorNameText = view.InstructorNameText
+		c.InstructorSummaryText = view.InstructorSummaryText
+		c.InstructorAssignmentText = view.InstructorAssignmentText
+		c.InstructorLegacyText = view.InstructorLegacyText
+		c.SkillBoxContainer = view.SkillBoxContainer
+		c.SkillBoxTemplate = view.SkillBoxTemplate
+		c.SkillTooltip = view.SkillTooltip
+		c.EquipmentText = view.EquipmentText
+		c.EquipmentTitleText = view.EquipmentTitleText
+		c.ItemInfoText = view.ItemInfoText
+		c.DamageReductionText = view.DamageReductionText
+		c.GrowthText = view.GrowthText
+		c.ProbabilityText = view.ProbabilityText
+		c.StatusText = view.StatusText
+		c.RaidFormationText = view.RaidFormationText
+		c.ChampionsAFormationText = view.ChampionsAFormationText
+		c.ChampionsBFormationText = view.ChampionsBFormationText
+		c.GrowthItemTooltip = view.GrowthItemTooltip
+		c.TooltipNameText = view.TooltipNameText
+		c.TooltipIcon = view.TooltipIcon
+		c.UseDetailText = view.UseDetailText
+		c.UseActionButton = view.UseActionButton
+		c.GrowthItemsInventoryText = view.GrowthItemsInventoryText
+		c.GrowthItemsDetailText = view.GrowthItemsDetailText
+		c.StorageEmptyText = view.StorageEmptyText
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateMaintenanceStateGetters(table cIn)
+		-- Explicit read closures for mutable scalar/table state; each returns one literally named field.
+		local view = self
+		local c = cIn
+		c.GetSnapshot = function() return view.Snapshot end
+		c.GetBridge = function() return view.Bridge end
+		c.GetSelectedCharacterId = function() return view.SelectedCharacterId end
+		c.GetSelectedItemId = function() return view.SelectedItemId end
+		c.GetSelectedSlot = function() return view.SelectedSlot end
+		c.GetStorageCategory = function() return view.StorageCategory end
+		c.GetCurrentTab = function() return view.CurrentTab end
+		c.GetEquipmentBrowseSlot = function() return view.EquipmentBrowseSlot end
+		c.GetSelectedInstructorId = function() return view.SelectedInstructorId end
+		c.GetInstructorIndex = function() return view.InstructorIndex end
+		c.GetCharacterIndex = function() return view.CharacterIndex end
+		c.GetCharacterIds = function() return view.CharacterIds end
+		c.GetInstructorIds = function() return view.InstructorIds end
+		c.GetItemIdsBySlot = function() return view.ItemIdsBySlot end
+		c.GetSelectedGrowthSlotIndex = function() return view.SelectedGrowthSlotIndex end
+		c.GetGrowthSlotDtos = function() return view.GrowthSlotDtos end
+		c.GetPolicyEditorMode = function() return view.PolicyEditorMode end
+		c.GetCustomCharacterId = function() return view.CustomCharacterId end
+		c.GetCustomPrimaryKey = function() return view.CustomPrimaryKey end
+		c.GetCustomSecondaryKeys = function() return view.CustomSecondaryKeys end
+		c.GetCustomGroups = function() return view.CustomGroups end
+		c.GetUseInheritanceBooster = function() return view.UseInheritanceBooster end
+		c.GetReturnRoute = function() return view.ReturnRoute end
+		c.GetPendingCharacterAction = function() return view.PendingCharacterAction end
+		c.GetPendingReleaseVersion = function() return view.PendingReleaseVersion end
+		c.GetActiveSkillTooltipIndex = function() return view.ActiveSkillTooltipIndex end
+		c.GetLockedSkillLabel = function() return view.LockedSkillLabel end
+		c.GetSpecialSelections = function() return view.SpecialSelections end
+		c.GetSkillEntries = function() return view.SkillEntries end
+		c.GetAvatarSettleTimerId = function() return view.AvatarSettleTimerId end
+		c.GetAvatarApplySerial = function() return view.AvatarApplySerial end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateMaintenanceStateSetters(table cIn)
+		-- Explicit write closures for mutable state plus the two serial bumps; each names one field.
+		local view = self
+		local c = cIn
+		c.SetSnapshot = function(value) view.Snapshot = value end
+		c.SetBridge = function(value) view.Bridge = value end
+		c.SetSelectedCharacterId = function(value) view.SelectedCharacterId = value end
+		c.SetSelectedItemId = function(value) view.SelectedItemId = value end
+		c.SetSelectedSlot = function(value) view.SelectedSlot = value end
+		c.SetStorageCategory = function(value) view.StorageCategory = value end
+		c.SetCurrentTab = function(value) view.CurrentTab = value end
+		c.SetEquipmentBrowseSlot = function(value) view.EquipmentBrowseSlot = value end
+		c.SetSelectedInstructorId = function(value) view.SelectedInstructorId = value end
+		c.SetInstructorIndex = function(value) view.InstructorIndex = value end
+		c.SetCharacterIndex = function(value) view.CharacterIndex = value end
+		c.SetCharacterIds = function(value) view.CharacterIds = value end
+		c.SetInstructorIds = function(value) view.InstructorIds = value end
+		c.SetItemIdsBySlot = function(value) view.ItemIdsBySlot = value end
+		c.SetSelectedGrowthSlotIndex = function(value) view.SelectedGrowthSlotIndex = value end
+		c.SetGrowthSlotDtos = function(value) view.GrowthSlotDtos = value end
+		c.SetPolicyEditorMode = function(value) view.PolicyEditorMode = value end
+		c.SetCustomCharacterId = function(value) view.CustomCharacterId = value end
+		c.SetCustomPrimaryKey = function(value) view.CustomPrimaryKey = value end
+		c.SetCustomSecondaryKeys = function(value) view.CustomSecondaryKeys = value end
+		c.SetCustomGroups = function(value) view.CustomGroups = value end
+		c.SetUseInheritanceBooster = function(value) view.UseInheritanceBooster = value end
+		c.SetReturnRoute = function(value) view.ReturnRoute = value end
+		c.SetPendingCharacterAction = function(value) view.PendingCharacterAction = value end
+		c.SetPendingReleaseVersion = function(value) view.PendingReleaseVersion = value end
+		c.SetLockedSkillLabel = function(value) view.LockedSkillLabel = value end
+		c.SetPromotionQuestionCopy = function(value) view.PromotionQuestionCopy = value end
+		c.SetPromotionLevelRequiredCopy = function(value) view.PromotionLevelRequiredCopy = value end
+		c.SetSpecialSelections = function(value) view.SpecialSelections = value end
+		c.SetSkillEntries = function(value) view.SkillEntries = value end
+		c.SetAvatarSettleTimerId = function(value) view.AvatarSettleTimerId = value end
+		c.BumpAvatarApplySerial = function() view.AvatarApplySerial = view.AvatarApplySerial + 1 end
+		c.BumpSnapshotLoadSerial = function() view.SnapshotLoadSerial = view.SnapshotLoadSerial + 1 end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateMaintenanceMutableAccessors(table cIn)
+		-- Getter/setter closures for the mutable handle collections the supports rebuild each session
+		-- (handler store, roster cell maps, recyclers, avatar entity, skill boxes), each literally named.
+		local view = self
+		local c = cIn
+		c.GetTemp = function() return view._T end
+		c.GetHandlers = function() return view.Handlers end
+		c.SetHandlers = function(value) view.Handlers = value end
+		c.GetRosterCellIndexes = function() return view.RosterCellIndexes end
+		c.SetRosterCellIndexes = function(value) view.RosterCellIndexes = value end
+		c.GetRosterCellBindings = function() return view.RosterCellBindings end
+		c.SetRosterCellBindings = function(value) view.RosterCellBindings = value end
+		c.GetRosterRecycler = function() return view.RosterRecycler end
+		c.SetRosterRecycler = function(value) view.RosterRecycler = value end
+		c.GetCharacterAvatar = function() return view.CharacterAvatar end
+		c.SetCharacterAvatar = function(value) view.CharacterAvatar = value end
+		c.GetSkillBoxButtons = function() return view.SkillBoxButtons end
+		c.SetSkillBoxButtons = function(value) view.SkillBoxButtons = value end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateMaintenanceCommands(table cIn)
+		-- Explicit command closures with literal keys, each forwarding the real parameter list to the
+		-- same-named facade method (no varargs, no name lookup). Covers the presentation commands.
+		local view = self
+		local c = cIn
+		c.SelectTab = function(tab) view:SelectTab(tab) end
+		c.HideSkillTooltip = function() view:HideSkillTooltip() end
+		c.ShowSkillTooltip = function(index) view:ShowSkillTooltip(index) end
+		c.Back = function() view:Back() end
+		c.GetSkillBoxButtonList = function() return view:GetSkillBoxButtons() end
+		c.FindCharacter = function() return view:FindCharacter() end
+		c.GetSelectedWeaponAttackType = function() return view:GetSelectedWeaponAttackType() end
+		c.EnsureCustomGroups = function(character) view:EnsureCustomGroups(character) end
+		c.InitializeSpecialSelections = function() view:InitializeSpecialSelections() end
+		c.Render = function() view:Render() end
+		c.RenderGrowth = function() view:RenderGrowth() end
+		c.RenderDamageReduction = function() view:RenderDamageReduction() end
+		c.RenderGrowthItems = function() view:RenderGrowthItems() end
+		c.RenderSpecialFormations = function() view:RenderSpecialFormations() end
+		c.RefreshRosterEntries = function() view:RefreshRosterEntries() end
+		c.RefreshDynamicSelections = function() view:RefreshDynamicSelections() end
+		c.UpdateRosterRecycleCell = function(index, entity) view:UpdateRosterRecycleCell(index, entity) end
+		c.PrepareCharacterAvatar = function(appearance) view:PrepareCharacterAvatar(appearance) end
+		c.SelectItem = function(itemId, slot) view:SelectItem(itemId, slot) end
+		c.SelectCharacter = function(characterId) view:SelectCharacter(characterId) end
+		c.CycleSpecialSlot = function(kind, slotIndex) view:CycleSpecialSlot(kind, slotIndex) end
+		c.SaveSpecialFormation = function(kind) view:SaveSpecialFormation(kind) end
+		c.SelectCustomStat = function(key) view:SelectCustomStat(key) end
+		c.SelectGrowthSlot = function(index) view:SelectGrowthSlot(index) end
+		c.SelectPresetPolicy = function(kind) view:SelectPresetPolicy(kind) end
+		c.SelectStorageCategory = function(category) view:SelectStorageCategory(category) end
+		c.BuildGrowthItemsPresenterView = function() return view:BuildGrowthItemsPresenterView() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateMaintenanceActionCommands(table cIn)
+		-- Explicit command closures for the lifecycle/equipment/promotion action verbs, each literally
+		-- named and forwarding to the same-named facade method so no lower class calls up by reference.
+		local view = self
+		local c = cIn
+		c.HandlePromotionAction = function() view:HandlePromotionAction() end
+		c.AssignFirstInstructor = function() view:AssignFirstInstructor() end
+		c.AssignSelectedInstructor = function() view:AssignSelectedInstructor() end
+		c.UnassignSelectedInstructor = function() view:UnassignSelectedInstructor() end
+		c.OpenCharacterRecord = function() view:OpenCharacterRecord() end
+		c.OpenRetirement = function() view:OpenRetirement() end
+		c.OpenReleaseQuote = function() view:OpenReleaseQuote() end
+		c.ConfirmRelease = function() view:ConfirmRelease() end
+		c.CancelRelease = function() view:CancelRelease() end
+		c.ConfirmPromotion = function() view:ConfirmPromotion() end
+		c.CancelPromotion = function() view:CancelPromotion() end
+		c.EquipSelected = function() view:EquipSelected() end
+		c.UnequipSelected = function() view:UnequipSelected() end
+		c.DismantleSelected = function() view:DismantleSelected() end
+		c.OpenSelectedEquipmentEngraving = function() view:OpenSelectedEquipmentEngraving() end
+		c.OpenEquipmentBrowser = function(slot) view:OpenEquipmentBrowser(slot) end
+		c.UseSelectedGrowthItem = function() view:UseSelectedGrowthItem() end
+		c.ToggleInheritanceBooster = function() view:ToggleInheritanceBooster() end
+		c.HandleCustomPolicyButton = function() view:HandleCustomPolicyButton() end
+		c.CloseCustomPolicyEditor = function() view:CloseCustomPolicyEditor() end
+		c.TrackPromotionClaim = function(characterId, requestId) return view:TrackPromotionClaim(characterId, requestId) end
+		c.SlotLabel = function(slot) return view:SlotLabel(slot) end
+		c.CharacterDisplayName = function(character) return view:CharacterDisplayName(character) end
+		c.SetTabVisual = function(button, selected) view:SetTabVisual(button, selected) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildWarehouseContext()
+		-- Explicit literal-key getters/setters, stable handles and commands for the warehouse presenter.
+		return {
+			getCurrentTab = function() return self.CurrentTab end,
+			getStorageCategory = function() return self.StorageCategory end,
+			getEquipmentBrowseSlot = function() return self.EquipmentBrowseSlot end,
+			getSnapshot = function() return self.Snapshot end,
+			getSelectedItemId = function() return self.SelectedItemId end,
+			getMaintenanceLoading = function() return self._T.maintenanceLoading end,
+			setStorageCategory = function(value) self.StorageCategory = value end,
+			setSelectedGrowthSlotIndex = function(value) self.SelectedGrowthSlotIndex = value end,
+			selectEquipmentCategory = function(slot) self:SelectEquipmentCategory(slot) end,
+			selectTab = function(tab) self:SelectTab(tab) end,
+			closeButton = self.CloseButton,
+			equipButton = self.EquipButton,
+			unequipButton = self.UnequipButton,
+			equipmentTabButton = self.EquipmentTabButton,
+			growthItemsTabButton = self.GrowthItemsTabButton,
+			characterRail = self.CharacterRail,
+			equipmentTitleText = self.EquipmentTitleText,
+			engravingButton = self.EngravingButton
+		}
 	end
 
 	@ExecSpace("ClientOnly")

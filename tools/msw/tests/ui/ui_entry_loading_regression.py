@@ -209,13 +209,29 @@ class EntryLoadingRegression(unittest.TestCase):
         """)
 
     def test_maintenance_shell_precedes_synchronous_cache_and_cancels_on_exit(self):
-        self.h.load_class('ExpeditionMaintenanceInteractionSupportLogic', {'SupportOpen', 'SupportResetSession'})
+        self.h.load_class('ExpeditionMaintenanceInteractionSupportLogic', {'SupportOpen', 'SupportResetSession', 'Install', 'GetContext'})
         self.h.load_class('ExpeditionMaintenanceUILogic', {'OnUpdate'})
         self.lua.execute("""
             local support=_ExpeditionMaintenanceInteractionSupportLogic
             local view={_T={}, ScreenRoot={Enable=false}, StatusText={}, CurrentTab='CHARACTER',
                 SnapshotLoadSerial=0, AvatarApplySerial=0, AvatarSettleTimerId=0}
-            support.GetRegisteredView=function() return view end
+            support:Install('default', {
+                ScreenRoot=view.ScreenRoot,
+                StatusText=view.StatusText,
+                GetTemp=function() return view._T end,
+                GetBridge=function() return view.Bridge end,
+                SetBridge=function(value) view.Bridge=value end,
+                GetCurrentTab=function() return view.CurrentTab end,
+                SetReturnRoute=function(value) view.ReturnRoute=value end,
+                SetPendingReleaseVersion=function(value) view.PendingReleaseVersion=value end,
+                SetPendingCharacterAction=function(value) view.PendingCharacterAction=value end,
+                GetAvatarSettleTimerId=function() return view.AvatarSettleTimerId end,
+                SetAvatarSettleTimerId=function(value) view.AvatarSettleTimerId=value end,
+                GetCharacterAvatar=function() return view.CharacterAvatar end,
+                BumpSnapshotLoadSerial=function() view.SnapshotLoadSerial=view.SnapshotLoadSerial+1 end,
+                BumpAvatarApplySerial=function() view.AvatarApplySerial=view.AvatarApplySerial+1 end,
+                FindCharacter=function() return nil end,
+            })
             local reveals=0
             _ExpeditionMaintenanceGridPresenterLogic={ResetSession=function() end,
                 PrepareEquipmentReveal=function()

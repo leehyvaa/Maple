@@ -1,6 +1,26 @@
 @Logic
 script ExpeditionMaintenanceActionControllerLogic extends Logic
 
+	property table InstalledContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, any context)
+		-- Stores the presentation context the facade builds; this class never names the facade.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed presentation context for the current UI session.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
 	@ExecSpace("ClientOnly")
 	method table SaveSpecialFormation(any bridge, table snapshot, table selections, string formationKind, TextGUIRendererComponent statusTextIn)
 		local statusText = statusTextIn
@@ -423,12 +443,14 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string RequestPromotionOperation(ExpeditionMaintenanceUILogic view, string characterId, string mode, string jobId)
-		local bridge = view.Bridge
+	method string RequestPromotionOperation(string sessionKey, string characterId, string mode, string jobId)
+		-- Sends the requested promotion RPC through the installed context's bridge and claim tracker.
+		local context = self:GetContext(sessionKey)
+		local bridge = context ~= nil and context.GetBridge() or nil
 		if bridge == nil or characterId == "" then return "ui.facility.030" end
 		if mode == "CLAIM" then
 			local requestId = "lifecycle-claim-" .. _UtilLogic:NewGuid()
-			if not view:TrackPromotionClaim(characterId, requestId) then return "ui.character.009" end
+			if not context.TrackPromotionClaim(characterId, requestId) then return "ui.character.009" end
 			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, jobId, requestId)
 			return "ui.facility.034"
 		end
@@ -443,92 +465,108 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenPromotionAction(ExpeditionMaintenanceUILogic view)
-		if view.SelectedCharacterId == "" or view.Bridge == nil then
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.030"); return
+	method void OpenPromotionAction(string sessionKey)
+		-- Opens the promotion plan popup, or routes the running/claim states, through the context.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		if context.GetSelectedCharacterId() == "" or context.GetBridge() == nil then
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.030"); return
 		end
-		local plan = self:BuildPromotionPlan(view.Snapshot, view:FindCharacter())
+		local plan = self:BuildPromotionPlan(context.GetSnapshot(), context.FindCharacter())
 		if plan.mode == "RUNNING" then
-			if not plan.canAccelerate then view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.039"); return end
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
-				self:RequestPromotionOperation(view, view.SelectedCharacterId, "ACCELERATE", plan.jobId))
+			if not plan.canAccelerate then context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.039"); return end
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text(
+				self:RequestPromotionOperation(sessionKey, context.GetSelectedCharacterId(), "ACCELERATE", plan.jobId))
 			return
 		end
 		if plan.mode == "PROMOTION_MAX" then
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.166")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.166")
 			return
 		end
 		if plan.mode == "INVALID" then
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.170")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.170")
 			return
 		end
 		if plan.mode == "CLAIM" then
-			view.PendingCharacterAction = "CLAIM"
-			self:ConfirmPromotionAction(view)
+			context.SetPendingCharacterAction("CLAIM")
+			self:ConfirmPromotionAction(sessionKey)
 			return
 		end
-		view.PendingCharacterAction = "START"
+		context.SetPendingCharacterAction("START")
+		self:SupportApplyPromotionPlan(context, plan)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyPromotionPlan(table contextIn, table plan)
+		-- Applies the promotion plan onto the popup handles copied from the facade context.
+		local context = contextIn
 		_ExpeditionMaintenancePresenterLogic:ApplyPromotionPlan(plan, {
-			promotionConfirmPopup = view.PromotionConfirmPopup,
-			promotionPopupTitleText = view.PromotionPopupTitleText,
-			promotionCharacterSummaryText = view.PromotionCharacterSummaryText,
-			promotionRequirementTitleText = view.PromotionRequirementTitleText,
-			levelRow = view.PromotionLevelRow, levelNameText = view.PromotionLevelNameText, levelAmountText = view.PromotionLevelAmountText,
-			costRow1 = view.PromotionCostRow1, costRow1NameText = view.PromotionCostRow1NameText, costRow1AmountText = view.PromotionCostRow1AmountText,
-			costRow2 = view.PromotionCostRow2, costRow2NameText = view.PromotionCostRow2NameText, costRow2AmountText = view.PromotionCostRow2AmountText,
-			costRow3 = view.PromotionCostRow3, costRow3NameText = view.PromotionCostRow3NameText, costRow3AmountText = view.PromotionCostRow3AmountText,
-			costRow4 = view.PromotionCostRow4, costRow4NameText = view.PromotionCostRow4NameText, costRow4AmountText = view.PromotionCostRow4AmountText,
-			costRow5 = view.PromotionCostRow5, costRow5NameText = view.PromotionCostRow5NameText, costRow5AmountText = view.PromotionCostRow5AmountText,
-			costRow6 = view.PromotionCostRow6, costRow6NameText = view.PromotionCostRow6NameText, costRow6AmountText = view.PromotionCostRow6AmountText,
-			promotionStatusText = view.PromotionStatusText,
-			promotionConfirmButton = view.PromotionConfirmButton,
-			promotionCancelButton = view.PromotionCancelButton,
+			promotionConfirmPopup = context.PromotionConfirmPopup,
+			promotionPopupTitleText = context.PromotionPopupTitleText,
+			promotionCharacterSummaryText = context.PromotionCharacterSummaryText,
+			promotionRequirementTitleText = context.PromotionRequirementTitleText,
+			levelRow = context.PromotionLevelRow, levelNameText = context.PromotionLevelNameText, levelAmountText = context.PromotionLevelAmountText,
+			costRow1 = context.PromotionCostRow1, costRow1NameText = context.PromotionCostRow1NameText, costRow1AmountText = context.PromotionCostRow1AmountText,
+			costRow2 = context.PromotionCostRow2, costRow2NameText = context.PromotionCostRow2NameText, costRow2AmountText = context.PromotionCostRow2AmountText,
+			costRow3 = context.PromotionCostRow3, costRow3NameText = context.PromotionCostRow3NameText, costRow3AmountText = context.PromotionCostRow3AmountText,
+			costRow4 = context.PromotionCostRow4, costRow4NameText = context.PromotionCostRow4NameText, costRow4AmountText = context.PromotionCostRow4AmountText,
+			costRow5 = context.PromotionCostRow5, costRow5NameText = context.PromotionCostRow5NameText, costRow5AmountText = context.PromotionCostRow5AmountText,
+			costRow6 = context.PromotionCostRow6, costRow6NameText = context.PromotionCostRow6NameText, costRow6AmountText = context.PromotionCostRow6AmountText,
+			promotionStatusText = context.PromotionStatusText,
+			promotionConfirmButton = context.PromotionConfirmButton,
+			promotionCancelButton = context.PromotionCancelButton,
 		})
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean ConfirmPromotionAction(ExpeditionMaintenanceUILogic view)
-		if view.PendingCharacterAction ~= "START" and view.PendingCharacterAction ~= "CLAIM" then return false end
-		local mode = view.PendingCharacterAction
-		local jobId = self:FindPromotionJobId(view.Snapshot, view.SelectedCharacterId, "READY")
+	method boolean ConfirmPromotionAction(string sessionKey)
+		-- Confirms the pending START/CLAIM promotion, reading and writing state through the context.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return false end
+		if context.GetPendingCharacterAction() ~= "START" and context.GetPendingCharacterAction() ~= "CLAIM" then return false end
+		local mode = context.GetPendingCharacterAction()
+		local jobId = self:FindPromotionJobId(context.GetSnapshot(), context.GetSelectedCharacterId(), "READY")
 		if mode == "CLAIM" then
 			if jobId == "" then return false end
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
-				self:RequestPromotionOperation(view, view.SelectedCharacterId, "CLAIM", jobId))
-			view.PendingCharacterAction = ""
-			if isvalid(view.PromotionConfirmPopup) then view.PromotionConfirmPopup.Enable = false end
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text(
+				self:RequestPromotionOperation(sessionKey, context.GetSelectedCharacterId(), "CLAIM", jobId))
+			context.SetPendingCharacterAction("")
+			if isvalid(context.PromotionConfirmPopup) then context.PromotionConfirmPopup.Enable = false end
 			return true
 		end
-		local plan = self:BuildPromotionPlan(view.Snapshot, view:FindCharacter())
+		local plan = self:BuildPromotionPlan(context.GetSnapshot(), context.FindCharacter())
 		if plan.mode ~= "START" or plan.canPromote ~= true then
-			if isvalid(view.PromotionStatusText) then
-				view.PromotionStatusText.Entity.Enable = true
+			if isvalid(context.PromotionStatusText) then
+				context.PromotionStatusText.Entity.Enable = true
 				if plan.isLevelSufficient == false and plan.canAfford == false then
-					view.PromotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.169")
+					context.PromotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.169")
 				elseif plan.isLevelSufficient == false then
-					view.PromotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.165")
+					context.PromotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.165")
 				else
-					view.PromotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.164")
+					context.PromotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.164")
 				end
 			end
 			return false
 		end
-		view.PendingCharacterAction = "START_WAIT"
-		if isvalid(view.PromotionConfirmPopup) then
-			view.PromotionConfirmPopup.Enable = false
+		context.SetPendingCharacterAction("START_WAIT")
+		if isvalid(context.PromotionConfirmPopup) then
+			context.PromotionConfirmPopup.Enable = false
 		end
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
-			self:RequestPromotionOperation(view, view.SelectedCharacterId, "START", ""))
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text(
+			self:RequestPromotionOperation(sessionKey, context.GetSelectedCharacterId(), "START", ""))
 		return true
 	end
 	@ExecSpace("ClientOnly")
-	method boolean TryAutoClaimPromotion(ExpeditionMaintenanceUILogic view, string operation)
-		if operation ~= "StartLifecycleJob" or view.PendingCharacterAction ~= "START_WAIT" then return false end
-		local readyId = self:FindPromotionJobId(view.Snapshot, view.SelectedCharacterId, "READY")
+	method boolean TryAutoClaimPromotion(string sessionKey, string operation)
+		-- Chains an automatic claim after a start job settles, all through the context.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return false end
+		if operation ~= "StartLifecycleJob" or context.GetPendingCharacterAction() ~= "START_WAIT" then return false end
+		local readyId = self:FindPromotionJobId(context.GetSnapshot(), context.GetSelectedCharacterId(), "READY")
 		if readyId == "" then return false end
-		view.PendingCharacterAction = "CLAIM_WAIT"
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
-			self:RequestPromotionOperation(view, view.SelectedCharacterId, "CLAIM", readyId))
+		context.SetPendingCharacterAction("CLAIM_WAIT")
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text(
+			self:RequestPromotionOperation(sessionKey, context.GetSelectedCharacterId(), "CLAIM", readyId))
 		return true
 	end
 

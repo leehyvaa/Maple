@@ -104,7 +104,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         )
         cls.maintenance_interaction = cls.harness.load_class(
             "ExpeditionMaintenanceInteractionSupportLogic",
-            {"GetRegisteredView", "SupportOpen", "SupportResetSession"},
+            {"Install", "GetContext", "SupportOpen", "SupportResetSession"},
         )
         cls.headquarters = cls.harness.load_class("HeadquartersUILogic", set())
         load_authored_handler(
@@ -163,6 +163,35 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             {"Topic": "REQUEST_RESULT", "Action": action, "PayloadJson": "{}"}
         )
 
+    def _install_maint_context(self, view):
+        # Mirror the facade context: stable handles plus getter/setter closures over one view.
+        self.lua.globals()._test_maint_view = view
+        ctx = self.lua.eval(
+            """
+            (function(view)
+                return {
+                    ScreenRoot = view.ScreenRoot,
+                    StatusText = view.StatusText,
+                    GetTemp = function() return view._T end,
+                    GetBridge = function() return view.Bridge end,
+                    SetBridge = function(value) view.Bridge = value end,
+                    GetCurrentTab = function() return view.CurrentTab end,
+                    SetReturnRoute = function(value) view.ReturnRoute = value end,
+                    SetPendingReleaseVersion = function(value) view.PendingReleaseVersion = value end,
+                    SetPendingCharacterAction = function(value) view.PendingCharacterAction = value end,
+                    GetAvatarSettleTimerId = function() return view.AvatarSettleTimerId end,
+                    SetAvatarSettleTimerId = function(value) view.AvatarSettleTimerId = value end,
+                    GetCharacterAvatar = function() return view.CharacterAvatar end,
+                    BumpSnapshotLoadSerial = function() view.SnapshotLoadSerial = (view.SnapshotLoadSerial or 0) + 1 end,
+                    BumpAvatarApplySerial = function() view.AvatarApplySerial = (view.AvatarApplySerial or 0) + 1 end,
+                    FindCharacter = function() return view.FindCharacter and view:FindCharacter() or nil end,
+                }
+            end)
+            """
+        )(view)
+        support = self.maintenance_interaction
+        support.Install(support, "default", ctx)
+
     def test_maintenance_rejects_previous_visit_load_before_any_handler_side_effect(self):
         view = self.maintenance
         view.ScreenRoot = self.lua.table_from({"Enable": True})
@@ -216,7 +245,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             """
         )
         support = self.maintenance_interaction
-        support.RegisteredViews = self.lua.table_from({"default": view})
+        self._install_maint_context(view)
 
         support.SupportOpen(support, "default")
         self.assertTrue(view._T.maintenanceLoadQueued)
@@ -233,7 +262,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         view.Handlers = self.lua.table_from({"sentinel": "keep"})
         view.AvatarSettleTimerId = 0
         support = self.maintenance_interaction
-        support.RegisteredViews = self.lua.table_from({"default": view})
+        self._install_maint_context(view)
         self.lua.execute(
             "_ExpeditionMaintenanceGridPresenterLogic = { ResetSession = function() end }"
         )

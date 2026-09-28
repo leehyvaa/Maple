@@ -206,9 +206,9 @@ class OwnedItemVisibility(unittest.TestCase):
     def test_empty_roster_screen_lists_account_items_and_disables_character_use(self):
         h = create_harness()
         h.load_class("ExpeditionMaintenanceInteractionSupportLogic", only={
-            "RegisterView", "GetRegisteredView", "SupportRender"})
+            "Install", "GetContext", "SupportRender"})
         h.load_class("ExpeditionMaintenanceLifecycleSupportLogic", only={
-            "RegisterView", "GetRegisteredView", "SupportRenderGrowthItems"})
+            "Install", "GetContext", "SupportRenderGrowthItems"})
         h.load_class("ExpeditionMaintenanceRosterPolicyLogic", only={"FindCharacter", "StackableCount"})
         h.load_class("ExpeditionMaintenanceGrowthItemPolicyLogic", only={
             "BuildGrowthItemView", "AppendUnlistedOwnedSlots", "AppendGrowthMaterialSlots",
@@ -273,8 +273,30 @@ class OwnedItemVisibility(unittest.TestCase):
                 self.GrowthDto = dto
             end
             function grid:SupportScheduleStorageReveal() end
-            _ExpeditionMaintenanceInteractionSupportLogic:RegisterView("default", view)
-            _ExpeditionMaintenanceLifecycleSupportLogic:RegisterView("default", view)
+            local maintContext = {
+                ScreenRoot = view.ScreenRoot,
+                GrowthItemSlot1 = view.GrowthItemSlot1,
+                GetSnapshot = function() return view.Snapshot end,
+                GetSelectedCharacterId = function() return view.SelectedCharacterId end,
+                GetSelectedItemId = function() return view.SelectedItemId end,
+                GetStorageCategory = function() return view.StorageCategory end,
+                GetCurrentTab = function() return view.CurrentTab end,
+                GetEquipmentBrowseSlot = function() return view.EquipmentBrowseSlot or "" end,
+                GetItemIdsBySlot = function() return view.ItemIdsBySlot end,
+                GetGrowthSlotDtos = function() return view.GrowthSlotDtos end,
+                SetGrowthSlotDtos = function(value) view.GrowthSlotDtos = value end,
+                GetSelectedGrowthSlotIndex = function() return view.SelectedGrowthSlotIndex end,
+                SetSelectedGrowthSlotIndex = function(value) view.SelectedGrowthSlotIndex = value end,
+                GetCharacterAvatar = function() return view.CharacterAvatar end,
+                FindCharacter = function() return view:FindCharacter() end,
+                RefreshRosterEntries = function() end,
+                RenderGrowthItems = function() view:RenderGrowthItems() end,
+                SelectGrowthSlot = function(index) view:SelectGrowthSlot(index) end,
+                BuildGrowthItemsPresenterView = function() return view:BuildGrowthItemsPresenterView() end,
+                SelectItem = function() end,
+            }
+            _ExpeditionMaintenanceInteractionSupportLogic:Install("default", maintContext)
+            _ExpeditionMaintenanceLifecycleSupportLogic:Install("default", maintContext)
             _ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
             local slots = view.GrowthSlotDtos.slots
             local byId = {}

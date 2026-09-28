@@ -16,7 +16,7 @@ class ProgressPresentationRegression(unittest.TestCase):
             self.h.load_class(name, None)
         self.h.load_class('FacilityManagementLifecycleSupportLogic', {'SupportPresentScoutReveal', 'Install', 'GetContext'})
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic',
-                          {'SupportConfirmRelease', 'SupportCancelRelease', 'SupportHandleCharacterActionResult'})
+                          {'SupportConfirmRelease', 'SupportCancelRelease', 'SupportHandleCharacterActionResult', 'Install', 'GetContext'})
         self.h.load_class('FacilityManagementUILogic', {'Upgrade', 'OnFacilityPresentationResult'})
         source = (ROOT / 'RootDesk/MyDesk/Facility/UI/FacilityManagementUILogic.mlua').read_text(encoding='utf-8')
         body = re.search(r'\thandler OnFacilityPresentationResult\([^\n]+\)\n(.*?)^\tend', source, re.M | re.S).group(1)
@@ -65,7 +65,28 @@ class ProgressPresentationRegression(unittest.TestCase):
             for _,k in ipairs({'ScoutRevealAvatarEntity','ScoutRevealOverlayEntity','ScoutRevealStatsEntity',
                 'StatusText','ReleaseTitleText','ReleaseQuoteText','ReleaseConfirm','ReleaseConfirmButton','ReleaseCancelButton'}) do v[k]=entity() end
             v.Bridge={RequestLoadCached=function() end}
-            r=_ExpeditionMaintenanceLifecycleSupportLogic;r.GetRegisteredView=function() return v end
+            r=_ExpeditionMaintenanceLifecycleSupportLogic
+            local maintContext={
+                ScreenRoot=v.ScreenRoot,
+                StatusText=v.StatusText,
+                ReleaseTitleText=v.ReleaseTitleText,
+                ReleaseQuoteText=v.ReleaseQuoteText,
+                ReleaseConfirm=v.ReleaseConfirm,
+                ReleaseConfirmButton=v.ReleaseConfirmButton,
+                ReleaseCancelButton=v.ReleaseCancelButton,
+                PromotionConfirmPopup=v.PromotionConfirmPopup,
+                GetTemp=function() return v._T end,
+                GetBridge=function() return v.Bridge end,
+                GetSelectedCharacterId=function() return v.SelectedCharacterId end,
+                GetPendingCharacterAction=function() return v.PendingCharacterAction end,
+                SetPendingCharacterAction=function(value) v.PendingCharacterAction=value end,
+                GetPendingReleaseVersion=function() return v.PendingReleaseVersion end,
+                SetPendingReleaseVersion=function(value) v.PendingReleaseVersion=value end,
+                SetSnapshot=function(value) v.Snapshot=value end,
+                Render=function() end,
+                RefreshDynamicSelections=function() end,
+            }
+            r:Install('default', maintContext)
             scout=_FacilityManagementLifecycleSupportLogic
             local scoutContext={
                 ScoutRevealAvatarEntity=v.ScoutRevealAvatarEntity,

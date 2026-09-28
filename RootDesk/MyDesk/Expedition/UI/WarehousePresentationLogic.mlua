@@ -3,6 +3,13 @@ script WarehousePresentationLogic extends Logic
 	property any Connections = nil
 	property boolean PickerOpen = false
 	property table AttackBadgeBindings = nil
+	property any Context = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(any context)
+		-- Stores the owning screen's explicit getter/setter/command context without naming the screen.
+		self.Context = context
+	end
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -11,7 +18,9 @@ script WarehousePresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsWarehouse()
-		local tab = _ExpeditionMaintenanceUILogic.CurrentTab
+		-- Reads the active tab through the installed screen context.
+		local ctx = self.Context
+		local tab = ctx.getCurrentTab()
 		return tab == "EQUIPMENT" or tab == "GROWTH_ITEMS"
 	end
 
@@ -38,18 +47,19 @@ script WarehousePresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectCategory(string category)
-		local view = _ExpeditionMaintenanceUILogic
+		-- Routes a warehouse tab pick through the installed screen commands and setters.
+		local ctx = self.Context
 		self.PickerOpen = false
 		if category == "WEAPON" or category == "ARMOR" or category == "ACCESSORY" then
-			view:SelectEquipmentCategory(category)
-			view:SelectTab("EQUIPMENT")
+			ctx.selectEquipmentCategory(category)
+			ctx.selectTab("EQUIPMENT")
 		else
-			if view.StorageCategory ~= category then
+			if ctx.getStorageCategory() ~= category then
 				_ExpeditionMaintenanceGridPresenterLogic:PrepareStorageReveal()
-				view.StorageCategory = category
-				view.SelectedGrowthSlotIndex = 1
+				ctx.setStorageCategory(category)
+				ctx.setSelectedGrowthSlotIndex(1)
 			end
-			view:SelectTab("GROWTH_ITEMS")
+			ctx.selectTab("GROWTH_ITEMS")
 		end
 		self:Apply()
 		log("DE-WAREHOUSE CATEGORY category=" .. category)
@@ -64,14 +74,14 @@ script WarehousePresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Apply()
 		-- Applies the warehouse layout and keeps its header controls above the header background.
-		local view = _ExpeditionMaintenanceUILogic
+		local ctx = self.Context
 		local active = self:IsWarehouse()
 		if not active then
 			-- The renewed maintenance shell owns its geometry and visibility even while data loads.
 			self.PickerOpen = false
 			self._T.layoutMode = nil
 			for _, name in ipairs({"WarehouseTabs", "WarehouseCharacterButton", "WarehousePickerDim"}) do self:Control(name).Enable = false end
-			view.CharacterRail.Enable = false
+			ctx.characterRail.Enable = false
 			return
 		end
 		local window = self:Control("")
@@ -80,8 +90,8 @@ script WarehousePresentationLogic extends Logic
 		window.UITransformComponent.RectSize = active and Vector2(1920,1080) or Vector2(1670,900)
 		local scale = window.UITransformComponent.UIScale
 		local s = math.min(1 / scale.x, 1 / scale.y)
-		view.CloseButton.Entity.UITransformComponent.UIScale = Vector3(s, s, 1)
-		view.CloseButton.Entity.UITransformComponent.anchoredPosition = Vector2(72 / scale.x, -60 / scale.y)
+		ctx.closeButton.Entity.UITransformComponent.UIScale = Vector3(s, s, 1)
+		ctx.closeButton.Entity.UITransformComponent.anchoredPosition = Vector2(72 / scale.x, -60 / scale.y)
 		local home = self:Control("DismissHomeButton")
 		if isvalid(home) then
 			home.UITransformComponent.UIScale = Vector3(1 / scale.x, 1 / scale.y, 1)
@@ -92,23 +102,23 @@ script WarehousePresentationLogic extends Logic
 		self:Control("WarehouseCharacterButton").Enable = false
 		self:Control("WarehouseHeader").Enable = active
 		if active then
-			view.EquipButton.Entity.Enable = false
-			view.UnequipButton.Entity.Enable = false
+			ctx.equipButton.Entity.Enable = false
+			ctx.unequipButton.Entity.Enable = false
 		end
 		self:Control("TabBar").Enable = not active
-		view.EquipmentTabButton.Entity.Enable = false
-		view.GrowthItemsTabButton.Entity.Enable = false
+		ctx.equipmentTabButton.Entity.Enable = false
+		ctx.growthItemsTabButton.Entity.Enable = false
 		self:Control("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(active and "ui.warehouse.title" or "ui.warehouse.maintenance")
 		self:ApplyHeader(active)
 		self:Control("WarehousePickerDim").Enable = active and self.PickerOpen
-		view.CharacterRail.Enable = active and self.PickerOpen or (not active and view.CurrentTab ~= "SPECIAL")
-		view.CharacterRail.UITransformComponent.anchoredPosition = active and Vector2(0,0) or Vector2(-640,-90)
+		ctx.characterRail.Enable = active and self.PickerOpen or (not active and ctx.getCurrentTab() ~= "SPECIAL")
+		ctx.characterRail.UITransformComponent.anchoredPosition = active and Vector2(0,0) or Vector2(-640,-90)
 		local empty = self:Control("EquipmentTab/EquipmentGridPanel/EmptyText")
-		empty.Enable = active and view.CurrentTab == "EQUIPMENT" and view._T.maintenanceLoading ~= true
+		empty.Enable = active and ctx.getCurrentTab() == "EQUIPMENT" and ctx.getMaintenanceLoading() ~= true
 			and #(_ExpeditionMaintenanceGridPresenterLogic.EquipmentGridSlots or {}) == 0
 		empty.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.warehouse.empty")
 		if active then
-			local selected = view.CurrentTab == "EQUIPMENT" and view.EquipmentBrowseSlot or view.StorageCategory
+			local selected = ctx.getCurrentTab() == "EQUIPMENT" and ctx.getEquipmentBrowseSlot() or ctx.getStorageCategory()
 			for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"}) do
 				local tabEntity = self:Control("WarehouseTabs/" .. category)
 				local isSelected = (category == selected)
@@ -133,7 +143,7 @@ script WarehousePresentationLogic extends Logic
 		if not active then return end
 
 		local header = self:Control("WarehouseHeader")
-		local back = _ExpeditionMaintenanceUILogic.CloseButton.Entity
+		local back = self.Context.closeButton.Entity
 		_UILogic:SetSiblingIndex(header.UITransformComponent, 1000000)
 		_UILogic:SetSiblingIndex(transform, 1000000)
 		_UILogic:SetSiblingIndex(back.UITransformComponent, 1000000)
@@ -141,7 +151,7 @@ script WarehousePresentationLogic extends Logic
 		if isvalid(home) then _UILogic:SetSiblingIndex(home.UITransformComponent, 1000000) end
 		if self.PickerOpen then
 			_UILogic:SetSiblingIndex(self:Control("WarehousePickerDim").UITransformComponent, 1000000)
-			_UILogic:SetSiblingIndex(_ExpeditionMaintenanceUILogic.CharacterRail.UITransformComponent, 1000000)
+			_UILogic:SetSiblingIndex(self.Context.characterRail.UITransformComponent, 1000000)
 		end
 		local evidence = "title=" .. title.TextGUIRendererComponent.Text
 			.. " headerIndex=" .. tostring(_UILogic:GetSiblingIndex(header.UITransformComponent))
@@ -155,14 +165,17 @@ script WarehousePresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderEquipmentDetail()
-		local view = _ExpeditionMaintenanceUILogic
-		local inventory = view.Snapshot ~= nil and view.Snapshot.inventory or {}
-		local item = inventory.items ~= nil and inventory.items[view.SelectedItemId] or nil
+		-- Renders the selected equipment detail card through the installed screen context.
+		local ctx = self.Context
+		local snapshot = ctx.getSnapshot()
+		local selectedItemId = ctx.getSelectedItemId()
+		local inventory = snapshot ~= nil and snapshot.inventory or {}
+		local item = inventory.items ~= nil and inventory.items[selectedItemId] or nil
 		local root = self:Control("EquipmentTab/CurrentPanel")
 		local icon = root:GetChildByName("ItemIcon")
 		icon.Enable = item ~= nil
 		if item ~= nil then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(item)) end
-		local ownerName = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerName(view.Snapshot, view.SelectedItemId) or ""
+		local ownerName = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerName(snapshot, selectedItemId) or ""
 		local owner = root:GetChildByName("EquippedOwner")
 		owner.Enable = ownerName ~= ""
 			owner.TextGUIRendererComponent.Text = ownerName ~= "" and string.format(
@@ -178,7 +191,7 @@ script WarehousePresentationLogic extends Logic
 		badge:GetChildByName("Label").TextGUIRendererComponent.Text = attackType == "PHYSICAL" and "P" or "M"
 		badge:GetChildByName("Tooltip").Enable = false
 		badge:GetChildByName("Tooltip"):GetChildByName("Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(attackType == "PHYSICAL" and "ui.warehouse.attack_physical_help" or "ui.warehouse.attack_magic_help")
-		view.EquipmentTitleText.Text = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item) or _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
+		ctx.equipmentTitleText.Text = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item) or _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		local body = root:GetChildByName("StatsScroll"):GetChildByName("Body")
 		local lines = self:EquipmentStatLines(item)
 		body.TextGUIRendererComponent.Text = table.concat(lines,"\n")
@@ -189,10 +202,10 @@ script WarehousePresentationLogic extends Logic
 			local formatted = _MagicEngravingPresenterLogic:FormatSocketLine(socket)
 			root:GetChildByName("Engraving"..tostring(index)):GetChildByName("Label").TextGUIRendererComponent.Text = formatted.optionText
 		end
-		view.EquipButton.Entity.Enable = false
-		view.UnequipButton.Entity.Enable = false
-		view.EngravingButton.Enable = item ~= nil
-		log("DE-WAREHOUSE DETAIL item="..view.SelectedItemId.." lines="..tostring(#lines).." sockets=3 owner="..ownerName)
+		ctx.equipButton.Entity.Enable = false
+		ctx.unequipButton.Entity.Enable = false
+		ctx.engravingButton.Enable = item ~= nil
+		log("DE-WAREHOUSE DETAIL item="..selectedItemId.." lines="..tostring(#lines).." sockets=3 owner="..ownerName)
 	end
 
 	@ExecSpace("ClientOnly")

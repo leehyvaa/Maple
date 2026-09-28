@@ -113,10 +113,10 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         load_authored_handler(self.harness, "ExpeditionMaintenanceUILogic", "OnMaintenanceRequestResult")
         self.maintenance_lifecycle = self.harness.load_class(
             "ExpeditionMaintenanceLifecycleSupportLogic",
-            {"GetRegisteredView", "SupportOpenReleaseQuote", "SupportConfirmRelease", "SupportCancelRelease", "SupportHandleCharacterActionResult", "SupportClose"},
+            {"Install", "GetContext", "SupportOpenReleaseQuote", "SupportConfirmRelease", "SupportCancelRelease", "SupportHandleCharacterActionResult", "SupportClose"},
         )
         self.maintenance_interaction = self.harness.load_class(
-            "ExpeditionMaintenanceInteractionSupportLogic", {"GetRegisteredView", "SupportOpen", "SupportResetSession"}
+            "ExpeditionMaintenanceInteractionSupportLogic", {"Install", "GetContext", "SupportOpen", "SupportResetSession"}
         )
         self.coordinator = self.harness.load_class(
             "UIScreenCoordinatorLogic", {"SupportRegisterHubScreenHandlers"}
@@ -147,6 +147,40 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _ExpeditionMaintenanceRosterPolicyLogic = {
                 FindInstructor = function() return nil end
             }
+            -- Mirror the facade's maintenance context: stable handles plus getter/setter closures over
+            -- one view object. Support methods read this via GetContext("default") after Install.
+            function __build_maint_context(view)
+                return {
+                    ScreenRoot = view.ScreenRoot,
+                    ReleaseConfirm = view.ReleaseConfirm,
+                    PromotionConfirmPopup = view.PromotionConfirmPopup,
+                    ReleaseConfirmButton = view.ReleaseConfirmButton,
+                    ReleaseCancelButton = view.ReleaseCancelButton,
+                    ReleaseTitleText = view.ReleaseTitleText,
+                    ReleaseQuoteText = view.ReleaseQuoteText,
+                    StatusText = view.StatusText,
+                    GetTemp = function() return view._T end,
+                    GetBridge = function() return view.Bridge end,
+                    SetBridge = function(value) view.Bridge = value end,
+                    GetSelectedCharacterId = function() return view.SelectedCharacterId end,
+                    GetCurrentTab = function() return view.CurrentTab end,
+                    GetReturnRoute = function() return view.ReturnRoute end,
+                    SetReturnRoute = function(value) view.ReturnRoute = value end,
+                    GetPendingCharacterAction = function() return view.PendingCharacterAction end,
+                    SetPendingCharacterAction = function(value) view.PendingCharacterAction = value end,
+                    GetPendingReleaseVersion = function() return view.PendingReleaseVersion end,
+                    SetPendingReleaseVersion = function(value) view.PendingReleaseVersion = value end,
+                    GetAvatarSettleTimerId = function() return view.AvatarSettleTimerId end,
+                    SetAvatarSettleTimerId = function(value) view.AvatarSettleTimerId = value end,
+                    GetCharacterAvatar = function() return view.CharacterAvatar end,
+                    BumpSnapshotLoadSerial = function() view.SnapshotLoadSerial = (view.SnapshotLoadSerial or 0) + 1 end,
+                    BumpAvatarApplySerial = function() view.AvatarApplySerial = (view.AvatarApplySerial or 0) + 1 end,
+                    SetSnapshot = function(value) view.Snapshot = value end,
+                    FindCharacter = function() return view:FindCharacter() end,
+                    Render = function() view:Render() end,
+                    RefreshDynamicSelections = function() end,
+                }
+            end
             _test_decode_calls = 0
             _test_hq_open_calls = 0
             _test_feature_calls = 0
@@ -555,8 +589,6 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         view = self.maintenance
         lifecycle = self.maintenance_lifecycle
         interaction = self.maintenance_interaction
-        lifecycle.RegisteredViews = self.lua.table_from({"default": view})
-        interaction.RegisteredViews = self.lua.table_from({"default": view})
         view._T.maintenanceRequestIds = self.lua.table()
         view._T.maintenanceLoadId = ""
         view.ScreenRoot = self.lua.table_from({"Enable": True})
@@ -600,6 +632,11 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             }
             """
         )
+
+        # Facade installs one shared context into both supports; assignments through it mutate view.
+        maint_ctx = self.lua.eval("__build_maint_context(_ExpeditionMaintenanceUILogic)")
+        lifecycle.Install(lifecycle, "default", maint_ctx)
+        interaction.Install(interaction, "default", maint_ctx)
 
         lifecycle.SupportOpenReleaseQuote(lifecycle, "default")
         quote_a = self.lua.globals()._test_quote_id

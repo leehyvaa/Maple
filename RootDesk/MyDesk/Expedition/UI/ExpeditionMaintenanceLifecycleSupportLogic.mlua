@@ -1,19 +1,21 @@
 @Logic
 script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
-	property table RegisteredViews = nil
+	property table InstalledContexts = nil
 	@ExecSpace("ClientOnly")
-	method void RegisterView(string sessionKey, ExpeditionMaintenanceUILogic view)
-		if self.RegisteredViews == nil then
-			self.RegisteredViews = {}
+	method void Install(string sessionKey, any context)
+		-- Stores the presentation context the facade builds; this class never names the facade.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
 		end
-		self.RegisteredViews[sessionKey or ""] = view
+		self.InstalledContexts[sessionKey or ""] = context
 	end
 	@ExecSpace("ClientOnly")
-	method ExpeditionMaintenanceUILogic GetRegisteredView(string sessionKey)
-		if self.RegisteredViews == nil then
+	method any GetContext(string sessionKey)
+		-- Returns the installed presentation context for the current UI session.
+		if self.InstalledContexts == nil then
 			return nil
 		end
-		return self.RegisteredViews[sessionKey or ""]
+		return self.InstalledContexts[sessionKey or ""]
 	end
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -23,131 +25,146 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
 		-- Connects the complete maintenance view once for the current UI session.
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 
-		self:SupportInitializeViewState(view)
-		self:SupportWireRosterRecycler(view)
-		self:SupportWireOpenCloseButtons(view)
-		self:SupportWireTabHandlers(view)
-		self:SupportWireCharacterActions(view)
-		self:SupportWireCharacterSkillTooltips(view)
-		self:SupportWireSpecialFormationSlots(view)
-		self:SupportWireSpecialFormationSaveButtons(view)
-		self:SupportWireEquipmentButtons(view)
-		self:SupportWireGrowthPolicyButtons(view)
-		self:SupportWireGrowthCustomStatButtons(view)
-		self:SupportWireGrowthItemButtons(view)
-		view.CustomSecondaryKeys = {}
-		view:SelectTab("CHARACTER")
+		self:SupportInitializeViewState(context)
+		self:SupportWireRosterRecycler(context)
+		self:SupportWireOpenCloseButtons(context)
+		self:SupportWireTabHandlers(context)
+		self:SupportWireCharacterActions(context)
+		self:SupportWireCharacterSkillTooltips(context)
+		self:SupportWireSpecialFormationSlots(context)
+		self:SupportWireSpecialFormationSaveButtons(context)
+		self:SupportWireEquipmentButtons(context)
+		self:SupportWireGrowthPolicyButtons(context)
+		self:SupportWireGrowthCustomStatButtons(context)
+		self:SupportWireGrowthItemButtons(context)
+		context.SetCustomSecondaryKeys({})
+		context.SelectTab("CHARACTER")
 	end
 	@ExecSpace("ClientOnly")
-	method void SupportInitializeViewState(ExpeditionMaintenanceUILogic view)
+	method void SupportInitializeViewState(table contextIn)
 		-- Resets transient client presentation before any maintenance screen is shown.
-		view.ScreenRoot.Enable = false
-		view.PromotionQuestionCopy = view.ReleaseTitleText.Text
-		view.PromotionLevelRequiredCopy = view.ReleaseQuoteText.Text
-		view.StorageCategory = "CONSUMABLE"
-		view.LockedSkillLabel = view.SkillBoxTemplate.TextGUIRendererComponent.Text
-		view.SkillBoxButtons = {}
-		if isvalid(view.PromotionConfirmPopup) then
-			view.PromotionConfirmPopup.Enable = false
+		local context = contextIn
+		context.ScreenRoot.Enable = false
+		context.SetPromotionQuestionCopy(context.ReleaseTitleText.Text)
+		context.SetPromotionLevelRequiredCopy(context.ReleaseQuoteText.Text)
+		context.SetStorageCategory("CONSUMABLE")
+		context.SetLockedSkillLabel(context.SkillBoxTemplate.TextGUIRendererComponent.Text)
+		context.SetSkillBoxButtons({})
+		if isvalid(context.PromotionConfirmPopup) then
+			context.PromotionConfirmPopup.Enable = false
 		end
-		view:HideSkillTooltip()
+		context.HideSkillTooltip()
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
-		view.Handlers = {}
-		view.RosterCellIndexes = {}
-		view.RosterCellBindings = {}
+		context.SetHandlers({})
+		context.SetRosterCellIndexes({})
+		context.SetRosterCellBindings({})
 		local characterAvatarPath =
 			"/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar"
-		view.CharacterAvatar = _EntityService:GetEntityByPath(characterAvatarPath)
-		if isvalid(view.CharacterAvatar) then
-			view.CharacterAvatar.Enable = false
+		context.SetCharacterAvatar(_EntityService:GetEntityByPath(characterAvatarPath))
+		local avatar = context.GetCharacterAvatar()
+		if isvalid(avatar) then
+			avatar.Enable = false
 		end
 	end
 	@ExecSpace("ClientOnly")
-	method void SupportWireRosterRecycler(ExpeditionMaintenanceUILogic view)
+	method void SupportWireRosterRecycler(table contextIn)
+		-- Binds the roster recycler's per-cell callback back through the context command.
+		local context = contextIn
 		local path = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll"
 		local scrollEntity = _EntityService:GetEntityByPath(path)
 		if not isvalid(scrollEntity) or scrollEntity.RecycleScrollView == nil then
 			log_error("DE-MAINT RECYCLE_MISSING")
 			return
 		end
-		view.RosterRecycler = scrollEntity.RecycleScrollView
-		view.RosterRecycler.onUpdateCell = function(index, entity)
-			view:UpdateRosterRecycleCell(index, entity)
+		context.SetRosterRecycler(scrollEntity.RecycleScrollView)
+		local recycler = context.GetRosterRecycler()
+		recycler.onUpdateCell = function(index, entity)
+			context.UpdateRosterRecycleCell(index, entity)
 		end
 		log("DE-MAINT UI_READY rosterMode=RECYCLE")
 	end
 	@ExecSpace("ClientOnly")
-	method void SupportWireOpenCloseButtons(ExpeditionMaintenanceUILogic view)
-		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Back)
+	method void SupportWireOpenCloseButtons(table contextIn)
+		-- Wires the shared close/back control through the context command handle.
+		local context = contextIn
+		local handlers = context.GetHandlers()
+		handlers.close = context.CloseButton.Entity:ConnectEvent(ButtonClickEvent, context.Back)
 	end
 	@ExecSpace("ClientOnly")
-	method void SupportWireCharacterActions(ExpeditionMaintenanceUILogic view)
-		view.Handlers.promote = view.PromotionButton.Entity:ConnectEvent(ButtonClickEvent, view.HandlePromotionAction)
-		view.Handlers.assignInstructor = view.InstructorAssignButton.Entity:ConnectEvent(ButtonClickEvent,
-			view.AssignFirstInstructor)
-		view.Handlers.selectedInstructorAssign = view.SelectedInstructorAssignButton.Entity:ConnectEvent(
-			ButtonClickEvent, view.AssignSelectedInstructor)
-		view.Handlers.selectedInstructorUnassign = view.SelectedInstructorUnassignButton.Entity:ConnectEvent(
-			ButtonClickEvent, view.UnassignSelectedInstructor)
-		view.Handlers.characterRecord = view.CharacterRecordButton.Entity:ConnectEvent(ButtonClickEvent,
-			view.OpenCharacterRecord)
-		if isvalid(view.MasteryOpenButton) then
+	method void SupportWireCharacterActions(table contextIn)
+		-- Wires every character-action button to its named context command.
+		local context = contextIn
+		local handlers = context.GetHandlers()
+		handlers.promote = context.PromotionButton.Entity:ConnectEvent(ButtonClickEvent, context.HandlePromotionAction)
+		handlers.assignInstructor = context.InstructorAssignButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.AssignFirstInstructor)
+		handlers.selectedInstructorAssign = context.SelectedInstructorAssignButton.Entity:ConnectEvent(
+			ButtonClickEvent, context.AssignSelectedInstructor)
+		handlers.selectedInstructorUnassign = context.SelectedInstructorUnassignButton.Entity:ConnectEvent(
+			ButtonClickEvent, context.UnassignSelectedInstructor)
+		handlers.characterRecord = context.CharacterRecordButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.OpenCharacterRecord)
+		if isvalid(context.MasteryOpenButton) then
 			-- The mastery popup owns its own state; the tab only hands it the client data it holds.
-			view.Handlers.masteryOpen = view.MasteryOpenButton.Entity:ConnectEvent(ButtonClickEvent, function()
-				_SkillMasteryUILogic:OpenForMaintenance(view.Snapshot, view.SelectedCharacterId, view.SkillEntries)
+			handlers.masteryOpen = context.MasteryOpenButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				_SkillMasteryUILogic:OpenForMaintenance(context.GetSnapshot(), context.GetSelectedCharacterId(),
+					context.GetSkillEntries())
 			end)
 		end
-		view.Handlers.retire = view.RetireButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenRetirement)
-		view.Handlers.release = view.ReleaseButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenReleaseQuote)
-		view.Handlers.releaseConfirm = view.ReleaseConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
-			view.ConfirmRelease)
-		view.Handlers.releaseCancel = view.ReleaseCancelButton.Entity:ConnectEvent(ButtonClickEvent,
-			view.CancelRelease)
-		if isvalid(view.PromotionConfirmButton) then
-			view.Handlers.promotionConfirm = view.PromotionConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.ConfirmPromotion)
+		handlers.retire = context.RetireButton.Entity:ConnectEvent(ButtonClickEvent, context.OpenRetirement)
+		handlers.release = context.ReleaseButton.Entity:ConnectEvent(ButtonClickEvent, context.OpenReleaseQuote)
+		handlers.releaseConfirm = context.ReleaseConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.ConfirmRelease)
+		handlers.releaseCancel = context.ReleaseCancelButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.CancelRelease)
+		if isvalid(context.PromotionConfirmButton) then
+			handlers.promotionConfirm = context.PromotionConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
+				context.ConfirmPromotion)
 		end
-		if isvalid(view.PromotionCancelButton) then
-			view.Handlers.promotionCancel = view.PromotionCancelButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.CancelPromotion)
+		if isvalid(context.PromotionCancelButton) then
+			handlers.promotionCancel = context.PromotionCancelButton.Entity:ConnectEvent(ButtonClickEvent,
+				context.CancelPromotion)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireCharacterSkillTooltips(ExpeditionMaintenanceUILogic view)
+	method void SupportWireCharacterSkillTooltips(table contextIn)
 		-- Builds six boxes from one UI template, then mirrors the character-record personality hover behavior.
 		-- Display the unique slot first, followed by the five original basic slots.
 		-- Logical indices stay intact for permissions, mastery and tooltip handlers.
+		local context = contextIn
+		local handlers = context.GetHandlers()
+		local skillBoxes = context.GetSkillBoxButtons()
 		local xPositions = { -150, -50, 50, 150, 250, -250 }
 		for index = 1, 6 do
-			local entity = _SpawnService:SpawnByEntity(view.SkillBoxTemplate,
-				"SkillBox" .. tostring(index), Vector3.zero, view.SkillBoxContainer)
+			local entity = _SpawnService:SpawnByEntity(context.SkillBoxTemplate,
+				"SkillBox" .. tostring(index), Vector3.zero, context.SkillBoxContainer)
 			entity.UITransformComponent.anchoredPosition = Vector2(xPositions[index], 0)
 			entity.UITransformComponent.RectSize = Vector2(84, 84)
 			entity.Enable = true
 			entity.ButtonComponent.Enable = true
-			table.insert(view.SkillBoxButtons, entity.ButtonComponent)
+			table.insert(skillBoxes, entity.ButtonComponent)
 		end
-		view.SkillBoxTemplate.Enable = false
-		for index, button in ipairs(view:GetSkillBoxButtons()) do
+		context.SkillBoxTemplate.Enable = false
+		for index, button in ipairs(context.GetSkillBoxButtonList()) do
 			if button ~= nil and isvalid(button.Entity) then
 				local boxIndex = index
 				local key = "skillBox" .. tostring(index)
-				view.Handlers[key .. "Enter"] = button.Entity:ConnectEvent(UITouchEnterEvent,
-					function() view:ShowSkillTooltip(boxIndex) end)
-				view.Handlers[key .. "Exit"] = button.Entity:ConnectEvent(UITouchExitEvent,
-					function() if view.ActiveSkillTooltipIndex == boxIndex then view:HideSkillTooltip() end end)
-				view.Handlers[key .. "Click"] = button.Entity:ConnectEvent(ButtonClickEvent,
+				handlers[key .. "Enter"] = button.Entity:ConnectEvent(UITouchEnterEvent,
+					function() context.ShowSkillTooltip(boxIndex) end)
+				handlers[key .. "Exit"] = button.Entity:ConnectEvent(UITouchExitEvent,
+					function() if context.GetActiveSkillTooltipIndex() == boxIndex then context.HideSkillTooltip() end end)
+				handlers[key .. "Click"] = button.Entity:ConnectEvent(ButtonClickEvent,
 					function()
 						-- Desktop tooltips are hover-only; touch devices keep tap-to-inspect.
 						if not Environment:IsMobilePlatform() then return end
-						if view.ActiveSkillTooltipIndex == boxIndex and view.SkillTooltip.Enable then
-							view:HideSkillTooltip()
+						if context.GetActiveSkillTooltipIndex() == boxIndex and context.SkillTooltip.Enable then
+							context.HideSkillTooltip()
 						else
-							view:ShowSkillTooltip(boxIndex)
+							context.ShowSkillTooltip(boxIndex)
 						end
 					end)
 			end
@@ -156,153 +173,158 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string SupportFindPromotionJobId(string sessionKey, string state)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return "" end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return "" end
 		return _ExpeditionMaintenanceActionControllerLogic:FindPromotionJobId(
-			view.Snapshot, view.SelectedCharacterId, state)
+			context.GetSnapshot(), context.GetSelectedCharacterId(), state)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportRefreshCharacterActions(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		local hasCharacter = view:FindCharacter() ~= nil
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local snapshot = context.GetSnapshot()
+		local hasCharacter = context.FindCharacter() ~= nil
 		local readyId = self:SupportFindPromotionJobId(sessionKey, "READY")
 		local runningId = self:SupportFindPromotionJobId(sessionKey, "RUNNING")
 		local canAccelerate = _ExpeditionMaintenanceActionControllerLogic:CanAcceleratePromotion(
-			view.Snapshot, runningId)
-		view.InstructorAssignButton.Entity.Enable = hasCharacter
-		view.CharacterRecordButton.Entity.Enable = hasCharacter
-		view.RetireButton.Entity.Enable = hasCharacter; view.ReleaseButton.Entity.Enable = hasCharacter
+			snapshot, runningId)
+		context.InstructorAssignButton.Entity.Enable = hasCharacter
+		context.CharacterRecordButton.Entity.Enable = hasCharacter
+		context.RetireButton.Entity.Enable = hasCharacter; context.ReleaseButton.Entity.Enable = hasCharacter
 		local activeCount = 0
-		for _, character in ipairs((view.Snapshot or {}).characters or {}) do
+		for _, character in ipairs((snapshot or {}).characters or {}) do
 			if character.retired ~= true then activeCount += 1 end
 		end
-		view.RetireButton.Enable = hasCharacter and activeCount > 3
-		view.ReleaseButton.Enable = hasCharacter and activeCount > 3
-			view.RetireButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+		context.RetireButton.Enable = hasCharacter and activeCount > 3
+		context.ReleaseButton.Enable = hasCharacter and activeCount > 3
+			context.RetireButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
 				activeCount <= 3 and "ui.maintenance.lifecycle.retire_minimum" or "ui.maintenance.lifecycle.retire")
-			view.ReleaseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+			context.ReleaseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
 				activeCount <= 3 and "ui.maintenance.lifecycle.release_minimum" or "ui.maintenance.lifecycle.release")
-		view.PromotionButton.Entity.Enable = hasCharacter and (runningId == "" or canAccelerate)
+		context.PromotionButton.Entity.Enable = hasCharacter and (runningId == "" or canAccelerate)
 		if readyId ~= "" then
-			view.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.064")
+			context.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.064")
 		elseif canAccelerate then
-			view.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111") .. _PresentationCopyCatalogLogic:Text("ui.facility.112")
+			context.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111") .. _PresentationCopyCatalogLogic:Text("ui.facility.112")
 		elseif runningId ~= "" then
-			view.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.063")
+			context.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.063")
 		else
-			view.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111")
+			context.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111")
 		end
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportHandlePromotionAction(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		_ExpeditionMaintenanceActionControllerLogic:OpenPromotionAction(view)
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		_ExpeditionMaintenanceActionControllerLogic:OpenPromotionAction(sessionKey)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportAssignFirstInstructor(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 		local key = _ExpeditionMaintenanceActionControllerLogic:RequestAssignFirstInstructor(
-			view.Bridge, view.Snapshot, view.SelectedCharacterId)
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(key)
+			context.GetBridge(), context.GetSnapshot(), context.GetSelectedCharacterId())
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text(key)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportAssignSelectedInstructor(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil or view.Bridge == nil or view.SelectedInstructorId == ""
-			or view.SelectedCharacterId == "" then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil or context.GetBridge() == nil or context.GetSelectedInstructorId() == ""
+			or context.GetSelectedCharacterId() == "" then return end
 		local instructor = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(
-			view.Snapshot, view.SelectedInstructorId)
+			context.GetSnapshot(), context.GetSelectedInstructorId())
 		if instructor == nil or (instructor.assignedCharacterId or "") ~= "" then return end
-		view.SelectedInstructorAssignButton.Enable = false
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.201")
-		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(view.Bridge,
-			view.SelectedInstructorId, view.SelectedCharacterId,
+		context.SelectedInstructorAssignButton.Enable = false
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.201")
+		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(context.GetBridge(),
+			context.GetSelectedInstructorId(), context.GetSelectedCharacterId(),
 			"maintenance-instructor-assign-" .. _UtilLogic:NewGuid())
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportUnassignSelectedInstructor(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil or view.Bridge == nil or view.SelectedInstructorId == "" then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil or context.GetBridge() == nil or context.GetSelectedInstructorId() == "" then return end
 		local instructor = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(
-			view.Snapshot, view.SelectedInstructorId)
+			context.GetSnapshot(), context.GetSelectedInstructorId())
 		local characterId = instructor ~= nil and (instructor.assignedCharacterId or "") or ""
 		if characterId == "" then return end
-		view.SelectedInstructorUnassignButton.Enable = false
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.202")
-		_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(view.Bridge, characterId,
+		context.SelectedInstructorUnassignButton.Enable = false
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.202")
+		_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(context.GetBridge(), characterId,
 			"maintenance-instructor-unassign-" .. _UtilLogic:NewGuid())
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOpenRetirement(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		local character = view ~= nil and view:FindCharacter() or nil
+		local context = self:GetContext(sessionKey)
+		local character = context ~= nil and context.FindCharacter() or nil
 		if character == nil then return end
-		view.ScreenRoot.Enable = false
+		local snapshot = context.GetSnapshot()
+		context.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_RETIREMENT", _HttpService:JSONEncode({
-			character = character, skillRules = view.Snapshot ~= nil and view.Snapshot.skillRules or nil }))
+			character = character, skillRules = snapshot ~= nil and snapshot.skillRules or nil }))
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOpenReleaseQuote(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil or view:FindCharacter() == nil or view.Bridge == nil then return end
-		view.PendingReleaseVersion = 0
-		view.PendingCharacterAction = "RELEASE"
-		view.ReleaseCancelButton.Entity.Enable = true
-		view._T.releaseCharacterId = view.SelectedCharacterId
-		view._T.releaseReceipt = nil
-		view.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.asset.203")
-		view.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.031")
-		view.ReleaseConfirm.Enable = true
-		view.ReleaseConfirmButton.Entity.Enable = false
+		local context = self:GetContext(sessionKey)
+		if context == nil or context.FindCharacter() == nil or context.GetBridge() == nil then return end
+		local temp = context.GetTemp()
+		context.SetPendingReleaseVersion(0)
+		context.SetPendingCharacterAction("RELEASE")
+		context.ReleaseCancelButton.Entity.Enable = true
+		temp.releaseCharacterId = context.GetSelectedCharacterId()
+		temp.releaseReceipt = nil
+		context.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.asset.203")
+		context.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.031")
+		context.ReleaseConfirm.Enable = true
+		context.ReleaseConfirmButton.Entity.Enable = false
 		local requestId = "market-release-quote-" .. _UtilLogic:NewGuid()
-		view._T.maintenanceRequestIds = view._T.maintenanceRequestIds or {}
-		view._T.maintenanceRequestIds.MarketReleaseQuote = requestId
-		_GameRequestBridgeMarketLogic:RequestGetMarketReleaseQuote(view.Bridge, view.SelectedCharacterId,
+		temp.maintenanceRequestIds = temp.maintenanceRequestIds or {}
+		temp.maintenanceRequestIds.MarketReleaseQuote = requestId
+		_GameRequestBridgeMarketLogic:RequestGetMarketReleaseQuote(context.GetBridge(), context.GetSelectedCharacterId(),
 			requestId)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportConfirmRelease(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		if view.PendingCharacterAction == "RELEASE_FAREWELL" then
-			local receipt = view._T.releaseReceipt or {}
-			view.PendingCharacterAction = "RELEASE_PAYOUT"
-				view.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_title")
-				_UIPresentationMotionLogic:Play(view.ReleaseQuoteText.Entity, "POP_IN")
-				view.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_prefix")
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local temp = context.GetTemp()
+		if context.GetPendingCharacterAction() == "RELEASE_FAREWELL" then
+			local receipt = temp.releaseReceipt or {}
+			context.SetPendingCharacterAction("RELEASE_PAYOUT")
+				context.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_title")
+				_UIPresentationMotionLogic:Play(context.ReleaseQuoteText.Entity, "POP_IN")
+				context.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_prefix")
 					.. tostring(receipt.payout or 0)
 					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_suffix")
 			log("DE-RELEASE PAYOUT_PRESENT amount=" .. tostring(receipt.payout or 0))
 			return
 		end
-		if view.PendingCharacterAction == "RELEASE_PAYOUT" then self:SupportCancelRelease(sessionKey) return end
-		if _ExpeditionMaintenanceActionControllerLogic:ConfirmPromotionAction(view) then
-			if view.PendingCharacterAction == "NOTICE" then self:SupportCancelRelease(sessionKey) end
+		if context.GetPendingCharacterAction() == "RELEASE_PAYOUT" then self:SupportCancelRelease(sessionKey) return end
+		if _ExpeditionMaintenanceActionControllerLogic:ConfirmPromotionAction(sessionKey) then
+			if context.GetPendingCharacterAction() == "NOTICE" then self:SupportCancelRelease(sessionKey) end
 			return
 		end
-		if view.PendingReleaseVersion <= 0 or view.SelectedCharacterId == "" or view.Bridge == nil then return end
-		view.ReleaseConfirmButton.Entity.Enable = false
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.032")
+		if context.GetPendingReleaseVersion() <= 0 or context.GetSelectedCharacterId() == "" or context.GetBridge() == nil then return end
+		context.ReleaseConfirmButton.Entity.Enable = false
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.032")
 		local requestId = "market-release-" .. _UtilLogic:NewGuid()
-		view._T.maintenanceRequestIds = view._T.maintenanceRequestIds or {}
-		view._T.maintenanceRequestIds.ReleaseCharacter = requestId
-		_GameRequestBridgeMarketLogic:RequestReleaseCharacter(view.Bridge, view._T.releaseCharacterId or view.SelectedCharacterId,
-			view.PendingReleaseVersion, _SupportDiagnosticLogic:BeginRequest("ReleaseCharacter", requestId, "CHARACTER", view._T.releaseCharacterId or view.SelectedCharacterId))
+		temp.maintenanceRequestIds = temp.maintenanceRequestIds or {}
+		temp.maintenanceRequestIds.ReleaseCharacter = requestId
+		_GameRequestBridgeMarketLogic:RequestReleaseCharacter(context.GetBridge(), temp.releaseCharacterId or context.GetSelectedCharacterId(),
+			context.GetPendingReleaseVersion(), _SupportDiagnosticLogic:BeginRequest("ReleaseCharacter", requestId, "CHARACTER", temp.releaseCharacterId or context.GetSelectedCharacterId()))
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportCancelRelease(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		view.ReleaseConfirm.Enable = false
-		view._T.releaseReceipt = nil
-		view.ReleaseCancelButton.Entity.Enable = true
-		_UIPresentationMotionLogic:Cancel(view.ReleaseQuoteText.Entity)
-		view.PendingReleaseVersion = 0
-		view.PendingCharacterAction = ""
-		local requestIds = view._T.maintenanceRequestIds or {}
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local temp = context.GetTemp()
+		context.ReleaseConfirm.Enable = false
+		temp.releaseReceipt = nil
+		context.ReleaseCancelButton.Entity.Enable = true
+		_UIPresentationMotionLogic:Cancel(context.ReleaseQuoteText.Entity)
+		context.SetPendingReleaseVersion(0)
+		context.SetPendingCharacterAction("")
+		local requestIds = temp.maintenanceRequestIds or {}
 		requestIds.MarketReleaseQuote = nil
 	end
 	@ExecSpace("ClientOnly")
@@ -311,192 +333,201 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			or operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor"
 			or operation == "MarketReleaseQuote" or operation == "ReleaseCharacter"
 		if not watched then return false end
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return true end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return true end
+		local temp = context.GetTemp()
 		if envelope.ok ~= true then
 			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then
-				view.ReleaseConfirmButton.Entity.Enable = true
+				context.ReleaseConfirmButton.Entity.Enable = true
 			end
 			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor" then
-				view:Render()
+				context.Render()
 			end
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
 			return true
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 		if payload == nil then
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
-			if operation == "MarketReleaseQuote" then view.ReleaseConfirmButton.Entity.Enable = true end
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
+			if operation == "MarketReleaseQuote" then context.ReleaseConfirmButton.Entity.Enable = true end
 			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor" then
 				-- Both instructor actions disable their button before the request leaves the client.
 				-- A malformed success payload still has to restore the affordance from the last valid
 				-- snapshot; otherwise the tab remains permanently locked until it is reopened.
-				view:Render()
+				context.Render()
 			end
 			return true
 		end
 		if operation == "MarketReleaseQuote" then
-			view.PendingReleaseVersion = payload.characterDataVersion or 0
-			view._T.releaseCharacterName = tostring(payload.characterName or "")
-			view.ReleaseQuoteText.Text = tostring(payload.characterName) .. _PresentationCopyCatalogLogic:Text("ui.facility.046")
+			context.SetPendingReleaseVersion(payload.characterDataVersion or 0)
+			temp.releaseCharacterName = tostring(payload.characterName or "")
+			context.ReleaseQuoteText.Text = tostring(payload.characterName) .. _PresentationCopyCatalogLogic:Text("ui.facility.046")
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.047") .. tostring(payload.releasePayout)
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.048")
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.049") .. tostring(payload.startPrice)
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.048") .. _PresentationCopyCatalogLogic:Text("ui.facility.050")
-			view.ReleaseConfirmButton.Entity.Enable = true
+			context.ReleaseConfirmButton.Entity.Enable = true
 		elseif operation == "ReleaseCharacter" then
-				view._T.releaseReceipt = { name = view._T.releaseCharacterName
+				temp.releaseReceipt = { name = temp.releaseCharacterName
 					or _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.member_fallback"),
 					payout = payload.releasePayout or 0 }
-			view.PendingCharacterAction = "RELEASE_FAREWELL"
-			view.ReleaseCancelButton.Entity.Enable = false
-			_UIPresentationMotionLogic:Play(view.ReleaseQuoteText.Entity, "POP_IN")
-			view.ReleaseConfirm.Enable = true
-			view.ReleaseConfirmButton.Entity.Enable = true
-				view.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.farewell_title")
-				view.ReleaseQuoteText.Text = view._T.releaseReceipt.name
+			context.SetPendingCharacterAction("RELEASE_FAREWELL")
+			context.ReleaseCancelButton.Entity.Enable = false
+			_UIPresentationMotionLogic:Play(context.ReleaseQuoteText.Entity, "POP_IN")
+			context.ReleaseConfirm.Enable = true
+			context.ReleaseConfirmButton.Entity.Enable = true
+				context.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.farewell_title")
+				context.ReleaseQuoteText.Text = temp.releaseReceipt.name
 					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.farewell_suffix")
-			log("DE-RELEASE FAREWELL name=" .. view._T.releaseReceipt.name)
-			view.PendingReleaseVersion = 0
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051")
+			log("DE-RELEASE FAREWELL name=" .. temp.releaseReceipt.name)
+			context.SetPendingReleaseVersion(0)
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051")
 				.. tostring(payload.releasePayout or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
 			local requestId = "ui-load-" .. _UtilLogic:NewGuid()
-			view._T.maintenanceLoadId = requestId
-			view.Bridge:RequestLoadCached(requestId, false)
+			temp.maintenanceLoadId = requestId
+			context.GetBridge():RequestLoadCached(requestId, false)
 		else
-			view.Snapshot = payload
-			view:RefreshDynamicSelections()
-			view:Render()
-			if _ExpeditionMaintenanceActionControllerLogic:TryAutoClaimPromotion(view, operation) then return true end
-			view.PendingCharacterAction = ""
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.004")
+			context.SetSnapshot(payload)
+			context.RefreshDynamicSelections()
+			context.Render()
+			if _ExpeditionMaintenanceActionControllerLogic:TryAutoClaimPromotion(sessionKey, operation) then return true end
+			context.SetPendingCharacterAction("")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.004")
 		end
 		return true
 	end
 	@ExecSpace("ClientOnly")
-	method void SupportWireTabHandlers(ExpeditionMaintenanceUILogic view)
-		view.Handlers.charTab = view.CharacterTabButton.Entity:ConnectEvent(ButtonClickEvent,
+	method void SupportWireTabHandlers(table contextIn)
+		local context = contextIn
+		local handlers = context.GetHandlers()
+		handlers.charTab = context.CharacterTabButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectTab with the value captured for this button.
-				view:SelectTab("CHARACTER")
+				context.SelectTab("CHARACTER")
 			end)
-		view.Handlers.instructorTab = view.InstructorTabButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.instructorTab = context.InstructorTabButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
-				view:SelectTab("INSTRUCTOR")
+				context.SelectTab("INSTRUCTOR")
 			end)
-		view.Handlers.equipTab = view.EquipmentTabButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes SelectTab with the value captured for this button.
-				view:SelectTab("EQUIPMENT")
-			end)
-		view.Handlers.growthTab = view.GrowthTabButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.equipTab = context.EquipmentTabButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectTab with the value captured for this button.
-				view:SelectTab("GROWTH")
+				context.SelectTab("EQUIPMENT")
 			end)
-		view.Handlers.growthItemsTab = view.GrowthItemsTabButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.growthTab = context.GrowthTabButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectTab with the value captured for this button.
-				view:SelectTab("GROWTH_ITEMS")
+				context.SelectTab("GROWTH")
 			end)
-		view.Handlers.specialTab = view.SpecialTabButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.growthItemsTab = context.GrowthItemsTabButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectTab with the value captured for this button.
-				view:SelectTab("SPECIAL")
+				context.SelectTab("GROWTH_ITEMS")
+			end)
+		handlers.specialTab = context.SpecialTabButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Invokes SelectTab with the value captured for this button.
+				context.SelectTab("SPECIAL")
 			end)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireSpecialFormationSlots(ExpeditionMaintenanceUILogic view)
-		view.Handlers.raidSlot1 = view.RaidSlot1Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("RAID",
+	method void SupportWireSpecialFormationSlots(table contextIn)
+		local context = contextIn
+		local handlers = context.GetHandlers()
+		handlers.raidSlot1 = context.RaidSlot1Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("RAID",
 			1) end)
-		view.Handlers.raidSlot2 = view.RaidSlot2Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("RAID",
+		handlers.raidSlot2 = context.RaidSlot2Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("RAID",
 			2) end)
-		view.Handlers.raidSlot3 = view.RaidSlot3Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("RAID",
+		handlers.raidSlot3 = context.RaidSlot3Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("RAID",
 			3) end)
-		view.Handlers.raidSlot4 = view.RaidSlot4Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("RAID",
+		handlers.raidSlot4 = context.RaidSlot4Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("RAID",
 			4) end)
-		view.Handlers.championsASlot1 = view.ChampionsASlot1Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("CHAMPIONS_A",
+		handlers.championsASlot1 = context.ChampionsASlot1Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("CHAMPIONS_A",
 			1) end)
-		view.Handlers.championsASlot2 = view.ChampionsASlot2Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("CHAMPIONS_A",
+		handlers.championsASlot2 = context.ChampionsASlot2Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("CHAMPIONS_A",
 			2) end)
-		view.Handlers.championsASlot3 = view.ChampionsASlot3Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("CHAMPIONS_A",
+		handlers.championsASlot3 = context.ChampionsASlot3Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("CHAMPIONS_A",
 			3) end)
-		view.Handlers.championsASlot4 = view.ChampionsASlot4Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("CHAMPIONS_A",
+		handlers.championsASlot4 = context.ChampionsASlot4Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("CHAMPIONS_A",
 			4) end)
-		view.Handlers.championsBSlot1 = view.ChampionsBSlot1Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("CHAMPIONS_B",
+		handlers.championsBSlot1 = context.ChampionsBSlot1Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("CHAMPIONS_B",
 			1) end)
-		view.Handlers.championsBSlot2 = view.ChampionsBSlot2Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("CHAMPIONS_B",
+		handlers.championsBSlot2 = context.ChampionsBSlot2Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("CHAMPIONS_B",
 			2) end)
-		view.Handlers.championsBSlot3 = view.ChampionsBSlot3Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("CHAMPIONS_B",
+		handlers.championsBSlot3 = context.ChampionsBSlot3Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("CHAMPIONS_B",
 			3) end)
-		view.Handlers.championsBSlot4 = view.ChampionsBSlot4Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleSpecialSlot("CHAMPIONS_B",
+		handlers.championsBSlot4 = context.ChampionsBSlot4Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() context.CycleSpecialSlot("CHAMPIONS_B",
 			4) end)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireSpecialFormationSaveButtons(ExpeditionMaintenanceUILogic view)
-		view.Handlers.raidSave = view.RaidSaveButton.Entity:ConnectEvent(ButtonClickEvent,
+	method void SupportWireSpecialFormationSaveButtons(table contextIn)
+		local context = contextIn
+		local handlers = context.GetHandlers()
+		handlers.raidSave = context.RaidSaveButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SaveSpecialFormation with the value captured for this button.
-				view:SaveSpecialFormation("RAID")
+				context.SaveSpecialFormation("RAID")
 			end)
-		view.Handlers.championsASave = view.ChampionsASaveButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.championsASave = context.ChampionsASaveButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SaveSpecialFormation with the value captured for this button.
-				view:SaveSpecialFormation("CHAMPIONS_A")
+				context.SaveSpecialFormation("CHAMPIONS_A")
 			end)
-		view.Handlers.championsBSave = view.ChampionsBSaveButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.championsBSave = context.ChampionsBSaveButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SaveSpecialFormation with the value captured for this button.
-				view:SaveSpecialFormation("CHAMPIONS_B")
+				context.SaveSpecialFormation("CHAMPIONS_B")
 			end)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireEquipmentButtons(ExpeditionMaintenanceUILogic view)
-		view.Handlers.weapon = view.WeaponItemButton.Entity:ConnectEvent(ButtonClickEvent,
+	method void SupportWireEquipmentButtons(table contextIn)
+		local context = contextIn
+		local handlers = context.GetHandlers()
+		handlers.weapon = context.WeaponItemButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes OpenEquipmentBrowser with the value captured for this button.
-				view:OpenEquipmentBrowser("WEAPON")
+				context.OpenEquipmentBrowser("WEAPON")
 			end)
-		view.Handlers.armor = view.ArmorItemButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.armor = context.ArmorItemButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes OpenEquipmentBrowser with the value captured for this button.
-				view:OpenEquipmentBrowser("ARMOR")
+				context.OpenEquipmentBrowser("ARMOR")
 			end)
-		view.Handlers.accessory = view.AccessoryItemButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.accessory = context.AccessoryItemButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes OpenEquipmentBrowser with the value captured for this button.
-				view:OpenEquipmentBrowser("ACCESSORY")
+				context.OpenEquipmentBrowser("ACCESSORY")
 			end)
-		view.Handlers.equip = view.EquipButton.Entity:ConnectEvent(ButtonClickEvent, view.EquipSelected)
-		view.Handlers.unequip = view.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, view.UnequipSelected)
-		view.Handlers.dismantle = view.DismantleButton.Entity:ConnectEvent(ButtonClickEvent, view.DismantleSelected)
-		if isvalid(view.EngravingButton) then
-			view.Handlers.engraving = view.EngravingButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.OpenSelectedEquipmentEngraving)
+		handlers.equip = context.EquipButton.Entity:ConnectEvent(ButtonClickEvent, context.EquipSelected)
+		handlers.unequip = context.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, context.UnequipSelected)
+		handlers.dismantle = context.DismantleButton.Entity:ConnectEvent(ButtonClickEvent, context.DismantleSelected)
+		if isvalid(context.EngravingButton) then
+			handlers.engraving = context.EngravingButton.Entity:ConnectEvent(ButtonClickEvent,
+				context.OpenSelectedEquipmentEngraving)
 		end
 		if isvalid(_ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmButton) then
-			view.Handlers.equipmentConfirm = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
+			handlers.equipmentConfirm = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
 					_ExpeditionMaintenanceInteractionSupportLogic:SupportConfirmEquipmentAction("default")
 				end)
 		end
 		if isvalid(_ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmCancelButton) then
-			view.Handlers.equipmentConfirmCancel = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmCancelButton.Entity:ConnectEvent(ButtonClickEvent,
+			handlers.equipmentConfirmCancel = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmCancelButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
 					_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 				end)
@@ -506,189 +537,199 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireGrowthPolicyButtons(ExpeditionMaintenanceUILogic view)
+	method void SupportWireGrowthPolicyButtons(table contextIn)
 		-- Growth confirmation is handled automatically after expedition settlement.
-		view.Handlers.growthPolicy = nil
-		view.GrowthPolicyButton.Entity.Enable = false
-		view.Handlers.balancedPolicy = view.BalancedPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+		local context = contextIn
+		local handlers = context.GetHandlers()
+		handlers.growthPolicy = nil
+		context.GrowthPolicyButton.Entity.Enable = false
+		handlers.balancedPolicy = context.BalancedPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectPresetPolicy with the value captured for this button.
-				view:SelectPresetPolicy("BALANCED")
+				context.SelectPresetPolicy("BALANCED")
 			end)
-		view.Handlers.offensePolicy = view.OffensePolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.offensePolicy = context.OffensePolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectPresetPolicy with the value captured for this button.
-				view:SelectPresetPolicy("OFFENSE")
+				context.SelectPresetPolicy("OFFENSE")
 			end)
-		view.Handlers.survivalPolicy = view.SurvivalPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.survivalPolicy = context.SurvivalPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectPresetPolicy with the value captured for this button.
-				view:SelectPresetPolicy("SURVIVAL")
+				context.SelectPresetPolicy("SURVIVAL")
 			end)
-		view.Handlers.explorationPolicy = view.ExplorationPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.explorationPolicy = context.ExplorationPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectPresetPolicy with the value captured for this button.
-				view:SelectPresetPolicy("EXPLORATION")
+				context.SelectPresetPolicy("EXPLORATION")
 			end)
-		view.Handlers.farmingPolicy = view.FarmingPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.farmingPolicy = context.FarmingPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectPresetPolicy with the value captured for this button.
-				view:SelectPresetPolicy("FARMING")
+				context.SelectPresetPolicy("FARMING")
 			end)
-		view.Handlers.inheritanceBooster = view.InheritanceBoosterButton.Entity:ConnectEvent(ButtonClickEvent,
-			view.ToggleInheritanceBooster)
-		view.Handlers.customSave = view.CustomSaveButton.Entity:ConnectEvent(ButtonClickEvent, view.HandleCustomPolicyButton)
-		view.Handlers.customBack = view.CustomBackButton.Entity:ConnectEvent(ButtonClickEvent, view.CloseCustomPolicyEditor)
+		handlers.inheritanceBooster = context.InheritanceBoosterButton.Entity:ConnectEvent(ButtonClickEvent,
+			context.ToggleInheritanceBooster)
+		handlers.customSave = context.CustomSaveButton.Entity:ConnectEvent(ButtonClickEvent, context.HandleCustomPolicyButton)
+		handlers.customBack = context.CustomBackButton.Entity:ConnectEvent(ButtonClickEvent, context.CloseCustomPolicyEditor)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireGrowthCustomStatButtons(ExpeditionMaintenanceUILogic view)
-		view.Handlers.strPolicy = view.StrPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+	method void SupportWireGrowthCustomStatButtons(table contextIn)
+		local context = contextIn
+		local handlers = context.GetHandlers()
+		handlers.strPolicy = context.StrPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectCustomStat with the value captured for this button.
-				view:SelectCustomStat("str")
+				context.SelectCustomStat("str")
 			end)
-		view.Handlers.agiPolicy = view.AgiPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.agiPolicy = context.AgiPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectCustomStat with the value captured for this button.
-				view:SelectCustomStat("agi")
+				context.SelectCustomStat("agi")
 			end)
-		view.Handlers.intPolicy = view.IntPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.intPolicy = context.IntPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectCustomStat with the value captured for this button.
-				view:SelectCustomStat("int")
+				context.SelectCustomStat("int")
 			end)
-		view.Handlers.vitPolicy = view.VitPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.vitPolicy = context.VitPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectCustomStat with the value captured for this button.
-				view:SelectCustomStat("vit")
+				context.SelectCustomStat("vit")
 			end)
-		view.Handlers.sensePolicy = view.SensePolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.sensePolicy = context.SensePolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectCustomStat with the value captured for this button.
-				view:SelectCustomStat("sense")
+				context.SelectCustomStat("sense")
 			end)
-		view.Handlers.luckPolicy = view.LuckPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+		handlers.luckPolicy = context.LuckPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectCustomStat with the value captured for this button.
-				view:SelectCustomStat("luck")
+				context.SelectCustomStat("luck")
 			end)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireGrowthItemButtons(ExpeditionMaintenanceUILogic view)
+	method void SupportWireGrowthItemButtons(table contextIn)
 		-- Growth-item tiles are virtualized by GridViewComponent; handlers are attached in its
 		-- OnRefresh callback so scrolling and reuse remain symmetric.
-		if isvalid(view.UseActionButton) then
-			view.Handlers.useAction = view.UseActionButton.Entity:ConnectEvent(ButtonClickEvent, view.UseSelectedGrowthItem)
+		local context = contextIn
+		local handlers = context.GetHandlers()
+		if isvalid(context.UseActionButton) then
+			handlers.useAction = context.UseActionButton.Entity:ConnectEvent(ButtonClickEvent, context.UseSelectedGrowthItem)
 		end
-		if isvalid(view.StorageConsumableButton) then
-			view.Handlers.storageConsumable = view.StorageConsumableButton.Entity:ConnectEvent(ButtonClickEvent, function()
-				view:SelectStorageCategory("CONSUMABLE")
+		if isvalid(context.StorageConsumableButton) then
+			handlers.storageConsumable = context.StorageConsumableButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				context.SelectStorageCategory("CONSUMABLE")
 			end)
 		end
-		if isvalid(view.StorageMaterialButton) then
-			view.Handlers.storageMaterial = view.StorageMaterialButton.Entity:ConnectEvent(ButtonClickEvent, function()
-				view:SelectStorageCategory("MATERIAL")
+		if isvalid(context.StorageMaterialButton) then
+			handlers.storageMaterial = context.StorageMaterialButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				context.SelectStorageCategory("MATERIAL")
 			end)
 		end
-		if isvalid(view.StorageSkillStoneButton) then
-			view.Handlers.storageSkillStone = view.StorageSkillStoneButton.Entity:ConnectEvent(ButtonClickEvent, function()
-				view:SelectStorageCategory("SKILL_STONE")
+		if isvalid(context.StorageSkillStoneButton) then
+			handlers.storageSkillStone = context.StorageSkillStoneButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				context.SelectStorageCategory("SKILL_STONE")
 			end)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportPrepareCharacterAvatar(string sessionKey, table appearance)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 
 		-- Updates client presentation state for prepare character avatar.
-		if not isvalid(view.CharacterAvatar) then return end
-		view.AvatarApplySerial += 1
-		if view.AvatarSettleTimerId > 0 then
-			_TimerService:ClearTimer(view.AvatarSettleTimerId)
-			view.AvatarSettleTimerId = 0
+		local avatar = context.GetCharacterAvatar()
+		if not isvalid(avatar) then return end
+		context.BumpAvatarApplySerial()
+		if context.GetAvatarSettleTimerId() > 0 then
+			_TimerService:ClearTimer(context.GetAvatarSettleTimerId())
+			context.SetAvatarSettleTimerId(0)
 		end
-		if appearance == nil then view.CharacterAvatar.Enable = false; return end
-		if _AvatarAppearanceUILogic:IsApplied(view.CharacterAvatar, appearance) then
-			view.CharacterAvatar.Enable = view.CurrentTab == "CHARACTER"
+		if appearance == nil then avatar.Enable = false; return end
+		if _AvatarAppearanceUILogic:IsApplied(avatar, appearance) then
+			avatar.Enable = context.GetCurrentTab() == "CHARACTER"
 			log("DE-OPT MAINTENANCE_AVATAR_REUSE")
 			return
 		end
-		view.CharacterAvatar.Enable = false
-		local requestSerial = view.AvatarApplySerial
+		avatar.Enable = false
+		local requestSerial = context.GetAvatarApplySerial()
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if requestSerial ~= view.AvatarApplySerial or not view.ScreenRoot.Enable then
+			local currentAvatar = context.GetCharacterAvatar()
+			if requestSerial ~= context.GetAvatarApplySerial() or not context.ScreenRoot.Enable then
 				return
 			end
-			view.CharacterAvatar.Enable = false
+			currentAvatar.Enable = false
 			if not loaded then
-				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.087")
+				context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.087")
 				return
 			end
-			_AvatarAppearanceUILogic:Apply(view.CharacterAvatar, appearance)
-			if view.AvatarSettleTimerId > 0 then
-				_TimerService:ClearTimer(view.AvatarSettleTimerId)
+			_AvatarAppearanceUILogic:Apply(currentAvatar, appearance)
+			if context.GetAvatarSettleTimerId() > 0 then
+				_TimerService:ClearTimer(context.GetAvatarSettleTimerId())
 			end
 			local settleSeconds = _UIPresentationRuleCatalogLogic:GetNumber("MAINTENANCE_AVATAR_SETTLE_SECONDS")
-			view.AvatarSettleTimerId = _TimerService:SetTimerOnce(function()
-				view.AvatarSettleTimerId = 0
-				if requestSerial == view.AvatarApplySerial and view.ScreenRoot.Enable and isvalid(view.CharacterAvatar) then
-					view.CharacterAvatar.Enable = true
+			context.SetAvatarSettleTimerId(_TimerService:SetTimerOnce(function()
+				context.SetAvatarSettleTimerId(0)
+				local settledAvatar = context.GetCharacterAvatar()
+				if requestSerial == context.GetAvatarApplySerial() and context.ScreenRoot.Enable and isvalid(settledAvatar) then
+					settledAvatar.Enable = true
 				end
-			end, math.max(0, settleSeconds))
+			end, math.max(0, settleSeconds)))
 		end)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportRenderGrowth(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 
 		-- Updates client presentation state for render growth.
-		local character = view:FindCharacter()
+		local character = context.FindCharacter()
 		if character == nil then
 			return
 		end
-		view:EnsureCustomGroups(character)
+		context.EnsureCustomGroups(character)
 		local dto = _ExpeditionMaintenanceGrowthPolicyLogic:BuildGrowthView(
-			view.Snapshot, character, view.PolicyEditorMode, view.CustomGroups, view.CustomPrimaryKey,
-			view.CustomSecondaryKeys, view.UseInheritanceBooster, view:GetSelectedWeaponAttackType())
+			context.GetSnapshot(), character, context.GetPolicyEditorMode(), context.GetCustomGroups(), context.GetCustomPrimaryKey(),
+			context.GetCustomSecondaryKeys(), context.GetUseInheritanceBooster(), context.GetSelectedWeaponAttackType())
 		_ExpeditionMaintenancePresenterLogic:ApplyGrowth(dto, {
-			growthTabButton = view.GrowthTabButton,
-			growthPolicyButton = view.GrowthPolicyButton, presetPanel = view.PresetPanel,
-			customBackButton = view.CustomBackButton, growthText = view.GrowthText,
-			customSaveButton = view.CustomSaveButton, boosterButton = view.InheritanceBoosterButton,
-			probabilityText = view.ProbabilityText,
-			presetButtons = { BALANCED = view.BalancedPolicyButton, OFFENSE = view.OffensePolicyButton,
-				SURVIVAL = view.SurvivalPolicyButton, EXPLORATION = view.ExplorationPolicyButton,
-				FARMING = view.FarmingPolicyButton },
-			statButtons = { str = view.StrPolicyButton, agi = view.AgiPolicyButton, int = view.IntPolicyButton,
-				vit = view.VitPolicyButton, sense = view.SensePolicyButton, luck = view.LuckPolicyButton }
+			growthTabButton = context.GrowthTabButton,
+			growthPolicyButton = context.GrowthPolicyButton, presetPanel = context.PresetPanel,
+			customBackButton = context.CustomBackButton, growthText = context.GrowthText,
+			customSaveButton = context.CustomSaveButton, boosterButton = context.InheritanceBoosterButton,
+			probabilityText = context.ProbabilityText,
+			presetButtons = { BALANCED = context.BalancedPolicyButton, OFFENSE = context.OffensePolicyButton,
+				SURVIVAL = context.SurvivalPolicyButton, EXPLORATION = context.ExplorationPolicyButton,
+				FARMING = context.FarmingPolicyButton },
+			statButtons = { str = context.StrPolicyButton, agi = context.AgiPolicyButton, int = context.IntPolicyButton,
+				vit = context.VitPolicyButton, sense = context.SensePolicyButton, luck = context.LuckPolicyButton }
 		})
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportRenderGrowthItems(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 
 		-- Updates client presentation state for render growth items.
-		if view.Snapshot == nil then
+		if context.GetSnapshot() == nil then
 			return
 		end
-		local character = view:FindCharacter()
+		local character = context.FindCharacter()
 		local dto = _ExpeditionMaintenanceGrowthItemPolicyLogic:BuildGrowthItemView(
-			view.Snapshot, character, view.SelectedCharacterId, view.SelectedItemId, view.StorageCategory)
+			context.GetSnapshot(), character, context.GetSelectedCharacterId(), context.GetSelectedItemId(), context.GetStorageCategory())
 		if dto == nil then
 			return
 		end
-		local previousSlots = view.GrowthSlotDtos ~= nil and view.GrowthSlotDtos.slots or nil
+		local existingDtos = context.GetGrowthSlotDtos()
+		local previousSlots = existingDtos ~= nil and existingDtos.slots or nil
 		local previousItemId = ""
-		if previousSlots ~= nil and previousSlots[view.SelectedGrowthSlotIndex] ~= nil then
-			previousItemId = previousSlots[view.SelectedGrowthSlotIndex].itemId or ""
+		if previousSlots ~= nil and previousSlots[context.GetSelectedGrowthSlotIndex()] ~= nil then
+			previousItemId = previousSlots[context.GetSelectedGrowthSlotIndex()].itemId or ""
 		end
 		if dto.slots ~= nil and #dto.slots > 0 then
 			local matchedIndex = 0
@@ -701,19 +742,19 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				end
 			end
 			if matchedIndex > 0 then
-				view.SelectedGrowthSlotIndex = matchedIndex
+				context.SetSelectedGrowthSlotIndex(matchedIndex)
 			else
-				view.SelectedGrowthSlotIndex = math.max(1, math.min(view.SelectedGrowthSlotIndex, #dto.slots))
+				context.SetSelectedGrowthSlotIndex(math.max(1, math.min(context.GetSelectedGrowthSlotIndex(), #dto.slots)))
 			end
 		else
-			view.SelectedGrowthSlotIndex = 1
+			context.SetSelectedGrowthSlotIndex(1)
 		end
-		dto.selectedSlotIndex = view.SelectedGrowthSlotIndex
-		view.GrowthSlotDtos = dto
+		dto.selectedSlotIndex = context.GetSelectedGrowthSlotIndex()
+		context.SetGrowthSlotDtos(dto)
 		local canUpdateInPlace = _ExpeditionMaintenanceGridPresenterLogic:UpdateGrowth(
-			view.GrowthItemSlot1.Entity, dto, function(index) view:SelectGrowthSlot(index) end,
-			function() return view.CurrentTab == "GROWTH_ITEMS" and view.ScreenRoot.Enable end, view.StorageCategory)
-		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItems(dto, view:BuildGrowthItemsPresenterView())
+			context.GrowthItemSlot1.Entity, dto, function(index) context.SelectGrowthSlot(index) end,
+			function() return context.GetCurrentTab() == "GROWTH_ITEMS" and context.ScreenRoot.Enable end, context.GetStorageCategory())
+		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItems(dto, context.BuildGrowthItemsPresenterView())
 		local fragmentParts = {}
 		local zeroCount = 0
 		local slotParts = {}
@@ -727,8 +768,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			end
 		end
 		log("DE-MAINT GROWTH_ITEM_GRID owned=" .. tostring(#(dto.slots or {}))
-			.. " selected=" .. tostring(view.SelectedGrowthSlotIndex)
-			.. " character=" .. tostring(view.SelectedCharacterId)
+			.. " selected=" .. tostring(context.GetSelectedGrowthSlotIndex())
+			.. " character=" .. tostring(context.GetSelectedCharacterId())
 			.. " inplace=" .. tostring(canUpdateInPlace)
 			.. " fullRefresh=" .. tostring(_ExpeditionMaintenanceGridPresenterLogic.GrowthFullRefreshCount)
 			.. " zeroCount=" .. tostring(zeroCount)
@@ -739,30 +780,32 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportClose(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 		_ExpeditionMaintenanceGridPresenterLogic:ResetSession()
 
 		-- Invalidates pending avatar callbacks before returning to the owning screen.
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
-		local returnRoute = view.ReturnRoute
-		view.ReturnRoute = "PRODUCT_HOME"
-		view._T.maintenanceLoadId = ""
-		view._T.maintenanceRequestIds = {}
-		view.PendingReleaseVersion = 0
-		view.PendingCharacterAction = ""
-		if isvalid(view.ReleaseConfirm) then view.ReleaseConfirm.Enable = false end
-		if isvalid(view.PromotionConfirmPopup) then view.PromotionConfirmPopup.Enable = false end
-		view.SnapshotLoadSerial += 1
-		view.AvatarApplySerial += 1
-		if view.AvatarSettleTimerId > 0 then
-			_TimerService:ClearTimer(view.AvatarSettleTimerId)
-			view.AvatarSettleTimerId = 0
+		local temp = context.GetTemp()
+		local returnRoute = context.GetReturnRoute()
+		context.SetReturnRoute("PRODUCT_HOME")
+		temp.maintenanceLoadId = ""
+		temp.maintenanceRequestIds = {}
+		context.SetPendingReleaseVersion(0)
+		context.SetPendingCharacterAction("")
+		if isvalid(context.ReleaseConfirm) then context.ReleaseConfirm.Enable = false end
+		if isvalid(context.PromotionConfirmPopup) then context.PromotionConfirmPopup.Enable = false end
+		context.BumpSnapshotLoadSerial()
+		context.BumpAvatarApplySerial()
+		if context.GetAvatarSettleTimerId() > 0 then
+			_TimerService:ClearTimer(context.GetAvatarSettleTimerId())
+			context.SetAvatarSettleTimerId(0)
 		end
-		if isvalid(view.CharacterAvatar) then
-			view.CharacterAvatar.Enable = false
+		local avatar = context.GetCharacterAvatar()
+		if isvalid(avatar) then
+			avatar.Enable = false
 		end
-		view.ScreenRoot.Enable = false
+		context.ScreenRoot.Enable = false
 		if returnRoute == "DISPATCH" then
 			_UIScreenStateLogic:Navigate("RETURN_DUNGEON_EXPEDITION", "")
 		elseif returnRoute == "LEAGUE" then
@@ -774,82 +817,82 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportSelectCustomStat(string sessionKey, string key)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 
 		-- Updates client presentation state for select custom stat.
 		local plan = _ExpeditionMaintenanceGrowthPolicyLogic:SelectCustomStat(
-			view.PolicyEditorMode, view.CustomGroups, view.CustomPrimaryKey, view.CustomSecondaryKeys, key)
+			context.GetPolicyEditorMode(), context.GetCustomGroups(), context.GetCustomPrimaryKey(), context.GetCustomSecondaryKeys(), key)
 		if not plan.handled then
 			return
 		end
-		view.PolicyEditorMode = plan.policyEditorMode
-		view.CustomGroups = plan.customGroups
-		view.CustomPrimaryKey = plan.customPrimaryKey
-		view.CustomSecondaryKeys = plan.customSecondaryKeys
+		context.SetPolicyEditorMode(plan.policyEditorMode)
+		context.SetCustomGroups(plan.customGroups)
+		context.SetCustomPrimaryKey(plan.customPrimaryKey)
+		context.SetCustomSecondaryKeys(plan.customSecondaryKeys)
 		if plan.status ~= nil then
-			view.StatusText.Text = plan.status
+			context.StatusText.Text = plan.status
 		end
 		if plan.render then
-			view:RenderGrowth()
+			context.RenderGrowth()
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportCycleSpecialSlot(string sessionKey, string formationKind, integer slotIndex)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 
 		-- Updates client presentation state for cycle special slot.
-		view:InitializeSpecialSelections()
-		if view.SpecialSelections == nil then
+		context.InitializeSpecialSelections()
+		if context.GetSpecialSelections() == nil then
 			return
 		end
 		local result = _ExpeditionMaintenanceSpecialFormationViewLogic:CycleSpecialSlot(
-			view.Snapshot, view.SpecialSelections, formationKind, slotIndex)
+			context.GetSnapshot(), context.GetSpecialSelections(), formationKind, slotIndex)
 		if result.changed then
-			view:RenderSpecialFormations()
+			context.RenderSpecialFormations()
 		elseif result.code == "NO_CANDIDATES" then
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.006")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.006")
 		elseif result.code == "NO_UNIQUE_CANDIDATE" then
-			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.007")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.007")
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportOpenCustomPolicyEditor(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 
 		-- Opens custom policy editor in the owning client UI surface.
-		local plan = _ExpeditionMaintenanceGrowthPolicyLogic:OpenCustomPolicyEditor(view:FindCharacter())
+		local plan = _ExpeditionMaintenanceGrowthPolicyLogic:OpenCustomPolicyEditor(context.FindCharacter())
 		if plan == nil then
 			return
 		end
-		view.CustomCharacterId = plan.customCharacterId
-		view.CustomPrimaryKey = plan.customPrimaryKey
-		view.CustomSecondaryKeys = plan.customSecondaryKeys
-		view.CustomGroups = plan.customGroups
-		view.PolicyEditorMode = plan.policyEditorMode
-		view.StatusText.Text = plan.status
-		view:RenderGrowth()
+		context.SetCustomCharacterId(plan.customCharacterId)
+		context.SetCustomPrimaryKey(plan.customPrimaryKey)
+		context.SetCustomSecondaryKeys(plan.customSecondaryKeys)
+		context.SetCustomGroups(plan.customGroups)
+		context.SetPolicyEditorMode(plan.policyEditorMode)
+		context.StatusText.Text = plan.status
+		context.RenderGrowth()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportConfirmPromotion(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		_ExpeditionMaintenanceActionControllerLogic:ConfirmPromotionAction(view)
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		_ExpeditionMaintenanceActionControllerLogic:ConfirmPromotionAction(sessionKey)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportCancelPromotion(string sessionKey)
-		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		if isvalid(view.PromotionConfirmPopup) then
-			view.PromotionConfirmPopup.Enable = false
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		if isvalid(context.PromotionConfirmPopup) then
+			context.PromotionConfirmPopup.Enable = false
 		end
-		view.PendingCharacterAction = ""
+		context.SetPendingCharacterAction("")
 	end
 
 end
