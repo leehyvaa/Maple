@@ -253,7 +253,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 현재 출정은 진행 탐험으로 직접 복귀하거나 DUNGEON→MEMBERS의 두 단계로 진입한다. 사용하지 않는 구 SquadStep 표면59개와 바인딩은 제거했고 작성 엔티티는130개다. 과거 방문 이력의 SQUADS는 DUNGEON으로 복원하며, 실제 소대·대원·작업 데이터 및 정상 복귀/정산 정책은 그대로 둔다.
 
-- 등급5개와 던전5개 행의 실효 높이는88, 세로 간격은16이다. 던전 스킨의0.4 배율은 유지한다. 대원 편성 도구막대5개도 높이88이며 드롭 팝업의 닫기는88×88, 제목과 분리된 목록 viewport는438×420이다. 가상 목록 셀과 선택/서버 데이터 계약은 바꾸지 않는다.
+- 등급5개와 던전5개 행의 실효 높이는88, 세로 간격은16이다. 던전 스킨의0.4 배율은 유지한다. 대원 편성 도구막대5개도 높이88이며 드롭 팝업의 닫기는88×88, 제목과 분리된 목록 viewport는438×330이다(2026-09-28, 위에 보유 스킬 줄 추가). 가상 목록 셀과 선택/서버 데이터 계약은 바꾸지 않는다.
 - 상단 단계 번호 표시(`ProgressRail`)와 연결선은 표시하지 않는다.
 - 하급·중급·상급·최상급 등급과 테마 던전을 선택한다.
 - 각 등급의 테마 던전 5개를 세로 5줄로 한 페이지에 모두 표시한다. 페이지가 하나일 때는 등급 버튼에 페이지 번호를 표시하지 않는다.
@@ -909,3 +909,10 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 정비의 대원·교관 목록은 각각 `Gallery/RosterGrid`, `Gallery/Instructors/RosterGrid`의 단일 템플릿을 재사용한다. 미사용 정적 대원 카드 8개와 교관 카드 6개는 작성 UI에서 제거했으며, 기존 선택·필터·스크롤·교관 배정 경로는 그대로다. 구 `Gallery/Cards` 컨테이너는 기존 숨김 참조를 위해 빈 상태로 남기고 Footer는 교관 페이지 상태 참조를 보존한다.
 
 운영 사건은 `문의·사건 → 운영 사건 목록/새 사건`에서 직접 생성·조회·수정한다. 상태·심각도·분류·담당자·관련 사고·대상 계정·증거·처리 결과·재발 방지·메모의 10개 항목을 페이지로 제공하고, 전체 값을 1800자 입력란에서 수정한다. `이 사건으로 보상`은 사건 번호를 선택 계정 보상에 넘긴다. 사건 수정은 읽은 revision으로 충돌을 검사한다. 카탈로그 재진입은 최신 서버 스냅샷을 요청하지만 응답 적용은 다시 요청하지 않으며 다른 작업 양식을 덮어쓰지 않는다. 예약 공지 본문은 따옴표와 `|`를 보존한다. 우편 검토에는 `attachmentJson`의 보상과 수량을 표시한다. Maker 테스트 5개는 설정·도구에서 직접 실행하며, 인자가 없는 요청은 빈 Lua 테이블을 JSON에 넣지 않는다. 복원 확정은 응답 전 중복 클릭을 막는다.
+
+### 몬스터 정보 툴팁·던전 보스 카드 (2026-09-28)
+
+- **탐험하기 던전 미리보기**(`ExpeditionDispatchUI` `DungeonStep/DropPopup`): 몬스터 칸에 마우스를 올리면 팝업에 보유 스킬 아이콘 줄(`Skills/Slot1..6`)과 드롭 목록이 나온다. 일반 보스는 런마다 정해지는 추가 스킬을 "?" 칸 하나로 표시하고, 드롭 목록 끝에 무작위 추가 스킬석 칸을 둔다. 스킬 칸·드롭 행에 올리면 공용 정보 카드(`DungeonStep/InfoTooltip`, 정비하기 스킬 툴팁과 같은 구조·색)가 뜬다. 스킬은 등급·액티브/패시브·Lv1 설명, 드롭은 종류·설명이며 스킬석은 배우는 스킬 이름과 설명을 덧붙인다. 스킬석 행 아이콘은 스킬석 아이콘을 쓰고, 없으면 스킬 아이콘으로 대신한다.
+- 칸과 행은 Button이며 `ButtonStateChangeEvent`의 Hover/Normal로 카드를 열고 닫는다(모바일은 탭). 팝업 이탈은 0.2초 지연으로 닫혀 자식 칸으로 옮겨 가도 유지된다. 데이터: `PlayerClientSnapshotProjectorLogic.BuildDispatchMonsterPreview`(`skills`, 보스 `extraSkill{grade, phaseTwoHpBp}`, 무작위 스킬석 행). 칠하기: `ExpeditionDispatchRosterViewSupportLogic`, 카드 채우기: `MonsterInfoTooltipPresenterLogic`. `.ui` 빌더: `tools/msw/builders/patch_dispatch_monster_info.cjs`.
+- **던전 내 보스 카드**(`PartyStatusHudUI` `ScreenRoot/BossCard`): 보스 전투(일반·히든·차원) 재생 중 우측 상단(대탐험대 전투의 라이벌 줄 자리)에 초상화·역할·이름·HP를 표시한다. 카드에 올리면 아래 `BossDetail`에 HP·공격/마법·방어/마법 저항·물리/마법 피해 감소·회피·공격 속성·약점과 보유 스킬 아이콘이 나오고, 아이콘에 올리면 `BossSkillTooltip`에 스킬 설명이 나온다(2페이즈 추가 스킬은 사용 조건을 덧붙임). 모바일은 카드 탭으로 열고 닫는다.
+- 수치는 보스 SPAWN cue의 `bossDetail`(`HeadlessCombatLogic:BuildBossSpawnDetail`, 등급·티어·디버프 보정 후 실제 값)이며 HP는 재생 HP cue로 갱신한다. 경로: `PlacementCombatPresenterLogic` → `PartyStatusHudSinkLogic:PresentBossSpawn`/`ApplyBossHpCue` → `PartyStatusHudUILogic`(소유자 `MANUAL_REPLAY`일 때만) → `BossStatusCardPresenterLogic`. 전투 해제·세션 리셋 시 숨긴다. `.ui` 빌더: `tools/msw/builders/patch_party_status_boss_card.cjs`.

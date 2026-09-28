@@ -48,7 +48,7 @@
 
 신규 캐릭터는 진화 고유 스킬 10계통 중 하나를 동일 가중치로 지급받습니다. 저장 ID는 `unique_v2_<family>`이며, `UniqueSkillEvolutionData.csv`는 10계통 × 5단계 = 50행입니다. 0승급의 Lv1에서 1~4차 승급마다 +1되어 최대 Lv5가 됩니다. Lv5(`_s5`)는 현재 Lv4(`_s4`)와 같은 전투 수치·설명·연출을 사용하는 독립 행입니다. 기존 캐릭터의 `unique_first_job_*` 및 과거 고유 스킬은 캐릭터 식별자에 따른 결정적 배정으로 10계통 중 하나로 전환하며, 기존 고유 레벨은 Lv1~5 범위에서 유지합니다. 해금 기록(`uniqueSkillLevel`)과 장착 단계(`equippedUniqueSkillId`)를 별도로 저장합니다. 정비하기에서 해금한 같은 계통의 스킬 중 하나를 선택하며 탐험·시설 작업 중에는 교체할 수 없습니다. 은퇴 시 해금한 1~4등급 고유스킬 또는 장착한 1~4등급 일반스킬 하나를 선택해 등급을 유지하여 전승합니다. 5등급 고유·일반스킬은 전승할 수 없습니다. `UniqueSkillEvolutionCatalogLogic`이 50행의 완전성과 단계별 이름·설명·연출을 제공하고 `UniqueSkillEvolutionCombatLogic`이 서버 전투 효과를 처리합니다. 스킬 시연은 **고유 스킬** 50단계와 **몬스터 스킬** 106종을 표시합니다. 상세 수치와 검증 상태는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조합니다.
 
-일반 슬롯 스킬은 몬스터가 드롭하는 106종으로 통일합니다. 레벨업은 본인 등급 80% / +1등급 15% / +2등급 5%로 등급을 정한 뒤 같은 등급에서 동일 확률로 후보를 뽑습니다. 4등급 초과 확률은 4등급에 합산하며 궁극(5등급)은 레벨업으로 배울 수 없습니다. 교관 전수는 예외로 1~4등급 몬스터 스킬과 고유스킬을 모두 등록하고 일반 슬롯에 장착할 수 있습니다. 고유 전승의 ID·레벨·출처는 자동 교체하지 않으며, 일반 랜덤 후보만 몬스터 스킬로 제한합니다. 상세 분포는 부록 12 §1.5를 따릅니다.
+일반 슬롯 스킬은 몬스터가 드롭하는 106종으로 통일합니다. 레벨업은 현재 승급 차수별 등급표(0승급 64/26/10, 1승급 28/47/18/7, 2승급 희귀~전설 30/50/20, 3승급 영웅·전설 38/62, 4승급 전설 100)로 등급을 정한 뒤 같은 등급에서 동일 확률로 후보를 뽑습니다. 궁극(5등급)은 레벨업으로 배울 수 없습니다. 교관 전수는 예외로 1~4등급 몬스터 스킬과 고유스킬을 모두 등록하고 일반 슬롯에 장착할 수 있습니다. 고유 전승의 ID·레벨·출처는 자동 교체하지 않으며, 일반 랜덤 후보만 몬스터 스킬로 제한합니다. 상세 분포는 부록 12 §1.5를 따릅니다.
 
 
 이 문서는 기능을 추가하거나 기존 코드를 고칠 때 지켜야 할 클래스 책임, 의존성 방향, 저장 경계와 데이터 소유권을 설명합니다. 에셋·스킬·던전 콘텐츠 편집 절차는 [Asset_Management_Guide.md](Asset_Management_Guide.md)를 함께 봅니다.
@@ -506,7 +506,7 @@ GlobalDataStorage가 섞이면 로컬 UoW만으로 원자성이 생기지 않습
 - 에셋 RUID 및 renderer 계약
 - UI 문구·번역, 서버가 생성하는 우편·소대명·판정 문구, 이름 금칙어
 
-던전 선택 화면의 테마 배경은 `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` sprite를 사용한다. `ExpeditionDispatchBackgroundSupportLogic`이 자신의 Entity 참조·기본 배경 캡처 상태를 소유하며, 뷰는 `ApplyDungeonSelectionBackground(dungeonId)`에 선택 ID만 전달한다. helper는 `PresentationAssetCatalogLogic`으로 조회하여 `Content.SpriteGUIRendererComponent.ImageRUID`에 적용하고, 화면 이탈·등급 변경 시 `RestoreDefaultBackground()`로 기존 기본 패널 RUID를 복원한다. UUID·경로·부모 탐색 fallback과 누락 경고는 유지한다. 던전별 출현 정보는 `PlayerClientSnapshotProjectorLogic.BuildDispatchDungeonPreviews`가 서버 카탈로그에서 공개용 필드만 투영한다. `ExpeditionDispatchRosterViewSupportLogic`은 우측 상세·드롭 팝업·선택 소대의 장비 적용 능력치 합계를 그리며 전투 판정이나 보상 지급을 변경하지 않는다.
+던전 선택 화면의 테마 배경은 `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` sprite를 사용한다. `ExpeditionDispatchBackgroundSupportLogic`이 자신의 Entity 참조·기본 배경 캡처 상태를 소유하며, 뷰는 `ApplyDungeonSelectionBackground(dungeonId)`에 선택 ID만 전달한다. helper는 `PresentationAssetCatalogLogic`으로 조회하여 `Content.SpriteGUIRendererComponent.ImageRUID`에 적용하고, 화면 이탈·등급 변경 시 `RestoreDefaultBackground()`로 기존 기본 패널 RUID를 복원한다. UUID·경로·부모 탐색 fallback과 누락 경고는 유지한다. 던전별 출현 정보는 `PlayerClientSnapshotProjectorLogic.BuildDispatchDungeonPreviews`가 서버 카탈로그에서 공개용 필드만 투영한다. `ExpeditionDispatchRosterViewSupportLogic`은 우측 상세·드롭 팝업·선택 소대의 장비 적용 능력치 합계를 그리며 전투 판정이나 보상 지급을 변경하지 않는다. 몬스터 미리보기(`BuildDispatchMonsterPreview`)는 보유 스킬 ID, 일반 보스 추가 스킬의 등급만(`BossSkillLoadoutPolicyLogic:ExtraSkillGrade`, 런별 실제 스킬은 비공개), 드롭 행을 싣는다. 스킬·아이템 정보 카드는 PRESENTATION `MonsterInfoTooltipPresenterLogic`이 채운다. 던전 내 보스 카드는 SPAWN cue의 공개 `bossDetail`(`HeadlessCombatLogic:BuildBossSpawnDetail`)을 `PartyStatusHudSinkLogic:PresentBossSpawn`/`ApplyBossHpCue` 포트로 받아 PRESENTATION `BossStatusCardPresenterLogic`이 그리며, 소유 여부는 `PartyStatusHudUILogic`이 판단한다.
 
 코드에 남겨도 되는 값은 구조적 불변식과 프로토콜 계약입니다. 예를 들어 `schemaVersion`, 안정 해시 알고리즘의 seed·modulus, 영속 ID 호환 길이, basis-point 계산 방식, DTO 필드명, 정확히 세 명을 요구하는 게임의 핵심 불변식은 코드 검증에 남길 수 있습니다. 다만 entitlement ID 허용 길이, 확률 분모처럼 운영 정책인 숫자는 이름 있는 dataset rule로 이동합니다.
 
@@ -596,7 +596,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --layer=CATALOG --summary
 `tools/msw` 루트의 게이트 진입점(`audit_*`, `*_regression`, `*_fingerprint`, `*_status`,
 `*_completion`, `*_alignment`)이 이 목록에도 `deferredGateScripts`에도 없으면
 `GATE_SCRIPT_UNWIRED`로 실패합니다 — 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막습니다.
-`deferredGateScripts`는 현재 **비어 있습니다**. 두 번째 명령은 모든 클래스의 역할, 파일, 줄·메서드 수, fan-in/fan-out, 직접 DataService/DataStorage 사용과 의존 대상 전체를 JSON으로 보여 줍니다. 세 번째 명령은 숫자를 라이브 튜닝, 구조, 검증, fixture, 결정론 알고리즘, 플랫폼·영속 프로토콜 계약으로 나눠 보여 주며, 운영 데이터로 옮겨야 하는 것은 `tuningNumberCandidates`입니다. **새 숫자 상수를 넣는 같은 변경에서** 반드시 ① 라이브 튜닝 ② 검증 계약 ③ 구조·프로토콜 계약 ④ 결정론·fixture 중 하나로 판정하고, ①은 typed CSV 소유자에 두며 ②~④는 코드 주석이나 계약 문서에 존치 이유를 남깁니다. 사후 일괄 정리를 기본 흐름으로 삼지 않습니다. 인라인 table은 DTO와 authored lookup table을 사람이 구분해 검토합니다. `largestClasses`와 `highestCoupling`을 먼저 보고 새 책임이 다시 파사드나 중앙 저장소에 쌓이지 않았는지 확인합니다.
+`deferredGateScripts`는 현재 **비어 있습니다**. 두 번째 명령은 모든 클래스의 역할, 파일, 줄·메서드 수, fan-in/fan-out, 직접 DataService/DataStorage 사용과 의존 대상 전체를 JSON으로 보여 줍니다. 세 번째 명령은 숫자를 라이브 튜닝, 구조, 검증, fixture, 결정론 알고리즘, 플랫폼·영속 프로토콜 계약으로 나누고, 2026-09-27부터는 표현(색상·UI 좌표·모션, `class_roles.csv`의 UI/UISHELL/PRESENTATION 역할), 플랫폼 계약(결과 코드·정수 한계·단위 변환), 문자열·바이트 형식, 공학 안전 한계도 따로 셉니다([Hardcode_Tuning_Exceptions](Hardcode_Tuning_Exceptions.md)). 운영 데이터로 옮겨야 하는 것은 `tuningNumberCandidates`입니다. **새 숫자 상수를 넣는 같은 변경에서** 반드시 ① 라이브 튜닝 ② 검증 계약 ③ 구조·프로토콜 계약 ④ 결정론·fixture ⑤ 표현 중 하나로 판정하고, ①은 typed CSV 소유자에 두며 ②~⑤는 코드에 둡니다(②~④는 코드 주석이나 계약 문서에 존치 이유를 남깁니다). 표현 역할 클래스라도 가격·보상·확률 같은 게임 값은 ①입니다. 사후 일괄 정리를 기본 흐름으로 삼지 않습니다. 인라인 table은 DTO와 authored lookup table을 사람이 구분해 검토합니다. `largestClasses`와 `highestCoupling`을 먼저 보고 새 책임이 다시 파사드나 중앙 저장소에 쌓이지 않았는지 확인합니다.
 
 감사기는 다음 회귀를 실패로 처리합니다.
 
@@ -1135,7 +1135,7 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 `PartyStatusHudPresenterLogic.ApplyHp`는 MANUAL_MAP의 플레이어 바를 왼쪽 고정 Sliced 폭으로 갱신하고, 전투 재생은 기존 UIFilledProgressBar 경로를 유지한다. ApplyInjury는 정비 화면의 부상 색상 카탈로그를 공유한다. `ManualExplorationProjectionPolicyLogic`은 전리품 행이 없어도 GridView에 최소 12칸을 표시하며 빈 셀은 클릭·아이콘·수량을 비운다. `IllustratedLoadingLogic.SetProgress`는 안전 영역에 맞춘 이미지 크기를 유지하고 수평 FillAmount를 갱신한다. `HeadquartersUIViewBindingLogic`의 HistoryButton 바인딩은 ExpeditionDispatchUI로 이동한 실제 버튼 UUID와 일치한다. `generate_priority1_view_bindings.cjs`는 이 교차 화면 참조를 명시 외부 UI 인덱스로 보존한다. Priority1 7개 바인딩 로직은 `Resolve()`에서 유효한 UUID 참조만 반환하고, 각 뷰가 자신의 속성에 적용한다. 바인딩 로직이 뷰를 역참조하거나 뷰 속성에 직접 쓰지 않으며, 누락 참조는 기존 속성을 덮어쓰지 않는다.
 
-탐험 가방의 성장 아이템 표시 캐시는 `ManualExplorationUILogic.InventoryGrowthCatalog`의 선언된 `table` 프로퍼티가 소유한다. `SupportApplyInventoryCell`과 `SupportSelectInventoryResource`가 같은 검증된 카탈로그를 재사용하며, 동적 미선언 필드에 쓰지 않는다. 가방 UI 회귀는 실제 GridView 콜백·칸 렌더링·카탈로그 조회를 실행하고, 뷰에 선언되지 않은 필드 쓰기를 거부하여 재료·소모품·스킬석 아이콘 적용 전에 중단되는 오류를 검출한다. 네이티브 그리드·렌더러는 명시적인 테스트 대역이며 실제 Maker 확인과 구분한다.
+탐험 가방 상세 텍스트의 성장 아이템 캐시는 `ManualExplorationUILogic.InventoryGrowthCatalog`의 선언된 `table` 프로퍼티가 소유하며, `ManualExplorationBagUILogic:SelectInventoryResource`가 설치된 컨텍스트의 명시적 접근자(`GetInventoryGrowthCatalog`/`SetInventoryGrowthCatalog`)로 이를 재사용한다. 칸 아이콘 적용 경로(`ManualExplorationInventoryPresentationLogic:ApplyInventoryCell`)는 순환 해소로 facade를 이름으로 참조하지 않도록, 같은 검증된 스냅샷을 자신의 `CachedGrowthCatalog` 프로퍼티에 메모이즈한다(내용은 동일한 `GrowthItemCatalogLogic:GetSnapshot()`). 어느 경로도 동적 미선언 필드에 쓰지 않는다. 가방 UI 회귀는 실제 GridView 콜백·칸 렌더링·카탈로그 조회를 실행하고, 뷰에 선언되지 않은 필드 쓰기를 거부하여 재료·소모품·스킬석 아이콘 적용 전에 중단되는 오류를 검출한다. 네이티브 그리드·렌더러는 명시적인 테스트 대역이며 실제 Maker 확인과 구분한다.
 
 ### 조우 전리품 및 HUD 복구 (2026-09-15)
 
@@ -1233,7 +1233,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 통합 기록 내보내기 문서는 `DE_SUPPORT_CASE_EXPORT` 프로토콜을 사용해 Oracle 수집기의 `/ingest`로 전송되어 `support.sqlite`에 원자 저장되며, PC에서는 `DownloadSupportExports.cmd`와 `support_remote.py`가 인증된 `DE_SUPPORT_DOWNLOAD_TOKEN`으로 원본 JSON 및 HTML을 내려받는다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
 
-2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착과 신규 전투의 스킬북 공통 정의 실행은 호스트 회귀로 확인했다. Maker 실전투 검증과 조건 연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
+2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 처치당 1권을 판정하며 2026-09-28부터 일반·정예 2%, 보스 종류 정의 8%(등급 무관)에 던전 테마 배율(×1.00~×1.20)을 곱한다. 일반 보스는 런 시드로 정한 +1단계 추가 스킬의 스킬석을 5%로 별도 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착과 신규 전투의 스킬북 공통 정의 실행은 호스트 회귀로 확인했다. Maker 실전투 검증과 조건 연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
 
 스킬 시연 데이터 경계(2026-09-18): 공개 `MonsterSkillData`에 생성된 `dropSummary`만 전달한다. `MonsterSkillCatalogLogic.EnsureLoaded`의 `MonsterFullData` 대조는 서버에서만 실행하여 클라이언트 목록이 비는 문제를 막는다. `SkillShowcaseUILogic.ShowDropInfo`는 기존 상세 영역에서 효과 설명/스킬북 획득 정보를 전환하며 보상 지급이나 전투 실행을 하지 않는다.
 

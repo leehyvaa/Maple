@@ -17,7 +17,8 @@
 
 숫자는 네 종류로 분류했습니다.
 
-1. **라이브 튜닝값**: 확률, 시간, 비용, 상한, 좌표, 색상, 속도, 가중치. typed CSV가 소유합니다.
+1. **라이브 튜닝값**: 확률, 시간, 비용, 상한, 속도, 가중치. typed CSV가 소유합니다. 연출·색상·UI 좌표는
+   2026-09-27 사용자 결정으로 코드에 두며 표현 분류로 따로 셉니다([Hardcode_Tuning_Exceptions](Hardcode_Tuning_Exceptions.md)).
 2. **검증 계약**: CSV 값의 허용 범위, 필수 행 수, FK와 정렬 연속성. Catalog 코드가 보호합니다.
 3. **구조·프로토콜 계약**: `schemaVersion`, 배열 index, MSW DataStorage 결과 코드, 영속 ID 포맷입니다.
 4. **결정론 알고리즘·fixture**: hash/mixer와 readiness 표본입니다. 밸런스값으로 위장해 DB에 넣지 않고

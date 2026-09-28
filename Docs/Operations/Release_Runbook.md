@@ -226,7 +226,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 |---|---|---|
 | 레거시 persistence 코덱 sunset | `tools/msw/codec_sunset_status.cjs` | **종결 (2026-07-28)**. `operationalGate="SUNSET_COMPLETE"`, `legacyDecoderPresent=false`가 매 게이트 실행에서 재확인된다. 이 값이 뒤집히면 게이트가 실패한다 |
 | `PlayerResource` 에너지·지갑 행위 로직 이관 | `Docs/Architecture_Audit_Report.md` §9 | **종결 (2026-07-27)**. 추가 이관 불필요로 판정 |
-| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | 2026-09-11 실측 1,180 / 기준선 143으로 실패. 과거 종결 수치를 재사용하거나 기준선을 올려 통과시키지 않는다 |
+| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | 2026-09-27 실측 1,491 / 기준선 143으로 실패(표현·플랫폼 계약 분류 정정 후). 과거 종결 수치를 재사용하거나 기준선을 올려 통과시키지 않는다. 남은 후보는 [하드코딩 정리 계획](../plan/DungeonExplorers_Hardcode_Tuning_Cleanup_Plan_20260927.md) H3·H4에서 이관한다 |
 
 ## 문서 보관 규칙
 

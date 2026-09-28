@@ -27,6 +27,10 @@ Windows 사용자 환경변수 예시:
 
 MSW_MAKER_MCP_PATH 환경변수를 설정했다면 터미널과 Codex를 다시 시작해야 합니다. 원격 MSW MCP 인증 설정은 프로젝트의 .codex/config.toml을 사용합니다.
 
+## 게임 카탈로그
+
+루트의 `GameCatalog.cmd`를 실행하면 현재 게임 데이터로 이벤트·장비·던전·스킬 카탈로그 HTML을 다시 만든 뒤 엽니다. 설명: [GameCatalog/README.md](GameCatalog/README.md)
+
 ## 경로 규칙
 
 - 프로젝트 내부 파일은 저장소 루트 또는 현재 문서 기준 상대 경로로 참조합니다.

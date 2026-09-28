@@ -402,8 +402,14 @@
 |----|---:|------|
 | `DUNGEON_NORMAL_MONSTER_COUNT_MIN` | 3 | 평상시 일반 몬스터 노드 최소 등장 개체 수 |
 | `DUNGEON_NORMAL_MONSTER_COUNT_MAX` | 4 | 평상시 일반 몬스터 노드 최대 등장 개체 수 (단일 종 팩) |
-| `DUNGEON_ELITE_MINION_COUNT_MIN` | 2 | 평상시 엘리트 노드 최소 일반 미니언 수 |
-| `DUNGEON_ELITE_MINION_COUNT_MAX` | 2 | 평상시 엘리트 노드 최대 일반 미니언 수 (엘리트 1 + 미니언 2) |
+| `DUNGEON_ELITE_MINION_COUNT_MIN` | 0 | 평상시 정예 노드 최소 일반 부하 수 (2026-09-28 부하 폐지) |
+| `DUNGEON_ELITE_MINION_COUNT_MAX` | 0 | 평상시 정예 노드 최대 일반 부하 수 |
+| `DUNGEON_ELITE_COUNT_MIN` | 2 | 정예 노드 최소 정예 수 (2026-09-28 정예 2마리 고정) |
+| `DUNGEON_ELITE_COUNT_MAX` | 2 | 정예 노드 최대 정예 수 |
+| `DUNGEON_ELITE_DEBUFF_BP_JSON` | 던전별 JSON | 정예 역할 개체 HP·공격·마법 약화 bp(1~10000, 미기재 10000). 권장 전투력 파티가 정예 2마리를 풀피로 상대해 약 60% 이기도록 던전별로 맞춘 값. 침식 노드와 침략 몬스터에는 적용하지 않음. 정예 강화는 하지 않으므로 약화가 없는 던전은 60%보다 쉬울 수 있음 |
+| `HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON` | 던전별 JSON | 히든 보스 HP·공격·마법 던전별 배율 bp(1~50000). 공용 히든 규칙(아래 `HIDDEN_BOSS_*`, 등급 약화 단계) 뒤에 곱함. 최종 HP·공격 기하평균이 같은 던전 일반 보스의 1.5배가 되도록 맞춘 값 |
+| `DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON` | 던전별 JSON | 차원 보스 던전별 배율 bp(1~50000). 공용 차원 규칙 뒤에 곱함. 같은 던전 일반 보스의 2배 기준 |
+| `BOSS_PHASE_TWO_HP_BP` | 5000 | 일반 보스 2페이즈 시작 HP 비율. 런 추가 스킬은 이 이하에서만 사용 |
 | `DIMENSIONAL_BOSS_HP_BP` | 25000 | 차원 침략자 HP 배율 (250%) |
 | `DIMENSIONAL_BOSS_ATTACK_BP` | 16000 | 차원 침략자 물리 공격력 배율 (160%) |
 | `DIMENSIONAL_BOSS_MAGIC_BP` | 16000 | 차원 침략자 마법 공격력 배율 (160%) |
@@ -446,6 +452,8 @@
 ### 최초 테스트 합격 기준
 
 `BalanceTargetData.csv`는 목표 정의이며 실측 결과가 아니다. `ContentValidatorLogic:ValidateBalanceTargets()`는 행의 범위·중복·필수값만 검사한다. `hardGate=true`도 해당 목표를 실제 달성했다는 의미가 아니다. 아래 확률·성장·경제 목표는 현재 전투·부상·무료 치료 규칙으로 시나리오를 실행해 별도로 검증해야 한다.
+
+2026-09-28 획득 시간 목표 6행(`hardGate=false`, 측정 전 초안): `TOP_LEVEL10_EQUIPMENT_DAYS` 21~35일, `FIRST_LEGENDARY_SKILL_RUNS` 40~90회, `FIRST_ULTIMATE_SKILL_RUNS` 120~250회, `PROMOTION2_DAYS` 5~10일, `PROMOTION3_DAYS` 14~24일, `PROMOTION4_DAYS` 30~50일. 시뮬레이터(`good_player_model.py`)는 보스 전용 승급 정수(`BOSS_ESSENCE_DROP`×`bossEssenceItemsJson`)와 스킬석 테마 배율을 반영한다.
 
 `DAILY_NORMAL_REWARD_RUNS`는 기존 식별자를 유지하되, 의미를 **자연 회복 에너지의 하루 탐험 환산량**으로 정리한다. 86,400,000ms / 360,000ms / 10 = 24회분이며 실제 완료 횟수·일일 제한·평균 유저 행동 목표가 아니다. 자연 회복 상한 도달로 버려지는 회복량, 시작 보유 에너지, 레벨업 지급은 별도 계산한다.
 
