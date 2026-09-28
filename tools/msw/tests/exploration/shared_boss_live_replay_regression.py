@@ -207,7 +207,8 @@ class SharedBossLiveReplayRegression(unittest.TestCase):
                 Action = "CHUNK",
                 PayloadJson = '{"combatId":1,"cues":[]}'
             }
-            _ExpeditionCombatSessionOrchestratorLogic:HandleReplayPresentationEvent({}, event)
+            _ExpeditionCombatSessionOrchestratorLogic:Install("default", {})
+            _ExpeditionCombatSessionOrchestratorLogic:HandleReplayPresentationEvent("default", event)
             assert(appended == true, 'Orchestrator must route chunk event to AppendReplayCues')
         """)
 

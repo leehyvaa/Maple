@@ -1,6 +1,26 @@
 @Logic
 script ExpeditionFormationPresenterLogic extends Logic
 	property string FormationBasePath = "/ui/ExpeditionPresentationUI/SafeArea/SquadScreen/"
+	property table InstalledContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, table context)
+		-- Stores the facade context the presentation view builds; this class never names that view.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed facade context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
 	@ExecSpace("ClientOnly")
 	method Entity GetFormationEntity(string relativePath)
 		-- Resolves one authored formation entity without adding facade bindings for repeated card slots.
@@ -47,12 +67,15 @@ script ExpeditionFormationPresenterLogic extends Logic
 		end
 	end
 	@ExecSpace("ClientOnly")
-	method table DecodeSnapshot(ExpeditionPresentationUILogic view)
+	method table DecodeSnapshot(string sessionKey)
 		-- Decodes the latest server-owned client snapshot for formation rendering.
-		if view == nil or view.SnapshotJson == nil or view.SnapshotJson == "" then
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return nil end
+		local snapshotJson = ctx.GetSnapshotJson()
+		if snapshotJson == nil or snapshotJson == "" then
 			return nil
 		end
-		return _HttpService:JSONDecode(view.SnapshotJson)
+		return _HttpService:JSONDecode(snapshotJson)
 	end
 	@ExecSpace("ClientOnly")
 	method table FindSquad(table snapshot, string squadId)
@@ -78,68 +101,81 @@ script ExpeditionFormationPresenterLogic extends Logic
 		return required > 0 and required or 3
 	end
 	@ExecSpace("ClientOnly")
-	method boolean IsInteractive(ExpeditionPresentationUILogic view)
+	method boolean IsInteractive(string sessionKey)
 		-- Returns whether formation input is currently allowed by the presentation state overlays.
-		return view ~= nil and view.FormationSquadId ~= ""
-			and (not isvalid(view.LoadingOverlay) or not view.LoadingOverlay.Enable)
-			and (not isvalid(view.SubmittingOverlay) or not view.SubmittingOverlay.Enable)
-			and (not isvalid(view.ErrorOverlay) or not view.ErrorOverlay.Enable)
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return false end
+		local loading = ctx.GetLoadingOverlay()
+		local submitting = ctx.GetSubmittingOverlay()
+		local errorOverlay = ctx.GetErrorOverlay()
+		return ctx.GetFormationSquadId() ~= ""
+			and (not isvalid(loading) or not loading.Enable)
+			and (not isvalid(submitting) or not submitting.Enable)
+			and (not isvalid(errorOverlay) or not errorOverlay.Enable)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetStatus(ExpeditionPresentationUILogic view, string message, boolean isError)
+	method void SetStatus(string sessionKey, string message, boolean isError)
 		-- Stores a persistent text-and-color status cue for the next formation render.
-		view.FormationStatusMessage = message or ""
-		view.FormationStatusIsError = isError
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		ctx.SetFormationStatusMessage(message or "")
+		ctx.SetFormationStatusIsError(isError)
 	end
 	@ExecSpace("ClientOnly")
-	method void ResetFormationState(ExpeditionPresentationUILogic view, boolean preserveSquadId)
+	method void ResetFormationState(string sessionKey, boolean preserveSquadId)
 		-- Invalidates callbacks and resets transient formation input while optionally preserving its route target.
-		view.FormationRenderGeneration += 1
-		if not preserveSquadId then view.FormationSquadId = "" end
-		view.FormationSelectedIds = {}
-		view.FormationPage = 1
-		view.FormationFocusCharacterId = ""
-		view.FormationStatusMessage = ""
-		view.FormationStatusIsError = false
-		view.FormationInitialized = false
-		view.FormationAppearanceReady = false
-		view.FormationReloadOnDismiss = false
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		ctx.SetFormationRenderGeneration(ctx.GetFormationRenderGeneration() + 1)
+		if not preserveSquadId then ctx.SetFormationSquadId("") end
+		ctx.SetFormationSelectedIds({})
+		ctx.SetFormationPage(1)
+		ctx.SetFormationFocusCharacterId("")
+		ctx.SetFormationStatusMessage("")
+		ctx.SetFormationStatusIsError(false)
+		ctx.SetFormationInitialized(false)
+		ctx.SetFormationAppearanceReady(false)
+		ctx.SetFormationReloadOnDismiss(false)
 	end
 	@ExecSpace("ClientOnly")
-	method void OpenScout(ExpeditionPresentationUILogic view)
+	method void OpenScout(string sessionKey)
 		-- Leaves formation management through the coordinator-owned scout route.
-		self:ResetFormationState(view, false)
-		view.SquadScreen.Enable = false
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		self:ResetFormationState(sessionKey, false)
+		ctx.GetSquadScreen().Enable = false
 		log("DE-DUNGEON FORMATION_SCOUT_ROUTE")
 		_UIScreenStateLogic:Navigate("OPEN_SCOUT", "")
 	end
 	@ExecSpace("ClientOnly")
-	method void BindFormationButtons(ExpeditionPresentationUILogic view)
+	method void BindFormationButtons(string sessionKey)
 		-- Connects all repeated formation buttons through the facade-owned disconnect registry.
-		for index = 1, view.FormationPageSize do
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		for index = 1, ctx.GetFormationPageSize() do
 			local slotIndex = index
 			local entity = self:GetFormationEntity("Window/RosterArea/Candidate" .. tostring(slotIndex))
-			if isvalid(entity) then view:ConnectButton(entity.ButtonComponent, function()
-				view:PlayClick(); self:ToggleCandidate(view, slotIndex)
+			if isvalid(entity) then ctx.ConnectButton(entity.ButtonComponent, function()
+				ctx.PlayClick(); self:ToggleCandidate(sessionKey, slotIndex)
 			end) end
 		end
 		for index = 1, 3 do
 			local slotIndex = index
 			local entity = self:GetFormationEntity("Window/SelectedArea/SelectedSlot" .. tostring(slotIndex))
-			if isvalid(entity) then view:ConnectButton(entity.ButtonComponent, function()
-				view:PlayClick(); self:RemoveSelectedSlot(view, slotIndex)
+			if isvalid(entity) then ctx.ConnectButton(entity.ButtonComponent, function()
+				ctx.PlayClick(); self:RemoveSelectedSlot(sessionKey, slotIndex)
 			end) end
 		end
 		local previous = self:GetFormationEntity("Window/RosterArea/PrevButton")
 		local next = self:GetFormationEntity("Window/RosterArea/NextButton")
-		if isvalid(previous) then view:ConnectButton(previous.ButtonComponent, function() view:PlayClick(); self:ChangePage(view, -1) end) end
-		if isvalid(next) then view:ConnectButton(next.ButtonComponent, function() view:PlayClick(); self:ChangePage(view, 1) end) end
-		local openScout = function() view:PlayClick(); self:OpenScout(view) end
+		if isvalid(previous) then ctx.ConnectButton(previous.ButtonComponent, function() ctx.PlayClick(); self:ChangePage(sessionKey, -1) end) end
+		if isvalid(next) then ctx.ConnectButton(next.ButtonComponent, function() ctx.PlayClick(); self:ChangePage(sessionKey, 1) end) end
+		local openScout = function() ctx.PlayClick(); self:OpenScout(sessionKey) end
 		local emptyScout = self:GetFormationEntity("Window/EmptyState/ScoutButton")
 		local shortageScout = self:GetFormationEntity("Window/DetailPanel/ScoutButton")
-		if isvalid(emptyScout) then view:ConnectButton(emptyScout.ButtonComponent, openScout) end
-		if isvalid(shortageScout) then view:ConnectButton(shortageScout.ButtonComponent, openScout) end
+		if isvalid(emptyScout) then ctx.ConnectButton(emptyScout.ButtonComponent, openScout) end
+		if isvalid(shortageScout) then ctx.ConnectButton(shortageScout.ButtonComponent, openScout) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -170,51 +206,55 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean InitializeFormation(ExpeditionPresentationUILogic view)
+	method boolean InitializeFormation(string sessionKey)
 		-- Preselects the saved squad, then preloads all roster appearances for flicker-free paging.
-		local snapshot = self:DecodeSnapshot(view)
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return false end
+		local snapshot = self:DecodeSnapshot(sessionKey)
 		if snapshot == nil then return false end
-		local squad = self:FindSquad(snapshot, view.FormationSquadId)
+		local squad = self:FindSquad(snapshot, ctx.GetFormationSquadId())
 		if squad == nil then
-			view:SetUiState("ERROR", "SQUAD_NOT_FOUND")
+			ctx.SetUiState("ERROR", "SQUAD_NOT_FOUND")
 			return false
 		end
 		local required = self:RequiredMemberCount(snapshot)
-		view.FormationSelectedIds = {}
+		local selectedIds = {}
 		for _, memberId in ipairs(squad.memberIds or {}) do
-			if #view.FormationSelectedIds < required then table.insert(view.FormationSelectedIds, memberId) end
+			if #selectedIds < required then table.insert(selectedIds, memberId) end
 		end
+		ctx.SetFormationSelectedIds(selectedIds)
 		local roster = _ExpeditionDispatchSelectionPolicyLogic:BuildRosterCharacters(snapshot)
-		view.FormationPage = 1
-		view.FormationFocusCharacterId = view.FormationSelectedIds[1]
-			or (roster[1] ~= nil and roster[1].characterId or "")
-		view.FormationStatusMessage = ""
-		view.FormationStatusIsError = false
-		view.FormationAppearanceReady = false
-		view.FormationInitialized = true
-		view.FormationRenderGeneration += 1
-		local generation = view.FormationRenderGeneration
-		local squadId = view.FormationSquadId
-		self:RenderFormation(view)
+		ctx.SetFormationPage(1)
+		ctx.SetFormationFocusCharacterId(selectedIds[1]
+			or (roster[1] ~= nil and roster[1].characterId or ""))
+		ctx.SetFormationStatusMessage("")
+		ctx.SetFormationStatusIsError(false)
+		ctx.SetFormationAppearanceReady(false)
+		ctx.SetFormationInitialized(true)
+		ctx.SetFormationRenderGeneration(ctx.GetFormationRenderGeneration() + 1)
+		self:RenderFormation(sessionKey)
 		log("DE-UI LOAD_SCOPE screen=FORMATION fullRosterPreload=false")
-		log("DE-DUNGEON FORMATION_INITIALIZED squad=" .. tostring(view.FormationSquadId)
-			.. " roster=" .. tostring(#roster) .. " selected=" .. tostring(#view.FormationSelectedIds))
+		log("DE-DUNGEON FORMATION_INITIALIZED squad=" .. tostring(ctx.GetFormationSquadId())
+			.. " roster=" .. tostring(#roster) .. " selected=" .. tostring(#selectedIds))
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderSelectedSlots(ExpeditionPresentationUILogic view, table snapshot, boolean interactive)
+	method void RenderSelectedSlots(string sessionKey, table snapshot, boolean interactive)
 		-- Projects the current three-member selection into the upper fixed slots.
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		local selectedIds = ctx.GetFormationSelectedIds()
+		local appearanceReady = ctx.GetFormationAppearanceReady()
 		local required = self:RequiredMemberCount(snapshot)
 		for index = 1, required do
 			local prefix = "Window/SelectedArea/SelectedSlot" .. tostring(index)
-			local characterId = view.FormationSelectedIds[index] or ""
+			local characterId = selectedIds[index] or ""
 			local character = _ExpeditionDispatchSelectionPolicyLogic:FindRosterCharacter(snapshot, characterId)
 			local occupied = character ~= nil
 			self:SetFormationButtonEnabled(prefix, interactive and occupied)
 			self:SetFormationEntityEnabled(prefix .. "/EmptySymbol", not occupied)
-			self:ApplyAppearance(self:GetFormationEntity(prefix .. "/Avatar"), character,
-				view.FormationAppearanceReady)
+			self:ApplyAppearance(self:GetFormationEntity(prefix .. "/Avatar"), character, appearanceReady)
 			if occupied then
 				local lock = _ExpeditionDispatchSelectionPolicyLogic:CharacterLockLabel(snapshot, character)
 				self:SetFormationText(prefix .. "/Name", _ExpeditionDispatchSelectionPolicyLogic:CharacterName(character))
@@ -236,12 +276,17 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderRosterPage(ExpeditionPresentationUILogic view, table snapshot, table roster, boolean selectionInteractive, boolean navigationEnabled)
+	method void RenderRosterPage(string sessionKey, table snapshot, table roster, boolean selectionInteractive, boolean navigationEnabled)
 		-- Projects one six-card roster page with text, color, and explicit state labels.
-		local pageSize = view.FormationPageSize
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		local selectedIds = ctx.GetFormationSelectedIds()
+		local appearanceReady = ctx.GetFormationAppearanceReady()
+		local pageSize = ctx.GetFormationPageSize()
 		local pageCount = math.max(1, math.ceil(#roster / pageSize))
-		view.FormationPage = math.max(1, math.min(pageCount, view.FormationPage))
-		local startIndex = (view.FormationPage - 1) * pageSize + 1
+		local page = math.max(1, math.min(pageCount, ctx.GetFormationPage()))
+		ctx.SetFormationPage(page)
+		local startIndex = (page - 1) * pageSize + 1
 		for slotIndex = 1, pageSize do
 			local prefix = "Window/RosterArea/Candidate" .. tostring(slotIndex)
 			local character = roster[startIndex + slotIndex - 1]
@@ -250,8 +295,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 			if visible then
 				local characterId = character.characterId or ""
 				local lock = _ExpeditionDispatchSelectionPolicyLogic:CharacterLockLabel(snapshot, character)
-				local selected = _ExpeditionDispatchSelectionPolicyLogic:ContainsMember(
-					view.FormationSelectedIds, characterId)
+				local selected = _ExpeditionDispatchSelectionPolicyLogic:ContainsMember(selectedIds, characterId)
 				self:SetFormationButtonEnabled(prefix, selectionInteractive and lock == "")
 				self:SetFormationText(prefix .. "/Name", _ExpeditionDispatchSelectionPolicyLogic:CharacterName(character))
 				self:SetFormationText(prefix .. "/Meta", "Lv." .. tostring(character.level or 1)
@@ -264,26 +308,27 @@ script ExpeditionFormationPresenterLogic extends Logic
 					_ExpeditionDispatchRosterPresenterLogic:ResolveColor("FORMATION_ROSTER_STATE_" .. rosterState))
 				self:SetFormationCardColor(prefix,
 					_ExpeditionDispatchRosterPresenterLogic:ResolveColor("FORMATION_ROSTER_CARD_" .. rosterState))
-				self:ApplyAppearance(self:GetFormationEntity(prefix .. "/Avatar"), character,
-					view.FormationAppearanceReady)
+				self:ApplyAppearance(self:GetFormationEntity(prefix .. "/Avatar"), character, appearanceReady)
 			end
 		end
-		self:SetFormationText("Window/RosterArea/PageLabel", tostring(view.FormationPage) .. " / " .. tostring(pageCount))
-		self:SetFormationButtonEnabled("Window/RosterArea/PrevButton", navigationEnabled and view.FormationPage > 1)
-		self:SetFormationButtonEnabled("Window/RosterArea/NextButton", navigationEnabled and view.FormationPage < pageCount)
+		self:SetFormationText("Window/RosterArea/PageLabel", tostring(page) .. " / " .. tostring(pageCount))
+		self:SetFormationButtonEnabled("Window/RosterArea/PrevButton", navigationEnabled and page > 1)
+		self:SetFormationButtonEnabled("Window/RosterArea/NextButton", navigationEnabled and page < pageCount)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderCharacterDetail(ExpeditionPresentationUILogic view, table snapshot, table roster)
+	method void RenderCharacterDetail(string sessionKey, table snapshot, table roster)
 		-- Projects the focused roster member into the right-side detail panel.
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
 		local character = _ExpeditionDispatchSelectionPolicyLogic:FindRosterCharacter(
-			snapshot, view.FormationFocusCharacterId)
+			snapshot, ctx.GetFormationFocusCharacterId())
 		if character == nil and roster[1] ~= nil then
 			character = roster[1]
-			view.FormationFocusCharacterId = character.characterId or ""
+			ctx.SetFormationFocusCharacterId(character.characterId or "")
 		end
 		local detail = _ExpeditionDispatchSelectionPolicyLogic:BuildCharacterDetail(snapshot, character)
-		self:ApplyAppearance(self:GetFormationEntity("Window/DetailPanel/DetailAvatar"), character, view.FormationAppearanceReady)
+		self:ApplyAppearance(self:GetFormationEntity("Window/DetailPanel/DetailAvatar"), character, ctx.GetFormationAppearanceReady())
 		if detail.hasCharacter ~= true then
 			self:SetFormationText("Window/DetailPanel/DetailName", _PresentationCopyCatalogLogic:Text("ui.expedition.048"))
 			self:SetFormationText("Window/DetailPanel/DetailPower", "CP 0")
@@ -298,24 +343,26 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderFormation(ExpeditionPresentationUILogic view)
+	method void RenderFormation(string sessionKey)
 		-- Renders the complete formation state, including empty, shortage, paging, and locked input states.
-		if view == nil or view.FormationInitialized ~= true then return end
-		local snapshot = self:DecodeSnapshot(view)
-		local squad = self:FindSquad(snapshot, view.FormationSquadId)
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil or ctx.GetFormationInitialized() ~= true then return end
+		local squadId = ctx.GetFormationSquadId()
+		local snapshot = self:DecodeSnapshot(sessionKey)
+		local squad = self:FindSquad(snapshot, squadId)
 		if snapshot == nil or squad == nil then return end
 		self:ApplyStaticCopy()
 		local roster = _ExpeditionDispatchSelectionPolicyLogic:BuildRosterCharacters(snapshot)
 		local required = self:RequiredMemberCount(snapshot)
-		local squadLock = _ExpeditionDispatchSelectionPolicyLogic:SquadFormationLockLabel(
-			snapshot, view.FormationSquadId)
-		local navigationEnabled = self:IsInteractive(view)
+		local squadLock = _ExpeditionDispatchSelectionPolicyLogic:SquadFormationLockLabel(snapshot, squadId)
+		local navigationEnabled = self:IsInteractive(sessionKey)
 		local interactive = navigationEnabled and squadLock == ""
-		local squadIndex = self:FindSquadIndex(snapshot, view.FormationSquadId)
+		local squadIndex = self:FindSquadIndex(snapshot, squadId)
+		local selectedIds = ctx.GetFormationSelectedIds()
 		self:SetFormationText("Header/Title", _PresentationCopyCatalogLogic:Text("ui.expedition.058")
 			.. tostring(squadIndex) .. _PresentationCopyCatalogLogic:Text("ui.expedition.059"))
 		self:SetFormationText("Header/CountBadge/Text", _PresentationCopyCatalogLogic:Text("ui.expedition.037")
-			.. tostring(#view.FormationSelectedIds) .. _PresentationCopyCatalogLogic:Text("ui.expedition.038")
+			.. tostring(#selectedIds) .. _PresentationCopyCatalogLogic:Text("ui.expedition.038")
 			.. tostring(required))
 		local empty = #roster == 0
 		local shortage = #roster > 0 and #roster < required
@@ -328,96 +375,110 @@ script ExpeditionFormationPresenterLogic extends Logic
 		self:SetFormationButtonEnabled("Window/DetailPanel/ScoutButton", navigationEnabled and shortage)
 		self:SetFormationText("Window/DetailPanel/ShortageHint", tostring(math.max(0, required - #roster))
 			.. _PresentationCopyCatalogLogic:Text("ui.expedition.056"))
-		self:RenderSelectedSlots(view, snapshot, interactive)
+		self:RenderSelectedSlots(sessionKey, snapshot, interactive)
 		if not empty then
-			self:RenderRosterPage(view, snapshot, roster, interactive, navigationEnabled)
-			self:RenderCharacterDetail(view, snapshot, roster)
+			self:RenderRosterPage(sessionKey, snapshot, roster, interactive, navigationEnabled)
+			self:RenderCharacterDetail(sessionKey, snapshot, roster)
 		end
+		self:RenderFormationStatus(sessionKey, empty, required, squadLock, interactive, navigationEnabled, #roster)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderFormationStatus(string sessionKey, boolean empty, integer required, string squadLock, boolean interactive, boolean navigationEnabled, integer rosterCount)
+		-- Applies the persistent status line and action-bar enablement for the current render.
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		local selectedIds = ctx.GetFormationSelectedIds()
 		if squadLock ~= "" then
-			view.FormationStatusMessage = squadLock
-			view.FormationStatusIsError = true
-		elseif view.FormationStatusMessage == "" then
+			ctx.SetFormationStatusMessage(squadLock)
+			ctx.SetFormationStatusIsError(true)
+		elseif ctx.GetFormationStatusMessage() == "" then
 			if empty then
-				view.FormationStatusMessage = _PresentationCopyCatalogLogic:Text("ui.expedition.041")
-			elseif #view.FormationSelectedIds == required then
-				view.FormationStatusMessage = _PresentationCopyCatalogLogic:Text("ui.expedition.060")
+				ctx.SetFormationStatusMessage(_PresentationCopyCatalogLogic:Text("ui.expedition.041"))
+			elseif #selectedIds == required then
+				ctx.SetFormationStatusMessage(_PresentationCopyCatalogLogic:Text("ui.expedition.060"))
 			else
-				view.FormationStatusMessage = tostring(required - #view.FormationSelectedIds)
-					.. _PresentationCopyCatalogLogic:Text("ui.expedition.056")
+				ctx.SetFormationStatusMessage(tostring(required - #selectedIds)
+					.. _PresentationCopyCatalogLogic:Text("ui.expedition.056"))
 			end
 		end
-		self:SetFormationText("Window/StatusText", view.FormationStatusMessage)
-		self:SetFormationTextColor("Window/StatusText", _ExpeditionDispatchRosterPresenterLogic:ResolveColor(view.FormationStatusIsError
+		self:SetFormationText("Window/StatusText", ctx.GetFormationStatusMessage())
+		self:SetFormationTextColor("Window/StatusText", _ExpeditionDispatchRosterPresenterLogic:ResolveColor(ctx.GetFormationStatusIsError()
 			and "FORMATION_STATUS_ERROR" or "FORMATION_STATUS_INFO"))
 		self:SetFormationButtonEnabled("Window/ActionBar/BackButton", navigationEnabled)
 		self:SetFormationButtonEnabled("Window/ActionBar/ConfirmButton",
-			interactive and #view.FormationSelectedIds == required)
-		log("DE-DUNGEON FORMATION_RENDER squad=" .. tostring(view.FormationSquadId)
-			.. " roster=" .. tostring(#roster) .. " selected=" .. tostring(#view.FormationSelectedIds)
-			.. " page=" .. tostring(view.FormationPage) .. " interactive=" .. tostring(interactive))
+			interactive and #selectedIds == required)
+		log("DE-DUNGEON FORMATION_RENDER squad=" .. tostring(ctx.GetFormationSquadId())
+			.. " roster=" .. tostring(rosterCount) .. " selected=" .. tostring(#selectedIds)
+			.. " page=" .. tostring(ctx.GetFormationPage()) .. " interactive=" .. tostring(interactive))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ToggleCandidate(ExpeditionPresentationUILogic view, integer slotIndex)
+	method void ToggleCandidate(string sessionKey, integer slotIndex)
 		-- Toggles one visible roster candidate while preserving the explicit three-member limit.
-		if view == nil or not self:IsInteractive(view) then return end
-		local snapshot = self:DecodeSnapshot(view)
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil or not self:IsInteractive(sessionKey) then return end
+		local snapshot = self:DecodeSnapshot(sessionKey)
 		if _ExpeditionDispatchSelectionPolicyLogic:SquadFormationLockLabel(
-			snapshot, view.FormationSquadId) ~= "" then return end
+			snapshot, ctx.GetFormationSquadId()) ~= "" then return end
 		local roster = _ExpeditionDispatchSelectionPolicyLogic:BuildRosterCharacters(snapshot)
-		local rosterIndex = (view.FormationPage - 1) * view.FormationPageSize + slotIndex
+		local rosterIndex = (ctx.GetFormationPage() - 1) * ctx.GetFormationPageSize() + slotIndex
 		local character = roster[rosterIndex]
 		if character == nil then return end
-		view.FormationFocusCharacterId = character.characterId or ""
+		ctx.SetFormationFocusCharacterId(character.characterId or "")
 		local lock = _ExpeditionDispatchSelectionPolicyLogic:CharacterLockLabel(snapshot, character)
 		if lock ~= "" then
-			self:SetStatus(view, _PresentationCopyCatalogLogic:Text("ui.expedition.062") .. lock, true)
-			self:RenderFormation(view)
+			self:SetStatus(sessionKey, _PresentationCopyCatalogLogic:Text("ui.expedition.062") .. lock, true)
+			self:RenderFormation(sessionKey)
 			return
 		end
 		local result = _ExpeditionDispatchSelectionPolicyLogic:ToggleMember(
-			snapshot, view.FormationSelectedIds, character.characterId, lock)
+			snapshot, ctx.GetFormationSelectedIds(), character.characterId, lock)
 		if result == "LIMIT_REACHED" then
-			self:SetStatus(view, _PresentationCopyCatalogLogic:Text("ui.expedition.052"), true)
+			self:SetStatus(sessionKey, _PresentationCopyCatalogLogic:Text("ui.expedition.052"), true)
 		elseif result == "CHANGED" then
-			self:SetStatus(view, _PresentationCopyCatalogLogic:Text("ui.expedition.053"), false)
+			self:SetStatus(sessionKey, _PresentationCopyCatalogLogic:Text("ui.expedition.053"), false)
 		else
-			self:SetStatus(view, result, true)
+			self:SetStatus(sessionKey, result, true)
 		end
-		self:RenderFormation(view)
+		self:RenderFormation(sessionKey)
 		log("DE-DUNGEON FORMATION_TOGGLE character=" .. tostring(character.characterId)
-			.. " result=" .. tostring(result) .. " selected=" .. tostring(#view.FormationSelectedIds))
+			.. " result=" .. tostring(result) .. " selected=" .. tostring(#ctx.GetFormationSelectedIds()))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RemoveSelectedSlot(ExpeditionPresentationUILogic view, integer slotIndex)
+	method void RemoveSelectedSlot(string sessionKey, integer slotIndex)
 		-- Removes one selected member from the upper slot and keeps that member focused in detail.
-		if view == nil or not self:IsInteractive(view) then return end
-		local snapshot = self:DecodeSnapshot(view)
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil or not self:IsInteractive(sessionKey) then return end
+		local snapshot = self:DecodeSnapshot(sessionKey)
 		if _ExpeditionDispatchSelectionPolicyLogic:SquadFormationLockLabel(
-			snapshot, view.FormationSquadId) ~= "" then return end
-		local characterId = view.FormationSelectedIds[slotIndex]
+			snapshot, ctx.GetFormationSquadId()) ~= "" then return end
+		local selectedIds = ctx.GetFormationSelectedIds()
+		local characterId = selectedIds[slotIndex]
 		if characterId == nil or characterId == "" then return end
-		table.remove(view.FormationSelectedIds, slotIndex)
-		view.FormationFocusCharacterId = characterId
-		self:SetStatus(view, _PresentationCopyCatalogLogic:Text("ui.expedition.053"), false)
-		self:RenderFormation(view)
+		table.remove(selectedIds, slotIndex)
+		ctx.SetFormationFocusCharacterId(characterId)
+		self:SetStatus(sessionKey, _PresentationCopyCatalogLogic:Text("ui.expedition.053"), false)
+		self:RenderFormation(sessionKey)
 		log("DE-DUNGEON FORMATION_REMOVE character=" .. tostring(characterId)
-			.. " selected=" .. tostring(#view.FormationSelectedIds))
+			.. " selected=" .. tostring(#selectedIds))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ChangePage(ExpeditionPresentationUILogic view, integer delta)
+	method void ChangePage(string sessionKey, integer delta)
 		-- Changes the roster page within the current sorted roster bounds.
-		if view == nil or not self:IsInteractive(view) then return end
-		local snapshot = self:DecodeSnapshot(view)
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil or not self:IsInteractive(sessionKey) then return end
+		local snapshot = self:DecodeSnapshot(sessionKey)
 		local roster = _ExpeditionDispatchSelectionPolicyLogic:BuildRosterCharacters(snapshot)
-		local pageCount = math.max(1, math.ceil(#roster / view.FormationPageSize))
-		view.FormationPage = math.max(1, math.min(pageCount, view.FormationPage + delta))
-		local first = roster[(view.FormationPage - 1) * view.FormationPageSize + 1]
-		if first ~= nil then view.FormationFocusCharacterId = first.characterId or view.FormationFocusCharacterId end
-		self:SetStatus(view, "", false)
-		self:RenderFormation(view)
+		local pageCount = math.max(1, math.ceil(#roster / ctx.GetFormationPageSize()))
+		local page = math.max(1, math.min(pageCount, ctx.GetFormationPage() + delta))
+		ctx.SetFormationPage(page)
+		local first = roster[(page - 1) * ctx.GetFormationPageSize() + 1]
+		if first ~= nil then ctx.SetFormationFocusCharacterId(first.characterId or ctx.GetFormationFocusCharacterId()) end
+		self:SetStatus(sessionKey, "", false)
+		self:RenderFormation(sessionKey)
 	end
 
 

@@ -215,7 +215,7 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
             _MonsterNodeCombatFSMLogic = {Stop=function() end}
             _PlacementCombatPresenterLogic = {
                 BeginWithCompletion=function() end,
-                ApplyCue=function(_, facade, cue) replayPort.endCue=cue end
+                ApplyCue=function(_, sessionKey, cue) replayPort.endCue=cue end
             }
             _CombatReplayDirectorLogic = {
                 StopReplay=function() replayPort.stops=replayPort.stops+1 end,
@@ -226,10 +226,20 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
                 local facade = {ReplayOwner='AUTO',BattlePanel={Enable=false},
                     ClearAllReplayTimers=function() end,SetScreen=function() end,
                     SetCombatPresentation=function() end}
+                local context = {
+                    SetCombatPresentationKind=function(value) facade.CombatPresentationKind=value end,
+                    GetCombatPresentationKind=function() return facade.CombatPresentationKind end,
+                    SetScreen=function(screen) facade:SetScreen(screen) end,
+                    SetCombatPresentation=function(active) facade:SetCombatPresentation(active) end,
+                    GetBattlePanel=function() return facade.BattlePanel end,
+                    GetReplayOwner=function() return facade.ReplayOwner end,
+                    SetReplayComplete=function(value) facade.ReplayComplete=value end
+                }
+                session:Install("default", context)
                 local replay = {simRuleVersion=version,winner='MONSTER',endTick=100,
                     cues={{type='DAMAGE',tick=20,amount=10}}}
                 local before = _MasterDataValueLogic:CopyValue(replay)
-                session:BeginCombatReplay(facade,replay)
+                session:BeginCombatReplay("default",replay)
                 return _HttpService:JSONEncode({ports=replayPort,before=before,after=replay})
             end
         """)

@@ -191,8 +191,98 @@ script ExpeditionPresentationUILogic extends Logic
 			releaseCombatPresentation = function(reason) self:ReleaseCombatPresentation(reason) end
 		})
 		_ExpeditionPresentationViewRegistryLogic:RegisterView("default", self)
+		local presentationContext = self:BuildPresentationContext()
+		_ExpeditionCombatSessionOrchestratorLogic:Install("default", presentationContext)
+		_ExpeditionFormationPresenterLogic:Install("default", presentationContext)
+		_PlacementCombatPresenterLogic:Install("default", presentationContext)
 		_ExpeditionPresentationSupportLogic:SupportOnBeginPlay("default")
 		self:BindPlacementBoard()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildPresentationContext()
+		-- Builds the explicit literal-key closure context the presentation/replay classes read through a
+		-- local, so none of them names this view. Split into helpers only to keep each method bounded.
+		local view = self
+		local c = {}
+		c.SetScreen = function(screen) view:SetScreen(screen) end
+		c.SetCombatPresentation = function(active) view:SetCombatPresentation(active) end
+		c.SetUiState = function(state, code) view:SetUiState(state, code) end
+		c.PlayClick = function() view:PlayClick() end
+		c.ConnectButton = function(button, callback) view:ConnectButton(button, callback) end
+		c.OnNodeExit = function() view:OnNodeExit() end
+		c.PrepareReplayOwner = function(owner) view:PrepareReplayOwner(owner) end
+		c.BeginCombatReplay = function(replay) view:BeginCombatReplay(replay) end
+		c.ApplyExpeditionRequestEnvelope = function(operation, envelope)
+			view:ApplyExpeditionRequestEnvelope(operation, envelope) end
+		c.ReleaseCombatPresentation = function(reason) view:ReleaseCombatPresentation(reason) end
+		c.ClaimManualPostCombatTransition = function(reason) view:ClaimManualPostCombatTransition(reason) end
+		c.GetBridge = function() return view:GetBridge() end
+		c.GetPlacementAvatar = function(unitIndex) return view:GetPlacementAvatar(unitIndex) end
+		c.GetPlacementCell = function(unitIndex) return view:GetPlacementCell(unitIndex) end
+		c.GetPlacementCellOccupant = function(cellIndex) return view:GetPlacementCellOccupant(cellIndex) end
+		c.GetPlacementCellPosition = function(cellIndex) return view:GetPlacementCellPosition(cellIndex) end
+		c.SetPlacementCell = function(unitIndex, cellIndex) view:SetPlacementCell(unitIndex, cellIndex) end
+		c.RefreshPlacementBoard = function() view:RefreshPlacementBoard() end
+		c.SelectPlacementUnit = function(unitIndex) view:SelectPlacementUnit(unitIndex) end
+		self:AddPresentationStateAccessors(c, view)
+		self:AddFormationStateAccessors(c, view)
+		return c
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AddPresentationStateAccessors(table c, ExpeditionPresentationUILogic view)
+		-- Adds live combat/placement state accessors so readers never hold a stale reassigned handle.
+		c.GetReplayComplete = function() return view.ReplayComplete end
+		c.SetReplayComplete = function(value) view.ReplayComplete = value end
+		c.GetReplayOwner = function() return view.ReplayOwner end
+		c.SetReplayOwner = function(value) view.ReplayOwner = value end
+		c.GetCombatPresentationKind = function() return view.CombatPresentationKind end
+		c.SetCombatPresentationKind = function(value) view.CombatPresentationKind = value end
+		c.GetManualPostCombatTransitionClaimed = function() return view.ManualPostCombatTransitionClaimed end
+		c.SetManualPostCombatTransitionClaimed = function(value) view.ManualPostCombatTransitionClaimed = value end
+		c.GetPostCombatTransitionTimerId = function() return view.PostCombatTransitionTimerId end
+		c.SetPostCombatTransitionTimerId = function(value) view.PostCombatTransitionTimerId = value end
+		c.GetPostCombatTransitionSeconds = function() return view.PostCombatTransitionSeconds end
+		c.GetSelectedPlacementUnit = function() return view.SelectedPlacementUnit end
+		c.SetSelectedPlacementUnit = function(value) view.SelectedPlacementUnit = value end
+		c.GetGuardianPlacementCell = function() return view.GuardianPlacementCell end
+		c.GetScoutPlacementCell = function() return view.ScoutPlacementCell end
+		c.GetMagePlacementCell = function() return view.MagePlacementCell end
+		c.GetBattlePanel = function() return view.BattlePanel end
+		c.GetMainWindow = function() return view.MainWindow end
+		c.GetNodeScreen = function() return view.NodeScreen end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AddFormationStateAccessors(table c, ExpeditionPresentationUILogic view)
+		-- Adds live formation state accessors; selection is a reassigned table, so always re-fetch it.
+		c.GetSnapshotJson = function() return view.SnapshotJson end
+		c.GetFormationSquadId = function() return view.FormationSquadId end
+		c.SetFormationSquadId = function(value) view.FormationSquadId = value end
+		c.GetFormationPage = function() return view.FormationPage end
+		c.SetFormationPage = function(value) view.FormationPage = value end
+		c.GetFormationPageSize = function() return view.FormationPageSize end
+		c.GetFormationFocusCharacterId = function() return view.FormationFocusCharacterId end
+		c.SetFormationFocusCharacterId = function(value) view.FormationFocusCharacterId = value end
+		c.GetFormationStatusMessage = function() return view.FormationStatusMessage end
+		c.SetFormationStatusMessage = function(value) view.FormationStatusMessage = value end
+		c.GetFormationStatusIsError = function() return view.FormationStatusIsError end
+		c.SetFormationStatusIsError = function(value) view.FormationStatusIsError = value end
+		c.GetFormationInitialized = function() return view.FormationInitialized end
+		c.SetFormationInitialized = function(value) view.FormationInitialized = value end
+		c.GetFormationAppearanceReady = function() return view.FormationAppearanceReady end
+		c.SetFormationAppearanceReady = function(value) view.FormationAppearanceReady = value end
+		c.GetFormationReloadOnDismiss = function() return view.FormationReloadOnDismiss end
+		c.SetFormationReloadOnDismiss = function(value) view.FormationReloadOnDismiss = value end
+		c.GetFormationRenderGeneration = function() return view.FormationRenderGeneration end
+		c.SetFormationRenderGeneration = function(value) view.FormationRenderGeneration = value end
+		c.GetFormationSelectedIds = function() return view.FormationSelectedIds end
+		c.SetFormationSelectedIds = function(value) view.FormationSelectedIds = value end
+		c.GetLoadingOverlay = function() return view.LoadingOverlay end
+		c.GetSubmittingOverlay = function() return view.SubmittingOverlay end
+		c.GetErrorOverlay = function() return view.ErrorOverlay end
+		c.GetSquadScreen = function() return view.SquadScreen end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -375,7 +465,7 @@ script ExpeditionPresentationUILogic extends Logic
 		-- Opens the requested squad loadout and refreshes cross-squad exploration occupancy.
 		local payload = payloadJson ~= nil and payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or {}
 		self.FormationSquadId = payload.squadId or ""
-		_ExpeditionFormationPresenterLogic:ResetFormationState(self, true)
+		_ExpeditionFormationPresenterLogic:ResetFormationState("default", true)
 		self:SetUiState("LOADING", "")
 		self:SetScreen("SQUAD")
 		local bridge = self:GetBridge()
@@ -457,7 +547,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ReleaseCombatPresentation(string reason)
 		-- Delegates combat-owned visual and timer release before another screen takes ownership.
-		_ExpeditionCombatSessionOrchestratorLogic:ReleaseCombatPresentation(self, reason)
+		_ExpeditionCombatSessionOrchestratorLogic:ReleaseCombatPresentation("default", reason)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -496,7 +586,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginCombatReplay(table replay)
-		_ExpeditionCombatSessionOrchestratorLogic:BeginCombatReplay(self, replay)
+		_ExpeditionCombatSessionOrchestratorLogic:BeginCombatReplay("default", replay)
 	end
 
 
@@ -528,17 +618,17 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearPostCombatTransitionTimer()
-		_ExpeditionCombatSessionOrchestratorLogic:ClearPostCombatTransitionTimer(self)
+		_ExpeditionCombatSessionOrchestratorLogic:ClearPostCombatTransitionTimer("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SchedulePostCombatTransition()
-		_ExpeditionCombatSessionOrchestratorLogic:SchedulePostCombatTransition(self)
+		_ExpeditionCombatSessionOrchestratorLogic:SchedulePostCombatTransition("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClaimManualPostCombatTransition(string reason)
-		_ExpeditionCombatSessionOrchestratorLogic:ClaimManualPostCombatTransition(self, reason)
+		_ExpeditionCombatSessionOrchestratorLogic:ClaimManualPostCombatTransition("default", reason)
 	end
 
 
@@ -587,13 +677,13 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
-		_ExpeditionCombatSessionOrchestratorLogic:HandleNavigationPresentationEvent(self, event)
+		_ExpeditionCombatSessionOrchestratorLogic:HandleNavigationPresentationEvent("default", event)
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnReplayPresentationEvent(UIPresentationEvent event)
-		_ExpeditionCombatSessionOrchestratorLogic:HandleReplayPresentationEvent(self, event)
+		_ExpeditionCombatSessionOrchestratorLogic:HandleReplayPresentationEvent("default", event)
 	end
 
 end

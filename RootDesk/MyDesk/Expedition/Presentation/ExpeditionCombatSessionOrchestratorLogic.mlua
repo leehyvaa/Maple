@@ -1,61 +1,88 @@
 @Logic
 script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
+	property table InstalledContexts = nil
+
 	@ExecSpace("ClientOnly")
-	method void ClearPostCombatTransitionTimer(ExpeditionPresentationUILogic facade)
-		local facadeView = facade
-		if facadeView.PostCombatTransitionTimerId > 0 then
-			_TimerService:ClearTimer(facadeView.PostCombatTransitionTimerId)
+	method void Install(string sessionKey, table context)
+		-- Stores the context the presentation view builds; this class never names that view.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
 		end
-		facadeView.PostCombatTransitionTimerId = 0
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPostCombatTransitionTimer(string sessionKey)
+		-- Clears the post-combat transition timer through the installed presentation context.
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		if ctx.GetPostCombatTransitionTimerId() > 0 then
+			_TimerService:ClearTimer(ctx.GetPostCombatTransitionTimerId())
+		end
+		ctx.SetPostCombatTransitionTimerId(0)
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void ReleaseCombatPresentation(ExpeditionPresentationUILogic facade, string reason)
+	method void ReleaseCombatPresentation(string sessionKey, string reason)
 		-- Releases every combat-owned visual, timer, and replay identity before screen handoff.
-		local facadeView = facade
-		local owner = facadeView.ReplayOwner or ""
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		local owner = ctx.GetReplayOwner() or ""
 		_PlacementCombatPresenterLogic:Stop()
-		self:ClearPostCombatTransitionTimer(facade)
+		self:ClearPostCombatTransitionTimer(sessionKey)
 		_CombatReplayDirectorLogic:StopReplay()
-		facadeView:SetCombatPresentation(false)
-		if isvalid(facadeView.BattlePanel) then facadeView.BattlePanel.Enable = false end
-		if isvalid(facadeView.MainWindow) then facadeView.MainWindow.Enable = false end
-		if isvalid(facadeView.NodeScreen) then facadeView.NodeScreen.Enable = false end
+		ctx.SetCombatPresentation(false)
+		local battlePanel = ctx.GetBattlePanel()
+		local mainWindow = ctx.GetMainWindow()
+		local nodeScreen = ctx.GetNodeScreen()
+		if isvalid(battlePanel) then battlePanel.Enable = false end
+		if isvalid(mainWindow) then mainWindow.Enable = false end
+		if isvalid(nodeScreen) then nodeScreen.Enable = false end
 		-- MANUAL returns via RESUME_MANUAL → PresentManual; do not Release PartyStatusHud here.
 		-- Full exploration exit leaves Release to ManualExploration SupportClose.
 		if owner == "MANUAL" then
 			_PartyStatusHudSinkLogic:ClearCombatStatuses("RELEASE_" .. tostring(reason))
 		end
-		facadeView.ReplayComplete = false
-		facadeView.ReplayOwner = ""
-		facadeView.CombatPresentationKind = "MONSTER"
+		ctx.SetReplayComplete(false)
+		ctx.SetReplayOwner("")
+		ctx.SetCombatPresentationKind("MONSTER")
 		log("DE-PRESENTATION COMBAT_STAGE_RELEASED reason=" .. tostring(reason)
 			.. " owner=" .. tostring(owner)
-			.. " battlePanel=" .. tostring(isvalid(facadeView.BattlePanel) and facadeView.BattlePanel.Enable or false))
+			.. " battlePanel=" .. tostring(isvalid(battlePanel) and battlePanel.Enable or false))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void BeginCombatReplay(ExpeditionPresentationUILogic facade, table replay)
+	method void BeginCombatReplay(string sessionKey, table replay)
 		-- Starts the placement presenter with a single completion boundary.
-		local facadeView = facade
-		self:ClearPostCombatTransitionTimer(facade)
-		facadeView.CombatPresentationKind = string.upper(replay.presentationKind or "MONSTER")
-		facadeView:SetScreen("NODE")
-		facadeView:SetCombatPresentation(true)
-		facadeView.BattlePanel.Enable = true
-		if facadeView.ReplayOwner == "MANUAL" then
-			_PartyStatusHudSinkLogic:EnterManualReplay("BEGIN", facadeView.CombatPresentationKind)
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		self:ClearPostCombatTransitionTimer(sessionKey)
+		ctx.SetCombatPresentationKind(string.upper(replay.presentationKind or "MONSTER"))
+		ctx.SetScreen("NODE")
+		ctx.SetCombatPresentation(true)
+		ctx.GetBattlePanel().Enable = true
+		if ctx.GetReplayOwner() == "MANUAL" then
+			_PartyStatusHudSinkLogic:EnterManualReplay("BEGIN", ctx.GetCombatPresentationKind())
 		end
-		_PlacementCombatPresenterLogic:BeginWithCompletion(facadeView, replay, function()
-			facade.ReplayComplete = true
-			self:SchedulePostCombatTransition(facade)
+		_PlacementCombatPresenterLogic:BeginWithCompletion(sessionKey, replay, function()
+			ctx.SetReplayComplete(true)
+			self:SchedulePostCombatTransition(sessionKey)
 		end)
 		if replay.simRuleVersion ~= "placement-hex-56-inherited-unique-v11" then
 			-- Older timing rules retain their result; never resimulate a saved battle or rerun rewards.
 			_CombatReplayDirectorLogic:StopReplay()
-			_PlacementCombatPresenterLogic:ApplyCue(facade, {type = "END", winner = replay.winner, tick = replay.endTick})
+			_PlacementCombatPresenterLogic:ApplyCue(sessionKey, {type = "END", winner = replay.winner, tick = replay.endTick})
 			log("DE-PLACEMENT LEGACY_RESULT_ONLY")
 			return
 		end
@@ -63,39 +90,43 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClaimManualPostCombatTransition(ExpeditionPresentationUILogic facade, string reason)
-		local facadeView = facade
-		if facadeView.ReplayOwner ~= "MANUAL" then return end
-		if facadeView.ManualPostCombatTransitionClaimed then
+	method void ClaimManualPostCombatTransition(string sessionKey, string reason)
+		-- Claims the single manual post-combat transition, guarding against duplicates.
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		if ctx.GetReplayOwner() ~= "MANUAL" then return end
+		if ctx.GetManualPostCombatTransitionClaimed() then
 			log("DE-REWARD MANUAL_TRANSITION_DUPLICATE_IGNORED reason=" .. tostring(reason))
 			return
 		end
-		facadeView.ManualPostCombatTransitionClaimed = true
+		ctx.SetManualPostCombatTransitionClaimed(true)
 		_ManualCombatOutcomePresenterLogic:ArmReturn()
-		self:ClearPostCombatTransitionTimer(facade)
-		self:ReleaseCombatPresentation(facade, "MANUAL_TRANSITION_" .. tostring(reason))
+		self:ClearPostCombatTransitionTimer(sessionKey)
+		self:ReleaseCombatPresentation(sessionKey, "MANUAL_TRANSITION_" .. tostring(reason))
 		if not _ManualRewardSummaryHandoffLogic:PresentStaged() then
 			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SchedulePostCombatTransition(ExpeditionPresentationUILogic facade)
-		local facadeView = facade
-		self:ClearPostCombatTransitionTimer(facade)
-		local completedOwner = facadeView.ReplayOwner
+	method void SchedulePostCombatTransition(string sessionKey)
+		-- Schedules the post-combat exit/transition once the replay reports completion.
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		self:ClearPostCombatTransitionTimer(sessionKey)
+		local completedOwner = ctx.GetReplayOwner()
 		-- Placement already consumed its closing time after the last impact/death.
-		local transitionDelay = _PlacementCombatPresenterLogic.OutroFinished and 0.01 or facadeView.PostCombatTransitionSeconds
+		local transitionDelay = _PlacementCombatPresenterLogic.OutroFinished and 0.01 or ctx.GetPostCombatTransitionSeconds()
 		local transition = function()
-			facadeView.PostCombatTransitionTimerId = 0
-			if not facadeView.ReplayComplete or facadeView.ReplayOwner ~= completedOwner then
+			ctx.SetPostCombatTransitionTimerId(0)
+			if not ctx.GetReplayComplete() or ctx.GetReplayOwner() ~= completedOwner then
 				return
 			end
 			if completedOwner == "MANUAL" then
-				self:ClaimManualPostCombatTransition(facade, "AUTO_TIMER")
+				self:ClaimManualPostCombatTransition(sessionKey, "AUTO_TIMER")
 				return
 			end
-			self:ReleaseCombatPresentation(facade, "POST_COMBAT_" .. completedOwner)
+			self:ReleaseCombatPresentation(sessionKey, "POST_COMBAT_" .. completedOwner)
 			if not Environment:IsPublishedPlay() then
 				log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
 					.. " delay=" .. tostring(transitionDelay))
@@ -104,28 +135,30 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 				_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
 				return
 			end
-			facadeView:OnNodeExit()
+			ctx.OnNodeExit()
 		end
-		facadeView.PostCombatTransitionTimerId = _TimerService:SetTimerOnce(transition, transitionDelay)
-		if facadeView.PostCombatTransitionTimerId <= 0 then
+		ctx.SetPostCombatTransitionTimerId(_TimerService:SetTimerOnce(transition, transitionDelay))
+		if ctx.GetPostCombatTransitionTimerId() <= 0 then
 			log_warning("DE-PRESENTATION POST_COMBAT_TIMER_FAILED")
 			transition()
 		end
 	end
 
-	-- Navigation facade is the typed presentation view passed straight to support entries (R-2).
+	-- Navigation dispatch reads the presentation context through a local (R-2).
 	@ExecSpace("ClientOnly")
-	method void HandleNavigationPresentationEvent(ExpeditionPresentationUILogic facadeIn, UIPresentationEvent event)
-		local facade = facadeIn
+	method void HandleNavigationPresentationEvent(string sessionKey, UIPresentationEvent event)
+		-- Routes navigation actions onto the installed presentation context.
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
 		if event.Topic ~= "NAVIGATION" then
 			return
 		end
 		if event.Action == "SHOW_BASE" then
-			facade:SetScreen(event.PayloadJson)
+			ctx.SetScreen(event.PayloadJson)
 		elseif event.Action == "START_AUTO_BATTLE_REPLAY" then
-			facade:PrepareReplayOwner("AUTO")
+			ctx.PrepareReplayOwner("AUTO")
 		elseif event.Action == "START_MANUAL_REPLAY" then
-			facade:PrepareReplayOwner("MANUAL")
+			ctx.PrepareReplayOwner("MANUAL")
 		elseif event.Action == "SHOW_MANUAL_SETTLEMENT" then
 			local decodeOk, payload = pcall(function()
 				return _HttpService:JSONDecode(event.PayloadJson or "")
@@ -140,12 +173,14 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void HandleReplayPresentationEvent(ExpeditionPresentationUILogic facade, UIPresentationEvent event)
-		local facadeView = facade
+	method void HandleReplayPresentationEvent(string sessionKey, UIPresentationEvent event)
+		-- Routes replay actions onto the installed presentation context.
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
 		if event.Topic == "REQUEST_RESULT" then
 			local requestEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 				event.Action, event.PayloadJson, "REQUEST_RESULT")
-			facadeView:ApplyExpeditionRequestEnvelope(event.Action, requestEnvelope)
+			ctx.ApplyExpeditionRequestEnvelope(event.Action, requestEnvelope)
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
@@ -159,7 +194,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			return
 		end
 		if event.Action == "BEGIN" then
-			facadeView:BeginCombatReplay(payload)
+			ctx.BeginCombatReplay(payload)
 		elseif event.Action == "CHUNK" or event.Action == "APPEND_CUES" then
 			_CombatReplayDirectorLogic:AppendReplayCues(event.PayloadJson)
 		elseif event.Action == "INTRO" then
@@ -167,14 +202,14 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		elseif event.Action == "INTRO_END" then
 			_PlacementCombatPresenterLogic:EndIntro()
 		elseif event.Action == "CUE" then
-			self:RouteReplayCue(facade, payload)
+			self:RouteReplayCue(sessionKey, payload)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RouteReplayCue(ExpeditionPresentationUILogic facade, table cue)
+	method void RouteReplayCue(string sessionKey, table cue)
 		-- One current dispatcher owns all combat result presentation.
-		_PlacementCombatPresenterLogic:ApplyCue(facade, cue)
+		_PlacementCombatPresenterLogic:ApplyCue(sessionKey, cue)
 	end
 
 end

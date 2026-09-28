@@ -56,14 +56,14 @@ script ExpeditionPresentationSupportLogic extends Logic
 			view.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.004")
 			if view.FormationSquadId ~= "" then
 				view.FormationInitialized = false
-				_ExpeditionFormationPresenterLogic:InitializeFormation(view)
+				_ExpeditionFormationPresenterLogic:InitializeFormation("default")
 			elseif not view.InitialMenuOpened then
 				view.InitialMenuOpened = true
 				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 			end
 		elseif operation == "SetSquad" then
 			view.SnapshotJson = envelope.payloadJson or ""
-			_ExpeditionFormationPresenterLogic:ResetFormationState(view, false)
+			_ExpeditionFormationPresenterLogic:ResetFormationState("default", false)
 
 			view.SquadScreen.Enable = false
 			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
@@ -167,7 +167,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 		view:ConnectButton(view.ResultClaimButton, view.OnResultClaim)
 		view:ConnectButton(view.ErrorDismissButton, view.OnErrorDismiss)
 		view:EnsureFormationCandidateSlots()
-		_ExpeditionFormationPresenterLogic:BindFormationButtons(view)
+		_ExpeditionFormationPresenterLogic:BindFormationButtons("default")
 		view:SetScreen("HOME")
 		view.HomeScreen.Enable = false
 		view.Backdrop.Enable = false
@@ -210,16 +210,16 @@ script ExpeditionPresentationSupportLogic extends Logic
 		local squadLock = _ExpeditionDispatchSelectionPolicyLogic:SquadFormationLockLabel(
 			snapshot, view.FormationSquadId)
 		if squadLock ~= "" then
-			_ExpeditionFormationPresenterLogic:SetStatus(view, squadLock, true)
-			_ExpeditionFormationPresenterLogic:RenderFormation(view)
+			_ExpeditionFormationPresenterLogic:SetStatus("default", squadLock, true)
+			_ExpeditionFormationPresenterLogic:RenderFormation("default")
 			return
 		end
 		local members = view.FormationSelectedIds or {}
 		local expectedCount = _ExpeditionFormationPresenterLogic:RequiredMemberCount(snapshot)
 		if #members ~= expectedCount then
-			_ExpeditionFormationPresenterLogic:SetStatus(view,
+			_ExpeditionFormationPresenterLogic:SetStatus("default",
 				tostring(expectedCount - #members) .. _PresentationCopyCatalogLogic:Text("ui.expedition.056"), true)
-			_ExpeditionFormationPresenterLogic:RenderFormation(view)
+			_ExpeditionFormationPresenterLogic:RenderFormation("default")
 			return
 		end
 		if view:GetBridge() == nil then
@@ -229,7 +229,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "FORMATION_CHANGED", view.FormationSquadId, "formation-save-")
 		_GameRequestBridgeCharacterLogic:RequestSetSquad(view:GetBridge(), view.FormationSquadId, members[1], members[2], members[expectedCount],
 			selected.version, actionId)
-		_ExpeditionFormationPresenterLogic:SetStatus(view,
+		_ExpeditionFormationPresenterLogic:SetStatus("default",
 			_PresentationCopyCatalogLogic:Text("ui.expedition.054"), false)
 		view:SetUiState("SUBMITTING", "")
 		log("DE-DUNGEON FORMATION_SAVE_REQUEST squad=" .. tostring(view.FormationSquadId)
@@ -262,9 +262,9 @@ script ExpeditionPresentationSupportLogic extends Logic
 			if waitingForFreshSnapshot then
 				log("DE-DUNGEON FORMATION_INITIALIZE_DEFERRED reason=LOADING")
 			elseif view.FormationInitialized then
-				_ExpeditionFormationPresenterLogic:RenderFormation(view)
+				_ExpeditionFormationPresenterLogic:RenderFormation("default")
 			else
-				_ExpeditionFormationPresenterLogic:InitializeFormation(view)
+				_ExpeditionFormationPresenterLogic:InitializeFormation("default")
 			end
 		elseif screen ~= "NODE" then
 			view:ReleaseCombatPresentation("SET_SCREEN_" .. screen)
@@ -442,7 +442,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 			view.ErrorText.Text = message .. "\n" .. code
 		end
 		if view.FormationSquadId ~= "" and view.FormationInitialized then
-			_ExpeditionFormationPresenterLogic:RenderFormation(view)
+			_ExpeditionFormationPresenterLogic:RenderFormation("default")
 		end
 	end
 

@@ -5,6 +5,25 @@ script PlacementCombatDragLogic extends Logic
 	property table Cells = {}
 	property table Drag = nil
 		property table Settles = {}
+	property table InstalledContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, table context)
+		-- Stores the presenter callback context the presenter builds; this class never names it.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed presenter context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
 
 		@ExecSpace("ClientOnly")
 		method any GetFacade()
@@ -14,9 +33,10 @@ script PlacementCombatDragLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean CanInteract()
 		-- Only the visible preparation owner accepts input; transitions and popups lock it.
-		local presenter = _PlacementCombatPresenterLogic
-		local board = presenter:Find("/GridSurface")
-			return presenter.Preparing and not presenter.StartPending and not presenter.Active
+		local presenter = self:GetContext("default")
+		if presenter == nil then return false end
+		local board = presenter.Find("/GridSurface")
+			return presenter.GetPreparing() and not presenter.GetStartPending() and not presenter.GetActive()
 				and isvalid(board) and board.EnabledInHierarchy
 				and _UIScreenStateLogic.CurrentLayer == "BASE" and _UIScreenStateLogic.CurrentScreen == "NODE"
 				and _UITransitionStatusLogic:IsIdle() and not _SkillLoadoutViewStateLogic:IsOpen()
@@ -65,7 +85,8 @@ script PlacementCombatDragLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method Vector2 LocalPoint(Vector2 screenPoint)
 		-- Convert through the actual board transform, including responsive parent scaling.
-		return _UILogic:ScreenToLocalUIPosition(screenPoint, _PlacementCombatPresenterLogic:Find("/GridSurface").UITransformComponent)
+		local presenter = self:GetContext("default")
+		return _UILogic:ScreenToLocalUIPosition(screenPoint, presenter.Find("/GridSurface").UITransformComponent)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -103,11 +124,12 @@ script PlacementCombatDragLogic extends Logic
 			if facade == nil then return end
 		local actor = facade:GetPlacementAvatar(index)
 		if not isvalid(actor) or not actor.EnabledInHierarchy then return end
+		local presenter = self:GetContext("default")
 		self:FinishSettle(index)
 		local transform = actor.UITransformComponent
 		local cell = facade:GetPlacementCell(index)
 		local origin = facade:GetPlacementCellPosition(cell)
-		_PlacementCombatPresenterLogic.Moves[actor.Id] = nil
+		presenter.GetMoves()[actor.Id] = nil
 		transform.anchoredPosition = origin
 		local point = self:LocalPoint(screenPoint)
 		self.Drag = {index = index, touchId = touchId, actor = actor, origin = cell,
@@ -115,11 +137,11 @@ script PlacementCombatDragLogic extends Logic
 			scale = transform.UIScale, order = _UILogic:GetSiblingIndex(transform), moved = false, elapsed = 0}
 		facade.SelectedPlacementUnit = index
 		_UILogic:SetSiblingIndex(transform, 1000000)
-		local shadow = _PlacementCombatPresenterLogic:Find("/GridSurface/DragShadow")
+		local shadow = presenter.Find("/GridSurface/DragShadow")
 		shadow.UITransformComponent.anchoredPosition = origin
 		shadow.Enable = true
 		_UILogic:SetSiblingIndex(shadow.UITransformComponent, self.Drag.order)
-		_PlacementCombatPresenterLogic:RefreshPlacementHighlights()
+		presenter.RefreshPlacementHighlights()
 		self:ShowTarget(cell)
 		facade:PlayClick()
 		log("DE-PLACEMENT DRAG_BEGIN unit=" .. tostring(index) .. " cell=" .. tostring(cell))
@@ -142,8 +164,8 @@ script PlacementCombatDragLogic extends Logic
 	@ExecSpace("ClientOnly")
 		method void ShowTarget(integer cell)
 		-- The outline and text identify the actual landing destination, independent of color.
-		local presenter = _PlacementCombatPresenterLogic
-			local target = presenter:Find("/GridSurface/DragTarget")
+		local presenter = self:GetContext("default")
+			local target = presenter.Find("/GridSurface/DragTarget")
 			target.Enable = cell > 0 and self.Drag ~= nil
 			if not target.Enable then return end
 			local facade = self:GetFacade()
@@ -181,7 +203,7 @@ script PlacementCombatDragLogic extends Logic
 		self:QueueSettle(drag.index, drag.scale, drag.order)
 		if cell > 0 and cell ~= drag.origin then self:PlaceUnit(drag.index, cell)
 		else
-			_PlacementCombatPresenterLogic:RefreshPlacementHighlights()
+			self:GetContext("default").RefreshPlacementHighlights()
 			log("DE-PLACEMENT DRAG_RETURN unit=" .. tostring(drag.index))
 		end
 			if not drag.moved then
@@ -208,7 +230,7 @@ script PlacementCombatDragLogic extends Logic
 		end
 		facade:SetPlacementCell(index, cell)
 		self:QueueSettle(index, nil, 0)
-		for _, record in pairs(_PlacementCombatPresenterLogic.Units or {}) do
+		for _, record in pairs(self:GetContext("default").GetUnits() or {}) do
 			for unitIndex = 1, 3 do
 				if record.entity == facade:GetPlacementAvatar(unitIndex) then record.cell = facade:GetPlacementCell(unitIndex) end
 			end
@@ -230,7 +252,7 @@ script PlacementCombatDragLogic extends Logic
 		local previous = self.Settles[index]
 		local scale = baseScale or (previous ~= nil and previous.scale or transform.UIScale)
 		local originalOrder = order > 0 and order or (previous ~= nil and previous.order or _UILogic:GetSiblingIndex(transform))
-		_PlacementCombatPresenterLogic.Moves[actor.Id] = nil
+		self:GetContext("default").GetMoves()[actor.Id] = nil
 		self.Settles[index] = {actor = actor, start = transform.anchoredPosition,
 			startScale = transform.UIScale, scale = scale, order = originalOrder, elapsed = 0}
 	end
@@ -245,9 +267,9 @@ script PlacementCombatDragLogic extends Logic
 				if facade == nil then self.Settles[index] = nil return end
 				move.actor.UITransformComponent.UIScale = move.scale
 			_UILogic:SetSiblingIndex(move.actor.UITransformComponent, move.order)
-			local presenter = _PlacementCombatPresenterLogic
-			presenter:WriteActorPosition(move.actor, presenter:Find("/GridSurface/PartyHP" .. tostring(index)),
-					presenter:Find("/GridSurface/PartyCue" .. tostring(index)), facade:GetPlacementCellPosition(
+			local presenter = self:GetContext("default")
+			presenter.WriteActorPosition(move.actor, presenter.Find("/GridSurface/PartyHP" .. tostring(index)),
+					presenter.Find("/GridSurface/PartyCue" .. tostring(index)), facade:GetPlacementCellPosition(
 						facade:GetPlacementCell(index)))
 		end
 		self.Settles[index] = nil
@@ -257,8 +279,9 @@ script PlacementCombatDragLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HideMarkers()
 		-- Shared authoring-only helpers never intercept pointer input.
+		local presenter = self:GetContext("default")
 		for _, suffix in ipairs({"/GridSurface/DragShadow", "/GridSurface/DragTarget"}) do
-			local entity = _PlacementCombatPresenterLogic:Find(suffix)
+			local entity = presenter.Find(suffix)
 			if isvalid(entity) then entity.Enable = false end
 		end
 	end
@@ -281,7 +304,7 @@ script PlacementCombatDragLogic extends Logic
 			self.Drag.elapsed += delta
 			self:RenderHeld()
 		end
-			local presenter = _PlacementCombatPresenterLogic
+			local presenter = self:GetContext("default")
 			local facade = self:GetFacade()
 			if facade == nil then self:Reset() return end
 			for index, move in pairs(self.Settles) do
@@ -292,8 +315,8 @@ script PlacementCombatDragLogic extends Logic
 				local point = facade:GetPlacementCellPosition(facade:GetPlacementCell(index))
 			local position = Vector2(move.start.x + (point.x - move.start.x) * eased,
 				move.start.y + (point.y - move.start.y) * eased)
-			presenter:WriteActorPosition(move.actor, presenter:Find("/GridSurface/PartyHP" .. tostring(index)),
-				presenter:Find("/GridSurface/PartyCue" .. tostring(index)), position)
+			presenter.WriteActorPosition(move.actor, presenter.Find("/GridSurface/PartyHP" .. tostring(index)),
+				presenter.Find("/GridSurface/PartyCue" .. tostring(index)), position)
 			move.actor.UITransformComponent.UIScale = Vector3(
 				move.startScale.x + (move.scale.x - move.startScale.x) * eased,
 				move.startScale.y + (move.scale.y - move.startScale.y) * eased, move.scale.z)
