@@ -342,4 +342,23 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		return ""
 	end
 
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Every popup label is copy-catalog text, so a language change repaints the open popup.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" and self:IsOpen() then
+			self:Render()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped popup state before another screen owns presentation.
+		-- Must not call OnEndPlay: it disconnects the button handlers and this Logic never re-runs OnBeginPlay.
+		-- An in-flight PendingActionId is kept so its result still repaints the resource HUD.
+		self:Close("SESSION_RESET")
+		self.Bundles = 1
+		self.StatusKey = ""
+	end
+
 end

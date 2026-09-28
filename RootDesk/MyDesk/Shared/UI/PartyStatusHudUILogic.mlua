@@ -71,7 +71,14 @@ script PartyStatusHudUILogic extends Logic
 			enterManualReplay = function(contextHint, presentationKind)
 				self:EnterManualReplay(contextHint, presentationKind)
 			end,
-			clearCombatStatuses = function(reason) self:ClearCombatStatuses(reason) end
+			clearCombatStatuses = function(reason) self:ClearCombatStatuses(reason) end,
+			presentBossSpawn = function(cue)
+				-- The boss card belongs to the manual combat replay/preparation only.
+				if self.Owner == "MANUAL_REPLAY" then _BossStatusCardPresenterLogic:Present(cue) end
+			end,
+			applyBossHpCue = function(unitId, currentHp, maxHp)
+				_BossStatusCardPresenterLogic:ApplyHp(unitId, currentHp, maxHp)
+			end
 		})
 	end
 
@@ -82,6 +89,7 @@ script PartyStatusHudUILogic extends Logic
 		_PartyStatusHudSinkLogic:RegisterHandlers(nil)
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_BossStatusCardPresenterLogic:ReleaseBindings()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -163,6 +171,7 @@ script PartyStatusHudUILogic extends Logic
 		self.SlotStatusIds = {}
 		self.HoveredHandlerKey = ""
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_BossStatusCardPresenterLogic:Hide()
 		for index = 1, 3 do
 			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self)
 		end
@@ -413,6 +422,7 @@ script PartyStatusHudUILogic extends Logic
 			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self)
 			_PartyStatusHudPresenterLogic:ApplyStatuses("rival", index, { schemaVersion = 1 }, self)
 		end
+		_BossStatusCardPresenterLogic:Hide()
 		log("DE-HUD CLEAR_COMBAT_STATUSES reason=" .. tostring(reason or ""))
 	end
 
@@ -426,6 +436,7 @@ script PartyStatusHudUILogic extends Logic
 		-- routing is torn down here. Lifetime teardown stays in OnEndPlay.
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
+		_BossStatusCardPresenterLogic:Hide()
 		-- Cached card handles are transient state, not a subscription: dropping them here is what makes
 		-- the open-cache / close-clear policy true instead of "cache and hope isvalid catches it".
 		_PartyStatusHudPresenterLogic:ClearEntityCache("RESET_" .. tostring(reason))

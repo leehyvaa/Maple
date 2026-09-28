@@ -159,6 +159,24 @@ script SharedBossCombatPolicyLogic extends Logic
 		self.ActiveContext = table.remove(self.ActiveContextStack)
 	end
 
+	method table ResolveContextBossUnit(table encounter)
+		-- Resolves the canonical boss unit from the active combat context without querying the
+		-- encounter domain; mirrors the domain resolver exactly, including caching encounter.bossUnit.
+		if encounter == nil then return nil end
+		if encounter.bossUnit ~= nil and (encounter.bossUnit.boss == true or encounter.bossUnit.id == encounter.bossInstanceId) then
+			return encounter.bossUnit
+		end
+		if encounter.runtime ~= nil and encounter.runtime.units ~= nil then
+			for _, unit in ipairs(encounter.runtime.units) do
+				if unit.boss == true or unit.id == encounter.bossInstanceId or (encounter.bossUnitId ~= nil and unit.id == encounter.bossUnitId) then
+					encounter.bossUnit = unit
+					return unit
+				end
+			end
+		end
+		return nil
+	end
+
 	method void RecordMeasuredEvent(table source, table target, string kind, integer amount)
 		-- Adds real HP change to the boss-lifetime ledger. Time spent is not a multiplier.
 		if amount == nil or amount <= 0 or source == nil then return end
@@ -179,7 +197,7 @@ script SharedBossCombatPolicyLogic extends Logic
 			target.partyThreat[partyId] = (target.partyThreat[partyId] or 0) + amount * 2
 		elseif kind == "HEAL" then
 			row.healing = (row.healing or 0) + amount
-			local boss = (ctx ~= nil and (ctx.bossUnit or (_SharedBossEncounterDomainLogic ~= nil and _SharedBossEncounterDomainLogic:GetBossUnit(ctx)))) or source.bossThreatUnit
+			local boss = (ctx ~= nil and (ctx.bossUnit or self:ResolveContextBossUnit(ctx))) or source.bossThreatUnit
 			if boss ~= nil then
 				boss.partyThreat = boss.partyThreat or {}
 				boss.partyThreat[partyId] = (boss.partyThreat[partyId] or 0) + amount

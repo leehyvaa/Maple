@@ -133,8 +133,34 @@ script HeadlessCombatLogic extends Logic
 				roleLabel = unit.roleLabel or "",
 					skillId = unit.skill ~= nil and unit.skill.id or "",
 					skillSource = unit.skillSource or "",
+				bossDetail = unit.boss == true and self:BuildBossSpawnDetail(unit) or nil,
 				appearanceCode = unit.appearanceCode, appearance = unit.appearance })
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBossSpawnDetail(table unit)
+		-- Public boss-card detail for the in-dungeon HUD: stats as fielded (after grade, tier and debuff
+		-- scaling), theme weaknesses and carried skill ids. The phase-two extra skill is flagged apart.
+		local skillIds, extraSkillId, phaseTwoHpBp = {}, "", 0
+		for _, skill in ipairs(unit.skills or {}) do
+			if skill ~= nil and (skill.id or "") ~= "" then
+				table.insert(skillIds, skill.id)
+				if (skill.bossPhaseTwoHpBp or 0) > 0 then
+					extraSkillId, phaseTwoHpBp = skill.id, skill.bossPhaseTwoHpBp
+				end
+			end
+		end
+		local weakElements = {}
+		for element, state in pairs(unit.elementDefense or {}) do
+			if state == "WEAK" then table.insert(weakElements, element) end
+		end
+		table.sort(weakElements)
+		return { attack = unit.attack or 0, magic = unit.magic or 0, defense = unit.defense or 0,
+			resist = unit.resist or 0, physicalReductionBp = unit.physicalReductionBp or 0,
+			magicReductionBp = unit.magicReductionBp or 0, dodgeBp = unit.dodgeBp or 0,
+			attackElement = unit.attackElement or "", weakElements = weakElements, skillIds = skillIds,
+			extraSkillId = extraSkillId, phaseTwoHpBp = phaseTwoHpBp, encounterKind = unit.encounterKind or "" }
 	end
 
 	@ExecSpace("ServerOnly")

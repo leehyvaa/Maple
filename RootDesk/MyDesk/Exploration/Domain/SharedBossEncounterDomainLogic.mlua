@@ -266,6 +266,12 @@ script SharedBossEncounterDomainLogic extends Logic
 			if combatEncounter ~= nil and _DungeonExplorationRulesLogic ~= nil and run ~= nil then
 				combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 					combatEncounter, run.environment, encounterKind, gradeOrder)
+				combatEncounter = _BossSkillLoadoutPolicyLogic:ApplyToEncounter(combatEncounter, encounterKind, run)
+				-- The shared-drop settlement has no run table, so the extra-skill stone and theme ride on the encounter.
+				local extraMonster = combatEncounter ~= nil and (combatEncounter.monsters or {})[1] or nil
+				encounter.bossExtraSkillId = extraMonster ~= nil and extraMonster.bossExtraSkillId or nil
+				encounter.dropThemeId = string.upper(combatEncounter ~= nil and combatEncounter.themeId or themeId or "")
+				encounter.dropGradeOrder = gradeOrder
 			end
 		end
 		if combatEncounter == nil or combatEncounter.monsters == nil or #combatEncounter.monsters == 0 then
@@ -608,6 +614,22 @@ script SharedBossEncounterDomainLogic extends Logic
 		return rows
 	end
 
+	method table ResolveSharedSourceEntries(table encounter, table source)
+		-- Pre-baked entries win; then the boss extra-skill stone, the graded tier stones, or the authored rows.
+		if source.entries ~= nil then return source.entries end
+		if (source.extraSkillId or "") ~= "" and _BossSkillLoadoutPolicyLogic ~= nil then
+			return { _BossSkillLoadoutPolicyLogic:BuildExtraSkillStoneEntry(source.extraSkillId) }
+		end
+		if (source.tierRole or "") ~= "" and _BossSkillLoadoutPolicyLogic ~= nil then
+			return _BossSkillLoadoutPolicyLogic:BuildTierSkillStoneEntries(source.tierRole,
+				source.monsterId or "", encounter.dropGradeOrder or 1)
+		end
+		if _DungeonContentRepositoryLogic ~= nil then
+			return _DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", source.dropContext or "BASE")
+		end
+		return nil
+	end
+
 	method table ClaimSharedDropItems(table arg1, any arg2, table arg3, boolean arg4)
 		-- Rolls each authored drop entry once across all drop sources and allocates to eligible parties.
 		if arg1 == nil then return {} end
@@ -642,15 +664,19 @@ script SharedBossEncounterDomainLogic extends Logic
 			if #sources > 0 then
 				local hasAnyEntries = false
 				for _, source in ipairs(sources) do
-					local entries = source.entries
-					if entries == nil and _DungeonContentRepositoryLogic ~= nil then
-						entries = _DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", source.dropContext or "BASE")
-					end
+					local entries = self:ResolveSharedSourceEntries(encounter, source)
+					-- Hidden/dimensional boss stones come only from the tier source.
+					local tierBossRows = (source.tierRole or "") == ""
+						and (source.encounterKind == "HIDDEN_BOSS" or source.encounterKind == "DIMENSIONAL_BOSS")
 					if entries ~= nil and #entries > 0 then
 						hasAnyEntries = true
 						for entryIndex, entry in ipairs(entries) do
-							if source.skillBooksOnly ~= true or entry.kind == "SKILL_STONE" or entry.itemKind == "SKILL_STONE" then
+							local rowIsStone = entry.kind == "SKILL_STONE" or entry.itemKind == "SKILL_STONE"
+							if (source.skillBooksOnly ~= true or rowIsStone) and not (tierBossRows and rowIsStone) then
 								local baseChance = entry.chanceBp or entry.dropChanceBp or chanceBp or 0
+								if rowIsStone and (encounter.dropThemeId or "") ~= "" and _SettlementRewardPolicyLogic ~= nil then
+									baseChance = _SettlementRewardPolicyLogic:ApplyThemeDropRateBp(baseChance, encounter.dropThemeId)
+								end
 								if baseChance > 0 then
 									local weighted = self:WeightedChanceBp(rows, nil, baseChance)
 									local dropSalt = "shared-drop:" .. tostring(encounter.bossInstanceId) .. ":" .. tostring(source.dropContext or "BASE") .. ":" .. tostring(entry.entryId or entryIndex)
@@ -1027,15 +1053,23 @@ script SharedBossEncounterDomainLogic extends Logic
 		local battleKey = "shared-boss:" .. encounter.bossInstanceId
 		if encounter.bossKind == "DIMENSIONAL" then
 			table.insert(encounter.dropSources, { monsterId = encounter.monsterId, dropContext = "BASE",
-				encounterKind = "DIMENSIONAL_BOSS", battleKey = battleKey, skillBooksOnly = true })
+				encounterKind = "DIMENSIONAL_BOSS", battleKey = battleKey, skillBooksOnly = true,
+				tierRole = "DIMENSIONAL_BOSS" })
 		elseif encounter.bossKind == "HIDDEN" then
 			table.insert(encounter.dropSources, { monsterId = encounter.monsterId, dropContext = "HIDDEN",
 				encounterKind = "HIDDEN_BOSS", battleKey = battleKey })
 			table.insert(encounter.dropSources, { monsterId = encounter.monsterId, dropContext = "BASE",
 				encounterKind = "HIDDEN_BOSS", battleKey = battleKey })
+			table.insert(encounter.dropSources, { monsterId = encounter.monsterId, dropContext = "BASE",
+				encounterKind = "HIDDEN_BOSS", battleKey = battleKey, tierRole = "HIDDEN_BOSS" })
 		else
 			table.insert(encounter.dropSources, { monsterId = encounter.monsterId, dropContext = "BASE",
 				encounterKind = "BOSS", battleKey = battleKey })
+			-- The run-rolled extra skill's stone (stamped when the combat encounter was built).
+			if (encounter.bossExtraSkillId or "") ~= "" then
+				table.insert(encounter.dropSources, { monsterId = encounter.monsterId, dropContext = "BASE",
+					encounterKind = "BOSS", battleKey = battleKey, extraSkillId = encounter.bossExtraSkillId })
+			end
 		end
 		encounter.dropEligiblePartyIds = {}
 		for _, row in ipairs(rows or {}) do

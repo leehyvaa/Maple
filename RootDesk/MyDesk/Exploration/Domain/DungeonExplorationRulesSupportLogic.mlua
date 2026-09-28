@@ -491,6 +491,28 @@ script DungeonExplorationRulesSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string PlaceLayoutAltar(table graph, table nodes, table counts, integer seed)
+		-- Exchanges one event role for an altar during session-layout construction without a content
+		-- module dependency; identical algorithm and single deterministic draw as the altar domain.
+		local candidates = {}
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			local node = nodes[nodeId]
+			if node ~= nil and node.nodeType == "ALTAR" then return nodeId end
+			if node ~= nil and node.nodeType == "EVENT" then table.insert(candidates, nodeId) end
+		end
+		if #candidates == 0 then return "" end
+		local index = 1 + _DeterministicRandomLogic:HashV1(seed, "ALTAR_ROLE") % #candidates
+		local nodeId = candidates[index]
+		nodes[nodeId].nodeType = "ALTAR"
+		graph.altarNodeId = nodeId
+		if counts ~= nil then
+			counts.EVENT = math.max(0, (counts.EVENT or #candidates) - 1)
+			counts.ALTAR = 1
+		end
+		return nodeId
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildSessionNodeLayout(integer seed, string identity, string dungeonId, table graph)
 		-- Creates one immutable session layout from a validated authored graph and seed domain.
 		local graphValidation = _ExplorationFrozenLayoutSupportLogic:ValidateSessionNodeLayoutGraph(graph)
@@ -538,7 +560,7 @@ script DungeonExplorationRulesSupportLogic extends Logic
 				= movableBundles[swapIndex], movableBundles[index] end
 		for index, nodeId in ipairs(ports.nodeIds) do for key, value in pairs(portBundles[((index - 1) % #portBundles) + 1]) do nodeLayout[nodeId][key] = value end end
 		for index, nodeId in ipairs(remainingIds) do for key, value in pairs(movableBundles[index]) do nodeLayout[nodeId][key] = value end end
-		_HiddenBossAltarDomainLogic:PlaceAltar(frozenGraph, nodeLayout, roleCounts, layoutSeed)
+		self:PlaceLayoutAltar(frozenGraph, nodeLayout, roleCounts, layoutSeed)
 		local metadata = { nodeLayoutVersion = _ExplorationRunVersionLogic.NodeLayoutVersion,
 			nodeLayoutAlgorithmVersion = _ExplorationRunVersionLogic.NodeLayoutAlgorithmVersion,
 			layoutSeed = layoutSeed, selectedStartNodeId = frozenGraph.startOrder[1], roleCounts = roleCounts,

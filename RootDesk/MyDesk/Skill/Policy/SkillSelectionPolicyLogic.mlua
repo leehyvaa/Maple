@@ -123,9 +123,13 @@ script SkillSelectionPolicyLogic extends Logic
 			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then return {} end
 		context = context or _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
 		local pool = {}
-		for _, skillId in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
+		for _, skillId in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds()) do
 			local skill = _MonsterSkillCatalogLogic:Get(skillId)
-			if skill ~= nil and skill.grade == grade
+			-- Level-up offers normal/elite and normal-boss skills only: hidden and dimensional boss skills
+			-- (their representative and graded tier skills) are drop-only; reserve rows are acquisition-disabled.
+			local levelUpSource = skill ~= nil and skill.tierGrade == nil
+				and not _DungeonContentRepositoryLogic:IsTierBossMonster(skill.monsterId or "")
+			if levelUpSource and skill.grade == grade
 				and not _SkillLoadoutPolicyLogic:HasSkill(character, skillId, "") then
 				local eligibility = _SkillLoadoutPolicyLogic:MeetsRequirements(character, skillId, context)
 				if eligibility.ok and _SkillLoadoutPolicyLogic:HasSlotForSkill(character, eligibility.skill) then

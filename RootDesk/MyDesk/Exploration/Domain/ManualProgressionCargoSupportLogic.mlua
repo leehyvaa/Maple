@@ -357,7 +357,11 @@ script ManualProgressionCargoSupportLogic extends Logic
 			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = basisPoints, salt = sourceKey .. ":skill:" .. tostring(index), isBossDrop = false })
 		end
-		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do _SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, basisPoints, sourceKey .. ":equipment:" .. tostring(index)) end
+		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do
+			_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
+				retainedBp = basisPoints, salt = sourceKey .. ":equipment:" .. tostring(index),
+				themeId = self:ResolveRunThemeId(run), sourceRole = "NORMAL" })
+		end
 		local stored = self:StoreCarriedProgressionItems(party, items, sourceKey)
 		if not stored.ok then return stored end
 		party.pendingSkillStoneRewards = 0; party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
@@ -416,6 +420,31 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ResolveRunThemeId(table run)
+		-- Resolves the run's content theme from the authored dungeon catalog for theme-weighted drops.
+		if run == nil then
+			return ""
+		end
+		local dungeonId = run.dungeonId or (run.manual ~= nil and run.manual.dungeonId)
+			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonId) or ""
+		local dungeonEntry = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		return dungeonEntry ~= nil and string.upper(dungeonEntry.themeId or "") or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSourceDropEntries(table source, string context, table run)
+		-- A boss extra-skill source rolls its synthesized stone, a tier source rolls the graded boss stones,
+		-- and every other source rolls its authored MonsterDropData rows.
+		if (source.extraSkillId or "") ~= "" then
+			return { _BossSkillLoadoutPolicyLogic:BuildExtraSkillStoneEntry(source.extraSkillId) }
+		end
+		if (source.tierRole or "") ~= "" then
+			return _BossSkillLoadoutPolicyLogic:BuildTierSkillStoneEntriesForRun(source.tierRole, source.monsterId or "", run)
+		end
+		return _DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", context)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void AppendAuthoredMonsterDropsForBattle(table items, table run, table party, integer retainedBp, integer basisPoints, string battleKey)
 		-- Resolves authored monster item drops; callers decide which item kinds they can carry immediately.
 		local snapshots = party.snapshots or {}
@@ -456,17 +485,26 @@ script ManualProgressionCargoSupportLogic extends Logic
 				end
 			end
 		end
+		local runThemeId = self:ResolveRunThemeId(run)
 		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
 			if battleKey == "" or source.battleKey == battleKey then
 			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"
 			local sourceMonster = _DungeonContentRepositoryLogic:GetMonsterDefinition(source.monsterId or "")
 			local sourceIsBoss = context == "HIDDEN" or source.encounterKind == "BOSS" or source.encounterKind == "HIDDEN_BOSS"
 				or (sourceMonster ~= nil and sourceMonster.monsterKind == "BOSS")
-			for entryIndex, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", context)) do
+			local sourceEntries = self:ResolveSourceDropEntries(source, context, run)
+			-- Hidden/dimensional boss stones come only from their tier source; the authored rows are skipped.
+			local tierBossRows = (source.tierRole or "") == ""
+				and (source.encounterKind == "HIDDEN_BOSS" or source.encounterKind == "DIMENSIONAL_BOSS")
+			for entryIndex, entry in ipairs(sourceEntries) do
 				if (entry.minGradeOrder or 1) <= dungeonGradeOrder
-					and (source.skillBooksOnly ~= true or entry.itemKind == "SKILL_STONE") then
+					and (source.skillBooksOnly ~= true or entry.itemKind == "SKILL_STONE")
+					and not (tierBossRows and entry.itemKind == "SKILL_STONE") then
 				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
 				local chanceBp = self:ResolveAuthoredMonsterDropChanceBp(party, source, entry, basisPoints, snapshots, sourceIsBoss)
+					if entry.itemKind == "SKILL_STONE" then
+						chanceBp = _SettlementRewardPolicyLogic:ApplyThemeDropRateBp(chanceBp, runThemeId)
+					end
 					if context == "HIDDEN" then
 						chanceBp = math.floor(chanceBp * hiddenDropChanceBp / basisPoints)
 					end
@@ -506,11 +544,15 @@ script ManualProgressionCargoSupportLogic extends Logic
 		end
 			local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
 			equipmentChance = self:ApplyMutationDropRateBonusBp(run, equipmentChance, basisPoints)
+		local themeId = self:ResolveRunThemeId(run)
+		equipmentChance = _SettlementRewardPolicyLogic:ApplyThemeDropRateBp(equipmentChance, themeId)
 		local killCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("NORMAL_DROP_KILL_CAP")
 		for index = 1, math.min(killCap, math.max(0, party.rewardEligibleMonsterKills or 0)) do
 			local salt = "normal-equipment:" .. tostring(index)
 			if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < equipmentChance then
-				local before = #items; _SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, basisPoints, salt)
+				local before = #items
+				_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
+					retainedBp = basisPoints, salt = salt, themeId = themeId, sourceRole = "NORMAL" })
 				if #items > before then items[#items].dropKey = salt end
 			end
 		end
@@ -529,8 +571,15 @@ script ManualProgressionCargoSupportLogic extends Logic
 			local party = run.manual.parties[partyId]
 			if party ~= nil and party.bossContributionForfeited ~= true and (party.bossContributionBp or 0) >= minimum then
 				local items = {}; local salt = "boss-equipment:" .. tostring(partyId)
-				_SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, basisPoints, salt)
+				local themeId = self:ResolveRunThemeId(run)
+				_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
+					retainedBp = basisPoints, salt = salt, themeId = themeId,
+					sourceRole = environment.hiddenBossDefeated == true and "HIDDEN_BOSS" or "BOSS" })
 				if #items > 0 then items[1].dropKey = salt end
+				-- Promotion essence: one grant per defeated boss kind, keyed so re-materializing is idempotent.
+				_SettlementRewardPolicyLogic:AppendDefeatedBossEssences({ items = items, run = run, grade = grade,
+					retainedBp = basisPoints, themeId = themeId, environment = environment,
+					saltSuffix = ":" .. tostring(partyId) })
 				local stored = self:StoreCarriedProgressionItems(party, items, "boss:" .. tostring(partyId))
 				if not stored.ok then return stored end; added += stored.added or 0
 			end

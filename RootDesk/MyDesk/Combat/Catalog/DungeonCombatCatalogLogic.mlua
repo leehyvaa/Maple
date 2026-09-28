@@ -1,6 +1,72 @@
 @Logic
 script DungeonCombatCatalogLogic extends Logic
 
+	property table DungeonBpMaps = nil
+
+	@ExecSpace("ServerOnly")
+	method integer GetDungeonBp(string ruleId, string dungeonId, integer maximumBp)
+		-- Per-dungeon basis points from a CombatRuntimeRuleData JSON string rule ({dungeonId: bp}).
+		-- Unlisted dungeons return BASIS_POINTS (no change). Values outside 1..maximumBp are rejected.
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		self.DungeonBpMaps = self.DungeonBpMaps or {}
+		local map = self.DungeonBpMaps[ruleId]
+		if map == nil then
+			map = {}
+			local ok, decoded = pcall(function()
+				return _HttpService:JSONDecode(_CombatRuntimeCatalogLogic:GetString(ruleId))
+			end)
+			if ok and type(decoded) == "table" then
+				for key, value in pairs(decoded) do
+					local bp = tonumber(value)
+					if type(key) == "string" and bp ~= nil and bp == math.floor(bp) and bp >= 1 and bp <= maximumBp then
+						map[key] = math.floor(bp)
+					else
+						log_error("DE-DATA DUNGEON_BP_INVALID rule=" .. tostring(ruleId) .. " dungeon=" .. tostring(key))
+					end
+				end
+			else
+				log_error("DE-DATA DUNGEON_BP_JSON_INVALID rule=" .. tostring(ruleId))
+			end
+			self.DungeonBpMaps[ruleId] = map
+		end
+		return map[dungeonId or ""] or basisPoints
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScaleMonsterByBp(table monster, integer bp)
+		-- Scales hp/attack/magic of one built monster by basis points.
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		if bp == basisPoints then return end
+		monster.maxHp = math.max(1, math.floor((monster.maxHp or 1) * bp / basisPoints))
+		if monster.hp ~= nil then monster.hp = monster.maxHp end
+		monster.attack = math.max(1, math.floor((monster.attack or 1) * bp / basisPoints))
+		monster.magic = math.max(1, math.floor((monster.magic or monster.attack or 1) * bp / basisPoints))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyEliteDebuff(table monster, string dungeonId)
+		-- Elite entry debuff per dungeon (never a buff): DUNGEON_ELITE_DEBUFF_BP_JSON.
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		self:ScaleMonsterByBp(monster, self:GetDungeonBp("DUNGEON_ELITE_DEBUFF_BP_JSON", dungeonId, basisPoints))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyTierBossDungeonScale(table encounter, string encounterKind)
+		-- Hidden and dimensional boss species are shared across dungeons; this per-dungeon factor
+		-- (HIDDEN/DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON) tunes each dungeon after the shared tier rules.
+		if encounter == nil or (encounterKind ~= "HIDDEN_BOSS" and encounterKind ~= "DIMENSIONAL_BOSS") then
+			return encounter
+		end
+		local ruleId = encounterKind == "HIDDEN_BOSS" and "HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON"
+			or "DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON"
+		local bp = self:GetDungeonBp(ruleId, encounter.dungeonId or "",
+			5 * _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"))
+		for _, monster in ipairs(encounter.monsters or {}) do
+			if monster.boss == true then self:ScaleMonsterByBp(monster, bp) end
+		end
+		return encounter
+	end
+
 	@ExecSpace("ServerOnly")
 	method string MapMonsterSelector(string selector)
 		-- Performs map monster selector within the script's declared authority.
@@ -272,15 +338,28 @@ script DungeonCombatCatalogLogic extends Logic
 			end
 			table.insert(selections, pickedBoss)
 		elseif role == "ELITE" then
-			local pickedElite = self:PickWeightedMonster(primaryPool, seed, "ELITE")
-			if pickedElite == nil then
-				return selections
+			-- Elite nodes field DUNGEON_ELITE_COUNT_MIN..MAX elites; minions follow the (now zero) minion rule.
+			local eliteMinimum = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_COUNT_MIN")
+			local eliteRange = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_COUNT_MAX") - eliteMinimum + 1
+			local eliteCount = eliteMinimum + (math.abs(seed) % math.max(1, eliteRange))
+			for eliteIndex = 1, eliteCount do
+				local eliteSalt = eliteIndex == 1 and "ELITE" or ("ELITE:" .. tostring(eliteIndex))
+				local eliteSeed = eliteIndex == 1 and seed or (seed + 53 * eliteIndex)
+				local pickedElite = self:PickWeightedMonster(primaryPool, eliteSeed, eliteSalt)
+				if pickedElite == nil then
+					if eliteIndex == 1 then
+						return selections
+					end
+					break
+				end
+				-- Pool rows carry no role; tag it so the encounter builder applies the elite entry debuff.
+				table.insert(selections,
+					{ monsterId = pickedElite.monsterId, monsterRole = "ELITE", weight = pickedElite.weight })
 			end
-			table.insert(selections, pickedElite)
 			local minimumCount = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_MINION_COUNT_MIN")
 			local maximumCount = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_MINION_COUNT_MAX")
 			local countRange = maximumCount - minimumCount + 1
-			local normalCount = minimumCount + (math.abs(seed) % countRange)
+			local normalCount = minimumCount + (math.abs(seed) % math.max(1, countRange))
 			for index = 1, normalCount do
 				local minionSalt = "ELITE_MINION:" .. tostring(index)
 				local minionSeed = seed + 31 * index + index * 17
@@ -402,9 +481,14 @@ script DungeonCombatCatalogLogic extends Logic
 		local contentId = selection.monsterId
 		local ranged = definition.attackKind == "RANGED"
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		-- An elite fields the stats it has as a normal one grade up (then takes its entry debuff), so it
+		-- scales as if the dungeon were one grade higher. Top-grade elites therefore sit one grade above.
+		-- Invasion-only elites keep their own authored grade.
+		local statGradeOrder = (selection.monsterRole == "ELITE"
+			and not _DimensionalInvasionCatalogSupportLogic:IsInvadingMonster(contentId)) and gradeOrder + 1 or gradeOrder
 		local scaleBp = math.max(_CombatRuntimeCatalogLogic:GetInteger("DUNGEON_GRADE_SCALE_MIN_BP"),
 			math.min(_CombatRuntimeCatalogLogic:GetInteger("DUNGEON_GRADE_SCALE_MAX_BP"),
-				basisPoints + (gradeOrder - definition.sourceGradeOrder)
+				basisPoints + (statGradeOrder - definition.sourceGradeOrder)
 					* _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_GRADE_SCALE_STEP_BP")))
 		local hp = math.max(1, math.floor(definition.hp * scaleBp / basisPoints))
 		local attack = math.max(1, math.floor(definition.attack * scaleBp / basisPoints))
@@ -427,9 +511,9 @@ script DungeonCombatCatalogLogic extends Logic
 			magic = definition.damageType == "MAGIC" and attack or math.max(1,
 				math.floor(attack * _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_MAGIC_ATTACK_RATIO_BP") / basisPoints)),
 			defense = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")
-				+ gradeOrder * _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFENSE_RESIST_GRADE_FACTOR"),
+				+ statGradeOrder * _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFENSE_RESIST_GRADE_FACTOR"),
 			resist = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")
-				+ gradeOrder * _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFENSE_RESIST_GRADE_FACTOR"),
+				+ statGradeOrder * _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFENSE_RESIST_GRADE_FACTOR"),
 			physicalReductionBp = definition.physicalReductionBp,
 			magicReductionBp = definition.magicReductionBp,
 			dodgeBp = definition.dodgeBp,
@@ -442,7 +526,7 @@ script DungeonCombatCatalogLogic extends Logic
 				or _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_MELEE_RANGE_MILLI"),
 			attackIntervalMs = definition.attackIntervalMs,
 			attackType = definition.damageType == "MAGIC" and "MAGICAL" or "PHYSICAL",
-			statusReductionBp = definition.monsterKind == "ELITE"
+			statusReductionBp = (selection.monsterRole == "ELITE" or definition.monsterKind == "ELITE")
 				and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_STATUS_REDUCTION_BP")
 				or (definition.monsterKind == "BOSS"
 					and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_BOSS_STATUS_REDUCTION_BP") or 0),
@@ -518,6 +602,10 @@ script DungeonCombatCatalogLogic extends Logic
 			local encounterSelection = _MasterDataValueLogic:CopyValue(selection)
 			if role == "DIMENSIONAL_BOSS" then encounterSelection.monsterRole = role end
 			local monster = self:BuildDungeonMonsterFromDefinition(definition, encounterSelection, index, gradeOrder, themeElement)
+			if encounterSelection.monsterRole == "ELITE" and eroded ~= true
+				and not _DimensionalInvasionCatalogSupportLogic:IsInvadingMonster(selection.monsterId) then
+				self:ApplyEliteDebuff(monster, dungeonId)
+			end
 			monster.elementDefense = _MasterDataValueLogic:CopyValue(themeDefense)
 				monster.elementResistBp = {}
 				monster.element = ""

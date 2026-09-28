@@ -17,6 +17,7 @@ script ExplorationDefeatedMonsterRewardDomainLogic extends Logic
 		local isHiddenBoss = pending.encounterKind == "HIDDEN_BOSS"
 		local context = isHiddenBoss and "HIDDEN" or "BASE"
 		local rewardBp = pending.repeatRewardBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local extraSkillRecorded = false
 		for index, monsterId in ipairs(defeatedMonsterIds) do
 			if _DimensionalInvasionDomainLogic:IsInvadingMonster(monsterId) then
 				_DimensionalInvasionDomainLogic:RecordMonsterDrop(run, party, battleKey, index, monsterId)
@@ -24,19 +25,33 @@ script ExplorationDefeatedMonsterRewardDomainLogic extends Logic
 					encounterKind = pending.encounterKind or "MONSTER", battleKey = battleKey, sourceIndex = index,
 					rewardBp = rewardBp, skillBooksOnly = true })
 			elseif pending.encounterKind == "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
-				-- Crystal currency is paid by ResolveDimensionalBossBattle; only the book uses this path.
+				-- Crystal currency is paid by ResolveDimensionalBossBattle; skill stones come from the tier table.
 				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
 					encounterKind = "DIMENSIONAL_BOSS", battleKey = battleKey, sourceIndex = index,
-					rewardBp = rewardBp, skillBooksOnly = true })
+					rewardBp = rewardBp, skillBooksOnly = true, tierRole = "DIMENSIONAL_BOSS" })
 			elseif pending.encounterKind ~= "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
 				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = context,
 					encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
 					rewardBp = rewardBp })
-				-- Hidden boss rewards add the ordinary table rather than replacing it.
+				-- Hidden boss rewards add the ordinary table rather than replacing it; its skill stones
+				-- come from the tier table (one roll per carried skill), not from the authored rows.
 				if isHiddenBoss then
 					table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
 						encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
 						rewardBp = rewardBp })
+					table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
+						encounterKind = "HIDDEN_BOSS", battleKey = battleKey, sourceIndex = index,
+						rewardBp = rewardBp, tierRole = "HIDDEN_BOSS" })
+				end
+				-- A normal boss also rolls the stone of its run-rolled extra skill (synthesized entry, not in MonsterDropData).
+				if pending.encounterKind == "BOSS" and extraSkillRecorded ~= true then
+					local extraSkillId = _BossSkillLoadoutPolicyLogic:ResolveForRun(run)
+					if extraSkillId ~= "" then
+						table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
+							encounterKind = "BOSS", battleKey = battleKey, sourceIndex = index,
+							rewardBp = rewardBp, extraSkillId = extraSkillId })
+					end
+					extraSkillRecorded = true
 				end
 				if run ~= nil then
 					local gradeUp = _ManaStoneGradeUpDropPolicyLogic:RollForDefeatedMonster(

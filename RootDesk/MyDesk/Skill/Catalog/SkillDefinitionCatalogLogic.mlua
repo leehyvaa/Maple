@@ -195,7 +195,8 @@ script SkillDefinitionCatalogLogic extends Logic
 		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
 			local rule = _MonsterSkillCatalogLogic:Get(id)
 			if staged.Skills[id] ~= nil then return false end
-			local alias = "MONSTER_" .. rule.monsterId
+			-- Representative skills keep MONSTER_<monsterId>; graded tier skills get MONSTER_<monsterId>_g<N>.
+			local alias = "MONSTER_" .. string.sub(id, #"skill_monster_" + 1)
 			rule.legacyAlias = alias
 			staged.Skills[id] = rule
 			table.insert(staged.SkillOrder,id)

@@ -191,33 +191,52 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			dungeon.rivalCount = math.max(0, _ManualExplorationLogic:GetPartyCountForDungeon(dungeon) - 1)
 			dungeon.encounters = {}
 			local seen = {}
+			local gradeOrder = gradeOrders[dungeon.grade] or 1
 			for _, role in ipairs({ "BOSS", "NORMAL", "ELITE" }) do
 				for _, entry in ipairs(_DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeon.dungeonId, role)) do
 					local id = entry.monsterId
 					if not seen[id] and (entry.weight or 0) > 0 then
 						seen[id] = true
-						local definition = _DungeonContentRepositoryLogic:GetMonsterDefinition(id)
-						local monster = { monsterId = id, displayName = definition.displayName, role = role, drops = {} }
-						local items = {}
-						for _, drop in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(id, "BASE")) do
-							if (drop.chanceBp or 0) > 0 and (drop.minGradeOrder or 1) <= (gradeOrders[dungeon.grade] or 1)
-								and not items[drop.itemTemplateId] then
-								items[drop.itemTemplateId] = true
-								local displayName = drop.itemTemplateId
-								if drop.itemKind == "EQUIPMENT" then
-									local equipment = _EquipmentCatalogLogic:Get(drop.itemTemplateId)
-									if equipment ~= nil then displayName = equipment.name end
-								end
-								table.insert(monster.drops, { templateId = drop.itemTemplateId, kind = drop.itemKind, displayName = displayName })
-							end
-						end
-						table.insert(dungeon.encounters, monster)
+						table.insert(dungeon.encounters, self:BuildDispatchMonsterPreview(id, role, gradeOrder))
 					end
 				end
 			end
 		end
 		self._T.dispatchDungeonPreviews = rows
 		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDispatchMonsterPreview(string monsterId, string role, integer gradeOrder)
+		-- One public preview cell: owned skill ids, the normal boss's random extra-skill marker, and drops.
+		-- Skill ids are catalog keys the client already renders; weights and combat stats stay private.
+		local definition = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
+		local monster = { monsterId = monsterId, displayName = definition.displayName, role = role,
+			drops = {}, skills = {} }
+		local bookId = "skill_monster_" .. monsterId
+		if _MonsterSkillCatalogLogic:Get(bookId) ~= nil then table.insert(monster.skills, bookId) end
+		local items = {}
+		for _, drop in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(monsterId, "BASE")) do
+			if (drop.chanceBp or 0) > 0 and (drop.minGradeOrder or 1) <= gradeOrder
+				and not items[drop.itemTemplateId] then
+				items[drop.itemTemplateId] = true
+				local displayName = drop.itemTemplateId
+				if drop.itemKind == "EQUIPMENT" then
+					local equipment = _EquipmentCatalogLogic:Get(drop.itemTemplateId)
+					if equipment ~= nil then displayName = equipment.name end
+				end
+				table.insert(monster.drops, { templateId = drop.itemTemplateId, kind = drop.itemKind, displayName = displayName })
+			end
+		end
+		if role == "BOSS" then
+			-- The extra skill is rolled per run, so the preview only shows its grade and the stone slot.
+			local stoneChanceBp = _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_EXTRA_SKILL_STONE_CHANCE_BP")
+			monster.extraSkill = { grade = _BossSkillLoadoutPolicyLogic:ExtraSkillGrade(gradeOrder),
+				phaseTwoHpBp = _CombatRuntimeCatalogLogic:GetInteger("BOSS_PHASE_TWO_HP_BP") }
+			table.insert(monster.drops, { templateId = "skill_stone.", kind = "SKILL_STONE", displayName = "",
+				mystery = true, stoneChanceBp = stoneChanceBp })
+		end
+		return monster
 	end
 
 	@ExecSpace("ServerOnly")

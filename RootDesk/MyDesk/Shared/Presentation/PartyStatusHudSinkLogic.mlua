@@ -107,4 +107,24 @@ script PartyStatusHudSinkLogic extends Logic
 		handlers.clearCombatStatuses(reason)
 	end
 
+	@ExecSpace("ClientOnly")
+	method void PresentBossSpawn(table cue)
+		-- A boss unit spawned in a combat replay; the screen owns the boss card.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.presentBossSpawn == nil then
+			return
+		end
+		handlers.presentBossSpawn(cue)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBossHpCue(string unitId, integer currentHp, integer maxHp)
+		-- Hot path twin of ApplyReplayHpCue for the boss card.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.applyBossHpCue == nil then
+			return
+		end
+		handlers.applyBossHpCue(unitId, currentHp, maxHp)
+	end
+
 end

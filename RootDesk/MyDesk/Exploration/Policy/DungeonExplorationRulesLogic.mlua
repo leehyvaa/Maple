@@ -608,10 +608,12 @@ script DungeonExplorationRulesLogic extends Logic
 		local encounter = encounterIn
 		if encounter == nil then return nil end
 		if encounterKind == "DIMENSIONAL_BOSS" then
-			return self:ApplyDimensionalBossTier(encounter)
+			return _DungeonCombatCatalogLogic:ApplyTierBossDungeonScale(
+				self:ApplyDimensionalBossTier(encounter), encounterKind)
 		end
 		if encounterKind == "HIDDEN_BOSS" then
-			return self:ApplyHiddenBossTier(encounter, dungeonGradeOrder)
+			return _DungeonCombatCatalogLogic:ApplyTierBossDungeonScale(
+				self:ApplyHiddenBossTier(encounter, dungeonGradeOrder), encounterKind)
 		end
 		if encounterKind == "BOSS" and environment ~= nil and environment.bossTier == "EMPOWERED" then
 			return self:ApplyEmpoweredBossTier(encounter)

@@ -75,11 +75,21 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 				self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
 			end)
 			local exit = popup:ConnectEvent(UITouchExitEvent, function()
-				-- Hides the popup when the pointer leaves and no cell pinned it.
-				if not self._T.dropPinned then self:HideMonsterDrops() end
+				-- Hides the popup shortly after the pointer leaves unless a cell pinned it or a child
+				-- skill/drop slot took the pointer (child hover bumps the serial).
+				self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
+				local serial = self._T.dropExitSerial
+				_TimerService:SetTimerOnce(function()
+					if serial == self._T.dropExitSerial and not self._T.dropPinned then self:HideMonsterDrops() end
+				end, 0.2)
 			end)
 			table.insert(self._T.previewBindings, { entity = popup, enter = enter, exit = exit })
 			_UIScreenStateLogic:BindClick(handlers, popup:GetChildByName("Close"), function() self:HideMonsterDrops() end)
+			for index = 1, 6 do
+				local slotIndex = index
+				local slot = popup:GetChildByName("Skills") ~= nil and popup:GetChildByName("Skills"):GetChildByName("Slot" .. tostring(index)) or nil
+				if isvalid(slot) then self:BindInfoHover(handlers, slot, "SKILL", slotIndex) end
+			end
 		end
 		_UIScreenStateLogic:BindClick(handlers, _EntityService:GetEntityByPath(base .. "MembersStep/Toolbar/RecommendButton"), function()
 			-- Auto-selects the strongest unlocked members for the required squad size.
@@ -232,10 +242,72 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HideMonsterDrops()
-		-- Hides the shared monster-drop popup.
+		-- Hides the shared monster-drop popup and its info tooltip.
 		self._T.dropPinned = false
 		local popup = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/DropPopup")
 		if isvalid(popup) then popup.Enable = false end
+		self:HideInfoTooltip()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindInfoHover(table handlers, Entity entity, string kind, integer slotIndex)
+		-- Button hover (PC) or tap (mobile) opens the info tooltip; leaving hides it. Buttons do not take
+		-- the drag, so recycled drop rows keep scrolling. Hover also cancels a pending popup hide.
+		-- kind SKILL uses the fixed slot index; kind ITEM reads the cell's current row mapping.
+		local entityKey = tostring(entity.Id)
+		local show = function()
+			self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
+			if kind == "SKILL" then self:ShowPreviewSkill(slotIndex)
+			else self:ShowPreviewItem((self._T.dropRowIndex or {})[entityKey] or 0) end
+		end
+		local change = entity:ConnectEvent(ButtonStateChangeEvent, function(event)
+			if event.state == ButtonState.Hover then show()
+			elseif event.state == ButtonState.Normal then self:HideInfoTooltip() end
+		end)
+		table.insert(self._T.previewBindings, { entity = entity, eventType = ButtonStateChangeEvent, callback = change })
+		_UIScreenStateLogic:BindClick(handlers, entity, show)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity InfoTooltip()
+		-- Shared skill/item card of the dungeon preview (sibling above the drop popup).
+		return _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/InfoTooltip")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideInfoTooltip()
+		-- Hides the preview info card.
+		_MonsterInfoTooltipPresenterLogic:Hide(self:InfoTooltip())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPreviewSkill(integer index)
+		-- Owned skill slot of the open monster, or the "?" slot of a normal boss's random extra skill.
+		local monster = self._T.dropMonster
+		if monster == nil then return end
+		local skillId = (monster.skills or {})[index]
+		if skillId ~= nil then
+			_MonsterInfoTooltipPresenterLogic:ShowSkill(self:InfoTooltip(), skillId, "")
+		elseif monster.extraSkill ~= nil and index == #(monster.skills or {}) + 1 then
+			_MonsterInfoTooltipPresenterLogic:ShowRandomSkill(self:InfoTooltip(), monster.extraSkill)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPreviewItem(integer index)
+		-- Drop row of the open monster mapped to a recycled cell.
+		local item = self._T.dropRows ~= nil and self._T.dropRows[index or 0] or nil
+		if item == nil then return end
+		_MonsterInfoTooltipPresenterLogic:ShowItem(self:InfoTooltip(), _GrowthItemCatalogLogic:GetSnapshot(), item)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintPreviewSkills(Entity popup, table monster)
+		-- Skill icon row: owned skills, then one "?" slot when the monster is a normal boss.
+		_MonsterInfoTooltipPresenterLogic:PaintSkillRow(popup:GetChildByName("Skills"), monster.skills or {},
+			monster.extraSkill ~= nil)
+		popup:GetChildByName("SkillsLabel").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.monster_info.skills_label")
+		popup:GetChildByName("DropsLabel").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.monster_info.drops_label")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -333,32 +405,31 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		self._T.dropPinned = pinned
 		local root = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/DropPopup")
 		root.Enable = true
+		self._T.dropMonster = monster
+		self:HideInfoTooltip()
 			root:GetChildByName("Title").TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:ContentText("monster", monster.monsterId, monster.displayName)
 				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.drop_suffix")
+			self:PaintPreviewSkills(root, monster)
 			local list = root:GetChildByName("List")
 			local recycler = isvalid(list) and list.RecycleScrollView or nil
 			if recycler == nil then return end
 			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 			self._T.dropRows = monster.drops or {}
+			self._T.dropRowIndex = self._T.dropRowIndex or {}
 			recycler.onUpdateCell = function(index, row)
-				-- Renders one drop row's icon and name from the growth-item catalog.
+				-- Renders one drop row (stones show the skill they teach) and maps the cell for its hover card.
 				local item = self._T.dropRows[index]
 				if item == nil or not isvalid(row) then return end
-				local name = _GrowthItemCatalogLogic:ItemName(catalog, item.templateId)
-				local ruid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, item.templateId)
-				if item.kind == "EQUIPMENT" then
-					local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(item.templateId)
-					ruid = visual ~= nil and visual.iconImageRuid or ""
-					name = _PresentationCopyCatalogLogic:ContentText("equipment", item.templateId, item.displayName or item.templateId)
-				elseif item.kind == "SKILL_STONE" then
-					local skillId = string.gsub(item.templateId, "^skill_stone%.", "")
-					name = name .. " · " .. _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId)
-				end
-				row:GetChildByName("Name").TextGUIRendererComponent.Text = name
+				local resolved = _MonsterInfoTooltipPresenterLogic:ResolveItem(catalog, item)
+				row:GetChildByName("Name").TextGUIRendererComponent.Text = resolved.name
 				local icon = row:GetChildByName("Icon")
-				icon.Enable = ruid ~= nil and ruid ~= ""
-				if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+				icon.Enable = resolved.iconRuid ~= ""
+				if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(resolved.iconRuid) end
+				local key = tostring(row.Id)
+				local firstBind = self._T.dropRowIndex[key] == nil
+				self._T.dropRowIndex[key] = index
+				if firstBind then self:BindInfoHover(context.GetHandles(), row, "ITEM", 0) end
 			end
 			recycler:SetTotalCount(#self._T.dropRows, true)
 		log("DE-DISPATCH DROPS monster=" .. monster.monsterId .. " count=" .. tostring(#monster.drops) .. " pinned=" .. tostring(pinned))
@@ -426,11 +497,16 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		-- Releases the dungeon-preview hover connections owned by this support.
 		for _, binding in ipairs(self._T.previewBindings or {}) do
 			if isvalid(binding.entity) then
-				binding.entity:DisconnectEvent(UITouchEnterEvent, binding.enter)
-				if binding.exit ~= nil then binding.entity:DisconnectEvent(UITouchExitEvent, binding.exit) end
+				if binding.eventType ~= nil then
+					binding.entity:DisconnectEvent(binding.eventType, binding.callback)
+				else
+					binding.entity:DisconnectEvent(UITouchEnterEvent, binding.enter)
+					if binding.exit ~= nil then binding.entity:DisconnectEvent(UITouchExitEvent, binding.exit) end
+				end
 			end
 		end
 		self._T.previewBindings = {}
+		self._T.dropRowIndex = {}
 	end
 
 	@ExecSpace("ClientOnly")

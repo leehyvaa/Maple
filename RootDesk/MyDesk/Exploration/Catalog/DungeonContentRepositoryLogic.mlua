@@ -171,6 +171,21 @@ script DungeonContentRepositoryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsTierBossMonster(string monsterId)
+		-- True for any hidden or dimensional boss candidate: these carry grade-tiered skill loadouts
+		-- and their skills are drop-only (never level-up candidates).
+		if not self:EnsureLoaded() or (monsterId or "") == "" then return false end
+		for _, pools in ipairs({ self.DungeonHiddenBossPools or {}, self.DungeonDimensionalBossPools or {} }) do
+			for _, pool in pairs(pools) do
+				for _, entry in ipairs(pool or {}) do
+					if entry.monsterId == monsterId then return true end
+				end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetMonsterDropEntries(string monsterId, string dropContext)
 		if not self:EnsureLoaded() then return {} end
 		local owner = self.MonsterDropEntries[monsterId]

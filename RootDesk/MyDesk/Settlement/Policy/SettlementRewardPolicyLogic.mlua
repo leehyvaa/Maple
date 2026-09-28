@@ -126,29 +126,83 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer RollEquipmentLevel(table run, string dungeonGrade, string salt)
-		-- Performs roll equipment level within the script's declared authority.
+	method integer ApplyThemeDropRateBp(integer chanceBp, string themeId)
+		-- Scales one drop chance by the theme's rate (FOREST 1.00 .. CANYON 1.20) and caps it at 100%.
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		local rates = _ResourceEconomyCatalogLogic:GetSettlementJson("THEME_DROP_RATE_BP") or {}
+		local rate = tonumber(rates[string.upper(themeId or "")] or basisPoints) or basisPoints
+		return math.min(basisPoints, math.floor((chanceBp or 0) * rate / math.max(1, basisPoints)))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveEquipmentLevelWeights(string dungeonGrade, string themeId, string sourceRole)
+		-- Returns the grade's level weights for one theme; boss sources multiply the range's top level.
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(dungeonGrade)
 		if gradeRule == nil then
+			return nil
+		end
+		local weights = gradeRule.equipmentLevelWeights
+		local themed = gradeRule.themeEquipmentLevelWeights or {}
+		local theme = string.upper(themeId or "")
+		if theme ~= "" and themed[theme] ~= nil then
+			weights = themed[theme]
+		end
+		local multipliers = _ResourceEconomyCatalogLogic:GetSettlementJson("EQUIPMENT_TOP_LEVEL_SOURCE_MULTIPLIER") or {}
+		local multiplier = math.max(1, math.floor(tonumber(multipliers[string.upper(sourceRole or "")] or 1) or 1))
+		local topLevel = 0
+		for _, row in ipairs(weights) do
+			if row.level > topLevel then
+				topLevel = row.level
+			end
+		end
+		local result = {}
+		for _, row in ipairs(weights) do
+			local weight = row.weight
+			if row.level == topLevel then
+				weight = weight * multiplier
+			end
+			table.insert(result, { level = row.level, weight = weight })
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RollEquipmentLevel(table run, string dungeonGrade, string salt)
+		-- Legacy entry: base (theme-less) weights for a non-boss source.
+		return self:RollEquipmentLevelFor(run, dungeonGrade, salt, "", "NORMAL")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RollEquipmentLevelFor(table run, string dungeonGrade, string salt, string themeId, string sourceRole)
+		-- Rolls one equipment level inside the dungeon grade's range using theme and source weights.
+		local weights = self:ResolveEquipmentLevelWeights(dungeonGrade, themeId, sourceRole)
+		if weights == nil or #weights == 0 then
 			return 0
 		end
 		local total = 0
-		for _, row in ipairs(gradeRule.equipmentLevelWeights) do
+		for _, row in ipairs(weights) do
 			total += row.weight
 		end
 		local roll = self:StableRewardRoll(run, salt .. ":level", total)
-		for _, row in ipairs(gradeRule.equipmentLevelWeights) do
+		for _, row in ipairs(weights) do
 			if roll < row.weight then
 				return row.level
 			end
 			roll -= row.weight
 		end
-		return gradeRule.equipmentLevelWeights[#gradeRule.equipmentLevelWeights].level
+		return weights[#weights].level
 	end
 
 	@ExecSpace("ServerOnly")
 	method string SelectDroppedEquipmentTemplate(table run, string dungeonGrade, string salt)
-		-- Performs select dropped equipment template within the script's declared authority.
+		-- Legacy entry: base weights for a non-boss source.
+		return self:SelectDroppedEquipmentTemplateFor(run, dungeonGrade, salt, "", "NORMAL")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SelectDroppedEquipmentTemplateFor(table run, string dungeonGrade, string salt, string themeId,
+		string sourceRole)
+		-- Picks slot, then level (theme/source weighted), then a template at the highest level not above it.
 		if not _EquipmentCatalogLogic:EnsureLoaded() then
 			self:ReportRewardFault("SETTLEMENT_EQUIPMENT_CATALOG_NOT_LOADED", dungeonGrade)
 			return ""
@@ -174,7 +228,7 @@ script SettlementRewardPolicyLogic extends Logic
 		if slot == "" then
 			slot = gradeRule.equipmentSlotWeights[#gradeRule.equipmentSlotWeights].slot
 		end
-		local wantedLevel = self:RollEquipmentLevel(run, dungeonGrade, salt)
+		local wantedLevel = self:RollEquipmentLevelFor(run, dungeonGrade, salt, themeId, sourceRole)
 		local bestLevel = 0
 		local pool = {}
 		-- Read catalog-owned entries without copying every template for each reward roll.
@@ -233,16 +287,74 @@ script SettlementRewardPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean AppendEquipmentDrop(table items, table run, string grade, integer retainedBp, string salt)
-		-- Performs append equipment drop within the script's declared authority.
-		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
+		-- Legacy entry: base weights for a non-boss source.
+		return self:AppendEquipmentDropFor({ items = items, run = run, grade = grade, retainedBp = retainedBp,
+			salt = salt, themeId = "", sourceRole = "NORMAL" })
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AppendEquipmentDropFor(table dropRequest)
+		-- Appends one equipment drop; themeId/sourceRole shape the level inside the grade's range.
+		dropRequest = dropRequest or {}
+		local items = dropRequest.items or {}
+		local run = dropRequest.run
+		local salt = dropRequest.salt or ""
+		if not self:RetainDiscreteDrop(run, dropRequest.retainedBp or 0, salt) then
 			return false
 		end
-		local templateId = self:SelectDroppedEquipmentTemplate(run, grade, salt)
+		local templateId = self:SelectDroppedEquipmentTemplateFor(run, dropRequest.grade or "", salt,
+			dropRequest.themeId or "", dropRequest.sourceRole or "NORMAL")
 		local entry = templateId ~= "" and _EquipmentCatalogLogic:Get(templateId) or nil
 		if entry == nil then
 			return false
 		end
 		table.insert(items, { templateId = templateId, kind = "EQUIPMENT", itemLevel = entry.level, quantity = 1 })
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AppendDefeatedBossEssences(table dropRequest)
+		-- Grants one promotion-essence roll per defeated boss kind (BOSS / HIDDEN_BOSS) of the run.
+		-- items, run, grade, retainedBp, themeId, environment, saltSuffix.
+		local environment = dropRequest.environment or {}
+		for _, role in ipairs({ "BOSS", "HIDDEN_BOSS" }) do
+			local defeated = (role == "BOSS" and environment.bossDefeated == true)
+				or (role == "HIDDEN_BOSS" and environment.hiddenBossDefeated == true)
+			if defeated then
+				self:AppendBossEssenceDrop({ items = dropRequest.items, run = dropRequest.run, grade = dropRequest.grade,
+					retainedBp = dropRequest.retainedBp, salt = "boss-essence:" .. role .. (dropRequest.saltSuffix or ""),
+					themeId = dropRequest.themeId, sourceRole = role })
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AppendBossEssenceDrop(table dropRequest)
+		-- Promotion essences come only from bosses of the run's own dungeon grade and theme.
+		-- items, run, grade, retainedBp, salt, themeId, sourceRole (BOSS / HIDDEN_BOSS).
+		dropRequest = dropRequest or {}
+		local items = dropRequest.items or {}
+		local run = dropRequest.run
+		local salt = dropRequest.salt or ""
+		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(dropRequest.grade or "")
+		if gradeRule == nil then
+			return false
+		end
+		local itemId = (gradeRule.bossEssenceItems or {})[string.upper(dropRequest.themeId or "")] or ""
+		local rules = _ResourceEconomyCatalogLogic:GetSettlementJson("BOSS_ESSENCE_DROP") or {}
+		local rule = rules[string.upper(dropRequest.sourceRole or "")]
+		if itemId == "" or rule == nil then
+			return false
+		end
+		if not self:RetainDiscreteDrop(run, dropRequest.retainedBp or 0, salt) then
+			return false
+		end
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		local quantity = rule.quantity or 1
+		if self:StableRewardRoll(run, salt .. ":bonus", basisPoints) < (rule.bonusChanceBp or 0) then
+			quantity += 1
+		end
+		table.insert(items, { templateId = itemId, kind = "MATERIAL", quantity = quantity, dropKey = salt })
 		return true
 	end
 

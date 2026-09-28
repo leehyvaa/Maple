@@ -733,7 +733,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if not self.Active then return end
 		local kind = string.upper(cue.type or "")
 		if not self.ApplyingImpact and _PlacementCombatEffectsPresenterLogic:QueueImpact(sessionKey, cue) then return end
-		if kind == "SPAWN" then self:Spawn(sessionKey, cue) return end
+		if kind == "SPAWN" then self:Spawn(sessionKey, cue) if cue.boss == true then _PartyStatusHudSinkLogic:PresentBossSpawn(cue) end return end
 		local unitId = cue.unitId or cue.targetId or ""
 		local record = self.Units[unitId]
 		if kind == "CELL_MOVE" and record ~= nil and not record.dead and record.hp > 0 then
@@ -764,6 +764,7 @@ script PlacementCombatPresenterLogic extends Logic
 			end
 		elseif kind == "MAX_HP" and record ~= nil then
 			record.maxHp=cue.maxHp record.hp=cue.hp self:RenderBars(record)
+			if record.boss then _PartyStatusHudSinkLogic:ApplyBossHpCue(unitId, record.hp, record.maxHp) end
 		elseif kind == "MANA_SKILL" and record ~= nil and not record.dead then
 			local key = unitId .. ":" .. tostring(cue.tick)
 			local job = {sourceId = unitId, targetId = cue.targetId or "", elapsed = 0,
@@ -818,11 +819,13 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PublishReplayHpCue(string sessionKey, string unitId, table record)
-		-- Routes a party HP cue to the HUD through the installed presentation context.
+		-- Routes an HP cue to the party or boss HUD through the installed presentation context.
 		if record.team == "PARTY" then
 			local ctx = self:GetContext(sessionKey)
 			if ctx == nil then return end
 			_PartyStatusHudSinkLogic:ApplyReplayHpCue(unitId, record.hp, record.maxHp, ctx.GetCombatPresentationKind())
+		elseif record.boss then
+			_PartyStatusHudSinkLogic:ApplyBossHpCue(unitId, record.hp, record.maxHp)
 		end
 	end
 

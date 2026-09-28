@@ -3,6 +3,8 @@ script MonsterSkillCatalogLogic extends Logic
 
 	property table Rules = nil
 	property table Order = nil
+	-- monsterId -> ordered tier skill ids (skill_monster_<monsterId>_g<grade>) for hidden/dimensional bosses.
+	property table TierSkills = nil
 
 	method boolean EnsureLoaded()
 		-- Clients load the public skill projection; only servers validate the private monster catalog.
@@ -10,10 +12,11 @@ script MonsterSkillCatalogLogic extends Logic
 		local data = _DataService:GetTable("MonsterSkillData")
 		if data == nil or data:GetRowCount() < 1 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_EMPTY") return false end
 		local validateMonsters = self:IsServer()
-		local expected, rules, order, visualOwners = {}, {}, {}, {}
+		local expected, rules, order, visualOwners, tierSkills = {}, {}, {}, {}, {}
 		if validateMonsters then
 			local monsters = _DataService:GetTable("MonsterFullData")
-			if monsters == nil or data:GetRowCount() ~= monsters:GetRowCount() then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=monsterId reason=MONSTER_COVERAGE_COUNT") return false end
+			-- Every monster owns one representative skill; hidden/dimensional bosses add graded tier skills.
+			if monsters == nil or data:GetRowCount() < monsters:GetRowCount() then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=monsterId reason=MONSTER_COVERAGE_COUNT") return false end
 			for row = 1, monsters:GetRowCount() do expected[monsters:GetCell(row,"monsterId")] = true end
 		end
 		local passives = {HEAVY_SHIELD=true,CURSE=true,START_GUARD=true,MELEE_GUARD=true,LOW_HEAL=true,
@@ -23,7 +26,9 @@ script MonsterSkillCatalogLogic extends Logic
 			local id, monster = data:GetCell(row,"skillId"), data:GetCell(row,"monsterId")
 			local kind, grade = data:GetCell(row,"kind"), data:GetCell(row,"grade")
 			local ok, p = pcall(function() return _HttpService:JSONDecode(data:GetCell(row,"parametersJson")) end)
-			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and not expected[monster]) or id ~= "skill_monster_"..monster or rules[id] ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=identity reason=ROW_INVALID") return false end
+			local identity = self:ParseSkillIdentity(id, monster, grade)
+			local tierGrade, identityOk = identity.tierGrade, identity.ok
+			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and expected[monster] == nil) or not identityOk or rules[id] ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=identity reason=ROW_INVALID") return false end
 			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=kind reason=KIND_INVALID") return false end
 			if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC"
 				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=grade reason=GRADE_INVALID") return false end
@@ -84,11 +89,16 @@ script MonsterSkillCatalogLogic extends Logic
 				effects={{op=kind == "PASSIVE" and "MONSTER_PASSIVE" or "MONSTER_STRIKE",skillId=id,parameters=p}},
 				description=data:GetCell(row,"description"),synergy=data:GetCell(row,"synergy"),casterRuid=data:GetCell(row,"casterRuid"),
 				hitRuid=data:GetCell(row,"hitRuid"),iconRuid=data:GetCell(row,"iconRuid"),visualName=data:GetCell(row,"visualName"),visualStatus=data:GetCell(row,"visualStatus"),
-				dropSummary=data:GetCell(row,"dropSummary") or ""}
-			rules[id] = rule table.insert(order,id) expected[monster] = nil
+				dropSummary=data:GetCell(row,"dropSummary") or "",tierGrade=tierGrade}
+			rules[id] = rule table.insert(order,id)
+			if tierGrade ~= nil then
+				tierSkills[monster] = tierSkills[monster] or {} table.insert(tierSkills[monster], id)
+			elseif validateMonsters then expected[monster] = false end
 		end
-		if next(expected) ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=monsterId reason=MONSTER_COVERAGE_MISSING") return false end
-		self.Rules, self.Order = rules, order
+		for _, pending in pairs(expected) do
+			if pending == true then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=monsterId reason=MONSTER_COVERAGE_MISSING") return false end
+		end
+		self.Rules, self.Order, self.TierSkills = rules, order, tierSkills
 		log("DE-MONSTER-SKILL CATALOG_READY count="..tostring(#order))
 		return true
 	end
@@ -112,6 +122,31 @@ script MonsterSkillCatalogLogic extends Logic
 			if self.Rules[id].acquisitionEnabled ~= false then table.insert(ids, id) end
 		end
 		return ids
+	end
+
+	method table ParseSkillIdentity(string id, string monster, string grade)
+		-- skillId must be skill_monster_<monsterId> (representative) or skill_monster_<monsterId>_g<N>,
+		-- where N is the skill's own grade order (1..5). Returns {tierGrade (nil for the representative), ok}.
+		local gradeOrders = {COMMON=1,RARE=2,EPIC=3,LEGENDARY=4,ULTIMATE=5}
+		local baseId = "skill_monster_" .. (monster or "")
+		local tierGrade = string.sub(id or "", 1, #baseId + 2) == baseId .. "_g" and tonumber(string.sub(id, #baseId + 3)) or nil
+		local identityOk = id == baseId or (tierGrade ~= nil and #id == #baseId + 3 and gradeOrders[grade] == tierGrade)
+		return {tierGrade = tierGrade, ok = identityOk}
+	end
+
+	method table GetBossTierSkillIds(string monsterId)
+		-- Representative skill plus graded tier skills of one boss, each with its skill grade order (1..5).
+		if not self:EnsureLoaded() then return {} end
+		local gradeOrders = {COMMON=1,RARE=2,EPIC=3,LEGENDARY=4,ULTIMATE=5}
+		local result = {}
+		local baseId = "skill_monster_" .. (monsterId or "")
+		if self.Rules[baseId] ~= nil then
+			table.insert(result, {skillId = baseId, gradeOrder = gradeOrders[self.Rules[baseId].grade] or 0})
+		end
+		for _, id in ipairs((self.TierSkills or {})[monsterId or ""] or {}) do
+			table.insert(result, {skillId = id, gradeOrder = self.Rules[id].tierGrade or 0})
+		end
+		return result
 	end
 
 	method table GetPresentation(string id)

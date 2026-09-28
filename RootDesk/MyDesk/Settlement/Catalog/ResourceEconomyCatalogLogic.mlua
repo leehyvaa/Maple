@@ -58,6 +58,18 @@ script ResourceEconomyCatalogLogic extends Logic
 		if not ruleResult.ok then
 			return _ValidationResultLogic:FailFalse(ruleResult.code, ruleResult.dataSet, ruleResult.row, ruleResult.column)
 		end
+		-- Boss promotion essences must be counted STACKABLE resources; a typo would silently grant nothing.
+		if not _ResourceLedgerCatalogLogic:EnsureLoaded() then
+			return _ValidationResultLogic:FailFalse("DE-DATA RESOURCE_ECONOMY_DATASET_MISSING", "ResourceLedgerData", 0, "")
+		end
+		for grade, entry in pairs(gradeResult.grades) do
+			for _, itemId in pairs(entry.bossEssenceItems or {}) do
+				if _ResourceLedgerCatalogLogic:GetStore(itemId) ~= "STACKABLE" then
+					return _ValidationResultLogic:FailFalse("DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+						"SettlementProgressionGradeData", 0, "bossEssenceItemsJson:" .. tostring(grade))
+				end
+			end
+		end
 		self.SettlementGrades = gradeResult.grades
 		self.SettlementGradeOrder = gradeResult.gradeOrder
 		self.SettlementGradeAliases = gradeResult.aliases

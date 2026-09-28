@@ -88,6 +88,9 @@ script HeadlessCombatActionLogic extends Logic
 	method void StepUnitsBindSelectionHelpers(table ctx)
 		-- Binds action/target selection and unit lookup closures for the per-tick FSM.
 		function ctx.conditionMet(unit, skill)
+			if skill.bossPhaseTwoHpBp ~= nil and unit.hp * ctx.basisPoints > unit.maxHp * skill.bossPhaseTwoHpBp then
+				return false
+			end
 			local trigger = skill.trigger
 			if trigger ~= nil and trigger.combat_elapsed_sec_gte ~= nil
 				and ctx.tick < math.ceil(trigger.combat_elapsed_sec_gte

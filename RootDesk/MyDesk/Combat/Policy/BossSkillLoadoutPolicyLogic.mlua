@@ -1,0 +1,169 @@
+@Logic
+script BossSkillLoadoutPolicyLogic extends Logic
+
+	-- Per-dungeon-grade candidate list (before excluding the boss's own skill). Built once from the catalogs.
+	property table CandidateCache = nil
+
+	@ExecSpace("ServerOnly")
+	method string ExtraSkillGrade(integer gradeOrder)
+		-- Grade of the normal boss extra skill: one above the dungeon grade; TOP draws ULTIMATE.
+		if (gradeOrder or 0) >= 4 then return "ULTIMATE" end
+		return ({ "RARE", "EPIC", "LEGENDARY" })[gradeOrder or 0] or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BaseCandidates(integer gradeOrder)
+		-- Normal bosses carry one monster skill one grade above their dungeon grade (LOW→RARE, MID→EPIC,
+		-- HIGH→LEGENDARY, ACTIVE only). Invasion-only skills and hidden/dimensional boss skills are excluded.
+		-- TOP bosses draw from the authored ultimate pool.
+		self.CandidateCache = self.CandidateCache or {}
+		local cached = self.CandidateCache[gradeOrder]
+		if cached ~= nil then return cached end
+		local ids = {}
+		if gradeOrder >= 4 then
+			for id in string.gmatch(_CombatRuntimeCatalogLogic:GetString("BOSS_EXTRA_SKILL_TOP_POOL"), "[^,]+") do
+				local rule = _MonsterSkillCatalogLogic:Get(id)
+				if rule ~= nil and rule.kind == "ACTIVE" then
+					table.insert(ids, id)
+				else
+					log_error("DE-MONSTER-SKILL BOSS_EXTRA_POOL_INVALID id=" .. tostring(id))
+				end
+			end
+		else
+			local wantedGrade = self:ExtraSkillGrade(gradeOrder)
+			for _, id in ipairs(wantedGrade ~= "" and _MonsterSkillCatalogLogic:GetAcquisitionIds() or {}) do
+				local rule = _MonsterSkillCatalogLogic:Get(id)
+				if rule ~= nil and rule.grade == wantedGrade and rule.kind == "ACTIVE" and rule.tierGrade == nil
+					and string.sub(rule.monsterId or "", 1, 8) ~= "invader_"
+					and not _DungeonContentRepositoryLogic:IsTierBossMonster(rule.monsterId or "") then
+					table.insert(ids, id)
+				end
+			end
+		end
+		self.CandidateCache[gradeOrder] = ids
+		return ids
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveExtraSkillId(string dungeonId, integer gradeOrder, integer runSeed, table excludedSkillIds)
+		-- Fixed for the whole run by the run seed, so entry, combat and rewards agree without a save field.
+		local candidates = {}
+		for _, id in ipairs(self:BaseCandidates(gradeOrder or 0)) do
+			if (excludedSkillIds or {})[id] ~= true then table.insert(candidates, id) end
+		end
+		if #candidates < 1 then return "" end
+		local roll = _DeterministicRandomLogic:HashV1(math.max(1, runSeed or 1), "BOSS_EXTRA_SKILL:" .. (dungeonId or ""))
+		return candidates[1 + (roll % #candidates)]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveRunDungeon(table run)
+		-- The run's catalog dungeon (mutation tiers resolve encounter pools elsewhere and do not change the key).
+		if run == nil then return nil end
+		local frozen = run.frozenDungeonDefinition or {}
+		local dungeonId = frozen.dungeonId or run.dungeonId or (run.manual ~= nil and run.manual.dungeonId) or ""
+		return dungeonId ~= "" and _DungeonCatalogLogic:GetDungeon(dungeonId) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveForRun(table run)
+		-- Key = (run dungeon, its catalog grade, run seed). Combat and drop recording both call this with the
+		-- same run table, so they agree.
+		local dungeon = self:ResolveRunDungeon(run)
+		if dungeon == nil then return "" end
+		-- A boss never rolls a skill it already owns as its book skill.
+		local excluded = {}
+		for _, entry in ipairs(_DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeon.dungeonId, "BOSS") or {}) do
+			excluded["skill_monster_" .. tostring(entry.monsterId)] = true
+		end
+		return self:ResolveExtraSkillId(dungeon.dungeonId, dungeon.gradeOrder or 0, run.seed or 1, excluded)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveTierSkills(string monsterId, integer dungeonGradeOrder)
+		-- Hidden/dimensional bosses carry every owned skill up to the dungeon grade's cap
+		-- (BOSS_TIER_SKILL_MAX_GRADE_<grade>: LOW 3, MID 4, HIGH 4, TOP 5). Strongest first.
+		local order = math.max(1, math.min(4, dungeonGradeOrder or 1))
+		local maxGrade = _CombatRuntimeCatalogLogic:GetInteger("BOSS_TIER_SKILL_MAX_GRADE_" .. tostring(order))
+		local result = {}
+		for _, entry in ipairs(_MonsterSkillCatalogLogic:GetBossTierSkillIds(monsterId or "")) do
+			if entry.gradeOrder >= 1 and entry.gradeOrder <= maxGrade then table.insert(result, entry) end
+		end
+		table.sort(result, function(a, b) return a.gradeOrder > b.gradeOrder end)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyToEncounter(table encounter, string encounterKind, table run)
+		-- Normal boss: the run's extra skill (phase two). Hidden/dimensional boss: the graded tier loadout.
+		if encounter == nil then return encounter end
+		if encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
+			local dungeon = self:ResolveRunDungeon(run)
+			local gradeOrder = dungeon ~= nil and (dungeon.gradeOrder or 1) or 1
+			for _, monster in ipairs(encounter.monsters or {}) do
+				if monster.boss == true then
+					local ids = {}
+					for _, entry in ipairs(self:ResolveTierSkills(monster.monsterId or "", gradeOrder)) do
+						table.insert(ids, entry.skillId)
+					end
+					if #ids > 0 then monster.bossSkillIds = ids end
+					if _DiagnosticLogLogic:ShouldLogServer("COMBAT") then
+						log("DE-COMBAT BOSS_TIER_SKILLS monster=" .. tostring(monster.monsterId)
+							.. " grade=" .. tostring(gradeOrder) .. " skills=" .. table.concat(ids, ","))
+					end
+				end
+			end
+			return encounter
+		end
+		if encounterKind ~= "BOSS" then return encounter end
+		local extraId = self:ResolveForRun(run)
+		for _, monster in ipairs(encounter.monsters or {}) do
+			if monster.boss == true and extraId ~= "" then
+				monster.bossExtraSkillId = extraId
+				if _DiagnosticLogLogic:ShouldLogServer("COMBAT") then
+					log("DE-COMBAT BOSS_EXTRA_SKILL monster=" .. tostring(monster.monsterId) .. " skill=" .. extraId)
+				end
+			end
+		end
+		return encounter
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSkillStoneEntry(string skillId, integer chanceBp, string entryId)
+		-- A synthesized BASE skill-stone entry (not in MonsterDropData): one independent roll.
+		return { entryId = entryId, itemTemplateId = "skill_stone." .. skillId,
+			itemKind = "SKILL_STONE", minQuantity = 1, maxQuantity = 1, minGradeOrder = 1, chanceBp = chanceBp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildExtraSkillStoneEntry(string skillId)
+		-- The normal boss extra skill's stone (5%).
+		return self:BuildSkillStoneEntry(skillId,
+			_ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_EXTRA_SKILL_STONE_CHANCE_BP"), "boss_extra_skill_stone")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildTierSkillStoneEntries(string role, string monsterId, integer dungeonGradeOrder)
+		-- Each carried skill rolls separately with the role x dungeon grade x skill grade table
+		-- (SettlementRuleData.BOSS_TIER_SKILL_STONE_CHANCE_BP), so several stones can drop at once.
+		local rateTable = _ResourceEconomyCatalogLogic:GetSettlementJson("BOSS_TIER_SKILL_STONE_CHANCE_BP") or {}
+		local byGrade = (rateTable[role or ""] or {})[tostring(math.max(1, math.min(4, dungeonGradeOrder or 1)))] or {}
+		local entries = {}
+		for _, entry in ipairs(self:ResolveTierSkills(monsterId, dungeonGradeOrder)) do
+			local chanceBp = math.floor(tonumber(byGrade[entry.gradeOrder]) or 0)
+			if chanceBp > 0 then
+				table.insert(entries, self:BuildSkillStoneEntry(entry.skillId, chanceBp,
+					"boss_tier_skill_stone_" .. tostring(entry.gradeOrder)))
+			end
+		end
+		return entries
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildTierSkillStoneEntriesForRun(string role, string monsterId, table run)
+		-- Same table, keyed by the run's catalog dungeon grade.
+		local dungeon = self:ResolveRunDungeon(run)
+		return self:BuildTierSkillStoneEntries(role, monsterId, dungeon ~= nil and (dungeon.gradeOrder or 1) or 1)
+	end
+
+end
