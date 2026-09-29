@@ -24,10 +24,11 @@ PROFILE_KEYS = {"id", "description", "login_windows", "monthly_pass", "initial_c
                 "ev_model"}
 EV_GRADES = {"LOW", "MID", "HIGH", "TOP"}
 EV_ROOT_KEYS = {"evidence", "clear_curve", "escape_model", "min_clear_rate", "material_min_clear_rate", "run_minutes_by_grade",
-                "plateau_days", "plateau_power_pct", "expedition_level_milestones", "reserve_squad", "boss_attempt"}
+                "plateau_days", "plateau_power_pct", "expedition_level_milestones", "reserve_squad", "boss_attempt", "mining"}
 EV_PROFILE_KEYS = {"reference_profile_id", "daily_play_minutes", "energy_purchase_bundles_per_day",
                    "daily_crystal_income", "min_clear_rate", "engraving", "escape_base", "monthly_pass_renew",
-                   "combat_power_multiplier", "boss_join_attempts", "boss_min_kill_rate", "daily_refine_stones"}
+                   "combat_power_multiplier", "boss_join_attempts", "boss_min_kill_rate", "daily_refine_stones",
+                   "daily_meso", "mining_activities_per_run"}
 
 
 def _curve(value: Any, name: str) -> None:
@@ -107,6 +108,17 @@ def _validate_ev_root(value: Any) -> None:
             _object(entry, f"boss_attempt.attempt_seconds_by_grade.{grade}", {"kill", "fail"})
             _finite(entry.get("kill"), f"boss_attempt.attempt_seconds_by_grade.{grade}.kill", 0, 86400)
             _finite(entry.get("fail"), f"boss_attempt.attempt_seconds_by_grade.{grade}.fail", 0, 86400)
+    if "mining" in ev:
+        mining = _object(ev["mining"], "ev_model.mining",
+                         {"activities_per_run", "stage_share", "score_fraction", "seconds_per_activity", "evidence"})
+        if not isinstance(mining.get("evidence"), str) or not mining["evidence"].strip():
+            raise InputError("ev_model.mining.evidence must say where the mining count per run comes from")
+        _finite(mining.get("activities_per_run"), "ev_model.mining.activities_per_run", 0, 100)
+        shares = _object(mining.get("stage_share", {"1": 1}), "ev_model.mining.stage_share", {"1", "2", "3"})
+        if not shares or abs(sum(_finite(v, f"ev_model.mining.stage_share.{k}", 0, 1) for k, v in shares.items()) - 1) > 1e-6:
+            raise InputError("ev_model.mining.stage_share must sum to 1")
+        _finite(mining.get("score_fraction", 1), "ev_model.mining.score_fraction", 0, 1)
+        _finite(mining.get("seconds_per_activity", 0), "ev_model.mining.seconds_per_activity", 0, 3600)
     for field in ("min_clear_rate", "material_min_clear_rate"):
         if field in ev:
             _finite(ev[field], f"ev_model.{field}", 0, 1)
@@ -147,6 +159,10 @@ def _validate_ev_profile(value: Any, identity: str) -> None:
         _finite(ev["combat_power_multiplier"], f"{identity}.ev_model.combat_power_multiplier", 0.5, 3)
     if "daily_refine_stones" in ev:
         _finite(ev["daily_refine_stones"], f"{identity}.ev_model.daily_refine_stones", 0, 100)
+    if "daily_meso" in ev:
+        _finite(ev["daily_meso"], f"{identity}.ev_model.daily_meso", 0, 100_000_000)
+    if "mining_activities_per_run" in ev:
+        _finite(ev["mining_activities_per_run"], f"{identity}.ev_model.mining_activities_per_run", 0, 100)
     if "boss_join_attempts" in ev:
         _finite(ev["boss_join_attempts"], f"{identity}.ev_model.boss_join_attempts", 1, 10)
     if "monthly_pass_renew" in ev and not isinstance(ev["monthly_pass_renew"], bool):

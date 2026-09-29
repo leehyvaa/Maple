@@ -48,7 +48,13 @@ for i in range(N):
         if isinstance(b, dict) and b.get("isPlayerParty") is True:
             k = str(b.get("encounterKind", "")) + ":" + str(b.get("winner", ""))
             kinds[k] = kinds.get(k, 0) + 1
-    rows.append({"battles": kinds, "ok": res.get("ok"), "code": res.get("code"), "outcome": t.get("outcomeCode"),
+    # Ore mining activities are keyed "mining:<node>:<stage>" in the activity-XP ledger (DungeonExperienceLogic).
+    applied = ((xp.get("dungeonExperience") or {}).get("appliedKeys")) or {}
+    mining_stages = sorted(int(str(k).rsplit(":", 1)[1]) for k in applied if str(k).startswith("mining:"))
+    rows.append({"mining_stages": mining_stages,
+                 "pre_resources": {k: v for k, v in (xp.get("preRetentionRecoveredResources") or {}).items()
+                                   if k != "schemaVersion" and v},
+                 "battles": kinds, "ok": res.get("ok"), "code": res.get("code"), "outcome": t.get("outcomeCode"),
                  "exit": t.get("exitCode"), "turns": t.get("turns"), "kills": t.get("playerMonsterKills"), "rivals": t.get("rivalEncounterCount"),
                  "retainedBp": xp.get("retainedBp"), "party_xp": party_xp, "gold": gold, "xp": {k: v for k, v in xp.items() if isinstance(v, (int, float))}})
     print(i, rows[-1], flush=True)
@@ -58,6 +64,7 @@ summary = {"n": len(rows), "ok": len(ok),
            "exits": collections.Counter(f"{r['outcome']}/{r['exit']}" for r in ok),
            "escape_rate": sum(r["outcome"] == "SUCCESS" for r in ok) / max(1, len(ok)),
            "mean_kills": statistics.mean([r["kills"] or 0 for r in ok]) if ok else 0,
+           "mean_mining": statistics.mean([len(r["mining_stages"]) for r in ok]) if ok else 0,
            "mean_party_xp": statistics.mean([r["party_xp"] for r in ok]) if ok else 0,
            "mean_gold": statistics.mean([r["gold"] or 0 for r in ok]) if ok else 0}
 print(json.dumps(summary, default=str))
